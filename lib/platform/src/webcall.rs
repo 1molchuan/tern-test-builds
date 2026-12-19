@@ -61,6 +61,16 @@ impl ImageEncoding {
 /// a [`WebAnswer`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum WebCall {
+	/// Find case-insensitively, wrapping. `None` starts a query, `Some`
+	/// steps backwards (`true`) or forwards, and empty text ends the search.
+	/// Answers [`WebAnswer::Find`] when the engine reports a count, else
+	/// [`WebAnswer::Done`].
+	Find {
+		/// The literal text.
+		text: String,
+		/// The direction for a step, or `None` for a new query.
+		backwards: Option<bool>,
+	},
 	/// Calls `function` (the source of a JavaScript function expression)
 	/// with `args` (the text of a JSON array) in `frame` (`None`: the main
 	/// frame; else a name a [`WebPageEvent::Frame`] reported) and `world`,
@@ -286,6 +296,13 @@ pub struct WebScript {
 /// What a [`WebCall`] answers.
 #[derive(Clone, PartialEq)]
 pub enum WebAnswer {
+	/// A find result. Some engines only know a count for no matches.
+	Find {
+		/// Number of matches on the page.
+		count: usize,
+		/// One-based index when the engine reports one.
+		current: Option<usize>,
+	},
 	/// It took effect.
 	Done,
 	/// [`WebCall::Eval`]'s result as JSON text (`None`: `undefined`).
@@ -311,6 +328,7 @@ impl std::fmt::Debug for WebAnswer {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
 			Self::Done => f.write_str("Done"),
+			Self::Find { count, current } => f.debug_tuple("Find").field(count).field(current).finish(),
 			Self::Value(value) => f.debug_tuple("Value").field(value).finish(),
 			Self::Image { data, mime, width, height } => {
 				write!(f, "Image({mime} {width}x{height}, {} bytes)", data.len())
@@ -318,6 +336,44 @@ impl std::fmt::Debug for WebAnswer {
 			Self::Pdf(data) => write!(f, "Pdf({} bytes)", data.len()),
 			Self::Cookies(cookies) => f.debug_tuple("Cookies").field(cookies).finish(),
 		}
+	}
+}
+
+/// Engines exposing WebKit's native find only through the DOM (the remote
+/// web engine protocol). Run in the isolated world so page scripts cannot
+/// replace `find`. Reset the selection on a new query, not on a step.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub(crate) const FIND_SCRIPT: &str = "(text, backwards) => {
+	if (backwards == null || !text) window.getSelection()?.removeAllRanges();
+	return !text || window.find(text, false, !!backwards, true, false, true);
+}";
+
+/// `WKWebView` has the same find selector on both Apple platforms. A
+/// successful search reports only that it found a match, not how many.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn wk_find(
+	web: &objc2::runtime::AnyObject,
+	text: &str,
+	backwards: Option<bool>,
+	answer: impl Fn(WebAnswer) + 'static,
+) {
+	use objc2::{msg_send, rc::Retained, runtime::{AnyClass, AnyObject}};
+	let class = AnyClass::get(c"WKFindConfiguration").expect("WebKit defines it");
+	let clear = text.is_empty();
+	let done = block2::RcBlock::new(move |result: *mut AnyObject| {
+		// SAFETY: WebKit passes a live WKFindResult on the main thread.
+		let found: bool = unsafe { msg_send![result, matchFound] };
+		answer(if clear || found { WebAnswer::Done } else { WebAnswer::Find { count: 0, current: None } });
+	});
+	let text = objc2_foundation::NSString::from_str(text);
+	// SAFETY: both callers pass a live WKWebView on the main thread.
+	// WebKit copies the completion block and configuration.
+	unsafe {
+		let config: Retained<AnyObject> = msg_send![class, new];
+		let _: () = msg_send![&*config, setCaseSensitive: false];
+		let _: () = msg_send![&*config, setWraps: true];
+		let _: () = msg_send![&*config, setBackwards: backwards.unwrap_or(false)];
+		let _: () = msg_send![web, findString: &*text, withConfiguration: &*config, completionHandler: &*done];
 	}
 }
 

@@ -29,6 +29,15 @@
 //! (`#panel.ph-finding`), so the current match, a third down, is never
 //! under it. Each step ticks, a step that wraps around gives a light
 //! impact, and a query matching nothing a warning.
+//!
+//! Over a browser block the same bar finds on its shown page with the web
+//! engine's own find ([`WebCall::Find`]: `WKWebView`, `WebView2`, WebKitGTK,
+//! ABKit): what is typed is found from the top, ↵ / ⌘G and the bar's ∨ go to
+//! the next match down the page, ⇧↵ / ⇧⌘G and ∧ to the previous one,
+//! wrapping; the engine marks the matches and scrolls to the current one.
+//! The count shows what the engine reports (`2 of 9` on Windows, `9
+//! matches` on Linux, `No matches` everywhere); Esc or closing clears the
+//! page's marks.
 
 use std::collections::HashMap;
 #[cfg(native)]
@@ -47,6 +56,7 @@ use stencil_ui::{
 	css::{Calc, CssBox, Length, Property as P, Transform},
 	gfx, ui,
 };
+use stencil_webview::call::{WebAnswer, WebCall, WebReport};
 use tern_icons::Icon;
 use tern_surface::find::{self as surface_find, Query};
 
@@ -228,6 +238,21 @@ pub struct Find {
 	/// Channel receiving the active background search's cell hits.
 	#[cfg(native)]
 	pending_rx: Option<flume::Receiver<SearchDone>>,
+	/// The search on a browser block's page, while the pane is one.
+	page:       PageFind,
+}
+
+/// A find on a browser block's page ([`page_find`]).
+#[derive(Debug, Default)]
+struct PageFind {
+	/// The page element searched last (its marks are cleared there).
+	page:    Option<NodeId>,
+	/// The last call, awaiting its answer: earlier answers are stale.
+	call:    Option<u64>,
+	/// What the engine counted, when it says.
+	count:   Option<usize>,
+	/// The current match (1-based), when it says.
+	current: Option<usize>,
 }
 
 impl Find {
@@ -287,9 +312,13 @@ pub fn mount(app: &mut Tern) {
 	ui!(retain ui, nodes.row =>
 		<span class="tn-find-ph">
 			<button class="tn-find-step tp-press tp-btn" aria-label={tr!("stage.find.previous_match")}
-				 on:click={FindAction::Step(FindDirection::Next)}><i:chev-up/></button>
+				 on:click={|doc: &mut Document, _: &mut Event| {
+					crate::view::defer(doc, |app| step_up(app, true));
+				 }}><i:chev-up/></button>
 			<button class="tn-find-step down tp-press tp-btn" aria-label={tr!("stage.find.next_match")}
-				 on:click={FindAction::Step(FindDirection::Previous)}><i:chev-up/></button>
+				 on:click={|doc: &mut Document, _: &mut Event| {
+					crate::view::defer(doc, |app| step_up(app, false));
+				 }}><i:chev-up/></button>
 			<button class="tn-find-done tp-press tp-btn"
 				 on:click={FindAction::Close}>{tr!("stage.find.done")}</button>
 		</span>
@@ -348,6 +377,13 @@ pub fn open(app: &mut Tern) {
 	app.find.pane = Some(id);
 	let nodes = app.find.bar().nodes();
 	let (root, input) = (nodes.root, nodes.query);
+	let prompt = if super::browser::web(app, id).is_some() {
+		tr!("stage.browser.find_on_page")
+	} else {
+		tr!("stage.find.find_in_scrollback")
+	};
+	app.ui.set_attr(input, "placeholder", prompt.clone());
+	app.ui.set_attr(input, "aria-label", prompt);
 	app.ui.remove_attr(root, "hidden");
 	app.ui.show_top_layer(
 		root,
@@ -416,12 +452,120 @@ pub fn has_focus(app: &Tern) -> bool {
 }
 
 /// The query, match count, current match (1-based) and how far the bar
-/// moved out of its way (automation state).
+/// moved out of its way (automation state). On a browser page, what its
+/// engine counted (0 while it has not said).
 pub fn state(app: &Tern) -> Option<(String, usize, Option<usize>, f32)> {
 	let f = &app.find;
-	f.pane.map(|_| {
-		(f.bar().query(&app.ui).to_owned(), total_hits(&f.hits), f.current.map(|i| i + 1), f.nudge)
-	})
+	let query = || f.bar().query(&app.ui).to_owned();
+	if f.page.page.is_some() {
+		return f
+			.pane
+			.map(|_| (query(), f.page.count.unwrap_or_default(), f.page.current, f.nudge));
+	}
+	f.pane
+		.map(|_| (query(), total_hits(&f.hits), f.current.map(|i| i + 1), f.nudge))
+}
+
+/// Finds on browser block `id`'s shown page, when the pane is one: the
+/// query from the top (`backwards` `None`), else the next match down
+/// (`false`) or up (`true`). Whether it was a browser block.
+fn page_find(app: &mut Tern, id: u64, backwards: Option<bool>) -> bool {
+	let Some(page) = super::browser::web(app, id).and_then(|web| web.page(&app.ui)) else {
+		return false;
+	};
+	let text = app.find.bar().query(&app.ui).to_owned();
+	if text.is_empty() {
+		// Nothing to step to; a query cleared clears the page's marks.
+		if backwards.is_none() {
+			clear_page(app);
+			show_page(app);
+		}
+		return true;
+	}
+	if let Some(old) = app.find.page.page.filter(|&old| old != page) {
+		app.automation
+			.web_calls()
+			.call(old, WebCall::Find { text: String::new(), backwards: None });
+	}
+	if backwards.is_some() {
+		touch::haptic(app, Haptic::Selection);
+	} else {
+		app.find.page.count = None;
+		app.find.page.current = None;
+	}
+	let call = app
+		.automation
+		.web_calls()
+		.call(page, WebCall::Find { text, backwards });
+	app.find.page.page = Some(page);
+	app.find.page.call = Some(call);
+	true
+}
+
+/// ↑ (`up`) or ↓ on the phone's bar: an older or newer match in
+/// scrollback, the previous or next one on a page.
+fn step_up(app: &mut Tern, up: bool) {
+	match app.find.pane {
+		Some(id) if page_find(app, id, Some(up)) => {},
+		Some(_) => step(app, up),
+		None => {},
+	}
+}
+
+/// Clears the marks of the page searched last, forgetting its search.
+fn clear_page(app: &mut Tern) {
+	if let Some(page) = app.find.page.page.take() {
+		app.automation
+			.web_calls()
+			.call(page, WebCall::Find { text: String::new(), backwards: None });
+	}
+	app.find.page = PageFind::default();
+}
+
+/// The page's engine answered a find (`report`, an answer to the last
+/// call): the bar shows its count. Whether the report was the find's.
+pub fn page_answered(app: &mut Tern, report: &WebReport) -> bool {
+	let WebReport::Answer { call, result } = report else {
+		return false;
+	};
+	if app.find.page.call != Some(*call) {
+		return false;
+	}
+	app.find.page.call = None;
+	let (count, current) = match result {
+		Ok(WebAnswer::Find { count, current }) => (Some(*count), *current),
+		// Found, the engine not saying how often; or it cannot find.
+		Ok(_) => (None, None),
+		Err(why) => {
+			tracing::debug!(why, "the page cannot find");
+			(None, None)
+		},
+	};
+	if count == Some(0) && app.find.page.count != Some(0) {
+		touch::haptic(app, Haptic::Warning);
+	}
+	app.find.page.count = count;
+	app.find.page.current = current;
+	show_page(app);
+	true
+}
+
+/// Shows what the page's engine counted on the bar.
+fn show_page(app: &mut Tern) {
+	let PageFind { count, current, .. } = app.find.page;
+	let text = match (count, current) {
+		(Some(0), _) => tr!("stage.find.no_matches").into_owned(),
+		(Some(n), Some(i)) => format!("{i}{}", tr!("stage.find.of_total", count = n)),
+		(Some(n), None) => tr!("stage.find.matches", count = n).into_owned(),
+		(None, _) => String::new(),
+	};
+	let root = app.find.bar().nodes().root;
+	app.find
+		.bar
+		.as_mut()
+		.expect("mounted find bar")
+		.set_count(&mut app.ui, &text);
+	app.ui.toggle_class(root, "none", count == Some(0));
 }
 
 /// Types `query` into the open bar (automation).
@@ -605,6 +749,7 @@ fn cancel_search(app: &mut Tern, pane: Option<u64>) {
 }
 
 fn unmark(app: &mut Tern, id: u64) {
+	clear_page(app);
 	cancel_search(app, Some(id));
 	app.find.cached = None;
 	app.find.hits.clear();
@@ -868,6 +1013,9 @@ fn apply_sync(app: &mut Tern) {
 	let Some(id) = app.find.pane else {
 		return;
 	};
+	if page_find(app, id, None) {
+		return;
+	}
 	search(app, id);
 	// Matching nothing now (the bar not yet saying so) warns.
 	let root = app.find.bar().nodes().root;
@@ -889,6 +1037,9 @@ fn apply(app: &mut Tern) {
 	let Some(id) = app.find.pane else {
 		return;
 	};
+	if page_find(app, id, None) {
+		return;
+	}
 	#[cfg(wasm)]
 	let _ = id;
 	#[cfg(native)]
@@ -1034,6 +1185,10 @@ pub fn step(app: &mut Tern, back: bool) {
 	let Some(id) = app.find.pane else {
 		return;
 	};
+	// A page reads down: the older match is the next one.
+	if page_find(app, id, Some(!back)) {
+		return;
+	}
 	let was = app
 		.find
 		.current
@@ -1268,6 +1423,43 @@ mod tests {
 		close(&mut app);
 		open(&mut app);
 		assert_eq!(selection(&app), (0, 6));
+	}
+
+	/// tern-sdk#663: over a browser block the bar finds with the page's
+	/// engine. The count is its last answer's, an answer to a find since
+	/// superseded is dropped, a query matching nothing says so, and closing
+	/// clears the page's marks.
+	#[test]
+	fn a_browser_page_is_found_by_its_engine_and_stale_answers_are_dropped() {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let id = app
+			.session
+			.new_browser("https://example.com/", crate::session::file::Where::Tab);
+		app.render();
+		open(&mut app);
+		assert_eq!(app.find.pane, Some(id));
+		let answer = |call, count, current| WebReport::Answer {
+			call,
+			result: Ok(WebAnswer::Find { count, current }),
+		};
+		set_query(&mut app, "needle");
+		let first = app.find.page.call.expect("a find on the page");
+		// ⌘G / ↵: the next match down the page.
+		step(&mut app, true);
+		let next = app.find.page.call.expect("a step on the page");
+		assert_ne!(first, next);
+		assert!(!page_answered(&mut app, &answer(first, 9, Some(1))), "superseded");
+		assert!(page_answered(&mut app, &answer(next, 9, Some(2))));
+		let (query, count, current, _) = state(&app).expect("open");
+		assert_eq!((query.as_str(), count, current), ("needle", 9, Some(2)));
+		set_query(&mut app, "nothing");
+		let none = app.find.page.call.expect("a new query");
+		assert!(page_answered(&mut app, &answer(none, 0, None)));
+		assert!(app.ui.has_class(app.find.bar().nodes().root, "none"));
+		close(&mut app);
+		assert!(app.find.page.page.is_none(), "closing clears the page's marks");
 	}
 
 	/// Run the window's layout rounds: a lens measures its match after the

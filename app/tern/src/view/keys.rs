@@ -790,7 +790,7 @@ fn applies_at(app: &Tern, here: &Here, action: &Action) -> bool {
 			!browser && file.is_none() && draft.is_none() && !git && !super::surface::doc_editing(app)
 		},
 		Action::Run(Command::Find) => {
-			!browser && file.is_none() && draft.is_none() && !git && !screen && !disasm
+			file.is_none() && draft.is_none() && !git && !screen && !disasm
 		},
 		// A screen block pastes on its host; a focused text field takes the
 		// editor's paste.

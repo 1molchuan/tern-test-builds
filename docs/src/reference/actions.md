@@ -147,7 +147,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `select_all` | Select all | ⌘A | Ctrl+Alt+Shift+A | In a terminal: its composer's text, else its whole scrollback and screen |
 | `paste` | Paste | ⌘V | Ctrl+Shift+V, Shift+Insert | On Apple keyboards ⌘V is also taken natively |
 | `paste_selection` | Paste selection | | Ctrl+Shift+S | |
-| `find` | Find in scrollback | ⌘F | Ctrl+Shift+F | |
+| `find` | Find in scrollback | ⌘F | Ctrl+Shift+F | In a browser block it finds on the page; PCs there also take Ctrl+F ([`browser.find`](#browser-blocks-browser)) |
 | `scroll_line_up` | Scroll up a line | | | |
 | `scroll_line_down` | Scroll down a line | | | |
 | `scroll_page_up` | Scroll up a page | ⌘PgUp | Ctrl+Shift+PgUp | |
@@ -470,12 +470,17 @@ Where focus is in a browser block, its page or its address field (Alt+← and Al
 | browser.back | Back to the previous page | ⌘[ | Alt+← |
 | browser.forward | Forward to the next page | ⌘] | Alt+→ |
 | browser.reload | Reload the page | ⌘R | Ctrl+R, F5 |
+| browser.find | Find on the page | | Ctrl+F |
 | browser.new_tab | A new tab, in a block with tabs | ⌘T | Ctrl+T |
 | browser.close_tab | Close the tab shown, in a block with tabs | ⌘W | Ctrl+W |
 | browser.next_tab | Show the next tab, in a block with tabs | ⌃Tab | Ctrl+Tab |
 | browser.previous_tab | Show the previous tab, in a block with tabs | ⌃⇧Tab | Ctrl+Shift+Tab |
 
 The tab keys are Chrome's and act only once the block has tabs (its toolbar's + opens the second); in a block with one page they keep what else they do: a new Tern tab, closing the block, the previous Tern tab.
+
+Find on a page (`find`, ⌘F; PCs Ctrl+F too) uses the browser engine's own find: it searches as you type, ↵ (⌘G) goes to the next match down the page, ⇧↵ (⇧⌘G) to the previous one, wrapping, and Esc closes the bar and clears the marks. The count shows what the engine reports: the current match and the total on Windows, the total on Linux, only "No matches" on macOS and iOS.
+
+With two browser blocks side by side, drag a tab off one block's strip onto the other's strip (or onto its toolbar while it shows one page) to move the tab there. Within the same website data store and host the page moves as it is, its history and form state included; otherwise its address opens in the other block's store.
 
 ### Git: `git.*`
 

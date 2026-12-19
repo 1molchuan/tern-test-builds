@@ -68,7 +68,8 @@ use webview2_com::{
 	AddScriptToExecuteOnDocumentCreatedCompletedHandler, BasicAuthenticationRequestedEventHandler,
 	CallDevToolsProtocolMethodCompletedHandler, ClearServerCertificateErrorActionsCompletedHandler,
 	ContentLoadingEventHandler, DevToolsProtocolEventReceivedEventHandler,
-	DownloadStartingEventHandler, ExecuteScriptCompletedHandler, GetCookiesCompletedHandler,
+	DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FindStartCompletedHandler,
+	GetCookiesCompletedHandler,
 	Microsoft::Web::WebView2::Win32::{
 		COREWEBVIEW2_COOKIE_SAME_SITE_KIND, COREWEBVIEW2_COOKIE_SAME_SITE_KIND_LAX,
 		COREWEBVIEW2_COOKIE_SAME_SITE_KIND_NONE, COREWEBVIEW2_COOKIE_SAME_SITE_KIND_STRICT,
@@ -78,7 +79,8 @@ use webview2_com::{
 		COREWEBVIEW2_SCRIPT_DIALOG_KIND_CONFIRM, COREWEBVIEW2_SCRIPT_DIALOG_KIND_PROMPT,
 		COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW,
 		COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_4,
-		ICoreWebView2_10, ICoreWebView2_14, ICoreWebView2Cookie, ICoreWebView2CookieList,
+		ICoreWebView2_10, ICoreWebView2_14, ICoreWebView2_28, ICoreWebView2Cookie,
+		ICoreWebView2CookieList, ICoreWebView2Environment15, ICoreWebView2Find,
 		ICoreWebView2CookieManager, ICoreWebView2Deferral,
 		ICoreWebView2DevToolsProtocolEventReceiver, ICoreWebView2DownloadStartingEventArgs,
 		ICoreWebView2NavigationStartingEventArgs, ICoreWebView2ScriptDialogOpeningEventArgs,
@@ -318,6 +320,7 @@ impl Driver {
 /// The name of what `op` asks, for the log (never its payload).
 const fn op_kind(op: &WebCall) -> &'static str {
 	match op {
+		WebCall::Find { .. } => "find",
 		WebCall::Eval { .. } => "eval",
 		WebCall::Capture { .. } => "capture",
 		WebCall::Pdf => "pdf",
@@ -954,6 +957,88 @@ impl Inner {
 				done
 			},
 			WebCall::Insecure(insecure) => self.insecure(&web, call, insecure),
+			WebCall::Find { text, backwards } => self.find(&web, call, &text, backwards),
+		}
+	}
+
+	/// [`WebCall::Find`] through `ICoreWebView2Find`, its own find bar
+	/// suppressed: a query answers once `Start` populated the count, a step
+	/// at once with the match it moves to (the session wraps).
+	fn find(
+		self: &Rc<Self>,
+		web: &ICoreWebView2,
+		call: u64,
+		text: &str,
+		backwards: Option<bool>,
+	) -> Option<Result<WebAnswer, String>> {
+		let failed = |e: windows::core::Error| Some(Err(format!("find: {}", e.message())));
+		let Ok(finder) = web.cast::<ICoreWebView2_28>().and_then(|web| {
+			// SAFETY: a live web view on its own thread.
+			unsafe { web.Find() }
+		}) else {
+			return Some(Err(String::from("find: this WebView2 runtime cannot find")));
+		};
+		if text.is_empty() {
+			// SAFETY: as above; stopping a session that never started is a
+			// no-op.
+			return match unsafe { finder.Stop() } {
+				Ok(()) => Some(Ok(WebAnswer::Done)),
+				Err(e) => failed(e),
+			};
+		}
+		if let Some(backwards) = backwards {
+			// SAFETY: as above.
+			let stepped = unsafe {
+				if backwards { finder.FindPrevious() } else { finder.FindNext() }
+			};
+			return match stepped {
+				Ok(()) => Some(Ok(find_answer(&finder, Some(backwards)))),
+				Err(e) => failed(e),
+			};
+		}
+		let options = web
+			.cast::<ICoreWebView2_2>()
+			.and_then(|web| {
+				// SAFETY: as above.
+				unsafe { web.Environment() }
+			})
+			.and_then(|env| env.cast::<ICoreWebView2Environment15>())
+			.and_then(|env| {
+				// SAFETY: as above.
+				let options = unsafe { env.CreateFindOptions()? };
+				// SAFETY: setters on options this thread made.
+				unsafe {
+					options.SetFindTerm(&HSTRING::from(text))?;
+					options.SetIsCaseSensitive(false)?;
+					options.SetShouldHighlightAllMatches(true)?;
+					options.SetSuppressDefaultFindDialog(true)?;
+				}
+				Ok(options)
+			});
+		let options = match options {
+			Ok(options) => options,
+			Err(e) => return failed(e),
+		};
+		let this = Rc::downgrade(self);
+		let started = finder.clone();
+		let handler = FindStartCompletedHandler::create(Box::new(move |result| {
+			if let Some(this) = this.upgrade() {
+				let result = result
+					.map(|()| find_answer(&started, None))
+					.map_err(|e| format!("find: {}", e.message()));
+				this.answer(call, result);
+			}
+			Ok(())
+		}));
+		// A new query starts from the top, not the last session's match.
+		// SAFETY: a live web view on its own thread; the handler runs later
+		// on it.
+		let start = unsafe {
+			finder.Stop().and_then(|()| finder.Start(&options, &handler))
+		};
+		match start {
+			Ok(()) => None,
+			Err(e) => failed(e),
 		}
 	}
 
@@ -1384,6 +1469,27 @@ impl Inner {
 			Err(e) => Some(Err(format!("insecure: {}", e.message()))),
 		}
 	}
+}
+
+/// What `finder`'s session counts: its matches and the active one,
+/// one-based. A step reads the index before the engine moved it, so it
+/// moves it here as the session does (wrapping).
+fn find_answer(finder: &ICoreWebView2Find, stepped: Option<bool>) -> WebAnswer {
+	let (mut count, mut active) = (0i32, -1i32);
+	// SAFETY: reads of a live find session on its own thread; a failed read
+	// keeps the defaults (no matches).
+	unsafe {
+		let _ = finder.MatchCount(&mut count);
+		let _ = finder.ActiveMatchIndex(&mut active);
+	}
+	let count = usize::try_from(count).unwrap_or_default();
+	let active = usize::try_from(active).ok().filter(|&i| (1..=count).contains(&i));
+	let current = match (stepped, active) {
+		(Some(true), Some(i)) => Some(if i == 1 { count } else { i - 1 }),
+		(Some(false), Some(i)) => Some(i % count + 1),
+		(_, active) => active.or((count > 0).then_some(1)),
+	};
+	WebAnswer::Find { count, current }
 }
 
 /// Handles one `DevTools` event's parameters ([`Inner::start`] subscribes

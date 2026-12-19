@@ -52,12 +52,8 @@ use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
 #[cfg(native)]
 use stencil_kit::browser::predictions;
-use stencil_kit::{
-	FieldAction, TextField,
-	browser::{
-		BROWSER_HOST, Browser, BrowserAction, BrowserPolicy, BrowserView, Page, TabEdit, Tabs,
-		address,
-	},
+use stencil_kit::browser::{
+	BROWSER_HOST, Browser, BrowserAction, BrowserPolicy, BrowserView, Page, TabEdit, Tabs, address,
 };
 use stencil_platform::ShareData;
 #[cfg(native)]
@@ -67,10 +63,7 @@ use stencil_ui::{
 	css::{Property as P, Transform},
 	sheet, ui,
 };
-use stencil_webview::{
-	WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile, WebProxy,
-	call::{WebCall, WebWorld},
-};
+use stencil_webview::{WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile, WebProxy};
 use stencil_window::grammar::Grammar;
 use tern_icons::Icon;
 
@@ -174,6 +167,7 @@ fn act(app: &mut Tern, id: u64, action: &BrowserAction) {
 		BrowserAction::Navigate(url) => navigate(app, id, url),
 		BrowserAction::NewWindow { tab, url } => new_window(app, id, *tab, url),
 		BrowserAction::EditTabs(edit) => edit_tabs(app, id, *edit),
+		BrowserAction::Transfer { tab, to, at } => transfer(app, id, *tab, *to, *at),
 		// The block's website data profiles ([`super::webdata::menu`]).
 		BrowserAction::ProfileMenu(chip) => super::webdata::menu(app, id, *chip),
 		BrowserAction::Inspector(inspector) => inspect_beside(app, id, inspector),
@@ -298,6 +292,29 @@ pub(super) fn edit_tabs(app: &mut Tern, id: u64, edit: TabEdit) {
 		app.session.focus(id);
 	}
 	app.session.edit_tabs(id, edit);
+	app.render();
+}
+
+/// Applies a drop to both blocks together. Reparenting the page in this
+/// window keeps its history; other windows follow the new tab's address.
+fn transfer(app: &mut Tern, from: u64, key: u64, root: NodeId, at: usize) {
+	let Some(src) = web(app, from) else {
+		return;
+	};
+	let Some((to, dst)) = app
+		.stage
+		.registered_entries::<Browser>()
+		.find_map(|(id, &view)| (view.root() == root).then_some((id, view)))
+	else {
+		return;
+	};
+	let Some((new, live)) = app.session.transfer_tab(from, key, to, at) else {
+		return;
+	};
+	if live {
+		dst.adopt(&mut app.ui, src, key, new);
+	}
+	app.session.focus(to);
 	app.render();
 }
 
@@ -818,13 +835,18 @@ pub fn focus_field(app: &mut Tern) {
 ///
 /// Back or forward through its page's history (⌘[ ⌘], PCs Alt+← Alt+→:
 /// `browser.back`, `browser.forward`), reload (⌘R, PCs Ctrl+R and F5:
-/// `browser.reload`), and in a block with tabs Chrome's tab keys: a new tab
+/// `browser.reload`), find on the page (PCs Ctrl+F: `browser.find`, the
+/// window's find bar), and in a block with tabs Chrome's tab keys: a new tab
 /// (⌘T, PCs Ctrl+T), close the shown one (⌘W, PCs Ctrl+W), the next or
 /// previous one (⌃Tab ⌃⇧Tab).
 pub fn run(app: &mut Tern, key: BrowserKey) {
 	let Some(id) = app.session.focus_id() else {
 		return;
 	};
+	if key == BrowserKey::Find {
+		super::find::open(app);
+		return;
+	}
 	let Some(Some(edit)) = with_web(app, id, |ui, view| {
 		let tabs = view.tabs();
 		let (shown, at, count) = (tabs.shown_key(), tabs.shown_index(), tabs.len());
@@ -842,6 +864,8 @@ pub fn run(app: &mut Tern, key: BrowserKey) {
 				view.reload(ui);
 				return None;
 			},
+			// Opened above: the find bar is the window's.
+			BrowserKey::Find => return None,
 			BrowserKey::NewTab => TabEdit::New,
 			BrowserKey::CloseTab => TabEdit::Close(shown),
 			BrowserKey::NextTab => TabEdit::Select(step(1).unwrap_or(shown)),
@@ -1002,9 +1026,14 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 		}
 		Row::new(tr!("stage.browser.find_on_page"))
 			.icon(Icon::Search)
-			.chevron()
 			.key("find")
-			.on_click(move |doc| super::defer(doc, move |app| find_page(app, id)))
+			.on_click(move |doc| {
+				super::defer(doc, move |app| {
+					phone_sheet::close(app);
+					app.session.focus(id);
+					super::find::open(app);
+				});
+			})
 			.mount(ui, page);
 		let share = phone_sheet::group(ui, parts.page, &tr!("stage.browser.share"));
 		let link = url.clone();
@@ -1082,57 +1111,6 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 	});
 }
 
-/// Find on page, a page of the ⋯ sheet: what is typed is found in browser
-/// block `id`'s page (the engine's own find, from the next match on).
-fn find_page(app: &mut Tern, id: u64) {
-	phone_sheet::push(app, tr!("stage.browser.find_on_page"), move |app, page| {
-		app.ui
-			.attach_component_sheets(page, "tn-browser-find", &[PHONE]);
-		let ui = &mut app.ui;
-		let field = ui!(retain ui, page =>
-			<TextField class="bw-find"
-				props={TextField::default()
-					.claim_submit(true)
-					.label(tr!("stage.browser.find_on_page"))
-					.placeholder(tr!("stage.browser.find_on_page"))}/>
-		);
-		app.ui.on_action::<FieldAction>(field, move |doc, action| {
-			if let FieldAction::Submit(text) = action {
-				let text = text.clone();
-				super::defer(doc, move |app| find_next(app, id, &text));
-				return true;
-			}
-			false
-		});
-		if let Some(input) = app
-			.ui
-			.component_state::<TextField>(field)
-			.map(|s| s.field().input)
-		{
-			app.ui.focus(input);
-		}
-	});
-}
-
-/// Finds `text` in browser block `id`'s page, after the current match
-/// (wrapping).
-fn find_next(app: &mut Tern, id: u64, text: &str) {
-	if text.is_empty() {
-		return;
-	}
-	let Some(page) = web(app, id).and_then(|web| web.page(&app.ui)) else {
-		return;
-	};
-	touch::haptic(app, Haptic::Selection);
-	let call = WebCall::Eval {
-		function: "(text) => window.find(text, false, false, true)".to_owned(),
-		args:     serde_json::json!([text]).to_string(),
-		world:    WebWorld::Page,
-		frame:    None,
-	};
-	app.automation.web_calls().call(page, call);
-}
-
 /// Whether one of Tern's overlays holds the keyboard over the stage, so no
 /// page may take it. (Where an overlay paints over a page, the window's
 /// driver covers that page by itself.)
@@ -1201,7 +1179,7 @@ pub fn sync(app: &mut Tern) {
 	let away = away(app);
 	let focus = app.session.focus_id();
 	let zoom = super::zoom::factor(app);
-	let Tern { ui, stage, session, .. } = app;
+	let Tern { ui, stage, session, automation, .. } = app;
 	let root = stage.root();
 	for i in 0..ui.native_slots().len() {
 		let page = ui.native_slots()[i].node;
@@ -1212,10 +1190,20 @@ pub fn sync(app: &mut Tern) {
 			ui.set_web_hidden(page, away);
 		}
 	}
+	// Two browser blocks side by side trade tabs by dragging (not one
+	// scripts drive: its tabs are the script's).
+	let peers = stage.laid().is_some_and(|(_, panes)| {
+		panes
+			.iter()
+			.filter(|(id, _)| stage.registered::<Browser>(*id).is_some())
+			.nth(1)
+			.is_some()
+	});
 	for (id, &web) in stage.registered_entries::<Browser>() {
 		let want = !overlay && !away && focus == Some(id) && ui.focused() != Some(web.field());
 		let tabs = session.pane(id).and_then(Pane::tabs);
 		web.with(ui, |ui, view| {
+			view.allow_transfers(peers && !automation.drives(id));
 			let shown = view.page();
 			for (tab, page) in view.pages() {
 				ui.web_focus(page, want && page == shown);

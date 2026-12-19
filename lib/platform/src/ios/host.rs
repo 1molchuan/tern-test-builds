@@ -808,15 +808,17 @@ impl Host {
 	#[cfg(feature = "webview")]
 	pub const fn clear_web_data(&mut self, _store: crate::WebStore<'_>) {}
 
-	/// Answers at once that iOS cannot drive pages
-	/// ([`WebCall`](crate::WebCall)).
+	/// iOS supports native Find, but not driving pages.
 	#[cfg(feature = "webview-drive")]
 	pub fn webview_call(
 		&mut self,
-		_id: WebViewId,
-		_call: u64,
-		_op: crate::WebCall,
+		id: WebViewId,
+		call: u64,
+		op: crate::WebCall,
 	) -> Option<Result<crate::WebAnswer, String>> {
+		if let crate::WebCall::Find { text, backwards } = op {
+			return self.webviews.find_text(id, call, &text, backwards);
+		}
 		Some(crate::webcall::unsupported())
 	}
 

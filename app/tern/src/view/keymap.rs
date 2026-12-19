@@ -291,6 +291,9 @@ pub enum BrowserKey {
 	/// Load the page again.
 	#[key(text = "Browser reload")]
 	Reload,
+	/// Find on the page (PCs: Ctrl+F; everywhere also `find`).
+	#[key(text = "Browser find on page")]
+	Find,
 	/// A new tab, in a block with tabs.
 	#[key(text = "Browser new tab")]
 	NewTab,
@@ -628,6 +631,7 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("apple:cmd+r", Action::Browser(BrowserKey::Reload)),
 	("pc:ctrl+r", Action::Browser(BrowserKey::Reload)),
 	("pc:f5", Action::Browser(BrowserKey::Reload)),
+	("pc:ctrl+f", Action::Browser(BrowserKey::Find)),
 	("pc:ctrl+shift+]", Action::Run(Command::NextPane)),
 	("cmd+]", Action::Run(Command::NextPane)),
 	("pc:ctrl+shift+[", Action::Run(Command::PrevPane)),

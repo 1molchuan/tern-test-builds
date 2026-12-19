@@ -1936,6 +1936,9 @@ impl stencil_webview::HasWebViews for Tern {
 
 	fn web_report(&mut self, node: stencil_ui::NodeId, report: WebReport) {
 		self.stage.reclaim_terms(&mut self.session);
+		if super::find::page_answered(self, &report) {
+			return;
+		}
 		super::automation::report(self, node, report);
 	}
 }

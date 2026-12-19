@@ -35,6 +35,11 @@ api! {
 		fn webkit_web_view_go_forward(*mut c_void);
 		fn webkit_web_view_reload(*mut c_void);
 		fn webkit_web_view_stop_loading(*mut c_void);
+		fn webkit_web_view_get_find_controller(*mut c_void) -> *mut c_void;
+		fn webkit_find_controller_search(*mut c_void, *const c_char, c_uint, c_uint);
+		fn webkit_find_controller_search_next(*mut c_void);
+		fn webkit_find_controller_search_previous(*mut c_void);
+		fn webkit_find_controller_search_finish(*mut c_void);
 		fn webkit_web_view_get_title(*mut c_void) -> *const c_char;
 		fn webkit_web_view_get_uri(*mut c_void) -> *const c_char;
 		fn webkit_web_view_get_estimated_load_progress(*mut c_void) -> f64;

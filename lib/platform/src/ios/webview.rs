@@ -841,6 +841,25 @@ impl WebViews {
 		}
 	}
 
+	/// Finds text without raising the system's find interaction.
+	#[cfg(feature = "webview-drive")]
+	pub fn find_text(
+		&self,
+		id: WebViewId,
+		call: u64,
+		text: &str,
+		backwards: Option<bool>,
+	) -> Option<Result<crate::WebAnswer, String>> {
+		let Some(web) = self.get(id) else {
+			return Some(Err(stencil_i18n::tr!("web_error.page_gone").into_owned()));
+		};
+		let target = Target { id, view: web.ivars().view.clone() };
+		crate::webcall::wk_find(web, text, backwards, move |answer| {
+			target.report(WebViewEvent::Answer { call, result: Ok(answer) });
+		});
+		None
+	}
+
 	/// Moves web view `id` through its history, reloads or stops it.
 	pub fn go(&self, id: WebViewId, nav: WebNav) {
 		let Some(web) = self.get(id) else {

@@ -47,6 +47,11 @@ versions (`src/changelog.rs`).
 
 - **Broadcast input**: ⌃⌘B (Ctrl+Alt+Shift+B) sends what you type or paste in one terminal to every terminal showing in the tab; switching tabs ends it
 
+#### Browser blocks
+
+- **Find on page**: ⌘F (Ctrl+F or Ctrl+Shift+F on PC) opens the find bar over a browser block, with next and previous and a match count where the browser reports one
+- Drag a tab from one browser block onto another's tab strip or toolbar to move it there, with its history when both share website data
+
 ### Changed
 
 - Scrolling long lists, documents and transcripts takes a fraction of the CPU it did

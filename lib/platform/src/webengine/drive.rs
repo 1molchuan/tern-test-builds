@@ -29,7 +29,7 @@
 
 use std::{
 	cell::{Cell, RefCell},
-	collections::HashMap,
+	collections::{HashMap, VecDeque},
 	ffi::{CString, c_char, c_int, c_uint, c_void},
 	path::PathBuf,
 	rc::{Rc, Weak},
@@ -226,6 +226,9 @@ struct Download {
 /// What a driver keeps between calls.
 #[derive(Default)]
 struct Drive {
+	/// WebKit's find signals have no request id. Only the front query
+	/// runs, so a late signal cannot be mistaken for a newer search.
+	find:        VecDeque<(u64, String, Option<bool>)>,
 	/// Frames the page named ([`WebPageEvent::Frame`]): their index paths
 	/// from the top (empty: the main frame), `None` when unreachable.
 	frames:      HashMap<String, Option<Vec<u32>>>,
@@ -354,6 +357,7 @@ impl Driver {
 /// The name of what `op` asks, for the log (never its payload).
 const fn op_kind(op: &WebCall) -> &'static str {
 	match op {
+		WebCall::Find { .. } => "find",
 		WebCall::Eval { .. } => "eval",
 		WebCall::Capture { .. } => "capture",
 		WebCall::Pdf => "pdf",
@@ -447,6 +451,10 @@ impl Inner {
 		self.run(&isolated, None, WebWorld::Isolated, |_| {});
 		let data = self.data();
 		let (glib, view, manager) = (self.glib, self.view, self.manager);
+		// SAFETY: the live view owns its find controller.
+		let find = unsafe { (self.api.webkit_web_view_get_find_controller)(view) };
+		connect!(glib, find, c"found-text", found as unsafe extern "C" fn(_, _, _), data);
+		connect!(glib, find, c"failed-to-find-text", not_found as unsafe extern "C" fn(_, _), data);
 		connect!(
 			glib,
 			manager,
@@ -676,6 +684,15 @@ impl Inner {
 		tracing::debug!(call, kind = op_kind(&op), "web call");
 		let done = Some(Ok(WebAnswer::Done));
 		match op {
+			WebCall::Find { text, backwards } => {
+				let mut drive = self.drive.borrow_mut();
+				drive.find.push_back((call, text, backwards));
+				if drive.find.len() == 1 {
+					drop(drive);
+					self.find_next();
+				}
+				None
+			},
 			WebCall::Eval { function, args, world, frame } => {
 				self.eval(call, &function, &args, world, frame)
 			},
@@ -773,6 +790,54 @@ impl Inner {
 				self.drive.borrow_mut().insecure = insecure;
 				done
 			},
+		}
+	}
+
+	/// Starts the next queued find, or clears the last one's highlights.
+	fn find_next(&self) {
+		/// `WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE | WEBKIT_FIND_OPTIONS_WRAP_AROUND`.
+		const CASE_INSENSITIVE_WRAP: c_uint = 1 | 16;
+		loop {
+			let Some((call, text, backwards)) = self.drive.borrow().find.front().cloned() else {
+				return;
+			};
+			// SAFETY: a live view owns its find controller.
+			let controller = unsafe { (self.api.webkit_web_view_get_find_controller)(self.view) };
+			if text.is_empty() {
+				// SAFETY: as above; ending a search that never ran is a no-op.
+				unsafe { (self.api.webkit_find_controller_search_finish)(controller) };
+				self.drive.borrow_mut().find.pop_front();
+				self.answer(call, Ok(WebAnswer::Done));
+				continue;
+			}
+			// SAFETY: as above; WebKit copies the text and reports the result
+			// later through `found-text` / `failed-to-find-text`.
+			unsafe {
+				match backwards {
+					Some(true) => (self.api.webkit_find_controller_search_previous)(controller),
+					Some(false) => (self.api.webkit_find_controller_search_next)(controller),
+					None => {
+						let text = glib::c_string(&text);
+						(self.api.webkit_find_controller_search)(
+							controller,
+							text.as_ptr(),
+							CASE_INSENSITIVE_WRAP,
+							c_uint::MAX,
+						);
+					},
+				}
+			}
+			return;
+		}
+	}
+
+	/// The front find's result: `count` matches.
+	fn found(&self, count: c_uint) {
+		let finished = self.drive.borrow_mut().find.pop_front();
+		if let Some((call, ..)) = finished {
+			let count = usize::try_from(count).unwrap_or(usize::MAX);
+			self.answer(call, Ok(WebAnswer::Find { count, current: None }));
+			self.find_next();
 		}
 	}
 
@@ -1454,6 +1519,7 @@ impl Inner {
 		// references released.
 		unsafe {
 			self.glib.disconnect_data(self.view, data);
+			self.glib.disconnect_data((self.api.webkit_web_view_get_find_controller)(self.view), data);
 			self.glib.disconnect_data(self.manager, data);
 			if !self.source.is_null() {
 				self.glib.disconnect_data(self.source, data);
@@ -1485,6 +1551,18 @@ impl Inner {
 				.unregister_handler(self.manager, &name, in_world.then_some(world.as_c_str()));
 		}
 	}
+}
+
+/// `WebKitFindController::found-text`.
+unsafe extern "C" fn found(_: *mut c_void, count: c_uint, data: *mut c_void) {
+	// SAFETY: connected with the driver's data while it lives.
+	unsafe { inner(data) }.found(count);
+}
+
+/// `WebKitFindController::failed-to-find-text`.
+unsafe extern "C" fn not_found(_: *mut c_void, data: *mut c_void) {
+	// SAFETY: connected with the driver's data while it lives.
+	unsafe { inner(data) }.found(0);
 }
 
 /// The driver a handler's data is.

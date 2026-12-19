@@ -31,6 +31,7 @@
 //! | `allow` | `hosts` (array or `null`) | `{}` |
 //! | `credentials` | `username`, `password` (both absent: clear) | `{}` |
 //! | `insecure` | `value` | `{}` |
+//! | `find` | `text` (empty: end the search), `backwards`? (absent: a new query from the top; `true`/`false`: the previous/next match) | `{"count", "current"}` where the engine counts (`current` 1-based or `null`), else `{}` |
 //!
 //! An app's browser executor may add the following app-level operations (not
 //! accepted by [`parse_call`]); their evals use the isolated world and `act`
@@ -257,6 +258,10 @@ pub fn parse_call(op: &Json) -> Result<WebCall, String> {
 			})
 		},
 		"insecure" => WebCall::Insecure(bool_field(op, "value")?),
+		"find" => WebCall::Find {
+			text:      str_field(op, "text")?.to_owned(),
+			backwards: op.get("backwards").and_then(Json::as_bool),
+		},
 		other => return Err(stencil_i18n::tr!("call.unknown", other = format!("{other:?}"))),
 	})
 }
@@ -266,6 +271,7 @@ pub fn parse_call(op: &Json) -> Result<WebCall, String> {
 pub fn answer_json(answer: WebAnswer) -> Json {
 	match answer {
 		WebAnswer::Done | WebAnswer::Value(None) => json!({}),
+		WebAnswer::Find { count, current } => json!({ "count": count, "current": current }),
 		WebAnswer::Value(Some(text)) => {
 			json!({ "value": serde_json::from_str::<Json>(&text).unwrap_or(Json::String(text)) })
 		},
@@ -563,6 +569,23 @@ fn opt_f64(value: &Json, key: &str) -> Result<Option<f64>, String> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// `find` without `backwards` is a new search, with it a step; its
+	/// answer carries the engine's count.
+	#[test]
+	fn find_parses_a_search_and_a_step() {
+		let find = |backwards| WebCall::Find { text: String::from("lock"), backwards };
+		assert_eq!(parse_call(&json!({ "op": "find", "text": "lock" })), Ok(find(None)));
+		assert_eq!(
+			parse_call(&json!({ "op": "find", "text": "lock", "backwards": true })),
+			Ok(find(Some(true)))
+		);
+		assert!(parse_call(&json!({ "op": "find" })).is_err());
+		assert_eq!(
+			answer_json(WebAnswer::Find { count: 3, current: None }),
+			json!({ "count": 3, "current": null })
+		);
+	}
 
 	#[test]
 	fn calls_parse_with_their_defaults_and_refuse_bad_fields() {

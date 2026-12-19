@@ -476,6 +476,13 @@ impl Driver {
 		// arguments; completion blocks are copied by WebKit and called on
 		// the main thread.
 		match op {
+			WebCall::Find { text, backwards } => {
+				let target = target();
+				crate::webcall::wk_find(&web, &text, backwards, move |answer| {
+					target.report(WebViewEvent::Answer { call, result: Ok(answer) });
+				});
+				None
+			},
 			WebCall::Eval { function, args, world: in_world, frame } => {
 				let frame = match frame {
 					None => None,

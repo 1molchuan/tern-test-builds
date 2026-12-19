@@ -573,6 +573,19 @@ pub enum BrowserAction {
 	/// view already shows it; hosts keeping the pages apply it to theirs
 	/// ([`Tabs::edit`]) and show the result.
 	EditTabs(TabEdit),
+	/// The user dragged tab `tab` of this view onto another view allowing
+	/// transfers ([`BrowserView::allow_transfers`]): into a gap of its strip,
+	/// or onto its toolbar while it shows one page. Hosts move the tab
+	/// ([`Tabs::transfer`]), and its live page with [`Browser::adopt`] when
+	/// it goes whole, then show both views' tabs.
+	Transfer {
+		/// The source tab's key.
+		tab: u64,
+		/// The receiving view's root.
+		to: NodeId,
+		/// The gap, from zero through the receiving tab count.
+		at: usize,
+	},
 	/// The user typed this into the address field, text that may go out to
 	/// the policy's suggestion service ([`BrowserPolicy`]): hosts that reach
 	/// it fetch the searches it predicts ([`BrowserPolicy::predict_url`],
@@ -653,6 +666,26 @@ impl Browser {
 		f: impl FnOnce(&mut Document, &mut BrowserView) -> R,
 	) -> Option<R> {
 		with_view(doc, self.root, f)
+	}
+
+	/// Reparents a live tab after [`Tabs::transfer`] in the same store and
+	/// route, before showing the updated models. The page's node is still
+	/// the same native view, with its history and form state intact.
+	pub fn adopt(self, ui: &mut Document, from: Self, key: u64, new: u64) {
+		self.with(ui, |ui, target| {
+			from.with(ui, |ui, source| {
+				let at = source.views.iter().position(|tab| tab.key == key)?;
+				let mut tab = source.views.remove(at);
+				tab.key = new;
+				ui.set_state(tab.el, TabOwner(target.root, new));
+				ui.append(target.pages, tab.el);
+				ui.insert_before(target.strip, tab.head, Some(target.strip_add));
+				ui.append(target.tiles, tab.tile);
+				ui.set_web_frozen(tab.el, target.frozen || tab.preview.is_some());
+				target.views.push(tab);
+				Some(())
+			});
+		});
 	}
 
 	/// Lists `queries`, the searches predicted for `text`
@@ -752,11 +785,21 @@ pub struct BrowserView {
 	views:     Vec<TabView>,
 	/// A tab pressed in the strip ([`press_tab`]).
 	drag:      Option<Drag>,
+	/// Another view may exchange tabs with this one.
+	transfers: bool,
 	/// The images of the icon addresses pages reported, as the host loaded
 	/// them ([`BrowserView::show_icon`]; empty: it could not).
 	icons:     HashMap<String, String>,
 	/// The icon addresses asked of the host ([`BrowserAction::FetchIcon`]).
 	fetching:  HashSet<String>,
+}
+
+/// On the page element: handlers and timers follow the tab between views.
+#[derive(Clone, Copy)]
+struct TabOwner(NodeId, u64);
+
+fn owner(doc: &Document, el: NodeId) -> TabOwner {
+	*doc.state::<TabOwner>(el).expect("mounted browser page")
 }
 
 /// What a browser view keeps of one of its tabs: its page area, its tab in
@@ -840,6 +883,8 @@ struct Drag {
 	/// The pointer's distance from the tab's left edge as pressed (window
 	/// px).
 	grab: f32,
+	/// The destination strip's gap indicator, if outside this strip.
+	mark: Option<NodeId>,
 }
 
 /// A kept still standing in for a page until its first frame
@@ -1053,8 +1098,8 @@ impl BrowserView {
 		ui.on_event(grid_done, EventKind::Click, move |doc, _| overview(doc, root, false));
 		ui.on_event(strip, EventKind::DblClick, move |doc, ev| strip_click(doc, root, ev));
 		ui.on_event(strip, EventKind::PointerMove, move |doc, ev| drag_tab(doc, root, ev));
-		ui.on_event(strip, EventKind::PointerUp, move |doc, _| drop_tab(doc, root));
-		ui.on_event(strip, EventKind::PointerCancel, move |doc, _| drop_tab(doc, root));
+		ui.on_event(strip, EventKind::PointerUp, move |doc, ev| drop_tab(doc, root, Some(&*ev)));
+		ui.on_event(strip, EventKind::PointerCancel, move |doc, _| drop_tab(doc, root, None));
 		// The field and list present as everywhere; the view decides what
 		// their input, keys and choices do.
 		let field = TextField::<()>::default()
@@ -1116,6 +1161,7 @@ impl BrowserView {
 			tabs,
 			views: Vec::new(),
 			drag: None,
+			transfers: false,
 			icons: HashMap::default(),
 			fetching: HashSet::default(),
 		};
@@ -1191,6 +1237,14 @@ impl BrowserView {
 			let old = std::mem::replace(&mut self.tabs, tabs.clone());
 			self.render(ui, &old);
 		}
+	}
+
+	/// Lets tabs move between this view and other views that allow it
+	/// (hosts showing two side by side): a tab dragged off the strip
+	/// onto another's strip, or onto the toolbar of one showing a single
+	/// page, goes there ([`BrowserAction::Transfer`]).
+	pub const fn allow_transfers(&mut self, on: bool) {
+		self.transfers = on;
 	}
 
 	/// Shows the profile button for the store the pages keep their data in,
@@ -1283,7 +1337,7 @@ impl BrowserView {
 		self.frozen = false;
 		ui.remove_class(self.root, "frozen");
 		for tab in &self.views {
-			tab.settle(ui, self.root, false);
+			tab.settle(ui, false);
 		}
 	}
 
@@ -1374,7 +1428,6 @@ impl BrowserView {
 	/// there goes with its web view, a new one mounts, and a page sent
 	/// somewhere draws its address's kept still until its first frame.
 	fn render(&mut self, ui: &mut Document, old: &Tabs) {
-		let root = self.root;
 		let tabs = &self.tabs;
 		for gone in self.views.extract_if(.., |t| tabs.get(t.key).is_none()) {
 			gone.close(ui);
@@ -1388,7 +1441,7 @@ impl BrowserView {
 		for &key in &fresh {
 			let mut tab = TabView::mount(ui, self, key);
 			if let Some(page) = self.tabs.get(key) {
-				tab.render(ui, root, page, None, self.frozen);
+				tab.render(ui, page, None, self.frozen);
 			}
 			self.views.push(tab);
 		}
@@ -1396,9 +1449,11 @@ impl BrowserView {
 		for tab in &mut self.views {
 			if let Some(page) = self.tabs.get(tab.key)
 				&& !fresh.contains(&tab.key)
-				&& old.get(tab.key) != Some(page)
+				// An adopted tab already shows its page in the live view.
+				&& let Some(previous) = old.get(tab.key)
+				&& previous != page
 			{
-				tab.render(ui, root, page, old.get(tab.key), frozen);
+				tab.render(ui, page, Some(previous), frozen);
 			}
 		}
 		self.views.sort_by_key(|t| self.tabs.index(t.key));
@@ -1651,7 +1706,11 @@ impl TabView {
 			</div>
 		);
 		IconHandle::mount(Icon::Globe, ui, p_icon);
-		ui.on_event(p_root, EventKind::Native, move |doc, ev| reported(doc, root, key, ev));
+		ui.set_state(p_root, TabOwner(root, key));
+		ui.on_event(p_root, EventKind::Native, move |doc, ev| {
+			let TabOwner(root, key) = owner(doc, p_root);
+			reported(doc, root, key, ev);
+		});
 		let h_root = ui.create(Tag::Div);
 		ui.insert_before(view.strip, h_root, Some(view.strip_add));
 		let mut h_icon = NodeId::default();
@@ -1666,9 +1725,15 @@ impl TabView {
 		);
 		IconHandle::mount(Icon::Globe, ui, h_icon);
 		IconHandle::mount(Icon::X, ui, h_x);
-		ui.on_event(h_root, EventKind::PointerDown, move |doc, ev| press_tab(doc, root, key, ev));
+		ui.on_event(h_root, EventKind::PointerDown, move |doc, ev| {
+			let TabOwner(root, key) = owner(doc, p_root);
+			press_tab(doc, root, key, ev);
+		});
 		ui.on_event(h_x, EventKind::PointerDown, |_, ev| ev.stop());
-		ui.on_event(h_x, EventKind::Click, move |doc, _| edit_tabs(doc, root, TabEdit::Close(key)));
+		ui.on_event(h_x, EventKind::Click, move |doc, _| {
+			let TabOwner(root, key) = owner(doc, p_root);
+			edit_tabs(doc, root, TabEdit::Close(key));
+		});
 		let t_root = ui.create(Tag::Div);
 		ui.append(view.tiles, t_root);
 		let mut t_icon = NodeId::default();
@@ -1689,10 +1754,14 @@ impl TabView {
 		);
 		IconHandle::mount(Icon::Globe, ui, t_icon);
 		IconHandle::mount(Icon::X, ui, t_x);
-		ui.on_event(t_root, EventKind::Click, move |doc, _| pick_tile(doc, root, key));
+		ui.on_event(t_root, EventKind::Click, move |doc, _| {
+			let TabOwner(root, key) = owner(doc, p_root);
+			pick_tile(doc, root, key);
+		});
 		ui.on_event(t_x, EventKind::PointerDown, |_, ev| ev.stop());
 		ui.on_event(t_x, EventKind::Click, move |doc, ev| {
 			ev.stop();
+			let TabOwner(root, key) = owner(doc, p_root);
 			edit_tabs(doc, root, TabEdit::Close(key));
 		});
 		let drawn = Drawn::default();
@@ -1742,7 +1811,6 @@ impl TabView {
 	fn render(
 		&mut self,
 		ui: &mut Document,
-		root: NodeId,
 		page: &Page,
 		was: Option<&Page>,
 		frozen: bool,
@@ -1785,7 +1853,7 @@ impl TabView {
 			self.hint_shut = false;
 		}
 		if sent {
-			self.recall(ui, root, page, frozen);
+			self.recall(ui, page, frozen);
 		}
 	}
 
@@ -1795,8 +1863,8 @@ impl TabView {
 	/// [`PAINT_WAIT_MS`] after it loaded), at most [`PREVIEW_MS`]. The web
 	/// view keeps out of sight meanwhile: it shows another page's frame (a
 	/// new one, its empty document's, white).
-	fn recall(&mut self, ui: &mut Document, root: NodeId, page: &Page, frozen: bool) {
-		self.end_preview(ui, root, frozen);
+	fn recall(&mut self, ui: &mut Document, page: &Page, frozen: bool) {
+		self.end_preview(ui, frozen);
 		self.asked.clone_from(&page.url);
 		self.arrived = None;
 		self.scroll_y = 0.0;
@@ -1817,21 +1885,22 @@ impl TabView {
 		self.drawn.set(Some((img, size)));
 		ui.mark_paint(self.snap);
 		tracing::debug!(width = size[0], height = size[1], "browser still recalled");
-		let key = self.key;
-		ui.after_for(self.el, PREVIEW_MS, move |doc| {
-			end_preview(doc, root, key, n, "outlasted its wait");
+		let el = self.el;
+		ui.after_for(el, PREVIEW_MS, move |doc| {
+			end_preview(doc, el, n, "outlasted its wait");
 		});
 	}
 
 	/// Ends the preview ([`Self::recall`]): the page shows instead, from
 	/// the next frame, and the still goes the frame after.
-	fn end_preview(&mut self, ui: &mut Document, root: NodeId, frozen: bool) {
+	fn end_preview(&mut self, ui: &mut Document, frozen: bool) {
 		let Some(preview) = self.preview.take() else {
 			return;
 		};
-		self.settle(ui, root, frozen);
-		let (key, el, img) = (self.key, self.el, preview.key);
+		self.settle(ui, frozen);
+		let (el, img) = (self.el, preview.key);
 		ui.after_for(el, RELEASE_MS, move |doc| {
+			let TabOwner(root, key) = owner(doc, el);
 			with_tab(doc, root, key, |ui, tab, _, _| {
 				if tab.drawn.get().is_some_and(|(drawn, _)| drawn == img) {
 					tab.drawn.set(None);
@@ -1846,13 +1915,14 @@ impl TabView {
 	/// out of sight for a freeze or a preview, and drops the still the frame
 	/// after, once the page shows (a page covered meanwhile keeps it: its
 	/// cover draws it).
-	fn settle(&self, ui: &mut Document, root: NodeId, frozen: bool) {
+	fn settle(&self, ui: &mut Document, frozen: bool) {
 		if frozen || self.preview.is_some() {
 			return;
 		}
 		ui.set_web_frozen(self.el, false);
-		let key = self.key;
-		ui.after_for(self.el, RELEASE_MS, move |doc| {
+		let el = self.el;
+		ui.after_for(el, RELEASE_MS, move |doc| {
+			let TabOwner(root, key) = owner(doc, el);
 			with_tab(doc, root, key, |ui, tab, _, frozen| {
 				if !frozen && tab.preview.is_none() && !ui.web_slot(tab.el).is_some_and(|s| s.covered) {
 					ui.release_web_still(tab.el);
@@ -1890,16 +1960,16 @@ impl TabView {
 
 	/// The page finished loading at `url`: its still is kept [`CAPTURE_MS`]
 	/// later, should it still show then ([`Self::keepable`]).
-	fn loaded(&mut self, ui: &mut Document, root: NodeId, url: &str) {
+	fn loaded(&mut self, ui: &mut Document, url: &str) {
 		if self.arrived.is_none() {
 			self.arrived = Some(url.to_owned());
 		}
-		let key = self.key;
+		let el = self.el;
 		// A host that never says the page's first frame shows: it has
 		// once it loaded and drew.
 		if let Some(Preview { n, .. }) = self.preview {
 			ui.after_for(self.el, PAINT_WAIT_MS, move |doc| {
-				end_preview(doc, root, key, n, "ended after the load");
+				end_preview(doc, el, n, "ended after the load");
 			});
 		}
 		self.loads += 1;
@@ -1908,6 +1978,7 @@ impl TabView {
 		}
 		let n = self.loads;
 		ui.after_for(self.el, CAPTURE_MS, move |doc| {
+			let TabOwner(root, key) = owner(doc, el);
 			with_tab(doc, root, key, |ui, tab, page, _| {
 				if tab.loads == n && tab.keepable(ui, page) {
 					ui.web_capture(tab.el);
@@ -1920,7 +1991,7 @@ impl TabView {
 	/// host restarting), unless it ended [`RETRIES`] times in a row; a page
 	/// that stayed up [`RETRY_RESET_MS`] since it loaded starts the count
 	/// again. The card says it reloads meanwhile.
-	fn schedule_retry(&mut self, ui: &mut Document, root: NodeId) {
+	fn schedule_retry(&mut self, ui: &mut Document) {
 		if self
 			.up_since
 			.take()
@@ -1935,8 +2006,9 @@ impl TabView {
 			return;
 		};
 		self.crashes += 1;
-		let key = self.key;
-		self.retry = Some(ui.after_for(self.el, ms, move |doc| {
+		let el = self.el;
+		self.retry = Some(ui.after_for(el, ms, move |doc| {
+			let TabOwner(root, key) = owner(doc, el);
 			with_tab(doc, root, key, |ui, tab, _, _| {
 				if tab.retry.take().is_some() {
 					ui.web_nav(tab.el, WebNav::Reload);
@@ -2236,13 +2308,46 @@ fn press_tab(doc: &mut Document, root: NodeId, key: u64, ev: &mut Event) {
 					return;
 				};
 				let grab = x - ui.rect(head).raw().x;
-				let arm = Arm::new(Vec2::new(x, y), DRAG_PX, Axis::Horizontal);
-				view.drag = Some(Drag { key, arm, grab });
+				let axis = if view.transfers { Axis::Both } else { Axis::Horizontal };
+				let arm = Arm::new(Vec2::new(x, y), DRAG_PX, axis);
+				view.drag = Some(Drag { key, arm, grab, mark: None });
 				ui.set_pointer_capture(view.strip);
 			});
 		},
 		_ => {},
 	}
+}
+
+/// Where a tab dragged out of view `root` lands under the pointer (hit
+/// tested: the capture holds the events): another view allowing transfers,
+/// the gap in its strip and the strip element after the gap, or, over the
+/// toolbar of one showing no strip, its end and that toolbar.
+fn destination(doc: &Document, root: NodeId, ev: &Event) -> Option<(NodeId, usize, NodeId)> {
+	let hit = doc.hit_test(ev.x, ev.y)?;
+	let part = doc
+		.closest(hit, ".kit-web-tabs")
+		.or_else(|| doc.closest(hit, ".kit-web-bar"))?;
+	let to = doc.parent(part).filter(|&node| node != root)?;
+	let view = view_ref(doc, to).filter(|view| view.transfers)?;
+	if part == view.bar {
+		return (view.tabs.len() == 1).then_some((to, 1, view.bar));
+	}
+	let at = view
+		.views
+		.iter()
+		.position(|tab| {
+			let r = doc.rect_now(tab.head).raw();
+			ev.x < r.x + r.w / 2.0
+		})
+		.unwrap_or(view.views.len());
+	Some((to, at, view.views.get(at).map_or(view.strip_add, |t| t.head)))
+}
+
+/// Marks drop place `node` ([`destination`]): the strip element after the
+/// gap makes room, a toolbar lights up.
+fn mark_drop(doc: &mut Document, node: NodeId, on: bool) {
+	let class = if doc.has_class(node, "kit-web-bar") { "drop-into" } else { "drop-before" };
+	doc.toggle_class(node, class, on);
 }
 
 /// The pointer moving over the view's strip with a tab pressed: past
@@ -2255,6 +2360,21 @@ fn drag_tab(doc: &mut Document, root: NodeId, ev: &Event) {
 			let drag = view.drag.as_mut()?;
 			if !drag.arm.advance(Vec2::new(x, ev.y)) {
 				return None;
+			}
+			if view.transfers {
+				let mark = destination(ui, root, ev).map(|(_, _, node)| node);
+				if mark != drag.mark {
+					if let Some(old) = drag.mark.filter(|&old| ui.contains(old)) {
+						mark_drop(ui, old, false);
+					}
+					if let Some(node) = mark {
+						mark_drop(ui, node, true);
+					}
+					drag.mark = mark;
+				}
+				if ui.closest(ui.hit_test(ev.x, ev.y)?, ".kit-web-tabs") != Some(view.strip) {
+					return None;
+				}
 			}
 			let (key, grab) = (drag.key, drag.grab);
 			let at = view.tabs.index(key)?;
@@ -2323,16 +2443,24 @@ fn drag_tab(doc: &mut Document, root: NodeId, ev: &Event) {
 
 /// The press on a tab of the view's strip ended: a dragged tab settles
 /// into its place.
-fn drop_tab(doc: &mut Document, root: NodeId) {
-	with_view(doc, root, |ui, view| {
-		let Some(drag) = view.drag.take() else {
-			return;
-		};
-		if let Some(tab) = view.views.iter().find(|t| t.key == drag.key) {
-			ui.remove_class(tab.head, "drag");
-			ui.style(tab.head).clear(P::Transform);
+fn drop_tab(doc: &mut Document, root: NodeId, ev: Option<&Event>) {
+	let transfer = with_view(doc, root, |ui, view| {
+		let drag = view.drag.take()?;
+		if let Some(old) = drag.mark.filter(|&old| ui.contains(old)) {
+			mark_drop(ui, old, false);
 		}
+		let tab = view.views.iter().find(|t| t.key == drag.key)?;
+		ui.remove_class(tab.head, "drag");
+		ui.style(tab.head).clear(P::Transform);
+		if !view.transfers || !drag.arm.active() {
+			return None;
+		}
+		let (to, at, _) = destination(ui, root, ev?)?;
+		Some(BrowserAction::Transfer { tab: drag.key, to, at })
 	});
+	if let Some(Some(action)) = transfer {
+		doc.emit(root, action);
+	}
 }
 
 /// The security key note's close button: hidden until the shown page asks
@@ -2651,7 +2779,7 @@ fn reported(doc: &mut Document, root: NodeId, key: u64, ev: &Event) {
 		},
 		// The page's own frame shows now: the still standing in goes.
 		WebEvent::Painted | WebEvent::Failed(_) => {
-			with_tab(doc, root, key, |ui, tab, _, frozen| tab.end_preview(ui, root, frozen));
+			with_tab(doc, root, key, |ui, tab, _, frozen| tab.end_preview(ui, frozen));
 			page_event(doc, root, key, event);
 		},
 		WebEvent::Scrolled { y, .. } => {
@@ -2660,8 +2788,8 @@ fn reported(doc: &mut Document, root: NodeId, key: u64, ev: &Event) {
 		},
 		WebEvent::Gone(_) => {
 			with_tab(doc, root, key, |ui, tab, _, frozen| {
-				tab.end_preview(ui, root, frozen);
-				tab.schedule_retry(ui, root);
+				tab.end_preview(ui, frozen);
+				tab.schedule_retry(ui);
 			});
 			page_event(doc, root, key, event);
 		},
@@ -2669,7 +2797,7 @@ fn reported(doc: &mut Document, root: NodeId, key: u64, ev: &Event) {
 			with_tab(doc, root, key, |ui, tab, page, _| {
 				if *p >= 1.0 {
 					tab.up_since = Some(ui.now);
-					tab.loaded(ui, root, &page.url);
+					tab.loaded(ui, &page.url);
 				} else if let Some(timer) = tab.retry.take() {
 					// A load started: the pending reload is moot.
 					ui.cancel_timer_for(tab.el, timer);
@@ -2699,11 +2827,12 @@ fn want_icon(doc: &mut Document, root: NodeId, key: u64) {
 
 /// Ends preview `n` of the view's tab `key` ([`TabView::recall`]) if it
 /// still shows, logging `why`.
-fn end_preview(doc: &mut Document, root: NodeId, key: u64, n: u64, why: &str) {
+fn end_preview(doc: &mut Document, el: NodeId, n: u64, why: &str) {
+	let TabOwner(root, key) = owner(doc, el);
 	with_tab(doc, root, key, |ui, tab, _, frozen| {
 		if tab.preview.is_some_and(|p| p.n == n) {
 			tracing::debug!(why, "browser still ended");
-			tab.end_preview(ui, root, frozen);
+			tab.end_preview(ui, frozen);
 		}
 	});
 }
@@ -3469,6 +3598,35 @@ mod tests {
 		page.navigate("https://example.com");
 		assert_eq!(page.url, "https://example.com");
 		assert!(page.back, "history stays");
+	}
+
+	/// A tab dropped on another view in the same store moves its page
+	/// element there (its web view, history and all), and each view then
+	/// shows the tabs its host gives it.
+	#[test]
+	fn an_adopted_tab_keeps_its_web_view_in_the_other_view() {
+		let mut ui = Document::new();
+		crate::install(&mut ui, &[&crate::testing::GEIST]);
+		ui.set_viewport(900.0, 600.0, 1.0);
+		let body = ui.body();
+		let mut from_tabs = Tabs::new(Page::new(String::from("https://a.dev/")));
+		let b = from_tabs.open(Page::new(String::from("https://b.dev/")), None);
+		let mut to_tabs = Tabs::new(Page::new(String::from("https://c.dev/")));
+		let from = BrowserView::mount(&mut ui, body, from_tabs.clone());
+		let to = BrowserView::mount(&mut ui, body, to_tabs.clone());
+		ui.update(0.0);
+		let page = from.page(&ui).expect("b shows");
+		let (new, whole) = from_tabs.transfer(b, &mut to_tabs, 1, true).expect("b is open");
+		assert!(whole, "same store, same route");
+		to.adopt(&mut ui, from, b, new);
+		from.with(&mut ui, |ui, view| view.show(ui, &from_tabs));
+		to.with(&mut ui, |ui, view| view.show(ui, &to_tabs));
+		ui.update(0.0);
+		assert_eq!(to.page(&ui), Some(page), "the same element, so the same web view");
+		assert_eq!(ui.web_slot(page).map(|s| s.url.as_str()), Some("https://b.dev/"));
+		let left = from.page(&ui).expect("a shows");
+		assert_eq!(ui.web_slot(left).map(|s| s.url.as_str()), Some("https://a.dev/"));
+		assert_eq!(to.view(&ui).map(|v| v.tabs().len()), Some(2));
 	}
 
 	/// The host decides where the address field leads: an address it

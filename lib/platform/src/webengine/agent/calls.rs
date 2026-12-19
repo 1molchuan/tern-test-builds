@@ -19,6 +19,8 @@ pub enum Answers {
 	Done,
 	/// [`WebAnswer::Value`].
 	Value,
+	/// The native `window.find` result.
+	Find,
 	/// [`WebAnswer::Image`] of this MIME type.
 	Image(&'static str),
 	/// [`WebAnswer::Cookies`].
@@ -36,6 +38,15 @@ pub type Op = (&'static str, Json, Answers);
 pub fn op(call: WebCall) -> Result<Op, String> {
 	let done = |name, fields| Ok((name, fields, Answers::Done));
 	match call {
+		WebCall::Find { text, backwards } => Ok((
+			"eval",
+			json!({
+				"function": crate::webcall::FIND_SCRIPT,
+				"args": [text, backwards],
+				"world": world_name(WebWorld::Isolated),
+			}),
+			Answers::Find,
+		)),
 		WebCall::Eval { function, args, world, frame } => {
 			let args: Json = serde_json::from_str(&args)
 				.ok()
@@ -112,6 +123,11 @@ pub fn op(call: WebCall) -> Result<Op, String> {
 pub fn answer(answers: Answers, value: &Json) -> Result<WebAnswer, String> {
 	match answers {
 		Answers::Done => Ok(WebAnswer::Done),
+		Answers::Find => match value.get("value").and_then(Json::as_bool) {
+			Some(true) => Ok(WebAnswer::Done),
+			Some(false) => Ok(WebAnswer::Find { count: 0, current: None }),
+			None => Err(String::from("find: no result")),
+		},
 		Answers::Value => Ok(WebAnswer::Value(value.get("value").map(Json::to_string))),
 		Answers::Image(mime) => {
 			let data = value

@@ -278,6 +278,7 @@ in parentheses are optional.
 | `webcall <selector> {"op":"allow"[,"hosts":<array\|null>]}` | Sets or clears the allowed-host list. |
 | `webcall <selector> {"op":"credentials"[,"username":<string>,"password":<string>]}` | Sets authentication credentials; both absent/null clears them, only one fails. |
 | `webcall <selector> {"op":"insecure","value":<bool>}` | Changes insecure-connection permission. |
+| `webcall <selector> {"op":"find","text":<string>[,"backwards":<bool>]}` | Finds `text` (any case, wrapping) with the engine's find: without `backwards` a new search from the top, with it the previous (`true`) or next (`false`) match; empty `text` ends the search. Returns `{count,current}` where the engine counts matches (`current` 1-based or null), else success. |
 
 Operations without a listed result return only success. Page input accepts:
 

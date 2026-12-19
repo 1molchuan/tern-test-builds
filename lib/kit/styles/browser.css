@@ -27,6 +27,10 @@
 	height: var(--kit-web-strip-h);
 	padding: 0 10px;
 	background: var(--bg-2);
+	/* Make room at the insertion gap on a drop from another strip. */
+	> .drop-before {
+		transform: translateX(10px);
+	}
 	&[hidden] {
 		display: none;
 	}
@@ -217,6 +221,10 @@
 	padding: 0 8px;
 	background: var(--bg-4);
 	box-shadow: inset 0 -1px 0 var(--l1);
+	/* a tab dragged from another view would land here (one page, no strip) */
+	&.drop-into {
+		background-image: linear-gradient(var(--accent-tint), var(--accent-tint));
+	}
 	/* Chrome's round buttons and icons */
 	.kit-web-btn {
 		width: 30px;
