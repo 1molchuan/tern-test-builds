@@ -2540,7 +2540,9 @@ fn sync(app: &mut Tern, change: Change) {
 			if exits.iter().any(|(id, _)| *id == v.id) {
 				ghosts.push((v.id, v.root));
 			} else {
-				ui.remove(v.root);
+				// A pane holds a whole transcript or file: its nodes' storage
+				// goes over the next frames, not inside this turn.
+				ui.discard(v.root);
 			}
 		}
 		keep
@@ -3708,7 +3710,7 @@ pub fn end_motion(app: &mut Tern) {
 		}
 	}
 	for ghost in motion.ghosts {
-		app.ui.remove(ghost);
+		app.ui.discard(ghost);
 	}
 	if motion.slide.is_some() {
 		app.ui.style(app.stage.root).clear(Property::ClipPath);

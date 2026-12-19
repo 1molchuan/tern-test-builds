@@ -19,6 +19,8 @@ versions (`src/changelog.rs`).
 - Math formulas with Korean, Chinese or other characters the math font lacks crashed Tern on Windows
 - Tern could freeze for seconds while many terminals, agents or hosts reported at once, such as after the session daemon restarted
 - Tern could freeze for seconds while restyling a large window, such as at launch, after switching tabs, or when showing something while hidden panes held many animations
+- Tern could freeze for seconds when closing panes with long chats or files, or when many panes closed at once after a remote connection dropped
+- Tern could freeze for seconds when a font, zoom or theme change laid out a large window again
 
 ## 0.9.61
 
