@@ -14,7 +14,8 @@ use std::{marker::PhantomData, rc::Rc};
 
 use stencil_math::Vec2;
 use stencil_ui::{
-	Document, Event, EventKind, Handle, Key, NodeId, Props, RetainedComponent, Sheet, Tag,
+	Document, Event, EventKind, Handle, Key, NodeId, PatchStyle, Props, RetainedComponent, Sheet,
+	Tag,
 	color::{Rgb8, Rgba},
 	css::{Length, Property},
 	sheet,
@@ -310,13 +311,13 @@ impl ColorSpectrumHandle {
 		set_recent_empty(doc, self, empty);
 	}
 
-	/// Appends a radio swatch with a CSS background and document action.
+	/// Appends a radio swatch with a background color and document action.
 	pub fn swatch(
 		self,
 		doc: &mut Document,
 		parent: NodeId,
 		label: &str,
-		background: &str,
+		background: impl PatchStyle<Property>,
 		button_class: &str,
 		chip_class: &str,
 		action: impl Fn(&mut Document) + 'static,
@@ -329,7 +330,7 @@ impl ColorSpectrumHandle {
 		doc.set_attr(button, "aria-checked", "false");
 		let chip = doc.create(Tag::Span);
 		spectrum_class(doc, chip, chip_class);
-		doc.style(chip).text(Property::Background, background);
+		doc.patch_property(chip, Property::BackgroundColor, background);
 		doc.append(button, chip);
 		doc.append(parent, button);
 		doc.set_attr(button, "data-preserve-focus", "");

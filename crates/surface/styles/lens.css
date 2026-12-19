@@ -594,6 +594,11 @@
 				.sf-ln.mk {
 					background: none;
 					box-shadow: none;
+					/* Diagnostics suppress the row's bound wash as well as its tone tint. */
+					&.wash {
+						background-color: transparent !important;
+						background-image: none !important;
+					}
 				}
 			}
 		}

@@ -109,7 +109,7 @@ use std::{
 use serde_json::{Value, json};
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
-use stencil_kit::motion::{Frame, frames, timing};
+use stencil_kit::motion::{Keyframe, timing};
 use stencil_markdown_view::OnImage;
 use stencil_math::{Size, Vec2};
 use stencil_term::{

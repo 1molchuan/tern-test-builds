@@ -35,7 +35,7 @@ use stencil_kit::{
 use stencil_math::{DVec2, Vec2};
 use stencil_path::PathBuilder;
 use stencil_ui::{
-	Document, Event, EventKind, Key, NodeId, PaintCx, Painted, Tag,
+	Bound, Document, Event, EventKind, Key, NodeId, PaintCx, Painted, Tag,
 	css::{Length, Position, Property as P, Transform, Value},
 	top_layer::{InputTrap, LayerTier},
 	ui,
@@ -45,12 +45,12 @@ use super::{
 	CanvasView, Inner,
 	chrome::{BRUSHES, ERASERS, INKS, dots, mark, same, title},
 	inner_of,
-	textedit::light_dark,
 };
 use crate::{
 	editor::{Command, EraseMode, StyleEdit, Tool},
 	ink::Brush,
 	model::{Color, Swatch},
+	theme::InkColor,
 };
 
 /// The band's center-line radius, design px.
@@ -374,11 +374,6 @@ fn hsl(h: f32, s: f32, l: f32) -> Rgba8 {
 	let m = l - c / 2.0;
 	let byte = |v: f32| ((v + m).clamp(0.0, 1.0) * 255.0).round() as u8;
 	Rgba8([byte(r), byte(g), byte(b), 255])
-}
-
-/// `color` as CSS `#rrggbb`.
-fn hex(Rgba8([r, g, b, _]): Rgba8) -> String {
-	format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 /// Appends an arc of radius `r` around `c` from screen angle `a0` to `a1`
@@ -1094,7 +1089,7 @@ fn colors_fly(doc: &mut Document, inner: &Inner) -> Colors {
 				doc,
 				picker.swatches,
 				&s.label(),
-				&light_dark(Color::Swatch(s)),
+				Bound(InkColor(Color::Swatch(s))),
 				"cv-sw",
 				"cv-chip",
 				move |doc| {
@@ -1351,7 +1346,7 @@ pub(super) fn sync(doc: &mut Document, inner: &Inner) {
 			Tool::Highlight => now.marker,
 			_ => continue,
 		};
-		doc.style(body).text(P::Color, &light_dark(ink));
+		doc.style(body).bind(P::Color, InkColor(ink));
 	}
 	let dim = |doc: &mut Document, node: NodeId, off: bool| {
 		doc.toggle_class(node, "dis", off);
@@ -1369,7 +1364,7 @@ pub(super) fn sync(doc: &mut Document, inner: &Inner) {
 	};
 	doc.set_attr(p.more, "title", more);
 	doc.style(p.dot)
-		.text(P::BackgroundColor, &light_dark(now.color));
+		.bind(P::BackgroundColor, InkColor(now.color));
 	let expand = |doc: &mut Document, node: NodeId, on: bool| {
 		doc.toggle_class(node, "on", on);
 		doc.set_attr(node, "aria-expanded", if on { "true" } else { "false" });
@@ -1424,14 +1419,21 @@ fn fill_recent(doc: &mut Document, cv_root: NodeId, c: &mut Colors, recent: &[Rg
 		doc.remove(node);
 	}
 	for &rgb in recent {
-		let name = tr!("chrome.custom_color", color = hex(rgb));
-		let node =
-			c.picker
-				.swatch(doc, c.picker.chips, &name, &hex(rgb), "cv-sw", "cv-chip", move |doc| {
-					if let Some(inner) = inner_of(doc, cv_root) {
-						pick(doc, &inner, Color::Rgba(rgb));
-					}
-				});
+		let color = rgb.rgb();
+		let name = tr!("chrome.custom_color", color = color.to_string());
+		let node = c.picker.swatch(
+			doc,
+			c.picker.chips,
+			&name,
+			Rgba::from(color),
+			"cv-sw",
+			"cv-chip",
+			move |doc| {
+				if let Some(inner) = inner_of(doc, cv_root) {
+					pick(doc, &inner, Color::Rgba(rgb));
+				}
+			},
+		);
 		c.shown.push((rgb, node));
 	}
 	// Its room is kept while empty, so the flyout never grows over the band.

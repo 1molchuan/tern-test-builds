@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use super::{
-	AnimControl, AnimKind, AnimPlayState, Direction, Fill, FramePolicy, KeyframeSpec, Pace, Timing,
+	AnimControl, AnimKind, AnimPlayState, Direction, Fill, FramePolicy, Keyframe, Pace, Timing,
 	restyled, tick,
 };
 use crate::{
@@ -79,7 +79,7 @@ impl Harness {
 		}
 	}
 
-	fn animate(&mut self, frames: Vec<KeyframeSpec>, timing: Timing) -> super::AnimId {
+	fn animate(&mut self, frames: Vec<Keyframe>, timing: Timing) -> super::AnimId {
 		self.doc.animate(self.node, frames, timing)
 	}
 }
@@ -94,8 +94,8 @@ fn style(decls: &[(P, &str)]) -> ComputedStyle {
 	s
 }
 
-fn opacity_frame(offset: Option<f32>, value: &str) -> KeyframeSpec {
-	KeyframeSpec { offset, easing: None, props: vec![(P::Opacity, value.to_owned())] }
+fn opacity_frame(value: f32) -> Keyframe {
+	Keyframe::new().set(P::Opacity, value)
 }
 
 #[track_caller]
@@ -415,7 +415,7 @@ fn a_finished_animation_retimed_while_paused_resumes_from_the_timeline() {
 fn waapi_even_offsets_pause_seek_and_finish() {
 	let mut h = Harness::new("");
 	h.restyle(style(&[]));
-	let frames = vec![opacity_frame(None, "0"), opacity_frame(None, "1"), opacity_frame(None, ".5")];
+	let frames = vec![opacity_frame(0.0), opacity_frame(1.0), opacity_frame(0.5)];
 	let id = h.animate(frames, Timing { duration: 1000.0, ..Timing::default() });
 	assert_eq!(h.opacity(), Some(0.0));
 	assert_eq!(h.doc.anim_duration(id), Some(1000.0));
@@ -451,7 +451,7 @@ fn document_seek_replays_pending_motion_but_keeps_paused_and_finished_times() {
 	let body = doc.body();
 	doc.append(body, node);
 	doc.update(0.0);
-	let id = doc.animate(node, vec![opacity_frame(None, "0"), opacity_frame(None, "1")], Timing {
+	let id = doc.animate(node, vec![opacity_frame(0.0), opacity_frame(1.0)], Timing {
 		duration: 1000.0,
 		fill: Fill::Both,
 		..Timing::default()
@@ -490,7 +490,7 @@ fn document_seek_replays_pending_motion_but_keeps_paused_and_finished_times() {
 fn a_deferred_start_holds_the_first_frame_until_two_ticks_pass() {
 	let mut h = Harness::new("");
 	h.restyle(style(&[]));
-	let frames = || vec![opacity_frame(None, "0"), opacity_frame(None, "1")];
+	let frames = || vec![opacity_frame(0.0), opacity_frame(1.0)];
 	let id = h.animate(frames(), Timing { duration: 100.0, ..Timing::default() });
 	h.doc.anim_defer_start(id);
 	// The frame paying for the change runs long: its time does not count.
@@ -516,10 +516,10 @@ fn new_keyframes_go_on_from_the_same_point_of_the_run() {
 	let mut h = Harness::new("");
 	h.restyle(style(&[]));
 	let timing = Timing { duration: 100.0, fill: Fill::Forwards, ..Timing::default() };
-	let id = h.animate(vec![opacity_frame(None, "0"), opacity_frame(None, ".4")], timing);
+	let id = h.animate(vec![opacity_frame(0.0), opacity_frame(0.4)], timing);
 	h.doc.anim_defer_start(id);
 	h.doc
-		.anim_set_keyframes(id, vec![opacity_frame(None, ".2"), opacity_frame(None, "1")]);
+		.anim_set_keyframes(id, vec![opacity_frame(0.2), opacity_frame(1.0)]);
 	assert_close(h.opacity(), 0.2);
 	h.at(40.0);
 	h.at(48.0);
@@ -527,7 +527,7 @@ fn new_keyframes_go_on_from_the_same_point_of_the_run() {
 	h.at(98.0);
 	assert_close(h.opacity(), 0.6);
 	h.doc
-		.anim_set_keyframes(id, vec![opacity_frame(None, "0"), opacity_frame(None, ".5")]);
+		.anim_set_keyframes(id, vec![opacity_frame(0.0), opacity_frame(0.5)]);
 	assert_close(h.opacity(), 0.25);
 	assert!(!h.at(148.0), "it still ends a duration after its start");
 	assert_eq!(h.doc.take_finished(), vec![id]);
@@ -539,8 +539,8 @@ fn waapi_fill_forwards_is_replaced_by_later_fill() {
 	let mut h = Harness::new("");
 	h.restyle(style(&[]));
 	let fill = |duration| Timing { duration, fill: Fill::Forwards, ..Timing::default() };
-	let a = h.animate(vec![opacity_frame(None, "0"), opacity_frame(None, ".4")], fill(100.0));
-	let b = h.animate(vec![opacity_frame(None, ".6"), opacity_frame(None, ".8")], fill(200.0));
+	let a = h.animate(vec![opacity_frame(0.0), opacity_frame(0.4)], fill(100.0));
+	let b = h.animate(vec![opacity_frame(0.6), opacity_frame(0.8)], fill(200.0));
 	h.at(150.0);
 	assert_close(h.opacity(), 0.75);
 	assert_eq!(h.doc.anim_state(a), Some(AnimPlayState::Finished));
@@ -554,6 +554,45 @@ fn waapi_fill_forwards_is_replaced_by_later_fill() {
 }
 
 #[test]
+fn inline_bindings_follow_the_theme_but_keyframes_snapshot_it_until_replaced() {
+	#[derive(Debug, PartialEq)]
+	struct Size;
+	impl std::fmt::Display for Size {
+		fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+			f.write_str("var(--size)")
+		}
+	}
+	impl css::Binding for Size {
+		fn resolve(&self, vars: &mut dyn css::Variables) -> Option<Value> {
+			vars.length("--size").map(Value::Length)
+		}
+	}
+
+	let mut doc = Document::new();
+	let parent = doc.body();
+	let node = doc.create(Tag::Div);
+	doc.append(parent, node);
+	doc.style(parent).var("--size", Length::Px(36.0));
+	doc.style(node).bind(P::Height, Size);
+	doc.update(0.0);
+
+	let frames = || vec![Keyframe::new().set(P::Width, 12), Keyframe::new().bind(P::Width, Size)];
+	let id = doc.animate(node, frames(), Timing {
+		duration: 100.0,
+		fill: Fill::Both,
+		..Timing::default()
+	});
+	doc.style(parent).var("--size", Length::Px(60.0));
+	doc.update(50.0);
+	let computed = &doc.node(node).style().computed;
+	assert_eq!(computed.px(P::Height, 0.0), 60.0);
+	assert_eq!(computed.px(P::Width, 0.0), 24.0);
+	doc.anim_set_keyframes(id, frames());
+	doc.update(50.0);
+	assert_eq!(doc.node(node).style().computed.px(P::Width, 0.0), 36.0);
+}
+
+#[test]
 fn waapi_neutral_keyframes_shorthands_and_vars() {
 	let mut h = Harness::new("@keyframes p { from { opacity: 0 } to { opacity: 1 } }");
 	let mut s = style(&[(P::Animation, "p 100ms linear infinite")]);
@@ -561,11 +600,7 @@ fn waapi_neutral_keyframes_shorthands_and_vars() {
 	h.restyle(s);
 	// The single keyframe at 50% animates from and to the underlying value,
 	// which here is the CSS animation beneath.
-	let dip = KeyframeSpec {
-		offset: Some(0.5),
-		easing: None,
-		props:  vec![(P::Opacity, "1".into()), (P::BorderRadius, "var(--r)".into())],
-	};
+	let dip = opacity_frame(1.0).at(0.5).text(P::BorderRadius, "var(--r)");
 	let id = h.animate(vec![dip], Timing { duration: 100.0, ..Timing::default() });
 	h.at(25.0);
 	// Underlying 0.25 at 25 ms, halfway to the keyframe value 1.
@@ -622,7 +657,7 @@ fn a_lifted_node_keeps_its_css_animations_when_reinserted_by_the_next_tick() {
 fn moving_a_node_keeps_waapi_animations() {
 	let mut h = Harness::new("");
 	h.restyle(style(&[]));
-	let id = h.animate(vec![opacity_frame(None, "0"), opacity_frame(None, "1")], Timing {
+	let id = h.animate(vec![opacity_frame(0.0), opacity_frame(1.0)], Timing {
 		duration: 100.0,
 		..Timing::default()
 	});
@@ -660,7 +695,7 @@ fn moved_node_does_not_transition_from_its_old_style() {
 fn removed_nodes_drop_their_animations() {
 	let mut h = Harness::new("");
 	h.restyle(style(&[]));
-	let id = h.animate(vec![opacity_frame(None, "0"), opacity_frame(None, "1")], Timing {
+	let id = h.animate(vec![opacity_frame(0.0), opacity_frame(1.0)], Timing {
 		duration: 100.0,
 		..Timing::default()
 	});
@@ -1142,7 +1177,7 @@ fn animations_lists_transitions_keyframes_and_waapi_effects_of_attached_elements
 	doc.update(0.0);
 	doc.add_class(t, "on");
 	doc.update(10.0);
-	let frames = || vec![opacity_frame(None, "0"), opacity_frame(None, "1")];
+	let frames = || vec![opacity_frame(0.0), opacity_frame(1.0)];
 	let waapi = doc.animate(t, frames(), Timing { duration: 500.0, ..Timing::default() });
 	doc.animate(gone, frames(), Timing { duration: 500.0, ..Timing::default() });
 	doc.detach(gone);
@@ -1433,11 +1468,10 @@ fn reduced_motion_reduces_animate_but_not_animate_exact() {
 	let mut h = Harness::new("");
 	h.doc.reduced_motion = true;
 	let frames = || {
-		vec![opacity_frame(None, "0"), KeyframeSpec {
-			offset: None,
-			easing: None,
-			props:  vec![(P::Opacity, "1".to_owned()), (P::Translate, "100px".to_owned())],
-		}]
+		vec![
+			opacity_frame(0.0),
+			opacity_frame(1.0).set(P::Translate, css::Transform::translate_x(Length::Px(100.0))),
+		]
 	};
 	let timing = Timing { duration: 1000.0, fill: Fill::Both, ..Timing::default() };
 	let reduced = h.animate(frames(), timing);

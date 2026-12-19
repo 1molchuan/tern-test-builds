@@ -1164,10 +1164,8 @@ fn draw_card(ui: &mut Document, parent: NodeId, drawn: &HashMap<&'static str, Va
 		ui.toggle_class(e, "auto", c.flag("auto"));
 		if let Some(dot) = c.str("dot") {
 			let d = el(ui, e, Tag::I, "pk-cdot");
-			ui.style(d).text(
-				P::Background,
-				&crate::tokens::fill_color(dot).unwrap_or_else(|| "var(--t3)".to_owned()),
-			);
+			ui.style(d)
+				.text(P::Background, crate::tokens::fill_color(dot).unwrap_or("var(--t3)"));
 		}
 		ui.append_text(e, c.str("text").unwrap_or_default());
 	}

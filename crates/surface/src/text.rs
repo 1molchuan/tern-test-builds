@@ -532,7 +532,7 @@ fn append_run(ui: &mut Document, parent: NodeId, spans: &[Span], i: usize) -> No
 	}
 	let el = ui.create(Tag::Span);
 	for class in &classes {
-		ui.add_class(el, &format!("sf-t-{class}"));
+		ui.add_class(el, tokens::class(class));
 	}
 	if let Some((before, after)) = icon_gaps(spans, i) {
 		if before {
@@ -561,7 +561,7 @@ fn append_run(ui: &mut Document, parent: NodeId, spans: &[Span], i: usize) -> No
 			crate::files::note(ui, el);
 		}
 	}
-	if let Some(color) = &theme {
+	if let Some(color) = theme {
 		ui.style(el).text(P::Color, color);
 	}
 	if classes.contains(&"key") && is_key_id(&span.t) {

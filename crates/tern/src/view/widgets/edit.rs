@@ -26,7 +26,7 @@ use stencil_i18n::tr;
 use stencil_kit::{
 	Segmented, SegmentedAction,
 	drag::{self, Arm, Axis},
-	motion::{self, FlipMotion, Frame, frames, timing},
+	motion::{self, FlipMotion, Keyframe, timing},
 };
 use stencil_math::{Size, Vec2};
 use stencil_tern_icons::Icon;
@@ -186,14 +186,14 @@ pub fn edit(app: &mut Tern) {
 	let bar = app.widgets.bar;
 	let doc = &mut app.ui;
 	doc.add_class(bar, "editing");
-	let rise = frames([
-		Frame::new()
+	let rise = vec![
+		Keyframe::new()
 			.set(Property::Transform, Transform::translate(0.0, offset))
 			.set(Property::Opacity, 0.0_f32),
-		Frame::new()
+		Keyframe::new()
 			.set(Property::Transform, Transform::translate(0.0, 0.0))
 			.set(Property::Opacity, 1.0_f32),
-	]);
+	];
 	doc.animate(gallery, rise, timing(RISE_MS, motion::OUT, Fill::Backwards));
 	doc.animate(scrim, fade(0.0, 1.0), timing(RISE_MS, motion::OUT, Fill::Backwards));
 	app.widgets.editor = Some(Editor { scrim, gallery, secs, press: None });
@@ -231,12 +231,12 @@ pub fn done(app: &mut Tern) {
 	for node in [ed.gallery, ed.scrim] {
 		ui.set_attr(node, "inert", true);
 		let keys = if node == ed.gallery {
-			frames([
-				Frame::new().set(Property::Opacity, 1.0_f32),
-				Frame::new()
+			vec![
+				Keyframe::new().set(Property::Opacity, 1.0_f32),
+				Keyframe::new()
 					.set(Property::Transform, Transform::translate(0.0, offset))
 					.set(Property::Opacity, 0.0_f32),
-			])
+			]
 		} else {
 			fade(1.0, 0.0)
 		};
@@ -252,8 +252,8 @@ pub fn done(app: &mut Tern) {
 }
 
 /// An opacity fade `from` → `to`.
-fn fade(from: f32, to: f32) -> Vec<stencil_ui::anim::KeyframeSpec> {
-	frames([Frame::new().set(Property::Opacity, from), Frame::new().set(Property::Opacity, to)])
+fn fade(from: f32, to: f32) -> Vec<Keyframe> {
+	vec![Keyframe::new().set(Property::Opacity, from), Keyframe::new().set(Property::Opacity, to)]
 }
 
 /// Makes `host` (the bar, the gallery) carry the drags it captures (the
@@ -926,12 +926,12 @@ fn land(doc: &mut Document, root: NodeId, from: Rect) {
 /// Fades copy `ghost` out (shrinking to `scale`) and removes it.
 fn vanish(doc: &mut Document, ghost: NodeId, scale: f32) {
 	doc.set_attr(ghost, "inert", true);
-	let keys = frames([
-		Frame::new().set(Property::Opacity, 1.0_f32),
-		Frame::new()
+	let keys = vec![
+		Keyframe::new().set(Property::Opacity, 1.0_f32),
+		Keyframe::new()
 			.set(Property::Opacity, 0.0_f32)
 			.set(Property::Scale, Transform::scale(scale)),
-	]);
+	];
 	let anim = doc.animate(ghost, keys, timing(SINK_MS, TimingFunction::EASE, Fill::Forwards));
 	doc.on_finish(anim, move |doc| {
 		if doc.contains(ghost) {

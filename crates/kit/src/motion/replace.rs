@@ -24,7 +24,7 @@ use stencil_ui::{
 	css::{Property, TimingFunction, Transform},
 };
 
-use super::{Frame, OUT, fling::SpringParams, frames, spring_frames, timing};
+use super::{Keyframe, OUT, fling::SpringParams, spring_frames, timing};
 
 /// How long the old content takes to go (ms).
 const OUT_MS: f64 = 90.0;
@@ -98,14 +98,14 @@ pub fn replace(doc: &mut Document, node: NodeId, change: impl FnOnce(&mut Docume
 		},
 		None => (1.0, 1.0),
 	};
-	let keys = frames([
-		Frame::new()
+	let keys = vec![
+		Keyframe::new()
 			.set(Property::Opacity, from.1)
 			.set(Property::Scale, Transform::scale(from.0 as f32)),
-		Frame::new()
+		Keyframe::new()
 			.set(Property::Opacity, 0.0_f32)
 			.set(Property::Scale, Transform::scale((FROM_SCALE * from.0) as f32)),
-	]);
+	];
 	let ms = OUT_MS * from.1.max(0.3);
 	let anim = doc.animate(node, keys, timing(ms, OUT, Fill::Forwards));
 	doc.after_for(node, ms, move |doc| arrive(doc, node));
@@ -127,7 +127,7 @@ fn arrive(doc: &mut Document, node: NodeId) {
 	let (keys, ms) = spring_frames(p.k, p.c, |x, _, t| {
 		let fade = (t * 1000.0 / IN_FADE_MS).min(1.0);
 		let scale = FROM_SCALE + (1.0 - FROM_SCALE) * x;
-		Frame::new()
+		Keyframe::new()
 			.set(Property::Opacity, fade)
 			.set(Property::Scale, Transform::scale(scale as f32))
 	});

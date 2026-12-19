@@ -55,7 +55,7 @@ use stencil_i18n::tr;
 use stencil_kit::{
 	MenuItem,
 	banners::{self, Banner, BannerAction, BannerTimes, Stack},
-	motion::{Frame, OUT, fling::VelocityTracker, frames, timing},
+	motion::{Keyframe, OUT, fling::VelocityTracker, timing},
 };
 use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
@@ -689,8 +689,8 @@ fn nudge(app: &mut Tern, slot: NodeId) {
 	let Some(card) = banner(app, slot).filter(|b| !b.is_held()).map(Banner::card) else {
 		return;
 	};
-	let keys = frames([1.0, 1.035, 1.0].map(|s| {
-		Frame::new()
+	let keys = Vec::from([1.0, 1.035, 1.0].map(|s| {
+		Keyframe::new()
 			.set(P::Transform, Transform::scale(s as f32))
 			.ease(OUT)
 	}));

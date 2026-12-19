@@ -21,9 +21,9 @@ use stencil_ui::{
 use super::{Inner, Measurer, inner_of, settle};
 use crate::{
 	editor::{Editing, Measure, Side},
-	model::{Align, Color, Look, TextStyle, VAlign},
+	model::{Align, Look, TextStyle, VAlign},
 	text,
-	theme::Theme,
+	theme::InkColor,
 };
 
 /// Measures text as the edit shows it: the empty line the caret sits on
@@ -269,7 +269,7 @@ fn style(
 		.with(P::TextDecorationStyle, K::Solid)
 		.with(P::TextDecorationColor, K::CurrentColor)
 		.with(P::TextAlign, align)
-		.with_text(P::Color, &light_dark(s.color))
+		.with_binding(P::Color, InkColor(s.color))
 }
 
 /// The CSS font stack of `look`: its face, then the generic family the
@@ -288,21 +288,16 @@ fn family(look: Look) -> Value {
 	}))
 }
 
-/// `color` as strokes and text paint it, in both themes.
-pub(super) fn light_dark(color: Color) -> String {
-	let hex = |dark: bool| Theme::new(dark).ink(color).to_rgba8();
-	format!("light-dark({},{})", hex(false), hex(true))
-}
-
 #[cfg(test)]
 mod tests {
 	use stencil_ui::{
+		Tag,
 		color::Rgba,
-		css::{DeclValue, Length, Scheme, parse_value, pick_light_dark},
+		css::{DeclValue, Length, parse_value},
 	};
 
 	use super::*;
-	use crate::model::{Id, Swatch, TextStyle};
+	use crate::model::{Color, Id, Swatch, TextStyle};
 
 	fn value(style: &InlineStyle, property: P) -> Value {
 		let declaration = style
@@ -425,10 +420,18 @@ mod tests {
 
 	#[test]
 	fn text_color_follows_both_themes() {
-		let ink = light_dark(Color::Swatch(Swatch::INK));
-		for (scheme, rgb) in [(Scheme::Light, 0x0f172a), (Scheme::Dark, 0xe8e8ea)] {
-			let css = pick_light_dark(&ink, scheme);
-			assert_eq!(parse_value(P::Color, &css).unwrap(), Value::Color(Rgba::from_u32(rgb)));
+		let mut doc = Document::new();
+		let body = doc.body();
+		let area = doc.create(Tag::Textarea);
+		doc.append(body, area);
+		let style = TextStyle { color: Color::Swatch(Swatch::INK), ..TextStyle::default() };
+		let e = editing(rect(0.0, 0.0, 100.0, 22.0), None, style);
+		doc.set_style(area, style_of(&e, DVec2::ZERO, 1.0, 1.0, DVec2::new(50.0, 22.0)));
+		for (scheme, rgb) in [(K::Light, 0x0f172a), (K::Dark, 0xe8e8ea)] {
+			doc.style(body)
+				.set(P::ColorScheme, Value::Keywords([scheme].into()));
+			doc.resolve_styles(area);
+			assert_eq!(doc.node(area).style().computed.color(P::Color), Rgba::from_u32(rgb));
 		}
 	}
 

@@ -8,7 +8,7 @@ use stencil_ui::{
 	gfx::Rect,
 };
 
-use super::{Frame, SpringAnimation, SpringCallbacks, SpringRun, origin, run::attach, timing};
+use super::{Keyframe, SpringAnimation, SpringCallbacks, SpringRun, origin, run::attach, timing};
 
 /// A FLIP endpoint in a shared CSS-pixel coordinate space, including each
 /// circular corner radius in clockwise order: top-left, top-right,
@@ -92,8 +92,8 @@ impl FlipRect {
 impl FlipGeometry {
 	/// The parent keyframe; origin is top-left so scale and translation use
 	/// exactly the same coordinate system as the measured rectangles.
-	pub fn frame(self) -> Frame {
-		let mut frame = Frame::new()
+	pub fn frame(self) -> Keyframe {
+		let mut frame = Keyframe::new()
 			.set(Property::TransformOrigin, origin(0.0, 0.0))
 			.set(Property::Transform, [
 				Transform::translate(self.translation[0] as f32, self.translation[1] as f32),
@@ -115,8 +115,8 @@ impl FlipGeometry {
 
 	/// Content wrapper's keyframe. With top-left origin, the parent moves
 	/// the wrapper's anchor while glyphs and images keep their natural size.
-	pub fn content_frame(self) -> Frame {
-		Frame::new()
+	pub fn content_frame(self) -> Keyframe {
+		Keyframe::new()
 			.set(Property::TransformOrigin, origin(0.0, 0.0))
 			.set(
 				Property::Transform,

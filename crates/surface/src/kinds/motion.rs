@@ -700,8 +700,8 @@ fn shimmer(cx: &mut Cx<'_>, node: &Node, p: Props<'_>, m: &mut Mounted) {
 				.str(key)
 				.and_then(|t| tokens::span_classes(t).first().copied())
 				.and_then(tokens::fill_color)
-				.unwrap_or_else(|| "initial".to_owned());
-			ui.style(el).var(var, &text);
+				.unwrap_or("initial");
+			ui.style(el).var(var, text);
 		}
 	}
 	let d = m.state::<Drawn>();
@@ -723,7 +723,7 @@ fn shimmer(cx: &mut Cx<'_>, node: &Node, p: Props<'_>, m: &mut Mounted) {
 	for span in &spans {
 		let holder = ui.create(Tag::Span);
 		for class in tokens::span_classes(&span.s) {
-			ui.add_class(holder, &format!("sf-t-{class}"));
+			ui.add_class(holder, tokens::class(class));
 		}
 		ui.append_text(holder, &span.t);
 		ui.append(sweep, holder);

@@ -27,7 +27,7 @@ use stencil_code::{Feel, limits};
 use stencil_hash::{HashMap, HashSet};
 use stencil_icons::Icon;
 use stencil_kit::{
-	motion::{Frame as Keys, SpringAnimation, timing},
+	motion::{Keyframe, SpringAnimation, timing},
 	scroll::{Flick, Pan},
 };
 use stencil_ui::{
@@ -634,17 +634,15 @@ impl HexView {
 					let elapsed = seconds * f64::from(i) / f64::from(count);
 					let x = spring.sample(elapsed).x;
 					frames.push(
-						Keys::new()
+						Keyframe::new()
 							.set(P::Transform, Transform::translate_y(24.0 * (1.0 - x)))
-							.set(P::Opacity, x.clamp(0.0, 1.0))
-							.into(),
+							.set(P::Opacity, x.clamp(0.0, 1.0)),
 					);
 				}
 				frames.push(
-					Keys::new()
+					Keyframe::new()
 						.set(P::Transform, Transform::translate_y(0.0_f32))
-						.set(P::Opacity, 1.0_f32)
-						.into(),
+						.set(P::Opacity, 1.0_f32),
 				);
 				t.card.anim = Some(ui.animate(
 					card,

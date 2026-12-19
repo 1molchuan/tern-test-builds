@@ -224,7 +224,7 @@ enums! {
 	PseudoElement {
 		Before, After, Placeholder, Selection, Marker, WebkitScrollbar, SpellingError, Highlight(name)
 	}
-	DeclValue { Value(value), Unresolved(text), Custom { name, value } }
+	DeclValue { Value(value), Unresolved(text), Custom { name, value }; Self::Bound(_) }
 	Value {
 		CaretAnimation(times), Time(seconds), LengthPair(pair),
 		NumberPair(pair), TextFit(fit), Wide(wide), Keyword(keyword),

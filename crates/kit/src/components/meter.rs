@@ -3,10 +3,18 @@
 //! The geometry helpers are independent of DOM and styling. [`Meter`] mounts
 //! a simple bar; applications may provide their own skins for its classes.
 
-use std::{f64::consts::TAU, fmt::Write as _};
+use std::{
+	f64::consts::TAU,
+	fmt::{self, Write as _},
+};
 
 use stencil_math::{DVec2, Vec2};
-use stencil_ui::{Document, Handle, NodeId, RetainedComponent, Sheet, Tag, sheet};
+use stencil_ui::{
+	Document, Handle, NodeId, RetainedComponent, Sheet, Tag,
+	color::Rgba,
+	css::{self, Calc, ColorStop, CssBox, Image, Length, LinearDirection, LinearGradient},
+	sheet,
+};
 
 /// The [`Meter`] component sheet (`:host`/`::part`).
 pub const METER_SHEET: Sheet = sheet!("kit-meter.css", "../../styles/kit-meter.css");
@@ -111,27 +119,92 @@ pub fn block_counts<T>(parts: &[T], cells: usize, value: impl Fn(&T) -> f64) -> 
 	counts
 }
 
-/// CSS mask for icon gaps at track positions in `gaps`.
-///
-/// The mask is projected onto the element spanning `from..from + span`.
-/// `gap_width` is a CSS length expression (for example `var(--kit-meter-gap,
-/// 14px)`). Returns `None`
-/// without gaps or span.
-pub fn gap_mask(gaps: &[f64], from: f64, span: f64, gap_width: &str) -> Option<String> {
-	if gaps.is_empty() || span <= 0.0 {
+/// Mask for icon gaps projected onto an element spanning `from..from + span`.
+/// Only their centers are relative to the part: each gap stays as wide as
+/// `width_var` (or `fallback` if unset). Returns `None` without gaps or span.
+pub fn gap_mask(
+	gaps: impl IntoIterator<Item = f64>,
+	from: f64,
+	span: f64,
+	width_var: &'static str,
+	fallback: Length,
+) -> Option<impl css::Binding> {
+	if span <= 0.0 {
 		return None;
 	}
-	let mut sorted = gaps.to_vec();
-	sorted.sort_by(f64::total_cmp);
-	let mut mask = String::from("linear-gradient(90deg,#000");
-	for g in sorted {
-		let at = (g - from) / span * 100.0;
-		let lo = format!("calc({at:.3}% - {gap_width} / 2)");
-		let hi = format!("calc({at:.3}% + {gap_width} / 2)");
-		let _ = write!(mask, " {lo},transparent {lo},transparent {hi},#000 {hi}");
+	#[expect(clippy::cast_possible_truncation, reason = "CSS percentages")]
+	let mut centers: Vec<f32> = gaps
+		.into_iter()
+		.map(|g| ((g - from) / span * 100.0) as f32)
+		.collect();
+	if centers.is_empty() {
+		return None;
 	}
-	mask.push(')');
-	Some(mask)
+	centers.sort_unstable_by(f32::total_cmp);
+	Some(GapMask { centers, width_var, fallback })
+}
+
+#[derive(Debug, PartialEq)]
+struct GapMask {
+	centers:   Vec<f32>,
+	width_var: &'static str,
+	fallback:  Length,
+}
+
+impl css::Binding for GapMask {
+	fn resolve(&self, vars: &mut dyn css::Variables) -> Option<css::Value> {
+		let width = vars
+			.length(self.width_var)
+			.unwrap_or_else(|| self.fallback.clone());
+		let half = match width {
+			Length::Px(px) => Calc::Leaf(Length::Px(px * 0.5)),
+			length => Calc::Quotient(CssBox::new(Calc::Leaf(length)), CssBox::new(Calc::Number(2.0)))
+				.simplify(),
+		};
+		let mut stops = Vec::with_capacity(4 * self.centers.len());
+		for &center in &self.centers {
+			let edge = |op: fn(CssBox<Calc>, CssBox<Calc>) -> Calc| {
+				let at = Length::Percent(center);
+				if matches!(&half, Calc::Leaf(length) if length.is_zero()) {
+					return at;
+				}
+				Length::Calc(CssBox::new(op(CssBox::new(Calc::Leaf(at)), CssBox::new(half.clone()))))
+			};
+			let lo = edge(Calc::Difference);
+			let hi = edge(Calc::Sum);
+			stops.extend([
+				ColorStop { color: Rgba::BLACK, position: Some(lo.clone()) },
+				ColorStop { color: Rgba::TRANSPARENT, position: Some(lo) },
+				ColorStop { color: Rgba::TRANSPARENT, position: Some(hi.clone()) },
+				ColorStop { color: Rgba::BLACK, position: Some(hi) },
+			]);
+		}
+		let gradient = LinearGradient {
+			direction:     LinearDirection::Angle(90.0),
+			interpolation: css::GradientInterpolation::Srgb,
+			repeating:     false,
+			stops:         stops.into(),
+		};
+		Some(css::Value::Images([Image::Linear(gradient)].into()))
+	}
+}
+
+impl fmt::Display for GapMask {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str("linear-gradient(90deg")?;
+		for &center in &self.centers {
+			for (op, before, after) in [('-', "#000", "transparent"), ('+', "transparent", "#000")] {
+				for color in [before, after] {
+					write!(
+						f,
+						", {color} calc({center}% {op} var({}, {}) / 2)",
+						self.width_var, self.fallback
+					)?;
+				}
+			}
+		}
+		f.write_str(")")
+	}
 }
 
 /// Endpoints of a radial mark at a normalized position, clockwise from the
@@ -706,5 +779,42 @@ impl RetainedComponent for Meter {
 
 	fn patch(doc: &mut Document, root: NodeId, state: &mut MeterHandle, props: Meter) {
 		Self::sync(doc, root, *state, &props);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn part_gaps_follow_the_inherited_width_without_scaling_it_to_the_part() {
+		let mut ui = Document::new();
+		let track = ui.root();
+		let part = ui.create(Tag::Div);
+		ui.append(track, part);
+		// The middle half of a 400px bar: the two marks land at 50 and
+		// 150px within the part, regardless of the order they were sent in.
+		let mask = gap_mask([0.625, 0.375], 0.25, 0.5, "--gap", Length::Px(14.0)).unwrap();
+		ui.style(part).bind(css::Property::MaskImage, mask);
+		let edges = |ui: &mut Document| {
+			ui.resolve_styles(part);
+			let style = &ui.node(part).style().computed;
+			let css::Value::Images(images) = style.get(css::Property::MaskImage) else {
+				panic!("missing gap mask");
+			};
+			let Image::Linear(gradient) = &images[0] else {
+				panic!("expected a linear mask")
+			};
+			let cx = css::LengthContext { percent_base: 200.0, ..Default::default() };
+			gradient
+				.stops
+				.iter()
+				.filter(|s| s.color == Rgba::TRANSPARENT)
+				.map(|s| s.position.as_ref().unwrap().resolve(&cx))
+				.collect::<Vec<_>>()
+		};
+		assert_eq!(edges(&mut ui), [43.0, 57.0, 143.0, 157.0]);
+		ui.style(track).var("--gap", Length::Px(8.0));
+		assert_eq!(edges(&mut ui), [46.0, 54.0, 146.0, 154.0]);
 	}
 }

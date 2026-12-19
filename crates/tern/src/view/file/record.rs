@@ -12,7 +12,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_code::Mode;
-use stencil_kit::motion::{Frame, OUT, frames, timing};
+use stencil_kit::motion::{Keyframe, OUT, timing};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Document, NodeId, RetainedComponent, Tag, anim::Fill, css::Property as P, ui};
 
@@ -385,7 +385,7 @@ fn step(
 	});
 	phone_sheet::retitle(app, title(&s.values), Some(sub(s.at, s.of)));
 	let keys =
-		frames([Frame::new().set(P::Opacity, 0.0_f32), Frame::new().set(P::Opacity, 1.0_f32)]);
+		vec![Keyframe::new().set(P::Opacity, 0.0_f32), Keyframe::new().set(P::Opacity, 1.0_f32)];
 	app.ui.animate(page, keys, timing(STEP_MS, OUT, Fill::None));
 	if let Some(t) = super::file_handle(app, id)
 		.and_then(|h| h.view(&app.ui))

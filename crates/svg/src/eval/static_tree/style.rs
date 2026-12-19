@@ -1532,6 +1532,7 @@ impl<'a, 'cx> Selected<'a, 'cx> {
 					Cow::Owned(Value::Wide(CssWide::Unset))
 				}
 			},
+			DeclValue::Bound(_) => unreachable!("parsed SVG styles contain no Rust bindings"),
 			DeclValue::Custom { .. } => unreachable!("custom properties have no longhand slot"),
 		}
 	}

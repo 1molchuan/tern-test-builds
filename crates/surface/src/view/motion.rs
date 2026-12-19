@@ -213,10 +213,10 @@ pub(super) fn settle_flip(ui: &mut stencil_ui::Document, st: &mut State) -> bool
 			let by = st.css(by);
 			let anim = ui.animate(
 				main,
-				frames([
-					Frame::new().set(Property::Transform, Transform::translate_y(by)),
-					Frame::new().set(Property::Transform, Transform::translate_y(0.0_f32)),
-				]),
+				vec![
+					Keyframe::new().set(Property::Transform, Transform::translate_y(by)),
+					Keyframe::new().set(Property::Transform, Transform::translate_y(0.0_f32)),
+				],
 				run,
 			);
 			st.dock_motion.flip_anims.push(anim);
@@ -225,10 +225,10 @@ pub(super) fn settle_flip(ui: &mut stencil_ui::Document, st: &mut State) -> bool
 			let by = st.css(by);
 			let anim = ui.animate(
 				row,
-				frames([
-					Frame::new().set(Property::Translate, Transform::translate_y(by)),
-					Frame::new().set(Property::Translate, Transform::translate(0.0_f32, 0.0_f32)),
-				]),
+				vec![
+					Keyframe::new().set(Property::Translate, Transform::translate_y(by)),
+					Keyframe::new().set(Property::Translate, Transform::translate(0.0_f32, 0.0_f32)),
+				],
 				run,
 			);
 			st.dock_motion.flip_anims.push(anim);
@@ -294,8 +294,8 @@ pub(super) fn glide_in(cx: &mut Cx<'_>) {
 		let easing = TimingFunction::Spring { duration: (glide / 1000.0) as f32, bounce: 0.0 };
 		ui.animate(
 			el,
-			frames([
-				Frame::new()
+			vec![
+				Keyframe::new()
 					.set(Property::Transform, Transform::translate_y((h * 0.25).min(4.0)))
 					.set(
 						Property::ClipPath,
@@ -310,10 +310,10 @@ pub(super) fn glide_in(cx: &mut Cx<'_>) {
 							})),
 						})),
 					),
-				Frame::new()
+				Keyframe::new()
 					.set(Property::Transform, Transform::translate_y(0.0_f32))
 					.set(Property::ClipPath, inset(0.0, 0.0, 0.0, 0.0, 0.0)),
-			]),
+			],
 			timing(glide * SPRING_TAIL, easing, Fill::None),
 		);
 	}
@@ -359,10 +359,10 @@ pub fn swap_text(ui: &mut stencil_ui::Document, el: NodeId) -> bool {
 			TimingFunction::Spring { duration: (SWAP_GLIDE_MS / 1000.0) as f32, bounce: 0.0 };
 		ui.animate(
 			el,
-			frames([
-				Frame::new().set(Property::MinWidth, width),
-				Frame::new().set(Property::MinWidth, 0.0_f32),
-			]),
+			vec![
+				Keyframe::new().set(Property::MinWidth, width),
+				Keyframe::new().set(Property::MinWidth, 0.0_f32),
+			],
 			timing(SWAP_GLIDE_MS * SPRING_TAIL, easing, Fill::None),
 		);
 	}

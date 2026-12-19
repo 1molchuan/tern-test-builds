@@ -53,7 +53,7 @@ use std::borrow::Cow;
 
 use stencil_hash::HashMap;
 use stencil_i18n::tr;
-use stencil_kit::motion::{Frame, OUT, frames, timing};
+use stencil_kit::motion::{Keyframe, OUT, timing};
 use stencil_markdown::{Block, Math, Options};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -580,16 +580,16 @@ pub(super) fn ease(ui: &mut Document, st: &mut State) -> bool {
 		}
 		ui.animate(
 			el,
-			frames([
-				Frame::new()
+			vec![
+				Keyframe::new()
 					.set(Property::Height, from)
 					.set(Property::MinHeight, 0.0_f32)
 					.set(Property::ClipPath, fold::cut()),
-				Frame::new()
+				Keyframe::new()
 					.set(Property::Height, to)
 					.set(Property::MinHeight, 0.0_f32)
 					.set(Property::ClipPath, fold::cut()),
-			]),
+			],
 			timing(ms, OUT, Fill::None),
 		);
 		moved = true;

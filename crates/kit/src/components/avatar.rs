@@ -1,7 +1,15 @@
 //! The coloring every initials mark shares ([`initials`],
 //! [`avatar_background`]): people, repositories, provider marks.
 
-use stencil_ui::{Document, NodeId, RetainedComponent, Sheet, Tag, css::Property as P, sheet};
+use stencil_ui::{
+	Document, NodeId, RetainedComponent, Sheet, Tag,
+	color::{Hsl, Rgba, Srgb},
+	css::{
+		ColorStop, GradientInterpolation, Image, LinearDirection, LinearGradient, Property as P,
+		Value,
+	},
+	sheet,
+};
 
 /// The [`Avatar`] component sheet (`:host`/`::part`).
 pub const AVATAR_SHEET: Sheet = sheet!("kit-avatar.css", "../../styles/avatar.css");
@@ -52,12 +60,18 @@ pub enum Presence {
 	Done,
 }
 
+#[derive(Clone, Debug)]
+enum Background {
+	Css(String),
+	Hue(u32),
+}
+
 /// An initials mark with caller-selected appearance and optional status.
 #[derive(Clone, Debug, Default)]
 pub struct Avatar {
 	initials:   String,
 	kind:       AvatarKind,
-	background: Option<String>,
+	background: Option<Background>,
 	presence:   Presence,
 	title:      Option<String>,
 	label:      Option<String>,
@@ -88,14 +102,15 @@ impl Avatar {
 	/// Sets an explicit CSS background.
 	#[must_use]
 	pub fn background(mut self, background: impl Into<String>) -> Self {
-		self.background = Some(background.into());
+		self.background = Some(Background::Css(background.into()));
 		self
 	}
 
 	/// Uses the stable gradient for a person's or workspace's key.
 	#[must_use]
-	pub fn seed(self, key: &str) -> Self {
-		self.background(avatar_background(key))
+	pub fn seed(mut self, key: &str) -> Self {
+		self.background = Some(Background::Hue(avatar_hue(key)));
+		self
 	}
 
 	/// Sets presence: presence marks use their live ring, other marks use a dot.
@@ -164,6 +179,8 @@ pub struct AvatarState {
 	text: NodeId,
 	/// The status dot, when one is shown.
 	dot:  Option<NodeId>,
+	/// The installed initials gradient, to reuse it across patches.
+	hue:  Option<u32>,
 }
 
 /// The [`DotState`] an avatar of `kind`/`presence` shows, if any.
@@ -237,8 +254,22 @@ impl Avatar {
 				},
 			},
 		}
-		if let Some(bg) = &props.background {
-			doc.style(root).text(P::Background, bg);
+		match &props.background {
+			Some(Background::Css(css)) => {
+				doc.style(root).text(P::Background, css);
+				state.hue = None;
+			},
+			Some(Background::Hue(hue)) if state.hue != Some(*hue) => {
+				let mut style = doc.style(root);
+				if state.hue.is_none() {
+					// Drop any size, position, etc. from a caller's previous
+					// shorthand.
+					style.clear(P::Background);
+				}
+				style.set(P::BackgroundImage, gradient(*hue));
+				state.hue = Some(*hue);
+			},
+			_ => {},
 		}
 		match &props.title {
 			Some(title) => doc.set_attr(root, "title", title.clone()),
@@ -284,7 +315,7 @@ impl RetainedComponent for Avatar {
 		}
 		let text = doc.append_text(root, "");
 		doc.append(parent, root);
-		let mut state = AvatarState { text, dot: None };
+		let mut state = AvatarState { text, dot: None, hue: None };
 		Self::sync(doc, root, &mut state, &props);
 		(root, state)
 	}
@@ -318,14 +349,27 @@ pub fn avatar_hue(key: &str) -> u32 {
 	stencil_hash::fnv1a_32(key.as_bytes()) % 360
 }
 
-/// The mark gradient for `key` (a person's email, a repository's name).
+/// The `background-image` for `key` (a person's email, a repository's name).
 ///
 /// Two close hues, like the page's `.pav` people; the same key always gets
 /// the same colors, so a repository looks alike in the dock, the topbar and
 /// the welcome list.
-pub fn avatar_background(key: &str) -> String {
-	let h = avatar_hue(key);
-	format!("linear-gradient(135deg,hsl({h} 70% 62%),hsl({} 68% 48%))", (h + 28) % 360)
+pub fn avatar_background(key: &str) -> Value {
+	gradient(avatar_hue(key))
+}
+
+fn gradient(hue: u32) -> Value {
+	let stop = |h: u32, s: f32, l: f32| ColorStop {
+		color:    Rgba::from_srgb(Srgb::from(Hsl([h.into(), s.into(), l.into()])), 1.0),
+		position: None,
+	};
+	let image = Image::Linear(LinearGradient {
+		direction:     LinearDirection::Angle(135.0),
+		stops:         [stop(hue, 0.70, 0.62), stop((hue + 28) % 360, 0.68, 0.48)].into(),
+		interpolation: GradientInterpolation::Srgb,
+		repeating:     false,
+	});
+	Value::Images([image].into())
 }
 
 #[cfg(test)]

@@ -26,7 +26,7 @@ use stencil_code::{
 	work::{self, Budget, Handle, Task},
 };
 use stencil_icons::Icon;
-use stencil_kit::motion::{Frame, OUT, fling::SpringParams, flip_spring, frames, timing};
+use stencil_kit::motion::{Keyframe, OUT, fling::SpringParams, flip_spring, timing};
 use stencil_textbuf::{ChangeSet, EditKind, Rope};
 use stencil_thread::Wake;
 use stencil_ui::{
@@ -50,10 +50,10 @@ const FOLD_NODES: usize = 40;
 /// fades in and the rows after it slide up into place on the smooth spring
 /// (.5, 0).
 pub(crate) fn fold_motion(ui: &mut UiDocument, parent: NodeId, node: NodeId, delta: f32) {
-	let fade = frames([
-		Frame::new().set(Property::Opacity, 0.0_f32),
-		Frame::new().set(Property::Opacity, 1.0_f32),
-	]);
+	let fade = vec![
+		Keyframe::new().set(Property::Opacity, 0.0_f32),
+		Keyframe::new().set(Property::Opacity, 1.0_f32),
+	];
 	ui.animate(node, fade, timing(250.0, OUT, Fill::Backwards));
 	if delta.abs() < 0.5 {
 		return;

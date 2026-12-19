@@ -76,7 +76,7 @@ use stencil_kit::{
 	DotState, Empty, Kbds, StatusDot,
 	browser::Browser,
 	font::quoted_families,
-	motion::{Frame, Glide, Pin, SAMPLE_HZ, fling::SpringParams, frames, glide, presented, timing},
+	motion::{Glide, Keyframe, Pin, SAMPLE_HZ, fling::SpringParams, glide, presented, timing},
 };
 use stencil_math::{Size, Vec2};
 use stencil_plugins::replica::slots::{Slot, register, resolve};
@@ -1655,13 +1655,16 @@ pub fn sync_profiles(app: &mut Tern) {
 		let mut style = ui.style(view.inner);
 		match variant {
 			Some(variant) => {
-				for (name, value) in variant.omp_tokens() {
-					style.var(&name, value.as_deref().unwrap_or("initial"));
+				for (name, color) in variant.omp_tokens() {
+					match color {
+						Some(color) => style.var(name, stencil_color::Rgba::from(color)),
+						None => style.var(name, "initial"),
+					};
 				}
 			},
 			None => {
 				for (name, _) in view.profile.iter().flat_map(|v| v.omp_tokens()) {
-					style.clear_var(&name);
+					style.clear_var(name);
 				}
 			},
 		}
@@ -3121,7 +3124,7 @@ fn travel(
 	let n = (end * SAMPLE_HZ).ceil().max(1.0) as usize;
 	let pct = |v: f64| Length::Percent(((v * 100.0 * 10_000.0).round() / 10_000.0) as f32);
 	let frame = |r: [f64; 4]| {
-		Frame::new()
+		Keyframe::new()
 			.set(Property::Left, pct(r[0]))
 			.set(Property::Top, pct(r[1]))
 			.set(Property::Width, pct(r[2]))
@@ -3141,7 +3144,7 @@ fn travel(
 	keys.push(frame(target));
 	#[expect(clippy::cast_precision_loss, reason = "small frame counts")]
 	let ms = n as f64 / SAMPLE_HZ * 1000.0;
-	let anim = doc.animate(root, frames(keys), timing(ms, TimingFunction::Linear, Fill::Forwards));
+	let anim = doc.animate(root, keys, timing(ms, TimingFunction::Linear, Fill::Forwards));
 	(Travel { anim, to, x0, v0: path.v, start: doc.now, spring }, ms)
 }
 
@@ -3200,17 +3203,17 @@ fn start_slide(app: &mut Tern) {
 	let t = timing(ms, TimingFunction::Linear, Fill::Both);
 	let go = |doc: &mut Document, node: NodeId, base: f32| {
 		let at = |x: &f64| {
-			Frame::new().set(Property::Transform, Transform::translate(f64::from(base) + x, 0.0))
+			Keyframe::new().set(Property::Transform, Transform::translate(f64::from(base) + x, 0.0))
 		};
-		doc.animate(node, frames(curve.iter().map(at)), t)
+		doc.animate(node, curve.iter().map(at).collect(), t)
 	};
 	// A card wears its plane's zoom as its transform: it slides by its
 	// `translate`, which carries that along.
 	let go_card = |doc: &mut Document, node: NodeId, base: f32| {
 		let at = |x: &f64| {
-			Frame::new().set(Property::Translate, Transform::translate(f64::from(base) + x, 0.0))
+			Keyframe::new().set(Property::Translate, Transform::translate(f64::from(base) + x, 0.0))
 		};
-		doc.animate(node, frames(curve.iter().map(at)), t)
+		doc.animate(node, curve.iter().map(at).collect(), t)
 	};
 	let mut anims =
 		Vec::with_capacity(leaving.len() + coming.len() + leaving_cards.len() + coming_cards.len());

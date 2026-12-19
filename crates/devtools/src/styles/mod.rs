@@ -548,6 +548,7 @@ fn sheet_source(doc: &Document, name: &str) -> Option<String> {
 fn value_text(d: &css::Declaration) -> String {
 	match &d.value {
 		DeclValue::Value(v) => v.css(d.property).to_string(),
+		DeclValue::Bound(binding) => binding.to_string(),
 		DeclValue::Unresolved(raw) | DeclValue::Custom { value: raw, .. } => raw.to_string(),
 	}
 }

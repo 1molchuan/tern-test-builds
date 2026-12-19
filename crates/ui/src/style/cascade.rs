@@ -14,7 +14,7 @@ use super::{
 	ComputedStyle, InlineStyle, Longhands, Vars, font_selection, for_each_longhand,
 	groups::{Values, ValuesDraft},
 	has_longhand, initial_style,
-	resolve::{Expanded, resolve_picking_tracking},
+	resolve::{Expanded, Inputs, resolve_picking_tracking},
 	sheet::{Matched, SheetOrigin},
 	vars::Flat as VarsBase,
 };
@@ -77,6 +77,8 @@ enum Slot<'a> {
 	Wide(CssWide),
 	/// A typed value.
 	Value(&'a Value),
+	/// A programmatic expression, deferred until its longhand wins.
+	Bound(&'a css::BoundValue),
 	/// Index into the pending `var()` declarations.
 	Unresolved(u16),
 	/// The element's inline slot for this longhand; [`InlineStyle::value`]
@@ -126,6 +128,7 @@ impl<'a> Declared<'a> {
 		let property = declaration.property;
 		match &declaration.value {
 			DeclValue::Custom { name, value } => self.customs.push((name.as_str(), value.as_str())),
+			DeclValue::Bound(binding) => self.put(property, Slot::Bound(binding)),
 			DeclValue::Unresolved(raw) => {
 				let index = u16::try_from(self.unresolved.len()).unwrap_or(u16::MAX);
 				self.unresolved.push((property, raw.as_str()));
@@ -223,6 +226,12 @@ pub(super) fn cascade(input: &CascadeInput<'_>) -> ComputedStyle {
 			};
 			match declared.slots[p.index()] {
 				Slot::Value(v) => keyword(v),
+				Slot::Bound(binding) => {
+					let mut inputs = Inputs::new(&vars, parent.scheme());
+					let value = binding.resolve(&mut inputs);
+					reads_scheme |= inputs.reads_scheme;
+					value.as_ref().map_or_else(inherited, keyword)
+				},
 				Slot::Wide(CssWide::Initial) => default,
 				Slot::Inline => input
 					.inline
@@ -519,6 +528,12 @@ fn compute(
 	// so that computes first (inherited unless declared; `initial` is light).
 	let scheme = match declared.slots[Property::ColorScheme.index()] {
 		Slot::Value(v) => Scheme::of(v),
+		Slot::Bound(binding) => {
+			let mut inputs = Inputs::new(&vars, parent.scheme());
+			let value = binding.resolve(&mut inputs);
+			reads_scheme |= inputs.reads_scheme;
+			value.as_ref().map_or_else(|| parent.scheme(), Scheme::of)
+		},
 		Slot::Wide(CssWide::Initial) => Scheme::Light,
 		// `color-scheme` has no inline slot.
 		Slot::None | Slot::Wide(_) | Slot::Inline => parent.scheme(),
@@ -536,6 +551,7 @@ fn compute(
 				.unwrap_or_else(|| parent.scheme())
 		},
 	};
+	let mut inputs = Inputs::new(&vars, scheme);
 	// Undeclared longhands keep the groups they start from: the parent's
 	// values for inherited ones, the undeclared style's for reset ones.
 	let (undeclared, inherits) = undeclared();
@@ -574,6 +590,11 @@ fn compute(
 					continue;
 				},
 				Slot::Value(v) => Ok(v.clone()),
+				Slot::Bound(binding) => match binding.resolve(&mut inputs) {
+					Some(Value::Wide(w)) => Err(w),
+					Some(value) => Ok(value),
+					None => Err(CssWide::Unset),
+				},
 				Slot::Inline => match input.inline.and_then(|inline| inline.value(source)) {
 					Some(Value::Wide(w)) => Err(w),
 					Some(v) => Ok(v),
@@ -629,6 +650,7 @@ fn compute(
 			}
 		}
 	}
+	reads_scheme |= inputs.reads_scheme;
 	let is_fresh = |p: Property| has_longhand(&fresh, p);
 	// `zoom` computes to the effective zoom: the declared factor times the
 	// parent's. Lengths the parent computed are at its zoom, so they are

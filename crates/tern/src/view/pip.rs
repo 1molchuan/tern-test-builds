@@ -57,9 +57,9 @@ use stencil_hash::HashMap;
 use stencil_kit::{
 	MenuItem,
 	motion::{
-		Frame, Pin, SAMPLE_HZ as HZ, Spring,
+		Keyframe, Pin, SAMPLE_HZ as HZ, Spring,
 		fling::{self, SpringParams, VelocityTracker},
-		frames, inset, reveal_geometry, timing,
+		inset, reveal_geometry, timing,
 	},
 };
 use stencil_math::{DVec2, Size, Vec2};

@@ -64,6 +64,14 @@ pub struct RoundRect {
 	pub exponent: f32,
 }
 
+impl RoundRect {
+	/// A rectangle with circular corners (the default exponent).
+	#[must_use]
+	pub fn new(rect: [Length; 4], radius: Length) -> Self {
+		Self { rect, radius, exponent: 2.0 }
+	}
+}
+
 /// Smooth union shared by fill, content clipping and refraction.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShapeUnion {
@@ -71,6 +79,12 @@ pub struct ShapeUnion {
 	pub smoothness: Length,
 	/// Shapes in author order; no small fixed limit.
 	pub shapes:     Vec<RoundRect>,
+}
+
+impl From<ShapeUnion> for Value {
+	fn from(union: ShapeUnion) -> Self {
+		Self::Native(NativeValue::new(union))
+	}
 }
 
 /// A `-stencil-shape-stroke` band: its width and the side of the contour
@@ -172,6 +186,12 @@ pub fn property() -> Property {
 	*PROPERTY
 }
 
+/// The shape property if registered, without opting the host into it.
+#[must_use]
+pub fn registered_property() -> Option<Property> {
+	LazyLock::get(&PROPERTY).copied()
+}
+
 /// `-stencil-shape-stroke`.
 static STROKE: LazyLock<Property> = LazyLock::new(|| {
 	css::register_property(PropertyDesc {
@@ -263,7 +283,7 @@ fn parse(input: &mut Parser<'_>) -> PResult<Value> {
 		}
 		Ok(ShapeUnion { smoothness, shapes })
 	})?;
-	Ok(Value::Native(NativeValue::new(union)))
+	Ok(union.into())
 }
 
 /// `style`'s shape union, if it has one.

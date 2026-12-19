@@ -25,8 +25,8 @@
 
 use crate::{
 	Document, NodeId,
-	anim::{AnimId, Fill, KeyframeSpec, Timing},
-	css::{Keyword, Length, Position, Property, TimingFunction, Value},
+	anim::{AnimId, Fill, Keyframe, Timing},
+	css::{Keyword, Length, Position, Property, TimingFunction, Transform, Value},
 	gfx,
 };
 
@@ -223,22 +223,20 @@ fn start(
 ) -> Run {
 	// A property missing from an end keyframe animates from or to the
 	// underlying value.
-	let at =
-		origin.map(|o| Position { x: Length::Percent(o.x), y: Length::Percent(o.y) }.to_string());
-	let frames = [(0.0, from, at.clone()), (1.0, to, at)]
+	let frames = [(0.0, from), (1.0, to)]
 		.into_iter()
-		.map(|(offset, scale, at)| {
-			let props = [
-				scale.map(|s| (Property::Scale, s.to_string())),
-				at.map(|at| (Property::TransformOrigin, at)),
-			];
-			KeyframeSpec {
-				offset: Some(offset),
-				easing: None,
-				props:  props.into_iter().flatten().collect(),
+		.filter(|(_, scale)| scale.is_some() || origin.is_some())
+		.map(|(offset, scale)| {
+			let mut frame = Keyframe::new().at(offset);
+			if let Some(s) = scale {
+				frame = frame.set(Property::Scale, Transform::scale(s));
 			}
+			if let Some(o) = origin {
+				let at = Position { x: Length::Percent(o.x), y: Length::Percent(o.y) };
+				frame = frame.set(Property::TransformOrigin, Value::Position(at));
+			}
+			frame
 		})
-		.filter(|frame| !frame.props.is_empty())
 		.collect();
 	let timing = Timing { duration: ms, easing, fill, ..Timing::default() };
 	let anim = doc.animate(node, frames, timing);

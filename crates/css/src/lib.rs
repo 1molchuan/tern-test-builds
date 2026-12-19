@@ -19,6 +19,7 @@
 //! Stylesheet parsing emits a trace-level `parse_sheet` span with its byte
 //! count. Invalid rules remain caller-reported errors, not log events.
 
+mod binding;
 mod diagnostic;
 mod functions;
 mod i18n;
@@ -59,6 +60,7 @@ pub use {
 };
 
 pub use crate::{
+	binding::{Binding, BoundValue, Variables},
 	diagnostic::{GrammarError, PResult, invalid},
 	functions::{
 		FilterFnId, FilterIdentity, ImageFnId, MAX_REGISTERED_FUNCTIONS, PaintSourceId, ParseArgs,
@@ -304,6 +306,8 @@ pub enum DeclValue {
 	Value(Value),
 	/// Raw text containing `var()`; shorthands expand after substitution.
 	Unresolved(CssText),
+	/// A Rust-authored longhand evaluated in the element's variable scope.
+	Bound(BoundValue),
 	/// A custom property (`--name: raw text`).
 	Custom {
 		/// The property name including `--`.
@@ -314,6 +318,15 @@ pub enum DeclValue {
 }
 
 impl Declaration {
+	/// A longhand evaluated against live theme inputs, without constructing CSS.
+	///
+	/// # Panics
+	/// A shorthand or custom property cannot bind a single computed value.
+	pub fn bound(property: Property, binding: impl Binding) -> Self {
+		assert!(!property.is_shorthand() && property != Property::Custom, "expected a longhand");
+		Self { property, value: DeclValue::Bound(BoundValue::new(binding)), important: false }
+	}
+
 	fn needs_binding(&self) -> bool {
 		match &self.value {
 			DeclValue::Custom { name, .. } => !name.starts_with("--"),

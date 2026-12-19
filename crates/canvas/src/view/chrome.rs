@@ -32,7 +32,7 @@ use stencil_kit::{
 };
 use stencil_math::DSize;
 use stencil_ui::{
-	Document, EventKind, NodeId, PointerType, Tag,
+	Bound, Document, EventKind, NodeId, PointerType, Tag,
 	css::Property,
 	gfx,
 	placement::{Overflow, Side},
@@ -40,9 +40,7 @@ use stencil_ui::{
 	ui,
 };
 
-use super::{
-	CanvasEvent, CanvasView, Export, Feel, Inner, inner_of, minimap, textedit::light_dark,
-};
+use super::{CanvasEvent, CanvasView, Export, Feel, Inner, inner_of, minimap};
 use crate::{
 	editor::{Command, Editor, EraseMode, Has, Inspect, StyleEdit, Tool, WIDTHS},
 	geom::DRect,
@@ -51,6 +49,7 @@ use crate::{
 		Align, Color, Dash, FillStyle, Form, Head, Id, Kind, Look, Paper, Route, Swatch, TextStyle,
 		VAlign,
 	},
+	theme::InkColor,
 };
 
 /// Opacity presets.
@@ -1185,7 +1184,7 @@ pub(super) fn swatch_button(
 	doc.append(parent, root);
 	ui!(patch doc, root =>
 		<button class="cv-sw" role="radio" aria-label={name.to_owned()} title={name.to_owned()}>
-			<span class="cv-chip" style:background-color={&light_dark(color)}/>
+			<span class="cv-chip" style:background-color={Bound(InkColor(color))}/>
 		</button>
 	);
 	doc.on_event(root, EventKind::PointerDown, |_, ev| ev.keep_focus());
@@ -1881,7 +1880,7 @@ pub(super) fn sync(doc: &mut Document, inner: &Inner) {
 	doc.set_attr(chrome.dot, "hidden", color.is_none());
 	if let Some(color) = color {
 		doc.style(chrome.dot)
-			.text(Property::BackgroundColor, &light_dark(color));
+			.bind(Property::BackgroundColor, InkColor(color));
 	}
 	// The phone styles in the host's sheet, never in the popover.
 	let phone = inner.state.borrow().phone;

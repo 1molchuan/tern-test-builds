@@ -67,23 +67,24 @@
 
 use std::{
 	f64::consts::{FRAC_PI_2, PI},
-	fmt::Write as _,
 	slice,
 	sync::LazyLock,
 };
 
 use smallvec::SmallVec;
+use stencil_effects::shape::{self, RoundRect, ShapeUnion};
 use stencil_hash::{HashMap, HashSet};
 use stencil_kit::{
 	Kbds,
-	motion::{FlipMotion, Frame, OUT, SAMPLE_HZ, Spring, UserValue, frames, spring_frames, timing},
+	motion::{FlipMotion, OUT, SAMPLE_HZ, Spring, spring_frames, timing},
 };
 use stencil_math::{DRect, DVec4, Vec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, EventKind, Flip, FlipTravel, GlideFrom, InlineStyle, Key, Modifiers, NodeId,
 	PointerButton, Retention, Sheet, Tag, TimerId, Zoom,
-	anim::{AnimId, Fill, KeyframeSpec},
+	anim::{AnimId, Fill, Keyframe},
+	color::css::{AbsColor, HueMethod, Space, mix},
 	css::{FilterFn, Keyword, Length, Property, TimingFunction, Transform},
 	gfx::Rect,
 	sheet, ui,
@@ -818,10 +819,13 @@ const FLASH_MS: f64 = 600.0;
 /// Tints tab element `node` with the accent and fades it back: the press
 /// on it was seen and kept the current session.
 fn flash(app: &mut Tern, node: NodeId) {
-	let keys = frames([
-		Frame::new().set(Property::BackgroundColor, UserValue("rgb(from var(--accent) r g b/24%)")),
-		Frame::new().set(Property::BackgroundColor, UserValue("rgb(from var(--accent) r g b/0%)")),
-	]);
+	let Some(accent) = app.ui.node(node).style().base.var_color("--accent") else {
+		return;
+	};
+	let keys = vec![
+		Keyframe::new().set(Property::BackgroundColor, accent.with_alpha(0.24)),
+		Keyframe::new().set(Property::BackgroundColor, accent.with_alpha(0.0)),
+	];
 	app.ui
 		.animate(node, keys, timing(FLASH_MS, OUT, Fill::None));
 }
@@ -1427,20 +1431,24 @@ fn carry(ui: &mut Document, motion: &mut Motion, node: NodeId, (from, to): (Rect
 	);
 	if drift != Vec2::ZERO {
 		let (dx, dy) = (f64::from(drift.x), f64::from(drift.y));
-		let keys = frames(WAYS.0.iter().map(|&(_, trail)| {
-			Frame::new().set(Property::Transform, Transform::translate(dx * trail, dy * trail))
-		}));
+		let keys = WAYS
+			.0
+			.iter()
+			.map(|&(_, trail)| {
+				Keyframe::new().set(Property::Transform, Transform::translate(dx * trail, dy * trail))
+			})
+			.collect();
 		let t = timing(WAYS.1, TimingFunction::Linear, Fill::Forwards);
 		motion.anims.push(ui.animate(node, keys, t));
 	}
-	let out = frames([
-		Frame::new()
+	let out = vec![
+		Keyframe::new()
 			.set(Property::Opacity, 1.0_f32)
 			.set(Property::Filter, FilterFn::Blur(Length::ZERO)),
-		Frame::new()
+		Keyframe::new()
 			.set(Property::Opacity, 0.0_f32)
 			.set(Property::Filter, FilterFn::Blur(Length::Px(3.0))),
-	]);
+	];
 	let t = timing(CARRY_MS, TimingFunction::EASE_IN_OUT, Fill::Forwards);
 	motion.anims.push(ui.animate(node, out, t));
 	if let Some(close) = tab_close_button(ui, node) {
@@ -1564,15 +1572,15 @@ fn animate_tabs(
 			t.delay = SWAP_OUT_MS + SWAP_GAP_MS;
 			(fade(0.0, 1.0), t)
 		} else {
-			let keys = frames([
-				Frame::new()
+			let keys = vec![
+				Keyframe::new()
 					.set(Property::Transform, Transform::translate(ARRIVE_DX, 0.0))
 					.set(Property::Opacity, 0.0_f32),
-				Frame::new().at(0.6).set(Property::Opacity, 1.0_f32),
-				Frame::new()
+				Keyframe::new().at(0.6).set(Property::Opacity, 1.0_f32),
+				Keyframe::new()
 					.set(Property::Transform, Transform::translate(0.0, 0.0))
 					.set(Property::Opacity, 1.0_f32),
-			]);
+			];
 			(keys, timing(ARRIVE_MS, OUT, Fill::Backwards))
 		};
 		for part in ui.children(node).to_vec() {
@@ -1606,19 +1614,23 @@ fn animate_tabs(
 			let (keys, ms) = match hand {
 				Some((from, to, pill)) => {
 					let radius = pill.radius(to.rect);
-					let keys = frames(WAYS.0.iter().map(|&way| {
-						let (head, tail, stretch) = drops((from.rect, to.rect), way);
-						let fill = outline(head, tail, stretch, radius)
-							.iter()
-							.map(|(r, _)| far(r))
-							.fold(f64::MIN, f64::max);
-						Frame::new().set(side, room(way.0).max(fill.min(start)))
-					}));
+					let keys = WAYS
+						.0
+						.iter()
+						.map(|&way| {
+							let (head, tail, stretch) = drops((from.rect, to.rect), way);
+							let fill = outline(head, tail, stretch, radius)
+								.iter()
+								.map(|(r, _)| far(r))
+								.fold(f64::MIN, f64::max);
+							Keyframe::new().set(side, room(way.0).max(fill.min(start)))
+						})
+						.collect();
 					(keys, WAYS.1)
 				},
-				None => {
-					spring_frames(TAB_SPRING.0, TAB_SPRING.1, |x, _, _| Frame::new().set(side, room(x)))
-				},
+				None => spring_frames(TAB_SPRING.0, TAB_SPRING.1, |x, _, _| {
+					Keyframe::new().set(side, room(x))
+				}),
 			};
 			let t = timing(ms, TimingFunction::Linear, Fill::Backwards);
 			motion.anims.push(ui.animate(host, keys, t));
@@ -1695,7 +1707,7 @@ fn tint(
 		color(ui, fill, tint);
 		if fades {
 			let (keys, ms) = spring_frames(TAB_SPRING.0, TAB_SPRING.1, |x, _, _| {
-				Frame::new().set(Property::Opacity, if rise { x } else { 1.0 - x })
+				Keyframe::new().set(Property::Opacity, if rise { x } else { 1.0 - x })
 			});
 			motion.anims.push(ui.animate(
 				fill,
@@ -1784,11 +1796,11 @@ fn ride(
 	ui.append(into, glide);
 	ui!(patch ui, glide => <span class="tb-glide" aria-hidden="true"/>);
 	let pill = ui!(retain ui, glide => <span class="tb-pill"/>);
-	let rest = || rest_shape(reach, f64::from(b.w), f64::from(b.h), radius);
+	let rest = rest_shape(reach, f64::from(b.w), f64::from(b.h), radius);
 	ui.set_style(pill, reach.style());
 	let ms = WAYS.1;
 	let t = timing(ms, TimingFunction::Linear, Fill::Forwards);
-	let body = ui.animate(pill, frames([rest(), rest()]), t);
+	let body = ui.animate(pill, rest, t);
 	ui.set_state(glide, Ride { body, radius, reach, trail: Vec::new(), inks: Vec::new() });
 	ui.on_flip_travel(glide, move |doc, travel| retrace(doc, glide, pill, travel));
 	ui.glide_from(glide, from, to, flip);
@@ -1809,13 +1821,24 @@ const REACH_MARGIN: f64 = 2.0;
 
 /// The fill at rest on a glide `w` × `h` (px) in a body reaching `reach`
 /// past it, corners `radius`.
-fn rest_shape(reach: Sides, w: f64, h: f64, radius: f64) -> Frame {
-	let body = format!(
-		"round-rect({:.2}px {:.2}px {:.2}px {:.2}px / {:.2}px)",
-		reach.left, reach.top, w, h, radius
-	);
-	let shape = format!("shape-union({:.2}px, {body})", 0.0);
-	Frame::new().set(stencil_effects::shape::property(), UserValue(&shape))
+fn rest_shape(reach: Sides, w: f64, h: f64, radius: f64) -> Vec<Keyframe> {
+	let rest = shape_key(reach, &[(DRect::new(0.0, 0.0, w, h), radius)]);
+	vec![rest.clone(), rest]
+}
+
+/// Each contour sits in the leading box's frame, snapped to hundredths
+/// of a CSS pixel so the resting and moving outlines agree.
+fn shape_key(reach: Sides, blobs: &[Blob]) -> Keyframe {
+	let px = |x: f64| Length::from((x * 100.0).round_ties_even() / 100.0);
+	let head = blobs[0].0;
+	let shapes = blobs
+		.iter()
+		.map(|&(r, corner)| {
+			let (x, y) = (reach.left + r.x - head.x, reach.top + r.y - head.y);
+			RoundRect::new([x, y, r.w, r.h].map(px), px(corner))
+		})
+		.collect();
+	Keyframe::new().set(shape::property(), ShapeUnion { smoothness: Length::ZERO, shapes })
 }
 
 /// Plans the riding fill's liquid body (`pill` on `glide`, [`Ride`]) for a
@@ -1897,26 +1920,7 @@ fn retrace(doc: &mut Document, glide: NodeId, pill: NodeId, travel: FlipTravel) 
 		})
 		.collect();
 	let reach = held.max(need);
-	let keys: Vec<KeyframeSpec> = plan
-		.iter()
-		.map(|blobs| {
-			let head = blobs[0].0;
-			let mut shape = String::from("shape-union(0px");
-			for &(r, corner) in blobs {
-				let (x, y) = (reach.left + r.x - head.x, reach.top + r.y - head.y);
-				// Writing to a String never fails.
-				let _ = write!(
-					shape,
-					", round-rect({x:.2}px {y:.2}px {:.2}px {:.2}px / {corner:.2}px)",
-					r.w, r.h
-				);
-			}
-			shape.push(')');
-			Frame::new()
-				.set(stencil_effects::shape::property(), UserValue(&shape))
-				.into()
-		})
-		.collect();
+	let keys = plan.iter().map(|blobs| shape_key(reach, blobs)).collect();
 	let inks = match doc.state_mut::<Ride>(glide) {
 		Some(ride) => {
 			ride.trail = trail;
@@ -1959,27 +1963,25 @@ fn retrace(doc: &mut Document, glide: NodeId, pill: NodeId, travel: FlipTravel) 
 fn reink(doc: &mut Document, mut inks: Vec<Ink>, heads: &[DRect], deferred: bool) -> Vec<Ink> {
 	let t = timing(WAYS.1, TimingFunction::Linear, Fill::Forwards);
 	let root = doc.root();
-	let restart = |doc: &mut Document,
-	               anim: Option<AnimId>,
-	               node: NodeId,
-	               keys: Vec<KeyframeSpec>| match anim {
-		Some(anim) => {
-			doc.anim_set_keyframes(anim, keys);
-			doc.anim_seek(anim, 0.0);
-			doc.anim_play(anim);
-			if deferred {
-				doc.anim_defer_start(anim);
-			}
-			anim
-		},
-		None => {
-			let anim = doc.animate(node, keys, t);
-			if deferred {
-				doc.anim_defer_start(anim);
-			}
-			anim
-		},
-	};
+	let restart =
+		|doc: &mut Document, anim: Option<AnimId>, node: NodeId, keys: Vec<Keyframe>| match anim {
+			Some(anim) => {
+				doc.anim_set_keyframes(anim, keys);
+				doc.anim_seek(anim, 0.0);
+				doc.anim_play(anim);
+				if deferred {
+					doc.anim_defer_start(anim);
+				}
+				anim
+			},
+			None => {
+				let anim = doc.animate(node, keys, t);
+				if deferred {
+					doc.anim_defer_start(anim);
+				}
+				anim
+			},
+		};
 	for ink in &mut inks {
 		if !doc.contains(ink.root) || !doc.layout_ready(ink.root) {
 			continue;
@@ -1992,7 +1994,8 @@ fn reink(doc: &mut Document, mut inks: Vec<Ink>, heads: &[DRect], deferred: bool
 		if ink.color.is_none() && !ink.end && covers.iter().all(|&c| c <= 0.0) {
 			continue;
 		}
-		ink.color = Some(restart(doc, ink.color, ink.root, ink_keys(&covers)));
+		let keys = ink_keys(doc, ink.root, &covers);
+		ink.color = Some(restart(doc, ink.color, ink.root, keys));
 		if let (true, Some(close)) = (ink.end, ink.close)
 			&& doc.contains(close)
 		{
@@ -2077,7 +2080,7 @@ fn ink(
 			inks.push(ink);
 			continue;
 		}
-		let color = ui.animate(label.root, ink_keys(&covers), t);
+		let color = ui.animate(label.root, ink_keys(ui, label.root, &covers), t);
 		motion.anims.push(color);
 		ink.color = Some(color);
 		if let (true, Some(close)) = (label.end, label.close) {
@@ -2118,24 +2121,37 @@ fn covered(fill: DRect, label: DRect) -> f64 {
 
 /// A label's ink, a keyframe per cover in `covers`: its rest ink mixed
 /// toward the open tab's as much as it is covered.
-fn ink_keys(covers: &[f64]) -> Vec<KeyframeSpec> {
-	frames(covers.iter().map(|c| {
-		let ink = format!(
-			"color-mix(in oklab, var(--tt-ink, var(--t2)), var(--tt-ink-on, var(--t1)) {:.1}%)",
-			c * 100.0
-		);
-		Frame::new().set(Property::Color, UserValue(&ink))
-	}))
+fn ink_keys(ui: &Document, root: NodeId, covers: &[f64]) -> Vec<Keyframe> {
+	// The labels have been laid out. Snapshot their own base tokens once
+	// per travel, before the animation overlay, just as WAAPI does.
+	let style = &ui.node(root).style().base;
+	let ink = |name, fallback| {
+		let color = style
+			.var_color(name)
+			.or_else(|| style.var_color(fallback))?;
+		Some(AbsColor::from_rgba(color).convert(Space::Oklab))
+	};
+	let (Some(rest), Some(on)) = (ink("--tt-ink", "--t2"), ink("--tt-ink-on", "--t1")) else {
+		return Vec::new();
+	};
+	covers
+		.iter()
+		.map(|&cover| {
+			let weight = ((cover * 1000.0).round_ties_even() / 1000.0) as f32;
+			let color = mix(Space::Oklab, HueMethod::Shorter, rest, None, on, Some(weight))
+				.expect("complementary ink weights sum to one");
+			Keyframe::new().set(Property::Color, color.to_rgba())
+		})
+		.collect()
 }
 
 /// A close button showing as much as its tab is covered, a keyframe per
 /// cover in `covers`.
-fn shown_keys(covers: &[f64]) -> Vec<KeyframeSpec> {
-	frames(
-		covers
-			.iter()
-			.map(|c| Frame::new().set(Property::Opacity, *c)),
-	)
+fn shown_keys(covers: &[f64]) -> Vec<Keyframe> {
+	covers
+		.iter()
+		.map(|&c| Keyframe::new().set(Property::Opacity, c))
+		.collect()
 }
 
 /// The fill's way, a sample per 120 Hz frame: how far along its leading
@@ -2259,8 +2275,8 @@ fn outline(head: DRect, tail: DRect, stretch: f64, radius: f64) -> [Blob; BEADS 
 }
 
 /// An opacity fade `from` → `to`.
-fn fade(from: f32, to: f32) -> Vec<KeyframeSpec> {
-	frames([Frame::new().set(Property::Opacity, from), Frame::new().set(Property::Opacity, to)])
+fn fade(from: f32, to: f32) -> Vec<Keyframe> {
+	vec![Keyframe::new().set(Property::Opacity, from), Keyframe::new().set(Property::Opacity, to)]
 }
 
 /// Whether the strip's motion is under way (tabs sliding, the fill
@@ -2604,8 +2620,7 @@ mod tests {
 		doc.append(glide, pill);
 		let reach = Sides { left: 20.0, top: 20.0, right: 20.0, bottom: 20.0 };
 		let t = timing(WAYS.1, TimingFunction::Linear, Fill::Forwards);
-		let rest = || rest_shape(reach, 80.0, 24.0, 12.0);
-		let anim = doc.animate(pill, frames([rest(), rest()]), t);
+		let anim = doc.animate(pill, rest_shape(reach, 80.0, 24.0, 12.0), t);
 		doc.set_state(glide, Ride { body: anim, radius: 12.0, reach, trail: Vec::new(), inks });
 		(doc, glide, pill, anim)
 	}

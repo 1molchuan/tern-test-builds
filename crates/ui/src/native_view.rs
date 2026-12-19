@@ -407,11 +407,7 @@ mod tests {
 	fn a_running_animation_fades_the_view() {
 		let (mut doc, _, page) = scene("width:100px;height:100px");
 		doc.update(0.0);
-		let fade = crate::anim::KeyframeSpec {
-			offset: None,
-			easing: None,
-			props:  vec![(crate::css::Property::Opacity, String::from(".2"))],
-		};
+		let fade = crate::anim::Keyframe::new().set(crate::css::Property::Opacity, 0.2);
 		doc.animate(page, vec![fade.clone(), fade], crate::anim::Timing {
 			duration: 1000.0,
 			..crate::anim::Timing::default()
@@ -424,12 +420,11 @@ mod tests {
 	fn a_view_under_a_running_scale_animation_reports_moving() {
 		let (mut doc, stage, _) = scene("width:100px;height:100px");
 		doc.update(0.0);
-		let scale = |s: &str| crate::anim::KeyframeSpec {
-			offset: None,
-			easing: None,
-			props:  vec![(crate::css::Property::Scale, String::from(s))],
+		let scale = |s| {
+			crate::anim::Keyframe::new()
+				.set(crate::css::Property::Scale, crate::css::Transform::scale(s))
 		};
-		doc.animate(stage, vec![scale("1"), scale("2")], crate::anim::Timing {
+		doc.animate(stage, vec![scale(1.0), scale(2.0)], crate::anim::Timing {
 			duration: 1000.0,
 			..crate::anim::Timing::default()
 		});

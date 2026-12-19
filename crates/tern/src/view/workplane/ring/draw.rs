@@ -7,7 +7,7 @@
 //! the layer above the cards.
 
 use stencil_kit::motion::{
-	Frame, frames,
+	Keyframe,
 	ring::{self as kit, DEG, Geom, smooth},
 	timing,
 };
@@ -382,25 +382,25 @@ pub(super) fn ghost(
 			Transform::scale(s),
 		]
 	};
-	let kf = frames([
-		Frame::new()
+	let kf = vec![
+		Keyframe::new()
 			.at(0.0)
 			.set(Property::Transform, tf(0.0, 0.0, 0.0, 0.0, 1.0))
 			.set(Property::Opacity, 1.0_f32),
-		Frame::new()
+		Keyframe::new()
 			.at(0.18)
 			.set(Property::Transform, tf(0.0, -6.0 * up, 70.0, -14.0 * f64::from(up), 1.02))
 			.set(Property::Opacity, 1.0_f32),
-		Frame::new()
+		Keyframe::new()
 			.at(0.55)
 			.set(Property::Transform, tf(mx, my, -40.0, g.tilt * 0.6, f32::midpoint(1.0, s)))
 			.set(Property::Opacity, 0.96_f32),
-		Frame::new().at(0.8).set(Property::Opacity, 0.7_f32),
-		Frame::new()
+		Keyframe::new().at(0.8).set(Property::Opacity, 0.7_f32),
+		Keyframe::new()
 			.at(1.0)
 			.set(Property::Transform, tf(dx, dy, -160.0, g.tilt, (s * 0.9).max(0.3)))
 			.set(Property::Opacity, 0.0_f32),
-	]);
+	];
 	let anim = ui.animate(ghost, kf, timing(GHOST_MS, GHOST_EASE, Fill::None));
 	ui.on_finish(anim, move |doc| {
 		if doc.contains(ghost) {

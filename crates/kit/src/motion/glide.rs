@@ -28,12 +28,12 @@ use std::array;
 
 use stencil_ui::{
 	Document, NodeId,
-	anim::{AnimId, Fill, KeyframeSpec, Timing},
+	anim::{AnimId, Fill, Timing},
 	css::{Property, TimingFunction, Transform},
 	gfx::Rect,
 };
 
-use super::{Frame, Pin, SAMPLE_HZ, fling::SpringParams, inset, reveal_frame, timing};
+use super::{Keyframe, Pin, SAMPLE_HZ, fling::SpringParams, inset, reveal_frame, timing};
 
 /// How a [`glide`] moves: its spring, the edges its content keeps to, the
 /// crop's corner radius and the animation's fill.
@@ -236,12 +236,12 @@ pub fn presented(doc: &Document, node: NodeId) -> Option<Presented> {
 /// frame. A fill sampled by its own spring (a liquid tab fill) pushes this
 /// frame for its lead rectangle at every sample onto the copy, on the same
 /// timing; a fill moved by [`glide`] uses [`clip_glide`].
-pub fn clip_frame(layout: Rect, shown: Rect, radius: f32) -> Frame {
+pub fn clip_frame(layout: Rect, shown: Rect, radius: f32) -> Keyframe {
 	let top = (shown.y - layout.y).max(0.0);
 	let right = (layout.right() - shown.right()).max(0.0);
 	let bottom = (layout.bottom() - shown.bottom()).max(0.0);
 	let left = (shown.x - layout.x).max(0.0);
-	Frame::new().set(
+	Keyframe::new().set(
 		Property::ClipPath,
 		inset(
 			f64::from(top),
@@ -323,7 +323,7 @@ fn run(
 	let slides =
 		draw == Draw::Reveal && full(start) && full(to) && v0[2].abs() < 1.0 && v0[3].abs() < 1.0;
 	let frame = |r: Rect| match draw {
-		Draw::Reveal if slides => Frame::new().set(
+		Draw::Reveal if slides => Keyframe::new().set(
 			Property::Transform,
 			Transform::translate(f64::from(r.x - layout.x), f64::from(r.y - layout.y)),
 		),
@@ -355,8 +355,8 @@ fn edge_frames(
 	spring: SpringParams,
 	x0: [f64; 4],
 	v0: [f64; 4],
-	mut frame_at: impl FnMut([f64; 4]) -> Frame,
-) -> (Vec<KeyframeSpec>, f64) {
+	mut frame_at: impl FnMut([f64; 4]) -> Keyframe,
+) -> (Vec<Keyframe>, f64) {
 	let t_end = (0..4)
 		.map(|i| spring.settle_time(x0[i], v0[i], SAMPLE_HZ))
 		.fold(0.0, f64::max);
@@ -367,9 +367,9 @@ fn edge_frames(
 	for step in 0..n {
 		#[expect(clippy::cast_precision_loss, reason = "small frame counts")]
 		let t = step as f64 * dt;
-		out.push(frame_at(array::from_fn(|i| spring.eval(x0[i], v0[i], t).0)).into());
+		out.push(frame_at(array::from_fn(|i| spring.eval(x0[i], v0[i], t).0)));
 	}
-	out.push(frame_at([0.0; 4]).into());
+	out.push(frame_at([0.0; 4]));
 	#[expect(clippy::cast_precision_loss, reason = "small frame counts")]
 	let ms = n as f64 * dt * 1000.0;
 	(out, ms)
@@ -424,19 +424,19 @@ mod tests {
 		let mut last = None;
 		edge_frames(Glide::heavy().spring, [-200.0, 0.0, 0.0, 0.0], [0.0; 4], |x| {
 			last = Some(x);
-			Frame::new()
+			Keyframe::new()
 		});
 		assert_eq!(last, Some([0.0; 4]));
 	}
 
 	#[test]
 	fn clip_frame_crops_in_place() {
-		let spec = KeyframeSpec::from(clip_frame(
-			Rect::new(0.0, 0.0, 300.0, 28.0),
-			Rect::new(100.0, 2.0, 80.0, 24.0),
-			7.0,
-		));
-		assert_eq!(spec.props.len(), 1);
-		assert_eq!(spec.props[0].1, "inset(2px 120px 2px 100px round 7px)");
+		let spec =
+			clip_frame(Rect::new(0.0, 0.0, 300.0, 28.0), Rect::new(100.0, 2.0, 80.0, 24.0), 7.0);
+		assert_eq!(spec.props[0].property, Property::ClipPath);
+		assert_eq!(
+			spec.props[0].value,
+			stencil_ui::css::DeclValue::Value(inset(2.0, 120.0, 2.0, 100.0, 7.0))
+		);
 	}
 }

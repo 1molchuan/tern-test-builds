@@ -94,8 +94,8 @@ impl PaletteVars {
 	/// tokens it does not set take its text color, else black.
 	pub fn read(&mut self, style: &ComputedStyle) -> Palette {
 		let mut changed = false;
-		for (color, token) in self.colors.iter_mut().zip(TOKENS) {
-			changed |= color.sync(style, &format!("--fig-{token}"));
+		for (color, &name) in self.colors.iter_mut().zip(&source::FIG_PROPERTIES) {
+			changed |= color.sync(style, name);
 		}
 		match self.palette {
 			Some(palette) if !changed => palette,
@@ -666,7 +666,7 @@ pub fn picture(source: &str, palette: &Palette, scale: f32, background: Rgba8) -
 mod tests {
 	use std::{borrow::Cow, cell::RefCell};
 
-	use stencil_color::PremulRgba8;
+	use stencil_color::{PremulRgba8, Rgba};
 	use stencil_math::Affine2;
 	use stencil_svg::{Color, Font, FontFamily, Node, Paint, PathBuilder, TextFlow, TypesetSpan};
 	use stencil_ui::{
@@ -824,12 +824,19 @@ mod tests {
 	#[test]
 	fn palette_properties_and_current_color_draw_without_rewriting_the_source() {
 		page_fonts();
-		let mut palette = Palette::default();
 		let fg = Rgba8([1, 2, 3, 255]);
 		let accent = Rgba8([16, 32, 48, 255]);
 		let surface = Rgba8([255, 255, 255, 128]);
 		let c3 = Rgba8([72, 98, 125, 255]);
-		(palette.0[0], palette.0[2], palette.0[4], palette.0[10]) = (fg, surface, accent, c3);
+		let mut doc = Document::new();
+		let body = doc.body();
+		doc.style(body)
+			.var("--fig-fg", Rgba::from(fg))
+			.var("--fig-accent", Rgba::from(accent))
+			.var("--fig-surface", Rgba::from(surface))
+			.var("--fig-c3", Rgba::from(c3));
+		doc.resolve_styles(body);
+		let palette = PaletteVars::default().read(&doc.node(body).style().computed);
 		let source = r#"<svg viewBox="0 0 20 12">
 			<style>.accent{fill:var(--accent)}</style>
 			<rect id="main" x="2" y="2" width="8" height="8" fill="var(--c3)" stroke="currentColor" stroke-width="2"/>

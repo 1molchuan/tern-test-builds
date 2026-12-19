@@ -10,7 +10,7 @@
 use stencil_i18n::tr;
 use stencil_kit::{
 	Composer, ComposerAction, ToastLevel,
-	motion::{Frame, frames, plane::Cam, spring_animate, timing},
+	motion::{Keyframe, plane::Cam, spring_animate, timing},
 };
 use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
@@ -306,16 +306,16 @@ fn condense(app: &mut Tern, id: u64, node: NodeId, input: NodeId, pane: u64) {
 	);
 	spring_animate(ui, node, 110.0, 17.0, Fill::Forwards, move |x, _, _| {
 		let (x, s) = (x as f32, 1.0 + (shrink - 1.0) * (x as f32).clamp(0.0, 1.1));
-		Frame::new()
+		Keyframe::new()
 			.set(Property::Transform, [Transform::translate(by.x * x, by.y * x), Transform::scale(s)])
 	});
 	ui.animate(
 		node,
-		frames([
-			Frame::new().set(Property::Opacity, 1.0_f32),
-			Frame::new().at(0.5).set(Property::Opacity, 1.0_f32),
-			Frame::new().set(Property::Opacity, 0.0_f32),
-		]),
+		vec![
+			Keyframe::new().set(Property::Opacity, 1.0_f32),
+			Keyframe::new().at(0.5).set(Property::Opacity, 1.0_f32),
+			Keyframe::new().set(Property::Opacity, 0.0_f32),
+		],
 		timing(820.0, TimingFunction::CubicBezier(0.4, 0.0, 0.8, 0.6), Fill::Forwards),
 	);
 	ui.after_for(node, CONDENSE_MS, move |doc| {

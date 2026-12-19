@@ -34,7 +34,7 @@ use std::borrow::Cow;
 use stencil_kit::{
 	FieldAction, SearchField,
 	focus::{self, Axis},
-	motion::{Frame, SpringAnimation, SpringCallbacks},
+	motion::{Keyframe, SpringAnimation, SpringCallbacks},
 	prefs::{self as kit, row, stack},
 };
 use stencil_math::{Rect, Vec2};
@@ -920,7 +920,7 @@ fn flip(doc: &mut Document, prefs: kit::Prefs, (side, at): (Side, usize), from: 
 			item,
 			Fill::None,
 			move |x, _, _| {
-				Frame::new().set(P::Transform, Transform::translate_y(f64::from(dy) * (1.0 - x)))
+				Keyframe::new().set(P::Transform, Transform::translate_y(f64::from(dy) * (1.0 - x)))
 			},
 			SpringCallbacks::default(),
 		);

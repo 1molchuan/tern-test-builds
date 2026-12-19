@@ -10,7 +10,7 @@ use stencil_ui::{
 	css::{Property, TimingFunction, Transform},
 };
 
-use super::{Frame, frames, timing};
+use super::{Keyframe, timing};
 
 /// The shake playing on its node.
 struct Shaking(AnimId);
@@ -36,8 +36,8 @@ pub fn shake(doc: &mut Document, node: NodeId) {
 	// The house `--ease` on each swing, as a CSS animation's timing function
 	// eases each keyframe segment.
 	let ease = TimingFunction::CubicBezier(0.2, 0.7, 0.2, 1.0);
-	let keys = frames(PATH.map(|(at, x)| {
-		Frame::new()
+	let keys = Vec::from(PATH.map(|(at, x)| {
+		Keyframe::new()
 			.at(at)
 			.ease(ease)
 			.set(Property::Translate, Transform::translate_x(x))

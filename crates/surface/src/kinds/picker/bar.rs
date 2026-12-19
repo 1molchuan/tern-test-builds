@@ -46,14 +46,18 @@
 //! span.pk-sb-n], div.pk-sb-row(role=tablist) >
 //! button.pk-sb[.off](role=tab)…]`.
 
-use std::fmt::Write as _;
+use std::{fmt, sync::Arc};
 
+use stencil_effects::shape::{self, RoundRect, ShapeUnion};
 use stencil_i18n::tr;
-use stencil_kit::motion::{Frame, Spring, UserValue, clip_frame, timing};
+use stencil_kit::motion::{Spring, clip_frame, timing};
 use stencil_ui::{
-	VarValue,
-	anim::{AnimId, Fill, KeyframeSpec},
-	css::{Length, TimingFunction, Transform, physics::SpringParams},
+	anim::{AnimId, Fill, Keyframe},
+	color::Rgba,
+	css::{
+		self, ColorStop, Image, Length, LinearDirection, LinearGradient, TimingFunction, Transform,
+		physics::SpringParams,
+	},
 	gfx::Rect,
 };
 
@@ -364,7 +368,7 @@ pub(super) fn build(ui: &mut Document, root: NodeId, tap: bool) -> Bar {
 	let row = el(ui, bar, Tag::Div, "pk-sb-row");
 	ui.set_attr(row, "role", "tablist");
 	ui.set_attr(row, "aria-label", tr!("picker_bar.scopes"));
-	let shape = P::from_name("-stencil-shape");
+	let shape = shape::registered_property();
 	ui.toggle_class(bar, "plain", shape.is_none());
 	Bar {
 		root: bar,
@@ -538,10 +542,9 @@ impl Bar {
 			// The ring's new hue wipes over the one it had.
 			let was = self
 				.active
-				.and_then(|_| ui.node(self.root).style().computed.var_value("--pk-ring"))
-				.map(|v| v.into_owned());
-			ui.style(self.ring)
-				.var("--pk-was", VarValue::Text(was.as_deref().unwrap_or("transparent")));
+				.and_then(|_| ui.node(self.root).style().computed.var_color("--pk-ring"))
+				.unwrap_or(Rgba::TRANSPARENT);
+			ui.style(self.ring).var("--pk-was", was);
 			self.active = at;
 			self.moved = true;
 			// The pill's face dissolves to the new scope's.
@@ -660,16 +663,16 @@ impl Bar {
 		}
 		let Some(shape) = self.shape else { return };
 		let body = rest.body();
-		let whole = union(rest.d, 0.0, body.pill.x, body.blobs.iter());
+		let whole = RestShape(rects(rest.d, body.pill.x, body.blobs.iter()).collect());
 		for layer in self.whole {
-			ui.style(layer).text(shape, &whole);
+			ui.style(layer).bind(shape, whole.clone());
 		}
-		ui.style(self.ring)
-			.text(shape, &union(rest.d, 0.0, body.pill.x, self.ringed(&body)));
+		let ring = RestShape(rects(rest.d, body.pill.x, self.ringed(&body)).collect());
+		ui.style(self.ring).bind(shape, ring);
 	}
 
 	/// The blob the ring runs around with the pill: the active scope's.
-	fn ringed<'a>(&self, body: &'a Body) -> impl Iterator<Item = &'a Blob> + use<'a> {
+	fn ringed<'a>(&self, body: &'a Body) -> impl ExactSizeIterator<Item = &'a Blob> + use<'a> {
 		// Without one the pill stands in twice: the shape keeps its topology.
 		self.active.and_then(|a| body.blobs.get(a)).into_iter()
 	}
@@ -711,13 +714,34 @@ impl Bar {
 				.collect(),
 		});
 
+		// Fit runs after layout. Snapshot the bar's shared corner and the
+		// ring's hues once for this flow, not once per spring sample.
+		let radius = ui
+			.node(self.root)
+			.style()
+			.base
+			.var_length("--pk-sb-r")
+			.unwrap_or(CAPSULE);
+		let hues = self.active.and_then(|_| {
+			let style = &ui.node(self.ring).style().base;
+			Some((
+				style.var_color("--pk-was").unwrap_or(Rgba::TRANSPARENT),
+				style.var_color("--pk-ring")?,
+			))
+		});
 		let mut whole = Vec::with_capacity(bodies.len());
 		let mut ring = Vec::with_capacity(bodies.len());
-		let mut hot = Vec::with_capacity(bodies.len());
+		let mut hot = Vec::with_capacity(if self.active.is_some() {
+			bodies.len()
+		} else {
+			0
+		});
 		// The hot face's box at rest (placed before the flow) and its corner.
 		#[expect(clippy::cast_possible_truncation, reason = "px on a bar")]
 		let (face, round) = (Rect::new(0.0, 0.0, to.pill as f32, to.d as f32), (to.d / 2.0) as f32);
-		let mut buttons: Vec<Vec<KeyframeSpec>> = vec![Vec::with_capacity(bodies.len()); goals.len()];
+		let mut buttons: Vec<Vec<Keyframe>> = (0..goals.len())
+			.map(|_| Vec::with_capacity(bodies.len()))
+			.collect();
 		#[expect(clippy::cast_precision_loss, reason = "a keyframe index")]
 		for (i, body) in bodies.iter().enumerate() {
 			let t = i as f64 * dt;
@@ -732,9 +756,10 @@ impl Bar {
 				.fold((body.pill.x - to.pill).abs() / (to.d / 2.0), f64::max)
 				.min(1.0);
 			let k = GOO * to.d * (1.0 - (1.0 - astir).powi(2));
-			whole.push(union(to.d, k, body.pill.x, body.blobs.iter()));
-			let mut frame =
-				Frame::new().set(shape, UserValue(&union(to.d, k, body.pill.x, self.ringed(body))));
+			let parts = rects(to.d, body.pill.x, body.blobs.iter());
+			whole.push(Keyframe::new().set(shape, union(k, parts, &radius)));
+			let parts = rects(to.d, body.pill.x, self.ringed(body));
+			let mut frame = Keyframe::new().set(shape, union(k, parts, &radius));
 			if self.active.is_some() {
 				// The new hue spreads from where the pill ended: left over
 				// the pill's old one, right over the incoming bubble.
@@ -746,51 +771,50 @@ impl Bar {
 				// The active face shows where the new hue lies.
 				#[expect(clippy::cast_possible_truncation, reason = "px on a bar")]
 				let shown = Rect::new(new as f32, 0.0, (end - new).max(0.0) as f32, to.d as f32);
-				hot.push(clip_frame(face, shown, round).into());
-				let gradient = format!(
-					"linear-gradient(90deg, var(--pk-was, transparent) {}, var(--pk-ring) {}, \
-					 var(--pk-ring) {}, transparent {})",
-					Length::from(old),
-					Length::from(new),
-					Length::from(end),
-					Length::from(end + FEATHER),
-				);
-				frame = frame
-					.set(
-						P::BackgroundColor,
-						stencil_ui::css::Value::Color(stencil_ui::color::Rgba::TRANSPARENT),
-					)
-					.set(P::BackgroundImage, UserValue(&gradient));
+				hot.push(clip_frame(face, shown, round));
+				frame = frame.set(P::BackgroundColor, Rgba::TRANSPARENT);
+				if let Some((was, now)) = hues {
+					let stop = |color, at: f64| ColorStop { color, position: Some(Length::from(at)) };
+					let gradient = Image::Linear(LinearGradient {
+						direction:     LinearDirection::Angle(90.0),
+						interpolation: css::GradientInterpolation::Srgb,
+						repeating:     false,
+						stops:         [
+							stop(was, old),
+							stop(now, new),
+							stop(now, end),
+							stop(Rgba::TRANSPARENT, end + FEATHER),
+						]
+						.into(),
+					});
+					frame = frame.set(P::BackgroundImage, css::Value::Images([gradient].into()));
+				}
 			}
-			ring.push(frame.into());
+			ring.push(frame);
 			for ((frames, b), &(x, _)) in buttons.iter_mut().zip(&body.blobs).zip(&to.blobs) {
 				// A button shows as far as its blob has cleared the pill and
 				// grown: none flies over the pill's face or its neighbour's.
 				let clear = ((b.x.x - body.pill.x) / (GAP + to.d / 2.0)).clamp(0.0, 1.0);
 				let grown = ((b.s.x - PARKED) / (1.0 - PARKED)).clamp(0.0, 1.0);
 				frames.push(
-					Frame::new()
+					Keyframe::new()
 						.set(P::Transform, [
 							Transform::translate_x(b.x.x - x),
 							Transform::scale(b.s.x.clamp(0.0, 1.25) as f32),
 						])
-						.set(P::Opacity, clear * grown)
-						.into(),
+						.set(P::Opacity, clear * grown),
 				);
 			}
 		}
 		#[expect(clippy::cast_precision_loss, reason = "a keyframe count")]
 		let ms = (bodies.len() - 1) as f64 * dt * 1000.0;
 		let run = || timing(ms, TimingFunction::Linear, Fill::None);
-		let whole: Vec<KeyframeSpec> = whole
-			.iter()
-			.map(|css| Frame::new().set(shape, UserValue(css)).into())
-			.collect();
-		let mut anims: Vec<AnimId> = self
-			.whole
-			.iter()
-			.map(|&layer| ui.animate(layer, whole.clone(), run()))
-			.collect();
+		let mut anims = Vec::with_capacity(self.whole.len() + 2 + buttons.len());
+		let [layers @ .., last] = self.whole;
+		for layer in layers {
+			anims.push(ui.animate(layer, whole.clone(), run()));
+		}
+		anims.push(ui.animate(last, whole, run()));
 		anims.push(ui.animate(self.ring, ring, run()));
 		if !hot.is_empty() {
 			anims.push(ui.animate(self.hot, hot, run()));
@@ -856,35 +880,54 @@ fn ease(t: f64) -> f64 {
 	t * t * (3.0 - 2.0 * t)
 }
 
-/// The `-stencil-shape` of a body in a bar `d` px tall: the pill `pill` px
-/// wide from the bar's start and each of `blobs`, in a union `k` px smooth,
-/// their corners the sheet's `--pk-sb-r` (capsules and discs without one).
-fn union<'a>(d: f64, k: f64, pill: f64, blobs: impl Iterator<Item = &'a Blob>) -> String {
-	let mut css = format!(
-		"shape-union({}, round-rect(0px 0px {} 100% / var(--pk-sb-r, 50%))",
-		Length::from(k),
-		Length::from(pill.max(0.0))
-	);
-	let mut any = false;
-	let blob = |css: &mut String, x: f64, size: f64| {
-		_ = write!(
-			css,
-			", round-rect({} {} {} {} / var(--pk-sb-r, 50%))",
-			Length::from(x - size / 2.0),
-			Length::from((d - size) / 2.0),
-			Length::from(size),
-			Length::from(size)
-		);
-	};
-	for b in blobs {
-		any = true;
-		blob(&mut css, b.x.x, d * b.s.x.clamp(0.0, 1.25));
+/// The pill and its bubbles in a bar `d` px tall. An empty row keeps
+/// one parked bubble, so the ring always has two contours to interpolate.
+fn rects<'a>(
+	d: f64,
+	pill: f64,
+	blobs: impl ExactSizeIterator<Item = &'a Blob>,
+) -> impl Iterator<Item = [Length; 4]> {
+	let bubble =
+		move |x: f64, size: f64| [x - size / 2.0, (d - size) / 2.0, size, size].map(Length::from);
+	let parked = (blobs.len() == 0).then(|| bubble(pill - d / 2.0, d * PARKED));
+	let face = [Length::ZERO, Length::ZERO, Length::from(pill.max(0.0)), Length::Percent(100.0)];
+	std::iter::once(face)
+		.chain(blobs.map(move |b| bubble(b.x.x, d * b.s.x.clamp(0.0, 1.25))))
+		.chain(parked)
+}
+
+/// The body's `-stencil-shape`, `k` px smooth.
+fn union(k: f64, parts: impl Iterator<Item = [Length; 4]>, radius: &Length) -> ShapeUnion {
+	ShapeUnion {
+		smoothness: Length::from(k),
+		shapes:     parts
+			.map(|rect| RoundRect::new(rect, radius.clone()))
+			.collect(),
 	}
-	if !any {
-		blob(&mut css, pill - d / 2.0, d * PARKED);
+}
+
+const CAPSULE: Length = Length::Percent(50.0);
+
+/// At rest a theme can change the sheet's corner without a new fit.
+/// The five layers share the same rectangles.
+#[derive(Clone, Debug, PartialEq)]
+struct RestShape(Arc<[[Length; 4]]>);
+
+impl css::Binding for RestShape {
+	fn resolve(&self, vars: &mut dyn css::Variables) -> Option<css::Value> {
+		let radius = vars.length("--pk-sb-r").unwrap_or(CAPSULE);
+		Some(union(0.0, self.0.iter().cloned(), &radius).into())
 	}
-	css.push(')');
-	css
+}
+
+impl fmt::Display for RestShape {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str("shape-union(0px")?;
+		for [x, y, w, h] in self.0.iter() {
+			write!(f, ", round-rect({x} {y} {w} {h} / var(--pk-sb-r, 50%))")?;
+		}
+		f.write_str(")")
+	}
 }
 
 #[cfg(test)]

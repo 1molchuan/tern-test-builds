@@ -141,7 +141,7 @@ pub(super) fn fly(
 		} else {
 			(0.0, 0.0)
 		};
-		Frame::new().set(Property::Transform, transform_of(offset, t, peek))
+		Keyframe::new().set(Property::Transform, transform_of(offset, t, peek))
 	});
 	let anim = app
 		.ui
@@ -174,10 +174,10 @@ pub(super) fn ease(app: &mut Tern, root: NodeId, p: &Placed, from: gfx::Rect, ms
 		(0.0, 0.0)
 	};
 	let peek = peek_of(p.deck, p.corner.bottom());
-	let keys = frames([
-		Frame::new().set(Property::Transform, transform_of(x0, t0, peek)),
-		Frame::new().set(Property::Transform, transform_of(DVec2::ZERO, rest_tilt(p), peek)),
-	]);
+	let keys = vec![
+		Keyframe::new().set(Property::Transform, transform_of(x0, t0, peek)),
+		Keyframe::new().set(Property::Transform, transform_of(DVec2::ZERO, rest_tilt(p), peek)),
+	];
 	let anim = app
 		.ui
 		.animate(root, keys, timing(ms, stencil_kit::motion::OUT, Fill::Backwards));
@@ -247,14 +247,14 @@ pub(super) fn arrive(app: &mut Tern, root: NodeId, p: &Placed) {
 		return;
 	}
 	rest(app, root, p);
-	let keys = frames([
-		Frame::new()
+	let keys = vec![
+		Keyframe::new()
 			.set(Property::Opacity, 0.0_f32)
 			.set(Property::Scale, Transform::scale(0.96)),
-		Frame::new()
+		Keyframe::new()
 			.set(Property::Opacity, 1.0_f32)
 			.set(Property::Scale, Transform::scale(1.0)),
-	]);
+	];
 	// Its first frame lays out the new card: the fade starts after it.
 	let anim =
 		app.ui
@@ -301,7 +301,7 @@ pub(super) fn leave(app: &mut Tern, b: &Placed, tabs: &[Stashed]) {
 		let (keys, ms) = fling::spring_frames_from(spring, rel, v, HZ, |offset| {
 			let offset = offset + end;
 			let at = bx + offset.as_vec2();
-			Frame::new().set(Property::Transform, transform_of(offset, tilt(at, &frame), None))
+			Keyframe::new().set(Property::Transform, transform_of(offset, tilt(at, &frame), None))
 		});
 		(
 			app.ui
@@ -309,10 +309,10 @@ pub(super) fn leave(app: &mut Tern, b: &Placed, tabs: &[Stashed]) {
 			ms,
 		)
 	} else {
-		let keys = frames([
-			Frame::new().set(Property::Opacity, 1.0_f32),
-			Frame::new().set(Property::Opacity, 0.0_f32),
-		]);
+		let keys = vec![
+			Keyframe::new().set(Property::Opacity, 1.0_f32),
+			Keyframe::new().set(Property::Opacity, 0.0_f32),
+		];
 		(
 			app.ui
 				.animate(root, keys, timing(FADE_MS, TimingFunction::Linear, Fill::Forwards)),
@@ -369,7 +369,7 @@ pub(super) fn morph_size(app: &mut Tern, root: NodeId, b: &Placed, p: &Placed) {
 		#[expect(clippy::cast_possible_truncation, reason = "degrees")]
 		let t =
 			(t_from.0 + (t_to.0 - t_from.0) * x as f32, t_from.1 + (t_to.1 - t_from.1) * x as f32);
-		Frame::new()
+		Keyframe::new()
 			.set(Property::Transform, transform_of(offset, t, None))
 			.set(Property::ClipPath, inset(top, right, bottom, left, f64::from(radius)))
 	});
@@ -439,7 +439,7 @@ pub(super) fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
 		let scale = 1.0 + (s - 1.0) * q;
 		let d = (to.origin() - from.origin()) * q;
 		let crop = (from.size() - Size::new(cw, ch)) * q;
-		Frame::new()
+		Keyframe::new()
 			.set(Property::Transform, [Transform::translate(d.x, d.y), Transform::scale(scale)])
 			.set(
 				Property::ClipPath,
@@ -494,10 +494,10 @@ pub(super) fn tilt_in(app: &mut Tern, root: NodeId, p: &Placed) {
 	if p.mode != Mode::Glance {
 		return;
 	}
-	let keys = frames([
-		Frame::new().set(Property::Transform, Transform::default()),
-		Frame::new().set(Property::Transform, transform_of(DVec2::ZERO, rest_tilt(p), None)),
-	]);
+	let keys = vec![
+		Keyframe::new().set(Property::Transform, Transform::default()),
+		Keyframe::new().set(Property::Transform, transform_of(DVec2::ZERO, rest_tilt(p), None)),
+	];
 	// It comes with the relayout at the card's new size.
 	let anim = app
 		.ui
@@ -542,7 +542,7 @@ pub(super) fn dock_reveal(app: &mut Tern, b: &Placed) {
 		let d = v.origin() - to.origin();
 		#[expect(clippy::cast_possible_truncation, reason = "a fraction")]
 		let k = (1.0 - x) as f32;
-		Frame::new()
+		Keyframe::new()
 			.set(Property::Transform, [Transform::translate(d.x, d.y), Transform::scale(scale)])
 			.set(
 				Property::ClipPath,

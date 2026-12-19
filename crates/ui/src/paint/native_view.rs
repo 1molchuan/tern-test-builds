@@ -633,12 +633,8 @@ mod tests {
 		doc.remove(overlay);
 		doc.update(0.0);
 		let _ = derive(&mut doc);
-		let fade = |v: &str| crate::anim::KeyframeSpec {
-			offset: None,
-			easing: None,
-			props:  vec![(crate::css::Property::Opacity, String::from(v))],
-		};
-		doc.animate(page, vec![fade("1"), fade("0.2")], crate::anim::Timing {
+		let fade = |v: f32| crate::anim::Keyframe::new().set(crate::css::Property::Opacity, v);
+		doc.animate(page, vec![fade(1.0), fade(0.2)], crate::anim::Timing {
 			duration: 1000.0,
 			..crate::anim::Timing::default()
 		});

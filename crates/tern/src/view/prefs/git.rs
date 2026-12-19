@@ -480,7 +480,7 @@ fn profiles(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
 			</button>
 		);
 		doc.style(av)
-			.text(P::Background, &stencil_kit::avatar_background(&profile.identity.email));
+			.set(P::BackgroundImage, stencil_kit::avatar_background(&profile.identity.email));
 	}
 	// One Tab stop: ↑↓ choose another identity.
 	focus::roving(doc, group, Axis::Column);

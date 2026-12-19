@@ -115,10 +115,10 @@ pub fn render_chart(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	ui.set_attr(el, "data-size", p.str("size").unwrap_or("md").to_owned());
 	ui.set_attr(el, "role", "figure");
 	let color = match p.str("token") {
-		None | Some("accent") => ACCENT.to_owned(),
-		Some(token) => tokens::fill_color(token).unwrap_or_else(|| "var(--accent)".to_owned()),
+		None | Some("accent") => ACCENT,
+		Some(token) => tokens::fill_color(token).unwrap_or("var(--accent)"),
 	};
-	ui.style(el).var("--chart-c", &color);
+	ui.style(el).var("--chart-c", color);
 	// The summary is drawn afresh under whatever the chart keeps.
 	for child in ui.children(el).to_vec() {
 		if ui.has_class(child, "sum") {
@@ -303,7 +303,7 @@ struct Donut {
 /// One series of a line or area chart.
 struct Line<'a> {
 	label:  &'a str,
-	color:  String,
+	color:  &'static str,
 	/// Each point's value (`None`: a gap in the line) and own tooltip.
 	points: Vec<(Option<f64>, Option<&'a str>)>,
 }
@@ -422,12 +422,12 @@ fn title_of(item: &Value) -> Option<&str> {
 }
 
 /// The color series `i` (`item`) draws in: its `token`, else the palette's.
-fn color_of(item: &Value, i: usize) -> String {
+fn color_of(item: &Value, i: usize) -> &'static str {
 	match item.get("token").and_then(Value::as_str) {
-		Some("accent") => ACCENT.to_owned(),
+		Some("accent") => ACCENT,
 		token => token
 			.and_then(tokens::fill_color)
-			.unwrap_or_else(|| PALETTE[i % PALETTE.len()].to_owned()),
+			.unwrap_or(PALETTE[i % PALETTE.len()]),
 	}
 }
 
@@ -485,7 +485,7 @@ fn lines(p: Props<'_>) -> (Vec<Line<'_>>, bool) {
 	if !multi {
 		let line = Line {
 			label:  "",
-			color:  PALETTE[0].to_owned(),
+			color:  PALETTE[0],
 			points: items.iter().map(|v| (value_of(v), title_of(v))).collect(),
 		};
 		return (vec![line], false);
@@ -565,7 +565,7 @@ fn plot(ui: &mut Document, el: NodeId, m: &mut Mounted, kind: &'static str, p: P
 			.flatten()
 			.chain(part.chip.map(|[c, _]| c))
 		{
-			ui.style(at_el).var("--sc", &s.color);
+			ui.style(at_el).var("--sc", s.color);
 		}
 		if let Some([_, t]) = part.chip {
 			ui.set_text(t, s.label);
@@ -629,7 +629,7 @@ fn plot(ui: &mut Document, el: NodeId, m: &mut Mounted, kind: &'static str, p: P
 			let Some((Some(v), _)) = s.points.get(j) else {
 				continue;
 			};
-			dots.push((s.color.to_string(), pts[j].map_or(0.0, |p| p.y)));
+			dots.push((s.color, pts[j].map_or(0.0, |p| p.y)));
 			if !multi && series[0].points[j].1.is_some() {
 				continue;
 			}
@@ -814,8 +814,8 @@ fn donut(ui: &mut Document, el: NodeId, m: &mut Mounted, size: &str, p: Props<'_
 			},
 			str::to_owned,
 		);
-		ui.style(seg).var("--sc", &color).var("--i", i);
-		ui.style(row).var("--sc", &color).var("--i", i);
+		ui.style(seg).var("--sc", color).var("--i", i);
+		ui.style(row).var("--sc", color).var("--i", i);
 		ui.set_text(t, name);
 		ui.set_text(val, &with_unit(v, unit));
 		ui.set_attr(row, "title", tip.clone());
@@ -1583,7 +1583,7 @@ fn draw_col(ui: &mut Document, el: NodeId, col: &Col) {
 			Some(&pd) => pd,
 			None => child(ui, el, Tag::I, "pd"),
 		};
-		ui.style(pd).var("--sc", color).var("--v", *v);
+		ui.style(pd).var("--sc", *color).var("--v", *v);
 	}
 }
 
@@ -1678,7 +1678,7 @@ struct Col {
 	x1:   f64,
 	px:   f64,
 	tip:  String,
-	dots: Vec<(String, f64)>,
+	dots: Vec<(&'static str, f64)>,
 }
 
 /// Sets `el`'s `title`, or removes it.

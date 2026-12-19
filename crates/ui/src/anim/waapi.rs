@@ -1,7 +1,7 @@
 //! `Element.animate()`-style animations with playback control.
 
 use super::{
-	AnimControl, AnimId, AnimPlayState, KeyframeSpec,
+	AnimControl, AnimId, AnimPlayState, Keyframe,
 	effect::{
 		Effect, Frame, Kind, Track, close_track, keyframe_property, push_frame, reduce_tracks,
 		resolve,
@@ -9,7 +9,10 @@ use super::{
 	next_id, refresh_with_clock,
 	timing::Timing,
 };
-use crate::{ComputedStyle, Document, NodeId, css::TimingFunction};
+use crate::{
+	ComputedStyle, Document, NodeId,
+	css::{DeclValue, TimingFunction},
+};
 
 /// Animation ticks a deferred start waits ([`Document::anim_defer_start`]):
 /// the frame drawing the change (it holds the first value), then the one
@@ -21,8 +24,8 @@ impl Document {
 	/// frame already shows it). Keyframes without an offset are spaced evenly
 	/// between their neighbors; a keyframe's easing applies to the segment
 	/// that follows it; properties missing from the first or last keyframe
-	/// animate from/to the underlying value. Property text is parsed with the
-	/// node's custom properties, and shorthands expand. Composites above CSS
+	/// animate from/to the underlying value. Bindings and authored `var()`
+	/// references snapshot the node's style here. Composites above CSS
 	/// transitions and animations and above earlier `animate()` calls.
 	///
 	/// Under reduced motion ([`Document::reduced_motion`]) it plays in reduced
@@ -30,7 +33,7 @@ impl Document {
 	/// effect rests on, a finite run lasts at most 150 ms, springs lose their
 	/// bounce ([`super`]). Callers that already chose their reduced-motion
 	/// form use [`Self::animate_exact`].
-	pub fn animate(&mut self, node: NodeId, keyframes: Vec<KeyframeSpec>, timing: Timing) -> AnimId {
+	pub fn animate(&mut self, node: NodeId, keyframes: Vec<Keyframe>, timing: Timing) -> AnimId {
 		let reduce = self.reduced_motion;
 		self.start_waapi(node, keyframes, timing, reduce)
 	}
@@ -41,7 +44,7 @@ impl Document {
 	pub fn animate_exact(
 		&mut self,
 		node: NodeId,
-		keyframes: Vec<KeyframeSpec>,
+		keyframes: Vec<Keyframe>,
 		timing: Timing,
 	) -> AnimId {
 		self.start_waapi(node, keyframes, timing, false)
@@ -51,7 +54,7 @@ impl Document {
 	fn start_waapi(
 		&mut self,
 		node: NodeId,
-		keyframes: Vec<KeyframeSpec>,
+		keyframes: Vec<Keyframe>,
 		timing: Timing,
 		reduce: bool,
 	) -> AnimId {
@@ -95,7 +98,7 @@ impl Document {
 	/// Its timing, current time, play state, a deferred start and its
 	/// [`crate::Document::on_finish`] callbacks stay: a motion whose destination
 	/// moved on the way goes on from where it is in its run, to the new one.
-	pub fn anim_set_keyframes(&mut self, id: AnimId, keyframes: Vec<KeyframeSpec>) {
+	pub fn anim_set_keyframes(&mut self, id: AnimId, keyframes: Vec<Keyframe>) {
 		let Some(node) = self.anim_node(id) else {
 			return;
 		};
@@ -244,17 +247,31 @@ impl Document {
 }
 
 /// Builds property tracks from WAAPI keyframes, computing missing offsets.
-fn tracks(keyframes: Vec<KeyframeSpec>, style: &ComputedStyle) -> Vec<Track> {
+fn tracks(keyframes: Vec<Keyframe>, style: &ComputedStyle) -> Vec<Track> {
 	let offsets = offsets(&keyframes);
 	let mut tracks = Vec::new();
 	for (keyframe, offset) in keyframes.into_iter().zip(offsets) {
 		let easing = keyframe.easing.unwrap_or(TimingFunction::Linear);
-		for (property, text) in keyframe.props {
-			for (longhand, value) in resolve(property, &text, style).unwrap_or_default() {
-				let longhand = style.physical_property(longhand);
-				if keyframe_property(longhand) {
-					push_frame(&mut tracks, longhand, Frame { offset, value: Some(value), easing });
-				}
+		let mut accept = |property, value| {
+			let longhand = style.physical_property(property);
+			if keyframe_property(longhand) {
+				push_frame(&mut tracks, longhand, Frame { offset, value: Some(value), easing });
+			}
+		};
+		for decl in keyframe.props {
+			match decl.value {
+				DeclValue::Value(value) => accept(decl.property, value),
+				DeclValue::Bound(binding) => {
+					if let Some(value) = style.resolve_binding(&binding) {
+						accept(decl.property, value);
+					}
+				},
+				DeclValue::Unresolved(raw) => {
+					for (property, value) in resolve(decl.property, &raw, style).unwrap_or_default() {
+						accept(property, value);
+					}
+				},
+				DeclValue::Custom { .. } => {},
 			}
 		}
 	}
@@ -268,7 +285,7 @@ fn tracks(keyframes: Vec<KeyframeSpec>, style: &ComputedStyle) -> Vec<Track> {
 /// Computed keyframe offsets (Web Animations 1 §"Calculating computed keyframe
 /// offsets"): the first defaults to 0, the last to 1, and runs of missing
 /// offsets are spaced evenly between their neighbors.
-fn offsets(keyframes: &[KeyframeSpec]) -> Vec<f64> {
+fn offsets(keyframes: &[Keyframe]) -> Vec<f64> {
 	let mut out: Vec<Option<f64>> = keyframes.iter().map(|k| k.offset.map(f64::from)).collect();
 	let n = out.len();
 	if n == 0 {

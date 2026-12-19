@@ -14,7 +14,8 @@ fn themed_mark_groups_take_the_accent_and_the_live_color() {
 	ui.add_class(root, "tn-themed");
 	for theme in &Themes::builtin() {
 		for (name, value) in theme.variant.tokens() {
-			ui.style(root).var(name, &value);
+			ui.style(root)
+				.var(name, stencil_ui::color::Rgba::from(value));
 		}
 		ui.update(0.0);
 		let style = &ui.node(root).style().computed;

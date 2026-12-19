@@ -4,34 +4,72 @@
 //! Semantic tokens (`muted`, `path`, `ins`, …) become `sf-t-<token>`
 //! classes. omp theme tokens (`toolTitle`, `statusLineModel`, …) map to the
 //! nearest semantic token, and draw in the host theme's own color for the
-//! token when it sets one ([`omp_var`]): Tern's themes are omp themes, so
-//! a heading reads in its theme's `mdHeading`.
+//! token when it sets one ([`OmpToken::variable`]): Tern's themes are omp
+//! themes, so a heading reads in its theme's `mdHeading`.
 
 /// The tones a node's chrome can take (the common `tone` prop).
 pub const TONES: &[&str] =
 	&["neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user"];
 
-/// Semantic span tokens, each styled by `.sf-t-<token>`.
-pub const TOKENS: &[&str] = &[
-	"muted", "dim", "strong", "em", "accent", "success", "warning", "error", "info", "pending",
-	"code", "mono", "path", "key", "link", "num", "ins", "del", "mark", "typo", "icon", "hide",
-	"title",
-];
+macro_rules! semantic_tokens {
+	(colored: [$($color:literal),+], plain: [$($plain:literal),+]) => {
+		/// Semantic span tokens, each styled by `.sf-t-<token>`.
+		pub const TOKENS: &[&str] = &[$($color,)+ $($plain,)+];
 
-/// The semantic tokens that name a color (`--sf-c-<token>` in
-/// `surface.css`); the rest of [`TOKENS`] only set weight, face or visibility.
-const COLORED: &[&str] = &[
-	"muted", "dim", "accent", "success", "warning", "error", "info", "code", "path", "key", "link",
-	"num", "ins", "del",
-];
+		/// The CSS class of a semantic token returned by [`span_classes`].
+		pub(crate) fn class(token: &str) -> &'static str {
+			match token {
+				$($color => concat!("sf-t-", $color),)+
+				$($plain => concat!("sf-t-", $plain),)+
+				_ => unreachable!("not a semantic token"),
+			}
+		}
 
-/// omp theme tokens and the semantic token each maps to by default.
-///
-/// The tokens are omp's `ThemeColor` and `ThemeBg`
-/// (`packages/tui/src/theme/schema.ts`). A host whose theme is an omp theme
-/// gives each text token (not a fill, [`is_fill`]) its color through
-/// [`omp_var`].
-pub const OMP_TOKENS: &[(&str, &str)] = &[
+		fn semantic_color(token: &str) -> Option<&'static str> {
+			match token {
+				$($color => Some(concat!("var(--sf-c-", $color, ")")),)+
+				_ => None,
+			}
+		}
+	};
+}
+
+semantic_tokens! {
+	colored: ["muted", "dim", "accent", "success", "warning", "error", "info", "code", "path", "key", "link", "num", "ins", "del"],
+	plain: ["strong", "em", "pending", "mono", "mark", "typo", "icon", "hide", "title"]
+}
+
+/// A theme token and the semantic class its text falls back to.
+pub struct OmpToken {
+	/// The name in the omp theme.
+	pub name:     &'static str,
+	/// Its nearest semantic role, empty for an unstyled fallback.
+	pub role:     &'static str,
+	/// Custom property the host sets on the theme root.
+	pub variable: &'static str,
+	text:         &'static str,
+	fill:         &'static str,
+}
+
+macro_rules! omp_tokens {
+	(@color $token:literal, "", $fallback:literal) => { concat!("var(--omp-", $token, ", ", $fallback, ")") };
+	(@color $token:literal, "strong", $fallback:literal) => { omp_tokens!(@color $token, "", $fallback) };
+	(@color $token:literal, $role:literal, $fallback:literal) => {
+		concat!("var(--omp-", $token, ", var(--sf-c-", $role, "))")
+	};
+	($(($token:literal, $role:tt)),+ $(,)?) => {
+		/// ThemeColor and ThemeBg mappings, in the order used by theme palettes.
+		pub const OMP_TOKENS: &[OmpToken] = &[$(OmpToken {
+			name: $token,
+			role: $role,
+			variable: concat!("--omp-", $token),
+			text: omp_tokens!(@color $token, $role, "inherit"),
+			fill: omp_tokens!(@color $token, $role, "currentColor"),
+		}),+];
+	};
+}
+
+omp_tokens! {
 	("text", ""),
 	("accent", "accent"),
 	("dim", "dim"),
@@ -101,7 +139,7 @@ pub const OMP_TOKENS: &[(&str, &str)] = &[
 	("toolSuccessBg", ""),
 	("userMessageBg", ""),
 	("userMessageText", ""),
-];
+}
 
 /// Whether omp token `token` is a fill (`ThemeBg`: `userMessageBg`,
 /// `toolErrorBg`, …): a background, never a text color.
@@ -109,40 +147,27 @@ pub fn is_fill(token: &str) -> bool {
 	token.ends_with("Bg")
 }
 
-/// The custom property a host sets on the root to give omp text token
-/// `token` its theme's color: `--omp-<token>`. Unset, everything that reads
-/// it falls back to the host's own colors.
-pub fn omp_var(token: &str) -> String {
-	format!("--omp-{token}")
-}
-
-/// The first omp text token of `style` that is not also a semantic token
-/// (`accent`, `muted`, … are colored by their classes, whose `--sf-c-*`
-/// read the theme's), and the semantic color token it maps to (`None`: it
-/// maps to no color).
-fn omp_token(style: &str) -> Option<(&'static str, Option<&'static str>)> {
-	style.split_ascii_whitespace().find_map(|token| {
-		let &(omp, semantic) = OMP_TOKENS.iter().find(|(omp, _)| *omp == token)?;
-		(!is_fill(omp) && !TOKENS.contains(&omp))
-			.then_some((omp, Some(semantic).filter(|s| COLORED.contains(s))))
+/// Non-semantic text tokens use the theme color ahead of their class.
+fn omp_token(style: &str) -> Option<&'static OmpToken> {
+	style.split_ascii_whitespace().find_map(|name| {
+		if is_fill(name) || TOKENS.contains(&name) {
+			return None;
+		}
+		OMP_TOKENS.iter().find(|t| t.name == name)
 	})
 }
 
-/// `var(--omp-<token>, <fallback>)` for omp token `token`: the theme's
-/// color for it over its semantic token's `--sf-c-<token>`, else `none`.
-fn omp_color(token: &str, semantic: Option<&str>, none: &str) -> String {
-	let fallback = semantic.map_or_else(|| none.to_owned(), |s| format!("var(--sf-c-{s})"));
-	format!("var({}, {fallback})", omp_var(token))
+/// The theme's text color reference for the first omp text token.
+pub fn theme_color(style: &str) -> Option<&'static str> {
+	omp_token(style).map(|t| t.text)
 }
 
-/// The inline `color` of a span styled with an omp text token.
-///
-/// The theme colors that token itself ([`omp_var`]); the semantic class
-/// behind it stands for a family (`syntaxKeyword` is `info`), the theme's
-/// token for one color. `None` when `style` has no omp text token.
-pub fn theme_color(style: &str) -> Option<String> {
-	let (token, semantic) = omp_token(style)?;
-	Some(omp_color(token, semantic, "inherit"))
+fn semantic(token: &str) -> Option<&'static str> {
+	TOKENS
+		.iter()
+		.copied()
+		.find(|&t| t == token)
+		.or_else(|| OMP_TOKENS.iter().find(|t| t.name == token).map(|t| t.role))
 }
 
 /// The classes for span style `s` (space-separated tokens): semantic tokens
@@ -151,13 +176,7 @@ pub fn theme_color(style: &str) -> Option<String> {
 pub fn span_classes(style: &str) -> Vec<&'static str> {
 	let mut out = Vec::new();
 	for token in style.split_ascii_whitespace() {
-		let semantic = TOKENS.iter().find(|t| **t == token).copied().or_else(|| {
-			OMP_TOKENS
-				.iter()
-				.find(|(omp, _)| *omp == token)
-				.map(|(_, s)| *s)
-		});
-		if let Some(s) = semantic.filter(|s| !s.is_empty())
+		if let Some(s) = semantic(token).filter(|s| !s.is_empty())
 			&& !out.contains(&s)
 		{
 			out.push(s);
@@ -173,14 +192,13 @@ pub fn span_classes(style: &str) -> Vec<&'static str> {
 /// wins as it does for text ([`theme_color`], the text color behind it when
 /// it maps to no semantic color), then the first semantic color token's
 /// `--sf-c-<token>`; `None` when `style` names no color.
-pub fn fill_color(style: &str) -> Option<String> {
-	if let Some((token, semantic)) = omp_token(style) {
-		return Some(omp_color(token, semantic, "currentColor"));
-	}
-	let token = span_classes(style)
-		.into_iter()
-		.find(|t| COLORED.contains(t))?;
-	Some(format!("var(--sf-c-{token})"))
+pub fn fill_color(style: &str) -> Option<&'static str> {
+	omp_token(style).map(|t| t.fill).or_else(|| {
+		style
+			.split_ascii_whitespace()
+			.filter_map(semantic)
+			.find_map(semantic_color)
+	})
 }
 
 #[cfg(test)]
@@ -196,14 +214,11 @@ mod tests {
 
 	#[test]
 	fn omp_tokens_take_the_themes_color_over_their_semantic_one() {
-		assert_eq!(
-			theme_color("toolDiffAdded").as_deref(),
-			Some("var(--omp-toolDiffAdded, var(--sf-c-ins))")
-		);
+		assert_eq!(theme_color("toolDiffAdded"), Some("var(--omp-toolDiffAdded, var(--sf-c-ins))"));
 		// `mdHeading` maps to `strong`, which names no color.
-		assert_eq!(theme_color("mono mdHeading").as_deref(), Some("var(--omp-mdHeading, inherit)"));
+		assert_eq!(theme_color("mono mdHeading"), Some("var(--omp-mdHeading, inherit)"));
 		assert_eq!(
-			theme_color("statusLineModel icon").as_deref(),
+			theme_color("statusLineModel icon"),
 			Some("var(--omp-statusLineModel, var(--sf-c-accent))")
 		);
 		assert_eq!(theme_color("muted path"), None, "semantic tokens are colored by their classes");
@@ -213,18 +228,18 @@ mod tests {
 
 	#[test]
 	fn fills_take_the_color_the_same_span_would() {
-		assert_eq!(fill_color("warning").as_deref(), Some("var(--sf-c-warning)"));
+		assert_eq!(fill_color("warning"), Some("var(--sf-c-warning)"));
 		assert_eq!(
-			fill_color("customMessageLabel").as_deref(),
+			fill_color("customMessageLabel"),
 			Some("var(--omp-customMessageLabel, var(--sf-c-accent))")
 		);
 		assert_eq!(
-			fill_color("strong toolDiffAdded muted").as_deref(),
+			fill_color("strong toolDiffAdded muted"),
 			Some("var(--omp-toolDiffAdded, var(--sf-c-ins))"),
 			"the omp token wins, as on text"
 		);
 		assert_eq!(
-			fill_color("userMessageText").as_deref(),
+			fill_color("userMessageText"),
 			Some("var(--omp-userMessageText, currentColor)"),
 			"a token that maps to no color falls back to the text color, never `inherit`"
 		);

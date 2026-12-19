@@ -54,7 +54,7 @@ use std::collections::{HashMap, HashSet};
 
 use stencil_kit::{
 	FieldAction, FieldHandle, ListboxRow, NavGroup, NavGroupAction, NavGroupHandle, SearchField,
-	motion::{FlipMotion, Frame, OUT, flip, frames, timing},
+	motion::{FlipMotion, Keyframe, OUT, flip, timing},
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -1049,14 +1049,14 @@ pub fn toggle(app: &mut Tern) {
 			.find(|(t, _)| *t == tab)
 			.map_or((Vec2::new(-16.0, 0.0), 0.0_f32), |(_, r)| (r.origin() - to.origin(), 0.55_f32));
 		let (dx, dy) = (f64::from(zoom.local(d.x)), f64::from(zoom.local(d.y)));
-		let keys = frames([
-			Frame::new()
+		let keys = vec![
+			Keyframe::new()
 				.set(Property::Transform, Transform::translate(dx, dy))
 				.set(Property::Opacity, fade),
-			Frame::new()
+			Keyframe::new()
 				.set(Property::Transform, Transform::translate(0.0, 0.0))
 				.set(Property::Opacity, 1.0_f32),
-		]);
+		];
 		let mut t = timing(TRAVEL_MS, OUT, Fill::Backwards);
 		t.delay = delay;
 		app.ui.animate(node, keys, t);

@@ -1531,7 +1531,7 @@ impl BrowserView {
 					|doc, node, _, letter| doc.set_text(node, letter),
 				);
 				ui.style(self.face)
-					.text(P::Background, &avatar_background(name));
+					.set(P::BackgroundImage, avatar_background(name));
 			},
 		}
 		ui.toggle_class(self.chip, "guest", face == Face::Guest);

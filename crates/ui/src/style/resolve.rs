@@ -8,7 +8,49 @@ use std::{cell::RefCell, rc::Rc};
 use stencil_hash::HashMap;
 
 use super::Vars;
-use crate::css::{self, Property, Scheme, Value};
+use crate::css::{self, Length, Property, Rgba, Scheme, Value, Variables};
+
+/// Live inputs of a Rust-authored expression. Custom property substitution
+/// has already happened, so only the referenced token needs parsing.
+pub(super) struct Inputs<'a> {
+	vars:                    &'a Vars,
+	scheme:                  Scheme,
+	pub(super) reads_scheme: bool,
+}
+
+impl<'a> Inputs<'a> {
+	pub(super) const fn new(vars: &'a Vars, scheme: Scheme) -> Self {
+		Self { vars, scheme, reads_scheme: false }
+	}
+
+	fn value(&mut self, name: &str, property: Property) -> Option<Expanded> {
+		let raw = self.vars.get(name)?;
+		let text = css::pick_light_dark(raw, self.scheme);
+		self.reads_scheme |= text.len() != raw.len();
+		parse_memoized(property, text.trim())
+	}
+}
+
+impl Variables for Inputs<'_> {
+	fn color(&mut self, name: &str) -> Option<Rgba> {
+		match &self.value(name, Property::Color)?.first()?.1 {
+			Value::Color(color) => Some(*color),
+			_ => None,
+		}
+	}
+
+	fn length(&mut self, name: &str) -> Option<Length> {
+		match &self.value(name, Property::Left)?.first()?.1 {
+			Value::Length(length) => Some(length.clone()),
+			_ => None,
+		}
+	}
+
+	fn scheme(&mut self) -> Scheme {
+		self.reads_scheme = true;
+		self.scheme
+	}
+}
 
 /// Longhands and values a `var()` declaration expands to.
 pub(super) type Expanded = Rc<[(Property, Value)]>;

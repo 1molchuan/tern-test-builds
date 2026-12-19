@@ -338,6 +338,12 @@ pub fn tracks(
 		for decl in &frame.declarations {
 			match &decl.value {
 				DeclValue::Value(value) => accept(decl.property, value.clone()),
+				DeclValue::Bound(binding) => {
+					uses_vars = true;
+					if let Some(value) = style.resolve_binding(binding) {
+						accept(decl.property, value);
+					}
+				},
 				DeclValue::Unresolved(raw) => {
 					uses_vars = true;
 					for (property, value) in resolve(decl.property, raw, style).unwrap_or_default() {

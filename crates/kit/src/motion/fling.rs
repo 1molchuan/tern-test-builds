@@ -13,9 +13,8 @@
 //! is allocation free.
 
 use stencil_math::DVec2;
-use stencil_ui::anim::KeyframeSpec;
 
-use super::Frame;
+use super::Keyframe;
 
 /// `UIScrollView`'s normal deceleration rate (per millisecond).
 pub const DECELERATION: f64 = 0.998;
@@ -190,8 +189,8 @@ pub fn spring_frames_from(
 	x0: DVec2,
 	v0: DVec2,
 	hz: f64,
-	mut frame_at: impl FnMut(DVec2) -> Frame,
-) -> (Vec<KeyframeSpec>, f64) {
+	mut frame_at: impl FnMut(DVec2) -> Keyframe,
+) -> (Vec<Keyframe>, f64) {
 	let t_end = params
 		.settle_time(x0.x, v0.x, hz)
 		.max(params.settle_time(x0.y, v0.y, hz));
@@ -204,9 +203,9 @@ pub fn spring_frames_from(
 		let t = i as f64 * dt;
 		let (x, _) = params.eval(x0.x, v0.x, t);
 		let (y, _) = params.eval(x0.y, v0.y, t);
-		out.push(frame_at(DVec2::new(x, y)).into());
+		out.push(frame_at(DVec2::new(x, y)));
 	}
-	out.push(frame_at(DVec2::ZERO).into());
+	out.push(frame_at(DVec2::ZERO));
 	#[expect(clippy::cast_precision_loss, reason = "small frame counts")]
 	let ms = (n as f64 * dt * 1000.0).max(1000.0 / hz);
 	(out, ms)
@@ -265,7 +264,7 @@ mod tests {
 		let (frames, ms) =
 			spring_frames_from(p, DVec2::new(220.0, -140.0), DVec2::new(-441.0, 281.0), 120.0, |at| {
 				last = at;
-				Frame::new()
+				Keyframe::new()
 			});
 		assert_eq!(last, DVec2::ZERO);
 		assert!(frames.len() > 10);

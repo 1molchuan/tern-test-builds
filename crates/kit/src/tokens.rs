@@ -222,7 +222,7 @@ mod tests {
 						defined.insert(name.to_string());
 						unfallbacked(value, &mut read);
 					},
-					DeclValue::Value(_) => {},
+					DeclValue::Value(_) | DeclValue::Bound(_) => {},
 				}
 			}
 		}

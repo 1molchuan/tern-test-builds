@@ -7,12 +7,12 @@
 //!
 //! # Example
 //! ```ignore
-//! use stencil_kit::motion::{Frame, spring_animate};
+//! use stencil_kit::motion::{Keyframe, spring_animate};
 //! use stencil_ui::{anim::Fill, css::{Property as P, Transform}};
 //!
 //! // The glass bar's opening squash (`openBar`).
 //! spring_animate(ui, bar, 190.0, 15.5, Fill::Both, |a, _v, t| {
-//! 	Frame::new()
+//! 	Keyframe::new()
 //! 		.set(P::Transform, Transform::scale((0.45 + 0.55 * a) as f32))
 //! 		.set(P::Opacity, (t / 0.09).min(1.0) as f32)
 //! });
@@ -23,8 +23,8 @@ use std::{array, collections::HashMap, hash::Hash};
 use stencil_math::{DInsets, DRect, DVec2};
 use stencil_ui::{
 	Document, NodeId,
-	anim::{AnimId, Fill, KeyframeSpec, Timing},
-	css::{FilterFn, InsetRect, Length, Property, TimingFunction, Transform, Value},
+	anim::{AnimId, Fill, Timing},
+	css::{InsetRect, Length, Property, TimingFunction, Transform, Value},
 	gfx::Rect,
 };
 
@@ -48,129 +48,7 @@ pub use replace::replace;
 pub use run::{SpringAnimation, SpringCallbacks, SpringRun};
 pub use shake::shake;
 pub use shape::{FlipGeometry, FlipRect, flip_morph_spring};
-
-/// One WAAPI keyframe under construction; converts into [`KeyframeSpec`].
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Frame(KeyframeSpec);
-
-impl Frame {
-	/// An empty keyframe at an evenly spaced offset with linear easing.
-	pub fn new() -> Self {
-		Self::default()
-	}
-
-	/// Places the keyframe at `offset` in `0..=1`.
-	#[must_use]
-	pub const fn at(mut self, offset: f32) -> Self {
-		self.0.offset = Some(offset);
-		self
-	}
-
-	/// Easing of the segment from this keyframe to the next.
-	#[must_use]
-	pub const fn ease(mut self, easing: TimingFunction) -> Self {
-		self.0.easing = Some(easing);
-		self
-	}
-
-	/// Sets longhand `property` to `value`.
-	///
-	/// A typed value ([`Transform`], [`Value`], a number) is written as CSS
-	/// for the property. CSS text has no typed form here on purpose: a frame
-	/// only carries it wrapped in [`UserValue`], which resolves against the
-	/// element's style when the animation starts (`var()`, `calc()`, gradients),
-	/// so an untyped string cannot slip into a keyframe by accident. A float
-	/// literal needs a suffix (`1.0_f32`), as the typed forms take `f32`/`f64`.
-	#[must_use]
-	pub fn set(mut self, property: Property, value: impl Into<FrameValue>) -> Self {
-		let text = match value.into() {
-			FrameValue::Value(value) => value.css(property).to_string(),
-			FrameValue::User(text) => text,
-		};
-		self.0.props.push((property, text));
-		self
-	}
-}
-
-/// What [`Frame::set`] takes: a typed CSS value, or explicit user CSS text.
-///
-/// The typed forms make a keyframe carry the engine's canonical text; the
-/// only way to pass a raw string is [`UserValue`], for what has no typed form
-/// yet (`var()`, `calc()`, gradients). Text is resolved against the element's
-/// style when the animation starts, so `var()` and `light-dark()` work there.
-#[derive(Clone, Debug, PartialEq)]
-pub enum FrameValue {
-	/// A typed value, written as CSS for the property it is set on.
-	Value(Value),
-	/// User CSS text.
-	User(String),
-}
-
-/// CSS text with no typed form, passed to [`Frame::set`] deliberately.
-///
-/// A frame cannot take a bare `&str`/`String`: wrap it here so every untyped
-/// keyframe value is a visible decision at the call site.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct UserValue<'a>(pub &'a str);
-
-impl<'a> From<UserValue<'a>> for FrameValue {
-	fn from(text: UserValue<'a>) -> Self {
-		Self::User(text.0.to_owned())
-	}
-}
-
-impl From<Value> for FrameValue {
-	fn from(value: Value) -> Self {
-		Self::Value(value)
-	}
-}
-
-impl From<Transform> for FrameValue {
-	fn from(transform: Transform) -> Self {
-		Self::Value(Value::from(transform))
-	}
-}
-
-impl<const N: usize> From<[Transform; N]> for FrameValue {
-	fn from(list: [Transform; N]) -> Self {
-		Self::Value(Value::from(list))
-	}
-}
-
-impl From<Length> for FrameValue {
-	fn from(length: Length) -> Self {
-		Self::Value(Value::Length(length))
-	}
-}
-
-impl From<FilterFn> for FrameValue {
-	fn from(f: FilterFn) -> Self {
-		Self::Value(Value::Filters([f].into()))
-	}
-}
-
-impl From<f32> for FrameValue {
-	fn from(n: f32) -> Self {
-		Self::Value(Value::Number(n))
-	}
-}
-
-impl From<f64> for FrameValue {
-	fn from(n: f64) -> Self {
-		Self::Value(Value::Number(n as f32))
-	}
-}
-
-impl From<Frame> for KeyframeSpec {
-	fn from(frame: Frame) -> Self {
-		frame.0
-	}
-}
-
-/// Collects frames for [`Document::animate`].
-pub fn frames(frames: impl IntoIterator<Item = Frame>) -> Vec<KeyframeSpec> {
-	frames.into_iter().map(KeyframeSpec::from).collect()
-}
+pub use stencil_ui::anim::Keyframe;
 
 /// Timing for a single iteration of `duration` ms with `easing` and `fill`.
 pub fn timing(duration: f64, easing: TimingFunction, fill: Fill) -> Timing {
@@ -219,11 +97,11 @@ pub const SAMPLE_HZ: f64 = 120.0;
 pub fn spring_frames(
 	k: f64,
 	c: f64,
-	mut frame_at: impl FnMut(f64, f64, f64) -> Frame,
-) -> (Vec<KeyframeSpec>, f64) {
+	mut frame_at: impl FnMut(f64, f64, f64) -> Keyframe,
+) -> (Vec<Keyframe>, f64) {
 	const DT: f64 = 1.0 / SAMPLE_HZ;
 	let mut out = Vec::new();
-	let mut sample = |x: f64, v: f64, t: f64| out.push(frame_at(x, v, t).into());
+	let mut sample = |x: f64, v: f64, t: f64| out.push(frame_at(x, v, t));
 	let mut spring = Spring::default();
 	let mut t = 0.0_f64;
 	loop {
@@ -246,7 +124,7 @@ pub fn spring_animate(
 	k: f64,
 	c: f64,
 	fill: Fill,
-	frame_at: impl FnMut(f64, f64, f64) -> Frame,
+	frame_at: impl FnMut(f64, f64, f64) -> Keyframe,
 ) -> AnimId {
 	let (frames, duration) = spring_frames(k, c, frame_at);
 	doc.animate(node, frames, timing(duration, TimingFunction::Linear, fill))
@@ -312,14 +190,14 @@ pub fn flip(
 	if d.x.abs() < 0.5 && d.y.abs() < 0.5 && fade >= 1.0 {
 		return None;
 	}
-	let keys = frames([
-		Frame::new()
+	let keys = vec![
+		Keyframe::new()
 			.set(Property::Transform, Transform::translate(d.x, d.y))
 			.set(Property::Opacity, fade),
-		Frame::new()
+		Keyframe::new()
 			.set(Property::Transform, Transform::translate(Length::ZERO, Length::ZERO))
 			.set(Property::Opacity, 1.0_f32),
-	]);
+	];
 	let anim = ui.animate(node, keys, timing);
 	glide::record(ui, node, anim, glide::Path::Eased { from, to, timing });
 	Some(anim)
@@ -495,7 +373,8 @@ pub fn flip_spring(
 		return None;
 	}
 	let (keys, ms) = spring_frames(k, c, |x, _, _| {
-		Frame::new().set(Property::Transform, Transform::translate(d.x * (1.0 - x), d.y * (1.0 - x)))
+		Keyframe::new()
+			.set(Property::Transform, Transform::translate(d.x * (1.0 - x), d.y * (1.0 - x)))
 	});
 	let anim = doc.animate(node, keys, timing(ms, TimingFunction::Linear, fill));
 	let spring = fling::SpringParams { k, c };
@@ -549,7 +428,7 @@ pub fn reveal(
 	timing: Timing,
 ) -> AnimId {
 	let frame = |r: Rect| reveal_frame(layout, r, pin, radius);
-	let anim = doc.animate(node, frames([frame(from), frame(to)]), timing);
+	let anim = doc.animate(node, vec![frame(from), frame(to)], timing);
 	glide::record(doc, node, anim, glide::Path::Eased { from, to, timing });
 	anim
 }
@@ -601,9 +480,9 @@ pub fn reveal_geometry(l: Rect, v: Rect, (pin_x, pin_y): (Pin, Pin)) -> (DVec2, 
 }
 
 /// [`reveal`]'s keyframe showing rectangle `v` of a box laid out at `l`.
-fn reveal_frame(l: Rect, v: Rect, pin: (Pin, Pin), radius: f32) -> Frame {
+fn reveal_frame(l: Rect, v: Rect, pin: (Pin, Pin), radius: f32) -> Keyframe {
 	let (offset, crop) = reveal_geometry(l, v, pin);
-	Frame::new()
+	Keyframe::new()
 		.set(Property::Transform, Transform::translate(offset.x, offset.y))
 		.set(
 			Property::ClipPath,
@@ -613,24 +492,32 @@ fn reveal_frame(l: Rect, v: Rect, pin: (Pin, Pin), radius: f32) -> Frame {
 
 #[cfg(test)]
 mod tests {
+	use stencil_ui::css::DeclValue;
+
 	use super::*;
 
 	#[test]
 	fn spring_settles_near_target_and_ends_exactly_on_it() {
 		let (frames, ms) =
-			spring_frames(190.0, 15.5, |x, _, _| Frame::new().set(Property::Opacity, x));
+			spring_frames(190.0, 15.5, |x, _, _| Keyframe::new().set(Property::Opacity, x));
 		// SAMPLE_HZ samples plus the forced final frame.
 		#[expect(clippy::cast_precision_loss, reason = "frame counts are small")]
 		let expected = (frames.len() - 1) as f64 * 1000.0 / SAMPLE_HZ;
 		assert!((ms - expected).abs() < 0.5, "{ms} vs {expected}");
 		assert!(ms < 2400.0, "an underdamped 190/15.5 spring settles well before the cap");
-		assert_eq!(frames.last().unwrap().props[0].1, "1");
+		assert_eq!(frames.last().unwrap().props[0].value, DeclValue::Value(Value::Number(1.0)));
 	}
 
-	/// The (transform, clip-path) texts of [`reveal_frame`].
-	fn reveal_text(l: Rect, v: Rect, pin: (Pin, Pin)) -> (String, String) {
-		let spec = KeyframeSpec::from(reveal_frame(l, v, pin, 0.0));
-		(spec.props[0].1.clone(), spec.props[1].1.clone())
+	fn reveal_values(l: Rect, v: Rect, pin: (Pin, Pin)) -> (Value, Value) {
+		let frame = reveal_frame(l, v, pin, 0.0);
+		let value = |p| {
+			let decl = frame.props.iter().find(|d| d.property == p).unwrap();
+			let DeclValue::Value(value) = &decl.value else {
+				panic!("expected a typed {p:?}")
+			};
+			value.clone()
+		};
+		(value(Property::Transform), value(Property::ClipPath))
 	}
 
 	#[test]
@@ -640,21 +527,21 @@ mod tests {
 		// content starts one box width right, cropped to nothing.
 		let entering = Rect::new(500.0, 0.0, 0.0, 300.0);
 		assert_eq!(
-			reveal_text(box_, entering, (Pin::Start, Pin::Start)),
-			(String::from("translateX(400px)"), String::from("inset(0px 400px 0px 0px)"))
+			reveal_values(box_, entering, (Pin::Start, Pin::Start)),
+			(Transform::translate(400.0, 0.0).into(), inset(0.0, 400.0, 0.0, 0.0, 0.0))
 		);
 		// Giving way to the right, pinned to the edge that stays put: not
 		// moved, cropped on the right.
 		let half = Rect::new(100.0, 0.0, 200.0, 300.0);
 		assert_eq!(
-			reveal_text(box_, half, (Pin::Start, Pin::Start)),
-			(String::from("translate(0px, 0px)"), String::from("inset(0px 200px 0px 0px)"))
+			reveal_values(box_, half, (Pin::Start, Pin::Start)),
+			(Transform::translate(0.0, 0.0).into(), inset(0.0, 200.0, 0.0, 0.0, 0.0))
 		);
 		// The same span pinned to its right edge: the box shifts left so its
 		// right half shows.
 		assert_eq!(
-			reveal_text(box_, half, (Pin::End, Pin::Start)),
-			(String::from("translateX(-200px)"), String::from("inset(0px 0px 0px 200px)"))
+			reveal_values(box_, half, (Pin::End, Pin::Start)),
+			(Transform::translate(-200.0, 0.0).into(), inset(0.0, 0.0, 0.0, 200.0, 0.0))
 		);
 	}
 
@@ -672,7 +559,7 @@ mod tests {
 
 	#[test]
 	fn slow_spring_hits_the_time_cap() {
-		let (_, ms) = spring_frames(1.0, 0.5, |_, _, _| Frame::new());
+		let (_, ms) = spring_frames(1.0, 0.5, |_, _, _| Keyframe::new());
 		assert!(ms > 2400.0 && ms < 2440.0, "{ms}");
 	}
 }

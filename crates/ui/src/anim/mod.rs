@@ -290,15 +290,76 @@ pub enum AnimPlayState {
 	Finished,
 }
 
-/// One WAAPI keyframe.
+/// One programmatic keyframe for [`Document::animate`]. Typed values move
+/// directly into the animation's tracks; only authored CSS needs parsing.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct KeyframeSpec {
+pub struct Keyframe {
 	/// Offset in `0..=1`; `None` spaces keyframes evenly.
 	pub offset: Option<f32>,
 	/// Easing of the segment from this keyframe to the next (default linear).
 	pub easing: Option<css::TimingFunction>,
-	/// Property values as CSS text (may contain `var()`; shorthands expand).
-	pub props:  Vec<(Property, String)>,
+	/// Declarations in source order. A single-property frame needs no heap
+	/// buffer.
+	pub props:  SmallVec<[css::Declaration; 1]>,
+}
+
+impl Keyframe {
+	/// An empty frame at an evenly spaced offset with linear easing.
+	pub fn new() -> Self {
+		Self::default()
+	}
+
+	/// Places the keyframe at `offset` in `0..=1`.
+	#[must_use]
+	pub const fn at(mut self, offset: f32) -> Self {
+		self.offset = Some(offset);
+		self
+	}
+
+	/// Easing of the segment from this keyframe to the next.
+	#[must_use]
+	pub const fn ease(mut self, easing: css::TimingFunction) -> Self {
+		self.easing = Some(easing);
+		self
+	}
+
+	/// Sets a typed longhand with the same units as [`crate::Style::set`].
+	#[must_use]
+	pub fn set(mut self, property: Property, value: impl Into<Value>) -> Self {
+		if let Some(decl) = crate::style::typed_declaration(property, value.into()) {
+			self.props.push(decl);
+		}
+		self
+	}
+
+	/// Animates the same circular radius on all four corners.
+	#[must_use]
+	pub fn radius(mut self, radius: impl Into<css::Length>) -> Self {
+		let radius = radius.into();
+		for &corner in Property::BorderRadius.longhands() {
+			self = self.set(corner, Value::Radius(radius.clone(), radius.clone()));
+		}
+		self
+	}
+
+	/// Samples a theme-dependent value when the keyframes are installed.
+	#[must_use]
+	pub fn bind(mut self, property: Property, binding: impl css::Binding) -> Self {
+		self.props.push(css::Declaration::bound(property, binding));
+		self
+	}
+
+	/// Adds an authored CSS value, including shorthands. Invalid or important
+	/// declarations are ignored. Variables resolve against the animated node.
+	#[must_use]
+	pub fn text(mut self, property: Property, text: &str) -> Self {
+		if let Ok(declarations) = css::parse_inline_value(property, text) {
+			self
+				.props
+				.extend(declarations.into_iter().filter(|d| !d.important));
+		}
+		self
+	}
 }
 
 /// What a hidden boundary can defer, derived while sampling the effects.

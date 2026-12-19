@@ -1684,7 +1684,7 @@ pub(crate) fn fill_mark(ui: &mut Document, m: NodeId, text: &str, seed: &str, ic
 	}
 	ui.remove_class(m, "logo");
 	ui.style(m)
-		.text(P::Background, &stencil_kit::avatar_background(seed));
+		.set(P::BackgroundImage, stencil_kit::avatar_background(seed));
 	ui.set_text(m, &mark_initials(text));
 }
 
@@ -1700,7 +1700,7 @@ pub(crate) fn mark_initials(text: &str) -> String {
 /// A row or strip chip's dot, falling back to the sheet's muted ink.
 fn fill_chip_dot(ui: &mut Document, dot: NodeId, token: &str) {
 	if let Some(color) = crate::tokens::fill_color(token) {
-		ui.style(dot).var("--pk-cdot", color.as_str());
+		ui.style(dot).var("--pk-cdot", color);
 	} else {
 		ui.style(dot).clear_var("--pk-cdot");
 	}

@@ -29,6 +29,7 @@
 	   without a property reading itself */
 	--bg-2: var(--tn-bg-2);
 	--bg-3: var(--tv-bg);
+	--tn-grad-face: linear-gradient(var(--tn-grad-face-color), var(--tn-grad-face-color));
 	--fill-1: rgb(from var(--t1) r g b/3%);
 	--fill-2: rgb(from var(--t1) r g b/6%);
 	--fill-3: rgb(from var(--t1) r g b/10%);

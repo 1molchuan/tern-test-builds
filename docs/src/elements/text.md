@@ -820,7 +820,7 @@ everything at once.
 | A line | `.sf-ln` (inner) |
 | A marked line | `.sf-ln.mk`, `.sf-ln[data-tone="error"]` |
 | A line's heat step (`0`–`10`; it may have no `.mk`) | `.sf-ln[data-heat="7"]` |
-| A washed line (by `wash`, or a `heat` above 0; its background is `--wash`) | `.sf-ln.wash` |
+| A washed line (by `wash`, or a `heat` above 0) | `.sf-ln.wash` |
 | The `…` row where `nums` jumps | `.sf-ln.sf-gap` (inner) |
 | Gutter, line text | `.sf-gut`, `.sf-lt` (inner) |
 | A cut line's note | `.sf-elided` (inner) |

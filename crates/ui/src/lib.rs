@@ -197,12 +197,12 @@ pub use stencil_macros::Props;
 /// The SVG evaluator's element vocabulary, used by [`Tag::SvgElement`].
 pub use stencil_svg::eval::Element as SvgElement;
 pub use stencil_text as text;
+pub use style::{
+	Bound, ComputedStyle, InlineStyle, PatchStyle, Reload, SCOPE_ATTR, Sheet, SheetInfo,
+	SheetOrigin, Style, VarColor, VarValue,
+};
 #[cfg(feature = "inspect")]
 pub use style::{Cascade, DeclStatus, InheritedTrace, TracedBlock, TracedDeclaration, TracedRule};
-pub use style::{
-	ComputedStyle, InlineStyle, PatchStyle, Reload, SCOPE_ATTR, Sheet, SheetInfo, SheetOrigin,
-	Style, VarColor, VarValue,
-};
 pub use tree::{
 	AttrValue, Dirty, Document, ElementState, ImageKey, Node, NodeId, NodeKind, Nodes, Tag,
 };

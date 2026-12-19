@@ -23,7 +23,7 @@
 //! first, never past [`PULL_MAX`]), easing back when the drag ends without
 //! keeping it ([`release_pull`]).
 
-use stencil_kit::motion::{Frame, OUT, frames, timing};
+use stencil_kit::motion::{Keyframe, OUT, timing};
 use stencil_ui::{
 	Document, EventKind, NodeId,
 	anim::Fill,
@@ -215,19 +215,19 @@ fn grow(doc: &mut Document, root: NodeId, from: gfx::Rect) {
 	let dx = zoom.local_f64(f64::from(d.x));
 	let dy = zoom.local_f64(f64::from(d.y));
 	let (sx, sy) = (f64::from(from.w / to.w), f64::from(from.h / to.h));
-	let keys = frames([
-		Frame::new()
+	let keys = vec![
+		Keyframe::new()
 			.set(P::Transform, [
 				Transform::translate(dx, dy),
 				Transform::scale3d(sx as f32, sy as f32, 1.0),
 			])
 			.set(P::Opacity, 0.6_f32)
 			.ease(OUT),
-		Frame::new()
+		Keyframe::new()
 			.at(1.0)
 			.set(P::Transform, [Transform::translate(0.0, 0.0), Transform::scale(1.0)])
 			.set(P::Opacity, 1.0_f32),
-	]);
+	];
 	doc.animate(root, keys, timing(GROW_MS, TimingFunction::Linear, Fill::Backwards));
 }
 

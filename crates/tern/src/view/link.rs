@@ -527,7 +527,7 @@ fn cold_card(ui: &mut Document, root: NodeId, host: Option<&Host>) -> NodeId {
 		</div>
 	);
 	ui.style(mark)
-		.text(P::Background, &stencil_kit::avatar_background(name));
+		.set(P::BackgroundImage, stencil_kit::avatar_background(name));
 	title
 }
 

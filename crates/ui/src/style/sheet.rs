@@ -326,6 +326,7 @@ impl Parsed {
 			match &declaration.value {
 				DeclValue::Custom { .. } => has_custom = true,
 				DeclValue::Unresolved(raw) => var_reads |= super::VarMask::of_raw(raw),
+				DeclValue::Bound(_) => var_reads = u64::MAX,
 				DeclValue::Value(_) => {},
 			}
 		}

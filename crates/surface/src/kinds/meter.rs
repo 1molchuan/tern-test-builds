@@ -34,8 +34,8 @@ use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, EventKind, NodeId, PaintCx, Painted, Retention, SvgElement, Tag,
-	anim::{KeyframeSpec, Timing},
-	css::{Length, Property, Value as CssValue},
+	anim::{Keyframe, Timing},
+	css::{CssList, Length, Property, Value as CssValue},
 	gfx,
 };
 
@@ -54,8 +54,6 @@ const FILL_MS: f64 = 600.0;
 const RING_R: f64 = 6.5;
 /// Most cells a stepped block grid takes.
 const MAX_STEPS: usize = 20;
-/// Surface's existing icon gap theme variable.
-const GAP_WIDTH: &str = "var(--sf-mt-gap, 14px)";
 /// One step of a wave's swing, ms: the frame of the terminal's call
 /// spectrum (omp's `omp.app.live` look), so both move alike.
 const WAVE_FRAME_MS: f64 = 80.0;
@@ -384,11 +382,12 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 			|_, _, _, _| {},
 		);
 	}
-	let prev_parts = (!rebuild)
-		.then(|| st.drawn.as_ref().map(|d| d.parts.clone()))
-		.flatten();
-	let peaks_changed = rebuild || st.drawn.as_ref().is_none_or(|d| d.peaks != next.peaks);
-	if prev_parts.as_ref() != Some(&next.parts) || peaks_changed {
+	if rebuild
+		|| st
+			.drawn
+			.as_ref()
+			.is_none_or(|d| d.parts != next.parts || d.peaks != next.peaks)
+	{
 		match next.style {
 			Style::Bar => {
 				fill_bar(ui, &st.fills, &next.parts, first);
@@ -428,7 +427,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 }
 
 /// The color of part `part` as a CSS value, when it names a token.
-fn part_color(part: &Part) -> Option<String> {
+fn part_color(part: &Part) -> Option<&'static str> {
 	(!part.token.is_empty() && !part.is_gap())
 		.then(|| tokens::fill_color(&part.token))
 		.flatten()
@@ -452,13 +451,12 @@ pub(crate) fn build_bar(
 ) -> Vec<NodeId> {
 	let track = ui.create(Tag::Div);
 	ui.add_class(track, "sf-mt-track");
-	let gaps = icon_gaps(marks);
-	if let Some(mask) = gap_mask(&gaps, 0.0, 1.0, GAP_WIDTH) {
+	if let Some(mask) = icon_mask(marks, 0.0, 1.0) {
 		// The rail draws the track's line so the mask spares the marks.
 		ui.add_class(track, "gapped");
 		let rail = ui.create(Tag::Div);
 		ui.add_class(rail, "sf-mt-rail");
-		ui.style(rail).text(Property::MaskImage, &mask);
+		ui.style(rail).bind(Property::MaskImage, mask);
 		ui.append(track, rail);
 	}
 	let mut fills = Vec::with_capacity(parts.len());
@@ -477,7 +475,7 @@ pub(crate) fn build_bar(
 		ui.toggle_class(f, "hatch", part.hatch);
 		ui.toggle_class(f, "gap", part.is_gap());
 		if let Some(color) = part_color(part) {
-			ui.style(f).text(Property::BackgroundColor, &color);
+			ui.style(f).text(Property::BackgroundColor, color);
 		}
 		if !part.label.is_empty() {
 			ui.set_attr(f, "title", part.label.clone());
@@ -540,26 +538,24 @@ fn bind_mark_acts(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	});
 }
 
-/// Where the bar breaks: the positions (0–1) of the marks carrying icons.
-fn icon_gaps(marks: &[Mark]) -> Vec<f64> {
-	marks
-		.iter()
-		.filter(|m| m.icon.is_some())
-		.map(|m| m.at)
-		.collect()
+/// Break the rail or a part for the marks carrying icons.
+fn icon_mask(marks: &[Mark], from: f64, span: f64) -> Option<impl stencil_ui::css::Binding> {
+	let gaps = marks.iter().filter(|m| m.icon.is_some()).map(|m| m.at);
+	gap_mask(gaps, from, span, "--sf-mt-gap", Length::Px(14.0))
 }
 
 /// Breaks the fills for the icon marks, each in its own coordinates.
 fn gap_fills(ui: &mut Document, fills: &[NodeId], parts: &[Part], marks: &[Mark]) {
-	let gaps = icon_gaps(marks);
-	if gaps.is_empty() {
+	if !marks.iter().any(|m| m.icon.is_some()) {
 		return;
 	}
 	let mut at = 0.0;
 	for (&f, part) in fills.iter().zip(parts) {
-		let mask = gap_mask(&gaps, at, part.value, GAP_WIDTH);
-		ui.style(f)
-			.text(Property::MaskImage, mask.as_deref().unwrap_or("none"));
+		if let Some(mask) = icon_mask(marks, at, part.value) {
+			ui.style(f).bind(Property::MaskImage, mask);
+		} else {
+			ui.style(f).clear(Property::MaskImage);
+		}
 		at += part.value;
 	}
 }
@@ -577,7 +573,10 @@ pub(crate) fn fill_bar(ui: &mut Document, fills: &[NodeId], parts: &[Part], grow
 		if grow {
 			ui.animate(
 				f,
-				vec![frame(Property::Width, "0%"), frame(Property::Width, &width.to_string())],
+				vec![
+					Keyframe::new().set(Property::Width, Length::Percent(0.0)),
+					Keyframe::new().set(Property::Width, width),
+				],
 				timing(),
 			);
 		}
@@ -601,7 +600,7 @@ fn build_ring(ui: &mut Document, el: NodeId, d: &Drawn) -> Vec<NodeId> {
 		ui.set_attr(arc, "transform", "rotate(-90 8 8)");
 		ui.toggle_class(arc, "gap", part.is_gap());
 		if let Some(color) = part_color(part) {
-			ui.style(arc).text(Property::Stroke, &color);
+			ui.style(arc).text(Property::Stroke, color);
 		}
 		ui.append(svg, arc);
 		fills.push(arc);
@@ -639,8 +638,7 @@ pub(crate) fn inline_ring(ui: &mut Document, parent: NodeId, value: f64) {
 	ui.set_attr(arc, "pathLength", 1.0);
 	ui.set_attr(arc, "transform", "rotate(-90 8 8)");
 	#[expect(clippy::cast_possible_truncation, reason = "a dash length")]
-	let dash = CssValue::Dashes([Length::Px(value as f32), Length::Px(1.0)].into());
-	ui.style(arc).set(Property::StrokeDasharray, dash);
+	set_arc(ui, arc, value as f32, false);
 	ui.toggle_class(arc, "sf-hidden", value <= 0.0);
 	ui.append(svg, arc);
 	ui.append(parent, svg);
@@ -656,26 +654,32 @@ fn circle(ui: &mut Document, class: &str) -> NodeId {
 	c
 }
 
+/// Reveal a fraction of a unit-length path, optionally sweeping in from zero.
+pub(crate) fn set_arc(ui: &mut Document, arc: NodeId, fraction: f32, grow: bool) {
+	const EMPTY: &[Length] = &[Length::ZERO, Length::Px(1.0)];
+	let dash = || CssValue::Dashes([Length::Px(fraction), Length::Px(1.0)].into());
+	ui.style(arc).set(Property::StrokeDasharray, dash());
+	if grow {
+		let empty = CssValue::Dashes(CssList::Static(EMPTY));
+		ui.animate(
+			arc,
+			vec![
+				Keyframe::new().set(Property::StrokeDasharray, empty),
+				Keyframe::new().set(Property::StrokeDasharray, dash()),
+			],
+			timing(),
+		);
+	}
+}
+
 /// Sets the ring's arcs end to end (sweeping from zero on `grow`).
 fn fill_ring(ui: &mut Document, arcs: &[NodeId], parts: &[Part], grow: bool) {
 	let mut at = 0.0;
 	for (&arc, part) in arcs.iter().zip(parts) {
 		#[expect(clippy::cast_possible_truncation, reason = "a dash length")]
-		let dash = CssValue::Dashes([Length::Px(part.value as f32), Length::Px(1.0)].into());
-		ui.style(arc)
-			.set(Property::StrokeDasharray, dash)
-			.set(Property::StrokeDashoffset, -at);
+		set_arc(ui, arc, part.value as f32, grow);
+		ui.style(arc).set(Property::StrokeDashoffset, -at);
 		ui.toggle_class(arc, "sf-hidden", part.value <= 0.0);
-		if grow {
-			ui.animate(
-				arc,
-				vec![
-					frame(Property::StrokeDasharray, "0 1"),
-					frame(Property::StrokeDasharray, &format!("{} 1", part.value)),
-				],
-				timing(),
-			);
-		}
 		at += part.value;
 	}
 }
@@ -690,7 +694,7 @@ fn fill_blocks(ui: &mut Document, cells: &[NodeId], parts: &[Part]) {
 			ui.toggle_class(cell, "on", !part.is_gap());
 			ui.toggle_class(cell, "hatch", part.hatch && !part.is_gap());
 			let mut style = ui.style(cell);
-			match &color {
+			match color {
 				Some(c) => style.text(Property::BackgroundColor, c),
 				None => style.clear(Property::BackgroundColor),
 			};
@@ -897,11 +901,6 @@ fn swing(i: usize, n: usize, t: f64, level: f32) -> (f32, f32) {
 	let swing = shimmer.mul_add(0.2, carrier.mul_add(0.5, 0.3)) as f32;
 	let envelope = 0.65f32.mul_add((PI * at).sin(), 0.35);
 	(level * envelope * swing, envelope)
-}
-
-/// One keyframe setting `prop` to `value`.
-fn frame(prop: Property, value: &str) -> KeyframeSpec {
-	KeyframeSpec { offset: None, easing: None, props: vec![(prop, value.to_owned())] }
 }
 
 /// The `meter-fill` timing.

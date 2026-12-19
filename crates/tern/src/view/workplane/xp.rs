@@ -23,7 +23,7 @@
 
 use serde_json::{Value, json};
 use stencil_i18n::tr;
-use stencil_kit::motion::{DropRect, Frame, droplet::droplet, frames};
+use stencil_kit::motion::{DropRect, Keyframe, droplet::droplet};
 use stencil_math::{Rect, Vec2};
 use stencil_term::surface::{Kind, Node, part};
 use stencil_tern_icons::Icon;
@@ -269,7 +269,7 @@ fn drop_rect(r: Rect, radius: f32) -> DropRect {
 
 /// Droplet samples as `left/top/width/height/border-radius` keyframes, to a
 /// tenth of a px; the last lands exactly.
-fn droplet_frames(samples: &[DropRect]) -> Vec<Frame> {
+fn droplet_frames(samples: &[DropRect]) -> Vec<Keyframe> {
 	let last = samples.len().saturating_sub(1);
 	samples
 		.iter()
@@ -282,12 +282,12 @@ fn droplet_frames(samples: &[DropRect]) -> Vec<Frame> {
 					(v * 10.0).round() / 10.0
 				})
 			};
-			Frame::new()
+			Keyframe::new()
 				.set(Property::Left, px(d.rect.x))
 				.set(Property::Top, px(d.rect.y))
 				.set(Property::Width, px(d.rect.w))
 				.set(Property::Height, px(d.rect.h))
-				.set(Property::BorderRadius, px(d.r))
+				.radius(px(d.r))
 		})
 		.collect()
 }
@@ -436,22 +436,22 @@ pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
 	ui.add_class(root, "xp");
 	let to = DropRect { r: RADIUS, ..drop_rect(rect, 0.0) };
 	let (samples, dur) = droplet(from, to, true);
-	let a = ui.animate(shell, frames(droplet_frames(&samples)), Timing {
+	let a = ui.animate(shell, droplet_frames(&samples), Timing {
 		duration: dur,
 		fill: Fill::Both,
 		..Timing::default()
 	});
 	let sweep = ui.animate(
 		spec,
-		frames([
-			Frame::new()
+		vec![
+			Keyframe::new()
 				.set(Property::Transform, Transform::translate_y(Length::Percent(-60.0)))
 				.set(Property::Opacity, 0.0_f32),
-			Frame::new().at(0.25).set(Property::Opacity, 0.9_f32),
-			Frame::new()
+			Keyframe::new().at(0.25).set(Property::Opacity, 0.9_f32),
+			Keyframe::new()
 				.set(Property::Transform, Transform::translate_y(Length::Percent(160.0)))
 				.set(Property::Opacity, 0.0_f32),
-		]),
+		],
 		Timing {
 			duration: dur * 0.9,
 			easing: TimingFunction::CubicBezier(0.3, 0.1, 0.2, 1.0),
@@ -461,28 +461,26 @@ pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
 	);
 	let mut anims = vec![sweep];
 	for node in [root, head] {
-		anims.push(
-			ui.animate(
-				node,
-				frames([
-					Frame::new()
+		anims.push(ui.animate(
+			node,
+			vec![
+					Keyframe::new()
 						.set(Property::Opacity, 0.0_f32)
 						.set(Property::Transform, [Transform::translate_y(16.0), Transform::scale(0.985)])
 						.set(Property::Filter, FilterFn::Blur(Length::Px(6.0))),
-					Frame::new()
+					Keyframe::new()
 						.set(Property::Opacity, 1.0_f32)
 						.set(Property::Transform, Transform::default())
 						.set(Property::Filter, FilterFn::Blur(Length::ZERO)),
-				]),
-				Timing {
-					duration: ENTER_MS,
-					delay: dur * ENTER_AT,
-					easing: OUT,
-					fill: Fill::Both,
-					..Timing::default()
-				},
-			),
-		);
+				],
+			Timing {
+				duration: ENTER_MS,
+				delay: dur * ENTER_AT,
+				easing: OUT,
+				fill: Fill::Both,
+				..Timing::default()
+			},
+		));
 	}
 	let Some(view) = app
 		.stage
@@ -660,29 +658,27 @@ pub(super) fn close(app: &mut Tern, id: u64, instant: bool) -> bool {
 	let mut anims = Vec::new();
 	let head = header(ui, shell);
 	for node in root.into_iter().chain([head]) {
-		anims.push(
-			ui.animate(
-				node,
-				frames([
-					Frame::new()
+		anims.push(ui.animate(
+			node,
+			vec![
+					Keyframe::new()
 						.set(Property::Opacity, 1.0_f32)
 						.set(Property::Transform, Transform::default()),
-					Frame::new()
+					Keyframe::new()
 						.set(Property::Opacity, 0.0_f32)
 						.set(Property::Transform, [Transform::translate_y(8.0), Transform::scale(0.99)]),
-				]),
-				Timing {
-					duration: FADE_MS,
-					easing: TimingFunction::EASE_IN,
-					fill: Fill::Forwards,
-					..Timing::default()
-				},
-			),
-		);
+				],
+			Timing {
+				duration: FADE_MS,
+				easing: TimingFunction::EASE_IN,
+				fill: Fill::Forwards,
+				..Timing::default()
+			},
+		));
 	}
 	let from = DropRect { r: RADIUS, ..drop_rect(at, 0.0) };
 	let (samples, dur) = droplet(from, to, false);
-	let a = ui.animate(shell, frames(droplet_frames(&samples)), Timing {
+	let a = ui.animate(shell, droplet_frames(&samples), Timing {
 		duration: dur,
 		delay: CLOSE_DELAY,
 		fill: Fill::Both,
@@ -690,11 +686,11 @@ pub(super) fn close(app: &mut Tern, id: u64, instant: bool) -> bool {
 	});
 	anims.push(ui.animate(
 		shell,
-		frames([
-			Frame::new().set(Property::Opacity, 1.0_f32),
-			Frame::new().at(0.7).set(Property::Opacity, 1.0_f32),
-			Frame::new().set(Property::Opacity, 0.0_f32),
-		]),
+		vec![
+			Keyframe::new().set(Property::Opacity, 1.0_f32),
+			Keyframe::new().at(0.7).set(Property::Opacity, 1.0_f32),
+			Keyframe::new().set(Property::Opacity, 0.0_f32),
+		],
 		Timing { duration: dur + CLOSE_DELAY, fill: Fill::Forwards, ..Timing::default() },
 	));
 	ui.add_class(shell, "refract");
@@ -1066,20 +1062,28 @@ mod tests {
 
 	#[test]
 	fn droplet_keyframes_round_to_tenths_but_land_exactly() {
-		let keys: Vec<stencil_ui::anim::KeyframeSpec> = frames(droplet_frames(&[
+		use stencil_ui::css::{DeclValue, Value};
+		let keys = droplet_frames(&[
 			DropRect::new(0.25, 3.04, 8.0, 9.96, 1.0),
 			DropRect::new(310.0, 14.0, 820.5, 872.0, 22.0),
-		]));
-		let values = |i: usize| {
-			keys[i]
-				.props
-				.iter()
-				.map(|(_, v)| v.clone())
-				.collect::<Vec<String>>()
-		};
-		// Halves round away from zero; whole px print without a fraction.
-		assert_eq!(values(0), ["0.3px", "3px", "8px", "10px", "1px"]);
-		assert_eq!(values(1), ["310px", "14px", "820.5px", "872px", "22px"]);
+		]);
+		for (frame, rect, radius) in
+			[(&keys[0], [0.3, 3.0, 8.0, 10.0], 1.0), (&keys[1], [310.0, 14.0, 820.5, 872.0], 22.0)]
+		{
+			let value = |p| &frame.props.iter().find(|d| d.property == p).unwrap().value;
+			for (property, size) in [Property::Left, Property::Top, Property::Width, Property::Height]
+				.into_iter()
+				.zip(rect)
+			{
+				assert_eq!(value(property), &DeclValue::Value(Value::Length(Length::Px(size))));
+			}
+			for &corner in Property::BorderRadius.longhands() {
+				assert_eq!(
+					value(corner),
+					&DeclValue::Value(Value::Radius(Length::Px(radius), Length::Px(radius)))
+				);
+			}
+		}
 		assert!(open_ms() > close_ms() - CLOSE_DELAY, "opening is the slower droplet");
 	}
 }

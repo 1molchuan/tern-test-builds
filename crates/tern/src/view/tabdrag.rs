@@ -34,7 +34,7 @@
 
 use stencil_kit::{
 	drag::{self, Arm, AutoScroll, Axis},
-	motion::{Frame, spring_frames, timing},
+	motion::{Keyframe, spring_frames, timing},
 };
 use stencil_math::Vec2;
 use stencil_ui::{
@@ -697,7 +697,7 @@ fn settle(app: &mut Tern, p: &Press) {
 		.map(f64::from);
 	let (k, c) = tabbar::TAB_SPRING;
 	let (keys, ms) = spring_frames(k, c, |x, _, _| {
-		Frame::new().set(Property::Transform, Transform::translate(dx * (1.0 - x), dy * (1.0 - x)))
+		Keyframe::new().set(Property::Transform, Transform::translate(dx * (1.0 - x), dy * (1.0 - x)))
 	});
 	let anim = app
 		.ui

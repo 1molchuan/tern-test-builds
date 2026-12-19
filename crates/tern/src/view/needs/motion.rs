@@ -28,9 +28,7 @@
 //! keeps the fades.
 
 use stencil_hash::HashMap;
-use stencil_kit::motion::{
-	self as kit, Frame, OUT, fling::SpringParams, frames, spring_frames, timing,
-};
+use stencil_kit::motion::{self as kit, Keyframe, OUT, fling::SpringParams, spring_frames, timing};
 use stencil_ui::{
 	Document, NodeId, Zoom,
 	anim::{AnimId, Fill, Timing},
@@ -458,10 +456,10 @@ fn travel(ui: &mut Document, t: &Travel, spring: SpringParams, zoom: f32) -> Opt
 		let translate = Transform::translate((at(x0, x1) - lx) / zoom, (at(y0, y1) - ly) / zoom);
 		let scale = Transform::scale((at(w0, w1) / lw).max(0.01) as f32);
 		if flat {
-			return Frame::new().set(P::Transform, [translate, scale]);
+			return Keyframe::new().set(P::Transform, [translate, scale]);
 		}
 		let lean = Transform::rotate_x(at(lean0, lean1) as f32);
-		Frame::new().set(P::Transform, [translate, scale, lean])
+		Keyframe::new().set(P::Transform, [translate, scale, lean])
 	});
 	let timing = Timing {
 		duration: ms,
@@ -489,7 +487,7 @@ fn slide(
 		return None;
 	}
 	let (keys, ms) = spring_frames(spring.k, spring.c, |x, _, _| {
-		Frame::new().set(P::Transform, Transform::translate(dx * (1.0 - x), dy * (1.0 - x)))
+		Keyframe::new().set(P::Transform, Transform::translate(dx * (1.0 - x), dy * (1.0 - x)))
 	});
 	Some(ui.animate(node, keys, timing(ms, TimingFunction::Linear, Fill::Backwards)))
 }
@@ -497,14 +495,14 @@ fn slide(
 /// Has a new stack slide in from the right on `spring`.
 fn arrive(ui: &mut Document, node: NodeId, spring: SpringParams) -> AnimId {
 	let (keys, ms) = spring_frames(spring.k, spring.c, |x, _, _| {
-		Frame::new().set(P::Transform, Transform::translate(f64::from(ARRIVE) * (1.0 - x), 0.0))
+		Keyframe::new().set(P::Transform, Transform::translate(f64::from(ARRIVE) * (1.0 - x), 0.0))
 	});
 	ui.animate(node, keys, timing(ms, TimingFunction::Linear, Fill::Backwards))
 }
 
 /// Fades a newcomer in, to whatever opacity it rests at.
 fn fade(ui: &mut Document, node: NodeId) {
-	let keys = frames([Frame::new().at(0.0).set(P::Opacity, 0.0_f32), Frame::new().at(1.0)]);
+	let keys = vec![Keyframe::new().at(0.0).set(P::Opacity, 0.0_f32), Keyframe::new().at(1.0)];
 	ui.animate(node, keys, timing(FADE_MS, OUT, Fill::Backwards));
 }
 
@@ -527,14 +525,14 @@ pub(super) fn head(app: &mut Tern, shelf: Shelf, head: NodeId, open: bool, fresh
 		},
 	}
 	if open && moving {
-		let keys = frames([
-			Frame::new()
+		let keys = vec![
+			Keyframe::new()
 				.set(P::Opacity, 0.0_f32)
 				.set(P::Transform, Transform::translate_y(-6.0)),
-			Frame::new()
+			Keyframe::new()
 				.set(P::Opacity, 1.0_f32)
 				.set(P::Transform, Transform::translate_y(0.0)),
-		]);
+		];
 		let timing = Timing {
 			duration: HEAD_MS,
 			delay: HEAD_DELAY,
@@ -550,15 +548,15 @@ pub(super) fn head(app: &mut Tern, shelf: Shelf, head: NodeId, open: bool, fresh
 /// Bumps the count `count` on a folded front's icon: a card joined its
 /// stack.
 pub(super) fn bump(ui: &mut Document, count: NodeId) {
-	let keys = frames([
-		Frame::new()
+	let keys = vec![
+		Keyframe::new()
 			.set(P::Transform, Transform::scale(1.0))
 			.ease(OUT),
-		Frame::new()
+		Keyframe::new()
 			.at(0.4)
 			.set(P::Transform, Transform::scale(1.18))
 			.ease(TimingFunction::CubicBezier(0.2, 0.7, 0.2, 1.0)),
-		Frame::new().set(P::Transform, Transform::scale(1.0)),
-	]);
+		Keyframe::new().set(P::Transform, Transform::scale(1.0)),
+	];
 	ui.animate(count, keys, timing(BUMP_MS, TimingFunction::Linear, Fill::None));
 }

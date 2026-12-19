@@ -28,7 +28,7 @@
 
 use stencil_hash::{HashMap, HashSet};
 use stencil_kit::motion::{
-	Frame, frames,
+	Keyframe,
 	layout::{self, Carrier, LAYOUT_MS, LAYOUT_MS_MAX, LayoutRun, Travel},
 	origin, timing,
 };
@@ -468,7 +468,7 @@ fn animate(ui: &mut UiDocument, movers: &[Mover], ms: f64, unzoom: f64) -> Vec<A
 		});
 		if !idle || m.enters {
 			let keys = places.iter().zip(&samples).map(|((offset, scale), &e)| {
-				let frame = Frame::new()
+				let frame = Keyframe::new()
 					.set(Property::TransformOrigin, origin(0.0, 0.0))
 					.set(Property::Transform, [
 						Transform::translate(offset.x * unzoom, offset.y * unzoom),
@@ -480,7 +480,7 @@ fn animate(ui: &mut UiDocument, movers: &[Mover], ms: f64, unzoom: f64) -> Vec<A
 					frame
 				}
 			});
-			anims.push(ui.animate(m.el, frames(keys), at));
+			anims.push(ui.animate(m.el, keys.collect(), at));
 		}
 		if !m.travel.resizes() {
 			continue;
@@ -489,7 +489,7 @@ fn animate(ui: &mut UiDocument, movers: &[Mover], ms: f64, unzoom: f64) -> Vec<A
 			.iter()
 			.map(|&e| {
 				let scale = m.travel.scale(e);
-				Frame::new()
+				Keyframe::new()
 					.set(Property::TransformOrigin, origin(0.0, 0.0))
 					.set(
 						Property::Transform,
@@ -507,7 +507,7 @@ fn animate(ui: &mut UiDocument, movers: &[Mover], ms: f64, unzoom: f64) -> Vec<A
 			})
 			.collect();
 		for kid in kids {
-			anims.push(ui.animate(kid, frames(counter.iter().cloned()), at));
+			anims.push(ui.animate(kid, counter.clone(), at));
 		}
 	}
 	anims

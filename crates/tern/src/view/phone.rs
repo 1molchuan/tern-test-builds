@@ -83,7 +83,7 @@ use stencil_i18n::tr;
 use stencil_kit::{
 	DotState, StatusDot,
 	motion::{
-		Frame, SAMPLE_HZ,
+		Keyframe, SAMPLE_HZ,
 		fling::{self, SpringParams},
 		timing,
 	},
@@ -93,7 +93,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, ImageKey, Key, NodeId, PatchChild, PointerButton, Retention, Tag,
 	anim::{AnimId, Fill},
-	css::{Length, Property as P, TimingFunction, Transform, Value as Css},
+	css::{Property as P, TimingFunction, Transform},
 	ui,
 };
 use stencil_window::grammar::{Grammar, OnOff};
@@ -1351,7 +1351,7 @@ fn sync_drawer(app: &mut Tern) {
 	ui.memo::<Who, _>(avatar, (initial.clone(), next.who.picture), |ui, node| {
 		ui.set_text(node, &hosts::initial(initial));
 		ui.style(node)
-			.text(P::Background, &stencil_kit::avatar_background(initial));
+			.set(P::BackgroundImage, stencil_kit::avatar_background(initial));
 		ui.clear_painted(node);
 		ui.remove_class(node, "has-img");
 		picture.paint(ui, node);
@@ -2064,16 +2064,16 @@ fn settle(app: &mut Tern, drag: &Drag, open_it: bool) {
 /// drawer `at` of the way out (`width` px wide): the drawer from a little
 /// behind, the scrim's shade, the window's card sliding off as it shrinks
 /// and rounds (as [`follow_drag`] places them).
-fn drawer_frame(part: usize, at: f32, width: f32) -> Frame {
+fn drawer_frame(part: usize, at: f32, width: f32) -> Keyframe {
 	match part {
-		0 => Frame::new().set(P::Transform, Transform::translate_x((at - 1.0) * width * DEPTH)),
-		1 => Frame::new().set(P::Opacity, at.clamp(0.0, 1.0)),
+		0 => Keyframe::new().set(P::Transform, Transform::translate_x((at - 1.0) * width * DEPTH)),
+		1 => Keyframe::new().set(P::Opacity, at.clamp(0.0, 1.0)),
 		_ => {
 			let scale = 1.0 - SHRINK * at;
 			let round = ROUND * at.max(0.0);
-			Frame::new()
+			Keyframe::new()
 				.set(P::Transform, [Transform::translate_x(at * width), Transform::scale(scale)])
-				.set(P::BorderRadius, Css::Radius(Length::from(round), Length::from(round)))
+				.radius(round)
 		},
 	}
 }

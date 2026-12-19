@@ -148,7 +148,7 @@ use std::{
 
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
-use stencil_kit::motion::{Frame, OUT, frames, inset, timing};
+use stencil_kit::motion::{Keyframe, OUT, inset, timing};
 use stencil_term::{
 	Document, Kind, Node,
 	surface::{
@@ -1153,14 +1153,14 @@ impl SpotFigure {
 			};
 			ui.animate(
 				self.icon,
-				frames([
-					Frame::new()
+				vec![
+					Keyframe::new()
 						.set(Property::Opacity, 0.35_f32)
 						.set(Property::Transform, from),
-					Frame::new()
+					Keyframe::new()
 						.set(Property::Opacity, 1.0_f32)
 						.set(Property::Transform, Transform::default()),
-				]),
+				],
 				timing(220.0, OUT, Fill::None),
 			);
 		}
@@ -2825,18 +2825,18 @@ fn grow(ui: &mut UiDocument, el: NodeId, ms: f64, zoom: f32) {
 	let (height, bottom) = room(ui, el, zoom);
 	ui.animate(
 		el,
-		frames([
-			Frame::new()
+		vec![
+			Keyframe::new()
 				.set(Property::Height, 0.0_f32)
 				.set(Property::MinHeight, 0.0_f32)
 				.set(Property::MarginBottom, bottom)
 				.set(Property::ClipPath, cut())
 				.set(Property::Opacity, 0.0_f32),
-			Frame::new()
+			Keyframe::new()
 				.set(Property::Height, height)
 				.set(Property::MinHeight, 0.0_f32)
 				.set(Property::ClipPath, cut()),
-		]),
+		],
 		timing(ms, OUT, Fill::None),
 	);
 }
@@ -2846,7 +2846,7 @@ fn grow(ui: &mut UiDocument, el: NodeId, ms: f64, zoom: f32) {
 fn ease_top(ui: &mut UiDocument, el: NodeId, from: f32, ms: f64) {
 	ui.animate(
 		el,
-		frames([Frame::new().set(Property::MarginTop, from), Frame::new()]),
+		vec![Keyframe::new().set(Property::MarginTop, from), Keyframe::new()],
 		timing(ms, OUT, Fill::None),
 	);
 }

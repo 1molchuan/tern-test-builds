@@ -217,6 +217,13 @@ impl InlineStyle {
 		self
 	}
 
+	/// A longhand that follows the element's theme; see [`Style::bind`].
+	#[must_use]
+	pub fn with_binding(mut self, property: Property, binding: impl css::Binding) -> Self {
+		self.assign(Declaration::bound(property, binding));
+		self
+	}
+
 	/// Custom property `name` set; see [`Style::var`].
 	#[must_use]
 	pub fn with_var<'v>(mut self, name: &str, value: impl Into<VarValue<'v>>) -> Self {
@@ -249,8 +256,8 @@ impl InlineStyle {
 		{
 			return self.append_ordered(d);
 		}
-		if d.important || matches!(d.value, DeclValue::Unresolved(_)) {
-			return self.assign_text(d);
+		if d.important || matches!(d.value, DeclValue::Unresolved(_) | DeclValue::Bound(_)) {
+			return self.assign_deferred(d);
 		}
 		let DeclValue::Value(value) = d.value else {
 			unreachable!("custom and unresolved declarations returned above")
@@ -325,9 +332,9 @@ impl InlineStyle {
 		true
 	}
 
-	/// Adds `!important` or `var()` text: it replaces declarations of the
-	/// longhands it covers at the same priority.
-	fn assign_text(&mut self, d: Declaration) -> bool {
+	/// Adds an important or deferred declaration, replacing the longhands
+	/// it covers at the same priority.
+	fn assign_deferred(&mut self, d: Declaration) -> bool {
 		let property = d.property;
 		let covered = covered(&property);
 		let cleared = !d.important && self.clear_typed(covered);
@@ -344,20 +351,7 @@ impl InlineStyle {
 
 	/// Sets typed longhand `property`; whether anything changed.
 	fn set(&mut self, property: Property, value: Value) -> bool {
-		let longhand = !property.is_shorthand() && property != Property::Custom;
-		debug_assert!(longhand, "typed values set longhands; `text` takes shorthands");
-		if !longhand {
-			return false;
-		}
-		if !finite(&value) {
-			return false;
-		}
-		let value = property.coerce(value);
-		debug_assert!(value.is_some(), "{} takes no bare number", property.name());
-		let Some(value) = value else {
-			return false;
-		};
-		self.assign(Declaration { property, value: DeclValue::Value(value), important: false })
+		typed_declaration(property, value).is_some_and(|decl| self.assign(decl))
 	}
 
 	/// Removes `property` (a shorthand: its longhands too).
@@ -554,6 +548,19 @@ impl From<&String> for InlineStyle {
 		Self::from(src.as_str())
 	}
 }
+/// Typed longhands have identical coercion rules in inline styles and
+/// keyframes.
+pub(crate) fn typed_declaration(property: Property, value: Value) -> Option<Declaration> {
+	let longhand = !property.is_shorthand() && property != Property::Custom;
+	debug_assert!(longhand, "typed values set longhands; `text` takes shorthands");
+	if !longhand || !finite(&value) {
+		return None;
+	}
+	let value = property.coerce(value);
+	debug_assert!(value.is_some(), "{} takes no bare number", property.name());
+	Some(Declaration { property, value: DeclValue::Value(value?), important: false })
+}
+
 /// Whether a typed value's bare number or length is finite: the inline
 /// style's numeric ingress rejects NaN and infinities ([`FiniteF32`]) as the
 /// CSS parser drops them, leaving the style unchanged.
@@ -680,6 +687,15 @@ pub trait PatchStyle<K> {
 	fn patch(self, style: &mut Style<'_>, key: K);
 }
 
+/// A live expression in `ui!`, e.g. `style:color={Bound(ink)}`.
+pub struct Bound<T: css::Binding>(pub T);
+
+impl<T: css::Binding> PatchStyle<Property> for Bound<T> {
+	fn patch(self, style: &mut Style<'_>, property: Property) {
+		style.bind(property, self.0);
+	}
+}
+
 macro_rules! style_inputs {
 	($key:ty, $set:ident, $clear:ident; $($ty:ty),+ $(,)?) => {
 		$(impl PatchStyle<$key> for $ty {
@@ -760,6 +776,12 @@ impl Style<'_> {
 			})
 			.map(|i| 1 << i);
 		self.write(patch, |i| i.set(property, value.into()))
+	}
+
+	/// Binds a longhand to the element's variables and color scheme. The
+	/// expression is evaluated by the cascade, not when it is installed.
+	pub fn bind(&mut self, property: Property, binding: impl css::Binding) -> &mut Self {
+		self.edit(|i| i.assign(Declaration::bound(property, binding)))
 	}
 
 	/// Sets all four corner radii to the same CSS pixel length.

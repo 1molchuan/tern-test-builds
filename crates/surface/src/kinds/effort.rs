@@ -31,14 +31,13 @@ use stencil_i18n::tr;
 use stencil_term::{Document as TermDoc, Kind, Node, surface::part};
 use stencil_ui::{
 	Document, Event, EventKind, NodeId, PointerButton, SvgElement, Tag,
-	anim::{KeyframeSpec, Timing},
 	css::{Length, Property, Value},
 	top_layer::{InputTrap, LayerTier},
 };
 
 use crate::{
 	Haptic,
-	kinds::chips,
+	kinds::{chips, meter},
 	props::Props,
 	tokens,
 	view::{self, Cx, FitWhen, Mounted, Output, Pass, State},
@@ -129,8 +128,6 @@ const EMBER: &str = "M8 11.2C6.6 11.2 5.9 10.1 6.2 8.9C6.4 9.4 6.8 9.6 7.2 9.6C7
 /// A single closed stroke with a smooth crossing at the center.
 const INFINITY: &str = "M4.4 4.8C7.2 4.8 8.8 11.2 11.6 11.2A3.2 3.2 0 0 0 11.6 4.8C8.8 4.8 7.2 \
                         11.2 4.4 11.2A3.2 3.2 0 0 1 4.4 4.8Z";
-/// Duration of the first sweep, in ms.
-const SWEEP_MS: f64 = 600.0;
 
 /// A drawn glyph: the kind's mounted state, or the view's for a glyph it
 /// draws itself (the composer bar's merged level, [`crate::bar`]).
@@ -246,7 +243,7 @@ pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 				_ => rung(level).map_or("thinkingOff", |(_, t)| t),
 			};
 			ui.style(dot)
-				.text(Property::Background, &tokens::fill_color(token).unwrap_or_default());
+				.text(Property::Background, tokens::fill_color(token).unwrap_or_default());
 			ui.append(o, dot);
 			let l = ui.create(Tag::Span);
 			ui.add_class(l, "l");
@@ -434,7 +431,7 @@ pub(crate) fn paint(ui: &mut Document, el: NodeId, st: &mut Glyph, level: &str, 
 			ui.add_class(path, "arc");
 			ui.set_attr(path, "d", INFINITY);
 			ui.style(path)
-				.text(Property::Stroke, &tokens::fill_color("thinkingPersistent").unwrap_or_default());
+				.text(Property::Stroke, tokens::fill_color("thinkingPersistent").unwrap_or_default());
 			ui.append(svg, path);
 			ui.append(el, svg);
 			svg
@@ -454,17 +451,9 @@ pub(crate) fn paint(ui: &mut Document, el: NodeId, st: &mut Glyph, level: &str, 
 	ui.set_attr(el, "aria-valuenow", n.to_string());
 	let frac = n as f32 / (LADDER.len() - 1) as f32;
 	ui.style(arc)
-		.set(Property::StrokeDasharray, Value::Dashes([Length::Px(frac), Length::Px(1.0)].into()))
-		.text(Property::Stroke, &tokens::fill_color(token).unwrap_or_default());
+		.text(Property::Stroke, tokens::fill_color(token).unwrap_or_default());
 	ui.toggle_class(arc, "sf-hidden", n == 0);
-	if first && !still && n > 0 {
-		let dash = format!("{frac} 1");
-		ui.animate(
-			arc,
-			vec![frame(Property::StrokeDasharray, "0 1"), frame(Property::StrokeDasharray, &dash)],
-			Timing { duration: SWEEP_MS, easing: stencil_kit::motion::OUT, ..Timing::default() },
-		);
-	}
+	meter::set_arc(ui, arc, frac, first && !still && n > 0);
 }
 
 fn glyph_svg(ui: &mut Document) -> NodeId {
@@ -483,9 +472,9 @@ fn build(ui: &mut Document, el: NodeId) -> (NodeId, NodeId) {
 	// Fragment IDs are document-wide: sharing one makes other glyphs
 	// repaint when a ring mounts, unmounts or changes its gradient.
 	static NEXT_FIRE: AtomicU64 = AtomicU64::new(0);
-	let fire_id = format!("sf-eff-fire-{}", NEXT_FIRE.fetch_add(1, Ordering::Relaxed));
-	let fire = format!("url(#{fire_id})");
-	ui.set_attr(grad, "id", fire_id);
+	let fragment = format!("#sf-eff-fire-{}", NEXT_FIRE.fetch_add(1, Ordering::Relaxed));
+	ui.set_attr(grad, "id", fragment[1..].to_owned());
+	let fire = Value::Url(fragment.into());
 	ui.set_attr(grad, "gradientUnits", "userSpaceOnUse");
 	for (attr, v) in [("x1", 0.0), ("y1", 14.0), ("x2", 0.0), ("y2", -3.0)] {
 		ui.set_attr(grad, attr, v);
@@ -498,7 +487,8 @@ fn build(ui: &mut Document, el: NodeId) -> (NodeId, NodeId) {
 	}
 	ui.append(defs, grad);
 	ui.append(svg, defs);
-	let crown = path(ui, "crown", CROWN, fire.clone());
+	let crown = path(ui, "crown", CROWN);
+	ui.style(crown).set(Property::Fill, fire.clone());
 	ui.append(svg, crown);
 	let track = circle(ui, "track");
 	ui.append(svg, track);
@@ -507,9 +497,9 @@ fn build(ui: &mut Document, el: NodeId) -> (NodeId, NodeId) {
 	ui.set_attr(arc, "transform", "rotate(-90 8 8)");
 	ui.append(svg, arc);
 	let blaze = circle(ui, "blaze");
-	ui.set_attr(blaze, "stroke", fire.clone());
+	ui.style(blaze).set(Property::Stroke, fire);
 	ui.append(svg, blaze);
-	let ember = path(ui, "ember", EMBER, fire);
+	let ember = path(ui, "ember", EMBER);
 	ui.append(svg, ember);
 	ui.append(el, svg);
 	(svg, arc)
@@ -525,16 +515,10 @@ fn circle(ui: &mut Document, class: &str) -> NodeId {
 	c
 }
 
-/// A path of class `class` drawing `d`, filled with the fire.
-fn path(ui: &mut Document, class: &str, d: &'static str, fire: String) -> NodeId {
+/// A path of class `class` drawing `d`.
+fn path(ui: &mut Document, class: &str, d: &'static str) -> NodeId {
 	let p = ui.create(Tag::SvgElement(SvgElement::Path));
 	ui.add_class(p, class);
 	ui.set_attr(p, "d", d);
-	ui.set_attr(p, "fill", fire);
 	p
-}
-
-/// One keyframe setting `prop` to `value`.
-fn frame(prop: Property, value: &str) -> KeyframeSpec {
-	KeyframeSpec { offset: None, easing: None, props: vec![(prop, value.to_owned())] }
 }

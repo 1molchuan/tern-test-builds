@@ -881,10 +881,10 @@
 		);
 		--sf-wash-10: color-mix(in srgb, var(--sf-heat-hi) 32%, transparent);
 	}
-	/* a washed row (code.rs: a mark's `wash`, else its `heat`): --wash is one level of the ramp or a
-	   gradient of levels across the row, in place of a tone's tint and under any tone bar */
+	/* A wash replaces the tone tint, even under a translucent gradient.
+	   The row binds just its background color or image to the ramp above. */
 	.sf-code-lines > .sf-ln.wash {
-		background: var(--wash);
+		background: none;
 	}
 	/* with no tint of their own, search matches stand out by fading the lines around them; a
 	   toneless line with a heat or a wash keeps its wash and fades only its text */

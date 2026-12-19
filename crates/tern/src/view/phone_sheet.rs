@@ -38,7 +38,7 @@ use stencil_i18n::tr;
 use stencil_kit::{
 	ToastLevel, ToastSpec,
 	motion::{
-		Frame, Spring, SpringAnimation, SpringCallbacks, SpringRun,
+		Keyframe, Spring, SpringAnimation, SpringCallbacks, SpringRun,
 		fling::{VelocityTracker, project, rubber_band},
 	},
 };
@@ -952,7 +952,7 @@ fn slide(ui: &mut Document, page: NodeId, share: f32) {
 		page,
 		Fill::None,
 		move |x, _, _| {
-			Frame::new()
+			Keyframe::new()
 				.set(P::Transform, Transform::translate_x(from * (1.0 - x)))
 				.set(P::Opacity, x.clamp(0.0, 1.0))
 		},
@@ -1060,7 +1060,7 @@ fn spring(
 		root,
 		Fill::None,
 		move |x, _, _| {
-			Frame::new()
+			Keyframe::new()
 				.set(P::Transform, geom.transform(x as f32))
 				.set(P::ClipPath, geom.clip(x as f32))
 		},
@@ -1070,14 +1070,14 @@ fn spring(
 		ui,
 		foot,
 		Fill::None,
-		move |x, _, _| Frame::new().set(P::Transform, Transform::translate_y(geom.foot(x as f32))),
+		move |x, _, _| Keyframe::new().set(P::Transform, Transform::translate_y(geom.foot(x as f32))),
 		SpringCallbacks::default(),
 	);
 	let scrim = track.run(
 		ui,
 		scrim,
 		Fill::None,
-		move |x, _, _| Frame::new().set(P::Opacity, geom.shade(x as f32)),
+		move |x, _, _| Keyframe::new().set(P::Opacity, geom.shade(x as f32)),
 		SpringCallbacks::default(),
 	);
 	vec![sheet, foot, scrim]

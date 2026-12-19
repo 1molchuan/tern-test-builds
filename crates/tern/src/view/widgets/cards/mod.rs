@@ -47,7 +47,7 @@ mod version;
 use stencil_i18n::tr;
 use stencil_kit::{
 	Popover, PopoverAnchor, PopoverDismiss, PopoverHandle, PopoverOwner,
-	motion::{self, Frame, frames, timing},
+	motion::{self, Keyframe, timing},
 };
 use stencil_plugins::widget::{CardRow, WidgetAction};
 use stencil_ui::{
@@ -435,14 +435,14 @@ fn show(app: &mut Tern, key: NodeId, pinned: bool) {
 	HoverWatch::<NodeId>::suppress_tooltip(doc, root, true);
 	doc.set_aim_host(handle.root, Some(root));
 	if !warm {
-		let rise = frames([
-			Frame::new()
+		let rise = vec![
+			Keyframe::new()
 				.set(Property::Transform, Transform::translate(0.0, if top { -4.0 } else { 4.0 }))
 				.set(Property::Opacity, 0.0_f32),
-			Frame::new()
+			Keyframe::new()
 				.set(Property::Transform, Transform::translate(0.0, 0.0))
 				.set(Property::Opacity, 1.0_f32),
-		]);
+		];
 		doc.animate(handle.root, rise, timing(RISE_MS, motion::OUT, Fill::Backwards));
 	}
 	app.widgets.cards.active = Some((root, handle));

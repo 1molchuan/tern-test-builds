@@ -461,8 +461,8 @@ fn theme(name: &str, scheme: &Scheme) -> Value {
 	}
 	let colors: Map<String, Value> = OMP_TOKENS
 		.iter()
-		.filter(|(token, _)| !is_fill(token))
-		.map(|&(token, role)| (token.to_owned(), role_var(role).into()))
+		.filter(|token| !is_fill(token.name))
+		.map(|token| (token.name.to_owned(), role_var(token.role).into()))
 		.collect();
 	let mut terminal = json!({
 		"background": "background",

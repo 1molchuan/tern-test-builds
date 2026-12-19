@@ -681,7 +681,7 @@ mod tests {
 
 	use crate::{
 		Document, NodeId, Tag,
-		anim::{KeyframeSpec, timing::Timing},
+		anim::{Keyframe, timing::Timing},
 		css::Property as P,
 	};
 
@@ -879,12 +879,8 @@ mod tests {
 	fn paused_effects_release_their_slot() {
 		let (mut doc, node) = page("body{margin:0}.box{width:40px;height:40px;background:#03f}");
 		doc.update(0.0);
-		let frames = |value: &str| KeyframeSpec {
-			offset: None,
-			easing: None,
-			props:  vec![(P::Opacity, value.to_owned())],
-		};
-		let id = doc.animate(node, vec![frames("0"), frames("1")], Timing {
+		let frame = |value: f32| Keyframe::new().set(P::Opacity, value);
+		let id = doc.animate(node, vec![frame(0.0), frame(1.0)], Timing {
 			duration: 1000.0,
 			..Timing::default()
 		});

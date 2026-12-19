@@ -27,7 +27,7 @@
 use stencil_i18n::tr;
 use stencil_kit::{
 	ToastLevel,
-	motion::{Frame, OUT, frames, timing},
+	motion::{Keyframe, OUT, timing},
 };
 use stencil_surface::{RunId, Shell};
 use stencil_term::{CommandOutput, SurfaceId};
@@ -275,7 +275,7 @@ fn pick(app: &mut Tern, pane: u64) {
 	};
 	// The pane cross-fades in.
 	let keys =
-		frames([Frame::new().set(P::Opacity, 0.0_f32), Frame::new().set(P::Opacity, 1.0_f32)]);
+		vec![Keyframe::new().set(P::Opacity, 0.0_f32), Keyframe::new().set(P::Opacity, 1.0_f32)];
 	app.ui
 		.animate(o.frame, keys, timing(SWAP_MS, OUT, Fill::None));
 }

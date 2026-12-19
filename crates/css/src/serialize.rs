@@ -1294,6 +1294,7 @@ impl Display for DeclValue {
 		match self {
 			Self::Value(v) => write!(f, "{v}"),
 			Self::Unresolved(raw) => f.write_str(raw),
+			Self::Bound(binding) => Display::fmt(binding, f),
 			Self::Custom { value, .. } => f.write_str(value),
 		}
 	}
@@ -1305,7 +1306,7 @@ impl Display for Declaration {
 		match &self.value {
 			DeclValue::Custom { name, value } => write!(f, "{}: {value}", Ident(name))?,
 			DeclValue::Value(v) => write!(f, "{}: {}", self.property.name(), v.css(self.property))?,
-			DeclValue::Unresolved(raw) => write!(f, "{}: {raw}", self.property.name())?,
+			value => write!(f, "{}: {value}", self.property.name())?,
 		}
 		if self.important {
 			f.write_str(" !important")?;

@@ -110,7 +110,10 @@ impl Sheet {
 	/// for appearance `dark`: the terminal background, text and cursor, the
 	/// ANSI colors and the accent of the picker's swatches.
 	pub fn apply(&self, mut variant: Variant, dark: bool) -> Variant {
-		let tokens: BTreeMap<&str, String> = variant.tokens().into_iter().collect();
+		let tokens: BTreeMap<_, _> = variant
+			.tokens()
+			.map(|(name, color)| (name, color.rgb()))
+			.collect();
 		let scheme = if dark { Scheme::Dark } else { Scheme::Light };
 		let set = |slot: &mut Rgb8, name: &str| {
 			if self.vars.contains_key(name)
@@ -136,14 +139,16 @@ impl Sheet {
 	fn color(
 		&self,
 		name: &str,
-		tokens: &BTreeMap<&str, String>,
+		tokens: &BTreeMap<&str, Rgb8>,
 		scheme: Scheme,
 		depth: u8,
 	) -> Option<Rgb8> {
 		if depth > DEPTH {
 			return None;
 		}
-		let raw = self.vars.get(name).or_else(|| tokens.get(name))?;
+		let Some(raw) = self.vars.get(name) else {
+			return tokens.get(name).copied();
+		};
 		let text = css::pick_light_dark(raw, scheme);
 		let text = text.trim();
 		let Some(inner) = text.strip_circumfix("var(", ')') else {

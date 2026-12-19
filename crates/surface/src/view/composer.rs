@@ -252,10 +252,10 @@ fn fold_row(cx: &mut Cx<'_>, row: NodeId, height: f32) {
 	if shown && (from - to).abs() > 0.5 {
 		let anim = cx.ui.animate(
 			row,
-			frames([
-				Frame::new().set(Property::MaxHeight, from),
-				Frame::new().set(Property::MaxHeight, to),
-			]),
+			vec![
+				Keyframe::new().set(Property::MaxHeight, from),
+				Keyframe::new().set(Property::MaxHeight, to),
+			],
 			timing(FOLD_MS, TimingFunction::CubicBezier(0.2, 0.7, 0.2, 1.0), Fill::None),
 		);
 		cx.st.composer.fold.anims.insert(row, anim);
@@ -284,10 +284,10 @@ pub(super) fn glide_bar(cx: &mut Cx<'_>) {
 		}
 		let anim = cx.ui.animate(
 			el,
-			frames([
-				Frame::new().set(Property::Translate, Transform::translate_x(dx)),
-				Frame::new().set(Property::Translate, Transform::translate(0.0_f32, 0.0_f32)),
-			]),
+			vec![
+				Keyframe::new().set(Property::Translate, Transform::translate_x(dx)),
+				Keyframe::new().set(Property::Translate, Transform::translate(0.0_f32, 0.0_f32)),
+			],
 			timing(FOLD_MS, TimingFunction::CubicBezier(0.2, 0.7, 0.2, 1.0), Fill::None),
 		);
 		cx.st.composer.fold.anims.insert(el, anim);

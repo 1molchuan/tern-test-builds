@@ -25,7 +25,7 @@
 //! frame redrawing the node mid-drag springs it back home.
 
 use stencil_hash::HashMap;
-use stencil_kit::motion::{Frame, frames, timing};
+use stencil_kit::motion::{Keyframe, timing};
 use stencil_math::Vec2;
 use stencil_term::Node;
 use stencil_ui::{
@@ -480,8 +480,8 @@ fn unstyle(ui: &mut Document, el: NodeId) {
 
 /// The keyframe of a node moved `by` (own px) and tilted `tilt` degrees,
 /// at `opacity`.
-fn pose(by: Vec2, tilt: f32, opacity: f32) -> Frame {
-	Frame::new()
+fn pose(by: Vec2, tilt: f32, opacity: f32) -> Keyframe {
+	Keyframe::new()
 		.set(Property::Translate, Transform::translate(by.x, by.y))
 		.set(Property::Rotate, Transform::rotate(tilt))
 		.set(Property::Opacity, opacity)
@@ -513,10 +513,10 @@ fn spring(st: &mut State, ui: &mut Document, h: &Held) {
 }
 
 /// Glides `el` from keyframe `from` home, with a little bounce.
-fn home(ui: &mut Document, el: NodeId, from: Frame) -> AnimId {
+fn home(ui: &mut Document, el: NodeId, from: Keyframe) -> AnimId {
 	#[expect(clippy::cast_possible_truncation, reason = "a spring's seconds")]
 	let easing = TimingFunction::Spring { duration: (SPRING_MS / 1000.0) as f32, bounce: 0.2 };
-	ui.animate(el, frames([from, pose(Vec2::ZERO, 0.0, 1.0)]), timing(SPRING_MS, easing, Fill::None))
+	ui.animate(el, vec![from, pose(Vec2::ZERO, 0.0, 1.0)], timing(SPRING_MS, easing, Fill::None))
 }
 
 /// Throws released node `h` toward `side`: it flies off from where it
@@ -551,7 +551,7 @@ fn throw(st: &mut State, ui: &mut Document, h: &Held, side: Side, mods: Modifier
 	};
 	let anim = ui.animate(
 		h.el,
-		frames([pose(from, tilt, 1.0), pose(to, spin, 0.0)]),
+		vec![pose(from, tilt, 1.0), pose(to, spin, 0.0)],
 		timing(FLY_MS, TimingFunction::CubicBezier(0.3, 0.5, 0.6, 1.0), Fill::Forwards),
 	);
 	if h.touch {

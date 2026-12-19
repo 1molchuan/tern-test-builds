@@ -472,7 +472,7 @@ fn offer_button(doc: &mut Document, button: NodeId, row: &OfferRow) {
 		</button>
 	);
 	doc.style(av)
-		.text(stencil_ui::css::Property::Background, &stencil_kit::avatar_background(&row.name));
+		.set(stencil_ui::css::Property::BackgroundImage, stencil_kit::avatar_background(&row.name));
 }
 
 /// Mounts `row`'s swipe-left Forget under `wrap`, over its `button`.
@@ -578,7 +578,7 @@ fn host_row(doc: &mut Document, wrap: NodeId, item: &Item) {
 		</button>
 	);
 	doc.style(av)
-		.text(stencil_ui::css::Property::Background, &stencil_kit::avatar_background(&item.name));
+		.set(stencil_ui::css::Property::BackgroundImage, stencil_kit::avatar_background(&item.name));
 	host_acts(doc, wrap, button, item);
 }
 

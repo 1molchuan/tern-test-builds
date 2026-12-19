@@ -25,7 +25,7 @@ use stencil_hash::HashMap;
 
 use crate::{
 	Document, NodeId,
-	anim::{AnimId, AnimPlayState, KeyframeSpec, Timing},
+	anim::{AnimId, AnimPlayState, Keyframe, Timing},
 	css::{Length, Property, TimingFunction, TransformOp, Value},
 	gfx::Rect,
 	paint::geometry,
@@ -433,8 +433,8 @@ impl Document {
 				ExitRun::Fade(self.animate(
 					node,
 					vec![
-						frame(Property::Opacity, opacity.to_string()),
-						frame(Property::Opacity, "0".into()),
+						Keyframe::new().set(Property::Opacity, opacity),
+						Keyframe::new().set(Property::Opacity, 0.0),
 					],
 					Timing { duration: ms, ..Timing::default() },
 				))
@@ -477,10 +477,6 @@ impl Document {
 	pub fn cancel_exit(&mut self, node: NodeId) -> bool {
 		self.take_exit(node).is_some()
 	}
-}
-
-fn frame(p: Property, value: String) -> KeyframeSpec {
-	KeyframeSpec { props: vec![(p, value)], ..KeyframeSpec::default() }
 }
 
 fn box_at(doc: &Document, n: NodeId) -> Option<BoxAt> {
@@ -537,36 +533,29 @@ fn travel(doc: &mut Document, n: NodeId, from: Rect, to: Rect, timing: Flip) -> 
 		(from.x - to.x + origin.x * (scale[0] - 1.0)) / zoom,
 		(from.y - to.y + origin.y * (scale[1] - 1.0)) / zoom,
 	];
-	// KeyframeSpec takes CSS text. Write the operations directly so that
-	// nonuniform scales and matrices don't allocate a temporary transform list.
-	use std::fmt::Write as _;
-	let translate = TransformOp::Translate(Length::Px(shift[0]), Length::Px(shift[1]), Length::ZERO);
-	let mut first = String::with_capacity(32);
-	write!(first, "{translate}").expect("string");
-	let mut last = if scale != [1.0, 1.0] {
-		write!(first, " {}", TransformOp::Scale(scale[0], scale[1], 1.0)).expect("string");
-		String::from("translate(0px,0px) scale(1,1)")
-	} else {
-		String::from("translate(0px,0px)")
-	};
 	// Keep the authored transform below this travel; individual
 	// rotate/scale/translate continue to compose independently. The common
 	// untransformed case stays one track.
-	if let Value::Transforms(list) = style.get(Property::Transform)
+	let matrix = if let Value::Transforms(list) = style.get(Property::Transform)
 		&& !list.is_empty()
 	{
 		let b = geometry::transform_box(node, style);
-		let m = crate::css::transform_matrix(list, &style.length_context(0.0), b.w, b.h);
-		let mut suffix = String::with_capacity(64);
-		write!(suffix, " {}", TransformOp::Matrix(m)).expect("string");
-		first.push_str(&suffix);
-		last.push_str(&suffix);
-	}
-	doc.animate(
-		n,
-		vec![frame(Property::Transform, first), frame(Property::Transform, last)],
-		Timing { duration: timing.ms, easing: timing.easing, ..Timing::default() },
-	)
+		Some(crate::css::transform_matrix(list, &style.length_context(0.0), b.w, b.h))
+	} else {
+		None
+	};
+	let frame = |[x, y]: [f32; 2], [sx, sy]: [f32; 2]| {
+		let translate = TransformOp::Translate(Length::Px(x), Length::Px(y), Length::ZERO);
+		let ops = std::iter::once(translate)
+			.chain((scale != [1.0, 1.0]).then_some(TransformOp::Scale(sx, sy, 1.0)))
+			.chain(matrix.map(TransformOp::Matrix));
+		Keyframe::new().set(Property::Transform, Value::Transforms(ops.collect()))
+	};
+	doc.animate(n, vec![frame(shift, scale), frame([0.0; 2], [1.0; 2])], Timing {
+		duration: timing.ms,
+		easing: timing.easing,
+		..Timing::default()
+	})
 }
 
 /// The border box of `target` in `parent`'s layout coordinates (its content

@@ -8,13 +8,23 @@ use stencil_math::Size;
 use stencil_media::probe;
 use stencil_xml::{self as xml, Document, ParsingOptions, XLINK_NS};
 
-/// Theme tokens a figure colors through (`var(--fg)` …), in [`Palette`]
-/// order: text, quiet text, a raised surface, hairlines, the accent, the
-/// three status colors and six categorical colors.
-pub const TOKENS: [&str; 14] = [
+// Keep the host's property names and the SVG's inherited names in palette
+// order.
+macro_rules! tokens {
+	($($token:literal),+ $(,)?) => {
+		/// Theme tokens a figure colors through (`var(--fg)` …), in [`Palette`]
+		/// order: text, quiet text, a raised surface, hairlines, the accent, the
+		/// three status colors and six categorical colors.
+		pub const TOKENS: [&str; [$($token),+].len()] = [$($token),+];
+		pub(super) const FIG_PROPERTIES: [&str; TOKENS.len()] = [$(concat!("--fig-", $token)),+];
+		const SVG_PROPERTIES: [&str; TOKENS.len()] = [$(concat!("--", $token)),+];
+	};
+}
+
+tokens!(
 	"fg", "muted", "surface", "border", "accent", "success", "warning", "error", "c1", "c2", "c3",
 	"c4", "c5", "c6",
-];
+);
 
 /// The colors of [`TOKENS`], in order: what a figure's `var(--token)` and
 /// `currentColor` (`fg`) draw in.
@@ -30,10 +40,10 @@ impl Palette {
 	/// The custom properties a drawing's `var(--token)` reads (`--fg` …),
 	/// for an SVG parse to inherit (`Options::properties`).
 	pub fn properties(&self) -> Vec<(String, String)> {
-		TOKENS
+		SVG_PROPERTIES
 			.iter()
-			.zip(self.0)
-			.map(|(token, color)| (format!("--{token}"), color.to_string()))
+			.zip(&self.0)
+			.map(|(&name, color)| (name.to_owned(), color.to_string()))
 			.collect()
 	}
 }

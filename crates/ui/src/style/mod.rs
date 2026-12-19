@@ -84,9 +84,10 @@ use self::{
 pub(crate) use self::{
 	cascade::{departs_undeclared, undeclared_style, zoom_lengths},
 	groups::group_mask,
+	inline::typed_declaration,
 };
 pub use self::{
-	inline::{InlineStyle, PatchStyle, Style, VarValue},
+	inline::{Bound, InlineStyle, PatchStyle, Style, VarValue},
 	sheet::{Reload, SCOPE_ATTR, Sheet, SheetInfo, SheetOrigin},
 	vars::Vars,
 };
@@ -687,10 +688,18 @@ impl ComputedStyle {
 	/// `Rgba`); `None` when unset or not a color. Painters reading a token
 	/// every frame keep a [`VarColor`] instead.
 	pub fn var_color(&self, name: &str) -> Option<Rgba> {
-		match css::parse_value(Property::Color, self.var_value(name)?.trim()).ok()? {
-			Value::Color(c) => Some(c),
-			_ => None,
-		}
+		css::Variables::color(&mut resolve::Inputs::new(&self.vars, self.scheme()), name)
+	}
+
+	/// A theme length or percentage in CSS units, before applying this element's
+	/// zoom.
+	pub fn var_length(&self, name: &str) -> Option<Length> {
+		css::Variables::length(&mut resolve::Inputs::new(&self.vars, self.scheme()), name)
+	}
+
+	/// Snapshots the variables of a programmatic keyframe at animation start.
+	pub(crate) fn resolve_binding(&self, binding: &css::BoundValue) -> Option<Value> {
+		binding.resolve(&mut resolve::Inputs::new(&self.vars, self.scheme()))
 	}
 }
 
@@ -4336,6 +4345,8 @@ fn spares(doc: &Document, node: NodeId, changed: &Longhands) -> Option<Longhands
 					}
 				}
 			},
+			DeclValue::Bound(_) if has_longhand(changed, p) => return None,
+			DeclValue::Bound(_) => {},
 			DeclValue::Value(_) if p.is_shorthand() || !has_longhand(changed, p) => {},
 			DeclValue::Value(value) => {
 				if !record(p, Some(value)) {
@@ -4443,10 +4454,11 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 		.iter()
 		.any(|m| changed.overlaps(m.rule.var_reads()))
 		|| n.inline.as_deref().is_some_and(|inline| {
-			inline
-				.rest()
-				.iter()
-				.any(|d| matches!(&d.value, DeclValue::Unresolved(raw) if changed.read_by(raw)))
+			inline.rest().iter().any(|d| match &d.value {
+				DeclValue::Unresolved(raw) => changed.read_by(raw),
+				DeclValue::Bound(_) => !changed.is_empty(),
+				_ => false,
+			})
 		})
 		|| hints_read(n, changed);
 	if reads {

@@ -7,11 +7,11 @@ use std::{
 
 use stencil_ui::{
 	Document, NodeId,
-	anim::{AnimId, Fill, KeyframeSpec},
+	anim::{AnimId, Fill},
 	css::TimingFunction,
 };
 
-use super::{Frame, Spring, fling::SpringParams, timing};
+use super::{Keyframe, Spring, fling::SpringParams, timing};
 
 /// A scalar spring track. Positions may be progress or CSS pixels; velocity
 /// uses the same units per second. Keep the returned [`SpringRun`] to retarget.
@@ -110,10 +110,10 @@ impl SpringAnimation {
 	pub(super) fn frames(
 		self,
 		seconds: f64,
-		mut at: impl FnMut(f64, f64, f64) -> Frame,
-	) -> Vec<KeyframeSpec> {
+		mut at: impl FnMut(f64, f64, f64) -> Keyframe,
+	) -> Vec<Keyframe> {
 		if seconds == 0.0 {
-			return vec![at(self.target, 0.0, self.settling_duration()).into()];
+			return vec![at(self.target, 0.0, self.settling_duration())];
 		}
 		// Very slow or very lightly damped tracks still settle honestly, but
 		// do not allocate an unbounded keyframe list.
@@ -127,9 +127,9 @@ impl SpringAnimation {
 		for i in 0..count {
 			let t = seconds * f64::from(i) / f64::from(count);
 			let s = self.sample(t);
-			frames.push(at(s.x, s.v, t).into());
+			frames.push(at(s.x, s.v, t));
 		}
-		frames.push(at(self.target, 0.0, seconds).into());
+		frames.push(at(self.target, 0.0, seconds));
 		frames
 	}
 }
@@ -235,7 +235,7 @@ impl SpringRun {
 		node: NodeId,
 		next: SpringAnimation,
 		fill: Fill,
-		frame_at: impl FnMut(f64, f64, f64) -> Frame,
+		frame_at: impl FnMut(f64, f64, f64) -> Keyframe,
 		callbacks: SpringCallbacks,
 	) {
 		let state = self.sample(doc);
@@ -250,10 +250,10 @@ impl SpringAnimation {
 	/// Animates a scalar spring and attaches lifecycle-safe choreography.
 	///
 	/// ```ignore
-	/// use stencil_kit::motion::{Frame, SpringAnimation, SpringCallbacks};
+	/// use stencil_kit::motion::{Keyframe, SpringAnimation, SpringCallbacks};
 	/// use stencil_ui::{anim::Fill, css::{Property, Transform}};
 	/// let run = SpringAnimation::snappy().run(doc, card, Fill::Both,
-	///     |x, _, _| Frame::new().set(Property::Transform, Transform::translate_y(24.0 * (1.0 - x))),
+	///     |x, _, _| Keyframe::new().set(Property::Transform, Transform::translate_y(24.0 * (1.0 - x))),
 	///     SpringCallbacks::default().perceptual(|doc| ...).settled(|doc| ...));
 	/// // Store `run`; run.retarget(...) inherits its current position and velocity.
 	/// ```
@@ -262,7 +262,7 @@ impl SpringAnimation {
 		doc: &mut Document,
 		node: NodeId,
 		fill: Fill,
-		frame_at: impl FnMut(f64, f64, f64) -> Frame,
+		frame_at: impl FnMut(f64, f64, f64) -> Keyframe,
 		callbacks: SpringCallbacks,
 	) -> SpringRun {
 		let seconds = self.settling_duration();
@@ -341,8 +341,8 @@ mod tests {
 		(doc, node)
 	}
 
-	fn frame(x: f64, _: f64, _: f64) -> Frame {
-		Frame::new().set(Property::Opacity, x)
+	fn frame(x: f64, _: f64, _: f64) -> Keyframe {
+		Keyframe::new().set(Property::Opacity, x)
 	}
 
 	fn callbacks(events: &Rc<RefCell<Vec<&'static str>>>) -> SpringCallbacks {

@@ -40,7 +40,7 @@ use stencil_files::{
 use stencil_icons::{Entry, Icon};
 use stencil_kit::{
 	Selection,
-	motion::{self, Frame},
+	motion::{self, Keyframe},
 };
 use stencil_ui::{
 	Document, ExitTransition, NodeId, Tag,
@@ -173,10 +173,10 @@ impl Motion {
 	fn start(&self, doc: &mut Document, node: NodeId, row: usize) -> Option<AnimId> {
 		match self.came(row) {
 			Came::New(k) => {
-				let keys = motion::frames([
-					Frame::new().set(Property::Opacity, 0.0_f32),
-					Frame::new().set(Property::Opacity, 1.0_f32),
-				]);
+				let keys = vec![
+					Keyframe::new().set(Property::Opacity, 0.0_f32),
+					Keyframe::new().set(Property::Opacity, 1.0_f32),
+				];
 				let mut timing = motion::timing(Self::FADE_MS, motion::OUT, AnimFill::Backwards);
 				timing.delay = k.min(Self::STAGGERED) as f64 * Self::STAGGER_MS;
 				Some(doc.animate(node, keys, timing))
@@ -184,10 +184,10 @@ impl Motion {
 			Came::From(old) if old != row => {
 				let dy = (old as f64 - row as f64) * f64::from(stencil_kit::TREE_ROW);
 				let ms = if dy < 0.0 { Self::DOWN_MS } else { Self::UP_MS };
-				let keys = motion::frames([
-					Frame::new().set(Property::Transform, Transform::translate(0.0, dy)),
-					Frame::new().set(Property::Transform, Transform::translate(0.0, 0.0)),
-				]);
+				let keys = vec![
+					Keyframe::new().set(Property::Transform, Transform::translate(0.0, dy)),
+					Keyframe::new().set(Property::Transform, Transform::translate(0.0, 0.0)),
+				];
 				Some(doc.animate(node, keys, motion::timing(ms, motion::OUT, AnimFill::None)))
 			},
 			Came::From(_) => None,

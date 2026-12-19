@@ -49,7 +49,7 @@
 //! makes its head the host of the card the document derives for `folds.{i}`
 //! ([`crate::hovercard`]).
 //!
-//! Wash: a washed row (`.wash`) paints `--wash`: the heat ramp's level
+//! Wash: a washed row (`.wash`) paints the heat ramp's level
 //! (`--sf-wash-N`, [`HEAT_LEVELS`] steps) for its mark's `heat`, or for a
 //! mark's `wash` a gradient of levels across the row, an evenly spaced stop
 //! per score from left to right (one score washes it flat). A row whose
@@ -110,6 +110,7 @@ mod overview;
 
 use std::{
 	cell::RefCell,
+	fmt,
 	hash::{Hash, Hasher},
 	ops::Range,
 	rc::{Rc, Weak},
@@ -127,7 +128,9 @@ use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
 use stencil_ui::{
-	Document, Event, EventKind, Key, NodeId, PointerButton, ScrollBehavior, Tag, css::Length, gfx,
+	Document, Event, EventKind, Key, NodeId, PointerButton, ScrollBehavior, Tag,
+	css::{self, Length, Property},
+	gfx,
 };
 
 use crate::{
@@ -660,14 +663,26 @@ struct Gutter {
 	emph:   Vec<Range<usize>>,
 	/// The line is inside an open fold.
 	folded: bool,
-	/// The heat levels washing the row, left to right ([`wash_css`]): the
-	/// mark's `wash`, else its `heat`.
-	wash:   Vec<u8>,
+	/// The mark's `wash`, else its `heat`.
+	wash:   Option<Wash>,
 }
 
 /// Steps of the heat ramp: `data-heat` and the `--sf-wash-N` levels run
 /// from 0 (none) to this.
-const HEAT_LEVELS: f64 = 10.0;
+const HEAT_LEVELS: u8 = 10;
+const RAMP: [&str; HEAT_LEVELS as usize + 1] = [
+	"--sf-wash-0",
+	"--sf-wash-1",
+	"--sf-wash-2",
+	"--sf-wash-3",
+	"--sf-wash-4",
+	"--sf-wash-5",
+	"--sf-wash-6",
+	"--sf-wash-7",
+	"--sf-wash-8",
+	"--sf-wash-9",
+	"--sf-wash-10",
+];
 
 /// Most bars a fold head's sparkline draws; a longer fold draws the hottest
 /// line of each of this many runs.
@@ -748,8 +763,8 @@ struct Mark {
 	heat: Option<u8>,
 	/// Emphasized byte ranges, sorted.
 	emph: Vec<Range<usize>>,
-	/// The `wash` scores as heat levels, left to right.
-	wash: Vec<u8>,
+	/// The visible wash, including the fallback to `heat`.
+	wash: Option<Wash>,
 }
 
 impl Mark {
@@ -967,17 +982,7 @@ impl CodeState {
 		let Some(m) = self.marks.get(&i) else {
 			return Gutter { num, folded, ..Gutter::default() };
 		};
-		let wash = if m.wash.is_empty() {
-			m.heat.into_iter().collect()
-		} else {
-			m.wash.clone()
-		};
-		let wash = if wash.iter().all(|&l| l == 0) {
-			Vec::new()
-		} else {
-			wash
-		};
-		Gutter { num, tone: m.tone, heat: m.heat, emph: m.emph.clone(), folded, wash }
+		Gutter { num, tone: m.tone, heat: m.heat, emph: m.emph.clone(), folded, wash: m.wash.clone() }
 	}
 
 	/// The fold holding line `line`.
@@ -1127,10 +1132,9 @@ impl CodeState {
 		let mut bars: Vec<overview::Bar> = (0..self.lines.len())
 			.map(|i| {
 				let mark = self.marks.get(&i);
-				#[expect(clippy::cast_possible_truncation, reason = "a share in 0–1")]
 				let heat = mark
 					.and_then(|m| m.heat)
-					.map_or(0.0, |h| (f64::from(h) / HEAT_LEVELS) as f32);
+					.map_or(0.0, |h| f32::from(h) / f32::from(HEAT_LEVELS));
 				overview::Bar { heat, tone: mark.and_then(|m| m.tone), folded: false }
 			})
 			.collect();
@@ -1368,11 +1372,15 @@ impl CodeState {
 		}
 		ui.toggle_class(el, "folded", gutter.folded);
 		if gutter.wash != row.gutter.wash {
-			ui.toggle_class(el, "wash", !gutter.wash.is_empty());
-			if gutter.wash.is_empty() {
-				ui.style(el).clear_var("--wash");
-			} else {
-				ui.style(el).var("--wash", &wash_css(&gutter.wash));
+			ui.toggle_class(el, "wash", gutter.wash.is_some());
+			let mut style = ui.style(el);
+			if let Some(old) = &row.gutter.wash
+				&& gutter.wash.as_ref().map(Wash::property) != Some(old.property())
+			{
+				style.clear(old.property());
+			}
+			if let Some(wash) = &gutter.wash {
+				style.bind(wash.property(), wash.clone());
 			}
 		}
 		row.gutter = gutter;
@@ -1456,7 +1464,8 @@ impl CodeState {
 				doc.create(Tag::I)
 			});
 			for (bar, (heat, error)) in bars {
-				ui.style(bar).var("--h", f64::from(heat) / HEAT_LEVELS);
+				ui.style(bar)
+					.var("--h", f64::from(heat) / f64::from(HEAT_LEVELS));
 				if error {
 					ui.set_attr(bar, "data-tone", "error");
 				} else {
@@ -1702,31 +1711,77 @@ fn heat_level(score: f64) -> u8 {
 		0.0
 	};
 	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0..=10")]
-	let level = (score * HEAT_LEVELS).round() as u8;
+	let level = (score * f64::from(HEAT_LEVELS)).round() as u8;
 	level
 }
 
-/// A washed row's `--wash`: the ramp's level for one, else a gradient
-/// across the row with an evenly spaced stop per level, left to right.
-fn wash_css(levels: &[u8]) -> String {
-	let gradient = levels.len() > 1;
-	let mut num = std::fmt::NumBuffer::new();
-	let mut css = String::new();
-	if gradient {
-		css.push_str("linear-gradient(90deg");
+/// Keep the levels, not the colors: the row inherits its ramp from `.sf-code`.
+#[derive(Clone, Debug, PartialEq)]
+enum Wash {
+	Flat(u8),
+	Gradient(Arc<[u8]>),
+}
+
+impl Wash {
+	fn new(scores: &[serde_json::Value], heat: Option<u8>) -> Option<Self> {
+		let level = |v: &serde_json::Value| heat_level(v.as_f64().unwrap_or(0.0));
+		let flat = match scores {
+			[] => heat?,
+			[v] => level(v),
+			_ => {
+				let levels: Arc<[u8]> = scores.iter().map(level).collect();
+				return levels
+					.iter()
+					.any(|&l| l != 0)
+					.then_some(Self::Gradient(levels));
+			},
+		};
+		(flat != 0).then_some(Self::Flat(flat))
 	}
-	for &level in levels {
-		if gradient {
-			css.push_str(", ");
+
+	fn property(&self) -> Property {
+		match self {
+			Self::Flat(_) => Property::BackgroundColor,
+			Self::Gradient(_) => Property::BackgroundImage,
 		}
-		css.push_str("var(--sf-wash-");
-		css.push_str(level.format_into(&mut num));
-		css.push(')');
 	}
-	if gradient {
-		css.push(')');
+}
+
+impl css::Binding for Wash {
+	fn resolve(&self, vars: &mut dyn css::Variables) -> Option<css::Value> {
+		match self {
+			Self::Flat(level) => vars.color(RAMP[usize::from(*level)]).map(css::Value::Color),
+			Self::Gradient(levels) => {
+				let mut stops = Vec::with_capacity(levels.len());
+				for &level in levels.iter() {
+					let color = vars.color(RAMP[usize::from(level)])?;
+					stops.push(css::ColorStop { color, position: None });
+				}
+				let gradient = css::LinearGradient {
+					direction:     css::LinearDirection::Angle(90.0),
+					interpolation: css::GradientInterpolation::Srgb,
+					repeating:     false,
+					stops:         stops.into(),
+				};
+				Some(css::Value::Images([css::Image::Linear(gradient)].into()))
+			},
+		}
 	}
-	css
+}
+
+impl fmt::Display for Wash {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Flat(level) => write!(f, "var({})", RAMP[usize::from(*level)]),
+			Self::Gradient(levels) => {
+				f.write_str("linear-gradient(90deg")?;
+				for &level in levels.iter() {
+					write!(f, ", var({})", RAMP[usize::from(level)])?;
+				}
+				f.write_str(")")
+			},
+		}
+	}
 }
 
 /// `lines A–B` (`dash` between them), or `line A` for one line.
@@ -1794,14 +1849,11 @@ fn marks(p: Props<'_>, numbering: &Numbering) -> HashMap<usize, Mark> {
 			let m = Props(v.as_object()?);
 			let index = numbering.index(m.count("line")?)?;
 			let heat = m.num("heat").map(heat_level);
-			let wash: Vec<u8> = m
-				.arr("wash")
-				.iter()
-				.map(|v| heat_level(v.as_f64().unwrap_or(0.0)))
-				.collect();
+			let scores = m.arr("wash");
+			let wash = Wash::new(scores, heat);
 			let tone = match m.str("tone") {
 				Some(t) => Some(tone(t).unwrap_or("accent")),
-				None if heat.is_some() || !wash.is_empty() => None,
+				None if heat.is_some() || !scores.is_empty() => None,
 				None => Some("accent"),
 			};
 			let mut ranges: Vec<Range<usize>> = m
@@ -2172,6 +2224,38 @@ mod tests {
 	use stencil_highlight::Token;
 
 	use super::*;
+
+	#[test]
+	fn flat_and_gradient_washes_follow_the_inherited_ramp() {
+		use stencil_ui::color::Rgba;
+
+		let mut ui = Document::new();
+		let code = ui.root();
+		let flat = ui.create(Tag::Div);
+		let gradient = ui.create(Tag::Div);
+		ui.append(code, flat);
+		ui.append(code, gradient);
+		ui.style(flat)
+			.bind(Property::BackgroundColor, Wash::Flat(3));
+		ui.style(gradient)
+			.bind(Property::BackgroundImage, Wash::Gradient(Arc::from([0, 3])));
+		ui.style(code).var("--sf-wash-0", Rgba::TRANSPARENT);
+		for ink in [Rgba::BLACK, Rgba::new(1.0, 0.0, 0.0, 1.0)] {
+			ui.style(code).var("--sf-wash-3", ink);
+			ui.resolve_styles(code);
+			let flat_style = &ui.node(flat).style().computed;
+			assert_eq!(flat_style.get(Property::BackgroundColor), &css::Value::Color(ink));
+			let image_style = &ui.node(gradient).style().computed;
+			let css::Value::Images(images) = image_style.get(Property::BackgroundImage) else {
+				panic!("missing wash");
+			};
+			let css::Image::Linear(wash) = &images[0] else {
+				panic!("expected a linear wash")
+			};
+			assert_eq!(wash.stops[0].color, Rgba::TRANSPARENT);
+			assert_eq!(wash.stops[1].color, ink);
+		}
+	}
 
 	#[test]
 	fn digits_count_decimal_places() {

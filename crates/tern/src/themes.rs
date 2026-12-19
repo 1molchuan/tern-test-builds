@@ -68,7 +68,7 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::Value;
 use stencil_color::{ColorSpace, Lab, Oklab, Oklch, Rgb8, Rgba8};
-use stencil_surface::tokens::{OMP_TOKENS, is_fill, omp_var};
+use stencil_surface::tokens::{OMP_TOKENS, is_fill};
 use stencil_thread::Wake;
 
 mod css;
@@ -1238,13 +1238,25 @@ pub fn main() -> std::process::ExitCode {
 			let tokens: serde_json::Map<String, Value> = t
 				.variant
 				.tokens()
-				.into_iter()
-				.map(|(name, color)| (name.to_owned(), Value::String(color)))
 				.chain(
 					t.variant
 						.omp_tokens()
-						.filter_map(|(name, color)| Some((name, Value::String(color?)))),
+						.filter_map(|(name, color)| Some((name, color?.opaque()))),
 				)
+				.map(|(name, color)| {
+					// Export the resolved face image, as before, not its stylesheet
+					// input.
+					if name == GRAD_FACE_COLOR {
+						let image = match color {
+							Rgba8::TRANSPARENT => "linear-gradient(transparent, transparent)",
+							c if c == Rgb8::WHITE.opaque() => "linear-gradient(#ffffff, #ffffff)",
+							_ => "linear-gradient(#000000, #000000)",
+						};
+						("--tn-grad-face".to_owned(), Value::String(image.to_owned()))
+					} else {
+						(name.to_owned(), Value::String(color.rgb().to_string()))
+					}
+				})
 				.collect();
 			serde_json::json!({
 				"name": t.name,
@@ -1787,7 +1799,7 @@ fn hairline(token: &str) -> bool {
 /// relit until it reads on every one of `grounds`.
 fn token_colors(json: &Json, grounds: &[Rgb8]) -> [Option<Rgb8>; OMP_TOKENS.len()] {
 	std::array::from_fn(|i| {
-		let (token, _) = OMP_TOKENS[i];
+		let token = OMP_TOKENS[i].name;
 		let color = json.color(token).filter(|_| !is_fill(token))?;
 		let min = if hairline(token) { 3.0 } else { 4.5 };
 		Some(
@@ -1868,6 +1880,9 @@ fn brightened(c: Rgb8, dl: f64) -> Rgb8 {
 		.unwrap_or(c)
 }
 
+/// The color of the padding-box image in `themes.css`.
+const GRAD_FACE_COLOR: &str = "--tn-grad-face-color";
+
 /// `--ansi0` … `--ansi15`.
 const ANSI_TOKENS: [&str; 16] = [
 	"--ansi0", "--ansi1", "--ansi2", "--ansi3", "--ansi4", "--ansi5", "--ansi6", "--ansi7",
@@ -1880,7 +1895,7 @@ impl Variant {
 	/// `--tn-*` colors `themes.css` turns into glass-aware surfaces (the
 	/// page `--bg-2` is `--tn-bg-2`, the pane `--bg-3` is `--tv-bg`, each
 	/// translucent on a glass window: `rgb(from var(--tn-bg-2) r g b/72%)`).
-	pub fn tokens(&self) -> Vec<(&'static str, String)> {
+	pub fn tokens(&self) -> impl Iterator<Item = (&'static str, Rgba8)> {
 		let c = &self.chrome;
 		let [bg1, bg2, _, bg4, bg5, bg6] = c.bg;
 		let [t2, t3, t4] = c.tones;
@@ -1894,66 +1909,58 @@ impl Variant {
 			.reduce(|a, b| if (a.1 < b.1) == dark { b } else { a })
 			.expect("six surfaces");
 		let (grad_ink, grad_face) = gradient_label(c.grad);
-		let grad_face = grad_face.map_or_else(
-			|| String::from("linear-gradient(transparent, transparent)"),
-			|face| format!("linear-gradient({face}, {face})"),
-		);
-		let mut out = vec![
-			("--live", c.live.to_string()),
-			("--live-fill", c.live.with_contrast(Rgb8::WHITE, 4.5).to_string()),
-			("--bg-1", bg1.to_string()),
-			("--tn-bg-2", bg2.to_string()),
-			("--bg-4", bg4.to_string()),
-			("--bg-5", bg5.to_string()),
-			("--bg-6", bg6.to_string()),
-			("--tn-sel", self.selection.to_string()),
-			("--tn-selection-face", c.selection_face.to_string()),
-			("--warn-mark", graphic_ink(warn, ground, dark).to_string()),
-			("--tn-yellow-mark", graphic_ink(self.ansi[3], ground, dark).to_string()),
-			("--tn-cyan-mark", graphic_ink(self.ansi[6], ground, dark).to_string()),
-			("--t1", c.ink.to_string()),
-			("--t2", t2.to_string()),
-			("--t3", t3.to_string()),
-			("--t4", t4.to_string()),
-			("--accent", c.accent.to_string()),
-			("--accent-ink", c.accent_ink.to_string()),
-			("--accent-fill", c.accent_fill.to_string()),
-			("--a1", c.grad[0].to_string()),
-			("--a2", c.grad[1].to_string()),
-			("--grad-ink", grad_ink.to_string()),
-			("--tn-grad-face", grad_face),
-			("--ok", ok.to_string()),
-			("--bad", bad.to_string()),
-			("--ok-fill", ok.with_contrast(Rgb8::WHITE, 4.5).to_string()),
-			("--bad-fill", bad.with_contrast(Rgb8::WHITE, 4.5).to_string()),
-			("--warn", warn.to_string()),
-			("--warn-fill", warn.with_contrast(Rgb8::WHITE, 4.5).to_string()),
-			("--tv-bg", self.background.to_string()),
-			("--tv-fg", self.foreground.to_string()),
-			("--tv-cur", self.cursor.to_string()),
-			("--tv-cur-ink", self.cursor_text.to_string()),
-			("--tv-sel-a", c.wash[0].to_string()),
-			("--tv-sel-b", c.wash[1].to_string()),
-		];
-		out.extend(
-			ANSI_TOKENS
-				.iter()
-				.zip(self.ansi)
-				.map(|(&name, color)| (name, color.to_string())),
-		);
-		out
+		[
+			("--live", c.live),
+			("--live-fill", c.live.with_contrast(Rgb8::WHITE, 4.5)),
+			("--bg-1", bg1),
+			("--tn-bg-2", bg2),
+			("--bg-4", bg4),
+			("--bg-5", bg5),
+			("--bg-6", bg6),
+			("--tn-sel", self.selection),
+			("--tn-selection-face", c.selection_face),
+			("--warn-mark", graphic_ink(warn, ground, dark)),
+			("--tn-yellow-mark", graphic_ink(self.ansi[3], ground, dark)),
+			("--tn-cyan-mark", graphic_ink(self.ansi[6], ground, dark)),
+			("--t1", c.ink),
+			("--t2", t2),
+			("--t3", t3),
+			("--t4", t4),
+			("--accent", c.accent),
+			("--accent-ink", c.accent_ink),
+			("--accent-fill", c.accent_fill),
+			("--a1", c.grad[0]),
+			("--a2", c.grad[1]),
+			("--grad-ink", grad_ink),
+			("--ok", ok),
+			("--bad", bad),
+			("--ok-fill", ok.with_contrast(Rgb8::WHITE, 4.5)),
+			("--bad-fill", bad.with_contrast(Rgb8::WHITE, 4.5)),
+			("--warn", warn),
+			("--warn-fill", warn.with_contrast(Rgb8::WHITE, 4.5)),
+			("--tv-bg", self.background),
+			("--tv-fg", self.foreground),
+			("--tv-cur", self.cursor),
+			("--tv-cur-ink", self.cursor_text),
+			("--tv-sel-a", c.wash[0]),
+			("--tv-sel-b", c.wash[1]),
+		]
+		.into_iter()
+		.chain(ANSI_TOKENS.into_iter().zip(self.ansi))
+		.map(|(name, color)| (name, color.opaque()))
+		.chain([(GRAD_FACE_COLOR, grad_face.map_or(Rgba8::TRANSPARENT, Rgb8::opaque))])
 	}
 
 	/// The `--omp-<token>` properties of every omp text token
 	/// ([`Self::omp`]), with `None` for the ones this theme leaves out: the
 	/// view clears those, so a token the last theme set falls back to the
 	/// surfaces' own colors.
-	pub fn omp_tokens(&self) -> impl Iterator<Item = (String, Option<String>)> + '_ {
+	pub fn omp_tokens(&self) -> impl Iterator<Item = (&'static str, Option<Rgb8>)> + '_ {
 		OMP_TOKENS
 			.iter()
-			.zip(self.omp)
-			.filter(|((token, _), _)| !is_fill(token))
-			.map(|((token, _), color)| (omp_var(token), color.map(|c| c.to_string())))
+			.zip(self.omp.iter().copied())
+			.filter(|(token, _)| !is_fill(token.name))
+			.map(|(token, color)| (token.variable, color))
 	}
 
 	/// The picker's swatch strip: the six ANSI hues, then the accent.
@@ -2292,17 +2299,14 @@ mod tests {
 			"export":{"pageBg":"#101014"}}"##,
 		);
 		let (_, v) = derive(&theme);
-		let vars: BTreeMap<String, Option<String>> = v.omp_tokens().collect();
-		let color = |token: &str| {
-			let hex = vars[&format!("--omp-{token}")].as_deref().expect(token);
-			Rgba8::parse_hex(hex).expect("hex").rgb()
-		};
+		let vars: BTreeMap<_, _> = v.omp_tokens().collect();
+		let color = |name: &str| vars[name].expect(name);
 		// A color that reads already is the theme's own.
-		assert_eq!(color("mdHeading"), Rgb8::from_u32(0xff_88_00));
+		assert_eq!(color("--omp-mdHeading"), Rgb8::from_u32(0xff_88_00));
 		// A comment as dark as the page is relit until it reads, quietly, on
 		// every surface it lands on.
 		for on in [v.background, v.chrome.bg[3], v.chrome.bg[5]] {
-			let ratio = color("syntaxComment").contrast(on);
+			let ratio = color("--omp-syntaxComment").contrast(on);
 			assert!(ratio >= 3.0, "comment {ratio:.2} on {on}");
 		}
 		// Left out, or left to the terminal: cleared, so surfaces fall back.
@@ -2436,14 +2440,11 @@ mod tests {
 	fn exported_chrome_tiers_keep_their_hierarchy() {
 		for theme in &Themes::builtin() {
 			let v = theme.variant;
-			let tokens = v.tokens();
+			let tokens: BTreeMap<_, _> = v.tokens().collect();
 			for (token, color) in
 				[("--t1", v.chrome.ink), ("--t2", v.chrome.tones[0]), ("--t3", v.chrome.tones[1])]
 			{
-				assert_eq!(
-					tokens.iter().find(|(name, _)| *name == token).unwrap().1,
-					color.to_string(),
-				);
+				assert_eq!(tokens[token], color.opaque());
 			}
 			let [_, page, pane, card, _, pop] = v.chrome.bg;
 			for on in [page, pane, card, pop] {
@@ -2466,7 +2467,7 @@ mod tests {
 				("--live-fill", v.chrome.live),
 			] {
 				let fill = tone.with_contrast(Rgb8::WHITE, 4.5);
-				assert_eq!(tokens.iter().find(|(name, _)| *name == token).unwrap().1, fill.to_string(),);
+				assert_eq!(tokens[token], fill.opaque());
 				assert!(fill.contrast(Rgb8::WHITE) >= 4.5, "{}: {token}", theme.name);
 			}
 		}
@@ -2477,15 +2478,9 @@ mod tests {
 		for theme in &Themes::builtin() {
 			let stops = theme.variant.chrome.grad;
 			let (ink, face) = gradient_label(stops);
-			let tokens = theme.variant.tokens();
-			assert_eq!(
-				tokens
-					.iter()
-					.find(|(name, _)| *name == "--grad-ink")
-					.unwrap()
-					.1,
-				ink.to_string(),
-			);
+			let tokens: BTreeMap<_, _> = theme.variant.tokens().collect();
+			assert_eq!(tokens["--grad-ink"], ink.opaque());
+			assert_eq!(tokens[GRAD_FACE_COLOR], face.map_or(Rgba8::TRANSPARENT, Rgb8::opaque));
 			for step in 0..=100 {
 				let t = f64::from(step) / 100.0;
 				let sample = face.unwrap_or_else(|| {

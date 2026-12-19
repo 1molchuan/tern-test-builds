@@ -310,13 +310,14 @@ const OVERLAY: &str = "user-theme.css";
 /// ([`Tern::overlay`]). Nothing transitions: the change lands at once.
 pub fn tint(app: &mut Tern, variant: &Variant, sheet: Option<&str>) {
 	let root = app.ui.root();
-	for (name, value) in variant.tokens() {
-		app.ui.style(root).var(name, &value);
+	let mut style = app.ui.style(root);
+	for (name, color) in variant.tokens() {
+		style.var(name, Rgba::from(color));
 	}
-	for (name, value) in variant.omp_tokens() {
-		match value {
-			Some(value) => app.ui.style(root).var(&name, &value),
-			None => app.ui.style(root).clear_var(&name),
+	for (name, color) in variant.omp_tokens() {
+		match color {
+			Some(color) => style.var(name, Rgba::from(color)),
+			None => style.clear_var(name),
 		};
 	}
 	if app.overlay.as_deref() != sheet {

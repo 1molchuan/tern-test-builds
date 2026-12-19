@@ -13,8 +13,13 @@
 //! can be overridden from CSS custom properties on the canvas node
 //! ([`Overrides`]), with the theme's values as fallbacks.
 
+use std::fmt;
+
 use stencil_color::{Rgb8, Rgba};
-use stencil_ui::{ComputedStyle, VarColor};
+use stencil_ui::{
+	ComputedStyle, VarColor,
+	css::{Binding, Scheme, Value, Variables},
+};
 
 use crate::model::{Color, Swatch};
 
@@ -29,6 +34,36 @@ const DARK: [u32; 16] = [
 	0xe8e8ea, 0xf87171, 0xfbbf24, 0xfacc15, 0x4ade80, 0x34d399, 0x22d3ee, 0x38bdf8, 0x60a5fa,
 	0xa78bfa, 0xf472b6, 0x818cf8, 0x94a3b8, 0xcbd5e1, 0xd4d4d8, 0x1c1e21,
 ];
+
+/// The default ink for a slot, before any canvas-specific page override.
+fn swatch_ink(s: Swatch, dark: bool) -> Rgb8 {
+	let palette = if dark { &DARK } else { &LIGHT };
+	Rgb8::from_u32(palette[usize::from(s.index())])
+}
+
+/// Canvas ink on a UI element, following its inherited color scheme.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct InkColor(pub Color);
+
+impl Binding for InkColor {
+	fn resolve(&self, vars: &mut dyn Variables) -> Option<Value> {
+		Some(Value::Color(match self.0 {
+			Color::Swatch(s) => swatch_ink(s, vars.scheme() == Scheme::Dark).into(),
+			Color::Rgba(color) => color.into(),
+		}))
+	}
+}
+
+impl fmt::Display for InkColor {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self.0 {
+			Color::Swatch(s) => {
+				write!(f, "light-dark({}, {})", swatch_ink(s, false), swatch_ink(s, true))
+			},
+			Color::Rgba(color) => color.fmt(f),
+		}
+	}
+}
 
 /// The dark theme's fills: each slot's palette hue (Oklch) at lightness
 /// 0.38–0.45 and chroma 0.075 for the colors, the slates keeping their own
@@ -113,7 +148,7 @@ impl Theme {
 	#[must_use]
 	pub fn new(dark: bool) -> Self {
 		let table = |hex: &[u32; 16]| hex.map(rgb);
-		let palette = table(if dark { &DARK } else { &LIGHT });
+		let palette = Swatch::ALL.map(|s| Rgba::from(swatch_ink(s, dark)));
 		let fills = if dark { table(&DARK_FILLS) } else { palette };
 		let notes = table(if dark { &DARK_NOTES } else { &LIGHT_NOTES });
 		let page = palette[usize::from(Swatch::PAPER.index())];

@@ -4020,7 +4020,7 @@ fn hiding_an_ancestor_stops_the_css_animations_below_until_the_reveal_restarts_t
 
 #[test]
 fn deferred_waapi_keeps_time_and_new_keyframes_read_current_hidden_vars() {
-	use crate::anim::{AnimPlayState, Fill, KeyframeSpec, Timing};
+	use crate::anim::{AnimPlayState, Fill, Keyframe, Timing};
 	let mut doc = doc_with(".off{display:none}");
 	let body = doc.body();
 	let pane = el(&mut doc, body, Tag::Div, "");
@@ -4028,22 +4028,10 @@ fn deferred_waapi_keeps_time_and_new_keyframes_read_current_hidden_vars() {
 	doc.set_style(pane, "--end:1");
 	doc.set_retention(pane, DEFERRED);
 	restyle(&mut doc);
-	let frames = |end: &str| {
-		vec![
-			KeyframeSpec {
-				offset: Some(0.0),
-				props: vec![(Property::Opacity, "0".into())],
-				..KeyframeSpec::default()
-			},
-			KeyframeSpec {
-				offset: Some(1.0),
-				props: vec![(Property::Opacity, end.into())],
-				..KeyframeSpec::default()
-			},
-		]
-	};
+	let start = || Keyframe::new().at(0.0).set(Property::Opacity, 0.0);
+	let end = || Keyframe::new().at(1.0);
 	let timing = Timing { duration: 1000.0, fill: Fill::Forwards, ..Timing::default() };
-	let first = doc.animate(leaf, frames("1"), timing);
+	let first = doc.animate(leaf, vec![start(), end().set(Property::Opacity, 1.0)], timing);
 	doc.add_class(pane, "off");
 	restyle(&mut doc);
 	doc.now = 200.0;
@@ -4052,7 +4040,8 @@ fn deferred_waapi_keeps_time_and_new_keyframes_read_current_hidden_vars() {
 	assert_eq!(doc.anim_state(first), Some(AnimPlayState::Running));
 	doc.set_style(pane, "--end:.8");
 	restyle(&mut doc);
-	let second = doc.animate(leaf, frames("var(--end)"), timing);
+	let second =
+		doc.animate(leaf, vec![start(), end().text(Property::Opacity, "var(--end)")], timing);
 	assert_eq!(doc.node(leaf).style.computed.var("--end"), Some(".8"));
 	doc.now = 700.0;
 	crate::anim::tick(&mut doc);
@@ -4436,7 +4425,7 @@ fn later_identical_elements_share_kept_styles() {
 /// cascade even where its values equal its siblings'.
 #[test]
 fn inline_or_animated_siblings_never_share() {
-	use crate::anim::{Fill, KeyframeSpec, Timing};
+	use crate::anim::{Fill, Keyframe, Timing};
 	let mut doc = doc_with(".tk{margin-left:1px} .big{color:rgb(3,0,0)}");
 	let body = doc.body();
 	let line = el(&mut doc, body, Tag::Div, "");
@@ -4449,16 +4438,8 @@ fn inline_or_animated_siblings_never_share() {
 	assert!(!Rc::ptr_eq(&base(&doc, plain), &base(&doc, inline)), "inline style never shares");
 	assert!(Rc::ptr_eq(&base(&doc, plain), &base(&doc, moving)), "not animated yet");
 	let frames = vec![
-		KeyframeSpec {
-			offset: Some(0.0),
-			props: vec![(Property::Opacity, "0".into())],
-			..KeyframeSpec::default()
-		},
-		KeyframeSpec {
-			offset: Some(1.0),
-			props: vec![(Property::Opacity, "1".into())],
-			..KeyframeSpec::default()
-		},
+		Keyframe::new().at(0.0).set(Property::Opacity, 0.0),
+		Keyframe::new().at(1.0).set(Property::Opacity, 1.0),
 	];
 	let timing = Timing { duration: 1000.0, fill: Fill::Forwards, ..Timing::default() };
 	doc.animate(moving, frames, timing);
