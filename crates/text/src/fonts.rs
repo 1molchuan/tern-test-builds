@@ -34,7 +34,7 @@ use stencil_math::Rect;
 use crate::{
 	backend::{self, FaceHandle, SizedHandle},
 	registrations::{FontRegistrations, Registration},
-	shape::{ShapeCache, Shaping},
+	shape::{ShapeCache, Shaping, latin},
 };
 
 /// Index of a loaded face in [`FontSystem::faces`].
@@ -354,38 +354,40 @@ impl From<Arc<dyn AsRef<[u8]> + Send + Sync>> for FaceData {
 /// A loaded font face: bytes for shaping plus the backend's handle for raster.
 pub struct Face {
 	/// sfnt bytes.
-	pub data:       FaceData,
+	pub data:        FaceData,
 	/// Face index inside a collection.
-	pub index:      u32,
+	pub index:       u32,
 	/// harfrust caches for this face.
-	pub shaper:     ShaperData,
+	pub shaper:      ShaperData,
 	/// Design units per em.
-	pub upem:       f32,
+	pub upem:        f32,
 	/// CSS weight range this face serves (`@font-face` `font-weight`).
-	weight:         (f32, f32),
+	weight:          (f32, f32),
 	/// Whether the face is italic.
-	pub italic:     bool,
+	pub italic:      bool,
 	/// `wght` axis range.
-	wght:           Option<(f32, f32)>,
+	wght:            Option<(f32, f32)>,
 	/// Intrinsic OpenType width class, in CSS percent.
-	width:          f32,
+	width:           f32,
 	/// `wdth` axis range in CSS percent.
-	wdth:           Option<(f32, f32)>,
+	wdth:            Option<(f32, f32)>,
 	/// `opsz` axis minimum, default and maximum.
-	opsz:           Option<(f32, f32, f32)>,
+	opsz:            Option<(f32, f32, f32)>,
 	/// Slant and italic axis ranges, if supplied by the face.
-	slnt:           Option<(f32, f32)>,
-	ital:           Option<(f32, f32)>,
+	slnt:            Option<(f32, f32)>,
+	ital:            Option<(f32, f32)>,
 	/// Apple private system font (`.SFNS…`), whose weights follow CoreText's
 	/// mapping.
-	apple_ui:       bool,
+	apple_ui:        bool,
 	/// Draws color glyphs.
-	pub color:      bool,
+	pub color:       bool,
 	/// Platform backend state of the face.
-	pub platform:   FaceHandle,
-	pub(crate) svg: backend::color::SvgDocs,
+	pub platform:    FaceHandle,
+	pub(crate) svg:  backend::color::SvgDocs,
+	/// Whether every printable ASCII character has a glyph.
+	printable_ascii: Option<bool>,
 	/// Codepoint → glyph (0 = missing) cache.
-	cmap:           HashMap<u32, u16>,
+	cmap:            HashMap<u32, u16>,
 }
 
 impl Face {
@@ -446,6 +448,7 @@ impl Face {
 			color: color.unwrap_or(has_color),
 			platform,
 			svg: backend::color::SvgDocs::default(),
+			printable_ascii: None,
 			cmap: HashMap::default(),
 		})
 	}
@@ -1639,6 +1642,25 @@ impl FontSystem {
 	pub(crate) fn primary_font(&mut self, style: &TextStyle) -> u32 {
 		let found = self.chain(style)[0];
 		self.instance(found, style)
+	}
+
+	/// Whether the primary instance wins every cluster of this Latin run.
+	/// Selectors, combining marks, controls and color faces always go through
+	/// normal matching, including keycaps and explicit emoji presentation.
+	pub(crate) fn covers_latin(&mut self, font: u32, text: &str) -> bool {
+		let face = &mut self.faces[self.fonts[font as usize].face as usize];
+		if face.color
+			|| !*face.printable_ascii.get_or_insert_with(|| {
+				FontRef::from_index(&face.data, face.index).is_ok_and(|font| {
+					let cmap = font.charmap();
+					(' '..='~').all(|c| cmap.map(c).is_some_and(|id| id.to_u32() as u16 != 0))
+				})
+			}) {
+			return false;
+		}
+		text
+			.chars()
+			.all(|c| latin(c) && (c.is_ascii() || face.glyph(c) != 0))
 	}
 
 	/// What `style` draws with when none of its families resolves: the

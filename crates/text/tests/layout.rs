@@ -1399,6 +1399,33 @@ fn text_transform_shapes_mapped_text_but_keeps_source_offsets() {
 	}
 }
 
+#[test]
+fn collapsed_spaces_across_spans_keep_each_spans_source_bytes() {
+	let mut fonts = fonts();
+	let para = ParagraphStyle::default();
+	let spans = [run("café ", 1), run(" \t à  b ", 2), run("é", 3), run("\t    x", 4)];
+	let paragraph = layout(&mut fonts, &spans, None, &para);
+	let plain = layout(&mut fonts, &[run("café à b é x", 1)], None, &para);
+	assert_eq!(glyphs(&paragraph), glyphs(&plain));
+	for (span, byte) in [(2, 3), (2, 7), (3, 0), (4, 5)] {
+		let (x, y, h) = paragraph.caret(span, byte);
+		assert_eq!(paragraph.hit(x + 0.1, y + 0.5 * h), (span, byte));
+	}
+}
+
+#[test]
+fn mandatory_breaks_survive_runs_of_latin_pairs() {
+	let mut fonts = fonts();
+	let source = "one two\u{2028}three four\u{85}five";
+	let items = [run(source, 1)];
+	let paragraph = layout(&mut fonts, &items, None, &ParagraphStyle::default());
+	assert_eq!(paragraph.lines.len(), 3);
+	for (index, word) in ["one", "three", "five"].into_iter().enumerate() {
+		let byte = source.find(word).unwrap() + 1;
+		assert_eq!(paragraph.caret(1, byte).1, paragraph.lines[index].y);
+	}
+}
+
 /// `font` (an sfnt) with an `SVG ` table holding `docs`, each covering the
 /// glyph ranges listed with it.
 #[cfg(not(coretext))]

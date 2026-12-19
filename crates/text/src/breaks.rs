@@ -1,5 +1,7 @@
 //! CSS white-space processing and UAX #14 break opportunities.
 
+use std::borrow::Cow;
+
 use unicode_linebreak::BreakOpportunity;
 
 use crate::{fonts::TextTransform, layout::WhiteSpace};
@@ -54,19 +56,45 @@ fn push(out: &mut String, map: &mut Vec<u32>, at: usize, ch: char, transform: Te
 	map.extend(std::iter::repeat_n(at as u32, out.len() - before));
 }
 
-/// Appends `text` to `out` with CSS white-space processing for `mode` and
-/// then `text-transform`, pushing for every output byte the source byte
-/// offset it came from into `map`. `prev_space` carries "last output was a
-/// collapsible space" across items (start it `true` to drop leading spaces of
-/// the paragraph).
-pub fn process(
-	text: &str,
+/// Appends a span to the paragraph, borrowing unchanged text until a second
+/// span contributes. Only transformed spans need a source-byte map; returns
+/// the start of this span's entries in `map` when present.
+pub fn process<'a>(
+	text: &'a str,
 	mode: WhiteSpace,
 	transform: TextTransform,
-	out: &mut String,
+	out: &mut Cow<'a, str>,
 	map: &mut Vec<u32>,
 	prev_space: &mut bool,
-) {
+) -> Option<usize> {
+	if text.is_empty() {
+		return None;
+	}
+	let collapse = matches!(mode, WhiteSpace::Normal | WhiteSpace::NoWrap);
+	let unchanged = || {
+		if !collapse {
+			return !text.contains('\r');
+		}
+		let mut space = *prev_space;
+		for byte in text.bytes() {
+			if matches!(byte, b'\r' | b'\n' | b'\t' | 0x0c) || (space && byte == b' ') {
+				return false;
+			}
+			space = byte == b' ';
+		}
+		true
+	};
+	if transform == TextTransform::None && unchanged() {
+		*prev_space = collapse && text.ends_with(' ');
+		if out.is_empty() {
+			*out = Cow::Borrowed(text);
+		} else {
+			out.to_mut().push_str(text);
+		}
+		return None;
+	}
+	let start = map.len();
+	let out = out.to_mut();
 	out.reserve(text.len());
 	map.reserve(text.len());
 	match mode {
@@ -97,7 +125,11 @@ pub fn process(
 			*prev_space = false;
 		},
 	}
+	Some(start)
 }
+
+/// The BK, CR, LF and NL classes of UAX #14.
+pub const FORCED: [char; 7] = ['\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'];
 
 /// Calls `mark(byte_offset, break)` for every break opportunity before the
 /// end of `text` (the break is *before* `byte_offset`), following Blink's
@@ -112,19 +144,20 @@ pub fn opportunities(text: &str, mut mark: impl FnMut(usize, Break)) {
 	let mut uax = unicode_linebreak::linebreaks(text).peekable();
 	let (mut last, mut last_last) = (None::<char>, None::<char>);
 	for (at, ch) in text.char_indices() {
-		let mut here = None;
-		while let Some(&(pos, opportunity)) = uax.peek() {
-			if pos < at {
-				uax.next();
-				continue;
-			}
-			if pos == at {
-				here = Some(opportunity);
-			}
-			break;
-		}
 		if let Some(prev) = last {
-			let brk = pair_break(last_last, prev, ch, here);
+			// The Latin pair rules usually decide on their own. Advance the
+			// Unicode iterator only when a pair actually needs its context.
+			let brk = pair_break(last_last, prev, ch, || {
+				while let Some((pos, opportunity)) = uax.next_if(|&(pos, _)| pos <= at) {
+					if pos == at {
+						return match opportunity {
+							BreakOpportunity::Mandatory => Break::Mandatory,
+							BreakOpportunity::Allowed => Break::Allowed,
+						};
+					}
+				}
+				Break::None
+			});
 			if brk != Break::None {
 				mark(at, brk);
 			}
@@ -141,19 +174,9 @@ const fn breakable_space(ch: char) -> bool {
 
 /// Break opportunity between `last` and `ch` (`last_last` before them) given
 /// the UAX #14 result `uax` at that position.
-fn pair_break(
-	last_last: Option<char>,
-	last: char,
-	ch: char,
-	uax: Option<BreakOpportunity>,
-) -> Break {
-	let from_uax = |uax: Option<BreakOpportunity>| match uax {
-		Some(BreakOpportunity::Mandatory) => Break::Mandatory,
-		Some(BreakOpportunity::Allowed) => Break::Allowed,
-		None => Break::None,
-	};
-	if uax == Some(BreakOpportunity::Mandatory) {
-		return Break::Mandatory;
+fn pair_break(last_last: Option<char>, last: char, ch: char, uax: impl FnOnce() -> Break) -> Break {
+	if FORCED.contains(&last) {
+		return uax();
 	}
 	// `BreakSpaceType::kAfterSpaceRun`.
 	if breakable_space(ch) {
@@ -179,7 +202,7 @@ fn pair_break(
 			return Break::None;
 		}
 		if b > 0x7f {
-			return from_uax(uax);
+			return uax();
 		}
 		if ch.is_ascii_digit() {
 			// A minus sign unless it follows an alphanumeric ('ABCD-1234').
@@ -198,7 +221,7 @@ fn pair_break(
 		};
 		return if can { Break::Allowed } else { Break::None };
 	}
-	from_uax(uax)
+	uax()
 }
 
 /// Blink's `LineBreakData::FillAscii` table for printable ASCII pairs: breaks

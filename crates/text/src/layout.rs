@@ -12,7 +12,7 @@
 //! each knowing its direction; every other paragraph keeps the plain
 //! left-to-right path.
 
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 use smallvec::SmallVec;
 use stencil_math::{Rect, Vec2};
@@ -803,6 +803,8 @@ struct Run {
 struct ItemInfo {
 	/// Span id.
 	span:        u32,
+	/// Primary font instance, also used to shape fully covered runs.
+	primary:     u32,
 	/// Strut above the baseline (primary font + half-leading).
 	above:       f32,
 	/// Strut below the baseline.
@@ -853,6 +855,12 @@ impl ItemInfo {
 	}
 }
 
+/// A span's paragraph bytes and, only when rewritten, its source map offset.
+struct SpanRange {
+	bytes:   Range<usize>,
+	offsets: Option<usize>,
+}
+
 /// Shaped, segmented paragraph content ready for line breaking.
 struct Prepared {
 	/// Clusters in logical order.
@@ -865,6 +873,8 @@ struct Prepared {
 	items:        Vec<ItemInfo>,
 	/// White-space mode.
 	white_space:  WhiteSpace,
+	/// Only text and spaces, with no tabs, inline objects or forced breaks.
+	plain:        bool,
 	/// First text item (paragraph strut and ellipsis style).
 	first_text:   Option<usize>,
 	/// Paragraph embedding level when the text has bidi content.
@@ -1298,33 +1308,31 @@ fn ceil_layout_unit(value: f32) -> f32 {
 impl Prepared {
 	/// White-space processing, segmentation, font matching and shaping.
 	fn new(fonts: &mut FontSystem, items: &[InlineItem], para: &ParagraphStyle) -> Self {
-		let mut text = String::new();
-		let mut map: Vec<u32> = Vec::new();
-		let mut ranges: Vec<Range<usize>> = Vec::with_capacity(items.len());
+		let mut text = Cow::Borrowed("");
+		let mut map = Vec::new();
+		let mut ranges = SmallVec::<[SpanRange; 4]>::with_capacity(items.len());
+		let mut has_tabs = false;
 		let mut prev_space = true;
 		for item in items {
 			let start = text.len();
-			match item {
-				InlineItem::Text { text: source, style, .. } => {
-					breaks::process(
-						source,
-						para.white_space,
-						style.transform,
-						&mut text,
-						&mut map,
-						&mut prev_space,
-					);
-				},
+			let offsets = match item {
+				InlineItem::Text { text: source, style, .. } => breaks::process(
+					source,
+					para.white_space,
+					style.transform,
+					&mut text,
+					&mut map,
+					&mut prev_space,
+				),
 				InlineItem::Box { .. } => {
-					text.push('\u{fffc}');
-					map.extend([0; 3]);
+					text.to_mut().push('\u{fffc}');
 					prev_space = false;
+					None
 				},
-				// Edges and floats are absent from the text so break
-				// opportunities are computed as if they were not there.
-				InlineItem::Edge { .. } | InlineItem::Float { .. } => {},
-			}
-			ranges.push(start..text.len());
+				// Edges and floats leave adjacent text together for break analysis.
+				InlineItem::Edge { .. } | InlineItem::Float { .. } => None,
+			};
+			ranges.push(SpanRange { bytes: start..text.len(), offsets });
 		}
 
 		let mut infos = Vec::with_capacity(items.len());
@@ -1335,7 +1343,7 @@ impl Prepared {
 			infos.push(match item {
 				InlineItem::Text { style, span, .. } => {
 					text_items += 1;
-					text_bytes += ranges[index].len();
+					text_bytes += ranges[index].bytes.len();
 					if first_text.is_none() {
 						first_text = Some(index);
 					}
@@ -1350,6 +1358,7 @@ impl Prepared {
 					let (above, below) =
 						strut(&metrics, style.line_height, style.size, fonts.device_scale());
 					let mut info = ItemInfo {
+						primary,
 						span: *span,
 						above: above + shift,
 						below: below - shift,
@@ -1364,7 +1373,8 @@ impl Prepared {
 						nowrap: style.nowrap,
 						..ItemInfo::default()
 					};
-					if text[ranges[index].clone()].contains('\t') {
+					if text[ranges[index].bytes.clone()].contains('\t') {
+						has_tabs = true;
 						let mut shaped = Vec::new();
 						let upright = axes.orientation.upright(para.writing_mode, " ", "");
 						let mode = Shaping::new(style).for_run(style.kerning, upright, false);
@@ -1399,9 +1409,9 @@ impl Prepared {
 		// multibyte text; each non-text item contributes exactly one cluster.
 		let non_text = items.len() - text_items;
 		let mut clusters = Vec::with_capacity(text_bytes.min(1024) + non_text);
-		let mut item_clusters = Vec::with_capacity(items.len());
+		let mut item_clusters = SmallVec::<[Range<usize>; 4]>::with_capacity(items.len());
 		for (index, item) in items.iter().enumerate() {
-			let range = ranges[index].clone();
+			let SpanRange { bytes: range, offsets } = &ranges[index];
 			let first = clusters.len();
 			match item {
 				InlineItem::Box { width, .. } => clusters.push(Cluster {
@@ -1451,28 +1461,33 @@ impl Prepared {
 					for (offset, grapheme) in xutf::grapheme_indices_str(&text[range.clone()]) {
 						let start = range.start + offset;
 						let end = start + grapheme.len();
-						let orig_end = if end < range.end {
-							map[end]
+						let orig = if let Some(at) = offsets {
+							let next = if end < range.end {
+								map[at + offset + grapheme.len()]
+							} else {
+								source.len() as u32
+							};
+							(map[at + offset], next)
 						} else {
-							source.len() as u32
+							(offset as u32, (offset + grapheme.len()) as u32)
 						};
 						clusters.push(Cluster {
-							item:   index as u32,
-							start:  start as u32,
-							end:    end as u32,
-							orig:   (map[start], orig_end),
-							width:  0.0,
+							item: index as u32,
+							start: start as u32,
+							end: end as u32,
+							orig,
+							width: 0.0,
 							glyphs: (0, 0),
-							run:    u32::MAX,
-							kind:   match grapheme {
+							run: u32::MAX,
+							kind: match grapheme {
 								"\n" => Kind::Newline,
 								"\t" => Kind::Tab,
 								" " => Kind::Space,
 								_ => Kind::Text,
 							},
-							brk:    Break::None,
-							level:  0,
-							white:  false,
+							brk: Break::None,
+							level: 0,
+							white: false,
 						});
 					}
 				},
@@ -1485,8 +1500,8 @@ impl Prepared {
 		// analysis, the bulk of preparing a terminal row, which repaints
 		// every frame while a program streams output.
 		let wraps = matches!(para.white_space, WhiteSpace::Normal | WhiteSpace::PreWrap);
-		let forced = ['\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'];
-		if wraps || text.contains(forced) {
+		let forced = text.contains(breaks::FORCED);
+		if wraps || forced {
 			let mut cursor = 0;
 			breaks::opportunities(&text, |at, brk| {
 				while cursor < clusters.len() && (clusters[cursor].end as usize) < at {
@@ -1519,8 +1534,9 @@ impl Prepared {
 		let bidi_text = if base.is_some() && vertical && infos.iter().any(upright) {
 			// Upright text participates in bidi as strong LTR. Keep the
 			// original offsets and the actual content used by shaping.
-			let mut bidi_text = text.clone();
-			for (range, info) in ranges.iter().zip(&infos) {
+			let mut bidi_text = text.as_ref().to_owned();
+			for (span, info) in ranges.iter().zip(&infos) {
+				let range = &span.bytes;
 				if upright(info) {
 					for (at, ch) in text[range.clone()].char_indices() {
 						if !ch.is_whitespace() {
@@ -1548,6 +1564,7 @@ impl Prepared {
 			runs: Vec::with_capacity(text_items.min(text_clusters)),
 			items: infos,
 			white_space: para.white_space,
+			plain: non_text == 0 && !has_tabs && !forced,
 			first_text,
 			level: level.map(|base| base.number()),
 			writing_mode: para.writing_mode,
@@ -1600,9 +1617,8 @@ impl Prepared {
 		item_clusters: &[Range<usize>],
 	) {
 		let mut chain: Vec<Resolved> = Vec::new();
-		let mut cluster_fonts: Vec<u32> = Vec::new();
-		let mut upright_clusters: Vec<bool> = Vec::new();
-		let mut shaped: Vec<ShapedGlyph> = Vec::new();
+		let mut segments = SmallVec::<[(Range<usize>, u32, bool); 4]>::new();
+		let mut shaped = Vec::new();
 		let mut items = items.iter().enumerate().peekable();
 		while let Some((index, item)) = items.next() {
 			let InlineItem::Text { style, .. } = item else {
@@ -1618,61 +1634,54 @@ impl Prepared {
 			}) {
 				range.end = item_clusters[next].end;
 			}
-			fonts.resolve_chain(style, &mut chain);
-			cluster_fonts.clear();
-			cluster_fonts.reserve(range.len());
-			// Runs of clusters share a face: intern its instance once per run.
-			let mut last: Option<(Resolved, u32)> = None;
-			let mode = self.writing_mode;
-			let vertical = mode.is_vertical();
-			if vertical {
-				upright_clusters.clear();
-				upright_clusters.reserve(range.len());
+			if range.is_empty() {
+				continue;
 			}
-			let before = self
-				.clusters
-				.get(range.start)
-				.map_or(0, |c| c.start as usize);
-			for cluster in &self.clusters[range.clone()] {
-				let start = cluster.start as usize;
-				let grapheme = &text[start..cluster.end as usize];
-				if vertical {
-					upright_clusters.push(info.axes.orientation.upright(
-						mode,
-						grapheme,
-						&text[before..start],
-					));
+			let mode = self.writing_mode;
+			let before = self.clusters[range.start].start as usize;
+			let after = self.clusters[range.end - 1].end as usize;
+			segments.clear();
+			if !mode.is_vertical()
+				&& self.level.is_none()
+				&& fonts.covers_latin(info.primary, &text[before..after])
+			{
+				segments.push((range, info.primary, false));
+			} else {
+				fonts.resolve_chain(style, &mut chain);
+				let mut face = chain[0];
+				let mut font = info.primary;
+				for index in range {
+					let cluster = &self.clusters[index];
+					let start = cluster.start as usize;
+					let grapheme = &text[start..cluster.end as usize];
+					let found = fonts.face_for_cluster(&chain, grapheme, style, false);
+					if matches!(cluster.kind, Kind::Newline | Kind::Tab) {
+						continue;
+					}
+					if found != face {
+						face = found;
+						font = fonts.instance(found, style);
+					}
+					let upright = mode.is_vertical()
+						&& info
+							.axes
+							.orientation
+							.upright(mode, grapheme, &text[before..start]);
+					if let Some((previous, previous_font, orientation)) = segments.last_mut()
+						&& previous.end == index
+						&& *previous_font == font
+						&& *orientation == upright
+						&& self.clusters[previous.start].level == cluster.level
+					{
+						previous.end += 1;
+					} else {
+						segments.push((index..index + 1, font, upright));
+					}
 				}
-				let found = fonts.face_for_cluster(&chain, grapheme, style, false);
-				let font = match last {
-					Some((face, font)) if face == found => font,
-					_ => {
-						let font = fonts.instance(found, style);
-						last = Some((found, font));
-						font
-					},
-				};
-				cluster_fonts.push(font);
 			}
 			let shaping = Shaping::new(style);
-			let mut k = range.start;
-			while k < range.end {
-				if matches!(self.clusters[k].kind, Kind::Newline | Kind::Tab) {
-					k += 1;
-					continue;
-				}
-				let font = cluster_fonts[k - range.start];
-				let upright = vertical && upright_clusters[k - range.start];
+			for &(Range { start: k, end }, font, upright) in &segments {
 				let level = self.clusters[k].level;
-				let mut end = k + 1;
-				while end < range.end
-					&& !matches!(self.clusters[end].kind, Kind::Newline | Kind::Tab)
-					&& cluster_fonts[end - range.start] == font
-					&& (!vertical || upright_clusters[end - range.start] == upright)
-					&& self.clusters[end].level == level
-				{
-					end += 1;
-				}
 				let rtl = level % 2 == 1;
 				let shaping = shaping.for_run(style.kerning, upright, rtl);
 				let metrics = (style.line_height == LineHeight::Normal
@@ -1693,6 +1702,7 @@ impl Prepared {
 				let base = self.clusters[k].start;
 				let run_end = self.clusters[end - 1].end;
 				shaped.clear();
+				shaped.reserve((end - k).min(1024));
 				let source = &text[base as usize..run_end as usize];
 				if upright {
 					fonts.shape_upright(font, style.size, shaping, source, &mut shaped);
@@ -1735,7 +1745,6 @@ impl Prepared {
 					}
 					start = stop;
 				}
-				k = end;
 			}
 		}
 	}
@@ -1743,6 +1752,28 @@ impl Prepared {
 	/// Attaches shaped glyph groups to grapheme clusters, splitting ligature
 	/// advances evenly over the graphemes they cover.
 	fn distribute(&mut self, shaped: &[ShapedGlyph], range: Range<usize>, base: u32, run_end: u32) {
+		// A one-to-one mapping needs neither group lookahead nor ligature
+		// sharing. Equal counts alone don't prove alignment (e.g. marks).
+		let clusters = &mut self.clusters[range.clone()];
+		if shaped.len() == clusters.len()
+			&& shaped
+				.iter()
+				.zip(clusters.iter())
+				.all(|(g, c)| base + g.cluster == c.start)
+		{
+			for (glyph, cluster) in shaped.iter().zip(clusters) {
+				let at = self.glyphs.len() as u32;
+				cluster.glyphs = (at, at + 1);
+				cluster.width += glyph.advance;
+				self.glyphs.push(Glyph {
+					id:  glyph.glyph,
+					x:   glyph.x_offset,
+					y:   glyph.y_offset,
+					pen: 0.0,
+				});
+			}
+			return;
+		}
 		let mut owner = range.start;
 		let mut groups = shaped.chunk_by(|a, b| a.cluster == b.cluster).peekable();
 		while let Some(group) = groups.next() {
@@ -1958,6 +1989,9 @@ impl Prepared {
 		reach: &mut Reach,
 	) -> usize {
 		let count = self.clusters.len();
+		if !wraps && self.plain {
+			return count;
+		}
 		let collapse = self.collapses();
 		let mut available = available;
 		let mut x = 0.0;
@@ -2195,13 +2229,22 @@ impl Prepared {
 			above = above.max(info.0);
 			below = below.max(info.1);
 		};
-		for cluster in &self.clusters[range.clone()] {
+		let mut edge_boxes = false;
+		let mut index = range.start;
+		while index < range.end {
+			let cluster = &self.clusters[index];
 			let info = &self.items[cluster.item as usize];
-			if cluster.kind != Kind::Box && cluster.run != u32::MAX {
+			if cluster.run == u32::MAX {
+				if info.align == BoxAlign::Baseline {
+					include((info.above, info.below));
+				} else {
+					edge_boxes = true;
+				}
+				index += 1;
+			} else {
 				let run = &self.runs[cluster.run as usize];
 				include(info.scaled((run.above, run.below), scale, self.device));
-			} else if info.align == BoxAlign::Baseline {
-				include((info.above, info.below));
+				index = run.end;
 			}
 		}
 		if let Some(at) = newline {
@@ -2211,6 +2254,9 @@ impl Prepared {
 		if let Some(item) = ellipsis {
 			let info = &self.items[item];
 			include((info.above, info.below));
+		}
+		if !edge_boxes {
+			return (above, below);
 		}
 		// A `top`/`bottom` box taller than the line grows it away from the
 		// edge it hangs on (Blink's `NGLineBoxFragmentBuilder`).
@@ -2235,6 +2281,16 @@ impl Prepared {
 	/// When spaces collapse, spaces followed only by end edges take no room
 	/// (Blink removes trailing collapsible spaces inside inline boxes).
 	fn place(&self, start: usize, end: usize, scale: f32, mut position: impl FnMut(f32)) -> f32 {
+		// With no hanging suffix every advance contributes to the width.
+		if self.plain && end > start && self.clusters[end - 1].kind != Kind::Space {
+			let mut x = 0.0;
+			for cluster in &self.clusters[start..end] {
+				position(x);
+				x += cluster.width * scale;
+			}
+			position(x);
+			return x;
+		}
 		let mut tail = end;
 		if self.collapses() {
 			while tail > start
@@ -2362,10 +2418,14 @@ impl Prepared {
 	fn intrinsic(&self, break_anywhere: bool) -> (f32, f32) {
 		// Floats on a line sit beside its content. Width alone doesn't need
 		// either a stored list of lines or their per-cluster pen positions.
-		let max = self
-			.line_ranges(None, false)
-			.map(|line| self.measure(line.clone()) + self.floats_width(line))
-			.fold(0.0, f32::max);
+		let max = if self.plain {
+			self.measure(0..self.clusters.len()).max(0.0)
+		} else {
+			self
+				.line_ranges(None, false)
+				.map(|line| self.measure(line.clone()) + self.floats_width(line))
+				.fold(0.0, f32::max)
+		};
 		if !matches!(self.white_space, WhiteSpace::Normal | WhiteSpace::PreWrap) {
 			let max = ceil_layout_unit(max);
 			return (max, max);
@@ -3043,33 +3103,96 @@ impl Prepared {
 				paragraph.lines.push(line);
 				continue;
 			}
-			for (index, cluster) in self.clusters[range.start..drawn_end].iter().enumerate() {
-				// A float is no inline content: no caret stops at it; a
-				// cluster cut out of the middle has none either.
-				let Some(shift) = moved(range.start + index) else {
+			let mut index = range.start;
+			while index < drawn_end {
+				let Some(shift) = moved(index) else {
+					// Cut out: the line goes on after the gap.
+					index = gap.map_or(index + 1, |(_, tail, _)| tail);
 					continue;
 				};
+				// A run stops where the middle is cut.
+				let stop = gap
+					.filter(|&(head, ..)| index < head)
+					.map_or(drawn_end, |(head, ..)| head);
+				let cluster = &self.clusters[index];
+				let info = &self.items[cluster.item as usize];
+				let x0 = xs[index - range.start] + shift;
 				if cluster.kind == Kind::Float {
+					index += 1;
 					continue;
 				}
-				let info = &self.items[cluster.item as usize];
+				// Runs stop at item boundaries, so all their caret stops share
+				// one span and the same vertical bounds.
 				let (top, bottom) = if cluster.kind == Kind::Box {
 					let top = box_top(info);
+					line
+						.boxes
+						.push(PlacedBox { span: info.span, x: x0, y: top });
 					(top, top + info.above + info.below)
 				} else {
 					(baseline - info.ascent * scale, baseline + info.descent * scale)
 				};
-				paragraph.stops.push(Stop {
-					span: info.span,
-					start: cluster.orig.0,
-					end: cluster.orig.1,
-					x0: xs[index] + shift,
-					x1: xs[index + 1] + shift,
-					top,
-					bottom,
-					newline: false,
-					rtl: false,
+				let mut add_stop = |cluster: &Cluster, x0: f32, x1: f32| {
+					paragraph.stops.push(Stop {
+						span: info.span,
+						start: cluster.orig.0,
+						end: cluster.orig.1,
+						x0,
+						x1,
+						top,
+						bottom,
+						newline: false,
+						rtl: false,
+					});
+				};
+				if cluster.run == u32::MAX {
+					add_stop(cluster, x0, xs[index - range.start + 1] + shift);
+					index += 1;
+					continue;
+				}
+				let shaped = &self.runs[cluster.run as usize];
+				let end = stop.min(shaped.end);
+				// LTR glyph ranges are consecutive, except that graphemes
+				// covered by a ligature may have no glyph range.
+				let mut ink = self.clusters[index..end]
+					.iter()
+					.map(|c| c.glyphs)
+					.filter(|&(from, to)| from != to);
+				let count = ink.next().map_or(0, |(from, to)| {
+					(ink.next_back().map_or(to, |(_, last)| last) - from) as usize
 				});
+				let last = &self.clusters[end - 1];
+				let mut run = GlyphRun {
+					span:           info.span,
+					font:           shaped.font,
+					upright:        shaped.upright,
+					baseline_shift: shaped.baseline_shift * scale,
+					glyphs:         Vec::with_capacity(count),
+					size:           info.size * scale,
+					x:              x0,
+					text_range:     cluster.orig.0 as usize..last.orig.1 as usize,
+					width:          xs[end - range.start] + shift - x0,
+				};
+				let mut pen = x0;
+				let advances = &xs[index - range.start..=end - range.start];
+				for (current, &[left, right]) in self.clusters[index..end]
+					.iter()
+					.zip(advances.array_windows())
+				{
+					let at = left + shift;
+					add_stop(current, at, right + shift);
+					let (first, last) = (current.glyphs.0 as usize, current.glyphs.1 as usize);
+					run.push_cluster_glyphs(
+						&self.glyphs[first..last],
+						at,
+						scale,
+						current.orig.0,
+						&mut pen,
+					);
+				}
+				index = end;
+				run.finish_glyphs(pen);
+				line.runs.push(run);
 			}
 			if newline {
 				let cluster = &self.clusters[content_end];
@@ -3091,70 +3214,6 @@ impl Prepared {
 				.line_stops
 				.push(stops_start..paragraph.stops.len() as u32);
 
-			let mut index = range.start;
-			while index < drawn_end {
-				let Some(shift) = moved(index) else {
-					// Cut out: the line goes on after the gap.
-					index = gap.map_or(index + 1, |(_, tail, _)| tail);
-					continue;
-				};
-				// A run stops where the middle is cut.
-				let stop = gap
-					.filter(|&(head, ..)| index < head)
-					.map_or(drawn_end, |(head, ..)| head);
-				let cluster = &self.clusters[index];
-				let info = &self.items[cluster.item as usize];
-				let x0 = xs[index - range.start] + shift;
-				if cluster.kind == Kind::Box {
-					line
-						.boxes
-						.push(PlacedBox { span: info.span, x: x0, y: box_top(info) });
-				}
-				if cluster.run == u32::MAX {
-					index += 1;
-					continue;
-				}
-				let shaped = &self.runs[cluster.run as usize];
-				let end = stop.min(shaped.end);
-				// LTR glyph ranges are consecutive, except that graphemes
-				// covered by a ligature may have no glyph range.
-				let mut ink = self.clusters[index..end]
-					.iter()
-					.map(|c| c.glyphs)
-					.filter(|&(from, to)| from != to);
-				let count = ink.next().map_or(0, |(from, to)| {
-					(ink.next_back().map_or(to, |(_, last)| last) - from) as usize
-				});
-				let mut run = GlyphRun {
-					span: info.span,
-					font: shaped.font,
-					upright: shaped.upright,
-					baseline_shift: shaped.baseline_shift * scale,
-					glyphs: Vec::with_capacity(count),
-					size: info.size * scale,
-					x: x0,
-					text_range: cluster.orig.0 as usize..cluster.orig.1 as usize,
-					..GlyphRun::default()
-				};
-				let mut pen = x0;
-				while index < end {
-					let current = &self.clusters[index];
-					let at = xs[index - range.start] + shift;
-					let (first, last) = (current.glyphs.0 as usize, current.glyphs.1 as usize);
-					run.push_cluster_glyphs(
-						&self.glyphs[first..last],
-						at,
-						scale,
-						current.orig.0,
-						&mut pen,
-					);
-					run.text_range.end = current.orig.1 as usize;
-					run.width = xs[index - range.start + 1] + shift - x0;
-					index += 1;
-				}
-				run.finish_glyphs(pen);
-				line.runs.push(run);
-			}
 			if let Some(found) = ellipsis {
 				// Runs stay in visual order: a middle ellipsis goes between the
 				// head's runs and the tail's.

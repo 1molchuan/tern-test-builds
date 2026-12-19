@@ -555,7 +555,7 @@ impl FontSystem {
 /// Whether `c` is printable ASCII or a precomposed letter of the Latin-1
 /// Supplement and Latin Extended-A and -B blocks: Latin script or common
 /// punctuation, digits and symbols, none combining, none joining.
-const fn latin(c: char) -> bool {
+pub const fn latin(c: char) -> bool {
 	matches!(c, ' '..='~' | '\u{c0}'..='\u{24f}') && !matches!(c, '\u{d7}' | '\u{f7}')
 }
 
