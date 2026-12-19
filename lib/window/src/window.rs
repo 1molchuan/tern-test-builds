@@ -1687,12 +1687,11 @@ impl<D: Doc> DocWindow<D> {
 		// zoom draw at the exact one: render it even when nothing else
 		// changes. On Windows Direct3D 11, a background shader that finished
 		// while this frame drew also asks for a redraw right away.
-		let mut redraw = self.renderer.missing_glyphs() || self.renderer.settling();
 		#[cfg(windows)]
-		{
-			redraw |= self.renderer.pipelines_landed();
-		}
-		if redraw {
+		let landed = self.renderer.pipelines_landed();
+		#[cfg(not(windows))]
+		let landed = false;
+		if self.renderer.missing_glyphs() || self.renderer.settling() || landed {
 			self.stale = true;
 			host.request_frame();
 		}

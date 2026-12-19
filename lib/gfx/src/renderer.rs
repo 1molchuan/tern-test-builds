@@ -1518,26 +1518,11 @@ impl Pipelines {
 	/// Whether a frame drawing a non-essential effect should skip it rather
 	/// than stall the UI thread on a cold FXC compile while Direct3D 11
 	/// phase-2 background warming is still compiling it. Offscreen / test
-	/// paths (which never enter background warming) and non-Windows backends
-	/// always return `false` and compile synchronously on first use.
-	#[cfg_attr(
-		not(windows),
-		expect(
-			clippy::missing_const_for_fn,
-			clippy::unused_self,
-			reason = "reads Direct3D 11 warm state on Windows"
-		)
-	)]
+	/// paths (which never enter background warming) return `false` and
+	/// compile synchronously on first use.
+	#[cfg(windows)]
 	pub(crate) fn d3d11_warming(&self) -> bool {
-		#[cfg(windows)]
-		{
-			self
-				.warm
-				.d3d11_warming
-				.load(std::sync::atomic::Ordering::Acquire)
-		}
-		#[cfg(not(windows))]
-		false
+		self.warm.d3d11_warming.load(std::sync::atomic::Ordering::Acquire)
 	}
 
 	/// Whether `kind`'s filter pipeline can be used on this frame without
