@@ -14,6 +14,10 @@
 			--ft-ic: 14px;
 			--ft-gap: 7px;
 			--ft-lbl: calc(var(--ft-in) + var(--ft-tw) + var(--ft-ic) + 2 * var(--ft-gap));
+			/* the header's title starts --ft-hx in (studio: 10px); its name --ft-nx in, after the title's 6px padding, the
+			   folder glyph and the gap, which is where the path line's first folder starts too */
+			--ft-hx: 6px;
+			--ft-nx: calc(var(--ft-hx) + 6px + var(--ft-ic) + var(--ft-gap));
 		}
 		.ft-head {
 			--ft-hb: 26px;
@@ -182,18 +186,18 @@
    pressed pin's, .pinned); on hover the rest fade in beside it with opacity alone. The header's padding gives them
    their room and a long name gives way in its middle, keeping its tail (.mid: span.h ends in the ellipsis, span.t
    stays whole; view/files/mod.rs name_tail). The sums are of the tools' own sizes: a button and the gap after it
-   (--ft-hs) and the overlay's inset from the header's end (--ft-he, which the title keeps at its start too);
+   (--ft-hs) and the overlay's inset from the header's end (--ft-he; the title's from its start is --ft-hx);
    --ft-kept counts the buttons shown at rest (Hide, and a pressed pin), --ft-rv those that fade in beside them (pin
    and More; More alone in a narrow pane) and --ft-pb the plugins' (.ft-plugins) */
 .ft-head {
 	container-type: inline-size;
 	container-name: files-head;
 	position: relative;
-	height: 40px;
+	height: 32px;
 	flex: none;
 	display: flex;
 	align-items: center;
-	padding: 0 calc(var(--ft-he) + var(--ft-kept) * var(--ft-hs)) 0 var(--ft-he);
+	padding: 0 calc(var(--ft-he) + var(--ft-kept) * var(--ft-hs)) 0 var(--ft-hx);
 	box-shadow: inset 0 -1px 0 var(--l1);
 	min-width: 0;
 	/* the title ends a gap before the first tool: the room comes at once and goes only when the tools have faded
@@ -212,18 +216,14 @@
 		--ft-rv: 1;
 	}
 }
-/* the title bar over the pane names the view (view/files/band.rs): no folder glyph */
 .ft-gl {
 	display: flex;
 	flex: none;
 	color: var(--t3);
-	.ft.tabs & {
-		display: none;
-	}
 	.ico,
 	svg {
-		width: 14px;
-		height: 14px;
+		width: var(--ft-ic);
+		height: var(--ft-ic);
 	}
 }
 .ft-name {
@@ -291,8 +291,8 @@
 	height: var(--ft-hb);
 	display: flex;
 	align-items: center;
-	gap: 7px;
-	/* the chevron's drawing brings the 3px more the end needs to match the start */
+	gap: var(--ft-gap);
+	/* the chevron's drawing brings the 3px more the end needs to match the start (--ft-nx counts the 6px) */
 	padding: 0 3px 0 6px;
 	border-radius: 6px;
 	transition: background 0.15s var(--ease);
@@ -997,9 +997,14 @@
 	box-shadow: inset 0 -2px 0 var(--accent-ring);
 }
 
-/* the path line (rows.rs path): the folders the scrolled rows sit in, one row tall over the body's top, outermost
-   first, each a crumb (its separator and its name). The outer folders give way first, down to an ellipsis, so the
-   innermost (.last) stays whole. A name is a button: a hover plate there at once, gone over .15s; the cursor's folder
+/* the path line (rows.rs path): the folders the scrolled rows sit in, one row tall over the body's top, right under
+   the header and starting where its name does (--ft-nx; the first name's text, past its plate's 4px), so it reads as
+   inside the root; outermost first, each a crumb (its separator and its name). The outer folders give way first,
+   down to a floor as wide as the ellipsis on its plate (and the separator before it but for the .first), which names
+   of three letters or so never reach, so short names keep their own width. The innermost (.last) gives way only once
+   they are all down to it: their shrink factor dwarfs its own so far that its share until then stays under the
+   text's ellipsis threshold (1/128px), where 100 to 1 still cut it. A name is a button: a hover plate there at once,
+   gone over .15s; the cursor's folder
    reads selected. When the folders change, those both lines share stay and the rest roll with the rows: in from
    below and out the top scrolling down (.rise, .rise-out), the other way up (.sink, .sink-out), resolving from a
    blur; one leaving lies out of the flow where it stood (Rust sets its left and width) until it is gone. The rows
@@ -1014,7 +1019,7 @@
 	display: none;
 	align-items: center;
 	gap: 1px;
-	padding: 0 8px;
+	padding: 0 8px 0 calc(var(--ft-nx) - 4px);
 	font-size: 12px;
 	color: var(--t3);
 	white-space: nowrap;
@@ -1026,8 +1031,11 @@
 		display: flex;
 		align-items: center;
 		gap: 1px;
-		flex: 0 100 auto;
-		min-width: 28px;
+		flex: 0 1000000 auto;
+		min-width: 26px;
+		&.first {
+			min-width: 20px;
+		}
 		&.last {
 			flex: 0 1 auto;
 			min-width: 0;
@@ -1334,9 +1342,11 @@
 
 /* studio: the pane gets a studio head aligned with the pane heads */
 html.lay-studio {
+	.ft {
+		--ft-hx: 10px;
+	}
 	.ft-head {
 		height: 30px;
-		padding-left: 10px;
 	}
 	/* vertical tabs: level with the titlebar row (--tn-bar, window px, over the head's zoom), as .tn-head (studio.css) */
 	&.tabs-v .ft-head {

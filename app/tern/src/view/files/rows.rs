@@ -1009,7 +1009,7 @@ fn patch_crumb(doc: &mut Document, node: NodeId, entry: &Crumb) {
 	let mut name = NodeId::default();
 	doc.style(node).clear(Property::Left).clear(Property::Width);
 	ui!(patch doc, node =>
-		<span class="ft-crumb" class:last={entry.last}>
+		<span class="ft-crumb" class:first={entry.first} class:last={entry.last}>
 			if !entry.first {
 				<span class="ft-sep">"›"</span>
 			}

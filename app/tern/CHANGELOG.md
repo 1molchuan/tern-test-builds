@@ -15,12 +15,15 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- The Files pane's folder name keeps its folder icon, and the folders you've scrolled into line up right under it
+
 #### omp & agent chats
 
 - Scrolled back, the chat fades out gradually toward the composer instead of blurring behind the activity line and agents
 
 ### Fixed
 
+- Short folder names in the Files pane's scrolled path left a wide gap after them, and the innermost folder got cut short while outer ones still had room
 - Chinese characters used only in Simplified Chinese, such as 积, were blank in math formulas on macOS
 - Math formulas with Korean, Chinese or other characters the math font lacks crashed Tern on Windows
 - The Task Manager and large boards failed with "UI changed exceeded 100ms" on slower or busy machines

@@ -16,8 +16,8 @@
 //! pane, a large avatar: [`fit`] measures each frame), it leaves the band,
 //! the name comes back and the header's title drops the views down instead
 //! ([`super::switch`]), as in every other layout, where the control never
-//! shows. While it shows, the header leaves out what it says: the folder
-//! glyph, and the Changes sheet's ± (`.ft.tabs`).
+//! shows. While it shows, the Changes sheet leaves out what it says: its ±
+//! (`.ft.tabs`).
 //!
 //! DOM (the tab bar's `.tb-lead`, after the session button):
 //!
