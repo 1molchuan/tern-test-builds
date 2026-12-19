@@ -107,27 +107,63 @@ fn number(v: f64) -> Value {
 	}
 }
 
+/// Slider values as an event's `value`: one number, or `[lo, hi]`.
+fn event_value(range: bool, vals: [f64; 2]) -> Value {
+	if range {
+		json!([number(vals[0]), number(vals[1])])
+	} else {
+		number(vals[0])
+	}
+}
+
+/// A slider node's kind state: the kit's slider and whether its program
+/// asked for `input` events while dragging (the `input` prop).
+#[derive(Default)]
+struct Live {
+	slider: RangeSlider,
+	inputs: bool,
+}
+
+/// What a press or drag that `moved` slider `id` sends its program, when it
+/// asked for `input` events.
+fn send_input(st: &mut State, id: &str, moved: Option<[f64; 2]>) {
+	let Some(m) = st.nodes.get_mut(id) else {
+		return;
+	};
+	let live = m.state::<Live>();
+	let Some(vals) = moved.filter(|_| live.inputs) else {
+		return;
+	};
+	let value = event_value(live.slider.is_range(), vals);
+	st.event(json!({ "ev": "input", "id": id, "value": value }));
+	st.dirty = true;
+}
+
 /// Builds or patches a slider.
 pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let root = m.el;
 	if pass.first {
 		let slider = RangeSlider::mount(cx.ui, root, "sf-slider");
 		let track = slider.track();
-		*m.state::<RangeSlider>() = slider;
+		m.state::<Live>().slider = slider;
 		let id = node.id().to_owned();
 		let down = id.clone();
 		cx.on(track, EventKind::PointerDown, move |st, ui, ev| {
 			let enabled = st.host.listens;
-			if let Some(m) = st.nodes.get_mut(&down) {
-				let root = m.el;
-				m.state::<RangeSlider>().press(ui, root, ev, enabled);
-			}
+			let Some(m) = st.nodes.get_mut(&down) else {
+				return;
+			};
+			let root = m.el;
+			let moved = m.state::<Live>().slider.press(ui, root, ev, enabled);
+			send_input(st, &down, moved);
 		});
 		let over = id.clone();
 		cx.on(track, EventKind::PointerMove, move |st, ui, ev| {
-			if let Some(m) = st.nodes.get_mut(&over) {
-				m.state::<RangeSlider>().follow(ui, ev);
-			}
+			let Some(m) = st.nodes.get_mut(&over) else {
+				return;
+			};
+			let moved = m.state::<Live>().slider.follow(ui, ev);
+			send_input(st, &over, moved);
 		});
 		for kind in [EventKind::PointerUp, EventKind::PointerCancel, EventKind::LostPointerCapture] {
 			let up = id.clone();
@@ -136,15 +172,11 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 					return;
 				};
 				let root = m.el;
-				let slider = m.state::<RangeSlider>();
+				let slider = &mut m.state::<Live>().slider;
 				let Some(vals) = slider.release(ui, root) else {
 					return;
 				};
-				let value = if slider.is_range() {
-					json!([number(vals[0]), number(vals[1])])
-				} else {
-					number(vals[0])
-				};
+				let value = event_value(slider.is_range(), vals);
 				st.event(json!({ "ev": "change", "id": up, "value": value }));
 				st.dirty = true;
 			});
@@ -156,6 +188,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let prop = value(&spec, p);
 	let label = p.str("label").unwrap_or_default();
 	let reason = button::disabled(p).filter(|r| !r.is_empty());
-	m.state::<RangeSlider>()
-		.sync(cx.ui, root, spec, prop, label, reason);
+	let live = m.state::<Live>();
+	live.inputs = p.bool("input").unwrap_or(false);
+	live.slider.sync(cx.ui, root, spec, prop, label, reason);
 }

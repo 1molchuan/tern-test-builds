@@ -1572,12 +1572,19 @@ fn start_package(
 			.push(package.entry(Status::Disabled));
 		return;
 	}
-	if !package.css.is_empty() {
+	// The package's sheets, then each UI entry's, confined to its mounts
+	// (`[data-ui=<name>]`): what the web tab installs from the catalog
+	// (`view::plugins::sync_css`).
+	if !package.css.is_empty() || package.ui.iter().any(|b| !b.styles.is_empty()) {
+		let mut sheet = package.css.clone();
+		for bundle in &package.ui {
+			sheet.push_str(&bundle.styles);
+		}
 		install_sheet(
 			&mut app.ui,
 			&mut window.registry.sheets,
 			&format!("plugin:local:{id}:styles"),
-			&super::css::resolve_urls(&package.css, id, Some(&package.dir)),
+			&super::css::resolve_urls(&sheet, id, Some(&package.dir)),
 		);
 	}
 	let mut catalog = package.entry(Status::Ready);

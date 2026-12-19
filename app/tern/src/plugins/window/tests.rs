@@ -561,3 +561,52 @@ fn editor_hover_reports_the_word_and_takes_one_reply_until_the_text_changes() {
 		Some("crab 1:5 3-7 false false false /src/main.rs")
 	);
 }
+
+/// A package's `[ui.<name>] styles` reach the native window's sheet with
+/// its top-level `styles`, as the web tab installs them from the catalog.
+#[test]
+fn ui_entry_styles_install_with_the_package_sheet() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let scoped = "\n@scope (.plugin-mount[data-plugin=\"styled\"][data-ui=\"main\"]) {\np { color: \
+	              rgb(0, 200, 0); }\n}\n";
+	let package = Package {
+		dir: dir.path().to_path_buf(),
+		manifest: manifest::Manifest {
+			schema: 1,
+			id: String::from("styled"),
+			name: String::from("Styled"),
+			version: String::from("0.1.0"),
+			..manifest::Manifest::default()
+		},
+		ui: vec![
+			tern_plugins::catalog::UiBundle {
+				name: String::from("main"),
+				source: String::from("return {}"),
+				styles: String::from(scoped),
+				..tern_plugins::catalog::UiBundle::default()
+			}
+			.sealed(),
+		],
+		..Package::default()
+	};
+	let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	let mut window = Window::default();
+	let mut toasts = Vec::new();
+	start_package(
+		&mut app,
+		&mut window,
+		&package,
+		&paths,
+		&manifest::Switches::default(),
+		&stencil_thread::Wake::Noop,
+		&mut toasts,
+	);
+	let sheets = app.ui.sheets();
+	let sheet = sheets
+		.iter()
+		.find(|s| s.name == "plugin:local:styled:styles")
+		.expect("the entry's styles install without top-level styles");
+	assert!(sheet.source.contains("rgb(0, 200, 0)"), "{}", sheet.source);
+	assert!(sheet.rules > 0, "the scoped rule parses");
+}

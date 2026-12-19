@@ -252,8 +252,12 @@ export type PaneEvent = {
 	pressure: number?,
 	coalesced: number?,
 	time: number?,
-	--- Service only: the window key of the sender, when the daemon knows it.
+	--- Service only: the window key of the sender, when the daemon knows it. Clients showing one window
+	--- key share it (`""`, the first window's, for the Mac window, a web tab and the iPhone app alike).
 	window: string?,
+	--- Service only: the sender's connection, when the daemon knows it: one number per connected client
+	--- (each window, web tab and iPhone app), kept across reloads of the pane, new when it reconnects.
+	client: number?,
 }
 
 export type PaneProgram<M> = {
@@ -797,6 +801,8 @@ export type UiEvent = {
 	values: { [string]: any }?,
 	--- Host only: the window key of the window that sent the event, when a daemon knows it.
 	window: string?,
+	--- Host only: the sending client's connection, when a daemon knows it (see `PaneEvent.client`).
+	client: number?,
 	--- Event-specific fields.
 	[string]: any,
 }
@@ -1675,6 +1681,8 @@ export type WidgetActionEvent = {
 	act: string,
 	--- Host only: the key of the window it came from, when known.
 	window: string?,
+	--- Host only: the sending client's connection, when known (see `PaneEvent.client`).
+	client: number?,
 }
 
 --- A zero-based position as language servers count it: `character` counts UTF-16 code units.
@@ -1955,7 +1963,7 @@ export type BudgetEvent = {
 }
 
 --- Window only: `pane_created` / `pane_closed` payload; both fire for every pane kind.
-export type PaneEvent = {
+export type PaneLifecycleEvent = {
 	--- Pane id.
 	pane: number,
 }
@@ -2987,7 +2995,7 @@ declare tern: {
 	--- `command_finished`, `cwd`, `title`, `pane_exited`, `widget_action` (WidgetActionEvent).
 	--- Both deliver `locale(ev: LocaleEvent)` when their locale changes; window handlers also receive `cx`.
 	--- Window: `window_start(cx: WindowCx)` and `(ev, cx: WindowCx)`
-	--- for `focus`, `pane_created`, `pane_closed`, `tab_created`, `tab_closed`, `command_started`, `command_finished`, `cwd`,
+	--- for `focus`, `pane_created`, `pane_closed` (PaneLifecycleEvent), `tab_created`, `tab_closed` (TabEvent), `command_started`, `command_finished`, `cwd`,
 	--- `title`, `agent_finished`, `agent_state` (AgentStateEvent), `float_moved` (FloatMovedEvent), `session_ended`
 	--- (SessionEndedEvent), `budget` (BudgetEvent), `canvas_action(ev: CanvasAction, cx) -> boolean?` (truthy
 	--- consumes the owner's click), `canvas_resized` (CanvasResized; every owner handler runs),

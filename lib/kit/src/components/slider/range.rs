@@ -488,17 +488,22 @@ impl RangeSlider {
 	}
 
 	/// Starts a pointer drag, preserving focus; `enabled` gates interaction.
-	pub fn press(&mut self, ui: &mut Document, root: NodeId, ev: &mut Event, enabled: bool) {
+	/// Returns the value the press moved the slider to, when it moved it.
+	pub fn press(
+		&mut self,
+		ui: &mut Document,
+		root: NodeId,
+		ev: &mut Event,
+		enabled: bool,
+	) -> Option<[f64; 2]> {
 		if ev.button != PointerButton::Primary {
-			return;
+			return None;
 		}
 		ev.keep_focus();
 		if !enabled || self.spec.disabled {
-			return;
+			return None;
 		}
-		let Some(v) = at(ui, self, ev.x) else {
-			return;
-		};
+		let v = at(ui, self, ev.x)?;
 		ev.prevent();
 		let vals = self.shown();
 		let thumb = if self.spec.range {
@@ -507,32 +512,33 @@ impl RangeSlider {
 			0
 		};
 		self.drag = Some(Drag { thumb, from: vals });
-		self.local = Some(moved(self.spec.range, vals, thumb, v));
+		let next = moved(self.spec.range, vals, thumb, v);
+		self.local = Some(next);
 		if let Some(dom) = self.dom {
 			ui.set_pointer_capture(dom.track);
 		}
 		ui.add_class(root, "drag");
 		draw(ui, self);
+		(next != vals).then_some(next)
 	}
 
-	/// Follows the pointer during a drag.
-	pub fn follow(&mut self, ui: &mut Document, ev: &Event) {
-		let Some(mut drag) = self.drag else {
-			return;
-		};
-		let Some(v) = at(ui, self, ev.x) else {
-			return;
-		};
+	/// Follows the pointer during a drag. Returns the value it moved the
+	/// slider to, when it moved it.
+	pub fn follow(&mut self, ui: &mut Document, ev: &Event) -> Option<[f64; 2]> {
+		let mut drag = self.drag?;
+		let v = at(ui, self, ev.x)?;
 		let vals = self.shown();
 		if self.spec.range && vals[0] == vals[1] && v != vals[0] {
 			drag.thumb = usize::from(v > vals[1]);
 			self.drag = Some(drag);
 		}
 		let next = moved(self.spec.range, vals, drag.thumb, v);
-		if next != vals {
-			self.local = Some(next);
-			draw(ui, self);
+		if next == vals {
+			return None;
 		}
+		self.local = Some(next);
+		draw(ui, self);
+		Some(next)
 	}
 
 	/// Ends a drag and returns its changed value, if any.

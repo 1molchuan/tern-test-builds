@@ -24,6 +24,11 @@ versions (`src/changelog.rs`).
 - On iOS, pick several photos at once and they attach in the order you picked them
 - **Customizable key row**: Paste, Enter and Hide keyboard join the keys above the keyboard; reorder or remove them in Settings › Keyboard › Key row
 
+#### Plugins
+
+- Block and UI events carry `client`, telling the Mac window, a web tab and the iPhone app apart
+- Sliders with `input = true` send `input` events while dragging, for live previews
+
 ### Changed
 
 - Scrolling long lists, documents and transcripts takes a fraction of the CPU it did
@@ -52,6 +57,10 @@ versions (`src/changelog.rs`).
 
 - Locking a session protects the tabs and blocks already open; new ones can be closed without unlocking
 
+#### Plugins
+
+- A plugin's UI entry may hold up to 1 MiB of source (was 256 KiB), and the error names the limit
+
 ### Fixed
 
 - The active tab highlight could move in slow motion when the tab strip shifted during a switch
@@ -79,6 +88,7 @@ versions (`src/changelog.rs`).
 - With bash and ble.sh, prompt hooks were reported as commands after the first command
 - Programs in shrinking split panes reflowed on every frame of the resize animation
 - Tern could stall every 30 seconds, when switching tabs, and while terminals printed a lot with many tabs open
+- ⌘⌫, ⌘⌦, ⌥⌫ and ⌥⌦ (Ctrl+Backspace and Ctrl+Delete on PC) didn't delete to the line's start or end, or by word, in plugin fields
 
 #### Linux
 
@@ -126,6 +136,12 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Hiding vertical tabs in Dock layout slid widgets under the traffic lights
+
+#### Plugins
+
+- `tern plugin types` wrote a `tern.d.luau` that luau-lsp rejected
+- The Mac window ignored a UI entry's own styles
+- A UI entry close to the size limit could link and then hide every plugin's blocks
 
 ## 0.9.60
 

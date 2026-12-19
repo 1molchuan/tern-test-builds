@@ -7,7 +7,7 @@ use std::{
 	cell::{Cell, RefCell},
 	collections::{BTreeMap, HashMap},
 	rc::Rc,
-	time::Duration,
+	time::{Duration, Instant},
 };
 
 use mlua::{Function, Lua, RegistryKey, Table, Value};
@@ -15,8 +15,6 @@ use mlua::{Function, Lua, RegistryKey, Table, Value};
 use super::super::{Claim, Confirm, MAX_NODES, MenuEntry, Popup, SOURCE_LIMIT, UiOp};
 use crate::catalog::{UiBundle, UiMessages};
 
-/// Most modules one bundle may package.
-const MODULE_LIMIT: usize = 32;
 /// Deepest chain of nested `require`s.
 const MODULE_DEPTH: usize = 16;
 /// Most pending timers per instance.
@@ -91,29 +89,12 @@ impl Source {
 
 	/// Bound the whole graph before anything compiles.
 	pub(super) fn check(&self) -> mlua::Result<()> {
-		let size = self.entry.len()
-			+ self
-				.modules
-				.iter()
-				.map(|(k, v)| k.len() + v.len())
-				.sum::<usize>()
-			+ self
-				.messages
-				.values()
-				.flat_map(|m| m.iter())
-				.map(|(k, v)| k.len() + v.len())
-				.sum::<usize>();
-		if size > SOURCE_LIMIT {
+		if crate::catalog::source_size(&self.entry, &self.modules, &self.messages) > SOURCE_LIMIT {
 			return Err(mlua::Error::runtime("UI source budget exceeded"));
 		}
-		if self.modules.len() > MODULE_LIMIT
-			|| self.modules.keys().any(|k| {
-				k.is_empty()
-					|| k.len() > 64
-					|| !k
-						.bytes()
-						.all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
-			}) {
+		if self.modules.len() > crate::catalog::MODULE_LIMIT
+			|| !self.modules.keys().all(|k| crate::catalog::module_name_ok(k))
+		{
 			return Err(mlua::Error::runtime("invalid UI module set"));
 		}
 		Ok(())
@@ -121,8 +102,16 @@ impl Source {
 }
 
 /// Install `require` and `tern.i18n` into the restricted environment, before
-/// it is frozen.
-pub(super) fn install(lua: &Lua, env: &Table, tern: &Table, source: &Source) -> mlua::Result<()> {
+/// it is frozen. `deadline` is the running hook's: compiling a module moves
+/// it on by the time compiling took, so the budget counts Lua time and a
+/// large graph (bounded by [`SOURCE_LIMIT`]) is no runaway script.
+pub(super) fn install(
+	lua: &Lua,
+	env: &Table,
+	tern: &Table,
+	source: &Source,
+	deadline: Rc<Cell<Instant>>,
+) -> mlua::Result<()> {
 	lua.set_named_registry_value(LOADED, lua.create_table()?)?;
 	lua.set_named_registry_value(ENV, env.clone())?;
 	let modules = Rc::new(source.modules.clone());
@@ -152,12 +141,14 @@ pub(super) fn install(lua: &Lua, env: &Table, tern: &Table, source: &Source) -> 
 				s.push(name.clone());
 			}
 			let env: Table = lua.named_registry_value(ENV)?;
-			let result = lua
+			let compiling = Instant::now();
+			let compiled = lua
 				.load(text.as_str())
 				.set_name(format!("plugin-ui/{name}"))
 				.set_environment(env)
-				.into_function()
-				.and_then(|f| f.call::<Value>(()));
+				.into_function();
+			deadline.set(deadline.get() + compiling.elapsed());
+			let result = compiled.and_then(|f| f.call::<Value>(()));
 			stack.borrow_mut().pop();
 			// A failed module is not cached: the fault retires this VM.
 			let value = match result? {

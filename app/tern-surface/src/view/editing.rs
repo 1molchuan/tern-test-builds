@@ -909,6 +909,7 @@ fn picker_takes(m: &Mounted, op: EditOp<'_>) -> bool {
 						| EditCommand::DeleteWordBackward
 						| EditCommand::DeleteWordForward
 						| EditCommand::DeleteToLineStart
+						| EditCommand::DeleteToLineEnd
 				)
 		},
 	}

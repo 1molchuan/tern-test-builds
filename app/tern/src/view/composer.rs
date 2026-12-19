@@ -199,6 +199,7 @@ const fn apple_command(key: Key, m: Modifiers) -> Option<EditCommand> {
 		Key::Backspace if m.primary => E::DeleteToLineStart,
 		Key::Backspace if m.alt => E::DeleteWordBackward,
 		Key::Backspace => E::DeleteBackward,
+		Key::Delete if m.primary => E::DeleteToLineEnd,
 		Key::Delete if m.alt => E::DeleteWordForward,
 		Key::Delete => E::DeleteForward,
 		Key::Char('a' | 'A') if m.primary && !m.shift => E::SelectAll,
@@ -290,6 +291,7 @@ impl Keys {
 			E::DeleteWordBackward,
 			E::DeleteWordForward,
 			E::DeleteToLineStart,
+			E::DeleteToLineEnd,
 			E::SelectAll,
 			E::Copy,
 			E::Cut,
@@ -504,6 +506,7 @@ const fn changes_text(op: EditOp<'_>) -> bool {
 					| E::DeleteWordBackward
 					| E::DeleteWordForward
 					| E::DeleteToLineStart
+					| E::DeleteToLineEnd
 					| E::Cut
 					| E::Undo
 			)

@@ -81,6 +81,27 @@ fn a_drag_follows_the_pointer_and_changes_once_on_release() {
 	assert_eq!(events(&mut pane), [change(json!(1))]);
 }
 
+/// With `input`, the press and each new step of the drag send `input`, a
+/// move within one step sends nothing, and the release still sends `change`.
+#[test]
+fn input_sends_each_new_value_while_dragging() {
+	let input = |value: Value| json!({"ev": "input", "id": "s", "value": value, "sf": "s1"});
+	let mut pane = pane(json!({"min": 0, "max": 10, "step": 1, "value": 2, "input": true}));
+	let p = at(&mut pane, 0.5);
+	pane.press(p, 1);
+	assert_eq!(events(&mut pane), [input(json!(5))], "the press jumps there");
+	let p = at(&mut pane, 0.52);
+	pane.move_to(p);
+	assert!(events(&mut pane).is_empty(), "the same step again sends nothing");
+	let p = at(&mut pane, 0.7);
+	pane.move_to(p);
+	let p = at(&mut pane, 0.8);
+	pane.move_to(p);
+	assert_eq!(events(&mut pane), [input(json!(7)), input(json!(8))]);
+	pane.release(p);
+	assert_eq!(events(&mut pane), [change(json!(8))]);
+}
+
 #[test]
 fn a_click_jumps_and_a_click_that_moves_nothing_sends_nothing() {
 	let mut pane = pane(json!({"min": 0, "max": 100, "step": 5, "value": 10, "unit": "%"}));

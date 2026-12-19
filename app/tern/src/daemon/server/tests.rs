@@ -6476,3 +6476,39 @@ mod hibernation {
 		);
 	}
 }
+
+/// A window from before the larger UI entry limit hears a plugin with a
+/// larger entry failed and the others whole, instead of a catalog it would
+/// refuse; a current window hears it as it is.
+#[test]
+fn an_older_window_hears_a_large_ui_entry_failed() {
+	use tern_plugins::catalog::{Catalog, Entry, LARGER_HOST_UI, OLD_ENTRY_LIMIT, Status, UiBundle};
+	let large = UiBundle {
+		name: String::from("main"),
+		source: "-".repeat(OLD_ENTRY_LIMIT + 1),
+		..UiBundle::default()
+	}
+	.sealed();
+	let small = UiBundle {
+		name: String::from("main"),
+		source: String::from("return {}"),
+		..UiBundle::default()
+	}
+	.sealed();
+	let catalog = Catalog {
+		plugins: vec![
+			Entry { id: String::from("large"), ui: vec![large], ..Entry::default() },
+			Entry { id: String::from("small"), ui: vec![small], ..Entry::default() },
+		],
+		..Catalog::default()
+	}
+	.to_json();
+	assert_eq!(super::plugins::catalog_for(catalog.clone(), wire::VERSION), catalog);
+	for version in [wire::LARGE_UI_LEVEL - 1, wire::NAMED_UI_LEVEL] {
+		let old = Catalog::from_json(&super::plugins::catalog_for(catalog.clone(), version)).unwrap();
+		assert_eq!(old.plugins[0].status, Status::Failed(String::from(LARGER_HOST_UI)));
+		assert!(old.plugins[0].ui.is_empty());
+		assert_eq!(old.plugins[1].status, Status::Ready);
+		assert_eq!(old.plugins[1].ui.len(), 1);
+	}
+}

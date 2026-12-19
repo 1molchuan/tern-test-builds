@@ -40,9 +40,9 @@ reach it as an event it drops.
   text changes. With a selection, typing, pasting, IME commits, ⌫, ⌦ (with
   their word and line variants) and ⌘X or ⌃X replace it, ⌘C copies it
   locally, and a plain arrow collapses it. Without one, only the selecting
-  keys and the drawn-line moves below are Tern's: ⌘C, ⌘X, ⌃X, deletes and
-  on PC keyboards Ctrl+V stay yours. An empty field has nothing to select,
-  so every key there stays yours (undo aside).
+  keys, the drawn-line moves and the word and line deletes below are
+  Tern's: ⌘C, ⌘X, ⌃X, ⌫, ⌦ and on PC keyboards Ctrl+V stay yours. An empty
+  field has nothing to select, so every key there stays yours (undo aside).
 - A click in a field places the caret: an `edit` event with `from == to`,
   sent only when the caret moved. In a field without the focus it follows
   a `focus` event ([Events](#events)). On macOS the click that brings the
@@ -55,10 +55,14 @@ reach it as an event it drops.
   when already there (⇧ selects), as a Mac text field does; at the text's
   start or end the key is yours. Each of these goes to you as one `edit`
   event, never as keys.
+- ⌘⌫ and ⌘⌦ delete to the drawn line's start or end, ⌥⌫ and ⌥⌦ (Ctrl+Backspace
+  and Ctrl+Delete on PC keyboards) the word before or after the caret, as a
+  text field does: one `edit` event replacing that range with `""`. With
+  nothing to delete (⌘⌫ at a line's start) the key is yours.
 - Otherwise every key is yours as before: ↑ on the first drawn line and ↓ on
   the last (your history), ↑ and ↓ while an `overlay` anchored at the caret
   is open (its list). On PC keyboards, without a selection, Ctrl+Home/End
-  (the text's start or end) and Ctrl+Backspace/Delete stay yours too.
+  (the text's start or end) stay yours too.
 - Over a misspelling decorated `typo`, the context menu leads with the
   platform spell checker's guesses; a pick sends an `edit`.
 - On iPhone, iPad and Android, the keyboard reads the composer's text
@@ -277,7 +281,7 @@ own. Some kinds send events of their own without an `actions` prop:
 | `button` | `action` with `act` its `actions.click`, else `"click"` ([Inputs and Buttons](../elements/input.md#button)) |
 | `select` | `change` with `value` the option picked; `toggle` with `open` when the pointer opens or closes its menu ([Inputs and Buttons](../elements/input.md#select)) |
 | `switch` | `change` with `value` the new state, `true` or `false` ([Inputs and Buttons](../elements/input.md#switch)) |
-| `slider` | `change` on release with `value` a number, or `[lo, hi]` for a range ([Inputs and Buttons](../elements/input.md#slider)) |
+| `slider` | `change` on release with `value` a number, or `[lo, hi]` for a range; with `input = true`, `input` with each new value while dragging ([Inputs and Buttons](../elements/input.md#slider)) |
 | `otp` | `action` `focus` with `value` the cell the caret went to ([Inputs and Buttons](../elements/input.md#otp)) |
 | `calendar` | `change` with `value` a `"YYYY-MM-DD"` day or a `[from, to]` range; `select` with `item` a preset's id; `action` `month` with `value` `"YYYY-MM"` ([Inputs and Buttons](../elements/input.md#calendar)) |
 | `date` | `toggle` with `collapsed` (`false` when it opened), then `change` and `action` `month` as `calendar` ([Inputs and Buttons](../elements/input.md#date)) |
@@ -407,6 +411,7 @@ the rejected message named a surface.
 | `visible` | `visible` | The pane was hidden (in another tab, or its window covered, minimized or on another Space, with no other window showing it) or shown again: pause expensive work. |
 | `checkout` | `shown` | The window reads this pane's checkout (its branch, what changed, its branch's pull request) and shows it in the pane's composer bar itself. Show the branch and changes from `shown` and read none of it yourself while it is `true`; read them again when it goes back. Sent when the pane's live surface is first drawn, and again when `shown` or the surface changes; absent from a window that shows no checkout. A pane shown in several windows (another computer, a phone, a browser) hears the window its width comes from (see `resize`), again when another one takes over. |
 | `toggle`, `select`, `activate`, `action` | above (`item` for list items, tabs, table rows and what the kinds above pick; `checked` from a check or radio menu row; a `toggle` from `select`, `menu`, `menubar` or `trace` carries `open` instead of `collapsed`) | A user action. |
+| `input` | `id`, `value` | A `slider` with `input: true` reached a new value while dragged; its `change` follows on release ([Inputs and Buttons](../elements/input.md#slider)). |
 | `change` | `id`, `value`, `checked`, `name?`, `values?`; from `prefs`: `id`, `item`, `value`; from the other kinds above: `id`, `value` (with `item` from `questions`, `on` from `message`) | The user flipped an `el` checkbox or radio ([HTML Elements](../elements/el.md#the-change-event)), changed a `prefs` row's value, changed a control kind's value (a select, switch, slider, calendar or date, a pager's page, a split's sizes, a carousel's slide, a `multi` table's picks, a reaction, an answer), or annotated an `image` (`value` the new picture). |
 | `focus` | `id` | A click asked for the keys: in an `editor` or `input` (not `readonly`) that isn't the focus, or in a `prefs` node while the focus is in a field outside it. Move your focus there (and answer with a `focus` op), or ignore it: a modal overlay keeps the keys. |
 | `edit` | `id`, `from`, `to`, `text`, `cursor`, `len` | Native editing: replace UTF-16 `[from, to)` of field `id`'s text with `text` (one undo step), then put the caret at `cursor`. `from == to` with empty `text` only moves the caret. `len` is the length of the text Tern saw: ignore the event when your text has changed since (keys in flight). Only with the `edit` feature. |

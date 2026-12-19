@@ -200,9 +200,11 @@ shared module once. See [Runtime, Budgets, and JIT](runtime.md#modules).
 ## Styles
 
 The files listed in `styles` are read when the package loads, joined with
-newlines, and capped at 256 KiB in total; a missing file or an oversized
-total is a problem with the package. On this machine the window runtime
-installs them as the global sheet `plugin:local:<id>:styles`, after Tern's
+newlines, and capped at 256 KiB in total, together with every
+`[ui.<name>] styles`; a missing file or an oversized total is a problem with
+the package. On this machine the window runtime installs them, followed by
+each UI entry's confined styles, as the global sheet
+`plugin:local:<id>:styles`, after Tern's
 own sheets, for every plugin the settings allow, whether or not it has a
 window entry and before that entry runs. Remote hosts'
 Ready plugins' styles arrive in their catalogs and are installed as

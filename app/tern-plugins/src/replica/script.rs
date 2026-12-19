@@ -108,7 +108,7 @@ impl Script {
 		helpers.set_readonly(true);
 		let tern = lua.create_table()?;
 		tern.set("kit", helpers)?;
-		runtime::install(&lua, &env, &tern, source)?;
+		runtime::install(&lua, &env, &tern, source, deadline.clone())?;
 		tern.set_readonly(true);
 		env.raw_set("tern", tern)?;
 		env.set_readonly(true);

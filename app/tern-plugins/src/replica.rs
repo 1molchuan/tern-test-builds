@@ -38,8 +38,14 @@ pub use modal::{Confirm, MenuEntry, Popup};
 #[cfg(native)]
 pub use script::{Instance, Script, Source};
 
-/// Maximum UTF-8 bytes in one restricted UI entry.
-pub const SOURCE_LIMIT: usize = 256 << 10;
+/// Maximum UTF-8 bytes in one restricted UI entry: its source, modules and
+/// messages ([`crate::catalog::source_size`]). 1 MiB holds a whole
+/// fullscreen view with its kit, comments included; the catalog carries
+/// each entry once per host, beside up to [`crate::catalog::IMAGES_MAX`]
+/// of images.
+pub const SOURCE_LIMIT: usize = 1 << 20;
+/// Maximum UTF-8 bytes in one native leaf's source (an `svg` or embed).
+pub const LEAF_SOURCE_LIMIT: usize = 256 << 10;
 pub(crate) const MAX_NODES: usize = 8192;
 pub(crate) const MAX_BATCH: usize = MAX_NODES * 8;
 /// Maximum encoded update or checkpoint on the replica transport.

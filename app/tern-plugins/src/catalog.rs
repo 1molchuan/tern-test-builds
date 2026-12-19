@@ -39,6 +39,41 @@ pub const IMAGE_COUNT: usize = 32;
 pub const IMAGE_MAX: usize = 256 << 10;
 /// Largest total of one entry's images, in bytes.
 pub const IMAGES_MAX: usize = 1 << 20;
+/// Largest total of a package's style sheets: its top-level `styles` and
+/// every entry's confined `[ui.<name>] styles` share it.
+pub const STYLES_MAX: usize = 256 << 10;
+
+/// Most modules one UI entry may package.
+pub const MODULE_LIMIT: usize = 32;
+
+/// Whether `name` may name a UI module (`require(name)`).
+#[must_use]
+pub fn module_name_ok(name: &str) -> bool {
+	!name.is_empty()
+		&& name.len() <= 64
+		&& name
+			.bytes()
+			.all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+}
+
+/// Bytes a UI entry's Luau takes against [`crate::replica::SOURCE_LIMIT`]:
+/// the entry, its modules (name and text) and its messages (key and text).
+/// The package check, the catalog decoder and the replica all count with
+/// this, so an entry that links also publishes and runs. Styles count
+/// against [`STYLES_MAX`], images against [`IMAGES_MAX`].
+#[must_use]
+pub fn source_size(entry: &str, modules: &BTreeMap<String, String>, messages: &UiMessages) -> usize {
+	entry.len()
+		+ modules
+			.iter()
+			.map(|(k, v)| k.len() + v.len())
+			.sum::<usize>()
+		+ messages
+			.values()
+			.flat_map(|m| m.iter())
+			.map(|(k, v)| k.len() + v.len())
+			.sum::<usize>()
+}
 
 impl UiBundle {
 	/// Whether its images keep to [`IMAGE_COUNT`], [`IMAGE_MAX`] and
@@ -163,21 +198,28 @@ impl UiBundle {
 		self
 	}
 
-	/// Total bytes a replica compiles or keeps for this bundle.
-	pub fn size(&self) -> usize {
-		self.source.len()
-			+ self.styles.len()
-			+ self
-				.modules
-				.iter()
-				.map(|(k, v)| k.len() + v.len())
-				.sum::<usize>()
-			+ self
-				.messages
-				.values()
-				.flat_map(|m| m.iter())
-				.map(|(k, v)| k.len() + v.len())
-				.sum::<usize>()
+	/// Its [`source_size`].
+	#[must_use]
+	pub fn source_size(&self) -> usize {
+		source_size(&self.source, &self.modules, &self.messages)
+	}
+
+	/// Why a replica must not run it: over a budget, or not what its
+	/// [`Self::hash`] seals.
+	fn fault(&self) -> Option<String> {
+		let limit = crate::replica::SOURCE_LIMIT;
+		let size = self.source_size();
+		if size > limit {
+			Some(format!("UI entry {} is {size} bytes, over the {limit}-byte UI source limit", self.name))
+		} else if self.styles.len() > STYLES_MAX {
+			Some(format!("UI entry {} styles exceed {STYLES_MAX} bytes", self.name))
+		} else if !self.images_fit() {
+			Some(format!("UI entry {} images exceed their limits", self.name))
+		} else if self.hash != self.identity() {
+			Some(format!("invalid UI source bundle {}", self.name))
+		} else {
+			None
+		}
 	}
 }
 
@@ -243,6 +285,12 @@ pub const OLDER_HOST_UI: &str = "this host's Tern is older: its plugin UI uses t
 /// Why an older window shows a plugin as failed ([`Catalog::before_named_ui`]).
 pub const NEWER_HOST_UI: &str =
 	"this plugin's UI uses named `[ui.<name>]` entries this window cannot read; update Tern here";
+/// Why an older window shows a plugin as failed ([`Catalog::before_large_ui`]).
+pub const LARGER_HOST_UI: &str =
+	"this plugin's UI entry is larger than this window can run; update Tern here";
+/// The largest UI entry a window from before [`crate::replica::SOURCE_LIMIT`]
+/// grew decodes, counted as it counts: source, modules, messages and styles.
+pub const OLD_ENTRY_LIMIT: usize = 256 << 10;
 
 /// Localized display metadata for one plugin and language tag.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -405,19 +453,20 @@ impl Catalog {
 				entry.status = Status::Failed(OLDER_HOST_UI.to_owned());
 			}
 		}
-		for entry in &catalog.plugins {
-			for ui in &entry.ui {
-				if ui.size() > crate::replica::SOURCE_LIMIT
-					|| !ui.images_fit()
-					|| ui.hash != ui.identity()
-				{
-					return Err(format!("invalid UI source bundle {} for {}", ui.name, entry.id));
-				}
-			}
+		// A bundle no replica may run fails its own plugin, without its UI;
+		// the rest of the catalog still arrives.
+		for entry in &mut catalog.plugins {
 			let mut names: Vec<&str> = entry.ui.iter().map(|b| b.name.as_str()).collect();
 			names.sort_unstable();
-			if names.windows(2).any(|w| w[0] == w[1]) {
-				return Err(format!("two UI entries share a name in {}", entry.id));
+			let fault = entry.ui.iter().find_map(UiBundle::fault).or_else(|| {
+				names
+					.windows(2)
+					.any(|w| w[0] == w[1])
+					.then(|| "two UI entries share a name".to_owned())
+			});
+			if let Some(fault) = fault {
+				entry.ui.clear();
+				entry.status = Status::Failed(fault);
 			}
 		}
 		Ok(catalog)
@@ -430,6 +479,28 @@ impl Catalog {
 		let entry = self.ready().find(|e| e.id == plugin)?;
 		let ty = entry.blocks.iter().find(|b| b.id == block)?;
 		Some((entry, ty))
+	}
+
+	/// This catalog for a window from before [`crate::replica::SOURCE_LIMIT`]
+	/// grew: each plugin with an entry over [`OLD_ENTRY_LIMIT`] fails with
+	/// [`LARGER_HOST_UI`] instead of arriving with a bundle such a window
+	/// refuses, which would make it drop the whole catalog.
+	#[must_use]
+	pub fn before_large_ui(&self) -> Self {
+		let mut old = self.clone();
+		for entry in &mut old.plugins {
+			if entry
+				.ui
+				.iter()
+				.any(|b| b.source_size() + b.styles.len() > OLD_ENTRY_LIMIT)
+			{
+				entry.ui.clear();
+				if entry.status == Status::Ready {
+					entry.status = Status::Failed(LARGER_HOST_UI.to_owned());
+				}
+			}
+		}
+		old
 	}
 
 	/// This catalog for a window older than named UI entries: each plugin
@@ -632,10 +703,15 @@ mod tests {
 		forged.plugins[0].ui[1]
 			.capabilities
 			.push("files.write".into());
-		assert!(Catalog::from_json(&forged.to_json()).is_err(), "a scope the hash doesn't cover");
+		let failed = |c: &Catalog| {
+			let back = Catalog::from_json(&c.to_json()).unwrap();
+			assert!(back.plugins[0].ui.is_empty(), "a failed plugin carries no UI to run");
+			matches!(back.plugins[0].status, Status::Failed(_))
+		};
+		assert!(failed(&forged), "a scope the hash doesn't cover");
 		let mut twins = catalog.clone();
 		twins.plugins[0].ui[1] = bundle("main", "return {mount=function()end}");
-		assert!(Catalog::from_json(&twins.to_json()).is_err());
+		assert!(failed(&twins));
 
 		// Across the protocol change neither side drops the UI silently.
 		let older = catalog.before_named_ui();
@@ -646,5 +722,72 @@ mod tests {
 			"problems":[],"jit":false}"#;
 		let heard = Catalog::from_json(legacy).unwrap();
 		assert_eq!(heard.plugins[0].status, Status::Failed(OLDER_HOST_UI.into()));
+	}
+
+	#[test]
+	fn an_oversized_entry_fails_only_its_plugin() {
+		let limit = crate::replica::SOURCE_LIMIT;
+		let mut big = entry("big", Status::Ready, &[]);
+		big.ui = vec![
+			UiBundle {
+				name: MAIN_UI.into(),
+				source: "return {}".into(),
+				modules: [("m".into(), "-".repeat(limit))].into(),
+				..UiBundle::default()
+			}
+			.sealed(),
+		];
+		let mut ok = entry("ok", Status::Ready, &[]);
+		ok.ui = vec![bundle(MAIN_UI, "return {}")];
+		ok.blocks = vec![BlockType { id: "b".into(), ..BlockType::default() }];
+		let catalog = Catalog { plugins: vec![big, ok], ..Catalog::default() };
+
+		let back = Catalog::from_json(&catalog.to_json()).expect("one bad plugin keeps the catalog");
+		assert!(matches!(&back.plugins[0].status, Status::Failed(why) if why.contains(&limit.to_string())));
+		assert!(back.plugins[0].ui.is_empty());
+		assert_eq!(back.plugins[1].status, Status::Ready);
+		let (e, b) = back.block("ok.b").expect("the other plugin's block type");
+		assert!(e.block_ui(b).is_some());
+	}
+
+	#[test]
+	fn an_older_window_hears_a_large_entry_failed_and_the_rest_whole() {
+		let mut large = entry("large", Status::Ready, &[]);
+		large.ui = vec![
+			UiBundle {
+				name: MAIN_UI.into(),
+				source: "-".repeat(OLD_ENTRY_LIMIT - 8),
+				styles: "p{color:red}".into(),
+				..UiBundle::default()
+			}
+			.sealed(),
+		];
+		let mut small = entry("small", Status::Ready, &[]);
+		small.ui = vec![bundle(MAIN_UI, "return {}")];
+		let catalog = Catalog { plugins: vec![large, small], ..Catalog::default() };
+		assert_eq!(Catalog::from_json(&catalog.to_json()).unwrap().plugins[0].status, Status::Ready);
+
+		let old = catalog.before_large_ui();
+		assert_eq!(old.plugins[0].status, Status::Failed(LARGER_HOST_UI.into()), "styles count there");
+		assert!(old.plugins[0].ui.is_empty());
+		assert_eq!(old.plugins[1], catalog.plugins[1]);
+	}
+
+	#[test]
+	fn entry_styles_do_not_count_against_the_source_limit() {
+		let limit = crate::replica::SOURCE_LIMIT;
+		let mut styled = entry("styled", Status::Ready, &[]);
+		styled.ui = vec![
+			UiBundle {
+				name: MAIN_UI.into(),
+				source: "-".repeat(limit - 4),
+				styles: format!("p{{}}{}", " ".repeat(64)),
+				..UiBundle::default()
+			}
+			.sealed(),
+		];
+		let catalog = Catalog { plugins: vec![styled], ..Catalog::default() };
+		let back = Catalog::from_json(&catalog.to_json()).unwrap();
+		assert_eq!(back.plugins[0].status, Status::Ready);
 	}
 }

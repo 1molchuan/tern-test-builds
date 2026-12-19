@@ -178,9 +178,11 @@ pub enum Plan {
 /// With no selection, only the operations that start one apply (extending
 /// moves, select all), and the drawn-line moves (↑/↓ while there is a line
 /// to reach, a line's start and end), and the moves to the text's or a
-/// paragraph's start and end while the caret is elsewhere; everything else
-/// is the program's own editing, and so is ↑ on the first line and ↓ on the
-/// last (omp's history). With one, moves collapse it, and
+/// paragraph's start and end while the caret is elsewhere, and the word and
+/// line deletes (⌥⌫/⌥⌦, ⌘⌫/⌘⌦, Ctrl+⌫/Ctrl+Del) while they reach
+/// something, a line's to its drawn start or end as ⌘←/⌘→ go; everything
+/// else is the program's own editing (⌫ and ⌦ among it), and so is ↑ on the
+/// first line and ↓ on the last (omp's history). With one, moves collapse it, and
 /// deletes, typing, cut and copy act on it. An empty text has nothing to
 /// select: every key stays the program's (omp's ⇧↑ recalls a queued message
 /// there). Undo always applies, so a draft cleared by mistake comes back.
@@ -257,7 +259,18 @@ pub fn plan(
 	}
 	let (from, to) = match (cmd, sel) {
 		(EditCommand::SelectAll, _) => return Some(Plan::Select(Sel { anchor: 0, head: len })),
-		(_, None) => return None,
+		(_, None) => {
+			let at = cursor.min(len);
+			let (from, to) = match cmd {
+				EditCommand::DeleteWordBackward => (go(at, Motion::WordLeft), at),
+				EditCommand::DeleteWordForward => (at, go(at, Motion::WordRight)),
+				EditCommand::DeleteToLineStart => (go(at, Motion::LineStart), at),
+				EditCommand::DeleteToLineEnd => (at, go(at, Motion::LineEnd)),
+				_ => return None,
+			};
+			// Nothing to take (at the line's start): the key goes on.
+			return (from < to).then(|| Plan::Replace { from, to, text: String::new(), copy: None });
+		},
 		(_, Some(s)) => s.range(),
 	};
 	let selected = || slice16(text, from, to).to_owned();
@@ -270,7 +283,8 @@ pub fn plan(
 		| EditCommand::DeleteForward
 		| EditCommand::DeleteWordBackward
 		| EditCommand::DeleteWordForward
-		| EditCommand::DeleteToLineStart => {
+		| EditCommand::DeleteToLineStart
+		| EditCommand::DeleteToLineEnd => {
 			Some(Plan::Replace { from, to, text: String::new(), copy: None })
 		},
 		_ => None,
@@ -301,6 +315,7 @@ pub fn plan_local(text: &str, cursor: usize, op: Op<'_>) -> Option<Plan> {
 		EditCommand::DeleteWordBackward => (step(text, at, Motion::WordLeft), at),
 		EditCommand::DeleteWordForward => (at, step(text, at, Motion::WordRight)),
 		EditCommand::DeleteToLineStart => (step(text, at, Motion::LineStart), at),
+		EditCommand::DeleteToLineEnd => (at, step(text, at, Motion::LineEnd)),
 		_ => return None,
 	};
 	(from < to).then(|| Plan::Replace { from, to, text: String::new(), copy: None })
@@ -716,6 +731,7 @@ mod tests {
 		for c in [
 			EditCommand::MoveLeft { extend: false },
 			EditCommand::DeleteBackward,
+			EditCommand::DeleteForward,
 			EditCommand::Copy,
 			EditCommand::Cut,
 			EditCommand::InsertNewline,
@@ -728,6 +744,30 @@ mod tests {
 		assert_eq!(run("", 0, None, cmd(EditCommand::SelectAll)), None);
 		// An empty selection is none.
 		assert_eq!(run(t, 5, Some(sel(3, 3)), cmd(EditCommand::DeleteBackward)), None);
+	}
+
+	/// ⌥⌫/⌥⌦ and ⌘⌫/⌘⌦ act at the caret without a selection, as a text
+	/// field's: one `edit` taking the word, or the drawn line's part before
+	/// or after the caret; with nothing to take the key goes on.
+	#[test]
+	fn word_and_line_deletes_act_at_the_caret() {
+		let t = "say hello world";
+		let del = |at, c| run(t, at, None, cmd(c));
+		let gone = |from, to| Some(Plan::Replace { from, to, text: String::new(), copy: None });
+		assert_eq!(del(9, EditCommand::DeleteWordBackward), gone(4, 9));
+		assert_eq!(del(4, EditCommand::DeleteWordForward), gone(4, 9));
+		assert_eq!(del(9, EditCommand::DeleteToLineStart), gone(0, 9));
+		assert_eq!(del(9, EditCommand::DeleteToLineEnd), gone(9, 15));
+		assert_eq!(del(0, EditCommand::DeleteToLineStart), None);
+		assert_eq!(del(15, EditCommand::DeleteToLineEnd), None);
+		// The line is the drawn one: wrapped after "say ", ⌘⌫ stops there.
+		let wrapped = plan(t, 9, None, cmd(EditCommand::DeleteToLineStart), |at, m| match m {
+			Motion::LineStart => Some(4),
+			_ => Some(step(t, at, m)),
+		});
+		assert_eq!(wrapped, gone(4, 9));
+		// A selection is what they take.
+		assert_eq!(run(t, 0, Some(sel(4, 9)), cmd(EditCommand::DeleteToLineEnd)), gone(4, 9));
 	}
 
 	#[test]

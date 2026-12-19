@@ -3308,8 +3308,9 @@ impl Daemon {
 			key.known = self.revision_of(&key.window);
 			self.welcome_layout(&key.window, first, kind)
 		};
-		// A window older than named UI entries hears those plugins failed,
-		// with the reason, rather than without their UI.
+		// A window older than named UI entries or the larger entry limit
+		// hears those plugins failed, with the reason, rather than without
+		// their UI or with one it refuses.
 		let catalog = self
 			.catalog_json()
 			.map(|c| self::plugins::catalog_for(c, version));

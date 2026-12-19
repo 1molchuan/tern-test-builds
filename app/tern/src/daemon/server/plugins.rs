@@ -65,16 +65,29 @@ pub(super) enum Hook {
 }
 
 /// Catalog `json` as a window at protocol `version` reads it: below
-/// [`super::wire::NAMED_UI_LEVEL`] its plugins with named UI entries arrive
-/// failed with the reason, never silently without their UI.
+/// [`super::wire::LARGE_UI_LEVEL`] its plugins with an entry over the older
+/// limit, and below [`super::wire::NAMED_UI_LEVEL`] those with named UI
+/// entries, arrive failed with the reason, never silently without their UI
+/// nor with one that makes the window refuse the catalog.
 pub(super) fn catalog_for(json: String, version: u32) -> String {
-	if version >= super::wire::NAMED_UI_LEVEL {
+	if version >= super::wire::LARGE_UI_LEVEL {
 		return json;
 	}
 	match tern_plugins::catalog::Catalog::from_json(&json) {
-		Ok(catalog) => catalog.before_named_ui().to_json(),
+		Ok(catalog) => {
+			let old = catalog.before_large_ui();
+			if version >= super::wire::NAMED_UI_LEVEL { old } else { old.before_named_ui() }
+				.to_json()
+		},
 		Err(_) => json,
 	}
+}
+
+/// Which reading of the catalog [`catalog_for`] gives a window at
+/// `version`: windows with the same one share a frame.
+fn catalog_reading(version: u32) -> usize {
+	usize::from(version >= super::wire::NAMED_UI_LEVEL)
+		+ usize::from(version >= super::wire::LARGE_UI_LEVEL)
 }
 
 /// Why a block pane of kind `kind` cannot start.
@@ -525,13 +538,12 @@ impl Daemon {
 	/// Sends every welcomed window the catalog (broadcast id 0) as its
 	/// level reads it ([`catalog_for`]).
 	pub(super) fn tell_windows_catalog(&self, catalog: String, plugin: &str) {
-		let mut frames: [Option<Option<bytes::Bytes>>; 2] = [None, None];
+		let mut frames: [Option<Option<bytes::Bytes>>; 3] = [None, None, None];
 		for client in self.clients.values() {
 			if !(client.conn.ready && client.conn.kind.is_window()) {
 				continue;
 			}
-			let named = client.conn.version >= super::wire::NAMED_UI_LEVEL;
-			let frame = frames[usize::from(named)].get_or_insert_with(|| {
+			let frame = frames[catalog_reading(client.conn.version)].get_or_insert_with(|| {
 				let catalog = catalog_for(catalog.clone(), client.conn.version);
 				super::framed(&Reply::Plugins { id: 0, catalog, plugin: plugin.to_owned() })
 			});

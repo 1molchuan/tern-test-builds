@@ -14,7 +14,9 @@ lookup table.
 | Plugin, block and lens ids | `^[a-z][a-z0-9-]{0,31}$` (1–32 bytes) | Problem `invalid id …`, `invalid block id …`, `invalid lens id …` |
 | Plugin `name` | 1–64 Unicode characters | Problem `name must be 1-64 characters` |
 | Lens `match` patterns | At least 1 per lens | Problem `lens "x" needs at least one match pattern` |
-| Total `styles` size | 256 KiB, after joining | Problem `styles are larger than 256 KiB` |
+| Total `styles` size | 256 KiB, after joining, with every `[ui.<name>] styles` | Problem `styles are larger than 256 KiB` |
+| `[ui.<name>]` entry, modules and messages | 1 MiB of raw source, comments included; module names count | Problem `ui.<name>: its entry, modules and messages are over the 1048576-byte UI source limit (comments count)` |
+| `[ui.<name>]` modules | 32 | Problem `ui.<name>: more than 32 modules` |
 | Plugins per host | 64 valid packages, by id | Problem `too many plugins` for each past the 64th |
 | `tern.command` ids, `tern.css` names | ASCII letters, digits, `_`, `-`; not empty; not `bind` / `styles` | Raises at the call |
 | Default icon | `puzzle` | Used for an unknown or absent icon |

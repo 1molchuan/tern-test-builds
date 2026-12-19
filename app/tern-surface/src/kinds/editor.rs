@@ -785,6 +785,7 @@ impl Ed {
 			Op::Command(EditCommand::DeleteWordBackward) => Motion::WordLeft,
 			Op::Command(EditCommand::DeleteWordForward) => Motion::WordRight,
 			Op::Command(EditCommand::DeleteToLineStart) => Motion::LineStart,
+			Op::Command(EditCommand::DeleteToLineEnd) => Motion::LineEnd,
 			_ => return None,
 		};
 		if decor.clone().any(EditDecor::is_atom) {

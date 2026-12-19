@@ -77,8 +77,9 @@ const HOOKS: [&str; 11] = [
 /// Block events a block's `event` handler hears (the rest are protocol
 /// traffic: acks, resizes, theme and visibility changes, errors), and `send`
 /// when its type lists that feature.
-const USER_EVENTS: [&str; 9] =
-	["action", "select", "activate", "change", "toggle", "focus", "edit", "undo", "scroll"];
+const USER_EVENTS: [&str; 10] = [
+	"action", "select", "activate", "change", "input", "toggle", "focus", "edit", "undo", "scroll",
+];
 
 /// A started worker thread.
 pub(super) struct Spawned {
@@ -1532,7 +1533,7 @@ impl Worker {
 		let Ok(ev) = from_json(self.vm.lua(), event) else {
 			return;
 		};
-		if !self.name_window(&ev) {
+		if !self.name_sender(&ev) {
 			return;
 		}
 		let _: Option<()> =
@@ -1540,11 +1541,14 @@ impl Worker {
 		self.after(pane);
 	}
 
-	/// Sets event table `ev`'s `window` to the key of the window whose input
-	/// is being handled, when known; false when it cannot be set.
-	fn name_window(&self, ev: &Value) -> bool {
+	/// Sets event table `ev`'s `window` and `client` to the window key and
+	/// the connection whose input is being handled, when known; false when
+	/// they cannot be set.
+	fn name_sender(&self, ev: &Value) -> bool {
 		match (ev, self.host.origin.borrow().as_ref()) {
-			(Value::Table(t), Some(origin)) => t.set("window", origin.window.as_str()).is_ok(),
+			(Value::Table(t), Some(origin)) => {
+				t.set("window", origin.window.as_str()).is_ok() && t.set("client", origin.conn).is_ok()
+			},
 			_ => true,
 		}
 	}
@@ -1790,6 +1794,7 @@ impl Worker {
 				// sender before handing it over.
 				t.set_readonly(false);
 				t.raw_set("window", o.window.as_str())?;
+				t.raw_set("client", o.conn)?;
 				t.set_readonly(true);
 			}
 			Ok(t)
@@ -1974,7 +1979,7 @@ impl Worker {
 		let Ok(ev) = ev else {
 			return;
 		};
-		if !self.name_window(&ev) {
+		if !self.name_sender(&ev) {
 			return;
 		}
 		if let Ok(f) = def.get::<Function>("event") {
@@ -2117,7 +2122,7 @@ impl Worker {
 		let Ok((ev, cx)) = made else {
 			return;
 		};
-		if !self.name_window(&ev) {
+		if !self.name_sender(&ev) {
 			return;
 		}
 		for f in handlers {

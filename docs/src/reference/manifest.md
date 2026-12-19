@@ -197,7 +197,14 @@ windows from before the change don't exchange named entries: a plugin UI
 from an older host, or shown in an older window, fails with that reason
 instead of opening without its UI.
 
-An entry, its modules and its messages together stay within 256 KiB. See
+An entry, its modules (each file and its stem) and its messages (keys and
+text) together stay within 1,048,576 bytes (1 MiB) of raw source: comments
+and blank lines count. An entry packages at most 32 modules, each named by a
+stem of letters, digits, `_`, `-` and `.`. An entry's `styles` don't count
+there; they share the package's 256 KiB of `styles` with the top-level
+sheets. Windows from before Tern 0.9.61 run entries up to 256 KiB, styles
+included: they show a plugin with a larger entry as failed, asking to update
+Tern. See
 [Client-side UI bundles](../guides/blocks.md#client-side-ui-bundles). A block
 type mounts the entry its `[[blocks]] ui` names (`main` when absent) in its
 own pane's `pane.body` or `pane.header.actions`, never another pane's. The
@@ -222,6 +229,12 @@ the same rule: a browser's instances lease on the daemon that runs them.
 | `[ui.side]` with `slot = "sidebar.panel"` | `slot "sidebar.panel" is not a pane's: a window entry mounts it with tern.ui.mount` |
 | `[[blocks]]` with `ui = "x"` and no `[ui.x]` | `block "b" names no UI entry "x"` |
 | `capabilities = ["shell"]` | `unknown capability "shell"` |
+| An entry with modules and messages over 1 MiB | `ui.main: its entry, modules and messages are over the 1048576-byte UI source limit (comments count)` |
+| `[ui.main]` with 33 `modules` | `ui.main: more than 32 modules` |
+| Top-level and entry `styles` over 256 KiB together | `styles are larger than 256 KiB` |
+
+A window that receives an entry it cannot run fails only that plugin, with
+the reason in `tern plugin list`, and keeps every other plugin's blocks.
 
 ### `styles`
 

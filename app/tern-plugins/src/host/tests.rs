@@ -1077,7 +1077,7 @@ fn a_block_event_opens_in_the_window_that_sent_it() {
 			view = function() return {} end,
 			event = function(s, ev, cx)
 				if ev.act == "here" then
-					cx:open("https://x/" .. (ev.window or "none"))
+					cx:open("https://x/" .. (ev.window or "none") .. "/" .. tostring(ev.client))
 				else
 					cx:open("https://pinned", { window = "9" })
 				end
@@ -1095,12 +1095,12 @@ fn a_block_event_opens_in_the_window_that_sent_it() {
 	link.write(here);
 	rt.set_origin(None);
 	let outs = collect(&rt, Duration::from_secs(5), |o| !opens(o).is_empty());
-	assert_eq!(opens(&outs), [(Target::Client { pane: Some(5), conn: 7 }, "https://x/2".into())]);
+	assert_eq!(opens(&outs), [(Target::Client { pane: Some(5), conn: 7 }, "https://x/2/7".into())]);
 
 	// Input no window is named for keeps the pane's windows.
 	link.write(here);
 	let outs = collect(&rt, Duration::from_secs(5), |o| !opens(o).is_empty());
-	assert_eq!(opens(&outs), [(Target::Pane(5), "https://x/none".into())]);
+	assert_eq!(opens(&outs), [(Target::Pane(5), "https://x/none/nil".into())]);
 
 	rt.set_origin(Some(Origin { conn: 7, window: "2".into() }));
 	link.write(b"\x1b_tsp;e;{\"ev\":\"action\",\"id\":\"main\",\"act\":\"pin\"}\x1b\\");

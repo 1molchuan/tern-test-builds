@@ -12,14 +12,12 @@ use serde::Deserialize;
 use stencil_i18n::{Locale, tr};
 
 use crate::{
-	catalog::{BlockType, Entry, EntryL10n, LensRule, Problem, Status},
+	catalog::{BlockType, Entry, EntryL10n, LensRule, Problem, STYLES_MAX, Status},
 	i18n::disk,
 };
 
 /// Largest `plugin.toml`.
 const MANIFEST_MAX: u64 = 64 << 10;
-/// Largest total of a plugin's `styles`.
-const STYLES_MAX: usize = 256 << 10;
 /// Most plugins one host loads.
 const PLUGINS_MAX: usize = 64;
 /// The icon of plugins (and blocks) naming none or an unknown one.
@@ -630,8 +628,13 @@ fn ui_bytes(dir: &Path, name: &str, limit: usize) -> Result<Vec<u8>, String> {
 }
 
 /// Reads only a bounded regular file beneath the package, including symlink
-/// resolution.
-fn ui_source(dir: &Path, name: &str, limit: usize) -> Result<String, String> {
+/// resolution; `over` says why a file larger than `limit` is refused.
+fn ui_source(
+	dir: &Path,
+	name: &str,
+	limit: usize,
+	over: impl FnOnce() -> String,
+) -> Result<String, String> {
 	use std::io::Read as _;
 	let root = fs::canonicalize(dir).map_err(|e| e.to_string())?;
 	let file = fs::canonicalize(dir.join(name)).map_err(|e| e.to_string())?;
@@ -645,9 +648,18 @@ fn ui_source(dir: &Path, name: &str, limit: usize) -> Result<String, String> {
 		.read_to_string(&mut source)
 		.map_err(|e| e.to_string())?;
 	if source.len() > limit {
-		return Err(format!("{name}: UI source limit exceeded"));
+		return Err(over());
 	}
 	Ok(source)
+}
+
+/// Why UI entry `name` does not fit [`crate::replica::SOURCE_LIMIT`].
+fn over_source_limit(name: &str) -> String {
+	format!(
+		"ui.{name}: its entry, modules and messages are over the {}-byte UI source limit \
+		 (comments count)",
+		crate::replica::SOURCE_LIMIT
+	)
 }
 
 /// UI entry `name` of the package in `dir`: its source, modules, messages
@@ -660,16 +672,22 @@ fn ui_bundle(
 	decl: &UiDecl,
 	styled: &mut usize,
 ) -> Result<crate::catalog::UiBundle, String> {
-	let source = ui_source(dir, &decl.entry, crate::replica::SOURCE_LIMIT)?;
+	// Counted as `catalog::source_size` counts it, so what links publishes.
+	let over = || over_source_limit(name);
+	let source = ui_source(dir, &decl.entry, crate::replica::SOURCE_LIMIT, over)?;
 	let mut left = crate::replica::SOURCE_LIMIT - source.len();
+	if decl.modules.len() > crate::catalog::MODULE_LIMIT {
+		return Err(format!("ui.{name}: more than {} modules", crate::catalog::MODULE_LIMIT));
+	}
 	let mut modules = BTreeMap::new();
 	for file in &decl.modules {
-		let text = ui_source(dir, file, left)?;
 		let stem = Path::new(file)
 			.file_stem()
 			.and_then(|s| s.to_str())
+			.filter(|stem| crate::catalog::module_name_ok(stem))
 			.ok_or_else(|| format!("invalid UI module: {file}"))?;
-		left -= text.len();
+		let text = ui_source(dir, file, left.checked_sub(stem.len()).ok_or_else(over)?, over)?;
+		left -= stem.len() + text.len();
 		if modules.insert(stem.to_owned(), text).is_some() {
 			return Err(format!("{file}: two UI modules named {stem}"));
 		}
@@ -690,7 +708,7 @@ fn ui_bundle(
 				.collect();
 			let size = ui.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>();
 			if size > left {
-				return Err(format!("ui.{name}: messages exceed the UI source limit"));
+				return Err(over());
 			}
 			left -= size;
 			if !ui.is_empty() {
@@ -702,7 +720,9 @@ fn ui_bundle(
 	let selector = format!(".plugin-mount[data-plugin=\"{}\"][data-ui=\"{name}\"]", manifest.id);
 	let expected = stencil_ui::css::parse_selectors(&selector).map_err(|e| e.to_string())?;
 	for style in &decl.styles {
-		let text = ui_source(dir, style, STYLES_MAX.saturating_sub(*styled))?;
+		let text = ui_source(dir, style, STYLES_MAX.saturating_sub(*styled), || {
+			tr!("manifest.styles_size").into_owned()
+		})?;
 		if *styled + text.len() + selector.len() + 16 > STYLES_MAX {
 			return Err(tr!("manifest.styles_size").into_owned());
 		}
@@ -1098,6 +1118,38 @@ description = "Une grappe"
 		assert_eq!(main.hash, main.identity());
 		assert_eq!(side.hash, side.identity());
 		assert_eq!(loaded.manifest.blocks[1].ui.as_deref(), Some("side"));
+	}
+
+	/// The package check counts an entry as the catalog decoder does: an
+	/// entry at the limit links and decodes; one byte over (a module's name
+	/// counts) refuses to link instead of breaking the catalog.
+	#[test]
+	fn an_entry_that_links_decodes() {
+		let limit = crate::replica::SOURCE_LIMIT;
+		let build = |body: usize, css: usize| {
+			let tmp = tempfile::tempdir().unwrap();
+			let dir = tmp.path().to_path_buf();
+			write_package(
+				&dir,
+				"big",
+				"[ui.main]\nentry = \"ui.luau\"\nmodules = [\"big.luau\"]\nstyles = [\"e.css\"]\n",
+			);
+			let entry = "return require(\"big\")";
+			fs::write(dir.join("ui.luau"), entry).unwrap();
+			fs::write(dir.join("big.luau"), "-".repeat(body - entry.len() - "big".len())).unwrap();
+			fs::write(dir.join("e.css"), format!("p{{}}{}", " ".repeat(css))).unwrap();
+			(tmp, package(&dir))
+		};
+		let (_tmp, at) = build(limit, 120 << 10);
+		let at = at.expect("an entry at the limit links, its styles beside it");
+		let catalog = crate::catalog::Catalog {
+			plugins: vec![Entry { id: "big".into(), ui: at.ui, ..Entry::default() }],
+			..crate::catalog::Catalog::default()
+		};
+		let back = crate::catalog::Catalog::from_json(&catalog.to_json()).unwrap();
+		assert_eq!(back.plugins[0].status, Status::Ready);
+		let (_tmp, over) = build(limit + 1, 0);
+		assert!(over.unwrap_err().contains(&limit.to_string()), "the error names the limit");
 	}
 
 	fn write_package(dir: &Path, id: &str, extra: &str) {

@@ -248,6 +248,7 @@ changes) does not:
 | `select` | A node's `select` action runs | `id`, `item` |
 | `activate` | A node's `activate` action runs (double-click, Enter) | `id`, `item` |
 | `toggle` | A collapsible node is opened or closed (Tern flips it locally) | `id`, `key`, `collapsed` |
+| `input` | A `slider` with `input = true` reaches a new value while dragged ([`slider`](../elements/input.md#slider)) | `id`, `value` |
 | `focus` | A click asks for the keys in an `editor` or `input` | `id` |
 | `edit` | Native editing in an editor | `id`, `from`, `to`, `text`, `cursor`, `len` |
 | `undo` | ⌃Z (⌘Z on macOS) under native editing | `id` |
@@ -256,7 +257,11 @@ changes) does not:
 Every event also carries `window`: the window key of the window that sent it,
 when the daemon knows it. Pass it to [`cx:open`](#effect-cx) as
 `{ window = ev.window }` to act in that window's key later, from a timer or a
-fetch callback.
+fetch callback. Clients showing the same window key share it: the Mac
+window, a web tab and the iPhone app all send `""`, the first window's key.
+To tell clients apart, use `client`: a number for the sending connection,
+different for each window, web tab and iPhone app, the same across reloads of
+the pane and new when that client reconnects.
 
 `id` is the node id the worker assigned (`main.0.2`, or `main.rows` for a
 child keyed `rows`; see [View model](#view-model)). The payloads are the

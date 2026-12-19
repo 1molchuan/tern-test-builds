@@ -636,7 +636,7 @@ impl Tree {
 				{
 					return Ok(true);
 				}
-				if source.len() > super::SOURCE_LIMIT {
+				if source.len() > super::LEAF_SOURCE_LIMIT {
 					return Err("native leaf exceeds source limit".into());
 				}
 				self.opaque(doc, n)?;

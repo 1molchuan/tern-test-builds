@@ -170,10 +170,12 @@ tern.block.define("notes", {
 above.) With `edit` on, a click in the focused field sends an `edit` that
 replaces nothing and moves the caret (`from == to`, `text = ""`), a drag or a
 double or triple click selects, and ↑/↓ between drawn lines and ⌘←/⌘→ to a
-drawn line's ends arrive as caret-moving `edit`s too. While Tern's selection
-shows, typing, deleting and cut replace it with one `edit`. Everything else
-still reaches `key`: typing and deleting with no selection, ↑ on the first
-line and ↓ on the last, Enter, Tab and Escape.
+drawn line's ends arrive as caret-moving `edit`s too. ⌘⌫ and ⌘⌦ (to the
+drawn line's start or end) and ⌥⌫ and ⌥⌦ (a word; Ctrl+Backspace and
+Ctrl+Delete on PC keyboards) arrive as one `edit` replacing what they delete
+with `""`. While Tern's selection shows, typing, deleting and cut replace it
+with one `edit`. Everything else still reaches `key`: typing, ⌫ and ⌦ with
+no selection, ↑ on the first line and ↓ on the last, Enter, Tab and Escape.
 
 Copy and cut put the selected text on the clipboard as drawn. A `decor`
 range with a `blob` inside the selection also goes on it as that image: the
@@ -1524,6 +1526,7 @@ stays the owner.
 | `ticks` | boolean, number or `{ number }` | `accent`: every `step` you give, when there are at most 40; `default`: none | Tick marks under the track. `true` puts one at every step (up to 100), a number divides the track into that many equal parts (`4` → 0, 25, 50, 75, 100%), a list puts one at each value in it. `false` draws none |
 | `variant` | `"default"` \| `"accent"` | `"default"` | The look (below). Other values read as `default` |
 | `disabled` | boolean or string | `false` | Dimmed and inert: the thumbs do not move and nothing is sent; class `disabled`, `aria-disabled="true"`. A string is the reason, shown as the track's tooltip |
+| `input` | boolean | `false` | Also send `input` with each new value while the press or drag moves the thumb, for a live preview (below) |
 
 The common props work too: `title`, `aria`, `tone`, `key`, `actions` and
 the flex props. The slider fills the width it is given; the track takes
@@ -1555,8 +1558,17 @@ sends
 ```
 
 Values are clamped and stepped as drawn; whole numbers arrive as integers.
-Nothing is sent while dragging, and nothing when the release leaves the value
-where it was. A disabled slider, or one on a surface that is closed or
+Nothing is sent when the release leaves the value where it was. With
+`input = true`, the press and the drag also send each new value as it is
+reached, before the release's `change`:
+
+```lua
+{ ev = "input", id = "<the slider's id>", value = 0.6 }
+```
+
+One goes each time the thumb lands on another step, never while it stays
+on one; throttle or debounce in your handler when one costs more than a
+frame. Without `input`, nothing is sent while dragging. A disabled slider, or one on a surface that is closed or
 opened with `listen = false`, sends nothing and does not move.
 
 **Keyboard:** the slider never takes focus. To move it from the keyboard,

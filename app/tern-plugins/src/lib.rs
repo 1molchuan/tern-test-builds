@@ -97,3 +97,25 @@ use {either as _, toml_datetime as _, toml_parser as _, winnow as _};
 /// Luau type definitions of the `tern` module for luau-lsp (`tern plugin
 /// types DIR` writes them out).
 pub const TYPES: &str = include_str!("../types/tern.d.luau");
+
+#[cfg(test)]
+mod tests {
+	use std::collections::HashMap;
+
+	/// luau-lsp refuses the whole definitions file when one type name is
+	/// declared twice, which leaves every `tern` member unknown.
+	#[test]
+	fn types_declare_each_type_once() {
+		let mut seen = HashMap::new();
+		for (line, text) in super::TYPES.lines().enumerate() {
+			let text = text.trim_start();
+			let Some(rest) = text.strip_prefix("export type ").or_else(|| text.strip_prefix("type ")) else {
+				continue;
+			};
+			let name = rest.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or_default();
+			if let Some(first) = seen.insert(name.to_owned(), line + 1) {
+				panic!("type {name} is declared at lines {first} and {}", line + 1);
+			}
+		}
+	}
+}

@@ -184,13 +184,17 @@ use super::*;
 /// [`HIBERNATE_LEVEL`]).
 /// 85: a window can watch git summaries of its visible panes' directories
 /// on the daemon's machine ([`GIT_SUMMARY_LEVEL`]).
+/// 86: plugin UI entries may hold up to 1 MiB of Luau
+/// (`tern_plugins::replica::SOURCE_LIMIT`), sent to an older window with
+/// the plugins over its limit failed and the reason instead
+/// ([`LARGE_UI_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 85;
+pub const VERSION: u32 = 86;
 
 /// The first level that watches git summaries for remote pane headers.
 pub const GIT_SUMMARY_LEVEL: u32 = 85;
@@ -220,6 +224,12 @@ pub const TMUX_CC_LEVEL: u32 = 80;
 /// program and page its surface to disk, serve its cold chunks and offline
 /// searches, and honor keep-awake pins.
 pub const HIBERNATE_LEVEL: u32 = 84;
+
+/// The first level whose windows run UI entries up to 1 MiB: an older
+/// window gets the plugins with a larger entry failed
+/// ([`tern_plugins::catalog::Catalog::before_large_ui`]), since it would
+/// refuse the whole catalog for one.
+pub const LARGE_UI_LEVEL: u32 = 86;
 
 /// First level whose file hub answers
 /// [`crate::files::wire::Request::Thumbnail`].
