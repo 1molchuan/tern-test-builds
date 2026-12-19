@@ -3,6 +3,7 @@ use std::{
 	cell::RefCell,
 	hash::{Hash, Hasher},
 	rc::Rc,
+	sync::atomic::{AtomicU32, Ordering},
 };
 
 use smallvec::SmallVec;
@@ -368,6 +369,9 @@ pub(super) struct ScopeCache {
 	last:    Option<(NodeId, ActiveScopes)>,
 	nodes:   HashMap<NodeId, ActiveScopes>,
 	nearest: HashMap<(NodeId, ScopeId), Option<Host>>,
+	/// Like `nearest`, for scopes with limits: the same roots can carry
+	/// different limits, so the interned chain is part of the key.
+	bounded: HashMap<(NodeId, ScopeId, u32), Option<Host>>,
 }
 
 impl ScopeCache {
@@ -376,6 +380,7 @@ impl ScopeCache {
 		self.last = None;
 		self.nodes.clear();
 		self.nearest.clear();
+		self.bounded.clear();
 	}
 
 	fn sync(&mut self, epoch: u64) {
@@ -423,6 +428,55 @@ impl ScopeCache {
 			}
 		}
 		root
+	}
+
+	/// Shares an ancestor's closest scope root for a scope whose `limits`
+	/// test no `:scope` or `:host` (`CompiledSelector::matches` is then the
+	/// same test [`Conditions::resolve`] runs for a candidate): a limit hit
+	/// below any root excludes every root above it, so each element's result
+	/// is its own matched root, else none.
+	fn bounded(
+		&mut self,
+		doc: &Document,
+		node: NodeId,
+		id: ScopeId,
+		chain: u32,
+		roots: &[CompiledSelector],
+		limits: &[CompiledSelector],
+	) -> Option<Host> {
+		self.sync(doc.styles.has_epoch);
+		let mut path = SmallVec::<[NodeId; 16]>::new();
+		let mut current = node;
+		let mut result = loop {
+			if let Some(&cached) = self.bounded.get(&(current, id, chain)) {
+				break cached;
+			}
+			let n = &doc.nodes[current];
+			let found = if roots.iter().any(|root| root.matches(doc, current)) {
+				Some(Host { node: current, hops: 0 })
+			} else if limits.iter().any(|limit| limit.matches(doc, current)) {
+				None
+			} else if let Some(parent) = n.parent {
+				path.push(current);
+				current = parent;
+				continue;
+			} else {
+				None
+			};
+			if !n.children.is_empty() {
+				self.bounded.insert((current, id, chain), found);
+			}
+			break found;
+		};
+		for ancestor in path.into_iter().rev() {
+			if let Some(host) = &mut result {
+				host.hops += 1;
+			}
+			if !doc.nodes[ancestor].children.is_empty() {
+				self.bounded.insert((ancestor, id, chain), result);
+			}
+		}
+		result
 	}
 
 	pub(super) fn active(
@@ -499,6 +553,10 @@ enum Condition {
 		roots:  Rc<[CompiledSelector]>,
 		limits: Box<[CompiledSelector]>,
 		id:     Option<ScopeId>,
+		/// `limits` name no `:scope` or `:host`, so whether an element lies
+		/// below one is the same for every candidate root and the walk cache
+		/// can share the nearest root.
+		shared: bool,
 	},
 	Container(Rc<ContainerQuery>),
 }
@@ -544,11 +602,16 @@ fn boundary(styles: &mut Styles, root: &CompiledSelector, subjects: &[CompiledSe
 pub(super) struct Conditions {
 	component: Option<&'static str>,
 	chain:     Box<[Condition]>,
+	/// Distinguishes equal roots with different limits in the walk cache.
+	id:        u32,
 	/// Necessary (but not sufficient) ancestor features.
 	pub mask:  ScopeMask,
 	/// One registry reference per rule using this chain.
 	pub ids:   SmallVec<[ScopeId; 2]>,
 }
+
+/// Next [`Conditions::id`]: unique per compile, never reused.
+static NEXT_CONDITIONS: AtomicU32 = AtomicU32::new(1);
 
 type Group = (css::CssList<css::RuleCondition>, Rc<Conditions>);
 
@@ -644,6 +707,7 @@ impl Conditions {
 					Condition::Container(Rc::new(q.clone()))
 				},
 				css::RuleCondition::Scope { roots, limits } => {
+					let shared = !limits.iter().any(|s| needs_context(s, false));
 					let mut compile = |s: &Selector| compile_selector(styles, s);
 					let compiled: Rc<[CompiledSelector]> = roots.iter().map(&mut compile).collect();
 					let limits = limits.iter().map(compile).collect();
@@ -660,11 +724,12 @@ impl Conditions {
 						ids.push(id);
 						id
 					});
-					Condition::Scope { roots: compiled, limits, id }
+					Condition::Scope { roots: compiled, limits, id, shared }
 				},
 			})
 			.collect();
-		Self { component, chain, mask, ids }
+		let id = NEXT_CONDITIONS.fetch_add(1, Ordering::Relaxed);
+		Self { component, chain, id, mask, ids }
 	}
 
 	/// Whether the subject test needs the resolved scope or host.
@@ -683,10 +748,16 @@ impl Conditions {
 	) -> Option<Context> {
 		if let Some(cache) = cache
 			&& self.component.is_none()
-			&& let [Condition::Scope { roots, limits, id: Some(id) }] = self.chain.as_ref()
-			&& limits.is_empty()
+			&& let [Condition::Scope { roots, limits, id: Some(id), shared }] = self.chain.as_ref()
+			&& *shared
 		{
-			let root = cache.borrow_mut().nearest(doc, node, *id, roots)?;
+			let root = if limits.is_empty() {
+				cache.borrow_mut().nearest(doc, node, *id, roots)?
+			} else {
+				cache
+					.borrow_mut()
+					.bounded(doc, node, *id, self.id, roots, limits)?
+			};
 			return Some(Context { root: Some(root.node), host: None, hops: root.hops });
 		}
 		let mut ctx = Context { root: None, host: None, hops: u32::MAX };

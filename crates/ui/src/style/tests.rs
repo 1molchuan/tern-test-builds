@@ -552,6 +552,58 @@ fn a_skin_scope_excludes_another_skins_region() {
 	);
 }
 
+/// Scopes with limits share roots across sheets, so the walk cache keys by
+/// the whole chain: siblings, nested roots and limits below a root each
+/// resolve as an isolated probe does.
+#[test]
+fn cached_scope_limits_agree_with_isolated_resolution() {
+	let mut doc = doc_with(
+		"@scope (.root) to (.stop) { .row {color:rgb(1,0,0)} }
+		 @scope (.root) to (.halt) { .row {height:13px} }",
+	);
+	let body = doc.body();
+	let root = el(&mut doc, body, Tag::Div, "root");
+	let plain = el(&mut doc, root, Tag::Div, "row");
+	let stopped = el(&mut doc, root, Tag::Div, "stop");
+	let under_stop = el(&mut doc, stopped, Tag::Div, "row");
+	let halted = el(&mut doc, root, Tag::Div, "halt");
+	let under_halt = el(&mut doc, halted, Tag::Div, "row");
+	let nested = el(&mut doc, stopped, Tag::Div, "root");
+	let under_nested = el(&mut doc, nested, Tag::Div, "row");
+	let stop_row = el(&mut doc, root, Tag::Div, "row stop");
+	restyle(&mut doc);
+	let color =
+		|doc: &Document, n: NodeId| rgba(doc.node(n).style.computed.color(Property::Color))[0];
+	let tall = |doc: &Document, n: NodeId| {
+		matches!(
+			doc.node(n).style.computed.get(Property::Height),
+			Value::Length(Length::Px(h)) if *h == 13.0
+		)
+	};
+	assert_eq!(color(&doc, plain), 1, "the root applies");
+	assert_ne!(color(&doc, under_stop), 1, "a sibling's stop does not poison the cache");
+	assert_eq!(color(&doc, under_nested), 1, "a root inside a limit still scopes its subtree");
+	assert_ne!(color(&doc, stop_row), 1, "a limit on the subject excludes the root above");
+	assert_eq!(color(&doc, under_halt), 1, "another sheet's limit does not apply");
+	assert!(tall(&doc, plain), "the halt chain applies under the same root");
+	assert!(tall(&doc, under_stop), "the halt chain resolves independently of the stop chain");
+	assert!(!tall(&doc, under_halt), "a limit on the subject excludes the root above");
+	assert!(tall(&doc, under_nested));
+}
+
+#[test]
+fn scoped_limits_naming_scope_still_resolve_per_root() {
+	let mut doc = doc_with("@scope (.outer) to (:scope > .stop) { .row {color:rgb(2,0,0)} }");
+	let body = doc.body();
+	let outer = el(&mut doc, body, Tag::Div, "outer");
+	let good = el(&mut doc, outer, Tag::Div, "good");
+	let ok = el(&mut doc, good, Tag::Div, "row");
+	let stop = el(&mut doc, outer, Tag::Div, "stop");
+	let stopped = el(&mut doc, stop, Tag::Div, "row");
+	assert_eq!(rgba(style(&mut doc, ok).color(Property::Color))[0], 2);
+	assert_ne!(rgba(style(&mut doc, stopped).color(Property::Color))[0], 2);
+}
+
 #[test]
 fn component_parts_and_reload_keep_host_boundary() {
 	let mut doc = doc_with(".card::part(label){color:rgb(5,0,0)}");

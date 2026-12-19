@@ -169,6 +169,17 @@ struct Link {
 	detail:     String,
 	/// Activating it selects (and with `true` expands); `None`: hover only.
 	activation: Option<bool>,
+	/// Whether `selected` / `linked` is on the element.
+	selected:   bool,
+	linked:     bool,
+}
+
+/// A drawn step segment and the step marks last applied to it.
+struct StepSpan {
+	el:    NodeId,
+	exec:  String,
+	focus: bool,
+	hover: bool,
 }
 
 #[derive(Default)]
@@ -187,9 +198,9 @@ struct Local {
 	active_trails: Vec<NodeId>,
 	/// Step mode (`steps` prop): a segment selects the command running it.
 	steps:         bool,
-	/// Every drawn segment that has an execution node, with that node: what
-	/// step hover and `focus` mark.
-	step_spans:    Vec<(NodeId, String)>,
+	/// Every drawn segment that has an execution node, with that node and
+	/// the step marks it carries: what step hover and `focus` mark.
+	step_spans:    Vec<StepSpan>,
 	/// The execution nodes of the step whose output the host shows (`focus`).
 	focus:         Vec<String>,
 	/// The execution node of the step under the pointer.
@@ -340,27 +351,30 @@ fn action(st: &mut State, id: &str, value: &str) {
 	st.dirty = true;
 }
 
-fn crosslink(ui: &mut Document, local: &Local) {
-	for link in local.links.values() {
+fn crosslink(ui: &mut Document, local: &mut Local) {
+	for link in local.links.values_mut() {
 		let selected = ui.has_class(link.el, "sf-shell-node-select")
 			&& local
 				.selected
 				.as_ref()
 				.is_some_and(|r| r.matches(&link.reference));
-		ui.toggle_class(link.el, "selected", selected);
+		if selected != link.selected {
+			link.selected = selected;
+			ui.toggle_class(link.el, "selected", selected);
+		}
 		let opposite = local
 			.hovered
 			.last()
 			.is_some_and(|(_, _, original)| *original != link.original);
-		ui.toggle_class(
-			link.el,
-			"linked",
-			opposite
-				&& local
-					.hover
-					.as_ref()
-					.is_some_and(|r| r.matches(&link.reference)),
-		);
+		let linked = opposite
+			&& local
+				.hover
+				.as_ref()
+				.is_some_and(|r| r.matches(&link.reference));
+		if linked != link.linked {
+			link.linked = linked;
+			ui.toggle_class(link.el, "linked", linked);
+		}
 	}
 }
 
@@ -387,7 +401,7 @@ fn select(
 ) {
 	let mut l = local.borrow_mut();
 	l.selected = Some(reference.clone());
-	crosslink(ui, &l);
+	crosslink(ui, &mut l);
 	if let Some(details) = l.details {
 		ui.set_text(details, detail);
 		ui.toggle_class(details, "open", !detail.is_empty());
@@ -418,7 +432,7 @@ fn link(
 	activation: Option<bool>,
 ) {
 	let mut l = local.borrow_mut();
-	l.links.remove(&element);
+	let old = l.links.remove(&element);
 	if reference.node.is_none() && reference.range.is_none() && detail.is_empty() {
 		return;
 	}
@@ -428,6 +442,8 @@ fn link(
 		original,
 		detail: detail.clone(),
 		activation,
+		selected: old.as_ref().is_some_and(|link| link.selected),
+		linked: old.as_ref().is_some_and(|link| link.linked),
 	});
 	let fresh = l.bound.insert(element);
 	drop(l);
@@ -465,14 +481,14 @@ fn link(
 		l.hovered.retain(|(el, ..)| *el != element);
 		l.hovered.push((element, reference.clone(), original));
 		l.hover = Some(reference);
-		crosslink(ui, &l);
+		crosslink(ui, &mut l);
 	});
 	let l = Rc::clone(local);
 	cx.on(element, EventKind::PointerLeave, move |_: &mut State, ui, _| {
 		let mut l = l.borrow_mut();
 		l.hovered.retain(|(el, ..)| *el != element);
 		l.hover = l.hovered.last().map(|(_, reference, _)| reference.clone());
-		crosslink(ui, &l);
+		crosslink(ui, &mut l);
 	});
 	let (l, key) = (Rc::clone(local), id.to_owned());
 	cx.on(element, EventKind::Click, move |st: &mut State, ui, ev| {
@@ -546,19 +562,27 @@ fn focused(exec: &str, focus: &[String]) -> bool {
 
 /// Marks every drawn step segment focused (`sv-focus`, `aria-current`) or
 /// hovered (`sv-step-hover`), dropping replaced spans first. Runs on each
-/// props pass, so a new `focus` lands even when no row changed.
+/// props pass, so a new `focus` lands even when no row changed, and touches
+/// only the spans whose mark changes.
 fn apply_steps(ui: &mut Document, local: &mut Local) {
-	local.step_spans.retain(|(el, _)| ui.contains(*el));
-	for (el, exec) in &local.step_spans {
-		let focus = local.steps && focused(exec, &local.focus);
-		ui.toggle_class(*el, "sv-focus", focus);
-		if focus {
-			ui.set_attr(*el, "aria-current", "true");
-		} else {
-			ui.remove_attr(*el, "aria-current");
+	local.step_spans.retain(|span| ui.contains(span.el));
+	let steps = local.steps;
+	for span in &mut local.step_spans {
+		let focus = steps && focused(&span.exec, &local.focus);
+		if span.focus != focus {
+			span.focus = focus;
+			ui.toggle_class(span.el, "sv-focus", focus);
+			if focus {
+				ui.set_attr(span.el, "aria-current", "true");
+			} else {
+				ui.remove_attr(span.el, "aria-current");
+			}
 		}
-		let hover = local.steps && local.step_hover.as_deref() == Some(exec.as_str());
-		ui.toggle_class(*el, "sv-step-hover", hover);
+		let hover = steps && local.step_hover.as_deref() == Some(span.exec.as_str());
+		if span.hover != hover {
+			span.hover = hover;
+			ui.toggle_class(span.el, "sv-step-hover", hover);
+		}
 	}
 }
 
@@ -576,7 +600,12 @@ fn step(
 ) {
 	if let Some(exec) = exec {
 		cx.ui.set_attr(span, "data-exec", exec.to_owned());
-		local.borrow_mut().step_spans.push((span, exec.to_owned()));
+		local.borrow_mut().step_spans.push(StepSpan {
+			el:    span,
+			exec:  exec.to_owned(),
+			focus: false,
+			hover: false,
+		});
 	}
 	let Some(hit) = hit else {
 		return;
@@ -588,19 +617,17 @@ fn step(
 	if let StepHit::Select(exec) = hit {
 		cx.ui.add_class(span, "sv-step");
 		let (l, node) = (Rc::clone(local), exec.to_owned());
-		cx.on(span, EventKind::PointerEnter, move |st: &mut State, ui, _| {
+		cx.on(span, EventKind::PointerEnter, move |_: &mut State, ui, _| {
 			let mut l = l.borrow_mut();
 			l.step_hover = Some(node.clone());
 			apply_steps(ui, &mut l);
-			st.dirty = true;
 		});
 		let (l, node) = (Rc::clone(local), exec.to_owned());
-		cx.on(span, EventKind::PointerLeave, move |st: &mut State, ui, _| {
+		cx.on(span, EventKind::PointerLeave, move |_: &mut State, ui, _| {
 			let mut l = l.borrow_mut();
 			if l.step_hover.as_deref() == Some(node.as_str()) {
 				l.step_hover = None;
 				apply_steps(ui, &mut l);
-				st.dirty = true;
 			}
 		});
 	}
@@ -1449,6 +1476,9 @@ fn patch_row(
 		let mut local = local.borrow_mut();
 		local.hovered.retain(|(el, ..)| *el != row);
 		cx.ui.remove_class(row, "linked");
+		if let Some(link) = local.links.get_mut(&row) {
+			link.linked = false;
+		}
 	}
 	if refs {
 		link(cx, row, original, Reference::read(value), local, id, String::new(), None);
