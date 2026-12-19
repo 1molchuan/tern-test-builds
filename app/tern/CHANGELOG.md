@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.61
+
 ### Added
 
 - **Pane hibernation** (experimental, off by default): with Settings › Agents › Hibernate idle panes on, idle panes sleep to free memory, turn grey and wake on input; `tern hibernate`/`tern wake`
