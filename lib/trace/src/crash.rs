@@ -175,6 +175,22 @@ pub fn snapshot(max_log: usize) -> Snapshot {
 /// What the app said for its reports ([`crash_context`]).
 static CONTEXT: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
+/// Reads the end of another process's log, applying the same home-directory
+/// privacy rule as [`snapshot`]. Useful for reports filed by a CLI.
+pub fn log_tail(path: &Path, max: usize) -> io::Result<String> {
+	use std::io::{Read as _, Seek as _, SeekFrom};
+	let mut file = fs::File::open(path)?;
+	let start = file.metadata()?.len().saturating_sub(max as u64);
+	file.seek(SeekFrom::Start(start))?;
+	let mut bytes = Vec::new();
+	file.take(max as u64).read_to_end(&mut bytes)?;
+	let mut tail = bytes.as_slice();
+	if start > 0 && let Some(n) = tail.iter().position(|&b| b == b'\n') {
+		tail = &tail[n + 1..];
+	}
+	Ok(tilde(&String::from_utf8_lossy(tail), home().as_deref()))
+}
+
 /// Where this process writes its reports, once [`enable`] ran.
 static SETUP: OnceLock<Setup> = OnceLock::new();
 

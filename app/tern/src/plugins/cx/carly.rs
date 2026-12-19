@@ -44,10 +44,9 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 			Ok(crate::view::carly::tasks::cancel(&mut app, TaskId(id)))
 		});
 	}
-	methods.add_method("action", |_, cx, name: String| {
+	methods.add_method("action", |_, cx, (name, args): (String, Option<mlua::Table>)| {
 		let mut app = borrow(&cx.app)?;
-		super::actions::shortcut(&mut app, &name).map_err(mlua::Error::runtime)?;
-		Ok(())
+		super::actions::shortcut(&mut app, &name, args)
 	});
 	{
 		methods.add_method("ask_carly", |_, cx, text: String| {

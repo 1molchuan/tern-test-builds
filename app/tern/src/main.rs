@@ -286,6 +286,8 @@ fn main() -> ExitCode {
 		Some("docs") => tern::docs::main(),
 		#[cfg(hosts)]
 		Some("perf") => tern::background_profile::report::main(),
+		#[cfg(desktop)]
+		Some("report") => tern::report::cli::main(),
 		#[cfg(hosts)]
 		Some("sandbox") => tern::sandbox::main(),
 		#[cfg(hosts)]
@@ -396,7 +398,7 @@ fn trace(command: Option<&str>) {
 			init(stencil_trace::Config::new("Tern", "tern-crash-report"));
 		},
 		Some(command)
-			if matches!(command, "whoami" | "themes" | "docs" | "perf")
+			if matches!(command, "whoami" | "themes" | "docs" | "perf" | "report")
 				|| tern::daemon::cli::handles(command) =>
 		{
 			init(config("tern").without_file());
@@ -517,6 +519,7 @@ fn is_command_line(command: &str) -> bool {
 			| "themes"
 			| "docs"
 			| "perf"
+			| "report"
 			| "cloud"
 			| "acp"
 			| "ask"

@@ -36,9 +36,9 @@ impl UserData for ActionsCx<'_> {
 			from_json(lua, &row)
 		});
 		methods.add_method("keys", |lua, _, ()| from_json(lua, &keys()));
-		methods.add_method("run", |_, cx, id: String| {
+		methods.add_method("run", |_, cx, (id, args): (String, Option<mlua::Table>)| {
 			let mut app = borrow(&cx.app)?;
-			run(&mut app, &id).map_err(mlua::Error::runtime)
+			run(&mut app, &id, arguments(args)?.as_ref()).map_err(mlua::Error::runtime)
 		});
 	}
 }
@@ -83,15 +83,20 @@ fn keys() -> Value {
 	Value::Object(rows)
 }
 
+fn arguments(args: Option<mlua::Table>) -> mlua::Result<Option<Value>> {
+	args.map(|table| tern_plugins::api::json::to_json_at(&mlua::Value::Table(table), "args"))
+		.transpose()
+}
+
 /// Keeps the shortcut's named keymap actions beside shared palette dispatch.
-pub fn shortcut(app: &mut Tern, name: &str) -> Result<(), String> {
-	if !name.starts_with("plugin.")
+pub fn shortcut(app: &mut Tern, name: &str, args: Option<mlua::Table>) -> mlua::Result<()> {
+	if args.is_none() && !name.starts_with("plugin.")
 		&& Command::from_id(name).is_none()
 		&& name.parse::<keymap::Action>().is_ok()
 	{
-		return crate::view::keys::named(app, name);
+		return crate::view::keys::named(app, name).map_err(mlua::Error::runtime);
 	}
-	run(app, name).map(|_| ())
+	run(app, name, arguments(args)?.as_ref()).map(|_| ()).map_err(mlua::Error::runtime)
 }
 
 #[cfg(test)]
@@ -114,9 +119,9 @@ mod tests {
 		assert!(row["available"].is_boolean());
 		assert!(row["keys"].is_array());
 		let label = row["label"].as_str().unwrap();
-		assert_eq!(run(&mut app, label).unwrap(), format!("Ran {label}."));
+		assert_eq!(run(&mut app, label, None).unwrap(), format!("Ran {label}."));
 		assert!(
-			run(&mut app, "not_registered")
+			run(&mut app, "not_registered", None)
 				.unwrap_err()
 				.starts_with("Unknown action")
 		);

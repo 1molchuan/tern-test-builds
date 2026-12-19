@@ -12,9 +12,8 @@
 //! build) until the report is filed. Cancel deletes the profile.
 //!
 //! Report issue or feature request… opens a dialog: Issue or Feature
-//! request in its header, a text box, and a Screenshot button (+) that
-//! takes the window without the dialog and attaches it (a thumbnail with a
-//! remove button in the box). Send files it; the dialog closes at once.
+//! request in its header, a text box, and an optional screenshot from the
+//! window or a file. Drag on the preview to black out private regions.
 //!
 //! Every report carries the window's size and scale, its glass and whether
 //! the machine saves power ([`facts`]); a performance report also the frames
@@ -35,6 +34,8 @@ use std::{
 	time::Duration,
 };
 
+use serde::Deserialize;
+use stencil_color::{Rgb8, Rgba};
 use stencil_i18n::tr;
 use stencil_image::{Bitmap, PremulBitmap};
 use stencil_kit::{
@@ -44,7 +45,8 @@ use stencil_kit::{
 use stencil_thread::{Builder, Qos};
 use stencil_trace::profile::Stopping;
 use stencil_ui::{
-	Document, ImageKey, NodeId, PaintCx, Painted, RetainedComponent, TimerId,
+	Document, Event, EventKind, ImageKey, NodeId, PaintCx, Painted, PointerButton, RetainedComponent,
+	TimerId,
 	gfx::{self, ImageData, ImageFormat},
 	ui,
 };
@@ -53,7 +55,7 @@ use tern_icons::Icon;
 use super::{Tern, stage};
 use crate::{
 	plugins::ops::agents,
-	report::{self, Draft, Filed, Kind},
+	report::{self, Draft, Filed, Kind, Log},
 	settings::AgentPlacement,
 };
 
@@ -63,10 +65,8 @@ const PROFILE_MS: f64 = 20_000.0;
 const NOTICE_MS: f64 = 3_500.0;
 /// How long the notice takes to fade (ms; report.css `tnPerfOut`).
 const NOTICE_FADE_MS: f64 = 240.0;
-/// The widest a screenshot's thumbnail is uploaded (device px).
-const THUMB_MAX: u32 = 480;
-/// The thumbnail's height in the dialog (CSS px; report.css `.tn-fb-img`).
-const THUMB_HEIGHT: f32 = 72.0;
+/// Allow high-density displays to show a crisp preview without uploading the full image.
+const THUMB_MAX: u32 = 1024;
 
 /// Report.css: the profiling pill and its notice (on their own roots), the
 /// banners stack it pushes down, the kit dialog it opens and the toast
@@ -229,6 +229,8 @@ struct Feedback {
 	add:    NodeId,
 	/// The screenshot attached.
 	shot:   Option<Shot>,
+	/// A capture or file decode must finish before Send.
+	loading: bool,
 	/// Include Tern's recent log (on until the user leaves it out).
 	log:    CheckboxHandle,
 }
@@ -239,6 +241,8 @@ struct Shot {
 	image: Bitmap,
 	/// Its chip in the text box (`.tn-fb-shot`).
 	chip:  NodeId,
+	/// Preview and its blacked-out regions.
+	preview: NodeId,
 }
 
 /// Whether a performance profiling runs (Report performance issue reads
@@ -375,7 +379,7 @@ fn finish(app: &mut Tern) {
 		trace: None,
 		screenshot: None,
 		facts,
-		log: true,
+		log: Log::Window,
 	};
 	file(app, draft, Some((trace, took)));
 	app.render();
@@ -457,6 +461,54 @@ fn sheets(ui: &mut Document) {
 	ui.add_component_sheet("field", &REPORT);
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Action {
+	kind: Option<Kind>,
+	#[serde(default)]
+	text: String,
+	#[serde(default)]
+	submit: bool,
+}
+
+/// Carly and plugins may draft feedback, or explicitly submit only the
+/// supplied words. Never inherit a window's draft, screenshot or log.
+pub(crate) fn action(app: &mut Tern, args: &serde_json::Value) -> Result<String, String> {
+	let Action { kind, text, submit } = Action::deserialize(args).map_err(|e| e.to_string())?;
+	let kind = kind.unwrap_or(Kind::Issue);
+	if text.len() > report::MAX_MESSAGE {
+		return Err("Report text exceeds 16 KiB".into());
+	}
+	if submit {
+		if text.trim().is_empty() {
+			return Err("Submitting feedback requires nonempty text".into());
+		}
+		if app.session.ephemeral() {
+			return Err(tr!("stage.report.this_session_keeps_no_files").into_owned());
+		}
+		let draft = Draft {
+			kind,
+			message: text,
+			trace: None,
+			screenshot: None,
+			facts: facts(app),
+			log: Log::None,
+		};
+		file(app, draft, None);
+		return Ok(if report::sends() {
+			tr!("stage.report.sending_report").into_owned()
+		} else {
+			tr!("stage.report.saving_report").into_owned()
+		});
+	}
+	if app.desktop.report.dialog.as_ref().is_some_and(|d| d.handle.is_open(&app.ui)) {
+		return Err("A feedback draft is already open".into());
+	}
+	super::palette::close(app);
+	open(app, kind, text);
+	Ok(title(kind).into_owned())
+}
+
 /// Report issue or feature request…: opens the dialog, or focuses it.
 pub fn feedback(app: &mut Tern) {
 	if let Some(dialog) = &app.desktop.report.dialog
@@ -465,7 +517,11 @@ pub fn feedback(app: &mut Tern) {
 		dialog.area.focus(&mut app.ui);
 		return;
 	}
-	let kind = Kind::Issue;
+	open(app, Kind::Issue, String::new());
+}
+
+fn open(app: &mut Tern, kind: Kind, text: String) {
+	let enabled = !text.trim().is_empty();
 	let (subtitle, send) = if report::sends() {
 		(tr!("stage.report.to_the_tern_team"), tr!("stage.report.send"))
 	} else {
@@ -474,15 +530,19 @@ pub fn feedback(app: &mut Tern) {
 	let ui = &mut app.ui;
 	sheets(ui);
 	let scope = ui.body();
+	let mut tabs = vec![
+		(Kind::Issue.id().to_owned(), tr!("stage.report.issue").into_owned()),
+		(Kind::Feature.id().to_owned(), tr!("stage.report.feature_request").into_owned()),
+	];
+	if kind == Kind::Performance {
+		tabs.push((kind.id().to_owned(), tr!("stage.report.performance").into_owned()));
+	}
 	let handle = Dialog::new(title(kind))
 		.subtitle(subtitle)
 		.icon(Icon::Message)
 		.size(DialogSize::Md)
 		.tabs(
-			vec![
-				(Kind::Issue.id().to_owned(), tr!("stage.report.issue").into_owned()),
-				(Kind::Feature.id().to_owned(), tr!("stage.report.feature_request").into_owned()),
-			],
+			tabs,
 			kind.id(),
 			|doc, value| {
 				let value = value.to_owned();
@@ -496,6 +556,7 @@ pub fn feedback(app: &mut Tern) {
 	let area_node = ui.mount_component::<TextArea>(
 		handle.body,
 		TextArea::default()
+			.value(text)
 			.placeholder(placeholder(kind))
 			.label(tr!("stage.report.report"))
 			.min_rows(6)
@@ -511,15 +572,18 @@ pub fn feedback(app: &mut Tern) {
 		let enabled = !text.trim().is_empty();
 		super::defer(doc, move |app| {
 			if let Some(dialog) = &app.desktop.report.dialog {
-				dialog.handle.set_primary_enabled(&mut app.ui, enabled);
+				dialog.handle.set_primary_enabled(&mut app.ui, enabled && !dialog.loading);
 			}
 		});
 		true
 	});
 	let add = ui!(retain ui, area.bottom =>
 		<button class="btn sm quiet tn-fb-add" type="button"
-			title={tr!("stage.report.attach_a_screenshot_of_this_window")}
 			on:click={|doc, _| super::defer(doc, shoot)}><i:plus/>{tr!("stage.report.screenshot")}</button>
+	);
+	ui!(retain ui, area.bottom =>
+		<button class="btn sm quiet tn-fb-pick" type="button"
+			on:click={|doc, _| super::defer(doc, pick)}>{tr!("stage.report.choose_image")}</button>
 	);
 	let log = Checkbox::<()>::default()
 		.label(tr!("stage.report.include_tern_s_recent_log"))
@@ -529,9 +593,9 @@ pub fn feedback(app: &mut Tern) {
 	ui!(retain ui, handle.body =>
 		<p class="tn-fb-note">{tr!("stage.report.tern_adds_its_version_and_your_system")}</p>
 	);
-	handle.set_primary_enabled(ui, false);
+	handle.set_primary_enabled(ui, enabled);
 	area.focus(ui);
-	app.desktop.report.dialog = Some(Feedback { handle, area, kind, add, shot: None, log });
+	app.desktop.report.dialog = Some(Feedback { handle, area, kind, add, shot: None, loading: false, log });
 }
 
 /// The dialog's title for `kind`.
@@ -559,6 +623,8 @@ fn set_kind(app: &mut Tern, value: &str) {
 	};
 	dialog.kind = if value == Kind::Feature.id() {
 		Kind::Feature
+	} else if value == Kind::Performance.id() {
+		Kind::Performance
 	} else {
 		Kind::Issue
 	};
@@ -568,11 +634,52 @@ fn set_kind(app: &mut Tern, value: &str) {
 	dialog.area.focus(&mut app.ui);
 }
 
-/// Takes the window without the dialog and attaches it.
-fn shoot(app: &mut Tern) {
-	let Some(dialog) = &app.desktop.report.dialog else {
+/// Native picker. Its answer and the decoder's result belong to this
+/// particular draft, not the next one opened in the same window.
+fn pick(app: &mut Tern) {
+	use stencil_system::{DialogResult, FileFilter, OpenDialog};
+	let Some(dialog) = app.desktop.report.dialog.as_ref().filter(|d| !d.loading) else {
 		return;
 	};
+	let layer = dialog.handle.layer;
+	let picker = OpenDialog {
+		filters: vec![FileFilter {
+			name: tr!("blocks.canvas.images").into_owned(),
+			extensions: stencil_image::Format::all_extensions().map(String::from).collect(),
+		}],
+		..OpenDialog::default()
+	};
+	app.system.open_dialog_then(picker, move |app: &mut Tern, result| {
+		if let DialogResult::Open { files, .. } = result
+			&& let Some(path) = files.into_iter().next()
+			&& let Some(dialog) = app.desktop.report.dialog.as_mut()
+			&& dialog.handle.layer == layer && !dialog.loading
+		{
+			dialog.loading = true;
+			dialog.handle.set_busy(&mut app.ui, true);
+			let (tx, rx) = flume::bounded(1);
+			let wake = app.ui.receive(layer, rx, move |doc, result| {
+				super::defer(doc, move |app| attach(app, layer, result));
+			});
+			let spawned = Builder::new("tern-report-image", Qos::Utility).spawn(move || {
+				let result = report::load_image(&path).map(|image| (thumbnail(&image), image));
+				if tx.send(result).is_ok() {
+					wake.wake();
+				}
+			});
+			if let Err(error) = spawned {
+				attach(app, layer, Err(error));
+			}
+		}
+	});
+}
+
+/// Takes the window without the dialog and attaches it.
+fn shoot(app: &mut Tern) {
+	let Some(dialog) = app.desktop.report.dialog.as_mut().filter(|d| !d.loading) else {
+		return;
+	};
+	dialog.loading = true;
 	let layer = dialog.handle.layer;
 	app.ui.add_class(layer, "tn-fb-shooting");
 	app.ui.screenshot(
@@ -581,36 +688,55 @@ fn shoot(app: &mut Tern) {
 			if doc.contains(layer) {
 				doc.remove_class(layer, "tn-fb-shooting");
 			}
-			super::defer(doc, move |app| attach(app, image));
+			let image = Bitmap { width: image.width, height: image.height, pixels: image.pixels };
+			let result = if image.width == 0 || image.height == 0 {
+				Err(std::io::Error::other("Empty capture"))
+			} else {
+				Ok((thumbnail(&image), image))
+			};
+			super::defer(doc, move |app| attach(app, layer, result));
 		},
 	);
 	app.render();
 }
 
-/// Attaches `image` to the open dialog: its thumbnail shows in the text
-/// box, and the Screenshot button steps aside.
-fn attach(app: &mut Tern, image: gfx::Image) {
+/// Replace only on success; a failed decode leaves the previous masks intact.
+fn attach(app: &mut Tern, layer: NodeId, result: std::io::Result<(PremulBitmap, Bitmap)>) {
 	let Some(dialog) = app
 		.desktop
 		.report
 		.dialog
 		.as_mut()
-		.filter(|dialog| dialog.handle.is_open(&app.ui))
+		.filter(|dialog| dialog.handle.layer == layer && dialog.handle.is_open(&app.ui))
 	else {
 		return;
 	};
-	let image = Bitmap { width: image.width, height: image.height, pixels: image.pixels };
-	if image.width == 0 || image.height == 0 {
-		return;
-	}
-	let small = thumbnail(&image);
 	let ui = &mut app.ui;
+	dialog.loading = false;
+	dialog.handle.set_busy(ui, false);
+	let enabled = !dialog.area.value(ui).trim().is_empty();
+	dialog.handle.set_primary_enabled(ui, enabled);
+	let (small, image) = match result {
+		Ok(images) => images,
+		Err(error) => {
+			stencil_kit::toast_level(ui, ToastLevel::Error, &tr!("stage.report.image_failed"), &error.to_string());
+			return;
+		},
+	};
+	if let Some(old) = dialog.shot.take() {
+		ui.remove(old.chip);
+	}
 	let mut img = NodeId::default();
-	let width = THUMB_HEIGHT * image.width as f32 / image.height as f32;
+	let mut undo = NodeId::default();
 	let chip = ui!(retain ui, dialog.area.leading =>
 		<div class="tn-fb-shot">
-			<span ref={&mut img} class="tn-fb-img" role="img" style:width={(width * 10.0).round_ties_even() / 10.0}
-				aria-label={tr!("stage.report.screenshot_of_this_window")}/>
+			<span ref={&mut img} class="tn-fb-img" role="img"
+				aria-label={tr!("stage.report.screenshot")}/>
+			<div class="tn-fb-tools">
+				<span>{tr!("stage.report.drag_to_redact")}</span>
+				<button ref={&mut undo} class="btn sm quiet tn-fb-undo" type="button" hidden
+					on:click={|doc, _| super::defer(doc, undo_mask)}>{tr!("stage.report.undo")}</button>
+			</div>
 			<button class="tn-fb-x" type="button" title={tr!("stage.report.remove_screenshot")}
 				aria-label={tr!("stage.report.remove_screenshot")}
 				on:click={|doc, _| super::defer(doc, detach)}><i:x/></button>
@@ -622,9 +748,21 @@ fn attach(app: &mut Tern, image: gfx::Image) {
 		format: ImageFormat::Rgba8Premul,
 		bytes:  small.pixels.iter().flat_map(|px| px.0).collect(),
 	});
-	ui.set_painted(img, Thumb(thumb));
+	ui.set_painted(img, Thumb {
+		key: thumb,
+		aspect: image.width as f32 / image.height as f32,
+		masks: Vec::new(),
+		drag: None,
+		undo,
+	});
+	for kind in [
+		EventKind::PointerDown, EventKind::PointerMove, EventKind::PointerUp,
+		EventKind::PointerCancel, EventKind::LostPointerCapture,
+	] {
+		ui.on(img, kind, mask_event);
+	}
 	ui.set_attr(dialog.add, "hidden", true);
-	dialog.shot = Some(Shot { image, chip });
+	dialog.shot = Some(Shot { image, chip, preview: img });
 	dialog.area.focus(ui);
 	app.render();
 }
@@ -643,25 +781,137 @@ fn detach(app: &mut Tern) {
 	app.render();
 }
 
-/// `image` halved until at most [`THUMB_MAX`] wide, premultiplied.
+/// `image` halved until its long side fits [`THUMB_MAX`], premultiplied.
 fn thumbnail(image: &Bitmap) -> PremulBitmap {
 	let mut small = stencil_image::halve_premul(image);
-	while small.width > THUMB_MAX {
+	while small.width.max(small.height) > THUMB_MAX {
 		small = stencil_image::halve(&small);
 	}
 	small
 }
 
-/// A thumbnail filling its element, its corners rounded.
-struct Thumb(ImageKey);
+/// A mask uses fractions of the uncropped image, independent of display
+/// scale, thumbnail resolution and the window's size.
+#[derive(Clone, Copy)]
+struct Mask {
+	start: [f32; 2],
+	end: [f32; 2],
+}
+
+impl Mask {
+	fn bounds(self) -> [f32; 4] {
+		let [x, y] = self.start;
+		let [u, v] = self.end;
+		[x.min(u), y.min(v), x.max(u), y.max(v)]
+	}
+
+	fn apply(self, image: &mut Bitmap) {
+		let [left, top, right, bottom] = self.bounds();
+		let w = image.width as usize;
+		let h = image.height as f32;
+		let x = (left * w as f32).floor() as usize..(right * w as f32).ceil() as usize;
+		for row in (top * h).floor() as usize..(bottom * h).ceil() as usize {
+			image.pixels[row * w + x.start..row * w + x.end].fill(Rgb8::BLACK.opaque());
+		}
+	}
+}
+
+struct Thumb {
+	key: ImageKey,
+	aspect: f32,
+	masks: Vec<Mask>,
+	drag: Option<(u32, Mask)>,
+	undo: NodeId,
+}
+
+impl Thumb {
+	fn fit(&self, area: gfx::Rect) -> gfx::Rect {
+		let w = area.w.min(area.h * self.aspect);
+		let h = w / self.aspect;
+		gfx::Rect::new(area.x + (area.w - w) * 0.5, area.y + (area.h - h) * 0.5, w, h)
+	}
+
+	fn regions(&self) -> impl Iterator<Item = Mask> + '_ {
+		self.masks.iter().copied().chain(self.drag.map(|(_, mask)| mask))
+	}
+
+	fn redact(&self, image: &mut Bitmap) {
+		for mask in self.regions() {
+			mask.apply(image);
+		}
+	}
+}
 
 impl Painted for Thumb {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let Some(image) = cx.image(self.0) else {
+		let Some(image) = cx.image(self.key) else {
 			return;
 		};
-		cx.scene
-			.image(cx.content.raw(), gfx::Radii::all(6.0), image, 1.0, gfx::Sampling::Linear);
+		let r = self.fit(cx.content.raw());
+		cx.scene.image(r, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
+		for mask in self.regions() {
+			let [x, y, u, v] = mask.bounds();
+			let rect = gfx::Rect::new(r.x + x * r.w, r.y + y * r.h, (u - x) * r.w, (v - y) * r.h);
+			cx.scene.fill(rect, gfx::Radii::ZERO, &gfx::Paint::Solid(Rgba::BLACK));
+		}
+	}
+}
+
+fn mask_event(doc: &mut Document, ev: &mut Event) {
+	let node = ev.current;
+	let area = doc.rect(node).raw();
+	let Some(thumb) = doc.painted::<Thumb>(node) else { return };
+	let rect = thumb.fit(area);
+	let drag = thumb.drag;
+	let undo = thumb.undo;
+	drop(thumb);
+	let id = ev.pointer.id;
+	let point = [
+		((ev.x - rect.x) / rect.w).clamp(0.0, 1.0),
+		((ev.y - rect.y) / rect.h).clamp(0.0, 1.0),
+	];
+	if ev.kind == EventKind::PointerDown && ev.button == PointerButton::Primary && drag.is_none() {
+		ev.keep_focus();
+		ev.prevent();
+		ev.stop();
+		doc.set_pointer_capture(node);
+		doc.update_painted::<Thumb, _>(node, |t| {
+			t.drag = Some((id, Mask { start: point, end: point }));
+		});
+	} else if let Some((pointer, mut mask)) = drag && pointer == id {
+		ev.stop();
+		if matches!(ev.kind, EventKind::PointerMove | EventKind::PointerUp) {
+			mask.end = point;
+		}
+		if ev.kind == EventKind::PointerMove {
+			doc.update_painted::<Thumb, _>(node, |t| t.drag = Some((id, mask)));
+		} else {
+			let [x, y, u, v] = mask.bounds();
+			doc.update_painted::<Thumb, _>(node, |t| {
+				t.drag = None;
+				if x < u && y < v {
+					t.masks.push(mask);
+				}
+			});
+			if x < u && y < v {
+				doc.remove_attr(undo, "hidden");
+			}
+			if ev.kind == EventKind::PointerUp {
+				doc.release_pointer_capture();
+			}
+		}
+	}
+}
+
+fn undo_mask(app: &mut Tern) {
+	let Some(shot) = app.desktop.report.dialog.as_ref().and_then(|d| d.shot.as_ref()) else {
+		return;
+	};
+	if let Some(Some(undo)) = app.ui.update_painted::<Thumb, _>(shot.preview, |t| {
+		t.masks.pop();
+		t.masks.is_empty().then_some(t.undo)
+	}) {
+		app.ui.set_attr(undo, "hidden", true);
 	}
 }
 
@@ -670,6 +920,9 @@ fn submit(app: &mut Tern) {
 	let Some(dialog) = &app.desktop.report.dialog else {
 		return;
 	};
+	if dialog.loading {
+		return;
+	}
 	let message = dialog.area.value(&app.ui);
 	if message.trim().is_empty() {
 		dialog.handle.shake(&mut app.ui);
@@ -678,9 +931,14 @@ fn submit(app: &mut Tern) {
 	let Some(dialog) = app.desktop.report.dialog.take() else {
 		return;
 	};
-	let log = dialog.log.checked(&app.ui);
+	let log = if dialog.log.checked(&app.ui) { Log::Window } else { Log::None };
+	// Never fall back to the original if the preview disappeared.
+	let screenshot = dialog.shot.and_then(|mut shot| {
+		let preview = app.ui.painted::<Thumb>(shot.preview)?;
+		preview.redact(&mut shot.image);
+		Some(shot.image)
+	});
 	dialog.handle.close(&mut app.ui);
-	let screenshot = dialog.shot.map(|shot| shot.image);
 	let facts = facts(app);
 	file(app, Draft { kind: dialog.kind, message, trace: None, screenshot, facts, log }, None);
 	app.render();
@@ -698,12 +956,12 @@ fn closed(app: &mut Tern) {
 /// the answer.
 /// A session that leaves no files behind (headless) files nothing.
 fn file(app: &mut Tern, mut draft: Draft, profile: Option<(Stopping, Duration)>) {
-	let kind = draft.kind;
+	let profiled = profile.is_some();
 	if app.session.ephemeral() {
 		if let Some((trace, _)) = profile {
 			trace.discard();
 		}
-		filed(app, kind, &Filed::Lost(tr!("stage.report.this_session_keeps_no_files").into_owned()));
+		filed(app, profiled, &Filed::Lost(tr!("stage.report.this_session_keeps_no_files").into_owned()));
 		return;
 	}
 	let access = super::account::access(app);
@@ -711,7 +969,7 @@ fn file(app: &mut Tern, mut draft: Draft, profile: Option<(Stopping, Duration)>)
 	let owner = app.ui.body();
 	let wake = app.ui.receive(owner, rx, move |doc, report| {
 		super::defer(doc, move |app| {
-			filed(app, kind, &report);
+			filed(app, profiled, &report);
 			app.render();
 		});
 	});
@@ -723,22 +981,22 @@ fn file(app: &mut Tern, mut draft: Draft, profile: Option<(Stopping, Duration)>)
 		}
 	});
 	if let Err(error) = spawned {
-		filed(app, kind, &Filed::Lost(error.to_string()));
+		filed(app, profiled, &Filed::Lost(error.to_string()));
 	}
 }
 
-/// A toast saying where a report of `kind` went; a performance report's
+/// A toast saying where a report went; a performance profile's
 /// pill goes. A report saved here offers to show its folder and, a
 /// performance report in a development build, Fix it ([`fix_it`]).
-fn filed(app: &mut Tern, kind: Kind, filed: &Filed) {
-	if kind == Kind::Performance {
+fn filed(app: &mut Tern, profiled: bool, filed: &Filed) {
+	if profiled {
 		clear_perf(app);
 	}
 	// The updater's build identity, independent of where the app was
 	// launched and whether TERN_REPORTS overrides delivery.
-	let fix = kind == Kind::Performance && crate::commit().is_none();
+	let fix = profiled && crate::commit().is_none();
 	let (level, text, sub, dir) = match filed {
-		Filed::Sent(dir) => (
+		Filed::Sent(dir, _) => (
 			ToastLevel::Success,
 			tr!("stage.report.report_sent"),
 			tr!("stage.report.thanks_for_helping_make_tern_better"),
@@ -882,6 +1140,61 @@ fn fix_it(app: &mut Tern, root: PathBuf, dir: &Path) {
 
 #[cfg(test)]
 #[test]
+fn report_action_prefills_without_sending_or_replacing_a_draft() {
+	use crate::{plugins::ops::actions, session::Session, settings::Settings};
+	use serde_json::json;
+
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	let args = json!({"kind": "feature", "text": "Allow this\non mobile"});
+	actions::run(&mut app, "report_issue", Some(&args)).unwrap();
+	let dialog = app.desktop.report.dialog.as_ref().unwrap();
+	assert_eq!(dialog.kind, Kind::Feature);
+	assert_eq!(dialog.area.value(&app.ui), "Allow this\non mobile");
+	assert!(app.ui.attr(dialog.handle.primary.unwrap(), "disabled").is_none());
+	assert!(actions::run(&mut app, "report_issue", Some(&json!({"text":"replace"}))).is_err());
+	let dialog = app.desktop.report.dialog.as_ref().unwrap();
+	assert_eq!(dialog.area.value(&app.ui), "Allow this\non mobile");
+}
+
+#[cfg(test)]
+#[test]
+fn report_action_requires_explicit_boolean_submit_and_valid_text() {
+	use crate::{plugins::ops::actions, session::Session, settings::Settings};
+	use serde_json::json;
+
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	for args in [
+		json!({"text":"message", "submit":"true"}),
+		json!({"submit":true, "text":"  "}),
+		json!({"kind":"wrong"}),
+		json!({"text":"message", "send":true}),
+	] {
+		assert!(actions::run_command(&mut app, "report_issue", Some(&args)).is_err());
+	}
+	let args = json!({"kind":"performance", "text":"slow", "submit":true});
+	let error = actions::run_command(&mut app, "report_issue", Some(&args)).unwrap_err();
+	assert_eq!(error, tr!("stage.report.this_session_keeps_no_files"));
+	assert!(app.desktop.report.dialog.is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn report_redaction_blacks_out_full_pixels_in_the_uploaded_png() {
+	let white = Rgb8::WHITE.opaque();
+	let mut image = Bitmap { width: 8, height: 4, pixels: vec![white; 32] };
+	// Drag up and left, partly covering each edge pixel.
+	Mask { start: [0.74, 0.73], end: [0.26, 0.27] }.apply(&mut image);
+	Mask { start: [0.875, 0.75], end: [1.0, 1.0] }.apply(&mut image);
+	let png = report::screenshot_png(&image).unwrap();
+	let saved = stencil_image::decode(stencil_image::Format::Png, &png, stencil_image::Limits::NONE).unwrap();
+	for (i, &pixel) in saved.pixels.iter().enumerate() {
+		let covered = ((2..6).contains(&(i % 8)) && (1..3).contains(&(i / 8))) || i == 31;
+		assert_eq!(pixel, if covered { Rgb8::BLACK.opaque() } else { white }, "pixel {i}");
+	}
+}
+
+#[cfg(test)]
+#[test]
 fn saved_profile_starts_the_agent_in_tern_not_the_profiled_project() {
 	use crate::{session::Session, settings::Settings};
 
@@ -889,7 +1202,7 @@ fn saved_profile_starts_the_agent_in_tern_not_the_profiled_project() {
 	let settings = Settings { agent_command: String::from("cat"), ..Settings::default() };
 	let mut app = Tern::new(Session::new(settings, project.path().to_owned(), true));
 	let dir = project.path().join("reports/performance");
-	filed(&mut app, Kind::Performance, &Filed::Saved(dir.clone()));
+	filed(&mut app, true, &Filed::Saved(dir.clone()));
 	let buttons = app.ui.query_all(".toast-act.primary").unwrap();
 	if crate::commit().is_some() {
 		assert!(buttons.is_empty());

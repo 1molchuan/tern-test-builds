@@ -42,6 +42,8 @@ use stencil_trace::crash::Snapshot;
 
 use crate::{account, crash, update};
 
+pub mod cli;
+
 /// `0` never sends, `1` always does (a development build too).
 pub const ENV: &str = "TERN_REPORTS";
 
@@ -79,12 +81,13 @@ const MAX_TRACE: u64 = 32 << 20;
 /// The `screenshot` part.
 const MAX_SCREENSHOT: usize = 8 << 20;
 /// The most of the user's words the build service keeps; it drops the rest.
-const MAX_MESSAGE: usize = 16 << 10;
+pub(crate) const MAX_MESSAGE: usize = 16 << 10;
 /// The product the reports are about.
 const PRODUCT: &str = "tern";
 
 /// What a report is about: the build service's `kind`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
 	/// Tern is slow; a profile of it comes along.
 	Performance,
@@ -105,11 +108,26 @@ impl Kind {
 	}
 }
 
+/// Decode a screenshot once, so the preview and the upload use the same
+/// pixels. Never forward the source file's metadata or animation frames.
+pub(crate) fn load_image(path: &Path) -> io::Result<stencil_image::Bitmap> {
+	use stencil_image::{Format, Limits};
+	const MAX_FILE: u64 = 64 << 20;
+	let mut bytes = Vec::new();
+	File::open(path)?.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
+	if bytes.len() as u64 > MAX_FILE {
+		return Err(io::Error::other("Screenshot exceeds 64 MiB"));
+	}
+	let format = Format::sniff(&bytes).ok_or_else(|| io::Error::other("Unknown image format"))?;
+	let limits = Limits { side: 16_384, pixels: 40_000_000 };
+	stencil_image::decode(format, &bytes, limits).map_err(io::Error::other)
+}
+
 /// A report to [`file`].
 pub struct Draft {
 	/// What it is about.
 	pub kind:       Kind,
-	/// The user's words (none in a performance report).
+	/// The user's words (empty when profiling).
 	pub message:    String,
 	/// The profile recorded for it (its finished trace file,
 	/// [`stencil_trace::profile::Stopping::wait`]) and how long it recorded.
@@ -121,7 +139,17 @@ pub struct Draft {
 	pub facts:      Vec<(&'static str, String)>,
 	/// Whether the end of Tern's log comes along (the user may leave it out
 	/// of an issue or feature request).
-	pub log:        bool,
+	pub log:        Log,
+}
+
+/// Which recent log the user agreed to include.
+pub enum Log {
+	/// Left out.
+	None,
+	/// This process's recent lines (a window).
+	Window,
+	/// The end of the window's log file (`tern report`, which has no window).
+	Disk,
 }
 
 /// Where a report went ([`file`]).
@@ -130,7 +158,7 @@ pub enum Filed {
 	/// Saved in this folder; this build does not send ([`sends`]).
 	Saved(PathBuf),
 	/// Saved in this folder and taken by the build service.
-	Sent(PathBuf),
+	Sent(PathBuf, Option<String>),
 	/// Saved in this folder, not sent now (why): it goes again at a later
 	/// launch.
 	Later(PathBuf, String),
@@ -309,7 +337,16 @@ fn write(dir: &Path, draft: &Draft) -> io::Result<()> {
 	if let Some(shot) = &draft.screenshot {
 		fs::write(dir.join(SCREENSHOT), screenshot_png(shot)?)?;
 	}
-	let mut about = stencil_trace::crash::snapshot(if draft.log { MAX_LOG } else { 0 });
+	let mut about = stencil_trace::crash::snapshot(if matches!(draft.log, Log::Window) {
+		MAX_LOG
+	} else {
+		0
+	});
+	if matches!(draft.log, Log::Disk) {
+		about.log = stencil_trace::log_dir()
+			.and_then(|root| stencil_trace::crash::log_tail(&root.join("tern.log"), MAX_LOG).ok())
+			.filter(|text| !text.is_empty());
+	}
 	for (key, value) in &draft.facts {
 		about.system.insert((*key).to_owned(), value.clone());
 	}
@@ -366,7 +403,7 @@ fn keep_tail(log: &mut String, max: usize) {
 }
 
 /// `shot` as PNG within [`MAX_SCREENSHOT`]: halved until it fits.
-fn screenshot_png(shot: &stencil_image::Bitmap) -> io::Result<Vec<u8>> {
+pub(crate) fn screenshot_png(shot: &stencil_image::Bitmap) -> io::Result<Vec<u8>> {
 	let mut png = Vec::new();
 	stencil_image::encode_png(shot.width, shot.height, &shot.pixels, &mut png)?;
 	let mut small: Option<stencil_image::Bitmap> = None;
@@ -525,7 +562,7 @@ fn settle(dir: PathBuf, sent: Sent) -> Filed {
 	let _ = fs::remove_file(dir.join(PENDING));
 	if (200..300).contains(&status) {
 		tracing::info!(report = %name, id = id.as_deref().unwrap_or_default(), "report sent");
-		Filed::Sent(dir)
+		Filed::Sent(dir, id)
 	} else {
 		tracing::warn!(report = %name, status, "report refused");
 		Filed::Refused(dir, status)
@@ -608,7 +645,7 @@ mod tests {
 			message:    String::new(),
 			trace:      Some((trace, Duration::from_secs(20))),
 			screenshot: None,
-			log:        true,
+			log:        Log::Window,
 			facts:      vec![("frames", String::from("1200"))],
 		};
 		save(&root.join(DIR), draft).unwrap()
@@ -646,7 +683,7 @@ mod tests {
 			assert_eq!(pending(&root), std::slice::from_ref(&dir));
 		}
 		let filed = settle(dir.clone(), Sent::Answered { status: 202, id: Some("ab12".into()) });
-		assert_eq!(filed, Filed::Sent(dir.clone()));
+		assert_eq!(filed, Filed::Sent(dir.clone(), Some("ab12".into())));
 		assert!(pending(&root).is_empty());
 		let receipt: Receipt = serde_json::from_slice(&fs::read(dir.join(RECEIPT)).unwrap()).unwrap();
 		assert_eq!(receipt, Receipt { status: 202, id: Some("ab12".into()) });

@@ -183,15 +183,14 @@
 }
 
 /* Report issue or feature request… (view/report.rs): a kit dialog, out of the way for the paint that takes the
-   window's screenshot (`.tn-fb-shooting`). The attached screenshot shows as a thumbnail over the text, 72px tall at
-   the window's aspect, a hairline around it and a round × on its corner; the Screenshot button (+) sits under the
-   text until one is attached; under the field, the checkbox that leaves Tern's log out, then a quiet line saying what
-   comes along anyway. */
+   window's screenshot (`.tn-fb-shooting`). Drag on the fitted preview to redact. The image picker stays
+   available to replace the attachment. */
 @scope (.mdl-layer) {
 	:scope.tn-fb-shooting {
 	display: none;
 }
-.tn-fb-add[hidden] {
+.tn-fb-add[hidden],
+.tn-fb-undo[hidden] {
 	display: none;
 }
 .tn-fb {
@@ -217,13 +216,22 @@
 .tn-fb-shot {
 	position: relative;
 	display: flex;
-	padding: 2px;
+	flex-direction: column;
+	width: 100%;
+	gap: 4px;
 	.tn-fb-img {
 		display: block;
-		height: 72px;
-		max-width: 100%;
-		border-radius: 6px;
-		box-shadow: 0 0 0 1px var(--l2);
+		width: 100%;
+		height: min(26vh, 220px);
+		cursor: crosshair;
+	}
+	.tn-fb-tools {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		min-height: 28px;
+		color: var(--t3);
+		font-size: 12px;
 	}
 	.tn-fb-x {
 		position: absolute;

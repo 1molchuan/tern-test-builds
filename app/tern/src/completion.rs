@@ -514,6 +514,20 @@ const COMMANDS: &[Cmd] = &[
 	},
 	Cmd { args: &[Arg::Text], ..cmd("perf", "where Tern's time went, from background profiling") },
 	Cmd {
+		args: &[Arg::Words(&[
+			("issue", "something went wrong"),
+			("feature", "request a feature"),
+			("performance", "report slowness"),
+		])],
+		flags: &[
+			valued("--message", "report text instead of standard input", Arg::Text),
+			valued("--screenshot", "attach an image", Arg::Path),
+			flag("--no-log", "omit Tern's recent log"),
+			JSON,
+		],
+		..cmd("report", "send feedback to the Tern team")
+	},
+	Cmd {
 		verbs: &[Cmd {
 			flags: &[valued("--name", "save it under this name", Arg::Text)],
 			args: &[Arg::Path],

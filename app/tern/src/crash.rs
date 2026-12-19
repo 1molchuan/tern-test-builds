@@ -79,6 +79,19 @@ pub const fn hooks() -> CrashHooks {
 /// Fills the reports' context: this build now, the system on a background
 /// thread.
 fn context() {
+	build_context();
+	if let Err(e) = Builder::new("tern-crash-facts", Qos::Background).spawn(system) {
+		tracing::debug!(error = %e, "cannot gather the system for crash reports");
+	}
+}
+
+/// The report command has no window or crash hooks and needs the facts before it exits.
+pub(crate) fn report_context() {
+	build_context();
+	system();
+}
+
+fn build_context() {
 	crash_context("version", crate::VERSION);
 	if let Some(commit) = crate::commit() {
 		crash_context("commit", commit);
@@ -88,9 +101,6 @@ fn context() {
 	crash_context("arch", std::env::consts::ARCH);
 	if let Some(locale) = locale() {
 		crash_context("locale", &locale);
-	}
-	if let Err(e) = Builder::new("tern-crash-facts", Qos::Background).spawn(system) {
-		tracing::debug!(error = %e, "cannot gather the system for crash reports");
 	}
 }
 

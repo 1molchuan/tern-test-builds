@@ -1316,11 +1316,18 @@ declare extern type ProcsCx with
 end
 
 --- Window only: command palette discovery and ordinary action dispatch.
+--- Only for report_issue. Submit bypasses the dialog and sends text without a log or screenshot.
+export type ReportArgs = {
+	kind: ("issue" | "feature" | "performance")?,
+	text: string?,
+	submit: boolean?,
+}
+
 declare extern type ActionsCx with
 	--- Lists all actions; optional query matches every word against id, label and group.
 	function list(self, query: string?): { PaletteAction }
 	--- Runs an id or unique exact label; errors on unknown or ambiguous names.
-	function run(self, id_or_label: string): string
+	function run(self, id_or_label: string, args: ReportArgs?): string
 	--- Returns effective chord -> action ids in focus-resolution priority order.
 	function keys(self): { [string]: { string } }
 	--- Describes an exact action id, including current availability and key chords.
@@ -2547,7 +2554,7 @@ declare extern type WindowCx with
 	function command(self, id: string): ()
 	--- Runs any action name, including plugin.<id>.<command> and keymap/view actions.
 	--- Plugins and Carly use the same ordinary action dispatch.
-	function action(self, name: string): ()
+	function action(self, name: string, args: ReportArgs?): ()
 	--- Opens Carly and asks a shown question from a plugin callback.
 	function ask_carly(self, text: string): ()
 	--- Asks the user to choose one of `opts.items` in a picker over the focused pane; resolves with

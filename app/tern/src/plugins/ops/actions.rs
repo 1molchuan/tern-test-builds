@@ -58,7 +58,7 @@ pub fn matches(row: &Value, query: &str) -> bool {
 }
 
 /// Runs an id or unique exact palette label through the ordinary handler.
-pub fn run(app: &mut Tern, action: &str) -> Result<String, String> {
+pub fn run(app: &mut Tern, action: &str, args: Option<&Value>) -> Result<String, String> {
 	let rows = rows(app);
 	let by_id = rows.iter().find(|row| row["id"].as_str() == Some(action));
 	let matching: Vec<_> = rows
@@ -75,7 +75,7 @@ pub fn run(app: &mut Tern, action: &str) -> Result<String, String> {
 		match matching.as_slice() {
 			[row] => row,
 			[] => {
-				if crate::plugins::run_action(app, action) {
+				if args.is_none() && crate::plugins::run_action(app, action) {
 					return Ok(stencil_i18n::tr!(
 						"cli.plugins_ops_actions.ran",
 						action = stencil_i18n::Arg::display(&action),
@@ -96,7 +96,10 @@ pub fn run(app: &mut Tern, action: &str) -> Result<String, String> {
 	};
 	let id = row["id"].as_str().unwrap_or_default();
 	if Command::from_id(id).is_some() {
-		return run_command(app, id);
+		return run_command(app, id, args);
+	}
+	if args.is_some() {
+		return Err(format!("Action {id} takes no arguments"));
 	}
 	if let Some(kind) = id.strip_prefix(BLOCK) {
 		let host = app.session.current_host();
@@ -129,8 +132,17 @@ pub fn run(app: &mut Tern, action: &str) -> Result<String, String> {
 }
 
 /// Runs a builtin using Carly's noninteractive close semantics.
-pub fn run_command(app: &mut Tern, id: &str) -> Result<String, String> {
+pub fn run_command(app: &mut Tern, id: &str, args: Option<&Value>) -> Result<String, String> {
 	if let Some(command) = Command::from_id(id) {
+		if let Some(args) = args {
+			#[cfg(desktop)]
+			if matches!(command, Command::ReportIssue) {
+				return crate::view::report::action(app, args);
+			}
+			#[cfg(not(desktop))]
+			let _ = args;
+			return Err(format!("Action {id} takes no arguments"));
+		}
 		match command {
 			Command::ClosePane => {
 				if let Some(pane) = app.session.focus_id() {

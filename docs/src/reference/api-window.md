@@ -1627,9 +1627,24 @@ end
 label and group. `describe(id)` returns one exact id or errors. `keys()` maps
 effective chords to action-id arrays, preserving focus-resolution priority.
 
-`cx.actions:run(id_or_exact_label)` returns the same success message as Carly's
-`actions` tool; unknown and ambiguous labels error. `cx:action(name)` is the
-shortcut to the same dispatch. Closing is noninteractive, like Carly's tool.
+`cx.actions:run(id_or_exact_label, args?)` returns the same success message as
+Carly's `actions` tool; unknown and ambiguous labels error. `cx:action(name, args?)`
+is the shortcut to the same dispatch. Closing is noninteractive, like Carly's tool.
+
+On desktop, `report_issue` accepts an optional table with `text`, `kind`
+(`"issue"` by default, `"feature"` or `"performance"`), and `submit`. Omit
+`submit` to let the user review the draft, choose a screenshot and decide
+whether to include logs. A new draft won't overwrite an open one.
+
+```lua
+cx.actions:run("report_issue", {kind = "feature", text = "Support this shortcut"})
+```
+
+Only with the user's permission, pass `submit = true` and nonblank `text`
+to file it directly. This includes version and system details but no log,
+screenshot or performance recording. The action starts filing asynchronously;
+the window reports the outcome. Use `tern report` for a receipt id. Carly's
+`actions` and `run_command` tools take the same fields under `args`.
 
 ### Notebook cx
 

@@ -80,6 +80,16 @@ pub const GUIDE: &str = include_str!("prompt-web.md");
 
 /// The tools omp's agent sees.
 fn build_registry() -> Vec<Builtin> {
+	let action_args = json!({
+		"type": "object",
+		"description": "Only for report_issue. Prefills the feedback dialog. Set submit to true only when the user explicitly asks to send; sends without a screenshot or log.",
+		"properties": {
+			"text": { "type": "string" },
+			"kind": { "type": "string", "enum": ["issue", "feature", "performance"] },
+			"submit": { "type": "boolean" }
+		},
+		"additionalProperties": false
+	});
 	let block = json!({
 		"type": "string",
 		"description": "A block id (not a tab id), @focused (the block the user is on), a title or a program name (zsh, cargo, omp). Default @focused."
@@ -169,7 +179,8 @@ fn build_registry() -> Vec<Builtin> {
 					"type": "object",
 					"properties": {
 						"query": { "type": "string" },
-						"action": { "type": "string" }
+						"action": { "type": "string" },
+						"args": action_args.clone()
 					}
 				}),
 			},
@@ -314,7 +325,7 @@ fn build_registry() -> Vec<Builtin> {
 			},
 		},
 		Builtin {
-			run:  |app, call| run_command(app, arg(call, "command")).into(),
+			run:  |app, call| run_command(app, arg(call, "command"), call.args.get("args")).into(),
 			tool: Tool {
 				name:        "run_command".into(),
 				label:       "Run command".into(),
@@ -326,7 +337,7 @@ fn build_registry() -> Vec<Builtin> {
 				),
 				parameters:  json!({
 					"type": "object",
-					"properties": { "command": { "type": "string" } },
+					"properties": { "command": { "type": "string" }, "args": action_args },
 					"required": ["command"]
 				}),
 			},
@@ -1216,7 +1227,7 @@ fn remote_host(app: &Tern, args: &Value) -> Result<Option<hosts::HostId>, String
 fn actions(app: &mut Tern, args: &Value) -> Answer {
 	use crate::plugins::ops::actions;
 	if let Some(action) = args.get("action").and_then(Value::as_str) {
-		return match actions::run(app, action) {
+		return match actions::run(app, action, args.get("args")) {
 			Ok(message) => Answer::ok(message),
 			Err(message) => Answer::err(message),
 		};
@@ -1448,8 +1459,8 @@ fn wait_of(args: &Value) -> Duration {
 }
 
 /// `run_command`.
-fn run_command(app: &mut Tern, id: &str) -> Answer {
-	match ops::actions::run_command(app, id) {
+fn run_command(app: &mut Tern, id: &str, args: Option<&Value>) -> Answer {
+	match ops::actions::run_command(app, id, args) {
 		Ok(message) => Answer::ok(message),
 		Err(message) => Answer::err(message),
 	}
@@ -1506,7 +1517,7 @@ mod tests {
 			let mut ordinary = command_app();
 			let mut carly = command_app();
 			command.run(&mut ordinary);
-			let answer = run_command(&mut carly, command.id());
+			let answer = run_command(&mut carly, command.id(), None);
 			assert!(!answer.error, "{}: {}", command.id(), answer.text);
 			assert!(super::super::super::menus::editing(&ordinary));
 			assert_eq!(
@@ -1526,7 +1537,7 @@ mod tests {
 			let ordinary_target = ordinary.session.focus_id().unwrap();
 			let carly_target = carly.session.focus_id().unwrap();
 			command.run(&mut ordinary);
-			let answer = run_command(&mut carly, command.id());
+			let answer = run_command(&mut carly, command.id(), None);
 			assert!(!answer.error, "{}: {}", command.id(), answer.text);
 			assert!(ordinary.session.pane(ordinary_target).is_none());
 			assert_eq!(
@@ -1545,7 +1556,7 @@ mod tests {
 			let mut app = command_app();
 			app.session.settings.confirm_close = crate::settings::ConfirmClose::Always;
 			let target = app.session.focus_id().unwrap();
-			let answer = run_command(&mut app, command.id());
+			let answer = run_command(&mut app, command.id(), None);
 			assert!(!answer.error, "{}: {}", command.id(), answer.text);
 			assert!(app.session.pane(target).is_none(), "{}", command.id());
 			assert!(app.session.tabs.is_empty(), "{}", command.id());
@@ -1554,7 +1565,7 @@ mod tests {
 
 	#[test]
 	fn unknown_command_lists_every_builtin_without_filtering() {
-		let answer = run_command(&mut command_app(), "not_a_command");
+		let answer = run_command(&mut command_app(), "not_a_command", None);
 		assert!(answer.error);
 		assert!(answer.text.starts_with("Unknown command `not_a_command`."));
 		for command in Command::ALL {

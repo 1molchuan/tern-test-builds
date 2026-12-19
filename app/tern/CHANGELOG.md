@@ -18,6 +18,8 @@ versions (`src/changelog.rs`).
 - **Pane hibernation** (experimental, off by default): turn on Settings › Agents › Hibernate idle panes and idle resumable panes sleep to free memory, waking on input; `tern hibernate`/`tern wake`
 - AI usage widgets show Stencil's omp pass 5-hour and weekly limits, and usage cards name your Claude and Stencil plans
 - Copy pane ID in a block's right-click menu and the command palette copies the pane's `$TERN_PANE`, remote hosts included
+- **Command-line reports**: `tern report issue|feature|performance` sends feedback from `--message` or standard input, with an optional `--screenshot`, and prints the report id
+- Report issue and feature request can attach an image file instead of a window screenshot, and dragging over the preview blacks out private details before sending
 
 #### iOS & Android
 
@@ -28,6 +30,10 @@ versions (`src/changelog.rs`).
 
 - Block and UI events carry `client`, telling the Mac window, a web tab and the iPhone app apart
 - Sliders with `input = true` send `input` events while dragging, for live previews
+
+#### Carly
+
+- Carly and plugins can open Report issue or feature request with the text filled in, or send it when you ask
 
 ### Changed
 

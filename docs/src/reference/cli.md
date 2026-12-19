@@ -20,6 +20,7 @@ tern plugin link DIR [--json]
 tern plugin unlink ID [--json]
 tern plugin types DIR [--json]
 tern plugin --help
+tern report issue|feature|performance [--message TEXT] [--screenshot PATH] [--no-log] [--json]
 ```
 
 ## Common behavior
@@ -307,6 +308,35 @@ Usage errors exit 2 and print the message, then the usage:
 Every other failure exits 1 (or 124 for a timeout) with
 `tern plugin: <message>`; the messages are in each verb's table above and in
 [Errors](errors.md#command-line).
+
+## `tern report`
+
+Send feedback without opening a window. Supply the text with `--message` or
+pipe it to standard input (up to 16 KiB of UTF-8).
+
+```sh
+tern report issue|feature|performance [--message TEXT] [--screenshot PATH] [--no-log] [--json]
+
+tern report issue --message "Tabs disappear after wake" --screenshot ./tabs.png
+printf '%s\n' 'Please add a shortcut for this' | tern report feature --no-log --json
+```
+
+Tern sends the report under your signed-in account when available. It includes
+the build, system details and, unless you pass `--no-log`, the end of Tern's
+log if available. `performance` sends what you describe, not a recording;
+use **Report performance issue** in the palette to record a profile.
+
+Only `--screenshot` attaches an image. The CLI sends it without prompting.
+To review or redact a screenshot, use **Report issue or feature request** in
+the palette instead. Capture the window with **Screenshot** or select a file
+with **Choose image…**, which also replaces an existing attachment. Drag over
+the preview to black out private regions, **Undo** the last rectangle, or
+remove the image with ×. The original file stays untouched.
+
+Success prints the report id, or `{"id":"…"}` with `--json`. A nonzero exit
+means no receipt id was returned. If Tern says the report was queued, it will
+retry on a later launch; don't resubmit. Development builds save locally by
+default.
 
 ## `tern docs`
 
