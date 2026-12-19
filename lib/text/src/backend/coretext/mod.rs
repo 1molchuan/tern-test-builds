@@ -1023,7 +1023,7 @@ pub fn fallback(
 /// preferred languages) that maps `ch` and carries [`GLYPH_TABLES`], for
 /// consumers that draw glyphs from the font's own tables. When the cascade
 /// maps `ch` only in faces CoreText alone draws (Simplified-only Han such as
-/// 积 reaches just PingFang's `hvgl` build; the Japanese face lacks it), the
+/// 积 reaches just `PingFang`'s `hvgl` build; the Japanese face lacks it), the
 /// installed faces that map `ch` in the language of the first such face
 /// serve instead ([`matching_drawable`]). Faces that fail either test are
 /// never loaded.
@@ -1056,7 +1056,7 @@ pub fn drawable_fallback(fonts: &mut FontSystem, primary: FaceId, ch: char) -> O
 	matching_drawable(fonts, primary, ch, languages.as_deref())
 }
 
-/// CoreText's best installed face for `ch` (in `languages`, a CFArray of
+/// CoreText's best installed face for `ch` (in `languages`, a `CFArray` of
 /// BCP 47 tags, when given), then every other installed face it matches,
 /// in its order: the first that carries [`GLYPH_TABLES`] and maps `ch`.
 fn matching_drawable(

@@ -23,7 +23,7 @@ fn hlist(tex: &str, st: St) -> MathBox {
 
 /// Any Han the text cascade draws draws in math too, including
 /// Simplified-only Han (积) that macOS's Japanese face lacks, whose cascade
-/// face (PingFang's `hvgl` build) has no outline tables.
+/// face (`PingFang`'s `hvgl` build) has no outline tables.
 #[test]
 fn cjk_symbols_and_text_use_the_drawable_fallback() {
 	let mut fonts = stencil_text::FontSystem::new();
