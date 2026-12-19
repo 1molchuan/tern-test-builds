@@ -397,13 +397,31 @@ fn chat(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	);
 }
 
-/// Hibernation: how long an idle pane's program runs, hidden or in sight
-/// but unfocused, before its daemon freezes its screen and stops it, the
-/// memory it must hold first, whether typing in a hibernated chat starts
-/// waking its agent, and whether a daemon restart leaves inactive tabs'
-/// panes asleep ([`crate::settings::HibernateSettings`]).
+/// Hibernation, an experimental opt-in: the switch turning it on, and while
+/// it is on how long an idle pane's program runs, hidden or in sight but
+/// unfocused, before its daemon freezes its screen and stops it, the memory
+/// it must hold first, whether typing in a hibernated chat starts waking
+/// its agent, and whether a daemon restart leaves inactive tabs' panes
+/// asleep ([`crate::settings::HibernateSettings`]).
 fn hibernation(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.hibernation"));
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.hibernate_enabled"),
+		&stencil_i18n::tr!("prefs.agents.hibernate_enabled_detail"),
+		|s| s.hibernate.enabled,
+		|s, v| s.hibernate.enabled = v,
+	);
+	// The switch is a host setting: a remote tab's host decides.
+	if !super::remote::settings(model, super::remote::At::Host)
+		.hibernate
+		.enabled
+	{
+		return;
+	}
 	let minutes = || {
 		Steps::new(0, i64::from(MAX_HIBERNATE_IDLE_MINUTES), 5)
 			.unit(stencil_i18n::tr!("prefs.units.min"))

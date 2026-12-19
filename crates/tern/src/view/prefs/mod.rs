@@ -878,6 +878,7 @@ impl PrefsModel for TernPrefsModel {
 				|| cloud
 				|| delay(old) != delay(&next)
 				|| old.lsp.enabled != next.lsp.enabled
+				|| old.hibernate.enabled != next.hibernate.enabled
 				|| old.renderer != next.renderer;
 			app.session.settings = next;
 			app.session.save_settings();

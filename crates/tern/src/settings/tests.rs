@@ -5,13 +5,14 @@ fn hibernate_defaults_partial_override_and_clamp() {
 	let defaults = HibernateSettings::default();
 	assert_eq!(
 		(
+			defaults.enabled,
 			defaults.idle_minutes,
 			defaults.visible_idle_minutes,
 			defaults.min_rss_mb,
 			defaults.wake_on_type,
 			defaults.lazy_restore
 		),
-		(15, 45, 100, true, true)
+		(false, 15, 45, 100, true, true)
 	);
 
 	let mut loaded: Settings =

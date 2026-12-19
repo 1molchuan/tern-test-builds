@@ -161,7 +161,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `clear` | Clear screen and scrollback | ⇧⌘K | Ctrl+Shift+K | |
 | `record_pane` | Record pane | | | Records the focused terminal's output (its pane menu too; signed in to Stencil); on a recorded pane it reads Stop recording, which uploads the clip to live.omp.sh and copies its link |
 | `restart` | Restart shell | | | |
-| `hibernate_pane` | Hibernate pane | | | Stops the focused pane's process to free memory, keeping its scrollback; it resumes when woken |
+| `hibernate_pane` | Hibernate pane | | | Stops the focused pane's process to free memory, keeping its scrollback; it resumes when woken. Needs Settings › Agents › Hibernate idle panes (experimental, off by default) |
 | `wake_pane` | Wake pane | | | Resumes a hibernated pane |
 | `toggle_keep_awake` | Keep pane awake | | | Toggles whether the focused pane is exempt from automatic hibernation |
 | `goto_directory` | Go to directory… | ⇧⌘G | Ctrl+Shift+G | |

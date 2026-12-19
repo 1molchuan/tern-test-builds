@@ -333,7 +333,7 @@ impl Daemon {
 			.flat_map(|(window, layout)| pane_ids(layout).into_iter().map(|id| (id, window.as_str())))
 			.collect();
 		// Panes only hidden tabs show start once somebody looks.
-		let lazy = if self.defaults.hibernate.lazy_restore {
+		let lazy = if self.defaults.hibernate.enabled && self.defaults.hibernate.lazy_restore {
 			background_panes(&saved.layouts)
 		} else {
 			std::collections::HashSet::new()

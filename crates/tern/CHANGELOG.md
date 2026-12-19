@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Pane hibernation**: idle resumable panes sleep to free memory and wake on input, not scrolling or Find; tune it in Settings › Agents or use `tern hibernate`/`tern wake`
+- **Pane hibernation** (experimental, off by default): turn on Settings › Agents › Hibernate idle panes and idle resumable panes sleep to free memory, waking on input; `tern hibernate`/`tern wake`
 - AI usage widgets show Stencil's omp pass 5-hour and weekly limits, and usage cards name your Claude and Stencil plans
 
 ### Changed

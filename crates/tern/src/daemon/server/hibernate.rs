@@ -1293,6 +1293,9 @@ impl Daemon {
 		manual: bool,
 	) -> Result<(ResumeRecipe, process::Job), &'static str> {
 		let p = self.panes.get(&pane).ok_or("no such pane")?;
+		if !self.defaults.hibernate.enabled {
+			return Err("hibernation is off (Settings › Agents › Hibernation)");
+		}
 		if !Self::supports_sleep() {
 			return Err("this platform cannot identify the foreground job for hibernation");
 		}
@@ -1361,15 +1364,28 @@ impl Daemon {
 		}
 	}
 
+	/// Rereads the user's hibernation settings. Turning hibernation on or
+	/// off changes every pane's sleep capability, which windows hear at once
+	/// ([`Self::refresh_sleep_states`]).
+	pub(super) fn reload_hibernate(&mut self) {
+		let settings = Settings::load().hibernate;
+		let toggled = settings.enabled != self.defaults.hibernate.enabled;
+		self.defaults.hibernate = settings;
+		if toggled {
+			self.refresh_sleep_states();
+		}
+	}
+
 	/// Looks the panes over ([`SCAN_EVERY`]): those idle past the user's
 	/// settings, quiet and worth the memory go to sleep.
 	pub(super) fn scan_idle(&mut self) {
 		if !Self::supports_sleep() {
 			return;
 		}
-		self.defaults.hibernate = Settings::load().hibernate;
+		self.reload_hibernate();
 		let settings = self.defaults.hibernate.clone();
-		if (settings.idle_minutes == 0 && settings.visible_idle_minutes == 0)
+		if !settings.enabled
+			|| (settings.idle_minutes == 0 && settings.visible_idle_minutes == 0)
 			|| self.legacy_viewer()
 			|| self.life.upgrade.is_some()
 		{

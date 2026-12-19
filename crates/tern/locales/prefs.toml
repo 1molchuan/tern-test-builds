@@ -23670,6 +23670,12 @@ vi = "Ngủ đông"
 zh-Hans = "休眠"
 zh-Hant = "休眠"
 
+[prefs.agents.hibernate_enabled]
+en = "Hibernate idle panes"
+
+[prefs.agents.hibernate_enabled_detail]
+en = "Experimental. Panes whose programs can resume, such as omp and ACP chats, stop their programs after idling to free memory and start them again when you return. Off, no pane sleeps."
+
 [prefs.agents.hibernate_hidden]
 en = "Hibernate hidden panes after"
 ar = "إسبات اللوحات المخفية بعد"

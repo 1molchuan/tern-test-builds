@@ -35,6 +35,10 @@ pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 		(stencil_i18n::tr!("prefs.agents.fold_thinking"), "thoughts expand reasoning collapse"),
 		(stencil_i18n::tr!("prefs.agents.thought_lines"), "thought lines thinking lines max lines"),
 		(
+			stencil_i18n::tr!("prefs.agents.hibernate_enabled"),
+			"hibernation sleep suspend idle memory ram experimental enable",
+		),
+		(
 			stencil_i18n::tr!("prefs.agents.hibernate_hidden"),
 			"hibernate hibernation sleep suspend idle memory ram background hidden",
 		),

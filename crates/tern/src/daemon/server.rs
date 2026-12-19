@@ -2648,7 +2648,7 @@ impl Daemon {
 			Request::HostSettings { patch } => {
 				self.host_settings(from, patch.as_deref());
 				if patch.is_some() {
-					self.defaults.hibernate = Settings::load().hibernate;
+					self.reload_hibernate();
 				}
 			},
 			Request::SharedHosts => self.shared_hosts(from),
