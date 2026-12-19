@@ -1409,6 +1409,15 @@ pub enum Command {
 	/// pending).
 	#[key(label = "core.commands.restart_to_update", icon = Icon::Download)]
 	RestartToUpdate,
+	/// Reinstall the build the installed one replaced and start it, skipping
+	/// the one it leaves until a newer one ships (offered while an update
+	/// keeps one: `super::update::go_back`).
+	#[key(
+		label = "core.commands.go_back_to_previous_version",
+		icon = Icon::Undo,
+		keywords = "core.command_keywords.go_back_to_previous_version",
+	)]
+	GoBackToPreviousVersion,
 	/// Restart this machine's session daemon as this build's (whenever this
 	/// window is attached to one it can restart: `super::daemon`).
 	#[key(label = "core.commands.restart_session_daemon", icon = Icon::Server)]
@@ -1763,9 +1772,14 @@ impl Command {
 			Self::CheckForUpdates => super::update::applies(app),
 			#[cfg(desktop)]
 			Self::RestartToUpdate => super::update::pending(app).is_some(),
+			#[cfg(desktop)]
+			Self::GoBackToPreviousVersion => super::update::way_back(app).is_some(),
 			// The web client and iOS don't update or restart themselves.
 			#[cfg(not(desktop))]
-			Self::CheckForUpdates | Self::RestartToUpdate | Self::RestartTern => false,
+			Self::CheckForUpdates
+			| Self::RestartToUpdate
+			| Self::GoBackToPreviousVersion
+			| Self::RestartTern => false,
 			#[cfg(native)]
 			Self::RestartSessionDaemon => super::daemon::restartable(app),
 			#[cfg(wasm)]
@@ -3005,11 +3019,15 @@ impl Command {
 					_ => super::managed::stop(app, self.tool()),
 				}
 			},
-			Self::CheckForUpdates | Self::RestartToUpdate | Self::RestartTern => {
+			Self::CheckForUpdates
+			| Self::RestartToUpdate
+			| Self::GoBackToPreviousVersion
+			| Self::RestartTern => {
 				palette::close(app);
 				#[cfg(desktop)]
 				match self {
 					Self::RestartToUpdate => super::update::restart(app),
+					Self::GoBackToPreviousVersion => super::update::go_back(app),
 					Self::RestartTern => super::update::relaunch(app),
 					_ => super::update::check(app),
 				}

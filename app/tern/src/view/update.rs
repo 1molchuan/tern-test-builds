@@ -21,6 +21,11 @@
 //! it stays ready for Restart. Preferences › General › Updates
 //! ([`section`]) shows this build, where the update stands, the Check or
 //! Restart button and "Update automatically".
+//!
+//! Once an update installed, the build it replaced is kept: the Updates row
+//! and the palette offer "Go back to <version>" ([`go_back`]), which
+//! reinstalls it, skips the build it leaves until a newer one ships, and
+//! starts Tern again as Restart to Update does.
 
 use std::{convert::Infallible, fmt, str::FromStr};
 
@@ -39,7 +44,7 @@ use super::{
 	reactive::{self, Change, Phase, Reaction},
 	services::Capability,
 };
-use crate::update::{self, Relaunch, Release, Status, Updater};
+use crate::update::{self, Back, Relaunch, Release, Status, Updater};
 
 /// The window's side of the updater.
 #[derive(Debug, Default)]
@@ -62,6 +67,9 @@ pub struct View {
 	relaunch:  Option<Relaunch>,
 	/// Automatic checks as the updater was last told.
 	auto:      bool,
+	/// The way back to the build the installed one replaced (or a
+	/// scenario's).
+	back:      Back,
 }
 
 /// How long a chrome pill's arrival runs (ms): its color field settles
@@ -92,6 +100,8 @@ pub(super) struct UpdateState {
 	pub icon:     Icon,
 	pub words:    String,
 	pub progress: Option<f64>,
+	/// The Go back button's label, while there is a way back.
+	pub back:     Option<String>,
 }
 
 /// Snapshot of the update UI inputs for retained components.
@@ -132,7 +142,14 @@ pub(super) fn snapshot(app: &Tern) -> UpdateState {
 		},
 		_ => None,
 	};
-	UpdateState { show, restart, title, busy, label, tone, icon, words, progress }
+	let back = way_back(app).map(|release| {
+		stencil_i18n::tr!(
+			"core.update_view.go_back_to_value1",
+			value1 = stencil_i18n::Arg::display(&release.version)
+		)
+		.into_owned()
+	});
+	UpdateState { show, restart, title, busy, label, tone, icon, words, progress, back }
 }
 
 /// Update and cloud each have a button before the inbox bell and another
@@ -175,7 +192,17 @@ pub fn start(app: &mut Tern, wake: stencil_thread::Wake) {
 
 /// Applies what the updater reported since the last poll.
 pub fn poll(app: &mut Tern) {
-	if let Some(status) = app.desktop.update.updater.as_ref().and_then(Updater::poll) {
+	let Some(updater) = &app.desktop.update.updater else {
+		return;
+	};
+	let (back, status) = (updater.poll_back(), updater.poll());
+	if let Some(back) = back {
+		app.desktop.update.back = back;
+		if status.is_none() {
+			app.render();
+		}
+	}
+	if let Some(status) = status {
 		apply(app, status);
 	}
 }
@@ -244,11 +271,18 @@ fn answer(app: &mut Tern) {
 			stencil_i18n::tr!("core.update_view.tern_can_t_check_for_updates"),
 			stencil_i18n::tr!("core.update_view.updates_are_off_in_this_window").into_owned(),
 		),
-		Some(Status::Idle { .. }) => (
-			ToastLevel::Info,
-			stencil_i18n::tr!("core.update_view.tern_is_up_to_date"),
-			crate::this_build(),
-		),
+		Some(Status::Idle { .. }) => match &app.desktop.update.back.skipped {
+			Some(skipped) => (
+				ToastLevel::Info,
+				stencil_i18n::tr!("core.update_view.no_newer_build_yet"),
+				skipping(skipped),
+			),
+			None => (
+				ToastLevel::Info,
+				stencil_i18n::tr!("core.update_view.tern_is_up_to_date"),
+				crate::this_build(),
+			),
+		},
 		Some(Status::Waiting) => (
 			ToastLevel::Info,
 			stencil_i18n::tr!("core.update_view.an_update_is_on_its_way"),
@@ -320,6 +354,56 @@ pub fn restart(app: &mut Tern) {
 	app.desktop.update.relaunch = Some(Relaunch::Update);
 	app.quit = true;
 	app.render();
+}
+
+/// Go back to the build the installed one replaced: reinstalls it, starts
+/// it and quits, as Restart to Update does. The build it leaves stays
+/// skipped until a newer one ships ([`update::go_back`]).
+pub fn go_back(app: &mut Tern) {
+	let _span = tracing::debug_span!("update_go_back").entered();
+	let result = if app.desktop.update.updater.is_none() {
+		// A scenario's way back: nothing on disk to install.
+		Err(stencil_i18n::tr!("core.update_view.updates_are_off_in_this_window").into_owned())
+	} else {
+		update::go_back()
+	};
+	match result {
+		Ok(release) => {
+			tracing::info!(release = %release.label(), "going back to the previous build");
+			app.desktop.update.back = Back::default();
+			app.desktop.update.relaunch = Some(Relaunch::Update);
+			app.quit = true;
+			app.render();
+		},
+		Err(message) => stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&stencil_i18n::tr!("core.update_view.couldn_t_go_back"),
+			&message,
+		),
+	}
+}
+
+/// The build Go back would install: offered while an update keeps the one
+/// it replaced, and nothing is checked or downloaded meanwhile (a build
+/// made ready under it would install over the way back).
+pub fn way_back(app: &Tern) -> Option<&Release> {
+	if matches!(
+		app.desktop.update.status,
+		Some(Status::Checking | Status::Downloading { .. } | Status::Preparing { .. })
+	) {
+		return None;
+	}
+	app.desktop.update.back.previous.as_ref()
+}
+
+/// What the status line says of the build a Go back left.
+fn skipping(skipped: &Release) -> String {
+	stencil_i18n::tr!(
+		"core.update_view.skipping_value1_which_you_went_back_from",
+		value1 = stencil_i18n::Arg::display(&skipped.label())
+	)
+	.into_owned()
 }
 
 /// Restart Tern: quits this window (unsaved text journaled, programs left
@@ -470,6 +554,9 @@ pub fn describe(app: &Tern) -> (&'static str, Icon, String) {
 	match &app.desktop.update.status {
 		None if app.desktop.update.updater.is_none() => {
 			("", Icon::Info, stencil_i18n::tr!("core.update_view.off_in_headless_runs").into_owned())
+		},
+		Some(Status::Idle { .. }) if let Some(skipped) = &app.desktop.update.back.skipped => {
+			("", Icon::Undo, skipping(skipped))
 		},
 		None | Some(Status::Idle { checked: 0 }) => {
 			("", Icon::Clock, stencil_i18n::tr!("core.update_view.not_checked_yet").into_owned())
@@ -683,6 +770,16 @@ impl RetainedComponent for UpdateControl {
 		let Some(state) = doc.use_context::<UpdateState>(ctl).cloned() else {
 			return;
 		};
+		// Always in place (hidden while there is no way back), so the two
+		// buttons keep their order.
+		let hidden = state.back.is_none();
+		let back = state.back.unwrap_or_default();
+		ui!(retain doc, ctl =>
+			<button class="btn sm quiet" hidden={hidden}
+				on:click={|doc, _| crate::view::defer(doc, go_back)}>
+				<i:undo/>{back}
+			</button>
+		);
 		ui!(retain doc, ctl =>
 			<button class="btn sm" class:busy={state.busy} class:tint={state.restart} disabled={state.busy}
 				on:click={|doc, _| crate::view::defer(doc, press)}>
@@ -720,6 +817,8 @@ pub fn state(app: &Tern) -> Value {
 		"message": message,
 		"asked": v.asked,
 		"announced": v.announced,
+		"previous": way_back(app).map(Release::label),
+		"skipped": v.back.skipped.as_ref().map(Release::label),
 	})
 }
 
@@ -754,6 +853,12 @@ pub enum Script {
 	/// Shows the auto update unsupported, saying why.
 	#[op("update unsupported {message}")]
 	Unsupported(String),
+	/// Shows an earlier build kept to go back to, up to date otherwise.
+	#[op("update back")]
+	Back,
+	/// Shows the build a Go back left skipped, up to date otherwise.
+	#[op("update skipped")]
+	Skipped,
 }
 
 /// How far a scripted download is: a whole percent, 0 to 100.
@@ -812,6 +917,20 @@ impl Script {
 			Self::Installed => Status::Installed(release),
 			Self::Failed(message) => Status::Failed(message.clone()),
 			Self::Unsupported(message) => Status::Unsupported(message.clone()),
+			Self::Back => {
+				let previous = Release {
+					id:         String::from("20260915-120000-0fedcba"),
+					version:    String::from("0.1.9"),
+					commit:     String::from("0fedcba987654321"),
+					created_at: String::from("2026-09-15T12:00:00Z"),
+				};
+				app.desktop.update.back = Back { previous: Some(previous), skipped: None };
+				Status::Idle { checked: crate::account::now() }
+			},
+			Self::Skipped => {
+				app.desktop.update.back = Back { previous: None, skipped: Some(release) };
+				Status::Idle { checked: crate::account::now() }
+			},
 		};
 		apply(app, status);
 		Ok(Settle::After(450.0))
@@ -846,5 +965,26 @@ mod tests {
 		assert_eq!(pending(&app), None, "settled with none");
 		apply(&mut app, Status::Checking);
 		assert_eq!(pending(&app), None, "nothing was ready");
+	}
+
+	/// Go back is offered only while no check or download runs: a build made
+	/// ready under it would install over the way back on quit.
+	#[test]
+	fn going_back_waits_for_a_check_to_settle() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let (release, size) = sample();
+		app.desktop.update.back = Back { previous: Some(release.clone()), skipped: None };
+		apply(&mut app, Status::Idle { checked: 1 });
+		assert_eq!(way_back(&app), Some(&release));
+		apply(&mut app, Status::Checking);
+		assert_eq!(way_back(&app), None, "checking");
+		apply(&mut app, Status::Downloading {
+			release:  release.clone(),
+			received: 0,
+			total:    size,
+		});
+		assert_eq!(way_back(&app), None, "downloading");
+		apply(&mut app, Status::Failed(String::from("offline")));
+		assert_eq!(way_back(&app), Some(&release), "settled");
 	}
 }

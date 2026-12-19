@@ -2007,6 +2007,10 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			Command::RestartToUpdate => {
 				super::update::pending(app).map_or_default(crate::update::Release::label)
 			},
+			#[cfg(desktop)]
+			Command::GoBackToPreviousVersion => {
+				super::update::way_back(app).map_or_default(crate::update::Release::label)
+			},
 			_ => String::new(),
 		};
 		out.push(Item {

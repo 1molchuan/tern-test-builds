@@ -22,7 +22,7 @@ from every loaded plugin.
 
 ## Commands
 
-Tern has 179 built-in commands. The id is what `tern.override`, `cx:command`, `tern.bind` and `settings.json` `keybinds` take; the label is the palette row. Ids with a `:` are one command per value (`layout:rail`, `layout:float`, …); each value is its own id, and the bare prefix (`layout`) is not a command.
+Tern has 180 built-in commands. The id is what `tern.override`, `cx:command`, `tern.bind` and `settings.json` `keybinds` take; the label is the palette row. Ids with a `:` are one command per value (`layout:rail`, `layout:float`, …); each value is its own id, and the bare prefix (`layout`) is not a command.
 
 ```lua
 tern.override("split_right", function(cx)
@@ -329,6 +329,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `release_notes` | What's new: release notes | | | |
 | `help` | Help & documentation | | | Opens docs.stencil.so/tern |
 | `restart_to_update` | Restart to update | | | |
+| `go_back_to_previous_version` | Go back to the previous version | | | Desktop; while an update keeps the version it replaced |
 | `restart_session_daemon` | Restart session daemon | | | |
 | `install_omp` | Install omp | | | Desktop; until Tern manages omp |
 | `check_omp_updates` | Check for omp updates | | | While Tern manages omp |

@@ -54,4 +54,10 @@ background and installs them when you quit. **Check for updates** checks
 now, and **Restart to update** installs a downloaded build at once. On
 macOS and Linux your programs keep running across the update.
 
+Tern keeps the version an update replaced. If the new one misbehaves,
+**Go back to <version>** beside **Check for updates** (or **Go back to the
+previous version** in the palette) reinstalls it and restarts Tern. Tern
+then skips the version you left, even when you check for updates, and
+installs the next newer one as usual.
+
 **What's new: release notes** shows what changed.

@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 - Copy pane ID in a block's right-click menu and the command palette copies the pane's `$TERN_PANE`, remote hosts included
 - **Command-line reports**: `tern report issue|feature|performance` sends feedback from `--message` or standard input, with an optional `--screenshot`, and prints the report id
 - Report issue and feature request can attach an image file instead of a window screenshot, and dragging over the preview blacks out private details before sending
+- **Go back to the previous version**: after an update, Settings › General › Updates and the palette offer to reinstall the version it replaced; Tern skips the version you left until a newer one ships
 
 #### iOS & Android
 

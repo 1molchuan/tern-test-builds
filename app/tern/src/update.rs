@@ -87,6 +87,19 @@
 //! ([`Status::Installed`]). `check.lock` lets one window check at a time;
 //! `state.lock` guards the state file and installs.
 //!
+//! Going back ([`go_back`]): before an install swaps a build in, the build
+//! on disk is kept in `<cache>/updates/kept/<stamp>/root`, laid out as its
+//! package unpacks ([`Install::pack`]: files hard-linked where the volume
+//! allows, else copied), and [`Shared`] names it with the installation it
+//! came from ([`Previous`]). While the build that install brought is still
+//! on disk ([`way_back`]) the window offers to go back to it: the kept build
+//! is swapped in as an update is, the build it replaces is skipped (no check
+//! downloads it again; a newer build installs as usual, which ends the skip),
+//! a build ready to install is dropped (quitting would install it over the
+//! way back) and the window starts the kept build. Only the newest install
+//! keeps its predecessor; the next install, or going back, deletes the
+//! folder (on macOS not while a process runs from it).
+//!
 //! `tern remote update` and the system service updating itself over the
 //! link install without a window ([`install_newest`]): the same download,
 //! checks, unpack and swap, at once, with an access token they got
@@ -918,6 +931,36 @@ impl Install {
 			.collect()
 	}
 
+	/// Puts what an update replaces at this installation into `root` (which
+	/// doesn't exist yet) as its package unpacks: on macOS the bundle,
+	/// elsewhere the [`Install::names`] present in a `tern/` folder (the
+	/// executable as [`PACKAGED_EXE`]; the [`NOTICES`] only where
+	/// [`Install::keeps_notices`]), so [`Install::entries`] swaps them
+	/// back in. Files are hard-linked where the volume allows (an install
+	/// renames, never writes a file in place), else copied.
+	///
+	/// # Errors
+	/// An entry could be neither linked nor copied.
+	fn pack(&self, root: &Path) -> io::Result<()> {
+		fs::create_dir_all(root)?;
+		if let Some(bundle) = &self.bundle {
+			return link_tree(&self.dir.join(bundle), &root.join(bundle));
+		}
+		let folder = root.join("tern");
+		fs::create_dir(&folder)?;
+		let exe = self.exe.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+		let notices = self.keeps_notices();
+		for name in self.names() {
+			let from = self.dir.join(&name);
+			if (!notices && NOTICES.contains(&name.as_str())) || from.symlink_metadata().is_err() {
+				continue;
+			}
+			let packaged = if exe == name.as_str() { PACKAGED_EXE } else { name.as_str() };
+			link_tree(&from, &folder.join(packaged))?;
+		}
+		Ok(())
+	}
+
 	/// Deletes what earlier installs set aside (on Windows an executable
 	/// still running stays until a later start).
 	fn sweep(&self) {
@@ -1070,6 +1113,23 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 		return fs::set_permissions(to, meta.permissions());
 	}
 	fs::copy(from, to).map(drop)
+}
+
+/// [`copy_tree`] with each file hard-linked where the volume allows.
+fn link_tree(from: &Path, to: &Path) -> io::Result<()> {
+	let meta = from.symlink_metadata()?;
+	if meta.is_symlink() {
+		return stencil_sys::fs::copy_link(from, to);
+	}
+	if meta.is_dir() {
+		fs::create_dir(to)?;
+		for entry in fs::read_dir(from)? {
+			let entry = entry?;
+			link_tree(&entry.path(), &to.join(entry.file_name()))?;
+		}
+		return fs::set_permissions(to, meta.permissions());
+	}
+	fs::hard_link(from, to).or_else(|_| fs::copy(from, to).map(drop))
 }
 
 /// `.<name>.<what>-<stamp>` beside `path`.
@@ -1331,6 +1391,13 @@ struct Shared {
 	/// whole, for up to [`PATCH_WAIT`].
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	waiting:   Option<PatchWait>,
+	/// The build `installed` replaced, kept to go back to ([`go_back`]).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	previous:  Option<Previous>,
+	/// The build the last [`go_back`] left: no check downloads it again, and
+	/// the next install (of a newer build) ends the skip.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	skipped:   Option<Release>,
 }
 
 impl Shared {
@@ -1349,6 +1416,19 @@ impl Shared {
 			RETRY
 		}
 	}
+}
+
+/// A build an install replaced, kept in `kept/<folder>/root` ([`keep`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Previous {
+	/// The build ([`on_disk`]: the id and creation time are empty for the
+	/// build Tern was installed as, which no update named).
+	release: Release,
+	/// Its folder in `kept/`.
+	folder:  String,
+	/// The executable of the installation it came from: only that one goes
+	/// back to it (two installations share the cache).
+	exe:     PathBuf,
 }
 
 /// An install [`Shared`] remembers.
@@ -1452,17 +1532,134 @@ impl Store {
 		self.build_dir(id).join("root")
 	}
 
-	/// Deletes every build folder but `keep`'s.
+	/// Deletes every build folder but `keep`'s (the kept builds,
+	/// [`Store::kept`], stay).
 	fn prune(&self, keep: Option<&str>) {
 		let Ok(entries) = fs::read_dir(&self.dir) else {
 			return;
 		};
 		for entry in entries.flatten() {
 			let name = entry.file_name();
-			if entry.path().is_dir() && keep.is_none_or(|k| name != k) && !runs_from(&entry.path()) {
+			if entry.path().is_dir()
+				&& keep.is_none_or(|k| name != k)
+				&& name != KEPT
+				&& !runs_from(&entry.path())
+			{
 				let _ = fs::remove_dir_all(entry.path());
 			}
 		}
+	}
+
+	/// The folder of the builds installs replaced, to go back to.
+	fn kept(&self) -> PathBuf {
+		self.dir.join(KEPT)
+	}
+
+	/// Kept build `folder`'s package ([`Install::pack`]).
+	fn kept_root(&self, folder: &str) -> PathBuf {
+		self.kept().join(folder).join("root")
+	}
+
+	/// Deletes every kept build but `keep`'s, unless a process runs from
+	/// it (on macOS the build going back replaced, traded into its folder).
+	fn sweep_kept(&self, keep: Option<&str>) {
+		let Ok(entries) = fs::read_dir(self.kept()) else {
+			return;
+		};
+		for entry in entries.flatten() {
+			if keep.is_none_or(|k| entry.file_name() != k) && !runs_from(&entry.path()) {
+				let _ = remove(&entry.path());
+			}
+		}
+	}
+}
+
+/// The folder of [`Store::kept`] in the updates folder.
+const KEPT: &str = "kept";
+
+/// The build on disk at `install`: the one `shared` last installed while its
+/// executable is still there, else this process's own (`None` for a
+/// development build, which never updates).
+fn on_disk(shared: &Shared, install: &Install) -> Option<Release> {
+	match &shared.installed {
+		Some(installed) if Stamp::of(&install.exe) == Some(installed.stamp) => {
+			Some(installed.release.clone())
+		},
+		_ => crate::commit().map(|commit| Release {
+			id:         String::new(),
+			version:    crate::VERSION.to_owned(),
+			commit:     commit.to_owned(),
+			created_at: String::new(),
+		}),
+	}
+}
+
+/// Keeps the build on disk at `install` ([`on_disk`]) in a fresh folder of
+/// [`Store::kept`] named for `stamp`, to go back to once an install
+/// replaced it. `None` (logged) when there is no telling which build it is,
+/// or it can't be kept: the install goes on without a way back.
+fn keep(install: &Install, store: &Store, shared: &Shared, stamp: u64) -> Option<Previous> {
+	let release = on_disk(shared, install)?;
+	let folder = stamp.to_string();
+	let dir = store.kept().join(&folder);
+	let _ = remove(&dir);
+	match install.pack(&dir.join("root")) {
+		Ok(()) => Some(Previous { release, folder, exe: install.exe.clone() }),
+		Err(error) => {
+			tracing::warn!(error = %error, "cannot keep the installed build to go back to");
+			let _ = remove(&dir);
+			None
+		},
+	}
+}
+
+/// What going back installs ([`go_back`]): the build kept for `install`
+/// when the build on disk replaced it, while that one is still on disk (no
+/// other install or copy came over it since).
+fn way_back<'a>(store: &Store, install: &Install, shared: &'a Shared) -> Option<&'a Previous> {
+	let previous = shared.previous.as_ref()?;
+	let installed = shared.installed.as_ref()?;
+	(previous.exe == install.exe
+		&& previous.release.commit != installed.release.commit
+		&& Stamp::of(&install.exe) == Some(installed.stamp)
+		&& store.kept_root(&previous.folder).is_dir())
+	.then_some(previous)
+}
+
+/// Whether a check takes `offer`: another commit than this build's, not
+/// installed already, not ready already (and still on disk), and not the
+/// build going back left ([`Shared::skipped`]).
+fn takes(store: &Store, shared: &Shared, offer: &Release) -> bool {
+	Some(offer.commit.as_str()) != crate::commit()
+		&& shared
+			.skipped
+			.as_ref()
+			.is_none_or(|s| s.commit != offer.commit)
+		&& shared
+			.installed
+			.as_ref()
+			.is_none_or(|i| i.release.id != offer.id)
+		&& shared
+			.ready
+			.as_ref()
+			.is_none_or(|r| r.id != offer.id || !store.root(&r.id).is_dir())
+}
+
+/// The way back from the build on disk, as the window offers it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Back {
+	/// The build Go back installs ([`go_back`]).
+	pub previous: Option<Release>,
+	/// The build the last Go back left: checks pass it over until a newer
+	/// one ships.
+	pub skipped:  Option<Release>,
+}
+
+/// [`Back`] as `shared` has it for `install`.
+fn back(store: &Store, install: &Install, shared: &Shared) -> Back {
+	Back {
+		previous: way_back(store, install, shared).map(|p| p.release.clone()),
+		skipped:  shared.skipped.clone(),
 	}
 }
 
@@ -1472,6 +1669,46 @@ fn restart_pending(shared: &Shared, install: &Install) -> Option<Release> {
 	(Some(installed.release.commit.as_str()) != crate::commit()
 		&& Stamp::of(&install.exe) == Some(installed.stamp))
 	.then(|| installed.release.clone())
+}
+
+/// Go back: installs the build the one on disk replaced ([`way_back`]) and
+/// skips the build it replaces ([`Shared::skipped`]), so only a newer one
+/// installs again; a build ready to install is dropped. The release
+/// installed: the window then starts it ([`relaunch`]).
+///
+/// # Errors
+/// No build kept to go back to, or the swap failed and was rolled back.
+pub fn go_back() -> Result<Release, String> {
+	let install = INSTALLATION.as_ref().map_err(Clone::clone)?;
+	go_back_to(install, &Store::open()?).inspect_err(|error| {
+		tracing::error!(error = %error, "cannot go back to the previous build");
+	})
+}
+
+/// [`go_back`] for `install` from `store`.
+fn go_back_to(install: &Install, store: &Store) -> Result<Release, String> {
+	let _span = tracing::debug_span!("update_go_back").entered();
+	let _lock = store.state_lock().map_err(|e| e.to_string())?;
+	let mut shared = store.load();
+	let previous = way_back(store, install, &shared).cloned().ok_or_else(|| {
+		stencil_i18n::tr!("core.update.tern_keeps_no_earlier_version_to_go_back_to").into_owned()
+	})?;
+	tracing::info!(release = %previous.release.label(), "going back to the previous build");
+	let pairs = install.entries(&store.kept_root(&previous.folder))?;
+	swap(&pairs, now())?;
+	let stamp = Stamp::of(&install.exe).ok_or_else(|| {
+		stencil_i18n::tr!("core.update.the_installed_executable_can_t_be_read").into_owned()
+	})?;
+	shared.skipped = shared.installed.take().map(|i| i.release);
+	shared.installed = Some(Installed { release: previous.release.clone(), stamp });
+	shared.previous = None;
+	shared.ready = None;
+	shared.waiting = None;
+	store.prune(None);
+	store.sweep_kept(None);
+	store.save(&shared).map_err(|e| e.to_string())?;
+	tracing::info!("went back to the previous build");
+	Ok(previous.release)
 }
 
 // ------------------------------------------------------------------ status
@@ -1562,13 +1799,15 @@ enum Job {
 }
 
 /// The updater: a thread that checks, downloads and unpacks, reporting
-/// [`Status`] changes and waking the window.
+/// [`Status`] and [`Back`] changes and waking the window.
 #[derive(Debug)]
 pub struct Updater {
 	/// Work to do.
 	jobs:   Sender<Job>,
 	/// What it reports.
 	events: Receiver<Status>,
+	/// The way back, as it changes.
+	backs:  Receiver<Back>,
 }
 
 impl Updater {
@@ -1581,9 +1820,10 @@ impl Updater {
 	pub fn start(access: Access, auto: bool, wake: Wake) -> io::Result<Self> {
 		let (jobs, rx) = flume::unbounded();
 		let (tx, events) = flume::unbounded();
+		let (back_tx, backs) = flume::unbounded();
 		stencil_thread::Builder::new("tern-update", stencil_thread::Qos::Background)
-			.spawn(move || run(&access, auto, &rx, &tx, &wake))?;
-		Ok(Self { jobs, events })
+			.spawn(move || run(&access, auto, &rx, &tx, &back_tx, &wake))?;
+		Ok(Self { jobs, events, backs })
 	}
 
 	/// Checks now, whatever the schedule.
@@ -1604,6 +1844,11 @@ impl Updater {
 		}
 		latest
 	}
+
+	/// The latest way back reported since the last poll.
+	pub fn poll_back(&self) -> Option<Back> {
+		self.backs.try_iter().last()
+	}
 }
 
 /// The updater thread; ends when the [`Updater`] goes.
@@ -1612,6 +1857,7 @@ fn run(
 	mut auto: bool,
 	jobs: &Receiver<Job>,
 	events: &Sender<Status>,
+	backs: &Sender<Back>,
 	wake: &Wake,
 ) {
 	let mut last = None;
@@ -1635,6 +1881,21 @@ fn run(
 		},
 	};
 	install.sweep();
+	let mut last_back = None;
+	let mut offer_back = |shared: &Shared| {
+		let way = back(&store, install, shared);
+		if last_back.as_ref() != Some(&way) {
+			last_back = Some(way.clone());
+			if backs.send(way).is_ok() {
+				wake.wake();
+			}
+		}
+	};
+	if let Ok(_lock) = store.state_lock() {
+		let shared = store.load();
+		store.sweep_kept(shared.previous.as_ref().map(|p| p.folder.as_str()));
+		offer_back(&shared);
+	}
 	// The system keeps this user's remote service running across updates:
 	// still on the build an install replaced, it would serve phones an older
 	// protocol and, on macOS, lack the Local Network approval that follows
@@ -1663,8 +1924,10 @@ fn run(
 			next_try = Instant::now() + shared.retry();
 			following = shared.waiting.is_some();
 			emit(status);
+			offer_back(&shared);
 		} else {
 			emit(settled(&store, install, &shared));
+			offer_back(&shared);
 		}
 	}
 }
@@ -1730,17 +1993,7 @@ fn fetch(
 	let offer = latest(base, &token, target(), from)?;
 	let mut shared = store.load();
 	let checked = now();
-	let wanted = offer.filter(|o| {
-		Some(o.release.commit.as_str()) != crate::commit()
-			&& shared
-				.installed
-				.as_ref()
-				.is_none_or(|i| i.release.id != o.release.id)
-			&& shared
-				.ready
-				.as_ref()
-				.is_none_or(|r| r.id != o.release.id || !store.root(&r.id).is_dir())
-	});
+	let wanted = offer.filter(|o| takes(store, &shared, &o.release));
 	// No patch yet but one coming, and one the signed manifest could vouch
 	// for: ask again soon rather than download the whole archive, for a
 	// while.
@@ -2003,7 +2256,8 @@ fn install_quitting(
 	Ok(None)
 }
 
-/// [`install`] into `install` from `store`.
+/// [`install`] into `install` from `store`, keeping the build it replaces to
+/// go back to ([`keep`]; the build kept before goes).
 fn install_ready(install: &Install, store: &Store) -> Result<Option<Release>, String> {
 	let _span = tracing::debug_span!("update_install").entered();
 	let _lock = store.state_lock().map_err(|e| e.to_string())?;
@@ -2020,13 +2274,24 @@ fn install_ready(install: &Install, store: &Store) -> Result<Option<Release>, St
 		store.save(&shared).map_err(|e| e.to_string())?;
 		return Ok(None);
 	};
-	swap(&pairs, now())?;
+	let at = now();
+	// The build on disk, to go back to.
+	let kept = keep(install, store, &shared, at);
+	if let Err(why) = swap(&pairs, at) {
+		if let Some(kept) = &kept {
+			let _ = remove(&store.kept().join(&kept.folder));
+		}
+		return Err(why);
+	}
 	let stamp = Stamp::of(&install.exe).ok_or_else(|| {
 		stencil_i18n::tr!("core.update.the_installed_executable_can_t_be_read").into_owned()
 	})?;
 	shared.ready = None;
 	shared.installed = Some(Installed { release: release.clone(), stamp });
+	shared.previous = kept;
+	shared.skipped = None;
 	store.prune(None);
+	store.sweep_kept(shared.previous.as_ref().map(|p| p.folder.as_str()));
 	store.save(&shared).map_err(|e| e.to_string())?;
 	tracing::info!("update installed");
 	Ok(Some(release))
@@ -2935,6 +3200,92 @@ pub(crate) mod tests {
 		assert_eq!(install_quitting(&install, &store, true).expect("on"), Some(release));
 		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new", "on");
 		assert_eq!(store.load().ready, None);
+	}
+
+	/// An install keeps the build it replaces; going back swaps that build in
+	/// again, once, and checks pass over the build it left while that is
+	/// still the newest.
+	#[cfg(unix)]
+	#[test]
+	fn going_back_reinstalls_the_kept_build_and_skips_the_one_it_left() {
+		use std::sync::atomic::Ordering;
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (name, bytes, install) = package(tmp.path(), "new");
+		let sha = hex::encode(&Sha256::digest(&bytes));
+		let (base, downloads) = serve(&name, bytes, &sha);
+		let store = Store { dir: tmp.path().join("updates") };
+		fs::create_dir_all(&store.dir).expect("mkdir");
+		// An earlier update installed the build on disk ("old").
+		let old = release("20260901-120000-0123456", "0123456789abcdef");
+		let stamp = Stamp::of(&install.exe).expect("stamp");
+		let installed = Installed { release: old.clone(), stamp };
+		store
+			.save(&Shared { installed: Some(installed), ..Shared::default() })
+			.expect("save");
+		assert_eq!(back(&store, &install, &store.load()), Back::default(), "nothing kept yet");
+
+		let new = release("20260930-120000-abcdef0", "abcdef0123456789");
+		check(&base, &Access::fixed("good"), &install, &store, &mut drop);
+		assert_eq!(install_ready(&install, &store).expect("install"), Some(new.clone()));
+		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
+		assert_eq!(back(&store, &install, &store.load()), Back {
+			previous: Some(old.clone()),
+			skipped:  None,
+		});
+
+		assert_eq!(go_back_to(&install, &store).expect("go back"), old);
+		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "old");
+		assert_eq!(store.load().installed.map(|i| i.release), Some(old));
+		assert_eq!(back(&store, &install, &store.load()), Back {
+			previous: None,
+			skipped:  Some(new),
+		});
+		assert!(go_back_to(&install, &store).is_err(), "one step back only");
+		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "old");
+		// The build it left is still the newest: no check downloads it again.
+		check(&base, &Access::fixed("good"), &install, &store, &mut drop);
+		assert_eq!(downloads.load(Ordering::SeqCst), 1);
+		assert_eq!(store.load().ready, None);
+	}
+
+	/// The way back is offered only to the installation it was kept for,
+	/// while its files are kept and the build that replaced it is on disk.
+	#[cfg(unix)]
+	#[test]
+	fn the_way_back_holds_only_while_the_build_it_left_is_on_disk() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (_, _, install) = package(tmp.path(), "new");
+		let store = Store { dir: tmp.path().join("updates") };
+		fs::create_dir_all(store.kept_root("1")).expect("mkdir");
+		let previous = Previous {
+			release: release("a", "aaaaaaaaaa"),
+			folder:  String::from("1"),
+			exe:     install.exe.clone(),
+		};
+		let stamp = Stamp::of(&install.exe).expect("stamp");
+		let shared = Shared {
+			installed: Some(Installed { release: release("b", "bbbbbbbbbb"), stamp }),
+			previous: Some(previous.clone()),
+			..Shared::default()
+		};
+		assert_eq!(way_back(&store, &install, &shared), Some(&previous));
+		let other = Install { exe: tmp.path().join("elsewhere/tern"), ..install.clone() };
+		assert_eq!(way_back(&store, &other, &shared), None, "another installation");
+		fs::remove_dir_all(store.kept()).expect("rm");
+		assert_eq!(way_back(&store, &install, &shared), None, "its files gone");
+		fs::create_dir_all(store.kept_root("1")).expect("mkdir");
+		fs::write(&install.exe, "reinstalled").expect("write");
+		assert_eq!(way_back(&store, &install, &shared), None, "another build over it");
+	}
+
+	#[test]
+	fn a_skipped_build_is_passed_over_until_a_newer_one_ships() {
+		let store = Store { dir: std::env::temp_dir().join("tern-update-unused") };
+		let skipped = release("b", "bbbbbbbbbb");
+		let shared = Shared { skipped: Some(skipped.clone()), ..Shared::default() };
+		assert!(!takes(&store, &shared, &skipped));
+		assert!(takes(&store, &shared, &release("c", "cccccccccc")));
+		assert!(takes(&store, &Shared::default(), &skipped));
 	}
 
 	#[cfg(unix)]

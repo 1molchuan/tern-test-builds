@@ -63,6 +63,8 @@ shot account-picture
 | `update installed` | Shows a build already installed by another window. |
 | `update failed <message>` | Shows an update failure. |
 | `update unsupported <message>` | Shows why updates are unavailable. |
+| `update back` | Shows an up-to-date status with an earlier build to go back to. |
+| `update skipped` | Shows an up-to-date status that skips the build you went back from. |
 
 These commands are unavailable on iOS. They replace the displayed status
 without checking the network or downloading or installing anything. Each
