@@ -27,6 +27,7 @@ web-time.workspace = true
 stencil-cfg.workspace = true
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+libc.workspace = true
 objc2-quartz-core.workspace = true
 
 # naga translates the WGSL shaders for every API but the browser's, which

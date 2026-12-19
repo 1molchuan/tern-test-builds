@@ -5,16 +5,17 @@ use std::{
 	fmt,
 	ptr::NonNull,
 	sync::{
-		Arc,
+		Arc, Once,
 		atomic::{AtomicU64, Ordering},
 	},
+	time::{Duration, Instant},
 };
 
 use block2::RcBlock;
 use objc2::{rc::autoreleasepool, runtime::ProtocolObject};
 use objc2_foundation::{NSError, NSUnderlyingErrorKey};
 use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus};
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 
 use super::{Obj, device::Shared, stopwatch::Stamped, surface::PendingPresent};
 
@@ -29,6 +30,50 @@ static COMMITTED: AtomicU64 = AtomicU64::new(0);
 /// drawing and present. Cheap enough to poll every frame.
 pub fn committed_command_buffers() -> u64 {
 	COMMITTED.load(Ordering::Relaxed)
+}
+
+/// Command buffers committed and not completed, on every device of the
+/// process, which its exit waits out ([`settle_at_exit`]).
+static IN_FLIGHT: Mutex<u64> = Mutex::new(0);
+/// Notified as [`IN_FLIGHT`] drops to none.
+static SETTLED: Condvar = Condvar::new();
+
+/// Longest a process's exit waits for its GPU work: past it, the work is
+/// hung and the exit goes ahead.
+const EXIT_WAIT: Duration = Duration::from_secs(2);
+
+/// Counts a command buffer about to be committed, the first time making
+/// the process's exit wait for those in flight.
+fn enter_flight() {
+	static AT_EXIT: Once = Once::new();
+	AT_EXIT.call_once(|| {
+		// SAFETY: `settle_at_exit` is an `extern "C" fn()` that never
+		// unwinds (it only locks and waits).
+		unsafe { libc::atexit(settle_at_exit) };
+	});
+	*IN_FLIGHT.lock() += 1;
+}
+
+/// A counted command buffer completed.
+fn leave_flight() {
+	let mut in_flight = IN_FLIGHT.lock();
+	*in_flight -= 1;
+	if *in_flight == 0 {
+		SETTLED.notify_all();
+	}
+}
+
+/// Waits, up to [`EXIT_WAIT`], for the command buffers in flight as the
+/// process exits. On a macOS guest's paravirtual GPU, a process ending
+/// with work still running fails the command buffers other processes run
+/// meanwhile ("Caused GPU Hang") and then ignores their submissions
+/// ("Ignored (for causing prior/excessive GPU errors)"): their frames come
+/// back blank. Metal completes buffers on its own threads, which run on
+/// through the exit.
+extern "C" fn settle_at_exit() {
+	let deadline = Instant::now() + EXIT_WAIT;
+	let mut in_flight = IN_FLIGHT.lock();
+	while *in_flight > 0 && !SETTLED.wait_until(&mut in_flight, deadline).timed_out() {}
 }
 
 /// What a committed command buffer settles once it completed.
@@ -73,6 +118,7 @@ pub(super) fn commit(
 	// while it may run.
 	let busy = shared.quiet.busy();
 	let serial = flight.enter();
+	enter_flight();
 	let pending = Mutex::new(Some((Arc::clone(shared), done, busy)));
 	let handler = RcBlock::new(move |buffer: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
 		let Some((shared, done, busy)) = pending.lock().take() else {
@@ -95,6 +141,7 @@ pub(super) fn commit(
 		shared.release_command_buffer();
 		drop(shared);
 		flight.leave(serial);
+		leave_flight();
 	});
 	// SAFETY: the buffer is not committed yet, and Metal copies the block
 	// (retaining it) and calls it once, with the buffer.
