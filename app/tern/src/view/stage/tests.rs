@@ -291,6 +291,59 @@ fn waking(app: &Tern, id: u64) -> bool {
 	app.session.pane(id).expect("the pane").waking
 }
 
+/// A sleeping pane on screen that wakes swaps its frozen transcript for
+/// its program's live one in place: the transcript never empties to fill
+/// in and fade back.
+#[test]
+fn a_woken_pane_keeps_its_transcript_on_screen() {
+	let Asleep { mut app, pane, client, .. } = asleep();
+	let mut t = 16.66;
+	for _ in 0..30 {
+		t += 8.33;
+		frame_at(&mut app, t);
+	}
+	let root = app.stage.pane_root(pane).expect("its view");
+	assert!(!filling(&app.ui, root), "asleep, the transcript shows");
+	let blocks = |app: &Tern| {
+		app.ui
+			.query_all(".sf-main > [data-id]")
+			.map_or(0, |els| els.len())
+	};
+	assert!(blocks(&app) > 0, "asleep, its blocks are mounted");
+	let native = crate::session::hosts::native(pane);
+	client.replay(wire::Reply::Waking { pane: native, instance: 1 });
+	app.session.poll();
+	let lenses = std::sync::Arc::new(tern_lens::Registry::default());
+	let config = crate::profile::config(stencil_term::Theme::default(), 1000, lenses);
+	let mut live = stencil_term::Screen::with_config(80, 24, config);
+	live.set_surface_env(stencil_term::SurfaceEnv {
+		enabled: true,
+		..stencil_term::SurfaceEnv::default()
+	});
+	live.feed(&chat_surface(10));
+	client.replay(wire::Reply::Snapshot {
+		pane:       native,
+		cols:       80,
+		rows:       24,
+		exited:     None,
+		keep_open:  false,
+		screen:     live.save().into(),
+		instance:   1,
+		restart_id: 0,
+	});
+	app.session.poll();
+	app.render();
+	for n in 0..20 {
+		t += 8.33;
+		frame_at(&mut app, t);
+		let p = app.session.pane(pane).expect("the pane");
+		assert!(!p.hibernated, "the live screen installed");
+		let root = app.stage.pane_root(pane).expect("its view");
+		assert!(!filling(&app.ui, root), "frame {n} after the wake hid the transcript");
+		assert!(blocks(&app) > 0, "frame {n} after the wake emptied the transcript");
+	}
+}
+
 /// A sleeping pane out of sight lets its terminal go and is never warmed
 /// up; back in sight its tail and dock are rebuilt from what its daemon
 /// showed, and a new size reflows it here without waking it.

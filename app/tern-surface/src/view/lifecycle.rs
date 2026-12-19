@@ -1014,7 +1014,16 @@ impl View {
 	fn follow_doc(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let now = doc.epoch().instance();
 		if self.read.is_some_and(|instance| instance != now) && self.crash.is_none() {
-			self.remount(ui);
+			// A transcript already showing (a pane that woke, a reconnect)
+			// takes its window at once, as a new conversation does, rather
+			// than hiding to fill in and fading back.
+			let shown = {
+				let st = self.st.borrow();
+				!st.transcript.fill.hidden && !ui.mounted_items(st.regions[0]).is_empty()
+			};
+			if self.remount(ui) && shown {
+				self.st.borrow_mut().transcript.fill.replacing = true;
+			}
 		}
 		self.read = Some(now);
 	}
