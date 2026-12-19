@@ -186,11 +186,16 @@ static ARGMAX: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
 	}
 });
 
-/// Initial buffer size for `KERN_PROCARGS2` reads before growing to [`ARGMAX`].
+/// Initial buffer size for `KERN_PROCARGS2` reads before growing towards
+/// [`ARGMAX`].
 #[cfg(target_os = "macos")]
 const PROCARGS_INIT: usize = 8192;
 
 /// Its arguments and environment from `KERN_PROCARGS2` ([`split_procargs`]).
+/// A buffer shorter than the process's argument area is not refused
+/// (`ENOMEM`): the kernel fills it with the area's last bytes, the argument
+/// count and arguments cut off. So an answer that fills the buffer is read
+/// again into one a byte longer than the size the kernel asks for.
 #[cfg(target_os = "macos")]
 fn procargs(pid: u32) -> Option<(Vec<String>, Vec<String>)> {
 	std::thread_local! {
@@ -217,17 +222,33 @@ fn procargs(pid: u32) -> Option<(Vec<String>, Vec<String>)> {
 					0,
 				)
 			};
-			if rc == 0 {
-				return split_procargs(&buf[..len.min(buf.len())]);
+			if rc != 0 {
+				return None;
 			}
 			let argmax = *ARGMAX;
-			if std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOMEM)
-				&& buf.len() < argmax
-			{
-				buf.resize(argmax, 0);
-				continue;
+			if len < buf.len() || buf.len() >= argmax {
+				return split_procargs(&buf[..len.min(buf.len())]);
 			}
-			return None;
+			let mut need = 0;
+			// SAFETY: without a buffer the kernel only stores the size of the
+			// whole answer in `need`.
+			let rc = unsafe {
+				libc::sysctl(
+					mib.as_mut_ptr(),
+					3,
+					std::ptr::null_mut(),
+					&raw mut need,
+					std::ptr::null_mut(),
+					0,
+				)
+			};
+			if rc != 0 {
+				return None;
+			}
+			// Longer than any whole answer, so a full one is cut (the process
+			// became one with more arguments since the size was asked).
+			let longer = need.saturating_add(1).clamp(buf.len() + 1, argmax);
+			buf.resize(longer, 0);
 		}
 	})
 }
