@@ -9,17 +9,21 @@ use super::*;
 #[cfg(native)]
 pub(in crate::canvas) struct Job {
 	/// The batch's position in submission order.
-	pub(in crate::canvas) slot:   usize,
+	pub(in crate::canvas) slot:     usize,
 	/// The canvases in submission order.
-	pub(in crate::canvas) tasks:  Vec<Task>,
+	pub(in crate::canvas) tasks:    Vec<Task>,
 	/// Shared resources placed by the serial prepass.
-	pub(in crate::canvas) sh:     Arc<Shared>,
+	pub(in crate::canvas) sh:       Arc<Shared>,
 	/// The views published before the level began.
-	pub(in crate::canvas) views:  FragViews,
+	pub(in crate::canvas) views:    FragViews,
 	/// The device the batch records for.
-	pub(in crate::canvas) device: gpu::Device,
+	pub(in crate::canvas) device:   gpu::Device,
 	/// Start timestamp for the first batch, if not yet written.
-	pub(in crate::canvas) stamp:  Option<Stamp>,
+	pub(in crate::canvas) stamp:    Option<Stamp>,
+	/// Where the batch's recorders encode their passes: matching the frame's
+	/// encoding lets Metal fuse worker passes into the frame's one command
+	/// buffer.
+	pub(in crate::canvas) encoding: Encoding,
 }
 
 /// One canvas in a planning batch and the space for its result.
@@ -224,7 +228,10 @@ impl Batch {
 				self.ready.wait(&mut pending);
 				continue;
 			};
-			let done = MutexGuard::unlocked(&mut pending, || job.run(Encoding::Here));
+			let done = MutexGuard::unlocked(&mut pending, || {
+				let encoding = job.encoding;
+				job.run(encoding)
+			});
 			self.finish(&mut pending, done);
 		}
 	}
@@ -284,7 +291,7 @@ impl Job {
 	/// recorder so a panicking canvas can be dropped on its own. The
 	/// shared state and published views are dropped before this returns.
 	fn run(self, encoding: Encoding) -> Done {
-		let Self { slot, mut tasks, sh, views, device, mut stamp } = self;
+		let Self { slot, mut tasks, sh, views, device, mut stamp, .. } = self;
 		let none = FragViews::default();
 		let mut access = Access::Read(&sh);
 		for Task { id, frag, recording, encoded } in &mut tasks {

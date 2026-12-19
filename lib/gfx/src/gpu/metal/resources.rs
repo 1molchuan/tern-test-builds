@@ -22,22 +22,25 @@ use crate::gpu::types::{
 /// A texture, which is also its own view. Cloning shares it.
 #[derive(Clone, Debug)]
 pub struct Texture {
-	raw:    Obj<ProtocolObject<dyn MTLTexture>>,
-	format: Format,
+	raw:          Obj<ProtocolObject<dyn MTLTexture>>,
+	format:       Format,
 	/// Width and height of mip 0, layers and mips: what copies and writes
 	/// are checked against.
-	size:   [u32; 2],
-	layers: u32,
-	mips:   u32,
+	size:         [u32; 2],
+	layers:       u32,
+	mips:         u32,
 	/// The device whose writes land in place (shared storage), if any.
-	owner:  Option<Arc<Quiet>>,
+	owner:        Option<Arc<Quiet>>,
+	/// Shared storage the CPU can read directly with `getBytes:` once the
+	/// GPU finished rendering into it (backdrop sense rows on Apple GPUs).
+	cpu_readable: bool,
 }
 
 impl Texture {
 	/// A texture of a drawable: one layer, one mip.
 	pub(super) fn from_raw(raw: Obj<ProtocolObject<dyn MTLTexture>>, format: Format) -> Self {
 		let size = [raw.width() as u32, raw.height() as u32];
-		Self { raw, format, size, layers: 1, mips: 1, owner: None }
+		Self { raw, format, size, layers: 1, mips: 1, owner: None, cpu_readable: false }
 	}
 
 	/// Whether the `size` texels from `at` of mip `mip` lie inside it, in
@@ -104,6 +107,35 @@ impl Texture {
 			let start = y as usize * stride;
 			replace(y, 1, &texels[start..start + row], row);
 		}
+	}
+
+	/// Whether the CPU can read texels straight out of shared storage without
+	/// staging a blit command buffer ([`Self::read_direct`]).
+	pub(super) const fn cpu_readable(&self) -> bool {
+		self.cpu_readable
+	}
+
+	/// Reads `width`×`height` texels from (`x`, `y`) of mip 0 directly from
+	/// shared storage after GPU work writing it has completed.
+	pub(super) fn read_direct(&self, [x, y, width, height]: [u32; 4]) -> Vec<u8> {
+		let row = width as usize * self.format.texel_bytes() as usize;
+		let mut texels = vec![0u8; row * height as usize];
+		let region = MTLRegion {
+			origin: MTLOrigin { x: x as usize, y: y as usize, z: 0 },
+			size:   MTLSize { width: width as usize, height: height as usize, depth: 1 },
+		};
+		// SAFETY: `self` has shared storage, GPU writes completed before this
+		// call, `region` lies inside mip 0 (caller checked `holds`), and
+		// `texels` holds `height` rows of `row` bytes.
+		unsafe {
+			self.raw.getBytes_bytesPerRow_fromRegion_mipmapLevel(
+				NonNull::from(texels.as_mut_slice()).cast(),
+				row,
+				region,
+				0,
+			);
+		}
+		texels
 	}
 
 	/// Its texel format.
@@ -273,9 +305,19 @@ pub(super) fn texture(shared: &Shared, desc: &TextureDesc<'_>) -> Result<Texture
 		&& !desc.uses.contains(Uses::TARGET)
 		&& desc.samples == 1
 		&& !desc.format.is_depth();
+	// Readback-only render targets (backdrop sense rows: `TARGET | COPY_SRC`,
+	// never sampled or uploaded) stay tiny and never benefit from private
+	// compression; on unified-memory Apple GPUs, shared storage lets
+	// `read_texture` read them directly after the frame completes without
+	// submitting a separate blit command buffer to the GPU.
+	let cpu_readable = !memoryless
+		&& shared.cpu_textures
+		&& desc.uses == (Uses::TARGET | Uses::COPY_SRC)
+		&& desc.samples == 1
+		&& !desc.format.is_depth();
 	raw_desc.setStorageMode(if memoryless {
 		MTLStorageMode::Memoryless
-	} else if in_place {
+	} else if in_place || cpu_readable {
 		MTLStorageMode::Shared
 	} else {
 		MTLStorageMode::Private
@@ -296,12 +338,13 @@ pub(super) fn texture(shared: &Shared, desc: &TextureDesc<'_>) -> Result<Texture
 		raw.setLabel(Some(&label));
 	}
 	Ok(Texture {
-		raw:    Obj(raw),
+		raw: Obj(raw),
 		format: desc.format,
-		size:   desc.size,
+		size: desc.size,
 		layers: desc.layers.unwrap_or(1),
-		mips:   desc.mips,
-		owner:  in_place.then(|| Arc::clone(&shared.quiet)),
+		mips: desc.mips,
+		owner: in_place.then(|| Arc::clone(&shared.quiet)),
+		cpu_readable,
 	})
 }
 
@@ -354,7 +397,15 @@ pub(super) fn iosurface_texture(
 	if let Some(label) = super::label(label) {
 		raw.setLabel(Some(&label));
 	}
-	Ok(Texture { raw: Obj(raw), format: Format::Bgra8, size, layers: 1, mips: 1, owner: None })
+	Ok(Texture {
+		raw: Obj(raw),
+		format: Format::Bgra8,
+		size,
+		layers: 1,
+		mips: 1,
+		owner: None,
+		cpu_readable: false,
+	})
 }
 
 /// A sampler as `desc` describes it.

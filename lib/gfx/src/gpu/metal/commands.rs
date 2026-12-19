@@ -683,6 +683,41 @@ impl Commands {
 		self.done.staged = staged;
 	}
 
+	/// Appends a deferred recorder's calls into this recorder's command
+	/// buffer so one frame's uploads, worker passes, root passes and present
+	/// submit in a single Metal command buffer. Call only when
+	/// `next.can_prepend_uploads(&self.shared)` holds.
+	pub(super) fn append_deferred(&mut self, mut next: Self) {
+		debug_assert!(next.can_prepend_uploads(&self.shared));
+		self.encode_recording();
+		self.end_pass_encoder();
+		self.end_blit();
+		let Some(mut recorded) = next.deferred.take() else {
+			return;
+		};
+		let next_held = std::mem::take(&mut next.done.held);
+		let remap: SmallVec<[usize; 8]> = next_held
+			.into_iter()
+			.map(|slab| self.done.hold(&slab))
+			.collect();
+		for slab in &mut recorded.slabs {
+			*slab = remap[*slab];
+		}
+		self
+			.done
+			.staged
+			.extend(std::mem::take(&mut next.done.staged));
+		self
+			.done
+			.stamps
+			.extend(std::mem::take(&mut next.done.stamps));
+		if !recorded.ops.is_empty() {
+			let _span = tracing::trace_span!("metal_encode_recording").entered();
+			recorded.encode(self);
+		}
+		self.shared.recordings.give(recorded);
+	}
+
 	/// Its command buffer with all encoders closed, or none for no work.
 	pub(super) fn finish(mut self) -> Option<(Obj<ProtocolObject<dyn MTLCommandBuffer>>, Done)> {
 		self.encode_recording();
@@ -1176,6 +1211,112 @@ mod tests {
 		metal::Device,
 		types::{Format, Load, PassDesc, Store, TextureDesc, Uses},
 	};
+
+	/// When multiple deferred recorders hold distinct stream slabs, fusing
+	/// them into one command buffer must remap each recorder's slab indices
+	/// rather than reading from the earlier recorder's slab.
+	#[test]
+	fn fused_deferred_recordings_preserve_each_recorders_stream_slabs() {
+		autoreleasepool(|_| {
+			use crate::gpu::{
+				backend::Stream as _,
+				types::{
+					Bind, BufferUses, Cull, Entry, EntryKind, LayoutDesc, PipelineDesc, Source, Stages,
+					Topology,
+				},
+			};
+			let raw = MTLCreateSystemDefaultDevice().expect("a Metal device");
+			let device = Device::open(&raw, Arc::new(Faults::default())).unwrap();
+			let target = device
+				.texture(&TextureDesc::new(
+					"target",
+					Format::Rgba8,
+					[2, 1],
+					Uses::TARGET | Uses::COPY_SRC,
+				))
+				.unwrap();
+			let wgsl = "
+				@group(0) @binding(0) var<uniform> color: vec4<f32>;
+				@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+					var p = array<vec2<f32>, 3>(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+					return vec4(p[i], 0.0, 1.0);
+				}
+				@fragment fn fs() -> @location(0) vec4<f32> { return color; }
+			";
+			let shader = device.shader("solid", wgsl).unwrap();
+			let layout = device
+				.layout(&LayoutDesc {
+					label:  "solid",
+					groups: &[&[Entry {
+						binding: 0,
+						stages:  Stages::Fragment,
+						kind:    EntryKind::Uniform { size: 16, dynamic: false },
+					}]],
+				})
+				.unwrap();
+			let pipeline = device
+				.pipeline(&PipelineDesc {
+					label:             "solid",
+					layout:            &layout,
+					shader:            &shader,
+					vertex:            "vs",
+					fragment:          "fs",
+					constants:         &[],
+					buffers:           &[],
+					topology:          Topology::Triangles,
+					cull:              Cull::None,
+					format:            Format::Rgba8,
+					blend:             None,
+					depth:             None,
+					samples:           1,
+					alpha_to_coverage: false,
+				})
+				.unwrap();
+			let mut stream_a = device.stream("a", 16, BufferUses::UNIFORM).unwrap();
+			stream_a
+				.write(16, |dst| dst.copy_from_slice(bytemuck::cast_slice(&[1.0_f32, 0.0, 0.0, 1.0])))
+				.unwrap();
+			let bind_a = device
+				.bindings(&layout, 0, &[Bind::Buffer {
+					source: Source::Stream(&stream_a),
+					offset: 0,
+					size:   16,
+				}])
+				.unwrap();
+			let mut stream_b = device.stream("b", 16, BufferUses::UNIFORM).unwrap();
+			stream_b
+				.write(16, |dst| dst.copy_from_slice(bytemuck::cast_slice(&[0.0_f32, 1.0, 0.0, 1.0])))
+				.unwrap();
+			let bind_b = device
+				.bindings(&layout, 0, &[Bind::Buffer {
+					source: Source::Stream(&stream_b),
+					offset: 0,
+					size:   16,
+				}])
+				.unwrap();
+			let mut a = device.recorded_commands();
+			a.begin_pass(&PassDesc::new("a", &target, Load::Load));
+			a.viewport(crate::Rect::new(0.0, 0.0, 2.0, 1.0));
+			a.scissor([0, 0, 1, 1]);
+			a.pipeline(&pipeline);
+			a.bind(0, &bind_a, &[]);
+			a.draw(0..3, 0..1);
+			a.end_pass();
+			let mut b = device.recorded_commands();
+			b.begin_pass(&PassDesc::new("b", &target, Load::Load));
+			b.viewport(crate::Rect::new(0.0, 0.0, 2.0, 1.0));
+			b.scissor([1, 0, 1, 1]);
+			b.pipeline(&pipeline);
+			b.bind(0, &bind_b, &[]);
+			b.draw(0..3, 0..1);
+			b.end_pass();
+			let before = crate::gpu::metal::committed_command_buffers();
+			device.submit([a, b], None).unwrap();
+			assert_eq!(crate::gpu::metal::committed_command_buffers() - before, 1);
+			let texels = device.read_texture(&target, [0, 0, 2, 1]).unwrap();
+			assert_eq!(texels, [255, 0, 0, 255, 0, 255, 0, 255]);
+		});
+	}
 
 	#[test]
 	fn a_submitted_window_recording_hands_its_storage_to_the_next() {

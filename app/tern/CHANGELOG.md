@@ -48,6 +48,7 @@ versions (`src/changelog.rs`).
 - Tern could freeze for seconds the first time it showed glass or an SVG filter effect after an update, especially on Intel Macs
 - Tern could freeze for seconds when moving a window to another display or while the graphics card or window server was busy
 - Quitting or Restart to Update could leave Tern running when a dialog was open
+- Scrolling on high-refresh displays could drop more refreshes than necessary due to extra GPU submissions and backdrop readback copies
 
 #### Linux
 

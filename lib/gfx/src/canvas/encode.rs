@@ -64,7 +64,7 @@ impl Canvas {
 			}
 			vacant = Some(slot);
 		}
-		let row = SenseTarget::new(create_target(&self.device, &sh.pipes, width, 1));
+		let row = SenseTarget::new(create_sense_target(&self.device, &sh.dummy, width));
 		// A stalled reader must not grow the cache; let this row go after
 		// readback if all cached rows are still in flight.
 		if let Some(slot) = vacant

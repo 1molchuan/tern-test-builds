@@ -744,9 +744,8 @@ impl backend::Device<Metal> for Device {
 			// commit: a staged write lands after the whole submission, never
 			// between two of its recorders.
 			let _busy = shared.quiet.busy();
-			let mut commands = commands.into_iter().filter(Commands::has_work).peekable();
+			let mut commands = commands.into_iter().filter(Commands::has_work);
 			let mut first = commands.next();
-			let has_tail = first.is_some() && commands.peek().is_some();
 			let mut upload_order = {
 				let order = shared.upload_order.lock();
 				let batch = shared.uploads.lock().take();
@@ -762,25 +761,26 @@ impl backend::Device<Metal> for Device {
 					(None, _) => None,
 				}
 			};
-			let mut last = first.and_then(Commands::finish);
-			if has_tail {
-				if let Some(order) = upload_order.take() {
-					// Queue the fused batch before encoding any further
-					// recorders or advancing the caller's iterator.
-					if let Some((buffer, done)) = last.take() {
-						done::commit(shared, &buffer, done);
-					}
-					drop(order);
-				}
-				// The last command buffer carries the present.
-				for commands in commands {
-					if let Some(next) = commands.finish()
-						&& let Some((buffer, done)) = last.replace(next)
-					{
-						done::commit(shared, &buffer, done);
+			let last = if let Some(mut head) = first {
+				// Fuse every following deferred recorder into the same Metal
+				// command buffer so parallel fragment planners and root passes
+				// do not multiply IOKit command-buffer submits or scheduling
+				// latency.
+				for next in commands {
+					if next.can_prepend_uploads(shared) {
+						head.append_deferred(next);
+					} else {
+						if let Some((buffer, done)) = head.finish() {
+							done::commit(shared, &buffer, done);
+						}
+						upload_order.take();
+						head = next;
 					}
 				}
-			}
+				head.finish()
+			} else {
+				None
+			};
 			let Some(drawable) = present else {
 				if let Some((buffer, done)) = last {
 					done::commit(shared, &buffer, done);
@@ -816,6 +816,12 @@ impl backend::Device<Metal> for Device {
 					"error.a_readback_of_past_the_texture",
 					rect = format!("{:?}", rect)
 				)));
+			}
+			if texture.cpu_readable() {
+				// Wait only for work already submitted on this queue (never a
+				// new blit command buffer on the GPU).
+				shared.flight.wait_prefix();
+				return Ok(texture.read_direct(rect));
 			}
 			let texel = texture.format().texel_bytes() as usize;
 			let row = width as usize * texel;
@@ -892,7 +898,7 @@ mod tests {
 
 	use super::{Device, READBACK_KEEP};
 	use crate::gpu::{
-		backend::Device as _,
+		backend::{Commands as _, Device as _},
 		faults::Faults,
 		types::{BufferDesc, BufferUses, Format, TextureDesc, TextureWrite, Uses},
 	};
@@ -920,6 +926,43 @@ mod tests {
 		let read = device.read_texture(&texture, [0, 0, size, size]).unwrap();
 		assert_eq!(read, texels, "a {size}x{size} readback reads its own texels");
 		read
+	}
+
+	/// Readback-only targets (`TARGET | COPY_SRC`, as backdrop sense rows
+	/// use) read straight out of shared storage on Apple GPUs without
+	/// submitting a blit command buffer.
+	#[test]
+	fn readback_only_target_reads_without_submitting_a_blit_buffer() {
+		autoreleasepool(|_| {
+			let raw = MTLCreateSystemDefaultDevice().expect("a Metal device");
+			let device = Device::open(&raw, Arc::new(Faults::default())).unwrap();
+			let target = device
+				.texture(&TextureDesc::new(
+					"sense",
+					Format::Rgba8,
+					[2, 1],
+					Uses::TARGET | Uses::COPY_SRC,
+				))
+				.unwrap();
+			let mut commands = device.recorded_commands();
+			commands.begin_pass(&crate::gpu::types::PassDesc::new(
+				"clear",
+				&target,
+				crate::gpu::types::Load::Clear(stencil_color::PremulRgba([1.0, 0.5, 0.0, 1.0])),
+			));
+			commands.end_pass();
+			device.submit([commands], None).unwrap();
+			let before = crate::gpu::metal::committed_command_buffers();
+			let texels = device.read_texture(&target, [0, 0, 2, 1]).unwrap();
+			if device.shared.cpu_textures {
+				assert_eq!(
+					crate::gpu::metal::committed_command_buffers() - before,
+					0,
+					"direct shared readback must not commit a blit command buffer"
+				);
+			}
+			assert_eq!(texels, [255, 128, 0, 255, 255, 128, 0, 255]);
+		});
 	}
 
 	#[test]

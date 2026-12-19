@@ -851,6 +851,7 @@ impl Fragments {
 				views: views.clone(),
 				device: device.clone(),
 				stamp: stamp.take().cloned(),
+				encoding: out.encoding,
 			});
 		}
 		// Popped from the back: the lowest slots start first.

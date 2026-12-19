@@ -946,6 +946,68 @@ fn emit_segs_flushes_open_pass_on_touch_and_overwrite() {
 	assert!(matches!(&out[2], Op::Pass { clear: None, draws, .. } if draws.len() == 1));
 }
 
+/// When a backdrop batch runs several groups (e.g. multiple glass/blur
+/// surfaces with different filter chains), retargeting a group's final pass
+/// directly into its backdrop atlas must free its unused pool slot for the
+/// next group instead of leaking a busy slot per group.
+#[test]
+fn retargeted_backdrop_group_reuses_its_unused_output_slot() {
+	let gpu = test_gpu::device().expect("GPU device");
+	let mut renderer = Renderer::new(&gpu);
+	let make = |bg: Rgba| {
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		scene.fill(Rect::new(0.0, 0.0, 200.0, 200.0), Radii::ZERO, &Paint::Solid(bg));
+		// Two layers with distinct filter chains (same blur radius and margin,
+		// different saturation) force two separate BackdropGroups of identical
+		// bucket extent in one flush_backdrops batch.
+		for (i, sat) in [(0, 1.1_f32), (1, 1.3_f32)] {
+			let r = Rect::new(10.0 + i as f32 * 70.0, 10.0, 50.0, 50.0);
+			let mut layer = Layer::new(r);
+			layer.backdrop = vec![Filter::Blur(4.0), Filter::Saturate(sat)];
+			layer.backdrop_shape = Some((r, Radii::ZERO));
+			scene.push_layer(layer);
+			scene.fill(r, Radii::ZERO, &Paint::Solid(Rgba::new(0.0, 0.0, 0.0, 0.2)));
+			scene.pop_layer();
+		}
+		scene
+	};
+	renderer.render_offscreen(&gpu, &make(Rgba::WHITE), &mut NoGlyphs, 200, 200, 1.0, Rgba::BLACK);
+	let img = renderer.offscreen_texels(&gpu);
+	assert_eq!(img.len(), 200 * 200 * 4);
+	let cold_created = renderer.frame_timings().created;
+	// 1 frame target + 1 MSAA shadow + 2 cached layer rasters + 2 backdrop
+	// atlases + 2 reusable ping-pong scratch targets = 8 (without releasing
+	// intermediates across groups and stealing the retargeted output slot,
+	// each group allocates its own scratch chain + a redundant atlas target).
+	assert!(cold_created <= 8, "retargeted backdrop groups leaked targets: {cold_created}");
+	renderer.render_offscreen(
+		&gpu,
+		&make(Rgba::new(0.8, 0.2, 0.2, 1.0)),
+		&mut NoGlyphs,
+		200,
+		200,
+		1.0,
+		Rgba::BLACK,
+	);
+	let img2 = renderer.offscreen_texels(&gpu);
+	assert_ne!(img, img2);
+	// Frame 2 replaces both cached backdrop atlases while Frame 1's atlases
+	// stay live until `end_frame` frees them; from Frame 3 on, the pool holds
+	// the full steady-state working set and creates zero targets.
+	renderer.render_offscreen(
+		&gpu,
+		&make(Rgba::new(0.2, 0.8, 0.2, 1.0)),
+		&mut NoGlyphs,
+		200,
+		200,
+		1.0,
+		Rgba::BLACK,
+	);
+	let img3 = renderer.offscreen_texels(&gpu);
+	assert_ne!(img2, img3);
+	assert_eq!(renderer.frame_timings().created, 0, "cold created {cold_created}");
+}
+
 #[test]
 fn emit_segs_places_clear_pass_before_target_touch_or_at_end() {
 	let extent = [32, 32];

@@ -116,7 +116,7 @@ use crate::{
 	memory::{CanvasMemory, FragmentMemory},
 	renderer::{
 		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, Raster, SLOT, Shared, SharedRef,
-		TARGET_FORMAT, Target, Tex, create_target, shared_mut,
+		TARGET_FORMAT, Target, Tex, create_sense_target, create_target, shared_mut,
 	},
 	scene::{Cmd, Fragment, FragmentId, ImageId, Scene},
 	timing::Stamp,

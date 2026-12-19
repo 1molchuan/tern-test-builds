@@ -614,6 +614,9 @@ impl Canvas {
 				ops.push(Op::Extract { target: Tex::Sense, extent: [last + 2, 1], src, slots: sense });
 			}
 			if filters.is_empty() && !keep {
+				if let Some(composed) = source {
+					self.release(composed);
+				}
 				// Only sensed: nothing to filter or composite. The entries say
 				// the backdrop under each region was sensed as it is.
 				for j in &jobs {
@@ -657,20 +660,61 @@ impl Canvas {
 			// Only a group of one can hold a displacement (placed per layer).
 			let space = at_slot(&jobs[0], &slots[0]);
 			let missing_before = self.bufs.missing;
-			let out = self.apply_filters(
-				cx, sh, scale, tmp, ext, &filters, true, &space, &glass, &mut ops, false,
-			);
+			// Within one backdrop batch, every group's passes land in `ops` in
+			// planning order and execute as one atomic `Seg::Ops` block before
+			// any later draw in `surf.segs` can read them. Releasing a filter
+			// intermediate once its last reader is planned (while `surfaces.hold`
+			// is 0) lets later passes and later groups in the same batch reuse
+			// the same scratch textures instead of allocating a fresh chain per
+			// backdrop group.
+			let out = self
+				.apply_filters(cx, sh, scale, tmp, ext, &filters, true, &space, &glass, &mut ops, true);
+			if let Some(composed) = source {
+				self.release(composed);
+			}
+			if out != tmp {
+				self.release(tmp);
+			}
 			let complete = self.bufs.missing == missing_before;
 			if !complete {
 				surf.missing = true;
 			}
-			let target = self.take_target(sh, device, ext[0], ext[1]);
+			let retargeted = retarget_last(&mut ops, out, Tex::Backdrop(atlas));
+			// If `retarget_last` redirected the final pass straight into the
+			// backdrop atlas, `out` was never written or read by this group.
+			// When no earlier op in the frame references it either, move its
+			// target straight into the backdrop atlas (avoiding a redundant
+			// pool/recycler miss); otherwise release it for later groups.
+			let target = if retargeted
+				&& let Tex::Pool(slot) = out
+				&& !ops.iter().any(|op| op_touches(op, out))
+				&& !self.bufs.ops.iter().any(|op| op_touches(op, out))
+				&& !surf.segs.iter().any(|seg| match seg {
+					Seg::Ops(seg_ops) => seg_ops.iter().any(|op| op_touches(op, out)),
+					Seg::Draws(draws) => draws.iter().any(|d| d.tex == out),
+				})
+				&& let Some(mut t) = self.targets.pool.get_mut(slot).and_then(Option::take)
+			{
+				t.busy = true;
+				t.used = frame;
+				t
+			} else {
+				if retargeted
+					&& let Tex::Pool(slot) = out
+					&& !ops.iter().any(|op| op_touches(op, out))
+					&& let Some(Some(t)) = self.targets.pool.get_mut(slot)
+				{
+					t.busy = false;
+				}
+				self.take_target(sh, device, ext[0], ext[1])
+			};
 			self
 				.caches
 				.backdrop_atlases
 				.insert(atlas, BackdropAtlas { target, ext, used: frame });
-			if !retarget_last(&mut ops, out, Tex::Backdrop(atlas)) {
+			if !retargeted {
 				ops.push(Op::Copy { src: out, dst: Tex::Backdrop(atlas), extent: ext });
+				self.release(out);
 			}
 			self.timings.backdrops += jobs.len() as u32;
 			for (j, slot) in jobs.iter().zip(&slots) {

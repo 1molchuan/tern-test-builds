@@ -2661,6 +2661,19 @@ pub fn create_target(device: &gpu::Device, pipes: &Pipelines, w: u32, h: u32) ->
 	Target { texture, bind, w, h, busy: false, named: 0, used: 0 }
 }
 
+/// A `w x 1` readback-only render target for backdrop sensing (`Tex::Sense`):
+/// never sampled as a texture or uploaded to, so unified-memory GPUs can keep
+/// it in shared storage and read it directly without a GPU blit command buffer.
+pub fn create_sense_target(device: &gpu::Device, dummy: &Target, w: u32) -> Target {
+	let texture = device.texture(&TextureDesc::new(
+		"stencil sense",
+		TARGET_FORMAT,
+		[w, 1],
+		Uses::TARGET | Uses::COPY_SRC,
+	));
+	Target { texture, bind: dummy.bind.clone(), w, h: 1, busy: false, named: 0, used: 0 }
+}
+
 /// `scale` when it is a usable device scale, else 1.
 fn sane_scale(scale: f32) -> f32 {
 	if scale.is_finite() && scale > 0.0 {
