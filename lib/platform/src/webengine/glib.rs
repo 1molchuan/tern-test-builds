@@ -17,6 +17,40 @@ use stencil_thread::{Qos, pool};
 
 use crate::dl::{Library, api};
 
+/// `GClassInitFunc`.
+type ClassInit = unsafe extern "C" fn(*mut c_void, *mut c_void);
+
+/// `GTypeQuery`.
+#[repr(C)]
+#[derive(Default)]
+pub struct TypeQuery {
+	type_id:       usize,
+	type_name:     *const c_char,
+	class_size:    c_uint,
+	instance_size: c_uint,
+}
+
+/// `GObjectClass` (the same size in every GLib 2).
+#[repr(C)]
+pub struct ObjectClass {
+	/// `GTypeClass`.
+	type_class:             usize,
+	/// `construct_properties`.
+	construct_properties:   *mut c_void,
+	/// `constructor` to `constructed`.
+	functions:              [*mut c_void; 8],
+	/// `flags`.
+	flags:                  usize,
+	/// `n_construct_properties`.
+	n_construct_properties: usize,
+	/// `pspecs`.
+	pspecs:                 *mut c_void,
+	/// `n_pspecs`.
+	n_pspecs:               usize,
+	/// Reserved.
+	pdummy:                 [*mut c_void; 3],
+}
+
 /// A `GCallback`: any handler, cast to the signal's signature by GObject.
 pub type Callback = unsafe extern "C" fn();
 
@@ -79,6 +113,8 @@ pub struct GError {
 api! {
 	/// GLib and GObject functions.
 	pub struct Api {
+		fn g_type_query(usize, *mut TypeQuery);
+		fn g_type_register_static_simple(usize, *const c_char, c_uint, ClassInit, c_uint, Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>, c_uint) -> usize;
 		fn g_main_context_default() -> *mut c_void;
 		fn g_main_context_acquire(*mut c_void) -> c_int;
 		fn g_main_context_prepare(*mut c_void, *mut c_int) -> c_int;
@@ -141,6 +177,9 @@ pub const USER_DIRECTORY_DOWNLOAD: c_uint = 2;
 
 /// The loaded GLib.
 pub struct Glib {
+	/// The engine exporting these symbols.
+	#[cfg(target_os = "linux")]
+	pub library: Library,
 	/// Its functions.
 	pub api: Api,
 	/// The default main context (acquired by the main thread).
@@ -164,7 +203,47 @@ impl Glib {
 		} else {
 			tracing::debug!("glib main context acquired");
 		}
-		Ok(Self { api, context, polled: RefCell::new((Vec::new(), 0)) })
+		Ok(Self {
+			#[cfg(target_os = "linux")]
+			library: lib,
+			api,
+			context,
+			polled: RefCell::new((Vec::new(), 0)),
+		})
+	}
+
+	/// Derives `name` from `parent` without adding instance storage. Only
+	/// install the vtable if the parent's class has room for it.
+	pub fn register(
+		&self,
+		parent: usize,
+		name: &'static CStr,
+		needs: usize,
+		class_init: ClassInit,
+	) -> Result<usize, String> {
+		let mut query = TypeQuery::default();
+		// SAFETY: a registered type and a query to fill.
+		unsafe { (self.api.g_type_query)(parent, &mut query) };
+		if query.type_id == 0 || (query.class_size as usize) < needs {
+			return Err(format!("incompatible parent class for {}", name.to_string_lossy()));
+		}
+		// SAFETY: a derivable parent, static name and class initializer.
+		// Both sizes are the parent's; the instance needs no initializer.
+		let registered = unsafe {
+			(self.api.g_type_register_static_simple)(
+				parent,
+				name.as_ptr(),
+				query.class_size,
+				class_init,
+				query.instance_size,
+				None,
+				0,
+			)
+		};
+		if registered == 0 {
+			return Err(format!("cannot register {}", name.to_string_lossy()));
+		}
+		Ok(registered)
 	}
 
 	/// Whether `error` (a `load-failed` signal's) only hands a video or

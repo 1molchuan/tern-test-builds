@@ -62,6 +62,8 @@ versions (`src/changelog.rs`).
 #### Linux
 
 - Animations and scrolling ran at about 58 frames per second instead of 60 on X11
+- Screen sharing on Wayland stalled after a saved permission vanished; the host is asked again and viewers are told where to approve
+- Input methods such as fcitx5 didn't work in browser block text fields on Wayland
 
 #### iOS & Android
 

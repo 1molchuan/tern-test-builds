@@ -91,8 +91,10 @@ just the environment of an already-connected window.
 Real screen hosting is supported on macOS, Windows and Linux; iOS and web
 viewers can view a remote host's screen but cannot host their own. macOS
 requires Screen Recording permission for capture and Accessibility permission
-for input for the daemon's app. Wayland asks through the desktop portal for
-each session; the portal chooses the display and permits remote control.
+for input for the daemon's app. On Wayland, approve screen sharing and
+remote control at the host's display. Portals that support remembering
+this choice return a restore token for later sessions. If the permission
+expires or is revoked, someone at the host must approve sharing again.
 X11 asks no permission. Windows cannot inject input into higher-integrity
 windows, such as an elevated program. Capture failures appear in `failure`;
 input refusals appear in `input_refused` even when control is enabled.

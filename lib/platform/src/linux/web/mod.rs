@@ -43,6 +43,7 @@
 
 pub mod egl;
 pub mod gtk;
+pub mod ime;
 pub mod present;
 
 use std::{
@@ -142,6 +143,9 @@ pub struct WebViews {
 	/// takes the keyboard, presses, motion and the wheel from the pages
 	/// ([`set_menu_shown`](Self::set_menu_shown)).
 	menu:       Cell<bool>,
+	/// A WebKit field changed focus, caret or surrounding text. Synchronize
+	/// with the seat outside WebKit's callbacks.
+	ime_dirty:  Rc<Cell<bool>>,
 }
 
 impl WebViews {
@@ -215,6 +219,7 @@ impl WebViews {
 			visible: Cell::new(true),
 			layout: Cell::new((0, 0, 0.0)),
 			focused: Cell::new(false),
+			ime: std::cell::OnceCell::new(),
 			#[cfg(feature = "webview-drive")]
 			driver: RefCell::new(None),
 			grabbing: RefCell::new(None),
@@ -245,6 +250,16 @@ impl WebViews {
 			store = store.kind(),
 			"web view created"
 		);
+		if win.wayland().is_some_and(|top| top.wl.globals.text_input.is_some())
+			&& let Some(view) = page.view()
+		{
+			match ime::Context::install(engine.glib(), view, self.ime_dirty.clone()) {
+				Ok(context) => {
+					let _ = web.ime.set(context);
+				},
+				Err(error) => tracing::warn!(%error, "cannot attach the page's input method"),
+			}
+		}
 		web.page.replace(Some(page));
 		self.place(win, id, rect, None);
 		if !url.is_empty() {
@@ -264,6 +279,9 @@ impl WebViews {
 			present.place(rect, look, web.visible.get());
 		}
 		relayout(win, &web);
+		if self.focused.get() == Some(id) {
+			self.ime_dirty.set(true);
+		}
 		win.commit_soon();
 	}
 
@@ -453,6 +471,7 @@ impl WebViews {
 			return;
 		}
 		let previous = self.focused.replace(Some(id));
+		self.ime_dirty.set(true);
 		if let Some(web) = previous.and_then(|old| self.find(old)) {
 			web.set_focused(false);
 		}
@@ -474,6 +493,7 @@ impl WebViews {
 		if let Some(web) = self.find(id) {
 			web.set_focused(false);
 		}
+		self.ime_dirty.set(true);
 		self.report(id, WebViewEvent::Focus(false));
 	}
 
@@ -495,6 +515,7 @@ impl WebViews {
 		};
 		if self.focused.get() == Some(id) {
 			self.focused.set(None);
+			self.ime_dirty.set(true);
 		}
 		if self.over.get().is_some_and(|o| o.view == id) {
 			self.over.set(None);
@@ -550,7 +571,7 @@ impl WebViews {
 	/// else when a page may draw again (a frame callback counts as lost on
 	/// Wayland, a refresh passed on X11).
 	pub fn due(&self) -> Option<f64> {
-		if !self.events.borrow().is_empty() {
+		if self.ime_dirty.get() || !self.events.borrow().is_empty() {
 			return Some(0.0);
 		}
 		self
@@ -570,6 +591,9 @@ impl WebViews {
 			if web.present.borrow_mut().service(now) {
 				web.with_page(Page::frame_done);
 			}
+		}
+		if self.ime_dirty.replace(false) && win.wayland().is_some() {
+			win.sync_text_input();
 		}
 		let events = std::mem::take(&mut *self.events.borrow_mut());
 		if events.is_empty() {
@@ -955,6 +979,7 @@ impl WebViews {
 	/// reaching the page.
 	pub fn set_menu_shown(&self, shown: bool) {
 		if self.menu.replace(shown) != shown {
+			self.ime_dirty.set(true);
 			tracing::debug!(shown, "the app's menu holds the pages' input");
 		}
 	}

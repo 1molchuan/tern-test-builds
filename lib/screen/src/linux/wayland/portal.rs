@@ -19,7 +19,7 @@ use std::{
 	io::Write,
 	num::NonZeroUsize,
 	os::fd::OwnedFd,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	pin::Pin,
 	sync::{
 		Arc,
@@ -260,88 +260,34 @@ impl Portal {
 	/// a `ScreenCast` session, view only.
 	pub fn start(&self, plan: &Plan) -> Result<Session, Failure> {
 		if let Some(version) = plan.remote {
-			let failure = match self.create_session(REMOTE_DESKTOP) {
-				Ok(path) => match self.share(plan, Some(version), path) {
-					Err(failure) if view_only_instead(&failure) => {
-						self.abandon();
-						failure
-					},
-					shared => return shared,
+			match self.share(plan, Some(version)) {
+				Err(failure)
+					if view_only_instead(&failure) && !self.status.closing.load(Ordering::Acquire) =>
+				{
+					tracing::warn!(
+						error = %failure,
+						"the desktop portal's remote desktop session failed; sharing view only"
+					);
 				},
-				Err(failure) if view_only_instead(&failure) => failure,
-				Err(failure) => return Err(failure),
-			};
-			tracing::info!(
-				error = %failure,
-				"the desktop portal's remote desktop session failed; sharing view only"
-			);
+				shared => return shared,
+			}
 		}
-		let path = self.create_session(SCREEN_CAST)?;
-		self.share(plan, None, path)
+		self.share(plan, None)
 	}
 
-	/// Selects the devices of a `remote` session (`RemoteDesktop`'s version;
-	/// `None`: `ScreenCast` only) at `path`, one monitor and the clipboard,
-	/// and starts it.
-	fn share(
-		&self,
-		plan: &Plan,
-		remote: Option<u32>,
-		path: OwnedObjectPath,
-	) -> Result<Session, Failure> {
-		let Plan { screen_cast, clipboard, cursor_mode, .. } = *plan;
-		let main = if remote.is_some() {
-			REMOTE_DESKTOP
-		} else {
-			SCREEN_CAST
-		};
-		let persist = remote.map_or(screen_cast >= 4, |version| version >= 2);
-		let restore = persist.then(load_token).flatten();
-		tracing::debug!(remote = remote.is_some(), restoring = restore.is_some(), "portal session");
-
-		if let Some(version) = remote {
-			let available = self
-				.property_u32(REMOTE_DESKTOP, "AvailableDeviceTypes")
-				.unwrap_or(DEVICE_KEYBOARD | DEVICE_POINTER);
-			let token = new_token();
-			let mut options = HashMap::from([
-				("handle_token", Variant::from(token.as_str())),
-				("types", Variant::from((DEVICE_KEYBOARD | DEVICE_POINTER) & available)),
-			]);
-			if version >= 2 {
-				persist_options(&mut options, restore.as_deref());
-			}
-			self.request(REMOTE_DESKTOP, "SelectDevices", &token, &(&path, options))?;
-		}
-
-		let token = new_token();
-		let mut options = HashMap::from([
-			("handle_token", Variant::from(token.as_str())),
-			("types", Variant::from(SOURCE_MONITOR)),
-			("multiple", Variant::from(false)),
-		]);
-		if screen_cast >= 2 {
-			options.insert("cursor_mode", Variant::from(cursor_mode));
-		}
-		if remote.is_none() && persist {
-			persist_options(&mut options, restore.as_deref());
-		}
-		self.request(SCREEN_CAST, "SelectSources", &token, &(&path, options))?;
-
-		let clipboard = clipboard
-			&& remote.is_some()
-			&& self
-				.call(PATH, CLIPBOARD, "RequestClipboard", &(&path, super::options()))
-				.inspect_err(|e| tracing::debug!(error = %e, "no clipboard for the session"))
-				.is_ok();
-
-		let token = new_token();
-		let options = HashMap::from([("handle_token", Variant::from(token.as_str()))]);
-		let results = self.request(main, "Start", &token, &(&path, "", options))?;
-		let started = parse_start(&results);
-		if persist {
-			save_token(started.restore_token.as_deref());
-		}
+	/// A view-only fallback must not spend or replace a remote-control
+	/// grant. Keep the original file for the host's primary interface.
+	fn share(&self, plan: &Plan, remote: Option<u32>) -> Result<Session, Failure> {
+		let main = if remote.is_some() { REMOTE_DESKTOP } else { SCREEN_CAST };
+		let persist = remote.map_or(plan.screen_cast >= 4, |version| version >= 2);
+		let file = persist.then(|| token_path(remote.is_none() && plan.remote())).flatten();
+		let (started, (path, clipboard)) = with_restore(file.as_deref(), |restore| {
+			// A rejected selection cannot be repeated on the same session.
+			self.abandon();
+			let path = self.create_session(main)?;
+			let (started, clipboard) = self.select_and_start(plan, remote, &path, restore)?;
+			Ok((started, (path, clipboard)))
+		})?;
 		let stream = *started
 			.streams
 			.first()
@@ -354,6 +300,66 @@ impl Portal {
 		})
 	}
 
+	/// Selects the devices, monitor and clipboard and starts the session.
+	fn select_and_start(
+		&self,
+		plan: &Plan,
+		remote: Option<u32>,
+		path: &OwnedObjectPath,
+		restore: Option<&str>,
+	) -> Result<(Started, bool), RequestFailure> {
+		let Plan { screen_cast, clipboard, cursor_mode, .. } = *plan;
+		let main = if remote.is_some() { REMOTE_DESKTOP } else { SCREEN_CAST };
+		tracing::debug!(remote = remote.is_some(), restoring = restore.is_some(), "portal session");
+
+		if let Some(version) = remote {
+			let available = self
+				.property_u32(REMOTE_DESKTOP, "AvailableDeviceTypes")
+				.unwrap_or(DEVICE_KEYBOARD | DEVICE_POINTER);
+			let token = new_token();
+			let mut options = HashMap::from([
+				("handle_token", Variant::from(token.as_str())),
+				("types", Variant::from((DEVICE_KEYBOARD | DEVICE_POINTER) & available)),
+			]);
+			if version >= 2 {
+				persist_options(&mut options, restore);
+			}
+			self.request(REMOTE_DESKTOP, "SelectDevices", &token, &(path, options))?;
+		}
+
+		let token = new_token();
+		let mut options = HashMap::from([
+			("handle_token", Variant::from(token.as_str())),
+			("types", Variant::from(SOURCE_MONITOR)),
+			("multiple", Variant::from(false)),
+		]);
+		if screen_cast >= 2 {
+			options.insert("cursor_mode", Variant::from(cursor_mode));
+		}
+		if remote.is_none() && screen_cast >= 4 {
+			persist_options(&mut options, restore);
+		}
+		self.request(SCREEN_CAST, "SelectSources", &token, &(path, options))
+			.map_err(|error| {
+				// For RemoteDesktop this call did not carry the token. A
+				// ScreenCast backend rejecting a foreign session needs the
+				// view-only fallback, not another remote-control session.
+				if remote.is_some() { error.failure().into() } else { error }
+			})?;
+
+		let clipboard = clipboard
+			&& remote.is_some()
+			&& self
+				.call(PATH, CLIPBOARD, "RequestClipboard", &(path, super::options()))
+				.inspect_err(|e| tracing::debug!(error = %e, "no clipboard for the session"))
+				.is_ok();
+
+		let token = new_token();
+		let options = HashMap::from([("handle_token", Variant::from(token.as_str()))]);
+		let results = self.request(main, "Start", &token, &(path, "", options))?;
+		Ok((parse_start(&results), clipboard))
+	}
+
 	/// Creates a session of `iface` (`RemoteDesktop` or `ScreenCast`) and
 	/// watches for its end.
 	fn create_session(&self, iface: &str) -> Result<OwnedObjectPath, Failure> {
@@ -362,7 +368,9 @@ impl Portal {
 			("handle_token", Variant::from(token.as_str())),
 			("session_handle_token", Variant::from(session_token.as_str())),
 		]);
-		let created = self.request(iface, "CreateSession", &token, &(options,))?;
+		let created = self
+			.request(iface, "CreateSession", &token, &(options,))
+			.map_err(RequestFailure::failure)?;
 		let path = session_handle(&created)
 			.ok_or_else(|| Failure::new(FailureKind::Other, stencil_i18n::tr!("portal.no_session")))?;
 		*self.session.lock() = Some(path.clone());
@@ -483,7 +491,7 @@ impl Portal {
 		method: &str,
 		token: &str,
 		body: &B,
-	) -> Result<Results, Failure>
+	) -> Result<Results, RequestFailure>
 	where
 		B: Serialize + DynamicType,
 	{
@@ -493,7 +501,18 @@ impl Portal {
 		let handle: OwnedObjectPath = self
 			.call(PATH, iface, method, body)
 			.and_then(|reply| reply.body().deserialize())
-			.map_err(|e| request_error(&label, &e))?;
+			.map_err(|e| {
+				let failure = request_error(&label, &e);
+				match e {
+					zbus::Error::MethodError(name, ..)
+						if matches!(
+							name.as_str(),
+							"org.freedesktop.portal.Error.InvalidArgument"
+								| "org.freedesktop.DBus.Error.InvalidArgs"
+						) => RequestFailure::Rejected(failure),
+					_ => RequestFailure::Failed(failure),
+				}
+			})?;
 		let deadline = Instant::now() + ANSWER_TIMEOUT;
 		loop {
 			let left = deadline.saturating_duration_since(Instant::now());
@@ -504,14 +523,14 @@ impl Portal {
 					return Err(Failure::new(
 						FailureKind::DisplayGone,
 						stencil_i18n::tr!("portal.ended"),
-					));
+					).into());
 				},
 				Ok(response)
 					if response.path.as_str() == handle.as_str()
 						|| response.path.as_str() == expected =>
 				{
 					tracing::debug!(code = response.code, "portal answered");
-					return answer(&label, response.code, response.results);
+					return response.answer(&label);
 				},
 				Ok(_) => {},
 				Err(flume::RecvTimeoutError::Timeout) => {
@@ -519,10 +538,10 @@ impl Portal {
 					return Err(Failure::new(
 						FailureKind::CapturePermission,
 						stencil_i18n::tr!("portal.timeout"),
-					));
+					).into());
 				},
 				Err(_) => {
-					return Err(Failure::new(FailureKind::Other, stencil_i18n::tr!("portal.closed")));
+					return Err(Failure::new(FailureKind::Other, stencil_i18n::tr!("portal.closed")).into());
 				},
 			}
 		}
@@ -838,28 +857,99 @@ fn stream(value: &Variant<'_>) -> Option<Stream> {
 	Some(Stream { node: *node, size })
 }
 
+/// Only a portal rejection of a selection or Start can be a rejected
+/// restore. Never re-prompt on cancel, timeout, lost connection or teardown.
+enum RequestFailure {
+	Rejected(Failure),
+	Failed(Failure),
+}
+
+impl Response {
+	/// The user cancelled (1) or the portal ended the request (2).
+	fn answer(self, method: impl std::fmt::Display) -> Result<Results, RequestFailure> {
+		answer(method, self.code, self.results).map_err(|failure| {
+			if self.code == 2 {
+				RequestFailure::Rejected(failure)
+			} else {
+				RequestFailure::Failed(failure)
+			}
+		})
+	}
+}
+
+impl RequestFailure {
+	fn failure(self) -> Failure {
+		match self {
+			Self::Rejected(failure) | Self::Failed(failure) => failure,
+		}
+	}
+}
+
+impl From<Failure> for RequestFailure {
+	fn from(failure: Failure) -> Self {
+		Self::Failed(failure)
+	}
+}
+
+/// Portals normally prompt in Start itself if a grant is gone. If they
+/// reject the restore instead, ask once without it, on a fresh session.
+/// A rejection is ambiguous, so replace the saved choice only on success.
+fn with_restore<T>(
+	file: Option<&Path>,
+	mut start: impl FnMut(Option<&str>) -> Result<(Started, T), RequestFailure>,
+) -> Result<(Started, T), Failure> {
+	let restore = file.and_then(load_token);
+	let result = match start(restore.as_deref()) {
+		Err(error) if restore.is_some() => {
+			let rejected = matches!(error, RequestFailure::Rejected(_));
+			let failure = error.failure();
+			tracing::warn!(
+				error = %failure,
+				"screen sharing restore token did not restore the session; check for a sharing request on the host"
+			);
+			if !rejected {
+				return Err(failure);
+			}
+			start(None).map_err(RequestFailure::failure)?
+		},
+		result => result.map_err(RequestFailure::failure)?,
+	};
+	if let Some(path) = file {
+		save_token(path, result.0.restore_token.as_deref());
+	}
+	Ok(result)
+}
+
 /// Where the restore token lives: `$XDG_STATE_HOME/stencil-screen/`
 /// (`~/.local/state` by default).
-fn token_path() -> Option<PathBuf> {
+fn token_path(view_only_fallback: bool) -> Option<PathBuf> {
 	let state = std::env::var_os("XDG_STATE_HOME")
 		.map(PathBuf::from)
 		.filter(|dir| dir.is_absolute())
 		.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))?;
-	Some(state.join("stencil-screen").join("portal-restore-token"))
+	let name = if view_only_fallback {
+		"portal-screencast-restore-token"
+	} else {
+		"portal-restore-token"
+	};
+	Some(state.join("stencil-screen").join(name))
 }
 
 /// The restore token the last session saved.
-fn load_token() -> Option<String> {
-	let token = fs::read_to_string(token_path()?).ok()?;
+fn load_token(path: &Path) -> Option<String> {
+	let token = fs::read_to_string(path).ok()?;
 	Some(token.trim().to_owned()).filter(|token| !token.is_empty())
 }
 
 /// Keeps `token` for the next session (only its owner may read it); `None`
 /// forgets the spent one.
-fn save_token(token: Option<&str>) {
-	let Some(path) = token_path() else { return };
+fn save_token(path: &Path, token: Option<&str>) {
 	let Some(token) = token else {
-		let _ = fs::remove_file(&path);
+		if let Err(error) = fs::remove_file(path)
+			&& error.kind() != std::io::ErrorKind::NotFound
+		{
+			tracing::warn!(%error, "cannot forget the screen sharing restore token");
+		}
 		return;
 	};
 	let saved = (|| {
@@ -867,7 +957,7 @@ fn save_token(token: Option<&str>) {
 		stencil_sys::fs::private_dirs()
 			.recursive(true)
 			.create(dir)?;
-		let partial = path.with_extension("partial");
+		let partial = path.with_extension(new_token());
 		let mut file = stencil_sys::fs::private_files()
 			.write(true)
 			.create(true)
@@ -875,7 +965,7 @@ fn save_token(token: Option<&str>) {
 			.open(&partial)?;
 		file.write_all(token.as_bytes())?;
 		file.sync_all()?;
-		fs::rename(&partial, &path)
+		fs::rename(&partial, path)
 	})();
 	if let Err(e) = saved {
 		tracing::warn!(error = %e, "cannot save the screen sharing restore token");
@@ -954,6 +1044,57 @@ mod tests {
 			..Started::default()
 		});
 		assert_eq!(parse_start(&Results::new()), Started::default());
+	}
+
+	#[test]
+	fn restore_grants_rotate_and_a_revoked_grant_prompts_once() {
+		let dir = std::env::temp_dir().join(new_token());
+		let path = dir.join("token");
+		let grant = |token: &str| Started {
+			restore_token: Some(token.to_owned()),
+			..Started::default()
+		};
+		with_restore(Some(&path), |old| {
+			assert_eq!(old, None);
+			Ok((grant("first"), ()))
+		}).unwrap();
+		with_restore(Some(&path), |old| {
+			assert_eq!(old, Some("first"));
+			Ok((grant("second"), ()))
+		}).unwrap();
+		let refused = |code| Response {
+			path: OwnedObjectPath::try_from("/request").expect("path"),
+			code,
+			results: Results::new(),
+		}.answer("Start");
+		let mut attempts = Vec::new();
+		with_restore(Some(&path), |old| {
+			attempts.push(old.map(str::to_owned));
+			if old.is_some() {
+				refused(2)?;
+			}
+			Ok((grant("renewed"), ()))
+		}).expect("fresh approval");
+		assert_eq!(attempts, [Some("second".to_owned()), None]);
+		for (code, expected, kind) in [
+			(1, 1, FailureKind::CapturePermission),
+			(2, 2, FailureKind::Other),
+		] {
+			let mut calls = 0;
+			let failure = with_restore(Some(&path), |_| {
+				calls += 1;
+				refused(code)?;
+				Ok((Started::default(), ()))
+			}).expect_err("not granted");
+			assert_eq!(calls, expected);
+			assert_eq!(failure.kind, kind);
+		}
+		with_restore(Some(&path), |old| {
+			assert_eq!(old, Some("renewed"));
+			Ok((Started::default(), ()))
+		}).unwrap();
+		assert!(!path.exists());
+		fs::remove_dir(dir).unwrap();
 	}
 
 	#[test]

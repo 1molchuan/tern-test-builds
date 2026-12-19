@@ -41,9 +41,6 @@ use crate::{
 	source::{Sink, Source},
 };
 
-/// The id of the one display a portal session offers.
-const PORTAL_DISPLAY: &str = "portal";
-
 /// `RemoteDesktop` device types: a keyboard.
 const DEVICE_KEYBOARD: u32 = 1;
 /// `RemoteDesktop` device types: a pointer.
@@ -99,7 +96,7 @@ fn compositor_listens(dir: &Path) -> bool {
 pub fn displays() -> Result<Vec<Display>, Failure> {
 	let size = LAST_SIZE.load(Ordering::Relaxed);
 	Ok(vec![Display {
-		id:      PORTAL_DISPLAY.to_owned(),
+		id:      Display::PORTAL_ID.to_owned(),
 		name:    stencil_i18n::tr!("portal.display_name").into_owned(),
 		width:   (size >> 32) as u32,
 		height:  size as u32,
@@ -124,7 +121,7 @@ pub fn displays() -> Result<Vec<Display>, Failure> {
 /// portal's `ScreenCast`; [`FailureKind::Other`] when a thread cannot start.
 pub fn open(display: &Display, env: &SessionEnv, sink: Sink) -> Result<Box<dyn Source>, Failure> {
 	let _span = tracing::debug_span!("portal_open").entered();
-	if display.id != PORTAL_DISPLAY {
+	if display.id != Display::PORTAL_ID {
 		let asked = &display.id;
 		tracing::debug!(display = %asked, "sharing the portal's choice instead");
 	}

@@ -185,6 +185,8 @@ enum Note {
 	Connecting {
 		/// Who shares.
 		host: String,
+		/// The host may be showing a Wayland sharing dialog.
+		portal: bool,
 	},
 	/// The host's daemon is out of reach.
 	Lost {
@@ -500,14 +502,18 @@ impl RetainedComponent for ScreenPane {
 				<div class="sc-note">
 					match &face.note {
 						Note::None => {},
-						Note::Connecting { host } => {
+						Note::Connecting { host, portal } => {
 							<div class="sc-card" role="status">
 								<span class="sc-ring wait"><i:monitor/></span>
 								<div class="sc-card-t">
 									{tr!("widgets.screen.connecting_to", host = stencil_i18n::Arg::display(host))}
 								</div>
 								<div class="sc-card-s">
-									{tr!("widgets.screen.the_screen_shows_once_its_first_frame_arrives")}
+									{if *portal {
+										tr!("widgets.screen.approve_on_host")
+									} else {
+										tr!("widgets.screen.the_screen_shows_once_its_first_frame_arrives")
+									}}
 								</div>
 							</div>
 						},
@@ -1441,16 +1447,14 @@ fn face(app: &Tern, view: &ScreenView, block: &ScreenBlock, reach: &Reach) -> Fa
 	let id = view.id;
 	let host = hosts::host_of(id);
 	let name = host_name(app, host);
-	let display = view
-		.display
-		.as_ref()
-		.or_else(|| {
-			view.displays.iter().find(|d| match &block.display {
-				Some(wanted) => d.id == *wanted,
-				None => d.primary,
-			})
+	let selected = view.display.as_ref().or_else(|| {
+		view.displays.iter().find(|d| match &block.display {
+			Some(wanted) => d.id == *wanted,
+			None => d.primary,
 		})
-		.map_or_else(|| tr!("widgets.screen.display").into_owned(), |d| d.name.clone());
+	});
+	let portal = selected.is_some_and(|d| d.id == stencil_screen::Display::PORTAL_ID);
+	let display = selected.map_or_else(|| tr!("widgets.screen.display").into_owned(), |d| d.name.clone());
 	let mut status = name.clone();
 	if let Some(d) = &view.display {
 		status.push_str(" · ");
@@ -1468,8 +1472,8 @@ fn face(app: &Tern, view: &ScreenView, block: &ScreenBlock, reach: &Reach) -> Fa
 			Note::Failed { failure: failure.clone(), host: name, os: view.os, here }
 		},
 		// A frame from before stays while the session comes back.
-		(_, Phase::Connecting) if view.scene.borrow().image.is_none() => {
-			Note::Connecting { host: name }
+		(_, Phase::Connecting) if portal || view.scene.borrow().image.is_none() => {
+			Note::Connecting { host: name, portal }
 		},
 		_ => Note::None,
 	};
@@ -1554,10 +1558,15 @@ fn failure_text(failure: &Failure, host: &str, os: Option<Os>, here: bool) -> (S
 			fix(&tr!("widgets.screen.allow_tern_in_system_settings_privacy_security_screen_s")),
 		),
 		FailureKind::CapturePermission => (
-			tr!(
-				"widgets.screen.declined_to_share_its_screen",
-				host = stencil_i18n::Arg::display(&host)
-			),
+			if os == Some(Os::Linux) && !failure.message.is_empty() {
+				// The host distinguishes an unanswered portal dialog from a refusal.
+				failure.message.clone()
+			} else {
+				tr!(
+					"widgets.screen.declined_to_share_its_screen",
+					host = stencil_i18n::Arg::display(&host)
+				)
+			},
 			fix(&tr!("widgets.screen.accept_the_screen_sharing_request_or_allow_screen_captu")),
 		),
 		FailureKind::InputPermission if mac => (

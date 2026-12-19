@@ -340,6 +340,9 @@ pub struct Web {
 	pub layout:   Cell<(u32, u32, f64)>,
 	/// The page has keyboard focus.
 	pub focused:  Cell<bool>,
+	/// The host's Wayland input method, installed before the first load.
+	#[cfg(target_os = "linux")]
+	pub ime:      std::cell::OnceCell<crate::linux::web::ime::Context>,
 	/// Its driver, from the first call on.
 	#[cfg(feature = "webview-drive")]
 	pub driver:   RefCell<Option<drive::Driver>>,

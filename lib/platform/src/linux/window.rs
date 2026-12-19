@@ -1287,7 +1287,7 @@ impl Win {
 	/// ibus/ibus#2940) judge "plain" by their own view of the modifiers; when
 	/// that view misses the Ctrl the compositor reports, Ctrl+X arrives as
 	/// an `x` typed over the selection it was meant to cut.
-	fn chord_commit(&self, text: &str) -> Option<u32> {
+	pub(super) fn chord_commit(&self, text: &str) -> Option<u32> {
 		let mut chars = text.chars();
 		let (Some(ch), None) = (chars.next(), chars.next()) else {
 			return None;

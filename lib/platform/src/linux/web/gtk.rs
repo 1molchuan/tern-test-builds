@@ -1249,6 +1249,11 @@ impl Page {
 		unsafe { call(self.window.raw) };
 	}
 
+	/// The offscreen view's size in GDK coordinates, as its IME sees it.
+	pub fn input_size(&self) -> crate::DSize {
+		self.size.get()
+	}
+
 	/// Gives the view keyboard focus and its window the focus a focused
 	/// toplevel has (`true`), or takes the window's away.
 	pub fn set_focused(&self, focused: bool) {

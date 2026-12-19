@@ -138,6 +138,11 @@ pub struct Display {
 	pub primary: bool,
 }
 
+impl Display {
+	/// The display chosen at the host's Wayland sharing dialog.
+	pub const PORTAL_ID: &'static str = "portal";
+}
+
 /// Modifier keys held, as a viewer reports them with each input event.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Mods(pub u8);

@@ -27,7 +27,7 @@ use super::engine::{Clock, Tick};
 use super::wpe::gpu_disabled;
 use super::{
 	engine::{Buttons, Caps, Dmabuf, Format, Frame, Input, Plane, Shm, Sink, TouchPhase, WheelStep},
-	glib::{self, GError, Glib},
+	glib::{self, GError, Glib, ObjectClass},
 	now,
 	wpe::ObjectNew,
 };
@@ -51,8 +51,6 @@ api! {
 	/// (reached through WPE WebKit, which links both).
 	struct Api {
 		fn webkit_web_view_get_wpe_view(*mut c_void) -> *mut c_void;
-		fn g_type_register_static(usize, *const c_char, *const TypeInfo, c_uint) -> usize;
-		fn g_type_query(usize, *mut TypeQuery);
 		fn g_type_check_instance_is_a(*mut c_void, usize) -> c_int;
 		fn g_object_set_data(*mut c_void, *const c_char, *mut c_void);
 		fn g_object_get_data(*mut c_void, *const c_char) -> *mut c_void;
@@ -145,69 +143,6 @@ api! {
 
 /// `GWeakNotify`.
 type WeakNotify = unsafe extern "C" fn(*mut c_void, *mut c_void);
-
-/// `GClassInitFunc`.
-type ClassInit = unsafe extern "C" fn(*mut c_void, *mut c_void);
-
-/// `GTypeInfo`.
-#[repr(C)]
-struct TypeInfo {
-	/// The class structure's size.
-	class_size:     u16,
-	/// `GBaseInitFunc`.
-	base_init:      Option<unsafe extern "C" fn(*mut c_void)>,
-	/// `GBaseFinalizeFunc`.
-	base_finalize:  Option<unsafe extern "C" fn(*mut c_void)>,
-	/// Fills the class structure in.
-	class_init:     Option<ClassInit>,
-	/// `GClassFinalizeFunc`.
-	class_finalize: Option<ClassInit>,
-	/// What `class_init` gets.
-	class_data:     *const c_void,
-	/// The instance structure's size.
-	instance_size:  u16,
-	/// Unused.
-	n_preallocs:    u16,
-	/// `GInstanceInitFunc`.
-	instance_init:  Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
-	/// `GTypeValueTable`.
-	value_table:    *const c_void,
-}
-
-/// `GTypeQuery`.
-#[repr(C)]
-struct TypeQuery {
-	/// The type (0 when it is not registered).
-	type_id:       usize,
-	/// Its name.
-	type_name:     *const c_char,
-	/// Its class structure's size.
-	class_size:    c_uint,
-	/// Its instance structure's size.
-	instance_size: c_uint,
-}
-
-/// `GObjectClass` (the same size in every GLib 2).
-#[repr(C)]
-#[allow(dead_code, reason = "GLib makes class structures; the host only writes into them")]
-struct ObjectClass {
-	/// `GTypeClass`.
-	type_class:             usize,
-	/// `construct_properties`.
-	construct_properties:   *mut c_void,
-	/// `constructor` to `constructed`.
-	functions:              [*mut c_void; 8],
-	/// `flags`.
-	flags:                  usize,
-	/// `n_construct_properties`.
-	n_construct_properties: usize,
-	/// `pspecs`.
-	pspecs:                 *mut c_void,
-	/// `n_pspecs`.
-	n_pspecs:               usize,
-	/// Reserved.
-	pdummy:                 [*mut c_void; 3],
-}
 
 /// `WPEViewClass::render_buffer`.
 type RenderBuffer =
@@ -419,7 +354,7 @@ impl Platform {
 		let (Caps { clock }, wanted, gpu) = (caps, false, None);
 		#[cfg(not(target_os = "linux"))]
 		let screen = clock.and_then(|clock| {
-			screen(lib, &api, new, clock)
+			screen(lib, glib, new, clock)
 				.inspect_err(|why| tracing::warn!(why, "pages run on WPE WebKit's own frame timer"))
 				.ok()
 		});
@@ -459,9 +394,8 @@ impl Platform {
 			(gpu, kind)
 		});
 		let view_type =
-			register(&api, view_parent, c"StencilWPEView", size_of::<ViewClass>(), view_class_init)?;
-		let display_type = register(
-			&api,
+			glib.register(view_parent, c"StencilWPEView", size_of::<ViewClass>(), view_class_init)?;
+		let display_type = glib.register(
 			display_parent,
 			c"StencilWPEDisplay",
 			size_of::<DisplayClass>(),
@@ -573,68 +507,17 @@ impl Platform {
 	}
 }
 
-/// Registers type `name` deriving from `parent`, its class filled in by
-/// `class_init`, if the parent's class structure has (at least) the `needs`
-/// bytes the host writes into.
-fn register(
-	api: &Api,
-	parent: usize,
-	name: &CStr,
-	needs: usize,
-	class_init: ClassInit,
-) -> Result<usize, String> {
-	let mut query = TypeQuery {
-		type_id:       0,
-		type_name:     std::ptr::null(),
-		class_size:    0,
-		instance_size: 0,
-	};
-	// SAFETY: a registered type and a query to fill.
-	unsafe { (api.g_type_query)(parent, &mut query) };
-	let (Ok(class_size), Ok(instance_size)) =
-		(u16::try_from(query.class_size), u16::try_from(query.instance_size))
-	else {
-		return Err(format!("WPE Platform's classes are too large for {}", name.to_string_lossy()));
-	};
-	if query.type_id == 0 || usize::from(class_size) < needs {
-		return Err(format!(
-			"WPE Platform's classes differ from what {} expects",
-			name.to_string_lossy()
-		));
-	}
-	let info = TypeInfo {
-		class_size,
-		base_init: None,
-		base_finalize: None,
-		class_init: Some(class_init),
-		class_finalize: None,
-		class_data: std::ptr::null(),
-		instance_size,
-		n_preallocs: 0,
-		instance_init: None,
-		value_table: std::ptr::null(),
-	};
-	// SAFETY: a derivable parent, a NUL-terminated name and the info, which
-	// GLib copies.
-	let registered = unsafe { (api.g_type_register_static)(parent, name.as_ptr(), &info, 0) };
-	if registered == 0 {
-		return Err(format!("cannot register {}", name.to_string_lossy()));
-	}
-	Ok(registered)
-}
-
 /// Makes the host's screen and its sync observer, of types registered here,
 /// for `clock`'s display.
 #[cfg(not(target_os = "linux"))]
-fn screen(lib: Library, api: &Api, new: ObjectNew, clock: Clock) -> Result<Screen, String> {
+fn screen(lib: Library, glib: &Glib, new: ObjectNew, clock: Clock) -> Result<Screen, String> {
 	let screens = ScreenApi::load(lib)?;
 	// SAFETY: type getters.
 	let (screen_parent, sync_parent) =
 		unsafe { ((screens.wpe_screen_get_type)(), (screens.wpe_screen_sync_observer_get_type)()) };
 	let sync_type =
-		register(api, sync_parent, c"StencilWPEScreenSync", size_of::<SyncClass>(), sync_class_init)?;
-	let screen_type = register(
-		api,
+		glib.register(sync_parent, c"StencilWPEScreenSync", size_of::<SyncClass>(), sync_class_init)?;
+	let screen_type = glib.register(
 		screen_parent,
 		c"StencilWPEScreen",
 		size_of::<ScreenClass>(),

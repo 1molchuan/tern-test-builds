@@ -1288,6 +1288,10 @@ impl Toplevel {
 		if win.shared.seat.text_focus.get() != Some(win.id) {
 			return;
 		}
+		#[cfg(feature = "webview")]
+		if win.webviews.sync_ime(text, &seat.web_input) {
+			return;
+		}
 		match win.caret.get().filter(|_| win.ime.get()) {
 			Some(caret) => {
 				text.enable();

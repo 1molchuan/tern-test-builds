@@ -637,6 +637,9 @@ impl Dispatch<WlSeat, ()> for State {
 			} else {
 				if let Some(text) = seat.text.borrow_mut().take() {
 					text.destroy();
+					seat.ime.take();
+					#[cfg(feature = "webview")]
+					seat.web_input.set(None);
 				}
 				if let Some(keyboard) = seat.keyboard.borrow_mut().take() {
 					keyboard.release();
@@ -1013,6 +1016,9 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
 			},
 			zwp_text_input_v3::Event::Leave { .. } => {
 				seat.text_focus.set(None);
+				state.wl.seat.ime.take();
+				#[cfg(feature = "webview")]
+				state.wl.seat.web_input.set(None);
 				// The protocol asks for disable once the surface has no input
 				// focus. Compositors that keep a text input enabled across
 				// leave (Hyprland) only activate the input method when it
@@ -1028,9 +1034,18 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
 			zwp_text_input_v3::Event::CommitString { text } => {
 				state.wl.seat.ime.borrow_mut().commit = text;
 			},
+			#[cfg(feature = "webview")]
+			zwp_text_input_v3::Event::DeleteSurroundingText { before_length, after_length } => {
+				state.wl.seat.ime.borrow_mut().delete = Some((before_length, after_length));
+			},
 			zwp_text_input_v3::Event::Done { .. } => {
 				let ime = std::mem::take(&mut *state.wl.seat.ime.borrow_mut());
 				if let Some(win) = seat.text_focus.get().and_then(|id| state.window(id)) {
+					#[cfg(feature = "webview")]
+					if win.webviews.keyed() || state.wl.seat.web_input.get().is_some() {
+						win.webviews.ime_done(&win, state.wl.seat.web_input.get(), ime);
+						return;
+					}
 					win.ime_done(ime.preedit, ime.commit);
 				}
 			},

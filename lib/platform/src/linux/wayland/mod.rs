@@ -216,6 +216,9 @@ pub struct Ime {
 	pub preedit: Option<(String, i32, i32)>,
 	/// Text to insert.
 	pub commit:  Option<String>,
+	/// Bytes before and after the selection to delete.
+	#[cfg(feature = "webview")]
+	pub delete:  Option<(u32, u32)>,
 }
 
 /// The seat's devices and the state of their protocols.
@@ -233,6 +236,9 @@ pub struct Seat {
 	pub text:         RefCell<Option<ZwpTextInputV3>>,
 	/// The input method's pending changes.
 	pub ime:          RefCell<Ime>,
+	/// The web field currently enabled on this text input, if any.
+	#[cfg(feature = "webview")]
+	pub web_input:    Cell<Option<crate::WebViewId>>,
 	/// Clipboard and drag and drop.
 	pub device:       RefCell<Option<WlDataDevice>>,
 	/// The primary selection.
