@@ -112,8 +112,7 @@ versions (`src/changelog.rs`).
 - The rewind picker offered only the first prompt in Antigravity and other ACP chats
 - Two or more image reads in a row lost their thumbnails in ACP chats
 - The `/` menu cut off the bottom of its last row
-- In the Spine chat style, text showed through command menus and pickers in translucent windows
-- In the Spine chat style with a translucent material, omp's panels, pickers and settings showed the chat sharp through them
+- In the Spine chat style with a translucent material, command menus, omp's panels, pickers and settings showed the chat sharp through them
 - Commenting on a plan scrolled it back to the section last picked in its Contents
 
 #### Tabs
