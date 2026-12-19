@@ -1211,6 +1211,32 @@ fn a_render_while_new_tab_is_pressed_keeps_the_new_tab() {
 	assert!(!app.ui.dispatch_pending(), "focus settled");
 }
 
+#[test]
+fn shrinking_grid_resizes_once_when_the_split_lands() {
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	frame_at(&mut app, 0.0);
+	frame_at(&mut app, 1000.0);
+	let id = app.session.focus_id().unwrap();
+	let cols = |app: &Tern| app.session.pane(id).unwrap().term.as_ref().unwrap().screen().cols();
+	let initial = cols(&app);
+	app.session.split(crate::layout::Axis::Row);
+	app.render();
+	let mut widths = vec![initial];
+	for n in 1..=90 {
+		frame_at(&mut app, 1000.0 + f64::from(n) * 16.7);
+		let width = cols(&app);
+		if widths.last() != Some(&width) {
+			widths.push(width);
+		}
+	}
+	assert!(cols(&app) < initial);
+	assert_eq!(widths, [initial, cols(&app)]);
+}
+
 /// Of two stacked panes only the lower one reaches the stage's foot
 /// (`.foot`): the dock layout runs that pane's wash on down under the dock,
 /// which a pane ending at a divider would paint over the pane below it.

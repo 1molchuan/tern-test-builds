@@ -699,6 +699,101 @@ impl stencil_term::Link for Recorder {
 	fn clear(&mut self) {}
 }
 
+#[test]
+fn shift_arrows_select_at_the_shell_but_reach_raw_programs_unmodified() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut doc = Document::new();
+	let body = doc.body();
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	doc.add_compiled(&SHEET);
+	doc.set_viewport(800.0, 600.0, 1.0);
+	let mut screen = stencil_term::Screen::new(80, 24);
+	screen.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07abc");
+	let inbox = stencil_term::Inbox::new();
+	let term = Rc::new(RefCell::new(Terminal::remote(screen, Recorder(sent.clone()), &inbox)));
+	let handle = GridHandle::mount(&mut doc, body, term.clone());
+	let root = handle.root();
+	doc.set_style(root, "width:800px;height:600px");
+	doc.update(0.0);
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.adopt_cell(doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+		grid.draw(doc, &mut term.borrow_mut());
+	});
+	doc.update(0.0);
+	let at = handle
+		.with_grid(&mut doc, |grid, doc| grid.cell_rect(doc, 0, 3, 1).unwrap().center())
+		.unwrap();
+	let mut click = Event::new(EventKind::PointerDown, root);
+	click.button = PointerButton::Primary;
+	click.clicks = 1;
+	click.x = at.x;
+	click.y = at.y;
+	pointerdown(&mut doc, root, &mut click);
+	pointerup(&mut doc, root, &click);
+	assert_eq!(sent.lock().as_slice(), b"\x1b[D\x1b[D");
+	sent.lock().clear();
+	let input = handle.get(&doc).unwrap().input();
+	let mut shift = |key| {
+		let mut ev = Event::new(EventKind::KeyDown, input);
+		ev.key = Some(key);
+		ev.mods.shift = true;
+		keydown(&mut doc, handle.root(), &mut ev);
+	};
+	shift(Key::Left);
+	shift(Key::Left);
+	assert_eq!(term.borrow().screen().selection_text().as_deref(), Some("bc"));
+	shift(Key::Right);
+	assert_eq!(term.borrow().screen().selection_text().as_deref(), Some("c"));
+	assert_eq!(sent.lock().as_slice(), b"\x1b[D\x1b[D\x1b[C");
+	term.borrow_mut().screen_mut().feed(b"\r\n\x1b]133;C\x07");
+	sent.lock().clear();
+	shift(Key::Left);
+	shift(Key::Right);
+	assert_eq!(sent.lock().as_slice(), b"\x1b[1;2D\x1b[1;2C");
+}
+
+#[test]
+fn windows_right_click_requests_clipboard_even_when_a_cli_tracks_mouse() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut doc = Document::new();
+	doc.add_compiled(&SHEET);
+	doc.set_viewport(800.0, 600.0, 1.0);
+	let body = doc.body();
+	let inbox = stencil_term::Inbox::new();
+	let term = Rc::new(RefCell::new(Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox)));
+	let handle = GridHandle::mount(&mut doc, body, term.clone());
+	let root = handle.root();
+	doc.set_style(root, "width:800px;height:600px");
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.set_options(doc, Options { keyboard: Keyboard::Windows, ..Options::default() });
+		grid.adopt_cell(doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+	});
+	doc.update(0.0);
+	let actions = Rc::new(RefCell::new(Vec::new()));
+	let out = actions.clone();
+	doc.on_action::<TermAction>(root, move |_, action| {
+		out.borrow_mut().push(match action {
+			TermAction::RequestPaste => "paste",
+			TermAction::Menu(_) => "menu",
+			_ => return false,
+		});
+		true
+	});
+	let mut ev = Event::new(EventKind::PointerDown, root);
+	ev.button = PointerButton::Secondary;
+	ev.x = 50.0;
+	ev.y = 50.0;
+	pointerdown(&mut doc, root, &mut ev);
+	term.borrow_mut().screen_mut().feed(b"\x1b[?1000h");
+	pointerdown(&mut doc, root, &mut ev);
+	ev.mods.shift = true;
+	pointerdown(&mut doc, root, &mut ev);
+	doc.drain_work();
+	assert_eq!(&*actions.borrow(), &["paste", "paste", "menu"]);
+}
+
 /// What a test policy holds back from its program.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Holds {

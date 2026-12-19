@@ -1566,6 +1566,14 @@ pub(super) fn wire_grid_actions(doc: &mut Document, grid: GridHandle, id: u64) {
 fn handle_term_action(app: &mut Tern, id: u64, action: TermAction) {
 	match action {
 		TermAction::Menu(menu) => grid_menu(app, id, menu),
+		TermAction::RequestPaste => {
+			let id = app.session.mirror_host(id).unwrap_or(id);
+			if app.session.focus_id() != Some(id) {
+				app.session.focus(id);
+				app.render();
+			}
+			app.input.paste = Some(Paste::Pane);
+		},
 		TermAction::Back => grid_back(app, id),
 		TermAction::Typed => grid_typed(app, id),
 		TermAction::Selected => grid_selected(app, id),

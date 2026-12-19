@@ -2378,6 +2378,57 @@ mod tests {
 	}
 
 	#[test]
+	fn bash_ble_reports_only_accepted_lines_between_prompt_hooks() {
+		if !Path::new("/bin/bash").exists() {
+			return;
+		}
+		let integration = scratch("bash-ble");
+		install(&integration).expect("install");
+		let home = home("bash-ble-home", ".bashrc");
+		// ble.sh saves PROMPT_COMMAND on attach. Replay its hook order,
+		// including the redraw before PRECMD and a compound prompt entry.
+		fs::write(
+			home.join(".bashrc"),
+			r#"BLE_VERSION=0.4
+blehook() {
+	case $1 in
+		PREEXEC+=*) before=${1#*=} ;;
+		PRECMD+=*) prompt=${1#*=} ;;
+	esac
+}
+ble-edit/exec/.adjust-eol() { :; }
+__zoxide_hook() { :; }
+alias ll='echo listing'
+PROMPT_COMMAND='__zoxide_hook || builtin true'
+"#,
+		)
+		.unwrap();
+		let output = run_shell(
+			"/bin/bash",
+			&[],
+			&home,
+			&home,
+			&integration,
+			r#"$before ll; ll; ble-edit/exec/.adjust-eol; eval "$prompt"; __zoxide_hook || builtin true; printf 'title;prompt'; $before 'echo second'; echo second; _ble_edit_exec_lastexit=7; ble-edit/exec/.adjust-eol
+exit
+"#,
+			"enabled",
+		);
+		let marks: Vec<_> = output
+			.split("\x1b]133;")
+			.skip(1)
+			.filter_map(|s| s.split_once('\x07').map(|(mark, _)| mark))
+			.filter(|m| m.starts_with("C;") || m.starts_with("D;"))
+			.collect();
+		assert_eq!(
+			marks,
+			[r"C;cmdline=ll;cmdline_expanded=echo\ listing", "D;0", r"C;cmdline=echo\ second", "D;7"]
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
 	fn bash_reports_its_prompts_and_commands() {
 		if !Path::new("/bin/bash").exists() {
 			return;

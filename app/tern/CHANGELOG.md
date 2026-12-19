@@ -68,6 +68,10 @@ versions (`src/changelog.rs`).
 - Reopen Window left out windows open only on another device
 - Picture-in-picture terminals couldn't be resized by dragging their edges or corner
 - In Dock layout, the Settings close button could ignore clicks
+- Selections spanning a command and its output in shell blocks didn't highlight fully, and Ctrl+C didn't copy them on Windows and Linux
+- Shift+Left and Shift+Right at a shell prompt inserted letters instead of selecting text
+- With bash and ble.sh, prompt hooks were reported as commands after the first command
+- Programs in shrinking split panes reflowed on every frame of the resize animation
 
 #### Linux
 
@@ -85,6 +89,7 @@ versions (`src/changelog.rs`).
 - Files could open the wrong folder or fail to list a WSL folder from fish or an omp block
 - Ctrl+wheel in the code editor jumped several zoom steps per notch
 - Markdown links to files on a drive showed no file icon
+- Right-click stopped pasting into terminal panes, including WSL and Codex CLI
 
 #### Remote
 

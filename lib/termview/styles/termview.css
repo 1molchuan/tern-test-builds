@@ -197,6 +197,13 @@
    settles back as the dock glides down */
 .tv-block {
 	transition: padding-top 0.6s spring(600ms, 0.12);
+	&.grid-selected::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		background: color-mix(in srgb, var(--tv-sel) 50%, transparent);
+		pointer-events: none;
+	}
 	&.lifted {
 		transition: none;
 	}

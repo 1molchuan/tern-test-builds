@@ -117,7 +117,8 @@ const fn mouse_button(button: PointerButton) -> MouseButton {
 /// Press on the grid: focuses it; reports the press to a program tracking
 /// the mouse (unless shift is held), opens a URL on ⌘-click, else the
 /// primary button selects (double-click: word, triple: line, shift:
-/// extend), the secondary opens the context menu, the middle button pastes
+/// extend), the secondary opens the context menu (on Windows, pastes
+/// unless Shift is down or there's a selection or link), the middle button pastes
 /// the primary selection and the Back side button goes back
 /// ([`TermAction::Back`]). On surface content the secondary opens the
 /// context menu, the middle button pastes and Back goes back too (a node
@@ -133,6 +134,8 @@ pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 		grid.scrolling.motion.clear();
 		grid.scrolling.glide = None;
 		grid.fingers.coast = None;
+		grid.typing.selection = None;
+		grid.mouse.lens_press = None;
 		// The touch selection's handles and the host's menu over them.
 		if let Some(p) = touchsel::press(ui, grid, term.as_deref(), ev) {
 			pressed = p;
@@ -160,6 +163,14 @@ pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 				Pressed::Back
 			} else if !secondary(ev) {
 				grid.mouse.surface_press = ev.button == PointerButton::Primary;
+				if grid.mouse.surface_press && !ui.direct(ev.pointer)
+					&& let Some(el) = ui.closest(ev.target, ".tv-block")
+					&& let Some(block) = grid.surfaces.blocks.iter().find(|b| b.el == el)
+					&& let Some(surface) = term.as_deref().and_then(|t| t.screen().surfaces().get(block.key))
+					&& surface.block_raw().is_some()
+				{
+					grid.mouse.lens_press = Some(block.key);
+				}
 				// A finger (or a pen that touches as one) on a chat's
 				// transcript pans it like the cells ([`pointermove`]); a tap
 				// still clicks what it landed on.
@@ -229,6 +240,10 @@ pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	}
 	match pressed {
 		Pressed::Done => {},
+		Pressed::Paste => {
+			ev.stop();
+			doc.emit(root, TermAction::RequestPaste);
+		},
 		// The press opened the menu: a document-level "press outside closes
 		// the menu" listener must not see it.
 		Pressed::Menu { selected, link, selection_url } => {
@@ -305,6 +320,16 @@ fn grid_press(
 	// A marker of long output clicks on release, without ⌘, the same way.
 	if primary && !ev.mods.shift && !reporting && ev.clicks == 1 && term.screen().marker_at(at.0) {
 		grid.mouse.marker = Some(at.0);
+	}
+	// Windows Terminal's right-click paste, including CLI programs that
+	// track the mouse. Shift+right-click still opens the terminal menu.
+	if grid.options.keyboard == Keyboard::Windows
+		&& ev.button == PointerButton::Secondary
+		&& ev.mods == Modifiers::default()
+		&& !term.screen().has_selection()
+		&& term.screen().url_at(at.0, at.1).is_none()
+	{
+		return Pressed::Paste;
 	}
 	if reporting && !ev.mods.shift {
 		let button = mouse_button(ev.button);
@@ -397,7 +422,7 @@ fn autoscroll(doc: &mut Document, root: NodeId) {
 /// it); reported to a program tracking it; while the primary button is
 /// held for a selection, selects from the press anchor to the cell under the
 /// pointer.
-pub fn pointermove(doc: &mut Document, root: NodeId, ev: &Event) {
+pub fn pointermove(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	if touchsel::moving(doc, root, ev) {
 		return;
 	}
@@ -430,13 +455,40 @@ pub fn pointermove(doc: &mut Document, root: NodeId, ev: &Event) {
 			}
 			return;
 		}
-		if grid.mouse.pointer.is_none() && !term.screen().mouse_reporting() {
+		if grid.mouse.pointer.is_none()
+			&& grid.mouse.lens_press.is_none()
+			&& !term.screen().mouse_reporting()
+		{
 			return;
 		}
 		let Some((at, px)) = grid.cell_at(ui, term, ev.x, ev.y) else {
 			return;
 		};
+		// Inside a lens the document selects individual text. Once a drag
+		// leaves the block, switch to the grid's contiguous selection,
+		// just as a drag from the command into its output does.
+		if let Some(key) = grid.mouse.lens_press {
+			let Some(&(row, _)) = grid.surfaces.anchors.iter().find(|&&(_, k)| k == key) else {
+				return;
+			};
+			let back = i64::try_from(term.screen().display_offset()).unwrap_or(0);
+			let Ok(row) = u16::try_from(row + back) else {
+				return;
+			};
+			if row == at.0 {
+				return;
+			}
+			grid.mouse.lens_press = None;
+			grid.mouse.surface_press = false;
+			grid.mouse.mode = SelectionMode::Char;
+			grid.mouse.pointer = Some(Vec2::new(ev.x, ev.y));
+			term.screen_mut().begin_selection((row, 0));
+		}
 		if grid.mouse.pointer.is_some() {
+			if ui.input().selecting_text() {
+				ev.prevent();
+				ui.clear_selection();
+			}
 			grid.mouse.pointer = Some(Vec2::new(ev.x, ev.y));
 			term.screen_mut().extend_selection(at, grid.mouse.mode);
 			grid.draw(ui, term);
@@ -564,6 +616,7 @@ pub fn pointerup(doc: &mut Document, root: NodeId, ev: &Event) {
 		if dragged && let Some(term) = term.as_deref_mut() {
 			term.screen_mut().finish_selection();
 		}
+		grid.mouse.lens_press = None;
 		let surface = std::mem::take(&mut grid.mouse.surface_press);
 		let surface_deferred = surface && PagedCopy::defer_primary(ui, grid.root);
 		// Surface text the press selected (a drag, or a finger's long press:
@@ -610,6 +663,21 @@ pub fn pointerup(doc: &mut Document, root: NodeId, ev: &Event) {
 			.filter(|t| !t.is_empty());
 		let drag_selected = drag_text.is_some();
 		let selected = drag_selected || surface_selected;
+		// Defer until release: a drag on the input selects like any other
+		// grid text and must not also move the shell's cursor.
+		if dragged
+			&& !drag_selected
+			&& link.is_none()
+			&& marker.is_none()
+			&& ev.button == PointerButton::Primary
+			&& ev.mods == Modifiers::default()
+			&& let Some(term) = term.as_deref_mut()
+			&& let Some((at, _)) = grid.cell_at(ui, term, ev.x, ev.y)
+			&& let Some(delta) = term.screen().input_distance(at)
+			&& delta != 0
+		{
+			keys::move_input(term, delta);
+		}
 		// What a middle click pastes (Linux; other hosts drop it).
 		if let Some(text) = drag_text.or(surface_text) {
 			ui.set_primary_selection(text);

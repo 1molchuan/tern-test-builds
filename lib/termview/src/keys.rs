@@ -204,8 +204,8 @@ pub fn press(
 	// Windows reports AltGr as Ctrl+Alt with the key's own character (`q`
 	// for German AltGr+Q, which types `@`): its characters come as text.
 	let altgr = matches!(keyboard, Keyboard::Windows) && mods.ctrl && mods.alt;
-	// Off Apple keyboards Ctrl+C is SIGINT, so copy and paste are
-	// Ctrl+Shift+C / V.
+	// Off Apple keyboards Ctrl+C reaches the program unless the host
+	// took it for a selection. Ctrl+Shift+C / V always copy and paste.
 	let shifted_clipboard = !matches!(keyboard, Keyboard::Apple) && mods.ctrl && mods.shift;
 	match key {
 		Key::Char(_) if altgr => Press::Text,
@@ -311,20 +311,39 @@ const fn term_key(key: Key, shift: bool) -> Option<TermKey> {
 /// ([`KeyPress::us_char`]), so Ctrl+С sends `^C` and the kitty keyboard
 /// protocol reports the base layout key.
 pub fn send_key(term: &mut Terminal, key: TermKey, mods: Mods, base: Option<char>) {
+	let _ = term.key(&key_event(key, mods, base));
+}
+
+/// A click moves across the command in one write rather than one PTY
+/// round trip per character. Only plain shell prompts use this path.
+pub(super) fn move_input(term: &mut Terminal, delta: i32) {
+	let key = if delta < 0 { TermKey::Left } else { TermKey::Right };
+	let event = key_event(key, Mods::EMPTY, None);
+	let mut bytes = stencil_term::encode_key(&event, 0, term.screen().app_cursor());
+	let len = bytes.len();
+	let count = delta.unsigned_abs() as usize;
+	bytes.reserve(len * (count - 1));
+	for _ in 1..count {
+		bytes.extend_from_within(..len);
+	}
+	term.write(&bytes);
+}
+
+fn key_event(key: TermKey, mods: Mods, base: Option<char>) -> KeyEvent<'static> {
 	let shifted_key = match key {
 		TermKey::Char(c) if mods.contains(Mods::SHIFT) && c.is_ascii_lowercase() => {
 			Some(c.to_ascii_uppercase())
 		},
 		_ => None,
 	};
-	let _ = term.key(&KeyEvent {
+	KeyEvent {
 		key,
 		mods,
 		action: KeyAction::Press,
 		shifted_key,
 		base_layout_key: base,
 		text: "",
-	});
+	}
 }
 
 /// The terminal modifiers of a UI event, its `mods` as `keyboard` reports

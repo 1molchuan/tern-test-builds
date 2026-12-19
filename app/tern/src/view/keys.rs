@@ -951,7 +951,7 @@ pub(super) struct KeyContext {
 	media:          bool,
 	/// What the focused composer takes.
 	composer:       super::composer::Keys,
-	/// Ctrl+C copies text selected in the focused pane's surfaces
+	/// Ctrl+C copies text selected in the focused pane's grid
 	/// ([`super::transcript::takes`]).
 	copies:         bool,
 	/// A plain Escape closes a surface popover or a canvas glimpse
@@ -2615,6 +2615,32 @@ mod tests {
 		app.drain_deferred();
 		app.render();
 		assert!(!find::is_open(&app));
+	}
+
+	#[test]
+	fn ctrl_c_copies_a_grid_selection_once_then_returns_to_the_shell() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let settings = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			swap_ctrl_cmd: true,
+			..Default::default()
+		};
+		let mut app = Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		apply(&mut app);
+		app.render();
+		let id = app.session.focus_id().unwrap();
+		let input = app.stage.grid(&app.ui, id).unwrap().input();
+		app.ui.focus(input);
+		let screen = app.session.pane_mut(id).unwrap().term.as_mut().unwrap().screen_mut();
+		screen.feed(b"\x1b[2J\x1b[H$ ls\r\nfile");
+		screen.select((0, 2), (1, 3));
+		let copy = KeyPress::new(Key::Char('c'), Modifiers { primary: true, ..NONE });
+		type_key(&mut app, &copy);
+		let mut requests = Vec::new();
+		app.ui.drain_host_requests(&mut requests);
+		assert!(requests.iter().any(|r| matches!(r, stencil_ui::HostRequest::Clipboard { text, .. } if text == "ls\nfile")));
+		assert!(!super::super::transcript::takes(&app, &copy));
 	}
 
 	/// Regression: a focused terminal encoded ⌃⇧Tab itself (`9;6u` in the

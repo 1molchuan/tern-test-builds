@@ -221,17 +221,25 @@ impl Grid {
 
 	/// Places every block at its anchor row (and its mirror copies), or hides
 	/// it while its anchor is not on the main screen.
-	pub(super) fn layout_blocks(&mut self, doc: &mut Document) {
+	pub(super) fn layout_blocks(&mut self, doc: &mut Document, screen: &stencil_term::Screen) {
+		let selection = screen.selection_ends().map(|((start, _), (end, _))| {
+			let back = i64::try_from(screen.display_offset()).unwrap_or(0);
+			start - back..=end - back
+		});
 		for block in &mut self.surfaces.blocks {
-			for el in std::iter::once(block.el).chain(block.copies.iter().map(|&(_, el)| el)) {
-				window_content(doc, el);
-			}
 			let span = self
 				.surfaces
 				.anchors
 				.iter()
 				.find(|(_, k)| *k == block.key)
 				.and_then(|&(row, _)| self.view.layout.block(row));
+			// A grid selection reads the entire block at its anchor, even
+			// when the block has not moved since the previous draw.
+			let selected = span.is_some_and(|s| selection.as_ref().is_some_and(|r| r.contains(&s.row)));
+			for el in std::iter::once(block.el).chain(block.copies.iter().map(|&(_, el)| el)) {
+				window_content(doc, el);
+				doc.toggle_class(el, "grid-selected", selected);
+			}
 			let shown = span.map(|s| (px(self.view.layout.y(s.row) - self.view.scroll), px(s.h)));
 			if shown == block.shown {
 				continue;

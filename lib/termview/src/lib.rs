@@ -455,6 +455,8 @@ impl fmt::Debug for TermPolicy {
 pub enum TermAction {
 	/// Secondary button (or ⌃-click on macOS), or a touch menu trigger.
 	Menu(GridMenu),
+	/// Paste from the system clipboard into this pane (Windows right-click).
+	RequestPaste,
 	/// Mouse Back side button not taken by the program.
 	Back,
 	/// Key or text went to the program (or was held for it).
@@ -1094,6 +1096,8 @@ struct Typing {
 	/// Typing held back from the program, in typing order
 	/// ([`TermPolicy::holds`]).
 	held:    VecDeque<typing::Held>,
+	/// The two caret positions of a Shift+arrow selection at a prompt.
+	selection: Option<typing::InputSelection>,
 	/// Predictive local echo for a far-away program ([`predict`]).
 	predict: predict::Predictor,
 }
@@ -1314,6 +1318,8 @@ struct Mouse {
 	/// A primary press on surface content is down (its release may finish
 	/// a document text selection).
 	surface_press: bool,
+	/// A press inside a command lens can drag out onto the command line.
+	lens_press:    Option<SurfaceId>,
 	/// The URL a plain press landed on ([`TermPolicy::plain_links`]): its
 	/// release opens it unless the press dragged a selection.
 	link:          Option<CellUrl>,
@@ -1902,6 +1908,8 @@ const fn moved_by_other(
 enum Pressed {
 	/// Nothing more to do.
 	Done,
+	/// Ask the host for the clipboard.
+	Paste,
 	/// Open the context menu (with a selection to copy or not, the link
 	/// under the press and the URL the selection is).
 	Menu { selected: bool, link: Option<CellUrl>, selection_url: Option<String> },

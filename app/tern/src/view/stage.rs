@@ -26,8 +26,8 @@
 //! or only moves is laid out at its new place at once (its grid resizes
 //! once, as it sets off) and shown as a moving rectangle on `transform` and
 //! `clip-path` ([`stencil_kit::motion::glide`]); one that shrinks travels
-//! its box itself ([`travel`]), so its grid reflows frame by frame as it
-//! gives way, as under a divider drag, and lands at its size with no step.
+//! its box itself ([`travel`]), clipping its old grid until it lands so
+//! the program reflows just once in either direction.
 //! Every sampled spring ends within half a pixel of rest, so the landing
 //! frame changes nothing. A new pane rides in pinned to its moving edge; a
 //! closed pane's last frame slides out toward the edge its neighbor takes
@@ -178,9 +178,8 @@ fn slide_spring() -> SpringParams {
 	Glide::heavy().spring
 }
 
-/// A pane whose box itself travels ([`travel`]): laid out anew every
-/// frame, so its grid reflows as it gives way, as under a divider drag,
-/// and lands at its size with no step. Its rectangle (fractions of the
+/// A pane whose box itself travels ([`travel`]): the box lays out anew
+/// every frame, the grid at rest. Its rectangle (fractions of the
 /// stage) is `to` plus each of x, y, w, h's offset on `spring`.
 #[derive(Clone, Copy, Debug)]
 struct Travel {
@@ -449,8 +448,7 @@ impl Path {
 	}
 
 	/// A pane that stays and gives up room along either axis: its box
-	/// travels ([`travel`]), its grid reflowing frame by frame as it gives
-	/// way, so it lands at its size with no step.
+	/// travels ([`travel`]), its grid reflowing when it lands.
 	fn shrinks(&self) -> bool {
 		self.fit && (self.from.w > self.to.w + EDGE_EPS || self.from.h > self.to.h + EDGE_EPS)
 	}
@@ -3184,8 +3182,8 @@ fn present(app: &Tern, motion: Option<&Motion>, paths: &mut Paths, size: Size) {
 /// `size` px) on `spring`, from its speed: `left`/`top`/`width`/`height`
 /// keyframes, one per 120 Hz frame, until the spring is within half a
 /// pixel of rest and all but still (so the last step is under half a
-/// pixel), the last exactly `path.to`. Laid out anew every frame, its grid
-/// follows its size ([`fit`]). Returns the travel and how long it plays
+/// pixel), the last exactly `path.to`. Its grid waits for the travel to end
+/// ([`fit`]). Returns the travel and how long it plays
 /// (ms).
 fn travel(
 	doc: &mut Document,
@@ -3335,8 +3333,8 @@ fn start_slide(app: &mut Tern) {
 /// px) into the one it now has, over `ms` ([`glide_spring`]).
 ///
 /// The Files pane took its room or gave it back. Beside a split's new
-/// pane, each pane gives way, its box traveling (its grid reflows as it
-/// goes); into a closed neighbor's room, each is laid out at its new size
+/// pane, each pane gives way, its box traveling; into a closed neighbor's
+/// room, each is laid out at its new size
 /// at once and uncovered from where it stood. Their content rides the
 /// moving edge and the dividers travel with them. A rearrangement under
 /// way lands first, the panes setting off from where it showed them (a
@@ -4475,6 +4473,13 @@ pub fn fit(app: &mut Tern) {
 			view.surfaces.request_fit();
 			continue;
 		};
+		// A shrinking card animates its real box. Keep its old grid clipped
+		// until the spring lands; a live divider drag has no travel and
+		// keeps fitting immediately. Force the final fit even if capped.
+		if stage.motion.as_ref().is_some_and(|m| m.travels.contains_key(&view.id)) {
+			view.pace.unsettled = true;
+			continue;
+		}
 		if !view
 			.pace
 			.plan_fit(ui, view.root, || handle.get(ui).is_none_or(|grid| grid.laid_out(ui)))

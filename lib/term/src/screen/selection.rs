@@ -236,6 +236,75 @@ fn limit_without_trailing_whitespace(line: &crate::cell::Line, mut limit: usize)
 }
 
 impl Screen {
+	/// Caret in a completed shell prompt. A program running its own mouse
+	/// or enhanced keyboard protocol handles editing itself.
+	#[must_use]
+	pub fn input_caret(&self) -> Option<(u16, u16)> {
+		if !self.shell_prompt_ready() || self.mouse_reporting() || self.key_flags() != 0 {
+			return None;
+		}
+		let start = self.input_start()?;
+		let (row, col) = self.cursor()?;
+		let caret = (row, col + u16::from(self.wrap_pending()));
+		(caret >= start).then_some(caret)
+	}
+
+	/// One shell editing step, skipping the second cell of a wide glyph
+	/// and crossing soft wraps but never the prompt or a hard line break.
+	#[must_use]
+	pub fn input_step(&self, (row, col): (u16, u16), right: bool) -> Option<(u16, u16)> {
+		let start = self.input_start()?;
+		let line = self.visible_line(usize::from(row))?;
+		if right {
+			let width = line.cells().get(usize::from(col))?.width();
+			let next = col + if width == Width::Wide { 2 } else { 1 };
+			if next == self.cols() && line.wrapped && row + 1 < self.rows() {
+				return Some((row + 1, 0));
+			}
+			return (usize::from(next) <= xlimit(line)).then_some((row, next));
+		}
+		if (row, col) <= start {
+			return None;
+		}
+		let (row, end) = if col == 0 {
+			let prev = row.checked_sub(1)?;
+			if !self.wrapped(prev) {
+				return None;
+			}
+			(prev, self.cols())
+		} else {
+			(row, col)
+		};
+		let cells = self.visible_line(usize::from(row))?.cells();
+		let col = end - 1;
+		let spacer = cells.get(usize::from(col)).is_some_and(|c| c.width() == Width::Spacer);
+		Some((row, col.saturating_sub(u16::from(spacer))))
+	}
+
+	/// Signed number of arrows to a click in the live command. A click in
+	/// a wide glyph lands at its start, not in the spacer.
+	#[must_use]
+	pub fn input_distance(&self, mut to: (u16, u16)) -> Option<i32> {
+		let mut at = self.input_caret()?;
+		if to < self.input_start()? {
+			return None;
+		}
+		let line = self.visible_line(usize::from(to.0))?;
+		if line.cells().get(usize::from(to.1)).is_some_and(|c| c.width() == Width::Spacer) {
+			to.1 = to.1.saturating_sub(1);
+		}
+		let right = to > at;
+		let mut steps = 0;
+		while at != to {
+			at = self.input_step(at, right)?;
+			steps += if right { 1 } else { -1 };
+			if (right && at > to) || (!right && at < to) {
+				return None;
+			}
+		}
+		Some(steps)
+	}
+
 	/// Selects the cells from `from` to `to` (visible (row, column), either
 	/// order, both inclusive). `from` becomes the anchor a later
 	/// [`extend_selection`](Self::extend_selection) keeps.
@@ -472,8 +541,11 @@ impl Screen {
 			let Some(line) = self.line_at_abs(abs) else {
 				continue;
 			};
+			// A block occupies the whole row even when its anchor has no
+			// cells. A drag from its lower half starts at the last column.
 			let len = line.cells().len();
-			let Some((from, to)) = selection.span(abs, len.max(1)) else {
+			let columns = if line.surface.is_some() { self.cols } else { len.max(1) };
+			let Some((from, to)) = selection.span(abs, columns) else {
 				continue;
 			};
 			if let Some(surface) = line.surface.and_then(|key| self.tsp.surfaces.get(key)) {
@@ -535,15 +607,15 @@ impl Screen {
 		let Some(line) = self.line_at_abs(abs) else {
 			return false;
 		};
-		let Some((from, to)) = selection.span(abs, line.cells().len().max(1)) else {
-			return false;
-		};
 		if line
 			.surface
 			.is_some_and(|key| self.tsp.surfaces.get(key).is_some())
 		{
-			return true;
+			return selection.span(abs, self.cols).is_some();
 		}
+		let Some((from, to)) = selection.span(abs, line.cells().len().max(1)) else {
+			return false;
+		};
 		let (from, to) = whole_characters(line.cells(), from, to);
 		let to = to.min(xlimit(line).saturating_sub(1));
 		(from..=to).any(|col| line.cells().get(col).is_some_and(|cell| !cell.is_blank()))
@@ -966,6 +1038,16 @@ mod tests {
 		assert_eq!(s.selection_text().as_deref(), Some("hello world"));
 		s.select_line(3);
 		assert_eq!(s.selection_text().as_deref(), Some("next"));
+	}
+
+	#[test]
+	fn clicking_a_command_counts_glyphs_across_wraps_but_not_prompt_or_output() {
+		let screen = screen(8, 4, "out\r\n\x1b]133;A\x07$ \x1b]133;B\x07a界bcdef");
+		assert_eq!(screen.input_distance((1, 2)), Some(-7));
+		assert_eq!(screen.input_distance((1, 4)), Some(-6));
+		assert_eq!(screen.input_distance((1, 1)), None);
+		assert_eq!(screen.input_distance((0, 0)), None);
+		assert_eq!(screen.input_distance((2, 5)), None);
 	}
 
 	#[test]

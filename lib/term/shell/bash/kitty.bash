@@ -551,8 +551,15 @@ _ksi_preexec() {
 	if [[ -n $_ksi_prev_debug ]]; then
 		builtin eval "$_ksi_prev_debug"
 	fi
-	builtin local _ksi_line _ksi_expanded
+	builtin local _ksi_line
 	_ksi_last_command "${BASH_COMMAND-}"
+	_ksi_begin "$_ksi_line"
+}
+
+_ksi_begin() {
+	[[ $- != *u* ]] || { _ksi_nounset_off _ksi_begin "$1"; return 0; }
+	builtin local _ksi_line="$1" _ksi_expanded
+	_ksi_state=1
 	_ksi_expand_alias "$_ksi_line"
 	(( _ksi_marks )) && _ksi_command_start "$_ksi_line" "$_ksi_expanded"
 	_ksi_hint "${_ksi_expanded:-$_ksi_line}"
@@ -572,27 +579,22 @@ _ksi_mark_prompt() {
 }
 (( ! _ksi_marks )) || _ksi_mark_prompt
 
-# ble.sh (loaded by the startup files above) runs a DEBUG trap set through its
-# `trap` for the user's commands only: set with the builtin, the trap ran for
-# its line editor's `bind -x` input handlers too (`_ble_decode_hook 192`),
-# which read as a command running at the prompt.
 _ksi_ble=
-[[ -z ${BLE_VERSION-} ]] || ! builtin declare -F trap > /dev/null || _ksi_ble=1
-# Chain any trap already installed rather than dropping it.
-if [[ -n $_ksi_ble ]]; then
-	_ksi_existing=$(\trap -p DEBUG)
+if [[ -n ${BLE_VERSION-} ]] && builtin declare -F blehook > /dev/null; then
+	# PRECMD runs before ble.sh's saved PROMPT_COMMAND. DEBUG would
+	# mistake the first simple command in a prompt hook for user input.
+	# PREEXEC gets the whole accepted line, even with history disabled.
+	_ksi_ble=1
+	blehook PREEXEC+='_ksi_begin'
 else
+	# Chain any trap already installed rather than dropping it.
 	_ksi_existing=$(builtin trap -p DEBUG)
-fi
-if [[ -n $_ksi_existing ]]; then
-	_ksi_existing=${_ksi_existing#trap -- }
-	_ksi_existing=${_ksi_existing% DEBUG}
-	builtin eval "_ksi_prev_debug=$_ksi_existing"
-fi
-builtin unset _ksi_existing
-if [[ -n $_ksi_ble ]]; then
-	\trap '_ksi_trap_pipestatus="${PIPESTATUS[*]}" \_ksi_preexec' DEBUG
-else
+	if [[ -n $_ksi_existing ]]; then
+		_ksi_existing=${_ksi_existing#trap -- }
+		_ksi_existing=${_ksi_existing% DEBUG}
+		builtin eval "_ksi_prev_debug=$_ksi_existing"
+	fi
+	builtin unset _ksi_existing
 	builtin trap '_ksi_trap_pipestatus="${PIPESTATUS[*]}" \_ksi_preexec' DEBUG
 fi
 
@@ -658,7 +660,8 @@ _ksi_arm() {
 	fi
 	(( ! _ksi_npp )) || _npp_precmd
 	(( ! _ksi_marks )) || _ksi_mark_prompt
-	_ksi_history=$(HISTTIMEFORMAT= \builtin history 1)
+	# Only DEBUG needs history to reconstruct the accepted line.
+	[[ -n $_ksi_ble ]] || _ksi_history=$(HISTTIMEFORMAT= \builtin history 1)
 	_ksi_state=0
 }
 
@@ -692,7 +695,7 @@ builtin unset _ksi_pc _ksi_armed
 # command's status and may change PS1: the prompt commands run there too
 # (once more is harmless: the status is reported once a command ran), and
 # put the marks back.
-if [[ -n $_ksi_ble ]] && builtin declare -F blehook > /dev/null; then
+if [[ -n $_ksi_ble ]]; then
 	# After each command ble.sh draws its end-of-line mark and moves the
 	# cursor before any hook runs, which a command lens reads as interactive
 	# output: the command ends before that. ble.sh may define the function
@@ -719,7 +722,6 @@ if [[ -n $_ksi_ble ]] && builtin declare -F blehook > /dev/null; then
 	}
 	blehook PRECMD+='\_ksi_ble_precmd 2>/dev/null'
 fi
-builtin unset _ksi_ble
 
 # ssh.sh is in ../ssh. A function the startup files defined is kept.
 if (( _ksi_ssh )) && ! builtin declare -F ssh > /dev/null; then

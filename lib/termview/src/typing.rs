@@ -15,6 +15,49 @@ use std::mem;
 
 use super::*;
 
+/// Keep the moving end separately from the shell cursor: several repeats
+/// can arrive before a remote line editor echoes the first arrow.
+#[derive(Clone, Copy)]
+pub(super) struct InputSelection {
+	anchor: (u16, u16),
+	head:   (u16, u16),
+}
+
+impl Typing {
+	/// The shell moves by a plain arrow. The grid owns the highlight, so
+	/// shells without bindings for CSI 1;2D/C never insert their suffixes.
+	fn shift_arrow(&mut self, term: &mut Terminal, key: TermKey) -> bool {
+		let screen = term.screen();
+		let Some(caret) = screen.input_caret() else {
+			return false;
+		};
+		let mut sel = self.selection
+			.filter(|_| screen.has_selection())
+			.unwrap_or(InputSelection { anchor: caret, head: caret });
+		let Some(head) = screen.input_step(sel.head, key == TermKey::Right) else {
+			return true;
+		};
+		sel.head = head;
+		if head == sel.anchor {
+			term.screen_mut().clear_selection();
+			self.selection = None;
+		} else {
+			let first = head.min(sel.anchor);
+			let last = head.max(sel.anchor);
+			// Screen selections include both endpoint cells, unlike carets.
+			let end = if last.1 == 0 {
+				(last.0 - 1, screen.cols() - 1)
+			} else {
+				(last.0, last.1 - 1)
+			};
+			term.screen_mut().select(first, end);
+			self.selection = Some(sel);
+		}
+		send_key(term, key, Mods::EMPTY, None);
+		true
+	}
+}
+
 impl Grid {
 	/// Whether the grid's input has keyboard focus.
 	pub fn focused(&self, ui: &Document) -> bool {
@@ -81,6 +124,9 @@ impl Grid {
 		sending: bool,
 		send: impl FnOnce(&mut Terminal),
 	) {
+		if self.typing.selection.take().is_some() {
+			term.screen_mut().clear_selection();
+		}
 		if self.follows_typing(sending) {
 			self.follow();
 			send(term);
@@ -411,15 +457,16 @@ pub fn keydown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 			},
 			Press::Send(key, mods) => {
 				if let Some(term) = term.as_deref_mut() {
-					grid
-						.typing
-						.predict
-						.key(stroke(key, mods), term.screen(), ui.now);
-					// A plain Return follows the live end even from the
-					// composer: sending brings the reply into view, like a chat.
-					let sending = key == TermKey::Enter && mods == Mods::EMPTY;
-					let base = pressed.us_char();
-					grid.send_typed(ui, term, sending, |term| send_key(term, key, mods, base));
+					let selecting = mods == Mods::SHIFT
+						&& matches!(key, TermKey::Left | TermKey::Right)
+						&& grid.typing.shift_arrow(term, key);
+					if !selecting {
+						grid.typing.predict.key(stroke(key, mods), term.screen(), ui.now);
+						// A plain Return follows the live end even from the composer.
+						let sending = key == TermKey::Enter && mods == Mods::EMPTY;
+						let base = pressed.us_char();
+						grid.send_typed(ui, term, sending, |term| send_key(term, key, mods, base));
+					}
 				}
 			},
 			Press::Page(dir) => {

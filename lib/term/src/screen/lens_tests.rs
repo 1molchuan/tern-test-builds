@@ -229,6 +229,19 @@ fn output_is_diverted_into_a_block_with_a_native_view() {
 }
 
 #[test]
+fn selection_includes_the_lens_from_either_edge_of_its_anchor() {
+	let (mut s, _) = lensed(20, 6, 100);
+	s.feed(b"\x1b]133;A\x07$ ls\r\n");
+	s.feed(run("ls").as_bytes());
+	s.feed(b"a.txt\r\n\x1b[1mb.txt\x1b[m\r\n\x1b]133;D;0\x07");
+	let row = u16::try_from(s.anchors()[0].0).unwrap();
+	s.select((row, 0), (0, 2));
+	assert_eq!(s.selection_text().as_deref(), Some("ls\na.txt\nb.txt"));
+	s.select((row, 19), (row + 1, 0));
+	assert_eq!(s.selection_text().as_deref(), Some("a.txt\nb.txt"));
+}
+
+#[test]
 fn lines_join_wraps_resolve_overwrites_and_keep_links() {
 	let (mut s, lenses) = lensed(10, 4, 100);
 	s.feed(run("ls").as_bytes());

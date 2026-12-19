@@ -1,5 +1,5 @@
-//! Copying text selected in a program's surfaces (omp's chat transcript, a
-//! question, a panel) on PCs (Windows, Linux), ahead of the composer's keys
+//! Copying text selected in a terminal's cells or surfaces (omp's chat
+//! transcript, a lens) on PCs, ahead of the composer's keys
 //! ([`super::composer`]) and the program's.
 //!
 //! Ctrl+C copies the selection and lets go of it, as Windows Terminal does,
@@ -11,7 +11,7 @@ use stencil_ui::{Key, KeyPress};
 
 use super::Tern;
 
-/// Whether `press` copies the surface text selected in the focused pane
+/// Whether `press` copies the text selected in the focused pane
 /// (`TermHost::grid_keeps`): Ctrl alone with C on a PC keyboard while
 /// there is some.
 pub fn takes(app: &Tern, press: &KeyPress) -> bool {
@@ -24,9 +24,14 @@ pub fn takes(app: &Tern, press: &KeyPress) -> bool {
 		&& super::composer::focused_grid(app).is_some_and(|id| selects(app, id))
 }
 
-/// Whether text is selected in pane `id`'s surfaces (the document
-/// selection, inside its grid).
+/// A drag across cells and command blocks belongs to the screen; a drag
+/// inside a block belongs to the document.
 fn selects(app: &Tern, id: u64) -> bool {
+	if app.session.pane(id).is_some_and(|p| {
+		p.term.as_ref().or(p.ended.as_ref()).is_some_and(|t| t.screen().has_selection())
+	}) {
+		return true;
+	}
 	let (Some(grid), Some(sel)) = (app.stage.grid(&app.ui, id), app.ui.input().selection()) else {
 		return false;
 	};
@@ -36,7 +41,7 @@ fn selects(app: &Tern, id: u64) -> bool {
 		&& !stencil_ui::input::selection_text(&app.ui).is_empty()
 }
 
-/// Copies the surface text selected in the focused pane, flashing it, and
+/// Copies the text selected in the focused pane, flashing it, and
 /// lets go of the selection; false when `press` is not that copy
 /// ([`takes`]).
 pub fn key(app: &mut Tern, press: &KeyPress) -> bool {
@@ -49,8 +54,19 @@ pub fn key(app: &mut Tern, press: &KeyPress) -> bool {
 	let Some(handle) = app.stage.grid_handle(id) else {
 		return false;
 	};
+	let term = app.session.pane_mut(id).and_then(|p| p.term.as_mut().or(p.ended.as_mut()));
 	let outcome = handle
-		.with_grid(&mut app.ui, |grid, ui| grid.copy_outcome(ui, None, true))
+		.with_grid(&mut app.ui, |grid, ui| {
+			let outcome = grid.copy_outcome(ui, term.as_deref(), true);
+			if outcome == stencil_termview::CopyOutcome::Copied
+				&& let Some(term) = term
+				&& term.screen().has_selection()
+			{
+				term.screen_mut().clear_selection();
+				grid.draw(ui, term);
+			}
+			outcome
+		})
 		.unwrap_or(stencil_termview::CopyOutcome::None);
 	match outcome {
 		stencil_termview::CopyOutcome::None => return false,

@@ -179,7 +179,7 @@ impl Grid {
 			self.view.pos = Pos { lead: 0, px: 0.0, follow: offset == 0 };
 			self.view.scroll = self.view.layout.y(-back);
 			self.view.spot = None;
-			self.layout_blocks(ui);
+			self.layout_blocks(ui, term.screen());
 			return;
 		}
 		// Someone else moved the terminal's view (find, keys): take its row.
@@ -238,7 +238,7 @@ impl Grid {
 			// clamped one would anchor on where the content ended for now.
 			self.view.spot = self.hold(ui);
 		}
-		self.layout_blocks(ui);
+		self.layout_blocks(ui, term.screen());
 	}
 
 	/// Lets go of the lines held on every block but `except`'s element.
