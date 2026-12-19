@@ -1,4 +1,4 @@
-//! Pure-Rust portable video engine (all platforms).
+//! Portable video engine (all platforms), with MediaCodec for AVC on Android.
 //!
 //! Decodes:
 //! - **MP4 / MOV / MKV / `WebM`** via `symphonia` 0.6 (`isomp4`, `mkv`),
@@ -16,6 +16,11 @@
 //!   - **Uncompressed BGR/BGRA DIB** frames (`00db`/`00dc`, 24-bit or 32-bit).
 //!   - **Uncompressed PCM audio** (`01wb` chunks, 8-bit, 16-bit, or 32-bit
 //!     float).
+
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(any(target_os = "android", test))]
+mod avc;
 
 use std::{
 	fs::File,
@@ -106,7 +111,7 @@ enum Cmd {
 	Stop,
 }
 
-/// Pure-Rust portable video backend.
+/// Portable video backend.
 pub struct PortableVideoBackend {
 	shared: Arc<Mutex<SharedState>>,
 	cmd_tx: flume::Sender<Cmd>,
@@ -114,16 +119,28 @@ pub struct PortableVideoBackend {
 }
 
 impl PortableVideoBackend {
-	/// Opens `source` with either the native RIFF AVI demuxer or Symphonia
-	/// (`isomp4`/`mkv`) + `rav1d`/`zune-jpeg`, decoding frame 0 synchronously
-	/// before returning.
+	/// Opens `source` with the RIFF AVI demuxer or Symphonia, decoding
+	/// frame 0 synchronously before returning.
 	pub fn open(source: &MediaSource, headless: bool, wake: Option<Wake>) -> Result<Self> {
+		// Android's codec and image reader belong to the decoder thread.
+		// Elsewhere decline unsupported codecs before starting a worker.
+		#[cfg(target_os = "android")]
+		let source = source.clone();
+		#[cfg(not(target_os = "android"))]
 		let stream = open_portable_stream(source, headless)?;
 		let (init_tx, init_rx) = flume::bounded::<Result<Arc<Mutex<SharedState>>>>(1);
 		let (cmd_tx, cmd_rx) = flume::unbounded::<Cmd>();
 
 		let worker = Builder::new("av-portable-video", Qos::User)
 			.spawn(move || {
+				#[cfg(target_os = "android")]
+				let stream = match open_portable_stream(&source, headless) {
+					Ok(stream) => stream,
+					Err(err) => {
+						let _ = init_tx.send(Err(err));
+						return;
+					},
+				};
 				run_worker(stream, headless, wake, init_tx, cmd_rx);
 			})
 			.map_err(|err| {
@@ -610,8 +627,10 @@ fn publish_frame(shared: &Arc<Mutex<SharedState>>, frame: RgbaFrame, wake: Optio
 // audio
 // =================================================================================================
 
-/// Active pure-Rust video codec decoder for Symphonia packets.
+/// Active video codec decoder for Symphonia packets.
 enum SymphoniaVideoCodec {
+	#[cfg(target_os = "android")]
+	Avc(android::Decoder),
 	Av1(Av1StreamDecoder),
 	Mjpeg,
 }
@@ -829,6 +848,10 @@ impl SymphoniaVideoStream {
 		let (video_codec, codec_name) = match vparams.codec {
 			CODEC_ID_AV1 => (SymphoniaVideoCodec::Av1(Av1StreamDecoder::new()?), "AV1"),
 			CODEC_ID_MJPEG => (SymphoniaVideoCodec::Mjpeg, "MJPEG"),
+			#[cfg(target_os = "android")]
+			symphonia::core::codecs::video::well_known::CODEC_ID_H264 => {
+				(SymphoniaVideoCodec::Avc(android::Decoder::new(vparams)?), "H.264")
+			},
 			other => {
 				return Err(AvError::UnsupportedFormat(format!(
 					"portable video engine does not decode codec {}",
@@ -906,6 +929,10 @@ impl SymphoniaVideoStream {
 			let packet = match self.format.next_packet() {
 				Ok(Some(pkt)) => pkt,
 				Ok(None) => {
+					#[cfg(target_os = "android")]
+					if let SymphoniaVideoCodec::Avc(avc) = &mut self.video_codec {
+						return avc.drain();
+					}
 					if let SymphoniaVideoCodec::Av1(av1) = &mut self.video_codec {
 						let pts = self.frame_index as f64 / f64::from(self.info.fps.max(1.0));
 						if let Some(frame) = av1.drain(pts)? {
@@ -951,6 +978,8 @@ impl SymphoniaVideoStream {
 
 			let decoded = match &mut self.video_codec {
 				SymphoniaVideoCodec::Av1(av1) => av1.decode_packet(&packet.data, pts_secs)?,
+				#[cfg(target_os = "android")]
+				SymphoniaVideoCodec::Avc(avc) => avc.decode_packet(&packet.data, pts_secs)?,
 				SymphoniaVideoCodec::Mjpeg => Some(decode_jpeg_rgba(&packet.data, pts_secs)?),
 			};
 
@@ -969,6 +998,10 @@ impl SymphoniaVideoStream {
 		});
 		if let SymphoniaVideoCodec::Av1(av1) = &mut self.video_codec {
 			av1.reset()?;
+		}
+		#[cfg(target_os = "android")]
+		if let SymphoniaVideoCodec::Avc(avc) = &mut self.video_codec {
+			avc.reset()?;
 		}
 		if let Some(dec) = self.audio_decoder.as_mut() {
 			dec.reset();
@@ -1631,6 +1664,7 @@ pub fn yuv_planes_to_rgba8(
 		return yuv420_8bit_to_rgba8(
 			w,
 			h,
+			1,
 			matrix == 1,
 			full_range,
 			y_plane,
@@ -1719,6 +1753,7 @@ pub fn yuv_planes_to_rgba8(
 fn yuv420_8bit_to_rgba8(
 	w: usize,
 	h: usize,
+	uv_pixel: usize,
 	bt709: bool,
 	full_range: bool,
 	y_plane: &[u8],
@@ -1728,7 +1763,7 @@ fn yuv420_8bit_to_rgba8(
 	v_plane: &[u8],
 	v_stride: usize,
 ) -> Result<Vec<u8>> {
-	let cw = w.div_ceil(2);
+	let cw = (w.div_ceil(2) - 1) * uv_pixel + 1;
 	let ch = h.div_ceil(2);
 	if y_stride < w || u_stride < cw || v_stride < cw {
 		return Err(AvError::Decode("YUV plane stride smaller than frame width".to_string()));
@@ -1765,7 +1800,7 @@ fn yuv420_8bit_to_rgba8(
 			.zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
 			.enumerate()
 		{
-			let cx = x >> 1;
+			let cx = (x >> 1) * uv_pixel;
 			let yv = (i32::from(y_sample) - y_bias) * y_mul;
 			let cb = i32::from(u_row[cx]) - 128;
 			let cr = i32::from(v_row[cx]) - 128;

@@ -112,7 +112,7 @@ fn quick_tiles(app: &mut Tern, page: NodeId) {
 	let folder = status
 		.place
 		.label
-		.rsplit('/')
+		.rsplit(['/', '\\'])
 		.next()
 		.filter(|leaf| !leaf.is_empty())
 		.map_or_else(|| tr!("phone.actions.this_folder").into_owned(), |leaf| format!("{leaf}/"));

@@ -7693,6 +7693,7 @@ dependencies = [
  "block2",
  "flume",
  "libloading",
+ "ndk",
  "objc2",
  "objc2-core-foundation",
  "objc2-core-graphics",

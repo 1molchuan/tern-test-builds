@@ -1816,6 +1816,18 @@ pub fn close(app: &mut Tern) {
 	stage::return_focus(app, prev);
 }
 
+/// Switching sessions reorders the list while the drawer is closed. Reveal
+/// the selected tab before the drawer slides in, never on a live refresh.
+fn reveal_tab(ui: &mut Document, root: NodeId) {
+	if let Some(&row) = ui
+		.query_all_in(root, ".dw-tab.on, .dw-tcard.on, .dw-space.on.folded .dw-sn")
+		.expect("drawer selection")
+		.first()
+	{
+		ui.scroll_into_view_within(row, root, stencil_ui::ScrollBlock::Nearest);
+	}
+}
+
 /// Shows the drawer open or closed; a closed one hides from assistive tech
 /// and the keyboard once it slid out of sight.
 fn set_open(app: &mut Tern, open: bool) {
@@ -1839,6 +1851,9 @@ fn set_open(app: &mut Tern, open: bool) {
 	ui.set_attr(root, "aria-modal", if open { "true" } else { "false" });
 	if open {
 		ui.remove_attr(root, "hidden");
+		if app.phone_ui.bar.settle_ms == 0.0 {
+			reveal_tab(ui, root);
+		}
 		return;
 	}
 	if ui
@@ -1945,6 +1960,9 @@ fn begin(app: &mut Tern, from: f32, x: f32, time: f64) {
 	app.ui.remove_attr(root, "hidden");
 	for node in moving(app) {
 		app.ui.add_class(node, "ph-drag");
+	}
+	if !app.phone_ui.bar.open {
+		reveal_tab(&mut app.ui, root);
 	}
 	let width = app.ui.rect(root).raw().w.max(1.0);
 	app.phone_ui.bar.drag = Some(Drag::new(from, x, width, time));

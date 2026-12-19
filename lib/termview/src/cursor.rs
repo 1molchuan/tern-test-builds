@@ -4,10 +4,10 @@
 use super::*;
 
 impl Grid {
-	/// Sets the field's `spellcheck`: on at the composer's caret while
+	/// Sets the field's `spellcheck`: on at a surface field's caret while
 	/// [`Options::autocorrect`] is, off where the cells take commands.
 	pub(super) fn spellcheck(&self, ui: &mut Document) {
-		let on = self.at_composer() && self.options.autocorrect;
+		let on = self.at_surface_field() && self.options.autocorrect;
 		ui.set_attr(self.typing.input, "spellcheck", if on { "true" } else { "false" });
 	}
 
@@ -103,7 +103,7 @@ impl Grid {
 		{
 			self.set_composer_classes(ui, next.vim);
 		}
-		if old.composer.is_some() != next.composer.is_some() {
+		if (old.composer.is_some() || old.field.is_some()) != self.at_surface_field() {
 			self.spellcheck(ui);
 		}
 		if old.at != next.at {

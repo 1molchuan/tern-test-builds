@@ -109,6 +109,11 @@ versions (`src/changelog.rs`).
 
 - Swiping over a Files block's items scrolls it instead of dragging a file away
 - Opening or closing the tab drawer on Android phones could stall and animate at a low frame rate
+- Dictation stopped early in omp's question answers and notes
+- After picking a tab whose session moved to the top, the sidebar opened scrolled away from it
+- Tapping omp's Console didn't bring up the keyboard, so prompts such as a sudo password couldn't be answered
+- The Files tile in a pane's actions showed a whole Windows path instead of the folder's name
+- H.264 videos didn't play on Android
 
 #### Windows
 
@@ -152,6 +157,12 @@ versions (`src/changelog.rs`).
 - `tern plugin types` wrote a `tern.d.luau` that luau-lsp rejected
 - The Mac window ignored a UI entry's own styles
 - A UI entry close to the size limit could link and then hide every plugin's blocks
+
+#### iPad
+
+- Switches in Settings looked stretched when Tern ran in a window
+- A long press in a terminal opened the menu instead of selecting text, on Android tablets too
+- The chat box caret stayed at its old place after accepting a completion or inserting a line with ⌥Return
 
 ## 0.9.60
 

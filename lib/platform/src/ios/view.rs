@@ -1993,20 +1993,20 @@ impl StencilView {
 		// SAFETY: `UITextInputDelegate`'s four methods take the text-input
 		// responder.
 		unsafe {
-			match (changes, did) {
-				(Changes { text: true, .. }, false) => {
-					let _: () = msg_send![&*delegate, textWillChange: this];
-				},
-				(Changes { text: true, .. }, true) => {
+			// A program edit can replace the text and move the insertion point
+			// together. UIKit tracks its selection separately from the value.
+			if changes.selection && !did {
+				let _: () = msg_send![&*delegate, selectionWillChange: this];
+			}
+			if changes.text {
+				if did {
 					let _: () = msg_send![&*delegate, textDidChange: this];
-				},
-				(Changes { selection: true, .. }, false) => {
-					let _: () = msg_send![&*delegate, selectionWillChange: this];
-				},
-				(Changes { selection: true, .. }, true) => {
-					let _: () = msg_send![&*delegate, selectionDidChange: this];
-				},
-				_ => {},
+				} else {
+					let _: () = msg_send![&*delegate, textWillChange: this];
+				}
+			}
+			if changes.selection && did {
+				let _: () = msg_send![&*delegate, selectionDidChange: this];
 			}
 		}
 	}

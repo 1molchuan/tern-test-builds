@@ -1222,7 +1222,7 @@ impl Tern {
 			});
 		policy.prompt_glyphs = prompt_glyphs();
 		policy.plain_links = self.session.settings.link_click == LinkClick::Click;
-		policy.touch_select = phone::on(self);
+		policy.touch_select = phone::client(self);
 		policy.custom_paste = true;
 		self.ui.provide(root, policy);
 		true

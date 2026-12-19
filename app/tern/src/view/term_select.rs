@@ -1,6 +1,6 @@
 //! The phone's edit menu over a terminal's touch selection.
 //!
-//! On the phone shell ([`super::phone`]) a long press on a word in a
+//! On a touch client ([`super::phone::client`]) a long press on a word in a
 //! terminal selects it with handles
 //! ([`stencil_termview::TermHost::touch_select`]); this module answers the
 //! grid's [`TouchSelect`] moments: a light impact when the selection starts, a
@@ -30,8 +30,7 @@ use super::{
 };
 
 /// The phone edit menu's stylesheet (`styles/term-select.css`): the glass
-/// pill over a terminal's touch selection (`.ts-menu`), on the phone shell
-/// (`html.tn-phone`).
+/// pill over a terminal's touch selection (`.ts-menu`) on `html.tn-touch`.
 const SHEET: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/term-select.css");
 
 /// Registers the edit menu's [stylesheet](SHEET) with the window, once: the

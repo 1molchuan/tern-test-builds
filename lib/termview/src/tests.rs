@@ -454,8 +454,9 @@ fn a_hosted_composer_caret_glides_no_stand_in() {
 	assert!(!glides(&mut doc, &mut grid, true), "the host's caret stands alone");
 }
 
-/// The field corrects words at the composer's caret only, and not at all
-/// with autocorrect off, which applies at once to the caret it is at.
+/// The field corrects words at a surface field's caret only (the composer,
+/// or a field in the transcript such as omp's ask card), and not at all with
+/// autocorrect off, which applies at once to the caret it is at.
 #[test]
 fn the_composer_spellchecks_unless_autocorrect_is_off() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
@@ -482,6 +483,16 @@ fn the_composer_spellchecks_unless_autocorrect_is_off() {
 	assert!(doc.spellchecks(input), "back on at once");
 	grid.set_caret(&mut doc, None);
 	assert!(!doc.spellchecks(input), "off at the cells");
+	// A field outside the dock takes prose too, and owns the host's text
+	// input as the composer does: dictation in an ask card's answer used to
+	// see a terminal's input, committed and cleared word by word.
+	let card = doc.create(Tag::Span);
+	doc.append(grid.root(), card);
+	grid.set_caret(&mut doc, Some(card));
+	assert!(grid.at_surface_field() && !grid.at_composer());
+	assert!(doc.spellchecks(input), "a transcript field takes prose");
+	grid.set_caret(&mut doc, None);
+	assert!(!grid.at_surface_field() && !doc.spellchecks(input));
 }
 
 #[test]

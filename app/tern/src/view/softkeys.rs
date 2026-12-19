@@ -49,7 +49,8 @@ const EXTRA_KEYS: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/extrakeys
 /// field (`.sf-types`: a sheet's insert chips, a field's clear button). A
 /// terminal's cells take it too ([`types`]).
 const TYPING: &str = "input,textarea,[contenteditable],.sf-editor,.sf-input,.sf-types,.ed-code,\
-                      [data-keyrow],[data-composer-part],#cmp";
+                      [data-keyrow],[data-composer-part],#cmp,\
+                      [data-role='omp.overlay.console'] .sf-term-clip";
 /// A pane's surface content over or under its cells: a covering view, a
 /// chat's dock, overlays.
 const SURFACE: &str = ".tv-cover,.tv-dock,.tv-layer";

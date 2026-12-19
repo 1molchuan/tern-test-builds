@@ -624,6 +624,9 @@
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
+		/* Keep the session heading in view when revealing its first tab. */
+		--dw-heading: 44px;
+		scroll-padding-top: var(--dw-heading);
 		/* the list runs under the home indicator, its end scrolling clear */
 		padding: 8px 0 calc(var(--tn-home) + 12px);
 		overflow-y: auto;
@@ -650,7 +653,7 @@
 	.dw-sh {
 		display: flex;
 		align-items: center;
-		height: 44px;
+		height: var(--dw-heading);
 		padding: 0 6px 0 0;
 	}
 	.dw-sn {

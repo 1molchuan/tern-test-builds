@@ -39,6 +39,9 @@ objc2-core-video.workspace = true
 objc2-foundation.workspace = true
 objc2-io-surface.workspace = true
 
+[target.'cfg(target_os = "android")'.dependencies]
+ndk.workspace = true
+
 [target.'cfg(target_os = "windows")'.dependencies]
 libloading.workspace = true
 windows.workspace = true

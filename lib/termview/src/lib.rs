@@ -1867,6 +1867,13 @@ impl Grid {
 		self.track.bar
 	}
 
+	/// Whether the input field sits at the caret of any surface editor:
+	/// the docked composer ([`Self::at_composer`]) or a field elsewhere (a
+	/// transcript card, a sheet), whose text the host's text system edits.
+	pub const fn at_surface_field(&self) -> bool {
+		self.at_composer() || self.editor.placement.field.is_some()
+	}
+
 	/// Whether the input field sits at the caret of a surface editor in the
 	/// dock, the program's composer ([`Grid::set_caret`]).
 	pub const fn at_composer(&self) -> bool {

@@ -160,9 +160,24 @@
 			height: 44px;
 		}
 	}
-	/* switches a thumb flips */
+	/* switches a thumb flips: the whole iOS 51×31 switch, track, knob and
+	   travel together (a taller track alone stretched it out of shape) */
 	.pf-sw {
-		min-height: 31px;
+		width: 51px;
+		height: 31px;
+		.knob {
+			width: 27px;
+			height: 27px;
+		}
+		&.on .knob {
+			transform: translateX(20px);
+		}
+		&.on:active .knob {
+			transform: translateX(20px) scaleX(1.15);
+		}
+		&:active .knob {
+			transform: scaleX(1.15);
+		}
 	}
 	}
 }

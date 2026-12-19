@@ -5,7 +5,7 @@
    from their side. */
 @layer defaults;
 
-@scope (html.tn-phone) {
+@scope (html.tn-touch) {
 	:scope .ts-menu {
 	position: absolute;
 	left: 8px;
@@ -104,7 +104,7 @@
 	}
 }
 @media (prefers-reduced-motion: reduce) {
-	html.tn-phone .ts-menu {
+	html.tn-touch .ts-menu {
 		& .ts-pill,
 		&.paged .ts-page,
 		&.paged.back .ts-page {

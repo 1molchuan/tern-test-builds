@@ -513,10 +513,10 @@ const fn changes_text(op: EditOp<'_>) -> bool {
 	)
 }
 
-/// Shows the focused pane's composer to the host's text system: its grid's
-/// input field reports the live surface's focused editor
-/// ([`tern_surface::View::host_text`]) while the field has the keys and
-/// sits at that editor in the dock, and native editing applies to it;
+/// Shows the focused pane's surface field to the host's text system: its
+/// grid's input reports the live surface's focused editor
+/// ([`tern_surface::View::host_text`]) while the grid has the keys and
+/// sits at that editor, docked or not, and native editing applies to it;
 /// otherwise its own value. Runs after every frame and every change the
 /// composer hears of here, so the host reads it as it is.
 pub fn publish(app: &mut Tern) {
@@ -534,10 +534,10 @@ fn show(app: &mut Tern, id: u64, shown: bool) -> bool {
 	let Some(handle) = stage.grid_handle(id) else {
 		return false;
 	};
-	let Some((input, at_composer)) = handle.get(ui).map(|g| (g.input(), g.at_composer())) else {
+	let Some((input, at_field)) = handle.get(ui).map(|g| (g.input(), g.at_surface_field())) else {
 		return false;
 	};
-	let shown = shown && at_composer && ui.focused() == Some(input);
+	let shown = shown && at_field && ui.focused() == Some(input);
 	let text = stage
 		.surfaces_only_mut(id)
 		.zip(session.pane(id).and_then(|p| p.term.as_ref()))
