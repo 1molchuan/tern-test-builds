@@ -1340,6 +1340,12 @@ impl Shared {
 				self
 					.push(Update::CapAnswer { ticket, result: if ok { Ok(value) } else { Err(value) } });
 			},
+			Reply::PluginAnswer { ticket, ok, value } => {
+				self.push(Update::PluginAnswer {
+					ticket,
+					result: if ok { Ok(value) } else { Err(value) },
+				});
+			},
 			Reply::LensView { pane, block, view } => self.push(Update::LensView { pane, block, view }),
 			Reply::Effects { effects } => self.push(Update::Effects(effects)),
 			Reply::Widgets { widgets } => self.push(Update::Widgets(widgets)),

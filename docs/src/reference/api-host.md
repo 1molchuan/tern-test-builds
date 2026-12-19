@@ -586,14 +586,63 @@ different plugins run concurrently and in no defined order.
 | `pane_exited` | `(ev, cx: EffectCx)` | `{pane, status}` |
 | `process_exit` | `(ev, cx: EffectCx)` | `{pid, status, stdout, stderr, timed_out}` |
 | `widget_action` | `(ev, cx: EffectCx)` | `{widget, row, act, window?}`: a click on a button of one of this plugin's widget cards ([`tern.chrome.widget`](#ternchromewidget)) |
+| `message` | `(ev, cx: EffectCx) -> any` | `{data, window?}` and `ev:reply(value)`: a message from this plugin's window half ([below](#messages-from-the-window-half)) |
 | `unload` | `(cx: EffectCx)` | None |
 
 Raises `tern.on: unknown host event "<name>" (spawn, reopen,
 command_started, command_finished, cwd, title, pane_exited, process_exit,
-widget_action, unload)`.
+widget_action, message, unload, locale)`.
 
 The hook name of each handler is the event name. [Events](events.md#host-events)
 gives each event's fields and when it fires.
+
+### Messages from the window half
+
+A plugin's window half reaches its host half on any host with
+[`cx.hosts:send(host, data)`](api-window.md#sessions-and-hosts-cx): the
+host's `message` hooks hear `ev.data` (what the window sent, through
+JSON) and `ev.window` (the sending window's key, absent for this machine's
+own window when no daemon serves its panes), and `cx` sends their effects
+to that window. The first hook to return a value other than `nil` answers
+the window's call with it; a hook that has to wait (a process, a timer, a
+fetch) returns `nil` and answers later with `ev:reply(value)`. Only the
+first answer counts. With no `message` hook the window hears at once that
+nothing listens; a hook that never answers lets the window's call time
+out. Answers travel as JSON: a value JSON can't hold (a function) fails the
+call.
+
+A window plugin running a command on every connected host, through the
+host half there:
+
+```lua
+-- host.luau
+tern.on("message", function(ev, _cx)
+	if ev.data.op == "run" then
+		tern.process.run(ev.data.argv, { timeout_ms = 10000 }):next(function(result)
+			ev:reply({ status = result.status, stdout = result.stdout, stderr = result.stderr })
+		end)
+		return nil
+	end
+	return { error = "unknown op" }
+end)
+```
+
+```lua
+-- window.luau
+tern.command({
+	id = "uptime-everywhere",
+	title = "Uptime on every host",
+	run = function(cx)
+		for _, host in cx.hosts:list() do
+			if host.state == "connected" then
+				cx.hosts:send(host.id, { op = "run", argv = { "uptime" } }):next(function(answer, err, cx)
+					cx:toast(err and "error" or "info", host.name, err or answer.stdout)
+				end)
+			end
+		end
+	end,
+})
+```
 
 ### The spawn filter
 

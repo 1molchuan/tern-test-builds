@@ -2846,6 +2846,7 @@ impl Session {
 					Update::UiFrame { .. } => "plugin_ui",
 					Update::BundledFrame { .. } => "bundled_view",
 					Update::CapAnswer { .. } => "cap_answer",
+					Update::PluginAnswer { .. } => "plugin_answer",
 					Update::LensView { .. } => "lens_view",
 					Update::Effects(_) => "effects",
 					Update::Widgets(_) => "widgets",
@@ -3052,6 +3053,9 @@ impl Session {
 					self.plugin.cap_answers.push((host, ticket, result));
 					#[cfg(native)]
 					self.wakes.publish(super::Capability::Caps);
+				},
+				Update::PluginAnswer { ticket, result } => {
+					super::keep_answer(&mut self.plugin.message_answers, host, ticket, result);
 				},
 				Update::UiFrame { pane, packet } => {
 					match tern_plugins::replica::Frame::decode(&packet) {

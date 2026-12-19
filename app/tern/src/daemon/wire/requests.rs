@@ -748,6 +748,17 @@ pub enum Request {
 		/// The button's id.
 		act:    String,
 	},
+	/// A message from plugin `plugin`'s window half to its host half here
+	/// (`cx.hosts:send`), answered by [`Reply::PluginAnswer`] with `ticket`
+	/// ([`PLUGIN_MESSAGE_LEVEL`]). Windows only.
+	PluginMessage {
+		/// The window's id for the call.
+		ticket: u64,
+		/// The plugin's id.
+		plugin: String,
+		/// The message (JSON).
+		data:   String,
+	},
 	/// Pane `pane`'s screen and whole scrollback as the daemon keeps them,
 	/// answered by [`Reply::PaneSaved`] ([`SAVE_LEVEL`]): what `tern
 	/// record` starts from.

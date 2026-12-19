@@ -109,6 +109,7 @@ mod i18n;
 pub mod icons;
 pub mod irc;
 pub mod kinds;
+pub mod notes;
 mod page;
 pub mod props;
 mod rewind;

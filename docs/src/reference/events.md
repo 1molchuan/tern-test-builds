@@ -39,6 +39,7 @@ window half with two windows open hears each window event once per window.
 | `pane_exited` | `(ev, cx)` | `{pane: number, status: number}` |
 | `process_exit` | `(ev, cx)` | See [`unload` and `process_exit`](#unload-and-process_exit) |
 | `widget_action` | `(ev, cx)` | `{widget: string, row: string, act: string, window: string?}`; see [`widget_action`](#widget_action) |
+| `message` | `(ev, cx) -> any` | `{data: any, window: string?}` with `ev:reply(value)`: a message from the plugin's window half (`cx.hosts:send`); see [Messages from the window half](api-host.md#messages-from-the-window-half) |
 | `unload` | `(cx)` | None |
 | `spawn` | `(spec) -> spec?` | See [The spawn filter](#the-spawn-filter) |
 | `reopen` | `(ev) -> string?` | See [The reopen filter](#the-reopen-filter) |
@@ -46,7 +47,7 @@ window half with two windows open hears each window event once per window.
 
 Any other name raises `tern.on: unknown host event "<name>" (spawn, reopen,
 command_started, command_finished, cwd, title, pane_exited, process_exit,
-widget_action, unload, locale)`.
+widget_action, message, unload, locale)`.
 
 ### `command_started`
 
@@ -314,6 +315,7 @@ ends that happened meanwhile (at most 64 per plugin). The payload:
 | `canvas_action` | `(ev, cx) -> boolean?` | `CanvasAction`: `{pane, owner, act, node, value?, mods?, text?, title?, about?}` |
 | `canvas_resized` | `(ev, cx)` | `CanvasResized`: `{pane, owner, node, sizes}` |
 | `widget_action` | `(ev, cx) -> boolean?` | `{widget: string, row: string, act: string}`; see [`widget_action`](#widget_action) |
+| `annotation` | `(ev, cx) -> boolean?` | `{pane: number, id: string, act: "click" \| "enter" \| "leave"}`; see [`annotation`](#annotation) |
 | `notification_action` | `(ev, cx)` | `{id: string, pane: number?}`; see [`notification_action`](#notification_action) |
 | `editor_hover` | `(ev, cx)` | `EditorHover`: `{pane, host, path, uri, language?, revision, byte, word, position, range}` with `ev:read()` and `ev:reply(markdown)`; see [`editor_hover`](#editor_hover) |
 | `process_exit` | `(ev, cx)` | See [`unload` and `process_exit`](#unload-and-process_exit) |
@@ -533,6 +535,20 @@ every handler runs; its `cx` effects go to the clicking window, and
 
 A window attached to a host whose Tern predates widget actions shows the
 buttons of that host's widgets disabled.
+
+### `annotation`
+
+The reader acted on one of the plugin's notes
+([`cx.session:annotate`](api-window.md#annotations)) in this window: a plain
+click on its text (one that selected nothing) or on its badge, or the
+pointer coming onto it or leaving it. Only that plugin's handlers run, in
+registration order; the first truthy return stops the rest.
+
+| Field | Meaning |
+| --- | --- |
+| `pane` | The pane the note is on |
+| `id` | The note's `id` |
+| `act` | `"click"`, `"enter"` or `"leave"` (the pointer moving from one note onto another delivers the first's `leave`, then the other's `enter`) |
 
 ### `notification_action`
 

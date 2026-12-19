@@ -293,6 +293,13 @@ impl From<&Request> for pb::Request {
 					act:    act.clone(),
 				})
 			},
+			Request::PluginMessage { ticket, plugin, data } => {
+				Kind::PluginMessage(request::PluginMessage {
+					ticket: *ticket,
+					plugin: plugin.clone(),
+					data:   data.clone(),
+				})
+			},
 			&Request::PaneSave { id, pane } => Kind::PaneSave(request::PaneSave { id, pane }),
 			&Request::PaneCredit { pane, bytes } => {
 				Kind::PaneCredit(request::PaneCredit { pane, bytes })
@@ -562,6 +569,9 @@ impl TryFrom<pb::Request> for Request {
 			Kind::SharedHosts(_) => Self::SharedHosts,
 			Kind::WidgetAction(m) => {
 				Self::WidgetAction { plugin: m.plugin, widget: m.widget, row: m.row, act: m.act }
+			},
+			Kind::PluginMessage(m) => {
+				Self::PluginMessage { ticket: m.ticket, plugin: m.plugin, data: m.data }
 			},
 			Kind::PaneSave(m) => Self::PaneSave { id: m.id, pane: m.pane },
 			Kind::PaneCredit(m) => Self::PaneCredit { pane: m.pane, bytes: m.bytes },
@@ -877,6 +887,11 @@ impl From<&Reply> for pb::Reply {
 				ok:     *ok,
 				value:  value.clone(),
 			}),
+			Reply::PluginAnswer { ticket, ok, value } => Kind::PluginAnswer(reply::PluginAnswer {
+				ticket: *ticket,
+				ok:     *ok,
+				value:  value.clone(),
+			}),
 			Reply::TmuxCc { pane, view } => {
 				Kind::TmuxCc(reply::TmuxCc { pane: *pane, view: view.clone() })
 			},
@@ -1102,6 +1117,9 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::UiFrame(m) => Self::UiFrame { pane: m.pane, packet: m.packet },
 			Kind::BundledFrame(m) => Self::BundledFrame { view: m.view, packet: m.packet },
 			Kind::CapAnswer(m) => Self::CapAnswer { ticket: m.ticket, ok: m.ok, value: m.value },
+			Kind::PluginAnswer(m) => {
+				Self::PluginAnswer { ticket: m.ticket, ok: m.ok, value: m.value }
+			},
 			Kind::TmuxCc(m) => Self::TmuxCc { pane: m.pane, view: m.view },
 			Kind::Hibernated(m) => Self::Hibernated {
 				pane:             m.pane,

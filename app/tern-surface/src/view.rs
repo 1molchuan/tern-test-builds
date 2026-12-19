@@ -1064,6 +1064,17 @@ pub enum Output {
 		/// The hash.
 		hash: String,
 	},
+	/// Hand note `id` of `owner` what the reader did to it: a plain click
+	/// on its range or its badge, the pointer coming onto it or leaving it
+	/// ([`crate::notes`], [`View::set_notes`]).
+	Note {
+		/// Who set it.
+		owner: String,
+		/// Its id.
+		id:    String,
+		/// What happened.
+		act:   crate::notes::NoteAct,
+	},
 }
 
 /// What a commit chip's hover card shows of its commit, as the host found
@@ -2244,6 +2255,9 @@ pub(crate) struct Chrome {
 	/// ([`kinds::chrome::lift`]) and taken down with its node
 	/// ([`kinds::chrome::prune`]).
 	pub(crate) toasts:         HashMap<String, kinds::chrome::Toasted>,
+	/// The host's notes over the text and where they are drawn
+	/// ([`crate::notes`]).
+	pub(crate) notes:          crate::notes::Notes,
 }
 
 /// A panic of a [`View`]'s drawing code: the view, not the app, fails.

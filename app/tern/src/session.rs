@@ -511,6 +511,24 @@ impl LocalDaemon {
 	}
 }
 
+/// Most answers to plugin messages kept for calls that no longer wait for
+/// them (timed out, [`PluginState::message_answers`]); the oldest go first.
+pub const MESSAGE_ANSWERS_MAX: usize = 64;
+
+/// Keeps `answer` to plugin message `ticket` on host `host` in `answers`
+/// until its call takes it, dropping the oldest beyond
+/// [`MESSAGE_ANSWERS_MAX`].
+pub fn keep_answer(
+	answers: &mut Vec<(hosts::HostId, u64, Result<String, String>)>,
+	host: hosts::HostId,
+	ticket: u64,
+	answer: Result<String, String>,
+) {
+	answers.push((host, ticket, answer));
+	let over = answers.len().saturating_sub(MESSAGE_ANSWERS_MAX);
+	answers.drain(..over);
+}
+
 /// The window's plugins as the session feeds them: events they have yet to
 /// hear, their icons and catalog version, what waits for its block, and the
 /// host halves run here.
@@ -522,6 +540,11 @@ pub struct PluginState {
 	/// pane ([`crate::daemon::client::Client::cap_call`]): host, ticket,
 	/// result; drained by `caps::window::poll`.
 	pub cap_answers: Vec<(hosts::HostId, u64, Result<String, String>)>,
+	/// Answers of plugins' host halves to their window halves' messages
+	/// (`cx.hosts:send`, [`crate::plugins::messages`]): host, ticket, what
+	/// a `message` hook answered (JSON) or why none did; each taken by the
+	/// call awaiting it.
+	pub message_answers: Vec<(hosts::HostId, u64, Result<String, String>)>,
 	/// What happened since the window's plugins last heard, oldest first
 	/// ([`crate::plugins::poll`] drains it after the render).
 	pub events:      Vec<crate::plugins::Event>,
@@ -778,6 +801,7 @@ impl Session {
 			plugin: PluginState {
 				ui_models:             Default::default(),
 				cap_answers:           Vec::new(),
+				message_answers:       Vec::new(),
 				events:                Vec::new(),
 				focus:                 None,
 				version:               0,
@@ -4378,7 +4402,7 @@ pub use arrangement::{
 };
 pub use outbox::{Clip, Completing, Outbox, Toast};
 use pane::SurfaceFacts;
-pub use pane::{Alert, Body, Finished, HibernatedMeta, Pane, RAN, Ran, Running};
+pub use pane::{Alert, Body, Finished, HibernatedMeta, Pane, PaneNotes, RAN, Ran, Running};
 pub(crate) use pane::{ColdSearch, WakeInput, WakeQueue};
 pub use poll::Polled;
 pub use tab::{Space, Tab, TabColor};

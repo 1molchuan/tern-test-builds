@@ -747,6 +747,7 @@ impl PaneView {
 		if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
 			super::surface::sync(ui, grid, &mut self.surfaces, term, me, cx);
 		}
+		self.surfaces.sync_notes(ui, &pane.notes);
 		tern_surface::View::bind_kept(
 			ui,
 			grid.root(),
@@ -4074,18 +4075,8 @@ fn sync_head(
 	let locale = stencil_i18n::revision();
 	let bindings = Bindings(super::keymap::current());
 	let key = (
-		head.title.clone(),
-		head.cwd.to_owned(),
-		head.path.to_owned(),
-		head.size,
-		head.busy,
-		head.failed,
-		head.zoomed,
-		head.float,
-		head.lone,
-		head.agent,
-		head.git.clone(),
-		head.file.clone(),
+		(head.title.clone(), head.cwd.to_owned(), head.path.to_owned(), head.size, head.busy, head.failed),
+		(head.zoomed, head.float, head.lone, head.agent, head.git.clone(), head.file.clone()),
 		locale,
 		bindings,
 	);

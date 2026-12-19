@@ -427,7 +427,7 @@ fn occurrence(ui: &Document, el: NodeId, query: &Query, nth: usize) -> Vec<gfx::
 /// element that is not inline, leaving out undisplayed elements, the
 /// elements of other surface nodes (`data-id`) and the view's decorations
 /// projected before a child ([`stencil_ui::Document::projected_owner`]).
-fn drawn_text(ui: &Document, el: NodeId) -> (String, Vec<(usize, NodeId, usize)>) {
+pub(crate) fn drawn_text(ui: &Document, el: NodeId) -> (String, Vec<(usize, NodeId, usize)>) {
 	/// Ends the line, unless the text is empty or ends one already.
 	fn brk(text: &mut String) {
 		if !text.is_empty() && !text.ends_with('\n') {

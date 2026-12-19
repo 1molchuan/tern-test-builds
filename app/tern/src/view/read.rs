@@ -221,7 +221,73 @@ pub fn selection_value(app: &Tern, id: u64, text: &str, chars: usize) -> Option<
 	if shown.len() < text.len() {
 		value["chars_clipped"] = true.into();
 	}
+	if let Some(source) = selection_source(app, pane, chars) {
+		value["source"] = source;
+	}
 	Some(value)
+}
+
+/// Most ranges a selection's `source` lists.
+pub const SOURCE_RANGES_MAX: usize = 256;
+
+/// Where the window's text selection lies in `pane`'s surfaces
+/// ([`tern_surface::View::selection`]): the surface, whether it is a chat,
+/// and a range per node whose own text it covers, each range's `text`
+/// clipped to `chars` characters. `None` when the selection is the
+/// terminal's cells or lies in none of its surfaces.
+fn selection_source(app: &Tern, pane: &Pane, chars: usize) -> Option<Value> {
+	let term = pane.term.as_ref().or(pane.ended.as_ref())?;
+	if term
+		.screen()
+		.selection_text()
+		.is_some_and(|cells| !cells.is_empty())
+	{
+		return None;
+	}
+	let (surface, parts) = app.stage.surfaces(pane.id)?.selection(&app.ui, term)?;
+	let more = parts.len().saturating_sub(SOURCE_RANGES_MAX);
+	let ranges: Vec<Value> = parts
+		.into_iter()
+		.take(SOURCE_RANGES_MAX)
+		.map(|part| source_range(part, chars))
+		.collect();
+	let mut source = json!({ "surface": surface.id(), "chat": surface.chat(), "ranges": ranges });
+	if more > 0 {
+		source["more"] = more.into();
+	}
+	Some(source)
+}
+
+/// A selection source's range ([`selection_source`]): `part`, its `text`
+/// clipped to `chars` characters.
+fn source_range(part: tern_surface::notes::Selected, chars: usize) -> Value {
+	let text = prefix(&part.text, chars);
+	let mut range = json!({
+		"node": part.range.node,
+		"kind": part.kind,
+		"from": part.range.from,
+		"to": part.range.to,
+		"of": part.range.of.name(),
+		"text": text,
+	});
+	if text.len() < part.text.len() {
+		range["chars_clipped"] = true.into();
+	}
+	if let Some(message) = part.message {
+		range["message"] = message.into();
+	}
+	let role = part.part.and_then(|p| match p {
+		stencil_term::surface::part::Chat::Prompt => Some("user"),
+		stencil_term::surface::part::Chat::Reply => Some("assistant"),
+		_ => None,
+	});
+	if let Some(role) = role {
+		range["role"] = role.into();
+	}
+	if part.thought {
+		range["thought"] = true.into();
+	}
+	range
 }
 
 fn surface_text(doc: &Document, chars: usize) -> String {
@@ -780,6 +846,37 @@ mod tests {
 		let rendered = text("board", &value, 1000);
 		assert_eq!(rendered.matches("#produce").count(), 1);
 		assert_eq!(rendered.matches("2026-10-03").count(), 1);
+	}
+
+	/// A selection source's range as plugins read it: the node, its byte
+	/// offsets and which text they count, the message and whose it is.
+	#[test]
+	fn selection_source_ranges_cross_as_plugins_read_them() {
+		use stencil_term::surface::part::Chat;
+		use tern_surface::notes::{Of, Selected, TextRange};
+		let part = |text: &str, message: Option<&str>, part: Option<Chat>, thought: bool| Selected {
+			range: TextRange { node: "m2".into(), from: 6, to: 6 + text.len(), of: Of::Source },
+			kind: "md",
+			text: text.into(),
+			message: message.map(str::to_owned),
+			part,
+			thought,
+		};
+		assert_eq!(
+			source_range(part("**héllo**", Some("r1"), Some(Chat::Reply), true), 4),
+			json!({"node": "m2", "kind": "md", "from": 6, "to": 16, "of": "source",
+				"text": "**hé", "chars_clipped": true, "message": "r1", "role": "assistant",
+				"thought": true})
+		);
+		assert_eq!(
+			source_range(part("ask", Some("p1"), Some(Chat::Prompt), false), 100),
+			json!({"node": "m2", "kind": "md", "from": 6, "to": 9, "of": "source", "text": "ask",
+				"message": "p1", "role": "user"})
+		);
+		assert_eq!(
+			source_range(part("x", None, None, false), 100),
+			json!({"node": "m2", "kind": "md", "from": 6, "to": 7, "of": "source", "text": "x"})
+		);
 	}
 
 	#[test]

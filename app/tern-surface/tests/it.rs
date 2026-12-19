@@ -28,6 +28,7 @@ mod menu;
 mod menubar;
 mod message;
 mod nav;
+mod notes;
 mod otp;
 mod outside;
 mod overlay_edges;

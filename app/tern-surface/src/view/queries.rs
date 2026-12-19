@@ -737,6 +737,24 @@ impl View {
 	pub fn hit_rect(&self, ui: &mut stencil_ui::Document) -> Option<gfx::Rect> {
 		find::rect(ui, &self.st.borrow())
 	}
+
+	/// Where the window's text selection lies in this view of `surface`:
+	/// the part of it in each node whose own text it covers, in document
+	/// order ([`crate::notes`]); empty when it lies elsewhere.
+	pub fn selection(
+		&self,
+		ui: &stencil_ui::Document,
+		surface: &Surface,
+	) -> Vec<crate::notes::Selected> {
+		crate::notes::selection(ui, &self.st.borrow(), surface)
+	}
+
+	/// Draws `notes` over this view's text in place of those set before
+	/// ([`crate::notes`]); the same ones again change nothing. The next
+	/// [`View::fit`] measures and draws them.
+	pub fn set_notes(&mut self, ui: &mut stencil_ui::Document, notes: Vec<crate::notes::Note>) {
+		crate::notes::set(ui, &mut self.st.borrow_mut(), notes);
+	}
 }
 
 /// A prompt's text for its scroll mark: its first Markdown's, on one line

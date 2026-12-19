@@ -421,6 +421,64 @@ fn push(st: &Weak<RefCell<State>>, out: Output) {
 	}
 }
 
+/// Drawn `md` node `m`'s Markdown source (its `text`).
+pub(crate) fn source(m: &Mounted) -> Option<&str> {
+	m.get::<MdState>().map(|s| s.source.as_str())
+}
+
+/// The bytes of drawn `md` node `m`'s Markdown source that text positions
+/// `from` and `to` in it stand for ([`MarkdownHandle::source_offset`]):
+/// exactly where the selection ends, not widened as a copy widens it.
+/// `None` when either is not in its drawn chunks.
+pub(crate) fn source_span(
+	ui: &Document,
+	m: &Mounted,
+	from: TextPos,
+	to: TextPos,
+) -> Option<(usize, usize)> {
+	let s = m.get::<MdState>()?;
+	let offset = |pos: TextPos, end: bool| {
+		s.chunks.iter().find_map(|chunk| {
+			Some(chunk.start + chunk.cut + chunk.view.as_ref()?.source_offset(ui, pos, end)?)
+		})
+	};
+	let start = offset(from, false)?.min(s.source.len());
+	let end = offset(to, true)?.min(s.source.len());
+	(start <= end).then_some((start, end))
+}
+
+/// The text positions drawing bytes `from..to` of drawn `md` node `m`'s
+/// Markdown source ([`MarkdownHandle::text_pos`]): a start in markup moves
+/// on to the first text after it, an end in markup back to the last text
+/// before it, across chunks. `None` when no text the chunks draw lies
+/// between them.
+pub(crate) fn text_span(ui: &Document, m: &Mounted, from: usize, to: usize) -> Option<(TextPos, TextPos)> {
+	let s = m.get::<MdState>()?;
+	let to = s.source.floor_char_boundary(to.min(s.source.len()));
+	let from = s.source.floor_char_boundary(from.min(to));
+	// Byte `offset` of the source in `chunk`'s view: clamped to the bytes
+	// it draws, so a chunk after it takes its first text and one before it
+	// its last.
+	let at = |chunk: &Chunk, offset: usize, end: bool| {
+		let view = chunk.view.as_ref()?;
+		let base = chunk.start + chunk.cut;
+		let len = chunk.src.len().saturating_sub(chunk.cut);
+		view.text_pos(ui, offset.saturating_sub(base).min(len), end)
+	};
+	let start = s
+		.chunks
+		.iter()
+		.filter(|c| c.start + c.src.len() > from)
+		.find_map(|c| at(c, from, false))?;
+	let end = s
+		.chunks
+		.iter()
+		.rev()
+		.filter(|c| c.start + c.cut < to)
+		.find_map(|c| at(c, to, true))?;
+	Some((start, end))
+}
+
 /// What a selection in a drawn `md` node copies: the Markdown that draws
 /// what it selects (see the module docs).
 struct MdCopy {

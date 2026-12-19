@@ -25,8 +25,15 @@ pub(super) struct SessionsCx<'a> {
 /// The scoped machine API.
 pub(super) struct HostsCx<'a> {
 	/// The window.
-	pub(super) app: Shared<'a>,
+	pub(super) app:    Shared<'a>,
+	/// Who calls: a plugin's `send` reaches its own host half.
+	pub(super) caller: std::rc::Rc<super::Caller>,
 }
+
+/// How long `cx.hosts:send` waits for an answer by default (ms).
+const SEND_TIMEOUT_MS: u64 = 30_000;
+/// The longest `cx.hosts:send` waits for an answer (ms).
+const SEND_TIMEOUT_MAX_MS: u64 = 600_000;
 
 /// Converts session specs at the Lua boundary, never passing packed ids into
 /// JSON doubles.
@@ -196,6 +203,28 @@ pub fn host_row(app: &Tern, id: HostId) -> Result<Value, String> {
 
 impl UserData for HostsCx<'_> {
 	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+		// A message to this plugin's host half on a host, answered by its
+		// `message` hooks ([`crate::plugins::messages`]).
+		methods.add_method(
+			"send",
+			|lua, cx, (spec, data, opts): (LuaValue, LuaValue, Option<Table>)| {
+				let super::Caller::Plugin(plugin) = &*cx.caller else {
+					return Err(mlua::Error::runtime(
+						"cx.hosts:send: only a plugin's window half sends to its host half",
+					));
+				};
+				let timeout = match opts {
+					Some(opts) => opts.get::<Option<u64>>("timeout_ms")?,
+					None => None,
+				}
+				.unwrap_or(SEND_TIMEOUT_MS)
+				.clamp(1, SEND_TIMEOUT_MAX_MS);
+				let data = lua_json::to_json(&data)?.to_string();
+				let mut app = borrow(&cx.app)?;
+				let host = resolve_host(&app, spec)?;
+				crate::plugins::messages::send(lua, &mut app, host, plugin, data, timeout)
+			},
+		);
 		methods.add_method("list", |lua, cx, ()| {
 			let app = borrow(&cx.app)?;
 			let rows = app

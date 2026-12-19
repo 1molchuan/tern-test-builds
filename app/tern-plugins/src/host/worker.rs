@@ -55,13 +55,21 @@ use crate::{
 
 /// Most lens captures a worker keeps state for.
 const LENS_STATES: usize = 256;
+
+/// A `message` hook's answer `value` as it crosses to the window: its JSON,
+/// or why it has none (a function, a cycle).
+fn encode_answer(value: &Value) -> Result<String, String> {
+	to_json(value)
+		.map(|json| json.to_string())
+		.map_err(|error| error.to_string())
+}
 /// The budget of a widget's `render`, a chrome formatter's in a window.
 const RENDER: Duration = Duration::from_millis(4);
 /// Most rounds of queued `cx` requests applied after one call (a view
 /// calling `cx:render` would loop forever).
 const QUEUE_ROUNDS: usize = 8;
 /// Hooks `tern.on` accepts in the host context.
-const HOOKS: [&str; 11] = [
+const HOOKS: [&str; 12] = [
 	"spawn",
 	"reopen",
 	"command_started",
@@ -71,6 +79,7 @@ const HOOKS: [&str; 11] = [
 	"pane_exited",
 	"process_exit",
 	"widget_action",
+	"message",
 	"unload",
 	"locale",
 ];
@@ -1335,6 +1344,11 @@ impl Worker {
 				self.widget_action(&action);
 				self.host.origin.replace(None);
 			},
+			In::Message { ticket, data, origin } => {
+				self.host.origin.replace(origin);
+				self.message(ticket, &data);
+				self.host.origin.replace(None);
+			},
 			In::Spawn { spec, reply } => self.spawn(spec, &reply),
 			In::Reopen { reopening, reply } => self.reopen(reopening, &reply),
 		}
@@ -2128,6 +2142,69 @@ impl Worker {
 		for f in handlers {
 			let _: Option<()> =
 				self.call("widget_action", target.clone(), &f, (ev.clone(), cx.clone()));
+		}
+	}
+
+	/// Runs the `message` hooks on `data` (JSON), a message from the
+	/// plugin's window half (`cx.hosts:send`, its call `ticket`): `{data,
+	/// window?}` with `ev:reply(value)`, their effects going to that window.
+	/// The first hook to return a value other than nil, or to call
+	/// `ev:reply` (then or later, after a process or a timer), answers it
+	/// ([`Out::Answer`]); later answers are dropped. With no hook, the
+	/// window hears at once that nothing listens.
+	fn message(&self, ticket: u64, data: &str) {
+		let conn = self.host.origin.borrow().as_ref().map(|origin| origin.conn);
+		let answered = Rc::new(Cell::new(false));
+		let answer: Rc<dyn Fn(Result<String, String>)> = {
+			let (shared, answered) = (self.shared.clone(), Rc::clone(&answered));
+			Rc::new(move |result| {
+				if !answered.replace(true) {
+					shared.push(vec![Out::Answer { conn, ticket, result }]);
+				}
+			})
+		};
+		let handlers = self.host.handlers("message");
+		if handlers.is_empty() {
+			tracing::debug!(plugin = self.plugin, "no message handler");
+			answer(Err(format!("plugin {} has no `message` handler on this host", self.plugin)));
+			return;
+		}
+		let target = match conn {
+			Some(conn) => Target::Client { pane: None, conn },
+			None => Target::All,
+		};
+		let lua = self.vm.lua();
+		let made = (|| {
+			let value: Json = serde_json::from_str(data).map_err(mlua::Error::external)?;
+			let ev = lua.create_table()?;
+			ev.set("data", from_json(lua, &value)?)?;
+			let reply = Rc::clone(&answer);
+			ev.set(
+				"reply",
+				lua.create_function(move |_, (_ev, value): (Value, Value)| {
+					reply(encode_answer(&value));
+					Ok(())
+				})?,
+			)?;
+			let cx = lua
+				.create_userdata(EffectCx { target: target.clone(), host: Rc::clone(&self.host) })?;
+			Ok::<_, mlua::Error>((Value::Table(ev), cx))
+		})();
+		let (ev, cx) = match made {
+			Ok(made) => made,
+			Err(error) => return answer(Err(error.to_string())),
+		};
+		if !self.name_window(&ev) {
+			return answer(Err(String::from("the message reached no window")));
+		}
+		for f in handlers {
+			let value: Option<Value> = self.call("message", target.clone(), &f, (ev.clone(), cx.clone()));
+			if let Some(value) = value.filter(|v| !v.is_nil()) {
+				answer(encode_answer(&value));
+			}
+			if answered.get() {
+				break;
+			}
 		}
 	}
 

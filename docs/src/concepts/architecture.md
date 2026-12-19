@@ -23,7 +23,9 @@ A manifest names at least one entry; a plugin with only one half is
 common. Both halves of a plugin share its package directory and its data
 directory, but not their Lua state: they run in different VMs, usually in
 different processes, and talk to each other only through what Tern carries
-between them (panes, blocks, effects, the host half's widgets, files).
+between them (panes, blocks, effects, the host half's widgets, files, and
+messages: the window half's `cx.hosts:send` reaches the host half on any
+attached host, whose `message` hooks answer it).
 
 A block can also ship `ui.luau`. The service publishes its model; each native
 replica runs the bundle in an instance-local VM restricted to drawing its

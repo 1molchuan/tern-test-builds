@@ -127,7 +127,8 @@ Bar, or the bar's menu): it keeps its widgets and comes back the same way or
 when its editor opens. The phone shell has none.
 Resting the pointer on a widget, or clicking it, shows its card above it; a
 plugin's widget's card lists its `title` line by line, or the rows of its
-view's `card`: labels, links and buttons whose clicks reach the plugin as
+view's `card`: labels, links, section headings, tabs, meters, bar charts
+with a tooltip per bar, and buttons whose clicks reach the plugin as
 `widget_action` ([Widget cards](../reference/api-window.md#widget-cards)).
 
 `tern.chrome.widget(id, spec)` offers widget `id`, which the bar names

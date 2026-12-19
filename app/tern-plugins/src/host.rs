@@ -419,6 +419,16 @@ pub enum In {
 		/// The window it came from, when known.
 		origin: Option<Origin>,
 	},
+	/// A message from the plugin's window half (`cx.hosts:send`), for its
+	/// `message` hooks; their answer goes back as [`Out::Answer`].
+	Message {
+		/// The window's call.
+		ticket: u64,
+		/// The message (JSON).
+		data:   String,
+		/// The window it came from (`None`: this process's own window).
+		origin: Option<Origin>,
+	},
 	/// Run the `spawn` filters on `spec`; the filtered spec comes back on
 	/// `reply`.
 	Spawn {
@@ -570,6 +580,17 @@ pub enum Out {
 	/// The host halves' widgets changed: hand [`Runtime::widgets`] to every
 	/// window.
 	Widgets,
+	/// The answer to message `ticket` ([`In::Message`]) for the window on
+	/// connection `conn` (`None`: this process's own window): the JSON a
+	/// `message` hook answered with, or why none did.
+	Answer {
+		/// The window's connection.
+		conn:   Option<u64>,
+		/// Its call.
+		ticket: u64,
+		/// The answer (JSON), or why there is none.
+		result: Result<String, String>,
+	},
 }
 
 /// What a worker's channel carries.
@@ -1448,6 +1469,17 @@ impl Runtime {
 		{
 			tracing::debug!(plugin, "widget action for a plugin that isn't running");
 		}
+	}
+
+	/// Hands `data` (JSON), a message from plugin `plugin`'s window half in
+	/// window `origin` (`None`: this process's own), to the plugin's
+	/// `message` hooks, which answer [`Out::Answer`] with `ticket`. False
+	/// when the plugin isn't running here: nothing will answer.
+	pub fn message(&self, plugin: &str, ticket: u64, data: String, origin: Option<Origin>) -> bool {
+		self
+			.shared
+			.router
+			.send(plugin, In::Message { ticket, data, origin })
 	}
 
 	/// Runs the `tern.on` hooks of every plugin on `event`.

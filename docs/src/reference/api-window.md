@@ -490,11 +490,25 @@ type WidgetView = {
 type WidgetCardRow = {
 	id: string?,
 	label: string?,
-	text: string,
+	text: string?,
 	href: string?,
 	tone: string?,
-	actions: { { id: string, label: string } }?,
+	actions: { { id: string, label: string, selected: boolean? } }?,
+	heading: boolean?,
+	tabs: boolean?,
+	meter: number?,
+	chart: WidgetCardChart?,
 }
+
+type WidgetCardChart = {
+	kind: ("bars" | "spark")?,
+	series: { WidgetCardBar | number },
+	marks: { WidgetCardBar | number }?,
+	min: number?,
+	max: number?,
+}
+
+type WidgetCardBar = { value: number, label: string?, title: string?, tone: string? }
 ```
 
 Offers widget `id` to the widget bar along the window's foot, where it is
@@ -563,22 +577,45 @@ tern.chrome.widget("context", {
 Resting the pointer on a widget (or clicking one without a `command`) shows
 its card: the widget's icon and name, then each line of `title` as a row,
 `Label: value` split in two. A view with `card` shows those rows instead,
-as Tern's own widgets do: a label, a text that may link, and buttons.
+as Tern's own widgets do: a label, a text that may link, buttons, section
+headings, tabs, meters and bar charts.
 
 | Row field | Meaning |
 | --- | --- |
-| `id` | The row's id, 1–64 characters: its buttons' events carry it as `row`. Required with `actions` |
-| `label` | Shown before the text, at most 200 characters |
-| `text` | Its text (required; at most 200 characters) |
+| `id` | The row's id, 1–64 characters: its buttons' events carry it as `row`, and the row's element carries it as `data-id`. Required with `actions` |
+| `label` | Shown before the text, at most 200 characters; a heading row shows it quiet at its right |
+| `text` | Its text, at most 200 characters. Required unless the row has a `chart` or `tabs` |
 | `href` | A link the text opens as an `href` span in a plugin view does: ⌘-click (PC: Ctrl-click), or a plain click when Settings › General › Links › **Open links with** is **Click**. An `http`/`https` URL with a host (a browser block or the browser, per Settings › General › Links), a `file:` URL, or a `tern-<plugin>:` URL a [`tern.route.link`](#ternroutelink) handler claims |
 | `tone` | Tints the text (`"accent"`, `"muted"`, `"ok"`, `"warn"`, `"error"`); the row's `data-tone` |
-| `actions` | Up to 3 buttons after the text, each `{ id, label }` (1–64 characters each) |
+| `actions` | Up to 3 buttons after the text (6 with `tabs`), each `{ id, label, selected? }` (1–64 characters each). `selected = true` shows a button pressed (`aria-pressed`) |
+| `heading` | `true` starts a new section of the card at this row: a hairline above it, its `text` as the section's heading. Group metrics under headings |
+| `tabs` | `true` draws the row's `actions` as tabs across it, Tern's segmented control; the one with `selected = true` is current. A click delivers `widget_action` as a button's does, so the handler switches what the card shows and calls `tern.chrome.refresh` |
+| `meter` | A meter on its own line under the label and text: how full, 0–1 (clamped). Tone `"warn"` tints it, `"error"` reds it |
+| `chart` | A chart on its own line under the label and text ([below](#card-charts)) |
 
-A card keeps its first 32 rows. A row that breaks these rules (no `text`, a
-field of the wrong type or over its length, an `href` of another scheme,
-more than 3 buttons, buttons without the row's `id`) is left out and logged
-in Tern's log; the rest of the view still shows. A `card` that isn't a list
-fails the render like any other field of the wrong type.
+##### Card charts
+
+A row's `chart` draws the [`chart` element](../elements/motion.md#chart)'s `bars` or `spark` from the same series:
+
+| Chart field | Meaning |
+| --- | --- |
+| `kind` | `"bars"` (default): one bar per entry sharing the card's width, 2 lines tall, at most 24 px wide. `"spark"`: thin bars one line tall |
+| `series` | One bar per entry, in order; the newest 120 are kept. Each is `{ value, label?, title?, tone? }` or a bare number. Heights are relative to the domain; a zero, negative or missing value draws a 1 px stub. Resting the pointer on a bar shows its `title`, else its `label` (at most 200 characters each). A `tone` (`"accent"`, `"muted"`, `"ok"`, `"warn"`, `"error"`) fills that bar in place of the card's ink |
+| `marks` | Up to 4 dashed lines across the chart (a budget, a target), each `{ value, title?, tone? }` or a bare number, titled like bars |
+| `min`, `max` | The domain: from `min` (default 0) to `max` (default the largest value or mark); finite numbers. A value past `max` draws full height |
+
+A card keeps its first 32 rows. A row that breaks these rules (no `text`
+without a `chart` or `tabs`, a field of the wrong type or over its length,
+an `href` of another scheme, more buttons than allowed, `tabs` without
+`actions`, buttons without the row's `id`, a chart without `series`, an
+unknown chart `kind`, more than 4 marks) is left out and logged in Tern's
+log; the rest of the view still shows. A `card` that isn't a list fails the
+render like any other field of the wrong type. A window whose Tern predates
+headings, tabs, meters and charts shows those rows' label and text only.
+
+The card is `.wgc[data-widget="<plugin>/<id>"]`; each row is
+`.wgc-plugin-row[data-id="<id>"]` inside a `.wgc-plugin-rows` section, so a
+[`tern.css`](#terncss) sheet can address a row by its id.
 
 A click on a button delivers `widget_action` to the half that offers the
 widget, as a canvas's buttons deliver `canvas_action` to its owner
@@ -632,6 +669,55 @@ tern.on("widget_action", function(ev, cx)
 		server.child:kill()
 		servers[ev.row] = nil
 		tern.chrome.refresh()
+	end
+end)
+```
+
+An AI spend widget whose card has Budget and Daily tabs: a meter for the
+month's budget, and a bar per day with its date and cost on hover:
+
+```lua
+-- Filled by a poll: dollars spent this month, the budget, and per day.
+local month, budget = 41.2, 100
+local days: { { date: string, cost: number } } = {}
+local tab = "budget"
+
+tern.chrome.widget("spend", {
+	name = "AI spend",
+	icon = "gauge",
+	styles = { "bar", "text" },
+	render = function()
+		local rows = {
+			{ id = "tab", tabs = true, actions = {
+				{ id = "budget", label = "Budget", selected = tab == "budget" },
+				{ id = "daily", label = "Daily", selected = tab == "daily" },
+			} },
+		}
+		if tab == "budget" then
+			table.insert(rows, { text = "This month", heading = true })
+			table.insert(rows, {
+				label = "Spent",
+				text = string.format("$%.2f of $%d", month, budget),
+				meter = month / budget,
+				tone = month > budget * 0.8 and "warn" or nil,
+			})
+		else
+			local series = {}
+			for _, day in days do
+				table.insert(series, { value = day.cost, title = string.format("%s · $%.2f", day.date, day.cost) })
+			end
+			table.insert(rows, { text = "Last 30 days", heading = true })
+			table.insert(rows, { id = "days", chart = { series = series, marks = { { value = budget / 30, title = "Daily budget" } } } })
+		end
+		return { text = string.format("$%.0f", month), value = month / budget, card = rows }
+	end,
+})
+
+tern.on("widget_action", function(ev)
+	if ev.widget == "spend" and ev.row == "tab" then
+		tab = ev.act
+		tern.chrome.refresh()
+		return true
 	end
 end)
 ```
@@ -840,6 +926,7 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `canvas_action` | `(ev: CanvasAction, cx) -> boolean?`, only for canvases owned by this plugin |
 | `canvas_resized` | `(ev: CanvasResized, cx)`: the user let go of a `split` they dragged (or reset) in a canvas this plugin owns; the canvas already keeps `ev.sizes` as the split's `sizes` ([Canvas cx](#canvas-cx)) |
 | `widget_action` | `(ev: {widget, row, act}, cx) -> boolean?`: a click on a button of one of this plugin's widget cards ([Widget cards](#widget-cards)); the first truthy return takes it |
+| `annotation` | `(ev: {pane, id, act}, cx) -> boolean?`: a click on one of this plugin's notes, or the pointer coming onto or leaving it ([Annotations](#annotations)); the first truthy return stops the rest |
 | `notification_action` | `(ev: {id, pane?}, cx)`: a click on one of this plugin's notifications ([System notifications](#system-notifications)); Tern is already in front, on `pane` when the notification named one still open |
 | `editor_hover` | `(ev: EditorHover, cx)`: the pointer rests on a word in a native file editor; `ev.word`, `ev.position` and `ev.range` (zero-based, UTF-16) say where, `ev:read()` gives the unsaved text and the first `ev:reply(markdown)` fills the hover card, now or later while the hover is current ([Events](events.md#editor_hover)) |
 | `process_exit` | `({pid, status, stdout, stderr, timed_out}, cx)`: a `tern.process.run` child a previous VM of this plugin in this window started ended after that VM was gone ([Events](events.md#unload-and-process_exit)) |
@@ -1456,6 +1543,9 @@ declare extern type SessionCx with
 	function focused(self): number?
 	function resolve(self, spec: string): number?
 	function clear_alert(self, pane: number | string): boolean
+	function annotate(self, pane: number | string, note: NoteSpec): boolean
+	function unannotate(self, pane: number | string, id: string?): boolean
+	function annotations(self, pane: number | string): { NoteSpec }
 	function block_types(self): { BlockTypeInfo }
 end
 ```
@@ -1536,8 +1626,8 @@ always a table, even if all its cells are NULL. Empty arrays stay array-tagged.
 
 
 `selection(pane?, {max_chars?})` returns the text the user has selected in a
-block as `{pane, kind, text, chars_clipped?}`, or `nil` when nothing there is
-selected. The text is what copying takes: a terminal's selected cells, else
+block as `{pane, kind, text, chars_clipped?, source?}`, or `nil` when nothing
+there is selected (`source`: [Selection sources](#selection-sources)). The text is what copying takes: a terminal's selected cells, else
 the window's selection when it starts inside the block (a TSP surface such as
 omp's transcript, Carly, block UI), with Markdown list markers and paragraph
 breaks kept. `kind` is the block's `read` kind. Without `pane` it reads the
@@ -1551,6 +1641,129 @@ local sel = cx.session:selection()
 if sel then
 	return ("%s %d:\n> %s"):format(sel.kind, sel.pane, (sel.text:gsub("\n", "\n> ")))
 end
+```
+
+#### Selection sources
+
+A selection in a TSP surface (omp's transcript, any program's chat or
+blocks, a plugin block) also says where it lies, so a plugin can find the
+passage again however often the same words occur: `sel.source` is
+`{surface, chat, ranges, more?}`, absent for a terminal's cells.
+
+```lua
+type SelectionSource = {
+	surface: string, -- the program's surface id (omp's "s:1")
+	chat: boolean, -- the surface is a chat transcript
+	ranges: { SourceRange }, -- in document order, the first 256 (`more` counts the rest)
+	more: number?,
+}
+
+type SourceRange = {
+	node: string, -- the node's id
+	kind: string, -- its kind: "md", "text", "code", …
+	from: number, to: number, -- bytes from 0, `to` excluded: text:sub(from + 1, to)
+	of: "source" | "drawn", -- which text they count
+	text: string, chars_clipped: boolean?, -- what the range covers, cut at max_chars
+	message: string?, -- the chat message the node is in
+	role: ("user" | "assistant")?, -- whose message
+	thought: boolean?, -- inside the reply's thinking
+}
+```
+
+There is a range per node whose own text the selection covers; a selection
+over two messages, or over a paragraph and the code block after it, has
+several. Offsets are UTF-8 bytes, so Luau's string functions take them
+as they are:
+
+| `of` | `from`/`to` count bytes of | `text` |
+| --- | --- | --- |
+| `"source"` | An `md` node's Markdown source (its `text` prop): the selection's ends where the rendered text was drawn from, so `**bold**` selected in part maps into the Markdown | The Markdown between them, as written |
+| `"drawn"` | The text the node draws itself (a `text` node's spans, a `code` node's lines), as find counts it | That text |
+
+`node` and `message` are the program's node ids. They stay while the
+program keeps the node: through redraws, resizes and reflows, folding and
+unfolding, scrolling it out of reach and back, and a window reattaching to
+the session. A program restarted in the pane (a resumed omp session) names
+its nodes afresh, so a plugin that keeps notes across restarts also keeps
+each range's `text` and finds it again in that message when its node is
+gone. `message` is the node itself or its nearest ancestor with `chatPart`
+`"prompt"` (`role = "user"`) or `"reply"` (`role = "assistant"`) — omp's
+`omp.user`/`omp.assistant` roles count as those parts
+([Documents](../protocol/documents.md#chat-capabilities)).
+
+#### Annotations
+
+`annotate(pane, note)` marks ranges of a pane's TSP surface text with a
+note: a highlight or an underline over each range's lines and an optional
+badge beside them, drawn over the text and never into it. The transcript,
+its Markdown and links, selecting, copying and what the program reads stay
+as they are. Notes follow the text as it wraps, reflows and redraws, and
+show again when a node scrolled out of reach comes back.
+
+```lua
+type NoteSpec = {
+	id: string, -- 1–64 characters; the plugin's note of the same id is replaced
+	ranges: { { node: string, from: number, to: number, of: ("source" | "drawn")? } }, -- 1–16
+	surface: string?, -- only on this surface (default: any of the pane's with the node)
+	look: ("highlight" | "underline")?, -- default "highlight"
+	tone: string?, -- a tone: "accent" (default), "info", "success", "warning", "error", "pending", "neutral", "muted", "user"
+	muted: boolean?, -- the tone's quiet variant
+	badge: string?, -- 1–32 characters: a small label beside the ranges
+	title: string?, -- the badge's accessible description, at most 200 characters
+}
+```
+
+| Method | Does |
+| --- | --- |
+| `annotate(pane, note)` | Sets `note` on the pane (an id or `resolve` spec); `false` for an unknown pane. Raises `cx.session:annotate: <why>` for a bad note: an unknown field, no `id`, 0 or more than 16 ranges, a range without `node`, `from` or `to`, offsets that aren't whole numbers from 0 or `to` before `from`, an unknown `of`, `look` or `tone`, a `badge` or `title` too long |
+| `unannotate(pane, id?)` | Removes the plugin's note `id`, or all of its notes on the pane without one; `true` when any went |
+| `annotations(pane)` | The plugin's notes on the pane, in the order set, as `annotate` takes them |
+
+A selection's ranges are note ranges as they are (their other fields are
+ignored), so marking what the user selected is one call. Ranges past the
+end of their node's text are cut to it; a range whose node isn't drawn
+shows nothing until it is. Overlapping notes all draw, the last set on top.
+Each tone wears its own tint in light and dark themes; `muted` takes the
+softer one. The badge sits in the margin right of the message when there is
+room, else after the range's last line. Notes belong to this window and the
+plugin that set them: they go when the pane closes or the plugin reloads or
+turns off, so a plugin that keeps them sets them again from its own store
+in `window_start` ([`tern.kv`](api-shared.md#ternkv)). Carly can't set
+notes.
+
+A plain click on a note's text (one that selected nothing) or on its badge,
+and the pointer coming onto it or leaving it, deliver
+[`annotation`](events.md#annotation) to the plugin's window half:
+`{pane, id, act}`, `act` being `"click"`, `"enter"` or `"leave"`.
+
+```lua
+-- Comment on what the user selected: a quiet highlight with a badge that
+-- opens the comment.
+tern.command({
+	id = "comment",
+	title = "Comment on Selection",
+	run = function(cx)
+		local sel = cx.session:selection()
+		if not sel or not sel.source then
+			return
+		end
+		local id = "c" .. tostring(tern.now())
+		cx.session:annotate(sel.pane, {
+			id = id,
+			ranges = sel.source.ranges,
+			tone = "warning",
+			muted = true,
+			badge = "Comment",
+		})
+	end,
+})
+
+tern.on("annotation", function(ev, cx)
+	if ev.act == "click" then
+		cx:toast("info", "Comment " .. ev.id)
+		return true
+	end
+end)
 ```
 
 `surface` returns `{surface = {id, title?, role?, mode}, main?, dock?, layer?, more?}`.
@@ -1824,6 +2037,32 @@ keep running there. The local host cannot be disconnected.
 local session = cx.sessions:create({name = "Build", cwd = "/tmp"})
 local pane = cx.hosts:terminal("local", {cwd = "/tmp", command = "printf hello"})
 cx.sessions:switch(session.id)
+```
+
+#### Sending to a host's host half
+
+`:send(host, data, {timeout_ms?})` sends `data` (anything JSON holds) to
+this plugin's host half on `host` (nil: the current host), whose
+[`message` hooks](api-host.md#messages-from-the-window-half) answer it,
+and returns an `Awaitable` of that answer. So a window plugin runs commands
+on, or asks anything of, every host it is attached to through its own host
+half there, which runs where that host's panes and processes do; no block
+needs to stay open on each host to carry them. The plugin must be installed
+and turned on on that host.
+
+It fails with why when the host isn't connected, its Tern predates plugin
+messages, the plugin isn't running there or has no `message` hook, the
+answer isn't JSON, or no answer comes within `timeout_ms` (default 30000,
+at most 600000). Only a plugin's window half sends (Carly can't).
+
+```lua
+cx.hosts:send("build-box", { op = "run", argv = { "git", "pull" } }):next(function(answer, err, cx)
+	if err then
+		cx:toast("error", "build-box", err)
+	else
+		cx:toast("info", "build-box", answer.stdout)
+	end
+end)
 ```
 
 ### Board cx

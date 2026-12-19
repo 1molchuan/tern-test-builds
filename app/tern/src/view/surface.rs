@@ -184,6 +184,9 @@ pub struct Views {
 	/// once drawn ([`stencil_term::Surfaces::stand_in`]): the pane goes to
 	/// the end of whichever chat shows once it comes or goes.
 	stand_in:      Option<stencil_term::StandIn>,
+	/// The revision of the pane's notes ([`crate::session::PaneNotes`]) the
+	/// views draw; `None` once a view mounts without them.
+	notes_rev:     Option<u64>,
 }
 
 /// How many of the events sent to a pane's program [`Views`] keeps for
@@ -705,6 +708,18 @@ pub enum Ask {
 		/// The surface's action event.
 		event: Value,
 	},
+	/// Hand note `id` of plugin `owner` on pane `pane` what the reader did
+	/// to it ([`tern_surface::Output::Note`]).
+	Note {
+		/// The pane.
+		pane:  u64,
+		/// The plugin.
+		owner: String,
+		/// The note.
+		id:    String,
+		/// What happened.
+		act:   tern_surface::notes::NoteAct,
+	},
 	/// Pass this user event from plugin lens block `key` of pane `pane` to
 	/// the plugin ([`crate::session::Session::block_event`]).
 	Block {
@@ -1089,6 +1104,8 @@ impl Views {
 				// A transcript the pane first shows fills in over frames; a
 				// page fills unseen at once ([`Page`]).
 				view.pace(!cover);
+				// The pane's notes reach it at the next [`Views::sync_notes`].
+				self.notes_rev = None;
 				let mut m = Mounted {
 					key,
 					view,
@@ -1450,6 +1467,7 @@ impl Views {
 					Output::ReadCommit { id, hash } => {
 						asks.push(Ask::ReadCommit { pane, key: m.key, id, hash });
 					},
+					Output::Note { owner, id, act } => asks.push(Ask::Note { pane, owner, id, act }),
 					Output::Diagram(source) => asks.push(Ask::Diagram(source)),
 					Output::Figure { svg, source } => asks.push(Ask::Figure { svg, source }),
 					Output::Model { figure } => {
@@ -2422,6 +2440,34 @@ impl Views {
 		self.fit_pending = true;
 	}
 
+	/// Hands the views the pane's `notes` when they changed since the
+	/// views took them, or a view mounted since.
+	pub fn sync_notes(&mut self, ui: &mut Document, notes: &crate::session::PaneNotes) {
+		if self.notes_rev == Some(notes.rev) {
+			return;
+		}
+		self.notes_rev = Some(notes.rev);
+		for m in &mut self.mounted {
+			m.view.set_notes(ui, notes.list.clone());
+		}
+		self.request_fit();
+	}
+
+	/// Where the window's text selection lies in the pane's surfaces
+	/// ([`View::selection`]): the first surface shown whose view holds some
+	/// of it, with that part of it per node.
+	pub fn selection<'t>(
+		&self,
+		ui: &Document,
+		term: &'t Terminal,
+	) -> Option<(&'t stencil_term::Surface, Vec<tern_surface::notes::Selected>)> {
+		self.mounted.iter().filter(|m| !m.under).find_map(|m| {
+			let surface = term.screen().surfaces().get(m.key)?;
+			let parts = m.view.selection(ui, surface);
+			(!parts.is_empty()).then_some((surface, parts))
+		})
+	}
+
 	/// The grid owns its layout work. A live renderer also gets a pass for
 	/// its own deadlines, output or caret motion, without a document write.
 	/// A `hibernated` pane fits its grid without telling a program
@@ -3188,6 +3234,9 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				super::touch::haptic(app, super::touch::Haptic::Success);
 			},
 			Ask::Canvas { pane, event } => crate::plugins::canvas_event(app, pane, event),
+			Ask::Note { pane, owner, id, act } => {
+				crate::plugins::notes::event(app, pane, &owner, &id, act);
+			},
 			Ask::Open { pane, target, mods } => super::open_url(app, pane, &target, mods),
 			Ask::OpenRow { pane, target } => {
 				app.ui.clear_selection();

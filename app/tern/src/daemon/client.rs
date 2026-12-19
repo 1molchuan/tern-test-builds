@@ -596,6 +596,13 @@ pub enum Update {
 		/// The JSON result, or why it failed.
 		result: Result<String, String>,
 	},
+	/// The answer to a [`Client::plugin_message`].
+	PluginAnswer {
+		/// The call.
+		ticket: u64,
+		/// What a `message` hook answered (JSON), or why none did.
+		result: Result<String, String>,
+	},
 	/// A frame of a bundled view this window opened ([`Client::bundled_view`]).
 	BundledFrame {
 		/// The window's id for the view.
@@ -2502,6 +2509,18 @@ impl Client {
 				pane,
 				query,
 			});
+		}
+		answers
+	}
+
+	/// Hands `data` (JSON), a message from plugin `plugin`'s window half
+	/// (`cx.hosts:send`), to its host half at the daemon, which answers
+	/// [`Update::PluginAnswer`] with `ticket`. False (nothing sent) when the
+	/// daemon is older than [`wire::PLUGIN_MESSAGE_LEVEL`].
+	pub fn plugin_message(&self, ticket: u64, plugin: &str, data: String) -> bool {
+		let answers = self.shared.level() >= wire::PLUGIN_MESSAGE_LEVEL;
+		if answers {
+			self.shared.send(&Request::PluginMessage { ticket, plugin: plugin.to_owned(), data });
 		}
 		answers
 	}

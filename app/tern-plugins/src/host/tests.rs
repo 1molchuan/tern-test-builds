@@ -1453,3 +1453,61 @@ end)
 	collect(&rt, Duration::from_secs(10), |_| view(&rt).is_some_and(|v| v.text == want));
 	assert_eq!(view(&rt).map(|v| v.text).as_deref(), Some(want));
 }
+
+/// A window's message (`cx.hosts:send`) reaches the plugin's `message`
+/// hooks with its data and the window's key. What a hook returns answers
+/// that call, for that window's connection; a hook may answer later with
+/// `ev:reply`, and only the first answer counts. A plugin that listens to
+/// none is answered at once that nothing does; one not running here takes
+/// nothing.
+#[test]
+fn messages_reach_the_host_half_and_answer_their_call() {
+	const FLEET: &str = r#"local tern = require("tern")
+tern.on("message", function(ev, cx)
+	if ev.data.later then
+		tern.timer(5, function()
+			ev:reply({ echo = ev.data.n, window = ev.window })
+			ev:reply("dropped")
+		end)
+		return nil
+	end
+	return { echo = ev.data.n, window = ev.window }
+end)
+"#;
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	plugin(&plugins, "fleet", "", FLEET);
+	plugin(&plugins, "deaf", "", r#"local tern = require("tern")"#);
+	let rt = runtime(&plugins, &tmp.path().join("data"));
+	ready(&rt, "fleet");
+	ready(&rt, "deaf");
+	let origin = Some(Origin { conn: 3, window: "w1".into() });
+	assert!(rt.message("fleet", 1, String::from(r#"{"n":5}"#), origin.clone()));
+	assert!(rt.message("fleet", 2, String::from(r#"{"n":6,"later":true}"#), origin));
+	assert!(rt.message("deaf", 3, String::from("{}"), None));
+	assert!(!rt.message("nobody", 4, String::from("{}"), None));
+	let answers = |outs: &[Out]| {
+		let mut answers: Vec<(Option<u64>, u64, Result<Value, String>)> = outs
+			.iter()
+			.filter_map(|o| match o {
+				Out::Answer { conn, ticket, result } => Some((
+					*conn,
+					*ticket,
+					result
+						.clone()
+						.map(|json| serde_json::from_str(&json).unwrap()),
+				)),
+				_ => None,
+			})
+			.collect();
+		answers.sort_by_key(|a| a.1);
+		answers
+	};
+	let outs = collect(&rt, Duration::from_secs(10), |outs| answers(outs).len() >= 3);
+	let got = answers(&outs);
+	assert_eq!(got.len(), 3, "one answer per call: {got:?}");
+	assert_eq!(got[0], (Some(3), 1, Ok(json!({"echo": 5, "window": "w1"}))));
+	assert_eq!(got[1], (Some(3), 2, Ok(json!({"echo": 6, "window": "w1"}))));
+	assert_eq!(got[2].0, None);
+	assert!(got[2].2.as_ref().is_err_and(|why| why.contains("no `message` handler")), "{got:?}");
+}

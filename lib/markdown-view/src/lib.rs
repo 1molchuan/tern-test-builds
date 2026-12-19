@@ -783,6 +783,33 @@ fn text_until(doc: &Document, root: NodeId, pos: Option<TextPos>) -> usize {
 	len
 }
 
+/// The text position `at` bytes into the text `root`'s subtree draws
+/// (generated content aside), the inverse of [`text_until`]: in the text
+/// node ending there when `end`, else in the one starting there; at the
+/// end of the last when `at` is all of it. `None` past its text.
+fn text_at(doc: &Document, root: NodeId, mut at: usize, end: bool) -> Option<TextPos> {
+	let mut last = None;
+	let mut stack = vec![root];
+	while let Some(node) = stack.pop() {
+		let n = doc.node(node);
+		if n.pseudo.is_some() {
+			continue;
+		}
+		match &n.kind {
+			NodeKind::Text(text) => {
+				if at < text.len() || (end && at == text.len()) {
+					return Some(TextPos::new(doc, node, at));
+				}
+				at -= text.len();
+				last = Some((node, text.len()));
+			},
+			NodeKind::Element(_) => stack.extend(n.children.iter().rev()),
+		}
+	}
+	last.filter(|_| at == 0)
+		.map(|(node, len)| TextPos::new(doc, node, len))
+}
+
 #[derive(Clone, Default)]
 struct RenderState {
 	/// The README HTML elements earlier blocks left open
@@ -1815,6 +1842,58 @@ impl MarkdownHandle {
 				.unwrap_or_else(|| edge(&(0..self.source.len())))
 		};
 		Some(self.source.floor_char_boundary(offset))
+	}
+
+	/// The text position drawing source byte `offset`, the inverse of
+	/// [`Self::source_offset`] over text drawn from the source as written:
+	/// the position of that byte in it, at the end of the text before it
+	/// when `end` (a range's end) and at the start of the text from it
+	/// otherwise. An offset in what draws no such text (markup, an image, a
+	/// formula) moves to the first such text after it, or with `end` back
+	/// to the last before it. `None` when there is none that way.
+	#[must_use]
+	pub fn text_pos(&self, doc: &Document, offset: usize, end: bool) -> Option<TextPos> {
+		let pieces = || {
+			self
+				.origins
+				.pieces
+				.iter()
+				.filter(|piece| piece.exact && !piece.src.is_empty())
+		};
+		let inside = pieces().find(|piece| {
+			if end {
+				piece.src.start < offset && offset <= piece.src.end
+			} else {
+				piece.src.start <= offset && offset < piece.src.end
+			}
+		});
+		let (piece, mut at) = match inside {
+			Some(piece) => (piece, offset - piece.src.start),
+			None if end => {
+				let piece = pieces()
+					.filter(|piece| piece.src.end <= offset)
+					.max_by_key(|piece| piece.src.end)?;
+				(piece, piece.src.len())
+			},
+			None => {
+				let piece = pieces()
+					.filter(|piece| piece.src.start >= offset)
+					.min_by_key(|piece| piece.src.start)?;
+				(piece, 0)
+			},
+		};
+		let roots = &self.origins.roots[piece.roots.start as usize..piece.roots.end as usize];
+		for (i, &root) in roots.iter().enumerate() {
+			if !doc.contains(root) {
+				return None;
+			}
+			let len = text_until(doc, root, None);
+			if at < len || (at == len && (end || i + 1 == roots.len())) {
+				return text_at(doc, root, at, end);
+			}
+			at -= len;
+		}
+		None
 	}
 
 	/// The complete source.

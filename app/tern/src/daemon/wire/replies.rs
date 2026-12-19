@@ -408,6 +408,15 @@ pub enum Reply {
 		/// Its JSON result, or why it failed.
 		value:  String,
 	},
+	/// The answer to [`Request::PluginMessage`] ([`PLUGIN_MESSAGE_LEVEL`]).
+	PluginAnswer {
+		/// The call.
+		ticket: u64,
+		/// Whether a `message` hook answered.
+		ok:     bool,
+		/// Its answer (JSON), or why there is none.
+		value:  String,
+	},
 	/// Pane `pane` went to sleep: what a window needs to show it without its
 	/// program ([`HIBERNATE_LEVEL`]).
 	Hibernated {

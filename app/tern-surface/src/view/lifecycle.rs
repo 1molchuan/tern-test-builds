@@ -808,6 +808,7 @@ impl View {
 		cx.st.resources.images.prune(cx.ui, env.surfaces);
 		repin(&mut cx);
 		changed |= find::fit(&mut cx);
+		changed |= crate::notes::fit(&mut cx);
 		end_fill(&mut cx);
 		let settled = (cx.ui.generation() == at && !cx.ui.needs_flush())
 			.then(|| Settled::of(&*cx.ui, cx.st.regions, surface.doc().epoch()));

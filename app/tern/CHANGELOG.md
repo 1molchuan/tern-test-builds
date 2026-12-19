@@ -34,6 +34,9 @@ versions (`src/changelog.rs`).
 
 - Block and UI events carry `client`, telling the Mac window, a web tab and the iPhone app apart
 - Sliders with `input = true` send `input` events while dragging, for live previews
+- Plugin widget cards can show bar and spark charts, meters, section headings and tabs
+- Plugins can read where a selection in a chat lies and mark passages with highlights, underlines and clickable badges without changing the conversation
+- A plugin's window half can send messages to its host half on any connected host and get answers back
 
 #### Carly
 

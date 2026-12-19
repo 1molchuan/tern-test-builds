@@ -188,16 +188,24 @@ use super::*;
 /// (`tern_plugins::replica::SOURCE_LIMIT`), sent to an older window with
 /// the plugins over its limit failed and the reason instead
 /// ([`LARGE_UI_LEVEL`]).
+/// 87: windows send a plugin's host half messages and hear its answers
+/// ([`Request::PluginMessage`], [`Reply::PluginAnswer`],
+/// [`PLUGIN_MESSAGE_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 86;
+pub const VERSION: u32 = 87;
 
 /// The first level that watches git summaries for remote pane headers.
 pub const GIT_SUMMARY_LEVEL: u32 = 85;
+
+/// The first level whose daemons hand a window's message to a plugin's
+/// host half and answer it ([`Request::PluginMessage`]); an older one
+/// ignores it, so a window sends it only to daemons from here on.
+pub const PLUGIN_MESSAGE_LEVEL: u32 = 87;
 
 /// The first level whose windows report a key held in a program's field to
 /// that field (the surface feature `hold`, a `hold` event).

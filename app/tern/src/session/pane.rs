@@ -249,6 +249,56 @@ pub struct Pane {
 	pub(crate) show_unsent:   bool,
 	/// The outstanding Find generation and its reply, if delivered.
 	pub(crate) cold_search:   Option<ColdSearch>,
+	/// The notes plugins set on its text, which its surface views draw.
+	pub notes:                PaneNotes,
+}
+
+/// The notes plugins set on a pane's text (`cx.session:annotate`), which
+/// its surface views draw ([`tern_surface::notes`]): window-local, gone
+/// with the pane or the owner's reload.
+#[derive(Debug, Default)]
+pub struct PaneNotes {
+	/// Moves with every change, so the views take the notes again
+	/// ([`crate::view::surface::Views::sync_notes`]).
+	pub rev:  u64,
+	/// Every owner's notes, in the order set.
+	pub list: Vec<tern_surface::notes::Note>,
+}
+
+impl PaneNotes {
+	/// Sets `note` in place of its owner's note of the same id, else after
+	/// the others.
+	pub fn set(&mut self, note: tern_surface::notes::Note) {
+		match self
+			.list
+			.iter_mut()
+			.find(|n| n.owner == note.owner && n.id == note.id)
+		{
+			Some(old) if *old == note => return,
+			Some(old) => *old = note,
+			None => self.list.push(note),
+		}
+		self.bump();
+	}
+
+	/// Removes `owner`'s note `id`, or all of its notes with `None`; true
+	/// when any went.
+	pub fn remove(&mut self, owner: &str, id: Option<&str>) -> bool {
+		let before = self.list.len();
+		self.list
+			.retain(|n| n.owner != owner || id.is_some_and(|id| n.id != id));
+		let gone = self.list.len() != before;
+		if gone {
+			self.bump();
+		}
+		gone
+	}
+
+	/// Notes a change: a revision no earlier one had.
+	fn bump(&mut self) {
+		static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+		self.rev = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+	}
 }
 
 /// One search of the pane's current archive; a new query invalidates its
@@ -1113,6 +1163,7 @@ impl Pane {
 			unsent: None,
 			show_unsent: false,
 			cold_search: None,
+			notes: PaneNotes::default(),
 		}
 	}
 

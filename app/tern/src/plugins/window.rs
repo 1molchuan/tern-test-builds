@@ -54,12 +54,13 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 23] = [
+const EVENTS: [&str; 24] = [
 	"window_start",
 	"locale",
 	"canvas_action",
 	"canvas_resized",
 	"widget_action",
+	"annotation",
 	"notification_action",
 	"editor_hover",
 	"budget",
@@ -1272,6 +1273,7 @@ fn unload(p: &WindowPlugin, app: &mut Tern) {
 		invoke(p, app, "unload", CALL, func, |_| Ok(MultiValue::new()), |_| Ok(()));
 	}
 	cx::cap::cancel(app, p.vm.lua());
+	super::notes::forget(app, p.vm.id());
 }
 
 /// Hands plugin `p`'s `process_exit` handlers the ends of children an
@@ -1915,6 +1917,43 @@ pub(super) fn widget_action(app: &mut Tern, plugin: &str, action: &widget::Widge
 			.unwrap_or(false)
 		})
 	})
+}
+
+/// Runs only `plugin`'s `annotation` handlers on what the reader did to its
+/// note `id` on pane `pane` (`cx.session:annotate`), stopping at the first
+/// truthy result.
+pub(super) fn annotation(
+	app: &mut Tern,
+	plugin: &str,
+	pane: u64,
+	id: &str,
+	act: tern_surface::notes::NoteAct,
+) {
+	with(app, true, |w, app| {
+		let Some(p) = w.registry.plugins.iter().find(|p| p.vm.id() == plugin) else {
+			return;
+		};
+		for func in &handlers(p, "annotation") {
+			let taken = invoke(
+				p,
+				app,
+				"annotation",
+				CALL,
+				func,
+				|lua| {
+					let ev = lua.create_table()?;
+					ev.set("pane", lua_id(pane))?;
+					ev.set("id", id)?;
+					ev.set("act", act.name())?;
+					Ok(MultiValue::from_vec(vec![Value::Table(ev)]))
+				},
+				|value| Ok(truthy(&value)),
+			);
+			if taken == Some(true) {
+				break;
+			}
+		}
+	});
 }
 
 /// Runs every one of `plugin`'s `notification_action` handlers: the user

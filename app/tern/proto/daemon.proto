@@ -892,6 +892,15 @@ message Request {
     string row = 3;
     string act = 4;
   }
+  // A message from a plugin's window half to its host half here (level
+  // 85, `cx.hosts:send`): `data` is JSON, answered by
+  // `Reply.PluginAnswer` with `ticket`. Windows only; a window sends it
+  // only to daemons at level 87 or later.
+  message PluginMessage {
+    uint64 ticket = 1;
+    string plugin = 2;
+    string data = 3;
+  }
   // Pane `pane`'s screen and whole scrollback as the daemon keeps them
   // (level 60), answered by `Reply.PaneSaved` (`tern record` starts from
   // them). A window sends it only to daemons at level 60 or later.
@@ -1097,6 +1106,8 @@ message Request {
     SurfaceSearch surface_search = 91;
     // Stop the current program in any sleep phase and spawn its replacement.
     RestartPane restart_pane = 92;
+    // Level 85.
+    PluginMessage plugin_message = 93;
   }
   // 71: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 23, 29, 71;
@@ -1621,6 +1632,13 @@ message Reply {
     bool ok = 2;
     string value = 3;
   }
+  // The answer to `Request.PluginMessage` (level 87): `value` the JSON a
+  // `message` hook answered with when `ok`, else why none did.
+  message PluginAnswer {
+    uint64 ticket = 1;
+    bool ok = 2;
+    string value = 3;
+  }
   // A lens block's native view after a block event (unset: none).
   message LensView {
     uint64 pane = 1;
@@ -2081,6 +2099,8 @@ message Reply {
     SurfaceSearch surface_search = 72;
     SleepAnswer sleep_answer = 73;
     SleepState sleep_state = 74;
+    // Level 85.
+    PluginAnswer plugin_answer = 75;
   }
   // 59: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 17, 21, 59;

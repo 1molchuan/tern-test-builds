@@ -28,6 +28,12 @@ pub const CARD_TEXT_MAX: usize = 200;
 /// Most buttons a card row has.
 pub const CARD_ACTIONS_MAX: usize = 3;
 
+/// Most tabs a card row drawn as tabs (`tabs = true`) has.
+pub const CARD_TABS_MAX: usize = 6;
+
+/// Most marks across a card row's chart.
+pub const CARD_MARKS_MAX: usize = 4;
+
 /// Most characters of a card row's or button's `id`, and of a button's
 /// `label`.
 pub const CARD_ID_MAX: usize = 64;
@@ -62,16 +68,22 @@ pub struct WidgetView {
 }
 
 /// A row of a widget's hover card: a label, a text that may link, and
-/// buttons.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// buttons; a heading that starts a section, tabs, and a meter or a chart
+/// under its text.
+///
+/// `text` always crosses the wire (empty for a row of only a chart or
+/// tabs), so a window that predates the newer fields still reads the row.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CardRow {
-	/// Its id, which its buttons' [`WidgetAction`]s carry.
+	/// Its id, which its buttons' [`WidgetAction`]s carry (its element's
+	/// `data-id`).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub id:      Option<String>,
 	/// Its label, before the text.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub label:   Option<String>,
-	/// Its text.
+	/// Its text; empty for a row drawing only a chart or tabs.
+	#[serde(default)]
 	pub text:    String,
 	/// Where its text links: an http(s), `file:` or `tern-<plugin>:` URL.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,18 +91,103 @@ pub struct CardRow {
 	/// Its tone (`data-tone`).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub tone:    Option<String>,
-	/// Its buttons (at most [`CARD_ACTIONS_MAX`]).
+	/// Its buttons (at most [`CARD_ACTIONS_MAX`]; [`CARD_TABS_MAX`] as
+	/// tabs).
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub actions: Vec<CardButton>,
+	/// It heads a new section of the card: a hairline above it, its text
+	/// drawn as the section's heading.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub heading: bool,
+	/// Its buttons draw as tabs across it, the `selected` one current.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub tabs:    bool,
+	/// A meter under its label and text: how full, 0–1.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub meter:   Option<f32>,
+	/// A chart under its label and text.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub chart:   Option<CardChart>,
 }
 
 /// A button of a widget card's row.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardButton {
 	/// Its id, the action a click delivers.
-	pub id:    String,
+	pub id:       String,
 	/// Its label.
-	pub label: String,
+	pub label:    String,
+	/// It is the current one (`aria-pressed`; the current tab of a row
+	/// drawn as tabs).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub selected: bool,
+}
+
+/// How a card row's chart draws: the `chart` element's `bars` or `spark`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChartKind {
+	/// A bar per entry, sharing the card's width, 2 lines tall.
+	#[default]
+	Bars,
+	/// A sparkline of thin bars, one line tall.
+	Spark,
+}
+
+impl ChartKind {
+	/// Its word (`data-kind`).
+	#[must_use]
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Bars => "bars",
+			Self::Spark => "spark",
+		}
+	}
+}
+
+/// A chart under a card row: the `chart` element's `bars` and `spark`
+/// series, its tooltips per bar.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CardChart {
+	/// Bars or a spark.
+	#[serde(default)]
+	pub kind:   ChartKind,
+	/// Its bars, in order (the newest [`SERIES_MAX`]).
+	pub series: Vec<ChartBar>,
+	/// Dashed lines across it (a budget, a target), at most
+	/// [`CARD_MARKS_MAX`].
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub marks:  Vec<ChartBar>,
+	/// The bottom of the value domain (default 0).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub min:    Option<f64>,
+	/// The top of the value domain (default the largest value or mark).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub max:    Option<f64>,
+}
+
+/// A bar of a card chart, or a mark across it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ChartBar {
+	/// Its value.
+	pub value: f64,
+	/// What it is (`Dec 18`): its tooltip without a `title`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub label: Option<String>,
+	/// Its tooltip (`Dec 18 · $3.20`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub title: Option<String>,
+	/// Its tone, in place of the chart's color.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tone:  Option<String>,
+}
+
+impl ChartBar {
+	/// Its tooltip: its `title`, else its `label`.
+	#[must_use]
+	pub fn tip(&self) -> Option<&str> {
+		self.title.as_deref().or(self.label.as_deref())
+	}
 }
 
 /// A click on a button of a widget's card, as the plugin's
@@ -157,14 +254,47 @@ pub struct HostWidget {
 #[cfg(native)]
 pub use lua::{Spec, check_id, spec, view};
 
+/// Where `value` sits in a chart's domain `min`..`max`: 0–1. The domain
+/// runs from `min` (default 0) to `max` (default the largest of `values`);
+/// an empty domain, or a value that isn't finite, places at 0.
+#[must_use]
+pub fn place(
+	value: f64,
+	min: Option<f64>,
+	max: Option<f64>,
+	values: impl IntoIterator<Item = f64>,
+) -> f64 {
+	let lo = min.filter(|v| v.is_finite()).unwrap_or(0.0);
+	let hi = max.filter(|v| v.is_finite()).unwrap_or_else(|| {
+		values
+			.into_iter()
+			.filter(|v| v.is_finite())
+			.fold(f64::NEG_INFINITY, f64::max)
+	});
+	if hi <= lo || !value.is_finite() {
+		return 0.0;
+	}
+	((value - lo) / (hi - lo)).clamp(0.0, 1.0)
+}
+
+impl CardChart {
+	/// Where each bar, then each mark, sits in the domain: 0–1 each.
+	#[must_use]
+	pub fn places(&self) -> (Vec<f64>, Vec<f64>) {
+		let values = || self.series.iter().chain(&self.marks).map(|b| b.value);
+		let at = |b: &ChartBar| place(b.value, self.min, self.max, values());
+		(self.series.iter().map(at).collect(), self.marks.iter().map(at).collect())
+	}
+}
+
 /// Reading specs and views from Lua.
 #[cfg(native)]
 mod lua {
 	use mlua::{Function, Table, Value};
 
 	use super::{
-		CARD_ACTIONS_MAX, CARD_ID_MAX, CARD_ROWS_MAX, CARD_TEXT_MAX, CardButton, CardRow, SERIES_MAX,
-		STYLES, WidgetView, href_ok,
+		CARD_ACTIONS_MAX, CARD_ID_MAX, CARD_MARKS_MAX, CARD_ROWS_MAX, CARD_TABS_MAX, CARD_TEXT_MAX,
+		CardButton, CardChart, CardRow, ChartBar, ChartKind, SERIES_MAX, STYLES, WidgetView, href_ok,
 	};
 	use crate::manifest;
 
@@ -312,7 +442,27 @@ mod lua {
 		};
 		let id = opt_id(&t, "id")?;
 		let label = opt_text(&t, "label", CARD_TEXT_MAX)?;
-		let text = opt_text(&t, "text", CARD_TEXT_MAX)?.ok_or("no `text`")?;
+		let heading = opt_bool(&t, "heading")?;
+		let tabs = opt_bool(&t, "tabs")?;
+		let meter = match t.get::<Value>("meter").map_err(|e| e.to_string())? {
+			Value::Nil => None,
+			value => Some(
+				lua_number(&value)
+					.map(unit)
+					.ok_or_else(|| format!("`meter` is a number, not a {}", value.type_name()))?,
+			),
+		};
+		let chart = match t.get::<Value>("chart").map_err(|e| e.to_string())? {
+			Value::Nil => None,
+			Value::Table(chart) => Some(card_chart(&chart)?),
+			other => return Err(format!("`chart` is a table, not a {}", other.type_name())),
+		};
+		// A row of only a chart or tabs needs no text.
+		let text = match opt_text(&t, "text", CARD_TEXT_MAX)? {
+			Some(text) => text,
+			None if chart.is_some() || tabs => String::new(),
+			None => return Err(String::from("no `text`")),
+		};
 		let href = opt_text(&t, "href", usize::MAX)?;
 		if let Some(href) = href.as_deref().filter(|h| !href_ok(h)) {
 			return Err(format!("`href` {href:?} is not an http(s), file or tern-<plugin> link"));
@@ -326,13 +476,17 @@ mod lua {
 				.collect::<Result<Vec<_>, _>>()?,
 			other => return Err(format!("`actions` is a list, not a {}", other.type_name())),
 		};
-		if actions.len() > CARD_ACTIONS_MAX {
-			return Err(format!("{} buttons (at most {CARD_ACTIONS_MAX})", actions.len()));
+		let max = if tabs { CARD_TABS_MAX } else { CARD_ACTIONS_MAX };
+		if actions.len() > max {
+			return Err(format!("{} buttons (at most {max})", actions.len()));
+		}
+		if tabs && actions.is_empty() {
+			return Err(String::from("`tabs` without `actions`"));
 		}
 		if !actions.is_empty() && id.is_none() {
 			return Err(String::from("buttons need the row's `id`"));
 		}
-		Ok(CardRow { id, label, text, href, tone, actions })
+		Ok(CardRow { id, label, text, href, tone, actions, heading, tabs, meter, chart })
 	}
 
 	/// A card row's button `value`, or why it can't show.
@@ -342,7 +496,75 @@ mod lua {
 		};
 		let id = opt_id(&t, "id")?.ok_or("a button has no `id`")?;
 		let label = opt_id(&t, "label")?.ok_or("a button has no `label`")?;
-		Ok(CardButton { id, label })
+		let selected = opt_bool(&t, "selected")?;
+		Ok(CardButton { id, label, selected })
+	}
+
+	/// A card row's `chart` table, or why it can't show: its `series` (the
+	/// newest [`SERIES_MAX`] kept), `marks`, `kind`, `min` and `max`.
+	fn card_chart(t: &Table) -> Result<CardChart, String> {
+		let kind = match opt_text(t, "kind", CARD_ID_MAX)?.as_deref() {
+			None | Some("bars") => ChartKind::Bars,
+			Some("spark") => ChartKind::Spark,
+			Some(other) => return Err(format!("chart `kind` {other:?} is not \"bars\" or \"spark\"")),
+		};
+		let mut series = chart_bars(t, "series")?.ok_or("a chart has no `series`")?;
+		series.drain(..series.len().saturating_sub(SERIES_MAX));
+		let marks = chart_bars(t, "marks")?.unwrap_or_default();
+		if marks.len() > CARD_MARKS_MAX {
+			return Err(format!("{} chart marks (at most {CARD_MARKS_MAX})", marks.len()));
+		}
+		let bound = |key: &str| match t.get::<Value>(key).map_err(|e| e.to_string())? {
+			Value::Nil => Ok(None),
+			value => lua_number(&value)
+				.filter(|n| n.is_finite())
+				.map(Some)
+				.ok_or_else(|| format!("chart `{key}` is a finite number")),
+		};
+		Ok(CardChart { kind, series, marks, min: bound("min")?, max: bound("max")? })
+	}
+
+	/// Chart field `key` of `t` (nil: `None`): a list of `{ value, label?,
+	/// title?, tone? }` entries, or of bare numbers.
+	fn chart_bars(t: &Table, key: &str) -> Result<Option<Vec<ChartBar>>, String> {
+		let list = match t.get::<Value>(key).map_err(|e| e.to_string())? {
+			Value::Nil => return Ok(None),
+			Value::Table(list) => list,
+			other => return Err(format!("chart `{key}` is a list, not a {}", other.type_name())),
+		};
+		let mut bars = Vec::new();
+		for (at, entry) in list.sequence_values::<Value>().enumerate() {
+			let entry = entry.map_err(|e| e.to_string())?;
+			let bar = match entry {
+				Value::Table(bar) => {
+					let value = bar.get::<Value>("value").map_err(|e| e.to_string())?;
+					ChartBar {
+						value: lua_number(&value)
+							.ok_or_else(|| format!("chart `{key}` entry {} has no number `value`", at + 1))?,
+						label: opt_text(&bar, "label", CARD_TEXT_MAX)?,
+						title: opt_text(&bar, "title", CARD_TEXT_MAX)?,
+						tone:  opt_text(&bar, "tone", CARD_ID_MAX)?,
+					}
+				},
+				value => ChartBar {
+					value: lua_number(&value).ok_or_else(|| {
+						format!("chart `{key}` entry {} is a number or a table", at + 1)
+					})?,
+					..ChartBar::default()
+				},
+			};
+			bars.push(bar);
+		}
+		Ok(Some(bars))
+	}
+
+	/// Card field `key` of `t` (nil: false): a boolean.
+	fn opt_bool(t: &Table, key: &str) -> Result<bool, String> {
+		match t.get::<Value>(key).map_err(|e| e.to_string())? {
+			Value::Nil => Ok(false),
+			Value::Boolean(on) => Ok(on),
+			other => Err(format!("`{key}` is a boolean, not a {}", other.type_name())),
+		}
 	}
 
 	/// Card field `key` of `t` (nil: `None`): a string of 1 to
@@ -476,7 +698,12 @@ mod tests {
 				text:    "http://localhost:3000".into(),
 				href:    Some("http://localhost:3000".into()),
 				tone:    Some("ok".into()),
-				actions: vec![CardButton { id: "stop".into(), label: "Stop".into() }],
+				actions: vec![CardButton {
+					id: "stop".into(),
+					label: "Stop".into(),
+					..CardButton::default()
+				}],
+				..CardRow::default()
 			},
 			CardRow { text: "idle".into(), ..CardRow::default() },
 		]);
@@ -524,6 +751,128 @@ mod tests {
 			.collect();
 		assert_eq!(texts, ["kept 1", "yyyyyy", "kept 2"]);
 		assert_eq!(v.card[2].actions.len(), CARD_ACTIONS_MAX);
+	}
+
+	#[test]
+	fn card_components_decode_and_cross_the_wire() {
+		let v = view_of(
+			r#"return { text = "$4.10", card = {
+				{ id = "view", tabs = true, actions = {
+					{ id = "budget", label = "Budget" },
+					{ id = "daily", label = "Daily", selected = true } } },
+				{ text = "Spend", heading = true },
+				{ label = "Month", text = "$41 of $100", meter = 0.41, tone = "warn" },
+				{ id = "days", chart = { kind = "bars", max = 10,
+					series = { { value = 2.5, label = "Dec 17", title = "Dec 17 · $2.50" }, 4, { value = 12, tone = "error" } },
+					marks = { { value = 5, title = "Daily budget" } } } },
+			} }"#,
+		)
+		.unwrap()
+		.unwrap();
+		let bar = |value: f64| ChartBar { value, ..ChartBar::default() };
+		assert_eq!(v.card, vec![
+			CardRow {
+				id: Some("view".into()),
+				tabs: true,
+				actions: vec![
+					CardButton { id: "budget".into(), label: "Budget".into(), selected: false },
+					CardButton { id: "daily".into(), label: "Daily".into(), selected: true },
+				],
+				..CardRow::default()
+			},
+			CardRow { text: "Spend".into(), heading: true, ..CardRow::default() },
+			CardRow {
+				label: Some("Month".into()),
+				text: "$41 of $100".into(),
+				tone: Some("warn".into()),
+				meter: Some(0.41),
+				..CardRow::default()
+			},
+			CardRow {
+				id: Some("days".into()),
+				chart: Some(CardChart {
+					kind:   ChartKind::Bars,
+					series: vec![
+						ChartBar {
+							label: Some("Dec 17".into()),
+							title: Some("Dec 17 · $2.50".into()),
+							..bar(2.5)
+						},
+						bar(4.0),
+						ChartBar { tone: Some("error".into()), ..bar(12.0) },
+					],
+					marks:  vec![ChartBar { title: Some("Daily budget".into()), ..bar(5.0) }],
+					min:    None,
+					max:    Some(10.0),
+				}),
+				..CardRow::default()
+			},
+		]);
+		let json = serde_json::to_string(&v.card).unwrap();
+		assert_eq!(
+			json,
+			r#"[{"id":"view","text":"","actions":[{"id":"budget","label":"Budget"},{"id":"daily","label":"Daily","selected":true}],"tabs":true},{"text":"Spend","heading":true},{"label":"Month","text":"$41 of $100","tone":"warn","meter":0.41},{"id":"days","text":"","chart":{"kind":"bars","series":[{"value":2.5,"label":"Dec 17","title":"Dec 17 · $2.50"},{"value":4.0},{"value":12.0,"tone":"error"}],"marks":[{"value":5.0,"title":"Daily budget"}],"max":10.0}}]"#
+		);
+		assert_eq!(serde_json::from_str::<Vec<CardRow>>(&json).unwrap(), v.card);
+		// A window that predates the components reads the rows it knows.
+		let old: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+		assert!(old.iter().all(|row| row["text"].is_string()), "{json}");
+		// Over the domain 0..10: a bar over `max` is full, the mark halfway.
+		let (bars, marks) = v.card[3].chart.as_ref().unwrap().places();
+		assert_eq!(bars, [0.25, 0.4, 1.0]);
+		assert_eq!(marks, [0.5]);
+		assert_eq!(v.card[3].chart.as_ref().unwrap().series[0].tip(), Some("Dec 17 · $2.50"));
+	}
+
+	#[test]
+	fn chart_domain_defaults_to_the_largest_value() {
+		let chart = CardChart {
+			series: [1.0, 4.0, f64::NAN, -2.0]
+				.map(|value| ChartBar { value, ..ChartBar::default() })
+				.to_vec(),
+			..CardChart::default()
+		};
+		assert_eq!(chart.places().0, [0.25, 1.0, 0.0, 0.0]);
+		// Nothing above the floor: every bar a stub.
+		let flat = CardChart {
+			series: vec![ChartBar::default(); 2],
+			..CardChart::default()
+		};
+		assert_eq!(flat.places().0, [0.0, 0.0]);
+	}
+
+	#[test]
+	fn bad_card_components_are_dropped() {
+		let v = view_of(
+			r#"local seven = {}
+			for i = 1, 7 do seven[i] = { id = "t" .. i, label = "T" .. i } end
+			local many = {}
+			for i = 1, 130 do many[i] = i end
+			return { text = "", card = {
+				{ id = "r", tabs = true },
+				{ id = "r", tabs = true, actions = seven },
+				{ text = "t", heading = "yes" },
+				{ text = "t", meter = "full" },
+				{ text = "t", chart = { kind = "pie", series = { 1 } } },
+				{ text = "t", chart = { series = { "x" } } },
+				{ text = "t", chart = { } },
+				{ text = "t", chart = "bars" },
+				{ text = "t", chart = { series = { 1 }, marks = { 1, 2, 3, 4, 5 } } },
+				{ text = "t", chart = { series = { 1 }, max = math.huge } },
+				{ id = "r", text = "t", actions = { { id = "a", label = "A", selected = 1 } } },
+				{ id = "r", tabs = true, actions = { { id = "a", label = "A" } } },
+				{ chart = { kind = "spark", series = many } },
+				{ meter = 0.5 },
+			} }"#,
+		)
+		.unwrap()
+		.unwrap();
+		assert_eq!(v.card.len(), 2, "{:?}", v.card);
+		assert!(v.card[0].tabs && v.card[0].text.is_empty());
+		let spark = v.card[1].chart.as_ref().unwrap();
+		assert_eq!(spark.kind, ChartKind::Spark);
+		assert_eq!(spark.series.len(), SERIES_MAX);
+		assert_eq!(spark.series[0].value, 11.0, "keeps the newest");
 	}
 
 	#[test]

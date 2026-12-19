@@ -635,6 +635,43 @@ impl Session {
 		}
 	}
 
+	/// Hands `data` (JSON), a message from plugin `plugin`'s window half
+	/// (`cx.hosts:send`), to its host half on host `host` (its daemon, or
+	/// this machine's plugins here), which answers it into
+	/// [`PluginState::message_answers`] with `ticket`.
+	///
+	/// # Errors
+	/// Why it can't reach it: the host isn't connected, its Tern predates
+	/// host messages, or the plugin isn't running here.
+	pub fn plugin_message(
+		&self,
+		host: HostId,
+		plugin: &str,
+		ticket: u64,
+		data: String,
+	) -> Result<(), String> {
+		if let Some(client) = self.host(host).and_then(|h| h.link.client.as_ref()) {
+			return if client.plugin_message(ticket, plugin, data) {
+				Ok(())
+			} else {
+				Err(String::from("the host's Tern is too old to take plugin messages"))
+			};
+		}
+		#[cfg(desktop)]
+		if let Some(local) = &self.plugin.local
+			&& host == hosts::LOCAL
+		{
+			return if local.runtime.message(plugin, ticket, data, None) {
+				Ok(())
+			} else {
+				Err(format!("plugin {plugin} isn't running on this host"))
+			};
+		}
+		#[cfg(not(desktop))]
+		let _ = (plugin, ticket, data);
+		Err(String::from("the host isn't connected"))
+	}
+
 	/// Has every host reload its plugins: daemons reload theirs (the new
 	/// catalogs arrive as updates); this machine's runtime here reloads (or
 	/// starts again, when the plugins directory moved).
@@ -1066,6 +1103,10 @@ impl Session {
 					self.set_host_widgets(LOCAL, widgets);
 					return true;
 				}
+			},
+			// Only this window sends the runtime here messages.
+			Out::Answer { ticket, result, .. } => {
+				super::keep_answer(&mut self.plugin.message_answers, LOCAL, ticket, result);
 			},
 		}
 		false

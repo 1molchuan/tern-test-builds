@@ -797,6 +797,23 @@ impl Daemon {
 		let _ = (from, pane, block, event);
 	}
 
+	/// Window `from` sent plugin `plugin`'s host half `data` (JSON,
+	/// `cx.hosts:send`): to its `message` hooks, which answer
+	/// [`Reply::PluginAnswer`] with `ticket` (the runtime's `Out::Answer`); a plugin
+	/// that isn't running here is answered at once.
+	pub(super) fn plugin_message(&self, from: u64, ticket: u64, plugin: &str, data: String) {
+		#[cfg(hosts)]
+		if let Some(plugins) = &self.hubs.plugins
+			&& plugins.message(plugin, ticket, data, self.origin(from))
+		{
+			return;
+		}
+		#[cfg(not(hosts))]
+		let _ = data;
+		let value = format!("plugin {plugin} isn't running on this host");
+		self.send(from, &Reply::PluginAnswer { ticket, ok: false, value });
+	}
+
 	/// Window `from` clicked `action`, a button of plugin `plugin`'s widget
 	/// card: to the plugin's host half, its effects to that window.
 	#[cfg_attr(
@@ -1095,6 +1112,15 @@ impl Daemon {
 				});
 			},
 			Out::Widgets => self.tell_windows(&self.widgets_reply()),
+			Out::Answer { conn: Some(conn), ticket, result } => {
+				let (ok, value) = match result {
+					Ok(value) => (true, value),
+					Err(why) => (false, why),
+				};
+				self.send(conn, &Reply::PluginAnswer { ticket, ok, value });
+			},
+			// For this process's own window, which a daemon has none of.
+			Out::Answer { conn: None, .. } => {},
 		}
 	}
 }

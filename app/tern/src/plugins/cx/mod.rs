@@ -54,6 +54,7 @@ mod git;
 mod layout;
 pub mod layout_ext;
 mod notebook;
+mod notes;
 pub mod places;
 #[cfg(hosts)]
 pub mod procs;
@@ -70,12 +71,15 @@ mod workspace;
 /// The session context passed to domain method registration.
 pub(super) struct SessionCx<'a> {
 	/// The scoped window.
-	pub(super) app: Shared<'a>,
+	pub(super) app:    Shared<'a>,
+	/// Who calls: the owner of the notes it sets.
+	pub(super) caller: Rc<Caller>,
 }
 
 impl UserData for SessionCx<'_> {
 	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
 		session::methods(methods);
+		notes::methods(methods);
 		layout_ext::session_methods(methods);
 		read::methods(methods);
 		canvas::session_methods(methods);
@@ -149,9 +153,9 @@ fn space<'scope, 'env>(
 	let caller = Rc::clone(caller);
 	match name {
 		"cap" => scope.create_userdata(cap::CapCx { app, caller }),
-		"session" => scope.create_userdata(SessionCx { app }),
+		"session" => scope.create_userdata(SessionCx { app, caller }),
 		"sessions" => scope.create_userdata(places::SessionsCx { app }),
-		"hosts" => scope.create_userdata(places::HostsCx { app }),
+		"hosts" => scope.create_userdata(places::HostsCx { app, caller }),
 		"layout" => scope.create_userdata(LayoutCx { app, caller }),
 		"canvas" => scope.create_userdata(canvas::CanvasCx { app, caller }),
 		#[cfg(desktop)]

@@ -85,6 +85,10 @@ truncate, so cap long views yourself.
 | `call:fail` message | 16 KiB | The rest is dropped |
 | `tern.secrets` value | 64 KiB | The awaitable fails |
 | `tern.secrets` name | `[a-z0-9][a-z0-9._-]{0,63}` | The awaitable fails |
+| Widget card rows | 32; 3 buttons per row (6 as `tabs`); a chart's newest 120 bars and 4 marks | Rows past 32 and the chart's oldest bars are dropped; a row over the rest is left out and logged |
+| Selection source ranges | 256 per `cx.session:selection` | `source.more` counts the rest |
+| Notes (`cx.session:annotate`) | 1–16 ranges; `id` 1–64, `badge` 1–32, `title` 200 characters | Raises `cx.session:annotate: <why>` |
+| `cx.hosts:send` answer wait | 30 s by default, `timeout_ms` up to 600 s | The awaitable fails as timed out |
 
 ## Shared API
 

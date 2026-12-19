@@ -2664,6 +2664,9 @@ impl Daemon {
 				let action = tern_plugins::widget::WidgetAction { widget, row, act };
 				self.widget_action(from, &plugin, action);
 			},
+			Request::PluginMessage { ticket, plugin, data } => {
+				self.plugin_message(from, ticket, &plugin, data);
+			},
 			Request::Surfaces {
 				enabled,
 				dark,
@@ -4229,6 +4232,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::HostSettings { .. } => "host_settings",
 		Request::SharedHosts => "shared_hosts",
 		Request::WidgetAction { .. } => "widget_action",
+		Request::PluginMessage { .. } => "plugin_message",
 		Request::SetKeepOpen { .. } => "set_keep_open",
 		Request::Inspect { .. } => "inspect",
 		Request::Process { .. } => "process",

@@ -57,7 +57,7 @@ use stencil_ui::{
 	placement::Side,
 	sheet, ui,
 };
-use tern_plugins::widget::{CardRow, WidgetAction};
+use tern_plugins::widget::{CardChart, CardRow, WidgetAction};
 
 use super::{
 	Tern,
@@ -576,7 +576,10 @@ pub(super) fn sync(app: &mut Tern) {
 /// and value). Plugins' widgets show it, with the rows of their view's
 /// `card` in place of the tooltip's when it has some: a label, a text that
 /// may link (opened as a plugin view's `href` span opens) and buttons whose
-/// clicks reach the plugin ([`crate::plugins::widget_action`]).
+/// clicks reach the plugin ([`crate::plugins::widget_action`]); a heading
+/// row starts a new section, a `tabs` row draws its buttons as the kit's
+/// segmented control, and a row's meter or chart (the `chart` element's
+/// bars or spark, a tooltip per bar) takes a line under it.
 ///
 /// Styles: `styles/cards/plugin.css`.
 pub struct Plain {
@@ -659,13 +662,9 @@ impl Card for Plain {
 	fn paint(&mut self, doc: &mut Document, body: NodeId) {
 		let icon = self.glyph.as_ref().and_then(Glyph::icon);
 		let acts = self.acts;
-		let rows = self.rows.iter().enumerate().map(|(i, row)| {
-			let ordinal = self.rows[..i]
-				.iter()
-				.filter(|prev| prev.id == row.id)
-				.count();
-			((row.id.clone(), ordinal), row)
-		});
+		let sections = sections(&self.rows);
+		let buttons_title =
+			(!acts).then(|| tr!("widgets.cards.update_tern_on_this_widget_s_host_to_use_its_buttons"));
 		ui!(patch doc, body =>
 			<div>
 				<div class="wgc-head">
@@ -675,21 +674,60 @@ impl Card for Plain {
 					<span class="wgc-title">{self.name.as_str()}</span>
 				</div>
 				if !self.rows.is_empty() {
-					<div class="wgc-sec wgc-plugin-rows">
-						for (key, row) in rows, key = key {
-							<div class="wgc-row wgc-plugin-row" class:bare={row.label.is_none()} data-tone={row.tone.as_deref()}>
-								if let Some(label) = row.label.as_deref() { <span class="wgc-k">{label}</span> }
-								<span class="wgc-v wgc-plugin-v" class:wgc-plugin-link={row.href.is_some()}
-									title={row.href.as_deref().map(tern_surface::text::link_title)}
-									data-href={row.href.as_deref()} on:click={|doc, ev| open_link(doc, ev)}>{row.text.as_str()}</span>
-								for (i, button) in row.actions.iter().enumerate(), key = (button.id.clone(), row.actions[..i].iter().filter(|b| b.id == button.id).count()) {
-									<button class="wgc-btn wgc-plugin-act" type="button" disabled={!acts}
-										title={(!acts).then(|| tr!("widgets.cards.update_tern_on_this_widget_s_host_to_use_its_buttons"))}
-										on:click={PluginClick { enabled: acts, row: row.id.clone().unwrap_or_default(), act: button.id.clone() }}>{button.label.as_str()}</button>
-								}
-							</div>
-						}
-					</div>
+					for (index, items) in sections.iter().enumerate(), key = index {
+						<div class="wgc-sec wgc-plugin-rows">
+							for item in items.iter(), key = item.key.clone() {
+								<div class="wgc-row wgc-plugin-row" class:bare={item.row.label.is_none()}
+									class:wgc-sh={item.row.heading} class:wgc-plugin-tabrow={item.row.tabs}
+									data-id={item.row.id.as_deref()} data-tone={item.row.tone.as_deref()}>
+									if item.row.heading {
+										<span class="wgc-plugin-v">{item.row.text.as_str()}</span>
+										if let Some(label) = item.row.label.as_deref() { <span class="wgc-plugin-meta">{label}</span> }
+									} else {
+										if let Some(label) = item.row.label.as_deref() { <span class="wgc-k">{label}</span> }
+										if !item.row.text.is_empty() {
+											<span class="wgc-v wgc-plugin-v" class:wgc-plugin-link={item.row.href.is_some()}
+												title={item.row.href.as_deref().map(tern_surface::text::link_title)}
+												data-href={item.row.href.as_deref()} on:click={|doc, ev| open_link(doc, ev)}>{item.row.text.as_str()}</span>
+										}
+									}
+									if item.row.tabs {
+										<div class="seg mode-seg sm wgc-plugin-tabs" role="tablist">
+											for (i, button) in item.row.actions.iter().enumerate(), key = (button.id.clone(), item.row.actions[..i].iter().filter(|b| b.id == button.id).count()) {
+												<button type="button" role="tab" class:on={button.selected}
+													aria-selected={button.selected.to_string()} disabled={!acts}
+													title={buttons_title.clone()}
+													on:click={PluginClick { enabled: acts, row: item.row.id.clone().unwrap_or_default(), act: button.id.clone() }}>{button.label.as_str()}</button>
+											}
+										</div>
+									} else {
+										for (i, button) in item.row.actions.iter().enumerate(), key = (button.id.clone(), item.row.actions[..i].iter().filter(|b| b.id == button.id).count()) {
+											<button class="wgc-btn wgc-plugin-act" type="button" class:on={button.selected}
+												aria-pressed={button.selected.then_some("true")} disabled={!acts}
+												title={buttons_title.clone()}
+												on:click={PluginClick { enabled: acts, row: item.row.id.clone().unwrap_or_default(), act: button.id.clone() }}>{button.label.as_str()}</button>
+										}
+									}
+									if let Some(meter) = item.row.meter {
+										<div class="wgc-meter wgc-plugin-meter" data-level={meter_level(item.row.tone.as_deref())}>
+											<div class="wgc-fill" style:--v={meter}/>
+										</div>
+									}
+									if let Some(chart) = item.row.chart.as_ref() {
+										<div class="wgc-plugin-chart" data-kind={chart.kind.name()} role="img"
+											aria-label={item.row.label.as_deref().or(Some(item.row.text.as_str()).filter(|t| !t.is_empty()))}>
+											for (i, (bar, v)) in chart.series.iter().zip(item.bars.iter()).enumerate(), key = (false, i) {
+												<span class="b" style:--v={*v} title={bar.tip()} data-tone={bar.tone.as_deref()}/>
+											}
+											for (i, (mark, v)) in chart.marks.iter().zip(item.marks.iter()).enumerate(), key = (true, i) {
+												<span class="mk" style:--v={*v} title={mark.tip()} data-tone={mark.tone.as_deref()}/>
+											}
+										</div>
+									}
+								</div>
+							}
+						</div>
+					}
 				} else if !self.lines.is_empty() {
 					<div class="wgc-sec">
 						for (index, line) in self.lines.iter().enumerate(), key = index {
@@ -703,6 +741,42 @@ impl Card for Plain {
 				}
 			</div>
 		);
+	}
+}
+
+/// A plugin card row as [`Plain::paint`] draws it: its key, and where its
+/// chart's bars and marks sit in the chart's domain.
+struct Item<'a> {
+	/// Its id and how many rows of that id come before it.
+	key:   (Option<String>, usize),
+	row:   &'a CardRow,
+	bars:  Vec<f64>,
+	marks: Vec<f64>,
+}
+
+/// Plugin card `rows` in sections: a heading row (`heading`) starts a new
+/// one; rows before the first heading make the first.
+fn sections(rows: &[CardRow]) -> Vec<Vec<Item<'_>>> {
+	let mut sections: Vec<Vec<Item<'_>>> = Vec::new();
+	for (i, row) in rows.iter().enumerate() {
+		let ordinal = rows[..i].iter().filter(|prev| prev.id == row.id).count();
+		let (bars, marks) = row.chart.as_ref().map(CardChart::places).unwrap_or_default();
+		let item = Item { key: (row.id.clone(), ordinal), row, bars, marks };
+		match sections.last_mut() {
+			Some(section) if !row.heading => section.push(item),
+			_ => sections.push(vec![item]),
+		}
+	}
+	sections
+}
+
+/// The `data-level` a row's meter takes from its tone: `warn` tints it,
+/// `error` (or `bad`) reds it.
+fn meter_level(tone: Option<&str>) -> Option<&'static str> {
+	match tone? {
+		"warn" => Some("warn"),
+		"error" | "bad" => Some("bad"),
+		_ => None,
 	}
 }
 
@@ -739,6 +813,33 @@ mod tests {
 
 	use super::*;
 	use crate::{session::Session, settings::Settings};
+
+	/// A heading row starts a section; rows before the first one make
+	/// their own, and two rows of one id keep apart by their ordinal.
+	#[test]
+	fn plugin_card_rows_split_into_sections_at_headings() {
+		let row = |id: Option<&str>, text: &str, heading: bool| CardRow {
+			id: id.map(str::to_owned),
+			text: text.into(),
+			heading,
+			..CardRow::default()
+		};
+		let rows = [
+			row(None, "a", false),
+			row(None, "b", false),
+			row(Some("h"), "Head", true),
+			row(Some("x"), "c", false),
+			row(None, "Next", true),
+		];
+		let drawn = sections(&rows);
+		let texts: Vec<Vec<&str>> = drawn
+			.iter()
+			.map(|s| s.iter().map(|i| i.row.text.as_str()).collect())
+			.collect();
+		assert_eq!(texts, [vec!["a", "b"], vec!["Head", "c"], vec!["Next"]]);
+		assert_eq!(drawn[0][1].key, (None, 1));
+		assert_eq!(drawn[2][0].key, (None, 2));
+	}
 
 	/// A widget sync with a card showing reads no layout (that would force
 	/// style and layout in the middle of a render); the frame's fit keeps
