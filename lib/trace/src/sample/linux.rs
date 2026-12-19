@@ -192,7 +192,9 @@ extern "C" fn on_signal(_signal: c_int, _info: *mut libc::siginfo_t, context: *m
 		futex_wake(&PARKED);
 		for _ in 0..PARK_ROUNDS {
 			let released = RELEASED.load(Ordering::Acquire);
-			if released == number {
+			// A newer walk can overwrite our release before we get a CPU
+			// again. It could only start after we were let go.
+			if released == number || NUMBER.load(Ordering::Relaxed) != number {
 				break;
 			}
 			futex_wait(&RELEASED, released, Duration::from_millis(1));
@@ -278,17 +280,42 @@ fn cpu_ns(tid: pid_t) -> Option<u64> {
 	)
 }
 
-/// Whether thread `tid` blocks [`SIGNAL`] (its `SigBlk` in
-/// `/proc/self/task/<tid>/status`): signalling it would be in vain.
-fn blocks_signal(tid: pid_t) -> bool {
-	let Ok(status) = fs::read_to_string(format!("/proc/self/task/{tid}/status")) else {
+/// Whether thread `tid` masks [`SIGNAL`] (its `SigBlk` in
+/// `/proc/self/task/<tid>/status`). The caller holds [`SIGNAL_STATE`].
+fn masked(tid: pid_t) -> bool {
+	let Ok(status) = fs::read(format!("/proc/self/task/{tid}/status")) else {
 		return false;
 	};
 	status
-		.lines()
-		.find_map(|line| line.strip_prefix("SigBlk:"))
+		.split(|&byte| byte == b'\n')
+		.find_map(|line| line.strip_prefix(b"SigBlk:"))
+		.and_then(|mask| std::str::from_utf8(mask).ok())
 		.and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok())
 		.is_some_and(|mask| mask & (1 << (SIGNAL - 1)) != 0)
+}
+
+/// The profiler can skip a masked thread until the next refresh.
+fn blocks_signal(tid: pid_t) -> bool {
+	let _exchange = SIGNAL_STATE.lock();
+	masked(tid)
+}
+
+/// The one freeze report cannot skip a turn. Even after the profiler has
+/// released the thread, SIGPROF stays masked until the handler returns
+/// through `rt_sigreturn`. Give it time to do so, without ever sending a
+/// signal to a known masked thread. The caller holds [`SIGNAL_STATE`].
+#[cfg(target_os = "linux")]
+fn stays_masked(tid: pid_t) -> bool {
+	let deadline = Instant::now() + CAPTURE_ANSWER;
+	let mut pause = Duration::from_micros(100);
+	while masked(tid) {
+		let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+			return true;
+		};
+		std::thread::sleep(pause.min(left));
+		pause *= 2;
+	}
+	false
 }
 
 /// A thread the sampler knows.
@@ -402,9 +429,8 @@ impl Task {
 		}
 	}
 
-	/// A report's note on a thread that did not stop: `deaf` when it blocks
-	/// the signal, then what the kernel says.
-	fn describe(&self, deaf: bool) -> String {
+	/// Why the thread did not stop, then what the kernel says.
+	fn describe(&self, reason: NotStopped) -> String {
 		let mut parts = Vec::new();
 		if let Some(state) = self.state {
 			let name = match state {
@@ -434,10 +460,11 @@ impl Task {
 			Some(Syscall::Waiting { number, .. }) => parts.push(format!("system call {number}")),
 			Some(Syscall::Running) | None => {},
 		}
-		let cause = if deaf {
-			"not stopped: it blocks SIGPROF"
-		} else {
-			"not stopped in time"
+		let cause = match reason {
+			NotStopped::Blocked => "not stopped: it blocks SIGPROF",
+			NotStopped::NoHandler => "not stopped: could not install the SIGPROF handler",
+			NotStopped::SendFailed => "not stopped: could not send SIGPROF",
+			NotStopped::TimedOut => "not stopped in time",
 		};
 		if parts.is_empty() {
 			format!("{cause}; the kernel says nothing")
@@ -448,17 +475,19 @@ impl Task {
 }
 
 /// This executable's code: the executable mappings of the file mapped at
-/// `inside` (an address of its code), from `maps`, the text of
-/// `/proc/self/maps`. The file is known by device and inode, so a replaced
-/// (`(deleted)`) executable still counts.
+/// `inside` (an address of its code), from `/proc/self/maps`. Only the
+/// metadata is ASCII. Paths need not be UTF-8, and a replaced (`(deleted)`)
+/// executable still counts by device and inode.
 #[cfg(target_os = "linux")]
-fn executable_text(maps: &str, inside: usize) -> Vec<Range<usize>> {
+fn executable_text(maps: &[u8], inside: usize) -> Vec<Range<usize>> {
 	let mappings = || {
-		maps.lines().filter_map(|line| {
-			let mut fields = line.split_ascii_whitespace();
-			let (start, end) = fields.next()?.split_once('-')?;
+		maps.split(|&byte| byte == b'\n').filter_map(|line| {
+			let mut fields = line
+				.split(u8::is_ascii_whitespace)
+				.filter(|field| !field.is_empty());
+			let (start, end) = std::str::from_utf8(fields.next()?).ok()?.split_once('-')?;
 			let range = usize::from_str_radix(start, 16).ok()?..usize::from_str_radix(end, 16).ok()?;
-			let executable = fields.next()?.contains('x');
+			let executable = fields.next()?.contains(&b'x');
 			// The offset, then the device and inode.
 			let file = (fields.nth(1)?, fields.next()?);
 			Some((range, executable, file))
@@ -467,7 +496,7 @@ fn executable_text(maps: &str, inside: usize) -> Vec<Range<usize>> {
 	let Some(file) = mappings()
 		.find(|(range, ..)| range.contains(&inside))
 		.map(|(_, _, file)| file)
-		.filter(|&(_, inode)| inode != "0")
+		.filter(|&(_, inode)| inode != b"0")
 	else {
 		return Vec::new();
 	};
@@ -495,28 +524,55 @@ impl Target {
 		// Read before the thread stops: stopped, it may hold the allocator's
 		// lock.
 		let here: fn() -> usize = crate::image_base;
-		let text = fs::read_to_string("/proc/self/maps")
-			.map_or_default(|maps| executable_text(&maps, here as usize));
-		let deaf = blocks_signal(self.0);
-		if !deaf
-			&& let Ok(mut sampler) = Sampler::new()
-			&& let Some(walked) =
-				stop_and_walk(sampler.pid, self.0, &mut sampler.window, frames, CAPTURE_ANSWER, &text)
-		{
-			return Capture { depth: walked.depth, note: walked.scanned.then(|| SCANNED.to_owned()) };
-		}
+		let text =
+			fs::read("/proc/self/maps").map_or_default(|maps| executable_text(&maps, here as usize));
+		self.capture_with(Sampler::new().ok().as_mut(), frames, &text)
+	}
+
+	/// Borrow the sampler: installing and dropping it also take the exchange
+	/// lock. Keep the profiler out from the mask check through the kernel
+	/// fallback, so neither can observe our own handler's futex wait.
+	fn capture_with(
+		&self,
+		sampler: Option<&mut Sampler>,
+		frames: &mut [usize; MAX_DEPTH],
+		text: &[Range<usize>],
+	) -> Capture {
+		let _exchange = SIGNAL_STATE.lock();
+		let reason = if stays_masked(self.0) {
+			NotStopped::Blocked
+		} else if let Some(sampler) = sampler {
+			match stop_and_walk(sampler.pid, self.0, &mut sampler.window, frames, CAPTURE_ANSWER, text)
+			{
+				Ok(walked) => {
+					return Capture {
+						depth: walked.depth,
+						note:  walked.scanned.then(|| SCANNED.to_owned()),
+					};
+				},
+				Err(reason) => reason,
+			}
+		} else {
+			NotStopped::NoHandler
+		};
 		let task = Task::read(self.0);
-		let mut note = task.describe(deaf);
+		let mut note = task.describe(reason);
 		let Some((pc, sp)) = task.user() else {
 			return Capture { depth: 0, note: Some(note) };
 		};
+		frames[0] = pc & ADDRESS_BITS;
+		note.push_str("; frames: the kernel's instruction");
+		if text.is_empty() {
+			return Capture { depth: 1, note: Some(note) };
+		}
 		// Blocked in the kernel, the thread leaves its stack as it is.
 		let mut window = Window::new();
 		// SAFETY: `getpid` has no preconditions.
 		let pid = unsafe { libc::getpid() };
-		frames[0] = pc & ADDRESS_BITS;
-		let depth = scan(sp, &mut |address| window.word(pid, address), &text, frames);
-		note.push_str("; frames: the kernel's instruction, then a stack scan");
+		let depth = scan(sp, &mut |address| window.word(pid, address), text, frames);
+		if depth > 1 {
+			note.push_str(", then a stack scan");
+		}
 		Capture { depth, note: Some(note) }
 	}
 }
@@ -579,14 +635,17 @@ impl Sampler {
 			}
 			thread.cpu = cpu;
 			let tid = thread.tid;
-			if let Some(walked) =
+			let result = {
+				let _exchange = SIGNAL_STATE.lock();
 				stop_and_walk(self.pid, tid, &mut self.window, &mut self.frames, ANSWER, &[])
-			{
-				out.push(tid as u64, &self.frames[..walked.depth]);
-			} else {
+			};
+			match result {
+				Ok(walked) => out.push(tid as u64, &self.frames[..walked.depth]),
 				// Not scheduled in time, or it blocks the signal: then it is
 				// skipped until it no longer does.
-				self.threads[i].deaf = blocks_signal(tid);
+				Err(NotStopped::TimedOut) => self.threads[i].deaf = blocks_signal(tid),
+				// A failed send (usually a thread that exited) costs no /proc read.
+				Err(_) => {},
 			}
 		}
 	}
@@ -685,10 +744,19 @@ struct Walked {
 	scanned: bool,
 }
 
+/// Why the sampler could not stop a thread.
+enum NotStopped {
+	#[cfg(target_os = "linux")]
+	Blocked,
+	#[cfg(target_os = "linux")]
+	NoHandler,
+	SendFailed,
+	TimedOut,
+}
+
 /// Walks `tid` while it is parked in the signal handler and then releases it;
 /// a short walk gives way to a [`scan`] for frames of `text` (none when it
-/// is empty). `None` when the thread did not park within `answer`, 0 frames
-/// when sending failed.
+/// is empty). The caller holds [`SIGNAL_STATE`] for the entire exchange.
 fn stop_and_walk(
 	pid: pid_t,
 	tid: pid_t,
@@ -696,9 +764,7 @@ fn stop_and_walk(
 	frames: &mut [usize; MAX_DEPTH],
 	answer: Duration,
 	text: &[Range<usize>],
-) -> Option<Walked> {
-	// Profiling and on-demand snapshots share one signal and register exchange.
-	let _exchange = SIGNAL_STATE.lock();
+) -> Result<Walked, NotStopped> {
 	let number = match NUMBER.fetch_add(1, Ordering::Relaxed).wrapping_add(1) {
 		0 => NUMBER.fetch_add(1, Ordering::Relaxed).wrapping_add(1),
 		number => number,
@@ -707,17 +773,25 @@ fn stop_and_walk(
 	REQUEST.store(request, Ordering::Release);
 	// SAFETY: plain system call; `tid` names a thread of this process or
 	// none (then it fails).
-	if unsafe { libc::syscall(libc::SYS_tgkill, pid, tid, SIGNAL) } != 0 {
-		REQUEST.store(0, Ordering::Relaxed);
-		return Some(Walked { depth: 0, scanned: false });
+	let sent = unsafe { libc::syscall(libc::SYS_tgkill, pid, tid, SIGNAL) } == 0;
+	let parked = sent && wait_for(&PARKED, number, answer);
+	// Withdraw unless the handler took it just now. Even if sending failed,
+	// a late signal could have taken it: that handler must be released too.
+	if !parked
+		&& REQUEST
+			.compare_exchange(request, 0, Ordering::AcqRel, Ordering::Acquire)
+			.is_ok()
+	{
+		return Err(if sent {
+			NotStopped::TimedOut
+		} else {
+			NotStopped::SendFailed
+		});
 	}
-	let parked = wait_for(&PARKED, number, answer)
-		// Withdrawn unless the handler took it just now: then it parks
-		// within a few instructions.
-		|| (REQUEST.compare_exchange(request, 0, Ordering::AcqRel, Ordering::Acquire).is_err()
-			&& wait_for(&PARKED, number, answer));
 	// From here until the release, nothing allocates, locks or logs.
-	let walked = parked.then(|| {
+	let walked = if !sent {
+		Err(NotStopped::SendFailed)
+	} else if parked || wait_for(&PARKED, number, answer) {
 		let regs = Regs {
 			pc: PC.load(Ordering::Relaxed),
 			sp: SP.load(Ordering::Relaxed),
@@ -725,8 +799,10 @@ fn stop_and_walk(
 		};
 		// Another thread's stack, or this one's since changed.
 		window.base = usize::MAX;
-		walk(&regs, &mut |address| window.word(pid, address), text, frames)
-	});
+		Ok(walk(&regs, &mut |address| window.word(pid, address), text, frames))
+	} else {
+		Err(NotStopped::TimedOut)
+	};
 	RELEASED.store(number, Ordering::Release);
 	futex_wake(&RELEASED);
 	walked
@@ -1118,7 +1194,10 @@ mod executable {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-	use std::sync::{Arc, Barrier, atomic::AtomicI32};
+	use std::sync::{
+		Arc, Barrier,
+		atomic::{AtomicBool, AtomicI32},
+	};
 
 	use super::*;
 
@@ -1234,7 +1313,7 @@ mod tests {
 			}),
 		};
 		assert_eq!(
-			task.describe(false),
+			task.describe(NotStopped::TimedOut),
 			"not stopped in time; kernel: state D (uninterruptible), wchan i915_gem_wait_ioctl, \
 			 ioctl 0xc010646c"
 		);
@@ -1242,19 +1321,19 @@ mod tests {
 		let running = Task { state: Some('R'), syscall: Some(Syscall::Running), ..Task::default() };
 		assert_eq!(running.user(), None, "a running thread's registers are unknown");
 		assert_eq!(
-			Task::default().describe(true),
+			Task::default().describe(NotStopped::Blocked),
 			"not stopped: it blocks SIGPROF; the kernel says nothing"
 		);
 	}
 
 	#[test]
 	fn the_executables_code_is_known_by_its_file_even_once_replaced() {
-		let maps = "\
+		let maps = b"\
 55000000-55100000 r--p 00000000 fd:01 1311 /opt/tern/tern (deleted)
-55100000-55400000 r-xp 00100000 fd:01 1311 /opt/tern/tern (deleted)
+55100000-55400000 r-xp 00100000 fd:01 1311 /opt/tern/\xfftern (deleted)
 55400000-55500000 rw-p 00400000 fd:01 1311 /opt/tern/tern (deleted)
 55600000-55700000 rw-p 00000000 00:00 0 
-7c000000-7c100000 r-xp 00028000 fd:01 2222 /usr/lib/x86_64-linux-gnu/libc.so.6
+7c000000-7c100000 r-xp 00028000 fd:01 2222 /usr/lib/\xfelibc.so.6
 7ff00000-7ff10000 rw-p 00000000 00:00 0                          [stack]
 ";
 		assert_eq!(executable_text(maps, 0x5520_0000), [0x5510_0000..0x5540_0000]);
@@ -1263,46 +1342,123 @@ mod tests {
 	}
 
 	#[test]
-	fn a_thread_that_blocks_the_signal_is_reported_from_the_kernel() {
+	fn a_failed_send_describes_the_live_thread_instead_of_returning_an_empty_walk() {
+		let mut sampler = Sampler::new().unwrap();
+		// tgkill rejects a zero process id even when the thread exists.
+		sampler.pid = 0;
+		let capture = sample_sleeper(libc::SIG_UNBLOCK, |target, frames| {
+			target.capture_with(Some(&mut sampler), frames, &[])
+		});
+		let note = capture.note.unwrap();
+		assert!(note.starts_with("not stopped: could not send SIGPROF; kernel: state S"), "{note}");
+		assert!(note.contains("futex op"), "{note}");
+		assert_eq!(capture.depth, 1, "the kernel's instruction alone without text ranges");
+		assert!(!note.contains("stack scan"), "{note}");
+	}
+
+	#[test]
+	fn a_profilers_transient_mask_does_not_hide_the_interrupted_stack() {
+		let _profiler = Sampler::new().unwrap();
+		let watchdog = thread_id();
+		let tid = Arc::new(AtomicI32::new(0));
+		let done = Arc::new(AtomicBool::new(false));
+		let thread = stencil_thread::Builder::new("resuming-test", stencil_thread::Qos::Utility)
+			.spawn({
+				let (tid, done) = (Arc::clone(&tid), Arc::clone(&done));
+				move || {
+					// Model the interval between the profiler releasing its lock
+					// and rt_sigreturn restoring the thread's original mask.
+					let exchange = SIGNAL_STATE.lock();
+					set_mask(libc::SIG_BLOCK);
+					tid.store(thread_id(), Ordering::Release);
+					// Let the watchdog reach the exchange, but never hold the
+					// lock indefinitely if /proc cannot show its system call.
+					let deadline = Instant::now() + CAPTURE_ANSWER;
+					while Instant::now() < deadline && !in_futex(watchdog) {
+						std::thread::yield_now();
+					}
+					drop(exchange);
+					// Keep the mask through the watchdog's first observation.
+					while !done.load(Ordering::Acquire) {
+						if SIGNAL_STATE.is_locked() && Task::read(watchdog).state == Some('S') {
+							set_mask(libc::SIG_UNBLOCK);
+							break;
+						}
+						std::thread::yield_now();
+					}
+					while !done.load(Ordering::Acquire) {
+						std::thread::yield_now();
+					}
+				}
+			})
+			.unwrap();
+		while tid.load(Ordering::Acquire) == 0 {
+			std::thread::yield_now();
+		}
+		let target = Target(tid.load(Ordering::Acquire));
+		let mut frames = [0; MAX_DEPTH];
+		let capture = target.capture(&mut frames);
+		done.store(true, Ordering::Release);
+		thread.join().unwrap();
+		assert!(matches!(capture.note.as_deref(), None | Some(SCANNED)), "{capture:?}");
+		#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+		assert_ne!(frames[0], 0);
+	}
+
+	fn set_mask(how: c_int) {
+		let mut set = MaybeUninit::<libc::sigset_t>::uninit();
+		// SAFETY: `sigemptyset` fills `set` before the others read it;
+		// the mask is this worker thread's own.
+		unsafe {
+			libc::sigemptyset(set.as_mut_ptr());
+			libc::sigaddset(set.as_mut_ptr(), SIGNAL);
+			libc::pthread_sigmask(how, set.as_ptr(), std::ptr::null_mut());
+		}
+	}
+
+	fn in_futex(tid: pid_t) -> bool {
+		matches!(
+			Task::read(tid).syscall,
+			Some(Syscall::Waiting { number, .. }) if number == libc::SYS_futex
+		)
+	}
+
+	fn sample_sleeper(
+		mask: c_int,
+		sample: impl FnOnce(&Target, &mut [usize; MAX_DEPTH]) -> Capture,
+	) -> Capture {
 		let tid = Arc::new(AtomicI32::new(0));
 		let release = Arc::new(Barrier::new(2));
-		let thread = stencil_thread::Builder::new("deaf-test", stencil_thread::Qos::Utility)
+		let thread = stencil_thread::Builder::new("sleeper-test", stencil_thread::Qos::Utility)
 			.spawn({
 				let (tid, release) = (Arc::clone(&tid), Arc::clone(&release));
 				move || {
-					let mut set = MaybeUninit::<libc::sigset_t>::uninit();
-					// SAFETY: `sigemptyset` fills `set` before the others read
-					// it; the mask is this thread's own.
-					unsafe {
-						libc::sigemptyset(set.as_mut_ptr());
-						libc::sigaddset(set.as_mut_ptr(), SIGNAL);
-						libc::pthread_sigmask(libc::SIG_BLOCK, set.as_ptr(), std::ptr::null_mut());
-					}
+					set_mask(mask);
 					tid.store(thread_id(), Ordering::Release);
 					release.wait();
 				}
 			})
 			.unwrap();
 		let deadline = Instant::now() + Duration::from_secs(10);
-		let waiting = |tid: pid_t| {
-			matches!(
-				Task::read(tid).syscall,
-				Some(Syscall::Waiting { number, .. }) if number == libc::SYS_futex
-			)
-		};
-		while !waiting(tid.load(Ordering::Acquire)) {
+		while !in_futex(tid.load(Ordering::Acquire)) {
 			assert!(Instant::now() < deadline, "the thread never waited");
 			std::thread::sleep(Duration::from_millis(1));
 		}
 		let target = Target(tid.load(Ordering::Acquire));
 		let mut frames = [0; MAX_DEPTH];
-		let capture = target.capture(&mut frames);
+		let capture = sample(&target, &mut frames);
 		release.wait();
 		thread.join().unwrap();
+		assert_ne!(frames[0], 0, "the kernel's instruction");
+		capture
+	}
+
+	#[test]
+	fn a_thread_that_blocks_the_signal_is_reported_from_the_kernel() {
+		let capture = sample_sleeper(libc::SIG_BLOCK, Target::capture);
 		let note = capture.note.unwrap();
 		assert!(note.starts_with("not stopped: it blocks SIGPROF; kernel: state S"), "{note}");
 		assert!(note.contains("futex op"), "{note}");
-		assert_ne!(frames[0], 0, "the kernel's instruction");
 		assert!(capture.depth > 1, "the test's frames, found on the stack: {note}");
 	}
 }
