@@ -24,7 +24,7 @@ use harfrust::{
 };
 use objc2::{AnyThread, rc::Retained};
 use objc2_core_foundation::{
-	CFData, CFDictionary, CFError, CFNotificationCenter, CFNotificationName,
+	CFCharacterSet, CFData, CFDictionary, CFError, CFNotificationCenter, CFNotificationName,
 	CFNotificationSuspensionBehavior, CFNumber, CFRange, CFRetained, CFSet, CFString, CFType, CFURL,
 	CGAffineTransform, CGSize, kCFTypeSetCallBacks,
 };
@@ -33,7 +33,8 @@ use objc2_core_text::{
 	CTFont, CTFontDescriptor, CTFontManagerCopyAvailableFontFamilyNames,
 	CTFontManagerCreateFontDescriptorsFromData, CTFontManagerError,
 	CTFontManagerRegisterFontsForURL, CTFontManagerScope, CTFontOrientation, CTFontStylisticClass,
-	CTFontSymbolicTraits, CTFontTableOptions, CTFontUIFontType, kCTFontFamilyNameAttribute,
+	CTFontSymbolicTraits, CTFontTableOptions, CTFontUIFontType, kCTFontCharacterSetAttribute,
+	kCTFontFamilyNameAttribute, kCTFontLanguagesAttribute,
 	kCTFontManagerRegisteredFontsChangedNotification, kCTFontSymbolicTrait, kCTFontTraitsAttribute,
 	kCTFontVariationAttribute, kCTFontWeightTrait,
 };
@@ -1015,14 +1016,17 @@ pub fn fallback(
 		len += selector.encode_utf8(&mut utf8[len..]).len();
 	}
 	let font = for_string(base, str::from_utf8(&utf8[..len]).ok()?);
-	let found = system_face(fonts, font)?;
-	(found != primary && fonts.faces[found as usize].glyph(ch) != 0).then_some(found)
+	face_mapping(fonts, font, primary, ch)
 }
 
 /// The first face of CoreText's cascade list from `primary` (the user's
 /// preferred languages) that maps `ch` and carries [`GLYPH_TABLES`], for
-/// consumers that draw glyphs from the font's own tables. Faces that fail
-/// either test are never loaded.
+/// consumers that draw glyphs from the font's own tables. When the cascade
+/// maps `ch` only in faces CoreText alone draws (Simplified-only Han such as
+/// 积 reaches just PingFang's `hvgl` build; the Japanese face lacks it), the
+/// installed faces that map `ch` in the language of the first such face
+/// serve instead ([`matching_drawable`]). Faces that fail either test are
+/// never loaded.
 pub fn drawable_fallback(fonts: &mut FontSystem, primary: FaceId, ch: char) -> Option<FaceId> {
 	let face = &mut fonts.faces[primary as usize];
 	let base = face.platform.base(&face.data, face.index)?;
@@ -1030,20 +1034,89 @@ pub fn drawable_fallback(fonts: &mut FontSystem, primary: FaceId, ch: char) -> O
 	let list = unsafe { base.default_cascade_list_for_languages(None) }?;
 	// SAFETY: the array holds only font descriptors.
 	let list = unsafe { list.cast_unchecked::<CTFontDescriptor>() };
+	let mut languages = None;
 	for descriptor in list.iter() {
 		// SAFETY: a null matrix selects the identity transform.
 		let font = unsafe { CTFont::with_font_descriptor(&descriptor, BASE_SIZE, ptr::null()) };
-		if !maps(&font, ch) || !has_glyph_tables(&font) {
+		if !maps(&font, ch) {
 			continue;
 		}
-		if let Some(found) = system_face(fonts, font)
-			&& found != primary
-			&& fonts.faces[found as usize].glyph(ch) != 0
+		if !has_glyph_tables(&font) {
+			if languages.is_none() {
+				// SAFETY: plain getter on a live font; reading an immutable
+				// CoreText constant.
+				languages = unsafe { font.attribute(kCTFontLanguagesAttribute) };
+			}
+			continue;
+		}
+		if let Some(found) = face_mapping(fonts, font, primary, ch) {
+			return Some(found);
+		}
+	}
+	matching_drawable(fonts, primary, ch, languages.as_deref())
+}
+
+/// CoreText's best installed face for `ch` (in `languages`, a CFArray of
+/// BCP 47 tags, when given), then every other installed face it matches,
+/// in its order: the first that carries [`GLYPH_TABLES`] and maps `ch`.
+fn matching_drawable(
+	fonts: &mut FontSystem,
+	primary: FaceId,
+	ch: char,
+	languages: Option<&CFType>,
+) -> Option<FaceId> {
+	// SAFETY: reading immutable CoreText and CoreFoundation constants.
+	let (charset_attr, languages_attr, callbacks) = unsafe {
+		(kCTFontCharacterSetAttribute, kCTFontLanguagesAttribute, &raw const kCFTypeSetCallBacks)
+	};
+	let range = CFRange { location: ch as isize, length: 1 };
+	// SAFETY: a range of one scalar value; the default allocator.
+	let charset = unsafe { CFCharacterSet::with_characters_in_range(None, range) }?;
+	let charset: &CFType = &charset;
+	let count = 1 + usize::from(languages.is_some());
+	let names = [charset_attr, languages_attr];
+	let values = [charset, languages.unwrap_or(charset)];
+	let attributes =
+		CFDictionary::<CFString, CFType>::from_slices(&names[..count], &values[..count]);
+	// SAFETY: the dictionary maps CFString attribute names to CF values.
+	let descriptor = unsafe { CTFontDescriptor::with_attributes(attributes.as_opaque()) };
+	let mut keys = names.map(|name| ptr::from_ref(name).cast::<c_void>());
+	// SAFETY: `keys` holds `count` live CFStrings for the call; the callbacks
+	// retain them.
+	let mandatory = unsafe { CFSet::new(None, keys.as_mut_ptr(), count as isize, callbacks) };
+	// SAFETY: plain CoreText queries; the set names the attributes matched.
+	let best = unsafe { descriptor.matching_font_descriptor(mandatory.as_deref()) };
+	// SAFETY: as above.
+	let all = unsafe { descriptor.matching_font_descriptors(mandatory.as_deref()) };
+	// SAFETY: the array holds only font descriptors.
+	let all = all
+		.as_deref()
+		.map(|all| unsafe { all.cast_unchecked::<CTFontDescriptor>() });
+	for descriptor in best
+		.into_iter()
+		.chain(all.into_iter().flat_map(|all| all.iter()))
+	{
+		// SAFETY: a null matrix selects the identity transform.
+		let font = unsafe { CTFont::with_font_descriptor(&descriptor, BASE_SIZE, ptr::null()) };
+		if maps(&font, ch)
+			&& has_glyph_tables(&font)
+			&& let Some(found) = face_mapping(fonts, font, primary, ch)
 		{
 			return Some(found);
 		}
 	}
 	None
+}
+
+/// `font` as a face other than `primary` that maps `ch`.
+fn face_mapping(
+	fonts: &mut FontSystem,
+	font: CFRetained<CTFont>,
+	primary: FaceId,
+	ch: char,
+) -> Option<FaceId> {
+	let found = system_face(fonts, font)?;
+	(found != primary && fonts.faces[found as usize].glyph(ch) != 0).then_some(found)
 }
 
 /// Glyph advances of one font instance at one size, in 16.16 px, from

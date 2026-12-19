@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Chinese characters used only in Simplified Chinese, such as 积, were blank in math formulas on macOS
+
 ## 0.9.61
 
 ### Added

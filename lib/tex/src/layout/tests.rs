@@ -21,20 +21,27 @@ fn hlist(tex: &str, st: St) -> MathBox {
 	list::hlist(&parse(tex).expect("valid TeX"), st, Ctx::default())
 }
 
+/// Any Han the text cascade draws draws in math too, including
+/// Simplified-only Han (积) that macOS's Japanese face lacks, whose cascade
+/// face (PingFang's `hvgl` build) has no outline tables.
 #[test]
 fn cjk_symbols_and_text_use_the_drawable_fallback() {
-	if stencil_text::FontSystem::new()
-		.drawable_face_for_char(&stencil_text::TextStyle::default(), '中')
-		.is_none()
-	{
-		return;
-	}
-	for formula in ["中", r"\text{中}"] {
-		let bx = hlist(formula, DISPLAY);
-		assert!(
-			matches!(&bx.items[..], [Item::Fallback { outline, .. }] if !outline.path.is_empty())
-		);
-		assert!(bx.width > 0.0 && bx.height > 0.0);
+	let mut fonts = stencil_text::FontSystem::new();
+	for ch in ['中', '积'] {
+		if fonts
+			.face_for_char(&stencil_text::TextStyle::default(), ch)
+			.is_none()
+		{
+			continue;
+		}
+		for formula in [ch.to_string(), format!(r"\text{{{ch}}}")] {
+			let bx = hlist(&formula, DISPLAY);
+			assert!(
+				matches!(&bx.items[..], [Item::Fallback { outline, .. }] if !outline.path.is_empty()),
+				"{formula} has no drawable outline",
+			);
+			assert!(bx.width > 0.0 && bx.height > 0.0, "{formula} is empty");
+		}
 	}
 }
 
