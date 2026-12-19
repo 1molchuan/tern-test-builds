@@ -2124,12 +2124,14 @@ mod tests {
 			f.set_script(doc, "build", ScriptState::Running { since: start });
 		});
 		doc.update(start + 1050.0);
+		doc.run_callbacks();
 		let label = |doc: &Document| doc.text_content(doc.query_all(".ed-df-state").unwrap()[0]);
 		assert_eq!(label(&doc), tr!("data_form.running", time = short(1000.0)));
 		form.with(&mut doc, |doc, f| {
 			f.set_script(doc, "build", ScriptState::Passed { elapsed: 10_400.0 });
 		});
 		doc.update(start + 20_000.0);
+		doc.run_callbacks();
 		assert_eq!(label(&doc), tr!("data_form.passed", time = short(10_400.0)));
 	}
 

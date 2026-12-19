@@ -622,8 +622,18 @@ mod tests {
 		assert!(app.session.float(id, None, Some(Corner::BottomLeft)));
 		app.session.focus(id);
 		app.render();
+		// As a window's frame does: the stage's first layout gives the
+		// cards a size to place against (`pip::fit` renders them in).
 		app.ui.update(1000.0);
-		app.ui.update(2000.0);
+		stencil_window::Doc::fit(&mut app, 1000.0);
+		// The pop out from the split plays (its clock starts a frame late),
+		// then the card lays out at its own size.
+		for now in [2000.0, 3000.0, 4000.0, 5000.0] {
+			app.ui.update(now);
+			app.ui.run_callbacks();
+			app.drain_deferred();
+		}
+		app.ui.update(6000.0);
 		let pane = app.stage.pane_root(id).expect("floating pane");
 		let r = app.ui.rect(pane).raw();
 		for (axis, x, y) in [

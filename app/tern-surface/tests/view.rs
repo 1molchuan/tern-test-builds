@@ -19087,15 +19087,24 @@ fn offscreen_work_runs_materialize_head_dom_lazily_on_scroll() {
 	// disclosure working normally.
 	pane.scroll_end();
 	pane.fit();
+	let host = pane.app.ui.rect(pane.host).raw();
 	let tail_heads = with_class(&pane, "sf-work-head");
 	assert!(!tail_heads.is_empty(), "tail run materialized after scrolling to the end");
-	let last_head = *tail_heads.last().unwrap();
-	let label = pane.child_text(last_head, "sf-work-label");
+	// `with_class` iterates slotmap order and includes overscan heads above/below
+	// the 240px scroll clip; pick a head actually visible inside `pane.host`.
+	let visible_head = tail_heads
+		.into_iter()
+		.find(|&h| {
+			let r = pane.app.ui.rect(h).raw();
+			r.h > 0.0 && r.center().y >= host.y && r.center().y <= host.y + host.h
+		})
+		.expect("at least one lazily materialized head sits inside the clipped viewport");
+	let label = pane.child_text(visible_head, "sf-work-label");
 	assert!(!label.is_empty(), "lazily materialized head paints its label");
-	pane.click(last_head);
+	pane.click(visible_head);
 	pane.sync();
 	assert!(
-		pane.app.ui.has_class(last_head, "open"),
+		pane.app.ui.has_class(visible_head, "open"),
 		"clicking a lazily materialized head toggles disclosure"
 	);
 }

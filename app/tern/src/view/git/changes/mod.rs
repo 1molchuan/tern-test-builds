@@ -444,6 +444,11 @@ mod tests {
 		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.ui.set_viewport(1440.0, 900.0, 1.0);
 		crate::view::files::show_tab(&mut app, FilesTab::Changes);
+		// Opening the closed pane slides it in from beyond the window's left
+		// edge on the document clock, which stands still here: run the clock
+		// past the slide so the pane stands where a click finds its controls.
+		app.ui.update(app.ui.now + 1000.0);
+		app.drain_deferred();
 		settle(&mut app, |app| app.git.changes.panel.composer.is_some());
 		app
 	}

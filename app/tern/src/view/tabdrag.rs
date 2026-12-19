@@ -891,7 +891,13 @@ mod tests {
 		assert!(lifted(&app));
 		app.session.new_space(Some(String::from("other")));
 		app.render();
-		app.ui.update(4000.0);
+		// The tab springs back into its place as a landing card, which then
+		// fades back into a row on the window's timers.
+		for now in [4000.0, 5000.0] {
+			app.ui.update(now);
+			app.ui.run_callbacks();
+			app.drain_deferred();
+		}
 		assert!(!lifted(&app));
 		let row = vtabs::row(&app, first).expect("the old session is still listed");
 		assert!(!app.ui.has_class(row, "lifted"));

@@ -4608,33 +4608,12 @@ fn proven_attribute_buckets_match_exact_and_presence_states() {
 	assert_eq!(px(&style(&mut doc, a), Property::MarginRight), 0.0);
 }
 
-/// Inserting unrelated siblings under a container with `:has(~ ...)` rules
-/// must not scan or dirty earlier siblings, while every real flip (state,
-/// grouped sibling, descendant in a grouped subtree, or `span > 1` shift)
-/// must agree with a full restyle.
+/// Inserting unrelated siblings under a container with `span == 1` `:has(~ ...)`
+/// rules must not scan or dirty earlier siblings, while every real flip (state,
+/// grouped sibling, descendant in a grouped subtree, and `span > 1` sibling
+/// shifts) must agree with a full restyle.
 #[test]
 fn has_far_sibling_invalidation_skips_unrelated_and_matches_full_restyle() {
-	let css = ".row{margin-left:1px}
-		 .row:has(~ :hover){margin-left:5px}
-		 .row:has(~ .slider){margin-top:7px}
-		 .row:has(~ .wrap > .target){margin-bottom:9px}
-		 .row:has(+ .mid ~ .end){margin-right:11px}";
-	let mut doc = doc_with(css);
-	let body = doc.body();
-	let list = el(&mut doc, body, Tag::Div, "");
-	let rows: Vec<NodeId> = (0..6).map(|_| el(&mut doc, list, Tag::Div, "row")).collect();
-	restyle(&mut doc);
-
-	// Appending an unrelated sibling leaves all earlier `.row` nodes clean.
-	let noise = el(&mut doc, list, Tag::Div, "plain");
-	for &r in &rows {
-		assert!(
-			!doc.node(r).dirty.contains(Dirty::STYLE),
-			"unrelated sibling insertion must not dirty earlier `:has(~)` anchors"
-		);
-	}
-	restyle(&mut doc);
-
 	let snapshot = |doc: &mut Document, nodes: &[NodeId]| -> Vec<[f32; 4]> {
 		restyle(doc);
 		nodes
@@ -4657,6 +4636,24 @@ fn has_far_sibling_invalidation_skips_unrelated_and_matches_full_restyle() {
 		assert_eq!(inc, full, "incremental `:has(~)` diverged from full restyle: {label}");
 	};
 
+	let css = ".row{margin-left:1px}
+		 .row:has(~ :hover){margin-left:5px}
+		 .row:has(~ .slider){margin-top:7px}
+		 .row:has(~ .wrap > .target){margin-bottom:9px}";
+	let mut doc = doc_with(css);
+	let body = doc.body();
+	let list = el(&mut doc, body, Tag::Div, "");
+	let rows: Vec<NodeId> = (0..6).map(|_| el(&mut doc, list, Tag::Div, "row")).collect();
+	restyle(&mut doc);
+
+	// Appending an unrelated sibling leaves all earlier `.row` nodes clean.
+	let noise = el(&mut doc, list, Tag::Div, "plain");
+	for &r in &rows {
+		assert!(
+			!doc.node(r).dirty.contains(Dirty::STYLE),
+			"unrelated sibling insertion must not dirty earlier `:has(~)` anchors"
+		);
+	}
 	assert_matches_full(&mut doc, &rows, "after unrelated insert");
 
 	// State flip on the trailing sibling flips `:has(~ :hover)`.
@@ -4683,16 +4680,33 @@ fn has_far_sibling_invalidation_skips_unrelated_and_matches_full_restyle() {
 	doc.remove(wrap);
 	assert_matches_full(&mut doc, &rows, "subtree removed");
 
-	// `span > 1` (`:has(+ .mid ~ .end)`): inserting `.mid` shifts adjacent steps.
-	let end = el(&mut doc, list, Tag::Div, "end");
-	assert_matches_full(&mut doc, &rows, "end inserted without mid");
-	let mid = doc.create(Tag::Div);
-	doc.add_class(mid, "mid");
-	doc.insert_before(list, mid, Some(rows[3]));
-	assert_matches_full(&mut doc, &rows, "mid inserted before row 3");
-	doc.remove(mid);
-	doc.remove(end);
-	assert_matches_full(&mut doc, &rows, "mid and end removed");
+	// `span > 1` (`:has(+ .mid ~ .end)`): inserting or removing any sibling
+	// between an anchor and `.mid` shifts the `+` step, so `far_span_shift`
+	// must conservatively keep incremental restyle identical to a full restyle.
+	let mut shift_doc = doc_with(".row{margin-right:1px} .row:has(+ .mid ~ .end){margin-right:11px}");
+	let shift_body = shift_doc.body();
+	let shift_list = el(&mut shift_doc, shift_body, Tag::Div, "");
+	let shift_rows: Vec<NodeId> = (0..6)
+		.map(|_| el(&mut shift_doc, shift_list, Tag::Div, "row"))
+		.collect();
+	restyle(&mut shift_doc);
+
+	let end = el(&mut shift_doc, shift_list, Tag::Div, "end");
+	assert_matches_full(&mut shift_doc, &shift_rows, "end inserted without mid");
+	let mid = shift_doc.create(Tag::Div);
+	shift_doc.add_class(mid, "mid");
+	shift_doc.insert_before(shift_list, mid, Some(shift_rows[3]));
+	assert_matches_full(&mut shift_doc, &shift_rows, "mid inserted before row 3");
+	// Inserting an unrelated sibling between row 2 and `.mid` breaks `+ .mid`.
+	let spacer = shift_doc.create(Tag::Div);
+	shift_doc.add_class(spacer, "plain");
+	shift_doc.insert_before(shift_list, spacer, Some(mid));
+	assert_matches_full(&mut shift_doc, &shift_rows, "unrelated sibling breaks + .mid");
+	shift_doc.remove(spacer);
+	assert_matches_full(&mut shift_doc, &shift_rows, "unrelated sibling removed restores + .mid");
+	shift_doc.remove(mid);
+	shift_doc.remove(end);
+	assert_matches_full(&mut shift_doc, &shift_rows, "mid and end removed");
 }
 
 /// Separate sheets carrying the same `@scope (roots) to (limits)` share their

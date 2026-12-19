@@ -2633,11 +2633,18 @@ mod tests {
 			swap_ctrl_cmd: true,
 			..Default::default()
 		};
-		let mut app = Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
+		let mut session = crate::session::Session::new(settings, dir.path().to_path_buf(), true);
+		let id = session.focus_id().unwrap();
+		// An ephemeral session starts no shell: play the pane's output.
+		session.pane_mut(id).unwrap().term = Some(stencil_term::Terminal::remote(
+			stencil_term::Screen::new(80, 24),
+			crate::session::tests::Played,
+			&stencil_term::Inbox::new(),
+		));
+		let mut app = Tern::new(session);
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		apply(&mut app);
 		app.render();
-		let id = app.session.focus_id().unwrap();
 		let input = app.stage.grid(&app.ui, id).unwrap().input();
 		app.ui.focus(input);
 		let screen = app.session.pane_mut(id).unwrap().term.as_mut().unwrap().screen_mut();
