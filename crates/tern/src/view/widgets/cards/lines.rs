@@ -21,7 +21,7 @@ use std::{fmt::Write as _, rc::Rc};
 use stencil_i18n::tr;
 use stencil_term::Screen;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Document, Event, NodeId, ui};
+use stencil_ui::{Document, Event, NodeId, css::Length, ui};
 
 use super::{Card, Cx, Tern};
 use crate::view::{
@@ -254,7 +254,7 @@ fn scrollback(doc: &mut Document, body: NodeId, k: &Kept) -> NodeId {
 			</div>
 			<div class="wgc-lines-gauge">
 				<div class="wgc-meter" data-level={full.then_some("warn")}>
-					<div class="wgc-fill" style={format!("--v:{share}")}/>
+					<div class="wgc-fill" style:--v={share}/>
 				</div>
 			</div>
 			<div class="wgc-sec">
@@ -280,7 +280,7 @@ fn scrollback(doc: &mut Document, body: NodeId, k: &Kept) -> NodeId {
 						<path class="wgc-lines-failed" d={ticks(&k.ticks, Tick::Failed)} fill="none" stroke="currentColor" stroke-width="1"/>
 						<path class="wgc-lines-running" d={ticks(&k.ticks, Tick::Running)} fill="none" stroke="currentColor" stroke-width="1.5"/>
 					</svg>
-					<div class="wgc-lines-win" style={format!("left:{}%;width:{}%", top * 100.0, width * 100.0)}/>
+					<div class="wgc-lines-win" style:left={Length::Percent(top * 100.0)} style:width={Length::Percent(width * 100.0)}/>
 				</div>
 				<div class="wgc-lines-ends" class:wgc-lines-gone={k.alt}><span>{tr!("widgets.cards_lines.oldest")}</span><span>{tr!("widgets.cards_lines.newest")}</span></div>
 				<div class="wgc-lines-note" class:wgc-lines-gone={!k.alt}>{tr!("widgets.cards_lines.a_full_screen_program_has_the_screen_the_scrollback_wai")}</div>

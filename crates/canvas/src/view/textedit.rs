@@ -9,11 +9,14 @@
 //! the edit is closed before the blur its own focus change causes), and
 //! undo takes the edit back as one step.
 
-use std::fmt::Write as _;
-
 use stencil_math::DVec2;
 use stencil_text::FontSystem;
-use stencil_ui::{Document, EventKind, Key, NodeId};
+use stencil_ui::{
+	Document, EventKind, InlineStyle, Key, NodeId,
+	css::{
+		CssShared, CssText, FontFamily, GenericFamily, Keyword as K, Property as P, Transform, Value,
+	},
+};
 
 use super::{Inner, Measurer, inner_of, settle};
 use crate::{
@@ -217,7 +220,7 @@ fn style(
 	css_zoom: f64,
 	text: DVec2,
 	size: f32,
-) -> String {
+) -> InlineStyle {
 	let [c0, c1, _, c3] = editing.corners;
 	let across = c1 - c0;
 	let angle = across.to_angle();
@@ -236,60 +239,82 @@ fn style(
 		VAlign::Middle => (box_h - text.y) / 2.0,
 		VAlign::Bottom => box_h - text.y,
 	};
-	let mut css = String::with_capacity(512);
-	let _ = write!(
-		css,
-		"transform:translate({x}px,{y}px) rotate({angle}rad) scale({scale}) \
-		 translate({dx}px,{dy}px);width:{width}px;height:{height}px;font-family:{family};font-size:\
-		 {size}px;font-weight:{weight};font-style:{italic};text-decoration:{underline};text-align:\
-		 {align};color:{color}",
-		x = origin.x / css_zoom,
-		y = origin.y / css_zoom,
-		scale = zoom / css_zoom,
-		height = text.y.ceil(),
-		family = family(editing.look),
-		size = size,
-		weight = if s.bold { 700 } else { 400 },
-		italic = if s.italic { "italic" } else { "normal" },
-		underline = if s.underline { "underline" } else { "none" },
-		align = match s.align {
-			Align::Start => "left",
-			Align::Center => "center",
-			Align::End => "right",
-		},
-		color = light_dark(s.color),
-	);
-	css
+	let transform: Transform = [
+		Transform::translate(origin.x / css_zoom, origin.y / css_zoom),
+		Transform::rotate(angle.to_degrees() as f32),
+		Transform::scale((zoom / css_zoom) as f32),
+		Transform::translate(dx, dy),
+	]
+	.into_iter()
+	.collect();
+	let align = match s.align {
+		Align::Start => K::Left,
+		Align::Center => K::Center,
+		Align::End => K::Right,
+	};
+	let decoration = if s.underline {
+		Value::Keywords([K::Underline].into())
+	} else {
+		Value::Keyword(K::None)
+	};
+	InlineStyle::new()
+		.with(P::Transform, transform)
+		.with(P::Width, width)
+		.with(P::Height, text.y.ceil())
+		.with(P::FontFamily, family(editing.look))
+		.with(P::FontSize, size)
+		.with(P::FontWeight, if s.bold { 700.0 } else { 400.0 })
+		.with(P::FontStyle, if s.italic { K::Italic } else { K::Normal })
+		.with(P::TextDecorationLine, decoration)
+		.with(P::TextDecorationStyle, K::Solid)
+		.with(P::TextDecorationColor, K::CurrentColor)
+		.with(P::TextAlign, align)
+		.with_text(P::Color, &light_dark(s.color))
 }
 
 /// The CSS font stack of `look`: its face, then the generic family the
 /// renderer falls back to.
-fn family(look: Look) -> String {
-	let generic = match look {
-		Look::Clean => "system-ui",
-		Look::Mono => "monospace",
-		Look::Sketch => "cursive",
-	};
-	format!("\"{}\",{generic}", text::family(look))
+fn family(look: Look) -> Value {
+	const fn stack(look: Look, generic: GenericFamily) -> [FontFamily; 2] {
+		[FontFamily::Named(CssText::Static(text::family(look))), FontFamily::Generic(generic)]
+	}
+	static CLEAN: [FontFamily; 2] = stack(Look::Clean, GenericFamily::SystemUi);
+	static MONO: [FontFamily; 2] = stack(Look::Mono, GenericFamily::Monospace);
+	static SKETCH: [FontFamily; 2] = stack(Look::Sketch, GenericFamily::Cursive);
+	Value::FontFamilies(CssShared::Static(match look {
+		Look::Clean => &CLEAN,
+		Look::Mono => &MONO,
+		Look::Sketch => &SKETCH,
+	}))
 }
 
 /// `color` as strokes and text paint it, in both themes.
 pub(super) fn light_dark(color: Color) -> String {
-	let hex = |dark: bool| {
-		let [r, g, b, a] = Theme::new(dark).ink(color).to_rgba8().0;
-		if a == 255 {
-			format!("#{r:02x}{g:02x}{b:02x}")
-		} else {
-			format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
-		}
-	};
+	let hex = |dark: bool| Theme::new(dark).ink(color).to_rgba8();
 	format!("light-dark({},{})", hex(false), hex(true))
 }
 
 #[cfg(test)]
 mod tests {
+	use stencil_ui::{
+		color::Rgba,
+		css::{DeclValue, Length, Scheme, parse_value, pick_light_dark},
+	};
+
 	use super::*;
 	use crate::model::{Id, Swatch, TextStyle};
+
+	fn value(style: &InlineStyle, property: P) -> Value {
+		let declaration = style
+			.declarations()
+			.into_iter()
+			.find(|d| d.property == property)
+			.unwrap();
+		let DeclValue::Value(value) = declaration.value else {
+			panic!("expected typed {property:?}");
+		};
+		value
+	}
 
 	fn editing(corners: [DVec2; 4], width: Option<f64>, style: TextStyle) -> Editing {
 		Editing {
@@ -323,7 +348,7 @@ mod tests {
 		assert!(laid.size < 40.0, "the label shrank");
 		assert_eq!((laid.size, laid.height), (drawn.size, drawn.height), "as the canvas draws it");
 		let css = style(&e, DVec2::ZERO, 1.0, 1.0, DVec2::new(laid.width, laid.height), laid.size);
-		assert!(css.contains(&format!("font-size:{}px", laid.size)), "{css}");
+		assert_eq!(value(&css, P::FontSize), Length::Px(laid.size).into());
 	}
 
 	fn rect(x: f64, y: f64, w: f64, h: f64) -> [DVec2; 4] {
@@ -339,7 +364,7 @@ mod tests {
 		let two = laid_out(&mut fonts, &e, "asdsadda\n");
 		assert!((two.height - one.height - one.line_height).abs() < 1e-6);
 		let css = style_of(&e, DVec2::ZERO, 1.0, 1.0, DVec2::new(two.width, two.height));
-		assert!(css.contains(&format!("height:{}px", two.height.ceil())), "{css}");
+		assert_eq!(value(&css, P::Height), Length::Px(two.height.ceil() as f32).into());
 		// Idle layout stays one line: only the editor grows.
 		let idle = text::layout(&mut fonts, "asdsadda\n", &style, Look::Clean, None);
 		assert_eq!(idle.lines.len(), 1);
@@ -353,9 +378,18 @@ mod tests {
 		let style = TextStyle { size: 20.0, ..TextStyle::default() };
 		let e = editing(rect(0.0, 0.0, 200.0, 100.0), Some(200.0), style);
 		let css = style_of(&e, DVec2::new(50.0, 60.0), 2.0, 1.0, DVec2::new(150.0, 24.0));
-		assert!(css.contains("translate(50px,60px) rotate(0rad) scale(2) translate(0px,38px)"));
-		assert!(css.contains("width:200px;height:24px"), "{css}");
-		assert!(css.contains("font-size:20px") && css.contains("text-align:center"));
+		assert_eq!(
+			value(&css, P::Transform),
+			parse_value(
+				P::Transform,
+				"translate(50px,60px) rotate(0rad) scale(2) translate(0px,38px)"
+			)
+			.unwrap()
+		);
+		assert_eq!(value(&css, P::Width), Length::Px(200.0).into());
+		assert_eq!(value(&css, P::Height), Length::Px(24.0).into());
+		assert_eq!(value(&css, P::FontSize), Length::Px(20.0).into());
+		assert_eq!(value(&css, P::TextAlign), K::Center.into());
 	}
 
 	#[test]
@@ -364,7 +398,12 @@ mod tests {
 		let e = editing(rect(0.0, 0.0, 100.0, 22.0), None, style);
 		let css = style_of(&e, DVec2::ZERO, 1.0, 1.0, DVec2::new(59.2, 21.6));
 		// 59.2 wide rounds up to 60 plus a pixel of slack; the right edge stays.
-		assert!(css.contains("translate(39px,0px);width:61px"), "{css}");
+		assert_eq!(value(&css, P::Width), Length::Px(61.0).into());
+		assert_eq!(
+			value(&css, P::Transform),
+			parse_value(P::Transform, "translate(0px,0px) rotate(0deg) scale(1) translate(39px,0px)")
+				.unwrap()
+		);
 	}
 
 	#[test]
@@ -374,20 +413,26 @@ mod tests {
 		let e =
 			editing(turned, Some(10.0), TextStyle { valign: VAlign::Top, ..TextStyle::default() });
 		let css = style_of(&e, DVec2::new(100.0, 40.0), 1.0, 2.0, DVec2::new(10.0, 10.0));
-		let quarter = std::f64::consts::FRAC_PI_2;
-		assert!(
-			css.contains(&format!("translate(50px,20px) rotate({quarter}rad) scale(0.5)")),
-			"{css}"
+		assert_eq!(
+			value(&css, P::Transform),
+			parse_value(
+				P::Transform,
+				"translate(50px,20px) rotate(90deg) scale(0.5) translate(0px,0px)"
+			)
+			.unwrap()
 		);
 	}
 
 	#[test]
 	fn text_color_follows_both_themes() {
 		let ink = light_dark(Color::Swatch(Swatch::INK));
-		assert_eq!(ink, "light-dark(#0f172a,#e8e8ea)");
+		for (scheme, rgb) in [(Scheme::Light, 0x0f172a), (Scheme::Dark, 0xe8e8ea)] {
+			let css = pick_light_dark(&ink, scheme);
+			assert_eq!(parse_value(P::Color, &css).unwrap(), Value::Color(Rgba::from_u32(rgb)));
+		}
 	}
 
-	fn style_of(e: &Editing, origin: DVec2, zoom: f64, css_zoom: f64, text: DVec2) -> String {
+	fn style_of(e: &Editing, origin: DVec2, zoom: f64, css_zoom: f64, text: DVec2) -> InlineStyle {
 		style(e, origin, zoom, css_zoom, text, e.style.size)
 	}
 }

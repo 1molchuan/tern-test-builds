@@ -7,7 +7,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use serde::{Deserialize, Serialize};
-use stencil_ui::{Document, EventKind, Key, NodeId, PointerButton, Tag, gfx::Vec2};
+use stencil_ui::{Document, EventKind, Key, NodeId, PointerButton, Tag, css::Length, gfx::Vec2};
 
 use super::{Events, Listener, UiEvent};
 
@@ -129,10 +129,10 @@ fn paint(doc: &mut Document, node: NodeId, dir: Dir, offset: f32, progress: f32)
 	} else {
 		(0.0, offset)
 	};
-	doc.style(node).var("--swipe-x", format!("{x}px").as_str());
-	doc.style(node).var("--swipe-y", format!("{y}px").as_str());
 	doc.style(node)
-		.var("--swipe-progress", format!("{}", progress.clamp(0.0, 1.0)).as_str());
+		.var("--swipe-x", Length::Px(x))
+		.var("--swipe-y", Length::Px(y))
+		.var("--swipe-progress", progress.clamp(0.0, 1.0));
 }
 
 fn clear(doc: &mut Document, node: NodeId) {

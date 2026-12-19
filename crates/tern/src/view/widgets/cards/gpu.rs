@@ -306,7 +306,7 @@ impl Card for Gpu {
 											}
 										</span>
 										<span class="wgc-gpu-bar">
-											<span class="wgc-fill" style={format!("--v: {}", f64::from(app.tenths) / 1000.0)}/>
+											<span class="wgc-fill" style:--v={f64::from(app.tenths) / 1000.0}/>
 										</span>
 										<span class="wgc-v">{format!("{}.{}%", app.tenths / 10, app.tenths % 10)}</span>
 									</div>

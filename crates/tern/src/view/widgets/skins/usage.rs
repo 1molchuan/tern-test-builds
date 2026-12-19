@@ -18,7 +18,10 @@
 //! the level are the generic face's; the card tells the rest.
 
 use stencil_i18n::tr;
-use stencil_ui::{SvgElement, Tag};
+use stencil_ui::{
+	InlineStyle, SvgElement, Tag,
+	css::{Length, Property, Value},
+};
 
 use super::{
 	super::{
@@ -89,7 +92,7 @@ fn stack(p: &Provider, shown: &[usize], cx: &Cx<'_>) -> El {
 			.kid(El::span("wg-usage-k").text(p.window_name(w, true)))
 			.kid(reading("wg-usage-v", pct(w.used), "100%"))
 			.kid(reading("wg-usage-r", reset, widest_reset(w)).class_if("none", none))
-			.kid(El::span("wg-usage-m").kid(El::span("wg-usage-f").style(width(w.used))))
+			.kid(El::span("wg-usage-m").kid(El::span("wg-usage-f").style(fill(w.used))))
 	}))
 }
 
@@ -107,11 +110,11 @@ fn accounts(p: &Provider, shown: &[usize], cx: &Cx<'_>) -> Vec<El> {
 	let ticks = if cells.len() > 1 { cells } else { Vec::new() };
 	let pool = El::span("wg-usage-pool")
 		.attr("data-level", level(w.used))
-		.kid(El::span("wg-usage-pf").style(width(w.used)))
+		.kid(El::span("wg-usage-pf").style(fill(w.used)))
 		.kids(ticks.into_iter().map(|(used, spent)| {
 			El::span("wg-usage-tick")
 				.attr("data-level", if spent { "bad" } else { level(used) })
-				.style(format!("--v: {:.3}", used.clamp(0.0, 1.0)))
+				.style(fill(used))
 		}));
 	vec![pool, figure(p, w, cx)]
 }
@@ -138,7 +141,10 @@ fn rings(p: &Provider, shown: &[usize], cx: &Cx<'_>) -> Vec<El> {
 					.attr("data-level", level(used))
 					.attr("pathLength", "1")
 					.attr("transform", "rotate(-90 8 8)")
-					.style(format!("stroke-dasharray: {:.3} 1", used.clamp(0.0, 1.0))),
+					.style(InlineStyle::new().with(
+						Property::StrokeDasharray,
+						Value::Dashes([Length::Px(super::gauge(used)), Length::Px(1.0)].into()),
+					)),
 			]
 		}));
 	vec![svg, figure(p, &p.windows[fullest(p, shown)], cx)]
@@ -230,9 +236,8 @@ fn pct(used: f32) -> String {
 	format!("{whole:.0}%")
 }
 
-/// A fill's inline width for a share.
-fn width(used: f32) -> String {
-	format!("--v: {:.3}", used.clamp(0.0, 1.0))
+fn fill(used: f32) -> InlineStyle {
+	InlineStyle::new().with_var("--v", super::gauge(used))
 }
 
 #[cfg(test)]

@@ -35,11 +35,7 @@ use super::{
 /// The terminal sheets' stylesheet (`styles/term-actions.css`): the Actions
 /// sheet (`.ta-acts`) and, for [`term_history`], the History sheet
 /// (`.ta-hist`), on the phone shell (`html.tn-phone`).
-const SHEET: stencil_ui::Sheet = stencil_ui::sheet!(
-	"term-actions.css",
-	"../../styles/term-actions.css",
-	tokens = "styles/sheets.tokens"
-);
+const SHEET: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/term-actions.css");
 
 /// Registers the terminal sheets' [stylesheet](SHEET) with the window, once,
 /// bound to the phone sheet host (`tn-phone-sheet`): every `.ps-sheet` variant

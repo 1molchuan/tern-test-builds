@@ -49,7 +49,7 @@ use stencil_i18n::tr;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_textbuf::segment;
-use stencil_ui::{Document, EventKind, Key, NodeId, Tag, css::Length};
+use stencil_ui::{Document, EventKind, Key, NodeId, Tag, VarValue, css::Length};
 
 use super::{chips, layout};
 use crate::{
@@ -1178,7 +1178,7 @@ fn execution_trail(
 	cx.ui.add_class(span, "sf-shell-trail");
 	cx.ui
 		.style(span)
-		.var("--sv-trail-delay", &format!("-{age:.3}ms"));
+		.var("--sv-trail-delay", VarValue::Milliseconds(-age));
 	local.borrow_mut().active_trails.push(span);
 	for kind in [EventKind::AnimationEnd, EventKind::AnimationCancel] {
 		let local = Rc::clone(local);
@@ -1499,7 +1499,7 @@ fn patch_row(
 	if changed("depth") {
 		cx.ui
 			.style(drawn.line)
-			.var("--sf-shell-d", &value["depth"].as_u64().unwrap_or(0).to_string());
+			.var("--sf-shell-d", value["depth"].as_u64().unwrap_or(0));
 	}
 	// Segment crosslinks, line endings and trails also read inherited row
 	// fields: equal segment arrays alone don't prove their DOM is current.
@@ -1918,19 +1918,15 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 		cx.ui.set_attr(seek, "aria-valuemin", "0");
 		cx.ui.set_attr(seek, "aria-valuemax", length.to_string());
 		cx.ui.set_attr(seek, "aria-valuenow", cursor.to_string());
-		cx.ui.style(seek).var(
-			"--sv-progress",
-			&format!(
-				"{}%",
-				if length == 0 {
-					0.0
-				} else {
-					timeline.and_then(|t| t.num("cursor")).unwrap_or(0.0)
-						/ timeline.and_then(|t| t.num("length")).unwrap_or(1.0)
-						* 100.0
-				}
-			),
-		);
+		let progress = if length == 0 {
+			0.0
+		} else {
+			timeline.and_then(|t| t.num("cursor")).unwrap_or(0.0)
+				/ timeline.and_then(|t| t.num("length")).unwrap_or(1.0)
+		};
+		#[expect(clippy::cast_possible_truncation, reason = "a CSS percentage")]
+		let percent = Length::Percent((progress * 100.0) as f32);
+		cx.ui.style(seek).var("--sv-progress", percent);
 		cx.ui
 			.set_text(parts.output, p.str("output").unwrap_or_default());
 		let mut text = p.str("message").unwrap_or_default().to_owned();

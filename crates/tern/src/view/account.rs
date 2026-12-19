@@ -91,8 +91,7 @@ impl Phase {
 	}
 }
 
-const SIGNIN: Sheet =
-	sheet!("signin.css", "../../styles/signin.css", tokens = "styles/sheets.tokens");
+const SIGNIN: Sheet = sheet!("../../styles/signin.css");
 
 /// The account's state and the active sign-in flow.
 #[derive(Default)]

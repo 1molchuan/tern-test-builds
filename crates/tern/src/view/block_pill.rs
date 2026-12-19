@@ -25,11 +25,7 @@ use stencil_ui::{Document, EventKind, NodeId, PointerButton, RetainedComponent, 
 
 /// Shared by the block hosts, including the process table's Luau toolbar.
 /// Their scrollers inherit `--bp-clear` and can style their own controls.
-pub(super) const BLOCK_PILL: stencil_ui::Sheet = stencil_ui::sheet!(
-	"block-pill.css",
-	"../../styles/block-pill.css",
-	tokens = "styles/sheets.tokens"
-);
+pub(super) const BLOCK_PILL: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/block-pill.css");
 
 /// What a press on an action does.
 type Press = Rc<dyn Fn(&mut Document)>;

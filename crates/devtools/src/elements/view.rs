@@ -22,7 +22,7 @@ use stencil_kit::{
 	popup::{MenuItemSpec, MenuRow, MenuSpec},
 	rows::VirtualList,
 };
-use stencil_ui::{Document, Event, EventKind, Key, NodeId, PointerButton, Tag, ui};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, PointerButton, Tag, css::Property, ui};
 
 use super::{Badges, Copy, Crumb, Request as R, Row, RowKind, STATES};
 use crate::{
@@ -94,7 +94,7 @@ fn fill_row(ui: &mut Document, node: NodeId, slot: &mut Slot, row: usize) {
 		return;
 	}
 	ui.style(node)
-		.set(stencil_ui::css::Property::PaddingLeft, 6.0 + f32::from(r.depth) * INDENT);
+		.set(Property::PaddingLeft, 6.0 + f32::from(r.depth) * INDENT);
 	ui.set_attr(node, "aria-level", u32::from(r.depth) + 1);
 	ui.set_attr(node, "aria-selected", if selected { "true" } else { "false" });
 	if r.has_children && r.kind == RowKind::Open {
@@ -1040,7 +1040,10 @@ fn edit(ui: &mut Document, dt: &mut FrontState, i: usize, field: Field) {
 		ui.set_attr(input, "placeholder", "name=\"value\"");
 	}
 	let top = ui.item_top(rows, i);
-	ui.set_style(input, format!("top:{top}px;left:{left}px;min-width:{width}px"));
+	ui.style(input)
+		.set(Property::Top, top)
+		.set(Property::Left, left)
+		.set(Property::MinWidth, width);
 	dt.panels.elements.editor = Some(Editor { input, node: r.node, row: i, field });
 }
 
@@ -1415,7 +1418,7 @@ fn render_layout(ui: &mut Document, dt: &FrontState) {
 				);
 				doc.set_attr(check, "title", stencil_i18n::tr!("inspect.elements.show_overlay"));
 				if let Some(color) = c.color.as_deref() {
-					doc.set_style(check, format!("--sw:{color}"));
+					doc.style(check).var("--sw", color);
 				}
 				doc.append(row, check);
 				let (node, on) = (c.node, c.color.is_none());

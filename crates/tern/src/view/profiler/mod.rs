@@ -56,7 +56,8 @@ use stencil_kit::{
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Document, ItemSelection, NodeId, RetainedComponent, Sheet, Tag, TimerId, css::Property as P,
+	Document, ItemSelection, NodeId, RetainedComponent, Sheet, Tag, TimerId,
+	css::{Length, Property as P},
 	sheet, ui,
 };
 
@@ -78,13 +79,8 @@ use crate::{
 	},
 };
 
-const PROFILER: Sheet =
-	sheet!("profiler.css", "../../../styles/profiler.css", tokens = "styles/sheets.tokens");
-const PROFILER_PHONE: Sheet = sheet!(
-	"profiler-phone.css",
-	"../../../styles/profiler-phone.css",
-	tokens = "styles/sheets.tokens"
-);
+const PROFILER: Sheet = sheet!("../../../styles/profiler.css");
+const PROFILER_PHONE: Sheet = sheet!("../../../styles/profiler-phone.css");
 
 /// The default duration of a process recording (s).
 pub const SECONDS: u32 = 20;
@@ -1871,11 +1867,10 @@ impl FunctionRows {
 		self.profile.frames[f.frame as usize].name.as_str()
 	}
 
-	fn own_style(&self, index: usize) -> String {
+	#[expect(clippy::cast_possible_truncation, reason = "a percentage")]
+	fn own_percent(&self, index: usize) -> f32 {
 		let f = self.functions[self.rows[index]];
-		#[expect(clippy::cast_possible_truncation, reason = "a percentage")]
-		let bar = functions::percent(f.own, self.whole) as f32;
-		format!("--p: {bar}%")
+		functions::percent(f.own, self.whole) as f32
 	}
 
 	fn own_text(&self, index: usize) -> String {
@@ -1922,7 +1917,7 @@ fn refill(ui: &mut Document, view: &mut ProfilerView) {
 			|index, _key| <div class={data.row_class(index)} role="row" part="row"
 				aria-selected={data.selected_attr(index)}
 				title={data.title(index)}>
-				<span class="fl-c own" part="cell" role="gridcell" style={data.own_style(index)}>
+				<span class="fl-c own" part="cell" role="gridcell" style:--p={Length::Percent(data.own_percent(index))}>
 					<span part="bar" aria-hidden="true"/>
 					{data.own_text(index)}
 				</span>
@@ -2203,8 +2198,8 @@ const fn sampled_here(_profiles: &Profiles, _id: u64, _now: f64) -> Option<(u64,
 fn place_doc(doc: &mut Document, node: NodeId, left: f32, top: f32) {
 	let z = doc.zoom_of(node).at_least(0.01);
 	doc.style(node)
-		.set(P::Left, stencil_ui::css::Length::Px(z.local(left)))
-		.set(P::Top, stencil_ui::css::Length::Px(z.local(top)));
+		.set(P::Left, Length::Px(z.local(left)))
+		.set(P::Top, Length::Px(z.local(top)));
 }
 
 /// Gives the focused profile block's search keyboard focus (⌘F); whether

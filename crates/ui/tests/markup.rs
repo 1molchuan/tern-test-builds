@@ -54,6 +54,40 @@ impl RetainedComponent for Row {
 }
 
 #[test]
+fn optional_style_bindings_restore_the_cascade_on_the_same_node() {
+	fn render(doc: &mut Document, width: Option<u16>, height: Option<css::Length>) -> NodeId {
+		let body = doc.body();
+		ui!(retain doc, body =>
+			<aside class="preview" style:width={width} style:--preview-h={height}
+				style:padding-left={4} style:opacity={0.75}/>
+		)
+	}
+	let mut doc = Document::new();
+	doc.add_style(css! {
+		.preview { box-sizing: border-box; width: 120px; height: var(--preview-h, 30px) }
+	});
+	let preview = render(&mut doc, Some(240), Some(css::Length::Px(80.0)));
+	doc.style(preview).set(css::Property::MarginTop, 7);
+	doc.update(0.0);
+	assert_eq!(doc.box_size(preview).w, 240.0);
+	assert_eq!(doc.box_size(preview).h, 80.0);
+
+	assert_eq!(render(&mut doc, None, None), preview);
+	doc.update(1.0);
+	assert_eq!(doc.box_size(preview).w, 120.0);
+	assert_eq!(doc.box_size(preview).h, 30.0);
+	let computed = &doc.node(preview).style().computed;
+	assert_eq!(computed.number(css::Property::Opacity), Some(0.75));
+	assert_eq!(computed.get(css::Property::MarginTop), &css::Value::Length(css::Length::Px(7.0)));
+	let generation = doc.generation();
+	render(&mut doc, None, None);
+	assert_eq!(doc.generation(), generation);
+	render(&mut doc, Some(180), None);
+	doc.update(2.0);
+	assert_eq!(doc.box_size(preview).w, 180.0);
+}
+
+#[test]
 fn mounts_elements_refs_and_control_flow() {
 	let mut ui = Document::new();
 	let body = ui.body();

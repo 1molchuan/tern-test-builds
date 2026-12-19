@@ -32,7 +32,7 @@ use stencil_kit::{
 use stencil_ui::{
 	Document, ElementState, Event, EventKind, Key, NodeId, Tag,
 	color::{Hsl, Rgba},
-	css::{self, CssColor, Property, PseudoElement, Value},
+	css::{self, Property, PseudoElement, Value},
 	ui,
 };
 
@@ -1003,7 +1003,7 @@ fn fill_value(ui: &mut Document, node: NodeId, value: &str, edit: Option<(usize,
 		}
 		let sw = el(ui, node, Tag::Span, "dt-st-sw");
 		let text = &value[range.clone()];
-		ui.set_style(sw, format!("background-color:{}", CssColor(color)).as_str());
+		ui.style(sw).set(Property::BackgroundColor, color);
 		ui.set_attr(sw, "aria-label", stencil_i18n::tr!("inspect.styles.color", color = text));
 		if let Some((sec, index)) = edit {
 			ui.add_class(sw, "edit");

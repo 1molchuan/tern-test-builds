@@ -109,8 +109,7 @@ struct Hover {
 	dismissals: u64,
 }
 
-const TAB_CARD: Sheet =
-	stencil_ui::sheet!("tab-card.css", "../../styles/tab-card.css", tokens = "styles/sheets.tokens");
+const TAB_CARD: Sheet = stencil_ui::sheet!("../../styles/tab-card.css");
 
 pub(in crate::view) fn install(app: &mut Tern) {
 	app.subscribe(super::tabbar::strip(app), &[Capability::Procs], poll);
@@ -412,7 +411,7 @@ fn draw(app: &mut Tern) {
 					<span class="tbc-fig" data-level={level(share)}>
 						<span class="tbc-ico"><Icon props={icon}/></span>
 						<span class="tbc-v">{text.as_str()}</span>
-						<span class="tbc-g"><span class="tbc-gf" style={format!("--v:{}", share.unwrap_or(0.0).clamp(0.0, 1.0))}/></span>
+						<span class="tbc-g"><span class="tbc-gf" style:--v={share.unwrap_or(0.0).clamp(0.0, 1.0)}/></span>
 					</span>
 				}
 			</div>

@@ -93,131 +93,70 @@ pub struct Widgets {
 	menu:      Option<bool>,
 }
 
-const WIDGETS: Sheet =
-	sheet!("widgets.css", "../../../styles/widgets.css", tokens = "styles/sheets.tokens");
+const WIDGETS: Sheet = sheet!("../../../styles/widgets.css", effects);
 
 fn attach_skin(doc: &mut Document, root: NodeId, placed: &Placed) {
 	let (host, sheets): (&'static str, &[Sheet]) = match placed.kind() {
 		Some(Kind::Builtin(Builtin::Cwd)) => ("tn-widget-skin-cwd", &[
 			WIDGETS,
-			sheet!(
-				"widget-skin-cwd.css",
-				"../../../styles/skins/cwd.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-skin-cwd.css", "../../../styles/skins/cwd.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Git)) => ("tn-widget-skin-git", &[
 			crate::view::place::PLACE,
 			WIDGETS,
-			sheet!(
-				"widget-skin-git.css",
-				"../../../styles/skins/git.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-skin-git.css", "../../../styles/skins/git.css", effects),
 		]),
 		Some(Kind::Builtin(Builtin::Run)) => ("tn-widget-skin-run", &[
 			WIDGETS,
-			sheet!(
-				"widget-skin-run.css",
-				"../../../styles/skins/run.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-skin-run.css", "../../../styles/skins/run.css", effects),
 		]),
 		Some(Kind::Builtin(Builtin::Lines)) => ("tn-widget-skin-lines", &[
 			WIDGETS,
-			sheet!(
-				"widget-skin-lines.css",
-				"../../../styles/skins/lines.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-skin-lines.css", "../../../styles/skins/lines.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Size)) => ("tn-widget-skin-size", &[
 			WIDGETS,
-			sheet!(
-				"widget-skin-size.css",
-				"../../../styles/skins/size.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-skin-size.css", "../../../styles/skins/size.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Status)) => ("tn-widget-skin-status", &[
 			WIDGETS,
-			sheet!(
-				"widget-skin-status.css",
-				"../../../styles/skins/status.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-skin-status.css", "../../../styles/skins/status.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Cpu)) => ("tn-widget-skin-cpu", &[
 			WIDGETS,
-			sheet!(
-				"widget-skin-cpu.css",
-				"../../../styles/skins/cpu.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-skin-cpu.css", "../../../styles/skins/cpu.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Memory)) => ("tn-widget-skin-memory", &[
 			WIDGETS,
-			sheet!(
-				"widget-skin-memory.css",
-				"../../../styles/skins/memory.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-skin-memory.css", "../../../styles/skins/memory.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Gpu)) => ("tn-widget-skin-gpu", &[
 			WIDGETS,
-			sheet!(
-				"widget-skin-gpu.css",
-				"../../../styles/skins/gpu.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-skin-gpu.css", "../../../styles/skins/gpu.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Disk)) => ("tn-widget-skin-disk", &[
 			WIDGETS,
-			sheet!(
-				"widget-skin-disk.css",
-				"../../../styles/skins/disk.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-skin-disk.css", "../../../styles/skins/disk.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Network)) => ("tn-widget-skin-network", &[
 			WIDGETS,
-			sheet!(
-				"widget-skin-network.css",
-				"../../../styles/skins/network.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-skin-network.css", "../../../styles/skins/network.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Load)) => ("tn-widget-skin-load", &[
 			WIDGETS,
-			sheet!(
-				"widget-skin-load.css",
-				"../../../styles/skins/load.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-skin-load.css", "../../../styles/skins/load.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Agents)) => ("tn-widget-skin-agents", &[
 			WIDGETS,
-			sheet!(
-				"widget-skin-agents.css",
-				"../../../styles/skins/agents.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-skin-agents.css", "../../../styles/skins/agents.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Clock)) => ("tn-widget-skin-clock", &[
 			WIDGETS,
-			sheet!(
-				"widget-skin-clock.css",
-				"../../../styles/skins/clock.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-skin-clock.css", "../../../styles/skins/clock.css"),
 		]),
 		Some(Kind::Usage(_)) => ("tn-widget-skin-usage", &[
 			WIDGETS,
-			sheet!(
-				"widget-skin-usage.css",
-				"../../../styles/skins/usage.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-skin-usage.css", "../../../styles/skins/usage.css"),
 		]),
 		_ => ("tn-widgets", &[WIDGETS]),
 	};

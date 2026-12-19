@@ -27,7 +27,7 @@ use stencil_db::sqlite::run::Scope;
 use stencil_i18n::tr;
 use stencil_kit::motion::fling::{VelocityTracker, project};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Document, Event, NodeId, PointerButton, ui};
+use stencil_ui::{Document, Event, NodeId, PointerButton, css::Length, ui};
 
 use super::{complete, results::Results, run, tabs};
 use crate::view::{
@@ -225,7 +225,7 @@ pub fn mount(ui: &mut Document, root: NodeId, frame: NodeId, id: u64) -> Phone {
 	header(ui, root, id, "main");
 	error_banner(ui, frame, None);
 	let (sheet, _) = results_sheet(ui, root, Detent::Down, "", "");
-	ui.style(sheet).var("--sqq-peek", &format!("{PEEK}px"));
+	ui.style(sheet).var("--sqq-peek", Length::Px(PEEK));
 	keys(ui, root, None, false);
 	ui.on_action(root, move |doc, act: &PhoneExecAct| {
 		let act = act.clone();
@@ -437,9 +437,9 @@ fn grab_move_at(doc: &mut Document, sheet: NodeId, ev: &mut Event) {
 	d.moved = true;
 	let raw = d.at + dy;
 	d.now = if raw < 0.0 { -(-raw).sqrt() * 4.0 } else { raw };
-	let now = d.now;
+	let now = (d.now * 10.0).round_ties_even() / 10.0;
 	doc.add_class(sheet, "drag");
-	doc.style(sheet).var("--sqq-y", &format!("{now:.1}px"));
+	doc.style(sheet).var("--sqq-y", Length::Px(now));
 	ev.prevent();
 }
 

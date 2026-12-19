@@ -109,7 +109,7 @@ use crate::{
 
 pub(in crate::view) const STAGE_HOST: &str = "tn-stage";
 pub(super) const STAGE: stencil_ui::Sheet =
-	stencil_ui::sheet!("stage.css", "../../styles/stage.css", tokens = "styles/sheets.tokens");
+	stencil_ui::sheet!("../../styles/stage.css", effects, filter = "monochrome");
 
 impl Reaction for Stage {
 	type Props = ();

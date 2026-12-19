@@ -3,7 +3,7 @@
 //! tag chips, the welcome card's slot, the bar's chips in an ask).
 
 use stencil_i18n::tr;
-use stencil_ui::{VarValue, css::Transform};
+use stencil_ui::css::Transform;
 
 use super::*;
 
@@ -982,7 +982,7 @@ pub(super) fn sync_slot(cx: &mut Cx<'_>) -> bool {
 
 /// Publishes where the welcome card's mark sits for the intro to land it
 /// there (`omp-intro()` in `omp-chat-reader.css`), from the open slot's
-/// middle (the horizon), in its own px: `--sf-mark` the card's first image's
+/// middle (the horizon), in its own px: `--sf-mark-*` the card's first image's
 /// middle (x right, y up) and width, `--sf-sky` the room from the horizon up
 /// to the top of `main`'s host (the pane; `main` itself starts at the card
 /// while the chat is empty). Read after layout, written only when they move
@@ -1019,11 +1019,12 @@ pub(super) fn fit_slot(cx: &mut Cx<'_>) {
 	}
 	cx.st.composer.mark = Some(mark);
 	let [x, y, w, sky] = mark;
-	let text = format!("{x}px {y}px {w}px");
 	cx.ui
 		.style(slot)
-		.var("--sf-mark", VarValue::Text(&text))
-		.var("--sf-sky", VarValue::Length(Length::Px(sky)));
+		.var("--sf-mark-x", Length::Px(x))
+		.var("--sf-mark-y", Length::Px(y))
+		.var("--sf-mark-w", Length::Px(w))
+		.var("--sf-sky", Length::Px(sky));
 }
 
 /// Keeps the directory the program works in ([`Env::place`]) as a

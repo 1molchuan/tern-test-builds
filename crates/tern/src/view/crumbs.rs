@@ -110,8 +110,7 @@ enum CrumbsAction {
 	Row { node: usize, activate: Option<bool> },
 }
 
-const CRUMBS: stencil_ui::Sheet =
-	stencil_ui::sheet!("crumbs.css", "../../styles/crumbs.css", tokens = "styles/sheets.tokens");
+const CRUMBS: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/crumbs.css");
 
 impl Reaction for Crumbs {
 	type Props = ();

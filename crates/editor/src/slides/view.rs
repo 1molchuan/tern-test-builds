@@ -27,7 +27,7 @@ use stencil_media::{Look, Svg};
 use stencil_thread::Wake;
 use stencil_ui::{
 	Document, Event, EventKind, ImageKey, Key, NodeId, PaintCx, Painted, Tag,
-	css::{Keyword as K, Length, Property as P},
+	css::{GridLine, Keyword as K, Length, Property as P, TrackSize, Value},
 	gfx, ui,
 };
 
@@ -890,14 +890,27 @@ fn mount_shape(ui: &mut Document, parent: NodeId, shape: &ShapeElement, scale: f
 		}
 		if let Some(stroke) = shape.stroke {
 			let w = (stroke.width_pt * scale).clamp(1.0, 12.0);
-			ui.style(shape_el)
-				.text(P::Border, &format!("{w:.1}px solid {}", stroke.color));
+			let w = (w * 10.0).round_ties_even() / 10.0;
+			let color = Rgba::from(stroke.color);
+			let mut style = ui.style(shape_el);
+			for (width, line, ink) in [
+				(P::BorderTopWidth, P::BorderTopStyle, P::BorderTopColor),
+				(P::BorderRightWidth, P::BorderRightStyle, P::BorderRightColor),
+				(P::BorderBottomWidth, P::BorderBottomStyle, P::BorderBottomColor),
+				(P::BorderLeftWidth, P::BorderLeftStyle, P::BorderLeftColor),
+			] {
+				style.set(width, w).set(line, K::Solid).set(ink, color);
+			}
 		}
 		match shape.kind {
 			ShapeKind::RoundRect => {
 				let rad = (8.0 * scale).clamp(3.0, 20.0);
+				let rad = (rad * 10.0).round_ties_even() / 10.0;
 				ui.style(shape_el)
-					.text(P::BorderRadius, &format!("{rad:.1}px"));
+					.set(P::BorderTopLeftRadius, rad)
+					.set(P::BorderTopRightRadius, rad)
+					.set(P::BorderBottomLeftRadius, rad)
+					.set(P::BorderBottomRightRadius, rad);
 			},
 			ShapeKind::Ellipse => {
 				ui.style(shape_el).text(P::BorderRadius, "50%");
@@ -966,13 +979,13 @@ fn mount_table(ui: &mut Document, parent: NodeId, tbl: &TableElement, scale: f32
 	ui!(patch ui, tbl_el => <div class="ed-slides-tbl" role="table"/>);
 	place_box(ui, tbl_el, tbl.bounds);
 
-	let cols_css: String = tbl
+	let tracks: Vec<_> = tbl
 		.col_widths
 		.iter()
-		.map(|&w| format!("{:.2}fr", w.max(0.1)))
-		.collect::<Vec<_>>()
-		.join(" ");
-	ui.style(tbl_el).text(P::GridTemplateColumns, &cols_css);
+		.map(|&w| TrackSize::Fr(w.max(0.1)))
+		.collect();
+	ui.style(tbl_el)
+		.set(P::GridTemplateColumns, Value::GridTracks(tracks.into()));
 
 	for row in &tbl.rows {
 		for cell in &row.cells {
@@ -982,9 +995,11 @@ fn mount_table(ui: &mut Document, parent: NodeId, tbl: &TableElement, scale: f32
 			let cell_el = ui.create(Tag::Div);
 			ui.append(tbl_el, cell_el);
 			ui!(patch ui, cell_el => <div class="ed-slides-cell" role="cell"/>);
-			if cell.grid_span > 1 {
+			if cell.grid_span > 1
+				&& let Ok(span) = u16::try_from(cell.grid_span)
+			{
 				ui.style(cell_el)
-					.text(P::GridColumn, &format!("span {}", cell.grid_span));
+					.set(P::GridColumn, Value::GridPlacement(GridLine::Span(span), GridLine::Auto));
 			}
 			if let Some(fill) = cell.fill {
 				ui.style(cell_el).set(P::BackgroundColor, Rgba::from(fill));

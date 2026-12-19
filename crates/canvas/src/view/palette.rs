@@ -36,7 +36,7 @@ use stencil_math::{DVec2, Vec2};
 use stencil_path::PathBuilder;
 use stencil_ui::{
 	Document, Event, EventKind, Key, NodeId, PaintCx, Painted, Tag,
-	css::Property as P,
+	css::{Length, Position, Property as P, Transform, Value},
 	top_layer::{InputTrap, LayerTier},
 	ui,
 };
@@ -556,6 +556,18 @@ fn on_erase_mode_action(doc: &mut Document, root: NodeId, action: &SegmentedActi
 	true
 }
 
+/// Palette positions and angles use hundredths of a design pixel or degree.
+fn hundredth(v: f64) -> f32 {
+	(v * 100.0).round_ties_even() as f32 / 100.0
+}
+
+fn transform_origin(point: DVec2) -> Value {
+	Value::Position(Position {
+		x: Length::Px(hundredth(point.x)),
+		y: Length::Px(hundredth(point.y)),
+	})
+}
+
 /// Opens the palette around view point `at` (or where the Pencil hovered),
 /// replacing an open one.
 pub(super) fn open(doc: &mut Document, inner: &Inner, at: DVec2) {
@@ -572,28 +584,17 @@ pub(super) fn open(doc: &mut Document, inner: &Inner, at: DVec2) {
 	let origin = (at - lo) / arc.scale;
 	let fit = arc.scale / zoom;
 	// Scaled down only when the view is too small for it.
-	let zoom_css = if fit < 0.999 {
-		format!(";zoom:{fit:.4}")
-	} else {
-		String::new()
-	};
-	let style = format!(
-		"left:{:.2}px;top:{:.2}px;width:{:.2}px;height:{:.2}px;transform-origin:{:.2}px \
-		 {:.2}px{zoom_css}",
-		lo.x / arc.scale,
-		lo.y / arc.scale,
-		design.x,
-		design.y,
-		origin.x,
-		origin.y,
-	);
+	let zoom = (fit < 0.999).then_some((fit * 10_000.0).round_ties_even() / 10_000.0);
 	let (first, last) = (arc.angle(0), arc.angle(SLOTS.len() - 1));
 	let (from, to) = (first.min(last), first.max(last));
 	let (mut band, mut hit, mut bar) = Default::default();
 	let root = doc.create(Tag::Div);
 	doc.append(inner.root, root);
 	ui!(patch doc, root =>
-		<div class="cv-pal" role="dialog" aria-label={tr!("chrome.pencil_palette")} style={style}>
+		<div class="cv-pal" role="dialog" aria-label={tr!("chrome.pencil_palette")}
+			style:left={hundredth(lo.x / arc.scale)} style:top={hundredth(lo.y / arc.scale)}
+			style:width={hundredth(design.x)} style:height={hundredth(design.y)}
+			style:transform-origin={transform_origin(origin)} style:zoom={zoom}>
 			<div ref={&mut band} class="cv-pal-band" aria-hidden="true"/>
 			<svg ref={&mut hit} class="cv-pal-hit" aria-hidden="true" width={format!("{:.2}", design.x)}
 				height={format!("{:.2}", design.y)}
@@ -636,8 +637,7 @@ pub(super) fn open(doc: &mut Document, inner: &Inner, at: DVec2) {
 	let mut tools = Vec::new();
 	let (mut undo, mut redo, mut color, mut dot, mut more) = Default::default();
 	for (i, &slot) in SLOTS.iter().enumerate() {
-		let p = at_slot(i, RADIUS) - BUTTON / 2.0;
-		let spot = format!("left:{:.2}px;top:{:.2}px;--i:{i}", p.x, p.y);
+		let spot = || (at_slot(i, RADIUS) - BUTTON / 2.0, i);
 		match slot {
 			Slot::Undo | Slot::Redo => {
 				let (icon, label, command) = if slot == Slot::Undo {
@@ -645,7 +645,7 @@ pub(super) fn open(doc: &mut Document, inner: &Inner, at: DVec2) {
 				} else {
 					(Icon::Redo, tr!("chrome.redo"), Command::Redo)
 				};
-				let b = round_button(doc, bar, &label, &title(&label, command), &spot, move |doc| {
+				let b = round_button(doc, bar, &label, &title(&label, command), spot(), move |doc| {
 					if let Some(view) = CanvasView::from_node(doc, cv_root) {
 						view.run(doc, command);
 					}
@@ -663,17 +663,14 @@ pub(super) fn open(doc: &mut Document, inner: &Inner, at: DVec2) {
 				let label = tr!(label);
 				let a = arc.angle(i);
 				let mid = at_slot(i, BASE + TOOL.y / 2.0) - TOOL / 2.0;
-				let spot = format!(
-					"left:{:.2}px;top:{:.2}px;transform:rotate({a:.2}deg);--i:{i}",
-					mid.x, mid.y
-				);
 				let tip = title(&label, Command::Tool(tool));
 				let mut pop = NodeId::default();
 				let b = doc.create(Tag::Button);
 				doc.append(bar, b);
 				ui!(patch doc, b =>
 					<button class="cv-pal-tool" aria-label={label}
-						title={tip} style={spot}>
+						title={tip} style:left={hundredth(mid.x)} style:top={hundredth(mid.y)}
+						style:transform={Transform::rotate(hundredth(a))} style:--i={i}>
 						<span ref={&mut pop} class="cv-pal-pop"/>
 					</button>
 				);
@@ -690,7 +687,7 @@ pub(super) fn open(doc: &mut Document, inner: &Inner, at: DVec2) {
 			},
 			Slot::Color => {
 				let label = tr!("chrome.colors");
-				let b = round_button(doc, bar, &label, &label, &spot, move |doc| {
+				let b = round_button(doc, bar, &label, &label, spot(), move |doc| {
 					if let Some(inner) = inner_of(doc, cv_root) {
 						toggle(doc, &inner, true, COLOR_SLOT);
 					}
@@ -710,7 +707,7 @@ pub(super) fn open(doc: &mut Document, inner: &Inner, at: DVec2) {
 			},
 			Slot::More => {
 				let label = tr!("chrome.options");
-				let b = round_button(doc, bar, &label, &label, &spot, move |doc| {
+				let b = round_button(doc, bar, &label, &label, spot(), move |doc| {
 					if let Some(inner) = inner_of(doc, cv_root) {
 						toggle(doc, &inner, false, MORE_SLOT);
 					}
@@ -746,13 +743,16 @@ fn round_button(
 	parent: NodeId,
 	label: &str,
 	title: &str,
-	place: &str,
+	(place, i): (DVec2, usize),
 	action: impl Fn(&mut Document) + 'static,
 ) -> NodeId {
 	let button = doc.mount_component::<Button>(parent, Button::default().title(title));
 	doc.add_class(button, "cv-pal-btn");
 	doc.set_attr(button, "aria-label", label.to_owned());
-	doc.set_style(button, place.to_owned());
+	doc.style(button)
+		.set(P::Left, hundredth(place.x))
+		.set(P::Top, hundredth(place.y))
+		.var("--i", i);
 	doc.on_event(button, EventKind::PointerDown, |_, ev| ev.keep_focus());
 	doc.on_event(button, EventKind::Click, move |doc, _| action(doc));
 	button
@@ -1039,13 +1039,10 @@ fn place_fly(doc: &mut Document, inner: &Inner, fly: NodeId, slot: usize) {
 	let corner = mid - size / 2.0;
 	let local = (corner - lo) / arc.scale;
 	let origin = (anchor - corner) / arc.scale;
-	doc.set_style(
-		fly,
-		format!(
-			"left:{:.2}px;top:{:.2}px;transform-origin:{:.2}px {:.2}px",
-			local.x, local.y, origin.x, origin.y
-		),
-	);
+	doc.style(fly)
+		.set(P::Left, hundredth(local.x))
+		.set(P::Top, hundredth(local.y))
+		.set(P::TransformOrigin, transform_origin(origin));
 }
 
 /// Builds the colors flyout into the open palette.
@@ -1371,7 +1368,8 @@ pub(super) fn sync(doc: &mut Document, inner: &Inner) {
 		tr!("chrome.options").into_owned()
 	};
 	doc.set_attr(p.more, "title", more);
-	doc.set_style(p.dot, format!("background:{}", light_dark(now.color)));
+	doc.style(p.dot)
+		.text(P::BackgroundColor, &light_dark(now.color));
 	let expand = |doc: &mut Document, node: NodeId, on: bool| {
 		doc.toggle_class(node, "on", on);
 		doc.set_attr(node, "aria-expanded", if on { "true" } else { "false" });

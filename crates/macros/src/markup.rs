@@ -587,8 +587,15 @@ impl Parser {
 	fn attr(&mut self) -> syn::Result<Attr> {
 		let (first, span) = self.dashed_name("expected an attribute name")?;
 		let (ns, name, name_span) = if self.take_punct(':').is_some() {
+			let custom = first == "style" && self.take_punct('-').is_some();
+			if custom && self.take_punct('-').is_none() {
+				return Err(syn::Error::new(span, "custom properties start with `style:--`"));
+			}
 			let (mut name, name_span) =
 				self.dashed_name(&format!("expected an attribute name after `{first}:`"))?;
+			if custom {
+				name.insert_str(0, "--");
+			}
 			// `bind:class:on`, `bind:style:--progress`, `bind:attr:aria-label`.
 			if first == "bind" && self.take_punct(':').is_some() {
 				name.push(':');

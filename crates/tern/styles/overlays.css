@@ -815,7 +815,7 @@ html.tn-phone .tn-op.tn-colors {
 	--lb-under: 32px;
 	/* the backdrop, which a pull fades (lightbox/pull.rs) */
 	--lb-dim: rgb(0 0 0/95%);
-	background-color: var(--lb-dim);
+	background-color: rgb(from var(--lb-dim) r g b / calc(alpha * var(--lb-alpha, 1)));
 	backdrop-filter: blur(14px) saturate(120%);
 	animation: tnLbIn 0.2s var(--out);
 	transition:

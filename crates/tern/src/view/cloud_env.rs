@@ -48,8 +48,7 @@ use crate::{
 	settings::cloud::{CloudSettings, Provider as Choice},
 };
 
-const CLOUD_ENV: stencil_ui::Sheet =
-	sheet!("cloud-env.css", "../../styles/cloud-env.css", tokens = "styles/sheets.tokens");
+const CLOUD_ENV: stencil_ui::Sheet = sheet!("../../styles/cloud-env.css");
 
 pub(in crate::view) fn install(app: &mut Tern) {
 	app.subscribe(app.stage.root(), &[Capability::CloudEnv], poll);

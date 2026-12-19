@@ -32,15 +32,18 @@ use stencil_os::watch::TreeWatch;
 use stencil_platform::webext::{self, Availability, WebExtension, WebExtensionPhase};
 use stencil_system::{DialogResult, MessageBox, MessageKind, OpenDialog, Pick};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Document, EventKind, NodeId, Sheet, Tag, sheet, ui};
+use stencil_ui::{
+	Document, EventKind, NodeId, Sheet, Tag,
+	css::{Image, Property, Value},
+	sheet, ui,
+};
 
 use super::{Tern, services::Capability};
 use crate::webext::Installed;
 
 /// The extensions' buttons in browser toolbars (their rows in Settings are
 /// `styles/prefs.css`'s).
-const SHEET: Sheet =
-	sheet!("webext.css", "../../styles/webext.css", tokens = "styles/sheets.tokens");
+const SHEET: Sheet = sheet!("../../styles/webext.css");
 
 /// What the window keeps for the extensions, on the stage's root.
 struct Extensions {
@@ -183,10 +186,12 @@ fn show(ui: &mut Document, group: NodeId, list: &[WebExtension]) {
 		);
 		ui.set_attr(button, "disabled", !action.enabled);
 		match &action.icon {
-			Some(png) => ui.set_style(
-				face,
-				format!("background-image:url(\"data:image/png;base64,{}\")", STANDARD.encode(png)),
-			),
+			Some(png) => {
+				let mut url = String::from("data:image/png;base64,");
+				STANDARD.encode_string(png, &mut url);
+				ui.style(face)
+					.set(Property::BackgroundImage, Value::Images([Image::Url(url.into())].into()));
+			},
 			None => {
 				ui!(retain ui, face => <i:puzzle/>);
 				ui.add_class(face, "glyph");

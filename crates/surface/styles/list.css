@@ -23,6 +23,7 @@
 		min-width: 0;
 	}
 	.sf-list-scroll.max {
+		max-height: calc(var(--sf-max-rows) * var(--sf-row));
 		overflow-y: auto;
 		overflow-x: hidden;
 		scrollbar-width: thin;

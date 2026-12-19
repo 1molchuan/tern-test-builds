@@ -54,8 +54,7 @@ use crate::settings::Settings;
 
 mod attach;
 
-const DRAFT: stencil_ui::Sheet =
-	stencil_ui::sheet!("draft.css", "../../styles/draft.css", tokens = "styles/sheets.tokens");
+const DRAFT: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/draft.css");
 
 /// The name the draft editor's view gives the text (its grammar, its location).
 const NAME: &str = "Draft";

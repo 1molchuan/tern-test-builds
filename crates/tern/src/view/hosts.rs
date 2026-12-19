@@ -62,8 +62,7 @@ use super::{
 };
 use crate::session::hosts::{self, Host, HostId, HostState};
 
-pub(in crate::view) const HOSTS: stencil_ui::Sheet =
-	sheet!("hosts.css", "../../styles/hosts.css", tokens = "styles/sheets.tokens");
+pub(in crate::view) const HOSTS: stencil_ui::Sheet = sheet!("../../styles/hosts.css");
 
 #[cfg(desktop)]
 mod setup;

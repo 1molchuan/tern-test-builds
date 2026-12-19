@@ -15,7 +15,10 @@
 use std::{fmt::Write as _, path::Path};
 
 use stencil_notebook::html::Node;
-use stencil_ui::{Document, InlineStyle, NodeId, Tag, css};
+use stencil_ui::{
+	Document, InlineStyle, NodeId, Tag,
+	css::{self, DeclValue, Declaration, Length, Property as P},
+};
 
 use super::{
 	ImageSlot,
@@ -253,7 +256,7 @@ impl Builder<'_, '_> {
 				if let Some(title) = attr("title") {
 					self.ui.set_attr(el, "title", title.to_owned());
 				}
-				self.style(el, attr("style"));
+				self.style(el, Vec::new(), attr("style"));
 				self.ui.append(parent, el);
 				self.count += 1;
 				let want = [attr("width"), attr("height")].map(|v| v.and_then(px));
@@ -271,7 +274,7 @@ impl Builder<'_, '_> {
 				let markup = svg_markup(tag, attrs, children);
 				let el = self.ui.create(Tag::Img);
 				self.ui.add_class(el, "nbo-pic");
-				self.style(el, attr("style"));
+				self.style(el, Vec::new(), attr("style"));
 				self.ui.append(parent, el);
 				self.count += 1;
 				let want = [attr("width"), attr("height")].map(|v| v.and_then(px));
@@ -323,7 +326,8 @@ impl Builder<'_, '_> {
 
 	/// Carries over the attributes stencil-ui understands.
 	fn apply(&mut self, el: NodeId, attrs: &[(String, String)]) {
-		let mut extra = String::new();
+		let mut hints = Vec::new();
+		let mut style = None;
 		for (name, value) in attrs {
 			match name.as_str() {
 				"href" => {
@@ -346,59 +350,72 @@ impl Builder<'_, '_> {
 						self.ui.add_class(el, "df");
 					}
 				},
-				"align" if is_word(value) => {
-					let _ = write!(extra, "text-align:{value};");
-				},
-				"valign" if is_word(value) => {
-					let _ = write!(extra, "vertical-align:{value};");
-				},
-				"bgcolor" if is_color(value) => {
-					let _ = write!(extra, "background:{value};");
-				},
-				"color" if is_color(value) => {
-					let _ = write!(extra, "color:{value};");
-				},
-				"width" | "height" => {
-					if let Some(v) = px(value) {
-						let _ = write!(extra, "{name}:{v}px;");
-					} else if value.trim().ends_with('%') && is_word(value.trim().trim_end_matches('%'))
-					{
-						let _ = write!(extra, "{name}:{};", value.trim());
-					}
-				},
-				_ => {},
+				"style" if style.is_none() => style = Some(value.as_str()),
+				_ => presentation_hint(&mut hints, name, value),
 			}
 		}
-		let style = attrs
-			.iter()
-			.find(|(k, _)| k == "style")
-			.map(|(_, v)| v.as_str());
-		let all = match style {
-			Some(s) => format!("{extra}{s}"),
-			None => extra,
-		};
-		self.style(el, Some(&all));
+		self.style(el, hints, style);
 	}
 
-	/// Applies an inline `style` (invalid declarations dropped, never
-	/// `position:fixed`).
-	fn style(&mut self, el: NodeId, style: Option<&str>) {
-		let Some(style) = style.filter(|s| !s.trim().is_empty()) else {
-			return;
-		};
-		let kept: String = style
-			.split(';')
-			.filter(|d| {
-				let (name, value) = d.split_once(':').unwrap_or((d, ""));
-				!(name.trim().eq_ignore_ascii_case("position")
-					&& value.trim().to_ascii_lowercase().starts_with("fixed"))
-			})
-			.collect::<Vec<_>>()
-			.join(";");
-		let declarations = css::parse_inline(&kept, None);
-		if !declarations.is_empty() {
-			self.ui.set_style(el, InlineStyle::from(declarations));
+	/// Inline `style` follows the presentation hints so it takes precedence.
+	/// Drop invalid declarations and never apply `position:fixed`.
+	fn style(&mut self, el: NodeId, mut hints: Vec<Declaration>, style: Option<&str>) {
+		if let Some(style) = style.filter(|s| !s.trim().is_empty()) {
+			let kept = style
+				.split(';')
+				.filter(|d| {
+					let (name, value) = d.split_once(':').unwrap_or((d, ""));
+					!(name.trim().eq_ignore_ascii_case("position")
+						&& value.trim().to_ascii_lowercase().starts_with("fixed"))
+				})
+				.collect::<Vec<_>>()
+				.join(";");
+			let inline = css::parse_inline(&kept, None);
+			if hints.is_empty() {
+				hints = inline;
+			} else {
+				hints.extend(inline);
+			}
 		}
+		if !hints.is_empty() {
+			self.ui.set_style(el, InlineStyle::from(hints));
+		}
+	}
+}
+
+/// Convert legacy HTML attributes to normal-priority longhands.
+fn presentation_hint(hints: &mut Vec<Declaration>, name: &str, value: &str) {
+	let mut push = |property, value| {
+		hints.push(Declaration { property, value: DeclValue::Value(value), important: false });
+	};
+	let property = match name {
+		"align" if is_word(value) => P::TextAlign,
+		"valign" if is_word(value) => P::VerticalAlign,
+		"color" if is_color(value) => P::Color,
+		"bgcolor" if is_color(value) => {
+			// Preserve the background reset, not just its color.
+			if let Ok(longhands) = css::parse_expanded(P::Background, value) {
+				for (property, value) in longhands {
+					push(property, value);
+				}
+			}
+			return;
+		},
+		"width" | "height" => {
+			let property = if name == "width" { P::Width } else { P::Height };
+			if let Some(v) = px(value) {
+				push(property, Length::Px(v).into());
+				return;
+			}
+			if !value.trim().strip_suffix('%').is_some_and(is_word) {
+				return;
+			}
+			property
+		},
+		_ => return,
+	};
+	if let Ok(value) = css::parse_value(property, value) {
+		push(property, value);
 	}
 }
 

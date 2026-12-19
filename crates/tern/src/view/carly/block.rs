@@ -282,11 +282,8 @@ struct BlockState {
 /// Retained DOM component for a Carly block.
 struct CarlyBlockPane;
 
-pub(super) const CARLY_BLOCK: stencil_ui::Sheet = stencil_ui::sheet!(
-	"carly-block.css",
-	"../../../styles/carly-block.css",
-	tokens = "styles/sheets.tokens"
-);
+pub(super) const CARLY_BLOCK: stencil_ui::Sheet =
+	stencil_ui::sheet!("../../../styles/carly-block.css", effects);
 
 impl RetainedComponent for CarlyBlockPane {
 	type Action = BlockAction;

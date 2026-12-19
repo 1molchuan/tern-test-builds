@@ -31,7 +31,9 @@ use serde_json::json;
 use stencil_i18n::tr;
 use stencil_term::{Kind, Node, surface::Derived};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Document, Event, EventKind, NodeId, ScrollPhase, SwipeDirection, Tag};
+use stencil_ui::{
+	Document, Event, EventKind, NodeId, ScrollPhase, SwipeDirection, Tag, css::Length,
+};
 
 use crate::{
 	kinds::{chips, media},
@@ -169,14 +171,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		cx.ui.set_attr(el, "data-variant", variant.name());
 		let c = m.state::<Carousel>();
 		if let Some(stage) = c.stage {
-			match height(p) {
-				Some(h) => {
-					cx.ui.style(stage).var("--sf-carousel-h", h.as_str());
-				},
-				None => {
-					cx.ui.style(stage).clear_var("--sf-carousel-h");
-				},
-			}
+			set_height(cx.ui, stage, p);
 		}
 	}
 	let doc = cx.doc();
@@ -252,14 +247,21 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 
 /// The `h` prop as a CSS length: px for a number, `"10lines"`/`"40ch"` in
 /// the surface's metrics.
-fn height(p: Props<'_>) -> Option<String> {
-	let v = p.get("h")?;
-	match v.as_f64() {
-		Some(px) if px.is_finite() && px > 0.0 => Some(format!("{px}px")),
-		Some(_) => None,
-		None => Extent::parse(v)
-			.filter(|e| !matches!(e, Extent::Fraction(_)))
-			.map(Extent::css),
+fn set_height(ui: &mut Document, stage: NodeId, p: Props<'_>) {
+	let mut style = ui.style(stage);
+	match p.get("h").and_then(Extent::parse) {
+		Some(Extent::Fraction(px)) if px > 0.0 => {
+			style
+				.clear_var("--sf-extent")
+				.var("--sf-carousel-h", Length::from(px));
+		},
+		Some(h @ (Extent::Ch(_) | Extent::Lines(_))) => {
+			let value = h.bind(&mut style);
+			style.var("--sf-carousel-h", value);
+		},
+		_ => {
+			style.clear_var("--sf-extent").clear_var("--sf-carousel-h");
+		},
 	}
 }
 

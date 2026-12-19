@@ -101,29 +101,15 @@ use super::{
 };
 use crate::session::{Pane, Toast};
 
-const PANE: Sheet = sheet!("git.css", "../../../styles/git.css", tokens = "styles/sheets.tokens");
-const GRAPH: Sheet =
-	sheet!("git-graph.css", "../../../styles/git-graph.css", tokens = "styles/sheets.tokens");
-const INSPECTOR: Sheet = sheet!(
-	"git-inspector.css",
-	"../../../styles/git-inspector.css",
-	tokens = "styles/sheets.tokens"
-);
-const DIFF: Sheet =
-	sheet!("git-diff.css", "../../../styles/git-diff.css", tokens = "styles/sheets.tokens");
-const REFS: Sheet =
-	sheet!("git-refs.css", "../../../styles/git-refs.css", tokens = "styles/sheets.tokens");
-pub(in crate::view) const DIALOG: Sheet =
-	sheet!("git-dialog.css", "../../../styles/git-dialog.css", tokens = "styles/sheets.tokens");
-pub(in crate::view) const PREFS: Sheet =
-	sheet!("git-prefs.css", "../../../styles/git-prefs.css", tokens = "styles/sheets.tokens");
-const PHONE: Sheet =
-	sheet!("git-phone.css", "../../../styles/git-phone.css", tokens = "styles/sheets.tokens");
-const REPO_PHONE: Sheet = sheet!(
-	"git-repo-phone.css",
-	"../../../styles/git-repo-phone.css",
-	tokens = "styles/sheets.tokens"
-);
+const PANE: Sheet = sheet!("../../../styles/git.css");
+const GRAPH: Sheet = sheet!("../../../styles/git-graph.css");
+const INSPECTOR: Sheet = sheet!("../../../styles/git-inspector.css");
+const DIFF: Sheet = sheet!("../../../styles/git-diff.css", rail);
+const REFS: Sheet = sheet!("../../../styles/git-refs.css");
+pub(in crate::view) const DIALOG: Sheet = sheet!("../../../styles/git-dialog.css");
+pub(in crate::view) const PREFS: Sheet = sheet!("../../../styles/git-prefs.css");
+const PHONE: Sheet = sheet!("../../../styles/git-phone.css");
+const REPO_PHONE: Sheet = sheet!("../../../styles/git-repo-phone.css");
 const PHONE_SKINS: &[Sheet] = &[PHONE, REPO_PHONE];
 
 /// Narrowest inspector (px).
@@ -789,7 +775,7 @@ fn block_frame(ui: &mut Document, root: NodeId, id: u64, layout: Layout<'_>) -> 
 				if let Some(path) = layout.loading {
 					<div class="gb-skel-path">{path}</div>
 					for (i, w) in SKEL_WIDTHS.into_iter().enumerate(), key = i {
-						<div class="gb-skel" style={format!("--w:{w}%")}>
+						<div class="gb-skel" style:--w={Length::Percent(w)}>
 							<span class="sk-dot"/><span class="sk-bar"/><span class="sk-l"/>
 						</div>
 					}

@@ -17,7 +17,10 @@ use std::fmt::Write as _;
 
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{SvgElement, Tag};
+use stencil_ui::{
+	InlineStyle, SvgElement, Tag,
+	css::{Length, Property},
+};
 
 use super::{Cx, Face, StyleDef, reading};
 use crate::{
@@ -207,7 +210,11 @@ fn rail(k: &Kept) -> Vec<El> {
 			.kid(
 				El::span("wg-lines-win")
 					.class_if("back", k.offset > 0)
-					.style(format!("left: {left:.2}%; width: {width:.2}%")),
+					.style(
+						InlineStyle::new()
+							.with(Property::Left, Length::Percent(super::quantize(left, 100.0)))
+							.with(Property::Width, Length::Percent(super::quantize(width, 100.0))),
+					),
 			),
 		reading("wg-lines-n", compact(k.lines), COMPACT_MAX),
 	]

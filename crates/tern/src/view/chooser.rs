@@ -28,8 +28,7 @@ use stencil_ui::{Document, Event, Key, NodeId, RetainedComponent, ScrollBlock, T
 use super::{Tern, addstrip, block::Factory, commands::Command, guard, prefs};
 use crate::session::file::Where;
 
-const CHOOSER_SHEET: stencil_ui::Sheet =
-	stencil_ui::sheet!("chooser.css", "../../styles/chooser.css", tokens = "styles/sheets.tokens");
+const CHOOSER_SHEET: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/chooser.css");
 
 /// The key for each numbered tile, in filtered order.
 const NUMBERS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];

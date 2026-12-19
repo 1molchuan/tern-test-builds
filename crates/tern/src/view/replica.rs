@@ -29,11 +29,7 @@ type Instance = stencil_plugins::replica::Instance;
 #[cfg(wasm)]
 type Instance = stencil_plugins::replica::Tree;
 
-const MOUNT_SHEET: stencil_ui::Sheet = stencil_ui::sheet!(
-	"plugin-mount.css",
-	"../../styles/plugin-mount.css",
-	tokens = "styles/sheets.tokens"
-);
+const MOUNT_SHEET: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/plugin-mount.css");
 
 /// Each instance owns its host, even in a window slot with no plugin pane.
 fn mount_host(doc: &mut Document) -> NodeId {

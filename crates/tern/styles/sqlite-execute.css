@@ -224,8 +224,8 @@
 		display: flex;
 	}
 }
-.sq-x-eds .ed-code {
-	font-family: var(--sq-ed-font, var(--code-font, var(--tv-font, var(--mono))));
+.sq-x-eds .ed-code, .sq-log-ed .ed-code {
+	font-family: var(--sq-ed-font, var(--code-font, var(--tv-font, var(--mono)))), var(--mono);
 }
 
 /* ---------- results: head (count · Save results ▾), the grid or its empty state */
@@ -354,9 +354,6 @@
 	min-width: 0;
 	min-height: 0;
 	display: flex;
-	.ed-code {
-		font-family: var(--sq-ed-font, var(--code-font, var(--tv-font, var(--mono))));
-	}
 }
 .sq-log-none {
 	display: none;

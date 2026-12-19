@@ -39,11 +39,7 @@ use super::{
 	reactive::{self, Change, Phase, Reaction},
 };
 
-const EXTRA_KEYS: stencil_ui::Sheet = stencil_ui::sheet!(
-	"extrakeys.css",
-	"../../styles/extrakeys.css",
-	tokens = "styles/sheets.tokens"
-);
+const EXTRA_KEYS: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/extrakeys.css");
 
 /// What takes typing: text fields (a surface's one-line inputs too), a
 /// chat's composer (its parts, `[data-composer-part]`, omp's editor and its

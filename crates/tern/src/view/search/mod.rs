@@ -53,8 +53,7 @@ use crate::{
 };
 
 /// The bar's look: the dim, the glass bars, the results card and its rows.
-const SHEET: stencil_ui::Sheet =
-	stencil_ui::sheet!("search.css", "../../../styles/search.css", tokens = "styles/sheets.tokens");
+const SHEET: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/search.css");
 
 /// Row heights (px), as `search.css` draws them.
 const FILE_ROW: f32 = 32.0;

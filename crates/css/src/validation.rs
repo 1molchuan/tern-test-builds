@@ -1,44 +1,21 @@
-//! Source-time linking for compiled author sheets ([`validate_sheet`]).
-//!
-//! Built-in values use the runtime parser. Everything a sheet takes from
-//! elsewhere comes through the provider manifests it links
-//! ([`crate::manifest`]): the tokens it reads, typed and scoped, and the
-//! extension grammar of the longhands and functions providers register at
-//! run time (their native parsers depend on the UI and cannot run in the
-//! compiler; the manifest states the grammar they accept).
+//! Checks the grammar and substitutions that can be resolved within one
+//! stylesheet. External custom properties belong to the live cascade.
+
 use std::{
 	cell::{Cell, RefCell},
 	collections::{HashMap, HashSet},
 };
 
 use super::*;
-use crate::{
-	RuleCondition,
-	manifest::{Providers, Source, ValueSyntax},
-	selectors::PseudoClass,
-};
+use crate::{RuleCondition, selectors::PseudoClass, syntax::Extensions};
 
 /// The most substitutions of one declaration checked: every combination of
 /// its tokens' possible values up to this many.
 const MAX_VARIANTS: usize = 256;
 
-/// What a compiled sheet links ([`validate_sheet`]).
-#[derive(Debug, Default)]
-pub struct Links {
-	/// The providers whose tokens and extension grammar it reads.
-	pub reads:    Providers,
-	/// The providers whose tokens it defines: each definition of one must
-	/// match the syntax its manifest declares (the sheet is that provider).
-	pub provides: Providers,
-}
-
-/// Parses declaration `name: raw` as the runtime does, with the extension
-/// grammar of `providers`: a registered longhand is checked against its
-/// declared syntax; a registered function's call stands as a built-in value
-/// of its kind. Values reading `var()` or `light-dark()` stay unresolved for
-/// [`validate_sheet`] to check once substituted.
+/// Validate registered syntax by name, never embedding a compiler-local id.
 pub(super) fn linked<'i>(
-	providers: &Providers,
+	extensions: &Extensions,
 	name: CowRcStr<'i>,
 	raw: &'i str,
 	important: bool,
@@ -50,11 +27,11 @@ pub(super) fn linked<'i>(
 	// A registered longhand, or one the runtime parses and drops: what it
 	// holds is checked here (its grammar, what layout implements), once
 	// substituted when it reads tokens.
-	if providers.property(&lower).is_some() || IGNORED_PROPERTIES.contains(&lower.as_str()) {
+	if extensions.property(&lower).is_some() || IGNORED_PROPERTIES.contains(&lower.as_str()) {
 		let value = raw.trim();
 		if !contains_var(value)
 			&& !contains_light_dark(value)
-			&& let Err(why) = check(providers, &lower, value)
+			&& let Err(why) = check(extensions, &lower, value)
 		{
 			return Err(CssError::custom(Cause::Message(why)));
 		}
@@ -72,7 +49,7 @@ pub(super) fn linked<'i>(
 			}
 			Ok(decls)
 		},
-		Err(err) => match with_functions(providers, raw) {
+		Err(err) => match with_functions(extensions, raw) {
 			Some(probe) => match declarations(name.clone(), &probe, important) {
 				Ok(decls) => {
 					if let Some(why) = unsupported_decls(&decls) {
@@ -94,8 +71,8 @@ pub(super) fn linked<'i>(
 /// Checks a substituted value `text` (no `var()`, no `light-dark()`) of
 /// property `name`: its grammar, a registered longhand's declared syntax,
 /// and what layout implements.
-fn check(providers: &Providers, name: &str, text: &str) -> Result<(), String> {
-	if let Some(extension) = providers.property(name) {
+fn check(extensions: &Extensions, name: &str, text: &str) -> Result<(), String> {
+	if let Some(extension) = extensions.property(name) {
 		let mut input = Parser::new(text);
 		return if extension.syntax.matches(text)
 			|| input.parse_entirely(crate::properties::css_wide).is_ok()
@@ -103,12 +80,12 @@ fn check(providers: &Providers, name: &str, text: &str) -> Result<(), String> {
 			Ok(())
 		} else {
 			Err(format!(
-				"`{name}: {text}` does not match `{}`, its grammar in {}",
-				extension.syntax, extension.origin
+				"`{name}: {text}` does not match `{}`, its registered grammar",
+				extension.syntax
 			))
 		};
 	}
-	let probe = with_functions(providers, text);
+	let probe = with_functions(extensions, text);
 	let Ok(decls) = declarations(name.into(), probe.as_deref().unwrap_or(text), false) else {
 		return Err(format!("invalid {name} value `{text}`"));
 	};
@@ -182,9 +159,9 @@ fn unsupported(name: &str, text: &str) -> Option<String> {
 	}
 }
 
-/// `raw` with every call of a function `providers` register replaced by a
+/// `raw` with every call of a function `extensions` register replaced by a
 /// built-in value of its kind; `None` when it calls none.
-fn with_functions(providers: &Providers, raw: &str) -> Option<String> {
+fn with_functions(extensions: &Extensions, raw: &str) -> Option<String> {
 	let bytes = raw.as_bytes();
 	let mut out = String::new();
 	let mut copied = 0;
@@ -194,7 +171,7 @@ fn with_functions(providers: &Providers, raw: &str) -> Option<String> {
 			b'"' | b'\'' => i = skip_string(bytes, i),
 			b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_comment(bytes, i),
 			_ => {
-				let call = providers.functions().find(|(name, _)| {
+				let call = extensions.functions.iter().find(|(name, _)| {
 					function_at(bytes, i, name.as_bytes()) && bytes.get(i + name.len()) == Some(&b'(')
 				});
 				match call {
@@ -278,8 +255,6 @@ struct Group<'s> {
 	column:       u32,
 	declarations: &'s [Declaration],
 	conditions:   &'s [RuleCondition],
-	/// The rule's selectors (none for a keyframe).
-	selectors:    &'s [Selector],
 	/// The roots of the innermost `@scope` around it.
 	scope:        Option<&'s [Selector]>,
 	/// Whether it styles exactly that scope's root (`:scope`) under no
@@ -316,7 +291,6 @@ impl<'s> Group<'s> {
 			column: rule.column,
 			declarations: &rule.declarations,
 			conditions: &rule.conditions,
-			selectors: &rule.selectors,
 			scope,
 			scope_root,
 			cyclic: HashSet::new(),
@@ -324,50 +298,13 @@ impl<'s> Group<'s> {
 	}
 }
 
-/// A possible value of a token where a declaration reads it.
-#[derive(Clone)]
-enum Candidate {
-	/// This text: a definition's or a stand-in for a typed provider's.
-	Text(String),
-	/// Some value only the cascade types (`*`).
-	Unknown,
-	/// None: the read falls back.
-	Absent(Absence),
-}
-
-/// Why a token may be absent where it is read.
-#[derive(Clone)]
-enum Absence {
-	/// Nothing defines it: neither the sheet nor a linked provider.
-	Missing,
-	/// A provider supplies it only inside this scope.
-	OutOfScope(String),
-	/// Its provider may leave it unset (`optional`), as manifest `origin`
-	/// says.
-	Optional(String),
-	/// Its definition is `initial`: the guaranteed-invalid value.
-	Initial,
-}
-
-impl Absence {
-	fn explain(&self, name: &str) -> String {
-		match self {
-			Self::Missing => format!(
-				"`{name}` is not defined by the sheet or a linked provider manifest, and has no \
-				 usable fallback"
-			),
-			Self::OutOfScope(scope) => format!(
-				"`{name}` is provided only within `{scope}`, and this rule may match outside it: give \
-				 the read a fallback or scope the rule"
-			),
-			Self::Optional(origin) => {
-				format!("`{name}` is optional ({origin}): its reads need a usable fallback")
-			},
-			Self::Initial => {
-				format!("`{name}` is `initial` (guaranteed-invalid) and has no usable fallback")
-			},
-		}
-	}
+/// External reads use their fallback if given, otherwise the cascade will
+/// resolve them. A guaranteed-invalid local definition requires a fallback.
+#[derive(Clone, Copy)]
+enum Candidate<'a> {
+	Text(&'a str),
+	External,
+	Invalid,
 }
 
 /// The sheet's definitions of each custom property (cyclic ones left out):
@@ -381,83 +318,52 @@ fn definitions<'g, 's>(groups: &'g [Group<'s>]) -> Definitions<'g, 's> {
 		for d in g.declarations {
 			if let DeclValue::Custom { name, value } = &d.value
 				&& name.starts_with("--")
-				&& !g.cyclic.contains(name.as_str())
 			{
-				out.entry(name.as_str())
-					.or_default()
-					.push((g, value.as_str()));
+				let entries = out.entry(name.as_str()).or_default();
+				if !g.cyclic.contains(name.as_str()) {
+					entries.push((g, value.as_str()));
+				}
 			}
 		}
 	}
 	out
 }
 
-/// The possible values of token `name` where the rules `reader` reads it.
-fn candidates(
+/// An unconditional definition on the reader's scope root shadows the
+/// outer definitions. Only absent names may come from another sheet.
+fn candidates<'s>(
 	name: &str,
 	reader: &Group<'_>,
-	defined: &Definitions<'_, '_>,
-	providers: &Providers,
-) -> Vec<Candidate> {
-	let definitions = || {
-		defined
-			.get(name)
-			.into_iter()
-			.flatten()
-			.map(|&(g, value)| (g, value))
+	defined: &Definitions<'_, 's>,
+) -> Vec<Candidate<'s>> {
+	let Some(definitions) = defined.get(name) else {
+		return vec![Candidate::External];
 	};
-	// A definition on the reader's own `@scope` root reaches every element
-	// in it, shadowing whatever is defined outside that scope.
-	let shadowed =
-		reader.scope.is_some() && definitions().any(|(g, _)| g.scope_root && g.scope == reader.scope);
+	let shadowed = reader.scope.is_some()
+		&& definitions
+			.iter()
+			.any(|(g, _)| g.scope_root && g.scope == reader.scope);
 	let mut out = Vec::new();
-	for (g, value) in definitions() {
-		if shadowed && g.scope != reader.scope {
+	for &(group, raw) in definitions {
+		if shadowed && group.scope != reader.scope {
 			continue;
 		}
-		let value = value.trim();
-		let wide = |w: &str| value.eq_ignore_ascii_case(w);
-		if wide("initial") {
-			out.push(Candidate::Absent(Absence::Initial));
-		} else if !["inherit", "unset", "revert", "revert-layer"]
+		let value = raw.trim();
+		if value.eq_ignore_ascii_case("initial") {
+			out.push(Candidate::Invalid);
+		} else if ["inherit", "unset", "revert", "revert-layer"]
 			.iter()
-			.any(|w| wide(w))
+			.any(|k| value.eq_ignore_ascii_case(k))
 		{
-			out.push(Candidate::Text(value.to_owned()));
-		}
-	}
-	if !shadowed {
-		for token in providers.token(name) {
-			let inside = token.scope.as_ref().is_none_or(|scope| {
-				(!reader.selectors.is_empty() && reader.selectors.iter().all(|s| scope.covers(s)))
-					|| reader.scope.is_some_and(|roots| scope.covers_roots(roots))
-			});
-			if !inside {
-				let scope = token
-					.scope
-					.as_ref()
-					.map(|s| s.text.clone())
-					.unwrap_or_default();
-				out.push(Candidate::Absent(Absence::OutOfScope(scope)));
-				continue;
-			}
-			match token.syntax.samples() {
-				Some(samples) => out.extend(samples.into_iter().map(Candidate::Text)),
-				None => out.push(Candidate::Unknown),
-			}
-			if token.source == Source::Optional {
-				out.push(Candidate::Absent(Absence::Optional(token.origin.clone())));
-			}
-		}
-	}
-	if out.is_empty() {
-		// Only inheriting definitions: whatever an ancestor has.
-		let inherits = definitions().next().is_some();
-		out.push(if inherits {
-			Candidate::Unknown
+			out.push(Candidate::External);
 		} else {
-			Candidate::Absent(Absence::Missing)
-		});
+			out.push(Candidate::Text(value));
+		}
+	}
+	// Cycles are excluded when building the index. An empty entry had only
+	// cyclic definitions, unlike a name that this sheet never defined.
+	if out.is_empty() {
+		out.push(Candidate::Invalid);
 	}
 	out
 }
@@ -466,27 +372,24 @@ fn candidates(
 struct Variant {
 	/// The substituted text; `None` when a token is absent without a usable
 	/// fallback.
-	text:    Option<String>,
-	/// Whether a value only the cascade types took part.
-	unknown: bool,
+	text:     Option<String>,
+	/// A failed substitution depends on an input outside this sheet.
+	external: bool,
 	/// The tokens substituted and their values, for messages.
-	picks:   Vec<(String, String)>,
-	/// The last absent token and why.
-	absent:  Option<(String, Absence)>,
+	picks:    Vec<(String, String)>,
 }
 
 /// Every substitution of `raw` (up to [`MAX_VARIANTS`]), each token taking
 /// each of its possible values in turn.
-fn variants(raw: &str, options: impl Fn(&str) -> Vec<Candidate>) -> Vec<Variant> {
+fn variants<'s>(raw: &str, options: impl Fn(&str) -> Vec<Candidate<'s>>) -> Vec<Variant> {
 	// Each token's values, looked up once: the ones definitions read too.
-	let cache: RefCell<HashMap<String, Vec<Candidate>>> = RefCell::new(HashMap::new());
+	let cache: RefCell<HashMap<String, Vec<Candidate<'s>>>> = RefCell::new(HashMap::new());
 	let mut out = Vec::new();
 	let mut choices: Vec<usize> = Vec::new();
 	while out.len() < MAX_VARIANTS {
 		let counts = RefCell::new(Vec::new());
-		let unknown = Cell::new(false);
+		let external = Cell::new(false);
 		let picks = RefCell::new(Vec::new());
-		let absent = RefCell::new(None);
 		let text = substitute_vars(raw, &|name: &str| {
 			let at = counts.borrow().len();
 			let pick = choices.get(at).copied().unwrap_or(0);
@@ -496,33 +399,20 @@ fn variants(raw: &str, options: impl Fn(&str) -> Vec<Candidate>) -> Vec<Variant>
 					.entry(name.to_owned())
 					.or_insert_with(|| options(name));
 				counts.borrow_mut().push(options.len().max(1));
-				options.get(pick).cloned()
+				options.get(pick).copied()
 			};
 			match candidate {
 				Some(Candidate::Text(text)) => {
-					picks.borrow_mut().push((name.to_owned(), text.clone()));
+					picks.borrow_mut().push((name.to_owned(), text.to_owned()));
 					Some(text)
 				},
-				Some(Candidate::Unknown) => {
-					unknown.set(true);
-					Some(String::new())
-				},
-				Some(Candidate::Absent(why)) => {
-					*absent.borrow_mut() = Some((name.to_owned(), why));
-					None
-				},
-				None => {
-					*absent.borrow_mut() = Some((name.to_owned(), Absence::Missing));
+				other => {
+					external.set(matches!(other, Some(Candidate::External)));
 					None
 				},
 			}
 		});
-		out.push(Variant {
-			text,
-			unknown: unknown.get(),
-			picks: picks.into_inner(),
-			absent: absent.into_inner(),
-		});
+		out.push(Variant { text, external: external.get(), picks: picks.into_inner() });
 		// The next combination, odometer-style; later reads may differ once
 		// an earlier one changes, so they restart from their first value.
 		let counts = counts.into_inner();
@@ -541,18 +431,12 @@ fn variants(raw: &str, options: impl Fn(&str) -> Vec<Candidate>) -> Vec<Variant>
 	out
 }
 
-/// Validates a compiled stylesheet against what it `links`.
-///
-/// Every `var()` read is resolved to its possible values: the sheet's own
-/// definitions (a definition on the reader's `@scope` root shadows the rest),
-/// then the tokens its provider manifests declare, typed by their syntax and
-/// present only within their scope. Each combination must parse as the
-/// reading property, in both color schemes, and be laid out as written. A
-/// token that may be absent needs a usable fallback; one only the cascade
-/// types (`*`) is not checked further.
+/// Check a compiled sheet's syntax, local variables, fallbacks and both
+/// color schemes. Variables supplied by other sheets or Rust are resolved
+/// at computed-value time, not guessed from a global list.
 #[must_use]
-pub fn validate_sheet(src: &str, file: &str, links: &Links) -> Vec<ParseError> {
-	link_sheet(src, file, links).err().unwrap_or_default()
+pub fn validate_sheet(src: &str, file: &str, extensions: &Extensions) -> Vec<ParseError> {
+	link_sheet(src, file, extensions).err().unwrap_or_default()
 }
 
 /// The validated tree for the stylesheet compiler. Extension longhands are
@@ -560,7 +444,11 @@ pub fn validate_sheet(src: &str, file: &str, links: &Links) -> Vec<ParseError> {
 ///
 /// # Errors
 /// Returns all diagnostics from [`validate_sheet`] in source order.
-pub fn link_sheet(src: &str, file: &str, links: &Links) -> Result<Stylesheet, Vec<ParseError>> {
+pub fn link_sheet(
+	src: &str,
+	file: &str,
+	extensions: &Extensions,
+) -> Result<Stylesheet, Vec<ParseError>> {
 	if let Err((pos, message)) = balanced(src) {
 		let before = &src[..pos];
 		return Err(vec![ParseError {
@@ -576,8 +464,7 @@ pub fn link_sheet(src: &str, file: &str, links: &Links) -> Result<Stylesheet, Ve
 			message: message.into(),
 		}]);
 	}
-	let providers = &links.reads;
-	let (sheet, mut errors) = parse_sheet::<CssList<Declaration>>(src, file, Some(providers));
+	let (sheet, mut errors) = parse_sheet::<CssList<Declaration>>(src, file, Some(extensions));
 	let mut groups: Vec<Group<'_>> = sheet.rules.iter().map(Group::rule).collect();
 	groups.extend(sheet.keyframes.iter().flat_map(|k| {
 		k.frames.iter().map(|f| Group {
@@ -585,7 +472,6 @@ pub fn link_sheet(src: &str, file: &str, links: &Links) -> Result<Stylesheet, Ve
 			column:       1,
 			declarations: &f.declarations,
 			conditions:   &[],
-			selectors:    &[],
 			scope:        None,
 			scope_root:   false,
 			cyclic:       HashSet::new(),
@@ -619,50 +505,29 @@ pub fn link_sheet(src: &str, file: &str, links: &Links) -> Result<Stylesheet, Ve
 				RuleCondition::Scope { .. } => &[],
 			})
 			.filter_map(|(_, _, bound)| match bound {
-				crate::SizeThreshold::Deferred(raw) => Some((None, raw.as_str(), None)),
+				crate::SizeThreshold::Deferred(raw) => Some((None, raw.as_str())),
 				crate::SizeThreshold::Px(_) => None,
 			});
-		let declarations = g.declarations.iter().filter_map(|d| {
-			// The property read, its value, and the syntax a definition of a
-			// token this sheet provides must match.
-			let (property, raw, provided): (&str, &str, Option<&ValueSyntax>) = match &d.value {
-				DeclValue::Unresolved(raw) => (d.property.name(), raw.as_str(), None),
-				DeclValue::Custom { name, value } if name.starts_with("--") => {
-					// Invalid at computed time: its readers fall back.
-					if g.cyclic.contains(name.as_str()) {
-						return None;
-					}
-					let provided = links
-						.provides
-						.token(name)
-						.iter()
-						.map(|t| &t.syntax)
-						.find(|s| **s != ValueSyntax::Universal);
-					(name.as_str(), value.as_str(), provided)
-				},
-				// A registered longhand's value, under its name.
-				DeclValue::Custom { name, value } => (name.as_str(), value.as_str(), None),
-				DeclValue::Value(_) => return None,
-			};
-			Some((Some(property), raw, provided))
+		let declarations = g.declarations.iter().filter_map(|d| match &d.value {
+			DeclValue::Unresolved(raw) => Some((Some(d.property.name()), raw.as_str())),
+			DeclValue::Custom { name, value } if !name.starts_with("--") => {
+				Some((Some(name.as_str()), value.as_str()))
+			},
+			_ => None,
 		});
-		for (name, raw, provided) in thresholds.chain(declarations) {
+		for (name, raw) in thresholds.chain(declarations) {
 			let property = name.unwrap_or("@container");
-			let custom = property.starts_with("--");
-			if custom && provided.is_none() && !contains_var(raw) {
-				continue;
-			}
-			for variant in variants(raw, |name| candidates(name, g, &defined, providers)) {
+			for variant in variants(raw, |name| candidates(name, g, &defined)) {
 				let Some(value) = variant.text else {
-					let (name, why) = variant
-						.absent
-						.unwrap_or_else(|| (String::new(), Absence::Missing));
-					report(g, format!("`{property}: {raw}`: {}", why.explain(&name)));
+					if variant.external {
+						continue;
+					}
+					report(
+						g,
+						format!("`{property}: {raw}`: invalid local variable without a usable fallback"),
+					);
 					break;
 				};
-				if variant.unknown || (custom && provided.is_none()) {
-					continue;
-				}
 				let picks: String = variant
 					.picks
 					.iter()
@@ -683,17 +548,8 @@ pub fn link_sheet(src: &str, file: &str, links: &Links) -> Result<Stylesheet, Ve
 						resolved_container_px(&picked).map(|_| ()).ok_or_else(|| {
 							format!("`@container` requires an absolute length, got `{picked}`")
 						})
-					} else if let Some(syntax) = provided {
-						if syntax.matches(&picked) {
-							Ok(())
-						} else {
-							Err(format!(
-								"`{property}: {picked}` does not match `{syntax}`, the syntax its \
-								 provider manifest declares"
-							))
-						}
 					} else {
-						check(providers, property, &picked)
+						check(extensions, property, &picked)
 					};
 					if let Err(why) = result {
 						failed = Some(why);
@@ -768,20 +624,10 @@ fn balanced(s: &str) -> Result<(), (usize, &'static str)> {
 
 #[cfg(test)]
 mod tests {
-	use super::{Links, validate_sheet};
-	use crate::manifest::{Manifest, Providers};
+	use super::{Extensions, validate_sheet};
 
-	/// Links `manifest` (no `@use`) as what a sheet reads.
-	fn reading(manifest: &str) -> Links {
-		let mut reads = Providers::new();
-		reads
-			.add(Manifest::parse(manifest, "test.tokens").expect("a valid manifest"))
-			.expect("consistent providers");
-		Links { reads, provides: Providers::new() }
-	}
-
-	fn errors(src: &str, links: &Links) -> Vec<String> {
-		validate_sheet(src, "test.css", links)
+	fn errors(src: &str, extensions: &Extensions) -> Vec<String> {
+		validate_sheet(src, "test.css", extensions)
 			.into_iter()
 			.map(|e| e.message)
 			.collect()
@@ -789,7 +635,7 @@ mod tests {
 
 	#[test]
 	fn sheet_link_checks_grammar_and_token_fallbacks() {
-		let none = Links::default();
+		let none = Extensions::default();
 		for src in [
 			".x {color:red",
 			".x{colour:red}",
@@ -798,112 +644,52 @@ mod tests {
 			".x{width:tomato}",
 			".x{width:var(--missing-width,red)}",
 			".x{width:light-dark(2px,red)}",
-			".x{width:var(--not-provided)}",
 			".x{--a:var(--b);--b:var(--a); width:var(--a)}",
 		] {
 			assert!(!errors(src, &none).is_empty(), "{src}");
 		}
-		let remote = reading("--remote-size <length>");
-		assert_eq!(
-			errors(
-				".x{--my-a:var(--my-b);--my-b:var(--my-a);width:var(--my-a,var(--remote-size));color:\
-				 var(--absent,red)}",
-				&remote
-			),
-			Vec::<String>::new()
-		);
+		for src in [
+			".x { width:var(--from-another-sheet) }",
+			".x { --a:var(--b); --b:var(--a); width:var(--a,var(--from-rust)); \
+			 color:var(--absent,red) }",
+			".x { width:var(--external, var(--nested, 3px)) }",
+		] {
+			assert!(errors(src, &none).is_empty(), "{src}");
+		}
 	}
 
 	#[test]
-	fn container_bounds_link_tokens_and_require_length_arithmetic() {
-		let css = "@container pane (calc(var(--cell) * 2 + 1px) <= width < var(--max, 90px)) {
-			.leaf { opacity: .5 }
-		}";
-		assert!(errors(css, &reading("--cell <length> inline")).is_empty());
-		assert!(!errors(css, &Links::default()).is_empty());
-		assert!(!errors(css, &reading("--cell <number>")).is_empty());
-	}
-
-	#[test]
-	fn a_token_no_linked_provider_supplies_needs_a_fallback() {
-		let theme = reading("--t1 <color>");
-		assert!(errors(".x{color:var(--t1)}", &theme).is_empty());
-		// The workspace defining `--t2` somewhere is no provider: only the
-		// manifests the sheet links are.
-		let missing = errors(".x{color:var(--t2)}", &theme);
-		assert!(missing.iter().any(|m| m.contains("`--t2` is not defined")), "{missing:?}");
-		assert!(errors(".x{color:var(--t2, var(--t1))}", &theme).is_empty());
-		// An optional hook is read with a fallback, which must parse too.
-		let hook = reading("--fm-lbl <length> optional");
-		assert!(errors(".x{width:var(--fm-lbl, 120px)}", &hook).is_empty());
-		assert!(!errors(".x{width:var(--fm-lbl)}", &hook).is_empty());
-		assert!(!errors(".x{width:var(--fm-lbl, red)}", &hook).is_empty());
+	fn container_bounds_check_local_length_arithmetic() {
+		let css = "@container pane (calc(var(--cell) * 2 + 1px) <= width < var(--max, 90px)) { \
+		           .leaf { opacity: .5 } }";
+		let none = Extensions::default();
+		assert!(errors(css, &none).is_empty());
+		assert!(errors(&format!(":root{{--cell:3px}}{css}"), &none).is_empty());
+		assert!(!errors(&format!(":root{{--cell:3}}{css}"), &none).is_empty());
 	}
 
 	#[test]
 	fn substituted_values_parse_as_the_reading_property() {
-		let theme = reading(
-			"--t1 <color>\n--gap <length>\n--pad <length-percentage>\n--n <integer>\n--edge <length> \
-			 | none",
-		);
-		assert!(
-			errors(
-				".x{color:var(--t1);margin:var(--gap) 0;grid-template-columns:repeat(var(--n),1fr)}",
-				&theme
-			)
-			.is_empty()
-		);
-		// A color where a length goes, and a percentage where none may.
-		let bad = errors(".x{width:var(--t1)}", &theme);
-		assert!(bad.iter().any(|m| m.contains("invalid width value `red`")), "{bad:?}");
-		assert!(!errors(".x{border-top-width:var(--pad)}", &theme).is_empty());
-		// Every alternative of an ambiguous token must fit.
-		assert!(!errors(".x{width:var(--edge)}", &theme).is_empty());
-		assert!(errors(".x{width:var(--edge, 0px)}", &theme).len() == 1);
-		// A sheet's own definitions are its exact values, each possible one.
-		assert!(errors(".a{--w:4px} .b{--w:50%} .c{width:var(--w)}", &theme).is_empty());
-		assert!(!errors(".a{--w:4px} .b{--w:red} .c{width:var(--w)}", &theme).is_empty());
-		// Through `light-dark()`, in both schemes.
-		assert!(!errors(".x{--w:light-dark(4px,red)} .y{width:var(--w)}", &theme).is_empty());
+		let none = Extensions::default();
+		assert!(errors(".a{--w:4px} .b{--w:50%} .c{width:var(--w)}", &none).is_empty());
+		assert!(!errors(".a{--w:4px} .b{--w:red} .c{width:var(--w)}", &none).is_empty());
+		assert!(!errors(".x{--w:light-dark(4px,red)} .y{width:var(--w)}", &none).is_empty());
+		assert!(!errors(".x{--w:initial; width:var(--w)}", &none).is_empty());
+		assert!(!errors(".x{width:var(--ext,var(--nested,red))}", &none).is_empty());
 	}
 
 	#[test]
-	fn a_scope_root_definition_shadows_the_provider_inside_its_scope() {
-		let theme = reading("--size <color>");
-		let src = "@scope (.card) { :scope { --size: 4px } .title { width: var(--size) } }";
-		assert!(errors(src, &theme).is_empty(), "{:?}", errors(src, &theme));
-		// Outside the scope the provider's color is still possible.
-		let outside = format!("{src} .other {{ width: var(--size) }}");
-		assert!(!errors(&outside, &theme).is_empty());
-		// Under a media query the root definition is conditional: no shadow.
-		let conditional = "@scope (.card) { @media (min-width: 1px) { :scope { --size: 4px } } .t { \
-		                   width: var(--size) } }";
-		assert!(!errors(conditional, &theme).is_empty());
-	}
-
-	#[test]
-	fn a_scoped_provider_supplies_its_tokens_only_inside_its_scope() {
-		let phone = reading("@scope html.tn-phone\n--bar-h <length>");
-		assert!(errors("html.tn-phone .bar{height:var(--bar-h)}", &phone).is_empty());
-		assert!(
-			errors("@scope (html.tn-phone) { .bar { height: var(--bar-h) } }", &phone).is_empty()
-		);
-		let outside = errors(".bar{height:var(--bar-h)}", &phone);
-		assert!(
-			outside
-				.iter()
-				.any(|m| m.contains("provided only within `html.tn-phone`")),
-			"{outside:?}"
-		);
-		// A sibling is not an ancestor; the elements before it reach again.
-		assert!(!errors("html.tn-phone + .bar{height:var(--bar-h)}", &phone).is_empty());
-		assert!(errors("html.tn-phone .a + .bar{height:var(--bar-h)}", &phone).is_empty());
-		assert!(errors(".bar{height:var(--bar-h, 40px)}", &phone).is_empty());
+	fn a_scope_root_definition_shadows_outer_definitions() {
+		let none = Extensions::default();
+		let src = ":root { --size: red } @scope (.card) { :scope { --size: 4px } .title { width: \
+		           var(--size) } }";
+		assert!(errors(src, &none).is_empty());
+		assert!(!errors(&format!("{src} .other {{ width: var(--size) }}"), &none).is_empty());
 	}
 
 	#[test]
 	fn tokens_inside_nested_layers_are_definitions_like_any_other() {
-		let none = Links::default();
+		let none = Extensions::default();
 		let src = "@layer base, app; @layer app { @layer chrome { .x { --pad: 6px } } } @layer base \
 		           { .y { padding: var(--pad) } }";
 		assert!(errors(src, &none).is_empty(), "{:?}", errors(src, &none));
@@ -913,7 +699,7 @@ mod tests {
 
 	#[test]
 	fn values_layout_does_not_implement_are_rejected() {
-		let none = Links::default();
+		let none = Extensions::default();
 		assert!(errors(".x{display:-webkit-box;-webkit-box-orient:vertical}", &none).is_empty());
 		assert!(
 			errors(
@@ -926,8 +712,10 @@ mod tests {
 		);
 		let horizontal = errors(".x{-webkit-box-orient:horizontal}", &none);
 		assert!(horizontal.iter().any(|m| m.contains("vertical")), "{horizontal:?}");
-		let orient = reading("--orient horizontal | vertical");
-		assert!(!errors(".x{-webkit-box-orient:var(--orient)}", &orient).is_empty());
+
+		assert!(
+			!errors(".x{--orient:horizontal;-webkit-box-orient:var(--orient)}", &none).is_empty()
+		);
 		for bad in [
 			".x{width:content}",
 			".x{inline-size:content}",
@@ -948,17 +736,15 @@ mod tests {
 	}
 
 	#[test]
-	fn extension_grammar_links_through_its_provider() {
-		let effects = reading(
-			"@property -stencil-progress <number>\n@property -stencil-shape *\n@function image \
-			 glow-field\n@function filter monochrome\n--p <number>",
-		);
-		let none = Links::default();
+	fn extension_grammar_requires_the_plugin() {
+		let mut effects = Extensions::default();
+		effects.effects();
+		let none = Extensions::default();
 		for src in [
 			".x{-stencil-progress:0.5}",
 			".x{-stencil-shape:shape-union(12px, round-rect(0 0 1px 1px))}",
-			".x{background:glow-field(1), linear-gradient(red, blue)}",
-			".x{filter:monochrome(var(--t, red)) blur(2px)}",
+			".x{background:color-field(1), linear-gradient(red, blue)}",
+			".x{filter:ripple(1) blur(2px)}",
 			".x{-stencil-progress:var(--p)}",
 		] {
 			assert!(errors(src, &effects).is_empty(), "{src}: {:?}", errors(src, &effects));
@@ -970,20 +756,6 @@ mod tests {
 		assert!(!errors(".x{-stencil-progress:red}", &effects).is_empty());
 		assert!(!errors(".x{--q:red} .y{-stencil-progress:var(--q)}", &effects).is_empty());
 		// A function stands for its kind: an image is no color.
-		assert!(!errors(".x{color:glow-field(1)}", &effects).is_empty());
-	}
-
-	#[test]
-	fn a_provider_sheet_defines_its_tokens_with_their_declared_syntax() {
-		let mut provides = Providers::new();
-		provides
-			.add(Manifest::parse("--t1 <color>\n--r <length>", "theme.tokens").unwrap())
-			.unwrap();
-		let links = Links { reads: Providers::new(), provides };
-		assert!(errors(":root{--t1:light-dark(#111,#eee);--r:6px;--other:red}", &links).is_empty());
-		let wrong = errors(":root{--t1:6px}", &links);
-		assert!(wrong.iter().any(|m| m.contains("does not match `<color>`")), "{wrong:?}");
-		assert!(!errors(":root{--r:light-dark(4px,red)}", &links).is_empty());
-		assert!(!errors(":root{--a:red;--r:var(--a)}", &links).is_empty());
+		assert!(!errors(".x{color:color-field(1)}", &effects).is_empty());
 	}
 }

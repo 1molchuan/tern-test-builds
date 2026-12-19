@@ -23,7 +23,8 @@ use std::{collections::VecDeque, ops::Range};
 use stencil_encoding::hex;
 use stencil_i18n::tr;
 use stencil_ui::{
-	BeforeInput, Document, EditCommand, EditContext, EventKind, Key, NodeId, PointerButton, ui,
+	BeforeInput, Document, EditCommand, EditContext, EventKind, Key, NodeId, PointerButton,
+	css::Length, ui,
 };
 
 use crate::view::Tern;
@@ -155,7 +156,7 @@ impl HexEditor {
 		ui.on(scroller, EventKind::Scroll, move |doc, _| {
 			crate::view::defer(doc, move |app| scrolled(app, id));
 		});
-		ui.style(root).var("--sq-hex-row", &format!("{ROW_H}px"));
+		ui.style(root).var("--sq-hex-row", Length::Px(ROW_H));
 		ui.set_edit_context(root, Some(EditContext { multiline: true, read_only: false }));
 		ui.on(root, EventKind::BeforeInput, move |doc, ev| {
 			let Some(input) = ev.before_input.take() else {
@@ -312,9 +313,9 @@ impl HexEditor {
 		let slots = bytes.len() + usize::from(!self.read_only);
 		ui!(patch ui, self.scroller =>
 			<div class="sq-hex-scroll">
-				<div class="sq-hex-space" style={format!("height:{}px", count as f32 * ROW_H)}>
+				<div class="sq-hex-space" style:height={count as f32 * ROW_H}>
 					for r in first..end, key = r {
-						<div class="sq-hex-row" style={format!("top:{}px", r as f32 * ROW_H)}>
+						<div class="sq-hex-row" style:top={r as f32 * ROW_H}>
 							<span class="sq-hex-off">{format!("{:0w$x}", r * 16, w = self.digits)}</span>
 							for side in [Side::Hex, Side::Ascii], key = side {
 								<span class={if side == Side::Hex { "sq-hex-h" } else { "sq-hex-a" }}>

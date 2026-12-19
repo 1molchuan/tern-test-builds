@@ -135,8 +135,7 @@ impl FieldHandle {
 /// and [`TextArea`](crate::TextArea) hosts that share `.fld`. The shared well,
 /// hairline and placeholder visuals stay in `controls.css`, used by every
 /// caller of the class.
-pub const FIELD_SHEET: Sheet =
-	sheet!("kit-field.css", "../../styles/field.css", tokens = "styles/sheets.tokens");
+pub const FIELD_SHEET: Sheet = sheet!("kit-field.css", "../../styles/field.css");
 
 /// An owned model key for a controlled field's draft
 /// ([`Document::sync_input_value`]'s [`FieldIdentity`] without the borrow).

@@ -1016,7 +1016,7 @@ fn fill_menu(doc: &mut Document, menu: NodeId, items: &[Item]) {
 		<div class="fb-menu" role="menu">
 			for (i, item) in items.iter().enumerate(), key = item.label.clone() {
 				<button class="fb-mi tp-press" class:bad={item.bad} class:gap={i > 0 && item.gap}
-					type="button" role="menuitem" style={format!("--i:{i}")}
+					type="button" role="menuitem" style:--i={i}
 					on:click={LiftAction::RunItem(item.run.clone())}>
 					<span class="fb-mi-l">{item.label.as_str()}</span>
 					<span class="fb-mi-i" aria-hidden="true"><Icon props={item.icon}/></span>

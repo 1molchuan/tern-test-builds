@@ -67,30 +67,12 @@ use crate::{
 	settings::AutoSave,
 };
 
-pub(in crate::view) const FILE_PHONE: Sheet =
-	sheet!("file-phone.css", "../../styles/file-phone.css", tokens = "styles/sheets.tokens");
-const PHONE_CODE: Sheet = sheet!(
-	"file-phone-code.css",
-	"../../styles/file-phone-code.css",
-	tokens = "styles/sheets.tokens"
-);
-const PHONE_DIFF: Sheet = sheet!(
-	"file-phone-diff.css",
-	"../../styles/file-phone-diff.css",
-	tokens = "styles/sheets.tokens"
-);
-const PHONE_HEX: Sheet =
-	sheet!("file-phone-hex.css", "../../styles/file-phone-hex.css", tokens = "styles/sheets.tokens");
-const PHONE_MEDIA: Sheet = sheet!(
-	"file-phone-media.css",
-	"../../styles/file-phone-media.css",
-	tokens = "styles/sheets.tokens"
-);
-const PHONE_TABLE: Sheet = sheet!(
-	"file-phone-table.css",
-	"../../styles/file-phone-table.css",
-	tokens = "styles/sheets.tokens"
-);
+pub(in crate::view) const FILE_PHONE: Sheet = sheet!("../../styles/file-phone.css");
+const PHONE_CODE: Sheet = sheet!("../../styles/file-phone-code.css", rail);
+const PHONE_DIFF: Sheet = sheet!("../../styles/file-phone-diff.css");
+const PHONE_HEX: Sheet = sheet!("../../styles/file-phone-hex.css");
+const PHONE_MEDIA: Sheet = sheet!("../../styles/file-phone-media.css");
+const PHONE_TABLE: Sheet = sheet!("../../styles/file-phone-table.css");
 
 /// The service outlives individual views: hot-exit buffers and other blocks'
 /// document handles stay connected even when there are no editor panes.

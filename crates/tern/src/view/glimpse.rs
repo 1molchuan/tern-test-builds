@@ -47,7 +47,7 @@ const PULL_MAX: f32 = 48.0;
 /// scrim and panes live in (and on any other host a glimpse pane lives on,
 /// such as the draft's); its foot's Esc keycap is kit's host (`kbd`).
 pub(in crate::view) const GLIMPSE: stencil_ui::Sheet =
-	stencil_ui::sheet!("glimpse.css", "../../styles/glimpse.css", tokens = "styles/sheets.tokens");
+	stencil_ui::sheet!("../../styles/glimpse.css");
 
 /// The glimpse's view state.
 #[derive(Default)]

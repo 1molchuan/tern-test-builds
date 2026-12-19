@@ -181,8 +181,19 @@ const FACT_CH: f32 = 7.3;
 const TEXT_MAX: f32 = 320.0;
 /// Gap (px) between fact columns (`.pk-facts`).
 const FACT_GAP: f32 = 12.0;
-/// Fact columns with their own CSS width slot (`.c0`–`.c7`).
-const MAX_COLUMNS: usize = 8;
+/// Fact column slots in `omp-pickers.css`: cell class, hide class on the
+/// picker, width on the sheet. Retained rows inherit each new fit.
+const FACT_SLOTS: [(&str, &str, &str); 8] = [
+	("c0", "h0", "--pk-w0"),
+	("c1", "h1", "--pk-w1"),
+	("c2", "h2", "--pk-w2"),
+	("c3", "h3", "--pk-w3"),
+	("c4", "h4", "--pk-w4"),
+	("c5", "h5", "--pk-w5"),
+	("c6", "h6", "--pk-w6"),
+	("c7", "h7", "--pk-w7"),
+];
+const MAX_COLUMNS: usize = FACT_SLOTS.len();
 /// omp's role of the preview section the program's keys walk while `focus`
 /// is `preview` (its /copy block view, ↑/↓ after →), when the child says
 /// nothing with `focused` ([`fit::focused_section`]).
@@ -1686,6 +1697,39 @@ pub(crate) fn mark_initials(text: &str) -> String {
 		.collect()
 }
 
+/// A row or strip chip's dot, falling back to the sheet's muted ink.
+fn fill_chip_dot(ui: &mut Document, dot: NodeId, token: &str) {
+	if let Some(color) = crate::tokens::fill_color(token) {
+		ui.style(dot).var("--pk-cdot", color.as_str());
+	} else {
+		ui.style(dot).clear_var("--pk-cdot");
+	}
+}
+
+/// Both the slot and the format are part of the cell's key.
+fn fact_cell(ui: &mut Document, i: usize, fmt: Fmt) -> NodeId {
+	let cell = ui.create(Tag::Span);
+	ui.add_class(cell, "pk-fact");
+	ui.add_class(cell, FACT_SLOTS[i].0);
+	ui.add_class(cell, fmt.class());
+	cell
+}
+
+/// The same column heads ride on a group, its sticky copy or their own row.
+fn draw_fact_heads(ui: &mut Document, facts: NodeId, columns: &[Column]) {
+	let heads = columns
+		.iter()
+		.enumerate()
+		.map(|(i, col)| ((col.id.clone(), i, col.fmt.class()), (i, col)));
+	for (h, (_, col)) in view::keyed_rows(ui, facts, heads, |ui, &(i, col)| {
+		let h = fact_cell(ui, i, col.fmt);
+		ui.add_class(h, "pk-fh");
+		h
+	}) {
+		ui.set_text(h, &col.head);
+	}
+}
+
 /// A group header's content: the label, its count, and the column heads
 /// right-aligned over their columns when given.
 fn draw_group(
@@ -1718,17 +1762,7 @@ fn draw_group(
 			&& let Some(columns) = heads
 		{
 			ui.set_attr(node, "aria-hidden", "true");
-			let labels = columns
-				.iter()
-				.enumerate()
-				.map(|(i, col)| ((col.id.clone(), i, col.fmt.class()), (i, col)));
-			for (h, (_, col)) in view::keyed_rows(ui, node, labels, |ui, &(i, col)| {
-				let h = el(ui, node, Tag::Span, &format!("pk-fact pk-fh c{i} {}", col.fmt.class()));
-				ui.style(h).text(P::Width, &format!("var(--pk-w{i})"));
-				h
-			}) {
-				ui.set_text(h, &col.head);
-			}
+			draw_fact_heads(ui, node, columns);
 		}
 	}
 }
@@ -2021,10 +2055,7 @@ fn draw_entry(
 			);
 			if let Some(dot) = &chip.dot {
 				let d = ui.children(c)[0];
-				ui.style(d).text(
-					P::Background,
-					&crate::tokens::fill_color(dot).unwrap_or_else(|| "var(--t3)".to_owned()),
-				);
+				fill_chip_dot(ui, d, dot);
 			}
 		}
 	}
@@ -2060,9 +2091,9 @@ fn draw_entry(
 				};
 				((col.id.clone(), i, col.fmt.class(), kind), (i, col))
 			});
-		for (f, (i, col)) in view::keyed_rows(ui, facts, columns, |ui, &(i, col)| {
-			el(ui, facts, Tag::Span, &format!("pk-fact c{i} {}", col.fmt.class()))
-		}) {
+		for (f, (i, col)) in
+			view::keyed_rows(ui, facts, columns, |ui, &(i, col)| fact_cell(ui, i, col.fmt))
+		{
 			ui.remove_attr(f, "title");
 			ui.remove_class(f, "nil");
 			if let Some(unit) = ui
@@ -2073,7 +2104,6 @@ fn draw_entry(
 			{
 				ui.remove(unit);
 			}
-			ui.style(f).text(P::Width, &format!("var(--pk-w{i})"));
 			match (col.fmt, item.fact(&col.id)) {
 				(Fmt::Bar, Some(Fact::Num(v))) => {
 					let track = view::slots(ui, f, [(Tag::Span, "pk-meter")])

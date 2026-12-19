@@ -48,7 +48,7 @@ use crate::{
 	view::commands::Command,
 };
 
-const LSP: Sheet = sheet!("lsp.css", "../../../styles/lsp.css", tokens = "styles/sheets.tokens");
+const LSP: Sheet = sheet!("../../../styles/lsp.css");
 const POPUP_SHEET: Option<(&str, &Sheet)> = Some(("tn-lsp", &LSP));
 
 /// Maximum completion candidates rendered in the autocomplete list.

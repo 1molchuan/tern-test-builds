@@ -19,7 +19,8 @@ use std::{cell::Cell, rc::Rc};
 use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
 use stencil_ui::{
-	Document as UiDoc, Event, EventKind, InlineStyle, NodeId, PointerButton, Tag, css::Property as P,
+	Document as UiDoc, Event, EventKind, InlineStyle, NodeId, PointerButton, Tag,
+	css::{Length, Property as P},
 };
 
 use crate::{
@@ -318,7 +319,7 @@ fn follow(ui: &mut UiDoc, root: NodeId, dy: f32) {
 		return;
 	}
 	let dy = if dy < 0.0 { dy / 3.0 } else { dy };
-	ui.set_style(root, InlineStyle::new().with_var("--ph-dy", format!("{dy}px").as_str()));
+	ui.set_style(root, InlineStyle::new().with_var("--ph-dy", Length::Px(dy)));
 }
 
 /// Whether `target` is in a button inside `el` (a press there clicks it

@@ -9,7 +9,7 @@ use stencil_math::{Rect, Vec2};
 use stencil_ui::{
 	Document, ImageKey, InlineStyle, ItemSelection, MAX_EXTENT, NodeId, PaintCx, ScrollBehavior,
 	Tag,
-	css::{FontFamily, Keyword, Property, Value},
+	css::{FontFamily, Keyword, Length, Property, Value},
 	gfx,
 };
 
@@ -642,8 +642,8 @@ impl Grid {
 		let scroller = el(ui, Tag::Div, "gr-scroll", root);
 		ui.set_attr(scroller, "part", "scroller");
 		ui.style(scroller)
-			.var("--gr-head-h", format!("{HEADER_HEIGHT}px").as_str())
-			.var("--gr-extra-h", format!("{EXTRA_HEIGHT}px").as_str());
+			.var("--gr-head-h", Length::Px(HEADER_HEIGHT))
+			.var("--gr-extra-h", Length::Px(EXTRA_HEIGHT));
 		let body = el(ui, Tag::Div, "gr-body", scroller);
 		ui.set_attr(body, "part", "body");
 		let head = el(ui, Tag::Div, "gr-head", body);

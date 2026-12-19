@@ -83,8 +83,7 @@ use crate::{
 	needs::{Group, Key, Shelf, Stack},
 };
 
-pub(in crate::view) const SHEET: Sheet =
-	sheet!("needs.css", "../../../styles/needs.css", tokens = "styles/sheets.tokens");
+pub(in crate::view) const SHEET: Sheet = sheet!("../../../styles/needs.css");
 const HOST: &str = "tn-needs";
 
 pub(in crate::view) fn install(app: &mut Tern) {

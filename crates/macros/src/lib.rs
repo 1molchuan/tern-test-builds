@@ -30,11 +30,12 @@
 //!   `<i:name/>` is the `Icon::Name` component of whichever `Icon` set the
 //!   caller has in scope, and `<i:{icon}/>` takes an icon expression and
 //!   patches the mounted glyph in place.
-//! - `class`, `class:name={bool}`, `style`, and `on:event={handler}` apply to
-//!   the node (or component root); other element attributes become `set_attr`
-//!   or `patch_attr` calls. `event` is any `stencil_input::EventKind`'s
-//!   `dom_name` (`click`, `keydown`, `beforeinput`, `magnify`, …); on component
-//!   tags, `on:action={|doc, root, action| …}` handles child component actions.
+//! - `class`, `class:name={bool}`, `style`, `style:property={value}`,
+//!   `style:--variable={value}` and `on:event={handler}` apply to the node (or
+//!   component root); other element attributes become `set_attr` or
+//!   `patch_attr` calls. `event` is any `stencil_input::EventKind`'s `dom_name`
+//!   (`click`, `keydown`, `beforeinput`, `magnify`, …); on component tags,
+//!   `on:action={|doc, root, action| …}` handles child component actions.
 //! - Children are elements, `"text"`, `{expr}` (`PatchChild`), and `for` / `if`
 //!   / `match` control flow.
 //! - `ref={&mut slot}` writes the visited `NodeId` into a `NodeId` or

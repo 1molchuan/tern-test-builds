@@ -14,34 +14,33 @@ use stencil_ui::{Sheet, sheet};
 /// The widgets' base skins (buttons, keycaps, segmented controls, menus,
 /// navigation, badges, status dots) and the accessibility media policy,
 /// between a theme's tokens and its skins ([`crate::install`]).
-pub const BASE: Sheet = sheet!("../styles/base.css", tokens = "styles/sheets.tokens");
+pub const BASE: Sheet = sheet!("../styles/base.css", rail);
 /// Trees and the docked tree pane.
-pub const TREE: Sheet = sheet!("../styles/tree.css", tokens = "styles/sheets.tokens");
+pub const TREE: Sheet = sheet!("../styles/tree.css");
 /// The preferences page.
-pub const PREFS: Sheet = sheet!("../styles/prefs.css", tokens = "styles/sheets.tokens");
+pub const PREFS: Sheet = sheet!("../styles/prefs.css");
 /// Browser views.
-pub const BROWSER: Sheet = sheet!("../styles/browser.css", tokens = "styles/sheets.tokens");
+pub const BROWSER: Sheet = sheet!("../styles/browser.css");
 /// The data grid.
-pub const GRID: Sheet = sheet!("../styles/grid.css", tokens = "styles/sheets.tokens");
+pub const GRID: Sheet = sheet!("../styles/grid.css");
 /// Form controls.
-pub const CONTROLS: Sheet = sheet!("../styles/controls.css", tokens = "styles/sheets.tokens");
+pub const CONTROLS: Sheet = sheet!("../styles/controls.css");
 /// Scoped dialogs and forms.
-pub const DIALOG: Sheet = sheet!("../styles/dialog.css", tokens = "styles/sheets.tokens");
+pub const DIALOG: Sheet = sheet!("../styles/dialog.css");
 /// Split views.
-pub const SPLIT: Sheet = sheet!("../styles/split.css", tokens = "styles/sheets.tokens");
+pub const SPLIT: Sheet = sheet!("../styles/split.css");
 /// Caret-anchored completion lists.
-pub const COMPLETION: Sheet = sheet!("../styles/completion.css", tokens = "styles/sheets.tokens");
+pub const COMPLETION: Sheet = sheet!("../styles/completion.css");
 /// Tabs, toolbars, breadcrumbs, pagers and status bars.
-pub const CHROME_CONTROLS: Sheet =
-	sheet!("../styles/chrome-controls.css", tokens = "styles/sheets.tokens");
+pub const CHROME_CONTROLS: Sheet = sheet!("../styles/chrome-controls.css");
 /// Sortable virtual tables.
-pub const TABLE: Sheet = sheet!("../styles/table.css", tokens = "styles/sheets.tokens");
+pub const TABLE: Sheet = sheet!("../styles/table.css");
 /// Meters.
-pub const METER: Sheet = sheet!("../styles/meter.css", tokens = "styles/sheets.tokens");
+pub const METER: Sheet = sheet!("../styles/meter.css");
 /// JSON value trees.
-pub const JSON_TREE: Sheet = sheet!("../styles/json-tree.css", tokens = "styles/sheets.tokens");
+pub const JSON_TREE: Sheet = sheet!("../styles/json-tree.css");
 /// Decks of cards stacked in depth.
-pub const CARD_STACK: Sheet = sheet!("../styles/card-stack.css", tokens = "styles/sheets.tokens");
+pub const CARD_STACK: Sheet = sheet!("../styles/card-stack.css");
 
 /// The widget sheets in cascade order, after a theme's skins
 /// ([`crate::install`]).

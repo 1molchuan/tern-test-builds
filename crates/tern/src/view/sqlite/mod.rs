@@ -241,7 +241,7 @@ struct ReadChip {
 	/// When the chip showed (document ms), while it shows.
 	shown:    Option<f64>,
 	/// Progress permille (`0..=1000`).
-	permille: u64,
+	permille: u16,
 }
 
 /// A lifecycle or area job in flight.
@@ -590,60 +590,23 @@ fn conn_target(block: &SqliteBlock) -> stencil_db::sqlite::conn::Target {
 	}
 }
 
-pub(super) const SHEET: stencil_ui::Sheet =
-	stencil_ui::sheet!("sqlite.css", "../../../styles/sqlite.css", tokens = "styles/sheets.tokens");
-const BROWSE: stencil_ui::Sheet = stencil_ui::sheet!(
-	"sqlite-browse.css",
-	"../../../styles/sqlite-browse.css",
-	tokens = "styles/sheets.tokens"
-);
-const CELL: stencil_ui::Sheet = stencil_ui::sheet!(
-	"sqlite-cell.css",
-	"../../../styles/sqlite-cell.css",
-	tokens = "styles/sheets.tokens"
-);
-const COLUMNS: stencil_ui::Sheet = stencil_ui::sheet!(
-	"sqlite-columns.css",
-	"../../../styles/sqlite-columns.css",
-	tokens = "styles/sheets.tokens"
-);
-const DIALOGS: stencil_ui::Sheet = stencil_ui::sheet!(
-	"sqlite-dialogs.css",
-	"../../../styles/sqlite-dialogs.css",
-	tokens = "styles/sheets.tokens"
-);
-const EXECUTE: stencil_ui::Sheet = stencil_ui::sheet!(
-	"sqlite-execute.css",
-	"../../../styles/sqlite-execute.css",
-	tokens = "styles/sheets.tokens"
-);
-const PHONE: stencil_ui::Sheet = stencil_ui::sheet!(
-	"sqlite-phone.css",
-	"../../../styles/sqlite-phone.css",
-	tokens = "styles/sheets.tokens"
-);
-const QUERY: stencil_ui::Sheet = stencil_ui::sheet!(
-	"sqlite-phone-query.css",
-	"../../../styles/sqlite-phone-query.css",
-	tokens = "styles/sheets.tokens"
-);
+pub(super) const SHEET: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/sqlite.css");
+const BROWSE: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/sqlite-browse.css");
+const CELL: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/sqlite-cell.css");
+const COLUMNS: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/sqlite-columns.css");
+const DIALOGS: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/sqlite-dialogs.css");
+const EXECUTE: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/sqlite-execute.css");
+const PHONE: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/sqlite-phone.css");
+const QUERY: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/sqlite-phone-query.css");
 
 pub(super) const SKINS: &[stencil_ui::Sheet] = &[
 	BROWSE,
 	CELL,
-	stencil_ui::sheet!(
-		"sqlite-plot.css",
-		"../../../styles/sqlite-plot.css",
-		tokens = "styles/sheets.tokens"
-	),
+	stencil_ui::sheet!("../../../styles/sqlite-plot.css"),
 	COLUMNS,
 	DIALOGS,
 	EXECUTE,
-	stencil_ui::sheet!(
-		"sqlite-structure.css",
-		"../../../styles/sqlite-structure.css",
-		tokens = "styles/sheets.tokens"
-	),
+	stencil_ui::sheet!("../../../styles/sqlite-structure.css"),
 	super::block_pill::BLOCK_PILL,
 	PHONE,
 	QUERY,
@@ -704,8 +667,7 @@ struct SqlitePaneProps {
 	offered_areas:    &'static [Area],
 	area:             Area,
 	read_on:          bool,
-	read_share:       f64,
-	read_pct:         u64,
+	read_permille:    u16,
 	can_undo:         bool,
 	can_revert:       bool,
 	can_write:        bool,
@@ -834,8 +796,6 @@ impl RetainedComponent for SqlitePane {
 		let write_kbds = Kbds::default().keys(&["⌘", "S"]);
 
 		let noted = !matches!(p.state_card, StateCardKind::None);
-		let sheet_style = format!("--sq-sheet-w: {}px;", p.sheet_width);
-		let read_fill_style = format!("--v: {};", p.read_share);
 		let dir = p.dir.as_str();
 		let name = p.name.as_str();
 		let loc_title = p.loc_title.as_str();
@@ -845,8 +805,9 @@ impl RetainedComponent for SqlitePane {
 		let mem_on = p.mem_on;
 		let data_file = p.data_file;
 		let read_on = p.read_on;
-		let read_pct_str = p.read_pct.to_string();
-		let read_pct_lbl = format!("{}%", p.read_pct);
+		let read_pct = p.read_permille / 10;
+		let read_pct_str = read_pct.to_string();
+		let read_pct_lbl = format!("{read_pct}%");
 		let can_undo = p.can_undo;
 		let can_revert = p.can_revert;
 		let can_write = p.can_write;
@@ -864,7 +825,7 @@ impl RetainedComponent for SqlitePane {
 				class:noted={noted}
 				role="region"
 				aria-label={root_aria}
-				style={sheet_style}
+				style:--sq-sheet-w={Length::Px(f32::from(p.sheet_width))}
 				tabindex="-1"
 				on:pointerdown={move |doc, ev| {
 					let secondary = ev.button == PointerButton::Secondary
@@ -912,7 +873,7 @@ impl RetainedComponent for SqlitePane {
 						aria-label={tr!("sqlite.database.reading").into_owned()}
 						title={tr!("sqlite.database.reading_the_whole_file").into_owned()}>
 						<span class="sq-read-t">{tr!("sqlite.database.reading")}</span>
-						<span class="sq-read-bar"><span class="sq-read-fill" style={read_fill_style}/></span>
+						<span class="sq-read-bar"><span class="sq-read-fill" style:--v={f32::from(p.read_permille) / 1000.0}/></span>
 						<span class="sq-read-n">{read_pct_lbl}</span>
 					</span>
 					<span class="sq-acts sq-hbs" on:pointerdown={|_, ev| ev.stop()}>
@@ -2390,8 +2351,6 @@ fn sync_chrome(ui: &mut Document, view: &SqliteView, block: &SqliteBlock) {
 			StateCardKind::Unhosted { title: title.clone(), detail: detail.clone() }
 		},
 	};
-	#[expect(clippy::cast_precision_loss, reason = "a permille")]
-	let read_share = view.read.permille as f64 / 1000.0;
 	let props = SqlitePaneProps {
 		dir,
 		name: name.clone(),
@@ -2407,8 +2366,7 @@ fn sync_chrome(ui: &mut Document, view: &SqliteView, block: &SqliteBlock) {
 		offered_areas: areas(view),
 		area: block.area,
 		read_on: view.read.shown.is_some(),
-		read_share,
-		read_pct: view.read.permille / 10,
+		read_permille: view.read.permille,
 		can_undo: open && status.can_undo && !busy,
 		can_revert: open && status.dirty && !busy,
 		can_write: open && status.dirty && !status.read_only && !busy,

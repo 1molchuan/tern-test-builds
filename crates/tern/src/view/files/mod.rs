@@ -95,10 +95,8 @@ use crate::{
 	settings::{DEFAULT_TREE_WIDTH, MAX_TREE_WIDTH, MIN_TREE_WIDTH},
 };
 
-pub(in crate::view) const FILES: Sheet =
-	sheet!("files.css", "../../../styles/files.css", tokens = "styles/sheets.tokens");
-const LAYOUT: Sheet =
-	sheet!("files-layout.css", "../../../styles/files-layout.css", tokens = "styles/sheets.tokens");
+pub(in crate::view) const FILES: Sheet = sheet!("../../../styles/files.css", effects);
+const LAYOUT: Sheet = sheet!("../../../styles/files-layout.css");
 
 /// The stage owns delivery while switching between desktop and phone.
 /// Folder I/O still starts only on first show.
@@ -285,7 +283,7 @@ impl RetainedComponent for FilesPane {
 				class:t-refs={head.tab == FilesTab::Refs}
 				aria-label={stencil_i18n::tr!("files_carly.files_mod.files")}>
 				<header class="ft-head" class:pinned={head.pinned}
-					style={format!("--ft-pb:{}", head.plugins.len())}>
+					style:--ft-pb={head.plugins.len()}>
 					<button class="ft-title" type="button" disabled={(!head.in_repo).then_some(true)}
 						title={head.has_root.then_some(head.name.as_str())}
 						on:click={TreeAction::SwitchToggle}>
@@ -373,7 +371,7 @@ impl RetainedComponent for FilesPane {
 							CardProps::None => {},
 							CardProps::Loading => {
 								for (idx, w) in [46.0f32, 62.0, 38.0, 55.0, 70.0, 42.0].into_iter().enumerate(), key = idx {
-									<div class="ft-skel" style={format!("--w:{w}%")}>
+									<div class="ft-skel" style:--w={Length::Percent(w)}>
 										<span class="sk-ic"/><span class="sk-l"/>
 									</div>
 								}

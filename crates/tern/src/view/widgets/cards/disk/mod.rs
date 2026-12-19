@@ -271,7 +271,7 @@ impl Card for DiskCard {
 					</div>
 					<div class="wgc-disk-gauge">
 						<div class="wgc-meter" data-level={level(usage)}>
-							<span class="wgc-fill" style={format!("--v:{}", fill_share(usage))}/>
+							<span class="wgc-fill" style:--v={fill_share(usage)}/>
 						</div>
 						<div class="wgc-disk-legend">
 							<span><span class="wgc-disk-n">{units::size(used)}</span>{tr!("widgets.disk.used")}</span>
@@ -322,7 +322,7 @@ impl Card for DiskCard {
 										<span class="wgc-disk-tag">{if v.read_only { tr!("widgets.disk.read_only") } else { tr!("widgets.disk.external") }}</span>
 									}
 									<span class="wgc-meter wgc-disk-vbar" data-level={if v.read_only { None } else { level(used) }}>
-										<span class="wgc-fill" style={format!("--v:{}", fill_share(used))}/>
+										<span class="wgc-fill" style:--v={fill_share(used)}/>
 									</span>
 									<span class="wgc-v">{units::size(v.free)}</span>
 								</div>

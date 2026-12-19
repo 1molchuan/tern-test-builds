@@ -28,8 +28,7 @@ pub use self::diagram::*;
 /// The palette drawings draw in (`--fig-*` on `:root`, from the kit's
 /// tokens) and mermaid diagrams' fallback and waiting states (`.mmd`):
 /// added after kit's widget sheets, before the app's.
-pub const SHEET: Sheet =
-	sheet!("mermaid.css", "../styles/mermaid.css", tokens = "styles/sheets.tokens");
+pub const SHEET: Sheet = sheet!("../styles/mermaid.css");
 
 /// Registers diagram layouts for headless frames and diagram and figure
 /// geometry for offscreen captures; later calls do nothing.

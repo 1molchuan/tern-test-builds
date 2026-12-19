@@ -71,8 +71,7 @@ pub struct View {
 /// end.
 const ARRIVE_MS: f64 = 1600.0;
 
-const UPDATE: Sheet =
-	sheet!("update.css", "../../styles/update.css", tokens = "styles/sheets.tokens");
+const UPDATE: Sheet = sheet!("../../styles/update.css", effects);
 
 pub(in crate::view) fn install(app: &mut Tern) {
 	let owner = app.stage.root();

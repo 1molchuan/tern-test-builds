@@ -57,11 +57,8 @@ use super::{
 	touch::{self, Haptic},
 };
 
-pub(in crate::view) const SHEET: stencil_ui::Sheet = stencil_ui::sheet!(
-	"phone-sheet.css",
-	"../../styles/phone-sheet.css",
-	tokens = "styles/sheets.tokens"
-);
+pub(in crate::view) const SHEET: stencil_ui::Sheet =
+	stencil_ui::sheet!("../../styles/phone-sheet.css");
 
 /// The scrim lives with the presentation slot, not the current page.
 /// Its layer rank is renewed with the dialog on each presentation.
@@ -987,8 +984,7 @@ fn measure(app: &mut Tern) {
 	let shown = o.geom.shown();
 	if (shown - was).abs() >= 0.5 {
 		let html = ui.root();
-		ui.style(html)
-			.var("--ps-mid", format!("{shown}px").as_str());
+		ui.style(html).var("--ps-mid", Length::Px(shown));
 	}
 }
 

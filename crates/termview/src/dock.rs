@@ -1,7 +1,23 @@
 //! The live surface's dock: its seat over a slot, how the blocks lie under it
 //! ([`Docked`]) and the scroll edge on what runs on under it ([`Rise`]).
 
+use stencil_ui::css::{
+	self, Calc, ColorStop, CssBox, FilterFn, Image, LinearDirection, LinearGradient, Rgba, Value,
+};
+
 use super::*;
+
+/// The last scroll edge drawn, in px above the blocks' end and alpha
+/// fractions. Only the mask moves while the rows ease.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Edge {
+	top:   f32,
+	row:   f32,
+	kept:  f32,
+	floor: f32,
+	sunk:  f32,
+	blur:  Option<[f32; 2]>,
+}
 
 impl Grid {
 	/// `.tv-dock`: the live surface's `dock` region mounts here, pinned to
@@ -272,31 +288,31 @@ impl Grid {
 		Docked { h: dock, under, fade: fade.min(under), floor, bare, docking, cut }
 	}
 
+	/// Keep the inset on the blocks themselves: a changing custom property
+	/// here would propagate to every message in the transcript.
+	pub(super) fn place_blocks(&self, ui: &mut Document, docked: Docked, padding: f32) {
+		ui.style(self.surfaces.blocks_el)
+			.set(P::Bottom, docked.h - docked.under + docked.cut + padding);
+	}
+
 	/// Ends the blocks `docked.under` px under the dock's top edge, draws
 	/// the scroll edge on them (its rows easing to their new height, at once
 	/// for a first dock), and places the scrollbar's track and the back pill
 	/// for dock `docked`.
 	pub(super) fn dock_styles(&mut self, ui: &mut Document, docked: Docked) {
-		let Docked { h: dock, under, cut, .. } = docked;
-		let bottom = format!("calc({}px + var(--tv-py, 0px))", dock - under + cut);
-		ui.style(self.surfaces.blocks_el).text(P::Bottom, &bottom);
+		self.place_blocks(ui, docked, self.options.padding.y);
 		let at_once = self.dock.docked.is_none();
 		self.dock.rise.toward(docked.rows(), ui.now, at_once);
 		self.edge_styles(ui, docked);
-		// The scrollbar's track ends above the dock, floating or flush, as a
-		// chat's ends above its composer; the empty value falls back to the
-		// sheet's.
-		let bar = if dock + cut > 0.0 {
-			format!("calc({}px + var(--tv-py, 0px) + var(--tv-bar-end))", dock + cut)
-		} else {
-			String::new()
-		};
-		ui.style(self.track.bar).text(P::Bottom, &bar);
-		ui.style(self.pill.el)
-			.var("--tv-dock-h", Length::Px(dock + cut));
+		// A track lifted above the dock (floating or flush) clears the dock
+		// instead of the pane's bottom corner.
+		let lift = docked.h + docked.cut;
+		ui.toggle_class(self.track.bar, "docked", lift > 0.0);
+		ui.style(self.track.bar)
+			.var("--tv-dock-h", Length::Px(lift));
+		ui.style(self.pill.el).var("--tv-dock-h", Length::Px(lift));
 		if let Some(inline) = &self.fingers.inline {
-			ui.style(inline.step)
-				.var("--tv-dock-h", Length::Px(dock + cut));
+			ui.style(inline.step).var("--tv-dock-h", Length::Px(lift));
 		}
 	}
 
@@ -304,26 +320,47 @@ impl Grid {
 	/// risen by now ([`Docked::edge`]), while content runs on under the dock
 	/// ([`Grid::sync_edge`]); clears it otherwise.
 	fn edge_styles(&mut self, ui: &mut Document, docked: Docked) {
-		let edge = if self.dock.edged {
-			docked.edge(self.dock.rise.at(ui.now))
-		} else {
-			<(String, String)>::default()
-		};
-		if edge == self.dock.edge {
+		let edge =
+			(self.dock.edged && docked.fade > 0.0).then(|| docked.edge(self.dock.rise.at(ui.now)));
+		let old = self.dock.edge;
+		if edge == old {
 			return;
 		}
-		ui.style(self.surfaces.blocks_el)
-			.text(P::MaskImage, &edge.0)
-			.text(P::Filter, &edge.1);
+		let mut style = ui.style(self.surfaces.blocks_el);
+		if let Some(e) = edge {
+			style.set(
+				P::MaskImage,
+				gradient([stop(1.0, e.top), stop(e.kept, e.row), stop(e.sunk, e.floor), ColorStop {
+					color:    Rgba::TRANSPARENT,
+					position: None,
+				}]),
+			);
+		} else {
+			style.clear(P::MaskImage);
+		}
+		let blur = edge.and_then(|e| e.blur);
+		if blur != old.and_then(|e| e.blur) {
+			if let Some([start, end]) = blur
+				&& let Some((id, _)) = css::filter_fn("variable-blur")
+			{
+				let mask = gradient([stop(0.0, start), stop(1.0, end)]);
+				let args = [Value::Length(Length::Px(EDGE_BLUR)), mask];
+				style.set(P::Filter, FilterFn::Registered { id, args: args.into() });
+			} else {
+				style.clear(P::Filter);
+			}
+		}
 		// Recorded as a fragment the blocks draw into a canvas of their own,
 		// which the edge's mask and blur apply to as it composites: a change
 		// redraws its tile there instead of the whole edge layer.
-		let retention = if !edge.0.is_empty() || !edge.1.is_empty() {
-			Retention::FRAGMENT
-		} else {
-			Retention::NONE
-		};
-		ui.set_retention(self.surfaces.blocks_el, retention);
+		if edge.is_some() != old.is_some() {
+			let retention = if edge.is_some() {
+				Retention::FRAGMENT
+			} else {
+				Retention::NONE
+			};
+			ui.set_retention(self.surfaces.blocks_el, retention);
+		}
 		self.dock.edge = edge;
 	}
 
@@ -388,15 +425,12 @@ impl Docked {
 	/// rows the blur starts at the floor; without floating rows the blocks
 	/// only fade across the dock's clear top. Both draw on the blocks
 	/// themselves, so they show on what runs on under the dock and on
-	/// nothing else; empty without an underlap.
+	/// nothing else. Called only with a positive fade.
 	///
 	/// Only the mask eases: it applies as the blocks' canvas composites
 	/// ([`Grid::edge_styles`]). The blur takes the rows' new height at once,
 	/// as a new one filters its band of the canvas again.
-	fn edge(self, rows: f32) -> (String, String) {
-		if self.fade <= 0.0 {
-			return (String::new(), String::new());
-		}
+	fn edge(self, rows: f32) -> Edge {
 		let floor = self.under - self.floor;
 		let sunk = if self.docking == Docking::Floating {
 			SINK_FLOOR
@@ -404,27 +438,13 @@ impl Docked {
 			0.0
 		};
 		let (row, risen) = self.risen(rows);
-		let kept = (SINK_ROW - sunk).mul_add(risen, sunk) * 100.0;
-		let mask = format!(
-			"linear-gradient(180deg,#000 {},rgb(0 0 0/{kept}%) {},rgb(0 0 0/{}%) {},transparent)",
-			above(row + self.fade),
-			above(row),
-			sunk * 100.0,
-			above(floor),
-		);
-		let (row, risen) = self.risen(self.bare_rows());
+		let kept = (SINK_ROW - sunk).mul_add(risen, sunk);
+		let (bare, risen) = self.risen(self.bare_rows());
 		let mix = |idle: f32, rows: f32| (rows - idle).mul_add(risen, idle);
-		let start = mix(floor, row);
-		let filter = if start > 0.0 {
-			format!(
-				"variable-blur({EDGE_BLUR}px,linear-gradient(180deg,transparent {},#000 {}))",
-				above(start),
-				above(mix(2.0f32.mul_add(-self.fade, floor), floor)),
-			)
-		} else {
-			String::new()
-		};
-		(mask, filter)
+		let start = mix(floor, bare);
+		let blur =
+			(start > 0.0).then(|| [start, mix(2.0f32.mul_add(-self.fade, floor), floor).max(0.0)]);
+		Edge { top: row + self.fade, row, kept, floor, sunk, blur }
 	}
 
 	/// How tall the rows from the first bare one down to the floor are (0:
@@ -453,13 +473,31 @@ impl Seat {
 	}
 }
 
+/// A vertical alpha gradient for the blocks' mask or their variable blur.
+fn gradient<const N: usize>(stops: [ColorStop; N]) -> Value {
+	Value::Images(
+		[Image::Linear(LinearGradient {
+			interpolation: css::GradientInterpolation::Srgb,
+			direction:     LinearDirection::Angle(180.0),
+			stops:         stops.into(),
+			repeating:     false,
+		})]
+		.into(),
+	)
+}
+
 /// A gradient stop `up` px above the end of the box it spans.
-fn above(up: f32) -> String {
-	if up > 0.0 {
-		format!("calc(100% - {up}px)")
+fn stop(alpha: f32, up: f32) -> ColorStop {
+	let end = Length::Percent(100.0);
+	let at = if up > 0.0 {
+		Length::Calc(CssBox::new(Calc::Difference(
+			CssBox::new(Calc::Leaf(end)),
+			CssBox::new(Calc::Leaf(Length::Px(up))),
+		)))
 	} else {
-		String::from("100%")
-	}
+		end
+	};
+	ColorStop { color: Rgba::BLACK.with_alpha(alpha), position: Some(at) }
 }
 
 impl Rise {

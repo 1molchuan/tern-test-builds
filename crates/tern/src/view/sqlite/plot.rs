@@ -332,13 +332,13 @@ impl RetainedComponent for PlotChart {
 				<div ref={&mut band} class="sq-pl-band"/>
 				<div class="sq-pl-legend" class:on={p.show_legend}>
 					for (i, lg) in p.legend.iter().enumerate(), key = i {
-						<span class="sq-pl-lg"><i class="sq-pl-dot" style={format!("--c:{}", lg.color)}/>{lg.label.as_str()}</span>
+						<span class="sq-pl-lg"><i class="sq-pl-dot" style:--c={&lg.color}/>{lg.label.as_str()}</span>
 					}
 				</div>
 				<div ref={&mut readout} class="sq-pl-readout" class:on={p.readout.is_some()} role="status">
 					if let Some(rd) = &p.readout {
 						<span class="sq-pl-rd">
-							<i class="sq-pl-dot" style={format!("--c:{}", rd.color)}/>
+							<i class="sq-pl-dot" style:--c={&rd.color}/>
 							<b>{rd.series.clone()}</b>
 							<span>{rd.coords.clone()}</span>
 							<span class="sq-pl-rn">{rd.row_label.clone()}</span>
@@ -381,10 +381,8 @@ struct PlotColumnRowProps {
 	ty:          ColumnType,
 	is_x:        bool,
 	has_other_x: bool,
-	y1_on:       bool,
-	y1_color:    String,
-	y2_on:       bool,
-	y2_color:    String,
+	y1_color:    Option<String>,
+	y2_color:    Option<String>,
 }
 
 impl PlotColumnRowProps {
@@ -398,10 +396,8 @@ impl PlotColumnRowProps {
 			ty: col.ty,
 			is_x,
 			has_other_x: has_x && !is_x,
-			y1_on: y1.is_some(),
-			y1_color: y1.map_or_default(|s| s.color.clone()),
-			y2_on: y2.is_some(),
-			y2_color: y2.map_or_default(|s| s.color.clone()),
+			y1_color: y1.map(|s| s.color.clone()),
+			y2_color: y2.map(|s| s.color.clone()),
 		}
 	}
 }
@@ -441,7 +437,7 @@ impl RetainedComponent for PlotColumnRow {
 		let n_y2_t = p.name.clone();
 		let n_y2_c = p.name.clone();
 		ui!(patch doc, root =>
-			<div class="sq-pl-row" role="row" style={format!("--i:{}", p.index)}>
+			<div class="sq-pl-row" role="row" style:--i={p.index}>
 				<span class="sq-pl-name" role="cell" title={p.name.clone()}>
 					<span class="sq-pl-n">{p.name.clone()}</span>
 					<Chip props={chip}/>
@@ -455,10 +451,9 @@ impl RetainedComponent for PlotColumnRow {
 				</span>
 				<span class="sq-pl-c" role="cell">
 					if numeric {
-						<span class="sq-pl-y" class:on={p.y1_on}
-							style={if p.y1_on { format!("--c:{}", p.y1_color) } else { String::new() }}>
+						<span class="sq-pl-y" class:on={p.y1_color.is_some()} style:--c={p.y1_color.as_deref()}>
 							<button class="sq-pl-tg" role="checkbox"
-								aria-checked={if p.y1_on { "true" } else { "false" }}
+								aria-checked={if p.y1_color.is_some() { "true" } else { "false" }}
 								aria-label={format!("Y1: {}", p.name)}
 								title={tr!("sqlite.plot.plot_name_on_axis_name", name = stencil_i18n::Arg::display(&p.name), axis_name = stencil_i18n::Arg::display(&"Y1"))}
 								on:click={PlotAct::ToggleY(YAxis::Y1, n_y1_t)}><i:check/></button>
@@ -471,10 +466,9 @@ impl RetainedComponent for PlotColumnRow {
 				</span>
 				<span class="sq-pl-c" role="cell">
 					if numeric {
-						<span class="sq-pl-y" class:on={p.y2_on}
-							style={if p.y2_on { format!("--c:{}", p.y2_color) } else { String::new() }}>
+						<span class="sq-pl-y" class:on={p.y2_color.is_some()} style:--c={p.y2_color.as_deref()}>
 							<button class="sq-pl-tg" role="checkbox"
-								aria-checked={if p.y2_on { "true" } else { "false" }}
+								aria-checked={if p.y2_color.is_some() { "true" } else { "false" }}
 								aria-label={format!("Y2: {}", p.name)}
 								title={tr!("sqlite.plot.plot_name_on_axis_name", name = stencil_i18n::Arg::display(&p.name), axis_name = stencil_i18n::Arg::display(&"Y2"))}
 								on:click={PlotAct::ToggleY(YAxis::Y2, n_y2_t)}><i:check/></button>

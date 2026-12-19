@@ -412,7 +412,7 @@ fn query(app: &mut Tern, id: u64, op: Op, then: impl FnOnce(&mut Tern, u64, Repl
 }
 
 /// `done` of `total` in thousandths (unknown or empty totals: 0).
-pub(super) fn permille(done: u64, total: Option<u64>) -> u64 {
+pub(super) fn permille(done: u64, total: Option<u64>) -> u16 {
 	match total {
 		Some(total) if total > 0 => (u128::from(done.min(total)) * 1000 / u128::from(total))
 			.try_into()
@@ -429,7 +429,7 @@ enum JobAct {
 #[derive(Clone, PartialEq, Eq)]
 struct JobStripProps {
 	title:     String,
-	permille:  Option<u64>,
+	permille:  Option<u16>,
 	show_stop: bool,
 }
 
@@ -468,16 +468,13 @@ impl RetainedComponent for JobStrip {
 		state.dirty = false;
 		let p = &state.props;
 		let unknown = p.permille.is_none();
-		let fill_style = p
-			.permille
-			.map_or_default(|v| format!("--v:{}.{:03}", v / 1000, v % 1000));
 		let count = p.permille.map_or_default(|v| format!("{}%", v / 10));
 		let hidden = (!p.show_stop).then_some("");
 		ui!(patch doc, root =>
 			<div class="sq-job" class:unknown={unknown} role="status" aria-live="polite">
 				<span class="sq-job-t">{p.title.clone()}</span>
 				<div class="sq-job-bar" role="progressbar" aria-label={p.title.clone()}>
-					<div class="sq-job-fill" style={fill_style}/>
+					<div class="sq-job-fill" style:--v={p.permille.map(|v| f32::from(v) / 1000.0)}/>
 				</div>
 				<span class="sq-job-n">{count}</span>
 				<button class="btn sm ghost sq-job-stop" hidden={hidden}
@@ -504,7 +501,7 @@ struct Job {
 	/// Its own small dialog, when no dialog was open to hold the strip.
 	own:    Option<DialogHandle>,
 	/// The permille shown.
-	shown:  Option<u64>,
+	shown:  Option<u16>,
 }
 
 /// Stop: block `id`'s engine gives up on the job running (it answers once

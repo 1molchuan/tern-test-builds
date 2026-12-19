@@ -41,8 +41,7 @@ use super::popover::show_overlay;
 pub const TOOLTIP_HOST: &str = "kit-tooltip";
 
 /// The [`TooltipNote`] component sheet (`:host`/`::part`).
-pub const TOOLTIP_SHEET: Sheet =
-	sheet!("tooltip.css", "../../styles/tooltip.css", tokens = "styles/sheets.tokens");
+pub const TOOLTIP_SHEET: Sheet = sheet!("../../styles/tooltip.css");
 
 /// A tooltip's retained host: [`TOOLTIP_SHEET`] styles it
 /// through its `data-component` identity.

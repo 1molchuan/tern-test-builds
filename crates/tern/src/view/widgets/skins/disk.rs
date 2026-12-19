@@ -19,7 +19,7 @@ use std::f64::consts::TAU;
 
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{SvgElement, Tag};
+use stencil_ui::{InlineStyle, SvgElement, Tag};
 
 use super::{
 	super::{
@@ -86,7 +86,7 @@ fn free_space(free: u64, share: f64) -> Vec<El> {
 			reading("wg-disk-num", figure, BYTES_MAX),
 			reading("wg-disk-unit", unit, "MB"),
 			El::span("wg-disk-word").text(tr!("widgets.skins_disk.free")),
-			El::span("wg-disk-track").kid(El::span("wg-disk-fill").style(width(share))),
+			El::span("wg-disk-track").kid(fill(share)),
 		]),
 	]
 }
@@ -97,10 +97,7 @@ fn capsule(share: f64) -> Vec<El> {
 	vec![
 		El::span("wg-disk-capsule")
 			.attr("aria-hidden", "true")
-			.kids([
-				El::span("wg-disk-shell").kid(El::span("wg-disk-fill").style(width(share))),
-				El::span("wg-disk-nub"),
-			]),
+			.kids([El::span("wg-disk-shell").kid(fill(share)), El::span("wg-disk-nub")]),
 		used(share),
 	]
 }
@@ -182,9 +179,8 @@ fn percent(share: f64) -> String {
 	format!("{:.0}%", share * 100.0)
 }
 
-/// A fill's inline width for `share`.
-fn width(share: f64) -> String {
-	format!("--v: {:.3}", share.clamp(0.0, 1.0))
+fn fill(share: f64) -> El {
+	El::span("wg-disk-fill").style(InlineStyle::new().with_var("--v", super::gauge(share)))
 }
 
 /// An SVG number, short.

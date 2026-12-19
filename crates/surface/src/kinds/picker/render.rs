@@ -910,25 +910,7 @@ fn draw_colhead(ui: &mut Document, colhead: NodeId, columns: &[Column]) {
 			facts_out
 		},
 	};
-	let heads = columns
-		.iter()
-		.enumerate()
-		.map(|(i, c)| ((c.id.clone(), i, c.fmt.class()), c.head.as_str()));
-	let heads = view::keyed_rows(ui, facts, heads, |doc, _| doc.create(Tag::Span));
-	for (i, (h, head)) in heads.into_iter().enumerate() {
-		ui.add_class(h, "pk-fact");
-		ui.add_class(h, "pk-fh");
-		ui.add_class(h, &format!("c{i}"));
-		if let Some(fmt) = columns
-			.get(i)
-			.map(|c| c.fmt.class())
-			.filter(|f| !f.is_empty())
-		{
-			ui.add_class(h, fmt);
-		}
-		ui.style(h).text(P::Width, &format!("var(--pk-w{i})"));
-		ui.set_text(h, head);
-	}
+	draw_fact_heads(ui, facts, columns);
 }
 
 /// The sheet's keyed lists as last drawn ([`view::keyed_children`]).
@@ -1810,10 +1792,7 @@ fn draw_strip(
 			if part == "lbl" {
 				text::render(ui, node, &c.text("label"));
 			} else if let Some(dot) = c.str("dot") {
-				ui.style(node).text(
-					P::Background,
-					&crate::tokens::fill_color(dot).unwrap_or_else(|| "var(--t3)".to_owned()),
-				);
+				fill_chip_dot(ui, node, dot);
 			}
 		}
 	}

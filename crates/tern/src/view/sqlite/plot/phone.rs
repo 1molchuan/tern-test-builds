@@ -23,7 +23,7 @@ use stencil_db::sqlite::project::{LineStyle, PointShape};
 use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Document, NodeId, PointerButton, RetainedComponent, Tag, ui};
+use stencil_ui::{Document, NodeId, PointerButton, RetainedComponent, Tag, css::Length, ui};
 
 use super::{
 	PlotView, Toggle,
@@ -271,8 +271,6 @@ fn render_page(
 struct PlotChipCol {
 	index: Option<usize>,
 	name:  String,
-	on:    bool,
-	y2:    bool,
 	axis:  YAxis,
 	color: Option<String>,
 }
@@ -310,11 +308,18 @@ impl RetainedComponent for PlotChips {
 
 	fn patch(doc: &mut Document, root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
 		// A tapped series moves to the start of the row. Reveal it there.
-		let mut active = state.cols.iter().filter(|c| c.on).map(|c| c.index);
-		if !active
-			.by_ref()
-			.eq(props.cols.iter().filter(|c| c.on).map(|c| c.index))
-		{
+		let mut active = state
+			.cols
+			.iter()
+			.filter(|c| c.color.is_some())
+			.map(|c| c.index);
+		if !active.by_ref().eq(
+			props
+				.cols
+				.iter()
+				.filter(|c| c.color.is_some())
+				.map(|c| c.index),
+		) {
 			doc.scroll_to(root, 0.0, 0.0, stencil_ui::ScrollBehavior::Smooth);
 		}
 		*state = props;
@@ -329,10 +334,10 @@ impl RetainedComponent for PlotChips {
 					<span class="sqq-pchip-k">"X"</span><span>{p.x_label.clone()}</span><i:chev/>
 				</button>
 				for (col, axis, name) in p.cols.iter().map(|c| (c, c.axis, c.name.clone())), key = col.index {
-					<button class="sqq-pchip tp-press" class:on={col.on} type="button" role="switch"
-						aria-checked={if col.on { "true" } else { "false" }}
+					<button class="sqq-pchip tp-press" class:on={col.color.is_some()} type="button" role="switch"
+						aria-checked={if col.color.is_some() { "true" } else { "false" }}
 						data-key={format!("y-{}", col.name)}
-						style={col.color.as_ref().map_or_default(|c| format!("--c:{c}"))}
+						style:--c={col.color.as_deref()}
 						on:click={PlotChipsAct::ToggleY(col.axis, col.name.clone())}
 						on:pointerdown={move |doc, ev| {
 							if ev.button == PointerButton::Secondary {
@@ -342,7 +347,7 @@ impl RetainedComponent for PlotChips {
 							}
 						}}>
 						<i class="sqq-pchip-dot" aria-hidden="true"/><span>{col.name.clone()}</span>
-						if col.y2 {
+						if col.axis == YAxis::Y2 {
 							<span class="sqq-pchip-y2">"Y2"</span>
 						}
 					</button>
@@ -391,14 +396,7 @@ fn chips(plot: &PlotView) -> PlotChipsProps {
 					s.color.clone()
 				}
 			});
-			PlotChipCol {
-				index: col.index,
-				name: col.name.clone(),
-				on: on.is_some(),
-				y2: y2.is_some(),
-				axis,
-				color,
-			}
+			PlotChipCol { index: col.index, name: col.name.clone(), axis, color }
 		})
 		.collect();
 	PlotChipsProps { x_label, cols: col_props, reset_zoom: plot.zoom != Zoom::default() }
@@ -542,8 +540,12 @@ fn set_kind(app: &mut Tern, id: u64, kind: Kind) {
 
 struct SideMark {
 	series: (YAxis, usize),
-	class:  &'static str,
-	style:  String,
+	x:      Option<f32>,
+	width:  Option<f32>,
+}
+
+fn percent(value: f32) -> Length {
+	Length::Percent((value * 100.0).round_ties_even() / 100.0)
 }
 
 struct SideRowItem {
@@ -556,8 +558,11 @@ struct SideRowItem {
 
 #[derive(Default)]
 struct PlotSideProps {
-	empty: bool,
-	rows:  Vec<SideRowItem>,
+	empty:     bool,
+	kind:      Kind,
+	y1_colors: Vec<String>,
+	y2_colors: Vec<String>,
+	rows:      Vec<SideRowItem>,
 }
 
 struct PlotSide;
@@ -581,6 +586,13 @@ impl RetainedComponent for PlotSide {
 	}
 
 	fn render(doc: &mut Document, root: NodeId, p: &mut Self::State) {
+		let y1_class = match p.kind {
+			Kind::Points => "sqq-pl-pt",
+			Kind::Line => "sqq-pl-pt line",
+			Kind::Stacked => "sqq-pl-bar st",
+			Kind::Bars => "sqq-pl-bar",
+		};
+		let grouped = p.kind == Kind::Bars;
 		ui!(patch doc, root =>
 			<div class="sqq-pl-side" role="img" aria-label={tr!("sqlite.plot_phone.plot")}>
 				if p.empty {
@@ -590,8 +602,12 @@ impl RetainedComponent for PlotSide {
 						<div class="sqq-pl-row" class:held={row.held}>
 							<span class="sqq-pl-lb">{row.label.clone()}</span>
 							<span class="sqq-pl-tr">
-								for mark in &row.marks, key = mark.series {
-									<i class={mark.class} style={mark.style.as_str()}/>
+								for (mark, (axis, k)) in row.marks.iter().map(|m| (m, m.series)), key = mark.series {
+									<i class={if axis == YAxis::Y1 { y1_class } else { "sqq-pl-pt y2" }}
+										style:--c={if axis == YAxis::Y1 { &p.y1_colors[k] } else { &p.y2_colors[k] }}
+										style:--x={mark.x.map(percent)} style:--w={mark.width.map(percent)}
+										style:--k={(grouped && axis == YAxis::Y1).then_some(k)}
+										style:--n={(grouped && axis == YAxis::Y1).then_some(p.y1_colors.len())}/>
 								}
 							</span>
 							<span class="sqq-pl-v">{row.value.clone()}</span>
@@ -605,8 +621,7 @@ impl RetainedComponent for PlotSide {
 
 #[derive(Clone, Default, PartialEq, Eq)]
 struct PlotReadoutProps {
-	shown: bool,
-	row:   usize,
+	row:   Option<usize>,
 	label: String,
 	model: usize,
 	line:  String,
@@ -633,14 +648,9 @@ impl RetainedComponent for PlotReadout {
 	}
 
 	fn render(doc: &mut Document, root: NodeId, p: &mut Self::State) {
-		let style = if p.shown {
-			format!("--row:{}", p.row)
-		} else {
-			String::new()
-		};
 		ui!(patch doc, root =>
-			<div class="sqq-pl-rd" role="status" hidden={!p.shown} style={style}>
-				if p.shown {
+			<div class="sqq-pl-rd" role="status" hidden={p.row.is_none()} style:--row={p.row}>
+				if p.row.is_some() {
 					<div class="sqq-pl-rt">
 						<b>{p.label.clone()}</b>
 						<span>{tr!("sqlite.plot_phone.row_model", model = stencil_i18n::Arg::display(&p.model))}</span>
@@ -659,7 +669,7 @@ fn sideways(plot: &PlotView, bars: bool) -> (PlotSideProps, PlotReadoutProps) {
 		return Default::default();
 	};
 	if data.series.is_empty() {
-		return (PlotSideProps { empty: true, rows: Vec::new() }, PlotReadoutProps::default());
+		return (PlotSideProps { empty: true, ..Default::default() }, PlotReadoutProps::default());
 	}
 	let kind = if plot.settings.stacked_bars && plot.phone.kind == Kind::Bars {
 		Kind::Stacked
@@ -689,40 +699,28 @@ fn sideways(plot: &PlotView, bars: bool) -> (PlotSideProps, PlotReadoutProps) {
 		.map(|(r, label)| {
 			let mut marks = Vec::new();
 			let mut start = 0.0;
-			let n = y1.len().max(1);
 			for (k, s) in y1.iter().enumerate() {
 				let v = s.y[r];
 				if !v.is_finite() {
 					continue;
 				}
 				let w = (v.max(0.0) / m1 * 100.0) as f32;
-				let (class, style) = match kind {
-					Kind::Points | Kind::Line => (
-						if kind == Kind::Line {
-							"sqq-pl-pt line"
-						} else {
-							"sqq-pl-pt"
-						},
-						format!("--c:{};--x:{w:.2}%", s.color),
-					),
+				let (x, width) = match kind {
+					Kind::Points | Kind::Line => (Some(w), None),
 					Kind::Stacked => {
-						let style = format!("--c:{};--x:{start:.2}%;--w:{w:.2}%", s.color);
+						let x = start;
 						start += w;
-						("sqq-pl-bar st", style)
+						(Some(x), Some(w))
 					},
-					Kind::Bars => ("sqq-pl-bar", format!("--c:{};--w:{w:.2}%;--k:{k};--n:{n}", s.color)),
+					Kind::Bars => (None, Some(w)),
 				};
-				marks.push(SideMark { series: (YAxis::Y1, k), class, style });
+				marks.push(SideMark { series: (YAxis::Y1, k), x, width });
 			}
 			for (k, s) in y2.iter().enumerate() {
 				let v = s.y[r];
 				if v.is_finite() {
 					let x = (v.max(0.0) / m2 * 100.0) as f32;
-					marks.push(SideMark {
-						series: (YAxis::Y2, k),
-						class:  "sqq-pl-pt y2",
-						style:  format!("--c:{};--x:{x:.2}%", s.color),
-					});
+					marks.push(SideMark { series: (YAxis::Y2, k), x: Some(x), width: None });
 				}
 			}
 			SideRowItem {
@@ -746,11 +744,18 @@ fn sideways(plot: &PlotView, bars: bool) -> (PlotSideProps, PlotReadoutProps) {
 				.map(|s| format!("{} {}", s.name, chart::format_number(s.y[r], true, [0.0, m1])))
 				.collect::<Vec<_>>()
 				.join(" · ");
-			PlotReadoutProps { shown: true, row: r, label: data.labels[r].clone(), model, line }
+			PlotReadoutProps { row: Some(r), label: data.labels[r].clone(), model, line }
 		},
 		None => PlotReadoutProps::default(),
 	};
-	(PlotSideProps { empty: false, rows }, readout)
+	let side = PlotSideProps {
+		empty: false,
+		kind,
+		y1_colors: y1.iter().map(|s| s.color.clone()).collect(),
+		y2_colors: y2.iter().map(|s| s.color.clone()).collect(),
+		rows,
+	};
+	(side, readout)
 }
 
 /// Search the laid-out rows, snapping to the first or last at the edges.

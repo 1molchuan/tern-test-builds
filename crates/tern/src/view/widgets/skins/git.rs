@@ -108,7 +108,7 @@ fn changes(s: &Summary) -> Vec<El> {
 		let end = (at + share).min(1.0);
 		let el = El::span(format!("wg-git-seg {kind}"))
 			.class_if("z", n == 0)
-			.style(format!("--a: {at:.4}; --b: {end:.4}"));
+			.style(super::clip(at, end));
 		at = end;
 		el
 	});

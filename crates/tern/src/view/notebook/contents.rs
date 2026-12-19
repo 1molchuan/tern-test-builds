@@ -342,7 +342,7 @@ impl RetainedComponent for ContentsPane {
 							class:live={e.live}
 							class:collapsed={e.collapsed}
 							class:caret={e.caret}
-							style={format!("--d:{}", e.depth)}
+							style:--d={e.depth}
 							data-level={e.heading.level.to_string()}
 							aria-level={(e.depth + 1).to_string()}
 							data-i={i.to_string()}

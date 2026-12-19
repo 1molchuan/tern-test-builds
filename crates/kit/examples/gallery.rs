@@ -244,7 +244,7 @@ fn main() {
 		let mut renderer = gfx::Renderer::new(&gpu);
 		let mut doc = Document::new();
 		stencil_kit::install(&mut doc, &[&stencil_theme_geist::GEIST]);
-		doc.add_style(sheet!("gallery.css", "gallery-shapes.css", tokens = "examples/gallery-shapes.tokens"));
+		doc.add_style(sheet!("gallery.css", "gallery-shapes.css"));
 		#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
 		doc.set_viewport(SHAPE_SIZE.0 as f32, SHAPE_SIZE.1 as f32, SCALE);
 		build(&mut doc);
@@ -750,11 +750,11 @@ fn dialog(doc: &mut Document) {
 		</div>
 	);
 	let split = Split::handle(doc, split).expect("window panes");
-	let widths = [62, 88, 74, 91, 55, 80, 67, 85, 72, 60, 90, 77, 58, 83, 70, 64, 92, 75, 81, 69];
+	let widths = [62u8, 88, 74, 91, 55, 80, 67, 85, 72, 60, 90, 77, 58, 83, 70, 64, 92, 75, 81, 69];
 	ui!(retain doc, split.first =>
 		<div class="gx-lines">
 			for (i, width) in widths.into_iter().enumerate(), key = i {
-				<div class="gx-line" style={format!("width:{width}%")}/>
+				<div class="gx-line" style:width={stencil_ui::css::Length::Percent(f32::from(width))}/>
 			}
 		</div>
 	);

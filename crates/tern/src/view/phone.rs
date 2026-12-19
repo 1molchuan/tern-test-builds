@@ -112,20 +112,10 @@ use super::{
 };
 use crate::session::{Pane, hosts::HostState, place::Place};
 
-pub(super) const PHONE: stencil_ui::Sheet =
-	stencil_ui::sheet!("phone.css", "../../styles/phone.css", tokens = "styles/sheets.tokens");
-pub(super) const AGENT: stencil_ui::Sheet = stencil_ui::sheet!(
-	"phone-agent.css",
-	"../../styles/phone-agent.css",
-	tokens = "styles/sheets.tokens"
-);
-const LAYOUT: stencil_ui::Sheet = stencil_ui::sheet!(
-	"phone-layout.css",
-	"../../styles/phone-layout.css",
-	tokens = "styles/sheets.tokens"
-);
-const TOUCH: stencil_ui::Sheet =
-	stencil_ui::sheet!("touch.css", "../../styles/touch.css", tokens = "styles/sheets.tokens");
+pub(super) const PHONE: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/phone.css");
+pub(super) const AGENT: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/phone-agent.css");
+const LAYOUT: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/phone-layout.css", effects);
+const TOUCH: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/touch.css");
 
 pub(in crate::view) fn install(app: &mut Tern) {
 	let win = slot(&app.ui, "tn-ph-win");
@@ -1978,7 +1968,7 @@ fn follow_drag(app: &mut Tern, x: f32, t: f64) {
 	let scale = 1.0 - SHRINK * at;
 	ui.style(win)
 		.set(P::Transform, [Transform::translate_x(at * width), Transform::scale(scale)])
-		.text(P::BorderRadius, &format!("{:.1}px", ROUND * at));
+		.radius(ROUND * at);
 }
 
 /// The pointer let go: a drag settles open or closed (by speed past

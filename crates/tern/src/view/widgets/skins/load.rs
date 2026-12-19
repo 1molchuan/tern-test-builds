@@ -19,7 +19,10 @@ use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
 use stencil_procs::Vitals;
 use stencil_tern_icons::Icon;
-use stencil_ui::{SvgElement, Tag};
+use stencil_ui::{
+	InlineStyle, SvgElement, Tag,
+	css::{Length, Property},
+};
 
 use super::{Cx, Face, StyleDef, reading};
 use crate::{
@@ -149,7 +152,9 @@ fn bars_els([one, five, fifteen]: [f64; 3], cores: usize) -> Vec<El> {
 		};
 		El::span("wg-load-b")
 			.attr("data-level", level(share).unwrap_or(""))
-			.kid(El::span("wg-load-bf").style(format!("height: {pct:.1}%")))
+			.kid(El::span("wg-load-bf").style(
+				InlineStyle::new().with(Property::Height, Length::Percent(super::quantize(pct, 10.0))),
+			))
 	};
 	vec![
 		El::span("wg-load-bars").attr("aria-hidden", "true").kids([
@@ -177,7 +182,12 @@ fn cores_els(one: f64, cores: usize) -> Vec<El> {
 			let lit = cell(index, cells, work);
 			El::span("wg-load-cell")
 				.class_if("void", index >= cells)
-				.kid(El::span("wg-load-cf").style(format!("height: {:.0}%", lit * 100.0)))
+				.kid(
+					El::span("wg-load-cf").style(
+						InlineStyle::new()
+							.with(Property::Height, Length::Percent(super::quantize(lit * 100.0, 1.0))),
+					),
+				)
 		}))
 	});
 	vec![

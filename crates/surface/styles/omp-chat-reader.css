@@ -877,7 +877,7 @@
 	   The intro (`.sf-intro-*` on the regions, the host's pick: `omp-intro()` in glyphs or braille
 	   dots) bursts over the whole pane as the chat opens (the slot's ::after, centered on
 	   the horizon): a wave in its medium with omp's mark large over the composer, landing on the
-	   lockup's mark 0.7s in (where the view measures it: `--sf-mark`, `--sf-sky`), the rest gone by
+	   lockup's mark 0.7s in (where the view measures it: `--sf-mark-*`, `--sf-sky`), the rest gone by
 	   0.9s. The composer takes keys all along. A band of it stays over the horizon (the slot's
 	   ::before: drifting glyph clouds or braille hills), and the lockup's mark keeps the
 	   medium until the first prompt (below). Once a prompt goes, the slot closes and the composer
@@ -950,7 +950,7 @@
 				var(--rd-intro) burst,
 				var(--t1),
 				var(--rd-omp),
-				var(--sf-mark, 0px 120px 52px),
+				var(--sf-mark-x, 0px) var(--sf-mark-y, 120px) var(--sf-mark-w, 52px),
 				calc(var(--tv-dock-h, 0px) / var(--sf-zoom, 1) / 2) var(--sf-sky, 400px)
 			);
 			opacity: 0;

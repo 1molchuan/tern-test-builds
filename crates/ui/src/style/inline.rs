@@ -374,10 +374,13 @@ impl InlineStyle {
 		if css.trim().is_empty() {
 			return self.clear(property);
 		}
-		let mut errors = Vec::new();
-		let declarations =
-			css::parse_inline(&format!("{}:{css}", property.name()), Some(&mut errors));
-		debug_assert!(errors.is_empty(), "invalid {}: {css:?}: {errors:?}", property.name());
+		let declarations = match css::parse_inline_value(property, css) {
+			Ok(declarations) => declarations,
+			Err(error) => {
+				debug_assert!(false, "invalid {}: {css:?}: {error:?}", property.name());
+				return false;
+			},
+		};
 		declarations
 			.into_iter()
 			.fold(false, |changed, d| self.assign(d) | changed)
@@ -388,8 +391,9 @@ impl InlineStyle {
 		debug_assert!(name.starts_with("--"), "custom property {name:?} lacks `--`");
 		let admitted = match value {
 			VarValue::Number(n) => FiniteF32::new(*n).is_some(),
+			VarValue::Milliseconds(ms) => ms.is_finite(),
 			VarValue::Length(l) => finite_length(l),
-			VarValue::Color(_) | VarValue::Text(_) => true,
+			VarValue::Color(_) | VarValue::Quoted(_) | VarValue::Text(_) => true,
 		};
 		if !admitted {
 			return false;
@@ -583,10 +587,14 @@ impl From<Vec<Declaration>> for InlineStyle {
 pub enum VarValue<'a> {
 	/// A number (`3`, `0.25`).
 	Number(f32),
+	/// A signed time such as a negative animation delay.
+	Milliseconds(f64),
 	/// A length (`224px`, `50%`).
 	Length(Length),
 	/// A color, as `#rrggbbaa`.
 	Color(Rgba),
+	/// One quoted CSS string, e.g. a user-selected font family.
+	Quoted(&'a str),
 	/// CSS text, trimmed.
 	Text(&'a str),
 }
@@ -595,8 +603,10 @@ impl fmt::Display for VarValue<'_> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
 			Self::Number(n) => write!(f, "{n}"),
+			Self::Milliseconds(ms) => write!(f, "{ms}ms"),
 			Self::Length(l) => write!(f, "{l}"),
 			Self::Color(c) => write!(f, "{}", c.to_rgba8()),
+			Self::Quoted(s) => css::Quoted(s).fmt(f),
 			Self::Text(t) => f.write_str(t.trim()),
 		}
 	}
@@ -617,8 +627,23 @@ impl From<i32> for VarValue<'_> {
 		Self::Number(n as f32)
 	}
 }
+impl From<u8> for VarValue<'_> {
+	fn from(n: u8) -> Self {
+		Self::Number(f32::from(n))
+	}
+}
+impl From<u16> for VarValue<'_> {
+	fn from(n: u16) -> Self {
+		Self::Number(f32::from(n))
+	}
+}
 impl From<u32> for VarValue<'_> {
 	fn from(n: u32) -> Self {
+		Self::Number(n as f32)
+	}
+}
+impl From<u64> for VarValue<'_> {
+	fn from(n: u64) -> Self {
 		Self::Number(n as f32)
 	}
 }
@@ -648,6 +673,52 @@ impl<'a> From<&'a String> for VarValue<'a> {
 	}
 }
 
+/// One `ui!` style binding. The key is a built-in longhand or a custom
+/// property name; neither requires constructing a declaration string.
+pub trait PatchStyle<K> {
+	/// Updates only the bound property, leaving sibling declarations intact.
+	fn patch(self, style: &mut Style<'_>, key: K);
+}
+
+macro_rules! style_inputs {
+	($key:ty, $set:ident, $clear:ident; $($ty:ty),+ $(,)?) => {
+		$(impl PatchStyle<$key> for $ty {
+			fn patch(self, style: &mut Style<'_>, key: $key) {
+				style.$set(key, self);
+			}
+		})+
+		impl<T: PatchStyle<$key>> PatchStyle<$key> for Option<T> {
+			fn patch(self, style: &mut Style<'_>, key: $key) {
+				if let Some(value) = self {
+					value.patch(style, key);
+				} else {
+					style.$clear(key);
+				}
+			}
+		}
+	};
+}
+
+style_inputs!(Property, set, clear;
+	f32, f64, i32, u8, u16, u32, usize, Value, Length, Keyword, CssWide, Rgba,
+	Transform, std::time::Duration, css::FilterFn, css::InsetRect,
+);
+style_inputs!(&'static str, var, clear_var;
+	f32, f64, i32, u8, u16, u32, u64, usize, Length, Rgba, &str, &String, VarValue<'_>,
+);
+
+impl PatchStyle<Property> for &str {
+	fn patch(self, style: &mut Style<'_>, property: Property) {
+		style.text(property, self);
+	}
+}
+
+impl PatchStyle<Property> for &String {
+	fn patch(self, style: &mut Style<'_>, property: Property) {
+		style.text(property, self);
+	}
+}
+
 /// Writes one element's inline style (`el.style`); every call applies at once
 /// and marks the element for restyle when it changed.
 pub struct Style<'a> {
@@ -656,6 +727,14 @@ pub struct Style<'a> {
 }
 
 impl Document {
+	/// Applies a `style:width={…}` or `style:--gap={…}` markup binding.
+	#[doc(hidden)]
+	pub fn patch_property<K>(&mut self, node: NodeId, key: K, value: impl PatchStyle<K>) {
+		if self.contains(node) {
+			value.patch(&mut self.style(node), key);
+		}
+	}
+
 	/// The element's inline style for writing.
 	pub const fn style(&mut self, id: NodeId) -> Style<'_> {
 		Style { doc: self, id }
@@ -683,8 +762,19 @@ impl Style<'_> {
 		self.write(patch, |i| i.set(property, value.into()))
 	}
 
+	/// Sets all four corner radii to the same CSS pixel length.
+	pub fn radius(&mut self, px: f32) -> &mut Self {
+		for &corner in Property::BorderRadius.longhands() {
+			self.set(corner, px);
+		}
+		self
+	}
+
 	/// Removes `property` (a shorthand: its longhands too).
 	pub fn clear(&mut self, property: Property) -> &mut Self {
+		if self.doc.nodes[self.id].inline.is_none() {
+			return self;
+		}
 		self.edit(|i| i.clear(property))
 	}
 
@@ -703,6 +793,9 @@ impl Style<'_> {
 
 	/// Removes custom property `name`.
 	pub fn clear_var(&mut self, name: &str) -> &mut Self {
+		if self.doc.nodes[self.id].inline.is_none() {
+			return self;
+		}
 		self.edit(|i| i.clear_var(name))
 	}
 

@@ -445,7 +445,7 @@ fn shell_name(pane: &Pane) -> String {
 
 /// The phone's term-run stylesheet (its own file, `term-run.css`).
 pub(in crate::view) const TERM_RUN: stencil_ui::Sheet =
-	stencil_ui::sheet!("term-run.css", "../../styles/term-run.css", tokens = "styles/sheets.tokens");
+	stencil_ui::sheet!("../../styles/term-run.css");
 
 /// The installer the shell calls once, after the mounts and before the
 /// first frame: the phone's running, exited and crashed parts.

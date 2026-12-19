@@ -55,7 +55,8 @@ use stencil_termview::FONT_RANGE;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, EventKind, InlineStyle, Key, NodeId, PointerButton, ScrollBlock, Tag,
-	css::Property as P, ui,
+	css::{Length, Property as P},
+	ui,
 };
 
 use super::{
@@ -2226,8 +2227,8 @@ fn peek(doc: &mut Document, prefs: kit::Prefs, index: usize) {
 	let top = ((h - card - PEEK_GAP - PEEK_MENU) / 2.0).max(PEEK_GAP);
 	let html = doc.root();
 	doc.style(html)
-		.var("--ph-ap-y", format!("{top}px").as_str())
-		.var("--ph-ap-s", PEEK_SCALE.to_string().as_str());
+		.var("--ph-ap-y", Length::Px(top))
+		.var("--ph-ap-s", PEEK_SCALE);
 	doc.add_class(html, "ph-ap-peek");
 	let copied = name.clone();
 	Menu::default()

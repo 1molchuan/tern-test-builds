@@ -18,7 +18,7 @@
 
 use jiff::{Zoned, tz::TimeZone};
 use stencil_i18n::tr;
-use stencil_ui::{SvgElement, Tag};
+use stencil_ui::{InlineStyle, SvgElement, Tag};
 
 use super::{Cx, Face, StyleDef, reading};
 use crate::view::widgets::{draw::Tree, tree::El};
@@ -50,8 +50,10 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 			let share = (f64::from(h) * 60.0 + f64::from(m)) / 1440.0;
 			let el = El::span("wg-clock-day").kids([
 				clock(&format!("{h:02}"), m, None),
-				El::span("wg-clock-track")
-					.kid(El::span("wg-clock-gone").style(format!("--v: {share:.4}"))),
+				El::span("wg-clock-track").kid(
+					El::span("wg-clock-gone")
+						.style(InlineStyle::new().with_var("--v", super::quantize(share, 10_000.0))),
+				),
 			]);
 			let title = tr!(
 				"widgets.skins_clock.of_the_day_gone",

@@ -37,6 +37,7 @@ use std::{
 	hash::{Hash, Hasher},
 	rc::Rc,
 	sync::Arc,
+	time::Duration,
 };
 
 use stencil_diff::layout::{self, Expand, Layout, Region, Reveal, STEP, Side, Vis};
@@ -1357,9 +1358,9 @@ fn state(app: &mut Tern, id: u64, show: Option<&Show>) {
 							.enumerate(),
 						key = i
 					{
-						<div class="kd-sk-r" style={format!("animation-delay:{}ms", i as u64 * 40)}>
+						<div class="kd-sk-r" style:animation-delay={Duration::from_millis(i as u64 * 40)}>
 							<span class="g"/>
-							<span class="b" style={format!("width:{w}%")}/>
+							<span class="b" style:width={Length::Percent(w)}/>
 						</div>
 					}
 				</div>

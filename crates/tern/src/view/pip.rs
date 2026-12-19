@@ -155,8 +155,7 @@ pub const TILT_Y: f32 = 9.0;
 
 /// The PiP cards' stylesheet: their stage cards and guides, the deck's badge
 /// (deck SKINS) and the tab peek's thumbnail (peek SKINS).
-pub(in crate::view) const PIP: stencil_ui::Sheet =
-	stencil_ui::sheet!("pip.css", "../../styles/pip.css", tokens = "styles/sheets.tokens");
+pub(in crate::view) const PIP: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/pip.css");
 /// Glance tilt at the frame's top or bottom (deg, `rotateX`) when the
 /// layout sets no `--pip-tilt-x`.
 pub const TILT_X: f32 = 3.5;

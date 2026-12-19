@@ -55,8 +55,7 @@ use crate::{
 	session::{Alert, Pane, Session, Tab, mark::Glyph},
 };
 
-pub(in crate::view) const DECK: Sheet =
-	sheet!("deck.css", "../../styles/deck.css", tokens = "styles/sheets.tokens");
+pub(in crate::view) const DECK: Sheet = sheet!("../../styles/deck.css", filter = "monochrome");
 
 /// Cards drawn; a tab with more panes shows its first three.
 pub const MAX_CARDS: usize = 3;

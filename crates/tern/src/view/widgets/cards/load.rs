@@ -302,7 +302,7 @@ impl Card for LoadCard {
 									<span class="wgc-load-al">{label}</span>
 									<span class="wgc-load-an">{figure(load)}</span>
 									<span class="wgc-meter">
-										<span class="wgc-fill" style={format!("--v: {}", (load / r.cores as f64).min(1.0))}/>
+										<span class="wgc-fill" style:--v={(load / r.cores as f64).min(1.0)}/>
 									</span>
 									<span class="wgc-load-ap">{format!("{:.0}%", load / r.cores as f64 * 100.0)}</span>
 								</div>
@@ -407,7 +407,7 @@ fn history(doc: &mut Document, parent: NodeId, r: &Ready) -> NodeId {
 				<path class="wgc-load-line" d={line} fill="none" stroke="currentColor" stroke-width="1.4"
 					stroke-linecap="round" stroke-linejoin="round"/>
 			</svg>
-			<span class="wgc-load-fl" style={format!("top: {label}px")}>{tr!("widgets.cards_load.all_cores_busy")}</span>
+			<span class="wgc-load-fl" style:top={label}>{tr!("widgets.cards_load.all_cores_busy")}</span>
 		</div>
 	)
 }

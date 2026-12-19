@@ -1833,6 +1833,7 @@
 		width: 5px;
 		height: 5px;
 		border-radius: 50%;
+		background: var(--pk-cdot, var(--t3));
 	}
 
 	/* facts: right-aligned mono columns; lowest priority hides first (.h<i>) */
@@ -1854,7 +1855,30 @@
 		font: 12px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t2);
-		font-variant-numeric: tabular-nums;
+		&.c0 {
+			width: var(--pk-w0);
+		}
+		&.c1 {
+			width: var(--pk-w1);
+		}
+		&.c2 {
+			width: var(--pk-w2);
+		}
+		&.c3 {
+			width: var(--pk-w3);
+		}
+		&.c4 {
+			width: var(--pk-w4);
+		}
+		&.c5 {
+			width: var(--pk-w5);
+		}
+		&.c6 {
+			width: var(--pk-w6);
+		}
+		&.c7 {
+			width: var(--pk-w7);
+		}
 	}
 	.pk-fact.f-dim,
 	.pk-fact.f-time {
@@ -2625,6 +2649,7 @@
 	}
 	.pk-lv-tick {
 		position: absolute;
+		left: calc(var(--pk-lv-step) - var(--pk-lv-r, 13px));
 		bottom: 4px;
 		width: 3px;
 		height: 3px;

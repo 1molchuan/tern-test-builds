@@ -24,7 +24,6 @@ mod functions;
 mod i18n;
 mod interpolate;
 mod keywords;
-pub mod manifest;
 mod native;
 mod native_interpolate;
 mod native_value;
@@ -38,6 +37,8 @@ mod serialize;
 mod storage;
 /// SVG presentation-attribute lookup and value parsing.
 pub mod svg;
+/// Native CSS extension grammars and theme value syntax.
+pub mod syntax;
 mod timing;
 mod transform;
 mod uncomment;
@@ -70,9 +71,9 @@ pub use crate::{
 	keywords::Keyword,
 	native_value::{Absolutize, Native, NativeValue},
 	parse::{
-		Links, contains_light_dark, contains_var, for_each_var, link_sheet, parse_expanded,
-		parse_inline, parse_stylesheet, parse_stylesheet_deferred, parse_value, pick_light_dark,
-		resolve_unresolved, substitute_vars, validate_sheet,
+		contains_light_dark, contains_var, for_each_var, link_sheet, parse_expanded, parse_inline,
+		parse_inline_value, parse_stylesheet, parse_stylesheet_deferred, parse_value,
+		pick_light_dark, resolve_unresolved, substitute_vars, validate_sheet,
 	},
 	properties::{IGNORED_PROPERTIES, Invalidation, Property, translate_webkit_mask_composite},
 	registry::{PropertyDesc, Syntax, register_property, registrations},
@@ -82,7 +83,7 @@ pub use crate::{
 		SelectorMatcher, SelectorPseudo, SelectorScope, SelectorTree, pack_specificity,
 		parse_selectors,
 	},
-	serialize::CssColor,
+	serialize::{CssColor, Quoted},
 	storage::{CssBox, CssList, CssShared, CssText, Storage},
 	timing::{StepPosition, TimingFunction},
 	transform::Transform,

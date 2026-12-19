@@ -5,7 +5,11 @@
 use std::{fmt::Write as _, hash::Hasher as _, ops::Range};
 
 use stencil_notebook::ansi::{Color, Span, Style};
-use stencil_ui::{Document, InlineStyle, NodeId, Tag, css::Property as P};
+use stencil_ui::{
+	Document, InlineStyle, NodeId, Tag,
+	color::{Rgb8, Rgba},
+	css::Property as P,
+};
 
 /// The xterm 256-color palette entry `index` as RGB: the 16 system colors
 /// (xterm's defaults; Tern shows those from the theme instead), the 6×6×6
@@ -45,17 +49,34 @@ pub fn xterm(index: u8) -> [u8; 3] {
 	}
 }
 
-/// `color` as a CSS value: `var(--ansiN)` for the 16 theme colors, else
-/// the exact `rgb(…)`.
-pub fn color_css(color: Color) -> String {
-	match color {
-		Color::Indexed(i) if i < 16 => format!("var(--ansi{i})"),
-		Color::Indexed(i) => {
-			let [r, g, b] = xterm(i);
-			format!("rgb({r},{g},{b})")
+/// Keep the 16 system colors live across theme changes.
+fn paint(style: InlineStyle, property: P, color: Color) -> InlineStyle {
+	const SYSTEM: [&str; 16] = [
+		"var(--ansi0)",
+		"var(--ansi1)",
+		"var(--ansi2)",
+		"var(--ansi3)",
+		"var(--ansi4)",
+		"var(--ansi5)",
+		"var(--ansi6)",
+		"var(--ansi7)",
+		"var(--ansi8)",
+		"var(--ansi9)",
+		"var(--ansi10)",
+		"var(--ansi11)",
+		"var(--ansi12)",
+		"var(--ansi13)",
+		"var(--ansi14)",
+		"var(--ansi15)",
+	];
+	let rgb = match color {
+		Color::Indexed(i) if let Some(var) = SYSTEM.get(usize::from(i)) => {
+			return style.with_text(property, var);
 		},
-		Color::Rgb(r, g, b) => format!("rgb({r},{g},{b})"),
-	}
+		Color::Indexed(i) => Rgb8(xterm(i)),
+		Color::Rgb(r, g, b) => Rgb8::new(r, g, b),
+	};
+	style.with(property, Rgba::from(rgb))
 }
 
 /// The SGR sequence that sets `style` from scratch: prefixed to a chunk of a
@@ -215,28 +236,23 @@ fn build_span(doc: &mut Document, span: &Span) -> NodeId {
 			doc.add_class(el, class);
 		}
 	}
-	let (fg, bg) = if style.inverse {
-		(
-			Some(
-				style
-					.bg
-					.map_or_else(|| String::from("var(--nbo-bg)"), color_css),
-			),
-			Some(
-				style
-					.fg
-					.map_or_else(|| String::from("var(--t1)"), color_css),
-			),
-		)
-	} else {
-		(style.fg.map(color_css), style.bg.map(color_css))
-	};
 	let mut decls = InlineStyle::new();
+	let (fg, bg) = if style.inverse {
+		if style.bg.is_none() {
+			decls = decls.with_text(P::Color, "var(--nbo-bg)");
+		}
+		if style.fg.is_none() {
+			decls = decls.with_text(P::BackgroundColor, "var(--t1)");
+		}
+		(style.bg, style.fg)
+	} else {
+		(style.fg, style.bg)
+	};
 	if let Some(fg) = fg {
-		decls = decls.with_text(P::Color, &fg);
+		decls = paint(decls, P::Color, fg);
 	}
 	if let Some(bg) = bg {
-		decls = decls.with_text(P::Background, &bg);
+		decls = paint(decls, P::BackgroundColor, bg);
 	}
 	if !decls.is_empty() {
 		doc.set_style(el, decls);
@@ -287,10 +303,26 @@ mod tests {
 
 	#[test]
 	fn theme_colors_stay_variables() {
-		assert_eq!(color_css(Color::Indexed(1)), "var(--ansi1)");
-		assert_eq!(color_css(Color::Indexed(15)), "var(--ansi15)");
-		assert_eq!(color_css(Color::Indexed(16)), "rgb(0,0,0)");
-		assert_eq!(color_css(Color::Rgb(1, 2, 3)), "rgb(1,2,3)");
+		let mut doc = Document::new();
+		let body = doc.body();
+		let span = build_span(&mut doc, &Span {
+			text:  "output".into(),
+			style: Style {
+				fg: Some(Color::Indexed(15)),
+				bg: Some(Color::Rgb(1, 2, 3)),
+				inverse: true,
+				..Style::default()
+			},
+		});
+		doc.append(body, span);
+		for (now, color) in [(0.0, 0x0044ff), (1.0, 0x008811)] {
+			let theme = Rgba::from_u32(color);
+			doc.style(body).var("--ansi15", theme);
+			doc.update(now);
+			let style = &doc.node(span).style().computed;
+			assert_eq!(style.color(P::BackgroundColor).to_rgba8(), theme.to_rgba8());
+			assert_eq!(style.color(P::Color).to_rgba8().rgb(), Rgb8::new(1, 2, 3));
+		}
 	}
 
 	#[test]

@@ -238,8 +238,9 @@ impl Card for Branch {
 					<div class="wgc-sh"><span>{tr!("widgets.cards_git.changes")}</span><span class="wgc-git-total">{paths(total)}</span></div>
 					<div class="wgc-git-split" hidden={total == 0}>
 						<div class="wgc-git-bar">
-							for (i, (kind, _)) in KINDS.into_iter().enumerate(), key = kind {
-								<span class={format!("wgc-git-seg {kind}")} hidden={counts[i] == 0} style={clip(&counts, i, total)}/>
+							for ((kind, _), clip) in KINDS.into_iter().zip(clips(counts, total)), key = kind {
+								<span class={format!("wgc-git-seg {kind}")} hidden={clip.is_none()}
+									style:--a={clip.map(|(a, _)| a)} style:--b={clip.map(|(_, b)| b)}/>
 							}
 						</div>
 						<div class="wgc-git-legend">
@@ -447,13 +448,18 @@ fn paths(total: u32) -> String {
 
 /// Give each full-width segment its clipping interval so the bar animates
 /// changes without moving its layout.
-fn clip(counts: &[u32; 4], i: usize, total: u32) -> String {
-	if counts[i] == 0 {
-		return String::new();
-	}
-	let before: u32 = counts[..i].iter().sum();
-	let ratio = |n| f64::from(n) / f64::from(total);
-	format!("--a:{};--b:{}", ratio(before), ratio(before + counts[i]))
+fn clips(counts: [u32; 4], total: u32) -> [Option<(f64, f64)>; 4] {
+	let mut end = 0.0;
+	let mut through = 0;
+	counts.map(|count| {
+		if count == 0 {
+			return None;
+		}
+		let start = end;
+		through += count;
+		end = f64::from(through) / f64::from(total);
+		Some((start, end))
+	})
 }
 
 struct CopyBranch {

@@ -9,8 +9,7 @@ use stencil_icons::{Icon, IconHandle};
 use stencil_ui::{Document, NodeId, RetainedComponent, Sheet, Tag, sheet};
 
 /// The [`Kbd`]/[`Kbds`] component sheet (`:host`/`::part`).
-pub const KBD_SHEET: Sheet =
-	sheet!("kit-kbd.css", "../../styles/kbd.css", tokens = "styles/sheets.tokens");
+pub const KBD_SHEET: Sheet = sheet!("kit-kbd.css", "../../styles/kbd.css");
 
 /// One keycap: a key or a whole chord written as one label (`esc`, `⇧⌘C`,
 /// `Ctrl+Shift+T`; [`written_caps`]), drawn as [`chord`] draws it:

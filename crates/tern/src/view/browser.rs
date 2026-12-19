@@ -88,8 +88,7 @@ use crate::{
 	settings::LinkTarget,
 };
 
-const PHONE: Sheet =
-	sheet!("browser-phone.css", "../../styles/browser-phone.css", tokens = "styles/sheets.tokens");
+const PHONE: Sheet = sheet!("../../styles/browser-phone.css");
 
 /// Where browser blocks' address fields send what is typed: Google, for
 /// searches and the searches it predicts.

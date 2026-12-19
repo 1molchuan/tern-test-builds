@@ -187,8 +187,8 @@ struct Kv {
 	/// Sans regions: the widest key drawn (window px) since the keys last
 	/// changed; 0 before one is laid out.
 	key_seen:  f32,
-	/// `grid-template-columns` the grid rows inherit.
-	columns:   String,
+	/// Width of the shared key track in CSS px.
+	key_track: Option<f32>,
 }
 
 /// One drawn key/value pair.
@@ -385,11 +385,10 @@ fn kv(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	} else {
 		key as f32 * cw
 	};
-	let columns = format!("{}px minmax(0, 1fr)", key_px / zoom);
-	let restyle = columns != s.columns;
-	if restyle {
-		ui.set_style(el, InlineStyle::new().with_text(P::GridTemplateColumns, &columns));
-		s.columns = columns;
+	let track = key_px / zoom;
+	if s.key_track != Some(track) {
+		ui.style(el).var("--sf-key-width", Length::Px(track));
+		s.key_track = Some(track);
 	}
 	let range = if virt {
 		if source_changed {

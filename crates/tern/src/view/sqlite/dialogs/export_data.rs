@@ -575,7 +575,7 @@ impl RetainedComponent for PickerRow {
 			.checked(entry.selected);
 		let view = entry.view;
 		ui!(patch doc, root =>
-			<div class="sq-ex-it" style={format!("--i:{}", (*i).min(12))}>
+			<div class="sq-ex-it" style:--i={(*i).min(12)}>
 				<Checkbox props={cb} on:action={move |doc, node, act: &CheckAction| {
 					let CheckAction::Changed(on) = act;
 					doc.emit(node, PickerAct::Row(oid.clone(), *on));

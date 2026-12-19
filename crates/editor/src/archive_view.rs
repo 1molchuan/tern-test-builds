@@ -1038,7 +1038,7 @@ impl ArchiveView {
 						class:encrypted={node.encrypted} class:busy={busy_path == Some(node.path.as_str())}
 						type="button" role="treeitem"
 						aria-expanded={is_dir.then_some(if row.expanded { "true" } else { "false" })}
-						style={format!("padding-left:{}px", BASE_PAD_PX + row.depth * INDENT_PX)}
+						style:padding-left={BASE_PAD_PX + row.depth * INDENT_PX}
 						on:click={move |ui, _| {
 							with_state::<ArchiveView, _>(ui, root, |ui, archive| {
 								if is_dir {

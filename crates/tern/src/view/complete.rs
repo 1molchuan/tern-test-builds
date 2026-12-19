@@ -129,8 +129,7 @@ pub struct Complete {
 	lifted: Option<u64>,
 }
 
-const COMPLETE: stencil_ui::Sheet =
-	stencil_ui::sheet!("complete.css", "../../styles/complete.css", tokens = "styles/sheets.tokens");
+const COMPLETE: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/complete.css", effects);
 
 impl Reaction for Complete {
 	type Props = ();
@@ -388,9 +387,7 @@ fn stagger(app: &mut Tern) {
 		if app.ui.has_class(node, "cmpl-group") {
 			group += 1;
 		}
-		app.ui
-			.style(node)
-			.var("--cmp-g", group.to_string().as_str());
+		app.ui.style(node).var("--cmp-g", group);
 	}
 }
 
@@ -520,7 +517,7 @@ fn dock_lift(app: &mut Tern) {
 	complete.lifted = lifted;
 	if let Some((p, _)) = body.filter(|_| lift > 0.0) {
 		ui.add_class(p, "cmp-lift");
-		ui.style(p).var("--cmp-lift", format!("{lift}px").as_str());
+		ui.style(p).var("--cmp-lift", Length::Px(lift));
 	}
 }
 

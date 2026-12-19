@@ -438,7 +438,7 @@ fn preview(doc: &mut Document, input: NodeId) {
 		return;
 	};
 	let value = doc.input_value(input);
-	let css = if list {
+	let mut css = if list {
 		quoted_families(value)
 	} else if value.trim().is_empty() {
 		String::new()
@@ -448,8 +448,8 @@ fn preview(doc: &mut Document, input: NodeId) {
 	if css.is_empty() {
 		doc.style(input).clear(P::FontFamily);
 	} else {
-		doc.style(input)
-			.text(P::FontFamily, &format!("{css}, var(--sans)"));
+		css.push_str(", var(--sans)");
+		doc.style(input).text(P::FontFamily, &css);
 	}
 }
 

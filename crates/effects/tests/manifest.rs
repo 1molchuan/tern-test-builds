@@ -1,22 +1,18 @@
-//! `styles/effects.tokens`, the provider manifest compiled sheets link to use
-//! what `Effects` registers, states exactly that: every longhand and
-//! function it names is registered, and each grammar it states admits what
-//! the registered parser does for the values the linker substitutes.
+//! The compiler's effect grammars agree with the live plugin registry.
 
 use stencil_ui::css::{
-	Property, filter_fn, image_fn,
-	manifest::{FunctionKind, Manifest, ValueSyntax},
-	parse_value,
+	Property, filter_fn, image_fn, parse_value,
+	syntax::{Extensions, FunctionKind, ValueSyntax},
 };
 
 #[test]
-fn the_manifest_states_what_effects_registers() {
+fn compiled_effects_match_registered_grammars() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
-	let manifest = Manifest::parse(include_str!("../styles/effects.tokens"), "effects.tokens")
-		.unwrap_or_else(|e| panic!("{e}"));
-	assert!(!manifest.properties.is_empty() && !manifest.functions.is_empty());
-	for extension in &manifest.properties {
-		let property = Property::from_name(&extension.name)
+	let mut extensions = Extensions::default();
+	extensions.effects();
+	assert!(!extensions.properties.is_empty() && !extensions.functions.is_empty());
+	for extension in &extensions.properties {
+		let property = Property::from_name(extension.name)
 			.unwrap_or_else(|| panic!("`{}` is not registered", extension.name));
 		for sample in extension.syntax.samples().unwrap_or_default() {
 			assert!(
@@ -39,7 +35,7 @@ fn the_manifest_states_what_effects_registers() {
 			);
 		}
 	}
-	for (name, kind) in &manifest.functions {
+	for (name, kind) in &extensions.functions {
 		let registered = match kind {
 			FunctionKind::Image => image_fn(name).is_some(),
 			FunctionKind::Filter => filter_fn(name).is_some(),

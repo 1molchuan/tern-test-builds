@@ -52,15 +52,15 @@ use crate::{
 /// Every devtools stylesheet, in cascade order after kit's: the shell's,
 /// then the panels'.
 const SHEETS: &[Sheet] = &[
-	sheet!("devtools.css", "../../styles/devtools.css", tokens = "styles/sheets.tokens"),
-	sheet!("elements.css", "../../styles/elements.css", tokens = "styles/sheets.tokens"),
-	sheet!("styles.css", "../../styles/styles.css", tokens = "styles/sheets.tokens"),
-	sheet!("console.css", "../../styles/console.css", tokens = "styles/sheets.tokens"),
-	sheet!("sources.css", "../../styles/sources.css", tokens = "styles/sheets.tokens"),
-	sheet!("perf.css", "../../styles/perf.css", tokens = "styles/sheets.tokens"),
-	sheet!("application.css", "../../styles/application.css", tokens = "styles/sheets.tokens"),
-	sheet!("recorder.css", "../../styles/recorder.css", tokens = "styles/sheets.tokens"),
-	sheet!("animations.css", "../../styles/animations.css", tokens = "styles/sheets.tokens"),
+	sheet!("../../styles/devtools.css"),
+	sheet!("../../styles/elements.css"),
+	sheet!("../../styles/styles.css"),
+	sheet!("../../styles/console.css"),
+	sheet!("../../styles/sources.css"),
+	sheet!("../../styles/perf.css"),
+	sheet!("../../styles/application.css"),
+	sheet!("../../styles/recorder.css"),
+	sheet!("../../styles/animations.css"),
 ];
 
 /// Something the devtools window asks of its host (applied by the window

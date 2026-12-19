@@ -2316,8 +2316,8 @@ fn shell_fast_completion_decay_keeps_one_execution_anchor_across_patches_and_set
 			.node(span)
 			.style()
 			.computed
-			.var("--sv-trail-delay"),
-		Some("-200.000ms"),
+			.get(Property::AnimationDelay),
+		&css::Value::Times([-0.2].into()),
 		"row patches resume, not restart, the same execution"
 	);
 	elapse(&mut pane, 100.0);

@@ -74,21 +74,10 @@ use crate::{
 	session::{Pane, Session, Tab, WorkplaneBlock},
 };
 
-pub(in crate::view) const WORKPLANE: stencil_ui::Sheet = stencil_ui::sheet!(
-	"workplane.css",
-	"../../../styles/workplane.css",
-	tokens = "styles/sheets.tokens"
-);
-const RING: stencil_ui::Sheet = stencil_ui::sheet!(
-	"workplane-ring.css",
-	"../../../styles/workplane-ring.css",
-	tokens = "styles/sheets.tokens"
-);
-const XP: stencil_ui::Sheet = stencil_ui::sheet!(
-	"workplane-xp.css",
-	"../../../styles/workplane-xp.css",
-	tokens = "styles/sheets.tokens"
-);
+pub(in crate::view) const WORKPLANE: stencil_ui::Sheet =
+	stencil_ui::sheet!("../../../styles/workplane.css", effects);
+const RING: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/workplane-ring.css");
+const XP: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/workplane-xp.css");
 
 #[cfg(desktop)]
 pub(in crate::view) fn install(app: &mut Tern) {

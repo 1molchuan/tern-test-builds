@@ -281,20 +281,22 @@ pub fn draw(ui: &mut Document, lv: &mut Level, p: Option<Props<'_>>) {
 		#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 		struct TickIdx(usize);
 		let last = (steps.len() - 1).max(1) as f32;
+		let place = |ui: &mut Document, t: NodeId, i: usize| {
+			let pct = i as f32 / last * 100.0;
+			ui.style(t).var("--pk-lv-step", Length::Percent(pct));
+			// The value's name sits over the middle.
+			ui.toggle_class(t, "mid", (pct - 50.0).abs() < 12.0);
+		};
 		ui.reconcile_children(
 			lv.ticks,
 			(1..steps.len()).map(|i| (lv.ticks, TickIdx(i), ())),
-			|doc, parent, _, ()| add(doc, parent, Tag::I, "pk-lv-tick"),
-			|_, _, _, ()| {},
+			|doc, parent, &TickIdx(i), ()| {
+				let tick = add(doc, parent, Tag::I, "pk-lv-tick");
+				place(doc, tick, i);
+				tick
+			},
+			|doc, tick, &TickIdx(i), ()| place(doc, tick, i),
 		);
-		for (idx, t) in ui.children(lv.ticks).to_vec().into_iter().enumerate() {
-			let i = idx + 1;
-			let pct = i as f32 / last * 100.0;
-			ui.style(t)
-				.text(P::Left, &format!("calc({pct}% - var(--pk-lv-r, 13px))"));
-			// The value's name sits over the middle.
-			ui.toggle_class(t, "mid", (pct - 50.0).abs() < 12.0);
-		}
 	}
 	lv.value = p
 		.str("value")

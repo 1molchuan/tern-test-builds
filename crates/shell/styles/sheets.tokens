@@ -1,5 +1,0 @@
-# What the product shell's compiled sheets link (`sheet!(…, tokens = "styles/sheets.tokens")`):
-# the provider manifests they read, then the tokens only these sheets share
-# (defined by one sheet and read by another, or set from Rust: `inline`).
-
-@use product.tokens

@@ -94,6 +94,8 @@ enum Role<'a> {
 enum NodeAttr<'a> {
 	Class,
 	Style,
+	Property(Ident),
+	Variable(&'a str),
 	SyncValue,
 	Flip,
 	/// `retain="fragment"|"windowed"` (or `{Retention}`): the node's paint
@@ -111,6 +113,19 @@ fn role(attr: &Attr) -> syn::Result<Role<'_>> {
 		(None, "ref") => Role::Ref,
 		(None, "class") => Role::Node(NodeAttr::Class),
 		(None, "style") => Role::Node(NodeAttr::Style),
+		(Some("style"), name) if name.starts_with("--") => Role::Node(NodeAttr::Variable(name)),
+		(Some("style"), name) => {
+			let property = stencil_css::Property::from_name(name).ok_or_else(|| {
+				syn::Error::new(attr.name_span, format!("unknown CSS property `{name}`"))
+			})?;
+			if property.is_shorthand() {
+				return Err(syn::Error::new(
+					attr.name_span,
+					format!("`style:{name}` is a shorthand; bind its longhands instead"),
+				));
+			}
+			Role::Node(NodeAttr::Property(Ident::new(property.rust_name(), attr.name_span)))
+		},
 		(None, "flip") => Role::Node(NodeAttr::Flip),
 		(None, "retain") => Role::Node(NodeAttr::Retain),
 		(Some("value"), "sync") => Role::Node(NodeAttr::SyncValue),
@@ -128,7 +143,7 @@ fn role(attr: &Attr) -> syn::Result<Role<'_>> {
 		(Some(ns), _) => {
 			return Err(syn::Error::new(
 				attr.span,
-				format!("unknown attribute namespace `{ns}:`; expected `on:` or `class:`"),
+				format!("unknown attribute namespace `{ns}:`; expected `on:`, `class:` or `style:`"),
 			));
 		},
 	})
@@ -248,6 +263,16 @@ fn node_attr(
 			Ok(quote!(#ui.set_style(#node, #literal);))
 		},
 		(NodeAttr::Style, AttrValue::Expr(expr)) => Ok(quote!(#ui.set_style(#node, #expr);)),
+		(NodeAttr::Property(property), AttrValue::Expr(expr)) => {
+			Ok(quote!(#ui.patch_property(#node, #krate::css::Property::#property, #expr);))
+		},
+		(NodeAttr::Variable(name), AttrValue::Expr(expr)) => {
+			Ok(quote!(#ui.patch_property(#node, #name, #expr);))
+		},
+		(NodeAttr::Property(_) | NodeAttr::Variable(_), _) => Err(syn::Error::new(
+			attr.span,
+			"style bindings require an expression, e.g. `style:width={width}`",
+		)),
 		(NodeAttr::Class | NodeAttr::Style, AttrValue::Flag) => {
 			Err(syn::Error::new(attr.span, format!("`{}` needs a value", attr.name)))
 		},

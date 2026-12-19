@@ -93,7 +93,7 @@ use stencil_term::{ProgressState, status::State};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, EventKind, ExitTransition, Key, Modifiers, NodeId, PointerButton, ScrollBlock, Sheet,
-	TimerId,
+	TimerId, VarValue,
 	anim::{AnimId, Fill, Timing},
 	css::{Length, Property as P, TimingFunction, Transform},
 	gfx::Rect,
@@ -119,7 +119,7 @@ use crate::{
 	settings::Layout,
 };
 
-const SHEET: Sheet = sheet!("inbox.css", "../../styles/inbox.css", tokens = "styles/sheets.tokens");
+const SHEET: Sheet = sheet!("../../styles/inbox.css", effects);
 const BADGE_HOST: &str = "tn-inbox-badge";
 
 pub(in crate::view) fn install(app: &mut Tern) {
@@ -1656,7 +1656,7 @@ fn depart(app: &mut Tern, leavers: Vec<Leaver>, swept: bool) {
 			}
 			ui.add_class(part, "tn-ib-leave");
 			ui.style(part)
-				.var("--ib-delay", format!("{delay}ms").as_str())
+				.var("--ib-delay", VarValue::Milliseconds(delay))
 				.var("--ib-alpha", dim as f32);
 			nth += usize::from(apart);
 		}

@@ -47,8 +47,7 @@ use super::{
 };
 use crate::{pathlink::Kind, session::hosts, settings::LinkTarget};
 
-const PATH_PREVIEW: Sheet =
-	sheet!("path-preview.css", "../../styles/path-preview.css", tokens = "styles/sheets.tokens");
+const PATH_PREVIEW: Sheet = sheet!("../../styles/path-preview.css");
 
 /// The terminal's marks and the lifted preview live under separate hosts.
 pub(super) fn attach(ui: &mut Document, root: NodeId) {
@@ -358,7 +357,7 @@ fn open(app: &mut Tern, pane: u64, target: Target, from: Rect) {
 							if sep {
 								<div class="tpp-sep" role="separator"/>
 							}
-							<button class="tpp-row tp-press" role="menuitem" style={format!("--i:{i}")}
+							<button class="tpp-row tp-press" role="menuitem" style:--i={i}
 								on:click={action}>
 								<span class="tpp-lbl">{label}</span>
 								<span class="tpp-rico" aria-hidden="true"><i:{icon}/></span>

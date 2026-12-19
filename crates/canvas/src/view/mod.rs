@@ -124,8 +124,7 @@ use crate::{
 };
 
 /// The canvas stylesheet: register it after kit's sheets.
-pub const SHEET: Sheet =
-	sheet!("canvas.css", "../../styles/canvas.css", tokens = "styles/sheets.tokens");
+pub const SHEET: Sheet = sheet!("../../styles/canvas.css");
 
 /// How often the view polls a busy editor (a press held, the camera
 /// gliding) for timed requests and changes, ms.

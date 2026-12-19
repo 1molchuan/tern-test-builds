@@ -185,7 +185,13 @@ struct PeekProps {
 	label:   String,
 	caption: Option<String>,
 	visual:  CardVisual,
-	style:   String,
+	left:    f32,
+	above:   bool,
+	inset:   f32,
+}
+
+fn peek_px(value: f32) -> f32 {
+	(value * 10.0).round_ties_even() / 10.0
 }
 
 /// Retained peek popover for a hovered attachment pill.
@@ -220,17 +226,19 @@ impl RetainedComponent for PeekCard {
 			CardVisual::Lines(lines) => Some(lines.as_str()),
 			_ => None,
 		};
-		let pic_style = match &props.visual {
+		let (width, height) = match &props.visual {
 			CardVisual::Pic(pic) if pic.w > 0.0 && pic.h > 0.0 => {
 				let s = (PEEK_BOX.0 / pic.w).min(PEEK_BOX.1 / pic.h).min(1.0);
-				format!("width:{:.1}px;height:{:.1}px", pic.w * s, pic.h * s)
+				(Some(peek_px(pic.w * s)), Some(peek_px(pic.h * s)))
 			},
-			_ => String::new(),
+			_ => (None, None),
 		};
 		let mut pic_node = NodeId::default();
 		ui!(patch doc, root =>
-			<div class="tn-draft-peek" role="tooltip" style={props.style.as_str()}>
-				<span ref={&mut pic_node} class={pic_class} style={pic_style.as_str()} role="img"
+			<div class="tn-draft-peek" role="tooltip" style:left={props.left}
+				style:top={(!props.above).then_some(props.inset)}
+				style:bottom={props.above.then_some(props.inset)}>
+				<span ref={&mut pic_node} class={pic_class} style:width={width} style:height={height} role="img"
 					aria-label={props.label.as_str()}>{pic_text}</span>
 				if let Some(caption) = &props.caption {
 					<span class="tn-draft-peek-cap">{caption.as_str()}</span>
@@ -882,16 +890,19 @@ fn show_peek(app: &mut Tern, label: &str, rect: gfx::Rect) {
 		};
 		let s = ui.rect(stage).raw();
 		let left = (rect.x - s.x).clamp(8.0, (s.w - PEEK_BOX.0 - 8.0).max(8.0));
-		let style = if rect.y - s.y > PEEK_BOX.1 + 40.0 {
-			format!("left:{left:.1}px;bottom:{:.1}px", s.y + s.h - rect.y + 6.0)
+		let above = rect.y - s.y > PEEK_BOX.1 + 40.0;
+		let inset = if above {
+			s.y + s.h - rect.y + 6.0
 		} else {
-			format!("left:{left:.1}px;top:{:.1}px", rect.y + rect.h - s.y + 6.0)
+			rect.y + rect.h - s.y + 6.0
 		};
 		let props = PeekProps {
 			label: a.label.clone(),
 			caption: a.caption.clone(),
 			visual: card_visual(&open.att.thumbs, a),
-			style,
+			left: peek_px(left),
+			above,
+			inset: peek_px(inset),
 		};
 		let node = ui.mount_component::<PeekCard>(stage, props);
 		ui.show_top_layer(node, LayerTier::Tooltip, InputTrap::None);

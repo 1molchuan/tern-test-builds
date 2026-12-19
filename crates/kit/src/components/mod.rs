@@ -94,7 +94,7 @@ mod tree;
 use stencil_icons::{AnyIcon, IconHandle, IconSet};
 use stencil_ui::{
 	Document, NodeId,
-	css::{Keyword, Property as P},
+	css::{Keyword, Length, Property as P, Value},
 };
 
 pub use self::{
@@ -171,5 +171,5 @@ fn decorative_glyph(
 pub fn lazy_box(doc: &mut Document, el: NodeId, height: f32) {
 	doc.style(el)
 		.set(P::ContentVisibility, Keyword::Auto)
-		.text(P::ContainIntrinsicHeight, &format!("auto {height}px"));
+		.set(P::ContainIntrinsicHeight, Value::Remembered(Some(Length::Px(height))));
 }

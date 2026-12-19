@@ -38,7 +38,7 @@ def shared(path):
         len(path.parts) == 1
         or ".cargo" in path.parts
         or path.name in {"clippy.toml", ".clippy.toml", "rust-toolchain", "rust-toolchain.toml"}
-        or path.suffix in {".css", ".tokens", ".wgsl", ".ttf"}
+        or path.suffix in {".css", ".wgsl", ".ttf"}
         or path.parts[:2] == ("crates", "tern-web")
         or path in {
             Path("crates/plugins/types/tern.d.luau"),

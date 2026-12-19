@@ -78,8 +78,7 @@ use crate::{
 	session::{Alert, Session},
 };
 
-pub(in crate::view) const SHEET: Sheet =
-	sheet!("banners.css", "../../styles/banners.css", tokens = "styles/sheets.tokens");
+pub(in crate::view) const SHEET: Sheet = sheet!("../../styles/banners.css");
 
 pub(in crate::view) fn install(app: &mut Tern) {
 	reactive::install::<Banners>(&mut app.ui, app.banners.root, ());

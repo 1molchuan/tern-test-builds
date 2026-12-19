@@ -89,7 +89,7 @@ use stencil_canvas::{
 	},
 	view::{self as canvas_view, CanvasEvent, CanvasView, Options},
 };
-use stencil_color::Rgba8;
+use stencil_color::{Rgba, Rgba8};
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_i18n::tr;
 use stencil_image::Bitmap;
@@ -496,7 +496,7 @@ fn toolbar(doc: &mut Document, bar: NodeId) {
 						role="radio" aria-checked={flag(color == Color::Rgba(value))} aria-label={tr!(name)}
 						title={tr!("stage.annotate.color_shortcut", name = tr!(name), key = n)}
 						on:click={AnnotateAction::Paint(value)}>
-						<i style={format!("background-color:rgb({} {} {})", value.0[0], value.0[1], value.0[2])}/>
+						<i style:background-color={Rgba::from(value)}/>
 					</button>
 				}
 			</div>

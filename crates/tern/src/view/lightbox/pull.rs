@@ -287,10 +287,7 @@ fn follow(ui: &mut Document, root: NodeId, travel: Vec2, time: f64) -> bool {
 	let pulled = pulled(ui, root, travel.y);
 	ui.style(state.frame)
 		.set(P::Transform, transform(travel.y, pulled));
-	ui.style(root).text(
-		P::BackgroundColor,
-		&format!("rgb(from var(--lb-dim) r g b / calc(alpha * {:.3}))", 1.0 - 0.7 * pulled),
-	);
+	ui.style(root).var("--lb-alpha", 1.0 - 0.7 * pulled);
 	ui.set_state(root, state);
 	true
 }
@@ -363,6 +360,6 @@ fn transform(dy: f32, pulled: f32) -> [Transform; 2] {
 /// Puts a pulled picture back where it rests (CSS eases it there).
 fn settle(ui: &mut Document, root: NodeId, frame: NodeId) {
 	ui.style(frame).clear(P::Transform);
-	ui.style(root).clear(P::BackgroundColor);
+	ui.style(root).clear_var("--lb-alpha");
 	ui.remove_class(root, "pulling");
 }

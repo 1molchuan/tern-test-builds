@@ -124,14 +124,7 @@ fn patch(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, frame: NodeId) {
 	ui.set_attr(el, "data-variant", variant);
 	ui.set_attr(el, "data-dir", if col { "col" } else { "row" });
 	ui.toggle_class(frame, "fill", p.num("grow").is_some_and(|g| g > 0.0));
-	match p.get("h").and_then(Extent::parse) {
-		Some(h) => {
-			ui.style(frame).text(Property::Height, &h.css());
-		},
-		None => {
-			ui.style(frame).clear(Property::Height);
-		},
-	}
+	Extent::apply(&mut ui.style(frame), Property::Height, p.get("h").and_then(Extent::parse));
 	let prop = sizes(p, n);
 	let key = local(node);
 	let s = m.state::<Split>();
@@ -150,14 +143,7 @@ fn patch(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, frame: NodeId) {
 	for (pane, min) in s.panes.iter().zip(&s.mins) {
 		let mut style = ui.style(pane.el);
 		style.clear(other);
-		match min {
-			Some(e) => {
-				style.text(dim, &e.css());
-			},
-			None => {
-				style.clear(dim);
-			},
-		}
+		Extent::apply(&mut style, dim, *min);
 	}
 	let active = p.count("active");
 	for (i, h) in s.handles.iter().enumerate() {

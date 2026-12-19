@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use stencil_i18n::tr;
 use stencil_icons::Icon;
-use stencil_ui::{Document, EventKind, ItemSelection, NodeId, Tag, ui};
+use stencil_ui::{Document, EventKind, ItemSelection, NodeId, Tag, css::Length, ui};
 
 use super::{GpuSnapshot, Request, Snapshot};
 use crate::{
@@ -421,7 +421,8 @@ impl Panel {
 			let (b, d) = (*b, *d);
 			ui.set_text(slot.cells[0], kind);
 			let width = b * 100 / most;
-			ui.set_style(slot.cells[1], format!("--w:{width}%").as_str());
+			ui.style(slot.cells[1])
+				.var("--w", Length::Percent(width as f32));
 			ui.set_text(slot.cells[2], &bytes(b));
 			ui.set_text(slot.cells[3], &d.map_or_default(signed_bytes));
 			ui.toggle_class(slot.cells[3], "up", d.is_some_and(|d| d > 0));
@@ -733,7 +734,8 @@ fn fill_tag(
 	let (tag, n, d, detached) = data;
 	ui.set_text(slot.cells[0], tag);
 	let width = n * 100 / most;
-	ui.set_style(slot.cells[1], format!("--w:{width}%"));
+	ui.style(slot.cells[1])
+		.var("--w", Length::Percent(width as f32));
 	ui.set_text(slot.cells[2], &count(*n));
 	ui.set_text(slot.cells[3], &d.map_or_default(signed));
 	ui.toggle_class(slot.cells[3], "up", d.is_some_and(|d| d > 0));

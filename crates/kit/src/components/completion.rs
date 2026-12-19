@@ -39,8 +39,7 @@ use super::{
 pub const COMPLETION_HOST: &str = "completion";
 
 /// The [`Completion`] component sheet (`:host`/`::part`).
-pub const COMPLETION_SHEET: Sheet =
-	sheet!("kit-completion.css", "../../styles/kit-completion.css", tokens = "styles/sheets.tokens");
+pub const COMPLETION_SHEET: Sheet = sheet!("../../styles/kit-completion.css");
 
 /// Default maximum number of mounted rows.
 pub const LIMIT: usize = 80;

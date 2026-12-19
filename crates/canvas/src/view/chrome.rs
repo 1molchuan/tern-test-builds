@@ -32,7 +32,9 @@ use stencil_kit::{
 };
 use stencil_math::DSize;
 use stencil_ui::{
-	Document, EventKind, NodeId, PointerType, Tag, gfx,
+	Document, EventKind, NodeId, PointerType, Tag,
+	css::Property,
+	gfx,
 	placement::{Overflow, Side},
 	top_layer::{Anchor, AnchorPlacement, AnchorSizing, InputTrap, LayerTier},
 	ui,
@@ -898,7 +900,7 @@ fn style_panel(doc: &mut Document, root: NodeId, cv_root: NodeId) -> StylePanel 
 				let b = style_button(doc, opts, cv_root, &label, StyleEdit::Width(w));
 				let line = doc.create(Tag::Span);
 				doc.append(b, line);
-				ui!(patch doc, line => <span class="cv-line" style={format!("height:{}px", w.min(6.0))}/>);
+				ui!(patch doc, line => <span class="cv-line" style:height={w.min(6.0)}/>);
 				b
 			})
 			.collect();
@@ -1164,7 +1166,7 @@ pub(super) fn dots(
 			let d = (3.0 + 11.0 * s / max).round();
 			let dot = doc.create(Tag::Span);
 			doc.append(b, dot);
-			ui!(patch doc, dot => <span class="cv-dot" style={format!("width:{d}px;height:{d}px")}/>);
+			ui!(patch doc, dot => <span class="cv-dot" style:width={d} style:height={d}/>);
 			b
 		})
 		.collect();
@@ -1183,7 +1185,7 @@ pub(super) fn swatch_button(
 	doc.append(parent, root);
 	ui!(patch doc, root =>
 		<button class="cv-sw" role="radio" aria-label={name.to_owned()} title={name.to_owned()}>
-			<span class="cv-chip" style={format!("background:{}", light_dark(color))}/>
+			<span class="cv-chip" style:background-color={&light_dark(color)}/>
 		</button>
 	);
 	doc.on_event(root, EventKind::PointerDown, |_, ev| ev.keep_focus());
@@ -1878,7 +1880,8 @@ pub(super) fn sync(doc: &mut Document, inner: &Inner) {
 		.filter(|_| shown.panel && !shown.erasing);
 	doc.set_attr(chrome.dot, "hidden", color.is_none());
 	if let Some(color) = color {
-		doc.set_style(chrome.dot, format!("background:{}", light_dark(color)));
+		doc.style(chrome.dot)
+			.text(Property::BackgroundColor, &light_dark(color));
 	}
 	// The phone styles in the host's sheet, never in the popover.
 	let phone = inner.state.borrow().phone;

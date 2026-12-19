@@ -13,7 +13,7 @@ use stencil_kit::{
 	Empty, Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes, TreeSelectMode,
 	rows::VirtualList,
 };
-use stencil_ui::{Document, EventKind, Key, NodeId, Tag, ui};
+use stencil_ui::{Document, EventKind, Key, NodeId, Tag, css::Property, ui};
 
 use super::{Detail, Request, Row};
 use crate::{
@@ -93,7 +93,8 @@ fn fill_row(ui: &mut Document, node: NodeId, slot: &mut Slot, row: usize) {
 	}
 	ui.toggle_class(slot.tw, "kids", r.kids);
 	ui.toggle_class(slot.tw, "open", r.open);
-	ui.set_style(slot.tw, format!("margin-left:{}px", f32::from(r.depth) * INDENT));
+	ui.style(slot.tw)
+		.set(Property::MarginLeft, f32::from(r.depth) * INDENT);
 	ui.set_text(slot.role, &r.role);
 	ui.toggle_class(slot.name, "none", r.name.is_empty());
 	ui.set_text(slot.name, if r.name.is_empty() { "" } else { &r.name });
@@ -401,7 +402,8 @@ fn render_pane(ui: &mut Document, pane: NodeId, detail: Option<&Detail>) {
 			doc.add_class(row, "dt-code");
 			doc.set_attr(row, "role", "listitem");
 			let depth = u16::try_from(i).map_or(f32::MAX, f32::from);
-			doc.set_style(row, format!("padding-left:{}px", INDENT.mul_add(depth, 6.0)));
+			doc.style(row)
+				.set(Property::PaddingLeft, INDENT.mul_add(depth, 6.0));
 			let last = i + 1 == d.path.len();
 			let link = doc.create(if crumb.node.is_some() && !last {
 				Tag::Button

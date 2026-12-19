@@ -132,7 +132,7 @@ fn bar(m: &Memory) -> El {
 			let el = El::span("wg-memory-seg")
 				.class_if("nil", part_share < 0.005)
 				.attr("data-part", part)
-				.style(format!("--a: {at:.4}; --b: {end:.4}"));
+				.style(super::clip(at, end));
 			at = end;
 			el
 		}))

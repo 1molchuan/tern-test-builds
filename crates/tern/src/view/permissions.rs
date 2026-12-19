@@ -39,11 +39,7 @@ const OFFERED: &str = "permissions-offered";
 
 /// The guide's stylesheet (`styles/permissions.css`): the kit card
 /// (`.mdl.tn-perm-card`), its tile, rows and status chips.
-const SHEET: stencil_ui::Sheet = stencil_ui::sheet!(
-	"permissions.css",
-	"../../styles/permissions.css",
-	tokens = "styles/sheets.tokens"
-);
+const SHEET: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/permissions.css");
 
 /// A permission the guide walks through.
 struct Row {

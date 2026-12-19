@@ -108,33 +108,15 @@ use super::{
 };
 use crate::settings::Settings;
 
-const PREFS: Sheet =
-	sheet!("tern-prefs.css", "../../../styles/prefs.css", tokens = "styles/sheets.tokens");
-const PHONE_SETTINGS: Sheet = sheet!(
-	"phone-settings.css",
-	"../../../styles/phone-settings.css",
-	tokens = "styles/sheets.tokens"
-);
-pub(in crate::view) const PHONE_SETTINGS_APPEARANCE: Sheet = sheet!(
-	"phone-settings-appearance.css",
-	"../../../styles/phone-settings-appearance.css",
-	tokens = "styles/sheets.tokens"
-);
-const PHONE_SETTINGS_CARDS: Sheet = sheet!(
-	"phone-settings-cards.css",
-	"../../../styles/phone-settings-cards.css",
-	tokens = "styles/sheets.tokens"
-);
-pub(in crate::view) const PHONE_SETTINGS_HOSTS: Sheet = sheet!(
-	"phone-settings-hosts.css",
-	"../../../styles/phone-settings-hosts.css",
-	tokens = "styles/sheets.tokens"
-);
-pub(in crate::view) const PHONE_SETTINGS_PAIR: Sheet = sheet!(
-	"phone-settings-pair.css",
-	"../../../styles/phone-settings-pair.css",
-	tokens = "styles/sheets.tokens"
-);
+const PREFS: Sheet = sheet!("tern-prefs.css", "../../../styles/prefs.css");
+const PHONE_SETTINGS: Sheet = sheet!("../../../styles/phone-settings.css");
+pub(in crate::view) const PHONE_SETTINGS_APPEARANCE: Sheet =
+	sheet!("../../../styles/phone-settings-appearance.css");
+const PHONE_SETTINGS_CARDS: Sheet = sheet!("../../../styles/phone-settings-cards.css");
+pub(in crate::view) const PHONE_SETTINGS_HOSTS: Sheet =
+	sheet!("../../../styles/phone-settings-hosts.css");
+pub(in crate::view) const PHONE_SETTINGS_PAIR: Sheet =
+	sheet!("../../../styles/phone-settings-pair.css");
 
 /// The window's width at the default font size (px; `--tn-pf-w` in
 /// `prefs.css`).

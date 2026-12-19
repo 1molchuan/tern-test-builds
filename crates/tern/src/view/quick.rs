@@ -86,8 +86,7 @@ pub const MIN_KEPT: (u32, u32) = (320, 120);
 
 /// The quick terminal window's stylesheet: the unroll, Summon's card and its
 /// foot, registered on the window root and the stage and peek it styles.
-const QUICK: stencil_ui::Sheet =
-	stencil_ui::sheet!("quick.css", "../../styles/quick.css", tokens = "styles/sheets.tokens");
+const QUICK: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/quick.css");
 /// How fast Summon's height follows its content: the time constant of its
 /// exponential ease (ms).
 const EASE_MS: f64 = 45.0;

@@ -197,8 +197,7 @@ use self::{
 /// The code view's stylesheet (`editor.css`: the view, its scrollbar, the
 /// find bar, hunk and peek bars); hosts add it after kit's, a file editor
 /// within its own sheets.
-pub const SHEET: Sheet =
-	sheet!("editor.css", "../styles/editor.css", tokens = "styles/sheets.tokens");
+pub const SHEET: Sheet = sheet!("../styles/editor.css", rail);
 
 /// Smallest and largest font sizes (px).
 pub const FONT_RANGE: (u16, u16) = (8, 32);

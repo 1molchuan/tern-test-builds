@@ -14,7 +14,10 @@ use std::{marker::PhantomData, rc::Rc};
 
 use stencil_math::Vec2;
 use stencil_ui::{
-	Document, Event, EventKind, Handle, Key, NodeId, Props, RetainedComponent, Sheet, Tag, sheet,
+	Document, Event, EventKind, Handle, Key, NodeId, Props, RetainedComponent, Sheet, Tag,
+	color::{Rgb8, Rgba},
+	css::{Length, Property},
+	sheet,
 };
 
 use super::{
@@ -326,7 +329,7 @@ impl ColorSpectrumHandle {
 		doc.set_attr(button, "aria-checked", "false");
 		let chip = doc.create(Tag::Span);
 		spectrum_class(doc, chip, chip_class);
-		doc.set_style(chip, format!("background:{background}"));
+		doc.style(chip).text(Property::Background, background);
 		doc.append(button, chip);
 		doc.append(parent, button);
 		doc.set_attr(button, "data-preserve-focus", "");
@@ -361,12 +364,16 @@ fn spectrum_class(ui: &mut Document, node: NodeId, class: &str) {
 /// Shows the field's current hue and lightness.
 fn show_spectrum(ui: &mut Document, handle: ColorSpectrumHandle, point: Option<Vec2>) {
 	if let Some(Vec2 { x: h, y: l }) = point {
-		let color = spectrum_hex(h, l);
+		let color = spectrum_rgb(h, l);
 		let x = h / 360.0 * 100.0;
 		let y = (0.92 - l) / 0.84 * 100.0;
 		ui.set_attr(handle.knob, "hidden", false);
-		ui.set_style(handle.knob, format!("left:{x:.2}%;top:{y:.2}%;background:{color}"));
-		ui.set_attr(handle.field, "aria-valuetext", color);
+		let percent = |v: f32| Length::Percent((v * 100.0).round() / 100.0);
+		ui.style(handle.knob)
+			.set(Property::Left, percent(x))
+			.set(Property::Top, percent(y))
+			.set(Property::BackgroundColor, Rgba::from(color));
+		ui.set_attr(handle.field, "aria-valuetext", color.to_string());
 	} else {
 		ui.set_attr(handle.knob, "hidden", true);
 		ui.set_attr(handle.field, "aria-valuetext", stencil_i18n::tr!("color.none"));
@@ -379,13 +386,13 @@ fn set_recent_empty(ui: &mut Document, handle: ColorSpectrumHandle, empty: bool)
 	ui.set_attr(handle.recent, "aria-hidden", if empty { "true" } else { "false" });
 }
 
-/// Converts a fully saturated HSL point to CSS hex.
+/// Converts a fully saturated HSL point to the displayed RGB color.
 #[expect(
 	clippy::cast_possible_truncation,
 	clippy::cast_sign_loss,
 	reason = "HSL sectors and rounded color channels are converted to bytes"
 )]
-fn spectrum_hex(h: f32, l: f32) -> String {
+fn spectrum_rgb(h: f32, l: f32) -> Rgb8 {
 	let h = h.rem_euclid(360.0) / 60.0;
 	let c = 1.0 - (2.0 * l - 1.0).abs();
 	let x = c * (1.0 - (h % 2.0 - 1.0).abs());
@@ -399,7 +406,7 @@ fn spectrum_hex(h: f32, l: f32) -> String {
 	};
 	let m = l - c / 2.0;
 	let byte = |v: f32| ((v + m).clamp(0.0, 1.0) * 255.0).round() as u8;
-	format!("#{:02x}{:02x}{:02x}", byte(r), byte(g), byte(b))
+	Rgb8::new(byte(r), byte(g), byte(b))
 }
 
 /// Updates the point from a pointer event and emits preview or commit.

@@ -147,16 +147,9 @@ impl Find {
 	}
 }
 
-const TERM_FIND: stencil_ui::Sheet = stencil_ui::sheet!(
-	"term-find.css",
-	"../../styles/term-find.css",
-	tokens = "styles/sheets.tokens"
-);
-const OVERLAY_LAYOUT: stencil_ui::Sheet = stencil_ui::sheet!(
-	"term-overlay-layout.css",
-	"../../styles/term-overlay-layout.css",
-	tokens = "styles/sheets.tokens"
-);
+const TERM_FIND: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/term-find.css");
+const OVERLAY_LAYOUT: stencil_ui::Sheet =
+	stencil_ui::sheet!("../../styles/term-overlay-layout.css");
 
 impl Reaction for Find {
 	type Props = ();

@@ -17,7 +17,10 @@
 use std::fmt::Write as _;
 
 use stencil_i18n::tr;
-use stencil_ui::{SvgElement, Tag};
+use stencil_ui::{
+	InlineStyle, SvgElement, Tag,
+	css::{Length, Property},
+};
 
 use super::{BYTES_MAX, Cx, Face, StyleDef, reading};
 use crate::{
@@ -123,7 +126,11 @@ fn history(series: &[f32]) -> El {
 			El::span("wg-gpu-b")
 				.class_if("hot", hot)
 				.class_if("max", max)
-				.style(format!("height: {:.0}%; opacity: {:.2}", share * 100.0, 1.0 - 0.65 * age))
+				.style(
+					InlineStyle::new()
+						.with(Property::Height, Length::Percent((share * 100.0).round_ties_even()))
+						.with(Property::Opacity, super::quantize(1.0 - 0.65 * age, 100.0)),
+				)
 		}))
 }
 

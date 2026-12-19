@@ -60,7 +60,8 @@ use stencil_term::{
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Document as UiDoc, Event, EventKind, NodeId, ScrollBehavior, Tag, css::Property as P,
+	Document as UiDoc, Event, EventKind, NodeId, ScrollBehavior, Tag,
+	css::{Length, Property as P},
 };
 
 use crate::{
@@ -109,7 +110,7 @@ fn fit_list(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let rows = cx.st.popup_rows;
 	if rows != ls.popup_rows {
 		if rows.is_some_and(|n| ls.popup_rows.is_none_or(|old| n < old))
-			&& ls.own
+			&& ls.max.is_some()
 			&& ls.selected.is_some()
 			&& ls.dom.is_some_and(|d| {
 				cx.ui
@@ -709,10 +710,8 @@ struct ListState {
 	dom:        Option<ListDom>,
 	/// Virtualized.
 	virt:       bool,
-	/// Scrolls itself (`max` set).
-	own:        bool,
-	/// The `max-height` drawn (CSS text).
-	max:        Option<String>,
+	/// The viewport or row limit currently applied to the scroller.
+	max:        Option<Limit>,
 	/// One line plus [`ROW_PAD`] (window px): the least row height.
 	line_h:     f32,
 	/// [`Self::line_h`] in the region's CSS px.
@@ -896,20 +895,21 @@ impl ListState {
 	}
 }
 
-/// The `max-height` (CSS text) for list prop `max`: `{"lines":N}` rows of
-/// `--sf-row`, a share of the window for a fraction.
-fn max_css(p: Props<'_>) -> Option<String> {
-	match p.get("max")? {
-		Value::Number(n) => n
-			.as_f64()
-			.filter(|f| f.is_finite() && *f > 0.0)
-			.map(|f| format!("{}vh", f * 100.0)),
-		Value::Object(o) => o
-			.get("lines")
-			.and_then(Value::as_f64)
-			.filter(|l| l.is_finite() && *l > 0.0)
-			.map(|l| format!("calc({l} * var(--sf-row))")),
-		_ => None,
+/// `max` limits a list to a fraction of the window or a number of themed rows.
+#[derive(Clone, Copy, PartialEq)]
+enum Limit {
+	Viewport(f64),
+	Rows(f64),
+}
+
+impl Limit {
+	fn parse(p: Props<'_>) -> Option<Self> {
+		let positive = |n: &Value| n.as_f64().filter(|v| v.is_finite() && *v > 0.0);
+		let max = p.get("max")?;
+		match max.get("lines") {
+			Some(lines) => positive(lines).map(Self::Rows),
+			None => positive(max).map(Self::Viewport),
+		}
 	}
 }
 
@@ -938,15 +938,23 @@ fn render_list(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		ls.row_h = line_h;
 		ls.generation += 1;
 	}
-	let max = max_css(p);
+	let max = Limit::parse(p);
 	if ls.max != max {
 		ui.toggle_class(dom.scroller, "max", max.is_some());
 		let mut style = ui.style(dom.scroller);
-		match &max {
-			Some(css) => style.text(P::MaxHeight, css),
-			None => style.clear(P::MaxHeight),
-		};
-		ls.own = max.is_some();
+		match max {
+			Some(Limit::Viewport(fraction)) => {
+				#[expect(clippy::cast_possible_truncation, reason = "a CSS viewport percentage")]
+				let height = Length::Vh((fraction * 100.0) as f32);
+				style.clear_var("--sf-max-rows").set(P::MaxHeight, height);
+			},
+			Some(Limit::Rows(rows)) => {
+				style.clear(P::MaxHeight).var("--sf-max-rows", rows);
+			},
+			None => {
+				style.clear(P::MaxHeight).clear_var("--sf-max-rows");
+			},
+		}
 		ls.max = max;
 	}
 	let filter = p.str("filter").unwrap_or("").trim();
@@ -1105,7 +1113,7 @@ fn build_list(cx: &mut Cx<'_>, node: &Node, el: NodeId) -> ListDom {
 /// Scrolls `ls`'s own scroller so `item` shows at `at`; false when the list
 /// does not scroll itself or does not show `item`.
 fn scroll_to_item(cx: &mut Cx<'_>, id: &str, ls: &mut ListState, item: &str, at: RevealAt) -> bool {
-	let Some(dom) = ls.dom.filter(|_| ls.own) else {
+	let Some(dom) = ls.dom.filter(|_| ls.max.is_some()) else {
 		return false;
 	};
 	// A row this fit drew has no committed layout yet: bring the item into

@@ -14,7 +14,10 @@ use std::{ops::Range, rc::Rc};
 
 use smallvec::{SmallVec, smallvec};
 use stencil_hash::{HashMap, HashSet};
-use stencil_ui::{Document, NodeId, Tag, css::Property as P};
+use stencil_ui::{
+	Document, NodeId, Tag,
+	css::{Keyword, Length, Property as P, Value},
+};
 
 use super::{
 	desc::{Deco, Desc, DescId, Dirty, Kind, Lead, Tree},
@@ -373,7 +376,7 @@ impl Renderer<'_> {
 				} else {
 					let s = self.ui.create(Tag::Section);
 					self.ui.add_class(s, SECTION_CLASS);
-					self.ui.style(s).text(P::ContentVisibility, "auto");
+					self.ui.style(s).set(P::ContentVisibility, Keyword::Auto);
 					sections.push((s, part, true));
 				}
 			}
@@ -390,7 +393,7 @@ impl Renderer<'_> {
 				self
 					.ui
 					.style(s)
-					.text(P::ContainIntrinsicHeight, &format!("auto {}px", height.round()));
+					.set(P::ContainIntrinsicHeight, Value::Remembered(Some(Length::Px(height.round()))));
 			}
 		}
 	}

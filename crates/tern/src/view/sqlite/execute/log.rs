@@ -407,13 +407,7 @@ pub fn sync_log(
 	if log.applied.as_ref() != Some(&font) {
 		log.code
 			.with_view(ui, |ui, cv| cv.set_font(ui, super::super::code_font_px(font.0)));
-		if font.1.is_empty() {
-			ui.style(log.root)
-				.var("--sq-ed-font", "var(--code-font, var(--tv-font, var(--mono)))");
-		} else {
-			ui.style(log.root)
-				.var("--sq-ed-font", &format!("\"{}\", var(--mono)", font.1));
-		}
+		super::apply_editor_font(ui, log.root, &font.1);
 		log.applied = Some(font);
 	}
 	let Some(db) = db.as_ref() else {

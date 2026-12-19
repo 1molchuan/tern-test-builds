@@ -144,7 +144,7 @@ use stencil_ui::{
 	Document, Event, EventKind, ImageKey, Key, NodeId, PaintCx, Painted, PointerButton,
 	RetainedComponent, ScrollPhase, Sheet, SwipeDirection, SwipeKind, Tag, TimerId,
 	anim::Fill,
-	css::{Length, Property as P, Transform},
+	css::{Image, Length, Property as P, Transform},
 	gfx, sheet, ui,
 };
 use stencil_webview::{
@@ -790,7 +790,7 @@ struct TabView {
 	/// painter.
 	shot:      Drawn,
 	/// The icon image the tab wears ([`TabView::wear`]; `None`: the globe).
-	worn:      Option<String>,
+	worn:      Option<Image>,
 	/// The user closed the security key note for the page shown.
 	key_shut:  bool,
 	/// The user closed the media note for the page shown.
@@ -1614,7 +1614,7 @@ impl BrowserView {
 				.tabs
 				.get(self.views[at].key)
 				.and_then(|page| self.icon_of(page))
-				.map(str::to_owned);
+				.map(|src| Image::Url(src.into()));
 			self.views[at].wear(ui, image);
 		}
 	}
@@ -1975,14 +1975,14 @@ impl TabView {
 	/// Wears `image` (`None`: the globe) as the tab's icon: in its strip
 	/// tab, its tile and its page area's card (`.iconed`, the image in
 	/// `--kit-web-icon`).
-	fn wear(&mut self, ui: &mut Document, image: Option<String>) {
+	fn wear(&mut self, ui: &mut Document, image: Option<Image>) {
 		if self.worn == image {
 			return;
 		}
+		let css = image.as_ref().map(Image::to_string);
 		for node in [self.head, self.tile, self.el] {
-			if let Some(image) = &image {
-				ui.style(node)
-					.var("--kit-web-icon", &format!("url(\"{image}\")"));
+			if let Some(css) = &css {
+				ui.style(node).var("--kit-web-icon", css);
 			}
 			ui.toggle_class(node, "iconed", image.is_some());
 		}

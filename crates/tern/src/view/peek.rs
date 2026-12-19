@@ -71,8 +71,7 @@ use crate::{
 	session::{Session, Tab, hosts::host_of},
 };
 
-const PEEK: stencil_ui::Sheet =
-	stencil_ui::sheet!("peek.css", "../../styles/peek.css", tokens = "styles/sheets.tokens");
+const PEEK: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/peek.css");
 
 /// Swipe progress that moves one level.
 pub const LEVEL_PROGRESS: f32 = 0.5;

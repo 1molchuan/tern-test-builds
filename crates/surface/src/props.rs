@@ -6,7 +6,10 @@
 //! (`docs/src/protocol/transport.md`).
 
 use serde_json::{Map, Value};
-use stencil_ui::css::Length;
+use stencil_ui::{
+	InlineStyle, Style,
+	css::{Length, Property},
+};
 
 use crate::text::Span;
 
@@ -124,17 +127,61 @@ impl Extent {
 		}
 	}
 
-	/// The extent as a CSS length: cells and lines in the surface's cell
-	/// width and line height (`--sf-cw`, `--sf-lh`), fractions in percent.
-	pub fn css(self) -> String {
-		match self {
-			Self::Ch(n) => format!("calc({n} * var(--sf-cw))"),
-			Self::Lines(n) => format!("calc({n} * var(--sf-lh))"),
-			Self::Fraction(f) => {
-				#[expect(clippy::cast_possible_truncation, reason = "a CSS percentage")]
-				let pct = (f * 100.0) as f32;
-				Length::Percent(pct).to_string()
+	/// Adds a common `min` or `max` bound. Each axis needs its own count:
+	/// one node can carry all four bounds with different units.
+	pub fn bound(self, style: InlineStyle, property: Property) -> InlineStyle {
+		macro_rules! relative {
+			($name:literal) => {
+				match self {
+					Self::Ch(n) => style
+						.with_var($name, n)
+						.with_text(property, concat!("calc(var(", $name, ") * var(--sf-cw))")),
+					Self::Lines(n) => style
+						.with_var($name, n)
+						.with_text(property, concat!("calc(var(", $name, ") * var(--sf-lh))")),
+					Self::Fraction(f) => style.with(property, percent(f)),
+				}
+			};
+		}
+		match property {
+			Property::MinWidth => relative!("--sf-min-w"),
+			Property::MinHeight => relative!("--sf-min-h"),
+			Property::MaxWidth => relative!("--sf-max-w"),
+			Property::MaxHeight => relative!("--sf-max-h"),
+			_ => unreachable!("not a size bound"),
+		}
+	}
+
+	/// Applies the node's single width or height, keeping text-relative units
+	/// live as the surface's metrics change.
+	pub fn apply(style: &mut Style<'_>, property: Property, extent: Option<Self>) {
+		match extent {
+			Some(Self::Fraction(f)) => {
+				style.clear_var("--sf-extent").set(property, percent(f));
+			},
+			Some(relative) => {
+				let value = relative.bind(style);
+				style.text(property, value);
+			},
+			None => {
+				style.clear_var("--sf-extent").clear(property);
 			},
 		}
 	}
+
+	/// Binds the count on a node with a single cell- or line-relative size.
+	pub fn bind(self, style: &mut Style<'_>) -> &'static str {
+		let (n, css) = match self {
+			Self::Ch(n) => (n, "calc(var(--sf-extent) * var(--sf-cw))"),
+			Self::Lines(n) => (n, "calc(var(--sf-extent) * var(--sf-lh))"),
+			Self::Fraction(_) => unreachable!("only text-relative sizes have a count"),
+		};
+		style.var("--sf-extent", n);
+		css
+	}
+}
+
+#[expect(clippy::cast_possible_truncation, reason = "a CSS percentage")]
+fn percent(fraction: f64) -> Length {
+	Length::Percent((fraction * 100.0) as f32)
 }

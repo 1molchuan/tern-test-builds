@@ -106,12 +106,10 @@ use crate::{
 	settings::Layout,
 };
 
-pub(in crate::view) const TABS: Sheet =
-	sheet!("tabs.css", "../../styles/tabs.css", tokens = "styles/sheets.tokens");
+pub(in crate::view) const TABS: Sheet = sheet!("../../styles/tabs.css");
 /// Cross-window orientation policy, loaded before the studio and dock
 /// overrides in `shell::mount`.
-pub(in crate::view) const LAYOUT: Sheet =
-	sheet!("tabs-layout.css", "../../styles/tabs-layout.css", tokens = "styles/sheets.tokens");
+pub(in crate::view) const LAYOUT: Sheet = sheet!("../../styles/tabs-layout.css");
 
 pub(in crate::view) fn install(app: &mut Tern) {
 	reactive::install::<Tabbar>(&mut app.ui, app.tabbar.bar, ());

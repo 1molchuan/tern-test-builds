@@ -135,7 +135,6 @@ struct HexProps {
 	editing:      bool,
 	addr_hdr:     &'static str,
 	hex_hdr:      String,
-	ascii_style:  String,
 	rows:         Rc<Vec<HexRowData>>,
 	cursor_seq:   u64,
 }
@@ -167,11 +166,8 @@ impl RetainedComponent for HexPane {
 		let p = &state.props;
 		let body_ref = &mut state.body;
 		let grouped = p.group > 1;
-		let tight_style = if grouped {
-			"padding-left:0;padding-right:0"
-		} else {
-			""
-		};
+		let byte_padding = grouped.then_some(0);
+		let ascii_width = (p.cols != 16).then_some(p.cols as f32 * 8.5 + 16.0);
 
 		ui!(patch doc, root =>
 			<div class="da-hex" class:is-editing={p.editing} tabindex="0" aria-label="Hex View">
@@ -242,7 +238,7 @@ impl RetainedComponent for HexPane {
 				<div class="da-hex-cols" aria-hidden="true">
 					<span class="da-hex-col-addr">{p.addr_hdr}</span>
 					<span class="da-hex-col-hex">{p.hex_hdr.clone()}</span>
-					<span class="da-hex-col-ascii" style={p.ascii_style.clone()}>{"ASCII"}</span>
+					<span class="da-hex-col-ascii" style:width={ascii_width}>{"ASCII"}</span>
 				</div>
 				<div ref={body_ref} class="da-hex-body">
 					if p.rows.is_empty() {
@@ -270,7 +266,8 @@ impl RetainedComponent for HexPane {
 													<span class="da-hex-b da-hex-byte" class:is-empty={cell.empty}
 														class:is-zero={cell.zero} class:is-cur={cell.cur}
 														class:is-sel={cell.sel} class:is-patched={cell.patched}
-														class:is-editing={cell.editing} style={tight_style}
+														class:is-editing={cell.editing}
+														style:padding-left={byte_padding} style:padding-right={byte_padding}
 														title={cell.title.clone()}
 														on:click={move |doc, ev| byte_click(doc, ev, byte)}
 														on:pointerdown={move |doc, ev| byte_context(doc, ev, byte)}>
@@ -281,7 +278,7 @@ impl RetainedComponent for HexPane {
 										</span>
 									}
 								</span>
-								<span class="da-hex-ascii" style={p.ascii_style.clone()}>
+								<span class="da-hex-ascii" style:width={ascii_width}>
 									<span class="da-hex-pipe">{"|"}</span>
 									for (cell, ea) in row.ascii.iter().map(|c| (c, c.ea)), key = cell.offset {
 										<span class="da-hex-ch" class:is-empty={cell.empty}
@@ -483,11 +480,6 @@ pub fn sync(ui: &mut Document, view: &mut DisasmView, block: &DisasmBlock) {
 
 	let in_split = block.split_open
 		&& (block.primary_surface == StageSurface::Hex || block.split_surface == StageSurface::Hex);
-	let ascii_style = if cols != 16 {
-		format!("width:{}px", (cols as f32) * 8.5 + 16.0)
-	} else {
-		String::new()
-	};
 	let rows = Rc::new(build_hex_rows(view, cols, group, big_endian));
 
 	ui.patch_component::<HexPane>(root, HexProps {
@@ -504,7 +496,6 @@ pub fn sync(ui: &mut Document, view: &mut DisasmView, block: &DisasmBlock) {
 			"Address"
 		},
 		hex_hdr: format_hex_col_header(cols, group, big_endian),
-		ascii_style,
 		rows,
 		cursor_seq: view.hex.cursor_seq,
 	});

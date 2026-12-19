@@ -560,9 +560,7 @@ fn settle(app: &mut Tern, id: u64, serial: u64) {
 		app.ui.anim_cancel(a);
 	}
 	put_rect(app, shell, rect);
-	app.ui
-		.style(shell)
-		.text(Property::BorderRadius, &format!("{RADIUS}px"));
+	app.ui.style(shell).radius(RADIUS as f32);
 	app.ui.style(dim).set(Property::Opacity, 1.0_f32);
 	app.ui.remove_class(shell, "refract");
 	app.ui.remove_class(shell, "frost");

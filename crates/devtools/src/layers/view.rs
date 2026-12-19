@@ -185,7 +185,7 @@ impl Panel {
 			set_hidden(ui, row.row, false);
 			ui.set_attr(row.row, "id", format!("tree-{:?}-{i}", p.tree));
 			ui.set_attr(row.row, "aria-level", (layer.depth + 1).to_string());
-			ui.set_style(row.row, format!("--d:{}", layer.depth).as_str());
+			ui.style(row.row).var("--d", layer.depth);
 			ui.set_text(row.cells[0], &tr!("layers.number", number = i + 1));
 			ui.set_text(row.cells[1], &layer.reasons());
 			let (w, h) = (layer.rect.w, layer.rect.h);

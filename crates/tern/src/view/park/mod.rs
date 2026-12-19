@@ -63,8 +63,7 @@ use crate::{
 	settings::PARK_PILE_SIZE_RANGE,
 };
 
-const PARK: stencil_ui::Sheet =
-	stencil_ui::sheet!("park.css", "../../../styles/park.css", tokens = "styles/sheets.tokens");
+const PARK: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/park.css");
 
 /// Find the direct slot in a retained layer, excluding generated
 /// pseudo-elements.

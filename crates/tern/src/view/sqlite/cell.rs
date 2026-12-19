@@ -73,7 +73,7 @@ use stencil_kit::{
 use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::{Rope, Transaction};
-use stencil_ui::{Document, EventKind, FieldBehavior, Key, NodeId, Signal, Tag, ui};
+use stencil_ui::{Document, EventKind, FieldBehavior, Key, NodeId, Signal, Tag, css::Length, ui};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use self::hex::HexEditor;
@@ -451,9 +451,6 @@ impl CellPaneProps<'_> {
 		} else {
 			("Insert", "Typing inserts; click (or press Insert) to overwrite instead")
 		};
-		let font_style = p
-			.font_px
-			.map_or_default(|px| format!("--sq-ce-font:{px}px"));
 		let kbds = Kbds::default().keys(&["⌘", "⏎"]);
 		let mut bar = NodeId::default();
 		let mut mode_button = NodeId::default();
@@ -468,7 +465,7 @@ impl CellPaneProps<'_> {
 					<div class="sq-empty-s">{tr!("sqlite.cell.select_a_cell_in_browse_or_in")}</div>
 				</div>
 				<div class="sq-ce" class:on={p.has_cell} class:wrap={p.wrap}
-					data-mode={p.mode.code()} style={font_style}>
+					data-mode={p.mode.code()} style:--sq-ce-font={p.font_px.map(Length::Px)}>
 					<div class="sq-ce-head">
 						<span class="sq-ce-mode">
 							<Select ref={&mut mode_button} props={mode_sel}

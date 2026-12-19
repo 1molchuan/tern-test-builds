@@ -329,7 +329,7 @@ impl Shell {
 					}
 				</div>
 				<div class="wgc-meter wgc-run-meter" aria-hidden="true" memo={progress} hidden={progress.is_none()} class:sweep={sweep} data-level={level}>
-					<span class="wgc-fill" style={format!("--v:{width}")}/>
+					<span class="wgc-fill" style:--v={width}/>
 				</div>
 				<div class="wgc-sec wgc-run-earlier" hidden={earlier.is_empty()}>
 					<div class="wgc-sh"><span>{"Earlier in this pane"}</span><span class="wgc-run-count">{earlier.len()}</span></div>

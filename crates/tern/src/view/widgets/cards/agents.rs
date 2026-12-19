@@ -184,7 +184,7 @@ fn tally(doc: &mut Document, body: NodeId, tally: &[(Group, usize)]) -> NodeId {
 		<div class={if tally.is_empty() { "wgc-agents-tally none" } else { "wgc-agents-tally" }}>
 			<div class="wgc-agents-bar" aria-hidden="true">
 				for &(group, n) in tally, key = group.key() {
-					<span class="wgc-agents-seg" memo={n} data-group={group.key()} style={format!("flex-grow: {n}")}/>
+					<span class="wgc-agents-seg" memo={n} data-group={group.key()} style:flex-grow={n}/>
 				}
 			</div>
 			<div class="wgc-agents-legend">

@@ -86,7 +86,7 @@ pub(crate) use self::{
 	groups::group_mask,
 };
 pub use self::{
-	inline::{InlineStyle, Style, VarValue},
+	inline::{InlineStyle, PatchStyle, Style, VarValue},
 	sheet::{Reload, SCOPE_ATTR, Sheet, SheetInfo, SheetOrigin},
 	vars::Vars,
 };

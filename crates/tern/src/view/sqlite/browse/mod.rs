@@ -64,7 +64,8 @@ use stencil_kit::{
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	AttrValue, Document, EventKind, NodeId, PointerButton, RetainedComponent, Tag, css::Length, ui,
+	AttrValue, Document, EventKind, NodeId, PointerButton, RetainedComponent, Tag, VarValue,
+	css::Length, ui,
 };
 use stencil_window::grammar::{Arg, Grammar};
 
@@ -1551,15 +1552,15 @@ pub fn sync(
 /// (DB4S `databrowser/font` and `fontsize`): `family` (empty: the kit's
 /// own faces, text in the sans and numbers mono) at `points`.
 fn apply_font(ui: &mut Document, grid: GridHandle, family: &str, points: u8) {
-	let family = family.replace(['"', ';', '\\'], "");
 	let chosen = !family.trim().is_empty();
 	ui.toggle_class(grid.root(), "sq-own-font", chosen);
+	let mut style = ui.style(grid.root());
 	if chosen {
-		ui.style(grid.root())
-			.var("--sq-cell-font", &format!("\"{family}\""));
+		style.var("--sq-cell-font", VarValue::Quoted(family));
+	} else {
+		style.clear_var("--sq-cell-font");
 	}
-	ui.style(grid.root())
-		.var("--sq-cell-size", Length::Px(font_px(points)));
+	style.var("--sq-cell-size", Length::Px(font_px(points)));
 }
 
 /// The grid's row height for a cell font of `points`: the kit's, or

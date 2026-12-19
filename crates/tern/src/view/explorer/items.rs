@@ -14,7 +14,7 @@ use stencil_files::model::Load;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Document, Event, EventKind, ItemSelection, Key, Modifiers, NodeId, PointerButton, PointerType,
-	RetainedComponent, ScrollBlock, Tag, ui,
+	RetainedComponent, ScrollBlock, Tag, css::Length, ui,
 };
 
 use super::{
@@ -1111,8 +1111,6 @@ impl RetainedComponent for StagePane {
 		let strip_rows = Rc::clone(&props.data);
 		let wrapped = !props.data.strip_rows.is_empty();
 		let cols = props.cols;
-		let strip_style = format!("height:{}px", strip_height(props.strip_rows));
-		let grid_style = format!("--ex-cols:{};--ex-art-h:{}px", props.cols, art_h(props.grid_size));
 		let mut list = None;
 
 		ui!(patch doc, root =>
@@ -1122,7 +1120,7 @@ impl RetainedComponent for StagePane {
 						Card::Loading => <div class="ex-skel-wrap">
 							for i in 0..8usize, key = i {
 								<div class="ex-skel-row">
-									<span class="ex-skel-bar" style={format!("width:{}%", 28 + ((i * 19) % 34))}/>
+									<span class="ex-skel-bar" style:width={Length::Percent(28.0 + ((i * 19) % 34) as f32)}/>
 								</div>
 							}
 						</div>,
@@ -1216,7 +1214,8 @@ impl RetainedComponent for StagePane {
 					</div>
 				} else {
 					match props.mode {
-						ViewMode::Grid => <div class="ex-grid-scroll" style={grid_style}
+						ViewMode::Grid => <div class="ex-grid-scroll"
+							style:--ex-cols={props.cols} style:--ex-art-h={Length::Px(art_h(props.grid_size))}
 							on:pointerdown={|doc, ev| {
 								if ev.button == PointerButton::Secondary {
 									ev.stop();
@@ -1300,7 +1299,7 @@ impl RetainedComponent for StagePane {
 								}
 							</div>
 							<Divider props={Grip::Strip}/>
-							<div class="ex-gal-strip" class:wrap={wrapped} style={strip_style}>
+							<div class="ex-gal-strip" class:wrap={wrapped} style:height={strip_height(props.strip_rows)}>
 								if wrapped {
 									<VirtualList ref={&mut list} class="ex-strip-rows" role="listbox"
 										aria-multiselectable="true"

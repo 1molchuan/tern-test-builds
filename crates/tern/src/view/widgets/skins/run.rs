@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use stencil_i18n::tr;
 use stencil_term::ProgressState;
-use stencil_ui::{SvgElement, Tag};
+use stencil_ui::{InlineStyle, SvgElement, Tag};
 
 use super::{Cx, Face, StyleDef};
 use crate::{
@@ -228,7 +228,10 @@ fn command(state: &State, snap: bool) -> Vec<El> {
 			.text(took),
 		El::span("wg-run-prog")
 			.class_if("none", progress.is_none())
-			.kid(El::span("wg-run-pfill").style(format!("--v: {}", f32::from(pct) / 100.0))),
+			.kid(
+				El::span("wg-run-pfill")
+					.style(InlineStyle::new().with_var("--v", f32::from(pct) / 100.0)),
+			),
 	]
 }
 

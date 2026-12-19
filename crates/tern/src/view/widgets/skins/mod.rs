@@ -30,6 +30,7 @@ mod usage;
 mod version;
 
 use stencil_i18n::tr;
+use stencil_ui::InlineStyle;
 
 use super::tree::El;
 pub use super::{draw::Face, face::Cx};
@@ -126,6 +127,25 @@ pub fn generic(cx: &Cx<'_>, b: Builtin, style: &str) -> Face {
 /// The generic [`Style`] named `style`, else text.
 pub fn generic_style(style: &str) -> Style {
 	Style::from_word(style).unwrap_or(Style::Text)
+}
+
+/// Round a gauge to the resolution it displays so finer changes don't redraw
+/// it.
+#[expect(clippy::cast_possible_truncation, reason = "CSS uses f32 for the rounded value")]
+fn quantize(value: impl Into<f64>, scale: f64) -> f32 {
+	((value.into() * scale).round_ties_even() / scale) as f32
+}
+
+/// Disk and usage fills and ticks share a thousand-step track.
+fn gauge(share: impl Into<f64>) -> f32 {
+	quantize(share.into().clamp(0.0, 1.0), 1000.0)
+}
+
+/// The visible interval of a full-width segment in a split bar.
+fn clip(start: impl Into<f64>, end: impl Into<f64>) -> InlineStyle {
+	InlineStyle::new()
+		.with_var("--a", quantize(start, 10_000.0))
+		.with_var("--b", quantize(end, 10_000.0))
 }
 
 /// The widest figure [`bytes`] writes.

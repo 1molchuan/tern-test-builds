@@ -10,11 +10,11 @@
 //!
 //! ```ignore
 //! El::span("wg-cpu-cores").kids(cores.iter().map(|&load| {
-//! 	El::span("wg-cpu-core").style(format!("height: {:.0}%", load * 100.0))
+//! 	El::span("wg-cpu-core").style(InlineStyle::new().with(Property::Height, Length::Percent(load * 100.0)))
 //! }))
 //! ```
 
-use stencil_ui::{Document, EventKind, NodeId, Tag};
+use stencil_ui::{Document, EventKind, InlineStyle, NodeId, Tag};
 
 use super::draw::{Act, Glyph};
 
@@ -27,8 +27,8 @@ pub struct El {
 	class: String,
 	/// Its attributes (an SVG's `viewBox`, a path's `d`, `title`).
 	attrs: Vec<(&'static str, String)>,
-	/// Its inline style (`width: 40%`).
-	style: String,
+	/// Only styled elements need the inline declaration slots.
+	style: Option<Box<InlineStyle>>,
 	/// What a click on it does (outside the editor), in place of the
 	/// widget's own click.
 	act:   Option<Act>,
@@ -52,14 +52,7 @@ enum Body {
 impl El {
 	/// An empty `tag` element of classes `class`.
 	pub fn new(tag: Tag, class: impl Into<String>) -> Self {
-		Self {
-			tag,
-			class: class.into(),
-			attrs: Vec::new(),
-			style: String::new(),
-			act: None,
-			body: Body::None,
-		}
+		Self { tag, class: class.into(), attrs: Vec::new(), style: None, act: None, body: Body::None }
 	}
 
 	/// A `span` of classes `class`.
@@ -103,10 +96,10 @@ impl El {
 		self
 	}
 
-	/// It with inline style `css` (`width: 40%; opacity: .5`).
+	/// It with the given inline declarations.
 	#[must_use]
-	pub fn style(mut self, css: impl Into<String>) -> Self {
-		self.style = css.into();
+	pub fn style(mut self, style: InlineStyle) -> Self {
+		self.style = Some(Box::new(style));
 		self
 	}
 
@@ -204,8 +197,8 @@ fn mount(doc: &mut Document, el: &El) -> NodeId {
 	for (name, value) in &el.attrs {
 		doc.set_attr(node, name, value.clone());
 	}
-	if !el.style.is_empty() {
-		doc.set_style(node, el.style.as_str());
+	if let Some(style) = el.style.as_deref() {
+		doc.set_style(node, style.clone());
 	}
 	if let Some(act) = el.act.clone() {
 		doc.on(node, EventKind::Click, move |doc, ev| {
@@ -261,7 +254,7 @@ fn patch(doc: &mut Document, node: NodeId, was: &El, el: &El) {
 		}
 	}
 	if was.style != el.style {
-		doc.set_style(node, el.style.as_str());
+		doc.set_style(node, el.style.as_deref().cloned().unwrap_or_default());
 	}
 	match (&was.body, &el.body) {
 		(Body::Text(a), Body::Text(b)) if a != b => doc.set_text(node, b),
@@ -291,6 +284,8 @@ fn content(doc: &Document, node: NodeId) -> Vec<NodeId> {
 mod tests {
 	use std::path::PathBuf;
 
+	use stencil_ui::css::{Length, Property};
+
 	use super::*;
 	use crate::{session::Session, settings::Settings, view::Tern};
 
@@ -308,11 +303,9 @@ mod tests {
 		doc.append(body, host);
 		let tail = doc.create(Tag::Span);
 		doc.append(host, tail);
-		let bar = |pct: u32, text: &str| {
-			vec![
-				El::span("bar").kid(El::span("fill").style(format!("width: {pct}%"))),
-				El::span("v").text(text),
-			]
+		let bar = |pct: u8, text: &str| {
+			let style = InlineStyle::new().with(Property::Width, Length::Percent(f32::from(pct)));
+			vec![El::span("bar").kid(El::span("fill").style(style)), El::span("v").text(text)]
 		};
 		let a = bar(10, "10%");
 		sync(doc, host, None, &a);

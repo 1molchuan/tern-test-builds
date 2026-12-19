@@ -12,8 +12,7 @@ use stencil_ui::{Document, NodeId, RetainedComponent, Sheet, sheet, ui};
 
 use super::{Tern, commands::Command, palette, panedrag, tabbar};
 
-pub(in crate::view) const SESSIONS: Sheet =
-	sheet!("sessions.css", "../../styles/sessions.css", tokens = "styles/sheets.tokens");
+pub(in crate::view) const SESSIONS: Sheet = sheet!("../../styles/sessions.css");
 
 /// Session button inputs provided on the document root for [`Sessions`].
 #[derive(Clone, Debug, PartialEq, Eq)]

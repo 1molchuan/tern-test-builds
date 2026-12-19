@@ -10,8 +10,7 @@ use super::popover::show_overlay;
 pub const TOAST_HOST: &str = "kit-toast";
 
 /// The [`ToastNote`] component sheet (`:host`/`::part`).
-pub const TOAST_SHEET: Sheet =
-	sheet!("toast.css", "../../styles/toast.css", tokens = "styles/sheets.tokens");
+pub const TOAST_SHEET: Sheet = sheet!("../../styles/toast.css");
 
 /// A toast's retained host: [`TOAST_SHEET`] styles it through
 /// its `data-component` identity, and its message and detail lines are

@@ -157,7 +157,7 @@ mod embed;
 mod estimate;
 mod figure;
 
-use stencil_color::Rgba8;
+use stencil_color::{Rgba, Rgba8};
 use stencil_diagram_view::attach_fence;
 use stencil_diff::layout;
 use stencil_highlight::{self as highlight, Grammar};
@@ -188,8 +188,7 @@ pub use self::{
 
 /// Markdown views beyond the theme's `.md` prose skin: math, h5/h6, breaks,
 /// loose items, swatches, images, raw HTML, figures.
-pub const SHEET: Sheet =
-	sheet!("markdown.css", "../styles/markdown.css", tokens = "styles/sheets.tokens");
+pub const SHEET: Sheet = sheet!("../styles/markdown.css");
 
 /// The sheets of what Markdown views draw, in cascade order.
 ///
@@ -3967,7 +3966,8 @@ impl<'b> Builder<'b> {
 		self.doc.set_attr(chip, "aria-hidden", "true");
 		self
 			.doc
-			.set_style(chip, InlineStyle::new().with_text(P::Background, &color.to_string()));
+			.style(chip)
+			.set(P::BackgroundColor, Rgba::from(color));
 	}
 
 	/// The inline content of a block (paragraph, heading, cell, tight item):

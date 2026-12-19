@@ -14,7 +14,7 @@ use std::{
 };
 
 use serde_json::Value as Json;
-use stencil_ui::{Document, NodeId, RetainedComponent, Sheet, Tag, sheet};
+use stencil_ui::{Document, NodeId, RetainedComponent, Sheet, Tag, css::Property, sheet};
 
 /// The `data-component` identity of a [`JsonTree`] host.
 pub const JSON_TREE_HOST: &str = "json-tree";
@@ -384,7 +384,8 @@ impl Line {
 			Self::Value { key, ptr, depth, text, kind, open } => {
 				doc.set_attr(row, "data-ptr", ptr);
 				doc.set_attr(row, "aria-level", (depth + 1).to_string());
-				doc.set_style(row, format!("padding-left:{}px", INDENT.mul_add(precision(depth), 4.0)));
+				doc.style(row)
+					.set(Property::PaddingLeft, INDENT.mul_add(precision(depth), 4.0));
 				let tw = span(doc, row, "dt-tw", "");
 				doc.set_attr(tw, "aria-hidden", "true");
 				if let Some(open) = open {
@@ -413,10 +414,8 @@ impl Line {
 			},
 			Self::More { ptr, depth, left } => {
 				doc.set_attr(row, "data-ptr", ptr);
-				doc.set_style(
-					row,
-					format!("padding-left:{}px", INDENT.mul_add(precision(depth), 20.0)),
-				);
+				doc.style(row)
+					.set(Property::PaddingLeft, INDENT.mul_add(precision(depth), 20.0));
 				let b = doc.create(Tag::Button);
 				doc.add_class(b, "dt-json-more");
 				doc.add_class(b, "dt-link");

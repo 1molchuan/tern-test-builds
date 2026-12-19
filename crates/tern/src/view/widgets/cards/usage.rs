@@ -675,9 +675,9 @@ fn sections(doc: &mut Document, parent: NodeId, body: &Body) -> NodeId {
 									<span class="wgc-usage-wp">{w.pct.as_str()}</span>
 								</div>
 								<div class="wgc-usage-track">
-									<div class="wgc-usage-fill" style={format!("--v:{}", w.used.clamp(0.0, 1.0))}/>
+									<div class="wgc-usage-fill" style:--v={w.used.clamp(0.0, 1.0)}/>
 									if let Some(mark) = w.mark {
-										<span class="wgc-usage-tick" style={format!("--v:{}", mark.clamp(0.0, 1.0))}/>
+										<span class="wgc-usage-tick" style:--v={mark.clamp(0.0, 1.0)}/>
 									}
 								</div>
 							</div>
@@ -700,7 +700,7 @@ fn sections(doc: &mut Document, parent: NodeId, body: &Body) -> NodeId {
 												<span class="wgc-usage-cp">{cell.as_ref().map(|c| c.pct.as_str())}</span>
 											</div>
 											if let Some(c) = cell {
-												<div class="wgc-meter"><div class="wgc-fill" style={format!("--v:{}", c.used.clamp(0.0, 1.0))}/></div>
+												<div class="wgc-meter"><div class="wgc-fill" style:--v={c.used.clamp(0.0, 1.0)}/></div>
 												<span class="wgc-usage-cr">{c.reset.as_str()}</span>
 											} else {
 												<span>"—"</span>

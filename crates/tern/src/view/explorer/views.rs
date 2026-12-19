@@ -273,11 +273,7 @@ impl RetainedComponent for Divider {
 	}
 }
 
-const EXPLORER: stencil_ui::Sheet = stencil_ui::sheet!(
-	"explorer.css",
-	"../../../styles/explorer.css",
-	tokens = "styles/sheets.tokens"
-);
+const EXPLORER: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/explorer.css");
 
 /// Root retained component for a Files (Explorer) block.
 pub(super) struct ExplorerPane;
@@ -319,11 +315,6 @@ impl RetainedComponent for ExplorerPane {
 			if p.ql_open { " ql-open" } else { "" },
 			if p.dock { " dock" } else { "" },
 		);
-		let insp_style = if p.dock {
-			String::new()
-		} else {
-			format!("width:{}px", p.preview_width)
-		};
 		let smaller_grid = p.grid_size.saturating_sub(16).max(MIN_GRID_SIZE);
 		let larger_grid = p.grid_size.saturating_add(16).min(MAX_GRID_SIZE);
 
@@ -456,7 +447,8 @@ impl RetainedComponent for ExplorerPane {
 					if p.insp_open && !p.dock {
 						<Divider props={Grip::Inspector}/>
 					}
-					<aside class="ex-insp" class:off={!p.insp_open} style={insp_style} aria-label="Preview and Inspector">
+					<aside class="ex-insp" class:off={!p.insp_open}
+						style:width={(!p.dock).then_some(p.preview_width)} aria-label="Preview and Inspector">
 						<div class="ex-insp-head">
 							match &p.insp_head {
 								InspHeadData::Empty => {},

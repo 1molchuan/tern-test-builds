@@ -80,7 +80,7 @@ impl Display for Secs {
 }
 
 /// A quoted, escaped CSS string.
-struct Quoted<'a>(&'a str);
+pub struct Quoted<'a>(pub &'a str);
 
 impl Display for Quoted<'_> {
 	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {

@@ -1369,7 +1369,7 @@ impl RetainedComponent for FieldsGrid {
 			.skin(EmptySkin { root: "sq-lt-empty", ..Default::default() })
 			.body(tr!("sqlite.dialogs_edit_table.no_fields_yet_add_one_to_start"));
 		ui!(patch doc, root =>
-			<div class="sq-lt sq-et-fields" role="grid" aria-label={tr!("sqlite.dialogs_edit_table.fields")} style={format!("--sq-cols:{FIELD_COLS}")}>
+			<div class="sq-lt sq-et-fields" role="grid" aria-label={tr!("sqlite.dialogs_edit_table.fields")} style:--sq-cols={FIELD_COLS}>
 				<div class="sq-lt-head" role="row">
 					<span>{tr!("sqlite.dialogs_edit_table.name")}</span><span>{tr!("sqlite.dialogs_edit_table.type")}</span>
 					<span class="c" title={tr!("sqlite.dialogs_edit_table.not_null")}>"NN"</span><span class="c" title={tr!("sqlite.dialogs_edit_table.primary_key")}>"PK"</span>

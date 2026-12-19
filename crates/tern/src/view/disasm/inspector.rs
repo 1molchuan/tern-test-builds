@@ -135,7 +135,7 @@ struct XrefsData {
 #[derive(Clone)]
 struct XrefTreeRowData {
 	ea:        u64,
-	style:     String,
+	indent_px: f32,
 	kind_cls:  &'static str,
 	kind_str:  String,
 	label:     String,
@@ -582,7 +582,7 @@ impl RetainedComponent for InspectorPane {
 								<div class="da-insp-muted">{"Choose To or From (Shift+X) to expand recursive references."}</div>
 							} else {
 								for (i, row) in p.xref_tree_rows.iter().enumerate(), key = (i, row.ea) {
-									<div class="da-xref-tree-row" style={row.style.clone()} title={row.tip.clone()}
+									<div class="da-xref-tree-row" style:padding-left={row.indent_px} title={row.tip.clone()}
 										on:click={InspAct::Jump(row.ea)}>
 										<span class={format!("da-xref-kind {}", row.kind_cls)}>{row.kind_str.clone()}</span>
 										<span class="da-xref-fn">{row.label.clone()}</span>
@@ -1077,7 +1077,7 @@ fn collect_xref_tree_rows(
 	let indent_px = 6.0 + (node.depth.min(8) as f32) * 14.0;
 	out.push(XrefTreeRowData {
 		ea: node.ea,
-		style: format!("padding-left:{indent_px}px"),
+		indent_px,
 		kind_cls,
 		kind_str: kind_str.to_owned(),
 		label,

@@ -21,7 +21,11 @@ use stencil_i18n::tr;
 use stencil_kit::Kbds;
 use stencil_math::Size;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Document, Event, NodeId, css::Property, ui};
+use stencil_ui::{
+	Document, Event, NodeId,
+	css::{BgSize, Length, Value},
+	ui,
+};
 
 use super::{Card, Cx};
 use crate::{layout::Rect, settings::DEFAULT_FONT, view::commands::Command, widgets::Builtin};
@@ -129,7 +133,6 @@ impl Card for SizeCard {
 	}
 
 	fn paint(&mut self, doc: &mut Document, body: NodeId) {
-		let mut family = None::<NodeId>;
 		let (min, max) = stencil_termview::FONT_RANGE;
 		ui!(patch doc, body =>
 			<div>
@@ -160,12 +163,15 @@ impl Card for SizeCard {
 						)}</span>
 					</div>
 					<div class="wgc-size-stage">
-						<div class="wgc-size-map" aria-hidden="true" style={format!("width:{}px;height:{}px", g.map.w, g.map.h)}>
+						<div class="wgc-size-map" aria-hidden="true" style:width={g.map.w} style:height={g.map.h}>
 							for (tile, rules) in g.tiles.iter().map(|tile| (tile, tile.rules(g))), key = tile.pane {
 								<div class="wgc-size-tile" class:focus={tile.focus}
-									class:ruled={rules.is_some()} style={tile.style(rules)}>
+									class:ruled={rules.is_some()} style:background-size={rules}
+									style:left={tile.rect.x} style:top={tile.rect.y}
+									style:width={tile.rect.w} style:height={tile.rect.h}>
 									if tile.focus && g.cols > 0 && g.rows > 0 {
-										<div class="wgc-size-ref" class:short={g.short()} style={g.reference()}/>
+										<div class="wgc-size-ref" class:short={g.short()}
+											style:width={reference(CLASSIC.0, g.cols)} style:height={reference(CLASSIC.1, g.rows)}/>
 									}
 									if let Some((cols, rows)) = tile.label() {
 										<span class="wgc-size-tl">{format!("{cols}×{rows}")}</span>
@@ -183,7 +189,7 @@ impl Card for SizeCard {
 							<span class="wgc-k">{tr!("widgets.cards_size.font")}</span>
 							<span class="wgc-size-font">
 								<span class="wgc-size-stock" hidden={!g.family.1}>{tr!("widgets.cards_size.default")}</span>
-								<span ref={&mut family} class="wgc-size-family" title={&g.face}>{&g.family.0}</span>
+								<span class="wgc-size-family" title={&g.face} style:font-family={&g.face}>{&g.family.0}</span>
 							</span>
 						</div>
 						<div class="wgc-row wgc-size-steprow">
@@ -246,9 +252,6 @@ impl Card for SizeCard {
 				}
 			</div>
 		);
-		if let (Some(node), Model::Grid(g)) = (family, &self.model) {
-			doc.style(node).text(Property::FontFamily, &g.face);
-		}
 	}
 }
 
@@ -437,15 +440,14 @@ fn run(doc: &mut Document, ev: &mut Event, command: Command) {
 	});
 }
 
+/// The classic grid's share of one axis, clipped to the pane.
+fn reference(classic: u16, cells: u16) -> Length {
+	Length::Percent((f32::from(classic) / f32::from(cells)).min(1.0) * 100.0)
+}
+
 impl Grid {
 	fn short(&self) -> bool {
 		self.cols < CLASSIC.0 || self.rows < CLASSIC.1
-	}
-
-	fn reference(&self) -> String {
-		let w = (f32::from(CLASSIC.0) / f32::from(self.cols)).min(1.0);
-		let h = (f32::from(CLASSIC.1) / f32::from(self.rows)).min(1.0);
-		format!("width:{}%;height:{}%", w * 100.0, h * 100.0)
 	}
 
 	fn cell_size(&self) -> String {
@@ -492,23 +494,16 @@ impl Tile {
 	}
 
 	/// Rule the focused pane every ten cells when the lines fit.
-	fn rules(&self, g: &Grid) -> Option<(f32, f32)> {
+	fn rules(&self, g: &Grid) -> Option<Value> {
 		if !self.focus || g.cols == 0 || g.rows == 0 {
 			return None;
 		}
 		let gx = self.rect.w * RULE / f32::from(g.cols);
 		let gy = self.rect.h * RULE / f32::from(g.rows);
-		(gx >= RULE_MIN && gy >= RULE_MIN).then_some((gx, gy))
-	}
-
-	fn style(&self, rules: Option<(f32, f32)>) -> String {
-		use std::fmt::Write as _;
-		let Rect { x, y, w, h } = self.rect;
-		let mut style = format!("left:{x}px;top:{y}px;width:{w}px;height:{h}px");
-		if let Some((gx, gy)) = rules {
-			let _ = write!(style, ";background-size:{gx:.2}px {gy:.2}px");
-		}
-		style
+		(gx >= RULE_MIN && gy >= RULE_MIN).then(|| {
+			let pitch = |v: f32| Some(Length::Px((v * 100.0).round_ties_even() / 100.0));
+			Value::Sizes([BgSize::Explicit(pitch(gx), pitch(gy))].into())
+		})
 	}
 }
 

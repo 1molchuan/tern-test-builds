@@ -191,7 +191,7 @@ impl Card for MemoryCard {
 						<div class="wgc-memory-split" data-level={m.level} memo={(m.used, m.total, m.parts, m.level)}>
 							<div class="wgc-memory-bar" aria-hidden="true">
 								for (part, start, end) in segments(m), key = part {
-									<span class="wgc-memory-seg" data-part={part} style={format!("--a: {start}; --b: {end}")}/>
+									<span class="wgc-memory-seg" data-part={part} style:--a={start} style:--b={end}/>
 								}
 							</div>
 							<div class="wgc-memory-keys">
@@ -243,7 +243,7 @@ impl Card for MemoryCard {
 												}
 											</span>
 											<span class="wgc-memory-gauge" aria-hidden="true">
-												<span class="wgc-memory-fill" style={format!("--v: {}", f32::from(app.share.max(40)) / 1000.0)}/>
+												<span class="wgc-memory-fill" style:--v={f32::from(app.share.max(40)) / 1000.0}/>
 											</span>
 											<span class="wgc-v">{&app.value}</span>
 										</div>

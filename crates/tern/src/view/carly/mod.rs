@@ -79,6 +79,7 @@ use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
 use stencil_ui::{
 	Document, EventKind, Key, NodeId, PointerButton, RetainedComponent, Tag, TimerId,
+	css::Transform,
 	top_layer::{InputTrap, LayerTier},
 	ui,
 };
@@ -87,8 +88,7 @@ use web_time::Instant;
 use self::brain::{Brain, HostBrain};
 use super::{Tern, services::Capability};
 
-const CARLY: stencil_ui::Sheet =
-	stencil_ui::sheet!("carly.css", "../../../styles/carly.css", tokens = "styles/sheets.tokens");
+const CARLY: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/carly.css", effects);
 
 pub(in crate::view) fn install(app: &mut Tern) {
 	app.subscribe(app.carly.root, &[Capability::Carly], poll_news);
@@ -648,7 +648,8 @@ impl RetainedComponent for CarlyPill {
 							on:click={PillAction::Stop}>
 							<span class="cy-stop" aria-hidden="true"><span class="cb-square"/></span>
 							for i in 0..SPIN_TICKS, key = i {
-								<span class="cy-tick" style={format!("transform: rotate({}deg); --i: {i}", f32::from(i) * 360.0 / f32::from(SPIN_TICKS))}/>
+								<span class="cy-tick" style:--i={i}
+									style:transform={Transform::rotate(f32::from(i) * 360.0 / f32::from(SPIN_TICKS))}/>
 							}
 						</button>
 					</div>

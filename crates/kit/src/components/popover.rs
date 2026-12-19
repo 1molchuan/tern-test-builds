@@ -33,8 +33,7 @@ use stencil_ui::{
 pub const POPOVER_HOST: &str = "kit-popover";
 
 /// The [`Popover`] host sheet (`:host`/`::part`).
-pub const POPOVER_SHEET: Sheet =
-	sheet!("popover.css", "../../styles/popover.css", tokens = "styles/sheets.tokens");
+pub const POPOVER_SHEET: Sheet = sheet!("../../styles/popover.css");
 
 /// Where a mounted overlay lives. Every [`Popover::open_in`] names one
 /// explicitly; there is no implicit fallback to the document body, and a

@@ -64,8 +64,7 @@ use crate::{
 };
 
 /// The pet's style sheet.
-const SHEET: Sheet =
-	sheet!("clawdi.css", "../../styles/clawdi.css", tokens = "styles/sheets.tokens");
+const SHEET: Sheet = sheet!("../../styles/clawdi.css");
 /// Edit-pop randomness of headless sessions (deterministic goldens).
 const HEADLESS_SEED: u64 = 0x00c1_a7d1;
 /// The window frame is read back from the system at least this often, ms.

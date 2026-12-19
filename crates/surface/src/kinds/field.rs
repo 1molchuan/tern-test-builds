@@ -131,10 +131,8 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let width = p
 		.get("labelWidth")
 		.filter(|_| variant == "grid")
-		.and_then(Extent::parse)
-		.map(Extent::css);
-	ui.style(parts.lbl)
-		.text(Property::Width, width.as_deref().unwrap_or_default());
+		.and_then(Extent::parse);
+	Extent::apply(&mut ui.style(parts.lbl), Property::Width, width);
 
 	// An error wins over a warning; either replaces the help line.
 	let error = message(p, "error");

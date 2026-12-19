@@ -6,6 +6,7 @@
 //! triangles, size) over its materials, each with its color swatch and its
 //! texture's name or its color.
 
+use stencil_color::{Rgb8, Rgba};
 use stencil_editor::{ImageFacts, ModelDetails, ModelFacts, human_size};
 use stencil_ui::{Document, NodeId, RetainedComponent, ui};
 
@@ -171,7 +172,7 @@ impl RetainedComponent for ModelInfo {
 						for (index, m) in details.materials.iter().enumerate(), key = index {
 							<button class="ps-row fo-mat" type="button">
 								<span class="fo-sw" class:none={m.color.is_none()}
-									style={m.color.map_or_else(String::new, |[r, g, b]| format!("background-color: {}", stencil_color::Rgb8::new(r, g, b)))}
+									style:background-color={m.color.map(|rgb| Rgba::from(Rgb8(rgb)))}
 									aria-hidden="true"/>
 								<span class="ps-lbl">{m.name.clone()}</span>
 								<span class="ps-val">{m.note.clone()}</span>

@@ -141,8 +141,8 @@
    the background and blurring on the way, as Apple's soft scroll edge
    (Grid::set_underlap, Grid::set_floor, Grid::set_docking: bottom,
    mask-image and filter): the grid sets them inline (and --tv-dock-h on
-   the back pill), never a custom property on .tv, which every block would
-   inherit */
+   the back pill and scrollbar), never a custom property on .tv, which
+   every block would inherit */
 .tv-blocks {
 	position: absolute;
 	left: 0;
@@ -932,6 +932,9 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
 		backdrop-filter 0.15s var(--ease),
 		box-shadow 0.15s var(--ease),
 		-stencil-rail-thumb 0.15s var(--ease);
+	&.docked {
+		bottom: calc(var(--tv-dock-h) + var(--tv-py, 0px) + var(--tv-bar-end));
+	}
 	&.has {
 		pointer-events: auto;
 		visibility: visible;

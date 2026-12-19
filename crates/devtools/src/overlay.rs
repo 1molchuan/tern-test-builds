@@ -16,8 +16,8 @@ use std::borrow::Cow;
 
 use stencil_i18n::tr;
 use stencil_ui::{
-	Document, NodeId, Tag,
-	css::Property,
+	Document, InlineStyle, NodeId, Tag,
+	css::{Keyword, Property as P},
 	gfx::{Insets, Rect, Size},
 };
 
@@ -76,10 +76,8 @@ struct Boxes {
 struct Slot {
 	/// The element.
 	node:  NodeId,
-	/// Its inline style.
-	style: String,
-	/// Its text.
-	label: String,
+	/// Last mark and the zoom it was placed at; `None` while hidden.
+	shown: Option<(Mark, f32)>,
 }
 
 /// The overlay in one inspected document.
@@ -89,9 +87,8 @@ pub struct Overlay {
 	root:   Option<NodeId>,
 	/// The highlight's elements, once created.
 	boxes:  Option<Boxes>,
-	/// What the highlight last wrote (inline styles per box and label
-	/// text), to skip unchanged frames; `None` while hidden.
-	shown:  Option<[String; 5]>,
+	/// Last highlight, viewport and zoom; `None` while hidden.
+	shown:  Option<(Geometry, Size, f32)>,
 	/// Named mark layers and their pooled elements.
 	layers: Vec<(&'static str, Vec<Slot>)>,
 }
@@ -121,7 +118,7 @@ impl Overlay {
 				&& let Some(boxes) = self.boxes
 			{
 				for node in [boxes.margin, boxes.border, boxes.padding, boxes.label] {
-					doc.set_style(node, "display:none");
+					doc.style(node).set(P::Display, Keyword::None);
 				}
 			}
 			return;
@@ -137,21 +134,11 @@ impl Overlay {
 				boxes
 			},
 		};
-		let styles = geometry.styles(doc.viewport, zoom);
-		if self.shown.as_ref() == Some(&styles) {
-			return;
+		let shown = (geometry, doc.viewport, zoom);
+		if self.shown.as_ref() != Some(&shown) {
+			shown.0.place(doc, boxes, zoom);
+			self.shown = Some(shown);
 		}
-		let nodes = [boxes.margin, boxes.border, boxes.padding, boxes.label];
-		for (i, node) in nodes.into_iter().enumerate() {
-			if self.shown.as_ref().is_none_or(|s| s[i] != styles[i]) {
-				doc.set_style(node, styles[i].as_str());
-			}
-		}
-		if self.shown.as_ref().is_none_or(|s| s[4] != styles[4]) {
-			doc.set_text(boxes.name, &geometry.name);
-			doc.set_text(boxes.size, &geometry.size);
-		}
-		self.shown = Some(styles);
 	}
 
 	/// Shows `marks` as layer `layer` (replacing what it showed; empty
@@ -181,20 +168,26 @@ impl Overlay {
 		while pool.len() < marks.len() {
 			let node = doc.create(Tag::Div);
 			doc.append(root, node);
-			pool.push(Slot { node, style: String::new(), label: String::new() });
+			pool.push(Slot { node, shown: None });
 		}
 		for (i, slot) in pool.iter_mut().enumerate() {
-			let mark = marks.get(i);
-			let style = mark.map_or_else(|| String::from("display:none"), |m| mark_style(m, zoom));
-			if slot.style != style {
-				doc.set_style(slot.node, style.as_str());
-				slot.style = style;
+			let Some(mark) = marks.get(i) else {
+				if slot.shown.take().is_some() {
+					doc.style(slot.node).set(P::Display, Keyword::None);
+					doc.set_text(slot.node, "");
+				}
+				continue;
+			};
+			if slot
+				.shown
+				.as_ref()
+				.is_some_and(|(m, z)| m == mark && *z == zoom)
+			{
+				continue;
 			}
-			let label = mark.and_then(|m| m.label.as_deref()).unwrap_or("");
-			if slot.label != label {
-				doc.set_text(slot.node, label);
-				label.clone_into(&mut slot.label);
-			}
+			doc.set_style(slot.node, mark_style(mark, zoom));
+			doc.set_text(slot.node, mark.label.as_deref().unwrap_or(""));
+			slot.shown = Some((mark.clone(), zoom));
 		}
 	}
 
@@ -231,6 +224,7 @@ impl Overlay {
 }
 
 /// What the highlight shows, in viewport CSS px.
+#[derive(Debug, PartialEq)]
 struct Geometry {
 	/// Margin box (none for a bare rect).
 	margin:  Option<Rect>,
@@ -251,41 +245,37 @@ struct Geometry {
 }
 
 impl Geometry {
-	/// The inline styles of margin, border, padding and label, plus the
-	/// label text, in the overlay's CSS px (viewport px over `zoom`).
-	fn styles(&self, viewport: Size, zoom: f32) -> [String; 5] {
+	/// Places the boxes in overlay CSS px (viewport px over `zoom`).
+	fn place(&self, doc: &mut Document, boxes: Boxes, zoom: f32) {
+		let viewport = doc.viewport;
 		let z = |v: f32| v / zoom.max(0.01);
-		let ring = |rect: Rect, widths: Insets, color: &str, fill: &str| {
-			format!(
-				"position:absolute;box-sizing:border-box;left:{}px;top:{}px;width:{}px;height:{}px;\
-				 border-style:solid;border-color:{color};border-width:{}px {}px {}px \
-				 {}px;background:{fill}",
-				z(rect.x),
-				z(rect.y),
-				z(rect.w.max(0.0)),
-				z(rect.h.max(0.0)),
-				z(widths.top),
-				z(widths.right),
-				z(widths.bottom),
-				z(widths.left),
-			)
+		let mut ring = |node, rect: Option<Rect>, widths: Insets| {
+			let Some(rect) = rect else {
+				doc.style(node).set(P::Display, Keyword::None);
+				return;
+			};
+			doc.style(node)
+				.clear(P::Display)
+				.set(P::Left, z(rect.x))
+				.set(P::Top, z(rect.y))
+				.set(P::Width, z(rect.w.max(0.0)))
+				.set(P::Height, z(rect.h.max(0.0)))
+				.set(P::BorderTopWidth, z(widths.top))
+				.set(P::BorderRightWidth, z(widths.right))
+				.set(P::BorderBottomWidth, z(widths.bottom))
+				.set(P::BorderLeftWidth, z(widths.left));
 		};
-		let hidden = String::from("display:none");
-		let margin = self.margin.map_or_else(
-			|| hidden.clone(),
-			|rect| ring(rect, self.margins, color::MARGIN, "transparent"),
+		ring(boxes.margin, self.margin, self.margins);
+		ring(boxes.border, (!self.plain).then_some(self.border), self.borders);
+		ring(boxes.padding, Some(self.border.inset(&self.borders)), self.padding);
+		doc.style(boxes.padding).text(
+			P::BackgroundColor,
+			if self.plain {
+				color::RECT
+			} else {
+				color::CONTENT
+			},
 		);
-		let border = if self.plain {
-			hidden
-		} else {
-			ring(self.border, self.borders, color::BORDER, "transparent")
-		};
-		let inner = self.border.inset(&self.borders);
-		let padding = if self.plain {
-			ring(self.border, Insets::ZERO, "transparent", color::RECT)
-		} else {
-			ring(inner, self.padding, color::PADDING, color::CONTENT)
-		};
 		// Below the box when it fits in the viewport, else above it, else
 		// inside its top.
 		let outer = self.margin.unwrap_or(self.border);
@@ -298,16 +288,13 @@ impl Geometry {
 			outer.y.max(0.0) + gap
 		};
 		let x = outer.x.clamp(0.0, (viewport.w - 120.0).max(0.0));
-		let label = format!(
-			"position:absolute;left:{}px;top:{}px;height:{}px;display:flex;align-items:center;gap:\
-			 8px;padding:0 8px;border-radius:4px;background:#fff;color:#1d1d1f;box-shadow:0 0 0 1px \
-			 rgba(0,0,0,.12),0 6px 16px -6px rgba(0,0,0,.4);font:500 11px/1 \
-			 var(--sans,system-ui);white-space:nowrap",
-			z(x),
-			z(y),
-			z(h),
-		);
-		[margin, border, padding, label, format!("{}{}", self.name, self.size)]
+		doc.style(boxes.label)
+			.set(P::Display, Keyword::Flex)
+			.set(P::Left, z(x))
+			.set(P::Top, z(y))
+			.set(P::Height, z(h));
+		doc.set_text(boxes.name, &self.name);
+		doc.set_text(boxes.size, &self.size);
 	}
 }
 
@@ -323,10 +310,10 @@ fn node_geometry(doc: &Document, node: NodeId) -> Option<Geometry> {
 		.map_or(doc.viewport.w, |p| doc.node(p).layout().width);
 	let style = &n.style().computed;
 	let margins = Insets {
-		top:    style.px(Property::MarginTop, base).max(0.0),
-		right:  style.px(Property::MarginRight, base).max(0.0),
-		bottom: style.px(Property::MarginBottom, base).max(0.0),
-		left:   style.px(Property::MarginLeft, base).max(0.0),
+		top:    style.px(P::MarginTop, base).max(0.0),
+		right:  style.px(P::MarginRight, base).max(0.0),
+		bottom: style.px(P::MarginBottom, base).max(0.0),
+		left:   style.px(P::MarginLeft, base).max(0.0),
 	};
 	let margin = r.outset_by(&margins);
 	Some(Geometry {
@@ -363,6 +350,23 @@ fn make_boxes(doc: &mut Document, root: NodeId) -> Boxes {
 		node
 	};
 	let (margin, border, padding, label) = (div(), div(), div(), div());
+	for (node, color) in
+		[(margin, color::MARGIN), (border, color::BORDER), (padding, color::PADDING)]
+	{
+		doc.set_style(
+			node,
+			InlineStyle::from(
+				"position:absolute;box-sizing:border-box;border-style:solid;background:transparent",
+			)
+			.with_text(P::BorderColor, color),
+		);
+	}
+	doc.set_style(
+		label,
+		"position:absolute;align-items:center;gap:8px;padding:0 \
+		 8px;border-radius:4px;background:#fff;color:#1d1d1f;box-shadow:0 0 0 1px rgba(0,0,0,.12),0 \
+		 6px 16px -6px rgba(0,0,0,.4);font:500 11px/1 var(--sans,system-ui);white-space:nowrap",
+	);
 	let name = doc.create(Tag::Span);
 	doc.set_style(name, "color:#a626a4");
 	doc.append(label, name);
@@ -373,32 +377,28 @@ fn make_boxes(doc: &mut Document, root: NodeId) -> Boxes {
 }
 
 /// The inline style of a layer mark.
-fn mark_style(mark: &Mark, zoom: f32) -> String {
+fn mark_style(mark: &Mark, zoom: f32) -> InlineStyle {
 	let z = |v: f32| v / zoom.max(0.01);
 	let Rect { x, y, w, h } = mark.rect;
-	let mut style = format!(
-		"position:absolute;box-sizing:border-box;left:{}px;top:{}px;width:{}px;height:{}px;font:500 \
-		 10px/14px var(--sans,system-ui);color:#fff;padding:0 \
-		 3px;white-space:nowrap;overflow:visible",
-		z(x),
-		z(y),
-		z(w.max(0.0)),
-		z(h.max(0.0)),
-	);
+	let mut style = InlineStyle::from(
+		"position:absolute;box-sizing:border-box;font:500 10px/14px \
+		 var(--sans,system-ui);color:#fff;padding:0 3px;white-space:nowrap;overflow:visible",
+	)
+	.with(P::Left, z(x))
+	.with(P::Top, z(y))
+	.with(P::Width, z(w.max(0.0)))
+	.with(P::Height, z(h.max(0.0)));
 	if let Some(fill) = &mark.fill {
-		style.push_str(";background:");
-		style.push_str(fill);
+		style = style.with_text(P::BackgroundColor, fill);
 	}
 	if let Some(outline) = &mark.outline {
-		style.push_str(if mark.dashed {
-			";border:1px dashed "
-		} else {
-			";border:1px solid "
-		});
-		style.push_str(outline);
+		style = style
+			.with_text(P::BorderWidth, "1px")
+			.with_text(P::BorderStyle, if mark.dashed { "dashed" } else { "solid" })
+			.with_text(P::BorderColor, outline);
 	}
 	if mark.round {
-		style.push_str(";border-radius:50%");
+		style = style.with_text(P::BorderRadius, "50%");
 	}
 	style
 }

@@ -104,7 +104,7 @@ class ChangedPackagesTest(unittest.TestCase):
             ).stdout
 
         self.assertEqual(run(), "")
-        self.write("crates/core/styles/linked.tokens")
+        self.write("crates/core/styles/linked.css")
         self.assertEqual(run(), "all\n")
 
 

@@ -23,12 +23,12 @@ pub fn mount(app: &mut Tern) {
 	// independently mounted panes, chrome and top layers. Load before their
 	// skins.
 	stencil_kit::add_sheets(ui, &[
-		sheet!("overlays.css", "../../styles/overlays.css", tokens = "styles/sheets.tokens"),
-		sheet!("layouts.css", "../../styles/layouts.css", tokens = "styles/sheets.tokens"),
+		sheet!("../../styles/overlays.css"),
+		sheet!("../../styles/layouts.css"),
 		super::tabbar::LAYOUT,
-		sheet!("style.css", "../../styles/style.css", tokens = "styles/sheets.tokens"),
-		sheet!("studio.css", "../../styles/studio.css", tokens = "styles/sheets.tokens"),
-		sheet!("dock.css", "../../styles/dock.css", tokens = "styles/sheets.tokens"),
+		sheet!("../../styles/style.css"),
+		sheet!("../../styles/studio.css"),
+		sheet!("../../styles/dock.css", effects),
 	]);
 	let body = ui.body();
 	// The window paints into a retained fragment, as a browser's root layer

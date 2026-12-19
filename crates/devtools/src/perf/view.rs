@@ -25,6 +25,7 @@ use stencil_kit::{meter, rows::VirtualList};
 use stencil_ui::{
 	Document, Event, EventKind, Key, NodeId, PaintCx, Painted, Tag, VarColor,
 	color::Rgba,
+	css::{Length, Property},
 	gfx::{Dash, Paint, Radii, Rect, Vec2},
 	ui,
 };
@@ -600,7 +601,8 @@ impl Panel {
 		ui.mark_paint(self.chart);
 		ui.set_text(self.axis_top, &tr!("perf.value_ms", value = format!("{scale:.0}")));
 		let budget = (1.0 - BUDGET / scale) * 100.0;
-		ui.set_style(self.axis_budget, format!("top:{budget:.2}%").as_str());
+		ui.style(self.axis_budget)
+			.set(Property::Top, Length::Percent(((budget * 100.0).round() / 100.0) as f32));
 		let last = model.chart.last().copied().unwrap_or_default();
 		for (node, v) in self.legend.iter().zip(last) {
 			ui.set_text(*node, &ms(f64::from(v)));
@@ -708,8 +710,8 @@ impl Panel {
 					doc.set_attr(item, "title", label);
 					text(doc, item, "perf-wn", &tr!("perf.frame_number", number = i + 1));
 					let bar = el(doc, item, Tag::Span, "perf-wb");
-					let width = (super::cost(f) / total_max * 100.0).clamp(2.0, 100.0);
-					doc.set_style(bar, format!("width:{width:.1}%").as_str());
+					doc.style(bar)
+						.set(Property::Width, frame_width(super::cost(f), total_max));
 					text(doc, item, "perf-wv", &tr!("perf.value_ms", value = ms(super::cost(f))));
 					doc.on_event(item, EventKind::Click, move |doc, _| {
 						doc.emit(item, SelectFrame(i));
@@ -731,8 +733,8 @@ impl Panel {
 						doc.set_text(wn, &tr!("perf.frame_number", number = i + 1));
 					}
 					if let Some(&bar) = children.get(1) {
-						let width = (super::cost(f) / total_max * 100.0).clamp(2.0, 100.0);
-						doc.set_style(bar, format!("width:{width:.1}%").as_str());
+						doc.style(bar)
+							.set(Property::Width, frame_width(super::cost(f), total_max));
 					}
 					if let Some(&wv) = children.get(2) {
 						doc.set_text(wv, &tr!("perf.value_ms", value = ms(super::cost(f))));
@@ -942,6 +944,11 @@ pub(crate) fn set_hidden(ui: &mut stencil_ui::Document, node: NodeId, hidden: bo
 	} else {
 		ui.remove_attr(node, "hidden");
 	}
+}
+
+fn frame_width(cost: f64, total_max: f64) -> Length {
+	let width = (cost / total_max * 100.0).clamp(2.0, 100.0);
+	Length::Percent((width * 10.0).round_ties_even() as f32 / 10.0)
 }
 
 /// Ms with precision for their size (`0.42`, `4.2`, `42`).

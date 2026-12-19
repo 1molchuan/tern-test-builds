@@ -36,7 +36,11 @@ use stencil_math::{DSize, DVec2};
 #[cfg(desktop)]
 use stencil_procs::{Proc, Snapshot};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Document, NodeId, css::Property, ui};
+use stencil_ui::{
+	Document, NodeId,
+	css::{Length, Property},
+	ui,
+};
 
 #[cfg(desktop)]
 use super::super::feeds::ProcFeed;
@@ -266,7 +270,7 @@ impl Card for CpuCard {
 					<div class={if columns > 24 { "wgc-cpu-bars many" } else { "wgc-cpu-bars" }} aria-hidden="true">
 						for (core, v) in shares, key = core {
 							<span class="wgc-cpu-core" memo={v}>
-								<span class="wgc-cpu-cf" style={format!("height: {v}%")} data-level={match v {
+								<span class="wgc-cpu-cf" style:height={Length::Percent(f32::from(v))} data-level={match v {
 									v if v >= LEVELS.1 => Some("bad"),
 									v if v >= LEVELS.0 => Some("warn"),
 									_ => None,

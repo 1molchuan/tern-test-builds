@@ -20,7 +20,10 @@
 use std::fmt::Write as _;
 
 use stencil_math::{DSize, DVec2};
-use stencil_ui::{SvgElement, Tag};
+use stencil_ui::{
+	InlineStyle, SvgElement, Tag,
+	css::{Length, Property},
+};
 
 use super::{
 	super::{
@@ -125,13 +128,16 @@ fn bars(m: &Meter) -> Vec<El> {
 			.checked_sub(BARS - n)
 			.and_then(|j| recent.get(j))
 			.map(|v| v.clamp(0.0, 1.0));
-		let pct = share.map_or(0.0, |v| v * 100.0);
+		let pct = share.map_or(0.0, |v| (v * 100.0).round_ties_even());
 		El::span("wg-cpu-col")
 			.class_if("none", share.is_none())
 			.class_if("now", i == BARS - 1)
 			.class_if("warn", share.is_some_and(|v| v >= LEVELS.0 && v < LEVELS.1))
 			.class_if("bad", share.is_some_and(|v| v >= LEVELS.1))
-			.kid(El::span("wg-cpu-cf").style(format!("height: {pct:.0}%")))
+			.kid(
+				El::span("wg-cpu-cf")
+					.style(InlineStyle::new().with(Property::Height, Length::Percent(pct))),
+			)
 	});
 	vec![
 		icon(m),

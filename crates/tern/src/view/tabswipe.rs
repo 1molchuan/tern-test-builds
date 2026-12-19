@@ -47,8 +47,7 @@ const STAGE_CLASSES: [&str; 4] = ["tsw-go", "tsw-back", "tsw-in-next", "tsw-in-p
 
 /// The tab swipe's stylesheet, registered on the chip (`.tsw`) and on the
 /// stage (`.tn-stage`) whose settle and arrival classes it carries.
-const TABSWIPE: stencil_ui::Sheet =
-	stencil_ui::sheet!("tabswipe.css", "../../styles/tabswipe.css", tokens = "styles/sheets.tokens");
+const TABSWIPE: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/tabswipe.css");
 
 /// The destination chip and the swipe under way.
 #[derive(Debug, Default)]

@@ -1668,6 +1668,17 @@ impl From<i32> for Value {
 		Self::Integer(v)
 	}
 }
+macro_rules! unsigned_number {
+	($($ty:ty),+) => {$(
+		impl From<$ty> for Value {
+			fn from(n: $ty) -> Self {
+				Self::Number(n as f32)
+			}
+		}
+	)+};
+}
+unsigned_number!(u8, u16, u32, usize);
+
 impl From<InsetRect> for Value {
 	fn from(inset: InsetRect) -> Self {
 		Self::ClipPath(CssBox::new(ClipPath {

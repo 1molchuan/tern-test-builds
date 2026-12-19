@@ -405,8 +405,7 @@ impl Picker {
 	}
 }
 
-const PICKER: stencil_ui::Sheet =
-	stencil_ui::sheet!("picker.css", "../../styles/picker.css", tokens = "styles/sheets.tokens");
+const PICKER: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/picker.css");
 
 impl Reaction for Picker {
 	type Props = ();

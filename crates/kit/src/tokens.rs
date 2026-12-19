@@ -1,30 +1,128 @@
-//! The theme contract: the custom properties kit's sheets read from a theme
-//! without a fallback ([`tokens`]), and which of them a pack leaves out
-//! ([`missing_tokens`]). A pack defines them on `:root` (light and dark
-//! values through `light-dark()` or `[data-theme]` rules); a missing one
-//! makes the properties reading it invalid at computed-value time, so they
-//! silently fall back to their initial values.
-//!
-//! The contract is kit's provider manifest `styles/theme.tokens`: the
-//! sheets that read it link it at build time (`sheet!(…, tokens = …)`), and
-//! a pack's sheets declare they provide it, so each value is checked against
-//! the syntax the contract states.
+//! The documented theme API. This is the contract kit exposes to theme
+//! authors, not an inventory of variables required by the CSS compiler.
 
 use std::sync::LazyLock;
 
-pub use stencil_ui::css::manifest::{Token, ValueSyntax};
-use stencil_ui::css::{DeclValue, Declaration, Stylesheet, manifest::Manifest};
+pub use stencil_ui::css::syntax::ValueSyntax;
+use stencil_ui::css::{DeclValue, Declaration, Stylesheet};
 
 use crate::ThemePack;
 
-/// The contract's manifest text (`styles/theme.tokens`).
-pub const CONTRACT: &str = include_str!("../styles/theme.tokens");
+/// One theme property that kit reads without a fallback.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Token {
+	/// CSS custom property name, including the leading dashes.
+	pub name:   String,
+	/// Accepted CSS values.
+	pub syntax: ValueSyntax,
+	/// What the property controls.
+	pub doc:    String,
+}
 
-static TOKENS: LazyLock<Vec<Token>> = LazyLock::new(|| {
-	Manifest::parse(CONTRACT, "stencil-kit/styles/theme.tokens")
-		.unwrap_or_else(|e| panic!("kit's theme contract: {e}"))
-		.tokens
-});
+macro_rules! theme {
+	($($name:literal, $syntax:literal, $doc:literal;)*) => {
+		/// The theme contract as text, one property per line.
+		pub const CONTRACT: &str = concat!($( $name, " ", $syntax, " ", stringify!($doc), "\n", )*);
+
+		static TOKENS: LazyLock<Vec<Token>> = LazyLock::new(|| {
+			[$(($name, $syntax, $doc)),*].into_iter().map(|(name, syntax, doc)| Token {
+				name: name.into(),
+				syntax: ValueSyntax::parse(syntax).expect("valid kit token syntax"),
+				doc: doc.into(),
+			}).collect()
+		});
+	};
+}
+
+theme! {
+	"--t1", "<color>", "Primary text: labels, values, the active row.";
+	"--t2", "<color>", "Secondary text: buttons and rows at rest, keycaps.";
+	"--t3", "<color>", "Tertiary text: hints, group heads, icons.";
+	"--t4", "<color>", "Faint text: counts, disabled items, idle status dots.";
+	"--l1", "<color>", "The faintest hairline: separators, card rings.";
+	"--l2", "<color>", "Segmented outlines and popover edges.";
+	"--l3", "<color>", "Hovered rims and stronger rules.";
+	"--l4", "<color>", "The strongest line: grid rules.";
+	"--bg-1", "<color>", "Sunken surface: text and search fields.";
+	"--bg-2", "<color>", "The page: window chrome and the sidebar's ground.";
+	"--bg-3", "<color>", "The pane content sits on: trees, web views, preferences.";
+	"--bg-4", "<color>", "A card on the pane: settings groups, code blocks, table heads.";
+	"--bg-5", "<color>", "A raised card: hovered cards, secondary raised surfaces.";
+	"--fill-1", "<color>", "The faintest wash: a container or card on glass, zebra stripes.";
+	"--fill-2", "<color>", "A flat control or hovered row at rest, inline chips.";
+	"--fill-3", "<color>", "A hovered control, an idle selection, an active chip.";
+	"--fill-4", "<color>", "A pressed control or row.";
+	"--pop-fill", "<color>", "What paints over floating glass: transparent, or a layout's solid material.";
+	"--pop-filter", "<filter-value-list> | none", "The material of floating glass (`glass()`): menus, popovers, tooltips, bars.";
+	"--pop-shadow", "<shadow>", "The edge and drop shadow of floating glass.";
+	"--pop-shadow-busy", "<shadow>", "That shadow, deeper over a busy backdrop.";
+	"--glass-t1", "<color>", "Primary text on small glass: tooltips.";
+	"--glass-t2", "<color>", "Secondary text on small glass.";
+	"--glass-t3", "<color>", "Tertiary text on small glass: shortcuts.";
+	"--glass-t4", "<color>", "Faint text on small glass.";
+	"--glass-l1", "<color>", "The faintest line on small glass.";
+	"--glass-l2", "<color>", "Rims and keycap edges on small glass.";
+	"--accent", "<color>", "Focus edges, selection marks, active controls.";
+	"--accent-ink", "<color>", "Accent text and glyphs on neutral or tinted surfaces.";
+	"--accent-fill", "<color>", "Accent under white text or glyphs (checked boxes).";
+	"--accent-fill-hover", "<color>", "`--accent-fill` under the pointer.";
+	"--accent-fill-press", "<color>", "`--accent-fill` while pressed.";
+	"--accent-tint", "<color>", "A soft accent wash: chips, callouts, hovered tints.";
+	"--accent-tint-strong", "<color>", "A strong accent wash: active tinted controls, search hits.";
+	"--accent-border", "<color>", "The hairline around an accent-tinted chip or callout.";
+	"--accent-ring", "<color>", "An accent focus ring, active border or drop-target outline.";
+	"--ok", "<color>", "Success: done status dots.";
+	"--ok-ink", "<color>", "Success text and glyphs.";
+	"--ok-tint", "<color>", "A soft success wash.";
+	"--warn", "<color>", "Warnings.";
+	"--warn-ink", "<color>", "Warning text and glyphs.";
+	"--warn-tint", "<color>", "A soft warning wash.";
+	"--warn-border", "<color>", "The hairline around a warning-tinted chip.";
+	"--bad", "<color>", "Errors and destructive actions.";
+	"--bad-ink", "<color>", "Danger text and glyphs on danger tints.";
+	"--bad-fill", "<color>", "Errors under white text (destructive buttons).";
+	"--bad-fill-hover", "<color>", "`--bad-fill` under the pointer.";
+	"--bad-fill-press", "<color>", "`--bad-fill` while pressed.";
+	"--bad-tint", "<color>", "A soft danger wash.";
+	"--bad-tint-strong", "<color>", "A strong danger wash.";
+	"--bad-border", "<color>", "The hairline around a danger-tinted chip.";
+	"--bad-ring", "<color>", "A danger ring or outline.";
+	"--live", "<color>", "Live activity: the pinging status dot.";
+	"--grad", "<image>", "The fill of accent buttons.";
+	"--grad-ink", "<color>", "Text and glyphs on `--grad`.";
+	"--modal-fill", "<color>", "What paints over a dialog card's glass: transparent, or a layout's solid material.";
+	"--modal-filter", "<filter-value-list> | none", "The material of dialog cards (`glass()`).";
+	"--modal-shadow", "<shadow>", "The edge and drop shadow of dialog cards.";
+	"--modal-shadow-busy", "<shadow>", "That shadow, deeper over a busy backdrop.";
+	"--modal-dim", "<color>", "The dim over what a dialog covers.";
+	"--modal-dim-filter", "<filter-value-list> | none", "The backdrop filter of that dim.";
+	"--row-cur", "<color>", "The plate under the current row: the theme's selection face, ink on glass.";
+	"--row-press", "<color>", "The plate under a row while pressed.";
+	"--row-focus", "<shadow>", "The ring of a row the keyboard is on.";
+	"--sel-bg", "<color>", "The lifted card under the selected row of a sidebar-like list.";
+	"--sel-shadow", "<shadow>", "The ring and drop of that lifted card.";
+	"--sans", "<font-family>", "Interface text.";
+	"--mono", "<font-family>", "Keycaps, counts, code and identifiers.";
+	"--r-chip", "<length>", "Corner radius for chips.";
+	"--row-r", "<length>", "Corner radius of row plates.";
+	"--ctl-h-sm", "<length>", "Height of dense controls.";
+	"--ctl-h", "<length>", "Height of regular controls.";
+	"--ctl-h-lg", "<length>", "Height of the hero action.";
+	"--ctl-r-sm", "<length>", "Corner radius of dense controls.";
+	"--ctl-r", "<length>", "Corner radius of regular controls and fields.";
+	"--ctl-r-touch", "<length>", "Corner radius of touch-size controls.";
+	"--menu-row", "<length>", "Height of a menu row.";
+	"--menu-pad", "<length>", "Inset of a menu's rows from its edge.";
+	"--kbd-tip", "<length>", "Size of a keycap in a tooltip.";
+	"--fs-chrome", "<length>", "Font size of interface chrome.";
+	"--lh-chrome", "<length>", "Line height of interface chrome.";
+	"--fs-meta", "<length>", "Font size of metadata: counts, hints.";
+	"--fs-cap", "<length>", "Font size of caps: group heads, badges.";
+	"--leave-pop", "<time>", "How long a popover's exit fade runs.";
+	"--leave-modal", "<time>", "How long a dialog's exit fade runs.";
+	"--ease", "<easing-function>", "Fades and color changes.";
+	"--out", "<easing-function>", "Arrivals and moves: popovers, thumbs, rows.";
+}
 
 /// Every custom property kit's sheets read from a theme without a fallback,
 /// with its syntax and what kit paints with it, in contract order.
@@ -135,28 +233,20 @@ mod tests {
 			.collect();
 		assert!(
 			untyped.is_empty(),
-			"kit reads {untyped:?} without a fallback; add them to styles/theme.tokens"
+			"kit reads undocumented theme properties without a fallback: {untyped:?}"
 		);
 		let unread: Vec<_> = tokens.difference(&read).collect();
-		assert!(
-			unread.is_empty(),
-			"no kit sheet reads {unread:?}; drop them from styles/theme.tokens"
-		);
+		assert!(unread.is_empty(), "no kit sheet reads these theme properties: {unread:?}");
 	}
 
-	/// What kit's provider manifest tells sheets kit registers, kit
-	/// registers: a sheet linking it may set the rail's longhands.
 	#[test]
-	fn the_manifest_names_the_longhands_kit_registers() {
+	fn compiled_rail_grammars_match_the_registered_longhands() {
 		<crate::Kit as stencil_ui::Plugin>::register();
-		let manifest = stencil_ui::css::manifest::Manifest::parse(
-			include_str!("../styles/kit.tokens"),
-			"kit.tokens",
-		)
-		.unwrap_or_else(|e| panic!("{e}"));
-		assert!(!manifest.properties.is_empty());
-		for extension in &manifest.properties {
-			let property = stencil_ui::css::Property::from_name(&extension.name)
+		let mut rail = stencil_ui::css::syntax::Extensions::default();
+		rail.rail();
+		assert!(!rail.properties.is_empty());
+		for extension in &rail.properties {
+			let property = stencil_ui::css::Property::from_name(extension.name)
 				.unwrap_or_else(|| panic!("kit registers no `{}`", extension.name));
 			for sample in extension.syntax.samples().unwrap_or_default() {
 				assert!(

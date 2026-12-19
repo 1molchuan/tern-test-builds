@@ -4,8 +4,8 @@
 use std::{borrow::Cow, fmt, ops::Range};
 
 use cssparser::{
-	AtRuleParser, BasicParseError, CowRcStr, DeclarationParser, ParseError as CssError, Parser,
-	ParserState, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, SourceLocation,
+	AtRuleParser, BasicParseError, CowRcStr, DeclarationParser, Delimiter, ParseError as CssError,
+	Parser, ParserState, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, SourceLocation,
 	StyleSheetParser, Token,
 };
 
@@ -13,18 +13,18 @@ use crate::{
 	CssList, CssText, DeclValue, Declaration, Deferred, FontFace, Keyframe, Keyframes, MediaQuery,
 	ParseError, Scheme, StyleRule, Stylesheet,
 	diagnostic::{Cause, GrammarError, ResultAt, Text, reject, unexpected},
-	manifest::Providers,
 	properties::{
 		IGNORED_PROPERTIES, Property, longhand_value, shorthand_value,
 		translate_webkit_mask_composite,
 	},
 	selectors::{self, Selector},
+	syntax::Extensions,
 	values::{self, Value},
 };
 
 #[path = "validation.rs"]
 mod validation;
-pub use validation::{Links, link_sheet, validate_sheet};
+pub use validation::{link_sheet, validate_sheet};
 
 /// Longest source excerpt quoted in an error message.
 const SNIPPET_CHARS: usize = 80;
@@ -33,9 +33,8 @@ const MAX_VAR_DEPTH: u32 = 32;
 
 /// Error sink shared by the nested rule parsers.
 struct Ctx<'a> {
-	/// The providers a compiled sheet links ([`validate_sheet`]): their
-	/// extension grammar is in scope. `None` for run-time parses.
-	link:   Option<&'a Providers>,
+	/// Compile-time extension grammar; runtime parses use the live registry.
+	link:   Option<&'a Extensions>,
 	/// Source name for messages.
 	file:   &'a str,
 	/// Collected errors, if requested.
@@ -104,7 +103,7 @@ pub fn parse_stylesheet_deferred(
 fn parse_sheet<D: Run>(
 	src: &str,
 	source: &str,
-	link: Option<&Providers>,
+	link: Option<&Extensions>,
 ) -> (Stylesheet<D>, Vec<ParseError>) {
 	let _span = tracing::trace_span!("parse_sheet", bytes = src.len()).entered();
 	let mut errors = Vec::new();
@@ -129,6 +128,25 @@ fn parse_sheet<D: Run>(
 pub fn parse_inline(src: &str, errors: Option<&mut Vec<ParseError>>) -> Vec<Declaration> {
 	let mut ctx = Ctx { file: "<inline>", errors, link: None };
 	declaration_block(&mut Parser::new(src), &mut ctx)
+}
+
+/// Parses a single inline property without constructing a declaration list
+/// string. Preserves `!important` and defers `var()` and `light-dark()`.
+///
+/// # Errors
+/// Invalid values, additional declarations and custom properties.
+pub fn parse_inline_value(property: Property, src: &str) -> Result<Vec<Declaration>, ParseError> {
+	let mut input = Parser::new(src);
+	if property == Property::Custom {
+		return Err(value_error(property, &input, "expected a built-in property"));
+	}
+	let (raw, important) = input
+		.parse_until_after(Delimiter::Semicolon, raw_value)
+		.map_err(|e| value_error(property, &input, &e))?;
+	if !input.is_exhausted() {
+		return Err(value_error(property, &input, "expected a single declaration"));
+	}
+	declaration_value(property, raw, important).map_err(|e| value_error(property, &input, &e))
 }
 
 /// Converts an internal error for a standalone value.
@@ -224,7 +242,7 @@ trait Run: Clone + Default + 'static {
 	/// extension grammar of the providers it is `link`ed to.
 	fn add<'i>(
 		&mut self,
-		link: Option<&Providers>,
+		link: Option<&Extensions>,
 		name: CowRcStr<'i>,
 		raw: &'i str,
 		important: bool,
@@ -239,7 +257,7 @@ trait Run: Clone + Default + 'static {
 impl Run for CssList<Declaration> {
 	fn add<'i>(
 		&mut self,
-		link: Option<&Providers>,
+		link: Option<&Extensions>,
 		name: CowRcStr<'i>,
 		raw: &'i str,
 		important: bool,
@@ -267,7 +285,7 @@ impl Run for Deferred {
 	/// dropped, and reported, by [`Deferred::parse`].
 	fn add<'i>(
 		&mut self,
-		_: Option<&Providers>,
+		_: Option<&Extensions>,
 		name: CowRcStr<'i>,
 		raw: &'i str,
 		_: bool,
@@ -1143,7 +1161,7 @@ impl<'i> RuleBodyItemParser<'i, (), Cause<'i>> for FontFaceBody {
 
 /// Declaration-list parser (style rules, keyframes, inline styles).
 struct DeclParser<'a> {
-	link: Option<&'a Providers>,
+	link: Option<&'a Extensions>,
 }
 
 impl<'i> DeclarationParser<'i> for DeclParser<'_> {

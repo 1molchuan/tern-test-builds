@@ -59,11 +59,8 @@ use crate::{
 	session::{Alert, Session},
 };
 
-pub(in crate::view) const ATTENTION: stencil_ui::Sheet = stencil_ui::sheet!(
-	"attention.css",
-	"../../styles/attention.css",
-	tokens = "styles/sheets.tokens"
-);
+pub(in crate::view) const ATTENTION: stencil_ui::Sheet =
+	stencil_ui::sheet!("../../styles/attention.css");
 
 pub(in crate::view) fn install(app: &mut Tern) {
 	let top = phone::top_bar(app);

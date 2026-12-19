@@ -15,10 +15,13 @@ use std::{
 	rc::Rc,
 };
 
+use stencil_color::Rgba;
 use stencil_disasm::{DisasmLine, LinearRowKind, TokenKind};
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Document, EventKind, Key, NodeId, PointerButton, RetainedComponent, Tag, ui};
+use stencil_ui::{
+	Document, EventKind, Key, NodeId, PointerButton, RetainedComponent, Tag, css::Transform, ui,
+};
 
 use super::{ActiveModal, DisasmView, LINEAR_PAGE_ROWS, LinearState};
 use crate::{
@@ -102,7 +105,7 @@ struct LineRowData {
 	in_sel:        bool,
 	is_cur:        bool,
 	patched:       bool,
-	row_style:     String,
+	tint:          Option<Rgba>,
 	bytes:         String,
 	show_bytes:    bool,
 	flow:          FlowIndicator,
@@ -117,7 +120,6 @@ struct LoadingRowData {
 	row_idx:    u64,
 	stamp:      u64,
 	seg_prefix: String,
-	row_style:  String,
 	show_bytes: bool,
 }
 
@@ -128,10 +130,10 @@ enum LinearRowData {
 }
 
 impl LinearRowData {
-	fn project(&self) -> (u64, Option<u64>, Option<&LineRowData>, &Self, &str) {
+	fn project(&self) -> (u64, Option<u64>, Option<&LineRowData>, &Self) {
 		match self {
-			Self::Line(l) => (l.row_idx, Some(l.ea), Some(l), self, &l.row_style),
-			Self::Loading(l) => (l.row_idx, None, None, self, &l.row_style),
+			Self::Line(l) => (l.row_idx, Some(l.ea), Some(l), self),
+			Self::Loading(l) => (l.row_idx, None, None, self),
 		}
 	}
 
@@ -143,18 +145,24 @@ impl LinearRowData {
 	}
 }
 
+#[derive(Clone, Copy, Default)]
+struct ScrollThumb {
+	top:     f32,
+	height:  f32,
+	percent: u32,
+}
+
 #[derive(Clone, Default)]
 struct LinearProps {
-	is_split:       bool,
-	title_lbl:      String,
-	title_tip:      String,
-	show_bytes:     bool,
-	rows_transform: String,
-	scroll_empty:   bool,
-	thumb_style:    String,
-	aria_valuenow:  String,
-	total_rows:     u64,
-	rows:           Rc<Vec<LinearRowData>>,
+	is_split:   bool,
+	title_lbl:  String,
+	title_tip:  String,
+	show_bytes: bool,
+	row_h:      f32,
+	rows_y:     f32,
+	thumb:      ScrollThumb,
+	total_rows: u64,
+	rows:       Rc<Vec<LinearRowData>>,
 }
 
 struct LinearPane;
@@ -212,17 +220,17 @@ impl RetainedComponent for LinearPane {
 				</header>
 				<div class="da-linear-body">
 					<div class="da-linear-list">
-						<div class="da-linear-rows" style={p.rows_transform.clone()}>
+						<div class="da-linear-rows" style:transform={Transform::translate_y(p.rows_y)}>
 							if p.total_rows == 0 {
 								<div class="da-linear-empty">{"No disassembly rows available"}</div>
 							} else {
-								for (row_idx, ea, line, row, style) in p.rows.iter().map(LinearRowData::project), key = row_idx {
+								for (row_idx, ea, line, row) in p.rows.iter().map(LinearRowData::project), key = row_idx {
 									<div class={line.map_or_else(|| "da-row da-row-loading".to_owned(), |l| format!("da-row {}", l.kind_cls))}
 										class:is-selected={line.is_some_and(|l| l.in_sel)}
 										class:is-cur={line.is_some_and(|l| l.is_cur)}
 										class:is-patched={line.is_some_and(|l| l.patched)}
-										memo={(row.stamp(), ea)}
-										style={style}
+										memo={(row.stamp(), ea, p.row_h.to_bits())}
+										style:height={p.row_h} style:background-color={line.and_then(|l| l.tint)}
 										on:click={move |doc, ev| {
 											if let Some(row_ea) = ea {
 												doc.emit(ev.current, LinearAct::RowClick { row_idx, row_ea, extend: ev.mods.shift });
@@ -348,15 +356,15 @@ impl RetainedComponent for LinearPane {
 					</div>
 					<div
 						class="da-linear-scroll"
-						class:is-empty={p.scroll_empty}
+						class:is-empty={p.thumb.height == 0.0}
 						role="scrollbar"
 						aria-label="Disassembly scroll position"
 						aria-orientation="vertical"
 						aria-valuemin="0"
 						aria-valuemax="100"
-						aria-valuenow={p.aria_valuenow.clone()}
+						aria-valuenow={p.thumb.percent.to_string()}
 					>
-						<div class="da-linear-thumb" style={p.thumb_style.clone()}/>
+						<div class="da-linear-thumb" style:top={p.thumb.top} style:height={p.thumb.height}/>
 					</div>
 				</div>
 			</div>
@@ -630,24 +638,18 @@ pub fn sync(ui: &mut Document, view: &mut DisasmView, block: &DisasmBlock) {
 	};
 
 	let sub_px = (view.linear.top_row.fract() as f32) * row_h;
-	let rows_transform = format!("transform:translateY({:.2}px)", -sub_px);
-
-	let (scroll_empty, thumb_style, aria_valuenow) =
-		compute_scrollbar(viewport_h, row_h, total, view.linear.top_row);
-
 	let first_row = view.linear.top_row.floor().max(0.0) as u64;
 	let visible_count = visible_row_count(viewport_h, row_h);
-	let rows = Rc::new(build_visible_rows(view, block, first_row, visible_count, row_h));
+	let rows = Rc::new(build_visible_rows(view, block, first_row, visible_count));
 
 	ui.patch_component::<LinearPane>(root, LinearProps {
 		is_split: block.split_open,
 		title_lbl,
 		title_tip,
 		show_bytes: block.show_bytes,
-		rows_transform,
-		scroll_empty,
-		thumb_style,
-		aria_valuenow,
+		row_h,
+		rows_y: (-sub_px * 100.0).round_ties_even() / 100.0,
+		thumb: compute_scrollbar(viewport_h, row_h, total, view.linear.top_row),
 		total_rows: total,
 		rows,
 	});
@@ -1018,7 +1020,6 @@ fn build_visible_rows(
 	block: &DisasmBlock,
 	first_row: u64,
 	visible_count: usize,
-	row_h: f32,
 ) -> Vec<LinearRowData> {
 	let total = view.linear.metrics.total_rows;
 	if total == 0 {
@@ -1029,9 +1030,9 @@ fn build_visible_rows(
 	let mut out = Vec::with_capacity((end_row - first_row) as usize);
 	for row_idx in first_row..end_row {
 		if let Some(line) = view.linear.row(row_idx) {
-			out.push(LinearRowData::Line(build_line_row(row_idx, line, view, show_bytes, row_h)));
+			out.push(LinearRowData::Line(build_line_row(row_idx, line, view, show_bytes)));
 		} else {
-			out.push(LinearRowData::Loading(build_loading_row(row_idx, view, show_bytes, row_h)));
+			out.push(LinearRowData::Loading(build_loading_row(row_idx, view, show_bytes)));
 		}
 	}
 	out
@@ -1042,7 +1043,6 @@ fn build_line_row(
 	line: &DisasmLine,
 	view: &DisasmView,
 	show_bytes: bool,
-	row_h: f32,
 ) -> LineRowData {
 	let in_sel = if let Some(anchor) = view.linear_sel_anchor
 		&& line.ea != 0
@@ -1059,16 +1059,6 @@ fn build_line_row(
 	let addr_kind_cls = addr_kind_class(line.kind);
 	let (seg_prefix, ea_hex) = split_row_addr(&line.seg, line.ea, view.meta.bitness);
 	let flow = flow_indicator(line);
-
-	let row_style = match line.color {
-		Some(rgb) => {
-			let r = ((rgb >> 16) & 0xff) as u8;
-			let g = ((rgb >> 8) & 0xff) as u8;
-			let b = (rgb & 0xff) as u8;
-			format!("height:{row_h}px;background-color:rgba({r},{g},{b},0.14)")
-		},
-		None => format!("height:{row_h}px"),
-	};
 
 	let mut tokens = Vec::new();
 	if !line.tokens.is_empty() {
@@ -1158,7 +1148,7 @@ fn build_line_row(
 		in_sel,
 		is_cur,
 		patched: line.patched,
-		row_style,
+		tint: line.color.map(|rgb| Rgba::from_u32(rgb).with_alpha(0.14)),
 		bytes: line.bytes.clone(),
 		show_bytes,
 		flow,
@@ -1228,12 +1218,7 @@ fn build_fallback_tokens(line: &DisasmLine, view: &DisasmView, out: &mut Vec<Tok
 	});
 }
 
-fn build_loading_row(
-	row_idx: u64,
-	view: &DisasmView,
-	show_bytes: bool,
-	row_h: f32,
-) -> LoadingRowData {
+fn build_loading_row(row_idx: u64, view: &DisasmView, show_bytes: bool) -> LoadingRowData {
 	let seg_prefix = view
 		.linear
 		.metrics
@@ -1242,7 +1227,7 @@ fn build_loading_row(
 		.find(|s| row_idx >= s.start_row && row_idx < s.start_row.saturating_add(s.row_count))
 		.map_or_else(String::new, |s| format!("{}:", s.name));
 	let stamp = stencil_hash::hash(("loading", row_idx, &seg_prefix, show_bytes));
-	LoadingRowData { row_idx, stamp, seg_prefix, row_style: format!("height:{row_h}px"), show_bytes }
+	LoadingRowData { row_idx, stamp, seg_prefix, show_bytes }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1369,16 +1354,11 @@ fn format_breadcrumb(view: &DisasmView) -> String {
 	}
 }
 
-fn compute_scrollbar(
-	viewport_h: f32,
-	row_h: f32,
-	total_rows: u64,
-	top_row: f64,
-) -> (bool, String, String) {
-	let max_top = max_top_row(total_rows);
+fn compute_scrollbar(viewport_h: f32, row_h: f32, total_rows: u64, top_row: f64) -> ScrollThumb {
 	if total_rows <= 1 {
-		return (true, String::from("top:0px;height:0px"), String::from("0"));
+		return ScrollThumb::default();
 	}
+	let max_top = max_top_row(total_rows);
 	let track_h = viewport_h.max(MIN_THUMB_H);
 	let vis_rows = f64::from((viewport_h / row_h).max(1.0));
 	let ratio = (vis_rows / total_rows as f64).clamp(0.0, 1.0);
@@ -1389,11 +1369,7 @@ fn compute_scrollbar(
 		0.0
 	};
 	let thumb_top = (frac as f32) * (track_h - thumb_h).max(0.0);
-	(
-		false,
-		format!("top:{thumb_top}px;height:{thumb_h}px"),
-		format!("{}", (frac * 100.0).round() as u32),
-	)
+	ScrollThumb { top: thumb_top, height: thumb_h, percent: (frac * 100.0).round() as u32 }
 }
 
 const fn row_kind_class(kind: LinearRowKind) -> &'static str {

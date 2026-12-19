@@ -44,7 +44,9 @@ use stencil_kit::{
 	TreeNavAction, TreeNavRow, TreeNodes, TreeSelectMode,
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{Document, EventKind, Key, NodeId, PointerButton, ScrollBlock, Tag, ui};
+use stencil_ui::{
+	Document, EventKind, Key, NodeId, PointerButton, ScrollBlock, Tag, css::Keyword, ui,
+};
 use stencil_window::grammar::Grammar;
 
 use super::{
@@ -1793,7 +1795,7 @@ fn sync_chrome(doc: &mut Document, foot: NodeId, c: Chrome) {
 		if let Some((kind_lbl, conflicts, more)) = op_card {
 			<div class="op-card">
 				<div class="sc-title"><i:warn/>{tr!("git.refs.value_in_progress", value = super::fmt::capitalize(&kind_lbl))}</div>
-				<ul style={if conflicts.is_empty() { "display:none" } else { "" }}>
+				<ul style:display={conflicts.is_empty().then_some(Keyword::None)}>
 					for path in conflicts, key = path.clone() {
 						<li>{path}</li>
 					}

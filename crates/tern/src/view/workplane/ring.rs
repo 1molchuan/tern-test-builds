@@ -116,9 +116,8 @@ impl RetainedComponent for BackChip {
 	}
 
 	fn render(doc: &mut UiDoc, root: NodeId, state: &mut BackChipProps) {
-		let style = format!("left:{:.1}px;top:{:.1}px", state.left, state.top);
 		ui!(patch doc, root =>
-			<button class="wp-back" class:on={state.on} type="button" style={style.as_str()}
+			<button class="wp-back" class:on={state.on} type="button" style:left={state.left} style:top={state.top}
 				memo={state.clone()}
 				on:click={|doc: &mut UiDoc, ev: &mut Event| {
 					ev.stop();
@@ -968,10 +967,11 @@ fn chip(app: &mut Tern, id: u64) {
 		}
 		return;
 	};
+	let chip_at = |origin: f32| ((origin + CHIP_AT) * 10.0).round_ties_even() / 10.0;
 	let props = BackChipProps {
 		on:   true,
-		left: view.origin.x + CHIP_AT,
-		top:  view.origin.y + CHIP_AT,
+		left: chip_at(view.origin.x),
+		top:  chip_at(view.origin.y),
 		text: tr!("stage.workplane_ring.back", agent = name),
 	};
 	if let Some(chip) = view.rings.chip.filter(|&c| ui.contains(c)) {

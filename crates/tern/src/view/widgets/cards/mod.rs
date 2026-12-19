@@ -118,150 +118,78 @@ pub struct Cards {
 	touch:  bool,
 }
 
-const FRAME: Sheet = sheet!(
-	"widget-cards.css",
-	"../../../../styles/widget-cards.css",
-	tokens = "styles/sheets.tokens"
-);
+const FRAME: Sheet = sheet!("../../../../styles/widget-cards.css");
 
 fn attach_skin(doc: &mut Document, root: NodeId, placed: &Placed) {
 	let (host, sheets): (&'static str, &[Sheet]) = match placed.kind() {
 		Some(Kind::Builtin(Builtin::Cwd)) => ("tn-widget-card-cwd", &[
 			crate::view::place::PLACE,
 			FRAME,
-			sheet!(
-				"widget-card-cwd.css",
-				"../../../../styles/cards/cwd.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-cwd.css", "../../../../styles/cards/cwd.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Git)) => ("tn-widget-card-git", &[
 			FRAME,
-			sheet!(
-				"widget-card-git.css",
-				"../../../../styles/cards/git.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-git.css", "../../../../styles/cards/git.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Run)) => ("tn-widget-card-run", &[
 			FRAME,
-			sheet!(
-				"widget-card-run.css",
-				"../../../../styles/cards/run.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-run.css", "../../../../styles/cards/run.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Lines)) => ("tn-widget-card-lines", &[
 			FRAME,
-			sheet!(
-				"widget-card-lines.css",
-				"../../../../styles/cards/lines.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-lines.css", "../../../../styles/cards/lines.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Size)) => ("tn-widget-card-size", &[
 			FRAME,
-			sheet!(
-				"widget-card-size.css",
-				"../../../../styles/cards/size.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-size.css", "../../../../styles/cards/size.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Status)) => ("tn-widget-card-status", &[
 			FRAME,
-			sheet!(
-				"widget-card-status.css",
-				"../../../../styles/cards/status.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-status.css", "../../../../styles/cards/status.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Cpu)) => ("tn-widget-card-cpu", &[
 			FRAME,
-			sheet!(
-				"widget-card-cpu.css",
-				"../../../../styles/cards/cpu.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-cpu.css", "../../../../styles/cards/cpu.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Memory)) => ("tn-widget-card-memory", &[
 			FRAME,
-			sheet!(
-				"widget-card-memory.css",
-				"../../../../styles/cards/memory.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-memory.css", "../../../../styles/cards/memory.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Gpu)) => ("tn-widget-card-gpu", &[
 			FRAME,
-			sheet!(
-				"widget-card-gpu.css",
-				"../../../../styles/cards/gpu.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-gpu.css", "../../../../styles/cards/gpu.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Disk)) => ("tn-widget-card-disk", &[
 			FRAME,
-			sheet!(
-				"widget-card-disk.css",
-				"../../../../styles/cards/disk.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-disk.css", "../../../../styles/cards/disk.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Network)) => ("tn-widget-card-network", &[
 			FRAME,
-			sheet!(
-				"widget-card-network.css",
-				"../../../../styles/cards/network.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-network.css", "../../../../styles/cards/network.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Load)) => ("tn-widget-card-load", &[
 			FRAME,
-			sheet!(
-				"widget-card-load.css",
-				"../../../../styles/cards/load.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-load.css", "../../../../styles/cards/load.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Agents)) => ("tn-widget-card-agents", &[
 			FRAME,
-			sheet!(
-				"widget-card-agents.css",
-				"../../../../styles/cards/agents.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-agents.css", "../../../../styles/cards/agents.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Clock)) => ("tn-widget-card-clock", &[
 			FRAME,
-			sheet!(
-				"widget-card-clock.css",
-				"../../../../styles/cards/clock.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-clock.css", "../../../../styles/cards/clock.css"),
 		]),
 		Some(Kind::Usage(_)) => ("tn-widget-card-usage", &[
 			FRAME,
-			sheet!(
-				"widget-card-usage.css",
-				"../../../../styles/cards/usage.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-usage.css", "../../../../styles/cards/usage.css"),
 		]),
 		Some(Kind::Builtin(Builtin::Version)) => ("tn-widget-card-version", &[
 			FRAME,
-			sheet!(
-				"widget-card-version.css",
-				"../../../../styles/cards/version.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-version.css", "../../../../styles/cards/version.css"),
 		]),
 		Some(Kind::Plugin { .. }) => ("tn-widget-card-plugin", &[
 			FRAME,
-			sheet!(
-				"widget-card-plugin.css",
-				"../../../../styles/cards/plugin.css",
-				tokens = "styles/sheets.tokens"
-			),
+			sheet!("widget-card-plugin.css", "../../../../styles/cards/plugin.css"),
 		]),
 		_ => ("tn-widget-cards", &[FRAME]),
 	};

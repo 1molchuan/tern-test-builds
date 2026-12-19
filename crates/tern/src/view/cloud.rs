@@ -105,8 +105,7 @@ struct Lease {
 	pause_after_min: u32,
 }
 
-pub(in crate::view) const CLOUD: Sheet =
-	sheet!("cloud.css", "../../styles/cloud.css", tokens = "styles/sheets.tokens");
+pub(in crate::view) const CLOUD: Sheet = sheet!("../../styles/cloud.css", effects);
 
 pub(in crate::view) fn install(app: &mut Tern) {
 	let owner = app.stage.root();

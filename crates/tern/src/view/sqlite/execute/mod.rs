@@ -37,7 +37,7 @@ use stencil_kit::{Axis, DialogHandle, Kbds, MenuChild, Split, SplitAction, Split
 use stencil_system::DialogResult;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Document, Event, EventKind, Key, NodeId, RetainedComponent, Tag, css::Length, ui,
+	Document, Event, EventKind, Key, NodeId, RetainedComponent, Tag, VarValue, css::Length, ui,
 };
 
 pub use self::{
@@ -477,6 +477,16 @@ const fn wrap_mode(wrap: crate::settings::sqlite::Wrap) -> stencil_code::WrapMod
 	}
 }
 
+/// The SQL editor and the log share a face, falling back to the theme's
+/// monospace family.
+fn apply_editor_font(ui: &mut Document, root: NodeId, family: &str) {
+	ui.patch_property(
+		root,
+		"--sq-ed-font",
+		(!family.is_empty()).then_some(VarValue::Quoted(family)),
+	);
+}
+
 /// Applies the editor settings (font, size, zoom, tabs, wrap) to every
 /// tab and the tiling to the split.
 fn apply_settings(ui: &mut Document, view: &mut SqliteView, settings: &SqliteSettings) {
@@ -517,13 +527,7 @@ fn apply_settings(ui: &mut Document, view: &mut SqliteView, settings: &SqliteSet
 	if tiling_changed {
 		retile(ui, view.id, x, &want, settings);
 	}
-	if want.font.is_empty() {
-		ui.style(x.eds)
-			.var("--sq-ed-font", "var(--code-font, var(--tv-font, var(--mono)))");
-	} else {
-		ui.style(x.eds)
-			.var("--sq-ed-font", &format!("\"{}\", var(--mono)", want.font));
-	}
+	apply_editor_font(ui, x.eds, &want.font);
 	ui.style(x.root)
 		.var("--sq-res-fs", Length::Px(super::font_px(want.res_size.max(6))));
 	ui.toggle_class(x.root, "tiled", want.tiling);

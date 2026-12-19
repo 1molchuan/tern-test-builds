@@ -7,47 +7,16 @@ use stencil_ui::{Sheet, sheet};
 use crate::{FallbackFace, FontFace, Glyphs, Swatches, ThemePack};
 
 /// The theme's sheets, in its cascade order.
-const TOKENS: &[Sheet] = &[
-	sheet!(
-		"fonts.css",
-		"../../theme-geist/styles/fonts.css",
-		tokens = "../theme-geist/styles/sheets.tokens"
-	),
-	sheet!(
-		"theme.css",
-		"../../theme-geist/styles/theme.css",
-		tokens = "../theme-geist/styles/sheets.tokens",
-		provides = "../theme-geist/styles/geist.tokens"
-	),
-];
+const TOKENS: &[Sheet] =
+	&[sheet!("../../theme-geist/styles/fonts.css"), sheet!("../../theme-geist/styles/theme.css")];
 
 /// The theme's skins, after the tokens.
 const SKINS: &[Sheet] = &[
-	sheet!(
-		"shell.css",
-		"../../theme-geist/styles/shell.css",
-		tokens = "../theme-geist/styles/sheets.tokens"
-	),
-	sheet!(
-		"sidebar.css",
-		"../../theme-geist/styles/sidebar.css",
-		tokens = "../theme-geist/styles/sheets.tokens"
-	),
-	sheet!(
-		"doc.css",
-		"../../theme-geist/styles/doc.css",
-		tokens = "../theme-geist/styles/sheets.tokens"
-	),
-	sheet!(
-		"palette.css",
-		"../../theme-geist/styles/palette.css",
-		tokens = "../theme-geist/styles/sheets.tokens"
-	),
-	sheet!(
-		"motion.css",
-		"../../theme-geist/styles/motion.css",
-		tokens = "../theme-geist/styles/sheets.tokens"
-	),
+	sheet!("../../theme-geist/styles/shell.css"),
+	sheet!("../../theme-geist/styles/sidebar.css"),
+	sheet!("../../theme-geist/styles/doc.css"),
+	sheet!("../../theme-geist/styles/palette.css"),
+	sheet!("../../theme-geist/styles/motion.css"),
 ];
 
 /// The theme's faces.

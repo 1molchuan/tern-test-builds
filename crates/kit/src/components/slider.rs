@@ -22,8 +22,7 @@ use stencil_ui::{
 
 /// The slider family's component sheet (`:host`/`::part`): the discrete and
 /// continuous sliders' shared `.sld` visuals and their exposed parts.
-pub const SLIDER_SHEET: Sheet =
-	sheet!("kit-slider.css", "../../styles/slider.css", tokens = "styles/sheets.tokens");
+pub const SLIDER_SHEET: Sheet = sheet!("kit-slider.css", "../../styles/slider.css");
 
 /// What a retained [`Slider`] bubbles ([`Document::emit`]): each new step
 /// while it moves, and the step a gesture or key ended on.

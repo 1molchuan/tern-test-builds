@@ -51,7 +51,9 @@ use serde_json::Value;
 use stencil_term::{Node, surface::Derived};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Document, InlineStyle, NodeId, Tag, gfx,
+	Document, InlineStyle, NodeId, Tag,
+	css::Length,
+	gfx,
 	placement::Side,
 	top_layer::{Anchor as BoxAnchor, AnchorPlacement, AnchorSizing, LayerTier},
 };
@@ -517,8 +519,8 @@ fn draw(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if edge.is_some() {
 		let style = fraction.map_or_else(InlineStyle::new, |f| {
 			// Whole tenths of a percent: `0.4` is `40%`, not `40.00000000000001%`.
-			let share = format!("{}%", (f * 1000.0).round() / 10.0);
-			InlineStyle::new().with_var("--ov-size", &share)
+			let share = (f * 1000.0).round() as f32 / 10.0;
+			InlineStyle::new().with_var("--ov-size", Length::Percent(share))
 		});
 		if style != o.style {
 			ui.set_style(card, style.clone());

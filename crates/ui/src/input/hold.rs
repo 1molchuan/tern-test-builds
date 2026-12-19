@@ -26,7 +26,7 @@
 use crate::{
 	Document, NodeId,
 	anim::{AnimId, Fill, KeyframeSpec, Timing},
-	css::{Keyword, Property, TimingFunction, Value},
+	css::{Keyword, Length, Position, Property, TimingFunction, Value},
 	gfx,
 };
 
@@ -223,13 +223,14 @@ fn start(
 ) -> Run {
 	// A property missing from an end keyframe animates from or to the
 	// underlying value.
-	let at = origin.map(|o| format!("{}% {}%", o.x, o.y));
-	let frames = [(0.0, from), (1.0, to)]
+	let at =
+		origin.map(|o| Position { x: Length::Percent(o.x), y: Length::Percent(o.y) }.to_string());
+	let frames = [(0.0, from, at.clone()), (1.0, to, at)]
 		.into_iter()
-		.map(|(offset, scale)| {
+		.map(|(offset, scale, at)| {
 			let props = [
 				scale.map(|s| (Property::Scale, s.to_string())),
-				at.clone().map(|at| (Property::TransformOrigin, at)),
+				at.map(|at| (Property::TransformOrigin, at)),
 			];
 			KeyframeSpec {
 				offset: Some(offset),

@@ -28,8 +28,7 @@ use crate::pane::{self, Pane};
 /// pane sits centered in it at its natural size. The pointer selects text
 /// as in a Tern pane (the grid's cells, a surface's text); nothing reaches
 /// the recording.
-const SHEET: Sheet =
-	sheet!("tern-player.css", "../styles/player.css", tokens = "styles/sheets.tokens");
+const SHEET: Sheet = sheet!("tern-player.css", "../styles/player.css");
 
 /// How far (relative) the zoom may drift from the pane's current natural
 /// size before it fits again: the cell snaps to device pixels at each

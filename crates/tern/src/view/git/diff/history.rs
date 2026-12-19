@@ -1,7 +1,7 @@
 //! History mode's commit list: the commits touching the file, newest
 //! first, virtualized like the rows; picking one shows its change.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use stencil_git::{
 	model::{Commit, short},
@@ -34,10 +34,10 @@ fn patch_list(doc: &mut Document, scroll: NodeId, shown: Shown) -> Option<NodeId
 			if shown == Shown::Skeleton {
 				<div class="kd-hlist">
 					for i in 0..8_u16, key = i {
-						<div class="kd-hr sk" style={format!("animation-delay:{}ms", u64::from(i) * 60)}>
+						<div class="kd-hr sk" style:animation-delay={Duration::from_millis(u64::from(i) * 60)}>
 							<span class="av"/>
 							<span class="l">
-								<span style={format!("width:{}%", 50 + (i * 17) % 40)}/>
+								<span style:width={Length::Percent(f32::from(50 + (i * 17) % 40))}/>
 								<span/>
 							</span>
 						</div>

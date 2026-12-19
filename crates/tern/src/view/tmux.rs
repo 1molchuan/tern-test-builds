@@ -44,8 +44,7 @@ use super::{
 };
 use crate::{daemon::wire::TmuxView, session::Pane};
 
-const TMUX: stencil_ui::Sheet =
-	stencil_ui::sheet!("tmux.css", "../../styles/tmux.css", tokens = "styles/sheets.tokens");
+const TMUX: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/tmux.css");
 
 /// Slack added to an overlay's box (px), so the whole cells its grid fits
 /// ([`Grid::fit`]) are the tmux pane's however the cell's width rounds.

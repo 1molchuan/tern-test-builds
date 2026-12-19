@@ -18,7 +18,7 @@ use stencil_kit::{
 	ListboxRow, Popover, PopoverDismiss,
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{Document, Event, InlineStyle, Key, NodeId, SheetOrigin, css::Property as P, ui};
+use stencil_ui::{Document, Event, Key, NodeId, SheetOrigin, ui};
 
 use super::{Tern, palette};
 use crate::themes::Variant;
@@ -417,18 +417,13 @@ fn theme_list(input: NodeId) -> Listbox {
 			let choice = choices(ui, input).rows[index];
 			let first = ui.children(root).first().copied();
 			let strip = ui!(retain ui, root =>
-				<span class="tn-sw" aria-hidden="true">
+				<span class="tn-sw" aria-hidden="true" style:background-color={Rgba::from(choice.background)}
+					style:color={Rgba::from(choice.foreground)}>
 					<span class="tn-sw-fg">"Aa"</span>
-					for (i, color) in choice.swatches.iter().enumerate(), key = i {
-						<span class="tn-sw-dot" style={format!("background-color:{color}")}/>
+					for (i, color) in choice.swatches.into_iter().enumerate(), key = i {
+						<span class="tn-sw-dot" style:background-color={Rgba::from(color)}/>
 					}
 				</span>
-			);
-			ui.set_style(
-				strip,
-				InlineStyle::new()
-					.with(P::BackgroundColor, Rgba::from(choice.background))
-					.with(P::Color, Rgba::from(choice.foreground)),
 			);
 			if first != Some(strip) {
 				ui.insert_before(root, strip, first);

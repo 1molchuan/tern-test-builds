@@ -32,8 +32,7 @@ use stencil_window::grammar::Grammar;
 use super::super::{Tern, defer, hosts, palette, services::Capability};
 use crate::daemon::remote::pair::{self, LIFETIME, Link, SECRET_LEN};
 
-const PAIR: stencil_ui::Sheet =
-	stencil_ui::sheet!("pair.css", "../../../styles/pair.css", tokens = "styles/sheets.tokens");
+const PAIR: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/pair.css");
 
 /// How often the countdown and the offers file are looked at (ms).
 const TICK_MS: f64 = 1000.0;

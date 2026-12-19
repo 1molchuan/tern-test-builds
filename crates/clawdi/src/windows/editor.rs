@@ -55,8 +55,7 @@ use crate::{
 };
 
 /// The editor's stylesheet.
-const SHEET: Sheet =
-	sheet!("editor.css", "../../styles/editor.css", tokens = "styles/sheets.tokens");
+const SHEET: Sheet = sheet!("../../styles/editor.css");
 /// Longest preset name the name field accepts, in characters.
 const MAX_NAME: usize = 60;
 /// How long a stroke's changes wait before the pet shows them, in ms.

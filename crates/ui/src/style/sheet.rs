@@ -81,17 +81,11 @@ impl Sheet {
 /// it. Like [`css!`](crate::css!), this emits typed rules and declarations.
 /// The embedded text is for inspection and reload, not runtime parsing.
 ///
-/// Checks the CSS grammar and links `var()` reads at compile time
-/// ([`css::validate_sheet`](crate::css::validate_sheet)). The sheet's own
-/// custom properties are in scope, and with `tokens = "styles/sheets.tokens"`
-/// the provider manifests that file lists
-/// ([`css::manifest`](crate::css::manifest), relative to the invoking crate's
-/// root): each token typed by its syntax and present only within its scope, and
-/// the run-time extension grammar (registered longhands and functions) of the
-/// providers that own it. Every substitution a read may see must parse as the
-/// reading property; a token no provider supplies needs a usable fallback.
-/// `provides = "…"` declares the sheet a provider of that manifest: its
-/// definitions of those tokens must match their syntax.
+/// Checks CSS syntax, local custom properties and fallbacks at build time.
+/// Other sheets and inline styles can supply variables at runtime. Sheets
+/// using plugin syntax opt in after the path: `rail` for kit scroll rails,
+/// `effects` for native effects, `image = "name"` or `filter = "name"` for
+/// an app's own functions. Register the corresponding plugins before use.
 ///
 /// Shipping builds (`cfg(stencil_shipping)`, or stencil-ui's `strip-css`
 /// feature) embed it without comments ([`css::uncomment`]) and without its
@@ -123,8 +117,8 @@ macro_rules! sheet {
 /// The cascade name defaults to the Rust filename with a `.css` extension
 /// (`main.rs` → `main.css`). Distinguish multiple sheets in one file with
 /// `css! { "title.css" => .title { … } }` or `css!("title.css", "…")`.
-/// The string form accepts `tokens = "…"` and `provides = "…"` after the
-/// source like [`sheet!`](crate::sheet!). Inline sheets have no file for
+/// The string form accepts the same native extensions as [`sheet!`](crate::sheet!)
+/// after the source. Inline sheets have no file for
 /// `css reload`. Shipping builds strip comments from the inspection text.
 ///
 /// ```

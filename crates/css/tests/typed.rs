@@ -3,14 +3,12 @@
 
 use stencil_css::{
 	DeclValue, Length, LengthContext, Property, Transform, Value, lerp_transforms, parse_inline,
-	parse_value, transform_matrix,
+	parse_inline_value, parse_value, transform_matrix,
 };
 
 /// The value `css` declares for `property`.
 fn parsed(property: Property, css: &str) -> Value {
-	let mut errors = Vec::new();
-	let declarations = parse_inline(&format!("{}:{css}", property.name()), Some(&mut errors));
-	assert!(errors.is_empty(), "{css}: {errors:?}");
+	let declarations = parse_inline_value(property, css).unwrap();
 	match declarations.as_slice() {
 		[d] if d.property == property => match &d.value {
 			DeclValue::Value(v) => v.clone(),
@@ -18,6 +16,16 @@ fn parsed(property: Property, css: &str) -> Value {
 		},
 		other => panic!("{css}: {other:?}"),
 	}
+}
+
+#[test]
+fn single_value_bindings_preserve_priority_but_cannot_overwrite_siblings() {
+	let margin = parse_inline_value(Property::Margin, "var(--gap) !important;").unwrap();
+	assert!(
+		matches!(&margin[..], [d] if d.important && matches!(&d.value, DeclValue::Unresolved(v) if v.as_str() == "var(--gap)"))
+	);
+	assert!(parse_inline_value(Property::Color, "var(--ink); width: 0").is_err());
+	assert!(parse_inline_value(Property::FontFamily, r#""a;b", serif"#).is_ok());
 }
 
 #[test]

@@ -6,7 +6,7 @@ use std::{fs, path::Path};
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::{quote, quote_spanned};
-use stencil_css::{Links, manifest::Providers};
+use stencil_css::syntax::{Extensions, FunctionKind};
 use syn::{
 	Ident, LitStr, Token,
 	parse::{ParseStream, Parser},
@@ -22,13 +22,12 @@ pub enum Source {
 	Inline,
 }
 
-/// `$crate; ("name",)? "source" (, tokens = "…")? (, provides = "…")?`.
+/// `$crate; ("name",)? "source"` and optional native extension grammars.
 struct Args {
-	krate:    syn::Path,
-	name:     Option<LitStr>,
-	source:   LitStr,
-	tokens:   Option<LitStr>,
-	provides: Option<LitStr>,
+	krate:      syn::Path,
+	name:       Option<LitStr>,
+	source:     LitStr,
+	extensions: Extensions,
 }
 
 impl Args {
@@ -44,7 +43,7 @@ impl Args {
 				None
 			};
 			let source = inline_block(input)?;
-			return Ok(Self { krate, name, source, tokens: None, provides: None });
+			return Ok(Self { krate, name, source, extensions: Extensions::default() });
 		}
 		let first = input.parse()?;
 		let (name, source) = if input.peek(Token![,]) && input.peek2(LitStr) {
@@ -53,29 +52,35 @@ impl Args {
 		} else {
 			(None, first)
 		};
-		let mut args = Self { krate, name, source, tokens: None, provides: None };
+		let mut extensions = Extensions::default();
 		while !input.is_empty() {
 			input.parse::<Token![,]>()?;
 			if input.is_empty() {
 				break;
 			}
 			let key: Ident = input.parse()?;
-			let slot = match key.to_string().as_str() {
-				"tokens" => &mut args.tokens,
-				"provides" => &mut args.provides,
+			match key.to_string().as_str() {
+				"rail" => extensions.rail(),
+				"effects" => extensions.effects(),
+				"image" | "filter" => {
+					input.parse::<Token![=]>()?;
+					let name = input.parse::<LitStr>()?;
+					let kind = if key == "image" {
+						FunctionKind::Image
+					} else {
+						FunctionKind::Filter
+					};
+					extensions.functions.push((name.value(), kind));
+				},
 				_ => {
 					return Err(syn::Error::new(
 						key.span(),
-						"expected `tokens = \"…\"` or `provides = \"…\"`",
+						"expected `rail`, `effects`, `image` or `filter`",
 					));
 				},
-			};
-			input.parse::<Token![=]>()?;
-			if slot.replace(input.parse()?).is_some() {
-				return Err(syn::Error::new(key.span(), "given twice"));
 			}
 		}
-		Ok(args)
+		Ok(Self { krate, name, source, extensions })
 	}
 }
 
@@ -108,15 +113,6 @@ fn filename(path: &Path, span: Span) -> syn::Result<String> {
 		.ok_or_else(|| syn::Error::new(span, "cannot infer a sheet name; pass an explicit name"))
 }
 
-/// A provider manifest, relative to the invoking crate's root (one path for
-/// every sheet of a crate, wherever its Rust file sits).
-fn manifest(literal: &LitStr) -> syn::Result<Providers> {
-	let root = std::env::var_os("CARGO_MANIFEST_DIR")
-		.ok_or_else(|| syn::Error::new(literal.span(), "CARGO_MANIFEST_DIR is unset"))?;
-	Providers::load(&Path::new(&root).join(literal.value()))
-		.map_err(|e| syn::Error::new(literal.span(), e))
-}
-
 impl Source {
 	/// Emits a const sheet expression, or all diagnostics in expression
 	/// position.
@@ -131,7 +127,7 @@ impl Source {
 	}
 
 	fn build(self, input: TokenStream) -> syn::Result<TokenStream2> {
-		let Args { krate, name, source, tokens, provides } =
+		let Args { krate, name, source, extensions } =
 			(|input: ParseStream<'_>| Args::parse(&self, input)).parse(input)?;
 		let span = source.span();
 		let text = source.value();
@@ -159,22 +155,7 @@ impl Source {
 				(src, include)
 			},
 		};
-		let links = Links {
-			reads:    tokens
-				.as_ref()
-				.map(manifest)
-				.transpose()?
-				.unwrap_or_default(),
-			provides: provides
-				.as_ref()
-				.map(manifest)
-				.transpose()?
-				.unwrap_or_default(),
-		};
-		for path in links.reads.files().iter().chain(links.provides.files()) {
-			proc_macro::tracked::path(path);
-		}
-		let sheet = stencil_css::link_sheet(&src, &name, &links).map_err(|diagnostics| {
+		let sheet = stencil_css::link_sheet(&src, &name, &extensions).map_err(|diagnostics| {
 			let mut errors = diagnostics
 				.into_iter()
 				.map(|d| syn::Error::new(span, d.to_string()));

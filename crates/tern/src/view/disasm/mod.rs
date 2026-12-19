@@ -215,7 +215,7 @@ struct DisasmPaneProps {
 }
 
 pub(in crate::view) const DISASM: stencil_ui::Sheet =
-	stencil_ui::sheet!("disasm.css", "../../../styles/disasm.css", tokens = "styles/sheets.tokens");
+	stencil_ui::sheet!("../../../styles/disasm.css");
 
 struct DisasmPane;
 

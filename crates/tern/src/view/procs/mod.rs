@@ -110,8 +110,7 @@ pub(super) static FACTORY: super::block::Factory = super::block::Factory {
 /// The block's stylesheet, confined to its renderer host:
 /// the desktop table, the narrowing pane's container queries and the phone's
 /// chrome (`.tn-procs.ph`).
-const SHEET: stencil_ui::Sheet =
-	stencil_ui::sheet!("procs.css", "../../../styles/procs.css", tokens = "styles/sheets.tokens");
+const SHEET: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/procs.css", effects);
 /// The scope [`SHEET`] is confined to.
 const SCOPE: &str = "procs";
 

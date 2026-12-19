@@ -244,12 +244,7 @@ pub use self::{
 
 /// The grid stylesheet: palette tokens for both themes, rows, runs, cursor,
 /// IME field and the back-to-live pill. Apps add it after kit's sheets.
-pub const SHEET: Sheet = sheet!(
-	"termview.css",
-	"../styles/termview.css",
-	tokens = "styles/sheets.tokens",
-	provides = "styles/termview.tokens"
-);
+pub const SHEET: Sheet = sheet!("../styles/termview.css", rail);
 
 /// Registers the Nerd Fonts symbols as `fonts`' private-use fallback.
 ///
@@ -1254,9 +1249,9 @@ struct Dock {
 	docking:  Docking,
 	/// The floating rows as the scroll edge draws them.
 	rise:     Rise,
-	/// The scroll edge's `mask-image` and `filter` as last written on the
-	/// blocks ([`Grid::edge_styles`]).
-	edge:     (String, String),
+	/// The mask and blur stops last applied to the blocks
+	/// ([`Grid::edge_styles`]).
+	edge:     Option<dock::Edge>,
 	/// Content runs on under the dock: the edge shows ([`Grid::sync_edge`]).
 	edged:    bool,
 	/// How much of the pane shows, from its top (px, [`Grid::set_shown`]);
@@ -1812,6 +1807,11 @@ impl Grid {
 		ui.style(self.root)
 			.var("--tv-px", Length::Px(padding.x))
 			.var("--tv-py", Length::Px(padding.y));
+		if padding.y != self.options.padding.y
+			&& let Some(docked) = self.dock.docked
+		{
+			self.place_blocks(ui, docked, padding.y);
+		}
 		if options.bold_is_bright != self.options.bold_is_bright {
 			ui.update_painted::<Cells, _>(self.drawn.rows_el, |cells| {
 				cells.frame.bold_bright = options.bold_is_bright;

@@ -149,14 +149,17 @@ pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let columns_changed = widths != ps.fact_w || hidden != ps.hidden;
 	if widths != ps.fact_w {
 		let mut style = ui.style(dom.sheet);
-		for (i, w) in widths.iter().enumerate() {
-			style.var(&format!("--pk-w{i}"), Length::Px(w.round()));
+		for (&(_, _, var), w) in FACT_SLOTS.iter().zip(&widths) {
+			style.var(var, Length::Px(w.round()));
+		}
+		for &(_, _, var) in FACT_SLOTS[..ps.fact_w.len()].iter().skip(widths.len()) {
+			style.clear_var(var);
 		}
 		ps.fact_w = widths;
 	}
 	if hidden != ps.hidden {
-		for i in 0..MAX_COLUMNS {
-			ui.toggle_class(root, &format!("h{i}"), hidden & (1 << i) != 0);
+		for (i, &(_, hide, _)) in FACT_SLOTS.iter().enumerate() {
+			ui.toggle_class(root, hide, hidden & (1 << i) != 0);
 		}
 		ps.hidden = hidden;
 	}

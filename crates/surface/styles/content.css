@@ -1748,9 +1748,9 @@
 		background-image: repeating-linear-gradient(
 			90deg,
 			var(--l2) 0 1px,
-			transparent 1px var(--ind-unit)
+			transparent 1px calc(var(--ind-unit) * var(--sf-cw))
 		);
-		background-size: var(--ind) var(--sf-lh);
+		background-size: calc(var(--ind) * var(--sf-cw)) var(--sf-lh);
 		background-repeat: no-repeat;
 	}
 

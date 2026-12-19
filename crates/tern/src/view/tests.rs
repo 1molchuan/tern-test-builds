@@ -188,40 +188,28 @@ fn component_styles_stay_in_their_components() {
 	let picker = el(&mut ui, region, "sf sf-picker sq-bar");
 	let picker_icon = el(&mut ui, picker, "pk-ic");
 	let hand = el(&mut ui, body, "pk-hand");
-	ui.attach_component_sheets(hand, "park", &[sheet!(
-		"park.css",
-		"../../styles/park.css",
-		tokens = "styles/sheets.tokens"
-	)]);
+	ui.attach_component_sheets(hand, "park", &[sheet!("../../styles/park.css")]);
 	let card = el(&mut ui, hand, "pk-c");
 	let card_icon = el(&mut ui, card, "pk-ic");
 	let avatar = el(&mut ui, region, "sf-avatar logo");
 	let plain_avatar = el(&mut ui, region, "sf-avatar");
 	let peek = el(&mut ui, body, "tp zoom");
-	ui.attach_component_sheets(peek, "peek", &[sheet!(
-		"peek.css",
-		"../../styles/peek.css",
-		tokens = "styles/sheets.tokens"
-	)]);
+	ui.attach_component_sheets(peek, "peek", &[sheet!("../../styles/peek.css")]);
 	let stage = el(&mut ui, body, "tn-stage");
 	ui.attach_component_sheets(stage, super::stage::STAGE_HOST, &[
 		super::stage::STAGE,
-		sheet!("pip.css", "../../styles/pip.css", tokens = "styles/sheets.tokens"),
+		sheet!("../../styles/pip.css"),
 	]);
 	let guide = el(&mut ui, stage, "tn-pip-g tl");
 	let tabs = el(&mut ui, body, "tl-ctl");
-	ui.attach_component_sheets(tabs, "tabs", &[sheet!(
-		"tabs.css",
-		"../../styles/tabs.css",
-		tokens = "styles/sheets.tokens"
-	)]);
+	ui.attach_component_sheets(tabs, "tabs", &[sheet!("../../styles/tabs.css")]);
 	let head = el(&mut ui, stage, "tn-head");
 	let head_status = el(&mut ui, head, "tn-st");
 	let palette = el(&mut ui, body, "");
 	ui.set_attr(palette, "id", "pal");
 	ui.attach_component_sheets(palette, "palette", &[
-		sheet!("overlays.css", "../../styles/overlays.css", tokens = "styles/sheets.tokens"),
-		sheet!("deck.css", "../../styles/deck.css", tokens = "styles/sheets.tokens"),
+		sheet!("../../styles/overlays.css"),
+		sheet!("../../styles/deck.css", filter = "monochrome"),
 	]);
 	let palette_status = el(&mut ui, palette, "tn-st tn-pl-st");
 	ui.set_attr(palette_status, "data-st", "working");

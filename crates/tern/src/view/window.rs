@@ -34,7 +34,8 @@ use stencil_system::{Call, HasSystem, System, SystemEvent};
 use stencil_termview::Keyboard;
 use stencil_thread::Wake;
 use stencil_ui::{
-	Document, InputEvent, Modifiers, Preferences, input::EditMenu, picture::Picture as CanvasPicture,
+	Document, InputEvent, Modifiers, Preferences, css::Length, input::EditMenu,
+	picture::Picture as CanvasPicture,
 };
 use stencil_webview::{WebCalls, WebReport};
 use stencil_window::{ClipboardData, Doc, GpuPolicy, Menus, RenderOptions};
@@ -225,7 +226,7 @@ pub fn set_home_indicator(app: &mut Tern, points: f64) {
 	let html = app.ui.root();
 	app.ui
 		.style(html)
-		.var("--tn-home", format!("{points}px").as_str());
+		.var("--tn-home", Length::Px(points as f32));
 }
 
 /// Tells the page how far the status bar reaches down into the window.
@@ -244,7 +245,7 @@ pub fn set_status_bar(app: &mut Tern, points: f64) {
 	let html = app.ui.root();
 	app.ui
 		.style(html)
-		.var("--tn-top", format!("{points}px").as_str());
+		.var("--tn-top", Length::Px(points as f32));
 }
 
 /// Tells the page how far the surface runs on past the window's right edge.
@@ -265,7 +266,7 @@ pub fn set_overscan(app: &mut Tern, points: f64) {
 	app.ui.toggle_class(html, "tn-over", points > 0.0);
 	app.ui
 		.style(html)
-		.var("--tn-over", format!("{points}px").as_str());
+		.var("--tn-over", Length::Px(points as f32));
 }
 
 /// Whether this platform attaches a desktop menu bar to `app`:

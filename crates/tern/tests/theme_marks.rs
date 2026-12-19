@@ -9,15 +9,7 @@ use stencil_ui::{Document, sheet};
 fn themed_mark_groups_take_the_accent_and_the_live_color() {
 	let mut ui = Document::new();
 	stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT]);
-	stencil_kit::add_sheets(&mut ui, &[
-		stencil_termview::SHEET,
-		sheet!(
-			"themes.css",
-			"../styles/themes.css",
-			tokens = "styles/sheets.tokens",
-			provides = "../theme-geist/styles/geist.tokens"
-		),
-	]);
+	stencil_kit::add_sheets(&mut ui, &[stencil_termview::SHEET, sheet!("../styles/themes.css")]);
 	let root = ui.root();
 	ui.add_class(root, "tn-themed");
 	for theme in &Themes::builtin() {

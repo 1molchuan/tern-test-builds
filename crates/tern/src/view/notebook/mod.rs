@@ -269,18 +269,9 @@ struct NotebookProps {
 	note:  Option<(String, String)>,
 }
 
-const NOTEBOOK: stencil_ui::Sheet =
-	sheet!("notebook.css", "../../../styles/notebook.css", tokens = "styles/sheets.tokens");
-const OUTPUT: stencil_ui::Sheet = sheet!(
-	"notebook-output.css",
-	"../../../styles/notebook-output.css",
-	tokens = "styles/sheets.tokens"
-);
-const PHONE: stencil_ui::Sheet = sheet!(
-	"notebook-phone.css",
-	"../../../styles/notebook-phone.css",
-	tokens = "styles/sheets.tokens"
-);
+const NOTEBOOK: stencil_ui::Sheet = sheet!("../../../styles/notebook.css");
+const OUTPUT: stencil_ui::Sheet = sheet!("../../../styles/notebook-output.css");
+const PHONE: stencil_ui::Sheet = sheet!("../../../styles/notebook-phone.css");
 
 /// An immediate slot in the retained template. Never search another cell's
 /// subtree.

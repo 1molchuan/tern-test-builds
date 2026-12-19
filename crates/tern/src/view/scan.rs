@@ -40,8 +40,7 @@ use super::{
 };
 use crate::daemon::remote::pair::{Link, SECRET_LEN, is_pair_link, sample_host};
 
-const SCAN: stencil_ui::Sheet =
-	stencil_ui::sheet!("scan.css", "../../styles/scan.css", tokens = "styles/sheets.tokens");
+const SCAN: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/scan.css");
 
 pub(in crate::view) fn install(app: &mut Tern) {
 	app.subscribe(app.stage.root(), &[Capability::Scan], poll);

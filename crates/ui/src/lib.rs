@@ -200,8 +200,8 @@ pub use stencil_text as text;
 #[cfg(feature = "inspect")]
 pub use style::{Cascade, DeclStatus, InheritedTrace, TracedBlock, TracedDeclaration, TracedRule};
 pub use style::{
-	ComputedStyle, InlineStyle, Reload, SCOPE_ATTR, Sheet, SheetInfo, SheetOrigin, Style, VarColor,
-	VarValue,
+	ComputedStyle, InlineStyle, PatchStyle, Reload, SCOPE_ATTR, Sheet, SheetInfo, SheetOrigin,
+	Style, VarColor, VarValue,
 };
 pub use tree::{
 	AttrValue, Dirty, Document, ElementState, ImageKey, Node, NodeId, NodeKind, Nodes, Tag,
@@ -225,7 +225,13 @@ pub mod __private {
 /// Static slots mount once; interpolated text and `class:name={bool}` patch
 /// in place, and dynamic `class`, `style` and attributes write only what
 /// changed (`style={…}` owns just its own declarations; an attribute's
-/// `None` removes it). An `{expr}` child is text, a number, an existing
+/// `None` removes it). Bind a longhand directly with `style:width={width}`
+/// (numbers are pixels for lengths) or a variable with `style:--gap={gap}`.
+/// Both accept `Option`: `None` clears just that declaration. Use
+/// [`css::Length::Percent`] for percentages and [`css::Transform`] for
+/// transforms.
+///
+/// An `{expr}` child is text, a number, an existing
 /// [`NodeId`] placed but not owned, `None`, or a `{|doc, parent| …}` closure
 /// returning a retained subview the slot owns ([`PatchChild`]).
 /// `for row in rows, key = row.id { … }` moves retained rows. A row root with

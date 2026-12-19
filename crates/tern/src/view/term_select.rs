@@ -32,11 +32,7 @@ use super::{
 /// The phone edit menu's stylesheet (`styles/term-select.css`): the glass
 /// pill over a terminal's touch selection (`.ts-menu`), on the phone shell
 /// (`html.tn-phone`).
-const SHEET: stencil_ui::Sheet = stencil_ui::sheet!(
-	"term-select.css",
-	"../../styles/term-select.css",
-	tokens = "styles/sheets.tokens"
-);
+const SHEET: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/term-select.css");
 
 /// Registers the edit menu's [stylesheet](SHEET) with the window, once: the
 /// menu rebuilds under the phone shell, so the policy is window-wide.

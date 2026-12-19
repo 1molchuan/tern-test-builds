@@ -301,8 +301,7 @@ pub(super) fn install(
 /// Uniform virtual model for `window`.
 pub(super) fn model(doc: &mut Document, list: NodeId, window: &Window) {
 	if window.columns != 0 {
-		doc.style(list)
-			.var("--plugin-columns", window.columns.to_string().as_str());
+		doc.style(list).var("--plugin-columns", window.columns);
 	}
 	doc.set_uniform_items_css(list, ItemSelection::Mount, window.rows(), f32::from(window.stride));
 }

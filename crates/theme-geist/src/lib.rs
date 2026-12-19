@@ -14,32 +14,22 @@ use stencil_kit::{FallbackFace, FontFace, Glyphs, Swatches, ThemePack};
 use stencil_ui::{Sheet, sheet};
 
 /// The `@font-face` rules.
-pub const FONTS: Sheet =
-	sheet!("fonts.css", "../styles/fonts.css", tokens = "styles/sheets.tokens");
+pub const FONTS: Sheet = sheet!("../styles/fonts.css");
 /// The tokens (`:root` custom properties, light and dark, glass) and base
 /// element rules.
-pub const THEME: Sheet = sheet!(
-	"theme.css",
-	"../styles/theme.css",
-	tokens = "styles/sheets.tokens",
-	provides = "styles/geist.tokens"
-);
+pub const THEME: Sheet = sheet!("../styles/theme.css");
 /// The shell's own controls (ambient glow, logo, spacer) and Geist's deltas
 /// over kit's widget skins (the accent button's glow).
-pub const SHELL: Sheet =
-	sheet!("shell.css", "../styles/shell.css", tokens = "styles/sheets.tokens");
+pub const SHELL: Sheet = sheet!("../styles/shell.css");
 /// The sidebar (`#sidebar`), its folds, filter and cards, and its active
 /// row's gradient icon.
-pub const SIDEBAR: Sheet =
-	sheet!("sidebar.css", "../styles/sidebar.css", tokens = "styles/sheets.tokens");
+pub const SIDEBAR: Sheet = sheet!("../styles/sidebar.css");
 /// Expanded surface heads, the scroller, doc pages and markdown.
-pub const DOC: Sheet = sheet!("doc.css", "../styles/doc.css", tokens = "styles/sheets.tokens");
+pub const DOC: Sheet = sheet!("../styles/doc.css");
 /// The command palette (`#pal`, `.cmdk`).
-pub const PALETTE: Sheet =
-	sheet!("palette.css", "../styles/palette.css", tokens = "styles/sheets.tokens");
+pub const PALETTE: Sheet = sheet!("../styles/palette.css");
 /// Glass arrivals and transient exits, and the tokens under more contrast.
-pub const MOTION: Sheet =
-	sheet!("motion.css", "../styles/motion.css", tokens = "styles/sheets.tokens");
+pub const MOTION: Sheet = sheet!("../styles/motion.css");
 
 /// Geist Glass.
 pub const GEIST: ThemePack = ThemePack {

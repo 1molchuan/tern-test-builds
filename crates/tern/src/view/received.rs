@@ -37,8 +37,7 @@ use super::{
 };
 use crate::session::{Session, hosts::host_of};
 
-const RECEIVED: stencil_ui::Sheet =
-	stencil_ui::sheet!("received.css", "../../styles/received.css", tokens = "styles/sheets.tokens");
+const RECEIVED: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/received.css");
 
 pub(in crate::view) fn install(app: &mut Tern) {
 	reactive::install::<Received>(&mut app.ui, app.stage.root(), ());

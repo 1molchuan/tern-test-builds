@@ -122,8 +122,7 @@ pub(super) fn subscribe(app: &mut Tern, owner: NodeId) {
 	});
 }
 
-const SHEET: stencil_ui::Sheet =
-	stencil_ui::sheet!("board.css", "../../../styles/board.css", tokens = "styles/sheets.tokens");
+const SHEET: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/board.css");
 
 pub(super) static FACTORY: super::block::Factory = super::block::Factory {
 	accepts: |_, pane| pane.board().is_some(),

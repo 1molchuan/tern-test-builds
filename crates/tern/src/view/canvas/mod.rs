@@ -78,10 +78,8 @@ use crate::{
 	},
 };
 
-const BLOCK: Sheet =
-	sheet!("canvas-block.css", "../../../styles/canvas-block.css", tokens = "styles/sheets.tokens");
-const PHONE: Sheet =
-	sheet!("canvas-phone.css", "../../../styles/canvas-phone.css", tokens = "styles/sheets.tokens");
+const BLOCK: Sheet = sheet!("../../../styles/canvas-block.css");
+const PHONE: Sheet = sheet!("../../../styles/canvas-phone.css");
 
 pub(in crate::view) fn install(app: &mut Tern) {
 	app.subscribe(app.stage.root(), &[Capability::Canvases], poll);

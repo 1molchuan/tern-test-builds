@@ -48,11 +48,7 @@ use crate::{
 	session::{Pane, Session},
 };
 
-const PEEK: stencil_ui::Sheet = stencil_ui::sheet!(
-	"phone-peek.css",
-	"../../styles/phone-peek.css",
-	tokens = "styles/sheets.tokens"
-);
+const PEEK: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/phone-peek.css");
 
 pub(in crate::view) fn install(app: &mut Tern) {
 	let owner = phone::title_button(app);

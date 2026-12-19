@@ -31,6 +31,7 @@ use std::{
 	cell::Cell,
 	path::{Path, PathBuf},
 	rc::Rc,
+	time::Duration,
 };
 
 use stencil_color::{Rgb8, Rgba};
@@ -1266,11 +1267,11 @@ fn set_foot(doc: &mut Document, node: NodeId, foot: Foot) {
 				Foot::None => {},
 				Foot::Skeleton => {
 					for (i, widths) in skeleton, key = i {
-						<div class="kg-sk" style={format!("animation-delay:{}ms", i as u64 * 70)}>
-							<span class="sk-refs"><span class="sk-bar" style={format!("width:{}px", px(widths[0]))}/></span>
-							<span class="sk-lane"><span class="sk-dot" style={format!("left:{dot}px")}/></span>
-							<span class="sk-msg"><span class="sk-bar" style={format!("width:{}px", px(widths[1]))}/></span>
-							<span class="sk-bar sk-end" style={format!("width:{}px", px(widths[2]))}/>
+						<div class="kg-sk" style:animation-delay={Duration::from_millis(i as u64 * 70)}>
+							<span class="sk-refs"><span class="sk-bar" style:width={widths[0]}/></span>
+							<span class="sk-lane"><span class="sk-dot" style:left={dot}/></span>
+							<span class="sk-msg"><span class="sk-bar" style:width={widths[1]}/></span>
+							<span class="sk-bar sk-end" style:width={widths[2]}/>
 						</div>
 					}
 				},
@@ -1698,9 +1699,10 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 			more_title,
 			more_commit: commit.id.clone(),
 			repo_key,
-			avatar,
-			av_class: format!("kg-av l{color}{}", if head { " head" } else { "" }),
-			av_left: format!("left:{}px", lane_x(lane) - AVATAR_R),
+			avatar: avatar.then(|| {
+				let class = format!("kg-av l{color}{}", if head { " head" } else { "" });
+				(class, lane_x(lane) - AVATAR_R)
+			}),
 			show_author,
 			images,
 			date_short: fmt::short_date(commit.time, fmt::now()),
@@ -1826,9 +1828,9 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 					}
 				</div>
 				<div ref={&mut lanes_cell} class="kg-c kg-lanes">
-					if c.avatar {
+					if let Some((class, left)) = c.avatar {
 						<AuthorAvatar name={c.commit.author.clone()} email={c.commit.email.clone()}
-							class={c.av_class} style={c.av_left} images={c.images.clone()}/>
+							class={class} style:left={left} images={c.images.clone()}/>
 					}
 				</div>
 				<div class="kg-c kg-msg">
@@ -1895,9 +1897,7 @@ struct CommitFill<'a> {
 	more_title:  String,
 	more_commit: String,
 	repo_key:    Option<String>,
-	avatar:      bool,
-	av_class:    String,
-	av_left:     String,
+	avatar:      Option<(String, f32)>,
 	show_author: bool,
 	images:      super::avatar::Images,
 	date_short:  String,

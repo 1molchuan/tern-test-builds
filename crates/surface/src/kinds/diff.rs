@@ -909,9 +909,7 @@ fn cells(
 		&& let Some((width, unit)) = indent(&line.text, tab)
 	{
 		ui.add_class(t, "ind");
-		ui.style(t)
-			.var("--ind", &format!("calc({width} * var(--sf-cw))"))
-			.var("--ind-unit", &format!("calc({unit} * var(--sf-cw))"));
+		ui.style(t).var("--ind", width).var("--ind-unit", unit);
 	}
 	Cells { num: g, text: t }
 }
@@ -1444,7 +1442,7 @@ pub fn mount_patch(
 		.var("--sf-fs", Length::Px(f32::from(font)))
 		.var("--sf-cw", Length::Px(cell))
 		.var("--sf-lh", Length::Px(line))
-		.var("--sf-tab", tab.to_string().as_str());
+		.var("--sf-tab", tab);
 	let model = Model::of(&patch.hunks);
 	let hl = patch.path.map(|path| model.highlight(Grammar::Path(path)));
 	let mut s = DiffState {

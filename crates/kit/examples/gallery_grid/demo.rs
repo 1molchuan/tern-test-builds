@@ -25,7 +25,7 @@ const ROWS: usize = 100_000;
 const COLS: usize = 50;
 
 /// The page around the grid and the app's filter inputs.
-const SHEET: Sheet = sheet!("gallery-grid.css", "demo.css", tokens = "styles/sheets.tokens");
+const SHEET: Sheet = sheet!("gallery-grid.css", "demo.css");
 
 /// First names cells cycle through.
 const NAMES: [&str; 12] = [

@@ -306,14 +306,8 @@ impl RetainedComponent for ScreenPane {
 	type Props<'a> = Face;
 	type State = Self;
 
-	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> = Some((
-		"tn-screen",
-		&stencil_ui::sheet!(
-			"screen.css",
-			"../../../styles/screen.css",
-			tokens = "styles/sheets.tokens"
-		),
-	));
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> =
+		Some(("tn-screen", &stencil_ui::sheet!("../../../styles/screen.css")));
 
 	fn mount(doc: &mut Document, parent: NodeId, face: Face) -> (NodeId, Self) {
 		let root = doc.create(Tag::Div);

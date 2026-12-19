@@ -71,8 +71,7 @@ const THUMB_HEIGHT: f32 = 72.0;
 /// Report.css: the profiling pill and its notice (on their own roots), the
 /// banners stack it pushes down, the kit dialog it opens and the toast
 /// offering Fix it.
-const REPORT: stencil_ui::Sheet =
-	stencil_ui::sheet!("report.css", "../../styles/report.css", tokens = "styles/sheets.tokens");
+const REPORT: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/report.css");
 /// The `data-component` identity of the profiling pill and the notice.
 const PERF_HOST: &str = "tn-perf";
 
@@ -607,16 +606,16 @@ fn attach(app: &mut Tern, image: gfx::Image) {
 	let small = thumbnail(&image);
 	let ui = &mut app.ui;
 	let mut img = NodeId::default();
+	let width = THUMB_HEIGHT * image.width as f32 / image.height as f32;
 	let chip = ui!(retain ui, dialog.area.leading =>
 		<div class="tn-fb-shot">
-			<span ref={&mut img} class="tn-fb-img" role="img" aria-label={tr!("stage.report.screenshot_of_this_window")}/>
+			<span ref={&mut img} class="tn-fb-img" role="img" style:width={(width * 10.0).round_ties_even() / 10.0}
+				aria-label={tr!("stage.report.screenshot_of_this_window")}/>
 			<button class="tn-fb-x" type="button" title={tr!("stage.report.remove_screenshot")}
 				aria-label={tr!("stage.report.remove_screenshot")}
 				on:click={|doc, _| super::defer(doc, detach)}><i:x/></button>
 		</div>
 	);
-	let width = THUMB_HEIGHT * image.width as f32 / image.height as f32;
-	ui.set_style(img, format!("width:{width:.1}px"));
 	let thumb = ui.add_image_for(img, ImageData {
 		width:  small.width,
 		height: small.height,

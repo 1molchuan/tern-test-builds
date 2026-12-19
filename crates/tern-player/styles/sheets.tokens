@@ -1,7 +1,0 @@
-# What the player's compiled sheet links (`sheet!(…, tokens = "styles/sheets.tokens")`):
-# the provider manifests it reads, then the tokens set from Rust (`inline`).
-
-@use ../../termview/styles/termview.tokens
-
---tp-h <length> inline
---tp-w <length> inline

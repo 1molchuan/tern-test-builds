@@ -31,8 +31,7 @@ const SAMPLE_MS: f64 = 1000.0;
 
 /// The meter's neutral look, added to the inspected document in the user
 /// origin (every property an app sets on `[data-devtools="fps"]` wins).
-pub const SHEET: Sheet =
-	sheet!("devtools-fps.css", "../styles/fps.css", tokens = "styles/sheets.tokens");
+pub const SHEET: Sheet = sheet!("devtools-fps.css", "../styles/fps.css");
 
 /// The meter in one document ([`Document::ext`]).
 #[derive(Debug, Default)]

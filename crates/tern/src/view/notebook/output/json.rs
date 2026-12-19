@@ -194,7 +194,7 @@ impl RetainedComponent for JsonOutput {
 							Row::Open { open, .. } => Some(if *open { "true" } else { "false" }),
 							_ => None,
 						}}
-						style={format!("--d:{}", row_depth(&row))}
+						style:--d={row_depth(&row)}
 						on:click={row_action(&row)}>
 						match row {
 							Row::Open { key, array, count, open, .. } => {

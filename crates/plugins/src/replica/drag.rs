@@ -12,7 +12,9 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use stencil_kit::drag::{Arm, edge_speed};
-use stencil_ui::{Document, EventKind, Key, NodeId, PointerButton, ScrollBehavior, Tag, gfx::Vec2};
+use stencil_ui::{
+	Document, EventKind, Key, NodeId, PointerButton, ScrollBehavior, Tag, css::Length, gfx::Vec2,
+};
 
 use super::{Events, Listener, UiEvent, events::KeyOf};
 
@@ -197,9 +199,8 @@ fn track(doc: &mut Document, source: NodeId, press: &mut Press, spec: &Dragging,
 	let zoom = doc.current_zoom(source).max(0.01);
 	let d = (p - press.start) / zoom;
 	doc.style(source)
-		.var("--drag-x", format!("{}px", d.x).as_str());
-	doc.style(source)
-		.var("--drag-y", format!("{}px", d.y).as_str());
+		.var("--drag-x", Length::Px(d.x))
+		.var("--drag-y", Length::Px(d.y));
 	let across = press.across;
 	let slot = zone_at(doc, zones, source, &spec.payload, p).map(|(zone, key)| {
 		let (index, before) = slot_in(doc, zone, Some(source), p, across);

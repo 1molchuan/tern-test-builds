@@ -26,7 +26,7 @@ use stencil_hash::HashMap;
 use crate::{
 	Document, NodeId,
 	anim::{AnimId, AnimPlayState, KeyframeSpec, Timing},
-	css::{Property, TimingFunction, Value},
+	css::{Length, Property, TimingFunction, TransformOp, Value},
 	gfx::Rect,
 	paint::geometry,
 };
@@ -537,12 +537,18 @@ fn travel(doc: &mut Document, n: NodeId, from: Rect, to: Rect, timing: Flip) -> 
 		(from.x - to.x + origin.x * (scale[0] - 1.0)) / zoom,
 		(from.y - to.y + origin.y * (scale[1] - 1.0)) / zoom,
 	];
-	let mut first = format!("translate({}px,{}px)", shift[0], shift[1]);
-	let mut last = String::from("translate(0px,0px)");
-	if scale != [1.0, 1.0] {
-		first.push_str(&format!(" scale({},{})", scale[0], scale[1]));
-		last.push_str(" scale(1,1)");
-	}
+	// KeyframeSpec takes CSS text. Write the operations directly so that
+	// nonuniform scales and matrices don't allocate a temporary transform list.
+	use std::fmt::Write as _;
+	let translate = TransformOp::Translate(Length::Px(shift[0]), Length::Px(shift[1]), Length::ZERO);
+	let mut first = String::with_capacity(32);
+	write!(first, "{translate}").expect("string");
+	let mut last = if scale != [1.0, 1.0] {
+		write!(first, " {}", TransformOp::Scale(scale[0], scale[1], 1.0)).expect("string");
+		String::from("translate(0px,0px) scale(1,1)")
+	} else {
+		String::from("translate(0px,0px)")
+	};
 	// Keep the authored transform below this travel; individual
 	// rotate/scale/translate continue to compose independently. The common
 	// untransformed case stays one track.
@@ -551,15 +557,8 @@ fn travel(doc: &mut Document, n: NodeId, from: Rect, to: Rect, timing: Flip) -> 
 	{
 		let b = geometry::transform_box(node, style);
 		let m = crate::css::transform_matrix(list, &style.length_context(0.0), b.w, b.h);
-		use std::fmt::Write as _;
-		let mut suffix = String::from(" matrix3d(");
-		for (i, v) in m.to_cols_array().into_iter().enumerate() {
-			if i != 0 {
-				suffix.push(',');
-			}
-			write!(suffix, "{v}").expect("string");
-		}
-		suffix.push(')');
+		let mut suffix = String::with_capacity(64);
+		write!(suffix, " {}", TransformOp::Matrix(m)).expect("string");
 		first.push_str(&suffix);
 		last.push_str(&suffix);
 	}

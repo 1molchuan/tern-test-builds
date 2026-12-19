@@ -26,8 +26,7 @@ use stencil_ui::{
 
 use crate::gitinfo::Summary;
 
-pub(super) const PLACE: stencil_ui::Sheet =
-	stencil_ui::sheet!("place.css", "../../styles/place.css", tokens = "styles/sheets.tokens");
+pub(super) const PLACE: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/place.css", effects);
 
 /// Fills `host` with `path` (`~`-abbreviated) as dim parents and a strong
 /// leaf: `~/work/` `stencil`.

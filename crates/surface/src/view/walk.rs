@@ -669,7 +669,7 @@ fn common(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 				continue;
 			}
 			if let Some(e) = bounds.get(axis).and_then(Extent::parse) {
-				style = style.with_text(property, &e.css());
+				style = e.bound(style, property);
 			}
 		}
 	}
