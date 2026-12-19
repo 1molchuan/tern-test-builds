@@ -22,7 +22,7 @@ use objc2::{
 };
 use objc2_app_kit::{
 	NSAllRomanInputSourcesLocaleIdentifier, NSAppearanceCustomization, NSAppearanceNameAqua,
-	NSAppearanceNameDarkAqua, NSApplication, NSColor, NSCursor, NSDragOperation, NSDraggingContext,
+	NSAppearanceNameDarkAqua, NSApplication, NSCursor, NSDragOperation, NSDraggingContext,
 	NSDraggingInfo, NSDraggingSession, NSDraggingSource, NSEvent, NSEventModifierFlags, NSEventType,
 	NSMenu, NSMenuItem, NSResponder, NSScreen, NSTextCursorAccessoryPlacement, NSTextInputClient,
 	NSTouch, NSTouchPhase, NSTouchTypeMask, NSTrackingArea, NSTrackingAreaOptions, NSView,
@@ -2246,10 +2246,7 @@ impl StencilView {
 		} else {
 			config.background
 		};
-		let [r, g, b, a] = background.0.map(f64::from);
-		layer.setBackgroundColor(Some(
-			&NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, a).CGColor(),
-		));
+		layer.setBackgroundColor(Some(&super::window::ns_color(background).CGColor()));
 		if let Some(window) = self.window() {
 			layer.setContentsScale(window.backingScaleFactor());
 		}

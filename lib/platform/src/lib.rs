@@ -547,8 +547,9 @@ pub struct WindowOptions {
 	/// compositor blurs behind where it offers `ext-background-effect-v1`
 	/// (sharp elsewhere); on X11 a 32-bit window where a compositing manager
 	/// runs (opaque elsewhere), blurred behind by `KWin`.
-	/// `Host::set_backdrop` trades it for a plain blur. Ignored by
-	/// [`Chrome::Bare`] windows on macOS and Windows, and by `opaque` ones.
+	/// `Host::set_backdrop` trades it for a plain blur or an opaque window.
+	/// Ignored by [`Chrome::Bare`] windows on macOS and Windows, and by
+	/// `opaque` ones.
 	pub material:         Option<Material>,
 	/// The window is opaque whatever its `material` and `chrome`: no
 	/// material, and [`Self::translucent`] is false, so a [`Chrome::Bare`]
@@ -770,6 +771,21 @@ pub enum Backdrop {
 	/// radius: Windows blurs any non-zero radius with Acrylic (a plain blur
 	/// accent before Windows 11 22H2), a Linux compositor with its own strength.
 	Blur(u32),
+	/// Nothing: no material or blur, and the window composites opaque, so
+	/// the window server need not blend it over the desktop every refresh.
+	/// For an app whose pixels cover the window, on a swapchain it makes
+	/// opaque too (`stencil-window` does for `Doc::backdrop`). macOS fills
+	/// the window with `Host::set_background`'s color where no frame has
+	/// drawn yet.
+	Opaque,
+}
+
+impl Backdrop {
+	/// Whether the desktop shows blurred behind the window: its material
+	/// (Linux: the compositor's blur) or a blur radius above 0.
+	pub const fn blurs(self) -> bool {
+		matches!(self, Self::Material | Self::Blur(1..))
+	}
 }
 
 /// Window stacking level.

@@ -192,7 +192,7 @@ pub enum Material {
 	#[default]
 	#[op("clear")]
 	Clear,
-	/// Solid system colors: opaque kit surfaces paint over the material.
+	/// Solid system colors: opaque kit surfaces in an opaque window.
 	#[op("solid")]
 	Solid,
 }

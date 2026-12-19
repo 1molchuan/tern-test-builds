@@ -247,7 +247,6 @@ use std::sync::Arc;
 use reactive::{Change, Phase};
 pub(crate) use reactive::{defer, defer_tracked};
 use stencil_kit::Theme;
-use stencil_platform::Backdrop;
 use stencil_termview::{GridHandle, GridMenu, Sending, TermAction, TermPolicy};
 use stencil_ui::{
 	Document, NodeId, Sheet,
@@ -414,8 +413,6 @@ pub struct Tern {
 	/// The top bar height the window's traffic lights were last centered
 	/// in (window px, [`tabbar::titlebar_height`]).
 	pub lights:               Option<f64>,
-	/// What the window was last told to show behind its content.
-	pub backdrop:             Option<Backdrop>,
 	/// How far the home indicator reaches up into the window (points), as
 	/// `--tn-home` on `<html>` ([`window::set_home_indicator`]).
 	pub home_indicator:       f64,
@@ -848,7 +845,6 @@ impl Tern {
 			tabcard: tabcard::TabCard::default(),
 			widgets: widgets::Widgets::default(),
 			lights: None,
-			backdrop: None,
 			home_indicator: 0.0,
 			status_bar: 0.0,
 			#[cfg(target_os = "ios")]

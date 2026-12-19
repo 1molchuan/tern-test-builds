@@ -3,10 +3,11 @@
    translucent page and panel over the window's vibrancy); html.mat-clear
    keeps it over a plain blur instead (the window's backdrop, view/window.rs);
    the Opacity setting sets both alphas (themes.css); html.mat-solid
-   takes html.glass off, so the kit's opaque system surfaces paint over
-   it. Density: html.dense-compact is flush panes with hairline dividers
-   (the default look); html.dense-islands makes every pane a padded card
-   with a gutter, the panel behind them clear. Tiles is islands by nature. */
+   takes html.glass off, so the kit's opaque system surfaces fill an
+   opaque window (view/window.rs). Density: html.dense-compact is flush
+   panes with hairline dividers (the default look); html.dense-islands
+   makes every pane a padded card with a gutter, the panel behind them
+   clear. Tiles is islands by nature. */
 
 /* ---------- cards (tiles, islands; studio's islands add their fill, studio.css): every pane is
    one card around its header and its grid (::before), its corners the window's less its inset

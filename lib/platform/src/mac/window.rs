@@ -556,8 +556,7 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 		window.setOpaque(false);
 		window.setBackgroundColor(Some(&NSColor::clearColor()));
 	} else {
-		let [r, g, b, a] = options.background.0.map(f64::from);
-		window.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, a)));
+		window.setBackgroundColor(Some(&ns_color(options.background)));
 	}
 	if bare {
 		// The shadow would outline the app's opaque pixels, recomputed by the
@@ -670,6 +669,12 @@ fn vibrancy(
 	container.addSubview(&effect);
 	container.addSubview(view);
 	(container, effect)
+}
+
+/// `color` (straight-alpha sRGB) as an `NSColor`.
+pub(super) fn ns_color(color: stencil_color::Rgba) -> Retained<NSColor> {
+	let [r, g, b, a] = color.0.map(f64::from);
+	NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, a)
 }
 
 /// Height of the primary screen (the one holding the menu bar at launch,

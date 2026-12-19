@@ -24,6 +24,10 @@ versions (`src/changelog.rs`).
 - Tern could freeze for seconds while a plugin handled a burst of events, timers or process output, or listed many tabs and panes
 - On Windows, Tern could freeze for seconds while drawing when the graphics card was busy or fell behind
 
+#### macOS
+
+- With the Solid material, an idle Tern window kept the GPU busy and the Mac warm, especially on large high-refresh displays
+
 ## 0.9.61
 
 ### Added

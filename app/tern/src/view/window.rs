@@ -102,7 +102,8 @@ impl Default for Launch {
 /// vibrancy that the translucent page and panel (`html.glass`) blur the
 /// desktop through.
 ///
-/// The Clear material swaps the vibrancy for a plain blur ([`backdrop`]).
+/// The Clear material swaps the vibrancy for a plain blur, Solid for an
+/// opaque window ([`backdrop`]).
 pub fn options() -> WindowOptions {
 	WindowOptions {
 		title: String::from("Tern"),
@@ -217,12 +218,16 @@ fn keep_place(app: &mut Tern, host: &Host) {
 }
 
 /// What the window shows behind its content for the settings: the
-/// vibrancy, or for [`settings::Material::Clear`] the desktop blurred by
-/// [`Settings::blur`](settings::Settings::blur).
+/// vibrancy, for [`settings::Material::Clear`] the desktop blurred by
+/// [`Settings::blur`](settings::Settings::blur), and nothing for
+/// [`settings::Material::Solid`], whose opaque page covers the window: an
+/// opaque window spares the window server blending it over the desktop
+/// every refresh.
 fn backdrop(s: &settings::Settings) -> Backdrop {
 	match s.material {
+		settings::Material::Glass => Backdrop::Material,
 		settings::Material::Clear => Backdrop::Blur(u32::from(s.blur)),
-		settings::Material::Glass | settings::Material::Solid => Backdrop::Material,
+		settings::Material::Solid => Backdrop::Opaque,
 	}
 }
 
@@ -1762,6 +1767,10 @@ impl Doc for Tern {
 		self.session.release_screens();
 	}
 
+	fn backdrop(&self) -> Backdrop {
+		backdrop(&self.session.settings)
+	}
+
 	fn document_frame_done(&mut self) {
 		self.stage.reclaim_terms(&mut self.session);
 		self.session.release_screens();
@@ -1995,11 +2004,6 @@ impl Tern {
 			if self.lights != Some(lights) {
 				self.lights = Some(lights);
 				host.set_titlebar_height(lights);
-			}
-			let backdrop = backdrop(&self.session.settings);
-			if self.backdrop != Some(backdrop) {
-				self.backdrop = Some(backdrop);
-				host.set_backdrop(backdrop);
 			}
 			// The window opens at the size and place the saved structure kept
 			// (one that came after it showed), and the structure keeps its size

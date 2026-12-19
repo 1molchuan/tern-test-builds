@@ -11,7 +11,8 @@ use stencil_platform::menu;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use stencil_platform::menu::Target;
 use stencil_platform::{
-	App as PlatformApp, EditCommand, Event, FrameTime, Host, PowerEvent, Size, WindowOptions,
+	App as PlatformApp, Backdrop, EditCommand, Event, FrameTime, Host, PowerEvent, Size,
+	WindowOptions,
 };
 use stencil_thread::Wake;
 #[cfg(target_os = "linux")]
@@ -214,9 +215,15 @@ pub struct DocWindow<D: Doc> {
 	/// urgent accessibility update sent: a change at the focused element
 	/// goes out at once, as its echo.
 	a11y_acted:             bool,
-	/// The window shows the desktop (vibrancy, or a bare window's) through
-	/// transparent pixels.
+	/// The window can show the desktop (vibrancy, or a bare window's)
+	/// through transparent pixels: it opened translucent and its swapchain
+	/// composites with alpha.
+	translucent:            bool,
+	/// It does: [`Self::translucent`], and its backdrop is not
+	/// [`Backdrop::Opaque`].
 	pub(crate) transparent: bool,
+	/// The backdrop the document last asked for ([`Doc::backdrop`]).
+	backdrop:               Backdrop,
 	/// The traffic lights sit in the app's topbar (`--tl-inset` is synced).
 	integrated:             bool,
 	/// The host's window corner radius (pt) last seen (Linux client-side
@@ -915,6 +922,13 @@ impl<D: Doc> DocWindow<D> {
 			}
 		}
 		let setup = scope.end().map_or_else(Setup::Failed, |()| Setup::Pending);
+		// macOS, Linux and Windows make a bare window translucent; elsewhere
+		// it is a frameless opaque one.
+		let translucent = if cfg!(any(target_os = "macos", target_os = "linux", windows)) {
+			options.translucent()
+		} else {
+			options.material.is_some()
+		};
 		Self {
 			gpu,
 			renderer,
@@ -939,13 +953,9 @@ impl<D: Doc> DocWindow<D> {
 			a11y_due: None,
 			a11y_sent: f64::NEG_INFINITY,
 			a11y_acted: false,
-			// macOS, Linux and Windows make a bare window translucent; elsewhere
-			// it is a frameless opaque one.
-			transparent: if cfg!(any(target_os = "macos", target_os = "linux", windows)) {
-				options.translucent()
-			} else {
-				options.material.is_some()
-			},
+			translucent,
+			transparent: translucent,
+			backdrop: Backdrop::Material,
 			integrated: options.chrome.is_switchable(),
 			#[cfg(target_os = "linux")]
 			corners: 0.0,
@@ -1242,6 +1252,7 @@ impl<D: Doc> DocWindow<D> {
 		// resulting focus, IME and drag requests while this input is still
 		// the host's current event, not on the following display refresh.
 		self.doc.sync(host);
+		self.sync_backdrop(host);
 		let cursor = !self.synthetic_pointer;
 		if self.injecting {
 			self.synced.drop_drag(self.doc.ui());
@@ -1278,6 +1289,32 @@ impl<D: Doc> DocWindow<D> {
 		if self.extensions.synced(&mut cx) {
 			host.request_frame();
 		}
+	}
+
+	/// Shows the backdrop the document asks for ([`Doc::backdrop`]), and has
+	/// the swapchain composite with alpha only while something shows through
+	/// it (Linux: or its rounded corners need it).
+	fn sync_backdrop(&mut self, host: &mut Host) {
+		let backdrop = self.doc.backdrop();
+		if self.backdrop == backdrop {
+			return;
+		}
+		self.backdrop = backdrop;
+		host.set_backdrop(backdrop);
+		let transparent = self.translucent && backdrop != Backdrop::Opaque;
+		if self.transparent == transparent {
+			return;
+		}
+		self.transparent = transparent;
+		#[cfg(target_os = "linux")]
+		let alpha = transparent || self.corners > 0.0;
+		#[cfg(not(target_os = "linux"))]
+		let alpha = transparent;
+		if let Some(surface) = &mut self.surface {
+			surface.set_opaque(&self.gpu, !alpha);
+		}
+		self.stale = true;
+		host.request_frame();
 	}
 
 	/// Pastes the primary selection where the document asked for it
@@ -2202,6 +2239,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			// would show black, so the background composites over white.
 			if self.transparent && !surface.set_opaque(&self.gpu, false) {
 				tracing::warn!("no transparent swapchain; the window stays opaque");
+				self.translucent = false;
 				self.transparent = false;
 			}
 			surface
@@ -2258,7 +2296,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.sync_inset(host);
 		if let Some(gpu) = self.doc.gpu() {
 			gpu.opened(&self.gpu.info);
-			if !self.transparent {
+			if !self.translucent {
 				gpu.surface_opaque();
 			}
 		}
@@ -2534,8 +2572,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let clear = clear_color(self.doc.background(), self.transparent);
 		#[cfg(target_os = "linux")]
 		let clear = self.round_corners(host, clear);
-		// Around the view (status bar, home indicator) shows the page's color.
-		#[cfg(not(hosts))]
+		// Around the view (status bar, home indicator) shows the page's
+		// color; on macOS, behind it while the window is opaque.
+		#[cfg(any(not(hosts), target_os = "macos"))]
 		host.set_background(clear);
 		let was_lost = self.lost;
 		let lost = self.device_lost();

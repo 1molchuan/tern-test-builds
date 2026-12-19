@@ -24,10 +24,10 @@
 //! (`ACCENT_ENABLE_ACRYLICBLURBEHIND`, Windows 10 1803 and 1809; a plain
 //! blur before, and from 1903, where Acrylic makes dragging the window lag)
 //! for a material, a plain blur (`ACCENT_ENABLE_BLURBEHIND`)
-//! for a blur, and none (the desktop sharp) for `Backdrop::Blur(0)`. The
-//! accent also stands in for the system backdrop while the user's
-//! Transparency Effects switch is off ([`Effects::Off`]), under which DWM
-//! fills system backdrops solid.
+//! for a blur, and none (the desktop sharp) for `Backdrop::Blur(0)` and
+//! `Backdrop::Opaque`. The accent also stands in for the system backdrop
+//! while the user's Transparency Effects switch is off ([`Effects::Off`]),
+//! under which DWM fills system backdrops solid.
 
 use std::{ffi::c_void, mem, sync::LazyLock};
 
@@ -351,14 +351,15 @@ pub fn drop_accent(hwnd: HWND) {
 /// for the material on Windows 10 1803 and 1809, a plain blur otherwise
 /// (Acrylic is missing before; from 1903 it makes dragging the window
 /// crawl, [`LAGGY_ACRYLIC_BUILD`]), a plain blur for any non-zero blur (the
-/// accent takes no radius), none for `Backdrop::Blur(0)`.
+/// accent takes no radius), none for `Backdrop::Blur(0)` and
+/// `Backdrop::Opaque`.
 const fn accent_state(build: u32, backdrop: Backdrop) -> u32 {
 	match backdrop {
 		Backdrop::Material if build >= ACRYLIC_ACCENT_BUILD && build < LAGGY_ACRYLIC_BUILD => {
 			ACCENT_ENABLE_ACRYLICBLURBEHIND
 		},
 		Backdrop::Material | Backdrop::Blur(1..) => ACCENT_ENABLE_BLURBEHIND,
-		Backdrop::Blur(0) => ACCENT_DISABLED,
+		Backdrop::Blur(0) | Backdrop::Opaque => ACCENT_DISABLED,
 	}
 }
 
@@ -388,14 +389,14 @@ fn set_accent(hwnd: HWND, state: u32) {
 /// The system backdrop for `backdrop` in a window of `material`: Mica
 /// (`DWMSBT_MAINWINDOW`) for [`Material::Sidebar`], Acrylic
 /// (`DWMSBT_TRANSIENTWINDOW`) for [`Material::Hud`] and for any blur (DWM
-/// takes no radius), none for `Backdrop::Blur(0)`.
+/// takes no radius), none for `Backdrop::Blur(0)` and `Backdrop::Opaque`.
 const fn backdrop_type(material: Material, backdrop: Backdrop) -> DWM_SYSTEMBACKDROP_TYPE {
 	match backdrop {
 		Backdrop::Material => match material {
 			Material::Sidebar => DWMSBT_MAINWINDOW,
 			Material::Hud => DWMSBT_TRANSIENTWINDOW,
 		},
-		Backdrop::Blur(0) => DWMSBT_NONE,
+		Backdrop::Blur(0) | Backdrop::Opaque => DWMSBT_NONE,
 		Backdrop::Blur(_) => DWMSBT_TRANSIENTWINDOW,
 	}
 }

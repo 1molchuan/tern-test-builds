@@ -237,10 +237,12 @@ impl Host {
 	/// [`Material::Sidebar`](crate::Material::Sidebar)), Acrylic for any
 	/// `Backdrop::Blur` radius above 0 (DWM takes no radius), or no backdrop
 	/// for `Backdrop::Blur(0)`, leaving the desktop sharp behind the app's
-	/// translucent pixels. No-op without a material. Before Windows 11 22H2
+	/// translucent pixels, and for `Backdrop::Opaque`, whose app presents an
+	/// opaque swapchain. No-op without a material. Before Windows 11 22H2
 	/// the window's accent policy stands in: Acrylic for `Backdrop::Material`
 	/// on Windows 10 1803 and 1809 (a plain blur on other builds), a plain blur
-	/// for any `Backdrop::Blur` radius above 0, none for `Backdrop::Blur(0)`.
+	/// for any `Backdrop::Blur` radius above 0, none for `Backdrop::Blur(0)`
+	/// and `Backdrop::Opaque`.
 	pub fn set_backdrop(&mut self, backdrop: Backdrop) {
 		self.shared.set_backdrop(backdrop);
 	}

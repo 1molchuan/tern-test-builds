@@ -540,7 +540,7 @@ pub(super) fn sync_colors(app: &mut Tern) {
 /// for the opacity (`--tn-panel-a`/`--tn-page-a`, `styles/themes.css`),
 /// floating glass's frost, 0–1 (`--glass-frost`), and the pane cards' gaps
 /// (`--tn-pane-gap`/`--tn-edge-gap`, `styles/layouts.css`).
-/// The window's backdrop follows in `Doc::sync` (`view::window`).
+/// The window's backdrop follows through `Doc::backdrop` (`view::window`).
 pub fn sync_style(app: &mut Tern) {
 	sync_colors(app);
 	let s = &app.session.settings;

@@ -726,7 +726,7 @@ impl Toplevel {
 			return false;
 		}
 		let size = win.size.get();
-		let slices = (self.backdrop.get() != Backdrop::Blur(0)).then(|| {
+		let slices = self.backdrop.get().blurs().then(|| {
 			frame::rounded_slices(
 				size.w.round() as i32,
 				size.h.round() as i32,
@@ -753,7 +753,8 @@ impl Toplevel {
 	}
 
 	/// Sets what the window shows behind its content: blur for
-	/// [`Backdrop::Material`] and `Blur(r > 0)`, none for `Blur(0)`.
+	/// [`Backdrop::Material`] and `Blur(r > 0)`, none for `Blur(0)` and
+	/// `Opaque`.
 	/// Returns whether a frame must carry the change.
 	pub fn set_backdrop(&self, win: &Win, backdrop: Backdrop) -> bool {
 		self.backdrop.set(backdrop);

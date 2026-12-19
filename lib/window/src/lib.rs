@@ -290,10 +290,10 @@ use stencil_platform as platform;
 #[cfg(feature = "tray")]
 pub use stencil_platform::Tray;
 pub use stencil_platform::{
-	AccelMods, Accelerator, Action, Agent, AppIcon, AppIdentity, Associations, BundleConfig, Check,
-	Chrome, Clipboard, ClipboardData, Daemon, DesktopEntry, Display, Event, FileRole, FileType,
-	Host, HostError, Image, Level, MacBundle, Material, Menu, MenuItem, PlistValue, Rect, Role,
-	RoleItem, Size, Submenu, SubmenuKind, UrlScheme, Vec2, WindowOptions,
+	AccelMods, Accelerator, Action, Agent, AppIcon, AppIdentity, Associations, Backdrop,
+	BundleConfig, Check, Chrome, Clipboard, ClipboardData, Daemon, DesktopEntry, Display, Event,
+	FileRole, FileType, Host, HostError, Image, Level, MacBundle, Material, Menu, MenuItem,
+	PlistValue, Rect, Role, RoleItem, Size, Submenu, SubmenuKind, UrlScheme, Vec2, WindowOptions,
 };
 #[cfg(feature = "share")]
 pub use stencil_platform::{ShareData, ShareMenu};
@@ -485,6 +485,15 @@ pub trait Doc: 'static {
 	/// Applies host effects queued by handlers. Runs after events, wakes and
 	/// frames that run app work (windows only).
 	fn sync(&mut self, _host: &mut Host) {}
+
+	/// What a window opened with a [`Material`] shows behind the document
+	/// (`Host::set_backdrop`), asked after every [`Self::sync`]; the driver
+	/// applies a change. [`Backdrop::Opaque`] turns the swapchain opaque too,
+	/// for a document whose background covers the window: the window server
+	/// then composites it without blending it over the desktop.
+	fn backdrop(&self) -> Backdrop {
+		Backdrop::Material
+	}
 
 	/// Releases resources held for document work before the driver paints.
 	/// Runs in windows and headless sessions; [`Self::sync`] handles host

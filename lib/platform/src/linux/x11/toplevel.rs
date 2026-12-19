@@ -585,11 +585,11 @@ impl Toplevel {
 		0.0
 	}
 
-	/// Asks `KWin` to blur behind the window (`Blur(0)`: not), for windows
-	/// with a material. No frame needs to carry it.
+	/// Asks `KWin` to blur behind the window (`Blur(0)` and `Opaque`: not),
+	/// for windows with a material. No frame needs to carry it.
 	pub fn set_backdrop(&self, _win: &Win, backdrop: Backdrop) -> bool {
 		if self.material {
-			self.set_blur(backdrop != Backdrop::Blur(0));
+			self.set_blur(backdrop.blurs());
 		}
 		false
 	}

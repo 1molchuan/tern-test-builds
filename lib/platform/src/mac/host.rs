@@ -77,31 +77,33 @@ const MATERIAL_BLUR: u32 = 56;
 /// Main-thread only (it is only ever handed out on the main thread).
 pub struct Host {
 	/// The application window.
-	window:   Retained<NSWindow>,
+	window:     Retained<NSWindow>,
 	/// The window's content view.
-	view:     Retained<StencilView>,
+	view:       Retained<StencilView>,
 	/// The view's backing layer.
-	layer:    Retained<CAMetalLayer>,
+	layer:      Retained<CAMetalLayer>,
 	/// The vibrancy view behind the app's view, with a
 	/// [`material`](WindowOptions::material).
-	effect:   Option<Retained<NSVisualEffectView>>,
+	effect:     Option<Retained<NSVisualEffectView>>,
 	/// Last backdrop requested by the app.
-	#[cfg(not(feature = "reduce-transparency"))]
-	backdrop: Backdrop,
+	backdrop:   Backdrop,
+	/// The window's fill while its backdrop is [`Backdrop::Opaque`]
+	/// ([`Self::set_background`]).
+	background: stencil_color::Rgba,
 	/// Mask of `effect`'s layer, created on the first
 	/// [`set_material_clip`](Self::set_material_clip).
-	clip:     Option<Retained<CAShapeLayer>>,
+	clip:       Option<Retained<CAShapeLayer>>,
 	/// The window's `hasShadow` from before the current material clip, while
 	/// one is set.
-	shadow:   Option<bool>,
+	shadow:     Option<bool>,
 	/// The app's web views.
 	#[cfg(feature = "webview")]
-	webviews: WebViews,
+	webviews:   WebViews,
 	/// The app's web views WPE WebKit draws ([`wpe::enabled`] when they were
 	/// made, until ABKit fails them: [`Host::recover_webview`]); the others
 	/// are in `webviews`.
 	#[cfg(feature = "webview")]
-	wpe:      wpe::Views,
+	wpe:        wpe::Views,
 }
 
 impl Host {
@@ -118,8 +120,8 @@ impl Host {
 			view,
 			layer,
 			effect,
-			#[cfg(not(feature = "reduce-transparency"))]
 			backdrop: Backdrop::Material,
+			background: stencil_color::Rgba::TRANSPARENT,
 			clip: None,
 			shadow: None,
 			#[cfg(feature = "webview")]
@@ -303,7 +305,9 @@ impl Host {
 	/// (`Backdrop::Material`), or hides it and has the window server blur the
 	/// desktop behind the window instead (`Backdrop::Blur`, the radius
 	/// clamped to 0–100 points; 0 leaves it sharp), so the app's translucent
-	/// pixels are all that tints it. No-op without a material. The blur is
+	/// pixels are all that tints it, or makes the window opaque, filled with
+	/// [`Self::set_background`]'s color (`Backdrop::Opaque`; the app makes
+	/// its swapchain opaque too). No-op without a material. The blur is
 	/// best effort: a window server that refuses it leaves the desktop sharp.
 	///
 	/// While blurred the window's background is white at 0.001 alpha instead
@@ -317,28 +321,23 @@ impl Host {
 	/// the setting is on, and follows it as it changes: the window looks the
 	/// same either way.
 	pub fn set_backdrop(&mut self, backdrop: Backdrop) {
+		self.backdrop = backdrop;
 		#[cfg(not(feature = "reduce-transparency"))]
-		let backdrop = {
-			self.backdrop = backdrop;
-			if backdrop == Backdrop::Material && self.view.reduce_transparency() {
-				Backdrop::Blur(MATERIAL_BLUR)
-			} else {
-				backdrop
-			}
+		let backdrop = if backdrop == Backdrop::Material && self.view.reduce_transparency() {
+			Backdrop::Blur(MATERIAL_BLUR)
+		} else {
+			backdrop
 		};
 		let Some(effect) = &self.effect else {
 			return;
 		};
 		let radius = match backdrop {
-			Backdrop::Material => 0,
+			Backdrop::Material | Backdrop::Opaque => 0,
 			Backdrop::Blur(radius) => radius.min(100),
 		};
 		effect.setHidden(backdrop != Backdrop::Material);
-		let fill = match backdrop {
-			Backdrop::Material => NSColor::clearColor(),
-			Backdrop::Blur(_) => NSColor::colorWithWhite_alpha(1.0, 0.001),
-		};
-		self.window.setBackgroundColor(Some(&fill));
+		self.window.setOpaque(backdrop == Backdrop::Opaque);
+		self.fill(backdrop);
 		if let Ok(window) = u32::try_from(self.window.windowNumber()) {
 			// SAFETY: plain values; the window number names this process's
 			// on-screen window, and an invalid one only returns an error.
@@ -350,6 +349,38 @@ impl Host {
 				);
 			}
 		}
+	}
+
+	/// The color behind the app's pixels while [`Backdrop::Opaque`] makes the
+	/// window opaque: the window's and its layer's fill where no frame has
+	/// drawn yet (a live resize's new edge), at full alpha. Call with the
+	/// document's background; cheap when unchanged.
+	pub fn set_background(&mut self, color: stencil_color::Rgba) {
+		if self.background == color {
+			return;
+		}
+		self.background = color;
+		if self.backdrop == Backdrop::Opaque && self.effect.is_some() {
+			self.fill(Backdrop::Opaque);
+		}
+	}
+
+	/// Fills the window behind the app's pixels for `backdrop`
+	/// ([`Self::set_backdrop`]), and its layer with the same opaque color
+	/// while opaque (clear otherwise, as the view made it).
+	fn fill(&self, backdrop: Backdrop) {
+		let fill = match backdrop {
+			Backdrop::Material => NSColor::clearColor(),
+			Backdrop::Blur(_) => NSColor::colorWithWhite_alpha(1.0, 0.001),
+			Backdrop::Opaque => window::ns_color(self.background.with_alpha(1.0)),
+		};
+		self.window.setBackgroundColor(Some(&fill));
+		let layer = if backdrop == Backdrop::Opaque {
+			fill
+		} else {
+			NSColor::clearColor()
+		};
+		self.layer.setBackgroundColor(Some(&layer.CGColor()));
 	}
 
 	/// Applies the last requested backdrop again: Reduce Transparency

@@ -160,7 +160,8 @@ impl Host {
 	/// translucent content: the compositor blurs the desktop behind it for
 	/// [`Backdrop::Material`] (the default) and [`Backdrop::Blur`] with a
 	/// radius above 0 (the blur's strength is the compositor's policy), and
-	/// nothing for `Blur(0)`, which leaves the desktop sharp. The blur
+	/// nothing for `Blur(0)`, which leaves the desktop sharp, or for
+	/// [`Backdrop::Opaque`], whose app presents an opaque surface. The blur
 	/// covers the window, less its rounded corners, and follows its size;
 	/// it applies with the window's next frame. Needs the compositor's
 	/// `ext_background_effect_v1` with its blur capability (KDE Plasma) on
