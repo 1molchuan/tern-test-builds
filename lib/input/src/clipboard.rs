@@ -128,6 +128,11 @@ pub trait Clipboard {
 	/// The raw bytes of each of `types` present, in clipboard order (the
 	/// first of each type).
 	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)>;
+	/// Whether reads talk to the live system clipboard rather than an
+	/// in-memory snapshot (headless tests, already-read [`ClipboardData`]).
+	fn is_system(&self) -> bool {
+		false
+	}
 }
 
 /// Clipboard contents held in memory (the headless clipboard): its raw

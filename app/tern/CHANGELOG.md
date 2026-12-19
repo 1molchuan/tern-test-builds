@@ -145,6 +145,7 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Hiding vertical tabs in Dock layout slid widgets under the traffic lights
+- Tern could freeze for several seconds shortly after launch, when pasting from slow apps, checking battery status, saving plugin state, or toggling Start at login
 
 #### Plugins
 

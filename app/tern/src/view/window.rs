@@ -581,12 +581,31 @@ fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipb
 		.is_some_and(|n| super::keys::is_field(app, n) || app.ui.edit_context(n).is_some());
 	let to = if field { super::Paste::Text } else { to };
 	if let (super::Paste::Text, Some(pane)) = (to, super::composer::focused_grid(app)) {
+		#[cfg(target_os = "macos")]
+		if clipboard.is_system() {
+			spawn_pane_paste(app, pane);
+			return;
+		}
 		paste_pane(app, pane, pane_data(clipboard));
 		app.render();
 		return;
 	}
 	if matches!(to, super::Paste::Text) && paste_draft(app, clipboard) {
 		app.render();
+		return;
+	}
+	// On macOS, a pane paste targeting a terminal pane (not screen/sqlite/
+	// notebook) reads the pasteboard off the UI thread so promised clipboard
+	// items from a slow or hung source app cannot freeze the window.
+	#[cfg(target_os = "macos")]
+	if matches!(to, super::Paste::Pane)
+		&& clipboard.is_system()
+		&& !super::screen::focused(app)
+		&& super::sqlite::focused(app).is_none()
+		&& super::notebook::focused(app).is_none()
+		&& let Some(pane) = app.session.focus_id()
+	{
+		spawn_pane_paste(app, pane);
 		return;
 	}
 	let text = clipboard.text().filter(|t| !t.is_empty());
@@ -635,7 +654,18 @@ fn paste_draft(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) -> boo
 	if super::draft::focused(app).is_none() || super::draft::value_focused(app) {
 		return false;
 	}
-	let mut data = pane_data(clipboard);
+	#[cfg(target_os = "macos")]
+	if clipboard.is_system() {
+		spawn_draft_paste(app);
+		return true;
+	}
+	finish_draft_paste(app, pane_data(clipboard))
+}
+
+/// Applies clipboard `data` to the focused draft editor. Returns `true` when
+/// the draft took it (files, picture, or tldraw envelope); otherwise returns
+/// `false` so plain text can fall through to the text editor.
+fn finish_draft_paste(app: &mut Tern, mut data: stencil_window::ClipboardData) -> bool {
 	let had_text = data.text.is_some();
 	let canvas = canvas_clip(app, &mut data);
 	let consumed = had_text && data.text.is_none();
@@ -838,6 +868,16 @@ struct Pending {
 /// `None` when it did not encode ([`finish_paste`]).
 type Encoded = (u64, Option<(String, Vec<u8>)>);
 
+/// Where a macOS off-thread clipboard read delivers its data.
+#[cfg(target_os = "macos")]
+enum ClipboardTarget {
+	/// Paste into terminal pane `pane`.
+	Pane(u64),
+	/// Paste into the focused draft editor (falling back to plain text if the
+	/// draft does not claim an attachment).
+	Draft,
+}
+
 /// The panes' pastes waiting for their pictures to encode, off the UI
 /// thread ([`paste_pane`]): the workers' channel and each pane's queue, in
 /// order. Kept on [`Tern`] like the draft editor's picture decoders.
@@ -845,8 +885,67 @@ type Encoded = (u64, Option<(String, Vec<u8>)>);
 pub struct Pastes {
 	/// The workers' channel, made at the first encode.
 	workers: Option<(flume::Sender<Encoded>, Wake)>,
+	/// Channel delivering macOS background clipboard reads back to the UI thread.
+	#[cfg(target_os = "macos")]
+	reads:   Option<(flume::Sender<(ClipboardTarget, stencil_window::ClipboardData)>, Wake)>,
 	/// Queued pastes by pane, oldest first.
 	queue:   stencil_hash::HashMap<u64, VecDeque<Pending>>,
+}
+
+/// Reads macOS's general pasteboard on a blocking worker and delivers it to
+/// `target` on the UI thread, so promised clipboard data from an unresponsive
+/// source app never stalls the UI thread.
+#[cfg(target_os = "macos")]
+fn spawn_clipboard_read(app: &mut Tern, target: ClipboardTarget) {
+	let stage = app.stage.root();
+	let (tx, wake) = app.pastes.reads.get_or_insert_with(|| {
+		let (tx, rx) = flume::unbounded();
+		let wake = app.ui.receive(stage, rx, move |doc, (target, data)| {
+			super::defer(doc, move |app| {
+				if !app.ui.contains(stage) {
+					return;
+				}
+				match target {
+					ClipboardTarget::Pane(pane) => {
+						paste_pane(app, pane, data);
+						app.render();
+					},
+					ClipboardTarget::Draft => {
+						if super::draft::focused(app).is_none() || super::draft::value_focused(app) {
+							return;
+						}
+						let text = data.text.clone().filter(|t| !t.is_empty());
+						if !finish_draft_paste(app, data)
+							&& let Some(text) = text
+						{
+							app.ui.handle_input(InputEvent::Paste(text));
+						}
+						app.render();
+					},
+				}
+			});
+		});
+		(tx, wake)
+	});
+	let (tx, wake) = (tx.clone(), wake.clone());
+	if let Err(error) = stencil_thread::blocking::run(stencil_thread::Qos::User, move || {
+		let data = pane_data(&stencil_platform::GeneralClipboard);
+		if tx.send((target, data)).is_ok() {
+			wake.wake();
+		}
+	}) {
+		tracing::warn!(%error, "could not start clipboard reader");
+	}
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_pane_paste(app: &mut Tern, pane: u64) {
+	spawn_clipboard_read(app, ClipboardTarget::Pane(pane));
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_draft_paste(app: &mut Tern) {
+	spawn_clipboard_read(app, ClipboardTarget::Draft);
 }
 
 /// The flavors of clipboard `data` beside its picture a paste event offers

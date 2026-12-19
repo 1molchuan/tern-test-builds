@@ -149,17 +149,29 @@ pub fn helper_socket() -> PathBuf {
 	HELPER.socket(&stencil_platform::app_identity().id)
 }
 
+/// Registers [`HELPER`] synchronously; for background workers.
+fn register_helper_sync() {
+	match stencil_platform::register_daemon(&HELPER) {
+		Ok(()) | Err(AgentError::Unavailable | AgentError::Disabled) => {},
+		Err(error) => tracing::warn!(error = %error, "the limits helper didn't register"),
+	}
+}
+
 /// Has macOS know [`HELPER`], which asks the user once to allow it in Login
-/// Items.
+/// Items, off the UI thread (Service Management XPC can block for seconds).
 ///
 /// A no-op when it knows it, outside a bundle carrying it (a development
 /// build) and on other systems. Limiting a tab on this Mac does it
 /// ([`crate::session::Session::limit_tab`]).
 pub fn register_helper() {
-	match stencil_platform::register_daemon(&HELPER) {
-		Ok(()) | Err(AgentError::Unavailable | AgentError::Disabled) => {},
-		Err(error) => tracing::warn!(error = %error, "the limits helper didn't register"),
+	#[cfg(target_os = "macos")]
+	if let Err(error) =
+		stencil_thread::blocking::run(stencil_thread::Qos::User, register_helper_sync)
+	{
+		tracing::warn!(%error, "could not register limits helper");
 	}
+	#[cfg(not(target_os = "macos"))]
+	register_helper_sync();
 }
 
 // Shared by the windows of one bundle. Service Management may take seconds
@@ -193,11 +205,21 @@ pub(crate) fn helper_held_back() -> bool {
 	HELD_BACK.load(Ordering::Relaxed)
 }
 
-/// Asks the user to allow [`HELPER`]: registers it and opens Login Items,
-/// where they do.
+/// Asks the user to allow [`HELPER`]: registers it and opens Login Items off
+/// the UI thread, where they do.
 pub fn allow_helper() {
-	register_helper();
-	stencil_platform::open_login_items();
+	#[cfg(target_os = "macos")]
+	if let Err(error) = stencil_thread::blocking::run(stencil_thread::Qos::User, || {
+		register_helper_sync();
+		stencil_platform::open_login_items();
+	}) {
+		tracing::warn!(%error, "could not open Login Items for limits helper");
+	}
+	#[cfg(not(target_os = "macos"))]
+	{
+		register_helper_sync();
+		stencil_platform::open_login_items();
+	}
 }
 
 /// The command line a pane's program runs under to be held to its tab's

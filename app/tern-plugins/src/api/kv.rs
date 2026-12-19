@@ -6,34 +6,160 @@
 //! the stamp changed, so a set never writes back another VM's stale copy.
 //! An absent file is an empty store. Other I/O errors and invalid JSON raise
 //! without replacing the last successful cache or allowing a set to write.
+//!
+//! Window VMs ([`Context::Window`]) run on the UI thread, where `rename(2)` on
+//! APFS can block for seconds under I/O or snapshot pressure: their writes
+//! update an in-process pending overlay immediately (so subsequent reads in
+//! the same or another VM see the new value at once) and coalesce onto a
+//! per-file background writer (`Qos::Utility`). Host VMs ([`Context::Host`])
+//! run on worker threads and write synchronously.
 
 use std::{
 	cell::RefMut,
 	fs,
-	path::Path,
+	path::{Path, PathBuf},
 	rc::Rc,
-	sync::atomic::{AtomicU64, Ordering},
+	sync::{
+		Arc, LazyLock,
+		atomic::{AtomicU64, Ordering},
+	},
 	time::SystemTime,
 };
 
 use mlua::{Lua, Table, Value};
+use parking_lot::{Condvar, Mutex};
 use serde_json::{Map, Value as Json};
+use stencil_hash::HashMap;
 
 use super::json::{from_json, to_json};
-use crate::vm::State;
+use crate::vm::{Context, State};
 
 #[cfg(test)]
 mod tests;
 
+/// Per-file background writer state shared by every VM in this process
+/// addressing the same `kv.json`.
+#[derive(Default)]
+struct WriterState {
+	/// Latest map waiting to be flushed to disk, or currently being written.
+	/// `Some` means in-process readers see this map rather than a stale file
+	/// on disk.
+	pending:    Option<Map<String, Json>>,
+	/// Monotonic generation bumped on every queued write, so the worker knows
+	/// whether a newer write arrived while it was writing to disk.
+	generation: u64,
+	/// Whether a background flush worker is currently active for this file.
+	running:    bool,
+}
+
+/// Coordinates coalesced background writes for one `kv.json` path.
+struct Writer {
+	path:  PathBuf,
+	state: Mutex<WriterState>,
+	idle:  Condvar,
+}
+
+impl Writer {
+	fn for_path(path: &Path) -> Arc<Self> {
+		static WRITERS: LazyLock<Mutex<HashMap<PathBuf, Arc<Writer>>>> =
+			LazyLock::new(|| Mutex::new(HashMap::default()));
+		let mut map = WRITERS.lock();
+		Arc::clone(map.entry(path.to_path_buf()).or_insert_with(|| {
+			Arc::new(Self {
+				path:  path.to_path_buf(),
+				state: Mutex::default(),
+				idle:  Condvar::new(),
+			})
+		}))
+	}
+
+	/// Queues `map` to be written atomically on a background worker, coalescing
+	/// rapid writes so only the newest snapshot hits disk.
+	fn enqueue(self: &Arc<Self>, map: Map<String, Json>) {
+		let spawn = {
+			let mut st = self.state.lock();
+			st.pending = Some(map);
+			st.generation = st.generation.wrapping_add(1);
+			if st.running {
+				false
+			} else {
+				st.running = true;
+				true
+			}
+		};
+		if !spawn {
+			return;
+		}
+		let writer = Arc::clone(self);
+		if let Err(error) =
+			stencil_thread::blocking::run(stencil_thread::Qos::Utility, move || writer.drain())
+		{
+			tracing::warn!(path = %self.path.display(), %error, "cannot start kv writer");
+			let mut st = self.state.lock();
+			st.running = false;
+			self.idle.notify_all();
+		}
+	}
+
+	/// Writes queued snapshots to disk until none remain.
+	fn drain(&self) {
+		loop {
+			let (generation, bytes) = {
+				let mut st = self.state.lock();
+				let Some(map) = st.pending.as_ref() else {
+					st.running = false;
+					self.idle.notify_all();
+					return;
+				};
+				match serde_json::to_vec_pretty(map) {
+					Ok(bytes) => (st.generation, bytes),
+					Err(error) => {
+						tracing::warn!(path = %self.path.display(), %error, "cannot encode kv store");
+						st.pending = None;
+						st.running = false;
+						self.idle.notify_all();
+						return;
+					},
+				}
+			};
+			let result = self
+				.path
+				.parent()
+				.map_or(Ok(()), fs::create_dir_all)
+				.and_then(|()| write_atomic(&self.path, &bytes));
+			if let Err(error) = result {
+				tracing::warn!(path = %self.path.display(), %error, "cannot write kv store");
+			}
+			let mut st = self.state.lock();
+			if st.generation == generation {
+				st.pending = None;
+				st.running = false;
+				self.idle.notify_all();
+				return;
+			}
+		}
+	}
+
+	/// Waits until any in-flight background write for this path finishes.
+	fn wait_idle(&self) {
+		let mut st = self.state.lock();
+		while st.running {
+			self.idle.wait(&mut st);
+		}
+	}
+}
+
 /// Installs `tern.kv`.
 pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Result<()> {
 	let kv = lua.create_table()?;
+	let writer = Writer::for_path(&state.data.join("kv.json"));
 	let st = Rc::clone(state);
 	let path = st.data.join("kv.json");
+	let w = Arc::clone(&writer);
 	kv.set(
 		"get",
 		lua.create_function(move |lua, key: String| {
-			let cache = load(&st, &path)?;
+			let cache = load(&st, &path, &w)?;
 			cache
 				.map
 				.get(&key)
@@ -42,11 +168,28 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 	)?;
 	let st = Rc::clone(state);
 	let path = st.data.join("kv.json");
+	let w = Arc::clone(&writer);
 	kv.set(
 		"set",
 		lua.create_function(move |_, (key, value): (String, Value)| {
 			let value = to_json(&value)?;
-			let mut cache = load(&st, &path)?;
+			let mut cache = load(&st, &path, &w)?;
+			if st.context == Context::Window {
+				if value.is_null() {
+					cache.map.remove(&key);
+				} else {
+					cache.map.insert(key, value);
+				}
+				// Persist off the UI thread so APFS rename/sync never stalls frames.
+				w.enqueue(cache.map.clone());
+				return Ok(());
+			}
+			// Host VMs run on worker threads: finish any queued window write
+			// first so a synchronous write never races it on disk, then re-read
+			// if another write landed meanwhile.
+			w.wait_idle();
+			drop(cache);
+			let mut cache = load(&st, &path, &w)?;
 			if cache.stamp.is_none() {
 				fs::create_dir_all(&st.data).map_err(mlua::Error::external)?;
 			}
@@ -69,6 +212,12 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 	tern.set("kv", kv)
 }
 
+/// Flushes any pending background write for `data/kv.json`, if one is running.
+#[cfg(test)]
+pub(crate) fn flush(data: &Path) {
+	Writer::for_path(&data.join("kv.json")).wait_idle();
+}
+
 /// A VM's copy of `kv.json` and the file's stamp when it was read or written.
 #[derive(Debug, Default)]
 pub struct Cache {
@@ -89,7 +238,16 @@ fn stamp(path: &Path) -> std::io::Result<Option<(SystemTime, u64)>> {
 
 /// Check every call for writes from other VMs. An absent stamp already
 /// tells us the store is empty; don't try to open the missing file too.
-fn load<'a>(state: &'a State, path: &Path) -> mlua::Result<RefMut<'a, Cache>> {
+fn load<'a>(state: &'a State, path: &Path, writer: &Writer) -> mlua::Result<RefMut<'a, Cache>> {
+	{
+		let st = writer.state.lock();
+		if let Some(pending) = st.pending.as_ref() {
+			let mut cache = state.kv.borrow_mut();
+			cache.map.clone_from(pending);
+			cache.stamp = None;
+			return Ok(cache);
+		}
+	}
 	let now = stamp(path).map_err(mlua::Error::external)?;
 	let mut cache = state.kv.borrow_mut();
 	if cache.stamp != now {

@@ -815,7 +815,7 @@ impl Pipeline {
 			raw.setLabel(Some(&label));
 		}
 		let state = match &shared.archive {
-			Some(archive) => archive.build(&shared.raw, &raw),
+			Some(archive) => archive.build(&shared.raw, raw),
 			None => shared.raw.newRenderPipelineStateWithDescriptor_error(&raw),
 		}
 		.map_err(|error| fail(error.localizedDescription().to_string()))?;

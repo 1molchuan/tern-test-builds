@@ -111,11 +111,12 @@ pub(crate) struct Obj<T: ?Sized>(Retained<T>);
 )]
 // SAFETY: Metal's resources (buffers, textures, counter sample buffers) and
 // layers are safe to use from any thread; command buffers, encoders,
-// render pass descriptors and their attachments, and drawables, are used by
-// one thread at a time (their owner, a `&mut` recorder or drawable; idle pass
-// descriptors go through a locked pool) and Metal lets them move between
-// threads; a binary archive is used only under its `Archive`'s lock, many
-// lookups or one change at a time.
+// render pass descriptors and their attachments, pipeline descriptors queued
+// for archive addition, and drawables, are used by one thread at a time
+// (their owner, a `&mut` recorder or drawable; idle pass descriptors go
+// through a locked pool; queued pipeline descriptors move once to the archive
+// worker) and Metal lets them move between threads; a binary archive is used
+// only under its `Archive`'s lock, many lookups or one change at a time.
 unsafe impl<T: ?Sized> Send for Obj<T> {}
 // SAFETY: as for `Send`: what is shared through `&` is only what Metal
 // documents as thread-safe (resources, layers, counter sample buffers), or

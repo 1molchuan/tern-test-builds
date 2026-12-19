@@ -12,7 +12,10 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use objc2::{rc::Retained, runtime::AnyClass};
+use objc2::{
+	rc::{Retained, autoreleasepool},
+	runtime::AnyClass,
+};
 use objc2_foundation::{NSBundle, NSString};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
@@ -81,22 +84,26 @@ fn daemon_service(daemon: &Daemon) -> Result<(String, Retained<SMAppService>), A
 
 /// See [`crate::register_daemon`].
 pub fn register_daemon(daemon: &Daemon) -> Result<(), AgentError> {
-	let (label, service) = daemon_service(daemon)?;
-	enable_service("launch daemon", &label, &service)
+	autoreleasepool(|_| {
+		let (label, service) = daemon_service(daemon)?;
+		enable_service("launch daemon", &label, &service)
+	})
 }
 
 /// See [`crate::daemon_registered`].
 pub fn daemon_registered(daemon: &Daemon) -> Result<bool, AgentError> {
-	allowed(&daemon_service(daemon)?.1)
+	autoreleasepool(|_| allowed(&daemon_service(daemon)?.1))
 }
 
 /// See [`crate::open_login_items`]: nothing before macOS 13, which
 /// registers no agents of the app's.
 pub fn open_login_items() {
-	if service_management() {
-		// SAFETY: a class method that only opens System Settings.
-		unsafe { SMAppService::openSystemSettingsLoginItems() };
-	}
+	autoreleasepool(|_| {
+		if service_management() {
+			// SAFETY: a class method that only opens System Settings.
+			unsafe { SMAppService::openSystemSettingsLoginItems() };
+		}
+	});
 }
 
 /// Whether the system has `SMAppService` (macOS 13 and later); calling it
@@ -211,33 +218,35 @@ fn reload_moved(agent: &Agent, label: &str) -> Result<(), AgentError> {
 /// See [`crate::register_login_agent`]. launchd starts a `RunAtLoad` job
 /// itself on registration and at each login.
 pub fn register(agent: &Agent) -> Result<(), AgentError> {
-	enable(agent).map(drop)
+	autoreleasepool(|_| enable(agent).map(drop))
 }
 
 /// See [`crate::unregister_login_agent`].
 pub fn unregister(agent: &Agent) -> Result<(), AgentError> {
-	let (label, service) = service(agent)?;
-	// SAFETY: a property read on a live service.
-	let status = unsafe { service.status() };
-	if !matches!(status, SMAppServiceStatus::Enabled | SMAppServiceStatus::RequiresApproval) {
-		return Ok(());
-	}
-	// SAFETY: unregistering a live service; failures come back as `NSError`.
-	match unsafe { service.unregisterAndReturnError() } {
-		Ok(()) => {
-			tracing::info!(label, "launch agent unregistered");
-			Ok(())
-		},
-		Err(error) => Err(AgentError::Failed(format!(
-			"cannot unregister launch agent {label}: {}",
-			error.localizedDescription()
-		))),
-	}
+	autoreleasepool(|_| {
+		let (label, service) = service(agent)?;
+		// SAFETY: a property read on a live service.
+		let status = unsafe { service.status() };
+		if !matches!(status, SMAppServiceStatus::Enabled | SMAppServiceStatus::RequiresApproval) {
+			return Ok(());
+		}
+		// SAFETY: unregistering a live service; failures come back as `NSError`.
+		match unsafe { service.unregisterAndReturnError() } {
+			Ok(()) => {
+				tracing::info!(label, "launch agent unregistered");
+				Ok(())
+			},
+			Err(error) => Err(AgentError::Failed(format!(
+				"cannot unregister launch agent {label}: {}",
+				error.localizedDescription()
+			))),
+		}
+	})
 }
 
 /// See [`crate::login_agent_registered`].
 pub fn registered(agent: &Agent) -> Result<bool, AgentError> {
-	allowed(&service(agent)?.1)
+	autoreleasepool(|_| allowed(&service(agent)?.1))
 }
 
 /// Whether `service` runs: registered and allowed.

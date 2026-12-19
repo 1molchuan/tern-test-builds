@@ -11,12 +11,16 @@
 //! started over empty and replaced at the next save.
 //!
 //! A pipeline is looked up first and compiled only on a miss
-//! (`MTLPipelineOptionFailOnBinaryArchiveMiss`), then added. The archive is
-//! written off the frame path ([`Archive::tick`]) once the pipelines built
-//! stayed as many for [`STABLE_SUBMITS`] submissions, and as the device
-//! drops; never when nothing was added since the last write. Nothing is
-//! kept without a folder ([`cache::dir`]), which an app leaves unnamed on
-//! iOS: Metal crashed adding to and saving the archive on iOS 18 and 26.
+//! (`MTLPipelineOptionFailOnBinaryArchiveMiss`), then queued for addition on
+//! a background worker. Lookups use `try_read` so a pipeline built on a
+//! frame never blocks behind a background addition or archive write
+//! (`serializeToURL:error:` can take seconds on a cold or busy GPU). The
+//! archive is written off the frame path ([`Archive::tick`]) once the
+//! pipelines built stayed as many for [`STABLE_SUBMITS`] submissions, and as
+//! the device drops; never when nothing was added since the last write.
+//! Nothing is kept without a folder ([`cache::dir`]), which an app leaves
+//! unnamed on iOS: Metal crashed adding to and saving the archive on iOS 18
+//! and 26.
 
 use std::{
 	fmt,
@@ -28,7 +32,11 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use objc2::{available, rc::Retained, runtime::ProtocolObject};
+use objc2::{
+	available,
+	rc::{Retained, autoreleasepool},
+	runtime::ProtocolObject,
+};
 use objc2_foundation::{NSArray, NSError, NSProcessInfo, NSURL};
 use objc2_metal::{
 	MTLBinaryArchive, MTLBinaryArchiveDescriptor, MTLDevice, MTLLanguageVersion, MTLPipelineOption,
@@ -133,24 +141,32 @@ impl Settle {
 
 /// A device's binary archive: where its pipelines are looked up and added.
 pub(super) struct Archive {
-	raw:    Obj<ProtocolObject<dyn MTLBinaryArchive>>,
-	/// Held to read while pipelines look themselves up, to write while one
-	/// is added or the archive is written: Metal does not promise that an
-	/// archive takes additions while it is read or written.
-	lock:   RwLock<()>,
-	path:   PathBuf,
+	raw:     Obj<ProtocolObject<dyn MTLBinaryArchive>>,
+	/// Held to read while pipelines look themselves up (`try_read` only, so
+	/// frame-path compiles never park behind a background add or save), to
+	/// write while one is added or the archive is written: Metal does not
+	/// promise that an archive takes additions while it is read or written.
+	lock:    RwLock<()>,
+	/// Compiled descriptors waiting to be added to [`Self::raw`] on a
+	/// background worker, drained before any [`Self::save`].
+	pending: Mutex<Vec<Obj<MTLRenderPipelineDescriptor>>>,
+	/// A background worker is draining [`Self::pending`].
+	adding:  AtomicBool,
+	path:    PathBuf,
 	/// Bytes of the file the launch started from (0: none).
-	loaded: u64,
+	loaded:  u64,
 	/// Pipelines found in the archive.
-	hits:   AtomicU64,
-	/// Pipelines compiled and added.
-	added:  AtomicU64,
+	hits:    AtomicU64,
+	/// Pipelines compiled on a miss (queued for addition to the archive).
+	missed:  AtomicU64,
+	/// Pipelines added to the archive.
+	added:   AtomicU64,
 	/// Nanoseconds pipeline creation took, summed across the threads that
 	/// built at once.
-	nanos:  AtomicU64,
+	nanos:   AtomicU64,
 	/// A write runs.
-	saving: AtomicBool,
-	settle: Mutex<Settle>,
+	saving:  AtomicBool,
+	settle:  Mutex<Settle>,
 }
 
 impl fmt::Debug for Archive {
@@ -220,9 +236,12 @@ impl Archive {
 		Some(Arc::new(Self {
 			raw: Obj(raw),
 			lock: RwLock::new(()),
+			pending: Mutex::default(),
+			adding: AtomicBool::new(false),
 			path,
 			loaded,
 			hits: AtomicU64::new(0),
+			missed: AtomicU64::new(0),
 			added: AtomicU64::new(0),
 			nanos: AtomicU64::new(0),
 			saving: AtomicBool::new(false),
@@ -230,49 +249,100 @@ impl Archive {
 		}))
 	}
 
-	/// The pipeline `desc` describes: from the archive where it holds it,
-	/// else compiled and added to it.
+	/// The pipeline `desc` describes: from the archive where it holds it and
+	/// is not busy adding or saving, else compiled directly and queued to be
+	/// added to the archive on a background worker.
+	///
+	/// Never blocks on [`Self::lock`]: `serializeToURL:error:` and
+	/// `addRenderPipelineFunctionsWithDescriptor:error:` run on a background
+	/// worker and can take seconds on a cold or busy GPU, which would stall a
+	/// frame building a lazy pipeline (`glass`, `graph_filter`, custom
+	/// filters) on the UI thread.
 	pub(super) fn build(
-		&self,
+		self: &Arc<Self>,
 		device: &ProtocolObject<dyn MTLDevice>,
-		desc: &MTLRenderPipelineDescriptor,
+		desc: Retained<MTLRenderPipelineDescriptor>,
 	) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>, Retained<NSError>> {
 		let start = Instant::now();
-		let archives = NSArray::from_slice(&[&*self.raw]);
-		desc.setBinaryArchives(Some(&archives));
-		let found = {
-			let _read = self.lock.read();
-			device.newRenderPipelineStateWithDescriptor_options_reflection_error(
-				desc,
+		if let Some(_read) = self.lock.try_read() {
+			let archives = NSArray::from_slice(&[&*self.raw]);
+			desc.setBinaryArchives(Some(&archives));
+			let found = device.newRenderPipelineStateWithDescriptor_options_reflection_error(
+				&desc,
 				MTLPipelineOption::FailOnBinaryArchiveMiss,
 				None,
-			)
-		};
-		if let Ok(state) = found {
-			self.hits.fetch_add(1, Ordering::Relaxed);
-			self.took(start.elapsed());
-			return Ok(state);
+			);
+			desc.setBinaryArchives(None);
+			if let Ok(state) = found {
+				self.hits.fetch_add(1, Ordering::Relaxed);
+				self.took(start.elapsed());
+				return Ok(state);
+			}
 		}
-		desc.setBinaryArchives(None);
-		let state = device.newRenderPipelineStateWithDescriptor_error(desc);
+		let state = device.newRenderPipelineStateWithDescriptor_error(&desc);
 		self.took(start.elapsed());
 		let state = state?;
-		let added = {
-			let _write = self.lock.write();
-			self
+		self.missed.fetch_add(1, Ordering::Relaxed);
+		self.enqueue_add(desc);
+		Ok(state)
+	}
+
+	/// Moves `desc` onto the background queue to be added to the archive off
+	/// the calling thread.
+	fn enqueue_add(self: &Arc<Self>, desc: Retained<MTLRenderPipelineDescriptor>) {
+		self.pending.lock().push(Obj(desc));
+		if self.adding.swap(true, Ordering::AcqRel) {
+			return;
+		}
+		let archive = Arc::clone(self);
+		if let Err(error) = stencil_thread::blocking::run(stencil_thread::Qos::Utility, move || {
+			autoreleasepool(|_| archive.drain_pending());
+		}) {
+			self.adding.store(false, Ordering::Release);
+			tracing::debug!(%error, "cannot start metal binary archive writer");
+		}
+	}
+
+	/// Adds every queued descriptor to [`Self::raw`]. Loops after clearing
+	/// [`Self::adding`] so a descriptor queued just before the clear is never
+	/// stranded.
+	fn drain_pending(&self) {
+		loop {
+			let batch = std::mem::take(&mut *self.pending.lock());
+			if batch.is_empty() {
+				self.adding.store(false, Ordering::Release);
+				if self.pending.lock().is_empty() || self.adding.swap(true, Ordering::AcqRel) {
+					return;
+				}
+				continue;
+			}
+			self.add_batch(&batch);
+		}
+	}
+
+	/// Adds `batch` to [`Self::raw`] under the write lock.
+	fn add_batch(&self, batch: &[Obj<MTLRenderPipelineDescriptor>]) {
+		let _write = self.lock.write();
+		self.add_locked(batch);
+	}
+
+	/// Adds `batch` to [`Self::raw`] while the caller holds [`Self::lock`] for
+	/// writing.
+	fn add_locked(&self, batch: &[Obj<MTLRenderPipelineDescriptor>]) {
+		for desc in batch {
+			match self
 				.raw
 				.addRenderPipelineFunctionsWithDescriptor_error(desc)
-		};
-		match added {
-			Ok(()) => {
-				self.added.fetch_add(1, Ordering::Relaxed);
-			},
-			Err(error) => tracing::debug!(
-				error = %error.localizedDescription(),
-				"a pipeline went into no metal binary archive"
-			),
+			{
+				Ok(()) => {
+					self.added.fetch_add(1, Ordering::Relaxed);
+				},
+				Err(error) => tracing::debug!(
+					error = %error.localizedDescription(),
+					"a pipeline went into no metal binary archive"
+				),
+			}
 		}
-		Ok(state)
 	}
 
 	/// Counts the time a pipeline took.
@@ -284,29 +354,32 @@ impl Archive {
 
 	/// Pipelines built so far: found and compiled.
 	fn built(&self) -> u64 {
-		self.hits.load(Ordering::Relaxed) + self.added.load(Ordering::Relaxed)
+		self.hits.load(Ordering::Relaxed) + self.missed.load(Ordering::Relaxed)
 	}
 
 	/// After a frame's submission: once the pipelines built stayed as many
 	/// for [`STABLE_SUBMITS`] submissions, logs them and writes the archive
-	/// on a background thread if pipelines were added since the last write.
+	/// on a background thread if pipelines were compiled since the last write.
 	pub(super) fn tick(self: &Arc<Self>) {
-		let added = self.added.load(Ordering::Relaxed);
+		let missed = self.missed.load(Ordering::Relaxed);
 		let mut settle = self.settle.lock();
-		let due = settle.tick(self.built(), added);
+		let due = settle.tick(self.built(), missed);
 		if due.log {
 			self.log();
 		}
 		if !due.save || self.saving.swap(true, Ordering::AcqRel) {
 			return;
 		}
-		settle.saving(added);
+		settle.saving(missed);
 		drop(settle);
 		let archive = Arc::clone(self);
-		stencil_thread::pool(stencil_thread::Qos::Background).spawn(move || {
-			archive.save();
+		if let Err(error) = stencil_thread::blocking::run(stencil_thread::Qos::Utility, move || {
+			autoreleasepool(|_| archive.save());
 			archive.saving.store(false, Ordering::Release);
-		});
+		}) {
+			self.saving.store(false, Ordering::Release);
+			tracing::debug!(%error, "cannot start metal binary archive save");
+		}
 	}
 
 	/// Logs the pipelines built so far and how long they took, summed
@@ -337,8 +410,17 @@ impl Archive {
 			let _ = std::fs::remove_file(&tmp);
 			let url =
 				NSURL::from_file_path(&tmp).ok_or_else(|| "no file URL for the archive".to_owned())?;
+			// Flush any descriptors queued by recent compiles before writing,
+			// keeping a single write-lock acquisition through serialization.
 			{
 				let _write = self.lock.write();
+				loop {
+					let batch = std::mem::take(&mut *self.pending.lock());
+					if batch.is_empty() {
+						break;
+					}
+					self.add_locked(&batch);
+				}
 				self
 					.raw
 					.serializeToURL_error(&url)
@@ -373,21 +455,24 @@ impl Archive {
 }
 
 impl Drop for Archive {
-	/// Writes the archive as its device drops, if pipelines were added since
-	/// the last write. A write in flight holds the archive, so this follows
-	/// it.
+	/// Writes the archive as its device drops, if pipelines were compiled
+	/// since the last write. A write in flight holds the archive, so this
+	/// follows it.
 	fn drop(&mut self) {
-		let (built, added) = (self.built(), *self.added.get_mut());
+		let (built, missed) = (self.built(), *self.missed.get_mut());
 		let settle = self.settle.get_mut();
-		let (log, unsaved) = (settle.logged != built, added != settle.saved);
+		let (log, unsaved) = (settle.logged != built, missed != settle.saved);
 		if log {
 			self.log();
 		}
 		if !unsaved {
-			tracing::debug!(added, "no pipelines added to the metal binary archive since it was kept");
+			tracing::debug!(
+				added = *self.added.get_mut(),
+				"no pipelines added to the metal binary archive since it was kept"
+			);
 			return;
 		}
-		self.save();
+		autoreleasepool(|_| self.save());
 	}
 }
 

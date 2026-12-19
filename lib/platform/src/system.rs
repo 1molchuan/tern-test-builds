@@ -576,4 +576,8 @@ impl Clipboard for Host {
 	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
 		self.clipboard_flavors(types)
 	}
+
+	fn is_system(&self) -> bool {
+		true
+	}
 }

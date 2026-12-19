@@ -207,20 +207,29 @@ pub fn read(pasteboard: &NSPasteboard) -> DragData {
 		unsafe { (NSPasteboardTypeFileURL, NSPasteboardTypeURL, NSPasteboardTypeString) };
 	let mut data = DragData::default();
 	for item in pasteboard.pasteboardItems().unwrap_or_default() {
-		if let Some(location) = item.stringForType(file) {
-			if let Some(path) = NSURL::URLWithString(&location)
-				.and_then(|url| url.filePathURL())
-				.and_then(|url| url.path())
+		let types = item.types();
+		if types.containsObject(file) {
+			if let Some(location) = item.stringForType(file)
+				&& let Some(path) = NSURL::URLWithString(&location)
+					.and_then(|url| url.filePathURL())
+					.and_then(|url| url.path())
 			{
 				data.files.push(PathBuf::from(path.to_string()));
 			}
-		} else if let Some(location) = item.stringForType(url) {
+		} else if types.containsObject(url)
+			&& let Some(location) = item.stringForType(url)
+		{
 			data.urls.push(location.to_string());
 		}
 	}
-	data.text = pasteboard
-		.stringForType(string)
-		.map(|text| text.to_string());
+	if pasteboard
+		.availableTypeFromArray(&NSArray::from_slice(&[string]))
+		.is_some()
+	{
+		data.text = pasteboard
+			.stringForType(string)
+			.map(|text| text.to_string());
+	}
 	data
 }
 

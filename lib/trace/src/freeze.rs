@@ -113,13 +113,21 @@ struct Progress {
 
 impl Progress {
 	fn overdue(&mut self, now: u64, busy: u64) -> bool {
-		if now - std::mem::replace(&mut self.polled_at, now) >= 2 * POLL_MS {
+		if now.saturating_sub(std::mem::replace(&mut self.polled_at, now)) >= 2 * POLL_MS {
 			// The watchdog wasn't running either (sleep, debugger, or suspension).
 			self.resumed_at = now;
 		}
 		busy != 0
 			&& busy != self.reported_at
 			&& now.saturating_sub(busy.max(self.resumed_at)) >= FREEZE_MS
+	}
+
+	/// Records a report for `busy` and resets `polled_at` to `after` (when
+	/// reporting finished) so time spent writing/spawning the report does not
+	/// trip the suspension check on the next poll.
+	const fn reported(&mut self, busy: u64, after: u64) {
+		self.reported_at = busy;
+		self.polled_at = after;
 	}
 }
 
@@ -137,9 +145,9 @@ fn monitor(heartbeat: &Heartbeat, target: sample::Target, name: &str) {
 		if heartbeat.busy.load(Ordering::Acquire) != busy {
 			continue; // The UI recovered before the sample could identify the stalled callback.
 		}
-		progress.reported_at = busy;
 		remaining -= 1;
 		crash::report_freeze(name, &stack[..depth]);
+		progress.reported(busy, heartbeat.now());
 	}
 }
 
@@ -190,5 +198,23 @@ mod tests {
 			assert!(!progress.overdue(now, 1));
 		}
 		assert!(progress.overdue(36_000, 1));
+	}
+
+	#[test]
+	fn slow_report_spool_does_not_mask_an_immediate_follow_up_stall() {
+		let mut progress = Progress { polled_at: 10_000, ..Progress::default() };
+		assert!(!progress.overdue(11_000, 10_500));
+		for now in (12_000..16_000).step_by(1_000) {
+			assert!(!progress.overdue(now, 10_500));
+		}
+		assert!(progress.overdue(16_000, 10_500));
+		// Spooling took 3 s; a new callback that stalled at 19_000 should
+		// still report after 5 s rather than having its deadline reset by a
+		// false suspension gap between 16_000 and 20_000.
+		progress.reported(10_500, 19_000);
+		for now in (20_000..24_000).step_by(1_000) {
+			assert!(!progress.overdue(now, 19_000));
+		}
+		assert!(progress.overdue(24_000, 19_000));
 	}
 }

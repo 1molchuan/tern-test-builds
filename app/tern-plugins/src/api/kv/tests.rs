@@ -182,3 +182,42 @@ fn rename_failures_remove_each_temporary_file() {
 		assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
 	}
 }
+
+#[test]
+fn window_vm_writes_are_visible_immediately_and_coalesce_to_disk() {
+	let tmp = tempfile::tempdir().unwrap();
+	let data = tmp.path().join("data");
+	let make_vm = |context| {
+		Vm::new(Setup {
+			context,
+			owner: Owner {
+				id: "kv-window-test".into(),
+				name: "KV Window Test".into(),
+				dir: tmp.path().to_owned(),
+				..Owner::default()
+			},
+			profile: Profile::Plugin,
+			data: data.clone(),
+			wake: stencil_thread::Wake::Noop,
+			clock: crate::clock::Clock::default(),
+		})
+		.unwrap()
+	};
+	let window = make_vm(Context::Window);
+	let host = make_vm(Context::Host);
+	let w_kv: Table = window.api().get("kv").unwrap();
+	let w_get: Function = w_kv.get("get").unwrap();
+	let w_set: Function = w_kv.get("set").unwrap();
+	let h_kv: Table = host.api().get("kv").unwrap();
+	let h_get: Function = h_kv.get("get").unwrap();
+
+	for i in 1..=20 {
+		w_set.call::<()>(("n", i)).unwrap();
+	}
+	assert_eq!(w_get.call::<i64>("n").unwrap(), 20);
+	assert_eq!(h_get.call::<i64>("n").unwrap(), 20);
+	super::flush(&data);
+	let saved: serde_json::Value =
+		serde_json::from_slice(&fs::read(data.join("kv.json")).unwrap()).unwrap();
+	assert_eq!(saved, serde_json::json!({"n": 20}));
+}

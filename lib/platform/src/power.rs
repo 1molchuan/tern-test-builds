@@ -9,57 +9,118 @@
 //!
 //! The window runtime asks on every frame of an animating window (to pace
 //! endless repaint-only animations), so the answer is kept process-wide for
-//! [`TTL`] and asked again lazily after that: a change shows within a
-//! couple of seconds, without a thread or OS notifications.
+//! [`TTL`] and refreshed in the background after that (except iOS, whose
+//! `UIDevice` query must run on the main thread): `IOPSCopyPowerSourcesInfo`
+//! on macOS talks to `powerd` over Mach IPC and can block for seconds after
+//! wake or while `powerd` is busy, so the UI thread never waits for it.
 
+#[cfg(any(native, test))]
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(native)]
-use std::{
-	sync::{
-		LazyLock,
-		atomic::{AtomicU64, Ordering},
-	},
-	time::Instant,
-};
+use std::{sync::LazyLock, time::Instant};
 
 /// How long (ms) an answer stands before the system is asked again.
-#[cfg(native)]
+#[cfg(any(native, test))]
 const TTL: u64 = 2_000;
 
-/// The last answer: the app time (ms since [`EPOCH`]) it expires at,
-/// shifted left one bit, with whether the machine saved power in the low
-/// bit. Zero (expired at once) until the first ask.
-#[cfg(native)]
-static ANSWER: AtomicU64 = AtomicU64::new(0);
+/// Cached power-saving state with non-blocking refresh state transitions.
+#[cfg(any(native, test))]
+struct Cache {
+	/// The app time (ms) the last answer expires at, shifted left one bit,
+	/// with whether the machine saved power in the low bit. Zero until the
+	/// first answer arrives.
+	answer:     AtomicU64,
+	/// A background refresh is in flight.
+	refreshing: AtomicBool,
+}
 
-/// The first ask: [`ANSWER`]'s clock starts there.
+#[cfg(any(native, test))]
+impl Cache {
+	const fn new() -> Self {
+		Self { answer: AtomicU64::new(0), refreshing: AtomicBool::new(false) }
+	}
+
+	/// The last known value (`false` before the first refresh finishes) and
+	/// whether the caller claimed a refresh because the cached value expired
+	/// at `now`.
+	fn read_or_claim(&self, now: u64) -> (bool, bool) {
+		let answer = self.answer.load(Ordering::Relaxed);
+		let saving = answer & 1 == 1;
+		if now < answer >> 1 {
+			return (saving, false);
+		}
+		let claimed = !self.refreshing.swap(true, Ordering::AcqRel);
+		(saving, claimed)
+	}
+
+	/// Stores a fresh `saving` reading valid for `TTL` ms past `now` and
+	/// releases the in-flight refresh claim.
+	fn finish(&self, now: u64, saving: bool) {
+		let prev = self
+			.answer
+			.swap(((now + TTL) << 1) | u64::from(saving), Ordering::Relaxed);
+		self.refreshing.store(false, Ordering::Release);
+		if prev == 0 || (prev & 1 == 1) != saving {
+			tracing::debug!(saving, "power saving");
+		}
+	}
+
+	/// Releases an in-flight refresh claim when a worker could not be started.
+	#[cfg(all(native, not(target_os = "ios")))]
+	fn abort(&self) {
+		self.refreshing.store(false, Ordering::Release);
+	}
+}
+
+/// The process-wide cached power state.
+#[cfg(native)]
+static CACHE: Cache = Cache::new();
+
+/// The first ask: [`CACHE`]'s clock starts there.
 #[cfg(native)]
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+#[cfg(native)]
+fn now_ms() -> u64 {
+	u64::try_from(EPOCH.elapsed().as_millis()).unwrap_or(u64::MAX >> 2)
+}
 
 /// Whether the machine saves power: it runs on battery, or in a
 /// power-saving mode (Low Power Mode, battery saver).
 ///
 /// The window runtime calls it every frame to halve the rates endless
-/// animations sample at (`stencil_ui::anim::Pace::Saving`). Cheap: the system
-/// is asked at most once every two seconds, from whichever thread asks first
-/// after that.
+/// animations sample at (`stencil_ui::anim::Pace::Saving`). On desktop
+/// platforms the call never blocks the caller: once [`TTL`] passes, a
+/// single background refresh runs on the blocking pool (`Qos::Utility`) and
+/// the last known answer is returned until it finishes.
 #[cfg_attr(wasm, expect(clippy::missing_const_for_fn, reason = "native asks the system"))]
 pub fn saving_power() -> bool {
 	#[cfg(wasm)]
 	{
 		false
 	}
-	#[cfg(native)]
+	#[cfg(target_os = "ios")]
 	{
-		let now = u64::try_from(EPOCH.elapsed().as_millis()).unwrap_or(u64::MAX >> 2);
-		let answer = ANSWER.load(Ordering::Relaxed);
-		if now < answer >> 1 {
-			return answer & 1 == 1;
+		let now = now_ms();
+		let (saving, claimed) = CACHE.read_or_claim(now);
+		if !claimed {
+			return saving;
 		}
 		let saving = imp::saving_power();
-		if answer == 0 || (answer & 1 == 1) != saving {
-			tracing::debug!(saving, "power saving");
+		CACHE.finish(now_ms(), saving);
+		saving
+	}
+	#[cfg(all(native, not(target_os = "ios")))]
+	{
+		let (saving, claimed) = CACHE.read_or_claim(now_ms());
+		if claimed
+			&& let Err(error) = stencil_thread::blocking::run(stencil_thread::Qos::Utility, || {
+				let saving = imp::saving_power();
+				CACHE.finish(now_ms(), saving);
+			}) {
+			CACHE.abort();
+			tracing::debug!(%error, "could not refresh power saving state");
 		}
-		ANSWER.store(((now + TTL) << 1) | u64::from(saving), Ordering::Relaxed);
 		saving
 	}
 }
@@ -138,7 +199,9 @@ mod imp {
 	}
 
 	pub(super) fn saving_power() -> bool {
-		NSProcessInfo::processInfo().isLowPowerModeEnabled() || on_battery()
+		objc2::rc::autoreleasepool(|_| {
+			NSProcessInfo::processInfo().isLowPowerModeEnabled() || on_battery()
+		})
 	}
 }
 
@@ -255,7 +318,28 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
-	use super::{Supply, on_battery};
+	use super::{Cache, Supply, TTL, on_battery};
+
+	#[test]
+	fn cache_claims_one_refresh_per_expiry_and_serves_last_answer_while_in_flight() {
+		let cache = Cache::new();
+		// Cold cache starts non-saving and claims exactly one refresh.
+		assert_eq!(cache.read_or_claim(0), (false, true));
+		assert_eq!(cache.read_or_claim(10), (false, false));
+
+		// Completing the refresh publishes the reading for TTL ms.
+		cache.finish(50, true);
+		assert_eq!(cache.read_or_claim(50), (true, false));
+		assert_eq!(cache.read_or_claim(50 + TTL - 1), (true, false));
+
+		// Once expired, callers still receive the last answer while one
+		// refresh runs.
+		assert_eq!(cache.read_or_claim(50 + TTL), (true, true));
+		assert_eq!(cache.read_or_claim(50 + TTL + 500), (true, false));
+
+		cache.finish(50 + TTL + 600, false);
+		assert_eq!(cache.read_or_claim(50 + TTL + 600), (false, false));
+	}
 
 	const fn battery(status: &str) -> Supply<'_> {
 		Supply { kind: "Battery", online: false, status, device: false }

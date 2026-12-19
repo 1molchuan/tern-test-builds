@@ -493,21 +493,11 @@ fn system_switch(
 	sw
 }
 
-/// Sessions › Daemon › Start at login: whether the system runs
-/// [`crate::daemon::LOGIN`] at login, read from the system as the page
-/// builds and changed there as the switch flips ([`start_at_login`]). A
-/// headless session shows it off.
+/// The hint shown under Sessions › Daemon › Start at login for `read`.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-fn login(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: NodeId) {
+fn login_hint(read: &Result<bool, stencil_platform::AgentError>) -> std::borrow::Cow<'static, str> {
 	use stencil_platform::AgentError;
-
-	let label = stencil_i18n::tr!("prefs.pages.start_at_login");
-	let read = if model.ephemeral {
-		Ok(false)
-	} else {
-		stencil_platform::login_agent_registered(&crate::daemon::LOGIN)
-	};
-	let hint = match &read {
+	match read {
 		Err(AgentError::Unavailable) => {
 			stencil_i18n::tr!("prefs.pages.needs_tern_installed_as_an_app_this")
 		},
@@ -517,47 +507,147 @@ fn login(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: Nod
 		Ok(_) | Err(AgentError::Failed(_)) => {
 			stencil_i18n::tr!("prefs.pages.the_daemon_starts_when_you_log_in")
 		},
-	};
-	if let Err(AgentError::Failed(error)) = &read {
+	}
+}
+
+/// Applies a [`stencil_platform::login_agent_registered`] reading to the Start
+/// at login row's switch and hint text.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn apply_login_status(
+	doc: &mut Document,
+	sw: NodeId,
+	ctl: NodeId,
+	label: &str,
+	read: &Result<bool, stencil_platform::AgentError>,
+) {
+	use stencil_platform::AgentError;
+	if let Err(AgentError::Failed(error)) = read {
 		tracing::warn!(error = %error, "cannot read whether Tern starts at login");
 	}
-	let ctl = row(doc, prefs, sec, &label, &hint);
-	let switch = system_switch(doc, ctl, &label, matches!(read, Ok(true)), start_at_login);
+	doc.patch_component::<Switch>(
+		sw,
+		Switch::default()
+			.checked(matches!(read, Ok(true)))
+			.aria_label(label.to_owned()),
+	);
 	if matches!(read, Err(AgentError::Unavailable | AgentError::Disabled)) {
-		doc.set_attr(switch, "disabled", "true");
+		doc.set_attr(sw, "disabled", "true");
+	} else {
+		doc.remove_attr(sw, "disabled");
+	}
+	let hint = login_hint(read);
+	let hint_node = doc.parent(ctl).and_then(|row_root| {
+		doc
+			.children(row_root)
+			.iter()
+			.copied()
+			.find(|&child| doc.has_class(child, "pf-lbl"))
+			.and_then(|lbl| {
+				doc
+					.children(lbl)
+					.iter()
+					.copied()
+					.find(|&sub| doc.has_class(sub, "h"))
+			})
+	});
+	if let Some(hint_node) = hint_node {
+		doc.set_text(hint_node, &hint);
+	}
+}
+
+/// Sessions › Daemon › Start at login: whether the system runs
+/// [`crate::daemon::LOGIN`] at login, read from the system off the UI thread
+/// (macOS Service Management XPC can block for seconds) and changed off the
+/// UI thread as the switch flips ([`start_at_login`]). A headless session
+/// shows it off.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn login(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: NodeId) {
+	let label = stencil_i18n::tr!("prefs.pages.start_at_login").into_owned();
+	let default_hint = stencil_i18n::tr!("prefs.pages.the_daemon_starts_when_you_log_in");
+	let ctl = row(doc, prefs, sec, &label, &default_hint);
+	let sw = doc.mount_component::<Switch>(
+		ctl,
+		Switch::default().checked(false).aria_label(label.clone()),
+	);
+	let label_change = label.clone();
+	doc.on_action::<SwitchAction>(sw, move |doc, &SwitchAction::Changed(now)| {
+		let label = label_change.clone();
+		crate::view::defer(doc, move |app| {
+			start_at_login(app, sw, label, now);
+		});
+		true
+	});
+	if model.ephemeral {
+		return;
+	}
+	doc.set_attr(sw, "disabled", "true");
+	let (tx, rx) = flume::bounded(1);
+	let wake = doc.receive(sw, rx, move |doc, read| {
+		apply_login_status(doc, sw, ctl, &label, &read);
+	});
+	if let Err(error) = stencil_thread::blocking::run(stencil_thread::Qos::User, move || {
+		let read = stencil_platform::login_agent_registered(&crate::daemon::LOGIN);
+		if tx.send(read).is_ok() {
+			wake.wake();
+		}
+	}) {
+		tracing::warn!(%error, "could not query start at login status");
+		doc.remove_attr(sw, "disabled");
 	}
 }
 
 /// Has the system start the daemon at login ([`crate::daemon::LOGIN`]) or
-/// stop doing so; whether it did (a toast says why not). A headless session
-/// changes nothing on the system.
+/// stop doing so on a blocking worker, reverting the switch and showing a
+/// toast if it failed. A headless session changes nothing on the system.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-fn start_at_login(app: &mut Tern, on: bool) -> bool {
+fn start_at_login(app: &mut Tern, sw: NodeId, label: String, on: bool) {
 	if app.session.ephemeral() {
-		return true;
+		return;
 	}
-	let done = if on {
-		stencil_platform::register_login_agent(&crate::daemon::LOGIN)
-	} else {
-		stencil_platform::unregister_login_agent(&crate::daemon::LOGIN)
-	};
-	let Err(error) = done else {
-		tracing::info!(on, "start at login changed");
-		return true;
-	};
-	tracing::warn!(on, error = %error, "cannot change whether Tern starts at login");
-	let title = if on {
-		stencil_i18n::tr!("prefs.pages.could_not_start_tern_at_login")
-	} else {
-		stencil_i18n::tr!("prefs.pages.could_not_stop_starting_tern_at_login")
-	};
-	stencil_kit::toast_level(
-		&mut app.ui,
-		stencil_kit::ToastLevel::Error,
-		&title,
-		&error.to_string(),
-	);
-	false
+	if app.ui.contains(sw) {
+		app.ui.set_attr(sw, "disabled", "true");
+	}
+	let (tx, rx) = flume::bounded(1);
+	let wake = app.ui.receive(sw, rx, move |doc, done| {
+		doc.remove_attr(sw, "disabled");
+		let Err(error) = done else {
+			tracing::info!(on, "start at login changed");
+			return;
+		};
+		tracing::warn!(on, error = %error, "cannot change whether Tern starts at login");
+		doc.patch_component::<Switch>(
+			sw,
+			Switch::default().checked(!on).aria_label(label.clone()),
+		);
+		let title = if on {
+			stencil_i18n::tr!("prefs.pages.could_not_start_tern_at_login")
+		} else {
+			stencil_i18n::tr!("prefs.pages.could_not_stop_starting_tern_at_login")
+		};
+		stencil_kit::toast_level(
+			doc,
+			stencil_kit::ToastLevel::Error,
+			&title,
+			&error.to_string(),
+		);
+	});
+	if let Err(error) = stencil_thread::blocking::run(stencil_thread::Qos::User, move || {
+		let done = if on {
+			stencil_platform::register_login_agent(&crate::daemon::LOGIN)
+		} else {
+			stencil_platform::unregister_login_agent(&crate::daemon::LOGIN)
+		};
+		if tx.send(done).is_ok() {
+			wake.wake();
+		}
+	}) {
+		tracing::warn!(on, %error, "could not spawn start at login worker");
+		if app.ui.contains(sw) {
+			app.ui.remove_attr(sw, "disabled");
+			app.ui
+				.patch_component::<Switch>(sw, Switch::default().checked(!on).aria_label(label));
+		}
+	}
 }
 
 /// What General › System's switch does: it sets
