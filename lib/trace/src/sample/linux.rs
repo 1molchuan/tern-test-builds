@@ -434,7 +434,11 @@ impl Task {
 			Some(Syscall::Waiting { number, .. }) => parts.push(format!("system call {number}")),
 			Some(Syscall::Running) | None => {},
 		}
-		let cause = if deaf { "not stopped: it blocks SIGPROF" } else { "not stopped in time" };
+		let cause = if deaf {
+			"not stopped: it blocks SIGPROF"
+		} else {
+			"not stopped in time"
+		};
 		if parts.is_empty() {
 			format!("{cause}; the kernel says nothing")
 		} else {
@@ -488,26 +492,18 @@ impl Target {
 	/// [`scan`]; a thread that does not stop is described by the kernel
 	/// ([`Task`]) and its stack scanned from where user space stopped.
 	pub(crate) fn capture(&self, frames: &mut [usize; MAX_DEPTH]) -> Capture {
-		// Read before the thread stops: stopped, it may hold the allocator's lock.
+		// Read before the thread stops: stopped, it may hold the allocator's
+		// lock.
 		let here: fn() -> usize = crate::image_base;
 		let text = fs::read_to_string("/proc/self/maps")
-			.map(|maps| executable_text(&maps, here as usize))
-			.unwrap_or_default();
+			.map_or_default(|maps| executable_text(&maps, here as usize));
 		let deaf = blocks_signal(self.0);
 		if !deaf
 			&& let Ok(mut sampler) = Sampler::new()
-			&& let Some(walked) = stop_and_walk(
-				sampler.pid,
-				self.0,
-				&mut sampler.window,
-				frames,
-				CAPTURE_ANSWER,
-				&text,
-			) {
-			return Capture {
-				depth: walked.depth,
-				note:  walked.scanned.then(|| SCANNED.to_owned()),
-			};
+			&& let Some(walked) =
+				stop_and_walk(sampler.pid, self.0, &mut sampler.window, frames, CAPTURE_ANSWER, &text)
+		{
+			return Capture { depth: walked.depth, note: walked.scanned.then(|| SCANNED.to_owned()) };
 		}
 		let task = Task::read(self.0);
 		let mut note = task.describe(deaf);
@@ -864,7 +860,11 @@ fn returns_into(
 	record
 		.checked_add(size_of::<usize>())
 		.and_then(&mut *read)
-		.is_some_and(|ret| text.iter().any(|range| range.contains(&(ret & ADDRESS_BITS))))
+		.is_some_and(|ret| {
+			text
+				.iter()
+				.any(|range| range.contains(&(ret & ADDRESS_BITS)))
+		})
 }
 
 /// [`super::symbol`] for Linux and Android: the module and offset by
@@ -1194,9 +1194,16 @@ mod tests {
 
 	#[test]
 	fn the_kernels_files_parse() {
-		assert_eq!(stat_state("4242 (tern (ui) ) D 1 4242 0"), Some('D'), "a name holds ( ) and spaces");
+		assert_eq!(
+			stat_state("4242 (tern (ui) ) D 1 4242 0"),
+			Some('D'),
+			"a name holds ( ) and spaces"
+		);
 		assert_eq!(wait_channel("0\n"), None, "0: not waiting");
-		assert_eq!(wait_channel("dma_fence_default_wait\n").as_deref(), Some("dma_fence_default_wait"));
+		assert_eq!(
+			wait_channel("dma_fence_default_wait\n").as_deref(),
+			Some("dma_fence_default_wait")
+		);
 		assert_eq!(Syscall::parse("running\n"), Some(Syscall::Running));
 		assert_eq!(
 			Syscall::parse("-1 0x7ffc1000 0x7f001234\n"),
@@ -1204,7 +1211,12 @@ mod tests {
 		);
 		assert_eq!(
 			Syscall::parse("16 0x9 0xc0186444 0x7ffc2000 0x0 0x0 0x0 0x7ffc1000 0x7f001234\n"),
-			Some(Syscall::Waiting { number: 16, arg1: 0xc018_6444, sp: 0x7ffc_1000, pc: 0x7f00_1234 })
+			Some(Syscall::Waiting {
+				number: 16,
+				arg1:   0xc018_6444,
+				sp:     0x7ffc_1000,
+				pc:     0x7f00_1234,
+			})
 		);
 		assert_eq!(Syscall::parse("16 0x9 0xc0186444"), None, "cut short");
 	}
@@ -1223,8 +1235,8 @@ mod tests {
 		};
 		assert_eq!(
 			task.describe(false),
-			"not stopped in time; kernel: state D (uninterruptible), wchan i915_gem_wait_ioctl, ioctl \
-			 0xc010646c"
+			"not stopped in time; kernel: state D (uninterruptible), wchan i915_gem_wait_ioctl, \
+			 ioctl 0xc010646c"
 		);
 		assert_eq!(task.user(), Some((0x7f00_1234, 0x7ffc_1000)));
 		let running = Task { state: Some('R'), syscall: Some(Syscall::Running), ..Task::default() };

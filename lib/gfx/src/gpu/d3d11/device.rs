@@ -937,7 +937,8 @@ mod tests {
 			Uses::SAMPLED | Uses::COPY_DST,
 		));
 		let texel = TextureWrite { at: [0; 2], size: [1, 1], layer: 0, mip: 0, stride: 1 };
-		let word = |value: u32| move |bytes: &mut [u8]| bytes[..4].copy_from_slice(&value.to_le_bytes());
+		let word =
+			|value: u32| move |bytes: &mut [u8]| bytes[..4].copy_from_slice(&value.to_le_bytes());
 		assert!(red.write(4, word(10)));
 		assert!(green.write(16, word(20)));
 		device.write_texture(&alpha, &texel, &[40]);

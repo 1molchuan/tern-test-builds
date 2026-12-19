@@ -106,7 +106,7 @@ const fn blank_font() -> [u8; 180] {
 	let head = TABLES[0].1 as usize;
 	put(&mut font, head, &0x0001_0000u32.to_be_bytes());
 	put(&mut font, head + 4, &0x0001_0000u32.to_be_bytes());
-	put(&mut font, head + 12, &0x5F0F_3CF5u32.to_be_bytes());
+	put(&mut font, head + 12, &0x5f0f_3cf5u32.to_be_bytes());
 	put(&mut font, head + 18, &UPEM.to_be_bytes());
 	put(&mut font, head + 48, &2i16.to_be_bytes());
 	// hhea 1.0: ascent, descent, the widest advance, a vertical caret
@@ -135,7 +135,7 @@ const fn blank_font() -> [u8; 180] {
 		put(&mut font, record + 12, &len.to_be_bytes());
 		table += 1;
 	}
-	let adjustment = 0xB1B0_AFBAu32.wrapping_sub(checksum(&font, 0, 180));
+	let adjustment = 0xb1b0_afbau32.wrapping_sub(checksum(&font, 0, 180));
 	put(&mut font, head + 8, &adjustment.to_be_bytes());
 	font
 }
@@ -1755,7 +1755,7 @@ impl FontSystem {
 		Resolved {
 			face,
 			synthetic: style.slanted() && !self.faces[face as usize].italic,
-			weight:    style.weight,
+			weight: style.weight,
 		}
 	}
 

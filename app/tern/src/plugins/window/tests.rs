@@ -319,10 +319,11 @@ fn event_bursts_yield_between_polls_and_arrive_in_order() {
 	}
 	assert_eq!(heard.raw_len(), 0);
 	let titles: Vec<String> = (0..=2 * READY_BATCH).map(|n| n.to_string()).collect();
-	app.session
-		.plugin
-		.events
-		.extend(titles.iter().map(|title| Event::Title { pane, title: title.clone() }));
+	app.session.plugin.events.extend(
+		titles
+			.iter()
+			.map(|title| Event::Title { pane, title: title.clone() }),
+	);
 
 	assert!(poll(&mut app).is_some(), "the rest asks for the next poll at once");
 	assert_eq!(heard.raw_len(), READY_BATCH, "one turn of events per poll");

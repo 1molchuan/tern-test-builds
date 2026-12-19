@@ -89,7 +89,10 @@ impl Upload {
 		let Staged { bytes, .. } = &mut *staged;
 		if end > bytes.len() {
 			bytes.try_reserve(end - bytes.len()).map_err(|_| {
-				Error::OutOfMemory(stencil_i18n::tr!("error.stream_upload_bytes", end = end.to_string()))
+				Error::OutOfMemory(stencil_i18n::tr!(
+					"error.stream_upload_bytes",
+					end = end.to_string()
+				))
 			})?;
 			bytes.resize(end, 0);
 		}

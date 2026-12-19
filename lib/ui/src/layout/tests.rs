@@ -2082,7 +2082,13 @@ fn a_wide_flex_row_with_every_item_changed_matches_a_fresh_layout() {
 		}
 	};
 	let (_, nodes, laid_out) = relayout(css, build, rename);
-	assert!(nodes[2..].iter().step_by(2).all(|item| laid_out.contains(item)), "{laid_out:?}");
+	assert!(
+		nodes[2..]
+			.iter()
+			.step_by(2)
+			.all(|item| laid_out.contains(item)),
+		"{laid_out:?}"
+	);
 	// One item moves to the other row as they all change.
 	let (d, nodes, _) = relayout(css, build, |d, nodes| {
 		rename(d, nodes);

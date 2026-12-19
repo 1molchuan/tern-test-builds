@@ -197,17 +197,17 @@ pub(super) struct Immediate {
 /// What a replay has set for the pass being replayed.
 #[derive(Default)]
 struct State<'a> {
-	pass:      Option<&'a Begin>,
-	pipeline:  Option<&'a Pipeline>,
+	pass:     Option<&'a Begin>,
+	pipeline: Option<&'a Pipeline>,
 	/// The vertex buffer and offset of each slot.
-	vertex:    [Option<(&'a Buffer, u32)>; MAX_VERTEX_BUFFERS],
+	vertex:   [Option<(&'a Buffer, u32)>; MAX_VERTEX_BUFFERS],
 	/// Slots to set again before the next draw.
-	dirty:     u8,
+	dirty:    u8,
 	/// The index buffer.
-	index:     Option<&'a Buffer>,
+	index:    Option<&'a Buffer>,
 	/// Per stage (vertex, fragment): one past the last resource register
 	/// set in the pass.
-	views:     [u32; 2],
+	views:    [u32; 2],
 }
 
 impl Immediate {
