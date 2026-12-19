@@ -505,7 +505,8 @@ fn page_find(app: &mut Tern, id: u64, backwards: Option<bool>) -> bool {
 /// ↑ (`up`) or ↓ on the phone's bar: an older or newer match in
 /// scrollback, the previous or next one on a page.
 fn step_up(app: &mut Tern, up: bool) {
-	match app.find.pane {
+	let pane = app.find.pane;
+	match pane {
 		Some(id) if page_find(app, id, Some(up)) => {},
 		Some(_) => step(app, up),
 		None => {},
@@ -556,7 +557,7 @@ fn show_page(app: &mut Tern) {
 	let text = match (count, current) {
 		(Some(0), _) => tr!("stage.find.no_matches").into_owned(),
 		(Some(n), Some(i)) => format!("{i}{}", tr!("stage.find.of_total", count = n)),
-		(Some(n), None) => tr!("stage.find.matches", count = n).into_owned(),
+		(Some(n), None) => tr!("stage.find.matches", count = n),
 		(None, _) => String::new(),
 	};
 	let root = app.find.bar().nodes().root;

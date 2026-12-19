@@ -608,7 +608,8 @@ fn start_at_login(app: &mut Tern, sw: NodeId, label: String, on: bool) {
 		app.ui.set_attr(sw, "disabled", "true");
 	}
 	let (tx, rx) = flume::bounded(1);
-	let wake = app.ui.receive(sw, rx, move |doc, done| {
+	let shown = label.clone();
+	let wake = app.ui.receive(sw, rx, move |doc, done: Result<(), stencil_platform::AgentError>| {
 		doc.remove_attr(sw, "disabled");
 		let Err(error) = done else {
 			tracing::info!(on, "start at login changed");
@@ -617,7 +618,7 @@ fn start_at_login(app: &mut Tern, sw: NodeId, label: String, on: bool) {
 		tracing::warn!(on, error = %error, "cannot change whether Tern starts at login");
 		doc.patch_component::<Switch>(
 			sw,
-			Switch::default().checked(!on).aria_label(label.clone()),
+			Switch::default().checked(!on).aria_label(shown.clone()),
 		);
 		let title = if on {
 			stencil_i18n::tr!("prefs.pages.could_not_start_tern_at_login")

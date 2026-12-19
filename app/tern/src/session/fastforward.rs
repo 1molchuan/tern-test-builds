@@ -132,7 +132,7 @@ impl super::Session {
 					self.git.refresh(&root);
 					self.out.toasts.push(super::Toast {
 						level: ToastLevel::Info,
-						text:  tr!("git.fast_forward.moved", branch = &branch, count = commits).into_owned(),
+						text:  tr!("git.fast_forward.moved", branch = &branch, count = commits),
 						sub:   name,
 						pane:  None,
 					});
@@ -143,8 +143,8 @@ impl super::Session {
 						self.fast_forward.told.insert(root, key);
 						self.out.toasts.push(super::Toast {
 							level: ToastLevel::Info,
-							text:  tr!("git.fast_forward.diverged", branch = &branch).into_owned(),
-							sub:   tr!("git.fast_forward.diverged_sub", name = &name).into_owned(),
+							text:  tr!("git.fast_forward.diverged", branch = &branch),
+							sub:   tr!("git.fast_forward.diverged_sub", name = &name),
 							pane:  None,
 						});
 						changed = true;

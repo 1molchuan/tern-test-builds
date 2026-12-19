@@ -157,7 +157,6 @@ pub(super) fn snapshot(app: &Tern) -> UpdateState {
 			"core.update_view.go_back_to_value1",
 			value1 = stencil_i18n::Arg::display(&release.version)
 		)
-		.into_owned()
 	});
 	UpdateState { show, restart, title, busy, label, tone, icon, words, progress, back }
 }
@@ -462,7 +461,6 @@ fn skipping(skipped: &Release) -> String {
 		"core.update_view.skipping_value1_which_you_went_back_from",
 		value1 = stencil_i18n::Arg::display(&skipped.label())
 	)
-	.into_owned()
 }
 
 /// Restart Tern: quits this window (unsaved text journaled, programs left

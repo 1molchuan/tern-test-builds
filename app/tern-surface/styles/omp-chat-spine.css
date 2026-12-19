@@ -19,14 +19,14 @@
 	@scope (.sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
 		/* ---------- column and rail: --sp-col is the column's width, --sp-measure the prose's (Tern's Chat width:
 		   Standard here, .sf-width-wide and .sf-width-full on the regions widen both) */
-		/* --sp-sheet is the pane's color made opaque: the paper of the flat panels (overlays,
-		   pickers, prefs). Under Glass or Clear material the pane's --bg-3 is translucent, and a
+		/* --sp-sheet is the pane's opaque color (--bg-3 is --tv-bg at the material's alpha): the
+		   paper of the flat panels (overlays, pickers, prefs). Under Glass or Clear material the pane's --bg-3 is translucent, and a
 		   panel that is paper without glass must still hide the transcript under it; inside a
 		   panel --bg-3 rebinds to it, so the knockouts drawn in --bg-3 match the paper. */
 		:scope {
 			--sp-col: 920px;
 			--sp-measure: 760px;
-			--sp-sheet: rgb(from var(--bg-3) r g b/1);
+			--sp-sheet: var(--tv-bg);
 		}
 		:scope.sf-width-wide {
 			--sp-col: 1240px;
