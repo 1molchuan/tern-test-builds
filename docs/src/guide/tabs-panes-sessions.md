@@ -56,7 +56,13 @@ Scrolling › Three-finger swipes does the same by swiping down.
 | Move a divider | ⌃⌘ and an arrow (Alt+Shift and an arrow) |
 | Move the block | ⌥⇧⌘ and an arrow (Ctrl+Alt+Shift+Home/End/PgUp/PgDn) |
 | **Zoom block** | ⇧⌘↩ (Ctrl+Shift+R) |
+| **Broadcast input** | ⌃⌘B (Ctrl+Alt+Shift+B) |
 | **Even out splits** | ⌃⌘= (Alt+Shift+=) |
+
+**Broadcast input** sends what you type or paste in one terminal to every
+visible terminal in the tab. Look for the broadcast icon on each terminal
+before you type. Agent chats and other blocks don’t receive the input.
+Run the command again or switch tabs to stop broadcasting.
 
 Blocks that place themselves (a new agent, a page or file opened beside,
 a parked pane brought back, a block dropped onto a tab or moved there

@@ -1,0 +1,25 @@
+# Broadcast input: two shells side by side, a line typed once into the left one runs in both;
+# each terminal it reaches wears the broadcast chip in its top-right corner. Turned off, typing
+# stays in the focused shell and the chips go.
+split right
+ready
+focus left
+palette "Broadcast input"
+key Enter
+wait 300
+type "echo broadcast-ok"
+key Enter
+finished
+expect "broadcast-ok"
+focus right
+expect "broadcast-ok"
+focus left
+wait 300
+shot broadcast-input
+palette "Broadcast input"
+key Enter
+type "echo left-only"
+key Enter
+finished
+wait 300
+shot broadcast-input-off

@@ -1254,6 +1254,7 @@ const fn topic(command: Command) -> usize {
 		| Command::SplitDown
 		| Command::ClosePane
 		| Command::Zoom
+		| Command::BroadcastInput
 		| Command::Equalize
 		| Command::GrowPane
 		| Command::ShrinkPane

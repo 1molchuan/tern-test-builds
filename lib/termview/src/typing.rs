@@ -155,11 +155,41 @@ impl Grid {
 	/// the live end ([`Grid::send_typed`]), the echo predictor takes them as
 	/// a keystroke it can't guess, and the cursor stops blinking.
 	pub fn type_bytes(&mut self, ui: &mut Document, term: &mut Terminal, bytes: &[u8]) {
-		self
-			.typing
-			.predict
-			.key(predict::Stroke::Other, term.screen(), ui.now);
-		self.send_typed(ui, term, false, |term| term.write(bytes));
+		self.type_stroke(ui, term, predict::Stroke::Other, false, |term| term.write(bytes));
+	}
+
+	/// A key forwarded from another grid. Encode it for this program, not
+	/// the one that has focus, without firing the host's input hooks again.
+	pub fn type_key(
+		&mut self,
+		ui: &mut Document,
+		term: &mut Terminal,
+		key: TermKey,
+		mods: Mods,
+		base: Option<char>,
+	) {
+		// Shift+←/→ at a prompt selects here as it does where it was typed.
+		if mods == Mods::SHIFT
+			&& matches!(key, TermKey::Left | TermKey::Right)
+			&& self.typing.shift_arrow(term, key)
+		{
+			self.draw(ui, term);
+			return;
+		}
+		let sending = key == TermKey::Enter && mods == Mods::EMPTY;
+		self.type_stroke(ui, term, stroke(key, mods), sending, |term| send_key(term, key, mods, base));
+	}
+
+	fn type_stroke(
+		&mut self,
+		ui: &mut Document,
+		term: &mut Terminal,
+		stroke: predict::Stroke,
+		sending: bool,
+		send: impl FnOnce(&mut Terminal),
+	) {
+		self.typing.predict.key(stroke, term.screen(), ui.now);
+		self.send_typed(ui, term, sending, send);
 		self.cursor.epoch = ui.now;
 		self.draw(ui, term);
 		self.blink(ui, false);
@@ -220,7 +250,7 @@ impl Held {
 	const fn sending(&self) -> Sending<'_> {
 		match self {
 			Self::Text(text) => Sending::Text(text.as_str()),
-			Self::Key { key, mods, .. } => Sending::Key(*key, *mods),
+			Self::Key { key, mods, base } => Sending::Key(*key, *mods, *base),
 		}
 	}
 }
@@ -232,21 +262,21 @@ fn signals(key: TermKey, mods: Mods) -> bool {
 	mods == Mods::CTRL && matches!(key, TermKey::Char('c' | 'd' | 'z' | '\\'))
 }
 
-/// Takes `input` (a key's US key `base`) for grid `root`'s program before it
+/// Takes `input` for grid `root`'s program before it
 /// goes: holds it while the grid holds anything (so it never overtakes what
 /// waits) or the host holds it ([`TermPolicy::holds`]); Ctrl+C over held
 /// typing discards it. A paste and the other keys that signal go on, after
 /// what was held ([`release_held`]). True when it does not go on now.
-fn hold(doc: &mut Document, root: NodeId, input: Sending<'_>, base: Option<char>) -> bool {
+fn hold(doc: &mut Document, root: NodeId, input: Sending<'_>) -> bool {
 	let holding = doc.state::<GridNode>(root).is_some_and(|n| n.grid.holds());
 	match input {
-		Sending::Key(TermKey::Char('c'), Mods::CTRL) if holding => {
+		Sending::Key(TermKey::Char('c'), Mods::CTRL, _) if holding => {
 			if let Some(node) = doc.state_mut::<GridNode>(root) {
 				node.grid.typing.held.clear();
 			}
 			return true;
 		},
-		Sending::Key(key, mods) if signals(key, mods) => {
+		Sending::Key(key, mods, _) if signals(key, mods) => {
 			release_held(doc, root);
 			return false;
 		},
@@ -273,7 +303,7 @@ fn hold(doc: &mut Document, root: NodeId, input: Sending<'_>, base: Option<char>
 			Some(Held::Text(line)) => line.push_str(text),
 			_ => held.push_back(Held::Text(text.to_owned())),
 		},
-		Sending::Key(key, mods) => held.push_back(Held::Key { key, mods, base }),
+		Sending::Key(key, mods, base) => held.push_back(Held::Key { key, mods, base }),
 		Sending::Paste(_) => {},
 	}
 	true
@@ -420,24 +450,30 @@ pub fn keydown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 		});
 		let kitty = term.screen().key_flags() != 0;
 		let p = press(grid.options.keyboard, &pressed, composing, option, kitty);
-		computed_press = Some(if pages || term.screen().at_prompt() {
-			page_scrollback(p)
-		} else {
-			p
+		let p = if pages || term.screen().at_prompt() { page_scrollback(p) } else { p };
+		// On the alternate screen this goes to the program too, through
+		// the same host policy as any other key.
+		computed_press = Some(match p {
+			Press::Page(dir) if term.screen().alt_screen() => {
+				let key = if dir > 0 { TermKey::PageUp } else { TermKey::PageDown };
+				Press::Send(key, Mods::SHIFT)
+			},
+			_ => p,
 		});
 	});
 	let Some(press) = computed_press else {
 		return;
 	};
 	if let Press::Send(key, mods) = press {
-		if hold(doc, root, Sending::Key(key, mods), pressed.us_char()) {
+		let sending = Sending::Key(key, mods, pressed.us_char());
+		if hold(doc, root, sending) {
 			ev.prevent();
 			ev.stop();
 			show_held(doc, root);
 			return;
 		}
 		if let Some(f) = policy(doc, root).sending.as_ref() {
-			f(doc, root, Sending::Key(key, mods));
+			f(doc, root, sending);
 		}
 	}
 	let typed = !matches!(press, Press::Copy);
@@ -471,18 +507,8 @@ pub fn keydown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 			},
 			Press::Page(dir) => {
 				if let Some(term) = term.as_deref_mut() {
-					let screen = term.screen();
-					if screen.alt_screen() {
-						let code = if dir > 0 {
-							TermKey::PageUp
-						} else {
-							TermKey::PageDown
-						};
-						send_key(term, code, Mods::SHIFT, None);
-					} else {
-						let page = i32::from(screen.rows().saturating_sub(1).max(1));
-						grid.scroll_by(ui, term, dir * page);
-					}
+					let page = i32::from(term.screen().rows().saturating_sub(1).max(1));
+					grid.scroll_by(ui, term, dir * page);
 				}
 			},
 		}
@@ -539,7 +565,7 @@ pub fn input(doc: &mut Document, root: NodeId, ev: &Event) {
 	};
 	// Before the host's own editing: text typed while something is held
 	// waits behind it.
-	if hold(doc, root, sending, None) {
+	if hold(doc, root, sending) {
 		show_held(doc, root);
 		return;
 	}

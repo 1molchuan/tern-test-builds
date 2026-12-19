@@ -42,6 +42,10 @@ versions (`src/changelog.rs`).
 - A finished reply in agent chats has Copy, output speed, the time it finished, and cache use and time to first output on hover
 - Antigravity chats start new sessions on the model saved in its settings, offer a settings button for extras such as Planner and Worker, and list skill commands without duplicates
 
+#### Tabs
+
+- **Broadcast input**: ⌃⌘B (Ctrl+Alt+Shift+B) sends what you type or paste in one terminal to every terminal showing in the tab; switching tabs ends it
+
 ### Changed
 
 - Scrolling long lists, documents and transcripts takes a fraction of the CPU it did

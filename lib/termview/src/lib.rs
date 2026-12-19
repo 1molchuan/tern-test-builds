@@ -655,8 +655,9 @@ pub enum Sending<'a> {
 	/// Text an input method committed going as a paste
 	/// ([`TermPolicy::custom_paste`] / [`TermAction::Paste`]).
 	Paste(&'a str),
-	/// A key with its modifiers, encoded for the program.
-	Key(TermKey, Mods),
+	/// A key with its modifiers and US layout key, so another terminal can
+	/// encode it in its own keyboard mode ([`Grid::type_key`]).
+	Key(TermKey, Mods, Option<char>),
 }
 
 /// A context-menu request on a grid ([`TermAction::Menu`]).

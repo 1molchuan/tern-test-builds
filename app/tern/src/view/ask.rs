@@ -108,13 +108,12 @@ enum Ask {
 		/// Opens it.
 		open: Box<dyn FnOnce(&mut Tern)>,
 	},
-	/// A paste into pane `pane`: button `i` pastes `choices[i]`, with
-	/// `flavors`.
+	/// A paste into the focused pane and, while it broadcasts, the other
+	/// terminals of its tab ([`paste_all`]).
 	Paste {
-		/// The pane.
-		pane:    u64,
-		/// What each button but Cancel pastes.
-		choices: Vec<String>,
+		/// Each pane with its paste as [`paste::prepare`] left it, the
+		/// focused pane first.
+		pastes:  Vec<(u64, Paste)>,
 		/// The clipboard's other flavors ([`Tern::paste_into`]).
 		flavors: Vec<(String, Vec<u8>)>,
 	},
@@ -259,41 +258,43 @@ pub fn hyperlink(app: &mut Tern, url: &str, open: impl FnOnce(&mut Tern) + 'stat
 /// Pastes the clipboard's `text` (and its other `flavors`,
 /// [`Tern::paste_into`]) into pane `pane` through
 /// [`Settings::paste`](crate::settings::Settings::paste), confirming what
-/// [`paste::prepare`] holds back.
+/// [`paste::prepare`] holds back. While the tab broadcasts input, the text
+/// goes to its other shown terminals too, each prepared for its own
+/// program; one question covers them all, asking what the riskiest asks.
 pub fn paste(app: &mut Tern, pane: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
-	let Some(screen) = app
-		.session
-		.pane(pane)
-		.and_then(|p| p.term.as_ref())
-		.map(|t| t.screen())
-	else {
+	let actions = &app.session.settings.paste;
+	let pastes: Vec<(u64, Paste)> = std::iter::once(pane)
+		.chain(super::broadcast::peers(app, pane))
+		.filter_map(|id| {
+			let screen = app.session.pane(id)?.term.as_ref()?.screen();
+			let target = Target { at_prompt: screen.at_prompt(), bracketed: screen.bracketed_paste() };
+			Some((id, paste::prepare(text, actions, target)))
+		})
+		.collect();
+	let (message, detail, buttons) = if pastes
+		.iter()
+		.any(|(_, p)| matches!(p, Paste::Dangerous { .. }))
+	{
+		(
+			tr!("stage.ask.the_text_to_paste_holds_control_codes"),
+			tr!("stage.ask.a_program_that_does_not_expect_them"),
+			vec![
+				tr!("stage.ask.sanitize_and_paste"),
+				tr!("stage.ask.paste_anyway"),
+				tr!("stage.ask.cancel"),
+			],
+		)
+	} else if pastes.iter().any(|(_, p)| matches!(p, Paste::Large(_))) {
+		(
+			tr!("stage.ask.the_text_to_paste_is_very_large"),
+			tr!("stage.ask.pasting_this_much_into_a_shell_can"),
+			vec![tr!("stage.ask.paste"), tr!("stage.ask.cancel")],
+		)
+	} else {
+		paste_all(app, pastes, flavors, 0);
 		return;
 	};
-	let target = Target { at_prompt: screen.at_prompt(), bracketed: screen.bracketed_paste() };
-	let (message, detail, buttons, choices) =
-		match paste::prepare(text, &app.session.settings.paste, target) {
-			Paste::Ready(text) => {
-				app.paste_into(pane, &text, flavors);
-				return;
-			},
-			Paste::Dangerous { text, sanitized } => (
-				tr!("stage.ask.the_text_to_paste_holds_control_codes"),
-				tr!("stage.ask.a_program_that_does_not_expect_them"),
-				vec![
-					tr!("stage.ask.sanitize_and_paste"),
-					tr!("stage.ask.paste_anyway"),
-					tr!("stage.ask.cancel"),
-				],
-				vec![sanitized, text],
-			),
-			Paste::Large(text) => (
-				tr!("stage.ask.the_text_to_paste_is_very_large"),
-				tr!("stage.ask.pasting_this_much_into_a_shell_can"),
-				vec![tr!("stage.ask.paste"), tr!("stage.ask.cancel")],
-				vec![text],
-			),
-		};
-	let cancel = choices.len();
+	let cancel = buttons.len() - 1;
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(tr!("stage.ask.allow_paste").into_owned()),
@@ -304,7 +305,38 @@ pub fn paste(app: &mut Tern, pane: u64, text: &str, flavors: Vec<(String, Vec<u8
 		cancel:   Some(cancel),
 		checkbox: None,
 	};
-	ask(app, question, Ask::Paste { pane, choices, flavors });
+	ask(app, question, Ask::Paste { pastes, flavors });
+}
+
+/// The buttons before Cancel that a paste question about `pastes` shows
+/// ([`paste`]): Sanitize and Paste anyway, or Paste.
+fn paste_choices(pastes: &[(u64, Paste)]) -> usize {
+	if pastes.iter().any(|(_, p)| matches!(p, Paste::Dangerous { .. })) { 2 } else { 1 }
+}
+
+/// Pastes each of `pastes` into its pane, `button` choosing a dangerous
+/// one's sanitized text (0) or its text as it is. The focused pane, first,
+/// alone takes the clipboard's other `flavors`; a pane left with nothing
+/// to paste gets nothing.
+fn paste_all(
+	app: &mut Tern,
+	pastes: Vec<(u64, Paste)>,
+	flavors: Vec<(String, Vec<u8>)>,
+	button: usize,
+) {
+	let mut flavors = Some(flavors);
+	for (id, prepared) in pastes {
+		let text = match prepared {
+			Paste::Ready(text) | Paste::Large(text) => text,
+			Paste::Dangerous { sanitized, .. } if button == 0 => sanitized,
+			Paste::Dangerous { text, .. } => text,
+		};
+		let rest = flavors.take();
+		if text.is_empty() && rest.is_none() {
+			continue;
+		}
+		app.paste_into(id, &text, rest.unwrap_or_default());
+	}
 }
 
 /// Asks whether to quit `targets` (id, name) on host `host`, or with
@@ -916,8 +948,8 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 		},
 		Ask::Link { open, .. } if button == 0 => open(app),
 		Ask::Link { url, .. } if button == 1 => app.ui.copy(url),
-		Ask::Paste { pane, mut choices, flavors } if button < choices.len() => {
-			app.paste_into(pane, &choices.swap_remove(button), flavors);
+		Ask::Paste { pastes, flavors } if button < paste_choices(&pastes) => {
+			paste_all(app, pastes, flavors, button);
 		},
 		Ask::Quit { host, targets, force } => {
 			let signal = match (force, button) {

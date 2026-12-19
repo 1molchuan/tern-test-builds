@@ -846,7 +846,7 @@ fn held_typing_draws_at_the_cursor_and_reaches_the_program_in_order() {
 		holds: Some(Rc::new(move |_, _, input| match holds_hook.get() {
 			Holds::Nothing => false,
 			Holds::All => true,
-			Holds::Return => matches!(input, Sending::Key(TermKey::Enter, _)),
+			Holds::Return => matches!(input, Sending::Key(TermKey::Enter, ..)),
 		})),
 		..TermPolicy::default()
 	});

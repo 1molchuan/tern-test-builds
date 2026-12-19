@@ -302,6 +302,10 @@ pub enum Command {
 	/// Zoom the focused pane or restore it.
 	#[key(label = "core.commands.zoom", icon = Icon::Expand)]
 	Zoom,
+	/// Send what is typed or pasted into the focused terminal to the shown
+	/// tab's other terminals too, or stop ([`super::broadcast`]).
+	#[key(label = "core.commands.broadcast_input", icon = Icon::Broadcast)]
+	BroadcastInput,
 	/// Even out the active tab's splits.
 	#[key(label = "core.commands.equalize", icon = Icon::Split)]
 	Equalize,
@@ -1595,6 +1599,7 @@ impl Command {
 			}
 		}
 		match self {
+			Self::BroadcastInput => super::broadcast::available(app),
 			// The outline and the forms edit the text in place.
 			Self::Save | Self::SaveAs | Self::Revert => file.is_some_and(|b| {
 				b.mode.is_text()
@@ -2178,6 +2183,11 @@ impl Command {
 					super::guard::close_or_window(app, tab);
 				}
 				return;
+			},
+			Self::BroadcastInput => {
+				if super::broadcast::available(app) {
+					app.session.toggle_broadcast();
+				}
 			},
 			Self::Zoom => {
 				if super::pip::focused(app) {

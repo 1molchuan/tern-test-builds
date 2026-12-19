@@ -104,6 +104,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `split_down` | Split down | ⇧⌘D | Ctrl+Shift+O | |
 | `close_pane` | Close block | ⌘W | Ctrl+Shift+W | Destructive (palette tints it) |
 | `zoom` | Zoom block | ⇧⌘⏎ | Ctrl+Shift+R | |
+| `broadcast_input` | Broadcast input | ⌃⌘B | Ctrl+Alt+Shift+B | |
 | `equalize` | Even out splits | ⌃⌘= | Alt+Shift+= | |
 | `grow_pane` | Grow block | | | Grows the focused block within the split holding it, a step at a time |
 | `shrink_pane` | Shrink block | | | |

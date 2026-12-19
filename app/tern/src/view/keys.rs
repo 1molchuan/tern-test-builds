@@ -893,6 +893,7 @@ const fn moves_stage(action: &Action) -> bool {
 					| Command::ShrinkPane
 					| Command::SizePane(_)
 					| Command::Zoom
+					| Command::BroadcastInput
 					| Command::MovePane(_)
 					| Command::NextLayout
 					| Command::Layout(_)
@@ -1725,16 +1726,7 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 				}
 				super::composer::send_kept(app, id);
 				super::composer::sent(app, id, tern_surface::EditSent::Other);
-				{
-					let Tern { ui, session, stage, .. } = app;
-					if let Some(handle) = stage.grid_handle(id) {
-						handle.with_term(ui, session.term_or_mirror_mut(id), |grid, doc, term| {
-							if let Some(term) = term {
-								grid.type_bytes(doc, term, &bytes);
-							}
-						});
-					}
-				}
+				super::broadcast::type_bytes(app, id, &bytes);
 				tabbar::typed(app);
 				super::summon::typed(app);
 				super::pip::typed(app, id);

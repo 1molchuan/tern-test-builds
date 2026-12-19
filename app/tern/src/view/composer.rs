@@ -568,7 +568,7 @@ pub fn sending(app: &mut Tern, id: u64, input: Sending<'_>) {
 	if sleeping(app, id) {
 		app.session.wake_pane(id);
 	}
-	if let Sending::Key(key, mods) = input
+	if let Sending::Key(key, mods, _) = input
 		&& let Some(pane) = app.session.pane_mut(id)
 		&& pane.agent.carly_turn
 		&& pane.agent.prompt.is_none()
@@ -579,7 +579,7 @@ pub fn sending(app: &mut Tern, id: u64, input: Sending<'_>) {
 	}
 	let sent = match input {
 		Sending::Text(text) => EditSent::Text(text),
-		Sending::Key(TermKey::Backspace, mods) if mods == Mods::EMPTY => EditSent::Backspace,
+		Sending::Key(TermKey::Backspace, Mods::EMPTY, _) => EditSent::Backspace,
 		Sending::Key(..) | Sending::Paste(_) => EditSent::Other,
 	};
 	self::sent(app, id, sent);
@@ -738,7 +738,7 @@ impl Hold {
 		match self {
 			Self::Nothing => false,
 			Self::All => true,
-			Self::Return => matches!(input, Sending::Key(TermKey::Enter, _)),
+			Self::Return => matches!(input, Sending::Key(TermKey::Enter, ..)),
 		}
 	}
 }

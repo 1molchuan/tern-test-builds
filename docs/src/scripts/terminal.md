@@ -59,7 +59,7 @@ next command. `resize` here changes a pane, not the window's viewport: see
 [Control Commands](control.md) for `tern ctl resize W H`.
 
 State: `panes` gives terminal dimensions, `focused.id` identifies focus,
-`tabs` gives titles, pane counts, active and zoomed flags, and `decks` describes
+`tabs` gives titles, pane counts, active, zoomed and broadcast flags, and `decks` describes
 arrangement. `layout`, `palette`, `palette_scope`, `find` and `menu` reflect
 the corresponding UI.
 

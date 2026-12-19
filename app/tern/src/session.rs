@@ -307,6 +307,10 @@ pub struct Nav {
 	/// The tab shown at the last change (tab id), for
 	/// [`Self::show_previous_tab`].
 	shown_tab:    Option<u64>,
+	/// Typing in the shown tab's focused terminal goes to its other shown
+	/// terminals too ([`Session::toggle_broadcast`]); showing another tab
+	/// ends it.
+	broadcast:    bool,
 	/// The tab shown before it (tab id).
 	previous_tab: Option<u64>,
 	/// The panes focused, least recently first (the focused one last):
@@ -645,6 +649,7 @@ impl Session {
 				recent:       HashMap::new(),
 				visited:      Vec::new(),
 				shown_tab:    None,
+				broadcast:    false,
 				previous_tab: None,
 				focused:      Vec::new(),
 				closed:       Vec::new(),
@@ -1025,6 +1030,7 @@ impl Session {
 		}
 		let shown = self.tab().map(|t| t.id);
 		if shown != self.nav.shown_tab {
+			self.nav.broadcast = false;
 			if self.nav.shown_tab.is_some() {
 				self.nav.previous_tab = self.nav.shown_tab;
 			}
@@ -2871,6 +2877,18 @@ impl Session {
 			self.touch();
 		}
 		moved
+	}
+
+	/// Whether typing in the focused terminal goes to the shown tab's other
+	/// terminals too (`view::broadcast`).
+	pub const fn broadcasting(&self) -> bool {
+		self.nav.broadcast
+	}
+
+	/// Starts broadcasting input in the shown tab, or stops it.
+	pub fn toggle_broadcast(&mut self) {
+		self.nav.broadcast = !self.nav.broadcast;
+		self.touch();
 	}
 
 	/// Zooms the focused pane to fill its tab, or back (a focused `PiP`

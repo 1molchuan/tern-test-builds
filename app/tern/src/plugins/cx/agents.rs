@@ -1202,9 +1202,9 @@ mod tests {
 		assert!(!report(&mut app, b"\x1b]9;4;0\x07"), "an idle report before acceptance");
 		assert!(report(&mut app, b"\x1b]9;4;3\x07"), "Carly's prompt glows while it works");
 		grid_sending(&mut app, id, Sending::Text("try again"));
-		grid_sending(&mut app, id, Sending::Key(Key::Enter, Mods::SHIFT));
+		grid_sending(&mut app, id, Sending::Key(Key::Enter, Mods::SHIFT, None));
 		assert!(app.session.pane(id).expect("agent").carly_working(), "drafting keeps the glow");
-		grid_sending(&mut app, id, Sending::Key(Key::Enter, Mods::EMPTY));
+		grid_sending(&mut app, id, Sending::Key(Key::Enter, Mods::EMPTY, None));
 		let pane = app.session.pane(id).expect("agent");
 		assert!(pane.working() && !pane.carly_working(), "the user's send takes over mid-turn");
 		assert!(!report(&mut app, b"\x1b]9;4;0\x07"));

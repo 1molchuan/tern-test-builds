@@ -612,6 +612,8 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("pc:ctrl+alt+shift+u", Action::Run(Command::ReopenClosedTab)),
 	("pc:ctrl+shift+r", Action::Run(Command::Zoom)),
 	("apple:shift+cmd+enter", Action::Run(Command::Zoom)),
+	("apple:ctrl+cmd+b", Action::Run(Command::BroadcastInput)),
+	("pc:ctrl+alt+shift+b", Action::Run(Command::BroadcastInput)),
 	("apple:ctrl+cmd+=", Action::Run(Command::Equalize)),
 	("pc:alt+shift+=", Action::Run(Command::Equalize)),
 	// In a browser block ⌘[ ⌘] go back and forward in its page, as in

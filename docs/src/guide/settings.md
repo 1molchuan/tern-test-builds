@@ -108,6 +108,7 @@ Keyboard shows the ones your keyboard and preset use.
 | **Close tab** | ⌥⌘W (Ctrl+Shift+Q) |
 | **Reopen closed tab** | ⌥⇧⌘T (Ctrl+Alt+Shift+U) |
 | **Zoom block** | ⇧⌘↩ (Ctrl+Shift+R) |
+| **Broadcast input** | ⌃⌘B (Ctrl+Alt+Shift+B) |
 | **Next tab**, **Previous tab** | ⇧⌘] ⇧⌘[ (Ctrl+Shift+→ Ctrl+Shift+←) |
 | Tab 1 to 9 | ⌘1…⌘9 (Ctrl+Shift+1…9) |
 | **Next block**, **Previous block** | ⌘] ⌘[ (Ctrl+Shift+] Ctrl+Shift+[) |

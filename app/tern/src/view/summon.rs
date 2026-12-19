@@ -338,7 +338,7 @@ pub fn peek(app: &mut Tern, pane: u64) -> bool {
 /// waited with a notification answers it ([`crate::needs::Needs::returned`]).
 pub fn sending(app: &mut Tern, id: u64, input: Sending<'_>) {
 	let submits = match input {
-		Sending::Key(key, _) => key == TermKey::Enter,
+		Sending::Key(key, ..) => key == TermKey::Enter,
 		Sending::Text(text) => text.contains(['\r', '\n']),
 		Sending::Paste(_) => false,
 	};

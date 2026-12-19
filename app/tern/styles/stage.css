@@ -802,8 +802,11 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	box-shadow: var(--pop-shadow);
 	-stencil-backdrop-sense: auto;
 	animation: tnRecIn 0.45s var(--out) both;
-	.tn-pane.secure & {
+	.tn-pane:is(.secure, .broadcast) & {
 		right: 52px;
+	}
+	.tn-pane.secure.broadcast & {
+		right: 92px;
 	}
 	.tn-rec-dot {
 		flex: none;
@@ -1072,6 +1075,57 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		.tn-secure-ring {
 			padding: 2px;
 		}
+	}
+}
+
+/* Broadcast input (view/broadcast.rs): every terminal typing reaches wears the same chip in its top-right
+   corner, the lock chip's frosted glass in ink (beside the lock while that shows). It is the one mark of the
+   state: no tint, ring or header label besides. A click ends the broadcast; only the chip takes the pointer. */
+.tn-bcast {
+	position: absolute;
+	top: 10px;
+	right: 12px;
+	z-index: 6;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	height: 32px;
+	border-radius: 10px;
+	zoom: var(--tn-zoom, 1);
+	color: var(--t2);
+	background: var(--pop-fill);
+	backdrop-filter: glass(frosted, var(--glass-tint));
+	box-shadow: var(--pop-shadow);
+	-stencil-backdrop-sense: auto;
+	visibility: hidden;
+	pointer-events: none;
+	opacity: 0;
+	transform: scale(0.6);
+	transition:
+		opacity 0.12s var(--ease),
+		transform 0.12s var(--ease),
+		color 0.15s var(--ease),
+		visibility 0s 0.12s;
+	.ico {
+		width: 16px;
+		height: 16px;
+	}
+	&:hover {
+		color: var(--t1);
+	}
+	.tn-pane.secure & {
+		right: 52px;
+	}
+	.tn-pane.broadcast & {
+		visibility: visible;
+		pointer-events: auto;
+		opacity: 1;
+		transform: none;
+		transition:
+			opacity 0.2s var(--ease),
+			transform 0.45s var(--out),
+			color 0.15s var(--ease);
 	}
 }
 

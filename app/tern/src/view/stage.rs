@@ -697,6 +697,9 @@ struct PaneView {
 	rec:       super::record::Pill,
 	/// `.tn-body`, which a ripple distorts.
 	inner:     NodeId,
+	/// A terminal's broadcast input mark (`.tn-bcast`), shown while typing
+	/// in the focused terminal reaches it ([`super::broadcast`]).
+	bcast:     Option<NodeId>,
 	/// What shows its body.
 	body:      BodyView,
 	/// Views of its program's surfaces.
@@ -1516,6 +1519,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	// The grid (or page, or file) first: the card and the veil stack over
 	// it.
 	let registered = factory.zip(app.session.pane(id));
+	let mut bcast = None;
 	let body = if let Some((factory, pane)) = registered {
 		let slots = super::block::Slots { body: inner, glyph, root: pane_root };
 		let mounted = factory.mount(super::block::MountCx {
@@ -1555,6 +1559,17 @@ fn mount_pane(app: &mut Tern, id: u64) {
 				<i:lock/>
 			</span>
 		);
+		// The broadcast input mark (`.tn-pane.broadcast`,
+		// [`super::broadcast`]): in the body, so it shows whether or not the
+		// pane wears its header. A click ends the broadcast; not focusable,
+		// so the keys stay with the grid.
+		bcast = Some(ui!(retain ui, inner =>
+			<span class="tn-bcast" role="button" aria-label={Command::BroadcastInput.label()}
+				on:pointerdown={|_, ev| ev.stop()}
+				on:click={|doc, _| super::defer(doc, |app| Command::BroadcastInput.run(app))}>
+				<i:broadcast/>
+			</span>
+		));
 		BodyView::Grid(grid, slot)
 	};
 	card_host(ui, inner);
@@ -1626,6 +1641,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		root: pane_root,
 		rec,
 		inner,
+		bcast,
 		body,
 		surfaces: super::surface::Views::default(),
 		crash: None,
@@ -2498,6 +2514,8 @@ fn sync(app: &mut Tern, change: Change) {
 				.is_some_and(|since| now - since >= super::inbox::RING_MS)
 		})
 		.collect();
+	// The panes typing in the focused terminal reaches, which wear the mark.
+	let broadcasting = super::broadcast::members(app);
 	let Tern { ui, session, stage, pip, recorder, .. } = app;
 	// The rows' room off the stage's foot, for what clears the home
 	// indicator, and the unfocused panes' wash (stage.css).
@@ -2622,6 +2640,14 @@ fn sync(app: &mut Tern, change: Change) {
 		}
 		let on = worn.focus == Some(view.id);
 		ui.toggle_class(view.root, "on", on);
+		let reached = broadcasting.contains(&view.id);
+		if ui.has_class(view.root, "broadcast") != reached {
+			ui.toggle_class(view.root, "broadcast", reached);
+			// Named with the chord that ends it, as it is now.
+			if reached && let Some(mark) = view.bcast {
+				ui.set_attr(mark, "title", Command::BroadcastInput.title());
+			}
+		}
 		ui.toggle_class(view.root, "glimpse", glimpsed);
 		ui.toggle_class(view.root, "summoned", summoned);
 		ui.toggle_class(view.root, "sheet", lying.is_some_and(|p| !p.tile));

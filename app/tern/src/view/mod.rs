@@ -57,6 +57,7 @@ pub mod banners;
 pub(crate) mod block;
 pub mod block_pill;
 pub mod board;
+mod broadcast;
 pub mod browser;
 pub mod bundled;
 pub mod canvas;
@@ -1688,8 +1689,8 @@ fn before_grid_send(doc: &mut Document, root: NodeId, input: Sending<'_>) {
 	});
 	// The summoned stack and the composer show what was sent themselves.
 	match input {
-		Sending::Key(key, mods) => {
-			defer_tracked(doc, move |app| grid_sending(app, id, Sending::Key(key, mods)))
+		Sending::Key(key, mods, base) => {
+			defer_tracked(doc, move |app| grid_sending(app, id, Sending::Key(key, mods, base)))
 		},
 		Sending::Text(text) => {
 			let text = text.to_owned();
@@ -1703,6 +1704,7 @@ fn before_grid_send(doc: &mut Document, root: NodeId, input: Sending<'_>) {
 }
 
 pub(crate) fn grid_sending(app: &mut Tern, id: u64, input: Sending<'_>) {
+	broadcast::typed(app, id, input);
 	needs::attend(app, id);
 	summon::sending(app, id, input);
 	composer::sending(app, id, input);

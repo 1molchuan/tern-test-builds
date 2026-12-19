@@ -2287,6 +2287,7 @@ impl Tern {
 					"panes": t.root.leaves().len(),
 					"active": i == s.nav.active,
 					"zoomed": t.zoomed,
+					"broadcast": i == s.nav.active && s.broadcasting(),
 					"busy": s.tab_busy(t),
 					"alert": alert(s.tab_alert(t)),
 				})
