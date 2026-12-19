@@ -3,11 +3,12 @@
 //! Tiles with horizontal tabs keep the band of the tab bar over the Files
 //! pane free (the lead's `--ft-free`, files-layout.css). While the pane
 //! shows a git checkout, its views sit there as a small segmented control
-//! (`.tb-fv`, files.css), right aligned a gap before the pane's edge,
-//! gliding with it: Files, Changes and Branches & tags (unless
-//! `file_tree.view_tabs` is off). A click on another view shows it; on the
-//! one shown, it hides the pane, and the control fades out of the band: the
-//! pane tools' Files toggle opens it again.
+//! (`.tb-fv`, files.css), right aligned a gap before where the pane's edge
+//! lands, fading in there as the pane slides in: Files, Changes and
+//! Branches & tags (unless `file_tree.view_tabs` is off). A click on
+//! another view shows it; on the one shown, it hides the pane, and the
+//! control fades out where it stands: the pane tools' Files toggle opens it
+//! again.
 //!
 //! Where the band has no room for it beside the session button's name, the
 //! name folds away and the button keeps its glyph (its name still its
@@ -28,7 +29,7 @@
 //! ```
 
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, ui};
+use stencil_ui::{NodeId, css::Length, ui};
 
 use super::{FilesTab, Tern};
 use crate::view::{tabbar, zoom};
@@ -54,6 +55,9 @@ pub struct Band {
 	fit:  Fit,
 	/// The session name's frame width last given (`--st-nm`, CSS px).
 	name: f32,
+	/// The lead's width without that frame last given (`--tb-lead-bare`,
+	/// viewport px).
+	bare: f32,
 }
 
 /// Whether the band beside the shown pane has room for the control.
@@ -176,6 +180,7 @@ pub fn fit(app: &mut Tern) {
 	if root == NodeId::default() {
 		return;
 	}
+	measure_lead(app);
 	let now_here = app.ui.rendered(root);
 	let mut now_fit = fit;
 	let zoom = zoom::factor(app);
@@ -187,9 +192,7 @@ pub fn fit(app: &mut Tern) {
 		if (px - app.tree.band.name).abs() > 0.01 {
 			app.tree.band.name = px;
 			let lead = tabbar::lead(app);
-			app.ui
-				.style(lead)
-				.var("--st-nm", stencil_ui::css::Length::Px(px));
+			app.ui.style(lead).var("--st-nm", Length::Px(px));
 		}
 	}
 	// Measured once the pane's room is the stage's (`sync_width`), not in
@@ -230,20 +233,44 @@ pub fn fit(app: &mut Tern) {
 	app.render();
 }
 
-/// The session button's name frame (`.nmw`, files-layout.css): the width
-/// it shows now and the name's own with its room, viewport px; `None` while
+/// Gives the band's room (files-layout.css) the lead's width from the last
+/// layout: `--tb-lead-w` as it stands, which tiles' tabs keep clear of the
+/// pane by, and `--tb-lead-bare` without the session name's frame, which a
+/// glide beside the sliding pane counts at its landing width instead. The
+/// name folds on its own spring meanwhile; a target measured from it each
+/// frame would restart the glide every frame.
+fn measure_lead(app: &mut Tern) {
+	let lead = tabbar::lead(app);
+	let w = app.ui.box_size(lead).w;
+	let name = name_frame(app).map_or(0.0, |frame| app.ui.box_size(frame).w);
+	app.ui.style(lead).var("--tb-lead-w", Length::Px(w));
+	// Lead and frame both move as the name folds: their difference only
+	// stands still within layout's rounding.
+	let bare = w - name;
+	if (bare - app.tree.band.bare).abs() > 0.25 {
+		app.tree.band.bare = bare;
+		app.ui.style(lead).var("--tb-lead-bare", Length::Px(bare));
+	}
+}
+
+/// The session button's name frame (`.nmw`, files-layout.css); `None` while
 /// the button is hidden (one session).
-fn session_name(app: &mut Tern) -> Option<(f32, f32)> {
+fn name_frame(app: &Tern) -> Option<NodeId> {
 	let bar = crate::view::sessions::bar(app);
 	if !app.ui.rendered(bar) {
 		return None;
 	}
-	let frame = app
-		.ui
+	app.ui
 		.children(bar)
 		.iter()
 		.copied()
-		.find(|&n| app.ui.has_class(n, "nmw"))?;
+		.find(|&n| app.ui.has_class(n, "nmw"))
+}
+
+/// The session button's name frame ([`name_frame`]): the width it shows now
+/// and the name's own with its room, viewport px.
+fn session_name(app: &mut Tern) -> Option<(f32, f32)> {
+	let frame = name_frame(app)?;
 	let name = app.ui.children(frame).first().copied()?;
 	let shown = app.ui.rect(frame).raw().w;
 	let full = app.ui.rect(name).raw().w + NAME_ROOM * zoom::factor(app);

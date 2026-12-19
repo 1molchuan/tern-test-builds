@@ -45,6 +45,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - The active tab highlight could move in slow motion when the tab strip shifted during a switch
+- Opening the Files pane no longer jerks the tabs left and snaps them back, nor slides the Files, Changes and Branches & tags buttons across the session button
 - Provider logos in AI usage cards drew too large and crowded the provider's name
 - PDFs saved from Chrome no longer lose most of their text in the PDF viewer, such as headings and paragraphs set in variable fonts
 - Transparent SVGs drawn for the other appearance, such as charts with dark labels in dark mode, show on the ground they were drawn for in the lightbox, file blocks and agent chats

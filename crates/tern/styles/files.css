@@ -1364,7 +1364,6 @@ html.lay-studio {
 	padding: 2px;
 	border-radius: 7px;
 	background: var(--fill-2);
-	transition: opacity 0.15s var(--ease);
 	&.out {
 		opacity: 0;
 		pointer-events: none;

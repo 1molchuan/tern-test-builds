@@ -562,11 +562,6 @@ enum TabbarAction {
 	EndMotion,
 }
 
-fn sync_lead_width(doc: &mut Document, lead: NodeId) {
-	let w = doc.box_size(lead).w;
-	doc.style(lead).var("--tb-lead-w", Length::Px(w));
-}
-
 /// Follows whether ⌥ or ⌘ alone is held (`keys::numbers`): the tabs show their
 /// numbers once it has stayed down for [`NUMBERS_MS`], and hide them (or
 /// never show them) as it ends.
@@ -874,7 +869,6 @@ pub fn mount(app: &mut Tern) {
 	// not the bar: float's strip filters its backdrop, which a root draws in
 	// the scene around it. The dock layout takes it off again ([`retain`]).
 	let mut inner = None;
-	let mut lead = None;
 	let mut tabs = None;
 	let mut add = None;
 	let mut add_icon = None;
@@ -882,7 +876,7 @@ pub fn mount(app: &mut Tern) {
 	let bar = ui!(retain ui, body =>
 		<nav id="tabbar" aria-label={stencil_i18n::tr!("core.tabbar.tabs")}>
 			<div ref={&mut inner} class="tb-in" retain="fragment">
-				<div ref={&mut lead} class="tb-lead"/>
+				<div class="tb-lead"/>
 				<div ref={&mut tabs} class="tb-tabs"/>
 				<button ref={&mut add} class="icon-btn tb-row tb-add" title={Command::NewTab.title()} aria-label={stencil_i18n::tr!("core.tabbar.new_tab")}
 					on:click={|doc, ev| {
@@ -931,15 +925,11 @@ pub fn mount(app: &mut Tern) {
 		</nav>
 	);
 	let inner = inner.expect("mounted tabbar inner");
-	let lead = lead.expect("mounted tabbar lead");
 	let tabs = tabs.expect("mounted tabbar tabs");
 	let add_btn = add.expect("mounted tabbar add");
 	let add_icon = stencil_icons::IconHandle { root: add_icon.expect("mounted tabbar add icon") };
 	let blocks = blocks.expect("mounted tabbar blocks");
 	tabrow::listen(ui, tabs);
-	// Tiles move the tabs clear of the Files pane by the room the lead's
-	// width leaves (`--tb-lead-w`, files.css).
-	ui.after_layout(lead, move |doc| sync_lead_width(doc, lead));
 	ui.on_action::<TabbarAction>(bar, |doc, act| {
 		let act = *act;
 		super::defer(doc, move |app| match act {
@@ -1184,8 +1174,6 @@ fn active_root(app: &Tern) -> Option<NodeId> {
 /// tabs overflow past its end: the horizontal layouts fade that edge.
 pub fn follow(app: &mut Tern) {
 	let _span = tracing::trace_span!("tabbar_follow").entered();
-	let lead = lead(app);
-	sync_lead_width(&mut app.ui, lead);
 	let reveal = match app.tabbar.reveal.take() {
 		Some(Reveal::Selection) => true,
 		Some(Reveal::Reflow(before)) => app.ui.layout_revision(app.tabbar.tabs) != before,

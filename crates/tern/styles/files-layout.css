@@ -7,26 +7,33 @@
 	}
 }
 /* The lead keeps its place; the session hairline ends the space its buttons
-   don't take. Its margin takes back the gap after it.
+   don't take, at the band's edge over the pane (--ft-edge, from the lead's
+   start). Its margin takes back the gap after it.
    The Files pane's views (.tb-fv, view/files/band.rs) end --fv-end before
    that hairline, at the pane's edge, in line with the pane header's tools:
-   right-aligned in the free band over the shown pane, gliding with it.
-   .tb-fv-at marks where they end, for band.rs to measure the room.
+   right-aligned in the free band over the shown pane. They stand where the
+   pane's edge lands and fade in and out there, never travelling over the
+   session button. .tb-fv-at marks where they end, for band.rs to measure
+   the room.
    Where only the session button's name stands in their way, it folds away
    (.st-icon), leaving the button its glyph; its frame (.nmw) is as wide as the
    name and its room (--st-nm, band.rs), so the fold glides from there to none
-   on the panes' spring, the glyph standing still. */
+   on the panes' spring, the glyph standing still. While the pane slides
+   (.ft-glide) the tabs glide on that spring too, toward the room left beside
+   the lead as it lands: its width without the name's frame (--tb-lead-bare,
+   band.rs) and the name's landing width (--st-nm-to). Fold and glide then add
+   up to one motion, where a room measured from the folding name each frame
+   would restart the glide every frame. */
 :root.lay-tiles.tabs-h #tabbar .tb-lead {
 	--st-to-tab: calc((var(--st-off) + var(--tb-gap) + 1px) / 2);
 	--fv-end: 10px;
 	--fv-at: calc(var(--st-to-tab) - 1px + var(--fv-end));
-	--ft-free: max(
-		0px,
-		calc(
-			(var(--ft-room, 0px) + var(--tn-inset) - var(--tb-lead-w, 0px)) / var(--tn-zoom, 1) +
-				var(--st-to-tab) - max(12px, calc(var(--tl-inset, 0px) / var(--tn-zoom, 1)))
-		)
+	--ft-edge: calc(
+		(var(--ft-room, 0px) + var(--tn-inset)) / var(--tn-zoom, 1) + var(--st-to-tab) -
+			max(12px, calc(var(--tl-inset, 0px) / var(--tn-zoom, 1)))
 	);
+	--ft-free: max(0px, calc(var(--ft-edge) - var(--tb-lead-w, 0px) / var(--tn-zoom, 1)));
+	--st-nm-to: var(--st-nm, 0px);
 	position: relative;
 	display: flex;
 	flex: none;
@@ -39,13 +46,15 @@
 	.tn-session-tab {
 		gap: 0;
 		padding-right: 8px;
+		/* the name and the views hand the place over: whichever leaves fades
+		   at once, whichever arrives once the other has mostly gone (.tb-fv) */
 		.nmw {
 			display: flex;
 			overflow: hidden;
 			width: var(--st-nm, auto);
 			transition:
 				width 0.5s spring(0.32884s, 0),
-				opacity 0.2s var(--ease);
+				opacity 0.2s var(--ease) 0.1s;
 		}
 		.nm {
 			flex: none;
@@ -55,15 +64,29 @@
 	&.st-icon .tn-session-tab .nmw {
 		width: 0;
 		opacity: 0;
+		transition:
+			width 0.5s spring(0.32884s, 0),
+			opacity 0.15s var(--ease);
+	}
+	&.st-icon,
+	&:has(> .tn-session-tab[hidden]) {
+		--st-nm-to: 0px;
 	}
 	.tb-fv,
 	.tb-fv-at {
 		display: flex;
 		position: absolute;
-		right: calc(var(--fv-at) - var(--ft-free));
+		right: calc(100% - var(--ft-edge) + var(--fv-at));
 	}
 	.tb-fv {
 		top: calc(50% - 11px);
+		/* out, it stands where it was while the pane slides away */
+		transition: opacity 0.2s var(--ease) 0.1s;
+		&.out {
+			transition:
+				opacity 0.15s var(--ease),
+				right 0s 0.15s;
+		}
 	}
 	.tb-fv-at {
 		top: 0;
@@ -83,14 +106,13 @@
 		background: var(--l2);
 	}
 	&.ft-glide {
+		--ft-free: max(
+			0px,
+			calc(var(--ft-edge) - var(--tb-lead-bare, 0px) / var(--tn-zoom, 1) - var(--st-nm-to))
+		);
 		transition: margin-right 0.5s spring(0.32884s, 0);
 		&::after {
 			transition: right 0.5s spring(0.32884s, 0);
-		}
-		.tb-fv {
-			transition:
-				right 0.5s spring(0.32884s, 0),
-				opacity 0.15s var(--ease);
 		}
 	}
 }
