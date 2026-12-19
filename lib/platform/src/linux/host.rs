@@ -17,7 +17,7 @@ use crate::ShareData;
 #[cfg(feature = "tray")]
 use crate::Tray;
 use crate::{
-	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, DRect, DVec2, Decorations,
+	Accelerator, App, Backdrop, Clipboard, ClipboardData, Contents, Cursor, DRect, DVec2, Decorations,
 	DialogId, Display, DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu,
 	MessageBox, OpenDialog, Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, Vec2,
 	WindowOptions, menu,
@@ -361,8 +361,15 @@ impl Host {
 
 	/// Plain text of the clipboard (the seat's selection, X11's `CLIPBOARD`).
 	pub fn clipboard_text(&self) -> Option<String> {
-		let shared = &self.win.shared;
-		shared.server.clipboard_text(shared)
+		self.win.shared.server.clipboard().text()
+	}
+
+	/// The clipboard for a worker thread to read
+	/// ([`Clipboard::detach`](crate::Clipboard::detach)): another client's is
+	/// read from it, which waits on that client, so a paste reads it off the
+	/// UI thread; this process's own is answered from memory.
+	pub fn clipboard_reader(&self) -> Box<dyn Clipboard + Send> {
+		Box::new(self.win.shared.server.clipboard())
 	}
 
 	/// Replaces the clipboard's contents with plain text.
@@ -375,17 +382,16 @@ impl Host {
 	/// Every flavor on the clipboard: text, HTML, a PNG image and files
 	/// (`text/uri-list`).
 	pub fn clipboard(&self) -> ClipboardData {
-		let shared = &self.win.shared;
-		shared.server.clipboard(shared)
+		self.win.shared.server.clipboard().data()
 	}
 
 	/// Every flavor on the clipboard but the image, left `None`: what a
 	/// paste that hands the picture on as it was copied reads
 	/// ([`Clipboard::data_undecoded`](crate::Clipboard::data_undecoded)).
 	///
-	/// Linux: [`Self::clipboard`] with `image` dropped.
+	/// Linux: [`Self::clipboard`] without fetching or decoding the image.
 	pub fn clipboard_undecoded(&self) -> ClipboardData {
-		ClipboardData { image: None, ..self.clipboard() }
+		self.win.shared.server.clipboard().data_undecoded()
 	}
 
 	/// The type names present on the clipboard, distinct, in pasteboard
@@ -396,7 +402,7 @@ impl Host {
 	/// process's own when it holds the clipboard); X11's protocol targets
 	/// (`TARGETS`, `TIMESTAMP`, `MULTIPLE`, `SAVE_TARGETS`) are left out.
 	pub fn clipboard_types(&self) -> Vec<String> {
-		self.win.shared.server.clipboard_types()
+		self.win.shared.server.clipboard().types()
 	}
 
 	/// The raw bytes of each of `types` present on the clipboard, in
@@ -407,7 +413,7 @@ impl Host {
 	/// (each bounded by the read timeout; unreadable ones are skipped), or
 	/// served from memory when this process holds the clipboard.
 	pub fn clipboard_flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
-		self.win.shared.server.clipboard_flavors(types)
+		self.win.shared.server.clipboard().flavors(types)
 	}
 
 	/// Replaces the clipboard with `data`'s flavors (empty data clears it);
@@ -418,20 +424,20 @@ impl Host {
 		shared.server.set_clipboard(shared, data);
 	}
 
-	/// Plain text of the primary selection (the seat's
-	/// `zwp_primary_selection_device_v1` selection, X11's `PRIMARY`): what a
-	/// middle click pastes. Another client's is read like the clipboard's
-	/// (bounded by the read timeout); this process's own is answered from
-	/// memory.
-	pub fn primary_text(&self) -> Option<String> {
-		self.win.shared.server.primary_text()
+	/// The primary selection (the seat's `zwp_primary_selection_device_v1`
+	/// selection, X11's `PRIMARY`) for a worker thread to read, like
+	/// [`Self::clipboard_reader`]: a middle click's paste reads its text
+	/// there. Another client's is read like the clipboard's (bounded by the
+	/// read timeout); this process's own is answered from memory.
+	pub fn primary_reader(&self) -> Box<dyn Clipboard + Send> {
+		Box::new(self.win.shared.server.primary())
 	}
 
 	/// Whether a middle click pastes the primary selection: false once the
 	/// desktop turned middle-click paste off (GNOME's
 	/// `gtk-enable-primary-paste`, through the settings portal). KDE's
 	/// switch takes the primary selection away on Wayland instead, so
-	/// [`Self::primary_text`] finds none.
+	/// [`Self::primary_reader`] finds none.
 	pub fn middle_paste(&self) -> bool {
 		!self.win.shared.settings.get().middle_paste_off
 	}

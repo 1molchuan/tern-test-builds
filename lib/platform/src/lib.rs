@@ -170,7 +170,7 @@
 //!   without a `StatusNotifierWatcher` shows none. The clipboard and drag and
 //!   drop are the data device's on Wayland, the `CLIPBOARD` selection and XDND
 //!   on X11 (text, HTML, PNG images, files as URI lists); the primary selection
-//!   (`Host::set_primary`, `Host::primary_text`, Linux only) is
+//!   (`Host::set_primary`, `Host::primary_reader`, Linux only) is
 //!   `primary-selection-unstable-v1`'s on Wayland and `PRIMARY` on X11, pasted
 //!   on a middle click unless the desktop turned that off
 //!   (`Host::middle_paste`); dialogs and opening files go through the
@@ -450,7 +450,7 @@ pub use locale::{NumberFormat, hour12, number_format, preferred_languages};
 #[cfg(all(target_os = "macos", feature = "webview"))]
 pub use mac::webext;
 #[cfg(target_os = "macos")]
-pub use mac::{GeneralClipboard, Host, Proxy, Window};
+pub use mac::{Host, Proxy, Window};
 #[cfg(feature = "tray")]
 pub use menu::Tray;
 pub use menu::{Action, Check, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind};

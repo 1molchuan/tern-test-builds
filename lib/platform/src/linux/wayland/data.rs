@@ -2,8 +2,9 @@
 //! primary selection (what a middle click pastes) through its
 //! `zwp_primary_selection_device_v1`.
 //!
-//! Selections and drags other clients offer are read through pipes on the
-//! main thread (bounded by [`READ_TIMEOUT`]); what this process offers is
+//! Selections other clients offer are read through pipes on whichever
+//! thread reads them (a paste reads on a worker), drags' on the main
+//! thread, each bounded by [`READ_TIMEOUT`]; what this process offers is
 //! written from a short-lived thread per request, so a slow reader never
 //! stalls the windows, whole into a reader's descriptor blocking or not
 //! (bounded by [`WRITE_TIMEOUT`]). Reading this process's own offer would
@@ -19,7 +20,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use stencil_filetype::clipboard::{LINUX_TEXT, WAYLAND_DROP, preferred};
+use stencil_filetype::clipboard::{WAYLAND_DROP, preferred};
 use stencil_thread::{Builder, Qos};
 use wayland_client::{
 	Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
@@ -43,7 +44,7 @@ use super::{Conn, dispatch::State};
 use crate::{
 	ClipboardData, DVec2, DragData, DragKinds, DragOps, DropOp, Event, Image, Keymap,
 	linux::{
-		payload::{self, Payload},
+		payload::{self, Fetch, Payload, Selection},
 		shared::Shared,
 		window::Win,
 	},
@@ -175,56 +176,17 @@ impl Data {
 			.map(|(_, payload)| Arc::clone(payload))
 	}
 
-	/// The selection's plain text.
-	pub fn clipboard_text(&self, wl: &Conn) -> Option<String> {
+	/// The selection as a read finds it: this process's own, else another
+	/// client's offer, received through pipes when read.
+	pub fn clipboard(&self, wl: &Conn) -> Selection {
 		if let Some(payload) = self.served() {
-			return payload.clip.text.clone();
+			return Selection::Served(payload);
 		}
-		let selection = self.selection.borrow();
-		offer_text(&wl.connection, selection.as_ref()?)
-	}
-
-	/// Every flavor of the selection.
-	pub fn clipboard(&self, wl: &Conn) -> ClipboardData {
-		if let Some(payload) = self.served() {
-			return payload.clip.clone();
-		}
-		let selection = self.selection.borrow();
-		let Some((offer, offered)) = selection.as_ref().and_then(|o| Some((o, offered(o)?))) else {
-			return ClipboardData::default();
-		};
-		let mimes = offered.mimes();
-		payload::clipboard_of(mimes.iter().map(String::as_str), |mime| {
-			receive(&wl.connection, offer, mime)
-		})
-	}
-
-	/// The media types the selection's owner offers, distinct, in its order.
-	pub fn clipboard_types(&self) -> Vec<String> {
-		if let Some(payload) = self.served() {
-			return payload.offered_types();
-		}
-		let selection = self.selection.borrow();
-		selection
+		self
+			.selection
+			.borrow()
 			.as_ref()
-			.and_then(offered)
-			.map_or_default(|offered| payload::types_of(offered.mimes().iter().map(String::as_str)))
-	}
-
-	/// The bytes of each of `types` the selection's owner offers, in its
-	/// order (the first of each; absent and unreadable types skipped).
-	pub fn clipboard_flavors(&self, wl: &Conn, types: &[&str]) -> Vec<(String, Vec<u8>)> {
-		if let Some(payload) = self.served() {
-			return payload.offered_flavors(types);
-		}
-		let selection = self.selection.borrow();
-		let Some((offer, offered)) = selection.as_ref().and_then(|o| Some((o, offered(o)?))) else {
-			return Vec::new();
-		};
-		let mimes = offered.mimes();
-		payload::flavors_of(mimes.iter().map(String::as_str), types, |mime| {
-			receive(&wl.connection, offer, mime)
-		})
+			.map_or(Selection::Empty, |offer| remote(&wl.connection, offer))
 	}
 
 	/// The compositor announced a new selection.
@@ -261,13 +223,16 @@ impl Data {
 		*self.own_primary.borrow_mut() = Some((source, payload));
 	}
 
-	/// The primary selection's plain text.
-	pub fn primary_text(&self, wl: &Conn) -> Option<String> {
+	/// The primary selection as a read finds it (see [`Self::clipboard`]).
+	pub fn primary(&self, wl: &Conn) -> Selection {
 		if let Some((_, payload)) = self.own_primary.borrow().as_ref() {
-			return payload.clip.text.clone();
+			return Selection::Served(Arc::clone(payload));
 		}
-		let primary = self.primary.borrow();
-		offer_text(&wl.connection, primary.as_ref()?)
+		self
+			.primary
+			.borrow()
+			.as_ref()
+			.map_or(Selection::Empty, |offer| remote(&wl.connection, offer))
 	}
 
 	/// The compositor announced a new primary selection.
@@ -593,12 +558,47 @@ fn offered(offer: &impl Proxy) -> Option<&Offered> {
 	offer.data::<Offered>()
 }
 
-/// The plain text `offer` carries, read from its owner.
-fn offer_text(conn: &Connection, offer: &impl Offer) -> Option<String> {
-	let mimes = offered(offer)?.mimes();
-	let mime = preferred(mimes.iter().map(String::as_str), &LINUX_TEXT)?;
-	let bytes = receive(conn, offer, mime)?;
-	Some(payload::text_of(&bytes))
+/// Another client's selection `offer`, received when read
+/// ([`Selection::Remote`]).
+fn remote<O: Offer + Clone + Send + Sync + 'static>(conn: &Connection, offer: &O) -> Selection {
+	let Some(offered) = offered(offer) else {
+		return Selection::Empty;
+	};
+	Selection::Remote(Arc::new(Received {
+		conn:  conn.clone(),
+		offer: offer.clone(),
+		mimes: offered.mimes(),
+	}))
+}
+
+/// A selection offer read through pipes on whichever thread reads it: the
+/// request goes out on the shared connection and the owner's bytes come
+/// back through the pipe, not the event queue, so a worker can wait on
+/// them while the main thread dispatches.
+struct Received<O> {
+	/// The connection.
+	conn:  Connection,
+	/// The offer.
+	offer: O,
+	/// Its media types when the read began.
+	mimes: Vec<String>,
+}
+
+impl<O: Offer + Send + Sync> Fetch for Received<O> {
+	fn offered(&self) -> Vec<String> {
+		self.mimes.clone()
+	}
+
+	fn fetch(&self, mime: &str) -> Option<Vec<u8>> {
+		let bytes = receive(&self.conn, &self.offer, mime);
+		// A newer selection destroyed the offer on the main thread: asking
+		// it did nothing and its pipe closed empty.
+		if !self.offer.is_alive() {
+			tracing::debug!(mime, "the selection changed while it was read");
+			return None;
+		}
+		bytes
+	}
 }
 
 /// The pipe another client writes an offer into: its read end

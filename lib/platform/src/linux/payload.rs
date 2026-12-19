@@ -2,7 +2,9 @@
 //! the media types the host offers and reads, [`Payload`]s of this
 //! process's own data, and the conversions between their bytes and
 //! [`ClipboardData`] / [`DragData`] (URI lists, PNG images, text, raw
-//! flavors of any media type).
+//! flavors of any media type). A selection read ([`Selection`]) answers
+//! this process's own from memory and fetches another client's from it,
+//! on whichever thread reads: a paste reads it on a worker.
 
 use std::{borrow::Cow, fmt::Write as _, path::PathBuf, sync::Arc};
 
@@ -14,7 +16,7 @@ use stencil_filetype::{
 	},
 };
 
-use crate::{ClipboardData, DragData, Image};
+use crate::{Clipboard, ClipboardData, DragData, Image};
 
 /// Data this process offers, by media type.
 #[derive(Debug, Default)]
@@ -167,18 +169,108 @@ pub fn flavors_of<'a>(
 	found
 }
 
+/// What reading another client's selection asks of it: the media types it
+/// offers and the bytes of one. Either may wait on that client (bounded by
+/// the display server's read timeout), so a paste asks on a worker
+/// ([`Clipboard::detach`]).
+pub trait Fetch: Send + Sync {
+	/// The media types offered, in the owner's order (the selection
+	/// protocol's own targets left out).
+	fn offered(&self) -> Vec<String>;
+	/// The bytes of offered media type `mime`; `None` when they cannot be
+	/// read.
+	fn fetch(&self, mime: &str) -> Option<Vec<u8>>;
+}
+
+/// The clipboard or the primary selection as a read found it: this
+/// process's own, answered from memory, or another client's, fetched from
+/// it ([`Fetch`]). Sendable and cheap to clone, so a paste reads it on a
+/// worker thread ([`Clipboard::detach`]).
+#[derive(Clone)]
+pub enum Selection {
+	/// Nothing is selected.
+	Empty,
+	/// This process's own flavors.
+	Served(Arc<Payload>),
+	/// Another client's.
+	Remote(Arc<dyn Fetch>),
+}
+
+impl Clipboard for Selection {
+	fn text(&self) -> Option<String> {
+		match self {
+			Self::Empty => None,
+			Self::Served(payload) => payload.clip.text.clone(),
+			Self::Remote(remote) => {
+				let offered = remote.offered();
+				let mime = preferred(offered.iter().map(String::as_str), &TEXT)?;
+				remote.fetch(mime).map(|bytes| text_of(&bytes))
+			},
+		}
+	}
+
+	fn data(&self) -> ClipboardData {
+		self.read(true)
+	}
+
+	fn data_undecoded(&self) -> ClipboardData {
+		self.read(false)
+	}
+
+	fn types(&self) -> Vec<String> {
+		match self {
+			Self::Empty => Vec::new(),
+			Self::Served(payload) => payload.offered_types(),
+			Self::Remote(remote) => types_of(remote.offered().iter().map(String::as_str)),
+		}
+	}
+
+	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		match self {
+			Self::Empty => Vec::new(),
+			Self::Served(payload) => payload.offered_flavors(types),
+			Self::Remote(remote) => {
+				let offered = remote.offered();
+				flavors_of(offered.iter().map(String::as_str), types, |mime| remote.fetch(mime))
+			},
+		}
+	}
+
+	fn detach(&self) -> Option<Box<dyn Clipboard + Send>> {
+		Some(Box::new(self.clone()))
+	}
+}
+
+impl Selection {
+	/// The standard flavors, the image decoded only when `decode`.
+	fn read(&self, decode: bool) -> ClipboardData {
+		match self {
+			Self::Empty => ClipboardData::default(),
+			Self::Served(payload) if decode => payload.clip.clone(),
+			Self::Served(payload) => ClipboardData { image: None, ..payload.clip.clone() },
+			Self::Remote(remote) => {
+				let offered = remote.offered();
+				clipboard_of(offered.iter().map(String::as_str), |mime| remote.fetch(mime), decode)
+			},
+		}
+	}
+}
+
 /// Clipboard contents from its flavors: `fetch` reads the bytes of a media
-/// type the owner offers, `offered` lists them.
+/// type the owner offers, `offered` lists them. The image is fetched and
+/// decoded only when `decode`
+/// ([`Clipboard::data_undecoded`](crate::Clipboard::data_undecoded)).
 pub fn clipboard_of<'a>(
 	offered: impl IntoIterator<Item = &'a str> + Clone,
 	mut fetch: impl FnMut(&'a str) -> Option<Vec<u8>>,
+	decode: bool,
 ) -> ClipboardData {
 	let mut read = |wanted: &[&str]| preferred(offered.clone(), wanted).and_then(&mut fetch);
 	let text = read(&TEXT).map(|b| text_of(&b));
 	let html = read(&[HTML]).map(|b| text_of(&b));
 	let files = read(&[URI_LIST]).map_or_default(|list| parse_uris(&text_of(&list)).0);
 	// Copied files carry their icon: it is not a pasted image.
-	let image = if files.is_empty() {
+	let image = if decode && files.is_empty() {
 		read(&[PNG]).and_then(|png| decode_png(&png))
 	} else {
 		None
@@ -284,14 +376,60 @@ mod tests {
 		assert_eq!(files, [path]);
 	}
 
+	/// Another client's selection offering `offered`, each type's bytes its
+	/// name, recording what is fetched.
+	struct Owner {
+		offered: Vec<String>,
+		asked:   parking_lot::Mutex<Vec<String>>,
+	}
+
+	impl Fetch for Owner {
+		fn offered(&self) -> Vec<String> {
+			self.offered.clone()
+		}
+
+		fn fetch(&self, mime: &str) -> Option<Vec<u8>> {
+			self.asked.lock().push(mime.to_owned());
+			Some(mime.as_bytes().to_vec())
+		}
+	}
+
+	fn remote(offered: &[&str]) -> (Arc<Owner>, Selection) {
+		let owner = Arc::new(Owner {
+			offered: offered.iter().map(|&mime| mime.to_owned()).collect(),
+			asked:   parking_lot::Mutex::default(),
+		});
+		(Arc::clone(&owner), Selection::Remote(owner))
+	}
+
+	#[test]
+	fn an_undecoded_read_never_fetches_the_image() {
+		let (owner, selection) = remote(&["UTF8_STRING", PNG]);
+		let detached = selection.detach().unwrap();
+		let data = detached.data_undecoded();
+		assert_eq!(data.text.as_deref(), Some("UTF8_STRING"));
+		assert!(!owner.asked.lock().iter().any(|mime| mime == PNG));
+	}
+
+	#[test]
+	fn reading_text_fetches_the_text_alone() {
+		let (owner, selection) = remote(&[HTML, "UTF8_STRING", PNG]);
+		assert_eq!(selection.detach().unwrap().text().as_deref(), Some("UTF8_STRING"));
+		assert_eq!(*owner.asked.lock(), ["UTF8_STRING"]);
+	}
+
 	#[test]
 	fn reading_prefers_the_first_wanted_type_the_owner_offers() {
 		let offered = ["STRING", "text/uri-list", "UTF8_STRING"];
 		let mut asked = Vec::new();
-		let clip = clipboard_of(offered, |mime| {
-			asked.push(mime);
-			Some(mime.as_bytes().to_vec())
-		});
+		let clip = clipboard_of(
+			offered,
+			|mime| {
+				asked.push(mime);
+				Some(mime.as_bytes().to_vec())
+			},
+			true,
+		);
 		assert_eq!(clip.text.as_deref(), Some("UTF8_STRING"), "UTF-8 text before Latin-1");
 		assert_eq!(asked, ["UTF8_STRING", "text/uri-list"], "only offered types are read");
 	}

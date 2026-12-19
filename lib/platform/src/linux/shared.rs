@@ -18,7 +18,9 @@ use stencil_input::Held;
 use super::web::WebViewId;
 use super::{
 	keyboard::Keyboard,
-	now, wayland,
+	now,
+	payload::Selection,
+	wayland,
 	window::{Native, Win},
 	x11,
 };
@@ -284,36 +286,11 @@ impl Server {
 		super::window::open(shared, id, native, options, app)
 	}
 
-	/// Plain text of the clipboard.
-	pub fn clipboard_text(&self, shared: &Shared) -> Option<String> {
-		match self {
-			Self::Wayland(wl) => wl.data.clipboard_text(wl),
-			Self::X11(x) => x.data.clipboard_text(x, shared),
-		}
-	}
-
-	/// Every flavor of the clipboard.
-	pub fn clipboard(&self, shared: &Shared) -> ClipboardData {
+	/// The clipboard as a read finds it, readable on any thread.
+	pub fn clipboard(&self) -> Selection {
 		match self {
 			Self::Wayland(wl) => wl.data.clipboard(wl),
-			Self::X11(x) => x.data.clipboard(x, shared),
-		}
-	}
-
-	/// The media types the clipboard's owner offers, distinct, in its order.
-	pub fn clipboard_types(&self) -> Vec<String> {
-		match self {
-			Self::Wayland(wl) => wl.data.clipboard_types(),
-			Self::X11(x) => x.data.clipboard_types(x),
-		}
-	}
-
-	/// The bytes of each of `types` the clipboard's owner offers, in its
-	/// order (the first of each).
-	pub fn clipboard_flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
-		match self {
-			Self::Wayland(wl) => wl.data.clipboard_flavors(wl, types),
-			Self::X11(x) => x.data.clipboard_flavors(x, types),
+			Self::X11(x) => x.data.clipboard(x),
 		}
 	}
 
@@ -325,11 +302,11 @@ impl Server {
 		}
 	}
 
-	/// Plain text of the primary selection.
-	pub fn primary_text(&self) -> Option<String> {
+	/// The primary selection as a read finds it, readable on any thread.
+	pub fn primary(&self) -> Selection {
 		match self {
-			Self::Wayland(wl) => wl.data.primary_text(wl),
-			Self::X11(x) => x.data.primary_text(x),
+			Self::Wayland(wl) => wl.data.primary(wl),
+			Self::X11(x) => x.data.primary(x),
 		}
 	}
 

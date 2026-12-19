@@ -596,6 +596,14 @@ impl Host {
 		clipboard::text()
 	}
 
+	/// The general pasteboard for a worker thread to read
+	/// ([`Clipboard::detach`](crate::Clipboard::detach)): another app's
+	/// promised data is rendered while the read waits, so a paste reads it
+	/// off the UI thread.
+	pub fn clipboard_reader(&self) -> Box<dyn crate::Clipboard + Send> {
+		Box::new(clipboard::GeneralClipboard)
+	}
+
 	/// Replaces the general pasteboard's contents with plain text.
 	pub fn set_clipboard_text(&mut self, text: &str) {
 		clipboard::set_text(text);

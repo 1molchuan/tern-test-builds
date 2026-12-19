@@ -236,6 +236,7 @@ mod boot;
 mod bundle;
 #[cfg(native)]
 mod channel;
+mod clipboard;
 #[cfg(native)]
 pub mod cli;
 mod convert;
@@ -271,6 +272,7 @@ pub use app::{App, Mode};
 pub use boot::run_child;
 #[cfg(native)]
 pub use channel::{Channel, ChannelHooks, ChannelWindow, set_channels};
+pub use clipboard::read_clipboard;
 pub use convert::translate;
 #[cfg(native)]
 pub use driver::{Driver, Emulation, FrameTiming, GpuMemory, Opening, Timeline};
@@ -479,7 +481,10 @@ pub trait Doc: 'static {
 	/// in a window it runs after [`Doc::host_event`] passed the command on,
 	/// headless sessions read the headless clipboard. A middle click's paste
 	/// ([`HostRequest::PastePrimary`]) comes here too, `clipboard` holding
-	/// the primary selection's text alone (Linux, and headless sessions).
+	/// the primary selection's text alone (Linux, and headless sessions),
+	/// read already. A window's clipboard is the system's: reading it waits
+	/// on the app that copied, so read it off the UI thread when it detaches
+	/// ([`Clipboard::detach`], [`read_clipboard`]).
 	fn paste(&mut self, _clipboard: &dyn Clipboard) -> bool {
 		false
 	}

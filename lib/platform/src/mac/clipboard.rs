@@ -23,7 +23,8 @@ use crate::{ClipboardData, Image};
 
 /// A thread-safe view of macOS's general pasteboard (`NSPasteboard`),
 /// usable from background worker threads so promised pasteboard data from a
-/// slow or unresponsive source app never blocks the UI thread.
+/// slow or unresponsive source app never blocks the UI thread: what the
+/// host's clipboard detaches ([`crate::Clipboard::detach`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GeneralClipboard;
 
@@ -48,8 +49,8 @@ impl crate::Clipboard for GeneralClipboard {
 		flavors(types)
 	}
 
-	fn is_system(&self) -> bool {
-		true
+	fn detach(&self) -> Option<Box<dyn crate::Clipboard + Send>> {
+		Some(Box::new(Self))
 	}
 }
 

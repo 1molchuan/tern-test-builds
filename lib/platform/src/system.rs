@@ -572,7 +572,8 @@ pub struct Display {
 }
 
 /// The host's clipboard: [`Host::clipboard_text`], [`Host::clipboard`],
-/// [`Host::clipboard_types`] and [`Host::clipboard_flavors`].
+/// [`Host::clipboard_types`] and [`Host::clipboard_flavors`]. On desktops a
+/// paste reads it on a worker ([`Host::clipboard_reader`]).
 impl Clipboard for Host {
 	fn text(&self) -> Option<String> {
 		self.clipboard_text()
@@ -594,7 +595,8 @@ impl Clipboard for Host {
 		self.clipboard_flavors(types)
 	}
 
-	fn is_system(&self) -> bool {
-		true
+	#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+	fn detach(&self) -> Option<Box<dyn Clipboard + Send>> {
+		Some(self.clipboard_reader())
 	}
 }

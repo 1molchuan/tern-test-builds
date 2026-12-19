@@ -257,7 +257,7 @@ use opening::*;
 pub use opening::{Held, open_held};
 pub use opening::{associations, goto, moved, open, open_files, open_from, removed};
 use paste::*;
-pub use paste::{paste_markdown_image, pasted_markdown};
+pub use paste::{paste_markdown_image, pasted_markdown, takes_markdown};
 #[cfg(desktop)]
 pub(crate) use paths::resolve_job;
 pub(super) use paths::{HubPath, linked_file};

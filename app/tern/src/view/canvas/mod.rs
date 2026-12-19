@@ -115,7 +115,7 @@ pub struct Canvases {
 	/// A paste waiting for the clipboard (the object menu's, a chord's):
 	/// the block, where (view px; `None`: where the editor puts it) and
 	/// whether in place.
-	paste_at:          Option<(u64, Option<DVec2>, bool)>,
+	pub(super) paste_at: Option<(u64, Option<DVec2>, bool)>,
 	/// The canvas block whose selection the phone's Style sheet shows.
 	styling:           Option<u64>,
 }

@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 - Tern could freeze for seconds when closing panes with long chats or files, or when many panes closed at once after a remote connection dropped
 - Tern could freeze for seconds when a font, zoom or theme change laid out a large window again
 - Plugins could freeze the window while listing many tabs and panes, or fall behind and use excessive memory during bursts of events or output
+- Tern could freeze for seconds when copying or pasting while the app that last copied was slow or not responding, including pasting into text fields on macOS and any paste on Windows and Linux
 - On Windows, Tern could freeze for seconds while drawing when the graphics card was busy or fell behind
 - On Linux, Tern could freeze for seconds when the theme changed or the window faded while the computer was short on memory or the graphics card was busy
 - On Windows and Linux, animations that redraw a mask every frame could stall

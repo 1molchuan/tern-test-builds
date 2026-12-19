@@ -3,12 +3,14 @@
 //! X11.
 //!
 //! A hidden input-only window owns this process's selections, receives the
-//! selections it converts and is the source window of its drags. Selections
-//! other clients own are read on the main thread, each step bounded by
-//! [`READ_TIMEOUT`] (large ones arrive in `INCR` chunks); this process's own
-//! selections and drag are answered from memory, since asking itself would
-//! wait on itself. Large flavors go out in `INCR` chunks paced by the
-//! requestor's property deletions, so a slow reader never stalls the loop.
+//! drags' selections it converts and is the source window of its drags.
+//! The clipboard and primary selection other clients own are converted on
+//! a connection of their own ([`Requestor`]), on whichever thread reads
+//! them (a paste reads on a worker), each step bounded by [`READ_TIMEOUT`]
+//! (large ones arrive in `INCR` chunks); this process's own selections and
+//! drag are answered from memory, since asking itself would wait on
+//! itself. Large flavors go out in `INCR` chunks paced by the requestor's
+//! property deletions, so a slow reader never stalls the loop.
 //!
 //! Drags out grab the master pointer (an `XInput` 2 grab, which takes over
 //! the press's implicit one; Escape cancels), show their image in an
@@ -19,13 +21,14 @@
 use std::{
 	cell::{Cell, OnceCell, RefCell},
 	ops::Range,
+	os::fd::{AsFd as _, AsRawFd as _},
 	rc::Rc,
-	sync::Arc,
+	sync::{Arc, LazyLock, OnceLock},
 	time::{Duration, Instant},
 };
 
+use parking_lot::Mutex;
 use stencil_color::Rgba8;
-use stencil_filetype::clipboard::{LINUX_TEXT, preferred};
 use stencil_input::Held;
 use x11rb::{
 	CURRENT_TIME, NONE,
@@ -44,6 +47,7 @@ use x11rb::{
 		},
 	},
 	wrapper::ConnectionExt as _,
+	xcb_ffi::XCBConnection,
 };
 
 use super::Conn;
@@ -51,7 +55,7 @@ use crate::{
 	ClipboardData, DVec2, DragData, DragKinds, DragOps, DropOp, Event as AppEvent, Image, Keymap,
 	linux::{
 		fail,
-		payload::{self, Payload},
+		payload::{self, Fetch, Payload, Selection},
 		shared::Shared,
 		window::Win,
 	},
@@ -111,8 +115,8 @@ x11rb::atom_manager! {
 
 /// What this process serves on a selection.
 struct Owned {
-	/// The flavors.
-	payload: Rc<Payload>,
+	/// The flavors (shared with the reads of it, [`Selection::Served`]).
+	payload: Arc<Payload>,
 	/// When it took the selection.
 	time:    Timestamp,
 }
@@ -379,55 +383,10 @@ impl Data {
 
 	// --------------------------------------------------------- clipboard
 
-	/// The clipboard's plain text.
-	pub fn clipboard_text(&self, x: &Conn, _shared: &Shared) -> Option<String> {
-		self.selection_text(x, self.atoms(x).CLIPBOARD, &self.own)
-	}
-
-	/// Every flavor of the clipboard.
-	pub fn clipboard(&self, x: &Conn, _shared: &Shared) -> ClipboardData {
-		if let Some(own) = self.own.borrow().as_ref() {
-			return own.payload.clip.clone();
-		}
-		let clipboard = self.atoms(x).CLIPBOARD;
-		let targets = self.targets(x, clipboard, CURRENT_TIME);
-		payload::clipboard_of(targets.iter().map(String::as_str), |mime| {
-			self.fetch(x, clipboard, mime, CURRENT_TIME)
-		})
-	}
-
-	/// The media types the clipboard's owner offers, distinct, in its order
-	/// (without the selection protocol's own targets such as `TARGETS`).
-	pub fn clipboard_types(&self, x: &Conn) -> Vec<String> {
-		if let Some(own) = self.own.borrow().as_ref() {
-			return own.payload.offered_types();
-		}
-		let clipboard = self.atoms(x).CLIPBOARD;
-		let targets = self.targets(x, clipboard, CURRENT_TIME);
-		payload::types_of(
-			targets
-				.iter()
-				.map(String::as_str)
-				.filter(|mime| !PROTOCOL_TARGETS.contains(mime)),
-		)
-	}
-
-	/// The bytes of each of `types` the clipboard's owner offers, in its
-	/// order (the first of each; absent and unreadable types skipped).
-	pub fn clipboard_flavors(&self, x: &Conn, types: &[&str]) -> Vec<(String, Vec<u8>)> {
-		if let Some(own) = self.own.borrow().as_ref() {
-			return own.payload.offered_flavors(types);
-		}
-		let clipboard = self.atoms(x).CLIPBOARD;
-		let targets = self.targets(x, clipboard, CURRENT_TIME);
-		payload::flavors_of(
-			targets
-				.iter()
-				.map(String::as_str)
-				.filter(|mime| !PROTOCOL_TARGETS.contains(mime)),
-			types,
-			|mime| self.fetch(x, clipboard, mime, CURRENT_TIME),
-		)
+	/// The clipboard as a read finds it: this process's own, else another
+	/// client's, converted through the [`Requestor`] when read.
+	pub fn clipboard(&self, x: &Conn) -> Selection {
+		self.selection(self.atoms(x).CLIPBOARD, &self.own)
 	}
 
 	/// Makes `data` the clipboard (empty data clears it).
@@ -443,9 +402,9 @@ impl Data {
 		self.claim(x, clipboard, Payload::clipboard(data), &self.own);
 	}
 
-	/// The primary selection's plain text.
-	pub fn primary_text(&self, x: &Conn) -> Option<String> {
-		self.selection_text(x, self.atoms(x).PRIMARY, &self.primary)
+	/// The primary selection as a read finds it (see [`Self::clipboard`]).
+	pub fn primary(&self, x: &Conn) -> Selection {
+		self.selection(self.atoms(x).PRIMARY, &self.primary)
 	}
 
 	/// Makes `text` the primary selection.
@@ -453,28 +412,20 @@ impl Data {
 		self.claim(x, self.atoms(x).PRIMARY, Payload::text(text), &self.primary);
 	}
 
-	/// The plain text of `selection`, from memory while this process owns it
-	/// (as `own`).
-	fn selection_text(
-		&self,
-		x: &Conn,
-		selection: Atom,
-		own: &RefCell<Option<Owned>>,
-	) -> Option<String> {
+	/// `selection`: what this process serves on it while it owns it (as
+	/// `own`), else another client's.
+	fn selection(&self, selection: Atom, own: &RefCell<Option<Owned>>) -> Selection {
 		if let Some(own) = own.borrow().as_ref() {
-			return own.payload.clip.text.clone();
+			return Selection::Served(Arc::clone(&own.payload));
 		}
-		let targets = self.targets(x, selection, CURRENT_TIME);
-		let mime = preferred(targets.iter().map(String::as_str), &LINUX_TEXT)?;
-		let bytes = self.fetch(x, selection, mime, CURRENT_TIME)?;
-		Some(payload::text_of(&bytes))
+		Selection::Remote(Arc::new(Converted { selection, offered: OnceLock::new() }))
 	}
 
 	/// Makes the helper window own `selection`, serving `payload`, and
 	/// records it in `own` (empty when the server refuses).
 	fn claim(&self, x: &Conn, selection: Atom, payload: Payload, own: &RefCell<Option<Owned>>) {
 		let helper = self.helper(x);
-		let payload = Rc::new(payload);
+		let payload = Arc::new(payload);
 		let owned = acquire(x, helper, selection).map(|time| Owned { payload, time });
 		if owned.is_none() {
 			tracing::warn!(selection = ?x.atom_name(selection), "cannot own a selection");
@@ -483,7 +434,7 @@ impl Data {
 	}
 
 	/// What this process serves on `selection` and since when.
-	fn served(&self, atoms: &Atoms, selection: Atom) -> Option<(Rc<Payload>, Timestamp)> {
+	fn served(&self, atoms: &Atoms, selection: Atom) -> Option<(Arc<Payload>, Timestamp)> {
 		let owned = if selection == atoms.CLIPBOARD {
 			&self.own
 		} else if selection == atoms.PRIMARY {
@@ -496,7 +447,7 @@ impl Data {
 		owned
 			.borrow()
 			.as_ref()
-			.map(|o| (Rc::clone(&o.payload), o.time))
+			.map(|o| (Arc::clone(&o.payload), o.time))
 	}
 
 	/// Answers another client's request for one of this process's
@@ -681,78 +632,14 @@ impl Data {
 		}
 	}
 
-	/// Converts `selection` to `target` into a property of the helper window
-	/// and reads it (`INCR` transfers whole), each step bounded by
-	/// [`READ_TIMEOUT`]: its type and bytes.
-	fn convert(
-		&self,
-		x: &Conn,
-		selection: Atom,
-		target: Atom,
-		time: Timestamp,
-	) -> Option<(Atom, Vec<u8>)> {
-		let atoms = self.atoms(x);
-		let helper = self.helper(x);
-		let property = atoms.STENCIL_SELECTION;
-		let _ = x.xcb.delete_property(helper, property);
-		x.xcb
-			.convert_selection(helper, selection, target, property, time)
-			.ok()?;
-		let notified = x.wait_for(READ_TIMEOUT, |event| {
-			matches!(event, Event::SelectionNotify(e)
-				if e.requestor == helper && e.selection == selection && e.target == target)
-		});
-		let Some(Event::SelectionNotify(notified)) = notified else {
-			tracing::warn!(flavor = ?x.atom_name(target), "timed out converting a selection");
-			return None;
-		};
-		if notified.property == NONE {
-			return None;
-		}
-		let (kind, bytes) = read_property(x, helper, notified.property)?;
-		if kind != atoms.INCR {
-			tracing::debug!(bytes = bytes.len(), "received a selection");
-			return Some((kind, bytes));
-		}
-		// Reading the INCR property deleted it, which starts the chunks.
-		let mut whole = Vec::new();
-		let mut kind = NONE;
-		loop {
-			let ready = x.wait_for(READ_TIMEOUT, |event| {
-				matches!(event, Event::PropertyNotify(e)
-					if e.window == helper && e.atom == notified.property && e.state == Property::NEW_VALUE)
-			});
-			if ready.is_none() {
-				tracing::warn!(bytes = whole.len(), "timed out receiving a selection in chunks");
-				return None;
-			}
-			let (chunk_kind, chunk) = read_property(x, helper, notified.property)?;
-			if chunk.is_empty() {
-				tracing::debug!(bytes = whole.len(), "received a selection in INCR chunks");
-				return Some((kind, whole));
-			}
-			kind = chunk_kind;
-			whole.extend_from_slice(&chunk);
-		}
-	}
-
-	/// The media types `selection`'s owner offers.
-	fn targets(&self, x: &Conn, selection: Atom, time: Timestamp) -> Vec<String> {
-		let atoms = self.atoms(x);
-		let Some((_, bytes)) = self.convert(x, selection, atoms.TARGETS, time) else {
-			return Vec::new();
-		};
-		names(x, &atoms_of(&bytes))
-	}
-
-	/// `selection` as `mime` (Latin-1 `STRING`s as UTF-8).
+	/// A drag's `selection` as `mime` (Latin-1 `STRING`s as UTF-8), converted
+	/// into a property of the helper window on the main connection.
 	fn fetch(&self, x: &Conn, selection: Atom, mime: &str, time: Timestamp) -> Option<Vec<u8>> {
-		let (kind, bytes) = self.convert(x, selection, x.atom(mime), time)?;
-		Some(if kind == u32::from(AtomEnum::STRING) {
-			latin1(&bytes).into_bytes()
-		} else {
-			bytes
-		})
+		let (helper, atoms) = (self.helper(x), self.atoms(x));
+		let (kind, bytes) = convert(x.xcb, &atoms, helper, selection, x.atom(mime), time, |timeout, wanted| {
+			x.wait_for(timeout, wanted)
+		})?;
+		Some(utf8(kind, bytes))
 	}
 
 	// ------------------------------------------------------------ drops
@@ -828,7 +715,7 @@ impl Data {
 				.and_then(|reply| reply.value32().map(Iterator::collect))
 				.unwrap_or_default()
 		};
-		let types = names(x, &types);
+		let types = names(x.xcb, &types);
 		tracing::debug!(source, ?types, "drag entered");
 		*self.incoming.borrow_mut() = Some(Incoming {
 			source,
@@ -1095,7 +982,7 @@ impl Data {
 			.as_ref()
 			.and_then(|(image, grab)| icon(x, image, *grab));
 		tracing::debug!(types = types.len(), image = icon.is_some(), "drag started");
-		*self.carried.borrow_mut() = Some(Owned { payload: Rc::new(pending.payload), time });
+		*self.carried.borrow_mut() = Some(Owned { payload: Arc::new(pending.payload), time });
 		*self.flight.borrow_mut() = Some(Flight {
 			window: win.id,
 			buttons: win.shared.seat.buttons.get(),
@@ -1388,12 +1275,11 @@ fn send(x: &Conn, dest: Window, window: Window, kind: Atom, data: [u32; 5]) {
 
 /// The whole of `property` of `window`, deleted once read: its type and
 /// bytes.
-fn read_property(x: &Conn, window: Window, property: Atom) -> Option<(Atom, Vec<u8>)> {
+fn read_property(xcb: &XCBConnection, window: Window, property: Atom) -> Option<(Atom, Vec<u8>)> {
 	let mut bytes = Vec::new();
 	let mut offset = 0u32;
 	loop {
-		let reply = x
-			.xcb
+		let reply = xcb
 			.get_property(true, window, property, AtomEnum::ANY, offset, 1 << 20)
 			.ok()?
 			.reply()
@@ -1403,6 +1289,215 @@ fn read_property(x: &Conn, window: Window, property: Atom) -> Option<(Atom, Vec<
 			return Some((reply.type_, bytes));
 		}
 		offset += u32::try_from(reply.value.len() / 4).ok()?;
+	}
+}
+
+/// Converts `selection` to `target` into `property` of `window` on `xcb`
+/// and reads it (`INCR` transfers whole), each step bounded by
+/// [`READ_TIMEOUT`]: its type and bytes. `wait_for` waits for the
+/// connection's next event its predicate picks, keeping or dropping the
+/// rest as the connection needs.
+fn convert(
+	xcb: &XCBConnection,
+	atoms: &Atoms,
+	window: Window,
+	selection: Atom,
+	target: Atom,
+	time: Timestamp,
+	wait_for: impl Fn(Duration, &dyn Fn(&Event) -> bool) -> Option<Event>,
+) -> Option<(Atom, Vec<u8>)> {
+	let property = atoms.STENCIL_SELECTION;
+	let _ = xcb.delete_property(window, property);
+	xcb.convert_selection(window, selection, target, property, time)
+		.ok()?;
+	let notified = wait_for(READ_TIMEOUT, &|event: &Event| {
+		matches!(event, Event::SelectionNotify(e)
+			if e.requestor == window && e.selection == selection && e.target == target)
+	});
+	let Some(Event::SelectionNotify(notified)) = notified else {
+		tracing::warn!(flavor = ?names(xcb, &[target]).pop(), "timed out converting a selection");
+		return None;
+	};
+	if notified.property == NONE {
+		return None;
+	}
+	let (kind, bytes) = read_property(xcb, window, notified.property)?;
+	if kind != atoms.INCR {
+		tracing::debug!(bytes = bytes.len(), "received a selection");
+		return Some((kind, bytes));
+	}
+	// Reading the INCR property deleted it, which starts the chunks.
+	let mut whole = Vec::new();
+	let mut kind = NONE;
+	loop {
+		let ready = wait_for(READ_TIMEOUT, &|event: &Event| {
+			matches!(event, Event::PropertyNotify(e)
+				if e.window == window && e.atom == notified.property && e.state == Property::NEW_VALUE)
+		});
+		if ready.is_none() {
+			tracing::warn!(bytes = whole.len(), "timed out receiving a selection in chunks");
+			return None;
+		}
+		let (chunk_kind, chunk) = read_property(xcb, window, notified.property)?;
+		if chunk.is_empty() {
+			tracing::debug!(bytes = whole.len(), "received a selection in INCR chunks");
+			return Some((kind, whole));
+		}
+		kind = chunk_kind;
+		whole.extend_from_slice(&chunk);
+	}
+}
+
+/// A converted flavor's bytes of type `kind`, Latin-1 `STRING`s as UTF-8.
+fn utf8(kind: Atom, bytes: Vec<u8>) -> Vec<u8> {
+	if kind == u32::from(AtomEnum::STRING) {
+		latin1(&bytes).into_bytes()
+	} else {
+		bytes
+	}
+}
+
+/// A connection of its own that converts the clipboard and the primary
+/// selection other clients own into a property of its own hidden window.
+/// Its events are only those conversions' answers, so a read waits on it
+/// alone, on whichever thread reads: a paste reads on a worker
+/// ([`Clipboard::detach`](crate::Clipboard::detach)) while the main loop
+/// goes on, serving this process's own selections included.
+struct Requestor {
+	/// The connection.
+	xcb:    XCBConnection,
+	/// The window conversions go to.
+	window: Window,
+	/// Interned atoms (the server's, so the main connection's too).
+	atoms:  Atoms,
+}
+
+/// The [`Requestor`], connected on first use (`None` when it cannot be),
+/// one read at a time.
+static REQUESTOR: LazyLock<Option<Mutex<Requestor>>> = LazyLock::new(|| {
+	Requestor::connect()
+		.inspect_err(|error| tracing::warn!(%error, "cannot connect the selection reader"))
+		.ok()
+		.map(Mutex::new)
+});
+
+impl Requestor {
+	/// Connects to `$DISPLAY` (the host's connection loaded libxcb) and
+	/// makes the window conversions go to.
+	fn connect() -> Result<Self, String> {
+		let (xcb, screen) = XCBConnection::connect(None).map_err(|err| err.to_string())?;
+		let root = xcb
+			.setup()
+			.roots
+			.get(screen)
+			.ok_or_else(|| format!("the X server has no screen {screen}"))?
+			.root;
+		let atoms = Atoms::new(&xcb)
+			.map_err(ReplyError::from)
+			.and_then(AtomsCookie::reply)
+			.map_err(|err| err.to_string())?;
+		let window = xcb.generate_id().map_err(|err| err.to_string())?;
+		let aux = CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+		xcb.create_window(0, window, root, -1, -1, 1, 1, 0, WindowClass::INPUT_ONLY, 0, &aux)
+			.map_err(|err| err.to_string())?;
+		xcb.flush().map_err(|err| err.to_string())?;
+		Ok(Self { xcb, window, atoms })
+	}
+
+	/// Waits up to `timeout` for an event `wanted` picks. The others are
+	/// late answers to reads that timed out: dropped.
+	fn wait_for(&self, timeout: Duration, wanted: &dyn Fn(&Event) -> bool) -> Option<Event> {
+		if let Err(error) = self.xcb.flush() {
+			tracing::warn!(%error, "the selection reader's connection broke");
+			return None;
+		}
+		let deadline = Instant::now() + timeout;
+		loop {
+			match self.xcb.poll_for_event() {
+				Ok(Some(event)) if wanted(&event) => return Some(event),
+				Ok(Some(_)) => {},
+				Ok(None) => {
+					let left = deadline.saturating_duration_since(Instant::now());
+					if left.is_zero() {
+						return None;
+					}
+					let mut pollfd = libc::pollfd {
+						fd:      self.xcb.as_fd().as_raw_fd(),
+						events:  libc::POLLIN,
+						revents: 0,
+					};
+					// Rounded up: a wait shorter than a millisecond would not
+					// wait at all.
+					let millis = i32::try_from(left.as_micros().div_ceil(1000)).unwrap_or(i32::MAX);
+					// SAFETY: one initialized entry, whose descriptor the
+					// connection keeps open.
+					unsafe { libc::poll(&raw mut pollfd, 1, millis) };
+				},
+				Err(error) => {
+					tracing::warn!(%error, "the selection reader's connection broke");
+					return None;
+				},
+			}
+		}
+	}
+
+	/// `selection` converted to `target`: its type and bytes.
+	fn convert(&self, selection: Atom, target: Atom) -> Option<(Atom, Vec<u8>)> {
+		convert(&self.xcb, &self.atoms, self.window, selection, target, CURRENT_TIME, |timeout, wanted| {
+			self.wait_for(timeout, wanted)
+		})
+	}
+
+	/// The media types `selection`'s owner offers, without the selection
+	/// protocol's own targets such as `TARGETS`.
+	fn targets(&self, selection: Atom) -> Vec<String> {
+		let Some((_, bytes)) = self.convert(selection, self.atoms.TARGETS) else {
+			return Vec::new();
+		};
+		let mut targets = names(&self.xcb, &atoms_of(&bytes));
+		targets.retain(|mime| !PROTOCOL_TARGETS.contains(&mime.as_str()));
+		targets
+	}
+
+	/// `selection` as `mime` (Latin-1 `STRING`s as UTF-8).
+	fn fetch(&self, selection: Atom, mime: &str) -> Option<Vec<u8>> {
+		let target = self
+			.xcb
+			.intern_atom(false, mime.as_bytes())
+			.ok()?
+			.reply()
+			.ok()?
+			.atom;
+		let (kind, bytes) = self.convert(selection, target)?;
+		Some(utf8(kind, bytes))
+	}
+}
+
+/// Runs `read` with the [`Requestor`], after any read in progress; `None`
+/// without one.
+fn with_requestor<T>(read: impl FnOnce(&Requestor) -> T) -> Option<T> {
+	REQUESTOR.as_ref().map(|requestor| read(&requestor.lock()))
+}
+
+/// Another client's `selection`, converted through the [`Requestor`] when
+/// read.
+struct Converted {
+	/// `CLIPBOARD` or `PRIMARY`.
+	selection: Atom,
+	/// The media types its owner offers, asked once per read.
+	offered:   OnceLock<Vec<String>>,
+}
+
+impl Fetch for Converted {
+	fn offered(&self) -> Vec<String> {
+		self
+			.offered
+			.get_or_init(|| with_requestor(|requestor| requestor.targets(self.selection)).unwrap_or_default())
+			.clone()
+	}
+
+	fn fetch(&self, mime: &str) -> Option<Vec<u8>> {
+		with_requestor(|requestor| requestor.fetch(self.selection, mime)).flatten()
 	}
 }
 
@@ -1418,11 +1513,11 @@ fn atoms_of(bytes: &[u8]) -> Vec<Atom> {
 }
 
 /// The names of `atoms` (asked for all at once).
-fn names(x: &Conn, atoms: &[Atom]) -> Vec<String> {
+fn names(xcb: &XCBConnection, atoms: &[Atom]) -> Vec<String> {
 	let cookies: Vec<_> = atoms
 		.iter()
 		.filter(|&&atom| atom != NONE)
-		.filter_map(|&atom| x.xcb.get_atom_name(atom).ok())
+		.filter_map(|&atom| xcb.get_atom_name(atom).ok())
 		.collect();
 	cookies
 		.into_iter()

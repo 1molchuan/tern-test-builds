@@ -1341,9 +1341,21 @@ impl<D: Doc> DocWindow<D> {
 	/// focused element. Nothing, when the document's preference turned
 	/// middle-click paste off
 	/// ([`HostPrefs::middle_paste`](stencil_ui::HostPrefs::middle_paste)) or,
-	/// without one, the desktop did ([`Host::middle_paste`]).
+	/// without one, the desktop did ([`Host::middle_paste`]). The selection is
+	/// read off the UI thread (another client's answers when it will): its
+	/// text is pasted by the sync after it was read.
 	#[cfg(target_os = "linux")]
 	fn paste_primary(&mut self, host: &mut Host) {
+		for text in crate::clipboard::take_primary(self.doc.ui()) {
+			let primary = ClipboardData { text: Some(text), ..ClipboardData::default() };
+			if self.doc.paste(&primary)
+				|| primary
+					.text
+					.is_some_and(|text| self.dispatch(InputEvent::Paste(text)))
+			{
+				host.request_frame();
+			}
+		}
 		if !self.synced.take_paste_primary(self.doc.ui()) {
 			return;
 		}
@@ -1351,17 +1363,7 @@ impl<D: Doc> DocWindow<D> {
 		if !pref.unwrap_or_else(|| host.middle_paste()) {
 			return;
 		}
-		let Some(text) = host.primary_text() else {
-			return;
-		};
-		let primary = ClipboardData { text: Some(text), ..ClipboardData::default() };
-		if self.doc.paste(&primary)
-			|| primary
-				.text
-				.is_some_and(|text| self.dispatch(InputEvent::Paste(text)))
-		{
-			host.request_frame();
-		}
+		crate::clipboard::read_primary(self.doc.ui(), host.primary_reader());
 	}
 
 	/// Ends the drawn context menu that closed itself
@@ -2169,9 +2171,8 @@ impl<D: Doc> DocWindow<D> {
 				if self.doc.paste(&*host) {
 					return true;
 				}
-				host
-					.clipboard_text()
-					.is_some_and(|text| self.dispatch(InputEvent::Paste(text)))
+				self.frame_state.invalidate();
+				crate::clipboard::paste_text(self.doc.ui(), &*host)
 			},
 			Event::DragEnter { .. } | Event::DragOver { .. } => {
 				let handled = self.input(host, event, time);

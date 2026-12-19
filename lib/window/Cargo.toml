@@ -22,6 +22,7 @@ tray = ["stencil-platform/tray"]
 webview = ["stencil-platform/webview"]
 
 [dependencies]
+flume.workspace = true
 parking_lot.workspace = true
 serde = { workspace = true, optional = true }
 serde_json.workspace = true
@@ -49,7 +50,6 @@ wasm-bindgen-futures.workspace = true
 web-sys.workspace = true
 
 [dev-dependencies]
-flume.workspace = true
 # The `effects` example only (never the src unit tests): its kit theme, the
 # chrome, devtools and spelling it registers, and the harness its world and
 # shots run on (and the integration tests' headless sessions).

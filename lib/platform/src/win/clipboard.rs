@@ -3,6 +3,16 @@
 //! (registered `PNG`, and `CF_DIBV5`/`CF_DIB` bitmaps), files (`CF_HDROP`)
 //! and raw flavors of any registered format, by name. Windows text uses CRLF
 //! line breaks; the app sees `\n` like on macOS.
+//!
+//! Opening the clipboard waits while another app holds it, reading a format
+//! its owner renders on request (delayed rendering) waits on that app, and
+//! emptying it sends the last owner `WM_DESTROYCLIPBOARD` and waits for its
+//! answer, so the UI thread does none of it: a copy is stored on one
+//! clipboard thread ([`THREAD`]) without waiting ([`set_text`], [`write`]),
+//! and a paste reads from a worker through that thread
+//! ([`GeneralClipboard`]), in line after the copies before it, so it reads
+//! what they put there. The plain reads ([`text`], [`read`]) run where
+//! they are called.
 
 use std::{
 	ptr, slice,
@@ -23,13 +33,22 @@ use windows_sys::Win32::{
 		Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
 		Ole::{CF_DIB, CF_DIBV5, CF_HDROP, CF_UNICODETEXT},
 	},
+	UI::WindowsAndMessaging::IsWindow,
 };
+
+use stencil_thread::Qos;
 
 use super::drag;
 use crate::{ClipboardData, Image};
 
 /// Attempts to open the clipboard, which another process may hold briefly.
-const OPEN_ATTEMPTS: u32 = 5;
+const OPEN_ATTEMPTS: u32 = 8;
+/// The wait before the second attempt to open the clipboard; each later one
+/// waits twice as long, up to [`OPEN_BACKOFF_MAX`] (about a quarter second
+/// in all, on the clipboard thread).
+const OPEN_BACKOFF: Duration = Duration::from_millis(2);
+/// The longest wait between attempts to open the clipboard.
+const OPEN_BACKOFF_MAX: Duration = Duration::from_millis(64);
 /// The first registered (named) clipboard format; lower ones are predefined.
 const FIRST_REGISTERED: u32 = 0xc000;
 /// What starts the block of a custom flavor [`write`] put on the clipboard:
@@ -74,20 +93,90 @@ static FORMATS: LazyLock<Formats> = LazyLock::new(|| {
 	formats
 });
 
+/// A clipboard call for [`THREAD`].
+type Job = Box<dyn FnOnce() + Send>;
+
+/// The thread every clipboard call runs on, in the order they were asked
+/// (see the module docs); `None` when it could not start, and calls then
+/// run where they are asked.
+static THREAD: LazyLock<Option<flume::Sender<Job>>> = LazyLock::new(|| {
+	let (tx, rx) = flume::unbounded::<Job>();
+	let spawned = stencil_thread::Builder::new("clipboard", Qos::User).spawn(move || {
+		for job in rx.iter() {
+			job();
+		}
+	});
+	match spawned {
+		Ok(_) => Some(tx),
+		Err(error) => {
+			tracing::warn!(%error, "cannot start the clipboard thread");
+			None
+		},
+	}
+});
+
+/// Runs `job` on the clipboard thread without waiting for it: a copy.
+fn post(job: impl FnOnce() + Send + 'static) {
+	let job: Job = Box::new(job);
+	match THREAD.as_ref() {
+		Some(thread) => {
+			if let Err(flume::SendError(job)) = thread.send(job) {
+				job();
+			}
+		},
+		None => job(),
+	}
+}
+
+/// Runs `job` on the clipboard thread, after the calls asked before it, and
+/// waits for its answer: from a worker only ([`GeneralClipboard`]). The
+/// default when the thread died under it.
+fn wait<T: Default + Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> T {
+	let (tx, rx) = flume::bounded(1);
+	post(move || {
+		let _ = tx.send(job());
+	});
+	rx.recv().unwrap_or_else(|_| {
+		tracing::warn!("the clipboard thread is gone");
+		T::default()
+	})
+}
+
+/// The window a copy makes the clipboard's owner, carried to [`THREAD`].
+#[derive(Clone, Copy)]
+struct Owner(HWND);
+
+// SAFETY: a window handle is a process-wide value, not tied to the thread
+// that made it; the clipboard thread only passes it to `OpenClipboard`.
+unsafe impl Send for Owner {}
+
+impl Owner {
+	/// `window`, or no window once it is gone (a copy asked just before
+	/// its window closed): opening the clipboard for a destroyed window
+	/// fails, and the copy must still land.
+	fn live(self) -> HWND {
+		// SAFETY: `IsWindow` accepts any value.
+		if unsafe { IsWindow(self.0) } != 0 { self.0 } else { ptr::null_mut() }
+	}
+}
+
 /// The open clipboard; closes it when dropped.
 struct Open;
 
 impl Open {
-	/// Opens the clipboard for `owner`, retrying while another process holds
-	/// it.
+	/// Opens the clipboard for `owner` (none: a read), retrying with a
+	/// growing wait while another process holds it.
 	fn new(owner: HWND) -> Option<Self> {
+		let mut backoff = OPEN_BACKOFF;
 		for attempt in 0..OPEN_ATTEMPTS {
-			// SAFETY: `owner` is the calling thread's window.
+			// SAFETY: `owner` is null or a live window of this process; the
+			// clipboard is opened by (and closed on) the calling thread.
 			if unsafe { OpenClipboard(owner) } != 0 {
 				return Some(Self);
 			}
 			if attempt + 1 < OPEN_ATTEMPTS {
-				thread::sleep(Duration::from_millis(2));
+				thread::sleep(backoff);
+				backoff = (backoff * 2).min(OPEN_BACKOFF_MAX);
 			} else {
 				tracing::warn!(
 					attempts = OPEN_ATTEMPTS,
@@ -107,46 +196,71 @@ impl Drop for Open {
 	}
 }
 
+/// The system clipboard for a worker thread to read
+/// ([`Clipboard::detach`](crate::Clipboard::detach)): each read waits its
+/// turn on the clipboard thread, after the copies asked before it. Only a
+/// worker waits there: emptying the clipboard sends its owner (a window of
+/// the UI thread) `WM_DESTROYCLIPBOARD` and waits for the UI thread to
+/// answer, so the UI thread must never wait on the clipboard thread.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GeneralClipboard;
+
+impl crate::Clipboard for GeneralClipboard {
+	fn text(&self) -> Option<String> {
+		wait(text)
+	}
+
+	fn data(&self) -> ClipboardData {
+		wait(|| read(true))
+	}
+
+	fn data_undecoded(&self) -> ClipboardData {
+		wait(|| read(false))
+	}
+
+	fn types(&self) -> Vec<String> {
+		wait(types)
+	}
+
+	fn flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		let types: Vec<String> = types.iter().map(|&kind| kind.to_owned()).collect();
+		wait(move || flavors(&types.iter().map(String::as_str).collect::<Vec<_>>()))
+	}
+
+	fn detach(&self) -> Option<Box<dyn crate::Clipboard + Send>> {
+		Some(Box::new(Self))
+	}
+}
+
 /// The clipboard's text with CRLF normalized to `\n`, or `None` when it
-/// holds no text or cannot be opened.
-pub fn text(owner: HWND) -> Option<String> {
+/// holds no text or cannot be opened. Reads on the calling thread, which
+/// waits on an owner that renders the text on request.
+pub fn text() -> Option<String> {
 	let _span = tracing::debug_span!("clipboard_text").entered();
-	let _open = Open::new(owner)?;
+	let _open = Open::new(ptr::null_mut())?;
 	// SAFETY: the clipboard is open; the handle stays owned by it.
 	let data = unsafe { GetClipboardData(u32::from(CF_UNICODETEXT)) };
 	global_text(data)
 }
 
-/// Replaces the clipboard's contents with `text` (`\n` written as CRLF).
-/// Does nothing when the clipboard cannot be opened.
+/// Replaces the clipboard's contents with `text` (`\n` written as CRLF),
+/// making `owner` its owner, on the clipboard thread: returns at once.
+/// Logged and dropped when the clipboard cannot be opened.
 pub fn set_text(owner: HWND, text: &str) {
 	let _span = tracing::debug_span!("clipboard_set_text", bytes = text.len()).entered();
-	let wide = crlf_wide(text);
-	let Some(_open) = Open::new(owner) else {
-		return;
-	};
-	let Some(memory) = global(&wide) else {
-		return;
-	};
-	// SAFETY: the clipboard is open.
-	let stored = unsafe {
-		EmptyClipboard();
-		SetClipboardData(u32::from(CF_UNICODETEXT), memory as HANDLE)
-	};
-	if stored.is_null() {
-		tracing::warn!(error = %std::io::Error::last_os_error(), "cannot set the clipboard text");
-		// SAFETY: the clipboard did not take ownership of `memory`.
-		unsafe { GlobalFree(memory) };
-	}
+	let mut blocks = Blocks::default();
+	blocks.add(u32::from(CF_UNICODETEXT), bytemuck::cast_slice(&crlf_wide(text)));
+	blocks.store(Owner(owner));
 }
 
 /// Every flavor on the clipboard: text, HTML (the fragment), the image (a
 /// `PNG` when offered, else the `CF_DIBV5` bitmap the system provides for
 /// any bitmap; only when `decode`, the rest is left `None` without paying
 /// for the decode) and files. Empty when the clipboard cannot be opened.
-pub fn read(owner: HWND, decode: bool) -> ClipboardData {
+/// Reads on the calling thread, like [`text`].
+pub fn read(decode: bool) -> ClipboardData {
 	let _span = tracing::debug_span!("clipboard_read").entered();
-	let Some(_open) = Open::new(owner) else {
+	let Some(_open) = Open::new(ptr::null_mut()) else {
 		return ClipboardData::default();
 	};
 	// SAFETY: the clipboard is open; the handles stay owned by it and are
@@ -194,9 +308,10 @@ pub fn read(owner: HWND, decode: bool) -> ClipboardData {
 /// The names of the registered formats on the clipboard, in the order its
 /// owner offered them (predefined formats such as `CF_UNICODETEXT` have no
 /// name and are left out). Empty when the clipboard cannot be opened.
-pub fn types(owner: HWND) -> Vec<String> {
+/// Reads on the calling thread, like [`text`].
+pub fn types() -> Vec<String> {
 	let _span = tracing::debug_span!("clipboard_types").entered();
-	let Some(_open) = Open::new(owner) else {
+	let Some(_open) = Open::new(ptr::null_mut()) else {
 		return Vec::new();
 	};
 	let mut names: Vec<String> = Vec::new();
@@ -213,15 +328,16 @@ pub fn types(owner: HWND) -> Vec<String> {
 /// them. SVG is raw XML, without the global block's zero padding. Private
 /// flavors written here include their length ([`FRAMED`]); another app's
 /// block may hold trailing bytes past what it stored (`GlobalSize` rounds
-/// up). Empty when the clipboard cannot be opened.
-pub fn flavors(owner: HWND, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+/// up). Empty when the clipboard cannot be opened. Reads on the calling
+/// thread, like [`text`].
+pub fn flavors(types: &[&str]) -> Vec<(String, Vec<u8>)> {
 	let _span = tracing::debug_span!("clipboard_flavors", asked = types.len()).entered();
 	let wanted: Vec<(u32, &str)> = types
 		.iter()
 		.map(|&name| (register(name), name))
 		.filter(|&(format, _)| format != 0)
 		.collect();
-	let Some(_open) = Open::new(owner) else {
+	let Some(_open) = Open::new(ptr::null_mut()) else {
 		return Vec::new();
 	};
 	let mut found: Vec<(String, Vec<u8>)> = Vec::new();
@@ -291,8 +407,10 @@ fn register(name: &str) -> u32 {
 /// `CF_DIB` (straight alpha; the system derives `CF_BITMAP`), files as
 /// `CF_HDROP`, custom flavors as formats registered by their names (the
 /// first of each). SVG is raw XML offered before the bitmap fallback; other
-/// custom formats store their length first ([`FRAMED`]). Does nothing when
-/// the clipboard cannot be opened.
+/// custom formats store their length first ([`FRAMED`]). The blocks are
+/// made here and stored on the clipboard thread, with `owner` as the
+/// clipboard's owner: returns at once. Logged and dropped when the
+/// clipboard cannot be opened.
 pub fn write(owner: HWND, data: &ClipboardData) {
 	let _span = tracing::debug_span!(
 		"clipboard_write",
@@ -303,12 +421,58 @@ pub fn write(owner: HWND, data: &ClipboardData) {
 		custom = data.custom.len()
 	)
 	.entered();
-	let Some(_open) = Open::new(owner) else {
-		return;
-	};
-	// SAFETY: the clipboard is open.
-	unsafe { EmptyClipboard() };
-	offer(data, put);
+	let mut blocks = Blocks::default();
+	offer(data, |format, bytes| blocks.add(format, bytes));
+	blocks.store(Owner(owner));
+}
+
+/// The global memory blocks of a copy by format, in clipboard enumeration
+/// order: made where the copy is asked, handed to the clipboard on
+/// [`THREAD`] ([`Blocks::store`]). Freed when dropped unstored.
+#[derive(Default)]
+struct Blocks(Vec<(u32, HGLOBAL)>);
+
+// SAFETY: movable global memory belongs to the process, not to a thread;
+// each block is owned by exactly one `Blocks` until the clipboard takes it.
+unsafe impl Send for Blocks {}
+
+impl Blocks {
+	/// A copy of `bytes` as `format` (skipped for format 0, which failed to
+	/// register, and when memory runs out).
+	fn add(&mut self, format: u32, bytes: &[u8]) {
+		if format == 0 {
+			return;
+		}
+		if let Some(memory) = global(bytes) {
+			self.0.push((format, memory));
+		}
+	}
+
+	/// Empties the clipboard, making `owner` its owner, and puts the blocks
+	/// on it, on the clipboard thread after the calls before.
+	fn store(self, owner: Owner) {
+		post(move || {
+			let mut blocks = self;
+			let Some(_open) = Open::new(owner.live()) else {
+				tracing::warn!(formats = blocks.0.len(), "a copy could not open the clipboard");
+				return;
+			};
+			// SAFETY: the clipboard is open on this thread.
+			unsafe { EmptyClipboard() };
+			for (format, memory) in blocks.0.drain(..) {
+				put(format, memory);
+			}
+		});
+	}
+}
+
+impl Drop for Blocks {
+	fn drop(&mut self) {
+		for (_, memory) in self.0.drain(..) {
+			// SAFETY: the clipboard never took `memory`.
+			unsafe { GlobalFree(memory) };
+		}
+	}
 }
 
 /// Presents the native blocks in clipboard enumeration order.
@@ -393,14 +557,8 @@ fn unframe(block: &[u8]) -> &[u8] {
 	}
 }
 
-/// Stores a copy of `bytes` on the open clipboard as `format`.
-fn put(format: u32, bytes: &[u8]) {
-	if format == 0 {
-		return;
-	}
-	let Some(memory) = global(bytes) else {
-		return;
-	};
+/// Stores global memory block `memory` on the open clipboard as `format`.
+fn put(format: u32, memory: HGLOBAL) {
 	// SAFETY: the caller opened the clipboard, which owns `memory` once it
 	// accepts it.
 	if unsafe { SetClipboardData(format, memory as HANDLE) }.is_null() {
@@ -682,6 +840,24 @@ pub fn global<T: Copy>(items: &[T]) -> Option<HGLOBAL> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_read_waits_for_the_copies_asked_before_it() {
+		let (tx, rx) = flume::unbounded();
+		let (unblock, blocked) = flume::bounded::<()>(0);
+		let first = tx.clone();
+		post(move || {
+			// A copy stuck emptying the clipboard for another app.
+			let _ = blocked.recv();
+			let _ = first.send("copy");
+		});
+		let reader = stencil_thread::Builder::new("reader", Qos::User)
+			.spawn(move || wait(move || tx.send("read").is_ok()))
+			.unwrap();
+		unblock.send(()).unwrap();
+		assert!(reader.join().unwrap());
+		assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["copy", "read"]);
+	}
 
 	#[test]
 	fn cf_html_offsets_point_at_the_fragment_and_markup() {

@@ -110,7 +110,7 @@ pub use self::{
 	input::{button, pencil, phase, pointer},
 	measure::Measurer,
 	menu::{MenuCommand, menu_items},
-	pasteboard::{Incoming, read},
+	pasteboard::{Incoming, read, reads},
 };
 use crate::{
 	camera::Scrolling,

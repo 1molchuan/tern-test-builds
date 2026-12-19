@@ -26,6 +26,15 @@ use crate::{
 	tldraw,
 };
 
+/// Whether [`read`] reads raw flavor `kind` ([`Clipboard::flavors`]): what
+/// a paste that reads the clipboard ahead, off the UI thread, keeps for it
+/// beside the standard flavors.
+pub fn reads(kind: &str) -> bool {
+	kind == CLIP_TYPE
+		|| freeform::wanted(kind)
+		|| stencil_filetype::clipboard::canvas_picture_rank(kind).is_some()
+}
+
 /// What a paste or a drop brings ([`read`], [`dropped`]).
 #[derive(Debug)]
 pub enum Incoming {

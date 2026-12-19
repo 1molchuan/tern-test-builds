@@ -321,10 +321,19 @@ impl Host {
 
 	/// Plain text on the clipboard (`CF_UNICODETEXT`, line breaks as `\n`).
 	pub fn clipboard_text(&self) -> Option<String> {
-		clipboard::text(self.shared.hwnd())
+		clipboard::text()
 	}
 
-	/// Replaces the clipboard's contents with plain text.
+	/// The clipboard for a worker thread to read
+	/// ([`Clipboard::detach`](crate::Clipboard::detach)): a format its owner
+	/// renders on request waits on that app, so a paste reads it off the UI
+	/// thread.
+	pub fn clipboard_reader(&self) -> Box<dyn crate::Clipboard + Send> {
+		Box::new(clipboard::GeneralClipboard)
+	}
+
+	/// Replaces the clipboard's contents with plain text. The clipboard
+	/// takes it on its own thread: a copy never waits on another app.
 	pub fn set_clipboard_text(&mut self, text: &str) {
 		clipboard::set_text(self.shared.hwnd(), text);
 	}
@@ -682,7 +691,7 @@ impl Host {
 	/// offered, else the `CF_DIBV5` bitmap; straight alpha, scale 1) and
 	/// files (`CF_HDROP`). Empty when the clipboard cannot be opened.
 	pub fn clipboard(&self) -> ClipboardData {
-		clipboard::read(self.shared.hwnd(), true)
+		clipboard::read(true)
 	}
 
 	/// Every flavor on the clipboard but the image, left `None`: what a
@@ -691,7 +700,7 @@ impl Host {
 	///
 	/// Windows: [`Self::clipboard`] without reading or decoding the image.
 	pub fn clipboard_undecoded(&self) -> ClipboardData {
-		clipboard::read(self.shared.hwnd(), false)
+		clipboard::read(false)
 	}
 
 	/// The type names present on the clipboard, distinct, in pasteboard
@@ -704,7 +713,7 @@ impl Host {
 	/// `CF_UNICODETEXT` have no name and are left out. Empty when the
 	/// clipboard cannot be opened.
 	pub fn clipboard_types(&self) -> Vec<String> {
-		clipboard::types(self.shared.hwnd())
+		clipboard::types()
 	}
 
 	/// The raw bytes of each of `types` present on the clipboard, in
@@ -716,13 +725,14 @@ impl Host {
 	/// (which may run past what the writer stored: `GlobalSize` rounds up).
 	/// Empty when the clipboard cannot be opened.
 	pub fn clipboard_flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
-		clipboard::flavors(self.shared.hwnd(), types)
+		clipboard::flavors(types)
 	}
 
 	/// Replaces the clipboard with `data`'s flavors (empty data clears it):
 	/// text, HTML (as `CF_HTML`), the image (`PNG`, `CF_DIBV5` and `CF_DIB`),
 	/// files (`CF_HDROP`) and custom flavors (as formats registered by their
-	/// names).
+	/// names). The clipboard takes it on its own thread: a copy never waits
+	/// on another app.
 	pub fn set_clipboard(&mut self, data: &ClipboardData) {
 		clipboard::write(self.shared.hwnd(), data);
 	}

@@ -11,6 +11,12 @@ fn markdown(app: &Tern) -> Option<(FileHandle, MarkdownHandle)> {
 	Some((file, file.view(&app.ui)?.markdown()?))
 }
 
+/// Whether the focused rendered Markdown view takes copied Markdown in
+/// place of plain text ([`pasted_markdown`]).
+pub fn takes_markdown(app: &Tern) -> bool {
+	markdown(app).is_some_and(|(_, md)| md.view(&app.ui).is_some_and(|view| view.takes_markdown(&app.ui)))
+}
+
 /// The Markdown the focused Markdown view pastes from `clipboard`, if any.
 ///
 /// The Markdown `clipboard` holds ([`stencil_ui::MARKDOWN_FLAVOR`]: what
@@ -19,8 +25,7 @@ fn markdown(app: &Tern) -> Option<(FileHandle, MarkdownHandle)> {
 /// ([`stencil_editor::markdown::MarkdownEditor::takes_markdown`]): what it
 /// pastes in place of the text, so copied formatting pastes back.
 pub fn pasted_markdown(app: &Tern, clipboard: &dyn stencil_window::Clipboard) -> Option<String> {
-	let (_, md) = markdown(app)?;
-	if !md.view(&app.ui)?.takes_markdown(&app.ui) {
+	if !takes_markdown(app) {
 		return None;
 	}
 	clipboard

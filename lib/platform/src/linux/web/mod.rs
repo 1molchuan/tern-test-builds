@@ -103,7 +103,7 @@ impl Clipboard for SystemClipboard {
 		self
 			.0
 			.upgrade()
-			.map_or_default(|shared| shared.server.clipboard(&shared))
+			.map_or_default(|shared| crate::Clipboard::data(&shared.server.clipboard()))
 	}
 
 	fn write(&self, data: &ClipboardData) {
@@ -1079,19 +1079,20 @@ fn clipboard(win: &Win, web: &Web, command: EditCommand, plain: bool) -> bool {
 	let shared = &win.shared;
 	match command {
 		EditCommand::Paste => {
-			let text = shared.server.clipboard_text(shared).unwrap_or_default();
+			let clipboard = shared.server.clipboard();
+			let text = crate::Clipboard::text(&clipboard).unwrap_or_default();
 			// WPE WebKit's clipboard takes no image.
 			let offered = if plain {
 				Vec::new()
 			} else {
-				shared.server.clipboard_types()
+				crate::Clipboard::types(&clipboard)
 			};
 			let key = |kind| preferred(offered.iter().map(String::as_str), &[kind]);
 			let html_key = key(TEXT_HTML);
 			let png_key = (!wpe).then(|| key(IMAGE_PNG)).flatten();
 			let flavors = match (html_key, png_key) {
-				(Some(html), Some(png)) => shared.server.clipboard_flavors(&[html, png]),
-				(Some(key), None) | (None, Some(key)) => shared.server.clipboard_flavors(&[key]),
+				(Some(html), Some(png)) => crate::Clipboard::flavors(&clipboard, &[html, png]),
+				(Some(key), None) | (None, Some(key)) => crate::Clipboard::flavors(&clipboard, &[key]),
 				(None, None) => Vec::new(),
 			};
 			let flavor = |key: Option<&str>| {

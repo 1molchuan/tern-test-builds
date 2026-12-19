@@ -982,7 +982,7 @@ impl PageState {
 fn carry(engine: &Engine, view: &View, owner: HWND, command: EditCommand, plain: bool) {
 	match command {
 		EditCommand::Paste => {
-			let clip = clipboard::read(owner, false);
+			let clip = clipboard::read(false);
 			let html = if plain { None } else { clip.html.as_deref() };
 			engine.stage_paste(&clip.text.unwrap_or_default(), html);
 		},
@@ -1005,7 +1005,7 @@ struct Pasteboard(HWND);
 
 impl Clipboard for Pasteboard {
 	fn read(&self) -> ClipboardData {
-		clipboard::read(self.0, true)
+		clipboard::read(true)
 	}
 
 	fn write(&self, data: &ClipboardData) {
