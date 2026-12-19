@@ -56,7 +56,9 @@ impl Placement {
 impl Scene {
 	/// Places `drawing` at this point in paint order. Once in the completed
 	/// frame, it paints directly into this canvas. Twice or more, every
-	/// placement, including the first, composites the same retained raster.
+	/// placement, including the first, composites the same retained raster,
+	/// except one directly inside a rotated or skewed layer, which paints
+	/// directly so the layer can draw it through its transform.
 	pub fn repeatable(&mut self, origin: Vec2, drawing: &Arc<RepeatDrawing>) {
 		self
 			.repeats
@@ -113,10 +115,27 @@ impl Scene {
 			nodes: &self.nodes,
 		};
 		let mut from = Ref { cmd: 0, images: 0, slots: 0 };
+		// Whether each open layer rotates or skews, innermost last.
+		let mut turned = Vec::new();
+		let mut structure = self.structure.iter().peekable();
 		for p in &self.repeats {
 			cursor.copy(from, p.at, &mut out);
 			from = p.at;
-			if shared.contains(&p.drawing.id) {
+			while let Some(&at) = structure.next_if(|&&at| at < p.at.cmd) {
+				match self.command(at as usize) {
+					(owner, Cmd::PushLayer(layer)) => {
+						turned.push(crate::raster::turns(&owner.data.layer(*layer).transform));
+					},
+					(_, Cmd::PopLayer) => {
+						turned.pop();
+					},
+					_ => {},
+				}
+			}
+			// A retained raster in a turned layer would be resampled at an
+			// angle, and keeps the layer from drawing through its transform
+			// (`Canvas::affine_folded`): direct ink stays sharp there.
+			if shared.contains(&p.drawing.id) && turned.last() != Some(&true) {
 				p.drawing.paint_fragment(&mut out, p.origin);
 			} else {
 				(p.drawing.paint)(&mut out, p.origin);

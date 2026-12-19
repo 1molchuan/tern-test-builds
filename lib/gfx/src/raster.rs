@@ -127,6 +127,16 @@ pub fn raster_scale(ideal: f32, device: f32, previous: Option<f32>, settled: boo
 	(device * (steps / STEPS_PER_OCTAVE).exp2()).clamp(device * MIN_FACTOR, device * MAX_FACTOR)
 }
 
+/// Whether `m` is affine (no perspective) and rotates or skews: the
+/// transforms a layer draws its content through instead of rastering it
+/// when it can ([`crate::plan`]'s affine folding).
+pub(crate) fn turns(m: &Mat4) -> bool {
+	m.x_axis.w == 0.0
+		&& m.y_axis.w == 0.0
+		&& (m.w_axis.w - 1.0).abs() <= 1e-6
+		&& axis_aligned(m).is_none()
+}
+
 /// If `m` maps local px to parent px as `x·sx + tx, y·sy + ty` (no rotation,
 /// skew or varying perspective), returns `(sx, sy, tx, ty)`.
 pub fn axis_aligned(m: &Mat4) -> Option<(f32, f32, f32, f32)> {

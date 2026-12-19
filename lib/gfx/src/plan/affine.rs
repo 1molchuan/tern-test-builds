@@ -49,10 +49,7 @@ impl Canvas {
 			&& layer.blend == BlendMode::Normal
 			&& !self.damage.hashes.backdrop_below[at]
 			&& layer.clip.as_ref().is_none_or(|(_, radii)| round(radii))
-			&& m.x_axis.w == 0.0
-			&& m.y_axis.w == 0.0
-			&& (m.w_axis.w - 1.0).abs() <= 1e-6
-			&& axis_aligned(m).is_none();
+			&& crate::raster::turns(m);
 		if !plain {
 			return None;
 		}
