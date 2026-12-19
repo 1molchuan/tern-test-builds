@@ -235,9 +235,12 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				// A page's file goes to the page as it comes.
 				#[cfg(native)]
 				if let Fetching::Page(ask) = &fetch.what {
-					ask.piece(bytes, size, last);
-					if last {
+					let reading = ask.piece(bytes, size, last);
+					if last || !reading {
 						app.files.fetches.remove(at);
+					}
+					if !last && !reading {
+						app.files.client.cancel_bytes(ticket);
 					}
 					return false;
 				}

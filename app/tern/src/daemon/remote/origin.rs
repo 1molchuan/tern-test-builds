@@ -81,9 +81,12 @@ pub struct FileAsk {
 
 impl FileAsk {
 	/// Hands over the next piece of the file: `bytes`, the file's whole
-	/// `size`, and whether it is the `last`.
-	pub fn piece(&self, bytes: bytes::Bytes, size: u64, last: bool) {
-		let _ = self.reply.send(Piece::Bytes { bytes, size, last });
+	/// `size`, and whether it is the `last`. Whether the page still reads
+	/// it: once it hung up (a video seeking elsewhere, say), the rest of the
+	/// file need not cross the link.
+	#[must_use]
+	pub fn piece(&self, bytes: bytes::Bytes, size: u64, last: bool) -> bool {
+		self.reply.send(Piece::Bytes { bytes, size, last }).is_ok()
 	}
 
 	/// The file could not be read.

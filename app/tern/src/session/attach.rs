@@ -1389,6 +1389,32 @@ impl Session {
 		self.join_host(host, client, welcome, false, None);
 	}
 
+	/// Tells host `host`'s daemon, reached through `client` at protocol
+	/// `level`, what this window does for it: runs its scripts' browser
+	/// ops, hosts its panes' live audio, takes its opens, control lines and
+	/// restarts. Said on joining, and again whenever the link reaches a new
+	/// connection ([`Session::link_changed`]): that connection's daemon
+	/// heard none of it, so scripts there would get `no_window`.
+	fn offer(&self, host: HostId, client: &Client, level: u32) {
+		super::web::offer_browsers(host, client, level);
+		// A desktop window hosts the live audio of another machine's panes
+		// ([`crate::live_audio`]); its own machine's share its devices.
+		#[cfg(desktop)]
+		if host != LOCAL && level >= crate::daemon::wire::LIVE_AUDIO_LEVEL {
+			client.offer_live_audio();
+		}
+		// Only a view that consumes opens takes them away from the daemon's
+		// structure-edit path; a session alone cannot answer relayed calls.
+		#[cfg(native)]
+		if self.daemon.open_routes {
+			client.take_opens();
+		}
+		#[cfg(native)]
+		self.offer_controls(host, client);
+		#[cfg(native)]
+		self.offer_relaunch(host, client);
+	}
+
 	/// [`Session::attach_host`]; `rejoin`: this machine's daemon came back
 	/// after it went away (keep what the window shows, as for another
 	/// window's change). `edits` ([`Session::edits`]) are made again over
@@ -1412,29 +1438,13 @@ impl Session {
 		}
 		#[cfg(native)]
 		client.set_plugin_locale(&self.plugin.locale);
-		super::web::offer_browsers(host, &client, welcome.version);
-		// A desktop window hosts the live audio of another machine's panes
-		// ([`crate::live_audio`]); its own machine's share its devices.
-		#[cfg(desktop)]
-		if host != LOCAL && welcome.version >= crate::daemon::wire::LIVE_AUDIO_LEVEL {
-			client.offer_live_audio();
-		}
-		// Only a view that consumes opens takes them away from the daemon's
-		// structure-edit path; a session alone cannot answer relayed calls.
-		#[cfg(native)]
-		if self.daemon.open_routes {
-			client.take_opens();
-		}
+		self.offer(host, &client, welcome.version);
 		// What its machine saved and shares, for this window to offer
 		// (automation's in-process daemons would share this machine's own).
 		#[cfg(native)]
 		if host != LOCAL && !self.ephemeral {
 			client.shared_hosts();
 		}
-		#[cfg(native)]
-		self.offer_controls(host, &client);
-		#[cfg(native)]
-		self.offer_relaunch(host, &client);
 		#[cfg(native)]
 		if host == LOCAL {
 			self
@@ -2800,6 +2810,7 @@ impl Session {
 						}
 						#[cfg(native)]
 						daemon.set_plugin_locale(&self.plugin.locale);
+						self.offer(host, &daemon, daemon.level());
 						self.relist(host);
 					}
 				},

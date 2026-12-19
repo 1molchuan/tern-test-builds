@@ -7,10 +7,15 @@
 //! would there; what the host connects to is up to its access policy
 //! (`forward` in `access.toml`).
 //!
-//! The proxy takes `CONNECT host:port` (HTTPS, `WebSockets`, and anything an
-//! engine tunnels) and absolute-form requests for `http://` addresses,
-//! which go to the server in origin form with `Connection: close` (an
-//! upgrade, a plain WebSocket, keeps its own). Every request must carry
+//! The proxy takes `CONNECT host:port` (HTTPS, secure `WebSockets`, and
+//! anything an engine tunnels) and absolute-form requests for `http://` and
+//! `ws://` addresses (libsoup, `WebKitGTK`'s and WPE's network library, sends
+//! a plain WebSocket's handshake to its proxy as `GET ws://…`), which go to
+//! the server in origin form with `Connection: close` (an upgrade, a plain
+//! WebSocket, keeps its own). A tunnel the host cannot open closes without
+//! an answer: libsoup hands a `CONNECT`'s error status to the request it
+//! tunnels as though the server answered it, so a page's `fetch` of a site
+//! the host may not reach would resolve. Every request must carry
 //! the proxy's Basic credentials (`Proxy-Authorization`), random per link:
 //! another program or user on this machine cannot reach the host's
 //! networks through it, and a page's own requests to it are refused.
@@ -263,10 +268,15 @@ async fn serve(mut client: TcpStream, tunnels: Arc<Tunnels>, credentials: Arc<[u
 	let (mut send, recv) = match opened {
 		Ok(stream) => stream,
 		Err(error) => {
-			tracing::debug!(kind = ?error.kind(), "page proxy cannot open a tunnel");
-			let _ = client
-				.write_all(bad_gateway(&error.to_string()).as_bytes())
-				.await;
+			tracing::debug!(kind = ?error.kind(), error = %error, "page proxy cannot open a tunnel");
+			// A tunnel fails as a network error: an engine would take a
+			// `CONNECT`'s error status for the server's answer (see the
+			// module docs).
+			if matches!(route, Route::Forward { .. }) {
+				let _ = client
+					.write_all(bad_gateway(&error.to_string()).as_bytes())
+					.await;
+			}
 			return;
 		},
 	};
@@ -327,8 +337,8 @@ enum Route {
 		/// Its port.
 		port: u16,
 	},
-	/// An absolute-form request for an `http://` address: `head` is what
-	/// goes to the server.
+	/// An absolute-form request for an `http://` or `ws://` address: `head`
+	/// is what goes to the server.
 	Forward {
 		/// The server's name or address.
 		host: String,
@@ -411,10 +421,14 @@ fn route(head: &[u8], credentials: &[u8]) -> Result<Route, Refusal> {
 		let (host, port) = authority(target, None).ok_or(Refusal::Malformed)?;
 		return Ok(Route::Tunnel { host, port });
 	}
-	let rest = target
-		.get(.."http://".len())
-		.filter(|scheme| scheme.eq_ignore_ascii_case("http://"))
-		.map(|_| &target["http://".len()..])
+	let rest = ["http://", "ws://"]
+		.into_iter()
+		.find_map(|scheme| {
+			target
+				.get(..scheme.len())
+				.filter(|given| given.eq_ignore_ascii_case(scheme))
+				.map(|_| &target[scheme.len()..])
+		})
 		.ok_or(Refusal::Malformed)?;
 	let (named, path) = match rest.find(['/', '?']) {
 		Some(at) => rest.split_at(at),
@@ -494,6 +508,8 @@ fn authority(authority: &str, default: Option<u16>) -> Option<(String, u16)> {
 
 #[cfg(test)]
 mod tests {
+	use tokio::io::AsyncReadExt as _;
+
 	use super::*;
 
 	const CREDENTIALS: &[u8] = b"tern:secret";
@@ -576,6 +592,75 @@ mod tests {
 		);
 		let tls = request("GET https://example.com/ HTTP/1.1", &[], true);
 		assert_eq!(route(&tls, CREDENTIALS), Err(Refusal::Malformed), "HTTPS tunnels");
+	}
+
+	/// libsoup sends a plain WebSocket's handshake to its proxy in absolute
+	/// form with the `ws:` scheme: it goes to the server like an `http:`
+	/// upgrade, keeping its `Connection`; a secure one tunnels.
+	#[test]
+	fn a_plain_websocket_handshake_goes_to_the_server() {
+		let socket = request(
+			"GET ws://127.0.0.1:5173/ws?token=x HTTP/1.1",
+			&[
+				"Host: 127.0.0.1:5173",
+				"Connection: Upgrade",
+				"Upgrade: websocket",
+				"Sec-WebSocket-Version: 13",
+				"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+			],
+			true,
+		);
+		let Ok(Route::Forward { host, port, head }) = route(&socket, CREDENTIALS) else {
+			panic!("not forwarded");
+		};
+		assert_eq!((host.as_str(), port), ("127.0.0.1", 5173));
+		assert_eq!(
+			String::from_utf8(head).expect("text"),
+			"GET /ws?token=x HTTP/1.1\r\nHost: 127.0.0.1:5173\r\nConnection: Upgrade\r\nUpgrade: \
+			 websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: \
+			 dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+		);
+		let default_port = request("GET WS://dev.lan/ HTTP/1.1", &["Upgrade: websocket"], true);
+		assert!(
+			matches!(route(&default_port, CREDENTIALS), Ok(Route::Forward { port: 80, .. })),
+			"port 80 when the address names none"
+		);
+		let secure = request("GET wss://dev.lan/ws HTTP/1.1", &["Upgrade: websocket"], true);
+		assert_eq!(route(&secure, CREDENTIALS), Err(Refusal::Malformed), "secure WebSockets tunnel");
+	}
+
+	/// A `CONNECT` the host cannot open ends without an answer, which every
+	/// engine takes for a network error (libsoup would hand a `502` to the
+	/// page as the server's response); a plain request hears `502` and why.
+	#[tokio::test]
+	async fn a_tunnel_that_cannot_open_fails_as_a_network_error() {
+		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+			.await
+			.expect("listen");
+		let at = listener.local_addr().expect("address");
+		// No connection to the host: every tunnel fails to open.
+		let tunnels = Arc::new(Tunnels::default());
+		for (first, answered) in [
+			("CONNECT example.com:443 HTTP/1.1", false),
+			("GET http://example.com/ HTTP/1.1", true),
+		] {
+			let mut client = TcpStream::connect(at).await.expect("connect");
+			let (server, _) = listener.accept().await.expect("accept");
+			let serving = tokio::spawn(serve(server, Arc::clone(&tunnels), Arc::from(CREDENTIALS)));
+			client
+				.write_all(&request(first, &["Host: example.com"], true))
+				.await
+				.expect("ask");
+			let mut answer = Vec::new();
+			client.read_to_end(&mut answer).await.expect("read");
+			serving.await.expect("served");
+			let answer = String::from_utf8(answer).expect("text");
+			if answered {
+				assert!(answer.starts_with("HTTP/1.1 502 Bad Gateway\r\n"), "{first}: {answer}");
+			} else {
+				assert_eq!(answer, "", "{first}");
+			}
+		}
 	}
 
 	/// With `localhost` on this machine, the proxy connects here for every

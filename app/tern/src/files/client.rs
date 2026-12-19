@@ -24,6 +24,13 @@
 //! Save, revert and reopen wait until the window's own changes are
 //! acknowledged, so the hub writes (or drops) exactly what the window has.
 //!
+//! A read of a file's bytes ([`Files::bytes`]) asks the hub for
+//! [`READ_WINDOW`] at a time, the next once the last piece of the one before
+//! came, and at most [`READS_IN_FLIGHT`] windows of a host's reads at once:
+//! a hub sends what it is asked as fast as its disk reads it, and a host's
+//! service ends a link whose replies queue past its budget (16 MiB), so a
+//! large file read whole over a slow link took the link down.
+//!
 //! A binary document has no buffer at the hub: [`Files::watch`] follows its
 //! file on disk instead ([`FileEvent::Watched`]), across dropped links, until
 //! the document closes.
@@ -396,8 +403,8 @@ enum Ticket {
 	Open,
 	/// Resuming document `doc`.
 	Resume(u64),
-	/// Bytes of a file on a host.
-	Bytes(HostId),
+	/// Bytes of a file on a host, asked a window at a time.
+	Bytes(Reading),
 	/// A preview PNG on a host and how many bytes have been accepted.
 	Thumbnail(HostId, u64),
 	/// A stat of a path on a host.
@@ -422,7 +429,7 @@ impl Ticket {
 	/// link comes back, so failed when it drops.
 	const fn read_on(&self) -> Option<HostId> {
 		match self {
-			Self::Bytes(host)
+			Self::Bytes(Reading { host, .. })
 			| Self::Thumbnail(host, _)
 			| Self::Stat(host)
 			| Self::Search(host)
@@ -433,6 +440,27 @@ impl Ticket {
 			Self::Open | Self::Resume(_) | Self::Watch(..) => None,
 		}
 	}
+}
+
+/// The most a read of bytes ([`Files::bytes`]) asks a hub for at once.
+pub(super) const READ_WINDOW: u64 = 4 << 20;
+/// The most windows of bytes asked of one host's hub and not all come yet:
+/// with every other reply, well inside the budget past which its service
+/// drops the link.
+const READS_IN_FLIGHT: usize = 2;
+
+/// A read of a file's bytes ([`Ticket::Bytes`]).
+struct Reading {
+	/// The host.
+	host:   HostId,
+	/// The file, as the hub is asked.
+	path:   String,
+	/// The first byte not asked for yet.
+	next:   u64,
+	/// The end of the bytes wanted (clamped by the hub to the file's size).
+	end:    u64,
+	/// A window was asked for and its last piece has not come.
+	asking: bool,
 }
 
 /// A request held until the window's own changes are acknowledged.
@@ -660,14 +688,65 @@ impl Files {
 	}
 
 	/// Reads bytes `range` of `file` (binary files, images): the answer
-	/// comes as [`FileEvent::Bytes`] pieces of at most 1 MiB.
+	/// comes as [`FileEvent::Bytes`] pieces of at most 1 MiB, asked a
+	/// window at a time (see the module docs).
 	pub fn bytes(&mut self, file: &FileRef, range: Range<u64>) -> u64 {
 		let ticket = self.ticket();
-		self.tickets.insert(ticket, Ticket::Bytes(file.host));
-		let path = path_string(&file.path);
-		let len = range.end.saturating_sub(range.start);
-		self.ask(file.host, ticket, Request::Bytes { id: ticket, path, offset: range.start, len });
+		self.tickets.insert(
+			ticket,
+			Ticket::Bytes(Reading {
+				host:   file.host,
+				path:   path_string(&file.path),
+				next:   range.start,
+				end:    range.end.max(range.start),
+				asking: false,
+			}),
+		);
+		self.ask_reads(file.host);
 		ticket
+	}
+
+	/// Stops read `ticket` ([`Self::bytes`]): no more of it is asked for,
+	/// and what still comes of the window in flight is dropped.
+	pub fn cancel_bytes(&mut self, ticket: u64) {
+		if let Some(Ticket::Bytes(reading)) = self.tickets.get(&ticket) {
+			let host = reading.host;
+			self.tickets.remove(&ticket);
+			self.ask_reads(host);
+		}
+	}
+
+	/// Asks `host`'s hub for the next window of its reads waiting, oldest
+	/// first, while fewer than [`READS_IN_FLIGHT`] are on their way.
+	fn ask_reads(&mut self, host: HostId) {
+		loop {
+			let mut asking = 0;
+			let mut waiting: Option<u64> = None;
+			for (&ticket, t) in &self.tickets {
+				if let Ticket::Bytes(reading) = t
+					&& reading.host == host
+				{
+					if reading.asking {
+						asking += 1;
+					} else if waiting.is_none_or(|w| ticket < w) {
+						waiting = Some(ticket);
+					}
+				}
+			}
+			let Some(ticket) = waiting.filter(|_| asking < READS_IN_FLIGHT) else {
+				return;
+			};
+			let Some(Ticket::Bytes(reading)) = self.tickets.get_mut(&ticket) else {
+				return;
+			};
+			let len = reading.end.saturating_sub(reading.next).min(READ_WINDOW);
+			let request =
+				Request::Bytes { id: ticket, path: reading.path.clone(), offset: reading.next, len };
+			reading.next += len;
+			reading.asking = true;
+			// A link that is down fails the read, which then waits no more.
+			self.ask(host, ticket, request);
+		}
 	}
 
 	/// Asks the owning host for `file`'s preview PNG, never its source
@@ -1350,7 +1429,31 @@ impl Files {
 						}
 						*received = end;
 					},
-					Some(Ticket::Bytes(owner)) if *owner == host => {},
+					Some(Ticket::Bytes(reading)) if reading.host == host => {
+						// A window's last piece: the read goes on with the next,
+						// unless it reached the end asked for or the file's.
+						if last {
+							reading.asking = false;
+							let at = offset.saturating_add(bytes.len() as u64);
+							let more = at < size.min(reading.end);
+							let ended = !more;
+							if more {
+								reading.next = at;
+							}
+							if ended {
+								self.tickets.remove(&id);
+							}
+							self.events.push(FileEvent::Bytes {
+								ticket: id,
+								offset,
+								bytes,
+								size,
+								last: ended,
+							});
+							self.ask_reads(host);
+							return;
+						}
+					},
 					_ => return,
 				}
 				if last {
@@ -1454,7 +1557,11 @@ impl Files {
 						self.forget(doc);
 						self.events.push(FileEvent::Failed { ticket: doc, error });
 					},
-					None => self.fail(id, error),
+					None => {
+						self.fail(id, error);
+						// A failed read leaves room for another of the host's.
+						self.ask_reads(host);
+					},
 				}
 			},
 			Reply::Git { handle, bases, staged } => {

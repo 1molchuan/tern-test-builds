@@ -406,6 +406,36 @@ fn binary_content_is_refused_as_text_and_read_by_range() {
 	assert_eq!(got, bytes[1000..(2 << 20) + 5]);
 }
 
+/// A read past one window ([`super::client::READ_WINDOW`]) to the end of
+/// the file comes whole, in order and under its one ticket, with only its
+/// very last piece marked last.
+#[test]
+fn a_read_larger_than_a_window_comes_whole_and_ends_once() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("video.mp4");
+	let size = super::client::READ_WINDOW * 2 + 12_345;
+	let bytes: Vec<u8> = (0..=250u8).cycle().take(size as usize).collect();
+	std::fs::write(&path, &bytes).unwrap();
+	let hub = hub();
+	let mut files = Files::new();
+	files.in_process(LOCAL, &hub);
+	let file = FileRef::local(&path);
+	let ticket = files.bytes(&file, 7..u64::MAX);
+	let mut heard = Vec::new();
+	wait(&mut files, &mut heard, |e| matches!(e, FileEvent::Bytes { last: true, .. }));
+	let mut got = Vec::new();
+	let pieces = heard.len();
+	for (at, event) in heard.into_iter().enumerate() {
+		let FileEvent::Bytes { ticket: t, offset, bytes: piece, size: told, last } = event else {
+			panic!("unexpected {event:?}");
+		};
+		assert_eq!((t, offset, told), (ticket, 7 + got.len() as u64, size));
+		assert_eq!(last, at + 1 == pieces, "only the final piece is last");
+		got.extend_from_slice(&piece);
+	}
+	assert_eq!(got, bytes[7..]);
+}
+
 #[test]
 fn thumbnail_reads_reject_oversized_or_overlapping_replies() {
 	use crate::daemon::{client::Client, wire as daemon};

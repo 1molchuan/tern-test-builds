@@ -99,6 +99,11 @@ versions (`src/changelog.rs`).
 #### Remote
 
 - The status bar showed no Git branch for terminals on remote hosts
+- Pages in a remote host's browser blocks couldn't open WebSockets, so dev servers' live reload never worked
+- Browser automation in a remote host's panes answered `no_window` after the link reconnected
+- Requests a remote host's access.toml doesn't forward could look successful to a page instead of failing
+- Opening or downloading a large file from a remote host could drop the connection
+- Seeking videos stored on a remote host in browser blocks could stall or drop the link
 
 #### omp & agent chats
 
