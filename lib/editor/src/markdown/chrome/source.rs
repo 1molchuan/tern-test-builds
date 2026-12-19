@@ -444,7 +444,7 @@ fn finish(
 			.unwrap_or_else(|| Selection::gap(end));
 		run(ed, ui, doc, out, move |cx: &mut Cx<'_>| {
 			cx.apply(|tr| {
-				tr.set_selection(caret.clone());
+				tr.set_selection(caret);
 				Ok(())
 			})
 		});

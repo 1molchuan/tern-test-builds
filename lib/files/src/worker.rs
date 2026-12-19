@@ -1344,8 +1344,8 @@ impl Main {
 			.retain(|d, _| parent(d) != dir.as_slice() || nested.contains(d));
 		let dropped = root.nested.len() < before;
 		for at in nested {
-			if !root.nested.contains_key(&at) {
-				root.nested.insert(at, Nested {
+			if let std::collections::hash_map::Entry::Vacant(slot) = root.nested.entry(at) {
+				slot.insert(Nested {
 					git:    None,
 					status: StatusMap::default(),
 					dirty:  true,

@@ -103,10 +103,10 @@ pub fn next_mip_rows<const N: usize>(
 	};
 	let owned_ys;
 	let ys = match ys {
-		Some(ys) => &ys[y_range.clone()],
+		Some(ys) => &ys[y_range],
 		None => {
 			owned_ys = taps(h, dh);
-			&owned_ys[y_range.clone()]
+			&owned_ys[y_range]
 		},
 	};
 	// Sliding ring of horizontally-filtered source rows (at most 3 active
