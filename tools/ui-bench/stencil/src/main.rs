@@ -447,6 +447,7 @@ fn build_virtual_list(ui: &mut Document, app: NodeId) -> NodeId {
 	ui.append(list, items);
 	let rows = Rc::new(data::list());
 	ui.set_uniform_items_css(items, ItemSelection::Widget, rows.len(), data::ROW_HEIGHT as f32);
+	ui.set_item_overscan(items, 2);
 	let (mount, rebind) = (Rc::clone(&rows), rows);
 	ui.set_rebinding_items(
 		items,

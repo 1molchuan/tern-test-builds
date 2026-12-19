@@ -89,6 +89,18 @@ struct Cache<S>(Option<S>);
 /// Updates a cached row to show an item.
 pub type Fill<S> = fn(&mut Document, NodeId, &mut S, usize);
 
+/// Refills an existing slot, leaving its renderer available for later patches.
+fn refill_slot<S: 'static>(doc: &mut Document, node: NodeId, index: usize, fill: Fill<S>) -> bool {
+	let Some(mut slot) = doc.state_mut::<Cache<S>>(node).and_then(|s| s.0.take()) else {
+		return false;
+	};
+	fill(doc, node, &mut slot, index);
+	if let Some(s) = doc.state_mut::<Cache<S>>(node) {
+		s.0 = Some(slot);
+	}
+	true
+}
+
 /// A virtual list handle. Row state and measurement lifetime belong to its
 /// document.
 #[derive(Clone, Copy)]
@@ -112,19 +124,22 @@ impl VirtualList {
 		let el = doc.mount_component::<Rows>(scroller, RowsProps { len: 0, stride, class });
 		let height = doc.zoom_of(scroller).at_least(f32::EPSILON).local(stride);
 		let row_class = row_class.to_owned();
-		doc.set_items(el, Items {
-			mount:   Box::new(move |doc: &mut Document, i| {
-				let node = row(doc, &row_class);
-				doc.set_style(node, InlineStyle::from("flex:none").with(Property::Height, height));
-				let mut slot = create(doc, node);
-				fill(doc, node, &mut slot, i);
-				doc.set_state(node, Cache(Some(slot)));
-				node
-			}),
-			unmount: Box::new(move |doc: &mut Document, _, node| {
-				doc.remove(node);
-			}),
-		});
+		doc.set_item_overscan(el, 2);
+		doc.set_rebinding_items(
+			el,
+			Items {
+				mount:   Box::new(move |doc, i| {
+					let node = row(doc, &row_class);
+					doc.set_style(node, InlineStyle::from("flex:none").with(Property::Height, height));
+					let mut slot = create(doc, node);
+					fill(doc, node, &mut slot, i);
+					doc.set_state(node, Cache(Some(slot)));
+					node
+				}),
+				unmount: Box::new(|doc, _, node| doc.remove(node)),
+			},
+			move |doc, i, node| refill_slot(doc, node, i, fill),
+		);
 		Self { el, stride }
 	}
 
@@ -167,13 +182,7 @@ impl VirtualList {
 			let Some(i) = doc.item_index(self.el, node) else {
 				continue;
 			};
-			let Some(mut slot) = doc.state_mut::<Cache<S>>(node).and_then(|s| s.0.take()) else {
-				continue;
-			};
-			fill(doc, node, &mut slot, i);
-			if let Some(s) = doc.state_mut::<Cache<S>>(node) {
-				s.0 = Some(slot);
-			}
+			refill_slot(doc, node, i, fill);
 		}
 	}
 }

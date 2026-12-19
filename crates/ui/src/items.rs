@@ -402,7 +402,7 @@ impl Virtual {
 
 	/// Keep the mounted rows until the exact clip leaves them. A resize or
 	/// a model shrink also releases rows no longer within two buffers.
-	fn buffered_window(&self, buffer: usize) -> Range<usize> {
+	fn buffered_window(&self, buffer: usize, recycle: bool) -> Range<usize> {
 		let visible = self.visible();
 		if visible.is_empty() {
 			return visible;
@@ -423,7 +423,24 @@ impl Virtual {
 		{
 			return previous.clone();
 		}
-		visible.start.saturating_sub(buffer)..visible.end.saturating_add(buffer).min(len)
+		// A fractional viewport alternates between seeing N and N+1 rows.
+		// Keep the partial row in the pool instead of destroying and creating
+		// one slot as the clip crosses each row boundary.
+		let mut end = visible.end;
+		if recycle
+			&& buffer != 0
+			&& let Model::Uniform { stride, .. } = self.model
+			&& stride > 0.0
+		{
+			#[expect(
+				clippy::cast_possible_truncation,
+				clippy::cast_sign_loss,
+				reason = "positive viewport in rows, saturating"
+			)]
+			let full = (f64::from(self.view_len) / f64::from(stride)).ceil() as usize;
+			end = end.max(visible.start.saturating_add(full).saturating_add(1));
+		}
+		visible.start.saturating_sub(buffer)..end.saturating_add(buffer).min(len)
 	}
 
 	/// Whether the items map onto a shorter scroll range (past
@@ -462,6 +479,19 @@ impl Virtual {
 	/// Whether an element is part of the mounted item window or a held item.
 	pub(crate) fn owns(&self, element: NodeId) -> bool {
 		self.places.contains_key(&element) || self.held.iter().any(|&(_, el)| el == element)
+	}
+
+	/// Whether each direct child occupies exactly one uniform slot, in order.
+	pub(crate) fn direct_rows(&self, children: &[NodeId]) -> bool {
+		self.span == 1
+			&& matches!(self.model, Model::Uniform { len, .. } if self.window.end <= len)
+			&& self.held.is_empty()
+			&& self.elements == children
+	}
+
+	/// Canonical origin of a child of a [`Self::direct_rows`] container.
+	pub(crate) fn row_top(&self, child: NodeId) -> f32 {
+		self.slot_top(self.window.start + self.places[&child])
 	}
 
 	/// Groups direct children by mounted item, positioned only by cached sizes.
@@ -1201,10 +1231,13 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 			};
 			(item(from), item(to))
 		};
+		let recycle = !keyed
+			&& v.on_demand.is_none()
+			&& doc.states.items.get(&c).is_some_and(|b| b.rebind.is_some());
 		let mut wanted = if !lazy {
 			0..v.model.len()
 		} else if let Some(buffer) = v.overscan {
-			v.buffered_window(buffer)
+			v.buffered_window(buffer, recycle)
 		} else {
 			let need = items(along(place.inner.near));
 			let previous = if v.binding { &v.wanted } else { &v.window };
@@ -1214,9 +1247,12 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 		if doc.layout_batch != 0 {
 			let grown = batch_window(wanted.clone(), v.window.clone(), v.model.len());
 			if grown != wanted {
-				// The commit checks the container again on its final layout.
+				// A provisional window cannot release outgoing rows. Growing it
+				// here would mount new rows now and drop the reusable ones at
+				// commit. Uniform slots don't need measurements: settle both
+				// edges together when the host commits, still before paint.
 				doc.item_measurements.insert(c);
-				wanted = grown;
+				wanted = if recycle { v.window.clone() } else { grown };
 			}
 		}
 		// Prefer the actual clip over overscan, even in eager layout and batches.
@@ -1473,6 +1509,8 @@ impl Document {
 	/// Refill a virtual container with `items` extra items on either side
 	/// of its visible range. Dense grids use this instead of mounting whole
 	/// extra viewports; scrolling within the buffer keeps its elements.
+	/// A buffered uniform recycler also reserves room for a partial row
+	/// so fractional scrolling can keep the pool the same size.
 	pub fn set_item_overscan(&mut self, container: NodeId, items: usize) {
 		if let Some(v) = self.virtuals.get_mut(&container)
 			&& v.overscan != Some(items)
@@ -1835,16 +1873,15 @@ impl Document {
 		let first = first.min(len);
 		let end = first.saturating_add(elements.len() / v.span).min(len);
 		v.window = first..end;
-		v.elements.clear();
-		v.elements
-			.extend_from_slice(&elements[..(end - first) * v.span]);
-		v.places.clear();
-		v.places.extend(
-			v.elements
-				.iter()
-				.enumerate()
-				.map(|(place, &el)| (el, place)),
-		);
+		let elements = &elements[..(end - first) * v.span];
+		// Whole-window jumps can reuse every slot in place.
+		if v.elements != elements {
+			v.elements.clear();
+			v.elements.extend_from_slice(elements);
+			v.places.clear();
+			v.places
+				.extend(elements.iter().enumerate().map(|(place, &el)| (el, place)));
+		}
 		v.keys.clear();
 		v.displaced.clear();
 		if let Model::Keyed(e) = &v.model {
@@ -2335,8 +2372,10 @@ fn fill(doc: &mut Document, c: NodeId) -> bool {
 	};
 	let protect = v.bind_budget != 0 && builders.rebind.is_some();
 	let len = v.model.len();
-	let (wanted, window, old, old_held) =
-		(v.wanted.clone(), v.window.clone(), v.elements.clone(), v.held.clone());
+	let (wanted, window, old_held) = (v.wanted.clone(), v.window.clone(), v.held.clone());
+	// The callbacks may edit the document. Snapshot just the mounted slots;
+	// short lists keep both sides of the reconciliation on the stack.
+	let old = SmallVec::<[NodeId; 32]>::from_slice(&v.elements);
 	let held_wanted = v.held_outside(&ready);
 	let mut builders = doc.states.items.remove(&c).expect("registered items");
 	let ItemBuilders { items, rebind } = &mut builders;
@@ -2392,13 +2431,13 @@ fn fill(doc: &mut Document, c: NodeId) -> bool {
 		}
 		(items.mount)(doc, i)
 	};
-	let elements: Vec<_> = if descending {
-		let mut elements: Vec<_> = ready.clone().rev().map(&mut element).collect();
+	let mut elements = SmallVec::<[NodeId; 32]>::with_capacity(ready.len());
+	if descending {
+		elements.extend(ready.clone().rev().map(&mut element));
 		elements.reverse();
-		elements
 	} else {
-		ready.clone().map(&mut element).collect()
-	};
+		elements.extend(ready.clone().map(&mut element));
+	}
 	held.extend(held_wanted.iter().map(|&i| (i, element(i))));
 	// Retain no more reusable slots than the unfinished target can consume.
 	// Repeated jumps never stack a new pool onto an abandoned one.

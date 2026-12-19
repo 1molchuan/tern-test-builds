@@ -904,6 +904,68 @@ fn check_bound_slots(doc: &Document, c: NodeId) {
 }
 
 #[test]
+fn batched_scroll_recycles_the_same_rows_across_fractional_clips_and_reversals() {
+	let (mut doc, s, c, _) = budget_doc(1000);
+	doc.set_item_bind_budget(c, 0);
+	doc.set_style(s, "height:293px");
+	let frame = |doc: &mut Document, top: f32| {
+		doc.begin_layout_batch();
+		doc.set_scroll(s, 0.0, top);
+		doc.update(0.0);
+		doc.run_callbacks();
+		doc.finish_layout(|_| {});
+		let visible = doc.visible_items(c);
+		assert!(!visible.is_empty());
+		assert!(
+			visible
+				.into_iter()
+				.all(|i| doc.item_element(c, i).is_some())
+		);
+		check_bound_slots(doc, c);
+	};
+	frame(&mut doc, 0.0);
+	frame(&mut doc, 600.0);
+	let slots: HashSet<_> = doc.children(c).iter().copied().collect();
+	for top in [653.0, 710.0, 847.0, 780.0, 710.0, 4000.0, 600.0] {
+		let keep: Vec<_> = doc
+			.mounted_items(c)
+			.map(|i| (i, doc.item_element(c, i)))
+			.collect();
+		frame(&mut doc, top);
+		assert_eq!(doc.children(c).iter().copied().collect::<HashSet<_>>(), slots);
+		for (i, node) in keep {
+			if doc.mounted_items(c).contains(&i) {
+				assert_eq!(doc.item_element(c, i), node, "row {i} stayed in view");
+			}
+		}
+	}
+}
+
+#[test]
+fn uniform_block_slots_keep_margins_and_do_not_shift_clean_siblings() {
+	let (mut d, _, c) =
+		scroller(".v{padding:9px 0;border:2px solid}.r{height:25px;margin:3px 0 6px}");
+	d.add_class(c, "v");
+	d.set_uniform_items(c, ItemSelection::Widget, 1000, 40.0);
+	let rows = [0, 1, 2].map(|_| {
+		let el = d.create(Tag::Div);
+		d.add_class(el, "r");
+		d.append(c, el);
+		el
+	});
+	d.set_mounted_items(c, 20, &rows);
+	d.flush();
+	let middle = d.offset_in(rows[1], c);
+	assert_eq!(middle.y, 2.0 + 9.0 + 21.0 * 40.0 + 3.0);
+	d.append(c, rows[0]);
+	d.set_mounted_items(c, 21, &[rows[1], rows[2], rows[0]]);
+	d.flush();
+	assert_eq!(d.offset_in(rows[1], c), middle);
+	assert_eq!(d.offset_in(rows[0], c).y, middle.y + 80.0);
+	assert_eq!(d.box_size(rows[0]).h, 25.0);
+}
+
+#[test]
 fn a_large_mount_spends_one_band_per_refresh_and_publishes_full_page_demand() {
 	let (mut doc, s, c, binds) = budget_doc(1000);
 	refresh(&mut doc, 0);

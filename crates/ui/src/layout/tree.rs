@@ -508,9 +508,16 @@ pub(super) struct Tree<'a> {
 	/// While emitting: whether the subtree being written holds out-of-flow
 	/// boxes ([`BoxData::escapes`]).
 	pub escapes: bool,
+	/// Block whose direct children land at uniform slot offsets, and its content
+	/// top.
+	rows:        Option<(NodeId, f32)>,
 }
 
-impl Tree<'_> {
+impl<'a> Tree<'a> {
+	fn new(doc: &'a mut Document) -> Self {
+		Self { doc, escapes: false, rows: None }
+	}
+
 	/// Unrounded layout of `id`.
 	pub(super) fn layout_mut(&mut self, id: engine::NodeId) -> &mut Layout {
 		match decode(id) {
@@ -913,20 +920,30 @@ impl Tree<'_> {
 			natural_inputs.known_dimensions.width = None;
 			natural_inputs.available_space.width = AvailableSpace::MaxContent;
 		}
-		// Virtual slots form their own boundary: mounted margins cannot escape
-		// into a parent's block formatting context.
-		let natural = self.container_layout(n, kind, natural_inputs, Bfc::Own);
-		self.doc.nodes[n].layout.data.style = saved;
-
 		let calc = |c, basis| self.calc(c, basis);
-		let style = &self.doc.nodes[n].layout.data.style;
-		let padding = style
+		let padding = saved
 			.padding
 			.resolve_or_zero(inputs.percentage_basis(), calc);
-		let border = style
+		let border = saved
 			.border
 			.resolve_or_zero(inputs.percentage_basis(), calc);
 		let pb = (padding + border).sum_axes();
+		// Block flow already commits each row once. Give it the final slot
+		// origin at that write: a stationary row must not appear to move to
+		// the start of the mounted band and then back on every scroll.
+		let direct = kind == Kind::Block
+			&& vertical
+			&& inputs.run_mode == RunMode::PerformLayout
+			&& self.doc.virtuals[&n].direct_rows(self.doc.children(n));
+		let outer = self.rows;
+		if direct {
+			self.rows = Some((n, border.top + padding.top));
+		}
+		let natural = self.container_layout(n, kind, natural_inputs, Bfc::Own);
+		self.rows = outer;
+		self.doc.nodes[n].layout.data.style = saved;
+		let calc = |c, basis| self.calc(c, basis);
+		let style = &self.doc.nodes[n].layout.data.style;
 		let mut own_inputs = inputs;
 		let intrinsic = if vertical {
 			own_inputs.known_dimensions.width = Some(natural.size.width);
@@ -964,6 +981,9 @@ impl Tree<'_> {
 				.get_mut(&n)
 				.expect("virtual container")
 				.configure_axis(!vertical, css);
+			if direct {
+				return output;
+			}
 			if self.fills(n, kind, vertical, &inputs, natural.size, output.size) {
 				// Every item is mounted and placed by the flex algorithm, so
 				// the model's offsets have nothing to correct.
@@ -2406,9 +2426,20 @@ impl LayoutTree for Tree<'_> {
 	}
 
 	fn set_layout(&mut self, id: engine::NodeId, layout: &Layout) {
+		let mut next = *layout;
+		if let Some((parent, top)) = self.rows
+			&& let Ref::Node(c) = decode(id)
+			&& self.doc.nodes[c].parent == Some(parent)
+			&& !self.doc.nodes[c].layout.data.absolute
+			&& !matches!(
+				self.doc.nodes[c].layout.data.kind,
+				Kind::Hidden | Kind::Inline | Kind::Text | Kind::Contents
+			) {
+			next.location.y = top + self.doc.virtuals[&parent].row_top(c) + next.margin.top;
+		}
 		let slot = self.layout_mut(id);
-		let same = *slot == *layout;
-		*slot = *layout;
+		let same = *slot == next;
+		*slot = next;
 		if same {
 			self.rewrote(id);
 		} else {
@@ -3476,7 +3507,7 @@ pub(super) fn run(doc: &mut Document) {
 	}
 	doc.layout.viewport = viewport;
 	let root = doc.root();
-	let mut tree = Tree { doc, escapes: false };
+	let mut tree = Tree::new(doc);
 	tree.layout_root();
 	if tree.relayout_boundaries(pending) {
 		tree.layout_root();
@@ -3501,7 +3532,7 @@ pub(crate) fn place_layer_anchors(doc: &mut Document) {
 	let viewport = doc.viewport;
 	let root = doc.root();
 	let bounds = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, viewport);
-	let mut tree = Tree { doc, escapes: false };
+	let mut tree = Tree::new(doc);
 	for i in 0..tree.doc.layers.anchors.len() {
 		let (node, spec, sizing) = tree.doc.layers.anchors[i];
 		if !tree.doc.is_attached(node)
@@ -3735,7 +3766,7 @@ pub(crate) fn place_layer_anchors(doc: &mut Document) {
 /// [`crate::Document::glide_to`] does to an indicator covering its target.
 /// Its subtree is laid out again only when the size changes.
 pub(crate) fn place_over(doc: &mut Document, node: NodeId, parent: NodeId, rect: gfx::Rect) {
-	let mut tree = Tree { doc, escapes: false };
+	let mut tree = Tree::new(doc);
 	let l = tree.doc.nodes[node].layout.data.unrounded;
 	if l.size.width != rect.w || l.size.height != rect.h {
 		let cb = tree.doc.box_size(parent);
@@ -4171,10 +4202,7 @@ mod tests {
 			Size::MAX_CONTENT,
 		);
 		let layout = |doc: &mut Document, run_mode| {
-			flex::layout(&mut Tree { doc, escapes: false }, tid(row), super::LayoutInput {
-				run_mode,
-				..input
-			})
+			flex::layout(&mut Tree::new(doc), tid(row), super::LayoutInput { run_mode, ..input })
 		};
 		let measured = layout(&mut d, RunMode::ComputeSize);
 		assert_eq!(measured.size, Size { width: 110.0, height: 40.0 });

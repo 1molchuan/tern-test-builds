@@ -46,7 +46,7 @@ On macOS the same binary runs on Metal; build with `CARGO_PROFILE_RELEASE_LTO=th
 - **Typed inline style writes** (`Document::style(node).set(Property::…, value)`): `width`, `transform` and `opacity` are stored as numbers, with no CSS text formatted or parsed per frame. This is the engine's documented per-frame path (`crates/ui/src/style/inline.rs`), the counterpart of setting `el.style.transform` in Electron.
 - **Engine virtual container** (`list-idiomatic` only), StencilKit's own long-list mechanism (`crates/ui/src/items.rs`, the same one kit's `VirtualList` mounts):
   - `set_uniform_items_css(items, ItemSelection::Widget, 10_000, 56.0)` on a `div` (`position: relative; width: 100%`) inside `.list`. The engine sets the scroll height to 10,000 × 56 px and places each mounted row at `i × 56`.
-  - It mounts the rows within one reach of the viewport. The frame's layout loop (`stencil_ui::finish_layout_with`) settles the window and lays out again before paint, so a scrolled frame draws the rows it scrolled to.
+  - `set_item_overscan(items, 2)` keeps a two-row buffer on each side, plus room for a partial row. The window stays mounted while it covers the viewport and refills before paint.
   - `set_rebinding_items`: a row that scrolls out is rewritten in place for one scrolling in (texts, avatar color class, badge added or removed) rather than rebuilt.
   - Frame 0's shot is byte-identical to `list`'s.
 - **Direct text node writes** in `grid`: `set_text` on the cell's text node, which is a no-op when the text is unchanged.
