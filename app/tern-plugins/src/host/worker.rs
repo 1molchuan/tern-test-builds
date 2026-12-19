@@ -2194,7 +2194,7 @@ impl Worker {
 			Ok(made) => made,
 			Err(error) => return answer(Err(error.to_string())),
 		};
-		if !self.name_window(&ev) {
+		if !self.name_sender(&ev) {
 			return answer(Err(String::from("the message reached no window")));
 		}
 		for f in handlers {

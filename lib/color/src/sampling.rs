@@ -118,7 +118,7 @@ pub fn next_mip_rows<const N: usize>(
 		vec![[0u32; N]; dw_usize],
 		vec![[0u32; N]; dw_usize],
 	];
-	let mut horiz_row = |sy: usize, out: &mut [[u32; N]]| {
+	let horiz_row = |sy: usize, out: &mut [[u32; N]]| {
 		let row = &src[sy * w_usize..(sy + 1) * w_usize];
 		if let Some(xs) = xs {
 			for (slot, x) in out.iter_mut().zip(xs) {
