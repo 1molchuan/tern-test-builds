@@ -580,8 +580,9 @@ define_class!(
 
 		#[unsafe(method_id(selectedTextRange))]
 		fn selected_text_range(&self) -> Option<Retained<UITextRange>> {
-			let (start, end) = self.ivars().document.borrow().selection();
-			Some(Retained::into_super(TextRange::new(start, end)))
+			let document = self.ivars().document.borrow();
+			let (start, end) = document.selection();
+			Some(Retained::into_super(TextRange::new(start, end, document.revision())))
 		}
 
 		#[unsafe(method(setSelectedTextRange:))]
@@ -593,11 +594,11 @@ define_class!(
 
 		#[unsafe(method_id(markedTextRange))]
 		fn marked_text_range(&self) -> Option<Retained<UITextRange>> {
-			self.ivars()
-				.document
-				.borrow()
+			let document = self.ivars().document.borrow();
+			let revision = document.revision();
+			document
 				.marked_range()
-				.map(|(start, end)| Retained::into_super(TextRange::new(start, end)))
+				.map(|(start, end)| Retained::into_super(TextRange::new(start, end, revision)))
 		}
 
 		#[unsafe(method_id(markedTextStyle))]
@@ -629,12 +630,14 @@ define_class!(
 
 		#[unsafe(method_id(beginningOfDocument))]
 		fn beginning_of_document(&self) -> Retained<UITextPosition> {
-			Retained::into_super(TextPosition::new(0))
+			let revision = self.ivars().document.borrow().revision();
+			Retained::into_super(TextPosition::new(0, revision))
 		}
 
 		#[unsafe(method_id(endOfDocument))]
 		fn end_of_document(&self) -> Retained<UITextPosition> {
-			Retained::into_super(TextPosition::new(self.ivars().document.borrow().end()))
+			let document = self.ivars().document.borrow();
+			Retained::into_super(TextPosition::new(document.end(), document.revision()))
 		}
 
 		#[unsafe(method_id(textRangeFromPosition:toPosition:))]
@@ -751,8 +754,9 @@ define_class!(
 
 		#[unsafe(method_id(closestPositionToPoint:))]
 		fn closest_position_to_point(&self, point: CGPoint) -> Option<Retained<UITextPosition>> {
-			let at = self.ivars().document.borrow().closest(to_point(point));
-			Some(Retained::into_super(TextPosition::new(at)))
+			let document = self.ivars().document.borrow();
+			let at = document.closest(to_point(point));
+			Some(Retained::into_super(TextPosition::new(at, document.revision())))
 		}
 
 		#[unsafe(method_id(closestPositionToPoint:withinRange:))]
@@ -766,8 +770,9 @@ define_class!(
 
 		#[unsafe(method_id(characterRangeAtPoint:))]
 		fn character_range_at_point(&self, point: CGPoint) -> Option<Retained<UITextRange>> {
-			let (start, end) = self.ivars().document.borrow().character_at(to_point(point));
-			Some(Retained::into_super(TextRange::new(start, end)))
+			let document = self.ivars().document.borrow();
+			let (start, end) = document.character_at(to_point(point));
+			Some(Retained::into_super(TextRange::new(start, end, document.revision())))
 		}
 
 		// The keyboard's floating cursor (the space bar held as a
@@ -891,15 +896,17 @@ fn element_id(element: &AnyObject) -> Option<u64> {
 
 /// The range between two of the document's positions.
 fn range_between(from: &UITextPosition, to: &UITextPosition) -> Option<Retained<UITextRange>> {
-	let (from, to) = (text::offset_of(Some(from))?, text::offset_of(Some(to))?);
-	Some(Retained::into_super(TextRange::new(from, to)))
+	let (from, to) = (text::stamp_of(Some(from))?, text::stamp_of(Some(to))?);
+	// Held across a text change if either end was ([`Document::moved`]).
+	let revision = from.revision.min(to.revision);
+	Some(Retained::into_super(TextRange::new(from.offset, to.offset, revision)))
 }
 
 /// The start (`start`) or end of one of the document's ranges.
 fn range_end(range: &UITextRange, start: bool) -> Option<Retained<UITextPosition>> {
 	let span = text::span_of(Some(range))?;
 	let at = if start { span.start } else { span.end };
-	Some(Retained::into_super(TextPosition::new(at)))
+	Some(Retained::into_super(TextPosition::new(at, span.revision)))
 }
 
 /// The input system's view of the document (`UITextInput` bodies that can
@@ -934,8 +941,12 @@ impl StencilView {
 		range: &UITextRange,
 	) -> Option<Retained<UITextPosition>> {
 		let span = text::span_of(Some(range))?;
-		let at = self.ivars().document.borrow().closest(to_point(point));
-		Some(Retained::into_super(TextPosition::new(at.clamp(span.start, span.end))))
+		let document = self.ivars().document.borrow();
+		let at = document.closest(to_point(point));
+		Some(Retained::into_super(TextPosition::new(
+			at.clamp(span.start, span.end),
+			document.revision(),
+		)))
 	}
 
 	/// `position` moved by `offset`, while inside the document
@@ -945,9 +956,10 @@ impl StencilView {
 		position: &UITextPosition,
 		offset: isize,
 	) -> Option<Retained<UITextPosition>> {
-		let at = text::offset_of(Some(position))?;
-		let moved = self.ivars().document.borrow().moved(at, offset)?;
-		Some(Retained::into_super(TextPosition::new(moved)))
+		let at = text::stamp_of(Some(position))?;
+		let document = self.ivars().document.borrow();
+		let moved = document.moved(at.offset, offset, at.revision)?;
+		Some(Retained::into_super(TextPosition::new(moved, document.revision())))
 	}
 
 	/// The range from `position` one character in `direction` (to the end
@@ -957,14 +969,15 @@ impl StencilView {
 		position: &UITextPosition,
 		direction: isize,
 	) -> Option<Retained<UITextRange>> {
-		let at = text::offset_of(Some(position))?;
-		let end = self.ivars().document.borrow().end();
+		let at = text::stamp_of(Some(position))?;
+		let document = self.ivars().document.borrow();
+		let end = document.end();
 		let other = match direction {
-			uikit::LAYOUT_DIRECTION_LEFT | uikit::LAYOUT_DIRECTION_UP => at.saturating_sub(1),
-			uikit::LAYOUT_DIRECTION_RIGHT => (at + 1).min(end),
+			uikit::LAYOUT_DIRECTION_LEFT | uikit::LAYOUT_DIRECTION_UP => at.offset.saturating_sub(1),
+			uikit::LAYOUT_DIRECTION_RIGHT => (at.offset + 1).min(end),
 			_ => end,
 		};
-		Some(Retained::into_super(TextRange::new(at, other)))
+		Some(Retained::into_super(TextRange::new(at.offset, other, at.revision)))
 	}
 
 	/// Runs `edit`, an edit the input system makes (it types, composes,
@@ -1028,7 +1041,7 @@ impl StencilView {
 			return;
 		}
 		let tokenizer = self.string_tokenizer();
-		let at = TextPosition::new(start);
+		let at = TextPosition::new(start, self.ivars().document.borrow().revision());
 		let word = |direction: isize| -> Option<Retained<UITextRange>> {
 			// SAFETY: `rangeEnclosingPosition:withGranularity:inDirection:`
 			// takes one of the document's positions, a `UITextGranularity` and

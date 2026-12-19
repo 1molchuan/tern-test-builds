@@ -1,7 +1,9 @@
 //! The `UITextPosition`, `UITextRange` and `UITextSelectionRect` subclasses
 //! the view hands the input system: UTF-16 offsets into its
-//! [`Document`](super::document::Document) and the rects of its ranges'
-//! highlights.
+//! [`Document`](super::document::Document), each with the revision of the
+//! document's text it was handed out at
+//! ([`Document::revision`](super::document::Document::revision)), and the
+//! rects of its ranges' highlights.
 
 use objc2::{
 	AnyThread, DefinedClass, define_class, msg_send,
@@ -22,7 +24,7 @@ define_class!(
 	//   it has no requirements.
 	// - `TextPosition` does not implement `Drop`.
 	#[unsafe(super(UITextPosition))]
-	#[ivars = usize]
+	#[ivars = Stamp]
 	pub struct TextPosition;
 
 	// SAFETY: `NSObjectProtocol` has no safety requirements.
@@ -49,26 +51,45 @@ define_class!(
 );
 
 impl TextPosition {
-	/// The position `offset` UTF-16 units into the document.
-	pub fn new(offset: usize) -> Retained<Self> {
-		let this = Self::alloc().set_ivars(offset);
+	/// The position `offset` UTF-16 units into the document as of text
+	/// revision `revision`.
+	pub fn new(offset: usize, revision: u64) -> Retained<Self> {
+		let this = Self::alloc().set_ivars(Stamp { offset, revision });
 		// SAFETY: `NSObject`'s designated initializer.
 		unsafe { msg_send![super(this), init] }
 	}
 
 	/// Its offset.
 	pub fn offset(&self) -> usize {
+		self.ivars().offset
+	}
+
+	/// Its offset and the text revision it was handed out at.
+	pub fn stamp(&self) -> Stamp {
 		*self.ivars()
 	}
+}
+
+/// Where a [`TextPosition`] is, and as of which text.
+#[derive(Clone, Copy, Debug)]
+pub struct Stamp {
+	/// UTF-16 offset into the document.
+	pub offset:   usize,
+	/// The document's text revision it was handed out at: the input system
+	/// keeps positions and ranges across edits (the corrections it
+	/// underlined), which may then lie anywhere in a text that changed.
+	pub revision: u64,
 }
 
 /// The ends of a [`TextRange`].
 #[derive(Clone, Copy, Debug)]
 pub struct Span {
 	/// First offset.
-	pub start: usize,
+	pub start:    usize,
 	/// Offset past the end.
-	pub end:   usize,
+	pub end:      usize,
+	/// The document's text revision it was handed out at ([`Stamp`]).
+	pub revision: u64,
 }
 
 define_class!(
@@ -87,12 +108,14 @@ define_class!(
 	impl TextRange {
 		#[unsafe(method_id(start))]
 		fn start(&self) -> Retained<UITextPosition> {
-			Retained::into_super(TextPosition::new(self.ivars().start))
+			let span = self.span();
+			Retained::into_super(TextPosition::new(span.start, span.revision))
 		}
 
 		#[unsafe(method_id(end))]
 		fn end(&self) -> Retained<UITextPosition> {
-			Retained::into_super(TextPosition::new(self.ivars().end))
+			let span = self.span();
+			Retained::into_super(TextPosition::new(span.end, span.revision))
 		}
 
 		#[unsafe(method(isEmpty))]
@@ -104,7 +127,7 @@ define_class!(
 		/// offsets.
 		#[unsafe(method(isEqual:))]
 		fn is_equal(&self, other: Option<&AnyObject>) -> bool {
-			let Span { start, end } = self.span();
+			let Span { start, end, .. } = self.span();
 			other
 				.and_then(|other| other.downcast_ref::<Self>())
 				.map(Self::span)
@@ -113,16 +136,17 @@ define_class!(
 
 		#[unsafe(method(hash))]
 		fn hash(&self) -> usize {
-			let Span { start, end } = self.span();
+			let Span { start, end, .. } = self.span();
 			start.wrapping_mul(31).wrapping_add(end)
 		}
 	}
 );
 
 impl TextRange {
-	/// The range from `a` to `b` (in either order).
-	pub fn new(a: usize, b: usize) -> Retained<Self> {
-		let this = Self::alloc().set_ivars(Span { start: a.min(b), end: a.max(b) });
+	/// The range from `a` to `b` (in either order) as of text revision
+	/// `revision`.
+	pub fn new(a: usize, b: usize, revision: u64) -> Retained<Self> {
+		let this = Self::alloc().set_ivars(Span { start: a.min(b), end: a.max(b), revision });
 		// SAFETY: `NSObject`'s designated initializer.
 		unsafe { msg_send![super(this), init] }
 	}
@@ -138,6 +162,13 @@ pub fn offset_of(position: Option<&UITextPosition>) -> Option<usize> {
 	position?
 		.downcast_ref::<TextPosition>()
 		.map(TextPosition::offset)
+}
+
+/// The offset and text revision of `position`, when it is one of ours.
+pub fn stamp_of(position: Option<&UITextPosition>) -> Option<Stamp> {
+	position?
+		.downcast_ref::<TextPosition>()
+		.map(TextPosition::stamp)
 }
 
 /// The ends of `range`, when it is one of ours.

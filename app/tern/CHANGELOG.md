@@ -138,6 +138,7 @@ versions (`src/changelog.rs`).
 - Tapping omp's Console didn't bring up the keyboard, so prompts such as a sudo password couldn't be answered
 - The Files tile in a pane's actions showed a whole Windows path instead of the folder's name
 - H.264 videos didn't play on Android
+- Tern could crash on iPhone and iPad when dictating or picking a keyboard suggestion after the text changed, such as when `/switch` opened the model picker
 
 #### Windows
 

@@ -49,6 +49,8 @@ pub struct Document {
 	/// Without a field, in an input taking prose: what the input system
 	/// typed, the document before the marked text (see the module docs).
 	typed:            String,
+	/// How many times the document's text changed ([`Self::revision`]).
+	revision:         u64,
 	/// The contacts on the view since the first of them landed.
 	press:            Press,
 	/// How far (points) a contact travels before it pans instead of tapping
@@ -159,7 +161,7 @@ impl Document {
 		let old = self.field();
 		let new = input.and_then(|input| input.field.as_ref());
 		let forgets = self.forgets(input);
-		let value = old.map(|f| (f.id, &f.text)) != new.map(|f| (f.id, &f.text));
+		let value = self.changes_value(input);
 		let selection = old.map(|f| f.selection) != new.map(|f| f.selection);
 		let caret = self.input.as_ref().map(|old| old.caret) != input.map(|new| new.caret);
 		let geometry = match (old, new) {
@@ -171,6 +173,13 @@ impl Document {
 		Changes { text: ended || forgets || value, selection: forgets || selection, geometry }
 	}
 
+	/// Whether `input` shows another field or another value than the
+	/// document's.
+	fn changes_value(&self, input: Option<&TextInput>) -> bool {
+		let new = input.and_then(|input| input.field.as_ref());
+		self.field().map(|f| (f.id, &f.text)) != new.map(|f| (f.id, &f.text))
+	}
+
 	/// Takes the app's text input (`None`: text input off, which ends any
 	/// composition). The typed text goes with the element it was typed in.
 	/// A report of the same field and value without lines keeps the lines
@@ -179,7 +188,12 @@ impl Document {
 	/// the caret), meanwhile positions still have their places
 	/// ([`Self::closest`], [`Self::caret_rect`]).
 	pub fn set_input(&mut self, mut input: Option<TextInput>) {
-		if self.forgets(input.as_ref()) {
+		let forgets = self.forgets(input.as_ref());
+		let ended = input.is_none() && self.is_composing();
+		if forgets || ended || self.changes_value(input.as_ref()) {
+			self.revision += 1;
+		}
+		if forgets {
 			self.typed.clear();
 		}
 		if input.is_none() {
@@ -221,16 +235,17 @@ impl Document {
 	/// field, in an input taking prose ([`Self::autocorrects`]: not a
 	/// terminal's commands or a password), the document keeps it.
 	pub fn typed(&mut self, text: &str) {
-		if self.autocorrects() && self.field().is_none() {
+		if self.autocorrects() && self.field().is_none() && !text.is_empty() {
 			self.typed.push_str(text);
+			self.revision += 1;
 		}
 	}
 
 	/// The input system deleted the character before the caret: without a
 	/// field, the typed text's last.
 	pub fn delete_typed(&mut self) {
-		if self.field().is_none() {
-			self.typed.pop();
+		if self.field().is_none() && self.typed.pop().is_some() {
+			self.revision += 1;
 		}
 	}
 
@@ -242,7 +257,10 @@ impl Document {
 	/// The app's text may have changed or its caret moved without the input
 	/// system: the typed text no longer tells what is before the caret.
 	pub fn forget_typed(&mut self) {
-		self.typed.clear();
+		if !self.typed.is_empty() {
+			self.typed.clear();
+			self.revision += 1;
+		}
 	}
 
 	/// A contact (a finger or Apple Pencil) landed at `at`.
@@ -327,6 +345,7 @@ impl Document {
 		let typed = after[same..].to_owned();
 		self.typed.truncate(from);
 		self.typed.push_str(&after);
+		self.revision += 1;
 		Some((gone, typed))
 	}
 
@@ -343,14 +362,28 @@ impl Document {
 		let end = location.saturating_add(length).min(len);
 		self.marked_selection = (start, end);
 		let cursor = (utf16_to_byte(&text, start), utf16_to_byte(&text, end));
-		self.marked = text;
+		if self.marked != text {
+			self.marked = text;
+			self.revision += 1;
+		}
 		cursor
 	}
 
 	/// Ends the composition, returning its marked text.
 	pub fn take_marked(&mut self) -> String {
 		self.marked_selection = (0, 0);
+		if !self.marked.is_empty() {
+			self.revision += 1;
+		}
 		std::mem::take(&mut self.marked)
+	}
+
+	/// The revision of the document's text: it counts every change to it,
+	/// the input system's edits and the app's alike. The positions and
+	/// ranges the view hands out carry it (`text::Stamp`), which tells one
+	/// the input system kept across a change ([`Self::moved`]).
+	pub const fn revision(&self) -> u64 {
+		self.revision
 	}
 
 	/// The document's end: its length in UTF-16 units.
@@ -358,18 +391,25 @@ impl Document {
 		self.parts().into_iter().map(utf16_len).sum()
 	}
 
-	/// UTF-16 position `at` moved by `offset`: `None` past either end of the
-	/// document. A position past the end is one handed out before the
-	/// document dropped what the input system typed ([`Self::forget_typed`]:
-	/// Return sent it, focus moved, the app's caret may have moved), which
-	/// the input system goes on holding: the ranges of the corrections it
-	/// underlined there, which it moves by the length an edit before them
-	/// changed and keeps whatever it gets (a nil range aborts the app). It
-	/// stands for the end, and moving it stays inside the document.
-	pub fn moved(&self, at: usize, offset: isize) -> Option<usize> {
+	/// UTF-16 position `at`, handed out at text revision `revision`, moved by
+	/// `offset`: `None` past either end of the document.
+	///
+	/// A position from before the text last changed ([`Self::revision`]) is
+	/// one the input system went on holding: the ranges of the corrections
+	/// and dictation alternatives it underlined, which it moves by the
+	/// length an edit before them changed and keeps whatever it gets (a nil
+	/// range aborts the app in `_UITextChoiceAccelerationAssistant`). The
+	/// text they were in may be gone or shorter: the app dropped what the
+	/// input system typed ([`Self::forget_typed`]: Return sent it, focus
+	/// moved), replaced the field's value (a picker took a typed command),
+	/// or has yet to take its edit (a remote program's field). Moving one
+	/// stays inside the document, a position past the end standing for the
+	/// end. A current position keeps the strict ends, which the input
+	/// system's walks over the text stop at.
+	pub fn moved(&self, at: usize, offset: isize, revision: u64) -> Option<usize> {
 		let end = self.end();
-		if at > end {
-			return Some(end.saturating_add_signed(offset).min(end));
+		if at > end || revision != self.revision {
+			return Some(at.min(end).saturating_add_signed(offset).min(end));
 		}
 		at.checked_add_signed(offset).filter(|&moved| moved <= end)
 	}
@@ -842,21 +882,52 @@ mod tests {
 		let mut composer = doc(fieldless(3, true));
 		composer.typed("teh cat sat");
 		let underlined = (9, 12);
-		assert_eq!(composer.moved(11, 1), Some(12), "inside: moves");
-		assert_eq!(composer.moved(12, 1), None, "past the end");
-		assert_eq!(composer.moved(1, -2), None, "before the start");
+		let held = composer.revision();
+		assert_eq!(composer.moved(11, 1, held), Some(12), "inside: moves");
+		assert_eq!(composer.moved(12, 1, held), None, "past the end");
+		assert_eq!(composer.moved(1, -2, held), None, "before the start");
 		composer.forget_typed();
 		composer.typed("ok");
 		assert_eq!(composer.end(), 3);
 		for offset in [-1, 0, 2] {
-			let start = composer.moved(underlined.0, offset);
-			let end = composer.moved(underlined.1, offset);
+			let start = composer.moved(underlined.0, offset, held);
+			let end = composer.moved(underlined.1, offset, held);
 			assert!(
 				start.zip(end).is_some_and(|(s, e)| s <= e && e <= 3),
 				"an underline over the forgotten text moved by {offset}: {start:?}..{end:?}"
 			);
 		}
-		assert_eq!(composer.moved(3, 1), None, "the end is still the end");
+		assert_eq!(composer.moved(3, 1, composer.revision()), None, "the end is still the end");
+	}
+
+	#[test]
+	fn positions_kept_across_a_text_change_move_inside_the_document() {
+		// The keyboard underlined "switch" in a composer's "/switch"; then
+		// the app took the command (a picker opened) and left "/sw".
+		let mut composer = doc(field("/switch", (7, 7), &[]));
+		let held = composer.revision();
+		let underlined = (1, 7);
+		composer.set_input(Some(field("/sw", (3, 3), &[])));
+		assert_ne!(composer.revision(), held, "the app changed the text");
+		assert_eq!(composer.end(), 3);
+		// Dictation put two words before it: the underline moves by their
+		// length, past the end of the text the app shows.
+		for offset in [-4, 0, 4, 9] {
+			let start = composer.moved(underlined.0, offset, held);
+			let end = composer.moved(underlined.1, offset, held);
+			assert!(
+				start.zip(end).is_some_and(|(s, e)| s <= e && e <= 3),
+				"the underline moved by {offset}: {start:?}..{end:?}"
+			);
+		}
+		// Positions of the text as it is keep the document's ends.
+		let now = composer.revision();
+		assert_eq!(composer.moved(2, 1, now), Some(3));
+		assert_eq!(composer.moved(3, 1, now), None, "past the end");
+		assert_eq!(composer.moved(0, -1, now), None, "before the start");
+		// A report of the same text changes no revision.
+		composer.set_input(Some(field("/sw", (1, 1), &[])));
+		assert_eq!(composer.revision(), now, "a caret move is no text change");
 	}
 
 	#[test]
