@@ -99,15 +99,15 @@ unsafe impl Send for Watch {}
 #[derive(Default)]
 struct State {
 	/// The surfaces of the current size.
-	slots:   Vec<Arc<Slot>>,
+	slots:     Vec<Arc<Slot>>,
 	/// The surface last published: never written while it shows.
-	front:   Option<Arc<Slot>>,
-	size:    [u32; 2],
+	front:     Option<Arc<Slot>>,
+	size:      [u32; 2],
 	/// Frames leased so far: the order they publish in.
-	leased:  u64,
+	leased:    u64,
 	/// Published surfaces not yet released, while frames are measured or
 	/// traced ([`Pool::observe`]).
-	watched: Vec<Watch>,
+	watched:   Vec<Watch>,
 	/// Frames published so far, set with the last one's [`Self::watched`]
 	/// entry: [`Pool::observe`] reads it here, never under
 	/// [`Pool::published`], which a frame publishing on Metal's thread holds
@@ -115,7 +115,7 @@ struct State {
 	/// server.
 	published: u64,
 	/// The last published frame [`Pool::observe`] accounted for.
-	settled: u64,
+	settled:   u64,
 }
 
 impl State {
@@ -421,7 +421,11 @@ impl Lease {
 	/// scheduled ([`Nest::publish`]).
 	pub(super) fn nest_when_scheduled(self, buffer: &ProtocolObject<dyn MTLCommandBuffer>) -> Nest {
 		let handoff = Arc::new(Handoff {
-			state:     Mutex::new(Handing { lease: Some(self), scheduled: false, late: false }),
+			state:     Mutex::new(Handing {
+				lease:     Some(self),
+				scheduled: false,
+				late:      false,
+			}),
 			scheduled: Condvar::new(),
 		});
 		let handed = Arc::clone(&handoff);
@@ -499,7 +503,11 @@ impl Nest {
 		let deadline = Instant::now() + wait;
 		let mut state = self.0.state.lock();
 		while !state.scheduled
-			&& !self.0.scheduled.wait_until(&mut state, deadline).timed_out()
+			&& !self
+				.0
+				.scheduled
+				.wait_until(&mut state, deadline)
+				.timed_out()
 		{}
 		if !state.scheduled {
 			state.late = true;

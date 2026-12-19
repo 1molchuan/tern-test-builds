@@ -552,26 +552,26 @@ type Built<V> = Arc<OnceLock<V>>;
 /// [`Pipelines::prepare_drawable`]).
 #[derive(Default)]
 struct Warm {
-	graph:         OnceLock<gpu::Pipeline>,
-	glass:         OnceLock<gpu::Pipeline>,
-	noise:         OnceLock<crate::turbulence_render::TurbulencePipe>,
+	graph:       OnceLock<gpu::Pipeline>,
+	glass:       OnceLock<gpu::Pipeline>,
+	noise:       OnceLock<crate::turbulence_render::TurbulencePipe>,
 	#[cfg(all(windows, feature = "custom-gpu"))]
-	nodes:         OnceLock<crate::node::NodePipelines>,
+	nodes:       OnceLock<crate::node::NodePipelines>,
 	/// Copies of the filter shader ([`copy_pipeline`]), by format, sample
 	/// count and whether they blend over.
-	copies:        Mutex<HashMap<(Format, u32, bool), Built<gpu::Pipeline>>>,
+	copies:      Mutex<HashMap<(Format, u32, bool), Built<gpu::Pipeline>>>,
 	/// Pipelines drawing straight into a drawable, by format and sample
 	/// count.
-	rasters:       Mutex<HashMap<(Format, u32), Built<Raster>>>,
+	rasters:     Mutex<HashMap<(Format, u32), Built<Raster>>>,
 	/// Every registered filter pass with a slot, by [`FilterKind::slot`]:
 	/// [`Pipelines::sync_custom`] appends the ones registered since and
 	/// starts building them.
-	filters:       Mutex<Vec<Arc<CustomFilter>>>,
+	filters:     Mutex<Vec<Arc<CustomFilter>>>,
 	/// Single-sample (`center`) Direct3D 11 pipelines of registered paint
 	/// kinds, built lazily in phase 2 ([`Pipelines::warm_rest`]) so their full
 	/// uber-shader FXC compiles do not delay frame 1.
 	#[cfg(windows)]
-	paints:        Mutex<Vec<Arc<CustomPaint>>>,
+	paints:      Mutex<Vec<Arc<CustomPaint>>>,
 	/// True while the phase-2 background warm-up ([`Pipelines::warm_rest`])
 	/// is compiling non-essential pipelines (glass, filter graph, turbulence,
 	/// custom filters; on Direct3D 11 also custom paints, models and MSAA
@@ -581,15 +581,15 @@ struct Warm {
 	/// instead of stalling the UI thread on its compile and redraw as each
 	/// pipeline lands.
 	#[cfg(native)]
-	warming:       std::sync::atomic::AtomicBool,
+	warming:     std::sync::atomic::AtomicBool,
 	/// Bumped whenever a deferred pipeline finishes compiling in the
 	/// background, so windows that skipped it wake and redraw.
 	#[cfg(native)]
-	ready_epoch:   std::sync::atomic::AtomicU64,
+	ready_epoch: std::sync::atomic::AtomicU64,
 	/// Wakes registered by windows on this device to redraw as phase-2
 	/// pipelines land.
 	#[cfg(native)]
-	wakes:         Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
+	wakes:       Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
 }
 
 impl std::fmt::Debug for Warm {
@@ -599,13 +599,8 @@ impl std::fmt::Debug for Warm {
 			.field("glass", &self.glass.get().is_some())
 			.field("noise", &self.noise.get().is_some());
 		#[cfg(native)]
-		s.field(
-			"warming",
-			&self
-				.warming
-				.load(std::sync::atomic::Ordering::Relaxed),
-		)
-		.field("ready_epoch", &self.ready_epoch.load(std::sync::atomic::Ordering::Relaxed));
+		s.field("warming", &self.warming.load(std::sync::atomic::Ordering::Relaxed))
+			.field("ready_epoch", &self.ready_epoch.load(std::sync::atomic::Ordering::Relaxed));
 		s.finish_non_exhaustive()
 	}
 }

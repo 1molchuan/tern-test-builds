@@ -22,6 +22,7 @@ use std::{
 };
 
 use stencil_color::{Rgb8, Rgba8};
+use stencil_thread::Qos;
 use windows::Win32::UI::Shell::HDROP;
 use windows_sys::Win32::{
 	Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND},
@@ -35,8 +36,6 @@ use windows_sys::Win32::{
 	},
 	UI::WindowsAndMessaging::IsWindow,
 };
-
-use stencil_thread::Qos;
 
 use super::drag;
 use crate::{ClipboardData, Image};
@@ -102,7 +101,7 @@ type Job = Box<dyn FnOnce() + Send>;
 static THREAD: LazyLock<Option<flume::Sender<Job>>> = LazyLock::new(|| {
 	let (tx, rx) = flume::unbounded::<Job>();
 	let spawned = stencil_thread::Builder::new("clipboard", Qos::User).spawn(move || {
-		for job in rx.iter() {
+		for job in &rx {
 			job();
 		}
 	});
@@ -156,7 +155,11 @@ impl Owner {
 	/// fails, and the copy must still land.
 	fn live(self) -> HWND {
 		// SAFETY: `IsWindow` accepts any value.
-		if unsafe { IsWindow(self.0) } != 0 { self.0 } else { ptr::null_mut() }
+		if unsafe { IsWindow(self.0) } != 0 {
+			self.0
+		} else {
+			ptr::null_mut()
+		}
 	}
 }
 

@@ -17,9 +17,9 @@ use crate::ShareData;
 #[cfg(feature = "tray")]
 use crate::Tray;
 use crate::{
-	Accelerator, App, Backdrop, Clipboard, ClipboardData, Contents, Cursor, DRect, DVec2, Decorations,
-	DialogId, Display, DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu,
-	MessageBox, OpenDialog, Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, Vec2,
+	Accelerator, App, Backdrop, Clipboard, ClipboardData, Contents, Cursor, DRect, DVec2,
+	Decorations, DialogId, Display, DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake,
+	Menu, MessageBox, OpenDialog, Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, Vec2,
 	WindowOptions, menu,
 };
 #[cfg(feature = "webview")]

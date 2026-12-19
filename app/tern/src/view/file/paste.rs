@@ -14,7 +14,10 @@ fn markdown(app: &Tern) -> Option<(FileHandle, MarkdownHandle)> {
 /// Whether the focused rendered Markdown view takes copied Markdown in
 /// place of plain text ([`pasted_markdown`]).
 pub fn takes_markdown(app: &Tern) -> bool {
-	markdown(app).is_some_and(|(_, md)| md.view(&app.ui).is_some_and(|view| view.takes_markdown(&app.ui)))
+	markdown(app).is_some_and(|(_, md)| {
+		md.view(&app.ui)
+			.is_some_and(|view| view.takes_markdown(&app.ui))
+	})
 }
 
 /// The Markdown the focused Markdown view pastes from `clipboard`, if any.

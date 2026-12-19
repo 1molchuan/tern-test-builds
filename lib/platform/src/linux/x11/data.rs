@@ -386,7 +386,7 @@ impl Data {
 	/// The clipboard as a read finds it: this process's own, else another
 	/// client's, converted through the [`Requestor`] when read.
 	pub fn clipboard(&self, x: &Conn) -> Selection {
-		self.selection(self.atoms(x).CLIPBOARD, &self.own)
+		selection(self.atoms(x).CLIPBOARD, &self.own)
 	}
 
 	/// Makes `data` the clipboard (empty data clears it).
@@ -404,21 +404,12 @@ impl Data {
 
 	/// The primary selection as a read finds it (see [`Self::clipboard`]).
 	pub fn primary(&self, x: &Conn) -> Selection {
-		self.selection(self.atoms(x).PRIMARY, &self.primary)
+		selection(self.atoms(x).PRIMARY, &self.primary)
 	}
 
 	/// Makes `text` the primary selection.
 	pub fn set_primary(&self, x: &Conn, text: String) {
 		self.claim(x, self.atoms(x).PRIMARY, Payload::text(text), &self.primary);
-	}
-
-	/// `selection`: what this process serves on it while it owns it (as
-	/// `own`), else another client's.
-	fn selection(&self, selection: Atom, own: &RefCell<Option<Owned>>) -> Selection {
-		if let Some(own) = own.borrow().as_ref() {
-			return Selection::Served(Arc::clone(&own.payload));
-		}
-		Selection::Remote(Arc::new(Converted { selection, offered: OnceLock::new() }))
 	}
 
 	/// Makes the helper window own `selection`, serving `payload`, and
@@ -636,9 +627,10 @@ impl Data {
 	/// into a property of the helper window on the main connection.
 	fn fetch(&self, x: &Conn, selection: Atom, mime: &str, time: Timestamp) -> Option<Vec<u8>> {
 		let (helper, atoms) = (self.helper(x), self.atoms(x));
-		let (kind, bytes) = convert(x.xcb, &atoms, helper, selection, x.atom(mime), time, |timeout, wanted| {
-			x.wait_for(timeout, wanted)
-		})?;
+		let (kind, bytes) =
+			convert(x.xcb, &atoms, helper, selection, x.atom(mime), time, |timeout, wanted| {
+				x.wait_for(timeout, wanted)
+			})?;
 		Some(utf8(kind, bytes))
 	}
 
@@ -1443,9 +1435,15 @@ impl Requestor {
 
 	/// `selection` converted to `target`: its type and bytes.
 	fn convert(&self, selection: Atom, target: Atom) -> Option<(Atom, Vec<u8>)> {
-		convert(&self.xcb, &self.atoms, self.window, selection, target, CURRENT_TIME, |timeout, wanted| {
-			self.wait_for(timeout, wanted)
-		})
+		convert(
+			&self.xcb,
+			&self.atoms,
+			self.window,
+			selection,
+			target,
+			CURRENT_TIME,
+			|timeout, wanted| self.wait_for(timeout, wanted),
+		)
 	}
 
 	/// The media types `selection`'s owner offers, without the selection
@@ -1479,6 +1477,15 @@ fn with_requestor<T>(read: impl FnOnce(&Requestor) -> T) -> Option<T> {
 	REQUESTOR.as_ref().map(|requestor| read(&requestor.lock()))
 }
 
+/// `selection`: what this process serves on it while it owns it (as `own`),
+/// else another client's.
+fn selection(selection: Atom, own: &RefCell<Option<Owned>>) -> Selection {
+	if let Some(own) = own.borrow().as_ref() {
+		return Selection::Served(Arc::clone(&own.payload));
+	}
+	Selection::Remote(Arc::new(Converted { selection, offered: OnceLock::new() }))
+}
+
 /// Another client's `selection`, converted through the [`Requestor`] when
 /// read.
 struct Converted {
@@ -1492,7 +1499,9 @@ impl Fetch for Converted {
 	fn offered(&self) -> Vec<String> {
 		self
 			.offered
-			.get_or_init(|| with_requestor(|requestor| requestor.targets(self.selection)).unwrap_or_default())
+			.get_or_init(|| {
+				with_requestor(|requestor| requestor.targets(self.selection)).unwrap_or_default()
+			})
 			.clone()
 	}
 

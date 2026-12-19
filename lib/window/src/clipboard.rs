@@ -21,12 +21,13 @@ type Job = Box<dyn FnOnce() + Send>;
 #[cfg(native)]
 static READER: LazyLock<Option<flume::Sender<Job>>> = LazyLock::new(|| {
 	let (tx, rx) = flume::unbounded::<Job>();
-	let spawned =
-		stencil_thread::Builder::new("clipboard-reader", stencil_thread::Qos::User).spawn(move || {
-			for job in rx.iter() {
+	let spawned = stencil_thread::Builder::new("clipboard-reader", stencil_thread::Qos::User).spawn(
+		move || {
+			for job in &rx {
 				job();
 			}
-		});
+		},
+	);
 	match spawned {
 		Ok(_) => Some(tx),
 		Err(error) => {
@@ -90,16 +91,22 @@ pub(crate) fn paste_text(ui: &mut Document, clipboard: &dyn Clipboard) -> bool {
 	}) else {
 		return false;
 	};
-	read_clipboard(ui, field, reader, |clipboard| clipboard.text(), move |doc, text| {
-		let Some(text) = text else {
-			return;
-		};
-		if doc.focused() == Some(field) {
-			doc.handle_input(InputEvent::Paste(text));
-		} else {
-			tracing::debug!("focus left the field before the clipboard was read: paste dropped");
-		}
-	});
+	read_clipboard(
+		ui,
+		field,
+		reader,
+		|clipboard| clipboard.text(),
+		move |doc, text| {
+			let Some(text) = text else {
+				return;
+			};
+			if doc.focused() == Some(field) {
+				doc.handle_input(InputEvent::Paste(text));
+			} else {
+				tracing::debug!("focus left the field before the clipboard was read: paste dropped");
+			}
+		},
+	);
 	true
 }
 
@@ -115,15 +122,21 @@ struct PrimaryPastes(VecDeque<(Option<NodeId>, String)>);
 #[cfg(target_os = "linux")]
 pub(crate) fn read_primary(ui: &mut Document, reader: Box<dyn Clipboard + Send>) {
 	let (root, focused) = (ui.root(), ui.focused());
-	read_clipboard(ui, root, reader, |primary| primary.text(), move |doc, text| {
-		let Some(text) = text else {
-			return;
-		};
-		match doc.state_mut::<PrimaryPastes>(root) {
-			Some(pastes) => pastes.0.push_back((focused, text)),
-			None => doc.set_state(root, PrimaryPastes(VecDeque::from([(focused, text)]))),
-		}
-	});
+	read_clipboard(
+		ui,
+		root,
+		reader,
+		|primary| primary.text(),
+		move |doc, text| {
+			let Some(text) = text else {
+				return;
+			};
+			match doc.state_mut::<PrimaryPastes>(root) {
+				Some(pastes) => pastes.0.push_back((focused, text)),
+				None => doc.set_state(root, PrimaryPastes(VecDeque::from([(focused, text)]))),
+			}
+		},
+	);
 }
 
 /// The texts of the middle-click pastes read since the last call
@@ -204,9 +217,15 @@ mod tests {
 		let readers: [Box<dyn Clipboard + Send>; 2] = [first.detach().unwrap(), Box::new(second)];
 		for reader in readers {
 			let landed = Rc::clone(&landed);
-			read_clipboard(&mut ui, root, reader, |clipboard| clipboard.text(), move |_, text| {
-				landed.borrow_mut().push(text);
-			});
+			read_clipboard(
+				&mut ui,
+				root,
+				reader,
+				|clipboard| clipboard.text(),
+				move |_, text| {
+					landed.borrow_mut().push(text);
+				},
+			);
 		}
 		assert!(started.elapsed() < Duration::from_secs(1), "a read waited on the clipboard");
 		thread::sleep(Duration::from_millis(100));

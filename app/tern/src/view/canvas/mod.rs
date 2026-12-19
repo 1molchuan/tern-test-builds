@@ -97,27 +97,27 @@ const CAMERA_MS: f64 = 600.0;
 /// within their Undo.
 pub struct Canvases {
 	/// This window's random bits for its editors' id seeds.
-	salt:              u64,
+	salt:                u64,
 	/// The canvas client: links and documents.
-	pub(crate) client: Client,
+	pub(crate) client:   Client,
 	/// Hosts linked, with the daemon connection used (`None`: this
 	/// process's hub).
-	linked:            Vec<(HostId, Option<Daemon>)>,
+	linked:              Vec<(HostId, Option<Daemon>)>,
 	/// This machine's in-process hub is linked.
-	local:             bool,
+	local:               bool,
 	/// Open documents: block, document.
-	open:              Vec<(u64, u64)>,
+	open:                Vec<(u64, u64)>,
 	/// Snapshots waiting for their new block's canvas to open (Open canvas
 	/// file…).
-	imports:           Vec<(u64, Snapshot)>,
+	imports:             Vec<(u64, Snapshot)>,
 	/// Canvases closed within their Undo, oldest first.
-	closing:           Vec<Closed>,
+	closing:             Vec<Closed>,
 	/// A paste waiting for the clipboard (the object menu's, a chord's):
 	/// the block, where (view px; `None`: where the editor puts it) and
 	/// whether in place.
 	pub(super) paste_at: Option<(u64, Option<DVec2>, bool)>,
 	/// The canvas block whose selection the phone's Style sheet shows.
-	styling:           Option<u64>,
+	styling:             Option<u64>,
 }
 
 impl Default for Canvases {

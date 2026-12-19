@@ -22,9 +22,9 @@ use stencil_canvas::{
 };
 use stencil_filetype::clipboard::{PictureAs, PictureBytes, chat_picture_keys, sniff_picture};
 use stencil_kit::Theme;
-use stencil_math::DVec2;
 #[cfg(native)]
 use stencil_math::DSize;
+use stencil_math::DVec2;
 use stencil_platform::{
 	AccelMods, Accelerator, Action, Backdrop, Chrome, EditCommand, Event, Host, Key, Material, Menu,
 	Role, Size, Submenu, SubmenuKind, WindowOptions,
@@ -948,7 +948,13 @@ fn read_paste(app: &mut Tern, reader: Box<dyn stencil_window::Clipboard + Send>,
 		&mut app.ui,
 		root,
 		reader,
-		move |clipboard| if whole { read_ahead(clipboard) } else { pane_data(clipboard) },
+		move |clipboard| {
+			if whole {
+				read_ahead(clipboard)
+			} else {
+				pane_data(clipboard)
+			}
+		},
 		move |doc, data| super::defer(doc, move |app| land_paste(app, landing, block, data)),
 	);
 }
@@ -990,8 +996,12 @@ fn land_paste(app: &mut Tern, landing: Landing, block: Option<u64>, data: Clipbo
 	}
 	match landing {
 		Landing::Pane(_) => {},
-		Landing::Draft if super::draft::focused(app).is_none() || super::draft::value_focused(app) => {
-			tracing::info!("the draft editor lost focus before the clipboard was read: paste discarded");
+		Landing::Draft
+			if super::draft::focused(app).is_none() || super::draft::value_focused(app) =>
+		{
+			tracing::info!(
+				"the draft editor lost focus before the clipboard was read: paste discarded"
+			);
 		},
 		Landing::Draft => {
 			let text = data.text.clone().filter(|t| !t.is_empty());
@@ -1621,12 +1631,11 @@ impl Doc for Tern {
 		if matches!(event, Event::Command(EditCommand::Paste))
 			&& super::carly::attach::takes_paste(self)
 		{
-			match stencil_window::Clipboard::detach(&*host) {
-				Some(reader) => read_paste(self, reader, Landing::Carly),
-				None => {
-					super::carly::attach::paste(self, host.clipboard());
-					self.render();
-				},
+			if let Some(reader) = stencil_window::Clipboard::detach(&*host) {
+				read_paste(self, reader, Landing::Carly);
+			} else {
+				super::carly::attach::paste(self, host.clipboard());
+				self.render();
 			}
 			return true;
 		}
@@ -2667,12 +2676,10 @@ mod tests {
 			app.ui.drain_work();
 			app.drain_deferred();
 			let _ = app.session.poll();
-			app
-				.session
+			app.session
 				.focused()
 				.and_then(|p| p.term.as_ref())
-				.map(|t| t.screen().scrollback_text())
-				.unwrap_or_default()
+				.map_or_default(|t| t.screen().scrollback_text())
 		};
 		thread::sleep(Duration::from_millis(200));
 		assert!(!shown(&mut app).contains("^[[200~"), "nothing lands before the clipboard answers");
