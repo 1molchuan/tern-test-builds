@@ -71,6 +71,12 @@ pub mod cache;
 #[cfg(any(target_os = "linux", target_os = "android", windows, test))]
 mod either;
 mod faults;
+#[cfg(any(target_os = "linux", test))]
+mod present_watch;
+#[cfg(target_os = "linux")]
+pub(crate) use present_watch::presenting;
+#[cfg(target_os = "linux")]
+pub use present_watch::watch_presents;
 #[cfg(native)]
 pub mod shader;
 #[cfg(test)]

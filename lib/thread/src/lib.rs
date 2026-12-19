@@ -63,10 +63,14 @@ use parking_lot::Mutex;
 
 #[cfg(native)]
 pub mod blocking;
+#[cfg(any(target_os = "linux", test))]
+mod commit;
 mod lock;
 #[cfg(all(native, feature = "ureq"))]
 pub mod ureq;
 
+#[cfg(any(target_os = "linux", test))]
+pub use commit::CommitGate;
 pub use lock::{PriorityMutex, PriorityMutexGuard, RawPriorityMutex};
 
 /// Wakes the thread that owns a worker's results, from any thread.

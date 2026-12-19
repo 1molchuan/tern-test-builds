@@ -29,6 +29,11 @@ versions (`src/changelog.rs`).
 
 - With the Solid material, an idle Tern window kept the GPU busy and the Mac warm, especially on large high-refresh displays
 
+#### Linux
+
+- Tern could quit seconds after opening on Wayland, especially on Hyprland, or crash when closing a window
+- With Renderer set to Automatic, Tern tries another driver after a graphics crash, then X11 if Vulkan and OpenGL both fail on Wayland
+
 ## 0.9.61
 
 ### Added

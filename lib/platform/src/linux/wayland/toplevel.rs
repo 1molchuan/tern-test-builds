@@ -24,10 +24,12 @@ use std::{
 	ffi::c_void,
 	ptr::NonNull,
 	rc::Rc,
+	sync::Arc,
 };
 
+use stencil_thread::CommitGate;
 use wayland_client::{
-	Proxy as _,
+	Connection, Proxy as _,
 	protocol::{wl_output::WlOutput, wl_surface::WlSurface},
 };
 use wayland_protocols::{
@@ -388,12 +390,38 @@ fn output_at(screens: &[DRect], at: Option<DVec2>) -> Option<usize> {
 		.or_else(|| (!screens.is_empty()).then_some(0))
 }
 
+/// The only Wayland objects shared with the driver thread. Both are
+/// thread-safe; event dispatch and the window itself stay on the UI thread.
+/// Keeping this in the gate pins the proxy even for a swapchain image that
+/// outlives the app's GPU surface, or an EGL surface still current at close.
+struct SurfaceOwner {
+	surface:    WlSurface,
+	connection: Connection,
+}
+
+impl SurfaceOwner {
+	fn commit(&self) {
+		self.surface.commit();
+		// The UI loop may already be asleep waiting for this callback.
+		super::alive(self.connection.flush());
+	}
+}
+
+impl Drop for SurfaceOwner {
+	fn drop(&mut self) {
+		self.surface.destroy();
+		super::alive(self.connection.flush());
+	}
+}
+
 /// A window's toplevel and the compositor's state for it.
 pub struct Toplevel {
 	/// The connection.
 	pub wl:      Rc<Conn>,
 	/// The surface the GPU presents to.
 	pub surface: WlSurface,
+	/// The owner of the proxy and the handoff between UI and WSI commits.
+	commits:     Arc<CommitGate>,
 	/// Its role: a toplevel or a layer surface.
 	role:        Role,
 	/// The surface's first commit went out (it is shown or about to be)
@@ -441,7 +469,8 @@ pub struct Toplevel {
 	preferred:   Cell<Option<i32>>,
 	/// Outputs the surface is on.
 	outputs:     RefCell<Vec<WlOutput>>,
-	/// Frame callbacks in flight; no frame runs until they arrive.
+	/// Frame callbacks in flight. While the driver holds up their commit
+	/// a timer takes over, without asking for more callbacks.
 	callbacks:   Cell<u32>,
 	/// When the latest frame callback was requested.
 	requested:   Cell<f64>,
@@ -508,9 +537,13 @@ impl Toplevel {
 			}
 			surface.commit();
 		}
+		// No WSI user can exist until the surface is handed out below. Its
+		// first buffer must wait for the compositor's initial configure.
+		let owner = SurfaceOwner { surface: surface.clone(), connection: wl.connection.clone() };
 		Self {
 			wl: Rc::clone(wl),
 			surface,
+			commits: Arc::new(CommitGate::new(move || owner.commit())),
 			role,
 			mapped: Cell::new(options.visible),
 			input: RefCell::new(input),
@@ -544,12 +577,15 @@ impl Toplevel {
 				.expect("the host's connection has a display"),
 			surface: NonNull::new(self.surface.id().as_ptr().cast::<c_void>())
 				.expect("an open window's surface is alive"),
+			commits: Arc::clone(&self.commits),
 		}
 	}
 
-	/// Destroys the protocol objects (after the app dropped its GPU
-	/// surface).
+	/// Destroys the role after the app dropped its GPU surface. A close
+	/// can be delivered inside a frame; its `end_frame` must not commit.
 	pub fn destroy(&self) {
+		self.mapped.set(false);
+		self.commits.suspend();
 		self.unacked.set(None);
 		if let Some(inhibitor) = self.inhibitor.borrow_mut().take() {
 			inhibitor.destroy();
@@ -570,7 +606,7 @@ impl Toplevel {
 			Role::Xdg(xdg) => xdg.destroy(),
 			Role::Layer(layer) => layer.role.destroy(),
 		}
-		self.surface.destroy();
+		// SurfaceOwner destroys the wl_surface after the last native user.
 	}
 
 	/// The `xdg_toplevel` of an ordinary window while it shows (`None`: a
@@ -586,7 +622,9 @@ impl Toplevel {
 	/// first commit (or the one remapping it) is [`show`](Self::show)'s.
 	fn commit_shown(&self) {
 		if self.mapped.get() {
-			self.surface.commit();
+			// Never split the driver's attach / explicit sync points / commit.
+			// A busy driver commits again on return rather than blocking input.
+			self.commits.commit(|| self.surface.commit());
 		}
 	}
 
@@ -634,6 +672,12 @@ impl Toplevel {
 				},
 				Role::Layer(layer) => layer.role.ack_configure(serial),
 			}
+			if !self.mapped.get() {
+				return;
+			}
+			// `configure` can draw synchronously. Only the acknowledged role
+			// may receive a buffer; queued work for the old one stays invalid.
+			self.commits.resume();
 			let (width, height, states) = self.pending.get();
 			let size =
 				(width > 0 && height > 0).then(|| DSize { w: f64::from(width), h: f64::from(height) });
@@ -907,23 +951,29 @@ impl Toplevel {
 
 	// ------------------------------------------------------------ frames
 
-	/// When a wanted frame may run: once the cap allows it and the compositor
-	/// is ready (an outstanding callback counts as lost after its timeout).
+	/// When a wanted frame may run. A callback still waiting for a busy
+	/// driver to commit is not evidence the compositor covered the window:
+	/// tick at the display's pace instead of waiting a second for it.
 	pub fn frame_due(&self, limit: Option<f64>) -> f64 {
 		let due = if self.callbacks.get() == 0 {
 			0.0
+		} else if self.commits.pending() {
+			self.requested.get() + self.wl.refresh_period(&self.outputs.borrow())
 		} else {
 			self.requested.get() + CALLBACK_TIMEOUT
 		};
 		due.max(self.limit_due(limit))
 	}
 
-	/// Whether there is no outstanding callback and the cap allows a frame.
+	/// Whether the callback (or its substitute clock) and cap allow a frame.
 	pub fn frame_ready(&self, now: f64, limit: Option<f64>) -> bool {
-		if self.callbacks.get() > 0 && now >= self.requested.get() + CALLBACK_TIMEOUT {
+		if self.callbacks.get() > 0
+			&& now >= self.requested.get() + CALLBACK_TIMEOUT
+			&& !self.commits.pending()
+		{
 			self.callbacks.set(0);
 		}
-		self.callbacks.get() == 0 && now >= self.limit_due(limit)
+		now >= self.frame_due(limit)
 	}
 
 	fn limit_due(&self, limit: Option<f64>) -> f64 {
@@ -939,19 +989,23 @@ impl Toplevel {
 		}
 	}
 
-	/// A frame starts at `start`: it is drawn under a new frame callback.
+	/// A frame starts at `start`. Reuse the outstanding request on a timer
+	/// tick: the driver will arm it even if the app never draws again.
 	/// Returns the display's refresh period.
 	pub fn begin_frame(&self, win: &Win, start: f64) -> f64 {
-		let _ = self.surface.frame(&self.wl.qh, win.id);
-		self.callbacks.update(|n| n + 1);
+		if self.callbacks.get() == 0 || !self.commits.pending() {
+			let _ = self.surface.frame(&self.wl.qh, win.id);
+			self.callbacks.update(|n| n + 1);
+		}
 		self.requested.set(start);
 		self.wl.refresh_period(&self.outputs.borrow())
 	}
 
-	/// The frame ran: commits, so the callback is armed even when the app
-	/// presented nothing.
+	/// A callback request can safely join a driver's pending surface state.
+	/// It may also have *missed* that driver's commit, or the app may have
+	/// presented nothing. Always arrange a commit after the request.
 	pub fn end_frame(&self) {
-		self.surface.commit();
+		self.commit_shown();
 	}
 
 	/// A frame callback arrived: the compositor is ready for the next frame.
@@ -1011,6 +1065,7 @@ impl Toplevel {
 	/// raise and focus a toplevel.
 	pub fn show(&self, win: &Win, activate: bool) {
 		if !self.mapped.replace(true) {
+			// Still suspended until this role's configure is acknowledged.
 			match &self.role {
 				Role::Xdg(xdg) => xdg.make(&self.wl, &self.surface, win.id, self.asked.get()),
 				Role::Layer(layer) => layer.arm(),
@@ -1030,6 +1085,10 @@ impl Toplevel {
 		if !self.mapped.replace(false) {
 			return;
 		}
+		// Finish a present already in the driver and invalidate every queued
+		// one before unmapping. WSI stays out through role destruction and
+		// the next initial commit, without holding a lock across callbacks.
+		self.commits.suspend();
 		self.surface.attach(None, 0, 0);
 		self.surface.commit();
 		if let Role::Xdg(xdg) = &self.role {

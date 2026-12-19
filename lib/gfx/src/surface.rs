@@ -168,7 +168,9 @@ impl Surface {
 	///
 	/// # Safety
 	///
-	/// `display` and `surface` must be live and outlive the returned surface.
+	/// `display` and `surface` must be live. `commits` must keep them alive
+	/// through its last reference and coordinate all host commits to this
+	/// `wl_surface`, suspending presentation before unmapping it.
 	///
 	/// # Errors
 	/// [`Error::CreateSurface`] or [`Error::NoSurfaceFormat`].
@@ -177,12 +179,13 @@ impl Surface {
 		gpu: &Gpu,
 		display: NonNull<c_void>,
 		surface: NonNull<c_void>,
+		commits: std::sync::Arc<stencil_thread::CommitGate>,
 	) -> Result<Self, Error> {
-		// SAFETY: the caller guarantees both objects are live and outlive the
-		// surface.
+		// SAFETY: the caller guarantees both objects live as long as the
+		// gate, retained by every native presentation target.
 		let inner = unsafe {
 			gpu.device
-				.surface(SurfaceTarget::Wayland { display, surface })
+				.surface(SurfaceTarget::Wayland { display, surface, commits })
 		}?;
 		Self::new(inner)
 	}

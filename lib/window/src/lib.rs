@@ -246,6 +246,8 @@ mod driver;
 mod extension;
 #[cfg(native)]
 mod gpu_env;
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod gpu_recovery;
 pub mod grammar;
 #[cfg(native)]
 mod hooks;

@@ -441,7 +441,9 @@ pub use instance::single_instance;
 #[cfg(target_os = "ios")]
 pub use ios::{Host, Proxy, RowKey};
 #[cfg(target_os = "linux")]
-pub use linux::{GpuDisplay, GpuSurface, Host, Proxy, Window, gpu_display};
+pub use linux::{
+	GpuDisplay, GpuSurface, Host, Proxy, Window, gpu_display, on_presentation_error, select_display,
+};
 #[cfg(feature = "locale")]
 pub use locale::{NumberFormat, hour12, number_format, preferred_languages};
 /// WebExtensions in `WKWebView` pages (macOS 15.4 and later).

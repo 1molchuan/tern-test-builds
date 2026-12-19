@@ -1429,7 +1429,7 @@ impl Worker {
 			}
 		}
 		if let Some(drawable) = present {
-			self.present(&drawable.surface, drawable.damage.as_deref());
+			self.present(&drawable);
 		} else {
 			// SAFETY: the context is current on this thread.
 			unsafe { self.gl.flush() };
@@ -1685,6 +1685,8 @@ impl Worker {
 		}
 		let display = Arc::clone(self.current.display());
 		let mut swap = surface.swap.lock();
+		#[cfg(target_os = "linux")]
+		let _presenting = crate::gpu::presenting();
 		if surface.lost.load(Ordering::Acquire) {
 			self.release_window(&mut swap);
 		}
@@ -1693,9 +1695,16 @@ impl Worker {
 		} else {
 			// SAFETY: the window lives as long as the surface (the surface's
 			// contract), which is being configured.
-			let window =
-				unsafe { display.window_surface(surface.window, &surface.config, config.size) }
-					.map_err(|e| Error::Gpu(e.to_string()))?;
+			let window = unsafe {
+				display.window_surface(
+					surface.window,
+					&surface.config,
+					config.size,
+					#[cfg(target_os = "linux")]
+					surface.commits.as_ref(),
+				)
+			}
+			.map_err(|e| Error::Gpu(e.to_string()))?;
 			swap.surface = Some(window);
 		}
 		swap.texture = Some(texture);
@@ -1714,6 +1723,8 @@ impl Worker {
 		let Some(window) = swap.surface.take() else {
 			return;
 		};
+		#[cfg(target_os = "linux")]
+		let _presenting = crate::gpu::presenting();
 		if self.current.drawing_to(&window)
 			&& let Err(e) = self.current.offscreen()
 		{
@@ -1729,11 +1740,32 @@ impl Worker {
 		swap.texture = None;
 	}
 
+	/// The worker owns the native transaction, not the thread enqueueing
+	/// the drawable. Keep unmaps out from making current through either
+	/// kind of swap; command replay itself needs no window.
+	fn present(&mut self, drawable: &GlDrawable) {
+		let surface = &drawable.surface;
+		#[cfg(target_os = "linux")]
+		if let Some(commits) = &surface.commits {
+			if commits
+				.present(drawable.generation, || {
+					self.present_window(surface, drawable.damage.as_deref());
+				})
+				.is_none()
+			{
+				// Damage was relative to a frame this mapping never showed.
+				surface.swap.lock().history.clear();
+			}
+			return;
+		}
+		self.present_window(surface, drawable.damage.as_deref());
+	}
+
 	/// Shows `surface`'s frame: blits its texture into the window's back
 	/// buffer upside down (limited to the buffer-age repair region when
 	/// supported and trustworthy `damage` was supplied) and swaps. A failure
 	/// loses the surface, never the device.
-	fn present(&mut self, surface: &SurfaceState, damage: Option<&[[u32; 4]]>) {
+	fn present_window(&mut self, surface: &SurfaceState, damage: Option<&[[u32; 4]]>) {
 		if surface.lost.load(Ordering::Acquire) {
 			return;
 		}
@@ -1748,6 +1780,8 @@ impl Worker {
 			tracing::warn!(error = %e, "{what} failed: the surface is lost");
 			surface.lost.store(true, Ordering::Release);
 		};
+		#[cfg(target_os = "linux")]
+		let _presenting = crate::gpu::presenting();
 		if let Err(e) = self.current.draw_to(window) {
 			swap.history.clear();
 			lose("making the context current with the window", e);

@@ -1078,6 +1078,10 @@ impl<D: Doc> DocWindow<D> {
 		self.held = None;
 		self.told = None;
 		let refusal = Refusal::of(error);
+		#[cfg(target_os = "linux")]
+		if refusal == Refusal::Failed {
+			crate::gpu_recovery::failed_setup();
+		}
 		let wakes: Vec<stencil_platform::Proxy> = REFUSED.with_borrow_mut(|r| {
 			r.refusals.push(refusal);
 			r.windows.iter().map(|(_, proxy)| proxy.clone()).collect()
@@ -1751,6 +1755,8 @@ impl<D: Doc> DocWindow<D> {
 	fn device_lost(&mut self) -> bool {
 		if !self.lost && self.gpu.lost() {
 			self.lost = true;
+			#[cfg(target_os = "linux")]
+			crate::gpu_recovery::failed_setup();
 			let reason = self.gpu.lost_reason();
 			tracing::error!(
 				gpu = %self.gpu.info,
@@ -1914,6 +1920,8 @@ impl<D: Doc> DocWindow<D> {
 	)]
 	fn turn(&mut self, host: &mut Host) {
 		if matches!(self.setup, Setup::Done) && self.perf.turn() {
+			#[cfg(target_os = "linux")]
+			crate::gpu_recovery::interactive();
 			#[cfg(desktop)]
 			stencil_trace::freeze::watch();
 			#[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -2156,13 +2164,14 @@ impl<D: Doc> DocWindow<D> {
 #[cfg(target_os = "linux")]
 fn linux_surface(gpu: &Gpu, host: &Host) -> Result<Surface, stencil_ui::gfx::Error> {
 	match host.gpu_surface() {
-		// SAFETY: the connection lives for the process, and the window's
-		// surface until it closes, which ends its app and drops the GPU
-		// surface first.
-		stencil_platform::GpuSurface::Wayland { display, surface } => unsafe {
-			Surface::from_wayland(gpu, display, surface)
+		// SAFETY: the connection lives for the process. The host's gate
+		// pins this exact wl_surface through the last driver reference and
+		// serializes commits, including on the presentation thread.
+		stencil_platform::GpuSurface::Wayland { display, surface, commits } => unsafe {
+			Surface::from_wayland(gpu, display, surface, commits)
 		},
-		// SAFETY: as above, for the X window.
+		// SAFETY: the connection lives for the process and closing the X
+		// window drops the app and its GPU surface before destroying it.
 		stencil_platform::GpuSurface::Xcb { connection, screen, window } => unsafe {
 			Surface::from_xcb(gpu, connection, screen, window)
 		},

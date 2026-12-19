@@ -44,7 +44,7 @@ impl<D: crate::Doc> DocWindow<D> {
 pub struct GpuOpening {
 	completion: Completion<Gpu, Proxy>,
 	/// Whether the device's pipelines are warm.
-	warming:    Warming,
+	warming:    Arc<Warming>,
 	/// The app's GPU settings if the first API cannot present to the window.
 	#[cfg(target_os = "linux")]
 	options:    fn() -> GpuOptions,
@@ -223,7 +223,11 @@ pub fn open_gpu(name: &'static str, app: fn() -> GpuOptions) -> std::io::Result<
 	let _ = name;
 	open_selected_gpu(app, move |options| {
 		#[cfg(target_os = "linux")]
-		keep_shaders(name);
+		{
+			keep_shaders(name);
+			crate::gpu_recovery::prepare(name, options)
+		}
+		#[cfg(not(target_os = "linux"))]
 		options
 	})
 }
@@ -232,14 +236,18 @@ fn open_selected_gpu(
 	app: fn() -> GpuOptions,
 	select: impl FnOnce(GpuOptions) -> GpuOptions + Send + 'static,
 ) -> std::io::Result<GpuOpening> {
-	let warming = Warming::default();
-	let (finished, gone) = (warming.clone(), warming.clone());
+	let warming = Arc::new(Warming::default());
+	let (finished, gone) = (Arc::clone(&warming), Arc::clone(&warming));
 	let completion = Completion::spawn_then(
 		Proxy::wake,
 		move || {
 			let span = tracing::debug_span!("gpu_open").entered();
-			let options = crate::gpu_options(app()).map_err(|err| err.to_string());
-			let gpu = options.and_then(|options| open(select(options)).map_err(|err| err.to_string()));
+			let options = crate::gpu_options(app())
+				.map(select)
+				.map_err(|err| err.to_string());
+			#[cfg(target_os = "linux")]
+			let _ = finished.display.set(());
+			let gpu = options.and_then(|options| open(options).map_err(|err| err.to_string()));
 			crate::perf::launch_mark("gpu");
 			drop(span);
 			// The renderer's pipelines compile here, beside the boot, instead
@@ -287,8 +295,14 @@ fn open_selected_gpu(
 /// before its renderer takes them: a worker a driver ended in place (no
 /// unwinding) during the warm left them locked for good, and the window
 /// must not wait on that lock.
-#[derive(Clone, Default)]
-struct Warming(Arc<Mutex<WarmingState>>);
+#[derive(Default)]
+struct Warming {
+	/// The worker chose a display (or exited before it could). Both the
+	/// device and the event loop must attach to that same server.
+	#[cfg(target_os = "linux")]
+	display: std::sync::OnceLock<()>,
+	state:   Mutex<WarmingState>,
+}
 
 /// A [`Warming`]'s answer, and the wake a window waiting for it left.
 #[derive(Default)]
@@ -304,8 +318,13 @@ impl Warming {
 	/// it (`false`); the first answer stands. Wakes a waiting window outside
 	/// the lock.
 	fn finish(&self, warm: bool) {
+		#[cfg(target_os = "linux")]
+		if !warm {
+			// Even a raw worker exit (no unwinding) releases the host.
+			let _ = self.display.set(());
+		}
 		let wake = {
-			let mut state = self.0.lock();
+			let mut state = self.state.lock();
 			if state.warm.is_some() {
 				return;
 			}
@@ -320,7 +339,7 @@ impl Warming {
 	/// Whether the warm finished, once known; else `None`, and `wake` runs
 	/// once it is (replacing an earlier wake).
 	fn answer_or_wake(&self, wake: impl FnOnce() + Send + 'static) -> Option<bool> {
-		let mut state = self.0.lock();
+		let mut state = self.state.lock();
 		if state.warm.is_none() {
 			state.wake = Some(Box::new(wake));
 		}
@@ -329,14 +348,14 @@ impl Warming {
 
 	/// Drops a wake [`Self::answer_or_wake`] left.
 	fn cancel_wake(&self) {
-		let wake = self.0.lock().wake.take();
+		let wake = self.state.lock().wake.take();
 		drop(wake);
 	}
 }
 
 /// Finishes a [`Warming`] as it drops.
 #[cfg(target_os = "linux")]
-struct Finished(Warming);
+struct Finished(Arc<Warming>);
 
 #[cfg(target_os = "linux")]
 impl Drop for Finished {
@@ -370,11 +389,11 @@ fn open(options: GpuOptions) -> Result<Gpu, stencil_ui::gfx::Error> {
 	match stencil_platform::gpu_display() {
 		// SAFETY: the platform's connection lives for the process.
 		Ok(stencil_platform::GpuDisplay::Wayland(display)) => unsafe {
-			Gpu::new_on_wayland(display, options)
+			Gpu::new_on_wayland(display, options, crate::gpu_recovery::opening)
 		},
 		// SAFETY: as above.
 		Ok(stencil_platform::GpuDisplay::Xcb { connection, screen }) => unsafe {
-			Gpu::new_on_xcb(connection, screen, options)
+			Gpu::new_on_xcb(connection, screen, options, crate::gpu_recovery::opening)
 		},
 		Err(_) => Gpu::with_options(options),
 	}
@@ -437,6 +456,10 @@ fn run_window<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D> + 'stat
 	let platform = WindowOptions { visible: options.visible && !show_when_ready, ..options.clone() };
 	#[cfg(not(any(target_os = "macos", windows)))]
 	let platform = options.clone();
+	// The app may boot before the GPU worker has read the crash record.
+	// Wait for its display choice only, not device opening or shader warmup.
+	#[cfg(target_os = "linux")]
+	gpu.warming.display.wait();
 	stencil_platform::run(platform, Launch {
 		name,
 		display,
@@ -460,12 +483,12 @@ struct Warm<F> {
 	#[cfg(target_os = "linux")]
 	surface: Option<stencil_ui::gfx::Surface>,
 	options: WindowOptions,
-	warming: Warming,
+	warming: Arc<Warming>,
 }
 
 /// Takes the published device result without waiting for the worker to
 /// exit, with whether its pipelines are warm.
-fn opened(opening: GpuOpening) -> (Result<Gpu, String>, Warming) {
+fn opened(opening: GpuOpening) -> (Result<Gpu, String>, Arc<Warming>) {
 	let receiving = tracing::debug_span!("gpu_receive").entered();
 	let gpu = opening.completion.take();
 	drop(receiving);
@@ -492,7 +515,7 @@ struct Launch<D: Doc, F> {
 	/// A device that opened but could not present; retained until its
 	/// alternative opens, so failure takes the original window refusal path.
 	#[cfg(target_os = "linux")]
-	first_device:    Option<(Gpu, Warming)>,
+	first_device:    Option<(Gpu, Arc<Warming>)>,
 	/// The window waiting for its device's pipelines, its event loop running.
 	warming:         Option<Warm<F>>,
 	/// Events that came while the attached window waited for its device,
@@ -566,6 +589,11 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D>> Launch<D, F> {
 				}
 			},
 		};
+		#[cfg(target_os = "linux")]
+		if surface.is_none() {
+			// Neither API could present. Setup tries the first device again.
+			crate::gpu_recovery::opening(gpu.device.info());
+		}
 		#[cfg(not(target_os = "linux"))]
 		let gpu = self.device_or_exit(gpu);
 		self.open_when_warm(host, Warm {
@@ -590,6 +618,8 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D>> Launch<D, F> {
 				return;
 			},
 			Some(false) => {
+				#[cfg(target_os = "linux")]
+				crate::gpu_recovery::failed();
 				self.exit_without_gpu("the GPU worker ended while it built the pipelines".into());
 			},
 			Some(true) => {},
@@ -828,8 +858,8 @@ mod tests {
 	#[cfg(target_os = "linux")]
 	#[test]
 	fn a_worker_ended_in_place_while_warming_answers_unwarmed() {
-		let warming = Warming::default();
-		let (finished, gone) = (warming.clone(), warming.clone());
+		let warming = Arc::new(Warming::default());
+		let (finished, gone) = (Arc::clone(&warming), Arc::clone(&warming));
 		let completion = Completion::<(), _>::spawn_then(
 			signal,
 			move || {
@@ -848,6 +878,7 @@ mod tests {
 			woken.recv_timeout(WAIT).unwrap();
 		}
 		assert_eq!(warming.answer_or_wake(|| {}), Some(false));
+		assert!(warming.display.get().is_some(), "the event loop is not waiting for a dead worker");
 		assert_eq!(completion.take(), Ok(()));
 	}
 
@@ -855,8 +886,8 @@ mod tests {
 	#[cfg(target_os = "linux")]
 	#[test]
 	fn a_finished_or_unwound_warm_answers_warm() {
-		let warming = Warming::default();
-		let finished = warming.clone();
+		let warming = Arc::new(Warming::default());
+		let finished = Arc::clone(&warming);
 		let unwound = Builder::new("warm", Qos::Utility)
 			.spawn(move || {
 				let _finished = Finished(finished);

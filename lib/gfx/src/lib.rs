@@ -37,8 +37,9 @@
 //! [`Gpu::open_with_options`] draws on a GPU wherever one runs the renderer:
 //! a hardware adapter (discrete or integrated) beats a software one
 //! (llvmpipe, lavapipe, WARP, any adapter of the CPU kind), whatever its
-//! API. A software adapter draws only when none offers hardware. When the
-//! chosen adapter refuses a device, the next one in line opens instead.
+//! API. On Linux automatic selection tries even software before a driver
+//! known to have crashed. When the chosen adapter refuses a device, the
+//! next one in line opens instead.
 //!
 //! An adapter runs the renderer when its vertex and fragment shaders each
 //! read three storage buffers (the frame's primitives, composites and data
@@ -240,6 +241,11 @@ impl Default for GpuChoice {
 pub struct GpuOptions {
 	/// Which device draws.
 	pub choice:           GpuChoice,
+	/// Drivers that crashed on earlier runs. With [`GpuChoice::Auto`] and
+	/// no API preference (`STENCIL_GPU_API` or [`Self::prefer`]), try these
+	/// only after all other adapters, including software.
+	#[cfg(target_os = "linux")]
+	pub crashed:          Vec<CrashedDriver>,
 	/// The graphics API to draw with where it runs (an app's setting, such
 	/// as Tern's OpenGL ES switch on Android): among the adapters of one
 	/// kind of GPU its own come first, with no driver defaults, and the
@@ -315,6 +321,38 @@ pub struct GpuInfo {
 	pub cpu_missing: bool,
 }
 
+/// A driver that crashed, identified exactly as [`GpuInfo`] reports it.
+/// Another API on the same GPU, or a driver update, gets a fresh chance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CrashedDriver {
+	/// The adapter's [`GpuInfo::name`].
+	pub name:    String,
+	/// The graphics API's [`GpuInfo::backend`].
+	pub backend: String,
+	/// The driver's name and version ([`GpuInfo::driver`]).
+	pub driver:  String,
+}
+
+impl From<&gpu::AdapterInfo> for CrashedDriver {
+	fn from(info: &gpu::AdapterInfo) -> Self {
+		Self {
+			name:    info.name.clone(),
+			backend: info.api.name().to_owned(),
+			driver:  info.driver.trim().to_owned(),
+		}
+	}
+}
+
+impl From<&GpuInfo> for CrashedDriver {
+	fn from(info: &GpuInfo) -> Self {
+		Self {
+			name:    info.name.clone(),
+			backend: info.backend.to_owned(),
+			driver:  info.driver.clone(),
+		}
+	}
+}
+
 impl GpuInfo {
 	/// Describes `info`.
 	#[must_use]
@@ -380,11 +418,11 @@ enum Reason {
 	Hardware,
 	/// GL rather than Vulkan on an Intel integrated GPU (Linux).
 	IntelGl,
-	/// Vulkan on an Intel integrated GPU that has no hardware GL adapter.
+	/// Vulkan on an Intel integrated GPU with no usable hardware GL adapter.
 	IntelNoGl,
 	/// GL rather than Mesa's NVK on a Kepler GPU (Linux).
 	NvkKepler,
-	/// NVK on a Kepler GPU that has no hardware GL adapter.
+	/// NVK on a Kepler GPU with no usable hardware GL adapter.
 	NvkNoGl,
 	/// The next in line after an adapter that refused a device.
 	Fallback,
@@ -406,9 +444,9 @@ impl std::fmt::Display for Reason {
 			Self::Preferred => "the app prefers its graphics api",
 			Self::Hardware => "the preferred hardware adapter",
 			Self::IntelGl => "Intel integrated GPUs draw with OpenGL on Linux",
-			Self::IntelNoGl => "Intel integrated GPU without an OpenGL adapter",
+			Self::IntelNoGl => "Intel integrated GPU without a usable OpenGL adapter",
 			Self::NvkKepler => "NVK draws text wrong on Kepler GPUs; OpenGL instead",
-			Self::NvkNoGl => "NVK on a Kepler GPU without an OpenGL adapter",
+			Self::NvkNoGl => "NVK on a Kepler GPU without a usable OpenGL adapter",
 			Self::Fallback => "the adapter before it refused a device",
 			Self::Software => "no hardware adapter runs the renderer",
 			Self::Cpu => "the cpu renderer, as asked",
@@ -493,7 +531,7 @@ fn named_apis() -> Option<Apis> {
 	*NAMED
 }
 
-/// The adapters for `choice` among those an instance of `desc` finds.
+/// The adapters for `options` among those an instance of `desc` finds.
 ///
 /// # Errors
 /// [`Error::Adapter`] when none runs the renderer.
@@ -501,16 +539,8 @@ fn named_apis() -> Option<Apis> {
 	wasm,
 	expect(clippy::future_not_send, reason = "WebGPU handles are JS objects of the page's thread")
 )]
-async fn pick(
-	desc: gpu::InstanceDesc,
-	choice: GpuChoice,
-	#[cfg_attr(
-		any(target_os = "macos", wasm),
-		expect(unused_variables, reason = "Metal and WebGPU draw with their own API")
-	)]
-	prefer: Option<gpu::Api>,
-	without: Option<gpu::Api>,
-) -> Result<Picked, Error> {
+async fn pick(desc: gpu::InstanceDesc, options: GpuOptions) -> Result<Picked, Error> {
+	let GpuOptions { choice, without, .. } = options;
 	// `STENCIL_GPU_API=vulkan,gl` (a comma list) picks the APIs outright, in
 	// its order, with no driver defaults ([`rank`]): an escape hatch for
 	// drivers that open but draw wrong or slowly.
@@ -518,6 +548,15 @@ async fn pick(
 	let kept = |adapter: &gpu::Adapter| kept(adapter.info().api, forced, without);
 	#[cfg(not(any(target_os = "macos", wasm)))]
 	let boot = boot_vga_vendor();
+	#[cfg(not(any(target_os = "macos", wasm)))]
+	let mut policy = Policy {
+		forced,
+		prefer: options.prefer,
+		linux: cfg!(target_os = "linux"),
+		..Policy::default()
+	};
+	#[cfg(target_os = "linux")]
+	policy.note_crashes(&choice, options.crashed);
 	// Starting EGL costs a launch tens of milliseconds (and Mesa's EGL a GL
 	// context on whatever GPU the display runs on), so GL's adapter is only
 	// listed where it could come first, or once a device failed to open.
@@ -529,7 +568,7 @@ async fn pick(
 			.iter()
 			.map(|adapter| adapter.info().clone())
 			.collect();
-		let without_gl = !gl_decides(&infos, &choice, prefer, forced, without, boot);
+		let without_gl = !gl_decides(&infos, &choice, &policy, without, || gl_hybrid(&infos, boot));
 		if !without_gl {
 			let mut gl = gpu::Adapter::list_gl(desc).await;
 			gl.retain(kept);
@@ -587,12 +626,12 @@ async fn pick(
 		(Candidate { adapter, reason: Reason::System }, Vec::new(), false)
 	};
 	#[cfg(not(any(target_os = "macos", wasm)))]
-	let (first, rest, cpu, policy) = {
+	let (first, rest, cpu) = {
 		let infos: Vec<gpu::AdapterInfo> = adapters
 			.iter()
 			.map(|adapter| adapter.info().clone())
 			.collect();
-		let low_power = match &choice {
+		policy.low_power = match &choice {
 			GpuChoice::Integrated => true,
 			GpuChoice::Auto { .. } => {
 				let hybrid = hybrid(&infos, drives_display(boot));
@@ -605,32 +644,30 @@ async fn pick(
 			},
 			GpuChoice::Discrete | GpuChoice::Cpu => false,
 		};
-		let policy = Policy { forced, prefer, low_power, linux: cfg!(target_os = "linux") };
+		let mut order = rank(&infos, &policy);
+		let cpu = match &choice {
+			GpuChoice::Auto { avoid } => avoid_hung(avoid, &infos, &mut order, &policy),
+			_ => false,
+		};
 		let mut adapters: Vec<Option<gpu::Adapter>> = adapters.into_iter().map(Some).collect();
-		let mut order = rank(&infos, policy).into_iter().filter_map(|(at, reason)| {
+		let mut order = order.into_iter().filter_map(|(at, reason)| {
 			let adapter = adapters.get_mut(at)?.take()?;
 			Some(Candidate { adapter, reason })
 		});
-		let Some(mut first) = order.next() else {
+		let Some(first) = order.next() else {
 			return Err(Error::Adapter(
 				stencil_i18n::tr!("error.no_graphics_driver_runs_the_renderer").into_owned(),
 			));
 		};
-		let mut rest: Vec<Candidate> = order.collect();
+		let rest = order.collect();
 		if first.reason == Reason::NvkNoGl {
 			tracing::warn!(
 				nvk = %first.adapter.info().name,
 				"NVK on a Kepler GPU draws text wrong, but no OpenGL adapter can take over"
 			);
 		}
-		let cpu = match &choice {
-			GpuChoice::Auto { avoid } => avoid_hung(avoid, &mut first, &mut rest),
-			_ => false,
-		};
-		(first, rest, cpu, policy)
+		(first, rest, cpu)
 	};
-	#[cfg(all(not(any(target_os = "macos", wasm)), not(target_os = "linux")))]
-	let _ = policy;
 	Ok(Picked {
 		first,
 		rest,
@@ -681,7 +718,7 @@ impl GlLater {
 			.chain(rest.into_iter().map(|candidate| Some(candidate.adapter)))
 			.chain(gl.into_iter().map(Some))
 			.collect();
-		after_failed(&infos, policy)
+		after_failed(&infos, &policy)
 			.into_iter()
 			.filter_map(|(at, reason)| {
 				let adapter = adapters.get_mut(at)?.take()?;
@@ -694,7 +731,7 @@ impl GlLater {
 /// [`rank`]'s order of `adapters` without the first of them, which refused
 /// a device: the rest are fallbacks, or software.
 #[cfg(any(target_os = "linux", test))]
-fn after_failed(adapters: &[gpu::AdapterInfo], policy: Policy) -> Vec<(usize, Reason)> {
+fn after_failed(adapters: &[gpu::AdapterInfo], policy: &Policy) -> Vec<(usize, Reason)> {
 	rank(adapters, policy)
 		.into_iter()
 		.filter(|&(at, _)| at != 0)
@@ -709,6 +746,12 @@ fn after_failed(adapters: &[gpu::AdapterInfo], policy: Policy) -> Vec<(usize, Re
 		.collect()
 }
 
+/// Whether the Vulkan listing is hybrid already or GL could make it so.
+#[cfg(target_os = "linux")]
+fn gl_hybrid(vulkan: &[gpu::AdapterInfo], boot: Option<u32>) -> bool {
+	boot.is_some_and(gpu::gl::names_vendor) || hybrid(vulkan, drives_display(boot))
+}
+
 /// Whether GL's adapter, listed beside `vulkan` (Vulkan's adapters that
 /// [`pick`] keeps), could change which adapter comes first for `choice`.
 ///
@@ -719,18 +762,18 @@ fn after_failed(adapters: &[gpu::AdapterInfo], policy: Policy) -> Vec<(usize, Re
 /// `prefer`), integrated GPUs come first (`GpuChoice::Integrated`, or a
 /// hybrid system, which GL's adapter makes one only as an integrated GPU of
 /// the boot display's vendor), Linux's defaults hand that adapter to GL
-/// ([`rank`]'s NVK on Kepler), or it is avoided ([`avoid_hung`] then picks
-/// among the rest). `GpuChoice::Cpu` needs GL only for llvmpipe, where
-/// Vulkan has no lavapipe.
-#[cfg(target_os = "linux")]
+/// ([`rank`]'s NVK on Kepler), or it is avoided (a hang or a driver
+/// crash). `GpuChoice::Cpu` needs GL only for llvmpipe, where Vulkan has
+/// no lavapipe.
+#[cfg(any(target_os = "linux", test))]
 fn gl_decides(
 	vulkan: &[gpu::AdapterInfo],
 	choice: &GpuChoice,
-	prefer: Option<gpu::Api>,
-	forced: Option<Apis>,
+	policy: &Policy,
 	without: Option<gpu::Api>,
-	boot: Option<u32>,
+	could_be_hybrid: impl FnOnce() -> bool,
 ) -> bool {
+	let Policy { forced, prefer, .. } = *policy;
 	let named =
 		|forced: Apis| forced.contains(gpu::Api::OpenGl) || forced.contains(gpu::Api::OpenGlEs);
 	if without.is_some_and(gpu::Api::is_gl) || forced.is_some_and(|forced| !named(forced)) {
@@ -745,13 +788,12 @@ fn gl_decides(
 		GpuChoice::Integrated => return true,
 		GpuChoice::Discrete => &[][..],
 		GpuChoice::Auto { avoid } => {
-			if hybrid(vulkan, drives_display(boot)) || boot.is_some_and(gpu::gl::names_vendor) {
+			if could_be_hybrid() {
 				return true;
 			}
 			avoid.as_slice()
 		},
 	};
-	let policy = Policy { forced: None, prefer, low_power: false, linux: true };
 	let Some(&(top, _)) = rank(vulkan, policy).first() else {
 		return true;
 	};
@@ -760,6 +802,7 @@ fn gl_decides(
 		|| software(top)
 		|| is_nvk_kepler(top.api, &top.name)
 		|| avoid.contains(&top.name)
+		|| policy.crashed(top)
 }
 
 /// Whether `adapters` are a hybrid system's (a laptop with Optimus or
@@ -833,7 +876,7 @@ const INTEL: u32 = 0x8086;
 
 /// How [`rank`] orders adapters.
 #[cfg(any(not(any(target_os = "macos", wasm)), test))]
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Debug, Default)]
 struct Policy {
 	/// `STENCIL_GPU_API`'s APIs: only theirs count, in its order, without
 	/// driver defaults.
@@ -846,12 +889,36 @@ struct Policy {
 	/// Linux's driver defaults: GL for Intel integrated GPUs and for NVK on
 	/// Kepler.
 	linux:     bool,
+	/// Drivers to try last, including when GL joins the listing later.
+	crashed:   Vec<CrashedDriver>,
+}
+
+#[cfg(any(not(any(target_os = "macos", wasm)), test))]
+impl Policy {
+	/// Explicit device or API choices take precedence over crash history.
+	#[cfg(any(target_os = "linux", test))]
+	fn note_crashes(&mut self, choice: &GpuChoice, crashed: Vec<CrashedDriver>) {
+		if matches!(choice, GpuChoice::Auto { .. }) && self.forced.is_none() && self.prefer.is_none()
+		{
+			self.crashed = crashed;
+		}
+	}
+
+	/// Match [`GpuInfo::of`] without copying the adapter's strings.
+	fn crashed(&self, info: &gpu::AdapterInfo) -> bool {
+		self.crashed.iter().any(|entry| {
+			entry.name == info.name
+				&& entry.backend == info.api.name()
+				&& entry.driver == info.driver.trim()
+		})
+	}
 }
 
 /// The order to open devices on `adapters` in, as indices into it, each
 /// with why it would draw.
 ///
-/// Hardware comes before software ([`is_software`]). Among hardware,
+/// Drivers that crashed come last. Within each group, hardware comes
+/// before software ([`is_software`]). Among hardware,
 /// discrete GPUs come first (integrated ones with `low_power`), then other
 /// and virtual ones; ties go to the system's own API (Direct3D, Metal),
 /// then Vulkan, then GL, then the order given. With `policy.forced`
@@ -862,7 +929,7 @@ struct Policy {
 /// GPU, and NVK on a Kepler GPU to the first hardware GL adapter; Vulkan
 /// stays next in line, for when GL's device fails.
 #[cfg(any(not(any(target_os = "macos", wasm)), test))]
-fn rank(adapters: &[gpu::AdapterInfo], policy: Policy) -> Vec<(usize, Reason)> {
+fn rank(adapters: &[gpu::AdapterInfo], policy: &Policy) -> Vec<(usize, Reason)> {
 	let hardware = |info: &gpu::AdapterInfo| !is_software(info.kind, &info.name);
 	let mut order: Vec<usize> = (0..adapters.len())
 		.filter(|&at| {
@@ -879,7 +946,7 @@ fn rank(adapters: &[gpu::AdapterInfo], policy: Policy) -> Vec<(usize, Reason)> {
 			None if preferred(info.api) => 0,
 			None => api_order(info.api) + 1,
 		};
-		(!hardware(info), device_order(info.kind, policy.low_power), api)
+		(policy.crashed(info), !hardware(info), device_order(info.kind, policy.low_power), api)
 	});
 	let Some(&top) = order.first() else {
 		return Vec::new();
@@ -897,7 +964,10 @@ fn rank(adapters: &[gpu::AdapterInfo], policy: Policy) -> Vec<(usize, Reason)> {
 	let gl = |intel: bool| {
 		order.iter().position(|&at| {
 			let info = &adapters[at];
-			info.api.is_gl() && hardware(info) && (!intel || info.vendor == INTEL)
+			info.api.is_gl()
+				&& hardware(info)
+				&& (!intel || info.vendor == INTEL)
+				&& policy.crashed(info) == policy.crashed(top)
 		})
 	};
 	let (swap, reason) = if vulkan && top.vendor == INTEL && top.kind == gpu::AdapterKind::Integrated
@@ -1043,45 +1113,63 @@ fn integrated_over_amd(adapters: &[gpu::Adapter]) -> Option<usize> {
 	integrated
 }
 
-/// Replaces `first` when [`GpuChoice::Auto`] avoids it (it hung before):
-/// with the best low-power hardware adapter of `rest` not avoided too, else
-/// a CPU rasterizer among them; nothing else stays in line then. Returns
-/// whether it is now the CPU renderer. On macOS `choose_metal` does this
-/// with Metal's device properties.
-#[cfg(not(any(target_os = "macos", wasm)))]
-fn avoid_hung(avoid: &[String], first: &mut Candidate, rest: &mut Vec<Candidate>) -> bool {
-	let avoided = first.adapter.info().name.clone();
-	if !avoid.contains(&avoided) {
+/// Replaces the first adapter when [`GpuChoice::Auto`] avoids it (it hung
+/// before): prefer integrated hardware, then other GPUs, then software,
+/// still trying crashed drivers last. Nothing else stays in line then.
+/// Returns whether it is now the CPU renderer. On macOS `choose_metal`
+/// does this with Metal's device properties.
+#[cfg(any(not(any(target_os = "macos", wasm)), test))]
+fn avoid_hung(
+	avoid: &[String],
+	adapters: &[gpu::AdapterInfo],
+	order: &mut Vec<(usize, Reason)>,
+	policy: &Policy,
+) -> bool {
+	let Some(&(first, _)) = order.first() else {
+		return false;
+	};
+	let avoided = &adapters[first].name;
+	if !avoid.contains(avoided) {
 		return false;
 	}
-	let software = |c: &Candidate| is_software(c.adapter.info().kind, &c.adapter.info().name);
-	let other = rest
+	let other = order[1..]
 		.iter()
-		.enumerate()
-		.filter(|(_, c)| !software(c) && !avoid.contains(&c.adapter.info().name))
-		.min_by_key(|(_, c)| device_order(c.adapter.info().kind, true))
-		.map(|(at, _)| at);
-	let Some(at) = other.or_else(|| rest.iter().position(software)) else {
+		.filter_map(|&(at, _)| {
+			let info = &adapters[at];
+			let cpu = is_software(info.kind, &info.name);
+			(cpu || !avoid.contains(&info.name)).then_some((at, cpu))
+		})
+		.min_by_key(|&(at, cpu)| {
+			let info = &adapters[at];
+			(
+				policy.crashed(info),
+				if cpu {
+					u8::MAX
+				} else {
+					device_order(info.kind, true)
+				},
+			)
+		});
+	let Some((at, cpu)) = other else {
 		tracing::warn!(%avoided, "avoiding a gpu that hung before, but no other adapter draws");
 		return false;
 	};
-	let cpu = other.is_none();
-	let adapter = rest.swap_remove(at).adapter;
+	let adapter = &adapters[at];
 	if cpu {
 		tracing::info!(
 			%avoided,
-			adapter = %adapter.info().name,
+			adapter = %adapter.name,
 			"avoiding a gpu that hung before; no other gpu, so drawing on the cpu"
 		);
 	} else {
 		tracing::info!(
 			%avoided,
-			adapter = %adapter.info().name,
+			adapter = %adapter.name,
 			"avoiding a gpu that hung before; drawing on another gpu"
 		);
 	}
-	*first = Candidate { adapter, reason: Reason::AvoidHung };
-	rest.clear();
+	order.clear();
+	order.push((at, Reason::AvoidHung));
 	cpu
 }
 
@@ -1260,10 +1348,11 @@ impl Gpu {
 	/// ([`GpuInfo::cpu_missing`]).
 	///
 	/// Otherwise a hardware adapter beats a software one (WARP on Windows,
-	/// lavapipe or llvmpipe on Linux) on any API. On Linux an Intel
-	/// integrated GPU and a Kepler GPU under NVK draw with OpenGL rather than
-	/// Vulkan (`rank`), unless `STENCIL_GPU_API` names the APIs. When an adapter
-	/// refuses a device, the next one in line opens.
+	/// lavapipe or llvmpipe on Linux) on any API, except that automatic
+	/// selection on Linux tries drivers known to have crashed last. On Linux
+	/// Intel integrated GPUs and Kepler GPUs under NVK draw with OpenGL rather
+	/// than Vulkan (`rank`), unless `STENCIL_GPU_API` names the APIs. When an
+	/// adapter refuses a device, the next one in line opens.
 	///
 	/// # Errors
 	/// [`Error::Adapter`] when no adapter runs the renderer, and the last
@@ -1276,14 +1365,21 @@ impl Gpu {
 		)
 	)]
 	pub async fn open_with_options(options: GpuOptions) -> Result<Self, Error> {
-		Self::open_with(instance(), options).await
+		Self::open_with(
+			instance(),
+			options,
+			#[cfg(target_os = "linux")]
+			None,
+		)
+		.await
 	}
 
 	/// [`Self::with_options`] on the Wayland connection `display` (a
 	/// `wl_display`), which windows' surfaces ([`Surface::from_wayland`]) then
 	/// present to. Vulkan needs no display up front, but GL does: EGL binds
 	/// its display to the connection as it starts. Offscreen rendering works
-	/// either way.
+	/// either way. `opening` runs just before each device creation attempt,
+	/// including fallbacks, so a crash can be attributed to its driver.
 	///
 	/// # Safety
 	///
@@ -1295,15 +1391,22 @@ impl Gpu {
 	pub unsafe fn new_on_wayland(
 		display: std::ptr::NonNull<std::ffi::c_void>,
 		options: GpuOptions,
+		opening: fn(&gpu::AdapterInfo),
 	) -> Result<Self, Error> {
 		let display = Some(gpu::NativeDisplay::Wayland(display));
-		pollster::block_on(Self::open_with(gpu::InstanceDesc { display, ..instance() }, options))
+		pollster::block_on(Self::open_with(
+			gpu::InstanceDesc { display, ..instance() },
+			options,
+			Some(opening),
+		))
 	}
 
 	/// [`Self::with_options`] on the X server connection `connection` (an
 	/// `xcb_connection_t`) and its `screen`, which windows' surfaces
 	/// ([`Surface::from_xcb`]) then present to. As on Wayland, GL needs the
 	/// display up front (EGL's XCB platform); Vulkan does not.
+	/// `opening` runs just before each device creation attempt, including
+	/// fallbacks, so a crash can be attributed to its driver.
 	///
 	/// # Safety
 	///
@@ -1317,9 +1420,14 @@ impl Gpu {
 		connection: std::ptr::NonNull<std::ffi::c_void>,
 		screen: i32,
 		options: GpuOptions,
+		opening: fn(&gpu::AdapterInfo),
 	) -> Result<Self, Error> {
 		let display = Some(gpu::NativeDisplay::Xcb(connection, screen));
-		pollster::block_on(Self::open_with(gpu::InstanceDesc { display, ..instance() }, options))
+		pollster::block_on(Self::open_with(
+			gpu::InstanceDesc { display, ..instance() },
+			options,
+			Some(opening),
+		))
 	}
 
 	/// [`Self::open_with_options`] among the adapters an instance of `desc`
@@ -1331,15 +1439,23 @@ impl Gpu {
 			reason = "WebGPU handles are JS objects of the page's thread"
 		)
 	)]
-	async fn open_with(desc: gpu::InstanceDesc, options: GpuOptions) -> Result<Self, Error> {
-		let GpuOptions { choice, prefer, split_frame_data, without } = options;
-		let picked = pick(desc, choice, prefer, without).await?;
+	async fn open_with(
+		desc: gpu::InstanceDesc,
+		options: GpuOptions,
+		#[cfg(target_os = "linux")] opening: Option<fn(&gpu::AdapterInfo)>,
+	) -> Result<Self, Error> {
+		let split_frame_data = options.split_frame_data;
+		let picked = pick(desc, options).await?;
 		let Picked { first, rest, cpu, cpu_missing, .. } = picked;
 		#[cfg(target_os = "linux")]
 		let mut gl_later = picked.gl_later;
 		let mut rest = rest.into_iter();
 		let mut candidate = first;
 		let device = loop {
+			#[cfg(target_os = "linux")]
+			if let Some(opening) = opening {
+				opening(candidate.adapter.info());
+			}
 			match candidate.adapter.open().await {
 				Ok(device) => break device,
 				Err(err) => {
@@ -1541,7 +1657,8 @@ mod test_gpu;
 #[cfg(test)]
 mod tests {
 	use super::{
-		Apis, INTEL, Policy, Reason, after_failed,
+		Apis, CrashedDriver, GpuChoice, GpuInfo, INTEL, Policy, Reason, after_failed, avoid_hung,
+		gl_decides,
 		gpu::{
 			AdapterInfo,
 			AdapterKind::{self, Cpu, Discrete, Integrated, Other},
@@ -1551,8 +1668,13 @@ mod tests {
 	};
 
 	/// Linux's defaults with no `STENCIL_GPU_API`, asking for high performance.
-	const LINUX: Policy =
-		Policy { forced: None, prefer: None, low_power: false, linux: true };
+	const LINUX: Policy = Policy {
+		forced:    None,
+		prefer:    None,
+		low_power: false,
+		linux:     true,
+		crashed:   Vec::new(),
+	};
 
 	/// What an adapter reports, as [`rank`] reads it.
 	fn adapter(api: Api, kind: AdapterKind, vendor: u32, name: &str) -> AdapterInfo {
@@ -1587,9 +1709,96 @@ mod tests {
 			mesa_software(Vulkan),
 			adapter(OpenGl, Other, 0x10de, "NVIDIA GeForce RTX 5070/PCIe/SSE2"),
 		];
-		assert_eq!(after_failed(&desktop, LINUX), [(2, Reason::Fallback), (1, Reason::Software)]);
+		assert_eq!(after_failed(&desktop, &LINUX), [(2, Reason::Fallback), (1, Reason::Software)]);
 		// Nothing else: nothing in line.
-		assert!(after_failed(&desktop[..1], LINUX).is_empty());
+		assert!(after_failed(&desktop[..1], &LINUX).is_empty());
+	}
+
+	fn crashed(info: &AdapterInfo) -> CrashedDriver {
+		CrashedDriver::from(&GpuInfo::of(info))
+	}
+
+	#[test]
+	fn a_crash_is_specific_to_the_device_api_and_driver() {
+		let mut vk = adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce RTX 5070");
+		vk.driver = " 580.95.05 ".to_owned();
+		let before_open = CrashedDriver::from(&vk);
+		assert_eq!(before_open, crashed(&vk));
+		let mut policy = LINUX;
+		policy.note_crashes(&GpuChoice::default(), vec![before_open]);
+		let gl = AdapterInfo { api: OpenGl, kind: Other, ..vk.clone() };
+		let updated = AdapterInfo { driver: "580.105.08".to_owned(), ..vk.clone() };
+		let other = AdapterInfo { name: "NVIDIA GeForce RTX 5080".to_owned(), ..vk.clone() };
+		let adapters = [vk, gl, updated, other, mesa_software(Vulkan)];
+		assert_eq!(rank(&adapters, &policy), [
+			(2, Reason::Hardware),
+			(3, Reason::Fallback),
+			(1, Reason::Fallback),
+			(4, Reason::Software),
+			(0, Reason::Fallback),
+		]);
+		assert_eq!(rank(&adapters[..2], &policy)[0], (1, Reason::Hardware));
+	}
+
+	#[test]
+	fn linux_gl_defaults_cannot_promote_a_crashed_driver() {
+		let adapters = iris();
+		let mut policy = LINUX;
+		policy.note_crashes(&GpuChoice::default(), vec![crashed(&adapters[1])]);
+		assert_eq!(rank(&adapters, &policy)[0].0, 0);
+		// With no fresh alternatives, keep the usual order rather than fail to
+		// open.
+		policy.crashed.push(crashed(&adapters[0]));
+		assert_eq!(rank(&adapters, &policy), rank(&adapters, &LINUX));
+	}
+
+	#[test]
+	fn an_explicit_device_or_api_overrides_crash_history() {
+		let adapters =
+			[adapter(Vulkan, Discrete, 0x10de, "GeForce"), adapter(OpenGl, Other, 0x10de, "GeForce")];
+		for (choice, mut policy) in [
+			(GpuChoice::Discrete, LINUX),
+			(GpuChoice::default(), Policy { prefer: Some(Vulkan), ..LINUX }),
+			(GpuChoice::default(), Policy { forced: Apis::named("vulkan,gl"), ..LINUX }),
+		] {
+			policy.note_crashes(&choice, vec![crashed(&adapters[0])]);
+			assert_eq!(rank(&adapters, &policy)[0].0, 0);
+		}
+	}
+
+	#[test]
+	fn a_hung_gpu_gives_way_to_software_before_a_crashed_driver() {
+		let adapters = [
+			adapter(Vulkan, Discrete, 0x10de, "GeForce"),
+			adapter(Vulkan, Integrated, INTEL, "Iris"),
+			mesa_software(Vulkan),
+		];
+		let mut policy = LINUX;
+		let avoid = [adapters[0].name.clone()];
+		policy.note_crashes(&GpuChoice::default(), vec![crashed(&adapters[1])]);
+		let mut order = rank(&adapters, &policy);
+		assert!(avoid_hung(&avoid, &adapters, &mut order, &policy));
+		assert_eq!(order, [(2, Reason::AvoidHung)]);
+	}
+
+	#[test]
+	fn gl_is_listed_before_retrying_a_crashed_vulkan_driver() {
+		let auto = GpuChoice::default();
+		let desktop = [
+			adapter(Vulkan, Discrete, 0x10de, "GeForce"),
+			mesa_software(Vulkan),
+			adapter(OpenGl, Other, 0x10de, "GeForce"),
+		];
+		let mut policy = LINUX;
+		policy.note_crashes(&auto, vec![crashed(&desktop[0])]);
+		assert!(gl_decides(&desktop[..1], &auto, &policy, None, || false));
+		assert!(gl_decides(&desktop[..2], &auto, &policy, None, || false));
+		assert!(!gl_decides(&desktop[..2], &auto, &policy, Some(OpenGlEs), || false));
+		// Healthy discrete Vulkan still skips EGL. A late GL listing after
+		// device refusal must respect the crash history too.
+		policy.note_crashes(&auto, vec![crashed(&desktop[2])]);
+		assert!(!gl_decides(&desktop[..2], &auto, &policy, None, || false));
+		assert_eq!(after_failed(&desktop, &policy), [(1, Reason::Software), (2, Reason::Fallback)]);
 	}
 
 	/// The skip of GL's listing: only where GL's one adapter (never a
@@ -1597,13 +1806,13 @@ mod tests {
 	#[cfg(target_os = "linux")]
 	#[test]
 	fn gl_is_listed_only_where_it_could_come_first() {
-		use super::{GpuChoice, gl_decides};
+		use super::gl_hybrid;
 		const ASPEED: u32 = 0x1a03;
 		let auto = GpuChoice::default();
 		let nvidia =
 			[adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce RTX 5070"), mesa_software(Vulkan)];
 		let decides = |vulkan: &[AdapterInfo], choice: &GpuChoice, prefer, boot| {
-			gl_decides(vulkan, choice, prefer, None, None, boot)
+			gl_decides(vulkan, choice, &Policy { prefer, ..LINUX }, None, || gl_hybrid(vulkan, boot))
 		};
 		// A BMC drives the boot display: GL cannot make the desktop hybrid.
 		assert!(!decides(&nvidia, &auto, None, Some(ASPEED)));
@@ -1625,9 +1834,10 @@ mod tests {
 		assert!(!decides(&nvidia, &GpuChoice::Cpu, None, None));
 		assert!(decides(&[], &auto, None, None));
 		// Left out by `without` or `STENCIL_GPU_API`, GL never decides.
-		assert!(!gl_decides(&[], &auto, None, None, Some(OpenGlEs), None));
-		assert!(!gl_decides(&[], &auto, None, Apis::named("vulkan"), None, None));
-		assert!(gl_decides(&nvidia, &auto, None, Apis::named("gl,vulkan"), None, None));
+		assert!(!gl_decides(&[], &auto, &LINUX, Some(OpenGlEs), || false));
+		let forced = |names| Policy { forced: Apis::named(names), ..LINUX };
+		assert!(!gl_decides(&[], &auto, &forced("vulkan"), None, || false));
+		assert!(gl_decides(&nvidia, &auto, &forced("gl,vulkan"), None, || false));
 	}
 
 	#[test]
@@ -1641,7 +1851,7 @@ mod tests {
 		// Automatic then ranks it as Integrated GPU does: the integrated GPU
 		// first.
 		let low_power = Policy { low_power: true, linux: false, ..LINUX };
-		assert_eq!(rank(&laptop, low_power)[0], (1, Reason::Hardware));
+		assert_eq!(rank(&laptop, &low_power)[0], (1, Reason::Hardware));
 		// A desktop whose monitors hang off the discrete GPU keeps it.
 		assert!(!hybrid(&laptop, |info: &AdapterInfo| info.kind == Discrete));
 		// No discrete GPU: nothing to spare.
@@ -1656,21 +1866,22 @@ mod tests {
 			adapter(OpenGlEs, Integrated, 0x13b5, "Mali-G710"),
 		];
 		let android = Policy { linux: false, ..LINUX };
-		assert_eq!(rank(&mali, android), [(0, Reason::Hardware), (1, Reason::Fallback)]);
+		assert_eq!(rank(&mali, &android), [(0, Reason::Hardware), (1, Reason::Fallback)]);
 		let gl = Policy { prefer: Some(OpenGl), ..android };
-		assert_eq!(rank(&mali, gl), [(1, Reason::Preferred), (0, Reason::Fallback)]);
+		assert_eq!(rank(&mali, &gl), [(1, Reason::Preferred), (0, Reason::Fallback)]);
 		// `STENCIL_GPU_API` overrides it.
-		let forced = Policy { forced: Apis::named("vulkan"), ..gl };
-		assert_eq!(rank(&mali, forced), [(0, Reason::Forced)]);
+		let forced =
+			Policy { forced: Apis::named("vulkan"), prefer: gl.prefer, linux: false, ..LINUX };
+		assert_eq!(rank(&mali, &forced), [(0, Reason::Forced)]);
 		// Preferred, Vulkan keeps its place over Linux's GL default for Intel.
 		let vulkan = Policy { prefer: Some(Vulkan), ..LINUX };
-		assert_eq!(rank(&iris(), vulkan), [(0, Reason::Preferred), (1, Reason::Fallback)]);
+		assert_eq!(rank(&iris(), &vulkan), [(0, Reason::Preferred), (1, Reason::Fallback)]);
 		// The preference orders one kind of GPU's adapters, not the GPUs.
 		let dual = [
 			adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce RTX 3060"),
 			adapter(OpenGl, Integrated, INTEL, "Mesa Intel(R) UHD Graphics 630"),
 		];
-		assert_eq!(rank(&dual, gl)[0], (0, Reason::Hardware));
+		assert_eq!(rank(&dual, &gl)[0], (0, Reason::Hardware));
 	}
 
 	#[test]
@@ -1678,43 +1889,43 @@ mod tests {
 		let [vk, gl] = iris();
 		let adapters = [vk.clone(), gl.clone(), mesa_software(Vulkan)];
 		// GL first, Vulkan next in line, software last.
-		assert_eq!(rank(&adapters, LINUX), [
+		assert_eq!(rank(&adapters, &LINUX), [
 			(1, Reason::IntelGl),
 			(0, Reason::Fallback),
 			(2, Reason::Software)
 		]);
 		// Elsewhere Vulkan keeps its place.
 		let elsewhere = Policy { linux: false, ..LINUX };
-		assert_eq!(rank(&adapters, elsewhere)[0], (0, Reason::Hardware));
+		assert_eq!(rank(&adapters, &elsewhere)[0], (0, Reason::Hardware));
 		// Intel's discrete GPUs keep Vulkan (GL calls every Intel GPU
 		// integrated).
 		let arc = [
 			adapter(Vulkan, Discrete, INTEL, "Intel(R) Arc(tm) A770 Graphics (DG2)"),
 			adapter(OpenGl, Integrated, INTEL, "Mesa Intel(R) Arc(tm) A770 Graphics (DG2)"),
 		];
-		assert_eq!(rank(&arc, LINUX)[0], (0, Reason::Hardware));
+		assert_eq!(rank(&arc, &LINUX)[0], (0, Reason::Hardware));
 		// Beside a discrete GPU, the Intel one draws only when low power is
 		// asked.
 		let nvidia = adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce RTX 3050 Laptop GPU");
 		let hybrid = [vk, gl, nvidia];
-		assert_eq!(rank(&hybrid, LINUX)[0], (2, Reason::Hardware));
+		assert_eq!(rank(&hybrid, &LINUX)[0], (2, Reason::Hardware));
 		let low_power = Policy { low_power: true, ..LINUX };
-		assert_eq!(rank(&hybrid, low_power)[..2], [(1, Reason::IntelGl), (0, Reason::Fallback)]);
+		assert_eq!(rank(&hybrid, &low_power)[..2], [(1, Reason::IntelGl), (0, Reason::Fallback)]);
 	}
 
 	#[test]
 	fn named_apis_win_over_the_defaults() {
 		let adapters = iris();
 		let forced = |names| Policy { forced: Apis::named(names), ..LINUX };
-		assert_eq!(rank(&adapters, forced("vulkan")), [(0, Reason::Forced)]);
-		assert_eq!(rank(&adapters, forced("gl")), [(1, Reason::Forced)]);
+		assert_eq!(rank(&adapters, &forced("vulkan")), [(0, Reason::Forced)]);
+		assert_eq!(rank(&adapters, &forced("gl")), [(1, Reason::Forced)]);
 		// Naming both drops the Intel default too, and the list's order
 		// decides between the APIs of one GPU.
-		assert_eq!(rank(&adapters, forced("vulkan, gl")), [
+		assert_eq!(rank(&adapters, &forced("vulkan, gl")), [
 			(0, Reason::Forced),
 			(1, Reason::Fallback)
 		]);
-		assert_eq!(rank(&adapters, forced("gl,vulkan")), [
+		assert_eq!(rank(&adapters, &forced("gl,vulkan")), [
 			(1, Reason::Forced),
 			(0, Reason::Fallback)
 		]);
@@ -1722,15 +1933,15 @@ mod tests {
 		// an integrated GPU's GL named first.
 		let nvidia = adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce RTX 5070");
 		let hybrid = [adapters[1].clone(), nvidia];
-		assert_eq!(rank(&hybrid, forced("gl,vulkan"))[0], (1, Reason::Forced));
+		assert_eq!(rank(&hybrid, &forced("gl,vulkan"))[0], (1, Reason::Forced));
 		// Only the APIs' own names count.
 		assert_eq!(Apis::named("vk, opengl, dx11, dx12"), None);
 		assert_eq!(Apis::named("d3d11").map(|apis| apis.contains(Direct3D11)), Some(true));
 		// A named API draws even on software.
 		let software = [mesa_software(Vulkan), adapters[1].clone()];
-		assert_eq!(rank(&software, forced("vulkan")), [(0, Reason::Forced)]);
+		assert_eq!(rank(&software, &forced("vulkan")), [(0, Reason::Forced)]);
 		// A list naming no API this build draws with forces nothing.
-		assert_eq!(rank(&adapters, forced("dx12"))[0], (1, Reason::IntelGl));
+		assert_eq!(rank(&adapters, &forced("dx12"))[0], (1, Reason::IntelGl));
 	}
 
 	#[test]
@@ -1738,46 +1949,46 @@ mod tests {
 		// lavapipe against a GPU only GL drives (no Vulkan driver installed).
 		let radeon = adapter(OpenGl, Other, 0x1002, "AMD Radeon RX 580 Series (radeonsi, polaris10)");
 		let adapters = [mesa_software(Vulkan), radeon];
-		assert_eq!(rank(&adapters, LINUX), [(1, Reason::Hardware), (0, Reason::Software)]);
+		assert_eq!(rank(&adapters, &LINUX), [(1, Reason::Hardware), (0, Reason::Software)]);
 		// Software that reports no CPU kind is known by name.
 		let softpipe = adapter(OpenGl, Other, 0x1_0005, "softpipe");
 		let integrated = adapter(Vulkan, Integrated, 0x1002, "AMD Radeon Graphics (RADV RENOIR)");
-		assert_eq!(rank(&[softpipe, integrated], LINUX)[0], (1, Reason::Hardware));
+		assert_eq!(rank(&[softpipe, integrated], &LINUX)[0], (1, Reason::Hardware));
 		// WARP beside a VM's GPU on Windows.
 		let windows = Policy { linux: false, ..LINUX };
 		let warp = adapter(Direct3D11, Cpu, 0x1414, "Microsoft Basic Render Driver");
 		let vmware = adapter(Direct3D11, Other, 0x15ad, "VMware SVGA 3D");
-		assert_eq!(rank(&[warp, vmware], windows), [(1, Reason::Hardware), (0, Reason::Software)]);
+		assert_eq!(rank(&[warp, vmware], &windows), [(1, Reason::Hardware), (0, Reason::Software)]);
 		// Only software: Vulkan's before GL's.
 		let only = [mesa_software(OpenGl), mesa_software(Vulkan)];
-		assert_eq!(rank(&only, LINUX), [(1, Reason::Software), (0, Reason::Software)]);
+		assert_eq!(rank(&only, &LINUX), [(1, Reason::Software), (0, Reason::Software)]);
 	}
 
 	#[test]
 	fn a_failed_request_falls_back() {
 		let [vk, gl] = iris();
 		// No GL adapter for the Intel GPU (EGL failed): Vulkan draws.
-		assert_eq!(rank(&[vk.clone(), mesa_software(Vulkan)], LINUX), [
+		assert_eq!(rank(&[vk.clone(), mesa_software(Vulkan)], &LINUX), [
 			(0, Reason::IntelNoGl),
 			(1, Reason::Software)
 		]);
 		// No Vulkan driver: GL draws.
-		assert_eq!(rank(&[gl.clone(), mesa_software(OpenGl)], LINUX), [
+		assert_eq!(rank(&[gl.clone(), mesa_software(OpenGl)], &LINUX), [
 			(0, Reason::Hardware),
 			(1, Reason::Software)
 		]);
 		// GL's device fails: Vulkan opens next.
-		assert_eq!(rank(&[vk, gl], LINUX)[1], (0, Reason::Fallback));
+		assert_eq!(rank(&[vk, gl], &LINUX)[1], (0, Reason::Fallback));
 		// NVK on Kepler gives way to nouveau's GL the same way.
 		let nvk = adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce GT 710 (NVK GK208B)");
 		let nouveau = adapter(OpenGl, Other, 0, "NV106");
-		assert_eq!(rank(&[nvk.clone(), nouveau], LINUX), [
+		assert_eq!(rank(&[nvk.clone(), nouveau], &LINUX), [
 			(1, Reason::NvkKepler),
 			(0, Reason::Fallback)
 		]);
-		assert_eq!(rank(&[nvk], LINUX), [(0, Reason::NvkNoGl)]);
+		assert_eq!(rank(&[nvk], &LINUX), [(0, Reason::NvkNoGl)]);
 		// Nothing at all.
-		assert!(rank(&[], LINUX).is_empty());
+		assert!(rank(&[], &LINUX).is_empty());
 	}
 
 	#[test]

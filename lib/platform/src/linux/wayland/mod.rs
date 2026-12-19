@@ -505,6 +505,34 @@ impl Conn {
 	}
 }
 
+/// Registers the window runtime's handler for a fatal buffer or explicit-sync
+/// protocol violation. Losing the display itself says nothing about the driver.
+pub fn on_presentation_error(report: fn()) {
+	let _ = PRESENTATION_ERROR.set(report);
+}
+
+static PRESENTATION_ERROR: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+fn presentation_error(interface: &str) -> bool {
+	matches!(
+		interface,
+		"wp_linux_drm_syncobj_surface_v1"
+			| "zwp_linux_surface_synchronization_v1"
+			| "zwp_linux_buffer_params_v1"
+			| "zwp_linux_dmabuf_v1"
+			| "wl_buffer"
+	)
+}
+
+fn protocol_error(err: &wayland_backend::protocol::ProtocolError) -> ! {
+	if presentation_error(&err.object_interface)
+		&& let Some(report) = PRESENTATION_ERROR.get()
+	{
+		report();
+	}
+	fail(&format!("Wayland protocol error: {err}"))
+}
+
 /// Exits when a call on the connection failed for good: it broke, or the
 /// compositor reported a protocol error (`WouldBlock` is no failure).
 fn alive<T>(result: Result<T, WaylandError>) {
@@ -512,7 +540,7 @@ fn alive<T>(result: Result<T, WaylandError>) {
 		Err(WaylandError::Io(err)) if err.kind() != io::ErrorKind::WouldBlock => {
 			fail(&format!("the Wayland connection broke: {err}"));
 		},
-		Err(WaylandError::Protocol(err)) => fail(&format!("Wayland protocol error: {err}")),
+		Err(WaylandError::Protocol(err)) => protocol_error(&err),
 		_ => {},
 	}
 }
@@ -520,6 +548,9 @@ fn alive<T>(result: Result<T, WaylandError>) {
 /// Runs the handlers of the events read; exits when dispatching fails.
 fn dispatch(queue: &mut EventQueue<State>, state: &mut State) {
 	if let Err(err) = queue.dispatch_pending(state) {
+		if let wayland_client::DispatchError::Backend(WaylandError::Protocol(err)) = &err {
+			protocol_error(err);
+		}
 		fail(&format!("Wayland dispatch failed: {err}"));
 	}
 }
@@ -584,4 +615,17 @@ pub fn run(options: &WindowOptions, app: Box<dyn App>) -> ! {
 	let _ = wl.connection.flush();
 	crate::finish_exit_work();
 	std::process::exit(0)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::presentation_error;
+
+	#[test]
+	fn only_buffer_and_sync_violations_change_the_next_launchs_driver() {
+		assert!(presentation_error("wp_linux_drm_syncobj_surface_v1"));
+		assert!(presentation_error("zwp_linux_buffer_params_v1"));
+		assert!(!presentation_error("zwp_text_input_v3"));
+		assert!(!presentation_error("xdg_toplevel"));
+	}
 }

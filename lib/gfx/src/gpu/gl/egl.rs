@@ -168,6 +168,10 @@ pub struct Current {
 	pbuffer: Option<egl::Surface>,
 	/// The window surface it draws to; `None`: none.
 	window:  Option<egl::Surface>,
+	/// EGL retains a current surface even after a failed unbind. Pin both
+	/// native Wayland objects until a successful switch or context teardown.
+	#[cfg(target_os = "linux")]
+	wayland: Option<Arc<WaylandWindow>>,
 }
 
 impl Display {
@@ -616,10 +620,11 @@ impl Display {
 	/// # Safety
 	/// `window` names a live native window of the display's window system.
 	pub unsafe fn window_surface(
-		&self,
+		self: &Arc<Self>,
 		window: Window,
 		config: &WindowConfig,
 		size: [u32; 2],
+		#[cfg(target_os = "linux")] commits: Option<&Arc<stencil_thread::CommitGate>>,
 	) -> Result<WindowSurface, Error> {
 		let failed = |e: egl::Error| Error::CreateSurface(format!("eglCreateWindowSurface: {e}"));
 		#[cfg(target_os = "linux")]
@@ -628,6 +633,7 @@ impl Display {
 		match window {
 			#[cfg(target_os = "linux")]
 			Window::Wayland { surface } => {
+				let commits = commits.expect("a Wayland target always supplies its commit gate");
 				let wayland = self.wayland.as_ref().ok_or_else(|| {
 					Error::CreateSurface(stencil_i18n::tr!("error.no_libwayland_egl").into_owned())
 				})?;
@@ -643,7 +649,15 @@ impl Display {
 				// display's Wayland connection.
 				let raw = unsafe { self.platform_surface(config.config, native, &attributes) };
 				match raw {
-					Ok(raw) => Ok(WindowSurface { raw, wayland: native }),
+					Ok(raw) => Ok(WindowSurface {
+						raw,
+						wayland: Some(Arc::new(WaylandWindow {
+							display: Arc::clone(self),
+							raw,
+							native,
+							_commits: Arc::clone(commits),
+						})),
+					}),
 					Err(e) => {
 						// SAFETY: made above, used by nothing.
 						unsafe { wayland.destroy(native) };
@@ -659,7 +673,7 @@ impl Display {
 				let raw = unsafe {
 					self.platform_surface(config.config, ptr::from_mut(&mut id).cast(), &attributes)
 				};
-				Ok(WindowSurface { raw: raw.map_err(failed)?, wayland: ptr::null_mut() })
+				Ok(WindowSurface { raw: raw.map_err(failed)?, wayland: None })
 			},
 			#[cfg(target_os = "android")]
 			Window::Android { window } => {
@@ -718,27 +732,27 @@ impl Display {
 	)]
 	pub fn resize(&self, surface: &WindowSurface, size: [u32; 2]) {
 		#[cfg(target_os = "linux")]
-		if let Some(wayland) = &self.wayland
-			&& !surface.wayland.is_null()
-		{
+		if let (Some(wayland), Some(window)) = (&self.wayland, &surface.wayland) {
 			// SAFETY: the `wl_egl_window` lives as long as the surface.
-			unsafe { wayland.resize(surface.wayland, size) };
+			unsafe { wayland.resize(window.native, size) };
 		}
 		#[cfg(not(target_os = "linux"))]
 		let _ = (surface, size);
 	}
 
-	/// Destroys a window surface (deferred by EGL while current).
+	/// Releases the worker's window. On Wayland `Current` may still hold it.
 	pub fn destroy_surface(&self, surface: WindowSurface) {
-		if let Err(e) = self.lib.destroy_surface(self.handle, surface.raw) {
-			tracing::warn!(error = %e, "eglDestroySurface failed");
-		}
 		#[cfg(target_os = "linux")]
-		if let Some(wayland) = &self.wayland
-			&& !surface.wayland.is_null()
-		{
-			// SAFETY: made with the surface, which no longer uses it.
-			unsafe { wayland.destroy(surface.wayland) };
+		if let Some(window) = surface.wayland {
+			drop(window);
+			return;
+		}
+		self.destroy_raw(surface.raw);
+	}
+
+	fn destroy_raw(&self, raw: egl::Surface) {
+		if let Err(e) = self.lib.destroy_surface(self.handle, raw) {
+			tracing::warn!(error = %e, "eglDestroySurface failed");
 		}
 	}
 }
@@ -885,7 +899,14 @@ impl Current {
 				},
 			}
 		};
-		let current = Self { egl, raw, pbuffer, window: None };
+		let current = Self {
+			egl,
+			raw,
+			pbuffer,
+			window: None,
+			#[cfg(target_os = "linux")]
+			wayland: None,
+		};
 		current
 			.egl
 			.make_current(raw, current.pbuffer)
@@ -900,11 +921,14 @@ impl Current {
 
 	/// Makes it current with no window to draw to.
 	pub fn offscreen(&mut self) -> Result<(), String> {
-		self.window = None;
 		self
 			.egl
 			.make_current(self.raw, self.pbuffer)
-			.map_err(|e| format!("eglMakeCurrent: {e}"))
+			.map_err(|e| format!("eglMakeCurrent: {e}"))?;
+		self.window = None;
+		#[cfg(target_os = "linux")]
+		drop(self.wayland.take());
+		Ok(())
 	}
 
 	/// Whether it draws to `surface`.
@@ -914,7 +938,8 @@ impl Current {
 
 	/// Makes it draw to `surface`, unless it does. A failure (Mesa's Intel
 	/// driver under Wayland sets no error: the vendored khronos-egl says
-	/// `BadAccess`) leaves it current without a window.
+	/// `BadAccess`) attempts to leave it current without a window. A
+	/// failed switch keeps the last successful binding alive.
 	pub fn draw_to(&mut self, surface: &WindowSurface) -> Result<(), String> {
 		if self.drawing_to(surface) {
 			return Ok(());
@@ -922,6 +947,8 @@ impl Current {
 		match self.egl.make_current(self.raw, Some(surface.raw)) {
 			Ok(()) => {
 				self.window = Some(surface.raw);
+				#[cfg(target_os = "linux")]
+				self.wayland.clone_from(&surface.wayland);
 				Ok(())
 			},
 			Err(e) => {
@@ -963,6 +990,8 @@ impl Current {
 
 impl Drop for Current {
 	fn drop(&mut self) {
+		#[cfg(target_os = "linux")]
+		let _presenting = crate::gpu::presenting();
 		let egl = &self.egl;
 		let _ = egl.lib.make_current(egl.handle, None, None, None);
 		let _ = egl.lib.destroy_context(egl.handle, self.raw);
@@ -1030,14 +1059,48 @@ unsafe impl Sync for WindowConfig {}
 pub struct WindowSurface {
 	/// The surface.
 	raw:     egl::Surface,
-	/// Its `wl_egl_window`; null for other windows.
+	/// Owns both the EGL surface and its native window on Wayland.
 	#[cfg(target_os = "linux")]
-	wayland: *mut c_void,
+	wayland: Option<Arc<WaylandWindow>>,
 }
 
 // SAFETY: EGL surfaces are process-wide handles, and the `wl_egl_window`
 // is only touched by the device's thread, one call at a time.
 unsafe impl Send for WindowSurface {}
+
+/// Shared only by the configured surface and its current binding. The last
+/// owner can be `Current` (unbind failed) or a late `SurfaceState` (worker
+/// already quit). Either way the display and proxy must outlive both.
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+struct WaylandWindow {
+	display:  Arc<Display>,
+	raw:      egl::Surface,
+	native:   *mut c_void,
+	_commits: Arc<stencil_thread::CommitGate>,
+}
+
+#[cfg(target_os = "linux")]
+// SAFETY: only the GL worker binds or resizes the window. It holds a strong
+// reference while current. EGL allows destruction from another thread once
+// unbound, and the last owner has exclusive access to the native window.
+unsafe impl Send for WaylandWindow {}
+#[cfg(target_os = "linux")]
+// SAFETY: as for `Send`; the shared references only pin the handles.
+unsafe impl Sync for WaylandWindow {}
+
+#[cfg(target_os = "linux")]
+impl Drop for WaylandWindow {
+	fn drop(&mut self) {
+		let _presenting = crate::gpu::presenting();
+		self.display.destroy_raw(self.raw);
+		if let Some(wayland) = &self.display.wayland {
+			// SAFETY: EGL is finished with the window. `_commits` still
+			// holds the underlying wl_surface until this returns.
+			unsafe { wayland.destroy(self.native) };
+		}
+	}
+}
 
 #[cfg(target_os = "android")]
 #[link(name = "android")]

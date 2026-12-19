@@ -41,22 +41,31 @@ use crate::gpu::{
 #[derive(Debug)]
 pub struct SurfaceState {
 	/// The native window.
-	pub window: Window,
+	pub window:  Window,
+	/// The Wayland proxy's lifetime and commit handoff, shared with the UI.
+	#[cfg(target_os = "linux")]
+	pub commits: Option<Arc<stencil_thread::CommitGate>>,
 	/// How its EGL surfaces are made.
-	pub config: WindowConfig,
+	pub config:  WindowConfig,
 	/// A present or making it current failed: configure it again.
-	pub lost:   AtomicBool,
+	pub lost:    AtomicBool,
 	/// What the device's thread sets up and presents through.
-	pub swap:   Mutex<Swap>,
-	frames:     Frames,
+	pub swap:    Mutex<Swap>,
+	frames:      Frames,
 }
 
 impl SurfaceState {
 	/// A surface of `window` made with `config`, unconfigured.
-	pub fn new(window: Window, config: WindowConfig) -> Self {
+	pub fn new(
+		window: Window,
+		config: WindowConfig,
+		#[cfg(target_os = "linux")] commits: Option<Arc<stencil_thread::CommitGate>>,
+	) -> Self {
 		Self {
 			window,
 			config,
+			#[cfg(target_os = "linux")]
+			commits,
 			lost: AtomicBool::new(false),
 			swap: Mutex::new(Swap::default()),
 			frames: Frames::default(),
@@ -412,21 +421,33 @@ impl Surface<Gl> for GlSurface {
 		let Some(texture) = &self.texture else {
 			return Acquired::Outdated;
 		};
+		#[cfg(target_os = "linux")]
+		let generation = if let Some(commits) = &self.state.commits {
+			let Some(generation) = commits.acquire() else {
+				return Acquired::Occluded;
+			};
+			generation
+		} else {
+			0
+		};
 		if !self.state.frames.acquire(self.latency) {
 			return Acquired::Timeout;
 		}
 		Acquired::Ready(GlDrawable {
 			surface: Arc::clone(&self.state),
 			texture: texture.clone(),
-			damage:  None,
+			damage: None,
+			#[cfg(target_os = "linux")]
+			generation,
 		})
 	}
 }
 
 impl Drop for GlSurface {
 	fn drop(&mut self) {
-		// The window may go as soon as this returns: its EGL surface goes
-		// first.
+		// A FIFO barrier: even a lost worker releases the window before
+		// answering. If the device already quit (or EGL couldn't unbind),
+		// the Wayland native owner still pins the proxy through EGL teardown.
 		let (reply, answer) = flume::bounded(1);
 		if self
 			.tx
@@ -441,11 +462,14 @@ impl Drop for GlSurface {
 /// One frame of a surface.
 #[derive(Debug)]
 pub struct GlDrawable {
-	pub(super) surface: Arc<SurfaceState>,
-	pub(super) texture: GlTexture,
+	pub(super) surface:    Arc<SurfaceState>,
+	pub(super) texture:    GlTexture,
+	/// The mapping at acquisition, not at the eventual worker swap.
+	#[cfg(target_os = "linux")]
+	pub(super) generation: u64,
 	/// Top-left surface-pixel regions `[x, y, w, h]` that may differ from the
 	/// last presented frame (`None`: full or unknown).
-	pub(super) damage:  Option<Vec<[u32; 4]>>,
+	pub(super) damage:     Option<Vec<[u32; 4]>>,
 }
 
 impl Drop for GlDrawable {

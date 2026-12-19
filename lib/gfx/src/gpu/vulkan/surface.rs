@@ -49,8 +49,12 @@ const TIMEOUTS_BEFORE_REPLACING: u8 = 3;
 
 /// A `VkSurfaceKHR`, destroyed after every swapchain of it.
 pub struct SurfaceHandle {
-	core: Arc<Core>,
-	raw:  vk::SurfaceKHR,
+	core:    Arc<Core>,
+	raw:     vk::SurfaceKHR,
+	/// Retained through `destroy_surface`, including when in-flight images
+	/// keep a retired swapchain alive past the window's close.
+	#[cfg(target_os = "linux")]
+	commits: Option<Arc<stencil_thread::CommitGate>>,
 }
 
 impl std::fmt::Debug for SurfaceHandle {
@@ -153,16 +157,19 @@ impl SwapState {
 
 /// A configured swapchain: its images and semaphores.
 pub struct Swapchain {
-	core:      Arc<Core>,
-	handle:    Arc<SwapHandle>,
-	images:    Vec<Texture>,
+	core:       Arc<Core>,
+	handle:     Arc<SwapHandle>,
+	images:     Vec<Texture>,
 	/// Per image: the semaphore its present waits on.
-	present:   Vec<vk::Semaphore>,
+	present:    Vec<vk::Semaphore>,
 	/// Per image: no pass used it yet, so it is in `UNDEFINED`.
-	fresh:     Vec<AtomicBool>,
+	fresh:      Vec<AtomicBool>,
 	/// The transform the swapchain was made with.
-	transform: vk::SurfaceTransformFlagsKHR,
-	state:     Mutex<SwapState>,
+	transform:  vk::SurfaceTransformFlagsKHR,
+	/// A Wayland swapchain belongs to exactly one mapping of its window.
+	#[cfg(target_os = "linux")]
+	generation: u64,
+	state:      Mutex<SwapState>,
 }
 
 impl std::fmt::Debug for Swapchain {
@@ -248,9 +255,29 @@ impl Swapchain {
 			.wait_semaphores(&waits)
 			.swapchains(&swapchains)
 			.image_indices(&indices);
-		// SAFETY: the image was acquired and its present semaphore is
-		// signaled by the submission just made; the queue is the caller's.
-		let presented = unsafe { loader.queue_present(queue, &info) };
+		let present = || {
+			#[cfg(target_os = "linux")]
+			let _presenting = crate::gpu::presenting();
+			// SAFETY: the image was acquired and its present semaphore is
+			// signaled by the submission just made; the queue is the caller's.
+			// On Wayland the gate owns the surface through the entire call.
+			unsafe { loader.queue_present(queue, &info) }
+		};
+		#[cfg(target_os = "linux")]
+		let presented = if let Some(commits) = &self.handle.surface.commits {
+			let Some(result) = commits.present(self.generation, present) else {
+				// Unmapped since acquire. Submission already signals this
+				// image's semaphore: retire the swapchain, never re-signal it.
+				// As on an out-of-date present the flight pins it until done.
+				self.state.lock().outdated = true;
+				return;
+			};
+			result
+		} else {
+			present()
+		};
+		#[cfg(not(target_os = "linux"))]
+		let presented = present();
 		let mut state = self.state.lock();
 		match presented {
 			Ok(false) => {},
@@ -391,9 +418,12 @@ pub unsafe fn surface(core: &Arc<Core>, target: SurfaceTarget) -> Result<Surface
 			stencil_i18n::tr!("error.the_vulkan_driver_has_no_surface_for_it").into_owned(),
 		)
 	};
+	#[cfg(target_os = "linux")]
+	let mut commits = None;
 	let raw = match target {
 		#[cfg(target_os = "linux")]
-		SurfaceTarget::Wayland { display, surface } => {
+		SurfaceTarget::Wayland { display, surface, commits: gate } => {
+			commits = Some(gate);
 			let loader = instance.wayland.as_ref().ok_or_else(unsupported)?;
 			let info = vk::WaylandSurfaceCreateInfoKHR::default()
 				.display(display.as_ptr())
@@ -436,7 +466,12 @@ pub unsafe fn surface(core: &Arc<Core>, target: SurfaceTarget) -> Result<Surface
 	.map_err(|e| {
 		Error::CreateSurface(stencil_i18n::tr!("error.vkcreate_surfacekhr", e = e.to_string()))
 	})?;
-	let handle = Arc::new(SurfaceHandle { core: Arc::clone(core), raw });
+	let handle = Arc::new(SurfaceHandle {
+		core: Arc::clone(core),
+		raw,
+		#[cfg(target_os = "linux")]
+		commits,
+	});
 	let loader = instance.surface.as_ref().ok_or_else(unsupported)?;
 	// SAFETY: the surface and physical device are live.
 	let supported =
@@ -698,6 +733,12 @@ impl backend::Surface<Vulkan> for Surface {
 			images: textures,
 			present,
 			transform,
+			#[cfg(target_os = "linux")]
+			generation: self
+				.handle
+				.commits
+				.as_ref()
+				.map_or(0, |gate| gate.generation()),
 			state: Mutex::new(state),
 		}));
 		Ok(())
@@ -714,6 +755,15 @@ impl backend::Surface<Vulkan> for Surface {
 		let Some(swapchain) = self.swapchain.clone() else {
 			return Acquired::Outdated;
 		};
+		#[cfg(target_os = "linux")]
+		if let Some(commits) = &self.handle.commits {
+			let Some(generation) = commits.acquire() else {
+				return Acquired::Occluded;
+			};
+			if generation != swapchain.generation {
+				return Acquired::Outdated;
+			}
+		}
 		let Some(loader) = &self.core.swapchain else {
 			return Acquired::Lost;
 		};

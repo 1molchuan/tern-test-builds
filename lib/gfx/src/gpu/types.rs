@@ -712,6 +712,8 @@ pub enum SurfaceTarget {
 		display: NonNull<c_void>,
 		/// The `wl_surface`.
 		surface: NonNull<c_void>,
+		/// Pins the surface and owns its UI/driver commit handoff.
+		commits: std::sync::Arc<stencil_thread::CommitGate>,
 	},
 	/// An X window of an `xcb_connection_t`.
 	#[cfg(target_os = "linux")]

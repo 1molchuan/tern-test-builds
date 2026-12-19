@@ -4,7 +4,8 @@
 //! on it): `STENCIL_DISPLAY_SERVER=wayland` or `=x11` forces one; otherwise
 //! Wayland when `$WAYLAND_DISPLAY` (or `$WAYLAND_SOCKET`) names a reachable
 //! compositor, else X11 when `$DISPLAY` names a reachable server (with
-//! libxcb installed), else the default Wayland socket.
+//! libxcb installed), else the default Wayland socket. When both are offered,
+//! [`select_display`] can give X11 priority after repeated Wayland failures.
 //!
 //! Both servers' connections go through their system libraries (libwayland,
 //! libxcb), loaded at run time, so the GPU presents to them directly:
@@ -61,10 +62,11 @@ mod web;
 mod window;
 mod x11;
 
-use std::{ffi::c_void, num::NonZeroU32, ptr::NonNull, sync::LazyLock};
+use std::{ffi::c_void, num::NonZeroU32, ptr::NonNull, sync::OnceLock};
 
 pub(crate) use host::QueuedCommand;
 pub use host::{Host, Proxy, Window};
+pub use wayland::on_presentation_error;
 
 use crate::{App, HostError, WindowOptions};
 
@@ -78,7 +80,17 @@ enum Kind {
 }
 
 /// The server picked for the process, or why none is reachable.
-static KIND: LazyLock<Result<Kind, String>> = LazyLock::new(|| {
+static KIND: OnceLock<Result<Kind, String>> = OnceLock::new();
+
+/// Picks the process's display before the window and its GPU attach.
+///
+/// Consults `prefer_x11` only when both servers are offered and neither
+/// forced. An unreachable preferred server still gives way to the other.
+pub fn select_display(prefer_x11: impl FnOnce() -> bool) {
+	KIND.get_or_init(|| pick(prefer_x11));
+}
+
+fn pick(prefer_x11: impl FnOnce() -> bool) -> Result<Kind, String> {
 	let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
 	let forced = std::env::var("STENCIL_DISPLAY_SERVER").ok();
 	let order: &[Kind] = match forced.as_deref() {
@@ -87,7 +99,14 @@ static KIND: LazyLock<Result<Kind, String>> = LazyLock::new(|| {
 		Some(other) => {
 			return Err(format!("STENCIL_DISPLAY_SERVER={other} is neither `wayland` nor `x11`"));
 		},
-		None if set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET") => &[Kind::Wayland, Kind::X11],
+		None if set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET") => {
+			if set("DISPLAY") && prefer_x11() {
+				tracing::warn!("trying X11 after Vulkan and OpenGL failed on Wayland");
+				&[Kind::X11, Kind::Wayland]
+			} else {
+				&[Kind::Wayland, Kind::X11]
+			}
+		},
 		None if set("DISPLAY") => &[Kind::X11, Kind::Wayland],
 		None => &[Kind::Wayland],
 	};
@@ -106,11 +125,14 @@ static KIND: LazyLock<Result<Kind, String>> = LazyLock::new(|| {
 		}
 	}
 	Err(errors.join("; "))
-});
+}
 
 /// The display server picked for the process.
 fn kind() -> Result<Kind, HostError> {
-	KIND.clone().map_err(HostError::Failed)
+	KIND
+		.get_or_init(|| pick(|| false))
+		.clone()
+		.map_err(HostError::Failed)
 }
 
 /// The display connection windows present through, for opening the GPU on
@@ -130,7 +152,7 @@ pub enum GpuDisplay {
 
 /// What the GPU presents a window's frames to
 /// ([`Host::gpu_surface`](crate::Host::gpu_surface)).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum GpuSurface {
 	/// A Wayland surface.
 	Wayland {
@@ -138,6 +160,8 @@ pub enum GpuSurface {
 		display: NonNull<c_void>,
 		/// The window's `wl_surface`.
 		surface: NonNull<c_void>,
+		/// Pins the proxy and serializes the driver's commits with the host's.
+		commits: std::sync::Arc<stencil_thread::CommitGate>,
 	},
 	/// An X window.
 	Xcb {

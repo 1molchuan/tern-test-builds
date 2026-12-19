@@ -431,9 +431,14 @@ impl Device<Gl> for GlDevice {
 	}
 
 	unsafe fn surface(&self, target: SurfaceTarget) -> Result<GlSurface, Error> {
+		#[cfg(target_os = "linux")]
+		let mut commits = None;
 		let window = match target {
 			#[cfg(target_os = "linux")]
-			SurfaceTarget::Wayland { surface, .. } => Window::Wayland { surface: surface.as_ptr() },
+			SurfaceTarget::Wayland { surface, commits: gate, .. } => {
+				commits = Some(gate);
+				Window::Wayland { surface: surface.as_ptr() }
+			},
 			#[cfg(target_os = "linux")]
 			SurfaceTarget::Xcb { connection, window, .. } => {
 				Window::Xcb { connection: connection.as_ptr(), window: window.get() }
@@ -447,7 +452,12 @@ impl Device<Gl> for GlDevice {
 		// contract).
 		let config = unsafe { self.display.window_config(window) }?;
 		Ok(GlSurface {
-			state:    Arc::new(SurfaceState::new(window, config)),
+			state:    Arc::new(SurfaceState::new(
+				window,
+				config,
+				#[cfg(target_os = "linux")]
+				commits,
+			)),
 			tx:       self.tx.clone(),
 			platform: self.display.platform,
 			latency:  1,
