@@ -3,7 +3,6 @@ use std::{
 	cell::RefCell,
 	hash::{Hash, Hasher},
 	rc::Rc,
-	sync::atomic::{AtomicU32, Ordering},
 };
 
 use smallvec::SmallVec;
@@ -229,6 +228,9 @@ pub(super) struct ScopeRegistry {
 	free:         Vec<u32>,
 	by_key:       HashMap<ScopeKey, ScopeId>,
 	by_component: HashMap<&'static str, ScopeId>,
+	/// Interned `@scope (...) to (...)` limit lists so sheets sharing the same
+	/// roots and limits share one [`ScopeCache::bounded`] key across the walk.
+	by_limits:    HashMap<Rc<[Selector]>, u32>,
 	buckets:      ScopeBuckets,
 	active_count: usize,
 }
@@ -269,6 +271,15 @@ impl ScopeRegistry {
 		}
 		let id = self.alloc(key, Rc::from([]));
 		self.by_component.insert(component, id);
+		id
+	}
+
+	fn intern_limits(&mut self, limits: &[Selector]) -> u32 {
+		if let Some(&id) = self.by_limits.get(limits) {
+			return id;
+		}
+		let id = u32::try_from(self.by_limits.len() + 1).expect("fewer than 2^32 scope limit lists");
+		self.by_limits.insert(Rc::from(limits), id);
 		id
 	}
 
@@ -369,8 +380,8 @@ pub(super) struct ScopeCache {
 	last:    Option<(NodeId, ActiveScopes)>,
 	nodes:   HashMap<NodeId, ActiveScopes>,
 	nearest: HashMap<(NodeId, ScopeId), Option<Host>>,
-	/// Like `nearest`, for scopes with limits: the same roots can carry
-	/// different limits, so the interned chain is part of the key.
+	/// Like `nearest`, for scopes with limits: keyed by `(node, root_id, limit_id)`
+	/// so every sheet with the same `@scope (roots) to (limits)` shares one entry.
 	bounded: HashMap<(NodeId, ScopeId, u32), Option<Host>>,
 }
 
@@ -550,13 +561,16 @@ fn needs_context(selector: &Selector, component: bool) -> bool {
 #[derive(Debug)]
 enum Condition {
 	Scope {
-		roots:  Rc<[CompiledSelector]>,
-		limits: Box<[CompiledSelector]>,
-		id:     Option<ScopeId>,
+		roots:    Rc<[CompiledSelector]>,
+		limits:   Box<[CompiledSelector]>,
+		id:       Option<ScopeId>,
+		/// Interned limit list id when `limits` is non-empty and context-free,
+		/// so [`ScopeCache::bounded`] shares resolutions across sheets.
+		limit_id: u32,
 		/// `limits` name no `:scope` or `:host`, so whether an element lies
 		/// below one is the same for every candidate root and the walk cache
 		/// can share the nearest root.
-		shared: bool,
+		shared:   bool,
 	},
 	Container(Rc<ContainerQuery>),
 }
@@ -602,16 +616,11 @@ fn boundary(styles: &mut Styles, root: &CompiledSelector, subjects: &[CompiledSe
 pub(super) struct Conditions {
 	component: Option<&'static str>,
 	chain:     Box<[Condition]>,
-	/// Distinguishes equal roots with different limits in the walk cache.
-	id:        u32,
 	/// Necessary (but not sufficient) ancestor features.
 	pub mask:  ScopeMask,
 	/// One registry reference per rule using this chain.
 	pub ids:   SmallVec<[ScopeId; 2]>,
 }
-
-/// Next [`Conditions::id`]: unique per compile, never reused.
-static NEXT_CONDITIONS: AtomicU32 = AtomicU32::new(1);
 
 type Group = (css::CssList<css::RuleCondition>, Rc<Conditions>);
 
@@ -708,6 +717,11 @@ impl Conditions {
 				},
 				css::RuleCondition::Scope { roots, limits } => {
 					let shared = !limits.iter().any(|s| needs_context(s, false));
+					let limit_id = if shared && !limits.is_empty() {
+						styles.index.scopes.intern_limits(limits)
+					} else {
+						0
+					};
 					let mut compile = |s: &Selector| compile_selector(styles, s);
 					let compiled: Rc<[CompiledSelector]> = roots.iter().map(&mut compile).collect();
 					let limits = limits.iter().map(compile).collect();
@@ -724,12 +738,11 @@ impl Conditions {
 						ids.push(id);
 						id
 					});
-					Condition::Scope { roots: compiled, limits, id, shared }
+					Condition::Scope { roots: compiled, limits, id, limit_id, shared }
 				},
 			})
 			.collect();
-		let id = NEXT_CONDITIONS.fetch_add(1, Ordering::Relaxed);
-		Self { component, chain, id, mask, ids }
+		Self { component, chain, mask, ids }
 	}
 
 	/// Whether the subject test needs the resolved scope or host.
@@ -748,7 +761,8 @@ impl Conditions {
 	) -> Option<Context> {
 		if let Some(cache) = cache
 			&& self.component.is_none()
-			&& let [Condition::Scope { roots, limits, id: Some(id), shared }] = self.chain.as_ref()
+			&& let [Condition::Scope { roots, limits, id: Some(id), limit_id, shared }] =
+				self.chain.as_ref()
 			&& *shared
 		{
 			let root = if limits.is_empty() {
@@ -756,7 +770,7 @@ impl Conditions {
 			} else {
 				cache
 					.borrow_mut()
-					.bounded(doc, node, *id, self.id, roots, limits)?
+					.bounded(doc, node, *id, *limit_id, roots, limits)?
 			};
 			return Some(Context { root: Some(root.node), host: None, hops: root.hops });
 		}
@@ -837,7 +851,7 @@ pub(super) struct Context {
 /// interned chains alive throughout matching, across all candidate buckets.
 #[derive(Default)]
 pub(super) struct Contexts<'a> {
-	resolved: SmallVec<[(*const Conditions, bool, Option<Context>); 4]>,
+	resolved: SmallVec<[(*const Conditions, bool, Option<Context>); 16]>,
 	cache:    Option<&'a RefCell<ScopeCache>>,
 }
 

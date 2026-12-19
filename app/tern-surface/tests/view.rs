@@ -19053,3 +19053,49 @@ fn clicking_a_paste_card_or_inline_paste_atom_emits_edit_paste() {
 	pane.sync();
 	assert_eq!(pane.view.take(), [want]);
 }
+
+/// Offscreen work runs keep only their lightweight model during rescan and
+/// build their `.sf-work-head` DOM lazily when scrolled into the mounted window.
+#[test]
+fn offscreen_work_runs_materialize_head_dom_lazily_on_scroll() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.clip(240.0);
+	let mut nodes = Vec::new();
+	for turn in 0..40 {
+		nodes.push(json!({"id": format!("q{turn}"), "k": "md", "p": {"text": format!("Question {turn}")}}));
+		nodes.push(json!({
+			"id": format!("t{turn}"),
+			"k": "tool",
+			"p": {"role": "omp.tool.bash", "title": "Bash", "status": "done", "took": 2000}
+		}));
+		nodes.push(json!({
+			"id": format!("a{turn}"),
+			"k": "md",
+			"p": {"text": format!("Answer {turn}\n\nLine two.\n\nLine three.")}
+		}));
+	}
+	pane.main(&nodes);
+	let initial_heads = with_class(&pane, "sf-work-head").len();
+	assert!(
+		initial_heads < 40,
+		"offscreen runs must not eagerly build all 40 head DOM trees (got {initial_heads})"
+	);
+	assert!(initial_heads > 0, "visible runs still materialize their head DOM");
+
+	// Scrolling to the end materializes the tail run's head with its label and
+	// disclosure working normally.
+	pane.scroll_end();
+	pane.fit();
+	let tail_heads = with_class(&pane, "sf-work-head");
+	assert!(!tail_heads.is_empty(), "tail run materialized after scrolling to the end");
+	let last_head = *tail_heads.last().unwrap();
+	let label = pane.child_text(last_head, "sf-work-label");
+	assert!(!label.is_empty(), "lazily materialized head paints its label");
+	pane.click(last_head);
+	pane.sync();
+	assert!(
+		pane.app.ui.has_class(last_head, "open"),
+		"clicking a lazily materialized head toggles disclosure"
+	);
+}

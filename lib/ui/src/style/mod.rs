@@ -833,6 +833,10 @@ pub struct Styles {
 	/// and the same document root. Registered lazily during SVG evaluation.
 	pub(crate) svg_font_readers: RefCell<HashSet<NodeId>>,
 	pub(crate) svg_root_readers: RefCell<HashSet<NodeId>>,
+	/// Elements currently carrying `aria-modal="true"` (`attr_changed`/`freed`),
+	/// so overlay placement (e.g. toasts clearing open modal sheets) does not
+	/// scan the entire document tree on every tick.
+	aria_modals: HashSet<NodeId>,
 }
 
 impl Default for Styles {
@@ -874,6 +878,7 @@ impl Default for Styles {
 			root_length_readers: HashSet::default(),
 			svg_font_readers: RefCell::default(),
 			svg_root_readers: RefCell::default(),
+			aria_modals: HashSet::default(),
 		};
 		sheet::load_user_agent(&mut styles);
 		styles
@@ -1778,6 +1783,9 @@ pub(crate) fn freed(styles: &mut Styles, node: NodeId) {
 	styles.root_length_readers.remove(&node);
 	styles.svg_font_readers.get_mut().remove(&node);
 	styles.svg_root_readers.get_mut().remove(&node);
+	if !styles.aria_modals.is_empty() {
+		styles.aria_modals.remove(&node);
+	}
 }
 
 /// Registers the nonlocal length bases used by an element's styles.
@@ -2401,6 +2409,16 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 	let Some(tag) = doc.nodes[node].tag() else {
 		return;
 	};
+	if name.is("aria-modal") {
+		let is_modal = doc.nodes[node]
+			.attr(name)
+			.is_some_and(|v| matches!(v, AttrValue::Str(s) if s.as_ref() == "true"));
+		if is_modal {
+			doc.styles.aria_modals.insert(node);
+		} else {
+			doc.styles.aria_modals.remove(&node);
+		}
+	}
 	let svg = tag == Tag::Svg || tag.is_svg_content();
 	if matches!(tag, Tag::SvgElement(SvgElement::Path)) && name.is("d") {
 		doc.nodes[node].style.svg_path_hint.take();

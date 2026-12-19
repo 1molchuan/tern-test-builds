@@ -1,7 +1,10 @@
 //! CPU-side pixel buffers: uploads ([`ImageData`]), in-place updates of
 //! their regions ([`ImageRegion`]) and readbacks ([`Image`]).
 
-use stencil_color::{Rgba8, sampling::next_mip};
+use stencil_color::{
+	Rgba8,
+	sampling::{next_mip_rows, next_mip_size, taps},
+};
 
 use crate::gpu::{Device, Texture, TextureWrite};
 
@@ -20,6 +23,47 @@ pub enum Mipmaps {
 	Immutable,
 }
 
+/// Minimum output pixels of a mip level before fanning row bands across cores.
+#[cfg(not(target_arch = "wasm32"))]
+const PARALLEL_MIP_PIXELS: usize = 65_536;
+
+/// Target output pixels per parallel row band (keeps each task well above pool
+/// dispatch overhead while spreading 2K/4K mip 1 across all cores).
+#[cfg(not(target_arch = "wasm32"))]
+const PARALLEL_BAND_PIXELS: usize = 32_768;
+
+/// Computes one mip level of `src` into `dst`, fanning large levels across the
+/// interactive worker pool so a high-resolution image does not stall the UI
+/// thread.
+fn downsample_into<const N: usize>(src: &[[u8; N]], size: [u32; 2], dst: &mut Vec<[u8; N]>) -> Option<[u32; 2]> {
+	let [dw, dh] = next_mip_size(size)?;
+	let (dw_usize, dh_usize) = (dw as usize, dh as usize);
+	let total = dw_usize * dh_usize;
+	dst.resize(total, [0u8; N]);
+	let xs = (!size[0].is_multiple_of(2) && dw < size[0]).then(|| taps(size[0], dw));
+	let ys = (!size[0].is_multiple_of(2) || !size[1].is_multiple_of(2)).then(|| taps(size[1], dh));
+	#[cfg(not(target_arch = "wasm32"))]
+	if total >= PARALLEL_MIP_PIXELS && dh_usize >= 16 {
+		let band_rows = (PARALLEL_BAND_PIXELS / dw_usize.max(1)).clamp(8, dh_usize);
+		let xs_ref = xs.as_deref();
+		let ys_ref = ys.as_deref();
+		let bands = dst
+			.chunks_mut(band_rows * dw_usize)
+			.enumerate()
+			.map(|(idx, chunk)| {
+				let start = idx * band_rows;
+				let end = (start + band_rows).min(dh_usize);
+				(start..end, chunk)
+			});
+		stencil_thread::fan_out(stencil_thread::Qos::Interactive, bands, |(y_range, chunk)| {
+			next_mip_rows(src, size, y_range, xs_ref, ys_ref, chunk);
+		});
+		return Some([dw, dh]);
+	}
+	next_mip_rows(src, size, 0..dh_usize, xs.as_deref(), ys.as_deref(), dst);
+	Some([dw, dh])
+}
+
 /// Upload one sprite's complete mip chain. Each sprite owns a texture so
 /// neither the box filter nor hardware sampling can reach adjacent sprites.
 pub fn upload_mips(
@@ -35,16 +79,24 @@ pub fn upload_mips(
 		mut size: [u32; 2],
 		base: &[[u8; N]],
 	) {
-		let mut level = next_mip(base, size);
+		let mut prev = Vec::new();
+		let mut next = Vec::new();
+		let Some(extent) = downsample_into(base, size, &mut prev) else {
+			return;
+		};
+		size = extent;
 		let mut mip = 1;
-		while let Some((extent, pixels)) = level {
-			size = extent;
+		loop {
 			device.write_texture(
 				texture,
 				&TextureWrite { at: [0; 2], size, layer: 0, mip, stride: size[0] * N as u32 },
-				pixels.as_flattened(),
+				prev.as_flattened(),
 			);
-			level = next_mip(&pixels, size);
+			let Some(extent) = downsample_into(&prev, size, &mut next) else {
+				break;
+			};
+			size = extent;
+			std::mem::swap(&mut prev, &mut next);
 			mip += 1;
 		}
 	}

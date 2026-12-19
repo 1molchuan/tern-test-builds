@@ -333,10 +333,12 @@
 		overflow: hidden;
 		background: var(--bg-3);
 		transform-origin: 0 50%;
-		transition:
-			transform 0.42s var(--out),
-			border-radius 0.42s var(--out),
-			box-shadow 0.42s var(--out);
+		/* Transform-only transition keeps the window card on the compositor
+		   value-slot fast path while opening/closing the drawer instead of
+		   re-recording its fragment and re-rasterizing its blur shadow every
+		   frame (which stalled mobile GPUs like Adreno 618 to ~10–15 fps). */
+		will-change: transform;
+		transition: transform 0.42s var(--out);
 	}
 	#tn-ph-scrim {
 		position: absolute;
@@ -385,6 +387,7 @@
 		padding-top: var(--tn-top, 0px);
 		touch-action: pan-y;
 		outline: none;
+		will-change: transform;
 		transition: transform 0.42s var(--out);
 		/* out of sight and out of reach once the window covered it again
 		   (phone.rs); it keeps its box, so opening slides it from there */

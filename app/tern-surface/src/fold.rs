@@ -182,72 +182,34 @@ const RECENT: usize = 4;
 /// the stylesheet's ([`CLOSING`], the same duration).
 pub(crate) const MOTION_MS: f64 = 260.0;
 
-/// A run's head, keyed in [`Transcript::folds`](crate::view::Transcript::folds)
-/// by the run's first block id, with the run as last found and the lines
-/// drawn for it.
-pub struct Head {
+/// Mounted DOM nodes of a run's head, created lazily when the run's first
+/// block enters the mounted window so offscreen runs in long transcripts keep
+/// only their lightweight model.
+struct HeadDom {
 	/// The head element.
-	el:          NodeId,
+	el:           NodeId,
 	/// Its label.
-	label:       NodeId,
+	label:        NodeId,
 	/// Opens a review of this run's recorded edits, independently of disclosure.
-	counter:     NodeId,
+	counter:      NodeId,
 	/// The run's diff stat: its `+N` and `−N` spans, by [`Stat`].
-	stat:        [NodeId; 2],
+	stat:         [NodeId; 2],
 	/// The Spotlight figure for all the run's steps.
-	spot:        SpotFigure,
+	spot:         SpotFigure,
 	/// The steps it holds while others show ([`Show::Gone`]): their tools'
 	/// icons and "+12", on a line of their own under the head and its
 	/// pictures.
-	more:        More,
+	more:         More,
 	/// The pictures the run's reads showed, right under the head.
-	shots:       Shots,
-	/// The run's steps, first to last.
-	steps:       Vec<Step>,
-	/// The current item presentation, independent of mounted rows.
-	projection:  Projection,
-	/// The timing, state and stat drawn on the head, once drawn.
-	header:      Option<Header>,
-	/// The agent still works on the run ([`Header::working`]): its last step
-	/// shows whole.
-	working:     bool,
-	/// Its thoughts read inline ([`Show::Inline`]) rather than as "Thought
-	/// for 3s" lines: thoughts never fold ([`Env::expand_thoughts`]).
-	///
-	/// [`Env::expand_thoughts`]: crate::Env::expand_thoughts
-	inline:      bool,
-	/// The user showed every step from the head, or find revealed a step
-	/// it holds ([`Head::all`]); off, the run folds as it goes.
-	all:         bool,
-	/// The steps the user opened from their lines, by first block id.
-	opened:      HashSet<String>,
-	/// The disclosures each opened step found collapsed, by its first block
-	/// id, to close again when it folds back: those its opening opened and
-	/// those it left at their preview, which their button may open.
-	opens:       HashMap<String, Vec<String>>,
+	shots:        Shots,
+	/// The header last painted onto this DOM.
+	drawn_header: Option<Header>,
 	/// The last `all` drawn on the mounted head and its accessibility state.
-	painted_all: Option<bool>,
-	/// The lines drawn (for the steps mounted), by their step's first block
-	/// id.
-	lines:       HashMap<String, Line>,
-	/// The user's hand changed what the run shows ([`flip`], [`toggle`]),
-	/// or an [`apply`] began a closing: the next [`place`] grows in what it
-	/// seats, and an [`apply`] by the user's hand the blocks it unfolds.
-	moving:      bool,
-	/// An element of the run was closing as last applied and placed
-	/// ([`close_el`]): every sync applies the run again until none is, so a
-	/// block released mid-close still folds in the item model.
-	closing:     bool,
-	/// Steps opened while their blocks were stubs or not mounted, by first
-	/// block id, waiting for them to mount before opening their
-	/// disclosures.
-	pending:     HashSet<String>,
+	painted_all:  Option<bool>,
 }
 
-impl Head {
-	/// Takes the head, its pictures, the steps it holds and its lines out of
-	/// the DOM.
-	pub fn remove(self, ui: &mut UiDocument, st: &mut State) {
+impl HeadDom {
+	fn remove(self, ui: &mut UiDocument, st: &mut State) {
 		st.chrome.hover.forget(self.counter);
 		for &b in &self.shots.boxes {
 			st.chrome.hover.forget(b);
@@ -255,28 +217,17 @@ impl Head {
 		for shot in &self.shots.drawn {
 			media::thumb_release(ui, st, &shot.key());
 		}
-		let lines = self.lines.into_values().map(|l| l.el);
-		for el in [self.el, self.shots.el, self.more.el]
-			.into_iter()
-			.chain(lines)
-		{
+		for el in [self.el, self.shots.el, self.more.el] {
 			if ui.contains(el) {
 				ui.remove(el);
 			}
 		}
 	}
 
-	/// Whether the same run (including its inline thought counts) is drawn.
-	fn draws(&self, run: &Run, inline: bool) -> bool {
-		self.header == Some(run.header)
-			&& self.inline == inline
-			&& self.steps == run.steps
-			&& self.shots.drawn == run.shots
-	}
-
-	/// Refreshes the head and its accessible label.
+	/// Refreshes the mounted head and its accessible label when the model
+	/// header or spotlight figure changed since last paint.
 	fn draw_header(&mut self, ui: &mut UiDocument, header: Header, spot_changed: bool) {
-		if self.header == Some(header) && !spot_changed {
+		if self.drawn_header == Some(header) && !spot_changed {
 			return;
 		}
 		let label = header.label();
@@ -296,8 +247,107 @@ impl Head {
 			aria.push_str(&self.spot.value);
 		}
 		ui.set_attr(self.label, "aria-label", aria);
+		self.drawn_header = Some(header);
+	}
+}
+
+/// A run's head, keyed in [`Transcript::folds`](crate::view::Transcript::folds)
+/// by the run's first block id, with the run as last found and the lines
+/// drawn for it.
+pub struct Head {
+	/// Mounted head DOM, built lazily when the run's first block is mounted.
+	dom:        Option<HeadDom>,
+	/// The run's pictures from its tools and read galleries (model).
+	shots:      Vec<Shot>,
+	/// The run's steps, first to last.
+	steps:      Vec<Step>,
+	/// The current item presentation, independent of mounted rows.
+	projection: Projection,
+	/// The timing, state and stat of the run, once scanned.
+	header:     Option<Header>,
+	/// The agent still works on the run ([`Header::working`]): its last step
+	/// shows whole.
+	working:    bool,
+	/// Its thoughts read inline ([`Show::Inline`]) rather than as "Thought
+	/// for 3s" lines: thoughts never fold ([`Env::expand_thoughts`]).
+	///
+	/// [`Env::expand_thoughts`]: crate::Env::expand_thoughts
+	inline:     bool,
+	/// The user showed every step from the head, or find revealed a step
+	/// it holds ([`Head::all`]); off, the run folds as it goes.
+	all:        bool,
+	/// The steps the user opened from their lines, by first block id.
+	opened:     HashSet<String>,
+	/// The disclosures each opened step found collapsed, by its first block
+	/// id, to close again when it folds back: those its opening opened and
+	/// those it left at their preview, which their button may open.
+	opens:      HashMap<String, Vec<String>>,
+	/// The lines drawn (for the steps mounted), by their step's first block
+	/// id.
+	lines:      HashMap<String, Line>,
+	/// The user's hand changed what the run shows ([`flip`], [`toggle`]),
+	/// or an [`apply`] began a closing: the next [`place`] grows in what it
+	/// seats, and an [`apply`] by the user's hand the blocks it unfolds.
+	moving:     bool,
+	/// An element of the run was closing as last applied and placed
+	/// ([`close_el`]): every sync applies the run again until none is, so a
+	/// block released mid-close still folds in the item model.
+	closing:    bool,
+	/// Steps opened while their blocks were stubs or not mounted, by first
+	/// block id, waiting for them to mount before opening their
+	/// disclosures.
+	pending:    HashSet<String>,
+}
+
+impl Head {
+	fn empty() -> Self {
+		Self {
+			dom:        None,
+			shots:      Vec::new(),
+			steps:      Vec::new(),
+			projection: Projection::default(),
+			header:     None,
+			working:    false,
+			inline:     false,
+			all:        false,
+			opened:     HashSet::default(),
+			opens:      HashMap::default(),
+			lines:      HashMap::default(),
+			moving:     false,
+			closing:    false,
+			pending:    HashSet::default(),
+		}
+	}
+
+	/// Takes the head, its pictures, the steps it holds and its lines out of
+	/// the DOM.
+	pub fn remove(self, ui: &mut UiDocument, st: &mut State) {
+		if let Some(dom) = self.dom {
+			dom.remove(ui, st);
+		}
+		for line in self.lines.into_values() {
+			if ui.contains(line.el) {
+				ui.remove(line.el);
+			}
+		}
+	}
+
+	/// Whether the same run (including its inline thought counts) is stored.
+	fn draws(&self, run: &Run, inline: bool) -> bool {
+		self.header == Some(run.header)
+			&& self.inline == inline
+			&& self.steps == run.steps
+			&& self.shots == run.shots
+	}
+
+	/// Updates the run's header in the model and paints it onto the mounted
+	/// DOM if present.
+	fn set_header(&mut self, ui: &mut UiDocument, header: Header, spot_changed: bool) {
 		self.header = Some(header);
-		self.working = working;
+		self.working = header.working();
+		if let Some(dom) = &mut self.dom {
+			dom.draw_header(ui, header, spot_changed);
+		}
 	}
 
 	/// Only calls contribute to the head stat (not receipts or thoughts).
@@ -517,20 +567,27 @@ impl Shots {
 	}
 }
 
-/// Draws `shots` in the boxes under the head of the run at `key`, when they
-/// changed: a box each, its thumbnail, its name for a tooltip, its `image`
-/// node's hover card (omp's peek), when it has one, and a click that zooms
-/// the picture.
-fn draw_shots(cx: &mut Cx<'_>, key: &str, shots: Vec<Shot>) {
-	let Some(head) = cx.st.transcript.folds.get_mut(key) else {
-		return;
+/// Draws the run's shots into its mounted DOM boxes when they changed: a box
+/// each, its thumbnail, its name for a tooltip, its `image` node's hover card
+/// (omp's peek), when it has one, and a click that zooms the picture.
+fn sync_shots_dom(cx: &mut Cx<'_>, key: &str) {
+	let (old, boxes, el, shots) = {
+		let Some(head) = cx.st.transcript.folds.get_mut(key) else {
+			return;
+		};
+		let Some(dom) = &mut head.dom else {
+			return;
+		};
+		if dom.shots.drawn == head.shots {
+			return;
+		}
+		(
+			std::mem::take(&mut dom.shots.drawn),
+			std::mem::take(&mut dom.shots.boxes),
+			dom.shots.el,
+			head.shots.clone(),
+		)
 	};
-	if head.shots.drawn == shots {
-		return;
-	}
-	let old = std::mem::take(&mut head.shots.drawn);
-	let boxes = std::mem::take(&mut head.shots.boxes);
-	let el = head.shots.el;
 	for shot in &old {
 		media::thumb_release(cx.ui, cx.st, &shot.key());
 	}
@@ -555,9 +612,15 @@ fn draw_shots(cx: &mut Cx<'_>, key: &str, shots: Vec<Shot>) {
 		media::thumb(cx, &shot.key(), b, Some(&shot.blob), 8.0);
 		drawn.push(b);
 	}
-	if let Some(head) = cx.st.transcript.folds.get_mut(key) {
-		head.shots.boxes = drawn;
-		head.shots.drawn = shots;
+	if let Some(dom) = cx
+		.st
+		.transcript
+		.folds
+		.get_mut(key)
+		.and_then(|head| head.dom.as_mut())
+	{
+		dom.shots.boxes = drawn;
+		dom.shots.drawn = shots;
 	}
 }
 
@@ -1610,6 +1673,7 @@ pub fn sync(cx: &mut Cx<'_>, region: NodeId, changed: &[String], unfolded: bool)
 	}
 	for key in &keys {
 		open_pending(cx.ui, cx.st, key);
+		mount_head(cx, key, region);
 		mount_lines(cx, key, region);
 		// A block virtualized away mid-close still needs to finish folding
 		// in the item model; other runs already have their virtual marks.
@@ -1652,8 +1716,8 @@ fn rescan_runs(cx: &mut Cx<'_>, main: &Node) {
 				continue;
 			};
 			header.done = done;
-			head.draw_header(cx.ui, header, false);
-			head.project(!head.shots.drawn.is_empty());
+			head.set_header(cx.ui, header, false);
+			head.project(!head.shots.is_empty());
 			cx.st.transcript.fold_touched.insert(entry.key.clone());
 		}
 	}
@@ -1739,11 +1803,12 @@ fn forget_tail(cx: &mut Cx<'_>, old: &[Checkpoint], runs: &[Run], force: bool) -
 			cx.st.transcript.fold_touched.insert(key.clone());
 		} else if force {
 			// A detached head or line would come back in the old look's
-			// styles. Rebuild it, keeping what the user chose.
+			// styles. Drop its DOM (keeping user choices); `mount_head` and
+			// `mount_lines` rebuild only for runs whose blocks are mounted.
 			let Some(mut old) = cx.st.transcript.folds.remove(key) else {
 				continue;
 			};
-			let mut head = build(cx, key);
+			let mut head = Head::empty();
 			head.all = old.all;
 			head.opened = std::mem::take(&mut old.opened);
 			head.opens = std::mem::take(&mut old.opens);
@@ -1789,11 +1854,15 @@ fn unmark(cx: &mut Cx<'_>, marked: &[String]) {
 	}
 }
 
-/// Keeps an unchanged head and its lines, or draws the new run in place.
+/// Keeps an unchanged head and its lines, or updates the run model in place
+/// (painting its DOM immediately if already mounted, else deferring DOM
+/// creation to [`mount_head`] when its first block enters the window).
 fn draw_run(cx: &mut Cx<'_>, key: &str, run: Run) {
 	if !cx.st.transcript.folds.contains_key(key) {
-		let head = build(cx, key);
-		cx.st.transcript.folds.insert(key.to_owned(), head);
+		cx.st
+			.transcript
+			.folds
+			.insert(key.to_owned(), Head::empty());
 	}
 	let Some(head) = cx.st.transcript.folds.get_mut(key) else {
 		return;
@@ -1812,7 +1881,9 @@ fn draw_run(cx: &mut Cx<'_>, key: &str, run: Run) {
 		head.opened.retain(|id| firsts.contains(id.as_str()));
 		head.opens.retain(|id, _| firsts.contains(id.as_str()));
 		head.steps = run.steps;
-		spot_changed = head.spot.draw(cx.ui, Spot::total(&head.steps));
+		if let Some(dom) = &mut head.dom {
+			spot_changed = dom.spot.draw(cx.ui, Spot::total(&head.steps));
+		}
 		for step in &head.steps {
 			let Some(line) = head.lines.get_mut(&step.ids[0]) else {
 				continue;
@@ -1822,9 +1893,12 @@ fn draw_run(cx: &mut Cx<'_>, key: &str, run: Run) {
 			}
 		}
 	}
-	head.draw_header(cx.ui, run.header, spot_changed);
-	head.project(!run.shots.is_empty());
-	draw_shots(cx, key, run.shots);
+	head.shots = run.shots;
+	head.set_header(cx.ui, run.header, spot_changed);
+	head.project(!head.shots.is_empty());
+	if head.dom.is_some() {
+		sync_shots_dom(cx, key);
+	}
 	cx.st.transcript.fold_touched.insert(key.to_owned());
 }
 
@@ -1852,8 +1926,35 @@ fn bodies(doc: &Document, ids: &[String], lens: &mut HashMap<String, Derived<usi
 	out
 }
 
-/// Mounts a head for the run starting at `key`, with its toggle handlers.
-fn build(cx: &mut Cx<'_>, key: &str) -> Head {
+/// Mounts the DOM of the run's head when its first block is in `region`,
+/// syncing its Spotlight figure, header, and read thumbnails on first mount.
+fn mount_head(cx: &mut Cx<'_>, key: &str, region: NodeId) {
+	let needs = cx.st.transcript.folds.get(key).is_some_and(|head| {
+		head.dom.is_none()
+			&& head
+				.steps
+				.first()
+				.and_then(|step| cx.st.nodes.get(&step.at))
+				.is_some_and(|m| slot(cx.ui, m.el, region).is_some())
+	});
+	if !needs {
+		return;
+	}
+	let dom = build_dom(cx, key);
+	if let Some(head) = cx.st.transcript.folds.get_mut(key) {
+		head.dom = Some(dom);
+		if let Some(dom) = &mut head.dom {
+			let spot_changed = dom.spot.draw(cx.ui, Spot::total(&head.steps));
+			if let Some(header) = head.header {
+				dom.draw_header(cx.ui, header, spot_changed);
+			}
+		}
+	}
+	sync_shots_dom(cx, key);
+}
+
+/// Mounts the DOM elements and toggle handlers for the run starting at `key`.
+fn build_dom(cx: &mut Cx<'_>, key: &str) -> HeadDom {
 	let ui = &mut *cx.ui;
 	let el = ui.create(Tag::Div);
 	ui.add_class(el, "sf-deco");
@@ -1894,7 +1995,7 @@ fn build(cx: &mut Cx<'_>, key: &str) -> Head {
 		});
 	}
 	let more = More::build(cx, key);
-	Head {
+	HeadDom {
 		el,
 		counter,
 		label,
@@ -1902,19 +2003,8 @@ fn build(cx: &mut Cx<'_>, key: &str) -> Head {
 		spot,
 		more,
 		shots,
-		steps: Vec::new(),
-		projection: Projection::default(),
-		header: None,
-		working: false,
-		inline: false,
-		all: false,
-		opened: HashSet::default(),
-		opens: HashMap::default(),
+		drawn_header: None,
 		painted_all: None,
-		lines: HashMap::default(),
-		moving: false,
-		closing: false,
-		pending: HashSet::default(),
 	}
 }
 
@@ -1926,8 +2016,11 @@ pub(crate) fn review(cx: &mut Cx<'_>) -> bool {
 	let Some(head) = cx.st.transcript.folds.get(&key) else {
 		return false;
 	};
+	let Some(dom) = &head.dom else {
+		return false;
+	};
 	let changes = Changes::capture(cx.doc(), head.calls(), cx.env.dir);
-	let anchor = head.counter;
+	let anchor = dom.counter;
 	crate::work_review::open(cx, changes, anchor);
 	true
 }
@@ -2287,7 +2380,7 @@ fn disclosure(st: &State, id: &str) -> Option<String> {
 fn refold(ui: &mut UiDocument, st: &mut State, key: &str) {
 	st.transcript.fold_index.changed();
 	if let Some(head) = st.transcript.folds.get_mut(key) {
-		head.project(!head.shots.drawn.is_empty());
+		head.project(!head.shots.is_empty());
 	}
 	apply(ui, st, key, true);
 	let region = st.regions[0];
@@ -2345,21 +2438,22 @@ fn apply(ui: &mut UiDocument, st: &mut State, key: &str, model: bool) {
 	let closed = &st.transcript.fold_closed;
 	let arriving = &mut st.transcript.fold_arriving;
 	let expanded = |all: bool| if all { "true" } else { "false" };
-	if head
-		.steps
-		.first()
-		.and_then(|step| st.nodes.get(&step.at))
-		.is_some_and(|m| slot(ui, m.el, main).is_some())
+	let all = head.all();
+	if let Some(dom) = &mut head.dom
+		&& head
+			.steps
+			.first()
+			.and_then(|step| st.nodes.get(&step.at))
+			.is_some_and(|m| slot(ui, m.el, main).is_some())
 	{
-		if model || ui.parent(head.el).is_none() {
-			head.more.draw(ui, &head.steps, plan, head.projection.held);
+		if model || ui.parent(dom.el).is_none() {
+			dom.more.draw(ui, &head.steps, plan, head.projection.held);
 		}
-		let all = head.all();
-		if head.painted_all != Some(all) {
-			ui.toggle_class(head.el, "open", all);
-			ui.set_attr(head.label, "aria-expanded", expanded(all));
+		if dom.painted_all != Some(all) {
+			ui.toggle_class(dom.el, "open", all);
+			ui.set_attr(dom.label, "aria-expanded", expanded(all));
 			ui.set_attr(
-				head.el,
+				dom.el,
 				"title",
 				if all {
 					tr!("fold.fold_the_work")
@@ -2367,7 +2461,7 @@ fn apply(ui: &mut UiDocument, st: &mut State, key: &str, model: bool) {
 					tr!("fold.show_the_work")
 				},
 			);
-			head.painted_all = Some(all);
+			dom.painted_all = Some(all);
 		}
 	}
 	let mut started = false;
@@ -2568,9 +2662,13 @@ fn place(ui: &mut UiDocument, st: &mut State, key: &str, region: NodeId) {
 			.get(&step.at)
 			.and_then(|m| Some((m.el, slot(ui, m.el, region)?)));
 		let line = head.lines.get(&step.ids[0]).map(|l| l.el);
+		let more_el = head.dom.as_ref().map(|dom| dom.more.el);
 		let Some((block, slot)) = block else {
 			// The engine released this keyed prefix with its block.
-			for el in line.into_iter().chain(item.head.then_some(head.more.el)) {
+			for el in line
+				.into_iter()
+				.chain(item.head.then_some(more_el).flatten())
+			{
 				stay(ui, el);
 			}
 			continue;
@@ -2587,30 +2685,33 @@ fn place(ui: &mut UiDocument, st: &mut State, key: &str, region: NodeId) {
 		});
 		// The first step's: its head, the run's pictures, the steps it holds,
 		// then its line.
-		let more = item.head && {
-			let el = head.more.el;
-			if item.more {
-				stay(ui, el);
-				true
-			} else {
-				let showed = ui.parent(el) == Some(slot) && shown(ui, el);
-				let closes = close_el(ui, el, showed, ms, zoom, leaves_when_closed(el, key, closed));
-				exiting |= closes;
-				closes
-			}
-		};
-		let mut decos = [head.el; 4];
+		let more = item.head
+			&& more_el.is_some_and(|el| {
+				if item.more {
+					stay(ui, el);
+					true
+				} else {
+					let showed = ui.parent(el) == Some(slot) && shown(ui, el);
+					let closes = close_el(ui, el, showed, ms, zoom, leaves_when_closed(el, key, closed));
+					exiting |= closes;
+					closes
+				}
+			});
+		let mut decos = [NodeId::default(); 4];
 		let mut n = 0;
-		if item.head {
-			n += 1;
-		}
-		if item.gallery {
-			decos[n] = head.shots.el;
-			n += 1;
-		}
-		if more {
-			decos[n] = head.more.el;
-			n += 1;
+		if let Some(dom) = &head.dom {
+			if item.head {
+				decos[n] = dom.el;
+				n += 1;
+			}
+			if item.gallery {
+				decos[n] = dom.shots.el;
+				n += 1;
+			}
+			if more {
+				decos[n] = dom.more.el;
+				n += 1;
+			}
 		}
 		if let Some(line) = line.filter(|_| lined) {
 			decos[n] = line;
@@ -2625,7 +2726,7 @@ fn place(ui: &mut UiDocument, st: &mut State, key: &str, region: NodeId) {
 		}
 		ui.set_projected_item_prefix(slot, block, &decos[..n]);
 		// No longer in the prefix, it closes no more.
-		let more = item.head.then_some(head.more.el);
+		let more = item.head.then_some(more_el).flatten();
 		for el in line.into_iter().chain(more) {
 			if ui.parent(el).is_none() {
 				stay(ui, el);

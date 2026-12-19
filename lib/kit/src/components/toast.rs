@@ -246,14 +246,24 @@ fn go(doc: &mut Document, root: NodeId) {
 /// toast instead (`.held`: hidden, its time not running, [`expire`]) until
 /// the sheet leaves: a toast never covers a sheet's buttons.
 fn clear_sheet(doc: &mut Document, root: NodeId) {
-	if doc.has_class(root, "raised") {
+	let had_raise = doc.has_class(root, "raised");
+	let had_held = doc.has_class(root, "held");
+	let has_modals = !doc.aria_modals().is_empty();
+	if !has_modals && !had_raise && !had_held {
+		return;
+	}
+	if had_raise {
 		doc.remove_class(root, "raised");
 		doc.style(root).clear_var("--toast-raised");
 	}
-	doc.remove_class(root, "held");
-	doc.after_layout(root, move |doc| {
-		place_over_sheet(doc, root);
-	});
+	if had_held {
+		doc.remove_class(root, "held");
+	}
+	if has_modals {
+		doc.after_layout(root, move |doc| {
+			place_over_sheet(doc, root);
+		});
+	}
 }
 
 /// Anchors toast `root` over any open modal sheet using post-layout bounds.
@@ -261,9 +271,10 @@ fn place_over_sheet(doc: &mut Document, root: NodeId) {
 	if !doc.contains(root) || doc.is_exiting(root) {
 		return;
 	}
-	let Ok(modals) = doc.query_all("[aria-modal=\"true\"]") else {
+	let modals = doc.aria_modals();
+	if modals.is_empty() {
 		return;
-	};
+	}
 	let Some(sheet) = modals
 		.into_iter()
 		.rev()

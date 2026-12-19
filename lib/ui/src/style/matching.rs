@@ -978,6 +978,25 @@ struct HasAnchors {
 	positional:       bool,
 	/// Some is [`HasAnchor::far`].
 	far:              bool,
+	/// Deepest [`HasAnchor::depth`] of [`HasAnchor::far`] anchors with a bound.
+	far_depth:        usize,
+	/// Some [`HasAnchor::far`] anchor has no depth bound.
+	far_open:         bool,
+	/// [`HasAnchor::group`]s of [`HasAnchor::far`] anchors.
+	far_groups:       u32,
+	/// [`HasAnchor::states`] of [`HasAnchor::far`] anchors.
+	far_states:       u32,
+	/// Some [`HasAnchor::far`] anchor has `group == 0`.
+	far_ungrouped:    bool,
+	/// Required states of ungrouped [`HasAnchor::far`] anchors testing just one
+	/// compound, so an unhovered leaf inserted or removed skips the `~` scan.
+	far_leaf_states:  ElementState,
+	/// Some ungrouped [`HasAnchor::far`] anchor cannot be ruled out from a
+	/// leaf's state.
+	far_any_leaf:     bool,
+	/// Some [`HasAnchor::far`] anchor skips intervening siblings (`span > 1`),
+	/// so any sibling inserted or removed at level 0 may shift its step count.
+	far_span_shift:   bool,
 	/// The state inputs of the filed anchors.
 	states:           u32,
 	/// The [`HasAnchor::group`]s of those that have one.
@@ -993,16 +1012,6 @@ impl HasAnchors {
 			(anchor.depth, anchor.span, anchor.positional, anchor.far);
 		let group = anchor.group;
 		let states = anchor.states;
-		if let Some(depth) = depth {
-			self.depth = self.depth.max(depth)
-		} else {
-			self.open = true;
-			self.open_groups |= group;
-			if group == 0 {
-				self.open_any_leaf |= leaf_state == ElementState::default();
-				self.open_leaf_states.set(leaf_state, true);
-			}
-		}
 		let list = if let Some(&class) = anchor.filter.classes.first() {
 			self.by_class.entry(class).or_default()
 		} else if let Some(tag) = anchor.filter.tag {
@@ -1023,13 +1032,94 @@ impl HasAnchors {
 		self.groups |= group;
 		self.states |= states;
 		self.ungrouped |= group == 0;
+		if let Some(depth) = depth {
+			self.depth = self.depth.max(depth);
+		} else {
+			self.open = true;
+			self.open_groups |= group;
+			if group == 0 {
+				self.open_any_leaf |= leaf_state == ElementState::default();
+				self.open_leaf_states.set(leaf_state, true);
+			}
+		}
 		if positional {
 			self.positional = true;
 		} else if far {
 			self.far = true;
+			self.far_groups |= group;
+			self.far_states |= states;
+			self.far_ungrouped |= group == 0;
+			if let Some(depth) = depth {
+				self.far_depth = self.far_depth.max(depth);
+			} else {
+				self.far_open = true;
+			}
+			// A `~` anchor with `span > 1` (e.g. `:has(+ * ~ .x)`) counts
+			// intervening siblings, so any inserted/removed sibling at level 0
+			// can flip it regardless of its own features.
+			if span > 1 {
+				self.far_span_shift = true;
+			}
+			if group == 0 {
+				self.far_any_leaf |= leaf_state == ElementState::default();
+				self.far_leaf_states.set(leaf_state, true);
+			}
 		} else {
 			self.span = self.span.max(span);
 		}
+	}
+
+	/// Whether a [`HasAnchor::far`] (`~`) anchor could be flipped by `change`
+	/// at `node` (at `level` below the sibling list), warranting a full scan of
+	/// all preceding siblings instead of the bounded `+` [`Self::span`].
+	fn far_may_apply(
+		&self,
+		doc: &Document,
+		has_args: &HasArgs,
+		node: NodeId,
+		change: HasChange,
+		level: usize,
+		leaf: bool,
+		below: &mut Option<u32>,
+	) -> bool {
+		if !self.far {
+			return false;
+		}
+		if !self.far_open && level > self.far_depth {
+			return false;
+		}
+		if !change.states.is_none_or(|s| s & self.far_states != 0) {
+			return false;
+		}
+		if change.states.is_some() {
+			return true;
+		}
+		if level == 0 && change.subtree && self.far_span_shift {
+			return true;
+		}
+		if (change.groups & self.far_groups) != 0 {
+			return true;
+		}
+		if self.far_any_leaf {
+			return true;
+		}
+		if self.far_ungrouped
+			&& (!change.subtree
+				|| !leaf
+				|| doc.nodes[node]
+					.element_state
+					.intersection(self.far_leaf_states)
+					!= ElementState::default())
+		{
+			return true;
+		}
+		if change.subtree && !leaf && self.far_groups != 0 {
+			let b = *below.get_or_insert_with(|| has_args.below(doc, node));
+			if (b & self.far_groups) != 0 {
+				return true;
+			}
+		}
+		false
 	}
 
 	/// Could this element anchor a rule indexed by its own features?
@@ -1862,26 +1952,32 @@ impl AncestorDeps {
 				run_beside = (b & self.has_beside.groups) != 0;
 			}
 			if run_beside && let Some(parent) = parent {
+				// The siblings `x` is within `span` `+` steps of; with a
+				// matching `~` anchor or positional test, every earlier one.
+				let far = self
+					.has_beside
+					.far_may_apply(doc, &self.has_args, node, change, level, leaf, &mut below);
+				let near = if self.has_beside.positional || far {
+					usize::MAX
+				} else {
+					self.has_beside.span
+				};
 				let siblings = nodes[parent].children.as_slice();
-				let index = change
-					.index
-					.filter(|&i| level == 0 && siblings.get(i) == Some(&x))
-					.or_else(|| {
-						if !(level == 0 && self.has_beside.positional) && siblings.first() == Some(&x) {
-							None
-						} else {
-							siblings.iter().rposition(|&c| c == x)
-						}
-					});
+				let index = if near == 0 {
+					None
+				} else {
+					change
+						.index
+						.filter(|&i| level == 0 && siblings.get(i) == Some(&x))
+						.or_else(|| {
+							if !(level == 0 && self.has_beside.positional) && siblings.first() == Some(&x) {
+								None
+							} else {
+								siblings.iter().rposition(|&c| c == x)
+							}
+						})
+				};
 				if let Some(i) = index {
-					// The siblings `x` is within `span` `+` steps of; with a `~`
-					// step, or positions tested (`x` coming or going shifts those
-					// after it), every one.
-					let near = if self.has_beside.positional || self.has_beside.far {
-						usize::MAX
-					} else {
-						self.has_beside.span
-					};
 					let mut following = None;
 					let earlier = siblings[..i].iter().rev().filter(element).take(near);
 					for (steps, &sibling) in earlier.enumerate() {
@@ -1893,8 +1989,8 @@ impl AncestorDeps {
 							|anchor, meets| {
 								if !((seen & reach_bit(anchor.impact.reach())) == 0
 									&& anchor.reaches(level)
-									&& (anchor.positional || anchor.far || steps < anchor.span)
-									&& ((level == 0 && change.subtree)
+									&& (anchor.positional || (far && anchor.far) || steps < anchor.span)
+									&& ((level == 0 && change.subtree && (!anchor.far || anchor.span > 1))
 										|| anchor.group == 0
 										|| ((change.groups | below.unwrap_or(u32::MAX)) & anchor.group) != 0))
 									|| !meets(anchor)
@@ -1915,7 +2011,8 @@ impl AncestorDeps {
 										return;
 									}
 								}
-								if self.heeds(doc, node, anchor, change, level == 0, &mut below) {
+								let shifts = level == 0 && (!anchor.far || anchor.span > 1);
+								if self.heeds(doc, node, anchor, change, shifts, &mut below) {
 									anchor.mark(&cx, sibling, &mut seen, out);
 								}
 							},
@@ -3488,6 +3585,31 @@ impl Document {
 			&& compiled
 				.iter()
 				.any(|s| s.matches_in_scope(self, node, Some(node), None))
+	}
+
+	/// Every connected element currently carrying `aria-modal="true"`, in
+	/// document order. Maintained incrementally on attribute mutations so
+	/// callers checking for open modal sheets do not walk the whole DOM.
+	pub fn aria_modals(&self) -> Vec<NodeId> {
+		if self.styles.aria_modals.is_empty() {
+			return Vec::new();
+		}
+		let mut out: Vec<NodeId> = self
+			.styles
+			.aria_modals
+			.iter()
+			.copied()
+			.filter(|&n| {
+				self.contains(n)
+					&& self.nodes[n].tag().is_some()
+					&& self.nodes[n].pseudo.is_none()
+					&& self.is_attached(n)
+			})
+			.collect();
+		if out.len() > 1 {
+			out.sort_by(|&a, &b| self.compare_tree_order(a, b));
+		}
+		out
 	}
 
 	/// Every element matching the selector list, in document order (DOM

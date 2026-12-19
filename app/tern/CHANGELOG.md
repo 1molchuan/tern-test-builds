@@ -95,6 +95,8 @@ versions (`src/changelog.rs`).
 - Programs in shrinking split panes reflowed on every frame of the resize animation
 - Tern could stall every 30 seconds, when switching tabs, and while terminals printed a lot with many tabs open
 - ⌘⌫, ⌘⌦, ⌥⌫ and ⌥⌦ (Ctrl+Backspace and Ctrl+Delete on PC) didn't delete to the line's start or end, or by word, in plugin fields
+- Opening, scrolling or restyling long chats and transcripts could freeze Tern for several seconds
+- Large images could freeze Tern briefly when they first appeared
 
 #### Linux
 
@@ -106,6 +108,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Swiping over a Files block's items scrolls it instead of dragging a file away
+- Opening or closing the tab drawer on Android phones could stall and animate at a low frame rate
 
 #### Windows
 

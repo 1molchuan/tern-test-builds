@@ -4607,3 +4607,147 @@ fn proven_attribute_buckets_match_exact_and_presence_states() {
 	assert_eq!(px(&style(&mut doc, a), Property::MarginTop), 0.0);
 	assert_eq!(px(&style(&mut doc, a), Property::MarginRight), 0.0);
 }
+
+/// Inserting unrelated siblings under a container with `:has(~ ...)` rules
+/// must not scan or dirty earlier siblings, while every real flip (state,
+/// grouped sibling, descendant in a grouped subtree, or `span > 1` shift)
+/// must agree with a full restyle.
+#[test]
+fn has_far_sibling_invalidation_skips_unrelated_and_matches_full_restyle() {
+	let css = ".row{margin-left:1px}
+		 .row:has(~ :hover){margin-left:5px}
+		 .row:has(~ .slider){margin-top:7px}
+		 .row:has(~ .wrap > .target){margin-bottom:9px}
+		 .row:has(+ .mid ~ .end){margin-right:11px}";
+	let mut doc = doc_with(css);
+	let body = doc.body();
+	let list = el(&mut doc, body, Tag::Div, "");
+	let rows: Vec<NodeId> = (0..6).map(|_| el(&mut doc, list, Tag::Div, "row")).collect();
+	restyle(&mut doc);
+
+	// Appending an unrelated sibling leaves all earlier `.row` nodes clean.
+	let noise = el(&mut doc, list, Tag::Div, "plain");
+	for &r in &rows {
+		assert!(
+			!doc.node(r).dirty.contains(Dirty::STYLE),
+			"unrelated sibling insertion must not dirty earlier `:has(~)` anchors"
+		);
+	}
+	restyle(&mut doc);
+
+	let snapshot = |doc: &mut Document, nodes: &[NodeId]| -> Vec<[f32; 4]> {
+		restyle(doc);
+		nodes
+			.iter()
+			.map(|&n| {
+				let s = style(doc, n);
+				[
+					px(&s, Property::MarginLeft),
+					px(&s, Property::MarginTop),
+					px(&s, Property::MarginRight),
+					px(&s, Property::MarginBottom),
+				]
+			})
+			.collect()
+	};
+	let assert_matches_full = |doc: &mut Document, nodes: &[NodeId], label: &str| {
+		let inc = snapshot(doc, nodes);
+		doc.styles.full = true;
+		let full = snapshot(doc, nodes);
+		assert_eq!(inc, full, "incremental `:has(~)` diverged from full restyle: {label}");
+	};
+
+	assert_matches_full(&mut doc, &rows, "after unrelated insert");
+
+	// State flip on the trailing sibling flips `:has(~ :hover)`.
+	doc.node_mut(noise)
+		.element_state
+		.set(ElementState::HOVER, true);
+	doc.mark_style(noise);
+	assert_matches_full(&mut doc, &rows, "hover on trailing sibling");
+
+	// Grouped sibling inserted and removed.
+	let slider = el(&mut doc, list, Tag::Div, "slider");
+	assert_matches_full(&mut doc, &rows, "slider inserted");
+	doc.remove(slider);
+	assert_matches_full(&mut doc, &rows, "slider removed");
+
+	// Prebuilt subtree containing a grouped descendant inserted at once.
+	let wrap = doc.create(Tag::Div);
+	doc.add_class(wrap, "wrap");
+	let target = doc.create(Tag::Span);
+	doc.add_class(target, "target");
+	doc.append(wrap, target);
+	doc.append(list, wrap);
+	assert_matches_full(&mut doc, &rows, "subtree with grouped descendant inserted");
+	doc.remove(wrap);
+	assert_matches_full(&mut doc, &rows, "subtree removed");
+
+	// `span > 1` (`:has(+ .mid ~ .end)`): inserting `.mid` shifts adjacent steps.
+	let end = el(&mut doc, list, Tag::Div, "end");
+	assert_matches_full(&mut doc, &rows, "end inserted without mid");
+	let mid = doc.create(Tag::Div);
+	doc.add_class(mid, "mid");
+	doc.insert_before(list, mid, Some(rows[3]));
+	assert_matches_full(&mut doc, &rows, "mid inserted before row 3");
+	doc.remove(mid);
+	doc.remove(end);
+	assert_matches_full(&mut doc, &rows, "mid and end removed");
+}
+
+/// Separate sheets carrying the same `@scope (roots) to (limits)` share their
+/// bounded scope cache key without colliding with other limits on the same root.
+#[test]
+fn bounded_scope_cache_shares_identical_limits_across_sheets() {
+	let mut doc = Document::new();
+	doc.add_stylesheet("@scope (.chat) to (.nested) { .line { margin-left: 4px } }");
+	doc.add_stylesheet("@scope (.chat) to (.nested) { .line { margin-top: 6px } }");
+	doc.add_stylesheet("@scope (.chat) to (.other) { .line { margin-right: 8px } }");
+	let body = doc.body();
+	let chat = el(&mut doc, body, Tag::Div, "chat");
+	let a = el(&mut doc, chat, Tag::Div, "line");
+	let nested = el(&mut doc, chat, Tag::Div, "nested");
+	let b = el(&mut doc, nested, Tag::Div, "line");
+	let other = el(&mut doc, chat, Tag::Div, "other");
+	let c = el(&mut doc, other, Tag::Div, "line");
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, a), Property::MarginLeft), 4.0);
+	assert_eq!(px(&style(&mut doc, a), Property::MarginTop), 6.0);
+	assert_eq!(px(&style(&mut doc, a), Property::MarginRight), 8.0);
+	assert_eq!(px(&style(&mut doc, b), Property::MarginLeft), 0.0);
+	assert_eq!(px(&style(&mut doc, b), Property::MarginTop), 0.0);
+	assert_eq!(px(&style(&mut doc, b), Property::MarginRight), 8.0);
+	assert_eq!(px(&style(&mut doc, c), Property::MarginLeft), 4.0);
+	assert_eq!(px(&style(&mut doc, c), Property::MarginTop), 6.0);
+	assert_eq!(px(&style(&mut doc, c), Property::MarginRight), 0.0);
+}
+
+/// `Document::aria_modals` tracks `aria-modal="true"` incrementally and agrees
+/// with `query_all("[aria-modal=\"true\"]")` across mutations and detachments.
+#[test]
+fn aria_modals_index_matches_query_all_across_mutations() {
+	let mut doc = Document::new();
+	let body = doc.body();
+	let a = el(&mut doc, body, Tag::Div, "");
+	let b = el(&mut doc, body, Tag::Div, "");
+	let c = el(&mut doc, a, Tag::Div, "");
+	let check = |doc: &Document, label: &str| {
+		let expected = doc.query_all("[aria-modal=\"true\"]").unwrap();
+		assert_eq!(doc.aria_modals(), expected, "aria_modals mismatch: {label}");
+	};
+	check(&doc, "initial");
+	doc.set_attr(b, "aria-modal", "true");
+	doc.set_attr(c, "aria-modal", "true");
+	check(&doc, "two modals in document order");
+	doc.set_attr(b, "aria-modal", "false");
+	check(&doc, "false removes from index");
+	let detached = doc.create(Tag::Div);
+	doc.set_attr(detached, "aria-modal", "true");
+	check(&doc, "detached modal excluded");
+	doc.append(body, detached);
+	check(&doc, "attached modal included");
+	doc.remove_attr(c, "aria-modal");
+	check(&doc, "remove_attr removes from index");
+	doc.remove(detached);
+	check(&doc, "removed node dropped from index");
+}

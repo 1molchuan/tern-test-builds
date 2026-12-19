@@ -2062,18 +2062,17 @@ fn settle(app: &mut Tern, drag: &Drag, open_it: bool) {
 
 /// One frame of a settling spring for part `part` of [`moving`] with the
 /// drawer `at` of the way out (`width` px wide): the drawer from a little
-/// behind, the scrim's shade, the window's card sliding off as it shrinks
-/// and rounds (as [`follow_drag`] places them).
+/// behind, the scrim's shade, the window's card sliding off as it shrinks.
+/// Driving only `transform` / `opacity` keeps all three surfaces on the
+/// compositor value-slot fast path without re-recording `#tn-ph-win` per frame.
 fn drawer_frame(part: usize, at: f32, width: f32) -> Keyframe {
 	match part {
 		0 => Keyframe::new().set(P::Transform, Transform::translate_x((at - 1.0) * width * DEPTH)),
 		1 => Keyframe::new().set(P::Opacity, at.clamp(0.0, 1.0)),
 		_ => {
 			let scale = 1.0 - SHRINK * at;
-			let round = ROUND * at.max(0.0);
 			Keyframe::new()
 				.set(P::Transform, [Transform::translate_x(at * width), Transform::scale(scale)])
-				.radius(round)
 		},
 	}
 }
