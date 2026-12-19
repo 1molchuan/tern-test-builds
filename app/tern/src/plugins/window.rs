@@ -20,7 +20,7 @@ use std::{
 	collections::{HashMap, VecDeque},
 	hash::Hash,
 	path::PathBuf,
-	rc::Rc,
+	rc::{Rc, Weak},
 	time::{Duration, Instant},
 };
 
@@ -102,7 +102,7 @@ pub struct Window {
 	mounts:   mounts::Live,
 	/// Session events a poll took but had no turn left to hand out, oldest
 	/// first ([`deliver_events`]).
-	unheard:  VecDeque<Event>,
+	unheard:  VecDeque<Delivery>,
 }
 
 /// The loaded plugins and their (re)load lifecycle.
@@ -226,6 +226,9 @@ struct Host {
 struct WindowPlugin {
 	/// An unfinished batch, in VM order. Drop its Lua handles before the VM.
 	pending:  std::vec::IntoIter<vm::Ready>,
+	/// Events still in the session when this VM replaced another. Other
+	/// plugins and non-Lua observers still need that prefix.
+	skip:     usize,
 	/// Its VM.
 	vm:       Vm,
 	/// Its package directory (its sheets' `url()`s resolve there).
@@ -712,6 +715,7 @@ impl WindowPlugin {
 		vm.run(&package.path(entry))?;
 		Ok(Self {
 			pending: Default::default(),
+			skip: 0,
 			vm,
 			dir: package.dir.clone(),
 			handlers,
@@ -1500,12 +1504,12 @@ pub fn reload(app: &mut Tern) {
 		(old.registry.settled, std::mem::take(&mut old.registry.started), old.registry.version);
 	let failed = std::mem::take(&mut old.registry.failed);
 	let children = std::mem::take(&mut old.host.children);
-	let unheard = std::mem::take(&mut old.unheard);
 	drop(old);
 	let wanted = !app.session.ephemeral() || super::overridden();
 	app.plugins = start(app, wanted, wake, version, &failed, children);
 	app.plugins.registry.started = started;
-	app.plugins.unheard = unheard;
+	app.plugins
+		.after_reload(None, app.session.plugin.events.len());
 	settle(app);
 	crate::view::keys::apply(app);
 	if settled {
@@ -1683,6 +1687,7 @@ pub fn reload_one(app: &mut Tern, id: &str) {
 		.registry
 		.plugins
 		.sort_by(|a, b| a.vm.id().cmp(b.vm.id()));
+	window.after_reload(Some(id), app.session.plugin.events.len());
 	// The same failure as before is not toasted again.
 	if window.registry.failed.iter().find(|(f, _)| f == id) != failed_before.as_ref() {
 		app.session.out.toast_all(toasts);
@@ -2288,28 +2293,187 @@ impl Turn {
 	}
 }
 
+/// Up to eight full turns, lossless until a burst exceeds that. Even while
+/// ingesting a single large session batch we hold at most twice this many.
+const EVENT_LIMIT: usize = 8 * READY_BATCH;
+
+/// `tern.on` registrations are append-only for the life of a VM. Its handler
+/// table identifies it across partial reloads without retaining any Lua
+/// handles.
+struct Listener {
+	table: Weak<RefCell<Handlers>>,
+	slot:  usize,
+	index: usize,
+}
+
+impl Listener {
+	fn owner<'a>(&self, registry: &'a Registry) -> Option<&'a WindowPlugin> {
+		let owns = |p: &&WindowPlugin| self.table.as_ptr() == Rc::as_ptr(&p.handlers);
+		// Only a partial reload can move or remove the original owner.
+		registry
+			.plugins
+			.get(self.slot)
+			.filter(owns)
+			.or_else(|| registry.plugins.iter().find(owns))
+	}
+}
+
+/// All occurrences of one event name in a batch share their listeners.
+struct Delivery {
+	event:     Event,
+	listeners: Rc<[Listener]>,
+}
+
+impl Window {
+	/// A new VM must not hear its predecessor's events, even those still in
+	/// the session. Remove orphaned deliveries so they cannot spend a turn;
+	/// shared events still go to the original listeners, even if they moved.
+	fn after_reload(&mut self, id: Option<&str>, pending: usize) {
+		for p in &mut self.registry.plugins {
+			if id.is_none_or(|id| id == p.vm.id()) {
+				p.skip = pending;
+			}
+		}
+		self.unheard.retain(|delivery| {
+			delivery
+				.listeners
+				.iter()
+				.any(|listener| listener.owner(&self.registry).is_some())
+		});
+	}
+}
+
+/// Snapshots before any handler runs: new registrations cannot hear old
+/// events, and a pause expiring before a later turn cannot revive them.
+fn listeners(registry: &Registry, name: &str, at: Instant, index: usize) -> Option<Rc<[Listener]>> {
+	let mut listeners = Vec::new();
+	for (slot, p) in registry.plugins.iter().enumerate() {
+		if index < p.skip || p.vm.paused_at(name, at) {
+			continue;
+		}
+		for (index, (event, _)) in p.handlers.borrow().events.iter().enumerate() {
+			if event == name {
+				listeners.push(Listener { table: Rc::downgrade(&p.handlers), slot, index });
+			}
+		}
+	}
+	(!listeners.is_empty()).then(|| Rc::from(listeners))
+}
+
+/// At capacity, protect lifecycle and focus ahead of shell commands, then
+/// fit the latest title and directory per pane. Retain in place so even
+/// interleaved survivors stay in event order. Returns non-coalescible losses.
+fn trim_events(queue: &mut VecDeque<Delivery>) -> usize {
+	let update = |event: &Event| match event {
+		Event::Title { pane, .. } | Event::Cwd { pane, .. } => Some((event.name(), *pane)),
+		_ => None,
+	};
+	let command =
+		|event: &Event| matches!(event, Event::CommandStarted { .. } | Event::CommandFinished { .. });
+	let mut lifecycle = 0_usize;
+	let mut commands = 0_usize;
+	for delivery in queue.iter() {
+		if command(&delivery.event) {
+			commands += 1;
+		} else if update(&delivery.event).is_none() {
+			lifecycle += 1;
+		}
+	}
+	let excess = (lifecycle + commands).saturating_sub(EVENT_LIMIT);
+	let slots = EVENT_LIMIT.saturating_sub(lifecycle + commands);
+	let mut latest = HashMap::new();
+	for (index, delivery) in queue.iter().enumerate().rev() {
+		if latest.len() == slots {
+			break;
+		}
+		if let Some(key) = update(&delivery.event) {
+			latest.entry(key).or_insert(index);
+		}
+	}
+	let mut index = 0;
+	let mut commands = EVENT_LIMIT.saturating_sub(lifecycle);
+	let mut lifecycle = EVENT_LIMIT;
+	queue.retain(|delivery| {
+		let at = index;
+		index += 1;
+		if let Some(key) = update(&delivery.event) {
+			return latest.get(&key) == Some(&at);
+		}
+		let left = if command(&delivery.event) {
+			&mut commands
+		} else {
+			&mut lifecycle
+		};
+		if *left == 0 {
+			return false;
+		}
+		*left -= 1;
+		true
+	});
+	excess
+}
+
+/// Discard events with no eligible recipient before spending any turn or
+/// backlog space. Amortize compaction over a full queue's worth of arrivals.
+fn queue_events(w: &mut Window, events: Vec<Event>, at: Instant) {
+	let mut by_name = HashMap::new();
+	let mut next = 0;
+	let mut dropped = 0;
+	let mut pressure = false;
+	for (index, event) in events.into_iter().enumerate() {
+		if index == next {
+			// A reload can split a still-pending session batch.
+			by_name.clear();
+			next = w
+				.registry
+				.plugins
+				.iter()
+				.map(|p| p.skip)
+				.filter(|&n| n > index)
+				.min()
+				.unwrap_or(usize::MAX);
+		}
+		let name = event.name();
+		let Some(listeners) = by_name
+			.entry(name)
+			.or_insert_with(|| listeners(&w.registry, name, at, index))
+		else {
+			continue;
+		};
+		w.unheard
+			.push_back(Delivery { event, listeners: Rc::clone(listeners) });
+		if w.unheard.len() == 2 * EVENT_LIMIT {
+			dropped += trim_events(&mut w.unheard);
+			pressure = true;
+		}
+	}
+	for p in &mut w.registry.plugins {
+		p.skip = 0;
+	}
+	if pressure || w.unheard.len() > EVENT_LIMIT {
+		dropped += trim_events(&mut w.unheard);
+	}
+	if dropped > 0 {
+		tracing::warn!(dropped, limit = EVENT_LIMIT, "window plugin event backlog full; events lost");
+	}
+}
+
 /// Hands the session events waiting in [`Window::unheard`] to the plugins'
 /// `tern.on` handlers, oldest first and each to all its handlers, for one
 /// [`Turn`]. `true` when some wait for the next poll.
 fn deliver_events(w: &mut Window, app: &mut Tern) -> bool {
 	let mut turn = Turn::new(&w.registry);
-	while let Some(event) = w.unheard.pop_front() {
+	while let Some(Delivery { event, listeners }) = w.unheard.pop_front() {
 		let name = event.name();
-		for p in &w.registry.plugins {
-			let funcs: Vec<Function> = p
-				.handlers
-				.borrow()
-				.events
-				.iter()
-				.filter(|(e, _)| e == name)
-				.map(|(_, f)| f.clone())
-				.collect();
-			for func in &funcs {
-				let args = |lua: &Lua| -> mlua::Result<MultiValue> {
-					Ok(MultiValue::from_vec(vec![Value::Table(event_table(lua, &event)?)]))
-				};
-				invoke(p, app, name, CALL, func, args, |_| Ok(()));
-			}
+		for listener in listeners.iter() {
+			let Some(p) = listener.owner(&w.registry) else {
+				continue;
+			};
+			let func = p.handlers.borrow().events[listener.index].1.clone();
+			let args = |lua: &Lua| -> mlua::Result<MultiValue> {
+				Ok(MultiValue::from_vec(vec![Value::Table(event_table(lua, &event)?)]))
+			};
+			invoke(p, app, name, CALL, &func, args, |_| Ok(()));
 		}
 		if turn.spent() {
 			break;
@@ -2375,12 +2539,12 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 	let failures = app.plugins.chrome.failures.take();
 	let mut events = std::mem::take(&mut app.session.plugin.events);
 	agent_states(app, &mut events);
+	let received =
+		(!events.is_empty() && !app.plugins.registry.plugins.is_empty()).then(Instant::now);
 	crate::view::carly::tasks::events(app, &events);
 	crate::view::term_history::events(app, &events);
-	if app.plugins.registry.plugins.is_empty() {
-		app.plugins.unheard.clear();
-	} else {
-		app.plugins.unheard.extend(events);
+	if let Some(at) = received {
+		queue_events(&mut app.plugins, events, at);
 	}
 	let more = !app.plugins.registry.plugins.is_empty()
 		&& with(app, true, |w, app| {

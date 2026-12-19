@@ -609,10 +609,16 @@ pointer rests even with language servers off.
 
 ### Delivery and ordering
 
-- The session queues events as they happen. After each render the window
-  hands the queue to the plugins: for each event in order, every plugin in id
-  order, and within a plugin every handler in registration order. Each
-  handler gets a fresh `cx`.
+- The window delivers events in order, in turns of up to 64 events. For
+  each event, plugins run in id order and handlers in registration order.
+  Each handler gets a fresh `cx`. Reloading a plugin cancels its pending
+  deliveries without affecting other plugins.
+- A window keeps up to 512 pending events with listeners. On overflow it
+  keeps focus and lifecycle events first, then shell commands, then the
+  latest title and working directory per pane. Older lifecycle and command
+  events take priority within their groups. Events kept still arrive in
+  their original order. The window logs dropped focus, lifecycle and command
+  events. It can coalesce or drop title and directory changes silently.
 - Events caused by a handler (a split made through `cx.layout`, a tab closed
   through `cx:command`) are queued and delivered after the current batch, in
   the next round; handlers are never re-entered from inside a handler.

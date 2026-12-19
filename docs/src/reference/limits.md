@@ -79,6 +79,8 @@ truncate, so cap long views yourself.
 
 | Limit | Value | At the limit |
 | --- | --- | --- |
+| Window events and ready callbacks | Up to 64 events and 64 callbacks per poll, 4 ms per group | Finishes the current event or callback, then schedules the next poll |
+| Pending window events | 512 events with listeners | Prioritizes [focus and lifecycle changes](events.md#delivery-and-ordering) over shell commands, titles and working directories |
 | Chrome formatter cache | 256 inputs per formatter | The cache is cleared and refilled |
 | Pane and tab ids in Lua | The host's own id below 2^44; a remote host's tag above it | Ids stay exact in a Lua number |
 | Carly export arguments and answers | 1 MiB of encoded JSON | A longer string answer is cut and ends with `[… N bytes cut]`; anything else fails |

@@ -1068,6 +1068,18 @@ impl Vm {
 		notices
 	}
 
+	/// Whether `at` fell in `hook`'s most recent budget pause. An owner can
+	/// sample one real instant for an entire incoming batch before dispatch.
+	#[must_use]
+	pub fn paused_at(&self, hook: &str, at: Instant) -> bool {
+		self
+			.state
+			.paused
+			.borrow()
+			.get(hook)
+			.is_some_and(|pause| at < pause.until && pause.until.duration_since(at) <= pause.length)
+	}
+
 	/// The hooks paused now, by name.
 	#[must_use]
 	pub fn paused(&self) -> Vec<String> {

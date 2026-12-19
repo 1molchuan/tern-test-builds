@@ -653,6 +653,7 @@ mod tests {
 			.plugins
 			.push(super::super::WindowPlugin {
 				pending: Default::default(),
+				skip: 0,
 				vm: plugin,
 				dir: dir.0.clone(),
 				handlers,

@@ -341,6 +341,204 @@ fn event_bursts_yield_between_polls_and_arrive_in_order() {
 	);
 }
 
+/// Start with an empty batch, without firing the plugins' first timers.
+fn event_app(plugins: Vec<WindowPlugin>) -> Tern {
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	app.session.plugin.events.clear();
+	app.plugins.registry.plugins = plugins;
+	app.plugins.registry.live = true;
+	app
+}
+
+fn titles(count: usize) -> impl Iterator<Item = Event> {
+	(0..count).map(|n| Event::Title { pane: 1, title: n.to_string() })
+}
+
+fn heard(plugin: &WindowPlugin) -> Vec<String> {
+	plugin
+		.vm
+		.lua()
+		.globals()
+		.get::<Table>("heard")
+		.unwrap()
+		.sequence_values::<String>()
+		.collect::<mlua::Result<_>>()
+		.unwrap()
+}
+
+#[test]
+fn unsubscribed_titles_do_not_delay_focus() {
+	let dir = tempfile::tempdir().unwrap();
+	let probe = start(
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("focus", function(ev) table.insert(heard, tostring(ev.pane)) end)
+	"#,
+	);
+	let mut app = event_app(vec![probe]);
+	app.session.plugin.events.extend(titles(2 * EVENT_LIMIT));
+	app.session
+		.plugin
+		.events
+		.push(Event::Focus { pane: 42, tab: 1 });
+	let _ = poll(&mut app);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), ["42"]);
+}
+
+#[test]
+fn event_pressure_keeps_the_latest_state_per_pane_in_place() {
+	let dir = tempfile::tempdir().unwrap();
+	let probe = start(
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("title", function(ev) table.insert(heard, ev.title) end)
+		tern.on("cwd", function(ev) table.insert(heard, ev.path) end)
+		tern.on("focus", function() table.insert(heard, "focus") end)
+		tern.on("pane_closed", function() table.insert(heard, "closed") end)
+	"#,
+	);
+	let mut app = event_app(vec![probe]);
+	app.session.plugin.events.extend(titles(3 * EVENT_LIMIT));
+	app.session.plugin.events.extend([
+		Event::Cwd { pane: 1, path: "old".into() },
+		Event::Title { pane: 2, title: "other".into() },
+		Event::Focus { pane: 1, tab: 1 },
+		Event::Cwd { pane: 1, path: "new".into() },
+		Event::Title { pane: 1, title: "last".into() },
+		Event::PaneClosed { pane: 1 },
+	]);
+	let _ = poll(&mut app);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), ["other", "focus", "new", "last", "closed"]);
+}
+
+#[test]
+fn command_flood_is_bounded_and_yields_to_timers_and_lifecycle() {
+	let dir = tempfile::tempdir().unwrap();
+	let probe = start(
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("command_started", function(ev) table.insert(heard, ev.line) end)
+		tern.on("tab_closed", function() table.insert(heard, "tab") end)
+		tern.on("pane_closed", function() table.insert(heard, "pane") end)
+		tern.timer(0, function() fired = #heard end)
+	"#,
+	);
+	let mut app = event_app(vec![probe]);
+	app.session
+		.plugin
+		.events
+		.extend((0..3 * EVENT_LIMIT).map(|n| Event::CommandStarted { pane: 1, line: n.to_string() }));
+	app.session
+		.plugin
+		.events
+		.extend([Event::TabClosed { tab: 1 }, Event::PaneClosed { pane: 1 }]);
+	assert!(poll(&mut app).is_some());
+	let globals = app.plugins.registry.plugins[0].vm.lua().globals();
+	assert_eq!(globals.get::<usize>("fired").unwrap(), READY_BATCH);
+	for _ in 1..EVENT_LIMIT / READY_BATCH {
+		let _ = poll(&mut app);
+	}
+	let mut expected: Vec<_> = (0..EVENT_LIMIT - 2).map(|n| n.to_string()).collect();
+	expected.extend([String::from("tab"), String::from("pane")]);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), expected);
+}
+
+#[test]
+fn paused_listener_does_not_inherit_the_other_listeners_backlog() {
+	let dir = tempfile::tempdir().unwrap();
+	let entry = r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("title", function(ev) table.insert(heard, ev.title) end)
+		tern.on("focus", function() table.insert(heard, "focus") end)
+	"#;
+	let alpha = start(dir.path(), "alpha", entry);
+	let beta = start(dir.path(), "beta", entry);
+	let mut app = event_app(vec![alpha, beta]);
+	let failure = app.plugins.registry.plugins[0]
+		.vm
+		.call("title", Duration::ZERO, |lua| lua.load("while true do end").exec())
+		.unwrap_err();
+	assert!(failure.tripped);
+	app.session.plugin.events.extend(titles(3 * READY_BATCH));
+	assert!(poll(&mut app).is_some());
+	assert_eq!(heard(&app.plugins.registry.plugins[1]).len(), READY_BATCH);
+	// Remove the only eligible listener. Even before the pause expires,
+	// stale titles queued for alpha would cost it the next two turns.
+	app.plugins.registry.plugins.remove(1);
+	app.plugins.after_reload(Some("beta"), 0);
+	app.session
+		.plugin
+		.events
+		.push(Event::Focus { pane: 2, tab: 1 });
+	let _ = poll(&mut app);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), ["focus"]);
+}
+
+#[test]
+fn deferred_events_belong_to_original_handlers_across_partial_reload() {
+	let dir = tempfile::tempdir().unwrap();
+	let entry = r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("title", function(ev) table.insert(heard, ev.title) end)
+		tern.on("pane_closed", function() table.insert(heard, "closed") end)
+	"#;
+	let alpha = start(dir.path(), "alpha", entry);
+	let beta = start(
+		dir.path(),
+		"beta",
+		r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("title", function(ev)
+			if ev.title == "0" then
+				tern.on("title", function(next) table.insert(heard, "late " .. next.title) end)
+			else
+				table.insert(heard, ev.title)
+			end
+		end)
+	"#,
+	);
+	let mut app = event_app(vec![alpha, beta]);
+	app.session.plugin.events.extend(titles(READY_BATCH));
+	app.session
+		.plugin
+		.events
+		.push(Event::Title { pane: 1, title: "deferred".into() });
+	app.session
+		.plugin
+		.events
+		.extend(std::iter::repeat_n(Event::PaneClosed { pane: 1 }, READY_BATCH));
+	assert!(poll(&mut app).is_some());
+	app.session
+		.plugin
+		.events
+		.push(Event::Title { pane: 1, title: "between".into() });
+	app.plugins.registry.plugins[0] = start(dir.path(), "alpha", entry);
+	app.plugins
+		.after_reload(Some("alpha"), app.session.plugin.events.len());
+	app.session
+		.plugin
+		.events
+		.push(Event::Title { pane: 1, title: "after".into() });
+	let _ = poll(&mut app);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), ["after"]);
+	let mut expected: Vec<_> = (1..READY_BATCH).map(|n| n.to_string()).collect();
+	expected
+		.extend(["deferred", "between", "late between", "after", "late after"].map(String::from));
+	assert_eq!(heard(&app.plugins.registry.plugins[1]), expected);
+}
+
 /// `tern.chrome.program_icon` choices reach the session once read, the
 /// first plugin's (in id order) for a program winning; nil takes one
 /// back, and an unknown icon or an empty program raises.
