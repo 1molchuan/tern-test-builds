@@ -1609,6 +1609,74 @@ fn a_redial_starts_the_daemon_again_unless_its_user_stopped_it() {
 	assert_eq!(launched.get(), 1);
 }
 
+#[cfg(native)]
+#[test]
+fn a_window_that_showed_a_remote_session_gets_one_here_only_if_that_host_fails() {
+	// A window whose daemon kept no session here: the remote hosts are
+	// still to reconnect (`Session::settle_daemon`).
+	let launched = || {
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		s.daemon.restore.get_or_insert_default();
+		s
+	};
+	let here = |s: &Session| s.spaces.iter().filter(|x| host_of(x.id) == LOCAL).count();
+	let desk = |s: &mut Session| {
+		let host = s.stage_host("me@desk").expect("a host");
+		let address = s.host(host).expect("the host").address().to_owned();
+		(host, address)
+	};
+
+	// It showed a session here, or one of a host no longer saved, or the
+	// launch asked for a tab here: this machine's default session at once.
+	let mut s = launched();
+	assert!(!s.wait_for_remote(None, |_| true));
+	assert!(!s.wait_for_remote(Some(String::from("me@desk")), |_| false));
+	s.launch_in(PathBuf::from("/a"), None);
+	assert!(!s.wait_for_remote(Some(String::from("me@desk")), |_| true));
+
+	// It showed me@desk's: the launch's tab waits, neither started nor
+	// published, while me@desk reconnects.
+	let mut s = launched();
+	let (host, address) = desk(&mut s);
+	let launch = s.focus_id().expect("the launch's tab");
+	assert!(s.wait_for_remote(Some(address.clone()), |saved| saved == address));
+	s.daemon.restore = None;
+	s.settle_remote_first();
+	assert!(s.attached.remote_first.is_some(), "still connecting");
+	// me@desk shows its session: the launch's tab goes, and no session
+	// stays here.
+	let remote = tagged(host, 1);
+	s.spaces.push(Space {
+		id:     remote,
+		name:   String::from("work"),
+		key:    String::new(),
+		locked: false,
+		folded: false,
+		note:   None,
+		park:   Park::default(),
+	});
+	s.switch_space(remote);
+	s.set_host_state(host, HostState::Connected);
+	s.settle_remote_first();
+	assert!(s.attached.remote_first.is_none());
+	assert_eq!(here(&s), 0);
+	assert!(s.pane(launch).is_none());
+	assert_eq!(s.space, remote);
+	assert!(s.structure(LOCAL).spaces.is_empty(), "nothing here to keep");
+
+	// me@desk cannot be reached: this machine gets its default session after
+	// all.
+	let mut s = launched();
+	let (host, address) = desk(&mut s);
+	assert!(s.wait_for_remote(Some(address.clone()), |saved| saved == address));
+	s.daemon.restore = None;
+	s.set_host_state(host, HostState::Failed(String::from("timed out")));
+	s.settle_remote_first();
+	assert!(s.attached.remote_first.is_none());
+	assert_eq!(here(&s), 1);
+	assert!(s.tab().is_some_and(|t| host_of(t.id) == LOCAL), "it shows");
+}
+
 #[test]
 fn a_launch_takes_the_fresh_tab_and_survives_the_daemon_replacing_it() {
 	let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/home"), true);

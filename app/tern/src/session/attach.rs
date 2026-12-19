@@ -333,6 +333,23 @@ pub(super) struct Attached {
 	/// phone keeps no local structure naming it.
 	#[cfg(not(hosts))]
 	pub(super) last_shown: String,
+	/// This machine's daemon kept no session for the window, which showed a
+	/// remote host's last: this machine's default session waits for that
+	/// host to come back ([`Session::wait_for_remote`]).
+	#[cfg(native)]
+	pub(super) remote_first: Option<RemoteFirst>,
+}
+
+/// The remote session a window waits for before this machine gets a
+/// default session ([`Session::wait_for_remote`]).
+#[cfg(native)]
+pub(super) struct RemoteFirst {
+	/// The address of the host whose session the window showed last.
+	pub(super) address: String,
+	/// This machine's panes the launch made (its temporary tab): they
+	/// neither start nor are published while the window waits, and go once
+	/// that host's session shows.
+	pub(super) launch:  Vec<u64>,
 }
 
 /// The screens of panes out of sight one poll restored
@@ -1150,6 +1167,7 @@ impl Session {
 			self.restore_hosts(restore);
 		}
 		self.start_waiting();
+		self.settle_remote_first();
 	}
 
 	/// Whether this machine's attached daemon speaks an older protocol
@@ -1377,7 +1395,8 @@ impl Session {
 	}
 
 	/// Adopts an attached local daemon: ids from its block, and its saved
-	/// structure (else a fresh default session).
+	/// structure (else a fresh default session, which waits for the remote
+	/// session the window showed last: `Session::wait_for_remote`).
 	pub fn attach(&mut self, client: Client, welcome: Welcome) {
 		self.attach_host(LOCAL, client, welcome);
 	}
@@ -1533,12 +1552,17 @@ impl Session {
 		// one whose sessions were all on a remote host (it kept none
 		// here) included.
 		#[cfg(native)]
-		if host == LOCAL
+		let shown_remote = if host == LOCAL
 			&& !rejoin
 			&& let Some(structure) = &mut saved
 		{
-			self.daemon.restore_shown(structure.shown.take());
-		}
+			let shown = structure.shown.take();
+			let address = shown.as_ref().map(|shown| shown.host.clone());
+			self.daemon.restore_shown(shown);
+			address
+		} else {
+			None
+		};
 		let saved = saved.filter(|s| !s.spaces.is_empty());
 		let rebased = edits.is_some() && saved.is_some();
 		let saved = match (saved, edits) {
@@ -1589,9 +1613,136 @@ impl Session {
 			if let Some(h) = self.host_mut(host) {
 				h.ids.sync.welcomed(String::new(), String::new());
 			}
-			self.fresh_host(host, mode);
+			// A window whose sessions were all on a remote host gets none
+			// here while that host reconnects.
+			#[cfg(native)]
+			let waits = host == LOCAL && {
+				let reconnects = !self.ephemeral && self.settings.reconnect_hosts;
+				self.wait_for_remote(shown_remote, |address| {
+					reconnects
+						&& crate::daemon::remote::hosts()
+							.iter()
+							.any(|saved| saved.spec.to_string() == address)
+				})
+			};
+			#[cfg(not(native))]
+			let waits = false;
+			if !waits {
+				self.fresh_host(host, mode);
+			}
 		}
 		self.watch(host);
+	}
+
+	/// Whether this machine's default session ([`Session::fresh_host`])
+	/// waits for the remote session the window showed last, on host
+	/// `shown` ([`RemoteFirst`]): this machine's daemon kept no session for
+	/// the window, the remote hosts reconnect once this machine's side
+	/// settles ([`Session::settle_daemon`]) and `shown` is one of them
+	/// (`saved`), and the launch asked for nothing here. Otherwise a relaunch
+	/// would give the window a new session here every time, beside the
+	/// remote ones it showed. A window already waiting (its daemon came
+	/// back meanwhile) waits on.
+	#[cfg(native)]
+	pub(super) fn wait_for_remote(
+		&mut self,
+		shown: Option<String>,
+		saved: impl FnOnce(&str) -> bool,
+	) -> bool {
+		if self.attached.remote_first.is_some() {
+			return true;
+		}
+		let Some(address) = shown else {
+			return false;
+		};
+		if self.daemon.restore.is_none() || !self.launch.is_empty() || !saved(&address) {
+			return false;
+		}
+		let launch = self
+			.panes
+			.iter()
+			.filter(|p| host_of(p.id) == LOCAL)
+			.map(|p| p.id)
+			.collect();
+		tracing::info!(host = %address, "this machine's sessions wait for the remote one shown last");
+		self.attached.remote_first = Some(RemoteFirst { address, launch });
+		true
+	}
+
+	/// Ends the wait for the remote session the window showed last
+	/// ([`Session::wait_for_remote`]) once its host attached, failed,
+	/// asks for its key to be confirmed or went; nothing while it is on its
+	/// way, or the remote hosts have yet to reconnect.
+	#[cfg(native)]
+	pub(super) fn settle_remote_first(&mut self) {
+		let Some(wait) = &self.attached.remote_first else {
+			return;
+		};
+		if self.daemon.restore.is_some() {
+			return;
+		}
+		let state = self
+			.hosts
+			.iter()
+			.find(|h| h.address() == wait.address)
+			.map(|h| &h.link.state);
+		let shown = match state {
+			Some(hosts::HostState::Connected | hosts::HostState::Stalled) => true,
+			Some(
+				hosts::HostState::Connecting
+				| hosts::HostState::Resuming
+				| hosts::HostState::Reconnecting { .. },
+			) => return,
+			Some(hosts::HostState::Verify(_) | hosts::HostState::Failed(_)) | None => false,
+		};
+		self.end_remote_wait(shown);
+	}
+
+	/// A launch asked for a tab here while the window waited for the remote
+	/// session it showed last: the wait ends, and this machine's panes start.
+	#[cfg(native)]
+	pub(super) fn settle_launch_wait(&mut self) {
+		if self.attached.remote_first.is_some() {
+			self.end_remote_wait(false);
+		}
+	}
+
+	/// Ends the wait for the remote session the window showed last: once
+	/// it `shown`, the launch's temporary tab goes as a kept structure
+	/// would replace it, leaving no session here; else this machine gets
+	/// its default session after all ([`Session::fresh_host`]). What was
+	/// opened here meanwhile stays, the temporary tab with it. Either way
+	/// this machine's panes start and its structure is published again.
+	#[cfg(native)]
+	fn end_remote_wait(&mut self, shown: bool) {
+		let Some(wait) = self.attached.remote_first.take() else {
+			return;
+		};
+		let local = |id: u64| host_of(id) == LOCAL;
+		let untouched = self.launch.is_empty()
+			&& self
+				.panes
+				.iter()
+				.filter(|p| local(p.id))
+				.all(|p| wait.launch.contains(&p.id));
+		let remote = self.spaces.iter().any(|s| !local(s.id));
+		if untouched && shown && remote {
+			let active = self.tab().map(|t| t.id);
+			self.panes.retain(|p| !local(p.id));
+			self.tabs.retain(|t| !local(t.id));
+			self.nav.recent.retain(|s, _| !local(*s));
+			self.spaces.retain(|s| !local(s.id));
+			self.fresh = None;
+			if self.space_of(self.space).is_some() {
+				self.nav.active = active.and_then(|t| self.tab_index(t)).unwrap_or(0);
+			} else if let Some(first) = self.spaces.first().map(|s| s.id) {
+				self.switch_space(first);
+			}
+		} else if untouched {
+			self.fresh_host(LOCAL, Adopt::Show(Show::Saved));
+		}
+		self.start_waiting();
+		self.touch();
 	}
 
 	/// Gives host `host`, whose daemon kept nothing, one default session
@@ -1940,10 +2091,17 @@ impl Session {
 		if self.attached.closed {
 			return;
 		}
+		// While the window waits for the remote session it showed last
+		// ([`Session::wait_for_remote`]), this machine's daemon keeps the
+		// structure it had: the launch's temporary tab is nobody's to keep.
+		#[cfg(native)]
+		let waits = self.attached.remote_first.is_some();
+		#[cfg(not(native))]
+		let waits = false;
 		let ids: Vec<HostId> = self
 			.hosts
 			.iter()
-			.filter(|h| h.link.attached())
+			.filter(|h| h.link.attached() && !(waits && h.id == LOCAL))
 			.map(|h| h.id)
 			.collect();
 		for id in ids {

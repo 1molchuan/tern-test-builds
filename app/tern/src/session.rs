@@ -883,6 +883,9 @@ impl Session {
 			self.fresh = Some(new);
 		}
 		self.launch.push((cwd, command));
+		// Asked for here, the fresh tab waits for no remote session.
+		#[cfg(native)]
+		self.settle_launch_wait();
 	}
 
 	/// Whether the window has installed its wake.
@@ -1551,6 +1554,18 @@ impl Session {
 		// on a deferred daemon and on a silent one.
 		#[cfg(native)]
 		if here && (self.opening_daemon() || self.restarting_daemon()) {
+			return;
+		}
+		// The launch's temporary tab waits with the window for the remote
+		// session it showed last (`Session::wait_for_remote`).
+		#[cfg(native)]
+		if here
+			&& self
+				.attached
+				.remote_first
+				.as_ref()
+				.is_some_and(|wait| wait.launch.contains(&id))
+		{
 			return;
 		}
 		let daemon = self

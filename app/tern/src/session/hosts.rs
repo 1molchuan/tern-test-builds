@@ -2580,6 +2580,7 @@ impl Session {
 			}
 		}
 		if changed {
+			self.settle_remote_first();
 			self.touch();
 		}
 		changed

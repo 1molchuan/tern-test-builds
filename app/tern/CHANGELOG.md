@@ -124,6 +124,7 @@ versions (`src/changelog.rs`).
 - Performance reports on Linux and Windows counted normal 60 Hz frames as dropped
 - Empty sessions you keep (Close empty sessions off, or locked) could vanish after you quit Tern
 - An agent chat or program whose folder wasn't available when Tern restored it (an unmounted drive or checkout) started elsewhere or was lost; it now waits for the folder and resumes there
+- A window showing only sessions on other computers got a new session on this one each time Tern restarted or updated
 
 #### Linux
 
