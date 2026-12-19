@@ -47,13 +47,25 @@ pub struct Script {
 	api:      Table,
 	deadline: Rc<Cell<Instant>>,
 	/// How long one hook or timer callback may run ([`Source::budget`]).
-	budget:   Duration,
+	budget:   Option<Duration>,
 	batch:    Rc<RefCell<Batch>>,
 	timers:   Rc<runtime::Timers>,
 	views:    Rc<views::Views>,
 }
 /// Most memory one UI script may hold.
 const MEMORY_LIMIT: usize = 32 << 20;
+
+/// Starts a hook under `budget`: when it must have finished, if ever.
+fn arm(deadline: &Cell<Instant>, budget: Option<Duration>) -> Option<Instant> {
+	let end = Instant::now() + budget?;
+	deadline.set(end);
+	Some(end)
+}
+
+/// The error of a hook (`what`) that ran past `budget`.
+fn exceeded(what: &str, budget: Option<Duration>) -> String {
+	format!("UI {what} exceeded {}ms", budget.map_or(0, |b| b.as_millis()))
+}
 
 impl Script {
 	/// Evaluate the restricted entry under its memory and execution budgets,
@@ -81,29 +93,30 @@ impl Script {
 		] {
 			env.raw_set(k, lua.globals().get::<Value>(k)?)?;
 		}
+		let budget = source.budget();
 		let deadline = Rc::new(Cell::new(Instant::now()));
-		let limit = deadline.clone();
-		lua.set_interrupt(move |_| {
-			Ok(if Instant::now() >= limit.get() {
-				VmState::Yield
-			} else {
-				VmState::Continue
-			})
-		});
+		// Without a budget no interrupt runs: Luau reaches one at every call,
+		// return and loop iteration.
+		if budget.is_some() {
+			let limit = deadline.clone();
+			lua.set_interrupt(move |_| {
+				Ok(if Instant::now() >= limit.get() {
+					VmState::Yield
+				} else {
+					VmState::Continue
+				})
+			});
+		}
 		let kit = lua
 			.load(include_str!("../../../../sdk/plugins/ui/widgets.luau"))
 			.set_name("tern.kit")
 			.set_environment(env.clone())
 			.into_function()?;
 		let kit_thread = lua.create_thread(kit)?;
-		let budget = source.budget();
-		deadline.set(Instant::now() + budget);
+		arm(&deadline, budget);
 		let helpers: Table = kit_thread.resume(())?;
 		if kit_thread.status() != ThreadStatus::Finished {
-			return Err(mlua::Error::runtime(format!(
-				"UI kit initialization exceeded {}ms",
-				budget.as_millis()
-			)));
+			return Err(mlua::Error::runtime(exceeded("kit initialization", budget)));
 		}
 		helpers.set_readonly(true);
 		let tern = lua.create_table()?;
@@ -243,13 +256,10 @@ impl Script {
 		)?;
 		api.set_readonly(true);
 		let thread = lua.create_thread(entry)?;
-		deadline.set(Instant::now() + budget);
+		let end = arm(&deadline, budget);
 		let hooks: Table = thread.resume(())?;
-		if thread.status() != ThreadStatus::Finished || Instant::now() >= deadline.get() {
-			return Err(mlua::Error::runtime(format!(
-				"UI initialization exceeded {}ms",
-				budget.as_millis()
-			)));
+		if thread.status() != ThreadStatus::Finished || end.is_some_and(|end| Instant::now() >= end) {
+			return Err(mlua::Error::runtime(exceeded("initialization", budget)));
 		}
 		let _: Function = hooks.get("mount")?;
 		Ok(Self { lua, hooks, api, deadline, budget, batch, timers, views })
@@ -284,8 +294,7 @@ impl Script {
 	/// also retire the timers owned by removed keys.
 	fn run(&self, name: &str, f: Function, args: impl IntoLuaMulti) -> Result<Vec<UiOp>, String> {
 		let start = Instant::now();
-		let limit = start + self.budget;
-		self.deadline.set(limit);
+		let end = arm(&self.deadline, self.budget);
 		let thread = self.lua.create_thread(f).map_err(|e| e.to_string())?;
 		self.batch.borrow_mut().in_event = name == "event";
 		let result = thread.resume::<()>(args);
@@ -294,12 +303,14 @@ impl Script {
 		b.bytes = 0;
 		b.in_event = false;
 		let ops = std::mem::take(&mut b.ops);
-		if thread.status() != ThreadStatus::Finished || Instant::now() >= limit || result.is_err() {
+		if thread.status() != ThreadStatus::Finished
+			|| end.is_some_and(|end| Instant::now() >= end)
+			|| result.is_err()
+		{
 			b.sent.clear();
-			return Err(result.err().map_or_else(
-				|| format!("UI {name} exceeded {}ms", self.budget.as_millis()),
-				|e| e.to_string(),
-			));
+			return Err(result
+				.err()
+				.map_or_else(|| exceeded(name, self.budget), |e| e.to_string()));
 		}
 		if elapsed >= Duration::from_millis(4) {
 			tracing::debug!(hook = name, ?elapsed, "UI hook exceeded soft budget");
@@ -758,6 +769,34 @@ mod tests {
 		);
 		assert!(doc.text_content(a.root()).contains("Reload"));
 		assert_eq!(doc.text_content(b.root()), "ready");
+	}
+
+	#[test]
+	fn a_builtin_renderer_runs_past_a_packages_budget() {
+		use super::super::cap::{Access, Capability, Caps, Signal};
+
+		/// A provider whose reads outlast a package's budget.
+		struct Slow(Signal);
+		impl Capability for Slow {
+			fn request(&self, _: &Access, _: &str, _: &Json) -> Result<Json, String> {
+				std::thread::sleep(runtime::PACKAGE_BUDGET * 2);
+				Ok(Json::Bool(true))
+			}
+
+			fn signal(&self) -> &Signal {
+				&self.0
+			}
+		}
+		let entry = r#"return {mount=function(ui) ui.cap.request("slow", "read"); ui.el("t","","p") end}"#;
+		let mount = |builtin| {
+			let caps = Caps::default();
+			caps.grant("slow", Rc::new(Slow(Signal::default())));
+			Script::with_caps(Source { builtin, ..Source::from(entry) }, caps)
+				.unwrap()
+				.model(true, &Json::Null)
+		};
+		assert!(mount(true).is_ok());
+		assert_eq!(mount(false).unwrap_err(), "UI mount exceeded 50ms");
 	}
 
 	#[test]

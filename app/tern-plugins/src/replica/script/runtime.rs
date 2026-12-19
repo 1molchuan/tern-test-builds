@@ -44,8 +44,9 @@ pub struct Source {
 	pub publications: &'static [(&'static str, &'static str)],
 	/// A renderer compiled into Tern (never set from a package or from the
 	/// wire). Its hooks run over whole tables a native view drew with no
-	/// deadline (every process of the machine, a large board), so they get
-	/// [`BUILTIN_BUDGET`] instead of a package's [`PACKAGE_BUDGET`].
+	/// deadline (every process of the machine, a large board), so they run
+	/// without a time limit, as that view did, instead of a package's
+	/// [`PACKAGE_BUDGET`].
 	pub builtin:      bool,
 }
 
@@ -53,9 +54,6 @@ pub struct Source {
 /// like the window's 50 ms: enough for a slow or virtualized machine, still
 /// short enough to stop a runaway script.
 pub const PACKAGE_BUDGET: Duration = Duration::from_millis(50);
-/// How long one hook or timer callback of a built-in renderer may run: past a
-/// full table's work, still short of a hung window.
-pub const BUILTIN_BUDGET: Duration = Duration::from_millis(100);
 impl From<&str> for Source {
 	fn from(entry: &str) -> Self {
 		Self { entry: entry.into(), ..Self::default() }
@@ -78,13 +76,10 @@ impl From<&Source> for Source {
 	}
 }
 impl Source {
-	/// How long one of its hooks or timer callbacks may run.
-	pub(super) const fn budget(&self) -> Duration {
-		if self.builtin {
-			BUILTIN_BUDGET
-		} else {
-			PACKAGE_BUDGET
-		}
+	/// How long one of its hooks or timer callbacks may run; `None`: as long
+	/// as it takes (a built-in renderer).
+	pub(super) const fn budget(&self) -> Option<Duration> {
+		if self.builtin { None } else { Some(PACKAGE_BUDGET) }
 	}
 
 	/// Bound the whole graph before anything compiles.
