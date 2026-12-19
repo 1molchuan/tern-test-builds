@@ -122,7 +122,15 @@ impl Completion {
 		if let Some(found) = trigger::find(before, before.len(), "/", Start::Line, None)
 			&& found.range.start == 0
 		{
-			let query = found.query;
+			let mut query = found.query;
+			let canonical;
+			if let Some(skill) = query.strip_prefix("ck-")
+				&& !commands.iter().any(|(name, _)| name.starts_with(query))
+				&& commands.iter().any(|(name, _)| name.strip_prefix("ck:").is_some_and(|s| s.starts_with(skill)))
+			{
+				canonical = format!("ck:{skill}");
+				query = &canonical;
+			}
 			let ranked =
 				stencil_textbuf::fuzzy::rank(commands.iter(), query, |(name, _)| name.as_str());
 			self.rows = ranked
@@ -167,6 +175,13 @@ impl Completion {
 				.clone_into(&mut self.query);
 		}
 		before.clone_into(&mut self.before);
+	}
+
+	/// Agents may advertise commands after the user has already typed `/`.
+	pub fn commands_changed(&mut self) {
+		if self.asked.as_deref().is_some_and(|s| s.starts_with('/')) {
+			self.asked = None;
+		}
 	}
 
 	/// Hides the list until the text before the caret changes.
@@ -345,6 +360,18 @@ mod tests {
 		assert_eq!(ghost("/review a"), "");
 		assert_eq!(ghost("/compact "), "", "no input, no hint");
 		assert_eq!(ghost("/review"), " ", "the list's own ghost while typing the name");
+	}
+
+	#[test]
+	fn a_dashed_skill_name_finds_its_namespaced_command_and_late_commands_reopen_the_list() {
+		let mut completion = Completion::default();
+		let composer = composer("/ck-co");
+		completion.update(&composer, &[], &[], &mut Files::default(), Path::new("/"));
+		assert!(!completion.is_open(), "the agent listed nothing yet");
+		let commands = [("ck:cook".to_owned(), "Cook".to_owned()), ("cost".to_owned(), String::new())];
+		completion.commands_changed();
+		completion.update(&composer, &commands, &[], &mut Files::default(), Path::new("/"));
+		assert_eq!(completion.rows.first().map(|r| r.label.as_str()), Some("ck:cook"));
 	}
 
 	#[test]

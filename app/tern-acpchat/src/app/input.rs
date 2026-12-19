@@ -158,7 +158,15 @@ impl App {
 				for step in self.draft.paste.feed(&bytes) {
 					match step {
 						PasteStep::Write(bytes) => ui.raw(&bytes),
-						PasteStep::Image(image) => self.draft.composer.attach(image),
+						PasteStep::Image(mut image) => {
+							image.upload_preview(|bytes, mime| {
+								ui.tern
+									.blob(bytes, Some(mime))
+									.map_err(|err| tracing::warn!(%err, "could not preview pasted image"))
+									.ok()
+							});
+							self.draft.composer.attach(image);
+						},
 						// A question's text field on top takes it, as it takes
 						// typing.
 						PasteStep::Text(text) if self.overlays.paste(&text) => {},
@@ -318,6 +326,11 @@ impl App {
 					ui.raw(&bytes);
 				}
 			},
+			Msg::Transcript(view::Action::CopyReply(id)) => {
+				if let Some(text) = self.transcript.reply_text(id) {
+					ui.raw(&osc::copy(&text));
+				}
+			},
 			Msg::Transcript(view::Action::Edit(index)) => self.rewind(index),
 			Msg::Transcript(view::Action::Card(action)) => self.card(action),
 			Msg::Dock(action) => self.dock(ui, action),
@@ -381,6 +394,7 @@ impl App {
 	fn dock(&mut self, ui: &mut Ui, action: dock::Action) {
 		match action {
 			dock::Action::Agents => self.open_roster(),
+			dock::Action::NextJobs => self.transcript.next_jobs(),
 			dock::Action::View(id) => self.view_child(&id),
 			dock::Action::Task(id) => self.reveal(ui, &id),
 			dock::Action::Focus(name) => {
@@ -411,6 +425,9 @@ impl App {
 			dock::Action::Model => self.open_model(),
 			dock::Action::Effort => self.cycle_effort(),
 			dock::Action::Mode => self.open_mode(),
+			dock::Action::Config => {
+				self.local(ui, "config", "");
+			},
 			dock::Action::Unqueue => self.unqueue(),
 			dock::Action::Detach(i) => self.draft.composer.detach(i),
 		}

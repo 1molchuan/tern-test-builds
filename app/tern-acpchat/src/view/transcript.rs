@@ -327,7 +327,7 @@ fn turn(
 	}
 	// A turn ends once it took its time; a steer's segment never does.
 	if turn.took.is_some() {
-		out.part(end, footer(turn));
+		out.part(end, footer(turn, entry));
 	}
 	if let Some(line) = turn.status_line.as_deref().filter(|l| !l.trim().is_empty()) {
 		out.part(
@@ -622,33 +622,60 @@ fn compaction(transcript: &Transcript, c: &Compaction, cx: &Context<'_>) -> Node
 /// its title adding cached tokens and, for two or more models, each model's
 /// tokens (`PromptResponse._meta.quota`); the duration alone when the agent
 /// reported no tokens, nothing when it is unknown too (a loaded turn).
-fn footer(turn: &Turn) -> Node<Msg> {
+/// As omp's, it leads with Copy (`omp.turn.copy`), which a long press offers
+/// too, and the visible line ends with the output rate and when the reply
+/// finished; the title adds the cache and the time to first output.
+fn footer(turn: &Turn, entry: u64) -> Node<Msg> {
 	let row = ui::row()
 		.key("usage")
 		.role("omp.turn.usage")
 		.gap("xs")
 		.align("center");
 	let ms = turn.took.unwrap_or(0);
+	if ms == 0 && turn.usage.is_none() {
+		return row.into();
+	}
+	let copy = stencil_i18n::tr!("view_transcript.copy_reply").into_owned();
+	let row = row
+		.child(
+			ui::icon("copy")
+				.key("copy")
+				.role("omp.turn.copy")
+				.title(copy.clone())
+				.aria(copy)
+				.actions(Actions::new().click("copy-answer"))
+				.on_click(Msg::Transcript(Action::CopyReply(entry))),
+		)
+		.child(ui::text("·").key("dot"));
+	let mut tail = String::new();
+	if let Some(rate) = turn.usage.and_then(|t| output_rate(turn, t.output)) {
+		tail.push_str(&format!(" · {rate:.1} tok/s"));
+	}
+	if let Ok(at) = Timestamp::from_millisecond(
+		i64::try_from(turn.started.saturating_add(ms)).unwrap_or(i64::MAX),
+	) && turn.started > 0
+	{
+		let at = at.to_zoned(TimeZone::system());
+		tail.push_str(" · ");
+		tail.push_str(&at.strftime("%I:%M %p").to_string());
+	}
 	let Some(tokens) = turn.usage else {
-		if ms == 0 {
-			return row.into();
-		}
 		return row
-			.child(ui::icon("time").key("icon"))
-			.child(ui::text(duration(ms)).key("text"))
+			.child(ui::text(format!("{}{tail}", duration(ms))).key("text"))
 			.into();
 	};
 	let cost = turn
 		.cost
 		.as_ref()
 		.map_or_default(|c| format!(" · {}", money(c)));
-	let cached = turn
-		.quota
-		.as_ref()
-		.filter(|q| q.cached > 0)
-		.map_or_default(|q| {
-			stencil_i18n::tr!("view_transcript.cached_tokens", count = grouped(q.cached))
-		});
+	let read = tokens
+		.cache_read
+		.max(turn.quota.as_ref().map_or(0, |q| q.cached));
+	let cached = if read > 0 {
+		stencil_i18n::tr!("view_transcript.cached_tokens", count = grouped(read))
+	} else {
+		String::new()
+	};
 	let mut title = stencil_i18n::tr!(
 		"view_transcript.token_title",
 		duration = duration(ms),
@@ -667,18 +694,40 @@ fn footer(turn: &Turn) -> Node<Msg> {
 			));
 		}
 	}
+	if read > 0 || tokens.cache_write > 0 {
+		let prompt = tokens.input + read + tokens.cache_write;
+		let hit = (read * 100 + prompt / 2) / prompt.max(1);
+		title.push_str(&stencil_i18n::tr!(
+			"view_transcript.cache_line",
+			read = grouped(read),
+			written = grouped(tokens.cache_write),
+			hit = hit,
+		));
+	}
+	if let Some(first) = turn.first.filter(|&f| f >= turn.started) {
+		title.push_str(&stencil_i18n::tr!(
+			"view_transcript.first_output",
+			duration = duration(first - turn.started),
+		));
+	}
+	let text = stencil_i18n::tr!(
+		"view_transcript.turn_tokens",
+		duration = duration(ms),
+		count = compact(tokens.total),
+		cost = cost.as_str(),
+	);
 	row.title(title)
-		.child(ui::icon("time").key("icon"))
-		.child(
-			ui::text(stencil_i18n::tr!(
-				"view_transcript.turn_tokens",
-				duration = duration(ms),
-				count = compact(tokens.total),
-				cost = cost.as_str(),
-			))
-			.key("text"),
-		)
+		.child(ui::text(format!("{text}{tail}")).key("text"))
 		.into()
+}
+
+/// Output tokens per second of generation: from the first output to the
+/// end, so the wait for the model to start doesn't dilute it.
+fn output_rate(turn: &Turn, output: u64) -> Option<f64> {
+	let end = turn.started.checked_add(turn.took?)?;
+	let from = turn.first.filter(|&f| f >= turn.started).unwrap_or(turn.started);
+	let ms = end.checked_sub(from).filter(|&ms| ms > 0)?;
+	(output > 0).then(|| output as f64 * 1000.0 / ms as f64)
 }
 
 /// An `omp.error` card (node id `id`): title with a code badge, the

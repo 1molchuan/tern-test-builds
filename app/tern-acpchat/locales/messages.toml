@@ -10168,6 +10168,9 @@ vi = "{count, plural, other {{count} tác nhân đang chạy}}"
 zh-Hans = "{count, plural, other {有 {count} 个智能体正在运行}}"
 zh-Hant = "{count, plural, other {有 {count} 個智慧代理正在執行}}"
 
+[view_dock.remove_image]
+en = "Remove image"
+
 [view_dock.image_number]
 en = "Image {number}"
 ar = "الصورة {number}"
@@ -14847,6 +14850,15 @@ ur = "اس باری میں {duration} · {count} ٹوکن{cost}"
 vi = "{duration} · {count} token{cost} lượt này"
 zh-Hans = "本轮 {duration} · {count} tok{cost}"
 zh-Hant = "這一輪 {duration} · {count} tok{cost}"
+
+[view_transcript.cache_line]
+en = "\nCache: {read} read · {written} written · {hit}% hit"
+
+[view_transcript.first_output]
+en = "\nFirst output after {duration}"
+
+[view_transcript.copy_reply]
+en = "Copy reply"
 
 [view_transcript.edit_message]
 en = "Edit message"

@@ -197,9 +197,27 @@ pub struct Session {
 	pub usage:      Option<Usage>,
 	/// `session_info_update.title`.
 	pub title:      Option<String>,
-	/// The account's rate limit (Claude's `usage_update._meta`), kept until a
-	/// later update carries another.
-	pub rate_limit: Option<RateLimit>,
+	/// Plan windows arrive one at a time, independently of context usage.
+	pub limits:     Limits,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Limits {
+	pub five_hour: Option<RateLimit>,
+	pub seven_day: Option<RateLimit>,
+	/// The most recent other warning, e.g. a model-specific cap.
+	pub other:     Option<RateLimit>,
+}
+
+impl Limits {
+	fn update(&mut self, limit: RateLimit) {
+		let slot = match limit.window.as_deref() {
+			Some("five_hour") => &mut self.five_hour,
+			Some("seven_day") => &mut self.seven_day,
+			_ => &mut self.other,
+		};
+		*slot = Some(limit);
+	}
 }
 
 /// One subagent of the roster ([`Transcript::subagents`]).
@@ -408,6 +426,8 @@ pub struct Transcript {
 	submission:    Option<usize>,
 	/// Where each tool call is.
 	tools:         HashMap<String, Loc>,
+	/// Running shell calls in display order. Never populated by history replay.
+	jobs:          Vec<String>,
 	/// Threads (Codex collab threads, subagent sessions) → the call their
 	/// updates land under.
 	threads:       HashMap<String, String>,
@@ -538,6 +558,7 @@ impl Transcript {
 		self.segments.clear();
 		self.submission = None;
 		self.tools.retain(|_, loc| loc.entry < keep);
+		self.jobs.clear();
 		self.threads.clear();
 		self.compactions.retain(|_, loc| loc.entry < keep);
 		self.plans.retain(|_, loc| loc.entry < keep);
@@ -686,9 +707,12 @@ impl Transcript {
 		end_thinking(turn, now);
 		turn.status = TurnStatus::Done;
 		let started = turn.started;
+		let first = turn.first;
 		self.segments.push(index);
 		self.push(user);
-		self.live = Some(self.push(Entry::Turn(Box::new(Turn::new(TurnStatus::Live, started)))));
+		let mut next = Turn::new(TurnStatus::Live, started);
+		next.first = first;
+		self.live = Some(self.push(Entry::Turn(Box::new(next))));
 	}
 
 	/// Inserts `entry` at `index`, moving the entries from there down (and
@@ -749,6 +773,7 @@ impl Transcript {
 		let tools = &self.tools;
 		self.threads.retain(|_, parent| tools.contains_key(parent));
 		self.agents.retain(|agent| tools.contains_key(&agent.call));
+		self.jobs.retain(|id| tools.contains_key(id));
 		self
 			.relays
 			.retain(|_, relay| tools.contains_key(&relay.call));
@@ -871,6 +896,32 @@ impl Transcript {
 		}
 	}
 
+	/// Active processes for the dock. A completed launch alone is not
+	/// evidence that a detached process is still alive.
+	pub fn jobs(&self) -> impl Iterator<Item = &Tool> {
+		self.jobs.iter().filter_map(|id| self.tool(id))
+	}
+
+	/// Page through the two-line job preview without growing the dock.
+	pub fn next_jobs(&mut self) {
+		if self.jobs.len() > 2 {
+			self.jobs.rotate_left(2);
+		}
+	}
+
+	fn track_job(&mut self, id: &str) {
+		let running = self.tool(id).is_some_and(|t| {
+			t.name == "bash" && t.status == ToolStatus::Running && t.term.as_ref().is_none_or(|b| b.exit.is_none())
+		});
+		match self.jobs.iter().position(|key| key == id) {
+			None if running && self.live.is_some() => self.jobs.push(id.to_owned()),
+			Some(index) if !running => {
+				self.jobs.remove(index);
+			},
+			_ => {},
+		}
+	}
+
 	/// Folds one `session/update` in. `blob` uploads image bytes with their
 	/// MIME type and returns the blob id (`None`: the image is dropped).
 	///
@@ -963,7 +1014,7 @@ impl Transcript {
 				}
 			},
 			acp::SessionUpdate::AvailableCommandsUpdate(u) => {
-				self.session.commands = u.available_commands;
+				self.session.commands = commands(u.available_commands);
 				return Effect::Commands;
 			},
 			acp::SessionUpdate::CurrentModeUpdate(u) => {
@@ -991,7 +1042,7 @@ impl Transcript {
 					.cost
 					.map(|c| Cost { amount: c.amount, currency: c.currency });
 				if let Some(limit) = RateLimit::from_meta(u.meta.as_ref()) {
-					self.session.rate_limit = Some(limit);
+					self.session.limits.update(limit);
 				}
 				if let (Some(index), Some(cost)) = (self.live, cost.as_ref()) {
 					let spent = cost.amount - self.cost_at_start.unwrap_or(0.0);
@@ -1076,8 +1127,22 @@ impl Transcript {
 		} else {
 			ToolStatus::Error
 		};
+		let finished = turn.status == TurnStatus::Done;
 		let indices: Vec<usize> = segments.into_iter().chain([index]).collect();
-		let spared = self.subagent_calls(&indices);
+		let mut spared = self.subagent_calls(&indices);
+		// An explicitly asynchronous invocation can keep sending tool updates
+		// after the reply. Ordinary calls must still settle with their turn.
+		if !cancelled && finished {
+			for job in self.jobs() {
+				if job.raw_input.as_ref().and_then(|i| i.get("run_in_background")).and_then(Value::as_bool) == Some(true) {
+					spared.insert(job.id.clone());
+				}
+			}
+		}
+		let tools = &self.tools;
+		self.jobs.retain(|id| {
+			spared.contains(id) || tools.get(id).is_some_and(|loc| !indices.contains(&loc.entry))
+		});
 		for index in indices {
 			if let Some(Item { entry: Entry::Turn(turn), rev, .. }) = self.items.get_mut(index) {
 				*rev += 1;
@@ -1090,7 +1155,8 @@ impl Transcript {
 	/// it started, ends cancelled with the calls nested under it.
 	pub fn agent_gone(&mut self, now: u64) {
 		let indices: Vec<usize> = (0..self.items.len()).collect();
-		let calls = self.subagent_calls(&indices);
+		let mut calls = self.subagent_calls(&indices);
+		calls.extend(self.jobs.drain(..));
 		for item in &mut self.items {
 			let Entry::Turn(turn) = &mut item.entry else {
 				continue;
@@ -1216,21 +1282,18 @@ impl Transcript {
 
 	/// The text of the newest turn that has any (`/copy`).
 	pub fn last_assistant_text(&self) -> Option<String> {
-		self.items.iter().rev().find_map(|item| {
-			let Entry::Turn(turn) = &item.entry else {
-				return None;
-			};
-			let text = turn
-				.blocks
-				.iter()
-				.filter_map(|b| match b {
-					Block::Text(t, _) if !t.trim().is_empty() => Some(t.trim()),
-					_ => None,
-				})
-				.collect::<Vec<_>>()
-				.join("\n\n");
-			(!text.is_empty()).then_some(text)
+		self.items.iter().rev().find_map(|item| match &item.entry {
+			Entry::Turn(turn) => turn_text(turn),
+			_ => None,
 		})
+	}
+
+	/// The text of the turn entry with id `id` (a turn footer's Copy).
+	pub fn reply_text(&self, id: u64) -> Option<String> {
+		match &self.items.iter().find(|item| item.id == id)?.entry {
+			Entry::Turn(turn) => turn_text(turn),
+			_ => None,
+		}
 	}
 
 	/// The title of tool call `tool_call_id`, when it is known and has one.
@@ -1438,6 +1501,7 @@ impl Transcript {
 		let Entry::Turn(turn) = &mut item.entry else {
 			unreachable!("turn_index returns a turn");
 		};
+		turn.first.get_or_insert(now);
 		f(turn, index)
 	}
 
@@ -1915,12 +1979,89 @@ fn settle(turn: &mut Turn, unsettled: ToolStatus, spared: &HashSet<String>, now:
 	turn.nested.iter_mut().for_each(settle_tool);
 }
 
+/// A turn's text blocks, trimmed, one paragraph each; `None` without any.
+fn turn_text(turn: &Turn) -> Option<String> {
+	let text = turn
+		.blocks
+		.iter()
+		.filter_map(|b| match b {
+			Block::Text(t, _) if !t.trim().is_empty() => Some(t.trim()),
+			_ => None,
+		})
+		.collect::<Vec<_>>()
+		.join("\n\n");
+	(!text.is_empty()).then_some(text)
+}
+
+/// ClaudeKit advertises the same skill as both `ck:name` and `ck-name`.
+/// Prefer the namespaced spelling only if it exists. Carry flags from both
+/// descriptions into the argument hint before reducing each to one line.
+fn commands(mut commands: Vec<acp::AvailableCommand>) -> Vec<acp::AvailableCommand> {
+	let mut aliases = HashMap::new();
+	for c in &commands {
+		if let Some(name) = c.name.strip_prefix("ck:") {
+			aliases.insert(name.to_owned(), String::new());
+		}
+	}
+	commands.retain(|c| {
+		if let Some(alias) = c.name.strip_prefix("ck-").and_then(|n| aliases.get_mut(n)) {
+			alias.clone_from(&c.description);
+			return false;
+		}
+		true
+	});
+	for command in &mut commands {
+		let other = command.name.strip_prefix("ck:").and_then(|n| aliases.get(n));
+		let description = &mut command.description;
+		if description.trim().is_empty() && let Some(alias) = other {
+			description.clone_from(alias);
+		}
+		let mut hint = match &command.input {
+			Some(acp::AvailableCommandInput::Unstructured(input)) => {
+				input.hint.split_whitespace().collect::<Vec<_>>().join(" ")
+			},
+			None => String::new(),
+			_ => continue,
+		};
+		let mut flags = Vec::new();
+		for text in std::iter::once(description.as_str()).chain(other.map(String::as_str)) {
+			for word in text.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_')) {
+				if let Some(flag) = word.strip_prefix("--")
+					&& flag.starts_with(|c: char| c.is_ascii_alphabetic())
+					&& !flags.contains(&word)
+					&& !hint.split_whitespace().any(|w| w == word)
+				{
+					flags.push(word);
+				}
+			}
+		}
+		for flag in flags {
+			if !hint.is_empty() {
+				hint.push(' ');
+			}
+			hint.push_str(flag);
+		}
+		if !hint.is_empty() {
+			command.input = Some(acp::AvailableCommandInput::Unstructured(
+				acp::UnstructuredCommandInput::new(hint),
+			));
+		}
+		let line = description.trim().lines().next().unwrap_or_default().trim_end();
+		if line.len() != description.len() {
+			*description = line.to_owned();
+		}
+	}
+	commands
+}
+
 /// The tokens of a turn from its quota, when its `usage` had none.
 fn quota_tokens(quota: &Quota) -> Option<Tokens> {
 	(quota.total > 0).then_some(Tokens {
-		total:  quota.total,
-		input:  quota.input,
-		output: quota.output,
+		total:       quota.total,
+		input:       quota.input,
+		output:      quota.output,
+		cache_read:  quota.cached,
+		cache_write: 0,
 	})
 }
 
@@ -2016,6 +2157,8 @@ fn tokens(usage: Option<&Value>) -> Option<Tokens> {
 	let n = |k: &str| usage.get(k).and_then(Value::as_u64);
 	let input = n("inputTokens").unwrap_or(0);
 	let output = n("outputTokens").unwrap_or(0);
-	let total = n("totalTokens").unwrap_or(input + output);
-	(total > 0).then_some(Tokens { total, input, output })
+	let cache_read = n("cachedReadTokens").unwrap_or(0);
+	let cache_write = n("cachedWriteTokens").unwrap_or(0);
+	let total = n("totalTokens").unwrap_or(input + output + cache_read + cache_write);
+	(total > 0).then_some(Tokens { total, input, output, cache_read, cache_write })
 }

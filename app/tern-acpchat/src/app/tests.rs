@@ -19,7 +19,9 @@ use super::{
 	},
 	render::{legacy_current, placeholder},
 	requests::{Cancel, Scope, Sheet, withdrawn_error},
-	session::{config_pick, legacy_find, list_request, mcp_for, merge_meta, place_of, usable_dirs},
+	session::{
+		config_pick, legacy_find, list_request, mcp_for, merge_meta, place_of, saved_model, usable_dirs,
+	},
 	sign_in::{AuthNeed, auth_need, merge_methods},
 	*,
 };
@@ -397,6 +399,29 @@ fn launch_options_pick_config_values_by_id_then_name() {
 }
 
 #[test]
+fn saved_antigravity_model_resolves_orchestrators_and_separate_effort() {
+	let dir = tempfile::tempdir().expect("home");
+	let folder = dir.path().join(".gemini/antigravity-cli");
+	std::fs::create_dir_all(&folder).expect("settings folder");
+	let path = folder.join("settings.json");
+	std::fs::write(&path, r#"{"model":" Orchestrator (Neon) ","other":true}"#).expect("settings");
+	let saved = crate::agy::default_model(dir.path()).expect("model");
+	let config: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
+		{"id":"model","name":"Model","category":"model","type":"select","currentValue":"neon",
+		"options":[{"value":"neon","name":"Gemini Neon"},{"value":"orch","name":"Orchestrator (Neon)"}]},
+		{"id":"level","name":"Effort","category":"thought_level","type":"select","currentValue":"low",
+		"options":[{"value":"xhigh","name":"Extra"},{"value":"low","name":"Low"}]}
+	])).expect("options");
+	let pick = |s: &str| saved_model(&config, None, s);
+	assert!(matches!(pick(&saved), Some((crate::overlay::ModelChoice::Config(_, id), None)) if &*id.0 == "orch"));
+	assert!(matches!(pick("Gemini Neon (XHigh)"), Some((_, Some(id))) if &*id.0 == "xhigh"));
+	assert!(pick("Gemini Neon (Low)").is_none());
+	assert!(pick("Retired").is_none());
+	std::fs::write(path, "{").expect("incomplete settings");
+	assert!(crate::agy::default_model(dir.path()).is_none());
+}
+
+#[test]
 fn legacy_models_match_by_id_then_name_and_show_by_name() {
 	let models = legacy::Models::from_response(&json!({
 		"sessionId": "s",
@@ -457,7 +482,7 @@ fn a_custom_agent_without_a_name_takes_the_advertised_one() {
 
 #[test]
 fn a_refused_steer_keeps_its_own_images() {
-	let image = crate::composer::Attachment { data: vec![1, 2], mime: "image/png".to_owned() };
+	let image = crate::composer::Attachment::new(vec![1, 2], "image/png".to_owned());
 	let prompt = Queued { attachments: vec![image.clone()], ..queued("look") };
 	let mut queue = vec![queued("later")];
 	Steer { prompt, images: 1, before: 0 }.requeue(&mut queue);

@@ -252,6 +252,10 @@ pub struct Tokens {
 	pub input:  u64,
 	/// Output tokens.
 	pub output: u64,
+	/// Prompt tokens read from the cache (`cachedReadTokens`).
+	pub cache_read: u64,
+	/// Prompt tokens written to the cache (`cachedWriteTokens`).
+	pub cache_write: u64,
 }
 
 /// A failed prompt request.
@@ -278,6 +282,8 @@ pub struct Turn {
 	pub started:     u64,
 	/// How long it ran, once ended (ms).
 	pub took:        Option<u64>,
+	/// When the agent first sent anything for it (wall-clock ms).
+	pub first:       Option<u64>,
 	/// Its tokens, when the agent reported them.
 	pub usage:       Option<Tokens>,
 	/// What it cost, when the session's cost moved during it.
@@ -309,6 +315,7 @@ impl Turn {
 			status,
 			started: now,
 			took: None,
+			first: None,
 			usage: None,
 			cost: None,
 			warning: None,

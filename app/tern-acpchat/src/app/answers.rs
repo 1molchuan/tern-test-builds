@@ -118,12 +118,23 @@ impl App {
 						self.transcript.start_session(keep);
 						ui.raw(&osc::title(self.name()));
 					}
-					self.adopt(ui, r.session_id, r.modes, r.config_options);
+					let agent = &self.launch.agent;
+					let default = if agent.id == "agy"
+						&& agent.source == Source::BuiltIn
+						&& (self.session.started || self.launch.model.is_none())
+					{
+						std::env::home_dir()
+							.filter(|home| home.is_absolute())
+							.and_then(|home| crate::agy::default_model(&home))
+					} else {
+						None
+					};
+					self.adopt(ui, r.session_id, r.modes, r.config_options, default.as_deref());
 				},
 				Err(err) => self.malformed("session/new", &err),
 			},
 			Pending::Load(id) => match serde_json::from_value::<acp::LoadSessionResponse>(result) {
-				Ok(r) => self.adopt(ui, id, r.modes, r.config_options),
+				Ok(r) => self.adopt(ui, id, r.modes, r.config_options, None),
 				Err(err) => self.malformed("session/load", &err),
 			},
 			Pending::Resume(id) => {
@@ -137,7 +148,7 @@ impl App {
 								agent = self.name()
 							),
 						);
-						self.adopt(ui, id, r.modes, r.config_options);
+						self.adopt(ui, id, r.modes, r.config_options, None);
 					},
 					Err(err) => self.malformed("session/resume", &err),
 				}
@@ -146,7 +157,7 @@ impl App {
 				Ok(r) if self.agent.caps().is_some_and(|c| c.load_session) => self.reopen(r.session_id),
 				Ok(r) => {
 					self.transcript.forget_rewind_context();
-					self.adopt(ui, r.session_id, r.modes, r.config_options);
+					self.adopt(ui, r.session_id, r.modes, r.config_options, None);
 				},
 				Err(err) => self.malformed("session/fork", &err),
 			},

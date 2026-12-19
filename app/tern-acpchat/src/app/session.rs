@@ -142,6 +142,31 @@ pub(super) fn config_pick(
 	Some((option.id.clone(), hit.value.clone(), hit.value == select.current_value))
 }
 
+/// Resolve an Antigravity selection against this session, not a hardcoded
+/// model catalog. Newer agents split `Gemini … (High)` into two options;
+/// an exact match (including `Orchestrator (Neon)`) always wins.
+pub(super) fn saved_model(
+	config: &[acp::SessionConfigOption],
+	legacy: Option<&legacy::Models>,
+	saved: &str,
+) -> Option<(overlay::ModelChoice, Option<acp::SessionConfigValueId>)> {
+	use acp::SessionConfigOptionCategory::{Model, ThoughtLevel};
+	if let Some((id, value, current)) = config_pick(config, &Model, saved) {
+		return (!current).then_some((overlay::ModelChoice::Config(id, value), None));
+	}
+	let old = legacy.and_then(|models| legacy_find(models, saved));
+	let label = old.map_or(saved, |m| m.name.as_str());
+	if let Some((name, level)) = label.strip_suffix(')').and_then(|s| s.rsplit_once(" ("))
+		.or_else(|| saved.rsplit_once('-'))
+		&& let Some((id, value, current)) = config_pick(config, &Model, name)
+		&& let Some((_, effort, same)) = config_pick(config, &ThoughtLevel, &level.to_ascii_lowercase())
+	{
+		return (!(current && same)).then_some((overlay::ModelChoice::Config(id, value), Some(effort)));
+	}
+	let old = old?;
+	(old.id != legacy?.current).then(|| (overlay::ModelChoice::Legacy(old.id.clone()), None))
+}
+
 /// The legacy model matching `model` by id, else by name
 /// (case-insensitively).
 pub(super) fn legacy_find<'a>(
@@ -429,6 +454,7 @@ impl App {
 		id: acp::SessionId,
 		modes: Option<acp::SessionModeState>,
 		config: Option<Vec<acp::SessionConfigOption>>,
+		default_model: Option<&str>,
 	) {
 		ui.raw(&osc::session(&self.launch.agent.id, &id.0));
 		// A load already reset the transcript before its replay. A new
@@ -470,6 +496,14 @@ impl App {
 		self.session.id = Some(id);
 		self.sign_in.signed_out = false;
 		self.index_session(None);
+		if let Some(saved) = default_model
+			&& let Some((model, effort)) =
+				saved_model(&self.transcript.session.config, self.session.legacy.as_ref(), saved)
+		{
+			// A launch override has precedence over the CLI's stored level.
+			let effort = effort.filter(|_| self.session.started || self.launch.effort.is_none());
+			self.switch_model(model, effort);
+		}
 		if !self.session.started {
 			self.session.started = true;
 			if let Some(model) = self.launch.model.clone() {

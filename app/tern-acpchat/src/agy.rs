@@ -23,6 +23,19 @@ const POLL: Duration = Duration::from_millis(500);
 const DISCOVERY: u8 = 30;
 const SETTLE: u8 = 10;
 
+/// The CLI's saved selection can be an ACP id or a display name, including
+/// a thinking level. Absence or a malformed file leaves the agent in charge.
+pub(crate) fn default_model(home: &Path) -> Option<String> {
+	#[derive(Deserialize)]
+	struct Settings {
+		model: String,
+	}
+	let bytes = std::fs::read(home.join(".gemini/antigravity-cli/settings.json")).ok()?;
+	let settings: Settings = serde_json::from_slice(&bytes).ok()?;
+	let model = settings.model.trim();
+	(!model.is_empty()).then(|| model.to_owned())
+}
+
 /// One batch of new records and the child's current state (`Pending` if
 /// unavailable).
 pub struct Update {

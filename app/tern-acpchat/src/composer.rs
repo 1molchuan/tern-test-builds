@@ -27,6 +27,34 @@ pub struct Attachment {
 	pub data: Vec<u8>,
 	/// Its MIME type (`image/png`).
 	pub mime: String,
+	/// Its thumbnail in Tern, uploaded once on paste; it stays with the image
+	/// while it queues or comes back to the draft.
+	pub preview: Option<Preview>,
+}
+
+/// A pasted image as Tern holds it for the composer's chip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preview {
+	/// The blob id Tern draws (and zooms) it from.
+	pub blob: String,
+	/// Its size in pixels, when its header says.
+	pub size: Option<(u32, u32)>,
+}
+
+impl Attachment {
+	/// `data` of type `mime`, not yet previewed.
+	pub const fn new(data: Vec<u8>, mime: String) -> Self {
+		Self { data, mime, preview: None }
+	}
+
+	/// Uploads the image to Tern for its chip; the bytes the agent gets stay
+	/// as pasted. An upload that fails leaves the plain pill.
+	pub fn upload_preview(&mut self, upload: impl FnOnce(Vec<u8>, &str) -> Option<String>) {
+		if let Some(blob) = upload(self.data.clone(), &self.mime) {
+			let size = stencil_image::info(&self.data).ok().map(|i| (i.width, i.height));
+			self.preview = Some(Preview { blob, size });
+		}
+	}
 }
 
 /// What a key asked for.

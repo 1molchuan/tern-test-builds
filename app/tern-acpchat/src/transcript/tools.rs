@@ -108,6 +108,7 @@ impl Transcript {
 		}
 		let threads = receiver_threads(&tool);
 		self.place(tool, parent, now);
+		self.track_job(&id);
 		self.claim_threads(&id, threads);
 	}
 
@@ -170,6 +171,7 @@ impl Transcript {
 			}
 			receiver_threads(tool)
 		});
+		self.track_job(&id);
 		if let Some(threads) = threads {
 			self.claim_threads(&id, threads);
 		}

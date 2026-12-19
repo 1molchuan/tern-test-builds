@@ -136,6 +136,9 @@ impl App {
 						None
 					};
 				let effect = self.transcript.apply(note.update, now, &mut blob);
+				if effect == transcript::Effect::Commands {
+					self.draft.completion.commands_changed();
+				}
 				if let Some(id) = agy_call
 					&& let Some(call) = self.transcript.agy_launch(&id.0)
 				{
@@ -194,7 +197,12 @@ impl App {
 			Event::CancelRequest { id } => self.withdrawn(&id),
 			Event::Request { id, method, params } => self.agent_request(ui, id, &method, &params),
 			Event::Notification { method, params } => self.agent_notification(ui, &method, &params),
-			Event::AuthStatus(status) => self.sign_in.account = Some(status),
+			Event::AuthStatus(status) => {
+				if self.sign_in.account.as_ref().is_some_and(|old| *old != status) {
+					self.transcript.session.limits = transcript::Limits::default();
+				}
+				self.sign_in.account = Some(status);
+			},
 			Event::Subagent { session_id, update } => {
 				let owner = owner(&session_id, self.session.id.as_ref(), self.session.opening.as_ref());
 				self.transcript.subagent(owner, update, now_ms());

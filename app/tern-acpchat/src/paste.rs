@@ -205,7 +205,7 @@ impl Paste {
 					return vec![PasteStep::Text(text)];
 				}
 				let mime = sniff_picture(&data).unwrap_or(kind).mime().to_owned();
-				vec![PasteStep::Image(Attachment { data, mime })]
+				vec![PasteStep::Image(Attachment::new(data, mime))]
 			},
 		}
 	}
@@ -232,10 +232,10 @@ mod tests {
 		)]);
 		let gif = b"GIF89a\x01\0\x01\0";
 		paste.feed(format!("type=read:status=DATA:mime={key};{}", STANDARD.encode(gif)).as_bytes());
-		assert_eq!(paste.feed(b"type=read:status=DONE"), [PasteStep::Image(Attachment {
-			data: gif.to_vec(),
-			mime: FileType::Gif.mime().to_owned(),
-		})]);
+		assert_eq!(paste.feed(b"type=read:status=DONE"), [PasteStep::Image(Attachment::new(
+			gif.to_vec(),
+			FileType::Gif.mime().to_owned(),
+		))]);
 	}
 
 	/// The packets Tern sends for a paste offering text and a PNG.
@@ -269,9 +269,6 @@ mod tests {
 			.iter()
 			.flat_map(|p| paste.feed(p.as_bytes()))
 			.collect();
-		assert_eq!(steps, [PasteStep::Image(Attachment {
-			data: b"\x89PNG".to_vec(),
-			mime: "image/png".into(),
-		})]);
+		assert_eq!(steps, [PasteStep::Image(Attachment::new(b"\x89PNG".to_vec(), "image/png".into()))]);
 	}
 }

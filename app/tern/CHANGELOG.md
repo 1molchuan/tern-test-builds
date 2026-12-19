@@ -35,6 +35,13 @@ versions (`src/changelog.rs`).
 
 - Carly and plugins can open Report issue or feature request with the text filled in, or send it when you ask
 
+#### omp & agent chats
+
+- Agent chats show running commands above the composer with their elapsed time; commands started in the background stay listed until they finish
+- Agent chats show the five-hour and weekly plan limits the agent reports, and a pasted image shows its thumbnail and size
+- A finished reply in agent chats has Copy, output speed, the time it finished, and cache use and time to first output on hover
+- Antigravity chats start new sessions on the model saved in its settings, offer a settings button for extras such as Planner and Worker, and list skill commands without duplicates
+
 ### Changed
 
 - Scrolling long lists, documents and transcripts takes a fraction of the CPU it did

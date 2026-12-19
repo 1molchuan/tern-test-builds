@@ -97,17 +97,17 @@ pub fn build(
 	let typed = paths.iter().filter_map(|(path, kind)| {
 		let mime = kind.mime();
 		if !images_ok {
-			return Some(Attachment { data: Vec::new(), mime: mime.to_owned() });
+			return Some(Attachment::new(Vec::new(), mime.to_owned()));
 		}
 		match fs::read(path) {
-			Ok(data) => Some(Attachment { data, mime: mime.to_owned() }),
+			Ok(data) => Some(Attachment::new(data, mime.to_owned())),
 			Err(error) => {
 				tracing::debug!(%error, path = %path.display(), "a typed image is unreadable");
 				None
 			},
 		}
 	});
-	for Attachment { data, mime } in typed.chain(attachments) {
+	for Attachment { data, mime, .. } in typed.chain(attachments) {
 		if images_ok {
 			let image = ImageContent::new(STANDARD.encode(data), mime);
 			prompt.blocks.push(ContentBlock::Image(image));
@@ -267,7 +267,7 @@ mod tests {
 			root.join("vector.svg").display(),
 			root.join("photo.tiff").display()
 		);
-		let pasted = Attachment { data: b"gif".to_vec(), mime: "image/gif".into() };
+		let pasted = Attachment::new(b"gif".to_vec(), "image/gif".into());
 		let caps = acp::PromptCapabilities::new().image(true);
 		let prompt = build(&text, &root, vec![pasted.clone()], &caps);
 

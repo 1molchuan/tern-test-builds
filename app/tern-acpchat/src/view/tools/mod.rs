@@ -380,7 +380,7 @@ fn input_value<'a>(tool: &'a Tool, key: &str) -> Option<&'a Value> {
 }
 
 /// A non-empty string field of the call's raw input.
-fn input<'a>(tool: &'a Tool, key: &str) -> Option<&'a str> {
+pub(super) fn input<'a>(tool: &'a Tool, key: &str) -> Option<&'a str> {
 	input_value(tool, key)?.as_str().filter(|s| !s.is_empty())
 }
 

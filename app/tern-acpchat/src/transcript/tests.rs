@@ -1238,8 +1238,71 @@ fn the_quota_feeds_the_usage_title() {
 	assert_eq!(
 		footer[0].props()["title"],
 		"This turn: 2.0s · 9,540 tokens (1,200 in · 8,000 cached · 340 out)\nclaude-sonnet-4-5: \
-		 9,000 tokens\nclaude-haiku-4-5: 540 tokens"
+		 9,000 tokens\nclaude-haiku-4-5: 540 tokens\nCache: 8,000 read · 0 written · 87% hit"
 	);
+}
+
+#[test]
+fn skill_commands_lose_their_dash_twins_and_keep_one_line_with_flag_hints() {
+	let mut t = Transcript::new();
+	apply(
+		&mut t,
+		json!({"sessionUpdate": "available_commands_update", "availableCommands": [
+			{"name": "ck:cook", "description": "Cook a feature end to end.\n\nUse --fast to skip review, --tdd for tests first."},
+			{"name": "ck-cook", "description": "Cook (legacy alias) --interactive"},
+			{"name": "ck-plan", "description": "Plan only"},
+			{"name": "review", "description": "Review --staged changes", "input": {"hint": "file  to review"}},
+		]}),
+		1_000,
+	);
+	let commands: Vec<_> = t
+		.session
+		.commands
+		.iter()
+		.map(|c| {
+			let hint = match &c.input {
+				Some(acp::AvailableCommandInput::Unstructured(i)) => i.hint.clone(),
+				_ => String::new(),
+			};
+			(c.name.as_str(), c.description.as_str(), hint)
+		})
+		.collect();
+	assert_eq!(commands, [
+		("ck:cook", "Cook a feature end to end.", "--fast --tdd --interactive".to_owned()),
+		("ck-plan", "Plan only", String::new()),
+		("review", "Review --staged changes", "file to review --staged".to_owned()),
+	]);
+}
+
+#[test]
+fn a_finished_turns_footer_copies_and_tells_rate_cache_and_first_output() {
+	let mut t = Transcript::new();
+	t.submit("go", 0, 1_000);
+	apply(&mut t, said("Done."), 1_500);
+	t.end_turn(
+		End::Response(json!({"stopReason": "end_turn", "usage": {"inputTokens": 100,
+			"outputTokens": 200, "cachedReadTokens": 300, "cachedWriteTokens": 100,
+			"totalTokens": 700}})),
+		3_500,
+	);
+	let done = turn(&t, 1);
+	let usage = done.usage.expect("tokens");
+	assert_eq!((usage.cache_read, usage.cache_write, done.first), (300, 100, Some(1_500)));
+	let nodes = render(&t);
+	let footer = with_role_in(&nodes, "omp.turn.usage");
+	let title = footer[0].props()["title"].as_str().expect("title");
+	assert!(title.ends_with("\nCache: 300 read · 100 written · 60% hit\nFirst output after 500ms"), "{title}");
+	let text = with_role(footer[0], "omp.turn.usage")[0]
+		.child_nodes()
+		.iter()
+		.find(|n| n.props().get("key").and_then(Value::as_str) == Some("text"))
+		.and_then(|n| n.props()["text"].as_str())
+		.expect("the line");
+	// 200 tokens over the 2s after the first output.
+	assert!(text.contains(" · 100.0 tok/s · "), "{text}");
+	let copy = with_role(footer[0], "omp.turn.copy");
+	assert_eq!(copy[0].props()["actions"]["click"], "copy-answer");
+	assert_eq!(t.reply_text(t.items()[1].id).as_deref(), Some("Done."));
 }
 
 #[test]
@@ -1260,16 +1323,20 @@ fn a_rate_limit_stays_until_another_replaces_it() {
 		),
 	);
 	assert_eq!(effect, Effect::Usage);
-	let limit = t.session.rate_limit.clone().expect("the limit");
+	let limit = t.session.limits.five_hour.clone().expect("the limit");
 	assert_eq!(limit.status, LimitStatus::Warning);
 	assert_eq!(limit.window.as_deref(), Some("five_hour"));
 	assert_eq!(limit.utilization, Some(0.82));
 	assert_eq!(limit.resets_at, Some(1_767_225_600));
 	usage(&mut t, None);
 	usage(&mut t, Some(json!({"_claude/model": "claude-sonnet-4-5"})));
-	assert_eq!(t.session.rate_limit.as_ref(), Some(&limit), "updates without one keep it");
+	usage(&mut t, Some(json!({"_claude/rateLimit": {
+		"status":"allowed","rateLimitType":"seven_day","utilization":0.08
+	}})));
+	assert_eq!(t.session.limits.seven_day.as_ref().and_then(|l| l.utilization), Some(0.08));
+	assert_eq!(t.session.limits.five_hour.as_ref(), Some(&limit), "independent windows");
 	usage(&mut t, Some(json!({"_claude/rateLimit": {"status": "rejected"}})));
-	assert_eq!(t.session.rate_limit.as_ref().map(|l| l.status), Some(LimitStatus::Rejected));
+	assert_eq!(t.session.limits.other.as_ref().map(|l| l.status), Some(LimitStatus::Rejected));
 }
 
 #[test]

@@ -150,7 +150,6 @@ impl App {
 					.as_ref()
 					.map(|s| s.prompt.text.as_str()),
 				account: self.sign_in.account.as_ref(),
-				limit: self.transcript.session.rate_limit.as_ref(),
 				transcript: &self.transcript,
 				tray: ui.tern.caps().has_feature("tray"),
 				child,
