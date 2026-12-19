@@ -16,16 +16,18 @@
 //!   by the pipeline bound at replay; a frame's few hundred calls replay in
 //!   microseconds. Recorders return empty storage to the device for reuse.
 //!   Direct3D 11 keeps what submitted work reads.
-//! - **Streams and writes never take the context lock**: its holder may wait in
-//!   the driver for the GPU for seconds (a fence signal or a flush behind a
-//!   busy GPU), and the caller is often the UI thread. A stream write fills
-//!   reusable CPU memory of the stream's own, which the first replay binding
-//!   the stream afterwards uploads: with `Map(WRITE_DISCARD)` for uniforms
-//!   where constant buffers can be offset (and on WARP for storage, if it can
-//!   create, view and map a dynamic raw buffer), else `UpdateSubresource` into
-//!   a default buffer. Texture and buffer writes copy their bytes into a queue
-//!   that whoever next locks the context for a submission, wait or readback
-//!   applies first, in the order they were made.
+//! - **Streams and ordinary writes avoid the context lock**: its holder can
+//!   wait in the driver for the GPU for seconds (a fence signal or a flush
+//!   behind a busy GPU), and the caller is often the UI thread. A stream write
+//!   fills reusable CPU memory of the stream's own, which the first replay
+//!   binding the stream afterwards uploads: with `Map(WRITE_DISCARD)` for
+//!   uniforms where constant buffers can be offset (and on WARP for storage, if
+//!   it can create, view and map a dynamic raw buffer), else
+//!   `UpdateSubresource` into a default buffer. A failed map skips dependent
+//!   draws and leaves the bytes for the next bind. Texture and buffer writes
+//!   stage in a bounded queue drained in order before submission, wait or
+//!   readback. Pressure schedules a drain even without a frame; only when
+//!   staging is exhausted does the writer take the context itself.
 //! - **Bindings** keep their group's resources in the entries' order with their
 //!   register relative to the group's base registers; binding them adds the
 //!   bases the current pipeline's layout gives the group ([`hlsl::Registers`]).
@@ -59,8 +61,7 @@
 //!   Completed timestamps are read after either wait. Every submission signals
 //!   the fence (or ends an event query) too, and one that finds 16 submissions
 //!   still in flight waits for the oldest first: presents are paced by the
-//!   swapchain, but nothing else would bound the work submitted without one,
-//!   since streams and writes never wait for the GPU.
+//!   swapchain, but nothing else would bound the work submitted without one.
 //! - **Readback** on WARP reuses one bounded staging texture for reads of the
 //!   same format and size.
 //! - **Device removal**, from whatever call reports it, marks the device lost

@@ -47,8 +47,7 @@ static NO_VIEWS: [Option<ID3D11ShaderResourceView>; 128] = [const { None }; 128]
 /// ([`Immediate::backlog`]). Presents are paced by the swapchain's frame
 /// latency; this bounds the work submitted without one (passes submitted
 /// ahead of a present, frames that wait for no drawable, a window whose
-/// waitable stopped answering), which nothing else holds back: streams and
-/// writes never wait for the GPU.
+/// waitable stopped answering, and pressure drains of pending writes).
 const BACKLOG: usize = 16;
 
 /// A group's staged COM pointers, with one mask per shader stage. A slot
@@ -203,6 +202,9 @@ struct State<'a> {
 	vertex:   [Option<(&'a Buffer, u32)>; MAX_VERTEX_BUFFERS],
 	/// Slots to set again before the next draw.
 	dirty:    u8,
+	/// Groups whose latest bind failed to upload. Never draw with the
+	/// previous contents of their registers, even on a later draw.
+	failed:   u8,
 	/// The index buffer.
 	index:    Option<&'a Buffer>,
 	/// Per stage (vertex, fragment): one past the last resource register
@@ -262,7 +264,14 @@ impl Immediate {
 				Command::Scissor(rect) => self.scissor(*rect),
 				Command::Pipeline(pipeline) => self.pipeline(pipeline, &mut state),
 				Command::Bind { group, bindings, offsets } => {
-					self.bind(shared, &mut state, *group, bindings, offsets);
+					let bit = 1_u8 << *group;
+					match self.bind(shared, &mut state, *group, bindings, offsets) {
+						Ok(()) => state.failed &= !bit,
+						Err(error) => {
+							state.failed |= bit;
+							shared.raise("binding group upload", &error);
+						},
+					}
 				},
 				Command::Vertices { slot, buffer, offset } => {
 					if let Some(vertex) = state.vertex.get_mut(*slot as usize) {
@@ -322,8 +331,8 @@ impl Immediate {
 
 	/// Readies a draw that fetches vertices below `vertices` and instances
 	/// below `instances`: the buffer of 0, 1, 2, … reaches as far as its
-	/// pipeline reads it, and the vertex buffers are set. False, with a
-	/// fault raised, when that buffer cannot grow: the draw is skipped.
+	/// pipeline reads it, and the vertex buffers are set. Skip draws whose
+	/// bindings failed or whose index buffer cannot grow.
 	fn ready(
 		&mut self,
 		shared: &Shared,
@@ -334,6 +343,9 @@ impl Immediate {
 		let Some(pipeline) = state.pipeline else {
 			return false;
 		};
+		if state.failed != 0 {
+			return false;
+		}
 		let mut reach = if pipeline.0.vertex_index { vertices } else { 0 };
 		if pipeline.0.instance_index {
 			reach = reach.max(u64::from(instances));
@@ -522,6 +534,10 @@ impl Immediate {
 			if Arc::ptr_eq(&current.0, inner) {
 				return;
 			}
+			// A layout change makes the front rebind every required group.
+			if state.failed != 0 && !Arc::ptr_eq(&current.0.layout.0, &inner.layout.0) {
+				state.failed = 0;
+			}
 			for (slot, (old, new)) in current.0.strides.iter().zip(&inner.strides).enumerate() {
 				if old != new {
 					state.dirty |= 1 << slot;
@@ -623,12 +639,12 @@ impl Immediate {
 		group: u32,
 		bindings: &Bindings,
 		offsets: &[u32; MAX_DYNAMIC],
-	) {
+	) -> windows::core::Result<()> {
 		let Some(pipeline) = state.pipeline else {
-			return;
+			return Ok(());
 		};
 		let Some(bases) = pipeline.0.layout.0.registers.bases.get(group as usize) else {
-			return;
+			return Ok(());
 		};
 		let mut views = RegisterBatch::<{ REGISTERS[1] as usize }>::new();
 		let mut samplers = RegisterBatch::<{ REGISTERS[2] as usize }>::new();
@@ -641,7 +657,7 @@ impl Immediate {
 			// after the draws replayed before (its writer never touches the
 			// context).
 			if let Some(upload) = &bound.upload {
-				upload.flush(shared, &self.context);
+				upload.flush(&self.context)?;
 			}
 			let register = (bases[bound.class as usize] + bound.local) as usize;
 			match &bound.resource {
@@ -657,13 +673,8 @@ impl Immediate {
 						counts[register] = (window.size / 16) as u32;
 						constants.set(register, window.buffer.as_ref(), bound);
 					} else if let Some(shadow) = &window.shadow {
-						if let Err(error) =
-							self.copy_window(shared, register, shadow, offset, window.size)
-						{
-							shared.raise("uniform binding", &error);
-						} else {
-							constants.set(register, self.scratch[register].0.as_ref(), bound);
-						}
+						self.copy_window(shared, register, shadow, offset, window.size)?;
+						constants.set(register, self.scratch[register].0.as_ref(), bound);
 					}
 				},
 				Resource::View(view) => views.set(register, view.as_ref(), bound),
@@ -729,6 +740,7 @@ impl Immediate {
 				}
 			}
 		}
+		Ok(())
 	}
 
 	/// Copies `size` bytes of `shadow` from `offset` into the scratch
@@ -758,7 +770,7 @@ impl Immediate {
 			*scratch = (buffer, size);
 		}
 		let Some(buffer) = &scratch.0 else {
-			return Ok(());
+			return Err(windows::core::Error::from_hresult(E_FAIL));
 		};
 		let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
 		// SAFETY: a dynamic buffer mapped for writing, renamed.

@@ -77,13 +77,12 @@ pub(super) struct Shared {
 	pub adapter: IDXGIAdapter1,
 	/// The factory of `adapter`, which makes swapchains for it.
 	pub factory: IDXGIFactory2,
-	/// The immediate context. Lock it with [`Self::lock`] for work that
-	/// reads resources, so the writes queued meanwhile go first.
+	/// The immediate context. Submissions call [`Self::drain`] on admission;
+	/// waits and readbacks use [`Self::lock`] to drain before accessing it.
 	pub immediate: Mutex<Immediate>,
-	/// Texture and buffer writes made since the immediate context was last
-	/// locked with [`Self::lock`], oldest first. Writers never take the
-	/// context: whoever holds it may be waiting in the driver for the GPU.
-	writes: Mutex<Vec<Write>>,
+	/// Texture and buffer writes waiting for the context. Never wait for the
+	/// context or call the driver while holding this lock.
+	writes: Mutex<Pending>,
 	pub caps: Caps,
 	/// The driver binds windows of constant buffers
 	/// (`*SetConstantBuffers1`).
@@ -142,22 +141,29 @@ impl Shared {
 	/// copies or waits for under the lock follows them.
 	pub(super) fn lock(&self) -> MutexGuard<'_, Immediate> {
 		let mut immediate = self.immediate.lock();
-		let writes = std::mem::take(&mut *self.writes.lock());
-		for write in writes {
-			if self.gone() {
-				break;
-			}
-			if let Err(error) = write.apply(self, &mut immediate) {
-				self.faults.raise(error);
-			}
-		}
+		self.drain(&mut immediate, false);
 		immediate
 	}
 
-	/// Queues `write` for the next [`Self::lock`], which every submission,
-	/// wait and readback takes before touching the context.
-	fn defer(&self, write: Write) {
-		self.writes.lock().push(write);
+	/// Take a batch only *after* locking the context: no other drain or
+	/// submission can overtake it. While the driver works, writers can fill
+	/// one more bounded batch. Only the scheduled job clears its own flag.
+	fn drain(&self, immediate: &mut Immediate, scheduled: bool) -> bool {
+		let mut pending = self.writes.lock();
+		if scheduled {
+			pending.scheduled = false;
+		}
+		pending.held = 0;
+		let writes = std::mem::take(&mut pending.writes);
+		drop(pending);
+		let any = !writes.is_empty();
+		for (write, bytes) in writes {
+			if self.gone() {
+				break;
+			}
+			write.apply(self, immediate, &bytes);
+		}
+		any
 	}
 
 	/// The error of `what` failing with `error`; a removal loses the
@@ -325,53 +331,138 @@ impl Readback {
 	}
 }
 
-/// A texture or buffer write, with its bytes, waiting for the immediate
-/// context ([`Shared::lock`]).
+/// Bound both the copies and what they keep alive. One full 4096-square
+/// RGBA upload (64 MiB each of texels and texture) fits twice. The count
+/// also bounds metadata and driver objects for tiny writes.
+const MAX_HELD: u64 = 256 * 1024 * 1024;
+const MAX_WRITES: usize = 1024;
+
+#[derive(Debug, Default)]
+struct Pending {
+	writes:    Vec<(Write, Vec<u8>)>,
+	/// Copied bytes plus the footprint of each distinct destination.
+	held:      u64,
+	/// One drain queued on the blocking pool or waiting for the context.
+	scheduled: bool,
+}
+
+impl Pending {
+	/// Returns the write untouched if it won't fit. Even a one-texel patch
+	/// can pin a large texture; many patches of one atlas pin it only once.
+	fn push(&mut self, write: Write, bytes: &[u8], budget: u64) -> Result<(), Write> {
+		let mut held = self.held + bytes.len() as u64;
+		let mut count = self.writes.len();
+		let mut first = true;
+		let mut reuse = None;
+		for (index, (old, copy)) in self.writes.iter().enumerate() {
+			if write.same_resource(old) {
+				first = false;
+				if write.covers(old) {
+					held -= copy.len() as u64;
+					count -= 1;
+					if copy.len() == bytes.len() {
+						reuse = Some(index);
+					}
+				}
+			}
+		}
+		if first {
+			held += match &write.target {
+				Target::Texture(texture) => texture.0.retained,
+				Target::Buffer(buffer) => buffer.0.retained,
+			};
+		}
+		if held > budget || count >= MAX_WRITES {
+			return Err(write);
+		}
+		let mut copy = if let Some(index) = reuse {
+			let mut copy = self.writes.remove(index).1;
+			copy.clear();
+			copy
+		} else {
+			let mut copy = Vec::new();
+			if (count == self.writes.len() && self.writes.try_reserve(1).is_err())
+				|| copy.try_reserve_exact(bytes.len()).is_err()
+			{
+				return Err(write);
+			}
+			copy
+		};
+		// No read can intervene in this batch. Append, don't replace in
+		// place: a later partial overlap must still precede the new write.
+		if count < self.writes.len() {
+			self
+				.writes
+				.retain(|(old, _)| !(write.same_resource(old) && write.covers(old)));
+		}
+		copy.extend_from_slice(bytes);
+		self.writes.push((write, copy));
+		self.held = held;
+		Ok(())
+	}
+}
+
 #[derive(Debug)]
-enum Write {
-	Texture {
-		texture:     Texture,
-		subresource: u32,
-		region:      D3D11_BOX,
-		/// Every row of `region`, `stride` bytes apart.
-		texels:      Vec<u8>,
-		stride:      u32,
-	},
-	Buffer {
-		buffer: Buffer,
-		/// Where `bytes` go, in bytes from the buffer's start.
-		offset: usize,
-		bytes:  Vec<u8>,
-	},
+enum Target {
+	Texture(Texture),
+	Buffer(Buffer),
+}
+
+/// One update: the box addresses texels of a subresource or bytes of a
+/// buffer. Its source is copied for staging, borrowed under pressure.
+#[derive(Debug)]
+struct Write {
+	target:      Target,
+	subresource: u32,
+	region:      D3D11_BOX,
+	stride:      u32,
 }
 
 impl Write {
+	fn same_resource(&self, other: &Self) -> bool {
+		match (&self.target, &other.target) {
+			(Target::Texture(a), Target::Texture(b)) => Arc::ptr_eq(&a.0, &b.0),
+			(Target::Buffer(a), Target::Buffer(b)) => Arc::ptr_eq(&a.0, &b.0),
+			_ => false,
+		}
+	}
+
+	/// Whether this replaces all of `other` on the same resource.
+	const fn covers(&self, other: &Self) -> bool {
+		self.subresource == other.subresource
+			&& self.region.left <= other.region.left
+			&& self.region.top <= other.region.top
+			&& self.region.right >= other.region.right
+			&& self.region.bottom >= other.region.bottom
+	}
+
 	/// Writes on the context, whose lock `immediate` is: work replayed
 	/// before keeps what it read, Direct3D 11 orders the write before what
 	/// is replayed after.
-	fn apply(self, shared: &Shared, immediate: &mut Immediate) -> Result<(), Error> {
+	fn apply(self, shared: &Shared, immediate: &mut Immediate, bytes: &[u8]) {
 		use windows::Win32::Graphics::Direct3D11::D3D11_COPY_DISCARD;
 
-		let (buffer, start, bytes) = match self {
-			Self::Texture { texture, subresource, region, texels, stride } => {
+		let Self { target, subresource, region, stride } = self;
+		let buffer = match target {
+			Target::Texture(texture) => {
 				// SAFETY: the region lies in the texture (the front checks it)
-				// and `texels` holds every row of it at `stride`; the call
-				// copies them.
+				// and `bytes` holds every row at `stride`; the call copies them.
 				unsafe {
 					immediate.context.UpdateSubresource(
 						&texture.0.raw,
 						subresource,
 						Some(&raw const region),
-						texels.as_ptr().cast(),
+						bytes.as_ptr().cast(),
 						stride,
 						0,
 					);
 				}
-				return Ok(());
+				return;
 			},
-			Self::Buffer { buffer, offset, bytes } => (buffer, offset, bytes),
+			Target::Buffer(buffer) => buffer,
 		};
-		let end = start + bytes.len();
+		let start = region.left as usize;
+		let end = region.right as usize;
 		let raw = buffer.0.raw.as_ref();
 		if let Some(shadow) = &buffer.0.shadow {
 			let mut shadow = shadow.lock();
@@ -383,19 +474,27 @@ impl Write {
 			{
 				let range = resources::constant_range(start..end);
 				if range.len() <= shadow.len() / 2 {
-					let upload = resources::constant_upload(
+					match resources::constant_upload(
 						shared,
 						&mut immediate.constant_upload,
 						range.len() as u32,
-					)?;
-					Some((upload, range))
+					) {
+						Ok(upload) => Some((upload, range)),
+						Err(_) if shared.gone() => return,
+						Err(error) => {
+							// The scratch buffer is only an optimization. Upload the
+							// full shadow rather than losing this patch on failure.
+							tracing::debug!(%error, "using a full constant buffer update");
+							None
+						},
+					}
 				} else {
 					None
 				}
 			} else {
 				None
 			};
-			shadow[start..end].copy_from_slice(&bytes);
+			shadow[start..end].copy_from_slice(bytes);
 			if let Some(raw) = raw {
 				if let Some((upload, range)) = upload {
 					let offset = range.start as u32;
@@ -437,12 +536,11 @@ impl Write {
 					}
 				}
 			}
-			return Ok(());
+			return;
 		}
 		let Some(raw) = raw else {
-			return Ok(());
+			return;
 		};
-		let region = resources::buffer_region(start as u32, end as u32);
 		// SAFETY: the region lies in the buffer and `bytes` holds it; the
 		// call copies them.
 		unsafe {
@@ -455,7 +553,6 @@ impl Write {
 				0,
 			);
 		}
-		Ok(())
 	}
 }
 
@@ -464,6 +561,55 @@ impl Write {
 pub struct Device(pub(super) Arc<Shared>);
 
 impl Device {
+	/// Normally just copy, without touching the context. At the soft limit,
+	/// schedule a drain even if nobody submits. If staging is exhausted,
+	/// apply the write directly in queue order, without another allocation.
+	fn defer(&self, write: Write, bytes: &[u8]) -> Result<(), Error> {
+		let mut pending = self.0.writes.lock();
+		if let Err(write) = pending.push(write, bytes, MAX_HELD) {
+			drop(pending);
+			self.pressure(Some((write, bytes)));
+			return self.0.live();
+		}
+		if !pending.scheduled
+			&& (pending.held >= MAX_HELD / 4 || pending.writes.len() >= MAX_WRITES / 2)
+		{
+			pending.scheduled = true;
+			drop(pending);
+			let shared = Arc::downgrade(&self.0);
+			if let Err(error) = stencil_thread::blocking::run(stencil_thread::Qos::User, move || {
+				if let Some(shared) = shared.upgrade() {
+					Self(shared).pressure(None);
+				}
+			}) {
+				// The batch is still queued and subject to the hard limit.
+				self.0.writes.lock().scheduled = false;
+				tracing::debug!(%error, "could not schedule a Direct3D upload");
+			}
+		}
+		Ok(())
+	}
+
+	/// A pressure drain is a submission too: flush it even without a frame,
+	/// and subject it to the same bound on work outstanding on the GPU.
+	fn pressure(&self, direct: Option<(Write, &[u8])>) {
+		let shared = &*self.0;
+		let mut immediate = self.throttle();
+		let any = shared.drain(&mut immediate, direct.is_none());
+		if shared.gone() || (!any && direct.is_none()) {
+			return;
+		}
+		if let Some((write, bytes)) = direct {
+			write.apply(shared, &mut immediate, bytes);
+			if shared.gone() {
+				return;
+			}
+		}
+		immediate.mark_submission(shared);
+		// SAFETY: the context lock covers the writes, their marker and flush.
+		unsafe { immediate.context.Flush() };
+	}
+
 	/// Replays `commands` and presents `present`, under the context's lock,
 	/// once the GPU is close enough behind ([`Self::throttle`]).
 	fn run(
@@ -472,9 +618,9 @@ impl Device {
 		present: Option<Drawable>,
 	) -> Result<(), Error> {
 		let shared = &*self.0;
-		self.throttle();
-		let mut guard = shared.lock();
+		let mut guard = self.throttle();
 		let immediate = &mut *guard;
+		shared.drain(immediate, false);
 		if shared.gone() {
 			return Ok(());
 		}
@@ -543,30 +689,33 @@ impl Device {
 	/// ([`Immediate::backlog`]): for a fence without the context's lock, for
 	/// an event query polling it under the lock. A failed fence wait gives
 	/// the fence up for event queries, as [`backend::Device::wait`] does.
-	fn throttle(&self) {
+	/// Keep the lock on admission so two submitters cannot take the last
+	/// slot between checking the backlog and recording their work.
+	fn throttle(&self) -> MutexGuard<'_, Immediate> {
 		let shared = &*self.0;
 		loop {
-			let backlog = {
-				let mut immediate = shared.immediate.lock();
-				if shared.gone() {
-					return;
-				}
-				immediate.backlog()
-			};
-			match backlog {
-				Backlog::Clear => return,
+			let mut immediate = shared.immediate.lock();
+			if shared.gone() {
+				return immediate;
+			}
+			match immediate.backlog() {
+				Backlog::Clear => return immediate,
 				Backlog::Fence(point) => {
+					drop(immediate);
 					if let Err(error) = point.wait() {
 						let mut immediate = shared.immediate.lock();
 						immediate.disable_fence();
 						if REMOVALS.iter().any(|(removal, _)| *removal == error.code()) {
 							shared.lose();
-							return;
+							return immediate;
 						}
 						tracing::debug!(%error, "D3D11 fence wait failed; using event queries");
 					}
 				},
-				Backlog::Query => std::thread::sleep(Duration::from_micros(250)),
+				Backlog::Query => {
+					drop(immediate);
+					std::thread::sleep(Duration::from_micros(250));
+				},
 			}
 		}
 	}
@@ -648,14 +797,13 @@ impl backend::Device<Direct3D11> for Device {
 			bottom: to.at[1] + height,
 			back:   1,
 		};
-		self.0.defer(Write::Texture {
-			texture: texture.clone(),
+		let write = Write {
+			target: Target::Texture(texture.clone()),
 			subresource: texture.subresource(to.mip, to.layer),
 			region,
-			texels: texels[..needed as usize].to_vec(),
 			stride: to.stride,
-		});
-		Ok(())
+		};
+		self.defer(write, &texels[..needed as usize])
 	}
 
 	fn write_buffer(&self, buffer: &Buffer, offset: u64, bytes: &[u8]) -> Result<(), Error> {
@@ -674,14 +822,13 @@ impl backend::Device<Direct3D11> for Device {
 		if let Some(max) = &buffer.0.max_index {
 			max.fetch_max(resources::largest_index(bytes), Ordering::Relaxed);
 		}
-		if buffer.0.raw.is_some() || buffer.0.shadow.is_some() {
-			self.0.defer(Write::Buffer {
-				buffer: buffer.clone(),
-				offset: offset as usize,
-				bytes:  bytes.to_vec(),
-			});
-		}
-		Ok(())
+		let write = Write {
+			target:      Target::Buffer(buffer.clone()),
+			subresource: 0,
+			region:      resources::buffer_region(offset as u32, offset as u32 + bytes.len() as u32),
+			stride:      0,
+		};
+		self.defer(write, bytes)
 	}
 
 	fn commands(&self) -> Result<Commands, Error> {
@@ -851,7 +998,7 @@ impl backend::Device<Direct3D11> for Device {
 
 #[cfg(test)]
 mod tests {
-	use std::time::Duration;
+	use std::{sync::Arc, time::Duration};
 
 	use stencil_color::PremulRgba;
 
@@ -870,6 +1017,65 @@ mod tests {
 			}
 			panic!("no Direct3D 11 device");
 		})
+	}
+
+	#[test]
+	fn tiny_patches_pin_an_array_once_but_each_copy_needs_room() {
+		let device = device();
+		let mut desc = TextureDesc::new("array", Format::R8, [4, 4], Uses::COPY_DST);
+		desc.layers = Some(2);
+		desc.mips = 2;
+		let texture = device.texture(&desc).raw.unwrap();
+		let patch = |layer| super::Write {
+			target:      super::Target::Texture(texture.clone()),
+			subresource: texture.subresource(0, layer),
+			region:      super::D3D11_BOX { right: 1, bottom: 1, back: 1, ..Default::default() },
+			stride:      1,
+		};
+		// Two layers of two mips, plus room for exactly one texel copy.
+		let budget = 2 * (4 * 4 + 2 * 2) + 1;
+		let mut pending = super::Pending::default();
+		pending.push(patch(0), &[1], budget).unwrap();
+		pending.push(patch(0), &[2], budget).unwrap();
+		let other = pending.push(patch(1), &[3], budget).unwrap_err();
+		pending.push(other, &[3], budget + 1).unwrap();
+	}
+
+	#[test]
+	fn pressure_releases_unused_destinations_without_a_submission_and_keeps_live_patches() {
+		let device = device();
+		let mark = device.faults().mark();
+		let texel = TextureWrite { at: [0; 2], size: [1, 1], layer: 0, mip: 0, stride: 1 };
+		let (texture, buffer) = {
+			let texture = device.texture(&TextureDesc::new("old", Format::R8, [1, 1], Uses::COPY_DST));
+			let buffer =
+				device.buffer(&BufferDesc { label: "old", size: 4, uses: BufferUses::STORAGE }, None);
+			device.write_texture(&texture, &texel, &[42]);
+			device.write_buffer(&buffer, 0, &42_u32.to_le_bytes());
+			(
+				Arc::downgrade(&texture.raw.as_ref().unwrap().0),
+				Arc::downgrade(&buffer.raw.as_ref().unwrap().0),
+			)
+		};
+		let width = super::MAX_WRITES as u32;
+		let live = device.texture(&TextureDesc::new(
+			"live patches",
+			Format::R8,
+			[width, 1],
+			Uses::COPY_DST | Uses::COPY_SRC,
+		));
+		let expected: Vec<_> = (0..width).map(|x| (x % 251 + 1) as u8).collect();
+		for (x, byte) in expected.iter().enumerate() {
+			let patch = TextureWrite { at: [x as u32, 0], ..texel };
+			device.write_texture(&live, &patch, std::slice::from_ref(byte));
+		}
+		// A pressure drain may still be applying the first batch. Join it
+		// without draining the queue ourselves (as wait or readback would).
+		drop(device.0.raw.0.immediate.lock());
+		assert!(texture.upgrade().is_none());
+		assert!(buffer.upgrade().is_none());
+		assert_eq!(device.read_texture(&live, [0, 0, width, 1]), expected);
+		assert_eq!(device.faults().take_since(mark), None);
 	}
 
 	/// Another thread can hold the immediate context for as long as the
@@ -992,6 +1198,12 @@ mod tests {
 			let writer = stencil_thread::Builder::new("d3d11-writer", stencil_thread::Qos::User)
 				.spawn_scoped(scope, || {
 					let staged = red.write(4, word(160)) && green.write(16, word(170));
+					// Superseded writes, even interleaved, must not force the
+					// writer to wait for the held context under queue pressure.
+					for value in 0..super::MAX_WRITES as u32 {
+						device.write_buffer(&blue, 0, &value.to_le_bytes());
+						device.write_texture(&alpha, &texel, &[value as u8]);
+					}
 					device.write_buffer(&blue, 0, &180_u32.to_le_bytes());
 					device.write_texture(&alpha, &texel, &[204]);
 					let _ = done.send(staged);
@@ -1005,6 +1217,8 @@ mod tests {
 				"a write waited for the immediate context another thread held: {wrote:?}"
 			);
 		});
+		// Only the bindings need these resources now, not their handles.
+		drop((alpha, blue));
 		draw(1);
 		// Bound again without a write: what the last upload put there.
 		draw(2);

@@ -70,10 +70,23 @@ pub(super) struct Upload {
 #[derive(Debug, Default)]
 struct Staged {
 	bytes: Vec<u8>,
-	/// How many of `bytes` to upload: the write's, in whole 4-byte words.
+	/// Whole 4-byte words still to upload, in bytes; zero after success.
 	len:   usize,
-	/// Written since the last upload.
-	dirty: bool,
+}
+
+impl Staged {
+	/// A failed discard map leaves the entire write for the next bind,
+	/// even if the caller reuses the stream without writing again.
+	fn flush(
+		&mut self,
+		upload: impl FnOnce(&[u8]) -> windows::core::Result<()>,
+	) -> windows::core::Result<()> {
+		if self.len != 0 {
+			upload(&self.bytes[..self.len])?;
+			self.len = 0;
+		}
+		Ok(())
+	}
 }
 
 impl Upload {
@@ -98,29 +111,25 @@ impl Upload {
 		}
 		fill(&mut bytes[..len]);
 		staged.len = end;
-		staged.dirty = end != 0;
 		Ok(())
 	}
 
 	/// Uploads what the last write left, unless a replay did since: draws
 	/// replayed before read what the buffer held then. The caller holds the
 	/// immediate-context lock, replaying a bind of the stream.
-	pub(super) fn flush(&self, shared: &Shared, context: &ID3D11DeviceContext1) {
-		let mut staged = self.staged.lock();
-		if !std::mem::take(&mut staged.dirty) {
-			return;
-		}
-		let bytes = &staged.bytes[..staged.len];
+	pub(super) fn flush(&self, context: &ID3D11DeviceContext1) -> windows::core::Result<()> {
+		self
+			.staged
+			.lock()
+			.flush(|bytes| self.upload(context, bytes))
+	}
+
+	fn upload(&self, context: &ID3D11DeviceContext1, bytes: &[u8]) -> windows::core::Result<()> {
 		if self.mapped {
 			let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
 			// SAFETY: a dynamic buffer mapped for writing; the discard renames
 			// it so draws replayed before keep their contents.
-			let result =
-				unsafe { context.Map(&self.raw, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped)) };
-			if let Err(error) = result {
-				shared.raise("stream upload", &error);
-				return;
-			}
+			unsafe { context.Map(&self.raw, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped)) }?;
 			// SAFETY: the mapping holds the whole buffer, at least `bytes`
 			// (a write is at most the stream's size, within its width), and
 			// is released right after the copy.
@@ -144,6 +153,7 @@ impl Upload {
 				);
 			}
 		}
+		Ok(())
 	}
 }
 
@@ -257,5 +267,31 @@ impl backend::Stream for Stream {
 			Backing::Buffer(upload) => upload.stage(len, fill)?,
 		}
 		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use windows::{Win32::Foundation::E_OUTOFMEMORY, core::Error};
+
+	use super::Staged;
+
+	#[test]
+	fn a_failed_upload_retries_the_written_prefix_once_without_another_write() {
+		let mut staged = Staged { bytes: vec![1, 2, 3, 4, 5, 6, 7, 8], len: 4 };
+		let error = staged
+			.flush(|_| Err(Error::from_hresult(E_OUTOFMEMORY)))
+			.unwrap_err();
+		assert_eq!(error.code(), E_OUTOFMEMORY);
+		let mut uploaded = Vec::new();
+		for _ in 0..2 {
+			staged
+				.flush(|bytes| {
+					uploaded.extend_from_slice(bytes);
+					Ok(())
+				})
+				.unwrap();
+		}
+		assert_eq!(uploaded, [1, 2, 3, 4]);
 	}
 }

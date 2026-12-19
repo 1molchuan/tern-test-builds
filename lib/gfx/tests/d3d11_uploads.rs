@@ -254,6 +254,25 @@ fn readback_preserves_pixels_when_the_extent_or_format_changes() {
 }
 
 #[test]
+fn superseded_patches_preserve_overlaps_and_distinct_mips() {
+	let device = device();
+	let mark = device.faults().mark();
+	let mut desc = TextureDesc::new("patches", Format::R8, [4, 4], Uses::COPY_SRC | Uses::COPY_DST);
+	desc.mips = 2;
+	let texture = device.texture(&desc);
+	let left = TextureWrite { at: [0, 0], size: [2, 2], layer: 0, mip: 0, stride: 3 };
+	let right = TextureWrite { at: [1, 0], size: [3, 2], ..left };
+	device.write_texture(&texture, &left, &[1, 2, 0, 3, 4]);
+	device.write_texture(&texture, &right, &[21, 22, 23, 24, 25, 26]);
+	// The new left patch must land after the right patch, not in the old
+	// left patch's place. The same coordinates at mip 1 replace neither.
+	device.write_texture(&texture, &left, &[30, 31, 0, 32, 33]);
+	device.write_texture(&texture, &TextureWrite { mip: 1, ..left }, &[40, 41, 0, 42, 43]);
+	assert_eq!(device.read_texture(&texture, [0, 0, 4, 2]), [30, 31, 22, 23, 32, 33, 25, 26]);
+	assert_eq!(device.faults().take_since(mark), None);
+}
+
+#[test]
 fn concurrent_readbacks_and_stream_writes_stay_consistent() {
 	let device = device();
 	let mark = device.faults().mark();

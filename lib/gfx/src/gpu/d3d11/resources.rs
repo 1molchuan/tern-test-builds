@@ -85,20 +85,22 @@ pub struct Texture(pub(super) Arc<TextureInner>);
 /// What a [`Texture`] holds.
 #[derive(Debug)]
 pub(super) struct TextureInner {
-	pub raw:    ID3D11Texture2D,
+	pub raw:      ID3D11Texture2D,
 	/// Its color attachment view.
-	pub rtv:    Option<ID3D11RenderTargetView>,
+	pub rtv:      Option<ID3D11RenderTargetView>,
 	/// Its depth attachment view.
-	pub dsv:    Option<ID3D11DepthStencilView>,
+	pub dsv:      Option<ID3D11DepthStencilView>,
 	/// All of it, sampled.
-	pub srv:    Option<ID3D11ShaderResourceView>,
+	pub srv:      Option<ID3D11ShaderResourceView>,
 	/// The format resolves and readback use.
-	pub format: DXGI_FORMAT,
+	pub format:   DXGI_FORMAT,
 	/// Bytes of a texel.
-	pub texel:  u32,
+	pub texel:    u32,
 	/// Width and height of mip 0.
-	pub size:   [u32; 2],
-	pub mips:   u32,
+	pub size:     [u32; 2],
+	pub mips:     u32,
+	/// Texel bytes a pending write pins, including every mip and layer.
+	pub retained: u64,
 }
 
 impl Texture {
@@ -123,6 +125,7 @@ impl Texture {
 			texel: format.texel_bytes(),
 			size,
 			mips: 1,
+			retained: u64::from(size[0]) * u64::from(size[1]) * u64::from(format.texel_bytes()),
 		}))
 	}
 }
@@ -227,6 +230,12 @@ pub(super) fn texture(shared: &Shared, desc: &TextureDesc<'_>) -> Result<Texture
 	} else {
 		None
 	};
+	let texels: u64 = (0..desc.mips)
+		.map(|mip| {
+			let [width, height] = desc.size.map(|side| u64::from((side >> mip).max(1)));
+			width * height
+		})
+		.sum();
 	Ok(Texture(Arc::new(TextureInner {
 		raw,
 		rtv,
@@ -236,6 +245,10 @@ pub(super) fn texture(shared: &Shared, desc: &TextureDesc<'_>) -> Result<Texture
 		texel: desc.format.texel_bytes(),
 		size: desc.size,
 		mips: desc.mips,
+		retained: texels
+			* u64::from(layers)
+			* u64::from(desc.samples)
+			* u64::from(desc.format.texel_bytes()),
 	})))
 }
 
@@ -284,6 +297,8 @@ pub(super) struct BufferInner {
 	pub shadow:    Option<Shadow>,
 	/// Its size as made.
 	pub size:      u64,
+	/// Bytes a pending write pins in the buffer and its shadow.
+	pub retained:  u64,
 	/// An index buffer's largest index so far: the most any write put in it
 	/// (never less, so a bound for every range of it), for the buffer of
 	/// 0, 1, 2, … that feeds `vertex_index`.
@@ -428,7 +443,8 @@ pub(super) fn buffer(
 		.uses
 		.contains(BufferUses::INDEX)
 		.then(|| AtomicU32::new(largest_index(contents.unwrap_or_default())));
-	Ok(Buffer(Arc::new(BufferInner { raw, shadow, size: desc.size, max_index })))
+	let retained = u64::from(width) * (u64::from(raw.is_some()) + u64::from(shadow.is_some()));
+	Ok(Buffer(Arc::new(BufferInner { raw, shadow, size: desc.size, retained, max_index })))
 }
 
 /// A sampler. Cloning shares it.
