@@ -74,10 +74,10 @@ diff -r a/Cargo.toml b/Cargo.toml
 +# stencil patch: XML trees and `data:` URLs through Stencil's parsers instead of
 +# roxmltree and data-url.
 +[dependencies.stencil-encoding]
-+path = "../../crates/encoding"
++path = "../../lib/encoding"
 +
 +[dependencies.stencil-xml]
-+path = "../../crates/xml"
++path = "../../lib/xml"
 +
  [dependencies.svgtypes]
  version = "0.16.1"

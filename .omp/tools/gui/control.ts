@@ -1,5 +1,5 @@
 /**
- * Client for the stencil-window control protocol (`crates/window/src/control.rs`).
+ * Client for the stencil-window control protocol (`lib/window/src/control.rs`).
  *
  * One command line in, one JSON line out: `{"ok":true,…}` or
  * `{"ok":false,"error":"…"}`. Endpoints are Unix-domain socket paths or

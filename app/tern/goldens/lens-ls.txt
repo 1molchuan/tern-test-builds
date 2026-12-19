@@ -1,0 +1,10 @@
+# Command lenses: `ls -la` as a table (name, size with a meter, relative mtime, mode, owner) and plain `ls` as a file grid with type icons.
+ready
+run "ls -la app/tern-lens/src"
+wait 400
+shot lens-ls-long
+run "clear"
+wait 200
+run "ls lib"
+wait 400
+shot lens-ls-grid

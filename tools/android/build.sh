@@ -7,7 +7,7 @@
 # --target picks the ABI: aarch64-linux-android (the default; phones and the
 # Apple Silicon emulator, lib/arm64-v8a) or x86_64-linux-android (Chromebooks
 # and the x86_64 emulator, lib/x86_64). cargo builds
-# stencil-tern's library as a cdylib (its `android_main` is the activity's
+# tern's library as a cdylib (its `android_main` is the activity's
 # entry point) with the NDK's clang (tools/android/env.sh), in the dev
 # profile, --release's or the one named (releases build `ci`,
 # tools/build/package-tern.sh), handing it CARGO_ARGS. aapt2 links the
@@ -15,7 +15,7 @@
 # android.jar, the stripped library goes in as lib/ABI/libtern.so beside
 # the NDK's libc++_shared.so (profiles but dev strip its symbol table too,
 # keeping the dynamic symbols the loader needs; the unstripped library stays
-# at target/TRIPLE/PROFILE/libstencil_tern.so for
+# at target/TRIPLE/PROFILE/libtern.so for
 # llvm-symbolizer). javac builds stencil-platform's Java (the NativeActivity
 # subclass with its IME editor and launch-screen gate, its notifications and
 # their receiver, and the live update, which uses Android 16's API: the
@@ -141,8 +141,8 @@ x86_64-linux-android) abi=x86_64 ;;
 esac
 rustup target add "$target" >/dev/null
 # Only this build links the library as a shared object: desktop builds of
-# stencil-tern keep it an rlib.
-cargo rustc -p stencil-tern --lib --crate-type cdylib --target "$target" ${flags[@]+"${flags[@]}"} \
+# tern keep it an rlib.
+cargo rustc -p tern --lib --crate-type cdylib --target "$target" ${flags[@]+"${flags[@]}"} \
 	${cargo_args[@]+"${cargo_args[@]}"} -- -C link-arg=-Wl,-z,max-page-size=16384,-z,common-page-size=16384
 
 tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
@@ -290,7 +290,7 @@ cp -R "$work/verifier/res" "$work/res"
 
 # Android 9+ uses adaptive vector layers; the launcher owns their mask and size.
 # ic_notification is the status bar's icon of the app's notifications.
-cp -R crates/tern/assets/icon/android/. "$work/res/"
+cp -R app/tern/assets/icon/android/. "$work/res/"
 # Notification text is needed even when Firebase starts the process before Rust.
 # The resource generator needs Python 3.11+ (tomllib).
 python3 tools/android/notification-resources.py "$work/res"
@@ -320,11 +320,11 @@ cp "${notices[@]}" "$work/assets/"
 mkdir -p "$work/gen"
 link=(--java "$work/gen" --custom-package so.stencil.platform)
 tools/android/file-media.sh "$work/gen"
-java_roots=(crates/platform/src/android/java "$work/gen")
+java_roots=(lib/platform/src/android/java "$work/gen")
 classpath=()
 if [[ -n $push_strings ]]; then
 	link+=("${push_packages[@]}")
-	java_roots+=(crates/platform/src/android/java-push)
+	java_roots+=(lib/platform/src/android/java-push)
 	classpath=(-classpath "$(IFS=:; echo "${push_jars[*]}")")
 fi
 "$tools/aapt2" link -o "$work/unsigned.apk" -I "$platform/android.jar" \
@@ -351,7 +351,7 @@ java -cp "$deps/$r8" com.android.tools.r8.D8 --release --min-api "$ANDROID_API" 
 	--output "$work/apk" "$work/stencil-platform.jar" "$work/verifier/classes.jar" "$deps/$kotlin" \
 	${push_jars[@]+"${push_jars[@]}"}
 "$ANDROID_NDK_TOOLCHAIN/bin/llvm-strip" "$strip" \
-	-o "$work/apk/lib/$abi/libtern.so" "${CARGO_TARGET_DIR:-target}/$target/$profile/libstencil_tern.so"
+	-o "$work/apk/lib/$abi/libtern.so" "${CARGO_TARGET_DIR:-target}/$target/$profile/libtern.so"
 # The C++ runtime the C++ dependencies (Luau, SQLite's tooling) link to.
 cp "$ANDROID_NDK_TOOLCHAIN/sysroot/usr/lib/$target/libc++_shared.so" "$work/apk/lib/$abi/"
 # zipalign cannot fix a misaligned ELF (including a prebuilt library from the NDK).

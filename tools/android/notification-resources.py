@@ -9,7 +9,7 @@ from xml.etree import ElementTree as ET
 PLACEHOLDER = re.compile(r'\{([^{}]+)\}')
 FORMAT_ARGS = {'count': '%1$d', 'error': '%1$s'}
 ROOT = Path(__file__).resolve().parents[2]
-PLATFORM = ROOT / 'crates/platform'
+PLATFORM = ROOT / 'lib/platform'
 
 
 LIVE = 'live_activity.android.'
@@ -48,7 +48,7 @@ def strings(tag, platform, phone, dedicated):
 
 
 def generate(out):
-    catalogs = catalog(PLATFORM / 'locales/messages.toml'), catalog(ROOT / 'crates/tern/locales/phone.toml'), catalog(DEDICATED)
+    catalogs = catalog(PLATFORM / 'locales/messages.toml'), catalog(ROOT / 'app/tern/locales/phone.toml'), catalog(DEDICATED)
     defaults = strings('en', *catalogs)
     for tag in sorted(catalogs[2]):
         path = f'{DEDICATED} {tag}'

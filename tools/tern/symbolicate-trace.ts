@@ -6,7 +6,7 @@
  *
  * A Tern profile (`<logs>/*.trace.json`, or a performance report's
  * `trace.json.gz`) holds each thread's stack samples as V8 CPU profile events
- * (`ProfileChunk`s, crates/trace/src/profile.rs) whose call frames name their
+ * (`ProfileChunk`s, lib/trace/src/profile.rs) whose call frames name their
  * function. A shipped Tern has no symbols, so the frames in its executable
  * read `0x1a2b3c` (the offset from where the executable was loaded) with the
  * module (`url`) `tern`. This resolves those offsets with `llvm-symbolizer`

@@ -3,7 +3,7 @@
 # on this Mac: compiles it with tools/ios/extensions/tests/main.swift for
 # macOS and runs the result against the known-answer vectors beside it
 # (sealed-v1.json, a notification's sealed payload, the one the host's
-# sealer is tested with in crates/tern/src/daemon/push/testdata;
+# sealer is tested with in app/tern/src/daemon/push/testdata;
 # activity-v1.json, a Live Activity's content state whose clear members
 # disagree with its sealed text). It checks the opener (the vector's
 # plaintext, a changed kind, grant or id, short payloads, other keys), the

@@ -2,7 +2,7 @@
  * ui-bench's one stylesheet. Electron loads it verbatim; StencilKit loads it verbatim, any rule its
  * engine reads differently listed in stencil/README.md; GPUI mirrors every rule in builder calls.
  * Markup per case: ../SPEC.md. Fonts: Geist (GeistVariable.ttf, GeistItalicVariable.ttf from
- * crates/theme-geist/fonts), registered by each app.
+ * lib/theme-geist/fonts), registered by each app.
  */
 
 /* Every size below is the border box (GPUI's only model): a 56px row with a 1px border is 56px. */

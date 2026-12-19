@@ -3,7 +3,7 @@
 // policy (the native-app-design skill: no words in capsules, no rimmed gray
 // buttons, no raised plates).
 //
-//   bun tools/css/controls.ts [<sheet.css>…]   default: every crates/*/styles sheet
+//   bun tools/css/controls.ts [<sheet.css>…]   default: every {lib,app}/*/styles sheet
 //
 // A rule is a control rule when its selector subject (the last compound, with
 // CSS nesting resolved) names an interactive control: `button`, `.btn`, or a
@@ -210,7 +210,7 @@ function lint(file: string, text: string, out: Finding[]) {
 const args = process.argv.slice(2);
 const files = args.length
 	? args
-	: [...new Glob("crates/*/styles/**/*.css").scanSync({ cwd: process.cwd() })].sort();
+	: [...new Glob("{lib,app}/*/styles/**/*.css").scanSync({ cwd: process.cwd() })].sort();
 const findings: Finding[] = [];
 for (const f of files) lint(f, await Bun.file(f).text(), findings);
 for (const f of findings) console.log(`${f.file}:${f.line}  ${f.kind}  ${f.selector}  ${f.text}`);

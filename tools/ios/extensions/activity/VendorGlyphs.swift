@@ -1,4 +1,4 @@
-// Exact vendor and harness marks compiled from `crates/tern-icons/svg/`, plus
+// Exact vendor and harness marks compiled from `app/tern-icons/svg/`, plus
 // clean rounded-square tiles, stacks and progress bars for the Live Activity.
 import SwiftUI
 
@@ -15,7 +15,7 @@ private func fitPath(_ path: Path, bounds: CGRect, in rect: CGRect) -> Path {
 }
 
 /// Decodes a pre-normalized absolute `M`/`L`/`C`/`Z` path string (converted
-/// verbatim from `crates/tern-icons/svg/provider-*.svg`).
+/// verbatim from `app/tern-icons/svg/provider-*.svg`).
 private func mlczPath(_ encoded: String) -> (path: Path, bounds: CGRect) {
 	var path = Path()
 	let tokens = encoded.split(whereSeparator: \.isWhitespace)
@@ -47,7 +47,7 @@ private func mlczPath(_ encoded: String) -> (path: Path, bounds: CGRect) {
 	return (path, path.boundingRect)
 }
 
-/// Exact vector mark converted verbatim from `crates/tern-icons/svg/`.
+/// Exact vector mark converted verbatim from `app/tern-icons/svg/`.
 struct AnthropicMark: Shape {
 	private static let art: (path: Path, bounds: CGRect) = mlczPath("""
 		M 4.709 15.955 L 9.429 13.308 L 9.509 13.078 L 9.429 12.95 L 9.2 12.95 L 8.41 12.902 L
@@ -85,7 +85,7 @@ struct AnthropicMark: Shape {
 	}
 }
 
-/// Exact vector mark converted verbatim from `crates/tern-icons/svg/`.
+/// Exact vector mark converted verbatim from `app/tern-icons/svg/`.
 struct OpenAIMark: Shape {
 	private static let art: (path: Path, bounds: CGRect) = mlczPath("""
 		M 9.205 8.658 L 9.205 6.398 C 9.205 6.208 9.277 6.065 9.443 5.97 L 13.986 3.354 C 14.605
@@ -121,7 +121,7 @@ struct OpenAIMark: Shape {
 	}
 }
 
-/// Exact vector mark converted verbatim from `crates/tern-icons/svg/`.
+/// Exact vector mark converted verbatim from `app/tern-icons/svg/`.
 struct GoogleMark: Shape {
 	private static let art: (path: Path, bounds: CGRect) = mlczPath("""
 		M 20.616 10.835 C 18.955 10.128 17.444 9.109 16.166 7.834 C 14.386 6.05 13.116 3.822
@@ -141,7 +141,7 @@ struct GoogleMark: Shape {
 	}
 }
 
-/// Exact vector mark converted verbatim from `crates/tern-icons/svg/`.
+/// Exact vector mark converted verbatim from `app/tern-icons/svg/`.
 struct XaiMark: Shape {
 	private static let art: (path: Path, bounds: CGRect) = mlczPath("""
 		M 6.469 8.776 L 16.512 23 L 12.048 23 L 2.005 8.776 L 6.47 8.776 Z M 6.465 16.676 L
@@ -154,7 +154,7 @@ struct XaiMark: Shape {
 	}
 }
 
-/// Exact vector mark converted verbatim from `crates/tern-icons/svg/`.
+/// Exact vector mark converted verbatim from `app/tern-icons/svg/`.
 struct DeepSeekMark: Shape {
 	private static let art: (path: Path, bounds: CGRect) = mlczPath("""
 		M 23.748 4.482 C 23.494 4.358 23.384 4.595 23.236 4.716 C 23.185 4.755 23.142 4.806
@@ -199,7 +199,7 @@ struct DeepSeekMark: Shape {
 	}
 }
 
-/// Exact vector mark converted verbatim from `crates/tern-icons/svg/`.
+/// Exact vector mark converted verbatim from `app/tern-icons/svg/`.
 struct MistralMark: Shape {
 	private static let art: (path: Path, bounds: CGRect) = mlczPath("""
 		M 3.428 3.4 L 6.857 3.4 L 6.857 6.828 L 3.428 6.828 L 3.428 3.4 Z M 17.142 3.4 L 20.572
@@ -218,7 +218,7 @@ struct MistralMark: Shape {
 	}
 }
 
-/// Exact vector mark converted verbatim from `crates/tern-icons/svg/`.
+/// Exact vector mark converted verbatim from `app/tern-icons/svg/`.
 struct MetaMark: Shape {
 	private static let art: (path: Path, bounds: CGRect) = mlczPath("""
 		M 6.897 4 L 6.873 4 L 6.842 6.615 L 6.864 6.615 C 8.579 6.615 9.91 7.972 12.804 12.861 L
@@ -266,7 +266,7 @@ struct MetaMark: Shape {
 	}
 }
 
-/// Exact vector mark converted verbatim from `crates/tern-icons/svg/`.
+/// Exact vector mark converted verbatim from `app/tern-icons/svg/`.
 struct QwenMark: Shape {
 	private static let art: (path: Path, bounds: CGRect) = mlczPath("""
 		M 12.604 1.34 C 12.997 2.03 13.388 2.722 13.778 3.415 C 13.81 3.471 13.87 3.506 13.935
@@ -306,7 +306,7 @@ struct QwenMark: Shape {
 	}
 }
 
-/// Exact geometric `T.` mark from `crates/tern-icons/svg/app-omp.svg`.
+/// Exact geometric `T.` mark from `app/tern-icons/svg/app-omp.svg`.
 struct OmpMark: Shape {
 	private static let art: (path: Path, bounds: CGRect) = {
 		var path = Path()

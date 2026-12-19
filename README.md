@@ -45,7 +45,8 @@ Mobile builds: `just tern-ios`, `just tern-android`; the browser client: `just t
 ## Repository layout
 
 ```
-crates/    the Cargo workspace: Tern and the native stack it runs on
+lib/       the native stack Tern runs on: reusable crates that never depend on app/
+app/       Tern's own crates: the app, its CLI, web and tray clients, plugins, agents
 sdk/       the Tern SDK: Surface Protocol libraries and example plugins
 docs/      Tern's user guide and plugin SDK book (mdBook)
 tools/     build, packaging, release, benchmark and test-oracle scripts
@@ -56,23 +57,23 @@ Main crates:
 
 | Crate | Path | What it is |
 | --- | --- | --- |
-| `stencil-tern` | `crates/tern` | Tern: windows, the session daemon, blocks, settings, the `tern` CLI |
-| `stencil-term` | `crates/term` | The terminal core: PTY, VT parsing into a kitty-compatible screen model |
-| `stencil-termview` | `crates/termview` | Terminal grids drawn as retained UI |
-| `stencil-surface` | `crates/surface` | The Tern Surface Protocol, rendered natively |
-| `stencil-plugins` | `crates/plugins` | Luau plugins: packages, VMs and the `tern` API |
-| `stencil-ui` | `crates/ui` | Retained UI toolkit: document tree, CSS cascade, layout, paint, events, animation |
-| `stencil-layout`, `stencil-css`, `stencil-text` | `crates/layout`, `crates/css`, `crates/text` | Box layout (block, flex, grid); CSS; font matching, shaping and line breaking |
-| `stencil-gfx` | `crates/gfx` | GPU renderer and compositor on Metal, Direct3D 11, Vulkan, OpenGL and WebGPU |
-| `stencil-window`, `stencil-platform` | `crates/window`, `crates/platform` | App runtime and window hosts for every platform |
-| `stencil-harness` | `crates/harness` | Headless sessions, scenario scripts and the control protocol behind `tern shot` / `serve` / `ctl` |
-| `stencil-kit`, `stencil-theme-geist` | `crates/kit`, `crates/theme-geist` | Widgets and motion; the Geist Glass theme |
-| `stencil-git`, `stencil-vcs` | `crates/git`, `crates/vcs` | The git client behind git blocks; in-process gitoxide reads |
-| `stencil-textbuf`, `stencil-code`, `stencil-editor` | `crates/textbuf`, `crates/code`, `crates/editor` | Rope text buffer; the code view; file views |
+| `tern` | `app/tern` | Tern: windows, the session daemon, blocks, settings, the `tern` CLI |
+| `stencil-term` | `lib/term` | The terminal core: PTY, VT parsing into a kitty-compatible screen model |
+| `stencil-termview` | `lib/termview` | Terminal grids drawn as retained UI |
+| `tern-surface` | `app/tern-surface` | The Tern Surface Protocol, rendered natively |
+| `tern-plugins` | `app/tern-plugins` | Luau plugins: packages, VMs and the `tern` API |
+| `stencil-ui` | `lib/ui` | Retained UI toolkit: document tree, CSS cascade, layout, paint, events, animation |
+| `stencil-layout`, `stencil-css`, `stencil-text` | `lib/layout`, `lib/css`, `lib/text` | Box layout (block, flex, grid); CSS; font matching, shaping and line breaking |
+| `stencil-gfx` | `lib/gfx` | GPU renderer and compositor on Metal, Direct3D 11, Vulkan, OpenGL and WebGPU |
+| `stencil-window`, `stencil-platform` | `lib/window`, `lib/platform` | App runtime and window hosts for every platform |
+| `stencil-harness` | `lib/harness` | Headless sessions, scenario scripts and the control protocol behind `tern shot` / `serve` / `ctl` |
+| `stencil-kit`, `stencil-theme-geist` | `lib/kit`, `lib/theme-geist` | Widgets and motion; the Geist Glass theme |
+| `stencil-git`, `stencil-vcs` | `lib/git`, `lib/vcs` | The git client behind git blocks; in-process gitoxide reads |
+| `stencil-textbuf`, `stencil-code`, `stencil-editor` | `lib/textbuf`, `lib/code`, `lib/editor` | Rope text buffer; the code view; file views |
 
 ## Plugin SDK
 
-[`sdk/`](sdk) holds Tern's SDK: libraries that let a program in a pane draw native UI over the Tern Surface Protocol, for Rust (`tern-sdk` on crates.io), Python (`tern-sdk` on PyPI), Go (`github.com/stencil-hq/tern-sdk/go/tern`) and TypeScript, plus example Luau plugins in [`sdk/plugins/examples`](sdk/plugins/examples). It is mirrored, with the plugin API's types (`crates/plugins/types/tern.d.luau`), to [github.com/stencil-hq/tern-sdk](https://github.com/stencil-hq/tern-sdk), from which plugins install:
+[`sdk/`](sdk) holds Tern's SDK: libraries that let a program in a pane draw native UI over the Tern Surface Protocol, for Rust (`tern-sdk` on crates.io), Python (`tern-sdk` on PyPI), Go (`github.com/stencil-hq/tern-sdk/go/tern`) and TypeScript, plus example Luau plugins in [`sdk/plugins/examples`](sdk/plugins/examples). It is mirrored, with the plugin API's types (`app/tern-plugins/types/tern.d.luau`), to [github.com/stencil-hq/tern-sdk](https://github.com/stencil-hq/tern-sdk), from which plugins install:
 
 ```sh
 tern plugin install github.com/stencil-hq/tern-sdk/plugins/examples/jsonx
@@ -92,7 +93,7 @@ just tern-sdk-docs
 
 - Read [AGENTS.md](AGENTS.md): conventions (hard tabs, `thiserror`, `parking_lot`, `flume`, `jiff`, threads through `stencil-thread`, logging through `tracing`), the test and scenario workflow, and how to inspect the running app.
 - Before sending a change, run `just ci` (formatting, clippy for macOS and Windows, tests); for UI changes, render the affected scenarios with `just tern-shots`.
-- User-visible changes get an entry under `## Unreleased` in [`crates/tern/CHANGELOG.md`](crates/tern/CHANGELOG.md), written for people using Tern.
+- User-visible changes get an entry under `## Unreleased` in [`app/tern/CHANGELOG.md`](app/tern/CHANGELOG.md), written for people using Tern.
 - Report bugs and send pull requests at [github.com/stencil-hq/tern](https://github.com/stencil-hq/tern).
 
 ## License

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "sdk/rust", "tools/ui-bench/stencil"]
+members = ["lib/*", "app/*", "sdk/rust", "tools/ui-bench/stencil"]
 # Patched third-party sources (see `[patch.crates-io]`) are not members.
 exclude = ["vendor/*"]
 resolver = "3"
@@ -15,7 +15,7 @@ license = "MIT"
 
 # All dependency versions and feature unions live here; member crates use
 # `dep.workspace = true` and never select dependency features locally. The
-# one exception: stencil-plugins' `luau-jit` feature adds mlua's (see `mlua`
+# one exception: tern-plugins' `luau-jit` feature adds mlua's (see `mlua`
 # below).
 #
 # Cargo resolves the features of build scripts' and proc-macros' dependencies
@@ -26,113 +26,110 @@ license = "MIT"
 # leaves that other side, or it compiles a copy nothing else needs.
 [workspace.dependencies]
 # Workspace crates.
-stencil-acp = { path = "crates/acp" }
-stencil-acpchat = { path = "crates/acpchat" }
-stencil-archive = { path = "crates/archive" }
-stencil-ask = { path = "crates/ask" }
-stencil-ast = { path = "crates/ast" }
-stencil-av = { path = "crates/av" }
-stencil-board = { path = "crates/board" }
-stencil-cache = { path = "crates/cache" }
-stencil-hash = { path = "crates/hash" }
-stencil-canvas = { path = "crates/canvas" }
-stencil-carly = { path = "crates/carly" }
-stencil-cfg = { path = "crates/cfg" }
-stencil-checkout = { path = "crates/checkout" }
-stencil-chrome = { path = "crates/chrome" }
-stencil-clawdi = { path = "crates/clawdi" }
-stencil-code = { path = "crates/code" }
-stencil-color = { path = "crates/color" }
-stencil-css = { path = "crates/css" }
-stencil-data = { path = "crates/data" }
-stencil-db = { path = "crates/db" }
-stencil-deps = { path = "crates/deps" }
-stencil-devtools = { path = "crates/devtools" }
-stencil-diagram = { path = "crates/diagram" }
-stencil-diagram-view = { path = "crates/diagram-view" }
-stencil-diff = { path = "crates/diff" }
-stencil-disasm = { path = "crates/disasm" }
-stencil-docs = { path = "crates/docs" }
-stencil-e2b = { path = "crates/e2b" }
-stencil-editor = { path = "crates/editor" }
-stencil-effects = { path = "crates/effects" }
-stencil-encoding = { path = "crates/encoding" }
-stencil-files = { path = "crates/files" }
-stencil-filetype = { path = "crates/filetype" }
-stencil-fonts-symbols = { path = "crates/fonts-symbols" }
-stencil-gfx = { path = "crates/gfx" }
-stencil-git = { path = "crates/git" }
-stencil-harness = { path = "crates/harness" }
-stencil-highlight = { path = "crates/highlight" }
-stencil-hpatch = { path = "crates/hpatch" }
-stencil-i18n = { path = "crates/i18n" }
-stencil-i18n-macros = { path = "crates/i18n-macros" }
-stencil-icons = { path = "crates/icons" }
-stencil-input = { path = "crates/input" }
-stencil-icons-build = { path = "crates/icons-build" }
-stencil-image = { path = "crates/image" }
-stencil-io = { path = "crates/io" }
-stencil-kit = { path = "crates/kit" }
-stencil-layout = { path = "crates/layout" }
-stencil-lens = { path = "crates/lens" }
-stencil-login = { path = "crates/login" }
-stencil-lsp = { path = "crates/lsp" }
-stencil-macros = { path = "crates/macros" }
-stencil-markdown = { path = "crates/markdown" }
-stencil-markdown-view = { path = "crates/markdown-view" }
-stencil-math = { path = "crates/math" }
-stencil-media = { path = "crates/media" }
-stencil-mesh = { path = "crates/mesh" }
-stencil-model = { path = "crates/model" }
-stencil-net = { path = "crates/net" }
-stencil-notebook = { path = "crates/notebook" }
-stencil-os = { path = "crates/os" }
-stencil-path = { path = "crates/path" }
-stencil-pdf = { path = "crates/pdf" }
-stencil-pdf-gfx = { path = "crates/pdf-gfx" }
-stencil-platform = { path = "crates/platform" }
-stencil-plugins = { path = "crates/plugins" }
-stencil-procs = { path = "crates/procs" }
-stencil-prompt = { path = "crates/prompt" }
-stencil-screen = { path = "crates/screen" }
-stencil-secrets = { path = "crates/secrets" }
-stencil-settings = { path = "crates/settings" }
-stencil-shell = { path = "crates/shell" }
-stencil-spelling = { path = "crates/spelling" }
-stencil-sshkey = { path = "crates/sshkey" }
-stencil-surface = { path = "crates/surface" }
-stencil-svg = { path = "crates/svg" }
-stencil-svg-gfx = { path = "crates/svg-gfx" }
-stencil-xml = { path = "crates/xml" }
-stencil-system = { path = "crates/system" }
-stencil-sys = { path = "crates/sys" }
-stencil-term = { path = "crates/term" }
-stencil-termview = { path = "crates/termview" }
+stencil-acp = { path = "lib/acp" }
+stencil-archive = { path = "lib/archive" }
+stencil-ast = { path = "lib/ast" }
+stencil-av = { path = "lib/av" }
+stencil-board = { path = "lib/board" }
+stencil-cache = { path = "lib/cache" }
+stencil-hash = { path = "lib/hash" }
+stencil-canvas = { path = "lib/canvas" }
+stencil-cfg = { path = "lib/cfg" }
+stencil-checkout = { path = "lib/checkout" }
+stencil-code = { path = "lib/code" }
+stencil-color = { path = "lib/color" }
+stencil-css = { path = "lib/css" }
+stencil-data = { path = "lib/data" }
+stencil-db = { path = "lib/db" }
+stencil-deps = { path = "lib/deps" }
+stencil-devtools = { path = "lib/devtools" }
+stencil-diagram = { path = "lib/diagram" }
+stencil-diagram-view = { path = "lib/diagram-view" }
+stencil-diff = { path = "lib/diff" }
+stencil-disasm = { path = "lib/disasm" }
+stencil-e2b = { path = "lib/e2b" }
+stencil-editor = { path = "lib/editor" }
+stencil-effects = { path = "lib/effects" }
+stencil-encoding = { path = "lib/encoding" }
+stencil-files = { path = "lib/files" }
+stencil-filetype = { path = "lib/filetype" }
+stencil-fonts-symbols = { path = "lib/fonts-symbols" }
+stencil-gfx = { path = "lib/gfx" }
+stencil-git = { path = "lib/git" }
+stencil-harness = { path = "lib/harness" }
+stencil-highlight = { path = "lib/highlight" }
+stencil-hpatch = { path = "lib/hpatch" }
+stencil-i18n = { path = "lib/i18n" }
+stencil-i18n-macros = { path = "lib/i18n-macros" }
+stencil-icons = { path = "lib/icons" }
+stencil-input = { path = "lib/input" }
+stencil-icons-build = { path = "lib/icons-build" }
+stencil-image = { path = "lib/image" }
+stencil-kit = { path = "lib/kit" }
+stencil-layout = { path = "lib/layout" }
+stencil-login = { path = "lib/login" }
+stencil-lsp = { path = "lib/lsp" }
+stencil-macros = { path = "lib/macros" }
+stencil-markdown = { path = "lib/markdown" }
+stencil-markdown-view = { path = "lib/markdown-view" }
+stencil-math = { path = "lib/math" }
+stencil-media = { path = "lib/media" }
+stencil-mesh = { path = "lib/mesh" }
+stencil-model = { path = "lib/model" }
+stencil-net = { path = "lib/net" }
+stencil-notebook = { path = "lib/notebook" }
+stencil-os = { path = "lib/os" }
+stencil-path = { path = "lib/path" }
+stencil-pdf = { path = "lib/pdf" }
+stencil-pdf-gfx = { path = "lib/pdf-gfx" }
+stencil-platform = { path = "lib/platform" }
+stencil-procs = { path = "lib/procs" }
+stencil-screen = { path = "lib/screen" }
+stencil-secrets = { path = "lib/secrets" }
+stencil-settings = { path = "lib/settings" }
+stencil-spelling = { path = "lib/spelling" }
+stencil-sshkey = { path = "lib/sshkey" }
+tern-surface = { path = "app/tern-surface" }
+stencil-svg = { path = "lib/svg" }
+stencil-svg-gfx = { path = "lib/svg-gfx" }
+stencil-xml = { path = "lib/xml" }
+stencil-system = { path = "lib/system" }
+stencil-sys = { path = "lib/sys" }
+stencil-term = { path = "lib/term" }
+stencil-termview = { path = "lib/termview" }
+tern-icons = { path = "app/tern-icons" }
+stencil-tex = { path = "lib/tex" }
+stencil-text = { path = "lib/text" }
+stencil-textbuf = { path = "lib/textbuf" }
+stencil-theme-geist = { path = "lib/theme-geist" }
+stencil-thread = { path = "lib/thread" }
+stencil-tikz = { path = "lib/tikz" }
+stencil-time = { path = "lib/time" }
+stencil-trace = { path = "lib/trace" }
+stencil-ui = { path = "lib/ui" }
+stencil-ui-loaders = { path = "lib/ui-loaders" }
+stencil-vcs = { path = "lib/vcs" }
+stencil-vim = { path = "lib/vim" }
+stencil-webview = { path = "lib/webview" }
+stencil-window = { path = "lib/window" }
 # Without Tern's default features: under workspace feature unification
 # (.cargo/config.toml) a dependent asking for them (tern-tray) turned them
 # on in every build, CI's `--no-default-features` ones too, shipping the
-# dev-only `cloud` and `workplane` (crates/tern/Cargo.toml). The devtools
+# dev-only `cloud` and `workplane` (app/tern/Cargo.toml). The devtools
 # stay, which every build CI ships has.
-stencil-tern = { path = "crates/tern", default-features = false, features = ["devtools"] }
-stencil-tern-icons = { path = "crates/tern-icons" }
-stencil-tex = { path = "crates/tex" }
-stencil-text = { path = "crates/text" }
-stencil-textbuf = { path = "crates/textbuf" }
-stencil-theme-geist = { path = "crates/theme-geist" }
-stencil-thread = { path = "crates/thread" }
-stencil-tikz = { path = "crates/tikz" }
-stencil-time = { path = "crates/time" }
-stencil-trace = { path = "crates/trace" }
-stencil-ui = { path = "crates/ui" }
-stencil-ui-loaders = { path = "crates/ui-loaders" }
-stencil-vcs = { path = "crates/vcs" }
-stencil-vim = { path = "crates/vim" }
-stencil-webview = { path = "crates/webview" }
-stencil-window = { path = "crates/window" }
+tern = { path = "app/tern", default-features = false, features = ["devtools"] }
+tern-acpchat = { path = "app/tern-acpchat" }
+tern-ask = { path = "app/tern-ask" }
+tern-carly = { path = "app/tern-carly" }
+tern-clawdi = { path = "app/tern-clawdi" }
+tern-docs = { path = "app/tern-docs" }
+tern-lens = { path = "app/tern-lens" }
+tern-plugins = { path = "app/tern-plugins" }
+tern-prompt = { path = "app/tern-prompt" }
 tern-sdk = { path = "sdk/rust" }
 # omp's voice engine (microphone, speaker, the WebRTC live peer), from
 # oh-my-pi's crates/voice: a Tern viewing a pane on another machine hosts its
-# omp's `/live` audio (crates/tern/src/live_audio.rs).
+# omp's `/live` audio (app/tern/src/live_audio.rs).
 omp-voice = { git = "https://github.com/can1357/oh-my-pi" }
 
 # stencil-ui's incremental accessibility updates feed a native AppKit bridge
@@ -183,7 +180,7 @@ brotli = { version = "9.1.1", default-features = false, features = ["std"] }
 # stencil-archive: pure-Rust bzip2 decompression.
 bzip2-rs = "0.1.2"
 bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
-# stencil-tern: the daemon protocol's payloads (output, screens, scrollback)
+# tern: the daemon protocol's payloads (output, screens, scrollback)
 # as reference-counted slices of the frame they arrived in (already in the
 # tree through tokio and quinn).
 bytes = "1.12.1"
@@ -203,7 +200,7 @@ curve25519-dalek = { version = "5.0.0", default-features = false }
 dispatch2 = "0.3.1"
 # stencil-mesh: glTF `KHR_draco_mesh_compression` geometry (pure-Rust decoder).
 draco-core = { version = "2.3.2", default-features = false, features = ["decoder", "point_cloud_decode", "edgebreaker_valence_decode", "legacy_bitstream_decode"] }
-# stencil-tern: canonical paths without Windows' verbatim `\\?\` prefix,
+# tern: canonical paths without Windows' verbatim `\\?\` prefix,
 # which shells, prompts and titles show as is (already in the tree).
 dunce = "1.0.5"
 # Channels between threads and tasks (clippy.toml bans `std::sync::mpsc` and
@@ -222,7 +219,7 @@ fallible-iterator = "0.3.0"
 # One build: runtime (mlua) takes the defaults, prost-build's itertools
 # `use_std`; both sides get both.
 either = { version = "1.19.0", features = ["use_std"] }
-# stencil-tern's build script: the Windows executable's icon resource
+# tern's build script: the Windows executable's icon resource
 # (`rc.exe`, or `llvm-rc` when cross-compiling).
 embed-resource = "3.0.12"
 # stencil-textbuf: file encodings (BOM, UTF-16, the Windows-1252 fallback and
@@ -235,7 +232,7 @@ errno = "0.3.14"
 # version and features gix-hash builds it with, so it stays one build (1.0 is
 # out).
 faster-hex = { version = "0.10.1", default-features = false, features = ["std"] }
-# stencil-tern: crash reports sent gzipped (`crash`); the version and default
+# tern: crash reports sent gzipped (`crash`); the version and default
 # features png and parquet already build it with.
 flate2 = "1.1.10"
 # stencil-text and stencil-svg: installed font discovery and a family index
@@ -341,13 +338,13 @@ memchr = "2.8.3"
 # stencil-diagram: merman gates each diagram type behind a feature (since
 # 0.8.0); the page renders any of them, as before the gating.
 merman = { version = "0.9.2", default-features = false, features = ["svg", "all-diagrams"] }
-# The global allocator of the app binaries (stencil-tern) on every
+# The global allocator of the app binaries (tern) on every
 # native target; Rust allocations only, system code keeps the system malloc.
 # Not on wasm32 (its C doesn't build there).
 mimalloc = "0.1.52"
 # stencil-net: the ML-DSA-44 half of hybrid node keys.
 ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc"] }
-# stencil-plugins: the Luau VM Tern plugins run in. Its `luau-jit` feature
+# tern-plugins: the Luau VM Tern plugins run in. Its `luau-jit` feature
 # adds the native code generator in release builds of desktop Tern (iOS
 # forbids JIT; no VM on wasm32); dev builds interpret.
 mlua = { version = "0.12", default-features = false, features = ["luau", "serde"] }
@@ -546,13 +543,13 @@ pollster = "1.0.1"
 # stencil-net: node ID serialization tests.
 postcard = { version = "1.1.3", default-features = false, features = ["alloc", "use-std", "experimental-derive"] }
 proc-macro2 = "1.0.107"
-# stencil-tern: the daemon protocol (`crates/tern/proto/*.proto`) as
+# tern: the daemon protocol (`app/tern/proto/*.proto`) as
 # protobuf messages; `prost-build` generates them in the build script from
 # the descriptors `protox` compiles, so no `protoc` is needed.
 prost = "0.14.4"
 prost-build = "0.14.4"
 protox = "0.10.0"
-# stencil-tern: "Connect from mobile" draws its pairing link as a QR code
+# tern: "Connect from mobile" draws its pairing link as a QR code
 # (pure Rust, no dependencies).
 qrcodegen = "1.8.0"
 quote = "1.0.47"
@@ -571,7 +568,7 @@ rav1d = { package = "sqzer-rav1d", version = "0.1.0", default-features = false, 
 rayon = "1.12.0"
 # Tern remoting: self-signed host certificates from the pinned host key.
 rcgen = { version = "0.14.10", default-features = false, features = ["ring"] }
-# stencil-tern (iOS, Android): the in-app scanner reads "Connect from mobile"
+# tern (iOS, Android): the in-app scanner reads "Connect from mobile"
 # codes off the camera's frames (pure Rust; no `image` integration).
 rqrr = { version = "0.11.0", default-features = false }
 # Tern remoting: `rsa-sha2-512` SSH signatures (key files sign, hosts verify).
@@ -649,7 +646,7 @@ smallvec = { version = "1.16", features = ["union", "const_generics"] }
 socket2 = "0.6.5"
 strum = { version = "0.28.0", features = ["derive"] }
 syn = { version = "3", features = ["full"] }
-# stencil-tern: ABKit's builds (`managed::unpack`), read entry by entry (Tern
+# tern: ABKit's builds (`managed::unpack`), read entry by entry (Tern
 # writes every file itself). No xattr: nothing reads extended attributes.
 tar = { version = "0.4.46", default-features = false }
 # Test-only scratch directories (stencil-vcs tests). Defaults, one build:
@@ -713,7 +710,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring
 # for the relay service (no crates beyond `client`'s).
 tokio-websockets = { version = "0.13.3", default-features = false, features = ["client", "getrandom", "ring", "rustls-bring-your-own-connector", "server"] }
 # Tern remoting: the access policy file. Defaults (`display` on top of what
-# Tern reads with), one build: embed-resource (stencil-tern build script)
+# Tern reads with), one build: embed-resource (tern build script)
 # takes them.
 toml = "1.1.8"
 # One build: proc-macro-crate's toml_edit (num_enum_derive) takes the
@@ -891,7 +888,7 @@ windows-core = { version = "0.62.2", default-features = false }
 # Windows (named pipes, their DACL and the server's user, the pane's process
 # tree), stencil-term's ConPTY panes (exit and foreground process), the
 # console a command-line `tern.exe` borrows (stencil-platform),
-# stencil-tern-console, the `tern.com` launcher (a job object), and
+# tern-console, the `tern.com` launcher (a job object), and
 # stencil-gfx's interactive-desktop check (window stations), and Tern's
 # file and SQLite capabilities (`NtCreateFile` relative to a folder handle).
 windows-sys = { version = "0.61.2", features = [
@@ -1181,13 +1178,13 @@ opt-level = 3
 [profile.dev.package.stencil-macros]
 opt-level = 0
 
-# stencil-i18n-macros reads a crate's locale files (21 MB for stencil-tern)
+# stencil-i18n-macros reads a crate's locale files (21 MB for tern)
 # whenever that crate compiles: at build-override's opt-level 0 that takes a
-# second per stencil-tern rebuild, at 3 under 0.1 s.
+# second per tern rebuild, at 3 under 0.1 s.
 [profile.dev.package.stencil-i18n-macros]
 opt-level = 3
 
-# stencil-tern (~640k lines) is the last unit of every build and test run, and
+# tern (~640k lines) is the last unit of every build and test run, and
 # the lib and its unit tests compile on one frontend thread each. The parallel
 # frontend checks it 2-2.5x faster (48 s -> 21 s with 8 threads under load).
 # It makes the .rmeta nondeterministic, which costs cache hits only for the
@@ -1195,28 +1192,28 @@ opt-level = 3
 # Its code is glue over the framework crates, where the hot loops live, so it
 # builds at opt-level 0: LLVM's passes over its unit tests drop from 131 s to
 # 12 s (the whole unit 158 s -> 62 s) and those tests run no slower.
-[profile.dev.package.stencil-tern]
+[profile.dev.package.tern]
 opt-level = 0
 rustflags = ["-Zthreads=8"]
 
 # Keep codegen cheap in the app and plugin consumers while optimizing the
 # engines they call. Canvas recognition and Lens output parsing also benefit
 # from optimization in dev builds.
-[profile.dev.package.stencil-acpchat]
+[profile.dev.package.tern-acpchat]
 opt-level = 0
 [profile.dev.package.stencil-devtools]
 opt-level = 0
 [profile.dev.package.stencil-editor]
 opt-level = 0
-[profile.dev.package.stencil-plugins]
+[profile.dev.package.tern-plugins]
 opt-level = 0
-[profile.dev.package.stencil-surface]
+[profile.dev.package.tern-surface]
 opt-level = 0
 
 # Thin LTO over 16 codegen units: LLVM optimizes the units in parallel and
 # ThinLTO still inlines across them and across crates. One unit would leave
 # ThinLTO only crate boundaries to work on and serialize the largest crate
-# (stencil-tern) on one core.
+# (tern) on one core.
 [profile.release]
 opt-level = 3
 debug = false
@@ -1241,10 +1238,10 @@ codegen-units = 16
 opt-level = 3
 codegen-units = 16
 
-# The parallel frontend for stencil-tern, as in dev. A package's rustflags
+# The parallel frontend for tern, as in dev. A package's rustflags
 # replace its profile's, so `ci` and `wasm-player`, which set their own, repeat
-# them in stencil-tern entries of their own.
-[profile.release.package.stencil-tern]
+# them in tern entries of their own.
+[profile.release.package.tern]
 rustflags = ["-Zthreads=8"]
 
 # What CI ships (tools/build/package-tern.sh): `release` with panic and
@@ -1266,9 +1263,9 @@ strip = "none"
 trim-paths = "all"
 rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping"]
 
-# `ci`'s rustflags plus the parallel frontend: the stencil-tern entry `ci`
+# `ci`'s rustflags plus the parallel frontend: the tern entry `ci`
 # inherits from `release` would otherwise replace them.
-[profile.ci.package.stencil-tern]
+[profile.ci.package.tern]
 rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping", "-Zthreads=8"]
 
 # `release` with symbols kept for `samply`/Instruments.
@@ -1293,8 +1290,8 @@ rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping"]
 opt-level = "s"
 codegen-units = 1
 
-# As `[profile.ci.package.stencil-tern]`: tern-web links stencil-tern.
-[profile.wasm-player.package.stencil-tern]
+# As `[profile.ci.package.tern]`: tern-web links tern.
+[profile.wasm-player.package.tern]
 rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping", "-Zthreads=8"]
 
 # merman-render 0.9.2 with `// stencil patch:` fixes that match the web

@@ -1,5 +1,5 @@
 // Markdown oracle: runs the prototype's own `renderMarkdown` (extracted from index.html by line
-// range) under Bun and writes JSON fixtures for `crates/markdown/tests/oracle.rs` and kit's
+// range) under Bun and writes JSON fixtures for `lib/markdown/tests/oracle.rs` and kit's
 // `markdown_dom.rs`. Code blocks are recorded plain: the prototype's keyword tokenizer `hl` is
 // replaced by its escaper, since Stencil highlights code with syntect instead.
 // Callouts are then brought to the omp rich-block spec (`spec.ts`): titled `> [!KIND] Title`
@@ -7,7 +7,7 @@
 //
 //   bun tools/oracle/markdown/gen.ts [path/to/index.html]
 //
-// Writes `crates/markdown/tests/fixtures/<name>.json` = { src, skipTitle, html, mermaid, heads }
+// Writes `lib/markdown/tests/fixtures/<name>.json` = { src, skipTitle, html, mermaid, heads }
 // for every seed page, every doc the Engine writes (several prompts), their shelf-preview
 // variants, and synthetic edge cases.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,7 +17,7 @@ import { followSpec } from './spec';
 
 const ROOT = join(import.meta.dir, '..', '..', '..');
 const HTML = process.argv[2] ?? join(ROOT, 'research', 'explorations', 'agent-canvas', 'workspace', 'index.html');
-const OUT = join(ROOT, 'crates', 'markdown', 'tests', 'fixtures');
+const OUT = join(ROOT, 'lib', 'markdown', 'tests', 'fixtures');
 
 const page = readFileSync(HTML, 'utf8');
 const lines = page.split('\n');

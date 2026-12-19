@@ -8,11 +8,11 @@
  * A changelog is a preamble, `## Unreleased`, then one `## <version>` section
  * per release, newest first, its bullets optionally grouped under
  * `### <kind>` headings and, within a kind, under `#### <area>` subsections
- * after its bullets of no area (crates/tern/src/changelog.rs reads them; CI
+ * after its bullets of no area (app/tern/src/changelog.rs reads them; CI
  * publishes a version's section with its build). Its product is its directory's name:
- * crates/tern/CHANGELOG.md is released by `tern-v*` tags.
+ * app/tern/CHANGELOG.md is released by `tern-v*` tags.
  *
- * `fix` (`bun run fix:changelog`; every crates/<product>/CHANGELOG.md by
+ * `fix` (`bun run fix:changelog`; every {lib,app}/<product>/CHANGELOG.md by
  * default) diffs each changelog against its product's newest tag (`--since`
  * overrides) and
  * - moves bullets added to a released section since then into Unreleased,
@@ -432,7 +432,7 @@ if (command === 'fix') {
    const files =
       args.length > 0
          ? args
-         : await Array.fromAsync(new Glob('crates/*/CHANGELOG.md').scan({ cwd: root, absolute: true }));
+         : await Array.fromAsync(new Glob('{lib,app}/*/CHANGELOG.md').scan({ cwd: root, absolute: true }));
    const write = !values.check && !values['dry-run'];
    let changed = 0;
    for (const file of files.toSorted()) {

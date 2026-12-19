@@ -57,9 +57,9 @@ fi
 mkdir "$work/classes"
 python3 tools/android/notification-resources.py "$work/res"
 "$javac" --release 8 -classpath "$json" -d "$work/classes" \
-	crates/platform/src/android/java/so/stencil/platform/PushPayload.java \
-	crates/platform/src/android/java/so/stencil/platform/PushStore.java \
-	crates/platform/src/android/java/so/stencil/platform/LiveUpdateState.java \
+	lib/platform/src/android/java/so/stencil/platform/PushPayload.java \
+	lib/platform/src/android/java/so/stencil/platform/PushStore.java \
+	lib/platform/src/android/java/so/stencil/platform/LiveUpdateState.java \
 	tools/android/tests/PushPayloadTest.java \
 	tools/android/tests/LiveUpdateStateTest.java
 "$java" -classpath "$work/classes" so.stencil.platform.PushPayloadTest \

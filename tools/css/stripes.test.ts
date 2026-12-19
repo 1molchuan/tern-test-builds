@@ -14,7 +14,7 @@ test('flags inset and border side stripes on cards, fields, and selected rows', 
 	border-left: 2px solid var(--accent);
 }
 `;
-	const findings = lintStripes('crates/surface/styles/test.css', css);
+	const findings = lintStripes('app/tern-surface/styles/test.css', css);
 	expect(findings.map(f => [f.kind, f.selector])).toEqual([
 		['inset-stripe', ".card[data-tone='error']"],
 		['border-stripe', '.row.on'],
@@ -43,7 +43,7 @@ test('allows square code/diff/stacktrace gutters, blockquotes, transparent place
 	border-bottom: 2px solid var(--t3);
 }
 `;
-	expect(lintStripes('crates/surface/styles/test.css', css)).toEqual([]);
+	expect(lintStripes('app/tern-surface/styles/test.css', css)).toEqual([]);
 });
 
 test('respects stripe-lint: allow opt-out comment on a declaration', () => {
@@ -53,5 +53,5 @@ test('respects stripe-lint: allow opt-out comment on a declaration', () => {
 	box-shadow: inset 2px 0 0 var(--accent);
 }
 `;
-	expect(lintStripes('crates/tern/styles/test.css', css)).toEqual([]);
+	expect(lintStripes('app/tern/styles/test.css', css)).toEqual([]);
 });

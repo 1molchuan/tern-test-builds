@@ -1,0 +1,9 @@
+# An md node whose `cwd` is another folder than the pane's (goldens/fixtures, beside the pane's
+# app/tern): its relative image draws from there, and its path link and path span wear the
+# icons of the files there, their text as written.
+ready
+carly tool lua {"code":"return cx.canvas:open({title = 'Notes', view = tern.ui.md('![Ada](account-picture.png)\\n\\nThe notes are in [notes.md](files/notes.md); the bell is `bell.txt:1`.', {cwd = 'goldens/fixtures'}), focus = false})"}
+carly ok
+focus right
+wait 300
+shot plugin-md-cwd

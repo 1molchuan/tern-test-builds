@@ -604,7 +604,7 @@ tern.block.define("echo", {
 })
 ```
 
-The hello fixture's `echo` block (`crates/plugins/fixtures/hello`) is a
+The hello fixture's `echo` block (`app/tern-plugins/fixtures/hello`) is a
 fuller version, with thoughts, tools and a delayed reply.
 
 ## Worked example: a checklist

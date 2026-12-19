@@ -13,7 +13,7 @@ target/release/ui-bench-stencil --case text --shot /tmp/text.png
 On macOS the same binary runs on Metal; build with `CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0` in front when `~/.cargo/config.toml` overrides the release profile, and run it without `DISPLAY`. See "macOS" below.
 
 - Window: 1280×800 content at (0, 0), not resizable, titled `ui-bench stencil <case>`, the system's own frame (`Chrome::System`; under Xvfb there is no window manager, so no frame at all).
-- Fonts: `GeistVariable.ttf` and `GeistItalicVariable.ttf` from `crates/theme-geist/fonts`, compiled in and registered as family `Geist` (weights 100–900, upright and italic) on the document's font system.
+- Fonts: `GeistVariable.ttf` and `GeistItalicVariable.ttf` from `lib/theme-geist/fonts`, compiled in and registered as family `Geist` (weights 100–900, upright and italic) on the document's font system.
 - Scale: the X11 host reads the device scale from the `Xft.dpi` resource (`Xft.dpi / 96`, else 1), with no command-line or environment override. Under a bare Xvfb that resource is unset, so the scale is 1. Run the harness on an X server without `Xft.dpi` (or with `Xft.dpi: 96`).
 - `--shot PATH` runs the harness's headless `shot`: the same document, booted at frame 0's state and drawn offscreen by the same renderer at 1280×800, scale 1, light appearance. It writes `<dir of PATH>/<stem>.png` (`PATH` should end in `.png`), plus `<stem>.layout.json` (the layout dump the harness always writes next to a shot). The one-line scenario it plays (`shot <stem>`) goes to `$TMPDIR/ui-bench-stencil-<stem>.txt`.
 - SIGTERM: the runtime installs no handler, so the default action ends the process at once (exit status 143).
@@ -43,8 +43,8 @@ On macOS the same binary runs on Metal; build with `CARGO_PROFILE_RELEASE_LTO=th
 
 ## Idioms used
 
-- **Typed inline style writes** (`Document::style(node).set(Property::…, value)`): `width`, `transform` and `opacity` are stored as numbers, with no CSS text formatted or parsed per frame. This is the engine's documented per-frame path (`crates/ui/src/style/inline.rs`), the counterpart of setting `el.style.transform` in Electron.
-- **Engine virtual container** (`list-idiomatic` only), StencilKit's own long-list mechanism (`crates/ui/src/items.rs`, the same one kit's `VirtualList` mounts):
+- **Typed inline style writes** (`Document::style(node).set(Property::…, value)`): `width`, `transform` and `opacity` are stored as numbers, with no CSS text formatted or parsed per frame. This is the engine's documented per-frame path (`lib/ui/src/style/inline.rs`), the counterpart of setting `el.style.transform` in Electron.
+- **Engine virtual container** (`list-idiomatic` only), StencilKit's own long-list mechanism (`lib/ui/src/items.rs`, the same one kit's `VirtualList` mounts):
   - `set_uniform_items_css(items, ItemSelection::Widget, 10_000, 56.0)` on a `div` (`position: relative; width: 100%`) inside `.list`. The engine sets the scroll height to 10,000 × 56 px and places each mounted row at `i × 56`.
   - `set_item_overscan(items, 2)` keeps a two-row buffer on each side, plus room for a partial row. The window stays mounted while it covers the viewport and refills before paint.
   - `set_rebinding_items`: a row that scrolls out is rewritten in place for one scrolling in (texts, avatar color class, badge added or removed) rather than rebuilt.
@@ -57,7 +57,7 @@ On macOS the same binary runs on Metal; build with `CARGO_PROFILE_RELEASE_LTO=th
 `--unthrottled` turns vsync and pacing off (`RenderOptions { vsync: false, paced: false }` through `Doc::gpu`). Frames then run unpaced: the host runs the next wanted frame as soon as the previous one returns, with no wait for a refresh timer, display link or frame callback, and presenting does not wait for vblank.
 
 - Linux: the swapchain presents `IMMEDIATE` (else `MAILBOX`), and the X11 host's loop starts the next frame without its refresh timer. On Wayland, frames stay paced on the compositor's frame callbacks, because they are the only sign that a window is covered. The swapchain there still presents without vsync.
-- macOS: frames come from the main queue instead of the view's display link. The window always presents by setting an IOSurface as a sublayer's `contents` (`crates/gfx/src/gpu/metal/pool.rs`), so it never waits for vblank: the window server shows the newest frame at each composite. The window has 5 surfaces.
+- macOS: frames come from the main queue instead of the view's display link. The window always presents by setting an IOSurface as a sublayer's `contents` (`lib/gfx/src/gpu/metal/pool.rs`), so it never waits for vblank: the window server shows the newest frame at each composite. The window has 5 surfaces.
 - A frame that cannot draw yet holds its tick, so the app does not advance a frame nobody sees. Input is still handled while it holds. On macOS a frame cannot draw while the GPU is still running the frame before the last one, or while all 5 surfaces are on screen or held by the window server. The held frame checks again on a 0.3 ms main-queue timer (in practice it fires about every 0.8 ms) until it can draw. A held frame does not count against `max_fps`. If a frame comes 1/60 s or more after the hold began, it ticks anyway, so timers and animations keep running. On Linux, Vulkan never reports a full swapchain: an `IMMEDIATE`/`MAILBOX` acquire returns an image without waiting. 600-frame runs on xeon show no undrawn tick (`deferred` 0).
 - Except for that 1/60 s fallback, every tick draws its frame (`STENCIL_PERF` reports `drawnShare` 1.0 during runs). Tearing is possible.
 

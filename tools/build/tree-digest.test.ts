@@ -3,7 +3,7 @@ import { archiveDigest, treeDigest, type TreeEntry } from './tree-digest';
 
 // The cross-implementation vector: these archives' trees as the build service's tree patcher makes them (its
 // patches are tree-vector.*.treepatch, which update::tree's tests digest to the same values).
-const VECTOR = `${import.meta.dir}/../../crates/tern/tests/fixtures/update/tree-vector`;
+const VECTOR = `${import.meta.dir}/../../app/tern/tests/fixtures/update/tree-vector`;
 const TAR_DIGEST = 'ab1d0b3e6dc0006090d00ee1711a824e47fa6e9ec93aea0eb6cc8a4645d8ef68';
 const ZIP_DIGEST = '2f156bd6f63df4cddefb09e9e744e6e08d124fb61b4a4c189e3a223baa672de8';
 

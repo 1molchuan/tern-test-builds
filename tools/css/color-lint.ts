@@ -7,7 +7,7 @@
 // `--H-tint-strong`, `--H-border`, `--H-ring`). Only the theme layer (THEME)
 // derives colors; component sheets name them.
 //
-//   bun tools/css/color-lint.ts [<sheet.css>…]   default: every crates/*/styles sheet
+//   bun tools/css/color-lint.ts [<sheet.css>…]   default: every {lib,app}/*/styles sheet
 //
 // Reports, and exits 1 on any of:
 //   legacy-token        a deleted token (LEGACY), read or defined.
@@ -43,41 +43,41 @@ import { Glob } from 'bun';
 
 /** The theme layer: the only sheets that derive colors or define surfaces. */
 const THEME: Record<string, true> = {
-	'crates/theme-geist/styles/theme.css': true,
-	'crates/theme-geist/styles/motion.css': true,
-	'crates/tern/styles/themes.css': true,
-	'crates/tern/styles/dock.css': true,
-	'crates/tern/styles/studio.css': true,
+	'lib/theme-geist/styles/theme.css': true,
+	'lib/theme-geist/styles/motion.css': true,
+	'app/tern/styles/themes.css': true,
+	'app/tern/styles/dock.css': true,
+	'app/tern/styles/studio.css': true,
 };
 /** Sheets drawing fixed physical or exported media (paper, video, QR cards). */
 const MEDIA: Record<string, true> = {
-	'crates/notebook/styles/export.css': true,
-	'crates/editor/styles/slides.css': true,
-	'crates/editor/styles/pdf.css': true,
-	'crates/editor/styles/av.css': true,
-	'crates/editor/styles/media.css': true,
-	'crates/tern/styles/pair.css': true,
-	'crates/tern/styles/notebook-output.css': true,
-	'crates/ui/src/style/ua.css': true,
+	'lib/notebook/styles/export.css': true,
+	'lib/editor/styles/slides.css': true,
+	'lib/editor/styles/pdf.css': true,
+	'lib/editor/styles/av.css': true,
+	'lib/editor/styles/media.css': true,
+	'app/tern/styles/pair.css': true,
+	'app/tern/styles/notebook-output.css': true,
+	'lib/ui/src/style/ua.css': true,
 	// The web build's dialogs and menus, drawn into a browser page that carries no theme.
-	'crates/platform/styles/dialog.css': true,
-	'crates/platform/styles/menu.css': true,
+	'lib/platform/styles/dialog.css': true,
+	'lib/platform/styles/menu.css': true,
 };
 /** Fixed palettes (syntax, lanes, flame hues, traffic lights, a color picker's spectrum): literals in their definitions only. */
 const PALETTES: [RegExp, RegExp][] = [
-	[/^crates\/highlight\/styles\/highlight\.css$/, /^--tk-/],
-	[/^crates\/termview\/styles\/termview\.css$/, /^--(ansi\d+|tv-)/],
-	[/^crates\/tern\/styles\/git-graph\.css$/, /^--lane-/],
-	[/^crates\/tern\/styles\/tabs\.css$/, /^--tl(-|$)/],
-	[/^crates\/tern\/styles\/disasm\.css$/, /^--da-/],
-	[/^crates\/devtools\/styles\/[\w-]+\.css$/, /^--(dt|perf|an)-/],
-	[/^crates\/tern\/styles\/profiler\.css$/, /^--fl-/],
-	[/^crates\/tern\/styles\/carly\.css$/, /^--carly-/],
-	[/^crates\/shell\/styles\/product\.css$/, /^--ink-pen/],
-	[/^crates\/canvas\/styles\/canvas\.css$/, /^--cv-spectrum$/],
+	[/^lib\/highlight\/styles\/highlight\.css$/, /^--tk-/],
+	[/^lib\/termview\/styles\/termview\.css$/, /^--(ansi\d+|tv-)/],
+	[/^app\/tern\/styles\/git-graph\.css$/, /^--lane-/],
+	[/^app\/tern\/styles\/tabs\.css$/, /^--tl(-|$)/],
+	[/^app\/tern\/styles\/disasm\.css$/, /^--da-/],
+	[/^lib\/devtools\/styles\/[\w-]+\.css$/, /^--(dt|perf|an)-/],
+	[/^app\/tern\/styles\/profiler\.css$/, /^--fl-/],
+	[/^app\/tern\/styles\/carly\.css$/, /^--carly-/],
+	[/^lib\/theme-geist\/styles\/product\.css$/, /^--ink-pen/],
+	[/^lib\/canvas\/styles\/canvas\.css$/, /^--cv-spectrum$/],
 ];
 /** Where the terminal grid's background may paint. */
-const TV_BG = [/^crates\/termview\/styles\//, /^crates\/tern-player\/styles\//];
+const TV_BG = [/^lib\/termview\/styles\//, /^app\/tern-player\/styles\//];
 /** Terminal previews outside the grid (a theme swatch, omp's approval preview). */
 const TV_PREVIEW = /\.tn-ps-sw\b|omp\.approval\.term/;
 
@@ -450,7 +450,7 @@ function lint(file: string, text: string, out: Finding[]) {
 const args = process.argv.slice(2);
 const files = args.length
 	? args
-	: [...new Glob('crates/*/styles/**/*.css').scanSync({ cwd: process.cwd() })].sort();
+	: [...new Glob('{lib,app}/*/styles/**/*.css').scanSync({ cwd: process.cwd() })].sort();
 const findings: Finding[] = [];
 for (const file of files) lint(file.replace(/^\.\//, ''), readFileSync(file, 'utf8'), findings);
 for (const f of findings) console.log(`${f.file}:${f.line}: ${f.rule}: ${f.text}`);

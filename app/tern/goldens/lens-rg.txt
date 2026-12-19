@@ -1,0 +1,5 @@
+# Command lenses: `rg -n` as results grouped by file (path head, line-numbered snippets with the match marked).
+ready
+run "rg -n --sort path 'fn track_widths' app/tern/goldens/fixtures/lens-rg"
+wait 400
+shot lens-rg

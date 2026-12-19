@@ -3,7 +3,7 @@
 // (AGENTS.md & native-app-design: no colored leading/trailing edge bars on
 // rounded boxes, cards, notices, fields or selected rows).
 //
-//   bun tools/css/stripes.ts [<sheet.css>…]   default: crates/*/styles & sdk/**/*.css
+//   bun tools/css/stripes.ts [<sheet.css>…]   default: {lib,app}/*/styles & sdk/**/*.css
 //
 // Reports, and exits 1 on either of:
 //   inset-stripe   a `box-shadow` inset edge bar (`inset ±2..4px 0 0 <color>`)
@@ -238,7 +238,7 @@ if (import.meta.main) {
 	const files = args.length
 		? args
 		: [
-				...new Glob('crates/*/styles/**/*.css').scanSync({ cwd: process.cwd() }),
+				...new Glob('{lib,app}/*/styles/**/*.css').scanSync({ cwd: process.cwd() }),
 				...new Glob('sdk/**/*.css').scanSync({ cwd: process.cwd() }),
 			].sort();
 	const findings: Finding[] = [];

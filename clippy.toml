@@ -21,9 +21,9 @@ disallowed-methods = [
 	{ path = "std::thread::Builder::spawn_unchecked", reason = "use `stencil_thread::Builder`: it sets a QoS class" },
 	{ path = "std::thread::Scope::spawn", reason = "use `stencil_thread::Builder::spawn_scoped` or `stencil_thread::pool(..).scope`: both set a QoS class" },
 	{ path = "rayon::ThreadPoolBuilder::new", reason = "use `stencil_thread::pool`: its threads set a QoS class" },
-	{ path = "tokio::task::spawn_blocking", reason = "use `stencil_io::unblock`: its pool reuses threads, where tokio's panics when the OS refuses one" },
-	{ path = "tokio::runtime::Handle::spawn_blocking", reason = "use `stencil_io::unblock`: its pool reuses threads, where tokio's panics when the OS refuses one" },
-	{ path = "tokio::net::lookup_host", reason = "use `stencil_io::lookup`: tokio's looks up on a blocking thread that panics when the OS refuses it" },
+	{ path = "tokio::task::spawn_blocking", reason = "use `stencil_os::unblock`: its pool reuses threads, where tokio's panics when the OS refuses one" },
+	{ path = "tokio::runtime::Handle::spawn_blocking", reason = "use `stencil_os::unblock`: its pool reuses threads, where tokio's panics when the OS refuses one" },
+	{ path = "tokio::net::lookup_host", reason = "use `stencil_os::lookup`: tokio's looks up on a blocking thread that panics when the OS refuses it" },
 	# Not workspace deps — paths only resolve if the crate sneaks in.
 	{ path = "chrono::Utc::now", reason = "use `jiff::Timestamp::now` instead", allow-invalid = true },
 	{ path = "crossbeam_channel::unbounded", reason = "use `flume::unbounded` instead", allow-invalid = true },

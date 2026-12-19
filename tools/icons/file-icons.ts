@@ -1,7 +1,7 @@
 // Imports a VS Code file icon theme into Stencil's icon set as one-color glyphs: every icon the
-// theme uses as `crates/icons/svg/mi-<id>.svg`, and the tables `Icon::for_entry`
-// (`crates/icons/src/files.rs`) resolves file and folder names with as
-// `crates/icons/src/files/table.rs`.
+// theme uses as `lib/icons/svg/mi-<id>.svg`, and the tables `Icon::for_entry`
+// (`lib/icons/src/files.rs`) resolves file and folder names with as
+// `lib/icons/src/files/table.rs`.
 //
 //   bun tools/icons/file-icons.ts [theme-extension-dir] [vscode-extensions-dir]
 //
@@ -26,8 +26,8 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(import.meta.dir, '..', '..');
-const SVG = join(ROOT, 'crates', 'icons', 'svg');
-const TABLE = join(ROOT, 'crates', 'icons', 'src', 'files', 'table.rs');
+const SVG = join(ROOT, 'lib', 'icons', 'svg');
+const TABLE = join(ROOT, 'lib', 'icons', 'src', 'files', 'table.rs');
 const VSCODE = '/Applications/Visual Studio Code.app/Contents/Resources/app/extensions';
 /** The icons' family prefix in the set. */
 const PREFIX = 'mi-';

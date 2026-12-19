@@ -9,7 +9,7 @@ For every THEME, plays a fixed set of scenarios on a headless `tern shot` (setti
 focused and not, an edit's diff, the agent hub, the terminal's ANSI colors, lenses, review,
 palette, Markdown, code, a database and its plot, a notebook, a board, Carly, banners) with that
 theme in its own appearance, and joins the shots into OUT/THEME.png. Each panel is the first shot
-of a golden in crates/tern/goldens (the gallery follows them), with the theme set after its first
+of a golden in app/tern/goldens (the gallery follows them), with the theme set after its first
 `ready`.
 
 The themes come from omp's theme data in the pi checkout (`--pi`, default `OMP_SRC` or
@@ -47,7 +47,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[2]
-TERN_DIR = ROOT / "crates" / "tern"
+TERN_DIR = ROOT / "app" / "tern"
 GOLDENS = TERN_DIR / "goldens"
 
 # The terminal's 16 colors as text, then as backgrounds, then the attributes on the default
@@ -459,7 +459,7 @@ def main() -> int:
 	ap.add_argument("--audit-only", action="store_true", help="print the audit, shoot nothing")
 	args = ap.parse_args()
 
-	# `tern shot` runs in crates/tern: a relative --out would land there.
+	# `tern shot` runs in app/tern: a relative --out would land there.
 	args.out = args.out.resolve()
 	args.out.mkdir(parents=True, exist_ok=True)
 	with tempfile.TemporaryDirectory() as tmp:

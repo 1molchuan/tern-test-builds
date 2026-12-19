@@ -12,12 +12,12 @@ name: Tern
 # signed and notarized .dmg on macOS, an Authenticode-signed setup .exe on Windows
 # (package-tern-setup.sh), the .tar.gz itself on Linux, an APK signed with
 # Tern's release key on Android (which never updates itself). The web client
-# (crates/tern-web) ships in none of them: the `web` job builds it beside the
+# (app/tern-web) ships in none of them: the `web` job builds it beside the
 # packages and publish puts its glue and wasm beside them as the build's
 # `web` files, which build.stencil.so serves to `tern web serve`, whose
 # shipped daemon checks them against the build's signed manifest
-# (crates/tern/src/daemon/web.rs); the builds never wait for it. The `web`
-# job also builds Tern's pane player (crates/tern-player), published as the
+# (app/tern/src/daemon/web.rs); the builds never wait for it. The `web`
+# job also builds Tern's pane player (app/tern-player), published as the
 # build's `web` files tern_player.js and tern_player_bg.wasm, which the live
 # clip viewer embeds (the platform repo's `just live-player` downloads
 # them). The builds embed only files in Git; test fixtures and the docs'
@@ -239,10 +239,10 @@ jobs:
            run: tools/build/cache-mtimes.py apply
 
          - name: Build
-           run: wasm-pack build crates/tern-web --profile wasm-player --target web --no-pack --out-dir ../../target/tern-web/pkg
+           run: wasm-pack build app/tern-web --profile wasm-player --target web --no-pack --out-name stencil_tern_web --out-dir ../../target/tern-web/pkg
 
          - name: Build the pane player
-           run: wasm-pack build crates/tern-player --profile wasm-player --target web --no-pack --out-name tern_player --out-dir ../../target/tern-player/pkg
+           run: wasm-pack build app/tern-player --profile wasm-player --target web --no-pack --out-name tern_player --out-dir ../../target/tern-player/pkg
 
          - name: Record the cache's source tree
            id: record
@@ -416,7 +416,7 @@ jobs:
               echo "TERN_ANDROID_GOOGLE_SERVICES=$RUNNER_TEMP/google-services.json" >>"$GITHUB_ENV"
 
          # Windows legs also build the tern.com console launcher
-         # (stencil-tern-console) for their arch and fetch the pinned NuGet
+         # (tern-console) for their arch and fetch the pinned NuGet
          # ConPTY (conpty.dll, OpenConsole.exe) into the package. macOS legs
          # also build tern-tray, the executable of Tern.app's helper app
          # Tern Tray (the menu bar icon).
@@ -537,7 +537,7 @@ jobs:
          # images, setup programs and APKs are installers, -symbols archives
          # the admin-only debug symbols; other zips and tarballs the archives
          # installed Terns update from.
-         # The version's crates/tern/CHANGELOG.md section rides along as the
+         # The version's app/tern/CHANGELOG.md section rides along as the
          # build's release notes (shown on the Discord build card). upload.sh
          # adds the build's signed manifest (tern-build-manifest.txt and .sig,
          # web files), checked against the keys Tern pins; any failure there
@@ -546,7 +546,7 @@ jobs:
            run: |
               version="${{ needs.version.outputs.version }}"
               awk -v head="## $version" '$0 == head { on = 1; next } on && /^## / { exit } on' \
-                 crates/tern/CHANGELOG.md >dist/notes.md
+                 app/tern/CHANGELOG.md >dist/notes.md
               export BUILD_NOTES=dist/notes.md
               specs=()
               for file in dist/Tern-"$version"-*; do

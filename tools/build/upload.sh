@@ -23,7 +23,7 @@
 #
 # Every build carries its signed manifest, which this adds as two more web
 # files, PRODUCT-build-manifest.txt and PRODUCT-build-manifest.txt.sig (the
-# format and the keys clients pin: crates/tern/src/signed.rs, the scheme of
+# format and the keys clients pin: app/tern/src/signed.rs, the scheme of
 # omp's packages/coding-agent/src/cli/build-manifest.ts). The manifest names
 # the product, the version, the channel (stable), the source
 # ($GITHUB_REPOSITORY@$GITHUB_SHA) and every file's sha256, size, target
@@ -162,7 +162,7 @@ awk -v dir="$work" '
 	/"-----BEGIN PUBLIC KEY-----$/ { n++; out = dir "/key" n ".pem"; print "-----BEGIN PUBLIC KEY-----" >out; next }
 	out != "" { print >out }
 	/^-----END PUBLIC KEY-----/ { out = "" }
-' "$here/../../crates/tern/src/signed.rs"
+' "$here/../../app/tern/src/signed.rs"
 verified=
 for key in "$work"/key*.pem; do
 	if openssl dgst -sha256 -verify "$key" -signature "$manifest.sig" "$work/message" >/dev/null; then
@@ -171,7 +171,7 @@ for key in "$work"/key*.pem; do
 	fi
 done
 if [[ -z $verified ]]; then
-	echo "$0: the build manifest's signature doesn't verify with a key Tern pins (crates/tern/src/signed.rs)" >&2
+	echo "$0: the build manifest's signature doesn't verify with a key Tern pins (app/tern/src/signed.rs)" >&2
 	exit 1
 fi
 echo "signed $(basename "$manifest") ($(basename "$verified"))"

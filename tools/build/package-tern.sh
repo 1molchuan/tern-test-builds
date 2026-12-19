@@ -63,7 +63,7 @@
 #            (libwebkit2gtk-4.1-0, webkit2gtk-4.1, Nix webkitgtk_4_1);
 #            Tern-VERSION-TARGET-symbols.tar.gz: tern/tern.debug
 #   Windows  Tern-VERSION-TARGET.zip: tern/tern.exe (GUI subsystem: no
-#            console window), tern/tern.com (stencil-tern-console, the
+#            console window), tern/tern.com (tern-console, the
 #            console launcher a typed `tern` runs), tern/conpty.dll and
 #            tern/OpenConsole.exe (the pinned NuGet ConPTY, below) and the
 #            notices, zipped (its installer is package-tern-setup.sh's). For
@@ -107,21 +107,21 @@
 # APC strings Tern's surface protocol travels in; the ConPTY Windows Terminal
 # ships passes them through. It comes from NuGet (Microsoft.Windows.Console.ConPTY):
 # conpty.dll beside tern.exe, which panes load in preference to the system's
-# (crates/term/src/pty/conpty.rs), and OpenConsole.exe beside the dll, which
+# (lib/term/src/pty/conpty.rs), and OpenConsole.exe beside the dll, which
 # the dll starts.
 #
 # The binary carries VERSION as $TERN_VERSION: the release Preferences, the
-# update toast and TERM_PROGRAM_VERSION name (crates/tern/src/lib.rs).
+# update toast and TERM_PROGRAM_VERSION name (app/tern/src/lib.rs).
 #
 # The binary carries the commit it was built from ($TERN_BUILD_COMMIT, else
 # $GITHUB_SHA in CI): Tern updates itself to the newest build.stencil.so
-# build of another commit (crates/tern/src/update.rs). Unset outside CI, the
+# build of another commit (app/tern/src/update.rs). Unset outside CI, the
 # package never updates itself.
 #
-# The web client (crates/tern-web) is neither packaged nor built in: CI
+# The web client (app/tern-web) is neither packaged nor built in: CI
 # publishes it beside the packages on build.stencil.so, and a shipped
 # `tern web serve` takes its JS glue and the wasm's digest from the build's
-# signed manifest there (crates/tern/src/daemon/web.rs), so packaging never
+# signed manifest there (app/tern/src/daemon/web.rs), so packaging never
 # waits for the web client's build.
 #
 # macOS signing: with $MACOS_SIGN_P12 (a Developer ID Application identity
@@ -298,7 +298,7 @@ android-*)
 	symbols=$out/$name-symbols.tar.gz
 	cp target/android/Tern.apk "$artifact"
 	mkdir -p "$stage/symbols/$abi"
-	cp "target/$triple/ci/libstencil_tern.so" "$stage/symbols/$abi/libtern.so"
+	cp "target/$triple/ci/libtern.so" "$stage/symbols/$abi/libtern.so"
 	tar -C "$stage/symbols" -czf "$symbols" "$abi"
 	echo "$artifact"
 	echo "$symbols"
@@ -308,10 +308,10 @@ esac
 
 rustup target add "$triple" >&2
 # What cargo builds: the `tern` executable, and the target's others below.
-products=(-p stencil-tern --bin tern)
+products=(-p tern --bin tern)
 case $target in
 macos-*)
-	products+=(-p stencil-tern-tray --bin tern-tray)
+	products+=(-p tern-tray --bin tern-tray)
 	# Xcode 16.4's SDK, what the macOS runners linked against before.
 	# A runner image may carry it unpacked as $TERN_MACOS_SDK (the vmon
 	# `stencil-ci` template, tools/ci/vmon/stencil_ci_template.py), taken
@@ -333,7 +333,7 @@ macos-*)
 	# rustc writes each executable's line tables to its dSYM with dsymutil
 	# (LLVM's), then strips it. Suppress dyld exports at link time too:
 	# stripping the symbol table leaves the export trie intact. Only for
-	# Tern's executables (TERN_NO_EXPORTS, crates/tern/build.rs): in
+	# Tern's executables (TERN_NO_EXPORTS, app/tern/build.rs): in
 	# RUSTFLAGS it reached every link, and ld64.lld refuses it beside the
 	# export list rustc gives a dependency's cdylib (sevenz-rust2 builds one).
 	env=${triple//-/_}
@@ -344,7 +344,7 @@ macos-*)
 	build=(cargo build)
 	;;
 windows-*)
-	products+=(-p stencil-tern-console --bin tern-console)
+	products+=(-p tern-console --bin tern-console)
 	xwin=$(tool cargo-xwin-0.23.1 \
 		https://github.com/rust-cross/cargo-xwin/releases/download/v0.23.1/cargo-xwin-v0.23.1.ARCH-unknown-linux-musl.tar.gz \
 		c492c6dfb7e5ac0eee586b796e0fc950ba13077e7f0bbb046f445d71790d5360 \
@@ -417,13 +417,13 @@ esac
 # bundle`), which runs once and needs no optimization. Built unoptimized, at
 # the lowest priority and in its own target directory (so neither build waits
 # on the other's lock), it fills the cores the shipped build leaves idle
-# while it compiles and links stencil-tern, instead of a second release build
-# after it. Both compiling stencil-tern at once can exhaust the host's memory:
+# while it compiles and links tern, instead of a second release build
+# after it. Both compiling tern at once can exhaust the host's memory:
 # the kernel then kills the bundler's compilers first (`choom`, which they
 # inherit), and the bundler builds again alone once the shipped build is done.
 if [[ $target == macos-* ]]; then
 	bundler_dir=$target_dir/bundler
-	bundler_build=(cargo build -p stencil-tern --bin tern --no-default-features --locked
+	bundler_build=(cargo build -p tern --bin tern --no-default-features --locked
 		--config profile.dev.opt-level=0 --config 'profile.dev.package."*".opt-level=0')
 	CARGO_TARGET_DIR=$bundler_dir choom -n 1000 -- nice -n 19 "${bundler_build[@]}" \
 		>"$stage/bundler.log" 2>&1 &
@@ -431,11 +431,11 @@ if [[ $target == macos-* ]]; then
 	trap 'kill "$bundler" 2>/dev/null || true; rm -rf "$stage"' EXIT
 fi
 # Release builds carry Luau's native code generator for plugins; dev builds
-# leave it out (`luau-jit`, crates/tern/Cargo.toml). Every `ci` profile build
+# leave it out (`luau-jit`, app/tern/Cargo.toml). Every `ci` profile build
 # leaves out Tern's default features but the devtools (`devtools`): Send to
 # cloud (`cloud`) and the Workplane (`workplane`) ship in none.
 ${cross[@]+"${cross[@]}"} "${build[@]}" "${products[@]}" --no-default-features \
-	--features stencil-tern/luau-jit,stencil-tern/devtools \
+	--features tern/luau-jit,tern/devtools \
 	--profile ci --locked --target "$triple" >&2
 bin=$target_dir/$triple/ci/tern
 
@@ -526,7 +526,7 @@ macos-*)
 	fi
 	tail -n 1 "$stage/bundler.log" >&2
 	"$bundler_dir/debug/tern" bundle --exe "$bin" --helper "$tray" \
-		--icns crates/tern/assets/icon/tern.icns --out "$stage/bundle" --version "$version" >&2
+		--icns app/tern/assets/icon/tern.icns --out "$stage/bundle" --version "$version" >&2
 	app=$stage/bundle/Tern.app
 	# Before signing: the bundle's seal covers them.
 	cp "${notices[@]}" "$app/Contents/Resources/"
@@ -536,7 +536,7 @@ macos-*)
 	rm -f "$archive" "$image" "$symbols"
 	# The hardened runtime lets the bundle (the responsible process of every
 	# program run in Tern) use the microphone and camera only when entitled.
-	entitlements=crates/tern/assets/macos-entitlements.plist
+	entitlements=app/tern/assets/macos-entitlements.plist
 	# The helper apps in Contents/Helpers (Tern Tray, the menu bar icon) are
 	# signed first, each with the bundle's flags and entitlements: rcodesign
 	# scopes those to the main executable, and signing the bundle then keeps

@@ -6,7 +6,7 @@
 // (`tern serve`), typing into the pane over the control socket the way a user would; omp logs
 // what it writes to the terminal (`PI_TUI_WRITE_LOG`) and `TspLog` turns that into the recording.
 // Nothing of the user's leaks in: Tern starts panes from a fresh login's environment
-// (crates/login/src/env.rs), so the shell reads its config from an empty ZDOTDIR and omp
+// (lib/login/src/env.rs), so the shell reads its config from an empty ZDOTDIR and omp
 // gets its environment on its command line: a fresh HOME (so omp's agent dir, settings, themes,
 // sessions and auth are empty, and git reads no user config), Tern's fresh config dir, PATH and
 // locale. Scripted turns talk to a local fake model, provider `demo`, model `demo` "Demo Model"
@@ -31,7 +31,7 @@ import type { Server, Subprocess } from 'bun';
 import { join } from 'node:path';
 
 export const ROOT = join(import.meta.dir, '..', '..');
-export const TERN_DIR = join(ROOT, 'crates', 'tern');
+export const TERN_DIR = join(ROOT, 'app', 'tern');
 export const SCRATCH = '/tmp/omp-rec';
 
 // ---------------------------------------------------------------------------------------------
@@ -335,7 +335,7 @@ export function quote(text: string) {
 const APC = Buffer.from('\x1b_');
 const ST = Buffer.from('\x1b\\');
 const TSP = Buffer.from('tsp;');
-/** A TSP parameter segment (`key=value`, crates/term/src/surface/wire.rs). */
+/** A TSP parameter segment (`key=value`, lib/term/src/surface/wire.rs). */
 const PARAMETER = /^([A-Za-z0-9_-]+)=([\x21-\x3a\x3c-\x7e]*)$/;
 
 /**

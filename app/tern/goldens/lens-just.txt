@@ -1,0 +1,8 @@
+# Command lenses: a `just` recipe that builds with cargo, then bundles, signs and installs (a replay of `just tern-install`).
+ready
+run "just -f app/tern/goldens/fixtures/lens-just.just install"
+wait 600
+shot lens-just
+size 520 500
+wait 400
+shot lens-just-narrow

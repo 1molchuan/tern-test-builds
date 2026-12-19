@@ -1070,7 +1070,7 @@ Producer preferences remain canonical; no local fake playback.
 
 ### Fixture interactions
 
-`crates/term/tests/fixtures/tsp/shell.json` covers Raw/Pseudo, compact header,
+`lib/term/tests/fixtures/tsp/shell.json` covers Raw/Pseudo, compact header,
 explicit replay inspector, split/hover, setter movement/rewind, uncompiled gaps,
 and fast completion/patch/settle/reset trails. Render light/dark at 360px and
 960px, with reduced motion too. Verify a single header line, no event counter,

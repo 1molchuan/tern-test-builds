@@ -29,7 +29,7 @@ on:
       branches: [main]
       paths:
          - sdk/**
-         - crates/plugins/types/tern.d.luau
+         - app/tern-plugins/types/tern.d.luau
          # The workspace and catalog versions written into the manifests.
          - Cargo.toml
          - package.json

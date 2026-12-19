@@ -1,0 +1,563 @@
+use super::*;
+use crate::{session::Session, settings::Settings};
+
+/// A Files pane button registered again under its id keeps its place
+/// with the new title and run; an unknown icon reads as `puzzle`; a
+/// click hands the handler the pane's folder, host, tab and selection
+/// and a `cx`, and what it registers meanwhile shows once it returns.
+#[test]
+fn files_buttons_replace_by_id_and_run_with_the_panes_folder_and_selection() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let entry = r#"
+		local tern = require("tern")
+		local function noop() end
+		local ok, err = pcall(tern.files.button, { id = "bad id", title = "x", run = noop })
+		assert(not ok and string.find(tostring(err), "bad id", 1, true))
+		tern.files.button({ id = "probe", title = "First", run = noop })
+		tern.files.button({ id = "plain", title = "Plain", icon = "no-such-icon", run = noop })
+		tern.files.button({
+			id = "probe",
+			title = "Probe",
+			icon = "sparkle",
+			run = function(files, cx)
+				assert(cx ~= nil, "a cx follows the pane")
+				tern.files.button({
+					id = "probe",
+					title = string.format("%s|%s|%s|%s", files.root, files.host, files.tab,
+						table.concat(files.selection, ",")),
+					icon = "sparkle",
+					run = noop,
+				})
+			end,
+		})
+	"#;
+	std::fs::write(dir.path().join("window.luau"), entry).expect("entry");
+	let package = Package {
+		dir: dir.path().to_path_buf(),
+		manifest: manifest::Manifest {
+			schema: 1,
+			id: String::from("probe"),
+			name: String::from("Probe"),
+			version: String::from("0.1.0"),
+			window: Some(String::from("window.luau")),
+			..manifest::Manifest::default()
+		},
+		..Package::default()
+	};
+	let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
+	let plugin = WindowPlugin::start(
+		&package,
+		"window.luau",
+		&paths,
+		"test",
+		stencil_thread::Wake::Noop,
+		Clock::default(),
+		&Children::default(),
+	)
+	.expect("the entry loads");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	app.plugins = Window {
+		registry: Registry { plugins: vec![plugin], live: true, ..Registry::default() },
+		..Window::default()
+	};
+	app.plugins.rebuild();
+	let button = |id: &str, title: &str, icon: &str| FilesButton {
+		plugin: String::from("probe"),
+		id:     id.to_owned(),
+		title:  title.to_owned(),
+		icon:   icon.to_owned(),
+	};
+	assert_eq!(app.plugins.files_buttons(), [
+		button("probe", "Probe", "sparkle"),
+		button("plain", "Plain", "puzzle"),
+	]);
+
+	let files = FilesInput {
+		root:      Some(String::from("/work")),
+		host:      String::from("box"),
+		selection: vec![String::from("/work/a.rs"), String::from("/work/docs")],
+		tab:       "files",
+	};
+	assert!(files_button(&mut app, "probe", "probe", &files));
+	assert_eq!(
+		app.plugins.files_buttons()[0].title,
+		"/work|box|files|/work/a.rs,/work/docs",
+		"the handler saw the pane, and its registration took effect when it returned"
+	);
+	assert!(!files_button(&mut app, "probe", "missing", &files), "no such button");
+	assert!(!files_button(&mut app, "nobody", "probe", &files), "no such plugin");
+}
+
+/// Locale callbacks get a fresh context and can replace localized
+/// registrations; the next formatter call uses the new locale even if nothing
+/// re-registered.
+#[test]
+fn locale_change_updates_lua_and_invalidates_cached_chrome() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	let entry = r#"
+		local tern = require("tern")
+		tern.i18n.load({
+			en = {label = "Hello"},
+			ar = {label = "مرحبا"},
+			fr = {label = "Bonjour"},
+		})
+		local function noop() end
+		local function register(keys)
+			local title = tern.i18n.t("label")
+			tern.command({id = "probe", title = title, keys = keys, run = noop})
+			tern.files.button({id = "probe", title = title, run = noop})
+		end
+		register({"Alt+1"})
+		tern.bind("Alt+2", "plugin.probe.probe")
+		local reported = ""
+		tern.chrome.window_title(function() return tern.i18n.t("label") .. reported end)
+		local last
+		tern.on("locale", function(ev, cx)
+			assert(cx ~= nil and cx ~= last)
+			last = cx
+			assert(ev.locale == tern.i18n.locale() and ev.dir == tern.i18n.dir())
+			if ev.locale == "ar" then
+				assert(ev.prev == "en" and ev.dir == "rtl")
+				register({"Alt+3"})
+			else
+				assert(ev.prev == "ar" and ev.locale == "fr" and ev.dir == "ltr")
+			end
+			reported = "/" .. ev.locale
+		end)
+	"#;
+	with_locale(Locale::EN, || {
+		load_entry(&mut app, dir.path(), "probe", entry);
+		let win = WinInput::of(&app.session);
+		assert_eq!(app.plugins.window_title(&win).as_deref(), Some("Hello"));
+		assert_eq!(app.plugins.commands()[0].title, "Hello");
+		assert_eq!(app.plugins.files_buttons()[0].title, "Hello");
+
+		let ar = Locale::parse("ar").expect("Arabic locale");
+		locale_changed(&mut app, &Locale::EN, &ar);
+		assert_eq!(app.plugins.window_title(&win).as_deref(), Some("مرحبا/ar"));
+		assert_eq!(app.plugins.commands().len(), 1);
+		assert_eq!(app.plugins.commands()[0].title, "مرحبا");
+		assert_eq!(app.plugins.files_buttons().len(), 1);
+		assert_eq!(app.plugins.files_buttons()[0].title, "مرحبا");
+		let chords = app.plugins.binds().iter().map(|(chord, _)| chord.as_str());
+		assert!(chords.eq(["Alt+2", "Alt+3"]));
+
+		let fr = Locale::parse("fr").expect("French locale");
+		locale_changed(&mut app, &ar, &fr);
+		assert!(app.plugins.chrome.redraw);
+		assert_eq!(app.plugins.window_title(&win).as_deref(), Some("Bonjour/fr"));
+	});
+}
+
+/// The vertical sidebar's rows take their titles from
+/// `tern.chrome.tab_title`, as the horizontal tabs do.
+#[test]
+fn the_tab_title_formatter_titles_the_vertical_sidebar() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let entry = r#"
+		local tern = require("tern")
+		tern.chrome.tab_title(function(tab) return "Formatted" end)
+	"#;
+	std::fs::write(dir.path().join("window.luau"), entry).expect("entry");
+	let package = Package {
+		dir: dir.path().to_path_buf(),
+		manifest: manifest::Manifest {
+			schema: 1,
+			id: String::from("titles"),
+			name: String::from("Titles"),
+			version: String::from("0.1.0"),
+			window: Some(String::from("window.luau")),
+			..manifest::Manifest::default()
+		},
+		..Package::default()
+	};
+	let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
+	let plugin = WindowPlugin::start(
+		&package,
+		"window.luau",
+		&paths,
+		"test",
+		stencil_thread::Wake::Noop,
+		Clock::default(),
+		&Children::default(),
+	)
+	.expect("the entry loads");
+	let settings =
+		Settings { tabs: crate::settings::TabOrientation::Vertical, ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	app.plugins = Window {
+		registry: Registry { plugins: vec![plugin], live: true, ..Registry::default() },
+		..Window::default()
+	};
+	app.plugins.rebuild();
+	app.render();
+	let labels: Vec<String> = app
+		.ui
+		.query_all(".tn-vt [aria-label]")
+		.expect("parses")
+		.into_iter()
+		.filter_map(|n| app.ui.attr(n, "aria-label")?.text().map(|t| t.into_owned()))
+		.collect();
+	assert!(
+		labels.iter().any(|l| l.starts_with("Formatted")),
+		"a sidebar row shows the formatted title: {labels:?}"
+	);
+}
+
+fn start(dir: &std::path::Path, id: &str, entry: &str) -> WindowPlugin {
+	let root = dir.join(id);
+	std::fs::create_dir_all(&root).expect("dir");
+	std::fs::write(root.join("window.luau"), entry).expect("entry");
+	let package = Package {
+		dir: root.clone(),
+		manifest: manifest::Manifest {
+			schema: 1,
+			id: id.to_owned(),
+			name: id.to_owned(),
+			version: String::from("0.1.0"),
+			window: Some(String::from("window.luau")),
+			..manifest::Manifest::default()
+		},
+		..Package::default()
+	};
+	let paths = Paths { plugins: dir.to_path_buf(), data: root.join("data") };
+	WindowPlugin::start(
+		&package,
+		"window.luau",
+		&paths,
+		"test",
+		stencil_thread::Wake::Noop,
+		Clock::manual(),
+		&Children::default(),
+	)
+	.expect("the entry loads")
+}
+
+#[test]
+fn timer_bursts_yield_to_other_plugins_and_resume_in_order() {
+	let dir = tempfile::tempdir().unwrap();
+	let alpha = start(
+		dir.path(),
+		"alpha",
+		&format!(
+			r#"
+		local tern = require("tern")
+		results = {{}}
+		for i = 1, {} do
+			tern.timer(0, function(cx)
+				table.insert(results, i)
+				if i == 1 then
+					tern.timer(0, function() table.insert(results, -1) end)
+				end
+			end)
+		end
+	"#,
+			2 * READY_BATCH + 1
+		),
+	);
+	let beta = start(
+		dir.path(),
+		"beta",
+		r#"
+		local tern = require("tern")
+		tern.timer(0, function() fired = true end)
+	"#,
+	);
+	let results: Table = alpha.vm.lua().globals().get("results").unwrap();
+	let other = beta.vm.lua().globals();
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	app.plugins.registry.plugins = vec![alpha, beta];
+	app.plugins.registry.live = true;
+
+	assert!(poll(&mut app).is_some());
+	assert!(results.raw_len() > 0 && results.raw_len() < 2 * READY_BATCH + 1);
+	assert!(poll(&mut app).is_some());
+	assert!(other.get::<bool>("fired").unwrap(), "a busy plugin must not starve its neighbour");
+	for _ in 0..5 {
+		if poll(&mut app).is_none() {
+			break;
+		}
+	}
+	let mut expected: Vec<i64> = (1..=2 * READY_BATCH as i64 + 1).collect();
+	expected.push(-1);
+	assert_eq!(
+		results
+			.sequence_values::<i64>()
+			.collect::<mlua::Result<Vec<_>>>()
+			.unwrap(),
+		expected
+	);
+}
+
+/// `tern.chrome.program_icon` choices reach the session once read, the
+/// first plugin's (in id order) for a program winning; nil takes one
+/// back, and an unknown icon or an empty program raises.
+#[test]
+fn program_icons_reach_the_session_first_plugin_first() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let alpha = start(
+		dir.path(),
+		"alpha",
+		r#"
+		local tern = require("tern")
+		local ok, err = pcall(tern.chrome.program_icon, "codex", "no-such-icon")
+		assert(not ok and string.find(tostring(err), "unknown icon", 1, true))
+		ok, err = pcall(tern.chrome.program_icon, " ", "sparkle")
+		assert(not ok and string.find(tostring(err), "empty program", 1, true))
+		tern.chrome.program_icon("Codex", "provider:openai")
+		tern.chrome.program_icon("vim", "sparkle")
+		tern.chrome.program_icon("vim", nil)
+	"#,
+	);
+	let beta = start(
+		dir.path(),
+		"beta",
+		r#"
+		local tern = require("tern")
+		tern.chrome.program_icon("codex", "sparkle")
+		tern.chrome.program_icon("npm", "box")
+	"#,
+	);
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	app.plugins = Window {
+		registry: Registry { plugins: vec![alpha, beta], live: true, ..Registry::default() },
+		..Window::default()
+	};
+	app.plugins.rebuild();
+	settle(&mut app);
+	assert_eq!(app.session.plugin.icons, [
+		(String::from("codex"), tern_icons::Icon::ProviderOpenai),
+		(String::from("npm"), tern_icons::Icon::Box),
+	]);
+}
+
+/// A canvas split the user let go of keeps its shares as its `sizes`
+/// (what `cx.canvas:get` reads and a recreated canvas draws), and every
+/// `canvas_resized` handler of its owner hears of it with them.
+#[test]
+fn a_canvas_split_let_go_of_keeps_its_shares_and_tells_its_owner() {
+	use serde_json::json;
+	use tern_plugins::{
+		block::canvas::{self, Change},
+		catalog::CANVAS,
+	};
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let entry = r#"
+		local tern = require("tern")
+		local seen
+		tern.on("canvas_resized", function(ev, cx)
+			local kept = cx.canvas:get(ev.pane).view.p.sizes
+			seen = string.format("%s %s %s %s %s", ev.owner, ev.node, ev.sizes[1],
+				ev.sizes[2], kept[1])
+		end)
+		tern.on("canvas_resized", function(ev, cx)
+			cx:toast("info", seen .. ", also heard")
+		end)
+	"#;
+	std::fs::write(dir.path().join("window.luau"), entry).expect("entry");
+	let package = Package {
+		dir: dir.path().to_path_buf(),
+		manifest: manifest::Manifest {
+			schema: 1,
+			id: String::from("probe"),
+			name: String::from("Probe"),
+			version: String::from("0.1.0"),
+			window: Some(String::from("window.luau")),
+			..manifest::Manifest::default()
+		},
+		..Package::default()
+	};
+	let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
+	let plugin = WindowPlugin::start(
+		&package,
+		"window.luau",
+		&paths,
+		"test",
+		stencil_thread::Wake::Noop,
+		Clock::default(),
+		&Children::default(),
+	)
+	.expect("the entry loads");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	app.plugins = Window {
+		registry: Registry { plugins: vec![plugin], live: true, ..Registry::default() },
+		..Window::default()
+	};
+	app.plugins.rebuild();
+	let pane = app
+		.session
+		.new_plugin_block(
+			crate::session::hosts::LOCAL,
+			CANVAS,
+			Vec::new(),
+			None,
+			crate::session::file::Where::Beside,
+		)
+		.expect("a canvas");
+	let open = Change::from_value(&json!({
+		"owner": "probe", "title": "Tasks",
+		"view": {"k": "split", "p": {"key": "regions", "dir": "col", "sizes": [0.4, 0.6]},
+			"c": [{"k": "col"}, {"k": "col"}]},
+	}))
+	.expect("a canvas change");
+	app.session.write_canvas(pane, canvas::envelope(&open));
+	// Handlers' toasts as the window shows them (rendering takes them out
+	// of the session's queue).
+	let shown = |app: &Tern| -> Vec<String> {
+		let ui = &app.ui;
+		ui.children(ui.body())
+			.iter()
+			.copied()
+			.filter(|&node| ui.has_class(node, "toast"))
+			.map(|node| ui.text_content(node))
+			.collect()
+	};
+	let before = shown(&app).len();
+	// What the split sends as the user lets go of its handle.
+	let release = json!({"ev": "change", "id": "main.regions", "value": [0.55, 0.45]});
+	crate::plugins::canvas_event(&mut app, pane, release);
+	let kept = crate::plugins::cx::canvas::get(&app.session, pane)
+		.and_then(|c| c.view)
+		.expect("the canvas's view");
+	assert_eq!(kept["p"]["sizes"], json!([0.55, 0.45]));
+	assert_eq!(kept["p"]["dir"], "col", "the rest of the split as it was");
+	assert_eq!(shown(&app)[before..], ["probe main.regions 0.55 0.45 0.55, also heard"]);
+	// A `change` of a node that is no split: nothing kept, nobody told.
+	let other = json!({"ev": "change", "id": "main.regions.0", "value": [1.0]});
+	crate::plugins::canvas_event(&mut app, pane, other);
+	assert_eq!(shown(&app).len(), before + 1);
+}
+
+/// A plugin handler runs plugin actions, its own included (#548): they run
+/// once the handler hands the runtime back, in the order it asked for them.
+#[test]
+fn a_plugin_handler_runs_plugin_actions() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	let entry = r#"
+		local tern = require("tern")
+		local ran = ""
+		tern.chrome.window_title(function() return ran end)
+		tern.command({id = "own", title = "Own", run = function() ran ..= "own;" end})
+		tern.command({id = "again", title = "Again", run = function() ran ..= "again;" end})
+		tern.command({id = "call", title = "Call", run = function(cx)
+			cx:action("plugin.probe.own")
+			cx.actions:run("plugin.probe.again")
+			ran ..= "call;"
+			tern.chrome.refresh()
+		end})
+	"#;
+	load_entry(&mut app, dir.path(), "probe", entry);
+	assert!(run_action(&mut app, "plugin.probe.call"));
+	let win = WinInput::of(&app.session);
+	assert_eq!(app.plugins.window_title(&win).as_deref(), Some("call;own;again;"));
+}
+
+/// An `editor_hover` handler hears the word under the pointer with its
+/// position in UTF-16 units, reads the unsaved text and answers once; after
+/// an edit the hover is stale: no text to read and no reply taken.
+#[test]
+fn editor_hover_reports_the_word_and_takes_one_reply_until_the_text_changes() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let entry = r#"
+		local tern = require("tern")
+		tern.on("editor_hover", function(ev, cx)
+			local text = ev:read()
+			local first = ev:reply("**" .. ev.word .. "**")
+			local again = ev:reply("again")
+			cx:toast("info", string.format("%s %d:%d %d-%d %s %s %s %s", ev.word, ev.position.line,
+				ev.position.character, ev.range.start.character, ev.range["end"].character,
+				tostring(text ~= nil and string.find(text, "crab", 1, true) ~= nil), tostring(first),
+				tostring(again), ev.path))
+		end)
+	"#;
+	std::fs::write(dir.path().join("window.luau"), entry).expect("entry");
+	let package = Package {
+		dir: dir.path().to_path_buf(),
+		manifest: manifest::Manifest {
+			schema: 1,
+			id: String::from("probe"),
+			name: String::from("Probe"),
+			version: String::from("0.1.0"),
+			window: Some(String::from("window.luau")),
+			..manifest::Manifest::default()
+		},
+		..Package::default()
+	};
+	let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
+	let plugin = WindowPlugin::start(
+		&package,
+		"window.luau",
+		&paths,
+		"test",
+		stencil_thread::Wake::Noop,
+		Clock::default(),
+		&Children::default(),
+	)
+	.expect("the entry loads");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	app.plugins = Window {
+		registry: Registry { plugins: vec![plugin], live: true, ..Registry::default() },
+		..Window::default()
+	};
+	app.plugins.rebuild();
+	assert!(app.plugins.editor_hover(), "file editors report the pointer");
+	let shown = |app: &Tern| -> Vec<String> {
+		let ui = &app.ui;
+		ui.children(ui.body())
+			.iter()
+			.copied()
+			.filter(|&node| ui.has_class(node, "toast"))
+			.map(|node| ui.text_content(node))
+			.collect()
+	};
+	let before = shown(&app).len();
+	// "🦀" is two UTF-16 units and four bytes: `crab` starts at character 3.
+	let source = "let a = 1;\n🦀 crab = 2;\n";
+	let meta = stencil_code::FileMeta::new(
+		"/src/main.rs",
+		stencil_code::Kind::Code,
+		source.len() as u64,
+		stencil_textbuf::encoding::Meta::default(),
+		false,
+	);
+	let text = Rc::new(RefCell::new(stencil_code::Document::new(
+		stencil_textbuf::Rope::from(source),
+		meta,
+		&stencil_thread::Wake::Noop,
+	)));
+	let sink = super::super::HoverSink::default();
+	let hover = |seq: u64, text: &Rc<RefCell<stencil_code::Document>>| EditorHover {
+		pane: 7,
+		host: String::from("local"),
+		path: String::from("/src/main.rs"),
+		uri: String::from("file:///src/main.rs"),
+		language: Some("rust"),
+		revision: text.borrow().version,
+		byte: 11 + 4 + 1 + 2,
+		position: (1, 5),
+		range: ((1, 3), (1, 7)),
+		word: String::from("crab"),
+		text: Rc::clone(text),
+		seq,
+		sink: sink.clone(),
+	};
+	sink.open(1);
+	let first = hover(1, &text);
+	editor_hover(&mut app, &first);
+	assert!(!sink.waits(1), "the reply closed the round");
+	assert_eq!(shown(&app)[before..], ["crab 1:5 3-7 true true false /src/main.rs"]);
+	// The text changes while the next round is open: the hover is stale.
+	sink.open(2);
+	let second = hover(2, &text);
+	text.borrow_mut().version += 1;
+	editor_hover(&mut app, &second);
+	assert!(sink.waits(2), "a stale reply leaves the round open");
+	// The plugin's toast replaces its last one.
+	assert_eq!(
+		shown(&app).last().map(String::as_str),
+		Some("crab 1:5 3-7 false false false /src/main.rs")
+	);
+}

@@ -1,5 +1,5 @@
 // The keys pushed payloads are opened with. The app writes them
-// (`Host::set_push_keys`, crates/platform/src/ios/push.rs) and its extensions
+// (`Host::set_push_keys`, lib/platform/src/ios/push.rs) and its extensions
 // read them here, from one generic-password keychain item:
 //
 //   access group  group.<app bundle id> (the app group, which every target

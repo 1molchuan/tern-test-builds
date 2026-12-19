@@ -38,7 +38,7 @@ if (!Number.isSafeInteger(mib) || mib < 1) throw new Error('--size: expected who
 const bin = resolve(values.bin);
 const ghosttyApp = resolve(values.ghostty);
 const out = resolve(values.out ?? join(ROOT, 'target', 'race', `mixed-${mib}M.mp4`));
-if (!existsSync(bin)) throw new Error(`no ${bin}: build it (cargo build --release -p stencil-tern) or pass --bin`);
+if (!existsSync(bin)) throw new Error(`no ${bin}: build it (cargo build --release -p tern) or pass --bin`);
 if (!existsSync(ghosttyApp)) throw new Error(`no ${ghosttyApp}: pass --ghostty`);
 /** Tern's default scrollback, both apps'. */
 const SCROLLBACK = 200_000;

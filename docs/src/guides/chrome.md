@@ -478,7 +478,7 @@ entry, Material Icon Theme's glyph in the row's text color), carry:
 
 | Attribute | Value |
 | --- | --- |
-| `data-name` | The entry's name, lowercased: `cargo.lock`, `.env`, `foo.test.ts`. A compact folder chain's row (`crates/tern/src`) names its last folder. |
+| `data-name` | The entry's name, lowercased: `cargo.lock`, `.env`, `foo.test.ts`. A compact folder chain's row (`app/tern/src`) names its last folder. |
 | `data-ext` | The text after the name's last dot, lowercased, without the dot: `lock`, `ts`, `gz` for `archive.tar.gz`. Empty for folders, for dotfiles such as `.env`, and for names without a dot (`justfile`) or ending in one. |
 | `data-kind` | `dir` or `file` (a link counts as what it points at). |
 | `data-open` | Folders only: `true` while expanded, `false` while collapsed. |

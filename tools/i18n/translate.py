@@ -4,7 +4,7 @@
 # ///
 """Translate new UI strings and repair broken translations in every crate's locales.
 
-Every catalog (`crates/**/locales/*.toml`) gives each string a `[key]` table with one
+Every catalog (`{lib,app}/**/locales/*.toml`) gives each string a `[key]` table with one
 `tag = "text"` line per language, English among them. Strings with no translation are
 translated; existing translations go to the model with their English and are kept unless they
 are wrong (garbled, wrong meaning, untranslated, corrupted, or with altered placeholders, ICU
@@ -23,7 +23,7 @@ after an interrupted run.
 
     just translate --dry-run              # what a run would send, per language
     just translate                        # every language
-    just translate --langs de,fr --files crates/tern/
+    just translate --langs de,fr --files app/tern/
     just translate --seed --langs ar      # mark current text as reviewed, no calls
 
 Talks to an Anthropic Messages API (`--endpoint`, default the local proxy on :4000);
@@ -286,7 +286,7 @@ class Catalog:
 		return out
 
 
-PREFS = "crates/tern/locales/prefs.toml"
+PREFS = "app/tern/locales/prefs.toml"
 _catalogs = {}
 
 
@@ -305,7 +305,7 @@ class IcuError(Exception):
 
 
 def icu_args(s):
-	"""Arguments of a stencil_i18n message → {name: kind}, as `crates/i18n/src/format.rs` records
+	"""Arguments of a stencil_i18n message → {name: kind}, as `lib/i18n/src/format.rs` records
 	them: `any`, `number`, `plural`, `selectordinal` or `select` (`{{`/`}}` are literal braces).
 
 	Raises IcuError on syntax stencil_i18n rejects, including incompatible uses of one argument."""
@@ -433,7 +433,7 @@ def _crate_sources(crate):
 
 
 def _crate(fp):
-	m = re.match(r"(crates/[^/]+)", fp)
+	m = re.match(r"((?:lib|app)/[^/]+)", fp)
 	return m.group(1) if m else os.path.dirname(fp)
 
 
@@ -550,7 +550,7 @@ def main():
 	ap.add_argument("--seed", action="store_true", help="record current translations as reviewed; no calls")
 	args = ap.parse_args()
 	os.chdir(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-	everything = [catalog(fp) for fp in sorted(glob.glob("crates/**/locales/*.toml", recursive=True))]
+	everything = [catalog(fp) for fp in sorted(fp for top in ("lib", "app") for fp in glob.glob(f"{top}/**/locales/*.toml", recursive=True))]
 	cats = [cat for cat in everything if args.files in cat.fp]
 	# Every language some catalog translates, English aside.
 	langs = args.langs.split(",") if args.langs else sorted({tag for cat in everything for row in cat.values.values() for tag in row} - {"en"})

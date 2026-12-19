@@ -136,7 +136,7 @@ Each Rust release ships `COPYRIGHT-library.html` (in `share/doc/rust/` of the to
 lists every file and dependency of the standard library with its license.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/theme-geist/fonts/Geist-OFL.txt
+SOURCE NOTICE: lib/theme-geist/fonts/Geist-OFL.txt
 -------------------------------------------------------------------------------
 
 Copyright (c) 2023 Vercel, in collaboration with basement.studio
@@ -233,7 +233,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/theme-geist/fonts/IoskeleyMono-OFL.txt
+SOURCE NOTICE: lib/theme-geist/fonts/IoskeleyMono-OFL.txt
 -------------------------------------------------------------------------------
 
 Copyright (c) 2025, Ahmed Hatem (https://github.com/ahatem)
@@ -330,7 +330,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/theme-geist/fonts/Excalifont-OFL.txt
+SOURCE NOTICE: lib/theme-geist/fonts/Excalifont-OFL.txt
 -------------------------------------------------------------------------------
 
 Copyright (c) 2024 by Excalidraw. All rights reserved.
@@ -428,12 +428,12 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/theme-geist/fonts/web/NOTICE.md
+SOURCE NOTICE: lib/theme-geist/fonts/web/NOTICE.md
 -------------------------------------------------------------------------------
 
 # Third-party fonts
 
-`crates/theme-geist/tools/web-fonts.py` subsets Inter and DejaVu Sans for the web (Inter also
+`lib/theme-geist/tools/web-fonts.py` subsets Inter and DejaVu Sans for the web (Inter also
 instanced at weight 400). All platforms use the unmodified Twemoji font from the release below.
 
 | Face | Upstream | License | Notice |
@@ -443,7 +443,7 @@ instanced at weight 400). All platforms use the unmodified Twemoji font from the
 | `Twemoji.ttf` | [MoonchildProductions/twemoji-colr v1.0.0](https://repo.palemoon.org/MoonchildProductions/twemoji-colr/releases/tag/v1.0.0), built from [Twemoji 17.0](https://github.com/jdecked/twemoji) | Emoji art: CC BY 4.0, Twitter, Inc. and other contributors; build code: Apache-2.0, © 2016–2018 Mozilla Foundation | [`Twemoji-LICENSE.md`](Twemoji-LICENSE.md) |
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/theme-geist/fonts/web/Inter-OFL.txt
+SOURCE NOTICE: lib/theme-geist/fonts/web/Inter-OFL.txt
 -------------------------------------------------------------------------------
 
 Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
@@ -540,7 +540,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/theme-geist/fonts/web/DejaVuSans-LICENSE.txt
+SOURCE NOTICE: lib/theme-geist/fonts/web/DejaVuSans-LICENSE.txt
 -------------------------------------------------------------------------------
 
 Fonts are (c) Bitstream (see below). DejaVu changes are in public domain.
@@ -732,7 +732,7 @@ given a different name.
 $Id$
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/theme-geist/fonts/web/Twemoji-LICENSE.md
+SOURCE NOTICE: lib/theme-geist/fonts/web/Twemoji-LICENSE.md
 -------------------------------------------------------------------------------
 
 ## License for the Code
@@ -787,7 +787,7 @@ The license may not give you all of the permissions necessary for your intended 
 For example, other rights such as publicity, privacy, or moral rights may limit how you use the material.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/NOTICE.md
+SOURCE NOTICE: lib/fonts-symbols/NOTICE.md
 -------------------------------------------------------------------------------
 
 # Third-party font
@@ -839,7 +839,7 @@ of a subset of Font Awesome 6.5.1's release SVGs, repaired Codicons glyphs 0xEA9
 scaled and placed every glyph in the private-use area of this font.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/licenses/Apache-2.0.txt
+SOURCE NOTICE: lib/fonts-symbols/licenses/Apache-2.0.txt
 -------------------------------------------------------------------------------
 
 
@@ -1046,7 +1046,7 @@ SOURCE NOTICE: crates/fonts-symbols/licenses/Apache-2.0.txt
    limitations under the License.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/licenses/codicons.txt
+SOURCE NOTICE: lib/fonts-symbols/licenses/codicons.txt
 -------------------------------------------------------------------------------
 
 ﻿Attribution 4.0 International
@@ -1446,7 +1446,7 @@ public licenses.
 Creative Commons may be contacted at creativecommons.org.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/licenses/devicons.txt
+SOURCE NOTICE: lib/fonts-symbols/licenses/devicons.txt
 -------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -1471,7 +1471,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/licenses/font-awesome-extension.txt
+SOURCE NOTICE: lib/fonts-symbols/licenses/font-awesome-extension.txt
 -------------------------------------------------------------------------------
 
 MIT License
@@ -1497,7 +1497,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/licenses/font-awesome.txt
+SOURCE NOTICE: lib/fonts-symbols/licenses/font-awesome.txt
 -------------------------------------------------------------------------------
 
 Fonticons, Inc. (https://fontawesome.com)
@@ -1667,7 +1667,7 @@ Awesome, nor vice versa. **Please do not use brand logos for any purpose except
 to represent the company, product, or service to which they refer.**
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/licenses/font-logos.txt
+SOURCE NOTICE: lib/fonts-symbols/licenses/font-logos.txt
 -------------------------------------------------------------------------------
 
 This is free and unencumbered software released into the public domain.
@@ -1696,7 +1696,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org>
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/licenses/hack.txt
+SOURCE NOTICE: lib/fonts-symbols/licenses/hack.txt
 -------------------------------------------------------------------------------
 
 The work in the Hack project is Copyright 2018 Source Foundry Authors and licensed under the MIT License
@@ -1746,7 +1746,7 @@ THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR 
 Except as contained in this notice, the names of Gnome, the Gnome Foundation, and Bitstream Inc., shall not be used in advertising or otherwise to promote the sale, use or other dealings in this Font Software without prior written authorization from the Gnome Foundation or Bitstream Inc., respectively. For further information, contact: fonts at gnome dot org.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/licenses/iec-power-symbols.txt
+SOURCE NOTICE: lib/fonts-symbols/licenses/iec-power-symbols.txt
 -------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -1771,7 +1771,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/licenses/material-design-icons.txt
+SOURCE NOTICE: lib/fonts-symbols/licenses/material-design-icons.txt
 -------------------------------------------------------------------------------
 
 Pictogrammers Free License
@@ -1796,7 +1796,7 @@ licenses or are distributed under the Apache 2.0 license.
 The MIT license applies to all non-font and non-icon files.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/licenses/nerd-fonts.txt
+SOURCE NOTICE: lib/fonts-symbols/licenses/nerd-fonts.txt
 -------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -1822,7 +1822,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/licenses/octicons.txt
+SOURCE NOTICE: lib/fonts-symbols/licenses/octicons.txt
 -------------------------------------------------------------------------------
 
 MIT License
@@ -1848,7 +1848,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/licenses/pomicons.txt
+SOURCE NOTICE: lib/fonts-symbols/licenses/pomicons.txt
 -------------------------------------------------------------------------------
 
 Copyright (c) 2021, Gabriele Lana gabriele.lana@gmail.com
@@ -1947,7 +1947,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/licenses/powerline-extra.txt
+SOURCE NOTICE: lib/fonts-symbols/licenses/powerline-extra.txt
 -------------------------------------------------------------------------------
 
 MIT License
@@ -1973,7 +1973,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/licenses/powerline-symbols.txt
+SOURCE NOTICE: lib/fonts-symbols/licenses/powerline-symbols.txt
 -------------------------------------------------------------------------------
 
 Copyright 2013 Kim Silkebækken and other contributors
@@ -1999,7 +1999,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/licenses/seti-ui.txt
+SOURCE NOTICE: lib/fonts-symbols/licenses/seti-ui.txt
 -------------------------------------------------------------------------------
 
 Copyright (c) 2014 Jesse Weed
@@ -2024,7 +2024,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/fonts-symbols/licenses/weather-icons.txt
+SOURCE NOTICE: lib/fonts-symbols/licenses/weather-icons.txt
 -------------------------------------------------------------------------------
 
 Copyright (c) <dates>, <Erik Flowers> (<URL|email>),
@@ -2126,7 +2126,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/tex/fonts/NOTICE.md
+SOURCE NOTICE: lib/tex/fonts/NOTICE.md
 -------------------------------------------------------------------------------
 
 # Third-party font
@@ -2138,7 +2138,7 @@ http://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt for details." That license i
 [`GUST-FONT-LICENSE.txt`](GUST-FONT-LICENSE.txt).
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/tex/fonts/GUST-FONT-LICENSE.txt
+SOURCE NOTICE: lib/tex/fonts/GUST-FONT-LICENSE.txt
 -------------------------------------------------------------------------------
 
 % This is a preliminary version (2006-09-30), barring acceptance from
@@ -2298,7 +2298,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/icons/NOTICE.md
+SOURCE NOTICE: lib/icons/NOTICE.md
 -------------------------------------------------------------------------------
 
 # Third-party icons
@@ -2369,7 +2369,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ```
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/tern-icons/NOTICE.md
+SOURCE NOTICE: app/tern-icons/NOTICE.md
 -------------------------------------------------------------------------------
 
 # Third-party icons
@@ -2479,7 +2479,7 @@ Every `provider-*` logo, from LobeHub or drawn from the provider's own site or d
 trademark of its owner, shown only to name that provider.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/highlight/NOTICE.md
+SOURCE NOTICE: lib/highlight/NOTICE.md
 -------------------------------------------------------------------------------
 
 # Third-party grammars
@@ -2496,7 +2496,7 @@ The grammars vendored in `src/syntaxes/` have their own notice:
 [`src/syntaxes/NOTICE.md`](src/syntaxes/NOTICE.md).
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/highlight/licenses/two-face-acknowledgements_full.md
+SOURCE NOTICE: lib/highlight/licenses/two-face-acknowledgements_full.md
 -------------------------------------------------------------------------------
 
 Most of the code for generating both theme and syntax dumps along with the
@@ -6738,7 +6738,7 @@ either expressed or implied, of this project.
 
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/highlight/src/syntaxes/NOTICE.md
+SOURCE NOTICE: lib/highlight/src/syntaxes/NOTICE.md
 -------------------------------------------------------------------------------
 
 # Third-party grammars
@@ -6766,7 +6766,7 @@ here (ARM64 Assembly, Blade, CUDA, HLSL, INI, LLVM IR, Metal, PTX, TLA+, WGSL, s
 Stencil's own.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/highlight/src/syntaxes/licenses/Sublime-CMakeLists-LICENSE.txt
+SOURCE NOTICE: lib/highlight/src/syntaxes/licenses/Sublime-CMakeLists-LICENSE.txt
 -------------------------------------------------------------------------------
 
 MIT License
@@ -6792,7 +6792,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/highlight/src/syntaxes/licenses/SublimeText-Mermaid-LICENSE.txt
+SOURCE NOTICE: lib/highlight/src/syntaxes/licenses/SublimeText-Mermaid-LICENSE.txt
 -------------------------------------------------------------------------------
 
 Copyright (c) 2017 Peng Wang <peng@pengxwang.com>
@@ -6816,7 +6816,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/highlight/src/syntaxes/licenses/TypeScript-Sublime-Plugin-LICENSE.txt
+SOURCE NOTICE: lib/highlight/src/syntaxes/licenses/TypeScript-Sublime-Plugin-LICENSE.txt
 -------------------------------------------------------------------------------
 
 Apache License
@@ -7023,7 +7023,7 @@ Apache License
 
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/highlight/src/syntaxes/licenses/TypeScript-TmLanguage-LICENSE.txt
+SOURCE NOTICE: lib/highlight/src/syntaxes/licenses/TypeScript-TmLanguage-LICENSE.txt
 -------------------------------------------------------------------------------
 
 Copyright (c) Microsoft Corporation
@@ -7050,7 +7050,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/highlight/src/syntaxes/licenses/bat-LICENSE-MIT.txt
+SOURCE NOTICE: lib/highlight/src/syntaxes/licenses/bat-LICENSE-MIT.txt
 -------------------------------------------------------------------------------
 
 Copyright (c) 2018-2023 bat-developers (https://github.com/sharkdp/bat).
@@ -7074,7 +7074,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/highlight/src/syntaxes/licenses/sublime-kotlin-LICENSE.txt
+SOURCE NOTICE: lib/highlight/src/syntaxes/licenses/sublime-kotlin-LICENSE.txt
 -------------------------------------------------------------------------------
 
 This is free and unencumbered software released into the public domain.
@@ -7103,7 +7103,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <https://unlicense.org/>
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/highlight/src/syntaxes/licenses/sublime-nix-LICENSE.txt
+SOURCE NOTICE: lib/highlight/src/syntaxes/licenses/sublime-nix-LICENSE.txt
 -------------------------------------------------------------------------------
 
 The MIT License (MIT)
@@ -7116,7 +7116,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/highlight/src/syntaxes/licenses/sublime-text-gleam-LICENSE.txt
+SOURCE NOTICE: lib/highlight/src/syntaxes/licenses/sublime-text-gleam-LICENSE.txt
 -------------------------------------------------------------------------------
 
                                  Apache License
@@ -7297,7 +7297,7 @@ SOURCE NOTICE: crates/highlight/src/syntaxes/licenses/sublime-text-gleam-LICENSE
    END OF TERMS AND CONDITIONS
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/highlight/src/syntaxes/licenses/sublimehq-Packages-LICENSE.txt
+SOURCE NOTICE: lib/highlight/src/syntaxes/licenses/sublimehq-Packages-LICENSE.txt
 -------------------------------------------------------------------------------
 
 If not otherwise specified (see below), files in this repository fall under the following license:
@@ -7310,7 +7310,7 @@ If not otherwise specified (see below), files in this repository fall under the 
 An exception is made for files in readable text which contain their own license information, or files where an accompanying file exists (in the same directory) with a “-license” suffix added to the base-name name of the original file, and an extension of txt, html, or similar. For example “tidy” is accompanied by “tidy-license.txt”.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/highlight/src/syntaxes/licenses/sublimehq-Packages-Rust-LICENSE.txt
+SOURCE NOTICE: lib/highlight/src/syntaxes/licenses/sublimehq-Packages-Rust-LICENSE.txt
 -------------------------------------------------------------------------------
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -7332,7 +7332,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/tern/themes/NOTICE.md
+SOURCE NOTICE: app/tern/themes/NOTICE.md
 -------------------------------------------------------------------------------
 
 # Third-party themes
@@ -7368,7 +7368,7 @@ SOFTWARE.
 ```
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/data/rules-templates/NOTICE.md
+SOURCE NOTICE: lib/data/rules-templates/NOTICE.md
 -------------------------------------------------------------------------------
 
 # .gitignore templates
@@ -7517,7 +7517,7 @@ For more information, please see
 ```
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/canvas/src/ink/NOTICE.md
+SOURCE NOTICE: lib/canvas/src/ink/NOTICE.md
 -------------------------------------------------------------------------------
 
 # Third-party code
@@ -7552,7 +7552,7 @@ SOFTWARE.
 ```
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/css/NOTICE.md
+SOURCE NOTICE: lib/css/NOTICE.md
 -------------------------------------------------------------------------------
 
 # Third-party code
@@ -7594,7 +7594,7 @@ this source code is governed by a BSD-style license that can be found in the LIC
 ```
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/git/NOTICE.md
+SOURCE NOTICE: lib/git/NOTICE.md
 -------------------------------------------------------------------------------
 
 # Third-party code
@@ -7630,7 +7630,7 @@ SOFTWARE.
 ```
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/hpatch/LICENSE.HDiffPatch
+SOURCE NOTICE: lib/hpatch/LICENSE.HDiffPatch
 -------------------------------------------------------------------------------
 
 MIT License
@@ -7657,7 +7657,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/kit/NOTICE.md
+SOURCE NOTICE: lib/kit/NOTICE.md
 -------------------------------------------------------------------------------
 
 # Third-party code
@@ -7723,7 +7723,7 @@ SOFTWARE.
 ```
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/layout/LICENSE-TAFFY
+SOURCE NOTICE: lib/layout/LICENSE-TAFFY
 -------------------------------------------------------------------------------
 
 The layout algorithms in this crate derive from Taffy
@@ -7753,7 +7753,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/markdown/src/edit/NOTICE.md
+SOURCE NOTICE: lib/markdown/src/edit/NOTICE.md
 -------------------------------------------------------------------------------
 
 # Third-party code
@@ -7824,7 +7824,7 @@ SOFTWARE.
 ```
 
 -------------------------------------------------------------------------------
-SOURCE NOTICE: crates/prompt/NOTICE.md
+SOURCE NOTICE: app/tern-prompt/NOTICE.md
 -------------------------------------------------------------------------------
 
 # Third-party code
@@ -7833,9 +7833,9 @@ The native prompt draws powerlevel10k's segments without p10k installed. These f
 ported from [powerlevel10k](https://github.com/romkatv/powerlevel10k) at commit
 `8ed1f58e082e1cce85e1d69235d1a906cf3c643e`:
 
-- `crates/term/shell/zsh/native-prompt-icons` and `crates/term/src/prompt_bar/looks/icons.rs`: its
+- `lib/term/shell/zsh/native-prompt-icons` and `lib/term/src/prompt_bar/looks/icons.rs`: its
   icon table (`internal/icons.zsh`) and color names (`internal/p10k.zsh`).
-- `crates/term/shell/zsh/native-prompt-segments`: ports of its `prompt_<element>` functions.
+- `lib/term/shell/zsh/native-prompt-segments`: ports of its `prompt_<element>` functions.
 - `src/segments/*.rs` here: ports of those segments, with their states, default colors, icons and
   content.
 
@@ -8929,7 +8929,7 @@ SOURCE NOTICE: tools/android/NOTICE.md
 # Third-party components (Android)
 
 Besides Tern's Rust library (`lib/arm64-v8a/libtern.so` or `lib/x86_64/libtern.so`, whose crates THIRD-PARTY-NOTICES.txt lists
-from Cargo.lock) and Stencil's own Java (`crates/platform/src/android/java*`), `build.sh` puts these
+from Cargo.lock) and Stencil's own Java (`lib/platform/src/android/java*`), `build.sh` puts these
 into the APK, unchanged but for D8 compiling the Java classes into `classes.dex`:
 
 | Component | What | License | Notice |

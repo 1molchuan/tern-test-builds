@@ -22,7 +22,7 @@ notebook's cell count. Typing fails unless a cell is being edited. Except
 for opening commands and `wait`, commands require a focused notebook block;
 otherwise they fail with `no notebook block has focus`.
 
-Fixtures come from `crates/tern/goldens/fixtures/notebook`. A fixture is
+Fixtures come from `app/tern/goldens/fixtures/notebook`. A fixture is
 copied afresh, and temporary checkpoints are removed; editing it does not
 change the committed fixture. Missing fixtures and filesystem errors fail
 the command. `new` recreates its process-specific temporary directory, so

@@ -14,7 +14,7 @@ board or list view, and check how a board reloads changes made to its file.
 | `board write "<markdown>"` | Replaces the focused board's file on disk, then waits for the board to reload that content. |
 | `board wait` | Waits until the focused board has read its file. |
 
-Fixtures come from `crates/tern/goldens/fixtures/board/<name>.md`. Each is
+Fixtures come from `app/tern/goldens/fixtures/board/<name>.md`. Each is
 copied to `TODO.md` in a temporary project named after the fixture; opening
 it again resets that copy. `board new` resets its temporary project too. It
 starts with Todo, Doing and Done lanes; committing the first card creates

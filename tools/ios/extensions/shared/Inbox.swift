@@ -1,6 +1,6 @@
 // The share extension's inbox, in the app group's container. TernShare.appex
 // writes each share into it and the app moves the complete ones into its own
-// temporary storage (crates/platform/src/ios/inbox.rs):
+// temporary storage (lib/platform/src/ios/inbox.rs):
 //
 //   Inbox/.<id>/           a share being written, which the app leaves alone
 //   Inbox/<id>/<n>/<name>  a complete share: its image n (0, 1, …, the order

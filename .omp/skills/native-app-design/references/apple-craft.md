@@ -214,7 +214,7 @@ Ranked by how much of the "composed" read each carries:
 
 ### 13.2 Why ours drifted
 
-One builder, four copies. `Dialog::open` (`crates/kit/src/components/dialog.rs`) always mounts `mdl-head` (tile · titles · ×) + `mdl-body` + `mdl-foot` (with `border-top`), and `kit/styles/dialog.css` gives each its own padding. Tern's `git-dialog.css` then re-pads `.dlg-body` and `.dlg-foot`, re-sizes `.btn.sm` to 26, re-radiuses the card to 14 and re-places it at 14vh. The palette (`.cmdk`), pickers (`.pk-sheet`/`.pk-bar`) and prefs (`.pf`) repeat the head/body/bar split in their own sheets with their own numbers: radius 14 vs 16, bars 46–51, buttons 24–30, side insets 12–20. Each copy is reasonable; together they are four rhythms.
+One builder, four copies. `Dialog::open` (`lib/kit/src/components/dialog.rs`) always mounts `mdl-head` (tile · titles · ×) + `mdl-body` + `mdl-foot` (with `border-top`), and `kit/styles/dialog.css` gives each its own padding. Tern's `git-dialog.css` then re-pads `.dlg-body` and `.dlg-foot`, re-sizes `.btn.sm` to 26, re-radiuses the card to 14 and re-places it at 14vh. The palette (`.cmdk`), pickers (`.pk-sheet`/`.pk-bar`) and prefs (`.pf`) repeat the head/body/bar split in their own sheets with their own numbers: radius 14 vs 16, bars 46–51, buttons 24–30, side insets 12–20. Each copy is reasonable; together they are four rhythms.
 
 ### 13.3 In our engine
 

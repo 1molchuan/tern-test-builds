@@ -189,10 +189,10 @@ the receiving terminal. There is no general incoming-drop state field;
 ```text
 size 1280 800
 ready
-drop 1230 450 file crates/tern/goldens/fixtures/files/sample.rs hold
+drop 1230 450 file app/tern/goldens/fixtures/files/sample.rs hold
 wait 300
 shot file-drop-split-over
-drop 1230 450 file crates/tern/goldens/fixtures/files/sample.rs
+drop 1230 450 file app/tern/goldens/fixtures/files/sample.rs
 file wait
 shot file-drop-split
 ```

@@ -4,7 +4,7 @@
 # and WGSL, 2 columns elsewhere).
 root = true
 
-[{crates/**,tools/**,vendor/**,.cargo/**,.config/**,Cargo.toml,Cargo.lock,clippy.toml,rust-analyzer.toml,rust-toolchain.toml,rustfmt.toml,justfile}]
+[{lib/**,app/**,tools/**,vendor/**,.cargo/**,.config/**,Cargo.toml,Cargo.lock,clippy.toml,rust-analyzer.toml,rust-toolchain.toml,rustfmt.toml,justfile}]
 charset = utf-8
 end_of_line = lf
 insert_final_newline = true
@@ -13,10 +13,10 @@ indent_style = tab
 indent_size = 2
 tab_width = 2
 
-[{crates,vendor}/**/*.{rs,wgsl}]
+[{lib,app,vendor}/**/*.{rs,wgsl}]
 indent_style = tab
 tab_width = 3
 max_line_length = 100
 
-[{crates/**/*.md,tools/**/*.md,vendor/**/*.md}]
+[{lib/**/*.md,app/**/*.md,tools/**/*.md,vendor/**/*.md}]
 trim_trailing_whitespace = false

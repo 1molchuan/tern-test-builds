@@ -1,0 +1,5 @@
+# Command lenses: a rustc type error with its snippet and compiler notes expanded inline.
+ready
+run "rustc --edition 2021 --crate-type lib -o /dev/null app/tern/goldens/fixtures/lens-broken.rs"
+wait 1500
+shot lens-rustc

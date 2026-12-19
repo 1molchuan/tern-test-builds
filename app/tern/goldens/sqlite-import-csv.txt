@@ -1,0 +1,38 @@
+# SQLite block: Import CSV on the sample fixture. One file first (a quoted
+# field holding a comma and a line break, detected column types in the
+# preview's headers), and the preview's error state for an encoding the
+# decoder doesn't know; then four files into separate tables with the
+# advanced options unfolded, Match Similar marking the file shaped like
+# the selected one, and the inline question for the existing artists
+# table once Import runs. Yes imports the comma files; the unchecked TSV
+# stays listed (the dialog stays open while files are left), and a second
+# Import with Tab as the separator takes it and closes the dialog.
+ready
+sqlite fixture sample
+zoom
+sqlite dialogs import-csv app/tern/goldens/fixtures/sqlite/people.csv
+wait 400
+shot sqlite-import-csv
+sqlite dialogs encoding bogus
+shot sqlite-import-csv-error
+sqlite dialogs cancel
+sqlite dialogs import-csv app/tern/goldens/fixtures/sqlite/people.csv app/tern/goldens/fixtures/sqlite/people-2024.csv app/tern/goldens/fixtures/sqlite/artists.csv app/tern/goldens/fixtures/sqlite/scores.tsv
+sqlite dialogs separate on
+sqlite dialogs advanced on
+sqlite dialogs file 4
+sqlite dialogs separator tab
+shot sqlite-import-csv-files
+sqlite dialogs separator comma
+sqlite dialogs file 1
+sqlite dialogs match-similar
+shot sqlite-import-csv-similar
+sqlite dialogs all on
+sqlite dialogs file 4 off
+sqlite dialogs accept
+shot sqlite-import-csv-ask
+sqlite dialogs answer yes
+shot sqlite-import-csv-left
+sqlite dialogs file 4 on
+sqlite dialogs separator tab
+sqlite dialogs accept
+shot sqlite-import-csv-done

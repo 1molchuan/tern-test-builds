@@ -25,7 +25,7 @@ skips that wait. An unsuccessful open fails the command. Lines and columns
 are 1-based; an omitted column means the start of the line.
 
 A relative path first names an existing fixture under
-`crates/tern/goldens/fixtures/files`, otherwise it uses the usual fixture/path
+`app/tern/goldens/fixtures/files`, otherwise it uses the usual fixture/path
 resolution described in [Scripts](index.md#fixtures). Absolute paths are
 used directly. `scratch` takes a filename, not a path containing `/`; use it
 before editing, saving, overwriting or deleting a committed fixture.

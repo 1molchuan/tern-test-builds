@@ -1,5 +1,5 @@
 // Tern and Ghostty set up alike for tools/tern/window-bench.ts and tools/tern/race-video.ts:
-// Tern's baked profile (crates/tern/src/profile.rs), opaque, which Ghostty copies: SF Mono 13,
+// Tern's baked profile (app/tern/src/profile.rs), opaque, which Ghostty copies: SF Mono 13,
 // 10 pt padding, +calt +liga, a blinking block cursor, the same scrollback rows, and programs
 // kept from the clipboard and from desktop notifications.
 

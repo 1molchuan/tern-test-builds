@@ -1,0 +1,20 @@
+[package]
+name = "tern-icons"
+description = "Tern's icon set: stencil-icons' glyphs plus Tern's own (app tiles, program and model provider logos, the Tern, omp and Stencil marks) as one `Icon` for Tern, its terminal view, surfaces, agent chat and Clawdi."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-icons.workspace = true
+
+[build-dependencies]
+stencil-icons-build.workspace = true
+
+[dev-dependencies]
+stencil-svg.workspace = true
+
+[lints]
+workspace = true

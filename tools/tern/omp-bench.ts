@@ -51,7 +51,7 @@
 // replay turns a `tern record` recording DIR into a scenario (DIR/replay.txt, --out FILE:
 // elsewhere) and, beside it, its window's settings (replay.settings.json): at the recorded
 // window size, `session-replay DIR` attaches its hosts as they started and plays their
-// daemons' replies on the document clock (crates/tern/src/view/replay.rs), and, timed from
+// daemons' replies on the document clock (app/tern/src/view/replay.rs), and, timed from
 // `perf on`, the input the window took plays at its times: pointer moves, presses, wheel
 // scrolls with their phases, keys and typed text, focus, appearance and resizes.
 // $TERN_BENCH/session/ is a recording made so (session.tar.xz: 19 panes in 6 tabs, omp chats
@@ -310,7 +310,7 @@ function rollBack(session: string, replies: number, images: string) {
 /** The binaries capture and record run, from the options. */
 function recordingTools(): Tools {
    const bin = resolve(option('--bin', join(ROOT, 'target', 'debug', 'tern')));
-   if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build -p stencil-tern) or pass --bin`);
+   if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build -p tern) or pass --bin`);
    return { bin, omp: option('--omp', 'omp'), keep: args.includes('--keep') };
 }
 
@@ -864,7 +864,7 @@ function scenario() {
 /** Held modifiers as a recording's `input.jsonl` spells them. */
 type Mods = Record<string, boolean> | undefined;
 
-/** An event of a recording's `input.jsonl` (crates/tern/src/record.rs), as far as the replay reads it. */
+/** An event of a recording's `input.jsonl` (app/tern/src/record.rs), as far as the replay reads it. */
 interface Input {
    t: number;
    kind: string;
@@ -1086,7 +1086,7 @@ async function runScenario() {
    const profile = args.includes('--profile');
    // Absolute: Tern runs in the scenario's directory.
    const bin = resolve(option('--bin', join(ROOT, 'target', 'release', 'tern')));
-   if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build --release -p stencil-tern) or pass --bin`);
+   if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build --release -p tern) or pass --bin`);
    const scenario = resolve(args.includes('--scenario') ? option('--scenario', '') : recordings('session', 'replay.txt'));
    if (!existsSync(scenario)) throw new Error(`no ${scenario}: run scenario or replay first`);
    unpack(scenario);

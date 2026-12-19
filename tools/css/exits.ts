@@ -2,7 +2,7 @@
 // Checks that every transient's exit can run: no arrival `animation` outranks
 // the `.closing` rule that animates it out.
 //
-//   bun tools/css/exits.ts [<sheet.css>…]   default: every crates/*/styles sheet
+//   bun tools/css/exits.ts [<sheet.css>…]   default: every {lib,app}/*/styles sheet
 //
 // kit::motion::leave marks a closing transient `.closing` and keeps it drawn
 // for its `--leave`; theme-geist's `:root .closing` (and a surface's own
@@ -255,7 +255,7 @@ function scan(file: string, text: string, out: Rule[]) {
 const args = process.argv.slice(2);
 const files = args.length
 	? args
-	: [...new Glob("crates/*/styles/**/*.css").scanSync({ cwd: process.cwd() })].sort();
+	: [...new Glob("{lib,app}/*/styles/**/*.css").scanSync({ cwd: process.cwd() })].sort();
 const rules: Rule[] = [];
 for (const file of files) scan(file, readFileSync(file, "utf8"), rules);
 

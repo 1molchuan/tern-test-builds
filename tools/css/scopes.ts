@@ -116,7 +116,7 @@ function scan(file: string, text: string): Rule[] {
 
 function owner(file: string): string {
 	const path = normalize(file).replaceAll('\\', '/');
-	const match = path.match(/(?:^|\/)crates\/([^/]+)\/styles\/(.+)\.css$/);
+	const match = path.match(/(?:^|\/)(?:lib|app)\/([^/]+)\/styles\/(.+)\.css$/);
 	if (!match) return dirname(path);
 	const [, crate, sheet] = match;
 	// Related sheets such as sqlite.css and sqlite-phone.css belong together.
@@ -182,7 +182,7 @@ export function collisions(sheets: { file: string; text: string }[]): Finding[] 
 	return findings;
 }
 
-// Tern installs these packs in crates/tern/src/view/mod.rs. This deliberately
+// Tern installs these packs in app/tern/src/view/mod.rs. This deliberately
 // includes all sheets in each pack, not only the ones registered today.
 export function appFiles(files: string[], app: string | undefined): string[] {
 	if (app === undefined) return files;
@@ -190,7 +190,6 @@ export function appFiles(files: string[], app: string | undefined): string[] {
 	const packs = new Set([
 		'tern',
 		'theme-geist',
-		'shell',
 		'kit',
 		'surface',
 		'termview',
@@ -200,7 +199,7 @@ export function appFiles(files: string[], app: string | undefined): string[] {
 	return files.filter(file => {
 		const crate = normalize(file)
 			.replaceAll('\\', '/')
-			.match(/(?:^|\/)crates\/([^/]+)\/styles\//)?.[1];
+			.match(/(?:^|\/)(?:lib|app)\/([^/]+)\/styles\//)?.[1];
 		return crate !== undefined && packs.has(crate);
 	});
 }
@@ -215,7 +214,7 @@ if (import.meta.main) {
 		const arg = args[i];
 		if (arg === '--help') {
 			console.log(
-				'Usage: bun tools/css/scopes.ts [--app tern] [--class NAME] [--ignore NAME] [sheet.css ...]\nDefaults to crates/*/styles/**/*.css. Class filters can be repeated; names omit the leading dot.'
+				'Usage: bun tools/css/scopes.ts [--app tern] [--class NAME] [--ignore NAME] [sheet.css ...]\nDefaults to {lib,app}/*/styles/**/*.css. Class filters can be repeated; names omit the leading dot.'
 			);
 			process.exit(0);
 		}
@@ -231,7 +230,7 @@ if (import.meta.main) {
 	}
 	if (!files.length)
 		files.push(
-			...[...new Glob('crates/*/styles/**/*.css').scanSync({ cwd: process.cwd() })].sort()
+			...[...new Glob('{lib,app}/*/styles/**/*.css').scanSync({ cwd: process.cwd() })].sort()
 		);
 	const selected = appFiles(files, app);
 	const findings = collisions(

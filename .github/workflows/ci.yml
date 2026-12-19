@@ -35,7 +35,7 @@ name: CI
 #
 # Tests that draw open a device with `Gpu::new()`, which without an adapter
 # returns `Error::Adapter` and fails the test (`.expect("GPU device")`); a
-# few (crates/code, crates/effects) skip instead. vmon runners have no GPU,
+# few (lib/code, lib/effects) skip instead. vmon runners have no GPU,
 # so the `linux` job installs Mesa's software Vulkan (lavapipe) and GL
 # (llvmpipe), as tools/linux/Dockerfile does: every such test draws on the
 # CPU, deterministically, rather than depending on the host. macOS draws on
@@ -114,7 +114,7 @@ jobs:
          # compare against (tools/oracle/native), from cdn.stencil.so
          # (tools/assets): clippy's and the tests' test targets embed them.
          - name: Fetch assets
-           run: python3 tools/assets/assets.py fetch crates tools/oracle/native
+           run: python3 tools/assets/assets.py fetch lib app tools/oracle/native
 
          - name: Install Rust
            run: rustup toolchain install
@@ -161,7 +161,7 @@ jobs:
          - name: Clippy
            run: just clippy
 
-         # stencil-tern's library and its unit-test crate take ~6 GB of rustc
+         # tern's library and its unit-test crate take ~6 GB of rustc
          # each, more on -Zthreads=8 (see Cargo.toml), side by side with the
          # rest of the test build; swap takes any overflow of the runner's
          # 32 GB rather than rustc being SIGKILLed.
@@ -210,7 +210,7 @@ jobs:
 
          # The test fixtures clippy's test targets embed, as the linux job.
          - name: Fetch assets
-           run: python3 tools/assets/assets.py fetch crates tools/oracle/native
+           run: python3 tools/assets/assets.py fetch lib app tools/oracle/native
 
          - name: Install Rust
            run: rustup toolchain install
@@ -271,7 +271,7 @@ jobs:
 
          # The test fixtures the tests read, as the linux job.
          - name: Fetch assets
-           run: python3 tools/assets/assets.py fetch crates tools/oracle/native
+           run: python3 tools/assets/assets.py fetch lib app tools/oracle/native
 
          # jq for `just test`'s doctest step.
          - name: Install jq
@@ -363,7 +363,7 @@ jobs:
 
          # The test fixtures clippy's test targets embed, as the linux job.
          - name: Fetch assets
-           run: python3 tools/assets/assets.py fetch crates tools/oracle/native
+           run: python3 tools/assets/assets.py fetch lib app tools/oracle/native
 
          # As tern.yml's Windows legs: the MSVC STL Luau (mlua-sys) compiles
          # against rejects the Clang 18 Ubuntu 24.04 ships as `clang`.

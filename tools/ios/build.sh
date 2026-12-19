@@ -108,7 +108,7 @@ simulator=
 [[ $kind == sim ]] && simulator=-simulator
 
 # libTernActivityBridge.a (tools/ios/extensions/bridge): the C functions
-# crates/platform calls for the Live Activity, the App Intents of its
+# lib/platform calls for the Live Activity, the App Intents of its
 # buttons, and the opener of a content state's sealed text, without which
 # it shows no state. It is compiled for the app's deployment target and guards
 # ActivityKit with @available, which leaves that framework weak-linked. -wmo
@@ -147,7 +147,7 @@ if [[ ! -f $bridge/libTernActivityBridge.a || $(cat "$bridge/stamp" 2>/dev/null)
 fi
 if [[ ! -f $bridge/$profile.dependency_info || $(cat "$bridge/linked-$profile" 2>/dev/null) != "$stamp" ]]; then
 	rm -f "$bridge/linked-$profile"
-	cargo clean -p stencil-tern --target "$target" ${flags[@]+"${flags[@]}"}
+	cargo clean -p tern --target "$target" ${flags[@]+"${flags[@]}"}
 fi
 
 # What the link of the Rust executable takes besides Rust's own: the bridge,
@@ -188,12 +188,12 @@ if [[ $kind == sim ]]; then
 else
 	export CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS=$rustflags
 fi
-# Without exports (crates/tern/build.rs), strip can drop the weak C++
+# Without exports (app/tern/build.rs), strip can drop the weak C++
 # definitions (Luau's) dyld would otherwise need to coalesce.
 if [[ $profile != debug ]]; then
 	export TERN_NO_EXPORTS=1
 fi
-cargo build -p stencil-tern --bin tern --target "$target" ${flags[@]+"${flags[@]}"} \
+cargo build -p tern --bin tern --target "$target" ${flags[@]+"${flags[@]}"} \
 	${cargo_args[@]+"${cargo_args[@]}"}
 echo "$stamp" >"$bridge/linked-$profile"
 
@@ -240,12 +240,12 @@ for file in LICENSE THIRD-PARTY-NOTICES.txt; do
 	cp "$file" "$app/"
 done
 
-# The app icon (crates/tern/assets/icon/ios, `just tern-icons`): an asset
+# The app icon (app/tern/assets/icon/ios, `just tern-icons`): an asset
 # catalog compiled into Assets.car, whose Info.plist keys (CFBundleIcons,
 # CFBundleIconName) actool reports in a partial plist merged into the app's.
 # Without actool, the 60 pt iPhone and 76/83.5 pt iPad renders as loose
 # files that CFBundleIconFiles names.
-icon=crates/tern/assets/icon/ios/AppIcon-1024.png
+icon=app/tern/assets/icon/ios/AppIcon-1024.png
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 if xcrun --sdk "$sdk" --find actool >/dev/null 2>&1; then

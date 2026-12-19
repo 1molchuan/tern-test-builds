@@ -20,7 +20,7 @@ Lines starting with `#` are comments.
 Commands (python3 tools/assets/assets.py CMD, Python 3.11+, stdlib only):
 
     fetch [PREFIX...]  download every asset (or those under the PREFIXes,
-                       e.g. `crates docs/src/figures`) whose file is missing
+                       e.g. `lib app docs/src/figures`) whose file is missing
                        or differs from the manifest, verifying size and
                        SHA-256 (`just assets`). TERN_ASSETS_URL overrides the
                        base URL.

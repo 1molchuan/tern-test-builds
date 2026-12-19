@@ -1,0 +1,69 @@
+[package]
+name = "tern-surface"
+description = "Tern Surface Protocol documents rendered natively: a stencil-term surface document diffed into retained stencil-ui DOM and CSS, every v1 component kind, terminal-clocked motion and pointer events back to the program."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+autotests = false
+
+[dependencies]
+stencil-hash.workspace = true
+bytemuck.workspace = true
+jiff.workspace = true
+parking_lot.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+stencil-cache.workspace = true
+stencil-diff.workspace = true
+stencil-image.workspace = true
+stencil-diagram-view.workspace = true
+stencil-effects.workspace = true
+stencil-encoding.workspace = true
+stencil-filetype.workspace = true
+stencil-highlight.workspace = true
+stencil-icons.workspace = true
+stencil-i18n.workspace = true
+stencil-input.workspace = true
+stencil-kit.workspace = true
+stencil-markdown-view.workspace = true
+stencil-math.workspace = true
+stencil-media.workspace = true
+stencil-markdown = { workspace = true, features = ["editor"] }
+stencil-svg.workspace = true
+stencil-xml.workspace = true
+stencil-term.workspace = true
+stencil-termview.workspace = true
+tern-icons.workspace = true
+stencil-tex.workspace = true
+stencil-textbuf.workspace = true
+stencil-thread.workspace = true
+stencil-time.workspace = true
+stencil-ui.workspace = true
+stencil-webview.workspace = true
+tiny-skia.workspace = true
+tracing.workspace = true
+xutf.workspace = true
+
+[build-dependencies]
+stencil-cfg.workspace = true
+
+[dev-dependencies]
+stencil-checkout.workspace = true
+sha2.workspace = true
+# surface-render: the model fences chat fixtures hold.
+stencil-model.workspace = true
+# The theme and the product overlay its sheets' --ink-pen comes from.
+stencil-theme-geist.workspace = true
+# The examples' documents load local url() images.
+stencil-ui-loaders.workspace = true
+
+# One test binary for every file in tests/ (it.rs): see its docs.
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+[lints]
+workspace = true

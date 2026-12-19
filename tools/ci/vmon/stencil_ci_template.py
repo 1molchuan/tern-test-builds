@@ -28,7 +28,7 @@ fetch every run:
   (/home/user/actions-runner/_work/tern/tern, `origin` = the GitHub
   URL; the workflows check out with `clean: false`, so the job fetches into it
   and rewrites only the files its commit changed), with
-  - the build's assets (crates/**, tools/oracle/native/**) fetched in place
+  - the build's assets (lib/**, app/**, tools/oracle/native/**) fetched in place
     from cdn.stencil.so (tools/assets),
   - the rust-toolchain.toml toolchain plus every vmon-built Tern target,
   - target/cross holding package-tern.sh's pinned tools (cargo-xwin,
@@ -134,7 +134,7 @@ WORKSPACE = "/home/user/actions-runner/_work/tern/tern"
 MACOS_SDK_DIR = "/opt/macos-sdk"
 JAVA_HOME = "/usr/lib/jvm/java-17-openjdk-amd64"
 # The assets ci.yml's and tern.yml's build jobs fetch.
-ASSET_PREFIXES = "crates tools/oracle/native"
+ASSET_PREFIXES = "lib app tools/oracle/native"
 
 # Every Tern target the vmon jobs build (tern.yml's matrix minus linux-arm64,
 # and the glibc linux-x86_64, which installs its toolchain in its container).
@@ -262,7 +262,7 @@ class Pins:
         self.wasm_pack, self.wasm_pack_sha = found[1], found[2]
         found = pin(r"version=(version_\d+)\n.*?echo \"([0-9a-f]{64})  \$RUNNER_TEMP/binaryen", workflow, "the binaryen pin")
         self.binaryen, self.binaryen_sha = found[1], found[2]
-        self.wasm_pack_cmd = pin(r"run: (wasm-pack build crates/tern-web [^\n]+)", workflow, "the web build command")[1]
+        self.wasm_pack_cmd = pin(r"run: (wasm-pack build app/tern-web [^\n]+)", workflow, "the web build command")[1]
 
 
 def install_tools(p: Pins) -> str:

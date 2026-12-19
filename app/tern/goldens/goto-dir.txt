@@ -1,0 +1,15 @@
+# Go to directory (⇧⌘G): the focused pane's directory and its children, paths with the parent
+# dim; `/` descends; typing fuzzy-matches across the tree under it. Insert path (⌥⌘P) shares the
+# browser, lists files too and opens under the cursor.
+ready
+goto ""
+shot goto-dir
+goto "app/tern/"
+shot goto-dir-descend
+goto "app/tern/srcview"
+shot goto-dir-fuzzy
+picker esc
+insert-path "app/tern/sessrs"
+shot insert-path
+picker enter
+shot insert-path-typed

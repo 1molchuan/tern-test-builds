@@ -1,10 +1,10 @@
 // Vendors omp's built-in themes into Tern: `dark.json`, `light.json` and every
 // theme in `defaults.json` (a `{ <name>: <theme> }` map) from omp's theme data directory, bundled as one JSON file that
-// `crates/tern/src/themes.rs` embeds.
+// `app/tern/src/themes.rs` embeds.
 //
 //   bun tools/tern/omp-themes.ts [path/to/pi] [--out FILE]
 //
-// Writes `crates/tern/themes/omp.json` (or FILE: the theme gallery's preview bundle, read through
+// Writes `app/tern/themes/omp.json` (or FILE: the theme gallery's preview bundle, read through
 // `TERN_THEMES`) = { source, themes: { <name>: <theme json without $schema> } }, names sorted,
 // `source` the pi commit the themes came from. The pi checkout defaults to `OMP_SRC` or /work/pi.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -14,7 +14,7 @@ const ROOT = join(import.meta.dir, '..', '..');
 const args = process.argv.slice(2);
 const outAt = args.indexOf('--out');
 const OUT_FILE =
-   outAt === -1 ? join(ROOT, 'crates', 'tern', 'themes', 'omp.json') : args.splice(outAt, 2)[1];
+   outAt === -1 ? join(ROOT, 'app', 'tern', 'themes', 'omp.json') : args.splice(outAt, 2)[1];
 if (!OUT_FILE) throw new Error('--out needs a file');
 const PI = args[0] ?? process.env.OMP_SRC ?? '/work/pi';
 const DIR = join(PI, 'packages', 'tui', 'src', 'theme', 'data');

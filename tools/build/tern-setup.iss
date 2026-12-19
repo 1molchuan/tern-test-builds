@@ -16,7 +16,7 @@
 ; System changes it later) registers Tern's folder action and file types
 ; with Explorer (`tern register`), and an Add/Remove Programs entry whose
 ; uninstaller undoes all of it. Tern then updates itself in that folder
-; (crates/tern/src/update.rs); installing over a running Tern renames the
+; (app/tern/src/update.rs); installing over a running Tern renames the
 ; running executables and ConPTY aside the way the updater does, so
 ; the session daemon (holding conpty.dll, running OpenConsole.exe per pane)
 ; keeps every program alive.
@@ -59,7 +59,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 #endif
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputName}
-SetupIconFile={#SourcePath}\..\..\crates\tern\assets\icon\tern.ico
+SetupIconFile={#SourcePath}\..\..\app\tern\assets\icon\tern.ico
 UninstallDisplayIcon={app}\tern.exe
 UninstallDisplayName=Tern
 Compression=lzma2/max

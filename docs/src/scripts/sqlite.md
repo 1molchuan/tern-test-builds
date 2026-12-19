@@ -28,7 +28,7 @@ writable database. Database errors can appear in the block rather than as a
 failed command reply: check its state after opening or running SQL.
 
 `ro` opens read-only. Fixtures come from
-`crates/tern/goldens/fixtures/sqlite/<name>.sql`; each invocation replaces its
+`app/tern/goldens/fixtures/sqlite/<name>.sql`; each invocation replaces its
 temporary database with a fresh copy. `new` also replaces an existing file:
 use a disposable path. Revert and a dirty close can ask for confirmation;
 answer with the harness's `dialog button <n>` command.

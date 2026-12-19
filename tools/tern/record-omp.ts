@@ -1,4 +1,4 @@
-// Re-records Tern's omp golden fixtures (crates/tern/goldens/fixtures/<name>.jsonl, the TSP
+// Re-records Tern's omp golden fixtures (app/tern/goldens/fixtures/<name>.jsonl, the TSP
 // recordings the goldens replay with `surface-play`) from the current omp.
 //
 //   bun tools/tern/record-omp.ts [--bin PATH] [--omp CMD] [--session FILE] [--keep] [NAME...]
@@ -35,7 +35,7 @@ const session = option('--session', process.env.OMP_CHAT_SESSION ?? '');
 const keep = args.includes('--keep');
 const valued = ['--bin', '--omp', '--session'];
 const names = args.filter((arg, i) => !arg.startsWith('--') && !valued.includes(args[i - 1] ?? ''));
-if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build -p stencil-tern) or pass --bin`);
+if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build -p tern) or pass --bin`);
 
 /** `files` (relative path → content) written under `dir`. */
 function writeTree(dir: string, files: Record<string, string>) {
@@ -268,7 +268,7 @@ function seedSessions(home: string, cwd: string, other: string) {
    seedSession(home, cwd, {
       id: '01a0e957-0000-7000-8000-000000000004',
       age: 40 * day,
-      turns: [['user', 'fix the flaky resize test in crates/term']],
+      turns: [['user', 'fix the flaky resize test in lib/term']],
       tail: {
          role: 'assistant',
          content: [{ type: 'text', text: 'The provider returned an error.' }],
@@ -308,7 +308,7 @@ function resume(drive: (run: Run) => Promise<void>): Recipe {
    };
 }
 
-/** Old and new `crates/surface/src/kinds/diff.rs` for omp-app-git. */
+/** Old and new `app/tern-surface/src/kinds/diff.rs` for omp-app-git. */
 const DIFF_RS: { old: string; edits: [string, string][] } = {
    old: `//! Unified and split diffs.
 
@@ -873,9 +873,9 @@ const recipes: Record<string, Recipe> = {
       workspace: '/tmp/omp-git-demo',
       setup(cwd) {
          fresh(cwd);
-         const diff = 'crates/surface/src/kinds/diff.rs';
-         const lib = 'crates/surface/src/lib.rs';
-         const surface = 'crates/tern/src/view/surface.rs';
+         const diff = 'app/tern-surface/src/kinds/diff.rs';
+         const lib = 'app/tern-surface/src/lib.rs';
+         const surface = 'app/tern/src/view/surface.rs';
          writeTree(cwd, {
             [diff]: DIFF_RS.old,
             [lib]: '//! Native surface kinds and their styles.\n\npub mod kinds;\npub mod style;\n\npub use kinds::Kind;\n',
@@ -890,14 +890,14 @@ const recipes: Record<string, Recipe> = {
          writeTree(cwd, {
             [diff]: edit(DIFF_RS.old, DIFF_RS.edits),
             [lib]: '//! Native surface kinds and their styles.\n\npub mod kinds;\npub mod style;\n\npub use kinds::Kind;\npub use kinds::diff::Layout;\n',
-            'crates/surface/styles/omp-apps.css': appsCss(),
+            'app/tern-surface/styles/omp-apps.css': appsCss(),
             'README.md': '# stencil\n\nNative surfaces for omp: transcript, pickers and screen apps.\n\nRun `just tern` to open Tern.\nRun `omp git` inside it for the native git app.\n',
             [surface]:
                '//! Program surfaces in panes.\n\nuse stencil_surface::View;\n\n/// Columns a split diff needs.\npub const SPLIT_AT: usize = 132;\n\npub fn mount(view: &mut View) {\n    view.sync();\n    view.settle();\n    view.reveal();\n}\n',
-            'crates/tern/goldens/omp-app-git.txt':
+            'app/tern/goldens/omp-app-git.txt':
                '# omp git as a native screen app.\nready\n\nsurface-play "goldens/fixtures/omp-app-git.jsonl" until s:2#2\nshot omp-app-git\n\n# The shortcuts sheet.\nsurface-play "goldens/fixtures/omp-app-git.jsonl" from s:2#2 until s:2#3\nshot omp-app-git-help\n',
          });
-         git(cwd, 'add', surface, 'crates/tern/goldens/omp-app-git.txt');
+         git(cwd, 'add', surface, 'app/tern/goldens/omp-app-git.txt');
       },
       command: () => 'git',
       async drive({ rig, mark }) {

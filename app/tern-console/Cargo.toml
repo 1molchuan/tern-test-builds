@@ -1,0 +1,28 @@
+[package]
+name = "tern-console"
+description = "Tern's Windows console launcher, installed as `tern.com` beside the GUI-subsystem `tern.exe`: a `tern` typed in a console runs it, and it runs `tern.exe` in that console and waits; typed anywhere else, it starts `tern.exe` without a console."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+# Not `tern`: that is tern's binary, and both land in one target
+# directory. Packaging renames it `tern.com` (tools/build/package-tern.sh).
+[[bin]]
+name = "tern-console"
+path = "src/main.rs"
+
+[dependencies]
+stencil-i18n.workspace = true
+
+# The native launcher only exists on Windows.
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+# Embeds the manifest (build.rs); a no-op on other targets.
+[build-dependencies]
+embed-resource.workspace = true
+
+[lints]
+workspace = true

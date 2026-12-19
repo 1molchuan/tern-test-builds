@@ -1,5 +1,5 @@
 // Chrome oracle for stencil-ui's CSS: measures the fixtures in
-// `crates/ui/tests/fixtures/chrome/` in headless Chrome and writes what Chrome
+// `lib/ui/tests/fixtures/chrome/` in headless Chrome and writes what Chrome
 // did beside them, for the Rust tests that encode those observations.
 //
 // - Layout fixtures (`.case` containers), recorded as `*.cases.txt`: the
@@ -7,7 +7,7 @@
 //   inline style), with Chrome's border box (x y w h) relative to the
 //   enclosing case for the elements with an id inside one, then its other
 //   attributes (`name=value`, space-separated) when it has any; the Rust
-//   tests rebuild each document from it (`crates/ui/tests/chrome_cases`).
+//   tests rebuild each document from it (`lib/ui/tests/chrome_cases`).
 // - Script fixtures (setting `window.__out`): the text the page's script
 //   produced (parsing, serialization, animation probes).
 // - `overscroll-chaining.html`, generated here from `PAIRS`: nested scroller
@@ -25,7 +25,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const ROOT = resolve(dirname(new URL(import.meta.url).pathname), '../../..');
-const DIR = join(ROOT, 'crates/ui/tests/fixtures/chrome');
+const DIR = join(ROOT, 'lib/ui/tests/fixtures/chrome');
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const VIEWPORT = { width: 800, height: 1200 };
 

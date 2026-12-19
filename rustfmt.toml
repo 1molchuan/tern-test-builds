@@ -74,4 +74,4 @@ newline_style = "Unix"
 
 # Never formatted: scenario fixtures (some are deliberately broken) and the
 # generated icon table `include!`d by stencil-icons.
-ignore = ["crates/tern/goldens/", "crates/icons/src/files/table.rs"]
+ignore = ["app/tern/goldens/", "lib/icons/src/files/table.rs"]

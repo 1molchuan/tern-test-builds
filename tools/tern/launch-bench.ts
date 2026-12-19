@@ -15,7 +15,7 @@
 // --mode cold: no daemon; each launch starts one (stopped before the next run).
 // Both use a private daemon socket (TERN_DAEMON_SOCKET), so the user's sessions are
 // untouched. The first launch of a mode is a discarded warm-up (disk caches, daemon).
-// --bin defaults to target/release/tern (build it with `cargo build --release -p stencil-tern`).
+// --bin defaults to target/release/tern (build it with `cargo build --release -p tern`).
 //
 // Target: p95 main→interactive ≤ 250 ms (exit status 1 when missed).
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';

@@ -262,7 +262,7 @@ shot chat
 | `plugins run <action>` | Runs a named keymap action, including a plugin action such as `plugin.hello.ask`. |
 | `plugins expect "<text>"` | Waits for text in a surface belonging to the focused terminal. |
 
-Fixture plugins live in `crates/plugins/fixtures`. Loading them requires the
+Fixture plugins live in `app/tern-plugins/fixtures`. Loading them requires the
 fixture root and fails when the window is attached to a session daemon, whose
 plugins are managed separately. The command restores plugin enable/disable
 choices from saved settings, even in a headless run. Invalid action syntax

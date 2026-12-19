@@ -459,7 +459,7 @@ async function recordSessions() {
    const rate = Number(option('--rate', '20'));
    const keep = args.includes('--keep');
    if (positional.length === 0) throw new Error('record takes omp session files');
-   if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build -p stencil-tern) or pass --bin`);
+   if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build -p tern) or pass --bin`);
    if (!(rate >= 1)) throw new Error('--rate takes a number of at least 1');
    mkdirSync(OUT, { recursive: true });
    for (const [i, session] of positional.entries()) {
@@ -640,7 +640,7 @@ async function film() {
    const slow = Number(option('--slow', '3'));
    const out = resolve(option('--out', join(OUT, 'timelapse.mp4')));
    const keep = args.includes('--keep');
-   if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build --release -p stencil-tern) or pass --bin`);
+   if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build --release -p tern) or pass --bin`);
    if (!(seconds > 0) || !Number.isInteger(fps) || fps < 1) throw new Error('--seconds takes a positive number, --fps a whole one');
    if (!(slow >= 1)) throw new Error('--slow takes a number of at least 1');
    const wallpaper = resolve(option('--wallpaper', desktopPicture()));

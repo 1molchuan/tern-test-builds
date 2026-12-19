@@ -13,7 +13,7 @@ default:
 
 # What the crates' tests and Tern's scenarios read (tools/oracle/native: svg-gfx's Chrome
 # references).
-test_assets := "crates tools/oracle/native"
+test_assets := "lib app tools/oracle/native"
 
 # Test fixtures, reference images and the docs' figures live on cdn.stencil.so by SHA-256, not in
 # Git: tools/assets/manifest.tsv names them, .gitignore keeps them out. Builds need none of them
@@ -37,7 +37,7 @@ assets-upload:
 
 # Every workspace member's Rust file on disk, tracked or new; rustfmt.toml's `ignore` skips
 # fixtures and generated tables.
-rust_sources := "git ls-files -co --exclude-standard -- 'crates/*.rs' 'sdk/rust/*.rs' | grep -vxFf <(git ls-files -d)"
+rust_sources := "git ls-files -co --exclude-standard -- 'lib/*.rs' 'app/*.rs' 'sdk/rust/*.rs' | grep -vxFf <(git ls-files -d)"
 
 # rustfmt over batches of `rust_sources` on every core, each file on its own (`skip_children`:
 # a file's `mod` children are in the list too). `cargo fmt` runs one rustfmt per crate root, in
@@ -117,19 +117,19 @@ check-macos: (assets test_assets)
 # Typecheck Tern's Linux (Wayland and X11) client from any host (C deps need a Linux C toolchain: see tools/linux).
 [group('build & check')]
 check-linux: (assets test_assets)
-    cargo check -p stencil-platform -p stencil-gfx -p stencil-window -p stencil-tern --all-targets --target x86_64-unknown-linux-gnu
+    cargo check -p stencil-platform -p stencil-gfx -p stencil-window -p tern --all-targets --target x86_64-unknown-linux-gnu
 
 # Build Tern in a Linux container, shoot goldens headless and a two-tab window on a headless Weston, then check the X11 client on Xvfb + Openbox (PASS/FAIL in x11-checks.txt), into target/linux-verify. Options: --wayland-only, --x11-only, OUT_DIR.
 [group('build & check')]
 linux-verify *args: (assets test_assets)
     tools/linux/verify.sh {{ args }}
 
-# Typecheck a single crate, e.g. `just check-pkg stencil-tern`.
+# Typecheck a single crate, e.g. `just check-pkg tern`.
 [group('build & check')]
 check-pkg pkg: (assets test_assets)
     cargo check -p {{ pkg }} --all-targets --locked
 
-# Report framework/app boundary violations (crate dependency rules, app names in framework sources). Options: --strict, --json.
+# Report lib/app boundary violations (lib/ crates depending on app/ ones, app names in lib/ sources). Options: --strict, --json.
 [group('build & check')]
 boundary *args:
     uv run tools/framework-boundary.py {{ args }}
@@ -186,8 +186,8 @@ _changed mode base:
 # Fuzz Rust patch decoding or generation with ASan (apply, roundtrip).
 [group('test')]
 fuzz-hpatch-rust target="apply" seconds="60":
-    mkdir -p crates/hpatch/fuzz/corpus/{{ target }}
-    ASAN_OPTIONS="${ASAN_OPTIONS:-}:allocator_may_return_null=1" cango fuzz run {{ target }} --fuzz-dir crates/hpatch/fuzz crates/hpatch/fuzz/corpus/{{ target }} crates/hpatch/fuzz/seeds/{{ target }} -- -max_total_time={{ seconds }} -timeout=10 -rss_limit_mb=2048 -max_len=1048576
+    mkdir -p lib/hpatch/fuzz/corpus/{{ target }}
+    ASAN_OPTIONS="${ASAN_OPTIONS:-}:allocator_may_return_null=1" cango fuzz run {{ target }} --fuzz-dir lib/hpatch/fuzz lib/hpatch/fuzz/corpus/{{ target }} lib/hpatch/fuzz/seeds/{{ target }} -- -max_total_time={{ seconds }} -timeout=10 -rss_limit_mb=2048 -max_len=1048576
 
 # Run the Tern Surface Protocol SDKs' suites (sdk/{rust,python,go,typescript}).
 [group('test')]
@@ -218,11 +218,11 @@ doctest *packages:
 # Clawdi
 # ---------------------------------------------------------------------------
 
-# Render Clawdi's goldens (crates/clawdi/goldens/<name>.txt; all without scenarios) into
+# Render Clawdi's goldens (app/tern-clawdi/goldens/<name>.txt; all without scenarios) into
 # `CLAWDI_SHOT_OUT` (default target/shots/clawdi), e.g. `just clawdi-shots pet-agents`.
 [group('clawdi')]
 clawdi-shots *scenarios:
-    cargo run -p stencil-clawdi --locked --example goldens -- shot {{ scenarios }} --out {{ absolute_path(env("CLAWDI_SHOT_OUT", "target/shots/clawdi")) }}
+    cargo run -p tern-clawdi --locked --example goldens -- shot {{ scenarios }} --out {{ absolute_path(env("CLAWDI_SHOT_OUT", "target/shots/clawdi")) }}
 
 # Preview a reaction on the running desktop pet from a Tern pane. No arguments plays the reel.
 [group('clawdi')]
@@ -242,7 +242,7 @@ tern_release := "--release --locked --features luau-jit"
 # Open Tern, the multiplexing terminal, with one tab in `dir` (default: the cwd).
 [group('tern')]
 tern dir=invocation_directory() *flags:
-    cargo run -p stencil-tern {{ tern_release }} -- {{ dir }} {{ flags }}
+    cargo run -p tern {{ tern_release }} -- {{ dir }} {{ flags }}
 
 # Build Tern (release, the menu bar icon's `tern-tray` as its helper app) as a dev bundle and install
 # it as /Applications/Tern.app, replacing the one there, then restart a running Tern into it (`tern
@@ -274,7 +274,7 @@ _tern-bundle-install prebuilt="":
     set -euo pipefail
     release=${CARGO_TARGET_DIR:-target}/release
     if [ "{{ prebuilt }}" != prebuilt ]; then
-        cargo build -p stencil-tern -p stencil-tern-tray {{ tern_release }}
+        cargo build -p tern -p tern-tray {{ tern_release }}
     fi
     for binary in tern tern-tray; do
         if [ ! -x "$release/$binary" ]; then
@@ -286,23 +286,23 @@ _tern-bundle-install prebuilt="":
     trap 'rm -rf "$stage"' EXIT
     "$release/tern" bundle --helper "$release/tern-tray" --out "$stage"
     codesign --force --deep --sign "${MACOS_SIGN_IDENTITY:-Apple Development}" \
-        --entitlements crates/tern/assets/macos-entitlements.plist "$stage/Tern.app"
+        --entitlements app/tern/assets/macos-entitlements.plist "$stage/Tern.app"
     rm -rf /Applications/Tern.app
     ditto "$stage/Tern.app" /Applications/Tern.app
     echo "installed /Applications/Tern.app"
 
-# Scenarios (crates/tern/goldens/<name>.txt) default to a standard set; shells start in `TERN_SHOT_DIR`
+# Scenarios (app/tern/goldens/<name>.txt) default to a standard set; shells start in `TERN_SHOT_DIR`
 # (default: the cwd), captures go to `TERN_SHOT_OUT` (default: target/shots/tern), e.g.
 # `just tern-shots split find --theme dark`.
 [group('tern')]
 tern-shots *scenarios: (assets test_assets)
-    cargo run -p stencil-tern --locked -- shot {{ scenarios }} --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path(env("TERN_SHOT_OUT", "target/shots/tern")) }}
+    cargo run -p tern --locked -- shot {{ scenarios }} --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path(env("TERN_SHOT_OUT", "target/shots/tern")) }}
 
-# Render the DevTools goldens (crates/devtools/goldens/<name>.txt; all without scenarios) with Tern into
+# Render the DevTools goldens (lib/devtools/goldens/<name>.txt; all without scenarios) with Tern into
 # `DEVTOOLS_SHOT_OUT` (default target/shots/devtools), e.g. `just devtools-shots devtools-elements`.
 [group('tern')]
 devtools-shots *scenarios:
-    cargo run -p stencil-tern --locked -- shot {{ if scenarios == "" { "crates/devtools/goldens" } else { replace_regex(scenarios, '(\S+)', 'crates/devtools/goldens/${1}.txt') } }} --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path(env("DEVTOOLS_SHOT_OUT", "target/shots/devtools")) }}
+    cargo run -p tern --locked -- shot {{ if scenarios == "" { "lib/devtools/goldens" } else { replace_regex(scenarios, '(\S+)', 'lib/devtools/goldens/${1}.txt') } }} --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path(env("DEVTOOLS_SHOT_OUT", "target/shots/devtools")) }}
 
 # Touch audit of Tern's goldens on an iPhone (390×844 at 3×, the phone shell): every shot gets
 # `<shot>.touch.png` outlining covered, cut-off, tiny and invisible controls, colliding and tiny text;
@@ -310,7 +310,7 @@ devtools-shots *scenarios:
 # `just tern-audit git-diff files-git --jobs 4`.
 [group('tern')]
 tern-audit *scenarios: (assets test_assets)
-    cargo run -p stencil-tern {{ tern_release }} -- audit --size 390x844@3 --theme dark --prelude crates/tern/audit/phone.txt --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path("target/audit/tern-phone") }} {{ scenarios }}
+    cargo run -p tern {{ tern_release }} -- audit --size 390x844@3 --theme dark --prelude app/tern/audit/phone.txt --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path("target/audit/tern-phone") }} {{ scenarios }}
 
 # Benchmark Tern's VT core (stencil-term's `examples/bench.rs`) against Ghostty's `ghostty-bench` over
 # the same generated corpora: MB/s per corpus and Tern's ratio (tools/tern/vt-bench.ts; Ghostty
@@ -326,14 +326,14 @@ tern-vt-bench *args:
 # tools/tern/window-bench.ts, e.g. `just tern-window-bench stream --corpus ascii,gitlog`.
 [group('tern')]
 tern-window-bench scenario *args:
-    cargo build -p stencil-tern {{ tern_release }}
+    cargo build -p tern {{ tern_release }}
     bun tools/tern/window-bench.ts {{ scenario }} {{ args }}
 
 # Film Tern and Ghostty side by side running `time cat` on the same `mixed` corpus at once, on the
 # second display (tools/tern/race-video.ts), e.g. `just tern-race-video --size 64`.
 [group('tern')]
 tern-race-video *args:
-    cargo build -p stencil-tern {{ tern_release }}
+    cargo build -p tern {{ tern_release }}
     bun tools/tern/race-video.ts {{ args }}
 
 # Film a time-lapse of real omp sessions answering side by side in Tern: record each session file's
@@ -342,7 +342,7 @@ tern-race-video *args:
 # `just tern-timelapse-video film --seconds 16`.
 [group('tern')]
 tern-timelapse-video *args:
-    cargo build -p stencil-tern {{ tern_release }}
+    cargo build -p tern {{ tern_release }}
     bun tools/tern/timelapse-video.ts {{ args }}
 
 # Fuzz editing Markdown in Rendered mode on a headless Tern (debug build): random typing, editing
@@ -351,7 +351,7 @@ tern-timelapse-video *args:
 # `just tern-md-fuzz --sessions 200 --seed 1` or `just tern-md-fuzz --replay target/md-fuzz/<file>.txt`.
 [group('tern')]
 tern-md-fuzz *args:
-    cargo build -p stencil-tern --locked
+    cargo build -p tern --locked
     bun tools/tern/md-fuzz.ts {{ args }}
 
 # Serve the Tern plugin SDK docs (docs, an mdBook) with live reload.
@@ -363,7 +363,7 @@ tern-sdk-docs: (assets "docs")
 # light and dark PNGs (`just tern-render --help` for the input language).
 [group('tern')]
 tern-render *args:
-    cargo run -p stencil-surface --example surface-render --locked -- {{ args }}
+    cargo run -p tern-surface --example surface-render --locked -- {{ args }}
 
 # Re-render the SDK book's figures, docs/figures/*.{html,tsp} → docs/src/figures/*.png
 # (all of them, or the given sources).
@@ -374,7 +374,7 @@ tern-sdk-figures *files:
     shopt -s nullglob
     files=({{ files }})
     [ ${#files[@]} -gt 0 ] || files=(docs/figures/*.html docs/figures/*.tsp)
-    cargo run -p stencil-surface --example surface-render --locked -- --out docs/src/figures "${files[@]}"
+    cargo run -p tern-surface --example surface-render --locked -- --out docs/src/figures "${files[@]}"
 
 # Build the published Tern plugin SDK site (docs.stencil.so/tern/, deployed by the platform
 # repo's `deploy/publish.py docs`) into `out`: the docs mdBook with each page's Markdown beside its HTML
@@ -392,26 +392,26 @@ tern-sdk-site out="target/tern-sdk-site": (assets "docs")
     mkdir -p "$out"
     cp -R "$book/html/." "$book/markdown/." "$out/"
 
-# Re-vendor omp's built-in themes into crates/tern/themes/omp.json from the pi checkout
+# Re-vendor omp's built-in themes into app/tern/themes/omp.json from the pi checkout
 # (`OMP_SRC`, default /work/pi).
 [group('tern')]
 tern-omp-themes:
     bun tools/tern/omp-themes.ts
 
-# Re-import the file and folder icons (crates/icons/svg/mi-*.svg and the names they go by,
-# crates/icons/src/files/table.rs) from a VS Code icon theme extension (default: the newest
+# Re-import the file and folder icons (lib/icons/svg/mi-*.svg and the names they go by,
+# lib/icons/src/files/table.rs) from a VS Code icon theme extension (default: the newest
 # Celestial Icons in ~/.vscode/extensions) and VS Code's built-in language associations.
 [group('housekeeping')]
 file-icons *args:
     bun tools/icons/file-icons.ts {{ args }}
 
-# Re-record omp's TSP fixtures (crates/tern/goldens/fixtures/<name>.jsonl: omp-tools, omp-picker-tree,
+# Re-record omp's TSP fixtures (app/tern/goldens/fixtures/<name>.jsonl: omp-tools, omp-picker-tree,
 # omp-app-git, omp-chat; default all) from the omp on PATH, driven in a headless Tern against a
 # scripted local model. omp-chat resumes the session file in `OMP_CHAT_SESSION`, e.g.
 # `OMP_CHAT_SESSION=~/.omp/agent/sessions/…/x.jsonl just tern-omp-fixtures omp-chat`.
 [group('tern')]
 tern-omp-fixtures *names:
-    cargo build -p stencil-tern --locked
+    cargo build -p tern --locked
     bun tools/tern/record-omp.ts {{ names }}
 
 # Benchmark Tern's frames over a recorded session ($TERN_BENCH/session: `tern record` of 19 panes
@@ -421,44 +421,45 @@ tern-omp-fixtures *names:
 # tools/tern/omp-bench.ts records and regenerates them. Headless by default; `--live` in a window.
 [group('tern')]
 tern-omp-bench *args:
-    cargo build -p stencil-tern {{ tern_release }}
+    cargo build -p tern {{ tern_release }}
     bun tools/tern/omp-bench.ts run {{ args }}
 
 # Benchmark a remote session over a phone-like link: a real `tern remote serve --user` with its own
 # daemon, a dozen panes (omp surfaces, MB of scrollback, shells, a cat pane typed into), reached
 # through a shaped UDP proxy (`default`: 5/2 Mbit/s, 40 ms, 1 s buffer; `bad`: 1.5/0.5 Mbit/s,
-# 80 ms, 2 s; `all`): load and reconnect times, bytes, echo (crates/tern/examples/remote_bench.rs;
+# 80 ms, 2 s; `all`): load and reconnect times, bytes, echo (app/tern/examples/remote_bench.rs;
 # its omp surfaces from $TERN_BENCH/omp, default ../tern-wip/bench/tern),
 # e.g. `just remote-bench all` or `just remote-bench --down 10 --delay 20`.
 [group('tern')]
 remote-bench *args:
-    cargo build -p stencil-tern --locked --bin tern --example remote_bench
+    cargo build -p tern --locked --bin tern --example remote_bench
     target/debug/examples/remote_bench {{ args }}
 
-# Re-render Tern's app icon (crates/tern/assets/icon) from its art (tern.svg, tern-small.svg for
+# Re-render Tern's app icon (app/tern/assets/icon) from its art (tern.svg, tern-small.svg for
 # 16–32 px, tern-full.svg, web/favicon.svg): png/tern-N.png, tern.icns, tern.ico, web/ and ios/;
-# and the tray's 36 px template mark (crates/tern/assets/tray.png) from the tern icon.
+# and the tray's 36 px template mark (app/tern/assets/tray.png) from the tern icon.
 [group('tern')]
 tern-icons:
-    cargo run -p stencil-window --example app-icon --locked -- crates/tern/assets/icon tern
-    cargo run -p stencil-window --example mask --locked -- crates/tern-icons/svg/tern.svg 36 crates/tern/assets/tray.png
+    cargo run -p stencil-window --example app-icon --locked -- app/tern/assets/icon tern
+    cargo run -p stencil-window --example mask --locked -- app/tern-icons/svg/tern.svg 36 app/tern/assets/tray.png
 
 # ---------------------------------------------------------------------------
 # UI bench
 # ---------------------------------------------------------------------------
 
-# Release-build the three ui-bench apps (tools/ui-bench: StencilKit, GPUI, Electron) on Linux. The
-# environment overrides outrank a machine's ~/.cargo/config.toml (xeon's sets release `lto = false`
-# and `incremental = true`), so both Rust apps build with thin LTO and no incremental; the repo's
-# .cargo/config.toml adds force-frame-pointers to both.
+# Release-build the four ui-bench apps (tools/ui-bench: StencilKit, GPUI, Rune, Electron) on Linux.
+# The environment overrides outrank a machine's ~/.cargo/config.toml (xeon's sets release
+# `lto = false` and `incremental = true`), so the Rust apps build with thin LTO and no incremental;
+# the repo's .cargo/config.toml adds force-frame-pointers to all three.
 [group('bench')]
 [linux]
 ui-bench-build:
     CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release -p ui-bench
     cd tools/ui-bench/gpui && ./unthrottle.sh && CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release
+    cd tools/ui-bench/rune && CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release
     cd tools/ui-bench/electron && bun install --frozen-lockfile
 
-# Benchmark StencilKit against Electron and GPUI on the same pages (tools/ui-bench/SPEC.md): launch
+# Benchmark StencilKit against Electron, GPUI and Rune on the same pages (tools/ui-bench/SPEC.md): launch
 # time, memory, CPU and frame pacing of each app's whole process tree, on the NVIDIA GPU under a
 # headless 60 Hz Xorg (`--display xvfb` for software rendering). Writes
 # tools/ui-bench/results/<date>-<host>-<display>.{json,md}; methodology in tools/ui-bench/README.md.
@@ -468,17 +469,19 @@ ui-bench-build:
 ui-bench *args: ui-bench-build
     bun tools/ui-bench/bench.ts {{ args }}
 
-# Release-build the three ui-bench apps on macOS: the same profile overrides as on Linux (this
-# Mac's ~/.cargo/config.toml also overrides release lto and incremental), and for GPUI a
-# DEVELOPER_DIR at Xcode, whose Metal compiler its build script needs (Command Line Tools have none).
+# Release-build the four ui-bench apps on macOS: the same profile overrides as on Linux (this
+# Mac's ~/.cargo/config.toml also overrides release lto and incremental), for GPUI a DEVELOPER_DIR
+# at Xcode, whose Metal compiler its build script needs (Command Line Tools have none), and for Rune
+# its pinned sources with tools/ui-bench/rune/unthrottle.patch (macOS only; Linux builds pristine).
 [group('bench')]
 [macos]
 ui-bench-build:
     CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release -p ui-bench
     cd tools/ui-bench/gpui && ./unthrottle.sh && DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release
+    cd tools/ui-bench/rune && ./unthrottle.sh && CARGO_PROFILE_RELEASE_LTO=thin CARGO_INCREMENTAL=0 cargo build --release --config target/patched/config.toml
     cd tools/ui-bench/electron && bun install --frozen-lockfile
 
-# Benchmark StencilKit against Electron and GPUI on this Mac (tools/ui-bench/SPEC.md): each app opens
+# Benchmark StencilKit against Electron, GPUI and Rune on this Mac (tools/ui-bench/SPEC.md): each app opens
 # 1280x800 at scale 1 on the main display and paces to its refresh; the harness samples each app's
 # process tree through libSystem. Windows appear on screen: leave the machine alone while it runs.
 # Writes tools/ui-bench/results/<date>-<host>-macos.{json,md}; methodology in tools/ui-bench/README.md.
@@ -487,33 +490,42 @@ ui-bench-build:
 ui-bench *args: ui-bench-build
     bun tools/ui-bench/bench.ts {{ args }}
 
+# Tokens an LLM agent (pi's omp, from ../pi) spends building the same designs (a still dashboard, an
+# animation) in StencilKit, Electron and GPUI (tools/ui-agent-bench/README.md), e.g.
+# `just ui-agent-bench --model anthropic/claude-sonnet-5-5 --tasks motion`.
+# Writes tools/ui-agent-bench/results/<label>/{result.json,report.md}. macOS only (GPUI's offscreen shot).
+[group('bench')]
+[macos]
+ui-agent-bench *args:
+    bun tools/ui-agent-bench/bench.ts {{ args }}
+
 # ---------------------------------------------------------------------------
 # Web
 # ---------------------------------------------------------------------------
 
-# Build Tern's web client (`stencil-tern-web`), its page, web manifest and icons
-# (crates/tern/assets/icon/web) into target/tern-web, which
+# Build Tern's web client (`tern-web`), its page, web manifest and icons
+# (app/tern/assets/icon/web) into target/tern-web, which
 # `tern web serve` serves (open the address it prints; needs a WebGPU browser).
 [group('web')]
 tern-web:
-    wasm-pack build crates/tern-web --profile wasm-player --target web --no-pack --out-dir ../../target/tern-web/pkg
-    cp crates/tern-web/index.html crates/tern-web/manifest.webmanifest crates/tern-web/bootstrap.js crates/tern-web/bootstrap.json crates/tern/assets/icon/web/* target/tern-web/
+    wasm-pack build app/tern-web --profile wasm-player --target web --no-pack --out-name stencil_tern_web --out-dir ../../target/tern-web/pkg
+    cp app/tern-web/index.html app/tern-web/manifest.webmanifest app/tern-web/bootstrap.js app/tern-web/bootstrap.json app/tern/assets/icon/web/* target/tern-web/
 
-# Build Tern's pane player (`stencil-tern-player`: `.ompcast` v2 recordings
+# Build Tern's pane player (`tern-player`: `.ompcast` v2 recordings
 # on a WebGPU canvas; the live clip viewer serves it) into target/tern-player/pkg.
 [group('web')]
 tern-player:
-    wasm-pack build crates/tern-player --profile wasm-player --target web --no-pack --out-name tern_player --out-dir ../../target/tern-player/pkg
+    wasm-pack build app/tern-player --profile wasm-player --target web --no-pack --out-name tern_player --out-dir ../../target/tern-player/pkg
 
 # Bundle Twemoji for every platform and rebuild the web's Inter and DejaVu Sans text fallbacks.
 [group('web')]
 web-fonts:
-    uv run crates/theme-geist/tools/web-fonts.py
+    uv run lib/theme-geist/tools/web-fonts.py
 
 # Typecheck Tern's web client for wasm32 (the tern library and its web entry).
 [group('web')]
 check-tern-web:
-    cargo check -p stencil-tern-web -p stencil-tern --lib --locked --target wasm32-unknown-unknown
+    cargo check -p tern-web -p tern --lib --locked --target wasm32-unknown-unknown
 
 # ---------------------------------------------------------------------------
 # iOS
@@ -640,14 +652,14 @@ check-tern-android:
     #!/usr/bin/env bash
     set -euo pipefail
     source tools/android/env.sh
-    cargo check -p stencil-tern --locked --target aarch64-linux-android
-    cargo check -p stencil-tern --locked --target x86_64-linux-android
+    cargo check -p tern --locked --target aarch64-linux-android
+    cargo check -p tern --locked --target x86_64-linux-android
 
 # ---------------------------------------------------------------------------
 # Housekeeping
 # ---------------------------------------------------------------------------
 
-# Translate new UI strings and repair broken ones in crates/**/locales/*.toml through the model proxy on :4000. Options: --dry-run, --langs de,fr, --files crates/tern/, --seed (see tools/i18n/translate.py).
+# Translate new UI strings and repair broken ones in {lib,app}/**/locales/*.toml through the model proxy on :4000. Options: --dry-run, --langs de,fr, --files app/tern/, --seed (see tools/i18n/translate.py).
 [group('housekeeping')]
 translate *args:
     uv run tools/i18n/translate.py {{ args }}

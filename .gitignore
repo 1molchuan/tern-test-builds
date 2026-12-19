@@ -5,7 +5,7 @@ node_modules/
 **/dist/
 # Tern's remote-service install files (PAM, access policy, service units),
 # compiled in with include_str!.
-!/crates/tern/dist/
+!/app/tern/dist/
 
 # TypeScript
 *.tsbuildinfo
@@ -21,6 +21,10 @@ __pycache__/
 # Rust (Cargo workspace at the root)
 /target/
 /tools/ui-bench/gpui/target/
+/tools/ui-bench/rune/target/
+/tools/ui-agent-bench/results/*/*
+!/tools/ui-agent-bench/results/*/result.json
+!/tools/ui-agent-bench/results/*/report.md
 **/*.rs.bk
 
 # Logs
@@ -46,7 +50,7 @@ Thumbs.db
 
 .repowise/
 
-crates/tern/target/
+app/tern/target/
 
 # Binary files: assets live on cdn.stencil.so (tools/assets/manifest.tsv,
 # `just assets` fetches them), never in Git.
@@ -103,8 +107,8 @@ crates/tern/target/
 *.xz
 *.zip
 # The tree digest's cross-implementation test vector (tools/build/tree-digest.ts, update::tree).
-!/crates/tern/tests/fixtures/update/tree-vector.tar.gz
-!/crates/tern/tests/fixtures/update/tree-vector.zip
+!/app/tern/tests/fixtures/update/tree-vector.tar.gz
+!/app/tern/tests/fixtures/update/tree-vector.zip
 # Documents
 *.doc
 *.docx
@@ -140,8 +144,8 @@ crates/tern/target/
 *.usdz
 # What Tern's builds embed, kept in Git: fonts, the app icons, the tray mark,
 # Clawdi's sounds.
-!/crates/fonts-symbols/fonts/*.ttf
-!/crates/theme-geist/fonts/**/*.ttf
-!/crates/tex/fonts/*.otf
-!/crates/tern/assets/**
-!/crates/clawdi/assets/**
+!/lib/fonts-symbols/fonts/*.ttf
+!/lib/theme-geist/fonts/**/*.ttf
+!/lib/tex/fonts/*.otf
+!/app/tern/assets/**
+!/app/tern-clawdi/assets/**

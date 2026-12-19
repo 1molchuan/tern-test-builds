@@ -14,7 +14,7 @@ process to inspect where it spends its time.
 | `profile record` | Opens a new block recording the focused task-manager block's selected process. |
 | `profile stop` | Ends the focused profile block's recording early and keeps the samples. |
 
-Fixtures live in `crates/tern/goldens/fixtures/profile`. The name omits the
+Fixtures live in `app/tern/goldens/fixtures/profile`. The name omits the
 extension: Tern tries `<name>.sample.txt`, then `<name>.folded`. An unknown
 fixture fails the command. See the [fixture setup](index.md#fixtures) for
 shipped builds. Quote paths or names containing spaces.

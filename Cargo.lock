@@ -7609,7 +7609,6 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "stencil-i18n",
- "stencil-io",
  "stencil-os",
  "stencil-sys",
  "stencil-thread",
@@ -7619,39 +7618,6 @@ dependencies = [
  "tracing",
  "ureq",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "stencil-acpchat"
-version = "0.1.0"
-dependencies = [
- "flume",
- "jiff",
- "onig",
- "parking_lot",
- "regex",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "stencil-acp",
- "stencil-diff",
- "stencil-encoding",
- "stencil-filetype",
- "stencil-hash",
- "stencil-i18n",
- "stencil-image",
- "stencil-os",
- "stencil-sys",
- "stencil-tern-icons",
- "stencil-textbuf",
- "stencil-thread",
- "stencil-time",
- "tempfile",
- "tern-sdk",
- "thiserror 2.0.21",
- "tracing",
- "xutf",
 ]
 
 [[package]]
@@ -7674,20 +7640,6 @@ dependencies = [
  "stencil-i18n",
  "stencil-xml",
  "tar",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "stencil-ask"
-version = "0.1.0"
-dependencies = [
- "flume",
- "serde_json",
- "stencil-docs",
- "stencil-i18n",
- "stencil-thread",
- "tern-sdk",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -7755,8 +7707,8 @@ dependencies = [
  "stencil-gfx",
  "stencil-hash",
  "stencil-image",
- "stencil-io",
  "stencil-math",
+ "stencil-os",
  "stencil-platform",
  "stencil-thread",
  "symphonia",
@@ -7794,7 +7746,6 @@ dependencies = [
  "sha2 0.11.1",
  "smallvec",
  "stencil-checkout",
- "stencil-chrome",
  "stencil-color",
  "stencil-devtools",
  "stencil-effects",
@@ -7826,92 +7777,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "stencil-carly"
-version = "0.1.0"
-dependencies = [
- "flume",
- "jiff",
- "parking_lot",
- "serde",
- "serde_json",
- "stencil-cfg",
- "stencil-filetype",
- "stencil-i18n",
- "stencil-io",
- "stencil-sys",
- "stencil-thread",
- "stencil-time",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "xutf",
-]
-
-[[package]]
 name = "stencil-cfg"
 version = "0.1.0"
 
 [[package]]
 name = "stencil-checkout"
 version = "0.1.0"
-
-[[package]]
-name = "stencil-chrome"
-version = "0.1.0"
-dependencies = [
- "stencil-cfg",
- "stencil-harness",
- "stencil-i18n",
- "stencil-icons",
- "stencil-kit",
- "stencil-platform",
- "stencil-theme-geist",
- "stencil-ui",
- "stencil-window",
-]
-
-[[package]]
-name = "stencil-clawdi"
-version = "0.1.0"
-dependencies = [
- "either",
- "errno",
- "flume",
- "foldhash 0.2.0",
- "getrandom 0.4.3",
- "hashbrown 0.17.1",
- "indexmap 2.14.2",
- "jiff",
- "libc",
- "log",
- "prost",
- "prost-build",
- "protox",
- "regex",
- "serde",
- "serde_json",
- "stencil-checkout",
- "stencil-chrome",
- "stencil-color",
- "stencil-devtools",
- "stencil-harness",
- "stencil-i18n",
- "stencil-kit",
- "stencil-math",
- "stencil-path",
- "stencil-platform",
- "stencil-spelling",
- "stencil-system",
- "stencil-tern-icons",
- "stencil-theme-geist",
- "stencil-ui",
- "stencil-window",
- "tempfile",
- "thiserror 2.0.21",
- "tiny-skia",
- "tracing",
-]
 
 [[package]]
 name = "stencil-code"
@@ -8057,7 +7928,6 @@ dependencies = [
  "serde_json",
  "smallvec",
  "stencil-cfg",
- "stencil-chrome",
  "stencil-code",
  "stencil-diff",
  "stencil-harness",
@@ -8159,10 +8029,6 @@ dependencies = [
  "tracing",
  "ureq",
 ]
-
-[[package]]
-name = "stencil-docs"
-version = "0.1.0"
 
 [[package]]
 name = "stencil-e2b"
@@ -8371,8 +8237,8 @@ dependencies = [
  "stencil-hash",
  "stencil-i18n",
  "stencil-image",
- "stencil-io",
  "stencil-math",
+ "stencil-os",
  "stencil-settings",
  "stencil-svg",
  "stencil-sys",
@@ -8540,19 +8406,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "stencil-io"
-version = "0.1.0"
-dependencies = [
- "flume",
- "libc",
- "pollster",
- "stencil-thread",
- "tempfile",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "stencil-kit"
 version = "0.1.0"
 dependencies = [
@@ -8562,6 +8415,7 @@ dependencies = [
  "stencil-cfg",
  "stencil-checkout",
  "stencil-diagram-view",
+ "stencil-harness",
  "stencil-hash",
  "stencil-highlight",
  "stencil-i18n",
@@ -8569,34 +8423,18 @@ dependencies = [
  "stencil-image",
  "stencil-markdown-view",
  "stencil-math",
+ "stencil-platform",
  "stencil-textbuf",
  "stencil-theme-geist",
  "stencil-ui",
  "stencil-webview",
+ "stencil-window",
  "tracing",
 ]
 
 [[package]]
 name = "stencil-layout"
 version = "0.1.0"
-
-[[package]]
-name = "stencil-lens"
-version = "0.1.0"
-dependencies = [
- "jiff",
- "parking_lot",
- "regex",
- "regex-automata",
- "serde_json",
- "stencil-filetype",
- "stencil-i18n",
- "stencil-os",
- "stencil-term",
- "stencil-time",
- "tracing",
- "xutf",
-]
 
 [[package]]
 name = "stencil-login"
@@ -8802,7 +8640,6 @@ dependencies = [
  "stencil-encoding",
  "stencil-filetype",
  "stencil-i18n",
- "stencil-io",
  "stencil-os",
  "stencil-sshkey",
  "stencil-sys",
@@ -8835,7 +8672,6 @@ dependencies = [
  "stencil-encoding",
  "stencil-filetype",
  "stencil-i18n",
- "stencil-io",
  "stencil-markdown",
  "stencil-os",
  "stencil-sys",
@@ -8857,11 +8693,13 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-system-configuration",
  "parking_lot",
+ "pollster",
  "stencil-cfg",
  "stencil-i18n",
  "stencil-sys",
  "stencil-thread",
  "tempfile",
+ "tokio",
  "tracing",
  "windows-sys 0.61.2",
 ]
@@ -8968,8 +8806,8 @@ dependencies = [
  "stencil-i18n",
  "stencil-image",
  "stencil-input",
- "stencil-io",
  "stencil-math",
+ "stencil-os",
  "stencil-sys",
  "stencil-thread",
  "stencil-trace",
@@ -8997,53 +8835,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "stencil-plugins"
-version = "0.1.0"
-dependencies = [
- "either",
- "flume",
- "jiff",
- "libc",
- "mlua",
- "parking_lot",
- "postcard",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "stencil-cfg",
- "stencil-diagram-view",
- "stencil-encoding",
- "stencil-hash",
- "stencil-i18n",
- "stencil-icons",
- "stencil-io",
- "stencil-kit",
- "stencil-lens",
- "stencil-markdown-view",
- "stencil-math",
- "stencil-os",
- "stencil-path",
- "stencil-surface",
- "stencil-sys",
- "stencil-term",
- "stencil-tex",
- "stencil-thread",
- "stencil-time",
- "stencil-ui",
- "stencil-xml",
- "tempfile",
- "tern-sdk",
- "thiserror 2.0.21",
- "tokio",
- "toml",
- "toml_datetime",
- "toml_parser",
- "tracing",
- "ureq",
- "winnow",
-]
-
-[[package]]
 name = "stencil-procs"
 version = "0.1.0"
 dependencies = [
@@ -9060,29 +8851,6 @@ dependencies = [
  "sysinfo",
  "tracing",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "stencil-prompt"
-version = "0.1.0"
-dependencies = [
- "flume",
- "jiff",
- "libc",
- "parking_lot",
- "serde_json",
- "stencil-cfg",
- "stencil-i18n",
- "stencil-os",
- "stencil-sys",
- "stencil-term",
- "stencil-thread",
- "stencil-time",
- "stencil-vcs",
- "tempfile",
- "tracing",
- "windows-sys 0.61.2",
- "yaml-rust",
 ]
 
 [[package]]
@@ -9116,7 +8884,6 @@ dependencies = [
  "stencil-i18n",
  "stencil-image",
  "stencil-input",
- "stencil-io",
  "stencil-math",
  "stencil-os",
  "stencil-platform",
@@ -9154,14 +8921,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "stencil-shell"
-version = "0.1.0"
-dependencies = [
- "stencil-kit",
- "stencil-ui",
-]
-
-[[package]]
 name = "stencil-spelling"
 version = "0.1.0"
 dependencies = [
@@ -9191,56 +8950,6 @@ dependencies = [
  "stencil-encoding",
  "stencil-i18n",
  "tempfile",
-]
-
-[[package]]
-name = "stencil-surface"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "jiff",
- "parking_lot",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "stencil-cache",
- "stencil-cfg",
- "stencil-checkout",
- "stencil-diagram-view",
- "stencil-diff",
- "stencil-effects",
- "stencil-encoding",
- "stencil-filetype",
- "stencil-hash",
- "stencil-highlight",
- "stencil-i18n",
- "stencil-icons",
- "stencil-image",
- "stencil-input",
- "stencil-kit",
- "stencil-markdown",
- "stencil-markdown-view",
- "stencil-math",
- "stencil-media",
- "stencil-model",
- "stencil-shell",
- "stencil-svg",
- "stencil-term",
- "stencil-termview",
- "stencil-tern-icons",
- "stencil-tex",
- "stencil-textbuf",
- "stencil-theme-geist",
- "stencil-thread",
- "stencil-time",
- "stencil-ui",
- "stencil-ui-loaders",
- "stencil-webview",
- "stencil-xml",
- "tiny-skia",
- "tracing",
- "xutf",
 ]
 
 [[package]]
@@ -9381,209 +9090,6 @@ dependencies = [
  "tiny-skia",
  "tracing",
  "xutf",
-]
-
-[[package]]
-name = "stencil-tern"
-version = "0.1.0"
-dependencies = [
- "aes-gcm 0.11.1",
- "bytes",
- "dunce",
- "embed-resource",
- "encoding_rs",
- "flate2",
- "flume",
- "getrandom 0.4.3",
- "jiff",
- "js-sys",
- "libc",
- "libmimalloc-sys",
- "mimalloc",
- "miniz_oxide 0.9.1",
- "mlua",
- "noq",
- "omp-voice",
- "parking_lot",
- "prost",
- "prost-build",
- "protox",
- "qrcodegen",
- "regex",
- "rqrr",
- "rsa",
- "rusqlite",
- "rustc-demangle",
- "rustls",
- "serde",
- "serde_json",
- "sha1 0.11.0",
- "sha2 0.11.1",
- "smallvec",
- "stencil-acp",
- "stencil-acpchat",
- "stencil-archive",
- "stencil-ask",
- "stencil-ast",
- "stencil-av",
- "stencil-board",
- "stencil-canvas",
- "stencil-carly",
- "stencil-cfg",
- "stencil-checkout",
- "stencil-chrome",
- "stencil-clawdi",
- "stencil-code",
- "stencil-color",
- "stencil-data",
- "stencil-db",
- "stencil-devtools",
- "stencil-diagram-view",
- "stencil-diff",
- "stencil-disasm",
- "stencil-docs",
- "stencil-e2b",
- "stencil-editor",
- "stencil-effects",
- "stencil-encoding",
- "stencil-files",
- "stencil-filetype",
- "stencil-git",
- "stencil-harness",
- "stencil-hash",
- "stencil-highlight",
- "stencil-hpatch",
- "stencil-i18n",
- "stencil-icons",
- "stencil-image",
- "stencil-io",
- "stencil-kit",
- "stencil-lens",
- "stencil-login",
- "stencil-lsp",
- "stencil-macros",
- "stencil-markdown",
- "stencil-markdown-view",
- "stencil-math",
- "stencil-media",
- "stencil-model",
- "stencil-net",
- "stencil-notebook",
- "stencil-os",
- "stencil-path",
- "stencil-platform",
- "stencil-plugins",
- "stencil-procs",
- "stencil-prompt",
- "stencil-screen",
- "stencil-secrets",
- "stencil-settings",
- "stencil-shell",
- "stencil-spelling",
- "stencil-sshkey",
- "stencil-surface",
- "stencil-sys",
- "stencil-system",
- "stencil-term",
- "stencil-termview",
- "stencil-tern-icons",
- "stencil-textbuf",
- "stencil-theme-geist",
- "stencil-thread",
- "stencil-time",
- "stencil-trace",
- "stencil-ui",
- "stencil-ui-loaders",
- "stencil-vcs",
- "stencil-vim",
- "stencil-webview",
- "stencil-window",
- "stencil-xml",
- "sysinfo",
- "tar",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml",
- "tracing",
- "ureq",
- "url",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "web-time",
- "windows-sys 0.61.2",
- "xutf",
- "xxhash-rust",
- "yaml-rust",
- "zstd",
-]
-
-[[package]]
-name = "stencil-tern-console"
-version = "0.1.0"
-dependencies = [
- "embed-resource",
- "stencil-i18n",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "stencil-tern-icons"
-version = "0.1.0"
-dependencies = [
- "stencil-icons",
- "stencil-icons-build",
- "stencil-svg",
-]
-
-[[package]]
-name = "stencil-tern-player"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "serde_json",
- "stencil-cfg",
- "stencil-checkout",
- "stencil-color",
- "stencil-effects",
- "stencil-i18n",
- "stencil-image",
- "stencil-kit",
- "stencil-markdown-view",
- "stencil-math",
- "stencil-shell",
- "stencil-surface",
- "stencil-term",
- "stencil-termview",
- "stencil-theme-geist",
- "stencil-ui",
- "stencil-window",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
-]
-
-[[package]]
-name = "stencil-tern-tray"
-version = "0.1.0"
-dependencies = [
- "stencil-platform",
- "stencil-tern",
- "stencil-trace",
- "stencil-window",
-]
-
-[[package]]
-name = "stencil-tern-web"
-version = "0.1.0"
-dependencies = [
- "js-sys",
- "stencil-cfg",
- "stencil-tern",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
 ]
 
 [[package]]
@@ -9794,7 +9300,7 @@ dependencies = [
  "stencil-data",
  "stencil-hash",
  "stencil-i18n",
- "stencil-io",
+ "stencil-os",
  "stencil-sys",
  "stencil-thread",
  "tempfile",
@@ -9842,7 +9348,6 @@ dependencies = [
  "serde",
  "serde_json",
  "stencil-cfg",
- "stencil-chrome",
  "stencil-color",
  "stencil-devtools",
  "stencil-effects",
@@ -10289,6 +9794,385 @@ dependencies = [
 ]
 
 [[package]]
+name = "tern"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm 0.11.1",
+ "bytes",
+ "dunce",
+ "embed-resource",
+ "encoding_rs",
+ "flate2",
+ "flume",
+ "getrandom 0.4.3",
+ "jiff",
+ "js-sys",
+ "libc",
+ "libmimalloc-sys",
+ "mimalloc",
+ "miniz_oxide 0.9.1",
+ "mlua",
+ "noq",
+ "omp-voice",
+ "parking_lot",
+ "prost",
+ "prost-build",
+ "protox",
+ "qrcodegen",
+ "regex",
+ "rqrr",
+ "rsa",
+ "rusqlite",
+ "rustc-demangle",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "sha2 0.11.1",
+ "smallvec",
+ "stencil-acp",
+ "stencil-archive",
+ "stencil-ast",
+ "stencil-av",
+ "stencil-board",
+ "stencil-canvas",
+ "stencil-cfg",
+ "stencil-checkout",
+ "stencil-code",
+ "stencil-color",
+ "stencil-data",
+ "stencil-db",
+ "stencil-devtools",
+ "stencil-diagram-view",
+ "stencil-diff",
+ "stencil-disasm",
+ "stencil-e2b",
+ "stencil-editor",
+ "stencil-effects",
+ "stencil-encoding",
+ "stencil-files",
+ "stencil-filetype",
+ "stencil-git",
+ "stencil-harness",
+ "stencil-hash",
+ "stencil-highlight",
+ "stencil-hpatch",
+ "stencil-i18n",
+ "stencil-icons",
+ "stencil-image",
+ "stencil-kit",
+ "stencil-login",
+ "stencil-lsp",
+ "stencil-macros",
+ "stencil-markdown",
+ "stencil-markdown-view",
+ "stencil-math",
+ "stencil-media",
+ "stencil-model",
+ "stencil-net",
+ "stencil-notebook",
+ "stencil-os",
+ "stencil-path",
+ "stencil-platform",
+ "stencil-procs",
+ "stencil-screen",
+ "stencil-secrets",
+ "stencil-settings",
+ "stencil-spelling",
+ "stencil-sshkey",
+ "stencil-sys",
+ "stencil-system",
+ "stencil-term",
+ "stencil-termview",
+ "stencil-textbuf",
+ "stencil-theme-geist",
+ "stencil-thread",
+ "stencil-time",
+ "stencil-trace",
+ "stencil-ui",
+ "stencil-ui-loaders",
+ "stencil-vcs",
+ "stencil-vim",
+ "stencil-webview",
+ "stencil-window",
+ "stencil-xml",
+ "sysinfo",
+ "tar",
+ "tempfile",
+ "tern-acpchat",
+ "tern-ask",
+ "tern-carly",
+ "tern-clawdi",
+ "tern-docs",
+ "tern-icons",
+ "tern-lens",
+ "tern-plugins",
+ "tern-prompt",
+ "tern-surface",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+ "ureq",
+ "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+ "windows-sys 0.61.2",
+ "xutf",
+ "xxhash-rust",
+ "yaml-rust",
+ "zstd",
+]
+
+[[package]]
+name = "tern-acpchat"
+version = "0.1.0"
+dependencies = [
+ "flume",
+ "jiff",
+ "onig",
+ "parking_lot",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "stencil-acp",
+ "stencil-diff",
+ "stencil-encoding",
+ "stencil-filetype",
+ "stencil-hash",
+ "stencil-i18n",
+ "stencil-image",
+ "stencil-os",
+ "stencil-sys",
+ "stencil-textbuf",
+ "stencil-thread",
+ "stencil-time",
+ "tempfile",
+ "tern-icons",
+ "tern-sdk",
+ "thiserror 2.0.21",
+ "tracing",
+ "xutf",
+]
+
+[[package]]
+name = "tern-ask"
+version = "0.1.0"
+dependencies = [
+ "flume",
+ "serde_json",
+ "stencil-i18n",
+ "stencil-thread",
+ "tern-docs",
+ "tern-sdk",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "tern-carly"
+version = "0.1.0"
+dependencies = [
+ "flume",
+ "jiff",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "stencil-cfg",
+ "stencil-filetype",
+ "stencil-i18n",
+ "stencil-os",
+ "stencil-sys",
+ "stencil-thread",
+ "stencil-time",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "xutf",
+]
+
+[[package]]
+name = "tern-clawdi"
+version = "0.1.0"
+dependencies = [
+ "either",
+ "errno",
+ "flume",
+ "foldhash 0.2.0",
+ "getrandom 0.4.3",
+ "hashbrown 0.17.1",
+ "indexmap 2.14.2",
+ "jiff",
+ "libc",
+ "log",
+ "prost",
+ "prost-build",
+ "protox",
+ "regex",
+ "serde",
+ "serde_json",
+ "stencil-checkout",
+ "stencil-color",
+ "stencil-devtools",
+ "stencil-harness",
+ "stencil-i18n",
+ "stencil-kit",
+ "stencil-math",
+ "stencil-path",
+ "stencil-platform",
+ "stencil-spelling",
+ "stencil-system",
+ "stencil-theme-geist",
+ "stencil-ui",
+ "stencil-window",
+ "tempfile",
+ "tern-icons",
+ "thiserror 2.0.21",
+ "tiny-skia",
+ "tracing",
+]
+
+[[package]]
+name = "tern-console"
+version = "0.1.0"
+dependencies = [
+ "embed-resource",
+ "stencil-i18n",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tern-docs"
+version = "0.1.0"
+
+[[package]]
+name = "tern-icons"
+version = "0.1.0"
+dependencies = [
+ "stencil-icons",
+ "stencil-icons-build",
+ "stencil-svg",
+]
+
+[[package]]
+name = "tern-lens"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "parking_lot",
+ "regex",
+ "regex-automata",
+ "serde_json",
+ "stencil-filetype",
+ "stencil-i18n",
+ "stencil-os",
+ "stencil-term",
+ "stencil-time",
+ "tracing",
+ "xutf",
+]
+
+[[package]]
+name = "tern-player"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "serde_json",
+ "stencil-cfg",
+ "stencil-checkout",
+ "stencil-color",
+ "stencil-effects",
+ "stencil-i18n",
+ "stencil-image",
+ "stencil-kit",
+ "stencil-markdown-view",
+ "stencil-math",
+ "stencil-term",
+ "stencil-termview",
+ "stencil-theme-geist",
+ "stencil-ui",
+ "stencil-window",
+ "tern-surface",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
+name = "tern-plugins"
+version = "0.1.0"
+dependencies = [
+ "either",
+ "flume",
+ "jiff",
+ "libc",
+ "mlua",
+ "parking_lot",
+ "postcard",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "stencil-cfg",
+ "stencil-diagram-view",
+ "stencil-encoding",
+ "stencil-hash",
+ "stencil-i18n",
+ "stencil-icons",
+ "stencil-kit",
+ "stencil-markdown-view",
+ "stencil-math",
+ "stencil-os",
+ "stencil-path",
+ "stencil-sys",
+ "stencil-term",
+ "stencil-tex",
+ "stencil-thread",
+ "stencil-time",
+ "stencil-ui",
+ "stencil-xml",
+ "tempfile",
+ "tern-lens",
+ "tern-sdk",
+ "tern-surface",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "toml_datetime",
+ "toml_parser",
+ "tracing",
+ "ureq",
+ "winnow",
+]
+
+[[package]]
+name = "tern-prompt"
+version = "0.1.0"
+dependencies = [
+ "flume",
+ "jiff",
+ "libc",
+ "parking_lot",
+ "serde_json",
+ "stencil-cfg",
+ "stencil-i18n",
+ "stencil-os",
+ "stencil-sys",
+ "stencil-term",
+ "stencil-thread",
+ "stencil-time",
+ "stencil-vcs",
+ "tempfile",
+ "tracing",
+ "windows-sys 0.61.2",
+ "yaml-rust",
+]
+
+[[package]]
 name = "tern-sdk"
 version = "0.2.0"
 dependencies = [
@@ -10300,6 +10184,77 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tern-surface"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "jiff",
+ "parking_lot",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "stencil-cache",
+ "stencil-cfg",
+ "stencil-checkout",
+ "stencil-diagram-view",
+ "stencil-diff",
+ "stencil-effects",
+ "stencil-encoding",
+ "stencil-filetype",
+ "stencil-hash",
+ "stencil-highlight",
+ "stencil-i18n",
+ "stencil-icons",
+ "stencil-image",
+ "stencil-input",
+ "stencil-kit",
+ "stencil-markdown",
+ "stencil-markdown-view",
+ "stencil-math",
+ "stencil-media",
+ "stencil-model",
+ "stencil-svg",
+ "stencil-term",
+ "stencil-termview",
+ "stencil-tex",
+ "stencil-textbuf",
+ "stencil-theme-geist",
+ "stencil-thread",
+ "stencil-time",
+ "stencil-ui",
+ "stencil-ui-loaders",
+ "stencil-webview",
+ "stencil-xml",
+ "tern-icons",
+ "tiny-skia",
+ "tracing",
+ "xutf",
+]
+
+[[package]]
+name = "tern-tray"
+version = "0.1.0"
+dependencies = [
+ "stencil-platform",
+ "stencil-trace",
+ "stencil-window",
+ "tern",
+]
+
+[[package]]
+name = "tern-web"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "stencil-cfg",
+ "tern",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

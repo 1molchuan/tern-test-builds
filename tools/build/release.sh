@@ -60,7 +60,7 @@ product=${args[0]}
 request=${args[1]:-patch}
 
 case $product in
-tern) crate=stencil-tern changelog=crates/tern/CHANGELOG.md ;;
+tern) crate=tern changelog=app/tern/CHANGELOG.md ;;
 *)
 	echo "$0: unknown product $product (known: tern)" >&2
 	exit 2

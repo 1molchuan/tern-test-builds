@@ -4,7 +4,7 @@ Tern can be driven by scripts: plain-text files of commands that open panes,
 type into shells, click, press keys, put features into a given state and take
 screenshots. The same commands go to a running window one at a time over its
 control endpoint. Tern's own screenshots and regression scenarios
-(`crates/tern/goldens/*.txt`) are scripts.
+(`app/tern/goldens/*.txt`) are scripts.
 
 ```text
 # A split with git status beside a listing.
@@ -68,8 +68,8 @@ doesn't hold.
 
 Commands that open fixtures (`file fixture`, `sqlite fixture`, `board
 fixture`, `{fixtures}` in `run`, …) read them from Tern's source tree:
-`crates/tern/goldens/fixtures` in a developer build. A shipped Tern needs
-`STENCIL_FIXTURE_ROOT` set to a checkout's `crates/tern` for them; commands
+`app/tern/goldens/fixtures` in a developer build. A shipped Tern needs
+`STENCIL_FIXTURE_ROOT` set to a checkout's `app/tern` for them; commands
 that take your own paths work without it.
 
 ## State

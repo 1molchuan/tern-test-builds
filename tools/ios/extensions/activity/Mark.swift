@@ -1,7 +1,7 @@
 // Tern's mark as a shape: the tern banking low over the horizon cursor.
 import SwiftUI
 
-/// The mark of Tern's small app icon (`crates/tern/assets/icon/tern-small.svg`:
+/// The mark of Tern's small app icon (`app/tern/assets/icon/tern-small.svg`:
 /// the heavier tern and the shorter cursor, made for glyph sizes), fitted
 /// into the rectangle it is given and filled with the foreground style.
 struct TernMark: Shape {

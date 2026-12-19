@@ -1,10 +1,10 @@
-// Generates the app tiles: `crates/tern-icons/svg/tile-<name>.svg`, the full-color, Apple-style app
-// icons Tern shows for what a pane runs (its Deck icon, `crates/tern/src/view/deck.rs`) and
+// Generates the app tiles: `app/tern-icons/svg/tile-<name>.svg`, the full-color, Apple-style app
+// icons Tern shows for what a pane runs (its Deck icon, `app/tern/src/view/deck.rs`) and
 // beside every process in the task manager (`Program::icon`).
 //
 //   bun tools/icons/tiles.ts
 //
-// Every tile shares the body of Tern's own app icon (`crates/tern/assets/icon`): a squircle with
+// Every tile shares the body of Tern's own app icon (`app/tern/assets/icon`): a squircle with
 // continuous corners filled top to bottom with its two colors and lit from above, its artwork
 // lifted off the background by a soft shadow, and no outline but a faint rim. The shell's tile is
 // Tern's icon itself. Art is drawn on a 64-unit square and scaled into the set's 16-unit grid.
@@ -14,9 +14,9 @@ import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dir, '..', '..');
-const SVG = join(ROOT, 'crates', 'tern-icons', 'svg');
+const SVG = join(ROOT, 'app', 'tern-icons', 'svg');
 /** Tern's app icon drawn for 16-32 px, on Apple's 1024 grid (body 100-924). */
-const TERN_ICON = join(ROOT, 'crates', 'tern', 'assets', 'icon', 'tern-small.svg');
+const TERN_ICON = join(ROOT, 'app', 'tern', 'assets', 'icon', 'tern-small.svg');
 const PREFIX = 'tile-';
 /** The artboard's side, in art units. */
 const SIZE = 64;

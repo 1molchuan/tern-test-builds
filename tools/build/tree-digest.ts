@@ -2,8 +2,8 @@
 /**
  * The tree digest of a Tern archive: the `tree <sha256> <target>` line of a build's signed manifest
  * (tools/build/upload.sh), which installed Terns compare against a tree patch's entry list before using it
- * (crates/tern/src/update/tree.rs, `digest`). Both sides must agree byte for byte; the test vector
- * crates/tern/tests/fixtures/update/tree-vector.* is checked by both (tree-digest.test.ts and tree.rs's tests).
+ * (app/tern/src/update/tree.rs, `digest`). Both sides must agree byte for byte; the test vector
+ * app/tern/tests/fixtures/update/tree-vector.* is checked by both (tree-digest.test.ts and tree.rs's tests).
  *
  * The tree is what the build service's tree patcher (the platform repo's apps/build/treepatch.go) makes of the
  * archive, so the patch it sends lists exactly these entries:

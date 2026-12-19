@@ -7,7 +7,7 @@
 # On the host it builds the image (tools/linux/Dockerfile) and reruns itself
 # inside with the repository at /src and OUT_DIR at /out; the Cargo target
 # and registry live in Docker volumes between runs. Inside it:
-#   1. builds `tern` (stencil-tern) for Linux;
+#   1. builds `tern` (tern) for Linux;
 #   2. renders the default goldens and two more headless (`tern shot`,
 #      stencil-gfx on lavapipe) into OUT_DIR/headless;
 #   3. starts a headless Weston (pixman renderer, --debug for the
@@ -91,7 +91,7 @@ mkdir -p "$HOME" "$out/headless" "$out/live"
 mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
 
 echo "== build"
-cargo build -p stencil-tern --bin tern 2>&1 | tee "$out/build.log"
+cargo build -p tern --bin tern 2>&1 | tee "$out/build.log"
 tern="${CARGO_TARGET_DIR:-/src/target}/debug/tern"
 
 weston_pid=
@@ -126,7 +126,7 @@ trap cleanup EXIT
 if [[ "$stages" != x11 ]]; then
 echo "== headless goldens"
 "$tern" shot --out "$out/headless"
-"$tern" shot --out "$out/headless" crates/tern/goldens/blocks.txt crates/tern/goldens/deck.txt
+"$tern" shot --out "$out/headless" app/tern/goldens/blocks.txt app/tern/goldens/deck.txt
 
 echo "== weston"
 weston --backend=headless --renderer=pixman --width=1920 --height=1200 \

@@ -1,5 +1,5 @@
 // Imports Lucide's icons (https://lucide.dev) into Stencil's icon set: each glyph ICONS names
-// becomes `crates/icons/svg/<name>.svg`, Lucide's drawing on the set's 16-unit grid.
+// becomes `lib/icons/svg/<name>.svg`, Lucide's drawing on the set's 16-unit grid.
 //
 //   bun tools/icons/lucide.ts [lucide-static-package-dir]
 //
@@ -14,8 +14,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dir, '..', '..');
-const SVG = join(ROOT, 'crates', 'icons', 'svg');
-/** The lucide-static release the set draws from (`crates/icons/NOTICE.md` names it too). */
+const SVG = join(ROOT, 'lib', 'icons', 'svg');
+/** The lucide-static release the set draws from (`lib/icons/NOTICE.md` names it too). */
 const VERSION = '1.91.0';
 /** Lucide's grid to the set's. */
 const SCALE = 16 / 24;

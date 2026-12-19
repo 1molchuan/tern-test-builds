@@ -1,6 +1,6 @@
 # Liquid Glass — rules, tokens, and codebase map
 
-Every floating surface in Stencil's native apps uses the built-in `glass()` backdrop-filter function (`FilterFn::Glass` in `crates/css/src/values.rs`, converted in `crates/ui/src/paint/convert.rs`, rendered by `crates/gfx/src/glass.rs` and `crates/gfx/src/shaders/glass.wgsl`). Never hand-roll blur/saturate/rim stacks.
+Every floating surface in Stencil's native apps uses the built-in `glass()` backdrop-filter function (`FilterFn::Glass` in `lib/css/src/values.rs`, converted in `lib/ui/src/paint/convert.rs`, rendered by `lib/gfx/src/glass.rs` and `lib/gfx/src/shaders/glass.wgsl`). Never hand-roll blur/saturate/rim stacks.
 
 ## 1. What `glass()` draws for you
 
@@ -32,7 +32,7 @@ Glass belongs **only to the floating functional and navigation layer** above con
 
 ## 3. Picking a token or variant
 
-Tokens are defined in `crates/theme-geist/styles/theme.css`, themed in `crates/tern/styles/themes.css`, and contracted in `crates/kit/src/tokens.rs`:
+Tokens are defined in `lib/theme-geist/styles/theme.css`, themed in `app/tern/styles/themes.css`, and contracted in `lib/kit/src/tokens.rs`:
 
 - **Default floating chrome (`--pop-fill` / `--pop-filter`):** transparent fill + `glass()` (Tern: `glass(regular, var(--glass-tint))`). Use for menus, popovers, tooltips, toasts, bars, pills, find bars, and HUDs. Pair with `--pop-shadow` and `-stencil-backdrop-sense: auto` (switching to `--pop-shadow-busy` on `:-stencil-backdrop-busy`).
 - **Modals and sheets (`--modal-fill` / `--modal-filter`):** same material for palettes, pickers, dialogs, prefs sheets, and phone sheets, paired with `--modal-shadow` / `--modal-shadow-busy` over `--modal-dim`.
@@ -114,17 +114,17 @@ Copy from these shipping implementations instead of inventing a new recipe:
 
 | Behavior | Where to look |
 |---|---|
-| `glass()` CSS parser, UI conversion, GPU kernel | `crates/css/src/values.rs` (`FilterFn::Glass`), `crates/ui/src/paint/convert.rs` (`glass`), `crates/gfx/src/glass.rs`, `crates/gfx/src/shaders/glass.wgsl` |
-| Base tokens (`--pop-*`, `--modal-*`, `--glass-t1..4`) | `crates/theme-geist/styles/theme.css`, `crates/kit/src/tokens.rs` |
-| Theme tint (`--glass-tint`), `html.inactive` frost, `prefers-contrast: more` | `crates/tern/styles/themes.css` |
-| Materialize / leave keyframes (`glassIn`, `leaveOut`, `tnGlassIn`) | `crates/theme-geist/styles/motion.css`, `crates/tern/styles/overlays.css` |
-| Phone sheet detent ramp (glass → solid via `--ps-rise`) | `crates/tern/src/view/phone_sheet.rs`, `crates/tern/styles/phone-sheet.css` |
-| Omp phone sheets & pickers (glass at medium detent, solid at large) | `crates/surface/styles/omp-phone.css`, `crates/surface/styles/omp-phone-pickers.css` |
-| Held controls lifting into `glass(clear)` (switches, sliders, segmented) | `crates/kit/styles/base.css`, `crates/kit/styles/controls.css`, `crates/surface/styles/switch.css`, `crates/surface/styles/slider.css` |
-| Workplane expand droplet (`glass(clear)` → modal glass → solid) | `crates/tern/styles/workplane-xp.css` |
-| Lifted glimpse (solid at rest, `--modal-filter` while dragged) | `crates/tern/styles/glimpse.css` |
-| Media HUDs & live orb (`glass(clear)`) | `crates/tern/styles/file-phone-media.css`, `crates/tern/styles/carly.css` |
-| Frosted notification & inbox cards (`glass(frosted, var(--glass-tint))`) | `crates/tern/styles/needs.css`, `crates/tern/styles/banners.css`, `crates/tern/styles/inbox.css` |
-| Toasts (`--pop-filter`) | `crates/theme-geist/styles/palette.css` |
-| Solid dock override (`--dock-ink`, `--modal-filter: none`) | `crates/tern/styles/dock.css` |
-| Scroll-edge plain `blur()` inside a glass sheet (no glass on glass) | `crates/kit/styles/prefs.css`, `crates/surface/styles/omp-prefs.css` (`--ov-frost`) |
+| `glass()` CSS parser, UI conversion, GPU kernel | `lib/css/src/values.rs` (`FilterFn::Glass`), `lib/ui/src/paint/convert.rs` (`glass`), `lib/gfx/src/glass.rs`, `lib/gfx/src/shaders/glass.wgsl` |
+| Base tokens (`--pop-*`, `--modal-*`, `--glass-t1..4`) | `lib/theme-geist/styles/theme.css`, `lib/kit/src/tokens.rs` |
+| Theme tint (`--glass-tint`), `html.inactive` frost, `prefers-contrast: more` | `app/tern/styles/themes.css` |
+| Materialize / leave keyframes (`glassIn`, `leaveOut`, `tnGlassIn`) | `lib/theme-geist/styles/motion.css`, `app/tern/styles/overlays.css` |
+| Phone sheet detent ramp (glass → solid via `--ps-rise`) | `app/tern/src/view/phone_sheet.rs`, `app/tern/styles/phone-sheet.css` |
+| Omp phone sheets & pickers (glass at medium detent, solid at large) | `app/tern-surface/styles/omp-phone.css`, `app/tern-surface/styles/omp-phone-pickers.css` |
+| Held controls lifting into `glass(clear)` (switches, sliders, segmented) | `lib/kit/styles/base.css`, `lib/kit/styles/controls.css`, `app/tern-surface/styles/switch.css`, `app/tern-surface/styles/slider.css` |
+| Workplane expand droplet (`glass(clear)` → modal glass → solid) | `app/tern/styles/workplane-xp.css` |
+| Lifted glimpse (solid at rest, `--modal-filter` while dragged) | `app/tern/styles/glimpse.css` |
+| Media HUDs & live orb (`glass(clear)`) | `app/tern/styles/file-phone-media.css`, `app/tern/styles/carly.css` |
+| Frosted notification & inbox cards (`glass(frosted, var(--glass-tint))`) | `app/tern/styles/needs.css`, `app/tern/styles/banners.css`, `app/tern/styles/inbox.css` |
+| Toasts (`--pop-filter`) | `lib/theme-geist/styles/palette.css` |
+| Solid dock override (`--dock-ink`, `--modal-filter: none`) | `app/tern/styles/dock.css` |
+| Scroll-edge plain `blur()` inside a glass sheet (no glass on glass) | `lib/kit/styles/prefs.css`, `app/tern-surface/styles/omp-prefs.css` (`--ov-frost`) |

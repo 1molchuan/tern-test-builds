@@ -1,7 +1,7 @@
 /**
  * One entry per control-channel command of `stencil-window`: the inspection
- * commands (`crates/window/src/control.rs`) and the harness scenario commands
- * (`crates/window/src/scenario.rs`), each with a typed parameter schema and the
+ * commands (`lib/window/src/control.rs`) and the harness scenario commands
+ * (`lib/window/src/scenario.rs`), each with a typed parameter schema and the
  * DSL line it sends. The scenario tokenizer treats `#` as a comment and splits
  * on spaces, so every text argument goes through {@link quote}; the inspection
  * commands take their selector verbatim.
@@ -617,7 +617,7 @@ export function commands(z: Zod): Command[] {
          tier: 'exec',
          image: 'data',
          description:
-            "Run a web call on the native page of the first element matching `selector` that shows one (gui_tree marks those `web`). Live windows (`<app> --control EP`) only: headless sessions show no pages. gui_shot never contains a native page; `capture` returns its pixels as an image (`args`: `rect` {x, y, width, height}, `full`, `scale`, `format` png|jpeg, `quality`). `eval` runs `args.function` (a function expression's source; `args`, `world` page|isolated, `frame`) and answers `value`. `pdf` answers base64 `data`; `input` sends trusted `args.events`. Every op's fields: crates/webview/src/call.rs.",
+            "Run a web call on the native page of the first element matching `selector` that shows one (gui_tree marks those `web`). Live windows (`<app> --control EP`) only: headless sessions show no pages. gui_shot never contains a native page; `capture` returns its pixels as an image (`args`: `rect` {x, y, width, height}, `full`, `scale`, `format` png|jpeg, `quality`). `eval` runs `args.function` (a function expression's source; `args`, `world` page|isolated, `frame`) and answers `value`. `pdf` answers base64 `data`; `input` sends trusted `args.events`. Every op's fields: lib/webview/src/call.rs.",
          params: params({
             selector: z.string().describe('CSS selector of an element showing a page (PDF/video/audio file blocks, browser blocks)'),
             op: z.enum([

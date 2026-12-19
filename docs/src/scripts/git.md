@@ -19,7 +19,7 @@ repository. Opening can fail if the repository cannot be found or a fixture
 cannot be built.
 
 The generated repositories need Git and a writable temporary directory, not
-files from `crates/tern/goldens/fixtures`. They have pinned identities and
+files from `app/tern/goldens/fixtures`. They have pinned identities and
 dates and ignore the user's Git configuration:
 
 - `fixture` builds **orbit**, a small Rust library with merged

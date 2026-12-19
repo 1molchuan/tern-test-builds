@@ -1,5 +1,5 @@
 // What the prototype's `renderMarkdown` draws, brought to the omp rich-block spec the Rust parser
-// and kit's view follow (`crates/markdown/src/lib.rs`, `Block::Callout`):
+// and kit's view follow (`lib/markdown/src/lib.rs`, `Block::Callout`):
 //
 // - A quote whose first line is `> [!KIND] Title` (or names a kind by an alias: `info`, `hint`,
 //   `warn`, `danger`, `error`) is a callout; the prototype left those quotes. The title is the rest
@@ -7,9 +7,9 @@
 // - Every callout's body opens with its title line, `div.co-title`: the title, else the kind's
 //   label.
 // - A code span that is one file location (`src/foo.ts:42`) is a chip: `code.md-loc.ref` with
-//   `data-go` the location's `#L…` target (`crates/markdown/src/location.rs`), a tab stop and the
+//   `data-go` the location's `#L…` target (`lib/markdown/src/location.rs`), a tab stop and the
 //   file glyph, the text after them; a workspace artifact path (`docs/a.md`) is `code.ref` with
-//   `data-go` the path as written (`crates/markdown-view/src/lib.rs`, `loc_chip`).
+//   `data-go` the path as written (`lib/markdown-view/src/lib.rs`, `loc_chip`).
 //
 // `gen.ts` runs it on every rendered page; `bun tools/oracle/markdown/spec.ts` runs it on the
 // fixtures already written (the prototype page need not be at hand).
@@ -50,7 +50,7 @@ const ICON_WARN =
 const CHIP_ICON = '<svg class="ico md-loc-ic"></svg>';
 
 /** `s` as a whole file location (`src/a.rs:3`, `a.rs:3:7`, `a.rs:10-20`), as the `#L…` target
- *  [`Location::href`] writes (`crates/markdown/src/location.rs`). */
+ *  [`Location::href`] writes (`lib/markdown/src/location.rs`). */
 function locationHref(s: string): string | null {
 	const pathByte = (c: string | undefined) => c !== undefined && /[A-Za-z0-9_.@+-]/.test(c);
 	const digits = (at: number): [number, number] | null => {
@@ -150,7 +150,7 @@ export function followSpec(src: string, html: string): string {
 
 
 if (import.meta.main) {
-	const dir = join(import.meta.dir, '..', '..', '..', 'crates', 'markdown', 'tests', 'fixtures');
+	const dir = join(import.meta.dir, '..', '..', '..', 'lib', 'markdown', 'tests', 'fixtures');
 	let changed = 0;
 	for (const file of readdirSync(dir).filter(f => f.endsWith('.json'))) {
 		const path = join(dir, file);

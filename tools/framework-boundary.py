@@ -5,14 +5,15 @@
 # ///
 """Report how well the framework/app boundary holds.
 
-Checks two things for every framework crate (core and optional sets below):
+Framework crates live in `lib/`, Tern's in `app/`. Checks two things for every
+framework crate:
 
-1. Dependency rules over normal and build dependencies: core crates may depend
-   only on core or leaf crates, optional crates on core, leaf or optional
-   crates. Any other workspace crate is a violation. Dev-dependencies breaking
-   the same rules are reported separately as warnings.
+1. Dependency rules over normal and build dependencies: a framework crate may
+   depend only on other framework crates. Any other workspace package (`app/`,
+   `sdk/`, tools) is a violation. Dev-dependencies breaking the same rule are
+   reported separately as warnings.
 2. App names in each crate's `src/`: case-insensitive word matches of the app
-   names below (`_`, `-` and `::` count as word boundaries, so `stencil_tern`
+   names below (`_`, `-` and `::` count as word boundaries, so `tern_lens`
    matches) plus the literal `so.stencil`. Test code is skipped: `tests/`
    directories, files named `tests.rs` and `#[cfg(test)] mod name { ... }`
    blocks. Hits on comment lines are counted; hits in code are listed.
@@ -31,58 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-
-CORE = [
-	"stencil-color",
-	"stencil-css",
-	"stencil-math",
-	"stencil-text",
-	"stencil-image",
-	"stencil-gfx",
-	"stencil-thread",
-	"stencil-trace",
-	"stencil-ui",
-	"stencil-macros",
-	"stencil-platform",
-	"stencil-sys",
-	"stencil-window",
-	"stencil-input",
-	"stencil-layout",
-]
-
-OPTIONAL = [
-	"stencil-icons",
-	"stencil-icons-build",
-	"stencil-chrome",
-	"stencil-kit",
-	"stencil-devtools",
-	"stencil-code",
-	"stencil-harness",
-	"stencil-theme-geist",
-	"stencil-webview",
-	"stencil-effects",
-	"stencil-model",
-	"stencil-highlight",
-	"stencil-markdown-view",
-	"stencil-diagram-view",
-]
-
-LEAF = [
-	"stencil-ast",
-	"stencil-filetype",
-	"stencil-encoding",
-	"stencil-textbuf",
-	"stencil-diff",
-	"stencil-markdown",
-	"stencil-tex",
-	"stencil-tikz",
-	"stencil-mesh",
-	"stencil-diagram",
-	"stencil-io",
-	"stencil-fonts-symbols",
-	"stencil-settings",
-	"stencil-vim",
-]
+LIB = ROOT / "lib"
 
 APP_NAMES = re.compile(
 	r"(?<![A-Za-z0-9])(?:tern|reel|omp|carly|clawdi|stencil-app|stencil_app)(?![A-Za-z0-9])",
@@ -127,15 +77,17 @@ def metadata() -> dict:
 	return json.loads(out.stdout)
 
 
-def check_deps(packages: dict[str, dict]) -> tuple[list[Edge], list[Edge]]:
+def framework_crates(packages: dict[str, dict]) -> list[str]:
+	"""The workspace packages whose manifests live in `lib/`, sorted."""
+	return sorted(n for n, p in packages.items() if Path(p["manifest_path"]).resolve().is_relative_to(LIB))
+
+
+def check_deps(packages: dict[str, dict], framework: list[str]) -> tuple[list[Edge], list[Edge]]:
 	"""Return (violations, dev-dependency warnings) for every framework crate."""
-	core = {n for n in CORE if n in packages}
-	optional = {n for n in OPTIONAL if n in packages}
-	leaf = {n for n in LEAF if n in packages}
+	allowed = set(framework)
 	violations: list[Edge] = []
 	warnings: list[Edge] = []
-	for name in sorted(core | optional):
-		allowed = core | leaf if name in core else core | leaf | optional
+	for name in framework:
 		seen: set[tuple[str, str]] = set()
 		for dep in packages[name]["dependencies"]:
 			dep_name = dep["name"]
@@ -226,8 +178,8 @@ def main() -> int:
 	args = parser.parse_args()
 
 	packages = {p["name"]: p for p in metadata()["packages"]}
-	violations, warnings = check_deps(packages)
-	framework = [n for n in CORE + OPTIONAL if n in packages]
+	framework = framework_crates(packages)
+	violations, warnings = check_deps(packages, framework)
 	hits: list[Hit] = []
 	for name in framework:
 		hits.extend(scan_crate(name, Path(packages[name]["manifest_path"])))

@@ -1,0 +1,35 @@
+# Pictures another app shared with Tern (Photos' share sheet, a screenshot's): Tern asks which
+# chat they go to in a sheet listing every chat that takes attachments, omp's (it reads pastes:
+# `paste-events.txt`); the terminal tab on screen is no chat and isn't listed (phone-share). A
+# tap shows that chat and attaches the picture to its prompt as + › Photo Library would
+# (phone-share-attached). On a tablet's wider window the same list is a dialog, the chat on
+# screen first and ticked (phone-share-tablet); ↵ chooses the highlighted one. Run from the
+# repository root (the shared file's path).
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-chat.jsonl" until 3
+feed "goldens/fixtures/paste-events.txt"
+tab new
+surface-play "goldens/fixtures/omp-tools.jsonl" until 39
+feed "goldens/fixtures/paste-events.txt"
+tab new
+wait 300
+receive app/tern/goldens/fixtures/files/wide.png
+wait 600
+shot phone-share
+click ".rc-sheet .pw-row"
+wait 600
+shot phone-share-attached
+phone off
+size 1180 820 2
+phone
+home-indicator 20
+wait 500
+receive app/tern/goldens/fixtures/files/wide.png app/tern/goldens/fixtures/files/wide.png
+wait 500
+shot phone-share-tablet
+key Enter
+wait 500
+shot phone-share-tablet-attached

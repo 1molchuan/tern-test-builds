@@ -20,7 +20,7 @@
 // operations are dropped while the rest still fail there (ddmin). Each minimized scenario goes
 // to target/md-fuzz/<place>-<seed>.txt with the panic as a header comment (and a --doc beside
 // it), and replays with `--replay`; one on the default fixture also with
-// `target/debug/tern shot FILE` from crates/tern. Exits 1 when anything failed.
+// `target/debug/tern shot FILE` from app/tern. Exits 1 when anything failed.
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
@@ -28,7 +28,7 @@ import { ROOT } from './corpora';
 
 const OUT = join(ROOT, 'target', 'md-fuzz');
 /** Where scenarios run: `file scratch` finds the golden fixtures from here. */
-const CWD = join(ROOT, 'crates', 'tern');
+const CWD = join(ROOT, 'app', 'tern');
 /** The default document: a golden fixture `file scratch` copies by name. */
 const FIXTURE = 'notes.md';
 /** The viewport; the document opens split to its right half. */

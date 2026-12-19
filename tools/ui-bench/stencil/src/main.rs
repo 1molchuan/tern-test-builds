@@ -32,10 +32,10 @@ use stencil_window::{
 mod data;
 
 /// Geist, upright (variable weight).
-const GEIST: &[u8] = include_bytes!("../../../../crates/theme-geist/fonts/GeistVariable.ttf");
+const GEIST: &[u8] = include_bytes!("../../../../lib/theme-geist/fonts/GeistVariable.ttf");
 /// Geist, italic (variable weight).
 const GEIST_ITALIC: &[u8] =
-	include_bytes!("../../../../crates/theme-geist/fonts/GeistItalicVariable.ttf");
+	include_bytes!("../../../../lib/theme-geist/fonts/GeistItalicVariable.ttf");
 
 /// `.avatar` with each palette class.
 const AVATARS: [&str; 8] = [

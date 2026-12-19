@@ -1,21 +1,23 @@
 import { expect, test } from 'bun:test';
 import { appFiles, collisions } from './scopes';
 
-const sheet = (owner: string, text: string) => ({ file: `crates/${owner}/styles/test.css`, text });
+const sheet = (owner: string, text: string) => ({
+	file: `${owner.startsWith('tern') ? 'app' : 'lib'}/${owner}/styles/test.css`,
+	text,
+});
 
 test('Tern app filter includes its installed stylesheet packs, not other apps', () => {
 	const packs = [
 		'tern',
 		'theme-geist',
-		'shell',
 		'kit',
 		'surface',
 		'termview',
 		'markdown-view',
 		'editor',
 	];
-	const included = packs.map(pack => `crates/${pack}/styles/example.css`);
-	const files = [...included, 'crates/app/styles/example.css', 'crates/reel/styles/example.css'];
+	const included = packs.map(pack => `lib/${pack}/styles/example.css`);
+	const files = [...included, 'app/stencil-app/styles/example.css', 'app/reel/styles/example.css'];
 	expect(appFiles(files, 'tern')).toEqual(included);
 	expect(appFiles(files, undefined)).toEqual(files);
 	expect(() => appFiles(files, 'unknown')).toThrow('Unknown app');
@@ -27,7 +29,7 @@ test("reports a bare class used by another crate's scoped selector", () => {
 		sheet('surface', `.sf-picker { &.sq-bar, &.other { color: blue; } }`),
 	]);
 	expect(findings.map(f => f.className).sort()).toEqual(['other', 'sq-bar']);
-	expect(findings[0].bare.file).toBe('crates/tern/styles/test.css');
+	expect(findings[0].bare.file).toBe('app/tern/styles/test.css');
 	expect(findings[0].other.selector).toContain('.sf-picker');
 });
 
@@ -49,8 +51,8 @@ test('finds park and picker icon collision before scoping', () => {
 
 test('distinguishes components in the same crate', () => {
 	const findings = collisions([
-		{ file: 'crates/tern/styles/park.css', text: '.pk-ic { color: red }' },
-		{ file: 'crates/tern/styles/picker.css', text: '.pk-ic { color: blue }' },
+		{ file: 'app/tern/styles/park.css', text: '.pk-ic { color: red }' },
+		{ file: 'app/tern/styles/picker.css', text: '.pk-ic { color: blue }' },
 	]);
 	expect(findings.some(f => f.className === 'pk-ic')).toBe(true);
 });

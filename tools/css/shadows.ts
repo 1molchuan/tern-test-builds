@@ -2,7 +2,7 @@
 // Checks the native stylesheets' shadows against the shadow ladder (the
 // native-app-design skill's apple-craft §4: black, layered, never a glow).
 //
-//   bun tools/css/shadows.ts [<sheet.css>…]   default: every crates/*/styles sheet
+//   bun tools/css/shadows.ts [<sheet.css>…]   default: every {lib,app}/*/styles sheet
 //
 // Reports, and exits 1 on any of:
 // 1. spread: a drop shadow (box-shadow layer, not inset) whose spread is
@@ -267,7 +267,7 @@ function lint(file: string, text: string, out: Finding[]) {
 const args = process.argv.slice(2);
 const files = args.length
 	? args
-	: [...new Glob("crates/*/styles/**/*.css").scanSync({ cwd: process.cwd() })].sort();
+	: [...new Glob("{lib,app}/*/styles/**/*.css").scanSync({ cwd: process.cwd() })].sort();
 const findings: Finding[] = [];
 for (const file of files) lint(file, readFileSync(file, "utf8"), findings);
 for (const f of findings) console.log(`${f.file}:${f.line}: ${f.kind}: ${f.text}`);

@@ -6,7 +6,7 @@
 #
 # The tree is sdk/ as the working tree holds it (tracked files and new ones
 # git doesn't ignore), plus the plugin API's definitions,
-# crates/plugins/types/tern.d.luau, as plugins/tern.d.luau. Its manifests
+# app/tern-plugins/types/tern.d.luau, as plugins/tern.d.luau. Its manifests
 # stand alone: rust/Cargo.toml is the one `cargo package` normalizes (the
 # workspace's versions, dependencies and lints written out) and
 # typescript/package.json takes its `catalog:` versions from the root
@@ -37,7 +37,7 @@ git ls-files -z --cached --others --exclude-standard -- sdk | while IFS= read -r
 	cp -p "$file" "$out/${file#sdk/}"
 done
 
-cp crates/plugins/types/tern.d.luau "$out/plugins/tern.d.luau"
+cp app/tern-plugins/types/tern.d.luau "$out/plugins/tern.d.luau"
 
 target=$(mktemp -d)
 trap 'rm -rf "$target"' EXIT

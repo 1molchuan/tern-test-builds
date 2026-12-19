@@ -77,12 +77,12 @@ use `pick` and `prompt`. Style previews also appear in `layout`,
 ready
 goto ""
 shot goto-dir
-goto "crates/tern/"
+goto "app/tern/"
 shot goto-dir-descend
-goto "crates/tern/srcview"
+goto "app/tern/srcview"
 shot goto-dir-fuzzy
 picker esc
-insert-path "crates/tern/sessrs"
+insert-path "app/tern/sessrs"
 shot insert-path
 picker enter
 shot insert-path-typed
