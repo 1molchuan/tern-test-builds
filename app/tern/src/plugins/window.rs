@@ -17,7 +17,7 @@
 
 use std::{
 	cell::RefCell,
-	collections::HashMap,
+	collections::{HashMap, VecDeque},
 	hash::Hash,
 	path::PathBuf,
 	rc::Rc,
@@ -100,6 +100,9 @@ pub struct Window {
 	host:     Host,
 	/// The `tern.ui` mounts in the window.
 	mounts:   mounts::Live,
+	/// Session events a poll took but had no turn left to hand out, oldest
+	/// first ([`deliver_events`]).
+	unheard:  VecDeque<Event>,
 }
 
 /// The loaded plugins and their (re)load lifecycle.
@@ -1497,10 +1500,12 @@ pub fn reload(app: &mut Tern) {
 		(old.registry.settled, std::mem::take(&mut old.registry.started), old.registry.version);
 	let failed = std::mem::take(&mut old.registry.failed);
 	let children = std::mem::take(&mut old.host.children);
+	let unheard = std::mem::take(&mut old.unheard);
 	drop(old);
 	let wanted = !app.session.ephemeral() || super::overridden();
 	app.plugins = start(app, wanted, wake, version, &failed, children);
 	app.plugins.registry.started = started;
+	app.plugins.unheard = unheard;
 	settle(app);
 	crate::view::keys::apply(app);
 	if settled {
@@ -2252,19 +2257,72 @@ pub fn window_start(app: &mut Tern) {
 	});
 }
 
-/// A single child's output can queue a callback per line. Yield between
-/// calls, never in one, and leave the next batch in the VM (with its producer
-/// backpressure) until this one drains. A manual clock uses only the count
-/// limit so headless delivery is deterministic.
+/// A single child's output can queue a callback per line, and busy panes an
+/// event per title or command. Yield between calls, never in one, and leave
+/// the rest (due callbacks in the VM, with their producer backpressure;
+/// events in [`Window::unheard`]) to the next poll. A manual clock uses only
+/// the count limit so headless delivery is deterministic.
 const READY_BATCH: usize = 64;
 const READY_SLICE: Duration = Duration::from_millis(4);
+
+/// One poll's share of the UI thread for one kind of plugin work: at most
+/// [`READY_BATCH`] steps and, on a real clock, [`READY_SLICE`]. The step that
+/// crosses either still finishes.
+struct Turn {
+	/// Steps left.
+	left:  usize,
+	/// When it ends (`None`: a manual clock, counted steps only).
+	until: Option<Instant>,
+}
+
+impl Turn {
+	fn new(registry: &Registry) -> Self {
+		let manual = registry.plugins.iter().any(|p| p.vm.clock().is_manual());
+		Self { left: READY_BATCH, until: (!manual).then(|| Instant::now() + READY_SLICE) }
+	}
+
+	/// Counts a step done; whether the turn is over.
+	fn spent(&mut self) -> bool {
+		self.left = self.left.saturating_sub(1);
+		self.left == 0 || self.until.is_some_and(|until| Instant::now() >= until)
+	}
+}
+
+/// Hands the session events waiting in [`Window::unheard`] to the plugins'
+/// `tern.on` handlers, oldest first and each to all its handlers, for one
+/// [`Turn`]. `true` when some wait for the next poll.
+fn deliver_events(w: &mut Window, app: &mut Tern) -> bool {
+	let mut turn = Turn::new(&w.registry);
+	while let Some(event) = w.unheard.pop_front() {
+		let name = event.name();
+		for p in &w.registry.plugins {
+			let funcs: Vec<Function> = p
+				.handlers
+				.borrow()
+				.events
+				.iter()
+				.filter(|(e, _)| e == name)
+				.map(|(_, f)| f.clone())
+				.collect();
+			for func in &funcs {
+				let args = |lua: &Lua| -> mlua::Result<MultiValue> {
+					Ok(MultiValue::from_vec(vec![Value::Table(event_table(lua, &event)?)]))
+				};
+				invoke(p, app, name, CALL, func, args, |_| Ok(()));
+			}
+		}
+		if turn.spent() {
+			break;
+		}
+	}
+	!w.unheard.is_empty()
+}
 
 /// Runs one turn of due callbacks. `true` requests another poll: in particular
 /// a wake for fresh results may have arrived while we drained an older batch.
 fn run_ready(registry: &mut Registry, app: &mut Tern) -> bool {
 	let count = registry.plugins.len();
-	let until = Instant::now() + READY_SLICE;
-	let mut left = READY_BATCH;
+	let mut turn = Turn::new(registry);
 	let mut more = false;
 	for offset in 0..count {
 		let index = (registry.next_ready + offset) % count;
@@ -2279,8 +2337,7 @@ fn run_ready(registry: &mut Registry, app: &mut Tern) -> bool {
 			if let Some(vm::Ready { hook, func, args, .. }) = p.vm.unpaused(ready) {
 				invoke(p, app, hook, CALL, &func, |_| Ok(MultiValue::from_vec(args)), |_| Ok(()));
 			}
-			left -= 1;
-			if left == 0 || (!p.vm.clock().is_manual() && Instant::now() >= until) {
+			if turn.spent() {
 				if batch.len() != 0 {
 					p.pending = batch;
 					more = true;
@@ -2300,7 +2357,8 @@ fn run_ready(registry: &mut Registry, app: &mut Tern) -> bool {
 /// Reloads after a change on disk or a reload asked meanwhile, toasts
 /// formatter failures, hands the session's events to `tern.on` handlers
 /// and runs due timers and ended processes and requests (each with a fresh
-/// `cx`).
+/// `cx`), events and due callbacks a [`Turn`] each: what is left asks for
+/// the next poll at once.
 pub fn poll(app: &mut Tern) -> Option<Instant> {
 	let _span = tracing::trace_span!("plugins_poll").entered();
 	let dirty = app
@@ -2319,33 +2377,20 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 	agent_states(app, &mut events);
 	crate::view::carly::tasks::events(app, &events);
 	crate::view::term_history::events(app, &events);
+	if app.plugins.registry.plugins.is_empty() {
+		app.plugins.unheard.clear();
+	} else {
+		app.plugins.unheard.extend(events);
+	}
 	let more = !app.plugins.registry.plugins.is_empty()
 		&& with(app, true, |w, app| {
-			for event in &events {
-				let name = event.name();
-				for p in &w.registry.plugins {
-					let funcs: Vec<Function> = p
-						.handlers
-						.borrow()
-						.events
-						.iter()
-						.filter(|(e, _)| e == name)
-						.map(|(_, f)| f.clone())
-						.collect();
-					for func in &funcs {
-						let args = |lua: &Lua| -> mlua::Result<MultiValue> {
-							Ok(MultiValue::from_vec(vec![Value::Table(event_table(lua, event)?)]))
-						};
-						invoke(p, app, name, CALL, func, args, |_| Ok(()));
-					}
-				}
-			}
+			let unheard = deliver_events(w, app);
 			let more = run_ready(&mut w.registry, app);
 			for p in &w.registry.plugins {
 				process_exits(p, app);
 				budget_events(p, app);
 			}
-			more
+			unheard || more
 		});
 	for (pane, event, canvas) in app.session.take_canvas_actions() {
 		super::deliver_canvas_action(app, pane, &canvas, &event);

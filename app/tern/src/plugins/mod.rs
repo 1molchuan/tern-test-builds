@@ -964,19 +964,52 @@ pub struct TabInput {
 impl TabInput {
 	/// What `s` says about tab `tab`.
 	pub fn of(s: &Session, tab: &Tab) -> Self {
-		let focus = s.pane(tab.focus);
+		Self::at(tab, s.tab_number(tab.id).unwrap_or_default(), |id| s.pane(id))
+	}
+
+	/// What `s` says about each of its tabs, in order (`cx.session:tabs()`):
+	/// the panes indexed and the positions counted once for all of them,
+	/// where [`Self::of`] searches both for each tab.
+	pub fn all(s: &Session) -> Vec<Self> {
+		let mut panes = stencil_hash::HashMap::<u64, &Pane>::with_capacity_and_hasher(
+			s.panes.len(),
+			Default::default(),
+		);
+		for pane in &s.panes {
+			panes.entry(pane.id).or_insert(pane);
+		}
+		let mut positions = stencil_hash::HashMap::<u64, usize>::default();
+		s.tabs
+			.iter()
+			.map(|tab| {
+				let position = positions.entry(tab.space).or_default();
+				*position += 1;
+				Self::at(tab, *position, |id| panes.get(&id).copied())
+			})
+			.collect()
+	}
+
+	/// Tab `tab` at one-based `position` in its session, its panes found by
+	/// `pane`.
+	fn at<'s>(tab: &Tab, position: usize, pane: impl Fn(u64) -> Option<&'s Pane>) -> Self {
+		let focus = pane(tab.focus);
+		// As `Session::tab_busy` reads it.
+		let busy = tab
+			.blocks()
+			.iter()
+			.any(|&id| pane(id).is_some_and(Pane::busy));
 		Self {
-			id:       tab.id,
-			session:  tab.space,
-			color:    tab.color.map(|c| c.key()),
-			position: s.tab_number(tab.id).unwrap_or_default(),
-			pane:     tab.focus,
-			name:     tab.name.clone(),
-			cwd:      focus.map_or_default(|p| p.dir.path.to_string_lossy().into_owned()),
-			program:  focus.map_or_default(Pane::program_name),
-			title:    focus.map_or_default(Pane::label),
-			panes:    tab.root.leaves().len(),
-			busy:     s.tab_busy(tab),
+			id: tab.id,
+			session: tab.space,
+			color: tab.color.map(|c| c.key()),
+			position,
+			pane: tab.focus,
+			name: tab.name.clone(),
+			cwd: focus.map_or_default(|p| p.dir.path.to_string_lossy().into_owned()),
+			program: focus.map_or_default(Pane::program_name),
+			title: focus.map_or_default(Pane::label),
+			panes: tab.root.leaves().len(),
+			busy,
 		}
 	}
 }
@@ -1062,6 +1095,39 @@ pub struct PaneInput {
 impl PaneInput {
 	/// What `session` knows about `pane`, without mounting or focusing it.
 	pub fn of(session: &Session, pane: &Pane) -> Self {
+		Self::at(session, pane, session.tab_of(pane.id), session.parked(pane.id))
+	}
+
+	/// What `session` knows about each pane a tab or a session's deck holds,
+	/// in pane order (`cx.session:panes()`): the tabs' blocks indexed once,
+	/// where [`Self::of`] searches every tab for each pane.
+	pub fn all(session: &Session) -> Vec<Self> {
+		let mut tab_at = stencil_hash::HashMap::<u64, usize>::with_capacity_and_hasher(
+			session.panes.len(),
+			Default::default(),
+		);
+		for (at, tab) in session.tabs.iter().enumerate() {
+			for id in tab.blocks() {
+				tab_at.entry(id).or_insert(at);
+			}
+		}
+		session
+			.panes
+			.iter()
+			.filter_map(|pane| {
+				// What `blocks` leaves out (a glimpse) the tabs still hold.
+				let tab = tab_at
+					.get(&pane.id)
+					.copied()
+					.or_else(|| session.tab_of(pane.id));
+				let parked = session.parked(pane.id);
+				(tab.is_some() || parked).then(|| Self::at(session, pane, tab, parked))
+			})
+			.collect()
+	}
+
+	/// `pane`, in the tab at index `tab` of `session`'s, and `parked` or not.
+	fn at(session: &Session, pane: &Pane, tab: Option<usize>, parked: bool) -> Self {
 		let path = match &pane.body {
 			crate::session::Body::File(block) => Some(block.file.path.as_path()),
 			crate::session::Body::Git(block) => Some(block.root.as_path()),
@@ -1072,35 +1138,35 @@ impl PaneInput {
 			crate::session::Body::Disasm(block) => Some(block.path.as_path()),
 			_ => None,
 		};
-		let tab = session.tab_of(pane.id).map(|at| &session.tabs[at]);
+		let tab = tab.map(|at| &session.tabs[at]);
 		Self {
-			pane:      pane.id,
-			cwd:       pane.dir.path.to_string_lossy().into_owned(),
-			program:   pane.program_name(),
-			title:     pane.label(),
-			busy:      pane.busy(),
-			kind:      crate::view::read::kind(pane),
-			tab:       tab.map(|tab| tab.id),
-			focused:   session.focus_id() == Some(pane.id),
-			floating:  tab.is_some_and(|tab| tab.pips.iter().any(|pip| pip.pane == pane.id)),
-			parked:    session.parked(pane.id),
+			pane: pane.id,
+			cwd: pane.dir.path.to_string_lossy().into_owned(),
+			program: pane.program_name(),
+			title: pane.label(),
+			busy: pane.busy(),
+			kind: crate::view::read::kind(pane),
+			tab: tab.map(|tab| tab.id),
+			focused: session.focus_id() == Some(pane.id),
+			floating: tab.is_some_and(|tab| tab.pips.iter().any(|pip| pip.pane == pane.id)),
+			parked,
 			at_prompt: pane.at_prompt(),
-			running:   pane
+			running: pane
 				.commands
 				.running
 				.as_ref()
 				.map(|run| (run.line.clone(), run.started)),
-			last:      pane
+			last: pane
 				.commands
 				.last
 				.as_ref()
 				.map(|last| (last.line.clone(), last.status, last.took.as_millis())),
-			exited:    pane.exited,
-			error:     pane.error.clone(),
-			alert:     pane.signals.alert.is_some(),
-			url:       pane.page().map(|page| page.url.clone()),
-			path:      path.map(|path| path.to_string_lossy().into_owned()),
-			block:     pane.plugin.as_ref().map(|plugin| plugin.kind.clone()),
+			exited: pane.exited,
+			error: pane.error.clone(),
+			alert: pane.signals.alert.is_some(),
+			url: pane.page().map(|page| page.url.clone()),
+			path: path.map(|path| path.to_string_lossy().into_owned()),
+			block: pane.plugin.as_ref().map(|plugin| plugin.kind.clone()),
 		}
 	}
 

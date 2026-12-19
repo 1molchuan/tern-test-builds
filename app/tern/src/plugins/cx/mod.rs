@@ -1,8 +1,12 @@
-//! The `cx` window handlers get: userdata over `&mut Tern` made with
-//! [`Lua::scope`], so it works only while the handler runs (a `cx` a plugin
-//! keeps errors when used later), with one namespace per domain beside its
-//! actions: `cx.session` (panes and tabs), `cx.layout` (arranging them),
-//! `cx.canvas`, `cx.whiteboard`, `cx.browser`, … ([`SPACES`]).
+//! The `cx` window handlers get: userdata over `&mut Tern` that the
+//! [`Lua::scope`] of the call destroys, so it works only while the handler
+//! runs (a `cx` a plugin keeps errors when used later), with one namespace
+//! per domain beside its actions: `cx.session` (panes and tabs), `cx.layout`
+//! (arranging them), `cx.canvas`, `cx.whiteboard`, `cx.browser`, …
+//! ([`SPACES`]). It and its namespaces are plain userdata whose method tables
+//! each VM builds once (`expiring`); scoped userdata would build them again
+//! on every call, and a window handles a call per timer, event and line of
+//! subprocess output.
 //!
 //! A new domain is a file with a scoped userdata (`app` and `caller`), a row
 //! in [`SPACES`] and an arm in [`space`]; Carly's `cx` proxy and `help` read
@@ -16,6 +20,7 @@
 
 use std::{
 	cell::{RefCell, RefMut},
+	marker::PhantomData,
 	rc::Rc,
 };
 
@@ -103,8 +108,56 @@ impl UserData for LayoutCx<'_> {
 	}
 }
 
-/// The window every part of one `cx` reaches.
-type Shared<'a> = Rc<RefCell<&'a mut Tern>>;
+/// The window every part of one `cx` reaches: `'static` while [`Lent`] for
+/// one [`scoped`] call, emptied when the call returns.
+type Shared<'a> = Rc<RefCell<Option<&'a mut Tern>>>;
+
+/// `app` lent to one [`scoped`] call as a [`Shared<'static>`], so the `cx`
+/// and its namespaces can be plain userdata ([`expiring`]). Dropping it takes
+/// the window back: every clone of the slot left anywhere then holds `None`.
+struct Lent<'a> {
+	/// The slot every part of the `cx` holds.
+	shared: Shared<'static>,
+	/// Holds the borrow of the window for as long as the slot may have it.
+	_app:   PhantomData<&'a mut Tern>,
+}
+
+impl<'a> Lent<'a> {
+	fn new(app: &'a mut Tern) -> Self {
+		// SAFETY: the `'static` reference lives only in the slot, which `drop`
+		// empties before `'a` ends (`Lent` keeps `app` borrowed until then),
+		// and is reached only through `borrow`, whose `RefMut` is a method
+		// call's local that cannot move the reference out. A clone of the slot
+		// that outlives the call (a destroyed `cx` Lua has not collected yet)
+		// finds `None`.
+		let app: &'static mut Tern = unsafe { &mut *std::ptr::from_mut(app) };
+		Self { shared: Rc::new(RefCell::new(Some(app))), _app: PhantomData }
+	}
+}
+
+impl Drop for Lent<'_> {
+	fn drop(&mut self) {
+		self.shared.borrow_mut().take();
+	}
+}
+
+/// `data` as userdata that ends with `scope`: plain userdata, whose method
+/// table the VM builds the first time it meets `T` and keeps, destroyed when
+/// the scope ends so a kept value errors like expired scoped userdata.
+fn expiring<'scope, T: UserData + 'static>(
+	lua: &Lua,
+	scope: &'scope Scope<'scope, '_>,
+	data: T,
+) -> mlua::Result<AnyUserData> {
+	let value = lua.create_userdata(data)?;
+	let held = value.clone();
+	// Nothing borrows it once the call returned; if something did, it keeps
+	// only the emptied slot ([`Lent`]).
+	scope.add_destructor(move || {
+		let _ = held.destroy();
+	});
+	Ok(value)
+}
 
 /// One `cx.<name>` namespace and the Luau type `tern.d.luau` declares for it.
 pub struct Space {
@@ -143,39 +196,40 @@ pub const SPACES: &[Space] = &[
 ];
 
 /// Builds namespace `name` ([`SPACES`]) for one scoped call.
-fn space<'scope, 'env>(
+fn space<'scope>(
+	lua: &Lua,
 	name: &str,
-	scope: &'scope Scope<'scope, 'env>,
-	app: &Shared<'env>,
+	scope: &'scope Scope<'scope, '_>,
+	app: &Shared<'static>,
 	caller: &Rc<Caller>,
 ) -> mlua::Result<AnyUserData> {
 	let app = Rc::clone(app);
 	let caller = Rc::clone(caller);
 	match name {
-		"cap" => scope.create_userdata(cap::CapCx { app, caller }),
-		"session" => scope.create_userdata(SessionCx { app, caller }),
-		"sessions" => scope.create_userdata(places::SessionsCx { app }),
-		"hosts" => scope.create_userdata(places::HostsCx { app, caller }),
-		"layout" => scope.create_userdata(LayoutCx { app, caller }),
-		"canvas" => scope.create_userdata(canvas::CanvasCx { app, caller }),
+		"cap" => expiring(lua, scope, cap::CapCx { app, caller }),
+		"session" => expiring(lua, scope, SessionCx { app, caller }),
+		"sessions" => expiring(lua, scope, places::SessionsCx { app }),
+		"hosts" => expiring(lua, scope, places::HostsCx { app, caller }),
+		"layout" => expiring(lua, scope, LayoutCx { app, caller }),
+		"canvas" => expiring(lua, scope, canvas::CanvasCx { app, caller }),
 		#[cfg(desktop)]
-		"whiteboard" => scope.create_userdata(whiteboard::WhiteboardCx { app, caller }),
+		"whiteboard" => expiring(lua, scope, whiteboard::WhiteboardCx { app, caller }),
 		#[cfg(desktop)]
-		"docs" => scope.create_userdata(docs::DocsCx { app, caller }),
+		"docs" => expiring(lua, scope, docs::DocsCx { app, caller }),
 		#[cfg(desktop)]
-		"board" => scope.create_userdata(board::BoardCx { app }),
-		"browser" => scope.create_userdata(browser::BrowserCx { app }),
+		"board" => expiring(lua, scope, board::BoardCx { app }),
+		"browser" => expiring(lua, scope, browser::BrowserCx { app }),
 		#[cfg(desktop)]
-		"db" => scope.create_userdata(db::DbCx { app }),
-		"settings" => scope.create_userdata(settings::SettingsCx { app }),
+		"db" => expiring(lua, scope, db::DbCx { app }),
+		"settings" => expiring(lua, scope, settings::SettingsCx { app }),
 		#[cfg(desktop)]
-		"git" => scope.create_userdata(git::GitCx { app }),
-		"notebook" => scope.create_userdata(notebook::NotebookCx { app }),
-		"screen" => scope.create_userdata(screen::ScreenCx { app }),
-		"actions" => scope.create_userdata(actions::ActionsCx { app }),
-		"agents" => scope.create_userdata(agents::AgentsCx { app, caller }),
+		"git" => expiring(lua, scope, git::GitCx { app }),
+		"notebook" => expiring(lua, scope, notebook::NotebookCx { app }),
+		"screen" => expiring(lua, scope, screen::ScreenCx { app }),
+		"actions" => expiring(lua, scope, actions::ActionsCx { app }),
+		"agents" => expiring(lua, scope, agents::AgentsCx { app, caller }),
 		#[cfg(hosts)]
-		"procs" => scope.create_userdata(procs::ProcsCx { app }),
+		"procs" => expiring(lua, scope, procs::ProcsCx { app }),
 		_ => Err(mlua::Error::runtime(stencil_i18n::tr!(
 			"cli.plugins_cx_mod.no_cx_namespace",
 			name = stencil_i18n::Arg::display(&name),
@@ -195,16 +249,17 @@ pub fn scoped<R>(
 	// Processes the call starts script this window: its key, which a
 	// reconnect may have changed since the last call.
 	tern_plugins::vm::Vm::set_process_env(lua, WINDOW_KEY_ENV, app.session.window_key());
-	let app: Shared<'_> = Rc::new(RefCell::new(app));
+	let lent = Lent::new(app);
+	let app = &lent.shared;
 	lua.scope(|scope| {
-		// Scoped userdata builds its own method table. A timer or a line of
-		// subprocess output often doesn't use any of the namespaces at all.
-		// The factory and everything it creates expire with this same scope.
+		// A timer or a line of subprocess output often doesn't use any of the
+		// namespaces at all: they are built on first use. The factory and
+		// everything it creates expire with this same scope.
 		let spaces = scope.create_function_mut({
-			let app = Rc::clone(&app);
+			let app = Rc::clone(app);
 			let caller = Rc::clone(&caller);
 			let mut built = Vec::<(&'static str, AnyUserData)>::new();
-			move |_, key: LuaString| {
+			move |lua, key: LuaString| {
 				let key = key.to_str()?;
 				if let Some((_, value)) = built.iter().find(|(name, _)| *name == &*key) {
 					return Ok(Some(value.clone()));
@@ -212,12 +267,12 @@ pub fn scoped<R>(
 				let Some(spec) = SPACES.iter().find(|s| s.name == &*key) else {
 					return Ok(None);
 				};
-				let value = space(spec.name, scope, &app, &caller)?;
+				let value = space(lua, spec.name, scope, &app, &caller)?;
 				built.push((spec.name, value.clone()));
 				Ok(Some(value))
 			}
 		})?;
-		let cx = scope.create_userdata(Cx { app, caller, spaces })?;
+		let cx = expiring(lua, scope, Cx { app: Rc::clone(app), caller, spaces })?;
 		let previous: Option<AnyUserData> = lua.named_registry_value("tern.window.cx")?;
 		lua.set_named_registry_value("tern.window.cx", cx.clone())?;
 		let result = f(cx);
@@ -237,13 +292,15 @@ pub fn current(lua: &Lua) -> mlua::Result<AnyUserData> {
 		})
 }
 
-/// The window, unless the `cx` is already in use further up the stack.
+/// The window, unless the `cx` is already in use further up the stack or its
+/// call returned.
 fn borrow<'b, 'a>(app: &'b Shared<'a>) -> mlua::Result<RefMut<'b, &'a mut Tern>> {
-	app.try_borrow_mut().map_err(|_| {
+	let slot = app.try_borrow_mut().map_err(|_| {
 		mlua::Error::runtime(
 			stencil_i18n::tr!("cli.plugins_cx_mod.cx_is_already_in_use").into_owned(),
 		)
-	})
+	})?;
+	RefMut::filter_map(slot, Option::as_mut).map_err(|_| mlua::Error::UserDataDestructed)
 }
 
 /// The pane string `spec` names: a Lua id written out ([`app_id`]: what
@@ -502,6 +559,36 @@ mod tests {
 			assert(#cx.agents:list() == 0)
 		",
 		);
+	}
+
+	/// A window makes a call per timer, event and line of output: the `cx`
+	/// and its namespaces reuse the VM's method tables instead of building
+	/// their own on every call.
+	#[test]
+	fn calls_reuse_the_cx_method_tables() {
+		use mlua::{Function, ObjectLike, Value};
+
+		let dir = Dir(std::env::temp_dir().join(format!("tern-cx-tables-{}", std::process::id())));
+		let vm = window_vm(&dir);
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		// The values themselves, not their addresses: held, a first call's
+		// table cannot be collected and its address taken by the next one's.
+		let mut tables = || -> (Function, Value) {
+			vm.call("test", BUDGET, |lua| {
+				scoped(lua, &mut app, &Caller::Plugin(String::from("test")), |cx| {
+					let session: mlua::AnyUserData = cx.get("session")?;
+					Ok((
+						cx.metatable()?.get::<Function>("__tostring")?,
+						session.metatable()?.get::<Value>("__index")?,
+					))
+				})
+			})
+			.expect("the handler runs")
+		};
+		let (cx, session) = tables();
+		let (cx_again, session_again) = tables();
+		assert_eq!(cx.to_pointer(), cx_again.to_pointer(), "the cx's table");
+		assert_eq!(session.to_pointer(), session_again.to_pointer(), "cx.session's table");
 	}
 
 	#[cfg(desktop)]

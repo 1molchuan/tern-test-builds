@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 - Tern could freeze for seconds while restyling a large window, such as at launch, after switching tabs, or when showing something while hidden panes held many animations
 - Tern could freeze for seconds when closing panes with long chats or files, or when many panes closed at once after a remote connection dropped
 - Tern could freeze for seconds when a font, zoom or theme change laid out a large window again
+- Tern could freeze for seconds while a plugin handled a burst of events, timers or process output, or listed many tabs and panes
 
 ## 0.9.61
 

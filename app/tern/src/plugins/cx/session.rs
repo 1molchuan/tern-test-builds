@@ -8,23 +8,16 @@ use super::{SessionCx, borrow, lua_id, read::resolve, resolve_spec};
 pub(super) fn methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &mut M) {
 	methods.add_method("panes", |lua, cx, ()| {
 		let app = borrow(&cx.app)?;
-		let s = &app.session;
 		let list = lua.create_table()?;
-		for pane in s
-			.panes
-			.iter()
-			.filter(|p| s.tabs.iter().any(|t| t.holds(p.id)) || s.parked(p.id))
-		{
-			list
-				.push(super::super::window::pane_table(lua, &super::super::PaneInput::of(s, pane))?)?;
+		for input in super::super::PaneInput::all(&app.session) {
+			list.push(super::super::window::pane_table(lua, &input)?)?;
 		}
 		Ok(list)
 	});
 	methods.add_method("tabs", |lua, cx, ()| {
 		let app = borrow(&cx.app)?;
 		let list = lua.create_table()?;
-		for tab in &app.session.tabs {
-			let input = super::super::TabInput::of(&app.session, tab);
+		for input in super::super::TabInput::all(&app.session) {
 			list.push(super::super::window::tab_table(lua, &input)?)?;
 		}
 		Ok(list)

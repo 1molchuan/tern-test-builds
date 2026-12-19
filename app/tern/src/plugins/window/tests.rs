@@ -290,6 +290,48 @@ fn timer_bursts_yield_to_other_plugins_and_resume_in_order() {
 	);
 }
 
+/// A burst of session events (busy panes retitling) is handed out a turn per
+/// poll, each poll asking for the next at once, and every event reaches its
+/// handler, in order.
+#[test]
+fn event_bursts_yield_between_polls_and_arrive_in_order() {
+	let dir = tempfile::tempdir().unwrap();
+	let probe = start(
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("title", function(ev, cx) table.insert(heard, ev.title) end)
+	"#,
+	);
+	let heard: Table = probe.vm.lua().globals().get("heard").unwrap();
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	app.plugins.registry.plugins = vec![probe];
+	app.plugins.registry.live = true;
+	let pane = app.session.focus_id().expect("a pane");
+	let titles: Vec<String> = (0..=2 * READY_BATCH).map(|n| n.to_string()).collect();
+	app.session
+		.plugin
+		.events
+		.extend(titles.iter().map(|title| Event::Title { pane, title: title.clone() }));
+
+	assert!(poll(&mut app).is_some(), "the rest asks for the next poll at once");
+	assert_eq!(heard.raw_len(), READY_BATCH, "one turn of events per poll");
+	for _ in 0..5 {
+		if poll(&mut app).is_none() {
+			break;
+		}
+	}
+	assert_eq!(
+		heard
+			.sequence_values::<String>()
+			.collect::<mlua::Result<Vec<_>>>()
+			.unwrap(),
+		titles
+	);
+}
+
 /// `tern.chrome.program_icon` choices reach the session once read, the
 /// first plugin's (in id order) for a program winning; nil takes one
 /// back, and an unknown icon or an empty program raises.
