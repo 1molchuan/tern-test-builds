@@ -1082,7 +1082,15 @@ pub(super) fn publish(app: &mut Tern) {
 	);
 	let escape = KeyPress::new(Key::Escape, Modifiers::default());
 	let ctrl_c = KeyPress::new(Key::Char('c'), Modifiers { primary: true, ..Modifiers::default() });
-	let ids: Vec<u64> = app.stage.grid_handles().map(|(id, ..)| id).collect();
+	// Only visible panes (not hidden tabs with `.off`) can receive keyboard
+	// dispatch, so skip hidden panes to avoid locking background parsers or
+	// walking surface trees for off-screen tabs on every turn.
+	let ids: Vec<u64> = app
+		.stage
+		.grid_handles()
+		.filter(|&(_, root, _)| !app.ui.has_class(root, "off"))
+		.map(|(id, ..)| id)
+		.collect();
 	let mut panes = stencil_hash::HashMap::with_capacity_and_hasher(ids.len(), Default::default());
 	for id in ids {
 		// A sleeping pane's PageUp and PageDown scroll it, never waking its
@@ -2733,5 +2741,34 @@ mod tests {
 		app.render();
 		assert!(!over_stage(&app));
 		assert!(stage.iter().all(|a| applies(&app, a)));
+	}
+
+	#[test]
+	fn publish_skips_hidden_tab_panes_and_updates_on_tab_switch() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let settings =
+			crate::settings::Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let mut app =
+			Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		apply(&mut app);
+		app.render();
+		let first = app.session.focus_id().expect("first pane");
+		app.session.new_tab();
+		app.render();
+		let second = app.session.focus_id().expect("second pane");
+		assert_ne!(first, second);
+
+		publish(&mut app);
+		let ctx = KeyContext::current(&app.ui).expect("published context");
+		assert!(ctx.panes.contains_key(&second), "visible pane is published");
+		assert!(!ctx.panes.contains_key(&first), "hidden tab pane is skipped");
+
+		app.session.select_tab(0);
+		app.render();
+		publish(&mut app);
+		let ctx = KeyContext::current(&app.ui).expect("republished context");
+		assert!(ctx.panes.contains_key(&first), "newly visible pane is published");
+		assert!(!ctx.panes.contains_key(&second), "previously visible pane is now skipped");
 	}
 }

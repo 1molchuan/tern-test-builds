@@ -405,11 +405,16 @@ impl Needs {
 			let Some(term) = &pane.term else {
 				continue;
 			};
-			let record = pane.status().filter(|r| r.state == State::Blocked);
 			let notice = self.notices.iter().find(|n| n.pane == pane.id);
-			if (record.is_none() && notice.is_none()) || muted(s, pane.id) {
+			// Read the non-blocking summary first so panes that aren't blocked
+			// never wait on a background parser's screen lease.
+			let blocked = pane.state() == Some(State::Blocked);
+			if (!blocked && notice.is_none()) || muted(s, pane.id) {
 				continue;
 			}
+			let record = blocked
+				.then(|| pane.status().filter(|r| r.state == State::Blocked))
+				.flatten();
 			let prompt = asked(&mut self.asked, pane.id, term.screen());
 			let group = Group::of(prompt.as_ref().map(|p| p.kind), record.and_then(|r| r.blocker));
 			let title = said(prompt.as_ref().map(|p| p.text.clone()))
@@ -1144,5 +1149,20 @@ mod tests {
 	#[test]
 	fn asks_fold_by_their_words_alone() {
 		assert_eq!(fold("  Allow\tEDIT  src/a.rs? "), "allow edit src/a.rs?");
+	}
+
+	#[test]
+	fn sync_reports_blocked_pane_via_summary_and_clears_when_working() {
+		let (mut s, fed) = session();
+		let mut needs = Needs::default();
+		play(&mut s, &fed[0], WORKING);
+		needs.sync(&s, 0.0);
+		assert!(needs.items().is_empty());
+		play(&mut s, &fed[0], PERMISSION);
+		needs.sync(&s, 100.0);
+		assert_eq!(shows(&needs, Shelf::Stage), [(Group::Approvals, vec![vec![fed[0].0]])]);
+		play(&mut s, &fed[0], WORKING);
+		needs.sync(&s, 200.0);
+		assert!(needs.items().is_empty());
 	}
 }

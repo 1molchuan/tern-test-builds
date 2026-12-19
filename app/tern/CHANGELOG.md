@@ -78,6 +78,7 @@ versions (`src/changelog.rs`).
 - Shift+Left and Shift+Right at a shell prompt inserted letters instead of selecting text
 - With bash and ble.sh, prompt hooks were reported as commands after the first command
 - Programs in shrinking split panes reflowed on every frame of the resize animation
+- Tern could stall every 30 seconds, when switching tabs, and while terminals printed a lot with many tabs open
 
 #### Linux
 

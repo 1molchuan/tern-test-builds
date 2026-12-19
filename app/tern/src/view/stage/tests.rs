@@ -1304,3 +1304,48 @@ fn expanded_draft_is_preserved_when_sleeping_pane_tab_hides() {
 	frame_at(&mut app, 33.33);
 	assert_eq!(draft(&app, pane), Some("hello"));
 }
+
+#[test]
+fn unchanged_pane_header_does_not_repatch_dom_on_repeat_render() {
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.session.split(crate::layout::Axis::Row);
+	app.render();
+	let pane = app.session.focus_id().expect("focused pane");
+	let root = app.stage.pane_root(pane).expect("pane root");
+	let bar = resolve(&app.ui, root, Slot::Header).expect("pane header");
+	let title_before = app
+		.ui
+		.query_from(bar, ".tn-title")
+		.expect("parses")
+		.expect("title node");
+
+	// A repeat render with identical pane state must hit the header memo
+	// and keep the DOM generation unchanged across the stage sync.
+	let gen_before = app.ui.generation();
+	app.render_screens();
+	assert_eq!(app.ui.generation(), gen_before);
+	let title_after = app
+		.ui
+		.query_from(bar, ".tn-title")
+		.expect("parses")
+		.expect("title node");
+	assert_eq!(title_before, title_after);
+}
+
+#[test]
+fn desktop_termlinks_sync_does_not_touch_dom_without_phone_marks() {
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	for _ in 0..4 {
+		app.session.new_tab();
+	}
+	app.render();
+	let gen_before = app.ui.generation();
+	super::super::termlinks::sync(&mut app);
+	assert_eq!(app.ui.generation(), gen_before);
+}

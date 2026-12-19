@@ -1768,6 +1768,11 @@ impl Views {
 	/// Whether plain `PageUp` and `PageDown` page the pane for `term`'s live
 	/// surface ([`View::pages_pane`]).
 	pub fn pages(&self, ui: &Document, term: &Terminal) -> bool {
+		// Avoid taking a background parser's screen lock when this pane has no
+		// mounted surface views or no live surface in its published summary.
+		if self.mounted.is_empty() || !term.with_screen_summary(|s| s.live) {
+			return false;
+		}
 		let surfaces = term.screen().surfaces();
 		let Some(surface) = surfaces.live() else {
 			return false;

@@ -891,13 +891,15 @@ impl Repos {
 		}
 	}
 
-	/// Fetches in every repository whose auto-fetch interval elapsed.
-	pub fn auto_fetch(&mut self) {
+	/// Fetches in every repository whose auto-fetch interval elapsed; true when
+	/// at least one repository started a fetch.
+	pub fn auto_fetch(&mut self) -> bool {
 		let minutes = u64::from(self.settings.auto_fetch_minutes);
 		if minutes == 0 {
-			return;
+			return false;
 		}
 		let prune = self.settings.auto_prune;
+		let mut started = false;
 		for entry in self.entries.values_mut() {
 			let repo = &mut entry.repo;
 			if !entry.active
@@ -911,7 +913,9 @@ impl Repos {
 			entry.auto_fetch = Instant::now();
 			tracing::debug!(root = %repo.root.display(), prune, "auto-fetching");
 			repo.auto_fetch(prune);
+			started = true;
 		}
+		started
 	}
 
 	/// Applies `ws` to every repository's diffs (the host persists it).

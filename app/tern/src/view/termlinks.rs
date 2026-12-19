@@ -107,6 +107,8 @@ pub struct TermLinks {
 	line:               Row,
 	/// Reusable tooltip text.
 	title:              String,
+	/// Whether any pane currently has a phone `.tn-marks` overlay mounted.
+	has_marks:          bool,
 	/// The phone's link preview ([`super::path_preview`]).
 	pub(super) preview: super::path_preview::Preview,
 }
@@ -338,12 +340,13 @@ fn set_held(app: &mut Tern, held: bool) {
 
 /// Stage changes can retire a grid or turn the phone shell off.
 pub fn sync(app: &mut Tern) {
-	if !phone::on(app) {
+	if !phone::on(app) && app.links.has_marks {
 		for (_, root, _) in app.stage.grid_handles() {
 			if let Some(layer) = marks_layer(&app.ui, root) {
 				app.ui.remove(layer);
 			}
 		}
+		app.links.has_marks = false;
 	}
 	if app.links.held {
 		update(app);
@@ -872,6 +875,7 @@ pub fn fit(app: &mut Tern) {
 		return;
 	}
 	let Tern { stage, ui, session, links, files, .. } = app;
+	let mut any_marks = false;
 	for (id, root, handle) in stage.grid_handles() {
 		let Some(body) = body_of(ui, root) else {
 			continue;
@@ -890,6 +894,7 @@ pub fn fit(app: &mut Tern) {
 			}
 			continue;
 		};
+		any_marks = true;
 		let layer = ui!(retain ui, body => <div class="tn-marks" aria-hidden="true"/>);
 		if ui.state::<PaneMarks>(layer).is_none() {
 			super::path_preview::attach(ui, layer);
@@ -944,6 +949,7 @@ pub fn fit(app: &mut Tern) {
 		}
 		ui.set_state(layer, m);
 	}
+	links.has_marks = any_marks;
 }
 
 /// One retained segment per occupied row of a mark. Geometry is expressed

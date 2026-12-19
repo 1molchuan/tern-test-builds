@@ -124,8 +124,8 @@ impl Reaction for Stage {
 		super::attention::ATTENTION,
 	];
 
-	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
-		sync(app);
+	fn react(app: &mut Tern, _: NodeId, _: &(), change: Change) {
+		sync(app, change);
 	}
 }
 
@@ -2219,15 +2219,18 @@ fn watch_chat_startup(ui: &mut stencil_ui::Document, root: NodeId, pane: &Pane) 
 
 /// Syncs panes, layout, dividers, headers, cards and grids with the
 /// session, and gives the focused pane keyboard focus.
-fn sync(app: &mut Tern) {
+fn sync(app: &mut Tern, change: Change) {
 	let _span = tracing::trace_span!("stage_sync").entered();
+	let full = change == Change::Full;
 	let ripples = app.session.settings.ripples;
 	let heading = std::mem::take(&mut app.stage.heading);
 	sync_face(app);
-	balance(app);
-	app.session.fit(floor(app));
-	// The headers' git parts: read the directories now on screen.
-	app.session.watch_git();
+	if full {
+		balance(app);
+		app.session.fit(floor(app));
+		// The headers' git parts: read the directories now on screen.
+		app.session.watch_git();
+	}
 	let alive: Vec<u64> = app.session.panes.iter().map(|p| p.id).collect();
 	let tab = shown(app).cloned();
 	// The phone shell shows a split tab a pane at a time: the focused one,
@@ -2779,9 +2782,11 @@ fn sync(app: &mut Tern) {
 		}
 	}
 	super::quicklook::sync(app);
-	reactive::blocks(app);
-	#[cfg(native)]
-	crate::plugins::cx::cap::publish(app);
+	if full {
+		reactive::blocks(app);
+		#[cfg(native)]
+		crate::plugins::cx::cap::publish(app);
+	}
 	super::termlinks::sync(app);
 	for (root, id) in unfloated {
 		super::pip::unfloat(app, root, id);
@@ -3971,11 +3976,35 @@ fn sync_head(
 	};
 	ui.set_attr(view.root, "aria-label", label);
 	let bar = resolve(ui, view.root, Slot::Header).expect("pane header");
-	let glyph = patch_header(ui, bar, view.id, &head);
-	if let Some(file) = &head.file {
-		patch_glyph(ui, glyph, file.icon);
-	}
+	let locale = stencil_i18n::revision();
+	let bindings = Bindings(super::keymap::current());
+	let key = (
+		head.title.clone(),
+		head.cwd.to_owned(),
+		head.path.to_owned(),
+		head.size,
+		head.busy,
+		head.failed,
+		head.zoomed,
+		head.float,
+		head.lone,
+		head.agent,
+		head.git.clone(),
+		head.file.clone(),
+		locale,
+		bindings,
+	);
+	let id = view.id;
+	ui.memo::<HeaderMemo, _>(bar, key, |ui, _| {
+		let glyph = patch_header(ui, bar, id, &head);
+		if let Some(file) = &head.file {
+			patch_glyph(ui, glyph, file.icon);
+		}
+	});
 }
+
+/// Marker type for memoizing a pane header patch on its `.tn-head` node.
+struct HeaderMemo;
 
 /// An applied keymap is immutable. Keep its identity alive in the command
 /// memo so an allocator reusing an address can't retain stale shortcuts.

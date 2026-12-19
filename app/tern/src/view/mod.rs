@@ -1152,7 +1152,9 @@ impl Tern {
 		reactive::through(self, Phase::Stage);
 		// The focused pane now has its actual root. The chrome reads that
 		// root and the stage's final focus, screen and file state together.
-		reactive::provide(self);
+		if full {
+			reactive::provide_structural(self);
+		}
 		reactive::through(self, Phase::Overlays);
 		if full {
 			file::send::note_focus(self);
@@ -1163,8 +1165,8 @@ impl Tern {
 		reactive::through(self, Phase::Dialogs);
 		if full {
 			self.session.publish();
+			reactive::provide(self);
 		}
-		reactive::provide(self);
 		self.ui.render_components();
 	}
 

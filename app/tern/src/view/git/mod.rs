@@ -483,8 +483,9 @@ pub(in crate::view) fn install(app: &mut Tern) {
 				schedule_poll(app);
 			},
 			GitTimer::AutoFetch => {
-				app.session.repos.auto_fetch();
-				app.render();
+				if app.session.repos.auto_fetch() {
+					app.render();
+				}
 				schedule_auto_fetch(app);
 			},
 			#[cfg(native)]
@@ -1581,5 +1582,16 @@ mod tests {
 		open(&mut app);
 		let here = Place::local(dunce::canonicalize(dir.path()).expect("its real path"));
 		assert!(block_for(&app, &here).is_none(), "opened this machine's checkout");
+	}
+
+	#[test]
+	fn auto_fetch_timer_is_a_noop_without_due_repositories() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let mut app = app_in(dir.path().to_path_buf());
+		app.render();
+		assert!(
+			!app.session.repos.auto_fetch(),
+			"no repository is due to auto-fetch when none is open"
+		);
 	}
 }

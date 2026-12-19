@@ -320,9 +320,9 @@ pub(super) fn install<V: Reaction>(doc: &mut Document, owner: NodeId, props: V::
 	doc.mount_component::<Mounted<V>>(owner, props);
 }
 
-/// Publish structural identity separately from delivery: after the stage has
-/// mounted or retired a pane its root can change without a new session version.
-pub(super) fn provide(app: &mut Tern) {
+/// Publish structural identity that can change during a stage mount or retire
+/// without advancing the session revision.
+pub(super) fn provide_structural(app: &mut Tern) {
 	let root = app.ui.root();
 	let mode =
 		ShellMode { phone: super::phone::on(app), embed: app.is_embed(), quick: app.is_quick() };
@@ -340,8 +340,15 @@ pub(super) fn provide(app: &mut Tern) {
 		.provide(root, super::zoom::UiZoom(super::zoom::factor(app)));
 	app.ui.provide(root, super::sessions::chip(app));
 	app.ui.provide(root, super::tabswipe::gate_input(app));
+}
+
+/// Publish structural identity separately from delivery: after the stage has
+/// mounted or retired a pane its root can change without a new session version.
+pub(super) fn provide(app: &mut Tern) {
+	provide_structural(app);
 	#[cfg(desktop)]
 	{
+		let root = app.ui.root();
 		app.ui.provide(root, super::update::snapshot(app));
 		app.ui.provide(root, super::managed::snapshot(app));
 		app.ui.provide(root, super::cloud::pill_snapshot(app));
@@ -396,15 +403,18 @@ fn run(app: &mut Tern, request: Option<Change>) {
 pub(super) fn issue(app: &mut Tern, change: Change) {
 	let _span = tracing::trace_span!("issue_contexts").entered();
 	let root = app.ui.root();
-	let local = change == Change::Full
-		&& app.ui.context::<SessionVersion>(root) == Some(&SessionVersion(app.session.version));
+	// Screen-only output passes change terminal screens, never shell mode,
+	// update/managed/cloud status, or session structure.
+	if change == Change::Screens {
+		app.ui.notify_context::<Output>(root);
+		return;
+	}
+	let local = app.ui.context::<SessionVersion>(root) == Some(&SessionVersion(app.session.version));
 	provide(app);
 	// A mode, theme or focus transition does not rule out a simultaneous
 	// local edit. Only the session revision can subsume local delivery.
-	match change {
-		Change::Full if local => app.ui.notify_context::<Local>(root),
-		Change::Screens => app.ui.notify_context::<Output>(root),
-		Change::Full => {},
+	if local {
+		app.ui.notify_context::<Local>(root);
 	}
 }
 
@@ -437,7 +447,7 @@ pub(super) fn through(app: &mut Tern, phase: Phase) {
 /// The stage has created the pane hosts. Run providers and their consumers
 /// before the stage measures, animates or focuses any of the new children.
 pub(super) fn blocks(app: &mut Tern) {
-	provide(app);
+	provide_structural(app);
 	through(app, Phase::Blocks);
 }
 
@@ -565,5 +575,25 @@ mod tests {
 		app.drain_deferred();
 		assert_eq!(state.get(), "committed");
 		app.drain_deferred();
+	}
+
+	#[test]
+	fn screen_only_presentation_skips_non_screen_reactions_and_keeps_contexts() {
+		let mut app = window();
+		let node = host(&mut app);
+		let events = Log::default();
+		install::<Caption>(&mut app.ui, node, events.clone());
+		install::<Preview>(&mut app.ui, node, events.clone());
+		app.drain_deferred();
+		events.borrow_mut().clear();
+
+		// A screen-only pass delivers only to `SCREENS = true` subscribers
+		// without re-running full-presentation providers or non-screen views.
+		let root = app.ui.root();
+		let gen_before = app.ui.generation();
+		app.render_screens();
+		assert_eq!(&*events.borrow(), &[("preview", Change::Screens)]);
+		assert_eq!(app.ui.generation(), gen_before);
+		assert!(app.ui.context::<SessionVersion>(root).is_some());
 	}
 }
