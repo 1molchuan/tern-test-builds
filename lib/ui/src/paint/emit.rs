@@ -2683,9 +2683,11 @@ fn within(r: &gfx::Rect, outer: &gfx::Rect) -> bool {
 }
 
 /// `r` grown out to the grid of the smallest whole number of CSS px that
-/// is whole device px at `scale` (one at integer scales): a windowed
-/// fragment's canvas starts on a device pixel, so its window's layer copies
-/// its texels 1:1 and its glyphs snap as they would in place.
+/// is whole device px at `scale` (one at integer scales), or of one device
+/// px where no such number up to eight exists (1.35, 1.34375): a windowed
+/// or overflowing fragment's canvas starts on a device pixel, so its
+/// window's layer copies its texels 1:1 and its glyphs snap as they would
+/// in place.
 fn on_grid(r: gfx::Rect, scale: f32, phase: Vec2) -> gfx::Rect {
 	let r = r + phase;
 	let step = (1..=8u8)
@@ -2694,7 +2696,7 @@ fn on_grid(r: gfx::Rect, scale: f32, phase: Vec2) -> gfx::Rect {
 			let px = k * scale;
 			(px - px.round()).abs() < 1e-3
 		})
-		.unwrap_or(1.0);
+		.unwrap_or(scale.recip());
 	let x = (r.x / step).floor() * step;
 	let y = (r.y / step).floor() * step;
 	let right = (r.right() / step).ceil() * step;
@@ -3187,6 +3189,7 @@ fn grid_offset(to_screen: &Mat4, scale: f32, device: f32) -> Vec2 {
 #[cfg(test)]
 mod tests {
 	use stencil_color::{Rgba, Rgba8};
+	use stencil_math::Vec2;
 
 	use crate::{
 		Document, InlineStyle, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Retention, Tag,
@@ -3194,6 +3197,43 @@ mod tests {
 		gfx,
 		input::{Selection, TextPos},
 	};
+
+	/// Whatever the scale, `on_grid` grows a rect out onto whole device
+	/// pixels: every scale a Wayland compositor can hand out (n/120), the
+	/// n/32 steps XWayland and X11 use, and so every Windows and macOS scale.
+	/// A canvas off the device grid is composited shifted and soft
+	/// (stencil-hq/tern-sdk#481).
+	#[test]
+	fn on_grid_lands_on_device_pixels_at_every_display_scale() {
+		let scales = (120..=360u16)
+			.map(|n| f32::from(n) / 120.0)
+			.chain((32..=96u16).map(|n| f32::from(n) / 32.0));
+		let rects = [
+			gfx::Rect::new(-11.5, -11.5, 623.0, 403.0),
+			gfx::Rect::new(0.3, 17.75, 98.16, 26.937),
+			gfx::Rect::new(1127.04, 89.53, 30.151, 17.75),
+		];
+		let phases = [Vec2::ZERO, Vec2::new(0.25, 0.6), Vec2::new(13.0, 7.4)];
+		for scale in scales {
+			for r in rects {
+				for phase in phases {
+					let g = super::on_grid(r, scale, phase);
+					assert!(
+						g.x <= r.x && g.y <= r.y && g.right() >= r.right() && g.bottom() >= r.bottom(),
+						"at {scale}x, {g:?} does not cover {r:?}"
+					);
+					for edge in [g.x + phase.x, g.y + phase.y, g.right() + phase.x, g.bottom() + phase.y]
+					{
+						let px = edge * scale;
+						assert!(
+							(px - px.round()).abs() < 1e-2,
+							"at {scale}x (phase {phase:?}), edge {edge} is {px} device px"
+						);
+					}
+				}
+			}
+		}
+	}
 
 	/// A box its grandparent places (absolutely positioned in it, out over
 	/// its top edge, from inside a row) counts where it draws: the row's ink
