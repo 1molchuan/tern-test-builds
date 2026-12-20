@@ -1119,7 +1119,8 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 /// page may take it. (Where an overlay paints over a page, the window's
 /// driver covers that page by itself.)
 fn overlay_open(app: &Tern) -> bool {
-	super::phone_sheet::is_open(app)
+	app.ui.layer_owns_keys()
+		|| super::phone_sheet::is_open(app)
 		|| super::palette::is_open(app)
 		|| super::search::is_open(app)
 		|| super::menus::is_open(app)
@@ -1334,6 +1335,41 @@ mod tests {
 		app.render();
 		assert!(super::super::find::has_focus(&app), "⌘F focuses the find field");
 		assert!(!focused(&mut app), "the page gives up the keys to the find field");
+	}
+
+	/// ⌘W over a browser block asks first; the page gives the keys to the
+	/// question, so Return closes the block instead of reaching the page.
+	#[test]
+	fn the_close_question_takes_the_keys_from_the_focused_page() {
+		let settings = Settings {
+			shell: String::from("/bin/sh"),
+			confirm_close: crate::settings::ConfirmClose::Always,
+			..Default::default()
+		};
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		let id = app.session.new_browser("https://example.com/", Where::Tab);
+		app.render();
+		let focused = |app: &mut Tern| {
+			sync(app);
+			let page = web(app, id)
+				.and_then(|web| web.page(&app.ui))
+				.expect("the block's view");
+			app.ui.web_slot(page).expect("its web view").focused
+		};
+		assert!(focused(&mut app), "the focused block's page has the keys");
+		Command::ClosePane.run(&mut app);
+		app.render();
+		assert!(app.ui.layer_owns_keys(), "⌘W asks first");
+		assert!(!focused(&mut app), "the page gives up the keys to the question");
+		let enter = stencil_ui::InputEvent::KeyDown {
+			key:      stencil_ui::Key::Enter,
+			mods:     stencil_ui::Modifiers::default(),
+			repeat:   false,
+			physical: Default::default(),
+		};
+		app.ui.handle_input(enter);
+		app.drain_deferred();
+		assert!(app.session.pane(id).is_none(), "Return closes the block");
 	}
 
 	#[test]
