@@ -1720,6 +1720,12 @@ pub fn rename(app: &mut Tern) {
 	}
 }
 
+/// Opens the rename field for tab `id` anchored at `anchor` (double-click on
+/// a tab in the tab bar or vertical list).
+pub(super) fn rename_tab_at(app: &mut Tern, id: u64, anchor: NodeId) {
+	rename_tab(app, id, anchor);
+}
+
 /// Opens the shared rename field for a tab, active or not, at its card,
 /// offering the name Tidy tab title would give it
 /// ([`crate::session::Session::tidy_name`]) when that is another.
