@@ -13,6 +13,7 @@ use stencil_acp::{
 use super::{
 	App, Status, Turn, Ui,
 	requests::{Cancel, Pending},
+	sign_in::auth_need,
 };
 use crate::{
 	composer::Attachment,
@@ -87,6 +88,8 @@ pub(super) struct Gate {
 	/// The agent takes steers: `_session/steering`, or another
 	/// `session/prompt`.
 	pub(super) steers:   bool,
+	/// A refused steer asked for a sign-in, which the queue waits for.
+	pub(super) owed:     bool,
 }
 
 impl Gate {
@@ -111,10 +114,10 @@ impl Gate {
 		}
 	}
 
-	/// Whether a queued prompt may go: a session exists, no turn runs and no
-	/// steer is unanswered.
+	/// Whether a queued prompt may go: a session exists, no turn runs, no
+	/// steer is unanswered and no sign-in is owed.
 	pub(super) const fn drains(self) -> bool {
-		self.session && !self.turn && !self.steering
+		self.session && !self.turn && !self.steering && !self.owed
 	}
 }
 
@@ -321,6 +324,7 @@ impl App {
 				.init
 				.as_ref()
 				.is_some_and(|init| ext::steering(init) || ext::prompt_steering(init)),
+			owed:     self.sign_in.owed,
 		}
 	}
 
@@ -455,13 +459,23 @@ impl App {
 		ui.raw(osc::BUSY);
 	}
 
-	/// The turn ended: the transcript closes it, then the queue drains.
+	/// The turn ended: the transcript closes it, then the queue drains,
+	/// unless a refused steer asked for a sign-in: that is asked for first.
 	pub(super) fn end_turn(&mut self, ui: &mut Ui, end: End) {
 		let preempted = self.prompts.turn.take().is_some_and(|t| t.preempted);
 		let end = if preempted { preempted_end(end) } else { end };
+		let answered = matches!(end, End::Response(_));
 		self.status.settled = Some(settled_of(&end));
 		self.transcript.end_turn(end, now_ms());
 		ui.raw(osc::IDLE);
+		if self.sign_in.owed {
+			match self.sign_in.offer.take() {
+				Some(err) => self.open_auth_for(&err, auth_need(&err)),
+				// A prompt sent since then went through: no sign-in is needed.
+				None if answered => self.sign_in.owed = false,
+				None => {},
+			}
+		}
 		self.drain_queue(ui);
 	}
 

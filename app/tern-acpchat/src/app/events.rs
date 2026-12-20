@@ -93,7 +93,7 @@ impl App {
 	}
 
 	/// One event from the agent.
-	fn event(&mut self, ui: &mut Ui, event: Event) {
+	pub(super) fn event(&mut self, ui: &mut Ui, event: Event) {
 		match event {
 			Event::Update(note) => {
 				let now = now_ms();
@@ -477,6 +477,9 @@ impl App {
 		self.agent.log_view = None;
 		self.requests.clear(&mut self.overlays);
 		self.overlays.close(auth::KEY);
+		// A restarted agent is asked again; nothing waits on this one.
+		self.sign_in.owed = false;
+		self.sign_in.offer = None;
 		// An unanswered steer may never have reached the turn: it goes again
 		// once the agent is back.
 		if let Some(steer) = self.prompts.steering.take() {

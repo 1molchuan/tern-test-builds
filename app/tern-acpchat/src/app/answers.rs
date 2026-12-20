@@ -256,9 +256,12 @@ impl App {
 		let auth = need != AuthNeed::None;
 		match request.what {
 			// Another prompt carries the turn on: a steer that failed (or the
-			// prompt it was steered into) leaves it running, even refused for
-			// want of a sign-in.
+			// prompt it was steered into) leaves it running. Refused for want
+			// of a sign-in, it asks for one once the turn settles.
 			Pending::Prompt(_) if self.prompting() => {
+				if auth {
+					self.owe_sign_in(err.clone());
+				}
 				self.transcript.notice(Tone::Error, err.message);
 			},
 			// The turn's own prompt, refused before the agent answered: taken
@@ -272,8 +275,12 @@ impl App {
 				self.open_auth_for(&err, need);
 			},
 			// The last prompt out failed: the turn ends. A steer refused for
-			// want of a sign-in too, keeping what the turn's own prompt did.
+			// want of a sign-in keeps what the turn's own prompt did, and asks
+			// for one.
 			Pending::Prompt(_) => {
+				if auth {
+					self.owe_sign_in(err.clone());
+				}
 				self.end_turn(ui, End::Failed { code: err.code, message: err.message });
 			},
 			Pending::New(_) | Pending::Load(_) | Pending::Resume(_) | Pending::Fork if auth => {
