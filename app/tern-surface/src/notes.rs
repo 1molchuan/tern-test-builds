@@ -47,7 +47,10 @@ pub const RANGES_MAX: usize = 16;
 /// Gap (window px) between a node and a badge in the margin right of it,
 /// and between a range's last line and a badge after it.
 const BADGE_GAP: f32 = 8.0;
+/// A badge's height (CSS px, as `.sf-note-badge` sets it).
 const BADGE_HEIGHT: f32 = 18.0;
+/// Gap (CSS px) between badges stacked down out of each other's way.
+const BADGE_STACK_GAP: f32 = 4.0;
 
 /// What a range's byte offsets count (see the module docs).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -286,6 +289,8 @@ pub(crate) fn fit(cx: &mut Cx<'_>) -> bool {
 		return false;
 	}
 	let main_w = cx.ui.rect(main).raw().w;
+	// The badges' CSS px into window px, which the boxes measure.
+	let zoom = cx.ui.current_zoom(main).max(f32::EPSILON);
 	let mut drawn = Vec::new();
 	let mut badges = Vec::<gfx::Rect>::new();
 	let mut at = 0;
@@ -310,7 +315,7 @@ pub(crate) fn fit(cx: &mut Cx<'_>) -> bool {
 		let badge = note.badge.as_deref().and_then(|label| {
 			let (first, last) = (boxes.first()?, boxes.last()?);
 			// A flat chip of 11 px text: about 6.5 px a character, padded.
-			let width = label.chars().count() as f32 * 6.5 + 12.0;
+			let width = (label.chars().count() as f32 * 6.5 + 12.0) * zoom;
 			let margin = node_right + BADGE_GAP;
 			let (x, y) = if margin + width <= main_w {
 				(margin, first.y)
@@ -318,10 +323,10 @@ pub(crate) fn fit(cx: &mut Cx<'_>) -> bool {
 				let x = (last.right() + BADGE_GAP).min((main_w - width).max(0.0));
 				(x, last.y)
 			};
-			let mut rect = gfx::Rect::new(x, y, width, BADGE_HEIGHT);
+			let mut rect = gfx::Rect::new(x, y, width, BADGE_HEIGHT * zoom);
 			for other in &badges {
 				if rect.intersects(other) {
-					rect.y = other.bottom() + 4.0;
+					rect.y = other.bottom() + BADGE_STACK_GAP * zoom;
 				}
 			}
 			let slot = badges.partition_point(|other| other.y <= rect.y);
