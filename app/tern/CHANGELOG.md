@@ -58,7 +58,7 @@ versions (`src/changelog.rs`).
 
 #### macOS
 
-- Tern could crash a few seconds after every launch on some Macs running macOS 15 while caching compiled shaders
+- Tern could crash while caching shaders on macOS 15, including on the first launch after an update on M4 Macs running macOS 15.2
 - Picking an accent from the menu that appears when you hold a key (é, ñ, ü) typed the base letter too, as in eé
 
 #### Windows
