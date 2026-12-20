@@ -21,6 +21,10 @@ versions (`src/changelog.rs`).
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 
+#### iOS & Android
+
+- In omp chats, the first tap outside the **Select text** box now closes it. Tapping inside keeps it open
+
 
 ## 1.0.0
 
