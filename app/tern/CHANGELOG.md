@@ -49,6 +49,7 @@ versions (`src/changelog.rs`).
 - Chats and terminals could stop showing new output until Tern restarted when other programs were running outside the window's tabs
 - Opening a file from the file manager could open an extra Tern window with a shell on Linux, or a second tab when the file was already open
 - Pressing F13–F20 did nothing in programs running in the terminal
+- Clicking a quoted file path with spaces in terminal output could open only part of the path or fail to open the file
 - The first column of a Markdown table could show through a dialog or sheet over the conversation
 - Plugin annotation badges on the same line covered each other, leaving only the top one readable and clickable
 - `tern web serve` could stop accepting new browser connections while other clients sent their requests very slowly

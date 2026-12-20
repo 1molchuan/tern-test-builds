@@ -12,6 +12,8 @@
 //! `#Lstart-Lend` or `#Lstart-end`, `(line)` / `(line,col)` (`MSBuild`,
 //! `tsc`) or Python's `", line N"`. Numbers (`12:30:45`), flags (`-v`) and
 //! URLs are not paths.
+//! In terminal output, matching single or double quotes can enclose a
+//! path with spaces.
 //!
 //! What a path names is the caller's to check: a terminal asks the disk;
 //! text drawn without asking it ([`files`], [`whole`] with [`names_file`])
@@ -73,6 +75,9 @@ fn breaks(c: char) -> bool {
 /// The path under character `i` of `text` (a row), when there is one.
 pub fn at(text: &[char], i: usize) -> Option<Found> {
 	let &c = text.get(i)?;
+	if let Some(found) = quoted(text, i) {
+		return Some(found);
+	}
 	if !breaks(c)
 		&& let Some(found) = link(text, token(text, i))
 		&& found.span.contains(&i)
@@ -89,6 +94,28 @@ pub fn at(text: &[char], i: usize) -> Option<Found> {
 		return None;
 	}
 	link(text, token(text, p - 1)).filter(|found| found.span.contains(&i))
+}
+
+/// Keep spaces inside a quoted path, not between two quoted arguments.
+fn quoted(text: &[char], i: usize) -> Option<Found> {
+	let floor = i.saturating_sub(MAX_PATH);
+	let open = (floor..i)
+		.rev()
+		.find(|&j| matches!(text[j], '"' | '\'') && (j == 0 || breaks(text[j - 1])))?;
+	let start = open + 1;
+	let limit = text.len().min(start + MAX_PATH + 1);
+	let end = start + text[start..limit].iter().position(|&c| c == text[open])?;
+	let path = &text[start..end];
+	if i >= end
+		|| !path.contains(&' ')
+		|| text[start].is_whitespace()
+		|| text[end - 1].is_whitespace()
+		|| path.iter().any(|c| c.is_control())
+		|| !path.iter().any(|c| matches!(c, '/' | '\\' | '.'))
+	{
+		return None;
+	}
+	link(text, start..end).filter(|f| f.span.contains(&i))
 }
 
 /// The path `text` is as a whole (a code span: `src/a.rs:12`), brackets and
@@ -426,6 +453,35 @@ mod tests {
 		);
 		// Not a position: the path alone.
 		assert_eq!(find("call(a.rs)", "a.rs"), "a.rs | a.rs | -:-");
+	}
+
+	#[test]
+	fn quoted_paths_with_spaces_keep_their_position_across_the_whole_path() {
+		let trace = r#"  File "D:\My Project\main.py", line 12, in run"#;
+		for marker in ["D:", " Project", "main.py"] {
+			assert_eq!(find(trace, marker), r"D:\My Project\main.py | D:\My Project\main.py | 12:-");
+		}
+		assert_eq!(
+			find(r#""C:\Program Files\Git\etc\gitconfig""#, "Git"),
+			r"C:\Program Files\Git\etc\gitconfig | C:\Program Files\Git\etc\gitconfig | -:-"
+		);
+		assert_eq!(
+			find("cat '项目/a b.rs:3:9' 'next file.txt'", "b.rs"),
+			"项目/a b.rs:3:9 | 项目/a b.rs | 3:9"
+		);
+		assert_eq!(find("cat 'a b.txt' 'c d.txt'", "c d"), "c d.txt | c d.txt | -:-");
+		assert_eq!(
+			find(r#""/tmp/O'Brien Docs/a.txt""#, "a.txt"),
+			"/tmp/O'Brien Docs/a.txt | /tmp/O'Brien Docs/a.txt | -:-"
+		);
+	}
+
+	#[test]
+	fn spaces_outside_a_quoted_path_still_separate_tokens() {
+		assert_eq!(find("cat 'a.txt' 'b.txt'", " 'b"), "none");
+		assert_eq!(find("cat 'a b.txt", "b.txt"), "b.txt | b.txt | -:-");
+		assert_eq!(find("see src/a.rs and b.rs", "src"), "src/a.rs | src/a.rs | -:-");
+		assert_eq!(find(r#""just some words""#, " words"), "none");
 	}
 
 	#[test]
