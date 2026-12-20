@@ -141,6 +141,8 @@ pub struct User {
 }
 
 impl User {
+	/// A prompt of `text` sent at `at` with `images`, one optional preview
+	/// blob each: those with one show as thumbnails, the rest are counted.
 	pub fn live(text: String, images: Vec<Option<String>>, at: u64) -> Self {
 		let mut user = Self::new(text, images.len(), at);
 		user.blobs = images.into_iter().flatten().collect();
