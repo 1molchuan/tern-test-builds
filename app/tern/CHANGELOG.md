@@ -93,6 +93,7 @@ versions (`src/changelog.rs`).
 
 #### Windows
 
+- With `cmd.exe` as the shell, `tern new` and `tern split` could split arguments at spaces or run the text after `&` as another command
 - The mouse wheel could stop scrolling an omp conversation unless you held Shift
 - Terminal panes could fail to start because of some environment variables, or when a command like `npm` or `python3.12` resolved to the wrong file on `PATH`
 - Moving the caret or switching clauses while composing with an IME could leave the inline composition's highlight or caret stuck
