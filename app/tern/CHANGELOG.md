@@ -50,6 +50,9 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - `tern plugin install github.com/OWNER/REPO/PATH` downloads only that folder of the repository instead of its whole tree
+### Added
+
+- `tern remote serve --no-stun --no-portmap` keeps a host from contacting public STUN servers or asking the router to forward its port
 
 ### Fixed
 
