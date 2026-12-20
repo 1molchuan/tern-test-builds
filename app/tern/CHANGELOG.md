@@ -37,6 +37,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - With Settings › General › New tabs start in set to Current directory, a new tab in an emptied session opens in its last terminal's folder
+- The quick terminal's sessions never hibernate, even with Settings › Agents › Hibernate idle panes on
 
 #### Plugins
 

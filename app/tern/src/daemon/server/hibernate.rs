@@ -1086,6 +1086,7 @@ impl Daemon {
 		let surfaces = p.term.screen().surfaces();
 		let blocked = [
 			(!p.sleep.is_awake(), "it sleeps or is changing"),
+			(p.window == QUICK_WINDOW, "it is in the quick terminal"),
 			(!manual && p.keep_awake, "it is pinned awake"),
 			(p.exited.is_some() || !p.open, "its program ended"),
 			(p.shadow.is_some(), "it mirrors a tmux pane"),
@@ -2553,9 +2554,11 @@ impl Daemon {
 
 	/// Restores saved pane `saved` of a tab not shown asleep, its snapshot
 	/// made from its saved screen, when its program provably resumes: it
-	/// starts only once somebody looks. False when it starts as usual.
+	/// starts only once somebody looks. False when it starts as usual, as
+	/// the quick terminal's always do: they never sleep.
 	pub(super) fn restore_lazily(&mut self, saved: &PaneState, window: &str) -> bool {
 		if !Self::supports_sleep()
+			|| window == QUICK_WINDOW
 			|| saved.plugin.is_some()
 			|| saved.exited.is_some()
 			|| saved.keep_awake

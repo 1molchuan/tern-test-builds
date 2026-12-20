@@ -2044,7 +2044,7 @@ pub const MAX_HIBERNATE_IDLE_MINUTES: u32 = 7 * 24 * 60;
 pub const MAX_HIBERNATE_RSS_MB: u32 = 1024 * 1024;
 
 /// When idle panes hibernate (stop their processes, keeping their screen)
-/// and how they wake.
+/// and how they wake. The quick terminal's panes never do.
 #[settings]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
