@@ -71,6 +71,7 @@ versions (`src/changelog.rs`).
 - Sending large files to a remote `kitten transfer` used far more CPU than needed
 - The Git graph could miss uncommitted changes in linked worktrees, keep showing them after they were undone, or skip them past 16 worktrees
 - At display scales such as 135%, a whole pane could shift and blur for a moment each time a number in it rolled, like omp's turn timer past one minute
+- Find References and Go to Definition now show enough of the parent path to tell same-named files apart
 
 #### omp & agent chats
 
