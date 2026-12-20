@@ -83,6 +83,7 @@ versions (`src/changelog.rs`).
 - In Antigravity chats, sending a message while it worked stopped the turn, its subagents and background tasks instead of steering it
 - Streaming replies and thoughts could vanish while a picker such as `/switch` was open, until you closed it
 - Dragging the crop box in the image annotator jumped around instead of following the pointer, and slid the picture out from under what you had drawn on it
+- Choosing a folder from the composer bar of a sleeping chat left the pane asleep and dropped the move
 
 #### macOS
 

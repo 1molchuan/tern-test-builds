@@ -4128,6 +4128,17 @@ impl Session {
 		}
 	}
 
+	/// Queues `input` for pane `id` and wakes it when sleeping; returns `false`
+	/// when the pane no longer exists.
+	pub(crate) fn wake_with(&mut self, id: u64, input: super::WakeInput) -> bool {
+		let Some(pane) = self.pane_mut(id) else {
+			return false;
+		};
+		pane.wake_queue().push(input);
+		self.wake_pane(id);
+		true
+	}
+
 	/// Pins pane `id` awake (`on`) or lets its daemon put it to sleep again
 	/// ([`Client::set_keep_awake`]).
 	pub fn set_keep_awake(&mut self, id: u64, on: bool) {
