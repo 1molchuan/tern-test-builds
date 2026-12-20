@@ -27,6 +27,11 @@ versions (`src/changelog.rs`).
 - **Program links in Markdown**: programs can claim their own link schemes, so clicking one of their Markdown links (such as omp extension links) acts in the program instead of showing dead text
 
 - Crop in the image annotator also extends: drag a handle past the picture to add white space around it for notes
+
+#### omp & agent chats
+
+- Right-click a running agent card for two icons: Stop (hold it to kill) and Switch model. Ctrl/⌘-click or Shift-click to select running or queued agents and act on them together.
+
 #### Windows
 
 - Command lenses (`git status`, `git log`, `ls` and plugin lenses) now show native views in Windows terminals

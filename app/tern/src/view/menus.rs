@@ -909,6 +909,48 @@ fn split_row() -> MenuItem {
 	])
 }
 
+/// How long a press on an icon action with a [`IconAction::hold`] lasts
+/// before releasing it runs the held action instead (ms).
+const HOLD_MS: f64 = 600.0;
+
+/// One button of a menu's icon-only action group ([`icon_actions_row`],
+/// [`icon_row`]).
+pub(super) struct IconAction {
+	/// Its glyph.
+	icon:   Icon,
+	/// Its tooltip and accessible name.
+	title:  String,
+	/// The current choice (a neutral plate, `.on`).
+	on:     bool,
+	/// Destructive styling and highlight.
+	danger: bool,
+	/// What a click does (the menu closes).
+	run:    Rc<dyn Fn(&mut Tern)>,
+	/// A held press's glyph and action: past [`HOLD_MS`] the button shows
+	/// that glyph, and releasing runs it instead of `run`.
+	hold:   Option<(Icon, Rc<dyn Fn(&mut Tern)>)>,
+}
+
+impl IconAction {
+	/// An action.
+	pub fn new(icon: Icon, title: impl Into<String>, run: impl Fn(&mut Tern) + 'static) -> Self {
+		Self { icon, title: title.into(), on: false, danger: false, run: Rc::new(run), hold: None }
+	}
+
+	/// Makes this action destructive.
+	pub const fn danger(mut self) -> Self {
+		self.danger = true;
+		self
+	}
+
+	/// Runs `run` instead when the press is held past [`HOLD_MS`], the
+	/// button showing `icon` from then on.
+	pub fn hold(mut self, icon: Icon, run: impl Fn(&mut Tern) + 'static) -> Self {
+		self.hold = Some((icon, Rc::new(run)));
+		self
+	}
+}
+
 /// One button of an [`icon_row`].
 pub(super) struct RowButton {
 	/// Its glyph.
@@ -938,21 +980,82 @@ impl RowButton {
 /// and Corner): one row where a row each would repeat the label. Tooltips
 /// name the buttons; the current choice wears the neutral plate.
 pub(super) fn icon_row(label: impl Into<String>, lead: Icon, buttons: Vec<RowButton>) -> MenuItem {
-	let child = MenuChild::new(move |ui, slot| {
-		ui!(retain ui, slot =>
-			<span class="tn-mi-btns">
-				for (i, RowButton { icon, title, on, run }) in buttons.into_iter().enumerate(), key = i {
-					<button class="tn-mi-btn" class:on={on} role="menuitem" title={title.clone()}
-						aria-label={title.clone()}
-						on:click={move |doc: &mut Document, _: &mut Event| {
-							let run = Rc::clone(&run);
-							super::defer(doc, move |app| run(app));
-						}}><i:{icon}/></button>
-				}
-			</span>
-		);
-	});
-	MenuItem::row(label, child).lead(lead)
+	let buttons = buttons
+		.into_iter()
+		.map(|RowButton { icon, title, on, run }| IconAction {
+			on,
+			run,
+			..IconAction::new(icon, title, |_| {})
+		})
+		.collect();
+	MenuItem::row(label, icon_buttons(buttons)).lead(lead)
+}
+
+/// An unlabeled menu row of icon-only actions, side by side. `label` names
+/// the group for assistive tech; each button's title names it.
+pub(super) fn icon_actions_row(label: impl Into<String>, actions: Vec<IconAction>) -> MenuItem {
+	MenuItem::bare_row(label, icon_buttons(actions))
+}
+
+/// The buttons of a menu's icon-only action group. A button with a hold
+/// action turns `.held` (its second glyph showing) once pressed for
+/// [`HOLD_MS`]; leaving it or lifting early keeps the plain action.
+fn icon_buttons(buttons: Vec<IconAction>) -> MenuChild {
+	MenuChild::new(move |ui, slot| {
+		let row = ui.create(stencil_ui::Tag::Span);
+		ui.add_class(row, "tn-mi-btns");
+		ui.append(slot, row);
+		for IconAction { icon, title, on, danger, run, hold } in buttons {
+			let btn = ui.create(stencil_ui::Tag::Button);
+			ui.add_class(btn, "tn-mi-btn");
+			ui.toggle_class(btn, "on", on);
+			ui.toggle_class(btn, "danger", danger);
+			ui.set_attr(btn, "role", "menuitem");
+			ui.set_attr(btn, "title", title.clone());
+			ui.set_attr(btn, "aria-label", title);
+			ui.append(row, btn);
+			let glyph = stencil_icons::IconHandle::mount(icon, ui, btn);
+			let held = hold.map(|(held_icon, held_run)| {
+				// Held past HOLD_MS: the glyph turns into the held action's.
+				let timer = Rc::new(std::cell::Cell::new(None::<stencil_ui::TimerId>));
+				let t = Rc::clone(&timer);
+				ui.on_event(btn, EventKind::PointerDown, move |doc: &mut Document, _: &mut Event| {
+					let id = doc.after_for(btn, HOLD_MS, move |doc| {
+						doc.add_class(btn, "held");
+						glyph.show(doc, held_icon);
+					});
+					t.set(Some(id));
+				});
+				let t = Rc::clone(&timer);
+				ui.on_event(btn, EventKind::PointerLeave, move |doc: &mut Document, _: &mut Event| {
+					if let Some(id) = t.take() {
+						doc.cancel_timer_for(btn, id);
+					}
+					if doc.has_class(btn, "held") {
+						doc.remove_class(btn, "held");
+						glyph.show(doc, icon);
+					}
+				});
+				(timer, held_run)
+			});
+			ui.on_event(btn, EventKind::Click, move |doc: &mut Document, _: &mut Event| {
+				let run = match &held {
+					Some((timer, held_run)) => {
+						if let Some(id) = timer.take() {
+							doc.cancel_timer_for(btn, id);
+						}
+						if doc.has_class(btn, "held") {
+							Rc::clone(held_run)
+						} else {
+							Rc::clone(&run)
+						}
+					},
+					None => Rc::clone(&run),
+				};
+				super::defer(doc, move |app| run(app));
+			});
+		}
+	})
 }
 
 /// The pane menu's sleep rows for program pane `id`: Wake pane on a

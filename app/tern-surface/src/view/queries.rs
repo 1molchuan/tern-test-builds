@@ -407,6 +407,12 @@ impl View {
 		crate::tray::enter_keys(&mut self.st.borrow_mut(), ui)
 	}
 
+	/// Clears a group of selected agent cards without sending Escape to the
+	/// program.
+	pub fn clear_tray_selection(&mut self, ui: &mut stencil_ui::Document, now: f64) -> bool {
+		crate::tray::clear_selection(&mut self.st.borrow_mut(), ui, now)
+	}
+
 	/// Whether the tray shows a closer look, which a plain Escape closes
 	/// wherever the keyboard is ([`View::close_look`]).
 	pub fn look_open(&self) -> bool {
