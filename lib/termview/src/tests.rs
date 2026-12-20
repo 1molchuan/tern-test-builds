@@ -711,6 +711,38 @@ impl stencil_term::Link for Recorder {
 }
 
 #[test]
+fn extended_function_keys_reach_the_program() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut doc = Document::new();
+	let body = doc.body();
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	let screen = stencil_term::Screen::new(80, 24);
+	let inbox = stencil_term::Inbox::new();
+	let term = Rc::new(RefCell::new(Terminal::remote(screen, Recorder(sent.clone()), &inbox)));
+	let handle = GridHandle::mount(&mut doc, body, term.clone());
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.set_options(doc, Options { keyboard: Keyboard::Linux, ..Options::default() });
+	});
+	let input = handle.get(&doc).unwrap().input();
+	let mut key = |code: stencil_ui::Code, mods| {
+		let mut ev = Event::new(EventKind::KeyDown, input);
+		ev.key = Some(Key::from(code));
+		ev.mods = mods;
+		keydown(&mut doc, handle.root(), &mut ev);
+	};
+	let none = Modifiers::default();
+	let super_key = Modifiers { secondary: true, ..none };
+	key(stencil_ui::Code::F13, none);
+	key(stencil_ui::Code::F20, Modifiers { primary: true, ..none });
+	key(stencil_ui::Code::F13, super_key);
+	assert_eq!(sent.lock().as_slice(), b"\x1b[57376u\x1b[57383;5u");
+	term.borrow_mut().screen_mut().feed(b"\x1b[>1u");
+	key(stencil_ui::Code::F13, super_key);
+	assert!(sent.lock().ends_with(b"\x1b[57376;9u"));
+}
+
+#[test]
 fn shift_arrows_select_at_the_shell_but_reach_raw_programs_unmodified() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	<stencil_kit::Kit as stencil_ui::Plugin>::register();
