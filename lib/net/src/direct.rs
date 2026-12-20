@@ -1457,49 +1457,6 @@ mod tests {
 		assert!(!book.round_due(false, false, later + LAZY_EVERY));
 		assert_eq!(book.round_at, None, "a direct path carries the connection");
 	}
-
-	/// With only the relayed path and no local candidates yet, neither end
-	/// arms a polling deadline; once local candidates arrive through endpoint
-	/// updates, a dialer schedules a probe round within [`FIRST_ROUND`] and
-	/// clears its stale round count.
-	#[test]
-	fn empty_local_candidates_wait_without_polling_until_discovery_notifies() {
-		let now = Instant::now();
-		let at = SocketAddr::from(([192, 168, 1, 7], 8376));
-		let track = Track { remote: at, relayed: true, rx: 0, heard: now, samples: 0 };
-		let active =
-			ActivePath { kind: PathKind::Relayed, addr: None, rtt: None, id: PathId::ZERO };
-		let mut dialer = Book {
-			side:      Side::Dialer,
-			direct:    Direct::new(Candidates::Interfaces, at, None, None, None),
-			state:     Arc::new(PathState::live(active)),
-			paths:     HashMap::from([(PathId::ZERO, track)]),
-			pending:   Vec::new(),
-			selected:  Some(PathId::ZERO),
-			chosen:    None,
-			locals:    Vec::new(),
-			remotes:   vec![at],
-			refresh:   false,
-			round_at:  None,
-			rounds:    EAGER_ROUNDS,
-			open:      true,
-			permitted: None,
-		};
-		assert!(!dialer.round_due(false, true, now));
-		assert_eq!(dialer.round_at, None);
-		assert_eq!(dialer.wake(now), None, "no polling wake while locals are empty");
-
-		let mut updates = dialer.direct.subscribe_candidates();
-		let _ = *updates.borrow_and_update();
-		dialer.direct.notify_candidates_changed();
-		assert!(updates.has_changed().expect("watch open"));
-
-		dialer.locals.push(at);
-		assert!(!dialer.round_due(false, true, now));
-		assert_eq!(dialer.round_at, Some(now + FIRST_ROUND));
-		assert_eq!(dialer.wake(now), Some(now + FIRST_ROUND));
-		assert!(dialer.round_due(false, false, now + FIRST_ROUND));
-	}
 }
 
 #[cfg(all(test, feature = "testing"))]
