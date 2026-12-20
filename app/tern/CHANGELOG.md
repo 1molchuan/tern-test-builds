@@ -57,6 +57,7 @@ versions (`src/changelog.rs`).
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 - Chats and terminals could stop showing new output until Tern restarted when other programs were running outside the window's tabs
 - Opening a file from the file manager could open an extra Tern window with a shell on Linux, or a second tab when the file was already open
+- Tern could crash while drawing with OpenGL on Wayland, closing all its windows
 - Pressing F13–F20 did nothing in programs running in the terminal
 - Labels shortened with … could cut off the bottoms of letters such as g, p and q
 - The first column of a Markdown table could show through a dialog or sheet over the conversation
