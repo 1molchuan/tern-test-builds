@@ -117,8 +117,8 @@ From a shell:
   older system service onto the copy.
 - `tern remote serve --user` runs the service in the foreground. To find
   its outside address, the service asks public STUN servers (Cloudflare,
-  Google, Twilio) about every five minutes, keeps the mapping open with
-  one or two of them in between, and asks the router to forward its port
+  Google, Twilio) about every five minutes, keeps the mapping open with up
+  to two that answered in between, and asks the router to forward its port
   (NAT-PMP, PCP, UPnP). `--no-stun` and `--no-portmap` turn those off, for
   a host that clients reach on its LAN or VPN address or through the relay.
 - `tern remote host-key --user` prints the host key again.
