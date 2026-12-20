@@ -1,7 +1,7 @@
 use stencil_kit::Select;
 use stencil_platform::PowerEvent;
-use stencil_system::{HasSystem, SystemEvent};
 use stencil_ui::{InputEvent, Key, KeyPress, Modifiers, Pointer, PointerButton};
+use stencil_window::system::{HasSystem, SystemEvent};
 
 use super::*;
 use crate::{

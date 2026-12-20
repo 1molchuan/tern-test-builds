@@ -1169,7 +1169,7 @@ impl Daemon {
 				carly_launcher:               Arc::new(crate::omp::hosted_carly_command),
 				#[cfg(hosts)]
 				carly_dirs:                   crate::settings::config_dir()
-					.zip(stencil_sys::user::Env::current().cache_dir("Tern"))
+					.zip(stencil_os::user::Env::current().cache_dir("Tern"))
 					.map(|(config, cache)| CarlyDirs {
 						workspace: config.join("carly"),
 						cache:     cache.join("carly"),
@@ -4172,7 +4172,7 @@ impl Daemon {
 				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
 			base_env:          base_env.as_deref(),
 			env:               &env,
-			resume:            !stencil_sys::user::is_elevated(),
+			resume:            !stencil_os::user::is_elevated(),
 		};
 		let (notes, pane) = (self.notes.clone(), spawn.pane);
 		let spawned = Terminal::spawn_with(
@@ -4502,12 +4502,12 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed, bool, b
 /// Applies an authenticated OSC 7577 report to `pane`'s resume records.
 /// Returns `true` if `pane.resume` changed and should be saved immediately.
 fn apply_resume_report(pane: &mut Pane, report: stencil_term::resume::Report) -> bool {
-	if pane.shadow.is_some() || stencil_sys::user::is_elevated() {
+	if pane.shadow.is_some() || stencil_os::user::is_elevated() {
 		return false;
 	}
 	match report {
 		stencil_term::resume::Report::Set { pid, argv, cwd, .. } => {
-			let Some(user) = stencil_sys::user::current_id() else {
+			let Some(user) = stencil_os::user::current_id() else {
 				return false;
 			};
 			let Some(owner) = process::validate_resume_owner(pid, pane.term.child_pid()) else {

@@ -1142,8 +1142,8 @@ impl Daemon {
 	/// OSC 7577 record, else the chat its program reported.
 	fn resume_recipe(pane: u64, p: &Pane) -> Option<ResumeRecipe> {
 		if !p.resume.is_empty()
-			&& !stencil_sys::user::is_elevated()
-			&& let Some(user) = stencil_sys::user::current_id()
+			&& !stencil_os::user::is_elevated()
+			&& let Some(user) = stencil_os::user::current_id()
 		{
 			let probe = Self::pane_state(pane, p, Bytes::new(), Bytes::new());
 			if let Some(record) = state::select_resume(&probe, &user) {
@@ -1167,8 +1167,8 @@ impl Daemon {
 	/// How saved pane `saved`'s program would run again, when it provably
 	/// would.
 	fn saved_recipe(saved: &PaneState) -> Option<ResumeRecipe> {
-		let user = (!stencil_sys::user::is_elevated())
-			.then(stencil_sys::user::current_id)
+		let user = (!stencil_os::user::is_elevated())
+			.then(stencil_os::user::current_id)
 			.flatten();
 		if let Some(user) = user
 			&& let Some(record) = state::select_resume(saved, &user)

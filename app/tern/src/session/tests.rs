@@ -999,7 +999,7 @@ fn shell_titles_that_restate_the_directory_fall_back_to_its_name() {
 	// This machine's home: the shell it runs names it (the Shell setting's,
 	// not the login shell), not a lone `~`.
 	s.pane_mut(id).expect("the pane").shell = String::from("/usr/bin/fish");
-	if let Some(me) = stencil_sys::user::host_name() {
+	if let Some(me) = stencil_os::user::host_name() {
 		assert_eq!(label(&mut s, &format!("can@{me}: ~")), "fish");
 	}
 	assert_eq!(label(&mut s, ""), "fish");

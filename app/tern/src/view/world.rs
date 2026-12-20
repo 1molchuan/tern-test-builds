@@ -2204,7 +2204,7 @@ pub const DEVICE_KEY_ENV: &str = "TERN_DEVICE_KEY";
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub fn fonts_folder() -> Option<std::path::PathBuf> {
 	#[cfg(target_os = "ios")]
-	let base = stencil_sys::user::home().map(|home| home.join("Documents"));
+	let base = stencil_os::user::home().map(|home| home.join("Documents"));
 	#[cfg(target_os = "android")]
 	let base = stencil_platform::android::activity().and_then(|activity| {
 		activity

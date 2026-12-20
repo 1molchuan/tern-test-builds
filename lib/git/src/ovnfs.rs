@@ -241,7 +241,7 @@ impl Cli {
 		let cmd = args.first().copied().unwrap_or_default();
 		let _span = tracing::debug_span!("ovnfs", cmd).entered();
 		let mut command = Command::new(&self.program);
-		stencil_sys::console::windowless(&mut command)
+		stencil_os::console::windowless(&mut command)
 			.args(args)
 			.arg("--json")
 			.stdin(Stdio::null())

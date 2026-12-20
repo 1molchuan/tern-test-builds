@@ -1326,7 +1326,7 @@ fn closing_a_tab_writes_each_unsaved_file_before_it_closes() {
 	};
 	assert!(open_tab(&app), "nothing closes before the answer");
 	let save = DialogResult::Message { button: 0, checked: false };
-	stencil_system::answer_dialog(&mut app, id, save);
+	stencil_window::system::answer_dialog(&mut app, id, save);
 	until(&mut app, "the tab closing once its files are written", |app| !open_tab(app));
 	for file in &files {
 		assert_eq!(std::fs::read_to_string(&file.path).expect("the file"), "edited\n");
@@ -1355,7 +1355,7 @@ fn saving_a_new_file_on_close_writes_it_before_the_block_closes() {
 		panic!("one close question");
 	};
 	let save = DialogResult::Message { button: 0, checked: false };
-	stencil_system::answer_dialog(&mut app, id, save);
+	stencil_window::system::answer_dialog(&mut app, id, save);
 	until(&mut app, "the block closing once written", |app| app.session.pane(shown).is_none());
 	assert_eq!(std::fs::read_to_string(&path).expect("the new file"), "fresh\n");
 }

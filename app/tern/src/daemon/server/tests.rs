@@ -848,7 +848,7 @@ fn a_profile_session_records_on_the_daemons_machine_under_its_key() {
 	let Some((3, ProfileReply::Started { path })) = replies.first() else {
 		panic!("not started: {replies:?}");
 	};
-	let cache = stencil_sys::user::Env::current()
+	let cache = stencil_os::user::Env::current()
 		.cache_dir("Tern")
 		.expect("a cache folder");
 	assert!(Path::new(path).starts_with(cache.join("profiles")), "{path}");
@@ -5759,7 +5759,7 @@ mod hibernation {
 
 	#[test]
 	fn lazy_wake_verifies_the_selected_record_not_the_first_record() {
-		if stencil_sys::user::is_elevated() {
+		if stencil_os::user::is_elevated() {
 			return; // OSC resume is disabled for an elevated daemon.
 		}
 		let dir = tempfile::tempdir().unwrap();
@@ -5779,7 +5779,7 @@ mod hibernation {
 			process_cwd: None,
 			first_process: pid == 2,
 			ancestors: if pid == 2 { Vec::new() } else { vec![2] },
-			user: stencil_sys::user::current_id().unwrap(),
+			user: stencil_os::user::current_id().unwrap(),
 			started: Some(1),
 			exited_at_ms: None,
 		};
@@ -5944,7 +5944,7 @@ mod hibernation {
 			process_cwd: owner.cwd,
 			first_process: owner.first_process,
 			ancestors: owner.ancestors,
-			user: stencil_sys::user::current_id().unwrap(),
+			user: stencil_os::user::current_id().unwrap(),
 			started: owner.started,
 			exited_at_ms: None,
 		});

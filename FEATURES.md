@@ -436,7 +436,7 @@ The accessibility tree is built the way a browser maps HTML and WAI-ARIA, update
 
 ### The app runtime and system integration
 
-[`lib/window`](lib/window/src/lib.rs), [`lib/platform`](lib/platform/src/lib.rs), [`lib/system`](lib/system/src/lib.rs)
+[`lib/window`](lib/window/src/lib.rs) (system integration: [`system`](lib/window/src/system.rs)), [`lib/platform`](lib/platform/src/lib.rs)
 
 - An app is a document plus an `App` impl; `#[app]` on its boot function emits `main`, and on wasm32 an exported `mount` for a `<canvas>`.
 - Native menus (menu bar, context, Dock, tray), dialogs, notifications, clipboard flavors, Dock and taskbar badges and progress, recent documents, global shortcuts, power assertions, accent color, share sheets, URL-scheme and file-type registration, privacy permissions and sounds, through one API modeled on Electron's `dialog`, `shell`, `Notification`, `globalShortcut` and `powerSaveBlocker`.

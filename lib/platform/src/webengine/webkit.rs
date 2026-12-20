@@ -311,7 +311,7 @@ fn downloads_dir(glib: &Glib) -> Option<PathBuf> {
 	// SAFETY: GLib owns the name it returns.
 	unsafe { glib::text((glib.api.g_get_user_special_dir)(glib::USER_DIRECTORY_DOWNLOAD)) }
 		.map(PathBuf::from)
-		.or_else(|| stencil_sys::user::home().map(|home| home.join("Downloads")))
+		.or_else(|| stencil_os::user::home().map(|home| home.join("Downloads")))
 }
 
 /// Whether a navigation response that is no attachment is saved rather

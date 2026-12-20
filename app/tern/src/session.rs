@@ -4575,7 +4575,7 @@ pub fn home_dir() -> PathBuf {
 	if let Some(home) = stencil_login::home::current() {
 		return home.path().to_owned();
 	}
-	stencil_sys::user::home().unwrap_or_else(|| PathBuf::from("/"))
+	stencil_os::user::home().unwrap_or_else(|| PathBuf::from("/"))
 }
 
 /// Where world commands stage fixtures (`scratch_dir().join(name)`, no

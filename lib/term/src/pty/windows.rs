@@ -81,7 +81,7 @@ impl Local {
 		// The program inherits whether this process ignores Ctrl+C; one a
 		// launcher left ignoring it (a new process group, `start /b`) would
 		// make the pseudoconsole's Ctrl+C stop nothing here.
-		if let Err(error) = stencil_sys::console::heed_ctrl_c() {
+		if let Err(error) = stencil_os::console::heed_ctrl_c() {
 			tracing::warn!(%error, "cannot stop ignoring Ctrl+C");
 		}
 		let conpty::Started { console, process, input, output } =

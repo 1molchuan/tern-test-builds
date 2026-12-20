@@ -1028,7 +1028,7 @@ pub fn installed() -> bool {
 fn start_environment(shared: &Rc<Shared>) {
 	tracing::debug!("starting the web view environment");
 	let weak = Rc::downgrade(shared);
-	let data = stencil_sys::user::Env::current()
+	let data = stencil_os::user::Env::current()
 		.state_dir(&crate::app_identity().id)
 		.map(|dir| HSTRING::from(dir.join("WebView2").as_os_str()));
 	let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(

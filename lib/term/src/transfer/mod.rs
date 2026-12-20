@@ -43,7 +43,7 @@ use stencil_encoding::{
 	base64::{Engine as _, STANDARD},
 	hex,
 };
-use stencil_sys::fs::LinkTo;
+use stencil_os::fs::LinkTo;
 use web_time::Instant;
 
 mod rsync;
@@ -1169,7 +1169,7 @@ impl DestFile {
 		self.make_parent_dirs()?;
 		self.unlink_existing(true);
 		if self.ftype == FileType::Symlink {
-			stencil_sys::fs::symlink(&target, &self.name, LinkTo::File)?;
+			stencil_os::fs::symlink(&target, &self.name, LinkTo::File)?;
 		} else {
 			std::fs::hard_link(&target, &self.name)?;
 		}
@@ -1564,7 +1564,7 @@ impl Transfers {
 	/// Relative paths sent by the remote are anchored at `$HOME`, read once
 	/// here; use [`Transfers::set_home_dir`] to point transfers elsewhere.
 	pub(crate) fn new() -> Self {
-		let home = stencil_sys::user::home().unwrap_or_else(|| PathBuf::from("/"));
+		let home = stencil_os::user::home().unwrap_or_else(|| PathBuf::from("/"));
 		Self { receives: HashMap::new(), sends: HashMap::new(), bypass_password: None, home }
 	}
 
@@ -3000,7 +3000,7 @@ mod tests {
 		let outside = dir.join("outside");
 		std::fs::write(&outside, b"untouched").unwrap();
 		let dest = dir.join("dest");
-		stencil_sys::fs::symlink(&outside, &dest, LinkTo::File).unwrap();
+		stencil_os::fs::symlink(&outside, &dest, LinkTo::File).unwrap();
 		let mut t = machine(&dir);
 		step(&mut t, &[("ac", "send"), ("id", "s1")]);
 		answer(&mut t, "s1", true);
@@ -3121,9 +3121,9 @@ mod tests {
 		let hard = dir.join("hard");
 		std::fs::hard_link(&base, &hard).unwrap();
 		let link = dir.join("link");
-		stencil_sys::fs::symlink(&base, &link, LinkTo::File).unwrap();
+		stencil_os::fs::symlink(&base, &link, LinkTo::File).unwrap();
 		let dangling = dir.join("dangling");
-		stencil_sys::fs::symlink("/nowhere", &dangling, LinkTo::File).unwrap();
+		stencil_os::fs::symlink("/nowhere", &dangling, LinkTo::File).unwrap();
 
 		let mut t = machine(&dir);
 		let actions = step(&mut t, &[("ac", "receive"), ("id", "r1"), ("sz", "5")]);
@@ -3417,7 +3417,7 @@ mod tests {
 		std::fs::create_dir_all(&private).unwrap();
 		std::fs::write(private.join("secret"), b"secret").unwrap();
 		let link = shared.join("link");
-		stencil_sys::fs::symlink(&private, &link, LinkTo::Dir).unwrap();
+		stencil_os::fs::symlink(&private, &link, LinkTo::Dir).unwrap();
 		let shared_name = path_to_string(&shared);
 		let mut t = machine(&dir);
 

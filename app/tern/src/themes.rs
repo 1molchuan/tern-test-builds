@@ -265,7 +265,7 @@ fn title_of(id: &str) -> String {
 /// Themes", beside Plugins); `None` without either directory.
 pub fn folder() -> Option<PathBuf> {
 	if cfg!(not(hosts)) {
-		return stencil_sys::user::home().map(|home| home.join("Documents").join("Themes"));
+		return stencil_os::user::home().map(|home| home.join("Documents").join("Themes"));
 	}
 	crate::settings::config_dir().map(|dir| dir.join("themes"))
 }
@@ -353,7 +353,7 @@ impl Source {
 		if folder.trim().is_empty() {
 			return Self::automatic();
 		}
-		let home = stencil_sys::user::home();
+		let home = stencil_os::user::home();
 		let dir = crate::view::git::pathpick::expand(folder, home.as_deref());
 		Some(Self { dir, profile: None })
 	}
