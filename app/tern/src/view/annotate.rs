@@ -301,16 +301,17 @@ impl Drawing {
 		!self.picture().outset(SLACK).contains_rect(&b)
 	}
 
-	/// The page area the stage shows with `w`×`h` px of room: the result's
-	/// box, or in crop mode its [`crop_room`], held while crop mode lasts.
-	fn area(&mut self, w: f64, h: f64) -> Option<DRect> {
+	/// The page area the stage shows with `w`×`h` px of room, and the part of
+	/// it the bar sits over: the result's box, or in crop mode its
+	/// [`crop_room`] (held while crop mode lasts) over the picture and box.
+	fn area(&mut self, w: f64, h: f64) -> Option<(DRect, DRect)> {
 		let editor = self.view.editor();
 		let frame = editor.frame(PICTURE)?;
 		if editor.cropping().is_none() {
-			return Some(frame);
+			return Some((frame, frame));
 		}
 		let both = self.picture().union(&frame);
-		Some(*self.room.get_or_insert_with(|| crop_room(both, w, h)))
+		Some((*self.room.get_or_insert_with(|| crop_room(both, w, h)), both))
 	}
 }
 
@@ -663,8 +664,9 @@ struct Placement {
 /// Lays the picture out on the window when the window, the bar or the area
 /// to show ([`Drawing::area`]) changed: as large as the room beside the bar
 /// lets it (at most [`FIT_ZOOM`]), centered, the stage [`HANDLES`] around
-/// it, the bar over it (under it on a phone, in reach of the thumb, above
-/// the home indicator). The camera fits it and is held on it
+/// it, the bar over the picture and its box, also in crop mode's room
+/// (under them on a phone, in reach of the thumb, above the home
+/// indicator). The camera fits it and is held on it
 /// ([`Editor::set_frame`]): pinches, ⌘-scrolls and ⌘± zoom in up to
 /// [`PIXEL_ZOOM`] and no further out than the fit, scrolls and drags pan
 /// only over the picture.
@@ -689,9 +691,9 @@ fn layout(app: &mut Tern) {
 	if room_w <= 0.0 || room_h <= 0.0 {
 		return;
 	}
-	let Some(area) = shown
+	let Some((area, under)) = shown
 		.area(room_w, room_h)
-		.filter(|a| a.w > 0.0 && a.h > 0.0)
+		.filter(|(a, _)| a.w > 0.0 && a.h > 0.0)
 	else {
 		return;
 	};
@@ -703,7 +705,8 @@ fn layout(app: &mut Tern) {
 	let inset = if phone {
 		EDGE + home
 	} else {
-		(y - HANDLES - GAP - bar).max(EDGE)
+		let top = y + ((under.y - area.y) * zoom) as f32;
+		(top - HANDLES - GAP - bar).max(EDGE)
 	};
 	let refit = ui
 		.context::<Placement>(shown.root)
@@ -1959,7 +1962,15 @@ mod tests {
 	fn crop_reaches_past_the_picture_and_moves_its_box_over_it() {
 		let mut app = annotating(&png(400, 100));
 		let drawn = rect(&mut app, DRect::new(10.0, 10.0, 20.0, 20.0));
+		let inset = |app: &Tern| {
+			app.ui
+				.context::<Placement>(app.annotator.open.as_ref().expect("shown").root)
+				.expect("laid out")
+				.inset
+		};
+		let bar = inset(&app);
 		choose(&mut app, Mode::Crop);
+		assert_eq!(inset(&app), bar, "the bar stays over the picture");
 		let room = |app: &Tern| {
 			app.annotator
 				.open
@@ -1996,6 +2007,13 @@ mod tests {
 		);
 		let more = room(&app);
 		assert!(more.x < first.x && more.contains_rect(&framed(&app)), "{more:?}");
+
+		// The box reaching above the picture takes the bar up with it.
+		let (bar, zoom) = (inset(&app), app.annotator.view().expect("shown").editor().camera().zoom);
+		drag(&mut app, DVec2::new(163.0, 0.0), DVec2::new(163.0, -20.0));
+		assert!(same(framed(&app), DRect::new(-104.0, -20.0, 534.0, 120.0)), "{:?}", framed(&app));
+		let rose = bar - inset(&app);
+		assert!((f64::from(rose) - 20.0 * zoom).abs() < 0.01, "rose {rose} px at {zoom}×");
 
 		choose(&mut app, Mode::Crop);
 		assert_eq!(state(&app)["cropping"], false);
