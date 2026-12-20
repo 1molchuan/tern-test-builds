@@ -22,6 +22,10 @@ versions (`src/changelog.rs`).
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 
 
+#### Linux
+
+- Opening a file from the file manager could open an extra window with a shell and give an already open file a second tab
+
 ## 1.0.0
 
 ### Added

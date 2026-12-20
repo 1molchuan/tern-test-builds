@@ -158,6 +158,22 @@ fn a_rendered_markdown_file_shows_its_images() {
 }
 
 #[test]
+fn a_system_open_reveals_the_existing_file_without_replacing_another() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, first) = window_on(&hub, dir.path());
+	let other = file_in(dir.path(), "two.txt", "two");
+	open_files(&mut app, std::slice::from_ref(&other.path));
+	let second = app.session.focus_id().expect("new tab");
+	assert_ne!(first, second);
+	let tabs = app.session.tabs.len();
+	open_files(&mut app, &[dir.path().join("block.md")]);
+	assert_eq!(app.session.focus_id(), Some(first));
+	assert_eq!(app.session.tabs.len(), tabs);
+	assert_eq!(app.session.blocks_showing(&other), [second]);
+}
+
+#[test]
 fn cpu_profiles_open_as_profiles_and_source_opens_as_a_file() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
