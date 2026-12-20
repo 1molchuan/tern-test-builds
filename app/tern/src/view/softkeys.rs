@@ -32,7 +32,7 @@
 
 use serde_json::{Value, json};
 use stencil_math::Vec2;
-use stencil_ui::{Document, Event, EventKind, NodeId, PointerButton, PointerType};
+use stencil_ui::{Document, Event, EventKind, NodeId, PointerButton, PointerType, PressFocus};
 
 use super::{
 	Tern,
@@ -223,7 +223,7 @@ pub fn resume(app: &mut Tern, engaged: bool) {
 
 /// Pane `pane`'s program ended the user's typing: its surface's focus went
 /// to no field (a `focus` op naming `null`, or a node that isn't an
-/// `editor` or `input`). While the user types into that pane on a touch
+/// `editor`, `input` or `otp`). While the user types into that pane on a touch
 /// client, the field lets go and the keyboard goes down, as a tap off a field
 /// puts it away: so a block can tell a tap on its text (the field behind it
 /// focused, then the holder clicked) from a drag that scrolls it, and put
@@ -326,14 +326,22 @@ fn press(doc: &mut Document, ev: &mut Event) {
 		crate::view::defer(doc, follow_focus);
 		return;
 	}
-	let typing = types(doc, ev.target) || (st.engaged && doc.preserves_focus(ev.target));
+	let typing = match doc.input().press_focus() {
+		// Accessory taps also preserve fields opened by a command, without
+		// a prior touch to engage typing.
+		PressFocus::Preserve => return,
+		PressFocus::Field(_) => true,
+		PressFocus::Normal => types(doc, ev.target),
+	};
+	let leaving_field = !typing && field_focused_doc(doc);
 	st.was = Some((st.engaged, Vec2::new(ev.x, ev.y)));
-	st.leaving = st.engaged && !typing;
+	st.leaving = !typing && (st.engaged || leaving_field);
 	st.engaged |= typing;
-	let leaving = st.leaving;
 	set_press(doc, st);
-	if leaving && field_focused_doc(doc) {
-		ev.keep_focus();
+	if leaving_field {
+		// Taking the grid's keys even temporarily raises its accessory row
+		// and moves the control out from under the finger.
+		doc.preserve_press_focus();
 	}
 }
 
@@ -361,11 +369,12 @@ fn pressed(doc: &mut Document, ev: &mut Event) {
 	if st.was.is_none() {
 		return;
 	}
-	if !st.engaged {
+	if !st.engaged && !st.leaving {
 		blur_field_doc(doc);
-	} else if doc
-		.focused()
-		.is_some_and(|f| doc.closest(f, TYPING).is_some())
+	} else if doc.input().press_focus() == PressFocus::Normal
+		&& doc
+			.focused()
+			.is_some_and(|f| doc.closest(f, TYPING).is_some())
 	{
 		ev.keep_focus();
 	}

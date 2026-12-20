@@ -94,6 +94,10 @@ versions (`src/changelog.rs`).
 - Tern could crash seconds after opening on Android phones with an ARM Mali GPU, such as the Pixel 8 Pro
 - In omp chats, tapping the text in the **Select text** box closed it, and closing it from outside could take two taps
 - In omp, opening `/resume`, `/switch` or another searchable picker dismissed the keyboard, and tapping the search field didn’t bring it back
+- On phones, tapping near the top of a pane could open its menu, and a parked pane could cover the editor’s keyboard shortcuts
+- Tapping a search icon or field padding could miss the input, and changing search scope, stepping through matches or toggling Amend could dismiss the keyboard
+- In chats and plugins, tapping Find or a form field could send typing to the terminal, and one-time codes didn’t bring up the keyboard
+- The keyboard could hide the active field in a sheet or the cell you were editing in a notebook
 
 #### Plugins
 

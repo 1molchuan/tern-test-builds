@@ -147,7 +147,7 @@ pub fn open(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let mut input = NodeId::default();
 	let bar = ui!(retain ui, d.find =>
-		<div class="dw-q">
+		<div class="dw-q" data-field="">
 			<i:search/>
 			<input ref={&mut input} type="search" class="dw-qi" placeholder={tr!("phone.search.search_tabs_files_actions")}
 				spellcheck="false" aria-label={tr!("phone.search.search")} autocomplete="off"

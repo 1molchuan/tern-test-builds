@@ -1592,7 +1592,9 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 			margin-left: -20px;
 		}
 	}
-	.tn-pane & {
+	/* The phone shows one pane at a time. Leave the entire grip out of
+	   layout there, including its 44px touch box even at zero opacity. */
+	:where(html:not(.tn-phone)) .tn-pane & {
 		display: grid;
 	}
 	/* A header is its own handle. Over a modal sheet the grip's enlarged
@@ -1606,10 +1608,9 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	html.tn-dragging .tn-pane.lifted & {
 		opacity: 1;
 	}
-	/* a finger hovers nothing: on the touch-first client (html.tn-touch,
-	   shell.rs) a split pane's bar stays shown, under a fingertip's 44px
-	   square of room hanging from the pane's top edge */
-	html.tn-touch .tn-stage .tn-pane.multi & {
+	/* Tablets have no hover. A press on the visible handle opens its
+	   menu; the rest of the 44pt drag target passes taps to the pane. */
+	html.tn-touch .tn-stage .tn-pane & {
 		opacity: 1;
 	}
 	html.tn-touch &::before {
