@@ -2086,9 +2086,20 @@ impl Daemon {
 					limits,
 					reopens: None,
 				};
-				let env = [(String::from(RESUME_ENV), String::from("1"))];
+				// Only the woken program finds `RESUME_ENV` set: a login shell's
+				// typed line carries it, as a kept shell's does, so neither the
+				// shell nor what it runs later takes itself for that program.
+				let scoped = state::Flavor::of(&launch.program)
+					.filter(|_| !launch.relaunched)
+					.zip(launch.typed.as_deref())
+					.map(|(flavor, line)| flavor.with_env(RESUME_ENV, "1", line));
+				let env = if scoped.is_some() {
+					Vec::new()
+				} else {
+					vec![(String::from(RESUME_ENV), String::from("1"))]
+				};
 				match self.spawn_term(&spawn, &identity, &window, resume_file.as_deref(), &env) {
-					Ok(spawned) => (spawned.term, None, None, launch.typed, resume_file),
+					Ok(spawned) => (spawned.term, None, None, scoped.or(launch.typed), resume_file),
 					Err(error) => {
 						if let Some(path) = resume_file {
 							let _ = std::fs::remove_file(path);
