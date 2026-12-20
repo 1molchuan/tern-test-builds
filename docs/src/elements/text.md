@@ -188,7 +188,7 @@ tokens already.
 | `mdCode` | `code` |
 | `mdCodeBlock` | `code` |
 | `mdHeading`, `toolTitle` | `strong` |
-| `mdLink` | `link` |
+| `mdLink`, `mdExtensionLink` | `link` |
 | `statusLinePath` | `path` |
 | `syntaxNumber` | `num` |
 | `toolDiffAdded` | `ins` |
