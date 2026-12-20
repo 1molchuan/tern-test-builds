@@ -138,8 +138,8 @@
    surface's dock pinned to the bottom, overlays over the pane, and a
    screen-mode surface covering it. The blocks end above the dock, or run
    on under it to its floor, or under all of a floating one, fading into
-   the background on an eased ramp (Grid::set_underlap,
-   Grid::set_floor, Grid::set_docking: bottom and mask-image): the grid
+   the background through a narrow band of blur (Grid::set_underlap,
+   Grid::set_floor, Grid::set_docking: bottom, mask-image and filter): the grid
    sets them inline (and --tv-dock-h on
    the back pill and scrollbar), never a custom property on .tv, which
    every block would inherit */

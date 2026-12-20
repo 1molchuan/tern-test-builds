@@ -127,13 +127,13 @@
 //! always, and a plain Return in the dock's editor (sending, in a chat)
 //! tail-locks the view again. The scrollbar's track ends above the dock, as
 //! a chat's ends above its composer; the blocks may run on under the dock,
-//! behind the rows floating over its floor, and fade out at that floor, or
+//! softening behind the first row above its floor, or
 //! under all of a floating dock ([`Grid::set_docking`],
 //! [`Grid::set_underlap`], [`Grid::set_floor`]). Scrolled back from the
 //! end, what runs on under the dock fades into the background on an
 //! eased ramp that starts just above the dock's top, as far up as the content
-//! runs on under it ([`Docked::edge`]: the blocks' own mask, so nothing
-//! paints over the background), following rows coming or going over
+//! runs on under it ([`Docked::edge`]: a mask and a narrow band of blur
+//! on the blocks, not the background), following rows coming or going over
 //! [`RISE_MS`]. At the end nothing runs on under
 //! the dock and the edge is dropped, so the blocks draw without a layer
 //! ([`Grid::sync_edge`]). A chat with nothing said yet seats the dock
@@ -269,14 +269,14 @@ const GLIDE_MS: f64 = 420.0;
 /// How long the scroll edge takes to follow rows coming or going over the
 /// dock's floor (ms, [`Rise`]).
 const RISE_MS: f64 = 320.0;
-/// How much of the content under a floating dock stays at its floor,
-/// fading out past it (the scroll edge's mask, [`Docked::edge`]).
-const SINK_FLOOR: f32 = 0.18;
-/// How far above the dock's top the scroll edge's fade starts once the
-/// content runs on that far under it (px, [`Grid::sync_edge`]): a short
-/// lead, so the ramp lies mostly under the dock and what reads above it
-/// stays whole.
-const EDGE_RUN: f32 = 24.0;
+/// At 2× this keeps the whole ramp in the Gaussian's paired-tap range.
+const EDGE_BLUR: f32 = 2.0;
+/// How many clear-band heights the blurred text trails past the first
+/// row. Tall drafts don't grow the filtered region beyond this.
+const EDGE_TAIL: f32 = 6.0;
+/// How far above the dock's clear band the fade can start (px,
+/// [`Grid::sync_edge`]).
+const EDGE_RUN: f32 = 30.0;
 /// The linear spans the scroll edge's eased fade is drawn with
 /// ([`dock::Edge::mask`]).
 const EDGE_STEPS: u8 = 8;

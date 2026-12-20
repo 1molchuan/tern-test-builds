@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - Switching between omp agents could briefly show older messages before jumping to the latest reply
 - When splitting a chat pane, messages could lag behind the moving composer
+- When scrolling back in a chat, blurred messages faded out too soon beside the composer
 
 ## 1.0.0
 

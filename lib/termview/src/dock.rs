@@ -2,19 +2,18 @@
 //! ([`Docked`]) and the scroll edge on what runs on under it ([`Rise`]).
 
 use stencil_ui::css::{
-	self, Calc, ColorStop, CssBox, Image, LinearDirection, LinearGradient, Rgba, Value,
+	self, Calc, ColorStop, CssBox, FilterFn, Image, LinearDirection, LinearGradient, Rgba, Value,
 };
 
 use super::*;
 
-/// The last scroll edge drawn: the blocks' fade from whole at `top` down to
-/// `sunk` at `floor` (px above the blocks' end), gone at their end
-/// ([`Edge::mask`]). It moves while the rows ease.
+/// The fade follows the first row (px above the blocks' end). The blur
+/// stays put so the canvas can reuse its filtered band.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Edge {
-	top:   f32,
-	floor: f32,
-	sunk:  f32,
+	top:  f32,
+	row:  f32,
+	blur: [f32; 2],
 }
 
 impl Grid {
@@ -38,8 +37,8 @@ impl Grid {
 
 	/// Sets the dock element whose top underlapping blocks end at under a
 	/// flush dock (a chat's composer; [`Grid::set_underlap`]): what the dock
-	/// shows above it floats over the blocks, which fade into the
-	/// background behind it, down to nothing at the floor. Applies from the
+	/// shows above it floats over the blocks, which blur and fade behind
+	/// the first row so the two layers of text don't compete. Applies from the
 	/// next [`Grid::draw`].
 	pub const fn set_floor(&mut self, floor: Option<NodeId>) {
 		self.dock.floor = floor;
@@ -315,9 +314,30 @@ impl Grid {
 		} else {
 			style.clear(P::MaskImage);
 		}
-		// Recorded as a fragment the blocks draw into a canvas of their own,
-		// which the edge's mask applies to as it composites: a change
-		// redraws its tile there instead of the whole edge layer.
+		let blur = edge.map(|e| e.blur);
+		if blur != old.map(|e| e.blur) {
+			if let Some([start, span]) = blur
+				&& let Some((id, _)) = css::filter_fn("variable-blur")
+			{
+				// Transparent on both sides: only this strip needs filter passes,
+				// even when the composer below it is several hundred pixels tall.
+				let row = start - span;
+				let end = row - EDGE_TAIL * span;
+				let mask = gradient([
+					stop(0.0, start - span * 0.125),
+					stop(0.25, row + span * 0.5),
+					stop(1.0, row),
+					stop(1.0, end + span),
+					stop(0.0, end),
+				]);
+				let args = [Value::Length(Length::Px(EDGE_BLUR)), mask];
+				style.set(P::Filter, FilterFn::Registered { id, args: args.into() });
+			} else {
+				style.clear(P::Filter);
+			}
+		}
+		// The renderer reads the strip directly from the fragment's canvas
+		// and keeps it while the tiles it samples are unchanged.
 		if edge.is_some() != old.is_some() {
 			let retention = if edge.is_some() {
 				Retention::FRAGMENT
@@ -386,48 +406,44 @@ impl Docked {
 		}
 	}
 
-	/// The scroll edge on the blocks running on under the dock, with the
-	/// rows floating over its floor `rows` px tall as they ease ([`Rise`])
-	/// and the content running on `reach` px under it
-	/// ([`Grid::sync_edge`]): a mask (`mask-image`) fading them into the
-	/// background from `reach` px above the dock's top down to none at a
-	/// flush dock's floor or [`SINK_FLOOR`] at a floating one's, gone past
-	/// it ([`Edge::mask`]). It draws on the blocks themselves, so it shows
-	/// on what runs on under the dock and what leads up to it, and on
-	/// nothing else. Called only with a positive fade.
+	/// Only the alpha ramp follows [`Rise`] and the distance scrolled
+	/// from the end; the blur follows the dock's actual geometry.
 	fn edge(self, rows: f32, reach: f32) -> Edge {
-		let floor = self.under - self.floor;
-		let sunk = if self.docking == Docking::Floating {
-			SINK_FLOOR
-		} else {
-			0.0
-		};
-		Edge { top: floor + rows + self.fade + reach, floor, sunk }
+		let row = self.under - self.floor + rows;
+		Edge { top: row + self.fade + reach, row, blur: [self.under, self.fade] }
 	}
 }
 
 impl Edge {
-	/// The blocks' mask: whole at `top`, easing (smoothstep, drawn with
-	/// [`EDGE_STEPS`] linear spans) down to `sunk` at `floor`, so the fade
-	/// starts and settles without a visible edge, then gone at their end.
+	/// Soften into the first row, then leave a fainter trail beside the
+	/// composer. A flush dock without rows fades to zero at its edge.
 	fn mask(self) -> Value {
+		let span = self.blur[1];
+		let tail = self.row.min(EDGE_TAIL * span);
+		let kept = 0.32 * (tail / span).min(1.0);
 		let steps = f32::from(EDGE_STEPS);
 		let fade = (0..=EDGE_STEPS).map(|i| {
 			let t = f32::from(i) / steps;
-			let eased = t * t * 2.0f32.mul_add(-t, 3.0);
-			stop((self.sunk - 1.0).mul_add(eased, 1.0), (self.floor - self.top).mul_add(t, self.top))
+			// Keep more ink through the first half of the fade.
+			let u = t * 0.2f32.mul_add(t, 0.8);
+			let eased = u * u * 2.0f32.mul_add(-u, 3.0);
+			stop((kept - 1.0).mul_add(eased, 1.0), (self.row - self.top).mul_add(t, self.top))
 		});
-		let end = ColorStop { color: Rgba::TRANSPARENT, position: None };
-		Value::Images(
-			[Image::Linear(LinearGradient {
-				interpolation: css::GradientInterpolation::Srgb,
-				direction:     LinearDirection::Angle(180.0),
-				stops:         fade.chain([end]).collect(),
-				repeating:     false,
-			})]
-			.into(),
-		)
+		gradient(fade.chain([stop(kept * 0.5, self.row - tail * 0.25), stop(0.0, self.row - tail)]))
 	}
+}
+
+/// A vertical alpha gradient for the blocks' mask or their variable blur.
+fn gradient(stops: impl IntoIterator<Item = ColorStop>) -> Value {
+	Value::Images(
+		[Image::Linear(LinearGradient {
+			interpolation: css::GradientInterpolation::Srgb,
+			direction:     LinearDirection::Angle(180.0),
+			stops:         stops.into_iter().collect(),
+			repeating:     false,
+		})]
+		.into(),
+	)
 }
 
 impl Seat {
