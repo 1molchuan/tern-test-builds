@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
+- On Windows, small text in the terminal and interface could look blurry, especially at fractional display scales
 
 
 ## 1.0.0
