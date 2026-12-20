@@ -527,6 +527,9 @@ pub struct Settings {
 	pub link_click:              LinkClick,
 	/// Where web links open.
 	pub link_target:             LinkTarget,
+	/// Whether github.com pull requests, issues and Actions runs open in a
+	/// GitHub block rather than as web pages (Settings › General › Links).
+	pub github_links:            bool = true,
 	/// Which website data store new browser blocks start in (macOS and
 	/// Linux; other builds keep every page in the shared one).
 	pub browser_data:            BrowserData,

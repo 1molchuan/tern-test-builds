@@ -119,6 +119,9 @@ pub enum Body {
 	Chooser,
 	/// A Files (Explorer/Finder) block ([`explorer`]); runs no program.
 	Explorer(Box<ExplorerBlock>),
+	/// A GitHub block ([`github`]): a repository's pull requests, issues or
+	/// Actions runs; runs no program.
+	GitHub(Box<GitHubBlock>),
 }
 
 impl Body {
@@ -147,6 +150,7 @@ impl Body {
 			Self::Workplane(_) => tern_icons::Icon::Diagram,
 			Self::Chooser => tern_icons::Icon::Plus,
 			Self::Explorer(_) => tern_icons::Icon::Folder,
+			Self::GitHub(block) => block.icon(),
 		}
 	}
 }
@@ -1450,6 +1454,7 @@ impl Pane {
 			Body::Workplane(_) => return Some(workplane::TITLE),
 			Body::Chooser => return Some(chooser::TITLE),
 			Body::Explorer(block) => return Some(block.name()),
+			Body::GitHub(block) => return Some(block.name()),
 			Body::Program => {},
 		}
 		self

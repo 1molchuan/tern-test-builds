@@ -154,6 +154,8 @@ enum Renaming {
 	/// A host in the hosts file, not in the window.
 	#[cfg(native)]
 	Saved(crate::daemon::remote::HostSpec),
+	/// A pull request's (`true`) or issue's title on GitHub.
+	GitHub(crate::github::Repo, u64, bool),
 }
 
 impl Menus {
@@ -1810,6 +1812,32 @@ pub fn rename_saved_host(
 	);
 }
 
+/// Opens the title field under `anchor` (a GitHub page's Edit title) for
+/// pull request (`pull`) or issue `number` of `repo`, holding `current`;
+/// ↵ retitles it on GitHub.
+pub fn rename_github(
+	app: &mut Tern,
+	anchor: NodeId,
+	current: &str,
+	repo: crate::github::Repo,
+	number: u64,
+	pull: bool,
+) {
+	close(app);
+	open_rename(
+		app,
+		&stencil_i18n::tr!("github.more.save_title"),
+		current,
+		&stencil_i18n::tr!("github.more.title"),
+		anchor,
+		Renaming::GitHub(repo, number, pull),
+		None,
+	);
+	if let Some(pop) = app.menus.rename {
+		app.ui.add_class(pop, "wide");
+	}
+}
+
 /// Opens the name field under `anchor` (the block's profile chip) for a new
 /// website data profile, which browser block `id` moves to.
 pub fn new_profile(app: &mut Tern, id: u64, anchor: NodeId) {
@@ -1950,6 +1978,16 @@ fn rename_commit(app: &mut Tern, pop: NodeId, name: &str) {
 		Renaming::Tab(id) => app.session.name_tab(id, Some(name)),
 		Renaming::Session(id) => app.session.rename_space(id, name.to_owned()),
 		Renaming::Profile(id) => super::webdata::new_profile(app, id, name),
+		// GitHub takes no blank title.
+		Renaming::GitHub(repo, number, pull) if !name.trim().is_empty() => {
+			super::github::act(app, crate::github::Act::Edit {
+				repo,
+				number,
+				pull,
+				edit: crate::github::query::Edit::Title(name.trim().to_owned()),
+			});
+		},
+		Renaming::GitHub(..) => {},
 		#[cfg(native)]
 		Renaming::Host(id) => app.session.rename_host(id, name),
 		#[cfg(native)]

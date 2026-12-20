@@ -899,9 +899,10 @@ fn play_feel(app: &mut Tern, feel: stencil_code::Feel) {
 
 fn open_code_target(app: &mut Tern, target: stencil_code::OpenTarget, mods: stencil_ui::Modifiers) {
 	if let stencil_code::OpenTarget::Url(url) = target {
+		let focus = app.session.focus_id().unwrap_or_default();
 		if mods.alt {
 			crate::view::browser::open(app, &url);
-		} else {
+		} else if !crate::view::github::route(app, focus, &url) {
 			app.system.open_url(url);
 		}
 	}

@@ -702,6 +702,10 @@ html.tn-phone .tn-op.tn-colors {
 		width: 280px;
 		display: flex;
 		flex-direction: column;
+		/* a GitHub title, sentences long */
+		&.wide {
+			width: 560px;
+		}
 	}
 	.tn-rename-row,
 	.tn-rename-offer {
