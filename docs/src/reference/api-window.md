@@ -123,6 +123,7 @@ tern.command: (def: CommandDef) -> ()
 type CommandDef = {
 	id: string,
 	title: string,
+	description: string?,
 	icon: string?,
 	group: string?,
 	keys: { string }?,
@@ -137,9 +138,10 @@ Adds a palette row and the action `plugin.<plugin>.<id>`, which key binds
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `id` | yes | ASCII letters, digits, `_` and `-`; not `bind` |
-| `title` | yes | Palette label |
+| `title` | yes | Label in the palette and Settings › Keyboard |
+| `description` | no | Hint under the command in Settings › Keyboard |
 | `icon` | no | A Tern icon name; unknown or absent shows `puzzle` |
-| `group` | no | Palette group (default: the plugin's `name`) |
+| `group` | no | Group in the palette and Settings › Keyboard (default: the plugin's localized `name`) |
 | `keys` | no | Default chords, each bound to the action as `tern.bind` would (`"cmd+shift+h"`, sequences `"ctrl+a>c"`) |
 | `available` | no | Called each time the palette lists rows; a falsy result hides the row. 4 ms budget, hook `available plugin.<plugin>.<id>`; an error hides the row |
 | `run` | yes | Runs the command, hook `command <id>`, 50 ms |
@@ -148,8 +150,9 @@ Raises ``tern.command: bad id `<id>` (letters, digits, `_` and `-`; not
 `bind`)``, and a conversion error when `title` is not a string or `run` is
 not a function.
 
-Registering an `id` again replaces the row; its `keys` are added to the
-binds already registered.
+Registering an `id` again replaces the row and its default `keys`: pass the
+keys again when re-registering, for example to update a label on a locale
+change.
 
 ```lua
 tern.command({
