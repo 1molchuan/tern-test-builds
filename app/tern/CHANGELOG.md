@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Breaking Changes
+
+#### Plugins
+
+- The SDK moved into stencil-hq/tern under `sdk/` (stencil-hq/tern-sdk is archived): install examples from `github.com/stencil-hq/tern/sdk/plugins/examples/…`; the Go module is `github.com/stencil-hq/tern/sdk/go/tern`
+
 ### Added
 
 - **Session films**: turn a local `tern record` session into a video with `tern film DIR`, or direct a Lua film with camera moves, lifted controls and music. Preview and export from the DevTools Recorder, or render stills and contact sheets from the command line. Recordings can include private terminal output and typed text; review the result before sharing it
@@ -26,10 +32,15 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Go SDK: wrap a long transcript in `tern.Memo` so typing in an editor below it stays responsive instead of rebuilding every message
+- Rust and TypeScript SDKs: editors take `highlight`, `nowrap`, `topline`, `followCursor`, `gutter` and `virt` for code views with line numbers, inlay hints and their own scrolling
 
 ### Changed
 
 - With Settings › General › New tabs start in set to Current directory, a new tab in an emptied session opens in its last terminal's folder
+
+#### Plugins
+
+- `tern plugin install github.com/OWNER/REPO/PATH` downloads only that folder of the repository instead of its whole tree
 
 ### Fixed
 
