@@ -66,6 +66,10 @@ versions (`src/changelog.rs`).
 - In omp chats, the first tap outside the **Select text** box now closes it. Tapping inside keeps it open
 
 
+#### Linux
+
+- Opening a file from the file manager could open an extra window with a shell and give an already open file a second tab
+
 ## 1.0.0
 
 ### Added
