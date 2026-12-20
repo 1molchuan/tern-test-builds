@@ -663,7 +663,8 @@ pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
 		}
 		return;
 	}
-	if ev.clicks < 2 && app.session.holds_press(index) {
+	let holds = app.session.holds_press(index);
+	if ev.clicks < 2 && holds {
 		flash(app, ev.current);
 		return;
 	}
@@ -687,6 +688,13 @@ pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
 		return;
 	}
 	select(app, index);
+	if ev.clicks >= 2
+		&& !holds
+		&& !(ev.mods.shift || ev.mods.primary || ev.mods.secondary || ev.mods.alt)
+		&& let Some(id) = id
+	{
+		menus::rename_tab_at(app, id, ev.current);
+	}
 }
 
 /// Selects tab `index` for a press on it (the strip, the tab list) or a
@@ -700,16 +708,25 @@ pub(super) fn select(app: &mut Tern, index: usize) {
 
 /// A click on tab `index` in the strip: with Shift or ⌘ (Ctrl on PCs) it
 /// picks the tab with others ([`pick`]), else it selects the tab alone. A
-/// Mac's ⌃-click opened the tab's menu on the press ([`tab_press`]) and
-/// keeps what that picked.
-pub(super) fn click(app: &mut Tern, index: usize, mods: Modifiers) {
+/// plain double-click opens the rename popover for that tab. A Mac's ⌃-click
+/// opened the tab's menu on the press ([`tab_press`]) and keeps what that
+/// picked.
+pub(super) fn click(app: &mut Tern, index: usize, mods: Modifiers, clicks: u32) {
 	if !(cfg!(target_os = "macos") && mods.secondary) {
 		if pick(app, index, mods) {
 			return;
 		}
 		app.tabbar.picked.clear();
 	}
+	let id = app.session.tabs.get(index).map(|t| t.id);
 	select(app, index);
+	if clicks >= 2
+		&& !(mods.shift || mods.primary || mods.secondary || mods.alt)
+		&& let Some(id) = id
+	{
+		let anchor = button(app, id).unwrap_or(app.tabbar.tabs);
+		menus::rename_tab_at(app, id, anchor);
+	}
 }
 
 /// Picks tab `index` with other tabs of the current session for a click
@@ -2753,5 +2770,37 @@ mod tests {
 		app.drain_deferred();
 		app.render();
 		assert_eq!(app.session.nav.active, active, "the open tab stays open");
+	}
+
+	/// Double-clicking a tab in the strip opens the inline rename popover.
+	#[test]
+	fn double_clicking_a_tab_opens_rename_popover() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1024.0, 600.0, 1.0);
+		app.render();
+		app.ui.update(1000.0);
+		let id = app.session.tabs[0].id;
+		let node = tab_nodes(&app)
+			.into_iter()
+			.find_map(|(t, n)| (t == id).then_some(n))
+			.expect("tab button");
+		let c = app.ui.rect(node).raw().center();
+		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+		for clicks in [1, 2] {
+			app.ui.handle_input(InputEvent::PointerDown {
+				x: c.x,
+				y: c.y,
+				button,
+				clicks,
+				pointer,
+				mods,
+			});
+			app.drain_deferred();
+			app.ui
+				.handle_input(InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
+			app.drain_deferred();
+			app.render();
+		}
+		assert!(menus::editing(&app), "double click opens the rename field");
 	}
 }
