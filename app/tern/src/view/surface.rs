@@ -95,6 +95,7 @@ use tern_surface::{
 	Caption, CaptionState, Chat, ChatWidth, EditOp, Edited, Env, Hosts, Intro, Output, Ran, RunId,
 	Shell, View,
 	find::{Hit, Query},
+	view::DoubleLeft,
 };
 
 use super::{Tern, fixture::Fixture, lightbox, menus, runs, surface_media};
@@ -2901,22 +2902,14 @@ impl LeftTaps {
 	}
 }
 
-/// Whether the focused pane's live view would take ←← into its tray
-/// ([`View::enters_tray`]).
-fn enters_tray(app: &Tern) -> bool {
-	let Some(id) = app.session.focus_id() else {
-		return false;
-	};
-	let Some(term) = app.session.pane(id).and_then(|p| p.term.as_ref()) else {
-		return false;
-	};
-	let Some(surface) = term.screen().surfaces().live() else {
-		return false;
-	};
-	app.stage
-		.surfaces(id)
-		.and_then(|views| views.live(term))
-		.is_some_and(|view| view.enters_tray(&app.ui, surface))
+/// The tray can give the keyboard back before the next keymap publication.
+/// Ask the grid that received this press, not the last published focus.
+fn double_left(doc: &mut Document, input: NodeId) -> Option<DoubleLeft> {
+	let grid = super::input_grid(doc, input)?;
+	grid.with(doc, |_, ui, term| {
+		let live = term?.screen().surfaces().live()?;
+		View::double_left(ui, grid.root(), live)
+	})?
 }
 
 /// Whether the focused pane's chat has a glance, its tray, to move the
@@ -2968,8 +2961,6 @@ struct TrayKeys {
 	taps:       LeftTaps,
 	focus:      Option<NodeId>,
 	tray_grid:  Option<GridHandle>,
-	enter:      bool,
-	leave:      bool,
 	echo_until: Option<f64>,
 }
 
@@ -2984,11 +2975,8 @@ pub(super) fn sync_tray_keys(app: &mut Tern) {
 	let echo_until = views
 		.filter(|v| !in_tray && !v.look_open())
 		.and_then(Views::escape_echo_until);
-	let enter = !in_tray && enters_tray(app);
-	let leave =
-		!in_tray && !enter && leaves_agent(app, &KeyPress::new(Key::Escape, Modifiers::default()));
 	let body = app.ui.body();
-	let state = TrayKeys { focus, tray_grid, enter, leave, echo_until, ..TrayKeys::default() };
+	let state = TrayKeys { focus, tray_grid, echo_until, ..TrayKeys::default() };
 	if let Some(keys) = app.ui.state_mut::<TrayKeys>(body) {
 		*keys = TrayKeys { taps: keys.taps, ..state };
 	} else {
@@ -3011,6 +2999,13 @@ pub fn tray_keys(doc: &mut Document, ev: &mut stencil_ui::Event) {
 		return;
 	};
 	let covered = doc.layer_owns_keys() || (press.key == Key::Escape && doc.layer_owns_back());
+	let down = ev.kind == EventKind::KeyDown;
+	let plain = press.mods == Modifiers::default();
+	let target = if !covered && down && plain && press.key == Key::Left {
+		double_left(doc, ev.target)
+	} else {
+		None
+	};
 	let focus = doc.focused();
 	let body = doc.body();
 	let Some(keys) = doc.state_mut::<TrayKeys>(body) else {
@@ -3020,8 +3015,6 @@ pub fn tray_keys(doc: &mut Document, ev: &mut stencil_ui::Event) {
 		keys.taps = LeftTaps::default();
 		return;
 	}
-	let down = ev.kind == EventKind::KeyDown;
-	let plain = press.mods == Modifiers::default();
 	if press.key != Key::Left || !plain {
 		if down {
 			keys.taps.other();
@@ -3042,24 +3035,24 @@ pub fn tray_keys(doc: &mut Document, ev: &mut stencil_ui::Event) {
 		keys.taps.up();
 		return;
 	}
-	if focus != keys.focus || keys.tray_grid.is_some() {
+	let Some(target) = target else {
 		keys.taps.other();
 		return;
-	}
+	};
 	let pair = keys.taps.down(ev.time);
-	let enter = keys.enter;
-	if !keys.leave && !(enter && pair) {
+	if target == DoubleLeft::Tray && !pair {
 		return;
 	}
 	ev.prevent();
 	ev.stop();
 	if pair {
-		super::defer(doc, move |app| {
-			if enter {
+		super::defer(doc, move |app| match target {
+			DoubleLeft::Tray => {
 				enter_tray(app);
-			} else {
+			},
+			DoubleLeft::Main => {
 				leave_agent(app, &KeyPress::new(Key::Escape, Modifiers::default()));
-			}
+			},
 		});
 	}
 }

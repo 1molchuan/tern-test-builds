@@ -3,6 +3,15 @@
 
 use super::*;
 
+/// Where two Left presses from a blank composer take the keyboard.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DoubleLeft {
+	/// Browse the session's agents, starting on the viewed agent.
+	Tray,
+	/// Return from a subagent when there is no tray to enter.
+	Main,
+}
+
 impl State {
 	/// A sheet or panel takes navigation before the composer; toasts do not.
 	fn layered(&self, doc: &Document) -> bool {
@@ -20,14 +29,21 @@ impl State {
 		self.chrome.work_review.is_some() || kinds::work::popover_open(self, ui)
 	}
 
-	fn blank_composer(&self, ui: &stencil_ui::Document) -> bool {
+	fn blank_composer(&self, ui: &stencil_ui::Document, doc: &Document) -> bool {
 		let dock = self.regions[1];
-		focused_editor(self).is_some_and(|m| {
-			m.kind == Kind::Editor
-				&& ui.contains(m.el)
-				&& ui.ancestors(m.el).any(|a| a == dock)
-				&& kinds::editor::is_blank(ui, m)
-		})
+		!self.layered(doc)
+			&& !list_at_caret(ui, self)
+			&& focused_editor(self).is_some_and(|m| {
+				m.kind == Kind::Editor
+					&& ui.contains(m.el)
+					&& ui.ancestors(m.el).any(|a| a == dock)
+					&& kinds::editor::is_blank(ui, m)
+			})
+	}
+
+	/// A popover or the tray's closer look takes Escape before the way home.
+	fn can_go_home(&self, ui: &stencil_ui::Document, doc: &Document) -> bool {
+		self.composer.has_ancestors(doc) && !self.popover_open(ui) && !crate::tray::look_open(self)
 	}
 }
 
@@ -226,13 +242,7 @@ impl View {
 	pub fn leaves_agent(&self, ui: &stencil_ui::Document, surface: &Surface) -> bool {
 		let doc = surface.doc();
 		let st = self.st.borrow();
-		!st.layered(doc)
-			&& st.composer.has_ancestors(doc)
-			&& !list_at_caret(ui, &st)
-			&& !st.popover_open(ui)
-			// A tray's closer look takes the Escape first ([`View::close_look`]).
-			&& !crate::tray::look_open(&st)
-			&& st.blank_composer(ui)
+		st.can_go_home(ui, doc) && st.blank_composer(ui, doc)
 	}
 
 	/// The levels above the subagent the dock shows, root first: the main
@@ -355,17 +365,23 @@ impl View {
 		kinds::work::thread_focused(&self.st.borrow(), ui)
 	}
 
-	/// Whether ←← from the composer brings the keyboard into the view's
-	/// tray ([`crate::tray::enterable`]): it has cards, the dock's composer
-	/// has the keyboard with nothing typed (blanks count as nothing) and
-	/// nothing is open over it.
-	pub fn enters_tray(&self, ui: &stencil_ui::Document, surface: &Surface) -> bool {
-		let st = self.st.borrow();
-		crate::tray::enterable(&st, ui)
-			&& !crate::tray::focused(&st, ui)
-			&& !st.layered(surface.doc())
-			&& !list_at_caret(ui, &st)
-			&& st.blank_composer(ui)
+	/// Resolve ←← at the grid receiving the key. Focus can return to the
+	/// composer between two events without an intervening frame.
+	pub fn double_left(
+		ui: &stencil_ui::Document,
+		grid: NodeId,
+		live: &Surface,
+	) -> Option<DoubleLeft> {
+		let state = Self::grid_state(ui, grid, live)?;
+		let st = state.borrow();
+		let doc = live.doc();
+		if !st.blank_composer(ui, doc) {
+			return None;
+		}
+		if crate::tray::enterable(&st, ui) {
+			return Some(DoubleLeft::Tray);
+		}
+		st.can_go_home(ui, doc).then_some(DoubleLeft::Main)
 	}
 
 	/// Whether the view has a glance (its tray, with cards) the host's glance

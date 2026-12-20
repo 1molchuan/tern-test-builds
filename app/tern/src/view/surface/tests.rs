@@ -72,6 +72,69 @@ fn replay(recording: &str, from: Option<&Mark>, until: Option<&Mark>) -> Result<
 		.collect())
 }
 
+#[test]
+fn double_left_reenters_the_tray_as_soon_as_an_agent_hands_back_focus() {
+	use stencil_ui::InputEvent;
+	use stencil_window::Doc;
+
+	use crate::{
+		session::{Session, tests::Played},
+		settings::Settings,
+	};
+
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let pane = app.session.focus_id().unwrap();
+	let mut screen = stencil_term::Screen::with_config(160, 48, stencil_term::Config {
+		surfaces: true,
+		..Default::default()
+	});
+	let recording = std::fs::read_to_string("goldens/fixtures/omp-tray-viewing.jsonl").unwrap();
+	let first = "1".parse().unwrap();
+	screen.feed(&replay(&recording, None, Some(&first)).unwrap());
+	app.session.pane_mut(pane).unwrap().term =
+		Some(Terminal::remote(screen, Played, &stencil_term::Inbox::new()));
+	let draw = |app: &mut Tern| {
+		app.render();
+		app.ui.dispatch_pending();
+		app.drain_deferred();
+		crate::view::keys::publish(app);
+	};
+	let press = |app: &mut Tern, key| {
+		let mods = Modifiers::default();
+		let physical = Default::default();
+		app.ui()
+			.handle_input(InputEvent::KeyDown { key, mods, physical, repeat: false });
+		app.ui()
+			.handle_input(InputEvent::KeyUp { key, mods, physical });
+		app.stage.reclaim_terms(&mut app.session);
+		app.drain_deferred();
+	};
+	let in_tray = |app: &Tern| app.stage.surfaces(pane).unwrap().tray_focused(&app.ui);
+
+	draw(&mut app);
+	press(&mut app, Key::Left);
+	press(&mut app, Key::Left);
+	assert!(in_tray(&app));
+	press(&mut app, Key::Right);
+	press(&mut app, Key::Enter);
+	let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+	term
+		.screen_mut()
+		.feed(&replay(&recording, Some(&first), Some(&"2".parse().unwrap())).unwrap());
+	draw(&mut app);
+	assert!(in_tray(&app));
+
+	// The first Left can arrive before another frame publishes the new focus.
+	press(&mut app, Key::Down);
+	assert!(app.stage.grid(&app.ui, pane).unwrap().focused(&app.ui));
+	press(&mut app, Key::Left);
+	press(&mut app, Key::Left);
+	assert!(in_tray(&app));
+}
+
 fn verbs(bytes: &[u8]) -> Vec<String> {
 	String::from_utf8_lossy(bytes)
 		.split("\x1b_tsp;")

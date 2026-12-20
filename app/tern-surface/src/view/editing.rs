@@ -1,6 +1,8 @@
 //! The focused editor as hosts drive it: native editing, the host's text
 //! system and IME composition.
 
+use std::rc::Weak;
+
 use stencil_ui::ClipboardData;
 
 use super::*;
@@ -9,11 +11,11 @@ use crate::kinds::{
 	editor::utf16_to_byte,
 };
 
-/// A terminal's input handler runs without borrowing the application. This
-/// weak link lets it take typeahead only from the surface still on screen.
-struct KeptEditor {
+/// A grid's input handlers run without borrowing the application. Only the
+/// surface still receiving input can supply its editor and tray state.
+struct GridView {
 	instance: InstanceUid,
-	state:    std::rc::Weak<RefCell<State>>,
+	state:    Weak<RefCell<State>>,
 }
 
 impl View {
@@ -291,30 +293,37 @@ impl View {
 		Some(edited)
 	}
 
-	/// Bind the terminal's pre-send hook to its current live editor. A
-	/// replaced, retired or suspended view cannot send into a new program.
-	pub fn bind_kept(ui: &mut stencil_ui::Document, grid: NodeId, live: Option<&Self>) {
+	/// Bind the grid's input handlers to the view of its live surface.
+	pub fn bind_grid(ui: &mut stencil_ui::Document, grid: NodeId, live: Option<&Self>) {
 		let Some((view, instance)) = live.and_then(|v| Some((v, v.read?))) else {
-			ui.take_state::<KeptEditor>(grid);
+			ui.take_state::<GridView>(grid);
 			return;
 		};
-		if let Some(bound) = ui.state_mut::<KeptEditor>(grid) {
-			if bound.instance != instance || bound.state.as_ptr() != Rc::as_ptr(&view.st) {
-				*bound = KeptEditor { instance, state: Rc::downgrade(&view.st) };
-			}
-		} else {
-			ui.set_state(grid, KeptEditor { instance, state: Rc::downgrade(&view.st) });
+		if ui.state::<GridView>(grid).is_some_and(|bound| {
+			bound.instance == instance && bound.state.as_ptr() == Rc::as_ptr(&view.st)
+		}) {
+			return;
 		}
+		ui.set_state(grid, GridView { instance, state: Rc::downgrade(&view.st) });
+	}
+
+	/// Ignore a binding left over from a replaced or suspended surface.
+	pub(super) fn grid_state(
+		ui: &stencil_ui::Document,
+		grid: NodeId,
+		live: &Surface,
+	) -> Option<Rc<RefCell<State>>> {
+		let bound = ui.state::<GridView>(grid)?;
+		if bound.instance != live.doc().epoch().instance() {
+			return None;
+		}
+		bound.state.upgrade()
 	}
 
 	/// Take kept input before the terminal encodes its next key, provided
 	/// the surface currently receiving input still owns this binding.
 	pub fn take_kept(ui: &stencil_ui::Document, grid: NodeId, live: &Surface) -> Option<String> {
-		let bound = ui.state::<KeptEditor>(grid)?;
-		if bound.instance != live.doc().epoch().instance() {
-			return None;
-		}
-		let state = bound.state.upgrade()?;
+		let state = Self::grid_state(ui, grid, live)?;
 		Self::drain_kept(&mut state.borrow_mut())
 	}
 

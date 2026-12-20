@@ -750,7 +750,7 @@ impl PaneView {
 			super::surface::sync(ui, grid, &mut self.surfaces, term, me, cx);
 		}
 		self.surfaces.sync_notes(ui, &pane.notes);
-		tern_surface::View::bind_kept(
+		tern_surface::View::bind_grid(
 			ui,
 			grid.root(),
 			pane.term.as_ref().and_then(|term| self.surfaces.live(term)),
@@ -4960,7 +4960,7 @@ pub fn tick(app: &mut Tern) -> bool {
 				}
 				if active && let Some(term) = pane.term.as_mut() {
 					more |= super::surface::tick(doc, grid, &mut view.surfaces, term, &me, &shown);
-					tern_surface::View::bind_kept(doc, grid.root(), view.surfaces.live(term));
+					tern_surface::View::bind_grid(doc, grid.root(), view.surfaces.live(term));
 				}
 			}
 		});

@@ -176,6 +176,7 @@ pub use self::{
 	composer::FOLD_MS,
 	editing::{Attachment, AttachmentKind, Draft, LocalDraft, commit_composition},
 	isolate::isolating,
+	queries::DoubleLeft,
 	state::Nodes,
 };
 
