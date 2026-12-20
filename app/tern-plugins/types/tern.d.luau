@@ -772,7 +772,7 @@ export type Columns = {
 }
 
 --- An event from a node of a block or lens view (`{ev = "action", act = …, …}`). Blocks get only
---- action/select/activate/change/toggle/focus/edit/undo/scroll, and `send` (`id`, `text`: a prompt Tern submits into editor
+--- action/select/activate/change/input/toggle/focus/edit/undo/scroll/range, and `send` (`id`, `text`: a prompt Tern submits into editor
 --- `id`) once they list the "send" feature; lens events are not filtered. An action name containing
 --- `=` is split into `act` and `value`; `mods` lists `shift`/`ctrl`/`alt`/`meta`, present only when a modifier was
 --- held. `change` comes from a clicked `tern.ui.el` checkbox/radio (`id`, `name`, `value`, `checked`)
@@ -786,6 +786,10 @@ export type UiEvent = {
 	id: string?,
 	--- `action`: the action's name, up to its first `=`.
 	act: string?,
+	--- `range`: first requested picker entry, zero-based. On `edit`, a text offset instead.
+	from: number?,
+	--- `range`: one past the last requested entry. On `edit`, a text offset instead.
+	to: number?,
 	--- What was picked inside `id`: a list item, a table row, or the child a `drag` container moved or a `drop`
 	--- node took (that child's id).
 	item: string?,

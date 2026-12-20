@@ -410,6 +410,13 @@ and `toggle` events from nodes that ask for them, and `change` events from
 checkboxes and radios ([Forms and controls](views.md#forms-and-controls)). The full list and the
 built-in action names are in [Building Views](views.md#actions-and-events).
 
+A [picker](../elements/lists.md#picker) with `window = { at = first, size = total }`
+asks for missing rows with `ev.ev == "range"`. Return `items` and `order` covering
+`ev.from` through `ev.to - 1` (zero-based, including overscan). Set `window.at`
+to the first index you supplied and keep `window.size` at the total count.
+Use stable item ids across windows. Home and End still go to `key`: move
+`selected` and supply a window around the new selection together.
+
 ## Updating in the background
 
 Handlers run when something happens to the block. To change the view on
