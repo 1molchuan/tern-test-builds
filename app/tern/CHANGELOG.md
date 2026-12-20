@@ -16,6 +16,9 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Session films**: turn a local `tern record` session into a video with `tern film DIR`, or direct a Lua film with camera moves, lifted controls and music. Preview and export from the DevTools Recorder, or render stills and contact sheets from the command line. Recordings can include private terminal output and typed text; review the result before sharing it
+### Changed
+
+- With New tabs start in set to Current directory, an empty session opens its next tab in the last terminal’s folder
 
 ### Fixed
 
@@ -57,7 +60,6 @@ versions (`src/changelog.rs`).
 
 - Tern could crash seconds after opening on Android phones with an ARM Mali GPU, such as the Pixel 8 Pro
 - In omp chats, tapping the text in the **Select text** box closed it, and closing it from outside could take two taps
-
 
 ## 1.0.0
 
