@@ -111,6 +111,10 @@ versions (`src/changelog.rs`).
 - Moving the caret or switching clauses during IME composition could leave its highlight or caret stuck
 - Small text could look blurry, especially at fractional display scales
 
+#### Linux
+
+- After its first launch, an update or a graphics driver update, Tern kept memory it no longer used until it restarted: tens of megabytes, or hundreds with OpenGL
+
 #### iOS & Android
 
 - Tern could crash seconds after opening on Android phones with ARM Mali graphics, such as the Pixel 8 Pro
