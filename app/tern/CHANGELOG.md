@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
+- Settings › Plugins incorrectly labeled plugins on remote hosts as “At client”
 
 
 ## 1.0.0
