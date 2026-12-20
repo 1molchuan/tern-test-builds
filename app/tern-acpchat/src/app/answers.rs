@@ -108,13 +108,12 @@ impl App {
 						// A cancelled turn's answer may arrive after session/new.
 						// It cannot end a turn in the replacement session.
 						self.requests.forget(self.agent.client.as_ref(), |p| {
-							matches!(p, Pending::Prompt | Pending::Steer)
+							matches!(p, Pending::Prompt(_) | Pending::Steer)
 						});
 						if self.prompts.turn.take().is_some() {
 							ui.raw(osc::IDLE);
 						}
 						self.prompts.steering = None;
-						self.prompts.sent = None;
 						self.transcript.start_session(keep);
 						ui.raw(&osc::title(self.name()));
 					}
@@ -185,8 +184,8 @@ impl App {
 			},
 			// An agent steered with another prompt answers the one before it
 			// `end_turn` at once: the turn ends with the last answer.
-			Pending::Prompt if self.prompting() => {},
-			Pending::Prompt => {
+			Pending::Prompt(_) if self.prompting() => {},
+			Pending::Prompt(_) => {
 				self.end_turn(ui, End::Response(result));
 			},
 			Pending::Authenticate => {
@@ -256,20 +255,25 @@ impl App {
 		let need = auth_need(&err);
 		let auth = need != AuthNeed::None;
 		match request.what {
-			Pending::Prompt if auth => {
+			// Another prompt carries the turn on: a steer that failed (or the
+			// prompt it was steered into) leaves it running, even refused for
+			// want of a sign-in.
+			Pending::Prompt(_) if self.prompting() => {
+				self.transcript.notice(Tone::Error, err.message);
+			},
+			// The turn's own prompt, refused before the agent answered: taken
+			// back, to go again once signed in.
+			Pending::Prompt(Some(text)) if auth => {
 				self.transcript.retract();
 				self.prompts.turn = None;
 				self.status.settled = Some((osc::State::Idle, None));
 				ui.raw(osc::IDLE);
-				self.sign_in.resend = self.prompts.sent.take();
+				self.sign_in.resend = Some(text);
 				self.open_auth_for(&err, need);
 			},
-			// Another prompt carries the turn on: a steer that failed (or the
-			// prompt it was steered into) leaves it running.
-			Pending::Prompt if self.prompting() => {
-				self.transcript.notice(Tone::Error, err.message);
-			},
-			Pending::Prompt => {
+			// The last prompt out failed: the turn ends. A steer refused for
+			// want of a sign-in too, keeping what the turn's own prompt did.
+			Pending::Prompt(_) => {
 				self.end_turn(ui, End::Failed { code: err.code, message: err.message });
 			},
 			Pending::New(_) | Pending::Load(_) | Pending::Resume(_) | Pending::Fork if auth => {
@@ -334,7 +338,7 @@ impl App {
 	fn request_cancelled(&mut self, ui: &mut Ui, request: Request) {
 		tracing::debug!(method = request.method, "a request was cancelled");
 		match request.what {
-			Pending::Prompt if !self.prompting() => self.end_turn(ui, End::Interrupted),
+			Pending::Prompt(_) if !self.prompting() => self.end_turn(ui, End::Interrupted),
 			Pending::Load(_) | Pending::Resume(_) => {
 				self.session.opening = None;
 				if self.session.id.is_none() {

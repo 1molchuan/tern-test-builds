@@ -26,8 +26,10 @@ pub(super) enum Pending {
 	Newest,
 	/// `session/list`, for the sessions picker.
 	Sessions,
-	/// `session/prompt`: the turn's own, or one steered into it.
-	Prompt,
+	/// `session/prompt`: the turn's own with its text, which a sign-in sends
+	/// again when the agent refuses it, or one steered into the turn
+	/// (`None`).
+	Prompt(Option<String>),
 	/// `authenticate`.
 	Authenticate,
 	/// `session/set_mode` to this mode.

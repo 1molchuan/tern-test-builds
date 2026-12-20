@@ -1,4 +1,9 @@
-use std::path::{Path, PathBuf};
+use std::{
+	io,
+	path::{Path, PathBuf},
+	process::Command,
+	time::{Duration, Instant},
+};
 
 use jiff::Timestamp;
 use serde_json::json;
@@ -18,7 +23,7 @@ use super::{
 		Gate, Lane, decoded_len, enqueue, limit_images, preempted_end, run_status, settled_of, taken,
 	},
 	render::{legacy_current, placeholder},
-	requests::{Cancel, Scope, Sheet, withdrawn_error},
+	requests::{Cancel, Pending, Scope, Sheet, withdrawn_error},
 	session::{
 		config_pick, legacy_find, list_request, mcp_for, merge_meta, place_of, saved_model,
 		usable_dirs,
@@ -500,6 +505,228 @@ fn a_refused_steer_keeps_its_own_images() {
 	Steer { prompt, images: vec![None], before: 0 }.requeue(&mut queue);
 	assert_eq!(queue[0].attachments, [image]);
 	assert!(queue[1].attachments.is_empty());
+}
+
+/// The reply that opens a TSP session.
+const HELLO: &[u8] = b"\x1b_tsp;r;{\"r\":\"hello\",\"v\":1,\"credits\":2}\x1b\\";
+
+/// A terminal that answers `hello`, then stays quiet; what the chat writes
+/// goes nowhere.
+struct Hello(Option<&'static [u8]>);
+
+impl tern_sdk::term::Terminal for Hello {
+	fn write(&mut self, _: &[u8]) -> io::Result<()> {
+		Ok(())
+	}
+
+	fn read(&mut self, buf: &mut [u8], _: Option<Duration>) -> io::Result<Option<usize>> {
+		let Some(bytes) = self.0.take() else {
+			return Ok(None);
+		};
+		buf[..bytes.len()].copy_from_slice(bytes);
+		Ok(Some(bytes.len()))
+	}
+}
+
+/// Set for this test binary rerun as the agent.
+const SILENT_AGENT: &str = "TERN_ACPCHAT_SILENT_AGENT";
+
+/// The agent the chat tests talk to: this binary rerun with
+/// [`SILENT_AGENT`] reads what the chat sends until it closes and answers
+/// nothing, the tests answering for it. Returns at once otherwise.
+#[test]
+fn silent_agent_main() {
+	if std::env::var_os(SILENT_AGENT).is_some() {
+		io::copy(&mut io::stdin().lock(), &mut io::sink()).expect("the chat's messages");
+	}
+}
+
+/// A chat with Antigravity, which steers its turn with another
+/// `session/prompt`, in session `s1` of a [`silent_agent_main`].
+struct Chat {
+	/// The chat.
+	app:    App,
+	/// Its TSP side.
+	ui:     Ui,
+	/// A wake for each message the chat sends or reads.
+	wakes:  flume::Receiver<()>,
+	/// Keeps the wakes coming.
+	_watch: traffic::Watch,
+	/// The chat's folder.
+	_cwd:   tempfile::TempDir,
+}
+
+impl Chat {
+	/// The chat, its session open.
+	fn agy() -> Self {
+		let cwd = tempfile::tempdir().expect("cwd");
+		let dir = cwd.path();
+		let agent = stencil_acp::catalog::Agent {
+			id:        "agy".to_owned(),
+			name:      "Antigravity".to_owned(),
+			cli:       None,
+			cli_path:  None,
+			launch:    Via::Command {
+				program: "agy".to_owned(),
+				args:    vec!["acp".to_owned()],
+				env:     Vec::new(),
+			},
+			source:    Source::BuiltIn,
+			version:   None,
+			icon:      stencil_acp::catalog::AgentIcon::None,
+			installed: None,
+			available: true,
+			typed:     false,
+		};
+		let launch = Launch {
+			agent,
+			agents: Vec::new(),
+			omp: false,
+			cwd: dir.to_owned(),
+			start: crate::Start::New,
+			model: None,
+			effort: None,
+			mode: None,
+			prompt: None,
+			dirs: stencil_acp::Dirs { agents: dir.join("agents"), cache: dir.join("cache") },
+			path: std::ffi::OsString::new(),
+			fork: None,
+			tern_version: "1.0.0".to_owned(),
+			mcp_servers: Vec::new(),
+			add_dirs: Vec::new(),
+			show_thinking: false,
+			host_tools: false,
+			state_dir: dir.join("state"),
+			forward: crate::Forward::default(),
+		};
+		let mut tern = Session::with_terminal(Hello(Some(HELLO)), Options::new().record(None))
+			.expect("the handshake")
+			.expect("a TSP session");
+		let sf = tern
+			.open(SurfaceOptions::inline().id(SURFACE))
+			.expect("the surface");
+		let mut ui = Ui { tern, sf, focus: None };
+		let mut app = App::new(launch, Options::new().record(None), &mut ui);
+		let mut command = Command::new(std::env::current_exe().expect("this test binary"));
+		command
+			.args(["--exact", "app::tests::silent_agent_main", "--nocapture"])
+			.env(SILENT_AGENT, "1");
+		let (woke, wakes) = flume::unbounded();
+		let client = Client::spawn(command, dir.to_owned(), Wake::Channel(woke)).expect("the agent");
+		let watch = client.watch_traffic();
+		app.agent.client = Some(client);
+		app.agent.init = Some(
+			serde_json::from_value(json!({
+				"protocolVersion": 1,
+				"agentInfo": {"name": "Antigravity ACP Server", "version": "1.6.1"},
+			}))
+			.expect("agy's initialize answer"),
+		);
+		app.session.id = Some(acp::SessionId::new("s1"));
+		Self { app, ui, wakes, _watch: watch, _cwd: cwd }
+	}
+
+	/// Submits `text` from the composer as `delivery`.
+	fn submit(&mut self, text: &str, delivery: Delivery) {
+		self.app.submit(&mut self.ui, text, delivery);
+	}
+
+	/// The agent answers the prompt sent as `text` (`None`: the steer) with
+	/// `result`.
+	fn answer(&mut self, text: Option<&str>, result: Result<Value, RpcError>) {
+		let ids = self
+			.app
+			.requests
+			.ids(|p| matches!(p, Pending::Prompt(t) if t.as_deref() == text));
+		assert_eq!(ids.len(), 1, "prompt {text:?} in flight");
+		let request = self.app.requests.answered(ids[0]).expect("in flight");
+		self.app.answer(&mut self.ui, request, result);
+	}
+
+	/// The methods sent to the agent, once `count` went out.
+	fn sent(&self, count: usize) -> Vec<String> {
+		let client = self.app.agent.client.as_ref().expect("the agent");
+		let deadline = Instant::now() + Duration::from_secs(30);
+		loop {
+			let sent: Vec<String> = client
+				.traffic_since(0)
+				.0
+				.into_iter()
+				.filter(|m| m.direction == traffic::Direction::Out)
+				.filter_map(|m| m.method)
+				.collect();
+			if sent.len() >= count {
+				return sent;
+			}
+			let left = deadline.saturating_duration_since(Instant::now());
+			assert!(self.wakes.recv_timeout(left).is_ok(), "only {sent:?} went out");
+		}
+	}
+
+	/// The user cards in the transcript.
+	fn cards(&self) -> usize {
+		self
+			.app
+			.transcript
+			.items()
+			.iter()
+			.filter(|item| matches!(item.entry, Entry::User(_)))
+			.count()
+	}
+}
+
+#[test]
+fn antigravity_turns_take_a_second_prompt_and_end_with_its_answer() {
+	let end_turn = || Ok(json!({"stopReason": "end_turn"}));
+	let mut chat = Chat::agy();
+	chat.submit("A", Delivery::Interrupt);
+	chat.submit("later", Delivery::FollowUp);
+	// Enter steers the running turn with another prompt; nothing stops it.
+	chat.submit("B", Delivery::Interrupt);
+	assert_eq!(chat.sent(2), ["session/prompt", "session/prompt"]);
+	// The agent answers the first prompt at once and works on.
+	chat.answer(Some("A"), end_turn());
+	assert!(chat.app.prompts.turn.is_some());
+	assert_eq!(texts(&chat.app.prompts.queue), ["later"]);
+	// The steer's answer ends the turn, and the follow-up goes.
+	chat.answer(None, end_turn());
+	assert!(chat.app.prompts.queue.is_empty());
+	assert_eq!(chat.sent(3), ["session/prompt", "session/prompt", "session/prompt"]);
+	chat.answer(Some("later"), end_turn());
+	assert!(chat.app.prompts.turn.is_none());
+}
+
+#[test]
+fn a_steer_refused_for_a_sign_in_keeps_the_turn_and_sends_nothing_again() {
+	let auth = || Err(RpcError::new(RpcError::AUTH_REQUIRED, "Authentication required"));
+	let mut chat = Chat::agy();
+	chat.submit("A", Delivery::Interrupt);
+	chat.submit("B", Delivery::Interrupt);
+	chat.answer(None, auth());
+	// The first prompt still runs: its turn and both cards stay.
+	assert!(chat.app.prompts.turn.is_some());
+	assert_eq!(chat.cards(), 2);
+	assert_eq!(chat.app.sign_in.resend, None);
+	chat.answer(Some("A"), Ok(json!({"stopReason": "end_turn"})));
+	assert!(chat.app.prompts.turn.is_none());
+	assert_eq!(chat.cards(), 2);
+
+	// Refused after the first prompt was answered, it ends the turn.
+	chat.submit("C", Delivery::Interrupt);
+	chat.submit("D", Delivery::Interrupt);
+	chat.answer(Some("C"), Ok(json!({"stopReason": "end_turn"})));
+	chat.answer(None, auth());
+	assert!(chat.app.prompts.turn.is_none());
+	assert_eq!(chat.cards(), 4);
+	assert_eq!(chat.app.sign_in.resend, None);
+
+	// The turn's own prompt refused is taken back, to go again once signed
+	// in.
+	chat.submit("E", Delivery::Interrupt);
+	chat.answer(Some("E"), auth());
+	assert!(chat.app.prompts.turn.is_none());
+	assert_eq!(chat.cards(), 4);
+	assert_eq!(chat.app.sign_in.resend.as_deref(), Some("E"));
 }
 
 #[test]

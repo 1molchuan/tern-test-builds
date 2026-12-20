@@ -295,7 +295,7 @@ struct SignIn {
 	auth:       Vec<auth::Entry>,
 	/// A request refused for want of a sign-in.
 	retry:      Option<Request>,
-	/// A prompt refused for want of a sign-in.
+	/// The turn's own prompt refused for want of a sign-in.
 	resend:     Option<String>,
 	/// The user dismissed the sign-in sheet.
 	signed_out: bool,
@@ -346,8 +346,6 @@ struct Prompts {
 	/// The `_session/steering` sent into the running turn, not answered yet.
 	/// One at a time: while it is out everything else queues behind it.
 	steering: Option<Steer>,
-	/// The last prompt sent.
-	sent:     Option<String>,
 }
 
 /// The program status (OSC 7501): what was last reported and what it

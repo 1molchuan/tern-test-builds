@@ -338,7 +338,7 @@ impl App {
 	/// prompt answers the one before it at once: only the last answer ends
 	/// the turn.
 	pub(super) fn prompting(&self) -> bool {
-		self.requests.in_flight(|p| matches!(p, Pending::Prompt))
+		self.requests.in_flight(|p| matches!(p, Pending::Prompt(_)))
 	}
 
 	/// `text` and `attachments` as prompt blocks for this agent, with a
@@ -402,7 +402,7 @@ impl App {
 			.transcript
 			.steer_user(User::live(prompt.text, built.images, now_ms()));
 		let request = acp::PromptRequest::new(session, built.blocks);
-		self.request(acp::AGENT_METHOD_NAMES.session_prompt, &request, Pending::Prompt);
+		self.request(acp::AGENT_METHOD_NAMES.session_prompt, &request, Pending::Prompt(None));
 	}
 
 	/// The agent answered the steer: taken, it joins the transcript (its own
@@ -438,9 +438,12 @@ impl App {
 		self
 			.transcript
 			.submit_user(User::live(prompt.text.clone(), built.images, now_ms()));
-		self.prompts.sent = Some(prompt.text);
 		let request = acp::PromptRequest::new(session, built.blocks);
-		self.request(acp::AGENT_METHOD_NAMES.session_prompt, &request, Pending::Prompt);
+		self.request(
+			acp::AGENT_METHOD_NAMES.session_prompt,
+			&request,
+			Pending::Prompt(Some(prompt.text)),
+		);
 		self.index_session(None);
 		self.prompts.turn = Some(Turn {
 			started:   Instant::now(),
@@ -533,7 +536,7 @@ impl App {
 			acp::AGENT_METHOD_NAMES.session_cancel,
 			&acp::CancelNotification::new(session.clone()),
 		);
-		let prompts = self.requests.ids(|p| matches!(p, Pending::Prompt));
+		let prompts = self.requests.ids(|p| matches!(p, Pending::Prompt(_)));
 		self.cancel_scoped(&Cancel { session: Some(&*session.0), requests: &prompts });
 		if agent {
 			self.end_agent_turn(ui, (osc::State::Idle, None));
