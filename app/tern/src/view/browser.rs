@@ -1338,16 +1338,27 @@ mod tests {
 	}
 
 	/// ⌘W over a browser block asks first; the page gives the keys to the
-	/// question, else macOS sends Return to the page instead of Close.
+	/// question, else macOS sends Return to the page instead of Close. Esc
+	/// hands them back to the page, not to the block focused before it.
 	#[test]
-	fn the_close_question_takes_the_keys_from_the_focused_page() {
+	fn the_close_question_borrows_the_keys_of_the_focused_page() {
 		let settings = Settings {
 			shell: String::from("/bin/sh"),
 			confirm_close: crate::settings::ConfirmClose::Always,
 			..Default::default()
 		};
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
-		let id = app.session.new_browser("https://example.com/", Where::Tab);
+		let other = app.session.new_browser("https://example.org/", Where::Tab);
+		let id = app
+			.session
+			.new_browser("https://example.com/", Where::Beside);
+		app.render();
+		// The address field of the block beside it typed last; a click in
+		// the page focuses the block, not an element.
+		let field = web(&app, other).expect("the other block's view").field();
+		app.ui.focus(field);
+		app.render();
+		app.session.focus(id);
 		app.render();
 		let focused = |app: &mut Tern| {
 			sync(app);
@@ -1361,6 +1372,17 @@ mod tests {
 		app.render();
 		assert!(app.ui.layer_owns_keys(), "⌘W asks first");
 		assert!(!focused(&mut app), "the page gives up the keys to the question");
+		app.ui.dismiss_top_layer();
+		app.render();
+		let mine = app.stage.pane_root(id);
+		assert!(
+			app.ui
+				.focused()
+				.is_none_or(|f| app.ui.closest(f, ".tn-pane") == mine),
+			"Esc gives no other block the keys"
+		);
+		assert_eq!(app.session.focus_id(), Some(id), "Esc stays on the block");
+		assert!(focused(&mut app), "the page takes the keys back");
 	}
 
 	#[test]
