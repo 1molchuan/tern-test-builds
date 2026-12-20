@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Breaking Changes
+
+#### Plugins
+
+- The SDK moved into stencil-hq/tern under `sdk/` (stencil-hq/tern-sdk is archived): install examples from `github.com/stencil-hq/tern/sdk/plugins/examples/…`; the Go module is `github.com/stencil-hq/tern/sdk/go/tern`
+
 ### Added
 
 - **Session films**: turn a local `tern record` session into a video with `tern film DIR`, or direct a Lua film with camera moves, lifted controls and music. Preview and export from the DevTools Recorder, or render stills and contact sheets from the command line. Recordings can include private terminal output and typed text; review the result before sharing it

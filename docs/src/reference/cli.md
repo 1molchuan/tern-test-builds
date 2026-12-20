@@ -170,7 +170,7 @@ no configuration directory.
 ```sh
 tern plugin install ./my-plugin
 tern plugin install github.com/me/tern-k8s
-tern plugin install github.com/stencil-hq/tern-sdk/plugins/examples/jsonx
+tern plugin install github.com/stencil-hq/tern/sdk/plugins/examples/jsonx
 tern plugin install https://example.com/me/tern-k8s.git --force
 ```
 

@@ -60,7 +60,7 @@ tern plugin install SRC [--force]
 | --- | --- |
 | Starts with `https://`, `git@` or `ssh://` | A git URL, cloned as written. |
 | Starts with `http://` | A git URL, cloned as written, with a warning: a plugin runs with your access, and anyone on the network can alter what plain HTTP fetches. Prefer `https://`. |
-| Starts with `github.com/` | `github.com/OWNER/REPO`, cloned from `https://github.com/OWNER/REPO`; anything after `REPO` is the package's directory in it (`github.com/stencil-hq/tern-sdk/plugins/examples/jsonx`). |
+| Starts with `github.com/` | `github.com/OWNER/REPO`, cloned from `https://github.com/OWNER/REPO`; anything after `REPO` is the package's directory in it (`github.com/stencil-hq/tern/sdk/plugins/examples/jsonx`). |
 | Anything else | A directory, relative to the current directory. |
 
 A git source is cloned shallowly (`--depth 1`) from the default branch into
@@ -81,8 +81,8 @@ repository, the package's directory in it and the full commit id in
 
 ```json
 {
-  "url": "https://github.com/stencil-hq/tern-sdk",
-  "path": "plugins/examples/jsonx",
+  "url": "https://github.com/stencil-hq/tern",
+  "path": "sdk/plugins/examples/jsonx",
   "commit": "<full commit id>"
 }
 ```
