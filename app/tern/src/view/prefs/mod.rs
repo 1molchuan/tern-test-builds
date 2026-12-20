@@ -487,7 +487,7 @@ pub struct TernPrefsModel {
 	/// Plugin key bindings `(chord, command)`.
 	pub(super) plugin_binds: Vec<(String, String)>,
 	/// Registered commands, including those unavailable in the current pane.
-	pub(super) plugin_commands: Vec<crate::plugins::Command>,
+	pub(super) plugin_commands: keyboard::PluginCommands,
 	/// Whether Live Activity push is offered.
 	pub(super) push_live_offered: bool,
 	/// Push status line for phone Agents page.
@@ -1164,7 +1164,12 @@ fn sync_from_app(app: &mut Tern, force_git: bool) {
 	m.plugin_catalog_version = app.session.plugin.version;
 	if m.plugin_window_version != app.plugins.version() {
 		m.plugin_window_version = app.plugins.version();
-		m.plugin_commands = app.plugins.commands().to_vec();
+		m.plugin_commands = app
+			.plugins
+			.commands()
+			.iter()
+			.map(|cmd| (Rc::from(cmd.action.as_str()), cmd.clone()))
+			.collect();
 		m.plugin_binds = app.plugins.binds().to_vec();
 	}
 	#[cfg(desktop)]

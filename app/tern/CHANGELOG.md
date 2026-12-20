@@ -14,7 +14,6 @@ versions (`src/changelog.rs`).
 ## Unreleased
 
 ### Added
-- Settings › Keyboard lists plugin commands by name and group, searches their descriptions and resets their shortcuts to the plugin defaults
 
 - **Session films**: turn a local `tern record` session into a video with `tern film DIR`, or direct a Lua film with camera moves, lifted controls and music. Preview and export from the DevTools Recorder, or render stills and contact sheets from the command line. Recordings can include private terminal output and typed text; review the result before sharing it
 - **Plugin charts**: bar charts can compare several series side by side or stacked, and bars, lines and areas can use a logarithmic value axis
@@ -27,6 +26,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Go SDK: wrap a long transcript in `tern.Memo` so typing in an editor below it stays responsive instead of rebuilding every message
+- Settings › Keyboard lists commands under their plugin or group and lets you search by title, description or ID
 
 ### Changed
 
@@ -39,6 +39,7 @@ versions (`src/changelog.rs`).
 - Chats and terminals could stop showing new output until Tern restarted when other programs were running outside the window's tabs
 - Opening a file from the file manager could open an extra Tern window with a shell on Linux, or a second tab when the file was already open
 - Pressing F13–F20 did nothing in programs running in the terminal
+- In Settings › Keyboard, plugin shortcuts could look edited before you changed them, and Reset didn't restore the plugin's keys
 - The first column of a Markdown table could show through a dialog or sheet over the conversation
 - Plugin annotation badges on the same line covered each other, leaving only the top one readable and clickable
 - `tern web serve` could stop accepting new browser connections while other clients sent their requests very slowly

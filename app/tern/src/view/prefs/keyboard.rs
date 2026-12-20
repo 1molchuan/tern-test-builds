@@ -80,6 +80,9 @@ struct Chord {
 	binds: Vec<(Vec<Shortcut>, Action)>,
 }
 
+/// Commands by keymap name, shared by the shortcut rows and the rebind toast.
+pub(super) type PluginCommands = BTreeMap<Rc<str>, crate::plugins::Command>;
+
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Topic {
 	Builtin(usize),
@@ -209,7 +212,7 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		);
 	}
 	pane_actions(doc, prefs, model);
-	let rows = rows(&model.settings, &model.plugin_commands);
+	let rows = rows(&model.settings, &model.plugin_commands, &model.plugin_binds);
 	for mine in rows.chunk_by(|a, b| a.topic == b.topic) {
 		let title = match &mine[0].topic {
 			Topic::Plugin(group) => Cow::Borrowed(group.as_str()),
@@ -663,13 +666,9 @@ const fn workplane() -> bool {
 
 /// Every row, by topic and order: every action bound now or by default,
 /// and every palette command.
-fn rows(settings: &Settings, plugins: &[crate::plugins::Command]) -> Vec<Rc<Row>> {
+fn rows(settings: &Settings, plugins: &PluginCommands, binds: &[(String, String)]) -> Vec<Rc<Row>> {
 	let keymap = keymap::current();
-	let defaults = Keymap::defaults(settings);
-	let registered: stencil_hash::HashMap<_, _> = plugins
-		.iter()
-		.map(|cmd| (cmd.action.as_str(), cmd))
-		.collect();
+	let defaults = Keymap::defaults(settings, binds);
 	let mut all: Vec<&Action> = Vec::new();
 	let mut seen = ByAction::<()>::default();
 	let commands: Vec<Action> = Command::ALL
@@ -680,11 +679,7 @@ fn rows(settings: &Settings, plugins: &[crate::plugins::Command]) -> Vec<Rc<Row>
 		.chain(keymap::BoardChord::ALL.map(Action::Board))
 		.chain(keymap::CanvasChord::all().into_iter().map(Action::Canvas))
 		.chain(keymap::DisasmChord::ALL.map(Action::Disasm))
-		.chain(
-			plugins
-				.iter()
-				.map(|cmd| Action::Plugin(Rc::from(cmd.action.as_str()))),
-		)
+		.chain(plugins.keys().cloned().map(Action::Plugin))
 		.collect();
 	let bound = keymap.binds().iter().chain(defaults.binds());
 	for action in bound.flat_map(|(_, actions)| actions).chain(&commands) {
@@ -735,24 +730,23 @@ fn rows(settings: &Settings, plugins: &[crate::plugins::Command]) -> Vec<Rc<Row>
 				binds: vec![(keys.to_vec(), action.clone())],
 			})
 			.collect();
-		let (topic, order, label, hint) = if let Action::Plugin(name) = action
-			&& let Some(cmd) = registered.get(name.as_ref())
-		{
+		let plugin = plugin_command(action, plugins);
+		let (topic, order, hint) = if let Some(cmd) = plugin {
 			let hint = cmd
 				.description
 				.as_ref()
 				.filter(|s| !s.is_empty())
 				.cloned()
 				.unwrap_or_else(|| hint(action));
-			(Topic::Plugin(cmd.group.clone()), 0, cmd.title.clone(), hint)
+			(Topic::Plugin(cmd.group.clone()), 0, hint)
 		} else {
 			let (topic, order) = place(action);
-			(Topic::Builtin(topic), order, label(action), hint(action))
+			(Topic::Builtin(topic), order, hint(action))
 		};
 		rows.push(Row {
 			topic,
 			order,
-			label,
+			label: label(action, plugin),
 			hint,
 			target: Target::One(action.clone()),
 			chords,
@@ -917,14 +911,7 @@ fn add(
 	let mut taken: Vec<String> = Vec::new();
 	for (keys, action) in &binds {
 		for other in keymap::bind(&mut model.settings, keys, action) {
-			let name = match &other {
-				Action::Plugin(id) => model
-					.plugin_commands
-					.iter()
-					.find(|cmd| cmd.action == id.as_ref())
-					.map_or_else(|| label(&other), |cmd| cmd.title.clone()),
-				_ => label(&other),
-			};
+			let name = label(&other, plugin_command(&other, &model.plugin_commands));
 			if !taken.contains(&name) {
 				taken.push(name);
 			}
@@ -1009,7 +996,8 @@ fn reset(doc: &mut Document, model: &mut TernPrefsModel, row: &Rc<Row>) {
 	match &row.target {
 		Target::One(action) => keymap::reset(settings, action),
 		Target::Tabs => {
-			let (now, defaults) = (keymap::current(), Keymap::defaults(settings));
+			let now = keymap::current();
+			let defaults = Keymap::defaults(settings, &model.plugin_binds);
 			let mut tabs: Vec<&Action> = Vec::new();
 			for action in now
 				.binds()
@@ -1091,8 +1079,18 @@ fn words(id: &str) -> String {
 		.map_or_default(|c| c.to_uppercase().chain(chars).collect())
 }
 
-/// The row's name.
-fn label(action: &Action) -> String {
+fn plugin_command<'a>(
+	action: &Action,
+	plugins: &'a PluginCommands,
+) -> Option<&'a crate::plugins::Command> {
+	match action {
+		Action::Plugin(name) => plugins.get(name),
+		_ => None,
+	}
+}
+
+/// The row's name, also used when another command takes its shortcut.
+fn label(action: &Action, plugin: Option<&crate::plugins::Command>) -> String {
 	let way = |d: &Dir| match d {
 		Dir::Left => tr!("prefs.keyboard.direction_left"),
 		Dir::Right => tr!("prefs.keyboard.direction_right"),
@@ -1132,7 +1130,7 @@ fn label(action: &Action) -> String {
 		Action::Board(chord) => chord.label().trim_end_matches('…').to_owned(),
 		Action::Canvas(chord) => chord.label().trim_end_matches('…').to_owned(),
 		Action::Disasm(chord) => chord.label().trim_end_matches('…').to_owned(),
-		Action::Plugin(name) => name.to_string(),
+		Action::Plugin(name) => plugin.map_or_else(|| name.to_string(), |cmd| cmd.title.clone()),
 	}
 }
 
@@ -1339,7 +1337,7 @@ mod tests {
 
 	#[test]
 	fn numbered_tabs_share_a_row_and_every_command_has_one() {
-		let rows = rows(&Settings::default(), &[]);
+		let rows = rows(&Settings::default(), &super::PluginCommands::new(), &[]);
 		#[cfg_attr(
 			not(target_os = "macos"),
 			expect(clippy::needless_collect, reason = "macOS indexes the rows below")
@@ -1400,8 +1398,9 @@ mod tests {
 		};
 		let bindings = [("ctrl+alt+shift+f8".into(), plugin.action.clone())];
 		let action = Action::Plugin(plugin.action.as_str().into());
+		let commands = super::PluginCommands::from([(plugin.action.as_str().into(), plugin)]);
 		let row = |settings: &Settings| {
-			rows(settings, std::slice::from_ref(&plugin))
+			rows(settings, &commands, &bindings)
 				.into_iter()
 				.find(|row| matches!(&row.target, Target::One(a) if a == &action))
 				.expect("registered command")

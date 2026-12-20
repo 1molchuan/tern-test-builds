@@ -1283,14 +1283,11 @@ fn text_field(ui: &mut UiDoc, slot: NodeId, c: Props<'_>, label: &str, editing: 
 /// A shortcut row's keycaps (kit `.pf-key`).
 fn keys(ui: &mut UiDoc, row: NodeId, slot: NodeId, c: Props<'_>) {
 	prefs::key_row(ui, row);
-	let platform = c.flag("platform");
 	for chord in c.arr("keys") {
 		let group = prefs::chord_frame(ui, row, slot);
 		for key in chord.as_array().map_or_default(Vec::as_slice) {
 			if let Some(k) = key.as_str() {
-				let label =
-					super::chips::pc_modifier(k, platform).map_or_else(|| keycap(k), str::to_owned);
-				Kbd::default().key(label).mount_in(ui, group);
+				Kbd::default().key(keycap(k)).mount_in(ui, group);
 			}
 		}
 	}

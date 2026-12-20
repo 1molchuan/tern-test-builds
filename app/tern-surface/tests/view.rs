@@ -12273,28 +12273,6 @@ fn a_ring_parts_start_eases_with_its_length() {
 }
 
 #[test]
-fn plugins_can_use_the_keyboard_pages_modifiers_without_changing_literal_chords() {
-	let mut pane = Pane::new();
-	let keys = json!(["ctrl", "option", "shift", "d"]);
-	pane.main(&[
-		json!({"id":"old","k":"kbd","p":{"keys":keys}}),
-		json!({"id":"native","k":"kbd","p":{"keys":keys,"platform":true}}),
-		json!({"id":"pf","k":"prefs","p":{"page":"a","pages":[{"id":"a","label":"A"}],
-			"sections":[{"id":"shortcuts","rows":[{"id":"open","label":"Open",
-				"control":{"k":"keys","keys":[keys],"platform":true}}]}]}}),
-	]);
-	let text = |id| pane.app.ui.text_content(pane.el(id).expect("drawn"));
-	assert_eq!(text("old"), "⌃⌥⇧D");
-	let pc = cfg!(any(windows, target_os = "linux"));
-	let expected = if pc { "CtrlAlt⇧D" } else { "⌃⌥⇧D" };
-	assert_eq!(text("native"), expected);
-	assert!(text("pf").contains(expected));
-	if pc {
-		assert_eq!(pane.attr("native", "aria-label").as_deref(), Some("Control Alt Shift D"));
-	}
-}
-
-#[test]
 fn a_keycap_returns_to_its_chord_after_the_phones_substitute_glyph() {
 	let mut pane = Pane::new();
 	let chord = json!({"keys": ["ctrl", "o"], "actions": {"click": "send"}});

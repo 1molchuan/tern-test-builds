@@ -22,23 +22,6 @@ use crate::{
 	view::{Cx, Mounted, Pass},
 };
 
-/// `kbd` and `prefs` normally use the same glyphs on every platform.
-/// Opted-in plugins name modifiers as in Settings › Keyboard instead.
-pub(super) fn pc_modifier(key: &str, platform: bool) -> Option<&'static str> {
-	if !platform || !cfg!(any(windows, target_os = "linux")) {
-		return None;
-	}
-	match key.to_ascii_lowercase().as_str() {
-		"control" | "ctrl" => Some("Ctrl"),
-		"alt" | "opt" | "option" => Some("Alt"),
-		"shift" => Some("Shift"),
-		"cmd" | "command" | "meta" | "win" | "super" => {
-			Some(if cfg!(windows) { "Win" } else { "Super" })
-		},
-		_ => None,
-	}
-}
-
 /// Builds or patches a chip kind.
 pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let p = Props(node.props());
@@ -57,7 +40,6 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 				.iter()
 				.filter_map(serde_json::Value::as_str)
 				.collect();
-			let platform = p.flag("platform") && cfg!(any(windows, target_os = "linux"));
 			// A phone has no keys to press: a keycap that is a button (omp's
 			// Send) shows what it does, one that only names a key hides.
 			let tap = p.obj("actions").and_then(|a| a.str("click")).is_some();
@@ -84,29 +66,12 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 					set_icon(ui, m.el, None);
 					ui.attach_component::<Kbds>(m.el, Kbds::default());
 				}
-				let caps = if platform {
-					let labels: Vec<_> = keys
-						.iter()
-						.map(|k| {
-							pc_modifier(k, platform).map_or_else(
-								|| std::borrow::Cow::Owned(stencil_kit::keycap(k)),
-								std::borrow::Cow::Borrowed,
-							)
-						})
-						.collect();
-					Kbds::default().keys(&labels)
-				} else {
-					Kbds::default().named_keys(&keys)
-				};
-				ui.patch_component::<Kbds>(m.el, caps);
+				ui.patch_component::<Kbds>(m.el, Kbds::default().named_keys(&keys));
 			}
 			if p.str("aria").is_none() {
 				let spoken = keys
 					.iter()
-					.map(|k| match pc_modifier(k, platform) {
-						Some(name @ ("Alt" | "Super" | "Win")) => name.to_owned(),
-						_ => spoken_key(k),
-					})
+					.map(|k| spoken_key(k))
 					.collect::<Vec<_>>()
 					.join(" ");
 				// The phone's button says what it does: its title's words
