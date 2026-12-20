@@ -221,6 +221,81 @@ fn live_credit_travels_with_output_only_to_windows_that_parse_it() {
 	assert!(*credit > 0);
 }
 
+#[cfg(desktop)]
+#[test]
+fn unplaced_panes_do_not_stall_a_windows_chat_surface() {
+	let (_, notes) = channel().unwrap();
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	for pane in 1..=4 {
+		fed_pane(&mut daemon, pane, "");
+	}
+	let rx = hello_at(&mut daemon, 1, wire::VERSION);
+	let (window, requests) = crate::daemon::client::recording(wire::VERSION, None);
+	let exchange = |daemon: &mut Daemon| {
+		loop {
+			for reply in received(&rx) {
+				window.hear(reply);
+			}
+			let batch = std::mem::take(&mut *requests.lock());
+			if batch.is_empty() {
+				break;
+			}
+			for request in batch {
+				daemon.request(1, request);
+			}
+		}
+	};
+	window.surfaces(stencil_term::SurfaceEnv { enabled: true, ..Default::default() });
+	window.prioritize(&[1], 1);
+	exchange(&mut daemon);
+	let mut chat = window.take_terminal(1, surface_config()).unwrap();
+	written(&mut daemon, 1, &chat_surface(1));
+	exchange(&mut daemon);
+	chat.pump();
+	exchange(&mut daemon);
+	assert!(
+		chat
+			.screen()
+			.surfaces()
+			.live()
+			.unwrap()
+			.doc()
+			.get("p0")
+			.is_some()
+	);
+
+	// The daemon also listed programs outside this window's layout. No
+	// terminal in the session can parse their output or repay its credit.
+	let mut burst = Vec::from(b"\x1b]6;".as_slice());
+	burst.resize(48 << 10, b'x');
+	burst.push(b'\x07');
+	for _ in 0..64 {
+		for pane in 2..=4 {
+			written(&mut daemon, pane, &burst);
+		}
+		exchange(&mut daemon);
+	}
+	let answer = "x".repeat(52 << 10);
+	let frame = serde_json::json!({"sf":"s1", "s":2,"ops":[
+		["add", "reply", "main", null, {"id":"reply", "k":"text", "p":{"text":answer}}]
+	]});
+	written(&mut daemon, 1, format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+	exchange(&mut daemon);
+	chat.pump();
+	let has_reply = |term: &Terminal| {
+		term
+			.screen()
+			.surfaces()
+			.live()
+			.unwrap()
+			.doc()
+			.get("reply")
+			.is_some()
+	};
+	assert!(has_reply(&daemon.panes[&1].term));
+	assert!(has_reply(&chat), "the same window should receive the new reply");
+}
+
 #[test]
 fn metered_mirror_recovers_on_the_same_connection_after_replay_and_eviction() {
 	let (_, notes) = channel().unwrap();
