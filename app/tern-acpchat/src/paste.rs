@@ -11,11 +11,6 @@
 //! the editor isn't focused — is announced as OSC 5522 packets: `status=OK`,
 //! one `DATA` with `mime=.` listing the MIME types (`text/plain`,
 //! `image/png`, `text/uri-list`), `DONE`, each a one-time password attached.
-//! They arrive as `Input::Clipboard(payload)`; every one goes to
-//! [`Paste::feed`], whose [`PasteStep::Write`] answers go back through
-//! `write_raw` (the read request for the chosen type), and whose
-//! [`PasteStep::Image`] / [`PasteStep::Text`] are the pasted content. Before
-//! quitting, the app writes [`Paste::stop`]'s bytes (`CSI ? 5522 l`).
 
 use std::fmt::Write as _;
 
@@ -37,8 +32,7 @@ const EVENT_NAME: &str = "UGFzdGUgZXZlbnQ=";
 pub enum PasteStep {
 	/// Write these bytes to the terminal (`Session::write_raw`).
 	Write(Vec<u8>),
-	/// A pasted image: attach it to the composer.
-	Image(Attachment),
+	Attach(Attachment),
 	/// Pasted text (newlines normalized to `\n`): insert it at the caret.
 	Text(String),
 }
@@ -61,7 +55,7 @@ enum State {
 		primary: bool,
 	},
 	/// Reading the chosen type.
-	Reading { key: String, kind: FileType, data: Vec<u8> },
+	Reading { key: String, kind: Option<FileType>, data: Vec<u8> },
 }
 
 /// The OSC 5522 paste-event state machine.
@@ -173,7 +167,14 @@ impl Paste {
 		match std::mem::take(&mut self.state) {
 			State::Idle => Vec::new(),
 			State::Listing { mimes, dot, pw, primary } => {
-				let Some((key, kind)) = chat_offer(mimes.iter().map(String::as_str)) else {
+				let offered = mimes.iter().map(String::as_str);
+				let files = offered
+					.clone()
+					.find(|key| stencil_filetype::mime::is(key, stencil_filetype::mime::TEXT_URI_LIST));
+				let Some((key, kind)) = files
+					.map(|key| (key, None))
+					.or_else(|| chat_offer(offered).map(|(key, kind)| (key, Some(kind))))
+				else {
 					tracing::debug!(?mimes, "the paste holds no text or image");
 					return Vec::new();
 				};
@@ -198,6 +199,9 @@ impl Paste {
 					tracing::debug!(key, "the paste was empty");
 					return Vec::new();
 				}
+				let Some(kind) = kind else {
+					return files(&String::from_utf8_lossy(&data));
+				};
 				if kind == FileType::PlainText {
 					let text = String::from_utf8_lossy(&data)
 						.replace("\r\n", "\n")
@@ -205,7 +209,7 @@ impl Paste {
 					return vec![PasteStep::Text(text)];
 				}
 				let mime = sniff_picture(&data).unwrap_or(kind).mime().to_owned();
-				vec![PasteStep::Image(Attachment::new(data, mime))]
+				vec![PasteStep::Attach(Attachment::new(data, mime))]
 			},
 		}
 	}
@@ -217,9 +221,55 @@ fn decode_text(encoded: impl AsRef<[u8]>) -> Option<String> {
 	String::from_utf8(bytes).ok()
 }
 
+fn files(list: &str) -> Vec<PasteStep> {
+	let mut steps = Vec::new();
+	let mut rest = Vec::new();
+	for uri in list
+		.lines()
+		.map(str::trim)
+		.filter(|s| !s.is_empty() && !s.starts_with('#'))
+	{
+		let Some(path) = crate::transcript::local_path(uri) else {
+			rest.push(uri.to_owned());
+			continue;
+		};
+		if let Some(media) = Attachment::media(path.as_ref()) {
+			steps.push(PasteStep::Attach(media));
+		} else {
+			rest.push(format!("'{}'", path.replace('\'', "'\\''")));
+		}
+	}
+	if !rest.is_empty() {
+		steps.push(PasteStep::Text(rest.join(" ")));
+	}
+	steps
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn copied_media_prefers_the_file_list_and_preserves_other_entries() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("clip #1.mp4");
+		std::fs::write(&path, b"clip").unwrap();
+		let uri = stencil_os::path::file_url(&path).unwrap();
+		let mut paste = Paste::new();
+		let key = STANDARD.encode("text/uri-list");
+		let types = STANDARD.encode("text/plain text/uri-list");
+		paste.feed(b"type=read:status=OK");
+		paste.feed(format!("type=read:status=DATA:mime=Lg==;{types}").as_bytes());
+		assert_eq!(paste.feed(b"type=read:status=DONE"), [PasteStep::Write(
+			format!("\x1b]5522;type=read;{key}\x07").into_bytes()
+		)]);
+		let list = STANDARD.encode(format!("# files\r\n{uri}\r\nhttps://example.org/\r\n"));
+		paste.feed(format!("type=read:status=DATA:mime={key};{list}").as_bytes());
+		assert_eq!(paste.feed(b"type=read:status=DONE"), [
+			PasteStep::Attach(Attachment::Media { path, kind: FileType::Mp4 }),
+			PasteStep::Text("https://example.org/".into()),
+		]);
+	}
 
 	#[test]
 	fn an_offered_alias_is_read_verbatim_but_pasted_bytes_determine_the_encoding() {
@@ -232,7 +282,7 @@ mod tests {
 		)]);
 		let gif = b"GIF89a\x01\0\x01\0";
 		paste.feed(format!("type=read:status=DATA:mime={key};{}", STANDARD.encode(gif)).as_bytes());
-		assert_eq!(paste.feed(b"type=read:status=DONE"), [PasteStep::Image(Attachment::new(
+		assert_eq!(paste.feed(b"type=read:status=DONE"), [PasteStep::Attach(Attachment::new(
 			gif.to_vec(),
 			FileType::Gif.mime().to_owned(),
 		))]);
@@ -269,7 +319,7 @@ mod tests {
 			.iter()
 			.flat_map(|p| paste.feed(p.as_bytes()))
 			.collect();
-		assert_eq!(steps, [PasteStep::Image(Attachment::new(
+		assert_eq!(steps, [PasteStep::Attach(Attachment::new(
 			b"\x89PNG".to_vec(),
 			"image/png".into()
 		))]);

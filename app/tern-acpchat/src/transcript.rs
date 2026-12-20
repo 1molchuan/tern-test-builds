@@ -1422,6 +1422,7 @@ impl Transcript {
 					tracing::warn!(mime = image.mime_type, "replayed image isn't base64");
 				}
 			},
+			acp::ContentBlock::Audio(audio) => attachment = Some(Attachment::of_audio(&audio)),
 			acp::ContentBlock::ResourceLink(link) => attachment = Some(Attachment::of_link(&link)),
 			acp::ContentBlock::Resource(res) => attachment = Attachment::of_resource(&res.resource),
 			_ => return,
@@ -1759,14 +1760,19 @@ fn plan_file(uri: &str) -> Option<String> {
 }
 
 /// The absolute path a local `file://` URI names (`%XX` escapes decoded).
-fn local_path(uri: &str) -> Option<String> {
+pub fn local_path(uri: &str) -> Option<String> {
 	let rest = uri.strip_prefix("file://")?;
 	let rest = rest.strip_prefix("localhost").unwrap_or(rest);
 	let path = rest.split(['?', '#']).next().unwrap_or(rest);
 	if !path.starts_with('/') {
 		return None;
 	}
-	Some(stencil_encoding::percent::decode_str(path)?.into_owned())
+	let path = stencil_encoding::percent::decode_str(path)?;
+	#[cfg(windows)]
+	if path.as_bytes().get(2..4) == Some(b":/") {
+		return Some(path[1..].to_owned());
+	}
+	Some(path.into_owned())
 }
 
 /// The assistant messages of `turns` (turn entries, steer segments

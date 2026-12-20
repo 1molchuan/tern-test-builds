@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### omp & agent chats
+
+- Drop or paste audio, video, and PDF files into agent chats to send them as attachments or links, depending on what the agent supports
+
 ## 1.0.1
 
 ### Breaking Changes

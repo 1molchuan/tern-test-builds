@@ -5,21 +5,26 @@
 use std::{
 	collections::HashSet,
 	fs,
+	io::Read,
 	path::{Path, PathBuf},
 };
 
 use stencil_acp::acp::{
-	self, ContentBlock, EmbeddedResource, EmbeddedResourceResource, ImageContent, ResourceLink,
-	TextContent, TextResourceContents,
+	self, AudioContent, BlobResourceContents, ContentBlock, EmbeddedResource,
+	EmbeddedResourceResource, ImageContent, ResourceLink, TextContent, TextResourceContents,
 };
 use stencil_encoding::base64::{Engine as _, STANDARD};
-use stencil_filetype::FileType;
+use stencil_filetype::{Class, FileType};
 use stencil_image::Format;
 
-use crate::composer::Attachment;
+use crate::{
+	composer::{Attachment, media_kind},
+	model,
+};
 
 /// The largest `@file` embedded as a text resource; bigger ones are linked.
 const EMBED_MAX: u64 = 256 * 1024;
+const AUDIO_MAX: u64 = 8 * 1024 * 1024;
 
 /// A prompt's blocks and what happened to its images.
 #[derive(Clone, Debug)]
@@ -30,6 +35,53 @@ pub struct Prompt {
 	pub images:  Vec<Option<String>>,
 	/// The images found but left out: the agent doesn't take images.
 	pub dropped: usize,
+	pub media:   Vec<model::Attachment>,
+}
+
+impl Prompt {
+	fn media(
+		&mut self,
+		path: &Path,
+		kind: FileType,
+		relative: Option<&Path>,
+		caps: &acp::PromptCapabilities,
+	) {
+		let Some(uri) = stencil_os::path::file_url(path) else {
+			return;
+		};
+		if self.media.iter().any(|item| item.uri == uri) {
+			return;
+		}
+		let mime = kind.mime();
+		let name = match relative {
+			Some(name) => name.to_string_lossy().replace('\\', "/"),
+			None => path
+				.file_name()
+				.unwrap_or_default()
+				.to_string_lossy()
+				.into_owned(),
+		};
+		let audio = caps.audio && kind.class() == Class::Audio;
+		let size = file_size(path);
+		let limit = if audio { AUDIO_MAX } else { EMBED_MAX };
+		let data = (audio || caps.embedded_context)
+			.then(|| read_bounded(path, size?, limit))
+			.flatten()
+			.map(|bytes| STANDARD.encode(bytes));
+		let block = match data {
+			Some(data) if audio => ContentBlock::Audio(AudioContent::new(data, mime)),
+			Some(data) => ContentBlock::Resource(EmbeddedResource::new(
+				EmbeddedResourceResource::BlobResourceContents(
+					BlobResourceContents::new(data, &uri).mime_type(mime),
+				),
+			)),
+			None => ContentBlock::ResourceLink(ResourceLink::new(&name, &uri).mime_type(mime)),
+		};
+		self.blocks.push(block);
+		self
+			.media
+			.push(model::Attachment { name, uri, mime: Some(mime.to_owned()), size });
+	}
 }
 
 /// The blocks for draft `text` typed in `cwd` with pasted `attachments`.
@@ -52,7 +104,7 @@ pub fn build(
 	caps: &acp::PromptCapabilities,
 ) -> Prompt {
 	let images_ok = caps.image;
-	let mut prompt = Prompt { blocks: Vec::new(), images: Vec::new(), dropped: 0 };
+	let mut prompt = Prompt { blocks: Vec::new(), images: Vec::new(), dropped: 0, media: Vec::new() };
 	if !text.trim().is_empty() {
 		prompt
 			.blocks
@@ -75,6 +127,13 @@ pub fn build(
 			if name.is_empty() || !links.insert(abs.clone()) {
 				continue;
 			}
+			if let Some(kind) = FileType::from_path(&abs)
+				&& media_kind(kind).is_some()
+				&& abs.is_file()
+			{
+				prompt.media(&abs, kind, Some(name), caps);
+				continue;
+			}
 			let Some(uri) = stencil_os::path::file_url(&abs) else {
 				continue;
 			};
@@ -88,10 +147,12 @@ pub fn build(
 				ContentBlock::ResourceLink(ResourceLink::new(name, uri))
 			};
 			prompt.blocks.push(block);
-		} else if let Some(image) = image_path(&word)
-			&& !paths.contains(&image)
-		{
-			paths.push(image);
+		} else if let Some(file) = file_path(&word) {
+			if media_kind(file.1).is_some() {
+				prompt.media(&file.0, file.1, None, caps);
+			} else if !paths.contains(&file) {
+				paths.push(file);
+			}
 		}
 	}
 	let typed = paths.iter().filter_map(|(path, kind)| {
@@ -107,32 +168,43 @@ pub fn build(
 			},
 		}
 	});
-	for Attachment { data, mime, preview } in typed.chain(attachments) {
-		if images_ok {
-			let image = ImageContent::new(STANDARD.encode(data), mime);
-			prompt.blocks.push(ContentBlock::Image(image));
-			prompt.images.push(preview.map(|p| p.blob));
-		} else {
-			prompt.dropped += 1;
+	for attachment in typed.chain(attachments) {
+		match attachment {
+			Attachment::Image { data, mime, preview } if images_ok => {
+				let image = ImageContent::new(STANDARD.encode(data), mime);
+				prompt.blocks.push(ContentBlock::Image(image));
+				prompt.images.push(preview.map(|p| p.blob));
+			},
+			Attachment::Image { .. } => prompt.dropped += 1,
+			Attachment::Media { path, kind } => {
+				prompt.media(&path, kind, None, caps);
+			},
 		}
 	}
 	prompt
 }
 
-/// `path`'s text when it is a regular UTF-8 file of at most [`EMBED_MAX`]
-/// bytes.
-fn embeddable(path: &Path) -> Option<String> {
+fn file_size(path: &Path) -> Option<u64> {
 	let meta = fs::metadata(path).ok()?;
-	if !meta.is_file() || meta.len() > EMBED_MAX {
+	meta.is_file().then_some(meta.len())
+}
+
+fn read_bounded(path: &Path, size: u64, limit: u64) -> Option<Vec<u8>> {
+	if size > limit {
 		return None;
 	}
-	match fs::read(path) {
-		Ok(data) => String::from_utf8(data).ok(),
+	let mut data = Vec::new();
+	match fs::File::open(path).and_then(|file| file.take(limit + 1).read_to_end(&mut data)) {
+		Ok(n) => (n as u64 <= limit).then_some(data),
 		Err(error) => {
 			tracing::debug!(%error, path = %path.display(), "a mentioned file is unreadable");
 			None
 		},
 	}
+}
+
+fn embeddable(path: &Path) -> Option<String> {
+	String::from_utf8(read_bounded(path, file_size(path)?, EMBED_MAX)?).ok()
 }
 
 /// The MIME type of embedded UTF-8 text; don't advertise a binary format
@@ -216,8 +288,24 @@ fn word(s: &str) -> Option<(String, usize)> {
 	Some((out, s.len()))
 }
 
-/// `word` as an existing absolute image file, trailing punctuation allowed.
-fn image_path(word: &str) -> Option<(PathBuf, FileType)> {
+pub fn media_paths(text: &str) -> Option<Vec<Attachment>> {
+	let mut rest = text.trim();
+	if !rest.starts_with(['/', '\\', '\'', '"']) && !drive(rest) {
+		return None;
+	}
+	let mut files = Vec::new();
+	while !rest.is_empty() {
+		let (path, len) = word(rest)?;
+		files.push(
+			Attachment::media(Path::new(&path))
+				.or_else(|| Attachment::media(Path::new(&rest[..len])))?,
+		);
+		rest = rest[len..].trim_start();
+	}
+	Some(files)
+}
+
+fn file_path(word: &str) -> Option<(PathBuf, FileType)> {
 	let trimmed = word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
 	std::iter::once(word)
 		.chain((trimmed != word).then_some(trimmed))
@@ -227,7 +315,8 @@ fn image_path(word: &str) -> Option<(PathBuf, FileType)> {
 				return None;
 			}
 			let kind = FileType::from_path(path)?;
-			(Format::from_file_type(kind).is_some() && path.is_file()).then(|| (path.to_owned(), kind))
+			((Format::from_file_type(kind).is_some() || media_kind(kind).is_some()) && path.is_file())
+				.then(|| (path.to_owned(), kind))
 		})
 }
 
@@ -240,6 +329,54 @@ mod tests {
 			ContentBlock::Image(image) => Some((&image.data, &image.mime_type)),
 			_ => None,
 		}
+	}
+
+	#[test]
+	fn media_uses_native_audio_then_bounded_blobs_or_links() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = dir.path();
+		let video = root.join("clip 1.mp4");
+		fs::write(&video, [0xff, 0]).unwrap();
+		fs::write(root.join("voice.mp3"), b"ID3").unwrap();
+		fs::write(root.join("brief.pdf"), b"%PDF").unwrap();
+		fs::File::create(root.join("large.pdf"))
+			.unwrap()
+			.set_len(EMBED_MAX + 1)
+			.unwrap();
+		let text = format!("@voice.mp3 @brief.pdf '{}' @large.pdf", video.display());
+		let caps = acp::PromptCapabilities::new()
+			.audio(true)
+			.embedded_context(true);
+		let prompt = build(&text, root, Vec::new(), &caps);
+		assert!(matches!(&prompt.blocks[1], ContentBlock::Audio(a)
+			if a.mime_type == "audio/mpeg" && a.data == "SUQz"));
+		for (block, mime, data) in [
+			(&prompt.blocks[2], "application/pdf", "JVBERg=="),
+			(&prompt.blocks[3], "video/mp4", "/wA="),
+		] {
+			assert!(matches!(block, ContentBlock::Resource(res)
+				if matches!(&res.resource, EmbeddedResourceResource::BlobResourceContents(b)
+					if b.mime_type.as_deref() == Some(mime) && b.blob == data)));
+		}
+		assert!(
+			matches!(&prompt.blocks[4], ContentBlock::ResourceLink(link) if link.name == "large.pdf")
+		);
+		let links = build(&text, root, Vec::new(), &acp::PromptCapabilities::new());
+		assert_eq!(links.media.len(), 4);
+		for (block, chip) in links.blocks[1..].iter().zip(&links.media) {
+			let ContentBlock::ResourceLink(link) = block else {
+				panic!("expected a link")
+			};
+			assert_eq!((&link.name, &link.uri, &link.mime_type), (&chip.name, &chip.uri, &chip.mime));
+		}
+		let blobs = build(
+			"@voice.mp3",
+			root,
+			Vec::new(),
+			&acp::PromptCapabilities::new().embedded_context(true),
+		);
+		assert!(matches!(&blobs.blocks[1], ContentBlock::Resource(res)
+			if matches!(&res.resource, EmbeddedResourceResource::BlobResourceContents(b) if b.blob == "SUQz")));
 	}
 
 	#[test]

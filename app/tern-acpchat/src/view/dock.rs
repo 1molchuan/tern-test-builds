@@ -17,7 +17,7 @@ use tern_sdk::{
 };
 
 use crate::{
-	composer::{Attachment, Composer},
+	composer::{Attachment, Composer, media_kind},
 	msg::Msg,
 	transcript::{Cost, Observed, Transcript},
 	view::{self, compact},
@@ -469,7 +469,7 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 				attachments
 					.iter()
 					.enumerate()
-					.map(|(i, a)| image_chip(i, a)),
+					.map(|(i, a)| attachment_chip(i, a)),
 			),
 	);
 	let mut editor = ui::editor()
@@ -500,14 +500,35 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 
 /// An ordinary image node opens Tern's image viewer on click. Removal is
 /// a separate target in the chip head, never a click on the picture.
-fn image_chip(index: usize, image: &Attachment) -> Node<Msg> {
+fn attachment_chip(index: usize, attachment: &Attachment) -> Node<Msg> {
 	let key = format!("a{index}");
+	let (mime, preview) = match attachment {
+		Attachment::Media { path, kind } => {
+			return ui::attachment(
+				path
+					.file_name()
+					.unwrap_or_default()
+					.to_string_lossy()
+					.into_owned(),
+			)
+			.key(key)
+			.role("omp.composer.chip")
+			.prop("variant", "pill")
+			.prop("kind", media_kind(*kind))
+			.prop("mime", kind.mime())
+			.prop("path", path.to_string_lossy())
+			.prop("removable", true)
+			.on_action("remove", msg(Action::Detach(index)))
+			.into();
+		},
+		Attachment::Image { mime, preview, .. } => (mime, preview),
+	};
 	let label = stencil_i18n::tr!("view_dock.image_number", number = index + 1);
-	let Some(preview) = &image.preview else {
+	let Some(preview) = preview else {
 		return ui::attachment(label)
 			.key(key)
 			.prop("variant", "pill")
-			.prop("mime", image.mime.as_str())
+			.prop("mime", mime.as_str())
 			.prop("removable", true)
 			.on_action("remove", msg(Action::Detach(index)))
 			.into();
@@ -521,7 +542,7 @@ fn image_chip(index: usize, image: &Attachment) -> Node<Msg> {
 			picture = picture.prop("w", w).prop("h", h);
 			format!("{w}×{h}")
 		},
-		None => image.mime.clone(),
+		None => mime.clone(),
 	};
 	ui::card()
 		.key(key)
@@ -899,10 +920,40 @@ mod tests {
 	}
 
 	#[test]
+	fn dropped_media_can_be_removed_before_sending_an_attachment_only_prompt() {
+		let dir = tempfile::tempdir().unwrap();
+		let paths = ["voice note.mp3", "clip.mp4"].map(|name| {
+			let path = dir.path().join(name);
+			std::fs::write(&path, b"clip").unwrap();
+			path
+				.to_string_lossy()
+				.replace('\\', "\\\\")
+				.replace(' ', "\\ ")
+		});
+		let mut composer = Composer::new(crate::history::History::default());
+		composer.edit_draft(&Edit { text: paths.join(" "), ..Edit::default() });
+		assert_eq!(composer.attachments().len(), 2);
+		let chip = attachment_chip(0, &composer.attachments()[0]);
+		assert_eq!(chip.props()["name"], "voice note.mp3");
+		assert_eq!(chip.props()["removable"], true);
+		composer.detach(1);
+		let prompt = crate::prompt::build(
+			&composer.take(),
+			dir.path(),
+			composer.take_attachments(),
+			&stencil_acp::acp::PromptCapabilities::new().audio(true),
+		);
+		assert!(matches!(prompt.blocks.as_slice(), [stencil_acp::acp::ContentBlock::Audio(_)]));
+		let sent = view::attachment(&prompt.media[0], "sent".into());
+		assert_eq!(sent.props()["name"], "voice note.mp3");
+		assert_eq!(sent.props()["mime"], "audio/mpeg");
+	}
+
+	#[test]
 	fn a_pasted_image_shows_its_thumbnail_and_size_and_removes_from_its_corner() {
 		let mut image = Attachment::new(b"not decodable".to_vec(), "image/png".into());
 		image.upload_preview(|_, _| Some("blob1".into()));
-		let chip = image_chip(0, &image);
+		let chip = attachment_chip(0, &image);
 		assert_eq!(chip.props()["role"], "omp.composer.chip");
 		let picture = chip
 			.child_nodes()
@@ -917,7 +968,7 @@ mod tests {
 			.find(|n| n.props()["key"] == "size");
 		assert_eq!(caption.map(|n| n.props()["text"].clone()), Some("image/png".into()));
 
-		let plain = image_chip(1, &Attachment::new(Vec::new(), "image/png".into()));
+		let plain = attachment_chip(1, &Attachment::new(Vec::new(), "image/png".into()));
 		assert_eq!(plain.kind(), "attachment", "without an upload, the pill");
 	}
 

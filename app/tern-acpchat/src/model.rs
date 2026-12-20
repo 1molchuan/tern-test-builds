@@ -172,6 +172,17 @@ pub struct Attachment {
 }
 
 impl Attachment {
+	pub fn of_audio(audio: &acp::AudioContent) -> Self {
+		let name = stencil_filetype::FileType::from_mime(&audio.mime_type)
+			.map_or(audio.mime_type.as_str(), |kind| kind.label());
+		Self {
+			name: name.to_owned(),
+			uri:  String::new(),
+			mime: Some(audio.mime_type.clone()),
+			size: Some(base64_len(&audio.data)),
+		}
+	}
+
 	/// A `resource_link`.
 	pub fn of_link(link: &acp::ResourceLink) -> Self {
 		let name = link
@@ -203,7 +214,10 @@ impl Attachment {
 			},
 			_ => return None,
 		};
-		Some(Self { name: uri_name(uri).to_owned(), uri: uri.clone(), mime, size: Some(size) })
+		let name = stencil_encoding::percent::decode_str(uri_name(uri))
+			.unwrap_or_else(|| uri_name(uri).into())
+			.into_owned();
+		Some(Self { name, uri: uri.clone(), mime, size: Some(size) })
 	}
 }
 

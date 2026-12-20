@@ -5,9 +5,11 @@
 
 use std::{
 	collections::VecDeque,
+	path::{Path, PathBuf},
 	time::{Duration, Instant},
 };
 
+use stencil_filetype::{Class, FileType};
 use stencil_textbuf::segment::{
 	self, next_grapheme, prev_grapheme, word_left as prev_word, word_right as next_word,
 };
@@ -20,16 +22,19 @@ const UNDO_MERGE: Duration = Duration::from_millis(800);
 /// The undo steps kept.
 const UNDO_LIMIT: usize = 200;
 
-/// An image pasted into the composer, sent with the next prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Attachment {
-	/// The encoded image.
-	pub data:    Vec<u8>,
-	/// Its MIME type (`image/png`).
-	pub mime:    String,
-	/// Its thumbnail in Tern, uploaded once on paste; it stays with the image
-	/// while it queues or comes back to the draft.
-	pub preview: Option<Preview>,
+pub enum Attachment {
+	Image { data: Vec<u8>, mime: String, preview: Option<Preview> },
+	Media { path: PathBuf, kind: FileType },
+}
+
+pub const fn media_kind(kind: FileType) -> Option<&'static str> {
+	match kind.class() {
+		Class::Audio => Some("audio"),
+		Class::Video => Some("video"),
+		_ if matches!(kind, FileType::Pdf) => Some("pdf"),
+		_ => None,
+	}
 }
 
 /// A pasted image as Tern holds it for the composer's chip.
@@ -44,17 +49,23 @@ pub struct Preview {
 impl Attachment {
 	/// `data` of type `mime`, not yet previewed.
 	pub const fn new(data: Vec<u8>, mime: String) -> Self {
-		Self { data, mime, preview: None }
+		Self::Image { data, mime, preview: None }
+	}
+
+	pub fn media(path: &Path) -> Option<Self> {
+		let kind = FileType::from_path(path)?;
+		media_kind(kind)?;
+		(path.is_absolute() && path.is_file()).then(|| Self::Media { path: path.to_owned(), kind })
 	}
 
 	/// Uploads the image to Tern for its chip; the bytes the agent gets stay
 	/// as pasted. An upload that fails leaves the plain pill.
 	pub fn upload_preview(&mut self, upload: impl FnOnce(Vec<u8>, &str) -> Option<String>) {
-		if let Some(blob) = upload(self.data.clone(), &self.mime) {
-			let size = stencil_image::info(&self.data)
-				.ok()
-				.map(|i| (i.width, i.height));
-			self.preview = Some(Preview { blob, size });
+		if let Self::Image { data, mime, preview } = self
+			&& let Some(blob) = upload(data.clone(), mime)
+		{
+			let size = stencil_image::info(data).ok().map(|i| (i.width, i.height));
+			*preview = Some(Preview { blob, size });
 		}
 	}
 }
@@ -344,8 +355,30 @@ impl Composer {
 		self.history.items()
 	}
 
-	/// Adds a pasted image.
+	pub fn edit_draft(&mut self, edit: &Edit) {
+		if edit.text.len() > 1 && edit.len == len16(&self.text) && self.attach_paths(&edit.text) {
+			if edit.from != edit.to {
+				self.splice(edit.from, edit.to, "");
+			}
+			return;
+		}
+		self.edit(edit);
+	}
+
+	pub fn attach_paths(&mut self, text: &str) -> bool {
+		let Some(files) = crate::prompt::media_paths(text) else {
+			return false;
+		};
+		for file in files {
+			self.attach(file);
+		}
+		true
+	}
+
 	pub fn attach(&mut self, attachment: Attachment) {
+		if matches!(attachment, Attachment::Media { .. }) && self.attachments.contains(&attachment) {
+			return;
+		}
 		self.attachments.push(attachment);
 		self.changed();
 	}
