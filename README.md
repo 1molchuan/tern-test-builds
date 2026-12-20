@@ -1,37 +1,113 @@
-# Tern
+<p align="center">
+  <img src="https://stencil.so/og/tern.jpg" alt="Tern: a neoterminal for the Electron-weary. A Tern window shows omp drawing a Mermaid diagram, a diff, typeset math and a web page.">
+</p>
 
-Tern is a multiplexing terminal built on Stencil's own native UI stack: a retained DOM and CSS engine, text shaping and a GPU renderer, all in Rust, with no web view or bundled Chromium behind the interface.
+<p align="center">
+  <strong>A Rust native workspace that will go anywhere you do.</strong>
+  <strong><a href="https://stencil.so/tern">stencil.so/tern</a></strong>
+</p>
 
-- **Sessions that survive.** Panes run in a session daemon, not in the window. Close the window, quit Tern or reboot, and every pane comes back in its directory over its old scrollback. `tern remote serve` does the same for a server, over QUIC.
-- **One session, many screens.** The desktop app, the phone apps and a browser tab attach to the same session; type in one and the others follow.
-- **Blocks beside your shell.** A git client, a file editor and Markdown editor, a browser, Jupyter notebooks, a SQLite and data-file browser, a kanban board over your `TODO.md`, an infinite canvas, a task manager, screen sharing and agent chats (omp and ACP agents). Each block splits, tabs and floats like any pane.
-- **Native graphics in the terminal.** Mermaid diagrams, TeX math, diffs and images drawn natively. Programs describe their UI over the Tern Surface Protocol and Tern lays it out and draws it; outside Tern the same program prints plain text.
-- **Command lenses.** With shell integration (OSC 133), output of commands Tern recognizes (git, cargo, docker, kubectl, …) gets a native view; everything else stays in the terminal grid.
-- **Scriptable.** `tern split`, `tern run` and `tern capture` drive the session daemon, and Luau plugins add blocks, lenses, commands, key binds and styles.
+<p align="center">
+  <a href="https://build.stencil.so/tern"><img src="https://img.shields.io/badge/download-build.stencil.so-34E4C9?style=flat&colorA=222222" alt="Download"></a>
+  <a href="https://docs.stencil.so/tern/"><img src="https://img.shields.io/badge/docs-docs.stencil.so-8F9BFF?style=flat&colorA=222222" alt="Docs"></a>
+  <a href="app/tern/CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-keep-E05735?style=flat&colorA=222222" alt="Changelog"></a>
+  <a href="https://github.com/stencil-hq/tern/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/stencil-hq/tern/ci.yml?branch=main&style=flat&colorA=222222" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/stencil-hq/tern?style=flat&colorA=222222&colorB=58A6FF" alt="License"></a>
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-DEA584?style=flat&colorA=222222&logo=rust&logoColor=white" alt="Rust"></a>
+  <a href="https://discord.gg/xKRYqhyHZ4"><img src="https://img.shields.io/badge/Discord-5865F2?style=flat&colorA=222222&logo=discord&logoColor=white" alt="Discord"></a>
+</p>
 
-## Platforms
+<p align="center">
+  Built by <a href="https://stencil.so">Stencil Labs</a>, the team behind <a href="https://omp.sh">omp</a>
+</p>
 
-- macOS (Apple silicon and Intel)
-- Windows (x86-64 and ARM64)
-- Linux (x86-64 and ARM64; Wayland and X11)
-- iPhone, iPad and Android, as apps that drive your computer's sessions
-- A browser client (WebAssembly and WebGPU), served by `tern web serve`
+A neoterminal for the Electron-weary. Tern is a multiplexing terminal on Stencil's own native UI stack — a retained DOM, a CSS engine, text shaping and a GPU renderer, all in Rust — with no web view or bundled Chromium behind the interface. Sessions outlive the window, follow you to every screen, and keep the apps you ⌘-Tab to beside your shell.
 
-## Download
+**7** platforms · **13** built-in blocks · **73** command lenses · **5** GPU backends · **4** SDKs · **43** languages.
 
-macOS and Linux:
+## Install
+
+**macOS · Linux**
 
 ```sh
 curl -fsSL https://stencil.so/tern.sh | sh
 ```
 
-Windows (PowerShell):
+**Windows** (PowerShell)
 
 ```powershell
 irm https://stencil.so/tern.ps1 | iex
 ```
 
-The installers ([`install.sh`](install.sh), [`install.ps1`](install.ps1)) check each download against the release's signed manifest, and Tern then keeps itself up to date. Installers and archives for every platform, phones included, are also on [build.stencil.so/tern](https://build.stencil.so/tern). [Getting Started](https://docs.stencil.so/tern/guide/getting-started.html) covers installing and the first launch.
+The installers ([`install.sh`](install.sh), [`install.ps1`](install.ps1)) check each download against the release's signed manifest, and Tern then keeps itself up to date. Installers and archives for every platform, phones included, are on [build.stencil.so/tern](https://build.stencil.so/tern); [Getting Started](https://docs.stencil.so/tern/guide/getting-started.html) covers installing and the first launch.
+
+| Platform | Builds |
+| --- | --- |
+| macOS | Apple silicon and Intel |
+| Windows | x86-64 and ARM64 |
+| Linux | x86-64 and ARM64; Wayland and X11 |
+| iPhone, iPad, Android | Apps that drive your computer's sessions |
+| Browser | WebAssembly and WebGPU, served by `tern web serve` |
+
+## Your shell, with the _workspace wired in_.
+
+### 01 · Quit it. Reboot it. _You never lose work._
+
+Panes run in a per-user session daemon, not in the window. Close the window, quit Tern or reboot, and every pane comes back in its directory over its saved screen and scrollback, with omp picking up mid-conversation. On macOS and Linux the daemon upgrades in place without ending a shell. `tern remote serve` does the same for a server, over QUIC.
+
+### 02 · Desktop, phone, browser tab. _One session, exactly the same._
+
+macOS, Windows and Linux windows, the iPhone, iPad and Android apps and a browser tab attach to the same session: type on one, the others follow. `tern remote setup user@host` installs Tern on a server over your own ssh, never with `sudo`. Connections run over QUIC, through Stencil's relay until a direct path answers, and hosts prove themselves with post-quantum keys.
+
+### 03 · Diagrams, math, web pages. _Faster than a TUI draws text._
+
+Mermaid, TeX math, diffs and live pages, without the web stack's baggage: programs describe their UI over the Tern Surface Protocol, locally or over ssh, and Tern lays it out, themes it and draws it natively. Outside Tern the same program prints plain text. With shell integration, 73 command lenses turn the output of `git`, `cargo`, `docker`, `kubectl`, `terraform plan` and the rest into tables, trees and badges, with the raw output one click away. Underneath is a kitty-compatible core: `TERM=xterm-kitty`, the kitty keyboard and graphics protocols, and tmux control mode.
+
+### 04 · Open anything. _Never leave the terminal._
+
+Markdown edits like a document, with Mermaid, math, callouts and wikilinks. Code opens in an editor with language servers, Vim mode and git changes in the gutter. Images, PDFs, 3D models, media and archives preview beside the shell, and the Files pane follows the focused block on local and remote hosts alike.
+
+### 05 · Every app you ⌘-Tab to, _a block beside your shell._
+
+A git client, a browser, Jupyter notebooks, a SQLite and data-file browser, a kanban board over your `TODO.md`, an infinite canvas, a task manager and screen sharing. Agent chats too: omp drawn natively, and Claude Code, Codex, Copilot, Antigravity or any ACP agent in Tern's own chat. Each block is native, a ⌘K away, and splits, tabs, floats and parks like any pane.
+
+### 06 · If you can click it, _you can script it._
+
+`tern split`, `tern run` and `tern capture` drive the daemon, and every window follows live. Luau plugins add blocks, lenses, commands, key binds, styles and themes in a sandboxed VM, and the [SDK](#plugin-sdk) lets any program in a pane draw native UI from Rust, Python, Go or TypeScript.
+
+### 07 · Terminal and UI benchmarks
+
+In the [terminal engine benchmark](tools/tern/vt-bench.ts), with no window open, Tern had higher throughput than Ghostty on six of eight input streams and used less peak memory on all eight. Ghostty used less total CPU time on six.
+
+![Terminal engine benchmark: Tern and Ghostty throughput, total CPU time, and peak memory across eight input streams](https://cdn.stencil.so/tern/benchmarks/terminal-engine-2026-12-20.png)
+
+In the [UI benchmark](bench/perf/README.md#results), StencilKit used the least CPU time per frame in all five workloads on both Linux and macOS, with vsync off.
+
+![CPU time per frame for StencilKit, Electron, GPUI, and Rune across five workloads on Linux and macOS](https://cdn.stencil.so/tern/benchmarks/cpu-per-frame-2026-12-19.png)
+
+### 08 · Five layouts, every omp theme. _Your prompt, drawn natively._
+
+Rail, Float, Tiles, Studio or Dock: pick the layout that fits how you work. Tern wears your omp theme, imports Ghostty, Alacritty and terminalcolors.com schemes, and draws your powerlevel10k prompt as a native bar that never wraps on resize. The interface speaks 43 languages, switched without a restart.
+
+Every feature, with a pointer to its code, is in [FEATURES.md](FEATURES.md); release notes are in the [changelog](app/tern/CHANGELOG.md).
+
+## Plugin SDK
+
+[`sdk/`](sdk) holds Tern's SDK: libraries that let a program in a pane draw native UI over the Tern Surface Protocol, for Rust (`tern-sdk` on crates.io), Python (`tern-sdk` on PyPI), Go (`github.com/stencil-hq/tern-sdk/go/tern`) and TypeScript, plus example Luau plugins in [`sdk/plugins/examples`](sdk/plugins/examples). It is mirrored, with the plugin API's types (`app/tern-plugins/types/tern.d.luau`), to [github.com/stencil-hq/tern-sdk](https://github.com/stencil-hq/tern-sdk), from which plugins install:
+
+```sh
+tern plugin install github.com/stencil-hq/tern-sdk/plugins/examples/jsonx
+```
+
+## Documentation
+
+The user guide and the plugin SDK book are published at [docs.stencil.so/tern](https://docs.stencil.so/tern/) and built into Tern itself. The source is [`docs/src`](docs/src). To read it locally with live reload (needs [mdBook](https://rust-lang.github.io/mdBook/)):
+
+```sh
+just tern-sdk-docs
+```
+
+`just tern-sdk-site` builds the published site into `target/tern-sdk-site`.
 
 ## Building from source
 
@@ -83,24 +159,6 @@ Main crates:
 | `stencil-kit`, `stencil-theme-geist` | `lib/kit`, `lib/theme-geist` | Widgets and motion; the Geist Glass theme |
 | `stencil-git`, `stencil-vcs` | `lib/git`, `lib/vcs` | The git client behind git blocks; in-process gitoxide reads |
 | `stencil-textbuf`, `stencil-code`, `stencil-editor` | `lib/textbuf`, `lib/code`, `lib/editor` | Rope text buffer; the code view; file views |
-
-## Plugin SDK
-
-[`sdk/`](sdk) holds Tern's SDK: libraries that let a program in a pane draw native UI over the Tern Surface Protocol, for Rust (`tern-sdk` on crates.io), Python (`tern-sdk` on PyPI), Go (`github.com/stencil-hq/tern-sdk/go/tern`) and TypeScript, plus example Luau plugins in [`sdk/plugins/examples`](sdk/plugins/examples). It is mirrored, with the plugin API's types (`app/tern-plugins/types/tern.d.luau`), to [github.com/stencil-hq/tern-sdk](https://github.com/stencil-hq/tern-sdk), from which plugins install:
-
-```sh
-tern plugin install github.com/stencil-hq/tern-sdk/plugins/examples/jsonx
-```
-
-## Documentation
-
-The user guide and the plugin SDK book are published at [docs.stencil.so/tern](https://docs.stencil.so/tern/) and built into Tern itself. The source is [`docs/src`](docs/src). To read it locally with live reload (needs [mdBook](https://rust-lang.github.io/mdBook/)):
-
-```sh
-just tern-sdk-docs
-```
-
-`just tern-sdk-site` builds the published site into `target/tern-sdk-site`.
 
 ## Contributing
 
