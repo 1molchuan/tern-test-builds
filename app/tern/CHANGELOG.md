@@ -112,6 +112,7 @@ versions (`src/changelog.rs`).
 - Go SDK: programs slowed down while receiving very large pastes
 - TypeScript SDK: if a `session.blobs()` query failed to send, the next query could hang or return the wrong blob IDs
 - Nushell 0.116 and later printed a warning that multiple keybindings share a name each time it started in Tern
+- Settings › Plugins incorrectly labeled plugins on remote hosts as “At client”
 
 
 ## 1.0.0
