@@ -14,14 +14,6 @@
 	display: flex;
 	justify-content: center;
 	pointer-events: none;
-	.tv-tsel-anchor.below & {
-		bottom: auto;
-		top: calc(100% + 34px);
-	}
-	.tv-tsel-anchor.inside & {
-		bottom: auto;
-		top: 8px;
-	}
 	& .ts-pill {
 		display: flex;
 		max-width: 100%;
@@ -78,6 +70,14 @@
 	& .ts-arrow.prev svg {
 		transform: rotate(180deg);
 	}
+	}
+	:scope .tv-tsel-anchor.below > .ts-menu {
+		bottom: auto;
+		top: calc(100% + 34px);
+	}
+	:scope .tv-tsel-anchor.inside > .ts-menu {
+		bottom: auto;
+		top: 8px;
 	}
 }
 @keyframes tsPop {

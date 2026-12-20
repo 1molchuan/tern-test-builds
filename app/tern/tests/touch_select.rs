@@ -2,10 +2,8 @@
 //! lift: the key row rising would resize the grid under the selection and
 //! drop it. The selection and its edit menu stay, the keyboard down.
 //!
-//! The pane runs the machine's login shell, whose start prints what it
-//! will above the first prompt (macOS's `/bin/bash` 3.2: a notice that zsh
-//! is the default, with a link): the command clears the screen first, so
-//! its output starts on the top row whatever came before.
+//! Replay marked output from the top row so the finger lands on the same
+//! text regardless of the machine's shell, prompt and startup notices.
 
 use stencil_harness::{Session, Viewport};
 use stencil_window::Json;
@@ -17,35 +15,49 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 	result.unwrap_or_else(|e| panic!("{line}: {e}"))
 }
 
-/// How many nodes match `selector`.
-fn count(session: &mut Session<Tern>, selector: &str) -> usize {
-	session
-		.app()
-		.ui
-		.query_all(selector)
-		.expect("selector")
-		.len()
+/// Feed a completed command's output without waiting for a shell prompt or
+/// a directory refresh. OSC 133 keeps the block boundaries selectable.
+fn output(dir: &tempfile::TempDir, text: &str) -> String {
+	let path = dir.path().join("output.txt");
+	let block = format!("\\e[2J\\e[H\\e]133;C\\a{text}\\e]133;D;0\\a");
+	std::fs::write(&path, block).expect("write terminal output");
+	format!("feed {:?}", path.to_str().expect("test path"))
+}
+
+/// A menu mounted above the visible grid can exist without being tappable.
+fn assert_tappable(session: &mut Session<Tern>, selector: &str) {
+	let ui = &session.app().ui;
+	let buttons = ui.query_all(selector).expect("selector");
+	let &[button] = buttons.as_slice() else {
+		panic!("expected one {selector}, got {}", buttons.len());
+	};
+	let at = ui.rect_now(button).raw().center();
+	assert!(
+		ui.hit_test(at.x, at.y)
+			.is_some_and(|hit| ui.inclusive_ancestors(hit).any(|el| el == button)),
+		"{selector} is not tappable at {at:?}"
+	);
 }
 
 #[test]
 fn a_long_press_selection_in_a_phone_terminal_keeps_the_keyboard_down() {
-	let dir = std::env::temp_dir();
+	let dir = tempfile::tempdir().expect("fixtures and shots");
 	let here = env!("CARGO_MANIFEST_DIR");
 	let args = vec![String::from("--dir"), String::from(here)];
 	let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
 	let viewport = Viewport { width: 390.0, height: 844.0, scale: 3.0 };
 	session
-		.open("touch-select", dir.join("stencil-touch-select"), viewport, false, "")
+		.open("touch-select", dir.path().to_path_buf(), viewport, false, "")
 		.expect("tern boots");
-	// `\133` is the `[` printf writes: the line as typed shows `\133`, so
-	// `expect` waits for the output itself, which a shell without
-	// integration (it marks no command finishing) may print after `run`.
 	// The finger holds `error` on the top row, off the path link below.
+	let feed = output(
+		&dir,
+		"error[E0425]: cannot find value `total` in this scope\n --> src/main.rs:12:5\n",
+	);
 	for line in [
 		"phone",
 		"home-indicator 34",
-		"ready",
-		r#"run "clear && printf 'error\\133E0425]: cannot find value `total` in this scope\\n --> src/main.rs:12:5\\n'""#,
+		&feed,
 		r#"expect "error[E0425]""#,
 		"wait 300",
 		"touch down 1 40 70",
@@ -55,8 +67,8 @@ fn a_long_press_selection_in_a_phone_terminal_keeps_the_keyboard_down() {
 	] {
 		run(&mut session, line);
 	}
-	assert_eq!(count(&mut session, ".ph-typing"), 0, "the keyboard stays down");
-	assert_eq!(count(&mut session, ".ts-block"), 1, "the selection's edit menu still shows");
+	assert!(session.app().ui.query_all(".ph-typing").unwrap().is_empty(), "the keyboard stays down");
+	assert_tappable(&mut session, ".ts-block");
 }
 
 #[test]
@@ -67,11 +79,11 @@ fn a_tablet_long_press_selects_shell_output_in_the_desktop_layout() {
 	session
 		.open("tablet-select", dir.path().to_path_buf(), viewport, false, "")
 		.expect("tern boots");
+	let feed = output(&dir, &"selectable output\n".repeat(10));
 	for line in [
 		"phone",
 		"layout tiles",
-		"ready",
-		r#"run "clear && printf 'selectable\\040output\\n%.0s' 1 2 3 4 5 6 7 8 9 10""#,
+		&feed,
 		r#"expect "selectable output""#,
 		"wait 300",
 		"touch down 1 50 120",
@@ -81,7 +93,7 @@ fn a_tablet_long_press_selects_shell_output_in_the_desktop_layout() {
 	] {
 		run(&mut session, line);
 	}
-	assert_eq!(count(&mut session, ".ts-copy"), 1, "a finger gets the selection's Copy action");
+	assert_tappable(&mut session, ".ts-copy");
 }
 
 #[test]
