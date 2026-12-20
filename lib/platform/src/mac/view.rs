@@ -299,8 +299,8 @@ pub struct ViewIvars {
 	marked: RefCell<String>,
 	/// IME selection inside `marked`, in UTF-16 units.
 	marked_selection: Cell<NSRange>,
-	/// What `insertText:` last committed outside a composition, the caret
-	/// after it: `selectedRange` reports it so, and the press-and-hold
+	/// What `insertText:` last committed, the caret after it:
+	/// `selectedRange` reports it so, and the press-and-hold
 	/// accent menu names the letter it replaces in it.
 	typed: RefCell<String>,
 	/// Inside `viewWillStartLiveResize` / `viewDidEndLiveResize`.
@@ -1072,7 +1072,11 @@ define_class!(
 			for _ in 0..replaced {
 				self.tap_backspace();
 			}
-			iv.typed.replace(text.clone());
+			{
+				let mut typed = iv.typed.borrow_mut();
+				typed.clear();
+				typed.push_str(&text);
+			}
 			if !text.is_empty() {
 				self.dispatch(Event::Text(text));
 			}
