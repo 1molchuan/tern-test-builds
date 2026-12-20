@@ -94,11 +94,12 @@ message ClientMsg {
   // whose hello said `update`, to a service that said `fetches`): how the
   // system service updates, installing as root no build a client names.
   message Fetch {
-    // The signed-in client's Stencil access token, attributing the
-    // request to the build service (empty: signed out; the build service
-    // needs none); the service uses it for this update alone and keeps it
-    // nowhere.
-    string token = 1;
+    // Was `string token`, a Stencil access token for the build service,
+    // which answers anyone now. Older services read it as empty and ask
+    // with an empty bearer, which the build service answers as signed out;
+    // older clients still send it, skipped unread. Never reuse it.
+    reserved 1;
+    reserved "token";
   }
 
   oneof kind {

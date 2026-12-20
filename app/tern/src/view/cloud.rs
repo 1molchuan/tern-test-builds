@@ -404,7 +404,7 @@ pub fn send(app: &mut Tern, id: u64) {
 	let access = account::access(app).filter(|_| account::signed_in(app));
 	let mut settings = app.session.settings.cloud.clone();
 	settings.size = picked.unwrap_or_else(|| tab::size_for(plan.limits, settings.size));
-	let provider = match Provider::new(&settings, access.clone()) {
+	let provider = match Provider::new(&settings, access) {
 		Ok(provider) => provider,
 		Err(error) => {
 			stencil_kit::toast_level(
@@ -438,7 +438,7 @@ pub fn send(app: &mut Tern, id: u64) {
 		mode: Mode::Send,
 	};
 	let name = order.plan.name();
-	match Job::start(order, access, wake) {
+	match Job::start(order, wake) {
 		Ok(job) => {
 			app.desktop.cloud.step = Some(describe(&name, &Step::Packing));
 			app.desktop.cloud.job = Some(job);
@@ -517,7 +517,7 @@ pub fn start_discovery(app: &mut Tern, root: PathBuf, fix: bool) {
 	}
 	let access = account::access(app).filter(|_| account::signed_in(app));
 	let settings = app.session.settings.cloud.clone();
-	let provider = match Provider::new(&settings, access.clone()) {
+	let provider = match Provider::new(&settings, access) {
 		Ok(provider) => provider,
 		Err(error) => {
 			stencil_kit::toast_level(
@@ -552,7 +552,7 @@ pub fn start_discovery(app: &mut Tern, root: PathBuf, fix: bool) {
 		mode: Mode::Discover { fix },
 	};
 	let name = order.plan.name();
-	match Job::start(order, access, wake) {
+	match Job::start(order, wake) {
 		Ok(job) => {
 			app.desktop.cloud.step = Some(describe(&name, &Step::Packing));
 			app.desktop.cloud.job = Some(job);

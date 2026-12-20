@@ -50,7 +50,6 @@ use super::{
 	tab::{self, Plan},
 };
 use crate::{
-	account::Access,
 	daemon::{
 		client::{Client, EventFeed, Update, Welcome},
 		remote::{
@@ -402,19 +401,18 @@ pub struct Job {
 }
 
 impl Job {
-	/// Starts `order`'s send: `access` gets release build tokens, `wake`
-	/// wakes the window at every event.
+	/// Starts `order`'s send: `wake` wakes the window at every event.
 	///
 	/// # Errors
 	/// The thread could not start.
-	pub fn start(order: Order, access: Option<Access>, wake: Wake) -> io::Result<Self> {
+	pub fn start(order: Order, wake: Wake) -> io::Result<Self> {
 		let name = order.plan.name();
 		let cancel = Arc::new(AtomicBool::new(false));
 		let (tx, events) = flume::unbounded();
 		let (answers, answered) = flume::unbounded();
 		let (flag, project) = (Arc::clone(&cancel), name.clone());
 		stencil_thread::Builder::new("tern-cloud-send", stencil_thread::Qos::User)
-			.spawn(move || run(order, &project, access.as_ref(), &flag, &tx, &answered, &wake))?;
+			.spawn(move || run(order, &project, &flag, &tx, &answered, &wake))?;
 		Ok(Self { name, cancel, events, answers })
 	}
 
@@ -553,7 +551,6 @@ impl<R: Read> Read for Watched<'_, '_, R> {
 fn run(
 	order: Order,
 	name: &str,
-	access: Option<&Access>,
 	cancel: &AtomicBool,
 	events: &Sender<Event>,
 	answers: &Receiver<Answer>,
@@ -574,7 +571,7 @@ fn run(
 	};
 	let provider = order.provider.clone();
 	let mut watch = Watch { provider: &provider, cancel, machine: None, beat: Instant::now() };
-	match send_tab(order, name, access, &mut watch, &mut emit, answers) {
+	match send_tab(order, name, &mut watch, &mut emit, answers) {
 		Ok(ready) => {
 			tracing::info!(sandbox = %ready.machine.sandbox, cwd = %ready.cwd, "sent to cloud");
 			emit(Event::Ready(Box::new(ready)));
@@ -606,13 +603,12 @@ fn failed(watch: &Watch<'_>, halt: Halt) -> Event {
 fn send_tab(
 	mut order: Order,
 	name: &str,
-	access: Option<&Access>,
 	watch: &mut Watch<'_>,
 	emit: &mut impl FnMut(Event),
 	answers: &Receiver<Answer>,
 ) -> Result<Ready, Halt> {
 	watch.check()?;
-	let builds = builds(access)?;
+	let builds = builds()?;
 	watch.check()?;
 	let primary = primary_root(&order.plan);
 	let mut found = Vec::with_capacity(order.plan.roots.len());
@@ -792,7 +788,7 @@ fn send_tab(
 				name,
 				&crate::daemon::identity::hostname(),
 				&key_line,
-				self::builds(access)?,
+				self::builds()?,
 				seed()?,
 				&idempotency_key()?,
 				watch,
@@ -1419,7 +1415,7 @@ fn idempotency_key() -> Result<String, String> {
 	Ok(key)
 }
 
-pub(crate) fn builds(access: Option<&Access>) -> Result<Builds, String> {
+pub(crate) fn builds() -> Result<Builds, String> {
 	let mut builds = Builds::new();
 	for (target, url, sha) in [
 		("linux-x86_64", BUILD_URL_X86_64_ENV, BUILD_SHA256_X86_64_ENV),
@@ -1430,7 +1426,7 @@ pub(crate) fn builds(access: Option<&Access>) -> Result<Builds, String> {
 		} else {
 			// The machine reads what this window writes: the same version
 			// when it is published for the target.
-			let offer = update::matching(access, target)?;
+			let offer = update::matching(target)?;
 			Build { url: offer.download, sha256: offer.sha256 }
 		};
 		builds.insert(target.to_owned(), build);
@@ -1857,7 +1853,6 @@ mod tests {
 			id:                 super::super::machines::ProviderId::SelfHosted { api: base.clone() },
 			pause_after_min:    17,
 			environment_auth:   None,
-			build_access:       None,
 			rebuild_after_days: 7,
 		};
 		let distributions: Builds = [
@@ -1994,7 +1989,6 @@ mod tests {
 			id:                 super::super::machines::ProviderId::SelfHosted { api: base },
 			pause_after_min:    17,
 			environment_auth:   None,
-			build_access:       None,
 			rebuild_after_days: 7,
 		};
 		let cancel = Arc::new(AtomicBool::new(false));

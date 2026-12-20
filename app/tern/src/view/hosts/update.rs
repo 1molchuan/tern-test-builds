@@ -5,22 +5,22 @@
 //! ([`Host::upgrade`](crate::session::hosts::Host::upgrade)), and so does the
 //! palette's Update remote host… ([`super::Pick::Update`]).
 //!
-//! A service updates over its link ([`HostUpdate`]) with this machine's
-//! Stencil sign-in: the host downloads and installs the newest build of its
-//! target (a user's own service the one this machine resolved, the system
-//! service the one it fetches itself) and its service starts again as it.
+//! A service updates over its link ([`HostUpdate`]), signed in to Stencil or
+//! not: the host downloads and installs the newest build of its target (a
+//! user's own service the one this machine resolved, the system service the
+//! one it fetches itself) and its service starts again as it.
 //! The host's row says how the download goes, a toast how it ended, and
 //! once the link reconnects to the new build the button goes. A service
 //! from before it updated over the link gets a tab on the host running
-//! `tern remote update` (with `sudo` for the system service), where it
-//! signs in and asks for the password.
+//! `tern remote update` (with `sudo`, which asks for the password, for the
+//! system service).
 
 use std::collections::HashMap;
 
 use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 
-use super::{Tern, account};
+use super::Tern;
 use crate::{
 	daemon::remote::{HostUpdate, UpdateEvent, Upgrade},
 	session::hosts::{HostId, HostState},
@@ -121,11 +121,9 @@ pub fn start(app: &mut Tern, id: HostId) {
 		super::super::stage::focus_grid(app);
 		return;
 	}
-	// Signed in, the account's token attributes the request for the build.
-	let access = account::access(app).filter(|_| account::signed_in(app));
 	let wake = app.service_wake(crate::view::services::Capability::Hosts);
 	let status = Status::Running(tr!("blocks.hosts.finding_the_newest_build").into_owned());
-	let run = match HostUpdate::start(spec, service.target, access, wake) {
+	let run = match HostUpdate::start(spec, service.target, wake) {
 		Ok(engine) => Run { engine: Some(engine), status },
 		Err(error) => {
 			tracing::warn!(error = %error, "cannot start remote host update");

@@ -132,8 +132,6 @@ pub struct Provider {
 	pub pause_after_min:    u32,
 	/// Shared account bearer source for Stencil's environments API.
 	pub environment_auth:   Option<Arc<dyn TokenSource>>,
-	/// Account access used to resolve Linux distributions for local builders.
-	pub build_access:       Option<Access>,
 	/// Maximum age of a self-hosted environment snapshot in days.
 	pub rebuild_after_days: u32,
 }
@@ -163,7 +161,7 @@ impl Provider {
 		};
 		let environment_auth: Option<Arc<dyn TokenSource>> = match settings.provider {
 			Choice::Stencil => Some(Arc::new(Bearer {
-				access: access.clone().ok_or(ProviderError::SignedOut)?,
+				access: access.ok_or(ProviderError::SignedOut)?,
 				token:  Mutex::new(None),
 			})),
 			Choice::SelfHosted => None,
@@ -186,7 +184,6 @@ impl Provider {
 			id: resolved.id,
 			pause_after_min: settings.pause_after_min,
 			environment_auth,
-			build_access: access,
 			rebuild_after_days: settings.rebuild_after_days,
 		})
 	}

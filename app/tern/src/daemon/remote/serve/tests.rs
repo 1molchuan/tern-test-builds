@@ -729,14 +729,13 @@ fn a_window_updates_a_users_service_over_its_link_from_the_build_index() {
 	assert!(server.updates.restart.exe.lock().is_none(), "nothing asked of it yet");
 
 	// The window resolves the build for that target and sends it.
-	let offer = updates::latest(&base, None, &service.target, None)
+	let offer = updates::latest(&base, &service.target, None)
 		.expect("the index answers")
 		.expect("a build");
 	let mut seen = Vec::new();
-	let installed =
-		client::update_service(&spec, &options, &Build::from(&offer), None, &mut |d, s| {
-			seen.push((d, s));
-		});
+	let installed = client::update_service(&spec, &options, &Build::from(&offer), &mut |d, s| {
+		seen.push((d, s));
+	});
 	assert_eq!(installed, Ok(true));
 	assert_eq!(std::fs::read_to_string(install.exe()).expect("exe"), "new");
 	assert_eq!(downloads.load(Ordering::SeqCst), 1);
@@ -750,23 +749,20 @@ fn a_window_updates_a_users_service_over_its_link_from_the_build_index() {
 }
 
 /// The system service installs as root no build a client names: it takes
-/// only a token to fetch the newest build with, and a user's own service
-/// only the build its client resolved.
+/// only a request to fetch the newest build, and a user's own service only
+/// the build its client resolved.
 #[cfg(unix)]
 #[test]
 fn the_system_service_installs_no_build_a_client_names() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let (_, _, install) = crate::update::tests::package(dir.path(), "new");
 	let named = || ClientMsg::Update(Build::default());
-	let lent = || ClientMsg::Fetch { token: Some(String::from("token")) };
 	let system = Takes::Newest(install.clone());
 	assert!(system.wanted(named()).is_err());
-	assert!(
-		matches!(system.wanted(lent()), Ok(Wanted::Newest(token)) if token.as_deref() == Some("token"))
-	);
+	assert!(matches!(system.wanted(ClientMsg::Fetch), Ok(Wanted::Newest)));
 	let user = Takes::Build(install);
 	assert!(matches!(user.wanted(named()), Ok(Wanted::Build(_))));
-	assert!(user.wanted(lent()).is_err());
+	assert!(user.wanted(ClientMsg::Fetch).is_err());
 }
 
 /// How long the services these tests run hold back a denial: as long for

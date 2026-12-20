@@ -79,8 +79,9 @@ use crate::{
 /// connection and the daemon's hello; 6: the hello offers codecs and the
 /// acceptance names the one the host sends in, [`Codec`]; 7: the service
 /// says whether it forwards connections, and the client opens [`Open`]
-/// streams; 8: the system service fetches the newest build itself with a
-/// token the client lends, [`ClientMsg::Fetch`]).
+/// streams; 8: the system service fetches the newest build itself,
+/// [`ClientMsg::Fetch`], which carried an access token until the build
+/// service answered anyone).
 ///
 /// Bumped when a message, a field or a value is added, never a gate: the
 /// server serves a client of any version, skipping what it does not know.
@@ -150,13 +151,9 @@ pub(super) enum ClientMsg {
 	/// service names it, and restart (on a connection whose hello said
 	/// `update`, once accepted, to a service that said
 	/// [`Service::fetches`]): the system service installs as root no build a
-	/// client names.
-	Fetch {
-		/// The signed-in client's Stencil access token, attributing the
-		/// request to the build service (`None`: signed out), used for this
-		/// update alone and kept nowhere.
-		token: Option<String>,
-	},
+	/// client names. It carries nothing: an older client's access token is
+	/// skipped unread.
+	Fetch,
 }
 
 /// A build on the build service, as the client resolved it for the
@@ -339,9 +336,7 @@ impl From<&ClientMsg> for pb::ClientMsg {
 			ClientMsg::Update(build) => {
 				client_msg::Kind::Update(client_msg::Update { build: Some(build.into()) })
 			},
-			ClientMsg::Fetch { token } => {
-				client_msg::Kind::Fetch(client_msg::Fetch { token: token.clone().unwrap_or_default() })
-			},
+			ClientMsg::Fetch => client_msg::Kind::Fetch(client_msg::Fetch {}),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -370,9 +365,7 @@ impl TryFrom<pb::ClientMsg> for ClientMsg {
 			},
 			client_msg::Kind::Proof(m) => Self::Proof { signature: m.signature },
 			client_msg::Kind::Update(m) => Self::Update(m.build.ok_or(DecodeError::Malformed)?.into()),
-			client_msg::Kind::Fetch(m) => {
-				Self::Fetch { token: Some(m.token).filter(|token| !token.is_empty()) }
-			},
+			client_msg::Kind::Fetch(client_msg::Fetch {}) => Self::Fetch,
 		})
 	}
 }
@@ -937,8 +930,7 @@ mod tests {
 			},
 			ClientMsg::Proof { signature: String::from("-----BEGIN SSH SIGNATURE-----") },
 			ClientMsg::Update(build()),
-			ClientMsg::Fetch { token: Some(String::from("eyJhbGciOi.token")) },
-			ClientMsg::Fetch { token: None },
+			ClientMsg::Fetch,
 		];
 		for message in messages {
 			let mut buf = Vec::new();
@@ -1058,6 +1050,38 @@ mod tests {
 			.await
 			.expect("write");
 		assert!(read_client(&mut buf.as_slice()).await.is_err());
+	}
+
+	/// `ClientMsg` as builds whose `Fetch` carried a token spell it (the
+	/// oneof's `fetch`, alone).
+	#[derive(Clone, PartialEq, Eq, prost::Message)]
+	struct TokenClientMsg {
+		#[prost(message, optional, tag = "4")]
+		fetch: Option<TokenFetch>,
+	}
+
+	/// `Fetch` with the token it carried (field 1, reserved since).
+	#[derive(Clone, PartialEq, Eq, prost::Message)]
+	struct TokenFetch {
+		#[prost(string, tag = "1")]
+		token: String,
+	}
+
+	/// An older system service reads this client's `Fetch` as one with an
+	/// empty token, which it asks the build service with (answered as
+	/// signed out); an older client's token is skipped unread.
+	#[tokio::test(flavor = "current_thread")]
+	async fn a_fetch_without_a_token_reaches_older_peers() {
+		let sent = pb::ClientMsg::from(&ClientMsg::Fetch).encode_to_vec();
+		let read = TokenClientMsg::decode(sent.as_slice()).expect("an older service reads it");
+		assert_eq!(read.fetch, Some(TokenFetch { token: String::new() }));
+		let lent =
+			TokenClientMsg { fetch: Some(TokenFetch { token: String::from("eyJhbGciOi.token") }) };
+		let mut buf = Vec::new();
+		write_frame(&mut buf, &lent.encode_to_vec())
+			.await
+			.expect("write");
+		assert_eq!(read_client(&mut buf.as_slice()).await.expect("read"), ClientMsg::Fetch);
 	}
 
 	#[tokio::test(flavor = "current_thread")]

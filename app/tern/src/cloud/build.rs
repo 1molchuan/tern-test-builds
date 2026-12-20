@@ -451,7 +451,7 @@ fn attempt(
 		let bundle = Bundle::new(root)?;
 		let builds = match distributions {
 			Some(builds) => builds,
-			None => super::job::builds(provider.build_access.as_ref()).map_err(EnvError::Http)?,
+			None => super::job::builds().map_err(EnvError::Http)?,
 		};
 		let mut nonce = [0; 32];
 		getrandom::fill(&mut nonce).map_err(|e| EnvError::Http(e.to_string()))?;
@@ -768,7 +768,6 @@ mod tests {
 			id:                 ProviderId::SelfHosted { api: url.into() },
 			pause_after_min:    30,
 			environment_auth:   None,
-			build_access:       None,
 			rebuild_after_days: 7,
 		}
 	}

@@ -55,10 +55,9 @@ pub(super) enum Takes {
 pub(super) enum Wanted {
 	/// Install this build ([`update::over_link`]).
 	Build(Build),
-	/// Install the newest build the build service names, asked for as this
-	/// access token's account when the client lent one
+	/// Install the newest build the build service names
 	/// ([`update::fetched`]).
-	Newest(Option<String>),
+	Newest,
 }
 
 impl Takes {
@@ -74,7 +73,7 @@ impl Takes {
 	pub(super) fn wanted(&self, asked: ClientMsg) -> Result<Wanted, &'static str> {
 		match (self, asked) {
 			(Self::Build(_), ClientMsg::Update(build)) => Ok(Wanted::Build(build)),
-			(Self::Newest(_), ClientMsg::Fetch { token }) => Ok(Wanted::Newest(token)),
+			(Self::Newest(_), ClientMsg::Fetch) => Ok(Wanted::Newest),
 			(Self::Newest(_), _) => {
 				Err("This is the system service: it installs only the newest build it fetches itself.")
 			},
@@ -198,8 +197,8 @@ pub(super) async fn serve_update(
 /// Serves a connection whose hello asked to update the service: accepts
 /// it, saying what the service is (the client may leave there), takes the
 /// update it asks for as the service takes one ([`Takes`]: the build it
-/// sends, or for the system service the newest one fetched with the token
-/// it lends) and installs it, sending the download's progress and the
+/// sends, or for the system service the newest one it fetches itself) and
+/// installs it, sending the download's progress and the
 /// outcome. `Some` executable to start in this one's stead once installed.
 ///
 /// # Errors
@@ -216,7 +215,7 @@ async fn update_service(
 		ServerMsg::Accepted { identity, compress: Codec::None, service: Some(server.service(false)) };
 	proto::write_msg(send, &accepted).await?;
 	let asked = match tokio::time::timeout(UPDATE_WAIT, proto::read_client(recv)).await {
-		Ok(Ok(asked @ (ClientMsg::Update(_) | ClientMsg::Fetch { .. }))) => asked,
+		Ok(Ok(asked @ (ClientMsg::Update(_) | ClientMsg::Fetch))) => asked,
 		Ok(Ok(_)) => {
 			return Err(io::Error::new(
 				io::ErrorKind::InvalidData,
@@ -256,7 +255,7 @@ async fn update_service(
 			sanitize(&build.version),
 			sanitize(crate::short_commit(&build.commit))
 		),
-		Wanted::Newest(_) => String::from("asked to update to the newest build"),
+		Wanted::Newest => String::from("asked to update to the newest build"),
 	});
 	let (tx, mut progress) = mpsc::unbounded_channel();
 	let installing = takes.install().clone();
@@ -269,7 +268,7 @@ async fn update_service(
 				Wanted::Build(build) => {
 					update::over_link(build, &installing, crate::commit(), &mut report)
 				},
-				Wanted::Newest(token) => update::fetched(token.as_deref(), &installing, &mut report),
+				Wanted::Newest => update::fetched(&installing, &mut report),
 			}
 		});
 	// The client gone meanwhile, the update goes on all the same.

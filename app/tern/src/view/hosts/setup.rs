@@ -109,17 +109,14 @@ pub(super) fn start_typed(app: &mut Tern) {
 	start(app, &destination(&typed));
 }
 
-/// Starts setting `destination` up and shows its steps. Signed out of
-/// Stencil, the engine has no build to install: only a host that already
-/// runs Tern can be set up.
+/// Starts setting `destination` up and shows its steps.
 fn start(app: &mut Tern, destination: &str) {
 	cancel(app);
-	let access = super::account::access(app).filter(|_| super::account::signed_in(app));
 	let wake = app.service_wake(crate::view::services::Capability::Hosts);
 	let started = crate::daemon::remote::known_hosts_path()
 		.ok_or_else(|| tr!("blocks.hosts.tern_has_no_config_directory_to_pin_the_host").into_owned())
 		.and_then(|known_hosts| {
-			let options = SetupOptions { access, interactive: false, known_hosts };
+			let options = SetupOptions { interactive: false, known_hosts };
 			Setup::start(destination, options, wake).map_err(|e| e.to_string())
 		});
 	let (setup, failed) = match started {

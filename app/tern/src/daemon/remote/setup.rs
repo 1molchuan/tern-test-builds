@@ -92,7 +92,7 @@ use super::{
 	client::{self, ConnectError, Options},
 };
 use crate::{
-	account::{self, Access},
+	account,
 	cloud::job::{
 		BUILD_SHA256_ARM64_ENV, BUILD_SHA256_X86_64_ENV, BUILD_URL_ARM64_ENV, BUILD_URL_X86_64_ENV,
 		overridden,
@@ -774,9 +774,6 @@ if ($ran.Code -eq 0) {
 /// What a setup needs besides the destination.
 #[derive(Clone, Debug)]
 pub struct SetupOptions {
-	/// Gets an access token that attributes the request for Tern's build
-	/// when signed in (`None`, or signed out: asked for without one).
-	pub access:      Option<Access>,
 	/// Whether `ssh` may ask (a password, a passphrase, a new host key) on
 	/// this process's terminal; otherwise it runs with `BatchMode=yes`.
 	pub interactive: bool,
@@ -1039,7 +1036,7 @@ fn setup(
 	let report = ssh.inspect(emit)?;
 
 	enter(SetupStep::Install, emit);
-	let tern = ssh.install(&report, options.access.as_ref(), emit)?;
+	let tern = ssh.install(&report, emit)?;
 
 	enter(SetupStep::Service, emit);
 	let key = ssh.serve(&report, &tern, emit)?;
@@ -1862,12 +1859,7 @@ impl<'a> Ssh<'a> {
 	}
 
 	/// The `tern` to use there: the one that runs, else a fresh install's.
-	fn install(
-		&self,
-		report: &Report,
-		access: Option<&Access>,
-		emit: &mut dyn FnMut(SetupEvent),
-	) -> Result<String, Halt> {
+	fn install(&self, report: &Report, emit: &mut dyn FnMut(SetupEvent)) -> Result<String, Halt> {
 		let _span = tracing::debug_span!("remote_setup_install").entered();
 		let step = SetupStep::Install;
 		let host = self.host();
@@ -1880,7 +1872,7 @@ impl<'a> Ssh<'a> {
 			return Ok(path.to_owned());
 		}
 		let target = report.target().map_err(|e| Halt::failed(step, e))?;
-		let (build, label) = self.build(access, target)?;
+		let (build, label) = self.build(target)?;
 		if let (Some(fetch), Some(hasher)) = (&report.fetch, &report.hasher) {
 			emit(SetupEvent::Note(stencil_i18n::tr!(
 				"daemon.remote_setup.downloading",
@@ -1948,7 +1940,7 @@ impl<'a> Ssh<'a> {
 
 	/// The archive to install for `target` and how to name it: the
 	/// development override, else the build service's newest.
-	fn build(&self, access: Option<&Access>, target: &str) -> Result<(Build, String), Halt> {
+	fn build(&self, target: &str) -> Result<(Build, String), Halt> {
 		let step = SetupStep::Install;
 		let overrides = match target {
 			"linux-x86_64" => Some((BUILD_URL_X86_64_ENV, BUILD_SHA256_X86_64_ENV)),
@@ -1964,8 +1956,7 @@ impl<'a> Ssh<'a> {
 			));
 		}
 		let host = self.host();
-		let token = access.and_then(update::bearer);
-		let offer = update::newest(token.as_deref(), target).map_err(|e| {
+		let offer = update::newest(target).map_err(|e| {
 			Halt::failed(
 				step,
 				stencil_i18n::tr!(
@@ -2497,14 +2488,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		return ExitCode::FAILURE;
 	};
 	let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
-	let worker = account::Worker::start(stencil_secrets::secrets(), stencil_thread::Wake::Noop)
-		.inspect_err(|error| tracing::warn!(%error, "account worker did not start"))
-		.ok();
-	let options = SetupOptions {
-		access: worker.as_ref().map(account::Worker::access),
-		interactive,
-		known_hosts,
-	};
+	let options = SetupOptions { interactive, known_hosts };
 	let (tx, woken) = flume::bounded(1);
 	let setup = match Setup::start(destination, options, stencil_thread::Wake::Channel(tx)) {
 		Ok(setup) => setup,

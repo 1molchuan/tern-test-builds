@@ -21,14 +21,14 @@
 //!
 //! Either service also updates over the link, and starts itself again as
 //! the new build (`serve`). A user's own service installs the build a window
-//! resolved for its target ([`over_link`], `ClientMsg::Update`): the window
-//! keeps its sign-in, and the service only downloads what the build
-//! service's short-lived link names. The system service, root, installs no
-//! build a client names: the window asks it to (`ClientMsg::Fetch`, lending
-//! its access token when signed in, to attribute the request) and it
-//! installs the newest build the build service names, as `sudo tern remote
-//! update` does ([`fetched`]). Whoever
-//! may log in may so bring it to the newest build, and to nothing else.
+//! resolved for its target ([`over_link`], `ClientMsg::Update`), downloading
+//! only what the build service's short-lived link names. The system
+//! service, root, installs no build a client names: the window asks it to
+//! (`ClientMsg::Fetch`, which carries nothing else) and it installs the
+//! newest build the build service names, as `sudo tern remote update` does
+//! ([`fetched`]). Whoever may log in may so bring it to the newest build,
+//! and to nothing else. Neither knows of Stencil accounts: the build
+//! service answers anyone.
 
 #[cfg(unix)]
 use std::process::{Command, Stdio};
@@ -106,19 +106,17 @@ pub(super) fn over_link(
 }
 
 /// Installs the newest build of this service's target over `install`, as
-/// the build service names it (asked for as `token`'s account, when a
-/// signed-in client lent one): the system service installs as root no
+/// the build service names it: the system service installs as root no
 /// build a client names, so the client chooses only when. Reports bytes
-/// downloaded and the download's
-/// size: `Ok(true)` once the build is in place (the caller starts it in this
-/// one's stead), `Ok(false)` when this service runs it already.
+/// downloaded and the download's size: `Ok(true)` once the build is in
+/// place (the caller starts it in this one's stead), `Ok(false)` when this
+/// service runs it already.
 ///
 /// # Errors
 /// The build service failed or has no build for this target, the download
 /// failed its checks, the package isn't signed like this Tern (macOS), or
 /// the swap failed and was rolled back.
 pub(super) fn fetched(
-	token: Option<&str>,
 	install: &Install,
 	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<bool, String> {
@@ -126,7 +124,6 @@ pub(super) fn fetched(
 	let installed = update::install_newest(
 		&update::build_url(),
 		install,
-		token,
 		&mut |release, bytes| {
 			tracing::info!(build = %release.label(), bytes, "update fetched over the link started");
 		},
@@ -192,7 +189,6 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	let installed = update::install_newest(
 		&update::build_url(),
 		&install,
-		None,
 		&mut |release, size| {
 			#[expect(clippy::cast_precision_loss, reason = "a size in MB for people")]
 			let mb = size as f64 / 1e6;

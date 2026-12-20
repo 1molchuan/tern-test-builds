@@ -26,9 +26,9 @@ pub struct Service {
 	/// It installs a build the client resolved, sent over the link (a
 	/// user's own service).
 	pub updates: bool,
-	/// It installs the newest build it fetches itself with a token the
-	/// client lends over the link (the system service, which installs no
-	/// build a client names).
+	/// It installs the newest build it fetches itself when the client asks
+	/// over the link (the system service, which installs no build a client
+	/// names).
 	pub fetches: bool,
 	/// It connects to addresses for this login, as its access policy's
 	/// `forward` allows: browser blocks on the host load their pages
@@ -41,8 +41,8 @@ pub struct Service {
 pub enum Upgrade {
 	/// Over the link: the service downloads the newest build of its target
 	/// (the one this Tern resolved, or for the system service the one it
-	/// fetches itself with this Tern's sign-in), swaps it in and restarts as
-	/// it; windows reconnect at once and sessions carry on.
+	/// fetches itself), swaps it in and restarts as it; windows reconnect at
+	/// once and sessions carry on.
 	Link,
 	/// `tern remote update` in a tab on the host (`sudo` for the system
 	/// service, which installs only as root): a service from before it
