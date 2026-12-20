@@ -162,10 +162,6 @@ pub fn init(activity: AndroidApp, log_tag: &'static CStr) {
 	let _ = ARGS.set(args);
 	boot::log_to_logcat(log_tag);
 	boot::init_certificate_verifier(&activity).expect("initialize Android's certificate verifier");
-	match read_activity_config(&activity) {
-		Ok(config) => *SCREEN_DP.lock() = [config.smallest, config.width, config.height],
-		Err(error) => tracing::warn!(%error, "cannot read the activity's configuration"),
-	}
 	if ACTIVITY.set(activity).is_err() {
 		tracing::warn!("activity already set");
 	}
