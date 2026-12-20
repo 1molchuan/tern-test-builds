@@ -44,6 +44,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Remote hosts could take several seconds to reconnect after waking Tern, or keep retrying a network address the host no longer used
 - Local HTML and text files that don't name their encoding showed garbled characters in browser blocks, such as `Â·` instead of `·`
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 - Chats and terminals could stop showing new output until Tern restarted when other programs were running outside the window's tabs
