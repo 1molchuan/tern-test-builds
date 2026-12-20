@@ -22,17 +22,20 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **GitHub blocks**: pull requests, issues and Actions runs open natively (review, merge, comment, re-run) from github.com links and the palette's List commands; ⌥-click or ↗ opens the browser (needs `gh`)
-- **Double-click to rename tabs**: double-clicking any tab in the tab bar, Rail or vertical list opens the inline rename popover
 - **Session films**: turn a local `tern record` session into a video with `tern film DIR`, or direct a Lua film with camera moves, lifted controls and music. Preview and export from the DevTools Recorder, or render stills and contact sheets from the command line. Recordings can include private terminal output and typed text; review the result before sharing it
 - **Plugin charts**: bar charts can compare several series side by side or stacked, and bars, lines and areas can use a logarithmic value axis
 - **Plugin icons**: plugins can ship their own SVG icons in `plugin.toml` and wear them in the palette, the block chooser, the widget bar and the status card instead of a puzzle piece
 - **Program links in Markdown**: programs can claim their own link schemes, so clicking one of their Markdown links (such as omp extension links) acts in the program instead of showing dead text
-
 - Crop in the image annotator also extends: drag a handle past the picture to add white space around it for notes
+- `tern remote serve --no-stun --no-portmap` keeps a host from contacting public STUN servers or asking the router to forward its port
 
 #### omp & agent chats
 
 - Right-click a running agent card for two icons: Stop (hold it to kill) and Switch model. Ctrl/⌘-click or Shift-click to select running or queued agents and act on them together.
+
+#### Tabs
+
+- Double-click a tab in the tab bar, Rail or vertical tab list to rename it
 
 #### Windows
 
@@ -41,7 +44,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Go SDK: wrap a long transcript in `tern.Memo` so typing in an editor below it stays responsive instead of rebuilding every message
-- Settings › Keyboard lists commands under their plugin or group and lets you search by title, description or ID
+- `tern.command` takes an optional `description`, shown under the command in Settings › Keyboard, which now lists plugin commands under their group
 - Rust and TypeScript SDKs: editors take `highlight`, `nowrap`, `topline`, `followCursor`, `gutter` and `virt` for code views with line numbers, inlay hints and their own scrolling
 - Widget cards can show a slider on a row: clicking or dragging it hands the chosen value to the plugin, for things like a player's volume
 
@@ -54,9 +57,6 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - `tern plugin install github.com/OWNER/REPO/PATH` downloads only that folder of the repository instead of its whole tree
-### Added
-
-- `tern remote serve --no-stun --no-portmap` keeps a host from contacting public STUN servers or asking the router to forward its port
 
 ### Fixed
 
@@ -70,8 +70,9 @@ versions (`src/changelog.rs`).
 - Opening a file from the file manager could open an extra Tern window with a shell on Linux, or a second tab when the file was already open
 - Tern could crash while drawing with OpenGL on Wayland, closing all its windows
 - Pressing F13–F20 did nothing in programs running in the terminal
+- Nushell 0.116 and later printed a warning that multiple keybindings share a name each time it started in Tern
 - Labels shortened with … could cut off the bottoms of letters such as g, p and q
-- In Settings › Keyboard, plugin shortcuts could look edited before you changed them, and Reset didn't restore the plugin's keys
+- Settings › Keyboard showed plugin commands by their ID and marked their shortcuts as edited, and Reset didn't bring back a plugin's keys
 - The first column of a Markdown table could show through a dialog or sheet over the conversation
 - Plugin annotation badges on the same line covered each other, leaving only the top one readable and clickable
 - Large pickers in plugin blocks could show placeholder rows that never loaded
@@ -82,7 +83,8 @@ versions (`src/changelog.rs`).
 - Sending large files to a remote `kitten transfer` used far more CPU than needed
 - The Git graph could miss uncommitted changes in linked worktrees, keep showing them after they were undone, or skip them past 16 worktrees
 - At display scales such as 135%, a whole pane could shift and blur for a moment each time a number in it rolled, like omp's turn timer past one minute
-- Find References and Go to Definition now show enough of the parent path to tell same-named files apart
+- Find References and Go to Definition listed files with the same name, like `lib.rs` in different folders, identically
+- Command toolbars on terminal blocks could turn dark on light glass windows
 - Full-width command output in a lens's Raw view (such as `bat` frames) could wrap its last column onto the next line
 
 #### omp & agent chats
@@ -92,7 +94,7 @@ versions (`src/changelog.rs`).
 - With Settings › Appearance › Agents tray off, agent cards and their status dots could keep showing and holding the keyboard while another device kept the tray on
 - In Work Tape, the + zoom button moved out from under the pointer after the first click, so clicking again missed it
 - Pasted images in agent chats showed only a count instead of thumbnails after you sent a message or steered a running turn
-- In Antigravity chats, sending a message while it worked stopped the turn, its subagents and background tasks instead of steering it, and a steer that needs sign-in now asks once the turn ends
+- In Antigravity chats, sending a message while it worked stopped the turn, its subagents and background tasks instead of steering it
 - In agent chats, picking a directory from the folder in the composer bar left the chat and its session where they were
 - Streaming replies and thoughts could vanish while a picker such as `/switch` was open, until you closed it
 - Dragging the crop box in the image annotator jumped around instead of following the pointer, and slid the picture out from under what you had drawn on it
@@ -128,8 +130,8 @@ versions (`src/changelog.rs`).
 - With kitty key event reporting on, apps using the Rust, Python or TypeScript SDK could treat releasing a key as a second press
 - Go SDK: programs slowed down while receiving very large pastes
 - TypeScript SDK: if a `session.blobs()` query failed to send, the next query could hang or return the wrong blob IDs
-- Nushell 0.116 and later printed a warning that multiple keybindings share a name each time it started in Tern
 - Settings › Plugins incorrectly labeled plugins on remote hosts as “At client”
+- Plugin stylesheets using `:has()` before a `~` sibling selector could make Tern lag on every change inside the matched element
 
 ## 1.0.0
 
