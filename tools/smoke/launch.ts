@@ -148,10 +148,10 @@ function healthy(label: string) {
    }
 }
 
-async function waitFor<T>(description: string, read: () => Promise<T | undefined>, ms = commandTimeout): Promise<T> {
+async function waitFor<T>(description: string, read: (remaining: number) => Promise<T | undefined>, ms = commandTimeout): Promise<T> {
    const deadline = performance.now() + ms;
-   while (performance.now() < deadline) {
-      const value = await read();
+   for (let remaining = ms; remaining > 0; remaining = deadline - performance.now()) {
+      const value = await read(Math.ceil(remaining));
       if (value !== undefined) return value;
       await Bun.sleep(200);
    }
@@ -159,11 +159,13 @@ async function waitFor<T>(description: string, read: () => Promise<T | undefined
 }
 
 async function firstFrame(label: string, port: number, child: Child) {
-   return waitFor('first frame', async () => {
+   return waitFor('first frame', async remaining => {
       healthy(label);
       check(child.exitCode === null && child.signalCode === null, `${label}: Tern exited before quit (${child.signalCode ?? child.exitCode})`);
       try {
-         const stats = await ctl<Stats>(port, 'stats');
+         // The socket listens before the window can answer, while the
+         // first launch compiles the GPU pipelines (notably FXC on WARP).
+         const stats = await ctl<Stats>(port, 'stats', remaining);
          if (stats.frames > 0 && stats.viewport[0] > 0 && stats.viewport[1] > 0) return stats;
       } catch (error) {
          if ((error as NodeJS.ErrnoException).code !== 'ECONNREFUSED') throw error;

@@ -523,7 +523,7 @@ jobs:
                - { leg: sway-gl, target: linux-x86_64, os: ubuntu-latest, display: sway, api: gl }
                - { leg: x11-vulkan, target: linux-x86_64, os: ubuntu-latest, display: x11, api: vulkan }
                - { leg: windows-warp, target: windows-x86_64, os: windows-latest, api: d3d11, gpu: cpu, adapter: 'Microsoft Basic Render Driver.*Direct3D 11' }
-               - { leg: macos-metal, target: macos-arm64, os: blacksmith-12vcpu-macos-26, api: metal, gpu: auto, adapter: '\(Metal[),]' }
+               - { leg: macos-metal, target: macos-arm64, os: blacksmith-12vcpu-macos-26, api: metal, adapter: '\(Metal[),]' }
       runs-on: ${{ matrix.os }}
       timeout-minutes: 12
       defaults:
