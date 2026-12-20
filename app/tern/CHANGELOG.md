@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Breaking Changes
+
+#### omp & agent chats
+
+- A custom agent id of `vibe` no longer loads (it is the built-in Mistral Vibe's); rename it in Settings › Agents › Custom agents before upgrading
+
 ### Added
 
 #### omp & agent chats

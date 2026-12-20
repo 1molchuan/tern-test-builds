@@ -219,7 +219,9 @@ function __tern_acp_resolve --description "Resolves a command line into __tern_a
 		switch $cmd
 			case claude codex copilot agy vibe
 				set cli $cmd
-			case '/*/claude' '/*/codex' '/*/copilot' '/*/agy' '/*/vibe'
+			# No `vibe` by path: the fallback would run the bare name PATH
+			# resolves, not the binary an explicit path names.
+			case '/*/claude' '/*/codex' '/*/copilot' '/*/agy'
 				set cli (string replace -r '^.*/' '' -- $cmd)
 				set rewrote 1
 			case '*'

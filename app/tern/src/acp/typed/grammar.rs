@@ -116,7 +116,9 @@ trait Grammar: Default {
 	const FLAGS: &'static [Flag];
 
 	/// A [`Does::Agent`] flag with its values, put in `chat.forward`.
-	fn agent(&mut self, chat: &mut Chat, flag: &'static Flag, values: Vec<String>) -> Option<()>;
+	fn agent(&mut self, _chat: &mut Chat, _flag: &'static Flag, _values: Vec<String>) -> Option<()> {
+		None
+	}
 
 	/// A [`Does::Own`] flag with its values.
 	fn own(&mut self, _chat: &mut Chat, _flag: &'static Flag, _values: Vec<String>) -> Option<()> {
@@ -811,31 +813,70 @@ impl Grammar for Agy {
 	}
 }
 
-/// `vibe`: the session (`--continue`/`-c`, `--resume [ID]`), a prompt,
-/// `--model`, `--thinking`, `--approval-policy` and `--trust`. Everything
-/// else (programmatic `-p`, `--worktree`, `--session-id`, tool filters,
-/// output formats and limits) runs the CLI: `vibe-acp`, the ACP entry point
-/// installed beside `vibe`, takes no such flags.
+/// Vibe's subcommands: a positional naming one isn't a prompt (`update`
+/// replays as `--check-upgrade`).
+const VIBE_COMMANDS: &[&str] = &[
+	"config",
+	"help",
+	"logout",
+	"mcp",
+	"run-server",
+	"status",
+	"stop",
+	"update",
+];
+
+/// `vibe`: a prompt, `--resume [ID]` (a picker without one), `--model`,
+/// `--thinking` and `--approval-policy`. Everything else runs the CLI:
+/// `--continue`/`-c` opens the terminal's own last session, which the
+/// chat's newest-in-folder can't match; `--trust` trusts one invocation,
+/// which ACP can't carry; `--model`/`--thinking` beside a resume are its
+/// usage error; and subcommands and programmatic flags (`-p`, `--worktree`,
+/// `--session-id`, tool filters, output formats and limits) are its own.
+/// `vibe-acp`, the ACP entry point installed beside `vibe`, takes no flags.
 #[derive(Default)]
 struct Vibe;
 
 impl Grammar for Vibe {
 	const FLAGS: &'static [Flag] = &[
-		flag(&["--continue", "-c"], Nothing, Continue),
-		flag(&["--resume"], Maybe, Resume),
+		flag(&["--resume"], Maybe, Own),
 		flag(&["--model"], One, Model),
 		flag(&["--thinking"], One, Effort),
 		flag(&["--approval-policy"], One, Mode),
-		flag(&["--trust"], Nothing, Ignore),
 	];
 	const STYLE: Style = Style::Gnu;
 
+	fn own(&mut self, chat: &mut Chat, flag: &'static Flag, values: Vec<String>) -> Option<()> {
+		match flag.name() {
+			// Vibe resumes the exact session an id names or shows its picker;
+			// it never searches, so a value that is no id runs the CLI.
+			"--resume" => set_start(
+				chat,
+				match values.into_iter().next() {
+					None => Start::Pick(None),
+					Some(id) if is_uuid(&id) => Start::Resume(id),
+					Some(_) => return None,
+				},
+			),
+			_ => return None,
+		}
+	}
+
 	fn word(&mut self, chat: &mut Chat, word: &str) -> Option<()> {
-		if word.is_empty() || chat.prompt.is_some() {
+		if word.is_empty() || chat.prompt.is_some() || VIBE_COMMANDS.contains(&word) {
 			return None;
 		}
 		chat.prompt = Some(word.to_owned());
 		Some(())
+	}
+
+	fn finish(self, chat: Chat) -> Option<Chat> {
+		// `--model` and `--thinking` apply to a new session only: Vibe's CLI
+		// refuses them with `--continue` or `--resume`.
+		if chat.start != Start::New && (chat.model.is_some() || chat.effort.is_some()) {
+			return None;
+		}
+		Some(chat)
 	}
 }
 
@@ -912,12 +953,8 @@ mod tests {
 			("agy", &["-conversation", ID], Some(at(Start::Resume(ID.into())))),
 			("agy", &["--conversation=", "-c"], None),
 			("agy", &["-c=false", "-r", ID], Some(at(Start::Resume(ID.into())))),
-			("vibe", &["--continue"], Some(at(Start::Continue))),
-			("vibe", &["-c"], Some(at(Start::Continue))),
 			("vibe", &["--resume"], Some(at(Start::Pick(None)))),
 			("vibe", &["--resume", ID], Some(at(Start::Resume(ID.into())))),
-			("vibe", &["--resume=auth refactor"], Some(at(Start::Pick(text("auth refactor"))))),
-			("vibe", &["-c", "--resume"], None),
 		];
 		for (cli, args, want) in cases {
 			assert_eq!(typed(cli, args), want, "{cli} {args:?}");
@@ -1029,17 +1066,17 @@ mod tests {
 			("vibe", &["one", "two"], None),
 			(
 				"vibe",
-				&["-c", "--model", "mistral-large", "--thinking", "high", "go on"],
+				&["--model", "mistral-large", "--thinking", "high", "go on"],
 				Some(Chat {
 					model: text("mistral-large"),
 					effort: text("high"),
 					prompt: text("go on"),
-					..at(Start::Continue)
+					..Chat::default()
 				}),
 			),
 			(
 				"vibe",
-				&["--approval-policy", "auto", "--trust", "fix it"],
+				&["--approval-policy", "auto", "fix it"],
 				Some(Chat { mode: text("auto"), prompt: text("fix it"), ..Chat::default() }),
 			),
 		];
@@ -1172,6 +1209,15 @@ mod tests {
 			("agy", &["models"]),
 			("agy", &["--project", "x"]),
 			("agy", &["-sandbox=maybe"]),
+			("vibe", &["-c"]),
+			("vibe", &["--continue"]),
+			("vibe", &["--trust"]),
+			("vibe", &["--trust", "fix it"]),
+			("vibe", &["update"]),
+			("vibe", &["mcp", "list"]),
+			("vibe", &["--resume=auth refactor"]),
+			("vibe", &["--resume", ID, "--model", "mistral-large"]),
+			("vibe", &["--resume", "--thinking", "high"]),
 			("vibe", &["-p", "hi"]),
 			("vibe", &["--prompt", "hi"]),
 			("vibe", &["--worktree", "my-feature"]),

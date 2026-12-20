@@ -368,4 +368,45 @@ mod tests {
 				.supports_message_cut()
 		);
 	}
+
+	#[test]
+	fn vibe_launches_its_acp_entry_point() {
+		let root = tempfile::tempdir().unwrap();
+		let bin = root.path().join("bin");
+		std::fs::create_dir(&bin).unwrap();
+		let dirs = Dirs { agents: root.path().join("agents"), cache: root.path().join("cache") };
+		let exec = |name: &str| {
+			let file = bin.join(if cfg!(windows) { format!("{name}.exe") } else { name.to_owned() });
+			std::fs::write(&file, "#!/bin/sh\n").unwrap();
+			#[cfg(unix)]
+			{
+				use std::os::unix::fs::PermissionsExt as _;
+				std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+			}
+			file
+		};
+		let vibe = || {
+			detect(&Inputs {
+				path:     bin.as_os_str(),
+				dirs:     &dirs,
+				registry: None,
+				custom:   &[],
+			})
+			.into_iter()
+			.find(|agent| agent.id == "vibe")
+			.unwrap()
+		};
+		// The TUI alone doesn't make ACP available.
+		exec("vibe");
+		let agent = vibe();
+		assert!(!agent.available);
+		assert_eq!(agent.cli_path, None);
+		// With `vibe-acp` beside it, that entry point launches, with no arguments.
+		let acp = exec("vibe-acp");
+		let agent = vibe();
+		assert!(agent.available);
+		let spec = crate::launch::spec(&agent, &dirs, bin.as_os_str()).unwrap();
+		assert_eq!(spec.program, acp);
+		assert!(spec.args.is_empty());
+	}
 }

@@ -232,7 +232,9 @@ __tern_acp_resolve() {
 			claude|codex|copilot|agy|vibe)
 				cli=$cmd
 				;;
-			/*/claude|/*/codex|/*/copilot|/*/agy|/*/vibe)
+			# No `vibe` by path: the fallback would run the bare name PATH
+			# resolves, not the binary an explicit path names.
+			/*/claude|/*/codex|/*/copilot|/*/agy)
 				cli=${cmd##*/}
 				rewrote=1
 				;;
