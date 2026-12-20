@@ -18,6 +18,7 @@ test_gpu::batch!(shared_device_regressions:
 	shape_union_shapes_backdrop_glass,
 	procedural_background_space_round_and_text_no_repeat_keep_css_clipping,
 	variable_blur_masks_are_spatial_and_survive_class_change_and_source_removal,
+	a_masked_blur_band_matches_separate_post_filter_coverage,
 	island_moves_the_panel_its_contents_and_its_neck_between_tools,
 );
 
@@ -414,6 +415,37 @@ fn procedural_background_space_round_and_text_no_repeat_keep_css_clipping() {
 		(104..152).all(|y| (33..158).all(|x| image.pixel(x, y) == Rgba8([255, 255, 255, 255]))),
 		"no-repeat never repeats procedural glyph paint beyond its image tile"
 	);
+}
+
+/// On a retained scroller the alpha ramp still applies *after* blurring,
+/// even where the samples reach into the transparent part of the mask.
+#[cfg_attr(not(target_os = "macos"), test)]
+fn a_masked_blur_band_matches_separate_post_filter_coverage() {
+	let gpu = test_gpu::device().unwrap();
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let mut doc = document(
+		r"
+		.box { position:absolute; inset:8px; overflow:hidden;
+			background:repeating-linear-gradient(90deg,black 0 4px,white 4px 8px);
+			filter:variable-blur(3px,linear-gradient(180deg,transparent 12px,black 24px,transparent 48px));
+			mask-image:linear-gradient(180deg,black 20px,transparent 28px) }
+		.stack { mask-image:linear-gradient(180deg,black 20px,transparent 28px),none }
+		",
+		96.0,
+		80.0,
+	);
+	let body = doc.body();
+	let node = element(&mut doc, body, "box");
+	doc.set_retention(node, stencil_ui::Retention::FRAGMENT);
+	let direct = frame(&mut doc, &gpu, &mut renderer, 96, 80);
+	assert!(direct.pixel(10, 12).0[0] < 5);
+	assert!((140..240).contains(&direct.pixel(26, 32).0[0]));
+	assert_eq!(direct.pixel(26, 38), Rgba8([255; 4]));
+	doc.add_class(node, "stack");
+	let stacked = frame(&mut doc, &gpu, &mut renderer, 96, 80);
+	for (i, (a, b)) in direct.pixels.iter().zip(&stacked.pixels).enumerate() {
+		assert!(a.0[0].abs_diff(b.0[0]) <= 2, "pixel {i}: {a:?} vs {b:?}");
+	}
 }
 
 #[cfg_attr(not(target_os = "macos"), test)]

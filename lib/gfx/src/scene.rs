@@ -815,6 +815,14 @@ pub enum Filter {
 }
 
 impl Filter {
+	/// Local region outside which this filter preserves its input, if bounded.
+	pub fn area(&self) -> Option<Rect> {
+		match self {
+			Self::Custom { kind, params, .. } => kind.area(params),
+			_ => None,
+		}
+	}
+
 	/// Uploaded images the filter samples besides its input.
 	pub(crate) fn images(&self) -> impl Iterator<Item = ImageId> + '_ {
 		let direct = match self {

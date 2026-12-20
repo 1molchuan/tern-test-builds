@@ -14,10 +14,63 @@ fn fs_copy(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 	return copy_pixel(vec2i(pos.xy));
 }
 
-fn weight(i: i32) -> f32 {
-	let k = u32(abs(i));
-	var w = fp.v[1u + k / 4u];
-	return w[k % 4u];
+// Paired Gaussian taps, symmetric about the center. The planner packs
+// two (distance, weight) pairs per row, starting with the innermost.
+fn blur_pair(i: i32) -> vec2f {
+	let row = fp.v[1 + i / 2];
+	return select(row.xy, row.zw, (i & 1) != 0);
+}
+
+// A bilinear tap against the used extent, not the larger pooled texture.
+// With transparent edges only the fraction inside the raster contributes.
+fn blur_tap(p: vec2f, hi: vec2f, inv_dims: vec2f) -> vec4f {
+	let at = clamp(p, vec2f(0.5), hi);
+	let cov = saturate(1.0 - abs(p - at));
+	let color = textureSampleLevel(src, lin, at * inv_dims, 0.0);
+	return color * select(cov.x * cov.y, 1.0, (fp.flags & 1u) != 0u);
+}
+
+fn gaussian(q: vec2i) -> vec4f {
+	let extent = fp.v[0].zw;
+	if any(q < vec2i(0)) || any(q >= vec2i(extent)) {
+		return vec4f(0.0);
+	}
+	let pos = vec2f(q) + 0.5;
+	let hi = extent - 0.5;
+	let inv_dims = 1.0 / vec2f(textureDimensions(src));
+	let n = fp.n;
+	if n == 1 {
+		// Each read covers one quadrant and a share of the center.
+		let d = fp.v[1].x;
+		let a = vec2f(d, d);
+		let b = vec2f(d, -d);
+		return 0.25 * (blur_tap(pos - a, hi, inv_dims) + blur_tap(pos + a, hi, inv_dims)
+			+ blur_tap(pos - b, hi, inv_dims) + blur_tap(pos + b, hi, inv_dims));
+	}
+	let axis = fp.v[0].xy;
+	let reach = axis * f32(n);
+	let interior = all(pos - reach >= vec2f(0.5)) && all(pos + reach <= hi);
+	var sum = vec4f(0.0);
+	let center = 1 - (n & 1);
+	if center != 0 {
+		sum = textureLoad(src, q, 0) * fp.v[1].y;
+	}
+	for (var i = center; i <= n / 2; i++) {
+		let tap = blur_pair(i);
+		let delta = axis * tap.x;
+		if interior {
+			let lo = textureSampleLevel(src, lin, (pos - delta) * inv_dims, 0.0);
+			let high = textureSampleLevel(src, lin, (pos + delta) * inv_dims, 0.0);
+			sum += (lo + high) * tap.y;
+		} else {
+			sum += (blur_tap(pos - delta, hi, inv_dims) + blur_tap(pos + delta, hi, inv_dims)) * tap.y;
+		}
+	}
+	return sum;
+}
+
+fn shadow_over(color: vec4f, alpha: f32, tint: vec4f) -> vec4f {
+	return color + tint * (alpha * (1.0 - color.a));
 }
 
 fn mirror(x: i32, n: i32) -> i32 {
@@ -100,65 +153,16 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 			}
 			return post(textureSampleLevel(src, lin, sp / dims, 0.0));
 		}
-		// BLUR: v0 = (dir.xy, used extent.xy), n = radius, weights from v1,
-		// flags bit 0 = clamp to edge (else transparent outside).
+		// BLUR: v0 = (dir.xy, used extent.xy), n = radius. Bit 2
+		// composites a shadow behind the unfiltered source in aux.
 		case 2u: {
-			let n = min(fp.n, i32(MAX_TAPS));
-			if n <= 1 {
-				let dir = vec2i(fp.v[0].xy);
-				let ext = vec2i(fp.v[0].zw);
-				let clamp_edges = (fp.flags & 1u) != 0u;
-				var sum = vec4f(0.0);
-				for (var i = -n; i <= n; i++) {
-					var s = q + dir * i;
-					if clamp_edges {
-						s = clamp(s, vec2i(0), ext - vec2i(1));
-					} else if any(s < vec2i(0)) || any(s >= ext) {
-						continue;
-					}
-					sum += textureLoad(src, s, 0) * weight(i);
-				}
-				return sum;
+			let shadow = (fp.flags & 4u) != 0u;
+			let shift = select(vec2i(0), vec2i(fp.v[6].xy), shadow);
+			let blurred = gaussian(q - shift);
+			if shadow {
+				return post(shadow_over(textureLoad(aux, q, 0), blurred.a, fp.v[7]));
 			}
-			let dir = vec2i(fp.v[0].xy);
-			let ext = vec2i(fp.v[0].zw);
-			let dims = vec2f(textureDimensions(src));
-			let clamp_edges = (fp.flags & 1u) != 0u;
-			var sum = vec4f(0.0);
-			// Merge adjacent Gaussian taps with the linear sampler. Where all
-			// taps lie inside the used extent, clamping and masking are
-			// no-ops.
-			if all(q - dir * n >= vec2i(0)) && all(q + dir * n < ext) {
-				for (var i = -n; i < n; i += 2) {
-					let wa = weight(i);
-					let wb = weight(i + 1);
-					let w = wa + wb;
-					let uv = (vec2f(q + dir * i) + vec2f(dir) * (wb / max(w, 1e-20)) + vec2f(0.5)) / dims;
-					sum += textureSampleLevel(src, lin, uv, 0.0) * w;
-				}
-				// Tap n is left unpaired.
-				let uv = (vec2f(q + dir * n) + vec2f(0.5)) / dims;
-				return sum + textureSampleLevel(src, lin, uv, 0.0) * weight(n);
-			}
-			// Elsewhere clamp to the used extent, not the potentially larger
-			// pooled allocation.
-			for (var i = -n; i <= n; i += 2) {
-				let a = q + dir * i;
-				let b = q + dir * (i + 1);
-				var wa = weight(i);
-				var wb = 0.0;
-				if i < n { wb = weight(i + 1); }
-				if !clamp_edges {
-					wa = select(wa, 0.0, any(a < vec2i(0)) || any(a >= ext));
-					wb = select(wb, 0.0, any(b < vec2i(0)) || any(b >= ext));
-				}
-				let w = wa + wb;
-				let ca = vec2f(clamp(a, vec2i(0), ext - vec2i(1)));
-				let cb = vec2f(clamp(b, vec2i(0), ext - vec2i(1)));
-				let uv = (mix(ca, cb, wb / max(w, 1e-20)) + vec2f(0.5)) / dims;
-				sum += textureSampleLevel(src, lin, uv, 0.0) * w;
-			}
-			return sum;
+			return post(blurred);
 		}
 		// Luminance masks multiply luminance by opacity. Premultiplied RGB
 		// already carries that product, including antialiased edge pixels.
@@ -274,16 +278,14 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 			}
 			return sum / f32(f * f);
 		}
-		// TINT: v0 = premultiplied color, times source alpha.
+		// SHADOW: offset, upsample and tint the blurred alpha in aux.
 		case 5u: {
-			return fp.v[0] * textureLoad(src, q, 0).a;
-		}
-		// MERGE: source over aux shifted by v0.xy device px.
-		case 6u: {
-			let s = textureLoad(src, q, 0);
-			let dims = vec2f(textureDimensions(aux));
-			let sh = textureSampleLevel(aux, lin, (pos.xy - fp.v[0].xy) / dims, 0.0);
-			return s + sh * (1.0 - s.a);
+			let p = (pos.xy - fp.v[0].xy) * fp.v[0].z;
+			let at = clamp(p, vec2f(0.5), fp.v[2].xy - 0.5);
+			let cov = saturate(1.0 - abs(p - at));
+			let uv = at / vec2f(textureDimensions(aux));
+			let a = textureSampleLevel(aux, lin, uv, 0.0).a * cov.x * cov.y;
+			return post(shadow_over(textureLoad(src, q, 0), a, fp.v[1]));
 		}
 		// DISPLACE: v0 = parent->local linear (cols), v1.xy = translation,
 		// v2 = local->parent linear (cols), v3 = map rect (local),
@@ -304,7 +306,7 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 			let gg = textureSampleLevel(src, lin, (pos.xy + fwd * (off * fp.v[4].y) * sc) / dims, 0.0);
 			let b = textureSampleLevel(src, lin, (pos.xy + fwd * (off * fp.v[4].z) * sc) / dims, 0.0);
 			let a = 1.0 - (1.0 - r.a) * (1.0 - gg.a) * (1.0 - b.a);
-			return vec4f(r.r, gg.g, b.b, a);
+			return post(vec4f(r.r, gg.g, b.b, a));
 		}
 		// FILL: v0 = premultiplied color.
 		case 8u: {

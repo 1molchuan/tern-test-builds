@@ -9,6 +9,7 @@ const GRAPH_NEAREST: u32 = 16u;
 const GRAPH_FRACTAL: u32 = 32u;
 const GRAPH_STITCH: u32 = 64u;
 const GRAPH_CLIP_OUTPUT: u32 = 128u;
+const GRAPH_MERGE_SHADOW: u32 = 256u;
 
 fn unpremul(c: vec4f) -> vec4f {
 	return filter_unpremul(c);
@@ -79,6 +80,74 @@ fn graph_sample_src(p: vec2f) -> vec4f {
 	}
 	return mix(mix(a, graph_load_src(q + vec2i(1, 0)), t.x),
 		mix(c, graph_load_src(q + vec2i(1, 1)), t.x), t.y);
+}
+
+fn graph_weight(i: i32) -> f32 {
+	let tap = u32(abs(i));
+	return data[fp.row + tap / 4u][tap % 4u];
+}
+
+fn graph_blur(p: vec2f) -> vec4f {
+	let n = min(fp.n, i32(MAX_TAPS));
+	let step = fp.v[3].xy;
+	var sum = vec4f(0.0);
+	// The sampler interpolates stored, premultiplied sRGB. Linear RGB
+	// needs decoding before interpolation; alpha alone is space-independent.
+	let cardinal = all(abs(step) == vec2f(1.0, 0.0)) || all(abs(step) == vec2f(0.0, 1.0));
+	if cardinal && (!graph_linear() || (fp.flags & GRAPH_SRC_ALPHA) != 0u) {
+		// The kernel is symmetric, so traverse either reflection forwards.
+		// Clip the tap range before pairing: outside texels are transparent,
+		// not repetitions of the edge or the rest of the pooled allocation.
+		let q = vec2i(p);
+		let axis = select(0u, 1u, step.x == 0.0);
+		let other = 1u - axis;
+		let lo = vec2i(fp.v[1].xy) - q;
+		let hi = vec2i(fp.v[1].zw) - q;
+		if lo[other] > 0 || hi[other] <= 0 {
+			return sum;
+		}
+		let dir = abs(step);
+		let dims = vec2f(textureDimensions(src));
+		let end = min(n + 1, hi[axis]);
+		var i = max(-n, lo[axis]);
+		for (; i + 1 < end; i += 2) {
+			let a = graph_weight(i);
+			let b = graph_weight(i + 1);
+			let w = a + b;
+			let uv = (p + dir * (f32(i) + b / max(w, 1e-20))) / dims;
+			sum += textureSampleLevel(src, lin, uv, 0.0) * w;
+		}
+		if i < end {
+			sum += textureLoad(src, q + vec2i(dir) * i, 0) * graph_weight(i);
+		}
+		return graph_decode(sum, GRAPH_SRC_ALPHA, false);
+	}
+	for (var i = -n; i <= n; i++) {
+		sum += graph_sample_src(p + step * f32(i)) * graph_weight(i);
+	}
+	return sum;
+}
+
+fn graph_encode(c: vec4f) -> vec4f {
+	if graph_linear() && c.a > 0.0 {
+		return vec4f(to_srgb(c.rgb / c.a) * c.a, c.a);
+	}
+	return c;
+}
+
+// A shadow with no foreground is already sRGB. Round-tripping its tint
+// through linear RGB can round a saturated channel below its alpha.
+fn graph_shadow(fg: vec4f, alpha: f32) -> vec4f {
+	let tint = fp.v[4];
+	let a = alpha * tint.a;
+	if fg.a == 0.0 {
+		return vec4f(tint.rgb * a, a);
+	}
+	var rgb = tint.rgb;
+	if graph_linear() {
+		rgb = to_linear(rgb);
+	}
+	return graph_encode(fg + vec4f(rgb * a, a) * (1.0 - fg.a));
 }
 
 // The drop shadow needs only alpha, which is independent of working space.
@@ -181,15 +250,23 @@ fn graph_eval(p: vec2f, q: vec2i) -> vec4f {
 		case 9u: { return graph_convolve(p); }
 		case 10u, 11u: { return graph_lighting(p); }
 		case 12u: { return graph_sample_src(p - fp.v[3].xy); }
-		case 13u: {
-			var sum = vec4f(0.0);
-			let n = min(fp.n, i32(MAX_TAPS));
-			for (var i = -n; i <= n; i++) {
-				let tap = u32(abs(i));
-				let weights = data[fp.row + tap / 4u];
-				sum += graph_sample_src(p + fp.v[3].xy * f32(i)) * weights[tap % 4u];
+		case 13u, 18u: {
+			let fused = (fp.flags & GRAPH_MERGE_SHADOW) != 0u;
+			let at = select(p, p - fp.v[5].xy, fused);
+			var c = vec4f(0.0);
+			if !fused || graph_in(vec2i(floor(at)), fp.v[6]) {
+				if fp.mode == 13u {
+					c = graph_blur(at);
+				} else {
+					// Upsample the coarse plane, clamping at its outer texel centers.
+					c = graph_sample_src(clamp(at / fp.v[3].xy, vec2f(0.5), fp.v[3].zw - 0.5));
+				}
 			}
-			return sum;
+			if fused {
+				// Match the alpha that would have been stored in the RGBA8 target.
+				return graph_shadow(graph_load_aux(q), round(saturate(c.a) * 255.0) / 255.0);
+			}
+			return c;
 		}
 		case 14u: {
 			let lo = vec2i(fp.v[1].xy);
@@ -201,16 +278,7 @@ fn graph_eval(p: vec2f, q: vec2i) -> vec4f {
 			return graph_load_src(lo + select(d, d + size, d < vec2i(0)));
 		}
 		case 15u: { return graph_turbulence(q); }
-		case 16u: {
-			let fg = graph_load_src(q);
-			let tint = fp.v[4];
-			var rgb = tint.rgb;
-			if graph_linear() {
-				rgb = to_linear(rgb);
-			}
-			let a = graph_sample_shadow(p - fp.v[3].xy) * tint.a;
-			return fg + vec4f(rgb * a, a) * (1.0 - fg.a);
-		}
+		case 16u: { return graph_shadow(graph_load_src(q), graph_sample_shadow(p - fp.v[5].xy)); }
 		// Box-filters src down by two along each axis where v3 is 2 (1 keeps
 		// the axis: its texel is read twice).
 		case 17u: {
@@ -219,11 +287,6 @@ fn graph_eval(p: vec2f, q: vec2i) -> vec4f {
 			let a = graph_load_src(c) + graph_load_src(c + vec2i(n.x - 1, 0));
 			let b = graph_load_src(c + vec2i(0, n.y - 1)) + graph_load_src(c + n - vec2i(1));
 			return (a + b) * 0.25;
-		}
-		// Samples src, v3.xy times coarser per axis and v3.zw texels in size,
-		// bilinearly; past the plane's outer texel centers, that texel.
-		case 18u: {
-			return graph_sample_src(clamp(p / fp.v[3].xy, vec2f(0.5), fp.v[3].zw - 0.5));
 		}
 		default: { return vec4f(0.0); }
 	}
@@ -244,12 +307,12 @@ fn fs_graph(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 	}
 	let c = graph_eval(pos.xy, q);
 	switch fp.mode {
-		case 0u, 3u, 6u, 7u, 12u, 14u: { return c; }
+		case 0u, 3u, 6u, 7u, 12u, 14u, 16u: { return c; }
 		default: {
-			if graph_linear() && c.a > 0.0 {
-				return vec4f(to_srgb(c.rgb / c.a) * c.a, c.a);
+			if (fp.flags & GRAPH_MERGE_SHADOW) != 0u {
+				return c;
 			}
-			return c;
+			return graph_encode(c);
 		}
 	}
 }

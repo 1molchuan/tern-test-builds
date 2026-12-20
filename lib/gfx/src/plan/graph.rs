@@ -27,6 +27,7 @@ const DROP_SHADOW: u32 = 16;
 const DOWNSAMPLE: u32 = 17;
 const UPSAMPLE: u32 = 18;
 const CLIP_OUTPUT: u32 = 1 << 7;
+const MERGE_SHADOW: u32 = 1 << 8;
 
 #[derive(Copy, Clone)]
 struct Pixels {
@@ -42,6 +43,15 @@ impl Pixels {
 	const fn image(tex: Tex, region: Rect) -> Self {
 		Self { tex, region, alpha: false }
 	}
+}
+
+/// The merge that consumes the last full-resolution alpha pass.
+#[derive(Copy, Clone)]
+struct ShadowMerge {
+	foreground: Pixels,
+	region:     Rect,
+	flags:      u32,
+	integral:   bool,
 }
 
 struct GraphPasses<'a> {
@@ -272,24 +282,48 @@ impl GraphPasses<'_> {
 	fn blur(
 		&mut self,
 		canvas: &mut Canvas,
-		params: FParams,
+		mut params: FParams,
 		src: Pixels,
 		mapping: Affine2,
 		sigma: Vec2,
 		region: Rect,
 		work: Rect,
+		shadow: Option<ShadowMerge>,
 	) -> Pixels {
 		let steps = [mapping.matrix2.x_axis * sigma.x, mapping.matrix2.y_axis * sigma.y];
 		let active = steps.map(|step| step.length() >= 0.2);
-		if region.is_empty() || src.tex == Tex::Dummy {
-			return Pixels::EMPTY;
-		}
-		if active == [false; 2] {
+		let empty = region.is_empty() || src.tex == Tex::Dummy;
+		if empty || active == [false; 2] {
+			if let Some(merge) = shadow {
+				// No intermediate copy: the merge reads only the source alpha.
+				let alpha = if empty { Pixels::EMPTY } else { src };
+				return self.emit(canvas, params, merge.foreground, alpha, merge.region);
+			}
+			if empty {
+				return Pixels::EMPTY;
+			}
 			return self.emit(canvas, params, src, Pixels::EMPTY, region);
+		}
+		if shadow.is_some() {
+			// Only the merge clips the output and processes foreground RGB.
+			params.flags = 0;
+		} else if src.alpha {
+			// Alpha-only intermediates stay black in either working space.
+			params.flags &= !1;
 		}
 		let factor = blur_factor(steps, active, self.extent);
 		if factor == Vec2::ONE {
-			return self.blur_passes(canvas, params, src, steps, active, region, work, self.extent);
+			return self.blur_passes(
+				canvas,
+				params,
+				src,
+				steps,
+				active,
+				region,
+				work,
+				self.extent,
+				shadow,
+			);
 		}
 		let extent = coarse_extent(self.extent, factor);
 		let plane = Rect::new(0.0, 0.0, extent[0] as f32, extent[1] as f32);
@@ -307,13 +341,43 @@ impl GraphPasses<'_> {
 		let input = self.downsample(canvas, flags, src, factor, need);
 		let bound = coarsen(work, factor).outset(1.0).intersect(&plane);
 		let coarse = FParams { flags, ..params };
-		let blurred = self.blur_passes(canvas, coarse, input, steps, active, out, bound, extent);
+		let blurred =
+			self.blur_passes(canvas, coarse, input, steps, active, out, bound, extent, None);
 		self.recycle_at(input, extent);
 		let mut up = params;
 		up.mode = UPSAMPLE;
 		up.v[3] = [factor.x, factor.y, plane.w, plane.h];
-		let result = self.emit(canvas, up, blurred, Pixels::EMPTY, region);
+		let result = self.emit_blur(canvas, up, blurred, region, self.extent, shadow);
 		self.recycle_at(blurred, extent);
+		result
+	}
+
+	fn emit_blur(
+		&mut self,
+		canvas: &mut Canvas,
+		mut params: FParams,
+		src: Pixels,
+		region: Rect,
+		extent: [u32; 2],
+		shadow: Option<ShadowMerge>,
+	) -> Pixels {
+		let Some(merge) = shadow else {
+			return self.emit_at(canvas, params, src, Pixels::EMPTY, region, extent);
+		};
+		if merge.integral {
+			// Shift the last pass's evaluation point, not the foreground or
+			// output clip. Preserve the unshifted blur's transparent bounds.
+			params.flags = merge.flags | MERGE_SHADOW;
+			params.v[6] = [region.x, region.y, region.right(), region.bottom()];
+			let alpha = Pixels { alpha: true, ..src };
+			return self.emit(canvas, params, alpha, merge.foreground, merge.region);
+		}
+		// Fractional offsets interpolate *after* blurring and quantization.
+		let blurred = self.emit(canvas, params, src, Pixels::EMPTY, region);
+		params.mode = DROP_SHADOW;
+		params.flags = merge.flags;
+		let result = self.emit(canvas, params, merge.foreground, blurred, merge.region);
+		self.recycle(blurred);
 		result
 	}
 
@@ -331,6 +395,7 @@ impl GraphPasses<'_> {
 		region: Rect,
 		work: Rect,
 		extent: [u32; 2],
+		shadow: Option<ShadowMerge>,
 	) -> Pixels {
 		let mut cur = src;
 		for (i, on) in active.into_iter().enumerate() {
@@ -352,11 +417,13 @@ impl GraphPasses<'_> {
 				region
 			};
 			let mut p = blur_params(&mut canvas.bufs.data, params, steps[i] / s, s, extent);
-			if intermediate {
+			let next = if intermediate {
 				// The second axis still needs samples outside the output clip.
 				p.flags &= !CLIP_OUTPUT;
-			}
-			let next = self.emit_at(canvas, p, cur, Pixels::EMPTY, swept, extent);
+				self.emit_at(canvas, p, cur, Pixels::EMPTY, swept, extent)
+			} else {
+				self.emit_blur(canvas, p, cur, swept, extent, shadow)
+			};
 			if i == 1 && active[0] {
 				self.recycle_at(cur, extent);
 			}
@@ -501,26 +568,29 @@ impl GraphPasses<'_> {
 				p.v[3] = [d.x, d.y, 0.0, 0.0];
 			},
 			GaussianBlur { sigma, .. } => {
-				return self.blur(canvas, p, src, mapping, *sigma, region, work);
+				return self.blur(canvas, p, src, mapping, *sigma, region, work, None);
 			},
 			DropShadow { sigma, offset, color, .. } => {
 				let d = mapping.transform_vector2(*offset);
 				let needed = pixel_region((region - d).outset(1.0)).intersect(&work);
-				let shadow = self.blur(
+				p.mode = DROP_SHADOW;
+				p.v[4] = color.clamp().0;
+				p.v[5] = [d.x, d.y, 0.0, 0.0];
+				return self.blur(
 					canvas,
-					FParams { flags: p.flags & !CLIP_OUTPUT, ..p },
+					p,
 					Pixels { alpha: true, ..src },
 					mapping,
 					*sigma,
 					needed,
 					work,
+					Some(ShadowMerge {
+						foreground: src,
+						region,
+						flags: p.flags,
+						integral: d == d.round(),
+					}),
 				);
-				p.mode = DROP_SHADOW;
-				p.v[3] = [d.x, d.y, 0.0, 0.0];
-				p.v[4] = color.clamp().0;
-				let out = self.emit(canvas, p, src, shadow, region);
-				self.recycle(shadow);
-				return out;
 			},
 			Tile { .. } => p.mode = TILE,
 			Turbulence { frequency, octaves, seed, stitch, fractal, stitch_rect } => {

@@ -33,13 +33,15 @@ fn power_off() -> FilterKind {
 }
 
 /// This module's cases: `power_off::Beam`s (width, height, white, alpha,
-/// glow, dim) from each stage.
+/// glow, dim, blur) from each stage.
 pub fn cases() -> Vec<Case> {
 	[
-		("squeeze", [1.0, 0.3, 0.2, 1.0, 0.0, 0.6]),
-		("band", [1.0, 0.02, 0.9, 1.0, 0.8, 0.83]),
-		("line", [0.4, 0.0, 1.0, 1.0, 1.0, 0.85]),
-		("dot", [0.0, 0.0, 1.0, 0.5, 0.5, 0.4]),
+		("quiet_dense", [0.998, 0.998, 0.0, 0.87, 0.0, 0.0, 0.46]),
+		("quiet_sparse", [0.992, 0.992, 0.0, 0.56, 0.0, 0.0, 1.54]),
+		("squeeze", [1.0, 0.3, 0.2, 1.0, 0.0, 0.6, 0.0]),
+		("band", [1.0, 0.02, 0.9, 1.0, 0.8, 0.83, 0.0]),
+		("line", [0.4, 0.0, 1.0, 1.0, 1.0, 0.85, 0.0]),
+		("dot", [0.0, 0.0, 1.0, 0.5, 0.5, 0.4, 0.0]),
 	]
 	.into_iter()
 	.map(|(name, beam)| {
@@ -49,14 +51,14 @@ pub fn cases() -> Vec<Case> {
 }
 
 /// `power_off::Beam::params`.
-fn params([width, height, white, alpha, glow, dim]: [f32; 6]) -> Filter {
-	let v = vec![[width, height, white, alpha], [glow, dim, 0.0, 0.0]];
+fn params([width, height, white, alpha, glow, dim, blur]: [f32; 7]) -> Filter {
+	let v = vec![[width, height, white, alpha], [glow, dim, blur, 0.0]];
 	Filter::Custom { kind: power_off(), params: v.into(), aux: None, shape: None }
 }
 
 /// What the window shows next, the knockout of the captured frame and the
 /// frame itself, as `screen::compose` draws them.
-fn scene(beam: [f32; 6]) -> Scene {
+fn scene(beam: [f32; 7]) -> Scene {
 	let (w, h) = (SIZE[0] as f32 / SCALE, SIZE[1] as f32 / SCALE);
 	let bounds = Rect::new(0.0, 0.0, w, h);
 	let filters = vec![params(beam)];

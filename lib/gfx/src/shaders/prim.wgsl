@@ -528,9 +528,6 @@ fn glyph_texel(pr: Prim, pc: vec2f) -> vec4f {
 // the sampler to this glyph's texel centers, then restore the fractional
 // edge coverage that zero texels outside the slot would contribute.
 fn glyph_sample(uv: vec4f, local: vec2f, layer: i32, colored: bool) -> vec4f {
-	if any(uv.zw <= vec2f(0.0)) {
-		return vec4f(0.0);
-	}
 	let edge = clamp(min(local + vec2f(0.5), uv.zw + vec2f(0.5) - local), vec2f(0.0), vec2f(1.0));
 	let coverage = edge.x * edge.y;
 	if coverage <= 0.0 {
@@ -545,39 +542,63 @@ fn glyph_sample(uv: vec4f, local: vec2f, layer: i32, colored: bool) -> vec4f {
 	return vec4f(textureSampleLevel(mono_atlas, lin, at / size, layer, 0.0).r * coverage);
 }
 
-fn shade_glyph_effect(pr: Prim, pc: vec2f) -> Shaded {
+// With one texel between taps, a fractional glyph origin splits each tap
+// over the same two neighbors. Fold that split into the texel weights
+// before pairing: directly merging the fractional taps would lose a texel.
+fn glyph_pair(i: i32, phase: f32, radius: i32, stride: f32) -> vec2f {
+	let at = vec3f(f32(i)) + vec3f(-1.0, 0.0, 1.0);
+	let d = at * stride;
+	let w = select(vec3f(0.0), exp(-0.5 * d * d), abs(at) <= vec3f(f32(radius)));
+	let pair = mix(w.yz, w.xy, vec2f(phase));
+	let total = pair.x + pair.y;
+	return vec2f(f32(i) + pair.y / max(total, 1e-20), total);
+}
+
+fn glyph_blur(pr: Prim, local: vec2f, colored: bool) -> vec4f {
 	let uv = pr.p1;
-	if any(pr.rect.zw <= vec2f(0.0)) || any(uv.zw <= vec2f(0.0)) || pr.p0.y <= 0.0 {
-		return shaded_color(vec4f(0.0));
+	let layer = i32(pr.p0.x);
+	let sigma = pr.p0.z;
+	if sigma <= 1e-4 {
+		return glyph_sample(uv, local, layer, colored);
 	}
-	let colored = pr.kind == 9u;
-	var local = (pc - pr.rect.xy) / pr.rect.zw * uv.zw;
-	local = select(local, uv.zw - local, pr.r0.xy < vec2f(0.0));
-	let sigma = max(pr.p0.z, 0.0);
-	// Opt-in bounded Gaussian quadrature. Half-sigma spacing (at least one
-	// device pixel) covers three sigma with at most 13x13 taps. Static and
-	// zero-blur glyphs take the single unweighted tap at the center, so
-	// `glyph_sample` has one call site for the compiler to inline.
+	// Half-sigma spacing (at least one device pixel) covers three sigma
+	// with at most 13x13 taps.
 	let spacing = max(1.0 / g.scale, sigma * 0.5);
 	let ratio = uv.zw / pr.rect.zw;
-	let radius = select(0, min(i32(ceil(3.0 * sigma / spacing)), 6), sigma > 1e-4);
-	let inv_sigma = 1.0 / max(sigma, 1e-4);
-	// Taps half a texel or more outside the slot read nothing: sample only
-	// the range of taps that can land inside.
+	let radius = min(i32(ceil(3.0 * sigma / spacing)), 6);
+	let inv_sigma = 1.0 / sigma;
 	let step = spacing * ratio;
-	let first = clamp(floor((vec2f(-0.5) - local) / step), vec2f(-f32(radius)), vec2f(f32(radius + 1)));
-	let last = clamp(ceil((uv.zw + vec2f(0.5) - local) / step), vec2f(-f32(radius + 1)), vec2f(f32(radius)));
-	let lo = vec2i(first);
-	let hi = vec2i(last);
 	var sum = vec4f(0.0);
-	for (var y = lo.y; y <= hi.y; y++) {
-		let dy = f32(y) * spacing * inv_sigma;
-		let wy = exp(-0.5 * dy * dy);
-		for (var x = lo.x; x <= hi.x; x++) {
-			let delta = vec2f(f32(x), f32(y)) * spacing;
-			let dx = f32(x) * spacing * inv_sigma;
-			let weight = wy * exp(-0.5 * dx * dx);
-			sum += glyph_sample(uv, local + delta * ratio, i32(pr.p0.x), colored) * weight;
+	if all(step == vec2f(1.0)) {
+		let base = floor(local - 0.5);
+		let center = base + 0.5;
+		let phase = local - center;
+		let lo = max(vec2i(-radius), -vec2i(base));
+		let hi = min(vec2i(radius + 1), vec2i(uv.zw - base) - 1);
+		// glyph_sample supplies transparent extension if the last pair
+		// straddles the slot edge.
+		for (var y = lo.y; y <= hi.y; y += 2) {
+			let py = glyph_pair(y, phase.y, radius, spacing * inv_sigma);
+			for (var x = lo.x; x <= hi.x; x += 2) {
+				let px = glyph_pair(x, phase.x, radius, spacing * inv_sigma);
+				sum += glyph_sample(uv, center + vec2f(px.x, py.x), layer, colored) * (px.y * py.y);
+			}
+		}
+	} else {
+		// Scaled or sparse taps need their original bilinear footprints.
+		let first = clamp(floor((vec2f(-0.5) - local) / step), vec2f(-f32(radius)), vec2f(f32(radius + 1)));
+		let last = clamp(ceil((uv.zw + vec2f(0.5) - local) / step), vec2f(-f32(radius + 1)), vec2f(f32(radius)));
+		let lo = vec2i(first);
+		let hi = vec2i(last);
+		for (var y = lo.y; y <= hi.y; y++) {
+			let dy = f32(y) * spacing * inv_sigma;
+			let wy = exp(-0.5 * dy * dy);
+			for (var x = lo.x; x <= hi.x; x++) {
+				let delta = vec2f(f32(x), f32(y)) * spacing;
+				let dx = f32(x) * spacing * inv_sigma;
+				let weight = wy * exp(-0.5 * dx * dx);
+				sum += glyph_sample(uv, local + delta * ratio, layer, colored) * weight;
+			}
 		}
 	}
 	// The weights are separable, so their sum is one axis's sum squared.
@@ -586,8 +607,18 @@ fn shade_glyph_effect(pr: Prim, pc: vec2f) -> Shaded {
 		let dx = f32(x) * spacing * inv_sigma;
 		axis += exp(-0.5 * dx * dx);
 	}
-	let weights = axis * axis;
-	let sample = sum / max(weights, 1e-6);
+	return sum / max(axis * axis, 1e-6);
+}
+
+fn shade_glyph_effect(pr: Prim, pc: vec2f) -> Shaded {
+	let uv = pr.p1;
+	if any(pr.rect.zw <= vec2f(0.0)) || any(uv.zw <= vec2f(0.0)) || pr.p0.y <= 0.0 {
+		return shaded_color(vec4f(0.0));
+	}
+	let colored = pr.kind == 9u;
+	var local = (pc - pr.rect.xy) / pr.rect.zw * uv.zw;
+	local = select(local, uv.zw - local, pr.r0.xy < vec2f(0.0));
+	let sample = glyph_blur(pr, local, colored);
 	let opacity = clamp(pr.p0.y, 0.0, 1.0);
 	if colored {
 		return Shaded(sample, opacity, INK_ALPHA);

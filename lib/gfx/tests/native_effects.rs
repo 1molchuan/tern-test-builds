@@ -463,6 +463,47 @@ fn glyph_effects_move_ink_and_blur_without_affecting_missing_entries() {
 }
 
 #[cfg_attr(not(target_os = "macos"), test)]
+fn fractional_glyph_blur_preserves_transparent_slot_edges() {
+	let gpu = test_gpu::device().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	// Two opaque slots. Compare the first to the original bilinear grid
+	// including the transparent texels just beyond its four edges.
+	for sigma in [1.0_f32, 2.0, 3.0] {
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		scene.glyphs_effects(
+			&[GlyphInstance { key: GlyphKey(1), x: 24.25, y: 28.625 }, GlyphInstance {
+				key: GlyphKey(2),
+				x:   64.0,
+				y:   28.0,
+			}],
+			&[GlyphEffect { blur: sigma, ..Default::default() }],
+			&Paint::Solid(Rgba::WHITE),
+		);
+		let image = draw(&gpu, &mut renderer, &scene);
+		let spacing = (sigma * 0.5).max(1.0);
+		let radius = (3.0 * sigma / spacing).ceil() as i32;
+		let coverage = |p: f32| {
+			let mut value = 0.0;
+			let mut total = 0.0;
+			for i in -radius..=radius {
+				let d = i as f32 * spacing;
+				let weight = (-0.5 * (d / sigma).powi(2)).exp();
+				let at = p + d;
+				value += weight * (at + 0.5).min(4.5 - at).clamp(0.0, 1.0);
+				total += weight;
+			}
+			value / total
+		};
+		for y in 22..31 {
+			for x in 22..31 {
+				let alpha = coverage(x as f32 + 0.5 - 24.25) * coverage(y as f32 + 0.5 - 24.625);
+				near(image.pixel(x, y).0[3], (255.0 * alpha).round() as u8);
+			}
+		}
+	}
+}
+
+#[cfg_attr(not(target_os = "macos"), test)]
 fn destination_in_masks_empty_pixels_and_preserves_parent_clip() {
 	let gpu = test_gpu::device().unwrap();
 	let mut renderer = Renderer::new(&gpu);
@@ -558,6 +599,7 @@ test_gpu::batch!(shared_device_regressions:
 	transformed_tiles_interpolate_in_the_authored_color_and_alpha_space,
 	gradient_spread_resolves_unit_and_stop_intervals_separately,
 	glyph_effects_move_ink_and_blur_without_affecting_missing_entries,
+	fractional_glyph_blur_preserves_transparent_slot_edges,
 	destination_in_masks_empty_pixels_and_preserves_parent_clip,
 	luminance_mask_preserves_translucent_coverage_and_group_opacity,
 	scene_image_lease_survives_external_drop_then_retires,

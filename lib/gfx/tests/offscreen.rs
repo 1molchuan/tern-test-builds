@@ -186,6 +186,7 @@ test_gpu::batch!(shared_device_pixel_regressions:
 	ordinary_draws_and_composites_keep_ancestor_path_clips,
 	fixed_blends_preserve_coverage_and_local_paths,
 	layer_clips_blur_output_without_clipping_its_input,
+	shadow_coverage_keeps_tint_and_offset_at_each_blur_scale,
 	cached_glyphs_and_fills_follow_changing_rounded_clips,
 	pixel_aligned_layers_preserve_opacity_without_clamped_edge_fringes,
 	long_edges_keep_winding_when_zoomed_far_beyond_the_viewport,
@@ -503,6 +504,40 @@ fn layer_clips_blur_output_without_clipping_its_input() {
 		let image = renderer.render_to_image(&gpu, &scene, &mut Blocks, 64, 48, 1.0, Rgba::WHITE);
 		assert_eq!(image.pixel(28, 24), Rgba8([255; 4]));
 		assert!(image.pixel(33, 24).0[0] < 235, "blur from outside the clip is missing");
+	}
+}
+
+/// A shadow is tinted coverage behind the unfiltered foreground, even
+/// when its offset is fractional or it samples a lower-resolution blur.
+#[cfg_attr(not(target_os = "macos"), test)]
+fn shadow_coverage_keeps_tint_and_offset_at_each_blur_scale() {
+	let gpu = test_gpu::device().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let rect = Rect::new(8.0, 16.0, 32.0, 32.0);
+	for (sigma, offset) in [(0.0, 40.5), (0.32, 40.0), (2.0, 40.0), (2.0, 40.5), (6.0, 40.0)] {
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		let mut layer = Layer::new(rect);
+		layer.filters = vec![
+			Filter::DropShadow {
+				offset: Vec2::new(offset, 0.0),
+				sigma,
+				color: Rgba::new(0.0, 0.0, 1.0, 0.5),
+			},
+			Filter::Brightness(0.5),
+		];
+		scene.push_layer(layer);
+		scene.fill(rect, Radii::ZERO, &Paint::Solid(RED));
+		scene.pop_layer();
+		let image = renderer.render_to_image(&gpu, &scene, &mut Blocks, 96, 64, 1.0, Rgba::BLACK);
+		let [r, g, b, _] = image.pixel(24, 32).0;
+		assert!(r.abs_diff(128) <= 1 && g == 0 && b == 0, "source at σ={sigma}");
+		let blue = |x| image.pixel(x, 32).0[2];
+		assert!(blue(64).abs_diff(64) <= 3, "tint at σ={sigma}: {}", blue(64));
+		if offset == 40.5 {
+			assert!(blue(48).abs_diff(32) <= 2, "subpixel edge at σ={sigma}: {}", blue(48));
+		} else {
+			assert!(blue(47) < blue(48), "edge at σ={sigma}");
+		}
 	}
 }
 

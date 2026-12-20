@@ -26,9 +26,8 @@ pub const MAX_CLIP_DEPTH: u32 = 64;
 /// are drawn at this one.
 pub const MAX_DILATE: u32 = 256;
 
-/// Gaussian blur radius in taps per side: the most weights `FParams` holds
-/// after its first row (`v[1..15]`, 56 floats), and the filter graph's cap
-/// too (`fs_graph`). Wider blurs downsample first.
+/// Gaussian radius per side: `FParams` has 28 (offset, weight) pairs in
+/// `v[1..15]` for the symmetric kernel. The filter graph shares the cap.
 pub const MAX_TAPS: u32 = 55;
 
 /// Coefficients of one convolution kernel (`graph_convolve`), each up to four

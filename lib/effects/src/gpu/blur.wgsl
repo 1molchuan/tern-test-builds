@@ -20,11 +20,18 @@ fn variable_blur(device: vec2f) -> vec4f {
 	}
 	let mask = textureSampleLevel(aux, lin, uv, 0.0);
 	let amount = clamp(select(mask.a, mask.r, (fp.flags & 2u) != 0u), 0.0, 1.0);
-	let projected_axis = spatial_device(local.xy + axis);
-	if projected_axis.z <= 1e-6 {
-		return original;
+	// Scaling or reflecting a backdrop preserves axis-aligned tap
+	// pairs. A skew or perspective still maps each tap through the plane.
+	let aligned = all(fp.v[11].yz == vec2f(0.0))
+		&& all(fp.v[12].xz == vec2f(0.0)) && fp.v[13].z == 1.0;
+	var axis_length = abs(select(fp.v[12].y, fp.v[11].x, fp.n == 0)) * fp.v[5].z;
+	if !aligned {
+		let projected_axis = spatial_device(local.xy + axis);
+		if projected_axis.z <= 1e-6 {
+			return original;
+		}
+		axis_length = length(projected_axis.xy - device);
 	}
-	let axis_length = length(projected_axis.xy - device);
 	let sigma = fp.v[4].x * amount * axis_length;
 	if sigma <= 1e-4 || axis_length <= 1e-6 {
 		return original;
@@ -34,7 +41,11 @@ fn variable_blur(device: vec2f) -> vec4f {
 	let spacing = max(1.0, sigma * 0.25);
 	let radius = min(i32(ceil(3.0 * sigma / spacing)), 12);
 	let step = axis * (spacing / axis_length);
-	var sum = spatial_sample_local_at(local.xy, at);
+	let reach = axis * (spacing * f32(radius));
+	let interior = aligned && all(device - reach >= vec2f(0.5))
+		&& all(device + reach <= fp.v[6].zw - vec2f(0.5));
+	let inv_size = 1.0 / vec2f(textureDimensions(src));
+	var sum = original;
 	var weights = 1.0;
 	let normalized_step = spacing / sigma;
 	var ratio = exp(-0.5 * normalized_step * normalized_step);
@@ -43,9 +54,27 @@ fn variable_blur(device: vec2f) -> vec4f {
 	for (var i = 1; i <= radius; i++) {
 		weight *= ratio;
 		ratio *= ratio_step;
-		let offset = step * f32(i);
-		sum += (spatial_sample_local_at(local.xy - offset, at) + spatial_sample_local_at(local.xy + offset, at)) * weight;
-		weights += 2.0 * weight;
+		var w = weight;
+		if interior {
+			// A linear fetch between adjacent texels evaluates both Gaussian
+			// weights at once. Sparse taps aren't adjacent; keep them separate.
+			var distance = spacing * f32(i);
+			if spacing == 1.0 && i < radius {
+				weight *= ratio;
+				ratio *= ratio_step;
+				w += weight;
+				distance += weight / max(w, 1e-20);
+				i++;
+			}
+			let offset = axis * distance;
+			let lo = textureSampleLevel(src, lin, (device + at - offset) * inv_size, 0.0);
+			let hi = textureSampleLevel(src, lin, (device + at + offset) * inv_size, 0.0);
+			sum += (lo + hi) * w;
+		} else {
+			let offset = step * f32(i);
+			sum += (spatial_sample_local_at(local.xy - offset, at) + spatial_sample_local_at(local.xy + offset, at)) * w;
+		}
+		weights += 2.0 * w;
 	}
 	return sum / max(weights, 1e-6);
 }

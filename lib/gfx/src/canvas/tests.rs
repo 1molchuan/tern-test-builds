@@ -1262,8 +1262,15 @@ fn band_blur() -> crate::FilterKind {
 #[cfg_attr(not(target_os = "macos"), test)]
 fn edge_bands_blur_straight_from_the_canvas() {
 	let gpu = test_gpu::device().unwrap();
+	// A strip ending at the canvas edge, then one with sharp content
+	// below it. Only the 3px sampling margin extends past the strip.
+	check_blur_band(&gpu, 18.0, 21);
+	check_blur_band(&gpu, 5.0, 11);
+}
+
+fn check_blur_band(gpu: &Gpu, height: f32, read_height: u32) {
 	let rect = Rect::new(10.0, 12.0, 40.0, 30.0);
-	let mut renderer = Renderer::new(&gpu);
+	let mut renderer = Renderer::new(gpu);
 	let kind = band_blur();
 	let blur = |area: Rect, bounds: Rect| {
 		let r = [area.x, area.y, area.w, area.h];
@@ -1278,19 +1285,20 @@ fn edge_bands_blur_straight_from_the_canvas() {
 	backdrop(&mut referenced);
 	let mut layer = Layer::new(rect);
 	layer.filters.push(blur(
-		Rect::from_origin_size(rect.origin() + Vec2::new(0.0, 12.0), Size::new(rect.w, 18.0)),
+		Rect::from_origin_size(rect.origin() + Vec2::new(0.0, 12.0), Size::new(rect.w, height)),
 		rect,
 	));
 	referenced.push_layer(layer);
 	referenced.fragment(rect, &fragment(1, id));
 	referenced.pop_layer();
-	frame(&mut renderer, &gpu, &referenced);
+	frame(&mut renderer, gpu, &referenced);
 	let ops = &renderer.root.bufs.ops;
-	let in_place = ops
-		.iter()
-		.filter(|op| matches!(op, Op::Filter { src, .. } if *src == Tex::Fragment(id)))
-		.count();
-	assert_eq!(in_place, 1, "the horizontal blur reads the canvas in place");
+	let mut passes = ops.iter().filter_map(|op| match op {
+		Op::Filter { extent, src, .. } => Some((*src, extent[1])),
+		_ => None,
+	});
+	assert_eq!(passes.next(), Some((Tex::Fragment(id), read_height)));
+	assert_eq!(passes.next().map(|(_, h)| h), Some(read_height));
 	assert!(
 		!ops.iter().any(|op| matches!(
 			op,
@@ -1299,7 +1307,7 @@ fn edge_bands_blur_straight_from_the_canvas() {
 		)),
 		"no pass copies the band out of the canvas"
 	);
-	let a = renderer.render_to_image(&gpu, &referenced, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+	let a = renderer.render_to_image(gpu, &referenced, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
 	let mut inline = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	backdrop(&mut inline);
 	let local = Rect::new(0.0, 0.0, 40.0, 30.0);
@@ -1307,13 +1315,13 @@ fn edge_bands_blur_straight_from_the_canvas() {
 	layer.transform = Mat4::from_translation(rect.origin().extend(0.0));
 	layer
 		.filters
-		.push(blur(Rect::new(0.0, 12.0, 40.0, 18.0), local));
+		.push(blur(Rect::new(0.0, 12.0, 40.0, height), local));
 	inline.push_layer(layer);
 	inline.push_clip(local, Radii::ZERO);
 	content(&mut inline);
 	inline.pop_clip();
 	inline.pop_layer();
-	let b = renderer.render_to_image(&gpu, &inline, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+	let b = renderer.render_to_image(gpu, &inline, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
 	for (i, (p, q)) in a.pixels.iter().zip(&b.pixels).enumerate() {
 		let off = p.0.iter().zip(q.0).map(|(x, y)| x.abs_diff(y)).max();
 		assert!(off <= Some(2), "pixel {} {}: {p:?} vs {q:?}", i % 64, i / 64);

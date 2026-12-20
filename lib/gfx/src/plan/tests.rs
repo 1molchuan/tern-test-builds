@@ -177,6 +177,68 @@ fn graph_blur_wider_than_its_taps_matches_the_gaussian() {
 	}
 }
 
+#[cfg_attr(not(target_os = "macos"), test)]
+fn graph_blur_preserves_transparent_edges_and_working_space() {
+	let gpu = test_gpu::device().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let region = Rect::new(0.0, 0.0, 16.0, 7.0);
+	let mut render = |space, op| {
+		let mut layer = Layer::new(region);
+		layer.filters.push(Filter::Graph(Arc::new(FilterGraph::new(
+			region,
+			vec![FilterNode { space, ..graph_node(region, op) }],
+			FilterInput::Node(0),
+		))));
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		scene.push_layer(layer);
+		scene.fill(Rect::new(0.0, 0.0, 4.0, 7.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
+		scene.fill(Rect::new(4.0, 0.0, 4.0, 7.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+		scene.pop_layer();
+		renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 16, 7, 1.0, Rgba::TRANSPARENT)
+	};
+	let blur = |input| FilterOp::GaussianBlur { input, sigma: Vec2::X };
+	// At σ = 1 the three taps on the white side carry 30.05% of the mass.
+	// At the left edge that same mass must be transparent.
+	for (space, expected) in [(FilterColorSpace::Srgb, 77), (FilterColorSpace::LinearRgb, 149)] {
+		let image = render(space, blur(FilterInput::SourceGraphic));
+		let [r, g, b, a] = image.pixel(3, 3).0;
+		assert!(r.abs_diff(expected) <= 1 && g == r && b == r && a == 255, "{space:?}: {r}");
+		assert!(image.pixel(0, 3).0[3].abs_diff(178) <= 1);
+	}
+	let alpha = render(FilterColorSpace::LinearRgb, blur(FilterInput::SourceAlpha));
+	assert_eq!(alpha.pixel(4, 3).0, [0, 0, 0, 255]);
+
+	let shadow = |sigma, dx| FilterOp::DropShadow {
+		input: FilterInput::SourceGraphic,
+		sigma,
+		offset: Vec2::new(dx, 0.0),
+		color: Rgba::new(0.0, 1.0, 0.0, 1.0),
+	};
+	// An integer offset reads the blurred texel directly; a fractional one
+	// interpolates it with its neighbor, including for a zero-radius blur.
+	for (sigma, dx, expected) in
+		[(Vec2::ONE, 5.0, 178), (Vec2::ONE, 5.5, 209), (Vec2::ZERO, 4.5, 128)]
+	{
+		let image = render(FilterColorSpace::LinearRgb, shadow(sigma, dx));
+		assert_eq!(image.pixel(7, 3).0, [255; 4]);
+		let [r, g, b, a] = image.pixel(12, 3).0;
+		assert_eq!([r, g, b], [0, 255, 0]);
+		assert!(a.abs_diff(expected) <= 1, "σ {sigma:?}, dx {dx}: {a}");
+	}
+
+	// Fused upsampling must clamp to the coarse texture only *inside*
+	// the unshifted filter region, even with a nonzero blur tail.
+	let sigma = Vec2::new(20.0, 0.0);
+	let wide = render(FilterColorSpace::LinearRgb, FilterOp::GaussianBlur {
+		input: FilterInput::SourceAlpha,
+		sigma,
+	});
+	let shifted = render(FilterColorSpace::LinearRgb, shadow(sigma, 5.0));
+	assert_eq!(shifted.pixel(12, 3).0[3], wide.pixel(7, 3).0[3]);
+	let outside = render(FilterColorSpace::LinearRgb, shadow(sigma, -4.0));
+	assert_eq!(outside.pixel(12, 3).0, [0; 4]);
+}
+
 #[test]
 fn graph_blur_passes_stay_within_their_taps() {
 	let gpu = Gpu::new().unwrap();
@@ -1099,6 +1161,7 @@ fn composite_clip_link_is_exact_above_24_bits() {
 test_gpu::batch!(shared_device_regressions:
 	graph_morphology_uses_scaled_and_rotated_primitive_axes,
 	graph_blur_wider_than_its_taps_matches_the_gaussian,
+	graph_blur_preserves_transparent_edges_and_working_space,
 	graph_backdrop_reads_source_alpha_outside_its_visible_shape,
 	nested_graph_content_tracks_in_place_image_updates,
 	oversize_image_tiles_draw_like_one_texture,

@@ -1765,11 +1765,6 @@ impl<'a> Emitter<'a> {
 		};
 		let box_ = (masked || clip_id.is_some()).then(|| snapped.geometry(doc, node));
 		let filter = convert::has_filters(style, Property::Filter);
-		let mask = box_
-			.as_ref()
-			.filter(|_| masked && !filter)
-			.and_then(|g| background::layer_mask(style, g));
-		let general = masked && mask.is_none();
 		let svg_clip = clip_id.and_then(|id| super::svg::fragment_clip(self, node, id, border));
 		let bounded = masked && background::mask_clips_to_box(style);
 		let source = if bounded && !filter {
@@ -1783,22 +1778,7 @@ impl<'a> Emitter<'a> {
 			};
 			ink.translate(local[0], local[1])
 		};
-		let bounds = if bounded {
-			border
-		} else if (general || svg_clip.is_some()) && filter {
-			super::filters::filter_bounds(style, w, h, source)
-		} else {
-			source
-		};
-		let mut coverage = (general || svg_clip.is_some()).then(|| Coverage {
-			node,
-			box_: box_.expect("coverage has box geometry"),
-			source,
-			bounds,
-			clip: svg_clip,
-			mask: general,
-		});
-		let mut layer = gfx::Layer::new(bounds);
+		let mut layer = gfx::Layer::new(source);
 		if let Some(m) = transform {
 			layer.transform = m;
 		}
@@ -1813,15 +1793,6 @@ impl<'a> Emitter<'a> {
 			source,
 			&mut layer.filters,
 		);
-		if let Some(coverage) = &mut coverage {
-			coverage.source = allocation;
-			if !bounded && let Some(output) = output {
-				coverage.bounds = coverage.bounds.union(&output);
-				layer.bounds = coverage.bounds;
-			}
-		} else {
-			layer.bounds = allocation;
-		}
 		// A `visibility: hidden` element paints no backdrop (its visible
 		// descendants still take its filters, opacity and mask).
 		if !convert::hidden(style) {
@@ -1835,6 +1806,40 @@ impl<'a> Emitter<'a> {
 				&mut layer.backdrop,
 			);
 		}
+		// The composite can apply a full-box gradient after a filter when
+		// both share an origin and its output clip is free for the mask.
+		let direct = !filter
+			|| (allocation == border
+				&& output.is_none()
+				&& layer.backdrop.is_empty()
+				&& clip.is_none()
+				&& svg_clip.is_none());
+		let mask = box_
+			.as_ref()
+			.filter(|_| masked && direct)
+			.and_then(|g| background::layer_mask(style, g));
+		let general = masked && mask.is_none();
+		let coverage = (general || svg_clip.is_some()).then(|| {
+			let mut bounds = if bounded {
+				border
+			} else if filter {
+				super::filters::filter_bounds(style, w, h, source)
+			} else {
+				source
+			};
+			if !bounded && let Some(output) = output {
+				bounds = bounds.union(&output);
+			}
+			Coverage {
+				node,
+				box_: box_.expect("coverage has box geometry"),
+				source: allocation,
+				bounds,
+				clip: svg_clip,
+				mask: general,
+			}
+		});
+		layer.bounds = coverage.as_ref().map_or(allocation, |c| c.bounds);
 		// A sensing element reads where its backdrop filter would (or its
 		// border box), hidden or not: what lies behind it is still there.
 		layer.sense = crate::sense::request(doc, node, style);
@@ -1860,10 +1865,21 @@ impl<'a> Emitter<'a> {
 			None => {},
 		}
 		if mask.is_some()
-			&& let Some(g) = box_.filter(|g| !g.radii.is_zero())
+			&& let Some(g) = box_
 		{
-			// A rounded default mask clip does not need its own surface.
-			layer.clip = Some((g.border, g.radii));
+			if filter {
+				// Clip the spill, not the filter's input. Confined effects
+				// don't need an extra clip on a straight-edged fragment.
+				let confined = layer
+					.filters
+					.iter()
+					.all(|f| f.area().is_some_and(|area| border.contains_rect(&area)));
+				if !confined || !g.radii.is_zero() {
+					layer.output_clip = Some(gfx::LayerOutputClip::Rounded(g.border, g.radii));
+				}
+			} else if !g.radii.is_zero() {
+				layer.clip = Some((g.border, g.radii));
+			}
 		}
 		layer.mask = mask;
 		layer.blend = convert::blend(style);

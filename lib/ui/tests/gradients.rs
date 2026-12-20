@@ -136,6 +136,31 @@ fn repeating_conic_gradients_and_conic_masks_sweep_around_their_center() {
 	assert!(white((20, 180)), "left half is masked out");
 }
 
+/// The border and the gradient must clip the result of the blur, not
+/// remove the source pixels it samples outside the visible half.
+#[test]
+fn a_gradient_clips_blur_spill_after_filtering() {
+	let Ok(gpu) = gfx::Gpu::new() else { return };
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let mut doc = document(
+		r"
+		.box { position:absolute; inset:12px; border-radius:12px; filter:blur(4px);
+			background:linear-gradient(90deg,black 0 25%,transparent 25% 50%,black 50%);
+			mask-image:linear-gradient(90deg,black 50%,transparent 50%) }
+		",
+		96.0,
+		64.0,
+	);
+	let body = doc.body();
+	element(&mut doc, body, "box");
+	let image = frame(&mut doc, &gpu, &mut renderer, 96, 64);
+	let gray = |x, y| image.pixel(x, y).0[0];
+	assert_eq!(gray(11, 32), 255, "no spill outside the border");
+	assert_eq!(gray(12, 12), 255, "the round corner clips the blur");
+	assert!(gray(47, 32) < 180, "masked ink still contributes across the cut");
+	assert_eq!(gray(48, 32), 255, "no ink on the hidden half");
+}
+
 #[test]
 fn repeating_gradient_mask_images_repeat_their_cycle() {
 	let Ok(gpu) = gfx::Gpu::new() else {

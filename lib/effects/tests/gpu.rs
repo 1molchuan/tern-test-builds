@@ -150,19 +150,26 @@ fn variable_blur_uses_rgba_alpha_not_luminance() {
 		format: ImageFormat::A8,
 		bytes:  vec![255],
 	});
-	let make = |mask| {
+	let make = |filter| {
 		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let mut layer = Layer::new(Rect::new(0.0, 0.0, 48.0, 48.0));
-		layer.filters.push(gpu::variable_blur(mask, 3.0, None));
+		layer.filters.push(filter);
 		scene.push_layer(layer);
 		scene.fill(Rect::new(20.0, 20.0, 8.0, 8.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 		scene.pop_layer();
 		scene
 	};
-	let black_opaque_mask = draw(&gpu, &mut renderer, &make(rgba));
-	let coverage_mask = draw(&gpu, &mut renderer, &make(a8));
-	assert_eq!(black_opaque_mask, coverage_mask);
-	assert!(coverage_mask.pixel(18, 24).0[3] > 0);
+	// A fully covered mask must match a uniform Gaussian, both when the
+	// last tap has a partner and when it stands alone.
+	for sigma in [3.0, 4.0] {
+		let black = draw(&gpu, &mut renderer, &make(gpu::variable_blur(rgba, sigma, None)));
+		let coverage = draw(&gpu, &mut renderer, &make(gpu::variable_blur(a8, sigma, None)));
+		assert_eq!(black, coverage);
+		let uniform = draw(&gpu, &mut renderer, &make(Filter::Blur(sigma)));
+		for (a, b) in coverage.pixels.iter().zip(&uniform.pixels) {
+			near(a.0[3], b.0[3]);
+		}
+	}
 }
 
 #[cfg_attr(not(target_os = "macos"), test)]

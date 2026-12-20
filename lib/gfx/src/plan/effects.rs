@@ -1027,11 +1027,9 @@ impl Canvas {
 		self.filter_op(sh, device, ext, p, src, Tex::Dummy, ops)
 	}
 
-	/// Folds color matrix `rows` into the resample or extraction passes with
-	/// filter params `params` (all of them or none); true when folded. A
-	/// bias folds only into resamples: they write their whole target, as the
-	/// matrix's own pass would, while an extraction leaves its guard bands
-	/// transparent, which a bias would have tinted.
+	/// Folds a matrix into its producer (all slots or none). A biased
+	/// matrix needs a full-target pass: extraction leaves guard bands
+	/// untouched. Wide kernels may occupy the matrix's rows (`v8..v12`).
 	pub(super) fn fold_matrix(
 		&mut self,
 		params: impl Iterator<Item = u32> + Clone,
@@ -1041,12 +1039,13 @@ impl Canvas {
 		let biased = rows.iter().any(|row| row[4] != 0.0);
 		let foldable = params.clone().all(|p| {
 			self.bufs.fparams.get(slot(p)).is_some_and(|p| {
-				let modes = if biased {
-					matches!(p.mode, fmode::RESAMPLE)
-				} else {
-					matches!(p.mode, fmode::RESAMPLE | fmode::EXTRACT)
-				};
-				modes && p.flags & 2 == 0
+				p.flags & 2 == 0
+					&& match p.mode {
+						fmode::RESAMPLE | fmode::SHADOW | fmode::DISPLACE => true,
+						fmode::BLUR => p.n < 28,
+						fmode::EXTRACT => !biased,
+						_ => false,
+					}
 			})
 		});
 		if !foldable {
@@ -1151,22 +1150,34 @@ impl Canvas {
 			*w = (-(x * x) / (2.0 * s * s)).exp();
 			sum += if i == 0 { *w } else { 2.0 * *w };
 		}
-		let pass = |dir: Vec2| {
-			let mut p = FParams::new(fmode::BLUR);
-			p.n = r as i32;
-			p.flags = flags;
-			p.v[0] = [dir.x, dir.y, cw[0] as f32, cw[1] as f32];
-			for (i, w) in weights.iter().enumerate().take(r + 1) {
-				p.v[1 + i / 4][i % 4] = w / sum;
-			}
-			p
-		};
-		let (ph, pv) = (pass(Vec2::X), pass(Vec2::Y));
-		let t1 = self.filter_op(sh, device, cw, ph, cur, Tex::Dummy, ops);
+		// Precompute each bilinear address once for both axes. With an odd
+		// radius, split the center weight between the two innermost taps.
+		let mut p = FParams::new(fmode::BLUR);
+		p.n = r as i32;
+		p.flags = flags;
+		p.v[0] = [1.0, 0.0, cw[0] as f32, cw[1] as f32];
+		for i in (0..=r).rev().step_by(2) {
+			let inner = match i {
+				0 => 0.0,
+				1 => weights[0] * 0.5,
+				_ => weights[i - 1],
+			};
+			let w = inner + weights[i];
+			let row = &mut p.v[1 + i / 4];
+			let k = i & 2;
+			row[k] = i as f32 - inner / w;
+			row[k + 1] = w / sum;
+		}
+		let t1 = self.filter_op(sh, device, cw, p, cur, Tex::Dummy, ops);
 		if release && cur != src {
 			self.release(cur);
 		}
-		let t2 = self.filter_op(sh, device, cw, pv, t1, Tex::Dummy, ops);
+		// A 3×3 kernel fits in four bilinear reads in a single pass.
+		if r == 1 {
+			return (t1, cw, factor);
+		}
+		p.v[0].swap(0, 1);
+		let t2 = self.filter_op(sh, device, cw, p, t1, Tex::Dummy, ops);
 		if release {
 			self.release(t1);
 		}
@@ -1244,17 +1255,36 @@ impl Canvas {
 		ops: &mut Vec<Op>,
 		release: bool,
 	) -> Tex {
-		let mut p = FParams::new(fmode::TINT);
-		p.v[0] = color.clamp().premultiply().0;
-		let tint = self.filter_op(sh, device, ext, p, src, Tex::Dummy, ops);
-		let blurred = self.blur(sh, device, tint, ext, sigma * scale, false, ops, release);
-		if release && blurred != tint {
-			self.release(tint);
+		// Tint is linear in coverage: blur the source alpha and tint once,
+		// when compositing. Keep `src` alive for the foreground.
+		let (blurred, size, factor) =
+			self.blur_low(sh, device, src, ext, sigma * scale, false, ops, release);
+		let offset = offset * scale;
+		let tint = color.clamp().premultiply().0;
+		// At an integral offset the last Gaussian pass can render directly
+		// under the foreground. Leave v6/v7 free for the offset and tint.
+		if blurred != src
+			&& factor == 1.0
+			&& offset.x.fract() == 0.0
+			&& offset.y.fract() == 0.0
+			&& let Some(Op::Filter { params, aux, .. }) = ops.last_mut()
+			&& let Some(p) = self.bufs.fparams.get_mut(*params as usize / SLOT as usize)
+			&& p.n < 20
+		{
+			*aux = src;
+			p.flags |= 4;
+			p.v[6] = [offset.x, offset.y, 0.0, 0.0];
+			p.v[7] = tint;
+			return blurred;
 		}
-		let mut p = FParams::new(fmode::MERGE);
-		p.v[0] = [offset[0] * scale, offset[1] * scale, 0.0, 0.0];
+		// Fractional offsets need interpolation after the blur. Sample
+		// directly from the coarse raster instead of upsampling it first.
+		let mut p = FParams::new(fmode::SHADOW);
+		p.v[0] = [offset.x, offset.y, factor.recip(), 0.0];
+		p.v[1] = tint;
+		p.v[2] = [size[0] as f32, size[1] as f32, 0.0, 0.0];
 		let out = self.filter_op(sh, device, ext, p, src, blurred, ops);
-		if release {
+		if release && blurred != src {
 			self.release(blurred);
 		}
 		out

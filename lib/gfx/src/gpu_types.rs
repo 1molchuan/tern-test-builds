@@ -60,10 +60,8 @@ pub mod fmode {
 	pub const MATRIX: u32 = 3;
 	/// Backdrop region extraction with mirrored margins.
 	pub const EXTRACT: u32 = 4;
-	/// Source alpha times a premultiplied color.
-	pub const TINT: u32 = 5;
-	/// Source over an offset auxiliary texture.
-	pub const MERGE: u32 = 6;
+	/// Source over the tinted, offset alpha of the auxiliary texture.
+	pub const SHADOW: u32 = 5;
 	/// Three-channel displacement map.
 	pub const DISPLACE: u32 = 7;
 	/// Constant color (clearing scissored damage).

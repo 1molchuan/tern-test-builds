@@ -817,8 +817,8 @@ impl Canvas {
 	/// fragment reference drawn 1:1 and its only effects are opacity, a mask
 	/// and spatial filters confined to an area ([`crate::Spatial::area`]): the
 	/// fragment's canvas composites straight into `parent` under the layer's
-	/// mask down to the blurred band, and only the band gets a raster,
-	/// filtered from the canvas with the blurs' reach above it and kept
+	/// mask outside the blurred band, and only the band gets a raster,
+	/// filtered from the canvas with the blurs' reach on both sides and kept
 	/// while the canvas tiles it reads are unchanged. So a change elsewhere
 	/// in the fragment redraws its canvas tile and nothing more, and the
 	/// parent records the canvas per damage tile as [`Self::plan_fragment`]
@@ -851,9 +851,7 @@ impl Canvas {
 			&& layer.output_clip.is_none()
 			&& layer.blend == BlendMode::Normal
 			&& layer.opacity.is_finite()
-			&& layer.filters.iter().all(
-				|f| matches!(f, Filter::Custom { kind, params, .. } if kind.area(params).is_some()),
-			);
+			&& layer.filters.iter().all(|f| f.area().is_some());
 		if !plain || cx.me == Some(fragment.id) {
 			return false;
 		}
@@ -880,22 +878,20 @@ impl Canvas {
 			return true;
 		}
 		let to_canvas = |r: &Rect| *r - rect.origin();
-		// The blurred band, from its first row to the canvas's bottom and on
-		// whole texels, so the canvas above it and the band's raster meet on
-		// the texel grid.
+		// Round both ends outward to whole texels so the filtered strip
+		// and the canvas on either side meet on the texel grid.
 		let band = layer
 			.filters
 			.iter()
-			.filter_map(|f| match f {
-				Filter::Custom { kind, params, .. } => kind.area(params).map(|area| to_canvas(&area)),
-				_ => None,
-			})
+			.filter_map(Filter::area)
+			.map(|area| to_canvas(&area))
 			.reduce(|a, b| a.union(&b))
 			.map(|area| area.intersect(&src))
 			.filter(|area| !area.is_empty())
 			.map(|area| {
-				let top = (area.y * rs).floor() / rs;
-				Rect::new(src.x, top, src.w, src.bottom() - top)
+				let top = ((area.y * rs).floor() / rs).max(src.y);
+				let bottom = ((area.bottom() * rs).ceil() / rs).min(src.bottom());
+				Rect::new(src.x, top, src.w, bottom - top)
 			});
 		let (mask_kind, mask_geo, mask_base, mask_n) =
 			self.push_mask(layer.mask.as_ref(), layer.bounds.origin() - rect.origin());
@@ -910,26 +906,27 @@ impl Canvas {
 			params: [opacity, 0.0, clip, mask_kind],
 			extra: [extra.x, extra.y, mask_base, mask_n],
 		};
-		// Quads reach past the canvas's edges for their anti-aliasing, but
-		// the canvas and the band meet exactly at the band's top.
+		// Pad only the outer edges for anti-aliasing, never a shared seam.
 		let pad = 1.5 / rs;
-		let split = band.map_or_else(|| src.bottom() + pad, |b| b.y);
-		let top = Rect::from_origin_size(
-			src.origin() - Vec2::splat(pad),
-			Size::new(src.w + 2.0 * pad, split - src.y + pad),
-		);
+		let outer = src.outset(pad);
+		let strip = |top, bottom| Rect::new(outer.x, top, outer.w, bottom - top);
+		let above = strip(outer.y, band.map_or_else(|| outer.bottom(), |b| b.y));
+		let below = band
+			.filter(|b| b.bottom() < src.bottom())
+			.map(|b| strip(b.bottom(), outer.bottom()));
+		let direct = [Some(above), below].into_iter().flatten();
 		let canvas = Tex::Fragment(fragment.id);
-		if top.h > 0.0 {
-			// The canvas's frame target is a bucket holding `px`.
-			let ratio = Vec2::new(px[0] as f32 / f.dims[0] as f32, px[1] as f32 / f.dims[1] as f32);
-			let c = comp(top, src, ratio, parent.packed_clip());
+		// The canvas's frame target is a bucket holding `px`.
+		let ratio = Vec2::new(px[0] as f32 / f.dims[0] as f32, px[1] as f32 / f.dims[1] as f32);
+		for quad in direct.clone() {
+			let c = comp(quad, src, ratio, parent.packed_clip());
 			self.push_comp(parent, c, Pipe::Comp(BlendMode::Normal), canvas);
 		}
 		let banded = band.map(|band| {
 			let b = self.band_raster(cx, sh, layer, rect, (fragment.id, f), band);
 			let dims = self.dims_of(b.tex);
 			let ext = [b.read.w * rs, b.read.h * rs];
-			let quad = Rect::new(band.x - pad, band.y, band.w + 2.0 * pad, band.h + pad);
+			let quad = strip(band.y, below.map_or_else(|| outer.bottom(), |b| b.y));
 			let extra = Vec2::new(ext[0] / dims[0] as f32, ext[1] / dims[1] as f32);
 			let c = comp(quad, b.read, extra, parent.packed_clip());
 			self.push_comp(parent, c, Pipe::Comp(BlendMode::Normal), b.tex);
@@ -944,24 +941,27 @@ impl Canvas {
 		let Some(items) = self.surfaces.items.get_mut(parent.depth) else {
 			return true;
 		};
-		// As `plan_fragment`: one item per canvas tile above the band, and the
+		// As `plan_fragment`: one item per canvas tile outside the band, and the
 		// band as one, each under where and how the whole composites.
 		let anchored = Mat4::from_translation((-parent.anchor).extend(0.0)) * m;
 		let how = mix(
 			hash_of(&(anchored, (rs, f.size))),
 			mix(composite_params(layer, &sh.images), parent.clip_hash()),
 		);
-		let above =
-			Rect::from_origin_size(src.origin(), Size::new(src.w, split.min(src.bottom()) - src.y));
 		let tile = crate::damage::TILE;
 		let nx = px[0].div_ceil(tile).max(1);
 		let t = tile as f32 / rs;
-		for (i, hash) in f.tiles.iter().enumerate() {
-			let (tx, ty) = ((i as u32 % nx) as f32, (i as u32 / nx) as f32);
-			let local = Rect::from_origin_size(origin + Vec2::new(tx, ty) * t, Size::new(t, t))
-				.intersect(&above);
-			if !local.is_empty() {
-				items.push((project_bounds(&m, &local).unwrap_or(parent.bounds), mix(*hash, how)));
+		for quad in direct {
+			let shown = quad.intersect(&src);
+			let first = ((shown.y - origin.y) / t).floor() as usize * nx as usize;
+			let end = ((shown.bottom() - origin.y) / t).ceil() as usize * nx as usize;
+			for (i, hash) in f.tiles.iter().enumerate().take(end).skip(first) {
+				let (tx, ty) = ((i as u32 % nx) as f32, (i as u32 / nx) as f32);
+				let local = Rect::from_origin_size(origin + Vec2::new(tx, ty) * t, Size::new(t, t))
+					.intersect(&shown);
+				if !local.is_empty() {
+					items.push((project_bounds(&m, &local).unwrap_or(parent.bounds), mix(*hash, how)));
+				}
 			}
 		}
 		if let Some((band, shows)) = banded {

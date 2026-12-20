@@ -45,15 +45,23 @@ pub fn cases() -> Vec<Case> {
 		);
 	}
 	v.push(
-		Case::scene("gfx_filter.drop_shadow", SIZE, |_, _| {
-			layer(vec![Filter::DropShadow {
-				offset: Vec2::new(0.0, 8.0),
-				sigma:  12.0,
-				color:  Rgba::new(0.0, 0.0, 0.0, 0.5),
-			}])
+		Case::scene("gfx_filter.layer_blur_sat", SIZE, |_, _| {
+			layer(vec![Filter::Blur(1.5), Filter::Saturate(1.5)])
 		})
 		.scale(2.0),
 	);
+	for (name, sigma) in [("drop_shadow_small", 1.5), ("drop_shadow", 12.0)] {
+		v.push(
+			Case::scene(&format!("gfx_filter.{name}"), SIZE, move |_, _| {
+				layer(vec![Filter::DropShadow {
+					offset: Vec2::new(0.0, 8.0),
+					sigma,
+					color: Rgba::new(0.0, 0.0, 0.0, 0.5),
+				}])
+			})
+			.scale(2.0),
+		);
+	}
 	v.push(
 		Case::scene("gfx_filter.color", SIZE, |_, _| {
 			layer(vec![
