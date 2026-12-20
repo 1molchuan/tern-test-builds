@@ -47,6 +47,10 @@ versions (`src/changelog.rs`).
 
 - Picking an accent from the menu shown while holding a key (é, ê, ñ) typed the letter twice, as in `eé`
 
+#### iOS & Android
+
+- Tern could crash seconds after opening on Android phones with an ARM Mali GPU, such as the Pixel 8 Pro
+
 
 ## 1.0.0
 
