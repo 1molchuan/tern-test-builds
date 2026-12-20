@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- F13–F20 didn’t reach programs running in the terminal
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 
 
