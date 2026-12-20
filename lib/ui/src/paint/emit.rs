@@ -224,11 +224,10 @@ pub struct Emitter<'a> {
 	/// once per build so paragraph painting does not rebuild endpoint ancestor
 	/// chains per paragraph.
 	pub selection:          Option<crate::input::Bounds>,
-	/// Restricts inline runs/decorations to this subtree during capture.
-	pub capture_root:       Option<NodeId>,
-	/// Mirror sources omit ancestor effects/clips (the destination applies
-	/// them).
-	capture_local:          bool,
+	/// Restricts boxes and inline runs/decorations during capture.
+	pub(super) capture:     Option<Capture<'a>>,
+	/// Local mirror sources omit ancestor effects/clips (the destination
+	/// applies them). Their bounds in viewport axes.
 	capture_viewport:       Option<gfx::Rect>,
 	/// Ancestor clip-chain entries omitted while producing a local source.
 	capture_omit_clips:     Vec<u32>,
@@ -251,6 +250,42 @@ pub struct Emitter<'a> {
 	list_scratch:           &'a mut ListScratch,
 	/// Fragment and chunk work so far.
 	pub counts:             super::PaintCounts,
+}
+
+/// A film is the live surface at one instant; a reusable snapshot omits
+/// transient native field adornments.
+#[derive(Clone, Copy)]
+pub(super) struct Subject {
+	pub node:           NodeId,
+	pub field_overlays: bool,
+}
+
+/// A capture never records or reuses a fragment: the selection can cut
+/// through any recording, and must not enter the window's caches.
+#[derive(Clone, Copy)]
+pub(super) enum Capture<'a> {
+	/// Just this subtree, with its ancestor effects and clips.
+	Only(Subject),
+	/// The window without any of these subtrees.
+	#[cfg_attr(wasm, allow(dead_code, reason = "film readback is native only"))]
+	Except(&'a [NodeId]),
+}
+
+impl Capture<'_> {
+	pub(super) fn root(self) -> Option<NodeId> {
+		match self {
+			Self::Only(subject) => Some(subject.node),
+			Self::Except(_) => None,
+		}
+	}
+
+	pub(super) fn excludes(self, doc: &Document, node: NodeId) -> bool {
+		let mut ancestors = doc.inclusive_ancestors(node);
+		match self {
+			Self::Only(subject) => !ancestors.any(|id| id == subject.node),
+			Self::Except(roots) => ancestors.any(|id| roots.contains(&id)),
+		}
+	}
 }
 
 /// What the layer of a stacking context holds, for its bounds
@@ -394,8 +429,7 @@ impl<'a> Emitter<'a> {
 			synced: None,
 			cull,
 			selection: crate::input::Bounds::new(doc),
-			capture_root: None,
-			capture_local: false,
+			capture: None,
 			capture_viewport: None,
 			capture_omit_clips: Vec::new(),
 			view: None,
@@ -412,28 +446,30 @@ impl<'a> Emitter<'a> {
 	/// recordings it kept ([`Self::record_barriers`]).
 	pub fn run(&mut self, plan: &Plan) {
 		self.check_barriers(plan);
-		self.run_selected(plan, None);
+		self.run_selected(plan);
 		self.record_barriers(plan);
 	}
 
-	/// Paints only `root` and its descendants. Ancestor effect layers and
-	/// clip chains remain, but their decorations and all siblings are absent.
-	pub fn subtree(&mut self, plan: &Plan, root: NodeId) {
-		self.run_selected(plan, Some(root));
+	/// Replays the selection; a destination-local capture omits ancestor
+	/// effects and clips which the destination will reapply.
+	pub(super) fn replay(&mut self, plan: &Plan, capture: Capture<'a>, local: Option<gfx::Rect>) {
+		self.capture = Some(capture);
+		self.capture_viewport = local;
+		if capture.excludes(self.doc, self.canvas)
+			|| capture.root().is_some_and(|root| root != self.doc.root())
+		{
+			// Do not propagate an omitted body's background onto the root.
+			// An isolated body paints its own background instead.
+			self.canvas = self.doc.root();
+		}
+		self.run_selected(plan);
 	}
 
-	/// Renders a source whose destination reapplies ancestor effects.
-	pub fn subtree_local(&mut self, plan: &Plan, root: NodeId, viewport: gfx::Rect) {
-		self.capture_local = true;
-		self.capture_viewport = Some(viewport);
-		self.run_selected(plan, Some(root));
-	}
-
-	fn run_selected(&mut self, plan: &Plan, root: Option<NodeId>) {
+	fn run_selected(&mut self, plan: &Plan) {
 		let _span = tracing::trace_span!("emit").entered();
-		self.capture_root = root;
+		let root = self.capture.and_then(Capture::root);
 		let inline_owner = root.and_then(|node| super::capture_inline_owner(self.doc, node));
-		if self.capture_local
+		if self.capture_viewport.is_some()
 			&& let Some(root) = root
 		{
 			let outer = plan
@@ -452,45 +488,27 @@ impl<'a> Emitter<'a> {
 				at = plan.clips[at as usize].parent;
 			}
 		}
-		if root.is_some_and(|root| root != self.doc.root()) {
-			// A body's propagated canvas background belongs to the body when
-			// it is captured independently, not to the excluded document root.
-			self.canvas = self.doc.root();
-		}
 		self.clips.active.clear();
 		self.clips.layers.clear();
-		self.items(plan, 0..plan.items.len(), root, inline_owner);
+		self.item_range(plan, 0..plan.items.len(), inline_owner, None);
 		self.sync(plan, self.base);
 	}
 
-	/// Paints the items of `plan` in `range` (whole layers), only `root`'s
-	/// subtree when selected (`inline_owner` its paragraph's box, for an
-	/// inline-only root). Without a selection, fragment roots paint through
-	/// their recordings ([`Self::fragment_root`]).
-	fn items(
-		&mut self,
-		plan: &Plan,
-		range: Range<usize>,
-		root: Option<NodeId>,
-		inline_owner: Option<NodeId>,
-	) {
-		self.item_range(plan, range, root, inline_owner, None);
-	}
-
-	/// As `items`, returning the last item visited (not necessarily the last
-	/// in the range, since culling can skip a run). `direct` is the beginning
-	/// of the list being recorded, and must not recursively record itself.
+	/// Paints the items of `plan` in `range` (whole layers), returning the
+	/// last item visited. For an inline-only capture `inline_owner` is its
+	/// paragraph's box. `direct` begins the list being recorded and must not
+	/// recursively record itself.
 	fn item_range(
 		&mut self,
 		plan: &Plan,
 		range: Range<usize>,
-		root: Option<NodeId>,
 		inline_owner: Option<NodeId>,
 		direct: Option<usize>,
 	) -> usize {
 		let mut at = range.start;
 		let mut tail = at;
 		let list = self.can_list();
+		let capture = self.capture;
 		// Recorded windows and barriers are rare: while none exists no push can
 		// be a fragment root, so the per-push map borrow can be skipped entirely.
 		let any_fragments = !self.doc.paint.fragments.borrow().is_empty();
@@ -499,11 +517,13 @@ impl<'a> Emitter<'a> {
 			let item = plan.items[index];
 			at += 1;
 			tail = index;
-			if let Some(root) = root {
+			if let Some(capture) = capture {
 				match item {
 					Item::Push { node, .. }
-						if !self.doc.inclusive_ancestors(node).any(|n| n == root)
-							&& !self.doc.inclusive_ancestors(root).any(|n| n == node) =>
+						if capture.excludes(self.doc, node)
+							&& !capture.root().is_some_and(|root| {
+								self.doc.inclusive_ancestors(root).any(|n| n == node)
+							}) =>
 					{
 						// Entire unrelated stacking context, including nested layers.
 						let mut depth = 1;
@@ -518,22 +538,18 @@ impl<'a> Emitter<'a> {
 						continue;
 					},
 					Item::Box { node, .. }
-						if Some(node) != inline_owner
-							&& !self.doc.inclusive_ancestors(node).any(|n| n == root) =>
+						if Some(node) != inline_owner && capture.excludes(self.doc, node) =>
 					{
 						continue;
 					},
-					Item::Over { node, .. }
-						if !self.doc.inclusive_ancestors(node).any(|n| n == root) =>
-					{
-						continue;
-					},
+					Item::Over { node, .. } if capture.excludes(self.doc, node) => continue,
 					_ => {},
 				}
 			}
 			match item {
 				Item::Push { node, geo, space } => {
-					let fragment = root.is_none() && any_fragments && self.doc.paint.is_fragment(node);
+					let fragment =
+						capture.is_none() && any_fragments && self.doc.paint.is_fragment(node);
 					if fragment {
 						// A window or barrier can be re-recorded independently,
 						// and its placement must still be checked on each emit.
@@ -597,7 +613,7 @@ impl<'a> Emitter<'a> {
 						.view
 						.and_then(|(rect, space)| (space == geo.space).then_some(rect));
 					if let Some(v) = view
-						&& root.is_none()
+						&& capture.is_none()
 						&& !reaches(self.doc.node(node), geo.origin[1], &v)
 						&& !crate::extension::affects_subtree(self.doc, node)
 						&& flow_extent(self.doc, plan, node).is_some_and(|[top, bottom]| {
@@ -631,7 +647,7 @@ impl<'a> Emitter<'a> {
 					{
 						for [from, len] in shown {
 							let (from, len) = (from as usize, len as usize);
-							tail = self.item_range(plan, from..from + len, root, inline_owner, direct);
+							tail = self.item_range(plan, from..from + len, inline_owner, direct);
 						}
 						at = end;
 					}
@@ -658,7 +674,7 @@ impl<'a> Emitter<'a> {
 			return false;
 		}
 		self.bound.is_some()
-			&& self.capture_root.is_none()
+			&& self.capture.is_none()
 			&& self.cull
 			&& self.listing.depth < MAX_LIST_DEPTH
 	}
@@ -778,7 +794,7 @@ impl<'a> Emitter<'a> {
 		let settling = std::mem::take(&mut self.settling);
 		let timed = self.timed.0.len();
 		let start = range.start;
-		let tail = self.item_range(plan, range, None, None, Some(start));
+		let tail = self.item_range(plan, range, None, Some(start));
 		let current = std::mem::replace(&mut self.listing, parent);
 		self.listing.culled |= current.culled;
 		self.listing.blocked |= current.blocked;
@@ -1315,8 +1331,8 @@ impl<'a> Emitter<'a> {
 	/// Returns to the top of the window scene, outside every layer and clip,
 	/// to record a fragment on its own.
 	fn top(&mut self) {
-		self.capture_root = None;
-		self.capture_local = false;
+		self.capture = None;
+		self.capture_viewport = None;
 		self.clips.active.clear();
 		self.clips.layers.clear();
 		self.start = 0;
@@ -1514,7 +1530,7 @@ impl<'a> Emitter<'a> {
 		// A layer inside still to settle records it again in the next build.
 		let settling = std::mem::take(&mut self.settling);
 		self.paint_box(node, inner, view, Part::Inside);
-		self.items(plan, push + 2..end, None, None);
+		self.item_range(plan, push + 2..end, None, None);
 		// The recording settles it, not one around it.
 		let unsettled = std::mem::replace(&mut self.settling, settling);
 		self.resettling |= unsettled;
@@ -1736,16 +1752,13 @@ impl<'a> Emitter<'a> {
 		let (w, h) = (n.layout.width, n.layout.height);
 		let local = geo.origin;
 		let snapped = geo.border;
-		if self.capture_local
-			&& self.capture_root.is_some_and(|root| {
+		if let Some(bounds) = self.capture_viewport
+			&& self.capture.and_then(Capture::root).is_some_and(|root| {
 				root != node
 					&& doc
 						.inclusive_ancestors(root)
 						.any(|ancestor| ancestor == node)
 			}) {
-			let bounds = self
-				.capture_viewport
-				.expect("local capture has viewport bounds");
 			let inverse = geometry::to_viewport(doc, node).inverse();
 			let mut layer =
 				gfx::Layer::new(geometry::map_rect(&inverse, &bounds).translate(local[0], local[1]));
@@ -1793,9 +1806,9 @@ impl<'a> Emitter<'a> {
 			source,
 			&mut layer.filters,
 		);
-		// A `visibility: hidden` element paints no backdrop (its visible
-		// descendants still take its filters, opacity and mask).
-		if !convert::hidden(style) {
+		// A hidden element or ancestor of an isolated capture paints no
+		// backdrop. Descendants still take its filters, opacity and mask.
+		if !convert::hidden(style) && !self.outside_capture(node) {
 			let backdrop_bounds = layer.shape.as_ref().map_or(border, gfx::ShapeSet::bounds);
 			super::svg::fragment_filter(
 				self,
@@ -1842,7 +1855,9 @@ impl<'a> Emitter<'a> {
 		layer.bounds = coverage.as_ref().map_or(allocation, |c| c.bounds);
 		// A sensing element reads where its backdrop filter would (or its
 		// border box), hidden or not: what lies behind it is still there.
-		layer.sense = crate::sense::request(doc, node, style);
+		if self.capture.is_none() {
+			layer.sense = crate::sense::request(doc, node, style);
+		}
 		if !layer.backdrop.is_empty() || layer.sense.is_some() {
 			layer.backdrop_shape = Some((border, convert::radii(style, w, h)));
 		}
@@ -1986,7 +2001,7 @@ impl<'a> Emitter<'a> {
 		let top = self.clips.layers.is_empty()
 			&& self.local.is_none()
 			&& self.bound.is_none()
-			&& self.capture_root.is_none()
+			&& self.capture.is_none()
 			&& self.scale == self.device
 			&& self.offset == Vec2::ZERO
 			&& scale == self.device;
@@ -2313,15 +2328,11 @@ impl<'a> Emitter<'a> {
 		background::paint_color(self, style, &g, convert::opacity(style));
 	}
 
-	/// Whether a subtree capture ([`Self::subtree`]) is running and `node` is
-	/// outside its root.
-	fn outside_capture(&self, node: NodeId) -> bool {
-		self.capture_root.is_some_and(|root| {
-			!self
-				.doc
-				.inclusive_ancestors(node)
-				.any(|ancestor| ancestor == root)
-		})
+	/// Whether a capture is running and `node` is outside its selection.
+	pub(super) fn outside_capture(&self, node: NodeId) -> bool {
+		self
+			.capture
+			.is_some_and(|capture| capture.excludes(self.doc, node))
 	}
 
 	/// Paints a `disc`/`circle`/`square` list marker symbol in the marker's

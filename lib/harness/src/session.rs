@@ -107,6 +107,8 @@ use crate::{
 mod driver;
 mod exec;
 mod extensions;
+#[cfg(desktop)]
+pub(crate) mod film;
 mod frames;
 mod input;
 mod run;
@@ -409,6 +411,9 @@ struct Profile {
 	shot_costs: bool,
 	/// The video `record` is filming.
 	recording:  Option<Recording>,
+	/// A take being sampled for a native film.
+	#[cfg(desktop)]
+	take:       Option<Box<film::Recorder>>,
 }
 
 /// The running scenario's naming and the steps and sheets every scenario

@@ -173,7 +173,7 @@ fn main() -> ExitCode {
 	#[cfg(target_os = "linux")]
 	{
 		let window = !command.as_deref().is_some_and(is_command_line);
-		let headless = matches!(command.as_deref(), Some("shot" | "serve"));
+		let headless = matches!(command.as_deref(), Some("shot" | "film" | "serve"));
 		// SAFETY: no other thread runs yet.
 		unsafe { tern::gpu::prepare_environment(window, headless) };
 	}
@@ -181,7 +181,7 @@ fn main() -> ExitCode {
 	#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 	if command
 		.as_deref()
-		.is_some_and(|cmd| cmd != "shot" && (cmd == "ssh" || is_command_line(cmd)))
+		.is_some_and(|cmd| !matches!(cmd, "shot" | "film") && (cmd == "ssh" || is_command_line(cmd)))
 	{
 		tern::i18n::init_locale(&tern::settings::Settings::saved_language());
 	}
@@ -339,7 +339,7 @@ fn main() -> ExitCode {
 			#[cfg(target_os = "macos")]
 			if command
 				.as_deref()
-				.is_none_or(|cmd| !is_command_line(cmd) || matches!(cmd, "shot" | "serve"))
+				.is_none_or(|cmd| !is_command_line(cmd) || matches!(cmd, "shot" | "film" | "serve"))
 				&& let Some(face) = stencil_theme_geist::GEIST
 					.fonts
 					.iter()
@@ -510,9 +510,9 @@ fn detach() -> bool {
 
 /// Whether `tern COMMAND …` runs on the command line rather than opening a
 /// window: `--version`, [`tern::daemon`]'s commands and the runtime's
-/// own (`stencil_harness::cli::run`: `shot`, `serve`, `ctl`, `register`,
-/// `unregister`, `bundle`, `help`). On Windows these borrow the console;
-/// they never go to a running Tern.
+/// own (`stencil_harness::cli::run`: `shot`, `film`, `serve`, `ctl`,
+/// `register`, `unregister`, `bundle`, `help`). On Windows these borrow the
+/// console; they never go to a running Tern.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn is_command_line(command: &str) -> bool {
 	matches!(
@@ -535,6 +535,7 @@ fn is_command_line(command: &str) -> bool {
 			| "plain"
 			| "tray"
 			| "shot"
+			| "film"
 			| "serve"
 			| "audit"
 			| "ctl"
@@ -570,6 +571,7 @@ mod tests {
 			&["--version"],
 			&["help"],
 			&["shot"],
+			&["film"],
 			&["ssh", "host"],
 			&["-e", "htop"],
 			&["~/src", "-e", "ls"],

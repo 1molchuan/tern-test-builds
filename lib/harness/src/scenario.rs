@@ -1515,6 +1515,12 @@ pub trait World: Grammar {
 	/// The command is unsupported, failed, or ends what the scenario can do.
 	fn run(&self, app: &mut Self::App) -> Result<crate::Settle<Self::App>, crate::CommandError>;
 
+	/// Imports a local session recording as timed scenario lines for `film`.
+	/// Returns an error when the app cannot replay this recording.
+	fn film_session(_path: &std::path::Path) -> Result<Vec<String>, String> {
+		Err("this app does not import session recordings".into())
+	}
+
 	/// The file a `drop … file PATH` carries for `path` as the scenario wrote
 	/// it: an app may hand out its own copy of a committed fixture (one in
 	/// the session's scratch directory, so no shot shows where the checkout

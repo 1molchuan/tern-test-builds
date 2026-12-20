@@ -300,7 +300,7 @@ impl<D: Doc> Extension<D> for Devtools {
 /// The integrations used by both the companion document and the desktop child.
 pub(crate) fn extensions() -> Extensions<Front> {
 	let extensions = Extensions::default().with(Chrome::default());
-	#[cfg(feature = "sources")]
+	#[cfg(any(desktop, feature = "sources"))]
 	let extensions = extensions.with(stencil_system::Integration::default());
 	extensions
 }
@@ -325,7 +325,7 @@ pub(crate) fn options(title: String) -> WindowOptions {
 const TITLE_ATTR: &str = "data-window-title";
 
 impl Doc for Front {
-	#[cfg(feature = "sources")]
+	#[cfg(any(desktop, feature = "sources"))]
 	const SERVICES: &'static [stencil_window::Service] = &[stencil_system::service::<Self>()];
 
 	fn ui(&mut self) -> &mut Document {
@@ -376,7 +376,7 @@ impl Doc for Front {
 			host.window().show(true);
 		}
 		for effect in self.take_effects() {
-			#[cfg(all(feature = "sources", any(target_os = "macos", windows)))]
+			#[cfg(any(target_os = "macos", windows))]
 			{
 				let system = stencil_system::HasSystem::system(self);
 				match effect {
@@ -384,27 +384,13 @@ impl Doc for Front {
 					Effect::Open(url) => system.open_url(url),
 				}
 			}
-			#[cfg(not(all(feature = "sources", any(target_os = "macos", windows))))]
+			#[cfg(not(any(target_os = "macos", windows)))]
 			match effect {
 				Effect::Reveal(path) => {
 					if let Err(err) = host.reveal_path(&path) {
 						tracing::warn!(?path, %err, "devtools request failed");
 					}
 				},
-				// Without Sources the inspector has no System extension.
-				#[cfg(any(target_os = "macos", windows))]
-				Effect::Open(url) => {
-					use stencil_thread::{Qos, blocking};
-
-					if let Err(err) = blocking::run_long("stencil-open", Qos::User, move || {
-						if let Err(err) = stencil_platform::OpenTarget::Url(&url).open() {
-							tracing::warn!(%url, %err, "devtools request failed");
-						}
-					}) {
-						tracing::warn!(%err, "cannot start devtools URL open");
-					}
-				},
-				#[cfg(not(any(target_os = "macos", windows)))]
 				Effect::Open(url) => {
 					if let Err(err) = host.open_url(&url) {
 						tracing::warn!(%url, %err, "devtools request failed");

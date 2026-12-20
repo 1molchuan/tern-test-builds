@@ -7936,6 +7936,7 @@ dependencies = [
  "stencil-highlight",
  "stencil-i18n",
  "stencil-icons",
+ "stencil-image",
  "stencil-kit",
  "stencil-math",
  "stencil-platform",
@@ -8171,6 +8172,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-film"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "crc32fast",
+ "flume",
+ "httparse",
+ "mlua",
+ "png",
+ "postcard",
+ "rustfft",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "smallvec",
+ "stencil-color",
+ "stencil-encoding",
+ "stencil-gfx",
+ "stencil-hash",
+ "stencil-image",
+ "stencil-math",
+ "stencil-media",
+ "stencil-os",
+ "stencil-sys",
+ "stencil-thread",
+ "stencil-trace",
+ "stencil-ui",
+ "tempfile",
+ "zstd",
+]
+
+[[package]]
 name = "stencil-fonts-symbols"
 version = "0.1.0"
 
@@ -8267,9 +8300,13 @@ dependencies = [
  "serde_json",
  "stencil-cfg",
  "stencil-checkout",
+ "stencil-color",
+ "stencil-film",
+ "stencil-hash",
  "stencil-i18n",
  "stencil-image",
  "stencil-math",
+ "stencil-media",
  "stencil-platform",
  "stencil-sys",
  "stencil-thread",

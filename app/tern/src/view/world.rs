@@ -620,6 +620,11 @@ impl Drop for Loopback {
 impl scenario::World for World {
 	type App = Tern;
 
+	#[cfg(native)]
+	fn film_session(path: &std::path::Path) -> Result<Vec<String>, String> {
+		super::replay::film_session(path)
+	}
+
 	fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		let _span = tracing::trace_span!("world_command").entered();
 		app.stage.reclaim_terms(&mut app.session);
