@@ -71,6 +71,7 @@ versions (`src/changelog.rs`).
 
 - Tern could crash seconds after opening on Android phones with an ARM Mali GPU, such as the Pixel 8 Pro
 - In omp chats, tapping the text in the **Select text** box closed it, and closing it from outside could take two taps
+- On foldable Android phones, unfolding after launching Tern on the cover screen could switch to desktop layout instead of phone mode
 
 #### Plugins
 
