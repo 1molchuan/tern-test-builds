@@ -411,11 +411,17 @@ checkboxes and radios ([Forms and controls](views.md#forms-and-controls)). The f
 built-in action names are in [Building Views](views.md#actions-and-events).
 
 A [picker](../elements/lists.md#picker) with `window = { at = first, size = total }`
-asks for missing rows with `ev.ev == "range"`. Return `items` and `order` covering
-`ev.from` through `ev.to - 1` (zero-based, including overscan). Set `window.at`
-to the first index you supplied and keep `window.size` at the total count.
-Use stable item ids across windows. Home and End still go to `key`: move
-`selected` and supply a window around the new selection together.
+asks for missing rows with `ev.ev == "range"`. In `event`, save the range in
+the block's state: `s.first, s.last = ev.from, ev.to`. Tern ignores the return
+value of `event` and calls `view` with that state. In `view`, return the picker
+with `items` and `order` covering `s.first` through `s.last - 1` (zero-based,
+including overscan).
+Set `window.at` to the first index you supply and keep `window.size` at the
+total count. Use stable item ids across windows.
+
+Handle Home and End in `key`: move `selected` and supply the rows around it
+together. Don't rely on a second `range` for the [last requested span](../elements/lists.md#picker):
+if you drop those rows, scrolling straight back can leave placeholders.
 
 A `range` asks for data, not a change of selection. It can arrive on the
 first layout or a resize, and scrolling within the supplied rows sends

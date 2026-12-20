@@ -15,7 +15,6 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- Plugin blocks can load missing rows as you scroll through a large picker
 - **Session films**: turn a local `tern record` session into a video with `tern film DIR`, or direct a Lua film with camera moves, lifted controls and music. Preview and export from the DevTools Recorder, or render stills and contact sheets from the command line. Recordings can include private terminal output and typed text; review the result before sharing it
 - **Plugin charts**: bar charts can compare several series side by side or stacked, and bars, lines and areas can use a logarithmic value axis
 - **Program links in Markdown**: programs can claim their own link schemes, so clicking one of their Markdown links (such as omp extension links) acts in the program instead of showing dead text
@@ -41,6 +40,7 @@ versions (`src/changelog.rs`).
 - Pressing F13–F20 did nothing in programs running in the terminal
 - The first column of a Markdown table could show through a dialog or sheet over the conversation
 - Plugin annotation badges on the same line covered each other, leaving only the top one readable and clickable
+- Large pickers in plugin blocks could show placeholder rows that never loaded
 - `tern web serve` could stop accepting new browser connections while other clients sent their requests very slowly
 - Stepping to the previous find match with a regular expression could freeze Tern in large files
 - Editing files with very long lines, like minified code, could lag while a language server was running
