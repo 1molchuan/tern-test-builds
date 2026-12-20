@@ -104,7 +104,7 @@ impl Screen {
 		self.scroll.pushed
 	}
 
-	/// Waits on the shared packing pool, including evicted pages, in isolated
+	/// Waits on the scrollback packers, including evicted pages, in isolated
 	/// benchmarks.
 	#[cfg(feature = "bench")]
 	pub(crate) fn settle_history(&self) {

@@ -35,7 +35,7 @@ impl Stream {
 		black_box(self.screen.take_events());
 	}
 
-	/// Waits on the shared packing pool, including evicted pages; the benchmark
+	/// Waits on the scrollback packers, including evicted pages; the benchmark
 	/// runs in isolation so its timing covers all work it issued.
 	pub fn settle(&self) {
 		self.screen.settle_history();

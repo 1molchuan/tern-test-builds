@@ -1,18 +1,24 @@
 //! Packing scrollback pages off the thread that feeds the screen.
 //!
-//! Sealing a page ([`super::scrollback`]) hands its lines to a job on the
-//! shared user pool ([`stencil_thread::pool`]), which packs them straight
-//! from their cells ([`pack::encode_lines`]) and compresses them with LZ4
-//! ([`Codec::Lz4`]); the page holds a [`Packed`] that waits for the bytes
-//! only when someone needs them (reading, changing or saving the page). At
-//! most [`BACKLOG`] pages wait for the pool: a page sealed while that many
-//! do packs in place, on the thread feeding the screen, so output arriving
-//! faster than the pool keeps up shares its work instead of piling up
-//! unpacked lines or sleeping until a job runs (a waiting thread yields,
-//! which macOS deprioritizes). A page needed before its job started packs
-//! in place as well, so nobody waits for a job queued behind others (a pool
-//! job reading the scrollback would hold its thread waiting for one behind
-//! it). Without threads (wasm32), pages pack in place.
+//! Sealing a page ([`super::scrollback`]) hands its lines to one of
+//! [`PACKERS`] packer threads, which packs them straight from their cells
+//! ([`pack::encode_lines`]) and compresses them with LZ4 ([`Codec::Lz4`]);
+//! the page holds a [`Packed`] that waits for the bytes only when someone
+//! needs them (reading, changing or saving the page). At most [`BACKLOG`]
+//! pages wait for the packers: a page sealed while that many do packs in
+//! place, on the thread feeding the screen, so output arriving faster than
+//! the packers keep up shares its work instead of piling up unpacked lines
+//! or sleeping until a job runs (a waiting thread yields, which macOS
+//! deprioritizes). A page needed before its job started packs in place as
+//! well, so nobody waits for a job queued behind others. Without threads
+//! (wasm32), pages pack in place.
+//!
+//! The packers are threads of their own that sleep on a channel between
+//! pages, not jobs on the shared pool ([`stencil_thread::pool`]): a pool
+//! thread spins, yielding, for a while after every job before it sleeps,
+//! and a job per page kept every thread of both of Tern's parsing processes
+//! spinning while output streamed, which cost several cores and starved the
+//! program writing the output.
 //!
 //! The job hands the packed lines' cell buffers back ([`Packed::poll`])
 //! blanked, for the screen to take as rows scroll in instead of allocating.
@@ -25,6 +31,7 @@ use std::{cell::OnceCell, sync::Arc};
 #[cfg(native)]
 use std::{
 	cell::RefCell,
+	panic::{self, AssertUnwindSafe},
 	sync::{
 		LazyLock,
 		atomic::{AtomicUsize, Ordering},
@@ -36,7 +43,7 @@ use flume::Receiver;
 use parking_lot::Condvar;
 use parking_lot::Mutex;
 #[cfg(native)]
-use stencil_thread::{Qos, pool};
+use stencil_thread::{Builder, Qos};
 
 use super::pack::{self, Codec, Corrupt, Writer};
 use crate::cell::{Cell, Line};
@@ -48,9 +55,14 @@ type Done = (Arc<[u8]>, Vec<Buffer>);
 /// A cell buffer and how many of its cells may not be blank.
 pub(super) type Buffer = (Vec<Cell>, usize);
 
-/// Pages waiting for the pool at most; sealing one more packs it in place.
+/// Pages waiting for the packers at most; sealing one more packs it in place.
 #[cfg(native)]
 const BACKLOG: usize = 12;
+
+/// Packer threads per process: on gitlog output, one fell behind the screen
+/// and more than two cost CPU without finishing sooner.
+#[cfg(native)]
+const PACKERS: usize = 2;
 
 /// A page's packed bytes, possibly still being packed.
 #[derive(Debug)]
@@ -66,7 +78,7 @@ pub(super) struct Packed {
 	spares:  Vec<Buffer>,
 }
 
-/// A page handed to a pool job.
+/// A page handed to a packer thread, as its page sees it.
 #[derive(Debug)]
 #[cfg_attr(wasm, allow(dead_code, reason = "wasm32 packs every page in place"))]
 struct Pending {
@@ -83,7 +95,7 @@ impl Packed {
 		Self { bytes: OnceCell::from(Arc::from(bytes)), codec, pending: None, spares: Vec::new() }
 	}
 
-	/// `lines`, packed by a pool job when the backlog has room.
+	/// `lines`, packed by a packer thread when the backlog has room.
 	pub(super) fn lines(lines: Vec<Line>) -> Self {
 		match send(lines) {
 			Ok(pending) => Self {
@@ -215,14 +227,50 @@ fn compress(lines: &[Line]) -> Arc<[u8]> {
 	Arc::from(Codec::Lz4.compress(&w.0))
 }
 
-/// The pages handed to the pool: how many wait for it, and how many are
-/// unfinished, including pages already evicted.
+/// The packer threads and the pages handed to them: how many wait, and how
+/// many are unfinished, including pages already evicted.
 #[cfg(native)]
 struct Packer {
 	/// Jobs not started yet, at most [`BACKLOG`].
 	waiting:  AtomicUsize,
 	/// Jobs not finished yet.
 	progress: Arc<Progress>,
+	/// Hands jobs to the threads; `None` when the OS started none.
+	jobs:     Option<flume::Sender<Job>>,
+}
+
+/// A page handed to a packer thread.
+#[cfg(native)]
+struct Job {
+	/// The page's lines, unless a reader needing them first took them.
+	lines:      Arc<Mutex<Option<Vec<Line>>>>,
+	answer:     flume::Sender<Done>,
+	completion: Completion,
+}
+
+#[cfg(native)]
+impl Job {
+	/// Packs the page and answers, unless a reader packed it in place first.
+	fn run(self) {
+		// Bound in this order so unwinding drops job-owned data before
+		// publishing completion too.
+		let Self { completion, answer, lines } = self;
+		PACKER.waiting.fetch_sub(1, Ordering::Relaxed);
+		let Some(lines) = lines.lock().take() else {
+			return;
+		};
+		let _span = tracing::trace_span!("scrollback_pack", lines = lines.len()).entered();
+		let bytes = RAW.with_borrow_mut(|raw| {
+			raw.0.clear();
+			pack::encode_lines(raw, &lines);
+			Arc::from(Codec::Lz4.compress(&raw.0))
+		});
+		let spares = lines.into_iter().map(Line::into_blank_buffer).collect();
+		// The page may be gone already; then nobody waits.
+		let _ = answer.send((bytes, spares));
+		drop(answer);
+		drop(completion);
+	}
 }
 
 #[cfg(native)]
@@ -263,64 +311,71 @@ impl Drop for Completion {
 }
 
 #[cfg(native)]
-static PACKER: LazyLock<Packer> = LazyLock::new(|| Packer {
-	waiting:  AtomicUsize::new(0),
-	progress: Arc::new(Progress::default()),
+static PACKER: LazyLock<Packer> = LazyLock::new(|| {
+	let (jobs, queue) = flume::unbounded::<Job>();
+	let mut started = 0;
+	for i in 0..PACKERS {
+		let queue = queue.clone();
+		let thread = Builder::new(format!("term-packer-{i}"), Qos::User).spawn(move || {
+			for job in &queue {
+				// A panic is a bug in packing; log it and keep the thread.
+				if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| job.run())) {
+					let message = payload
+						.downcast_ref::<&str>()
+						.copied()
+						.or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+						.unwrap_or("non-string payload");
+					tracing::error!(message, "scrollback packer panicked");
+				}
+			}
+		});
+		match thread {
+			Ok(_) => started += 1,
+			Err(error) => tracing::warn!(%error, "the OS refused a scrollback packer thread"),
+		}
+	}
+	Packer {
+		waiting:  AtomicUsize::new(0),
+		progress: Arc::new(Progress::default()),
+		jobs:     (started > 0).then_some(jobs),
+	}
 });
 
 #[cfg(native)]
 thread_local! {
-	/// A pool thread's packed bytes before compression, reused page to page.
+	/// A packer thread's packed bytes before compression, reused page to page.
 	static RAW: RefCell<Writer> = RefCell::default();
 }
 
-/// Waits for all issued work on the shared pool; benchmarks run in isolation.
+/// Waits for all pages handed to the packers; benchmarks run in isolation.
 #[cfg(any(test, feature = "bench"))]
 pub(super) fn settle() {
 	#[cfg(native)]
 	PACKER.progress.settle();
 }
 
-/// Hands `lines` to a job on the user pool; gives them back when
-/// [`BACKLOG`] pages wait for it already, or while the clock is pinned (a
-/// headless run packs every page in place, so what the scrollback holds and
-/// takes at a shot never depends on the pool's pace).
+/// Hands `lines` to the packer threads; gives them back when [`BACKLOG`]
+/// pages wait for them already, when the OS started none, or while the
+/// clock is pinned (a headless run packs every page in place, so what the
+/// scrollback holds and takes at a shot never depends on the packers' pace).
 #[cfg(native)]
 fn send(lines: Vec<Line>) -> Result<Pending, Vec<Line>> {
 	if stencil_time::clock::pinned().is_some() {
 		return Err(lines);
 	}
 	let packer = &*PACKER;
+	let Some(jobs) = &packer.jobs else {
+		return Err(lines);
+	};
 	if packer.waiting.fetch_add(1, Ordering::Relaxed) >= BACKLOG {
 		packer.waiting.fetch_sub(1, Ordering::Relaxed);
 		return Err(lines);
 	}
 	let (answer, receiver) = flume::bounded(1);
-	let completion = packer.progress.begin();
 	let lines = Arc::new(Mutex::new(Some(lines)));
-	let job = Arc::clone(&lines);
-	pool(Qos::User).spawn(move || {
-		// Declared first so unwinding drops job-owned data before publishing
-		// completion too.
-		let completion = completion;
-		PACKER.waiting.fetch_sub(1, Ordering::Relaxed);
-		let answer = answer;
-		// A reader needing the page first packed it in place.
-		let Some(lines) = job.lock().take() else {
-			return;
-		};
-		let _span = tracing::trace_span!("scrollback_pack", lines = lines.len()).entered();
-		let bytes = RAW.with_borrow_mut(|raw| {
-			raw.0.clear();
-			pack::encode_lines(raw, &lines);
-			Arc::from(Codec::Lz4.compress(&raw.0))
-		});
-		let spares = lines.into_iter().map(Line::into_blank_buffer).collect();
-		// The page may be gone already; then nobody waits.
-		let _ = answer.send((bytes, spares));
-		drop(answer);
-		drop(completion);
-	});
+	let job = Job { lines: Arc::clone(&lines), answer, completion: packer.progress.begin() };
+	// The threads hold the receiver for the life of the process.
+	jobs.send(job).expect("scrollback packers stopped");
 	Ok(Pending { answer: receiver, lines })
 }
 
@@ -333,8 +388,6 @@ const fn send(lines: Vec<Line>) -> Result<Pending, Vec<Line>> {
 #[cfg(all(test, native))]
 mod tests {
 	use std::time::Duration;
-
-	use stencil_thread::Builder;
 
 	use super::*;
 	use crate::cell::Color;
@@ -407,7 +460,7 @@ mod tests {
 	}
 
 	#[test]
-	fn pages_pack_on_the_pool() {
+	fn pages_pack_on_the_packers() {
 		let lines = vec![Line::blank(3, Color::Indexed(2)); 4];
 		let mut packed = Packed::lines(lines.clone());
 		assert_eq!(pack::decode_lines(&packed.raw().expect("valid")).expect("valid"), lines);

@@ -1,6 +1,6 @@
 //! The scrollback's storage: a hot tail of recent lines kept as they are and
 //! cold pages of older lines kept packed ([`super::pack`]) and compressed, on
-//! the user thread pool ([`super::packer`]).
+//! packer threads ([`super::packer`]).
 //!
 //! A [`Line`] costs 24 bytes a cell in memory; a packed page of ordinary
 //! output costs about one, so a long scrollback stays small.
