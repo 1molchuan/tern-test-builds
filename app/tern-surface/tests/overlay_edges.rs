@@ -32,10 +32,8 @@ fn settle(pane: &mut Pane) {
 /// within its table: a card in the layer over it stays on top of it.
 #[test]
 fn a_card_covers_the_pinned_column_of_a_markdown_table_under_it() {
-	let rows: String = (1..=12)
-		.map(|i| format!("| Metric {i} | {i} |\n"))
-		.collect();
-	let md = format!("| Metric | Value |\n|---|---|\n{rows}");
+	let rows: Vec<String> = (1..=12).map(|i| format!("| Metric {i} | {i} |")).collect();
+	let md = format!("| Metric | Value |\n|---|---|\n{}\n", rows.join("\n"));
 	let mut pane = Pane::new();
 	pane.main(&[json!({"id": "m", "k": "md", "p": {"text": md}})]);
 	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
