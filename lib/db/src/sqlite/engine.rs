@@ -9,6 +9,7 @@
 
 use std::{
 	collections::{HashMap, HashSet},
+	ops::ControlFlow,
 	path::{Path, PathBuf},
 	sync::{
 		Arc,
@@ -871,23 +872,18 @@ fn replace_all(
 	let _span = tracing::debug_span!("replace all", rows = search.rows).entered();
 	let mut writes = Vec::new();
 	let encoding = search.encoding();
-	{
-		let mut pages = find::Pages::new(c, search);
-		for (row, i) in find::order(search) {
-			let col = search.cols[i];
-			let Some(values) = pages.row(row)? else {
-				continue;
-			};
-			let Some(text) = values.get(col).and_then(|v| find::searchable(v, encoding)) else {
-				continue;
-			};
-			if !matcher.matches(&text) {
-				continue;
-			}
-			let new = matcher.replace(&text, with).into_owned();
+	for run in find::runs(search) {
+		let first = writes.len();
+		find::each_match(c, search, matcher, run, |(_, col), values, text| {
+			let new = matcher.replace(text, with).into_owned();
 			let (name, edit) = &columns[col - 1];
 			let value = edit.map_or(Value::Text(new.clone()), |e| coerce_edit(&new, e));
 			writes.push((values[0].clone(), name.clone(), value));
+			ControlFlow::Continue(())
+		})?;
+		// Written in search order, as found.
+		if search.back {
+			writes[first..].reverse();
 		}
 	}
 	if writes.is_empty() {
@@ -1675,6 +1671,149 @@ mod tests {
 			&mut |_| {},
 		);
 		assert!(matches!(bad, Reply::Found(Err(_))));
+	}
+
+	/// The query the find tests search: row `r` holds `r + 1` and
+	/// `row {r + 1}` ([`session`]).
+	const FIND_SQL: &str = "SELECT rowid, a, b FROM t";
+
+	/// Whole cells, as a regular expression.
+	const FIND_OPTIONS: find::Options = find::Options { case: true, whole: true, regex: true };
+
+	/// What a search for `pattern` from `start` finds, and how many
+	/// statements it ran.
+	fn find_from(
+		s: &mut Session,
+		rows: usize,
+		pattern: &str,
+		start: (usize, usize),
+		include: bool,
+		back: bool,
+	) -> (Option<(usize, usize)>, usize) {
+		let search = find::Search {
+			sql: String::from(FIND_SQL),
+			encoding: None,
+			cols: vec![1, 2],
+			rows,
+			start,
+			include,
+			back,
+		};
+		// The application's own statements: SQLite's error log reaches every
+		// connection's log, other tests' too.
+		let seen = s.conn().log().entries(Source::App).len();
+		let op = Op::Find { search, pattern: String::from(pattern), options: FIND_OPTIONS };
+		let reply = s.apply(4, op, &mut |_| {});
+		let ran = s.conn().log().entries(Source::App).len() - seen;
+		match reply {
+			Reply::Found(Ok(found)) => (found, ran),
+			other => panic!("{other:?}"),
+		}
+	}
+
+	/// What [`find_from`] should find: the first match on a walk of the
+	/// cells one at a time from `start`, wrapping once.
+	fn walk_from(
+		rows: usize,
+		pattern: &str,
+		start: (usize, usize),
+		include: bool,
+		back: bool,
+	) -> Option<(usize, usize)> {
+		let matcher = find::Matcher::new(pattern, FIND_OPTIONS).unwrap();
+		let text = |cell: usize| {
+			if cell % 2 == 0 {
+				(cell / 2 + 1).to_string()
+			} else {
+				format!("row {}", cell / 2 + 1)
+			}
+		};
+		let (total, at, skip) = (rows * 2, start.0 * 2 + start.1, usize::from(!include));
+		(0..total)
+			.map(|k| {
+				if back {
+					(at + total * 2 - k - skip) % total
+				} else {
+					(at + k + skip) % total
+				}
+			})
+			.find(|&cell| matcher.matches(&text(cell)))
+			.map(|cell| (cell / 2, cell % 2 + 1))
+	}
+
+	#[test]
+	fn find_equals_a_walk_of_the_cells_from_every_start() {
+		let rows = 6;
+		let mut s = session(rows, PageCaps::default());
+		for pattern in ["none", "row 4", "2|row 2|5"] {
+			for at in 0..rows * 2 {
+				let start = (at / 2, at % 2);
+				for (include, back) in [(true, false), (false, false), (true, true), (false, true)] {
+					assert_eq!(
+						find_from(&mut s, rows, pattern, start, include, back).0,
+						walk_from(rows, pattern, start, include, back),
+						"{pattern:?} from {start:?}, include {include}, back {back}"
+					);
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn find_runs_the_query_a_few_times_however_long_it_is() {
+		// Several times the rows a search back reads first.
+		let rows = 9000;
+		let start = (4500, 0);
+		let mut s = session(rows, PageCaps::default());
+		let mut check = |pattern: &str, start: (usize, usize), back: bool, statements: usize| {
+			assert_eq!(
+				find_from(&mut s, rows, pattern, start, true, back),
+				(walk_from(rows, pattern, start, true, back), statements),
+				"{pattern:?} from {start:?}, back {back}"
+			);
+		};
+		// Forward: to the end, then from the top.
+		check("none", (0, 0), false, 1);
+		check("row 8000", start, false, 1);
+		check("row 100", start, false, 2);
+		check("none", start, false, 2);
+		// Back: the rows nearest the start, then the rest before them, then
+		// the same two from the end.
+		check("row 4000", start, true, 1);
+		check("row 100", start, true, 2);
+		check("row 8000", start, true, 3);
+		check("row 5000", start, true, 4);
+		check("none", start, true, 4);
+
+		// Replace All reads it as a search forward does.
+		let seen = s.conn().log().since(0).len();
+		let replaced = s.apply(
+			5,
+			Op::ReplaceAll {
+				search:  find::Search {
+					sql: String::from(FIND_SQL),
+					encoding: None,
+					cols: vec![2],
+					rows,
+					start,
+					include: true,
+					back: false,
+				},
+				pattern: String::from("row (100|8000)"),
+				options: FIND_OPTIONS,
+				with:    String::from("gone"),
+				columns: vec![(String::from("a"), None), (String::from("b"), None)],
+				table:   ObjectId::main("t"),
+				pseudo:  Vec::new(),
+			},
+			&mut |_| {},
+		);
+		assert!(
+			matches!(&replaced, Reply::Landed(l) if l.result.as_deref() == Ok("2 replacement(s) made.")),
+			"{replaced:?}"
+		);
+		let reads = s.conn().log().since(seen);
+		assert_eq!(reads.iter().filter(|e| e.sql.starts_with(FIND_SQL)).count(), 2);
 	}
 
 	#[test]
