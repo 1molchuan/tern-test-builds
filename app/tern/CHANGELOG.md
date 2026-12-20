@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
+- The Git graph could miss uncommitted changes in linked worktrees or keep showing them after they were undone
 
 
 ## 1.0.0
