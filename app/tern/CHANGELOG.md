@@ -61,6 +61,10 @@ versions (`src/changelog.rs`).
 
 - In Work Tape, the `+` button moved out from under the pointer after the first click
 - Slow HTTP requests could hold `tern web serve` pre-authentication slots past the 10-second handshake limit
+#### iOS & Android
+
+- In omp chats, the first tap outside the **Select text** box now closes it. Tapping inside keeps it open
+
 
 ## 1.0.0
 
