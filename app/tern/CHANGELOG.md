@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Pasted images in ACP chats showed only a count instead of thumbnails after you sent a message or steered a running turn
+
 ## 1.0.0
 
 ### Added

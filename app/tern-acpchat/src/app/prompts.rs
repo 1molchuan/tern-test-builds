@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
 	composer::Attachment,
-	model::{Entry, Tone},
+	model::{Entry, Tone, User},
 	osc, prompt,
 	transcript::{End, now_ms},
 	view::dock::{Delivery, Queued},
@@ -27,7 +27,7 @@ pub(super) struct Steer {
 	/// Its text and images, queued as they are when it is refused.
 	pub(super) prompt: Queued,
 	/// The images the agent got, for its user card.
-	pub(super) images: usize,
+	pub(super) images: Vec<Option<String>>,
 	/// How many prompts ahead of the follow-ups were queued before it.
 	pub(super) before: usize,
 }
@@ -133,28 +133,28 @@ pub(super) fn decoded_len(data: &str) -> u64 {
 	(len / 4 * 3).saturating_sub(pad)
 }
 
-/// Drops the images `limits` don't allow from `blocks` (too large, or past
+/// Drops the images `limits` don't allow from the prompt (too large, or past
 /// the count); how many it dropped.
-pub(super) fn limit_images(
-	blocks: &mut Vec<acp::ContentBlock>,
-	limits: &ext::ImageLimits,
-) -> usize {
-	let before = blocks.len();
-	let mut kept = 0_usize;
-	blocks.retain(|block| {
+pub(super) fn limit_images(prompt: &mut prompt::Prompt, limits: &ext::ImageLimits) -> usize {
+	let before = prompt.blocks.len();
+	let mut previews = std::mem::take(&mut prompt.images).into_iter();
+	prompt.blocks.retain(|block| {
 		let acp::ContentBlock::Image(image) = block else {
 			return true;
 		};
+		let preview = previews.next().flatten();
 		let fits = limits
 			.max_bytes
 			.is_none_or(|max| decoded_len(&image.data) <= max);
-		let room = limits.max_images.is_none_or(|max| kept < max);
+		let room = limits
+			.max_images
+			.is_none_or(|max| prompt.images.len() < max);
 		if fits && room {
-			kept += 1;
+			prompt.images.push(preview);
 		}
 		fits && room
 	});
-	before - blocks.len()
+	before - prompt.blocks.len()
 }
 
 /// How a turn that ended `end` settles the program status: stopped,
@@ -329,9 +329,8 @@ impl App {
 				stencil_i18n::tr!("app_prompts.doesn_t_take_images", agent = self.name()),
 			);
 		}
-		let cut = limit_images(&mut built.blocks, &self.agent.images);
+		let cut = limit_images(&mut built, &self.agent.images);
 		if cut > 0 {
-			built.images = built.images.saturating_sub(cut);
 			self.transcript.notice(
 				Tone::Warning,
 				stencil_i18n::tr!(
@@ -372,7 +371,7 @@ impl App {
 		if taken(outcome) {
 			self
 				.transcript
-				.steer(steer.prompt.text, steer.images, now_ms());
+				.steer_user(User::live(steer.prompt.text, steer.images, now_ms()));
 		} else {
 			steer.requeue(&mut self.prompts.queue);
 		}
@@ -393,7 +392,7 @@ impl App {
 		}
 		self
 			.transcript
-			.submit(prompt.text.as_str(), built.images, now_ms());
+			.submit_user(User::live(prompt.text.clone(), built.images, now_ms()));
 		self.prompts.sent = Some(prompt.text);
 		let request = acp::PromptRequest::new(session, built.blocks);
 		self.request(acp::AGENT_METHOD_NAMES.session_prompt, &request, Pending::Prompt);
