@@ -21,6 +21,10 @@ versions (`src/changelog.rs`).
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 
+#### omp & agent chats
+
+- Typing into a sleeping omp chat could open the text in the draft editor once it woke instead of putting it back in the chat's composer
+
 
 ## 1.0.0
 
