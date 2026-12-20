@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### omp & agent chats
+
+- **Mistral Vibe**: the `vibe` CLI is now a built-in agent — typing it in a Tern shell opens Tern's chat over ACP (via the `vibe-acp` it installs), and it appears in Settings › Agents and the palette's agent picker
+
 ## 1.0.1
 
 ### Breaking Changes

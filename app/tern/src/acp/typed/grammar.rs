@@ -26,6 +26,7 @@ pub(super) fn chat(cli: &str, args: &[String]) -> Option<Chat> {
 		"codex" => read::<Codex>(args),
 		"copilot" => read::<Copilot>(args),
 		"agy" => read::<Agy>(args),
+		"vibe" => read::<Vibe>(args),
 		_ => None,
 	}
 }
@@ -810,6 +811,34 @@ impl Grammar for Agy {
 	}
 }
 
+/// `vibe`: the session (`--continue`/`-c`, `--resume [ID]`), a prompt,
+/// `--model`, `--thinking`, `--approval-policy` and `--trust`. Everything
+/// else (programmatic `-p`, `--worktree`, `--session-id`, tool filters,
+/// output formats and limits) runs the CLI: `vibe-acp`, the ACP entry point
+/// installed beside `vibe`, takes no such flags.
+#[derive(Default)]
+struct Vibe;
+
+impl Grammar for Vibe {
+	const FLAGS: &'static [Flag] = &[
+		flag(&["--continue", "-c"], Nothing, Continue),
+		flag(&["--resume"], Maybe, Resume),
+		flag(&["--model"], One, Model),
+		flag(&["--thinking"], One, Effort),
+		flag(&["--approval-policy"], One, Mode),
+		flag(&["--trust"], Nothing, Ignore),
+	];
+	const STYLE: Style = Style::Gnu;
+
+	fn word(&mut self, chat: &mut Chat, word: &str) -> Option<()> {
+		if word.is_empty() || chat.prompt.is_some() {
+			return None;
+		}
+		chat.prompt = Some(word.to_owned());
+		Some(())
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use tern_acpchat::Forward;
@@ -883,6 +912,12 @@ mod tests {
 			("agy", &["-conversation", ID], Some(at(Start::Resume(ID.into())))),
 			("agy", &["--conversation=", "-c"], None),
 			("agy", &["-c=false", "-r", ID], Some(at(Start::Resume(ID.into())))),
+			("vibe", &["--continue"], Some(at(Start::Continue))),
+			("vibe", &["-c"], Some(at(Start::Continue))),
+			("vibe", &["--resume"], Some(at(Start::Pick(None)))),
+			("vibe", &["--resume", ID], Some(at(Start::Resume(ID.into())))),
+			("vibe", &["--resume=auth refactor"], Some(at(Start::Pick(text("auth refactor"))))),
+			("vibe", &["-c", "--resume"], None),
 		];
 		for (cli, args, want) in cases {
 			assert_eq!(typed(cli, args), want, "{cli} {args:?}");
@@ -989,6 +1024,23 @@ mod tests {
 					add_dirs: dirs(&["../lib"]),
 					..Chat::default()
 				}),
+			),
+			("vibe", &["fix it"], Some(Chat { prompt: text("fix it"), ..Chat::default() })),
+			("vibe", &["one", "two"], None),
+			(
+				"vibe",
+				&["-c", "--model", "mistral-large", "--thinking", "high", "go on"],
+				Some(Chat {
+					model: text("mistral-large"),
+					effort: text("high"),
+					prompt: text("go on"),
+					..at(Start::Continue)
+				}),
+			),
+			(
+				"vibe",
+				&["--approval-policy", "auto", "--trust", "fix it"],
+				Some(Chat { mode: text("auto"), prompt: text("fix it"), ..Chat::default() }),
 			),
 		];
 		for (cli, args, want) in cases {
@@ -1120,6 +1172,15 @@ mod tests {
 			("agy", &["models"]),
 			("agy", &["--project", "x"]),
 			("agy", &["-sandbox=maybe"]),
+			("vibe", &["-p", "hi"]),
+			("vibe", &["--prompt", "hi"]),
+			("vibe", &["--worktree", "my-feature"]),
+			("vibe", &["--session-id", ID]),
+			("vibe", &["--output", "json"]),
+			("vibe", &["--max-turns", "5"]),
+			("vibe", &["--auto-approve"]),
+			("vibe", &["--yolo"]),
+			("vibe", &["--agent", "reviewer"]),
 			("gemini", &["--model", "pro"]),
 		];
 		for (cli, args) in cases {

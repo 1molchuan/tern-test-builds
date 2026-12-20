@@ -18,7 +18,7 @@ pub struct Agent {
 	pub name:      String,
 	/// The CLI a user types for it (`claude`), for built-ins.
 	pub cli:       Option<String>,
-	/// Where that CLI was found on `PATH`.
+	/// Where its ACP entry point was found on `PATH`.
 	pub cli_path:  Option<PathBuf>,
 	/// How it starts speaking ACP.
 	pub launch:    Launch,
@@ -98,6 +98,10 @@ pub struct Builtin {
 	pub registry: &'static str,
 	/// Its `stencil-icons` icon, if it has one.
 	pub icon:     Option<&'static str>,
+	/// The ACP entry point's binary name when it differs from the CLI a user
+	/// types: Mistral Vibe's `vibe` is its TUI, and the `vibe-acp` installed
+	/// beside it speaks ACP.
+	pub acp_bin:  Option<&'static str>,
 }
 
 /// How a built-in starts speaking ACP.
@@ -140,6 +144,7 @@ pub const BUILTINS: &[Builtin] = &[
 		},
 		registry: "claude-acp",
 		icon:     Some("app-claude"),
+		acp_bin:  None,
 	},
 	Builtin {
 		id:       "codex",
@@ -151,6 +156,7 @@ pub const BUILTINS: &[Builtin] = &[
 		},
 		registry: "codex-acp",
 		icon:     Some("app-codex"),
+		acp_bin:  None,
 	},
 	Builtin {
 		id:       "copilot",
@@ -158,6 +164,7 @@ pub const BUILTINS: &[Builtin] = &[
 		launch:   BuiltinLaunch::Native(&["--acp"]),
 		registry: "github-copilot-cli",
 		icon:     None,
+		acp_bin:  None,
 	},
 	Builtin {
 		id:       "agy",
@@ -165,6 +172,15 @@ pub const BUILTINS: &[Builtin] = &[
 		launch:   BuiltinLaunch::Native(&["acp"]),
 		registry: "antigravity-acp",
 		icon:     None,
+		acp_bin:  None,
+	},
+	Builtin {
+		id:       "vibe",
+		name:     "Mistral Vibe",
+		launch:   BuiltinLaunch::Native(&[]),
+		registry: "mistral-vibe",
+		icon:     None,
+		acp_bin:  Some("vibe-acp"),
 	},
 ];
 
@@ -175,7 +191,10 @@ impl Builtin {
 		let entry = inputs
 			.registry
 			.and_then(|registry| registry.get(self.registry));
-		let cli_path = stencil_os::path::which(self.id, inputs.path, None);
+		// The ACP entry point's binary: `acp_bin` when the CLI a user types
+		// isn't itself the ACP server (Mistral Vibe's `vibe` is its TUI).
+		let bin = self.acp_bin.unwrap_or(self.id);
+		let cli_path = stencil_os::path::which(bin, inputs.path, None);
 		let (launch, version, installed, available) = match self.launch {
 			BuiltinLaunch::Native(args) => (
 				Launch::Native { args: args.iter().map(|&arg| arg.to_owned()).collect() },
