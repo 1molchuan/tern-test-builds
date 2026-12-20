@@ -337,6 +337,25 @@ impl Resize {
 			term.resize_interactive(self.cols, self.rows, self.cell, self.tell);
 		}
 	}
+
+	/// Whether this rewraps the cold scrollback an interactive resize parked
+	/// ([`Terminal::settle_reflow`]); its size is the one the terminal has.
+	#[must_use]
+	pub const fn settles(&self) -> bool {
+		self.settle
+	}
+
+	/// This resize without that rewrap, for a host that puts it off while
+	/// its layout moves: it still tells the program its size when it would
+	/// have, and is `None` when the rewrap was all it did.
+	#[must_use]
+	pub const fn without_settle(self) -> Option<Self> {
+		if self.settle && !self.tell {
+			None
+		} else {
+			Some(Self { settle: false, ..self })
+		}
+	}
 }
 
 /// Where a mounted grid reads its terminal: `None` while no program runs.
