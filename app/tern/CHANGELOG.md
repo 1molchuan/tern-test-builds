@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- `tern remote serve --no-stun --no-portmap` keeps a host from contacting public STUN servers or asking the router to forward its port
+
 ### Fixed
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter

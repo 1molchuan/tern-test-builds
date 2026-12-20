@@ -71,6 +71,15 @@ fn arguments_parse_and_authorized_keys_are_user_mode_only() {
 			.is_none()
 	);
 	assert!(parse(&args(&["--relay", "not a url"])).is_err());
+	// STUN and router port mapping are on unless turned off, each alone.
+	assert!(parsed.punch.stun_servers.is_none());
+	assert!(parsed.punch.portmap);
+	let no_stun = parse(&args(&["--no-stun"])).expect("parses").punch;
+	assert_eq!(no_stun.stun_servers, Some(Vec::new()));
+	assert!(no_stun.portmap);
+	let no_portmap = parse(&args(&["--no-portmap"])).expect("parses").punch;
+	assert!(no_portmap.stun_servers.is_none());
+	assert!(!no_portmap.portmap);
 	// The flags of the transport the relay replaced are unknown now.
 	for gone in ["--pkarr", "--no-iroh"] {
 		assert_eq!(parse(&args(&[gone, "none"])).err(), Some(format!("unknown argument {gone}")));
