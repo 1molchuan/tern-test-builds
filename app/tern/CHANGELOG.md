@@ -16,11 +16,11 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Session films**: turn a local `tern record` session into a video with `tern film DIR`, or direct a Lua film with camera moves, lifted controls and music. Preview and export from the DevTools Recorder, or render stills and contact sheets from the command line. Recordings can include private terminal output and typed text; review the result before sharing it
+- **Plugin charts**: compare series with grouped or stacked bars and use a logarithmic scale for bars, lines and areas
 
 ### Fixed
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
-
 
 ## 1.0.0
 
