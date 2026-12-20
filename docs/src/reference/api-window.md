@@ -1560,7 +1560,7 @@ end
 | `focused()` | The focused pane's id, or `nil` |
 | `resolve(spec)` | The pane `spec` names, or `nil`: `"@focused"`, a pane id, an exact title, a title in any case, then a program name, parked panes included; among several matches, one in the active tab first, then one in any tab before a parked one |
 | `clear_alert(pane)` | Clears the pane's alert, by id or `resolve` spec, where it stands: its inbox entries and its tab's mark go and the focus stays, as when the user has dealt with it in the plugin's own view. `true` when it had an alert, `false` for none or an unknown pane |
-| `block_types()` | The block types this window can open on its current host, as `{kind, title, icon, palette, fullscreen}`: the native canvas, then every block of each Ready plugin there (`kind` is `"<plugin>.<block>"`; `palette` is whether the palette offers it, `fullscreen` whether the block has its tab to itself) |
+| `block_types()` | The block types this window can open on its current host, as `{kind, title, icon, palette, fullscreen}`: the native canvas, then every block of each Ready plugin there (`kind` is `"<plugin>.<block>"`; `palette` is whether the palette offers it, `fullscreen` whether the block has its tab to itself; `icon` is a Tern icon name, `puzzle` for a package's own icon) |
 
 ```lua
 local pane = cx.session:resolve("nvim")

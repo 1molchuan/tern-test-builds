@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 - **Double-click to rename tabs**: double-clicking any tab in the tab bar, Rail or vertical list opens the inline rename popover
 - **Session films**: turn a local `tern record` session into a video with `tern film DIR`, or direct a Lua film with camera moves, lifted controls and music. Preview and export from the DevTools Recorder, or render stills and contact sheets from the command line. Recordings can include private terminal output and typed text; review the result before sharing it
 - **Plugin charts**: bar charts can compare several series side by side or stacked, and bars, lines and areas can use a logarithmic value axis
+- **Plugin icons**: plugins can ship their own SVG icons in `plugin.toml` and wear them in the palette, the block chooser, the widget bar and the status card instead of a puzzle piece
 - **Program links in Markdown**: programs can claim their own link schemes, so clicking one of their Markdown links (such as omp extension links) acts in the program instead of showing dead text
 
 - Crop in the image annotator also extends: drag a handle past the picture to add white space around it for notes

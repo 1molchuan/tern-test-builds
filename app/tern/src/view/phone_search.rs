@@ -9,6 +9,7 @@
 //! top hit; a row runs on a tap; Cancel (or Esc) gives the list back.
 
 use stencil_i18n::tr;
+use stencil_icons::AnyIcon;
 use stencil_ui::{Document, Event, Key, NodeId, Tag, ui};
 use tern_icons::Icon;
 
@@ -353,7 +354,7 @@ fn hit(doc: &mut Document, node: NodeId, row: &Found, id: HitId, top: bool) {
 	ui!(patch doc, node =>
 		<button class="dw-hit tp-press" class:top={top} type="button"
 			aria-label={description.as_deref().unwrap_or(&row.label)} on:click={SearchAction::Run(id)}>
-			<span class="dw-hi" aria-hidden="true"><i:{row.icon}/></span>
+			<span class="dw-hi" aria-hidden="true"><AnyIcon props={row.icon}/></span>
 			<span class="dw-tx">
 				<span ref={&mut label} class="dw-tt"/>
 				<span class="dw-sub" hidden={row.sub.is_empty()}>{row.sub.as_str()}</span>

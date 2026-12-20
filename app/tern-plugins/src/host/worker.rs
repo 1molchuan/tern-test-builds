@@ -325,9 +325,9 @@ fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
 	let h = Rc::clone(host);
 	chrome.set(
 		"widget",
-		lua.create_function(move |_, (id, spec): (String, Option<Table>)| {
+		lua.create_function(move |lua, (id, spec): (String, Option<Table>)| {
 			widget::check_id(&id)?;
-			let spec = spec.map(|spec| widget::spec(&id, &spec)).transpose()?;
+			let spec = spec.map(|spec| widget::spec(lua, &id, &spec)).transpose()?;
 			let mut widgets = h.widgets.borrow_mut();
 			match spec {
 				None => widgets.retain(|w| w.id != id),

@@ -1484,12 +1484,11 @@ impl Pane {
 
 	/// The glyph lists of blocks show for it: its body's, or a plugin
 	/// block's own icon.
-	pub fn icon(&self) -> tern_icons::Icon {
+	pub fn icon(&self) -> stencil_icons::AnyIcon {
 		match &self.plugin {
-			Some(plugin) => {
-				tern_surface::icons::named(&plugin.icon).unwrap_or(tern_icons::Icon::Puzzle)
-			},
-			None => self.body.icon(),
+			Some(plugin) => tern_surface::icons::resolve(&plugin.icon)
+				.unwrap_or_else(|| tern_icons::Icon::Puzzle.any()),
+			None => self.body.icon().any(),
 		}
 	}
 
