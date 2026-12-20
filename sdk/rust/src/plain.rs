@@ -1854,8 +1854,8 @@ mod tests {
 		]);
 		assert_eq!(
 			plain(view, 80),
-			"▁█\np50 ▁█\n█▁\napi ▁▅█\nweb █▁\napi 120 ms  30 ms\n64%\np50 182 ms\n\
-			 Opus $1.5 70%\n$0.2 41%\nRust ships[2] yearly[1][2]\n"
+			"▁█\np50 ▁█\n█▁\napi ▁▅█\nweb █▁\napi 120 ms  30 ms\n64%\np50 182 ms\nOpus $1.5 \
+			 70%\n$0.2 41%\nRust ships[2] yearly[1][2]\n"
 		);
 	}
 
