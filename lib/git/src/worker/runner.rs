@@ -4,17 +4,17 @@
 use std::{
 	collections::VecDeque,
 	mem::Discriminant,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	sync::{
 		Arc,
 		atomic::{AtomicU64, Ordering},
 	},
-	time::{Duration, Instant},
+	time::{Duration, Instant, SystemTime},
 };
 
 use parking_lot::{Condvar, Mutex};
 use stencil_files::watch::RepoWatch;
-use stencil_hash::HashMap;
+use stencil_hash::{HashMap, HashSet};
 use stencil_thread::{Builder, Qos};
 
 use super::{Engine, Event, Job, Peeked};
@@ -260,11 +260,32 @@ impl Drop for Worker {
 	}
 }
 
+/// The most linked worktrees watched and recounted every 30 s. A watch
+/// holds a thread (on Linux an inotify instance too) and a count runs
+/// `git status`, so a repository with hundreds of them (one per agent task)
+/// would keep the machine busy; the rest are counted on a full read only.
+pub(crate) const WATCHED_WORKTREES: usize = 16;
+
 /// Last known count and its directory watch, kept across history reads.
 #[derive(Default)]
 struct Linked {
 	changes: usize,
+	/// Among the [`WATCHED_WORKTREES`] most recently active ([`activity`]).
+	watched: bool,
 	watch:   Option<RepoWatch>,
+}
+
+/// When the linked worktree at `root` last saw git activity: the newer of
+/// its admin directory's `index` and `HEAD` (staging, commits, checkouts,
+/// a shell prompt's `git status`). Counts here take no index lock, so they
+/// move neither.
+fn activity(root: &Path) -> Option<SystemTime> {
+	let gitfile = std::fs::read_to_string(root.join(".git")).ok()?;
+	let admin = root.join(gitfile.lines().next()?.strip_prefix("gitdir: ")?);
+	["index", "HEAD"]
+		.into_iter()
+		.filter_map(|name| std::fs::metadata(admin.join(name)).and_then(|m| m.modified()).ok())
+		.max()
 }
 
 /// Only an open without a cache needs an intermediate graph.
@@ -285,9 +306,10 @@ struct Runner {
 	limit:     usize,
 	/// The refs digest of the last real snapshot.
 	refs_sig:  Option<u64>,
-	/// The live linked worktrees of the last complete snapshot.
+	/// The counted linked worktrees of the last complete snapshot.
 	linked:    HashMap<PathBuf, Linked>,
-	/// Last sweep, for missed events and indexes outside watched roots.
+	/// Last sweep of the watched ones, for missed events and indexes
+	/// outside their roots.
 	scanned:   Instant,
 	/// The repository's ovnfs checkouts as the last real snapshot read them.
 	checkouts: ovnfs::Checkouts,
@@ -321,7 +343,7 @@ impl Runner {
 		let Some(tree) = self.linked.get_mut(&path) else {
 			return;
 		};
-		if tree.watch.is_none() {
+		if tree.watched && tree.watch.is_none() {
 			let queue = Arc::downgrade(&self.queue);
 			let root = path.clone();
 			// Attach before reading: edits during status request one more pass.
@@ -347,11 +369,39 @@ impl Runner {
 		}
 	}
 
-	fn sweep(&mut self) {
+	/// Watches the [`WATCHED_WORKTREES`] most recently active linked
+	/// worktrees and drops the others' watches.
+	fn rank(&mut self) {
+		if self.linked.len() <= WATCHED_WORKTREES {
+			for tree in self.linked.values_mut() {
+				tree.watched = true;
+			}
+			return;
+		}
+		let mut order: Vec<(Option<SystemTime>, &PathBuf)> =
+			self.linked.keys().map(|path| (activity(path), path)).collect();
+		order.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+		let watched: HashSet<PathBuf> =
+			order.into_iter().take(WATCHED_WORKTREES).map(|(_, path)| path.clone()).collect();
+		for (path, tree) in &mut self.linked {
+			tree.watched = watched.contains(path);
+			if !tree.watched {
+				tree.watch = None;
+			}
+		}
+	}
+
+	/// Queues a count of the watched linked worktrees, then (`all`) the rest.
+	fn sweep(&mut self, all: bool) {
 		self.scanned = Instant::now();
 		let mut pending = self.queue.pending.lock();
 		pending.linked.clear();
-		pending.linked.extend(self.linked.keys().cloned());
+		let watched = self.linked.iter().filter(|(_, tree)| tree.watched);
+		pending.linked.extend(watched.map(|(path, _)| path.clone()));
+		if all {
+			let rest = self.linked.iter().filter(|(_, tree)| !tree.watched);
+			pending.linked.extend(rest.map(|(path, _)| path.clone()));
+		}
 	}
 
 	/// Runs one job.
@@ -467,7 +517,8 @@ impl Runner {
 			tree.changes = linked.changes;
 			self.linked.insert(tree.path.clone(), linked);
 		}
-		self.sweep();
+		self.rank();
+		self.sweep(true);
 		self.refs_sig = Some(snapshot.refs_sig);
 		if let Some(cache) = &self.cache {
 			cache.store(&snapshot);
@@ -484,7 +535,8 @@ impl Runner {
 					&& self.scanned.elapsed() >= Duration::from_secs(30)
 					&& self.queue.pending.lock().linked.is_empty()
 				{
-					self.sweep();
+					self.rank();
+					self.sweep(false);
 				}
 				let event = match read::status(&self.repo) {
 					Ok((working, operation)) => Event::Status { working, operation },

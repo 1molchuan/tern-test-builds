@@ -3047,6 +3047,37 @@ mod tests {
 		settle(&mut s, &mut notes, |s| s.snap.worktrees.is_empty());
 	}
 
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	#[test]
+	fn linked_worktrees_past_the_watched_ones_are_counted_but_update_on_reload() {
+		let repo = TempRepo::new("watched", 1);
+		let trees = crate::worker::WATCHED_WORKTREES + 1;
+		for i in 0..trees {
+			repo.git(&["worktree", "add", "-q", "--detach", &format!("wt{i}")]);
+			repo.write(&format!("wt{i}/f0.txt"), "edited\n");
+		}
+		// wt0 last saw git activity long ago: the one left unwatched.
+		let admin = repo.path().join(".git/worktrees/wt0");
+		for name in ["index", "HEAD"] {
+			let file = std::fs::File::options().write(true).open(admin.join(name)).unwrap();
+			file.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+		}
+		let changes = |s: &RepoSession, name: &str| {
+			s.snap.worktrees.iter().find(|w| w.path.ends_with(name)).map(|w| w.changes)
+		};
+		let (mut s, mut notes) = open(&repo);
+		settle(&mut s, &mut notes, |s| {
+			s.snap.worktrees.len() == trees && s.snap.worktrees.iter().all(|w| w.changes == 1)
+		});
+
+		repo.write("wt0/f0.txt", "0\n");
+		repo.write("wt1/f0.txt", "0\n");
+		settle(&mut s, &mut notes, |s| changes(s, "wt1") == Some(0));
+		assert_eq!(changes(&s, "wt0"), Some(1), "an unwatched worktree waits for a full read");
+		s.reload();
+		settle(&mut s, &mut notes, |s| changes(s, "wt0") == Some(0));
+	}
+
 	#[test]
 	fn manual_reload_recounts_index_only_changes_in_linked_worktrees() {
 		let repo = TempRepo::new("linked-index", 1);

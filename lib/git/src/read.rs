@@ -29,7 +29,8 @@
 //! 7. `stash list` (only when `refs/stash` exists);
 //! 8. `submodule status` (only when `.gitmodules` exists);
 //! 9. one `status --porcelain` per live linked worktree (the worker defers
-//!    these reads until its interactive jobs are done);
+//!    these reads until its interactive jobs are done, and recounts only the
+//!    most recently active between full reads);
 //! 10. `status --porcelain=v2` and change statistics.
 //!
 //! `HEAD` and the in-progress operation are read from files in the git

@@ -14,6 +14,8 @@
 
 #[cfg(desktop)]
 pub use runner::Worker;
+#[cfg(all(desktop, test))]
+pub(crate) use runner::WATCHED_WORKTREES;
 
 use crate::{
 	GitConfig, ai_stage,
