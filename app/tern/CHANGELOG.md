@@ -43,6 +43,10 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Moving the cursor or switching conversion clauses during an IME composition could leave the inline preedit highlight frozen
+#### macOS
+
+- Picking an accent from the menu shown while holding a key (é, ê, ñ) typed the letter twice, as in `eé`
+
 
 ## 1.0.0
 
