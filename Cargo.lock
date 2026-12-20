@@ -8262,6 +8262,7 @@ dependencies = [
  "stencil-data",
  "stencil-diff",
  "stencil-encoding",
+ "stencil-files",
  "stencil-filetype",
  "stencil-hash",
  "stencil-i18n",

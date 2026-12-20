@@ -75,6 +75,7 @@ versions (`src/changelog.rs`).
 
 - With kitty key event reporting on, apps using the Rust, Python or TypeScript SDK could treat releasing a key as a second press
 - Go SDK: programs slowed down while receiving very large pastes
+- The Git graph could miss uncommitted changes in linked worktrees or keep showing them after they were undone
 
 
 ## 1.0.0
