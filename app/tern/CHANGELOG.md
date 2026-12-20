@@ -55,6 +55,7 @@ versions (`src/changelog.rs`).
 - In Work Tape, the + zoom button moved out from under the pointer after the first click, so clicking again missed it
 - Pasted images in agent chats showed only a count instead of thumbnails after you sent a message or steered a running turn
 - In Antigravity chats, sending a message while it worked stopped the turn, its subagents and background tasks instead of steering it, and a steer that needs sign-in now asks once the turn ends
+- In agent chats, picking a directory from the folder in the composer bar left the chat and its session where they were
 - Streaming replies and thoughts could vanish while a picker such as `/switch` was open, until you closed it
 
 #### macOS
@@ -78,10 +79,6 @@ versions (`src/changelog.rs`).
 
 - With kitty key event reporting on, apps using the Rust, Python or TypeScript SDK could treat releasing a key as a second press
 - Go SDK: programs slowed down while receiving very large pastes
-
-#### omp & agent chats
-
-- In agent chats, picking a directory from the folder in the composer bar left the chat and its session where they were
 
 ## 1.0.0
 

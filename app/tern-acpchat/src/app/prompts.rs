@@ -312,10 +312,7 @@ impl App {
 		Gate {
 			// A promptly edited message must not reach the old session while
 			// its replacement is still opening.
-			session:  self.session.id.is_some()
-				&& !self.requests.in_flight(|p| {
-					matches!(p, Pending::New(_) | Pending::Fork | Pending::Load(_) | Pending::Resume(_))
-				}),
+			session:  self.session.id.is_some() && !self.opening_session(),
 			turn:     self.prompts.turn.is_some(),
 			stopping: self.prompts.turn.as_ref().is_some_and(|t| t.stopping),
 			steering: self.prompts.steering.is_some(),

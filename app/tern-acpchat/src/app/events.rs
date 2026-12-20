@@ -232,7 +232,7 @@ impl App {
 		let creating = self.session.id.is_none()
 			|| self
 				.requests
-				.in_flight(|p| matches!(p, Pending::New(_) | Pending::Fork));
+				.in_flight(|p| matches!(p, Pending::New(..) | Pending::Fork));
 		if creating {
 			Route::Either
 		} else {
@@ -480,6 +480,13 @@ impl App {
 		// A restarted agent is asked again; nothing waits on this one.
 		self.sign_in.owed = false;
 		self.sign_in.offer = None;
+		// A session that was opening won't: the chat a load set aside comes
+		// back, and the move waiting for it is off.
+		if let Some(kept) = self.session.kept.take() {
+			self.transcript.put_back(kept);
+		}
+		self.session.opening = None;
+		self.session.moving = None;
 		// An unanswered steer may never have reached the turn: it goes again
 		// once the agent is back.
 		if let Some(steer) = self.prompts.steering.take() {

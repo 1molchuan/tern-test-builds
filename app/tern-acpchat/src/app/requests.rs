@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use serde_json::Value;
 use stencil_acp::{Client, RpcError, acp, ext::cursor};
 
-use super::params;
+use super::{params, session::Place};
 use crate::{osc, overlay::Stack};
 
 /// What an outstanding request was for.
@@ -14,8 +14,10 @@ use crate::{osc, overlay::Stack};
 pub(super) enum Pending {
 	/// `initialize`.
 	Initialize,
-	/// `session/new`, retaining this many transcript entries for a rewind.
-	New(usize),
+	/// `session/new`, retaining this many transcript entries for a rewind;
+	/// with the place it stands in for a session the agent can't reopen,
+	/// where the chat moves once it opens.
+	New(usize, Option<Place>),
 	/// `session/load` of this session.
 	Load(acp::SessionId),
 	/// `session/resume` of this session.
