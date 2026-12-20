@@ -651,7 +651,8 @@ pub fn color(ui: &mut Document, root: NodeId, color: Option<TabColor>) {
 ///
 /// A single press [`Session::holds_press`] (another session's tab, set to
 /// stay) only flashes the tab (its menu would be the current tab's); a
-/// double click switches.
+/// double click switches. A plain double click on any other tab opens its
+/// rename field ([`menus::rename`]).
 ///
 /// [`Session::holds_press`]: crate::session::Session::holds_press
 pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
@@ -691,9 +692,8 @@ pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
 	if ev.clicks >= 2
 		&& !holds
 		&& !(ev.mods.shift || ev.mods.primary || ev.mods.secondary || ev.mods.alt)
-		&& let Some(id) = id
 	{
-		menus::rename_tab_at(app, id, ev.current);
+		menus::rename(app);
 	}
 }
 
@@ -707,10 +707,10 @@ pub(super) fn select(app: &mut Tern, index: usize) {
 }
 
 /// A click on tab `index` in the strip: with Shift or ⌘ (Ctrl on PCs) it
-/// picks the tab with others ([`pick`]), else it selects the tab alone. A
-/// plain double-click opens the rename popover for that tab. A Mac's ⌃-click
-/// opened the tab's menu on the press ([`tab_press`]) and keeps what that
-/// picked.
+/// picks the tab with others ([`pick`]), else it selects the tab alone; a
+/// plain double click opens its rename field ([`menus::rename`]). A Mac's
+/// ⌃-click opened the tab's menu on the press ([`tab_press`]) and keeps what
+/// that picked.
 pub(super) fn click(app: &mut Tern, index: usize, mods: Modifiers, clicks: u32) {
 	if !(cfg!(target_os = "macos") && mods.secondary) {
 		if pick(app, index, mods) {
@@ -718,14 +718,9 @@ pub(super) fn click(app: &mut Tern, index: usize, mods: Modifiers, clicks: u32) 
 		}
 		app.tabbar.picked.clear();
 	}
-	let id = app.session.tabs.get(index).map(|t| t.id);
 	select(app, index);
-	if clicks >= 2
-		&& !(mods.shift || mods.primary || mods.secondary || mods.alt)
-		&& let Some(id) = id
-	{
-		let anchor = button(app, id).unwrap_or(app.tabbar.tabs);
-		menus::rename_tab_at(app, id, anchor);
+	if clicks >= 2 && !(mods.shift || mods.primary || mods.secondary || mods.alt) {
+		menus::rename(app);
 	}
 }
 
