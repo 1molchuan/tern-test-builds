@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 - **Plugin charts**: bar charts can compare several series side by side or stacked, and bars, lines and areas can use a logarithmic value axis
 - **Program links in Markdown**: programs can claim their own link schemes, so clicking one of their Markdown links (such as omp extension links) acts in the program instead of showing dead text
 
+- Crop in the image annotator also extends: drag a handle past the picture to add white space around it for notes
 #### Windows
 
 - Command lenses (`git status`, `git log`, `ls` and plugin lenses) now show native views in Windows terminals
@@ -68,6 +69,7 @@ versions (`src/changelog.rs`).
 - Pasted images in agent chats showed only a count instead of thumbnails after you sent a message or steered a running turn
 - In Antigravity chats, sending a message while it worked stopped the turn, its subagents and background tasks instead of steering it
 - Streaming replies and thoughts could vanish while a picker such as `/switch` was open, until you closed it
+- Dragging the crop box in the image annotator jumped around instead of following the pointer, and slid the picture out from under what you had drawn on it
 
 #### macOS
 
