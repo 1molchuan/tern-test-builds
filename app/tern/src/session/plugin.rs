@@ -65,7 +65,7 @@ pub struct PluginPane {
 	pub args:       Vec<String>,
 	/// Its title in the catalog (the pane's title until the block sets one).
 	pub title:      String,
-	/// Its icon name (`tern_surface::icons::named`).
+	/// Its icon name (`tern_surface::icons::resolve`).
 	pub icon:       String,
 	/// Its type is declared fullscreen: the block has its tab to itself
 	/// ([`super::fullscreen`]; older structures have none).
@@ -356,6 +356,9 @@ impl Session {
 			return;
 		}
 		let catalog = &h.plugins.catalog;
+		for entry in &catalog.plugins {
+			entry.register_icons();
+		}
 		let failed = catalog.plugins.iter().filter_map(|e| match &e.status {
 			Status::Failed(error) => Some(error.as_str()),
 			Status::Ready | Status::Disabled => None,
@@ -1766,7 +1769,7 @@ mod tests {
 		let pane = s.pane(id).expect("the pane");
 		assert_eq!(pane.plugin.as_ref().map(|p| p.args.clone()), Some(vec![String::from("3")]));
 		assert_eq!(pane.title(), Some("Counter"));
-		assert_eq!(pane.icon(), tern_icons::Icon::Puzzle);
+		assert_eq!(pane.icon(), tern_icons::Icon::Puzzle.any());
 		assert!(!pane.runs_program(), "closing a block asks nothing");
 		assert_eq!(s.focus_id(), Some(id));
 	}

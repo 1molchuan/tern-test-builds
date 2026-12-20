@@ -28,7 +28,7 @@ through a bound chord, clicked as a status segment, or named in the user's
 | --- | --- | --- |
 | `id` | yes | ASCII letters, digits, `_` and `-`; not `bind`. The action name is `plugin.<plugin>.<id>`. |
 | `title` | yes | The palette label. |
-| `icon` | no | A Tern icon name (`file`, `terminal`, `sparkle`, `branch`, …). Absent or unknown: `puzzle`. |
+| `icon` | no | A Tern icon name (`file`, `terminal`, `sparkle`, `branch`, …), or one of the package's own ([`[icons]`](../reference/manifest.md#icons)), which wins. Absent or unknown: `puzzle`. |
 | `group` | no | The palette group. Default: the manifest `name`. |
 | `keys` | no | Default chords, added to the plugin bind layer exactly as `tern.bind` adds them. |
 | `available` | no | `fn(cx) -> boolean`: whether the row shows now. |

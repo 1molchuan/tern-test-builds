@@ -740,7 +740,7 @@ fn install(
 	let id = plugin.clone();
 	tern.set(
 		"command",
-		lua.create_function(move |_, def: Table| {
+		lua.create_function(move |lua, def: Table| {
 			let cmd: String = def.get("id")?;
 			if !valid_name(&cmd) || cmd == "bind" {
 				return Err(mlua::Error::runtime(stencil_i18n::tr!(
@@ -750,9 +750,8 @@ fn install(
 			}
 			let icon = def
 				.get::<Option<String>>("icon")?
-				.and_then(|i| tern_surface::icons::named(&i))
-				.map_or("puzzle", |i| i.name())
-				.to_owned();
+				.and_then(|i| tern_plugins::vm::Vm::icon(lua, &i))
+				.unwrap_or_else(|| "puzzle".to_owned());
 			let keys = def.get::<Option<Vec<String>>>("keys")?.unwrap_or_default();
 			let row = Def {
 				title: def.get("title")?,
@@ -870,9 +869,9 @@ fn install(
 	let h = Rc::clone(handlers);
 	chrome.set(
 		"widget",
-		lua.create_function(move |_, (id, spec): (String, Option<Table>)| {
+		lua.create_function(move |lua, (id, spec): (String, Option<Table>)| {
 			widget::check_id(&id)?;
-			let def = spec.map(|spec| widget::spec(&id, &spec)).transpose()?;
+			let def = spec.map(|spec| widget::spec(lua, &id, &spec)).transpose()?;
 			let mut h = h.borrow_mut();
 			match def {
 				None => h.widgets.retain(|w| w.id != id),
@@ -1599,6 +1598,7 @@ fn start_package(
 		);
 	}
 	let mut catalog = package.entry(Status::Ready);
+	catalog.register_icons();
 	catalog.status = match package.manifest.window.as_deref() {
 		None => Status::Ready,
 		Some(entry) => {

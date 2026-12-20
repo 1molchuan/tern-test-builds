@@ -5,9 +5,61 @@
 //! framework's glyphs and `app/tern-icons/svg`); `provider:<id>` names a
 //! model provider's logo by omp's provider id ([`named`]). Icon glyphs inside
 //! text arrive as Nerd Font codepoints in `icon` spans and render in the
-//! Nerd-patched mono face instead ([`crate::text`]).
+//! Nerd-patched mono face instead ([`crate::text`]). A plugin package's own
+//! icons ([`register`]) are drawn by [`resolve`].
 
+use std::{collections::HashMap, sync::LazyLock};
+
+use parking_lot::Mutex;
+use stencil_icons::AnyIcon;
 use tern_icons::Icon;
+
+/// The prefix of a package icon's name ([`package_key`]).
+const PACKAGE: &str = "package:";
+/// Most package icons one process keeps: each distinct file stays for good.
+const PACKAGES_MAX: usize = 1024;
+
+/// Registered package icons by [`package_key`]. Std `HashMap`: the keys come
+/// from remote hosts' catalogs.
+static PACKAGES: LazyLock<Mutex<HashMap<String, AnyIcon>>> = LazyLock::new(Mutex::default);
+
+/// The name plugin `plugin`'s own icon `name` with SVG `svg` goes by:
+/// `package:<plugin>/<name>/<hash of svg>`, so an edited file is a new name.
+#[must_use]
+pub fn package_key(plugin: &str, name: &str, svg: &str) -> String {
+	format!("{PACKAGE}{plugin}/{name}/{:016x}", stencil_hash::stable_hash(svg.as_bytes()))
+}
+
+/// Makes `svg` drawable under its [`package_key`]; nothing
+/// when it already is. An SVG that is not an icon, or one past the process's
+/// limit, draws as a puzzle.
+pub fn register(plugin: &str, name: &str, svg: &str) {
+	let key = package_key(plugin, name, svg);
+	let mut packages = PACKAGES.lock();
+	if packages.contains_key(&key) {
+		return;
+	}
+	if packages.len() >= PACKAGES_MAX {
+		tracing::warn!(%key, "too many plugin icons; this one draws as a puzzle");
+		return;
+	}
+	match AnyIcon::leak(key.clone(), svg.to_owned()) {
+		Ok(icon) => {
+			packages.insert(key, icon);
+		},
+		Err(error) => tracing::warn!(%key, %error, "unusable plugin icon"),
+	}
+}
+
+/// The icon `name` draws: a registered package icon for a `package:` name,
+/// else Tern's ([`named`]).
+#[must_use]
+pub fn resolve(name: &str) -> Option<AnyIcon> {
+	if name.starts_with(PACKAGE) {
+		return PACKAGES.lock().get(name).copied();
+	}
+	named(name).map(Icon::any)
+}
 
 /// omp's icon names (its `symbols.ts` keys without the `icon.`/`status.`
 /// prefix, and common aliases) that differ from Tern's.
@@ -319,6 +371,19 @@ pub fn for_role(role: &str) -> Option<Icon> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn registered_package_icons_resolve_by_their_key_only() {
+		const STROKE: &str =
+			"<svg viewBox='0 0 16 16' stroke='currentColor'><path d='M2 8h12'/></svg>";
+		register("p", "mark", STROKE);
+		let first = resolve(&package_key("p", "mark", STROKE));
+		register("p", "mark", STROKE);
+		assert!(first.is_some());
+		assert_eq!(resolve(&package_key("p", "mark", STROKE)), first, "one icon per file");
+		assert_eq!(resolve(&package_key("p", "mark", "<svg/>")), None);
+		assert_eq!(resolve("folder"), Some(Icon::Folder.any()));
+	}
 
 	#[test]
 	fn roles_resolve_by_tool_then_fall_back_to_the_generic_tool_icon() {

@@ -39,6 +39,10 @@ pub const IMAGE_COUNT: usize = 32;
 pub const IMAGE_MAX: usize = 256 << 10;
 /// Largest total of one entry's images, in bytes.
 pub const IMAGES_MAX: usize = 1 << 20;
+/// Most icons one package ships (`[icons]`).
+pub const ICON_COUNT: usize = 8;
+/// Largest icon file, in bytes.
+pub const ICON_MAX: usize = 32 << 10;
 /// Largest total of a package's style sheets: its top-level `styles` and
 /// every entry's confined `[ui.<name>] styles` share it.
 pub const STYLES_MAX: usize = 256 << 10;
@@ -241,8 +245,13 @@ pub struct Entry {
 	pub version:             String,
 	/// One-line description (may be empty).
 	pub description:         String,
-	/// Icon name (`tern_surface::icons::named`).
+	/// Icon name (`tern_surface::icons::resolve`): one of [`Self::icons`]'
+	/// keys, or Tern's.
 	pub icon:                String,
+	/// The package's own icons (`[icons]`), SVG source by name; missing from
+	/// older hosts.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub icons:               BTreeMap<String, String>,
 	/// The manifest's `styles`, concatenated.
 	pub css:                 String,
 	/// Its named UI entries, by name. No file or machine access is provided
@@ -311,6 +320,13 @@ pub struct EntryL10n {
 }
 
 impl Entry {
+	/// Makes the package's own icons drawable in this process.
+	pub fn register_icons(&self) {
+		for (name, svg) in &self.icons {
+			tern_surface::icons::register(&self.id, name, svg);
+		}
+	}
+
 	/// The UI entry named `name`.
 	#[must_use]
 	pub fn ui(&self, name: &str) -> Option<&UiBundle> {
@@ -474,6 +490,18 @@ impl Catalog {
 			if let Some(fault) = fault {
 				entry.ui.clear();
 				entry.status = Status::Failed(fault);
+			}
+		}
+		// A host's icons past the limits are dropped, not its plugin: they
+		// draw as puzzles.
+		for entry in &mut catalog.plugins {
+			if entry.icons.len() > ICON_COUNT
+				|| entry
+					.icons
+					.iter()
+					.any(|(name, svg)| !crate::manifest::valid_id(name) || svg.len() > ICON_MAX)
+			{
+				entry.icons.clear();
 			}
 		}
 		Ok(catalog)
@@ -784,6 +812,18 @@ mod tests {
 		);
 		assert!(old.plugins[0].ui.is_empty());
 		assert_eq!(old.plugins[1], catalog.plugins[1]);
+	}
+
+	#[test]
+	fn a_host_s_oversize_icons_are_dropped_not_its_plugin() {
+		let mut many = entry("many", Status::Ready, &[]);
+		many.icons = (0..=ICON_COUNT)
+			.map(|i| (format!("i{i}"), String::from("<svg viewBox='0 0 1 1'/>")))
+			.collect();
+		let catalog = Catalog { plugins: vec![many], ..Catalog::default() };
+		let back = Catalog::from_json(&catalog.to_json()).unwrap();
+		assert!(back.plugins[0].icons.is_empty());
+		assert_eq!(back.plugins[0].status, Status::Ready);
 	}
 
 	#[test]

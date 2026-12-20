@@ -331,7 +331,7 @@ mod lua {
 	///
 	/// # Errors
 	/// No name or render function, an unknown icon or style.
-	pub fn spec(id: &str, spec: &Table) -> mlua::Result<Spec> {
+	pub fn spec(lua: &mlua::Lua, id: &str, spec: &Table) -> mlua::Result<Spec> {
 		let fail = |why: String| {
 			mlua::Error::runtime(stencil_i18n::tr!("widget.spec", id = id, reason = why))
 		};
@@ -344,8 +344,7 @@ mod lua {
 		let icon = spec
 			.get::<Option<String>>("icon")?
 			.map(|name| {
-				tern_surface::icons::named(name.trim())
-					.map(|icon| icon.name().to_owned())
+				crate::vm::Vm::icon(lua, name.trim())
 					.ok_or_else(|| fail(stencil_i18n::tr!("widget.icon", name = name.as_str())))
 			})
 			.transpose()?;

@@ -617,7 +617,7 @@ pub struct Command {
 	pub action: String,
 	/// The row's label.
 	pub title:  String,
-	/// Its icon's name (`tern_surface::icons::named`).
+	/// Its icon's name (`tern_surface::icons::resolve`).
 	pub icon:   String,
 	/// The group it lists under (default: the plugin's name).
 	pub group:  String,
@@ -666,7 +666,7 @@ pub struct WidgetDecl {
 	pub name:        String,
 	/// What it shows, for the gallery; empty when none.
 	pub description: String,
-	/// Its icon's name (`tern_surface::icons::named`).
+	/// Its icon's name (`tern_surface::icons::resolve`).
 	pub icon:        Option<String>,
 	/// The styles it offers: never empty, the first its default.
 	pub styles:      Vec<crate::widgets::Style>,

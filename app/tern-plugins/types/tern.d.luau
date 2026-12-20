@@ -1687,7 +1687,7 @@ export type WidgetSpec = {
 	name: string,
 	--- What it shows, under its name in the editor.
 	description: string?,
-	--- Named icon drawn before it; raises when unknown.
+	--- Named icon drawn before it: the package's own (`[icons]`) first, then Tern's; raises when unknown.
 	icon: string?,
 	--- The styles the user may pick, the first the default; default `{ "text" }`. Raises on an unknown word.
 	styles: { WidgetStyle }?,
@@ -1871,7 +1871,7 @@ export type CommandDef = {
 	id: string,
 	--- Palette label.
 	title: string,
-	--- Named icon.
+	--- Named icon: the package's own (`[icons]`) first, then Tern's; unknown is `puzzle`.
 	icon: string?,
 	--- Palette group (default: the plugin name).
 	group: string?,
@@ -2266,7 +2266,7 @@ export type BlockTypeInfo = {
 	kind: string,
 	--- Display title.
 	title: string,
-	--- Named icon.
+	--- Tern icon name; a package's own icon reads `puzzle`.
 	icon: string,
 	--- Whether the palette offers creation.
 	palette: boolean,
