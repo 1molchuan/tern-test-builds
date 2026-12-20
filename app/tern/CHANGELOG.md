@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 1.0.1
+
 ### Breaking Changes
 
 #### Plugins
