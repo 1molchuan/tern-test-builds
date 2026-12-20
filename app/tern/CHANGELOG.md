@@ -32,6 +32,10 @@ versions (`src/changelog.rs`).
 
 - With Settings › General › New tabs start in set to Current directory, a new tab in an emptied session opens in its last terminal's folder
 
+#### Plugins
+
+- `tern plugin install github.com/OWNER/REPO/PATH` downloads only that folder of the repository instead of its whole tree
+
 ### Fixed
 
 - Local HTML and text files that don't name their encoding showed garbled characters in browser blocks, such as `Â·` instead of `·`

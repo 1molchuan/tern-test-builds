@@ -64,7 +64,9 @@ tern plugin install SRC [--force]
 | Anything else | A directory, relative to the current directory. |
 
 A git source is cloned shallowly (`--depth 1`) from the default branch into
-a temporary directory, which is removed afterwards. Installing needs `git` on
+a temporary directory, which is removed afterwards. With a package directory
+(`github.com/OWNER/REPO/PATH`) the clone is also partial and sparse, so only
+`PATH` and the files at the repository's root download. Installing needs `git` on
 `PATH` (`installing from git needs git` otherwise). Git runs with terminal
 prompts off, so a repository that needs a password fails rather than asking;
 use an SSH URL with a loaded key or a credential helper for private
