@@ -213,7 +213,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 			// style pass already has what the first fit would add after it and
 			// restyle the whole card for; that fit corrects a wrong guess.
 			let estimate = layout::estimated_height(cx, ids.iter().map(|id| &**id), cx.st.line);
-			clamp(cx, m, Some(estimate));
+			clamp(cx, node, m, Some(estimate));
 		}
 		if let Some(body) = body {
 			cx.place_children_into(body, ids, &mut m.kids);
@@ -1322,8 +1322,8 @@ pub fn toggle(ui: &mut Document, m: &mut Mounted) -> Option<layout::Toggle> {
 /// Children fit before their parent, so when the clamp lifts the body's
 /// content somewhere new they fit again: output paints only the lines where
 /// it sits ([`super::term`]).
-pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
-	let lift = clamp(cx, m, None);
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
+	let lift = clamp(cx, node, m, None);
 	let s = m.state::<Tool>();
 	if s.lift == lift {
 		return;
@@ -1335,7 +1335,7 @@ pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 /// Applies the clamp the body's content height decides: as laid out, or
 /// `estimate` (px) before it is ([`render`]'s first draw). Returns how far
 /// it lifts the body's content.
-fn clamp(cx: &mut Cx<'_>, m: &mut Mounted, estimate: Option<f32>) -> f32 {
+fn clamp(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, estimate: Option<f32>) -> f32 {
 	let el_ = m.el;
 	let line = cx.st.line;
 	let s = m.state::<Tool>();
@@ -1348,11 +1348,31 @@ fn clamp(cx: &mut Cx<'_>, m: &mut Mounted, estimate: Option<f32>) -> f32 {
 	};
 	let tail = matches!(s.preview, Preview::Tail(_));
 	#[expect(clippy::cast_precision_loss, reason = "a small line count")]
-	let clamp = lines as f32 * line;
+	let mut clamp = lines as f32 * line;
 	let natural = match estimate {
 		Some(px) => px,
 		None => layout::content_height(cx.ui, body),
 	};
+	// A pending agent is a single row, not a run of text lines. Fit whole
+	// rows after the actual (possibly wrapped) context, even under zoom.
+	if !tail && estimate.is_none() && natural > clamp && node.role() == Some("omp.tool.task") {
+		for &kid in cx.ui.children(body) {
+			let row = cx.ui.node(kid).layout();
+			if row.has_box
+				&& row.y + row.height > clamp
+				&& cx.ui.has_class(kid, "sf-agent")
+				&& cx.ui.has_class(kid, "st-pending")
+				&& !cx.ui.has_class(kid, "collapsible")
+			{
+				clamp = if row.y > cx.ui.node(body).layout().padding.top {
+					row.y
+				} else {
+					row.y + row.height
+				};
+				break;
+			}
+		}
+	}
 	let Some(hidden) = layout::clamp_state(natural, clamp, line) else {
 		cx.ui.remove_class(el_, "clamped");
 		return 0.0;

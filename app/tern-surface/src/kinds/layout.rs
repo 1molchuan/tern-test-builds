@@ -125,6 +125,9 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	match node.kind() {
 		Kind::Col | Kind::Row => {
 			flex(cx.ui, m.el, p);
+			if p.str("role") == Some("omp.fleet.receipt.acts") {
+				m.fit = Some(FitWhen { box_size: true, resize: true, ..FitWhen::default() });
+			}
 			if p.str("role") == Some("omp.btn") {
 				btn_glyph(cx.ui, m, p);
 			}

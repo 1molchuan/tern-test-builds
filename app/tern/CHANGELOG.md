@@ -21,6 +21,14 @@ versions (`src/changelog.rs`).
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 
+#### omp & agent chats
+
+- A notification during a reply could leave its Copy button and turn summary covering the request metrics
+- A collapsed task could cut through a pending agent's name
+- A long hash in an agent report could push Open chat and Retry out of the pane
+- Full-screen conversations could stretch past your chosen chat width
+- A bright accent could make the frame around a question stand out more than the question itself
+
 
 ## 1.0.0
 
