@@ -41,7 +41,7 @@ use crate::{
 	layout::{Axis, Dir},
 	profile::FontStyle,
 	session::{Alert, Session, TabColor, display_path},
-	settings::{Layout, QuickStyle, Settings, ThemePref},
+	settings::{Layout, QuickStyle, Settings},
 };
 
 /// Settle time after a command (ms): animations, then the theme.
@@ -1712,10 +1712,9 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	}
 	let launch = Launch::parse(args, Path::new(""))?;
 	let settings = if headless {
-		// Shots follow the `appearance` command; goldens are written against
-		// the default layout (tiles) and pick others with `layout`.
+		// Goldens are written against the default layout (tiles) and pick
+		// others with `layout`.
 		Settings {
-			theme: ThemePref::System,
 			// A scenario opts in explicitly when it needs a host's installed
 			// server.
 			lsp: crate::settings::lsp::LspSettings { enabled: false, ..Default::default() },
