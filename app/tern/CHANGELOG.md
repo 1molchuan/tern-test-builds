@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- When splitting a chat pane, messages could lag behind the moving composer
+
 ## 1.0.0
 
 ### Added

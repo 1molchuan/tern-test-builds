@@ -26,8 +26,9 @@
 //! or only moves is laid out at its new place at once (its grid resizes
 //! once, as it sets off) and shown as a moving rectangle on `transform` and
 //! `clip-path` ([`stencil_kit::motion::glide`]); one that shrinks travels
-//! its box itself ([`travel`]), clipping its old grid until it lands so
-//! the program reflows just once in either direction.
+//! its box itself ([`travel`]). Its surface blocks follow the dock every
+//! frame, but the terminal keeps its old grid until it lands so the
+//! program reflows just once in either direction.
 //! Every sampled spring ends within half a pixel of rest, so the landing
 //! frame changes nothing. A new pane rides in pinned to its moving edge; a
 //! closed pane's last frame slides out toward the edge its neighbor takes
@@ -98,6 +99,7 @@ use super::{
 	commands::Command,
 	find, menus, palette,
 	reactive::{self, Change, Phase, Reaction},
+	surface::Sizing,
 };
 use crate::{
 	gitinfo::Summary,
@@ -4614,6 +4616,8 @@ pub fn fit(app: &mut Tern) {
 	let mut resized = false;
 	let Tern { ui, session, stage, .. } = app;
 	let visible_set: HashSet<u64> = visible.iter().copied().collect();
+	let motion = stage.motion.as_ref();
+	let traveling = |id| motion.is_some_and(|m| m.travels.contains_key(&id));
 	let mut plans = Vec::new();
 	for view in &mut stage.panes {
 		let Some(handle) = view
@@ -4624,14 +4628,10 @@ pub fn fit(app: &mut Tern) {
 			view.surfaces.request_fit();
 			continue;
 		};
-		// A shrinking card animates its real box. Keep its old grid clipped
-		// until the spring lands; a live divider drag has no travel and
-		// keeps fitting immediately. Force the final fit even if capped.
-		if stage
-			.motion
-			.as_ref()
-			.is_some_and(|m| m.travels.contains_key(&view.id))
-		{
+		// Clip the old cells, but keep the reading anchor current as
+		// surface text wraps and the dock folds.
+		let held = traveling(view.id);
+		if held && view.surfaces.is_empty() {
 			view.pace.unsettled = true;
 			continue;
 		}
@@ -4649,6 +4649,13 @@ pub fn fit(app: &mut Tern) {
 			view.surfaces.request_fit();
 			continue;
 		};
+		let sizing = if held || pane.term.is_none() {
+			Sizing::Fixed
+		} else if pane.hibernated {
+			Sizing::Local
+		} else {
+			Sizing::Live
+		};
 		let run_code = super::runs::here(session, view.id);
 		if let Some(planned) = view.surfaces.plan_visible(
 			ui,
@@ -4656,8 +4663,7 @@ pub fn fit(app: &mut Tern) {
 			term,
 			&shown,
 			view.id,
-			pane.term.is_some() && !pane.hibernated,
-			pane.hibernated,
+			sizing,
 			typed == Some(view.id),
 			places,
 			run_code,
@@ -4733,7 +4739,8 @@ pub fn fit(app: &mut Tern) {
 			laid_out = grid.laid_out(doc);
 		});
 		let wrote = ui.generation() != gen_before;
-		let settled = laid_out && !(wrote && ui.needs_flush());
+		// Even a capped pane must take the final grid size on landing.
+		let settled = laid_out && !(wrote && ui.needs_flush()) && !traveling(view.id);
 		view.pace.after_fit(ui, view.root, settled);
 		view.pace.follow(ui, false);
 	}

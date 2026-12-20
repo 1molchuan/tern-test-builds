@@ -2364,10 +2364,8 @@ pub fn sync(
 	grid.draw(ui, term);
 }
 
-/// The fits of pane `pane`'s frame once it is laid out
-/// ([`stencil_window::Doc::fit`]): [`plan`], the terminal taking the
-/// planned size, then [`finish`]; true when the terminal took a new size.
-#[expect(clippy::too_many_arguments, reason = "a pane's parts, borrowed apart")]
+/// Fits a live pane on its own, outside the stage's batch of resizes.
+/// True when its terminal took a new size.
 pub fn fit(
 	ui: &mut Document,
 	grid: &mut Grid,
@@ -2375,10 +2373,9 @@ pub fn fit(
 	term: &mut Terminal,
 	pane: &PaneCx<'_>,
 	cx: &Cx,
-	live: bool,
 	asks: &mut Vec<Ask>,
 ) -> bool {
-	let planned = plan(ui, grid, views, term, cx, live, false);
+	let planned = plan(ui, grid, views, term, cx, Sizing::Live);
 	if let Some(resize) = planned.fit.resize {
 		resize.apply(term);
 	}
@@ -2396,29 +2393,33 @@ pub struct Planned {
 	pub fit: Fit,
 }
 
-/// [`fit`]'s first half: reserves the views' edge and fits the grid.
-///
-/// The grid fits its element (`live`: its program still runs; an exited
-/// one's transcript keeps its size). The host gives the terminal the planned
-/// size ([`stencil_termview::Resize::apply`]), which [`finish`] expects done.
-pub fn plan(
+/// Which parts of a pane follow its current layout box.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Sizing {
+	/// The terminal and its program follow the pane.
+	Live,
+	/// A hibernated terminal reflows without notifying its program.
+	Local,
+	/// Only the viewport moves during a shrink or after the program exits.
+	Fixed,
+}
+
+/// Reserves the views' edge and fits the grid. The host applies any
+/// terminal resize before [`finish`] positions the surface blocks.
+pub(super) fn plan(
 	ui: &mut Document,
 	grid: &mut Grid,
 	views: &Views,
 	term: &Terminal,
 	cx: &Cx,
-	live: bool,
-	hibernated: bool,
+	sizing: Sizing,
 ) -> Planned {
 	let _span = tracing::trace_span!("pane_plan").entered();
 	views.reserve(ui, grid, term, cx);
 	let size = (term.screen().cols(), term.screen().rows());
-	// A hibernated pane reflows to its element too, its program none the
-	// wiser ([`stencil_termview::Resize::apply_local`]).
-	let fit = if live || hibernated {
-		grid.fit(ui, term)
-	} else {
-		Fit::default()
+	let fit = match sizing {
+		Sizing::Live | Sizing::Local => grid.fit(ui, term),
+		Sizing::Fixed => grid.fit_viewport(ui),
 	};
 	Planned { size, fit }
 }
@@ -2468,8 +2469,7 @@ impl Views {
 
 	/// The grid owns its layout work. A live renderer also gets a pass for
 	/// its own deadlines, output or caret motion, without a document write.
-	/// A `hibernated` pane fits its grid without telling a program
-	/// ([`plan`]), so its untold size asks for no pass of its own.
+	/// Only a live program needs a pass to hear about an untold size.
 	#[expect(clippy::too_many_arguments, reason = "borrowed grid and pane inputs")]
 	pub(super) fn plan_visible(
 		&self,
@@ -2478,8 +2478,7 @@ impl Views {
 		term: &Terminal,
 		cx: &Cx,
 		pane: u64,
-		live: bool,
-		hibernated: bool,
+		sizing: Sizing,
 		focused: bool,
 		places: bool,
 		run_code: bool,
@@ -2488,9 +2487,8 @@ impl Views {
 		let surfaces = screen.surfaces();
 		let cell = screen.cell_size();
 		// Leave the grid in its document slot on an idle pass.
-		let prepare = |ui: &mut Document| {
-			grid.with_grid(ui, |grid, ui| plan(ui, grid, self, term, cx, live, hibernated))
-		};
+		let prepare =
+			|ui: &mut Document| grid.with_grid(ui, |grid, ui| plan(ui, grid, self, term, cx, sizing));
 		let mut planned = None;
 		if ui.memo::<Planned, _>(
 			grid.root(),
@@ -2498,7 +2496,7 @@ impl Views {
 				ui.generation(),
 				ui.placement_epoch(),
 				cx.inputs(pane),
-				(live, hibernated, focused, places, run_code),
+				(sizing, focused, places, run_code),
 				screen.version(),
 				screen.display_offset(),
 				(screen.alt_screen(), screen.paste_events(), cell.width, cell.height),
@@ -2510,7 +2508,7 @@ impl Views {
 		}
 		if self.fit_pending
 			|| ui.needs_flush()
-			|| (live && term.size_untold())
+			|| (sizing == Sizing::Live && term.size_untold())
 			|| !self.parted.is_empty()
 			|| self.mounted.iter().any(|m| {
 				!m.held.is_empty()

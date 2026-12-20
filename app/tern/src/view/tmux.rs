@@ -431,7 +431,7 @@ pub(super) fn fit(
 			checkout: false,
 		};
 		overlay.grid.with_grid(ui, |grid, ui| {
-			surface::fit(ui, grid, &mut overlay.surfaces, term, &me, cx, true, asks);
+			surface::fit(ui, grid, &mut overlay.surfaces, term, &me, cx, asks);
 		});
 	}
 }

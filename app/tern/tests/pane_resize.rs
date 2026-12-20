@@ -1,7 +1,6 @@
-//! A chat pane resized by its divider holds its reading position in the
-//! frame that rewraps it: at the live end, the transcript's end stays at the
-//! pane's bottom in that very frame, also while another pane has the keys
-//! (the chat pane sampled at the background rate).
+//! A chat holds its reading position through splits and divider drags.
+//! At the live end, the transcript stays pinned to the dock even in the
+//! frame that rewraps it and while another pane has the keys.
 
 use stencil_harness::{Session, Viewport};
 use stencil_window::Json;
@@ -70,6 +69,53 @@ fn resumed_chat_opens_with_its_reply_and_composer_in_place() {
 	run(&mut session, "motion-at 700");
 	let settled = positions(&mut session);
 	assert_eq!(opened, settled, "the reply and draft start at their final positions");
+}
+
+#[test]
+fn splitting_a_chat_keeps_the_transcript_on_the_moving_dock() {
+	let dir = tempfile::tempdir().expect("shots");
+	for split in ["split right", "split down"] {
+		let mut session = Session::<Tern>::new(Vec::new()).expect("a GPU and a boot");
+		let viewport = Viewport { width: 1280.0, height: 800.0, scale: 2.0 };
+		session
+			.open("chat-split", dir.path().to_path_buf(), viewport, false, "")
+			.expect("tern boots");
+		for line in [
+			"ready",
+			"layout tiles",
+			r#"surface-play "goldens/fixtures/omp-scrollback.jsonl" until s:1#138"#,
+			"wait 700",
+			"freeze-anims",
+		] {
+			run(&mut session, line);
+		}
+		let id = session.app().session.focus_id().expect("chat pane");
+		let grid = |session: &mut Session<Tern>| {
+			let state = run(session, "state").expect("pane sizes");
+			let pane = state["panes"]
+				.as_array()
+				.unwrap()
+				.iter()
+				.find(|p| p["id"] == id)
+				.expect("chat pane");
+			(pane["cols"].as_u64().unwrap(), pane["rows"].as_u64().unwrap())
+		};
+		let initial = grid(&mut session);
+		run(&mut session, split);
+		let start = chat_pin(&mut session).1;
+		for ms in [16, 40, 60, 90, 130, 180, 250, 320] {
+			run(&mut session, &format!("motion-at {ms}"));
+			let (end, dock) = chat_pin(&mut session);
+			assert!((end - dock).abs() < 0.5, "{split} at {ms}ms: end {end}, dock {dock}");
+			if ms == 60 {
+				assert!((dock - start).abs() > 0.5, "{split}: the dock is moving");
+				assert_eq!(grid(&mut session), initial, "{split}: the program keeps its size");
+			}
+		}
+		run(&mut session, "thaw");
+		run(&mut session, "wait 700");
+		assert_ne!(grid(&mut session), initial, "{split}: the program resizes on landing");
+	}
 }
 
 #[test]

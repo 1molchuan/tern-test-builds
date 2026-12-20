@@ -95,6 +95,26 @@ impl Grid {
 		cell::row_height(&mut ui.fonts, &face, line_height, cell_height, scale)
 	}
 
+	/// Fits the pixel viewport while the terminal keeps its rows and columns.
+	/// A dock rides the bottom edge even between whole rows, so its blocks
+	/// and the scrollbar may need a draw without a terminal resize.
+	pub fn fit_viewport(&mut self, ui: &Document) -> Fit {
+		let Some(size) = self.sizing.size else {
+			return Fit::default();
+		};
+		let grown = (size.h - self.sizing.box_h).abs() >= 0.01;
+		self.sizing.box_h = size.h;
+		let redocked = || {
+			self
+				.dock
+				.docked
+				.is_some_and(|d| d.moved(self.docked_for(ui, ui.box_size(self.dock.el).h)))
+		};
+		let draw = (!self.surfaces.blocks.is_empty() && (grown || redocked()))
+			|| (grown && ui.has_class(self.track.bar, "has"));
+		Fit { resize: None, draw }
+	}
+
 	/// Measures the cell when the requested size, display scale, computed
 	/// font and features, or font registry change, and finds the columns and
 	/// rows that fit the element: the [`Resize`] the host gives `term` (telling
@@ -163,17 +183,7 @@ impl Grid {
 		let Some((cols, rows)) = grid_size(w - self.sizing.aside, h, m, self.options.padding) else {
 			return Fit::default();
 		};
-		let redocked = self
-			.dock
-			.docked
-			.is_some_and(|d| d.moved(self.docked_for(ui, ui.box_size(self.dock.el).h)));
-		// The content ends above the dock on the element's bottom edge, and
-		// the scrollbar's track spans the element: both follow every px.
-		let grown = (h - self.sizing.box_h).abs() >= 0.01;
-		let moved = refit
-			|| ((grown || redocked) && !self.surfaces.blocks.is_empty())
-			|| (grown && ui.has_class(self.track.bar, "has"));
-		self.sizing.box_h = h;
+		let moved = self.fit_viewport(ui).draw || refit;
 		let screen = term.screen();
 		// In device pixels, as kitty reports them: programs size images
 		// from them, and a Retina display's would be drawn from half
