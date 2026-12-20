@@ -10,6 +10,7 @@ styles = ["hello.css"]
 
 [icons]
 hello = "icons/hello.svg"
+wave = "icons/wave.svg"
 
 [[blocks]]
 id = "counter"

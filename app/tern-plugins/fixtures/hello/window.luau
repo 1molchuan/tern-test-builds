@@ -223,7 +223,7 @@ end)
 tern.chrome.widget("greeting", {
 	name = "Greeting",
 	description = "Says hello to the focused pane",
-	icon = "hello",
+	icon = "wave",
 	styles = { "bar", "text" },
 	render = function(pane)
 		return {

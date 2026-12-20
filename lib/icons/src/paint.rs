@@ -363,6 +363,11 @@ pub fn parsed(icon: AnyIcon) -> Option<Arc<ParsedIcon>> {
 		.clone()
 }
 
+/// Drops `icon`'s cached parse.
+pub fn forget(icon: AnyIcon) {
+	ICONS.lock().remove(&icon);
+}
+
 /// Parses an icon's SVG as `style` draws it.
 pub fn parse(source: &[u8], style: IconStyle) -> Option<Svg> {
 	match style {

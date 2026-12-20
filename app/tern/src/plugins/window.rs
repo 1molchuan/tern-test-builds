@@ -237,6 +237,9 @@ struct WindowPlugin {
 	handlers: Rc<RefCell<Handlers>>,
 	/// Its `[ui.<name>]` entries, which `tern.ui.mount` mounts by name.
 	ui:       Vec<Rc<tern_plugins::catalog::UiBundle>>,
+	/// Its package's own icons, which its commands and widgets name.
+	/// Held for its drop, which lets them go.
+	_icons:   tern_surface::icons::PackageIcons,
 }
 
 /// What a plugin's window entry registered.
@@ -712,6 +715,13 @@ impl WindowPlugin {
 		let entries: Rc<[String]> = package.ui.iter().map(|b| b.name.clone()).collect();
 		mounts::install(&vm, &handlers, wake.clone(), entries).map_err(|e| e.to_string())?;
 		install(&vm, &handlers, wake).map_err(|e| e.to_string())?;
+		let mut icons = tern_surface::icons::PackageIcons::default();
+		icons.set(
+			package
+				.icons
+				.iter()
+				.map(|(name, svg)| (package.id(), name.as_str(), svg.as_str())),
+		);
 		vm.run(&package.path(entry))?;
 		Ok(Self {
 			pending: Default::default(),
@@ -720,6 +730,7 @@ impl WindowPlugin {
 			dir: package.dir.clone(),
 			handlers,
 			ui: package.ui.iter().cloned().map(Rc::new).collect(),
+			_icons: icons,
 		})
 	}
 }
@@ -1598,7 +1609,6 @@ fn start_package(
 		);
 	}
 	let mut catalog = package.entry(Status::Ready);
-	catalog.register_icons();
 	catalog.status = match package.manifest.window.as_deref() {
 		None => Status::Ready,
 		Some(entry) => {

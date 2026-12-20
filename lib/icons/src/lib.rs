@@ -127,14 +127,16 @@ impl AnyIcon {
 		paint::parsed(self).map(|icon| icon.svg.clone())
 	}
 
-	/// An icon from a standalone SVG read at run time, named `name`, checked
-	/// as [`check_svg`] checks it. Its data lives for the rest of the
-	/// process, so callers keep one per distinct file.
+	/// An icon from a standalone SVG read at run time, named `name`: its root
+	/// read as the build script reads `svg/` files, its drawing parsed on
+	/// first draw like any icon's (see [`check_svg`] for the full check).
+	/// Its data lives for the rest of the process, so callers keep one per
+	/// distinct file.
 	///
 	/// # Errors
-	/// As [`check_svg`].
+	/// Not XML, no `<svg>` root, or no usable `viewBox`.
 	pub fn leak(name: String, source: String) -> Result<Self, String> {
-		let (size, style) = read(&source)?;
+		let (size, style) = inspect(&source)?;
 		Ok(Self(Box::leak(Box::new(IconData {
 			name: name.leak(),
 			source: source.leak(),
@@ -154,8 +156,21 @@ pub fn check_svg(source: &str) -> Result<(), String> {
 	read(source).map(drop)
 }
 
+/// Drops the parsed drawing of `icon`, one [`AnyIcon::leak`] made that
+/// nothing draws now; a later draw parses it again.
+pub fn forget(icon: AnyIcon) {
+	paint::forget(icon);
+}
+
 /// The size and paint style of a standalone SVG that parses.
 fn read(source: &str) -> Result<(Size, IconStyle), String> {
+	let (size, style) = inspect(source)?;
+	paint::parse(source.as_bytes(), style).ok_or("the SVG does not parse")?;
+	Ok((size, style))
+}
+
+/// The size and paint style a standalone SVG's root and paint give it.
+fn inspect(source: &str) -> Result<(Size, IconStyle), String> {
 	let stencil_icons_build::Inspected { size, style } = stencil_icons_build::inspect(source)?;
 	let style = match style {
 		stencil_icons_build::Style::Stroke => IconStyle::Stroke,
@@ -163,7 +178,6 @@ fn read(source: &str) -> Result<(Size, IconStyle), String> {
 		stencil_icons_build::Style::Mixed => IconStyle::Mixed,
 		stencil_icons_build::Style::Color => IconStyle::Color,
 	};
-	paint::parse(source.as_bytes(), style).ok_or("the SVG does not parse")?;
 	Ok((size, style))
 }
 

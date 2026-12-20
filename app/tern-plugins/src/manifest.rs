@@ -829,13 +829,21 @@ fn ui_bundle(
 	.sealed())
 }
 
+/// Icon file `path` of the package in `dir`: a bounded UTF-8 SVG that
+/// draws.
+fn icon_file(dir: &Path, path: &str) -> Result<String, String> {
+	let bytes = package_bytes(dir, path, ICON_MAX)?;
+	let svg = String::from_utf8(bytes).map_err(|_| format!("{path} is not UTF-8"))?;
+	stencil_icons::check_svg(&svg).map_err(|e| format!("{path}: {e}"))?;
+	Ok(svg)
+}
+
 /// The package in `dir`: its manifest, entries and styles, or the problem
 /// that keeps it from loading.
 ///
 /// # Errors
 /// When `plugin.toml` is missing, too large or invalid, an entry or a
-/// syntax is missing, a style cannot be read or the styles are too large, or
-/// an icon file is missing, too large or not an icon.
+/// syntax is missing, or a style cannot be read or the styles are too large.
 pub fn package(dir: &Path) -> Result<Package, String> {
 	let file = dir.join("plugin.toml");
 	let meta = fs::metadata(&file).map_err(|_| tr!("manifest.no_manifest").into_owned())?;
@@ -880,18 +888,19 @@ pub fn package(dir: &Path) -> Result<Package, String> {
 			}
 		})
 		.collect::<Result<_, _>>()?;
+	// A broken icon file is named in the log and left out, so what names it
+	// draws a puzzle; the rest of the plugin loads.
 	let icons = manifest
 		.icons
 		.iter()
-		.map(|(name, path)| {
-			let bytes =
-				package_bytes(dir, path, ICON_MAX).map_err(|e| format!("icon {name:?}: {e}"))?;
-			let svg =
-				String::from_utf8(bytes).map_err(|_| format!("icon {name:?}: {path} is not UTF-8"))?;
-			stencil_icons::check_svg(&svg).map_err(|e| format!("icon {name:?}: {path}: {e}"))?;
-			Ok((name.clone(), svg))
+		.filter_map(|(name, path)| match icon_file(dir, path) {
+			Ok(svg) => Some((name.clone(), svg)),
+			Err(error) => {
+				tracing::warn!(plugin = manifest.id, icon = name, %error, "unusable plugin icon");
+				None
+			},
 		})
-		.collect::<Result<_, String>>()?;
+		.collect();
 	let locales_dir =
 		disk::discover(dir, manifest.locales.as_deref().map(Path::new)).map(Path::to_owned);
 	let default_locale = manifest
@@ -1249,17 +1258,31 @@ description = "Une grappe"
 	}
 
 	#[test]
-	fn broken_icon_files_are_package_problems() {
+	fn a_broken_icon_file_draws_a_puzzle_and_the_plugin_still_loads() {
 		let tmp = tempfile::tempdir().unwrap();
 		let dir = tmp.path();
-		write_package(dir, "x", "[icons]\nmark = \"mark.svg\"\n");
-		assert!(package(dir).is_err(), "a missing file");
-		fs::write(dir.join("mark.svg"), "<svg><path/></svg>").unwrap();
-		assert!(package(dir).unwrap_err().contains("viewBox"));
-		fs::write(dir.join("mark.svg"), " ".repeat(ICON_MAX + 1)).unwrap();
-		assert!(package(dir).unwrap_err().contains("larger than"));
+		write_package(dir, "x", "icon = \"mark\"\n[icons]\nmark = \"mark.svg\"\n");
+		let broken = [
+			None,
+			Some("<svg><path/></svg>".to_owned()),
+			Some(" ".repeat(ICON_MAX + 1)),
+			Some("<svg viewBox='0 0 16 16'><path d=".to_owned()),
+		];
+		for file in broken {
+			if let Some(file) = &file {
+				fs::write(dir.join("mark.svg"), file).unwrap();
+			}
+			let loaded = package(dir).expect("the plugin loads");
+			assert!(loaded.icons.is_empty(), "{file:?}");
+			assert_eq!(loaded.entry(Status::Ready).icon, DEFAULT_ICON);
+		}
+		assert!(
+			icon_file(dir, "mark.svg")
+				.unwrap_err()
+				.starts_with("mark.svg: not XML")
+		);
 		fs::write(dir.join("mark.svg"), MARK).unwrap();
-		assert!(package(dir).is_ok());
+		assert_eq!(package(dir).unwrap().icons.len(), 1);
 	}
 
 	fn write_package(dir: &Path, id: &str, extra: &str) {

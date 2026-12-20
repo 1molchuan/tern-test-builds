@@ -320,13 +320,6 @@ pub struct EntryL10n {
 }
 
 impl Entry {
-	/// Makes the package's own icons drawable in this process.
-	pub fn register_icons(&self) {
-		for (name, svg) in &self.icons {
-			tern_surface::icons::register(&self.id, name, svg);
-		}
-	}
-
 	/// The UI entry named `name`.
 	#[must_use]
 	pub fn ui(&self, name: &str) -> Option<&UiBundle> {
@@ -505,6 +498,17 @@ impl Catalog {
 			}
 		}
 		Ok(catalog)
+	}
+
+	/// Every plugin's own icons, as `(plugin, name, svg)`
+	/// (`tern_surface::icons::PackageIcons::set`).
+	pub fn icons(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+		self.plugins.iter().flat_map(|entry| {
+			entry
+				.icons
+				.iter()
+				.map(|(name, svg)| (entry.id.as_str(), name.as_str(), svg.as_str()))
+		})
 	}
 
 	/// The Ready plugin and block type of `kind` (`plugin.block`).

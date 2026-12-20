@@ -48,8 +48,7 @@ The manifest is checked in two steps:
    and the `[[blocks]]`/`[[lenses]]` rules. `tern plugin install` and
    `tern plugin link` apply them before touching the plugins folder.
 2. **Package rules**, which need the package directory: the named entry files
-   and syntaxes exist, the style sheets can be read and fit the size cap, and
-   each icon file is a usable SVG.
+   and syntaxes exist, and the style sheets can be read and fit the size cap.
    The loader applies them every time it scans the plugins folder.
 
 The first rule broken is the only one reported. A package that breaks a rule
@@ -170,12 +169,11 @@ Each file is drawn as Tern draws its own icons:
 | `[icons]` `Mark = "m.svg"` | `invalid icon name "Mark"` |
 | `mark = "../m.svg"` | `icon "../m.svg" must be a relative path inside the plugin` |
 | `mark = "m.png"` | `icon "mark": "m.png" is not an .svg file` |
-| The file is missing, outside the package or larger than 32 KiB | `icon "mark": …` with the reason |
-| The file is not UTF-8 | `icon "mark": icons/mark.svg is not UTF-8` |
-| No `viewBox` on the root, or the SVG does not parse | `icon "mark": icons/mark.svg: the root needs a viewBox` (or the reason) |
 
-A broken icon file is a package problem like a missing entry: the plugin
-loads nothing until it is fixed.
+An icon file that cannot be drawn (missing, outside the package, larger than
+32 KiB, not UTF-8, no `viewBox` on the root, or an SVG that does not parse)
+is not a manifest error: Tern's log names it (`unusable plugin icon`), what
+names it draws `puzzle`, and the rest of the plugin loads.
 
 ### `host`, `window`
 
