@@ -3229,7 +3229,8 @@ impl Daemon {
 	/// [`wire::JOB_LINES_LEVEL`], omp's job lines (as unstyled rows at the
 	/// dock's edge); below [`wire::INLINE_SCREEN_LEVEL`], a screen surface in
 	/// place of the inline one (as a page over the pane); below
-	/// [`wire::HOLD_LEVEL`], a held key (as its auto-repeat).
+	/// [`wire::HOLD_LEVEL`], a held key (as its auto-repeat); below
+	/// [`wire::LINKS_LEVEL`], an `md`'s claimed links (as their text).
 	fn blind(&self) -> SurfaceBlind {
 		self
 			.clients
@@ -3241,6 +3242,7 @@ impl Daemon {
 				jobs:   level < wire::JOB_LINES_LEVEL,
 				inline: level < wire::INLINE_SCREEN_LEVEL,
 				hold:   level < wire::HOLD_LEVEL,
+				links:  level < wire::LINKS_LEVEL,
 			})
 	}
 

@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 - With New tabs start in set to Current directory, an empty session opens its next tab in the last terminal’s folder
 - Go SDK apps can keep long transcripts responsive while typing by wrapping the unchanged part in `tern.Memo`
 - **Plugin charts**: compare series with grouped or stacked bars and use a logarithmic scale for bars, lines and areas
+- **Program links in Markdown**: an `md` node's `links` lets a program claim its own link schemes, so clicking such a link reaches the program on every device instead of opening
 
 ### Fixed
 
