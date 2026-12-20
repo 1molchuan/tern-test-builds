@@ -188,9 +188,14 @@ fn wheel_scrollback(
 	precise: bool,
 ) -> bool {
 	let screen = term.screen();
-	if !screen.local_navigation()
-		&& ((screen.mouse_reporting() && !ev.mods.shift) || screen.alt_screen())
-	{
+	// ConPTY can keep mouse tracking on while a native transcript owns the pane.
+	let report = screen.mouse_reporting()
+		&& !ev.mods.shift
+		&& !screen
+			.surfaces()
+			.live()
+			.is_some_and(|s| s.mode() == stencil_term::surface::SurfaceMode::Inline && s.has_dock());
+	if !screen.local_navigation() && (report || screen.alt_screen()) {
 		grid.scrolling.motion.clear();
 		grid.scrolling.glide = None;
 		return false;

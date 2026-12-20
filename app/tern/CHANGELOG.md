@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- On Windows, the mouse wheel could stop scrolling an omp conversation unless you held Shift.
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 
 
