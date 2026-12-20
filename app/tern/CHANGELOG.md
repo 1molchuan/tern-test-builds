@@ -21,6 +21,10 @@ versions (`src/changelog.rs`).
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 
+#### Linux
+
+- The GPU widget could show 0% or no reading while an NVIDIA GPU was busy
+
 
 ## 1.0.0
 

@@ -8880,6 +8880,7 @@ version = "0.1.0"
 dependencies = [
  "flume",
  "libc",
+ "libloading",
  "objc2-core-foundation",
  "objc2-io-kit",
  "parking_lot",
