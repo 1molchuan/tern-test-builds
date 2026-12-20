@@ -3242,12 +3242,14 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	let old_root = (node == doc.root()).then(|| Rc::clone(&doc.nodes[node].style.computed));
 	let mut change = finalize(doc, node, base_changed, animated || pass.fresh, !styled, vars);
 	// The children of `display: contents` blockify by its box parent's
-	// `display` ([`lays_out_items`]): a change of that reaches them through
-	// it, whatever its own style did ([`spares`] spares no such element).
-	if pass.recascade
-		&& pass
-			.prune
-			.is_none_or(|p| has_longhand(&p, Property::Display))
+	// `display` ([`lays_out_items`]): a change of that, or a move under
+	// another box parent, reaches them through it, whatever its own style
+	// did ([`spares`] spares no such element).
+	if (moved
+		|| pass.recascade
+			&& pass
+				.prune
+				.is_none_or(|p| has_longhand(&p, Property::Display)))
 		&& doc.nodes[node]
 			.style
 			.computed
@@ -3380,14 +3382,14 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			// other than the one they resolved under reaches them (a demand
 			// read while hidden publishes blockification under `none`).
 			let i = Property::Display.index();
-			if previous_display == display {
+			if previous_display != display {
+				prune[i / 64] |= 1 << (i % 64);
+			} else if !sampled && display != Some(Keyword::Contents) {
 				// A path read may have published the intermediate display to
 				// some children. They must blockify again if it changed back.
-				if !sampled {
-					prune[i / 64] &= !(1 << (i % 64));
-				}
-			} else {
-				prune[i / 64] |= 1 << (i % 64);
+				// A `display: contents` element keeps the bit: it carries its
+				// box parent's change to them ([`lays_out_items`]).
+				prune[i / 64] &= !(1 << (i % 64));
 			}
 			change.inherit = !change.vars.is_empty() || reaches_children(doc, prune);
 		} else if previous_display != display {
