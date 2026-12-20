@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Floating controls and the selected Native or Raw option in command lens toolbars could be hard to read when floating over a contrasting backdrop
 - Idle omp and agent chats could end at a bare shell prompt instead of going to sleep (Settings › Agents › Hibernate idle panes)
 - `tern hibernate` could kill an omp chat that was still saving, such as a renewed login
 - Going back to a sleeping omp chat you had only typed in failed with "Session file was moved or deleted"
