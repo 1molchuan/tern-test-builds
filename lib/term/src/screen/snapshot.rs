@@ -1316,7 +1316,12 @@ mod tests {
 
 		let mut old_screen = pb::Screen::from(&plain);
 		old_screen.blocks = None;
-		assert!(Screen::from_message(old_screen, Config::default()).expect("restores").scroll.blocks);
+		assert!(
+			Screen::from_message(old_screen, Config::default())
+				.expect("restores")
+				.scroll
+				.blocks
+		);
 		let mut old_history = pb::History::decode(&*plain.save_history()).expect("decodes");
 		old_history.blocks = None;
 		let mut copy = Screen::restore(&plain.save(), Config::default()).expect("restores");
