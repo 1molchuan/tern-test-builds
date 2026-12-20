@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
+- Chats and terminals could stop showing new output until Tern restarted when other programs were running outside the window's tabs
 
 
 ## 1.0.0
