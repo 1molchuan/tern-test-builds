@@ -105,6 +105,7 @@ versions (`src/changelog.rs`).
 - Tapping a search icon or field padding could miss the input, and changing search scope, stepping through matches or toggling Amend could dismiss the keyboard
 - In chats and plugins, tapping Find or a form field could send typing to the terminal, and one-time codes didn’t bring up the keyboard
 - The keyboard could hide the active field in a sheet or the cell you were editing in a notebook
+- On foldable Android phones, unfolding after launching Tern on the cover screen could switch to desktop layout instead of phone mode
 
 #### Plugins
 
