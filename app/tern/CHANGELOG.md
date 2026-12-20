@@ -60,6 +60,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - In Work Tape, the `+` button moved out from under the pointer after the first click
+- Slow HTTP requests could hold `tern web serve` pre-authentication slots past the 10-second handshake limit
 
 ## 1.0.0
 
