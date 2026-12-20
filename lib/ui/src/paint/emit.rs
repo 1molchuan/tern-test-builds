@@ -2682,19 +2682,37 @@ fn within(r: &gfx::Rect, outer: &gfx::Rect) -> bool {
 	r.x >= outer.x && r.y >= outer.y && r.right() <= outer.right() && r.bottom() <= outer.bottom()
 }
 
-/// `r` grown out to whole device pixels at `scale`, rounded in device space
-/// so it holds at any density, a transformed layer's too: a windowed or
+/// `r` grown out onto whole device pixels at `scale`: a windowed or
 /// overflowing fragment's canvas starts on a device pixel, so its window's
 /// layer copies its texels 1:1 and its glyphs snap as they would in place.
-/// An edge already on the grid (to float error) stays put, so growing a
-/// window that `on_grid` made never creeps it outward.
+/// Where a small whole number of CSS px is whole device px (one at integer
+/// scales, four at 1.25), it grows onto that grid, whole CSS px as well, as
+/// what the canvas records snaps in it. Where none is, or rounding makes one
+/// only almost whole (1.35, 1.34375, a transformed layer's 1.2502), it
+/// rounds in device space instead, so the edges land on device pixels at any
+/// density. An edge already on the grid (to float error) stays put, so
+/// growing a window that `on_grid` made never creeps it outward.
 fn on_grid(r: gfx::Rect, scale: f32, phase: Vec2) -> gfx::Rect {
 	const SLACK: f32 = 1e-3;
 	let r = r + phase;
-	let out = |v: f32| (v * scale + SLACK).floor() / scale;
-	let up = |v: f32| (v * scale - SLACK).ceil() / scale;
-	let (x, y) = (out(r.x), out(r.y));
-	gfx::Rect::new(x, y, up(r.right()) - x, up(r.bottom()) - y) - phase
+	let on = |v: f32| {
+		let px = v * scale;
+		(px - px.round()).abs() < SLACK
+	};
+	let edges = |out: &dyn Fn(f32) -> f32, up: &dyn Fn(f32) -> f32| {
+		let (x, y) = (out(r.x), out(r.y));
+		gfx::Rect::new(x, y, up(r.right()) - x, up(r.bottom()) - y)
+	};
+	let css = (1..=8u8)
+		.map(f32::from)
+		.find(|&k| on(k))
+		.map(|step| edges(&|v| (v / step).floor() * step, &|v| (v / step).ceil() * step));
+	let grid = css
+		.filter(|g| [g.x, g.y, g.right(), g.bottom()].into_iter().all(on))
+		.unwrap_or_else(|| {
+			edges(&|v| (v * scale + SLACK).floor() / scale, &|v| (v * scale - SLACK).ceil() / scale)
+		});
+	grid - phase
 }
 
 /// Paints box decorations of `node` (styled `style`) over `g`: outer
