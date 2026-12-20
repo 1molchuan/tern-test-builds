@@ -206,7 +206,7 @@ pub(super) fn base_environment() -> Vec<(OsString, OsString)> {
 	env.into_values().collect()
 }
 
-/// Visits the registry key's string values without their trailing NULs.
+/// Visits the registry key's string values ([`decode_registry_value`]).
 /// `REG_EXPAND_SZ` references are expanded against the process environment.
 fn registry_vars(root: HKEY, path: PCWSTR, mut visit: impl FnMut(OsString, OsString)) {
 	let mut key: HKEY = ptr::null_mut();
@@ -240,17 +240,14 @@ fn registry_vars(root: HKEY, path: PCWSTR, mut visit: impl FnMut(OsString, OsStr
 			// Names run to 16383 characters; `bytes` is the data's size.
 			ERROR_MORE_DATA => {
 				name.resize(16_384, 0);
-				let needed = (bytes as usize).div_ceil(2) + 1;
-				if needed > data.len() {
-					data.resize(needed, 0);
-				}
+				data.resize((bytes as usize).div_ceil(2) + 1, 0);
 				continue;
 			},
 			_ => break,
 		}
 		index += 1;
-		let end = (bytes as usize / 2).min(data.len().saturating_sub(1));
-		let Some(value) = decode_registry_value(kind, &mut data, end, expand) else {
+		let end = bytes as usize / 2;
+		let Some(value) = decode_registry_value(kind, &mut data, end) else {
 			continue;
 		};
 		visit(OsString::from_wide(&name[..name_len as usize]), value);
@@ -259,25 +256,16 @@ fn registry_vars(root: HKEY, path: PCWSTR, mut visit: impl FnMut(OsString, OsStr
 	unsafe { RegCloseKey(key) };
 }
 
-/// Decodes a registry environment value (`REG_SZ` or `REG_EXPAND_SZ`) up to
-/// its first NUL terminator. `REG_MULTI_SZ` entries contain embedded NULs that
-/// `CreateProcessW`'s environment block rejects, so non-string and multi-string
-/// types are skipped.
-fn decode_registry_value(
-	kind: u32,
-	data: &mut [u16],
-	end: usize,
-	expand_fn: impl FnOnce(&[u16]) -> Option<OsString>,
-) -> Option<OsString> {
-	use std::os::windows::ffi::OsStrExt as _;
+/// The `REG_SZ` or `REG_EXPAND_SZ` value in `data[..end]` up to its first
+/// NUL, expanded; `None` for other kinds. `REG_MULTI_SZ` holds a NUL between
+/// its strings, which an environment block cannot carry, and Windows leaves
+/// it out of new processes' environments too.
+fn decode_registry_value(kind: u32, data: &mut [u16], end: usize) -> Option<OsString> {
 	match kind {
 		REG_EXPAND_SZ => {
+			// `ExpandEnvironmentStringsW` stops at the first NUL.
 			data[end] = 0;
-			let expanded = expand_fn(&data[..=end])?;
-			let mut wide: Vec<u16> = expanded.encode_wide().collect();
-			let len = before_nul(&wide).len();
-			wide.truncate(len);
-			Some(OsString::from_wide(&wide))
+			expand(&data[..=end])
 		},
 		REG_SZ => Some(OsString::from_wide(before_nul(&data[..end]))),
 		_ => None,
@@ -296,7 +284,7 @@ fn expand(text: &[u16]) -> Option<OsString> {
 			return None;
 		}
 		if needed <= room {
-			return Some(OsString::from_wide(before_nul(&expanded[..needed as usize - 1])));
+			return Some(OsString::from_wide(&expanded[..needed as usize - 1]));
 		}
 		expanded.resize(needed as usize, 0);
 	}
@@ -448,31 +436,25 @@ mod tests {
 	fn decode_registry_skips_multi_sz_and_truncates_embedded_nul() {
 		let mut reg_sz = encode_wide("alpha\0beta\0");
 		let len = reg_sz.len();
-		let decoded = decode_registry_value(REG_SZ, &mut reg_sz, len, |_| unreachable!());
+		let decoded = decode_registry_value(REG_SZ, &mut reg_sz, len);
 		assert_eq!(decoded, Some(OsString::from("alpha")));
 
 		// Trailing extra buffer elements past `end` must not be read.
 		let mut un_terminated = encode_wide("C:\\ToolsXXXX");
-		let decoded = decode_registry_value(REG_SZ, &mut un_terminated, 8, |_| unreachable!());
+		let decoded = decode_registry_value(REG_SZ, &mut un_terminated, 8);
 		assert_eq!(decoded, Some(OsString::from("C:\\Tools")));
 
 		// REG_MULTI_SZ holds embedded NULs between entries; skipping it keeps
 		// `environment_block` from rejecting the spawned environment.
 		let mut multi = encode_wide("first\0second\0\0");
 		let multi_len = multi.len();
-		assert_eq!(
-			decode_registry_value(REG_MULTI_SZ, &mut multi, multi_len, |_| unreachable!()),
-			None
-		);
-		assert_eq!(decode_registry_value(REG_DWORD, &mut [1, 0], 2, |_| unreachable!()), None);
+		assert_eq!(decode_registry_value(REG_MULTI_SZ, &mut multi, multi_len), None);
+		assert_eq!(decode_registry_value(REG_DWORD, &mut [1, 0], 2), None);
 
-		// REG_EXPAND_SZ also truncates any embedded NUL after expansion.
-		let mut expand_buf = encode_wide("%FOO%ignored");
-		let expanded = decode_registry_value(REG_EXPAND_SZ, &mut expand_buf, 5, |input| {
-			assert_eq!(input, encode_wide("%FOO%\0").as_slice());
-			Some(OsString::from("bar\0extra"))
-		});
-		assert_eq!(expanded, Some(OsString::from("bar")));
+		// REG_EXPAND_SZ data may lack its NUL: only `data[..end]` is read.
+		let mut expand_buf = encode_wide("plainXXXX");
+		let expanded = decode_registry_value(REG_EXPAND_SZ, &mut expand_buf, 5);
+		assert_eq!(expanded, Some(OsString::from("plain")));
 
 		let vars = vec![
 			(OsString::from("KEEP"), decoded.unwrap()),
