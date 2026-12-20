@@ -98,7 +98,8 @@ fn a_tablet_long_press_selects_shell_output_in_the_desktop_layout() {
 }
 
 fn phone(dir: &tempfile::TempDir) -> Session<Tern> {
-	let mut session = Session::<Tern>::new(Vec::new()).expect("a GPU and a boot");
+	let args = vec![String::from("--dir"), dir.path().to_string_lossy().into_owned()];
+	let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
 	let viewport = Viewport { width: 390.0, height: 844.0, scale: 3.0 };
 	session
 		.open("phone-input", dir.path().to_path_buf(), viewport, false, "")
@@ -298,14 +299,18 @@ fn mentions_keep_typing_through_a_scope_change_and_insertion() {
 #[test]
 fn search_decoration_and_scope_taps_keep_the_query_editable() {
 	let dir = tempfile::tempdir().unwrap();
+	std::fs::create_dir(dir.path().join("src")).expect("create nested folder for search scope");
 	let mut session = phone(&dir);
-	run(&mut session, "files fixture git");
 	run(&mut session, "files page src");
 	run(&mut session, "wait 600");
 	tap(&mut session, ".fb-spill");
 	keyboard_up(&mut session);
 	run(&mut session, r#"commit "r""#);
-	tap(&mut session, ".fb-chip:nth-child(2)");
+	// The folder scope sits between the root and ignored scopes.
+	let here = ".fb-chip:nth-child(2):not(:last-child)";
+	tap(&mut session, here);
+	let ui = &session.app().ui;
+	assert_eq!(ui.query_all(".fb-chip[aria-checked='true']").unwrap(), ui.query_all(here).unwrap());
 	run(&mut session, r#"commit "s""#);
 	assert_eq!(value(&mut session, ".fb-sin"), "rs");
 	tap(&mut session, ".fb-spill .ico");
