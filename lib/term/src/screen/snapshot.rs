@@ -162,9 +162,7 @@ impl Screen {
 	#[must_use]
 	pub fn save_history(&self) -> Vec<u8> {
 		let _span = tracing::trace_span!("history_snapshot").entered();
-		let mut history = self.scroll.history.save();
-		history.cols = size_code(self.cols);
-		history.encode_to_vec()
+		self.encode_history(self.scroll.history.save())
 	}
 
 	/// [`Screen::save_history`] of the newest lines that fit in `max` bytes:
@@ -173,11 +171,11 @@ impl Screen {
 	#[must_use]
 	pub fn save_history_within(&self, max: usize) -> Vec<u8> {
 		let _span = tracing::trace_span!("history_snapshot", max).entered();
-		let cols = size_code(self.cols);
-		let header = 1 + encoded_len_varint(u64::from(cols));
-		let mut history = self.scroll.history.save_within(max.saturating_sub(header));
-		history.cols = cols;
-		history.encode_to_vec()
+		let history = self
+			.scroll
+			.history
+			.save_within(max.saturating_sub(self.history_header_len()));
+		self.encode_history(history)
 	}
 
 	/// A page of the scrollback, for a mirror that loads it a page at a
@@ -194,23 +192,36 @@ impl Screen {
 	#[must_use]
 	pub fn save_history_page(&self, before: u64, max: usize) -> (Vec<u8>, u64, bool) {
 		let _span = tracing::trace_span!("history_page", before, max).entered();
-		let cols = size_code(self.cols);
-		let header = 1 + encoded_len_varint(u64::from(cols));
+		let header = self.history_header_len();
 		let kept = self.scroll.history.len();
 		let oldest = self.scroll.pushed - kept as u64;
 		let end = before.min(self.scroll.pushed);
 		let index = usize::try_from(end.saturating_sub(oldest)).unwrap_or(kept);
-		let (mut history, start) = self
+		let (history, start) = self
 			.scroll
 			.history
 			.save_before(index, max.saturating_sub(header));
-		history.cols = cols;
 		let top = if end <= oldest {
 			end
 		} else {
 			oldest + start as u64
 		};
-		(history.encode_to_vec(), top, end > oldest && start > 0)
+		(self.encode_history(history), top, end > oldest && start > 0)
+	}
+
+	/// `history` encoded with the fields the scrollback leaves to its screen
+	/// ([`Screen::history_header_len`] bytes): the width its lines were
+	/// wrapped at and whether one may hold an OSC 66 block.
+	fn encode_history(&self, mut history: pb::History) -> Vec<u8> {
+		history.cols = size_code(self.cols);
+		history.blocks = Some(self.scroll.blocks);
+		history.encode_to_vec()
+	}
+
+	/// What [`Screen::encode_history`] adds to the scrollback's bytes: `cols`
+	/// (tag and varint) and `blocks` (tag and byte).
+	fn history_header_len(&self) -> usize {
+		1 + encoded_len_varint(u64::from(size_code(self.cols))) + 2
 	}
 
 	/// Puts the scrollback a [`Screen::save_history`] describes above this
@@ -229,8 +240,9 @@ impl Screen {
 			pb::History::decode(bytes).map_err(|_| Corrupt)?
 		};
 		let cols = usize::try_from(message.cols).map_err(|_| Corrupt)?;
+		let blocks = message.blocks.unwrap_or(true);
 		let mut older = Scrollback::restore(message)?;
-		self.scroll.blocks = true;
+		self.scroll.blocks |= blocks;
 		if cols != self.cols
 			&& let Ok(c) = u16::try_from(cols)
 		{
@@ -291,7 +303,7 @@ impl Screen {
 		}
 		let (cols, rows) = (usize::from(c), usize::from(rw));
 		let mut s = Self::with_config(c, rw, config);
-		s.scroll.blocks = true;
+		s.scroll.blocks = m.blocks.unwrap_or(true);
 		s.grid = grid_of(&m.grid, &m.grid_statuses, rows, cols)?;
 		if let Some(main) = &m.main_stash {
 			s.scroll.main_stash = Some(grid_of(main, &m.main_stash_statuses, rows, cols)?);
@@ -449,6 +461,7 @@ fn message(s: &Screen, surfaces: bool, live: bool) -> pb::Screen {
 		command_running: s.shell.command_running,
 		command_line: s.shell.command_line.clone(),
 		command_drew: s.shell.command_drew,
+		blocks: Some(s.scroll.blocks),
 		active_link: s.vt.active_link,
 		link_keys: s.vt.links.keys().map(<[u8]>::to_vec).collect(),
 		surfaces_next: s.tsp.surfaces.next,
@@ -1279,6 +1292,38 @@ mod tests {
 		assert_eq!(copy.save(), screen_before);
 		assert_eq!(copy.save_history(), history_before);
 		assert!(!copy.scroll.blocks, "invalid history must not change block handling");
+	}
+
+	/// Scrolling skips looking for OSC 66 blocks only while none can exist:
+	/// a restored screen keeps that from its writer, so a pane reattached
+	/// after a relaunch keeps its fast paths, and a writer predating the
+	/// field counts as having blocks.
+	#[test]
+	fn restoring_keeps_whether_blocks_may_exist() {
+		let mut plain = Screen::new(20, 3);
+		plain.feed(b"one\r\ntwo\r\nthree\r\nfour\r\nfive");
+		assert!(!round_trip(&plain).scroll.blocks);
+
+		let mut sized = Screen::new(20, 3);
+		sized.feed(b"\x1b]66;s=2;hi\x07\r\n\r\n\r\n\r\nend");
+		assert!(round_trip(&sized).scroll.blocks);
+		let mut screen_only = Screen::restore(&sized.save(), Config::default()).expect("restores");
+		assert!(screen_only.scroll.blocks);
+		screen_only
+			.restore_history(&plain.save_history())
+			.expect("restores history");
+		assert!(screen_only.scroll.blocks, "history without blocks must not clear the screen's");
+
+		let mut old_screen = pb::Screen::from(&plain);
+		old_screen.blocks = None;
+		assert!(Screen::from_message(old_screen, Config::default()).expect("restores").scroll.blocks);
+		let mut old_history = pb::History::decode(&*plain.save_history()).expect("decodes");
+		old_history.blocks = None;
+		let mut copy = Screen::restore(&plain.save(), Config::default()).expect("restores");
+		copy
+			.restore_history(&old_history.encode_to_vec())
+			.expect("restores history");
+		assert!(copy.scroll.blocks);
 	}
 
 	#[test]

@@ -534,8 +534,9 @@ struct ScrollState {
 	/// Monotonic counter bumped whenever `marker` changes.
 	marker_version:      u64,
 	/// Some line (grid, stash or scrollback) may hold an OSC 66 block. Set
-	/// by the text sizing protocol and by restoring a snapshot, the only
-	/// ways blocks arrive, and never cleared; while false, the edits that
+	/// by the text sizing protocol and by restoring a snapshot whose writer
+	/// had it set (or predates saving it), the only ways blocks arrive, and
+	/// never cleared; while false, the edits that
 	/// clear blocks they cut (`clear_multicells_intersecting`, on every
 	/// scroll) skip looking for them.
 	blocks:              bool,

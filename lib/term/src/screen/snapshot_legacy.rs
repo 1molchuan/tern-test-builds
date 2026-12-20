@@ -136,6 +136,7 @@ pub(super) fn history_v3(bytes: &[u8]) -> Result<pb::History, Corrupt> {
 		hot,
 		landmarks: Vec::new(),
 		hot_statuses: Vec::new(),
+		blocks: None,
 	})
 }
 

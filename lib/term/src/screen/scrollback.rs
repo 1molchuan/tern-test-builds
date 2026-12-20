@@ -788,9 +788,9 @@ impl Scrollback {
 		self.hot.iter().for_each(f);
 	}
 
-	/// The scrollback as a snapshot message (its `cols` left for the caller):
-	/// the cold pages as they are stored with their landmarks, then the hot
-	/// tail as one more page (see [`Scrollback::restore`]).
+	/// The scrollback as a snapshot message (its `cols` and `blocks` left for
+	/// the caller): the cold pages as they are stored with their landmarks,
+	/// then the hot tail as one more page (see [`Scrollback::restore`]).
 	pub(crate) fn save(&self) -> pb::History {
 		let (pages, landmarks) = self
 			.pages
@@ -808,6 +808,7 @@ impl Scrollback {
 			hot: pack::pack_lines(&self.hot).into_vec(),
 			landmarks,
 			hot_statuses: pack::bar_statuses(&self.hot),
+			blocks: None,
 		}
 	}
 
@@ -849,6 +850,7 @@ impl Scrollback {
 			hot,
 			landmarks,
 			hot_statuses,
+			blocks: None,
 		}
 	}
 
@@ -915,6 +917,7 @@ impl Scrollback {
 			hot,
 			landmarks,
 			hot_statuses,
+			blocks: None,
 		};
 		(history, start)
 	}
