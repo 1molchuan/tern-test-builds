@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
+- In Work Tape, the `+` button moved out from under the pointer after the first click
 
 
 ## 1.0.0
