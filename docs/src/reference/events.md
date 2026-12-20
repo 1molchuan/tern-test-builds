@@ -312,7 +312,7 @@ ends that happened meanwhile (at most 64 per plugin). The payload:
 | `float_moved` | `(ev, cx)` | `{pane: number, tab: number, over: number, corner: string?, stashed: string?, docked: string?}` |
 | `session_ended` | `(ev, cx)` | `{session: number, name: string, shown: boolean}` |
 | `budget` | `(ev, cx)` | `{hook: string, state: "paused" \| "resumed", ms: number?, paused_ms: number?}` |
-| `canvas_action` | `(ev, cx) -> boolean?` | `CanvasAction`: `{pane, owner, act, node, value?, mods?, text?, title?, about?}` |
+| `canvas_action` | `(ev, cx) -> boolean?` | `CanvasAction`: `{pane, owner, act, node, item?, value?, mods?, text?, title?, about?}` |
 | `canvas_resized` | `(ev, cx)` | `CanvasResized`: `{pane, owner, node, sizes}` |
 | `widget_action` | `(ev, cx) -> boolean?` | `{widget: string, row: string, act: string, value: number?}`; see [`widget_action`](#widget_action) |
 | `annotation` | `(ev, cx) -> boolean?` | `{pane: number, id: string, act: "click" \| "enter" \| "leave"}`; see [`annotation`](#annotation) |
@@ -475,15 +475,15 @@ Host-half pauses are not delivered here; `tern plugin list` shows them.
 
 ### `canvas_action`
 
-A click on a node with a custom `actions` name in a canvas this plugin owns
-([Canvas cx](api-window.md#canvas-cx)), in the clicking window only. Only the
+A custom click or a drag release in a canvas this plugin owns
+([Canvas cx](api-window.md#canvas-cx)), in the window where it happened. Only the
 owner's handlers run, in registration order, and the first truthy return
-consumes the click; with none, the window toasts `Nothing handles “<act>”
+consumes the action; with none, the window toasts `Nothing handles “<act>”
 here`. `cx.session:event(pane, {ev = "action", id = node, act = name})`
 delivers the same action without a pointer, after the calling handler
-returns; `id` is the node's id as a click reports it, and `text`, `title`
-and `about` are read from the canvas as the call left it, updates made just
-before included. Toggle, selection and Tern's own actions (`copy`, `open`,
+returns; `id` is the action node's id, and `text`, `title` and `about` are
+read from the canvas as the call left it, updates made just before included.
+Toggle, selection and Tern's own actions (`copy`, `open`,
 `zoom`) never arrive, except a `toggle`, `open` or `zoom` with nothing to
 collapse, open or zoom, which arrives as a custom action.
 
@@ -491,10 +491,12 @@ collapse, open or zoom, which arrives as a custom action.
 | --- | --- |
 | `pane` | The canvas pane |
 | `owner` | The plugin id that opened it |
-| `act`, `value` | The action name up to its first `=`, and the rest |
-| `node` | The clicked node's id |
+| `act` | The action name |
+| `node` | The action node's id: the container on reorder, or the target on drop |
+| `item` | The item id when present, including the moved child's id on reorder or drop |
+| `value` | The suffix after `=` for a click that supplies one; the new 0-based index on reorder, or `"before"` / `"after"` on drop |
 | `mods` | Modifiers held, when any |
-| `text` | The clicked node's text |
+| `text` | The action node's text |
 | `title`, `about` | The canvas's title and purpose |
 
 ### `canvas_resized`

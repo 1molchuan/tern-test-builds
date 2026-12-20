@@ -582,6 +582,61 @@ fn program_icons_reach_the_session_first_plugin_first() {
 	]);
 }
 
+#[test]
+fn canvas_drag_actions_tell_the_owner_which_child_moved() {
+	use serde_json::{Value as Json, json};
+
+	let dir = tempfile::tempdir().unwrap();
+	let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_path_buf(), true));
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		local ui = tern.ui
+		tern.command({id = "open", title = "Open", run = function(cx)
+			assert(cx.canvas:open({title = "Layers", how = "tab", view = ui.col({
+				ui.node("col", {key = "list", drag = "reorder"}, {
+					ui.node("text", {key = "a", text = "A"}),
+					ui.node("text", {key = "b", text = "B"}),
+				}),
+				ui.node("text", {key = "target", text = "Drop here", drop = "drop"}),
+			})}))
+		end})
+		heard = {}
+		tern.on("canvas_action", function(ev)
+			table.insert(heard, tern.json.encode({node = ev.node, item = ev.item, value = ev.value}))
+			return true
+		end)
+		"#,
+	);
+	assert!(run_action(&mut app, "plugin.probe.open"));
+	let pane = app.session.focus_id().expect("the canvas pane");
+	for action in [
+		json!({"ev": "action", "id": "main.1.list", "act": "reorder", "item": "main.1.list.b", "value": 0}),
+		json!({"ev": "action", "id": "main.1.target", "act": "drop", "item": "main.1.list.a", "value": "after"}),
+		json!({"ev": "action", "id": "main.1.target", "act": "open"}),
+	] {
+		crate::plugins::canvas_event(&mut app, pane, action);
+	}
+	let heard: Table = app.plugins.registry.plugins[0]
+		.vm
+		.lua()
+		.globals()
+		.get("heard")
+		.unwrap();
+	let heard: Vec<Json> = heard
+		.sequence_values::<String>()
+		.map(|event| serde_json::from_str(&event.unwrap()).unwrap())
+		.collect();
+	assert_eq!(heard, [
+		json!({"node": "main.1.list", "item": "main.1.list.b", "value": 0}),
+		json!({"node": "main.1.target", "item": "main.1.list.a", "value": "after"}),
+		json!({"node": "main.1.target"}),
+	]);
+}
+
 /// A canvas split the user let go of keeps its shares as its `sizes`
 /// (what `cx.canvas:get` reads and a recreated canvas draws), and every
 /// `canvas_resized` handler of its owner hears of it with them.

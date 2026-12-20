@@ -2255,7 +2255,7 @@ export type CanvasInfo = {
 	dock: Node?,
 }
 
---- A canvas click delivered only to the owner's handlers in this window.
+--- A canvas action delivered only to the owner's handlers in this window.
 export type CanvasAction = {
 	--- Canvas pane.
 	pane: number,
@@ -2267,10 +2267,12 @@ export type CanvasAction = {
 	title: string?,
 	--- Purpose and authorized actions.
 	about: string?,
-	--- Clicked node id.
+	--- Action node id: the container on reorder, or the target on drop.
 	node: string,
-	--- Optional event value.
-	value: string?,
+	--- Item id when the action names one, including the moved child's id on reorder or drop.
+	item: string?,
+	--- Action value: a 0-based index on reorder, "before" or "after" on drop.
+	value: (string | number)?,
 	--- Held modifiers.
 	mods: { string }?,
 	--- Creating owner.

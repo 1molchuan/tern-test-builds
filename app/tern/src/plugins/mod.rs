@@ -239,7 +239,7 @@ fn deliver_canvas_action(
 	let text = canvas.node_text(node).unwrap_or_default();
 	let payload = json!({
 		"pane": pane, "owner": canvas.owner, "act": act, "node": node,
-		"value": event.get("value"), "mods": event.get("mods"),
+		"item": event.get("item"), "value": event.get("value"), "mods": event.get("mods"),
 		"text": text, "title": canvas.title, "about": canvas.about,
 	});
 	if canvas.owner == "carly" {
@@ -325,7 +325,7 @@ pub fn canvas_event(app: &mut Tern, pane: u64, event: serde_json::Value) {
 	}
 	let payload = json!({
 		"pane": pane, "owner": "carly", "act": act, "node": node,
-		"value": event.get("value"), "mods": event.get("mods"),
+		"item": event.get("item"), "value": event.get("value"), "mods": event.get("mods"),
 		"text": text, "title": field("title"), "about": field("about"),
 	});
 	crate::view::carly::act(app, pane, &payload.to_string());

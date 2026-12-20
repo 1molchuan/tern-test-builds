@@ -1381,10 +1381,11 @@ sending, as do fields the table doesn't declare (`owner` included) and a
 images (no blob transport). State survives daemon restarts; reloading a
 plugin does not reset its canvases.
 
-Of clicks, only `action` events reach the owner, in the clicking window. Register
-`tern.on("canvas_action", function(ev, cx) ... end)` in a plugin. The
-first truthy return consumes the click; no handler or all falsy returns
-toast `Nothing handles “<act>” here`. Toggle and selection are local.
+Clicks and drag releases that send `action` events reach the owner in that
+window. Register [`canvas_action`](events.md#canvas_action) with
+`tern.on("canvas_action", function(ev, cx) ... end)`. The first truthy return
+consumes the action; no handler or all falsy returns toast
+`Nothing handles “<act>” here`. Toggle and selection are local.
 `cx.session:event(pane, {ev = "action", id = node, act = name})` delivers
 the same action without a pointer, after the calling handler returns, for
 example from a test command.

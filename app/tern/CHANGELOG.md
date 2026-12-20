@@ -131,6 +131,7 @@ versions (`src/changelog.rs`).
 - Go SDK: programs slowed down receiving very large pastes
 - TypeScript SDK: after a `session.blobs()` query failed to send, the next one could hang or return the wrong blob IDs
 - Stylesheets using `:has()` before a `~` sibling selector could make Tern lag on every change inside the matched element
+- Canvas plugins couldn't apply drag reorders or drops because the action didn't say which item moved
 
 ## 1.0.0
 
