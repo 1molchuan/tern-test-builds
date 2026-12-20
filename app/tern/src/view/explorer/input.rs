@@ -377,12 +377,12 @@ fn type_ahead(app: &mut Tern, pane_id: u64, ch: char) {
 		view.type_ahead.clear();
 	}
 	view.type_ahead_at = now;
-	view.type_ahead.push(ch.to_ascii_lowercase());
+	view.type_ahead.extend(stencil_i18n::search_lowercase(ch));
 	let prefix = view.type_ahead.clone();
 	let found = view
 		.visible
 		.iter()
-		.position(|e| e.name.to_ascii_lowercase().starts_with(&prefix));
+		.position(|e| stencil_i18n::search_key(&e.name).starts_with(&prefix));
 	if let Some(idx) = found {
 		apply_cursor(view, idx, false);
 		app.render();

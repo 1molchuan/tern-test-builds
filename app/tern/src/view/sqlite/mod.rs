@@ -3392,11 +3392,12 @@ pub fn open_dialog(app: &mut Tern, read_only: bool) {
 	let ask = PathAsk {
 		host,
 		dir: host_dialog_dir(app, host),
-		title: String::from(if read_only {
-			"Open database read-only"
+		title: if read_only {
+			tr!("sqlite.database.open_database_read_only")
 		} else {
-			"Open database"
-		}),
+			tr!("sqlite.database.open_database")
+		}
+		.into_owned(),
 		kind: PathKind::Open { exts },
 		button: Some(tr!("sqlite.database.open").into_owned()),
 		filters: filters(settings),
@@ -4010,9 +4011,9 @@ fn file_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 	if let Some(read_only) = file {
 		items.push(
 			MenuItem::new(if read_only {
-				"Reopen writable"
+				tr!("sqlite.database.reopen_writable")
 			} else {
-				"Reopen read-only"
+				tr!("sqlite.database.reopen_read_only")
 			})
 			.disabled(!open)
 			.on_click(move |doc: &mut Document| {

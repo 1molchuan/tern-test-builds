@@ -736,11 +736,12 @@ pub fn ask_close(app: &mut Tern, id: u64, key: Option<u32>) {
 					tr!("sqlite.execute_tabs.closing_the_tab_without_saving_loses_its").into_owned(),
 				),
 				buttons: vec![
-					String::from(if tab.file.is_some() {
-						"Save"
+					if tab.file.is_some() {
+						tr!("sqlite.execute_tabs.save")
 					} else {
-						"Save As…"
-					}),
+						tr!("sqlite.menus.save_as")
+					}
+					.into_owned(),
 					tr!("sqlite.execute_tabs.discard").into_owned(),
 					tr!("sqlite.execute_tabs.cancel").into_owned(),
 				],

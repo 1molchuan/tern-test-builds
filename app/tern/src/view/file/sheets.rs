@@ -516,7 +516,7 @@ impl RetainedComponent for JumpSheet {
 	}
 
 	fn render(doc: &mut Document, root: NodeId, state: &mut JumpState) {
-		let q = state.query.trim().to_lowercase();
+		let q = stencil_i18n::search_key(state.query.trim());
 		let numeric = q.chars().all(|c| c.is_ascii_digit());
 		let placeholder = if state.hex {
 			stencil_i18n::tr!("files_carly.file_sheets.offset_0x1f00")
@@ -557,7 +557,7 @@ impl RetainedComponent for JumpSheet {
 					</div>
 				}
 				if !symbols.is_empty() {
-					<h3 class="ps-section" memo={symbols.len()}>{format!("Outline {}", symbols.len())}</h3>
+					<h3 class="ps-section" memo={symbols.len()}>{stencil_i18n::tr!("files_carly.editor.outline_count", count = symbols.len())}</h3>
 					<div class="ps-group" role="group"
 						aria-label={stencil_i18n::tr!("files_carly.file_sheets.outline")}>
 						for (i, s) in symbols.iter().enumerate(), key = i {
@@ -643,7 +643,7 @@ pub fn jump(app: &mut Tern, pane: u64) {
 		.into_iter()
 		.map(|s| JumpSymbol {
 			kind:       s.kind,
-			name_lower: s.name.to_lowercase(),
+			name_lower: stencil_i18n::search_key(&s.name),
 			name:       s.name,
 			line:       s.line,
 		})
@@ -677,7 +677,7 @@ pub fn jump(app: &mut Tern, pane: u64) {
 					} else if let Ok(n) = q.parse::<usize>() {
 						pick(app, pane, n.saturating_sub(1));
 					} else {
-						let q = q.to_lowercase();
+						let q = stencil_i18n::search_key(&q);
 						if let Some(line) = state
 							.symbols
 							.iter()

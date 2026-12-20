@@ -11,6 +11,8 @@
 //! Comment, Stack Variable Rename & Type, Rename Register (`V`), Change SP
 //! Delta (`Alt+K`), and Force Call Type.
 
+use std::borrow::Cow;
+
 use stencil_disasm::{
 	DataKind, DisasmOp, EvalExprResult, ExportKind, LocalVarInfo, OperandRepr, SearchKind,
 	StaticSnapshot, TypeKind, TypeSummary, XrefEntry, static_eval_expr,
@@ -154,9 +156,9 @@ enum ModalBody {
 #[derive(Clone)]
 struct ModalFoot {
 	hint:         Option<&'static str>,
-	cancel_label: &'static str,
+	cancel_label: Cow<'static, str>,
 	preview_btn:  bool,
-	apply_label:  &'static str,
+	apply_label:  Cow<'static, str>,
 	jump_calc:    bool,
 	apply_hidden: bool,
 }
@@ -278,16 +280,16 @@ impl RetainedComponent for ModalCard {
 								<div class="da-modal-toggles">
 									<div class="da-modal-seg">
 										<button class="da-modal-seg-btn" class:on={*kind == SearchKind::Text}
-											on:click={ModalAct::SearchKind(SearchKind::Text)}>{"Text"}</button>
+											on:click={ModalAct::SearchKind(SearchKind::Text)}>{stencil_i18n::tr!("disasm.text")}</button>
 										<button class="da-modal-seg-btn" class:on={*kind == SearchKind::Bytes}
 											on:click={ModalAct::SearchKind(SearchKind::Bytes)}>{"Bytes"}</button>
 										<button class="da-modal-seg-btn" class:on={*kind == SearchKind::Immediate}
 											on:click={ModalAct::SearchKind(SearchKind::Immediate)}>{"Immediate"}</button>
 									</div>
 									<div class="da-modal-seg">
-										<button class="da-modal-seg-btn" class:on={!*backward} title="Search downward (forward)"
+										<button class="da-modal-seg-btn" class:on={!*backward} title={stencil_i18n::tr!("disasm.search_downward_forward")}
 											on:click={ModalAct::SearchDir(false)}>{"↓ Down"}</button>
-										<button class="da-modal-seg-btn" class:on={*backward} title="Search upward (backward)"
+										<button class="da-modal-seg-btn" class:on={*backward} title={stencil_i18n::tr!("disasm.search_upward_backward")}
 											on:click={ModalAct::SearchDir(true)}>{"↑ Up"}</button>
 									</div>
 								</div>
@@ -388,7 +390,7 @@ impl RetainedComponent for ModalCard {
 										let v = doc.input_value(ev.target).to_owned();
 										doc.emit(ev.current, ModalAct::PrimaryInput(v));
 									}}/>
-								<button class="btn sm accent" on:click={ModalAct::ExecuteSearch}>{"Find"}</button>
+								<button class="btn sm accent" on:click={ModalAct::ExecuteSearch}>{stencil_i18n::tr!("core.tabbar.find")}</button>
 							</div>
 							<div class="da-modal-status">{status.clone()}</div>
 							<div class="da-modal-list">
@@ -428,7 +430,7 @@ impl RetainedComponent for ModalCard {
 									},
 									CalcGrid::Rows(rows) => {
 										for (label, display, copy) in rows.iter(), key = *label {
-											<div class="da-calc-row" title="Click to copy"
+											<div class="da-calc-row" title={stencil_i18n::tr!("disasm.click_to_copy")}
 												on:click={ModalAct::CopyCalc { text: copy.clone(), label: (*label).to_owned() }}>
 												<span class="da-calc-k">{*label}</span>
 												<span class="da-calc-v mono">{display.clone()}</span>
@@ -478,7 +480,7 @@ impl RetainedComponent for ModalCard {
 						},
 						ModalBody::EditSeg => {
 							<div class="da-modal-field row">
-								<span class="da-modal-lbl">{"Name"}</span>
+								<span class="da-modal-lbl">{stencil_i18n::tr!("disasm.name")}</span>
 								<input ref={&mut primary} class="da-modal-in mono"
 									placeholder=".text, __TEXT…" autocomplete="off" spellcheck="false"
 									on:input={move |doc, ev| {
@@ -537,7 +539,7 @@ impl RetainedComponent for ModalCard {
 								</div>
 							</div>
 							<div class="da-modal-field row">
-								<span class="da-modal-lbl">{"Output"}</span>
+								<span class="da-modal-lbl">{stencil_i18n::tr!("disasm.output")}</span>
 								<input ref={&mut primary} class="da-modal-in mono"
 									placeholder="/path/to/output.c" autocomplete="off" spellcheck="false"
 									on:input={move |doc, ev| {
@@ -594,13 +596,13 @@ impl RetainedComponent for ModalCard {
 								<span class="da-modal-hint">{hint}</span>
 								<span class="da-modal-sp"/>
 							}
-							<button class="btn sm quiet" on:click={ModalAct::Close}>{foot.cancel_label}</button>
+							<button class="btn sm quiet" on:click={ModalAct::Close}>{foot.cancel_label.as_ref()}</button>
 							if foot.preview_btn {
-								<button class="btn sm" on:click={ModalAct::AssemblePreview}>{"Preview"}</button>
+								<button class="btn sm" on:click={ModalAct::AssemblePreview}>{stencil_i18n::tr!("files_carly.explorer.preview")}</button>
 							}
 							<button class="btn sm accent" class:hidden={foot.apply_hidden}
 								on:click={if foot.jump_calc { ModalAct::JumpCalc } else { ModalAct::Submit }}>
-								{foot.apply_label}
+								{foot.apply_label.as_ref()}
 							</button>
 						</div>
 					}
@@ -1144,7 +1146,7 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			ModalSpec {
 				key,
 				wide: true,
-				title: String::from("Jump anywhere"),
+				title: stencil_i18n::tr!("disasm.jump_anywhere").into_owned(),
 				sub: None,
 				kbd: Some("G"),
 				head_extra: HeadExtra::None,
@@ -1252,9 +1254,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 				},
 				foot: Some(ModalFoot {
 					hint:         None,
-					cancel_label: "Cancel",
+					cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 					preview_btn:  false,
-					apply_label:  "Rename",
+					apply_label:  stencil_i18n::tr!("files_carly.files_phone_acts.rename"),
 					jump_calc:    false,
 					apply_hidden: false,
 				}),
@@ -1292,9 +1294,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 				} else {
 					"⏎ apply"
 				}),
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Apply",
+				apply_label:  stencil_i18n::tr!("files_carly.files_phone_branches.apply"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),
@@ -1326,9 +1328,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			},
 			foot: Some(ModalFoot {
 				hint:         None,
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Save",
+				apply_label:  stencil_i18n::tr!("files_carly.file_close.save"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),
@@ -1358,7 +1360,7 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			ModalSpec {
 				key,
 				wide: true,
-				title: String::from("Search binary"),
+				title: stencil_i18n::tr!("disasm.search_binary").into_owned(),
 				sub: None,
 				kbd: None,
 				head_extra: HeadExtra::Search { kind: *kind, backward: view.search_backward },
@@ -1398,9 +1400,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 				},
 				foot: Some(ModalFoot {
 					hint:         None,
-					cancel_label: "Cancel",
+					cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 					preview_btn:  false,
-					apply_label:  "Patch",
+					apply_label:  Cow::Borrowed("Patch"),
 					jump_calc:    false,
 					apply_hidden: false,
 				}),
@@ -1444,7 +1446,7 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			ModalSpec {
 				key,
 				wide: true,
-				title: String::from("Expression calculator"),
+				title: stencil_i18n::tr!("disasm.expression_calculator").into_owned(),
 				sub: None,
 				kbd: Some("?"),
 				head_extra: HeadExtra::None,
@@ -1456,9 +1458,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 				},
 				foot: Some(ModalFoot {
 					hint:         Some("Click any value to copy · ⌘⏎ jump"),
-					cancel_label: "Close",
+					cancel_label: stencil_i18n::tr!("files_carly.file_close.close"),
 					preview_btn:  false,
-					apply_label:  "Jump to Result",
+					apply_label:  stencil_i18n::tr!("disasm.jump_to_result"),
 					jump_calc:    true,
 					apply_hidden: !has_val,
 				}),
@@ -1611,9 +1613,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			body: ModalBody::EditFunc { noreturn: *noreturn, library: *library, thunk: *thunk },
 			foot: Some(ModalFoot {
 				hint:         None,
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Apply",
+				apply_label:  stencil_i18n::tr!("files_carly.files_phone_branches.apply"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),
@@ -1635,9 +1637,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			body: ModalBody::EditSeg,
 			foot: Some(ModalFoot {
 				hint:         None,
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Apply",
+				apply_label:  stencil_i18n::tr!("files_carly.files_phone_branches.apply"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),
@@ -1676,9 +1678,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 				},
 				foot: Some(ModalFoot {
 					hint:         None,
-					cancel_label: "Cancel",
+					cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 					preview_btn:  false,
-					apply_label:  "Rebase",
+					apply_label:  Cow::Borrowed("Rebase"),
 					jump_calc:    false,
 					apply_hidden: false,
 				}),
@@ -1715,9 +1717,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 				},
 				foot: Some(ModalFoot {
 					hint:         None,
-					cancel_label: "Cancel",
+					cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 					preview_btn:  true,
-					apply_label:  "Patch Instruction",
+					apply_label:  Cow::Borrowed("Patch Instruction"),
 					jump_calc:    false,
 					apply_hidden: false,
 				}),
@@ -1746,9 +1748,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			},
 			foot: Some(ModalFoot {
 				hint:         None,
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Create Array",
+				apply_label:  Cow::Borrowed("Create Array"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),
@@ -1798,9 +1800,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 				},
 				foot: Some(ModalFoot {
 					hint:         None,
-					cancel_label: "Cancel",
+					cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 					preview_btn:  false,
-					apply_label:  "Map Variable",
+					apply_label:  Cow::Borrowed("Map Variable"),
 					jump_calc:    false,
 					apply_hidden: false,
 				}),
@@ -1829,9 +1831,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			},
 			foot: Some(ModalFoot {
 				hint:         None,
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Apply",
+				apply_label:  stencil_i18n::tr!("files_carly.files_phone_branches.apply"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),
@@ -1844,7 +1846,7 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 		ActiveModal::ExportFile { kind, path } => ModalSpec {
 			key,
 			wide: true,
-			title: String::from("Produce / Export file"),
+			title: stencil_i18n::tr!("disasm.produce_export_file").into_owned(),
 			sub: None,
 			kbd: Some("⇧E"),
 			head_extra: HeadExtra::None,
@@ -1853,9 +1855,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			body: ModalBody::ExportFile { kind: *kind },
 			foot: Some(ModalFoot {
 				hint:         None,
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Export",
+				apply_label:  stencil_i18n::tr!("disasm.export"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),
@@ -1883,9 +1885,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			},
 			foot: Some(ModalFoot {
 				hint:         None,
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Import Header",
+				apply_label:  Cow::Borrowed("Import Header"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),
@@ -1898,7 +1900,7 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 		ActiveModal::RunScript { path } => ModalSpec {
 			key,
 			wide: false,
-			title: String::from("Run script file"),
+			title: stencil_i18n::tr!("disasm.run_script_file").into_owned(),
 			sub: None,
 			kbd: Some("⌥F7"),
 			head_extra: HeadExtra::None,
@@ -1913,9 +1915,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			},
 			foot: Some(ModalFoot {
 				hint:         None,
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Run Script",
+				apply_label:  stencil_i18n::tr!("disasm.run_script"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),
@@ -1943,9 +1945,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			},
 			foot: Some(ModalFoot {
 				hint:         None,
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Save Bookmark",
+				apply_label:  stencil_i18n::tr!("disasm.save_bookmark"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),
@@ -1982,7 +1984,7 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			ModalSpec {
 				key,
 				wide: true,
-				title: String::from("Jump to bookmark"),
+				title: stencil_i18n::tr!("disasm.jump_to_bookmark_dialog").into_owned(),
 				sub: None,
 				kbd: Some("⌃M"),
 				head_extra: HeadExtra::None,
@@ -2019,9 +2021,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			},
 			foot: Some(ModalFoot {
 				hint:         None,
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Apply",
+				apply_label:  stencil_i18n::tr!("files_carly.files_phone_branches.apply"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),
@@ -2049,9 +2051,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			},
 			foot: Some(ModalFoot {
 				hint:         None,
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Save",
+				apply_label:  stencil_i18n::tr!("files_carly.file_close.save"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),
@@ -2079,9 +2081,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			},
 			foot: Some(ModalFoot {
 				hint:         None,
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Rename",
+				apply_label:  stencil_i18n::tr!("files_carly.files_phone_acts.rename"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),
@@ -2109,9 +2111,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			},
 			foot: Some(ModalFoot {
 				hint:         None,
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Apply",
+				apply_label:  stencil_i18n::tr!("files_carly.files_phone_branches.apply"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),
@@ -2138,9 +2140,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			},
 			foot: Some(ModalFoot {
 				hint:         None,
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Rename",
+				apply_label:  stencil_i18n::tr!("files_carly.files_phone_acts.rename"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),
@@ -2168,9 +2170,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			},
 			foot: Some(ModalFoot {
 				hint:         None,
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Apply",
+				apply_label:  stencil_i18n::tr!("files_carly.files_phone_branches.apply"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),
@@ -2198,9 +2200,9 @@ fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> Moda
 			},
 			foot: Some(ModalFoot {
 				hint:         None,
-				cancel_label: "Cancel",
+				cancel_label: stencil_i18n::tr!("files_carly.file_close.cancel"),
 				preview_btn:  false,
-				apply_label:  "Apply",
+				apply_label:  stencil_i18n::tr!("files_carly.files_phone_branches.apply"),
 				jump_calc:    false,
 				apply_hidden: false,
 			}),

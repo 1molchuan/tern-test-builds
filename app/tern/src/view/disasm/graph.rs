@@ -143,9 +143,9 @@ impl RetainedComponent for GraphPane {
 					<button class="da-hud-btn" class:on={p.show_proximity} title="Call / Proximity Graph"
 						on:click={|doc, ev| { ev.stop(); doc.emit(ev.current, GraphAct::CallGraph); }}>{"Call Graph"}</button>
 					<span class="da-hud-sep"/>
-					<button class="da-hud-btn" title="Fit graph to view (0)"
-						on:click={|doc, ev| { ev.stop(); doc.emit(ev.current, GraphAct::Fit); }}>{"Fit (0)"}</button>
-					<button class="da-hud-btn" title="Reset zoom to 100% (1)"
+					<button class="da-hud-btn" title={stencil_i18n::tr!("disasm.fit_graph_to_view_0")}
+						on:click={|doc, ev| { ev.stop(); doc.emit(ev.current, GraphAct::Fit); }}>{stencil_i18n::tr!("disasm.fit_0")}</button>
+					<button class="da-hud-btn" title={stencil_i18n::tr!("disasm.reset_zoom_to_100_1")}
 						on:click={|doc, ev| { ev.stop(); doc.emit(ev.current, GraphAct::ResetZoom); }}>{"100% (1)"}</button>
 					<span class="da-hud-zoom">{format!("{:.0}%", p.zoom_pct)}</span>
 					<span class="da-hud-sep"/>

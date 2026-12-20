@@ -449,9 +449,9 @@ impl CellPaneProps<'_> {
 		let dis = p.read_only.then_some("");
 		let sort_dis = (!p.indent_compact).then_some("");
 		let (ovr_label, ovr_title) = if p.overwrite {
-			("Overwrite", "Typing overwrites; click (or press Insert) to insert instead")
+			(tr!("sqlite.cell.overwrite"), tr!("sqlite.cell.overwrite_hint"))
 		} else {
-			("Insert", "Typing inserts; click (or press Insert) to overwrite instead")
+			(tr!("sqlite.cell.insert"), tr!("sqlite.cell.insert_hint"))
 		};
 		let kbds = Kbds::default().keys(&["⌘", "⏎"]);
 		let mut bar = NodeId::default();
@@ -2194,15 +2194,15 @@ fn import_filters(mode: Mode) -> Vec<FileFilter> {
 		name:       name.to_owned(),
 		extensions: ext.iter().map(|e| (*e).to_owned()).collect(),
 	};
-	let text = f("Text files (*.txt)", &["txt"]);
-	let json = f("JSON files (*.json *.js)", &["json", "js"]);
-	let xml = f("XML files (*.xml)", &["xml"]);
+	let text = f(&tr!("sqlite.execute_tabs.text_files_txt"), &["txt"]);
+	let json = f(&tr!("sqlite.cell.json_files"), &["json", "js"]);
+	let xml = f(&tr!("sqlite.cell.xml_files"), &["xml"]);
 	let image_exts: Vec<&str> = stencil_image::Format::all_extensions()
 		.chain(["svg", "svgz"])
 		.collect();
-	let image = f("Image files", &image_exts);
-	let binary = f("Binary files (*.bin *.dat)", &["bin", "dat"]);
-	let all = f("All files (*)", &["*"]);
+	let image = f(&tr!("sqlite.cell.image_files"), &image_exts);
+	let binary = f(&tr!("sqlite.cell.binary_import_files"), &["bin", "dat"]);
+	let all = f(&tr!("sqlite.database.all_files"), &["*"]);
 	let first = match mode {
 		Mode::Json => 1,
 		Mode::Xml => 2,
@@ -2237,11 +2237,15 @@ pub fn ask_import(app: &mut Tern, id: u64, reference: bool) {
 	};
 	let dialog = OpenDialog {
 		title: Some(String::from(if reference {
-			"Choose a file to reference"
+			tr!("sqlite.cell.choose_file_to_reference")
 		} else {
-			"Choose a file to import"
+			tr!("sqlite.cell.choose_file_to_import")
 		})),
-		button: Some(String::from(if reference { "Reference" } else { "Import" })),
+		button: Some(String::from(if reference {
+			tr!("sqlite.cell.reference")
+		} else {
+			tr!("sqlite.dialogs.import")
+		})),
 		filters,
 		..OpenDialog::default()
 	};
@@ -2328,7 +2332,7 @@ pub fn ask_export(app: &mut Tern, id: u64, dump: bool) {
 		extensions: ext.iter().map(|e| (*e).to_owned()).collect(),
 	};
 	let mut filters = if dump {
-		vec![f("Hex dump files (*.dat *.bin)", &["dat", "bin"])]
+		vec![f(&tr!("sqlite.cell.hex_dump_files"), &["dat", "bin"])]
 	} else {
 		match kind {
 			Kind::Image(image) => {
@@ -2336,17 +2340,23 @@ pub fn ask_export(app: &mut Tern, id: u64, dump: bool) {
 					image.format.extension(),
 				])]
 			},
-			Kind::Svg { .. } => vec![f("SVG files (*.svg)", &["svg"])],
-			Kind::Binary => vec![f("Binary files (*.bin)", &["bin"])],
-			Kind::Json => vec![f("JSON files (*.json *.js)", &["json", "js"])],
-			Kind::Xml => vec![f("XML files (*.xml)", &["xml"])],
+			Kind::Svg { .. } => vec![f(&tr!("sqlite.cell.svg_files"), &["svg"])],
+			Kind::Binary => vec![f(&tr!("sqlite.cell.binary_export_files"), &["bin"])],
+			Kind::Json => vec![f(&tr!("sqlite.cell.json_files"), &["json", "js"])],
+			Kind::Xml => vec![f(&tr!("sqlite.cell.xml_files"), &["xml"])],
 			_ if cv.mode == Mode::Xml => {
-				vec![f("XML files (*.xml)", &["xml"]), f("Text files (*.txt)", &["txt"])]
+				vec![
+					f(&tr!("sqlite.cell.xml_files"), &["xml"]),
+					f(&tr!("sqlite.execute_tabs.text_files_txt"), &["txt"]),
+				]
 			},
-			_ => vec![f("Text files (*.txt)", &["txt"]), f("XML files (*.xml)", &["xml"])],
+			_ => vec![
+				f(&tr!("sqlite.execute_tabs.text_files_txt"), &["txt"]),
+				f(&tr!("sqlite.cell.xml_files"), &["xml"]),
+			],
 		}
 	};
-	filters.push(f("All files (*)", &["*"]));
+	filters.push(f(&tr!("sqlite.database.all_files"), &["*"]));
 	let ext = if dump {
 		"dat"
 	} else {

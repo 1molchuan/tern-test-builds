@@ -11,6 +11,7 @@ stencil_i18n::catalog! {
 		"locales/phone.toml",
 		"locales/widgets.toml",
 		"locales/sqlite.toml",
+		"locales/disasm.toml",
 		"locales/git.toml",
 		"locales/github.toml",
 		"locales/github_list.toml",

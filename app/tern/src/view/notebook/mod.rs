@@ -641,7 +641,7 @@ impl RetainedComponent for NotebookPane {
 			ui!(patch doc, actions =>
 				<div>
 					<button class="btn" on:click={NotebookAction::Retry}>
-						<i:repeat/>"Try again"
+						<i:repeat/>{tr!("blocks.notebook.try_again")}
 					</button>
 					<button class="btn quiet" on:click={NotebookAction::OpenAnother}>
 						{tr!("blocks.notebook.open_another")}

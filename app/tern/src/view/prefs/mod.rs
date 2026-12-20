@@ -90,6 +90,7 @@ pub use remote::At;
 use serde_json::{Value, json};
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_kit::prefs::{self as kit, Form, Group, PrefsAction, PrefsModel, PrefsPolicy};
 use stencil_ui::{
 	Document, Event, EventKind, Key, Modifiers, NodeId, PointerButton, ScrollBehavior, ScrollBlock,
@@ -238,7 +239,7 @@ impl kit::Page for Page {
 			Self::Terminal => stencil_i18n::tr!("prefs.pages.terminal_title"),
 			Self::Lenses => stencil_i18n::tr!("prefs.pages.lenses_title"),
 			Self::Databases => stencil_i18n::tr!("prefs.pages.databases_title"),
-			Self::Disassembler => Cow::Borrowed("Disassembler"),
+			Self::Disassembler => tr!("prefs.disasm.title"),
 			Self::Notebooks => stencil_i18n::tr!("prefs.pages.notebooks_title"),
 			Self::Carly => stencil_i18n::tr!("prefs.pages.carly_title"),
 			Self::Keyboard => stencil_i18n::tr!("prefs.pages.keyboard_title"),
@@ -280,7 +281,7 @@ impl kit::Page for Page {
 			Self::Terminal => stencil_i18n::tr!("prefs.pages.terminal_headline"),
 			Self::Lenses => stencil_i18n::tr!("prefs.pages.lenses_headline"),
 			Self::Databases => stencil_i18n::tr!("prefs.pages.databases_headline"),
-			Self::Disassembler => Cow::Borrowed("Disassembler"),
+			Self::Disassembler => tr!("prefs.disasm.title"),
 			Self::Notebooks => stencil_i18n::tr!("prefs.pages.notebooks_headline"),
 			Self::Carly => stencil_i18n::tr!("prefs.pages.carly_headline"),
 			Self::Keyboard if MOBILE => stencil_i18n::tr!("prefs.pages.keyboard_mobile_headline"),
@@ -310,10 +311,7 @@ impl kit::Page for Page {
 				stencil_i18n::tr!("prefs.pages.lenses_lead")
 			},
 			Self::Databases => stencil_i18n::tr!("prefs.pages.databases_lead"),
-			Self::Disassembler => Cow::Borrowed(
-				"Binary analysis backends (IDA Pro, Ghidra, Binary Ninja), managed database store, \
-				 and view defaults.",
-			),
+			Self::Disassembler => tr!("prefs.disasm.lead"),
 			Self::Notebooks => {
 				stencil_i18n::tr!("prefs.pages.notebooks_lead")
 			},

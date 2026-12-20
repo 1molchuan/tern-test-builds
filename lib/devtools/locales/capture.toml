@@ -1,80 +1,106 @@
 [film.extension]
 en = "Choose a file name ending in .mp4."
+tr = "Sonu .mp4 ile biten bir dosya adı seçin."
 
 [film.preview]
 en = "Preview"
+tr = "Önizleme"
 
 [film.export]
 en = "Export MP4"
+tr = "MP4 olarak dışa aktar"
 
 [film.copy]
 en = "Copy Lua"
+tr = "Lua kodunu kopyala"
 
 [film.copied]
 en = "Lua copied. Redaction hides pixels in the film, not the text in the script."
+tr = "Lua kodu kopyalandı. Karartılan bilgiler videoda görünmez ancak betikte metin olarak kalır."
 
 [film.reset]
 en = "Reset from steps"
+tr = "Adımlardan yeniden oluştur"
 
 [film.lua]
 en = "Film script"
+tr = "Film betiği"
 
 [film.trust]
 en = "Preview and export run Lua and app commands. Only run trusted recordings."
+tr = "Önizleme ve dışa aktarma sırasında Lua kodu ve uygulama komutları çalıştırılır. Yalnızca güvendiğiniz kayıtları çalıştırın."
 
 [film.rendering]
 en = "Rendering preview…"
+tr = "Önizleme hazırlanıyor…"
 
 [film.exporting]
 en = "Exporting MP4…"
+tr = "MP4 olarak dışa aktarılıyor…"
 
 [film.exported]
 en = "Exported {path}"
+tr = "Dışa aktarıldı · {path}"
 
 [film.preset]
 en = "Film preset"
+tr = "Film ön ayarı"
 
 [film.studio]
 en = "Studio"
+tr = "Stüdyo"
 
 [film.close]
 en = "Close"
+tr = "Yakın plan"
 
 [film.flat]
 en = "Flat"
+tr = "Düz"
 
 [film.beat]
 en = "Beat"
+tr = "Vuruş"
 
 [film.direction]
 en = "Direction"
+tr = "Çekim biçimi"
 
 [film.target]
 en = "CSS selector"
+tr = "CSS seçicisi"
 
 [film.auto]
 en = "Auto"
+tr = "Otomatik"
 
 [film.frame]
 en = "Frame"
+tr = "Kadrajla"
 
 [film.follow]
 en = "Follow"
+tr = "Takip et"
 
 [film.lift]
 en = "Lift"
+tr = "Öne çıkar"
 
 [film.cut]
 en = "Cut"
+tr = "Kes"
 
 [film.redact]
 en = "Redact"
+tr = "Karart"
 
 [film.invalid_bpm]
 en = "Enter a tempo greater than zero."
+tr = "Sıfırdan büyük bir tempo girin."
 
 [film.redact_target]
 en = "Enter a CSS selector to redact on step {index}."
+tr = "{index}. adımda karartılacak alan için bir CSS seçicisi girin."
 
 [recorder.add]
 en = "Add a step"

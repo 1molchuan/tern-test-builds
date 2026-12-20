@@ -69119,3 +69119,207 @@ ur = "غیر متوقع جواب: {other}"
 vi = "phản hồi không mong đợi {other}"
 zh-Hans = "意外响应：{other}"
 zh-Hant = "意外回應：{other}"
+
+[sqlite.execute_log.one_entry]
+en = "1 entry"
+tr = "1 kayıt"
+
+[sqlite.execute_log.log_tab]
+en = "Log"
+tr = "Günlük"
+
+[sqlite.plot_phone.kind_bars]
+en = "Bars"
+tr = "Çubuk"
+
+[sqlite.plot_phone.kind_line]
+en = "Line"
+tr = "Çizgi"
+
+[sqlite.plot_phone.kind_points]
+en = "Points"
+tr = "Noktalar"
+
+[sqlite.plot_phone.kind_stacked]
+en = "Stacked"
+tr = "Yığılmış"
+
+[sqlite.phone_sheets.options]
+en = "Options"
+tr = "Seçenekler"
+
+[sqlite.phone_sheets.pinned]
+en = "Pinned"
+tr = "Sabitlenen"
+
+[sqlite.phone_sheets.shown]
+en = "Shown"
+tr = "Görünenler"
+
+[sqlite.phone_sheets.go]
+en = "Go"
+tr = "Git"
+
+[sqlite.phone_sheets.number]
+en = "Number"
+tr = "Sayı"
+
+[sqlite.dialogs_select_items.all_columns_chosen]
+en = "All columns chosen"
+tr = "Tüm sütunlar seçildi"
+
+[sqlite.dialogs_select_items.none_yet]
+en = "None yet"
+tr = "Henüz seçim yapılmadı"
+
+[sqlite.database.reopen_writable]
+en = "Reopen writable"
+tr = "Yazılabilir olarak yeniden aç"
+
+[sqlite.database.reopen_read_only]
+en = "Reopen read-only"
+tr = "Salt okunur olarak yeniden aç"
+
+[sqlite.cell.overwrite]
+en = "Overwrite"
+tr = "Üzerine yaz"
+
+[sqlite.cell.overwrite_hint]
+en = "Typing overwrites; click (or press Insert) to insert instead"
+tr = "Yazdıklarınız mevcut metnin üzerine yazılır. Araya eklemek için tıklayın veya Insert tuşuna basın."
+
+[sqlite.cell.insert_hint]
+en = "Typing inserts; click (or press Insert) to overwrite instead"
+tr = "Yazdıklarınız mevcut metnin arasına eklenir. Üzerine yazmak için tıklayın veya Insert tuşuna basın."
+
+[sqlite.cell.choose_file_to_reference]
+en = "Choose a file to reference"
+tr = "Yolunu eklemek istediğiniz dosyayı seçin"
+
+[sqlite.cell.choose_file_to_import]
+en = "Choose a file to import"
+tr = "İçe aktarılacak dosyayı seçin"
+
+[sqlite.cell.reference]
+en = "Reference"
+tr = "Dosya yolunu ekle"
+
+[sqlite.dialogs_edit_table.create_subtitle]
+en = "Fields, keys and constraints of a new table"
+tr = "Yeni tablonun alanları, anahtarları ve kısıtlamaları"
+
+[sqlite.dialogs_edit_table.edit_subtitle]
+en = "Changes rebuild the table; its data comes along"
+tr = "Değişiklikler uygulanırken tablo yeniden oluşturulur ve verileri korunur."
+
+[sqlite.dialogs_edit_table.needs_name]
+en = "The table needs a name."
+tr = "Tabloya bir ad verin."
+
+[sqlite.dialogs_edit_table.needs_fields]
+en = "The table needs at least one field."
+tr = "Tabloya en az bir alan ekleyin."
+
+[sqlite.dialogs_edit_table.created_table]
+en = "Created table"
+tr = "Tablo oluşturuldu"
+
+[sqlite.dialogs_edit_table.modified_table]
+en = "Modified table"
+tr = "Tablo düzenlendi"
+
+[sqlite.dialogs_edit_table.without_rowid_hint]
+en = "WITHOUT ROWID: the primary key is the storage key (needs a primary key without autoincrement)"
+tr = "WITHOUT ROWID birincil anahtarı depolama anahtarı olarak kullanır. Birincil anahtar otomatik artmamalıdır."
+
+[sqlite.dialogs_edit_index.partial_index_hint]
+en = "Only rows matching the condition are indexed (a partial index)."
+tr = "Yalnızca koşulu sağlayan satırlar dizine eklenir (kısmi dizin)."
+
+[sqlite.dialogs_import_csv.disable_type_detection]
+en = "Disable data type detection"
+tr = "Veri türü algılamayı kapat"
+
+[sqlite.dialogs_import_csv.disable_type_detection_hint]
+en = "Disable the automatic data type detection when creating a new table."
+tr = "Yeni tablo oluştururken veri türleri otomatik algılanmaz."
+
+[sqlite.dialogs_import_csv.local_number_conventions]
+en = "Use local number conventions"
+tr = "Yerel sayı biçimini kullan"
+
+[sqlite.dialogs_import_csv.local_number_conventions_hint]
+en = "Use decimal and thousands separators according to the system locale."
+tr = "Ondalık ve binlik ayırıcıları için sistemin bölge ayarları kullanılır."
+
+[sqlite.dialogs_import_csv.fail_on_missing]
+en = "Fail on missing values"
+tr = "Eksik değerde durdur"
+
+[sqlite.dialogs_import_csv.fail_on_missing_hint]
+en = "Activate this option to stop the import when trying to import an empty value into a NOT NULL column without a default value."
+tr = "Varsayılan değeri olmayan bir NOT NULL sütununa boş değer aktarılmaya çalışılırsa içe aktarma durur."
+
+[sqlite.dialogs_import_csv.ignore_defaults]
+en = "Ignore default values"
+tr = "Varsayılan değerleri yok say"
+
+[sqlite.dialogs_import_csv.ignore_defaults_hint]
+en = "When importing an empty value from the CSV file into an existing table with a default value for this column, that default value is inserted. Activate this option to insert an empty value instead."
+tr = "Mevcut tablonun ilgili sütununda varsayılan değer varsa CSV dosyasındaki boş alan için bu değer kullanılır. Bu seçeneği açarsanız değer boş bırakılır."
+
+[sqlite.dialogs_import_csv.sanitize_column_names]
+en = "Replace non-alphanumeric in column name"
+tr = "Sütun adlarını sadeleştir"
+
+[sqlite.dialogs_import_csv.sanitize_column_names_hint]
+en = "Replace non-alphanumeric characters in column name with an underscore."
+tr = "Sütun adlarında harf ve rakam dışındaki karakterlerin yerine alt çizgi konur."
+
+[sqlite.dialogs_import_csv.conflict_hint]
+en = "When importing into an existing table with a primary key, unique constraints or a unique index there is a chance for a conflict. By default the import is aborted and rolled back, but you can also ignore conflicting rows or replace the existing row in the table."
+tr = "Birincil anahtarı, benzersizlik kısıtlaması veya benzersiz dizini olan bir tabloya veri eklerken çakışma yaşanabilir. Varsayılan olarak içe aktarma durdurulur ve değişiklikler geri alınır. Çakışan satırları atlayabilir veya tablodaki satırların üzerine yazabilirsiniz."
+
+[sqlite.dialogs.drop_import_csv]
+en = "Import CSV file(s)…"
+tr = "CSV dosyalarını içe aktar…"
+
+[sqlite.dialogs.drop_open_database]
+en = "Open Database or Project"
+tr = "Veritabanını veya projeyi aç"
+
+[sqlite.dialogs.drop_attach_database]
+en = "Attach Database…"
+tr = "Veritabanı bağla…"
+
+[sqlite.dialogs_edit_table.primary_key_on_conflict]
+en = "The primary key's ON CONFLICT"
+tr = "Birincil anahtarın ON CONFLICT ayarı"
+
+[sqlite.cell.image_files]
+en = "Image files"
+tr = "Görsel dosyaları"
+
+[sqlite.cell.binary_import_files]
+en = "Binary files (*.bin *.dat)"
+tr = "İkili dosyalar (*.bin *.dat)"
+
+[sqlite.cell.binary_export_files]
+en = "Binary files (*.bin)"
+tr = "İkili dosyalar (*.bin)"
+
+[sqlite.cell.hex_dump_files]
+en = "Hex dump files (*.dat *.bin)"
+tr = "Onaltılık döküm dosyaları (*.dat *.bin)"
+
+[sqlite.cell.json_files]
+en = "JSON files (*.json *.js)"
+tr = "JSON dosyaları (*.json *.js)"
+
+[sqlite.cell.xml_files]
+en = "XML files (*.xml)"
+tr = "XML dosyaları (*.xml)"
+
+[sqlite.cell.svg_files]
+en = "SVG files (*.svg)"
+tr = "SVG dosyaları (*.svg)"

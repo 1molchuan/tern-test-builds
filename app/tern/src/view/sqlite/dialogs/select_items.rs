@@ -138,7 +138,7 @@ impl RetainedComponent for ItemsPane {
 							aria-label={tr!("sqlite.dialogs_select_items.available_columns")}
 							on:keydown={move |doc, ev| list_key_at(doc, root, 0, ev)}>
 							if p.available.is_empty() {
-								<div class="sq-lt-empty"><div class="sq-lt-empty-b">"All columns chosen"</div></div>
+								<div class="sq-lt-empty"><div class="sq-lt-empty-b">{tr!("sqlite.dialogs_select_items.all_columns_chosen")}</div></div>
 							} else {
 								for (i, name) in p.available.iter().enumerate(), key = i {
 									<div class="it" class:on={p.hi == Some((0, i))} role="option"
@@ -168,7 +168,7 @@ impl RetainedComponent for ItemsPane {
 							aria-label={tr!("sqlite.dialogs_select_items.selected_columns")}
 							on:keydown={move |doc, ev| list_key_at(doc, root, 1, ev)}>
 							if p.selected.is_empty() {
-								<div class="sq-lt-empty"><div class="sq-lt-empty-b">"None yet"</div></div>
+								<div class="sq-lt-empty"><div class="sq-lt-empty-b">{tr!("sqlite.dialogs_select_items.none_yet")}</div></div>
 							} else {
 								for (i, name) in p.selected.iter().enumerate(), key = i {
 									<div class="it" class:on={p.hi == Some((1, i))} role="option"

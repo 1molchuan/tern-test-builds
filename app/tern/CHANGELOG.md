@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- In Turkish, parts of Files, Settings, agent chats and widgets appeared in English, and searches could miss results containing dotted or dotless I
+
 ## 1.0.1
 
 ### Breaking Changes

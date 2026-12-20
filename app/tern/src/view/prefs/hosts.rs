@@ -73,18 +73,14 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 			sec,
 			&stencil_i18n::tr!("prefs.hosts.share_sessions"),
 			&if cfg!(windows) {
-				format!(
-					"Let tern web serve offer the sessions on {} to browsers. Off, it refuses to \
-					 start; connecting to other hosts works either way. Phones and other computers \
-					 can't connect to Windows yet.",
-					crate::session::hosts::THIS_MACHINE
+				stencil_i18n::tr!(
+					"prefs.hosts.share_sessions_web",
+					machine = &crate::session::hosts::this_machine()
 				)
 			} else {
-				format!(
-					"Let tern remote serve --user and tern web serve offer the sessions on {} to other \
-					 machines and browsers. Off, both refuse to start; connecting to other hosts works \
-					 either way.",
-					crate::session::hosts::THIS_MACHINE
+				stencil_i18n::tr!(
+					"prefs.hosts.share_sessions_remote",
+					machine = &crate::session::hosts::this_machine()
 				)
 			},
 			|s| s.share_sessions,
@@ -306,14 +302,19 @@ fn toggles(
 					"prefs.hosts.share_name_with_devices_that_connect_here",
 					name = stencil_i18n::Arg::display(&(name))
 				),
-				format!(
-					"{name} stays on {}: phones and computers that connect here aren't offered it",
-					crate::session::hosts::THIS_MACHINE
+				stencil_i18n::tr!(
+					"prefs.hosts.local_name_hint",
+					name = name,
+					machine = &crate::session::hosts::this_machine()
 				),
 			)
 		} else {
 			(
-				format!("Keep {name} to {}", crate::session::hosts::THIS_MACHINE),
+				stencil_i18n::tr!(
+					"prefs.hosts.keep_name_local",
+					name = name,
+					machine = &crate::session::hosts::this_machine()
+				),
 				stencil_i18n::tr!(
 					"prefs.hosts.phones_and_computers_that_connect_here_are",
 					name = stencil_i18n::Arg::display(&name)

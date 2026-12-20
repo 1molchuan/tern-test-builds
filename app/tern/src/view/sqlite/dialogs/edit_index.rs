@@ -816,7 +816,7 @@ fn mount(
 		true
 	});
 	ui.set_attr(cond_fld.input, "spellcheck", "false");
-	cond_row.set_help(ui, Some("Only rows matching the condition are indexed (a partial index)."));
+	cond_row.set_help(ui, Some(&tr!("sqlite.dialogs_edit_index.partial_index_hint")));
 
 	let lists = ui.mount_component::<IndexListsPane>(body, IndexListsProps::default());
 	ui.on_action(lists, move |doc, act: &IndexAct| {

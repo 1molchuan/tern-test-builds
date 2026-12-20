@@ -149,7 +149,7 @@ impl RetainedComponent for DrawerPane {
 		let calc_in_ref = &mut state.calc_in;
 
 		ui!(patch doc, root =>
-			<section class="da-drawer" aria-label="Disassembler Drawer">
+			<section class="da-drawer" aria-label={stencil_i18n::tr!("disasm.disassembler_drawer")}>
 				<header class="da-drawer-head">
 					<div class="da-drawer-tabs" role="tablist">
 						for (tab, label, count) in tabs, key = tab as u8 {
@@ -164,16 +164,16 @@ impl RetainedComponent for DrawerPane {
 					</div>
 					<div class="da-drawer-acts">
 						<button class="da-ic-btn da-drawer-ic" class:hidden={!is_repl} hidden={!is_repl}
-							title="Run Python/IDC script file (Alt+F7)" aria-label="Run Script"
+							title="Run Python/IDC script file (Alt+F7)" aria-label={stencil_i18n::tr!("disasm.run_script")}
 							on:click={DrawerAct::OpenRunScript}>
 							<i:play/>
 						</button>
 						<button class="da-ic-btn da-drawer-ic" class:hidden={hide_clear} hidden={hide_clear}
-							title="Clear active drawer tab" aria-label="Clear"
+							title={stencil_i18n::tr!("disasm.clear_active_drawer_tab")} aria-label={stencil_i18n::tr!("disasm.clear")}
 							on:click={DrawerAct::ClearTab}>
 							<i:trash/>
 						</button>
-						<button class="da-ic-btn da-drawer-ic" title="Close drawer (⌘J)" aria-label="Close drawer"
+						<button class="da-ic-btn da-drawer-ic" title={stencil_i18n::tr!("disasm.close_drawer_j")} aria-label={stencil_i18n::tr!("disasm.close_drawer")}
 							on:click={DrawerAct::Close}>
 							<i:x/>
 						</button>
@@ -208,7 +208,7 @@ impl RetainedComponent for DrawerPane {
 							}
 						},
 						DrawerTab::Log => if p.logs.is_empty() {
-							<div class="da-drawer-empty">{"No log entries yet."}</div>
+							<div class="da-drawer-empty">{stencil_i18n::tr!("disasm.no_log_entries_yet")}</div>
 						} else {
 							for (i, line) in p.logs.iter().enumerate(), key = i {
 								<div class="da-log-line da-mono da-sel"
@@ -226,11 +226,11 @@ impl RetainedComponent for DrawerPane {
 								}}</span>
 								<div class="da-insp-head-acts">
 									<button class="da-insp-link" title="Write patched executable to disk"
-										on:click={DrawerAct::ApplyPatchedExe}>{"Apply to File…"}</button>
+										on:click={DrawerAct::ApplyPatchedExe}>{stencil_i18n::tr!("disasm.apply_to_file")}</button>
 									if !p.patches.is_empty() {
 										<button class="da-insp-link" title="Revert all patched bytes to their original values"
 											on:click={DrawerAct::RevertAllPatches}>
-											<i:revert/><span>{"Revert All"}</span>
+											<i:revert/><span>{stencil_i18n::tr!("disasm.revert_all")}</span>
 										</button>
 									}
 								</div>
@@ -241,9 +241,9 @@ impl RetainedComponent for DrawerPane {
 								<div class="da-patch-tbl">
 									<div class="da-patch-row da-patch-hdr">
 										<span class="da-patch-ea">{"EA"}</span>
-										<span class="da-patch-byte">{"Original"}</span>
+										<span class="da-patch-byte">{stencil_i18n::tr!("disasm.original")}</span>
 										<span class="da-patch-byte">{"Patched"}</span>
-										<span class="da-patch-act">{"Action"}</span>
+										<span class="da-patch-act">{stencil_i18n::tr!("disasm.action")}</span>
 									</div>
 									for (ea, patch) in p.patches.iter().map(|patch| (patch.ea, patch)), key = ea {
 										<div class="da-patch-row" title={format!("Jump to {}", patch.ea_fmt)}
@@ -257,7 +257,7 @@ impl RetainedComponent for DrawerPane {
 														ev.stop();
 														doc.emit(ev.current, DrawerAct::RevertPatch(ea));
 													}}>
-													<i:revert/><span>{"Revert"}</span>
+													<i:revert/><span>{stencil_i18n::tr!("disasm.revert")}</span>
 												</button>
 											</span>
 										</div>
@@ -323,7 +323,7 @@ impl RetainedComponent for DrawerPane {
 								}
 							}
 							if !p.calc.history.is_empty() {
-								<div class="da-insp-sub">{"Recent Expressions"}</div>
+								<div class="da-insp-sub">{stencil_i18n::tr!("disasm.recent_expressions")}</div>
 								<div class="da-lvar-list">
 									for (i, (expr, summary)) in p.calc.history.iter().enumerate(), key = i {
 										<div class="da-lvar-row" title={format!("Re-evaluate: {expr}")}
@@ -339,19 +339,19 @@ impl RetainedComponent for DrawerPane {
 							<section class="da-drawer-sec">
 								<div class="da-insp-head">
 									<span class="da-insp-head-lbl">
-										<span>{"Navigation"}</span>
+										<span>{stencil_i18n::tr!("disasm.navigation")}</span>
 										<span class="da-insp-cnt">{p.nav_total.to_string()}</span>
 									</span>
 									<div class="da-insp-head-acts">
-										<button class="da-insp-link" title="Navigate back (Esc / ⌘[)"
-											on:click={DrawerAct::NavBack}>{"Back"}</button>
-										<button class="da-insp-link" title="Navigate forward (⌘])"
-											on:click={DrawerAct::NavForward}>{"Forward"}</button>
+										<button class="da-insp-link" title={stencil_i18n::tr!("disasm.navigate_back_esc")}
+											on:click={DrawerAct::NavBack}>{stencil_i18n::tr!("disasm.back")}</button>
+										<button class="da-insp-link" title={stencil_i18n::tr!("disasm.navigate_forward")}
+											on:click={DrawerAct::NavForward}>{stencil_i18n::tr!("disasm.forward")}</button>
 									</div>
 								</div>
 								<div class="da-lvar-list">
 									if p.nav_rows.is_empty() {
-										<div class="da-insp-muted">{"No navigation history recorded yet."}</div>
+										<div class="da-insp-muted">{stencil_i18n::tr!("disasm.no_navigation_history_recorded_yet")}</div>
 									} else {
 										for (i, row) in p.nav_rows.iter().enumerate(), key = (i, row.ea) {
 											<div class="da-lvar-row" class:on={row.is_cur}
@@ -367,23 +367,23 @@ impl RetainedComponent for DrawerPane {
 							<section class="da-drawer-sec">
 								<div class="da-insp-head">
 									<span class="da-insp-head-lbl">
-										<span>{"Undo Log"}</span>
+										<span>{stencil_i18n::tr!("disasm.undo_log")}</span>
 										<span class="da-insp-cnt">{p.undo_total.to_string()}</span>
 									</span>
 									<div class="da-insp-head-acts">
-										<button class="da-insp-link" title="Undo last database mutation (⌘Z)"
+										<button class="da-insp-link" title={stencil_i18n::tr!("disasm.undo_last_database_mutation_z")}
 											on:click={DrawerAct::Undo}>
-											<i:undo/><span>{"Undo"}</span>
+											<i:undo/><span>{stencil_i18n::tr!("files_carly.file_phone.undo")}</span>
 										</button>
-										<button class="da-insp-link" title="Redo undone mutation (⇧⌘Z)"
+										<button class="da-insp-link" title={stencil_i18n::tr!("disasm.redo_undone_mutation_z")}
 											on:click={DrawerAct::Redo}>
-											<i:redo/><span>{"Redo"}</span>
+											<i:redo/><span>{stencil_i18n::tr!("files_carly.file_phone.redo")}</span>
 										</button>
 									</div>
 								</div>
 								<div class="da-lvar-list">
 									if p.undo_rows.is_empty() {
-										<div class="da-insp-muted">{"No database mutations recorded in this session."}</div>
+										<div class="da-insp-muted">{stencil_i18n::tr!("disasm.no_database_mutations_recorded_in_this_session")}</div>
 									} else {
 										for (step_num, summary) in p.undo_rows.iter(), key = *step_num {
 											<div class="da-lvar-row">
@@ -442,7 +442,7 @@ impl RetainedComponent for DrawerPane {
 							if let Some(input) = doc.component_state::<DrawerPane>(root).map(|s| s.input_node) {
 								doc.emit(ev.current, DrawerAct::ReplExecute(input));
 							}
-						}}>{"Run"}</button>
+						}}>{stencil_i18n::tr!("disasm.run")}</button>
 				</div>
 			</section>
 		);
