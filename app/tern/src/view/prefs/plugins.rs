@@ -170,8 +170,12 @@ fn remote_plugin_status_uses_the_host_heading_not_a_client_label() {
 	model.remote_plugins.push(("server".into(), vec![entry]));
 	model.build(&mut doc, prefs, super::Page::Plugins);
 
-	let badges = doc.query_all_in(prefs.target(&doc), ".tn-pf-badge").unwrap();
-	let [local, remote] = badges.as_slice() else { panic!("expected both plugin statuses") };
+	let badges = doc
+		.query_all_in(prefs.target(&doc), ".tn-pf-badge")
+		.unwrap();
+	let [local, remote] = badges.as_slice() else {
+		panic!("expected both plugin statuses")
+	};
 	let row = |badge| doc.parent(doc.parent(badge).unwrap()).unwrap();
 	assert!(!doc.query_all_in(row(*local), ".tn-at").unwrap().is_empty());
 	assert!(doc.query_all_in(row(*remote), ".tn-at").unwrap().is_empty());
