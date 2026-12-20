@@ -78,6 +78,7 @@ versions (`src/changelog.rs`).
 
 - With kitty key event reporting on, apps using the Rust, Python or TypeScript SDK could treat releasing a key as a second press
 - Go SDK: programs slowed down while receiving very large pastes
+- TypeScript SDK: if a `session.blobs()` query failed to send, the next query could hang or return the wrong blob IDs
 
 
 ## 1.0.0
