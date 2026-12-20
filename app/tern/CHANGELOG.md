@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
+- Large pastes could take a long time to appear in programs using the Go SDK
 
 
 ## 1.0.0
