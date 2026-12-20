@@ -1809,6 +1809,14 @@ impl Worker {
 			}
 		}
 		let (surface_size, buffer_age) = if damage.is_some() {
+			// Mesa runs GL commands on a thread of its own (glthread), which
+			// may still be allocating the window's back buffer for those sent
+			// so far. Asking for the buffer's age allocates it too, without
+			// waiting for that thread as a swap does: both then free the same
+			// `wl_buffer`, and the process crashes. Reading the GL's error
+			// waits for that thread, though not for the GPU.
+			#[cfg(target_os = "linux")]
+			self.check("presenting");
 			(self.current.surface_size(window), self.current.buffer_age(window))
 		} else {
 			(None, None)
