@@ -292,17 +292,19 @@ struct Handlers {
 /// A `tern.command` row.
 struct Def {
 	/// Its id within the plugin.
-	id:        String,
+	id:          String,
 	/// Its label.
-	title:     String,
+	title:       String,
+	/// The hint in Settings › Keyboard.
+	description: Option<String>,
 	/// Its icon's name.
-	icon:      String,
+	icon:        String,
 	/// Its palette group, or the plugin's localized name when omitted.
-	group:     Option<String>,
+	group:       Option<String>,
 	/// Whether it shows now.
-	available: Option<Function>,
+	available:   Option<Function>,
 	/// What it does.
-	run:       Function,
+	run:         Function,
 }
 
 /// A binding from `tern.bind` or a `tern.command` row's `keys`.
@@ -666,10 +668,16 @@ impl Def {
 	/// Its palette row, for plugin `plugin` and its display name `name`.
 	fn command(&self, plugin: &str, name: &str) -> Command {
 		Command {
-			action: format!("plugin.{plugin}.{}", self.id),
-			title:  self.title.clone(),
-			icon:   self.icon.clone(),
-			group:  self.group.as_deref().unwrap_or(name).to_owned(),
+			action:      format!("plugin.{plugin}.{}", self.id),
+			title:       self.title.clone(),
+			description: self.description.clone(),
+			icon:        self.icon.clone(),
+			group:       self
+				.group
+				.as_deref()
+				.filter(|g| !g.is_empty())
+				.unwrap_or(name)
+				.to_owned(),
 		}
 	}
 }
@@ -756,6 +764,7 @@ fn install(
 			let keys = def.get::<Option<Vec<String>>>("keys")?.unwrap_or_default();
 			let row = Def {
 				title: def.get("title")?,
+				description: def.get("description")?,
 				icon,
 				group: def.get("group")?,
 				available: def.get("available")?,

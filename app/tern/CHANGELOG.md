@@ -40,6 +40,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Go SDK: wrap a long transcript in `tern.Memo` so typing in an editor below it stays responsive instead of rebuilding every message
+- Settings › Keyboard lists commands under their plugin or group and lets you search by title, description or ID
 - Rust and TypeScript SDKs: editors take `highlight`, `nowrap`, `topline`, `followCursor`, `gutter` and `virt` for code views with line numbers, inlay hints and their own scrolling
 
 ### Changed
@@ -68,6 +69,7 @@ versions (`src/changelog.rs`).
 - Tern could crash while drawing with OpenGL on Wayland, closing all its windows
 - Pressing F13–F20 did nothing in programs running in the terminal
 - Labels shortened with … could cut off the bottoms of letters such as g, p and q
+- In Settings › Keyboard, plugin shortcuts could look edited before you changed them, and Reset didn't restore the plugin's keys
 - The first column of a Markdown table could show through a dialog or sheet over the conversation
 - Plugin annotation badges on the same line covered each other, leaving only the top one readable and clickable
 - Large pickers in plugin blocks could show placeholder rows that never loaded

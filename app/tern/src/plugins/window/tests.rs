@@ -105,7 +105,7 @@ fn locale_change_updates_lua_and_invalidates_cached_chrome() {
 		local function noop() end
 		local function register(keys)
 			local title = tern.i18n.t("label")
-			tern.command({id = "probe", title = title, keys = keys, run = noop})
+			tern.command({id = "probe", title = title, description = title .. "!", keys = keys, run = noop})
 			tern.files.button({id = "probe", title = title, run = noop})
 		end
 		register({"Alt+1"})
@@ -138,6 +138,7 @@ fn locale_change_updates_lua_and_invalidates_cached_chrome() {
 		assert_eq!(app.plugins.window_title(&win).as_deref(), Some("مرحبا/ar"));
 		assert_eq!(app.plugins.commands().len(), 1);
 		assert_eq!(app.plugins.commands()[0].title, "مرحبا");
+		assert_eq!(app.plugins.commands()[0].description.as_deref(), Some("مرحبا!"));
 		assert_eq!(app.plugins.files_buttons().len(), 1);
 		assert_eq!(app.plugins.files_buttons()[0].title, "مرحبا");
 		let chords = app.plugins.binds().iter().map(|(chord, _)| chord.as_str());

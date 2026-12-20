@@ -614,13 +614,15 @@ pub struct LinkRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Command {
 	/// Its action name, `plugin.<plugin>.<id>`.
-	pub action: String,
+	pub action:      String,
 	/// The row's label.
-	pub title:  String,
+	pub title:       String,
+	/// The command's hint in Settings › Keyboard.
+	pub description: Option<String>,
 	/// Its icon's name (`tern_surface::icons::named`).
-	pub icon:   String,
+	pub icon:        String,
 	/// The group it lists under (default: the plugin's name).
-	pub group:  String,
+	pub group:       String,
 }
 
 /// A segment a plugin's `tern.chrome.status` formatter added; the `status`
