@@ -43,6 +43,7 @@ versions (`src/changelog.rs`).
 - Go SDK: wrap a long transcript in `tern.Memo` so typing in an editor below it stays responsive instead of rebuilding every message
 - Settings › Keyboard lists commands under their plugin or group and lets you search by title, description or ID
 - Rust and TypeScript SDKs: editors take `highlight`, `nowrap`, `topline`, `followCursor`, `gutter` and `virt` for code views with line numbers, inlay hints and their own scrolling
+- Widget cards can show a slider on a row: clicking or dragging it hands the chosen value to the plugin, for things like a player's volume
 
 ### Changed
 

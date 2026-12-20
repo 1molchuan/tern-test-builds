@@ -2130,6 +2130,7 @@ impl Worker {
 			ev.set("widget", action.widget.as_str())?;
 			ev.set("row", action.row.as_str())?;
 			ev.set("act", action.act.as_str())?;
+			ev.set("value", action.value)?;
 			let cx = lua
 				.create_userdata(EffectCx { target: target.clone(), host: Rc::clone(&self.host) })?;
 			Ok::<_, mlua::Error>((Value::Table(ev), cx))

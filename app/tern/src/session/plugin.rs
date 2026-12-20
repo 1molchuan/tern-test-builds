@@ -640,9 +640,20 @@ impl Session {
 		}
 	}
 
-	/// Hands `action`, a click on a button of plugin `plugin`'s widget card,
-	/// to the plugin's host half on host `host` (its daemon, or this
-	/// machine's plugins here).
+	/// Whether host `host`'s plugins hear the value their widget cards'
+	/// sliders were let go at: its daemon is new enough
+	/// ([`crate::daemon::client::Client::runs_widget_sliders`]), or this
+	/// machine's plugins run here.
+	pub fn runs_widget_sliders(&self, host: HostId) -> bool {
+		match self.host(host).and_then(|h| h.link.client.as_ref()) {
+			Some(client) => client.runs_widget_sliders(),
+			None => cfg!(desktop) && host == hosts::LOCAL,
+		}
+	}
+
+	/// Hands `action`, a click on a button of plugin `plugin`'s widget card
+	/// or the value its slider was let go at, to the plugin's host half on
+	/// host `host` (its daemon, or this machine's plugins here).
 	pub fn widget_action(
 		&self,
 		host: HostId,

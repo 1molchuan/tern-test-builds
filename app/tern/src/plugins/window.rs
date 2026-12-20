@@ -1939,6 +1939,7 @@ pub(super) fn widget_action(app: &mut Tern, plugin: &str, action: &widget::Widge
 					ev.set("widget", action.widget.as_str())?;
 					ev.set("row", action.row.as_str())?;
 					ev.set("act", action.act.as_str())?;
+					ev.set("value", action.value)?;
 					Ok(MultiValue::from_vec(vec![Value::Table(ev)]))
 				},
 				|value| Ok(truthy(&value)),

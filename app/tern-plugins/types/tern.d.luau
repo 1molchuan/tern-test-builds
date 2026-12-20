@@ -1724,12 +1724,12 @@ export type WidgetView = {
 
 --- A row of a widget's hover card.
 export type WidgetCardRow = {
-	--- The row's id (1–64 characters): its buttons' `widget_action` events carry it as `row`, and its element
-	--- `data-id`. Required with `actions`.
+	--- The row's id (1–64 characters): its buttons' and its slider's `widget_action` events carry it as `row`,
+	--- and its element `data-id`. Required with `actions` or `slider`.
 	id: string?,
 	--- Label before the text (≤ 200 characters); a heading row's shows quiet at its right.
 	label: string?,
-	--- Its text (≤ 200 characters). Required unless the row has a `chart` or `tabs`.
+	--- Its text (≤ 200 characters). Required unless the row has a `chart`, `tabs` or a `slider`.
 	text: string?,
 	--- Link the text opens as a plugin view's `href` span does (⌘-click, PC Ctrl-click): an http(s) URL with a
 	--- host, a `file:` URL, or a `tern-<plugin>:` URL `tern.route.link` handlers claim.
@@ -1746,6 +1746,9 @@ export type WidgetCardRow = {
 	meter: number?,
 	--- A chart on a line under the label and text.
 	chart: WidgetCardChart?,
+	--- A slider at the row's end (on a line under the text when the row has one): letting it go after a click or
+	--- a drag delivers `widget_action` with `act = "change"` and the step's `value`.
+	slider: WidgetCardSlider?,
 }
 
 --- A button of a widget card's row: a click delivers `widget_action` to the plugin.
@@ -1771,6 +1774,25 @@ export type WidgetCardChart = {
 	max: number?,
 }
 
+--- A slider on a widget card's row, as a view's `slider` element takes its track: a value on `min`..`max`
+--- in `step`s, its text beside the track. A slider over more than 1001 steps leaves the row out.
+export type WidgetCardSlider = {
+	--- The value it shows (put on the nearest step).
+	value: number,
+	--- The track's lowest value (default 0).
+	min: number?,
+	--- The track's highest value (default 100; at least `min`).
+	max: number?,
+	--- How far one step moves it (above 0; default a hundredth of the span's order of magnitude: 1 over 0–100,
+	--- 0.01 over 0–1).
+	step: number?,
+	--- How the value reads: `"number"` (default; the step's decimals, then `unit`), `"percent"` (0.72 reads
+	--- `72%`) or `"duration"` (milliseconds as `1.2 s`).
+	format: ("number" | "percent" | "duration")?,
+	--- Unit after a `"number"` value (≤ 64 characters).
+	unit: string?,
+}
+
 --- A bar of a widget card's chart, or a mark across it.
 export type WidgetCardBar = {
 	value: number,
@@ -1782,15 +1804,17 @@ export type WidgetCardBar = {
 	tone: string?,
 }
 
---- A click on a button of a widget's card (`tern.on("widget_action", …)`): in the half that offers the
---- widget (the window half when both do).
+--- A click on a button of a widget's card, or the value its slider was let go at
+--- (`tern.on("widget_action", …)`): in the half that offers the widget (the window half when both do).
 export type WidgetActionEvent = {
 	--- The widget's id within the plugin.
 	widget: string,
 	--- The row's `id`.
 	row: string,
-	--- The button's `id`.
+	--- The button's `id`; `"change"` for the row's slider.
 	act: string,
+	--- The value the row's slider ended on; nil for a button.
+	value: number?,
 	--- Host only: the key of the window it came from, when known.
 	window: string?,
 	--- Host only: the sending client's connection, when known (see `PaneEvent.client`).
