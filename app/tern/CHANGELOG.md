@@ -16,7 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
-
+- Slow HTTP requests could hold `tern web serve` pre-authentication slots past the 10-second handshake limit
 
 ## 1.0.0
 
