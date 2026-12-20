@@ -8,9 +8,13 @@
 /// threshold to twice the buffer's size, up to 64 MiB, for the whole
 /// process: a driver's shader compiles then leave tens of megabytes on top
 /// of each compiler thread's arena, which [`release_free_heap`] cannot
-/// reach. Setting the threshold, even to its default, keeps it there. Call
-/// it before that work starts. Elsewhere a no-op: those allocators return
-/// free memory on their own.
+/// reach. Setting the threshold, even to its default, keeps it there, and
+/// keeps the mmap threshold at its 128 KiB too: for the rest of the process,
+/// every block of 128 KiB or more that glibc's `malloc` hands out is mapped
+/// and unmapped on its own. That covers C libraries' blocks, and in a binary
+/// without a Rust allocator of its own, Rust's too. Call it before that work
+/// starts. Elsewhere a no-op: those allocators return free memory on their
+/// own.
 #[cfg_attr(
 	not(all(target_os = "linux", target_env = "gnu")),
 	expect(clippy::missing_const_for_fn, reason = "glibc's body calls mallopt")
