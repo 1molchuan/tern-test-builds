@@ -2175,8 +2175,8 @@ enum ListTarget {
 
 struct ListRowData {
 	title:  String,
-	/// Dim parent path shown after a reference's file name; it wraps
-	/// instead of clipping, so same-named files never look alike.
+	/// Dim parent path shown after a reference's file name: just enough
+	/// directories to tell same-named files apart (empty otherwise).
 	dir:    String,
 	meta:   String,
 	target: ListTarget,
