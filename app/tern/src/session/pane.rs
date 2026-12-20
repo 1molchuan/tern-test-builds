@@ -681,19 +681,10 @@ impl Pane {
 	/// A starting agent advertising native submission can draw its field before
 	/// it accepts Return.
 	pub(crate) fn unsendable(&self) -> bool {
-		use stencil_term::surface::{Kind, part};
-		let Some(surfaces) = self.term.as_ref().map(|term| term.screen().surfaces()) else {
-			return false;
-		};
-		let Some(surface) = surfaces.live().filter(|_| surfaces.features().send) else {
-			return false;
-		};
-		let doc = surface.doc();
-		doc.focus().and_then(|id| doc.get(id)).is_some_and(|field| {
-			matches!(field.kind(), Kind::Editor | Kind::Input)
-				&& part::in_prompt_composer(doc, field)
-				&& field.prop("sendable").and_then(serde_json::Value::as_bool) != Some(true)
-		})
+		self
+			.term
+			.as_ref()
+			.is_some_and(|term| term.screen().surfaces().composer_unready())
 	}
 
 	/// Cancels pending submissions and resolves any waiting agent caller.

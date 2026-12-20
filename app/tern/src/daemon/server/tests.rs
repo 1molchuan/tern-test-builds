@@ -5431,7 +5431,9 @@ fn chat_program() {
 	let encoded = STANDARD.encode(session.as_os_str().as_encoded_bytes());
 	let resumed = std::env::var_os("TERN_HIBERNATE_RESUME").is_some();
 	let mut output = std::io::stdout().lock();
-	output.write_all(&chat_surface(40)).unwrap();
+	output
+		.write_all(&std::fs::read("chat.tsp").unwrap())
+		.unwrap();
 	write!(output, "\x1b]1337;SetUserVar=omp_session_file={encoded}\x07").unwrap();
 	output.flush().unwrap();
 	let mut line = String::new();
@@ -5449,6 +5451,7 @@ fn chat_program() {
 fn install_chat(dir: &Path) -> PathBuf {
 	let session = dir.join("session.jsonl");
 	std::fs::write(&session, b"{}\n").unwrap();
+	std::fs::write(dir.join("chat.tsp"), chat_surface(40)).unwrap();
 	std::os::unix::fs::symlink(std::env::current_exe().unwrap(), dir.join("omp")).unwrap();
 	session
 }
@@ -5468,7 +5471,6 @@ fn sleepy_daemon(dir: &Path, command: &str) -> (Wakeup, Daemon, Frames, PathBuf)
 	let store = Store::new(Some(dir.join("daemon.state")));
 	let mut daemon = hibernating(&dir.join("daemon.sock"), store, notes);
 	let session = install_chat(dir);
-	std::fs::write(dir.join("chat.tsp"), chat_surface(40)).unwrap();
 	std::fs::write(
 		dir.join("chat.sh"),
 		format!(
@@ -6241,6 +6243,67 @@ mod hibernation {
 		daemon.begin_hibernate(7).unwrap();
 		settle_sleep(&mut daemon, &wakeup);
 		assert!(daemon.panes[&7].frozen().unwrap().kept_shell.is_none());
+	}
+
+	#[test]
+	fn repeated_wakes_restore_a_draft_only_if_the_program_did_not() {
+		let dir = tempfile::tempdir().unwrap();
+		let command = format!("stty raw -echo; exec {CHAT_PROGRAM}");
+		let (wakeup, mut daemon, _window, _) = sleepy_daemon(dir.path(), &command);
+		let frame = |seq, text: &str, sendable| {
+			let frame = serde_json::json!({"sf":"s1", "s":seq, "ops":[
+				["set", "ed", {"text":text, "sendable":sendable}], ["focus", "ed"]
+			]});
+			format!("\x1b_tsp;f;{frame}\x1b\\")
+		};
+		// On each resume the program first shows an empty, editable prompt.
+		let mut startup = chat_surface(1);
+		startup.extend_from_slice(
+			b"\x1b_tsp;q;{\"q\":\"hello\",\"v\":[1],\"features\":[\"send\"]}\x1b\\",
+		);
+		startup.extend_from_slice(frame(2, "", false).as_bytes());
+		std::fs::write(dir.path().join("chat.tsp"), startup).unwrap();
+		let delivered = dir.path().join("delivered");
+		for restored in ["draft", "draft", "draft", ""] {
+			daemon.begin_hibernate(7).unwrap();
+			settle_sleep(&mut daemon, &wakeup);
+			daemon.wake(7).unwrap();
+			run_until(&mut daemon, &wakeup, &[], |daemon, _| {
+				let Sleep::Waking(w) = &daemon.panes[&7].sleep else {
+					panic!("wake finished before the composer was ready");
+				};
+				w.staging
+					.screen()
+					.user_vars()
+					.iter()
+					.any(|(name, _)| name == "omp_session_file")
+			});
+			daemon.poll_sleepers();
+			let Sleep::Waking(w) = &mut daemon.panes.get_mut(&7).unwrap().sleep else {
+				panic!("wake finished before the composer was ready");
+			};
+			w.staging
+				.screen_mut()
+				.feed(frame(3, restored, true).as_bytes());
+			daemon.poll_sleepers();
+			if restored.is_empty() {
+				// The fallback paste must reach the composer before wake finishes.
+				let Sleep::Waking(w) = &mut daemon.panes.get_mut(&7).unwrap().sleep else {
+					panic!("wake finished before the program echoed the draft");
+				};
+				w.staging
+					.screen_mut()
+					.feed(frame(4, "draft", true).as_bytes());
+			}
+			settle_sleep(&mut daemon, &wakeup);
+			daemon.request(1, Request::Input { pane: 7, bytes: Bytes::from_static(b"!\n") });
+			run_until(&mut daemon, &wakeup, &[], |_, _| {
+				std::fs::read(&delivered).is_ok_and(|bytes| bytes.ends_with(b"!\n"))
+			});
+			let input = std::fs::read_to_string(&delivered).unwrap();
+			std::fs::remove_file(&delivered).unwrap();
+			assert_eq!(input.matches("draft").count(), usize::from(restored.is_empty()), "{input:?}");
+		}
 	}
 
 	#[test]

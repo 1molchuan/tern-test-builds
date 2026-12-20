@@ -996,6 +996,21 @@ impl Surfaces {
 			})
 	}
 
+	/// Whether a program with native submission has focused its prompt but
+	/// isn't ready to take it yet. It may still be loading a saved draft.
+	#[must_use]
+	pub fn composer_unready(&self) -> bool {
+		let Some(surface) = self.live().filter(|_| self.features().send) else {
+			return false;
+		};
+		let doc = surface.doc();
+		doc.focus().and_then(|id| doc.get(id)).is_some_and(|field| {
+			matches!(field.kind(), Kind::Editor | Kind::Input)
+				&& part::in_prompt_composer(doc, field)
+				&& field.prop("sendable").and_then(Value::as_bool) != Some(true)
+		})
+	}
+
 	/// The handle of [`Surfaces::live`].
 	#[must_use]
 	pub fn live_id(&self) -> Option<SurfaceId> {

@@ -2209,10 +2209,8 @@ impl Daemon {
 			return;
 		}
 		if meta.has_surface {
-			let Some(surface) = w
-				.staging
-				.screen()
-				.surfaces()
+			let surfaces = w.staging.screen().surfaces();
+			let Some(surface) = surfaces
 				.live()
 				.filter(|s| s.seq() >= 1 && (!meta.has_dock || s.doc().get("dock").is_some()))
 			else {
@@ -2225,6 +2223,14 @@ impl Daemon {
 				&& let Some(draft) = surface.composer_draft()
 			{
 				if draft.focused && draft.text.is_empty() && !w.redrafting {
+					// A starting agent can prepend its own saved draft to early
+					// input. Give it frame credit while no window draws staging.
+					if surfaces.composer_unready() {
+						let (key, seq) = (surface.key(), surface.seq());
+						w.staging
+							.respond(|screen| screen.surface_rendered(key, seq));
+						return;
+					}
 					w.redrafting = true;
 					w.staging.paste(text, Vec::new());
 					return;
