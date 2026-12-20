@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
+- Turning off Agents tray now hides the cards and dots in an open chat even when another window still shows them
 
 
 ## 1.0.0
