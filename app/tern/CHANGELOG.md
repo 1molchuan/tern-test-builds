@@ -13,10 +13,13 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- With New tabs start in set to Current directory, an empty session opens its next tab in the last terminal’s folder
+
 ### Fixed
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
-
 
 ## 1.0.0
 
