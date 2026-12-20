@@ -2139,6 +2139,7 @@ impl<'a> Emitter<'a> {
 				radii:   gfx::Radii::ZERO,
 				widths:  gfx::Insets::ZERO,
 				padding: gfx::Insets::ZERO,
+				lines:   None,
 			};
 			background::paint_background(self, source, &doc.node(source).style.computed, &canvas);
 		}
