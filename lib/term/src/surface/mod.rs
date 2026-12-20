@@ -867,6 +867,8 @@ pub struct SurfaceBlind {
 	pub inline: bool,
 	/// A held key reported to the field listing it (feature `hold`).
 	pub hold:   bool,
+	/// An `md`'s claimed links acting for the program (feature `links`).
+	pub links:  bool,
 }
 
 /// The program name and version a host announces to its children

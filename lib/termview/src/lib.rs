@@ -689,9 +689,14 @@ pub struct GridMenu {
 /// with an `href`), `a[href]` (markdown links) or `.ilink[data-go]` (a
 /// markdown link to a workspace document, `docs/a.md`: a path) or
 /// `code.md-loc[data-go]` (a file location chip: a path and `#L12`). Surfaces
-/// open it on ⌘-click; the context menu offers it ([`GridMenu::link`]).
+/// open it on ⌘-click; the context menu offers it ([`GridMenu::link`]). A
+/// link its program claims (`a[data-claimed]`, acting for the program) is
+/// none: the host neither opens nor offers it.
 pub fn link_at(ui: &Document, node: NodeId) -> Option<String> {
 	let el = ui.closest(node, "[data-href],a[href],.ilink[data-go],code.md-loc[data-go]")?;
+	if ui.attr(el, "data-claimed").is_some() {
+		return None;
+	}
 	ui.attr(el, "data-href")
 		.or_else(|| ui.attr(el, "href"))
 		.or_else(|| ui.attr(el, "data-go"))?

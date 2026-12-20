@@ -1684,6 +1684,10 @@
 	.sf-region .md a:hover {
 		text-decoration-color: var(--sf-link);
 	}
+	/* a link the program claims acts in place rather than leaving */
+	.sf-region .md a[data-claimed] {
+		--sf-link: var(--tk-link-claimed, var(--omp-mdLink, var(--accent-ink)));
+	}
 	.sf-region .md :not(pre) > code {
 		color: var(--omp-mdCode, var(--t1));
 	}
