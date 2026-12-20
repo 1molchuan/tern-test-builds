@@ -325,16 +325,20 @@ impl Runner {
 			let queue = Arc::downgrade(&self.queue);
 			let root = path.clone();
 			// Attach before reading: edits during status request one more pass.
-			tree.watch = RepoWatch::worktree(&path, Duration::from_millis(150), move || {
-				if let Some(queue) = queue.upgrade() {
-					let mut pending = queue.pending.lock();
-					if !pending.linked.contains(&root) {
-						pending.linked.push_back(root.clone());
-						queue.ready.notify_one();
-					}
-				}
-			})
-			.ok();
+			// The watch matches the OS's real paths; the listed root may not be one.
+			tree.watch = std::fs::canonicalize(&path)
+				.and_then(|real| {
+					RepoWatch::worktree(&real, Duration::from_millis(150), move || {
+						if let Some(queue) = queue.upgrade() {
+							let mut pending = queue.pending.lock();
+							if !pending.linked.contains(&root) {
+								pending.linked.push_back(root.clone());
+								queue.ready.notify_one();
+							}
+						}
+					})
+				})
+				.ok();
 		}
 		let changes = read::changes_in(&self.repo, &path);
 		if changes != tree.changes {
