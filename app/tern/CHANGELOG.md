@@ -57,6 +57,9 @@ versions (`src/changelog.rs`).
 - Tern could crash seconds after opening on Android phones with an ARM Mali GPU, such as the Pixel 8 Pro
 - Turning off Agents tray now hides the cards and dots in an open chat even when another window still shows them
 
+#### omp & agent chats
+
+- In Work Tape, the `+` button moved out from under the pointer after the first click
 
 ## 1.0.0
 
