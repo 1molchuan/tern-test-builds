@@ -309,8 +309,9 @@ impl Canvas {
 	/// A whole, pixel-aligned raster needs no geometric edge coverage. Keep
 	/// fractional transforms, masks, rounded clips and MSAA on the general path.
 	pub(super) fn blit_comp(&self, surf: &Surf, c: &Comp) -> bool {
+		// Unmasked layer or a linearly sampled image, respectively.
 		if c.params[1] != 0.0
-			|| c.params[3] != 0.0
+			|| !matches!(c.params[3], 0.0 | -1.0)
 			|| self.bufs.globals[surf.globals as usize / SLOT as usize].edge != 1.0
 		{
 			return false;

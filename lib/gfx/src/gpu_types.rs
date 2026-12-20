@@ -144,15 +144,17 @@ pub struct Comp {
 	/// Coverage shape (local); `w <= 0` means none.
 	pub shape:  Rect,
 	/// Shape radii tl.xy, tr.xy, round (or a shape-set sample index and
-	/// clip: superellipse corners take that form).
+	/// clip: superellipse corners take that form). Standalone images instead
+	/// store the two device-pixel steps in original image texels.
 	pub sr0:    [f32; 4],
-	/// Shape radii br.xy, bl.xy.
+	/// Shape radii br.xy, bl.xy. For standalone images: the surface origin
+	/// and the guarded tile origin, both in original image texels.
 	pub sr1:    [f32; 4],
 	/// Mask geometry (local): linear `x0 y0 x1 y1` or radial `cx cy rx ry`.
 	pub mask:   [f32; 4],
 	/// Opacity, mode, bitcast u32 clip data index (`NONE` if absent), mask kind
-	/// (0 none, 1 linear, 2 radial, 3 conic) or the negative of a standalone
-	/// image's sampling mode.
+	/// (0 none, 1 linear, 2 radial, 3 conic) or `-1 - sampling` for standalone
+	/// images, including linear sampling (0).
 	pub params: [f32; 4],
 	/// Used-extent / texture-size ratio (xy), mask stop data index, mask stop
 	/// count.

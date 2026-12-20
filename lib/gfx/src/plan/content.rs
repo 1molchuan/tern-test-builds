@@ -315,9 +315,16 @@ impl Canvas {
 			} else {
 				Mipmaps::None
 			};
-			let sampling = -crate::image::shader_sampling(original.sampling);
-			let inverse = transform.inverse().matrix2;
+			let sampling = -1.0 - crate::image::shader_sampling(original.sampling);
+			let inverse = transform.matrix2.inverse();
 			let fringe = inverse.x_axis.length().max(inverse.y_axis.length()) / surf.scale;
+			// One device-pixel to image-texel map for every tile. Interpolating
+			// from each quad's snapped vertices gives different sample positions
+			// on opposite sides of a seam, particularly under rotation.
+			let density = Vec2::new(width as f32 / bounds.w, height as f32 / bounds.h);
+			let origin = (inverse * (surf.origin - transform.translation) - bounds.origin()) * density;
+			let dx = inverse.x_axis * density / surf.scale;
+			let dy = inverse.y_axis * density / surf.scale;
 			let (guard, stride) = image_tiles(sh.max_dim);
 			// Source-local start and length of texels `[t0, t1)` of `size` along
 			// an axis; the image's own ends land exactly on its bounds.
@@ -332,6 +339,7 @@ impl Canvas {
 						continue;
 					}
 					let rect = [x0, y0, x1 - x0, y1 - y0].map(i64::from);
+					let [tx0, ty0] = [x0, y0].map(|t| t.saturating_sub(guard));
 					// Intrinsic texels serve every drawing scale.
 					let cached = sh.deferred_rasters.get_mut(&id).and_then(|cache| {
 						cache
@@ -343,7 +351,6 @@ impl Canvas {
 						entry.used = sh.frame;
 						(entry.image, entry.bounds)
 					} else {
-						let [tx0, ty0] = [x0, y0].map(|t| t.saturating_sub(guard));
 						let [tx1, ty1] = [(x1 + guard).min(width), (y1 + guard).min(height)];
 						let (sx, sw) = span(bounds.x, bounds.w, width, tx0, tx1);
 						let (sy, sh_) = span(bounds.y, bounds.h, height, ty0, ty1);
@@ -385,8 +392,8 @@ impl Canvas {
 						quad: Rect::new(qx - left, qy - top, qw + left + right, qh + top + bottom),
 						src,
 						shape: Rect::default(),
-						sr0: [0.0; 4],
-						sr1: [0.0; 4],
+						sr0: [dx.x, dx.y, dy.x, dy.y],
+						sr1: [origin.x, origin.y, tx0 as f32, ty0 as f32],
 						mask: [0.0; 4],
 						params: [1.0, 0.0, surf.packed_clip(), sampling],
 						extra: [1.0, 1.0, 0.0, 0.0],

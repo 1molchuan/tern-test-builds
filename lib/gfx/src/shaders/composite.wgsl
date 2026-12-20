@@ -134,6 +134,20 @@ fn comp_source_cov(p: vec2f, rect: vec4f, dx: vec2f, dy: vec2f) -> f32 {
 	return edge_cov(length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0));
 }
 
+fn comp_color(in: COut, c: Comp, backdrop: bool) -> vec4f {
+	// Standalone images share one affine map across all their quads. Use
+	// the pixel center for texture sampling even when coverage is per sample.
+	if c.params.w < 0.0 {
+		let pixel = floor(in.pos.xy) + vec2f(0.5) - g.viewport;
+		let texel = c.sr1.xy + c.sr0.xy * pixel.x + c.sr0.zw * pixel.y;
+		let step = 1.0 / vec2f(textureDimensions(tex));
+		let uv = (texel - c.sr1.zw) * step;
+		return sample_image(uv, -1.0 - c.params.w, c.sr0.xy * step, c.sr0.zw * step);
+	}
+	let p = select(in.local, in.pos.xy - g.viewport, backdrop);
+	return textureSampleLevel(tex, lin, (p - c.src.xy) * (c.extra.xy / c.src.zw), 0.0);
+}
+
 fn shade_comp(in: COut, c: Comp) -> vec4f {
 	let lp = in.local;
 	let ep = in.edge;
@@ -141,19 +155,18 @@ fn shade_comp(in: COut, c: Comp) -> vec4f {
 	let dx = dpdx(lp);
 	let dy = dpdy(lp);
 	let px = max(max(length(dx), length(dy)), 1e-6);
-	let uv_step = c.extra.xy / c.src.zw;
 	// 0 layer, 1 backdrop, 2 destination-in, 3 backdrop punch. Values
 	// from 4 on specify the blend function for the ordinary layer source.
 	let raw = u32(c.params.y + 0.5);
 	let mode = select(raw, 0u, raw >= 4u);
+	let backdrop = mode == 1u || mode == 3u;
+	let color = comp_color(in, c, backdrop);
 	// A layer without shape or mask takes one branch: in a shader this short,
 	// every branch and unused operation on the general path costs
 	// measurably. Where `SHAPE_CLIPS` is on, `clip_cov` would inline path
 	// and shape coverage a second time (a larger shader, slower for every
 	// composite), so clipped layers take the general path there.
 	if mode == 0u && c.shape.z == 0.0 && c.params.w < 0.5 && (!SHAPE_CLIPS || bitcast<u32>(c.params.z) == NONE) {
-		let uv = (lp - c.src.xy) * uv_step;
-		let color = sample_image(uv, -c.params.w, dx * uv_step, dy * uv_step);
 		var cov = comp_source_cov(ep, c.src, dx, dy);
 		if !SHAPE_CLIPS && bitcast<u32>(c.params.z) != NONE {
 			cov *= clip_cov(bitcast<u32>(c.params.z), g.origin + in.dev.xy / in.dev.z / g.scale);
@@ -161,9 +174,6 @@ fn shade_comp(in: COut, c: Comp) -> vec4f {
 		return color * (c.params.x * cov);
 	}
 	// Backdrops are read at the device pixel, without source edges.
-	let backdrop = mode == 1u || mode == 3u;
-	let uv = (select(lp, in.pos.xy - g.viewport, backdrop) - c.src.xy) * uv_step;
-	let color = sample_image(uv, -c.params.w, dx * uv_step, dy * uv_step);
 	// Destination-in must act on transparent mask pixels, but outside the
 	// group's raster footprint or the parent's clip its neutral factor is
 	// one, not zero. The raster footprint includes fractional geometry-edge
