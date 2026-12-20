@@ -57,6 +57,7 @@ versions (`src/changelog.rs`).
 - Split animations (equalizing panes, moving focus, plugin resizes) could stutter when a widened pane had a long scrollback
 - Sending large files to a remote `kitten transfer` used far more CPU than needed
 - The Git graph could miss uncommitted changes in linked worktrees, keep showing them after they were undone, or skip them past 16 worktrees
+- Full-width command output in a lens's Raw view (such as `bat` frames) could wrap its last column onto the next line
 
 #### omp & agent chats
 
