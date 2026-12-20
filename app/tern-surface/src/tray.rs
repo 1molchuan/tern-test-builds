@@ -1698,15 +1698,16 @@ fn mount_dots(cx: &mut Cx<'_>, id: &str) -> (NodeId, NodeId) {
 			.as_ref()
 			.is_some_and(|d| ui.inclusive_ancestors(ev.target).any(|a| a == d.more));
 		let dot = dot_at(ui, t, ev.target);
-		if !more && dot.is_none() {
-			return;
-		}
 		// The `+N` and a dot bring the cards in, as ←← does (a dot's item
 		// selected); without room for cards a dot opens its item.
-		if t.room == Tier::Dots && !more {
-			let ask = dot.map(|i| Ask::Open(t.cards[i].r#ref.clone()));
-			send(st, &key, ask.into_iter().collect());
-			return;
+		if !more {
+			let Some(i) = dot else { return };
+			if t.room == Tier::Dots {
+				let asks = vec![Ask::Open(t.cards[i].r#ref.clone())];
+				opening(st, ui, &key, &asks);
+				send(st, &key, asks);
+				return;
+			}
 		}
 		if open_cards(ui, t, dot) {
 			st.refit.push(key.clone());
@@ -3038,12 +3039,26 @@ fn set_tier(ui: &mut UiDocument, t: &mut Tray, tier: Tier) {
 	ui.wake_at(now);
 }
 
+/// The row owned the keyboard before a dock update. Keep its way back to
+/// the composer even if switching agents replaces the whole row.
+pub(crate) struct Keyboard {
+	restore: Option<NodeId>,
+}
+
+/// Capture ownership only while the user is still navigating the tray.
+pub(crate) fn keyboard(st: &State, ui: &UiDocument) -> Option<Keyboard> {
+	let tray = tray_of(st)?;
+	tray
+		.focused(ui)
+		.then_some(Keyboard { restore: tray.restore })
+}
+
 /// After the regions drew: joins the status row before a showing tray to
 /// it as its header.
 ///
 /// Hooks the header's hover too, and marks a tray that something other
 /// than the composer follows. True when the DOM changed.
-pub fn sync(cx: &mut Cx<'_>) -> bool {
+pub(crate) fn sync(cx: &mut Cx<'_>, keyboard: Option<Keyboard>) -> bool {
 	let doc = cx.doc();
 	let tray = doc
 		.get("dock")
@@ -3127,6 +3142,17 @@ pub fn sync(cx: &mut Cx<'_>) -> bool {
 	}
 	changed |= hid != cx.ui.has_class(dock, "sf-tray-viewed");
 	let shown = !cx.ui.has_class(el, "sf-hidden") && !cx.ui.has_class(el, "empty");
+	// A replacement strip inherits the old one's keys, but never takes
+	// them back from the composer or a sheet that already has focus.
+	if let Some(keyboard) = keyboard
+		&& cx.ui.focused().is_none()
+		&& shown
+		&& !cx.env.phone
+		&& let Some(t) = tray_mut(cx.st, &id)
+	{
+		enter(cx.ui, t);
+		t.restore = keyboard.restore;
+	}
 	// A tray that stops showing has no box to fit: the line comes back here.
 	if !shown || cx.env.phone {
 		changed |= unride(cx.ui, dock);

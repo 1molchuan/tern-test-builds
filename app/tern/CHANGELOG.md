@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- In omp, the first character typed after switching agents could fail to reach the composer before the next frame
 - Switching between omp agents could briefly show older messages before jumping to the latest reply
 - When splitting a chat pane, messages could lag behind the moving composer
 - When scrolling back in a chat, blurred messages faded out too soon beside the composer
@@ -29,13 +30,14 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - **No more waitlist**: anyone can install Tern and update it on their computer or a remote host without a Stencil account
-- In long chats, messages fade out just above the composer instead of blurring behind it
+- When scrolling back in a chat, messages blur gently behind the status and tasks above the composer so both stay readable
 - The Files pane keeps the folder icon in view and fits more of the current path below it
 
 ### Fixed
 
 - Large workspaces could freeze when switching tabs, closing panes, reconnecting to hosts, or changing the font, zoom or theme
 - Scrolling back through long chats could stutter
+- In omp, pressing ←← on an empty draft could fail to reopen the agents tray after switching to a subagent
 - Copying or pasting could freeze Tern if another app stopped responding
 - Task Manager and large boards could fail to open on busy computers
 - Plugins could slow down Tern or use too much memory when many panes were active

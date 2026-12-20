@@ -82,6 +82,24 @@
 		border-radius: 18px 18px 6px 18px;
 		background: var(--fill-3);
 	}
+	/* Keep the bubble sized to the prompt, even for one-word messages.
+	   The reaction sits below its trailing corner, above the hover tools. */
+	:scope
+		.sf-card[data-role='omp.user']
+		> .sf-card-body:has(> .sf-row[data-role='omp.user.badges'] > [data-role='omp.reaction']) {
+		--reaction-space: calc(var(--sf-reaction-height) + 4px);
+		margin-bottom: var(--reaction-space);
+		> .sf-row[data-role='omp.user.badges'] {
+			position: absolute;
+			top: calc(100% + 4px);
+			right: 0;
+		}
+		> .sf-row[data-role='omp.user.tools'] {
+			top: calc(100% + var(--reaction-space));
+			right: 0;
+			left: auto;
+		}
+	}
 	:scope .sf-card[data-role='omp.user'] .sf-md {
 		gap: 8px;
 	}
@@ -751,7 +769,9 @@
 			box-shadow 0s,
 			scale 0.3s var(--out);
 	}
-	:scope .sf-tool-body .sf-row:is([data-role='omp.tool.file'], [data-role='omp.tool.chip']):active {
+	:scope
+		.sf-tool-body
+		.sf-row:is([data-role='omp.tool.file'], [data-role='omp.tool.chip']):active {
 		box-shadow: inset 0 0 0 1px var(--l4);
 		scale: 0.97;
 		transition: scale 0.1s var(--out);

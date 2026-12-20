@@ -624,6 +624,17 @@ export function fresh(dir: string) {
    mkdirSync(dir, { recursive: true });
 }
 
+/** Runs git in `cwd` as a fixed identity at a fixed time: a checkout rebuilt with it has every run's hashes. */
+export function git(cwd: string, ...command: string[]) {
+   const config = ['user.name=Demo', 'user.email=demo@example.invalid', 'commit.gpgsign=false', 'init.defaultBranch=main'];
+   const date = '2026-09-28T12:00:00Z';
+   const run = Bun.spawnSync(['git', ...config.flatMap(c => ['-c', c]), ...command], {
+      cwd,
+      env: { PATH: process.env.PATH ?? '', HOME: cwd, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+   });
+   if (run.exitCode !== 0) throw new Error(`git ${command.join(' ')}: ${run.stderr.toString()}`);
+}
+
 /**
  * Copies the blobs session file `text` names (`blob:sha256:<hex>`: images kept out of the
  * session) from the user's omp blob store into `home`'s, so the resumed transcript shows them

@@ -541,6 +541,9 @@ fn a_dot_brings_the_cards_in_on_its_item_or_without_room_opens_it() {
 	p.click(dot);
 	p.sync();
 	assert_eq!(events(&mut p), [act("tray.open", "c")]);
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
+	key(&mut p, Key::Left);
+	assert_eq!(selected(&p).as_deref(), Some("b"));
 }
 
 /// Lets `ms` of the document clock pass, ticking the tray.
@@ -1414,6 +1417,30 @@ fn the_row_keeps_the_navigation_keys_and_gives_the_keyboard_back_on_down_and_tab
 	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
 	shifted(&mut p, Key::Tab);
 	assert_eq!(p.app.ui.focused(), editor, "and ⇧Tab");
+}
+
+#[test]
+fn switching_agents_keeps_the_keyboard_when_the_program_replaces_the_tray() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	let editor = p.app.ui.focused();
+	bump(&mut p, 1);
+	key(&mut p, Key::Right);
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "b")]);
+	p.frame(json!([
+		["del", "tray"],
+		["add", "next", "dock", "g", {"id": "next", "k": "col", "p": {"role": "omp.tray"},
+			"c": [card("first", "running"), card("second", "running")]}],
+	]));
+	p.sync();
+	view(&mut p, "second", &[]);
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
+	key(&mut p, Key::Left);
+	assert_eq!(key(&mut p, Key::Enter), [
+		json!({"ev": "action", "id": "next", "act": "tray.open", "value": "first", "sf": "s1"})
+	]);
+	key(&mut p, Key::Down);
+	assert_eq!(p.app.ui.focused(), editor);
 }
 
 #[test]

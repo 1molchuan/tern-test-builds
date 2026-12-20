@@ -2960,7 +2960,6 @@ fn enter_tray(app: &mut Tern) -> bool {
 struct TrayKeys {
 	taps:       LeftTaps,
 	focus:      Option<NodeId>,
-	tray_grid:  Option<GridHandle>,
 	echo_until: Option<f64>,
 }
 
@@ -2969,14 +2968,11 @@ pub(super) fn sync_tray_keys(app: &mut Tern) {
 	let pane = app.session.focus_id();
 	let views = pane.and_then(|id| app.stage.surfaces(id));
 	let in_tray = views.is_some_and(|v| v.tray_focused(&app.ui));
-	let tray_grid = pane
-		.filter(|_| in_tray)
-		.and_then(|id| app.stage.grid_handle(id));
 	let echo_until = views
 		.filter(|v| !in_tray && !v.look_open())
 		.and_then(Views::escape_echo_until);
 	let body = app.ui.body();
-	let state = TrayKeys { focus, tray_grid, echo_until, ..TrayKeys::default() };
+	let state = TrayKeys { focus, echo_until, ..TrayKeys::default() };
 	if let Some(keys) = app.ui.state_mut::<TrayKeys>(body) {
 		*keys = TrayKeys { taps: keys.taps, ..state };
 	} else {
@@ -3139,13 +3135,22 @@ pub(super) fn tray_key(doc: &mut Document, ev: &mut stencil_ui::Event) -> bool {
 	let (Some(press), Some(tray)) = (ev.key_press(), doc.focused()) else {
 		return false;
 	};
-	let Some(grid) = doc
-		.state::<TrayKeys>(doc.body())
-		.filter(|keys| keys.focus == Some(tray))
-		.and_then(|keys| keys.tray_grid)
-	else {
+	// An agent can open and the user can start typing before the next
+	// keymap publication. Route the first character from the live widget.
+	let Some(grid) = super::owning_grid(doc, tray) else {
 		return false;
 	};
+	if !grid
+		.with(doc, |grid, ui, term| {
+			!grid.focused(ui)
+				&& term
+					.and_then(|term| term.screen().surfaces().live())
+					.is_some_and(|live| View::forwards_keys(ui, grid.root(), live))
+		})
+		.unwrap_or(false)
+	{
+		return false;
+	}
 	grid.focus(doc);
 	stencil_termview::keydown(doc, grid.root(), ev);
 	if ev.is_stopped() || ev.is_prevented() {

@@ -1106,7 +1106,10 @@ fn tsp(verb: &str, body: serde_json::Value) -> String {
 
 /// Puts a program in pane `id` of `s`: the test plays its output into the
 /// inbox returned, with what the window writes to the program.
-fn heard_pane(s: &mut Session, id: u64) -> (stencil_term::Inbox, Arc<parking_lot::Mutex<Vec<u8>>>) {
+pub(crate) fn heard_pane(
+	s: &mut Session,
+	id: u64,
+) -> (stencil_term::Inbox, Arc<parking_lot::Mutex<Vec<u8>>>) {
 	let inbox = stencil_term::Inbox::new();
 	let screen = stencil_term::Screen::with_config(
 		80,

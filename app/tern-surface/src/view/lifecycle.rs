@@ -488,6 +488,7 @@ impl View {
 		let doc = surface.doc();
 		let force = cx.st.look.force;
 		cx.st.walk.pass += 1;
+		let mut tray_keys = None;
 		for (i, region) in ["main", "dock", "layer"].into_iter().enumerate() {
 			let el = cx.st.regions[i];
 			let stale = match (doc.get(region), cx.st.nodes.get(region)) {
@@ -500,6 +501,9 @@ impl View {
 					&& (reflow || cx.st.transcript.blocks.unfolded || cx.st.transcript.blocks.regroup)
 					&& doc.get(region).is_some())
 			{
+				if i == 1 {
+					tray_keys = crate::tray::keyboard(cx.st, cx.ui);
+				}
 				changed |= sync_region(&mut cx, region, el, reflow);
 				if i == 1 {
 					kinds::forms_phone::sync(&mut cx);
@@ -550,7 +554,7 @@ impl View {
 		// calls for themselves: what they say changes far more often than
 		// what the bar holds.
 		changed |= sync_caption(&mut cx);
-		let mut decos = crate::tray::sync(&mut cx);
+		let mut decos = crate::tray::sync(&mut cx, tray_keys);
 		crate::agents::sync(&mut cx);
 		decos |= sync_brand(&mut cx);
 		decos |= sync_attach(&mut cx);

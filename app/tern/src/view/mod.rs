@@ -1534,12 +1534,16 @@ struct GridOwner {
 	grid: GridHandle,
 }
 
+/// The grid containing a key target, including its surface widgets.
+fn owning_grid(doc: &Document, node: NodeId) -> Option<GridHandle> {
+	doc.ancestors(node)
+		.find_map(|n| doc.state::<GridOwner>(n).map(|owner| owner.grid))
+}
+
 /// The grid whose input `node` is: the focused grid when `node` has the
 /// keys.
 fn input_grid(doc: &Document, node: NodeId) -> Option<GridHandle> {
-	let &GridOwner { grid, .. } = doc
-		.ancestors(node)
-		.find_map(|n| doc.state::<GridOwner>(n))?;
+	let grid = owning_grid(doc, node)?;
 	grid
 		.get(doc)
 		.is_some_and(|g| g.input() == node)

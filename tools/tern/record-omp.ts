@@ -20,7 +20,7 @@
 // --omp is the omp command line run in the pane (default `omp`, which must be the pi checkout).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { copyBlobs, fresh, quote, type Recipe, record, type Rig, ROOT, type Run, SCRATCH, type Script, TERN_DIR } from './omp-rig';
+import { copyBlobs, fresh, git, quote, type Recipe, record, type Rig, ROOT, type Run, SCRATCH, type Script, TERN_DIR } from './omp-rig';
 
 const FIXTURES = join(TERN_DIR, 'goldens', 'fixtures');
 
@@ -43,17 +43,6 @@ function writeTree(dir: string, files: Record<string, string>) {
       mkdirSync(join(dir, path, '..'), { recursive: true });
       writeFileSync(join(dir, path), files[path] ?? '');
    }
-}
-
-/** Runs git in `cwd` as a fixed identity at a fixed time. */
-function git(cwd: string, ...command: string[]) {
-   const config = ['user.name=Demo', 'user.email=demo@example.invalid', 'commit.gpgsign=false', 'init.defaultBranch=main'];
-   const date = '2026-09-28T12:00:00Z';
-   const run = Bun.spawnSync(['git', ...config.flatMap(c => ['-c', c]), ...command], {
-      cwd,
-      env: { PATH: process.env.PATH ?? '', HOME: cwd, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
-   });
-   if (run.exitCode !== 0) throw new Error(`git ${command.join(' ')}: ${run.stderr.toString()}`);
 }
 
 // ---------------------------------------------------------------------------------------------

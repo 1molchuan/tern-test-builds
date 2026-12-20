@@ -150,7 +150,6 @@
 	}
 }
 
-
 /* ---------- the work fold (crate::fold, Tern's "Fold tool calls"): "Worked for 12.3s ›" heads a
    run of tool calls and thoughts read one line per step (icon · intent, the command and time on
    hover). A run the agent still works on shows its last step whole (.sf-work-now) under the lines
@@ -167,7 +166,9 @@
 	}
 	/* Commentary leads straight into its work, whether the head follows the reply or starts
 	   inside it. A finished turn with a hover footer keeps its clearance. */
-	:scope > .sf-col[data-role^='omp.assistant']:not(:has(> [data-role='omp.turn.usage'])) + .sf-work-head,
+	:scope
+		> .sf-col[data-role^='omp.assistant']:not(:has(> [data-role='omp.turn.usage']))
+		+ .sf-work-head,
 	:scope > [data-role^='omp.assistant'] > .sf-md + .sf-work-head,
 	:scope > * > .sf-deco + .sf-work:not(.sf-folded) {
 		margin-top: calc(0px - var(--sf-work-gap));
@@ -640,7 +641,6 @@
 	}
 }
 
-
 /* ---------- hover footers: a finished turn's usage under the answer
    (`⧉ · 12.4s · 19K tok · $0.02 this turn`, selectable like any meta value) and a user
    message's actions (`⧉ ⏪ · 09:45 PM`, chrome: nothing in it selects). One quiet mono line
@@ -955,14 +955,45 @@
 			font: 11px/14px var(--sans);
 		}
 	}
-	[data-role='omp.user.badges'] {
-		margin-top: -2px;
+	.sf-card[data-role^='omp.user'] {
+		--sf-reaction-height: 26px;
 	}
-	/* the assistant's reaction is one emoji: sized to read as a picture, not an 11px label glyph */
+	.sf-row[data-role='omp.user.badges'] {
+		gap: 6px;
+		align-items: center;
+		/* The delivery status is a label, not a second reaction. */
+		> .sf-badge:not([data-role='omp.reaction']) {
+			padding: 0;
+			background: none;
+			box-shadow: none;
+			color: var(--t3);
+		}
+	}
+	/* Spine and Console start each turn at the left text edge. */
+	:scope:is(.sf-chat-spine, .sf-chat-console)
+		.sf-row[data-role='omp.user.badges']:has(> [data-role='omp.reaction']) {
+		justify-content: flex-start;
+		> [data-role='omp.reaction'] {
+			order: -1;
+		}
+	}
+	/* Each omp.reaction is one assistant's reaction, not part of the prompt. */
 	.sf-badge[data-role='omp.reaction'] {
-		height: 22px;
-		padding: 0 6px;
-		font-size: 15px;
+		height: var(--sf-reaction-height);
+		padding: 0 8px;
+		gap: 5px;
+		border-radius: 7px;
+		background: var(--fill-2);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		color: var(--t2);
+		font: 16px/1 var(--sans);
+		user-select: none;
+		&::after {
+			content: '1';
+			font: 500 12px/1 var(--sans);
+			font-variant-numeric: tabular-nums;
+			text-box: trim-both cap alphabetic;
+		}
 	}
 	.sf-card[data-role='omp.user.synthetic'] {
 		background: transparent;
@@ -1081,7 +1112,10 @@
 		> .sf-section-body:has(> .sf-rail) {
 		display: flex;
 	}
-	:scope > .sf-work-inline .sf-section[data-role='omp.thinking'] > .sf-section-body:has(> .sf-rail),
+	:scope
+		> .sf-work-inline
+		.sf-section[data-role='omp.thinking']
+		> .sf-section-body:has(> .sf-rail),
 	:scope
 		> *
 		> .sf-section.sf-work-inline[data-role='omp.thinking']
@@ -1492,7 +1526,6 @@
 	}
 }
 
-
 /* a thought's Copy (crate::thoughts::copy_button): the turn footer's 24px button over the
    thought's top-right corner, on its head's line or its first, folded or not. It fades in while
    the thought is hovered and lingers half a second after, as the footers do, taking the pointer
@@ -1603,7 +1636,8 @@
 	/* a filled symbol: the tone as a disc under a white glyph, the one colored thing on a neutral
 	   frame (the error frame's icon, an advisor head's severity) */
 	.sf-card[data-role='omp.error'] > .sf-card-head .sf-card-ic,
-	.sf-row[data-role='omp.advisor.head'] > .sf-icon:is([data-tone='error'], [data-tone='warning'], [data-tone='info']) {
+	.sf-row[data-role='omp.advisor.head']
+		> .sf-icon:is([data-tone='error'], [data-tone='warning'], [data-tone='info']) {
 		border-radius: 50%;
 		color: #fff;
 		/* dark enough for the white glyph, whatever the theme's tone */
@@ -2772,12 +2806,7 @@
 			[data-role='omp.swipe.gone']
 		):not(:has(> [data-role='omp.swipe.media'])) {
 		background:
-			radial-gradient(
-				120% 80% at 0% 0%,
-				var(--accent-tint),
-				transparent 70%
-			),
-			var(--bg-4);
+			radial-gradient(120% 80% at 0% 0%, var(--accent-tint), transparent 70%), var(--bg-4);
 		> .sf-col[data-role='omp.swipe.copy'] {
 			flex: 1 1 auto;
 			justify-content: center;
@@ -2870,12 +2899,7 @@
 		border-radius: var(--swipe-r);
 		text-align: center;
 		background:
-			radial-gradient(
-				90% 70% at 50% 0%,
-				var(--accent-tint-strong),
-				transparent 72%
-			),
-			var(--bg-4);
+			radial-gradient(90% 70% at 50% 0%, var(--accent-tint-strong), transparent 72%), var(--bg-4);
 		box-shadow:
 			0 0 0 1px var(--accent-border),
 			0 14px 32px -12px var(--accent-ring);
@@ -3330,7 +3354,6 @@
 		stop-color: var(--t1);
 	}
 }
-
 
 /* ---------- the rewind page (esc esc): omp's replayed transcript as a screen surface (`o` role omp.rewind),
    read like the live one. The item Enter continues from (a prompt, a thought, a tool call, a reply's text) is

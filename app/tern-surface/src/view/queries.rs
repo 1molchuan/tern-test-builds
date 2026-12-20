@@ -365,6 +365,16 @@ impl View {
 		kinds::work::thread_focused(&self.st.borrow(), ui)
 	}
 
+	/// Whether an unhandled key belongs to the live grid's composer rather
+	/// than a widget in another view or an unrelated text field.
+	pub fn forwards_keys(ui: &stencil_ui::Document, grid: NodeId, live: &Surface) -> bool {
+		let Some(state) = Self::grid_state(ui, grid, live) else {
+			return false;
+		};
+		let st = state.borrow();
+		crate::tray::focused(&st, ui) || kinds::work::thread_focused(&st, ui)
+	}
+
 	/// Resolve ←← at the grid receiving the key. Focus can return to the
 	/// composer between two events without an intervening frame.
 	pub fn double_left(

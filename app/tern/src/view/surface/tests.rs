@@ -78,7 +78,7 @@ fn double_left_reenters_the_tray_as_soon_as_an_agent_hands_back_focus() {
 	use stencil_window::Doc;
 
 	use crate::{
-		session::{Session, tests::Played},
+		session::{Session, tests::heard_pane},
 		settings::Settings,
 	};
 
@@ -87,15 +87,13 @@ fn double_left_reenters_the_tray_as_soon_as_an_agent_hands_back_focus() {
 	app.session.set_wake(stencil_thread::Wake::Noop);
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
 	let pane = app.session.focus_id().unwrap();
-	let mut screen = stencil_term::Screen::with_config(160, 48, stencil_term::Config {
-		surfaces: true,
-		..Default::default()
-	});
-	let recording = std::fs::read_to_string("goldens/fixtures/omp-tray-viewing.jsonl").unwrap();
+	let (_inbox, written) = heard_pane(&mut app.session, pane);
+	let recording = include_str!("../../../goldens/fixtures/omp-tray-viewing.jsonl");
 	let first = "1".parse().unwrap();
-	screen.feed(&replay(&recording, None, Some(&first)).unwrap());
-	app.session.pane_mut(pane).unwrap().term =
-		Some(Terminal::remote(screen, Played, &stencil_term::Inbox::new()));
+	let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+	term
+		.screen_mut()
+		.feed(&replay(recording, None, Some(&first)).unwrap());
 	let draw = |app: &mut Tern| {
 		app.render();
 		app.ui.dispatch_pending();
@@ -123,16 +121,42 @@ fn double_left_reenters_the_tray_as_soon_as_an_agent_hands_back_focus() {
 	let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
 	term
 		.screen_mut()
-		.feed(&replay(&recording, Some(&first), Some(&"2".parse().unwrap())).unwrap());
+		.feed(&replay(recording, Some(&first), Some(&"2".parse().unwrap())).unwrap());
 	draw(&mut app);
 	assert!(in_tray(&app));
 
-	// The first Left can arrive before another frame publishes the new focus.
+	// Both Left presses can arrive before another frame publishes the new focus.
 	press(&mut app, Key::Down);
 	assert!(app.stage.grid(&app.ui, pane).unwrap().focused(&app.ui));
 	press(&mut app, Key::Left);
 	press(&mut app, Key::Left);
 	assert!(in_tray(&app));
+
+	// Now start with the composer published. Switch again and type before
+	// the next frame publishes the tray.
+	press(&mut app, Key::Down);
+	draw(&mut app);
+	press(&mut app, Key::Left);
+	press(&mut app, Key::Left);
+	press(&mut app, Key::Right);
+	press(&mut app, Key::Enter);
+	assert!(in_tray(&app));
+	written.lock().clear();
+	let key = Key::Char('a');
+	let mods = Modifiers::default();
+	let physical = Default::default();
+	assert!(
+		!app
+			.ui()
+			.handle_input(InputEvent::KeyDown { key, mods, physical, repeat: false })
+	);
+	assert!(app.stage.grid(&app.ui, pane).unwrap().focused(&app.ui));
+	app.ui().handle_input(InputEvent::Text("a".into()));
+	app.ui()
+		.handle_input(InputEvent::KeyUp { key, mods, physical });
+	app.stage.reclaim_terms(&mut app.session);
+	app.drain_deferred();
+	assert_eq!(&*written.lock(), b"a");
 }
 
 fn verbs(bytes: &[u8]) -> Vec<String> {
