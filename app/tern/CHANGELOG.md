@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Annotation badges no longer cover each other when multiple notes are pinned to the same line.
+
 ## 1.0.0
 
 ### Added
