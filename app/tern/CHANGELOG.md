@@ -85,6 +85,7 @@ versions (`src/changelog.rs`).
 
 - Tern could crash seconds after opening on Android phones with an ARM Mali GPU, such as the Pixel 8 Pro
 - In omp chats, tapping the text in the **Select text** box closed it, and closing it from outside could take two taps
+- In omp, opening `/resume`, `/switch` or another searchable picker dismissed the keyboard, and tapping the search field didn’t bring it back
 
 #### Plugins
 

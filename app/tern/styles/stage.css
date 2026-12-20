@@ -1592,11 +1592,13 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 			margin-left: -20px;
 		}
 	}
-	/* a headed pane is dragged by its header (stage.rs head_press), so no grip */
 	.tn-pane & {
 		display: grid;
 	}
-	.tn-pane.headed & {
+	/* A header is its own handle. Over a modal sheet the grip's enlarged
+	   touch area would steal presses from the sheet's first row. */
+	.tn-pane.headed &,
+	html.tn-touch .tn-pane.tn-surface-modal & {
 		display: none;
 	}
 	/* the pointer near the pane's top edge (.near-top, panedrag.rs) shows it */

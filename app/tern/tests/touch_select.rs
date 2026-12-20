@@ -96,34 +96,106 @@ fn a_tablet_long_press_selects_shell_output_in_the_desktop_layout() {
 	assert_tappable(&mut session, ".ts-copy");
 }
 
-#[test]
-fn a_tap_on_interactive_console_output_keeps_the_keyboard_input_focused() {
-	let dir = tempfile::tempdir().expect("shots");
+fn phone(dir: &tempfile::TempDir) -> Session<Tern> {
 	let mut session = Session::<Tern>::new(Vec::new()).expect("a GPU and a boot");
 	let viewport = Viewport { width: 390.0, height: 844.0, scale: 3.0 };
 	session
-		.open("phone-console", dir.path().to_path_buf(), viewport, false, "")
+		.open("phone-input", dir.path().to_path_buf(), viewport, false, "")
 		.expect("tern boots");
-	for line in [
-		"phone",
-		"ready",
-		r#"surface-play "goldens/fixtures/omp-console-minimized.jsonl" until 1"#,
-		"wait 700",
-	] {
-		run(&mut session, line);
-	}
+	run(&mut session, "phone");
+	run(&mut session, "ready");
+	session
+}
+
+fn tap(session: &mut Session<Tern>, selector: &str) {
 	let ui = &session.app().ui;
-	let console = ui.query_all("[data-id='con.screen']").unwrap()[0];
-	let at = ui.rect_now(console).raw().center();
-	for phase in ["down", "up"] {
-		run(&mut session, &format!("touch {phase} 1 {} {}", at.x, at.y));
-	}
-	run(&mut session, "wait 300");
+	let node = ui.query_all(selector).unwrap()[0];
+	let at = ui.rect_now(node).raw().center();
+	run(session, &format!("touch tap 1 {} {}", at.x, at.y));
+	run(session, "wait 300");
+}
+
+fn typing(session: &mut Session<Tern>) -> bool {
 	let ui = &session.app().ui;
-	assert!(
-		ui.focused()
-			.is_some_and(|node| ui.has_class(node, "tv-input"))
-	);
+	ui.focused()
+		.is_some_and(|node| ui.has_class(node, "tv-input"))
+}
+
+#[test]
+fn a_tap_on_interactive_console_output_keeps_the_keyboard_input_focused() {
+	let dir = tempfile::tempdir().expect("shots");
+	let mut session = phone(&dir);
+	run(&mut session, r#"surface-play "goldens/fixtures/omp-console-minimized.jsonl" until 1"#);
+	run(&mut session, "wait 700");
+	tap(&mut session, "[data-id='con.screen']");
+	assert!(typing(&mut session));
+}
+
+/// Play through `frame` and return the command for continuing the recording.
+fn play_picker(session: &mut Session<Tern>, name: &str, frame: u32) -> String {
+	let play = format!(r#"surface-play "goldens/fixtures/omp-picker-{name}.jsonl""#);
+	run(session, &format!("{play} until s:1#{frame}"));
+	run(session, "wait 900");
+	play
+}
+
+#[test]
+fn a_slash_command_hands_the_keyboard_to_search_but_not_to_a_choice_list() {
+	for (name, before, open, search) in [("sessions", 10, 12, true), ("copy", 69, 70, false)] {
+		let dir = tempfile::tempdir().expect("shots");
+		let mut session = phone(&dir);
+		let play = play_picker(&mut session, name, before);
+		tap(&mut session, "[data-role='omp.editor']");
+		assert!(typing(&mut session), "{name}: typing the command");
+		tap(&mut session, ".ph-strip .sf-item");
+		assert!(typing(&mut session), "{name}: picking a suggestion");
+		run(&mut session, &format!("{play} from s:1#{before} until s:1#{open}"));
+		run(&mut session, "wait 700");
+		assert_eq!(typing(&mut session), search, "{name}: keyboard after the command");
+	}
+}
+
+#[test]
+fn a_picker_opened_for_browsing_takes_typing_on_the_first_search_tap() {
+	for (name, frame) in [("switch", 4), ("sessions", 12), ("models-search", 16)] {
+		let dir = tempfile::tempdir().expect("shots");
+		let mut session = phone(&dir);
+		play_picker(&mut session, name, frame);
+		assert!(!typing(&mut session), "{name}: opening alone must not summon the keyboard");
+		tap(&mut session, ".pk-search");
+		assert!(typing(&mut session), "{name}: the search has the keyboard");
+		run(&mut session, "size 390 470 3");
+		run(&mut session, "wait 500");
+		assert_tappable(&mut session, ".pk-search");
+		assert!(typing(&mut session), "{name}: still typing after the keyboard rose");
+		if name == "models-search" {
+			tap(&mut session, ".pk-segb");
+			assert!(typing(&mut session), "changing the scope keeps the keyboard");
+			// Replacing the recorded query asks the program to clear its
+			// search before forwarding the text, not edit the composer.
+			run(&mut session, "key Meta+a");
+			run(&mut session, r#"commit "opus""#);
+			let state = run(&mut session, "state").unwrap();
+			let events = state["focused"]["surface_events"].as_array().unwrap();
+			assert!(events.iter().any(|e| e["act"] == "clear"), "{events:?}");
+		}
+	}
+}
+
+#[test]
+fn tablet_picker_search_takes_a_tap_above_the_text() {
+	for (name, frame) in [("switch", 4), ("sessions", 12)] {
+		let dir = tempfile::tempdir().expect("shots");
+		let mut session = phone(&dir);
+		run(&mut session, "size 1024 768 2");
+		run(&mut session, "layout tiles");
+		play_picker(&mut session, name, frame);
+		let ui = &session.app().ui;
+		let field = ui.query_all(".pk-search").unwrap()[0];
+		let at = ui.rect_now(field).raw().center();
+		run(&mut session, &format!("touch tap 1 {} {}", at.x, at.y - 20.0));
+		assert!(typing(&mut session), "{name}: the top of the search row types");
+	}
 }
 
 #[test]

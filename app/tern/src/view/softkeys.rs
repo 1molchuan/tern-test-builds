@@ -41,14 +41,12 @@ use super::{
 
 const EXTRA_KEYS: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/extrakeys.css");
 
-/// What takes typing: text fields (a surface's one-line inputs too), a
-/// chat's composer (its parts, `[data-composer-part]`, omp's editor and its
-/// bar among them), code editors and block key rows, the completion sheet
-/// (`super::complete`),
-/// which the terminal's typing goes on in, and what types into the focused
-/// field (`.sf-types`: a sheet's insert chips, a field's clear button). A
-/// terminal's cells take it too ([`types`]).
-const TYPING: &str = "input,textarea,[contenteditable],.sf-editor,.sf-input,.sf-types,.ed-code,\
+/// Native fields and program-drawn text boxes (including picker searches).
+/// Use the field's role for the whole hit area, even when the pane's hidden
+/// input receives the keys. `.sf-types` marks controls that type into a
+/// field, such as insert chips and clear buttons. A chat's composer, block
+/// key rows, the completion sheet and terminal cells ([`types`]) type too.
+const TYPING: &str = "input,textarea,[contenteditable],[role=textbox],[role=searchbox],.sf-types,\
                       [data-keyrow],[data-composer-part],#cmp,[data-role='omp.overlay.console'] \
                       .sf-term-clip";
 /// A pane's surface content over or under its cells: a covering view, a

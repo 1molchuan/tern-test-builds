@@ -456,12 +456,11 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 			}
 		}
 		if labelled {
+			let name = p.str("placeholder").or_else(|| p.str("noun"));
+			set_attr_opt(ui, dom.search, "aria-label", name);
 			if untitled {
-				let name = p
-					.str("placeholder")
-					.or_else(|| p.str("noun"))
-					.unwrap_or_default();
-				ui.set_attr(dom.sheet, "aria-label", name.trim_end_matches('…').to_owned());
+				let name = name.unwrap_or_default().trim_end_matches('…');
+				ui.set_attr(dom.sheet, "aria-label", name.to_owned());
 			} else {
 				ui.set_attr(dom.sheet, "aria-label", plain);
 			}
@@ -831,6 +830,11 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 	}
 	if let Some(ph) = &mut ps.phone {
 		picker_phone::render(ui, ph, &ps.drawn, p.get("level").is_some());
+		// Inherit the keyboard from a typed command at the same detent as
+		// a tap on Search. Later frames must respect a drag back down.
+		if opened && cx.env.focused && query.is_some() && size == "md" && !modeless {
+			ui.add_class(root, "ph-up");
+		}
 	}
 
 	// Count, states: a window's list counts whole.

@@ -1350,14 +1350,16 @@ impl Views {
 				m.reveal = r.serial;
 				reveals.push((m.key, r.id.clone(), None, r.at));
 			}
-			// The program put its focus on no field: the user's typing ends.
+			// A modal picker clears editor focus but receives the program's
+			// keys itself. Continue typing into its search without raising a
+			// keyboard that was down when the picker opened.
 			// A document read anew (a restore, a reconnect) counts from its
 			// own start: what it counted was before this view saw it.
 			let unfocused = (surface.doc().epoch().instance(), surface.unfocused());
 			if unfocused != m.unfocused {
 				let ended = unfocused.0 == m.unfocused.0 && unfocused.1 > m.unfocused.1;
 				m.unfocused = unfocused;
-				if ended && open {
+				if ended && open && !m.view.picker_search(ui) {
 					asks.push(Ask::EndTyping { pane });
 				}
 			}

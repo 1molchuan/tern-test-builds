@@ -505,6 +505,12 @@ impl View {
 			|| crate::page::close(&mut st, ui)
 	}
 
+	/// Whether a sheet covers the surface, so pane controls must not
+	/// intercept touches intended for it.
+	pub fn covered(&self) -> bool {
+		self.st.borrow().transcript.covered
+	}
+
 	/// Whether `layer` holds a `prefs` page, which draws as a sheet docked
 	/// at the pane's right edge: the host reserves that edge
 	/// (`stencil_termview::Grid::set_aside`) so `main` and `dock` end beside
