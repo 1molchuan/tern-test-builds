@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- With kitty key event reporting on, apps using the Rust, Python or TypeScript SDK could treat releasing a key as a second press
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 
 
