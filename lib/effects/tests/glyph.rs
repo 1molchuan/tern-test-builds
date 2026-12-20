@@ -301,15 +301,17 @@ fn retained_text_paint_follows_its_current_glyph_effect_owner() {
 /// where no small whole number of CSS px is whole device px, its recording
 /// must still start on a device pixel, or the whole pane is drawn off its
 /// pixel grid (shifted and soft) while the effect plays
-/// (stencil-hq/tern-sdk#481).
+/// (stencil-hq/tern-sdk#481). The clock below those lines must be mid-roll
+/// at the sampled moment, or the equality would hold with no effect playing.
 #[cfg_attr(not(target_os = "macos"), test)]
 fn glyph_effect_in_fragment_root_keeps_the_rest_of_it_on_the_pixel_grid() {
 	let Ok(gpu) = test_gpu::device() else {
 		return;
 	};
 	let (w, h) = (640.0, 400.0);
-	// The lines above the clock, which its effect never reaches, at each
-	// moment of a tick: before it and while the effect plays.
+	// Each moment of a tick, before it, while the effect plays and once it
+	// settles: the lines above the clock, which its effect never reaches, and
+	// the rest of the pane, the clock included.
 	let lines = |scale: f32, retention: stencil_ui::Retention| {
 		let mut renderer = gfx::Renderer::new(&gpu);
 		let mut doc = geist(w, h);
@@ -346,26 +348,36 @@ fn glyph_effect_in_fragment_root_keeps_the_rest_of_it_on_the_pixel_grid() {
 		doc.append(row, clock);
 		doc.set_text(clock, "1m 1s");
 		let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
-		let rows = (54.0 * scale) as usize * pw as usize;
+		let top = (54.0 * scale) as usize * pw as usize;
 		let mut frame = |doc: &mut Document, at: f64| {
 			doc.update(at);
 			let scene = doc.scene(&gpu, &mut renderer).clone();
 			let image =
 				renderer.render_to_image(&gpu, &scene, &mut doc.fonts, pw, ph, scale, Rgba::WHITE);
-			image.pixels[..rows].to_vec()
+			let (lines, rest) = image.pixels.split_at(top);
+			(lines.to_vec(), rest.to_vec())
 		};
 		let mut shown = vec![frame(&mut doc, 0.0), frame(&mut doc, 1_000.0)];
 		doc.set_text(clock, "1m 2s");
-		for at in [0.0, 50.0, 150.0] {
+		for at in [0.0, 50.0, 150.0, 1_000.0] {
 			shown.push(frame(&mut doc, 1_000.0 + at));
 		}
 		shown
 	};
+	let (before, mid, settled) = (1, 3, 5);
 	for scale in [1.35_f32, 1.34375] {
 		let inline = lines(scale, stencil_ui::Retention::NONE);
 		let retained = lines(scale, stencil_ui::Retention::FRAGMENT);
 		for (at, (retained, inline)) in retained.iter().zip(&inline).enumerate() {
-			assert!(retained == inline, "at {scale}x, frame {at}: the retained pane moved its lines");
+			assert!(
+				retained.0 == inline.0,
+				"at {scale}x, frame {at}: the retained pane moved its lines"
+			);
+		}
+		for (how, shown) in [("inline", &inline), ("retained", &retained)] {
+			let clock = |at: usize| &shown[at].1;
+			assert!(clock(mid) != clock(before), "at {scale}x ({how}): the clock never repainted");
+			assert!(clock(mid) != clock(settled), "at {scale}x ({how}): the clock did not roll");
 		}
 	}
 }

@@ -2682,26 +2682,19 @@ fn within(r: &gfx::Rect, outer: &gfx::Rect) -> bool {
 	r.x >= outer.x && r.y >= outer.y && r.right() <= outer.right() && r.bottom() <= outer.bottom()
 }
 
-/// `r` grown out to the grid of the smallest whole number of CSS px that
-/// is whole device px at `scale` (one at integer scales), or of one device
-/// px where no such number up to eight exists (1.35, 1.34375): a windowed
-/// or overflowing fragment's canvas starts on a device pixel, so its
-/// window's layer copies its texels 1:1 and its glyphs snap as they would
-/// in place.
+/// `r` grown out to whole device pixels at `scale`, rounded in device space
+/// so it holds at any density, a transformed layer's too: a windowed or
+/// overflowing fragment's canvas starts on a device pixel, so its window's
+/// layer copies its texels 1:1 and its glyphs snap as they would in place.
+/// An edge already on the grid (to float error) stays put, so growing a
+/// window that `on_grid` made never creeps it outward.
 fn on_grid(r: gfx::Rect, scale: f32, phase: Vec2) -> gfx::Rect {
+	const SLACK: f32 = 1e-3;
 	let r = r + phase;
-	let step = (1..=8u8)
-		.map(f32::from)
-		.find(|k| {
-			let px = k * scale;
-			(px - px.round()).abs() < 1e-3
-		})
-		.unwrap_or(scale.recip());
-	let x = (r.x / step).floor() * step;
-	let y = (r.y / step).floor() * step;
-	let right = (r.right() / step).ceil() * step;
-	let bottom = (r.bottom() / step).ceil() * step;
-	gfx::Rect::new(x, y, right - x, bottom - y) - phase
+	let out = |v: f32| (v * scale + SLACK).floor() / scale;
+	let up = |v: f32| (v * scale - SLACK).ceil() / scale;
+	let (x, y) = (out(r.x), out(r.y));
+	gfx::Rect::new(x, y, up(r.right()) - x, up(r.bottom()) - y) - phase
 }
 
 /// Paints box decorations of `node` (styled `style`) over `g`: outer
@@ -3198,28 +3191,37 @@ mod tests {
 		input::{Selection, TextPos},
 	};
 
-	/// Whatever the scale, `on_grid` grows a rect out onto whole device
+	/// Whatever the density, `on_grid` grows a rect out onto whole device
 	/// pixels: every scale a Wayland compositor can hand out (n/120), the
-	/// n/32 steps XWayland and X11 use, and so every Windows and macOS scale.
-	/// A canvas off the device grid is composited shifted and soft
-	/// (stencil-hq/tern-sdk#481).
+	/// n/32 steps `XWayland` and X11 use, and the arbitrary densities of
+	/// transformed layers, including ones a hair off a "nice" scale (1.2502,
+	/// where 4 CSS px is almost 5 device px). A canvas off the device grid is
+	/// composited shifted and soft (stencil-hq/tern-sdk#481). Applied to its
+	/// own result it changes nothing, so a regrown window never creeps.
 	#[test]
-	fn on_grid_lands_on_device_pixels_at_every_display_scale() {
+	fn on_grid_lands_on_device_pixels_at_any_density() {
 		let scales = (120..=360u16)
 			.map(|n| f32::from(n) / 120.0)
-			.chain((32..=96u16).map(|n| f32::from(n) / 32.0));
+			.chain((32..=96u16).map(|n| f32::from(n) / 32.0))
+			.chain([1.2502, 1.0003, 0.731, 1.9999, 2.6667, 2.9731]);
 		let rects = [
 			gfx::Rect::new(-11.5, -11.5, 623.0, 403.0),
 			gfx::Rect::new(0.3, 17.75, 98.16, 26.937),
 			gfx::Rect::new(1127.04, 89.53, 30.151, 17.75),
+			gfx::Rect::new(1001.0, 1001.0, 40.0, 20.0),
 		];
 		let phases = [Vec2::ZERO, Vec2::new(0.25, 0.6), Vec2::new(13.0, 7.4)];
 		for scale in scales {
+			// Within float error of an edge counts as covering it.
+			let eps = 2e-3 / scale;
 			for r in rects {
 				for phase in phases {
 					let g = super::on_grid(r, scale, phase);
 					assert!(
-						g.x <= r.x && g.y <= r.y && g.right() >= r.right() && g.bottom() >= r.bottom(),
+						g.x <= r.x + eps
+							&& g.y <= r.y + eps
+							&& g.right() >= r.right() - eps
+							&& g.bottom() >= r.bottom() - eps,
 						"at {scale}x, {g:?} does not cover {r:?}"
 					);
 					for edge in [g.x + phase.x, g.y + phase.y, g.right() + phase.x, g.bottom() + phase.y]
@@ -3228,6 +3230,18 @@ mod tests {
 						assert!(
 							(px - px.round()).abs() < 1e-2,
 							"at {scale}x (phase {phase:?}), edge {edge} is {px} device px"
+						);
+					}
+					let again = super::on_grid(g, scale, phase);
+					for (a, b) in [
+						(again.x, g.x),
+						(again.y, g.y),
+						(again.right(), g.right()),
+						(again.bottom(), g.bottom()),
+					] {
+						assert!(
+							((a - b) * scale).abs() < 1e-2,
+							"at {scale}x (phase {phase:?}), regrowing {g:?} moved it to {again:?}"
 						);
 					}
 				}
