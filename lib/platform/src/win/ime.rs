@@ -100,11 +100,13 @@ fn read_wide(context: HIMC, kind: IME_COMPOSITION_STRING) -> Vec<u16> {
 /// clause highlight, or composition caret.
 const PREEDIT_FLAGS: u32 = GCS_COMPSTR | GCS_COMPATTR | GCS_CURSORPOS;
 
-/// Whether `WM_IME_COMPOSITION` change `flags` include any preedit update:
-/// IMEs moving the caret or switching conversion clauses often set only
-/// `GCS_CURSORPOS` or `GCS_COMPATTR` without `GCS_COMPSTR`.
+/// Whether `WM_IME_COMPOSITION` change `flags` may change the preedit: IMEs
+/// moving the caret or switching conversion clauses often set only
+/// `GCS_CURSORPOS` or `GCS_COMPATTR`, and some clear the composition (or
+/// change it without saying what) with no flags at all, so those read the
+/// composition as it is now.
 const fn updates_preedit(flags: u32) -> bool {
-	flags & PREEDIT_FLAGS != 0
+	flags == 0 || flags & PREEDIT_FLAGS != 0
 }
 
 /// A `WM_IME_COMPOSITION` update.
@@ -112,8 +114,8 @@ const fn updates_preedit(flags: u32) -> bool {
 pub struct Update {
 	/// Committed text (`GCS_RESULTSTR`).
 	pub result:  Option<String>,
-	/// The composition after the commit (`GCS_COMPSTR`, `GCS_COMPATTR`, or
-	/// `GCS_CURSORPOS`, empty when it ended) with its selected byte range.
+	/// The composition after the commit (empty when it ended) with its
+	/// selected byte range, when the change flags say it may have changed.
 	pub preedit: Option<(String, Option<(usize, usize)>)>,
 }
 
@@ -175,7 +177,7 @@ mod tests {
 
 	#[test]
 	fn preedit_updates_on_text_attribute_or_cursor_changes() {
-		assert!(!updates_preedit(0));
+		assert!(updates_preedit(0));
 		assert!(!updates_preedit(GCS_RESULTSTR));
 		assert!(updates_preedit(GCS_COMPSTR));
 		assert!(updates_preedit(GCS_COMPATTR));

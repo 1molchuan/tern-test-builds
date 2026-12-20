@@ -2516,12 +2516,6 @@ impl Shared {
 		if self.caret.get().is_none() {
 			return;
 		}
-		// Some IMEs clear the composition with `WM_IME_COMPOSITION` and `lParam
-		// == 0`.
-		if flags == 0 {
-			self.end_composition();
-			return;
-		}
 		let update = ime::update(self.hwnd(), flags);
 		if let Some(result) = update.result {
 			self.end_composition();
