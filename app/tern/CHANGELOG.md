@@ -44,6 +44,7 @@ versions (`src/changelog.rs`).
 - Editing files with very long lines, like minified code, could lag while a language server was running
 - Split animations (equalizing panes, moving focus, plugin resizes) could stutter when a widened pane had a long scrollback
 - Sending large files to a remote `kitten transfer` used far more CPU than needed
+- The Git graph could miss uncommitted changes in linked worktrees, keep showing them after they were undone, or skip them past 16 worktrees
 
 #### omp & agent chats
 
@@ -75,7 +76,6 @@ versions (`src/changelog.rs`).
 
 - With kitty key event reporting on, apps using the Rust, Python or TypeScript SDK could treat releasing a key as a second press
 - Go SDK: programs slowed down while receiving very large pastes
-- The Git graph could miss uncommitted changes in linked worktrees or keep showing them after they were undone
 
 
 ## 1.0.0
