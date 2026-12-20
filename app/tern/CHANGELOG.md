@@ -55,6 +55,7 @@ versions (`src/changelog.rs`).
 - In Work Tape, the + zoom button moved out from under the pointer after the first click, so clicking again missed it
 - Pasted images in agent chats showed only a count instead of thumbnails after you sent a message or steered a running turn
 - In Antigravity chats, sending a message while it worked stopped the turn, its subagents and background tasks instead of steering it
+- Streaming replies and thoughts could vanish while a picker such as `/switch` was open, until you closed it
 
 #### macOS
 

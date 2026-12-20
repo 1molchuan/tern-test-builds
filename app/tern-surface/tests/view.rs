@@ -18170,6 +18170,29 @@ fn a_reply_arriving_under_a_picker_shows_while_it_stays_open() {
 }
 
 #[test]
+fn a_block_joining_a_work_run_under_a_picker_stays_visible() {
+	let mut pane = Pane::new();
+	pane.main(&[answer("a0")]);
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+		{"id": "pk", "k": "picker", "p": {"size": "md", "items": [{"id": "a", "label": "Alpha"}]}},
+	]}]]));
+	pane.sync();
+	pane.pass(400.0);
+	let el = pane.el("a0").expect("block drawn");
+	pane.app.ui.add_class(el, "sf-work");
+	pane.pass(400.0);
+	let opacity = pane
+		.app
+		.ui
+		.node(el)
+		.style()
+		.computed
+		.number(Property::Opacity)
+		.unwrap_or(1.0);
+	assert_eq!(opacity, 1.0, "a block that joins a work run under a sheet shows, not held at its first frame");
+}
+
+#[test]
 fn modeless_picker_does_not_cover_main_or_hijack_select_all() {
 	let mut pane = Pane::new();
 	pane.frame(json!([
