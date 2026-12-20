@@ -1,5 +1,5 @@
-//! Opening sessions (new, loaded, resumed, forked), listing them, and
-//! setting their models, modes and options.
+//! Opening sessions (new, loaded, resumed, forked), moving them to another
+//! folder, listing them, and setting their models, modes and options.
 
 use std::path::{Path, PathBuf};
 
@@ -89,6 +89,46 @@ pub(super) fn place_of(
 			}
 		}
 		Place { cwd: here.to_path_buf(), add_dirs }
+	}
+}
+
+/// What moving the chat to another folder does ([`App::move_session`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Move {
+	/// Nothing: the chat is there already.
+	Stay,
+	/// Nothing while a turn runs.
+	Busy,
+	/// The open session reopens there and the chat follows it.
+	Reopen(acp::SessionId),
+	/// The chat moves and a new session opens there: the agent can't reopen
+	/// the open one.
+	Renew,
+	/// The chat moves at once and its next session opens there: none is
+	/// open, or the agent isn't running.
+	Now,
+}
+
+/// What moving a chat in `here` to `to` does, while a `turn` runs or not,
+/// with `open` the session open in the running agent, which `reopens`
+/// sessions (`session/load` or `session/resume`) or not.
+pub(super) fn move_of(
+	here: &Path,
+	to: &Path,
+	turn: bool,
+	open: Option<&acp::SessionId>,
+	reopens: bool,
+) -> Move {
+	if to == here {
+		return Move::Stay;
+	}
+	if turn {
+		return Move::Busy;
+	}
+	match open {
+		Some(id) if reopens => Move::Reopen(id.clone()),
+		Some(_) => Move::Renew,
+		None => Move::Now,
 	}
 }
 
@@ -369,6 +409,47 @@ impl App {
 				),
 			);
 			self.new_session();
+		}
+	}
+
+	/// Moves the chat to `cwd`, the folder Tern's folder chip picked
+	/// (`session.move`): the open session reopens there, the chat following
+	/// it once it opens ([`Self::reopen_in`]); a new one opens there when the
+	/// agent can't reopen it. Not while a turn runs.
+	pub(super) fn move_session(&mut self, ui: &mut Ui, cwd: PathBuf) {
+		let reopens = self
+			.agent
+			.caps()
+			.is_some_and(|c| c.load_session || c.session_capabilities.resume.is_some());
+		let open = self
+			.session
+			.id
+			.as_ref()
+			.filter(|_| self.agent.client.is_some());
+		let turn = self.prompts.turn.is_some();
+		let place = Place { cwd, add_dirs: self.launch.add_dirs.clone() };
+		match move_of(&self.launch.cwd, &place.cwd, turn, open, reopens) {
+			Move::Stay => {},
+			Move::Busy => {
+				self.transcript.notice(
+					Tone::Warning,
+					stencil_i18n::tr!("app_session.stop_the_turn_esc_before_moving_to_another_folder")
+						.into_owned(),
+				);
+			},
+			Move::Reopen(id) => self.reopen_in(id, place),
+			Move::Renew => {
+				self.move_to(ui, place);
+				self.transcript.notice(
+					Tone::Warning,
+					stencil_i18n::tr!(
+						"app_session.can_t_reopen_sessions_this_is_a_new_one",
+						agent = self.name()
+					),
+				);
+				self.new_session();
+			},
+			Move::Now => self.move_to(ui, place),
 		}
 	}
 

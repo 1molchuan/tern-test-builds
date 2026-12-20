@@ -25,8 +25,8 @@ use super::{
 	render::{legacy_current, placeholder},
 	requests::{Cancel, Pending, Scope, Sheet, withdrawn_error},
 	session::{
-		config_pick, legacy_find, list_request, mcp_for, merge_meta, place_of, saved_model,
-		usable_dirs,
+		Move, config_pick, legacy_find, list_request, mcp_for, merge_meta, move_of, place_of,
+		saved_model, usable_dirs,
 	},
 	sign_in::{AuthNeed, auth_need, merge_methods},
 	*,
@@ -938,6 +938,19 @@ fn sessions_from_elsewhere_open_in_their_own_folder() {
 		cwd:      here.to_path_buf(),
 		add_dirs: launch.clone(),
 	});
+}
+
+#[test]
+fn the_folder_chip_reopens_the_open_session_in_the_picked_folder() {
+	let (here, there) = (Path::new("/work/app"), Path::new("/work/lib"));
+	let open = acp::SessionId::new("s1");
+	assert_eq!(move_of(here, there, false, Some(&open), true), Move::Reopen(open.clone()));
+	assert_eq!(move_of(here, here, false, Some(&open), true), Move::Stay);
+	assert_eq!(move_of(here, there, true, Some(&open), true), Move::Busy);
+	// The conversation can't come along: a new one starts there.
+	assert_eq!(move_of(here, there, false, Some(&open), false), Move::Renew);
+	// No session open (or the agent gone): the next one opens there.
+	assert_eq!(move_of(here, there, false, None, true), Move::Now);
 }
 
 #[test]

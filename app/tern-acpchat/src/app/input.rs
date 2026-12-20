@@ -408,6 +408,7 @@ impl App {
 				}
 			},
 			dock::Action::Back => self.screen.child = None,
+			dock::Action::Move(cwd) => self.move_session(ui, cwd),
 			_ if self.screen.child.is_some() => {},
 			dock::Action::Edit(edit) => self.draft.composer.edit(&edit),
 			dock::Action::Undo => self.draft.composer.undo(),

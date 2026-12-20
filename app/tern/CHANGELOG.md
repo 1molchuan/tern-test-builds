@@ -79,6 +79,9 @@ versions (`src/changelog.rs`).
 - With kitty key event reporting on, apps using the Rust, Python or TypeScript SDK could treat releasing a key as a second press
 - Go SDK: programs slowed down while receiving very large pastes
 
+#### omp & agent chats
+
+- In agent chats, picking a directory from the folder in the composer bar left the chat and its session where they were
 
 ## 1.0.0
 
