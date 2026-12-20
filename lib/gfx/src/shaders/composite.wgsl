@@ -140,9 +140,21 @@ fn comp_color(in: COut, c: Comp, backdrop: bool) -> vec4f {
 	if c.params.w < 0.0 {
 		let pixel = floor(in.pos.xy) + vec2f(0.5) - g.viewport;
 		let texel = c.sr1.xy + c.sr0.xy * pixel.x + c.sr0.zw * pixel.y;
-		let step = 1.0 / vec2f(textureDimensions(tex));
-		let uv = (texel - c.sr1.zw) * step;
-		return sample_image(uv, -1.0 - c.params.w, c.sr0.xy * step, c.sr0.zw * step);
+		let dims = vec2f(textureDimensions(tex));
+		let sampling = -1.0 - c.params.w;
+		if sampling == 1.0 {
+			return nearest_texel(texel - c.sr1.zw, dims);
+		}
+		var lod = 0.0;
+		if sampling == 2.0 {
+			lod = image_lod(c.sr0.xy, c.sr0.zw);
+		}
+		// D3D11 filters with eight fractional texel bits. Round once on
+		// the shared mip grid, before normalization by different tile
+		// sizes can send the same weight to opposite sides of a tie.
+		let units = exp2(8.0 - lod);
+		let aligned = round(texel * units) / units;
+		return textureSampleLevel(tex, lin, (aligned - c.sr1.zw) / dims, lod);
 	}
 	let p = select(in.local, in.pos.xy - g.viewport, backdrop);
 	return textureSampleLevel(tex, lin, (p - c.src.xy) * (c.extra.xy / c.src.zw), 0.0);

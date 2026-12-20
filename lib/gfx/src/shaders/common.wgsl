@@ -58,22 +58,29 @@ const NONE: u32 = 0xffffffffu;
 @group(0) @binding(6) var lin: sampler;
 @group(1) @binding(0) var tex: texture_2d<f32>;
 
+fn nearest_texel(p: vec2f, dims: vec2f) -> vec4f {
+	let texel = clamp(floor(p), vec2f(0.0), dims - vec2f(1.0));
+	return textureLoad(tex, vec2i(texel), 0);
+}
+
+// The finest level that is not magnified, as Chrome and Skia choose:
+// rounding to the nearer level stretches a half-size level over up to
+// 1.4 times its pixels. The two steps are in original texels.
+fn image_lod(dx: vec2f, dy: vec2f) -> f32 {
+	return floor(log2(max(max(length(dx), length(dy)), 1.0)));
+}
+
 // Explicit level selection works even inside non-uniform primitive/clip
 // branches, and keeps the GL backend on a single texture/sampler pairing.
 fn sample_image(uv: vec2f, mode: f32, duvdx: vec2f, duvdy: vec2f) -> vec4f {
 	if mode == 1.0 {
 		let dims = vec2f(textureDimensions(tex));
-		let texel = clamp(floor(uv * dims), vec2f(0.0), dims - vec2f(1.0));
-		return textureLoad(tex, vec2i(texel), 0);
+		return nearest_texel(uv * dims, dims);
 	}
 	var lod = 0.0;
 	if mode == 2.0 {
 		let dims = vec2f(textureDimensions(tex));
-		let footprint = max(length(duvdx * dims), length(duvdy * dims));
-		// The finest level that is not magnified, as Chrome and Skia
-		// choose: rounding to the nearer level stretches a half-size level
-		// over up to 1.4 times its pixels.
-		lod = floor(log2(max(footprint, 1.0)));
+		lod = image_lod(duvdx * dims, duvdy * dims);
 	}
 	return textureSampleLevel(tex, lin, uv, lod);
 }
