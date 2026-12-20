@@ -201,6 +201,7 @@ test_gpu::batch!(shared_device_pixel_regressions:
 	glyphs_land_at_pen_origin_minus_bearing,
 	glyph_runs_keep_clips_and_damage_when_visible_glyphs_change,
 	cached_layer_after_filter_chains_keeps_every_pass_target,
+	a_nested_backdrop_keeps_the_parent_filters_scratch_alive,
 	backdrop_filter_sees_through_transform_only_layers,
 	translucent_backdrop_replaces_the_unfiltered_content_under_it,
 	atlas_eviction_never_shows_stale_glyphs,
@@ -967,6 +968,43 @@ fn cached_layer_after_filter_chains_keeps_every_pass_target() {
 		);
 		assert_eq!(img.pixel(95, 15), Rgba8([0, 0, 0, 255]), "frame {frame}: cached layer");
 	}
+}
+
+/// An inline child's passes are planned with the parent's operations
+/// set aside. Its backdrop reuses the same size class as the parent's
+/// queued filters, but cannot take their textures out of the pool.
+#[cfg_attr(not(target_os = "macos"), test)]
+fn a_nested_backdrop_keeps_the_parent_filters_scratch_alive() {
+	let mut scene = Scene::new(Rgba8::TRANSPARENT);
+	let patch = Rect::new(12.0, 12.0, 32.0, 32.0);
+	for _ in 0..3 {
+		let mut layer = Layer::new(patch);
+		layer.filters = vec![Filter::Blur(1.0)];
+		scene.push_layer(layer);
+	}
+	scene.fill(patch, Radii::ZERO, &Paint::Solid(RED));
+	for _ in 0..3 {
+		scene.pop_layer();
+	}
+
+	scene.fill(Rect::new(96.0, 0.0, 2.0, 80.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
+	let mut camera = Layer::new(Rect::new(0.0, 0.0, 160.0, 80.0));
+	camera.transform = Mat4::from_scale(Vec3::new(0.98, 0.98, 1.0));
+	scene.push_layer(camera);
+	let lens = Rect::new(84.0, 12.0, 32.0, 32.0);
+	let mut glass = Layer::new(lens);
+	glass.backdrop = vec![Filter::Blur(2.0)];
+	glass.backdrop_shape = Some((lens, Radii::ZERO));
+	scene.push_layer(glass);
+	scene.fill(lens, Radii::ZERO, &Paint::Solid(Rgba::TRANSPARENT));
+	scene.pop_layer();
+	scene.pop_layer();
+
+	let image = render(&scene, 160, 80, Rgba::WHITE);
+	assert_eq!(image.pixel(28, 28), Rgba8([255, 0, 0, 255]));
+	assert_eq!(image.pixel(96, 6), Rgba8([0, 0, 0, 255]));
+	let under = image.pixel(96, 28).0[0];
+	assert!((80..220).contains(&under), "the nested lens blurs the line: {under}");
 }
 
 /// A 2 px black line under a fully transparent layer that blurs its

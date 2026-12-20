@@ -54,7 +54,6 @@ impl Canvas {
 		});
 		if let Some(t) = &mut self.targets.pool[i] {
 			t.busy = true;
-			t.named = frame;
 			t.used = frame;
 		}
 		i
@@ -86,7 +85,7 @@ impl Canvas {
 	) -> Target {
 		let frame = sh.frame;
 		let free = self
-			.best_fit(bw, bh, |t| t.named < frame)
+			.best_fit(bw, bh, |t| t.released < frame)
 			.and_then(|i| self.targets.pool[i].take());
 		let mut t = free.unwrap_or_else(|| self.fresh_target(sh, device, bw, bh));
 		t.busy = true;
@@ -114,6 +113,7 @@ impl Canvas {
 			&& let Some(Some(target)) = self.targets.pool.get_mut(i)
 		{
 			target.busy = false;
+			target.released = target.used;
 		}
 	}
 

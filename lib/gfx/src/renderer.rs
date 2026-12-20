@@ -271,21 +271,20 @@ pub struct Slot {
 /// A render target texture with the bindings that sample it.
 #[derive(Debug)]
 pub struct Target {
-	pub texture: gpu::Texture,
-	pub bind:    gpu::Bindings,
-	pub w:       u32,
-	pub h:       u32,
+	pub texture:  gpu::Texture,
+	pub bind:     gpu::Bindings,
+	pub w:        u32,
+	pub h:        u32,
 	/// A pool slot handed out to an operation planned this frame and not
 	/// released yet.
-	pub busy:    bool,
-	/// Last frame planned operations may name it as a pool slot
-	/// (`Tex::Pool`): it cannot leave its slot (for the layer cache, a frame
-	/// or another canvas) before that frame ends.
-	pub named:   u64,
+	pub busy:     bool,
+	/// Last frame a previous user released this slot. Its queued passes
+	/// still name the slot until the frame ends, even after reacquisition.
+	pub released: u64,
 	/// Last frame it was handed out or returned free: a free target's idle
 	/// time runs from it (a cache raster held for long and given back
 	/// starts a fresh idle time).
-	pub used:    u64,
+	pub used:     u64,
 }
 
 impl Target {
@@ -2658,7 +2657,7 @@ pub fn create_target(device: &gpu::Device, pipes: &Pipelines, w: u32, h: u32) ->
 		Uses::TARGET | Uses::SAMPLED | Uses::COPY_SRC | Uses::COPY_DST,
 	));
 	let bind = pipes.texture_bind(device, &texture);
-	Target { texture, bind, w, h, busy: false, named: 0, used: 0 }
+	Target { texture, bind, w, h, busy: false, released: 0, used: 0 }
 }
 
 /// A `w x 1` readback-only render target for backdrop sensing (`Tex::Sense`):
@@ -2671,7 +2670,7 @@ pub fn create_sense_target(device: &gpu::Device, dummy: &Target, w: u32) -> Targ
 		[w, 1],
 		Uses::TARGET | Uses::COPY_SRC,
 	));
-	Target { texture, bind: dummy.bind.clone(), w, h: 1, busy: false, named: 0, used: 0 }
+	Target { texture, bind: dummy.bind.clone(), w, h: 1, busy: false, released: 0, used: 0 }
 }
 
 /// `scale` when it is a usable device scale, else 1.

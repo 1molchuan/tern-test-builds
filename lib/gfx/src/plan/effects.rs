@@ -530,6 +530,7 @@ impl Canvas {
 		let mut ops = Vec::new();
 		for group in batch.groups {
 			let BackdropGroup { filters, atlas, align, guard, keep, mut jobs, .. } = group;
+			let start = ops.len();
 			let cells: Vec<[u32; 2]> = jobs
 				.iter()
 				.map(|j| {
@@ -680,31 +681,18 @@ impl Canvas {
 				surf.missing = true;
 			}
 			let retargeted = retarget_last(&mut ops, out, Tex::Backdrop(atlas));
-			// If `retarget_last` redirected the final pass straight into the
-			// backdrop atlas, `out` was never written or read by this group.
-			// When no earlier op in the frame references it either, move its
-			// target straight into the backdrop atlas (avoiding a redundant
-			// pool/recycler miss); otherwise release it for later groups.
+			// Move only a first-use slot. Earlier users may be in an ancestor's
+			// suspended pass stream, invisible here. Within this group a filter
+			// graph can also reuse scratch without releasing it to the pool.
 			let target = if retargeted
 				&& let Tex::Pool(slot) = out
-				&& !ops.iter().any(|op| op_touches(op, out))
-				&& !self.bufs.ops.iter().any(|op| op_touches(op, out))
-				&& !surf.segs.iter().any(|seg| match seg {
-					Seg::Ops(seg_ops) => seg_ops.iter().any(|op| op_touches(op, out)),
-					Seg::Draws(draws) => draws.iter().any(|d| d.tex == out),
-				})
-				&& let Some(mut t) = self.targets.pool.get_mut(slot).and_then(Option::take)
+				&& !ops[start..].iter().any(|op| op_touches(op, out))
+				&& let Some(t) = self.targets.pool[slot].take_if(|t| t.released < frame)
 			{
-				t.busy = true;
-				t.used = frame;
 				t
 			} else {
-				if retargeted
-					&& let Tex::Pool(slot) = out
-					&& !ops.iter().any(|op| op_touches(op, out))
-					&& let Some(Some(t)) = self.targets.pool.get_mut(slot)
-				{
-					t.busy = false;
+				if retargeted {
+					self.release(out);
 				}
 				self.take_target(sh, device, ext[0], ext[1])
 			};
