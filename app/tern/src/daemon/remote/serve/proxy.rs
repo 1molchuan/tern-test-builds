@@ -72,13 +72,11 @@ pub(super) struct Lanes {
 	/// dropped rather than opening their streams again (a client never reuses
 	/// a session id).
 	closed:          HashSet<u64>,
-	/// Panes closed by [`Request::Kill`] or a terminal daemon reply whose
-	/// late in-flight replies must not open a replacement stream until a
-	/// live state (`Snapshot` or `Synced { gone: false }`) arrives again.
+	/// Panes the client killed ([`Request::Kill`]): their replies still in
+	/// flight are dropped rather than opening their streams again, until the
+	/// client starts or syncs that id again or the daemon announces it
+	/// (`Snapshot` or `Synced { gone: false }`).
 	closed_panes:    HashSet<u64>,
-	/// Closed panes the client asked to spawn, restart, or sync again, so a
-	/// non-terminal `Failed` reply to that request can still be delivered.
-	reopening_panes: HashSet<u64>,
 	/// Live tmux mirror shadow panes indexed by their host pane (`Reply::Tmux`),
 	/// whose `Request::Kill` is ignored by the daemon (`server.rs`).
 	tmux_mirrors:    HashMap<u64, HashSet<u64>>,
@@ -199,16 +197,15 @@ impl Lanes {
 			return;
 		}
 		self.closed_panes.insert(pane);
-		self.reopening_panes.remove(&pane);
 		self.close_pane(pane);
 	}
 
-	/// Marks a closed pane as attempting to open again (`Spawn`, `RestartPane`,
-	/// or `Sync`) so a failure reply is forwarded back to the client.
+	/// The client starts, restarts or syncs `pane` again: its replies are
+	/// wanted from here on. A pane the client spawns hears no snapshot first
+	/// (the daemon skips the window that started it), so the tombstone
+	/// cannot wait for one.
 	pub(super) fn reopen_pane(&mut self, pane: u64) {
-		if self.closed_panes.contains(&pane) {
-			self.reopening_panes.insert(pane);
-		}
+		self.closed_panes.remove(&pane);
 	}
 
 	/// Retains only stream lanes for `live` panes (plus screen and audio
@@ -217,7 +214,6 @@ impl Lanes {
 	pub(super) fn retain_panes(&mut self, live: &[u64]) {
 		let keep: HashSet<u64> = live.iter().copied().collect();
 		self.closed_panes.retain(|pane| !keep.contains(pane));
-		self.reopening_panes.retain(|pane| !keep.contains(pane));
 		self.tmux_mirrors.retain(|pane, _| keep.contains(pane));
 		let stale: Vec<Route> = self
 			.open
@@ -395,20 +391,13 @@ pub(super) async fn downstream(
 		{
 			continue;
 		}
-		let mut transient_closed_reply = false;
 		if let Route::Pane(pane) | Route::History(pane) = route
 			&& lanes.closed_panes.contains(&pane)
 		{
-			match &reply {
-				Some(Reply::Snapshot { .. } | Reply::Synced { gone: false, .. }) => {
-					lanes.closed_panes.remove(&pane);
-					lanes.reopening_panes.remove(&pane);
-				},
-				Some(Reply::Failed { .. }) if lanes.reopening_panes.contains(&pane) => {
-					transient_closed_reply = true;
-				},
-				_ => continue,
+			if !matches!(reply, Some(Reply::Snapshot { .. } | Reply::Synced { gone: false, .. })) {
+				continue;
 			}
+			lanes.closed_panes.remove(&pane);
 		}
 		if let Some(Reply::Tmux { pane, view }) = &reply {
 			lanes.set_tmux_mirrors(*pane, view.as_ref());
@@ -436,21 +425,15 @@ pub(super) async fn downstream(
 			Ok(()) | Err(SendError::Closed) => {},
 			Err(full @ SendError::Full) => return Err(io::Error::other(full)),
 		}
-		// Any immediate re-spawn under the same pane id waits in `draining`
-		// until this writer finishes and delivers its terminal reply first.
-		match reply {
-			Some(
-				Reply::Synced { pane, gone: true, .. } | Reply::Failed { pane, terminal: true, .. },
-			) => {
-				lanes.closed_panes.insert(pane);
-				lanes.reopening_panes.remove(&pane);
-				lanes.close_pane(pane);
-			},
-			Some(Reply::Failed { pane, .. }) if transient_closed_reply => {
-				lanes.reopening_panes.remove(&pane);
-				lanes.close_pane(pane);
-			},
-			_ => {},
+		// The daemon says nothing more of this pane: what it sends under the
+		// id from here on is a new pane's (a window restarts a pane gone from
+		// the daemon under its id), on a new stream that waits in `draining`
+		// until this writer delivered the terminal reply.
+		if let Some(
+			Reply::Synced { pane, gone: true, .. } | Reply::Failed { pane, terminal: true, .. },
+		) = reply
+		{
+			lanes.close_pane(pane);
 		}
 	}
 

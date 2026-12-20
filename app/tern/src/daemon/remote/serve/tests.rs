@@ -566,18 +566,15 @@ async fn closing_panes_finish_remote_streams_while_connection_stays_open() {
 		generation: 0,
 	})
 	.await;
-	// Immediate same-id Snapshot after Synced(gone: true) must wait in
-	// `draining` until the old stream finishes delivering its terminal Synced +
-	// EOF.
-	write_reply(&mut daemon_tx, &Reply::Snapshot {
-		pane:       7,
-		cols:       80,
-		rows:       24,
-		exited:     None,
-		keep_open:  false,
-		screen:     Bytes::new(),
-		instance:   2,
-		restart_id: 0,
+	// The window restarts the gone pane under its id: the daemon sends the
+	// window that spawned it no snapshot, only its output, which must reach it
+	// on a new stream that waits in `draining` until the old one delivered its
+	// terminal Synced + EOF.
+	write_reply(&mut daemon_tx, &Reply::Output {
+		pane:   7,
+		bytes:  Bytes::from_static(b"respawned"),
+		seq:    1,
+		credit: 0,
 	})
 	.await;
 	write_reply(&mut daemon_tx, &output(9)).await;
@@ -609,10 +606,13 @@ async fn closing_panes_finish_remote_streams_while_connection_stays_open() {
 	drop(r7);
 
 	// The replacement stream for reused pane 7 arrives only after the old
-	// stream ended, carrying its Snapshot cleanly without overtaking Synced.
+	// stream ended, carrying the new pane's output without overtaking Synced.
 	let (reused_id, mut r7_reused) = accept_pane_stream(&peer).await;
 	assert_eq!(reused_id, 7);
-	assert!(matches!(read_reply(&mut r7_reused).await, Reply::Snapshot { pane: 7, .. }));
+	assert!(matches!(
+		read_reply(&mut r7_reused).await,
+		Reply::Output { pane: 7, ref bytes, .. } if bytes.as_ref() == b"respawned"
+	));
 	streams.insert(7, r7_reused);
 
 	let r9 = streams.get_mut(&9).expect("pane 9 stream");
