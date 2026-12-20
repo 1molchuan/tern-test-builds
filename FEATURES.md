@@ -384,7 +384,7 @@ Values print back to CSS that parses to an equal value. Not implemented: `@suppo
 | Platform | Font access and rasterization |
 | --- | --- |
 | macOS | CoreText, with Skia's `SkScalerContext_Mac` setup per `-webkit-font-smoothing` |
-| Windows | DirectWrite, with Skia's `SkScalerContext_DW` setup and Chrome's mask gamma (the ClearType Text Tuner's when set) |
+| Windows | DirectWrite, with light vertical hinting for small TrueType text that lacks hints, and Chrome's mask gamma (the ClearType Text Tuner's when set) |
 | Linux, Android, web | Pure Rust: fontconfig and XDG font directories, skrifa outlines filled by tiny-skia |
 
 ### GPU renderer
