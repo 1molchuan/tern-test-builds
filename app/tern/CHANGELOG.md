@@ -17,6 +17,9 @@ versions (`src/changelog.rs`).
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 
+#### Windows
+
+- Terminal panes could fail to start when registry values held multi-strings or a command matched a folder, dotted name, or bare shim on `PATH`
 
 ## 1.0.0
 
