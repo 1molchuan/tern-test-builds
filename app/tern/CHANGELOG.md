@@ -27,6 +27,7 @@ versions (`src/changelog.rs`).
 - With kitty key event reporting on, apps using the Rust, Python or TypeScript SDK could treat releasing a key as a second press
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 - F13–F20 didn’t reach programs running in the terminal
+- New Codex, Claude Code and other agent chats could show the omp logo on the Reader welcome screen
 
 #### omp & agent chats
 
