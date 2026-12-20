@@ -61,6 +61,7 @@ versions (`src/changelog.rs`).
 - Labels shortened with … could cut off the bottoms of letters such as g, p and q
 - The first column of a Markdown table could show through a dialog or sheet over the conversation
 - Plugin annotation badges on the same line covered each other, leaving only the top one readable and clickable
+- Large pickers in plugin blocks could show placeholder rows that never loaded
 - `tern web serve` could stop accepting new browser connections while other clients sent their requests very slowly
 - Stepping to the previous find match with a regular expression could freeze Tern in large files
 - Editing files with very long lines, like minified code, could lag while a language server was running
