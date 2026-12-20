@@ -46,6 +46,7 @@ use crate::{session::Toast, view::Tern};
 pub mod carly;
 mod mounts;
 mod secrets;
+mod tools;
 
 /// The budget of a chrome formatter or an `available` check.
 const FORMATTER: Duration = Duration::from_millis(4);
@@ -752,6 +753,7 @@ fn install(
 ) -> mlua::Result<()> {
 	carly::install(vm, handlers)?;
 	secrets::install(vm)?;
+	tools::install(vm)?;
 	let lua = vm.lua();
 	let tern = vm.api();
 	let plugin = vm.id().to_owned();

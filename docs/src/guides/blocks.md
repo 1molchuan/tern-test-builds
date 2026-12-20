@@ -216,8 +216,9 @@ service and UI bundle.
 
 A plugin with a `window` entry can show any of its `[ui.<name>]` entries
 without a pane (`tern.ui.mount(id, { ui = "<name>", slot = … })`, `main` by
-default): in the sidebar, the widget bar, a popover, a modal, a context menu
-or one of its own command lens blocks. The window entry supplies the model
+default): in the sidebar, the widget bar, a popover, a modal, a persistent
+floating panel (`overlay.panel`), a context menu or one of its own command lens
+blocks. The window entry supplies the model
 and hears the bundle's events. Switching tabs never hides a window mount. A
 mount leases its entry's approved capabilities like a pane's instance, and
 its model's `nativeLeaves` show the host's own picker for a terminal or page

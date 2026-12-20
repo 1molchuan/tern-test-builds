@@ -2996,6 +2996,16 @@ declare tern: {
 		--- Stores `value` under `name`, replacing any; nil deletes it.
 		set: (name: string, value: string?) -> Awaitable<nil>,
 	},
+	--- Window only: Tern's built-in host tools and workspace context, backed by the same registry Carly uses.
+	--- Requires approved `tools` capability in the manifest for read access and `tools.write` for mutating tools.
+	tools: {
+		--- Host tool definitions the plugin is currently authorized to call.
+		list: () -> { ToolDef },
+		--- Workspace context (time, window outline, focused block or `target` pane preview).
+		context: (target: number?) -> string,
+		--- Invokes host tool `name` with JSON-safe object `args`; settles with `{ text, error, images? }`.
+		call: (name: string, args: { [string]: any }?) -> Awaitable<ToolResult>,
+	},
 
 	--- Synchronous file access on this context's machine; relative paths resolve against the plugin dir, failures raise.
 	fs: {
@@ -3242,7 +3252,7 @@ declare tern: {
 --- `tern.ui`'s window mounts: the plugin's `ui` bundle in a window slot or one of its own lens blocks, with no pane.
 export type UiMounts = {
 	--- Window only: mounts (or replaces) mount `id` (letters, digits, `_`, `-`). `slot` is `"sidebar.panel"`,
-	--- `"statusbar.widget"`, `"statusbar.popover"`, `"overlay.modal"`, `"context.menu"` or `"inline.lens"`; a lens mount
+	--- `"statusbar.widget"`, `"statusbar.popover"`, `"overlay.modal"`, `"overlay.panel"`, `"context.menu"` or `"inline.lens"`; a lens mount
 	--- names `pane` and the plugin's `lens` id and takes that pane's newest block of it. Switching tabs never
 	--- hides a window mount. `event` hears what the bundle sends (`ui.send` or a bound event without its own
 	--- handler) as the event table a pane's service gets; `closed` hears why it went without `unmount`:
@@ -3259,10 +3269,32 @@ export type UiMounts = {
 export type UiMount = {
 	--- The `[ui.<name>]` entry to mount (`"main"` when absent).
 	ui: string?,
-	slot: "sidebar.panel" | "statusbar.widget" | "statusbar.popover" | "overlay.modal" | "context.menu" | "inline.lens",
+	slot: "sidebar.panel" | "statusbar.widget" | "statusbar.popover" | "overlay.modal" | "overlay.panel" | "context.menu" | "inline.lens",
 	model: any?,
 	pane: number?,
 	lens: string?,
 	event: ((ev: { key: string, ev: string, value: string, [string]: any }, cx: WindowCx) -> ())?,
 	closed: ((reason: "dismissed" | "detached" | "failed", error: string?, cx: WindowCx) -> ())?,
+}
+
+--- One host tool entry returned by `tern.tools.list()`.
+export type ToolDef = {
+	name: string,
+	label: string,
+	description: string,
+	parameters: { [string]: any },
+	access: "read" | "write" | "read_write",
+}
+
+--- One base64-encoded image returned in `ToolResult.images` (e.g. `canvas_shot`).
+export type ToolImage = {
+	mime: string,
+	data: string,
+}
+
+--- Result resolved by `tern.tools.call(name, args)`.
+export type ToolResult = {
+	text: string,
+	error: boolean,
+	images: { ToolImage }?,
 }

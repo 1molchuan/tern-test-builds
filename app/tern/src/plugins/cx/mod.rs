@@ -69,6 +69,7 @@ mod session;
 pub mod settings;
 #[cfg(desktop)]
 mod settle;
+mod tools;
 #[cfg(desktop)]
 mod whiteboard;
 mod workspace;
@@ -351,6 +352,7 @@ struct Cx<'a> {
 impl UserData for Cx<'_> {
 	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
 		carly::methods(methods);
+		tools::methods(methods);
 		ask::methods(methods);
 		methods.add_meta_method(MetaMethod::ToString, |_, _, ()| Ok("<cx>"));
 		// Methods win; any other key is a namespace or nil.

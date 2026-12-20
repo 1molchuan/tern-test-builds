@@ -1,9 +1,10 @@
 //! Window-owned plugin UI mounts: a window entry's `tern.ui.mount` puts its
 //! plugin's UI bundle in one of the window's named slots (sidebar, widget
-//! bar, popover, modal, menu) or in one of its own command lens blocks, with
-//! no pane behind it. The mount hangs under a window-wide host, so switching
-//! tabs never hides it; it lives as long as the window entry's VM, its lens
-//! block or its dismissal allow (`plugins::window::mounts` keeps the books).
+//! bar, popover, modal, panel, menu) or in one of its own command lens blocks,
+//! with no pane behind it. The mount hangs under a window-wide host, so
+//! switching tabs never hides it; it lives as long as the window entry's VM,
+//! its lens block or its dismissal allow (`plugins::window::mounts` keeps the
+//! books).
 //!
 //! A mount names one of its package's `[ui.<name>]` entries and reaches
 //! what that entry may: the capabilities the user approved for it, leased
@@ -184,14 +185,20 @@ impl Mount {
 		let detached = Rc::clone(&gone);
 		doc.on_unmount(parent, move || detached(Gone::Detached));
 		if slot.floats() {
-			let (tier, trap) = match slot {
-				Slot::Modal => (LayerTier::Modal, InputTrap::Modal),
-				Slot::Menu => (LayerTier::Menu, InputTrap::OverStage),
-				_ => (LayerTier::Popover, InputTrap::OverStage),
-			};
-			doc.show_top_layer(parent, tier, trap);
-			if slot != Slot::Modal {
-				doc.set_layer_light_dismiss(parent, None);
+			match slot {
+				Slot::Modal => doc.show_top_layer(parent, LayerTier::Modal, InputTrap::Modal),
+				Slot::Menu => {
+					doc.show_top_layer(parent, LayerTier::Menu, InputTrap::OverStage);
+					doc.set_layer_light_dismiss(parent, None);
+				},
+				Slot::Panel => {
+					show_panel(doc, parent);
+					doc.set_native_hole(parent, true);
+				},
+				_ => {
+					doc.show_top_layer(parent, LayerTier::Popover, InputTrap::OverStage);
+					doc.set_layer_light_dismiss(parent, None);
+				},
 			}
 			app.ui
 				.on_layer_dismiss(parent, move |_| gone(Gone::Dismissed));
@@ -315,4 +322,10 @@ fn host(app: &Tern, plugin: &str, target: &Target) -> Option<NodeId> {
 			slots::resolve(doc, block, Slot::Lens)
 		},
 	}
+}
+
+/// Presents `root` in the window's persistent floating panel layer
+/// (`overlay.panel`), above panes and chrome without trapping background input.
+pub(in crate::view) fn show_panel(doc: &mut Document, root: NodeId) {
+	doc.show_top_layer(root, LayerTier::Popover, InputTrap::None);
 }

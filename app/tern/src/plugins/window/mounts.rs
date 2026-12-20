@@ -1,8 +1,8 @@
 //! `tern.ui`: a window entry mounts its plugin's UI bundle in the window's
 //! named slots (`sidebar.panel`, `statusbar.widget`, `statusbar.popover`,
-//! `overlay.modal`, `context.menu`) or in one of its own command lens blocks
-//! (`inline.lens`), with no pane behind it. The entry hands the model and
-//! hears the bundle's events; the DOM side is
+//! `overlay.modal`, `overlay.panel`, `context.menu`) or in one of its own
+//! command lens blocks (`inline.lens`), with no pane behind it. The entry hands
+//! the model and hears the bundle's events; the DOM side is
 //! [`crate::view::replica::mount`].
 //!
 //! A mount lives until the entry unmounts it, it is dismissed, its host leaves
@@ -631,6 +631,46 @@ mod tests {
 		app.ui.dismiss_top_layer();
 		poll(&mut app);
 		assert_eq!(panel(&app), None, "a dismissed menu is retired");
+		assert_eq!(label_of(&app, "seen"), "go:click|dismissed");
+	}
+
+	#[test]
+	fn overlay_panel_floats_without_trapping_input_or_light_dismissing() {
+		let (mut app, _dir) = window(
+			r#"local tern = require("tern")
+			local heard = ""
+			tern.ui.mount("panel", {
+				slot = "overlay.panel",
+				model = { label = "Float" },
+				event = function(ev) heard = ev.key .. ":" .. ev.ev end,
+				closed = function(reason)
+					tern.ui.mount("seen", {
+						slot = "statusbar.widget",
+						model = { label = heard .. "|" .. reason },
+					})
+				end,
+			})"#,
+		);
+		let node = panel(&app).expect("mounted");
+		assert_eq!(app.ui.top_layer(), Some(node), "an overlay panel floats");
+		assert_eq!(
+			app.ui.input_trap(),
+			stencil_ui::top_layer::InputTrap::None,
+			"an overlay panel never traps background input"
+		);
+		assert!(app.ui.is_native_hole(node), "an overlay panel carves a native hole above webviews");
+		// Tab switches and outside presses leave a persistent overlay panel open.
+		app.session.new_tab();
+		app.render();
+		app.ui.click(app.regions.panel);
+		poll(&mut app);
+		assert_eq!(panel(&app), Some(node), "outside presses do not dismiss an overlay panel");
+		// Events and explicit dismissal (Escape) still work.
+		let button = app.ui.query_all_in(node, "button").expect("parses")[0];
+		app.ui.click(button);
+		app.ui.dismiss_top_layer();
+		poll(&mut app);
+		assert_eq!(panel(&app), None, "Escape dismisses an overlay panel");
 		assert_eq!(label_of(&app, "seen"), "go:click|dismissed");
 	}
 

@@ -442,6 +442,10 @@ pub enum Plugins {
 	/// defaults).
 	#[op("plugins fixtures")]
 	Fixtures,
+	/// Makes this process's plugins `path`, loaded now (only without a daemon),
+	/// and waits until they loaded.
+	#[op("plugins dir {path}")]
+	Dir(String),
 	/// Runs an action by name, as a key would (`new_tab`,
 	/// `plugin.hello.say_hi`).
 	#[op("plugins run {action}")]
@@ -1051,7 +1055,7 @@ impl scenario::World for World {
 			Self::Cloud(script) => return script.run(app),
 			#[cfg(desktop)]
 			Self::Carly(script) => return script.run(app),
-			Self::Plugins(Plugins::Fixtures) => {
+			Self::Plugins(Plugins::Fixtures | Plugins::Dir(_)) => {
 				if app.session.attached() {
 					return Err(CommandError::Failed(
 						stencil_i18n::tr!(
@@ -1060,10 +1064,13 @@ impl scenario::World for World {
 						.into_owned(),
 					));
 				}
-				let fixtures = stencil_harness::fixture_root!()
-					.map_err(|e| CommandError::Failed(e.to_string()))?
-					.join("../tern-plugins/fixtures");
-				crate::plugins::use_dir(fixtures);
+				let dir = match self {
+					Self::Plugins(Plugins::Dir(path)) => std::path::PathBuf::from(path),
+					_ => stencil_harness::fixture_root!()
+						.map_err(|e| CommandError::Failed(e.to_string()))?
+						.join("../tern-plugins/fixtures"),
+				};
+				crate::plugins::use_dir(dir);
 				// Both halves read their switches from the session's settings,
 				// which a headless session starts at the defaults.
 				let saved = crate::settings::Settings::load();

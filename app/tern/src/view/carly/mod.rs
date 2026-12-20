@@ -72,9 +72,7 @@ use stencil_markdown_view::{Fence, MarkdownHandle, MarkdownView};
 use stencil_thread::Wake;
 use stencil_ui::{
 	Document, EventKind, Key, NodeId, PointerButton, RetainedComponent, Tag, TimerId,
-	css::Transform,
-	top_layer::{InputTrap, LayerTier},
-	ui,
+	css::Transform, ui,
 };
 use tern_carly::{
 	Answer, Attachment, Call, Event, Origin, ToolState, Voice,
@@ -709,10 +707,13 @@ impl RetainedComponent for CarlyPill {
 	}
 }
 
-/// Mounts the hidden pill and card into `<body>`.
+/// Mounts the hidden pill and card into the shell's `overlay.panel` slot.
 pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
+	let host =
+		tern_plugins::replica::slots::resolve(ui, body, tern_plugins::replica::slots::Slot::Panel)
+			.expect("shell overlay panel mount");
 	ui.set_state(body, Questions(Vec::new()));
 	ui.set_state(body, Recall::default());
 	let initial = PillProps {
@@ -721,7 +722,7 @@ pub fn mount(app: &mut Tern) {
 		mic_title: stencil_i18n::tr!("files_carly.carly_mod.talk_to_carly"),
 		..PillProps::default()
 	};
-	let root = ui.mount_component::<CarlyPill>(body, initial);
+	let root = ui.mount_component::<CarlyPill>(host, initial);
 	app.carly.root = root;
 	let state = app.carly.pill(ui);
 	let editor = state.editor.expect("pill composer");
@@ -1081,8 +1082,7 @@ fn show(app: &mut Tern) {
 	app.ui.remove_attr(root, "hidden");
 	// In the phone's Attention sheet she goes with it.
 	if !super::attention::holds_carly(app) {
-		app.ui
-			.show_top_layer(root, LayerTier::Popover, InputTrap::None);
+		super::replica::mount::show_panel(&mut app.ui, root);
 		app.ui.set_layer_light_dismiss(root, None);
 	}
 	sync(app);

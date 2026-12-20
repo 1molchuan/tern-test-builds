@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- **Floating overlay panels & host tools for plugins**: window plugins can now mount persistent floating panels over panes (`overlay.panel`) without trapping background input, and invoke Tern's built-in host tools and workspace context (`tern.tools`) behind Settings › Plugins capability approvals (`tools` / `tools.write`)
+
 ## 1.0.1
 
 ### Breaking Changes
