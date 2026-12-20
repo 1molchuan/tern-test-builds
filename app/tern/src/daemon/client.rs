@@ -1718,8 +1718,9 @@ impl Client {
 		});
 	}
 
-	/// An empty layout means this window has no consumers on the host,
-	/// not that it wants every pane in the daemon's order.
+	/// [`Self::prioritize`] for a window's layout: only the panes it names
+	/// (every pane it can show) are pulled, so an empty layout pulls none,
+	/// not every pane in the daemon's order.
 	pub(crate) fn prioritize_layout(&self, order: &[u64], shown: usize) {
 		self.shared.schedule(|panes, out| {
 			panes.pull.prioritize(order, shown, false, out);

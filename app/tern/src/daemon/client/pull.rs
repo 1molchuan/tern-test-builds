@@ -431,9 +431,12 @@ impl Pull {
 		}
 	}
 
-	/// A daemon may also list detached programs. Pulling their screens
-	/// would charge this window for output no terminal will ever parse.
-	/// Keep mirrors already held across reconnects, even without an order.
+	/// The panes in the order their screens are wanted: the window's order,
+	/// then in the daemon's order the mirrors it already holds (they sync
+	/// again after a reconnect even without an order), or every other pane
+	/// for an explicit request for all. A daemon may also list programs
+	/// outside the window: pulling their screens would charge this window
+	/// for output no terminal ever parses, its credit never returned.
 	fn queue(&self) -> impl Iterator<Item = u64> + '_ {
 		let ordered = self.order.iter().filter(|p| self.panes.contains(p));
 		let rest = self.panes.iter().filter(|p| {
