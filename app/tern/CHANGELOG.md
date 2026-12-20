@@ -17,6 +17,9 @@ versions (`src/changelog.rs`).
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 
+#### Windows
+
+- Moving the cursor or switching conversion clauses during an IME composition could leave the inline preedit highlight frozen
 
 ## 1.0.0
 
