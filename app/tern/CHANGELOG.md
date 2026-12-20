@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
+- New Codex, Claude Code and other agent chats could show the omp logo on the Reader welcome screen
 
 
 ## 1.0.0
