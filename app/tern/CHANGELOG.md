@@ -37,6 +37,8 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 #### omp & agent chats
+- Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
+- Chats and terminals could stop showing new output until Tern restarted when other programs were running outside the window's tabs
 
 - Pasted images in ACP chats showed only a count instead of thumbnails after you sent a message or steered a running turn
 ### Fixed
