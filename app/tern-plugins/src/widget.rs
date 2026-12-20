@@ -400,7 +400,7 @@ mod lua {
 		CARD_TABS_MAX, CARD_TEXT_MAX, CardButton, CardChart, CardRow, CardSlider, ChartBar,
 		ChartKind, SERIES_MAX, STYLES, SliderFormat, WidgetView, href_ok, steps_between,
 	};
-	use crate::manifest;
+	use crate::catalog::valid_id;
 
 	/// A widget as `tern.chrome.widget`'s `spec` declares it.
 	#[derive(Clone, Debug)]
@@ -424,7 +424,7 @@ mod lua {
 	/// # Errors
 	/// `tern.chrome.widget: bad id …`.
 	pub fn check_id(id: &str) -> mlua::Result<()> {
-		if manifest::valid_id(id) {
+		if valid_id(id) {
 			return Ok(());
 		}
 		Err(mlua::Error::runtime(stencil_i18n::tr!("widget.id", id = id)))

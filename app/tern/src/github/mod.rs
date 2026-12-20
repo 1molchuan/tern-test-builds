@@ -269,6 +269,7 @@ impl GitHub {
 /// else `origin`'s, else the first github.com remote's; `None` outside a
 /// checkout or without a github.com remote. Reads the checkout's git
 /// config, nothing more.
+#[cfg(native)]
 pub fn repo_at(dir: &Path) -> Option<Repo> {
 	let info = stencil_vcs::git::discover_info(dir).ok()??;
 	let config = std::fs::read_to_string(info.common_dir.join("config")).ok()?;
@@ -282,7 +283,14 @@ pub fn repo_at(dir: &Path) -> Option<Repo> {
 		})
 }
 
+/// On wasm32 there is no local checkout to read.
+#[cfg(not(native))]
+pub fn repo_at(_dir: &Path) -> Option<Repo> {
+	None
+}
+
 /// Each remote's name and fetch URL in git config text `config`, in order.
+#[cfg(native)]
 fn remotes(config: &str) -> Vec<(String, String)> {
 	let mut out = Vec::new();
 	let mut remote: Option<String> = None;

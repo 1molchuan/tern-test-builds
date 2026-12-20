@@ -43,6 +43,16 @@ pub const IMAGES_MAX: usize = 1 << 20;
 pub const ICON_COUNT: usize = 8;
 /// Largest icon file, in bytes.
 pub const ICON_MAX: usize = 32 << 10;
+
+/// Whether `id` matches `^[a-z][a-z0-9-]{0,31}$`: a plugin's id, a widget's
+/// within its plugin, or an icon's name.
+pub fn valid_id(id: &str) -> bool {
+	let mut bytes = id.bytes();
+	bytes.next().is_some_and(|b| b.is_ascii_lowercase())
+		&& id.len() <= 32
+		&& bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 /// Largest total of a package's style sheets: its top-level `styles` and
 /// every entry's confined `[ui.<name>] styles` share it.
 pub const STYLES_MAX: usize = 256 << 10;
@@ -492,7 +502,7 @@ impl Catalog {
 				|| entry
 					.icons
 					.iter()
-					.any(|(name, svg)| !crate::manifest::valid_id(name) || svg.len() > ICON_MAX)
+					.any(|(name, svg)| !valid_id(name) || svg.len() > ICON_MAX)
 			{
 				entry.icons.clear();
 			}

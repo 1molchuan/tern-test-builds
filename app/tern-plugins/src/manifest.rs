@@ -14,6 +14,7 @@ use stencil_i18n::{Locale, tr};
 use crate::{
 	catalog::{
 		BlockType, Entry, EntryL10n, ICON_COUNT, ICON_MAX, LensRule, Problem, STYLES_MAX, Status,
+		valid_id,
 	},
 	i18n::disk,
 };
@@ -383,15 +384,6 @@ pub fn icon_name(plugin: &str, icons: &BTreeMap<String, String>, name: &str) -> 
 		Some(svg) => Some(tern_surface::icons::package_key(plugin, name, svg)),
 		None => tern_surface::icons::named(name).map(|icon| icon.name().to_owned()),
 	}
-}
-
-/// Whether `id` matches `^[a-z][a-z0-9-]{0,31}$`: a plugin's id, or a
-/// widget's within its plugin.
-pub fn valid_id(id: &str) -> bool {
-	let mut bytes = id.bytes();
-	bytes.next().is_some_and(|b| b.is_ascii_lowercase())
-		&& id.len() <= 32
-		&& bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 /// Checks that `path` is relative and stays inside the package.
