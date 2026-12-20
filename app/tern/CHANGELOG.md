@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 
+#### macOS
+
+- Picking an accent from the menu shown while holding a key (é, ê, ñ) typed the letter twice, as in `eé`
+
 
 ## 1.0.0
 
