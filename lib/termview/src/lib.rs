@@ -130,8 +130,8 @@
 //! behind the rows floating over its floor, and fade out at that floor, or
 //! under all of a floating dock ([`Grid::set_docking`],
 //! [`Grid::set_underlap`], [`Grid::set_floor`]). Scrolled back from the
-//! end, what runs on under the dock fades into the background on a long
-//! eased ramp that starts above the dock's top, as far up as the content
+//! end, what runs on under the dock fades into the background on an
+//! eased ramp that starts just above the dock's top, as far up as the content
 //! runs on under it ([`Docked::edge`]: the blocks' own mask, so nothing
 //! paints over the background), following rows coming or going over
 //! [`RISE_MS`]. At the end nothing runs on under
@@ -273,8 +273,10 @@ const RISE_MS: f64 = 320.0;
 /// fading out past it (the scroll edge's mask, [`Docked::edge`]).
 const SINK_FLOOR: f32 = 0.18;
 /// How far above the dock's top the scroll edge's fade starts once the
-/// content runs on that far under it (px, [`Grid::sync_edge`]).
-const EDGE_RUN: f32 = 96.0;
+/// content runs on that far under it (px, [`Grid::sync_edge`]): a short
+/// lead, so the ramp lies mostly under the dock and what reads above it
+/// stays whole.
+const EDGE_RUN: f32 = 24.0;
 /// The linear spans the scroll edge's eased fade is drawn with
 /// ([`dock::Edge::mask`]).
 const EDGE_STEPS: u8 = 8;
