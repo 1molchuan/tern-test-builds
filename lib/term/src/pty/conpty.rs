@@ -228,9 +228,11 @@ type Close = unsafe extern "system" fn(HPCON);
 
 /// The pseudoconsole calls of the `ConPTY` in use.
 struct Api {
-	create: Create,
-	resize: Resize,
-	close:  Close,
+	create:  Create,
+	resize:  Resize,
+	close:   Close,
+	#[cfg(test)]
+	shipped: bool,
 }
 
 /// The `ConPTY` in use: that of a `conpty.dll` that loads by name and has
@@ -238,16 +240,24 @@ struct Api {
 /// `conpty.dll` never stands in for it).
 static API: LazyLock<Option<Api>> = LazyLock::new(|| {
 	// SAFETY: kernel32 is loaded in every process.
-	let system = api(unsafe { GetModuleHandleW(w!("kernel32.dll")) })?;
+	let system = api(unsafe { GetModuleHandleW(w!("kernel32.dll")) }, false)?;
 	// SAFETY: a library load by name, the executable's folder searched
 	// first; the module stays loaded for the process (it is never freed).
 	let shipped = unsafe { LoadLibraryW(w!("conpty.dll")) };
-	Some(api(shipped).unwrap_or(system))
+	Some(api(shipped, true).unwrap_or(system))
 });
+
+/// Whether the process loaded a shipped `conpty.dll` (which passes OSC 133
+/// and TSP APC through) rather than falling back to Windows' inbox `conhost`.
+#[cfg(test)]
+pub(crate) fn uses_shipped_conpty() -> bool {
+	API.as_ref().is_some_and(|a| a.shipped)
+}
 
 /// The pseudoconsole calls `module` exports; `None` when it is not loaded
 /// or lacks one.
-fn api(module: HMODULE) -> Option<Api> {
+fn api(module: HMODULE, shipped: bool) -> Option<Api> {
+	let _ = shipped;
 	if module.is_null() {
 		return None;
 	}
@@ -261,9 +271,12 @@ fn api(module: HMODULE) -> Option<Api> {
 			resize: std::mem::transmute::<unsafe extern "system" fn() -> isize, Resize>(
 				GetProcAddress(module, s!("ResizePseudoConsole"))?,
 			),
-			close:  std::mem::transmute::<unsafe extern "system" fn() -> isize, Close>(
-				GetProcAddress(module, s!("ClosePseudoConsole"))?,
-			),
+			close: std::mem::transmute::<unsafe extern "system" fn() -> isize, Close>(GetProcAddress(
+				module,
+				s!("ClosePseudoConsole"),
+			)?),
+			#[cfg(test)]
+			shipped,
 		})
 	}
 }
