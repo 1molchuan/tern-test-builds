@@ -26,6 +26,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Go SDK: wrap a long transcript in `tern.Memo` so typing in an editor below it stays responsive instead of rebuilding every message
+- Widget cards can show a slider on a row: clicking or dragging it hands the chosen value to the plugin, for things like a player's volume
 
 ### Changed
 

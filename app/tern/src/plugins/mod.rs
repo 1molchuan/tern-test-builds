@@ -784,8 +784,25 @@ pub fn widget_acts(
 		.is_some_and(|host| app.session.runs_widget_actions(host.id))
 }
 
-/// A click on a button of plugin `plugin`'s widget card (`action`) with
-/// `pane` focused.
+/// Whether the value plugin `plugin`'s widget `widget`'s card sliders are
+/// let go at reaches the plugin with `pane` focused, as [`widget_acts`]
+/// for buttons ([`crate::session::Session::runs_widget_sliders`]: a daemon
+/// older than the sliders does not hear it).
+pub fn widget_slides(
+	app: &crate::view::Tern,
+	plugin: &str,
+	widget: &str,
+	pane: Option<&PaneInput>,
+) -> bool {
+	if app.plugins.offers(plugin, widget) {
+		return true;
+	}
+	widget_host(app, plugin, widget, pane)
+		.is_some_and(|host| app.session.runs_widget_sliders(host.id))
+}
+
+/// A click on a button of plugin `plugin`'s widget card, or the value its
+/// slider was let go at (`action`), with `pane` focused.
 ///
 /// It goes to the plugin's window half when that offers the widget (its
 /// `widget_action` handlers, the first truthy result taking it; none

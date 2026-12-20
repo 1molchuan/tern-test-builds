@@ -1406,7 +1406,8 @@ tern.block.define("hello", {
 
 /// A click on a button of a host widget's card reaches the plugin's
 /// `widget_action` hooks with the widget's, the row's and the button's ids
-/// and the clicking window's key; the card's rows cross to the owner.
+/// and the clicking window's key, and a slider's release with the value it
+/// ended on; the card's rows cross to the owner.
 #[test]
 fn widget_card_buttons_reach_the_host_half() {
 	const DEV: &str = r#"local tern = require("tern")
@@ -1417,12 +1418,13 @@ tern.chrome.widget("servers", {
 		return { text = last, card = {
 			{ id = "web", label = "web", text = "http://localhost:3000",
 				href = "http://localhost:3000", actions = { { id = "stop", label = "Stop" } } },
+			{ id = "volume", label = "Volume", slider = { value = 0.5, max = 1, step = 0.1 } },
 			{ text = "bad", href = "javascript:void(0)" },
 		} }
 	end,
 })
 tern.on("widget_action", function(ev, cx)
-	last = `{ev.widget}/{ev.row}/{ev.act}@{ev.window}`
+	last = `{ev.widget}/{ev.row}/{ev.act}={ev.value}@{ev.window}`
 	tern.chrome.refresh()
 end)
 "#;
@@ -1439,19 +1441,30 @@ end)
 	};
 	collect(&rt, Duration::from_secs(10), |_| view(&rt).is_some());
 	let card = view(&rt).unwrap().card;
-	assert_eq!(card.len(), 1, "the bad row is left out: {card:?}");
+	assert_eq!(card.len(), 2, "the bad row is left out: {card:?}");
 	assert_eq!(card[0].actions[0].id, "stop");
+	assert_eq!(
+		card[1]
+			.slider
+			.as_ref()
+			.map(crate::widget::CardSlider::step_count),
+		Some(11)
+	);
 
-	let action = crate::widget::WidgetAction {
-		widget: "servers".into(),
-		row:    "web".into(),
-		act:    "stop".into(),
+	let act = |rt: &Runtime, row: &str, act: &str, value: Option<f64>, want: &str| {
+		let action = crate::widget::WidgetAction {
+			widget: "servers".into(),
+			row: row.into(),
+			act: act.into(),
+			value,
+		};
+		let origin = Origin { conn: 3, window: "w1".into() };
+		rt.widget_action("dev", action, Some(origin));
+		collect(rt, Duration::from_secs(10), |_| view(rt).is_some_and(|v| v.text == want));
+		assert_eq!(view(rt).map(|v| v.text).as_deref(), Some(want));
 	};
-	let origin = Origin { conn: 3, window: "w1".into() };
-	rt.widget_action("dev", action, Some(origin));
-	let want = "servers/web/stop@w1";
-	collect(&rt, Duration::from_secs(10), |_| view(&rt).is_some_and(|v| v.text == want));
-	assert_eq!(view(&rt).map(|v| v.text).as_deref(), Some(want));
+	act(&rt, "web", "stop", None, "servers/web/stop=nil@w1");
+	act(&rt, "volume", "change", Some(0.7), "servers/volume/change=0.7@w1");
 }
 
 /// A window's message (`cx.hosts:send`) reaches the plugin's `message`
