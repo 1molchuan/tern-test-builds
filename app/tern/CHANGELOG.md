@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- The auto-hidden sidebar no longer covers the bottom widget bar or opens when you point at its left edge
+
 ## 1.0.1
 
 ### Breaking Changes
