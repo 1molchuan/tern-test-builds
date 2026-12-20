@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 - Large pastes appear faster in programs using the Go SDK
 
 ### Fixed
+- The first column of a Markdown table could show through a dialog over the conversation
 
 - On Windows, the mouse wheel could stop scrolling an omp conversation unless you held Shift.
 - With kitty key event reporting on, apps using the Rust, Python or TypeScript SDK could treat releasing a key as a second press
