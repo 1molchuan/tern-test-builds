@@ -268,7 +268,7 @@ async function populate(port: number) {
    });
    await treeContains(port, chatTitle);
    await draw(port, 'fresh-chat');
-   return terminal;
+   return { terminal, files, chat };
 }
 
 async function verifyLayout(label: string, port: number) {
@@ -289,21 +289,34 @@ async function verifyLayout(label: string, port: number) {
    }
 }
 
-async function verifyRestored(port: number, terminal: string) {
+// The scenario `tab` command waits for every visible shell to redraw its
+// prompt. A restored program can show its transcript without a prompt.
+// Exercise the same CLI as setup and wait for the window to follow it.
+async function focusRestored(port: number, pane: string, title: string) {
+   await cli('focus', pane);
+   await waitFor(`restored focus on ${title}`, async remaining => {
+      const { tabs, focused } = await ctl<State>(port, 'state', remaining);
+      if (focused && String(focused.id) === pane && tabs.some(tab => tab.active && tab.title === title)) return true;
+   }, firstDrawTimeout);
+}
+
+interface Workspace { terminal: string; files: string; chat: string }
+
+async function verifyRestored(port: number, { terminal, files, chat }: Workspace) {
    await verifyLayout('restored', port);
    // Check the opened chat before selecting any other tab: the previously
    // focused chat should be the first workspace drawn on the new launch.
    await treeContains(port, chatTitle);
    await terminalContains(terminal);
-   await ctl(port, 'tab 2');
+   await focusRestored(port, files, 'Smoke Files');
    await verifyFiles(port, 'restored');
-   await ctl(port, 'tab 3');
+   await focusRestored(port, chat, 'Smoke Chat');
    await treeContains(port, chatTitle);
    await draw(port, 'restored-chat');
    console.log('PASS restored: tabs, split terminals, terminal history, Markdown, image and empty-result omp chat');
 }
 
-async function windowRun(label: string, run: (port: number, first: Stats) => Promise<void>) {
+async function windowRun<T>(label: string, run: (port: number, first: Stats) => Promise<T>) {
    const port = await portForLaunch();
    const output = join(logs, `${label}.log`);
    const child = spawn(exe, ['--control', String(port), '--out', logs, '--dir', work], label);
@@ -316,13 +329,14 @@ async function windowRun(label: string, run: (port: number, first: Stats) => Pro
       }
       check(!expectedGpu || (gpu && expectedGpu.test(gpu)), `${label}: expected GPU ${expectedGpu}, got ${gpu ?? 'no rendering log'}`);
       console.log(`PASS ${label}: first frame (${first.frames}, ${first.viewport.join(' x ')}, ${gpu ?? 'GPU not logged'})`);
-      await run(port, first);
+      const result = await run(port, first);
       check(child.exitCode === null && child.signalCode === null, `${label}: Tern exited before quit (${child.signalCode ?? child.exitCode})`);
       await ctl(port, 'quit');
       quitting = true;
       await exit(child, label);
       healthy(label);
       console.log(`PASS ${label}: clean exit`);
+      return result;
    } catch (error) {
       if (!quitting && (child.exitCode !== null || child.signalCode !== null)) {
          throw new Error(`${label}: Tern exited before quit (${child.signalCode ?? child.exitCode})`, { cause: error });
@@ -350,16 +364,16 @@ try {
    copyFileSync(join(import.meta.dir, 'fixture.ts'), fixture);
    writeFileSync(note, `# ${markdownHeading}\n\nRestored from the smoke workspace.\n`);
    writeFileSync(image, '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="royalblue"/><circle cx="32" cy="32" r="18" fill="orange"/></svg>');
-   let terminal = '';
-   await windowRun('fresh', async (port, first) => {
+   const workspace = await windowRun('fresh', async (port, first) => {
       await alive('fresh', port, first);
-      terminal = await populate(port);
+      const seeded = await populate(port);
       await verifyLayout('seeded', port);
+      return seeded;
    });
    await stopDaemon('fresh');
    healthy('fresh');
    await windowRun('restored', async (port, first) => {
-      await verifyRestored(port, terminal);
+      await verifyRestored(port, workspace);
       await alive('restored', port, first);
    });
    await stopDaemon('restored');
