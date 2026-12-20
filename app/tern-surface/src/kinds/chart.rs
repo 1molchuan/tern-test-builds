@@ -679,13 +679,13 @@ fn columns(ui: &mut Document, el: NodeId, m: &mut Mounted, p: Props<'_>) {
 				.var("--v", end - base);
 			if stacked {
 				used += 1;
-				ui.remove_class(b, "cap");
+				ui.remove_class(b, "top");
 				if end > base {
 					top = Some(b);
 				}
 				base = end;
 			} else {
-				ui.add_class(b, "cap");
+				ui.add_class(b, "top");
 			}
 			if !multi {
 				tone(ui, b, &p.arr("series")[j]);
@@ -712,7 +712,7 @@ fn columns(ui: &mut Document, el: NodeId, m: &mut Mounted, p: Props<'_>) {
 			}
 		}
 		if let Some(b) = top {
-			ui.add_class(b, "cap");
+			ui.add_class(b, "top");
 		}
 		if tip.is_empty() {
 			ui.remove_attr(band, "title");
