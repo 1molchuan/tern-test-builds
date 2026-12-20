@@ -13,50 +13,41 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 1.0.0
+
 ### Added
 
-- **Startup recovery**: After two crashes on launch, Tern opens without reopening sessions and lets you restore them or go back to a kept version.
+- **One-command install**: install Tern from Terminal on macOS and Linux or PowerShell on Windows
+- **Startup recovery**: if Tern crashes twice on launch, you can restore your sessions or go back to the previous version
 
 ### Changed
 
-- Updates no longer need a Stencil account: Tern, `tern remote update` and Update remote host… get new builds signed out
-- The Files pane's folder name keeps its folder icon, and the folders you've scrolled into line up right under it
-
-#### omp & agent chats
-
-- Scrolled back, the chat fades out gradually toward the composer instead of blurring behind the activity line and agents
+- **No more waitlist**: anyone can install Tern and update it on their computer or a remote host without a Stencil account
+- In long chats, messages fade out just above the composer instead of blurring behind it
+- The Files pane keeps the folder icon in view and fits more of the current path below it
 
 ### Fixed
 
-- Scrolling through long chats could stutter as older messages came into view
-- Short folder names in the Files pane's scrolled path left a wide gap after them, and the innermost folder got cut short while outer ones still had room
-- Chinese characters used only in Simplified Chinese, such as 积, were blank in math formulas on macOS
-- Math formulas with Korean, Chinese or other characters the math font lacks crashed Tern on Windows
-- The Task Manager and large boards failed with "UI changed exceeded 100ms" on slower or busy machines
-- Tern could freeze for seconds while many terminals, agents or hosts reported at once, such as after the session daemon restarted
-- Tern could freeze for seconds while restyling a large window, such as at launch, after switching tabs, or when showing something while hidden panes held many animations
-- Tern could freeze for seconds when closing panes with long chats or files, or when many panes closed at once after a remote connection dropped
-- Tern could freeze for seconds when a font, zoom or theme change laid out a large window again
-- Plugins could freeze the window while listing many tabs and panes, or fall behind and use excessive memory during bursts of events or output
-- Tern could freeze for seconds when copying or pasting while the app that last copied was slow or not responding, including pasting into text fields on macOS and any paste on Windows and Linux
-- On Windows, Tern could freeze for seconds while drawing when the graphics card was busy or fell behind
-- On Linux, Tern could freeze for seconds when the theme changed or the window faded while the computer was short on memory or the graphics card was busy
-- On Windows and Linux, animations that redraw a mask every frame could stall
+- Large workspaces could freeze when switching tabs, closing panes, reconnecting to hosts, or changing the font, zoom or theme
+- Scrolling back through long chats could stutter
+- Copying or pasting could freeze Tern if another app stopped responding
+- Task Manager and large boards could fail to open on busy computers
+- Plugins could slow down Tern or use too much memory when many panes were active
+- Chinese characters could disappear from math formulas on macOS, and formulas with Chinese or Korean text could crash Tern on Windows
+- On Windows and Linux, animations could stall when the graphics card was busy
 
 #### macOS
 
-- With the Solid material, an idle Tern window kept the GPU busy and the Mac warm, especially on large high-refresh displays
-- Tern could freeze for seconds the first time it showed glass or an SVG filter effect after an update, especially on Intel Macs
-- Tern could freeze for seconds when moving a window to another display or while the graphics card or window server was busy
-- Quitting or Restart to Update could leave Tern running when a dialog was open
-- Scrolling on high-refresh displays could drop more refreshes than necessary due to extra GPU submissions and backdrop readback copies
+- With the Solid window material, Tern could keep your Mac warm even when idle
+- Scrolling could stutter on high-refresh displays, and moving a window between displays could freeze Tern
+- Tern could stall the first time it showed glass effects after an update
+- An open dialog could prevent Tern from quitting or restarting to update
 
 #### Linux
 
-- Tern could quit seconds after opening on Wayland, especially on Hyprland, or crash when closing a window
-- With Renderer set to Automatic, Tern tries another driver after a graphics crash, then X11 if Vulkan and OpenGL both fail on Wayland
-- A window could take an extra second to appear on Wayland
-- Opening Tern could take several seconds with Mesa’s software Vulkan or OpenGL renderer, and resizing could stall on software OpenGL
+- Tern could crash when opening or closing a window on Wayland, especially on Hyprland
+- With Renderer set to Automatic, Tern now tries another driver after a graphics crash, then X11 if both Wayland drivers fail
+- Windows could open slowly on Wayland or with software rendering, which could also make resizing lag
 
 ## 0.9.61
 
