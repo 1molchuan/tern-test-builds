@@ -17,11 +17,7 @@ Commands live in `justfile` (`just --list`). Repo layout and overview live in `R
 - **Unsafe**: every `unsafe` block must have a preceding `// SAFETY:` comment stating its invariants.
 - **Logging**: `tracing` only — no `eprintln!` or ad-hoc loggers (`STENCIL_TRACE=1` or `ctl` `trace start`/`trace stop` writes Perfetto traces).
 - **UI code**: use typed colors from `stencil-color` (no raw triples or hand-parsed hex) and semantic `light-dark()` tokens. Animations and timers must read `ui.now`, never `Instant::now`.
-
-## WGSL Shaders
-
-- **Loops**: first-party `.wgsl` shaders (core renderer, filters, paints, effects, film, model) must use hand-stepped `while` loops, never `for`. Naga lowers a WGSL `for` loop to a gated MSL continuing block (`if (!loop_init)`) that hangs legacy AMD GCN Metal drivers on OpenCore Legacy Patcher Macs and freezes WindowServer. Write `var i = start; while (condition) { …; i += step; }`; when the body uses `continue`, advance the counter before `continue`.
-- **Regression coverage**: when adding a first-party shader module or composition, add it to `modules()` in `lib/gfx/tests/msl.rs`. That GPU-free test translates every composed entry point to MSL and fails if the gated loop form appears.
+- **WGSL loops**: use hand-stepped `while` loops, never `for` (Naga's gated MSL loop hangs legacy AMD Metal); add new shader modules to `lib/gfx/tests/msl.rs`.
 
 ## UI & CSS
 
