@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Tern now follows your system's light or dark appearance until you pick Light or Dark in Settings › Appearance
 - With Settings › General › New tabs start in set to Current directory, a new tab in an emptied session opens in its last terminal's folder
 
 ### Fixed
