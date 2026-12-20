@@ -60,7 +60,9 @@ pub(super) fn enqueue(queue: &mut Vec<Queued>, prompt: Queued) {
 /// Where a submission goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Lane {
-	/// `_session/steering` into the running turn.
+	/// Into the running turn: `_session/steering`, or another
+	/// `session/prompt` to an agent that steers with one
+	/// ([`ext::prompt_steering`]).
 	Steer,
 	/// The queue, ahead of the follow-ups, once the running turn is told to
 	/// stop (`session/cancel`) so the prompt goes next.
@@ -82,7 +84,8 @@ pub(super) struct Gate {
 	pub(super) stopping: bool,
 	/// A steer is unanswered.
 	pub(super) steering: bool,
-	/// The agent takes `_session/steering`.
+	/// The agent takes steers: `_session/steering`, or another
+	/// `session/prompt`.
 	pub(super) steers:   bool,
 }
 
@@ -313,8 +316,29 @@ impl App {
 			turn:     self.prompts.turn.is_some(),
 			stopping: self.prompts.turn.as_ref().is_some_and(|t| t.stopping),
 			steering: self.prompts.steering.is_some(),
-			steers:   self.agent.init.as_ref().is_some_and(ext::steering),
+			steers:   self
+				.agent
+				.init
+				.as_ref()
+				.is_some_and(|init| ext::steering(init) || ext::prompt_steering(init)),
 		}
+	}
+
+	/// Whether the agent takes a steer as another `session/prompt` rather
+	/// than `_session/steering` ([`ext::prompt_steering`]).
+	fn steers_by_prompt(&self) -> bool {
+		self
+			.agent
+			.init
+			.as_ref()
+			.is_some_and(|init| !ext::steering(init) && ext::prompt_steering(init))
+	}
+
+	/// Whether a `session/prompt` is in flight. An agent steered with another
+	/// prompt answers the one before it at once: only the last answer ends
+	/// the turn.
+	pub(super) fn prompting(&self) -> bool {
+		self.requests.in_flight(|p| matches!(p, Pending::Prompt))
 	}
 
 	/// `text` and `attachments` as prompt blocks for this agent, with a
@@ -344,12 +368,16 @@ impl App {
 		built
 	}
 
-	/// Sends `prompt` into the running turn (`_session/steering`); the dock
-	/// shows it until the agent answers.
+	/// Sends `prompt` into the running turn: as `_session/steering`, which
+	/// the dock shows until the agent answers, or as another `session/prompt`
+	/// to an agent that steers with one.
 	fn steer(&mut self, prompt: Queued) {
 		let Some(session) = self.session.id.clone() else {
 			return;
 		};
+		if self.steers_by_prompt() {
+			return self.prompt_into_turn(session, prompt);
+		}
 		// The images are kept to go with the text if it has to queue.
 		let built = self.build(&prompt.text, prompt.attachments.clone());
 		if built.blocks.is_empty() {
@@ -359,6 +387,21 @@ impl App {
 		let before = ahead(&self.prompts.queue);
 		self.prompts.steering = Some(Steer { prompt, images: built.images, before });
 		self.request(ext::STEERING, &request, Pending::Steer);
+	}
+
+	/// Sends `prompt` as another `session/prompt` while the turn runs. The
+	/// agent takes it into the turn, or starts the next turn with it when
+	/// this one just ended, so it joins the transcript now; the turn ends with
+	/// its answer ([`App::prompting`]). Nothing is cancelled: the agent's
+	/// subagents and background tasks keep running.
+	fn prompt_into_turn(&mut self, session: acp::SessionId, prompt: Queued) {
+		let built = self.build(&prompt.text, prompt.attachments);
+		if built.blocks.is_empty() {
+			return;
+		}
+		self.transcript.steer(prompt.text, built.images, now_ms());
+		let request = acp::PromptRequest::new(session, built.blocks);
+		self.request(acp::AGENT_METHOD_NAMES.session_prompt, &request, Pending::Prompt);
 	}
 
 	/// The agent answered the steer: taken, it joins the transcript (its own

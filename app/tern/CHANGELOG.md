@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- In Antigravity chats, a message sent while it worked stopped the turn, its subagents and background tasks instead of joining the turn
+
 ## 1.0.0
 
 ### Added
