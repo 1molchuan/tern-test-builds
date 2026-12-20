@@ -17,65 +17,47 @@ versions (`src/changelog.rs`).
 
 - **Session films**: turn a local `tern record` session into a video with `tern film DIR`, or direct a Lua film with camera moves, lifted controls and music. Preview and export from the DevTools Recorder, or render stills and contact sheets from the command line. Recordings can include private terminal output and typed text; review the result before sharing it
 
-### Changed
-
-- Large pastes appear faster in programs using the Go SDK
-
 ### Fixed
-- The first column of a Markdown table could show through a dialog over the conversation
 
-- On Windows, the mouse wheel could stop scrolling an omp conversation unless you held Shift.
-- With kitty key event reporting on, apps using the Rust, Python or TypeScript SDK could treat releasing a key as a second press
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
-- F13–F20 didn’t reach programs running in the terminal
-- New Codex, Claude Code and other agent chats could show the omp logo on the Reader welcome screen
+- Chats and terminals could stop showing new output until Tern restarted when other programs were running outside the window's tabs
+- Opening a file from the file manager could open an extra Tern window with a shell on Linux, or a second tab when the file was already open
+- Pressing F13–F20 did nothing in programs running in the terminal
+- The first column of a Markdown table could show through a dialog or sheet over the conversation
+- Plugin annotation badges on the same line covered each other, leaving only the top one readable and clickable
+- `tern web serve` could stop accepting new browser connections while other clients sent their requests very slowly
+- Stepping to the previous find match with a regular expression could freeze Tern in large files
+- Editing files with very long lines, like minified code, could lag while a language server was running
+- Split animations (equalizing panes, moving focus, plugin resizes) could stutter when a widened pane had a long scrollback
+- Sending large files to a remote `kitten transfer` used far more CPU than needed
+- With kitty key event reporting on, apps using the Rust, Python or TypeScript SDK could treat releasing a key as a second press
+- Programs using the Go SDK slowed down while receiving very large pastes
 
 #### omp & agent chats
 
 - Typing into a sleeping omp chat could open the text in the draft editor once it woke instead of putting it back in the chat's composer
+- New Codex, Claude Code and other agent chats showed omp's logo instead of the agent's on the Reader welcome screen
+- With Settings › Appearance › Agents tray off, agent cards and their status dots could keep showing and holding the keyboard while another device kept the tray on
+- In Work Tape, the + zoom button moved out from under the pointer after the first click, so clicking again missed it
+- Pasted images in agent chats showed only a count instead of thumbnails after you sent a message or steered a running turn
+- In Antigravity chats, sending a message while it worked stopped the turn, its subagents and background tasks instead of steering it
 
-### Fixed
-
-#### omp & agent chats
-- Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
-- Chats and terminals could stop showing new output until Tern restarted when other programs were running outside the window's tabs
-
-- Pasted images in ACP chats showed only a count instead of thumbnails after you sent a message or steered a running turn
-### Fixed
-
-#### omp & agent chats
-
-- In Antigravity chats, a message sent while it worked stopped the turn, its subagents and background tasks instead of joining the turn
-#### Windows
-
-- Terminal panes could fail to start when registry values held multi-strings or a command matched a folder, dotted name, or bare shim on `PATH`
-#### Windows
-
-- Moving the cursor or switching conversion clauses during an IME composition could leave the inline preedit highlight frozen
 #### macOS
 
-- Picking an accent from the menu shown while holding a key (é, ê, ñ) typed the letter twice, as in `eé`
+- Tern could crash a few seconds after every launch on some Macs running macOS 15 while caching compiled shaders
+- Picking an accent from the menu that appears when you hold a key (é, ñ, ü) typed the base letter too, as in eé
+
+#### Windows
+
+- The mouse wheel could stop scrolling an omp conversation unless you held Shift
+- Terminal panes could fail to start because of some environment variables, or when a command like `npm` or `python3.12` resolved to the wrong file on `PATH`
+- Moving the caret or switching clauses while composing with an IME could leave the inline composition's highlight or caret stuck
 
 #### iOS & Android
 
 - Tern could crash seconds after opening on Android phones with an ARM Mali GPU, such as the Pixel 8 Pro
-- Turning off Agents tray now hides the cards and dots in an open chat even when another window still shows them
+- In omp chats, tapping the text in the **Select text** box closed it, and closing it from outside could take two taps
 
-#### omp & agent chats
-
-- In Work Tape, the `+` button moved out from under the pointer after the first click
-- Slow HTTP requests could hold `tern web serve` pre-authentication slots past the 10-second handshake limit
-#### iOS & Android
-
-- In omp chats, the first tap outside the **Select text** box now closes it. Tapping inside keeps it open
-
-
-#### Linux
-
-- Opening a file from the file manager could open an extra window with a shell and give an already open file a second tab
-### Fixed
-
-- Annotation badges no longer cover each other when multiple notes are pinned to the same line.
 
 ## 1.0.0
 
