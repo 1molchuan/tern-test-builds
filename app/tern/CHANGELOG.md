@@ -38,6 +38,7 @@ versions (`src/changelog.rs`).
 - Sending large files to a remote `kitten transfer` used far more CPU than needed
 - With kitty key event reporting on, apps using the Rust, Python or TypeScript SDK could treat releasing a key as a second press
 - Programs using the Go SDK slowed down while receiving very large pastes
+- On Windows, small text in the terminal and interface could look blurry, especially at fractional display scales
 
 #### omp & agent chats
 
