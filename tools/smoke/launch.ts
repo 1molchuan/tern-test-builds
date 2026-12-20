@@ -10,6 +10,7 @@ const mac = process.platform === 'darwin';
 const duration = 60_000;
 const poll = 5_000;
 const commandTimeout = 12_000;
+const firstDrawTimeout = 90_000;
 const fatal = [
    /panicked at|\bpanic(?:ked)?\s*:|\b(?:abort trap|sigabrt|fatal runtime error|terminate called|aborted|access violation)\b/i,
    /(?:wayland|x11|xcb|xlib|display).*?(?:protocol error|fatal (?:io |i\/o )?error|connection (?:broke|broken|closed))/i,
@@ -170,7 +171,7 @@ async function firstFrame(label: string, port: number, child: Child) {
       } catch (error) {
          if ((error as NodeJS.ErrnoException).code !== 'ECONNREFUSED') throw error;
       }
-   }, 90_000);
+   }, firstDrawTimeout);
 }
 
 async function alive(label: string, port: number, start: Stats) {
@@ -218,6 +219,24 @@ async function terminalContains(id: string) {
    });
 }
 
+// State and tree can be ready while a software driver is still compiling
+// the first draw. Read the pixels back before switching tabs or quitting:
+// that work belongs to the draw, not the next command or the exit watchdog.
+async function draw(port: number, name: string) {
+   await ctl(port, `shot ${name}`, firstDrawTimeout);
+}
+
+async function verifyFiles(port: number, label: string) {
+   await treeContains(port, markdownHeading);
+   await waitFor(`${label}: Markdown and image files`, async () => {
+      const { file_blocks: blocks } = await ctl<State>(port, 'state');
+      const opened = blocks.filter(block => block.load === 'ready');
+      if (opened.some(block => block.path.endsWith('smoke-note.md') && block.kind === 'markdown' && block.mode === 'rendered') &&
+          opened.some(block => block.path.endsWith('smoke-image.svg') && block.kind === 'vector' && block.mode === 'image')) return true;
+   });
+   await draw(port, `${label}-files`);
+}
+
 async function populate(port: number) {
    await ctl(port, 'account signed-in');
    const terminal = await waitFor('terminal prompt', async () => {
@@ -239,6 +258,7 @@ async function populate(port: number) {
       if (focused?.label === 'smoke-image.svg') return String(focused.id);
    });
    await cli('rename', files, 'Smoke Files');
+   await verifyFiles(port, 'fresh');
    const chat = await cli('new', 'tab', '--cwd', work, '--keep-open', '--', process.execPath, fixture);
    await cli('rename', chat, 'Smoke Chat');
    await cli('focus', chat);
@@ -247,6 +267,7 @@ async function populate(port: number) {
       if (focused?.exited === 0) return true;
    });
    await treeContains(port, chatTitle);
+   await draw(port, 'fresh-chat');
    return terminal;
 }
 
@@ -275,14 +296,10 @@ async function verifyRestored(port: number, terminal: string) {
    await treeContains(port, chatTitle);
    await terminalContains(terminal);
    await ctl(port, 'tab 2');
-   await treeContains(port, markdownHeading);
-   await waitFor('restored Markdown and image files', async () => {
-      const { file_blocks: blocks } = await ctl<State>(port, 'state');
-      const opened = blocks.filter(block => block.load === 'ready');
-      if (opened.some(block => block.path.endsWith('smoke-note.md') && block.kind === 'markdown' && block.mode === 'rendered') &&
-          opened.some(block => block.path.endsWith('smoke-image.svg') && block.kind === 'vector' && block.mode === 'image')) return true;
-   });
+   await verifyFiles(port, 'restored');
    await ctl(port, 'tab 3');
+   await treeContains(port, chatTitle);
+   await draw(port, 'restored-chat');
    console.log('PASS restored: tabs, split terminals, terminal history, Markdown, image and empty-result omp chat');
 }
 
