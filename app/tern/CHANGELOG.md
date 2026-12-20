@@ -25,6 +25,11 @@ versions (`src/changelog.rs`).
 
 - Typing into a sleeping omp chat could open the text in the draft editor once it woke instead of putting it back in the chat's composer
 
+### Fixed
+
+#### omp & agent chats
+
+- Pasted images in ACP chats showed only a count instead of thumbnails after you sent a message or steered a running turn
 
 ## 1.0.0
 
