@@ -2,6 +2,7 @@
 //! Native only ([`crate::IN_PROCESS`]).
 
 use std::{
+	cmp::Reverse,
 	collections::VecDeque,
 	mem::Discriminant,
 	path::{Path, PathBuf},
@@ -264,7 +265,7 @@ impl Drop for Worker {
 /// holds a thread (on Linux an inotify instance too) and a count runs
 /// `git status`, so a repository with hundreds of them (one per agent task)
 /// would keep the machine busy; the rest are counted on a full read only.
-pub(crate) const WATCHED_WORKTREES: usize = 16;
+pub const WATCHED_WORKTREES: usize = 16;
 
 /// Last known count and its directory watch, kept across history reads.
 #[derive(Default)]
@@ -388,7 +389,7 @@ impl Runner {
 			.keys()
 			.map(|path| (activity(path), path))
 			.collect();
-		order.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+		order.sort_unstable_by_key(|&(time, _)| Reverse(time));
 		let watched: HashSet<PathBuf> = order
 			.into_iter()
 			.take(WATCHED_WORKTREES)
