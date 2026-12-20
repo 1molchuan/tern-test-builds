@@ -185,15 +185,54 @@ fn path_edge(list: u32, i: u32, stored: bool) -> vec4f {
 	return path_row(indices[i % 4u], stored);
 }
 
+// Displacement to the pixel center for a crisp path, including under MSAA.
+fn path_snap(p: vec2f, scale: f32) -> vec2f {
+	return g.origin + (floor((p - g.origin) * scale) + 0.5) / scale - p;
+}
+
+// One sample, using just the edges that can cross the ray inside its cell.
+fn path_sample(record: vec4f, initial: i32, local: vec2f, stored: bool, evenodd: bool) -> f32 {
+	let list = bitcast<u32>(record.x);
+	let count = min(u32(record.y), MAX_BIN_EDGES);
+	let reference = record.zw;
+	let ray = local - reference;
+	var winding = initial;
+	for (var i = 0u; i < count; i++) {
+		let e = path_edge(list, i, stored);
+		winding += edge_crossing(e.xy - reference, e.zw - reference, ray);
+	}
+	return path_inside(winding, evenodd);
+}
+
+// A 4 px bin too dense for one list has a grid covering the bin and a
+// one-pixel sampling border. Look up the cell of each sample instead of
+// duplicating an entire pixel's neighborhood in every subpixel cell.
+fn path_samples(first: u32, split: u32, size: f32, local: vec2f, radius: f32, stored: bool, evenodd: bool) -> f32 {
+	let cell_size = size * 1.5 / f32(split);
+	let center = local + vec2f(size * 0.25);
+	let samples = select(1u, 16u, radius > 0.0);
+	var coverage = 0.0;
+	for (var i = 0u; i < samples; i++) {
+		let offset = (vec2f(f32(i % 4u), f32(i / 4u)) * 0.5 - 0.75) * radius;
+		let point = center + offset;
+		let cell = min(vec2u(max(floor(point / cell_size), vec2f(0.0))), vec2u(split - 1u));
+		let at = first + 2u * (cell.y * split + cell.x);
+		let record = path_row(at, stored);
+		let initial = i32(path_row(at + 1u, stored).x);
+		coverage += path_sample(record, initial, point - vec2f(cell) * cell_size, stored, evenodd);
+	}
+	return coverage / f32(samples);
+}
+
 // Fixed-size spatial bins bound fragment work to nearby geometry. Empty
 // interior bins require no edge reads at all. Near edges, integrate winding
 // rather than distance: intersecting/overlapping contours have no fake seams.
 // A crowded bin is split into k x k sub-bins (record [first sub-bin, 0, 0, 0],
 // [0, k, 0, 0]), a crowded sub-bin again, at most MAX_BIN_SPLITS levels; no
 // bin holds more than MAX_BIN_EDGES edges:
-// one pass finds the nearest edge and the winding at the fragment; only a
-// fragment within reach of an edge goes over them again for the windings at
-// its 4x4 supersample.
+// The last split indexes each sample directly. Else one pass finds the
+// nearest edge and the winding at the fragment; only a fragment within
+// reach of an edge goes over them again for its 4x4 supersample.
 // A path's rows follow its two header rows in `data`, or lie in the
 // renderer's path store when the header names a row there (`info.w`):
 // `path_row` reads either, from the file that follows every module built on
@@ -212,35 +251,37 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 	var at = rows + 2u + 2u * (u32(cell.y) * u32(grid.w) + u32(cell.x));
 	var local = p - grid.xy - vec2f(cell) * grid.z;
 	var size = grid.z;
+	let evenodd = info.y > 0.5;
 	for (var depth = 0u; depth < MAX_BIN_SPLITS; depth++) {
 		let split = u32(path_row(at + 1u, stored).y);
 		if split == 0u {
 			break;
 		}
+		let first = bitcast<u32>(path_row(at, stored).x);
+		if depth + 1u == MAX_BIN_SPLITS {
+			var radius = 0.5 / (scale * g.edge);
+			if info.z < 0.5 {
+				local += path_snap(p, scale);
+				radius = 0.0;
+			}
+			return path_samples(first, split, size, local, radius, stored, evenodd);
+		}
 		size /= f32(split);
 		let sub = min(vec2u(max(floor(local / size), vec2f(0.0))), vec2u(split - 1u));
-		at = bitcast<u32>(path_row(at, stored).x) + 2u * (sub.y * split + sub.x);
+		at = first + 2u * (sub.y * split + sub.x);
 		local -= vec2f(sub) * size;
 	}
 	let record = path_row(at, stored);
 	let initial = i32(path_row(at + 1u, stored).x);
-	let evenodd = info.y > 0.5;
 	if record.y == 0.0 {
 		return path_inside(initial, evenodd);
+	}
+	if info.z < 0.5 {
+		return path_sample(record, initial, local + path_snap(p, scale), stored, evenodd);
 	}
 	let list = bitcast<u32>(record.x);
 	let count = min(u32(record.y), MAX_BIN_EDGES);
 	let reference = record.zw;
-	if info.z < 0.5 {
-		let center = g.origin + (floor((p - g.origin) * scale) + 0.5) / scale;
-		let ray = local + (center - p) - reference;
-		var winding = initial;
-		for (var i = 0u; i < count; i++) {
-			let e = path_edge(list, i, stored);
-			winding += edge_crossing(e.xy - reference, e.zw - reference, ray);
-		}
-		return path_inside(winding, evenodd);
-	}
 	let radius = 0.5 / (scale * g.edge);
 	let ray = local - reference;
 	var winding = initial;

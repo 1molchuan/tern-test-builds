@@ -324,8 +324,6 @@ pub struct Tiles {
 	pub references: Vec<[f32; 3]>,
 	/// Subdivision factor (0: not split) and first sub-bin, by bin.
 	pub splits:     Vec<[u32; 2]>,
-	/// Index into `edges` of each tile edge's source.
-	sources:        Vec<u32>,
 	rows:           Vec<Vec<usize>>,
 	crossings:      Vec<(f64, i32)>,
 	/// Candidate sub-bin lists (indices into `edges`) of the bin being split.
@@ -339,6 +337,8 @@ pub struct Tiles {
 	crowded_edges:  Vec<u32>,
 	/// References of the sub-bins of the bin being split.
 	anchors:        Vec<Anchor>,
+	/// Squared distance and source index for an overfull sample cell.
+	ranked:         Vec<(f64, u32)>,
 	/// Candidates of two neighboring sub-bins, each once (indices into
 	/// `edges`).
 	near:           Vec<u32>,
@@ -373,12 +373,12 @@ struct Crowded {
 	edges:  Range<usize>,
 }
 
-/// Distance from `p` to the segment `e`.
-fn seg_dist(p: DVec2, e: [DVec2; 2]) -> f64 {
+/// Squared distance from `p` to the segment `e`.
+fn seg_dist_sq(p: DVec2, e: [DVec2; 2]) -> f64 {
 	let a = e[0];
 	let ab = e[1] - a;
 	let t = ((p - a).dot(ab) / ab.length_squared().max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
-	(p - (a + t * ab)).length()
+	(p - (a + t * ab)).length_squared()
 }
 
 /// Winding change from `from` to `to` across `list` (indices into `edges`),
@@ -510,11 +510,8 @@ impl Tiles {
 	/// itself.
 	fn bin(&mut self, origin: DVec2, width: usize, height: usize, scale: f32) {
 		self.tile_edges.clear();
-		self.sources.clear();
 		self.references.clear();
 		let transformed = &self.edges;
-		let tile_edges = &mut self.tile_edges;
-		let sources = &mut self.sources;
 		let pad = 1.0 / f64::from(scale);
 		let size = TILE_PX / scale;
 		if self.bins.len() < width * height {
@@ -558,13 +555,7 @@ impl Tiles {
 				let x1 = (((a.max(b) + pad - bx) / size64).floor() as isize).min(width as isize - 1);
 				if x1 >= x0 as isize {
 					for x in x0..=x1 as usize {
-						if let Some(edge) =
-							tile_edge(*e, DVec2::new(bx + x as f64 * size64, origin_y), size64, pad)
-						{
-							bins[y * width + x].push(tile_edges.len() as u32);
-							tile_edges.push(edge);
-							sources.push(i as u32);
-						}
+						bins[y * width + x].push(i as u32);
 					}
 				}
 			}
@@ -619,22 +610,35 @@ impl Tiles {
 		self.splits.resize(self.count, [0, 0]);
 		self.crowded.clear();
 		self.crowded_edges.clear();
-		for i in 0..width * height {
-			if self.bins[i].len() > MAX_BIN_EDGES as usize {
+		// Only leaves need clipped geometry. A split bin passes source
+		// indices to its children without uploading an unused copy.
+		for (i, bin) in bins.iter_mut().enumerate() {
+			if bin.is_empty() {
+				continue;
+			}
+			let corner = origin + DVec2::new((i % width) as f64, (i / width) as f64) * size64;
+			if bin.len() > MAX_BIN_EDGES as usize {
 				let start = self.crowded_edges.len();
-				let sources = &self.sources;
-				self
-					.crowded_edges
-					.extend(self.bins[i].iter().map(|&t| sources[t as usize]));
-				self.bins[i].clear();
+				self.crowded_edges.append(bin);
 				self.crowded.push(Crowded {
 					bin:    i,
-					origin: origin + DVec2::new((i % width) as f64, (i / width) as f64) * size64,
+					origin: corner,
 					size:   self.size,
 					depth:  0,
 					edges:  start..self.crowded_edges.len(),
 				});
+				continue;
 			}
+			let mut kept = 0;
+			for j in 0..bin.len() {
+				let source = transformed[bin[j] as usize];
+				if let Some(edge) = tile_edge(source, corner, size64, pad) {
+					bin[kept] = self.tile_edges.len() as u32;
+					self.tile_edges.push(edge);
+					kept += 1;
+				}
+			}
+			bin.truncate(kept);
 		}
 		while let Some(crowded) = self.crowded.pop() {
 			self.split(crowded, pad);
@@ -725,10 +729,10 @@ impl Tiles {
 	/// reference of the sub-bin before or above it across the candidates of
 	/// the two (all a segment inside them can cross) when both references
 	/// lie clear of every edge, else across every edge of the parent. Either
-	/// way it is the winding at the reference. An 8x8 sub-bin still
-	/// over the cap is queued to split in turn; past [`MAX_BIN_SPLITS`]
-	/// levels it keeps the [`MAX_BIN_EDGES`] edges nearest its reference
-	/// point.
+	/// way it is the winding at the reference. On the last split the shader
+	/// looks up each sample separately, so only the grid, not every cell,
+	/// needs to reach a pixel past the bin. A cell still over the cap
+	/// keeps the [`MAX_BIN_EDGES`] edges nearest its reference point.
 	fn split(&mut self, crowded: Crowded, pad: f64) {
 		let cap = MAX_BIN_EDGES as usize;
 		let Crowded { bin, origin, size: parent_size, depth, edges } = crowded;
@@ -742,9 +746,18 @@ impl Tiles {
 		if self.parts.len() < 64 {
 			self.parts.resize_with(64, Vec::new);
 		}
+		let [rx, ry, winding] = self.references[bin];
+		let from = origin + DVec2::new(f64::from(rx), f64::from(ry));
+		let samples = depth + 1 == MAX_BIN_SPLITS;
+		// Only a 4 px bin reaches the last split. Keep its full 1 px
+		// sampling border (including projected clips) around the grid,
+		// with just enough overlap between cells for f32 rounding at seams.
+		let border = if samples { parent_size * 0.25 } else { 0.0 };
+		let origin = origin - DVec2::splat(f64::from(border));
+		let pad = if samples { pad / 1024.0 } else { pad };
 		let mut factor = 1;
-		let mut size = parent_size;
-		while factor < 8 {
+		let mut size = parent_size + 2.0 * border;
+		'refine: while factor < 8 {
 			factor *= 2;
 			size *= 0.5;
 			let sub = f64::from(size);
@@ -763,14 +776,16 @@ impl Tiles {
 					for x in x0..=x1 {
 						let corner = origin + DVec2::new(x as f64, y as f64) * sub;
 						if tile_edge(e, corner, sub, pad).is_some() {
-							parts[y * factor + x].push(i);
+							let part = &mut parts[y * factor + x];
+							part.push(i);
+							if factor < 8 && part.len() > cap {
+								continue 'refine;
+							}
 						}
 					}
 				}
 			}
-			if parts.iter().all(|part| part.len() <= cap) {
-				break;
-			}
+			break;
 		}
 		let first = self.count;
 		self.count += factor * factor;
@@ -780,8 +795,6 @@ impl Tiles {
 		self.references.resize(self.count, [0.0; 3]);
 		self.splits.resize(self.count, [0, 0]);
 		self.splits[bin] = [factor as u32, first as u32];
-		let [rx, ry, winding] = self.references[bin];
-		let from = origin + DVec2::new(f64::from(rx), f64::from(ry));
 		let sub = f64::from(size);
 		let corner_of =
 			|j: usize| origin + DVec2::new((j % factor) as f64, (j / factor) as f64) * sub;
@@ -799,9 +812,10 @@ impl Tiles {
 			let mut local = Vec2::new(0.381966 * size, 0.618034 * size);
 			let mut clear = false;
 			for _ in 0..16 {
+				let point = at(local);
 				clear = self.parts[j]
 					.iter()
-					.all(|&i| seg_dist(at(local), self.edges[i as usize]) > sub * 1e-4);
+					.all(|&i| seg_dist_sq(point, self.edges[i as usize]) > sub * sub * 1e-8);
 				if clear {
 					break;
 				}
@@ -847,9 +861,9 @@ impl Tiles {
 			list.clear();
 			let part = &mut self.parts[j];
 			if part.len() > cap {
-				if depth + 1 < MAX_BIN_SPLITS {
+				if !samples {
 					let start = self.crowded_edges.len();
-					self.crowded_edges.extend_from_slice(part);
+					self.crowded_edges.append(part);
 					self.crowded.push(Crowded {
 						bin: first + j,
 						origin: corner,
@@ -862,16 +876,22 @@ impl Tiles {
 				// Only edges near the reference cross its rays to the
 				// sub-bin's samples.
 				let reference = self.anchors[j].at;
-				let edges = &self.edges;
-				let near = |i: &u32| seg_dist(reference, edges[*i as usize]);
-				part.select_nth_unstable_by(cap, |a, b| near(a).total_cmp(&near(b)));
-				part.truncate(cap);
+				self.ranked.clear();
+				self.ranked.extend(
+					part
+						.iter()
+						.map(|&i| (seg_dist_sq(reference, self.edges[i as usize]), i)),
+				);
+				let (nearest, ..) = self
+					.ranked
+					.select_nth_unstable_by(cap, |a, b| a.0.total_cmp(&b.0));
+				part.clear();
+				part.extend(nearest.iter().map(|&(_, i)| i));
 			}
 			for &i in part.iter() {
 				if let Some(edge) = tile_edge(self.edges[i as usize], corner, sub, pad) {
 					list.push(self.tile_edges.len() as u32);
 					self.tile_edges.push(edge);
-					self.sources.push(i);
 				}
 			}
 		}
@@ -886,10 +906,14 @@ impl Tiles {
 		let mut bin = cell.y as usize * self.width + cell.x as usize;
 		let mut local = rel - cell * self.size;
 		let mut size = self.size;
-		loop {
+		for depth in 0..MAX_BIN_SPLITS {
 			let [factor, first] = self.splits[bin];
 			if factor == 0 {
-				return (bin, local);
+				break;
+			}
+			if depth + 1 == MAX_BIN_SPLITS {
+				local += Vec2::splat(size * 0.25);
+				size *= 1.5;
 			}
 			size /= factor as f32;
 			let sub = (local / size)
@@ -898,6 +922,7 @@ impl Tiles {
 			bin = first as usize + sub.y as usize * factor as usize + sub.x as usize;
 			local -= sub * size;
 		}
+		(bin, local)
 	}
 }
 
@@ -1907,7 +1932,7 @@ mod tests {
 	#[test]
 	fn crowded_sub_bins_split_again_and_keep_their_winding() {
 		// Text a few px tall: a 0.4 px square every px, 144 edges within
-		// reach of each 4 px sub-bin, few enough for a 1/2 px one.
+		// reach of each 4 px sub-bin, few enough for each sample cell.
 		let mut b = PathBuilder::new();
 		for y in 0..32 {
 			for x in 0..32 {

@@ -13,6 +13,11 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
+
+
 ## 1.0.0
 
 ### Added

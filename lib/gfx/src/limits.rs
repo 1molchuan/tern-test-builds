@@ -47,12 +47,10 @@ pub const MAX_OCTAVES: u32 = 25;
 /// 1/8 px and the outlines of a few small glyphs per bin.
 pub const MAX_BIN_EDGES: u32 = 64;
 
-/// Levels of sub-bins below a 32 device px path bin (`path_cov`), each up
-/// to 8x8: 4 device px, then 1/2 device px. Text a few px tall puts more
-/// than [`MAX_BIN_EDGES`] glyph edges within reach of a 4 px sub-bin; a
-/// 1/2 px sub-bin still over the cap keeps the edges nearest its reference
-/// point, so only pixels where more than the cap pass within about a pixel
-/// lose any.
+/// Levels below a 32 device px path bin (`path_cov`), each up to 8x8.
+/// A 4 px sub-bin still over the cap splits into sample cells spanning
+/// 6 px including the one-pixel sampling border. Only a cell with more
+/// than [`MAX_BIN_EDGES`] edges through it drops its most distant edges.
 pub const MAX_BIN_SPLITS: u32 = 2;
 
 /// Polyline segments in one stroke tile (`shade_stroke`). The planner halves

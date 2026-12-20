@@ -215,8 +215,53 @@ fn fan_through_one_point_matches_a_reference_rasterizer() {
 	assert_eq!(coverage(&image, 64, 2), 0.0, "outside the fan");
 }
 
+#[cfg_attr(not(target_os = "macos"), test)]
+fn subpixel_holes_keep_their_coverage_across_bin_boundaries() {
+	use stencil_gfx::{Edges, FillRule, PathBuilder};
+	use stencil_math::Affine2;
+
+	// Each pixel has holes at one or three columns of its 4x4 samples.
+	// Offset the exterior so some pixels straddle a 4 px bin boundary.
+	let mut b = PathBuilder::new();
+	b.push_rect(-0.7, -0.7, 9.4, 9.4, 0.0, 0.0);
+	for y in 0..32 {
+		for x in 0..32 {
+			if x % 4 < 1 + 2 * ((x / 4) % 2) {
+				b.push_rect(x as f32 * 0.25 + 0.05, y as f32 * 0.25 + 0.05, 0.15, 0.15, 0.0, 0.0);
+			}
+		}
+	}
+	let path = b.finish().unwrap();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+	// The crisp copy's pixel center lands on the second sample column.
+	for (edges, offset) in
+		[(Edges::Smooth, Vec2::splat(1.0)), (Edges::Crisp, Vec2::new(11.125, 1.125))]
+	{
+		scene.fill_path_edges(
+			&path,
+			FillRule::EvenOdd,
+			Affine2::from_translation(offset),
+			&Paint::Solid(RED),
+			edges,
+		);
+	}
+	let gpu = test_gpu::device().expect("GPU device");
+	let pixels = Renderer::new(&gpu)
+		.render_to_premul_rgba(&gpu, &scene, &mut NoGlyphs, [20, 10], 1.0, Rgba::TRANSPARENT)
+		.expect("RGBA readback");
+	for y in 1..=8 {
+		for x in 0..8 {
+			let alpha = |start: usize| pixels[y * 20 + start + x].0[3];
+			let (smooth, crisp) = if x % 2 == 0 { (191, 255) } else { (64, 0) };
+			assert!(alpha(1).abs_diff(smooth) <= 1, "smooth ({x}, {y}): {}", alpha(1));
+			assert_eq!(alpha(11), crisp, "crisp ({x}, {y})");
+		}
+	}
+}
+
 test_gpu::batch!(shared_device_regressions:
 	dashed_stroke_places_every_gap_exactly,
 	dense_polyline_with_a_long_pattern_keeps_its_dashes,
 	fan_through_one_point_matches_a_reference_rasterizer,
+	subpixel_holes_keep_their_coverage_across_bin_boundaries,
 );
