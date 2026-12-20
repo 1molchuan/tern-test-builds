@@ -56,6 +56,7 @@ versions (`src/changelog.rs`).
 - The notification bell could keep counting a background program's request after the program stopped waiting for input
 - Remote hosts could take several seconds to reconnect after waking Tern, or keep retrying a network address the host no longer used
 - Relayed remote connections could stay stuck on the relay instead of upgrading to a direct path when no local network address was ready at connect time
+- A machine serving remote windows kept using more memory the longer a session stayed connected as panes were closed
 - Local HTML and text files that don't name their encoding showed garbled characters in browser blocks, such as `Â·` instead of `·`
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 - Chats and terminals could stop showing new output until Tern restarted when other programs were running outside the window's tabs
