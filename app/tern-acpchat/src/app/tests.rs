@@ -520,20 +520,20 @@ fn a_refused_steer_keeps_its_own_images() {
 /// The reply that opens a TSP session.
 const HELLO: &[u8] = b"\x1b_tsp;r;{\"r\":\"hello\",\"v\":1,\"credits\":2}\x1b\\";
 
-/// A terminal that answers `hello`, then stays quiet; what the chat writes
-/// goes nowhere.
-struct Hello(Option<&'static [u8]>);
+/// A terminal that reads what the test queues, Tern's `hello` reply first,
+/// and drops what the chat writes.
+struct Scripted(flume::Receiver<Vec<u8>>);
 
-impl tern_sdk::term::Terminal for Hello {
+impl tern_sdk::term::Terminal for Scripted {
 	fn write(&mut self, _: &[u8]) -> io::Result<()> {
 		Ok(())
 	}
 
 	fn read(&mut self, buf: &mut [u8], _: Option<Duration>) -> io::Result<Option<usize>> {
-		let Some(bytes) = self.0.take() else {
+		let Ok(bytes) = self.0.try_recv() else {
 			return Ok(None);
 		};
-		buf[..bytes.len()].copy_from_slice(bytes);
+		buf[..bytes.len()].copy_from_slice(&bytes);
 		Ok(Some(bytes.len()))
 	}
 }
@@ -551,13 +551,14 @@ fn silent_agent_main() {
 	}
 }
 
-/// A chat with Antigravity, which steers its turn with another
-/// `session/prompt`, in session `s1` of a [`silent_agent_main`].
+/// A chat in session `s1` of a [`silent_agent_main`].
 struct Chat {
 	/// The chat.
 	app:    App,
 	/// Its TSP side.
 	ui:     Ui,
+	/// What the terminal reads next.
+	input:  flume::Sender<Vec<u8>>,
 	/// A wake for each message the chat sends or reads.
 	wakes:  flume::Receiver<()>,
 	/// Keeps the wakes coming.
@@ -567,8 +568,17 @@ struct Chat {
 }
 
 impl Chat {
-	/// The chat, its session open.
+	/// A chat with Antigravity, which steers its turn with another
+	/// `session/prompt`.
 	fn agy() -> Self {
+		Self::with(json!({
+			"protocolVersion": 1,
+			"agentInfo": {"name": "Antigravity ACP Server", "version": "1.6.1"},
+		}))
+	}
+
+	/// A chat with an agent that answered `initialize` with `init`.
+	fn with(init: Value) -> Self {
 		let cwd = tempfile::tempdir().expect("cwd");
 		let dir = cwd.path();
 		let agent = stencil_acp::catalog::Agent {
@@ -609,7 +619,9 @@ impl Chat {
 			state_dir: dir.join("state"),
 			forward: crate::Forward::default(),
 		};
-		let mut tern = Session::with_terminal(Hello(Some(HELLO)), Options::new().record(None))
+		let (input, typed) = flume::unbounded();
+		input.send(HELLO.to_vec()).expect("the terminal");
+		let mut tern = Session::with_terminal(Scripted(typed), Options::new().record(None))
 			.expect("the handshake")
 			.expect("a TSP session");
 		let sf = tern
@@ -625,15 +637,30 @@ impl Chat {
 		let client = Client::spawn(command, dir.to_owned(), Wake::Channel(woke)).expect("the agent");
 		let watch = client.watch_traffic();
 		app.agent.client = Some(client);
-		app.agent.init = Some(
-			serde_json::from_value(json!({
-				"protocolVersion": 1,
-				"agentInfo": {"name": "Antigravity ACP Server", "version": "1.6.1"},
-			}))
-			.expect("agy's initialize answer"),
-		);
+		app.agent.init = Some(serde_json::from_value(init).expect("an initialize answer"));
 		app.session.id = Some(acp::SessionId::new("s1"));
-		Self { app, ui, wakes, _watch: watch, _cwd: cwd }
+		Self { app, ui, input, wakes, _watch: watch, _cwd: cwd }
+	}
+
+	/// The user runs `act` with `value` on node `id`, as Tern reports it.
+	fn act(&mut self, id: &str, act: &str, value: Value) {
+		self.app.render(&mut self.ui);
+		let event = json!({"ev": "action", "sf": SURFACE, "id": id, "act": act, "value": value});
+		let bytes = format!("\x1b_tsp;e;{event}\x1b\\").into_bytes();
+		self.input.send(bytes).expect("the terminal");
+		let input = self
+			.ui
+			.tern
+			.next(Some(Duration::ZERO))
+			.expect("reading the terminal")
+			.expect("the action");
+		assert!(matches!(input, tern_sdk::Input::Msg(..)), "nothing on {id} takes {act}");
+		self.app.input(&mut self.ui, input);
+	}
+
+	/// The user picks `dir` from the composer bar's folder chip.
+	fn pick_folder(&mut self, dir: &Path) {
+		self.act("dock.composer.editor", "session.move", json!(dir));
 	}
 
 	/// Submits `text` from the composer as `delivery`.
@@ -701,10 +728,15 @@ impl Chat {
 	/// The methods sent to the agent, once `count` went out.
 	fn sent(&self, count: usize) -> Vec<String> {
 		self
-			.wire_until(|sent| sent.len() >= count)
+			.wire(count)
 			.iter()
 			.map(|m| m["method"].as_str().expect("a method").to_owned())
 			.collect()
+	}
+
+	/// The messages sent to the agent, once `count` went out.
+	fn wire(&self, count: usize) -> Vec<Value> {
+		self.wire_until(|sent| sent.len() >= count)
 	}
 
 	/// The texts of the prompts sent to the agent, once `count` went out.
@@ -938,6 +970,61 @@ fn sessions_from_elsewhere_open_in_their_own_folder() {
 		cwd:      here.to_path_buf(),
 		add_dirs: launch.clone(),
 	});
+}
+
+#[test]
+fn the_folder_chip_reopens_the_session_there_and_the_chat_follows_once_it_opens() {
+	let load = |p: &Pending| matches!(p, Pending::Load(_));
+	let mut chat =
+		Chat::with(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}));
+	let here = chat.app.launch.cwd.clone();
+	let (there, elsewhere) = (here.join("there"), here.join("elsewhere"));
+	chat.submit("hello", Delivery::Interrupt);
+	chat.answer(Some("hello"), Ok(json!({"stopReason": "end_turn"})));
+	chat.pick_folder(&there);
+	let sent = chat.wire(2);
+	assert_eq!(sent[1]["method"], "session/load");
+	assert_eq!(sent[1]["params"]["sessionId"], "s1");
+	assert_eq!(sent[1]["params"]["cwd"], json!(there));
+	assert_eq!(chat.app.launch.cwd, here);
+	// Refused: the conversation comes back and the chat stays.
+	chat.reply(load, Err(RpcError::new(-32603, "no such folder")));
+	assert_eq!(chat.app.launch.cwd, here);
+	assert_eq!(chat.cards(), 1);
+	// Another pick waits for the session opening, which decides the folder.
+	chat.pick_folder(&there);
+	chat.pick_folder(&elsewhere);
+	chat.reply(load, Ok(json!({})));
+	assert_eq!(chat.app.launch.cwd, there);
+	assert_eq!(chat.wire(3)[2]["params"]["cwd"], json!(there));
+}
+
+#[test]
+fn a_new_session_stands_in_for_one_the_agent_cant_reopen_once_it_opens() {
+	let new = |p: &Pending| matches!(p, Pending::New(..));
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	let here = chat.app.launch.cwd.clone();
+	let there = here.join("there");
+	chat.pick_folder(&there);
+	let sent = chat.wire(1);
+	assert_eq!(sent[0]["method"], "session/new");
+	assert_eq!(sent[0]["params"]["cwd"], json!(there));
+	// Refused: the chat and its session stay.
+	chat.reply(new, Err(RpcError::new(-32603, "no such folder")));
+	assert_eq!(chat.app.launch.cwd, here);
+	assert_eq!(chat.app.session.id, Some(acp::SessionId::new("s1")));
+	// Opened: the chat follows it and says why the conversation stayed.
+	chat.pick_folder(&there);
+	chat.reply(new, Ok(json!({"sessionId": "s2"})));
+	assert_eq!(chat.app.launch.cwd, there);
+	assert_eq!(chat.app.session.id, Some(acp::SessionId::new("s2")));
+	let warned = chat
+		.app
+		.transcript
+		.items()
+		.iter()
+		.any(|item| matches!(item.entry, Entry::Notice { tone: Tone::Warning, .. }));
+	assert!(warned);
 }
 
 #[test]

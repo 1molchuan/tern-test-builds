@@ -323,6 +323,8 @@ struct SessionState {
 	/// The folder and directories the chat moves to once the session being
 	/// loaded opens.
 	moving:   Option<(acp::SessionId, Place)>,
+	/// The chat a `session/load` set aside, back should the load fail.
+	kept:     Option<Transcript>,
 	/// Which sessions the sessions picker lists.
 	scope:    overlay::Scope,
 	/// Tern's session index, for an agent that loads sessions but can't list
@@ -482,6 +484,7 @@ impl App {
 				observer: None,
 				opening:  None,
 				moving:   None,
+				kept:     None,
 				scope:    overlay::Scope::Here,
 				index:    None,
 				modes:    None,

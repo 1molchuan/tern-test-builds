@@ -81,6 +81,7 @@ versions (`src/changelog.rs`).
 - In Work Tape, the + zoom button moved out from under the pointer after the first click, so clicking again missed it
 - Pasted images in agent chats showed only a count instead of thumbnails after you sent a message or steered a running turn
 - In Antigravity chats, sending a message while it worked stopped the turn, its subagents and background tasks instead of steering it, and a steer that needs sign-in now asks once the turn ends
+- In agent chats, picking a directory from the folder in the composer bar left the chat and its session where they were
 - Streaming replies and thoughts could vanish while a picker such as `/switch` was open, until you closed it
 - Dragging the crop box in the image annotator jumped around instead of following the pointer, and slid the picture out from under what you had drawn on it
 - Choosing a folder from the composer bar of a sleeping chat left the pane asleep and dropped the move
@@ -115,7 +116,6 @@ versions (`src/changelog.rs`).
 - TypeScript SDK: if a `session.blobs()` query failed to send, the next query could hang or return the wrong blob IDs
 - Nushell 0.116 and later printed a warning that multiple keybindings share a name each time it started in Tern
 - Settings › Plugins incorrectly labeled plugins on remote hosts as “At client”
-
 
 ## 1.0.0
 
