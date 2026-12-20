@@ -951,13 +951,14 @@ letters and function keys are upper-cased; anything else shows as written. Scree
 | `f1`…`f24` (`f` + digits) | `F1`…`F24` | |
 | anything else (`fn`, `⌘`) | as written | |
 
-Rows without a spoken name are read as their keycap. The glyphs are the same on every platform.
+Rows without a spoken name are read as their keycap. By default the glyphs are the same on every platform.
 
 **Build it:** `tern.ui.node("kbd", { keys = { "ctrl", "o" } })`. There is no dedicated builder.
 
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `keys` | `{ string }` | `{}` | Key names, in order; non-string entries are skipped |
+| `platform` | bool | `false` | Show modifiers as in Settings › Keyboard. On Linux and Windows, `ctrl` and `alt` read Ctrl and Alt, `shift` shows ⇧, and `cmd` shows Super or the Windows logo. |
 | `aria` | string | none | Common prop: the `aria-label`. When set, Tern sets neither `role="img"` nor the spoken label |
 
 **Children:** none (ignored).

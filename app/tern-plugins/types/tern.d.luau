@@ -1871,6 +1871,8 @@ export type CommandDef = {
 	id: string,
 	--- Palette label.
 	title: string,
+	--- Optional hint in Settings › Keyboard.
+	description: string?,
 	--- Named icon.
 	icon: string?,
 	--- Palette group (default: the plugin name).

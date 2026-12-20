@@ -1,7 +1,8 @@
-//! The keymap: which keys run which [`Action`], in three layers: the
+//! The keymap: which keys run which [`Action`], in four layers: the
 //! defaults ([`DEFAULTS`], then the editor's own tables), the preset of
 //! `settings.json`'s `keymap` (another terminal's defaults, [`presets`]),
-//! then its `keybinds` ([`crate::settings::Settings::keybinds`]).
+//! plugin shortcuts on free keys, then the user's
+//! `keybinds` ([`crate::settings::Settings::keybinds`]).
 //!
 //! A binding maps keys to actions in priority order; a press runs the first
 //! that applies where focus is (`keys::resolve`), else it goes on to the
@@ -1000,10 +1001,25 @@ pub struct Keymap {
 }
 
 impl Keymap {
-	/// The defaults with `settings`' preset over them, without its
-	/// `keybinds`: what the Keyboard page resets to.
+	/// The preset and active plugin shortcuts, without user overrides:
+	/// what the Keyboard page resets to.
 	pub fn defaults(settings: &Settings) -> Self {
-		Self::preset(settings.keyboard(), settings, &mut Vec::new())
+		let mut map =
+			Self::with_plugins(settings.keyboard(), settings, &plugin_binds(), &mut Vec::new());
+		map.send_prefixes();
+		map
+	}
+
+	fn with_plugins(
+		keyboard: Keyboard,
+		settings: &Settings,
+		plugin: &[(String, String)],
+		errors: &mut Vec<String>,
+	) -> Self {
+		let mut map = Self::preset(keyboard, settings, errors);
+		let plugins = plugin_layer(keyboard, &map, plugin);
+		map.over(plugins, Under::Dropped);
+		map
 	}
 
 	/// The defaults with `settings`' preset, the plugins' binds `plugin`
@@ -1022,9 +1038,7 @@ impl Keymap {
 		plugin: &[(String, String)],
 	) -> (Self, Vec<String>) {
 		let mut errors = Vec::new();
-		let mut map = Self::preset(keyboard, settings, &mut errors);
-		let plugins = plugin_layer(keyboard, &map, plugin);
-		map.over(plugins, Under::Dropped);
+		let mut map = Self::with_plugins(keyboard, settings, plugin, &mut errors);
 		map.over(user_layer(keyboard, &settings.keybinds, &mut errors), Under::Dropped);
 		map.send_prefixes();
 		(map, errors)
@@ -1059,7 +1073,7 @@ impl Keymap {
 		}
 	}
 
-	/// [`Keymap::defaults`] for the modifiers `keyboard` reports; a bad
+	/// Built-in bindings and the preset on `keyboard`; a bad
 	/// prefix adds its message to `errors`.
 	fn preset(keyboard: Keyboard, settings: &Settings, errors: &mut Vec<String>) -> Self {
 		let spelled = prefix_spelled(keyboard, settings, errors);
@@ -1834,7 +1848,7 @@ pub fn unbind(settings: &mut Settings, keys: &[Shortcut], action: &Action) {
 	rebind(settings, keys, actions);
 }
 
-/// Gives `action` its default keys (the preset's, where it has them) back
+/// Gives `action` its default keys (including the plugins' bindings) back
 /// in `settings`' `keybinds` and takes it off every other: a default key of
 /// it bound to something else since runs its defaults again.
 pub fn reset(settings: &mut Settings, action: &Action) {
