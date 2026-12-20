@@ -37,6 +37,9 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - In Antigravity chats, a message sent while it worked stopped the turn, its subagents and background tasks instead of joining the turn
+#### Windows
+
+- Terminal panes could fail to start when registry values held multi-strings or a command matched a folder, dotted name, or bare shim on `PATH`
 
 ## 1.0.0
 
