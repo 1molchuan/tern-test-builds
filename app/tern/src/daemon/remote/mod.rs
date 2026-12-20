@@ -410,7 +410,7 @@ pub fn known_hosts_path() -> Option<std::path::PathBuf> {
 }
 #[cfg(desktop)]
 mod update;
-// Updating a host resolves its build with this machine's Stencil sign-in.
+// Updating a host resolves its build from this machine.
 #[cfg(desktop)]
 mod upgrade;
 #[cfg(all(unix, hosts))]

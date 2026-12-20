@@ -774,8 +774,8 @@ if ($ran.Code -eq 0) {
 /// What a setup needs besides the destination.
 #[derive(Clone, Debug)]
 pub struct SetupOptions {
-	/// Gets the build service's tokens for downloading Tern (`None`: only a
-	/// host that already has Tern can be set up).
+	/// Gets an access token that attributes the request for Tern's build
+	/// when signed in (`None`, or signed out: asked for without one).
 	pub access:      Option<Access>,
 	/// Whether `ssh` may ask (a password, a passphrase, a new host key) on
 	/// this process's terminal; otherwise it runs with `BatchMode=yes`.
@@ -1964,39 +1964,18 @@ impl<'a> Ssh<'a> {
 			));
 		}
 		let host = self.host();
-		let access = access.ok_or_else(|| {
-			let fix = overrides.map_or_else(
-				|| stencil_i18n::tr!("daemon.remote_setup.sign_stencil_window_try_again").into_owned(),
-				|(url, sha)| {
-					format!(
-						"sign in to Stencil in a Tern window (or, for development, set {url} and {sha} \
-						 to a {target} archive and its SHA-256) and try again"
-					)
-				},
-			);
+		let token = access.and_then(update::bearer);
+		let offer = update::newest(token.as_deref(), target).map_err(|e| {
 			Halt::failed(
 				step,
 				stencil_i18n::tr!(
-					"daemon.remote_setup.needs_installed_which_takes_build",
+					"daemon.remote_setup.get_s_build",
+					target = stencil_i18n::Arg::display(&target),
 					host = stencil_i18n::Arg::display(&host),
-					fix = stencil_i18n::Arg::display(&fix),
+					e = stencil_i18n::Arg::display(&e),
 				),
 			)
 		})?;
-		let offer = access
-			.token(update::TOKEN_WAIT)
-			.and_then(|token| update::newest(&token, target))
-			.map_err(|e| {
-				Halt::failed(
-					step,
-					stencil_i18n::tr!(
-						"daemon.remote_setup.get_s_build",
-						target = stencil_i18n::Arg::display(&target),
-						host = stencil_i18n::Arg::display(&host),
-						e = stencil_i18n::Arg::display(&e),
-					),
-				)
-			})?;
 		self.shared.check()?;
 		let label = format!("Tern {}", offer.release.label());
 		Ok((Build { url: offer.download, sha256: offer.sha256 }, label))
@@ -2618,34 +2597,6 @@ mod tests {
 			.map(|(k, v)| (k.to_owned(), v.to_owned()))
 			.collect();
 		Report::parse(&pairs)
-	}
-
-	#[test]
-	fn build_failure_does_not_tell_a_busy_account_worker_to_sign_in() {
-		stencil_secrets::boot(stencil_window::Mode::Headless);
-		let worker = account::Worker::start(stencil_secrets::secrets(), stencil_thread::Wake::Noop)
-			.expect("account worker");
-		let access = worker.access();
-		worker.load();
-		drop(worker);
-		// Whether the load was delivered before drop or not, this request's
-		// event cannot be delivered and the real worker exits afterward.
-		let _ = access.token(Duration::from_secs(1));
-
-		let shared = Shared::default();
-		let ssh =
-			Ssh::new(Destination::parse("test-host").expect("host"), false, &shared).expect("scratch");
-		let Err(Halt::Failed { error, .. }) = ssh.build(Some(&access), "linux-musl-x86_64") else {
-			panic!("stopped worker must fail the build lookup");
-		};
-		assert!(error.contains("account worker"));
-		assert!(!error.contains("sign in"));
-		assert!(!error.contains("TERN_CLOUD_BUILD"));
-
-		let Err(Halt::Failed { error, .. }) = ssh.build(None, "linux-musl-x86_64") else {
-			panic!("missing account must require sign-in");
-		};
-		assert!(error.contains("sign in to Stencil"));
 	}
 
 	#[test]

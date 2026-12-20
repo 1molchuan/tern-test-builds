@@ -5,11 +5,8 @@
 //! Run from the installation the service runs: as root for the system
 //! service (`sudo tern remote update`), as the user for theirs, root's own
 //! included (`tern remote update`, restarting it through their systemd
-//! manager or launchd's per-user domain). Builds are for accounts with
-//! Tern access, and a server rarely has a browser, so it signs in with a
-//! device code ([`account::device_code`]): the link it prints opens
-//! anywhere, and once the code is confirmed there it goes on with an access
-//! token it keeps nowhere. It installs the build as an update does
+//! manager or launchd's per-user domain). The build service serves anyone,
+//! so it asks without a sign-in. It installs the build as an update does
 //! ([`update::install_newest`]: checked, unpacked, swapped in, the programs
 //! still running the old build keeping it) and restarts the
 //! service if it runs, which tells connected windows: they reconnect at
@@ -27,9 +24,10 @@
 //! resolved for its target ([`over_link`], `ClientMsg::Update`): the window
 //! keeps its sign-in, and the service only downloads what the build
 //! service's short-lived link names. The system service, root, installs no
-//! build a client names: the window lends it an access token
-//! (`ClientMsg::Fetch`) and it installs the newest build the build service
-//! names to it, as `sudo tern remote update` does ([`fetched`]). Whoever
+//! build a client names: the window asks it to (`ClientMsg::Fetch`, lending
+//! its access token when signed in, to attribute the request) and it
+//! installs the newest build the build service names, as `sudo tern remote
+//! update` does ([`fetched`]). Whoever
 //! may log in may so bring it to the newest build, and to nothing else.
 
 #[cfg(unix)]
@@ -46,10 +44,7 @@ use super::install;
 #[cfg(unix)]
 use super::install::{SYSTEMD_UNIT, launchd_service, user_service_path};
 use super::proto::Build;
-use crate::{
-	account::{self, TokenError},
-	update::{self, Install},
-};
+use crate::update::{self, Install};
 
 /// How long a Windows service asked to stop gets to close its connections
 /// and exit.
@@ -111,18 +106,19 @@ pub(super) fn over_link(
 }
 
 /// Installs the newest build of this service's target over `install`, as
-/// the build service names it to `token`, a sign-in a client lent the
-/// system service: it installs as root no build a client names, so the
-/// client chooses only when. Reports bytes downloaded and the download's
+/// the build service names it (asked for as `token`'s account, when a
+/// signed-in client lent one): the system service installs as root no
+/// build a client names, so the client chooses only when. Reports bytes
+/// downloaded and the download's
 /// size: `Ok(true)` once the build is in place (the caller starts it in this
 /// one's stead), `Ok(false)` when this service runs it already.
 ///
 /// # Errors
-/// The build service refused the token or has no build for this target,
-/// the download failed its checks, the package isn't signed like this Tern
-/// (macOS), or the swap failed and was rolled back.
+/// The build service failed or has no build for this target, the download
+/// failed its checks, the package isn't signed like this Tern (macOS), or
+/// the swap failed and was rolled back.
 pub(super) fn fetched(
-	token: &str,
+	token: Option<&str>,
 	install: &Install,
 	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<bool, String> {
@@ -191,48 +187,12 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(install) => install,
 		Err(why) => return fail(&why),
 	};
-	let origin = account::origin();
-	let code = match account::device_code(&origin) {
-		Ok(code) => code,
-		Err(why) => {
-			return fail(&stencil_i18n::tr!(
-				"daemon.remote_update.sign",
-				why = stencil_i18n::Arg::display(&why),
-			));
-		},
-	};
-	stencil_trace::outln!(
-		"{}",
-		stencil_i18n::tr!(
-			"daemon.remote_update.sign_download_open",
-			verify_url = stencil_i18n::Arg::display(&code.verify_url),
-		)
-	);
-	stencil_trace::outln!(
-		"{}",
-		stencil_i18n::tr!(
-			"daemon.remote_update.confirm_code",
-			user_code = stencil_i18n::Arg::display(&code.user_code),
-		)
-	);
-	let token = match account::device_token(&origin, &code) {
-		Ok(account::Tokens { access_token: Some(token), .. }) => token,
-		Ok(_) => return fail("the sign-in server sent no access token"),
-		Err(TokenError::Denied(why)) => {
-			return fail(&stencil_i18n::tr!(
-				"daemon.remote_update.s_waitlist",
-				why = stencil_i18n::Arg::display(&why),
-				value_1 = stencil_i18n::Arg::display(&account::waitlist_url(&origin)),
-			));
-		},
-		Err(error) => return fail(error.message()),
-	};
 	let current =
 		format!("{} ({})", crate::VERSION, crate::short_commit(crate::commit().unwrap_or_default()));
 	let installed = update::install_newest(
 		&update::build_url(),
 		&install,
-		&token,
+		None,
 		&mut |release, size| {
 			#[expect(clippy::cast_precision_loss, reason = "a size in MB for people")]
 			let mb = size as f64 / 1e6;

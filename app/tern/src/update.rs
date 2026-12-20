@@ -5,9 +5,13 @@
 //! A build knows the commit CI built it from (`TERN_BUILD_COMMIT`, baked in
 //! by `tools/build/package-tern.sh`); a development build has none and
 //! never updates. The [`Updater`] thread asks the build service
-//! (`GET /api/products/tern/latest/{target}` with the account's access
-//! token, [`crate::account::Access`]) shortly after launch and then every
-//! [`CHECK_EVERY`]. The answer isn't trusted with what the build is: the
+//! (`GET /api/products/tern/latest/{target}`) shortly after launch and then
+//! every [`CHECK_EVERY`]. The build service answers anyone: no Stencil
+//! account is needed, and a signed-out Tern asks without one. Signed in, a
+//! check carries the account's access token ([`bearer`],
+//! [`crate::account::Access`]) to attribute it, and a token the worker can't
+//! give in time leaves the check unattributed rather than failed. The
+//! answer isn't trusted with what the build is: the
 //! build's signed manifest (`/web/tern/{version}/tern-build-manifest.txt`
 //! and its `.sig`, [`crate::signed`]) must verify with Stencil's release key,
 //! be Tern's, of the version answered (stable, for the newest build), and
@@ -102,8 +106,8 @@
 //!
 //! `tern remote update` and the system service updating itself over the
 //! link install without a window ([`install_newest`]): the same download,
-//! checks, unpack and swap, at once, with an access token they got
-//! themselves or a window lent, staged beside the installation rather than
+//! checks, unpack and swap, at once, with no sign-in (or the access token
+//! a signed-in window lent), staged beside the installation rather than
 //! in the cache (they run as root: what they stage is made root's alone,
 //! whatever owner the archive carries, so the system service's root-only
 //! copy stays root-only).
@@ -210,9 +214,9 @@ const POLL: Duration = Duration::from_secs(10);
 /// retried sooner).
 const RETRY: Duration = Duration::from_mins(10);
 
-/// How long a check, or an update of a remote host, waits for the account
-/// worker's access token.
-pub(crate) const TOKEN_WAIT: Duration = Duration::from_secs(60);
+/// How long a request for builds waits for the account worker's access
+/// token ([`bearer`]) before it goes without one.
+const TOKEN_WAIT: Duration = Duration::from_secs(15);
 
 /// How soon a check asks again while the build service makes the patch
 /// from the build installed to the one it offers (`patch_pending`):
@@ -522,7 +526,7 @@ fn parse_offer(body: &[u8]) -> Result<Offer, String> {
 /// error.
 pub(crate) fn latest(
 	base: &str,
-	token: &str,
+	token: Option<&str>,
 	target: &str,
 	from_commit: Option<&str>,
 ) -> Result<Option<Offer>, String> {
@@ -543,7 +547,7 @@ pub(crate) fn latest(
 /// signed manifest has it ([`Offer::vouch`]).
 pub(crate) fn exact(
 	base: &str,
-	token: &str,
+	token: Option<&str>,
 	target: &str,
 	version: &str,
 ) -> Result<Option<Offer>, String> {
@@ -562,21 +566,22 @@ pub(crate) fn exact(
 		.transpose()
 }
 
-/// `GET url` of the build service at `base` with `token`: its build, or
-/// `None` for `404`.
-fn ask(base: &str, token: &str, url: &str) -> Result<Option<Offer>, String> {
-	let mut response = account::http_agent(Some(API_TIMEOUT))
+/// `GET url` of the build service at `base`, as `token`'s account when
+/// signed in: its build, or `None` for `404`.
+fn ask(base: &str, token: Option<&str>, url: &str) -> Result<Option<Offer>, String> {
+	let mut request = account::http_agent(Some(API_TIMEOUT))
 		.get(url)
-		.header("Authorization", &format!("Bearer {token}"))
-		.header("Accept", stencil_filetype::mime::APPLICATION_JSON)
-		.call()
-		.map_err(|e| {
-			stencil_i18n::tr!(
-				"core.update.could_not_reach_base_e",
-				base = base,
-				e = stencil_i18n::Arg::display(&e)
-			)
-		})?;
+		.header("Accept", stencil_filetype::mime::APPLICATION_JSON);
+	if let Some(token) = token {
+		request = request.header("Authorization", &format!("Bearer {token}"));
+	}
+	let mut response = request.call().map_err(|e| {
+		stencil_i18n::tr!(
+			"core.update.could_not_reach_base_e",
+			base = base,
+			e = stencil_i18n::Arg::display(&e)
+		)
+	})?;
 	let status = response.status().as_u16();
 	let body = response.body_mut().read_to_vec().map_err(|e| {
 		stencil_i18n::tr!(
@@ -588,13 +593,6 @@ fn ask(base: &str, token: &str, url: &str) -> Result<Option<Offer>, String> {
 	match status {
 		200 => parse_offer(&body).map(Some),
 		404 => Ok(None),
-		401 => Err(
-			stencil_i18n::tr!("core.update.the_build_service_did_not_accept_tern_s_sign").into_owned(),
-		),
-		403 => Err(
-			stencil_i18n::tr!("core.update.this_stencil_account_has_no_access_to_tern_builds")
-				.into_owned(),
-		),
 		_ => Err(stencil_i18n::tr!(
 			"core.update.the_build_service_answered_status",
 			status = stencil_i18n::Arg::display(&status)
@@ -602,16 +600,27 @@ fn ask(base: &str, token: &str, url: &str) -> Result<Option<Offer>, String> {
 	}
 }
 
-/// The newest build of `target` on the build service ([`build_url`]), with
-/// the access token `token`: what a kick off installs on a machine, or an
-/// update installs on a remote host. As its signed manifest has it
-/// ([`Offer::vouch`]): the machine checks what it downloads against that
-/// SHA-256.
+/// The access token a request for builds carries to attribute it, when
+/// `access`'s account is signed in: `None` signed out, or when the account
+/// worker has none to give within [`TOKEN_WAIT`]. The build service needs
+/// none.
+pub(crate) fn bearer(access: &Access) -> Option<String> {
+	access
+		.token(TOKEN_WAIT)
+		.inspect_err(|why| tracing::debug!(%why, "asking for builds without a sign-in"))
+		.ok()
+}
+
+/// The newest build of `target` on the build service ([`build_url`]), as
+/// `token`'s account when signed in: what a kick off installs on a
+/// machine, or an update installs on a remote host. As its signed manifest
+/// has it ([`Offer::vouch`]): the machine checks what it downloads against
+/// that SHA-256.
 ///
 /// # Errors
-/// The service unreachable or refusing the token, no build of `target`, or
-/// one not signed by Stencil.
-pub(crate) fn newest(token: &str, target: &str) -> Result<Offer, String> {
+/// The service unreachable or failing, no build of `target`, or one not
+/// signed by Stencil.
+pub(crate) fn newest(token: Option<&str>, target: &str) -> Result<Offer, String> {
 	latest(&build_url(), token, target, None)?.ok_or_else(|| {
 		stencil_i18n::tr!(
 			"core.update.the_build_service_has_no_target_build_of_tern",
@@ -620,20 +629,26 @@ pub(crate) fn newest(token: &str, target: &str) -> Result<Offer, String> {
 	})
 }
 
-/// The build of `target` a cloud machine runs beside this window, with a
-/// token from `access`: this Tern's own version ([`crate::VERSION`]) when
-/// the build service ([`build_url`]) has it for `target`, so both read and
-/// write the same job formats, else the newest.
+/// The build of `target` a cloud machine runs beside this window, asked
+/// for as `access`'s account when signed in ([`bearer`]): this Tern's own
+/// version ([`crate::VERSION`]) when the build service ([`build_url`]) has
+/// it for `target`, so both read and write the same job formats, else the
+/// newest.
 ///
 /// # Errors
-/// No token, the service unreachable or refusing, or no build of `target`.
-pub(crate) fn matching(access: &Access, target: &str) -> Result<Offer, String> {
-	let token = access.token(TOKEN_WAIT)?;
-	matching_at(&build_url(), &token, target, crate::VERSION)
+/// The service unreachable or failing, or no build of `target`.
+pub(crate) fn matching(access: Option<&Access>, target: &str) -> Result<Offer, String> {
+	let token = access.and_then(bearer);
+	matching_at(&build_url(), token.as_deref(), target, crate::VERSION)
 }
 
 /// [`matching`] at `base` for `version`.
-fn matching_at(base: &str, token: &str, target: &str, version: &str) -> Result<Offer, String> {
+fn matching_at(
+	base: &str,
+	token: Option<&str>,
+	target: &str,
+	version: &str,
+) -> Result<Offer, String> {
 	if let Some(offer) = exact(base, token, target, version)? {
 		return Ok(offer);
 	}
@@ -1829,8 +1844,9 @@ pub struct Updater {
 }
 
 impl Updater {
-	/// Starts the updater: `access` gets the account's tokens, `auto`
-	/// checks on a schedule (else only on [`Updater::check`]), `wake` wakes
+	/// Starts the updater: `access` gets the account's tokens while signed
+	/// in ([`bearer`]), `auto` checks on a schedule (else only on
+	/// [`Updater::check`]), `wake` wakes
 	/// the window when the status changes.
 	///
 	/// # Errors
@@ -2001,14 +2017,14 @@ fn fetch(
 	store: &Store,
 	emit: &mut impl FnMut(Status),
 ) -> Result<(), String> {
-	let token = access.token(TOKEN_WAIT)?;
+	let token = bearer(access);
 	// What is on disk: an install not restarted into yet, else this build.
 	let on_disk = restart_pending(&store.load(), install).map(|r| r.commit);
 	let from = match &on_disk {
 		Some(commit) => Some(commit.as_str()),
 		None => crate::commit(),
 	};
-	let offer = latest(base, &token, target(), from)?;
+	let offer = latest(base, token.as_deref(), target(), from)?;
 	let mut shared = store.load();
 	let checked = now();
 	let wanted = offer.filter(|o| takes(store, &shared, &o.release));
@@ -2319,7 +2335,8 @@ fn install_ready(install: &Install, store: &Store) -> Result<Option<Release>, St
 /// `install` at once, with no window to quit first (`tern remote update`,
 /// and the system service updating itself over the link).
 ///
-/// Downloaded with the access token `token`, checked, unpacked and swapped
+/// Asked for as `token`'s account when a window lent one (else signed
+/// out), downloaded, checked, unpacked and swapped
 /// in, staged in a folder beside the installation (on its volume, and
 /// nowhere a user owns: it runs as root). `announce` hears the build and
 /// the bytes it expects to download (a patch's, when the build service has
@@ -2328,14 +2345,14 @@ fn install_ready(install: &Install, store: &Store) -> Result<Option<Release>, St
 /// one's commit.
 ///
 /// # Errors
-/// The build service refused the token or has no build for this target,
+/// The build service failed or has no build for this target,
 /// the build isn't signed by Stencil ([`Offer::vouch`]), the download
 /// failed its checks, the package isn't signed like this Tern (macOS), or
 /// the swap failed and was rolled back.
 pub fn install_newest(
 	base: &str,
 	install: &Install,
-	token: &str,
+	token: Option<&str>,
 	announce: &mut dyn FnMut(&Release, u64),
 	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Option<Release>, String> {
@@ -3011,7 +3028,7 @@ pub(crate) mod tests {
 		}
 	}
 
-	/// Serves `latest` (to `Bearer good` only) and the archive `bytes` at
+	/// Serves `latest` (to anyone) and the archive `bytes` at
 	/// `/files/<name>` on the loopback; counts the downloads.
 	#[cfg(unix)]
 	pub fn serve(
@@ -3044,6 +3061,8 @@ pub(crate) mod tests {
 		pending:   std::sync::Arc<std::sync::atomic::AtomicBool>,
 		/// The API paths asked for (`latest` and `versions`), in order.
 		asked:     std::sync::Arc<parking_lot::Mutex<Vec<String>>>,
+		/// The `Authorization` header of each `latest` request, in order.
+		bearers:   std::sync::Arc<parking_lot::Mutex<Vec<Option<String>>>>,
 	}
 
 	#[cfg(unix)]
@@ -3115,8 +3134,10 @@ pub(crate) mod tests {
 			queries: Arc::default(),
 			pending: Arc::default(),
 			asked: Arc::default(),
+			bearers: Arc::default(),
 		};
 		let pending = Arc::clone(&index.pending);
+		let bearers = Arc::clone(&index.bearers);
 		let counter = Arc::clone(&index.downloads);
 		let patches = Arc::clone(&index.patches);
 		let queries = Arc::clone(&index.queries);
@@ -3160,19 +3181,18 @@ pub(crate) mod tests {
 						queries
 							.lock()
 							.push(path.split_once('?').map_or_default(|(_, q)| q.to_owned()));
-						if head
-							.to_ascii_lowercase()
-							.contains("authorization: bearer good")
-						{
-							let body = if pending.load(Ordering::SeqCst) {
-								&latest_pending
-							} else {
-								&latest
-							};
-							("200 OK", body.clone().into_bytes())
+						bearers.lock().push(head.lines().find_map(|line| {
+							let (name, value) = line.split_once(':')?;
+							name
+								.eq_ignore_ascii_case("authorization")
+								.then(|| value.trim().to_owned())
+						}));
+						let body = if pending.load(Ordering::SeqCst) {
+							&latest_pending
 						} else {
-							("401 Unauthorized", br#"{"error":"unauthenticated"}"#.to_vec())
-						}
+							&latest
+						};
+						("200 OK", body.clone().into_bytes())
 					} else if path.starts_with("/files/") {
 						counter.fetch_add(1, Ordering::SeqCst);
 						("200 OK", bytes.clone())
@@ -3202,16 +3222,15 @@ pub(crate) mod tests {
 		let tmp = tempfile::tempdir().expect("tmp");
 		let (name, bytes, install) = package(tmp.path(), "new");
 		let sha = hex::encode(&Sha256::digest(&bytes));
-		let (base, downloads) = serve(&name, bytes, &sha);
+		let index = serve_index(&name, bytes, &sha, None);
+		let (base, downloads) = (index.base.clone(), std::sync::Arc::clone(&index.downloads));
 		let store = Store { dir: tmp.path().join("updates") };
 		fs::create_dir_all(&store.dir).expect("mkdir");
 
+		// Signed out, the check asks without a token, and gets the build.
 		let mut seen = Vec::new();
-		assert!(matches!(
-			check(&base, &Access::fixed("bad"), &install, &store, &mut |s| seen.push(s)),
-			Status::Failed(_)
-		));
-		let status = check(&base, &Access::fixed("good"), &install, &store, &mut |s| seen.push(s));
+		let status = check(&base, &Access::signed_out(), &install, &store, &mut |s| seen.push(s));
+		assert_eq!(*index.bearers.lock(), [None]);
 		let release = release("20260930-120000-abcdef0", "abcdef0123456789");
 		assert_eq!(status, Status::Ready(release.clone()));
 		assert!(
@@ -3220,9 +3239,11 @@ pub(crate) mod tests {
 				.any(|s| matches!(s, Status::Downloading { received, total, .. } if received == total))
 		);
 		assert!(store.load().checked > 0);
-		// Ready already: the next check downloads nothing.
+		// Ready already: the next check downloads nothing. Signed in, it
+		// carries the account's token.
 		check(&base, &Access::fixed("good"), &install, &store, &mut drop);
 		assert_eq!(downloads.load(Ordering::SeqCst), 1);
+		assert_eq!(index.bearers.lock().last(), Some(&Some(String::from("Bearer good"))));
 
 		assert_eq!(install_ready(&install, &store).expect("install"), Some(release.clone()));
 		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
@@ -3377,11 +3398,8 @@ pub(crate) mod tests {
 		let (name, bytes, install) = package(tmp.path(), "new");
 		let sha = hex::encode(&Sha256::digest(&bytes));
 		let (base, _) = serve(&name, bytes, &sha);
-		assert!(install_newest(&base, &install, "bad", &mut |_, _| {}, &mut |_, _| {}).is_err());
-		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "old");
-
 		let installed =
-			install_newest(&base, &install, "good", &mut |_, _| {}, &mut |_, _| {}).expect("install");
+			install_newest(&base, &install, None, &mut |_, _| {}, &mut |_, _| {}).expect("install");
 		assert_eq!(installed, Some(release("20260930-120000-abcdef0", "abcdef0123456789")));
 		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
 		// Nothing staged stays beside it; elsewhere than macOS the old build
@@ -3660,8 +3678,7 @@ pub(crate) mod tests {
 		assert_eq!(store.load().waiting, None);
 		index.pending.store(false, Ordering::SeqCst);
 		fs::write(&install.exe, "old").expect("reset");
-		install_newest(&index.base, &install, "good", &mut |_, _| {}, &mut |_, _| {})
-			.expect("install");
+		install_newest(&index.base, &install, None, &mut |_, _| {}, &mut |_, _| {}).expect("install");
 		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
 		assert_eq!(index.patches.load(Ordering::SeqCst), 0, "a patch at hand isn't taken");
 		assert_eq!(index.downloads.load(Ordering::SeqCst), 2);
@@ -3726,17 +3743,16 @@ pub(crate) mod tests {
 			assert!(matches!(status, Status::Failed(_)), "{status:?}");
 			assert_eq!(store.load().ready, None);
 			assert!(
-				install_newest(&index.base, &install, "good", &mut |_, _| {}, &mut |_, _| {}).is_err()
+				install_newest(&index.base, &install, None, &mut |_, _| {}, &mut |_, _| {}).is_err()
 			);
-			assert!(latest(&index.base, "good", target(), None).is_err());
+			assert!(latest(&index.base, None, target(), None).is_err());
 			assert_eq!(index.downloads.load(Ordering::SeqCst), 0);
 			assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "old");
 		};
 		index.signed.store(false, Ordering::SeqCst);
 		refused(&index);
 		assert!(!signed::required("0.1.0", signed::TERN_FLOOR));
-		let exact =
-			matching_at(&index.base, "good", target(), "0.1.0").expect("from before the floor");
+		let exact = matching_at(&index.base, None, target(), "0.1.0").expect("from before the floor");
 		assert_eq!(exact.sha256, sha);
 		index.signed.store(true, Ordering::SeqCst);
 		*index.manifest.lock() = crate::signed::tests::manifest("tern", "0.1.0", "stable", &[(
@@ -3746,7 +3762,7 @@ pub(crate) mod tests {
 			&forged,
 		)]);
 		refused(&index);
-		assert!(matching_at(&index.base, "good", target(), "0.1.0").is_err());
+		assert!(matching_at(&index.base, None, target(), "0.1.0").is_err());
 	}
 
 	#[test]
@@ -3786,7 +3802,7 @@ pub(crate) mod tests {
 		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
 		// The remote update takes the same way (`tern remote update`).
 		fs::write(&install.exe, "old").expect("reset");
-		let installed = install_newest(&index.base, &install, "good", &mut |_, _| {}, &mut |_, _| {});
+		let installed = install_newest(&index.base, &install, None, &mut |_, _| {}, &mut |_, _| {});
 		assert!(installed.expect("install").is_some());
 		assert_eq!(index.downloads.load(Ordering::SeqCst), 2);
 		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
@@ -3818,9 +3834,9 @@ pub(crate) mod tests {
 		let (name, bytes, _) = package(tmp.path(), "new");
 		let sha = hex::encode(&Sha256::digest(&bytes));
 		let index = serve_index(&name, bytes, &sha, None);
-		latest(&index.base, "good", target(), Some("abcdef0123")).expect("latest");
-		latest(&index.base, "good", target(), Some("abc&x=1")).expect("latest");
-		latest(&index.base, "good", target(), None).expect("latest");
+		latest(&index.base, None, target(), Some("abcdef0123")).expect("latest");
+		latest(&index.base, None, target(), Some("abc&x=1")).expect("latest");
+		latest(&index.base, None, target(), None).expect("latest");
 		assert_eq!(*index.queries.lock(), ["from_commit=abcdef0123", "", ""]);
 	}
 
@@ -3832,11 +3848,11 @@ pub(crate) mod tests {
 		let sha = hex::encode(&Sha256::digest(&bytes));
 		let index = serve_index(&name, bytes, &sha, None);
 		let target = target();
-		let offer = matching_at(&index.base, "good", target, "0.1.0").expect("this version");
+		let offer = matching_at(&index.base, None, target, "0.1.0").expect("this version");
 		assert_eq!(offer.release.version, "0.1.0");
 		assert_eq!(*index.asked.lock(), [format!("/api/products/tern/versions/0.1.0/{target}")]);
 		index.asked.lock().clear();
-		let offer = matching_at(&index.base, "good", target, "0.0.9").expect("the newest");
+		let offer = matching_at(&index.base, None, target, "0.0.9").expect("the newest");
 		assert_eq!(offer.release.version, "0.1.0");
 		assert_eq!(*index.asked.lock(), [
 			format!("/api/products/tern/versions/0.0.9/{target}"),
@@ -3844,7 +3860,7 @@ pub(crate) mod tests {
 		]);
 		index.asked.lock().clear();
 		// A version that can't name a path isn't asked for.
-		matching_at(&index.base, "good", target, "../0.1.0").expect("the newest");
+		matching_at(&index.base, None, target, "../0.1.0").expect("the newest");
 		assert_eq!(*index.asked.lock(), [format!("/api/products/tern/latest/{target}")]);
 	}
 

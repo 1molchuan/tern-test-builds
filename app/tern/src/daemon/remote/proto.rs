@@ -147,14 +147,15 @@ pub(super) enum ClientMsg {
 	/// [`Service::updates`]).
 	Update(Build),
 	/// Install the newest build of the service's target, as the build
-	/// service names it to `token`, and restart (on a connection whose hello
-	/// said `update`, once accepted, to a service that said
+	/// service names it, and restart (on a connection whose hello said
+	/// `update`, once accepted, to a service that said
 	/// [`Service::fetches`]): the system service installs as root no build a
 	/// client names.
 	Fetch {
-		/// A Stencil access token for the build service, used for this update
-		/// alone and kept nowhere.
-		token: String,
+		/// The signed-in client's Stencil access token, attributing the
+		/// request to the build service (`None`: signed out), used for this
+		/// update alone and kept nowhere.
+		token: Option<String>,
 	},
 }
 
@@ -339,7 +340,7 @@ impl From<&ClientMsg> for pb::ClientMsg {
 				client_msg::Kind::Update(client_msg::Update { build: Some(build.into()) })
 			},
 			ClientMsg::Fetch { token } => {
-				client_msg::Kind::Fetch(client_msg::Fetch { token: token.clone() })
+				client_msg::Kind::Fetch(client_msg::Fetch { token: token.clone().unwrap_or_default() })
 			},
 		};
 		Self { kind: Some(kind) }
@@ -369,7 +370,9 @@ impl TryFrom<pb::ClientMsg> for ClientMsg {
 			},
 			client_msg::Kind::Proof(m) => Self::Proof { signature: m.signature },
 			client_msg::Kind::Update(m) => Self::Update(m.build.ok_or(DecodeError::Malformed)?.into()),
-			client_msg::Kind::Fetch(m) => Self::Fetch { token: m.token },
+			client_msg::Kind::Fetch(m) => {
+				Self::Fetch { token: Some(m.token).filter(|token| !token.is_empty()) }
+			},
 		})
 	}
 }
@@ -934,7 +937,8 @@ mod tests {
 			},
 			ClientMsg::Proof { signature: String::from("-----BEGIN SSH SIGNATURE-----") },
 			ClientMsg::Update(build()),
-			ClientMsg::Fetch { token: String::from("eyJhbGciOi.token") },
+			ClientMsg::Fetch { token: Some(String::from("eyJhbGciOi.token")) },
+			ClientMsg::Fetch { token: None },
 		];
 		for message in messages {
 			let mut buf = Vec::new();

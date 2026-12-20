@@ -5,12 +5,13 @@
 //! The host's service says what it is at every login
 //! ([`Service`](super::Service)): its version, its build target, and how it
 //! takes an update over the link. This machine asks the build service for
-//! the newest build of the host's target with its own sign-in and, over a
-//! login that starts no session, sends a user's own packaged service the
-//! build, its checksum and its short-lived link (the token never leaves
-//! this machine; `update::over_link`), or lends the system service, which
-//! installs as root no build a client names, the token to fetch the newest
-//! build itself with (`update::fetched`). The service downloads, checks and
+//! the newest build of the host's target (no sign-in needed; signed in, its
+//! access token attributes the request) and, over a login that starts no
+//! session, sends a user's own packaged service the build, its checksum
+//! and its short-lived link (the token never leaves this machine;
+//! `update::over_link`), or has the system service, which installs as root
+//! no build a client names, fetch the newest build itself, lending it the
+//! token when signed in (`update::fetched`). The service downloads, checks and
 //! installs it, reporting the download, and starts again as the new build.
 //! Its windows reconnect at once, and its session daemons become the new
 //! build in place, every program running on.
@@ -61,15 +62,15 @@ pub struct HostUpdate {
 
 impl HostUpdate {
 	/// Updates the service at `spec`, whose build target is `target`, to the
-	/// newest build there, downloaded with a token from `access`. `wake` is
-	/// called at every event.
+	/// newest build there, asked for with a token from `access` when signed
+	/// in. `wake` is called at every event.
 	///
 	/// # Errors
 	/// The thread could not start.
 	pub fn start(
 		spec: HostSpec,
 		target: String,
-		access: Access,
+		access: Option<Access>,
 		wake: stencil_thread::Wake,
 	) -> io::Result<Self> {
 		let (tx, events) = flume::unbounded();
@@ -80,7 +81,7 @@ impl HostUpdate {
 					let _ = tx.send(event);
 					wake.wake();
 				};
-				let ended = run(&spec, &target, &access, &mut emit);
+				let ended = run(&spec, &target, access.as_ref(), &mut emit);
 				emit(ended);
 			},
 		)?;
@@ -102,15 +103,12 @@ impl HostUpdate {
 fn run(
 	spec: &HostSpec,
 	target: &str,
-	access: &Access,
+	access: Option<&Access>,
 	emit: &mut dyn FnMut(UpdateEvent),
 ) -> UpdateEvent {
-	let resolved = access.token(update::TOKEN_WAIT).and_then(|token| {
-		let offer = update::newest(&token, target)?;
-		Ok((offer, token))
-	});
-	let (offer, token) = match resolved {
-		Ok(resolved) => resolved,
+	let token = access.and_then(update::bearer);
+	let offer = match update::newest(token.as_deref(), target) {
+		Ok(offer) => offer,
 		Err(why) => return UpdateEvent::Failed(why),
 	};
 	let label = offer.release.label();
@@ -123,7 +121,8 @@ fn run(
 	let mut progress = |downloaded, size| {
 		emit(UpdateEvent::Downloading { build: label.clone(), downloaded, size });
 	};
-	let outcome = client::update_service(spec, &Options::default(), &build, &token, &mut progress);
+	let outcome =
+		client::update_service(spec, &Options::default(), &build, token.as_deref(), &mut progress);
 	match outcome {
 		Ok(true) => {
 			tracing::info!(build = %label, "remote host updated");
@@ -149,9 +148,9 @@ fn resolve(name: &str) -> Result<HostSpec, String> {
 }
 
 /// `tern remote update HOST`: brings remote host `HOST`'s service to the
-/// newest build of its target over its link, with this machine's Stencil
-/// sign-in; for a service that takes no update over the link, says what to
-/// run there.
+/// newest build of its target over its link (with this machine's Stencil
+/// sign-in attributing it, when signed in); for a service that takes no
+/// update over the link, says what to run there.
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
 		stencil_trace::errln!(
@@ -198,21 +197,11 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			run = stencil_i18n::Arg::display(&run),
 		));
 	}
-	let worker = match account::Worker::start(stencil_secrets::secrets(), stencil_thread::Wake::Noop)
-	{
-		Ok(worker) => worker,
-		Err(error) => {
-			return fail(&stencil_i18n::tr!(
-				"daemon.remote_upgrade.reach_stencil_sign",
-				error = stencil_i18n::Arg::display(&error),
-			));
-		},
-	};
-	let token = match worker.access().token(update::TOKEN_WAIT) {
-		Ok(token) => token,
-		Err(why) => return fail(&why),
-	};
-	let offer = match update::newest(&token, &service.target) {
+	let token = account::Worker::start(stencil_secrets::secrets(), stencil_thread::Wake::Noop)
+		.inspect_err(|error| tracing::warn!(%error, "account worker did not start"))
+		.ok()
+		.and_then(|worker| update::bearer(&worker.access()));
+	let offer = match update::newest(token.as_deref(), &service.target) {
 		Ok(offer) => offer,
 		Err(why) => return fail(&why),
 	};
@@ -240,7 +229,13 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			describe = stencil_i18n::Arg::display(&service.describe()),
 		)
 	);
-	match client::update_service(&spec, &options, &Build::from(&offer), &token, &mut |_, _| {}) {
+	match client::update_service(
+		&spec,
+		&options,
+		&Build::from(&offer),
+		token.as_deref(),
+		&mut |_, _| {},
+	) {
 		Ok(true) => {
 			stencil_trace::outln!(
 				"{}",

@@ -34,7 +34,7 @@ per-user service after a reboot. For unattended startup, opt in below.
 | **New session on host…** | Start a session there |
 | **Disconnect from host…** | Close the connection; the host's programs keep running |
 | **Forget saved host…** | Remove a host from the list |
-| **Update remote host…** | Update a host running an older Tern (also **Update** on its row in Settings › Hosts, or `tern remote update HOST`): it installs the newest build there with your Stencil sign-in, and your sessions there carry on |
+| **Update remote host…** | Update a host running an older Tern (also **Update** on its row in Settings › Hosts, or `tern remote update HOST`): it installs the newest build there, no sign-in needed, and your sessions there carry on |
 
 Connecting opens a session of your own on the host when it kept none for
 this window. If the host's other windows run sessions, **Add remote host…**

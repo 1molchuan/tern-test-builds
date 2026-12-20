@@ -729,12 +729,12 @@ fn a_window_updates_a_users_service_over_its_link_from_the_build_index() {
 	assert!(server.updates.restart.exe.lock().is_none(), "nothing asked of it yet");
 
 	// The window resolves the build for that target and sends it.
-	let offer = updates::latest(&base, "good", &service.target, None)
+	let offer = updates::latest(&base, None, &service.target, None)
 		.expect("the index answers")
 		.expect("a build");
 	let mut seen = Vec::new();
 	let installed =
-		client::update_service(&spec, &options, &Build::from(&offer), "good", &mut |d, s| {
+		client::update_service(&spec, &options, &Build::from(&offer), None, &mut |d, s| {
 			seen.push((d, s));
 		});
 	assert_eq!(installed, Ok(true));
@@ -758,10 +758,12 @@ fn the_system_service_installs_no_build_a_client_names() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let (_, _, install) = crate::update::tests::package(dir.path(), "new");
 	let named = || ClientMsg::Update(Build::default());
-	let lent = || ClientMsg::Fetch { token: String::from("token") };
+	let lent = || ClientMsg::Fetch { token: Some(String::from("token")) };
 	let system = Takes::Newest(install.clone());
 	assert!(system.wanted(named()).is_err());
-	assert!(matches!(system.wanted(lent()), Ok(Wanted::Newest(token)) if token == "token"));
+	assert!(
+		matches!(system.wanted(lent()), Ok(Wanted::Newest(token)) if token.as_deref() == Some("token"))
+	);
 	let user = Takes::Build(install);
 	assert!(matches!(user.wanted(named()), Ok(Wanted::Build(_))));
 	assert!(user.wanted(lent()).is_err());

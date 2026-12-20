@@ -90,17 +90,13 @@ pub fn any(app: &Tern) -> bool {
 ///
 /// `auto_update` is each machine's own: a host without a window of its own
 /// updates when a window reaches it, when it runs an older Tern whose
-/// service updates over the link and this window is signed in to Stencil.
-/// Otherwise its Update button stays the way (a service from before it
-/// updated over the link takes a tab there). A development build, which
-/// can't tell an older Tern from a newer one, updates no host unasked.
+/// service updates over the link. Otherwise its Update button stays the
+/// way (a service from before it updated over the link takes a tab there).
+/// A development build, which can't tell an older Tern from a newer one,
+/// updates no host unasked.
 pub fn auto(app: &mut Tern, id: HostId) {
 	let over_link = offered(app, id).is_some_and(|upgrade| upgrade.command().is_none());
-	if crate::release().is_some()
-		&& over_link
-		&& account::signed_in(app)
-		&& account::access(app).is_some()
-	{
+	if crate::release().is_some() && over_link {
 		tracing::info!(host = id, "remote host updates itself: updating it");
 		start(app, id);
 	}
@@ -112,7 +108,6 @@ pub fn start(app: &mut Tern, id: HostId) {
 	let Some(host) = app.session.host(id) else {
 		return;
 	};
-	let name = host.name.clone();
 	let (Some(upgrade), Some(service), Some(spec)) =
 		(offered(app, id), host.service(), app.session.host_spec(id))
 	else {
@@ -126,15 +121,8 @@ pub fn start(app: &mut Tern, id: HostId) {
 		super::super::stage::focus_grid(app);
 		return;
 	}
-	let Some(access) = account::access(app).filter(|_| account::signed_in(app)) else {
-		stencil_kit::toast_level(
-			&mut app.ui,
-			ToastLevel::Error,
-			&tr!("blocks.hosts.could_not_update_name", name = stencil_i18n::Arg::display(&name)),
-			&tr!("blocks.hosts.sign_in_to_stencil_tern_downloads_the_build_with"),
-		);
-		return;
-	};
+	// Signed in, the account's token attributes the request for the build.
+	let access = account::access(app).filter(|_| account::signed_in(app));
 	let wake = app.service_wake(crate::view::services::Capability::Hosts);
 	let status = Status::Running(tr!("blocks.hosts.finding_the_newest_build").into_owned());
 	let run = match HostUpdate::start(spec, service.target, access, wake) {

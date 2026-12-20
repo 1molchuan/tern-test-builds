@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Updates no longer need a Stencil account: Tern, `tern remote update` and Update remote host… get new builds signed out
 - The Files pane's folder name keeps its folder icon, and the folders you've scrolled into line up right under it
 
 #### omp & agent chats

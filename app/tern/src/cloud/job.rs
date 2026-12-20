@@ -1428,10 +1428,6 @@ pub(crate) fn builds(access: Option<&Access>) -> Result<Builds, String> {
 		let build = if let Some(build) = overridden(env::var(url).ok(), env::var(sha).ok()) {
 			build
 		} else {
-			let access = access.ok_or_else(|| {
-				stencil_i18n::tr!("daemon.cloud_job.sign_stencil_so_install_itself_machine",)
-					.into_owned()
-			})?;
 			// The machine reads what this window writes: the same version
 			// when it is published for the target.
 			let offer = update::matching(access, target)?;

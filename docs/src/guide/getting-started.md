@@ -85,8 +85,8 @@ every folder and start programs quickly. See
 
 ## Signing in
 
-Tern works without an account. **Sign in to Stencil** adds updates and
-Stencil Cloud; **Sign out of Stencil** signs out.
+Tern works and updates itself without an account. **Sign in to Stencil**
+adds Stencil Cloud; **Sign out of Stencil** signs out.
 
 ## Updates
 

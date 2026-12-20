@@ -90,13 +90,14 @@ message ClientMsg {
     Build build = 1;
   }
   // Install the newest build of the service's target, as the build
-  // service names it to `token`, and restart (after `Accepted`, on a
-  // connection whose hello said `update`, to a service that said
-  // `fetches`): how the system service updates, installing as root no
-  // build a client names.
+  // service names it, and restart (after `Accepted`, on a connection
+  // whose hello said `update`, to a service that said `fetches`): how the
+  // system service updates, installing as root no build a client names.
   message Fetch {
-    // A Stencil access token the build service takes; the service uses
-    // it for this update alone and keeps it nowhere.
+    // The signed-in client's Stencil access token, attributing the
+    // request to the build service (empty: signed out; the build service
+    // needs none); the service uses it for this update alone and keeps it
+    // nowhere.
     string token = 1;
   }
 

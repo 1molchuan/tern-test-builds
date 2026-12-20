@@ -744,9 +744,10 @@ pub(super) fn service_of(spec: &HostSpec, options: &Options) -> Result<Service, 
 
 /// Has `spec`'s Tern service install the newest build of its target and
 /// start again as it, reporting the download's progress (bytes, size): a
-/// user's own service installs `build` (resolved for its target with
-/// `token`), the system service the newest build the build service names
-/// to `token`, which it is lent for that alone. `Ok(true)` once installed
+/// user's own service installs `build` (resolved for its target), the
+/// system service the newest build the build service names, asked for as
+/// `token`'s account when signed in (lent for that alone). `Ok(true)` once
+/// installed
 /// (the host's windows reconnect at once), `Ok(false)` when it runs that
 /// build already. Blocks.
 ///
@@ -758,7 +759,7 @@ pub(super) fn update_service(
 	spec: &HostSpec,
 	options: &Options,
 	build: &Build,
-	token: &str,
+	token: Option<&str>,
 	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<bool, String> {
 	update_login(spec, options, async |login: &mut Login| {
@@ -766,7 +767,7 @@ pub(super) fn update_service(
 		let asked = if service.updates {
 			ClientMsg::Update(build.clone())
 		} else if service.fetches {
-			ClientMsg::Fetch { token: token.to_owned() }
+			ClientMsg::Fetch { token: token.map(str::to_owned) }
 		} else if service.silent() {
 			return Err(String::from(
 				"The host runs a Tern from before updates over the link: run tern remote update there.",

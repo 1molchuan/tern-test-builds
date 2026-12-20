@@ -1,8 +1,8 @@
 //! The window's Stencil account ([`crate::account`]): who is signed in, and
 //! the sign-in card.
 //!
-//! Signing in is optional: Tern works signed out, while updates, remote
-//! host updates and Stencil Cloud need an account with Tern access. Only
+//! Signing in is optional: Tern works and updates itself signed out, while
+//! Stencil Cloud needs an account with Tern access. Only
 //! desktop windows sign in ([`launch`] runs from their boot): headless
 //! sessions, the web client and iOS never do, except when a scenario puts
 //! the card in a state (`account …`, [`Script`]). Launch reads the saved
@@ -333,7 +333,7 @@ fn build(ui: &mut Document, body: NodeId, phase: &Phase, handle: Option<&str>, i
 			<p class="tn-signin-s">
 				match phase {
 					Phase::Welcome => {
-						{tr!("core.account_view.tern_works_without_an_account_signed_in_it_keeps")}
+						{tr!("core.account_view.tern_works_and_keeps_itself_up_to_date_without")}
 					},
 					Phase::Waiting => {
 						{tr!("core.account_view.tern_opened_issuer_in_your_browser_approve_tern_there", issuer = issuer)}

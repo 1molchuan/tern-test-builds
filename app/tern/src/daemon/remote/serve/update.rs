@@ -45,9 +45,9 @@ pub(super) enum Takes {
 	/// The build its client resolved ([`ClientMsg::Update`]): a user's own
 	/// service.
 	Build(Install),
-	/// Only the newest build it fetches itself with the token its client
-	/// lends ([`ClientMsg::Fetch`]): the system service, which installs as
-	/// root no build a client names.
+	/// Only the newest build it fetches itself when its client asks
+	/// ([`ClientMsg::Fetch`]): the system service, which installs as root no
+	/// build a client names.
 	Newest(Install),
 }
 
@@ -55,9 +55,10 @@ pub(super) enum Takes {
 pub(super) enum Wanted {
 	/// Install this build ([`update::over_link`]).
 	Build(Build),
-	/// Install the newest build the build service names to this access
-	/// token ([`update::fetched`]).
-	Newest(String),
+	/// Install the newest build the build service names, asked for as this
+	/// access token's account when the client lent one
+	/// ([`update::fetched`]).
+	Newest(Option<String>),
 }
 
 impl Takes {
@@ -268,7 +269,7 @@ async fn update_service(
 				Wanted::Build(build) => {
 					update::over_link(build, &installing, crate::commit(), &mut report)
 				},
-				Wanted::Newest(token) => update::fetched(&token, &installing, &mut report),
+				Wanted::Newest(token) => update::fetched(token.as_deref(), &installing, &mut report),
 			}
 		});
 	// The client gone meanwhile, the update goes on all the same.
