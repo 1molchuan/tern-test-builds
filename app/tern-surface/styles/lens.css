@@ -36,6 +36,30 @@
 	.sf-block.failed::before {
 		background: var(--bad-ring);
 	}
+	/* raw output is formatted for the grid's full column width: drop the left
+	   rail and indent so full-width lines (e.g. bat frames) do not wrap */
+	.sf-block[data-view='raw'] {
+		padding-left: 0;
+		&::before {
+			content: none;
+		}
+	}
+	/* while a raw block is still running (before a lens produces a native view
+	   or while waiting for output), show a horizontal live cue above the output
+	   without taking horizontal column width */
+	.sf-block[data-view='raw'][data-state='running'] {
+		padding-top: 4px;
+		&::before {
+			content: '';
+			left: 0;
+			right: 0;
+			top: 0;
+			bottom: auto;
+			width: auto;
+			height: 2px;
+			background: var(--live-ring);
+		}
+	}
 	.sf-block-body {
 		display: flex;
 		flex-direction: column;

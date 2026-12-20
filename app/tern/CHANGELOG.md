@@ -79,6 +79,7 @@ versions (`src/changelog.rs`).
 - The Git graph could miss uncommitted changes in linked worktrees, keep showing them after they were undone, or skip them past 16 worktrees
 - At display scales such as 135%, a whole pane could shift and blur for a moment each time a number in it rolled, like omp's turn timer past one minute
 - Find References and Go to Definition now show enough of the parent path to tell same-named files apart
+- Full-width command output in a lens's Raw view (such as `bat` frames) could wrap its last column onto the next line
 
 #### omp & agent chats
 
