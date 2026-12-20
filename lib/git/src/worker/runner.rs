@@ -284,7 +284,11 @@ fn activity(root: &Path) -> Option<SystemTime> {
 	let admin = root.join(gitfile.lines().next()?.strip_prefix("gitdir: ")?);
 	["index", "HEAD"]
 		.into_iter()
-		.filter_map(|name| std::fs::metadata(admin.join(name)).and_then(|m| m.modified()).ok())
+		.filter_map(|name| {
+			std::fs::metadata(admin.join(name))
+				.and_then(|m| m.modified())
+				.ok()
+		})
 		.max()
 }
 
@@ -347,7 +351,8 @@ impl Runner {
 			let queue = Arc::downgrade(&self.queue);
 			let root = path.clone();
 			// Attach before reading: edits during status request one more pass.
-			// The watch matches the OS's real paths; the listed root may not be one.
+			// The watch matches the OS's real paths; the listed root may not be
+			// one.
 			tree.watch = std::fs::canonicalize(&path)
 				.and_then(|real| {
 					RepoWatch::worktree(&real, Duration::from_millis(150), move || {
@@ -378,11 +383,17 @@ impl Runner {
 			}
 			return;
 		}
-		let mut order: Vec<(Option<SystemTime>, &PathBuf)> =
-			self.linked.keys().map(|path| (activity(path), path)).collect();
+		let mut order: Vec<(Option<SystemTime>, &PathBuf)> = self
+			.linked
+			.keys()
+			.map(|path| (activity(path), path))
+			.collect();
 		order.sort_unstable_by(|a, b| b.0.cmp(&a.0));
-		let watched: HashSet<PathBuf> =
-			order.into_iter().take(WATCHED_WORKTREES).map(|(_, path)| path.clone()).collect();
+		let watched: HashSet<PathBuf> = order
+			.into_iter()
+			.take(WATCHED_WORKTREES)
+			.map(|(_, path)| path.clone())
+			.collect();
 		for (path, tree) in &mut self.linked {
 			tree.watched = watched.contains(path);
 			if !tree.watched {

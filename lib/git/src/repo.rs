@@ -3059,11 +3059,20 @@ mod tests {
 		// wt0 last saw git activity long ago: the one left unwatched.
 		let admin = repo.path().join(".git/worktrees/wt0");
 		for name in ["index", "HEAD"] {
-			let file = std::fs::File::options().write(true).open(admin.join(name)).unwrap();
-			file.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+			let file = std::fs::File::options()
+				.write(true)
+				.open(admin.join(name))
+				.unwrap();
+			file
+				.set_modified(std::time::SystemTime::UNIX_EPOCH)
+				.unwrap();
 		}
 		let changes = |s: &RepoSession, name: &str| {
-			s.snap.worktrees.iter().find(|w| w.path.ends_with(name)).map(|w| w.changes)
+			s.snap
+				.worktrees
+				.iter()
+				.find(|w| w.path.ends_with(name))
+				.map(|w| w.changes)
 		};
 		let (mut s, mut notes) = open(&repo);
 		settle(&mut s, &mut notes, |s| {

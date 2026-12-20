@@ -12,10 +12,10 @@
 //! one streaming. Ticket 0 carries the worker's own refreshes and linked
 //! worktree change counts.
 
-#[cfg(desktop)]
-pub use runner::Worker;
 #[cfg(all(desktop, test))]
 pub(crate) use runner::WATCHED_WORKTREES;
+#[cfg(desktop)]
+pub use runner::Worker;
 
 use crate::{
 	GitConfig, ai_stage,
