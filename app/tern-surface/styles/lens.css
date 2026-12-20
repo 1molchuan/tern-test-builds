@@ -37,9 +37,11 @@
 		background: var(--bad-ring);
 	}
 	/* raw output is formatted for the grid's full column width: drop the left
-	   rail and indent so full-width lines (e.g. bat frames) do not wrap */
+	   rail and indent so full-width lines (e.g. bat frames) do not wrap. The top
+	   keeps the running cue's room once done, so finishing does not shift the
+	   output */
 	.sf-block[data-view='raw'] {
-		padding-left: 0;
+		padding: 4px 0 1px;
 		&::before {
 			content: none;
 		}
@@ -48,7 +50,6 @@
 	   or while waiting for output), show a horizontal live cue above the output
 	   without taking horizontal column width */
 	.sf-block[data-view='raw'][data-state='running'] {
-		padding-top: 4px;
 		&::before {
 			content: '';
 			left: 0;
