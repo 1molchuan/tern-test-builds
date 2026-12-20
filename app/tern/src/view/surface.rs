@@ -2120,15 +2120,23 @@ impl Views {
 		Some(edited)
 	}
 
-	/// Moves the live view's program's session to directory `dir` (omp's
-	/// `/move`, [`View::move_session`]); nothing while it shows no
-	/// composer.
-	pub fn move_session(&mut self, term: &mut Terminal, dir: &str) {
+	/// Moves the session surface's program to directory `dir` (`session.move`,
+	/// [`View::move_session`]). Returns `true` when the pane is asleep or
+	/// handing over input and shows a composer so the caller can queue a wake
+	/// move; `false` once sent live or when no composer is shown.
+	pub fn move_session(&mut self, term: &mut Terminal, dir: &str) -> bool {
+		if asleep(term.screen().surfaces()) || term.deferring_input() {
+			return self
+				.active_inline(term)
+				.and_then(|view| view.move_session(dir))
+				.is_some();
+		}
 		let Some(event) = self.live(term).and_then(|view| view.move_session(dir)) else {
-			return;
+			return false;
 		};
 		term.respond(|s| s.surface_event(&event));
 		self.hear(event);
+		false
 	}
 
 	/// Whether a chat tray's cards ([`View::tray_focused`]) or an unfolded
@@ -3306,13 +3314,12 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			},
 			Ask::NeedSurfaceChunk { pane, chunk } => app.session.request_surface_chunk(pane, chunk),
 			Ask::WakeWithAction { pane, event } => {
-				let Some(p) = app.session.pane_mut(pane) else {
-					continue;
-				};
-				p.wake_queue()
-					.push(crate::session::WakeInput::Action(event));
-				app.session.wake_pane(pane);
-				app.render();
+				if app
+					.session
+					.wake_with(pane, crate::session::WakeInput::Action(event))
+				{
+					app.render();
+				}
 			},
 			Ask::KeepDraft { pane } => {
 				let wake = app.session.settings.hibernate.wake_on_type;

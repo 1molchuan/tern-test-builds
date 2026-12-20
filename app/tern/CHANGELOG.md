@@ -67,6 +67,7 @@ versions (`src/changelog.rs`).
 - Pasted images in agent chats showed only a count instead of thumbnails after you sent a message or steered a running turn
 - In Antigravity chats, sending a message while it worked stopped the turn, its subagents and background tasks instead of steering it
 - Streaming replies and thoughts could vanish while a picker such as `/switch` was open, until you closed it
+- Choosing a folder from the composer bar of a sleeping chat left the pane asleep and dropped the move
 
 #### macOS
 
