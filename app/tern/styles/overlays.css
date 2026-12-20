@@ -1041,15 +1041,18 @@ html.tn-phone .tn-op.tn-colors {
 		--canvas-handle: light-dark(var(--bg-3), var(--t1));
 	}
 }
-/* the picture's edge on the scrim: a hairline and a soft drop, under the canvas (inset by its
-   handles' margin, annotate.rs HANDLES) */
+/* the result's edge on the scrim: a hairline and a soft drop under the canvas, laid under its
+   box by annotate.rs follow, which paints it the result's white where the box reaches past the
+   picture. Crop mode's box chrome stands for its edge. */
 .tn-an-edge {
 	position: absolute;
-	inset: 12px;
 	border-radius: 2px;
 	box-shadow:
 		0 0 0 1px rgba(255, 255, 255, 0.14),
 		0 24px 64px -20px rgba(0, 0, 0, 0.85);
+}
+.tn-an.cropping .tn-an-edge {
+	box-shadow: none;
 }
 .tn-an-top {
 	position: absolute;
