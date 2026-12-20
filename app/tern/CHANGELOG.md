@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Parked pane cards no longer overlap the widget bar at the bottom of the window
+
 ## 1.0.1
 
 ### Breaking Changes
