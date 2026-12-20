@@ -398,7 +398,9 @@ impl App {
 		if built.blocks.is_empty() {
 			return;
 		}
-		self.transcript.steer(prompt.text, built.images, now_ms());
+		self
+			.transcript
+			.steer_user(User::live(prompt.text, built.images, now_ms()));
 		let request = acp::PromptRequest::new(session, built.blocks);
 		self.request(acp::AGENT_METHOD_NAMES.session_prompt, &request, Pending::Prompt);
 	}
