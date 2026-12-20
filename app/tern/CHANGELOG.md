@@ -33,6 +33,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- The notification bell could keep counting a background program's request after the program stopped waiting for input
 - Local HTML and text files that don't name their encoding showed garbled characters in browser blocks, such as `Â·` instead of `·`
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 - Chats and terminals could stop showing new output until Tern restarted when other programs were running outside the window's tabs
