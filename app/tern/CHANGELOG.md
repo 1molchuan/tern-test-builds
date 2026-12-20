@@ -40,6 +40,9 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Terminal panes could fail to start when registry values held multi-strings or a command matched a folder, dotted name, or bare shim on `PATH`
+#### Windows
+
+- Moving the cursor or switching conversion clauses during an IME composition could leave the inline preedit highlight frozen
 
 ## 1.0.0
 
