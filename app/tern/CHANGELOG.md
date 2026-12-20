@@ -102,6 +102,7 @@ versions (`src/changelog.rs`).
 - Tern could crash seconds after launch on some Macs running macOS 15
 - Tern could freeze the screen on Macs with older AMD graphics using OpenCore Legacy Patcher
 - Picking an accent from the press-and-hold menu (é, ñ, ü) also typed the base letter, as in eé
+- Control shortcuts such as Ctrl+A did nothing in the terminal while a Korean syllable was still being composed
 
 #### Windows
 
