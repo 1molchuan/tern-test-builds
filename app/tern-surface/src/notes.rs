@@ -47,6 +47,7 @@ pub const RANGES_MAX: usize = 16;
 /// Gap (window px) between a node and a badge in the margin right of it,
 /// and between a range's last line and a badge after it.
 const BADGE_GAP: f32 = 8.0;
+const BADGE_HEIGHT: f32 = 18.0;
 
 /// What a range's byte offsets count (see the module docs).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -286,6 +287,7 @@ pub(crate) fn fit(cx: &mut Cx<'_>) -> bool {
 	}
 	let main_w = cx.ui.rect(main).raw().w;
 	let mut drawn = Vec::new();
+	let mut badges = Vec::<gfx::Rect>::new();
 	let mut at = 0;
 	for note in &cx.st.chrome.notes.list {
 		let mut boxes = Vec::new();
@@ -310,12 +312,21 @@ pub(crate) fn fit(cx: &mut Cx<'_>) -> bool {
 			// A flat chip of 11 px text: about 6.5 px a character, padded.
 			let width = label.chars().count() as f32 * 6.5 + 12.0;
 			let margin = node_right + BADGE_GAP;
-			Some(if margin + width <= main_w {
-				gfx::Vec2::new(margin, first.y)
+			let (x, y) = if margin + width <= main_w {
+				(margin, first.y)
 			} else {
 				let x = (last.right() + BADGE_GAP).min((main_w - width).max(0.0));
-				gfx::Vec2::new(x, last.y)
-			})
+				(x, last.y)
+			};
+			let mut rect = gfx::Rect::new(x, y, width, BADGE_HEIGHT);
+			for other in &badges {
+				if rect.intersects(other) {
+					rect.y = other.bottom() + 4.0;
+				}
+			}
+			let slot = badges.partition_point(|other| other.y <= rect.y);
+			badges.insert(slot, rect);
+			Some(rect.origin())
 		});
 		drawn.push(Drawn { boxes, badge });
 	}

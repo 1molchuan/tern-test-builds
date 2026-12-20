@@ -69,6 +69,9 @@ versions (`src/changelog.rs`).
 #### Linux
 
 - Opening a file from the file manager could open an extra window with a shell and give an already open file a second tab
+### Fixed
+
+- Annotation badges no longer cover each other when multiple notes are pinned to the same line.
 
 ## 1.0.0
 
