@@ -373,15 +373,19 @@ html.tn-w-git .tn-head .tn-git {
 	transition: var(--tn-focus-tr);
 	animation: var(--tn-focus-a, none);
 }
+/* The pane's focus state sets the light's variables on the light itself (`.tn-focus` is always a grandchild of its
+   pane), not on the pane: custom properties inherit, so a change on the pane would restyle every element of its
+   contents on each focus move. */
 .tn-pane {
 	--tn-focus-radius: var(--tn-card-r);
+}
+.tn-pane > * > .tn-focus {
 	--tn-focus-tr: mask-position 0.26s cubic-bezier(0.5, 0, 0.75, 0), opacity 0s linear 0.24s;
-	&.multi.on,
-	&.pip-focus {
-		--tn-fold: 0px;
-		--tn-lit: 1;
-		--tn-focus-tr: mask-position 0.5s cubic-bezier(0.4, 0, 0.2, 1) 0.12s, opacity 0s;
-	}
+}
+.tn-pane:is(.multi.on, .pip-focus) > * > .tn-focus {
+	--tn-fold: 0px;
+	--tn-lit: 1;
+	--tn-focus-tr: mask-position 0.5s cubic-bezier(0.4, 0, 0.2, 1) 0.12s, opacity 0s;
 }
 /* focus handoff (stage.rs hand_off_focus): the light leaving (.was) drains toward the pane taking focus, line,
    corner and reflection as one piece, while that pane's line fills in from the near side; go-l/go-r is the way
@@ -390,24 +394,20 @@ html.tn-w-git .tn-head .tn-git {
    .26s (stage.rs HANDOFF_MS), and the leaving light is hidden by its end, so a quick run of moves leaves
    nothing shining behind the line. --tn-sweep-l/-r/-c close the gate anchored at the end the sweep leaves
    from (.on) or goes to (.was). */
-.tn-pane {
-	&.on.go-r,
-	&.was.go-l {
-		--tn-sweep-l: 0%;
-	}
-	&.on.go-l,
-	&.was.go-r {
-		--tn-sweep-r: 0%;
-	}
-	&.go-c {
-		--tn-sweep-c: 0%;
-	}
-	&.on:is(.go-l, .go-r, .go-c) {
-		--tn-focus-a: tnFocusIn 0.26s var(--out) both;
-	}
-	&.was {
-		--tn-focus-a: tnFocusOut 0.26s cubic-bezier(0.45, 0, 0.55, 1) both;
-	}
+.tn-pane:is(.on.go-r, .was.go-l) > * > .tn-focus {
+	--tn-sweep-l: 0%;
+}
+.tn-pane:is(.on.go-l, .was.go-r) > * > .tn-focus {
+	--tn-sweep-r: 0%;
+}
+.tn-pane.go-c > * > .tn-focus {
+	--tn-sweep-c: 0%;
+}
+.tn-pane.on:is(.go-l, .go-r, .go-c) > * > .tn-focus {
+	--tn-focus-a: tnFocusIn 0.26s var(--out) both;
+}
+.tn-pane.was > * > .tn-focus {
+	--tn-focus-a: tnFocusOut 0.26s cubic-bezier(0.45, 0, 0.55, 1) both;
 }
 @keyframes tnFocusIn {
 	from {
