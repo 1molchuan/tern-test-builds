@@ -70,6 +70,7 @@ versions (`src/changelog.rs`).
 - Split animations (equalizing panes, moving focus, plugin resizes) could stutter when a widened pane had a long scrollback
 - Sending large files to a remote `kitten transfer` used far more CPU than needed
 - The Git graph could miss uncommitted changes in linked worktrees, keep showing them after they were undone, or skip them past 16 worktrees
+- At display scales such as 135%, a whole pane could shift and blur for a moment each time a number in it rolled, like omp's turn timer past one minute
 
 #### omp & agent chats
 
