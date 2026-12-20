@@ -44,6 +44,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- A machine serving remote windows kept using more memory the longer a session stayed connected as panes were closed
 - Local HTML and text files that don't name their encoding showed garbled characters in browser blocks, such as `Â·` instead of `·`
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 - Chats and terminals could stop showing new output until Tern restarted when other programs were running outside the window's tabs
