@@ -1565,7 +1565,7 @@ pane scrolls it into view once per move (wheel scrolling stays free). Without
 | Confirm strip buttons | `act = <confirm.act or "confirm">`, or `act = "cancel"` |
 | Empty state `Clear search` | `{ev = "action", id, act = "clear"}` |
 | Empty or error state button | `{ev = "action", id, act = <that action's id>}` |
-| Scroll placeholder rows of a `window` into sight | `{ev = "range", id, from, to}`: the entries mounted, overscan included (`from` inclusive, `to` exclusive, indices of the whole list), once per span; answer with a `window` covering it |
+| Layout mounts placeholder rows of a `window`, including on first draw or resize | `{ev = "range", id, from, to}`: the whole mounted span, overscan included (`from` inclusive, `to` exclusive, indices of the whole list). Answer with a `window` covering it. Tern skips a fully loaded span and doesn't repeat the last request |
 
 Group headers and placeholder rows send nothing. Keys are yours: handle them in `key`.
 

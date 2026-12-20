@@ -417,6 +417,13 @@ to the first index you supplied and keep `window.size` at the total count.
 Use stable item ids across windows. Home and End still go to `key`: move
 `selected` and supply a window around the new selection together.
 
+A `range` asks for data, not a change of selection. It can arrive on the
+first layout or a resize, and scrolling within the supplied rows sends
+nothing. If you're renaming a row, keep its id and draft in the block
+and put a keyed `editor` in the picker's preview. Update `items` and
+`order` without replacing that editor, so scrolling the row out of view
+doesn't interrupt an input method's composition.
+
 ## Updating in the background
 
 Handlers run when something happens to the block. To change the view on
