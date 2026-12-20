@@ -72,12 +72,10 @@ fn breaks(c: char) -> bool {
 		|| ('\u{E000}'..='\u{F8FF}').contains(&c)
 }
 
-/// The path under character `i` of `text` (a row), when there is one.
+/// The single token under `i`. Keep this as a fallback when the wider
+/// [`quoted`] candidate turns out to be a diagnostic rather than a file.
 pub fn at(text: &[char], i: usize) -> Option<Found> {
 	let &c = text.get(i)?;
-	if let Some(found) = quoted(text, i) {
-		return Some(found);
-	}
 	if !breaks(c)
 		&& let Some(found) = link(text, token(text, i))
 		&& found.span.contains(&i)
@@ -96,26 +94,41 @@ pub fn at(text: &[char], i: usize) -> Option<Found> {
 	link(text, token(text, p - 1)).filter(|found| found.span.contains(&i))
 }
 
-/// Keep spaces inside a quoted path, not between two quoted arguments.
-fn quoted(text: &[char], i: usize) -> Option<Found> {
-	let floor = i.saturating_sub(MAX_PATH);
-	let open = (floor..i)
-		.rev()
-		.find(|&j| matches!(text[j], '"' | '\'') && (j == 0 || breaks(text[j - 1])))?;
-	let start = open + 1;
-	let limit = text.len().min(start + MAX_PATH + 1);
-	let end = start + text[start..limit].iter().position(|&c| c == text[open])?;
-	let path = &text[start..end];
-	if i >= end
-		|| !path.contains(&' ')
-		|| text[start].is_whitespace()
-		|| text[end - 1].is_whitespace()
-		|| path.iter().any(|c| c.is_control())
-		|| !path.iter().any(|c| matches!(c, '/' | '\\' | '.'))
-	{
-		return None;
-	}
-	link(text, start..end).filter(|f| f.span.contains(&i))
+/// Quoted alternatives to [`at`], in row order. Pair delimiters from the
+/// left so an apostrophe inside double quotes cannot start another path.
+pub fn quoted(text: &[char]) -> impl Iterator<Item = Found> + '_ {
+	let mut next = 0;
+	std::iter::from_fn(move || {
+		while next < text.len() {
+			let open = next;
+			let quote = text[open];
+			next += 1;
+			if !matches!(quote, '"' | '\'') || (open > 0 && !breaks(text[open - 1])) {
+				continue;
+			}
+			let start = next;
+			let limit = text.len().min(start + MAX_PATH + 1);
+			let Some(len) = text[start..limit].iter().position(|&c| c == quote) else {
+				continue;
+			};
+			let end = start + len;
+			next = end + 1;
+			let path = &text[start..end];
+			// A plain token already has exactly the same interpretation.
+			if path.is_empty()
+				|| text[start].is_whitespace()
+				|| text[end - 1].is_whitespace()
+				|| path.iter().any(|c| c.is_control())
+				|| (!path.iter().any(|&c| breaks(c)) && trim(text, start, end) == Some((start, end)))
+			{
+				continue;
+			}
+			if let Some(found) = literal(text, start, end) {
+				return Some(found);
+			}
+		}
+		None
+	})
 }
 
 /// The path `text` is as a whole (a code span: `src/a.rs:12`), brackets and
@@ -197,6 +210,11 @@ fn token(text: &[char], i: usize) -> Range<usize> {
 /// The path token `t` of `text` holds, with its position.
 fn link(text: &[char], t: Range<usize>) -> Option<Found> {
 	let (s, e) = trim(text, t.start, t.end)?;
+	literal(text, s, e)
+}
+
+/// Quoted boundaries are literal; only unquoted tokens need trimming.
+fn literal(text: &[char], s: usize, e: usize) -> Option<Found> {
 	let w = fragment(text, s, e)
 		.or_else(|| colon_position(text, s, e))
 		.unwrap_or_else(|| {
@@ -393,7 +411,13 @@ mod tests {
 	fn find(line: &str, marker: &str) -> String {
 		let text: Vec<char> = line.chars().collect();
 		let byte = line.find(marker).expect("the marker is in the line");
-		show(&text, at(&text, line[..byte].chars().count()))
+		let i = line[..byte].chars().count();
+		show(
+			&text,
+			quoted(&text)
+				.find(|f| f.span.contains(&i))
+				.or_else(|| at(&text, i)),
+		)
 	}
 
 	/// The code span `code` as a path.
@@ -481,7 +505,31 @@ mod tests {
 		assert_eq!(find("cat 'a.txt' 'b.txt'", " 'b"), "none");
 		assert_eq!(find("cat 'a b.txt", "b.txt"), "b.txt | b.txt | -:-");
 		assert_eq!(find("see src/a.rs and b.rs", "src"), "src/a.rs | src/a.rs | -:-");
-		assert_eq!(find(r#""just some words""#, " words"), "none");
+	}
+
+	#[test]
+	fn quoted_candidates_keep_literal_names_at_every_character() {
+		for name in ["/tmp/Mary 's Project/main.py", "/tmp/My Project/notes!", "notes!", "[a b]"] {
+			let text: Vec<_> = format!("File \"{name}\", line 12").chars().collect();
+			let range = 6..6 + name.chars().count();
+			for i in range.clone() {
+				let found = quoted(&text).find(|f| f.span.contains(&i)).unwrap();
+				assert_eq!(found.path, range);
+				assert_eq!(found.line, Some(12));
+			}
+		}
+		assert_eq!(find(r#"cat "my notes""#, "notes"), "my notes | my notes | -:-");
+	}
+
+	#[test]
+	fn quoted_diagnostics_keep_an_independent_token() {
+		let text: Vec<_> = r#"error: "cannot open ./src/main.rs""#.chars().collect();
+		let i = text.len() - 3;
+		assert_eq!(show(&text, at(&text, i)), "./src/main.rs | ./src/main.rs | -:-");
+		assert_eq!(
+			show(&text, quoted(&text).next()),
+			"cannot open ./src/main.rs | cannot open ./src/main.rs | -:-"
+		);
 	}
 
 	#[test]
