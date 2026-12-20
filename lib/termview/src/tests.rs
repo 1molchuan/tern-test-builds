@@ -961,6 +961,10 @@ impl Reader {
 	/// Twenty 100 px children, read from 1000 px down the block: the
 	/// top of child 10, as the user scrolled there.
 	fn new() -> Self {
+		Self::with_output(b"$ tool\r\n\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"flow\"}\x1b\\")
+	}
+
+	fn with_output(output: &[u8]) -> Self {
 		<stencil_effects::Effects as stencil_ui::Plugin>::register();
 		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let mut ui = Document::new();
@@ -969,7 +973,7 @@ impl Reader {
 		let body = ui.body();
 		let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
 		let mut screen = stencil_term::Screen::with_config(80, 24, config);
-		screen.feed(b"$ tool\r\n\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"flow\"}\x1b\\");
+		screen.feed(output);
 		let anchors = screen.anchors();
 		assert_eq!(anchors.len(), 1, "the surface's anchor row");
 		let key = anchors[0].1;
@@ -1064,6 +1068,24 @@ impl Reader {
 	fn held(&self) -> f32 {
 		let hold = self.grid().view.spot.expect("held in the block");
 		self.ui.scroll_anchor(hold.el).expect("the engine holds it")
+	}
+}
+
+#[test]
+fn an_inline_transcript_scrolls_even_when_the_console_tracks_the_mouse() {
+	let mut r = Reader::with_output(b"\x1b[?9001h\x1b[?1003;1006h\x1b_tsp;o;{\"id\":\"s1\"}\x1b\\");
+	for (dy, expected) in [(-120.0, 880.0), (120.0, 1000.0)] {
+		r.handle
+			.with(&mut r.ui, |grid, ui, term| {
+				let term = term.expect("terminal");
+				assert!(term.screen().mouse_reporting());
+				grid.options.smooth_scroll = false;
+				let ev = Event::new(EventKind::Wheel, grid.root());
+				wheel::scroll_by(ui, grid, term, &ev, dy, false);
+			})
+			.expect("mounted");
+		r.settle();
+		assert_eq!(r.read(), expected);
 	}
 }
 
