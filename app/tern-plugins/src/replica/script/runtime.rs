@@ -79,7 +79,11 @@ impl Source {
 	/// How long one of its hooks or timer callbacks may run; `None`: as long
 	/// as it takes (a built-in renderer).
 	pub(super) const fn budget(&self) -> Option<Duration> {
-		if self.builtin { None } else { Some(PACKAGE_BUDGET) }
+		if self.builtin {
+			None
+		} else {
+			Some(PACKAGE_BUDGET)
+		}
 	}
 
 	/// Bound the whole graph before anything compiles.

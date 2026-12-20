@@ -233,4 +233,3 @@ pub(super) fn install(lua: &Lua, tern: &Table) -> mlua::Result<()> {
 	json.set("null", Value::NULL)?;
 	tern.set("json", json)
 }
-

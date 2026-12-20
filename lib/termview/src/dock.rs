@@ -303,8 +303,8 @@ impl Grid {
 	/// ([`Grid::sync_edge`]); clears it otherwise.
 	fn edge_styles(&mut self, ui: &mut Document, docked: Docked) {
 		let reach = self.dock.reach;
-		let edge = (reach > 0.0 && docked.fade > 0.0)
-			.then(|| docked.edge(self.dock.rise.at(ui.now), reach));
+		let edge =
+			(reach > 0.0 && docked.fade > 0.0).then(|| docked.edge(self.dock.rise.at(ui.now), reach));
 		let old = self.dock.edge;
 		if edge == old {
 			return;

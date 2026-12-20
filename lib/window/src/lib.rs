@@ -236,9 +236,9 @@ mod boot;
 mod bundle;
 #[cfg(native)]
 mod channel;
-mod clipboard;
 #[cfg(native)]
 pub mod cli;
+mod clipboard;
 mod convert;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod cursors;

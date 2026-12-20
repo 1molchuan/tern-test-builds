@@ -308,9 +308,11 @@ impl Script {
 			|| result.is_err()
 		{
 			b.sent.clear();
-			return Err(result
-				.err()
-				.map_or_else(|| exceeded(name, self.budget), |e| e.to_string()));
+			return Err(
+				result
+					.err()
+					.map_or_else(|| exceeded(name, self.budget), |e| e.to_string()),
+			);
 		}
 		if elapsed >= Duration::from_millis(4) {
 			tracing::debug!(hook = name, ?elapsed, "UI hook exceeded soft budget");
@@ -787,7 +789,8 @@ mod tests {
 				&self.0
 			}
 		}
-		let entry = r#"return {mount=function(ui) ui.cap.request("slow", "read"); ui.el("t","","p") end}"#;
+		let entry =
+			r#"return {mount=function(ui) ui.cap.request("slow", "read"); ui.el("t","","p") end}"#;
 		let mount = |builtin| {
 			let caps = Caps::default();
 			caps.grant("slow", Rc::new(Slow(Signal::default())));
