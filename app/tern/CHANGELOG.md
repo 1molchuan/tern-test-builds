@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
+- Nushell 0.116 and later printed a warning that multiple keybindings share a name each time it started in Tern
 
 
 ## 1.0.0
