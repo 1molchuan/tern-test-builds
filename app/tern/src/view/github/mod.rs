@@ -38,8 +38,9 @@ pub mod world;
 use serde_json::{Value, json};
 use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
+use stencil_termview::GridMenu;
 use stencil_ui::{
-	Document, Event, EventKind, Key, Modifiers, NodeId, PointerButton, Sheet, sheet, ui,
+	Document, Event, EventKind, Key, Modifiers, NodeId, PointerButton, Sheet, Tag, sheet, ui,
 };
 use tern_icons::Icon;
 
@@ -556,7 +557,8 @@ fn keys(doc: &mut Document, id: u64, ev: &mut Event) {
 /// Makes links inside block `id` (Markdown links, references, rows'
 /// `data-href`) open as a pane's do ([`super::open_url`]): a GitHub page
 /// moves the block along, ⌥ opens it as a web page, anything else opens
-/// where links open; a secondary press opens the link's menu. A click on a
+/// where links open; a secondary press opens the link's menu, and off a
+/// link the pane menu (Copy over a selection in the block). A click on a
 /// button inside a link is the button's, and a click that ended a text
 /// selection opens nothing.
 fn links(ui: &mut Document, root: NodeId, id: u64) {
@@ -577,12 +579,20 @@ fn links(ui: &mut Document, root: NodeId, id: u64) {
 		if ev.button != PointerButton::Secondary && !ctrl_click {
 			return;
 		}
-		let Some(url) = link(doc, ev.target) else {
+		// A text field's press is its own (its menu, its caret).
+		if doc.closest(ev.target, "input,textarea").is_some() {
 			return;
-		};
+		}
 		ev.prevent();
 		ev.stop();
 		let (x, y) = (ev.x, ev.y);
+		let Some(url) = link(doc, ev.target) else {
+			crate::view::defer(doc, move |app| {
+				let selected = selection(app, id).is_some();
+				super::menus::pane_menu(app, id, GridMenu { x, y, selected, ..GridMenu::default() });
+			});
+			return;
+		};
 		crate::view::defer(doc, move |app| {
 			let target = app.session.settings.link_target;
 			let mut items = super::menus::link_items(app, id, url, false, target);
@@ -590,6 +600,33 @@ fn links(ui: &mut Document, root: NodeId, id: u64) {
 			super::menus::open_at(app, x, y, items);
 		});
 	});
+}
+
+/// The text selected inside GitHub block `id`, when there is some.
+fn selection(app: &Tern, id: u64) -> Option<String> {
+	let root = app.stage.registered::<GitHubView>(id)?.root;
+	let sel = app.ui.input().selection()?;
+	let inside = sel.anchor != sel.focus
+		&& app.ui.contains(sel.anchor.node)
+		&& app.ui.ancestors(sel.anchor.node).any(|a| a == root);
+	inside
+		.then(|| stencil_ui::input::selection_text(&app.ui))
+		.filter(|text| !text.is_empty())
+}
+
+/// Copies the text selected inside GitHub block `id` (⌘C, the pane menu's
+/// Copy); false when none is, or a text field has the keys (it copies its
+/// own selection).
+pub fn copy(app: &mut Tern, id: u64) -> bool {
+	let field = app
+		.ui
+		.focused()
+		.is_some_and(|f| app.ui.node(f).tag().is_some_and(Tag::is_text_field));
+	let Some(text) = selection(app, id).filter(|_| !field) else {
+		return false;
+	};
+	app.ui.copy(text);
+	true
 }
 
 /// The link the element `node` is part of, unless a button between them
@@ -690,7 +727,7 @@ pub fn read(app: &Tern, id: u64) -> Value {
 
 #[cfg(all(test, native))]
 mod tests {
-	use stencil_ui::Modifiers;
+	use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
 
 	use crate::{
 		github::{PullTab, Repo, Source, Target},
@@ -713,6 +750,34 @@ mod tests {
 		(app, dir)
 	}
 
+	/// Lets the window take what landed and draw it.
+	fn pump(app: &mut Tern) {
+		super::poll(app);
+		app.poll();
+		app.ui.update(app.ui.now + 16.0);
+		app.ui.run_callbacks();
+		app.drain_deferred();
+	}
+
+	/// `button` pressed at `from`, dragged to `to` and let go there.
+	fn press(app: &mut Tern, button: PointerButton, from: (f32, f32), to: (f32, f32)) {
+		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+		let (x, y) = from;
+		app.ui
+			.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		let (x, y) = to;
+		app.ui
+			.handle_input(InputEvent::PointerMove { x, y, pointer, mods });
+		app.ui
+			.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
+		pump(app);
+	}
+
+	/// The center of `node`'s box.
+	fn center(app: &mut Tern, node: stencil_ui::NodeId) -> (f32, f32) {
+		app.ui.rect(node).raw().center().into()
+	}
+
 	/// The GitHub blocks open, in order.
 	fn blocks(app: &Tern) -> Vec<GitHubBlock> {
 		app.session
@@ -720,6 +785,42 @@ mod tests {
 			.iter()
 			.filter_map(|p| p.github().cloned())
 			.collect()
+	}
+
+	#[test]
+	fn right_click_copy_copies_the_text_selected_in_the_block() {
+		let (mut app, _dir) = window();
+		app.ui.set_viewport(1600.0, 1000.0, 1.0);
+		let repo = Repo::new("stencil-hq", "tern");
+		super::open(&mut app, Target::Pull { repo, number: 91, tab: PullTab::Conversation });
+		// The empty fixture folder has no answer: the block says why.
+		for _ in 0..400 {
+			pump(&mut app);
+			if !app.github.busy() {
+				break;
+			}
+			std::thread::sleep(std::time::Duration::from_millis(5));
+		}
+		pump(&mut app);
+		let title = app.ui.query_all(".gh-state-title").expect("selector")[0];
+		let text = app.ui.text_content(title);
+		assert!(!text.is_empty());
+		let r = app.ui.rect(title).raw();
+		let y = r.center().y;
+		press(&mut app, PointerButton::Primary, (r.x + 1.0, y), (r.right() - 1.0, y));
+		let at = center(&mut app, title);
+		press(&mut app, PointerButton::Secondary, at, at);
+		let menu = app.menus.root().expect("the pane menu");
+		let copy = app
+			.ui
+			.query_all_in(menu, "[role=menuitem]")
+			.expect("selector")
+			.into_iter()
+			.find(|&row| app.ui.text_content(row).starts_with("Copy"))
+			.expect("Copy over the selection");
+		let at = center(&mut app, copy);
+		press(&mut app, PointerButton::Primary, at, at);
+		assert_eq!(app.ui.copied(), Some(text.as_str()));
 	}
 
 	#[test]
