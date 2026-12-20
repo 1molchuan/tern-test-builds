@@ -1380,7 +1380,11 @@ mod tests {
 		app.render();
 		app.ui.update(1000.0);
 		let id = app.session.tabs[0].id;
-		let c = app.ui.rect(row(&app, id).expect("the tab's row")).raw().center();
+		let c = app
+			.ui
+			.rect(row(&app, id).expect("the tab's row"))
+			.raw()
+			.center();
 		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
 		for clicks in [1, 2] {
 			app.ui.handle_input(InputEvent::PointerDown {

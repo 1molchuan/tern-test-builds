@@ -672,7 +672,8 @@ mod tests {
 			std::fs::write(&archive.mark, []).unwrap();
 			assert!(open().is_none(), "the next launch builds its pipelines without the archive");
 			assert!(
-				Archive::open_in(&device, MTLLanguageVersion::Version2_1, &root.join("1.0.1")).is_none(),
+				Archive::open_in(&device, MTLLanguageVersion::Version2_1, &root.join("1.0.1"))
+					.is_none(),
 				"an app update keeps the mark"
 			);
 			drop(archive);
