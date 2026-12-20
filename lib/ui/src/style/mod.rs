@@ -2390,7 +2390,8 @@ pub(crate) fn starting_style(doc: &Document, node: NodeId) -> Option<ComputedSty
 		initial: &doc.styles.initial,
 		lengths: lengths(doc, root),
 		blockify: root
-			|| n.pseudo != Some(PseudoElement::Marker) && parent.is_some_and(is_flex_or_grid),
+			|| n.pseudo != Some(PseudoElement::Marker)
+				&& n.parent.is_some_and(|p| lays_out_items(doc, p)),
 		svg_content: n.pseudo.is_none() && doc.is_svg_content(node),
 		old_vars: None,
 		old_values: None,
@@ -3140,7 +3141,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		let root = doc.root();
 		let n = &doc.nodes[node];
 		let parent_style = parent.map(|p| Rc::clone(&doc.nodes[p].style.computed));
-		let blockify = node == root || parent_style.as_deref().is_some_and(is_flex_or_grid);
+		let blockify = node == root || parent.is_some_and(|p| lays_out_items(doc, p));
 		// Without inline style, presentational hints (SVG) or an animation,
 		// the element's cascade reads only what an earlier element's may have
 		// read: identical siblings (code tokens, list rows) take one style.
@@ -3240,6 +3241,32 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	let animated = animated || retimed;
 	let old_root = (node == doc.root()).then(|| Rc::clone(&doc.nodes[node].style.computed));
 	let mut change = finalize(doc, node, base_changed, animated || pass.fresh, !styled, vars);
+	// The children of `display: contents` blockify by its box parent's
+	// `display` ([`lays_out_items`]): a change of that reaches them through
+	// it, whatever its own style did ([`spares`] spares no such element).
+	if pass.recascade
+		&& pass
+			.prune
+			.is_none_or(|p| has_longhand(&p, Property::Display))
+		&& doc.nodes[node]
+			.style
+			.computed
+			.is(Property::Display, Keyword::Contents)
+	{
+		let i = Property::Display.index();
+		change.prune = if change.inherit {
+			change.prune.map(|mut prune| {
+				prune[i / 64] |= 1 << (i % 64);
+				prune
+			})
+		} else {
+			let mut prune = [0; WORDS];
+			prune[i / 64] |= 1 << (i % 64);
+			Some(prune)
+		};
+		change.changed = true;
+		change.inherit = true;
+	}
 	rematch_children |= change.query;
 	if change.changed
 		&& let Some(old) = old_root
@@ -4334,9 +4361,12 @@ fn spares(doc: &Document, node: NodeId, changed: &Longhands) -> Option<Longhands
 	let mut declared: Longhands = [0; WORDS];
 	// Records the declared value of changed longhand `p` (`None`: invalid at
 	// computed-value time, so `unset`); false when it reads the parent's.
+	// A `display: contents` element passes the parent's `display` on to its
+	// children's blockification ([`lays_out_items`]).
 	let mut record = |p: Property, value: Option<&Value>| match value {
 		_ if p == Property::Display
-			&& !matches!(value, Some(&Value::Keyword(k)) if cascade::blockified(k) == k) =>
+			&& !matches!(value, Some(&Value::Keyword(k))
+				if k != Keyword::Contents && cascade::blockified(k) == k) =>
 		{
 			false
 		},
@@ -4440,6 +4470,23 @@ fn is_flex_or_grid(style: &ComputedStyle) -> bool {
 		style.keyword(Property::Display),
 		Some(Keyword::Flex | Keyword::InlineFlex | Keyword::Grid | Keyword::InlineGrid)
 	)
+}
+
+/// Whether the children of element `node` are flex or grid items, so their
+/// boxes blockify: it is a flex or grid container, or `display: contents`
+/// (no box of its own) whose box parent is one (CSS Display 3 §2.5).
+fn lays_out_items(doc: &Document, node: NodeId) -> bool {
+	let mut at = node;
+	loop {
+		let style = &doc.nodes[at].style.computed;
+		if !style.is(Property::Display, Keyword::Contents) {
+			return is_flex_or_grid(style);
+		}
+		match doc.nodes[at].parent {
+			Some(parent) => at = parent,
+			None => return false,
+		}
+	}
 }
 
 /// Outcome of [`revar`].
@@ -4591,7 +4638,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 	let replaced = n
 		.tag()
 		.is_some_and(|t| t.is_text_field() || matches!(t, Tag::Img | Tag::Svg) || t.is_svg_content());
-	let host_flex = is_flex_or_grid(&host);
+	let host_flex = lays_out_items(doc, node);
 	let content_box = |kind: PseudoElement| {
 		let old_values = match kind {
 			PseudoElement::Before => n.style.pseudo.before.as_deref(),

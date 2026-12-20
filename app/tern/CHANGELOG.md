@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Long provider names in the `/model` picker, such as MiniMax Token Plan (International), ran past the provider list into the models beside it instead of ending in an ellipsis
+
 ## 1.0.1
 
 ### Breaking Changes
