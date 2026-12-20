@@ -4460,9 +4460,13 @@ pub fn return_focus(app: &mut Tern, prev: Option<NodeId>) {
 	}
 }
 
-/// Gives the focused pane's grid keyboard focus unless an overlay or
-/// another text field holds it.
-pub fn focus_grid(app: &mut Tern) {
+/// Whether an overlay over the panes (the palette, a menu, the find bar, an
+/// open popover) needs the keyboard to stay in the overlay.
+///
+/// # Arguments
+///
+/// * `app` - The window to check.
+pub(super) fn overlay_holds_keys(app: &Tern) -> bool {
 	if super::account::is_shown(app)
 		|| palette::is_open(app)
 		|| super::search::is_open(app)
@@ -4479,11 +4483,10 @@ pub fn focus_grid(app: &mut Tern) {
 		|| super::hud::is_open(app)
 		|| super::hosts::popover_open(app)
 		|| super::prefs::has_focus(app)
-		|| super::files::has_focus(app)
 		|| super::phone_sheet::is_open(app)
 		|| super::term_run::holds_keys(app)
 	{
-		return;
+		return true;
 	}
 	if super::carly::is_open(app)
 		&& app
@@ -4491,15 +4494,19 @@ pub fn focus_grid(app: &mut Tern) {
 			.focused()
 			.is_some_and(|f| app.ui.closest(f, "#carly").is_some())
 	{
-		return;
+		return true;
 	}
 	// A popover a control opened under `<body>` (a select's options, a
 	// color picker) keeps the keys: taking them closes it.
-	if app
-		.ui
+	app.ui
 		.focused()
 		.is_some_and(|f| app.ui.closest(f, ".pop").is_some())
-	{
+}
+
+/// Gives the focused pane's grid keyboard focus unless an overlay or
+/// another text field holds it.
+pub fn focus_grid(app: &mut Tern) {
+	if overlay_holds_keys(app) || super::files::has_focus(app) {
 		return;
 	}
 	// A touch client's keyboard is the user's to raise: its panes take

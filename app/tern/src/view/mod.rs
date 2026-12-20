@@ -97,6 +97,7 @@ pub mod filesworld;
 pub mod fileworld;
 pub mod find;
 pub mod fixture;
+pub mod focus_follow;
 pub mod framing;
 pub mod git;
 #[cfg(native)]
@@ -980,6 +981,7 @@ impl Tern {
 		complete::mount(&mut app);
 		crumbs::mount(&mut app);
 		panedrag::mount(&mut app);
+		focus_follow::mount(&mut app);
 		theme_picker::mount(&mut app);
 		hud::mount(&mut app);
 		banners::mount(&mut app);
