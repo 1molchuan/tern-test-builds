@@ -77,7 +77,7 @@ impl Daemon {
 					.map_err(|check| {
 						let message = no_token(&check);
 						match check {
-							Check::SignedOut | Check::Denied => NoToken::SignedOut(message),
+							Check::SignedOut => NoToken::SignedOut(message),
 							Check::Refreshed(_) | Check::Unreachable(_) => NoToken::Failed(message),
 						}
 					}),

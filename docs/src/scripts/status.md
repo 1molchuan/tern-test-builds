@@ -12,7 +12,6 @@ scripts or through `tern ctl`.
 | `account welcome` | Shows the first start's sign-in card and clears the account handle and picture. |
 | `account signed-out` | Closes the card, clears the account handle and picture, and offers signing in. |
 | `account waiting` | Shows the card waiting for the browser. |
-| `account waitlisted [<username>]` | Shows the card's waitlist, optionally naming the account. |
 | `account failed <message>` | Shows the card's sign-in failure with the supplied message. |
 | `account signed-in [<username>] [picture <file>]` | Closes the card, shows the account avatar and offers signing out. |
 
@@ -22,11 +21,11 @@ wait for a browser or network reply. Each command settles for 450 ms.
 
 Usernames and failure messages can be quoted strings or several words; the
 words are joined with spaces. Handles get one leading `@`. Signing in without
-a name uses `@ada`; a waitlisted account without a name has no handle.
-`failed` needs a nonblank message. `picture` must be followed by exactly one
-file argument and must come after the optional name. It uses a local image:
-an absolute path or an existing relative path is used directly; otherwise the
-path is resolved under Tern's fixture root. Fixture-root resolution can fail.
+a name uses `@ada`. `failed` needs a nonblank message. `picture` must be
+followed by exactly one file argument and must come after the optional name.
+It uses a local image: an absolute path or an existing relative path is used
+directly; otherwise the path is resolved under Tern's fixture root.
+Fixture-root resolution can fail.
 `account welcome`, `account signed-out` and `account waiting` ignore trailing
 words.
 
@@ -41,8 +40,6 @@ account welcome
 shot account-welcome
 account waiting
 shot account-waiting
-account waitlisted "ada"
-shot account-waitlisted
 account failed "The sign-in server answered 500 (server_error)"
 shot account-failed
 account signed-in "ada" picture "goldens/fixtures/account-picture.png"

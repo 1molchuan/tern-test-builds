@@ -2,7 +2,7 @@
 //! the sign-in card.
 //!
 //! Signing in is optional: Tern works and updates itself signed out, while
-//! Stencil Cloud needs an account with Tern access. Only
+//! Stencil Cloud needs an account. Only
 //! desktop windows sign in ([`launch`] runs from their boot): headless
 //! sessions, the web client and iOS never do, except when a scenario puts
 //! the card in a state (`account …`, [`Script`]). Launch reads the saved
@@ -17,12 +17,10 @@
 //! the browser, Esc cancels the sign-in ([`cancel`]).
 //!
 //! States ([`Phase`]): the welcome ("Sign in with Stencil"), waiting for
-//! the browser (Cancel, open the page again),
-//! waitlisted (who, "Join the waitlist", "Check again", "Use another
-//! account") and failed (the message, "Try again"). The account worker
-//! reads the saved sign-in and talks to the network on its own thread;
-//! [`poll`] applies what it found, and a session the issuer dropped or
-//! withdrew access from signs the window out with a toast. The palette's
+//! the browser (Cancel, open the page again) and failed (the message, "Try
+//! again"). The account worker reads the saved sign-in and talks to the
+//! network on its own thread; [`poll`] applies what it found, and a session
+//! the issuer dropped signs the window out with a toast. The palette's
 //! "Sign out of Stencil" and the tab bar's account avatar (`view::hosts`,
 //! [`signed_in_as`]; its picture: [`picture`]) sign out ([`sign_out`]).
 
@@ -72,8 +70,6 @@ pub enum Phase {
 	Welcome,
 	/// Waiting for the browser to come back.
 	Waiting,
-	/// The account has no Tern access yet.
-	Waitlisted,
 	/// Signing in failed: the message.
 	Failed(String),
 }
@@ -85,7 +81,6 @@ impl Phase {
 			Self::Off => "off",
 			Self::Welcome => "welcome",
 			Self::Waiting => "waiting",
-			Self::Waitlisted => "waitlisted",
 			Self::Failed(_) => "failed",
 		}
 	}
@@ -109,7 +104,7 @@ pub struct View {
 	before:    Phase,
 	/// Someone is signed in.
 	signed_in: bool,
-	/// Who (`@username`), when known: the signed-in or waitlisted account.
+	/// Who (`@username`), when known: the signed-in account.
 	handle:    Option<String>,
 	/// That account's profile picture, when it has one.
 	picture:   Option<Source>,
@@ -192,8 +187,6 @@ pub(in crate::view) fn install(app: &mut Tern) {
 #[derive(Clone, Copy)]
 enum Action {
 	SignIn,
-	Switch,
-	Waitlist,
 	Cancel,
 	Reopen,
 }
@@ -235,11 +228,7 @@ impl Reaction for View {
 			app.ui.add_class(dialog.card, "tn-signin-card");
 			app.ui.on_action::<Action>(dialog.body, |doc, &action| {
 				crate::view::defer(doc, move |app| match action {
-					Action::SignIn => sign_in(app, false),
-					Action::Switch => sign_in(app, true),
-					Action::Waitlist => {
-						app.system.open_url(waitlist_url());
-					},
+					Action::SignIn => sign_in(app),
 					Action::Cancel => cancel(app),
 					Action::Reopen => reopen(app),
 				});
@@ -252,7 +241,7 @@ impl Reaction for View {
 		let ui = &mut app.ui;
 		let focus = ui.focused();
 		ui.toggle_class(dialog.card, "tn-signin-waiting", app.account.phase == Phase::Waiting);
-		build(ui, dialog.body, &app.account.phase, app.account.handle.as_deref(), &issuer);
+		build(ui, dialog.body, &app.account.phase, &issuer);
 		// Changing phase can retire the focused action. A background render must
 		// not move focus off the secondary action the user tabbed to.
 		if current.is_none() || focus.is_none_or(|node| !ui.contains(node)) {
@@ -280,20 +269,8 @@ fn origin() -> String {
 	}
 }
 
-/// The waitlist page at the issuer.
-fn waitlist_url() -> String {
-	#[cfg(desktop)]
-	{
-		account::waitlist_url(&origin())
-	}
-	#[cfg(not(desktop))]
-	{
-		format!("{}/waitlist?app=tern", origin())
-	}
-}
-
 /// Patches the card in place, keeping the actions of each phase together.
-fn build(ui: &mut Document, body: NodeId, phase: &Phase, handle: Option<&str>, issuer: &str) {
+fn build(ui: &mut Document, body: NodeId, phase: &Phase, issuer: &str) {
 	use stencil_i18n::tr;
 
 	let (tone, icon, pill, title) = match phase {
@@ -309,12 +286,6 @@ fn build(ui: &mut Document, body: NodeId, phase: &Phase, handle: Option<&str>, i
 			Icon::Tern,
 			tr!("core.account_view.signing_in"),
 			tr!("core.account_view.finish_signing_in_in_your_browser"),
-		),
-		Phase::Waitlisted => (
-			"wait",
-			Icon::Clock,
-			tr!("core.account_view.on_the_waitlist"),
-			tr!("core.account_view.you_re_on_the_waitlist"),
 		),
 		Phase::Failed(_) => (
 			"bad",
@@ -337,14 +308,6 @@ fn build(ui: &mut Document, body: NodeId, phase: &Phase, handle: Option<&str>, i
 					},
 					Phase::Waiting => {
 						{tr!("core.account_view.tern_opened_issuer_in_your_browser_approve_tern_there", issuer = issuer)}
-					},
-					Phase::Waitlisted => {
-						if let Some(who) = handle {
-							<span class="who">{who}</span>{tr!("core.account_view.doesn_t_have_beta_access_yet")}
-						} else {
-							{tr!("core.account_view.this_stencil_account_doesn_t_have_beta_access_yet")}
-						}
-						{tr!("core.account_view.tern_works_without_it_but_updates_and_stencil_cloud")}
 					},
 					Phase::Failed(_) => {
 						{tr!("core.account_view.tern_couldn_t_finish_signing_you_in_to_stencil")}
@@ -373,19 +336,6 @@ fn build(ui: &mut Document, body: NodeId, phase: &Phase, handle: Option<&str>, i
 							on:click={Action::Reopen}>{tr!("core.account_view.open_the_page_again")}<i:open/></button>
 					</div>
 				},
-				Phase::Waitlisted => {
-					<div class="tn-signin-acts">
-						<Button accent icon={Some(Icon::Open)} label={tr!("core.account_view.join_the_waitlist")}
-							on:click={Action::Waitlist}/>
-						<Button icon={Some(Icon::Repeat)} label={tr!("core.account_view.check_again")}
-							on:click={Action::SignIn}/>
-					</div>
-					<div class="tn-signin-alt">
-						{tr!("core.account_view.access_on_another_account")}
-						<button class="tn-signin-link" title={tr!("core.account_view.sign_in_with_another_stencil_account")}
-							on:click={Action::Switch}>{tr!("core.account_view.use_another_account")}</button>
-					</div>
-				},
 				Phase::Failed(message) => {
 					<div class="tn-signin-err">{message.as_str()}</div>
 					<div class="tn-signin-acts">
@@ -403,13 +353,12 @@ fn build(ui: &mut Document, body: NodeId, phase: &Phase, handle: Option<&str>, i
 }
 
 /// Starts a sign-in: listens on the loopback, opens the authorize page in
-/// the browser and waits there; `prompt_login` asks for another account.
-pub fn sign_in(app: &mut Tern, prompt_login: bool) {
+/// the browser and waits there.
+pub fn sign_in(app: &mut Tern) {
 	#[cfg(desktop)]
-	start(app, prompt_login);
+	start(app);
 	#[cfg(not(desktop))]
 	{
-		let _ = prompt_login;
 		app.account.phase = Phase::Failed(
 			stencil_i18n::tr!("core.account_view.signing_in_needs_tern_for_the_desktop").into_owned(),
 		);
@@ -419,14 +368,10 @@ pub fn sign_in(app: &mut Tern, prompt_login: bool) {
 
 /// [`sign_in`] on the desktop.
 #[cfg(desktop)]
-fn start(app: &mut Tern, prompt_login: bool) {
+fn start(app: &mut Tern) {
 	let _span = tracing::debug_span!("sign_in").entered();
 	tracing::debug!("account sign in starting");
 	stop_waiting(app);
-	if prompt_login {
-		app.account.handle = None;
-		app.account.picture = None;
-	}
 	let Some(worker) = &app.account.worker else {
 		app.account.phase = Phase::Failed(
 			stencil_i18n::tr!("core.account_view.tern_isn_t_ready_to_sign_in_yet_try").into_owned(),
@@ -434,7 +379,7 @@ fn start(app: &mut Tern, prompt_login: bool) {
 		return;
 	};
 	app.account.flow += 1;
-	match Flow::start(app.account.flow, &account::origin(), prompt_login) {
+	match Flow::start(app.account.flow, &account::origin()) {
 		Ok(flow) => {
 			let url = flow.url().to_owned();
 			app.account.cancel = Some(flow.canceller());
@@ -568,9 +513,9 @@ pub fn attach(app: &mut Tern, wake: stencil_thread::Wake) {
 }
 
 /// Applies the stored session the worker read: one with a token signs the
-/// window in (refreshed in the background once a day old), one without
-/// (access was withdrawn) only remembers who it was. None on the first
-/// start offers signing in, unless a sign-in already began. A store that
+/// window in (refreshed in the background once a day old). None (or one
+/// without a token, an older Tern's) on the first start offers signing in,
+/// unless a sign-in already began. A store that
 /// would not hand it over (a keyring left locked) leaves the window signed
 /// out, and the first start for a later launch.
 #[cfg(desktop)]
@@ -580,21 +525,19 @@ fn loaded(app: &mut Tern, read: Result<Option<Stored>, String>) {
 	let first = read.is_ok() && !super::update::recovering(app) && first_start();
 	let acct = &mut app.account;
 	match read {
-		Ok(None) => {
-			if first && acct.phase == Phase::Off {
-				acct.phase = Phase::Welcome;
-			}
-		},
-		Ok(Some(stored)) => {
+		Ok(Some(stored)) if stored.refresh_token.is_some() => {
 			acct.handle = stored.account.handle();
 			acct.picture = picture_of(&stored.account);
-			if stored.refresh_token.is_some() {
-				acct.signed_in = true;
-				if stored.is_stale(account::now())
-					&& let Some(worker) = &acct.worker
-				{
-					worker.check();
-				}
+			acct.signed_in = true;
+			if stored.is_stale(account::now())
+				&& let Some(worker) = &acct.worker
+			{
+				worker.check();
+			}
+		},
+		Ok(_) => {
+			if first && acct.phase == Phase::Off {
+				acct.phase = Phase::Welcome;
 			}
 		},
 		Err(e) => tracing::warn!(error = %e, "cannot read saved sign in"),
@@ -644,23 +587,6 @@ pub fn poll(app: &mut Tern) {
 					app.account.handle = account.handle();
 					app.account.picture = picture_of(&account);
 				},
-				Check::Denied => {
-					app.account.signed_in = false;
-					let who = app.account.handle.as_deref().map_or_else(
-						|| stencil_i18n::tr!("core.account_view.this_account"),
-						std::borrow::Cow::Borrowed,
-					);
-					let why = stencil_i18n::tr!(
-						"core.account_view.who_no_longer_has_tern_access",
-						who = who.as_ref()
-					);
-					stencil_kit::toast_level(
-						&mut app.ui,
-						ToastLevel::Info,
-						&stencil_i18n::tr!("core.account_view.signed_out_of_stencil"),
-						&why,
-					);
-				},
 				Check::SignedOut => {
 					app.account.signed_in = false;
 					app.account.handle = None;
@@ -694,7 +620,6 @@ fn finished(app: &mut Tern, outcome: SignIn) {
 		kind = match &outcome {
 			SignIn::Canceled => "canceled",
 			SignIn::SignedIn { .. } => "signed_in",
-			SignIn::Waitlisted => "waitlisted",
 			SignIn::Failed(_) => "failed",
 			SignIn::TimedOut => "timed_out",
 		},
@@ -725,7 +650,6 @@ fn finished(app: &mut Tern, outcome: SignIn) {
 			}
 			Phase::Off
 		},
-		SignIn::Waitlisted => Phase::Waitlisted,
 		SignIn::Failed(message) => Phase::Failed(message),
 		SignIn::TimedOut => Phase::Failed(
 			stencil_i18n::tr!("core.account_view.the_browser_didn_t_come_back_within_10_minutes")
@@ -765,9 +689,6 @@ pub enum Script {
 	/// Shows the sign-in card waiting for the browser's sign-in.
 	#[op("account waiting")]
 	Waiting,
-	/// Shows the sign-in card's waitlist for the username, if given.
-	#[op("account waitlisted [{name}]")]
-	Waitlisted(Option<String>),
 	/// Shows the sign-in card failed with the message.
 	#[op("account failed {message}")]
 	Failed(String),
@@ -818,12 +739,6 @@ impl Script {
 				acct.url = Some(format!("{}/oauth/authorize?client_id=tern", origin()));
 				acct.before = Phase::Welcome;
 				acct.phase = Phase::Waiting;
-			},
-			Self::Waitlisted(name) => {
-				acct.signed_in = false;
-				acct.handle = handle(name);
-				acct.picture = None;
-				acct.phase = Phase::Waitlisted;
 			},
 			Self::Failed(message) => {
 				acct.signed_in = false;

@@ -234,7 +234,7 @@ fn start(app: &mut Tern, id: u64) {
 			&tr!("stage.record.sign_in_to_record_panes"),
 			&tr!("stage.record.recordings_upload_to_live_omp_sh_with"),
 		);
-		super::account::sign_in(app, false);
+		super::account::sign_in(app);
 		return;
 	}
 	let Some(title) = app.session.pane(id).map(crate::session::Pane::label) else {

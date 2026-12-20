@@ -198,8 +198,7 @@ pub(super) struct Bearer {
 /// `error.kind`, the text its `error.message`.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum NoToken {
-	/// `signed_out`: Tern is signed out of Stencil here, or the account has
-	/// no Tern access.
+	/// `signed_out`: Tern is signed out of Stencil here.
 	SignedOut(String),
 	/// `failed`: the session could not be read or refreshed now (offline,
 	/// the issuer down, another Tern refreshing it); asking later may work.

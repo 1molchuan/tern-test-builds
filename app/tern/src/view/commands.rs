@@ -2984,7 +2984,7 @@ impl Command {
 			},
 			Self::SignIn => {
 				palette::close(app);
-				super::account::sign_in(app, false);
+				super::account::sign_in(app);
 				return;
 			},
 			Self::SignOut => {

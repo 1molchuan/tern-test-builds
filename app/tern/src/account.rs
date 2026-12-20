@@ -10,10 +10,10 @@
 //! the account's owner approves, and the browser comes back to
 //! `GET /callback?code=…&state=…`. The worker checks `state`, trades the
 //! code for tokens, keeps the refresh token and the `id_token`'s claims
-//! ([`Stored`]) and answers the browser with a small page. An account
-//! without the `tern` grant comes back as `error=access_denied`: the
-//! browser is sent on to the waitlist. Anything else on the listener
-//! (a favicon) gets a 404 and the wait goes on, for [`SIGN_IN_TIMEOUT`] or
+//! ([`Stored`]) and answers the browser with a small page. A refused
+//! sign-in (`error=access_denied`: the owner said no) fails like any other
+//! error, with the issuer's message. Anything else on the listener (a
+//! favicon) gets a 404 and the wait goes on, for [`SIGN_IN_TIMEOUT`] or
 //! until canceled.
 //!
 //! The session ([`Stored`]): one JSON blob under [`SECRET_ACCOUNT`] with
@@ -27,10 +27,10 @@
 //! retains it and its exclusive session lock, retrying the save while idle
 //! until saving succeeds;
 //! unavailable or busy locks are transient failures, never unlocked
-//! exchanges. `access_denied` keeps the claims without a token (the window
-//! remembers who is waitlisted),
-//! `invalid_grant` deletes the blob, and network or server errors keep the
-//! session (offline never locks anyone out) until the next launch.
+//! exchanges. `invalid_grant` or `access_denied` deletes the blob (as does
+//! a blob without a refresh token, which an older Tern left), and network
+//! or server errors keep the session (offline never locks anyone out) until
+//! the next launch.
 //!
 //! Stencil services (Stencil Cloud, the relay) take an access token:
 //! [`Access::token`] asks the worker for one, which it gets by the same
@@ -138,11 +138,6 @@ pub fn origin() -> String {
 		.unwrap_or_else(|| DEFAULT_ORIGIN.to_owned())
 }
 
-/// The waitlist page for Tern at `origin`.
-pub fn waitlist_url(origin: &str) -> String {
-	format!("{origin}/waitlist?app=tern")
-}
-
 /// Who is signed in: the `id_token`'s claims.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
@@ -177,12 +172,12 @@ impl Account {
 	}
 }
 
-/// The session in the secret store: the refresh token (none once the
-/// account lost access: the window still names who is waitlisted), the
-/// account and when the issuer last vouched for it.
+/// The session in the secret store: the refresh token, the account and
+/// when the issuer last vouched for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stored {
-	/// The current refresh token.
+	/// The current refresh token; a blob without one (an older Tern's)
+	/// reads as signed out.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub refresh_token: Option<String>,
 	/// Who.
@@ -275,11 +270,8 @@ pub struct Tokens {
 /// A failed token request, by what it means for the session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TokenError {
-	/// `access_denied`: the account has no Tern access (waitlisted or
-	/// revoked).
-	Denied(String),
-	/// `invalid_grant`: the token or code expired, was revoked or is
-	/// unknown: signed out.
+	/// `invalid_grant` or `access_denied`: the token or code expired, was
+	/// revoked or refused, or is unknown: signed out.
 	Invalid(String),
 	/// The network, the server or anything unexpected: try again later.
 	Transient(String),
@@ -289,7 +281,7 @@ impl TokenError {
 	/// The message to show.
 	pub fn message(&self) -> &str {
 		match self {
-			Self::Denied(m) | Self::Invalid(m) | Self::Transient(m) => m,
+			Self::Invalid(m) | Self::Transient(m) => m,
 		}
 	}
 }
@@ -323,8 +315,7 @@ pub fn classify(status: u16, body: &[u8]) -> TokenError {
 			}
 		});
 	match error.as_str() {
-		"access_denied" => TokenError::Denied(message),
-		"invalid_grant" => TokenError::Invalid(message),
+		"access_denied" | "invalid_grant" => TokenError::Invalid(message),
 		_ => TokenError::Transient(message),
 	}
 }
@@ -518,27 +509,16 @@ pub fn challenge(verifier: &str) -> String {
 	URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
-/// The authorize URL at `origin` for these parameters; `prompt_login`
-/// asks the issuer to sign in afresh ("use another account").
-pub fn authorize_url(
-	origin: &str,
-	redirect: &str,
-	state: &str,
-	challenge: &str,
-	prompt_login: bool,
-) -> String {
-	let mut url = format!(
+/// The authorize URL at `origin` for these parameters.
+pub fn authorize_url(origin: &str, redirect: &str, state: &str, challenge: &str) -> String {
+	format!(
 		"{origin}/oauth/authorize?response_type=code&client_id={CLIENT_ID}&redirect_uri={}&scope={}&\
 		 state={}&code_challenge={}&code_challenge_method=S256",
 		encode(redirect),
 		encode(SCOPE),
 		encode(state),
 		encode(challenge),
-	);
-	if prompt_login {
-		url.push_str("&prompt=login");
-	}
-	url
+	)
 }
 
 /// One sign-in: the loopback listener and the secrets the callback must
@@ -569,7 +549,7 @@ impl Flow {
 	///
 	/// # Errors
 	/// No loopback port, or no randomness.
-	pub fn start(id: u64, origin: &str, prompt_login: bool) -> io::Result<Self> {
+	pub fn start(id: u64, origin: &str) -> io::Result<Self> {
 		tracing::info!(id, "sign-in started");
 		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
 		listener.set_nonblocking(true)?;
@@ -577,7 +557,7 @@ impl Flow {
 		let redirect = format!("http://127.0.0.1:{port}/callback");
 		let verifier = random(32)?;
 		let state = random(16)?;
-		let url = authorize_url(origin, &redirect, &state, &challenge(&verifier), prompt_login);
+		let url = authorize_url(origin, &redirect, &state, &challenge(&verifier));
 		Ok(Self {
 			id,
 			origin: origin.to_owned(),
@@ -664,11 +644,6 @@ impl Flow {
 				);
 				None
 			},
-			Callback::Denied(_) => {
-				let waitlist = waitlist_url(&self.origin);
-				respond(&mut stream, "303 See Other", &[("Location", &waitlist)], "");
-				Some(SignIn::Waitlisted)
-			},
 			Callback::Error { code, description } => {
 				let message = description.unwrap_or_else(|| {
 					stencil_i18n::tr!(
@@ -720,11 +695,6 @@ impl Flow {
 	) -> SignIn {
 		let tokens = match exchange(&self.origin, code, &self.redirect, &self.verifier) {
 			Ok(tokens) => tokens,
-			Err(TokenError::Denied(_)) => {
-				let waitlist = waitlist_url(&self.origin);
-				respond(stream, "303 See Other", &[("Location", &waitlist)], "");
-				return SignIn::Waitlisted;
-			},
 			Err(e) => {
 				let message = e.message().to_owned();
 				respond_page(
@@ -787,9 +757,7 @@ pub enum Callback {
 	StateMismatch,
 	/// The authorization code.
 	Code(String),
-	/// `error=access_denied`: no Tern access (or the user said no).
-	Denied(Option<String>),
-	/// Another `error`.
+	/// An `error` (`access_denied`: the owner said no).
 	Error {
 		/// The `error` code.
 		code:        String,
@@ -825,7 +793,6 @@ pub fn parse_callback(method: &str, target: &str, state: &str) -> Callback {
 	}
 	let description = description.filter(|d| !d.is_empty());
 	match (error, code) {
-		(Some(e), _) if e == "access_denied" => Callback::Denied(description),
 		(Some(code), _) => Callback::Error { code, description },
 		(None, Some(code)) if !code.is_empty() => Callback::Code(code),
 		(None, _) => Callback::Error {
@@ -969,8 +936,6 @@ pub enum SignIn {
 		/// Why the session could not be stored (it lasts this run only).
 		saved:   Option<String>,
 	},
-	/// The account has no Tern access yet.
-	Waitlisted,
 	/// Something failed: the message.
 	Failed(String),
 	/// Canceled from the sign-in card.
@@ -984,8 +949,6 @@ pub enum SignIn {
 pub enum Check {
 	/// Still signed in (the rotated session is stored).
 	Refreshed(Account),
-	/// The account lost Tern access.
-	Denied,
 	/// The session is gone: signed out.
 	SignedOut,
 	/// Could not ask (offline, server trouble): the session stays.
@@ -998,9 +961,6 @@ pub fn no_token(check: &Check) -> String {
 	match check {
 		Check::Refreshed(_) => {
 			stencil_i18n::tr!("core.account.the_sign_in_server_sent_no_access_token").into_owned()
-		},
-		Check::Denied => {
-			stencil_i18n::tr!("core.account.this_stencil_account_has_no_tern_access").into_owned()
 		},
 		Check::SignedOut => {
 			stencil_i18n::tr!("core.account.tern_is_signed_out_of_stencil").into_owned()
@@ -1089,9 +1049,9 @@ impl Access {
 	/// An access token ([`Self::request`]), waited for.
 	///
 	/// # Errors
-	/// Signed out, no Tern access, the issuer unreachable, the worker gone,
-	/// or no answer within `timeout` (a sign-in holds the worker while the
-	/// browser is out).
+	/// Signed out, the issuer unreachable, the worker gone, or no answer
+	/// within `timeout` (a sign-in holds the worker while the browser is
+	/// out).
 	pub fn token(&self, timeout: Duration) -> Result<String, String> {
 		let (tx, rx) = flume::bounded(1);
 		self.request(move |answer| {
@@ -1264,7 +1224,6 @@ fn work(
 				tracing::info!(
 					kind = match &outcome {
 						SignIn::SignedIn { .. } => "signed_in",
-						SignIn::Waitlisted => "waitlisted",
 						SignIn::Canceled => "canceled",
 						SignIn::TimedOut => "timed_out",
 						SignIn::Failed(_) => "failed",
@@ -1301,8 +1260,7 @@ fn work(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
 	/// A window's or a Tern command's: it signs in and out, and deletes the
-	/// session (`invalid_grant`) or keeps it without its refresh token
-	/// (`access_denied`) when the issuer refuses it.
+	/// session when the issuer refuses it.
 	Owner,
 	/// The session daemon's ([`Worker::guest`]): it only refreshes the
 	/// session and saves each rotation; a refusal leaves the session as it
@@ -1395,9 +1353,9 @@ impl Session {
 
 	/// The access token this worker got last, while it has [`REUSE_FOR`]
 	/// left and the session (its own unsaved one, else the stored one) still
-	/// holds a refresh token for the account it came for: not signed out,
-	/// waitlisted or signed in to another account since, here or by another
-	/// process. Reads the store, never the lock: a rotation elsewhere leaves
+	/// holds a refresh token for the account it came for: not signed out or
+	/// signed in to another account since, here or by another process.
+	/// Reads the store, never the lock: a rotation elsewhere leaves
 	/// the token good.
 	fn reusable(&self, secrets: &Secrets) -> Option<AccessToken> {
 		let issued = self.issued.as_ref()?;
@@ -1457,7 +1415,12 @@ fn check_locked(
 		Err(e) => return (Check::Unreachable(e), None),
 	};
 	let Some(refresh_token) = stored.refresh_token.as_deref() else {
-		return (Check::Denied, None);
+		if session.role == Role::Owner
+			&& let Err(e) = Stored::delete(secrets)
+		{
+			tracing::warn!(error = %e, "cannot delete account session");
+		}
+		return (Check::SignedOut, None);
 	};
 	if !token && !stored.is_stale(now()) {
 		return (Check::Refreshed(stored.account), None);
@@ -1503,18 +1466,8 @@ fn check_locked(
 				},
 			};
 		},
-		Err(TokenError::Denied(_)) => {
-			tracing::info!(role = ?session.role, "account access denied");
-			if session.role == Role::Owner {
-				let waitlisted = Stored { refresh_token: None, checked: now(), ..stored };
-				if let Err(e) = waitlisted.save(secrets) {
-					tracing::warn!(error = %e, "cannot store account session");
-				}
-			}
-			Check::Denied
-		},
 		Err(TokenError::Invalid(_)) => {
-			tracing::info!(role = ?session.role, "account session expired");
+			tracing::info!(role = ?session.role, "account session refused");
 			if session.role == Role::Owner
 				&& let Err(e) = Stored::delete(secrets)
 			{
@@ -1725,7 +1678,7 @@ mod tests {
 				})
 				.expect("spawn issuer");
 			assert!(matches!(check(&origin, &secrets, true, &mut guest), (Check::SignedOut, None)));
-			assert!(matches!(check(&origin, &secrets, true, &mut guest), (Check::Denied, None)));
+			assert!(matches!(check(&origin, &secrets, true, &mut guest), (Check::SignedOut, None)));
 			assert_eq!(Stored::load(&secrets).expect("load"), Some(stored.clone()));
 			// A window's worker ends it.
 			let mut owner = session(Some(tmp.path()));
@@ -1759,7 +1712,8 @@ mod tests {
 				.save(&secrets)
 				.expect("rotate elsewhere");
 			assert_eq!(guest.reusable(&secrets), Some(first));
-			// Another account, a waitlisted session, none: never the old token.
+			// Another account, a session without a refresh token, none: never
+			// the old token.
 			let other = Account { sub: String::from("test-other"), ..Account::default() };
 			for changed in [
 				Some(Stored { account: other, ..stored.clone() }),
@@ -1831,7 +1785,10 @@ mod tests {
 				"/callback?error=access_denied&error_description=Not+yet%21&state=s1",
 				STATE
 			),
-			Callback::Denied(Some(String::from("Not yet!")))
+			Callback::Error {
+				code:        String::from("access_denied"),
+				description: Some(String::from("Not yet!")),
+			}
 		);
 		assert_eq!(
 			parse_callback("GET", "/callback?error=server_error&state=s1", STATE),
@@ -1859,8 +1816,8 @@ mod tests {
 
 	#[test]
 	fn token_errors_classify_by_code() {
-		let body = br#"{"error":"access_denied","error_description":"Waitlisted"}"#;
-		assert_eq!(classify(400, body), TokenError::Denied(String::from("Waitlisted")));
+		let body = br#"{"error":"access_denied","error_description":"Not now"}"#;
+		assert_eq!(classify(400, body), TokenError::Invalid(String::from("Not now")));
 		assert!(matches!(classify(400, br#"{"error":"invalid_grant"}"#), TokenError::Invalid(_)));
 		assert!(matches!(classify(400, br#"{"error":"invalid_request"}"#), TokenError::Transient(_)));
 		assert!(matches!(classify(503, b"<html>down</html>"), TokenError::Transient(_)));

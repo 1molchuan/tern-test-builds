@@ -1,6 +1,6 @@
 # The Stencil account (headless runs never sign in; `account` puts the window in a state):
 # the first start's sign-in card and its × closing it, the palette's Sign in to Stencil while signed
-# out, waiting for the browser and Esc going back to the card, waitlisted, failed and Esc closing it,
+# out, waiting for the browser and Esc going back to the card, failed and Esc closing it,
 # then signed in with Sign out in the palette, and signed out by it; signed in again, the tab bar's
 # avatar opens the account (Go to Stencil, Settings…, Sign out) and its Sign out leaves the window
 # signed out; signed in with a
@@ -20,8 +20,6 @@ shot account-waiting
 key Escape
 wait 450
 shot account-waiting-canceled
-account waitlisted "ada"
-shot account-waitlisted
 account failed "The sign-in server answered 500 (server_error)"
 shot account-failed
 key Escape
