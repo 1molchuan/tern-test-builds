@@ -23,6 +23,10 @@ versions (`src/changelog.rs`).
 - **Plugin charts**: compare series with grouped or stacked bars and use a logarithmic scale for bars, lines and areas
 - **Program links in Markdown**: an `md` node's `links` lets a program claim its own link schemes, so clicking such a link reaches the program on every device instead of opening
 
+#### Windows
+
+- Command lenses (`git status`, `git log`, `ls`, and plugin lenses) now render natively on Windows without breaking prompt alignment
+
 ### Fixed
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter

@@ -1184,6 +1184,11 @@ struct Drawn {
 	uploads:  images::Uploads,
 	/// Document time the next animated image frame is due (0: none).
 	anim_due: f64,
+	/// Display offset at the last draw (`frame.rows` slot conversion).
+	offset:   i64,
+	/// Range rows shown in `frame.rows[..ranges.len()]` when
+	/// [`Layout::has_hidden`] is true (strictly ascending); empty otherwise.
+	ranges:   Vec<i64>,
 }
 
 /// The content as last laid out and the viewport's place in it.
@@ -1348,16 +1353,16 @@ struct Mouse {
 	/// release opens it unless the press dragged a selection.
 	link:          Option<CellUrl>,
 	/// The marker row of folded or over-budget output a plain press landed
-	/// on ([`stencil_term::Screen::click_marker`]): its release clicks it
-	/// unless the press dragged a selection.
-	marker:        Option<u16>,
+	/// on ([`stencil_term::Screen::click_marker_at_range`]): its release
+	/// clicks it unless the press dragged a selection.
+	marker:        Option<i64>,
 	/// The pointer rests on a URL a click would open, or on a marker
 	/// (`.tv.url`: the hand).
 	on_url:        bool,
 	/// The cell the pointer's link was last read at
 	/// ([`url_hover`](pointer::url_hover)); `None` reads it again on the next
 	/// move (output drawn since may have moved it).
-	tip_at:        Option<(u16, u16)>,
+	tip_at:        Option<(i64, u16)>,
 	/// The root's `title` while the pointer rests on a URL: the link's
 	/// target, shown as its tooltip.
 	tip:           Option<String>,
