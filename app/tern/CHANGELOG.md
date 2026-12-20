@@ -26,6 +26,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Go SDK: wrap a long transcript in `tern.Memo` so typing in an editor below it stays responsive instead of rebuilding every message
+- Rust and TypeScript SDKs: editors take `highlight`, `nowrap`, `topline`, `followCursor`, `gutter` and `virt` for code views with line numbers, inlay hints and their own scrolling
 
 ### Changed
 
