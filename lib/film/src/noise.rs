@@ -1,4 +1,5 @@
-//! Named synthesis streams compatible with NumPy's default_rng([seed, crc32(name)]).
+//! Named synthesis streams compatible with NumPy's default_rng([seed,
+//! crc32(name)]).
 
 use std::sync::LazyLock;
 
@@ -14,7 +15,7 @@ pub(super) fn install(lua: &Lua, audio: &Table) -> mlua::Result<()> {
 }
 
 struct Stream {
-	state: u128,
+	state:     u128,
 	increment: u128,
 }
 
@@ -30,7 +31,9 @@ impl UserData for Stream {
 			Ok(low + width * stream.unit())
 		});
 		methods.add_method_mut("noise", |lua, stream, count: usize| {
-			let bytes = count.checked_mul(8).ok_or_else(|| mlua::Error::runtime("noise buffer too large"))?;
+			let bytes = count
+				.checked_mul(8)
+				.ok_or_else(|| mlua::Error::runtime("noise buffer too large"))?;
 			let out = lua.create_buffer_with_capacity(bytes)?;
 			// Write in blocks rather than allocating a second full-length track.
 			let mut block = [[0_u8; 8]; 512];
@@ -69,7 +72,9 @@ fn seed_sequence(seed: u64, name: &[u8]) -> [u128; 2] {
 		let word = pool[src];
 		for (dst, slot) in pool.iter_mut().enumerate() {
 			if src != dst {
-				let value = slot.wrapping_mul(0xca01_f9dd).wrapping_sub(mix(word).wrapping_mul(0x4973_f715));
+				let value = slot
+					.wrapping_mul(0xca01_f9dd)
+					.wrapping_sub(mix(word).wrapping_mul(0x4973_f715));
 				*slot = value ^ (value >> 16);
 			}
 		}
@@ -94,7 +99,10 @@ impl Stream {
 
 	fn advance(&mut self) {
 		const MULTIPLIER: u128 = 0x2360_ed05_1fc6_5da4_4385_df64_9fcc_f645;
-		self.state = self.state.wrapping_mul(MULTIPLIER).wrapping_add(self.increment);
+		self.state = self
+			.state
+			.wrapping_mul(MULTIPLIER)
+			.wrapping_add(self.increment);
 	}
 
 	fn next(&mut self) -> u64 {
@@ -140,9 +148,9 @@ impl Stream {
 
 #[derive(Clone, Copy, Default)]
 struct Layer {
-	scale: f64,
+	scale:  f64,
 	height: f64,
-	fast: u64,
+	fast:   u64,
 }
 
 const RADIUS: f64 = 3.654_152_885_361_009;
@@ -158,7 +166,11 @@ static LAYERS: LazyLock<[Layer; 256]> = LazyLock::new(|| {
 	let base = AREA / height;
 	layers[0] = Layer { scale: base / STEPS, height: 1.0, fast: (STEPS * width / base) as u64 };
 	for index in (1..256).rev() {
-		let inner = if index == 1 { 0.0 } else { (-2.0 * (height + AREA / width).ln()).sqrt() };
+		let inner = if index == 1 {
+			0.0
+		} else {
+			(-2.0 * (height + AREA / width).ln()).sqrt()
+		};
 		layers[index] = Layer { scale: width / STEPS, height, fast: (STEPS * inner / width) as u64 };
 		width = inner;
 		height = (-0.5 * width * width).exp();
@@ -175,13 +187,17 @@ mod tests {
 		let lua = Lua::new();
 		let audio = lua.create_table()?;
 		install(&lua, &audio)?;
-		let draw = lua.load(r#"
+		let draw = lua
+			.load(
+				r#"
 			local audio, name, seed = ...
 			local stream = audio.rng(name, seed)
 			local phase = 0
 			for i = 1, 4 do phase = stream:uniform(0, 2 * math.pi) end
 			return phase, stream:normal()
-		"#).into_function()?;
+		"#,
+			)
+			.into_function()?;
 		for (name, seed, phase, normal) in [
 			("keys60", None, 2.3462190918758736, -2.513641517875072),
 			("clap", Some(737), 1.636371067203369, -0.10652683668734082),
@@ -198,13 +214,19 @@ mod tests {
 		let lua = Lua::new();
 		let audio = lua.create_table()?;
 		install(&lua, &audio)?;
-		let (noise, next): (mlua::Buffer, f64) = lua.load(r#"
+		let (noise, next): (mlua::Buffer, f64) = lua
+			.load(
+				r#"
 			local stream = (...).rng('kick')
 			local noise = stream:noise(8191)
 			return noise, stream:normal()
-		"#).call(audio)?;
+		"#,
+			)
+			.call(audio)?;
 		assert_eq!(noise.len(), 8191 * 8);
-		for (index, expected) in [(0, -0.08344437106563016), (428, -3.963447841616979), (5950, 3.740382388940325)] {
+		for (index, expected) in
+			[(0, -0.08344437106563016), (428, -3.963447841616979), (5950, 3.740382388940325)]
+		{
 			let sample = f64::from_le_bytes(noise.read_bytes(index * 8));
 			assert!((sample - expected).abs() < 1e-12, "sample {index}: {sample}");
 		}

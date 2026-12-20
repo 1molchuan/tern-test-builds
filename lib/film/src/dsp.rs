@@ -31,7 +31,10 @@ fn frames(bytes: usize) -> Result<usize> {
 /// Owned work area for algorithms that need to retain or transform the input.
 pub(super) fn samples(buf: &Buffer) -> Result<Vec<f64>> {
 	let mut data = vec![0.0; frames(buf.len())?];
-	buf.clone().cursor().read_exact(bytemuck::cast_slice_mut(&mut data)).map_err(Error::external)?;
+	buf.clone()
+		.cursor()
+		.read_exact(bytemuck::cast_slice_mut(&mut data))
+		.map_err(Error::external)?;
 	Ok(data)
 }
 
@@ -81,7 +84,10 @@ fn wav(path: &Path, left: &[f64], right: &[f64]) -> io::Result<()> {
 	header[36..40].copy_from_slice(b"data");
 	header[40..].copy_from_slice(&bytes.to_le_bytes());
 
-	let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+	let parent = path
+		.parent()
+		.filter(|p| !p.as_os_str().is_empty())
+		.unwrap_or(Path::new("."));
 	fs::create_dir_all(parent)?;
 	let mut file = tempfile::NamedTempFile::new_in(parent)?;
 	file.write_all(&header)?;
@@ -119,7 +125,7 @@ impl Kernel<'_> {
 			Self::Filter(sections) => {
 				out.copy_from_slice(x);
 				sos(out, sections);
-			}
+			},
 			Self::Sweep(width) => sweep(out, x, y, width)?,
 			Self::Convolve(offset) => convolve::convolve(out, x, y, offset),
 			Self::Mix(start, gain) => mix(out, x, start, gain),
@@ -127,7 +133,7 @@ impl Kernel<'_> {
 				for sample in out {
 					*sample *= gain;
 				}
-			}
+			},
 			Self::Multiply => {
 				if out.len() != x.len() {
 					return Err(Error::runtime("gain buffer length mismatch"));
@@ -135,14 +141,20 @@ impl Kernel<'_> {
 				for (sample, &gain) in out.iter_mut().zip(x) {
 					*sample *= gain;
 				}
-			}
+			},
 			Self::Peak(peak) => *peak = x.iter().fold(0.0_f64, |a, b| a.max(b.abs())),
 			Self::Wav(path) => wav(path, x, y).map_err(Error::external)?,
 		}
 		Ok(())
 	}
 
-	fn run(self, lua: &Lua, out: Option<&Buffer>, x: Option<&Buffer>, y: Option<&Buffer>) -> Result<()> {
+	fn run(
+		self,
+		lua: &Lua,
+		out: Option<&Buffer>,
+		x: Option<&Buffer>,
+		y: Option<&Buffer>,
+	) -> Result<()> {
 		let mut result = Ok(());
 		// SAFETY: exec_raw holds the VM lock and roots all three arguments.
 		// Luau buffers are fixed-size; nil denotes an empty slice. We check
@@ -164,7 +176,11 @@ impl Kernel<'_> {
 					let read = |index| -> Result<Cow<'_, [f64]>> {
 						let (ptr, count) = view(index)?;
 						let data = slice::from_raw_parts(ptr, count);
-						Ok(if ptr == target { Cow::Owned(data.to_vec()) } else { Cow::Borrowed(data) })
+						Ok(if ptr == target {
+							Cow::Owned(data.to_vec())
+						} else {
+							Cow::Borrowed(data)
+						})
 					};
 					let a = read(2)?;
 					let b = read(3)?;
@@ -184,49 +200,73 @@ impl Kernel<'_> {
 
 pub(super) fn install(lua: &Lua, a: &Table) -> Result<()> {
 	type FilterArgs = (Buffer, String, f64, Option<u16>, Option<f64>);
-	a.set("filter", lua.create_function(|lua, (x, kind, hz, order, high): FilterArgs| {
-		let kind = match kind.as_str() {
-			"lowpass" => Kind::Low,
-			"highpass" => Kind::High,
-			"bandpass" => Kind::Band(high.ok_or_else(|| Error::runtime("missing upper cutoff"))?),
-			_ => return Err(Error::runtime("expected lowpass, highpass or bandpass")),
-		};
-		let sections = butter(kind, hz, order.unwrap_or(2))?;
-		Kernel::Filter(&sections).render(lua, &x, None)
-	})?)?;
-	a.set("sos", lua.create_function(|lua, (x, sections): (Buffer, Vec<Section>)| {
-		if sections.iter().any(|s| s[3] != 1.0) {
-			return Err(Error::runtime("SOS denominator must be normalized (a0 = 1)"));
-		}
-		Kernel::Filter(&sections).render(lua, &x, None)
-	})?)?;
-	a.set("sweep", lua.create_function(|lua, (x, cutoff, width): (Buffer, Buffer, Option<f64>)| {
-		Kernel::Sweep(width.unwrap_or(0.0)).render(lua, &x, Some(&cutoff))
-	})?)?;
-	a.set("convolve", lua.create_function(|lua, (x, kernel, offset): (Buffer, Buffer, Option<isize>)| {
-		Kernel::Convolve(offset.unwrap_or(0)).render(lua, &x, Some(&kernel))
-	})?)?;
-	a.set("mix", lua.create_function(|lua, (out, x, start, gain): (Buffer, Buffer, isize, Option<f64>)| {
-		Kernel::Mix(start, gain.unwrap_or(1.0)).run(lua, Some(&out), Some(&x), None)?;
-		Ok(out)
-	})?)?;
-	a.set("mul", lua.create_function(|lua, (out, gain): (Buffer, Value)| {
-		match gain {
-			Value::Buffer(x) => Kernel::Multiply.run(lua, Some(&out), Some(&x), None)?,
-			Value::Number(x) => Kernel::Scale(x).run(lua, Some(&out), None, None)?,
-			Value::Integer(x) => Kernel::Scale(x as f64).run(lua, Some(&out), None, None)?,
-			_ => return Err(Error::runtime("expected a scalar or a gain buffer")),
-		}
-		Ok(out)
-	})?)?;
-	a.set("peak", lua.create_function(|lua, x: Buffer| {
-		let mut peak = 0.0;
-		Kernel::Peak(&mut peak).run(lua, None, Some(&x), None)?;
-		Ok(peak)
-	})?)?;
-	a.set("wav", lua.create_function(|lua, (path, left, right): (PathBuf, Buffer, Buffer)| {
-		Kernel::Wav(&path).run(lua, None, Some(&left), Some(&right))
-	})?)
+	a.set(
+		"filter",
+		lua.create_function(|lua, (x, kind, hz, order, high): FilterArgs| {
+			let kind = match kind.as_str() {
+				"lowpass" => Kind::Low,
+				"highpass" => Kind::High,
+				"bandpass" => Kind::Band(high.ok_or_else(|| Error::runtime("missing upper cutoff"))?),
+				_ => return Err(Error::runtime("expected lowpass, highpass or bandpass")),
+			};
+			let sections = butter(kind, hz, order.unwrap_or(2))?;
+			Kernel::Filter(&sections).render(lua, &x, None)
+		})?,
+	)?;
+	a.set(
+		"sos",
+		lua.create_function(|lua, (x, sections): (Buffer, Vec<Section>)| {
+			if sections.iter().any(|s| s[3] != 1.0) {
+				return Err(Error::runtime("SOS denominator must be normalized (a0 = 1)"));
+			}
+			Kernel::Filter(&sections).render(lua, &x, None)
+		})?,
+	)?;
+	a.set(
+		"sweep",
+		lua.create_function(|lua, (x, cutoff, width): (Buffer, Buffer, Option<f64>)| {
+			Kernel::Sweep(width.unwrap_or(0.0)).render(lua, &x, Some(&cutoff))
+		})?,
+	)?;
+	a.set(
+		"convolve",
+		lua.create_function(|lua, (x, kernel, offset): (Buffer, Buffer, Option<isize>)| {
+			Kernel::Convolve(offset.unwrap_or(0)).render(lua, &x, Some(&kernel))
+		})?,
+	)?;
+	a.set(
+		"mix",
+		lua.create_function(|lua, (out, x, start, gain): (Buffer, Buffer, isize, Option<f64>)| {
+			Kernel::Mix(start, gain.unwrap_or(1.0)).run(lua, Some(&out), Some(&x), None)?;
+			Ok(out)
+		})?,
+	)?;
+	a.set(
+		"mul",
+		lua.create_function(|lua, (out, gain): (Buffer, Value)| {
+			match gain {
+				Value::Buffer(x) => Kernel::Multiply.run(lua, Some(&out), Some(&x), None)?,
+				Value::Number(x) => Kernel::Scale(x).run(lua, Some(&out), None, None)?,
+				Value::Integer(x) => Kernel::Scale(x as f64).run(lua, Some(&out), None, None)?,
+				_ => return Err(Error::runtime("expected a scalar or a gain buffer")),
+			}
+			Ok(out)
+		})?,
+	)?;
+	a.set(
+		"peak",
+		lua.create_function(|lua, x: Buffer| {
+			let mut peak = 0.0;
+			Kernel::Peak(&mut peak).run(lua, None, Some(&x), None)?;
+			Ok(peak)
+		})?,
+	)?;
+	a.set(
+		"wav",
+		lua.create_function(|lua, (path, left, right): (PathBuf, Buffer, Buffer)| {
+			Kernel::Wav(&path).run(lua, None, Some(&left), Some(&right))
+		})?,
+	)
 }
 
 #[cfg(test)]

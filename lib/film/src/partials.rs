@@ -13,7 +13,10 @@ type Bank = (usize, f64, Table, Option<Table>, Option<f64>, Option<Buffer>);
 /// Gain and initial phase are indexed by harmonic number, starting at one.
 /// Optional decay is the fundamental's time constant; harmonic k decays k times
 /// faster. The cutoff curve applies a two-pole low-pass magnitude per partial.
-fn partials(lua: &Lua, (count, fundamental, gains, phases, decay, cutoff): Bank) -> mlua::Result<Buffer> {
+fn partials(
+	lua: &Lua,
+	(count, fundamental, gains, phases, decay, cutoff): Bank,
+) -> mlua::Result<Buffer> {
 	let cutoff = cutoff.as_ref().map(samples).transpose()?;
 	if cutoff.as_ref().is_some_and(|curve| curve.len() != count) {
 		return Err(mlua::Error::runtime("cutoff length must match partials length"));

@@ -63,7 +63,11 @@ pub(super) fn butter(kind: Kind, hz: f64, order: u16) -> Result<Cascade> {
 		} else {
 			// Reciprocal prototype poles for high-pass are just conjugates.
 			let pole = digital(p * low);
-			let (scale, sign) = if matches!(kind, Kind::High) { (1.0, -1.0) } else { (low, 1.0) };
+			let (scale, sign) = if matches!(kind, Kind::High) {
+				(1.0, -1.0)
+			} else {
+				(low, 1.0)
+			};
 			let gain = scale / (1.0 - p * low).norm();
 			if real {
 				sections.push([gain, sign * gain, 0.0, 1.0, -pole.re, 0.0]);
@@ -79,7 +83,11 @@ pub(super) fn butter(kind: Kind, hz: f64, order: u16) -> Result<Cascade> {
 	if band.is_some() {
 		let (mut positive, mut negative) = (order, order);
 		for s in sections.iter_mut().rev() {
-			let plus = if s[4] < 0.0 { positive.min(2) } else { 2u16.saturating_sub(negative) };
+			let plus = if s[4] < 0.0 {
+				positive.min(2)
+			} else {
+				2u16.saturating_sub(negative)
+			};
 			positive -= plus;
 			negative -= 2 - plus;
 			s[1] = (2.0 - 2.0 * f64::from(plus)) * s[0];
@@ -178,9 +186,12 @@ mod tests {
 			let filter = butter(Kind::Band(7100.0), 350.0, order).unwrap();
 			for hz in [350.0, 7100.0] {
 				let z = Complex64::from_polar(1.0, -2.0 * PI * hz / f64::from(RATE));
-				let power: f64 = filter.iter().map(|&[b, c, d, _, e, f]| {
-					((b + z * (c + z * d)) / (1.0 + z * (e + z * f))).norm_sqr()
-				}).product();
+				let power: f64 = filter
+					.iter()
+					.map(|&[b, c, d, _, e, f]| {
+						((b + z * (c + z * d)) / (1.0 + z * (e + z * f))).norm_sqr()
+					})
+					.product();
 				assert!((power - 0.5).abs() < 1e-11);
 			}
 		}

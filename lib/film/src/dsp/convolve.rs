@@ -7,7 +7,10 @@ use super::{mix, overlap};
 pub(super) fn convolve(out: &mut [f64], a: &[f64], b: &[f64], offset: isize) {
 	let (input, kernel) = if a.len() >= b.len() { (a, b) } else { (b, a) };
 	out.fill(0.0);
-	if kernel.is_empty() || offset >= (input.len() + kernel.len() - 1) as isize || offset <= -(out.len() as isize) {
+	if kernel.is_empty()
+		|| offset >= (input.len() + kernel.len() - 1) as isize
+		|| offset <= -(out.len() as isize)
+	{
 		return;
 	}
 	if kernel.len() <= 32 {
@@ -20,12 +23,16 @@ pub(super) fn convolve(out: &mut [f64], a: &[f64], b: &[f64], offset: isize) {
 	// Zero padding by taps-1 prevents wraparound. Reuse plans and scratch
 	// across blocks; a long reverb never requires a film-length FFT.
 	let tail = kernel.len() - 1;
-	let size = (kernel.len() * 4).min(input.len() + tail).next_power_of_two();
+	let size = (kernel.len() * 4)
+		.min(input.len() + tail)
+		.next_power_of_two();
 	let stride = size - tail;
 	let mut planner = FftPlanner::new();
 	let forward = planner.plan_fft_forward(size);
 	let inverse = planner.plan_fft_inverse(size);
-	let scratch_len = forward.get_inplace_scratch_len().max(inverse.get_inplace_scratch_len());
+	let scratch_len = forward
+		.get_inplace_scratch_len()
+		.max(inverse.get_inplace_scratch_len());
 	let mut scratch = vec![Complex64::default(); scratch_len];
 	let mut response = vec![Complex64::default(); size];
 	for (z, &tap) in response.iter_mut().zip(kernel) {
@@ -73,7 +80,11 @@ mod tests {
 		let mut out = [0.0; 230];
 		convolve(&mut out, &x, &[1.0; 33], 16);
 		for (i, y) in out.into_iter().enumerate() {
-			let expected = match i { 0..207 => 0.0, 207 => 2.0, _ => 1.0 };
+			let expected = match i {
+				0..207 => 0.0,
+				207 => 2.0,
+				_ => 1.0,
+			};
 			assert!((y - expected).abs() < 1e-12);
 		}
 	}
