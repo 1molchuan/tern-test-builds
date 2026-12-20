@@ -1525,6 +1525,39 @@ fn a_screen_surface_opened_inline_stands_in_for_the_live_inline_surface() {
 }
 
 #[test]
+fn an_agents_partial_history_keeps_main_in_place_and_returns_frame_credits() {
+	let mut s = screen(80, 24, 100, crate::SURFACE_BUDGET);
+	s.feed(&msg("o", &json!({"id": "session"})));
+	let main = s.owning_anchor().unwrap();
+	s.feed(&msg(
+		"o",
+		&json!({
+			"id": "agent", "mode": "screen", "inline": true, "role": "omp.session",
+		}),
+	));
+	let agent = s.surfaces().live_id().unwrap();
+	let frame = |seq, ops: Value| msg("f", &json!({"sf": "agent", "s": seq, "ops": ops}));
+	s.feed(&frame(
+		1,
+		json!([
+			["add", "main", "agent", null, {"id": "main", "k": "col"}],
+			["add", "dock", "agent", null, {"id": "dock", "k": "col"}],
+			["add", "reply", "main", null, {"id": "reply", "k": "text", "p": {"text": "Latest"}}],
+		]),
+	));
+	assert_eq!(s.owning_anchor(), Some(main));
+	assert_eq!(messages(&s.take_surface_input()), [(
+		"e".into(),
+		json!({"ev": "ack", "sf": "agent", "s": 1})
+	),]);
+	s.feed(&frame(2, json!([["add", "draft", "dock", null, {"id": "draft", "k": "editor"}]])));
+	assert_eq!(s.owning_anchor(), Some((main.0, agent)));
+	assert!(s.take_surface_input().is_empty(), "the visible frame waits for the renderer");
+	s.feed(&frame(3, json!([["del", "draft"]])));
+	assert_eq!(s.owning_anchor(), Some((main.0, agent)), "clearing the dock doesn't switch chats");
+}
+
+#[test]
 fn the_shell_prompt_clears_what_the_program_left_behind() {
 	let mut s = screen(20, 6, 100, crate::SURFACE_BUDGET);
 	s.feed(b"$ omp");

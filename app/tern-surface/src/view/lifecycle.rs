@@ -131,6 +131,18 @@ impl View {
 		self.st.borrow_mut().transcript.pacing.visible = on;
 	}
 
+	/// The pane is switching to this chat. Present its existing messages
+	/// and dock together on the first frame, even on a fresh mount.
+	pub fn switch_chat(&mut self, ui: &mut stencil_ui::Document, surface: &Surface) {
+		let mut st = self.st.borrow_mut();
+		st.replay(ui, surface.doc().epoch());
+		// Leaving display:none restarts CSS arrivals. Retained blocks
+		// don't pass through mount_block again when Main comes back.
+		for &el in &st.transcript.blocks.order {
+			ui.add_class(el, "sf-back");
+		}
+	}
+
 	/// Spend only the ordinary per-frame mount budget while warming a
 	/// hidden pane. Turn off before a capture that needs the full window.
 	pub fn pace_hidden(&mut self, on: bool) {
@@ -743,7 +755,9 @@ impl View {
 			return false;
 		}
 		st.fit.settled = None;
-		if synced && ui.needs_flush() {
+		// On a switch the grid just positioned the transcript at its end.
+		// Don't materialize the previous clip before that placement lands.
+		if (synced || st.transcript.fill.replacing) && ui.needs_flush() {
 			return true;
 		}
 		if !ui.node(st.regions[0]).layout().has_box {
@@ -1022,7 +1036,7 @@ impl View {
 				!st.transcript.fill.hidden && !ui.mounted_items(st.regions[0]).is_empty()
 			};
 			if self.remount(ui) && shown {
-				self.st.borrow_mut().transcript.fill.replacing = true;
+				self.st.borrow_mut().replay(ui, doc.epoch());
 			}
 		}
 		self.read = Some(now);

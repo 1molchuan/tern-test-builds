@@ -528,6 +528,23 @@ fn mount_cold(cx: &mut Cx<'_>, cold: &Cold) -> NodeId {
 }
 
 impl State {
+	/// A conversation takes over an already visible pane. Neither a
+	/// previous reveal nor a dock glide belongs to the new reading position.
+	pub(super) fn replay(&mut self, ui: &mut stencil_ui::Document, epoch: EpochId) {
+		self.host.settle(ui.now, epoch);
+		let fill = &mut self.transcript.fill;
+		fill.replacing = true;
+		if let Some(fade) = fill.fade.take() {
+			ui.anim_cancel(fade);
+		}
+		if std::mem::take(&mut fill.hidden) {
+			ui.remove_class(self.regions[0], "sf-filling");
+		}
+		self.dock_motion.arrivals.clear();
+		self.dock_motion.gone.borrow_mut().clear();
+		self.dock_motion.cancel_flip(ui);
+	}
+
 	/// Has `main`'s block `id` stand in, until laid out, as the work fold
 	/// ([`crate::fold`]) shows it: `folded`, without a box (`.sf-folded`),
 	/// so a run folded away takes no room before its blocks mount
@@ -603,6 +620,7 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 	let fresh =
 		reset || b.version != Some(epoch) || b.keys.len() != ids.len() || b.sigs.len() != ids.len();
 	let mut dirty = b.dirty_from;
+	let mut replay = false;
 	if fresh {
 		let mut old = std::mem::take(&mut b.keys);
 		let previous = old.len();
@@ -617,18 +635,7 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 		// A session switch renews every block id, even when returning to
 		// Main. These are existing messages, not a burst of new replies.
 		let conversation = cx.surface.chat() && opening(doc).is_none();
-		if b.conversation && conversation && old.len() == previous {
-			b.replayed_through = b.next_key;
-			cx.st.sync.since = None;
-			let fill = &mut cx.st.transcript.fill;
-			fill.replacing = cx.env.visible;
-			if let Some(fade) = fill.fade.take() {
-				cx.ui.anim_cancel(fade);
-			}
-			if std::mem::take(&mut fill.hidden) {
-				cx.ui.remove_class(main, "sf-filling");
-			}
-		}
+		replay = b.conversation && conversation && old.len() == previous;
 		b.conversation = conversation;
 		let keys = &b.keys;
 		if reset {
@@ -703,6 +710,9 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 	b.subtree = Some(doc.subtree_epoch(node));
 	b.dirty_from = dirty;
 	*decor = dirty.is_some();
+	if replay {
+		cx.st.replay(cx.ui, doc.epoch());
+	}
 	fresh
 }
 
@@ -1280,7 +1290,6 @@ fn mount_block(cx: &mut Cx<'_>, id: &Arc<str>) -> Option<(NodeId, bool)> {
 			|| cx.st.host.hibernated
 			|| cx.surface.paged().is_some()
 			|| blocks.listed.contains(id)
-			|| (blocks.replayed_through != 0 && blocks.keys[id] <= blocks.replayed_through)
 			|| cx
 				.doc()
 				.get(id)

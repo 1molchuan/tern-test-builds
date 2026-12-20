@@ -1028,10 +1028,10 @@ impl Views {
 		let screen = term.screen();
 		let surfaces = screen.surfaces();
 		let stand_in = surfaces.stand_in();
-		// A stand-in with nothing to draw yet (its first frame still on its
-		// way) mounts nothing: the inline surface, composer included, shows
-		// until it has.
+		// Keep the inline chat, composer included, through a multi-frame open.
 		let waiting = stand_in.filter(|s| !s.drawn).map(|s| s.screen);
+		let stand_in = stand_in.filter(|s| s.drawn);
+		let switching = stand_in != self.stand_in;
 		grid.set_underlap(cx.look.chat.underlap());
 		grid.set_docking(cx.look.chat.docking());
 		let mut changed = false;
@@ -1135,6 +1135,9 @@ impl Views {
 				m.view.pace_hidden(why == Hidden::Warm);
 			}
 			m.view.set_offline(offline, ui.now);
+			if switching && Some(key) == tail && surface.chat() {
+				m.view.switch_chat(ui, surface);
+			}
 			// A stage draw and its clock can share the same application of
 			// the document. Each block retains its own revision: a changed
 			// sibling does not rebuild the environment for an idle view.
@@ -1163,7 +1166,7 @@ impl Views {
 			if !applied && pending {
 				apply(ui, host);
 			}
-			let under = stand_in.is_some_and(|s| s.drawn && s.inline == key);
+			let under = stand_in.is_some_and(|s| s.inline == key);
 			if under != m.under {
 				m.under = under;
 				m.view.set_hidden(ui, under);
@@ -1219,8 +1222,7 @@ impl Views {
 		}
 		// Another chat shows in the pane (a subagent's in place of the
 		// session's, or the session's back): it opens at its end.
-		let stand_in = stand_in.filter(|s| s.drawn);
-		if stand_in != self.stand_in {
+		if switching {
 			self.stand_in = stand_in;
 			grid.scroll_to_end(ui, term);
 		}

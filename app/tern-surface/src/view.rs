@@ -1733,8 +1733,8 @@ pub struct Host {
 	/// after [`View::away`]: until a later frame, what arrived meanwhile
 	/// shows as arrived ([`State::out_of_sight`]).
 	back:                  Option<f64>,
-	/// The document shown on return. Its blocks are not live arrivals even
-	/// if the transcript mounts them several frames later.
+	/// The document shown on return or a conversation switch. Its blocks
+	/// are not live arrivals even if mounted several frames later.
 	settled_through:       Option<EpochId>,
 	/// [`Surface::listens`] at the last sync, or the surface hibernated
 	/// (its controls' events are the host's to wake the program with):
@@ -1765,13 +1765,18 @@ impl Host {
 	/// Returns `true` when this call just began the return catch-up.
 	fn follow(&mut self, env: &Env<'_>, epoch: EpochId) -> bool {
 		if env.visible && std::mem::take(&mut self.away) {
-			self.back = Some(env.now);
-			self.settled_through = Some(epoch);
+			self.settle(env.now, epoch);
 			true
 		} else {
 			self.expire(env.now);
 			false
 		}
+	}
+
+	/// Show this revision as existing content, not live arrivals.
+	fn settle(&mut self, now: f64, epoch: EpochId) {
+		self.back = Some(now);
+		self.settled_through = Some(epoch);
 	}
 
 	/// Ends the catch-up of a frame before `now` ([`Host::back`]).
@@ -2474,8 +2479,6 @@ pub(crate) struct Blocks {
 	next_key:              u64,
 	/// The previous list held a conversation, not the empty chat's welcome.
 	conversation:          bool,
-	/// Keys through this one arrived together as a restored conversation.
-	replayed_through:      u64,
 	/// The blocks' content as their estimates count it.
 	wraps:                 Wraps,
 	/// Columns and line height used by the current units' estimates.
@@ -2554,33 +2557,32 @@ impl Blocks {
 	/// Nothing taken yet.
 	fn new() -> Self {
 		Self {
-			version:          None,
-			subtree:          None,
-			keys:             HashMap::default(),
-			next_key:         0,
-			conversation:     false,
-			replayed_through: 0,
-			wraps:            Wraps::default(),
-			estimated:        None,
-			sigs:             HashMap::default(),
-			dirty_from:       None,
-			prompts:          queries::Prompts::default(),
-			order:            Vec::new(),
-			next:             Vec::new(),
-			listed:           HashSet::default(),
-			folded:           HashSet::default(),
-			decorated:        HashSet::default(),
-			units:            Vec::new(),
-			grouped:          0,
-			regroup:          false,
-			unfolded:         false,
-			mounted:          Vec::new(),
-			held:             Vec::new(),
-			prev_kids:        Vec::new(),
-			cold:             Vec::new(),
-			cold_els:         HashMap::default(),
-			paging:           None,
-			pin:              None,
+			version:      None,
+			subtree:      None,
+			keys:         HashMap::default(),
+			next_key:     0,
+			conversation: false,
+			wraps:        Wraps::default(),
+			estimated:    None,
+			sigs:         HashMap::default(),
+			dirty_from:   None,
+			prompts:      queries::Prompts::default(),
+			order:        Vec::new(),
+			next:         Vec::new(),
+			listed:       HashSet::default(),
+			folded:       HashSet::default(),
+			decorated:    HashSet::default(),
+			units:        Vec::new(),
+			grouped:      0,
+			regroup:      false,
+			unfolded:     false,
+			mounted:      Vec::new(),
+			held:         Vec::new(),
+			prev_kids:    Vec::new(),
+			cold:         Vec::new(),
+			cold_els:     HashMap::default(),
+			paging:       None,
+			pin:          None,
 		}
 	}
 }

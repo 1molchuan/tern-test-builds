@@ -1257,6 +1257,7 @@ impl Screen {
 		let surface = self.tsp.surfaces.get_mut(key).expect("open surface");
 		let errors = surface.doc.apply_frame(ops, clock);
 		surface.seq = seq;
+		let stands_in = surface.stands_in;
 		let named = named(ops, &surface.doc);
 		let media: Vec<NamedMedia> = if restoring {
 			Vec::new()
@@ -1269,10 +1270,17 @@ impl Screen {
 			self.surface_reply("e", &json!({"ev": "error", "sf": sf, "s": seq, "op": op, "msg": msg}));
 		}
 		self.surface_changed(key);
-		// A hidden screen (another tab, a window out of sight) draws
-		// nothing that would acknowledge the frame: it is acknowledged as
-		// applied, so the program keeps its credits.
-		if !restoring && !self.visibility() {
+		// A hidden screen or a stand-in still receiving its first
+		// presentation has no draw to return the sender's frame credits.
+		if !restoring
+			&& (!self.visibility()
+				|| (stands_in
+					&& self
+						.tsp
+						.surfaces
+						.stand_in()
+						.is_some_and(|s| s.screen == key && !s.drawn)))
+		{
 			self.surface_rendered(key, seq);
 		}
 	}

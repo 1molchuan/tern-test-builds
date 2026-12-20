@@ -123,6 +123,81 @@ fn chat_surface(turns: usize) -> Vec<u8> {
 	format!("\x1b_tsp;o;{open}\x1b\\\x1b_tsp;f;{frame}\x1b\\").into_bytes()
 }
 
+/// The first frame of either chat must already show its latest reply
+/// even if the other chat was scrolled back when the user switched.
+#[test]
+fn switching_agents_starts_at_the_bottom_without_replaying_messages() {
+	use serde_json::json;
+
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let pane = app.session.focus_id().unwrap();
+	let feed = |app: &mut Tern, bytes: &[u8]| {
+		app.stage.reclaim_terms(&mut app.session);
+		let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+		term.screen_mut().feed(bytes);
+		app.render();
+	};
+	let scroll_back = |app: &mut Tern| {
+		app.stage.reclaim_terms(&mut app.session);
+		let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+		let handle = app.stage.grid_handle(pane).unwrap();
+		handle.with_grid(&mut app.ui, |grid, ui| {
+			grid.scroll_by(ui, term, i32::MAX);
+			assert!(!grid.follows());
+		});
+	};
+	let check = |app: &Tern, last: &str| {
+		let ui = &app.ui;
+		let main = ui.query_all(".sf-main:not(.sf-hidden)").unwrap()[0];
+		let dock = ui.query_all(".tv-dock").unwrap()[0];
+		let reply = ui.query_all(&format!("[data-id='{last}']")).unwrap()[0];
+		let end = ui.rect_now(main).raw().bottom();
+		let top = ui.rect_now(dock).raw().y;
+		assert!((end - top).abs() < 1.0, "{last}: transcript ends at {end}, dock at {top}");
+		let last_y = ui.rect_now(reply).raw().bottom();
+		assert!((0.0..80.0).contains(&(top - last_y)), "{last}: reply at {last_y}, dock at {top}");
+		for el in [main, reply] {
+			assert_eq!(ui.node(el).style().computed.number(Property::Opacity), Some(1.0), "{last}");
+		}
+	};
+	let mut main = chat_surface(20);
+	main.extend_from_slice(b"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":2,\"ops\":[[\"set\",\"w19.2\",{\"role\":\"omp.assistant\"}]]}\x1b\\");
+	feed(&mut app, &main);
+	for i in 1..=12 {
+		frame_at(&mut app, f64::from(i) * 50.0);
+	}
+
+	let replies: Vec<_> = (0..80).map(|i| json!({
+		"id": format!("a{i}"), "k": "text", "p": {"role": "omp.assistant", "text": format!("Reply {i}")},
+	})).collect();
+	let open = json!({"id": "sub", "mode": "screen", "inline": true, "role": "omp.session"});
+	let frame = json!({"sf": "sub", "s": 1, "ops": [
+		["add", "main", "sub", null, {"id": "main", "k": "col", "c": replies}],
+		["add", "dock", "sub", null, {"id": "dock", "k": "col", "c": [
+			{"id": "input", "k": "editor", "p": {"text": ""}},
+		]}],
+		["focus", "input"],
+	]});
+	let switch = format!("\x1b_tsp;o;{open}\x1b\\\x1b_tsp;f;{frame}\x1b\\");
+	// Once with Main's latest reply retained, then with it scrolled
+	// out of the virtual window and mounted anew on return.
+	for t in [700.0, 1000.0] {
+		feed(&mut app, switch.as_bytes());
+		frame_at(&mut app, t);
+		check(&app, "a79");
+		scroll_back(&mut app);
+		frame_at(&mut app, t + 50.0);
+		feed(&mut app, b"\x1b_tsp;x;{\"id\":\"sub\"}\x1b\\");
+		frame_at(&mut app, t + 100.0);
+		check(&app, "w19.2");
+		scroll_back(&mut app);
+		frame_at(&mut app, t + 150.0);
+	}
+}
+
 /// A window of two tabs with daemon answers driven by the test,
 /// the first tab shown and drawn: its pane
 /// sleeps ([`Pane::hibernated`]) with what its daemon showed of it, a

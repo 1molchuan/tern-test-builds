@@ -57,10 +57,9 @@ pub struct StandIn {
 	pub screen: SurfaceId,
 	/// The inline surface it covers, its document kept unseen.
 	pub inline: SurfaceId,
-	/// The screen surface's document holds something to draw. Until it
-	/// does (its first frame still on its way), hosts keep drawing the
-	/// inline surface: the pane, composer included, never shows an empty
-	/// chat between the two.
+	/// The screen surface has its first presentation, including the
+	/// composer of an omp chat. Until then hosts keep drawing the inline
+	/// surface, composer included.
 	pub drawn:  bool,
 }
 
@@ -1061,7 +1060,15 @@ impl Surfaces {
 			.open_in(screen.buffer, SurfaceMode::Inline)
 			.and_then(|key| self.get(key))
 			.filter(|s| s.state() == SurfaceState::Live)?;
-		Some(StandIn { screen: screen.key, inline: inline.key, drawn: !screen.doc.is_empty() })
+		// omp sends the regions, then the transcript (newest first), then
+		// the dock. A large replay spans several frames. An untouched dock
+		// is still awaiting its contents, unlike one cleared during use.
+		let doc = &screen.doc;
+		let pending = screen.role() == Some("omp.session")
+			&& doc.get("dock").is_some_and(|dock| {
+				dock.children().is_empty() && doc.node_epoch(dock) == doc.birth_epoch(dock)
+			});
+		Some(StandIn { screen: screen.key, inline: inline.key, drawn: !doc.is_empty() && !pending })
 	}
 
 	/// Whether `surface` covers the pane as a page (an app, omp's rewind):

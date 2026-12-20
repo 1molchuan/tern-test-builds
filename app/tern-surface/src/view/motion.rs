@@ -146,15 +146,23 @@ pub(super) fn arm_flip(ui: &mut stencil_ui::Document, st: &mut State, ms: Option
 	arm_flip_from(ui, st, from, ms);
 }
 
+impl DockMotion {
+	/// Stop both a pending glide and one already moving the transcript.
+	pub(super) fn cancel_flip(&mut self, ui: &mut stencil_ui::Document) {
+		self.flip = None;
+		for anim in self.flip_anims.drain(..) {
+			ui.anim_cancel(anim);
+		}
+	}
+}
+
 /// [`arm_flip`] from `from`, where they showed.
 fn arm_flip_from(ui: &mut stencil_ui::Document, st: &mut State, from: Shown, ms: Option<f64>) {
 	let main = st.regions[0];
 	if st.out_of_sight() || !ui.node(main).layout().has_box {
 		return;
 	}
-	for anim in st.dock_motion.flip_anims.drain(..) {
-		ui.anim_cancel(anim);
-	}
+	st.dock_motion.cancel_flip(ui);
 	st.dock_motion.flip = Some(Flip { from, ms, tries: FLIP_TRIES });
 }
 
