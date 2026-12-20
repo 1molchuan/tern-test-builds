@@ -13,13 +13,6 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
-### Fixed
-
-- In omp, the first character typed after switching agents could fail to reach the composer before the next frame
-- Switching between omp agents could briefly show older messages before jumping to the latest reply
-- When splitting a chat pane, messages could lag behind the moving composer
-- When scrolling back in a chat, blurred messages faded out too soon beside the composer
-
 ## 1.0.0
 
 ### Added
@@ -30,19 +23,24 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - **No more waitlist**: anyone can install Tern and update it on their computer or a remote host without a Stencil account
-- When scrolling back in a chat, messages blur gently behind the status and tasks above the composer so both stay readable
 - The Files pane keeps the folder icon in view and fits more of the current path below it
+- When you scroll back, chat messages stay readable longer before gently blurring behind the status and tasks above the composer
 
 ### Fixed
 
 - Large workspaces could freeze when switching tabs, closing panes, reconnecting to hosts, or changing the font, zoom or theme
-- Scrolling back through long chats could stutter
-- In omp, pressing ←← on an empty draft could fail to reopen the agents tray after switching to a subagent
 - Copying or pasting could freeze Tern if another app stopped responding
 - Task Manager and large boards could fail to open on busy computers
 - Plugins could slow down Tern or use too much memory when many panes were active
 - Chinese characters could disappear from math formulas on macOS, and formulas with Chinese or Korean text could crash Tern on Windows
 - On Windows and Linux, animations could stall when the graphics card was busy
+
+#### omp & agent chats
+
+- After switching agents in omp, typing could lose the first character and pressing ←← on an empty draft could fail to reopen the agents tray
+- Switching agents could briefly show older messages before jumping to the latest reply
+- Messages could lag behind the composer when splitting a chat pane
+- Scrolling back through long chats could stutter
 
 #### macOS
 
