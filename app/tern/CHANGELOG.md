@@ -21,6 +21,10 @@ versions (`src/changelog.rs`).
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
 
+#### iOS & Android
+
+- Tern could crash seconds after opening on Android phones with an ARM Mali GPU, such as the Pixel 8 Pro
+
 
 ## 1.0.0
 
