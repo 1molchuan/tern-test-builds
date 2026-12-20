@@ -860,6 +860,9 @@ fn encoding_of(label: Option<&str>) -> Option<&'static encoding_rs::Encoding> {
 /// Replace All: every match of `matcher` in `search` replaced by `with`,
 /// then written to `table` (`columns`: each row value's column and edit
 /// typing after the rowid).
+///
+/// The query is read once from its first row, so the writes are in row
+/// order whatever cell and direction `search` starts from.
 fn replace_all(
 	c: &mut Conn,
 	search: &find::Search,
@@ -872,20 +875,14 @@ fn replace_all(
 	let _span = tracing::debug_span!("replace all", rows = search.rows).entered();
 	let mut writes = Vec::new();
 	let encoding = search.encoding();
-	for run in find::runs(search) {
-		let first = writes.len();
-		find::each_match(c, search, matcher, run, |(_, col), values, text| {
-			let new = matcher.replace(text, with).into_owned();
-			let (name, edit) = &columns[col - 1];
-			let value = edit.map_or(Value::Text(new.clone()), |e| coerce_edit(&new, e));
-			writes.push((values[0].clone(), name.clone(), value));
-			ControlFlow::Continue(())
-		})?;
-		// Written in search order, as found.
-		if search.back {
-			writes[first..].reverse();
-		}
-	}
+	let cells = 0..search.rows * search.cols.len();
+	find::each_match(c, search, matcher, cells, |(_, col), values, text| {
+		let new = matcher.replace(text, with).into_owned();
+		let (name, edit) = &columns[col - 1];
+		let value = edit.map_or(Value::Text(new.clone()), |e| coerce_edit(&new, e));
+		writes.push((values[0].clone(), name.clone(), value));
+		ControlFlow::Continue(())
+	})?;
 	if writes.is_empty() {
 		return Err(crate::sqlite::Error::Message(
 			stencil_i18n::tr!("database.no_match").into_owned(),
@@ -1777,15 +1774,19 @@ mod tests {
 		check("row 8000", start, false, 1);
 		check("row 100", start, false, 2);
 		check("none", start, false, 2);
-		// Back: the rows nearest the start, then the rest before them, then
-		// the same two from the end.
+		// Back: the rows nearest the start, then twice as many before them
+		// (here the rest of the run), then the same two from the end.
 		check("row 4000", start, true, 1);
 		check("row 100", start, true, 2);
 		check("row 8000", start, true, 3);
 		check("row 5000", start, true, 4);
 		check("none", start, true, 4);
+		// From the last row the run is long enough for a third read, twice
+		// as long again.
+		check("row 5000", (rows - 1, 0), true, 2);
+		check("row 100", (rows - 1, 0), true, 3);
 
-		// Replace All reads it as a search forward does.
+		// Replace All reads the whole query once.
 		let seen = s.conn().log().since(0).len();
 		let replaced = s.apply(
 			5,
@@ -1813,7 +1814,7 @@ mod tests {
 			"{replaced:?}"
 		);
 		let reads = s.conn().log().since(seen);
-		assert_eq!(reads.iter().filter(|e| e.sql.starts_with(FIND_SQL)).count(), 2);
+		assert_eq!(reads.iter().filter(|e| e.sql.starts_with(FIND_SQL)).count(), 1);
 	}
 
 	#[test]

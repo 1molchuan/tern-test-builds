@@ -30,6 +30,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - With Settings › General › New tabs start in set to Current directory, a new tab in an emptied session opens in its last terminal's folder
+- SQLite: Find and Replace All are much faster on large tables, most of all sorted ones
 
 ### Fixed
 

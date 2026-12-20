@@ -1079,7 +1079,7 @@ impl Conn {
 		limit: u64,
 		encoding: Option<&'static encoding_rs::Encoding>,
 	) -> Result<Rows> {
-		self.fetch_with(sql, offset, limit, encoding, None)
+		self.paged(sql, offset, limit, |stmt, skip, take| read_rows(stmt, skip, take, encoding, None))
 	}
 
 	/// [`Conn::fetch`] in two parts from one statement: `ahead` gets the
@@ -1093,7 +1093,9 @@ impl Conn {
 		encoding: Option<&'static encoding_rs::Encoding>,
 		ahead: Ahead<'_>,
 	) -> Result<Rows> {
-		self.fetch_with(sql, offset, limit, encoding, Some(ahead))
+		self.paged(sql, offset, limit, |stmt, skip, take| {
+			read_rows(stmt, skip, take, encoding, Some(ahead))
+		})
 	}
 
 	/// [`Conn::fetch`] without keeping the rows: `visit` gets each as it is
@@ -1107,19 +1109,6 @@ impl Conn {
 		visit: &mut dyn FnMut(Vec<Value>) -> ControlFlow<()>,
 	) -> Result<()> {
 		self.paged(sql, offset, limit, |stmt, skip, take| each_row(stmt, skip, take, encoding, visit))
-	}
-
-	/// [`Conn::fetch`], with its first rows ahead when asked.
-	fn fetch_with(
-		&self,
-		sql: &str,
-		offset: u64,
-		limit: u64,
-		encoding: Option<&'static encoding_rs::Encoding>,
-		ahead: Option<Ahead<'_>>,
-	) -> Result<Rows> {
-		self
-			.paged(sql, offset, limit, |stmt, skip, take| read_rows(stmt, skip, take, encoding, ahead))
 	}
 
 	/// Prepares the statement that reads rows `offset..offset + limit` of
