@@ -25,6 +25,10 @@ versions (`src/changelog.rs`).
 - **Plugin charts**: bar charts can compare several series side by side or stacked, and bars, lines and areas can use a logarithmic value axis
 - **Program links in Markdown**: programs can claim their own link schemes, so clicking one of their Markdown links (such as omp extension links) acts in the program instead of showing dead text
 
+#### omp & agent chats
+
+- **Fold finished work** (Settings › Agents › Chat, off by default): finished work shows only its "Worked for …" heading and tool icons; click the heading to list the steps
+
 #### Windows
 
 - Command lenses (`git status`, `git log`, `ls` and plugin lenses) now show native views in Windows terminals

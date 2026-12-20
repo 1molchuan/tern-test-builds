@@ -55406,6 +55406,12 @@ vi = "Gom các lệnh gọi công cụ và suy nghĩ của omp vào một hàng 
 zh-Hans = "将 omp 的工具调用和思考归并到一行“工作了 1m 20s”下，每个步骤占一行。关闭后，每次调用单独显示。"
 zh-Hant = "將 omp 的工具呼叫與思考歸入一列「工作了 1m 20s」，每個步驟一行。關閉後，每次呼叫會各自顯示。"
 
+[prefs.agents.fold_finished]
+en = "Fold finished work"
+
+[prefs.agents.fold_finished_detail]
+en = "Finished work shows only its heading and tool icons; click it to list the steps."
+
 [prefs.agents.fold_thinking]
 en = "Fold thinking"
 ar = "طيّ التفكير"

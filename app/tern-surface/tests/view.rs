@@ -8562,6 +8562,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		split_diffs:       false,
 		tab_width:         TAB_WIDTH,
 		fold_work:         false,
+		fold_finished:     false,
 		expand_thoughts:   pane.thoughts,
 		thought_lines:     1,
 		wrap_code:         pane.wrap,
@@ -16735,6 +16736,157 @@ fn a_run_holds_no_lone_step_under_its_head() {
 	let every: Vec<String> = (0..6).map(|i| format!("Step {i}")).collect();
 	assert_eq!(work_lines(&pane), every, "holding one step would save no line");
 	assert!(with_class(&pane, "sf-work-more").is_empty(), "no \"+1\"");
+}
+
+/// A question, `n` done bash calls ("Step 0", "Step 1", ...) and the answer
+/// that ends their run.
+fn finished_run(n: usize) -> Vec<Value> {
+	let mut blocks = vec![json!({"id": "q", "k": "md", "p": {"text": "Why?"}})];
+	blocks.extend((0..n).map(|i| bash(&format!("t{i}"), &format!("Step {i}"), "done")));
+	blocks.push(answer("a"));
+	blocks
+}
+
+#[test]
+fn fold_finished_reads_a_finished_run_as_its_head_and_held_steps_until_the_head_lists_them() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.finished = true;
+	let mut blocks = finished_run(10);
+	// Step 1's line opens its output.
+	blocks[2] = ran("t1", "Step 1", "done");
+	pane.main(&blocks);
+	let every: Vec<String> = (0..10).map(|i| format!("Step {i}")).collect();
+	assert!(work_lines(&pane).is_empty(), "no step reads a line under a finished run");
+	let head = with_class(&pane, "sf-work-head")[0];
+	let more = with_class(&pane, "sf-work-more")[0];
+	{
+		let ui = &pane.app.ui;
+		let region = ui.children(ui.parent(head).expect("seated"));
+		let at = |el: NodeId| region.iter().position(|&c| c == el);
+		assert_eq!(at(head).map(|i| i + 1), at(more), "its icons sit right under the head");
+		assert_eq!(pane.child_text(more, "sf-work-more-count"), "+10");
+		for i in 0..10 {
+			assert!(folds(&pane, &format!("t{i}")), "t{i} folds into the head");
+		}
+	}
+	// The head lists every step, and folds them back to itself.
+	pane.click(head);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert_eq!(work_lines(&pane), every);
+	assert!(pane.app.ui.parent(more).is_none(), "it holds nothing while every step shows");
+	pane.click(head);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert!(work_lines(&pane).is_empty());
+	assert!(pane.app.ui.parent(more).is_some(), "it holds every step again");
+	assert_eq!(pane.child_text(more, "sf-work-more-count"), "+10");
+	// A click on what it holds lists them too.
+	pane.click(more);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert_eq!(work_lines(&pane), every);
+	// A step the user opened stays open once the run folds back.
+	pane.click(work_line(&pane, "Step 1"));
+	pane.sync();
+	pane.click(head);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert_eq!(work_lines(&pane), ["Step 1"]);
+	assert_eq!(pane.child_text(more, "sf-work-more-count"), "+9");
+	let tool = pane.el("t1").expect("drawn");
+	let ui = &pane.app.ui;
+	assert!(ui.has_class(tool, "sf-work-open") && !ui.has_class(tool, "sf-folded"));
+}
+
+#[test]
+fn fold_finished_leaves_a_working_run_and_the_switch_off_as_they_were() {
+	// Off, a finished run shows the lines of its last five steps.
+	let mut off = Pane::new();
+	off.work = true;
+	off.main(&finished_run(7));
+	assert_eq!(work_lines(&off), (2..7).map(|i| format!("Step {i}")).collect::<Vec<_>>());
+	let more = with_class(&off, "sf-work-more")[0];
+	assert_eq!(off.child_text(more, "sf-work-more-count"), "+2");
+	// Turned on, it folds to its head at once.
+	off.finished = true;
+	off.sync();
+	off.pass(FOLDED_MS);
+	assert!(work_lines(&off).is_empty());
+	let more = with_class(&off, "sf-work-more")[0];
+	assert_eq!(off.child_text(more, "sf-work-more-count"), "+7");
+	// On, a run the agent works on shows its last steps as before.
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.finished = true;
+	let mut blocks = vec![json!({"id": "q", "k": "md", "p": {"text": "Why?"}})];
+	blocks.extend((0..6).map(|i| bash(&format!("t{i}"), &format!("Step {i}"), "done")));
+	blocks.push(bash("t6", "Step 6", "running"));
+	pane.main(&blocks);
+	assert_eq!(work_lines(&pane), ["Step 2", "Step 3", "Step 4", "Step 5"]);
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(pane.el("t6").expect("drawn"), "sf-work-now"),
+		"the step running shows whole"
+	);
+	let more = with_class(&pane, "sf-work-more")[0];
+	assert_eq!(pane.child_text(more, "sf-work-more-count"), "+2");
+	// Once the agent answers, the run folds to its head.
+	pane.frame(json!([
+		["set", "t6", {"status": "done"}],
+		["add", "a", "main", null, answer("a")],
+	]));
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert!(work_lines(&pane).is_empty());
+	assert_eq!(pane.child_text(more, "sf-work-more-count"), "+7");
+}
+
+#[test]
+fn fold_finished_keeps_a_lone_step_as_its_line_and_a_reveal_still_shows_what_it_holds() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.finished = true;
+	pane.main(&finished_run(1));
+	assert_eq!(work_lines(&pane), ["Step 0"], "holding one step would save no line");
+	assert!(with_class(&pane, "sf-work-more").is_empty(), "no \"+1\"");
+	// With every step but one opened, the one left keeps its line too.
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.finished = true;
+	let mut blocks = finished_run(3);
+	blocks[1] = ran("t0", "Step 0", "done");
+	blocks[2] = ran("t1", "Step 1", "done");
+	pane.main(&blocks);
+	let head = with_class(&pane, "sf-work-head")[0];
+	pane.click(head);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	pane.click(work_line(&pane, "Step 0"));
+	pane.sync();
+	pane.click(work_line(&pane, "Step 1"));
+	pane.sync();
+	pane.click(head);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert_eq!(work_lines(&pane), ["Step 0", "Step 1", "Step 2"]);
+	assert!(with_class(&pane, "sf-work-more").is_empty(), "no \"+1\"");
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.finished = true;
+	pane.main(&finished_run(2));
+	assert!(folds(&pane, "t0") && folds(&pane, "t1"));
+	pane.frame(json!([["reveal", "t0", "start"]]));
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	let t0 = pane.el("t0").expect("drawn");
+	let ui = &pane.app.ui;
+	assert!(ui.has_class(t0, "sf-work-open") && !ui.has_class(t0, "sf-folded"));
+	assert!(folds(&pane, "t1"), "only its step opens");
+	assert_eq!(work_lines(&pane), ["Step 0", "Step 1"], "the run lines up every step");
 }
 
 #[test]
