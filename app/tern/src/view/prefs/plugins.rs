@@ -112,9 +112,8 @@ fn plugin_row(
 			&mut s.plugins_disabled
 		});
 		grants(doc, prefs, model, sec, entry);
-	} else if let Some(row) = doc.parent(ctl) {
-		// The section names the host. This status row edits no client setting.
-		doc.add_class(row, "tn-at-marked");
+	} else {
+		super::remote::host_status(doc, ctl);
 	}
 }
 
@@ -149,36 +148,6 @@ fn grants(
 			super::grant_switch(doc, prefs, model, ctl, &label, key, cap.clone());
 		}
 	}
-}
-
-#[test]
-fn remote_plugin_status_uses_the_host_heading_not_a_client_label() {
-	use std::{cell::RefCell, rc::Rc};
-
-	use kit::PrefsModel;
-
-	let mut doc = Document::new();
-	let body = doc.body();
-	let model = Rc::new(RefCell::new(TernPrefsModel::default()));
-	let opts = kit::Options { title: "Settings".into(), search: true, form: kit::Form::Sheet };
-	let prefs = kit::Prefs::mount_model(&mut doc, body, opts, Rc::clone(&model));
-	let mut model = model.borrow_mut();
-	model.kit = prefs;
-	model.remote_host = Some(1);
-	let entry = Entry { id: "ssh".into(), name: "SSH".into(), ..Entry::default() };
-	model.local_plugins.push(entry.clone());
-	model.remote_plugins.push(("server".into(), vec![entry]));
-	model.build(&mut doc, prefs, super::Page::Plugins);
-
-	let badges = doc
-		.query_all_in(prefs.target(&doc), ".tn-pf-badge")
-		.unwrap();
-	let [local, remote] = badges.as_slice() else {
-		panic!("expected both plugin statuses")
-	};
-	let row = |badge| doc.parent(doc.parent(badge).unwrap()).unwrap();
-	assert!(!doc.query_all_in(row(*local), ".tn-at").unwrap().is_empty());
-	assert!(doc.query_all_in(row(*remote), ".tn-at").unwrap().is_empty());
 }
 
 /// Builds the page.
@@ -402,6 +371,36 @@ mod tests {
 
 	fn entry(id: &str, status: Status) -> Entry {
 		Entry { id: id.into(), name: id.into(), status, ..Entry::default() }
+	}
+
+	#[test]
+	fn remote_plugin_status_uses_the_host_heading_not_a_client_label() {
+		use std::{cell::RefCell, rc::Rc};
+
+		use kit::PrefsModel;
+
+		let mut doc = Document::new();
+		let body = doc.body();
+		let model = Rc::new(RefCell::new(TernPrefsModel::default()));
+		let opts = kit::Options { title: "Settings".into(), search: true, form: kit::Form::Sheet };
+		let prefs = kit::Prefs::mount_model(&mut doc, body, opts, Rc::clone(&model));
+		let mut model = model.borrow_mut();
+		model.kit = prefs;
+		model.remote_host = Some(1);
+		let ssh = entry("ssh", Status::Ready);
+		model.local_plugins.push(ssh.clone());
+		model.remote_plugins.push(("server".into(), vec![ssh]));
+		model.build(&mut doc, prefs, super::super::Page::Plugins);
+
+		let badges = doc
+			.query_all_in(prefs.target(&doc), ".tn-pf-badge")
+			.unwrap();
+		let [local, remote] = badges.as_slice() else {
+			panic!("expected both plugin statuses")
+		};
+		let row = |badge| doc.parent(doc.parent(badge).unwrap()).unwrap();
+		assert!(!doc.query_all_in(row(*local), ".tn-at").unwrap().is_empty());
+		assert!(doc.query_all_in(row(*remote), ".tn-at").unwrap().is_empty());
 	}
 
 	#[test]
