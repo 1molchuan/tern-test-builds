@@ -115,6 +115,10 @@ impl App {
 								ui.raw(osc::IDLE);
 							}
 							self.prompts.steering = None;
+							// The dropped turn's refused steer asks nothing of the new
+							// session.
+							self.sign_in.owed = false;
+							self.sign_in.offer = None;
 							self.transcript.start_session(keep);
 							ui.raw(&osc::title(self.name()));
 						}
