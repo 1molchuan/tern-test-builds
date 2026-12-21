@@ -2,7 +2,6 @@
 //! features).
 
 use std::{
-	collections::hash_map,
 	hash::{Hash, Hasher},
 	ops::Range,
 };
@@ -18,7 +17,7 @@ use unicode_vo::{Orientation, char_orientation};
 
 use crate::{
 	backend::Advances,
-	fonts::{FontSystem, Kerning, MAX_SIZES, TextStyle},
+	fonts::{FontSystem, Kerning, SizeCache, TextStyle},
 };
 
 /// Enable `tnum` (`font-variant-numeric: tabular-nums`).
@@ -89,7 +88,7 @@ const MAX_ENTRIES: usize = 16_384;
 /// rotate at half the budget, but a single long run may borrow the rest.
 const MAX_PAYLOAD: usize = 16 * 1024 * 1024;
 
-/// HarfRust retains both input and output arrays on `clear`. Keep the
+/// `harfrust` retains both input and output arrays on `clear`. Keep the
 /// scratch space for ordinary runs, not a pasted file's longest line.
 const MAX_BUFFER_LEN: usize = 64 * 1024;
 
@@ -145,7 +144,7 @@ pub struct ShapeCache {
 	/// Reused input buffer.
 	buffer:         Option<UnicodeBuffer>,
 	/// Backend advances by (instance, size bits).
-	advances:       HashMap<(u32, u32), Advances>,
+	advances:       SizeCache<Advances>,
 	/// Shape plans by (instance, script, shaping mode).
 	plans:          HashMap<(u32, Option<harfrust::Script>, Shaping), ShapePlan>,
 	/// Whether each face's lookups never involve the space glyph, by face
@@ -536,17 +535,9 @@ impl FontSystem {
 		let advances = if flags & FONT_UNITS != 0 {
 			None
 		} else {
-			let cache = &mut self.shaping.advances;
-			if cache.len() >= MAX_SIZES && !cache.contains_key(&key) {
-				cache.clear();
-			}
-			match cache.entry(key) {
-				hash_map::Entry::Occupied(entry) => Some(entry.into_mut()),
-				hash_map::Entry::Vacant(entry) => {
-					Advances::new(&mut self.faces[instance.face as usize], instance, size)
-						.map(|advances| entry.insert(advances))
-				},
-			}
+			self.shaping.advances.get_or_insert_with(key, || {
+				Advances::new(&mut self.faces[instance.face as usize], instance, size)
+			})
 		};
 		let face = &self.faces[instance.face as usize];
 		let mut funcs = advances.map(|advances| advances.funcs(face, instance));
@@ -673,7 +664,7 @@ pub fn upright_cluster(cluster: &str, before: &str) -> bool {
 #[cfg(test)]
 mod tests {
 	use super::{ShapedGlyph, Shaping};
-	use crate::fonts::{Family, FontSystem, TextStyle};
+	use crate::fonts::{Family, FontSystem, MAX_SIZES, TextStyle};
 
 	/// `fonts` with the test font `file` as the family `Test`, and its
 	/// instance at 15 px.
@@ -703,6 +694,39 @@ mod tests {
 				(g.glyph, g.cluster, g.advance.to_bits(), g.x_offset.to_bits(), g.y_offset.to_bits())
 			})
 			.collect()
+	}
+
+	#[test]
+	fn hot_advances_survive_font_size_animation() {
+		let (mut fonts, font) = font("GeistVariable.ttf");
+		let mode = Shaping::new(&TextStyle::default());
+		let mut out = Vec::new();
+		let hot = 15.125_f32;
+		let cold = 17.5_f32;
+		let shape = |fonts: &mut FontSystem, size, out: &mut Vec<ShapedGlyph>| {
+			out.clear();
+			// Bypass the shaping-result cache to exercise backend advances.
+			fonts.shape_with_context(font, size, mode, "AV fi", ("", ""), out);
+		};
+		shape(&mut fonts, hot, &mut out);
+		let expected = bits(&out);
+		shape(&mut fonts, cold, &mut out);
+		for i in 0..MAX_SIZES * 3 {
+			shape(&mut fonts, 20.0 + i as f32 / 32.0, &mut out);
+			assert!(fonts.shaping.advances.len() <= MAX_SIZES);
+			if i % 32 == 0 {
+				assert!(fonts.shaping.advances.contains_key((font, hot.to_bits())));
+				shape(&mut fonts, hot, &mut out);
+				assert_eq!(bits(&out), expected);
+			}
+		}
+		assert!(!fonts.shaping.advances.contains_key((font, cold.to_bits())));
+
+		// Shaping with font-unit advances does not cache backend advances.
+		let before = fonts.shaping.advances.len();
+		out.clear();
+		fonts.shape_with_context(font, 12.0, mode.upright(), "A", ("", ""), &mut out);
+		assert_eq!(fonts.shaping.advances.len(), before);
 	}
 
 	#[test]
