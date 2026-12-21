@@ -977,6 +977,8 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `agent_state` | `({pane, old, new}, cx)`: an agent's state, as `cx.agents:list()` gives it (`working`, `waiting_input`, `idle`, `exited`), changed; `old` is `nil` for an agent new since the last look |
 | `agent_finished` | `({pane, result}, cx)`: an agent's turn ended (`result` is `done` or `failed` as it reported) or the agent did (`exited`, or `closed` with its block) |
 | `float_moved` | `({pane, tab, over, corner?, stashed?, docked?}, cx)`: the user let go of a float they dragged or threw; it snapped to `corner` of `over`, slid off the `stashed` edge, or docked on the `docked` side of `over` |
+| `split_resized` | `({tab, split, ratio}, cx)`: the user moved a split (dragged or double-clicked a divider, a resize chord, or Even out splits), one event per split that changed; `split` is the split's `id` in `cx.session:layout`, `ratio` its share now; `cx.layout` calls never fire it |
+| `zoom_changed` | `({tab, zoomed}, cx)`: a tab's zoom turned on or off, whatever did it |
 | `session_ended` | `({session, name, shown}, cx)`: a session went away (closed here, elsewhere or by `tern kill session`, or ended by an `--end-on-success` block that exited 0); when it was the one shown (`shown`), the window already shows the session it showed before |
 | `budget` | `({hook, state, ms?, paused_ms?}, cx)`: one of this plugin's own hooks paused for running over its budget (`state = "paused"`, its budget `ms`, the pause `paused_ms`) or resumed (`state = "resumed"`) |
 | `canvas_action` | `(ev: CanvasAction, cx) -> boolean?`, only for canvases owned by this plugin |

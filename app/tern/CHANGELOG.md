@@ -19,6 +19,8 @@ versions (`src/changelog.rs`).
 
 - `cx.session:layout` leaves and floats name each pane's `kind`, so a plugin walking a tab needs no `cx.session:pane` call per pane
 - Plugins can set a split's exact share in any tab with `cx.layout:set_ratio`, using the split ids `cx.session:layout` now reports
+- Plugins can set a split's exact share in any tab with `cx.layout:set_ratio`, using the split ids `cx.session:layout` now reports
+- The `split_resized` event tells plugins when the user moves a tab's splits (dragging a divider, a resize chord or Even out splits), and `zoom_changed` when a tab's zoom turns on or off
 
 ### Changed
 

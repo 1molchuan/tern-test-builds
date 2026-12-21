@@ -847,17 +847,24 @@ enum HeaderAction {
 }
 
 /// A divider being dragged.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Drag {
 	/// The grip that captured the pointer.
 	grip:    NodeId,
 	/// Split geometry when the press began.
 	divider: Divider,
+	/// The tab whose divider it is.
+	tab:     u64,
+	/// That tab's split ratios when the press began.
+	before:  Vec<(u64, f32)>,
+	/// The splits the drag's own moves changed (the dragged one and those
+	/// beneath that gave way) and the ratio its last move left each at: the
+	/// finish publishes and tells the plugins those still there, not what
+	/// another writer moved meanwhile.
+	moved:   Vec<(u64, f32)>,
 	/// The ratio the pointer moved it to since the last frame, which
 	/// [`tick`] takes.
 	to:      Option<f32>,
-	/// A live resize needs publishing on release.
-	changed: bool,
 }
 
 /// The mounted stage.
@@ -3740,11 +3747,12 @@ fn edges(doc: &mut Document, root: NodeId, at: Option<Rect>) {
 /// adjacent pane mounts and departing ghosts aren't part of this key scope.
 fn sync_dividers(app: &mut Tern, dividers: &[Divider], root: Option<&Node>) {
 	let stage = app.stage.root;
-	if let Some(drag) = &app.stage.drag
-		&& !dividers.iter().any(|d| d.split == drag.divider.split)
+	if let Some(drag) = app
+		.stage
+		.drag
+		.take_if(|drag| !dividers.iter().any(|d| d.split == drag.divider.split))
 	{
-		app.stage.drag = None;
-		app.ui.remove_class(stage, "sizing");
+		drag_finish(app, drag);
 	}
 	let grips = dividers
 		.iter()
@@ -3805,7 +3813,8 @@ impl RetainedComponent for Grip {
 				on:pointercancel={|doc, ev| release_grip(doc, ev)}
 				on:lostpointercapture={|doc, ev| release_grip(doc, ev)}
 				on:dblclick={move |doc, _| super::defer_tracked(doc, move |app| {
-					if move_split(app, split, 0.5) {
+					let floor = floor(app);
+					if app.session.by_hand(|s| s.set_ratio(split, 0.5, floor)) {
 						app.edited();
 					}
 				})}/>
@@ -3914,18 +3923,19 @@ fn drag_start(app: &mut Tern, current: NodeId) {
 		return;
 	};
 	// During a lagged tab switch the old tab can still be on screen.
-	if app
+	let Some(tab) = app
 		.session
 		.tab()
-		.and_then(|tab| tab.root.ratio(d.split))
-		.is_none()
-	{
+		.filter(|tab| tab.root.ratio(d.split).is_some())
+	else {
 		return;
-	}
+	};
+	let (tab, before) = (tab.id, tab.root.ratios());
 	app.ui.add_class(current, "dragging");
 	// `.sizing`: the panes' grid sizes show while it drags (stage.css).
 	app.ui.add_class(app.stage.root, "sizing");
-	app.stage.drag = Some(Drag { grip: current, divider: d, to: None, changed: false });
+	app.stage.drag =
+		Some(Drag { grip: current, divider: d, tab, before, moved: Vec::new(), to: None });
 }
 
 /// Follows the pointer with the dragged divider: notes the ratio for the
@@ -3965,17 +3975,24 @@ fn move_split(app: &mut Tern, split: u64, ratio: f32) -> bool {
 
 /// Moves the dragged divider to the ratio its pointer last asked for.
 fn drag_apply(app: &mut Tern) {
-	let Some((split, ratio)) = app
+	let Some((tab, split, ratio)) = app
 		.stage
 		.drag
 		.as_mut()
-		.and_then(|d| Some((d.divider.split, d.to.take()?)))
+		.and_then(|d| Some((d.tab, d.divider.split, d.to.take()?)))
 	else {
 		return;
 	};
+	let before = app.session.split_ratios(tab);
 	if move_split(app, split, ratio) {
+		let after = app.session.split_ratios(tab);
 		if let Some(drag) = &mut app.stage.drag {
-			drag.changed = true;
+			for (id, ratio) in after {
+				if before.iter().any(|&(was, old)| was == id && old != ratio) {
+					drag.moved.retain(|&(was, _)| was != id);
+					drag.moved.push((id, ratio));
+				}
+			}
 		}
 		app.render_screens();
 	}
@@ -3984,17 +4001,27 @@ fn drag_apply(app: &mut Tern) {
 /// Ends a divider drag (released or canceled) where the pointer last took
 /// it.
 fn drag_end(app: &mut Tern, current: NodeId) {
-	if app.stage.drag.is_none_or(|d| d.grip != current) {
+	if app.stage.drag.as_ref().is_none_or(|d| d.grip != current) {
 		return;
 	}
 	// Still dragging: the last move lands without the arrangement's motion.
 	drag_apply(app);
 	if let Some(drag) = app.stage.drag.take() {
-		app.ui.remove_class(current, "dragging");
-		app.ui.remove_class(app.stage.root, "sizing");
-		if drag.changed {
-			app.edited();
-		}
+		drag_finish(app, drag);
+	}
+}
+
+/// Finishes divider drag `drag`, let go of or its grip gone (a tab switch,
+/// a zoom): publishes and tells the plugins the splits it moved.
+fn drag_finish(app: &mut Tern, drag: Drag) {
+	app.ui.remove_class(drag.grip, "dragging");
+	app.ui.remove_class(app.stage.root, "sizing");
+	let Drag { tab, mut before, moved, .. } = drag;
+	let now = app.session.split_ratios(tab);
+	// A split another writer set after the drag's last move is theirs.
+	before.retain(|(id, _)| moved.iter().any(|m| m.0 == *id && now.contains(m)));
+	if app.session.tell_resized(tab, &before) {
+		app.edited();
 	}
 }
 

@@ -710,9 +710,11 @@ impl scenario::World for World {
 			Self::Zoom => s.toggle_zoom(),
 			Self::Equalize => {
 				let floor = super::stage::floor(app);
-				if let Some(id) = app.session.tab().map(|t| t.id) {
-					app.session.equalize(id, floor);
-				}
+				app.session.by_hand(|s| {
+					if let Some(id) = s.tab().map(|t| t.id) {
+						s.equalize(id, floor);
+					}
+				});
 			},
 			Self::Focus(Step::Dir(d)) => {
 				s.focus_dir(*d);
@@ -721,7 +723,7 @@ impl scenario::World for World {
 			Self::Focus(Step::Prev) => s.focus_cycle(-1),
 			Self::Resize(d) => {
 				let floor = super::stage::floor(app);
-				app.session.resize(*d, floor);
+				app.session.by_hand(|s| s.resize(*d, floor));
 			},
 			Self::Tab(TabOp::New) => s.new_tab(),
 			Self::Tab(TabOp::Next) => s.cycle_tab(1),

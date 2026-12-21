@@ -552,6 +552,9 @@ pub struct PluginState {
 	pub events:          Vec<crate::plugins::Event>,
 	/// The focused pane the last [`crate::plugins::Event::Focus`] named.
 	focus:               Option<u64>,
+	/// The tabs zoomed as the last [`crate::plugins::Event::ZoomChanged`]s
+	/// told.
+	zoomed:              Vec<u64>,
 	/// Bumped whenever a host's plugin catalog changes (the palette's block
 	/// rows and the plugins' style sheets follow).
 	pub version:         u64,
@@ -807,6 +810,7 @@ impl Session {
 				message_answers:       Vec::new(),
 				events:                Vec::new(),
 				focus:                 None,
+				zoomed:                Vec::new(),
 				version:               0,
 				icons:                 Vec::new(),
 				pending_views:         Vec::new(),
@@ -1099,6 +1103,34 @@ impl Session {
 					.events
 					.push(crate::plugins::Event::Focus { pane, tab });
 			}
+		}
+		self.note_zoom();
+	}
+
+	/// Tells the plugins of every tab whose zoom turned on or off since they
+	/// last heard; a tab that closed zoomed sends nothing (`tab_closed` does).
+	fn note_zoom(&mut self) {
+		let Self { tabs, plugin, wakes, .. } = self;
+		let PluginState { zoomed, events, .. } = plugin;
+		let heard = events.len();
+		zoomed.retain(|&id| {
+			let Some(tab) = tabs.iter().find(|t| t.id == id) else {
+				return false;
+			};
+			if !tab.zoomed {
+				events.push(crate::plugins::Event::ZoomChanged { tab: id, zoomed: false });
+			}
+			tab.zoomed
+		});
+		for tab in tabs.iter().filter(|t| t.zoomed) {
+			if !zoomed.contains(&tab.id) {
+				zoomed.push(tab.id);
+				events.push(crate::plugins::Event::ZoomChanged { tab: tab.id, zoomed: true });
+			}
+		}
+		// The plugins hear it in the delivery the session's wake runs.
+		if events.len() > heard {
+			wakes.wake.wake();
 		}
 	}
 
@@ -2956,6 +2988,50 @@ impl Session {
 			tab.root.equalize(floor);
 		}
 		self.touch();
+	}
+
+	/// Tab `id`'s splits and their ratios, taken before the user moves its
+	/// dividers ([`Self::tell_resized`]).
+	pub fn split_ratios(&self, id: u64) -> Vec<(u64, f32)> {
+		self
+			.tab_by_id(id)
+			.map_or_else(Vec::new, |tab| tab.root.ratios())
+	}
+
+	/// Tells the plugins of every split of tab `id` the user's own gesture
+	/// moved off its ratio in `before` (`split_resized`), one event each;
+	/// false when none moved.
+	pub fn tell_resized(&mut self, id: u64, before: &[(u64, f32)]) -> bool {
+		let mut moved = false;
+		for (split, ratio) in self.split_ratios(id) {
+			if before
+				.iter()
+				.any(|&(was, old)| was == split && old != ratio)
+			{
+				moved = true;
+				self
+					.plugin
+					.events
+					.push(crate::plugins::Event::SplitResized { tab: id, split, ratio });
+			}
+		}
+		if moved {
+			self.wakes.wake.wake();
+		}
+		moved
+	}
+
+	/// Runs `gesture`, the user moving the active tab's dividers (a resize
+	/// chord, Even, a divider double-click), and tells the plugins each
+	/// split it moved; false when none moved.
+	pub fn by_hand(&mut self, gesture: impl FnOnce(&mut Self)) -> bool {
+		let Some(id) = self.tab().map(|t| t.id) else {
+			gesture(self);
+			return false;
+		};
+		let before = self.split_ratios(id);
+		gesture(self);
+		self.tell_resized(id, &before)
 	}
 
 	/// Zooms the focused pane to fill its tab, or back (a focused `PiP`

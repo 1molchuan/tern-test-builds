@@ -388,7 +388,7 @@ pub(crate) fn canvas_table(
 /// Something the window's plugins hear about through `tern.on`, pushed by
 /// the session where it happens and handed to them after the render
 /// ([`poll`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Event {
 	/// The focused pane changed (`focus`).
 	Focus {
@@ -481,6 +481,23 @@ pub enum Event {
 		/// Docked into the tree on this side of `over` (no longer floating).
 		docked:  Option<crate::layout::Dir>,
 	},
+	/// The user let go of a tab divider they dragged, or double-clicked it
+	/// back to even (`split_resized`); plugin moves never send it.
+	SplitResized {
+		/// The tab.
+		tab:   u64,
+		/// The split's id, as `cx.session:layout` gives it.
+		split: u64,
+		/// Its first side's share now.
+		ratio: f32,
+	},
+	/// A tab's focused block began or stopped filling it (`zoom_changed`).
+	ZoomChanged {
+		/// The tab.
+		tab:    u64,
+		/// Zoomed now.
+		zoomed: bool,
+	},
 	/// A session went away: closed here or by another window or `tern`
 	/// command, or ended by a block that succeeded (`session_ended`).
 	SessionEnded {
@@ -535,6 +552,8 @@ impl Event {
 			Self::AgentFinished { .. } => "agent_finished",
 			Self::AgentState { .. } => "agent_state",
 			Self::FloatMoved { .. } => "float_moved",
+			Self::SplitResized { .. } => "split_resized",
+			Self::ZoomChanged { .. } => "zoom_changed",
 			Self::SessionEnded { .. } => "session_ended",
 		}
 	}

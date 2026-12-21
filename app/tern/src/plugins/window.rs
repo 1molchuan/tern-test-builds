@@ -54,7 +54,7 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 24] = [
+const EVENTS: [&str; 26] = [
 	"window_start",
 	"locale",
 	"canvas_action",
@@ -76,6 +76,8 @@ const EVENTS: [&str; 24] = [
 	"title",
 	"agent_finished",
 	"float_moved",
+	"split_resized",
+	"zoom_changed",
 	"session_ended",
 	"process_exit",
 	"unload",
@@ -1226,6 +1228,15 @@ fn event_table(lua: &Lua, event: &Event) -> mlua::Result<Table> {
 			t.set("corner", corner.map(super::ops::layout::corner_name))?;
 			t.set("stashed", stashed.map(super::ops::layout::side_name))?;
 			t.set("docked", docked.map(super::ops::layout::dir_name))?;
+		},
+		Event::SplitResized { tab, split, ratio } => {
+			t.set("tab", lua_id(*tab))?;
+			t.set("split", lua_id(*split))?;
+			t.set("ratio", f64::from(*ratio))?;
+		},
+		Event::ZoomChanged { tab, zoomed } => {
+			t.set("tab", lua_id(*tab))?;
+			t.set("zoomed", *zoomed)?;
 		},
 		Event::SessionEnded { session, name, shown } => {
 			t.set("session", lua_id(*session))?;
