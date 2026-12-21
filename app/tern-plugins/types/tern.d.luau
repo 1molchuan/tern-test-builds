@@ -1288,6 +1288,8 @@ export type AgentBlock = {
 	state: "idle" | "working" | "waiting_input" | "exited", last_message: string?,
 	--- Why a queued prompt could not be delivered (for example, omp needs updating).
 	delivery_error: string?,
+	--- The session file of the omp it runs, a path on the pane's host, as `tern inspect --json` lists it.
+	omp_session_file: string?,
 }
 
 --- A chat message; tools retain the TSP call's name, target, status, metadata and text.

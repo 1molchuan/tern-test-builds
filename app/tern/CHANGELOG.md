@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- `cx.agents:list()` names each omp agent's session file as `omp_session_file`, the one `tern inspect --json` lists
+
 ## 1.0.1
 
 ### Breaking Changes
