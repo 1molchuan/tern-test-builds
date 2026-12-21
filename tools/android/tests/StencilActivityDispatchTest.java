@@ -12,25 +12,14 @@ public final class StencilActivityDispatchTest {
 
     private StencilActivityDispatchTest() {}
 
-    /**
-     * A terminal whose input takes no input method asks for raw keys (a visible
-     * password: keyboards commit each key, suggest nothing); otherwise it keeps
-     * plain text, still without suggestions.
-     */
     private static void checkInputTypes() {
-        int raw = StencilActivity.editorInputType(true);
-        int composing = StencilActivity.editorInputType(false);
+        int text = StencilActivity.editorInputType();
         int variation = InputType.TYPE_MASK_VARIATION;
         int suggestions = InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
-        if ((raw & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT
-                || (raw & variation) != InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                || (raw & suggestions) == 0) {
-            throw new AssertionError("Raw keys are not a visible password: " + raw);
-        }
-        if ((composing & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT
-                || (composing & variation) != InputType.TYPE_TEXT_VARIATION_NORMAL
-                || (composing & suggestions) == 0) {
-            throw new AssertionError("Composing input is not plain text: " + composing);
+        if ((text & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT
+                || (text & variation) != InputType.TYPE_TEXT_VARIATION_NORMAL
+                || (text & suggestions) == 0) {
+            throw new AssertionError("Terminal input is not plain text without suggestions: " + text);
         }
     }
 

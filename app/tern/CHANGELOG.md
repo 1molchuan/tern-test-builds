@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- On Android, tapping a terminal opened the system secure keyboard instead of your own keyboard
+
 ## 1.0.1
 
 ### Breaking Changes
