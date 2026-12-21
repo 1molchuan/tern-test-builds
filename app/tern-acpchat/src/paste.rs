@@ -11,6 +11,11 @@
 //! the editor isn't focused — is announced as OSC 5522 packets: `status=OK`,
 //! one `DATA` with `mime=.` listing the MIME types (`text/plain`,
 //! `image/png`, `text/uri-list`), `DONE`, each a one-time password attached.
+//! They arrive as `Input::Clipboard(payload)`. Feed each to [`Paste::feed`]
+//! and send [`PasteStep::Write`] back through `write_raw` to request the
+//! chosen type. [`PasteStep::Attach`] and [`PasteStep::Text`] carry the
+//! pasted content. Before quitting, the app writes [`Paste::stop`]'s bytes
+//! (`CSI ? 5522 l`).
 
 use std::fmt::Write as _;
 
@@ -32,6 +37,7 @@ const EVENT_NAME: &str = "UGFzdGUgZXZlbnQ=";
 pub enum PasteStep {
 	/// Write these bytes to the terminal (`Session::write_raw`).
 	Write(Vec<u8>),
+	/// A pasted image or media file to attach to the composer.
 	Attach(Attachment),
 	/// Pasted text (newlines normalized to `\n`): insert it at the caret.
 	Text(String),
@@ -221,6 +227,27 @@ fn decode_text(encoded: impl AsRef<[u8]>) -> Option<String> {
 	String::from_utf8(bytes).ok()
 }
 
+fn clipboard_path(uri: &str) -> Option<String> {
+	#[cfg(windows)]
+	if let Some(rest) = uri.strip_prefix("file://")
+		&& let Some((host, path)) = rest.split(['?', '#']).next()?.split_once('/')
+		&& !host.is_empty()
+		&& host != "localhost"
+	{
+		let host = stencil_encoding::percent::decode_str(host)?;
+		let path = stencil_encoding::percent::decode_str(path)?;
+		if host.contains(['/', '\\', ':', '@', '?'])
+			|| host == "."
+			|| path.starts_with(['/', '\\'])
+			|| path.is_empty()
+		{
+			return None;
+		}
+		return Some(format!(r"\\{host}\{}", path.replace('/', r"\")));
+	}
+	crate::transcript::local_path(uri)
+}
+
 fn files(list: &str) -> Vec<PasteStep> {
 	let mut steps = Vec::new();
 	let mut rest = Vec::new();
@@ -229,7 +256,7 @@ fn files(list: &str) -> Vec<PasteStep> {
 		.map(str::trim)
 		.filter(|s| !s.is_empty() && !s.starts_with('#'))
 	{
-		let Some(path) = crate::transcript::local_path(uri) else {
+		let Some(path) = clipboard_path(uri) else {
 			rest.push(uri.to_owned());
 			continue;
 		};
@@ -248,6 +275,15 @@ fn files(list: &str) -> Vec<PasteStep> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[cfg(windows)]
+	#[test]
+	fn copied_unc_file_round_trips_through_terns_uri() {
+		let path = std::path::Path::new(r"\\server\share\clip #1.mp4");
+		let uri = stencil_os::path::file_url(path).unwrap();
+		assert_eq!(clipboard_path(&uri).as_deref(), path.to_str());
+		assert_eq!(crate::transcript::local_path(&uri), None);
+	}
 
 	#[test]
 	fn copied_media_prefers_the_file_list_and_preserves_other_entries() {

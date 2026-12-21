@@ -172,6 +172,7 @@ pub struct Attachment {
 }
 
 impl Attachment {
+	/// A transcript chip for an ACP audio block.
 	pub fn of_audio(audio: &acp::AudioContent) -> Self {
 		let name = stencil_filetype::FileType::from_mime(&audio.mime_type)
 			.map_or(audio.mime_type.as_str(), |kind| kind.label());
