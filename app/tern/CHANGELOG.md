@@ -69,6 +69,7 @@ versions (`src/changelog.rs`).
 
 - Tapping the size stepper beside Settings › Appearance › Font or UI font no longer opens the font chooser
 - Thai and Lao words with SARA AM (ำ, ຳ) in terminal output no longer clip the vowel or swallow the spaces after it.
+- Long file names in a pull request’s Files changed tab now shorten instead of covering the review controls in narrow GitHub blocks.
 
 ## 1.0.1
 
