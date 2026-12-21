@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- In the Last command card, Show output and Earlier in this pane could land partway through a long omp chat instead of at the command
+
 ## 1.0.1
 
 ### Breaking Changes
