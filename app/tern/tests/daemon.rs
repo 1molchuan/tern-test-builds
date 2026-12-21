@@ -732,8 +732,10 @@ fn tern_ls_lists_the_blocks_a_session_parks_file_blocks_too_and_not_as_detached(
 	let work = script
 		.new_session("work", &Launch::default())
 		.expect("a session");
+	// A running program, named by its command, that the window parks.
+	let sleeper = Launch { command: Some(String::from("sleep 600")), ..Launch::default() };
 	let shell = script
-		.split(work.block, Axis::Row, &Launch::default())
+		.split(work.block, Axis::Row, &sleeper)
 		.expect("a split")
 		.block;
 	// A pane the daemon runs in no tab and no deck stays detached.
@@ -781,6 +783,10 @@ fn tern_ls_lists_the_blocks_a_session_parks_file_blocks_too_and_not_as_detached(
 	assert_eq!(shown, [work.block]);
 	let detached: Vec<u64> = tree.detached.iter().map(|b| b.id).collect();
 	assert_eq!(detached, [loose], "parked blocks aren't detached");
+	// Parked blocks resolve like any other: a running one by its name,
+	// a file block by its id.
+	assert_eq!(script.resolve("sleep").expect("the parked program"), shell);
+	assert_eq!(script.resolve(&file.to_string()).expect("the parked file"), file);
 	let json = serde_json::to_value(&tree).expect("serializes");
 	let work_json = json["sessions"]
 		.as_array()
