@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- In plan review, the model chip's arrow wrapped under the model's name, and the arrow on Approve sat off center.
+
 ## 1.0.1
 
 ### Breaking Changes

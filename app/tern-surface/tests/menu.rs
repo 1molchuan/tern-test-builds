@@ -291,6 +291,38 @@ fn a_rich_context_menu_keeps_its_rows_and_reports_checks() {
 	]);
 }
 
+/// A trigger's caret sits on its label's line, past its end, inside the
+/// trigger: it doesn't wrap under the label.
+#[test]
+fn a_caret_sits_beside_its_label() {
+	let mut pane = Pane::new();
+	pane.main(&[menu("m", json!({"text": "Claude Opus 4.5", "caret": true, "items": items()}))]);
+	let trigger = pane.trigger("m");
+	let parts = [trigger, pane.child(trigger, "sf-btn-label"), pane.child(trigger, "sf-menu-caret")];
+	let [cell, label, caret] = parts.map(|el| pane.app.ui.rect(el).raw());
+	assert!(caret.x >= label.x + label.w, "past the label: {label:?} {caret:?}");
+	assert!((caret.center().y - label.center().y).abs() < 1.0, "on its line: {label:?} {caret:?}");
+	assert!(
+		label.y >= cell.y && caret.y + caret.h <= cell.y + cell.h,
+		"inside the trigger: {cell:?} {label:?} {caret:?}"
+	);
+}
+
+/// A split's options chevron centers in its cell.
+#[test]
+fn a_split_chevron_centers_in_its_cell() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "b", "k": "buttons", "p": {"variant": "split"}, "c": [
+		{"id": "go", "k": "button", "p": {"text": "Approve", "variant": "primary"}},
+		menu("more", json!({"trigger": "primary", "icon": "chev", "items": items()})),
+	]})]);
+	let trigger = pane.trigger("more");
+	let parts = [trigger, pane.child(trigger, "ico")];
+	let [cell, icon] = parts.map(|el| pane.app.ui.rect(el).raw());
+	assert!((icon.center().x - cell.center().x).abs() < 0.5, "centered: {cell:?} {icon:?}");
+	assert!((icon.center().y - cell.center().y).abs() < 0.5, "centered: {cell:?} {icon:?}");
+}
+
 #[test]
 fn copy_on_a_list_row_copies_its_label_and_detail() {
 	let mut pane = Pane::new();

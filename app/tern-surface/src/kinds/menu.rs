@@ -398,6 +398,8 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let id = node.id().to_owned();
 	if pass.first {
 		let trigger = cx.ui.create(Tag::Button);
+		// Drawn as the `button` kind is: the walk names only the menu node.
+		cx.ui.add_class(trigger, "sf-button");
 		cx.ui.add_class(trigger, "sf-menu-trigger");
 		cx.ui.append(root, trigger);
 		cx.ui.set_attr(trigger, "aria-haspopup", "menu");
