@@ -166,6 +166,13 @@
 		padding: 6px 0;
 		user-select: text;
 		-webkit-user-select: text;
+		/* where main and layer share a host (a screen surface's pane cover): main's own z-indexes
+		   (code heads, doc text) stay inside it, under the layer's dialogs */
+		isolation: isolate;
+	}
+	/* an inline surface's main is one block among the pane's blocks, which share their z-indexes */
+	.tv-block > .sf-main {
+		isolation: auto;
 	}
 	/* main filling its first window a few blocks a frame (view.rs `Filling`): laid out, measured,
 	   unseen until the window is whole, then faded in */

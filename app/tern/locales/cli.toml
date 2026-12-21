@@ -9270,6 +9270,9 @@ vi = "quá thời gian tải kho lưu trữ git"
 zh-Hans = "加载 Git 仓库超时"
 zh-Hant = "載入 Git 儲存庫逾時"
 
+[cli.plugins_cx_layout.cells_must_be_a_finite_number]
+en = "cells must be a finite number"
+
 [cli.plugins_cx_layout.could_not_start]
 en = "could not start {value_1}"
 ar = "تعذّر تشغيل {value_1}"

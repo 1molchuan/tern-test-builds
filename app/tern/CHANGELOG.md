@@ -15,7 +15,85 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Tern uses less memory, especially in idle windows, long lists and text-heavy views, and lays out text and lists faster
 - SQLite: Find and Replace All are much faster on large tables, most of all sorted ones
+
+### Fixed
+
+- On touch screens, tapping Latest right after flicking up through a chat or terminal kept scrolling up instead of going back to the newest output
+- PLY models with 16-bit vertex colors, such as LAS scans converted with PDAL, showed their colors blown out, mostly to white
+- Undoing many large pastes in the editor no longer keeps all their text in memory past the undo history's limit
+- A program Tern resumes in a zsh tab after a restart, such as omp, no longer fails for lack of a terminal when powerlevel10k's instant prompt is on
+- Command lenses for `jj log`, `jj status` and `jj diff --git` no longer fall back to raw output when `jj` pages through `less` (its default) or `delta` (needs `jj` 0.41 or later)
+- Tern no longer crashes, and keeps crashing on every launch, when a GitHub block shows a description or comment with an issue reference such as `#12` following Chinese, Japanese or other non-Latin text
+- Word documents could drop ruby-annotated CJK text, and Word, ODT, and EPUB documents could show literal asterisks around bold and italic CJK punctuation
+- Esc now cancels a drag or closes the widget editor without sending the key to the agent or terminal behind it
+- Tern no longer reopens an empty first window beside your other windows at launch after its last block closed
+- Thai and Lao words with SARA AM (ำ, ຳ) in terminal output no longer clip the vowel or swallow the spaces after it
+- Long file names in a pull request’s Files changed tab now shorten instead of covering the review controls in narrow GitHub blocks
+- Tern no longer crashes when a pull request's Conversation tab shows two mentions from the same second, or its Checks tab lists a workflow's job more than once
+- Parked pane cards no longer overlap the widget bar at the bottom of the window
+- The auto-hidden sidebar no longer covers the bottom widget bar or opens when you point at its left edge
+- A split pane's drag grip no longer flickers between the bar and the dotted handle under a resting pointer, or takes clicks meant for the terminal's first line
+- Return did nothing in the close confirmation of a browser block or a block playing video or audio, and Esc could switch to another tab
+- A usage widget disappeared from the widget bar when omp answered without usage for its provider, as when its auth broker was out of reach; it now keeps the last reading, dimmed, for up to a day
+- The OpenCode Go usage widget now shows the OpenCode logo in the widget bar and its card
+- Reconnecting to an image-heavy workspace could repeatedly disconnect on a slow link before the transcript images finished loading
+- Clicking a quoted file path with spaces in terminal output could open only part of the path or fail to open the file
+- Editor hover tooltips could appear behind a floating file card, hiding the documentation
+- PDFs using non-embedded CJK fonts or legacy CJK encodings could show blank text or misaligned Latin letter spacing
+
+#### omp & agent chats
+
+- Picking another session while one was still loading could leave the wrong conversation on screen or send your next message to the session picked first
+- Antigravity chats showed messages to subagents, stopped subagents and MCP calls as raw tool names and arguments
+- Antigravity subagents showed as cancelled when the main agent closed them after they finished, and as done when a cancelled turn stopped them first
+- Antigravity chats started on the default model when agy's settings or `--model` named one the way older agy versions did, such as Gemini 4 Neon (XHigh)
+- A prompt given at launch, such as with `agy -i`, could run before the model, thinking level or mode chosen with it took effect
+- In plan review, the model chip's arrow wrapped under the model's name, and the arrow on Approve sat off center
+- Text, figures and code after an SVG stay visible when the agent leaves out the drawing's closing Markdown fence
+- Long provider names in the `/model` picker, such as MiniMax Token Plan (International), ran past the provider list into the models beside it instead of ending in an ellipsis
+- In the Last command card, Show output and Earlier in this pane could land partway through a long omp chat instead of at the command
+- ACP chats could stop answering when an agent or its tools tried to read from or configure the pane's terminal
+- Claude Code chats show how much of the 5-hour and weekly limits is used, instead of 5h N/A and 7d N/A until a limit is nearly reached
+
+#### Tabs
+
+- A disconnected host with a long name no longer pushes its Retry button out of the vertical tab list, where it covered and blurred a browser block beside the sidebar
+
+#### Carly
+
+- Carly chat bubbles, Carly's avatar and pill glow, and the Fix it toast action lost their colors (making outgoing messages white-on-white in light mode)
+
+#### macOS
+
+- Existing terminals keep access to external drives when another device updates Tern on this Mac
+
+#### Windows
+
+- ACP agent chats (Antigravity, Claude, Codex, Copilot) now resume after Tern restarts or updates instead of dying or garbling the PowerShell pane they ran in
+
+#### Linux
+
+- After its first launch, an update or a graphics driver update, Tern kept memory it no longer used until it restarted: tens of megabytes, or hundreds with OpenGL
+- Launching Tern from a launcher pinned to the GNOME dock no longer shows its window on a second Tern icon
+
+#### iOS & Android
+
+- Tapping the size stepper beside Settings › Appearance › Font or UI font no longer opens the font chooser
+- Turning a phone sideways while viewing an image, diagram or 3D model no longer blanks the picture and scrambles the viewer's bars
+
+#### Plugins
+
+- After a timeout, the Rust and Python SDKs could report cached images from an earlier query instead of the ones you asked about
+- Long lists in plugins could show blank rows when you jumped to the top and scrolled straight back to the end
+- A plugin's screen drew parts of its content (a document's text, a code block's header) over a dialog opened above it and took its clicks
+- `cx.layout:resize` moves a divider by the cells asked in nested splits, and repeated calls in one turn add up instead of drifting
+- An item dragged out of a scrolling list in a plugin or program view no longer disappears at the list's edge: it follows the pointer over the lists beside it
+- Escape now closes a plugin's popover, menu or modal mount while a terminal has focus, instead of reaching the shell
+- Files › Open With shows a plugin opener's own icon instead of a puzzle piece
+- A window plugin's `tern.timer` started from a key, command, palette or link handler did not fire until something else happened in the window
+- A plugin's document showed pictures as their alt text and `<img>` tags as text, and its pictures could not be opened large
 
 ## 1.0.1
 
