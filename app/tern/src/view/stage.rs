@@ -4610,7 +4610,12 @@ pub fn focus_grid(app: &mut Tern) {
 				grid.focus(doc);
 			}
 		});
-	} else if ui.focused().is_some_and(|f| ui.has_class(f, "tv-input")) {
+	} else if ui.focused().is_some_and(|f| {
+		// A click in a browser page focuses its block, not an element: one
+		// left in another block would take the keys back when a dialog
+		// over the page closes.
+		ui.has_class(f, "tv-input") || ui.closest(f, ".tn-pane").is_some_and(|p| Some(p) != mine)
+	}) {
 		ui.blur();
 	}
 }
