@@ -358,6 +358,33 @@ def test_blobs_are_sent_once_and_queried(connected: Session, term: Term) -> None
     assert term.messages()[0].body == {"q": "blobs", "ids": [first, "00"]}
 
 
+def test_late_blob_replies_cannot_answer_the_next_query(connected: Session, term: Term) -> None:
+    assert connected.blobs(["a"], timeout=0) == []
+    term.send(b'x\x1b_tsp;r;{"r":"blobs","have":["a"]}\x1b\\')
+    assert connected.blobs(["b"], timeout=0.05) == []
+    assert connected.poll(0) == Key("x", "x")
+    term.send(b'\x1b_tsp;r;{"r":"blobs","have":[]}\x1b\\\x1b_tsp;r;{"r":"blobs","have":["c"]}\x1b\\')
+    assert connected.blobs(["c"]) == ["c"]
+
+
+@pytest.mark.parametrize("reply_first", [False, True])
+def test_blob_query_from_a_handler_keeps_both_replies_in_order(
+    connected: Session, term: Term, reply_first: bool
+) -> None:
+    inner: list[str] = []
+
+    def clicked(_: ActionEvent) -> None:
+        term.send(b'\x1b_tsp;r;{"r":"blobs","have":["inner"]}\x1b\\')
+        inner.extend(connected.blobs(["inner"]))
+
+    connected.open().render(ui.html.button("Go", key="go", on_click=clicked))
+    click = b'\x1b_tsp;e;{"ev":"action","sf":"s1","id":"main.go","act":"click"}\x1b\\'
+    reply = b'\x1b_tsp;r;{"r":"blobs","have":["outer"]}\x1b\\'
+    term.send(reply + click if reply_first else click + reply)
+    assert connected.blobs(["outer"]) == ["outer"]
+    assert inner == ["inner"]
+
+
 def test_large_frames_are_chunked_at_the_negotiated_limit(term: Term) -> None:
     term.reply(apc=64)
     s = session_mod.start(term.in_r, term.out_w, app="demo")

@@ -166,6 +166,29 @@ fn text_view(text: &str) -> View {
 }
 
 #[test]
+fn a_late_blob_reply_cannot_answer_the_next_query() {
+	let (mut session, pipes) = connected::<()>(2);
+	assert!(matches!(session.blobs(vec!["a".into()]), Err(Error::Timeout(_))));
+	pipes.borrow_mut().input.push_back(
+		b"x\x1b_tsp;r;{\"r\":\"blobs\",\"have\":[\"a\"]}\x1b\\\x1b_tsp;r;{\"r\":\"blobs\",\"have\":[\"b\"]}\x1b\\".to_vec(),
+	);
+	assert_eq!(session.blobs(vec!["b".into()]).unwrap(), ["b"]);
+	assert!(matches!(session.next(Some(Duration::ZERO)).unwrap(), Some(Input::Key(k)) if k.is("x")));
+}
+
+#[test]
+fn a_failed_blob_query_write_does_not_consume_a_reply() {
+	let (mut session, pipes) = connected::<()>(2);
+	pipes.borrow_mut().fail.push_back(b"\x1b_tsp;q;".to_vec());
+	assert!(matches!(session.blobs(vec!["a".into()]), Err(Error::Io(_))));
+	pipes
+		.borrow_mut()
+		.input
+		.push_back(b"\x1b_tsp;r;{\"r\":\"blobs\",\"have\":[\"b\"]}\x1b\\".to_vec());
+	assert_eq!(session.blobs(vec!["b".into()]).unwrap(), ["b"]);
+}
+
+#[test]
 fn a_wake_ends_an_unbounded_wait() {
 	let (mut term, _pipes) = terminal(vec![hello(4), DA1.to_vec()]);
 	term.waker = Some(Waker::new().expect("waker"));

@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- After a timeout, the Rust and Python SDKs could report cached images from an earlier query instead of the ones you asked about
+
 ## 1.0.1
 
 ### Breaking Changes

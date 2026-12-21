@@ -455,8 +455,10 @@ pub struct Session<M = ()> {
 	next_id:  u32,
 	/// Inputs ready for [`Session::next`].
 	inbox:    VecDeque<Input<M>>,
-	/// Replies not yet claimed.
-	replies:  VecDeque<Reply>,
+	/// Blob queries still owed an answer, including timed-out ones.
+	due:      usize,
+	/// The last outstanding blob query's answer.
+	have:     Option<Vec<String>>,
 	/// Blob ids sent this session.
 	blobs:    HashSet<String>,
 	/// The input modes enabled: bracketed paste, kitty keys.
@@ -619,7 +621,8 @@ impl<M> Session<M> {
 			surfaces: Vec::new(),
 			next_id: 1,
 			inbox: VecDeque::new(),
-			replies: VecDeque::new(),
+			due: 0,
+			have: None,
 			blobs: HashSet::new(),
 			modes: (false, false),
 			last_in: Instant::now(),
@@ -943,15 +946,14 @@ impl<M> Session<M> {
 	/// [`Error::Timeout`] without a reply in 2 s, or I/O.
 	pub fn blobs(&mut self, ids: Vec<String>) -> Result<Vec<String>, Error> {
 		self.out.send(&Message::Query(Query::Blobs { ids }))?;
+		// A write failure owes no reply. A timeout does: replies have no
+		// query id, so the next query must wait past any late ones.
+		self.due += 1;
+		self.have = None;
 		let deadline = Instant::now() + QUERY_TIMEOUT;
 		loop {
-			if let Some(at) = self
-				.replies
-				.iter()
-				.position(|r| matches!(r, Reply::Blobs(_)))
-				&& let Some(Reply::Blobs(reply)) = self.replies.remove(at)
-			{
-				return Ok(reply.have);
+			if let Some(have) = self.have.take() {
+				return Ok(have);
 			}
 			let left = deadline.saturating_duration_since(Instant::now());
 			if left.is_zero() {
@@ -1061,7 +1063,14 @@ impl<M> Session<M> {
 			},
 			Item::Reply(reply) => {
 				self.record_in("r", reply.raw().clone());
-				self.replies.push_back(reply);
+				if let Reply::Blobs(reply) = reply
+					&& self.due > 0
+				{
+					self.due -= 1;
+					if self.due == 0 {
+						self.have = Some(reply.have);
+					}
+				}
 			},
 			Item::Event(event) => {
 				self.record_in("e", event.raw().clone());
