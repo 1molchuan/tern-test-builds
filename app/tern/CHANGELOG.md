@@ -86,6 +86,9 @@ versions (`src/changelog.rs`).
 - Escape now closes a plugin's popover, menu or modal mount while a terminal has focus, instead of reaching the shell
 - Files › Open With shows a plugin opener's own icon instead of a puzzle piece
 - A window plugin's `tern.timer` started from a key, command, palette or link handler did not fire until something else happened in the window
+### Changed
+
+- Tern uses less memory, especially in idle windows, long lists and text-heavy views, and lays out text and lists faster
 
 ## 1.0.1
 
