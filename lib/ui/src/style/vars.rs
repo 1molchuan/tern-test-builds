@@ -108,6 +108,12 @@ pub struct Vars {
 	/// superset: a bit may remain set if a delta entry is later removed, and
 	/// clears when `delta` is empty or flattened).
 	delta_bits: u64,
+	/// The map as it would be had no confined rule
+	/// ([`super::sheet::Rule::confined`]) declared a custom property, on the
+	/// element or an ancestor; `None`: none did, so it is this map. A `url()`
+	/// that a `var()` declaration resolves to under this map applies only if
+	/// it resolves to it under that one too ([`super::sheet::adds_no_url`]).
+	trusted:    Option<Rc<Self>>,
 }
 
 impl Vars {
@@ -130,6 +136,17 @@ impl Vars {
 	#[inline]
 	pub(super) fn base_key(&self) -> (usize, u64) {
 		(Rc::as_ptr(&self.base).addr(), self.delta_bits)
+	}
+
+	/// The map without what confined rules declared, when one declared a
+	/// custom property in scope; `None`: none did, so it is this map.
+	pub(crate) const fn trusted(&self) -> Option<&Rc<Self>> {
+		self.trusted.as_ref()
+	}
+
+	/// Sets `trusted` as the map without what confined rules declared.
+	pub(super) fn set_trusted(&mut self, trusted: Rc<Self>) {
+		self.trusted = Some(trusted);
 	}
 
 	/// How many names are in scope.
@@ -374,7 +391,13 @@ impl Vars {
 				return None;
 			}
 		}
-		Some(Self { base: Rc::clone(base), delta, len: self.len, delta_bits })
+		Some(Self {
+			base: Rc::clone(base),
+			delta,
+			len: self.len,
+			delta_bits,
+			trusted: self.trusted.clone(),
+		})
 	}
 
 	/// Folds `delta` into a base of this map's own.
@@ -421,6 +444,7 @@ impl FromIterator<(Rc<str>, Rc<str>)> for Vars {
 			base:       Rc::new(base),
 			delta:      Table::default(),
 			delta_bits: 0,
+			trusted:    None,
 		}
 	}
 }
