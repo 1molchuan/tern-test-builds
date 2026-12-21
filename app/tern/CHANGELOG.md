@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Esc now cancels a drag or closes the widget editor without sending the key to the agent or terminal behind it
+
 ## 1.0.1
 
 ### Breaking Changes
