@@ -7,6 +7,7 @@ use jiff::Timestamp;
 use serde_json::Value;
 use stencil_acp::{
 	acp,
+	catalog::Source,
 	ext::{self, legacy},
 };
 
@@ -154,7 +155,8 @@ pub(super) fn saved_model(
 	if let Some((id, value, current)) = config_pick(config, &Model, saved) {
 		return (!current).then_some((overlay::ModelChoice::Config(id, value), None));
 	}
-	let old = legacy.and_then(|models| legacy_find(models, saved));
+	let old =
+		legacy.and_then(|models| legacy_find(models, saved).or_else(|| spelled(models, saved)));
 	let label = old.map_or(saved, |m| m.name.as_str());
 	if let Some((name, level)) = label
 		.strip_suffix(')')
@@ -172,41 +174,37 @@ pub(super) fn saved_model(
 }
 
 /// The legacy model matching `model` by id, else by name
-/// (case-insensitively), else by the id its name spells: Antigravity keeps
-/// accepting names it has since shortened (`Gemini 4 Neon (XHigh)`, now
-/// `Gemini Neon (XHigh)`), which its settings and `--model` may still hold.
+/// (case-insensitively).
 pub(super) fn legacy_find<'a>(
 	models: &'a legacy::Models,
 	model: &str,
 ) -> Option<&'a legacy::Model> {
-	models
-		.available
-		.iter()
-		.find(|m| m.id == model)
-		.or_else(|| {
-			models
-				.available
-				.iter()
-				.find(|m| m.name.eq_ignore_ascii_case(model))
-		})
-		.or_else(|| {
-			let slug = slug(model);
-			models.available.iter().find(|m| m.id == slug)
-		})
+	models.available.iter().find(|m| m.id == model).or_else(|| {
+		models
+			.available
+			.iter()
+			.find(|m| m.name.eq_ignore_ascii_case(model))
+	})
 }
 
-/// `name` as a model id spells it: lowercase ASCII letters and digits, other
-/// runs a single `-` (`Gemini 4 Neon (XHigh)` → `gemini-4-neon-xhigh`).
-fn slug(name: &str) -> String {
-	let mut out = String::with_capacity(name.len());
+/// Antigravity's legacy model whose id `name` spells: lowercase ASCII
+/// letters and digits, other runs a single `-`. agy keeps accepting names it
+/// has since shortened (`Gemini 4 Neon (XHigh)` spells `gemini-4-neon-xhigh`,
+/// now `Gemini Neon (XHigh)`), which its settings and `--model` may still
+/// hold. Other agents' ids aren't spelled from their names.
+fn spelled<'a>(models: &'a legacy::Models, name: &str) -> Option<&'a legacy::Model> {
+	let mut id = String::with_capacity(name.len());
 	for c in name.chars() {
 		if c.is_ascii_alphanumeric() {
-			out.push(c.to_ascii_lowercase());
-		} else if !out.is_empty() && !out.ends_with('-') {
-			out.push('-');
+			id.push(c.to_ascii_lowercase());
+		} else if !id.is_empty() && !id.ends_with('-') {
+			id.push('-');
 		}
 	}
-	out.trim_end_matches('-').to_owned()
+	if id.ends_with('-') {
+		id.pop();
+	}
+	models.available.iter().find(|m| m.id == id)
 }
 
 impl App {
@@ -333,6 +331,18 @@ impl App {
 	pub(super) fn opening_session(&self) -> bool {
 		self.requests.in_flight(|p| {
 			matches!(p, Pending::New(..) | Pending::Fork | Pending::Load(_) | Pending::Resume(_))
+		})
+	}
+
+	/// Whether a model, thinking level, mode or option the chat set is still
+	/// unanswered: a prompt sent now could run without it (the saved model's
+	/// thinking level only goes out once the model is set).
+	pub(super) fn settling(&self) -> bool {
+		self.requests.in_flight(|p| {
+			matches!(
+				p,
+				Pending::SetConfig { .. } | Pending::SetLegacyModel { .. } | Pending::SetMode(_)
+			)
 		})
 	}
 
@@ -651,9 +661,11 @@ impl App {
 	}
 
 	/// `--model`: the model option's value matching `model` by id, else by
-	/// name (case-insensitively), else the legacy model list's.
+	/// name (case-insensitively), else the legacy model list's (for
+	/// Antigravity, also the one whose id the name spells).
 	pub(super) fn apply_model(&mut self, model: &str) {
 		let config = &self.transcript.session.config;
+		let agy = self.launch.agent.id == "agy" && self.launch.agent.source == Source::BuiltIn;
 		match config_pick(config, &acp::SessionConfigOptionCategory::Model, model) {
 			Some((_, _, true)) => {},
 			Some((id, value, false)) => {
@@ -661,12 +673,11 @@ impl App {
 			},
 			// A model only the legacy list has: Antigravity lists each model's
 			// thinking levels there as models of their own.
-			None => match self
-				.session
-				.legacy
-				.as_ref()
-				.and_then(|m| legacy_find(m, model).map(|hit| (hit.id.clone(), hit.id == m.current)))
-			{
+			None => match self.session.legacy.as_ref().and_then(|m| {
+				legacy_find(m, model)
+					.or_else(|| if agy { spelled(m, model) } else { None })
+					.map(|hit| (hit.id.clone(), hit.id == m.current))
+			}) {
 				Some((_, true)) => {},
 				Some((id, false)) => self.set_legacy_model(id, None),
 				None => {

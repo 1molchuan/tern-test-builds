@@ -205,7 +205,10 @@ impl App {
 				if let Some(modes) = &mut self.session.modes {
 					modes.current_mode_id = mode;
 				}
+				self.drain_queue(ui);
 			},
+			// A prompt held for the model goes once its thinking level, sent
+			// now, is answered too.
 			Pending::SetConfig { effort } => {
 				if let Ok(r) = serde_json::from_value::<acp::SetSessionConfigOptionResponse>(result) {
 					self.transcript.session.config = r.config_options;
@@ -213,6 +216,7 @@ impl App {
 				if let Some(effort) = effort {
 					self.apply_effort(&effort.0);
 				}
+				self.drain_queue(ui);
 			},
 			Pending::Steer => self.steered(ui, SteerOutcome::parse(&result)),
 			Pending::Delete(id) => {
@@ -237,6 +241,7 @@ impl App {
 				if let Some(effort) = effort {
 					self.apply_effort(&effort.0);
 				}
+				self.drain_queue(ui);
 			},
 		}
 	}
@@ -321,8 +326,9 @@ impl App {
 					vec![CardAction::Restart],
 				);
 			},
-			Pending::SetMode(_) | Pending::SetConfig { .. } => {
+			Pending::SetMode(_) | Pending::SetConfig { .. } | Pending::SetLegacyModel { .. } => {
 				self.transcript.notice(Tone::Error, err.message);
+				self.drain_queue(ui);
 			},
 			Pending::Steer => {
 				tracing::debug!(code = err.code, message = %err.message, "a steer was refused");
@@ -343,9 +349,6 @@ impl App {
 						error = err.message.as_str()
 					),
 				);
-			},
-			Pending::SetLegacyModel { .. } => {
-				self.transcript.notice(Tone::Error, err.message);
 			},
 		}
 	}
@@ -375,6 +378,9 @@ impl App {
 				Feed::Failed(stencil_i18n::tr!("app_answers.cancelled").into_owned()),
 			),
 			Pending::Steer => self.steered(ui, None),
+			Pending::SetMode(_) | Pending::SetConfig { .. } | Pending::SetLegacyModel { .. } => {
+				self.drain_queue(ui);
+			},
 			// The sign-in sheet's spinner stops; it stays for another try.
 			Pending::Authenticate => self.overlays.feed(
 				auth::KEY,
