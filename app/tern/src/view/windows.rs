@@ -127,6 +127,24 @@ struct Registry {
 	/// The window that carries the Stencil account, the updater and the
 	/// tool managers, once one does ([`Registry::inherits`]).
 	carrier:    Option<u64>,
+	/// What the carrier left under way as it closed, for the window that
+	/// takes over ([`leave_pending`]).
+	#[cfg(desktop)]
+	pending:    Pending,
+}
+
+/// What the window carrying the updater and the tool managers still did
+/// for its user as it closed: the window that takes over starts them
+/// afresh, and has them go on with it.
+#[cfg(desktop)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Pending {
+	/// The updater kept asking for a build whose patch a check found
+	/// pending ([`super::update::following`]).
+	update: bool,
+	/// The tool managers holding a Check for updates as still standing
+	/// ([`super::managed::asked`]).
+	tools:  [bool; crate::managed::COUNT],
 }
 
 /// The process-wide settings ([`sync_global`]), each `None` until a window
@@ -305,8 +323,10 @@ impl Drop for Slot {
 					r.quick.closing = false;
 				}
 				let mut takeover: Vec<stencil_thread::Wake> = Vec::new();
-				// The window after it takes the account and the updater over.
-				if r.carrier == Some(id) {
+				// The window after it takes the account and the updater over:
+				// the first still open, even when the one woken before it
+				// closed before it did.
+				if r.orphaned() {
 					takeover.extend(r.holder().and_then(|slot| r.wake_of(slot)));
 				}
 				// The window after it takes the global hotkeys over.
@@ -417,14 +437,19 @@ impl Registry {
 			self.carrier.get_or_insert(slot);
 			return false;
 		}
-		let orphaned = self
-			.carrier
-			.is_some_and(|carrier| !self.open.iter().any(|(open, _)| *open == carrier));
-		let heir = orphaned && self.holder() == Some(slot);
+		let heir = self.orphaned() && self.holder() == Some(slot);
 		if heir {
 			self.carrier = Some(slot);
 		}
 		heir
+	}
+
+	/// Whether the window that carried the Stencil account and the updater
+	/// closed and no window took them over yet.
+	fn orphaned(&self) -> bool {
+		self
+			.carrier
+			.is_some_and(|carrier| !self.open.iter().any(|(open, _)| *open == carrier))
 	}
 
 	/// The window a pane the quick terminal hands over opens in: the one
@@ -485,18 +510,53 @@ fn slot_of(app: &Tern) -> Option<u64> {
 /// Has window `app` carry the Stencil account, the updater and the tool
 /// managers once the window that did closed while this one stayed open:
 /// else the process would check for no update until Tern starts again.
+/// They start afresh, and go on with what that window left under way
+/// ([`leave_pending`]).
 #[cfg(desktop)]
 fn inherit(app: &mut Tern) {
+	inherit_with(app, |app, pending| {
+		super::account::launch(app);
+		super::managed::launch(app);
+		carry(app);
+		if pending.update {
+			super::update::resume(app);
+		}
+		super::managed::resume(app, pending.tools);
+	});
+}
+
+/// [`inherit`], starting what the window carries with `carry`, given what
+/// the window before it left under way.
+#[cfg(desktop)]
+fn inherit_with(app: &mut Tern, carry: impl FnOnce(&mut Tern, Pending)) {
 	let Some(slot) = slot_of(app) else {
 		return;
 	};
 	let carries = super::account::applies(app);
-	if !REGISTRY.with_borrow_mut(|r| r.inherits(slot, carries)) {
-		return;
+	let pending = REGISTRY.with_borrow_mut(|r| {
+		r.inherits(slot, carries)
+			.then(|| std::mem::take(&mut r.pending))
+	});
+	if let Some(pending) = pending {
+		carry(app, pending);
 	}
-	super::account::launch(app);
-	super::managed::launch(app);
-	carry(app);
+}
+
+/// Window `app`, closing while another stays open, leaves what its updater
+/// and tool managers still did for its user to the window that takes over
+/// from it ([`inherit`]), when it carries them.
+#[cfg(desktop)]
+fn leave_pending(app: &Tern) {
+	let Some(slot) = slot_of(app) else {
+		return;
+	};
+	let pending =
+		Pending { update: super::update::following(app), tools: super::managed::asked(app) };
+	REGISTRY.with_borrow_mut(|r| {
+		if r.carrier == Some(slot) {
+			r.pending = pending;
+		}
+	});
 }
 
 /// Starts what one window of the process carries, in window `app`, which
@@ -1060,6 +1120,10 @@ pub fn close(app: &mut Tern) {
 	#[cfg(desktop)]
 	if !ends {
 		leave_daemon(app);
+	}
+	#[cfg(desktop)]
+	if !last {
+		leave_pending(app);
 	}
 	// The quick terminal goes with the last other window, keeping its
 	// sessions: its window would keep the app running.
@@ -1626,6 +1690,59 @@ mod tests {
 		let mut headless = Registry::default();
 		headless.open.push((1, wake()));
 		assert!(!headless.inherits(1, false));
+	}
+
+	/// The path from the carrier closing to another window carrying on: the
+	/// close wakes the window that takes over, and its next sync starts
+	/// what it carries, once, with what the carrier left under way.
+	#[cfg(desktop)]
+	#[test]
+	fn closing_the_carrier_wakes_the_window_that_takes_over_its_work() {
+		use std::sync::{
+			Arc,
+			atomic::{AtomicUsize, Ordering},
+		};
+		let open = || {
+			let session = crate::session::Session::new(
+				crate::settings::Settings::default(),
+				std::env::temp_dir(),
+				true,
+			);
+			let mut app = Tern::new(session);
+			let woken = Arc::new(AtomicUsize::new(0));
+			let count = woken.clone();
+			attach(
+				&mut app,
+				stencil_thread::Wake::new(move || {
+					count.fetch_add(1, Ordering::SeqCst);
+				}),
+			);
+			(app, woken)
+		};
+		let (first, _) = open();
+		let (second, second_woken) = open();
+		let (mut third, third_woken) = open();
+		// The first window carries them, and closes with a check of its
+		// user's still under way.
+		let left = Pending { update: true, tools: [false, true, false] };
+		REGISTRY.with_borrow_mut(|r| {
+			r.carrier = slot_of(&first);
+			r.pending = left;
+		});
+		drop(first);
+		assert_eq!(
+			(second_woken.load(Ordering::SeqCst), third_woken.load(Ordering::SeqCst)),
+			(1, 0),
+			"the first window left open is woken, with no other wake"
+		);
+		// It closes before it took over: the next one is woken instead.
+		drop(second);
+		assert_eq!(third_woken.load(Ordering::SeqCst), 1);
+		let mut carried = Vec::new();
+		inherit_with(&mut third, |_, pending| carried.push(pending));
+		inherit_with(&mut third, |_, pending| carried.push(pending));
+		assert_eq!(carried, [left], "it starts them once, going on with the check");
+		assert_eq!(REGISTRY.with_borrow(|r| r.carrier), slot_of(&third));
 	}
 
 	/// Opening, closing and opening a window again gives the new one the
