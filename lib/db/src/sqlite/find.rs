@@ -4,10 +4,10 @@
 //! A [`Search`] names the query, the row values searched and where to
 //! start; [`runs`] gives its cells in order from there, wrapping once. On
 //! the engine's side ([`find_next`]) a run is read row by row
-//! ([`each_match`]): by one statement forward, and back in parts from its
-//! end, each twice as long as the one before. Rows a grid hasn't loaded
-//! are searched too, the query does not run again for every page, and
-//! cells are matched with a [`Matcher`] in the dialect SQL `REGEXP` runs.
+//! ([`each_match`]), in parts from the end the search starts at, each
+//! twice as long as the one before. Rows a grid hasn't loaded are searched
+//! too, the query does not run again for every page, and cells are matched
+//! with a [`Matcher`] in the dialect SQL `REGEXP` runs.
 
 use std::ops::Range;
 #[cfg(native)]
@@ -22,8 +22,8 @@ use crate::sqlite::{
 	regex::{Flags, Regex},
 };
 
-/// Rows a search back reads first, nearest its start; each later read is
-/// twice as long as the one before.
+/// Rows a search reads first, nearest its start; each later read is twice
+/// as long as the one before.
 #[cfg(native)]
 const FIRST_READ_ROWS: usize = 2000;
 
@@ -190,15 +190,15 @@ pub fn searchable<'a>(
 /// Hands `visit` each match among `cells`, lowest first, until it breaks.
 ///
 /// `cells` are cell numbers ([`runs`]), read by one statement, a row at a
-/// time. `visit` gets the match's place (row, row value), its row's values
-/// and its text.
+/// time. `visit` gets the match's cell number, its place (row, row value),
+/// its row's values and its text.
 #[cfg(native)]
 pub fn each_match(
 	conn: &Conn,
 	search: &Search,
 	matcher: &Matcher,
 	cells: Range<usize>,
-	mut visit: impl FnMut((usize, usize), &[Value], &str) -> ControlFlow<()>,
+	mut visit: impl FnMut(usize, (usize, usize), &[Value], &str) -> ControlFlow<()>,
 ) -> crate::sqlite::Result<()> {
 	if cells.is_empty() {
 		return Ok(());
@@ -209,10 +209,11 @@ pub fn each_match(
 	let mut row = rows.start;
 	conn.fetch_each(&search.sql, rows.start as u64, rows.len() as u64, encoding, &mut |values| {
 		for (i, &col) in search.cols.iter().enumerate() {
-			if cells.contains(&(row * width + i))
+			let cell = row * width + i;
+			if cells.contains(&cell)
 				&& let Some(text) = values.get(col).and_then(|v| searchable(v, encoding))
 				&& matcher.matches(&text)
-				&& visit((row, col), &values, &text).is_break()
+				&& visit(cell, (row, col), &values, &text).is_break()
 			{
 				return ControlFlow::Break(());
 			}
@@ -242,7 +243,11 @@ pub fn find_next(
 	Ok(None)
 }
 
-/// The first match among `cells`: one read, stopped at the match.
+/// The first match among `cells`.
+///
+/// A statement that asks for a whole sorted run sorts all of it before it
+/// returns a row, however near the match is. So the cells are read in parts
+/// from their start: `FIRST_READ_ROWS` rows, then twice as many each time.
 #[cfg(native)]
 fn first_match(
 	conn: &Conn,
@@ -250,12 +255,22 @@ fn first_match(
 	matcher: &Matcher,
 	cells: Range<usize>,
 ) -> crate::sqlite::Result<Option<(usize, usize)>> {
-	let mut found = None;
-	each_match(conn, search, matcher, cells, |at, _, _| {
-		found = Some(at);
-		ControlFlow::Break(())
-	})?;
-	Ok(found)
+	let mut start = cells.start;
+	let mut len = FIRST_READ_ROWS * search.cols.len();
+	while start < cells.end {
+		let to = start.saturating_add(len).min(cells.end);
+		let mut found = None;
+		each_match(conn, search, matcher, start..to, |_, at, _, _| {
+			found = Some(at);
+			ControlFlow::Break(())
+		})?;
+		if found.is_some() {
+			return Ok(found);
+		}
+		start = to;
+		len = len.saturating_mul(2);
+	}
+	Ok(None)
 }
 
 /// The last match among `cells`.
@@ -275,7 +290,7 @@ fn last_match(
 	while end > cells.start {
 		let from = end.saturating_sub(len).max(cells.start);
 		let mut found = None;
-		each_match(conn, search, matcher, from..end, |at, _, _| {
+		each_match(conn, search, matcher, from..end, |_, at, _, _| {
 			found = Some(at);
 			ControlFlow::Continue(())
 		})?;
