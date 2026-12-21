@@ -740,7 +740,7 @@ fn after_failed(adapters: &[gpu::AdapterInfo], policy: &Policy) -> Vec<(usize, R
 
 /// Whether the Vulkan listing is hybrid already or GL could make it so.
 #[cfg(target_os = "linux")]
-fn gl_hybrid(vulkan: &[gpu::AdapterInfo], displays: &[DisplayGpu]) -> bool {
+fn gl_hybrid(vulkan: &[gpu::AdapterInfo], displays: &[DisplayOwner]) -> bool {
 	let drives = drives_display(vulkan, displays);
 	let hardware = |info: &gpu::AdapterInfo| !is_software(info.kind, &info.name);
 	// A discrete GPU driving a display keeps the window on it: the integrated
@@ -834,26 +834,26 @@ fn hybrid(adapters: &[gpu::AdapterInfo], drives: impl Fn(&gpu::AdapterInfo) -> b
 			.any(|info| info.kind == gpu::AdapterKind::Discrete && drives_hardware(info))
 }
 
-/// A Linux GPU that drives a display, identified as finely as the platform
-/// reports it: PCI address, then model (vendor and device id).
-#[cfg(target_os = "linux")]
+/// A GPU that drives a display, identified as finely as the platform reports
+/// it: PCI address, then model (vendor and device id).
+#[cfg(any(target_os = "linux", windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct DisplayGpu {
+struct DisplayOwner {
 	vendor: Option<u32>,
 	device: Option<u32>,
 	pci:    Option<gpu::PciAddress>,
 }
 
-/// Whether a Linux adapter draws the display a DRM card drives.
+/// Whether an adapter draws a display one of `displays` describes.
 ///
 /// PCI addresses decide when both sides know them. Without them, a matching
 /// model (vendor and device id) or vendor counts only when it is unambiguous
 /// among `adapters`, ignoring adapters a known PCI address rules out: two
 /// same-model adapters with one display card are unknown, not both owners.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows, test))]
 fn drives_display<'a>(
 	adapters: &'a [gpu::AdapterInfo],
-	displays: &'a [DisplayGpu],
+	displays: &'a [DisplayOwner],
 ) -> impl Fn(&gpu::AdapterInfo) -> bool + 'a {
 	move |info| {
 		displays.iter().any(|display| {
@@ -886,11 +886,16 @@ fn drives_display<'a>(
 						== 1
 				},
 				_ => {
-					adapters
+					displays
 						.iter()
-						.filter(|other| other.vendor == info.vendor && pci_compatible(other))
+						.filter(|other| other.vendor == Some(info.vendor))
 						.count()
 						== 1
+						&& adapters
+							.iter()
+							.filter(|other| other.vendor == info.vendor && pci_compatible(other))
+							.count()
+							== 1
 				},
 			}
 		})
@@ -937,51 +942,44 @@ fn d3d11_drives_display(info: &gpu::AdapterInfo) -> bool {
 	info.api == gpu::Api::Direct3D11 && !info.headless
 }
 
-/// Whether an adapter owns a display on Windows, including adapters listed
-/// through another API: DXGI's attached-output owners are matched by model
-/// when known, or by vendor when the API gives no device id (OpenGL), and
-/// only when unambiguous among `adapters`.
+/// Whether an adapter owns a display on Windows: D3D11 probes know it exactly
+/// through `headless`, while other APIs match the DXGI owner identities using
+/// the common unambiguous model/vendor rule.
 #[cfg(any(windows, test))]
-fn windows_drives_display(
+fn windows_owner(
 	adapters: &[gpu::AdapterInfo],
-	owners: &[(u32, u32)],
+	owners: &[DisplayOwner],
 	info: &gpu::AdapterInfo,
 ) -> bool {
 	if info.api == gpu::Api::Direct3D11 {
-		return d3d11_drives_display(info);
+		d3d11_drives_display(info)
+	} else {
+		drives_display(adapters, owners)(info)
 	}
-	if let Some(device) = info.device_id {
-		let owned = owners
-			.iter()
-			.any(|&(vendor, model)| vendor == info.vendor && model == device);
-		return owned
-			&& adapters
-				.iter()
-				.filter(|other| other.vendor == info.vendor && other.device_id == Some(device))
-				.count()
-				== 1;
-	}
-	owners
-		.iter()
-		.filter(|(vendor, _)| *vendor == info.vendor)
-		.count()
-		== 1
-		&& adapters
-			.iter()
-			.filter(|other| other.vendor == info.vendor)
-			.count()
-			== 1
 }
 
-/// The DXGI display-owner models, read once.
+/// Turn DXGI's `(vendor, device)` display-owner models into [`DisplayOwner`]s.
+#[cfg(any(windows, test))]
+fn windows_display_owners(models: impl IntoIterator<Item = (u32, u32)>) -> Vec<DisplayOwner> {
+	models
+		.into_iter()
+		.map(|(vendor, device)| DisplayOwner {
+			vendor: Some(vendor),
+			device: Some(device),
+			pci:    None,
+		})
+		.collect()
+}
+
+/// The DXGI display-owner identities, read once.
 #[cfg(windows)]
-static WINDOWS_DISPLAY_MODELS: std::sync::LazyLock<Vec<(u32, u32)>> =
-	std::sync::LazyLock::new(gpu::d3d11::display_owner_models);
+static WINDOWS_DISPLAY_MODELS: std::sync::LazyLock<Vec<DisplayOwner>> =
+	std::sync::LazyLock::new(|| windows_display_owners(gpu::d3d11::display_owner_models()));
 
 /// The GPUs that drive a display, from connected DRM connectors' cards (or
 /// the `boot_vga` card when no connector identifies an owner).
 #[cfg(target_os = "linux")]
-fn display_gpus() -> Vec<DisplayGpu> {
+fn display_gpus() -> Vec<DisplayOwner> {
 	display_gpus_from(std::path::Path::new("/sys/class/drm"))
 }
 
@@ -989,7 +987,7 @@ fn display_gpus() -> Vec<DisplayGpu> {
 /// with a connected connector, or the `boot_vga` card when no connector
 /// identifies a display owner.
 #[cfg(target_os = "linux")]
-fn display_gpus_from(drm: &std::path::Path) -> Vec<DisplayGpu> {
+fn display_gpus_from(drm: &std::path::Path) -> Vec<DisplayOwner> {
 	let gpus = connected_gpus(drm);
 	if !gpus.is_empty() {
 		return gpus;
@@ -999,7 +997,7 @@ fn display_gpus_from(drm: &std::path::Path) -> Vec<DisplayGpu> {
 
 /// The GPUs of the DRM cards under `drm` with a connected connector.
 #[cfg(target_os = "linux")]
-fn connected_gpus(drm: &std::path::Path) -> Vec<DisplayGpu> {
+fn connected_gpus(drm: &std::path::Path) -> Vec<DisplayOwner> {
 	let Ok(entries) = std::fs::read_dir(drm) else {
 		return Vec::new();
 	};
@@ -1032,7 +1030,7 @@ fn connected_gpus(drm: &std::path::Path) -> Vec<DisplayGpu> {
 
 /// The PCI identity of the DRM card `card` under `drm`.
 #[cfg(target_os = "linux")]
-fn card_gpu(drm: &std::path::Path, card: &str) -> Option<DisplayGpu> {
+fn card_gpu(drm: &std::path::Path, card: &str) -> Option<DisplayOwner> {
 	let device = drm.join(card).join("device");
 	let vendor = std::fs::read_to_string(device.join("vendor"))
 		.ok()
@@ -1060,7 +1058,7 @@ fn card_gpu(drm: &std::path::Path, card: &str) -> Option<DisplayGpu> {
 	if vendor.is_none() && pci.is_none() {
 		return None;
 	}
-	Some(DisplayGpu { vendor, device: device_id, pci })
+	Some(DisplayOwner { vendor, device: device_id, pci })
 }
 
 /// A PCI id in sysfs's `0x...` form (or bare hex).
@@ -1077,7 +1075,7 @@ fn parse_hex_id(text: &str) -> Option<u32> {
 /// The GPU the firmware booted the display on: the DRM card whose `boot_vga`
 /// is 1.
 #[cfg(target_os = "linux")]
-fn boot_vga_gpu(drm: &std::path::Path) -> Option<DisplayGpu> {
+fn boot_vga_gpu(drm: &std::path::Path) -> Option<DisplayOwner> {
 	let cards = std::fs::read_dir(drm).ok()?;
 	cards.flatten().find_map(|card| {
 		let name = card.file_name();
@@ -1117,7 +1115,7 @@ struct Policy {
 	crashed:      Vec<CrashedDriver>,
 	/// Display-driving Linux GPUs, from `/sys/class/drm`.
 	#[cfg(target_os = "linux")]
-	display_gpus: Vec<DisplayGpu>,
+	display_gpus: Vec<DisplayOwner>,
 }
 
 #[cfg(any(not(any(target_os = "macos", wasm)), test))]
@@ -1159,7 +1157,7 @@ fn drives(policy: &Policy, adapters: &[gpu::AdapterInfo], info: &gpu::AdapterInf
 /// Whether `info` drives a display among `adapters`.
 #[cfg(windows)]
 fn drives(_policy: &Policy, adapters: &[gpu::AdapterInfo], info: &gpu::AdapterInfo) -> bool {
-	windows_drives_display(adapters, &WINDOWS_DISPLAY_MODELS, info)
+	windows_owner(adapters, &WINDOWS_DISPLAY_MODELS, info)
 }
 
 /// The order to open devices on `adapters` in, as indices into it, each
@@ -1962,8 +1960,6 @@ use crate as gfx;
 mod test_gpu;
 #[cfg(test)]
 mod tests {
-	#[cfg(target_os = "linux")]
-	use super::gpu::PciAddress;
 	use super::{
 		Apis, CrashedDriver, D3d11Output, GpuChoice, GpuInfo, INTEL, Policy, Reason, after_failed,
 		avoid_hung, d3d11_drives_display, d3d11_output_owners, gl_decides,
@@ -1971,8 +1967,9 @@ mod tests {
 			AdapterInfo,
 			AdapterKind::{self, Cpu, Discrete, Integrated, Other},
 			Api::{self, Direct3D11, OpenGl, OpenGlEs, Vulkan},
+			PciAddress,
 		},
-		hybrid, is_nvk_kepler, is_software, rank, rank_with_owners, windows_drives_display,
+		hybrid, is_nvk_kepler, is_software, rank, rank_with_owners, windows_owner,
 	};
 
 	/// Linux's defaults with no `STENCIL_GPU_API`, asking for high performance.
@@ -1996,7 +1993,6 @@ mod tests {
 		crashed:   Vec::new(),
 	};
 
-	#[cfg(target_os = "linux")]
 	fn pci(text: &str) -> PciAddress {
 		PciAddress::parse(text).expect("pci address")
 	}
@@ -2164,14 +2160,14 @@ mod tests {
 	#[cfg(target_os = "linux")]
 	#[test]
 	fn gl_is_listed_only_where_it_could_come_first() {
-		use super::{DisplayGpu, gl_hybrid};
+		use super::{DisplayOwner, gl_hybrid};
 		const ASPEED: u32 = 0x1a03;
-		let display = |vendor: u32| DisplayGpu { vendor: Some(vendor), device: None, pci: None };
+		let display = |vendor: u32| DisplayOwner { vendor: Some(vendor), device: None, pci: None };
 		let auto = GpuChoice::default();
 		let nvidia =
 			[adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce RTX 5070"), mesa_software(Vulkan)];
 		let decides =
-			|vulkan: &[AdapterInfo], choice: &GpuChoice, prefer, displays: &[DisplayGpu]| {
+			|vulkan: &[AdapterInfo], choice: &GpuChoice, prefer, displays: &[DisplayOwner]| {
 				gl_decides(vulkan, choice, &Policy { prefer, ..LINUX }, None, || {
 					gl_hybrid(vulkan, displays)
 				})
@@ -2261,7 +2257,8 @@ mod tests {
 			..adapter(Direct3D11, Discrete, 0x10de, "NVIDIA GeForce GTX 860M")
 		};
 		let adapters = [integrated.clone(), discrete.clone()];
-		assert!(hybrid(&adapters, d3d11_drives_display));
+		let owners = [];
+		assert!(hybrid(&adapters, |info| windows_owner(&adapters, &owners, info)));
 		let order = rank_with_owners(&adapters, &Policy { low_power: true, ..LINUX }, &[true, false]);
 		assert_eq!(order[0].0, 0);
 		// Both adapters drive displays: hybrid is false and the discrete GPU
@@ -2269,13 +2266,14 @@ mod tests {
 		let integrated_owner = AdapterInfo { headless: false, ..integrated };
 		let discrete_owner = AdapterInfo { headless: false, ..discrete };
 		let adapters = [integrated_owner, discrete_owner];
-		assert!(!hybrid(&adapters, d3d11_drives_display));
+		assert!(!hybrid(&adapters, |info| windows_owner(&adapters, &owners, info)));
 		let order = rank_with_owners(&adapters, &Policy { low_power: false, ..LINUX }, &[true, true]);
 		assert_eq!(order[0].0, 1);
 	}
 
 	#[test]
 	fn windows_forced_vulkan_and_gl_use_dxgi_owners() {
+		use super::DisplayOwner;
 		let integrated = AdapterInfo {
 			api: Vulkan,
 			device_id: Some(0x7d67),
@@ -2287,10 +2285,10 @@ mod tests {
 			..adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce RTX 3050")
 		};
 		let adapters = [integrated.clone(), discrete.clone()];
-		let owners = [(INTEL, 0x7d67)];
-		assert!(windows_drives_display(&adapters, &owners, &integrated));
-		assert!(!windows_drives_display(&adapters, &owners, &discrete));
-		assert!(hybrid(&adapters, |info| windows_drives_display(&adapters, &owners, info)));
+		let owners = [DisplayOwner { vendor: Some(INTEL), device: Some(0x7d67), pci: None }];
+		assert!(windows_owner(&adapters, &owners, &integrated));
+		assert!(!windows_owner(&adapters, &owners, &discrete));
+		assert!(hybrid(&adapters, |info| windows_owner(&adapters, &owners, info)));
 		let order = rank_with_owners(&adapters, &Policy { low_power: true, ..LINUX }, &[true, false]);
 		assert_eq!(order[0].0, 0);
 		let gl = AdapterInfo {
@@ -2300,13 +2298,43 @@ mod tests {
 			..adapter(OpenGl, Integrated, INTEL, "Mesa Intel(R) UHD Graphics")
 		};
 		let gl_adapters = [gl.clone(), discrete];
-		assert!(windows_drives_display(&gl_adapters, &owners, &gl));
+		assert!(windows_owner(&gl_adapters, &owners, &gl));
 	}
 
-	#[cfg(target_os = "linux")]
+	#[test]
+	fn windows_display_owner_models_preserve_vendor_and_device() {
+		use super::{DisplayOwner, windows_display_owners};
+		assert_eq!(windows_display_owners([(INTEL, 0x7d67), (0x10de, 0x2c58)]), [
+			DisplayOwner { vendor: Some(INTEL), device: Some(0x7d67), pci: None },
+			DisplayOwner { vendor: Some(0x10de), device: Some(0x2c58), pci: None },
+		]);
+	}
+
+	#[test]
+	fn windows_vendor_only_owner_requires_one_owner_model() {
+		use super::DisplayOwner;
+		let gl = AdapterInfo {
+			api: OpenGl,
+			kind: Integrated,
+			device_id: None,
+			pci_address: None,
+			..adapter(OpenGl, Integrated, 0x10de, "Mesa NVIDIA")
+		};
+		let adapters = [gl.clone()];
+		let one = [DisplayOwner { vendor: Some(0x10de), device: Some(0x1111), pci: None }];
+		assert!(windows_owner(&adapters, &one, &gl));
+		let two =
+			[DisplayOwner { vendor: Some(0x10de), device: Some(0x1111), pci: None }, DisplayOwner {
+				vendor: Some(0x10de),
+				device: Some(0x2222),
+				pci:    None,
+			}];
+		assert!(!windows_owner(&adapters, &two, &gl));
+	}
+
 	#[test]
 	fn same_vendor_adapters_are_matched_by_device_id() {
-		use super::{DisplayGpu, drives_display};
+		use super::{DisplayOwner, drives_display};
 		let integrated = AdapterInfo {
 			device_id: Some(0x164d),
 			..adapter(Vulkan, Integrated, 0x1002, "AMD Radeon 780M Graphics")
@@ -2316,13 +2344,14 @@ mod tests {
 			..adapter(Vulkan, Discrete, 0x1002, "AMD Radeon RX 7900 XTX")
 		};
 		let adapters = [integrated, discrete.clone()];
-		let on_integrated = [DisplayGpu { vendor: Some(0x1002), device: Some(0x164d), pci: None }];
+		let on_integrated =
+			[DisplayOwner { vendor: Some(0x1002), device: Some(0x164d), pci: None }];
 		assert!(hybrid(&adapters, drives_display(&adapters, &on_integrated)));
-		let on_discrete = [DisplayGpu { vendor: Some(0x1002), device: Some(0x73bf), pci: None }];
+		let on_discrete = [DisplayOwner { vendor: Some(0x1002), device: Some(0x73bf), pci: None }];
 		assert!(!hybrid(&adapters, drives_display(&adapters, &on_discrete)));
 		// An unknown device identity beside two same-vendor adapters is
 		// ambiguous: neither is marked the owner.
-		let unknown = [DisplayGpu { vendor: Some(0x1002), device: None, pci: None }];
+		let unknown = [DisplayOwner { vendor: Some(0x1002), device: None, pci: None }];
 		assert!(!drives_display(&adapters, &unknown)(&discrete));
 		// A lone adapter can still match by vendor fallback (GL has no ids).
 		let gl = AdapterInfo { api: OpenGl, kind: Other, device_id: None, ..discrete };
@@ -2330,10 +2359,9 @@ mod tests {
 		assert!(drives_display(&only_gl, &on_discrete)(&gl));
 	}
 
-	#[cfg(target_os = "linux")]
 	#[test]
 	fn pci_excluded_discrete_gpu_does_not_block_the_integrated_gl_owner() {
-		use super::{DisplayGpu, drives_display};
+		use super::{DisplayOwner, drives_display};
 		let discrete = AdapterInfo {
 			device_id: Some(0x73bf),
 			pci_address: Some(pci("0000:01:00.0")),
@@ -2347,7 +2375,7 @@ mod tests {
 			..adapter(OpenGl, Integrated, 0x1002, "AMD Radeon 780M Graphics")
 		};
 		let adapters = [discrete.clone(), gl.clone()];
-		let displays = [DisplayGpu {
+		let displays = [DisplayOwner {
 			vendor: Some(0x1002),
 			device: Some(0x164d),
 			pci:    Some(pci("0000:03:00.0")),
@@ -2358,16 +2386,15 @@ mod tests {
 		assert!(hybrid(&adapters, drives));
 	}
 
-	#[cfg(target_os = "linux")]
 	#[test]
 	fn display_with_pci_matches_a_unique_adapter_without_pci() {
-		use super::{DisplayGpu, drives_display};
+		use super::{DisplayOwner, drives_display};
 		let integrated = AdapterInfo {
 			device_id: Some(0x7d67),
 			pci_address: None,
 			..adapter(Vulkan, Integrated, INTEL, "Intel(R) UHD Graphics")
 		};
-		let display = [DisplayGpu {
+		let display = [DisplayOwner {
 			vendor: Some(INTEL),
 			device: Some(0x7d67),
 			pci:    Some(pci("0000:00:02.0")),
@@ -2383,7 +2410,7 @@ mod tests {
 	#[cfg(target_os = "linux")]
 	#[test]
 	fn auto_choice_sets_hybrid_low_power_from_display_owners() {
-		use super::{DisplayGpu, order_for_choice};
+		use super::{DisplayOwner, order_for_choice};
 		let integrated = AdapterInfo {
 			device_id: Some(0x164d),
 			pci_address: Some(pci("0000:03:00.0")),
@@ -2395,7 +2422,7 @@ mod tests {
 			..adapter(Vulkan, Discrete, 0x1002, "AMD Radeon RX 7900 XTX")
 		};
 		let adapters = [discrete, integrated];
-		let integrated_display = DisplayGpu {
+		let integrated_display = DisplayOwner {
 			vendor: Some(0x1002),
 			device: Some(0x164d),
 			pci:    Some(pci("0000:03:00.0")),
@@ -2405,7 +2432,7 @@ mod tests {
 		let order = order_for_choice(&adapters, &GpuChoice::Auto { avoid: Vec::new() }, &mut policy);
 		assert!(policy.low_power);
 		assert_eq!(order[0].0, 1);
-		let displays = [integrated_display, DisplayGpu {
+		let displays = [integrated_display, DisplayOwner {
 			vendor: Some(0x1002),
 			device: Some(0x73bf),
 			pci:    Some(pci("0000:01:00.0")),
@@ -2419,7 +2446,7 @@ mod tests {
 	#[cfg(target_os = "linux")]
 	#[test]
 	fn display_gpus_read_connected_cards_and_boot_vga_only_as_fallback() {
-		use super::{DisplayGpu, connected_gpus, display_gpus_from};
+		use super::{DisplayOwner, connected_gpus, display_gpus_from};
 		let temp = tempfile::tempdir().expect("temp dir");
 		let dir = temp.path();
 		drm_card(dir, "card0", "0x10de\n", Some("0x2c58\n"), Some("0000:02:00.0"), false);
@@ -2439,29 +2466,29 @@ mod tests {
 		drm_connector(dir, "card5-DP-1", "disconnected\n");
 		drm_connector(dir, "notcard-DP-1", "connected\n");
 		let expected_connected = [
-			DisplayGpu { vendor: None, device: Some(0x1), pci: Some(pci("0000:05:00.0")) },
-			DisplayGpu {
+			DisplayOwner { vendor: None, device: Some(0x1), pci: Some(pci("0000:05:00.0")) },
+			DisplayOwner {
 				vendor: Some(0x1002),
 				device: Some(0x164d),
 				pci:    Some(pci("0000:04:00.0")),
 			},
-			DisplayGpu {
+			DisplayOwner {
 				vendor: Some(0x1002),
 				device: Some(0x73bf),
 				pci:    Some(pci("0000:03:00.0")),
 			},
-			DisplayGpu {
+			DisplayOwner {
 				vendor: Some(0x10de),
 				device: Some(0x2c58),
 				pci:    Some(pci("0000:02:00.0")),
 			},
-			DisplayGpu {
+			DisplayOwner {
 				vendor: Some(0x8086),
 				device: Some(0x7d67),
 				pci:    Some(pci("0000:00:02.0")),
 			},
 		];
-		let sort = |mut gpus: Vec<DisplayGpu>| {
+		let sort = |mut gpus: Vec<DisplayOwner>| {
 			gpus.sort_by_key(|gpu| (gpu.vendor, gpu.device));
 			gpus
 		};
@@ -2477,13 +2504,13 @@ mod tests {
 	#[cfg(target_os = "linux")]
 	#[test]
 	fn boot_vga_is_a_display_owner_only_without_connected_gpus() {
-		use super::{DisplayGpu, connected_gpus, display_gpus_from};
+		use super::{DisplayOwner, connected_gpus, display_gpus_from};
 		let temp = tempfile::tempdir().expect("temp dir");
 		let dir = temp.path();
 		drm_card(dir, "card0", "0x1234\n", Some("0x5678\n"), Some("0000:06:00.0"), true);
 		drm_connector(dir, "card0-DP-1", "disconnected\n");
 		assert!(connected_gpus(dir).is_empty());
-		assert_eq!(display_gpus_from(dir), [DisplayGpu {
+		assert_eq!(display_gpus_from(dir), [DisplayOwner {
 			vendor: Some(0x1234),
 			device: Some(0x5678),
 			pci:    Some(pci("0000:06:00.0")),
@@ -2493,22 +2520,21 @@ mod tests {
 	#[cfg(target_os = "linux")]
 	#[test]
 	fn a_connected_card_without_a_vendor_file_is_kept_by_its_pci_address() {
-		use super::{DisplayGpu, connected_gpus};
+		use super::{DisplayOwner, connected_gpus};
 		let temp = tempfile::tempdir().expect("temp dir");
 		let dir = temp.path();
 		drm_card(dir, "card0", "", Some("0x9999\n"), Some("0000:08:00.0"), false);
 		drm_connector(dir, "card0-DP-1", "connected\n");
-		assert_eq!(connected_gpus(dir), [DisplayGpu {
+		assert_eq!(connected_gpus(dir), [DisplayOwner {
 			vendor: None,
 			device: Some(0x9999),
 			pci:    Some(pci("0000:08:00.0")),
 		}]);
 	}
 
-	#[cfg(target_os = "linux")]
 	#[test]
 	fn same_model_adapters_need_pci_identity_and_ambiguous_models_are_unknown() {
-		use super::{DisplayGpu, drives_display};
+		use super::{DisplayOwner, drives_display};
 		let first = AdapterInfo {
 			device_id: Some(0x2c58),
 			pci_address: Some(pci("0000:01:00.0")),
@@ -2520,7 +2546,7 @@ mod tests {
 			..adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce RTX 5070")
 		};
 		let adapters = [first.clone(), second.clone()];
-		let with_pci = [DisplayGpu {
+		let with_pci = [DisplayOwner {
 			vendor: Some(0x10de),
 			device: Some(0x2c58),
 			pci:    Some(pci("0000:01:00.0")),
@@ -2532,7 +2558,7 @@ mod tests {
 			pci_address: None,
 			..second
 		}];
-		let without_pci = [DisplayGpu { vendor: Some(0x10de), device: Some(0x2c58), pci: None }];
+		let without_pci = [DisplayOwner { vendor: Some(0x10de), device: Some(0x2c58), pci: None }];
 		assert!(!drives_display(&no_pci, &without_pci)(&no_pci[0]));
 		let single = [AdapterInfo { pci_address: None, ..first }];
 		assert!(drives_display(&single, &without_pci)(&single[0]));
@@ -2541,7 +2567,7 @@ mod tests {
 	#[cfg(target_os = "linux")]
 	#[test]
 	fn automatic_ranks_the_display_driving_adapter_first() {
-		use super::{DisplayGpu, drives_display};
+		use super::{DisplayOwner, drives_display};
 		let internal = AdapterInfo {
 			device_id: Some(0x2c58),
 			pci_address: Some(pci("0000:01:00.0")),
@@ -2553,7 +2579,7 @@ mod tests {
 			..adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce RTX 5080")
 		};
 		let adapters = [internal, egpu];
-		let displays = [DisplayGpu {
+		let displays = [DisplayOwner {
 			vendor: Some(0x10de),
 			device: Some(0x2684),
 			pci:    Some(pci("0000:0c:00.0")),
