@@ -3053,6 +3053,9 @@ fn a_split_diff_line_click_sends_the_half_clicked() {
 		json!({"side": "new", "new": 22})
 	)]);
 	let context = halves(&pane, rows[0]);
+	assert_eq!(line_click(&mut pane, context[0], none), [line_event(
+		json!({"side": "old", "old": 10, "new": 20})
+	)]);
 	assert_eq!(line_click(&mut pane, context[1], none), [line_event(
 		json!({"side": "new", "old": 10, "new": 20})
 	)]);
@@ -3073,6 +3076,66 @@ fn only_a_diff_with_actions_line_sends_line_clicks() {
 	assert!(!pane.app.ui.has_class(d, "sf-line-act"), "no pointer cursor");
 	let row = all(&pane, "[data-id='d'] .sf-dl")[1];
 	assert_eq!(line_click(&mut pane, row, Modifiers::default()), Vec::<Value>::new());
+}
+
+/// A line's click gives way to the text selection it ends and the link it
+/// opens, and fold rows send no line; the diff's own `click` runs only off
+/// the lines.
+#[test]
+fn a_diff_line_click_gives_way_to_selections_links_and_the_diffs_own_click() {
+	let text = "@@ -1,2 +1,2 @@\n alpha\n-bravo charlie\n+delta\n@@ -20,1 +20,1 @@\n-x\n+y\n";
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "d", "k": "diff",
+		"p": {"text": text, "mode": "unified", "actions": {"line": "line", "click": "body"}}})]);
+	pane.sync();
+	let row = all(&pane, "[data-id='d'] .sf-dl")[1];
+	let words = all(&pane, "[data-id='d'] .sf-dl .sf-dt")[1];
+	let r = pane.app.ui.rect(words).raw();
+	pane.press(Vec2::new(r.x + 2.0, r.center().y), 1);
+	pane.move_to(Vec2::new(r.x + 30.0, r.center().y));
+	pane.release(Vec2::new(r.x + 30.0, r.center().y));
+	pane.sync();
+	assert!(
+		pane.events().iter().all(|ev| ev.get("side").is_none()),
+		"a selecting drag sends no line"
+	);
+	assert_eq!(
+		line_click(&mut pane, row, Modifiers::default()),
+		[line_event(json!({"side": "old", "old": 2}))],
+		"a line sends only its line, not the diff's click"
+	);
+	let fold = all(&pane, "[data-id='d'] .sf-dsep")[0];
+	assert_eq!(
+		line_click(&mut pane, fold, Modifiers::default()),
+		[json!({"ev": "action", "id": "d",
+		"act": "body", "sf": "s1"})],
+		"a fold row runs the diff's click"
+	);
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "d", "k": "diff", "p": {"text": text, "mode": "unified",
+		"href": "https://example.com", "actions": {"line": "line"}}})]);
+	pane.sync();
+	let row = all(&pane, "[data-id='d'] .sf-dl")[1];
+	let cmd = Modifiers { primary: true, ..Modifiers::default() };
+	assert_eq!(line_click(&mut pane, row, cmd), Vec::<Value>::new(), "⌘-click opens the link");
+}
+
+/// A line's action carries the form's values, as of the click.
+#[test]
+fn a_diff_line_click_in_a_form_sends_its_values() {
+	let mut pane = Pane::new();
+	pane.main(&[el("f", json!({"tag": "form"}), &[
+		input("n", "checkbox", json!({"name": "notify", "checked": true})),
+		json!({"id": "d", "k": "diff",
+			"p": {"text": LINE_DIFF, "mode": "unified", "actions": {"line": "line"}}}),
+	])]);
+	pane.sync();
+	pane.click_id("n");
+	pane.events();
+	let row = all(&pane, "[data-id='d'] .sf-dl")[1];
+	assert_eq!(line_click(&mut pane, row, Modifiers::default()), [line_event(
+		json!({"side": "old", "old": 11, "values": {"notify": false}})
+	)]);
 }
 
 /// A long diff mounts only some rows: a click on one scrolled to reports

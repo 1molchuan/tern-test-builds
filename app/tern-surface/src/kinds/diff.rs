@@ -58,7 +58,7 @@ use std::{
 	rc::Rc,
 };
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use stencil_hash::HashMap;
 use stencil_highlight::{Grammar, Spans};
 use stencil_i18n::tr;
@@ -614,6 +614,7 @@ impl DiffState {
 					same.then_some(line)
 				},
 				Line::One(class, side, i) => map(side, i).map(|n| Line::One(class, side, n)),
+				Line::Ctx(o, n) => map(0, o).zip(map(1, n)).map(|(o, n)| Line::Ctx(o, n)),
 				Line::Pair(change, o, n) => match (o.map(|o| map(0, o)), n.map(|n| map(1, n))) {
 					(Some(None), _) | (_, Some(None)) => None,
 					(o, n) => Some(Line::Pair(change, o.flatten(), n.flatten())),
@@ -665,12 +666,12 @@ impl DiffState {
 						0.0
 					};
 			},
-			Line::One(..) | Line::ReviewCtx(..) | Line::Pair(..)
+			Line::One(..) | Line::Ctx(..) | Line::ReviewCtx(..) | Line::Pair(..)
 				if g.width <= 0.0 || g.cell <= 0.0 =>
 			{
 				1
 			},
-			Line::One(..) | Line::ReviewCtx(..) | Line::Pair(..) => {
+			Line::One(..) | Line::Ctx(..) | Line::ReviewCtx(..) | Line::Pair(..) => {
 				let halves = if matches!(line, Line::Pair(..)) {
 					2.0
 				} else {
@@ -794,7 +795,7 @@ impl DiffState {
 					continue;
 				},
 				Line::One(_, side, k) => Rc::from(code::drawn(&m.sides[side][k].text)),
-				Line::ReviewCtx(_, k) => Rc::from(code::drawn(&m.sides[1][k].text)),
+				Line::Ctx(_, k) | Line::ReviewCtx(_, k) => Rc::from(code::drawn(&m.sides[1][k].text)),
 				Line::Pair(_, a, b) => match (a, b) {
 					(Some(a), Some(b)) => Rc::from(format!(
 						"{}\n{}",
@@ -1004,8 +1005,12 @@ enum Line {
 	Empty,
 	/// Hunk `n`'s fold row.
 	Sep(usize),
-	/// Unified: line `.2` of side `.1`, class `.0` (`ctx`, `del`, `add`).
+	/// Unified: line `.2` of side `.1`, class `.0` (`del`, `add`; a
+	/// [`Line::Ctx`] draws as `ctx`).
 	One(&'static str, usize, usize),
+	/// Unified: a context line, old `.0` and new `.1`, numbered by its new
+	/// line.
+	Ctx(usize, usize),
 	/// Split: the old and new halves (`None`: the blank side), a change
 	/// (`del` | `add`) or context.
 	Pair(bool, Option<usize>, Option<usize>),
@@ -1020,7 +1025,7 @@ impl Line {
 			Self::Empty => 0,
 			Self::Sep(k) => KEY_SEP | k as u64,
 			Self::Header(k) => (1 << 58) | k as u64,
-			Self::ReviewCtx(_, n) => KEY_ONE | (1 << 40) | n as u64,
+			Self::Ctx(_, n) | Self::ReviewCtx(_, n) => KEY_ONE | (1 << 40) | n as u64,
 			Self::One(_, side, i) => KEY_ONE | ((side as u64) << 40) | i as u64,
 			Self::Pair(change, o, n) => {
 				KEY_PAIR | if change { KEY_CHANGE } else { 0 } | (at(o) << 29) | at(n)
@@ -1032,7 +1037,7 @@ impl Line {
 	fn lines(self) -> [Option<(usize, usize)>; 2] {
 		match self {
 			Self::Empty | Self::Sep(_) | Self::Header(_) => [None, None],
-			Self::ReviewCtx(_, n) => [Some((1, n)), None],
+			Self::Ctx(_, n) | Self::ReviewCtx(_, n) => [Some((1, n)), None],
 			Self::One(_, side, i) => [Some((side, i)), None],
 			Self::Pair(_, o, n) => [o.map(|o| (0, o)), n.map(|n| (1, n))],
 		}
@@ -1073,7 +1078,7 @@ fn lines(model: &Model, split: bool) -> Vec<Line> {
 			},
 			Vis::Line { row, side } => match (*rows.get(row)?, side) {
 				(Row::Ctx(o, n), _) if !model.headers.is_empty() => Some(Line::ReviewCtx(o, n)),
-				(Row::Ctx(_, n), _) => Some(Line::One("ctx", 1, n)),
+				(Row::Ctx(o, n), _) => Some(Line::Ctx(o, n)),
 				(Row::Change(Some(o), _), Side::Old) => Some(Line::One("del", 0, o)),
 				(Row::Change(_, Some(n)), Side::New) => Some(Line::One("add", 1, n)),
 				_ => None,
@@ -1126,6 +1131,7 @@ fn build_row(ui: &mut stencil_ui::Document, m: &mut Model, line: Line, look: Loo
 			r
 		},
 		Line::Sep(h) => sep(ui, m.gaps[h], &m.heads[h]),
+		Line::Ctx(_, n) => build_row(ui, m, Line::One("ctx", 1, n), look),
 		Line::One(class, side, i) => {
 			let r = row(ui, "sf-dl");
 			ui.add_class(r, class);
@@ -1368,20 +1374,25 @@ fn sync(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 				pan(ui, m.el, m.state::<DiffState>(), ev);
 			}
 		});
+		// Captured: a line's action goes ahead of the diff's own `click`.
 		let key = node.id().to_owned();
-		cx.on(root, EventKind::Click, move |st: &mut State, ui, ev| {
-			if st.link_click(ui, ev).is_some() || view::click_selected(ui) {
+		cx.on_capture(root, EventKind::Click, move |st: &mut State, ui, ev| {
+			let opted = st
+				.nodes
+				.get_mut(&key)
+				.is_some_and(|m| m.state::<DiffState>().line_act.is_some());
+			if !opted || st.link_click(ui, ev).is_some() || view::click_selected(ui) {
 				return;
 			}
 			let Some(m) = st.nodes.get_mut(&key) else {
 				return;
 			};
 			let root = m.el;
-			let Some(event) = line_click(ui, root, &key, m.state::<DiffState>(), ev) else {
+			let Some((act, fields)) = line_click(ui, root, m.state::<DiffState>(), ev) else {
 				return;
 			};
 			ev.stop();
-			st.event(event);
+			view::queue_line(st, ui, &key, &act, fields, ev.mods);
 		});
 	}
 	if let Some(epoch) = started {
@@ -1389,11 +1400,16 @@ fn sync(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	}
 }
 
-/// The `actions.line` event of a click on a line of diff `id`: its side and
-/// line numbers (`docs/src/elements/text.md`). `None` off a line, on a blank
-/// split half, or without `actions.line`.
-fn line_click(ui: &Document, root: NodeId, id: &str, s: &DiffState, ev: &Event) -> Option<Value> {
-	let act = s.line_act.as_deref()?;
+/// The `actions.line` act and the line fields (`side`, `old`, `new`) of a
+/// click on a line (`docs/src/elements/text.md`). `None` off a line, on a
+/// blank split half, or without `actions.line`.
+fn line_click(
+	ui: &Document,
+	root: NodeId,
+	s: &DiffState,
+	ev: &Event,
+) -> Option<(String, Map<String, Value>)> {
+	let act = s.line_act.as_ref()?;
 	let dl = ui
 		.inclusive_ancestors(ev.target)
 		.take_while(|&n| n != root)
@@ -1410,16 +1426,9 @@ fn line_click(ui: &Document, root: NodeId, id: &str, s: &DiffState, ev: &Event) 
 	let line = s.rows.iter().find(|&&(_, n)| n == row)?.0;
 	let num = |side: usize, i: usize| s.model.sides[side][i].num;
 	let (side, old, new) = match (line, half) {
-		(Line::One("ctx", _, n), _) => {
-			let o = s.model.rows.iter().find_map(|r| match *r {
-				Row::Ctx(o, at) if at == n => Some(o),
-				_ => None,
-			});
-			("new", o.map(|o| num(0, o)), Some(num(1, n)))
-		},
 		(Line::One(_, 0, o), _) => ("old", Some(num(0, o)), None),
 		(Line::One(_, _, n), _) => ("new", None, Some(num(1, n))),
-		(Line::ReviewCtx(o, n), _) => ("new", Some(num(0, o)), Some(num(1, n))),
+		(Line::Ctx(o, n) | Line::ReviewCtx(o, n), _) => ("new", Some(num(0, o)), Some(num(1, n))),
 		(Line::Pair(false, Some(o), Some(n)), Some(h)) => {
 			(if h == 0 { "old" } else { "new" }, Some(num(0, o)), Some(num(1, n)))
 		},
@@ -1427,24 +1436,15 @@ fn line_click(ui: &Document, root: NodeId, id: &str, s: &DiffState, ev: &Event) 
 		(Line::Pair(true, _, Some(n)), Some(1)) => ("new", None, Some(num(1, n))),
 		_ => return None,
 	};
-	let mut event = match act.split_once('=') {
-		Some((act, value)) => {
-			serde_json::json!({ "ev": "action", "id": id, "act": act, "value": value })
-		},
-		None => serde_json::json!({ "ev": "action", "id": id, "act": act }),
-	};
-	event["side"] = side.into();
+	let mut fields = Map::new();
+	fields.insert("side".into(), side.into());
 	if let Some(old) = old {
-		event["old"] = old.into();
+		fields.insert("old".into(), old.into());
 	}
 	if let Some(new) = new {
-		event["new"] = new.into();
+		fields.insert("new".into(), new.into());
 	}
-	let mods = view::mod_names(ev.mods);
-	if !mods.is_empty() {
-		event["mods"] = mods.into();
-	}
-	Some(event)
+	Some((act.clone(), fields))
 }
 
 /// The cells `text` takes, a tab advancing to the next stop of every `tab`.
@@ -1890,13 +1890,13 @@ mod tests {
 		let m = Model::of(&patch.hunks);
 		let unified = super::lines(&m, false);
 		assert!(matches!(unified.as_slice(), [
-			Line::One("ctx", 1, 0),
+			Line::Ctx(0, 0),
 			Line::One("del", 0, 1),
 			Line::One("del", 0, 2),
 			Line::One("add", 1, 1),
-			Line::One("ctx", 1, 2),
+			Line::Ctx(3, 2),
 			Line::Sep(1),
-			Line::One("ctx", 1, 3),
+			Line::Ctx(4, 3),
 			Line::One("add", 1, 4),
 		]));
 		let split = super::lines(&m, true);

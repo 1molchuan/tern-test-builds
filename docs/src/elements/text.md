@@ -1127,11 +1127,13 @@ columns, N being Tern's "Tab width in replies" setting (3 by default).
 **Children:** none (ignored).
 
 **Events:** `actions` work as on any node. With `actions.line`, a click on a line (not one that ends a text
-selection or opens a link) sends `{ev = "action", id, act, value?, side, old?, new?, mods?}`: `side` is `"old"`
-or `"new"`, `old`/`new` the 1-based line numbers. A removed line sends `side = "old"` and `old`, an added one
-`side = "new"` and `new`, a context line `side = "new"` and both numbers. Split, `side` is the half clicked: a
-change row sends only that half's number, a context row both, and a blank half nothing. Hunk headers and fold
-rows send nothing; `mods` lists the held modifiers as on any action.
+selection or opens a link) sends `{ev = "action", id, act, value?, side, old?, new?, mods?, values?}`: `side` is
+`"old"` or `"new"`, `old`/`new` the 1-based line numbers. A removed line sends `side = "old"` and `old`, an added
+one `side = "new"` and `new`, a context line `side = "new"` and both numbers. Split, `side` is the half clicked:
+a change row sends only that half's number, a context row both, and a blank half nothing. Hunk headers and fold
+rows send nothing. `mods` and a form's `values` come as on any action. A line's click sends only `actions.line`;
+`actions.click` still runs on the rest of the diff. ⇧-click extends the text selection as in any text, so once
+the diff holds a caret it sends nothing: a range gesture needs another modifier (⌥, ⌃ or ⌘) or keys.
 
 **Styling:**
 
