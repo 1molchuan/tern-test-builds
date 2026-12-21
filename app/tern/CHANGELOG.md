@@ -65,6 +65,9 @@ versions (`src/changelog.rs`).
 - Existing terminals keep access to external drives when another device updates Tern on this Mac
 - Tern no longer reopens an empty first window beside your other windows at launch after its last block closed.
 - Tern no longer reopens an empty first window beside your other windows at launch after its last block closed
+#### iOS & Android
+
+- Tapping the size stepper beside Settings › Appearance › Font or UI font no longer opens the font chooser
 
 ## 1.0.1
 
