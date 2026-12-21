@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- PDFs using non-embedded CJK fonts or legacy CJK encodings could show blank text or misaligned Latin letter spacing
+
 ## 1.0.1
 
 ### Breaking Changes
