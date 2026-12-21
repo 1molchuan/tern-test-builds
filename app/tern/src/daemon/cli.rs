@@ -284,7 +284,7 @@ fn usage(name: &str) -> String {
 }
 
 /// Flags that take a value.
-const VALUED: [&str; 15] = [
+const VALUED: [&str; 16] = [
 	"--window",
 	"--cwd",
 	"--until",
