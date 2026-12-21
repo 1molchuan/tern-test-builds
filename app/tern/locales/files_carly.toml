@@ -37999,7 +37999,7 @@ en = "Conflicted"
 tr = "Çakışma var"
 
 [files_carly.explorer.copied_items]
-en = "{count, plural, one {Copied # item} other {Copied # items}}"
+en = "{count, plural, =1 {Copied # item} other {Copied # items}}"
 tr = "{count, plural, one {# öğe kopyalandı} other {# öğe kopyalandı}}"
 
 [files_carly.explorer.copy_items]
@@ -38019,7 +38019,7 @@ en = "Cut {count} Items"
 tr = "{count} öğeyi kes"
 
 [files_carly.explorer.cut_items_toast]
-en = "{count, plural, one {Cut # item} other {Cut # items}}"
+en = "{count, plural, =1 {Cut # item} other {Cut # items}}"
 tr = "{count, plural, one {# öğe kesildi} other {# öğe kesildi}}"
 
 [files_carly.explorer.cut_shortcut]
@@ -38163,7 +38163,7 @@ en = "Items"
 tr = "Öğeler"
 
 [files_carly.explorer.items_count]
-en = "{total, plural, one {# item} other {# items}}"
+en = "{total, plural, =1 {# item} other {# items}}"
 tr = "{total, plural, one {# öğe} other {# öğe}}"
 
 [files_carly.explorer.items_selected]
@@ -38171,7 +38171,7 @@ en = "{n} items selected"
 tr = "{n} öğe seçildi"
 
 [files_carly.explorer.items_summary]
-en = "{total} ({dirs, plural, one {# folder} other {# folders}}, {files, plural, one {# file} other {# files}})"
+en = "{total} ({dirs, plural, =1 {# folder} other {# folders}}, {files, plural, =1 {# file} other {# files}})"
 tr = "{total} öğe ({dirs, plural, one {# klasör} other {# klasör}}, {files, plural, one {# dosya} other {# dosya}})"
 
 [files_carly.explorer.keep_folders_on_top]
@@ -38494,14 +38494,6 @@ tr = "Dosya işlemini geri al (⌘Z)"
 en = "Unknown Date"
 tr = "Tarih bilinmiyor"
 
-[files_carly.explorer.untitled_file]
-en = "untitled.txt"
-tr = "adsız.txt"
-
-[files_carly.explorer.untitled_folder]
-en = "Untitled Folder"
-tr = "Adsız klasör"
-
 [files_carly.explorer.untracked]
 en = "Untracked"
 tr = "İzlenmiyor"
@@ -38611,7 +38603,7 @@ en = "Open Definition Beside"
 tr = "Tanımı yan bölmede aç"
 
 [files_carly.editor.updated_files]
-en = "Updated {files, plural, one {# file} other {# files}}"
+en = "Updated {files, plural, =1 {# file} other {# files}}"
 tr = "{files, plural, other {# dosya güncellendi}}"
 
 [files_carly.editor.location]

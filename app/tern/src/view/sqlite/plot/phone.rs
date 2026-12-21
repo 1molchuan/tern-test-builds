@@ -223,7 +223,7 @@ fn render_page(
 		),
 	};
 	let menu = tr!("sqlite.plot_phone.plot_options");
-	let page_title = tr!("sqlite.plot_phone.plot");
+	let page_title = tr!("sqlite.plot.plot");
 	ui!(patch ui, root =>
 		<div class="sqq-pl" class:sideways={bars} class:numeric={!bars && drawn}>
 			<PageHead title={page_title.as_ref()} sub={&rows} menu={&menu}

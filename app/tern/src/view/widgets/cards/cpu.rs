@@ -521,15 +521,19 @@ fn read_chip() -> Chip {
 			(brand.unwrap_or_default(), s.cpus().len())
 		},
 	);
-	#[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-	let mut kinds = String::new();
 	#[cfg(target_os = "macos")]
-	for (level, count) in perf_levels() {
-		if !kinds.is_empty() {
-			kinds.push_str(" · ");
+	let kinds = {
+		let mut kinds = String::new();
+		for (level, count) in perf_levels() {
+			if !kinds.is_empty() {
+				kinds.push_str(" · ");
+			}
+			let _ = write!(kinds, "{count} {}", level.to_lowercase());
 		}
-		let _ = write!(kinds, "{count} {}", level.to_lowercase());
-	}
+		kinds
+	};
+	#[cfg(not(target_os = "macos"))]
+	let kinds = String::new();
 	let physical = kinds
 		.is_empty()
 		.then(|| System::physical_core_count().ok())

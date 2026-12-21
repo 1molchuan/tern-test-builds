@@ -41355,15 +41355,15 @@ en = "Replace on line"
 tr = "Satırda değiştir"
 
 [core.search.open_updated]
-en = "{count, plural, one {# open file updated} other {# open files updated}} (undoable with ⌘Z)"
+en = "{count, plural, =1 {# open file updated} other {# open files updated}} (undoable with ⌘Z)"
 tr = "{count, plural, other {# açık dosya güncellendi}} (⌘Z ile geri alınabilir)"
 
 [core.search.replaced]
-en = "Replaced {count, plural, one {# match} other {# matches}} in {files, plural, one {# file} other {# files}}"
+en = "Replaced {count, plural, =1 {# match} other {# matches}} in {files, plural, =1 {# file} other {# files}}"
 tr = "{files, plural, other {# dosyada}} {count, plural, other {# eşleşme}} değiştirildi"
 
 [core.search.replace_failed]
-en = "Replaced {count, plural, one {# match} other {# matches}}, {failed} failed"
+en = "Replaced {count, plural, =1 {# match} other {# matches}}, {failed} failed"
 tr = "{count, plural, other {# eşleşme değiştirildi}}, {failed} değişiklik başarısız oldu"
 
 [core.search.search_in]
@@ -41395,7 +41395,7 @@ en = "Searching… {tally}"
 tr = "Aranıyor… {tally}"
 
 [core.search.tally]
-en = "{count, plural, one {# match} other {# matches}} in {files, plural, one {# file} other {# files}}"
+en = "{count, plural, =1 {# match} other {# matches}} in {files, plural, =1 {# file} other {# files}}"
 tr = "{files, plural, other {# dosyada}} {count, plural, other {# eşleşme}}"
 
 [core.search.capped]
@@ -41403,7 +41403,7 @@ en = "First {tally}"
 tr = "İlk sonuçlar · {tally}"
 
 [core.search.confirm]
-en = "Replace {count, plural, one {# match} other {# matches}} in {files, plural, one {# file} other {# files}}?"
+en = "Replace {count, plural, =1 {# match} other {# matches}} in {files, plural, =1 {# file} other {# files}}?"
 tr = "{files, plural, other {# dosyada}} {count, plural, other {# eşleşme}} değiştirilsin mi?"
 
 [core.update_view.check_hourly]
@@ -41428,7 +41428,7 @@ tr = "Tern, omp, ovnfs ve ABKit için yeni sürüm bulduğunda otomatik olarak y
 
 [core.update_view.manual_tools]
 en = "Tern still manages these tools. Choose Check for updates in a tool’s section to install a new build."
-tr = "Bu araçları Tern yönetmeye devam eder. Yeni sürüm yüklemek için ilgili aracın bölümünde “Güncellemeleri kontrol et” seçeneğini kullanın."
+tr = "Bu araçları Tern yönetmeye devam eder. Yeni sürüm yüklemek için ilgili aracın bölümünde “Güncellemeleri Denetle” seçeneğini kullanın."
 
 [core.update_view.whats_new_hint]
 en = "Open the release notes of the versions you skipped once Tern starts on a new one. The palette's What's new shows them any time."

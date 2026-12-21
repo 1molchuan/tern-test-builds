@@ -73,9 +73,9 @@ pub struct LogView {
 	waker:    stencil_thread::Wake,
 	/// Whose entries show.
 	source:   Source,
-	/// Last projection: log revision, source and whether the phone list is
-	/// visible.
-	shown:    Option<(u64, Source, bool)>,
+	/// Last projection: log revision, source, whether the phone list is
+	/// visible and the localization revision.
+	shown:    Option<(u64, Source, bool, u64)>,
 	/// Entries in the document.
 	rows:     usize,
 	/// The log's counter at the last poll.
@@ -433,12 +433,12 @@ pub fn sync_log(
 		return;
 	};
 	let phone = crate::view::sqlite::phone_query::on(ui);
-	let key = (db.log().seq(), log.source, phone);
+	let key = (db.log().seq(), log.source, phone, stencil_i18n::revision());
 	if log.shown == Some(key) {
 		return;
 	}
 	let _span = tracing::trace_span!("sql_log_sync", source = source_code(log.source)).entered();
-	let restart = log.shown.is_none_or(|(_, source, _)| source != log.source);
+	let restart = log.shown.is_none_or(|(_, source, ..)| source != log.source);
 	let entries = db.log().entries(log.source);
 	patch_log(ui, log.root, log.source, &entries, phone);
 	let grew = {

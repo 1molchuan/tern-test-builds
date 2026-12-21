@@ -1316,7 +1316,7 @@ fn picker_new_folder(app: &mut Tern) {
 	let Some(dir) = app.tree.phone.picker.as_ref().map(|p| p.dir.clone()) else {
 		return;
 	};
-	let name = free(app, &dir, &stencil_i18n::tr!("files_carly.files_phone_acts.new_folder"));
+	let name = free(app, &dir, "New Folder");
 	let Some((_, path)) = super::abs(app, &rows::join(&dir, name.as_bytes())) else {
 		return;
 	};

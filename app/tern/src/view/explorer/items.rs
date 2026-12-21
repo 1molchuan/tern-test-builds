@@ -1147,10 +1147,10 @@ impl RetainedComponent for StagePane {
 					<div class="ex-list-wrap">
 						<div class="ex-cols-head" role="row">
 							for (key, label, col_cls) in [
-								(SortKey::Name, super::model::sort_label(SortKey::Name), "ex-ch-name"),
-								(SortKey::Modified, super::model::sort_label(SortKey::Modified), "ex-ch-date"),
-								(SortKey::Size, super::model::sort_label(SortKey::Size), "ex-ch-size"),
-								(SortKey::Kind, super::model::sort_label(SortKey::Kind), "ex-ch-kind"),
+								(SortKey::Name, SortKey::Name.label(), "ex-ch-name"),
+								(SortKey::Modified, SortKey::Modified.label(), "ex-ch-date"),
+								(SortKey::Size, SortKey::Size.label(), "ex-ch-size"),
+								(SortKey::Kind, SortKey::Kind.label(), "ex-ch-kind"),
 							], key = key {
 								<button class={format!("ex-ch {col_cls}")} class:on={props.sort == key} type="button"
 									on:click={StageAct::ToggleSort(key)}>

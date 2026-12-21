@@ -104,7 +104,7 @@ struct Pick {
 	kind:   Resource,
 }
 #[derive(Default)]
-pub(super) struct Leaves(HashMap<String, Leaf>);
+pub(super) struct Leaves(HashMap<String, Leaf>, u64);
 
 /// Who a native leaf is for: a plugin's pane, or a window entry's mount
 /// with no pane behind it. Either way the user picks a source on the
@@ -349,7 +349,14 @@ impl Leaves {
 			return;
 		}
 		let epoch = link_incarnation(session, host);
+		// A language change relabels each share button in place; the lease
+		// root, its picker and any active share stay as they are.
+		let locale = stencil_i18n::revision();
+		let relabel = std::mem::replace(&mut self.1, locale) != locale;
 		for leaf in self.0.values_mut() {
+			if relabel && leaf.resource.is_some() && ui.contains(leaf.root) {
+				slot(ui, leaf.root, leaf.resource, leaf.active.is_some());
+			}
 			let Some(active) = &mut leaf.active else {
 				continue;
 			};

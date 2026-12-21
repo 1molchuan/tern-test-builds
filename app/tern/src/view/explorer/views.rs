@@ -1324,6 +1324,8 @@ fn refresh_visible(ui: &mut Document, view: &mut ExplorerView, cx: &Cx, today: j
 			let (load, error, mut items) = view
 				.backend
 				.current_entries(block.show_hidden, block.show_ignored);
+			// Turkish I folding covers this current-folder filter only: the
+			// recursive index (`PathMatcher`) keeps `I` and `ı` distinct.
 			if !view.filter.is_empty() {
 				let needle = stencil_i18n::search_key(&view.filter);
 				items.retain(|entry| entry.matches_filter(&needle));

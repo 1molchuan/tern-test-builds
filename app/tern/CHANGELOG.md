@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- In Turkish, parts of Files, Settings, agent chats and widgets appeared in English, and searches could miss results containing dotted or dotless I
+- In Turkish, parts of Files, Settings, agent chats and widgets appeared in English, and filtering Settings, pickers and the current Files folder could miss results containing dotted or dotless I
 
 ## 1.0.1
 

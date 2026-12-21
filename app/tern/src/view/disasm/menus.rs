@@ -101,7 +101,7 @@ pub fn open_actions_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 			.lead(Icon::Pen),
 		MenuItem::submenu(stencil_i18n::tr!("disasm.jump"), build_jump_top_menu(app, id))
 			.lead(Icon::Compass),
-		MenuItem::submenu(stencil_i18n::tr!("disasm.search"), build_search_top_menu(app, id))
+		MenuItem::submenu(stencil_i18n::tr!("disasm.search_menu"), build_search_top_menu(app, id))
 			.lead(Icon::Search),
 		MenuItem::submenu(stencil_i18n::tr!("disasm.view_and_layout"), build_view_top_menu(app, id))
 			.lead(Icon::Columns),

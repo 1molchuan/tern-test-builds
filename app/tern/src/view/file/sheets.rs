@@ -676,16 +676,8 @@ pub fn jump(app: &mut Tern, pane: u64) {
 						}
 					} else if let Ok(n) = q.parse::<usize>() {
 						pick(app, pane, n.saturating_sub(1));
-					} else {
-						let q = stencil_i18n::search_key(&q);
-						if let Some(line) = state
-							.symbols
-							.iter()
-							.find(|s| s.name_lower.contains(&q))
-							.map(|s| s.line)
-						{
-							pick(app, pane, line);
-						}
+					} else if let Some(line) = symbol_line(&state.symbols, &q) {
+						pick(app, pane, line);
 					}
 				},
 				JumpAction::Filter(_) => {},
@@ -693,6 +685,20 @@ pub fn jump(app: &mut Tern, pane: u64) {
 			true
 		});
 	});
+}
+
+/// The line Enter jumps to for a typed name: a symbol spelled exactly as typed
+/// wins over symbols that only match once case and Turkish dotted/dotless I
+/// are folded, then the first folded substring hit.
+fn symbol_line(symbols: &[JumpSymbol], typed: &str) -> Option<usize> {
+	symbols
+		.iter()
+		.find(|s| s.name == typed)
+		.or_else(|| {
+			let key = stencil_i18n::search_key(typed);
+			symbols.iter().find(|s| s.name_lower.contains(&key))
+		})
+		.map(|s| s.line)
 }
 
 /// A Jump pick: the sheet goes, the caret moves to `line` (0-based) and
@@ -726,6 +732,25 @@ fn parse_offset(s: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn jump_prefers_the_symbol_spelled_as_typed() {
+		stencil_i18n::with_locale(stencil_i18n::Locale::parse("tr").unwrap(), || {
+			let symbols: Vec<JumpSymbol> = [("kir", 1), ("kır", 2)]
+				.into_iter()
+				.map(|(name, line)| JumpSymbol {
+					kind: "fn",
+					name: name.to_owned(),
+					name_lower: stencil_i18n::search_key(name),
+					line,
+				})
+				.collect();
+			assert_eq!(symbol_line(&symbols, "kır"), Some(2));
+			assert_eq!(symbol_line(&symbols, "kir"), Some(1));
+			assert_eq!(symbol_line(&symbols, "KIR"), Some(1));
+			assert_eq!(symbol_line(&symbols, "zzz"), None);
+		});
+	}
 
 	#[test]
 	fn offsets_read_as_decimal_or_hex() {

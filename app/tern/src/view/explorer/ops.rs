@@ -253,16 +253,16 @@ pub fn create_new(app: &mut Tern, pane_id: u64, is_dir: bool) {
 		return;
 	};
 	let base_name = if is_dir {
-		tr!("files_carly.explorer.untitled_folder")
+		"Untitled Folder"
 	} else {
-		tr!("files_carly.explorer.untitled_file")
+		"untitled.txt"
 	};
 	let existing: Vec<String> = app
 		.stage
 		.registered::<crate::view::explorer::ExplorerView>(pane_id)
 		.map(|v| v.visible.iter().map(|e| e.name.clone()).collect())
 		.unwrap_or_default();
-	let name = unique_name(&base_name, &existing);
+	let name = unique_name(base_name, &existing);
 	let target = dir.join(&name);
 	if let Some(view) = app
 		.stage

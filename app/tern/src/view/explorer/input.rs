@@ -365,6 +365,13 @@ fn apply_cursor(view: &mut super::ExplorerView, next: usize, extend: bool) {
 	view.scroll_cursor_into_view = true;
 }
 
+/// Whether `name` starts with the folded `prefix`, folding the name one char at
+/// a time exactly as the typed prefix was built, without allocating.
+fn name_starts_with(name: &str, prefix: &str) -> bool {
+	let mut name = name.chars().flat_map(stencil_i18n::search_lowercase);
+	prefix.chars().all(|p| name.next() == Some(p))
+}
+
 fn type_ahead(app: &mut Tern, pane_id: u64, ch: char) {
 	let now = app.ui.now;
 	let Some(view) = app
@@ -382,7 +389,7 @@ fn type_ahead(app: &mut Tern, pane_id: u64, ch: char) {
 	let found = view
 		.visible
 		.iter()
-		.position(|e| stencil_i18n::search_key(&e.name).starts_with(&prefix));
+		.position(|e| name_starts_with(&e.name, &prefix));
 	if let Some(idx) = found {
 		apply_cursor(view, idx, false);
 		app.render();

@@ -204,25 +204,6 @@ pub fn classify_kind(
 	}
 }
 
-pub(super) fn sort_label(value: SortKey) -> Cow<'static, str> {
-	match value {
-		SortKey::Name => tr!("files_carly.files_menu.sort_name"),
-		SortKey::Modified => tr!("files_carly.files_menu.sort_modified"),
-		SortKey::Size => tr!("files_carly.explorer.size"),
-		SortKey::Kind => tr!("files_carly.explorer.kind"),
-		SortKey::Status => tr!("files_carly.explorer.git_status"),
-	}
-}
-
-pub(super) fn group_label(value: GroupBy) -> Cow<'static, str> {
-	match value {
-		GroupBy::None => tr!("files_carly.explorer.none"),
-		GroupBy::Kind => tr!("files_carly.explorer.kind"),
-		GroupBy::Date => tr!("files_carly.files_menu.sort_modified"),
-		GroupBy::Status => tr!("files_carly.explorer.git_status"),
-	}
-}
-
 pub(super) fn status_label(value: GitStatus) -> Cow<'static, str> {
 	match value {
 		GitStatus::Modified => tr!("files_carly.explorer.modified"),

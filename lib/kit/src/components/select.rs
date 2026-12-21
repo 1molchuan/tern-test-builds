@@ -1512,14 +1512,24 @@ fn close_list(doc: &mut Document, root: NodeId) {
 	doc.update_component::<Combo, _>(root, |doc, s| s.close(doc));
 }
 
+/// The key a combo compares typed text and labels by: ASCII case-insensitive,
+/// except in Turkish, where dotted and dotless I also fold together.
+fn combo_key(text: &str) -> String {
+	if stencil_i18n::active_locale().language() == "tr" {
+		stencil_i18n::search_key(text)
+	} else {
+		text.to_ascii_lowercase()
+	}
+}
+
 /// An exact value opens the full list of alternatives. Otherwise prefer
 /// prefixes, preserving source order within each group of matches.
 fn suggest(query: &str, rows: &[ListboxRow]) -> Vec<(usize, Match)> {
-	let query = stencil_i18n::search_key(query);
+	let query = combo_key(query);
 	let mut matches = Vec::new();
 	let mut infixes = Vec::new();
 	for (i, row) in rows.iter().enumerate() {
-		let label = stencil_i18n::search_key(&row.label);
+		let label = combo_key(&row.label);
 		if query.is_empty() || label == query {
 			return (0..rows.len()).map(|i| (i, Match::default())).collect();
 		}
@@ -1548,14 +1558,14 @@ fn show_list(doc: &mut Document, root: NodeId, query: &str) {
 		}
 		return;
 	}
-	let needle = stencil_i18n::search_key(query);
+	let needle = combo_key(query);
 	if s.suggestions.is_empty()
 		|| doc.has_class(root, "dis")
 		|| (!query.is_empty()
 			&& !s
 				.suggestions
 				.iter()
-				.any(|label| stencil_i18n::search_key(label).contains(&needle)))
+				.any(|label| combo_key(label).contains(&needle)))
 	{
 		return;
 	}
@@ -1950,6 +1960,23 @@ mod tests {
 			assert_eq!(labels("YAZI"), ["Yazı tipi", "Kalın yazı"]);
 			assert_eq!(labels("iml"), ["İmleç"]);
 			assert_eq!(labels("YAZI TİPİ").len(), rows.len());
+		});
+	}
+
+	#[test]
+	fn suggestions_outside_turkish_keep_ascii_case_folding() {
+		stencil_i18n::with_locale(stencil_i18n::Locale::EN, || {
+			let rows = ["Éditeur", "Editor", "ışık"]
+				.map(|label| super::ListboxRow { label: label.to_owned(), ..Default::default() });
+			let labels = |q| {
+				suggest(q, &rows)
+					.into_iter()
+					.map(|(i, _)| rows[i].label.as_str())
+					.collect::<Vec<_>>()
+			};
+			assert_eq!(labels("EDIT"), ["Editor"]);
+			assert_eq!(labels("é"), Vec::<&str>::new());
+			assert_eq!(labels("IŞ"), Vec::<&str>::new());
 		});
 	}
 

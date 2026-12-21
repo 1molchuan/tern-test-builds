@@ -338,6 +338,14 @@ tr = "Veritabanını kaydet  ⌘S"
 en = "Search…"
 tr = "Ara…"
 
+[disasm.search_menu]
+en = "Search"
+tr = "Ara"
+
+[disasm.xref_tree_hint]
+en = "Choose To or From (Shift+X) to expand recursive references."
+tr = "Yinelemeli başvuruları açmak için Hedef veya Kaynak düğmesini seçin (Shift+X)."
+
 [disasm.search_binary]
 en = "Search binary"
 tr = "İkili dosyada ara"

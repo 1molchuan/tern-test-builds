@@ -388,12 +388,12 @@ pub fn show_sort_menu(app: &mut Tern, pane_id: u64, button: NodeId) {
 		let checked = block.sort == key;
 		let label = if checked {
 			if block.descending {
-				format!("{}  ↓", super::model::sort_label(key))
+				format!("{}  ↓", key.label())
 			} else {
-				format!("{}  ↑", super::model::sort_label(key))
+				format!("{}  ↑", key.label())
 			}
 		} else {
-			super::model::sort_label(key).into_owned()
+			key.label().into_owned()
 		};
 		items.push(
 			MenuItem::new(label)
@@ -435,7 +435,7 @@ pub fn show_sort_menu(app: &mut Tern, pane_id: u64, button: NodeId) {
 	items.push(MenuItem::section(tr!("files_carly.explorer.group_by")));
 	for group in GroupBy::ALL {
 		items.push(
-			MenuItem::new(super::model::group_label(group))
+			MenuItem::new(group.label())
 				.radio(block.group == group)
 				.on_click(move |doc: &mut Document| {
 					crate::view::defer(doc, move |app| {

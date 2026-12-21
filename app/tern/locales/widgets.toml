@@ -41563,7 +41563,7 @@ en = ", {size} of memory in use"
 tr = ", {size} bellek kullanımda"
 
 [widgets.skins_lines.command_count]
-en = "\n{n} {count, plural, one {command} other {commands}}"
+en = "\n{n} {count, plural, =1 {command} other {commands}}"
 tr = "\n{n} {count, plural, one {komut} other {komut}}"
 
 [widgets.skins_lines.failed_count]

@@ -579,7 +579,7 @@ impl RetainedComponent for InspectorPane {
 						</div>
 						<div class="da-xref-list">
 							if !p.xref_tree_loaded {
-								<div class="da-insp-muted">{"Choose To or From (Shift+X) to expand recursive references."}</div>
+								<div class="da-insp-muted">{stencil_i18n::tr!("disasm.xref_tree_hint")}</div>
 							} else {
 								for (i, row) in p.xref_tree_rows.iter().enumerate(), key = (i, row.ea) {
 									<div class="da-xref-tree-row" style:padding-left={row.indent_px} title={row.tip.clone()}
