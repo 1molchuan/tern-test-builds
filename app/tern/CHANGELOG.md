@@ -15,7 +15,9 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- Switching agent chats twice in quick succession could leave the wrong conversation on screen or send your next message to the first chat you picked
+#### omp & agent chats
+
+- Picking another session while one was still loading could leave the wrong conversation on screen or send your next message to the session picked first
 
 ## 1.0.1
 

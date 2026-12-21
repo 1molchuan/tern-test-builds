@@ -383,11 +383,7 @@ impl App {
 		// previous pick must neither adopt it nor roll back the new replay.
 		if self.session.opening.is_some() {
 			let reopening = |p: &Pending| matches!(p, Pending::Load(_) | Pending::Resume(_));
-			let stale = self.requests.ids(reopening);
-			self.abandon(reopening);
-			for id in stale {
-				self.requests.answered(id);
-			}
+			self.forget(reopening);
 			self.sign_in.retry.take_if(|r| reopening(&r.what));
 		}
 		let here = place.cwd == self.launch.cwd && place.add_dirs == self.launch.add_dirs;
@@ -419,18 +415,17 @@ impl App {
 		}
 	}
 
-	/// The session opening as `what` won't open: the chat a load set aside
-	/// comes back, and the move waiting for it is off.
-	pub(super) fn open_failed(&mut self, what: &Pending) {
-		let (Pending::Load(id) | Pending::Resume(id)) = what else {
-			return;
-		};
+	/// Restore the original conversation before reporting a failed load or
+	/// resume. On startup there is no previous session to return to.
+	pub(super) fn reopen_failed(&mut self, id: &acp::SessionId, report: impl FnOnce(&mut Self)) {
 		self.session.opening.take_if(|opening| opening == id);
 		self.session.moving.take_if(|(session, _)| session == id);
-		if matches!(what, Pending::Load(_))
-			&& let Some(kept) = self.session.kept.take()
-		{
+		if let Some(kept) = self.session.kept.take() {
 			self.transcript.put_back(kept);
+		}
+		report(self);
+		if self.session.id.is_none() {
+			self.new_session();
 		}
 	}
 
@@ -517,9 +512,7 @@ impl App {
 	/// other one is dropped and the first of this one fetched.
 	pub(super) fn rescope(&mut self, scope: overlay::Scope) {
 		self.session.scope = scope;
-		self
-			.requests
-			.forget(self.agent.client.as_ref(), |p| matches!(p, Pending::Sessions));
+		self.forget(|p| matches!(p, Pending::Sessions));
 		self.fetch_sessions(None);
 	}
 

@@ -1042,6 +1042,10 @@ fn a_superseded_load_cannot_steal_the_next_prompt_or_undo_a_newer_replay() {
 			Chat::with(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}));
 		chat.app.reopen(acp::SessionId::new("s2"));
 		let id = chat.wire(1)[0]["id"].as_u64().expect("load id");
+		if cancelled {
+			// Esc already withdrew this load; switching must not cancel it twice.
+			chat.app.abandon(|p| matches!(p, Pending::Load(_)));
+		}
 		chat.app.reopen(acp::SessionId::new("s3"));
 		chat.stream_in("s3", "latest replay");
 		if cancelled {
@@ -1058,6 +1062,12 @@ fn a_superseded_load_cannot_steal_the_next_prompt_or_undo_a_newer_replay() {
 		assert!(chat.says("latest replay"));
 		chat.submit("continue", Delivery::Interrupt);
 		let sent = chat.wire_until(|sent| sent.iter().any(|m| m["method"] == "session/prompt"));
+		let cancelled_ids: Vec<_> = sent
+			.iter()
+			.filter(|m| m["method"] == "$/cancel_request")
+			.map(|m| &m["params"]["requestId"])
+			.collect();
+		assert_eq!(cancelled_ids, [&json!(id)]);
 		let prompt = sent
 			.iter()
 			.find(|m| m["method"] == "session/prompt")
