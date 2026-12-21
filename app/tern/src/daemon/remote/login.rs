@@ -16,13 +16,12 @@
 //! 4. builds the login environment ([`login_env`]) and from it the socket the
 //!    user's daemon uses ([`crate::daemon::socket_path_in`]);
 //! 5. connects there if the daemon runs — and has one of an older packaged
-//!    build become this one in place, every program running on
-//!    ([`upgrade_outdated`]: after `tern remote update` restarted the service,
-//!    each user's daemon follows as their first window reconnects) — else
-//!    starts `tern daemon` as the user — new session, `setlogin` (macOS), the
-//!    user's groups ([`groups`]), gid, uid, home, the login environment, no
-//!    descriptor but its standard three ([`close_inherited`]) — and waits for
-//!    it;
+//!    build become this one, every program running on ([`upgrade_outdated`]:
+//!    after `tern remote update` restarted the service, each user's daemon
+//!    follows as their first window reconnects) — else starts `tern daemon` as
+//!    the user — new session, `setlogin` (macOS), the user's groups
+//!    ([`groups`]), gid, uid, home, the login environment, no descriptor but
+//!    its standard three ([`close_inherited`]) — and waits for it;
 //! 6. prints `ready SOCKET` (or `error MESSAGE`) and waits for end of input,
 //!    then marks the `utmpx` record dead and closes the PAM session.
 //!
@@ -171,7 +170,7 @@ pub(super) fn connect_owned(socket: &Path, uid: libc::uid_t) -> io::Result<UnixS
 }
 
 /// Has the user's running daemon, reached on `daemon`, become this build
-/// when it is an [`outdated`] one, every program running on; failures leave
+/// when [`upgrade_for`] allows it, every program running on; failures leave
 /// it as it is (logged). A helper whose own executable an install already
 /// replaced leaves it too: the service that started it is the stale one.
 pub(super) fn upgrade_outdated(daemon: UnixStream) {
@@ -190,26 +189,37 @@ pub(super) fn upgrade_outdated(daemon: UnixStream) {
 			return;
 		},
 	};
-	if outdated(&welcome, commit) {
-		match client.upgrade(&exe, Handover::InPlace) {
-			Ok(()) => tracing::info!("session daemon upgraded in place"),
-			Err(error) => tracing::warn!(error = %error, "session daemon did not upgrade in place"),
+	if let Some(handover) = upgrade_for(&welcome, commit) {
+		let mut result = client.upgrade(&exe, handover);
+		// A refused handover leaves the daemon serving as before. Keep
+		// the old upgrade path then, but never retry an ambiguous timeout.
+		if handover == Handover::Successor
+			&& let Err(error) = &result
+			&& error.kind() == io::ErrorKind::Other
+		{
+			tracing::warn!(%error, "cannot hand the daemon on; upgrading in place");
+			result = client.upgrade(&exe, Handover::InPlace);
+		}
+		match result {
+			Ok(()) => tracing::info!("session daemon upgraded"),
+			Err(error) => tracing::warn!(%error, "session daemon did not upgrade"),
 		}
 	}
 	client.detach();
 }
 
-/// Whether a running daemon that said `welcome` is to become this build
-/// (`commit`): another packaged build (a development one is someone's
-/// choice) that upgrades in place and speaks no newer protocol than this
-/// one (which would make it the newer build).
-fn outdated(welcome: &Welcome, commit: &str) -> bool {
-	welcome
-		.build
-		.as_deref()
-		.is_some_and(|build| build != commit)
-		&& upgrades_in_place(welcome.version)
-		&& welcome.version <= wire::VERSION
+/// Leave development builds and newer protocols alone. Like a local
+/// window, prefer a new process on macOS: `exec` keeps the old code
+/// identity for every program the upgraded daemon starts.
+fn upgrade_for(welcome: &Welcome, commit: &str) -> Option<Handover> {
+	if welcome.build.as_deref()? == commit || welcome.version > wire::VERSION {
+		return None;
+	}
+	#[cfg(target_os = "macos")]
+	if crate::daemon::client::hands_on(welcome.version) {
+		return Some(Handover::Successor);
+	}
+	upgrades_in_place(welcome.version).then_some(Handover::InPlace)
 }
 
 /// Starts `tern daemon --socket SOCKET` as `account`: a new session, its
@@ -609,12 +619,18 @@ mod tests {
 			plugins: None,
 			window: None,
 		};
-		assert!(outdated(&welcome(Some("old"), wire::VERSION), "new"));
-		assert!(outdated(&welcome(Some("old"), wire::HANDOFF), "new"), "an older protocol");
-		assert!(!outdated(&welcome(Some("new"), wire::VERSION), "new"), "this build");
-		assert!(!outdated(&welcome(None, wire::VERSION), "new"), "a development build");
-		assert!(!outdated(&welcome(Some("old"), wire::HANDOFF - 1), "new"), "cannot hand over");
-		assert!(!outdated(&welcome(Some("newer"), wire::VERSION + 1), "new"), "a newer protocol");
+		let upgrade = |build, version| upgrade_for(&welcome(build, version), "new");
+		let current = if cfg!(target_os = "macos") {
+			Handover::Successor
+		} else {
+			Handover::InPlace
+		};
+		assert_eq!(upgrade(Some("old"), wire::VERSION), Some(current));
+		assert_eq!(upgrade(Some("old"), wire::HANDOFF), Some(Handover::InPlace));
+		assert_eq!(upgrade(Some("new"), wire::VERSION), None);
+		assert_eq!(upgrade(None, wire::VERSION), None);
+		assert_eq!(upgrade(Some("old"), wire::HANDOFF - 1), None);
+		assert_eq!(upgrade(Some("newer"), wire::VERSION + 1), None);
 	}
 
 	#[test]

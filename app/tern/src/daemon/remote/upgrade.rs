@@ -13,7 +13,7 @@
 //! (`update::fetched`). The service downloads, checks and installs it,
 //! reporting the download, and starts again as the new build.
 //! Its windows reconnect at once, and its session daemons become the new
-//! build in place, every program running on.
+//! build, every program running on.
 
 use std::{io, process::ExitCode};
 

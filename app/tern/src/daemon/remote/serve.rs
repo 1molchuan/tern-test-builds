@@ -665,7 +665,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			}
 		});
 	// After an update restarted the service, the user's daemon of the old
-	// build becomes this one in place, every program running on, before
+	// build becomes this one, every program running on, before
 	// the windows reconnect (the system service's logins do it per user).
 	// A Windows daemon never upgrades in place.
 	#[cfg(unix)]

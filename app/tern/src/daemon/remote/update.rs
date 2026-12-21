@@ -10,7 +10,7 @@
 //! ([`update::install_newest`]: checked, unpacked, swapped in, the programs
 //! still running the old build keeping it) and restarts the
 //! service if it runs, which tells connected windows: they reconnect at
-//! once, and each user's session daemon becomes the new build in place as
+//! once, and each user's session daemon becomes the new build as
 //! their first window does ([`super::login`]), every program running on.
 //!
 //! A Windows host has the user's own service alone: `tern remote update`

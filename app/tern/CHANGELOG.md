@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### macOS
+
+- Programs in existing and new terminals keep access to external drives and protected folders when another device updates Tern on this Mac
+
 ## 1.0.1
 
 ### Breaking Changes
