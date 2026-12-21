@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Tern uses less memory, especially in idle windows, long lists and text-heavy views, and lays out text and lists faster
+
 ### Fixed
 
 - On touch screens, tapping Latest right after flicking up through a chat or terminal kept scrolling up instead of going back to the newest output
@@ -39,7 +43,6 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Picking another session while one was still loading could leave the wrong conversation on screen or send your next message to the session picked first
-- Claude chats show the 5-hour limit's usage instead of "5h N/A" when Claude's rate limit update is about the weekly limit
 - Antigravity chats showed messages to subagents, stopped subagents and MCP calls as raw tool names and arguments
 - Antigravity subagents showed as cancelled when the main agent closed them after they finished, and as done when a cancelled turn stopped them first
 - Antigravity chats started on the default model when agy's settings or `--model` named one the way older agy versions did, such as Gemini 4 Neon (XHigh)
@@ -49,6 +52,7 @@ versions (`src/changelog.rs`).
 - Long provider names in the `/model` picker, such as MiniMax Token Plan (International), ran past the provider list into the models beside it instead of ending in an ellipsis
 - In the Last command card, Show output and Earlier in this pane could land partway through a long omp chat instead of at the command
 - ACP chats could stop answering when an agent or its tools tried to read from or configure the pane's terminal
+- Claude Code chats show how much of the 5-hour and weekly limits is used, instead of 5h N/A and 7d N/A until a limit is nearly reached
 
 #### Tabs
 
@@ -86,14 +90,6 @@ versions (`src/changelog.rs`).
 - Escape now closes a plugin's popover, menu or modal mount while a terminal has focus, instead of reaching the shell
 - Files › Open With shows a plugin opener's own icon instead of a puzzle piece
 - A window plugin's `tern.timer` started from a key, command, palette or link handler did not fire until something else happened in the window
-### Changed
-
-- Tern uses less memory, especially in idle windows, long lists and text-heavy views, and lays out text and lists faster
-#### omp & agent chats
-
-- Claude Code chats show how much of the 5-hour and weekly limits is used, instead of 5h N/A and 7d N/A until a limit is nearly reached
-#### Plugins
-
 - A plugin's document showed pictures as their alt text and `<img>` tags as text, and its pictures could not be opened large
 
 ## 1.0.1
