@@ -2493,7 +2493,6 @@ mod tests {
 		assert_eq!(app.ui.rect(stage).raw().y, under, "the pointer's return leaves it there");
 	}
 
-
 	/// Selecting another tab flows the fill on the shared layout motion: it
 	/// sets off from the tab left, the layout pass carries it to the one
 	/// selected without a measurement, and the strip's one Tab stop moves
