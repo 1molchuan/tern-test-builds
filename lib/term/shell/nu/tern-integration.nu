@@ -287,31 +287,7 @@ do --env {
 					$w = ($w | skip 1)
 				}
 				let verb = ($w | get 0? | default "")
-				let rest = ($w | skip 1 | take until {|a| $a == "--"})
-				let has_flag = {|flags|
-					$rest | any {|a|
-						$flags | any {|f|
-							$a == $f or ($a starts-with $"($f)=") or ($f == "-T" and ($a starts-with "-T"))
-						}
-					}
-				}
-				if $verb in [st status] {
-					[{name: JJ_PAGER, value: cat}]
-				} else if $verb == "log" {
-					if (do $has_flag [-T --template -p --patch --stat -s --summary --git --color-words --types --name-only]) {
-						[]
-					} else {
-						[{name: JJ_PAGER, value: cat}]
-					}
-				} else if $verb == "diff" {
-					if (do $has_flag [--git]) and not (do $has_flag [--stat -s --summary --types --name-only --color-words]) {
-						[{name: JJ_PAGER, value: cat}]
-					} else {
-						[]
-					}
-				} else {
-					[]
-				}
+				if $verb in [st status log diff] { [{name: JJ_PAGER, value: cat}] } else { [] }
 			}
 			"docker" => {
 				let first = ($w | get 0? | default "")

@@ -279,33 +279,7 @@ function global:__ksi_hint([string] $line) {
 			}
 			if ($idx -ge $tokens.Count) { return }
 			$verb = ([string]$tokens[$idx]).ToLowerInvariant()
-			$idx++
-			$jjArgs = [System.Collections.ArrayList]::new()
-			for ($j = $idx; $j -lt $tokens.Count; $j++) {
-				$arg = [string]$tokens[$j]
-				if ($arg -ceq '--') { break }
-				[void]$jjArgs.Add($arg)
-			}
-			$hasJjFlag = {
-				param([string[]]$flags)
-				foreach ($a in $jjArgs) {
-					foreach ($f in $flags) {
-						if ($a -ceq $f -or $a.StartsWith("$f=", [System.StringComparison]::Ordinal) -or ($f -ceq '-T' -and $a.StartsWith('-T', [System.StringComparison]::Ordinal))) {
-							return $true
-						}
-					}
-				}
-				return $false
-			}
-			$needPager = $false
-			if ($verb -in @('st', 'status')) {
-				$needPager = $true
-			} elseif ($verb -eq 'log') {
-				$needPager = -not (& $hasJjFlag @('-T', '--template', '-p', '--patch', '--stat', '-s', '--summary', '--git', '--color-words', '--types', '--name-only'))
-			} elseif ($verb -eq 'diff') {
-				$needPager = (& $hasJjFlag @('--git')) -and -not (& $hasJjFlag @('--stat', '-s', '--summary', '--types', '--name-only', '--color-words'))
-			}
-			if ($needPager -and ($isUnix -or (Get-Command cat -CommandType Application -ErrorAction Ignore))) {
+			if ($verb -in @('st', 'status', 'log', 'diff') -and ($isUnix -or (Get-Command cat -CommandType Application -ErrorAction Ignore))) {
 				__ksi_set_hint 'JJ_PAGER' 'cat'
 			}
 		}

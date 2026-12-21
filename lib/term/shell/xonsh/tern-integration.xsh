@@ -140,9 +140,6 @@ def _ksi_setup(rc_file, ctx):
 	assignment = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 	wrappers = ("sudo", "env", "time", "command", "nice", "nohup")
 	paged = ("log", "show", "diff", "branch", "tag", "stash", "reflog", "blame", "shortlog", "grep", "ls-files", "ls-tree")
-	jj_valued = ("-R", "--repository", "--at-op", "--at-operation", "--config", "--config-file", "--color")
-	jj_log_decline = ("-T", "--template", "-p", "--patch", "--stat", "-s", "--summary", "--git", "--color-words", "--types", "--name-only")
-	jj_diff_decline = ("--stat", "-s", "--summary", "--types", "--name-only", "--color-words")
 	simple = {
 		"gh": ("GH_PAGER", "cat"),
 		"man": ("MANPAGER", "cat"),
@@ -176,27 +173,14 @@ def _ksi_setup(rc_file, ctx):
 				return []
 			return [("GIT_PAGER", "cat")] if w and w[0] in paged else []
 		if prog == "jj":
+			jj_valued = ("-R", "--repository", "--at-op", "--at-operation", "--config", "--config-file", "--color")
 			while w and w[0].startswith("-"):
 				if w[0] == "--":
 					w.pop(0)
 					break
 				if w.pop(0) in jj_valued and w:
 					w.pop(0)
-			if not w:
-				return []
-			verb = w.pop(0)
-			rest = []
-			for a in w:
-				if a == "--":
-					break
-				rest.append(a)
-			if verb in ("st", "status"):
-				return [("JJ_PAGER", "cat")]
-			if verb == "log":
-				return [] if jj_has(rest, jj_log_decline) else [("JJ_PAGER", "cat")]
-			if verb == "diff":
-				return [("JJ_PAGER", "cat")] if jj_has(rest, ("--git",)) and not jj_has(rest, jj_diff_decline) else []
-			return []
+			return [("JJ_PAGER", "cat")] if w and w[0] in ("st", "status", "log", "diff") else []
 		if prog == "docker":
 			building = w[:1] == ["build"] or (w[:1] in (["compose"], ["buildx"]) and w[1:2] == ["build"])
 			return [("BUILDKIT_PROGRESS", "plain")] if building else []
@@ -220,13 +204,6 @@ def _ksi_setup(rc_file, ctx):
 		except Exception:
 			return False
 		return bool(found.stdout.strip())
-
-	def jj_has(args, flags):
-		for a in args:
-			for f in flags:
-				if a == f or a.startswith(f + "=") or (f == "-T" and a.startswith("-T")):
-					return True
-		return False
 
 	# What the hints replaced, to put back once the command is done.
 	hinted = []

@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- `jj log`, `jj status` and `jj diff --git` now set `JJ_PAGER=cat` so user `ui.pager` settings such as `delta` or `less` do not prevent built-in command lenses from rendering
+- Command lenses for `jj log`, `jj status` and `jj diff --git` no longer fall back to raw output when `ui.pager` is set to a pager such as `delta` or `less` (needs `jj` 0.41 or later)
 
 ## 1.0.1
 
