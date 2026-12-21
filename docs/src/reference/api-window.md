@@ -1501,7 +1501,9 @@ To reopen a sidebar at the width the user left it, read its share before
 closing it from `cx.session:layout(tab)`: a `TabTree` split's `ratio` is
 its first child's share, so a left sidebar's share is its split's `ratio`
 and a right one's `1 - ratio`. The pane beside still gives way with the
-usual split motion, which `reduce_motion` turns off.
+usual split motion, which `reduce_motion` turns off. To resize a sidebar
+that is still open, write the share back with
+`cx.layout:set_ratio(tab, split.id, ratio)`.
 
 ```lua
 local pane, err = cx.canvas:open({
@@ -1634,7 +1636,9 @@ return `nil`. `TabInfo` additionally includes `session`, `color`, one-based
 
 `layout(tab)` returns `{tab, root, floats, zoomed, focus}` or `nil`.
 A `TabTree` leaf is `{pane}`; a split is
-`{split = "right"|"down", ratio, [1] = left_or_top, [2] = right_or_bottom}`.
+`{id, split = "right"|"down", ratio, [1] = left_or_top, [2] = right_or_bottom}`,
+its `id` naming that divider for `set_ratio`. Opening or closing panes may
+renumber the splits, so read ids from a fresh `layout(tab)`.
 Each float is `{pane, over, corner = "tl"|"tr"|"bl"|"br"}`. These are split
 trees, not the TSP trees returned by `surface`.
 
@@ -2280,6 +2284,7 @@ declare extern type LayoutCx with
 	function park(self, pane: number): (boolean, string?)
 	function unpark(self, pane: number, reveal: Reveal?): (boolean, string?)
 	function even(self, tab: number): ()
+	function set_ratio(self, tab: number, split: number, ratio: number): boolean
 	function name_tab(self, tab: number, name: string?): ()
 	function color_tab(self, tab: number, color: TabColor?): ()
 	function order_tab(self, tab: number, position: number): ()
@@ -2346,7 +2351,12 @@ block elsewhere, `move`, `move_to_tab`, `move_to_new_tab`, `float` with `over`,
 `arrange` and `focus` all take it straight from the deck. A parked block has
 `parked = true` and no `tab`.
 
-`even` equalizes splits by tab id. `name_tab` clears the explicit title for
+`even` equalizes splits by tab id. `set_ratio(tab, split, ratio)` sets the
+`ratio` of the split with that `id` in tab `tab` (any tab, not only the
+active one), clamped so every pane keeps its minimum size as a dragged
+divider is; it returns `false` when the tab has no such split, and a ratio
+not strictly between 0 and 1 raises ``ratio must be between 0 and 1``.
+`name_tab` clears the explicit title for
 nil/blank; `color_tab` clears for nil; both raise for a tab that does not
 exist, naming the session's tabs. `order_tab` uses a one-based session
 position. `rename_session` refuses a blank name or unknown session.

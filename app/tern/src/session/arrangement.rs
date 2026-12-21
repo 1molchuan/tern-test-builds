@@ -28,13 +28,15 @@ pub struct TabSpec {
 	pub sides:  Option<Box<(Self, Self)>>,
 }
 
-/// A pane or split, without internal divider ids.
+/// A pane or split, the split carrying its divider's id.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TabTree {
 	/// One tiled pane.
 	Pane(u64),
 	/// Two subtrees sharing an area.
 	Split {
+		/// The split's id; opening or closing panes may renumber it.
+		id:    u64,
 		/// Side-by-side or stacked.
 		axis:  Axis,
 		/// The left/top subtree's share.
@@ -51,6 +53,7 @@ impl TabTree {
 		match node {
 			Node::Leaf(id) => Self::Pane(*id),
 			Node::Split(s) => Self::Split {
+				id:    s.id,
 				axis:  s.axis,
 				ratio: s.ratio,
 				a:     Box::new(Self::of(&s.a)),
@@ -367,7 +370,7 @@ impl Session {
 			})
 	}
 
-	/// Reads tab `id`'s tree without internal split ids.
+	/// Reads tab `id`'s tree, each split with its id.
 	pub fn tree(&self, id: u64) -> Option<TabLayout> {
 		let tab = self.tab_by_id(id)?;
 		Some(TabLayout {
@@ -1082,12 +1085,21 @@ mod tests {
 		let (tab, missing) = s.build_tab(s.space, &spec);
 		assert!(missing.is_empty());
 		let layout = s.tree(tab.expect("tab")).expect("tree");
-		let leaves = s.tab_by_id(layout.tab).expect("tab").root.leaves();
+		let root = &s.tab_by_id(layout.tab).expect("tab").root;
+		let leaves = root.leaves();
+		let Node::Split(outer) = root else {
+			panic!("split root: {root:?}")
+		};
+		let Node::Split(inner) = &*outer.b else {
+			panic!("split second side: {outer:?}")
+		};
 		assert_eq!(layout.root, TabTree::Split {
+			id:    outer.id,
 			axis:  Axis::Column,
 			ratio: 0.3,
 			a:     Box::new(TabTree::Pane(leaves[0])),
 			b:     Box::new(TabTree::Split {
+				id:    inner.id,
 				axis:  Axis::Row,
 				ratio: 0.5,
 				a:     Box::new(TabTree::Pane(leaves[1])),
