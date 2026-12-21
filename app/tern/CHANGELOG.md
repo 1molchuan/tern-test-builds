@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- On Wayland, Tern could quit just after opening its first window with Vulkan
+
 ## 1.0.1
 
 ### Breaking Changes

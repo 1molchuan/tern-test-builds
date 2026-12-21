@@ -472,6 +472,8 @@ pub struct Toplevel {
 	/// Frame callbacks in flight. While the driver holds up their commit
 	/// a timer takes over, without asking for more callbacks.
 	callbacks:   Cell<u32>,
+	/// Geometry that can be flushed after the driver has already presented.
+	web_commit:  Cell<bool>,
 	/// Start of the last frame that could draw. A request made before
 	/// the first buffer can be reused but cannot pace the next frame.
 	requested:   Cell<Option<f64>>,
@@ -566,6 +568,7 @@ impl Toplevel {
 			preferred: Cell::new(None),
 			outputs: RefCell::new(Vec::new()),
 			callbacks: Cell::new(0),
+			web_commit: Cell::new(false),
 			requested: Cell::new(None),
 			inhibitor: RefCell::new(None),
 		}
@@ -679,6 +682,7 @@ impl Toplevel {
 			// `configure` can draw synchronously. Only the acknowledged role
 			// may receive a buffer; queued work for the old one stays invalid.
 			self.commits.resume();
+			self.commits.request_frame_commit();
 			let (width, height, states) = self.pending.get();
 			let size =
 				(width > 0 && height > 0).then(|| DSize { w: f64::from(width), h: f64::from(height) });
@@ -756,6 +760,9 @@ impl Toplevel {
 			});
 			changed |= frame.sync(&self.wl, look);
 		}
+		if changed {
+			self.commits.request_frame_commit();
+		}
 		self.sync_blur(win) || changed
 	}
 
@@ -794,6 +801,7 @@ impl Toplevel {
 			None => effect.set_blur_region(None),
 		}
 		*blurred = slices;
+		self.commits.request_frame_commit();
 		true
 	}
 
@@ -911,6 +919,7 @@ impl Toplevel {
 			},
 			None => self.surface.set_buffer_scale(scale as i32),
 		}
+		self.commits.request_frame_commit();
 	}
 
 	/// Asks for a content size of `size` points and, with `at`, the
@@ -943,6 +952,7 @@ impl Toplevel {
 					if let Some(toplevel) = xdg.toplevel() {
 						toplevel.set_min_size(width, height);
 						toplevel.set_max_size(width, height);
+						self.commits.request_frame_commit();
 					}
 				}
 			},
@@ -1002,6 +1012,7 @@ impl Toplevel {
 	pub fn begin_frame(&self, win: &Win, start: f64) -> f64 {
 		if self.callbacks.get() == 0 || (self.requested.get().is_some() && !self.commits.pending()) {
 			let _ = self.surface.frame(&self.wl.qh, win.id);
+			self.commits.request_frame_commit();
 			self.callbacks.update(|n| n + 1);
 		}
 		self.requested.set(Some(start));
@@ -1014,11 +1025,26 @@ impl Toplevel {
 		self.requested.set(None);
 	}
 
-	/// A callback request can safely join a driver's pending surface state.
-	/// It may also have *missed* that driver's commit, or the app may have
-	/// presented nothing. Always arrange a commit after the request.
+	/// Web view changes can wait until the flush just before `end_frame`.
+	#[cfg(feature = "webview")]
+	pub fn web_commit_needed(&self) {
+		self.web_commit.set(true);
+	}
+
+	/// Only a commit after the geometry was flushed can carry it.
+	pub fn web_flushed(&self) {
+		if self.web_commit.take() {
+			self.commits.request_frame_commit();
+		}
+	}
+
+	/// Don't follow a buffer that already armed the callback with a second,
+	/// bufferless commit. Late changes and skipped draws still need one.
 	pub fn end_frame(&self) {
-		self.commit_shown();
+		self.web_flushed();
+		if self.mapped.get() {
+			self.commits.end_frame(|| self.surface.commit());
+		}
 	}
 
 	/// A frame callback arrived: the compositor is ready for the next frame.
