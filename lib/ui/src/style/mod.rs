@@ -1237,12 +1237,12 @@ struct Walk {
 	matched:              Vec<Matched>,
 }
 
-/// Number of hash buckets in [`Walk::shared`].
-const SHARED_BUCKETS: usize = 64;
 /// Ways per bucket in [`Walk::shared`].
 const SHARED_WAYS: usize = 4;
-/// Total entries in [`Walk::shared`].
-const SHARED_SLOTS: usize = SHARED_BUCKETS * SHARED_WAYS;
+/// Start with 16 buckets. Only a document that would evict a style
+/// needs the larger table.
+const SHARED_SLOTS: usize = 16 * SHARED_WAYS;
+const MAX_SHARED_SLOTS: usize = 64 * SHARED_WAYS;
 
 /// A cascade result kept for elements with the same inputs ([`Walk::shared`]).
 #[derive(Debug)]
@@ -1317,6 +1317,29 @@ impl Walk {
 		self.subject_classes == u64::MAX || self.subject_classes & cache.subtree_classes != 0
 	}
 
+	/// The table is nonempty and its bucket count is a power of two.
+	fn shared_bucket(&mut self, hash: u64) -> &mut [Option<Shared>] {
+		let base = (hash as usize & (self.shared.len() / SHARED_WAYS - 1)) * SHARED_WAYS;
+		&mut self.shared[base..base + SHARED_WAYS]
+	}
+
+	/// Each old bucket splits into disjoint buckets under the wider mask.
+	/// Its entries either move to the new slots or pack toward its start,
+	/// so visiting in MRU order never overwrites an unvisited entry.
+	fn grow_shared(&mut self) {
+		self.shared.resize_with(MAX_SHARED_SLOTS, || None);
+		for i in 0..SHARED_SLOTS {
+			if let Some(entry) = self.shared[i].take() {
+				let bucket = self.shared_bucket(entry.hash);
+				let slot = bucket
+					.iter_mut()
+					.find(|s| s.is_none())
+					.expect("bucket split");
+				*slot = Some(entry);
+			}
+		}
+	}
+
 	/// A base style a cascade gave an earlier element that equals what the
 	/// cascade would compute for element `node` (no inline style,
 	/// presentational hints or animation, as the element giving it had none)
@@ -1347,10 +1370,10 @@ impl Walk {
 			return None;
 		}
 		let matched = &n.style.cache.matched;
-		let base = (hash as usize & (SHARED_BUCKETS - 1)) * SHARED_WAYS;
+		let bucket = self.shared_bucket(hash);
 		let styled = n.style.styled;
 		for way in 0..SHARED_WAYS {
-			let Some(s) = &self.shared[base + way] else {
+			let Some(s) = &bucket[way] else {
 				break;
 			};
 			if s.hash != hash || s.blockify != blockify {
@@ -1366,7 +1389,7 @@ impl Walk {
 			if vars_ok && element_rules_eq(&s.matched, matched) && s.reads_like(parent) {
 				let style = Rc::clone(&s.style);
 				if way > 0 {
-					self.shared[base..=base + way].rotate_right(1);
+					bucket[..=way].rotate_right(1);
 				}
 				return Some(style);
 			}
@@ -1381,19 +1404,23 @@ impl Walk {
 	fn keep_shared(&mut self, matched: &[Matched], mut kept: Shared) {
 		if self.shared.is_empty() {
 			self.shared.resize_with(SHARED_SLOTS, || None);
+		} else if self.shared.len() == SHARED_SLOTS
+			&& self.shared_bucket(kept.hash)[SHARED_WAYS - 1].is_some()
+		{
+			self.grow_shared();
 		}
 		kept.has_custom = matched
 			.iter()
 			.any(|m| m.pseudo.is_none() && m.rule.has_custom());
-		let base = (kept.hash as usize & (SHARED_BUCKETS - 1)) * SHARED_WAYS;
-		let mut recycled = self.shared[base + SHARED_WAYS - 1]
+		let bucket = self.shared_bucket(kept.hash);
+		let mut recycled = bucket[SHARED_WAYS - 1]
 			.take()
 			.map_or_else(Vec::new, |s| s.matched);
 		recycled.clear();
 		recycled.extend(matched.iter().filter(|m| m.pseudo.is_none()).cloned());
 		kept.matched = recycled;
-		self.shared[base..base + SHARED_WAYS].rotate_right(1);
-		self.shared[base] = Some(kept);
+		bucket.rotate_right(1);
+		bucket[0] = Some(kept);
 	}
 
 	/// Drops the kept cascade results (their rules were replaced).

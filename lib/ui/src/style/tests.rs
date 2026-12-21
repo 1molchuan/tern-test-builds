@@ -4554,6 +4554,36 @@ fn later_identical_elements_share_kept_styles() {
 	assert_eq!(px(&style(&mut doc, later), Property::Width), 50.0, "not the old viewport's");
 }
 
+/// Enough distinct cascades to split the shared style buckets. Revisiting
+/// the same rules in reverse order must not alias styles or reuse lengths
+/// computed at the old viewport.
+#[test]
+fn crowded_shared_styles_follow_their_rules_and_viewport() {
+	use std::fmt::Write as _;
+
+	let mut css = String::new();
+	for i in 1..=80 {
+		write!(css, ".s{i}{{width:{i}px;height:10vw}}").unwrap();
+	}
+	let mut doc = doc_with(&css);
+	let body = doc.body();
+	for (width, reverse) in [(1000.0, false), (1000.0, true), (500.0, true)] {
+		doc.set_viewport(width, 800.0, 1.0);
+		let rows: Vec<_> = (1..=80)
+			.map(|i| {
+				let n = if reverse { 81 - i } else { i };
+				(el(&mut doc, body, Tag::Span, &format!("s{n}")), n)
+			})
+			.collect();
+		restyle(&mut doc);
+		for (row, n) in rows {
+			let style = base(&doc, row);
+			assert_eq!(px(&style, Property::Width), n as f32);
+			assert_eq!(px(&style, Property::Height), width / 10.0);
+		}
+	}
+}
+
 /// A sibling with inline style, or with a running animation, runs its own
 /// cascade even where its values equal its siblings'.
 #[test]
