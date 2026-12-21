@@ -5,7 +5,7 @@
 //! [`Client::poll`](crate::Client::poll), on the caller's thread, except
 //! `terminal/wait_for_exit`, which it parks until the command exits. A
 //! terminal runs its command through a shell (bash or `/bin/sh` on Unix, in
-//! a process group of its own; pwsh or Windows PowerShell on Windows), as Zed
+//! a separate session; pwsh or Windows PowerShell on Windows), as Zed
 //! does. Two I/O tasks collect stdout and stderr into one buffer and a
 //! waiter records the exit, each waking the caller; the next poll takes what
 //! they collected. [`Host::terminal`] shows a terminal as of that poll, so
@@ -684,19 +684,17 @@ fn signal_name(number: i32) -> String {
 }
 
 /// The shell that runs `command` with `args`: bash from `PATH` (else
-/// `/bin/sh`) with `-c`, in a process group of its own.
+/// `/bin/sh`) with `-c`, in a separate session without the pane's tty.
 #[cfg(unix)]
 fn shell(command: &str, args: &[String]) -> Command {
-	use std::os::unix::process::CommandExt as _;
-
 	let bash =
 		std::env::var_os("PATH").and_then(|path| stencil_os::path::which("bash", &path, None));
 	let mut shell = Command::new(bash.as_deref().unwrap_or_else(|| Path::new("/bin/sh")));
 	shell
 		.env_remove("OSC7577_TOKEN")
 		.arg("-c")
-		.arg(command_line(command, args, quote_posix))
-		.process_group(0);
+		.arg(command_line(command, args, quote_posix));
+	stencil_os::process::in_new_session(&mut shell);
 	shell
 }
 

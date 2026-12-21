@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- ACP chats could stop answering when an agent or its tools tried to read from or configure the pane's terminal.
+
 ## 1.0.1
 
 ### Breaking Changes
