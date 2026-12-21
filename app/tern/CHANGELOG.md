@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- A pointer resting just under a split pane's drag grip no longer makes it flicker between the bar and the dotted handle, or takes clicks meant for the first line of the terminal
+
 ## 1.0.1
 
 ### Breaking Changes
