@@ -677,9 +677,14 @@ fn reply_chunks_resume_after_svg_without_retracting_settled_paragraphs() {
 	]);
 	let closed = reply.replace("</svg>\n\n", "</svg>\n```\n\n");
 	assert_eq!(parse(&reply, &opts), parse(&closed, &Options::default()));
-	for tail in
-		["\nAfter", "\n\nAfter", "\r\n\r\nAfter\r\n", "\n[more]: /next\n\n[more]", "\n\n    ~~~"]
-	{
+	for tail in [
+		"\nAfter",
+		"\n\nAfter",
+		"\r\n\r\nAfter\r\n",
+		"\n[more]: /next\n\n[more]",
+		"\n\n    ~~~",
+		"\n\n< 5 ms",
+	] {
 		let src = format!("~~~SVG title=x\n<svg/>{tail}");
 		let valid = format!("~~~SVG title=x\n<svg/>\n~~~{tail}");
 		assert_eq!(parse(&src, &opts), parse(&valid, &Options::default()));
@@ -687,7 +692,8 @@ fn reply_chunks_resume_after_svg_without_retracting_settled_paragraphs() {
 		assert_eq!(opts.chunk_iter(&src).count(), chunks(&valid).len());
 	}
 	let valid = "```svg\n<svg/>\n\n<!--\n```txt\n-->\n  ````\n\nAfter\n";
-	for src in [reply.as_str(), valid] {
+	let siblings = "```svg\n<svg><circle r=\"1\"/></svg>\n<svg><rect/></svg>\n```\n\nAfter\n";
+	for src in [reply.as_str(), valid, siblings] {
 		let whole = opts.chunk_iter(src).collect::<Vec<_>>();
 		for end in 0..=src.len() {
 			let prefix = opts.chunk_iter(&src[..end]).collect::<Vec<_>>();
@@ -697,6 +703,8 @@ fn reply_chunks_resume_after_svg_without_retracting_settled_paragraphs() {
 	}
 	for src in [
 		valid,
+		siblings,
+		"```svg\n<svg/>\n\n  <svg/>\n```\n\nAfter\n",
 		"```xml\n<svg/>\n\nAfter\n",
 		"```svg\n<svg>\n<svg></svg>\n\nStill drawing\n",
 		"~~~SVG title=x\r\n<svg/>\r\n\r\n~~~\r\n\r\nAfter\r\n",

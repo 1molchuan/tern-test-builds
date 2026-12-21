@@ -165,8 +165,8 @@ use stencil_icons::{Icon, IconSet};
 use stencil_kit::{Button, ButtonHandle, IconButton, Tabs, decorative_icon, lazy_box};
 use stencil_markdown::{
 	Align, Block, CalloutKind, Cell, Definitions, DiffFile, DiffLine, DiffLineKind,
-	Document as MarkdownDocument, ImageSize, Inline, LengthUnit, ListItem, Math, Options, Pane,
-	RunKind, Schemes, SourceMap, StepsPart, Tile, TreeNode,
+	Document as MarkdownDocument, ImageSize, Inline, LengthUnit, ListItem, Options, Pane, RunKind,
+	SourceMap, StepsPart, Tile, TreeNode,
 	markup::{self, Element},
 	plain,
 };
@@ -1260,7 +1260,9 @@ impl MarkdownView {
 		self
 	}
 
-	/// Sets the parse options used for both the document and its chunks.
+	/// Replaces all parse options for the document and its chunks, including
+	/// [`Options::skip_title`]. Call [`Self::skip_title`] afterwards to override
+	/// it.
 	#[must_use]
 	pub const fn options(mut self, opts: Options) -> Self {
 		self.opts = opts;
@@ -1271,30 +1273,6 @@ impl MarkdownView {
 	#[must_use]
 	pub const fn skip_title(mut self, skip_title: bool) -> Self {
 		self.opts.skip_title = skip_title;
-		self
-	}
-
-	/// Draws every line ending inside a paragraph as a line break, as omp
-	/// does in a terminal ([`Options::breaks`]); CommonMark joins the lines.
-	#[must_use]
-	pub const fn breaks(mut self, breaks: bool) -> Self {
-		self.opts.breaks = breaks;
-		self
-	}
-
-	/// The math typeset ([`Options::math`], [`Math::On`] by default); its
-	/// other delimiters draw as text.
-	#[must_use]
-	pub const fn math(mut self, math: Math) -> Self {
-		self.opts.math = math;
-		self
-	}
-
-	/// The link schemes kept as links beyond the usual ones
-	/// ([`Options::schemes`]), for the host to act on.
-	#[must_use]
-	pub const fn schemes(mut self, schemes: Schemes) -> Self {
-		self.opts.schemes = schemes;
 		self
 	}
 
@@ -1717,20 +1695,6 @@ impl MarkdownHandle {
 	pub fn set_options(&mut self, opts: Options) {
 		self.dirty |= self.opts != opts;
 		self.opts = opts;
-	}
-
-	/// Sets the math typeset (see [`MarkdownView::math`]) for the next
-	/// [`Self::set_source`].
-	pub fn set_math(&mut self, math: Math) {
-		self.dirty |= self.opts.math != math;
-		self.opts.math = math;
-	}
-
-	/// Sets the link schemes kept (see [`MarkdownView::schemes`]) for the
-	/// next [`Self::set_source`].
-	pub fn set_schemes(&mut self, schemes: Schemes) {
-		self.dirty |= self.opts.schemes != schemes;
-		self.opts.schemes = schemes;
 	}
 
 	/// Sets whether code blocks' Copy is an icon (see

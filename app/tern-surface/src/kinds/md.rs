@@ -2,7 +2,7 @@
 //!
 //! It draws through kit's [`MarkdownView`], set in the terminal's mono face
 //! unless a chat style sets prose in its own. As omp draws it in a terminal, a
-//! line ending inside a paragraph is a line break ([`MarkdownView::breaks`]).
+//! line ending inside a paragraph is a line break ([`Options::breaks`]).
 //!
 //! Streaming: the source is split into top-level block chunks
 //! ([`stencil_markdown::chunks`]) and each chunk is its own [`MarkdownView`],

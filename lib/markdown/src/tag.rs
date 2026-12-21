@@ -670,6 +670,11 @@ pub fn svg_end(src: &str) -> Option<usize> {
 			loop {
 				let next = rest.trim_start();
 				if !next.starts_with("<!--") && !next.starts_with("<?") {
+					// More XML (e.g. a sibling drawing) belongs to the same
+					// fence. A trailing `<` may still become a tag as it streams.
+					if next == "<" || starts_markup(next) {
+						return None;
+					}
 					return Some(src.len() - rest.len());
 				}
 				rest = &next[special_len(next)?..];

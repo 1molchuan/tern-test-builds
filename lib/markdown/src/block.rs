@@ -68,9 +68,8 @@ fn parse_filtered<'a>(
 	window: Option<std::ops::Range<usize>>,
 ) -> Document<'a> {
 	let lines = source_lines(src);
-	let mut machine = Machine::new(src, &lines, defs);
+	let mut machine = Machine::new(src, &lines, defs, opts);
 	machine.window = window;
-	machine.opts = opts;
 	machine.run();
 	let mut m = Mapper { map, parent: BlockSpan::ROOT };
 	let mut mermaid = 0;
@@ -85,11 +84,10 @@ fn parse_filtered<'a>(
 }
 
 /// The link reference definitions `src` defines (block parsing only).
-pub fn definitions(src: &str, recover_svg: bool) -> Definitions {
+pub fn definitions(src: &str, opts: &Options) -> Definitions {
 	let lines = source_lines(src);
 	let none = Definitions::default();
-	let mut machine = Machine::new(src, &lines, &none);
-	machine.opts.recover_svg = recover_svg;
+	let mut machine = Machine::new(src, &lines, &none, *opts);
 	machine.run();
 	let mut defs = Definitions::default();
 	for (label, target) in machine.refs.into_local() {
@@ -767,15 +765,11 @@ pub fn svg_resume(src: &str, from: usize, info: &str, ch: u8, len: usize) -> Opt
 		.find(|line| !line.trim().is_empty())
 	{
 		let marker = line.trim_start_matches(' ');
-		let at_fence_indent = line.len() - marker.len() <= 3;
-		if at_fence_indent && fence_closes(marker, ch, len) {
-			return None;
-		}
-		// A closer or XML comment can still be arriving. XML permits
-		// whitespace where four columns would make Markdown indented code.
-		if content::offset_in(src, line)? + line.len() == src.len()
-			&& ((at_fence_indent && marker.bytes().all(|b| b == ch))
-				|| "<!--".starts_with(line.trim_start()))
+		// A closer may still be arriving at the end of the stream.
+		if line.len() - marker.len() <= 3
+			&& (fence_closes(marker, ch, len)
+				|| (content::offset_in(src, line)? + line.len() == src.len()
+					&& marker.bytes().all(|b| b == ch)))
 		{
 			return None;
 		}
@@ -920,7 +914,7 @@ pub fn slug(content: &[Inline<'_>]) -> String {
 impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 	/// A machine over `lines` of `src`, resolving references against `defs`
 	/// too.
-	fn new(src: &'a str, lines: &'s [SrcLine<'a>], defs: &'d Definitions) -> Self {
+	fn new(src: &'a str, lines: &'s [SrcLine<'a>], defs: &'d Definitions, opts: Options) -> Self {
 		Self {
 			src,
 			lines,
@@ -933,7 +927,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			unclosed: Vec::new(),
 			eof_fence: None,
 			window: None,
-			opts: Options::default(),
+			opts,
 		}
 	}
 

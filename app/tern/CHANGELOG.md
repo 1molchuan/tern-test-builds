@@ -15,7 +15,9 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- Chat replies could hide all text and figures after an SVG when the assistant omitted its closing Markdown fence
+#### omp & agent chats
+
+- Text, figures and code after an SVG stay visible when the agent leaves out the drawing's closing Markdown fence
 
 ## 1.0.1
 

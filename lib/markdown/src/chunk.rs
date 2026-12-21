@@ -432,7 +432,7 @@ impl Options {
 			if hit >= chunk.end {
 				continue;
 			}
-			defs.append(block::definitions(&src[chunk.clone()], self.recover_svg));
+			defs.append(block::definitions(&src[chunk.clone()], self));
 			match finder.find(&bytes[chunk.end..]) {
 				Some(next) => hit = chunk.end + next,
 				None => break,
