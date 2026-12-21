@@ -96,7 +96,7 @@ fn probe_window(entry: &str) -> (super::Tern, tempfile::TempDir) {
 	app.ui.update(0.0);
 	app.ui.run_callbacks();
 	app.drain_deferred();
-	plugins::use_dir(dir.path().to_owned());
+	plugins::use_dir_here(dir.path().to_owned());
 	app.session.reload_plugins();
 	plugins::reload(&mut app);
 	(app, dir)
@@ -145,6 +145,24 @@ fn a_window_timer_armed_by_plugins_reload_fires_as_time_passes() {
 	}
 	assert_eq!(app.plugins.commands().len(), 4);
 	assert_eq!(app.wakes.plugin_wake, scheduled, "frames without time passing rescheduled the poll");
+}
+
+/// `tern plugin reload <id>` reloads one package: a timer its new code
+/// arms fires too.
+#[cfg(desktop)]
+#[test]
+fn a_window_timer_armed_by_one_plugin_reload_fires_as_time_passes() {
+	let (mut app, dir) = probe_window("");
+	plugin_frame(&mut app, 150.0);
+	assert_eq!(app.plugins.commands().len(), 0, "the plugin armed nothing");
+	let entry = format!("{TICKING_WINDOW}\ntern.timer(100, tick)\n");
+	std::fs::write(dir.path().join("probe").join("window.luau"), entry).unwrap();
+	crate::plugins::reload_one(&mut app, "probe");
+	assert_eq!(app.plugins.commands().len(), 0, "nothing is due at load");
+	for tick in 1..=3 {
+		plugin_frame(&mut app, 150.0 + f64::from(tick) * 150.0);
+		assert_eq!(app.plugins.commands().len(), tick as usize, "one tick per 150 ms frame");
+	}
 }
 
 #[cfg(desktop)]

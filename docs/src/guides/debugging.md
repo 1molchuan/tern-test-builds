@@ -274,9 +274,12 @@ they render to reach the pane. `wait 2000` then `shot` shows a 1.8-second
 timer's result in every run, however long the frames take in real time.
 Handler budgets still count real time. Window halves' timers follow virtual
 time too and run once the run's time has passed them, but a frame does not
-wait for them. In a window, and on a daemon, host halves use real time. In
-the fixture's counter, `t` starts a one-second timer that adds a "Rang"
-badge:
+wait for them. They also run from a poll that waits on the document's own
+clock, which `freeze-anims` stops while plugin time keeps moving: a frozen
+window half's timer can be due and still not run, however long `wait` lasts,
+until `thaw` or until something else wakes the window. In a window, and on a
+daemon, host halves use real time. In the fixture's counter, `t` starts a
+one-second timer that adds a "Rang" badge:
 
 ```text
 type "t"
