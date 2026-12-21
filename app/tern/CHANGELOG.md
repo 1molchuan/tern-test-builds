@@ -17,7 +17,7 @@ versions (`src/changelog.rs`).
 
 #### macOS
 
-- Programs in existing and new terminals keep access to external drives and protected folders when another device updates Tern on this Mac
+- Existing terminals keep access to external drives when another device updates Tern on this Mac
 
 ## 1.0.1
 
