@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Picking another session while one was still loading could leave the wrong conversation on screen or send your next message to the session picked first
+- After a timeout, the Rust and Python SDKs could report cached images from an earlier query instead of the ones you asked about
 
 ## 1.0.1
 
