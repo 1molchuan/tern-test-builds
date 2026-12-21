@@ -80,6 +80,7 @@ versions (`src/changelog.rs`).
 - Parked pane cards no longer overlap the widget bar at the bottom of the window
 - The auto-hidden sidebar no longer covers the bottom widget bar or opens when you point at its left edge
 - An item dragged out of a scrolling list in a plugin or program view no longer disappears at the list's edge: it follows the pointer over the lists beside it
+- A pointer resting just under a split pane's drag grip no longer makes it flicker between the bar and the dotted handle, or takes clicks meant for the first line of the terminal
 
 ## 1.0.1
 
