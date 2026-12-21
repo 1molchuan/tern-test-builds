@@ -92,6 +92,9 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Claude Code chats show how much of the 5-hour and weekly limits is used, instead of 5h N/A and 7d N/A until a limit is nearly reached
+#### Plugins
+
+- A plugin's document showed pictures as their alt text and `<img>` tags as text, and its pictures could not be opened large
 
 ## 1.0.1
 
