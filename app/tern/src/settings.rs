@@ -74,7 +74,7 @@ pub const WEIGHT_RANGE: (u16, u16) = (100, 900);
 pub const DEFAULT_AGENT: &str = "omp";
 
 /// Smallest and largest slideshow intervals in seconds.
-pub const BACKGROUND_INTERVAL_RANGE: (u32, u32) = (3, 86_400);
+pub const BACKGROUND_INTERVAL_RANGE: (u32, u32) = (1, 86_400);
 
 /// The default background opacity (%): the baked profile's
 /// `background-opacity = 0.6` ([`crate::profile`]).

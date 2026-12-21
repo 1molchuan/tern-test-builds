@@ -97,7 +97,7 @@ fn background_round_trips_locally_and_rejects_a_bad_source_in_isolation() {
 		changes,
 		serde_json::json!({"background": {
 			"source": {"folder": "Pictures/sky"},
-			"interval": BACKGROUND_INTERVAL_RANGE.0, "opacity": 100
+			"interval": 1, "opacity": 100
 		}})
 	);
 	assert_eq!(Settings::parse(changes.to_string().as_bytes()), settings);

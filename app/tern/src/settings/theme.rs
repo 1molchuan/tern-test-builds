@@ -34,7 +34,7 @@ pub struct BackgroundSettings {
 	/// A local path as `{"image": "..."}` or `{"folder": "..."}`; null turns it off.
 	pub source:   Option<BackgroundSource>,
 	/// Image opacity in percent, independent of the text and window opacity.
-	pub opacity:  u8 = 40,
+	pub opacity:  u8 = 30,
 	/// Seconds between pictures in a folder.
 	pub interval: u32 = 15,
 	/// Show each picture once in random order instead of by file name.

@@ -12,7 +12,7 @@ use self::deck::Deck;
 use super::{Tern, defer_tracked};
 use crate::settings::{BackgroundSettings, BackgroundSource};
 
-const FADE_MS: f64 = 1400.0;
+const MAX_FADE_MS: f64 = 1400.0;
 
 #[derive(Default)]
 pub(super) struct Background {
@@ -37,6 +37,7 @@ struct Frame {
 	current:  Slide,
 	previous: Option<Slide>,
 	start:    f64,
+	fade_ms:  f64,
 	opacity:  u8,
 }
 
@@ -57,9 +58,9 @@ impl Painted for Frame {
 		cx.scene.push_clip(cx.content.raw(), gfx::Radii::ZERO);
 		if let Some(previous) = self.previous
 			&& !cx.doc.reduced_motion
-			&& cx.now < self.start + FADE_MS
+			&& cx.now < self.start + self.fade_ms
 		{
-			let t = ((cx.now - self.start) / FADE_MS).max(0.0) as f32;
+			let t = ((cx.now - self.start) / self.fade_ms).max(0.0) as f32;
 			incoming *= t * t * (3.0 - 2.0 * t);
 			// Source-over attenuates the back image by (1 - incoming).
 			// Compensate so the text contrast stays steady through the fade.
@@ -188,18 +189,25 @@ fn show(app: &mut Tern, deck: Deck, bitmap: PremulBitmap) {
 		bytes:  bitmap.into_bytes(),
 	});
 	let background = &mut app.desktop.background;
+	// A shorter interval can overtake the previous fade's cleanup timer.
+	if let Some(old) = background.frame.and_then(|frame| frame.previous) {
+		app.ui.release_image_for(owner, old.key);
+	}
 	let previous = background.frame.map(|frame| frame.current);
+	let settings = &app.session.settings.background;
+	let fade_ms = MAX_FADE_MS.min(f64::from(settings.interval) * 1000.0 / 2.0);
 	background.frame = Some(Frame {
 		current: Slide { key, size },
 		previous,
 		start: app.ui.now,
-		opacity: app.session.settings.background.opacity,
+		fade_ms,
+		opacity: settings.opacity,
 	});
 	if let Some(old) = previous {
 		if app.ui.reduced_motion {
 			retire(app, old);
 		} else {
-			app.ui.after_for(owner, FADE_MS, move |doc| {
+			app.ui.after_for(owner, fade_ms, move |doc| {
 				defer_tracked(doc, move |app| retire(app, old));
 			});
 		}
