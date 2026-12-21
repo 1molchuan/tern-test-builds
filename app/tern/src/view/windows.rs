@@ -24,8 +24,9 @@
 //! (`leave_daemon`), as does
 //! closing the last window, which
 //! quits the app. Closing a window while others stay open closes it for
-//! good ([`close`]): its programs end and it does not come back. Only the
-//! first window carries the Stencil account and the updater. Each window's
+//! good ([`close`]): its programs end and it does not come back. One window
+//! carries the Stencil account and the updater: the first, and once it
+//! closed the first of those still open ([`inherit`]). Each window's
 //! title is its session's name, so Mission Control and the Window menu tell
 //! them apart.
 //!
@@ -123,6 +124,9 @@ struct Registry {
 	/// New windows opened to take panes moved to them ([`move_to`]): the
 	/// tab each opened with gives way to those panes.
 	opened_for: BTreeSet<u64>,
+	/// The window that carries the Stencil account, the updater and the
+	/// tool managers, once one does ([`Registry::inherits`]).
+	carrier:    Option<u64>,
 }
 
 /// The process-wide settings ([`sync_global`]), each `None` until a window
@@ -301,6 +305,10 @@ impl Drop for Slot {
 					r.quick.closing = false;
 				}
 				let mut takeover: Vec<stencil_thread::Wake> = Vec::new();
+				// The window after it takes the account and the updater over.
+				if r.carrier == Some(id) {
+					takeover.extend(r.holder().and_then(|slot| r.wake_of(slot)));
+				}
 				// The window after it takes the global hotkeys over.
 				if held && r.hotkeys != Hotkeys::default() {
 					takeover.extend(r.holder().and_then(|slot| r.wake_of(slot)));
@@ -399,6 +407,26 @@ impl Registry {
 			.find(|&slot| Some(slot) != quick)
 	}
 
+	/// Whether window `slot` starts carrying the Stencil account and the
+	/// updater now; `carries`: it does already (a launch's first window),
+	/// which makes it the carrier. Another takes over once the carrier
+	/// closed, the first open one other than the quick terminal; a process
+	/// no window of which ever carried them (a headless run) has no heir.
+	fn inherits(&mut self, slot: u64, carries: bool) -> bool {
+		if carries {
+			self.carrier.get_or_insert(slot);
+			return false;
+		}
+		let orphaned = self
+			.carrier
+			.is_some_and(|carrier| !self.open.iter().any(|(open, _)| *open == carrier));
+		let heir = orphaned && self.holder() == Some(slot);
+		if heir {
+			self.carrier = Some(slot);
+		}
+		heir
+	}
+
 	/// The window a pane the quick terminal hands over opens in: the one
 	/// other than the quick terminal that had the focus last, else the
 	/// [`Registry::holder`].
@@ -452,6 +480,42 @@ pub fn attach(app: &mut Tern, wake: stencil_thread::Wake) {
 /// The slot of window `app`, once it can be woken.
 fn slot_of(app: &Tern) -> Option<u64> {
 	app.windows.slot.as_ref().map(|slot| slot.0)
+}
+
+/// Has window `app` carry the Stencil account, the updater and the tool
+/// managers once the window that did closed while this one stayed open:
+/// else the process would check for no update until Tern starts again.
+#[cfg(desktop)]
+fn inherit(app: &mut Tern) {
+	let Some(slot) = slot_of(app) else {
+		return;
+	};
+	let carries = super::account::applies(app);
+	if !REGISTRY.with_borrow_mut(|r| r.inherits(slot, carries)) {
+		return;
+	}
+	super::account::launch(app);
+	super::managed::launch(app);
+	carry(app);
+}
+
+/// Starts what one window of the process carries, in window `app`, which
+/// signs in ([`super::account::launch`]): the account worker, the updater,
+/// the report senders and the tool managers. The first window of a launch
+/// does once it can be woken, and the window that takes over from it
+/// ([`inherit`]).
+#[cfg(desktop)]
+pub(super) fn carry(app: &mut Tern) {
+	use super::services::Capability;
+
+	let bus = app.wakes.bus.clone();
+	super::account::attach(app, bus.waker(Capability::Account));
+	super::update::start(app, bus.waker(Capability::Update));
+	if let Some(access) = super::account::access(app) {
+		crate::report::start(access.clone());
+		crate::crash::start(access);
+	}
+	super::managed::start(app, &bus.waker(Capability::Managed));
 }
 
 /// Brings window `app` in step with the settings another window of the
@@ -1186,6 +1250,8 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 	}
 	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 	let _ = host;
+	#[cfg(desktop)]
+	inherit(app);
 	follow_saves(app);
 	sync_global(app);
 	let session = &app.session;
@@ -1533,6 +1599,33 @@ mod tests {
 		assert_eq!(lowest_free(&taken(&["", "2", "3"])), "4");
 		// A reported window keeps its key: the gap below it fills.
 		assert_eq!(lowest_free(&taken(&["", "3"])), "2");
+	}
+
+	#[test]
+	fn the_account_and_the_updater_pass_to_the_first_window_left_open() {
+		let mut r = Registry::default();
+		let wake = || stencil_thread::Wake::new(|| {});
+		for slot in 1..=3 {
+			r.open.push((slot, wake()));
+		}
+		// The launch's first window carries them; the others do not ask to.
+		assert!(!r.inherits(1, true));
+		assert!(!r.inherits(2, false));
+		assert!(!r.inherits(3, false));
+		// It closes: the first window left takes over, once.
+		r.closed(1);
+		assert!(!r.inherits(3, false), "window 2 comes first");
+		assert!(r.inherits(2, false));
+		assert!(!r.inherits(2, true));
+		assert!(!r.inherits(3, false));
+		// The quick terminal never does.
+		r.quick.window = QuickWindow::Open(3);
+		r.closed(2);
+		assert!(!r.inherits(3, false));
+		// Nor a window of a process where none carried them.
+		let mut headless = Registry::default();
+		headless.open.push((1, wake()));
+		assert!(!headless.inherits(1, false));
 	}
 
 	/// Opening, closing and opening a window again gives the new one the

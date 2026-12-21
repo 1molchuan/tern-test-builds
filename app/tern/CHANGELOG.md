@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Updates
+
+- Closing the window Tern started with while another stays open no longer leaves Tern without updates until it starts again: the first window still open takes over the Stencil account, the updater and the omp, ovnfs and ABKit managers. Before, the windows left said "Updates are off in this window" and checked for nothing.
+
 ## 1.0.1
 
 ### Breaking Changes
