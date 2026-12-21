@@ -1565,13 +1565,13 @@ fn a_window_closes_for_good_past_a_mirror_and_a_mirror_closing_ends_nothing_show
 	daemon.note(Note::Request(2, Request::Layout(structure(8))));
 	heard(&first);
 	heard(&second);
-	let mut mirrors = Vec::new();
-	for (id, key, pane) in [(3, "", 7), (4, "2", 8)] {
+	// Both stay connected to the end.
+	let _mirrors = [(3, "", 7), (4, "2", 8)].map(|(id, key, pane)| {
 		let mirror = join(&mut daemon, id);
 		daemon.note(Note::Request(id, hello(chain(), key, false)));
 		assert_eq!(welcome(&heard(&mirror)), (Some(key.to_owned()), Some(structure(pane))));
-		mirrors.push(mirror);
-	}
+		mirror
+	});
 	// The first window closes for good here: its mirror does not keep it,
 	// and a launch beside window 2 finds nothing under its key.
 	daemon.note(Note::Request(1, Request::CloseWindow));
