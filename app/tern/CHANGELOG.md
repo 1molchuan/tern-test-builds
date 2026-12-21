@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Chat replies could hide all text and figures after an SVG when the assistant omitted its closing Markdown fence
+
 ## 1.0.1
 
 ### Breaking Changes

@@ -119,6 +119,10 @@ pub struct Options {
 	/// as omp draws Markdown in a terminal and GitHub draws comments
 	/// (CommonMark joins the lines with a space).
 	pub breaks:          bool,
+	/// In generated replies only, resume Markdown after a complete SVG
+	/// whose closing fence is missing. Use [`Options::chunk_iter`] and
+	/// [`Options::definitions`] with the same options for incremental views.
+	pub recover_svg:     bool,
 	/// The math read: `$…$` and `\(…\)` inline, `$$…$$`, `\[…\]` and
 	/// `\begin{env}` blocks ([`Math::On`] by default).
 	pub math:            Math,

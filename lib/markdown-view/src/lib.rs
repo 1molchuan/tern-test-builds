@@ -1260,6 +1260,13 @@ impl MarkdownView {
 		self
 	}
 
+	/// Sets the parse options used for both the document and its chunks.
+	#[must_use]
+	pub const fn options(mut self, opts: Options) -> Self {
+		self.opts = opts;
+		self
+	}
+
 	/// Drops a leading `# ` title (`renderMarkdown(src, { skipTitle })`).
 	#[must_use]
 	pub const fn skip_title(mut self, skip_title: bool) -> Self {
@@ -1706,6 +1713,12 @@ impl MarkdownHandle {
 		self.defs = defs;
 	}
 
+	/// Sets the parse options for the next [`Self::set_source`].
+	pub fn set_options(&mut self, opts: Options) {
+		self.dirty |= self.opts != opts;
+		self.opts = opts;
+	}
+
 	/// Sets the math typeset (see [`MarkdownView::math`]) for the next
 	/// [`Self::set_source`].
 	pub fn set_math(&mut self, math: Math) {
@@ -1946,7 +1959,7 @@ impl MarkdownHandle {
 		}
 
 		let start = self.open_start;
-		let old_tail_defs = stencil_markdown::definitions(&self.source[start..]);
+		let old_tail_defs = self.opts.definitions(&self.source[start..]);
 		// A skipped title can occur after a definitions-only chunk; the
 		// chunk parser cannot determine whether it was the first block.
 		if start > 0 && self.opts.skip_title {
@@ -1978,12 +1991,14 @@ impl MarkdownHandle {
 			return;
 		};
 		self.source.push_str(delta);
-		if old_tail_defs != stencil_markdown::definitions(&self.source[start..]) {
+		if old_tail_defs != self.opts.definitions(&self.source[start..]) {
 			self.render(doc);
 			return;
 		}
 		self.open_start = start
-			+ stencil_markdown::chunk_iter(&self.source[start..])
+			+ self
+				.opts
+				.chunk_iter(&self.source[start..])
 				.eager()
 				.last()
 				.map_or(0, |range| range.start);
@@ -2065,11 +2080,13 @@ impl MarkdownHandle {
 		// The open chunk is the last one, and its last line may still be
 		// unfinished: take the boundary before it as soon as that line starts a
 		// block.
-		self.open_start = stencil_markdown::chunk_iter(&self.source)
+		self.open_start = self
+			.opts
+			.chunk_iter(&self.source)
 			.eager()
 			.last()
 			.map_or(0, |range| range.start);
-		self.source_defs = stencil_markdown::definitions(&self.source);
+		self.source_defs = self.opts.definitions(&self.source);
 		self.block_keys.clear();
 		doc.reconcile_children::<u64, NodeId>(
 			self.root,

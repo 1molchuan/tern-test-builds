@@ -13896,6 +13896,48 @@ fn markdown(pane: &mut Pane, text: &str) {
 }
 
 #[test]
+fn an_assistant_reply_keeps_the_prose_between_unclosed_svg_fences_as_it_streams() {
+	let first = "```svg\n<svg viewBox=\"0 0 80 40\"><circle cx=\"40\" cy=\"20\" \
+	             r=\"15\"/></svg>\n\n**Between**\n\n";
+	let second = "\n<svg viewBox=\"0 0 120 40\"><rect width=\"120\" height=\"40\"/></svg>";
+	let mut pane = Pane::new();
+	pane.unseen = true; // Draw each append in full, without typing it out.
+	pane.main(&[json!({"id": "reply", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+		{"id": "m", "k": "md", "p": {"text": first, "stream": true}},
+	]})]);
+	assert_eq!(only_text(&pane, ".md p strong"), "Between");
+	for part in ["`", "`", "`", "s", "v", "g", second] {
+		pane.frame(json!([["text", "m", "append", part]]));
+		pane.sync();
+		assert_eq!(only_text(&pane, ".md p strong"), "Between", "after appending {part:?}");
+	}
+	pane.frame(json!([
+		["text", "m", "append", "\n\nAfter\n\n```\nplain code\n```"],
+		["set", "m", {"stream": null}],
+	]));
+	pane.sync();
+	let [circle, rect] = all(&pane, ".sfig-body > svg")[..] else {
+		panic!("both figures draw")
+	};
+	assert_eq!(pane.app.ui.box_size(circle).w, 80.0);
+	assert_eq!(pane.app.ui.box_size(rect).w, 120.0);
+	let [between, after] = all(&pane, ".md p")[..] else {
+		panic!("both paragraphs draw")
+	};
+	assert_eq!(pane.app.ui.text_content(between), "Between");
+	assert_eq!(pane.app.ui.text_content(after), "After");
+	assert_eq!(only_text(&pane, ".md pre > code"), "plain code");
+	let r = pane.app.ui.rect(between).raw();
+	drag_select(&mut pane, r.origin() + 1.0, r.max() - 1.0);
+	assert_eq!(stencil_ui::input::selection_source(&pane.app.ui), "**Between**");
+
+	// Outside a reply the second opener is still part of the first fence.
+	let (plain, _) = markdown_pane(&format!("{first}```svg{second}"));
+	assert_eq!(all(&plain, ".sfig").len(), 1);
+	assert!(all(&plain, ".md p").is_empty());
+}
+
+#[test]
 fn svg_transcripts_keep_their_height_when_remounted_and_resized() {
 	let mut pane = Pane::new();
 	pane.app.ui.set_viewport(1000.0, 1200.0, 1.0);
