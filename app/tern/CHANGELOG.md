@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Switching agent chats twice in quick succession could leave the wrong conversation on screen or send your next message to the first chat you picked
+
 ## 1.0.1
 
 ### Breaking Changes

@@ -143,7 +143,7 @@ impl App {
 			},
 			Pending::Load(id) => match serde_json::from_value::<acp::LoadSessionResponse>(result) {
 				Ok(r) => self.adopt(ui, id, r.modes, r.config_options, None),
-				Err(err) => self.malformed("session/load", &err),
+				Err(err) => self.malformed_reopen(Pending::Load(id), request.method, &err),
 			},
 			Pending::Resume(id) => {
 				match serde_json::from_value::<acp::ResumeSessionResponse>(result) {
@@ -158,7 +158,7 @@ impl App {
 						);
 						self.adopt(ui, id, r.modes, r.config_options, None);
 					},
-					Err(err) => self.malformed("session/resume", &err),
+					Err(err) => self.malformed_reopen(Pending::Resume(id), request.method, &err),
 				}
 			},
 			Pending::Fork => match serde_json::from_value::<acp::ForkSessionResponse>(result) {
@@ -253,6 +253,15 @@ impl App {
 			err.to_string(),
 			Vec::new(),
 		);
+	}
+
+	/// A replay may already be on screen, but no session opened.
+	fn malformed_reopen(&mut self, what: Pending, method: &str, err: &serde_json::Error) {
+		self.open_failed(&what);
+		self.malformed(method, err);
+		if self.session.id.is_none() {
+			self.new_session();
+		}
 	}
 
 	/// A request failed: `-32000` (and Goose's missing provider) opens the

@@ -379,6 +379,17 @@ impl App {
 				Place { cwd: self.launch.cwd.clone(), add_dirs: self.launch.add_dirs.clone() };
 			return self.renew_in(here);
 		}
+		// Picking another session replaces the replay. A late answer to the
+		// previous pick must neither adopt it nor roll back the new replay.
+		if self.session.opening.is_some() {
+			let reopening = |p: &Pending| matches!(p, Pending::Load(_) | Pending::Resume(_));
+			let stale = self.requests.ids(reopening);
+			self.abandon(reopening);
+			for id in stale {
+				self.requests.answered(id);
+			}
+			self.sign_in.retry.take_if(|r| reopening(&r.what));
+		}
 		let here = place.cwd == self.launch.cwd && place.add_dirs == self.launch.add_dirs;
 		self.session.moving = (!here).then(|| (id.clone(), place.clone()));
 		self.session.opening = Some(id.clone());
