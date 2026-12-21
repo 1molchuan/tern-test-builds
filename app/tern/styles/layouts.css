@@ -1112,6 +1112,15 @@ html.lay-float {
 	&:where(.tabs-h) :is(.tn-stage, .tp) {
 		top: var(--tn-bar);
 	}
+	/* …but auto-hidden Side tabs leave the window's controls (view/csd.rs)
+	   over the terminal's corner: as rail's band does (tabs-layout.css), the
+	   strip stays theirs, typing or not */
+	&.tabs-v.tabs-auto:is(.csd, .csd-tl, .tl-sys) :is(.tn-stage, .tp) {
+		top: var(--tn-bar);
+	}
+	&.tabs-v.tabs-auto.dense-islands:is(.csd, .csd-tl, .tl-sys) .tn-stage {
+		top: calc(var(--tn-bar) - var(--tn-card-in));
+	}
 	/* compact: the stage takes the bar's strip back while the pill is
 	   hidden (view/tabbar.rs set_typing marks it, and the overlay with it:
 	   never a :has() on the panel, which every press in a pane would

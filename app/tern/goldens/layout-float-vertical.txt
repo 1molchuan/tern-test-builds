@@ -17,3 +17,11 @@ shot float-side-typing
 move 320 300
 wait 600
 shot float-side-moved
+# Window controls over the hidden column's corner keep the strip, typing or not.
+decorations lights
+wait 600
+shot float-side-lights
+type "echo typing under the lights"
+expect "typing under the lights"
+wait 600
+shot float-side-lights-typing
