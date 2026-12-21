@@ -10,14 +10,22 @@ use mlua::{AnyUserData, Lua, Table, UserData, UserDataMethods, Value};
 use serde_json::{Value as Json, json};
 use stencil_git::{
 	GitConfig, Repo,
-	model::{Scope, Snapshot, Working, WorkingFile},
+	model::{ReviewSource, Scope, Snapshot, Working, WorkingFile},
 	ops::Op,
 	read,
 	repos::{Opening, Place},
 };
 
 use super::{Shared, app_id, borrow, lua_id, resolve_spec};
-use crate::{plugins::pending, session::hosts, view::Tern};
+use crate::{
+	plugins::pending,
+	reviews::Side,
+	session::hosts,
+	view::{
+		Tern,
+		git::review::{self, Showing},
+	},
+};
 
 /// The scoped repository API shared by plugins and Carly.
 pub(super) struct GitCx<'a> {
@@ -27,6 +35,22 @@ pub(super) struct GitCx<'a> {
 
 impl UserData for GitCx<'_> {
 	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+		methods.add_method("review", |lua, cx, pane: Value| {
+			let app = borrow(&cx.app)?;
+			let Some(id) = super::read::resolve(&app, pane)? else {
+				return Ok(None);
+			};
+			let Some(shown) = review::showing(&app, id) else {
+				return Ok(None);
+			};
+			if hosts::host_of(id) != hosts::LOCAL {
+				return Err(mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_cx_git.git_operates_on_local_repositories")
+						.into_owned(),
+				));
+			}
+			review_table(lua, shown).map(Some)
+		});
 		methods.add_method("repo", |lua, cx, target: Value| background(lua, cx, target, Read::Repo));
 		methods.add_method("status", |lua, cx, repo: Value| background(lua, cx, repo, Read::Status));
 		methods.add_method("log", |lua, cx, (repo, opts): (Value, Option<Table>)| {
@@ -327,6 +351,48 @@ fn mutate(lua: &Lua, cx: &GitCx<'_>, target: Value, op: Op) -> mlua::Result<AnyU
 			Err(error) => Some(Err(error.to_string())),
 		}
 	})
+}
+
+/// What `cx.git:review` answers for `shown`.
+fn review_table(lua: &Lua, shown: Showing) -> mlua::Result<Table> {
+	let source = lua.create_table()?;
+	match shown.source {
+		None => {
+			source.set("kind", "worktree")?;
+			source.set("side", shown.side)?;
+		},
+		Some(ReviewSource::Branch { tip, base }) => {
+			source.set("kind", "branch")?;
+			source.set("tip", tip)?;
+			source.set("base", base)?;
+		},
+		Some(ReviewSource::Commit(commit)) => {
+			source.set("kind", "commit")?;
+			source.set("commit", commit)?;
+		},
+		Some(ReviewSource::Range { oldest, newest }) => {
+			source.set("kind", "range")?;
+			source.set("oldest", oldest)?;
+			source.set("newest", newest)?;
+		},
+	}
+	let out = lua.create_table()?;
+	out.set("repo", shown.root.root.to_string_lossy())?;
+	out.set("source", source)?;
+	out.set("path", shown.path)?;
+	if let Some(lines) = shown.lines {
+		let at = lua.create_table()?;
+		at.set("side", match lines.side {
+			Side::Old => "old",
+			Side::New => "new",
+		})?;
+		at.set("from", lines.start)?;
+		at.set("to", lines.end)?;
+		at.set("quote", lines.quote)?;
+		out.set("lines", at)?;
+	}
+	out.set("viewed", shown.viewed)?;
+	Ok(out)
 }
 
 #[cfg(test)]

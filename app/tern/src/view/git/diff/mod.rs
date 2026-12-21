@@ -56,7 +56,7 @@ pub use self::{
 		Land, Step, cursor_hunk, decided, expand_context, land, landing, move_cursor,
 		toggle_all_context,
 	},
-	comments::comment,
+	comments::{comment, target},
 	head::{cycle_whitespace, hunk, step_file},
 	sheets::{files_sheet, view_sheet},
 	snippet::DiffSnippet,

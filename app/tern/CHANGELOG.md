@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- Plugins can read what a review shows: the open file, the lines you picked and the files you marked reviewed
+
 ## 1.0.2
 
 ### Breaking Changes

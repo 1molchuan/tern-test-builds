@@ -1438,10 +1438,29 @@ export type GitFile = {
 export type GitStatus = {
 	staged: { GitFile }, unstaged: { GitFile }, conflicts: { GitFile }, operation: string?,
 }
+--- What a review compares. `side` is set for `worktree`, `tip` and `base` for `branch`, `commit`
+--- for `commit`, `oldest` and `newest` for `range`.
+export type GitReviewSource = {
+	kind: "worktree" | "branch" | "commit" | "range",
+	side: ("unstaged" | "staged")?, tip: string?, base: string?,
+	commit: string?, oldest: string?, newest: string?,
+}
+--- Lines of the open diff, 1-based and inclusive; `quote` is the text of line `to`.
+export type GitReviewLines = { side: "old" | "new", from: number, to: number, quote: string }
+--- What a review block shows; paths are repo-relative.
+export type GitReview = {
+	repo: string, source: GitReviewSource, path: string?,
+	--- The picked lines, else the line the cursor is on.
+	lines: GitReviewLines?,
+	--- Files marked reviewed in what it compares.
+	viewed: { string },
+}
 --- Repository input: descriptor from repo(), path, local pane id, or session:resolve-style spec.
 export type GitTarget = GitRepo | string | number
 --- Desktop window only: git block reads and mutations; await in Carly, :next(fn) in plugins.
 declare extern type GitCx with
+	--- What the review in pane `pane` shows now, read at once (not an Awaitable); nil when it is not a review.
+	function review(self, pane: number | string): GitReview?
 	--- Finds a repository from path or local pane/spec (e.g. "@focused"), reporting branch/upstream/state.
 	function repo(self, path_or_pane: GitTarget): Awaitable<GitRepo>
 	--- Reads fresh staged, unstaged and conflict paths, including rename sources and per-side line counts.

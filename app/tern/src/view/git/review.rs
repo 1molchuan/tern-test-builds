@@ -253,6 +253,39 @@ pub fn is(app: &Tern, id: u64) -> bool {
 		.is_some_and(|g| g.review)
 }
 
+/// What a review shows, for plugins (`cx.git:review`).
+pub struct Showing {
+	/// Its repository.
+	pub root:   Place,
+	/// What it reads (`None`: the working tree).
+	pub source: Option<ReviewSource>,
+	/// The side of the working tree its files are from.
+	pub side:   &'static str,
+	/// The open file.
+	pub path:   Option<String>,
+	/// The picked lines, else the line cursor's.
+	pub lines:  Option<reviews::Lines>,
+	/// Its files marked reviewed.
+	pub viewed: Vec<String>,
+}
+
+/// What git block `id` shows, when it is a review.
+pub fn showing(app: &Tern, id: u64) -> Option<Showing> {
+	if !is(app, id) {
+		return None;
+	}
+	Some(Showing {
+		root:   git::root(app, id)?,
+		source: source_of(app, id),
+		side:   side(app, id).value(),
+		path:   git::repo(app, id)
+			.and_then(|r| r.open.as_ref())
+			.map(|o| o.request.path.clone()),
+		lines:  diff::target(app, id),
+		viewed: scope_of(app, id).map_or_default(|scope| reviewed(app, id, &scope)),
+	})
+}
+
 /// Opens a review of the focused pane's checkout over the tab, or closes
 /// the review showing: the Branch widget's click, palette › Review changes.
 ///
@@ -1427,6 +1460,102 @@ mod tests {
 		assert_eq!(shown(&app, id), unstaged("c.txt"));
 		step_file(&mut app, id, -1);
 		assert_eq!(shown(&app, id), unstaged("a.txt"));
+	}
+
+	/// Runs `code` with `cx` over `app` and `pane` set to `id`.
+	fn lua(app: &mut Tern, id: u64, code: &str) {
+		use crate::plugins::{cx::scoped, ops::Caller};
+
+		let lua = mlua::Lua::new();
+		scoped(&lua, app, &Caller::Plugin("probe".into()), |cx| {
+			lua.globals().set("cx", cx)?;
+			lua.globals().set("pane", id)?;
+			lua.load(code).exec()
+		})
+		.unwrap_or_else(|error| panic!("{error}"));
+	}
+
+	#[test]
+	fn plugins_read_the_open_file_picked_lines_and_viewed_files() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		let root = git::root(&app, id).expect("a repository");
+		std::fs::write(dir.path().join("a.txt"), "two\nthree\n").expect("write");
+		app.session.repos.refresh(&root);
+		settle(&mut app, |app| {
+			git::repo(app, id)
+				.and_then(|r| r.open.as_ref()?.doc.as_ref())
+				.is_some_and(|d| {
+					d.request.path == "a.txt"
+						&& d
+							.rows
+							.iter()
+							.any(|r| r.new.as_ref().is_some_and(|l| l.no == 2))
+				})
+		});
+		toggle_read(&mut app, id, &["b.txt".to_owned()]);
+		let rows = git::repo(&app, id)
+			.and_then(|r| r.open.as_ref()?.doc.as_ref())
+			.expect("a diff")
+			.rows
+			.len();
+		let repo = app.session.repos.get_mut(&root).expect("a repository");
+		repo.pick_row(0, false, false);
+		repo.pick_row(rows - 1, true, false);
+		app.render();
+		lua(
+			&mut app,
+			id,
+			r#"
+			local r = cx.git:review(pane)
+			assert(r.repo ~= "")
+			assert(r.source.kind == "worktree" and r.source.side == "unstaged")
+			assert(r.path == "a.txt")
+			assert(r.lines.side == "new" and r.lines.from == 1 and r.lines.to == 2)
+			assert(r.lines.quote == "three")
+			assert(#r.viewed == 1 and r.viewed[1] == "b.txt")
+		"#,
+		);
+
+		// The next file has no picked lines of its own.
+		step_file(&mut app, id, 1);
+		settle(&mut app, |app| shown(app, id).is_some_and(|(path, _)| path == "b.txt"));
+		lua(
+			&mut app,
+			id,
+			r#"
+			local r = cx.git:review(pane)
+			assert(r.path == "b.txt")
+			assert(r.lines == nil or r.lines.from == r.lines.to, "no range is left over")
+		"#,
+		);
+	}
+
+	#[test]
+	fn plugins_read_what_a_branch_review_compares_and_nothing_elsewhere() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		let root = git::root(&app, id).expect("a repository");
+		git(dir.path(), &["checkout", "-q", "-b", "feature"]);
+		git(dir.path(), &["commit", "-q", "-am", "edit"]);
+		app.session.repos.refresh(&root);
+		let branch =
+			ReviewSource::Branch { tip: String::from("feature"), base: Some(String::from("main")) };
+		set_source(&mut app, id, Some(branch));
+		settle(&mut app, |app| shown(app, id).is_some_and(|(path, _)| path == "a.txt"));
+		lua(
+			&mut app,
+			id,
+			r#"
+			local s = cx.git:review(pane).source
+			assert(s.kind == "branch" and s.tip == "feature" and s.base == "main" and s.side == nil)
+			assert(cx.git:review(999999) == nil, "no such pane")
+		"#,
+		);
+		let plain = app
+			.session
+			.new_git(root, crate::session::file::Where::Beside);
+		lua(&mut app, plain, r#"assert(cx.git:review(pane) == nil, "not a review")"#);
 	}
 
 	#[test]

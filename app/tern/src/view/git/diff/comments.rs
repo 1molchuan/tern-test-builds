@@ -86,6 +86,11 @@ pub fn comment(app: &mut Tern, id: u64) {
 	}
 }
 
+/// The lines [`comment`] would write on in block `id`.
+pub fn target(app: &Tern, id: u64) -> Option<Lines> {
+	body::comment_target(app, id, None)
+}
+
 /// A line's comment button in review `id`, on visual row `idx` (`old`: a
 /// split row's old half).
 pub(super) fn on_row(app: &mut Tern, id: u64, idx: usize, old: bool) {

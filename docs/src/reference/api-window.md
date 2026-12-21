@@ -2171,9 +2171,10 @@ return {answer = answer, messages = cx.agents:transcript(pane, {last = 4})}
 
 `cx.git` operates on local repositories through the same configured engine as
 git blocks. A target is a descriptor returned by `repo`, a path, a local pane id,
-or a `cx.session:resolve`-style spec such as `"@focused"`. All methods return
-Awaitables: Carly uses `await(...)`; plugins use `:next(function(result, err, cx)
-... end)`. Failures reject with git's error; resetting a VM drops late answers.
+or a `cx.session:resolve`-style spec such as `"@focused"`. All methods but
+`review` return Awaitables: Carly uses `await(...)`; plugins use
+`:next(function(result, err, cx) ... end)`. Failures reject with git's error;
+resetting a VM drops late answers.
 
 | Method | Result / meaning |
 | --- | --- |
@@ -2189,6 +2190,7 @@ Awaitables: Carly uses `await(...)`; plugins use `:next(function(result, err, cx
 | `stash_push(repo, {message?})` | Stash tracked and untracked changes |
 | `stash_pop(repo, {index?})` | Apply and drop a stash, newest first with zero-based index (default 0) |
 | `open(repo, {how?})` | Git pane id; native placement vocabulary, default reuses a block in the tab |
+| `review(pane)` | What a review block shows now, or `nil` when the pane is not a review |
 
 `diff` cannot combine `staged = true` and `rev`. Mutations share the git block's
 serialized worker, undo journal and refresh of every open block on the root.
@@ -2200,6 +2202,23 @@ await(cx.git:stage(repo, {"src/main.rs"}))
 local patch = await(cx.git:diff(repo, {staged = true}))
 local pane = await(cx.git:open(repo, {how = "tab"}))
 ```
+
+`review` answers at once, so a command can act on the lines the user picked:
+
+```lua
+local r = cx.git:review("@focused")
+if r and r.lines then
+	tern.log.info(r.path, r.lines.side, r.lines.from, r.lines.to)
+end
+```
+
+| Field | Meaning |
+| --- | --- |
+| `repo` | The repository's root |
+| `source` | What is compared, by `kind`: `worktree` (`side`: `unstaged` or `staged`), `branch` (`tip`, and `base` when one was chosen), `commit` (`commit`) or `range` (`oldest`, `newest`) |
+| `path` | The open file, or `nil` |
+| `lines` | The picked lines, else the cursor's line: `side` (`old` or `new`), `from`, `to`, and `quote`, the text of line `to`. `nil` when the open file shows no diff |
+| `viewed` | Paths marked reviewed in what is compared |
 
 ### Settings cx
 
