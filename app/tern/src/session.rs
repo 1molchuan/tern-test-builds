@@ -2938,13 +2938,16 @@ impl Session {
 		self.tab().is_some_and(|t| t.root.share(t.focus).is_some())
 	}
 
-	/// Sets split `split`'s ratio in the active tab, every pane keeping
-	/// `floor`.
-	pub fn set_ratio(&mut self, split: u64, ratio: f32, floor: Floor) {
-		if let Some(tab) = self.tab_mut() {
-			tab.root.set_ratio(split, ratio, floor);
+	/// Sets split `split`'s ratio in tab `id`, every pane keeping `floor`
+	/// as when the divider is dragged; false when the tab has no such split.
+	pub fn set_tab_ratio(&mut self, id: u64, split: u64, ratio: f32, floor: Floor) -> bool {
+		let set = self
+			.tab_by_id_mut(id)
+			.is_some_and(|tab| tab.root.set_ratio(split, ratio, floor));
+		if set {
+			self.touch();
 		}
-		self.touch();
+		set
 	}
 
 	/// Gives tab `id`'s panes equal shares, as far as `floor` lets them.

@@ -36,6 +36,16 @@ pub(super) struct Placement {
 	ratio:  Option<f32>,
 }
 
+/// A split share from Lua; one not strictly between 0 and 1 raises.
+fn share(ratio: f64) -> mlua::Result<f32> {
+	if ratio.is_nan() || ratio <= 0.0 || ratio >= 1.0 {
+		return Err(mlua::Error::runtime(
+			stencil_i18n::tr!("cli.plugins_cx_layout_ext.ratio_must_be_between_and").into_owned(),
+		));
+	}
+	Ok(ratio as f32)
+}
+
 impl Placement {
 	/// Reads `target`, `dir` and `ratio` from `opts`; an unknown side or a
 	/// ratio not strictly between 0 and 1 raises.
@@ -43,20 +53,15 @@ impl Placement {
 		let Some(opts) = opts else {
 			return Ok(Self::default());
 		};
-		let ratio = opts.get::<Option<f64>>("ratio")?;
-		if ratio.is_some_and(|r| r.is_nan() || r <= 0.0 || r >= 1.0) {
-			return Err(mlua::Error::runtime(
-				stencil_i18n::tr!("cli.plugins_cx_layout_ext.ratio_must_be_between_and").into_owned(),
-			));
-		}
+		let ratio = opts.get::<Option<f64>>("ratio")?.map(share).transpose()?;
 		Ok(Self {
 			target: opts.get::<Option<i64>>("target")?.map(app_id),
-			side:   opts
+			side: opts
 				.get::<Option<String>>("dir")?
 				.as_deref()
 				.map(dir)
 				.transpose()?,
-			ratio:  ratio.map(|r| r as f32),
+			ratio,
 		})
 	}
 
@@ -272,6 +277,16 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 		app.session.equalize(app_id(tab), floor);
 		Ok(())
 	});
+	methods.add_method("set_ratio", |_, cx, (tab, split, ratio): (i64, i64, f64)| {
+		let ratio = share(ratio)?;
+		let mut app = borrow(&cx.app)?;
+
+		let floor = crate::view::stage::floor(&app);
+		begin(&mut app, &cx.caller);
+		Ok(app
+			.session
+			.set_tab_ratio(app_id(tab), app_id(split), ratio, floor))
+	});
 	methods.add_method("name_tab", |_, cx, (tab, name): (i64, Option<String>)| {
 		let mut app = borrow(&cx.app)?;
 		let tab = known_tab(&app.session, tab)?;
@@ -456,7 +471,8 @@ fn tree_table(lua: &Lua, session: &Session, tree: &TabTree) -> mlua::Result<Tabl
 			t.set("pane", lua_id(*id))?;
 			t.set("kind", session.pane(*id).map(read::kind))?;
 		},
-		TabTree::Split { axis, ratio, a, b } => {
+		TabTree::Split { id, axis, ratio, a, b } => {
+			t.set("id", lua_id(*id))?;
 			t.set(
 				"split",
 				if *axis == crate::layout::Axis::Row {
@@ -691,6 +707,48 @@ mod tests {
 		)
 		.expect("Carly edits");
 		assert_eq!(app.carly.arrangement.as_ref().map(|(turn, ..)| *turn), Some(17));
+	}
+
+	#[test]
+	fn set_ratio_moves_a_split_read_from_layout_in_any_tab() {
+		let mut app = app();
+		let plugin = Caller::Plugin(String::from("test"));
+		let got = run(
+			&mut app,
+			&plugin,
+			"
+			local tabs = cx.session:tabs()
+			-- The first tab, not the active one: `A | (B / C)`.
+			local tab = tabs[1].id
+			assert(cx.layout:split(cx.session:layout(tab).root[2].pane, 'down', nil, {focus=false}))
+			local root = cx.session:layout(tab).root
+			assert(root.id and root[2].id and root.id ~= root[2].id, 'split ids')
+			assert(root[1].id == nil, 'panes carry no split id')
+			assert(cx.layout:set_ratio(tab, root.id, 0.3), 'outer split')
+			assert(cx.layout:set_ratio(tab, root[2].id, 0.7), 'inner split')
+			local after = cx.session:layout(tab).root
+			assert(math.abs(after.ratio - 0.3) < 1e-4, after.ratio)
+			assert(math.abs(after[2].ratio - 0.7) < 1e-4, after[2].ratio)
+			assert(after.id == root.id, 'ids stay put')
+			assert(cx.layout:set_ratio(tab, 999999, 0.5) == false, 'unknown split')
+			assert(cx.layout:set_ratio(999999, root.id, 0.5) == false, 'unknown tab')
+			assert(cx.layout:set_ratio(tabs[2].id, root.id, 0.5) == false, 'split of another tab')
+			assert(cx.layout:set_ratio(tab, root.id, 0.01), 'below the floor')
+			return cx.session:layout(tab).root.ratio
+		",
+		)
+		.expect("set_ratio");
+		let Some(mlua::Value::Number(clamped)) = got.into_iter().next() else {
+			panic!("no ratio");
+		};
+		let floor = crate::view::stage::floor(&app);
+		let least = crate::layout::MIN_RATIO.max(floor.w);
+		assert!(clamped as f32 >= least - 1e-6 && clamped < 0.3, "{clamped} keeps {least}");
+		for bad in ["0", "1", "-0.5", "1.5", "0/0", "math.huge"] {
+			let code = format!("cx.layout:set_ratio(cx.session:tabs()[1].id, 1, {bad})");
+			let why = run(&mut app, &plugin, &code).expect_err(&code).to_string();
+			assert!(why.contains("ratio must be between 0 and 1"), "{why}");
+		}
 	}
 
 	#[test]

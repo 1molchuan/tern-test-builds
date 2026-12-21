@@ -1622,8 +1622,8 @@ export type FloatOpts = { focus: boolean?, size: { number }? }
 export type BlockOpts = { focus: boolean?, target: number?, dir: Dir?, ratio: number? }
 --- Window only: a named session and its ordered tabs.
 export type SessionInfo = { id: number, name: string, current: boolean, locked: boolean, tabs: { number } }
---- A split tree: pane and its kind at a leaf; [1] left/top and [2] right/bottom at a split.
-export type TabTree = { pane: number?, kind: PaneKind?, split: ("right" | "down")?, ratio: number?, [number]: TabTree }
+--- A split tree: pane and its kind at a leaf; id, [1] left/top and [2] right/bottom at a split.
+export type TabTree = { pane: number?, kind: PaneKind?, id: number?, split: ("right" | "down")?, ratio: number?, [number]: TabTree }
 --- A floating block and its tiled owner.
 export type Float = { pane: number, kind: PaneKind?, over: number, corner: Corner }
 --- A tab's current tree, floats, zoom and focused block.
@@ -2570,6 +2570,8 @@ declare extern type LayoutCx with
 	function unpark(self, pane: number, reveal: Reveal?): (boolean, string?)
 	--- Gives the tab's tiled blocks equal shares.
 	function even(self, tab: number): ()
+	--- Sets split's ratio in tab, clamped as a dragged divider; false when the tab has no such split.
+	function set_ratio(self, tab: number, split: number, ratio: number): boolean
 	--- Names a tab; nil or blank restores its pane's label. Raises for an unknown tab.
 	function name_tab(self, tab: number, name: string?): ()
 	--- Sets a tab's color; nil clears it. Raises for an unknown tab.
