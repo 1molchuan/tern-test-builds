@@ -83,6 +83,9 @@ versions (`src/changelog.rs`).
 - A pointer resting just under a split pane's drag grip no longer makes it flicker between the bar and the dotted handle, or takes clicks meant for the first line of the terminal
 - A split pane's drag grip no longer flickers between the bar and the dotted handle under a resting pointer, or takes clicks meant for the terminal's first line
 - Return did nothing in the close confirmation of a browser block or a block playing video or audio, and Esc could switch to another tab
+#### Linux
+
+- Launching Tern from a launcher pinned to the GNOME dock no longer shows its window on a second Tern icon
 
 ## 1.0.1
 
