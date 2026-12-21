@@ -209,12 +209,22 @@ pub struct Limits {
 }
 
 impl Limits {
-	fn update(&mut self, limit: RateLimit) {
+	/// Replaces the limit's slot. An update without a utilization keeps the
+	/// shown one while the window hasn't reset.
+	fn update(&mut self, mut limit: RateLimit) {
 		let slot = match limit.window.as_deref() {
 			Some("five_hour") => &mut self.five_hour,
 			Some("seven_day") => &mut self.seven_day,
 			_ => &mut self.other,
 		};
+		if limit.utilization.is_none()
+			&& limit.resets_at.is_some()
+			&& let Some(old) = slot
+			&& old.window == limit.window
+			&& old.resets_at == limit.resets_at
+		{
+			limit.utilization = old.utilization;
+		}
 		*slot = Some(limit);
 	}
 }
@@ -1059,7 +1069,7 @@ impl Transcript {
 				let cost = u
 					.cost
 					.map(|c| Cost { amount: c.amount, currency: c.currency });
-				if let Some(limit) = RateLimit::from_meta(u.meta.as_ref()) {
+				for limit in RateLimit::from_meta(u.meta.as_ref()) {
 					self.session.limits.update(limit);
 				}
 				if let (Some(index), Some(cost)) = (self.live, cost.as_ref()) {

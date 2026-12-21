@@ -1393,6 +1393,34 @@ fn a_rate_limit_stays_until_another_replaces_it() {
 }
 
 #[test]
+fn a_rate_limit_without_utilization_keeps_it_until_the_window_resets() {
+	let mut t = Transcript::new();
+	let mut five_hour = |entry: Value| {
+		let u = serde_json::from_value(json!({
+			"sessionUpdate": "usage_update", "used": 184000, "size": 200000,
+			"_meta": {"_claude/rateLimit": {
+				"status": "allowed", "rateLimitType": "seven_day",
+				"unifiedWindows": {"five_hour": entry},
+			}},
+		}))
+		.expect("valid update");
+		t.apply(u, 1_000, &mut |_, _| None);
+		let limit = t.session.limits.five_hour.as_ref().expect("the limit");
+		(limit.status, limit.utilization)
+	};
+	five_hour(json!({"status": "allowed", "utilization": 0.06, "resetsAt": 1797867000}));
+	assert_eq!(
+		five_hour(json!({"status": "allowed_warning", "resetsAt": 1797867000})),
+		(LimitStatus::Warning, Some(0.06))
+	);
+	assert_eq!(
+		five_hour(json!({"status": "allowed", "resetsAt": 1797885000})),
+		(LimitStatus::Allowed, None),
+		"a new window"
+	);
+}
+
+#[test]
 fn preempted_turn_ends_without_abort_error_and_cancels_open_tools() {
 	let mut t = Transcript::new();
 	t.submit("first", 0, 1_000);
