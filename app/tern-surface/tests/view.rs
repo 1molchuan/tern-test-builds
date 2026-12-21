@@ -1094,6 +1094,27 @@ fn selected_markdown_copies_as_its_source_on_request() {
 	}
 }
 
+/// A drag across a diff fence in a chat copies its lines' code: no line
+/// numbers, no `+`/`-` signs, each line's indentation kept on its line.
+#[test]
+fn selected_diff_lines_copy_only_their_code() {
+	let source = "```diff a.rs\n@@ -1,3 +1,3 @@\n fn f() {\n-\told();\n+\tnew();\n }\n```";
+	let (mut pane, md) = markdown_pane(source);
+	let unified = pane
+		.app
+		.ui
+		.query_all_in(md, ".md-diff-unified .md-dt")
+		.expect("selector parses");
+	let (first, last) = (unified[0], unified[unified.len() - 1]);
+	let (a, b) = (pane.app.ui.rect(first).raw(), pane.app.ui.rect(last).raw());
+	drag_select(
+		&mut pane,
+		Vec2::new(a.x + 1.0, a.center().y),
+		Vec2::new(b.max().x - 1.0, b.center().y),
+	);
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "fn f() {\n\told();\n\tnew();\n}");
+}
+
 #[test]
 fn inline_code_keeps_chip_ink_without_restyling_the_command() {
 	let mut pane = Pane::new();
