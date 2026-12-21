@@ -36,6 +36,10 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Antigravity subagents showed as cancelled when the main agent closed them after they finished, and as done when a cancelled turn stopped them first
+#### omp & agent chats
+
+- Antigravity chats started on the default model when agy's settings or `--model` named one the way older agy versions did, such as Gemini 4 Neon (XHigh)
+- A prompt given at launch, such as with `agy -i`, could run before the model, thinking level or mode chosen with it took effect
 
 ## 1.0.1
 

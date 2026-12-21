@@ -157,6 +157,7 @@ fn only_injected_and_started_turns_keep_a_steer_out_of_the_queue() {
 /// A gate with a session, an idle agent that takes steers.
 const IDLE: Gate = Gate {
 	session:  true,
+	settling: false,
 	turn:     false,
 	stopping: false,
 	steering: false,
@@ -446,6 +447,44 @@ fn saved_antigravity_model_resolves_orchestrators_and_separate_effort() {
 	assert!(pick("Retired").is_none());
 	std::fs::write(path, "{").expect("incomplete settings");
 	assert!(crate::agy::default_model(dir.path()).is_none());
+}
+
+#[test]
+fn saved_antigravity_model_under_its_older_name_resolves_through_its_id() {
+	// agy 1.6.1's `session/new`, trimmed. Its CLI still resolves names that
+	// earlier versions saved, such as `Gemini 4 Neon (XHigh)`.
+	let session = json!({
+		"sessionId": "s",
+		"models": {"currentModelId": "gemini-4-neon-high", "availableModels": [
+			{"modelId": "gemini-4-neon-high", "name": "Gemini Neon (High)"},
+			{"modelId": "gemini-4-neon-xhigh", "name": "Gemini Neon (XHigh)"},
+			{"modelId": "gemini-4-carbon-high", "name": "Gemini Carbon (High)"}]},
+		"configOptions": [
+			{"id": "model", "name": "Model", "category": "model", "type": "select",
+				"currentValue": "gemini-4-neon", "options": [
+					{"value": "gemini-4-neon", "name": "Gemini Neon"},
+					{"value": "gemini-4-carbon", "name": "Gemini Carbon"}]},
+			{"id": "thought_level", "name": "Thinking Level", "category": "thought_level",
+				"type": "select", "currentValue": "high", "options": [
+					{"value": "high", "name": "High"}, {"value": "xhigh", "name": "Extra"}]}]
+	});
+	let legacy = legacy::Models::from_response(&session).expect("models state");
+	let config: Vec<acp::SessionConfigOption> =
+		serde_json::from_value(session["configOptions"].clone()).expect("options");
+	let pick = |saved: &str| {
+		saved_model(&config, Some(&legacy), saved).map(|(model, effort)| match model {
+			crate::overlay::ModelChoice::Config(_, value) => {
+				(value.0.to_string(), effort.map(|e| e.0.to_string()))
+			},
+			crate::overlay::ModelChoice::Legacy(id) => (id, None),
+		})
+	};
+	assert_eq!(
+		pick("Gemini 4 Neon (XHigh)"),
+		Some(("gemini-4-neon".to_owned(), Some("xhigh".to_owned())))
+	);
+	assert!(pick("Gemini 4 Neon (High)").is_none(), "already the session's model");
+	assert!(pick("Gemini 3 Pro (High)").is_none());
 }
 
 #[test]
@@ -856,6 +895,74 @@ fn a_steer_refused_for_a_sign_in_keeps_the_reply_and_asks_once_the_turn_settles(
 	chat.answer(Some("E"), auth());
 	chat.sign_in();
 	assert_eq!(chat.prompted(7), ["A", "B", "later", "C", "D", "E", "E"]);
+}
+
+/// agy 1.6.1's `session/new` answer, trimmed: Gemini Neon at thinking level
+/// high.
+fn agy_session() -> Value {
+	json!({
+		"sessionId": "s1",
+		"models": {"currentModelId": "gemini-4-neon-high", "availableModels": [
+			{"modelId": "gemini-4-neon-high", "name": "Gemini Neon (High)"},
+			{"modelId": "gemini-4-neon-xhigh", "name": "Gemini Neon (XHigh)"}]},
+		"configOptions": [
+			{"id": "model", "name": "Model", "category": "model", "type": "select",
+				"currentValue": "gemini-4-neon", "options": [
+					{"value": "gemini-4-neon", "name": "Gemini Neon"}]},
+			{"id": "thought_level", "name": "Thinking Level", "category": "thought_level",
+				"type": "select", "currentValue": "high", "options": [
+					{"value": "high", "name": "High"}, {"value": "xhigh", "name": "Extra"}]}]
+	})
+}
+
+#[test]
+fn a_saved_antigravity_model_lands_before_the_launch_prompt() {
+	let session = agy_session();
+	let config: Vec<acp::SessionConfigOption> =
+		serde_json::from_value(session["configOptions"].clone()).expect("options");
+	let answered = || Ok(json!({"configOptions": session["configOptions"]}));
+	let mut chat = Chat::agy();
+	chat.app.launch.prompt = Some("hi".to_owned());
+	chat.app.session.legacy = legacy::Models::from_response(&session);
+	let id = acp::SessionId::new("s1");
+	chat
+		.app
+		.adopt(&mut chat.ui, id, None, Some(config), Some("Gemini 4 Neon (XHigh)"));
+	// The model goes first, and the prompt waits for it and for the thinking
+	// level, which only goes once the model is set.
+	assert_eq!(chat.sent(1), ["session/set_config_option"]);
+	assert_eq!(texts(&chat.app.prompts.queue), ["hi"]);
+	chat.reply(|p| matches!(p, Pending::SetConfig { .. }), answered());
+	let level = &chat.wire(2)[1]["params"];
+	assert_eq!((&level["configId"], &level["value"]), (&json!("thought_level"), &json!("xhigh")));
+	assert_eq!(texts(&chat.app.prompts.queue), ["hi"]);
+	chat.reply(|p| matches!(p, Pending::SetConfig { .. }), answered());
+	assert_eq!(chat.prompted(1), ["hi"]);
+	assert_eq!(chat.sent(3), [
+		"session/set_config_option",
+		"session/set_config_option",
+		"session/prompt"
+	]);
+}
+
+#[test]
+fn only_antigravity_takes_a_model_name_for_the_id_it_spells() {
+	let mut agy = Chat::agy();
+	agy.app.session.legacy = legacy::Models::from_response(&agy_session());
+	agy.app.apply_model("Gemini 4 Neon (XHigh)");
+	assert_eq!(agy.wire(1)[0]["params"]["modelId"], "gemini-4-neon-xhigh");
+	// Grok lists `grok-4` as `Grok 4`: `grok/4` names neither.
+	let mut grok = Chat::agy();
+	grok.app.launch.agent.id = "grok".to_owned();
+	grok.app.session.legacy = legacy::Models::from_response(&json!({"sessionId": "s1", "models": {
+		"currentModelId": "grok-3", "availableModels": [
+			{"modelId": "grok-3", "name": "Grok 3"}, {"modelId": "grok-4", "name": "Grok 4"}]}}));
+	grok.app.apply_model("grok/4");
+	assert!(grok.app.requests.ids(|_| true).is_empty(), "no model change");
+	let warned = grok.app.transcript.items().iter().any(|item| {
+		matches!(&item.entry, Entry::Notice { tone: Tone::Warning, text, .. } if text.contains("grok/4"))
+	});
+	assert!(warned);
 }
 
 #[test]
