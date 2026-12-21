@@ -6278,8 +6278,9 @@ fn an_ime_composition_draws_at_the_focused_editors_caret() {
 	pane.sync();
 	assert!(!drawn(&pane, "ed").contains('['));
 	// A keyboard may start composing the word under the caret again on Backspace.
-	pane.frame(json!([["set", "ed", {"text": "a duplicates!", "anchor": 2, "cursor": 12}]]));
+	pane.frame(json!([["set", "ed", {"text": "a duplicates!", "cursor": 12}]]));
 	pane.sync();
+	pane.view.host_select(&mut pane.app.ui, 2, 12).expect("native selection");
 	for word in ["duplicates", "duplicate"] {
 		let marked = Preedit { text: word.into(), cursor: None };
 		pane.view.compose(&mut pane.app.ui, Some(&marked));
@@ -6287,6 +6288,20 @@ fn an_ime_composition_draws_at_the_focused_editors_caret() {
 	}
 	pane.view.compose(&mut pane.app.ui, None);
 	assert_eq!(drawn(&pane, "ed"), "a duplicates|!");
+
+	let marked = Preedit { text: "duplicate".into(), cursor: None };
+	pane.view.compose(&mut pane.app.ui, Some(&marked));
+	pane.view.compose(&mut pane.app.ui, None);
+	let commit = pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Insert("duplicate"))
+		.expect("commit over native selection");
+	assert_eq!(
+		commit.event,
+		Some(json!({"ev": "edit", "sf": "s1", "id": "ed", "from": 2, "to": 12, "text": "duplicate", "cursor": 11, "len": 13}))
+	);
+	let host = pane.view.host_text(&mut pane.app.ui, true).expect("published");
+	assert_eq!(host.text, "a duplicate!");
 }
 
 /// A click on an action commits the composition under way first: a
@@ -14164,16 +14179,21 @@ fn gutters_share_a_column_and_follow_wrapped_lines() {
 
 	for (anchor, cursor) in [(1, 4), (0, 4), (4, 0)] {
 		pane.frame(json!([["set", "ed", {
-			"text": "ab\ncd\nef", "anchor": anchor, "cursor": cursor, "gutter": ["1", "2", "3"],
+			"text": "ab\ncd\nef", "anchor": anchor, "cursor": cursor, "gutter": ["1", "100", "3"],
 		}]]));
 		pane.sync();
+		let x = glyph(&pane, "ef").x;
 		pane.view.compose(&mut pane.app.ui, Some(&marked));
+		pane.sync();
+		assert_eq!(glyph(&pane, "ef").x, x, "hidden label keeps its column width");
 		let labels = with_class(&pane, "sf-ed-gutter")
 			.into_iter()
 			.map(|n| pane.app.ui.text_content(n))
 			.collect::<Vec<_>>();
 		assert_eq!(labels, ["1", "3"]);
 		pane.view.compose(&mut pane.app.ui, None);
+		pane.sync();
+		assert_eq!(glyph(&pane, "ef").x, x, "cancelling keeps the column aligned");
 	}
 }
 

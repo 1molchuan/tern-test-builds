@@ -3669,7 +3669,10 @@ fn preedit_caret(p: &Preedit) -> usize {
 pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let ed = m.state::<Ed>();
 	let mut moved = false;
-	if let Some(flow) = ed.text {
+	// A replacement can temporarily hide the widest source gutter label.
+	if let Some(flow) = ed.text
+		&& (ed.preedit.is_none() || ed.gutter_pad.is_none())
+	{
 		let width = cx
 			.ui
 			.children(flow)
