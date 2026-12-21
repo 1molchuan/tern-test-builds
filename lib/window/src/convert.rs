@@ -115,6 +115,7 @@ fn text_field(doc: &Document, node: NodeId) -> platform::TextField {
 	let lines = doc.field_lines(node).iter().map(text_line).collect();
 	platform::TextField {
 		id: a11y::node_id(node).0,
+		hosted: false,
 		frame: doc.rect_now(node).raw(),
 		text: input.value().to_owned(),
 		selection: (input.anchor(), input.caret()),
@@ -127,6 +128,7 @@ fn text_field(doc: &Document, node: NodeId) -> platform::TextField {
 fn host_field(node: NodeId, host: &stencil_ui::HostText) -> platform::TextField {
 	platform::TextField {
 		id:        a11y::node_id(node).0,
+		hosted:    true,
 		frame:     host.frame,
 		text:      host.text.clone(),
 		selection: host.selection,

@@ -50,6 +50,8 @@ pub struct TextField {
 	/// The app's id for the field, as [`TextFieldFrame::id`] and
 	/// [`Event::FocusTextField`](crate::Event::FocusTextField) name it.
 	pub id:        u64,
+	/// An app-managed editor rather than a standard text control.
+	pub hosted:    bool,
 	/// The field's box, view points: writing that starts inside it goes to
 	/// it.
 	pub frame:     Rect,

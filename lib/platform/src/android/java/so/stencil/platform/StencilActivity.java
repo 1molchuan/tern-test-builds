@@ -1168,20 +1168,21 @@ public final class StencilActivity extends NativeActivity {
      * it) that restarts the input method, another selection moves its own.
      */
     public void setTextField(long session, long ack, String text, int anchor, int focus,
-            boolean autocorrect) {
+            boolean autocorrect, boolean hosted) {
         try {
             if (session != generation) {
                 field = text == null ? null
-                        : new FieldMirror(session, text, anchor, focus, autocorrect);
+                        : new FieldMirror(session, text, anchor, focus, autocorrect, hosted);
                 return;
             }
             if (field == null && text == null) {
                 return;
             }
-            if (field == null || text == null || field.autocorrect != autocorrect) {
+            if (field == null || text == null || field.autocorrect != autocorrect
+                    || field.hosted != hosted) {
                 // Another kind of connection: mirroring or not, prose or not.
                 replaceField(text == null ? null
-                        : new FieldMirror(session, text, anchor, focus, autocorrect));
+                        : new FieldMirror(session, text, anchor, focus, autocorrect, hosted));
                 return;
             }
             if (ack < lastSeq) {
@@ -1189,7 +1190,7 @@ public final class StencilActivity extends NativeActivity {
             }
             boolean moved = anchor != field.nativeAnchor || focus != field.nativeFocus;
             if (!field.nativeText().equals(text) || (moved && field.replaced != null)) {
-                replaceField(new FieldMirror(session, text, anchor, focus, autocorrect));
+                replaceField(new FieldMirror(session, text, anchor, focus, autocorrect, hosted));
             } else if (moved) {
                 field.nativeAnchor = anchor;
                 field.nativeFocus = focus;
@@ -2276,15 +2277,18 @@ public final class StencilActivity extends NativeActivity {
     private final class FieldMirror {
         final long session;
         final boolean autocorrect;
+        final boolean hosted;
         final Editable text;
         // The native text the composition stands for while native code composes;
-        // null when it doesn't. The editable has a composing span exactly then.
+        // null for committed text, including a command the IME is still composing.
         String replaced;
         // The native selection the edits sent leave (UTF-16, into native text).
         int nativeAnchor;
         int nativeFocus;
 
-        FieldMirror(long session, String value, int anchor, int focus, boolean autocorrect) {
+        FieldMirror(long session, String value, int anchor, int focus, boolean autocorrect,
+                boolean hosted) {
+            this.hosted = hosted;
             this.session = session;
             this.autocorrect = autocorrect;
             text = Editable.Factory.getInstance().newEditable(value);
@@ -2318,6 +2322,20 @@ public final class StencilActivity extends NativeActivity {
             nativeAnchor = Math.min(nativeAnchor, nativeFocus) + committed.length();
             nativeFocus = nativeAnchor;
             replaced = null;
+        }
+
+        // A hosted editor filters slash commands on edits, not on visual preedit.
+        // Leave the IME's span intact so the next revision replaces the same word.
+        boolean liveCommand(int end) {
+            if (!hosted || end <= 0 || text.charAt(0) != '/') {
+                return false;
+            }
+            for (int i = 1; i < end; i++) {
+                if (Character.isWhitespace(text.charAt(i))) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /** Native code composes the editable's composition, its selection inside it. */
@@ -2357,6 +2375,10 @@ public final class StencilActivity extends NativeActivity {
             int end = BaseInputConnection.getComposingSpanEnd(text);
             if (start < 0 || start >= end) {
                 BaseInputConnection.removeComposingSpans(text);
+                syncSelection();
+                return;
+            }
+            if (liveCommand(end)) {
                 syncSelection();
                 return;
             }
@@ -2482,8 +2504,9 @@ public final class StencilActivity extends NativeActivity {
         private int[] target() {
             Editable text = field.text;
             int start = getComposingSpanStart(text);
-            if (field.replaced != null && start >= 0) {
-                return new int[] {start, start + field.replaced.length()};
+            if (start >= 0) {
+                return new int[] {start, field.replaced == null ? getComposingSpanEnd(text)
+                        : start + field.replaced.length()};
             }
             int anchor = Math.max(0, Selection.getSelectionStart(text));
             int focus = Math.max(0, Selection.getSelectionEnd(text));
@@ -2520,9 +2543,25 @@ public final class StencilActivity extends NativeActivity {
             int start = getComposingSpanStart(field.text);
             int end = getComposingSpanEnd(field.text);
             if (start >= 0 && start < end) {
-                field.select(range[0], range[1]);
-                field.replaced = replaced;
-                field.preedit();
+                if (field.liveCommand(end)) {
+                    String command = field.text.subSequence(start, end).toString();
+                    // Send only new letters on ordinary typing, not a selection and
+                    // a replacement of the whole word on every round trip.
+                    if (field.replaced == null && command.startsWith(replaced)
+                            && field.nativeAnchor == range[1] && field.nativeFocus == range[1]) {
+                        if (command.length() > replaced.length()) {
+                            field.commit(command.substring(replaced.length()));
+                        }
+                    } else {
+                        field.select(range[0], range[1]);
+                        field.commit(command);
+                    }
+                    field.syncSelection();
+                } else {
+                    field.select(range[0], range[1]);
+                    field.replaced = replaced;
+                    field.preedit();
+                }
             } else {
                 // An empty composition deletes what it replaces.
                 removeComposingSpans(field.text);
@@ -2733,7 +2772,7 @@ public final class StencilActivity extends NativeActivity {
             String typed = keyText(event);
             beginBatchEdit();
             if (kind != KEY_UP) {
-                if (field.replaced != null) {
+                if (getComposingSpanStart(field.text) >= 0) {
                     // Keys act on native code's text, not inside a composition.
                     field.flatten();
                     removeComposingSpans(field.text);

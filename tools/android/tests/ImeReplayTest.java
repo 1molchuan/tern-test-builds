@@ -151,7 +151,7 @@ public final class ImeReplayTest {
         sim.due = sim.reports.size();
         for (Object[] r : reports) {
             activity.setTextField(session, (Long) r[0], (String) r[1], (Integer) r[2],
-                    (Integer) r[3], true);
+                    (Integer) r[3], true, hosted);
         }
     }
 
@@ -209,16 +209,22 @@ public final class ImeReplayTest {
     }
 
     private static boolean lagged;
+    private static boolean hosted;
 
     private static void start(boolean field, String text) {
+        start(field, text, false);
+    }
+
+    private static void start(boolean field, String text, boolean appEditor) {
+        hosted = appEditor;
         session++;
         lag = lagged;
         sim = new Sim(field, text);
         activity.setTextInput(session, true, false, false, false);
         if (field) {
-            activity.setTextField(session, 0, text, text.length(), text.length(), true);
+            activity.setTextField(session, 0, text, text.length(), text.length(), true, hosted);
         } else {
-            activity.setTextField(session, 0, null, 0, 0, false);
+            activity.setTextField(session, 0, null, 0, 0, false, false);
         }
     }
 
@@ -434,6 +440,31 @@ public final class ImeReplayTest {
         check("suggestion replaces the word", k, "hello world ", 11);
     }
 
+    private static void slashCommand() {
+        for (String separator : new String[] {"-", " "}) {
+            start(true, "/", true);
+            Keyboard k = new Keyboard("slash command");
+            compose(k, "review");
+            if (!sim.text.equals("/review") || !sim.preedit.isEmpty()) {
+                throw new AssertionError("command still awaiting commit: " + sim.edits);
+            }
+            k.batch(() -> {
+                k.ic().commitText("review", 1);
+                k.ic().commitText(separator, 1);
+            });
+            k.call(() -> k.ic().deleteSurroundingText(1, 0));
+            check("slash command after '" + separator + "' and backspace", k, "/review");
+        }
+        start(true, "/review ", true);
+        Keyboard k = new Keyboard("command arguments");
+        compose(k, "draft");
+        if (!sim.preedit.equals("draft") || !sim.text.equals("/review ")) {
+            throw new AssertionError("argument committed early: " + sim.edits);
+        }
+        k.call(() -> k.ic().finishComposingText());
+        check("command arguments", k, "/review draft");
+    }
+
     public static void main(String[] args) throws Exception {
         System.load(args[0]);
         Looper.prepareMainLooper();
@@ -489,6 +520,11 @@ public final class ImeReplayTest {
             boolean field = mode % 2 == 0;
             lagged = mode >= 2;
             Runnable[] cases = {
+                () -> {
+                    if (field) {
+                        slashCommand();
+                    }
+                },
                 () -> swiftKeyHelloWorld(field),
                 () -> finishThenSpace(field),
                 () -> autocorrect(field),

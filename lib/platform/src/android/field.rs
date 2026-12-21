@@ -22,6 +22,8 @@ pub struct Report {
 	pub field:       Option<Mirror>,
 	/// The field takes prose: the keyboard may suggest and autocorrect.
 	pub autocorrect: bool,
+	/// Whether the app owns the editor.
+	pub hosted:      bool,
 }
 
 /// A field's text with its selection in UTF-16 units, as Java strings
@@ -45,6 +47,7 @@ pub struct FieldSync {
 	/// The text and its `(anchor, focus)` byte selection.
 	field:       Option<(String, (usize, usize))>,
 	autocorrect: bool,
+	hosted:      bool,
 	/// Something changed since the last [`FieldSync::report`].
 	dirty:       bool,
 }
@@ -80,7 +83,9 @@ impl FieldSync {
 			self.field = field.map(|field| (field.text.clone(), field.selection));
 			self.dirty = true;
 		}
-		if self.autocorrect != autocorrect {
+		let hosted = field.is_some_and(|field| field.hosted);
+		if self.autocorrect != autocorrect || self.hosted != hosted {
+			self.hosted = hosted;
 			self.autocorrect = autocorrect;
 			self.dirty = true;
 		}
@@ -116,6 +121,7 @@ impl FieldSync {
 				text:   text.clone(),
 			}),
 			autocorrect: self.autocorrect,
+			hosted:      self.hosted,
 		})
 	}
 }
