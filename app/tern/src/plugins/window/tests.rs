@@ -141,7 +141,12 @@ fn locale_change_updates_lua_and_invalidates_cached_chrome() {
 		assert_eq!(app.plugins.commands()[0].description.as_deref(), Some("مرحبا!"));
 		assert_eq!(app.plugins.files_buttons().len(), 1);
 		assert_eq!(app.plugins.files_buttons()[0].title, "مرحبا");
-		let chords = app.plugins.binds().iter().map(|(chord, _)| chord.as_str());
+		let chords = app
+			.plugins
+			.keys()
+			.binds
+			.iter()
+			.map(|(chord, _)| chord.as_str());
 		assert!(chords.eq(["Alt+2", "Alt+3"]));
 
 		let fr = Locale::parse("fr").expect("French locale");
@@ -733,6 +738,156 @@ fn a_canvas_split_let_go_of_keeps_its_shares_and_tells_its_owner() {
 	let other = json!({"ev": "change", "id": "main.regions.0", "value": [1.0]});
 	crate::plugins::canvas_event(&mut app, pane, other);
 	assert_eq!(shown(&app).len(), before + 1);
+}
+
+#[test]
+fn a_command_can_only_name_its_own_plugins_blocks() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		for _, block in {"other.view", "probe.", "probe.bad.id"} do
+			local ok, err = pcall(tern.command, {
+				id = "next", title = "Next", block = block, run = function() end,
+			})
+			assert(not ok and string.find(tostring(err), block, 1, true))
+		end
+	"#,
+	);
+	assert!(app.plugins.commands().is_empty());
+}
+
+#[test]
+fn a_scoped_command_is_available_and_runs_only_in_its_block() {
+	use stencil_ui::{Key, KeyPress, Modifiers};
+
+	use crate::view::{keymap, keys};
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		local ran = "idle"
+		tern.chrome.window_title(function() return ran end)
+		tern.command({id = "next", title = "Next", block = "probe.view", run = function()
+			ran = "ran"
+			tern.chrome.refresh()
+		end})
+		tern.bind("j", "plugin.probe.next")
+	"#,
+	);
+	let name = "plugin.probe.next";
+	assert_eq!(app.plugins.scope(name), Some("probe.view"));
+	let _ = keymap::apply(&app.session.settings, app.plugins.keys());
+	let j = KeyPress::new(Key::Char('j'), Modifiers::default());
+	assert_eq!(keys::resolve(&app, &j), None);
+	assert!(palette_commands(&mut app, None).is_empty());
+	assert_eq!(palette_commands(&mut app, Some("probe.view"))[0].action, name);
+	let available = |app: &mut Tern| {
+		cx::actions::list(app, None)
+			.into_iter()
+			.find(|row| row["id"] == name)
+			.expect("command")["available"]
+			== true
+	};
+	assert!(!available(&mut app));
+	assert!(!run_action(&mut app, name));
+	let win = WinInput::of(&app.session);
+	assert_eq!(app.plugins.window_title(&win).as_deref(), Some("idle"));
+
+	let pane = app.session.focus_id().expect("focused pane");
+	app.session.pane_mut(pane).expect("pane").plugin = Some(crate::session::PluginPane {
+		kind:       "probe.view".into(),
+		args:       Vec::new(),
+		title:      "Probe".into(),
+		icon:       "puzzle".into(),
+		fullscreen: false,
+	});
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	let input = app.stage.grid(&app.ui, pane).expect("pane grid").input();
+	app.ui.focus(input);
+	assert!(available(&mut app));
+	assert_eq!(
+		keys::resolve(&app, &j),
+		Some(keys::Resolved::Run(keymap::Action::Plugin(name.into())))
+	);
+	assert!(run_action(&mut app, name));
+	assert_eq!(app.plugins.window_title(&win).as_deref(), Some("ran"));
+
+	crate::view::tabbar::focus_tabs(&mut app);
+	assert_eq!(app.session.focus_id(), Some(pane));
+	assert_eq!(keys::resolve(&app, &j), None);
+	assert!(!run_action(&mut app, name));
+	let block = focused_block(&app).map(str::to_owned);
+	assert!(palette_commands(&mut app, block.as_deref()).is_empty());
+	let _ = keymap::apply(&app.session.settings, &PluginKeys::default());
+}
+
+#[test]
+fn a_handler_cannot_queue_a_scoped_command_outside_its_block() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		local result = "not attempted"
+		tern.chrome.window_title(function() return result end)
+		tern.command({id = "next", title = "Next", block = "probe.view", run = function()
+			result = "ran"
+		end})
+		tern.command({id = "call", title = "Call", run = function(cx)
+			local ok = pcall(function() cx.actions:run("plugin.probe.next") end)
+			result = tostring(ok)
+		end})
+	"#,
+	);
+	assert!(run_action(&mut app, "plugin.probe.call"));
+	assert_eq!(
+		app.plugins
+			.window_title(&WinInput::of(&app.session))
+			.as_deref(),
+		Some("false")
+	);
+}
+
+#[test]
+fn scoped_plugin_commands_remain_discoverable_inside_a_plugin_handler() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		local result = "not queried"
+		tern.chrome.window_title(function() return result end)
+		tern.command({id = "next", title = "Next", block = "probe.view", run = function() end})
+		tern.command({id = "inspect", title = "Inspect", run = function(cx)
+			result = tostring(cx.actions:describe("plugin.probe.next").available)
+			tern.chrome.refresh()
+		end})
+	"#,
+	);
+	assert!(run_action(&mut app, "plugin.probe.inspect"));
+	assert_eq!(
+		app.plugins
+			.window_title(&WinInput::of(&app.session))
+			.as_deref(),
+		Some("false")
+	);
 }
 
 /// A plugin handler runs plugin actions, its own included (#548): they run

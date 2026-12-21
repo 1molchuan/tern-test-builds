@@ -126,6 +126,7 @@ type CommandDef = {
 	description: string?,
 	icon: string?,
 	group: string?,
+	block: string?,
 	keys: { string }?,
 	available: ((cx: WindowCx) -> boolean)?,
 	run: (cx: WindowCx) -> (),
@@ -142,13 +143,14 @@ Adds a palette row and the action `plugin.<plugin>.<id>`, which key binds
 | `description` | no | Hint under the command in Settings › Keyboard |
 | `icon` | no | A Tern icon name; unknown or absent shows `puzzle` |
 | `group` | no | Group in the palette and Settings › Keyboard (default: the plugin's localized `name`) |
+| `block` | no | One of this plugin's blocks as `<plugin>.<block>`. The command and its keys apply only while that block has focus and no text field in it has the caret. Elsewhere the palette hides the command without calling `available`. |
 | `keys` | no | Default chords, each bound to the action as `tern.bind` would (`"cmd+shift+h"`, sequences `"ctrl+a>c"`) |
 | `available` | no | Called each time the palette lists rows; a falsy result hides the row. 4 ms budget, hook `available plugin.<plugin>.<id>`; an error hides the row |
 | `run` | yes | Runs the command, hook `command <id>`, 50 ms |
 
 Raises ``tern.command: bad id `<id>` (letters, digits, `_` and `-`; not
 `bind`)``, and a conversion error when `title` is not a string or `run` is
-not a function.
+not a function. A malformed `block` or one naming another plugin raises too.
 
 Registering an `id` again replaces the row and its default `keys`: pass the
 keys again when re-registering, for example to update a label on a locale
@@ -177,6 +179,8 @@ tern.bind: (chord: string, action: string | ((cx: WindowCx) -> ())) -> ()
 | `chord` | `string` | Keys as `settings.json` `keybinds` spells them: `+`-joined modifiers (`ctrl`, `alt`/`opt`, `shift`, `cmd`/`super`) and a key, sequences `>`-joined |
 | `action` | `string` or function | An action name ([Built-in Actions](actions.md)), or a function |
 
+Binding a block-scoped command by name keeps its scope; a function bind is global.
+
 A function gets the action name `plugin.<plugin>.bind.<n>`, where `n` counts
 this plugin's function binds from 0 in registration order; it runs with a
 fresh `cx` as hook `bind <n>`.
@@ -184,9 +188,10 @@ fresh `cx` as hook `bind <n>`.
 Raises `tern.bind: the action is a name or a function`. Nothing else is
 checked at the call: the keymap reads the bind when it is rebuilt, and leaves
 it out, logging `plugin bind left out`, when the chord or the action name
-doesn't parse, or when Tern's defaults or the keyboard preset already bind
-the chord, a sequence it starts, or a sequence that starts with it. A user's
-`keybinds` entry for the same keys replaces the plugin's.
+doesn't parse. A global bind also loses to any conflicting default or
+preset. A block-scoped bind can share a chord with those actions, but can't
+be a sequence or start a bound sequence, even in `keybinds`. Overrides
+naming only unregistered plugin actions leave existing bindings intact.
 
 Keymap layers, lowest first: Tern's defaults and the keyboard preset, the
 plugins' binds, the user's `keybinds`. See
@@ -1902,6 +1907,10 @@ end
 `plugin` id. Unavailable commands remain discoverable. Query words match the id,
 label and group. `describe(id)` returns one exact id or errors. `keys()` maps
 effective chords to action-id arrays, preserving focus-resolution priority.
+
+Commands scoped to another block report `available = false`. Inside a plugin
+handler, commands with an `available` callback also report `false`: listing
+them doesn't re-enter the plugin to run that callback.
 
 `cx.actions:run(id_or_exact_label, args?)` returns the same success message as
 Carly's `actions` tool; unknown and ambiguous labels error. `cx:action(name, args?)`

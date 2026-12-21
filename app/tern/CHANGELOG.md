@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 - Plugins can set a split's exact share in any tab with `cx.layout:set_ratio`, using the split ids `cx.session:layout` now reports
 - The `split_resized` event tells plugins when the user moves a tab's splits (dragging a divider, a resize chord or Even out splits), and `zoom_changed` when a tab's zoom turns on or off
 - Diffs in plugin views can make their lines clickable: a click tells the plugin which side and line numbers it landed on
+- Plugin commands can belong to one of the plugin's blocks: their keys work only there and can be changed in Settings › Keyboard, single keys like `j` included
 
 ### Changed
 

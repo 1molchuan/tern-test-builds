@@ -43025,6 +43025,9 @@ vi = "Trong các khối canvas."
 zh-Hans = "在画布块中。"
 zh-Hant = "在畫布區塊中。"
 
+[prefs.keyboard.context_plugin_block]
+en = "In {block} blocks."
+
 [prefs.keyboard.context_plugin]
 en = "A plugin's action."
 ar = "إجراء لإضافة."
@@ -45139,6 +45142,9 @@ ur = "نمبر کے لحاظ سے ٹیب دکھائیں"
 vi = "Hiện thẻ theo số"
 zh-Hans = "按编号切换标签页"
 zh-Hant = "按編號切換分頁"
+
+[prefs.keyboard.scoped_needs_one_chord]
+en = "Commands for a block take one key that does not start a sequence."
 
 [prefs.keyboard.a_modifier_tapped_alone_goes_only_with]
 en = "A modifier tapped alone goes only with more taps"

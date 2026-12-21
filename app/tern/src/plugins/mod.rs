@@ -168,9 +168,9 @@ pub(crate) use window::carly::install_tasks as install_carly_tasks;
 pub(crate) use window::load_entry;
 #[cfg(native)]
 pub use window::{
-	Window, editor_hover, files_button, load, locale_changed, notification_action, override_command,
-	palette_commands, poll, reload, reload_one, route_link, route_open, run_action, set_wake,
-	window_start,
+	Window, editor_hover, files_button, focused_block, load, locale_changed, notification_action,
+	override_command, palette_commands, poll, reload, reload_one, route_link, route_open,
+	run_action, set_wake, window_start,
 };
 
 /// Cancels pending exports from one cancelled Carly Lua tool.
@@ -658,19 +658,34 @@ pub struct LinkRequest {
 	pub mods: Mods,
 }
 
+/// Plugin contributions to the window keymap.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PluginKeys {
+	/// The keymap's plugin layer: chord, action name.
+	pub binds:   Vec<(String, String)>,
+	/// Actions registered by loaded commands and bindings.
+	pub actions: stencil_hash::HashSet<String>,
+	/// Block-scoped actions: action name to `<plugin>.<block>`.
+	pub scopes:  stencil_hash::HashMap<String, String>,
+}
+
 /// A palette row a plugin registered (`tern.command`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Command {
 	/// Its action name, `plugin.<plugin>.<id>`.
-	pub action:      String,
+	pub action:             String,
+	/// The block kind this command requires, if any.
+	pub block:              Option<String>,
+	/// Listing this command as available requires calling a Lua predicate.
+	pub(crate) conditional: bool,
 	/// The row's label.
-	pub title:       String,
+	pub title:              String,
 	/// The command's hint in Settings › Keyboard.
-	pub description: Option<String>,
+	pub description:        Option<String>,
 	/// Its icon's name (`tern_surface::icons::resolve`).
-	pub icon:        String,
+	pub icon:               String,
 	/// The group it lists under (default: the plugin's name).
-	pub group:       String,
+	pub group:              String,
 }
 
 /// A segment a plugin's `tern.chrome.status` formatter added; the `status`
@@ -1288,7 +1303,9 @@ pub fn how(name: &str, focus: Option<u64>) -> Option<Where> {
 /// no plugin acted.
 #[cfg(wasm)]
 #[derive(Debug, Default)]
-pub struct Window;
+pub struct Window {
+	keys: PluginKeys,
+}
 
 #[cfg(wasm)]
 impl Window {
@@ -1298,8 +1315,13 @@ impl Window {
 	}
 
 	/// The keymap's plugin layer: none.
-	pub const fn binds(&self) -> &[(String, String)] {
-		&[]
+	pub const fn keys(&self) -> &PluginKeys {
+		&self.keys
+	}
+
+	/// No scoped commands here.
+	pub const fn scope(&self, _: &str) -> Option<&str> {
+		None
 	}
 
 	/// The plugins' palette rows: none.
@@ -1419,9 +1441,15 @@ pub const fn route_link(_: &mut Tern, _: &LinkRequest) -> Option<Decision> {
 	None
 }
 
+/// No plugin block here.
+#[cfg(wasm)]
+pub const fn focused_block(_: &Tern) -> Option<&str> {
+	None
+}
+
 /// No plugin rows here.
 #[cfg(wasm)]
-pub const fn palette_commands(_: &mut Tern) -> Vec<Command> {
+pub const fn palette_commands(_: &mut Tern, _: Option<&str>) -> Vec<Command> {
 	Vec::new()
 }
 
