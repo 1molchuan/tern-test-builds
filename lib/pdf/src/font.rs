@@ -188,14 +188,14 @@ enum LegacyDecodeMode {
 /// 118).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PredefinedCjkEncoding {
-	/// Not a predefined horizontal CJK `CMap` (`Identity-H`/`V`, `-V` vertical
-	/// `CMap`s, custom `CMap` stream, or simple font).
+	/// Not a predefined Unicode or horizontal legacy CJK `CMap` (`Identity-H`/
+	/// `V`, other `-V` vertical `CMap`s, custom `CMap` stream, or simple font).
 	None,
-	/// Fixed 2-byte BMP UCS-2 predefined horizontal Unicode `CMap`
-	/// (`Uni{GB,CNS,JIS,KS}-UCS2-H`).
+	/// Fixed 2-byte BMP UCS-2 predefined Unicode `CMap`
+	/// (`Uni{GB,CNS,JIS,KS}-UCS2-H`/`V`).
 	Ucs2,
-	/// UTF-16BE predefined horizontal Unicode `CMap` with surrogate-pair support
-	/// (`Uni{GB,CNS,JIS,KS}-UTF16-H`).
+	/// UTF-16BE predefined Unicode `CMap` with surrogate-pair support
+	/// (`Uni{GB,CNS,JIS,KS}-UTF16-H`/`V`).
 	Utf16,
 	/// UTF-32BE predefined horizontal Unicode `CMap`
 	/// (`Uni{GB,CNS,JIS,KS}-UTF32-H`).
@@ -218,7 +218,16 @@ impl PredefinedCjkEncoding {
 	/// and Unicode decoding mode.
 	fn parse(name: &str) -> (Self, CMap) {
 		if name.ends_with("-V") || name == "Identity-V" {
-			return (Self::None, CMap::identity_v());
+			// Vertical CID mapping stays identity, but UCS-2/UTF-16 codes still
+			// carry their Unicode value for text and fallback glyphs.
+			let cjk = if name.contains("UTF16") {
+				Self::Utf16
+			} else if name.contains("UCS2") {
+				Self::Ucs2
+			} else {
+				Self::None
+			};
+			return (cjk, CMap::identity_v());
 		}
 		let Some(base) = name.strip_suffix("-H") else {
 			return (Self::None, CMap::identity_h());
@@ -3279,5 +3288,22 @@ mod tests {
 		assert_eq!(samsung.fallback().family, FallbackFamily::Sans);
 		let subset_msung = make_font("ABCDEF+MSung-Light", "ETen-B5-H", vec![]);
 		assert_eq!(subset_msung.fallback().family, FallbackFamily::Serif);
+
+		// Vertical predefined Unicode CMaps keep deriving text from the code
+		// (non-embedded vertical Japanese would otherwise render blank).
+		let unijis_v = make_font("KozMinPr6N-Regular", "UniJIS-UTF16-V", vec![]);
+		let unijis_v_text: String = unijis_v
+			.decode_string(&[0x30, 0x42, 0xd8, 0x40, 0xdc, 0x00])
+			.iter()
+			.map(|c| c.unicode.as_str())
+			.collect();
+		assert_eq!(unijis_v_text, "あ\u{20000}");
+		let unigb_v = make_font("STSong-Light", "UniGB-UCS2-V", vec![]);
+		let unigb_v_text: String = unigb_v
+			.decode_string(&[0x4e, 0x2d])
+			.iter()
+			.map(|c| c.unicode.as_str())
+			.collect();
+		assert_eq!(unigb_v_text, "中");
 	}
 }
