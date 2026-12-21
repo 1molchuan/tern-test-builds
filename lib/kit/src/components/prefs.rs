@@ -2048,17 +2048,23 @@ fn stop_of(doc: &Document, stops: &[NodeId], node: NodeId) -> Option<usize> {
 		.position(|&s| s == node || doc.ancestors(node).any(|a| a == s))
 }
 
-/// Focuses stop `stop`: the stop itself when it [`holds`] focus, else its
-/// first control; the view follows.
+/// Moves focus to a stop (see [`landing`]) and scrolls it into view.
 fn land(doc: &mut Document, stop: NodeId) {
+	if let Some(target) = landing(doc, stop) {
+		focus::focus_doc(doc, target);
+	}
+}
+
+/// Where focus goes when it moves to a stop. A row takes focus itself (it
+/// is made focusable first); any other stop passes it to its first control.
+fn landing(doc: &mut Document, stop: NodeId) -> Option<NodeId> {
 	if holds(doc, stop) {
 		if doc.attr(stop, "tabindex").is_none() {
 			doc.set_attr(stop, "tabindex", "-1");
 		}
-		focus::focus_doc(doc, stop);
-	} else if let Some(&first) = doc.tab_stops(stop).first() {
-		focus::focus_doc(doc, first);
+		return Some(stop);
 	}
+	doc.tab_stops(stop).first().copied()
 }
 
 /// Focuses the document's stop `index` (clamped); `false` when it has none.
@@ -2117,10 +2123,14 @@ fn restore(doc: &mut Document, root: NodeId, spot: &Spot) {
 		refocus(doc, root);
 		return;
 	};
-	let control = spot.inner.and_then(|i| doc.tab_stops(stop).get(i).copied());
-	match control {
-		Some(control) => focus::focus_doc(doc, control),
-		None => land(doc, stop),
+	let control = spot
+		.inner
+		.and_then(|i| doc.tab_stops(stop).get(i).copied())
+		.or_else(|| landing(doc, stop));
+	// Without scrolling: the rebuild kept the page's scroll, and the reader
+	// may have scrolled the control out of view since it took focus.
+	if let Some(control) = control {
+		doc.focus(control);
 	}
 }
 
@@ -5347,7 +5357,7 @@ mod tests {
 
 		use stencil_i18n::{Locale, active_locale, pseudo_localize, with_locale};
 		use stencil_icons::Icon;
-		use stencil_ui::{Document, InputEvent, Key, Modifiers, NodeId, Tag};
+		use stencil_ui::{Document, InputEvent, Key, Modifiers, NodeId, ScrollBehavior, Tag};
 
 		use super::super::{
 			Form, Group, Options, Page, Prefs, PrefsAction, PrefsModel, PrefsPolicy, Steps, back,
@@ -5667,6 +5677,41 @@ mod tests {
 			doc.focus(prefs.search(&doc).expect("a search field"));
 			key(&mut doc, Key::Escape);
 			assert!(!prefs.is_open(&doc), "Esc on an empty search closes");
+		}
+
+		#[test]
+		fn a_rebuild_leaves_the_page_scrolled_where_the_reader_left_it() {
+			let (mut doc, prefs, model, _) = open();
+			show(&mut doc, prefs, P::Two);
+			doc.update(0.0);
+			assert!(super::super::focus_search(&mut doc, prefs));
+			key(&mut doc, Key::Down);
+			// Focus on the first row, then on its control (as a click leaves it).
+			for tab in [false, true] {
+				if tab {
+					key(&mut doc, Key::Tab);
+				}
+				let row = find(&doc, prefs.doc(&doc), "pf-row").expect("the Extra row");
+				let scroll = prefs.scroll(&doc);
+				doc.scroll_to(scroll, 0.0, 800.0, ScrollBehavior::Instant);
+				doc.update(0.0);
+				let top = doc.node(scroll).scroll[1];
+				assert!(top > 0.0, "scrolled past the focused row");
+
+				let wrap = model.borrow().settings.wrap;
+				model.borrow_mut().settings.wrap = !wrap;
+				sync(&mut doc, prefs);
+				doc.update(0.0);
+				assert!(!doc.contains(row), "the key changed: the page rebuilt");
+				assert_eq!(doc.node(scroll).scroll[1], top, "the page stays where it was scrolled");
+				let row = find(&doc, prefs.doc(&doc), "pf-row").expect("the rebuilt Extra row");
+				let focused = doc.focused().expect("focus stays in the page");
+				assert!(
+					focused == row || doc.ancestors(focused).any(|a| a == row),
+					"focus returns to the same row"
+				);
+				assert_eq!(focused == row, !tab, "and to the same part of it");
+			}
 		}
 
 		#[test]
