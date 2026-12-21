@@ -1905,6 +1905,9 @@ export type CommandDef = {
 	icon: string?,
 	--- Palette group (default: the plugin name).
 	group: string?,
+	--- One of this plugin's blocks (`<plugin>.<block>`). The command and its keys apply only while
+	--- that block has focus and no text field in it has the caret. Hidden from the palette elsewhere.
+	block: string?,
 	--- Default chords (`"cmd+shift+h"`, `"ctrl+a>c"`).
 	keys: { string }?,
 	--- Whether the row shows now (4 ms budget).

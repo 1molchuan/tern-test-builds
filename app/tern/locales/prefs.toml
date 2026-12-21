@@ -43025,6 +43025,9 @@ vi = "Trong các khối canvas."
 zh-Hans = "在画布块中。"
 zh-Hant = "在畫布區塊中。"
 
+[prefs.keyboard.context_plugin_block]
+en = "In {block} blocks."
+
 [prefs.keyboard.context_plugin]
 en = "A plugin's action."
 ar = "إجراء لإضافة."

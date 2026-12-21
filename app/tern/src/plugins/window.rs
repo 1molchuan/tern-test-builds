@@ -39,7 +39,8 @@ use tern_plugins::{
 
 use super::{
 	Command, Decision, EditorHover, Event, FilesButton, FilesInput, Formatters, LinkRequest,
-	OpenRequest, PaneInput, Segment, StatusSource, TabInput, WidgetDecl, WinInput, cx, ops::lua_id,
+	OpenRequest, PaneInput, PluginKeys, Segment, StatusSource, TabInput, WidgetDecl, WinInput, cx,
+	ops::lua_id,
 };
 use crate::{session::Toast, view::Tern};
 
@@ -152,8 +153,8 @@ impl Registry {
 /// What every plugin registered, gathered in plugin order.
 #[derive(Default)]
 struct Contributions {
-	/// The keymap's plugin layer: chord, action name.
-	binds:         Vec<(String, String)>,
+	/// Shortcuts and command scopes.
+	keys:          PluginKeys,
 	/// The plugins' palette rows.
 	commands:      Vec<Command>,
 	/// The plugins' Files pane header buttons.
@@ -296,6 +297,8 @@ struct Handlers {
 struct Def {
 	/// Its id within the plugin.
 	id:          String,
+	/// The block kind this command requires, if any.
+	block:       Option<String>,
 	/// Its label.
 	title:       String,
 	/// The hint in Settings › Keyboard.
@@ -349,9 +352,14 @@ impl Window {
 		self.registry.version
 	}
 
-	/// The keymap's plugin layer: chord, action name.
-	pub fn binds(&self) -> &[(String, String)] {
-		&self.contrib.binds
+	/// Shortcuts and command scopes for the keymap.
+	pub const fn keys(&self) -> &PluginKeys {
+		&self.contrib.keys
+	}
+
+	/// The block kind `action` requires, if any.
+	pub fn scope(&self, action: &str) -> Option<&str> {
+		self.keys().scopes.get(action).map(String::as_str)
 	}
 
 	/// The plugins' palette rows (before their `available` checks).
@@ -613,14 +621,17 @@ impl Window {
 			h.changed = false;
 			let name = self.registry.plugin_name(p);
 			let id = p.vm.id();
-			self
-				.contrib
+			let keys = &mut self.contrib.keys;
+			keys
 				.binds
 				.extend(h.binds.iter().map(|b| (b.chord.clone(), b.action.clone())));
-			self
-				.contrib
-				.commands
-				.extend(h.commands.iter().map(|d| d.command(id, name)));
+			for def in &h.commands {
+				let command = def.command(id, name);
+				if let Some(block) = &command.block {
+					keys.scopes.insert(command.action.clone(), block.clone());
+				}
+				self.contrib.commands.push(command);
+			}
 			self
 				.contrib
 				.files
@@ -672,6 +683,8 @@ impl Def {
 	fn command(&self, plugin: &str, name: &str) -> Command {
 		Command {
 			action:      format!("plugin.{plugin}.{}", self.id),
+			block:       self.block.clone(),
+			conditional: self.available.is_some(),
 			title:       self.title.clone(),
 			description: self.description.clone(),
 			icon:        self.icon.clone(),
@@ -771,8 +784,21 @@ fn install(
 				.get::<Option<String>>("icon")?
 				.and_then(|i| tern_plugins::vm::Vm::icon(lua, &i))
 				.unwrap_or_else(|| "puzzle".to_owned());
+			let block = def.get::<Option<String>>("block")?;
+			if let Some(b) = &block
+				&& !b
+					.strip_prefix(&format!("{id}."))
+					.is_some_and(tern_plugins::catalog::valid_id)
+			{
+				return Err(mlua::Error::runtime(stencil_i18n::tr!(
+					"cli.plugins_window.command_block",
+					plugin = id.as_str(),
+					value = b.as_str(),
+				)));
+			}
 			let keys = def.get::<Option<Vec<String>>>("keys")?.unwrap_or_default();
 			let row = Def {
+				block,
 				title: def.get("title")?,
 				description: def.get("description")?,
 				icon,
@@ -783,17 +809,22 @@ fn install(
 			};
 			let action = format!("plugin.{id}.{}", row.id);
 			let mut h = h.borrow_mut();
-			match h.commands.iter_mut().find(|d| d.id == row.id) {
-				Some(old) => *old = row,
-				None => h.commands.push(row),
-			}
+			let changed_scope = if let Some(old) = h.commands.iter_mut().find(|d| d.id == row.id) {
+				let changed = old.block != row.block;
+				*old = row;
+				changed
+			} else {
+				h.commands.push(row);
+				false
+			};
 			let owned = |b: &Binding| b.command && b.action == action;
-			if !h
-				.binds
-				.iter()
-				.filter(|b| owned(b))
-				.map(|b| &b.chord)
-				.eq(&keys)
+			if changed_scope
+				|| !h
+					.binds
+					.iter()
+					.filter(|b| owned(b))
+					.map(|b| &b.chord)
+					.eq(&keys)
 			{
 				h.binds.retain(|b| !owned(b));
 				h.binds.extend(keys.into_iter().map(|chord| Binding {
@@ -1387,8 +1418,12 @@ fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) 
 fn with_inner<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) -> R) -> R {
 	let mut window = std::mem::take(&mut app.plugins);
 	app.plugins.host.out = true;
+	// Keep the command catalog visible to cx.actions:list without re-entering
+	// the VMs.
+	app.plugins.contrib.commands = std::mem::take(&mut window.contrib.commands);
 	let (version, toasts) = (app.session.version, app.session.out.toasts_queued());
 	let out = f(&mut window, app);
+	window.contrib.commands = std::mem::take(&mut app.plugins.contrib.commands);
 	let inner = std::mem::replace(&mut app.plugins, window);
 	app.plugins.registry.reload_asked |= inner.registry.reload_asked;
 	settle(app);
@@ -1773,10 +1808,26 @@ pub fn ask_carly(app: &mut Tern, text: String) {
 	app.plugins.host.carly_asks.push(text);
 }
 
-/// Runs plugin action `name`: `plugin.<plugin>.<id>` (a `tern.command`)
-/// or `plugin.<plugin>.bind.<n>` (a function bind). False when no loaded
-/// plugin has it. Called from a plugin handler (the runtime is out), it
-/// queues the action until the handler returns and answers true.
+/// The focused plugin block, unless its text field owns the keys.
+pub fn focused_block(app: &Tern) -> Option<&str> {
+	let pane = app.session.focused()?;
+	let block = pane.plugin.as_ref()?;
+	if crate::view::files::has_focus(app)
+		|| app
+			.stage
+			.grid_handle(pane.id)
+			.and_then(|h| h.get(&app.ui))
+			.is_some_and(|g| g.at_surface_field())
+	{
+		return None;
+	}
+	Some(&block.kind)
+}
+
+/// Runs a plugin command or function bind. False when missing or out of scope.
+///
+/// Inside a plugin handler, queues the action until the handler returns
+/// and answers true. Scope is checked when the queue drains.
 pub fn run_action(app: &mut Tern, name: &str) -> bool {
 	if app.plugins.host.out {
 		if name.starts_with("plugin.") {
@@ -1791,6 +1842,11 @@ pub fn run_action(app: &mut Tern, name: &str) -> bool {
 	else {
 		return false;
 	};
+	if let Some(block) = app.plugins.scope(name)
+		&& focused_block(app) != Some(block)
+	{
+		return false;
+	}
 	with(app, true, |w, app| {
 		let Some(p) = w.registry.plugins.iter().find(|p| p.vm.id() == plugin) else {
 			return false;
@@ -2212,9 +2268,19 @@ fn route(
 
 /// The plugins' palette rows whose `available` check passes now (4 ms
 /// each; a failing check hides its row).
-pub fn palette_commands(app: &mut Tern) -> Vec<Command> {
+pub fn palette_commands(app: &mut Tern, block: Option<&str>) -> Vec<Command> {
 	if app.plugins.contrib.commands.is_empty() {
 		return Vec::new();
+	}
+	if app.plugins.host.out {
+		// An available hook can itself ask for the action list.
+		return app
+			.plugins
+			.commands()
+			.iter()
+			.filter(|c| !c.conditional && c.block.as_deref().is_none_or(|b| Some(b) == block))
+			.cloned()
+			.collect();
 	}
 	with(app, false, |w, app| {
 		let mut rows = Vec::new();
@@ -2225,6 +2291,7 @@ pub fn palette_commands(app: &mut Tern) -> Vec<Command> {
 				.borrow()
 				.commands
 				.iter()
+				.filter(|d| d.block.as_deref().is_none_or(|b| Some(b) == block))
 				.map(|d| (d.command(p.vm.id(), name), d.available.clone()))
 				.collect();
 			for (row, available) in defs {

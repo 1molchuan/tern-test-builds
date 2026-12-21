@@ -533,28 +533,29 @@ fn applies(app: &Tern, action: &Action) -> bool {
 /// Where focus is, as [`applies`] reads it for every action it is asked
 /// about.
 #[derive(Clone, Copy)]
-struct Here {
-	embed:       bool,
-	over_stage:  bool,
-	browser:     bool,
-	file:        Option<Mode>,
-	procs:       bool,
-	git:         bool,
-	sqlite:      bool,
-	sql_editor:  bool,
-	notebook:    bool,
-	cell_editor: bool,
-	board:       bool,
-	canvas:      bool,
-	disasm:      bool,
-	screen:      bool,
-	draft:       Option<Mode>,
-	editor:      Option<Mode>,
-	grid:        bool,
+struct Here<'a> {
+	plugin_block: Option<&'a str>,
+	embed:        bool,
+	over_stage:   bool,
+	browser:      bool,
+	file:         Option<Mode>,
+	procs:        bool,
+	git:          bool,
+	sqlite:       bool,
+	sql_editor:   bool,
+	notebook:     bool,
+	cell_editor:  bool,
+	board:        bool,
+	canvas:       bool,
+	disasm:       bool,
+	screen:       bool,
+	draft:        Option<Mode>,
+	editor:       Option<Mode>,
+	grid:         bool,
 }
 
-impl Here {
-	fn new(app: &Tern) -> Self {
+impl<'a> Here<'a> {
+	fn new(app: &'a Tern) -> Self {
 		let file =
 			super::file::focused(app).and_then(|id| app.session.pane(id)?.file().map(|b| b.mode));
 		let sqlite = super::sqlite::focused(app).is_some();
@@ -562,6 +563,7 @@ impl Here {
 		// The scratch file editor takes keys before the pane it covers.
 		let draft = super::draft::focused(app);
 		Self {
+			plugin_block: crate::plugins::focused_block(app),
 			embed: app.is_embed(),
 			over_stage: over_stage(app),
 			browser: super::browser::focused(app),
@@ -592,7 +594,7 @@ impl Here {
 }
 
 /// [`applies`] where focus is `here`.
-fn applies_at(app: &Tern, here: &Here, action: &Action) -> bool {
+fn applies_at(app: &Tern, here: &Here<'_>, action: &Action) -> bool {
 	if here.embed
 		&& !matches!(
 			action,
@@ -851,6 +853,10 @@ fn applies_at(app: &Tern, here: &Here, action: &Action) -> bool {
 		},
 		Action::FindStep(_) => file.is_none() && find::is_open(app),
 		Action::Send(_) => grid,
+		Action::Plugin(name) => app
+			.plugins
+			.scope(name)
+			.is_none_or(|b| here.plugin_block == Some(b)),
 		Action::Edge(_) => {
 			grid
 				&& app
@@ -1280,7 +1286,7 @@ pub(in crate::view) fn code_policy() -> stencil_code::CodePolicy {
 /// an error toast.
 pub fn apply(app: &mut Tern) {
 	Sequence::default().store(&mut app.ui);
-	let errors = keymap::apply(&app.session.settings, app.plugins.binds());
+	let errors = keymap::apply(&app.session.settings, app.plugins.keys());
 	app.bar.set_bar(super::window::menu_bar(app));
 	// The mode controls show the keys: relabel them from the new keymap.
 	for &handle in app.stage.registered_views::<stencil_editor::FileHandle>() {
@@ -1827,6 +1833,7 @@ mod tests {
 	use stencil_ui::{Held, Physical};
 
 	use super::*;
+	use crate::plugins::PluginKeys;
 
 	/// Modifiers from flags: ⇧ ⌃ ⌥ ⌘.
 	#[expect(clippy::fn_params_excessive_bools, reason = "one flag per modifier key")]
@@ -1848,7 +1855,7 @@ mod tests {
 			keymap: crate::settings::KeymapPreset::Tmux,
 			..Default::default()
 		};
-		Keymap::new(&settings, &[]).0
+		Keymap::new(&settings, &PluginKeys::default()).0
 	}
 
 	#[test]
@@ -1888,7 +1895,7 @@ mod tests {
 			..Default::default()
 		};
 		for settings in [tmux, own] {
-			let map = Keymap::new(&settings, &[]).0;
+			let map = Keymap::new(&settings, &PluginKeys::default()).0;
 			let all = |_: &Action| true;
 			let ctrl_a = press(Key::Char('a'), true);
 			let (started, seq) = first(&map, &ctrl_a, all);
@@ -1937,7 +1944,7 @@ mod tests {
 
 	#[test]
 	fn cmd_tapped_twice_within_half_a_second_asks_carly() {
-		let map = Keymap::new(&crate::settings::Settings::default(), &[]).0;
+		let map = Keymap::new(&crate::settings::Settings::default(), &PluginKeys::default()).0;
 		let carly = Some(Action::Run(Command::Carly));
 		// macOS reports a modifier's own flag after its change, Wayland before.
 		for flags in [(META, NONE), (NONE, META)] {
@@ -2137,7 +2144,7 @@ mod tests {
 			..Default::default()
 		};
 		let keyboard = settings.keyboard();
-		let keymap = Keymap::new(&settings, &[]).0;
+		let keymap = Keymap::new(&settings, &PluginKeys::default()).0;
 		let dir = tempfile::tempdir().expect("tmp");
 		let session = crate::session::Session::new(settings, dir.path().to_path_buf(), true);
 		let mut app = Tern::new(session);
