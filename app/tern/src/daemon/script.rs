@@ -440,13 +440,16 @@ pub struct TabView {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SessionView {
 	/// Its id.
-	pub id:    u64,
+	pub id:     u64,
 	/// Its name.
-	pub name:  String,
+	pub name:   String,
 	/// The session shown (by the window that published last).
-	pub shown: bool,
+	pub shown:  bool,
 	/// Its tabs in order.
-	pub tabs:  Vec<TabView>,
+	pub tabs:   Vec<TabView>,
+	/// Its parked blocks (its deck), out of every tab: the quiet ones
+	/// oldest first, then those that came to need attention while parked.
+	pub parked: Vec<Block>,
 }
 
 /// Every session, tab and block ([`Script::tree`], `tern ls`).
@@ -454,7 +457,7 @@ pub struct SessionView {
 pub struct Tree {
 	/// The sessions in switcher order.
 	pub sessions: Vec<SessionView>,
-	/// Panes the daemon runs that no tab holds.
+	/// Panes the daemon runs that no tab holds and no session parks.
 	pub detached: Vec<Block>,
 }
 
@@ -683,10 +686,10 @@ impl Script {
 			.spaces
 			.iter()
 			.map(|space| SessionView {
-				id:    space.id,
-				name:  space.name.clone(),
-				shown: space.id == s.space,
-				tabs:  s
+				id:     space.id,
+				name:   space.name.clone(),
+				shown:  space.id == s.space,
+				tabs:   s
 					.space_tabs(space.id)
 					.into_iter()
 					.enumerate()
@@ -707,12 +710,15 @@ impl Script {
 						}
 					})
 					.collect(),
+				parked: space.park.cards().map(|id| self.block(id, None)).collect(),
 			})
 			.collect();
 		let detached = self
 			.panes
 			.iter()
-			.filter(|p| s.tab_of(p.pane).is_none())
+			.filter(|p| {
+				s.tab_of(p.pane).is_none() && !s.spaces.iter().any(|space| space.park.holds(p.pane))
+			})
 			.map(|p| self.block(p.pane, None))
 			.collect();
 		Tree { sessions, detached }

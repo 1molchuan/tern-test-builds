@@ -717,6 +717,74 @@ fn a_daemon_killed_hard_comes_back_with_the_structure_screen_and_scrollback() {
 }
 
 #[test]
+fn tern_ls_lists_the_blocks_a_session_parks_file_blocks_too_and_not_as_detached() {
+	use tern::{
+		daemon::open::{Place, Target},
+		session::Session,
+		settings::Settings,
+	};
+
+	let d = daemon_with("ls-parked", &[("SHELL", "/bin/sh")]);
+	let mut window = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+	let (client, welcome) = connect(&d.socket);
+	window.attach(client, welcome);
+	let mut script = Script::connect_in(&d.socket, "").expect("a script");
+	let work = script
+		.new_session("work", &Launch::default())
+		.expect("a session");
+	let shell = script
+		.split(work.block, Axis::Row, &Launch::default())
+		.expect("a split")
+		.block;
+	let path = std::env::temp_dir().join(format!("tern-ls-parked-{}.txt", std::process::id()));
+	std::fs::write(&path, "parked\n").expect("a file");
+	let path = path.display().to_string();
+	let target = Target { path: path.clone(), line: None, col: None };
+	let file = script
+		.open(&[target], Place::Right, Some(work.block))
+		.expect("opens")[0];
+	// The window parks the shell, then the file, as its Park pane does.
+	eventually("the window holding both blocks", || {
+		let _ = window.poll();
+		(window.tab_of(shell).is_some() && window.tab_of(file).is_some()).then_some(())
+	});
+	assert!(window.park_pane(shell) && window.park_pane(file), "both park");
+	let tree = eventually("the parked blocks in the tree", || {
+		let _ = window.poll();
+		window.publish();
+		script.reload().ok()?;
+		let tree = script.tree();
+		tree
+			.sessions
+			.iter()
+			.any(|s| s.name == "work" && s.parked.len() == 2)
+			.then_some(tree)
+	});
+	let session = tree
+		.sessions
+		.iter()
+		.find(|s| s.name == "work")
+		.expect("work");
+	let parked: Vec<u64> = session.parked.iter().map(|b| b.id).collect();
+	assert_eq!(parked, [shell, file], "in deck order");
+	assert_eq!(session.parked[1].file.as_deref(), Some(path.as_str()), "the file block is listed");
+	let shown: Vec<u64> = session
+		.tabs
+		.iter()
+		.flat_map(|t| t.blocks.iter().map(|b| b.id))
+		.collect();
+	assert_eq!(shown, [work.block]);
+	assert!(tree.detached.iter().all(|b| b.id != shell), "a parked pane isn't detached");
+	let json = serde_json::to_value(&tree).expect("serializes");
+	let work_json = json["sessions"]
+		.as_array()
+		.and_then(|s| s.iter().find(|s| s["name"] == "work"))
+		.expect("work in the JSON");
+	assert_eq!(work_json["parked"][0]["id"], shell, "`tern ls --json` carries them");
+	let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn a_window_rides_out_a_daemon_crash_and_reattaches_to_its_restored_panes() {
 	let mut d = daemon("rejoin");
 	let (client, welcome) = connect(&d.socket);

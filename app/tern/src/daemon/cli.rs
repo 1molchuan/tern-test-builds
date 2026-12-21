@@ -1952,6 +1952,10 @@ fn tree_text(tree: &Tree, detail: bool) -> String {
 			));
 			lines.extend(tab.blocks.iter().map(|b| block_line(b, detail)));
 		}
+		if !session.parked.is_empty() {
+			lines.push(stencil_i18n::tr!("daemon.cli.parked").into_owned());
+			lines.extend(session.parked.iter().map(|b| block_line(b, detail)));
+		}
 	}
 	if !tree.detached.is_empty() {
 		lines.push(stencil_i18n::tr!("daemon.cli.no_tab").into_owned());

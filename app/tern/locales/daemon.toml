@@ -6075,6 +6075,9 @@ vi = "không ở trong thẻ nào"
 zh-Hans = "不在任何标签页中"
 zh-Hant = "不在任何分頁中"
 
+[daemon.cli.parked]
+en = "  parked"
+
 [daemon.cli.no_sessions]
 en = "no sessions"
 ar = "لا توجد جلسات"
