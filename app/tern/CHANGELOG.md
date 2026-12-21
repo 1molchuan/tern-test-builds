@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Linux
+
+- Launching Tern from a launcher pinned to the GNOME dock no longer shows its window on a second Tern icon
+
 ## 1.0.1
 
 ### Breaking Changes
