@@ -122,7 +122,7 @@ file_types! {
 	Tmux: Config, "tmux Configuration", text, ["tmux"], [], [];
 	Xslt: Code, "XSL Stylesheet", text, ["xsl", "xslt"], ["application/xslt+xml"], [];
 	C: Code, "C Source", text, ["c", "h"], ["text/x-c"], [];
-	Cpp: Code, "C++ Source", text, ["cpp", "cc", "cxx", "hpp", "hh", "hxx", "c++", "ino"], ["text/x-c++"], [];
+	Cpp: Code, "C++ Source", text, ["cpp", "cc", "cxx", "hpp", "hh", "hxx", "c++", "ino", "cppm", "ixx", "mxx", "ccm", "cxxm"], ["text/x-c++"], [];
 	ObjectiveC: Code, "Objective-C Source", text, ["m"], ["text/x-objc"], [];
 	ObjectiveCpp: Code, "Objective-C++ Source", text, ["mm"], ["text/x-objc++"], [];
 	Swift: Code, "Swift Source", text, ["swift"], ["text/x-swift"], [];

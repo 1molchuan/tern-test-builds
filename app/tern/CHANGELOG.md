@@ -96,6 +96,9 @@ versions (`src/changelog.rs`).
 ### Added
 
 - Typst (.typ) files start the tinymist language server from PATH or Zed's Typst extension, and servers other Zed extensions downloaded are found too
+### Added
+
+- C++20/23 module files (`.cppm`, `.ixx`, `.mxx`, `.ccm`, `.cxxm`) now get C++ syntax highlighting, comment toggling, and `clangd` language server support
 
 ## 1.0.1
 

@@ -551,6 +551,11 @@ mod tests {
 		assert_eq!(language_id_for_path(Path::new("PAPER.TYP")), Some("typst"));
 		assert_eq!(language_id_for_path(Path::new("init.luau")), Some("luau"));
 		assert_eq!(language_id_for_path(Path::new("flake.nix")), Some("nix"));
+		assert_eq!(language_id_for_path(Path::new("mod.cppm")), Some("cpp"));
+		assert_eq!(language_id_for_path(Path::new("mod.ixx")), Some("cpp"));
+		assert_eq!(language_id_for_path(Path::new("mod.mxx")), Some("cpp"));
+		assert_eq!(language_id_for_path(Path::new("mod.ccm")), Some("cpp"));
+		assert_eq!(language_id_for_path(Path::new("mod.cxxm")), Some("cpp"));
 		assert_eq!(language_id_for_path(Path::new("unknown.xyz")), None);
 	}
 
