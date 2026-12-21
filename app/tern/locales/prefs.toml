@@ -57881,6 +57881,12 @@ vi = "Hiển thị lỗi và cảnh báo từ language server dưới dạng g�
 zh-Hans = "以波浪线、行号栏标记和滚动条刻度显示语言服务器的错误和警告。"
 zh-Hant = "以波浪線、行號欄標記和捲軸刻度顯示語言伺服器的錯誤和警告。"
 
+[prefs.files.lsp_idle_timeout]
+en = "Idle timeout"
+
+[prefs.files.lsp_idle_timeout_hint]
+en = "How long to keep a server running after its last file or plugin query closes. Off stops it immediately."
+
 [prefs.files.lsp_custom_commands]
 en = "Custom server commands"
 ar = "أوامر خوادم مخصصة"

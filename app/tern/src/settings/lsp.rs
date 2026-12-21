@@ -30,6 +30,9 @@ pub struct LspSettings {
 	/// Show signature help while typing function call arguments when LSP is
 	/// enabled.
 	pub signature_help:  bool = true,
+	/// Seconds to keep a language server running after its last file or plugin
+	/// query closes (0 stops it immediately).
+	pub idle_timeout_secs: u32 = 60,
 	/// Quick custom server command overrides editable in Settings
 	/// (semicolon-separated `lang=command [args...]`, e.g. `rust=rust-analyzer;
 	/// python=basedpyright-langserver --stdio`).
@@ -68,6 +71,7 @@ impl LspSettings {
 			completion: self.completion,
 			diagnostics: self.diagnostics,
 			signature_help: self.signature_help,
+			idle_timeout_secs: u64::from(self.idle_timeout_secs),
 			servers,
 		}
 	}
@@ -82,6 +86,9 @@ mod tests {
 		let missing: LspSettings = serde_json::from_str("{}").unwrap();
 		let off: LspSettings = serde_json::from_str(r#"{"enabled":false}"#).unwrap();
 		assert!(missing.to_lsp_config().enabled);
+		assert_eq!(missing.to_lsp_config().idle_timeout_secs, 60);
+		let immediate: LspSettings = serde_json::from_str(r#"{"idle_timeout_secs":0}"#).unwrap();
+		assert_eq!(immediate.to_lsp_config().idle_timeout_secs, 0);
 		assert!(!off.to_lsp_config().enabled);
 	}
 

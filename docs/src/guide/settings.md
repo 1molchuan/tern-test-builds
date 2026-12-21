@@ -7,7 +7,8 @@ Every change applies at once.
 
 | Page | What it holds |
 | --- | --- |
-| General | Your shell; what new tabs and splits start; copy on select; links; browser data; the Files pane; auto-save; macOS permissions, Windows Explorer integration and other system integration; updates; the tools Tern manages (omp, ovnfs, ABKit) |
+| General | Your shell; what new tabs and splits start; copy on select; links; browser data; macOS permissions, Windows Explorer integration and other system integration; updates; the tools Tern manages (omp, ovnfs, ABKit) |
+| Files & Editor | The Files pane, editor display, auto-save, language servers and the external editor |
 | Agents | The agent new agent blocks run, agent notifications, ACP chats, custom agents and MCP servers |
 | Appearance | Theme, light or dark, interface style (layout, tabs on top or side), panes, fonts, chat style, the cursor |
 | Terminal | Scrolling and scrollback, native program surfaces and command output, folding, the native prompt, security (clipboard, links, notifications from programs) and pasting |
@@ -27,6 +28,12 @@ the defaults. **Open settings.json** opens it and **Reload settings**
 applies edits made by hand; Settings › Advanced › Settings file shows where
 it is. Custom CSS themes go in the themes folder shown there ([Custom
 Themes](../guides/themes.md)).
+
+**Settings › Files & Editor › Language Servers (LSP) › Idle timeout** keeps
+a server running for 60 seconds after its last file or plugin query closes,
+so reopening a file or querying again doesn't need a restart. Choose **Off**
+to stop it immediately. In `settings.json`, set `lsp.idle_timeout_secs` to
+the number of seconds (`0` for Off), for example `{"lsp": {"idle_timeout_secs": 15}}`.
 
 Tern keeps window and sidebar sizes, the parked panes’ position, recent
 databases and other last-used view options in

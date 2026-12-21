@@ -55,10 +55,11 @@ enum State {
 }
 
 struct Slot {
-	instance: u64,
-	name:     String,
-	state:    State,
-	restarts: Vec<Instant>,
+	instance:   u64,
+	name:       String,
+	state:      State,
+	restarts:   Vec<Instant>,
+	idle_since: Option<Instant>,
 }
 
 /// The server actually serving an individual document (including its root).
@@ -99,11 +100,40 @@ struct Inner {
 	config:        LspConfig,
 	docs:          HashMap<PathBuf, TrackedDoc>,
 	servers:       HashMap<ServerKey, Slot>,
+	idle_wake:     Option<Sender<()>>,
 	next_instance: u64,
 	diagnostics:   HashMap<PathBuf, Vec<Diagnostic>>,
 }
 
 impl Inner {
+	fn wake_idle(&self) {
+		if let Some(wake) = &self.idle_wake {
+			let _ = wake.try_send(());
+		}
+	}
+
+	/// Only running slots with no attached documents have an idle timestamp.
+	/// Returns the start of the oldest remaining idle period.
+	fn expire_idle(&mut self, ttl: Duration) -> Option<Instant> {
+		let now = Instant::now();
+		let mut oldest = None;
+		for (_, slot) in self.servers.extract_if(|_, slot| {
+			let Some(since) = slot.idle_since else {
+				return false;
+			};
+			if now.duration_since(since) >= ttl {
+				return true;
+			}
+			oldest = Some(since.min(oldest.unwrap_or(since)));
+			false
+		}) {
+			if let State::Running(client) = slot.state {
+				close(client);
+			}
+		}
+		oldest
+	}
+
 	fn client_for(&self, path: &Path) -> Option<&Arc<LspClient>> {
 		let key = self.docs.get(path)?.server.as_ref()?;
 		match &self.servers.get(key)?.state {
@@ -226,6 +256,7 @@ impl LspManager {
 				config,
 				docs: HashMap::default(),
 				servers: HashMap::default(),
+				idle_wake: None,
 				next_instance: 1,
 				diagnostics: HashMap::default(),
 			}),
@@ -261,6 +292,7 @@ impl LspManager {
 			return;
 		}
 		let rebind = inner.config.enabled != config.enabled || inner.config.servers != config.servers;
+		let idle_changed = inner.config.idle_timeout_secs != config.idle_timeout_secs;
 		inner.config = config;
 		if !inner.config.diagnostics {
 			for (path, _) in inner.diagnostics.drain() {
@@ -270,6 +302,12 @@ impl LspManager {
 			}
 		}
 		if !rebind {
+			if idle_changed && inner.idle_wake.is_some() {
+				if inner.config.idle_timeout_secs == 0 {
+					inner.expire_idle(Duration::ZERO);
+				}
+				inner.wake_idle();
+			}
 			return;
 		}
 		let clients = self.detach(&mut inner, None);
@@ -355,7 +393,7 @@ impl LspManager {
 	}
 
 	/// Releases the editor's snapshot when the last query has also finished.
-	pub fn did_close(&self, path: &Path) {
+	pub fn did_close(self: &Arc<Self>, path: &Path) {
 		let mut inner = self.inner.lock();
 		if let Some(doc) = inner.docs.get_mut(path)
 			&& doc.queries > 0
@@ -367,7 +405,7 @@ impl LspManager {
 		self.forget(&mut inner, path);
 	}
 
-	fn forget(&self, inner: &mut Inner, path: &Path) {
+	fn forget(self: &Arc<Self>, inner: &mut Inner, path: &Path) {
 		if let Some(client) = inner.client_for(path) {
 			let _ = client.did_close(path);
 		}
@@ -378,9 +416,58 @@ impl LspManager {
 				.docs
 				.values()
 				.any(|doc| doc.server.as_ref() == Some(&key))
-			&& let Some(Slot { state: State::Running(client), .. }) = inner.servers.remove(&key)
 		{
+			self.retire(inner, &key);
+		}
+	}
+
+	fn retire(self: &Arc<Self>, inner: &mut Inner, key: &ServerKey) {
+		if inner.config.idle_timeout_secs != 0
+			&& let Some(slot) = inner.servers.get_mut(key)
+			&& matches!(slot.state, State::Running(_))
+		{
+			slot.idle_since = Some(Instant::now());
+			if inner.idle_wake.is_some() {
+				inner.wake_idle();
+				return;
+			}
+			let owner = Arc::downgrade(self);
+			let (wake, rx) = flume::bounded(1);
+			// macOS may defer background timers well beyond the idle timeout.
+			match stencil_thread::Builder::new("lsp-idle", Qos::Utility)
+				.spawn(move || Self::idle_timer(&owner, &rx))
+			{
+				Ok(_) => {
+					inner.idle_wake = Some(wake);
+					return;
+				},
+				Err(err) => tracing::warn!(%err, "Could not start LSP idle timer"),
+			}
+		}
+		if let Some(Slot { state: State::Running(client), .. }) = inner.servers.remove(key) {
 			close(client);
+		}
+	}
+
+	fn idle_timer(owner: &Weak<Self>, wake: &Receiver<()>) {
+		loop {
+			let deadline = {
+				let Some(mgr) = owner.upgrade() else { return };
+				let mut inner = mgr.inner.lock();
+				let ttl = Duration::from_secs(inner.config.idle_timeout_secs);
+				let Some(oldest) = inner.expire_idle(ttl) else {
+					inner.idle_wake = None;
+					return;
+				};
+				oldest.checked_add(ttl)
+			};
+			if let Some(deadline) = deadline {
+				if matches!(wake.recv_deadline(deadline), Err(flume::RecvTimeoutError::Disconnected)) {
+					return;
+				}
+			} else if wake.recv().is_err() {
+				return;
+			}
 		}
 	}
 
@@ -585,6 +672,7 @@ impl LspManager {
 			}
 			false
 		});
+		inner.wake_idle();
 		clients
 	}
 
@@ -618,9 +706,12 @@ impl LspManager {
 		let key = ServerKey { group, workspace, override_language };
 		doc.server = Some(key.clone());
 		let language = doc.language;
-		if let Some(slot) = inner.servers.get(&key) {
+		if let Some(slot) = inner.servers.get_mut(&key) {
 			if let State::Running(client) = &slot.state {
 				let _ = client.did_open(path, language, doc.version, &doc.text);
+			}
+			if slot.idle_since.take().is_some() {
+				inner.wake_idle();
 			}
 			self.publish(inner, path);
 		} else {
@@ -643,6 +734,7 @@ impl LspManager {
 			name: key.group.clone(),
 			state: State::Starting { _alive: alive, ready: stop.clone() },
 			restarts,
+			idle_since: None,
 		});
 		self.publish_group(inner, &key);
 		let owner = Arc::downgrade(self);
@@ -760,15 +852,17 @@ impl LspManager {
 					old.restarts
 						.retain(|t| now.duration_since(*t) < RESTART_WINDOW);
 					let Inner { docs, diagnostics, .. } = &mut *inner;
+					let mut used = false;
 					for (path, doc) in docs.iter() {
 						if doc.server.as_ref() == Some(key) {
+							used = true;
 							mgr.clear_diagnostics(diagnostics, path);
 						}
 					}
 					let client = old.state;
-					if old.restarts.len() < MAX_RESTARTS
-						&& docs.values().any(|d| d.server.as_ref() == Some(key))
-					{
+					if old.idle_since.is_some() {
+						inner.wake_idle();
+					} else if old.restarts.len() < MAX_RESTARTS && used {
 						old.restarts.push(now);
 						mgr.start(&mut inner, key.clone(), lang, old.restarts);
 					} else {
