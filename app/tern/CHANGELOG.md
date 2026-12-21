@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Plugins
+
+- Clicking the git chip in an agent's composer opened Tern's review even when a plugin replaces Review changes
+
 ## 1.0.2
 
 ### Breaking Changes

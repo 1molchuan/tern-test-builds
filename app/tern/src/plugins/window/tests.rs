@@ -741,6 +741,38 @@ fn a_canvas_split_let_go_of_keeps_its_shares_and_tells_its_owner() {
 }
 
 #[test]
+fn the_composers_review_chip_asks_overrides_before_opening_a_review() {
+	use crate::view::surface::{Ask, answer};
+
+	let repo = tempfile::tempdir().expect("repo");
+	let init = std::process::Command::new("git")
+		.args(["init", "-q"])
+		.current_dir(repo.path())
+		.status()
+		.expect("git");
+	assert!(init.success());
+	let mut app = Tern::new(Session::new(Settings::default(), repo.path().to_path_buf(), true));
+	let pane = app.session.focus_id().expect("focused pane");
+
+	let dir = tempfile::tempdir().expect("tmp");
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		tern.override("review_changes", function() return true end)
+	"#,
+	);
+	answer(&mut app, vec![Ask::ReviewChanges { pane }]);
+	assert!(app.session.glimpse().is_none(), "the plugin took the review over");
+
+	app.plugins = Window::default();
+	answer(&mut app, vec![Ask::ReviewChanges { pane }]);
+	assert!(app.session.glimpse().is_some(), "Tern's own review opens without a plugin");
+}
+
+#[test]
 fn a_command_can_only_name_its_own_plugins_blocks() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
