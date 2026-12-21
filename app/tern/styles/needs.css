@@ -210,8 +210,10 @@
 			flex: none;
 			height: 24px;
 			border: none;
+			/* controls-lint: allow floating glass pill on the bare stage, like ↓ Latest */
 			border-radius: 12px;
 			background-color: var(--pop-fill);
+			/* controls-lint: allow floating glass pill on the bare stage, like ↓ Latest */
 			backdrop-filter: var(--pop-filter);
 			box-shadow: var(--plat-shadow-pill);
 			color: var(--t1);

@@ -70,6 +70,7 @@
 			width: 6px;
 			height: 6px;
 			flex: none;
+			/* controls-lint: allow the status chip's dot, not a control */
 			border-radius: 999px;
 			background: currentColor;
 		}

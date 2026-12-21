@@ -100,10 +100,12 @@
 			}
 			&::before {
 				left: -9px;
+				/* controls-lint: allow the tab's concave foot joining the toolbar is layout, not a raised plate */
 				background: radial-gradient(circle at 0 0, transparent 8.5px, var(--bg-4) 9px);
 			}
 			&::after {
 				right: -9px;
+				/* controls-lint: allow the tab's concave foot joining the toolbar is layout, not a raised plate */
 				background: radial-gradient(circle at 100% 0, transparent 8.5px, var(--bg-4) 9px);
 			}
 		}
@@ -225,6 +227,7 @@
 		.kit-web-btn {
 			width: 30px;
 			height: 30px;
+			/* controls-lint: allow icon-only circle (Chrome's toolbar buttons) */
 			border-radius: 50%;
 			.ico {
 				width: 18px;
@@ -367,6 +370,7 @@
 		place-items: center;
 		width: 44px;
 		height: 44px;
+		/* controls-lint: allow icon-only circles (the tab grid's + and ✓) */
 		border-radius: 50%;
 		color: var(--t1);
 		background: var(--fill-3);
@@ -460,6 +464,7 @@
 		place-items: center;
 		width: 30px;
 		height: 30px;
+		/* controls-lint: allow the profile avatar's circle (icon-only, as Chrome's) */
 		border-radius: 50%;
 		transition:
 			background 0.15s var(--ease),

@@ -348,6 +348,7 @@
 	.md-pill {
 		gap: 5px;
 		padding: 0 7px;
+		/* controls-lint: allow severity data pill, not a control */
 		border-radius: 999px;
 		font-size: 0.86em;
 		&.warning {

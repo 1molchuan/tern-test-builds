@@ -275,7 +275,9 @@
 		cursor: default;
 		user-select: none;
 		transform-origin: 50% 100%;
-		animation: mdeBubbleIn 0.16s var(--out);
+		&:not(.closing) {
+			animation: mdeBubbleIn 0.16s var(--out);
+		}
 		/* `display: flex` above would beat the user agent's `[hidden]`. */
 		&[hidden] {
 			display: none;

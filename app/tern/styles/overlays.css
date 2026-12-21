@@ -398,6 +398,7 @@
 		.find-search,
 		.find-toggle,
 		.find-button {
+			/* controls-lint: allow glyph toggles (Aa ab .*) concentric with the capsule floating find bar */
 			border-radius: 999px;
 		}
 	}

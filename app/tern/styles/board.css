@@ -1403,9 +1403,11 @@
 				display: flex;
 				gap: 4px;
 				padding: 4px;
+				/* controls-lint: allow floating glass bar (the phone board's action pill) */
 				border-radius: 999px;
 				translate: -50% 0;
 				background: var(--pop-fill);
+				/* controls-lint: allow floating glass bar (the phone board's action pill) */
 				backdrop-filter: var(--pop-filter);
 				box-shadow: var(--pop-shadow);
 			}
@@ -1419,6 +1421,7 @@
 				height: 40px;
 				padding: 0 14px;
 				border: 0;
+				/* controls-lint: allow kept shape: capsules concentric inside the capsule floating bar (+ Card) */
 				border-radius: 999px;
 				background: none;
 				font-size: 14px;
@@ -1437,6 +1440,7 @@
 				&.primary {
 					color: light-dark(var(--t1), #000);
 					background: light-dark(var(--bg-3), var(--t1));
+					/* controls-lint: allow kept shape: the capsule primary in the capsule floating bar (+ Card), whose only edge on light glass this is */
 					box-shadow: 0 1px 2px rgb(0 0 0/12%);
 				}
 				&:active {
@@ -1474,9 +1478,11 @@
 					display: flex;
 					gap: 4px;
 					padding: 4px;
+					/* controls-lint: allow floating glass bar (the card page's action pill) */
 					border-radius: 999px;
 					translate: -50% 0;
 					background: var(--pop-fill);
+					/* controls-lint: allow floating glass bar (the card page's action pill) */
 					backdrop-filter: var(--pop-filter);
 					box-shadow: var(--pop-shadow);
 				}
