@@ -94,13 +94,21 @@ fn a_programs_models_picker_keeps_its_primary_action_on_a_phone() {
 	]}]]));
 	for with_level in [false, true] {
 		if with_level {
-			pane.frame(json!([["set","choose",{"level":{
+			pane.frame(json!([["set","choose",{"tap":"select","level":{
 				"label":"Size","steps":[{"id":"s","label":"Small"},{"id":"l","label":"Large"}],"value":"s"
 			}}]]));
 		}
 		pane.sync();
 		pane.pass(600.0);
 		pane.events();
+		if with_level {
+			// Inspecting a model must not also start the download.
+			let row = pane.app.ui.query_all("#pk-local").unwrap()[0];
+			let at = pane.middle(row);
+			pane.tap_at(at);
+			pane.sync();
+			assert_eq!(pane.events(), [json!({"ev":"select","id":"choose","item":"local","sf":"s1"})]);
+		}
 		let button = pane.by_value("pk-btn", "download");
 		let at = pane.middle(button);
 		pane.tap_at(at);

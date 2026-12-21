@@ -293,6 +293,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 	}
 	let modeless = p.get("modal") == Some(&Value::Bool(false));
 	ps.modeless = modeless;
+	ps.select_only = cx.env.phone && p.str("tap") == Some("select");
 	ui.toggle_class(root, "pk-inline", modeless);
 	for results in [dom.rows, dom.tiles] {
 		ui.set_attr(results, "data-preserve-focus", modeless);

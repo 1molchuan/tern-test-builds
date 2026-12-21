@@ -4053,6 +4053,17 @@ fn a_window_too_old_for_a_feature_takes_it_from_programs_while_attached() {
 	let told = features_told(&typed);
 	assert_eq!(told.len(), 1, "{told:?}");
 	assert!(told[0].iter().any(|f| f == "hold"), "{told:?}");
+	// A phone that still activates every picker row on the first tap.
+	let phone = hello_at(&mut daemon, 5, wire::PICKER_TAP_LEVEL - 1);
+	heard(&phone);
+	let told = features_told(&typed);
+	assert_eq!(told.len(), 1, "{told:?}");
+	assert!(!told[0].iter().any(|f| f == "picker-tap"), "{told:?}");
+	assert!(told[0].iter().any(|f| f == "links"), "{told:?}");
+	daemon.note(Note::Gone(5));
+	let told = features_told(&typed);
+	assert_eq!(told.len(), 1, "{told:?}");
+	assert!(told[0].iter().any(|f| f == "picker-tap"), "{told:?}");
 }
 
 /// The `visible` of each `visible` event written to a program since the

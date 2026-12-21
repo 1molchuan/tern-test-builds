@@ -144,6 +144,7 @@ export const TERMINAL_FEATURES = [
    'font',
    'pace',
    'window',
+   'picker-tap',
    'inline',
 ] as const;
 

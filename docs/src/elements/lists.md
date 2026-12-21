@@ -1386,8 +1386,9 @@ selectable list in your own layout use [`list`](#list).
     bar always rise above your composer, folded or spread on the keyboard, as
     wide as the screen less 8px, and never cover it. Rows are 44px, the bar
     and its buttons 40px, and those that leave the pill less than 220px are
-    cut. A tap on a row sends `select` then `activate`; a tap on a button
-    sends the `scope` action. The editor shows its text whole.
+    cut. A tap on a row sends `select` then `activate` unless you set
+    `tap = "select"`; a tap on a button sends the `scope` action. The editor
+    shows its text whole.
   - **Typing into the bar.** With `anchor = { caret = id, query = { from, to } }`
     the bar is where the query is typed (`.sq-held`): `from` and `to` are
     UTF-16 offsets into that editor's `text`, the part of it the `query`
@@ -1474,6 +1475,7 @@ builder.
 | `message` | Spans | none | Error card text for `state = "error"` |
 | `empty` | Spans | `"No <noun> yet"` | Text when there are no rows and `query` is empty |
 | `total` | `number` | none | Catalog size; the count reads `"<shown> of <total>"` when it differs (`<shown>` is `window.size` with a `window`) |
+| `tap` | `"activate"` \| `"select"` | `"activate"` | On a phone, `"select"` sends only `select` on row taps, including repeated taps. Applies to sheets and inline bars. Desktop clicks and keyboard handling are unchanged. |
 
 ### Rows: `items`, `order`, selection
 
@@ -1550,6 +1552,13 @@ pane scrolls it into view once per move (wheel scrolling stays free). Without
 ### Events
 
 `id` is the picker node's id.
+
+To let someone inspect a snippet before inserting it, set `tap = "select"`
+and give the sheet a primary **Insert** action. Update `selected` on
+`select` and insert on the `action` or a desktop `activate`. Check for
+[`picker-tap`](../protocol/handshake.md) in `hello` and `features` events:
+older windows ignore `tap`. Without that feature, commit only on the
+explicit action if accidental activation would matter.
 
 | Gesture | Event |
 | --- | --- |

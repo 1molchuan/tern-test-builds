@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- Phone pickers can let you select a row to inspect it before applying your choice with a separate button
+
 ### Fixed
 
 #### Plugins

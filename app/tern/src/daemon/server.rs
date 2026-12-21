@@ -3230,7 +3230,8 @@ impl Daemon {
 	/// dock's edge); below [`wire::INLINE_SCREEN_LEVEL`], a screen surface in
 	/// place of the inline one (as a page over the pane); below
 	/// [`wire::HOLD_LEVEL`], a held key (as its auto-repeat); below
-	/// [`wire::LINKS_LEVEL`], an `md`'s claimed links (as their text).
+	/// [`wire::LINKS_LEVEL`], an `md`'s claimed links (as their text);
+	/// below [`wire::PICKER_TAP_LEVEL`], a select-only phone tap.
 	fn blind(&self) -> SurfaceBlind {
 		self
 			.clients
@@ -3239,10 +3240,11 @@ impl Daemon {
 			.map(|c| c.conn.version)
 			.min()
 			.map_or_default(|level| SurfaceBlind {
-				jobs:   level < wire::JOB_LINES_LEVEL,
-				inline: level < wire::INLINE_SCREEN_LEVEL,
-				hold:   level < wire::HOLD_LEVEL,
-				links:  level < wire::LINKS_LEVEL,
+				jobs:       level < wire::JOB_LINES_LEVEL,
+				inline:     level < wire::INLINE_SCREEN_LEVEL,
+				hold:       level < wire::HOLD_LEVEL,
+				links:      level < wire::LINKS_LEVEL,
+				picker_tap: level < wire::PICKER_TAP_LEVEL,
 			})
 	}
 
@@ -3257,9 +3259,9 @@ impl Daemon {
 	}
 
 	/// Gives every pane's screen [`Self::screen_env`] and [`Self::blind`],
-	/// and tells the programs listening on one whose `tray`, `jobs`,
-	/// `inline` or `hold` came or went (a `features` event, as a window tells an
-	/// older daemon's, [`wire::FEATURES_LEVEL`]).
+	/// and sends listening programs a `features` event when the available
+	/// features change (as a window tells an older daemon's,
+	/// [`wire::FEATURES_LEVEL`]).
 	fn apply_screen_env(&mut self) {
 		let env = self.screen_env();
 		let blind = self.blind();
