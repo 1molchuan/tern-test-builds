@@ -7,7 +7,7 @@ use stencil_acp::{
 };
 use tern_sdk::ui::Node;
 
-use super::{Effect, End, ForkPoint, Rewind, Transcript};
+use super::{Effect, End, ForkPoint, Limits, Rewind, Transcript};
 use crate::{
 	model::{Block, CompactionStatus, Entry, Tone, ToolStatus, TurnStatus, User},
 	msg::Msg,
@@ -1392,11 +1392,8 @@ fn a_rate_limit_stays_until_another_replaces_it() {
 	assert_eq!(t.session.limits.other.as_ref().map(|l| l.status), Some(LimitStatus::Rejected));
 }
 
-/// Claude sends `allowed` events without usage; once a quota snapshot gave
-/// the plan's usage, such an event must not blank it out.
 #[test]
-fn a_quota_snapshot_sets_every_limit_and_outlasts_rate_limit_events() {
-	let mut t = Transcript::new();
+fn a_quota_snapshot_sets_plan_windows_and_one_near_limit() {
 	let snapshot = ext::QuotaStatus::parse(&json!({ "pools": [
 		{ "poolId": "plan", "label": "Plan usage", "meters": [
 			{ "meterId": "five_hour", "usedPercent": 41.5, "window": "PT5H", "status": "ok",
@@ -1412,8 +1409,7 @@ fn a_quota_snapshot_sets_every_limit_and_outlasts_rate_limit_events() {
 		] },
 	] }))
 	.expect("a snapshot");
-	t.session.limits.set_quota(&snapshot);
-	let limits = &t.session.limits;
+	let limits = Limits::from_quota(&snapshot);
 	let five_hour = limits.five_hour.as_ref().expect("the 5-hour limit");
 	assert_eq!(
 		(five_hour.status, five_hour.utilization, five_hour.resets_at),
@@ -1426,23 +1422,31 @@ fn a_quota_snapshot_sets_every_limit_and_outlasts_rate_limit_events() {
 		(Some("Opus weekly"), LimitStatus::Warning, Some(0.91))
 	);
 
-	let u: acp::SessionUpdate = serde_json::from_value(json!({
-		"sessionUpdate": "usage_update", "used": 1, "size": 2,
-		"_meta": {"_claude/rateLimit": {"status": "allowed", "rateLimitType": "five_hour"}},
-	}))
-	.expect("valid update");
-	t.apply(u, 1_000, &mut |_, _| None);
-	assert_eq!(
-		t.session
-			.limits
-			.five_hour
-			.as_ref()
-			.and_then(|l| l.utilization),
-		Some(0.415)
-	);
+	let empty = Limits::from_quota(&ext::QuotaStatus::default());
+	assert!(empty.five_hour.is_none() && empty.seven_day.is_none() && empty.other.is_none());
+}
 
-	t.session.limits.set_quota(&ext::QuotaStatus::default());
-	assert!(t.session.limits.five_hour.is_none(), "a new snapshot replaces the last one");
+/// A model's weekly meter alone is not the plan's weekly window: it must not
+/// fill the bare `7d` slot.
+#[test]
+fn a_model_weekly_meter_does_not_fill_the_plan_week() {
+	let snapshot = ext::QuotaStatus::parse(&json!({ "pools": [
+		{ "poolId": "plan", "label": "Plan usage", "meters": [
+			{ "meterId": "five_hour", "usedPercent": 41, "window": "PT5H" },
+		] },
+		{ "poolId": "seven_day_opus", "label": "Opus weekly", "meters": [
+			{ "meterId": "seven_day", "usedPercent": 100, "window": "P7D", "status": "exceeded" },
+		] },
+	] }))
+	.expect("a snapshot");
+	let limits = Limits::from_quota(&snapshot);
+	assert_eq!(limits.five_hour.as_ref().and_then(|l| l.utilization), Some(0.41));
+	assert!(limits.seven_day.is_none(), "an Opus-only week is not the plan's");
+	let other = limits.other.as_ref().expect("the Opus limit");
+	assert_eq!(
+		(other.window.as_deref(), other.status, other.utilization),
+		(Some("Opus weekly"), LimitStatus::Rejected, Some(1.0))
+	);
 }
 
 #[test]

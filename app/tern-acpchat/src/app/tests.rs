@@ -10,8 +10,9 @@ use serde_json::json;
 use stencil_acp::{
 	Event, RpcError,
 	catalog::{Launch as Via, Source},
-	ext::{SteerOutcome, cursor},
+	ext::{QuotaStatus, SteerOutcome, cursor},
 };
+use tern_sdk::ui::Node;
 
 use super::{
 	agent::{client_caps, thinking, thinking_meta},
@@ -34,7 +35,7 @@ use super::{
 use crate::{
 	model::{Block, Tone},
 	transcript::End,
-	view::dock::Delivery,
+	view::dock::{self, Delivery, Dock},
 };
 
 /// `name` with modifiers (`"ctrl+r"`, `"shift+tab"`, a typed `"?"`).
@@ -551,6 +552,39 @@ fn silent_agent_main() {
 	}
 }
 
+/// The `omp.composer.fact` segments under `node`: their text and tooltip.
+fn collect_facts(node: &Node<Msg>, out: &mut Vec<(String, Option<String>)>) {
+	if node.props().get("role").and_then(Value::as_str) == Some("omp.composer.fact") {
+		let mut text = String::new();
+		collect_text(node, &mut text);
+		let title = node
+			.props()
+			.get("title")
+			.and_then(Value::as_str)
+			.map(str::to_owned);
+		out.push((text, title));
+	}
+	for child in node.child_nodes() {
+		collect_facts(child, out);
+	}
+}
+
+fn collect_text(node: &Node<Msg>, out: &mut String) {
+	if let Some(text) = node.props().get("text").and_then(Value::as_str) {
+		out.push_str(text);
+	}
+	if let Some(spans) = node.props().get("spans").and_then(Value::as_array) {
+		for span in spans {
+			if let Some(text) = span.get("t").and_then(Value::as_str) {
+				out.push_str(text);
+			}
+		}
+	}
+	for child in node.child_nodes() {
+		collect_text(child, out);
+	}
+}
+
 /// A chat in session `s1` of a [`silent_agent_main`].
 struct Chat {
 	/// The chat.
@@ -577,8 +611,36 @@ impl Chat {
 		}))
 	}
 
-	/// A chat with an agent that answered `initialize` with `init`.
+	/// A chat with an agent that answered `initialize` with `init` and has
+	/// session `s1` open.
 	fn with(init: Value) -> Self {
+		let mut chat = Self::opening();
+		chat.app.agent.init = Some(serde_json::from_value(init).expect("an initialize answer"));
+		chat.app.session.id = Some(acp::SessionId::new("s1"));
+		chat
+	}
+
+	/// A chat after `initialize` answered `init` and its first session
+	/// opened as `s1`. A `quota/status` request stays pending.
+	fn opened(init: Value) -> Self {
+		let mut chat = Self::opening();
+		chat.app.answer(
+			&mut chat.ui,
+			Request {
+				what:   Pending::Initialize,
+				method: acp::AGENT_METHOD_NAMES.initialize,
+				params: Value::Null,
+			},
+			Ok(init),
+		);
+		assert_eq!(chat.sent(1), ["session/new"]);
+		chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s1"})));
+		chat
+	}
+
+	/// A chat connected to its scripted agent, before `initialize` answered
+	/// and before a session opened.
+	fn opening() -> Self {
 		let cwd = tempfile::tempdir().expect("cwd");
 		let dir = cwd.path();
 		let agent = stencil_acp::catalog::Agent {
@@ -637,8 +699,6 @@ impl Chat {
 		let client = Client::spawn(command, dir.to_owned(), Wake::Channel(woke)).expect("the agent");
 		let watch = client.watch_traffic();
 		app.agent.client = Some(client);
-		app.agent.init = Some(serde_json::from_value(init).expect("an initialize answer"));
-		app.session.id = Some(acp::SessionId::new("s1"));
 		Self { app, ui, input, wakes, _watch: watch, _cwd: cwd }
 	}
 
@@ -737,6 +797,37 @@ impl Chat {
 	/// The messages sent to the agent, once `count` went out.
 	fn wire(&self, count: usize) -> Vec<Value> {
 		self.wire_until(|sent| sent.len() >= count)
+	}
+
+	/// The dock's limit facts: each fact's text and tooltip.
+	fn limit_facts(&self) -> Vec<(String, Option<String>)> {
+		let cx = Dock {
+			composer:    &self.app.draft.composer,
+			placeholder: "".into(),
+			sendable:    true,
+			readonly:    false,
+			busy:        None,
+			queued:      &[],
+			steering:    None,
+			account:     None,
+			transcript:  &self.app.transcript,
+			limits:      self.app.limits(),
+			tray:        false,
+			child:       None,
+			now:         10_000,
+			model:       "Model",
+			effort:      None,
+			mode:        None,
+			context:     None,
+			cost:        None,
+			ghost:       "",
+			folded:      false,
+		};
+		let mut facts = Vec::new();
+		for node in dock::nodes(&cx, None) {
+			collect_facts(&node, &mut facts);
+		}
+		facts
 	}
 
 	/// The texts of the prompts sent to the agent, once `count` went out.
@@ -1025,6 +1116,125 @@ fn a_new_session_stands_in_for_one_the_agent_cant_reopen_once_it_opens() {
 		.iter()
 		.any(|item| matches!(item.entry, Entry::Notice { tone: Tone::Warning, .. }));
 	assert!(warned);
+}
+
+/// A plan quota snapshot with the 5-hour and weekly windows used at
+/// `five_hour` and `seven_day` percent.
+fn quota_snapshot(five_hour: u64, seven_day: u64) -> Value {
+	json!({ "pools": [
+		{ "poolId": "plan", "label": "Plan usage", "meters": [
+			{ "meterId": "five_hour", "label": "5-hour limit", "usedPercent": five_hour,
+				"window": "PT5H", "status": "ok", "resetsAt": "2035-01-15T14:00:00Z" },
+			{ "meterId": "seven_day", "label": "Weekly limit", "usedPercent": seven_day,
+				"window": "P7D", "status": "ok", "resetsAt": "2035-01-20T14:00:00Z" },
+		] },
+	] })
+}
+
+/// The reset tooltip `dock` shows for the RFC 3339 time `at`.
+fn reset_title(at: &str) -> String {
+	let at = at
+		.parse::<jiff::Timestamp>()
+		.expect("a timestamp")
+		.as_second();
+	let time = jiff::Timestamp::from_second(at)
+		.expect("a timestamp")
+		.to_zoned(jiff::tz::TimeZone::system())
+		.strftime("%a %H:%M")
+		.to_string();
+	stencil_i18n::tr!("view_dock.resets_at", time = time)
+}
+
+#[test]
+fn a_quota_capable_session_open_shows_plan_usage_before_the_first_prompt() {
+	let mut chat = Chat::opened(json!({
+		"protocolVersion": 1,
+		"agentCapabilities": {"quota": {}},
+	}));
+	assert_eq!(chat.sent(2), ["session/new", "quota/status"]);
+	chat.reply(|p| matches!(p, Pending::QuotaStatus), Ok(quota_snapshot(41, 12)));
+	let facts = chat.limit_facts();
+	assert_eq!(facts.len(), 2);
+	assert_eq!(facts[0].0, "5h 41%");
+	assert_eq!(facts[0].1.as_deref(), Some(reset_title("2035-01-15T14:00:00Z").as_str()));
+	assert_eq!(facts[1].0, "7d 12%");
+	assert_eq!(facts[1].1.as_deref(), Some(reset_title("2035-01-20T14:00:00Z").as_str()));
+	assert_eq!(chat.cards(), 0, "before the first prompt");
+
+	// A legacy rate-limit event no longer replaces the snapshot's figures.
+	let update: acp::SessionUpdate = serde_json::from_value(json!({
+		"sessionUpdate": "usage_update", "used": 1, "size": 2,
+		"_meta": {"_claude/rateLimit": {
+			"status": "allowed", "rateLimitType": "five_hour", "utilization": 0.9
+		}},
+	}))
+	.expect("valid update");
+	let note = acp::SessionNotification::new(acp::SessionId::new("s1"), update);
+	chat.app.event(&mut chat.ui, Event::Update(note));
+	assert_eq!(
+		chat
+			.app
+			.transcript
+			.session
+			.limits
+			.five_hour
+			.as_ref()
+			.and_then(|l| l.utilization),
+		Some(0.9)
+	);
+	assert_eq!(chat.limit_facts()[0].0, "5h 41%");
+}
+
+#[test]
+fn a_session_open_without_quota_capability_keeps_rate_limits() {
+	let mut chat = Chat::opened(json!({"protocolVersion": 1}));
+	assert!(
+		chat
+			.app
+			.requests
+			.ids(|p| matches!(p, Pending::QuotaStatus))
+			.is_empty()
+	);
+	assert_eq!(chat.sent(1), ["session/new"]);
+	assert!(chat.limit_facts().is_empty());
+
+	let update: acp::SessionUpdate = serde_json::from_value(json!({
+		"sessionUpdate": "usage_update", "used": 1, "size": 2,
+		"_meta": {"_claude/rateLimit": {
+			"status": "allowed", "rateLimitType": "five_hour", "utilization": 0.5
+		}},
+	}))
+	.expect("valid update");
+	let note = acp::SessionNotification::new(acp::SessionId::new("s1"), update);
+	chat.app.event(&mut chat.ui, Event::Update(note));
+	let facts = chat.limit_facts();
+	assert_eq!(facts.len(), 2);
+	assert_eq!(facts[0].0, "5h 50%");
+	assert_eq!(facts[1].0, "7d N/A");
+}
+
+#[test]
+fn a_refused_session_load_keeps_the_quota_snapshot_until_the_connection_ends() {
+	let mut chat = Chat::opened(json!({
+		"protocolVersion": 1,
+		"agentCapabilities": {"quota": {}, "loadSession": true},
+	}));
+	assert_eq!(chat.sent(2), ["session/new", "quota/status"]);
+	chat.reply(|p| matches!(p, Pending::QuotaStatus), Ok(quota_snapshot(41, 12)));
+	let there = chat.app.launch.cwd.join("there");
+	chat.pick_folder(&there);
+	assert_eq!(chat.wire(3)[2]["method"], "session/load");
+
+	let pushed = QuotaStatus::parse(&quota_snapshot(55, 20)).expect("a snapshot");
+	chat.app.event(&mut chat.ui, Event::QuotaStatus(pushed));
+	chat.reply(|p| matches!(p, Pending::Load(_)), Err(RpcError::new(-32603, "no such folder")));
+	assert_eq!(chat.limit_facts()[0].0, "5h 55%");
+
+	chat
+		.app
+		.event(&mut chat.ui, Event::Closed { status: None, stderr: Vec::new() });
+	assert!(chat.app.agent.quota.limits.is_none());
+	assert!(chat.limit_facts().is_empty());
 }
 
 #[test]

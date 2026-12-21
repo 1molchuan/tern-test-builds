@@ -208,19 +208,11 @@ pub struct Limits {
 	pub seven_day: Option<RateLimit>,
 	/// The other limit near or at its cap, e.g. a model-specific cap.
 	pub other:     Option<RateLimit>,
-	/// Whether the limits come from a quota snapshot ([`Limits::set_quota`]).
-	/// A `_claude/rateLimit` event names one window and carries its usage
-	/// only near the cap; the snapshot already counts it, so events are
-	/// ignored once one arrived.
-	from_quota:    bool,
 }
 
 impl Limits {
-	/// A `_claude/rateLimit` event, for agents without quota snapshots.
+	/// A legacy `_claude/rateLimit` event.
 	fn update(&mut self, limit: RateLimit) {
-		if self.from_quota {
-			return;
-		}
 		let slot = match limit.window.as_deref() {
 			Some("five_hour") => &mut self.five_hour,
 			Some("seven_day") => &mut self.seven_day,
@@ -229,25 +221,35 @@ impl Limits {
 		*slot = Some(limit);
 	}
 
-	/// Replaces every limit with the agent's quota snapshot (`quota/status`,
-	/// `quota/status_update`). The 5-hour and weekly limits are the first
-	/// meters, in display order, with a `PT5H` or `P7D` window: the plan's.
-	/// The other limit is the first remaining meter [`near_limit`].
-	pub fn set_quota(&mut self, status: &ext::QuotaStatus) {
-		let mut limits = Self { from_quota: true, ..Self::default() };
-		for pool in &status.pools {
+	/// Limits from the agent's quota snapshot (`quota/status`,
+	/// `quota/status_update`).
+	///
+	/// The plan's 5-hour and weekly windows come from the pool with a `PT5H`
+	/// meter, in display order. A `P7D` meter alone can be a model's weekly
+	/// limit, so it is never taken for the plan's week. The other limit is the
+	/// first remaining meter [`near_limit`].
+	pub fn from_quota(status: &ext::QuotaStatus) -> Self {
+		let mut limits = Self::default();
+		let plan = status.pools.iter().position(|pool| {
+			pool
+				.meters
+				.iter()
+				.any(|m| m.window.as_deref() == Some("PT5H"))
+		});
+		for (index, pool) in status.pools.iter().enumerate() {
+			let plan = plan == Some(index);
 			for meter in &pool.meters {
 				let limit = quota_limit(pool, meter);
-				let slot = match meter.window.as_deref() {
-					Some("PT5H") if limits.five_hour.is_none() => &mut limits.five_hour,
-					Some("P7D") if limits.seven_day.is_none() => &mut limits.seven_day,
-					_ if limits.other.is_none() && near_limit(&limit) => &mut limits.other,
-					_ => continue,
-				};
-				*slot = Some(limit);
+				if plan && meter.window.as_deref() == Some("PT5H") && limits.five_hour.is_none() {
+					limits.five_hour = Some(limit);
+				} else if plan && meter.window.as_deref() == Some("P7D") && limits.seven_day.is_none() {
+					limits.seven_day = Some(limit);
+				} else if limits.other.is_none() && near_limit(&limit) {
+					limits.other = Some(limit);
+				}
 			}
 		}
-		*self = limits;
+		limits
 	}
 }
 

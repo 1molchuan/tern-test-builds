@@ -598,7 +598,7 @@ impl App {
 		self.index_session(None);
 		// The agent reads the account's usage through a live session, so it
 		// has a full snapshot only once one exists.
-		if self.agent.quota {
+		if self.agent.quota.supported {
 			self.send(Request {
 				what:   Pending::QuotaStatus,
 				method: ext::QUOTA_STATUS,

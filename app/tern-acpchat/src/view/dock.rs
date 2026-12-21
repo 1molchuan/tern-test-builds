@@ -19,7 +19,7 @@ use tern_sdk::{
 use crate::{
 	composer::{Attachment, Composer},
 	msg::Msg,
-	transcript::{Cost, Observed, Transcript},
+	transcript::{Cost, Limits, Observed, Transcript},
 	view::{self, compact},
 };
 
@@ -116,6 +116,8 @@ pub struct Dock<'a> {
 	pub account:     Option<&'a AuthStatus>,
 	/// The parent, whose subagents stay accessible in a child.
 	pub transcript:  &'a Transcript,
+	/// The account's usage limits the dock shows.
+	pub limits:      &'a Limits,
 	/// The host can display a live tray above the composer.
 	pub tray:        bool,
 	/// The read-only child being viewed, if any.
@@ -630,7 +632,7 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 				.title(title),
 		);
 	}
-	let limits = &cx.transcript.session.limits;
+	let limits = cx.limits;
 	if limits.five_hour.is_some() || limits.seven_day.is_some() {
 		for (key, window) in [("5h", &limits.five_hour), ("7d", &limits.seven_day)] {
 			let active = window.as_ref().filter(|l| current_limit(l, cx.now));
@@ -812,6 +814,7 @@ mod tests {
 			steering: None,
 			account: None,
 			transcript,
+			limits: &transcript.session.limits,
 			tray: false,
 			child: None,
 			now: 10_000,
