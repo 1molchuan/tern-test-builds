@@ -24,6 +24,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Claude chats show the 5-hour limit's usage instead of "5h N/A" when Claude's rate limit update is about the weekly limit
+- Undoing many large pastes in the editor no longer keeps all their text in memory past the undo history's limit
 
 ## 1.0.1
 
