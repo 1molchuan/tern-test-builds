@@ -30,6 +30,9 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - A plugin's screen drew parts of its content (a document's text, a code block's header) over a dialog opened above it and took its clicks
+#### omp & agent chats
+
+- Antigravity chats showed messages to subagents, stopped subagents and MCP calls as raw tool names and arguments
 
 ## 1.0.1
 
