@@ -260,17 +260,27 @@ shot chat
 | --- | --- |
 | `plugins fixtures` | Loads the source tree's test plugins and reloads their host and window entries, waiting until they loaded. |
 | `plugins run <action>` | Runs a named keymap action, including a plugin action such as `plugin.hello.ask`. |
-| `plugins expect "<text>"` | Waits for text in a surface belonging to the focused terminal. |
+| `plugins expect "<text>"` | Waits for text in the focused terminal's `main`, `dock` or native lens view, including surfaces from standalone programs. |
 
 Fixture plugins live in `app/tern-plugins/fixtures`. Loading them requires the
 fixture root and fails when the window is attached to a session daemon, whose
 plugins are managed separately. The command restores plugin enable/disable
 choices from saved settings, even in a headless run. Invalid action syntax
-fails. `plugins expect` waits on surface content rather than terminal rows,
-and times out after 20 seconds if the text never appears.
+fails. `plugins expect` waits on surface content rather than terminal rows.
+Use `tree` or `dump` to inspect the rendered elements.
 
-There is no dedicated plugin state field. Inspect the rendered surface with
-`tree` or `dump`, and use `plugins expect` to wait for its content.
+After a click or tap, `wait 500` advances the scenario clock. It doesn't
+guarantee the program has sent a new frame. Wait for something that changes:
+a new element with `expect-node` (a CSS selector in the window), or new
+surface text with `plugins expect`. Both time out after 20 seconds of real
+time. A mounted element can still be hidden.
+
+```text
+click "[data-id='main.save']"
+expect-node "[data-id='dock.status']"
+plugins expect "Saved"
+shot saved
+```
 
 ## See also
 

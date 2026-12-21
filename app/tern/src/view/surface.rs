@@ -3678,13 +3678,12 @@ pub fn find_hits(term: &Terminal, views: &Views, query: &Query) -> Vec<NodeHit> 
 	hits
 }
 
-/// Whether a node of one of `term`'s surfaces (their documents and lens
-/// blocks' native views) holds `text` in its own text.
+/// Whether a surface's main content, dock or native lens view holds `text`.
 #[cfg(native)]
 pub fn shows(term: &Terminal, text: &str) -> bool {
 	term.screen().surfaces().iter().any(|surface| {
 		let doc = surface.doc();
-		let mut stack: Vec<_> = ["main", "native"]
+		let mut stack: Vec<_> = ["main", "native", "dock"]
 			.into_iter()
 			.filter_map(|id| doc.get(id))
 			.collect();
@@ -3850,7 +3849,7 @@ impl Play {
 		let Some(pane) = listener(app)? else {
 			return Ok(Settle::Retry(listening));
 		};
-		if app.plays.playing.iter().any(|p| p.pane == pane) {
+		if app.plays.in_pane(pane) {
 			return Err(CommandError::Failed(String::from(
 				"a paced recording is still playing in the focused pane",
 			)));
@@ -3877,6 +3876,14 @@ pub struct Plays {
 	playing: Vec<Paced>,
 	/// When the pending [`pump`] timer fires (document ms).
 	wake:    Option<f64>,
+}
+
+#[cfg(native)]
+impl Plays {
+	/// Whether the pane still has frames due on the document clock.
+	pub(super) fn in_pane(&self, pane: u64) -> bool {
+		self.playing.iter().any(|p| p.pane == pane)
+	}
 }
 
 /// A recording playing at its pace ([`Plays`]).
