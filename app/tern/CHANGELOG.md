@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Opening a YAML file nested thousands of levels deep no longer crashes Tern; the file shows a "collections nest too deep" error instead
+
 ## 1.0.3
 
 ### Added
