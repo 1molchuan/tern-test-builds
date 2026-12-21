@@ -203,6 +203,11 @@ impl Drop for Swapchain {
 }
 
 impl Swapchain {
+	/// Marks the swapchain outdated so the next acquire replaces it.
+	pub fn invalidate(&self) {
+		self.state.lock().outdated = true;
+	}
+
 	/// Takes back an acquire semaphore whose wait ran.
 	pub fn release(&self, semaphore: vk::Semaphore) {
 		self.state.lock().free.push(semaphore);

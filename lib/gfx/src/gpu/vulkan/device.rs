@@ -128,11 +128,16 @@ struct Flight {
 	acquired:  Vec<(Arc<Swapchain>, vk::Semaphore)>,
 }
 
-/// Submissions in flight, oldest first, and fences free for the next.
+/// Submissions in flight, oldest first, unproved batches awaiting a
+/// queue/device idle drain, and fences free for the next submission.
 #[derive(Debug, Default)]
 struct Flights {
-	queue:  VecDeque<Flight>,
-	fences: Vec<Arc<vk::Fence>>,
+	queue:     VecDeque<Flight>,
+	/// Batches whose `vkQueueSubmit` outcome was indeterminate and whose
+	/// immediate `vkQueueWaitIdle` failed with a non-loss error. Kept out of
+	/// `queue` so an unsubmitted fence never stalls ordinary retirement.
+	unretired: Vec<Flight>,
+	fences:    Vec<Arc<vk::Fence>>,
 }
 
 /// One descriptor pool and how many live descriptor sets belong to it.
@@ -294,15 +299,14 @@ enum SubmitOutcome {
 	/// accounting until a covering wait retires the flight, while still
 	/// reporting loss to the caller.
 	Lost,
-	/// Guaranteed rejected before reaching the queue: OOM leaves queue state
-	/// untouched per spec, and `VK_ERROR_VALIDATION_FAILED_EXT` is returned by
-	/// the validation layer before dispatching `vkQueueSubmit`. Safe to roll
-	/// back immediately so an unsubmitted fence never stalls later retirement.
+	/// Guaranteed rejected before reaching the queue: host/device OOM leaves
+	/// queue state untouched per spec, so the batch can roll back immediately.
 	Rejected(vk::Result),
-	/// Any other unexpected error (such as `VK_ERROR_UNKNOWN`): neither
-	/// guaranteed untouched nor guaranteed to signal its fence. Drain the queue
-	/// before releasing the batch so in-use resources are not freed early and an
-	/// unsubmitted fence cannot hang later waits.
+	/// Any other error (such as `VK_ERROR_VALIDATION_FAILED_EXT` or
+	/// `VK_ERROR_UNKNOWN`): neither guaranteed untouched nor guaranteed to
+	/// signal its fence. Drain the queue before releasing the batch so in-use
+	/// resources are not freed early and an unsubmitted fence cannot hang later
+	/// waits.
 	Indeterminate(vk::Result),
 }
 
@@ -310,11 +314,9 @@ const fn classify_submit(result: Result<(), vk::Result>) -> SubmitOutcome {
 	match result {
 		Ok(()) => SubmitOutcome::Accepted,
 		Err(vk::Result::ERROR_DEVICE_LOST) => SubmitOutcome::Lost,
-		Err(
-			e @ (vk::Result::ERROR_OUT_OF_HOST_MEMORY
-			| vk::Result::ERROR_OUT_OF_DEVICE_MEMORY
-			| vk::Result::ERROR_VALIDATION_FAILED_EXT),
-		) => SubmitOutcome::Rejected(e),
+		Err(e @ (vk::Result::ERROR_OUT_OF_HOST_MEMORY | vk::Result::ERROR_OUT_OF_DEVICE_MEMORY)) => {
+			SubmitOutcome::Rejected(e)
+		},
 		Err(e) => SubmitOutcome::Indeterminate(e),
 	}
 }
@@ -327,20 +329,22 @@ struct TestFaults {
 	/// When `call_real_submit` is `true`, the real submit runs first and its
 	/// `Ok(())` is replaced by `result`. When `false`, the real submit is
 	/// skipped so the fence genuinely never enters the driver.
-	submits:      VecDeque<(bool, Result<(), vk::Result>)>,
+	submits:            VecDeque<(bool, Result<(), vk::Result>)>,
 	/// When `true`, every `vkGetFenceStatus` call reports `VK_NOT_READY`.
-	hold_polls:   bool,
+	hold_polls:         bool,
 	/// Scripted `vkGetFenceStatus` overrides consumed in FIFO order.
-	fence_status: VecDeque<Result<bool, vk::Result>>,
+	fence_status:       VecDeque<Result<bool, vk::Result>>,
 	/// Next `vkWaitForFences` overrides: `(wait_real_first, result)`.
 	/// When `wait_real_first` is `true`, the real fence wait finishes first so
 	/// Lavapipe and validation observe completion before returning a scripted
 	/// result.
-	waits:        VecDeque<(bool, Result<(), vk::Result>)>,
+	waits:              VecDeque<(bool, Result<(), vk::Result>)>,
 	/// Fence handle lists passed to each `vkWaitForFences` call.
-	wait_calls:   Vec<Vec<vk::Fence>>,
-	/// Count of `vkQueueWaitIdle` calls made for indeterminate submit recovery.
-	queue_idles:  usize,
+	wait_calls:         Vec<Vec<vk::Fence>>,
+	/// Scripted `vkQueueWaitIdle` overrides consumed in FIFO order.
+	queue_idle_results: VecDeque<Result<(), vk::Result>>,
+	/// Count of `vkQueueWaitIdle` calls made for drain/recovery paths.
+	queue_idles:        usize,
 }
 
 /// One submission lane. Uploads, stream reuse, and flight retirement all use
@@ -776,14 +780,21 @@ impl Core {
 		unsafe { self.raw.wait_for_fences(fences, true, timeout) }
 	}
 
-	/// Calls `vkQueueWaitIdle` for indeterminate-submit recovery.
+	/// Calls `vkQueueWaitIdle` for indeterminate-submit or shutdown drain.
 	///
 	/// # Safety
 	/// `queue` must be externally synchronized by the caller.
 	unsafe fn wait_queue_idle(&self, queue: vk::Queue) -> Result<(), vk::Result> {
 		#[cfg(test)]
 		{
-			self.test_faults.lock().queue_idles += 1;
+			let scripted = {
+				let mut faults = self.test_faults.lock();
+				faults.queue_idles += 1;
+				faults.queue_idle_results.pop_front()
+			};
+			if let Some(result) = scripted {
+				return result;
+			}
 		}
 		// SAFETY: caller holds the queue lock.
 		unsafe { self.raw.queue_wait_idle(queue) }
@@ -795,6 +806,31 @@ impl Core {
 		if error != vk::Result::ERROR_DEVICE_LOST {
 			self.faults.raise(err);
 		}
+	}
+
+	/// Frees every queued and unretired flight after a queue or device idle
+	/// has established completion; no lock is held while they are dropped.
+	fn land_all(&self) {
+		let mut done = Vec::new();
+		{
+			let mut flights = self.flights.lock();
+			while let Some(flight) = flights.queue.pop_front() {
+				if self.lost() {
+					self.failures.fetch_add(1, Ordering::Relaxed);
+				}
+				flights.fences.push(Arc::clone(&flight.fence));
+				done.push(flight);
+			}
+			if let Some(last) = done.last() {
+				self.completed.fetch_max(last.serial, Ordering::AcqRel);
+			}
+			let unretired = std::mem::take(&mut flights.unretired);
+			for flight in unretired {
+				flights.fences.push(Arc::clone(&flight.fence));
+				done.push(flight);
+			}
+		}
+		self.land(done);
 	}
 
 	/// Polls the fences of submissions in flight and frees what those that
@@ -1220,13 +1256,47 @@ impl Core {
 				return Err(self.error("submitting", e));
 			},
 			SubmitOutcome::Indeterminate(e) => {
+				// Indeterminate dispatch may have consumed the acquire
+				// semaphore and signaled the present semaphore; take ownership
+				// so `Drawable::drop` never puts it back in `held`, and mark
+				// the swapchain outdated so the next acquire replaces it.
+				let presented = present.and_then(Drawable::into_parts);
+				if let Some(image) = &presented {
+					image.swapchain.invalidate();
+				}
 				// SAFETY: the queue is used under its lock.
 				let idle = unsafe { self.wait_queue_idle(*queue) };
-				uploads.ready.clear();
-				self.flights.lock().fences.push(fence);
-				drop(queue);
-				drop(uploads);
-				self.give_back(all, staging);
+				if matches!(idle, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)) {
+					uploads.ready.clear();
+					self.flights.lock().fences.push(fence);
+					drop(queue);
+					drop(uploads);
+					drop(presented);
+					self.give_back(all, staging);
+				} else {
+					keep.extend(uploads.ready.drain(..).map(Keep::Semaphore));
+					if let Some(signal) = signal {
+						keep.push(Keep::Semaphore(Arc::clone(signal)));
+					}
+					let acquired = presented
+						.as_ref()
+						.map(|image| (Arc::clone(&image.swapchain), image.acquire))
+						.into_iter()
+						.collect();
+					if let Some(image) = presented {
+						keep.push(Keep::Texture(image.texture));
+					}
+					self.flights.lock().unretired.push(Flight {
+						serial: 0,
+						fence,
+						recorders: all,
+						keep,
+						staging,
+						acquired,
+					});
+					drop(queue);
+					drop(uploads);
+				}
 				if let Err(wait_err) = idle {
 					self.report_queue_idle_error(wait_err);
 				}
@@ -1367,7 +1437,22 @@ impl Core {
 			SubmitOutcome::Indeterminate(e) => {
 				// SAFETY: the queue is used under its lock.
 				let idle = unsafe { self.wait_queue_idle(*queue) };
-				self.flights.lock().fences.push(fence);
+				if matches!(idle, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)) {
+					self.flights.lock().fences.push(fence);
+				} else {
+					let acquired = semaphores
+						.into_iter()
+						.map(|semaphore| (Arc::clone(swapchain), semaphore))
+						.collect();
+					self.flights.lock().unretired.push(Flight {
+						serial: 0,
+						fence,
+						recorders: Vec::new(),
+						keep: Vec::new(),
+						staging: Vec::new(),
+						acquired,
+					});
+				}
 				drop(queue);
 				if let Err(wait_err) = idle {
 					self.report_queue_idle_error(wait_err);
@@ -1567,12 +1652,11 @@ impl Drop for Core {
 			for fence in &flights.fences {
 				raw.destroy_fence(**fence, None);
 			}
-			for flight in flights.queue {
-				raw.destroy_fence(*flight.fence, None);
-				for recorder in flight.recorders {
-					raw.destroy_command_pool(recorder.pool, None);
-				}
-			}
+			// Any remaining `flights.queue` or `flights.unretired` entries
+			// could not be proved retired even by `shutdown`'s queue/device
+			// idle fallback; do not destroy their fences or pools here.
+			drop(flights.queue);
+			drop(flights.unretired);
 			let uploads = std::mem::take(self.uploads.get_mut());
 			for chunk in uploads
 				.used
@@ -1647,6 +1731,44 @@ impl Core {
 		// A loss reported concurrently with wait_for can end the wait
 		// before its final poll. Retire those flights and their references.
 		self.poll();
+		let has_pending = {
+			let flights = self.flights.lock();
+			!flights.queue.is_empty() || !flights.unretired.is_empty()
+		};
+		if has_pending {
+			let queue_idle = {
+				let queue = self.queue.lock();
+				// SAFETY: the queue is used under its lock.
+				unsafe { self.wait_queue_idle(*queue) }
+			};
+			let drained = match queue_idle {
+				Ok(()) => true,
+				Err(vk::Result::ERROR_DEVICE_LOST) => {
+					let _ = self.error("waiting for the queue", vk::Result::ERROR_DEVICE_LOST);
+					true
+				},
+				Err(e) => {
+					self.report_queue_idle_error(e);
+					// SAFETY: last-resort device-wide drain before teardown.
+					match unsafe { self.raw.device_wait_idle() } {
+						Ok(()) => true,
+						Err(vk::Result::ERROR_DEVICE_LOST) => {
+							let _ = self.error("waiting for the device", vk::Result::ERROR_DEVICE_LOST);
+							true
+						},
+						Err(dev_err) => {
+							self
+								.faults
+								.raise(self.error("waiting for the device", dev_err));
+							false
+						},
+					}
+				},
+			};
+			if drained {
+				self.land_all();
+			}
+		}
 		let mut uploads = self.uploads.lock();
 		uploads.open = None;
 		uploads.keep.clear();
@@ -2123,30 +2245,6 @@ mod tests {
 	}
 
 	#[test]
-	fn submit_outcomes_distinguish_lost_rejected_and_indeterminate() {
-		use super::{SubmitOutcome, classify_submit};
-
-		assert_eq!(classify_submit(Ok(())), SubmitOutcome::Accepted);
-		assert_eq!(classify_submit(Err(vk::Result::ERROR_DEVICE_LOST)), SubmitOutcome::Lost);
-		assert_eq!(
-			classify_submit(Err(vk::Result::ERROR_OUT_OF_HOST_MEMORY)),
-			SubmitOutcome::Rejected(vk::Result::ERROR_OUT_OF_HOST_MEMORY),
-		);
-		assert_eq!(
-			classify_submit(Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY)),
-			SubmitOutcome::Rejected(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY),
-		);
-		assert_eq!(
-			classify_submit(Err(vk::Result::ERROR_VALIDATION_FAILED_EXT)),
-			SubmitOutcome::Rejected(vk::Result::ERROR_VALIDATION_FAILED_EXT),
-		);
-		assert_eq!(
-			classify_submit(Err(vk::Result::ERROR_UNKNOWN)),
-			SubmitOutcome::Indeterminate(vk::Result::ERROR_UNKNOWN),
-		);
-	}
-
-	#[test]
 	fn lost_submit_keeps_work_until_a_wait_retires_it() {
 		use std::sync::{Arc, atomic::Ordering};
 
@@ -2374,6 +2472,7 @@ mod tests {
 			faults.fence_status.push_back(Ok(false));
 			faults.fence_status.push_back(Ok(false));
 			faults.waits.push_back((false, Err(vk::Result::TIMEOUT)));
+			faults.waits.push_back((true, Ok(())));
 		}
 		core.wait_for(s2).unwrap();
 		assert!(!core.lost());
@@ -2455,12 +2554,9 @@ mod tests {
 		primary.wait();
 		let core = primary.core();
 
-		for error in [
-			vk::Result::ERROR_OUT_OF_HOST_MEMORY,
-			vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
-			vk::Result::ERROR_VALIDATION_FAILED_EXT,
-		] {
+		for error in [vk::Result::ERROR_OUT_OF_HOST_MEMORY, vk::Result::ERROR_OUT_OF_DEVICE_MEMORY] {
 			let prior = core.submitted();
+			let idles_before = core.test_faults.lock().queue_idles;
 			core
 				.test_faults
 				.lock()
@@ -2470,31 +2566,110 @@ mod tests {
 			assert!(!core.lost());
 			assert_eq!(core.submitted(), prior);
 			assert!(core.flights.lock().queue.is_empty());
+			assert_eq!(core.test_faults.lock().queue_idles, idles_before);
 			assert_eq!(primary.read_texture(&texture, [0, 0, 1, 1]).unwrap(), pixels);
 		}
 
-		// Both unsubmitted and submitted ERROR_UNKNOWN drain the queue without
-		// leaving an unsignaled fence in flights.queue.
-		for call_real in [false, true] {
-			let prior = core.submitted();
-			let idles_before = core.test_faults.lock().queue_idles;
-			core
-				.test_faults
-				.lock()
-				.submits
-				.push_back((call_real, Err(vk::Result::ERROR_UNKNOWN)));
-			assert!(primary.read_texture(&texture, [0, 0, 1, 1]).is_err());
-			assert!(!core.lost());
-			assert_eq!(core.submitted(), prior);
-			assert!(core.flights.lock().queue.is_empty());
-			assert_eq!(core.test_faults.lock().queue_idles, idles_before + 1);
-			assert_eq!(primary.read_texture(&texture, [0, 0, 1, 1]).unwrap(), pixels);
+		// Both validation errors and ERROR_UNKNOWN are indeterminate: they
+		// drain the queue whether or not the driver dispatched the batch.
+		for error in [vk::Result::ERROR_VALIDATION_FAILED_EXT, vk::Result::ERROR_UNKNOWN] {
+			for call_real in [false, true] {
+				let prior = core.submitted();
+				let idles_before = core.test_faults.lock().queue_idles;
+				core
+					.test_faults
+					.lock()
+					.submits
+					.push_back((call_real, Err(error)));
+				assert!(primary.read_texture(&texture, [0, 0, 1, 1]).is_err());
+				assert!(!core.lost());
+				assert_eq!(core.submitted(), prior);
+				assert!(core.flights.lock().queue.is_empty());
+				assert!(core.flights.lock().unretired.is_empty());
+				assert_eq!(core.test_faults.lock().queue_idles, idles_before + 1);
+				assert_eq!(primary.read_texture(&texture, [0, 0, 1, 1]).unwrap(), pixels);
+			}
 		}
 	}
 
 	#[test]
-	fn non_loss_wait_error_returns_without_spinning_or_retiring_flight() {
-		use super::{super::instance, Device};
+	fn failed_indeterminate_drain_retains_batch_until_shutdown_drains_it() {
+		use std::sync::Arc;
+
+		use super::{super::instance, Device, Keep};
+		use crate::gpu::{
+			Format, TextureDesc, TextureWrite, Uses, backend::Device as _, types::InstanceDesc,
+		};
+
+		let desc = InstanceDesc { validate: true, ..InstanceDesc::default() };
+		let Some(adapter) = instance::adapters(desc).into_iter().next() else {
+			return;
+		};
+		let primary = Device::open(&adapter, Default::default()).unwrap();
+		let desc = TextureDesc::new(
+			"failed drain",
+			Format::Rgba8,
+			[1, 1],
+			Uses::SAMPLED | Uses::COPY_SRC | Uses::COPY_DST,
+		);
+		let texture = primary.texture(&desc).unwrap();
+		let pixels = [5_u8, 6, 7, 8];
+		let write = TextureWrite { at: [0, 0], size: [1, 1], layer: 0, mip: 0, stride: 4 };
+		primary.write_texture(&texture, &write, &pixels).unwrap();
+		primary.wait();
+		let core = Arc::clone(primary.core());
+		let prior = core.submitted();
+
+		{
+			let mut faults = core.test_faults.lock();
+			faults
+				.submits
+				.push_back((true, Err(vk::Result::ERROR_UNKNOWN)));
+			faults
+				.queue_idle_results
+				.push_back(Err(vk::Result::ERROR_OUT_OF_HOST_MEMORY));
+		}
+		assert!(primary.read_texture(&texture, [0, 0, 1, 1]).is_err());
+		assert!(!core.lost());
+		assert_eq!(core.submitted(), prior);
+		assert!(core.flights.lock().queue.is_empty());
+
+		let weak_readback = {
+			let flights = core.flights.lock();
+			assert_eq!(flights.unretired.len(), 1);
+			let flight = &flights.unretired[0];
+			assert!(
+				!flights.fences.iter().any(|fence| **fence == *flight.fence),
+				"unproved fence must not be recycled"
+			);
+			let buf = flight
+				.keep
+				.iter()
+				.find_map(|keep| match keep {
+					Keep::Buffer(buf) => Some(buf),
+					_ => None,
+				})
+				.expect("readback buffer must stay owned until drain succeeds");
+			Arc::downgrade(&buf.0)
+		};
+		assert_eq!(weak_readback.strong_count(), 1);
+
+		// Ordinary submissions continue without stalling on the unretired batch.
+		assert_eq!(primary.read_texture(&texture, [0, 0, 1, 1]).unwrap(), pixels);
+		assert_eq!(weak_readback.strong_count(), 1);
+
+		// Teardown drains the queue and releases the unretired batch cleanly.
+		drop(texture);
+		drop(primary);
+		assert_eq!(weak_readback.strong_count(), 0);
+		assert!(core.flights.lock().unretired.is_empty());
+	}
+
+	#[test]
+	fn non_loss_wait_error_returns_without_spinning_and_shutdown_drains_flight() {
+		use std::sync::Arc;
+
+		use super::{super::instance, Device, Keep};
 		use crate::gpu::{
 			Error, Format, TextureDesc, TextureWrite, Uses, backend::Device as _, types::InstanceDesc,
 		};
@@ -2516,7 +2691,7 @@ mod tests {
 			.write_texture(&texture, &write, &[9, 8, 7, 6])
 			.unwrap();
 		primary.wait();
-		let core = primary.core();
+		let core = Arc::clone(primary.core());
 		core.test_faults.lock().wait_calls.clear();
 
 		{
@@ -2530,15 +2705,38 @@ mod tests {
 		assert!(matches!(err, Error::OutOfMemory(_)));
 		assert!(!core.lost());
 		assert_eq!(core.test_faults.lock().wait_calls.len(), 1);
-		assert_eq!(
-			core.flights.lock().queue.len(),
-			1,
-			"non-loss wait error must not retire the pending flight"
-		);
+		let weak_readback = {
+			let flights = core.flights.lock();
+			assert_eq!(
+				flights.queue.len(),
+				1,
+				"non-loss wait error must not retire the pending flight"
+			);
+			let buf = flights.queue[0]
+				.keep
+				.iter()
+				.find_map(|keep| match keep {
+					Keep::Buffer(buf) => Some(buf),
+					_ => None,
+				})
+				.unwrap();
+			Arc::downgrade(&buf.0)
+		};
+		assert_eq!(weak_readback.strong_count(), 1);
 
-		// Allow normal retirement before teardown.
-		core.test_faults.lock().hold_polls = false;
-		core.wait_for(core.submitted()).unwrap();
+		// Even if wait_for fails again during shutdown, shutdown falls back to
+		// queue idle and retires the pending flight before Core::drop runs.
+		let idles_before = {
+			let mut faults = core.test_faults.lock();
+			faults
+				.waits
+				.push_back((false, Err(vk::Result::ERROR_OUT_OF_HOST_MEMORY)));
+			faults.queue_idles
+		};
+		drop(texture);
+		drop(primary);
+		assert_eq!(core.test_faults.lock().queue_idles, idles_before + 1);
+		assert_eq!(weak_readback.strong_count(), 0);
 		assert!(core.flights.lock().queue.is_empty());
 	}
 

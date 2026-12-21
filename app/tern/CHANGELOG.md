@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- Tern could release graphics resources too early after a Vulkan device loss
+- Tern could crash while recovering from a Vulkan device loss
 
 ## 1.0.1
 
