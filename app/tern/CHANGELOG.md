@@ -17,7 +17,7 @@ versions (`src/changelog.rs`).
 
 #### Plugins
 
-- **Plugin tests**: `tern plugin test DIR` runs the scenarios in a package's `tests` folder headless against it, its data kept apart from yours; a scenario can also `plugins load DIR` itself, and `tern shot --prelude FILE` plays one before each scenario
+- **Plugin tests**: `tern plugin test DIR` runs the scenarios in a package's `tests` folder in a headless Tern, apart from your installed plugins and their data
 
 ### Changed
 
