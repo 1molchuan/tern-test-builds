@@ -221,11 +221,10 @@ fn autolink(doc: &mut Document, el: NodeId, text: &str, repo: &Repo) {
 /// The GitHub references in `text`: each one's byte range and address.
 fn references(text: &str, repo: &Repo) -> Vec<(usize, usize, String)> {
 	let bytes = text.as_bytes();
-	let word = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/');
 	let mut out = Vec::new();
 	let mut i = 0;
 	while i < bytes.len() {
-		let starts_word = i == 0 || !word(bytes[i - 1]);
+		let starts_word = i == 0 || !slug_byte(bytes[i - 1]);
 		match bytes[i] {
 			b'#' if starts_word || slug_before(text, i).is_some() => {
 				let digits = bytes[i + 1..]
@@ -236,7 +235,7 @@ fn references(text: &str, repo: &Repo) -> Vec<(usize, usize, String)> {
 				if digits > 0
 					&& bytes
 						.get(end)
-						.is_none_or(|&b| !word(b) || b == b'.' || b == b'/')
+						.is_none_or(|&b| !slug_byte(b) || b == b'.' || b == b'/')
 				{
 					let (start, slug) = match slug_before(text, i) {
 						Some(start) => (start, text[start..i].to_owned()),
@@ -273,12 +272,20 @@ fn references(text: &str, repo: &Repo) -> Vec<(usize, usize, String)> {
 	out
 }
 
+/// Whether byte `b` can be part of an `owner/name` slug. Never true for a
+/// byte of a multi-byte character, so the byte after one that is not is
+/// always a char boundary.
+const fn slug_byte(b: u8) -> bool {
+	b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/')
+}
+
 /// Where an `owner/name` written right before byte `hash` starts, when one
 /// is.
 fn slug_before(text: &str, hash: usize) -> Option<usize> {
 	let head = &text[..hash];
 	let start = head
-		.rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/')))
+		.bytes()
+		.rposition(|b| !slug_byte(b))
 		.map_or(0, |at| at + 1);
 	let slug = &head[start..];
 	Repo::parse(slug)
@@ -304,6 +311,20 @@ mod tests {
 			("#78", "https://github.com/stencil-hq/tern/issues/78"),
 			("ada/fork#3", "https://github.com/ada/fork/issues/3"),
 			("@octo-cat", "https://github.com/octo-cat"),
+		]);
+	}
+
+	#[test]
+	fn references_after_multibyte_text_link_without_splitting_it() {
+		let repo = Repo::new("stencil-hq", "tern");
+		let text = format!("{}：#12，见 ada/fork#3、修复：x#1", "中".repeat(42));
+		let found: Vec<(&str, String)> = references(&text, &repo)
+			.into_iter()
+			.map(|(s, e, href)| (&text[s..e], href))
+			.collect();
+		assert_eq!(found, [
+			("#12", "https://github.com/stencil-hq/tern/issues/12".to_owned()),
+			("ada/fork#3", "https://github.com/ada/fork/issues/3".to_owned()),
 		]);
 	}
 

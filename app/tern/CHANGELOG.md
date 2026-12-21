@@ -48,6 +48,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Text, figures and code after an SVG stay visible when the agent leaves out the drawing's closing Markdown fence
+- Tern no longer crashes, and keeps crashing on every launch, when a GitHub block shows a description or comment with an issue reference such as `#12` following Chinese, Japanese or other non-Latin text
 
 ## 1.0.1
 
