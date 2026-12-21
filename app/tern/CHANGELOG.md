@@ -105,6 +105,7 @@ versions (`src/changelog.rs`).
 - A window plugin's `tern.timer` started from a key, command, palette or link handler did not fire until something else happened in the window
 - Editor hover tooltips could appear behind a floating file card, hiding the documentation.
 - A disconnected host with a long name no longer pushes its Retry button out of the vertical tab list, where it covered and blurred a browser block beside the sidebar
+- PDFs using non-embedded CJK fonts or legacy CJK encodings could show blank text or misaligned Latin letter spacing
 
 ## 1.0.1
 
