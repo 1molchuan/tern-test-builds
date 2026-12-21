@@ -575,8 +575,13 @@ impl App {
 		self.launch.add_dirs = place.add_dirs;
 		if let Some(id) = &self.session.id
 			&& let Some(token) = &self.resume_token
-			&& let Some(seq) = osc::resume(&self.launch.agent.id, &id.0, &self.launch.cwd, token)
-		{
+			&& let Some(seq) = osc::resume(
+				self.launch.exe.as_deref(),
+				&self.launch.agent.id,
+				&id.0,
+				&self.launch.cwd,
+				token,
+			) {
 			ui.raw(&seq);
 		}
 	}
@@ -625,7 +630,13 @@ impl App {
 			self.transcript.session.config = config;
 		}
 		if let Some(token) = &self.resume_token {
-			if let Some(seq) = osc::resume(&self.launch.agent.id, &id.0, &self.launch.cwd, token) {
+			if let Some(seq) = osc::resume(
+				self.launch.exe.as_deref(),
+				&self.launch.agent.id,
+				&id.0,
+				&self.launch.cwd,
+				token,
+			) {
 				ui.raw(&seq);
 			} else if let Some(clear) = osc::resume_clear(token) {
 				ui.raw(&clear);

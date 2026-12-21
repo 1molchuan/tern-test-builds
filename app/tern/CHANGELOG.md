@@ -93,6 +93,9 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Files › Open With shows a plugin opener's own icon instead of a puzzle piece
+#### Windows
+
+- ACP agent chats (Antigravity, Claude, Codex, Copilot) now resume after Tern restarts or updates instead of dying or garbling the PowerShell pane they ran in
 
 ## 1.0.1
 

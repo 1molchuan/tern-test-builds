@@ -651,6 +651,7 @@ impl Chat {
 			path: std::ffi::OsString::new(),
 			fork: None,
 			tern_version: "1.0.0".to_owned(),
+			exe: None,
 			mcp_servers: Vec::new(),
 			add_dirs: Vec::new(),
 			show_thinking: false,
