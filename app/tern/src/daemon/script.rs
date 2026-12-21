@@ -889,13 +889,14 @@ impl Script {
 			.iter()
 			.flat_map(SavedTab::blocks)
 			.collect();
-		// Parked blocks, which no tab holds, and the daemon's other panes.
+		// Parked blocks, which no tab holds, and the daemon's other panes,
+		// each once (a parked terminal is both).
 		let parked = self.structure.spaces.iter().flat_map(|s| s.park.cards());
-		let loose: Vec<u64> = parked
-			.chain(self.panes.iter().map(|p| p.pane))
-			.filter(|id| !ids.contains(id))
-			.collect();
-		ids.extend(loose);
+		for id in parked.chain(self.panes.iter().map(|p| p.pane)) {
+			if !ids.contains(&id) {
+				ids.push(id);
+			}
+		}
 		ids.into_iter()
 			.map(|id| {
 				let block = self.block(id, None);

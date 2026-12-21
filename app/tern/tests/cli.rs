@@ -726,6 +726,21 @@ fn park_and_unpark_ask_the_window_showing_the_sessions() {
 	let ids = welcome.ids;
 	let (work, other, tab, shell, parked) = (ids, ids + 1, ids + 2, ids + 3, ids + 4);
 	let tmp = std::env::temp_dir().to_string_lossy().into_owned();
+	// The parked block runs a program: the daemon lists it as a pane too.
+	window.start(Spawn {
+		pane:      parked,
+		cwd:       tmp.clone(),
+		program:   String::from("/bin/sh"),
+		args:      vec![String::from("-c"), String::from("sleep 600")],
+		cols:      80,
+		rows:      24,
+		theme:     None,
+		keep_open: false,
+		prompt:    None,
+		plugin:    None,
+		limits:    None,
+		reopens:   None,
+	});
 	window.publish(
 		json!({
 			"spaces": [
@@ -770,6 +785,10 @@ fn park_and_unpark_ask_the_window_showing_the_sessions() {
 		r#"{"ok":true}"#,
 	);
 	assert_eq!(line, format!("park unpark {parked} in {other} quiet"));
+	// Named by its program, once, though it is both parked and running.
+	let (line, done) = relayed(&d.socket, &window, &["unpark", "sh"], r#"{"ok":true}"#);
+	assert_eq!(line, format!("park unpark {parked}"));
+	assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
 	let missing = tern(&d.socket, &["unpark", &format!("other/{parked}")]);
 	assert!(!missing.status.success(), "parked in work, not other");
 	let missing = tern(&d.socket, &["unpark", &parked_id, "elsewhere"]);
