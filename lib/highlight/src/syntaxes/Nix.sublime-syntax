@@ -55,7 +55,7 @@ contexts:
       scope: punctuation.definition.string.begin.nix
       push:
         - meta_scope: string.quoted.other.indented.nix
-        - match: "''(?:[$']|\\\\.)"
+        - match: "''(?:[$']|\\\\(?:.|$))"
           scope: constant.character.escape.nix
         - match: "\\$\\$"
         - match: "\\$\\{"

@@ -1483,6 +1483,10 @@ contexts:
 		assert_eq!(token_at("nix", code, 0, "pkgs"), Some(Token::Variable));
 		assert_eq!(token_at("nix", code, 0, " y"), Some(Token::String));
 		assert_eq!(token_at("nix", code, 0, "true"), Some(Token::Constant));
+		// An escaped line end.
+		let code = "a = ''\n  x ''\\\n  tail\n'';\nb = true;\n";
+		assert_eq!(token_at("nix", code, 2, "tail"), Some(Token::String));
+		assert_eq!(token_at("nix", code, 4, "true"), Some(Token::Constant));
 	}
 
 	#[test]
