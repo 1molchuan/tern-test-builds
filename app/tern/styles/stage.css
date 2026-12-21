@@ -262,11 +262,11 @@
 		cursor: default;
 	}
 
-.tn-pane > .tn-body > .tv {
-	object-fit: cover;
-}
+	.tn-pane > .tn-body > .tv {
+		object-fit: cover;
+	}
 
-/* unfocused panes recede (the profile's unfocused-split-opacity): a wash over the body, so the text dims and the
+	/* unfocused panes recede (the profile's unfocused-split-opacity): a wash over the body, so the text dims and the
    surface steps back with it and the focused pane reads as the lifted one even where nothing is printed. The wash
    is an opaque color at --tn-dim's opacity (Settings › Appearance › Panes › Dim unfocused panes, stage.rs), the
    share of contrast the text gives up; the default text keeps more than 4.5:1 under the default. A header takes
