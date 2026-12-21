@@ -119,7 +119,6 @@ use crate::{
 		TARGET_FORMAT, Target, Tex, create_sense_target, create_target, shared_mut,
 	},
 	scene::{Cmd, Fragment, FragmentId, ImageId, Scene},
-	timing::Stamp,
 };
 
 mod encode;
