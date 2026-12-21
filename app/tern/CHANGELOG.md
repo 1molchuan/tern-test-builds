@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Plugins
+
+- Escape now closes a plugin's popover, menu or modal mount while a terminal has focus, instead of reaching the shell
+
 ## 1.0.1
 
 ### Breaking Changes
