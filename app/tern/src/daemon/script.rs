@@ -2667,8 +2667,9 @@ impl Structure {
 	/// plane, what hung off it kept in tab `tab` of its own
 	/// ([`Self::strand`]); a Workplane closes its tab, and its sheets with
 	/// it. A block opened over a pane gives its slot back to that pane
-	/// instead ([`Self::uncover`]). Returns the panes closed: none when it
-	/// is in no tab.
+	/// instead ([`Self::uncover`]); a parked block leaves its session's
+	/// deck. Returns the panes closed: none when it is in no tab and no
+	/// deck.
 	fn close(&mut self, pane: u64, tab: u64) -> Vec<u64> {
 		if self.uncover(pane) {
 			self.panes.retain(|p| p.id != pane);
