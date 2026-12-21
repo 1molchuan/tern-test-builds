@@ -476,6 +476,29 @@ public final class ImeReplayTest {
         check("previous connection closes during composition", overlap, "/review");
     }
 
+    private static void blurBeforeHandoff() {
+        for (String initial : new String[] {"/", ""}) {
+            start(true, initial, true);
+            Keyboard k = new Keyboard("blur before handoff");
+            compose(k, "rev");
+            InputConnection owner = k.ic();
+            k.connect();
+            try {
+                Method cancel = view.getClass().getDeclaredMethod("cancelConnection");
+                cancel.setAccessible(true);
+                cancel.invoke(view);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+            k.connect();
+            if (owner.commitText("stale", 1)) {
+                throw new AssertionError("previous connection survived blur");
+            }
+            k.call(() -> k.ic().commitText("!", 1));
+            check("blur before handoff", k, initial.isEmpty() ? "!" : "/rev!");
+        }
+    }
+
     private static void slashCommand() {
         for (String separator : new String[] {"-", " "}) {
             start(true, "/", true);
@@ -560,6 +583,7 @@ public final class ImeReplayTest {
                     if (field) {
                         slashCommand();
                         slashCommandSelection();
+                        blurBeforeHandoff();
                     }
                 },
                 () -> swiftKeyHelloWorld(field),

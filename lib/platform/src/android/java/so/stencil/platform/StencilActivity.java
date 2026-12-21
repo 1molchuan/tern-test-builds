@@ -1503,6 +1503,10 @@ public final class StencilActivity extends NativeActivity {
         }
 
         void cancelConnection() {
+            // On blur, the IME may still be using the predecessor of the latest connection.
+            if (field != null && field.composing != null && field.composing != connection) {
+                field.composing.cancel();
+            }
             if (connection != null) {
                 connection.cancel();
                 connection = null;
