@@ -14078,6 +14078,22 @@ fn run_is_offered_on_settled_shell_code_in_main_while_the_host_runs_code() {
 }
 
 #[test]
+fn console_copy_follows_the_phone_layout_on_an_existing_fence() {
+	let mut pane = Pane::new();
+	pane.chat = Chat::Console;
+	pane.main(&[json!({"id":"m","k":"md","p":{"text":"```sh\npwd\n```"}})]);
+	let copy = all(&pane, ".code-copy")[0];
+	let ui = &mut pane.app.ui;
+	let root = ui.root();
+	ui.set_style(copy, "transition:none");
+	for (phone, opacity) in [(false, 0.0), (true, 1.0), (false, 0.0)] {
+		ui.toggle_class(root, "tn-phone", phone);
+		ui.update(pane.now);
+		assert_eq!(ui.node(copy).style().computed.number(Property::Opacity), Some(opacity));
+	}
+}
+
+#[test]
 fn markdown_copy_sticks_until_the_next_code_block() {
 	let mut pane = Pane::new();
 	let text = format!("```sh\n{}```", "pwd\n".repeat(60));
