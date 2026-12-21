@@ -440,6 +440,42 @@ public final class ImeReplayTest {
         check("suggestion replaces the word", k, "hello world ", 11);
     }
 
+    private static void slashCommandSelection() {
+        start(true, "/", true);
+        Keyboard k = new Keyboard("keyboard moves before command");
+        compose(k, "review");
+        k.call(() -> k.ic().setSelection(0, 0));
+        k.call(() -> k.ic().commitText("x", 1));
+        check("keyboard cursor move", k, "x/review", 1);
+
+        start(true, "/", true);
+        Keyboard app = new Keyboard("app moves before command");
+        compose(app, "review");
+        settle();
+        sim.anchor = sim.focus = 0;
+        activity.setTextField(session, Long.MAX_VALUE, sim.text, 0, 0, true, hosted);
+        app.call(() -> app.ic().commitText("x", 1));
+        check("app cursor move", app, "x/review", 1);
+
+        start(true, "/", true);
+        Keyboard next = new Keyboard("reconnected command");
+        compose(next, "review");
+        next.ic().closeConnection();
+        next.connect();
+        next.call(() -> next.ic().commitText("!", 1));
+        check("reconnected command", next, "/review!");
+
+        start(true, "/", true);
+        Keyboard overlap = new Keyboard("overlapping connections");
+        InputConnection previous = overlap.ic();
+        overlap.connect();
+        compose(overlap, "rev");
+        previous.closeConnection();
+        overlap.call(() -> overlap.ic().setComposingText("review", 1));
+        overlap.call(() -> overlap.ic().finishComposingText());
+        check("previous connection closes during composition", overlap, "/review");
+    }
+
     private static void slashCommand() {
         for (String separator : new String[] {"-", " "}) {
             start(true, "/", true);
@@ -523,6 +559,7 @@ public final class ImeReplayTest {
                 () -> {
                     if (field) {
                         slashCommand();
+                        slashCommandSelection();
                     }
                 },
                 () -> swiftKeyHelloWorld(field),

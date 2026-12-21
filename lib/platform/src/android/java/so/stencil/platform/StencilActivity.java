@@ -1192,6 +1192,7 @@ public final class StencilActivity extends NativeActivity {
             if (!field.nativeText().equals(text) || (moved && field.replaced != null)) {
                 replaceField(new FieldMirror(session, text, anchor, focus, autocorrect, hosted));
             } else if (moved) {
+                BaseInputConnection.removeComposingSpans(field.text);
                 field.nativeAnchor = anchor;
                 field.nativeFocus = focus;
                 Selection.setSelection(field.text, anchor, focus);
@@ -2282,6 +2283,8 @@ public final class StencilActivity extends NativeActivity {
         // The native text the composition stands for while native code composes;
         // null for committed text, including a command the IME is still composing.
         String replaced;
+        // Android can create a successor before closing the connection that set the span.
+        FieldConnection composing;
         // The native selection the edits sent leave (UTF-16, into native text).
         int nativeAnchor;
         int nativeFocus;
@@ -2401,7 +2404,10 @@ public final class StencilActivity extends NativeActivity {
 
         /** Ends the composition in native code and here, its range back in its place. */
         void cancelComposition() {
+            composing = null;
             if (replaced == null) {
+                // A live command is already committed, but its IME span belongs to this connection.
+                BaseInputConnection.removeComposingSpans(text);
                 return;
             }
             send(session, PREEDIT, "", 0, 0);
@@ -2483,7 +2489,7 @@ public final class StencilActivity extends NativeActivity {
 
         @Override
         void cancel() {
-            if (isCurrent()) {
+            if (isCurrent() && field.composing == this) {
                 field.cancelComposition();
             }
             super.cancel();
@@ -2540,6 +2546,7 @@ public final class StencilActivity extends NativeActivity {
             String replaced = field.replaced != null ? field.replaced
                     : field.text.subSequence(range[0], range[1]).toString();
             super.setComposingText(text, newCursorPosition);
+            field.composing = this;
             int start = getComposingSpanStart(field.text);
             int end = getComposingSpanEnd(field.text);
             if (start >= 0 && start < end) {
@@ -2588,6 +2595,7 @@ public final class StencilActivity extends NativeActivity {
             beginBatchEdit();
             field.flatten();
             super.setComposingRegion(floorUnit(text, low), ceilUnit(text, high));
+            field.composing = this;
             field.recompose();
             updateSelection();
             endBatchEdit();
@@ -2687,15 +2695,14 @@ public final class StencilActivity extends NativeActivity {
             beginBatchEdit();
             int ca = getComposingSpanStart(text);
             int cb = getComposingSpanEnd(text);
-            boolean inside = field.replaced != null && ca >= 0
-                    && Math.min(start, end) >= ca && Math.max(start, end) <= cb;
-            if (field.replaced != null && !inside) {
+            boolean inside = ca >= 0 && Math.min(start, end) >= ca && Math.max(start, end) <= cb;
+            if (ca >= 0 && !inside) {
                 // Native code selects nothing outside its composition: it ends.
                 field.flatten();
                 removeComposingSpans(text);
             }
             super.setSelection(start, end);
-            if (inside) {
+            if (inside && field.replaced != null) {
                 field.preedit();
             } else {
                 field.syncSelection();
