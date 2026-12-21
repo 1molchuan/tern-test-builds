@@ -15,6 +15,7 @@ or replay a plugin surface without running the program that produced it.
 | `expect "<text>"` | Waits for a substring on one visible terminal row in the focused pane. |
 | `expect-gone "<text>"` | Waits until no visible terminal row in the focused pane holds the substring. |
 | `expect-cursor "<text>"` | Waits until the focused pane's cursor row, read from the cursor on, starts with the text. |
+| `expect-node "<selector>"` | Waits for a CSS selector to match a mounted element anywhere in Tern's window, including another pane. See [waiting for a program's next frame](#fixture-plugins). |
 | `finished` | Waits until no shell in any tab runs a command and each shows its prompt, then restarts the focused caret's blink. |
 | `exited` | Waits until the focused pane's program ended. |
 | `completing` | Waits for the completion popover to open. |
@@ -28,9 +29,9 @@ shell started it; `done` waits for it instead, however long it takes. Follow a
 key that ends a command (`key Control+c`) with `finished` rather than a `wait`;
 a line ended with `key Enter` may not have started yet, so type it with `run`.
 `expect` does not search across rows or through offscreen scrollback. `run`
-fails without a running shell; the `expect` forms fail without a focused
-terminal. An empty active tab satisfies `ready`, and no focused pane satisfies
-`git-read`. Real-work waits fail after 20 seconds.
+fails without a running shell; `expect`, `expect-gone` and `expect-cursor`
+fail without a focused terminal. An empty active tab satisfies `ready`, and
+no focused pane satisfies `git-read`. Real-work waits fail after 20 seconds.
 
 State: `focused.prompt`, `focused.running`, `focused.last`, `focused.exited`
 and `focused.git` describe the shell; `term_link` describes the hovered link.

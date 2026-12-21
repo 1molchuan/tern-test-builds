@@ -1361,7 +1361,7 @@ fn node_awaiting(app: &Tern) -> Awaiting {
 	{
 		return Awaiting::Nothing;
 	}
-	wait_for_frame(app)
+	wait_for_frame(app, None)
 }
 
 /// What `plugins expect` still waits for: the plugins' work, or, while they
@@ -1371,17 +1371,18 @@ fn surface_awaiting(app: &Tern) -> Awaiting {
 	if surface_expected(app) {
 		return Awaiting::work(plugins_loaded(app));
 	}
-	wait_for_frame(app)
+	wait_for_frame(app, app.session.focus_id())
 }
 
 /// Programs answer in real time, but replay and plugin timers need frames
-/// on the scenario clock to produce the content we're waiting for.
-fn wait_for_frame(app: &Tern) -> Awaiting {
-	if app
-		.session
-		.focus_id()
-		.is_some_and(|id| app.plays.in_pane(id))
-	{
+/// on the scenario clock. A selector can match in any pane; surface text
+/// can only match in the focused one.
+fn wait_for_frame(app: &Tern, pane: Option<u64>) -> Awaiting {
+	let playing = match pane {
+		Some(id) => app.plays.in_pane(id),
+		None => app.plays.any(),
+	};
+	if playing {
 		return Awaiting::Clock;
 	}
 	#[cfg(desktop)]

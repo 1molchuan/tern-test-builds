@@ -3880,6 +3880,11 @@ pub struct Plays {
 
 #[cfg(native)]
 impl Plays {
+	/// Whether any pane still has frames due on the document clock.
+	pub(super) fn any(&self) -> bool {
+		!self.playing.is_empty()
+	}
+
 	/// Whether the pane still has frames due on the document clock.
 	pub(super) fn in_pane(&self, pane: u64) -> bool {
 		self.playing.iter().any(|p| p.pane == pane)

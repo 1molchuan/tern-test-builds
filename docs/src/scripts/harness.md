@@ -11,7 +11,6 @@ cannot receive from the operating system.
 | --- | --- |
 | `size <W> <H> [scale]` | Sets the viewport in CSS pixels; optionally sets headless device scale. |
 | `wait <MS>` | Lets time pass, in milliseconds. |
-| `expect-node "<selector>"` | Waits up to 20 seconds of real time for a CSS selector to match a mounted element in Tern's window. Use it [before a shot of an asynchronous update](terminal.md#fixture-plugins). |
 | `freeze-anims` | Stops the document timeline, including timers; animations sample every frame while it stands still. |
 | `thaw` | Resumes the stopped timeline. |
 | `motion-at <MS>` | Stops time and seeks every running animation to that many milliseconds into its own run. |
