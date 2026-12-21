@@ -313,3 +313,38 @@ fn a_scrim_click_closes_settings_and_its_scrim_in_the_same_turn() {
 	assert!(!prefs::is_open(&app), "the scrim click closed Settings");
 	assert!(!app.ui.matches(scrim, ".on"), "the scrim went with the sheet");
 }
+
+#[cfg(desktop)]
+#[test]
+fn carly_outgoing_bubble_paints_an_opaque_contrast_safe_fill_in_both_appearances() {
+	use stencil_ui::css::Property;
+
+	use super::{Tern, carly};
+	use crate::{
+		session::Session,
+		settings::{Settings, ThemePref},
+	};
+
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	carly::block::open(&mut app);
+	carly::world::Script::Ask(String::from("hello"))
+		.run(&mut app)
+		.unwrap();
+	app.render();
+
+	for appearance in [ThemePref::Light, ThemePref::Dark] {
+		app.session.set_appearance(appearance);
+		app.apply_theme(false);
+		app.ui.update(0.0);
+
+		let bubbles = app.ui.query_all(".cb-side.out .cb-bubble").unwrap();
+		assert_eq!(bubbles.len(), 1, "{appearance:?}: expected one mounted outgoing bubble");
+		let computed = &app.ui.node(bubbles[0]).style().computed;
+		let bg = computed.color(Property::BackgroundColor);
+		let fg = computed.color(Property::Color);
+		assert_eq!(bg.a(), 1.0, "{appearance:?}: outgoing bubble background must be opaque");
+		let contrast = fg.to_rgba8().rgb().contrast(bg.to_rgba8().rgb());
+		assert!(contrast >= 4.5, "{appearance:?}: bubble contrast {contrast:.2}:1 < 4.5:1");
+	}
+}

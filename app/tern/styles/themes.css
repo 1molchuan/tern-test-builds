@@ -16,6 +16,18 @@
 @scope (html) {
 	:scope {
 		--tn-card-r: max(10px, calc(var(--win-r, 16px) - var(--tn-inset, 0px)));
+		/* Carly's brand palette: the glow inside her pill (carly.css), the block's bubbles and
+		   avatar/voice gradients (carly-block.css), and the Fix it toast action (report.css). */
+		--carly-pink: #ff4f9a;
+		--carly-violet: #7b5cff;
+		--carly-blue: #4f8cff;
+		/* Messages' blue for outgoing bubbles and send (carly-block.css): >= 4.5:1 against #fff in both themes. */
+		--carly-bubble: light-dark(#006be0, #0064d2);
+		--carly-bubble-hover: color-mix(in oklab, var(--carly-bubble), light-dark(black, white) 14%);
+		--carly-bubble-press: color-mix(in oklab, var(--carly-bubble), light-dark(black, white) 24%);
+		--carly-bubble-sel: rgb(255 255 255/32%);
+		--carly-glass-shadow: rgb(0 0 0/5.4%);
+		--carly-block-gradient: linear-gradient(120deg, #ff4f9a, #8b5cf6 55%, #3b82f6);
 	}
 	/* a glass window before its theme lands: the pane is the profile's black at .6 */
 	:scope.glass {
