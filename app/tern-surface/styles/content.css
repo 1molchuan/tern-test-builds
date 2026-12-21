@@ -244,7 +244,7 @@
 	.sf-md .md .tbl {
 		--tbl-bg: var(--bg-3);
 		margin: 12px 0;
-		/* Keep the pinned column above its neighbours, not above the surface's overlays. */
+		/* Keep the pinned column above its neighbours, inside the table. */
 		isolation: isolate;
 		overflow-x: auto;
 		overflow-y: hidden;

@@ -27,6 +27,9 @@ versions (`src/changelog.rs`).
 - Undoing many large pastes in the editor no longer keeps all their text in memory past the undo history's limit
 - Long lists in plugins could show blank rows when you jumped to the top and scrolled straight back to the end
 - A program Tern resumes in a zsh tab after a restart, such as omp, no longer fails for lack of a terminal when powerlevel10k's instant prompt is on
+#### Plugins
+
+- A plugin's screen drew parts of its content (a document's text, a code block's header) over a dialog opened above it and took its clicks
 
 ## 1.0.1
 
