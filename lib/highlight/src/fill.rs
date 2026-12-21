@@ -323,11 +323,7 @@ fn apply(doc: &mut Document, part: &Part, line: &str, spans: &Spans) {
 
 /// The child runs of bytes `drawn` of `line`, in order: the plain text
 /// between tokens and each token's run over its byte range, cut to `drawn`.
-fn runs<'a>(
-	line: &'a str,
-	drawn: Range<usize>,
-	spans: &Spans,
-) -> impl Iterator<Item = Run<'a>> {
+fn runs<'a>(line: &'a str, drawn: Range<usize>, spans: &Spans) -> impl Iterator<Item = Run<'a>> {
 	let first = spans.partition_point(|(_, range)| range.end <= drawn.start);
 	let mut spans = spans[first..]
 		.iter()

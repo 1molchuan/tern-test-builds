@@ -3058,7 +3058,9 @@ impl<'b> Builder<'b> {
 				match side {
 					layout::Side::Old => self.diff_cell(parent, r.old.as_ref(), indent, "del", old_text),
 					layout::Side::New => self.diff_cell(parent, r.new.as_ref(), indent, "add", new_text),
-					layout::Side::Both => self.diff_cell(parent, r.new.as_ref(), indent, "ctx", new_text),
+					layout::Side::Both => {
+						self.diff_cell(parent, r.new.as_ref(), indent, "ctx", new_text)
+					},
 				}
 			},
 			layout::Vis::Pair { row } => {

@@ -819,7 +819,9 @@ fn diffs_highlight_in_their_files_language() {
 			.map(|n| doc.text_content(n))
 			.collect();
 		assert_eq!(changed, ["two", "six"], "{layout}");
-		let after = *with_class(&doc, shown, "md-dt").last().expect("the last line");
+		let after = *with_class(&doc, shown, "md-dt")
+			.last()
+			.expect("the last line");
 		assert!(with_class(&doc, after, "tk-comment").is_empty(), "{layout}: hunks lex apart");
 		assert!(!with_class(&doc, after, "tk-keyword").is_empty(), "{layout}");
 	}
