@@ -968,7 +968,7 @@ impl Page {
 			#[cfg(target_os = "macos")]
 			Self::Agent(page) => page.set_muted(muted),
 			#[cfg(target_os = "linux")]
-			Self::Gtk(_) => {},
+			Self::Gtk(page) => page.view().set_muted(muted),
 		}
 	}
 
