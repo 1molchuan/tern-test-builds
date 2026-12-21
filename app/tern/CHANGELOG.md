@@ -33,6 +33,9 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Antigravity chats showed messages to subagents, stopped subagents and MCP calls as raw tool names and arguments
+#### omp & agent chats
+
+- Antigravity subagents showed as cancelled when the main agent closed them after they finished, and as done when a cancelled turn stopped them first
 
 ## 1.0.1
 
