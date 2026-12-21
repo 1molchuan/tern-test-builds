@@ -989,7 +989,7 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `canvas_action` | `(ev: CanvasAction, cx) -> boolean?`, only for canvases owned by this plugin |
 | `canvas_resized` | `(ev: CanvasResized, cx)`: the user let go of a `split` they dragged (or reset) in a canvas this plugin owns; the canvas already keeps `ev.sizes` as the split's `sizes` ([Canvas cx](#canvas-cx)) |
 | `widget_action` | `(ev: {widget, row, act}, cx) -> boolean?`: a click on a button of one of this plugin's widget cards ([Widget cards](#widget-cards)); the first truthy return takes it |
-| `annotation` | `(ev: {pane, id, act}, cx) -> boolean?`: a click on one of this plugin's notes, or the pointer coming onto or leaving it ([Annotations](#annotations)); the first truthy return stops the rest |
+| `annotation` | `(ev: {pane, id, act, path?}, cx) -> boolean?`: a click on one of this plugin's [Git notes](#git-annotations), or a click, enter or leave on a [surface note](#annotations); the first truthy return stops the rest |
 | `notification_action` | `(ev: {id, pane?}, cx)`: a click on one of this plugin's notifications ([System notifications](#system-notifications)); Tern is already in front, on `pane` when the notification named one still open |
 | `editor_hover` | `(ev: EditorHover, cx)`: the pointer rests on a word in a native file editor; `ev.word`, `ev.position` and `ev.range` (zero-based, UTF-16) say where, `ev:read()` gives the unsaved text and the first `ev:reply(markdown)` fills the hover card, now or later while the hover is current ([Events](events.md#editor_hover)) |
 | `process_exit` | `({pid, status, stdout, stderr, timed_out}, cx)`: a `tern.process.run` child a previous VM of this plugin in this window started ended after that VM was gone ([Events](events.md#unload-and-process_exit)) |
@@ -2091,9 +2091,10 @@ return {answer = answer, messages = cx.agents:transcript(pane, {last = 4})}
 
 `cx.git` operates on local repositories through the same configured engine as
 git blocks. A target is a descriptor returned by `repo`, a path, a local pane id,
-or a `cx.session:resolve`-style spec such as `"@focused"`. All methods return
-Awaitables: Carly uses `await(...)`; plugins use `:next(function(result, err, cx)
-... end)`. Failures reject with git's error; resetting a VM drops late answers.
+or a `cx.session:resolve`-style spec such as `"@focused"`. Except for `annotate`,
+methods return Awaitables: Carly uses `await(...)`; plugins use
+`:next(function(result, err, cx) ... end)`. Failures reject with git's error;
+resetting a VM drops late answers.
 
 | Method | Result / meaning |
 | --- | --- |
@@ -2109,6 +2110,7 @@ Awaitables: Carly uses `await(...)`; plugins use `:next(function(result, err, cx
 | `stash_push(repo, {message?})` | Stash tracked and untracked changes |
 | `stash_pop(repo, {index?})` | Apply and drop a stash, newest first with zero-based index (default 0) |
 | `open(repo, {how?})` | Git pane id; native placement vocabulary, default reuses a block in the tab |
+| `annotate(pane, {notes?, files?})` | Synchronously replaces this plugin's [Git annotations](#git-annotations) on a local Git or Review pane |
 
 `diff` cannot combine `staged = true` and `rev`. Mutations share the git block's
 serialized worker, undo journal and refresh of every open block on the root.
@@ -2120,6 +2122,46 @@ await(cx.git:stage(repo, {"src/main.rs"}))
 local patch = await(cx.git:diff(repo, {staged = true}))
 local pane = await(cx.git:open(repo, {how = "tab"}))
 ```
+
+#### Git annotations
+
+A window plugin can add inline notes to diff lines and short badges to rows in
+the Git file list. Pass a pane id or `cx.session:resolve`-style spec, not a
+repository descriptor. `annotate` returns `true` for a local Git or Review pane
+and `false` for a missing pane, a different kind of pane, or a remote pane. Carly
+cannot call it.
+
+```lua
+cx.git:annotate("@focused", {
+	notes = {
+		{path = "src/main.rs", id = "check", side = "new", line = 42,
+		 text = "Check that this handles empty input.", tone = "warning"},
+	},
+	files = {["src/main.rs"] = {badge = "1"}},
+})
+```
+
+Each call replaces only your plugin's notes and badges on that pane; `{}` clears
+both. Invalid input raises a Lua error and leaves the previous annotations
+intact. Annotations are not saved to Git, posted as review comments, or shared
+between panes. They survive switching files or diff sources on the same pane,
+but go away when the pane closes, switches repositories, or the plugin unloads.
+Notes match by path, side and line in whichever diff the pane shows, so replace
+them when they belong to one commit or range only. Whole-file and rendered
+Markdown views show no notes.
+
+- `notes` is an array of up to 256 notes, in display order at the same line.
+  Each `id` is nonempty and unique in the call (up to 128 bytes). `line` is
+  a 1-based line number on `side` `"old"` or `"new"`. `text` must not be blank
+  and is at most 2048 bytes; `tone` is `"info"` (the default), `"warning"` or
+  `"error"`. A note on a folded line appears when that line is revealed.
+- `files` maps up to 512 paths to `{badge = "…"}`. Badges are one to eight
+  characters with no control characters or line breaks.
+- Use the literal repository-relative path shown in the file list (the new path
+  for a rename), at most 4096 bytes, with `/` between components.
+
+Clicking an inline note sends your plugin an [`annotation`](events.md#annotation)
+event with `act = "click"` and its `path`.
 
 ### Settings cx
 

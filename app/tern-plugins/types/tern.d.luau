@@ -1120,8 +1120,10 @@ export type AnnotationEvent = {
 	pane: number,
 	--- The note's id.
 	id: string,
-	--- A plain click on its text or badge; the pointer coming onto it or leaving it.
+	--- A click, or (surface notes only) the pointer coming onto it or leaving it.
 	act: "click" | "enter" | "leave",
+	--- The repository-relative path for a Git note; absent for surface notes.
+	path: string?,
 }
 
 --- Tern's exposed block UI subtree, without ids, bounds or actions.
@@ -1429,6 +1431,20 @@ export type GitStatus = {
 }
 --- Repository input: descriptor from repo(), path, local pane id, or session:resolve-style spec.
 export type GitTarget = GitRepo | string | number
+--- Inline note on a displayed diff. Use the new path for a rename.
+export type GitNoteSpec = {
+	path: string,
+	id: string,
+	side: "old" | "new",
+	line: number,
+	text: string,
+	tone: ("info" | "warning" | "error")?,
+}
+--- A plugin's replacement set on one Git or Review pane.
+export type GitAnnotationSet = {
+	notes: { GitNoteSpec }?,
+	files: { [string]: { badge: string } }?,
+}
 --- Desktop window only: git block reads and mutations; await in Carly, :next(fn) in plugins.
 declare extern type GitCx with
 	--- Finds a repository from path or local pane/spec (e.g. "@focused"), reporting branch/upstream/state.
@@ -1459,6 +1475,9 @@ declare extern type GitCx with
 	--- Opens a git block (default focuses one in the tab); how uses native block placement.
 	--- All mutations use the block's shared worker, undo journal and refresh; failures reject awaitables.
 	function open(self, repo: GitTarget, opts: { how: How? }?): Awaitable<number>
+	--- Plugins only: synchronously replaces this plugin's diff notes and file badges; {} clears.
+	--- False for a missing, non-Git or remote pane. A click on a diff note emits annotation.
+	function annotate(self, pane: number | string, spec: GitAnnotationSet): boolean
 end
 
 --- Description derived from the real preference's serde type, defaults and Rust docs.
@@ -3222,8 +3241,8 @@ declare tern: {
 	--- (BudgetEvent), `canvas_action(ev: CanvasAction, cx) -> boolean?` (truthy consumes the owner's click),
 	--- `canvas_resized` (CanvasResized; every owner handler runs),
 	--- `widget_action(ev: WidgetActionEvent, cx) -> boolean?` (truthy takes the click; none toasts),
-	--- `annotation(ev: AnnotationEvent, cx) -> boolean?` (one of this plugin's `cx.session:annotate` notes clicked,
-	--- hovered or left; truthy stops the plugin's later handlers),
+	--- `annotation(ev: AnnotationEvent, cx) -> boolean?` (one of this plugin's session notes clicked,
+	--- hovered or left, or one of its Git notes clicked; truthy stops the plugin's later handlers),
 	--- `notification_action` (NotificationActionEvent; a click on one of this plugin's `cx:notify` notifications) and
 	--- `editor_hover(ev: EditorHover, cx)` (a file editor's pointer rests on a word; `ev:reply` fills its hover card).
 	--- `window_start` runs once per plugin per window. The `spawn` and `reopen` waits (50 ms) count from when the

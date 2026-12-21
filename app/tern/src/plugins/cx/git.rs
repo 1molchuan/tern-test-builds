@@ -2,7 +2,9 @@
 //! worker.
 
 use std::{
+	collections::HashSet,
 	path::PathBuf,
+	rc::Rc,
 	time::{Duration, Instant},
 };
 
@@ -16,17 +18,46 @@ use stencil_git::{
 	repos::{Opening, Place},
 };
 
-use super::{Shared, app_id, borrow, lua_id, resolve_spec};
-use crate::{plugins::pending, session::hosts, view::Tern};
+use super::{Caller, Shared, app_id, borrow, lua_id, resolve_spec};
+use crate::{
+	plugins::pending,
+	reviews::Side,
+	session::{
+		git::annotations::{Note, Set, Tone},
+		hosts,
+	},
+	view::Tern,
+};
 
 /// The scoped repository API shared by plugins and Carly.
 pub(super) struct GitCx<'a> {
 	/// The window holding shared repository workers.
-	pub(super) app: Shared<'a>,
+	pub(super) app:    Shared<'a>,
+	/// The caller, so Git notes can belong only to window plugins.
+	pub(super) caller: Rc<Caller>,
 }
 
 impl UserData for GitCx<'_> {
 	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+		methods.add_method("annotate", |_, cx, (pane, spec): (Value, Table)| {
+			let Caller::Plugin(owner) = cx.caller.as_ref() else {
+				return Err(annotation_error("only a plugin's window half sets annotations"));
+			};
+			let set = annotations(&spec)?;
+			let mut app = borrow(&cx.app)?;
+			let Some(id) =
+				super::read::resolve(&app, pane)?.filter(|&id| hosts::host_of(id) == hosts::LOCAL)
+			else {
+				return Ok(false);
+			};
+			let Some(pane) = app.session.pane_mut(id).filter(|pane| pane.git().is_some()) else {
+				return Ok(false);
+			};
+			if pane.git_annotations.set(owner, set) {
+				app.session.version += 1;
+			}
+			Ok(true)
+		});
 		methods.add_method("repo", |lua, cx, target: Value| background(lua, cx, target, Read::Repo));
 		methods.add_method("status", |lua, cx, repo: Value| background(lua, cx, repo, Read::Status));
 		methods.add_method("log", |lua, cx, (repo, opts): (Value, Option<Table>)| {
@@ -115,6 +146,164 @@ impl UserData for GitCx<'_> {
 			})
 		});
 	}
+}
+
+const NOTES_MAX: usize = 256;
+const FILES_MAX: usize = 512;
+
+fn annotation_error(why: &str) -> mlua::Error {
+	mlua::Error::runtime(format!("cx.git:annotate: {why}"))
+}
+
+fn fields(table: &Table, allowed: &[&str]) -> mlua::Result<()> {
+	for entry in table.pairs::<Value, Value>() {
+		let (key, _) = entry?;
+		let Value::String(key) = key else {
+			return Err(annotation_error("field names must be strings"));
+		};
+		let key = key.to_str()?;
+		if !allowed.contains(&key.as_ref()) {
+			return Err(annotation_error(&format!("unknown field {key:?}")));
+		}
+	}
+	Ok(())
+}
+
+fn text(value: Value, field: &str, max: usize) -> mlua::Result<mlua::LuaString> {
+	match value {
+		Value::String(s) if s.as_bytes().len() <= max => Ok(s),
+		_ => Err(annotation_error(&format!("`{field}` must be a string of at most {max} bytes"))),
+	}
+}
+
+fn path(value: Value) -> mlua::Result<String> {
+	let value = text(value, "path", 4096)?;
+	let path = value.to_str()?;
+	if path.contains('\0')
+		|| path
+			.split('/')
+			.any(|part| matches!(part, "" | "." | "..") || part.eq_ignore_ascii_case(".git"))
+	{
+		return Err(annotation_error("paths must be literal repository-relative Git paths"));
+	}
+	Ok(path.to_owned())
+}
+
+fn table(value: Value, field: &str) -> mlua::Result<Option<Table>> {
+	match value {
+		Value::Nil => Ok(None),
+		Value::Table(table) => Ok(Some(table)),
+		_ => Err(annotation_error(&format!("`{field}` must be a table"))),
+	}
+}
+
+/// Decode a whole replacement before touching the pane. Read raw table
+/// entries so metatables cannot add fields or disguise a sparse array.
+fn annotations(spec: &Table) -> mlua::Result<Set> {
+	fields(spec, &["notes", "files"])?;
+	let mut set = Set::default();
+	if let Some(notes) = table(spec.raw_get("notes")?, "notes")? {
+		let (mut count, mut last) = (0, 0);
+		for entry in notes.pairs::<Value, Value>() {
+			let (index, _) = entry?;
+			let Value::Integer(index) = index else {
+				return Err(annotation_error("`notes` must be a dense array"));
+			};
+			if !(1..=NOTES_MAX as mlua::Integer).contains(&index) {
+				return Err(annotation_error("`notes` must be a dense array of at most 256 notes"));
+			}
+			last = last.max(index as usize);
+			count += 1;
+		}
+		if count != last {
+			return Err(annotation_error("`notes` must be a dense array"));
+		}
+		for index in 1..=count {
+			let Some(note) = table(notes.raw_get(index)?, "note")? else {
+				return Err(annotation_error("`notes` must be a dense array"));
+			};
+			fields(&note, &["path", "id", "side", "line", "text", "tone"])?;
+			let path = path(note.raw_get("path")?)?;
+			let id = text(note.raw_get("id")?, "id", 128)?;
+			let id = id.to_str()?.to_owned();
+			if id.is_empty() {
+				return Err(annotation_error("note ids must be nonempty and unique"));
+			}
+			let side = text(note.raw_get("side")?, "side", 3)?;
+			let side = match side.to_str()?.as_ref() {
+				"old" => Side::Old,
+				"new" => Side::New,
+				_ => return Err(annotation_error("`side` must be `old` or `new`")),
+			};
+			let line = match note.raw_get::<Value>("line")? {
+				Value::Integer(n) => u32::try_from(n).ok().filter(|&n| n != 0),
+				Value::Number(n) if (1.0..=f64::from(u32::MAX)).contains(&n) && n.fract() == 0.0 => {
+					Some(n as u32)
+				},
+				_ => None,
+			}
+			.ok_or_else(|| {
+				annotation_error("`line` must be a positive whole number up to 4294967295")
+			})?;
+			let tone = match note.raw_get::<Value>("tone")? {
+				Value::Nil => Tone::Info,
+				value => match text(value, "tone", 7)?.to_str()?.as_ref() {
+					"info" => Tone::Info,
+					"warning" => Tone::Warning,
+					"error" => Tone::Error,
+					_ => return Err(annotation_error("`tone` must be `info`, `warning` or `error`")),
+				},
+			};
+			let text = text(note.raw_get("text")?, "text", 2048)?;
+			let text = text.to_str()?;
+			if text.trim().is_empty() {
+				return Err(annotation_error("note text must not be blank"));
+			}
+			set.notes.entry(path).or_default().push(Note {
+				id,
+				side,
+				line,
+				text: text.to_owned(),
+				tone,
+			});
+		}
+		let mut ids = HashSet::with_capacity(count);
+		if set
+			.notes
+			.values()
+			.flatten()
+			.any(|note| !ids.insert(note.id.as_str()))
+		{
+			return Err(annotation_error("note ids must be nonempty and unique"));
+		}
+	}
+	if let Some(files) = table(spec.raw_get("files")?, "files")? {
+		for entry in files.pairs::<Value, Value>() {
+			if set.files.len() == FILES_MAX {
+				return Err(annotation_error("`files` can have at most 512 badges"));
+			}
+			let (key, fields_value) = entry?;
+			let path = path(key)?;
+			let Value::Table(file) = fields_value else {
+				return Err(annotation_error("each `files` value must be a table with a `badge`"));
+			};
+			fields(&file, &["badge"])?;
+			let badge = text(file.raw_get("badge")?, "badge", 8 * 4)?;
+			let badge = badge.to_str()?;
+			if badge.is_empty()
+				|| badge.chars().count() > 8
+				|| badge
+					.chars()
+					.any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+			{
+				return Err(annotation_error(
+					"badges must have 1–8 characters and no control characters",
+				));
+			}
+			set.files.insert(path, badge.to_owned());
+		}
+	}
+	Ok(set)
 }
 
 /// A typed option from a Lua options table.
@@ -414,6 +603,164 @@ mod tests {
 			})
 			.unwrap();
 		}
+	}
+
+	#[test]
+	fn git_annotations_replace_atomically_and_stay_with_their_owner_and_pane() {
+		let dir = tempfile::tempdir().unwrap();
+		let mut app = Tern::new(crate::session::Session::new(
+			crate::settings::Settings::default(),
+			dir.path().into(),
+			true,
+		));
+		let terminal = app.session.focus_id().unwrap();
+		let root = Place::local(dir.path().into());
+		let git = app.session.open_git(root.clone());
+		let review = app.session.review_git(root, None);
+		let lua = Lua::new();
+		lua.globals().set("git_pane", lua_id(git)).unwrap();
+		lua.globals()
+			.set("terminal_pane", lua_id(terminal))
+			.unwrap();
+		lua.globals()
+			.set("remote_id", lua_id(hosts::tagged(1, git)))
+			.unwrap();
+
+		let run = |app: &mut Tern, caller: &Caller, code: &str| {
+			super::super::scoped(&lua, app, caller, |cx| {
+				lua.globals().set("cx", cx)?;
+				lua.load(code).exec()
+			})
+			.unwrap();
+		};
+		let alpha = Caller::Plugin("alpha".into());
+		let beta = Caller::Plugin("beta".into());
+		let carly = Caller::Carly { origin: tern_carly::Origin::User, turn: 1 };
+
+		run(
+			&mut app,
+			&alpha,
+			r#"
+			path = "src/[odd]\nfile.rs"
+			note = {path = path, id = "same", side = "new", line = 42, text = "check"}
+			spec = {notes = {note}, files = {[path] = {badge = "α"}}}
+			assert(cx.git:annotate(git_pane, spec))
+			assert(cx.git:annotate("@focused", {files = {[path] = {badge = "review"}}}))
+			assert(not cx.git:annotate(terminal_pane, {}))
+			assert(not cx.git:annotate(999999, {}))
+			assert(not cx.git:annotate(remote_id, {}))
+		"#,
+		);
+		run(
+			&mut app,
+			&beta,
+			r#"
+			assert(cx.git:annotate(tostring(git_pane), {notes = {note}, files = {[path] = {badge = "β"}}}))
+		"#,
+		);
+		let snapshot = app.session.pane(git).unwrap().git_annotations.clone();
+		let version = app.session.version;
+		run(
+			&mut app,
+			&carly,
+			r#"
+			local ok, err = pcall(function() cx.git:annotate(git_pane, {}) end)
+			assert(not ok and string.find(tostring(err), "only a plugin", 1, true))
+		"#,
+		);
+		run(
+			&mut app,
+			&alpha,
+			r#"
+			assert(cx.git:annotate(git_pane, spec))
+			local function reject(value)
+				local ok, err = pcall(function() cx.git:annotate(git_pane, value) end)
+				assert(not ok and string.find(tostring(err), "cx.git:annotate", 1, true))
+			end
+			reject({notes = {[1] = note, [3] = note}})
+			reject({notes = {note, note}})
+			reject({notes = {note, extra = note}})
+			reject({notes = {note, {path = "src/file", id = "bad", side = "new", line = 0, text = "x"}}})
+			reject({notes = {{path = "src/file", id = "blank", side = "new", line = 1, text = "\n "}}})
+			reject({notes = {note}, files = {[path] = {badge = "changed"}, ["../bad"] = {badge = "x"}}})
+			reject({files = {[path] = {badge = "a\nb"}}})
+			reject({files = {[path] = "x"}})
+			reject({files = {[path] = {badge = "αβγδεζηθι"}}})
+			reject({notes = {[257] = note}})
+			local files = {}
+			for i = 1, 513 do files["file" .. i] = {badge = "x"} end
+			reject({files = files})
+		"#,
+		);
+		assert_eq!(app.session.version, version);
+		assert!(
+			app.session
+				.pane(git)
+				.unwrap()
+				.git_annotations
+				.same(&snapshot)
+		);
+		assert_eq!(snapshot.badges("src/[odd]\nfile.rs").collect::<Vec<_>>(), [
+			("alpha", "α"),
+			("beta", "β"),
+		]);
+		let path = "src/[odd]\nfile.rs";
+		let notes: Vec<_> = snapshot
+			.notes(path)
+			.map(|(owner, n)| (owner.as_ref(), n.id.as_str(), n.side, n.line, n.text.as_str(), n.tone))
+			.collect();
+		assert_eq!(notes, [
+			("alpha", "same", Side::New, 42, "check", Tone::Info),
+			("beta", "same", Side::New, 42, "check", Tone::Info),
+		]);
+
+		run(
+			&mut app,
+			&alpha,
+			r#"
+			assert(cx.git:annotate(git_pane, {files = {["new.rs"] = {badge = "new"}}}))
+		"#,
+		);
+		let badges = &app.session.pane(git).unwrap().git_annotations;
+		assert_eq!(badges.badges("src/[odd]\nfile.rs").collect::<Vec<_>>(), [("beta", "β")]);
+		assert_eq!(badges.badges("new.rs").collect::<Vec<_>>(), [("alpha", "new")]);
+		assert_eq!(
+			badges
+				.notes(path)
+				.map(|(owner, _)| owner.as_ref())
+				.collect::<Vec<_>>(),
+			["beta"]
+		);
+		run(&mut app, &alpha, "assert(cx.git:annotate(git_pane, {}))");
+		assert!(
+			app.session
+				.pane(git)
+				.unwrap()
+				.git_annotations
+				.badges("new.rs")
+				.next()
+				.is_none()
+		);
+		assert_eq!(
+			app.session
+				.pane(review)
+				.unwrap()
+				.git_annotations
+				.badges("src/[odd]\nfile.rs")
+				.collect::<Vec<_>>(),
+			[("alpha", "review")]
+		);
+		crate::plugins::notes::forget(&mut app, "alpha");
+		assert!(app.session.pane(review).unwrap().git_annotations.is_empty());
+		assert_eq!(
+			app.session
+				.pane(git)
+				.unwrap()
+				.git_annotations
+				.badges("src/[odd]\nfile.rs")
+				.collect::<Vec<_>>(),
+			[("beta", "β")]
+		);
 	}
 
 	#[test]

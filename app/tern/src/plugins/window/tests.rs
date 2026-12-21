@@ -373,6 +373,38 @@ fn heard(plugin: &WindowPlugin) -> Vec<String> {
 }
 
 #[test]
+fn git_annotation_clicks_deliver_the_path_only_to_the_note_owner() {
+	let dir = tempfile::tempdir().unwrap();
+	let entry = r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("annotation", function(ev, cx)
+			table.insert(heard, `{ev.pane}:{ev.id}:{ev.act}:{ev.path or "-"}`)
+			return true
+		end)
+		tern.on("annotation", function()
+			table.insert(heard, "unexpected second handler")
+		end)
+	"#;
+	let mut app =
+		event_app(vec![start(dir.path(), "other", entry), start(dir.path(), "owner", entry)]);
+	let pane = app.session.focus_id().unwrap();
+	super::super::notes::git_event(&mut app, pane, "owner", "git", "src/[odd].rs");
+	super::super::notes::event(
+		&mut app,
+		pane,
+		"owner",
+		"surface",
+		tern_surface::notes::NoteAct::Leave,
+	);
+	assert!(heard(&app.plugins.registry.plugins[0]).is_empty());
+	assert_eq!(heard(&app.plugins.registry.plugins[1]), [
+		format!("{}:git:click:src/[odd].rs", lua_id(pane)),
+		format!("{}:surface:leave:-", lua_id(pane)),
+	]);
+}
+
+#[test]
 fn unsubscribed_titles_do_not_delay_focus() {
 	let dir = tempfile::tempdir().unwrap();
 	let probe = start(
