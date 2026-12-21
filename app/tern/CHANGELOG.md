@@ -136,6 +136,9 @@ versions (`src/changelog.rs`).
 - Markdown files and notes automatically convert math delimiters while typing: `$$…$$` by default, with `$…$`, `\(…\)`, `\[…\]` and standalone display math opt-in under Settings › Files & Editor. Automatic conversion can be turned off there too.
 - Settings › Files & Editor chooses which math delimiters typed in notes and Markdown files become formulas: `$…$`, `\(…\)` and `\[…\]` beside `$$…$$`, standalone display blocks, or none
 - **Rendered Markdown diffs**: the eye button in a Markdown file's diff renders it, removed words struck through beside the added ones, or both versions side by side
+#### omp & agent chats
+
+- Drop or paste audio, video, and PDF files into agent chats to send them as attachments or links, depending on what the agent supports
 
 ## 1.0.1
 

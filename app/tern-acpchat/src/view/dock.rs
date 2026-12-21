@@ -17,7 +17,7 @@ use tern_sdk::{
 };
 
 use crate::{
-	composer::{Attachment, Composer},
+	composer::{Attachment, Composer, media_kind},
 	msg::Msg,
 	transcript::{Cost, Limits, Observed, Transcript},
 	view::{self, compact},
@@ -70,7 +70,7 @@ pub enum Action {
 	/// Pull the last queued prompt back into the composer.
 	Unqueue,
 	/// Remove attachment `.0`.
-	Detach(usize),
+	Detach(u64),
 	/// Open the subagent roster.
 	Agents,
 	/// Show the next pair of running commands.
@@ -471,7 +471,7 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 				attachments
 					.iter()
 					.enumerate()
-					.map(|(i, a)| image_chip(i, a)),
+					.map(|(i, (id, a))| attachment_chip(*id, i, a)),
 			),
 	);
 	let mut editor = ui::editor()
@@ -502,16 +502,37 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 
 /// An ordinary image node opens Tern's image viewer on click. Removal is
 /// a separate target in the chip head, never a click on the picture.
-fn image_chip(index: usize, image: &Attachment) -> Node<Msg> {
-	let key = format!("a{index}");
+fn attachment_chip(id: u64, index: usize, attachment: &Attachment) -> Node<Msg> {
+	let key = format!("a{id}");
+	let (mime, preview) = match attachment {
+		Attachment::Media { path, kind } => {
+			return ui::attachment(
+				path
+					.file_name()
+					.unwrap_or_default()
+					.to_string_lossy()
+					.into_owned(),
+			)
+			.key(key)
+			.role("omp.composer.chip")
+			.prop("variant", "pill")
+			.prop("kind", media_kind(*kind))
+			.prop("mime", kind.mime())
+			.prop("path", path.to_string_lossy())
+			.prop("removable", true)
+			.on_action("remove", msg(Action::Detach(id)))
+			.into();
+		},
+		Attachment::Image { mime, preview, .. } => (mime, preview),
+	};
 	let label = stencil_i18n::tr!("view_dock.image_number", number = index + 1);
-	let Some(preview) = &image.preview else {
+	let Some(preview) = preview else {
 		return ui::attachment(label)
 			.key(key)
 			.prop("variant", "pill")
-			.prop("mime", image.mime.as_str())
+			.prop("mime", mime.as_str())
 			.prop("removable", true)
-			.on_action("remove", msg(Action::Detach(index)))
+			.on_action("remove", msg(Action::Detach(id)))
 			.into();
 	};
 	let mut picture = ui::image()
@@ -523,7 +544,7 @@ fn image_chip(index: usize, image: &Attachment) -> Node<Msg> {
 			picture = picture.prop("w", w).prop("h", h);
 			format!("{w}×{h}")
 		},
-		None => image.mime.clone(),
+		None => mime.clone(),
 	};
 	ui::card()
 		.key(key)
@@ -533,7 +554,7 @@ fn image_chip(index: usize, image: &Attachment) -> Node<Msg> {
 		.end(
 			ui::icon("x")
 				.title(stencil_i18n::tr!("view_dock.remove_image").into_owned())
-				.on_click(msg(Action::Detach(index))),
+				.on_click(msg(Action::Detach(id))),
 		)
 		.child(picture)
 		.child(ui::text(caption).key("size"))
@@ -901,10 +922,53 @@ mod tests {
 	}
 
 	#[test]
+	fn dropped_media_can_be_removed_before_sending_an_attachment_only_prompt() {
+		use tern_sdk::{View, reconcile::Doc, wire::Op};
+
+		let dir = tempfile::tempdir().unwrap();
+		let paths = ["clip.mp4", "voice note.mp3"].map(|name| {
+			let path = dir.path().join(name);
+			std::fs::write(&path, b"clip").unwrap();
+			path
+				.to_string_lossy()
+				.replace('\\', "\\\\")
+				.replace(' ', "\\ ")
+		});
+		let mut composer = Composer::new(crate::history::History::default());
+		composer.edit_draft(&Edit { text: paths.join(" "), ..Edit::default() });
+		let render = |composer: &Composer| {
+			let nodes = dock_nodes(&Transcript::new(), composer);
+			let row = with_role(&nodes[0], "omp.composer.chips")[0];
+			Doc::from_view(View::new().dock(row.clone())).unwrap()
+		};
+		let before = render(&composer);
+		let chips = before.regions()[1].as_ref().unwrap().children();
+		assert_eq!(chips[0].props()["name"], "clip.mp4");
+		assert_eq!(chips[0].props()["removable"], true);
+		composer.detach(composer.attachments()[0].0);
+		let after = render(&composer);
+		assert_eq!(before.ops(&after, "chat"), [Op::Del { id: chips[0].id().to_owned() }]);
+		let remaining = after.regions()[1].as_ref().unwrap().children();
+		assert_eq!(remaining[0].id(), chips[1].id());
+		assert_eq!(remaining[0].props()["name"], "voice note.mp3");
+		assert_eq!(remaining[0].props()["removable"], true);
+		let prompt = crate::prompt::build(
+			&composer.take(),
+			dir.path(),
+			composer.take_attachments(),
+			&stencil_acp::acp::PromptCapabilities::new().audio(true),
+		);
+		assert!(matches!(prompt.blocks.as_slice(), [stencil_acp::acp::ContentBlock::Audio(_)]));
+		let sent = view::attachment(&prompt.media[0], "sent".into());
+		assert_eq!(sent.props()["name"], "voice note.mp3");
+		assert_eq!(sent.props()["mime"], "audio/mpeg");
+	}
+
+	#[test]
 	fn a_pasted_image_shows_its_thumbnail_and_size_and_removes_from_its_corner() {
 		let mut image = Attachment::new(b"not decodable".to_vec(), "image/png".into());
 		image.upload_preview(|_, _| Some("blob1".into()));
-		let chip = image_chip(0, &image);
+		let chip = attachment_chip(0, 0, &image);
 		assert_eq!(chip.props()["role"], "omp.composer.chip");
 		let picture = chip
 			.child_nodes()
@@ -919,7 +983,7 @@ mod tests {
 			.find(|n| n.props()["key"] == "size");
 		assert_eq!(caption.map(|n| n.props()["text"].clone()), Some("image/png".into()));
 
-		let plain = image_chip(1, &Attachment::new(Vec::new(), "image/png".into()));
+		let plain = attachment_chip(1, 1, &Attachment::new(Vec::new(), "image/png".into()));
 		assert_eq!(plain.kind(), "attachment", "without an upload, the pill");
 	}
 

@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
 	composer::Attachment,
-	model::{Entry, Tone, User},
+	model::{self, Entry, Tone, User},
 	osc, prompt,
 	transcript::{End, now_ms},
 	view::dock::{Delivery, Queued},
@@ -29,6 +29,7 @@ pub(super) struct Steer {
 	pub(super) prompt: Queued,
 	/// The images the agent got, for its user card.
 	pub(super) images: Vec<Option<String>>,
+	pub(super) media:  Vec<model::Attachment>,
 	/// How many prompts ahead of the follow-ups were queued before it.
 	pub(super) before: usize,
 }
@@ -394,7 +395,8 @@ impl App {
 		}
 		let request = ext::SteerRequest::new(session, built.blocks);
 		let before = ahead(&self.prompts.queue);
-		self.prompts.steering = Some(Steer { prompt, images: built.images, before });
+		self.prompts.steering =
+			Some(Steer { prompt, images: built.images, media: built.media, before });
 		self.request(ext::STEERING, &request, Pending::Steer);
 	}
 
@@ -408,9 +410,10 @@ impl App {
 		if built.blocks.is_empty() {
 			return;
 		}
-		self
-			.transcript
-			.steer_user(User::live(prompt.text, built.images, now_ms()));
+		self.transcript.steer_user(User {
+			attachments: built.media,
+			..User::live(prompt.text, built.images, now_ms())
+		});
 		let request = acp::PromptRequest::new(session, built.blocks);
 		self.request(acp::AGENT_METHOD_NAMES.session_prompt, &request, Pending::Prompt(None));
 	}
@@ -424,9 +427,10 @@ impl App {
 			return;
 		};
 		if taken(outcome) {
-			self
-				.transcript
-				.steer_user(User::live(steer.prompt.text, steer.images, now_ms()));
+			self.transcript.steer_user(User {
+				attachments: steer.media,
+				..User::live(steer.prompt.text, steer.images, now_ms())
+			});
 		} else {
 			steer.requeue(&mut self.prompts.queue);
 		}
@@ -445,9 +449,10 @@ impl App {
 		if let Some(history) = self.transcript.rewind_context() {
 			built.blocks.insert(0, history);
 		}
-		self
-			.transcript
-			.submit_user(User::live(prompt.text.clone(), built.images, now_ms()));
+		self.transcript.submit_user(User {
+			attachments: built.media,
+			..User::live(prompt.text.clone(), built.images, now_ms())
+		});
 		let request = acp::PromptRequest::new(session, built.blocks);
 		self.request(
 			acp::AGENT_METHOD_NAMES.session_prompt,
