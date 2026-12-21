@@ -48,12 +48,12 @@ pub enum Step {
 /// cancelled turn leaves its children idle, not killed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Progress {
-	/// Nothing from the model yet.
+	/// Nothing from the model since the last message to the child.
 	#[default]
 	Started,
 	/// A reply cut off, or the results up to this step index still owed.
 	Open(u64),
-	/// A finished reply, or the results of every tool it asked for.
+	/// A finished reply, or the completed results of every tool it asked for.
 	Finished,
 }
 
@@ -68,19 +68,21 @@ impl Progress {
 					_ => Self::Open(u64::MAX),
 				};
 			},
-			Step::Generic { step_index, status, .. } => match status.as_str() {
-				"DONE" => {
-					if matches!(*self, Self::Open(last) if *step_index >= last) {
-						*self = Self::Finished;
-					}
-				},
-				"CANCELED" => *self = Self::Open(u64::MAX),
-				// A failed or refused tool (a refusal stops the child), and a
-				// background command's result, which stays RUNNING, leave the
-				// work to the reply after them.
-				_ => {},
+			// A failed, refused (a refusal stops the child) or cancelled tool,
+			// and a background command's result, which stays RUNNING, leave the
+			// work to the next reply.
+			Step::Generic { step_index, status, .. } => {
+				if status != "DONE" {
+					*self = Self::Open(u64::MAX);
+				} else if matches!(*self, Self::Open(last) if *step_index >= last) {
+					*self = Self::Finished;
+				}
 			},
-			_ => {},
+			// A message to the child (its task, the main agent's follow-up, a
+			// background command's result) starts another turn. agy never ends
+			// a child's log with one.
+			Step::SystemMessage { .. } => *self = Self::Started,
+			Step::ErrorMessage { .. } | Step::Ignored => {},
 		}
 	}
 }

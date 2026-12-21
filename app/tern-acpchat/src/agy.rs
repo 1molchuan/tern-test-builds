@@ -182,8 +182,11 @@ impl Store {
 				for step in &steps {
 					watch.progress.see(step);
 				}
-				// Idle or killed only says that the child stopped.
+				// Idle or killed only says that the child stopped; its log, once
+				// read to the end, says whether it finished first. Settling on a
+				// partly read log would end its still running tools.
 				let state = match state {
+					ToolStatus::Done | ToolStatus::Cancelled if more => ToolStatus::Running,
 					ToolStatus::Done | ToolStatus::Cancelled if watch.progress == Progress::Finished => {
 						ToolStatus::Done
 					},
@@ -529,8 +532,39 @@ mod tests {
 				killed,
 				ToolStatus::Cancelled,
 			),
-			// A refused command stops the child without a reply.
-			(vec![system, reply(1, "DONE", 1), result(2, "ERROR")], idle, ToolStatus::Cancelled),
+			// A refused command stops the child without a reply, even with
+			// another result after it.
+			(
+				vec![system.clone(), reply(1, "DONE", 1), result(2, "ERROR")],
+				idle,
+				ToolStatus::Cancelled,
+			),
+			(
+				vec![system.clone(), reply(1, "DONE", 2), result(2, "ERROR"), result(3, "DONE")],
+				idle,
+				ToolStatus::Cancelled,
+			),
+			// The main agent's follow-up starts another turn, which a stop can
+			// cut short too.
+			(vec![system.clone(), reply(1, "DONE", 0), system.clone()], killed, ToolStatus::Cancelled),
+			(
+				vec![system.clone(), reply(1, "DONE", 0), system.clone(), reply(3, "DONE", 0)],
+				killed,
+				ToolStatus::Done,
+			),
+			// A log longer than one read batch settles once it is all read.
+			(
+				std::iter::once(system)
+					.chain(
+						(0..100).flat_map(|turn| {
+							[reply(2 * turn + 1, "DONE", 1), result(2 * turn + 2, "DONE")]
+						}),
+					)
+					.chain([reply(201, "DONE", 0)])
+					.collect(),
+				killed,
+				ToolStatus::Done,
+			),
 		];
 		let mut wrong = Vec::new();
 		for (case, (records, (status, killed), want)) in cases.into_iter().enumerate() {
@@ -545,9 +579,14 @@ mod tests {
 			.unwrap();
 			let mut store = Store::default();
 			store.track("call".into());
-			let got = poll(&mut store, root)[0].status;
-			if got != want {
-				wrong.push(format!("case {case}: want {want:?}, got {got:?}"));
+			// Every batch until the log is read, then the outcome.
+			let mut seen = Vec::new();
+			for _ in 0..8 {
+				seen.extend(poll(&mut store, root).into_iter().map(|u| u.status));
+			}
+			let (settled, reading) = seen.split_last().expect("an update");
+			if *settled != want || reading.iter().any(|&s| s != ToolStatus::Running) {
+				wrong.push(format!("case {case}: want {want:?}, got {seen:?}"));
 			}
 		}
 		assert!(wrong.is_empty(), "{wrong:#?}");
