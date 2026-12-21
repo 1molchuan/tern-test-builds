@@ -3241,7 +3241,8 @@ impl Session {
 
 	/// Moves the whole tab to the end of `space`, keeping the current
 	/// session and other active tab. Moving its active tab selects a
-	/// neighbor in the source session, or leaves it empty.
+	/// neighbor in the source session, or leaves it empty. A tab moved into
+	/// the current session while that is empty becomes its active one.
 	///
 	/// Returns false for a missing tab or space, the same space, or
 	/// another host (programs cannot move machines).
@@ -3260,7 +3261,10 @@ impl Session {
 				.or_else(|| self.tabs[..at].iter().rfind(|t| t.space == from))
 				.map(|t| t.id)
 		} else {
-			self.tab().map(|t| t.id)
+			self
+				.tab()
+				.map(|t| t.id)
+				.or_else(|| (space == self.space).then_some(id))
 		};
 		let mut tab = self.tabs.remove(at);
 		tab.space = space;

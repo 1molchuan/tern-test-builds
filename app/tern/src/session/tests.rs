@@ -993,6 +993,19 @@ fn moving_the_active_tab_selects_a_source_neighbor_or_leaves_it_empty() {
 }
 
 #[test]
+fn moving_a_tab_into_the_current_empty_session_shows_it() {
+	let mut s = session();
+	s.new_tab();
+	let id = s.tab().unwrap().id;
+	let empty = s.new_space(None);
+	s.close_tab(s.nav.active);
+	assert_eq!((s.space, s.tab()), (empty, None));
+
+	assert!(s.move_tab_to_space(id, empty));
+	assert_eq!(s.tab().map(|t| t.id), Some(id));
+}
+
+#[test]
 fn empty_sessions_close_once_asked_but_locked_parked_and_last_ones_stay() {
 	let mut s = session();
 	s.settings.close_empty_sessions = false;

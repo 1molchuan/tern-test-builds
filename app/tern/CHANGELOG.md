@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Tabs
+
+- Moving a tab into the empty session you were in left the window blank until you clicked the tab
+
 ## 1.0.2
 
 ### Breaking Changes
