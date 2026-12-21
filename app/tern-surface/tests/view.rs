@@ -1067,6 +1067,41 @@ fn markdown_pane(source: &str) -> (Pane, NodeId) {
 	(pane, md)
 }
 
+#[test]
+fn markdown_copy_preview_expires_when_its_source_changes() {
+	let (mut pane, md) = markdown_pane("First");
+	let at = pane.app.ui.rect(md).raw().center();
+	let block = pane.view.markdown_at(&pane.app.ui, at).unwrap();
+	pane.app.ui.add_class(block.root, "copy-target");
+	pane.frame(json!([["set", "m", {"text": "First and second", "stream": true}]]));
+	pane.sync();
+	let updated = pane.view.markdown_at(&pane.app.ui, at).unwrap();
+	assert_eq!(updated.markdown, "First and second");
+	assert!(!pane.app.ui.has_class(updated.root, "copy-target"));
+}
+
+#[test]
+fn hover_only_code_headers_reserve_no_row() {
+	let (mut pane, md) = markdown_pane("```sh\npwd\n```");
+	let region = pane.app.ui.closest(md, ".sf-region").unwrap();
+	let code = all(&pane, ".code")[0];
+	let pre = all(&pane, ".code pre")[0];
+	let ui = &mut pane.app.ui;
+	for class in ["sf-chat-reader", "sf-chat-console", "sf-chat-spine"] {
+		ui.remove_class(region, class);
+	}
+	ui.update(pane.now);
+	assert_eq!(ui.rect(pre).raw().y, ui.rect(code).raw().y);
+
+	let outer = ui.parent(region).unwrap();
+	ui.add_class(outer, "sf-chat-reader");
+	ui.update(pane.now);
+	assert!(ui.rect(pre).raw().y > ui.rect(code).raw().y);
+	ui.add_class(region, "sf-chat-spine");
+	ui.update(pane.now);
+	assert_eq!(ui.rect(pre).raw().y, ui.rect(code).raw().y);
+}
+
 /// Drags a selection from `from` to `to`.
 fn drag_select(pane: &mut Pane, from: Vec2, to: Vec2) {
 	pane.press(from, 1);

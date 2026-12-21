@@ -55,6 +55,8 @@ const RAM_GIB: [u32; 16] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 1
 pub struct Menus {
 	/// The open menu.
 	open:    Option<MenuHandle>,
+	/// Markdown under the pane menu when Copy acts on a whole block.
+	preview: Option<NodeId>,
 	/// The control the open menu was opened from ([`toggle_at`]).
 	invoker: Option<NodeId>,
 	/// The open menu is a secondary press's ([`at_pointer`]): it stands
@@ -338,6 +340,11 @@ fn at_pointer(app: &mut Tern, menu: MenuHandle, invoker: Option<NodeId>) {
 /// moved ([`guard::limit`]).
 fn settle(app: &mut Tern) {
 	if app.menus.open.is_none() {
+		if let Some(root) = app.menus.preview.take()
+			&& app.ui.contains(root)
+		{
+			app.ui.remove_class(root, "copy-target");
+		}
 		super::widgets::menu_closed(app);
 	}
 	let Some(draft) = app.menus.draft.filter(|d| !d.menu.is_open(&app.ui)) else {
@@ -696,6 +703,7 @@ fn open_pane_menu(
 			.and_then(|views| views.markdown_at(&app.ui, Vec2::new(p.x, p.y)))
 	});
 	let GridMenu { selected, link, hyperlink, selection_url, .. } = press.unwrap_or_default();
+	let copy_target = block.as_ref().filter(|_| !selected).map(|block| block.root);
 	// The link under the press, else the one the selection is.
 	let link = link
 		.map(|url| (url, hyperlink))
@@ -838,6 +846,10 @@ fn open_pane_menu(
 	items.push(close_item());
 	let menu = open(app, x, y, invoker, items);
 	at_pointer(app, menu, invoker);
+	if let Some(root) = copy_target {
+		app.ui.add_class(root, "copy-target");
+		app.menus.preview = Some(root);
+	}
 }
 
 /// The focused block's place in its tab, for its menus (the pane menu, a

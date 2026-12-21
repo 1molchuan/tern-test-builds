@@ -1276,6 +1276,8 @@ fn parse_menu_item(v: &Value) -> Option<MenuItem> {
 /// A rendered markdown block under a point ([`View::markdown_at`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MarkdownAt {
+	/// Rendered bounds of the source copied by the block's context menu.
+	pub root:     NodeId,
 	/// The block's markdown as written.
 	pub markdown: String,
 	/// The mermaid source of the diagram under the point, when it is over
