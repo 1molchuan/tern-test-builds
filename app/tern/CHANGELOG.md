@@ -130,7 +130,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - ACP agent chats (Antigravity, Claude, Codex, Copilot) now resume after Tern restarts or updates instead of dying or garbling the PowerShell pane they ran in
-- Gradient text no longer has holes, nor gradient-filled boxes square corners, on Windows 10 PCs and virtual machines without a graphics card
+- On Windows 10 PCs and virtual machines without a graphics card, gradient text had holes, gradient-filled boxes had square corners, and some borders filled their box
 - Carly said omp was not found when omp was installed only on your `PATH`, such as with Scoop's bun, and the omp Tern found ran without the rest of your `PATH`
 
 #### Linux

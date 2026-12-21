@@ -241,6 +241,53 @@ fn gradient_ink_covers_exactly_what_solid_ink_does() {
 	}
 }
 
+/// WARP filled the inside of borders under a path clip and drew all their
+/// sides in the first one's color.
+#[test]
+fn a_path_clip_around_a_border_changes_none_of_it() {
+	use stencil_gfx::LineStyle;
+	use stencil_math::{Affine2, Insets};
+
+	let gpu = test_gpu::device().expect("GPU device");
+	let mut path = PathBuilder::new();
+	path.move_to((0.5, 0.5).into());
+	path.line_to((55.5, 0.7).into());
+	path.line_to((55.4, 39.5).into());
+	path.line_to((0.4, 39.4).into());
+	path.close();
+	let path = path.finish().unwrap();
+	let uniform = [Rgba::BLACK; 4];
+	let sides = [Rgba::BLACK, Rgba::WHITE, Rgba::from(Rgba8([255, 0, 0, 255])), Rgba::BLACK];
+	for (name, colors, style) in [
+		("solid", uniform, LineStyle::Solid),
+		("dashed", uniform, LineStyle::Dashed),
+		("dotted", uniform, LineStyle::Dotted),
+		("solid, a color per side", sides, LineStyle::Solid),
+		("dashed, a color per side", sides, LineStyle::Dashed),
+	] {
+		let draw = |clipped: bool| {
+			let mut scene = Scene::new(Rgba8::TRANSPARENT);
+			if clipped {
+				scene.push_path_clip(&path, FillRule::NonZero, Affine2::IDENTITY);
+			}
+			let rect = Rect::new(4.3, 4.6, 46.0, 30.0);
+			scene.border(rect, Radii::all(11.0), Insets::splat(4.0), colors, [style; 4]);
+			if clipped {
+				scene.pop_clip();
+			}
+			Renderer::new(&gpu)
+				.render_to_premul_rgba(&gpu, &scene, &mut Holed, [56, 40], 1.0, Rgba::TRANSPARENT)
+				.expect("RGBA readback")
+		};
+		let wrong = draw(false)
+			.iter()
+			.zip(&draw(true))
+			.filter(|(free, clipped)| free.0.iter().zip(clipped.0).any(|(a, b)| a.abs_diff(b) > 2))
+			.count();
+		assert_eq!(wrong, 0, "pixels of the {name} border the clip changed");
+	}
+}
+
 /// Marks the key of a [`Stripes`] subpixel variant.
 #[cfg(windows)]
 const SUBPIXEL: u64 = 1 << 63;

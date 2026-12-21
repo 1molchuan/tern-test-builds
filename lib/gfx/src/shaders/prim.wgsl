@@ -658,6 +658,35 @@ fn prim_clip(pr: Prim, p: vec2f) -> f32 {
 	return clip;
 }
 
+fn shade_image(pr: Prim, p: vec2f) -> Shaded {
+	let center = pixel_center(p);
+	var uv: vec2f;
+	var step: vec2f;
+	var tile_cov = 1.0;
+	if pr.p0.w > 0.5 {
+		let local = center - pr.p1.xy;
+		let x = image_tile_axis(local.x, pr.p1.z, pr.color.z, pr.color.x);
+		let y = image_tile_axis(local.y, pr.p1.w, pr.color.w, pr.color.y);
+		tile_cov = x.y * y.y;
+		if tile_cov <= 0.0 {
+			return shaded_color(vec4f(0.0));
+		}
+		uv = vec2f(x.x, y.x);
+		step = vec2f(1.0) / (pr.p1.zw * g.scale);
+	} else {
+		uv = pr.p1.xy + (center - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
+		step = pr.p1.zw / (pr.rect.zw * g.scale);
+	}
+	var c = sample_image(uv, pr.p0.z, vec2f(step.x, 0.0), vec2f(0.0, step.y));
+	if pr.p0.y > 0.5 {
+		c = vec4f(c.r);
+	}
+	// A patch is an interior piece of one image: the rasterizer partitions
+	// its samples. An analytic fringe here would open translucent seams.
+	let edge = select(rrect_cov(p, pr.rect, pr.r0, pr.r1, prim_exponent(pr)), 1.0, pr.p0.w < 0.0);
+	return shaded_color(c * (tile_cov * pr.p0.x * edge));
+}
+
 @fragment
 fn fs_prim(in: VOut) -> @location(0) vec4f {
 	let pr = prims[in.idx];
@@ -665,76 +694,38 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 	let fp = in.pos.xy - g.viewport;
 	let clip = prim_clip(pr, p);
 	var s = shaded_color(vec4f(0.0));
-	switch prim_kind(pr) {
-		case 0u: {
-			s = shade_rrect(pr, p);
-		}
-		case 1u: {
-			s = shaded_color(shade_shadow(pr, p));
-		}
-		case 2u, 3u: {
-			let texel = glyph_texel(pr, pixel_center(p));
-			if pr.kind == 3u {
-				s = Shaded(texel, 1.0, INK_ALPHA);
-			} else {
-				s = shaded_fill(texel.r);
-			}
-		}
-		case 4u: {
-			let center = pixel_center(p);
-			var uv: vec2f;
-			var step: vec2f;
-			var tile_cov = 1.0;
-			if pr.p0.w > 0.5 {
-				let local = center - pr.p1.xy;
-				let x = image_tile_axis(local.x, pr.p1.z, pr.color.z, pr.color.x);
-				let y = image_tile_axis(local.y, pr.p1.w, pr.color.w, pr.color.y);
-				tile_cov = x.y * y.y;
-				if tile_cov <= 0.0 {
-					break;
-				}
-				uv = vec2f(x.x, y.x);
-				step = vec2f(1.0) / (pr.p1.zw * g.scale);
-			} else {
-				uv = pr.p1.xy + (center - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
-				step = pr.p1.zw / (pr.rect.zw * g.scale);
-			}
-			var c = sample_image(uv, pr.p0.z, vec2f(step.x, 0.0), vec2f(0.0, step.y));
-			if pr.p0.y > 0.5 {
-				c = vec4f(c.r);
-			}
-			// A patch is an interior piece of one image: the rasterizer partitions
-			// its samples. An analytic fringe here would open translucent seams.
-			let edge = select(rrect_cov(p, pr.rect, pr.r0, pr.r1, prim_exponent(pr)), 1.0, pr.p0.w < 0.0);
-			s = shaded_color(c * (tile_cov * pr.p0.x * edge));
-		}
-		case 5u: {
-			let uv = pr.p1.xy + (pixel_center(p) - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
-			let c = textureSampleLevel(tex, lin, uv, 0.0);
-			let a = select(c.r, c.a, pr.p0.y > 0.5);
-			let inside = rrect_cov(p, pr.rect, vec4f(0.0), vec4f(0.0), 2.0);
-			s = shaded_fill(a * inside);
-		}
-		case 6u: {
-			s = shaded_fill(shade_stroke(pr, p));
-		}
-		case 7u: {
-			s = shaded_fill(edge_cov(shape_sample(pr.extra, p).z * g.scale));
-		}
-		case 8u, 9u: {
-			s = shade_glyph_effect(pr, pixel_center(p));
-		}
-		case 10u: {
-			if RETAINED_PATHS {
-				s = shaded_fill(path_cov(pr.extra, p, g.scale));
-			}
-		}
-		default: {}
+	// Not a `switch`: WARP (Windows 10) loses the `scale` and `ink` its cases
+	// assign, which filled borders and drew all their sides in one color.
+	let kind = prim_kind(pr);
+	if kind == 0u {
+		s = shade_rrect(pr, p);
+	} else if kind == 1u {
+		s = shaded_color(shade_shadow(pr, p));
+	} else if kind == 2u {
+		s = shaded_fill(glyph_texel(pr, pixel_center(p)).r);
+	} else if kind == 3u {
+		s = Shaded(glyph_texel(pr, pixel_center(p)), 1.0, INK_ALPHA);
+	} else if kind == 4u {
+		s = shade_image(pr, p);
+	} else if kind == 5u {
+		let uv = pr.p1.xy + (pixel_center(p) - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
+		let c = textureSampleLevel(tex, lin, uv, 0.0);
+		let a = select(c.r, c.a, pr.p0.y > 0.5);
+		let inside = rrect_cov(p, pr.rect, vec4f(0.0), vec4f(0.0), 2.0);
+		s = shaded_fill(a * inside);
+	} else if kind == 6u {
+		s = shaded_fill(shade_stroke(pr, p));
+	} else if kind == 7u {
+		s = shaded_fill(edge_cov(shape_sample(pr.extra, p).z * g.scale));
+	} else if kind == 8u || kind == 9u {
+		s = shade_glyph_effect(pr, pixel_center(p));
+	} else if RETAINED_PATHS && kind == 10u {
+		s = shaded_fill(path_cov(pr.extra, p, g.scale));
 	}
 	var out = s.color;
 	// Never branch around the paint on something that differs between the
-	// pixels of one primitive, such as coverage: WARP (Windows 10) merges such
-	// a branch wrongly, dropping covered pixels and painting uncovered ones.
+	// pixels of one primitive, such as coverage: WARP merges such a branch
+	// wrongly, which left holes in gradient text.
 	if s.ink != INK_NONE {
 		var paint_position = p;
 		if pr.kind == 10u {
