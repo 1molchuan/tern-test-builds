@@ -18,17 +18,18 @@ use serde_json::{Value, json, value::Serializer as ValueSerializer};
 use stencil_hash::HashMap;
 use stencil_lsp::{
 	LspConfig, LspError, LspManager, ManagerEvent,
-	client::Queries,
+	client::{Queries, REQUEST_TIMEOUT},
 	manager::{DocumentStatus, HostEnvironment},
 	position::{
 		byte_range_to_lsp, byte_to_position, lsp_range_to_byte, position_to_byte,
 		text_edits_to_changeset,
 	},
 	types::{
-		CodeAction, CompletionContext, CompletionItem, Diagnostic, FormattingOptions, HoverContents,
-		MarkupKind, Position, Range, ServerStatus, WorkspaceEdit,
+		CodeAction, CompletionContext, CompletionItem, Diagnostic, FormattingOptions,
+		GotoDefinitionResponse, Hover, HoverContents, MarkupKind, Position, Range, ServerStatus,
+		WorkspaceEdit,
 	},
-	uri::uri_to_path,
+	uri::{path_to_uri, uri_to_path},
 };
 use stencil_textbuf::{ChangeSet, Rope};
 use stencil_thread::Qos;
@@ -211,12 +212,11 @@ impl HubLsp {
 	}
 
 	/// Queries a file without adding an editor or a file-hub replica.
-	pub(crate) fn dispatch_query(
+	pub(super) fn dispatch_query(
 		&self,
 		conn: u64,
 		id: u64,
-		path: PathBuf,
-		open: Option<Rope>,
+		input: impl FnOnce() -> super::hub::QueryInput,
 		method: String,
 		params_json: String,
 		sink: Sink,
@@ -236,14 +236,16 @@ impl HubLsp {
 			});
 			return;
 		}
+		let input = input();
 		self.worker(conn, id, sink, move |mgr, stop| {
 			let params: QueryParams =
 				serde_json::from_str(&params_json).map_err(|err| query_error(&LspError::Json(err)))?;
-			let rope = match open {
+			let (path, open) = input.resolve(stop)?;
+			let rope = match open.or_else(|| mgr.doc_text(&path)) {
 				Some(text) => text,
 				None => query_text(&path)?,
 			};
-			query(mgr, stop, &path, &rope, &method, params)
+			query(mgr, stop, &path, rope, &method, params)
 		});
 	}
 
@@ -301,15 +303,21 @@ fn query_error(err: &LspError) -> String {
 	format!("{code}: {err}")
 }
 
-fn query_text(path: &Path) -> Result<Rope, String> {
+pub(super) fn query_file_error(path: &Path, err: super::wire::Error) -> String {
 	use super::wire::Error;
+	let code = match err {
+		Error::NotFound | Error::MissingParent => "not_found",
+		Error::Binary(_) | Error::Directory | Error::NotFile => "not_text",
+		_ => "io",
+	};
+	format!("{code}: {}: {err}", path.display())
+}
+
+fn query_text(path: &Path) -> Result<Rope, String> {
 	match super::hub::read_text(path, stencil_textbuf::encoding::UTF_8) {
 		Ok((text, _, false, _)) => Ok(text),
-		Ok(_) | Err(Error::Binary(_) | Error::Directory | Error::NotFile) => {
-			Err(format!("not_text: {}", path.display()))
-		},
-		Err(Error::NotFound) => Err(format!("not_found: {}", path.display())),
-		Err(err) => Err(format!("io: {}: {err}", path.display())),
+		Ok(_) => Err(format!("not_text: {}", path.display())),
+		Err(err) => Err(query_file_error(path, err)),
 	}
 }
 
@@ -344,54 +352,71 @@ fn query(
 	mgr: &Arc<LspManager>,
 	stop: &Receiver<()>,
 	path: &Path,
-	rope: &Rope,
+	text: Rope,
 	method: &str,
 	params: QueryParams,
 ) -> Result<Value, String> {
 	let QueryParams { line, col, include_declaration } = params;
-	let byte = scalar_to_byte(rope, line, col).ok_or_else(|| {
-		format!("bad_position: line {line} col {col} is outside {}", path.display())
-	})?;
 	let _lease = mgr
-		.transient_open(path.to_owned(), rope.snapshot())
+		.transient_open(path.to_owned(), text)
 		.map_err(|e| query_error(&e))?;
-	let client = mgr
-		.wait_client(path, Instant::now() + Duration::from_secs(25), stop)
-		.map_err(|e| query_error(&e))?;
-	let q = client.queries(Some(stop));
-	let pos = byte_to_position(rope, byte);
-	let locations = match method {
-		"definition" => q.definition(path, pos),
-		"references" => q.references(path, pos, include_declaration.unwrap_or(true)),
-		"hover" => {
-			let Some(hover) = q.hover(path, pos).map_err(|e| query_error(&e))? else {
-				return Ok(Value::Null);
-			};
-			let (contents, kind) = match hover.contents {
-				HoverContents::Markup(m) => (m.value, m.kind),
-				HoverContents::Scalar(s) => (s.to_markdown(), MarkupKind::Markdown),
-				HoverContents::Array(items) => (
-					items
-						.iter()
-						.map(stencil_lsp::types::MarkedString::to_markdown)
-						.filter(|s| !s.is_empty())
-						.collect::<Vec<_>>()
-						.join("\n\n"),
-					MarkupKind::Markdown,
-				),
-			};
-			if contents.is_empty() {
-				return Ok(Value::Null);
-			}
-			let mut result = json!({"contents": contents, "kind": kind});
-			if let Some(range) = hover.range {
-				query_range(&mut result, range, Some(rope));
-			}
-			return Ok(result);
+	let mut request = json!({"textDocument": {"uri": path_to_uri(path)}});
+	let rpc = match method {
+		"definition" => "textDocument/definition",
+		"references" => {
+			request["context"] = json!({"includeDeclaration": include_declaration.unwrap_or(true)});
+			"textDocument/references"
 		},
+		"hover" => "textDocument/hover",
 		_ => unreachable!("query method was validated before dispatch"),
+	};
+	let deadline = Instant::now() + Duration::from_secs(25);
+	let (client, source, (id, rx)) = mgr
+		.wait_client(path, deadline, stop, |client, rope| {
+			let byte = scalar_to_byte(rope, line, col).ok_or_else(|| {
+				format!("bad_position: line {line} col {col} is outside {}", path.display())
+			})?;
+			request["position"] = json!(byte_to_position(rope, byte));
+			let pending = client
+				.send_request(rpc, Some(request))
+				.map_err(|e| query_error(&e))?;
+			Ok::<_, String>((Arc::clone(client), rope.snapshot(), pending))
+		})
+		.map_err(|e| query_error(&e))??;
+	let rope = &source;
+	if method == "hover" {
+		let Some(hover) = client
+			.wait_response::<Option<Hover>>(id, rx, REQUEST_TIMEOUT, Some(stop))
+			.map_err(|e| query_error(&e))?
+		else {
+			return Ok(Value::Null);
+		};
+		let (contents, kind) = match hover.contents {
+			HoverContents::Markup(m) => (m.value, m.kind),
+			HoverContents::Scalar(s) => (s.to_markdown(), MarkupKind::Markdown),
+			HoverContents::Array(items) => (
+				items
+					.iter()
+					.map(stencil_lsp::types::MarkedString::to_markdown)
+					.filter(|s| !s.is_empty())
+					.collect::<Vec<_>>()
+					.join("\n\n"),
+				MarkupKind::Markdown,
+			),
+		};
+		if contents.is_empty() {
+			return Ok(Value::Null);
+		}
+		let mut result = json!({"contents": contents, "kind": kind});
+		if let Some(range) = hover.range {
+			query_range(&mut result, range, Some(rope));
+		}
+		return Ok(result);
 	}
-	.map_err(|e| query_error(&e))?;
+	let locations = client
+		.wait_response::<Option<GotoDefinitionResponse>>(id, rx, REQUEST_TIMEOUT, Some(stop))
+		.map_err(|e| query_error(&e))?
+		.map_or_default(GotoDefinitionResponse::into_locations);
 	let mut results = Vec::with_capacity(locations.len());
 	let mut targets = HashMap::default();
 	for loc in locations {

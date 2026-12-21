@@ -2323,6 +2323,7 @@ export type LspLocation = { path: string, line: number, col: number?, end_line: 
 export type LspHover = { contents: string, kind: "markdown" | "plaintext", line: number?, col: number?, end_line: number?, end_col: number? }
 
 --- Desktop only. Requires the lsp grant. Absolute local paths and one-based lines and Unicode scalar columns.
+--- Positions use the text sent to the server, including unsaved edits. A timeout cancels the query.
 declare extern type LspCx with
 	--- Definition targets for the symbol at this position.
 	function definition(self, path: string, line: number, col: number): Awaitable<{LspLocation}>

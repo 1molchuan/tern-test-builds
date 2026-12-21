@@ -280,25 +280,28 @@ const UPDATED_MS: f64 = 2_000.0;
 /// written.
 const SETTLE_MS: f64 = 400.0;
 
-type QueryResults = RefCell<HashMap<u64, Option<(bool, String)>>>;
+#[derive(Default)]
+struct QueryResults {
+	pending:  HashMap<u64, Option<(bool, String)>>,
+	canceled: Vec<u64>,
+}
 
 /// A pending path query owned by its caller, not by an editor.
 #[cfg(desktop)]
 pub struct LspQuery {
 	ticket: u64,
-	map:    std::rc::Weak<QueryResults>,
+	map:    std::rc::Weak<RefCell<QueryResults>>,
+	wake:   stencil_thread::Wake,
 }
 
 #[cfg(desktop)]
 impl LspQuery {
 	/// Takes the hub's reply once it arrives.
 	pub fn take(&self) -> Option<(bool, String)> {
-		self
-			.map
-			.upgrade()?
-			.borrow_mut()
-			.get_mut(&self.ticket)?
-			.take()
+		let map = self.map.upgrade()?;
+		let mut state = map.borrow_mut();
+		state.pending.get(&self.ticket)?.as_ref()?;
+		state.pending.remove(&self.ticket)?
 	}
 }
 
@@ -306,7 +309,12 @@ impl LspQuery {
 impl Drop for LspQuery {
 	fn drop(&mut self) {
 		if let Some(map) = self.map.upgrade() {
-			map.borrow_mut().remove(&self.ticket);
+			let mut state = map.borrow_mut();
+			if state.pending.remove(&self.ticket) == Some(None) {
+				state.canceled.push(self.ticket);
+				drop(state);
+				self.wake.wake();
+			}
 		}
 	}
 }
@@ -316,7 +324,7 @@ impl Drop for LspQuery {
 pub struct Files {
 	/// The file service client (one link per host).
 	client:               client::Files,
-	lsp_queries:          Rc<QueryResults>,
+	lsp_queries:          Rc<RefCell<QueryResults>>,
 	/// Hosts linked so far, with the daemon connection each goes through
 	/// (`None`: this machine's in-process hub).
 	linked:               Vec<(HostId, Option<Client>)>,
@@ -1043,8 +1051,8 @@ impl Files {
 			self
 				.client
 				.lsp_query(crate::session::hosts::LOCAL, path, method, params.to_string());
-		self.lsp_queries.borrow_mut().insert(ticket, None);
-		LspQuery { ticket, map: Rc::downgrade(&self.lsp_queries) }
+		self.lsp_queries.borrow_mut().pending.insert(ticket, None);
+		LspQuery { ticket, map: Rc::downgrade(&self.lsp_queries), wake: self.waker.clone() }
 	}
 
 	/// Whether the file service has a live link to `host`'s hub, so a read there

@@ -28,11 +28,6 @@ applies edits made by hand; Settings › Advanced › Settings file shows where
 it is. Custom CSS themes go in the themes folder shown there ([Custom
 Themes](../guides/themes.md)).
 
-With language servers enabled, Tern keeps a server running for 60 seconds
-after its last file or plugin query closes. To change this in `settings.json`,
-set `idle_timeout_secs` inside `lsp`, for example `{"lsp": {"idle_timeout_secs": 15}}`.
-Set it to `0` to stop the server immediately.
-
 Tern keeps window and sidebar sizes, the parked panes’ position, recent
 databases and other last-used view options in
 `state.json` on this device. It moves these entries out of `settings.json`

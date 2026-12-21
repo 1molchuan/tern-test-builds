@@ -1313,7 +1313,11 @@ return await(cx.docs:outline("/tmp/plan.md"))
 Declare `capabilities = ["lsp"]` at the top level of `plugin.toml`. Once the
 user approves this read-only permission in Settings › Plugins, a query can
 start the configured language server and send it the file's text. The file
-need not be open. Queries use the open buffer when available, otherwise disk.
+need not be open. Queries use the open buffer, including a new file that
+hasn't been saved. Otherwise they use the text already held for another
+query, or read the file from disk. Positions refer to the revision the
+server sees when the request is sent. Timing out or unloading the plugin
+cancels the request. The server stops when its last file and query close.
 
 ```lua
 cx.lsp:definition(path, line, col)                       -- Awaitable<{LspLocation}>

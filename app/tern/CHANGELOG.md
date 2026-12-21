@@ -22,7 +22,6 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Tern uses less memory, especially in idle windows, long lists and text-heavy views, and lays out text and lists faster
-- Language servers keep running for 60 seconds after their last file closes, so reopening a file needs no restart (`lsp.idle_timeout_secs` in `settings.json`, `0` stops them at once)
 
 ### Fixed
 

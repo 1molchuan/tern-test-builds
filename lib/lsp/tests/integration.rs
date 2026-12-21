@@ -747,22 +747,40 @@ fn run_tests() {
 	let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn transient_queries(mut cfg: LspConfig, file: &Path, initial: &str) {
-	cfg.idle_timeout_secs = 1;
-	let mgr = LspManager::with_host_env(cfg.clone(), test_env);
+fn transient_queries(cfg: LspConfig, file: &Path, initial: &str) {
+	let mgr = LspManager::with_host_env(cfg, test_env);
+	let (entered, waiting) = flume::bounded(1);
+	let (release, latch) = flume::bounded(1);
+	*SEARCH_GATE.lock() = Some((entered, latch));
 	let (_alive, stop) = flume::bounded(0);
 	let lease = mgr
 		.transient_open(file.to_owned(), Rope::from(initial))
 		.unwrap();
+	waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+	let (cancel, canceled) = flume::bounded(1);
+	cancel.send(()).unwrap();
+	let deadline = Instant::now() + Duration::from_secs(5);
+	assert!(matches!(
+		mgr.wait_client(file, deadline, &canceled, |_, _| ()),
+		Err(stencil_lsp::LspError::Canceled)
+	));
+	assert!(matches!(
+		mgr.wait_client(file, Instant::now(), &stop, |_, _| ()),
+		Err(stencil_lsp::LspError::Timeout)
+	));
+	mgr.did_open(file.to_owned(), 1, Rope::from("fn live() {}"));
+	release.send(()).unwrap();
 	let client = mgr
-		.wait_client(file, Instant::now() + Duration::from_secs(5), &stop)
+		.wait_client(file, deadline, &stop, |client, text| {
+			assert_eq!(text.to_string(), "fn live() {}");
+			Arc::clone(client)
+		})
 		.unwrap();
 	let defs = client
 		.queries(Some(&stop))
-		.definition(file, Position::new(1, 5))
+		.definition(file, Position::new(0, 4))
 		.unwrap();
 	assert_eq!(defs[0].range, Range::new(Position::new(0, 3), Position::new(0, 8)));
-	mgr.did_open(file.to_owned(), 1, Rope::from("fn live() {}"));
 	let second = mgr
 		.transient_open(file.to_owned(), Rope::from(initial))
 		.unwrap();
@@ -773,24 +791,10 @@ fn transient_queries(mut cfg: LspConfig, file: &Path, initial: &str) {
 	drop(lease);
 	assert!(mgr.doc_text(file).is_none());
 	mgr.did_open(file.to_owned(), 2, Rope::from(initial));
-	assert!(matches!(mgr.status_for(file).unwrap().status, ServerStatus::Ready));
-	assert!(Arc::ptr_eq(&client, &mgr.client_for(file).unwrap()));
-	mgr.did_close(file);
-	// What the idle timer runs once the timeout has passed.
-	mgr.expire_idle(Instant::now() + Duration::from_secs(1));
-	mgr.did_open(file.to_owned(), 3, Rope::from(initial));
 	let next = mgr
-		.wait_client(file, Instant::now() + Duration::from_secs(5), &stop)
+		.wait_client(file, Instant::now() + Duration::from_secs(5), &stop, |c, _| Arc::clone(c))
 		.unwrap();
 	assert!(!Arc::ptr_eq(&client, &next));
-	cfg.idle_timeout_secs = 0;
-	mgr.set_config(cfg);
-	mgr.did_close(file);
-	mgr.did_open(file.to_owned(), 4, Rope::from(initial));
-	let last = mgr
-		.wait_client(file, Instant::now() + Duration::from_secs(5), &stop)
-		.unwrap();
-	assert!(!Arc::ptr_eq(&next, &last));
 	mgr.shutdown_all();
 }
 
