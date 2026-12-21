@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Tern uses less memory, especially in idle windows, long lists and text-heavy views, and lays out text and lists faster
+- Language servers stay running for 60 seconds after the last file or plugin query closes, so you can reopen or query without a restart (Settings › Files & Editor › Idle timeout)
 
 ### Fixed
 

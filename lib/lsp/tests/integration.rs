@@ -789,8 +789,61 @@ fn run_tests() {
 	assert!(typst_mgr.client_for(&typst_chapter).is_some());
 	typst_mgr.shutdown_all();
 
-	transient_queries(enabled_cfg, &file, initial);
+	warm_servers(enabled_cfg.clone(), &file, &ts, initial);
+	transient_queries(LspConfig { idle_timeout_secs: 0, ..enabled_cfg }, &file, initial);
 	let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn warm_servers(cfg: LspConfig, file: &Path, other: &Path, initial: &str) {
+	let mgr = LspManager::with_host_env(cfg, test_env);
+	let lease = mgr
+		.transient_open(file.to_owned(), Rope::from(initial))
+		.unwrap();
+	await_status(&mgr, file, |s| matches!(s, ServerStatus::Ready));
+	let rust = mgr.client_for(file).unwrap();
+	mgr.did_open(other.to_owned(), 1, Rope::from("const x = 1"));
+	await_status(&mgr, other, |s| matches!(s, ServerStatus::Ready));
+	let web = mgr.client_for(other).unwrap();
+
+	// An unanswered request observes transport closure even after the last
+	// document (and its status) is gone.
+	let held = Some(json!({ "position": { "line": 999 } }));
+	let (_, web_closed) = web
+		.send_request("textDocument/hover", held.clone())
+		.unwrap();
+	drop(lease);
+	// Each timer holds a weak reference. Leaving the web server idle keeps
+	// the same timer alive across the Rust open/close cycles.
+	let workers = Arc::weak_count(&mgr);
+	mgr.did_close(other);
+	mgr.did_open(file.to_owned(), 1, Rope::from(initial));
+	assert!(Arc::ptr_eq(&rust, &mgr.client_for(file).unwrap()));
+	for version in 2..34 {
+		mgr.did_close(file);
+		mgr.did_open(file.to_owned(), version, Rope::from(initial));
+		assert!(Arc::ptr_eq(&rust, &mgr.client_for(file).unwrap()));
+		assert_eq!(Arc::weak_count(&mgr), workers);
+	}
+	mgr.did_open(other.to_owned(), 2, Rope::from("const x = 2"));
+	assert!(Arc::ptr_eq(&web, &mgr.client_for(other).unwrap()));
+	let start = Instant::now();
+	mgr.did_close(other);
+	mgr.set_config(LspConfig { idle_timeout_secs: 1, ..mgr.config() });
+	assert!(matches!(
+		web_closed.recv_timeout(Duration::from_secs(10)).unwrap(),
+		Err(stencil_lsp::LspError::Closed)
+	));
+	assert!(start.elapsed() >= Duration::from_secs(1));
+	assert!(Arc::ptr_eq(&rust, &mgr.client_for(file).unwrap()));
+
+	let (_, rust_closed) = rust.send_request("textDocument/hover", held).unwrap();
+	let start = Instant::now();
+	mgr.did_close(file);
+	assert!(matches!(
+		rust_closed.recv_timeout(Duration::from_secs(10)).unwrap(),
+		Err(stencil_lsp::LspError::Closed)
+	));
+	assert!(start.elapsed() >= Duration::from_secs(1));
 }
 
 fn transient_queries(cfg: LspConfig, file: &Path, initial: &str) {
