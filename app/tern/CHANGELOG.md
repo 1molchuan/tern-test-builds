@@ -91,6 +91,7 @@ versions (`src/changelog.rs`).
 - PDFs using non-embedded CJK fonts or legacy CJK encodings could show blank text or misaligned Latin letter spacing
 - After you changed an option in Settings, such as Settings › Agents › Agent opens, scrolling down could jump the page back to that option
 - Copying lines from a diff in a chat or Markdown view also copied their line numbers and + and − signs, and put each line's indentation on a line of its own
+- The rendered Markdown view left change marks, the caret and the selection where they were when an image loading above them moved the text
 - The Binary Ninja disassembly backend failed to open any binary
 - With the Binary Ninja disassembly backend, showing an operand as an enumeration left it a plain number
 
