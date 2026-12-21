@@ -1527,6 +1527,11 @@ impl AncestorDeps {
 					.is_some_and(|p| self.empty.parents.matches_node(&doc.nodes[p])))
 	}
 
+	/// Whether a compiled selector has an ancestor or sibling `:has()` anchor.
+	pub(super) const fn tracks_has(&self) -> bool {
+		self.has_inside.any || self.has_beside.any
+	}
+
 	/// Keep a cached negative sibling-anchor lookup sound across a new or
 	/// changed child.
 	pub(super) fn note_has_child(&self, parent: &Node, child: &Node) {
@@ -1861,9 +1866,7 @@ impl AncestorDeps {
 	/// argument (`.ctx` in `:has(:is(.ctx .x))`): a change of its features
 	/// may flip matches anywhere below its parent ([`HasReach::Siblings`]).
 	pub(super) fn has_context(&self, n: &Node) -> bool {
-		(self.has_inside.any || self.has_beside.any)
-			&& !self.has_contexts.is_empty()
-			&& self.has_contexts.matches_node(n)
+		self.tracks_has() && !self.has_contexts.is_empty() && self.has_contexts.matches_node(n)
 	}
 
 	/// Pushes onto `out` (once each) the elements whose `:has()` may match
@@ -1884,7 +1887,7 @@ impl AncestorDeps {
 		change: HasChange,
 		out: &mut SmallVec<[(NodeId, HasReach); 4]>,
 	) {
-		if !(self.has_inside.any || self.has_beside.any) {
+		if !self.tracks_has() {
 			return;
 		}
 		let nodes = &doc.nodes;

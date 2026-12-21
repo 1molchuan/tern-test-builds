@@ -2636,6 +2636,9 @@ pub(crate) fn leaving(doc: &mut Document, node: NodeId, index: Option<usize>) {
 /// its classes and attributes after, searches twice instead of once per
 /// change.
 fn has_event(doc: &mut Document, node: NodeId, event: HasEvent, index: Option<usize>) {
+	if !doc.styles.deps.tracks_has() {
+		return;
+	}
 	let n = &doc.nodes[node];
 	if n.is_text() || n.pseudo.is_some() {
 		return;
@@ -2650,12 +2653,15 @@ fn has_event(doc: &mut Document, node: NodeId, event: HasEvent, index: Option<us
 	let epoch = doc.styles.has_epoch;
 	let (generation, groups) = doc.styles.deps.has_groups(doc, node);
 	let came = event == HasEvent::Entered || seen.parent != parent;
-	let before = if came {
-		0
-	} else if seen.generation == generation {
-		seen.groups
-	} else {
+	// A sheet may introduce the first `:has()` after the tree was built.
+	// Without a previous observation, only an actual insertion is known
+	// to have matched nothing at this position.
+	let before = if event != HasEvent::Entered && seen.generation != generation {
 		u32::MAX
+	} else if came {
+		0
+	} else {
+		seen.groups
 	};
 	let stands = if event == HasEvent::Leaving {
 		None

@@ -2156,6 +2156,34 @@ fn has_anchors_in_tern_sheets_are_keyed() {
 }
 
 #[test]
+fn first_has_sheet_tracks_matches_in_an_existing_tree() {
+	let mut doc = Document::new();
+	let body = doc.body();
+	let card = el(&mut doc, body, Tag::Div, "card");
+	let label = el(&mut doc, card, Tag::Span, "label");
+	let item = el(&mut doc, card, Tag::Span, "");
+	doc.add_classes(item, "item\tselected\u{2003}item");
+	restyle(&mut doc);
+	assert!(
+		doc.add_sheet(
+			"late.css",
+			".card:has(> .selected){margin-left:1px} .label:has(+ .item){margin-right:2px}",
+		)
+		.is_empty()
+	);
+	assert_eq!(px(&style(&mut doc, card), Property::MarginLeft), 1.0);
+	assert_eq!(px(&base(&doc, label), Property::MarginRight), 2.0);
+
+	// Neither class had a `:has()` observer when the nodes were inserted.
+	doc.remove_class(item, "selected");
+	assert_eq!(px(&style(&mut doc, card), Property::MarginLeft), 0.0);
+	doc.detach(item);
+	assert_eq!(px(&style(&mut doc, label), Property::MarginRight), 0.0);
+	doc.append(card, item);
+	assert_eq!(px(&style(&mut doc, label), Property::MarginRight), 2.0);
+}
+
+#[test]
 fn has_follows_changes_below_and_beside_its_anchor() {
 	let mut doc = doc_with(
 		".card:has(.on){margin-left:1px} .card:has(> .on) .title{margin-top:2px} li:has(+ \

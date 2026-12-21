@@ -1010,9 +1010,8 @@ pub struct Document {
 	/// Drivers' and extensions' typed per-document state, one value per type
 	/// ([`Document::ext`]).
 	exts: HashMap<TypeId, Box<dyn Any>>,
-	/// Elements inserted since the last layout: where they were laid out
-	/// last (elsewhere, or never) is not where they are, so no scroll anchor
-	/// is chosen on them ([`crate::anchor`]).
+	/// Elements moved since the last layout whose old boxes cannot serve
+	/// as scroll anchors ([`crate::anchor`]).
 	pub(crate) unplaced: HashSet<NodeId>,
 	/// Change counter (see [`Document::generation`]).
 	generation: u64,
@@ -1910,7 +1909,10 @@ impl Document {
 		self.set_parent(child, Some(parent), true);
 		let svg_styles = self.link_svg_styles(parent, child, true);
 		anim::inserted(self, child);
-		if !self.nodes[child].is_text() {
+		// Anchor selection already skips elements without a box. Only a
+		// previous layout can supply stale geometry before the next one.
+		let node = &self.nodes[child];
+		if node.layout.has_box && !node.is_text() {
 			self.unplaced.insert(child);
 		}
 		crate::extension::linked(self, child, parent);
@@ -2277,7 +2279,7 @@ impl Document {
 	/// Adds the whitespace-delimited tokens of a markup `class` value.
 	pub fn add_classes(&mut self, id: NodeId, classes: &str) {
 		for class in classes.split_whitespace() {
-			self.add_class(id, class);
+			self.toggle_class_atom(id, Atom::new(class), true);
 		}
 	}
 
