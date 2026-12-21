@@ -53,6 +53,7 @@ versions (`src/changelog.rs`).
 
 - `cx.layout:resize` moves a divider by the cells asked in nested splits, and repeated calls in one turn add up instead of drifting
 - Word documents could drop ruby-annotated CJK text, and Word, ODT, and EPUB documents could show literal asterisks around bold and italic CJK punctuation
+- Esc now cancels a drag or closes the widget editor without sending the key to the agent or terminal behind it
 
 ## 1.0.1
 

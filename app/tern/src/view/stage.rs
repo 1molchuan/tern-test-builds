@@ -4488,6 +4488,7 @@ pub fn return_focus(app: &mut Tern, prev: Option<NodeId>) {
 /// another text field holds it.
 pub fn focus_grid(app: &mut Tern) {
 	if super::account::is_shown(app)
+		|| super::widgets::editing(app)
 		|| palette::is_open(app)
 		|| super::search::is_open(app)
 		|| menus::is_open(app)
