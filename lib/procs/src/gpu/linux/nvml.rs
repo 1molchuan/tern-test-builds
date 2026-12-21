@@ -1,30 +1,48 @@
 //! Optional NVIDIA device utilization. Match by PCI address so a sleeping
 //! card can be skipped before even asking the driver for its handle.
+//!
+//! Poll only power-neutral queries here. Utilization is expected to let an
+//! idle hybrid-laptop card suspend between samples; others, such as
+//! `nvmlDeviceGetMemoryInfo`, can keep it awake.
 
 use std::{
+	cell::OnceCell,
 	ffi::{CString, c_char, c_uint, c_void},
 	fs,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	ptr,
-	sync::OnceLock,
 };
 
 use libloading::Library;
 
 pub(super) struct Nvml {
 	cards: Vec<Card>,
-	api:   OnceLock<Option<Api>>,
+	/// Loaded for the first awake card. A failed load is not retried.
+	api:   OnceCell<Option<Api>>,
 }
 
 struct Card {
 	bus:    CString,
 	power:  PathBuf,
 	device: Option<Device>,
+	/// The last logged query failure, so a persistent one logs only once.
+	fault:  Option<(&'static str, c_uint)>,
+}
+
+impl Card {
+	/// Drops the handle so the next tick reacquires it, and logs a new failure.
+	fn fail(&mut self, call: &'static str, code: c_uint) {
+		self.device = None;
+		if self.fault.replace((call, code)) != Some((call, code)) {
+			tracing::debug!(card = ?self.bus, call, code, "NVML query failed");
+		}
+	}
 }
 
 impl Nvml {
-	pub(super) fn new() -> Self {
-		let cards = fs::read_dir("/sys/bus/pci/drivers/nvidia")
+	/// Finds the cards bound to the PCI driver at `driver` in sysfs.
+	pub(super) fn new(driver: &Path) -> Self {
+		let cards = fs::read_dir(driver)
 			.into_iter()
 			.flatten()
 			.flatten()
@@ -38,10 +56,11 @@ impl Nvml {
 					bus:    CString::new(bus).ok()?,
 					power:  entry.path().join("power/runtime_status"),
 					device: None,
+					fault:  None,
 				})
 			})
 			.collect();
-		Self { cards, api: OnceLock::new() }
+		Self { cards, api: OnceCell::new() }
 	}
 
 	pub(super) fn readings(&mut self) -> impl Iterator<Item = Option<f32>> {
@@ -83,20 +102,30 @@ struct Api {
 
 impl Api {
 	fn load() -> Option<Self> {
+		Self::open()
+			.inspect_err(|error| {
+				tracing::debug!(error = %error, "cannot load NVML; no NVIDIA busy figures");
+			})
+			.ok()?
+	}
+
+	/// Resolves and initializes NVML. `None` is a logged `nvmlInit_v2` failure;
+	/// library and symbol errors name what is missing.
+	fn open() -> Result<Option<Self>, libloading::Error> {
 		// SAFETY: Signatures and layouts match nvml.h. Keep the driver loaded
 		// through shutdown and resolve every symbol before initializing it.
 		unsafe {
-			let library = Library::new("libnvidia-ml.so.1").ok()?;
-			let init = *library
-				.get::<unsafe extern "C" fn() -> c_uint>(b"nvmlInit_v2")
-				.ok()?;
-			let handle = *library.get(b"nvmlDeviceGetHandleByPciBusId_v2").ok()?;
-			let utilization = *library.get(b"nvmlDeviceGetUtilizationRates").ok()?;
-			let shutdown = *library.get(b"nvmlShutdown").ok()?;
-			if init() != 0 {
-				return None;
+			let library = Library::new("libnvidia-ml.so.1")?;
+			let init = *library.get::<unsafe extern "C" fn() -> c_uint>(b"nvmlInit_v2")?;
+			let handle = *library.get(b"nvmlDeviceGetHandleByPciBusId_v2")?;
+			let utilization = *library.get(b"nvmlDeviceGetUtilizationRates")?;
+			let shutdown = *library.get(b"nvmlShutdown")?;
+			let code = init();
+			if code != 0 {
+				tracing::debug!(code, "nvmlInit_v2 failed; no NVIDIA busy figures");
+				return Ok(None);
 			}
-			Some(Self { handle, utilization, shutdown, _library: library })
+			Ok(Some(Self { handle, utilization, shutdown, _library: library }))
 		}
 	}
 
@@ -109,18 +138,21 @@ impl Api {
 				device
 			} else {
 				let mut device = Device(ptr::null_mut());
-				if (self.handle)(card.bus.as_ptr(), &mut device) != 0 {
+				let code = (self.handle)(card.bus.as_ptr(), &mut device);
+				if code != 0 {
+					card.fail("nvmlDeviceGetHandleByPciBusId_v2", code);
 					return None;
 				}
 				card.device = Some(device);
 				device
 			};
-			if (self.utilization)(device, &mut rates) != 0 {
-				// Reacquire the handle next tick after a device reset.
-				card.device = None;
+			let code = (self.utilization)(device, &mut rates);
+			if code != 0 {
+				card.fail("nvmlDeviceGetUtilizationRates", code);
 				return None;
 			}
 		}
+		card.fault = None;
 		(rates.gpu <= 100).then_some(rates.gpu as f32)
 	}
 }
@@ -132,5 +164,97 @@ impl Drop for Api {
 		unsafe {
 			(self.shutdown)();
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::sync::atomic::{AtomicUsize, Ordering};
+
+	use tempfile::TempDir;
+
+	use super::*;
+
+	/// A sysfs driver directory with `cards` (PCI address, runtime status)
+	/// beside the driver's own control entries.
+	fn driver(cards: &[(&str, &str)]) -> TempDir {
+		let dir = tempfile::tempdir().unwrap();
+		for file in ["bind", "unbind", "new_id", "remove_id", "uevent"] {
+			fs::write(dir.path().join(file), "").unwrap();
+		}
+		fs::create_dir(dir.path().join("module")).unwrap();
+		for (bus, status) in cards {
+			fs::create_dir_all(dir.path().join(bus).join("power")).unwrap();
+			set_status(&dir, bus, status);
+		}
+		dir
+	}
+
+	fn set_status(dir: &TempDir, bus: &str, status: &str) {
+		let path = dir.path().join(bus).join("power/runtime_status");
+		fs::write(path, format!("{status}\n")).unwrap();
+	}
+
+	#[test]
+	fn lists_only_pci_devices() {
+		let dir = driver(&[("0000:01:00.0", "active"), ("0000:41:00.0", "suspended")]);
+		let nvml = Nvml::new(dir.path());
+		let mut buses: Vec<_> = nvml.cards.iter().map(|c| c.bus.to_str().unwrap()).collect();
+		buses.sort_unstable();
+		assert_eq!(buses, ["0000:01:00.0", "0000:41:00.0"]);
+		assert!(Nvml::new(&dir.path().join("absent")).cards.is_empty());
+	}
+
+	#[test]
+	fn sleeping_cards_never_load_the_driver() {
+		let dir = driver(&[("0000:01:00.0", "suspended"), ("0000:41:00.0", "suspending")]);
+		let mut nvml = Nvml::new(dir.path());
+		assert_eq!(nvml.readings().collect::<Vec<_>>(), [None, None]);
+		assert!(nvml.api.get().is_none());
+	}
+
+	#[test]
+	fn failure_and_suspend_drop_the_handle() {
+		static HANDLES: AtomicUsize = AtomicUsize::new(0);
+
+		/// Numbers each handle it gives out, from 1.
+		unsafe extern "C" fn handle(_: *const c_char, device: *mut Device) -> c_uint {
+			let number = HANDLES.fetch_add(1, Ordering::Relaxed) + 1;
+			// SAFETY: `busy` passes a writable out parameter.
+			unsafe { *device = Device(ptr::without_provenance_mut(number)) };
+			0
+		}
+		/// The first handle is lost; later ones report ten times their number.
+		unsafe extern "C" fn utilization(device: Device, rates: *mut Utilization) -> c_uint {
+			let number = device.0.addr() as c_uint;
+			if number == 1 {
+				return 15; // NVML_ERROR_GPU_IS_LOST
+			}
+			// SAFETY: `busy` passes a writable out parameter.
+			unsafe { (*rates).gpu = number * 10 };
+			0
+		}
+		unsafe extern "C" fn shutdown() -> c_uint {
+			0
+		}
+
+		const BUS: &str = "0000:01:00.0";
+		let dir = driver(&[(BUS, "active")]);
+		let mut nvml = Nvml::new(dir.path());
+		nvml.api = OnceCell::from(Some(Api {
+			handle,
+			utilization,
+			shutdown,
+			_library: libloading::os::unix::Library::this().into(),
+		}));
+		let mut read = || nvml.readings().next().unwrap();
+
+		assert_eq!(read(), None);
+		assert_eq!(read(), Some(20.0), "reacquired after the failure");
+		assert_eq!(read(), Some(20.0), "handle is cached");
+		set_status(&dir, BUS, "suspended");
+		assert_eq!(read(), None);
+		set_status(&dir, BUS, "active");
+		assert_eq!(read(), Some(30.0), "reacquired after resume");
 	}
 }

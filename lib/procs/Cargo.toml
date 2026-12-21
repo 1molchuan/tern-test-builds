@@ -45,5 +45,9 @@ windows-sys.workspace = true
 # The monitor tests' handshakes with a sampler thread.
 flume.workspace = true
 
+# Sysfs fixtures for the NVIDIA reader.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true
