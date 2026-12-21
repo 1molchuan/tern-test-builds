@@ -654,7 +654,8 @@ pub enum Reply {
 	},
 	/// Pane `pane` is in sync ([`PULL_LEVEL`]): its [`Reply::Snapshot`], or
 	/// the output the window missed (`replayed`), came just before on its
-	/// stream. Also follows the snapshot of a pane another window started.
+	/// stream. Also confirms a pane just started, with its child PID for
+	/// a local window supporting it (even the one that started it).
 	Synced {
 		/// The pane.
 		pane:       u64,
@@ -672,6 +673,8 @@ pub enum Reply {
 		/// [`Request::HistoryPage`]s paging from it give (0 when `replayed`:
 		/// the mirror pages on as it did).
 		generation: u64,
+		/// The live PTY child, on the window's own machine, if known.
+		child_pid:  Option<u32>,
 	},
 	/// Where pane `pane`'s recording is ([`RECORD_LEVEL`]): sent to its
 	/// key's windows as it starts, pauses, resumes, fills or ends, and to a

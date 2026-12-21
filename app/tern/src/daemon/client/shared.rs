@@ -247,6 +247,8 @@ pub(super) struct PaneState {
 	pub(super) resync:          bool,
 	/// Its program's exit status.
 	pub(super) exit:            Option<i32>,
+	/// Live PTY child as last confirmed on a local daemon connection.
+	pub(super) child_pid:       Option<u32>,
 	/// The last size it asked for: cols, rows, pixel width and height.
 	pub(super) size:            Option<(u16, u16, u16, u16)>,
 	/// Whether this window reads its checkout and shows it itself, as it
@@ -817,6 +819,7 @@ impl Shared {
 			state.resync = false;
 			// The screen carries what the engine sent before it.
 			state.prompt = None;
+			state.child_pid = None;
 			if let Some(status) = exited {
 				state.exit = Some(status);
 			}
@@ -948,7 +951,12 @@ impl Shared {
 				self.schedule(|panes, out| panes.pull.paged(pane, (top, generation), more, out));
 			},
 			Reply::Exited { pane, status } => {
-				self.panes.lock().map.entry(pane).or_default().exit = Some(status);
+				{
+					let mut panes = self.panes.lock();
+					let state = panes.map.entry(pane).or_default();
+					state.exit = Some(status);
+					state.child_pid = None;
+				}
 				self.notify(Capability::Session);
 			},
 			Reply::Layout { json, revision } => self.push(Update::Layout { json, revision }),
@@ -1053,6 +1061,7 @@ impl Shared {
 					if instance > state.last_instance {
 						state.last_instance = instance;
 					}
+					state.child_pid = None;
 					self.discard_inbox(panes, pane);
 					panes.checkpoint.take_if(|(of, ..)| *of == pane);
 					panes.pull.hibernated(pane, out);
@@ -1177,8 +1186,11 @@ impl Shared {
 				self.schedule(|state, out| state.pull.listed(epoch, panes, out));
 				self.notify(Capability::Session);
 			},
-			Reply::Synced { pane, seq, lines, replayed, gone, generation } => {
+			Reply::Synced { pane, seq, lines, replayed, gone, generation, child_pid } => {
 				self.schedule(|panes, out| {
+					if let Some(state) = panes.map.get_mut(&pane) {
+						state.child_pid = child_pid;
+					}
 					panes
 						.pull
 						.synced(pane, (seq, lines, generation), replayed, gone, out);
@@ -1366,6 +1378,7 @@ impl Shared {
 			for (&pane, state) in &mut panes.map {
 				state.password = false;
 				state.record = None;
+				state.child_pid = None;
 				if let Some(restart_id) = state.pending_restart.take() {
 					failed.push((pane, restart_id));
 				}

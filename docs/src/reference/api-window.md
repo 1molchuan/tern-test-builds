@@ -1905,17 +1905,33 @@ Operations on a loading or failed notebook raise the real loading/file error.
 
 ### Agent cx
 
-`cx.agents:list()` returns agents across every session: agent blocks, and shells
-running omp (typed at the prompt; their `command` is `tern.json.null`), both of
-`kind = "agent"`: `{pane, command, model, cwd, state, last_message}`. Unknown
-metadata is `tern.json.null`. Targets accept pane ids or resolve specs such as
-`"@focused"` and an agent title.
+`cx.agents:list()` returns agents across every session: agent blocks and shells
+running omp, both of `kind = "agent"`: `{pane, command, model, cwd, state,
+last_message, pid}`. Unknown metadata is `nil`. `pid` is the integer PID of the
+live local PTY child. It is `nil` for remote panes, panes without a live local
+child, and local daemons that have not reported a PID. If the agent was started
+from an existing shell, the PID identifies the shell, not necessarily the
+agent. Targets accept pane ids, handles returned by `cx.agents:get`, and resolve
+specs such as `"@focused"` or an agent title.
 
 - `start({prompt, cwd, command?, how?}) -> pane`: opens like New agent block;
   omitted command and placement use settings. `how` is `"split"`, `"tab"` or
   `"replace_if_alone"`. The window submits the prompt once input is ready, even
   after the launching VM resets.
-- `ask(agent, text)`: pastes one prompt and presses Enter; requires ready input.
+- `ask(agent, text)`: dispatches one prompt when ready or queues it until the
+  pane is ready. Returns no value; raises if the prompt cannot be admitted.
+- `try_ask(agent, text) -> {status: string}`: same dispatch and queue behavior,
+  with a locale-independent admission status:
+  - `"accepted"`: Tern dispatched the prompt. This does not mean the agent
+    acknowledged it or started a turn.
+  - `"queued"`: Tern is holding the prompt until the pane is ready.
+  - `"busy"`: the pane already has a pending prompt, including one just
+    dispatched whose turn has not started yet. The new prompt is not retained.
+  - `"exited"`: the agent has exited or the target no longer names a pane.
+    The new prompt is not retained.
+
+  Invalid arguments, blank prompts, non-agent panes, and unsupported delivery
+  still raise. Use `wait` to observe the turn after admission.
 - Desktop `wait(agent, {timeout?}) -> Awaitable<string?>`: waits until idle, returning
   the last assistant text. Timeout is milliseconds (default 30000). Gone/exited
   agents and timeout reject. Queued/submitted input is not prematurely idle.

@@ -194,13 +194,18 @@ use super::*;
 /// 88: windows keep an `md`'s links of the schemes it claims and send their
 /// clicks to its program (the surface feature `links`), which daemons leave
 /// out while a window below [`LINKS_LEVEL`] is attached.
+/// 89: local windows learn their live PTY children in [`Reply::Synced`]
+/// ([`CHILD_PID_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 88;
+pub const VERSION: u32 = 89;
+
+/// The first level whose local windows receive a pane's live PTY child PID.
+pub const CHILD_PID_LEVEL: u32 = 89;
 
 /// The first level whose windows draw an `md`'s links of the schemes it
 /// claims and send their clicks to its program (the surface feature

@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 
 #### Plugins
 
+- `cx.agents:list()` includes live local PTY child PIDs, and `cx.agents:try_ask()` reports prompt admission without matching error text
 - Go SDK: wrap a long transcript in `tern.Memo` so typing in an editor below it stays responsive instead of rebuilding every message
 
 ### Changed
