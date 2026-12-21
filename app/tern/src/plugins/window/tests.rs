@@ -1153,10 +1153,14 @@ fn a_slipping_double_click_tells_the_drag_then_the_even_share() {
 	assert_eq!(evened, &format!("{split} 0.5000"));
 }
 
-/// A divider held while a plugin moves another split of the tab
-/// (`cx.layout:set_ratio`) tells only the split the drag moved.
-#[test]
-fn a_drag_tells_only_its_own_split_when_a_plugin_moves_another_meanwhile() {
+/// `A | (B / C)` with the outer divider held and moved one frame, then
+/// `write` (what `cx.layout:set_ratio` does) given the tab and its outer
+/// and inner split; `more` moves the pointer once more before the release.
+/// The splits heard, and the tab's ratios after.
+fn held_drag(
+	write: impl FnOnce(&mut Tern, u64, u64, u64),
+	more: bool,
+) -> (Vec<String>, u64, u64, Vec<(u64, f32)>) {
 	use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
 
 	let dir = tempfile::tempdir().unwrap();
@@ -1174,8 +1178,6 @@ fn a_drag_tells_only_its_own_split_when_a_plugin_moves_another_meanwhile() {
 	let mut app = event_app(vec![probe]);
 	app.session.settings.shell = String::from("/bin/sh");
 	app.session.set_wake(stencil_thread::Wake::Noop);
-	// `A | (B / C)`: the outer divider is dragged, the inner one moved by
-	// the plugin.
 	app.session.split(crate::layout::Axis::Row);
 	app.session.split(crate::layout::Axis::Column);
 	let tab = app.session.tab().expect("a tab").id;
@@ -1200,19 +1202,47 @@ fn a_drag_tells_only_its_own_split_when_a_plugin_moves_another_meanwhile() {
 	app.drain_deferred();
 	let _ = stencil_window::Doc::tick(&mut app, 16.0);
 	stencil_window::update(&mut app, 16.0);
-	// What `cx.layout:set_ratio` does, between two moves of the drag.
-	let floor = crate::view::stage::floor(&app);
-	assert!(app.session.set_tab_ratio(tab, inner, 0.3, floor));
+	write(&mut app, tab, outer, inner);
+	let x = if more {
+		app.ui
+			.handle_input(InputEvent::PointerMove { x: x - 80.0, y, pointer, mods });
+		app.drain_deferred();
+		x - 80.0
+	} else {
+		x - 40.0
+	};
 	app.ui
-		.handle_input(InputEvent::PointerMove { x: x - 80.0, y, pointer, mods });
-	app.drain_deferred();
-	app.ui
-		.handle_input(InputEvent::PointerUp { x: x - 80.0, y, button, pointer, mods });
+		.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
 	app.drain_deferred();
 	let _ = poll(&mut app);
-	assert_eq!(heard(&app.plugins.registry.plugins[0]), [outer.to_string()]);
-	let kept = app.session.split_ratios(tab)[1].1;
-	assert!((kept - 0.3).abs() < 1e-4, "the plugin's move stands: {kept}");
+	let heard = heard(&app.plugins.registry.plugins[0]);
+	(heard, outer, inner, app.session.split_ratios(tab))
+}
+
+/// A divider held while a plugin moves another split of the tab tells
+/// only the split the drag moved.
+#[test]
+fn a_drag_tells_only_its_own_split_when_a_plugin_moves_another_meanwhile() {
+	let set = |app: &mut Tern, tab, _, inner| {
+		let floor = crate::view::stage::floor(app);
+		assert!(app.session.set_tab_ratio(tab, inner, 0.3, floor));
+	};
+	let (heard, outer, _, ratios) = held_drag(set, true);
+	assert_eq!(heard, [outer.to_string()]);
+	assert!((ratios[1].1 - 0.3).abs() < 1e-4, "the plugin's move stands: {ratios:?}");
+}
+
+/// A plugin that sets the held split itself after the drag's last move
+/// owns that ratio: the release tells nothing.
+#[test]
+fn a_drag_tells_nothing_when_a_plugin_sets_the_held_split_after_its_last_move() {
+	let set = |app: &mut Tern, tab, outer, _| {
+		let floor = crate::view::stage::floor(app);
+		assert!(app.session.set_tab_ratio(tab, outer, 0.7, floor));
+	};
+	let (heard, _, _, ratios) = held_drag(set, false);
+	assert_eq!(heard, Vec::<String>::new());
+	assert!((ratios[0].1 - 0.7).abs() < 1e-4, "the plugin's move stands: {ratios:?}");
 }
 
 /// An edit that leaves the shown tab as it was (`{focus=false}`) unzooms

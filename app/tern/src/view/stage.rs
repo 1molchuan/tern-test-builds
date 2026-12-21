@@ -858,9 +858,10 @@ pub struct Drag {
 	/// That tab's split ratios when the press began.
 	before:  Vec<(u64, f32)>,
 	/// The splits the drag's own moves changed (the dragged one and those
-	/// beneath that gave way): the finish publishes and tells the plugins
-	/// these, not what another writer moved meanwhile.
-	moved:   Vec<u64>,
+	/// beneath that gave way) and the ratio its last move left each at: the
+	/// finish publishes and tells the plugins those still there, not what
+	/// another writer moved meanwhile.
+	moved:   Vec<(u64, f32)>,
 	/// The ratio the pointer moved it to since the last frame, which
 	/// [`tick`] takes.
 	to:      Option<f32>,
@@ -3982,10 +3983,9 @@ fn drag_apply(app: &mut Tern) {
 		let after = app.session.split_ratios(tab);
 		if let Some(drag) = &mut app.stage.drag {
 			for (id, ratio) in after {
-				if !drag.moved.contains(&id)
-					&& before.iter().any(|&(was, old)| was == id && old != ratio)
-				{
-					drag.moved.push(id);
+				if before.iter().any(|&(was, old)| was == id && old != ratio) {
+					drag.moved.retain(|&(was, _)| was != id);
+					drag.moved.push((id, ratio));
 				}
 			}
 		}
@@ -4012,7 +4012,9 @@ fn drag_finish(app: &mut Tern, drag: Drag) {
 	app.ui.remove_class(drag.grip, "dragging");
 	app.ui.remove_class(app.stage.root, "sizing");
 	let Drag { tab, mut before, moved, .. } = drag;
-	before.retain(|(id, _)| moved.contains(id));
+	let now = app.session.split_ratios(tab);
+	// A split another writer set after the drag's last move is theirs.
+	before.retain(|(id, _)| moved.iter().any(|m| m.0 == *id && now.contains(m)));
 	if app.session.tell_resized(tab, &before) {
 		app.edited();
 	}
