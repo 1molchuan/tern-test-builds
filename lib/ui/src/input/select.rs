@@ -1075,6 +1075,13 @@ fn cell_of(doc: &Document, node: NodeId) -> Option<(NodeId, NodeId, usize)> {
 	Some((cell, row, index))
 }
 
+/// The nearest ancestor of `node` the serializer copies as one line
+/// ([`SelectionSerializer::one_line`]).
+fn one_line_of(doc: &Document, node: NodeId) -> Option<NodeId> {
+	let serializer = serializer(doc)?;
+	doc.ancestors(node).find(|&n| serializer.one_line(doc, n))
+}
+
 /// The document's selection serializer, if it has one.
 fn serializer(doc: &Document) -> Option<&dyn SelectionSerializer> {
 	doc.input.serializer.as_deref()
@@ -1201,6 +1208,7 @@ pub(super) fn text(doc: &Document, source: bool) -> String {
 	};
 	let mut last_holder = None;
 	let mut last_cell: Option<(NodeId, NodeId, usize)> = None;
+	let mut last_row: Option<NodeId> = None;
 	let mut last: Option<NodeId> = None;
 	// An outside list marker (or a `::before` drawing one) lays out apart
 	// from its item's text but heads the item's first line: no line break
@@ -1307,6 +1315,7 @@ pub(super) fn text(doc: &Document, source: bool) -> String {
 		let holder =
 			line_of(doc, node).map_or((node, None), |(holder, origin)| (holder, Some(origin)));
 		let cell = cell_of(doc, node);
+		let row = one_line_of(doc, node);
 		let breaks = |from: Option<NodeId>| from.map_or("\n", |from| line_break(doc, from, node));
 		let empty_item = after_marker && last.is_some_and(|last| ends_empty_item(doc, last, node));
 		if !out.is_empty()
@@ -1318,6 +1327,8 @@ pub(super) fn text(doc: &Document, source: bool) -> String {
 			let blank = spaced || line_break(doc, c, node) == "\n\n";
 			out.push_str(if blank { "\n\n" } else { "\n" });
 			after_marker = false;
+		} else if row.is_some() && row == last_row {
+			// Boxes side by side in an element copying as one line join.
 		} else if !out.is_empty() && Some(holder) != last_holder && after_marker && !empty_item {
 			if !out.ends_with(char::is_whitespace) && !piece.starts_with(char::is_whitespace) {
 				out.push(' ');
@@ -1350,6 +1361,7 @@ pub(super) fn text(doc: &Document, source: bool) -> String {
 		}
 		last_holder = Some(holder);
 		last_cell = cell;
+		last_row = row;
 		last = Some(node);
 		after_marker = in_marker(doc, node);
 		out.push_str(&piece);

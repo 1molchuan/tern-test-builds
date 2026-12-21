@@ -62,6 +62,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Copying lines from a diff in a chat or Markdown view also copied their line numbers and + and − signs, and put each line's indentation on a line of its own
 - Tern could crash with OpenGL on Wayland, closing all its windows
 - Chats and terminals could stop showing new output until restart while other programs ran outside the window's tabs
 - Remote hosts could reconnect slowly after waking Tern, retry an address they no longer used, or stay on the relay instead of connecting directly

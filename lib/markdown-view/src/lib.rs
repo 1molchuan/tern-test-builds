@@ -251,6 +251,11 @@ impl SelectionSerializer for MarkdownCopy {
 		doc.parent(before)
 			.is_some_and(|li| doc.node(li).tag() == Some(Tag::Li))
 	}
+
+	/// A diff line's indentation and text, flex items apart, are one line.
+	fn one_line(&self, doc: &Document, node: NodeId) -> bool {
+		doc.has_class(node, "md-dl")
+	}
 }
 
 /// Characters past which a table cell reads as prose ([`detail_columns`]).

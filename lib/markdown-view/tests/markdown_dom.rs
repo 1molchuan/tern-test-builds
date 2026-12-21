@@ -749,6 +749,28 @@ fn diff_lines_drop_shared_indentation_and_unknown_numbers() {
 	assert_eq!(nonum, [false, true]);
 }
 
+/// A drag across a diff's lines copies their code: no line numbers and no
+/// `+`/`-` signs, each line's indentation kept.
+#[test]
+fn selected_diff_lines_copy_without_numbers_or_signs() {
+	let src = "```diff a.rs\n@@ -1,3 +1,3 @@\n fn f() {\n-\told();\n+\tnew();\n }\n```";
+	let (mut doc, md) = mount_driver(src);
+	let errors = doc.add_sheet("select.css", ".md{user-select:text}");
+	assert!(errors.is_empty(), "{errors:?}");
+	doc.set_viewport(400.0, 600.0, 1.0);
+	doc.update(0.0);
+	let unified = with_class(&doc, md, "md-diff-unified")[0];
+	let lines = with_class(&doc, unified, "md-dt");
+	let (first, last) = (doc.rect(lines[0]).raw(), doc.rect(lines[lines.len() - 1]).raw());
+	let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+	let (x, y) = (first.x + 1.0, first.y + first.h / 2.0);
+	doc.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	let (x, y) = (last.x + last.w - 1.0, last.y + last.h / 2.0);
+	doc.handle_input(InputEvent::PointerMove { x, y, pointer, mods });
+	doc.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
+	assert_eq!(selection_text(&doc), "fn f() {\n\told();\n\tnew();\n}");
+}
+
 #[test]
 fn diff_layout_toggles_only_the_file_under_its_header() {
 	let src = "```diff a.rs\n-a\n+b\n```\n\n```diff b.rs\n-c\n+d\n```";
