@@ -199,13 +199,15 @@ use super::*;
 /// 90: windows honor a picker's `tap: "select"` on phones. Daemons omit
 /// `picker-tap` while a window below [`PICKER_TAP_LEVEL`] is attached.
 /// 91: [`ClientInfo::controls`] in [`Inspect`] ([`CONTROL_WINDOWS_LEVEL`]).
+/// 92: a restarted pane may reopen itself, going on with what it runs
+/// ([`Spawn::reopens`] in [`Request::RestartPane`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 91;
+pub const VERSION: u32 = 92;
 
 /// The first level whose phone pickers can select without activating.
 pub const PICKER_TAP_LEVEL: u32 = 90;

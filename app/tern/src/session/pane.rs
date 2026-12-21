@@ -199,8 +199,9 @@ pub struct Pane {
 	/// Its program exiting with status 0 ends its whole session (`tern new
 	/// … --end-on-success`); the structure keeps it.
 	pub end_on_success:       bool,
-	/// The block closed with its tab that it reopens, as its host's daemon
-	/// numbers it: its first start there brings back what that block ran
+	/// The block its next start brings back, as its host's daemon numbers
+	/// it: one closed with its tab, or itself when it restarts to go on with
+	/// what it runs
 	/// ([`Spawn::reopens`](crate::daemon::wire::Spawn::reopens)).
 	pub(super) reopens:       Option<u64>,
 	/// The shell it runs on this machine (the Shell setting's program, else

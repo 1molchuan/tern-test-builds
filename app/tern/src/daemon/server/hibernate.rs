@@ -1207,7 +1207,13 @@ impl Daemon {
 
 	/// Pane `pane` as a wake plans it from `meta`, with `screen` and
 	/// `history` from its snapshot.
-	fn wake_state(pane: u64, p: &Pane, meta: &ColdMeta, screen: Bytes, history: Bytes) -> PaneState {
+	pub(super) fn wake_state(
+		pane: u64,
+		p: &Pane,
+		meta: &ColdMeta,
+		screen: Bytes,
+		history: Bytes,
+	) -> PaneState {
 		let mut state = Self::pane_state(pane, p, screen, history);
 		Self::apply_meta(&mut state, meta);
 		state
