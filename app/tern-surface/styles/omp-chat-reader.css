@@ -1048,7 +1048,11 @@
 			transition: none;
 		}
 	}
-	:scope:where([data-app='omp'], :not([data-app])).sf-fresh:is(.sf-blurred, .sf-unfocused, .sf-paused)
+	:scope:where([data-app='omp'], :not([data-app])).sf-fresh:is(
+			.sf-blurred,
+			.sf-unfocused,
+			.sf-paused
+		)
 		[data-role='omp.welcome']:has(.sf-slot)
 		[data-role='omp.welcome.logo']::after {
 		animation-play-state: running, paused;
