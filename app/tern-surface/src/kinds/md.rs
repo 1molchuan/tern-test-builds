@@ -722,6 +722,10 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 					chunk.start = range.start;
 				},
 				Some(chunk) => {
+					// The menu still copies the previous source.
+					if let Some(view) = &chunk.view {
+						cx.ui.remove_class(view.root, "copy-target");
+					}
 					run::lose(cx.st, node.id(), chunk.start, |code| part.contains(code));
 					if chunk.start != range.start {
 						moves.push((chunk.start, range.start));
@@ -1317,7 +1321,8 @@ pub fn block_of(ui: &Document, m: &Mounted, el: NodeId) -> Option<MarkdownAt> {
 	let figure = stencil_diagram_view::figure::source_at(ui, el)
 		.zip(stencil_diagram_view::figure::palette_at(ui, el))
 		.filter(|_| inside(view.root));
-	Some(MarkdownAt { markdown: chunk.src.trim_end().to_owned(), diagram, figure, table, tex })
+	let markdown = chunk.src.trim_end().to_owned();
+	Some(MarkdownAt { root: view.root, markdown, diagram, figure, table, tex })
 }
 
 /// The clipboard flavors of rendered `table` in the chunk drawn from `src`

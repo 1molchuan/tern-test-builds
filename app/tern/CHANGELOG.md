@@ -176,6 +176,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Copy stays in reach as you scroll through long code blocks, and right-clicking Markdown highlights the block Copy will put on the clipboard
 - Tern follows your system's light or dark appearance until you pick Light or Dark in Settings › Appearance
 - With Settings › General › New tabs start in set to Current directory, a new tab in an emptied session opens in its last terminal's folder
 - Quick terminal sessions never hibernate, even with Settings › Agents › Hibernate idle panes on

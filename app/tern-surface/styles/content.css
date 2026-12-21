@@ -280,6 +280,22 @@
 	}
 }
 
+/* Standalone Markdown and Spine overlay controls; Reader and Console reserve a row. */
+@scope (:root, .sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
+	.sf-md .md .code.head-shown > .code-head {
+		margin: 4px 4px 0;
+	}
+	.sf-md .md .code:not(.head-shown) {
+		display: flex;
+		flex-direction: column;
+		& > .code-head {
+			top: 4px;
+			align-self: flex-end;
+			margin: 0 4px calc(-1 * var(--head-height)) 0;
+		}
+	}
+}
+
 /* tables share the surrounding prose's line box: a cell-height pitch under sans prose is shorter than
    an inline code chip's padded background, so chips on wrapped lines overlap their neighbours */
 @scope (.sf-region, .sf-text, .sf-md, .sf-code, .sf-diff, .sf-ansi, .sf-rows, .sf-math, .sf-image, .sf-media) {
@@ -330,21 +346,25 @@
 	.sf-md .md .math-display {
 		margin: calc(0.25 * var(--sf-lh)) 0 calc(0.5 * var(--sf-lh));
 	}
-	/* fences: a --bg-4 block, no head row; language + Copy surface top-right on hover */
+	.sf-md .md.copy-target,
+	.sf-md .md.copy-target .code {
+		background-image: linear-gradient(var(--fill-2), var(--fill-2));
+	}
 	.sf-md .md .code {
 		position: relative;
+		overflow: clip;
 		margin: 12px 0;
 		border-radius: 10px;
 		box-shadow: none;
 		background: var(--bg-4);
 	}
 	.sf-md .md .code-head {
-		position: absolute;
-		top: 4px;
-		right: 4px;
+		--head-height: 22px;
+		position: sticky;
+		top: 0;
 		z-index: 1;
 		gap: 6px;
-		height: 22px;
+		height: var(--head-height);
 		padding: 0 0 0 8px;
 		border: 0;
 		border-radius: 6px;
@@ -356,16 +376,9 @@
 		-webkit-user-select: none;
 	}
 	.sf-md .md .code:hover > .code-head,
-	.sf-md .md .code-head:focus-within {
-		opacity: 1;
-	}
-	/* a head that always shows (an `md` node's head = "always", a phone shell, where nothing hovers)
-	   sits in the flow above the code, not over its first line */
+	.sf-md .md .code-head:focus-within,
 	.sf-md .md .code.head-shown > .code-head {
-		position: static;
-		margin: 4px 4px 0;
 		opacity: 1;
-		background: none;
 	}
 	/* an icon head (an `md` node's icons): square buttons, their words in title and aria-label */
 	.sf-md .md .code-head > .code-icon {

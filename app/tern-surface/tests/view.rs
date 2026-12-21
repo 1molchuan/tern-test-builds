@@ -1067,6 +1067,41 @@ fn markdown_pane(source: &str) -> (Pane, NodeId) {
 	(pane, md)
 }
 
+#[test]
+fn markdown_copy_preview_expires_when_its_source_changes() {
+	let (mut pane, md) = markdown_pane("First");
+	let at = pane.app.ui.rect(md).raw().center();
+	let block = pane.view.markdown_at(&pane.app.ui, at).unwrap();
+	pane.app.ui.add_class(block.root, "copy-target");
+	pane.frame(json!([["set", "m", {"text": "First and second", "stream": true}]]));
+	pane.sync();
+	let updated = pane.view.markdown_at(&pane.app.ui, at).unwrap();
+	assert_eq!(updated.markdown, "First and second");
+	assert!(!pane.app.ui.has_class(updated.root, "copy-target"));
+}
+
+#[test]
+fn hover_only_code_headers_reserve_no_row() {
+	let (mut pane, md) = markdown_pane("```sh\npwd\n```");
+	let region = pane.app.ui.closest(md, ".sf-region").unwrap();
+	let code = all(&pane, ".code")[0];
+	let pre = all(&pane, ".code pre")[0];
+	let ui = &mut pane.app.ui;
+	for class in ["sf-chat-reader", "sf-chat-console", "sf-chat-spine"] {
+		ui.remove_class(region, class);
+	}
+	ui.update(pane.now);
+	assert_eq!(ui.rect(pre).raw().y, ui.rect(code).raw().y);
+
+	let outer = ui.parent(region).unwrap();
+	ui.add_class(outer, "sf-chat-reader");
+	ui.update(pane.now);
+	assert!(ui.rect(pre).raw().y > ui.rect(code).raw().y);
+	ui.add_class(region, "sf-chat-spine");
+	ui.update(pane.now);
+	assert_eq!(ui.rect(pre).raw().y, ui.rect(code).raw().y);
+}
+
 /// Drags a selection from `from` to `to`.
 fn drag_select(pane: &mut Pane, from: Vec2, to: Vec2) {
 	pane.press(from, 1);
@@ -14402,6 +14437,56 @@ fn run_is_offered_on_settled_shell_code_in_main_while_the_host_runs_code() {
 	assert!(ui.text_content(card).contains("pkill -P 99151"));
 	let (_, shell, code) = press_run(&mut pane);
 	assert_eq!((shell, code.as_str()), (Shell::Sh, "pkill -P 99151"));
+}
+
+#[test]
+fn console_copy_follows_the_phone_layout_on_an_existing_fence() {
+	let mut pane = Pane::new();
+	pane.chat = Chat::Console;
+	pane.main(&[json!({"id":"m","k":"md","p":{"text":"```sh\npwd\n```"}})]);
+	let copy = all(&pane, ".code-copy")[0];
+	let ui = &mut pane.app.ui;
+	let root = ui.root();
+	ui.set_style(copy, "transition:none");
+	for (phone, opacity) in [(false, 0.0), (true, 1.0), (false, 0.0)] {
+		ui.toggle_class(root, "tn-phone", phone);
+		ui.update(pane.now);
+		assert_eq!(ui.node(copy).style().computed.number(Property::Opacity), Some(opacity));
+	}
+}
+
+#[test]
+fn markdown_copy_sticks_until_the_next_code_block() {
+	let mut pane = Pane::new();
+	let text = format!("```sh\n{}```", "pwd\n".repeat(60));
+	pane.main(&[json!({"id":"box","k":"col","c":[
+		{"id":"first","k":"md","p":{"text":text}},
+		{"id":"next","k":"md","p":{"text":text}},
+	]})]);
+	let scroller = pane.el("box").unwrap();
+	pane
+		.app
+		.ui
+		.set_style(scroller, "height:200px;overflow-y:auto");
+	pane.sync();
+	let next = pane.el("next").unwrap();
+	let [first_copy, next_copy] = all(&pane, ".code-copy")[..] else {
+		panic!("one Copy per code block")
+	};
+	let boundary = pane.app.ui.offset_in(next, scroller)[1];
+	let viewport = pane.app.ui.rect(scroller).raw();
+	for (y, copy) in [(boundary / 2.0, first_copy), (boundary * 1.5, next_copy)] {
+		pane.app.ui.set_scroll(scroller, 0.0, y);
+		pane.sync();
+		pane.move_to(viewport.center());
+		let ui = &mut pane.app.ui;
+		let button = ui.rect(copy).raw();
+		let at = button.center();
+		assert!((viewport.y..viewport.y + button.h).contains(&at.y));
+		let hit = ui.hit_test(at.x, at.y).expect("a hit on Copy");
+		assert_eq!(ui.closest(hit, ".code-copy"), Some(copy));
+	}
+	assert!(pane.app.ui.rect(first_copy).raw().max().y <= viewport.y);
 }
 
 /// An `md` node's props shape its code blocks: `cwd` goes with the run it
