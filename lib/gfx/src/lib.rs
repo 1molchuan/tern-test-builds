@@ -820,7 +820,7 @@ fn gl_decides(
 /// warm) the whole time Tern runs, every frame copied over to the integrated
 /// GPU's display. When the discrete GPU drives a display too, it draws: every
 /// frame crossing back to it would be the slower path.
-#[cfg(any(not(any(target_os = "macos", wasm)), test))]
+#[cfg(any(target_os = "linux", windows, test))]
 fn hybrid(adapters: &[gpu::AdapterInfo], drives: impl Fn(&gpu::AdapterInfo) -> bool) -> bool {
 	let hardware = |info: &gpu::AdapterInfo| !is_software(info.kind, &info.name);
 	let drives_hardware = |info: &gpu::AdapterInfo| hardware(info) && drives(info);
@@ -1194,6 +1194,9 @@ fn order_for_choice(
 ) -> Vec<(usize, Reason)> {
 	let low_power = match choice {
 		GpuChoice::Integrated => true,
+		#[cfg(not(any(target_os = "linux", windows)))]
+		GpuChoice::Auto { .. } => false,
+		#[cfg(any(target_os = "linux", windows))]
 		GpuChoice::Auto { .. } => {
 			let hybrid = hybrid(adapters, |info| drives(policy, adapters, info));
 			if hybrid {

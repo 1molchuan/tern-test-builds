@@ -71,6 +71,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- On Windows and Linux hybrid laptops, Automatic now prefers the discrete GPU when it drives a display to avoid stuttering
 - On touch screens, tapping Latest right after flicking up through a chat or terminal kept scrolling up instead of going back to the newest output
 - **Sound** in screen tabs could crackle or cut out while either computer was busy, and at every pause when the other computer runs Windows
 - PLY models with 16-bit vertex colors, such as LAS scans converted with PDAL, showed their colors blown out, mostly to white
@@ -166,9 +167,6 @@ versions (`src/changelog.rs`).
 - A window plugin's `tern.timer` started from a key, command, palette or link handler did not fire until something else happened in the window
 - A plugin's document showed pictures as their alt text and `<img>` tags as text, and its pictures could not be opened large
 - On phones, a program listing models in a picker no longer loses its action buttons
-### Fixed
-
-- On Windows and Linux, a hybrid laptop whose discrete GPU drives a display could draw on the integrated GPU and stutter; Automatic now keeps the discrete GPU
 
 ## 1.0.1
 
