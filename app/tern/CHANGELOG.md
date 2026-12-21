@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Thai and Lao words with SARA AM (ำ, ຳ) in terminal output no longer clip the vowel or swallow the spaces after it.
+
 ## 1.0.1
 
 ### Breaking Changes
