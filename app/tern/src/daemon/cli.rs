@@ -1516,7 +1516,7 @@ fn record(args: &Args, dir: Option<&Path>, stop: bool) -> Result<ExitCode, Fail>
 	// Each answer is the control protocol's JSON: `ok`, else its `error`.
 	let ask = |line: &str| -> Result<serde_json::Value, Fail> {
 		let reply: serde_json::Value =
-			serde_json::from_str(&client.control(line)?).map_err(io::Error::other)?;
+			serde_json::from_str(&client.control(line, None)?).map_err(io::Error::other)?;
 		if reply["ok"] == true {
 			return Ok(reply);
 		}

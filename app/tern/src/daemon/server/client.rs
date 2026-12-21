@@ -542,6 +542,11 @@ impl Client {
 		self.view.can_resume(pane) && outbox_ready
 	}
 
+	/// Whether control relay requests can target this connection.
+	pub(super) fn takes_controls(&self) -> bool {
+		self.conn.ready && self.conn.kind == ClientKind::Window && self.offers.controls
+	}
+
 	/// What [`Request::Inspect`] and client events tell about it.
 	pub(super) fn info(&self, conn: u64) -> ClientInfo {
 		ClientInfo {
@@ -550,6 +555,7 @@ impl Client {
 			kind: self.conn.kind,
 			since: self.conn.since,
 			window: Some(self.key.window.clone()),
+			controls: self.takes_controls(),
 		}
 	}
 

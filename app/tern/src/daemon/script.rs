@@ -627,25 +627,33 @@ impl Script {
 
 	/// The keys of the windows on the daemon's machine, sorted: where a
 	/// relayed control line ([`Self::control`]) can find a window.
-	pub fn window_keys(&self) -> Vec<String> {
+	///
+	/// # Errors
+	/// When the daemon does not report which windows take control lines.
+	pub fn window_keys(&self) -> io::Result<Vec<String>> {
+		self
+			.client
+			.require_control_level(wire::CONTROL_WINDOWS_LEVEL)?;
 		let mut keys: Vec<String> = self
 			.clients
 			.iter()
-			.filter(|client| client.kind == ClientKind::Window)
+			.filter(|client| client.controls)
 			.filter_map(|client| client.window.clone())
 			.collect();
 		keys.sort_unstable();
 		keys.dedup();
-		keys
+		Ok(keys)
 	}
 
 	/// Runs the control-protocol command line `line` in the window showing
-	/// this script's window key, as `tern ctl` does; the window's reply line.
+	/// this script's window key, as `tern ctl` does, with at most `timeout`
+	/// to answer; the window's reply line.
 	///
 	/// # Errors
-	/// When the daemon refuses it or the connection drops.
-	pub fn control(&self, line: &str) -> io::Result<String> {
-		self.client.control(line)
+	/// When the daemon cannot relay the line, the time runs out, or the
+	/// connection drops.
+	pub fn control(&self, line: &str, timeout: Duration) -> io::Result<String> {
+		self.client.control(line, Some(timeout))
 	}
 
 	/// Has the daemon relay the open `request` (`open::Request` JSON) to a
@@ -3762,6 +3770,7 @@ mod tests {
 			identity: super::super::identity::Identity::local(),
 			kind,
 			since: 1,
+			controls: false,
 		}
 	}
 

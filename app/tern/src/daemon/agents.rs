@@ -9,44 +9,52 @@
 //! are `cx.agents:list()`'s, with the window's key added as `window`.
 
 use std::{
-	fmt::Write as _,
+	fmt::{self, Write as _},
 	io,
 	time::{Duration, Instant},
 };
 
 use serde_json::Value;
 use stencil_i18n::{Arg, tr};
+use stencil_window::grammar::quoted;
 
 use super::script::{Script, spell_window};
+use crate::plugins::cx::agents::WaitFacts;
 
 /// How long [`wait`] waits unless told, as `cx.agents:wait` does.
 pub const WAIT: Duration = Duration::from_secs(30);
 
+/// How long a list or transcript gives its window to answer.
+const READ_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// How often [`wait`] asks the window again.
 const WAIT_POLL: Duration = Duration::from_millis(250);
 
-/// Runs the world command `line` in `script`'s window; the reply's `field`.
-fn ask(script: &Script, line: &str, field: &str) -> io::Result<Value> {
-	let reply = script.control(line)?;
-	let mut value: Value = serde_json::from_str(&reply)
+/// Runs the world command `line` and returns its successful reply.
+fn ask(script: &Script, line: &str, timeout: Duration) -> io::Result<Value> {
+	let reply = script.control(line, timeout)?;
+	let value: Value = serde_json::from_str(&reply)
 		.map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
 	if value["ok"] != Value::Bool(true) {
 		return Err(io::Error::other(value["error"].as_str().unwrap_or(&reply).to_owned()));
 	}
-	Ok(value[field].take())
+	Ok(value)
 }
 
-/// `text` as one word of a world command: quoted, with `"`, `\` and a
-/// newline escaped.
-fn word(text: &str) -> String {
-	let escaped = text
-		.replace('\\', "\\\\")
-		.replace('"', "\\\"")
-		.replace('\n', "\\n");
-	format!("\"{escaped}\"")
+/// The window did not return the payload the command promised.
+fn invalid_reply() -> io::Error {
+	io::Error::new(io::ErrorKind::InvalidData, tr!("daemon.cli.agents_invalid_reply").into_owned())
 }
 
-/// `row` with the key of `script`'s window as its `window`.
+/// Takes the array of objects in the window's `field`.
+fn object_rows(mut reply: Value, field: &str) -> io::Result<Vec<Value>> {
+	match reply.get_mut(field).map(Value::take) {
+		Some(Value::Array(rows)) if rows.iter().all(Value::is_object) => Ok(rows),
+		_ => Err(invalid_reply()),
+	}
+}
+
+/// A validated object `row` with the key of `script`'s window as its `window`.
 fn keyed(script: &Script, mut row: Value) -> Value {
 	row["window"] = script.key().into();
 	row
@@ -57,19 +65,18 @@ fn keyed(script: &Script, mut row: Value) -> Value {
 /// # Errors
 /// When no window on this machine shows these sessions, or it cannot answer.
 pub fn list(script: &Script) -> io::Result<Vec<Value>> {
-	let Value::Array(rows) = ask(script, "agents list", "agents")? else {
-		return Ok(Vec::new());
-	};
+	let rows = object_rows(ask(script, "agents list", READ_TIMEOUT)?, "agents")?;
 	Ok(rows.into_iter().map(|row| keyed(script, row)).collect())
 }
 
 /// The agents of every window on `script`'s machine, window by window.
 ///
 /// # Errors
-/// When a window cannot answer; the error names its key.
+/// When the daemon does not report relay targets or a window cannot answer.
+/// A window's error names its key.
 pub fn everywhere(script: &Script) -> io::Result<Vec<Value>> {
 	let mut rows = Vec::new();
-	for key in script.window_keys() {
+	for key in script.window_keys()? {
 		let found = script
 			.in_window(&key)
 			.and_then(|window| list(&window))
@@ -94,59 +101,92 @@ pub fn everywhere(script: &Script) -> io::Result<Vec<Value>> {
 /// # Errors
 /// When `agent` names no agent there, or the window cannot answer.
 pub fn transcript(script: &Script, agent: &str, last: Option<u16>) -> io::Result<Vec<Value>> {
-	let mut line = format!("agents transcript {}", word(agent));
+	let mut line = format!("agents transcript {}", fmt::from_fn(|f| quoted(f, agent)));
 	if let Some(last) = last {
 		let _ = write!(line, " {last}");
 	}
-	match ask(script, &line, "messages")? {
-		Value::Array(messages) => Ok(messages),
-		_ => Ok(Vec::new()),
-	}
+	object_rows(ask(script, &line, READ_TIMEOUT)?, "messages")
 }
 
-/// `agent`'s row in `script`'s window.
-fn get(script: &Script, agent: &str) -> io::Result<Value> {
-	ask(script, &format!("agents get {}", word(agent)), "agent").map(|row| keyed(script, row))
+/// The agent's id, row and queued-turn facts from a successful `agents get`.
+fn wait_reply(mut reply: Value) -> io::Result<(i64, Value, WaitFacts<String>)> {
+	let row = reply
+		.get_mut("agent")
+		.map(Value::take)
+		.ok_or_else(invalid_reply)?;
+	let pane = row["pane"].as_i64().ok_or_else(invalid_reply)?;
+	if !matches!(row["state"].as_str(), Some("working" | "waiting_input" | "idle" | "exited")) {
+		return Err(invalid_reply());
+	}
+	let facts = reply
+		.get_mut("wait")
+		.map(Value::take)
+		.ok_or_else(invalid_reply)?;
+	let facts = serde_json::from_value(facts).map_err(|_| invalid_reply())?;
+	Ok((pane, row, facts))
 }
 
 /// Waits until `agent` is idle, at most `timeout`; its row then.
 ///
 /// The agent is found once: a title that changes while it works still
 /// names the block it named first.
+/// If its prompt was queued, an idle snapshot of the previous reply does
+/// not end the wait.
 ///
 /// # Errors
 /// When `agent` names no agent, it exits or could not take its prompt, the
 /// window cannot answer, or the time runs out ([`io::ErrorKind::TimedOut`]).
 pub fn wait(script: &Script, agent: &str, timeout: Duration) -> io::Result<Value> {
 	let start = Instant::now();
-	let mut row = get(script, agent)?;
-	let pane = row["pane"].to_string();
+	let timed_out = || {
+		io::Error::new(
+			io::ErrorKind::TimedOut,
+			tr!("daemon.cli.agents_wait_timed_out", agent = Arg::display(&agent)),
+		)
+	};
+	let remaining = || timeout.saturating_sub(start.elapsed());
+	let get = |line: &str| {
+		let budget = remaining();
+		if budget.is_zero() {
+			return Err(timed_out());
+		}
+		let reply = ask(script, line, budget);
+		if remaining().is_zero()
+			|| matches!(&reply, Err(error) if error.kind() == io::ErrorKind::TimedOut)
+		{
+			return Err(timed_out());
+		}
+		wait_reply(reply?)
+	};
+	let line = format!("agents get {}", fmt::from_fn(|f| quoted(f, agent)));
+	let (pane, mut row, mut facts) = get(&line)?;
+	let baseline = facts.baseline();
+	let line = format!("agents get \"{pane}\"");
 	loop {
+		if remaining().is_zero() {
+			return Err(timed_out());
+		}
 		if let Some(error) = row["delivery_error"].as_str() {
 			return Err(io::Error::other(error.to_owned()));
 		}
-		let state = row["state"].as_str().unwrap_or_default();
-		match state {
-			"idle" => return Ok(row),
-			"exited" => {
+		match row["state"].as_str() {
+			Some("idle") if facts.accepts_idle(&baseline, row["last_message"].is_string()) => {
+				return Ok(keyed(script, row));
+			},
+			Some("exited") => {
 				return Err(io::Error::other(tr!(
 					"cli.plugins_cx_agents.agent_exited_before_becoming_idle"
 				)));
 			},
 			_ => {},
 		}
-		if start.elapsed() >= timeout {
-			return Err(io::Error::new(
-				io::ErrorKind::TimedOut,
-				tr!(
-					"daemon.cli.agents_wait_timed_out",
-					agent = Arg::display(&agent),
-					state = Arg::display(&state),
-				),
-			));
+		std::thread::sleep(WAIT_POLL.min(remaining()));
+		let (found, next, next_facts) = get(&line)?;
+		if found != pane {
+			return Err(io::Error::other(tr!("cli.plugins_cx_agents.agent_is_gone").into_owned()));
 		}
-		std::thread::sleep(WAIT_POLL.min(timeout.saturating_sub(start.elapsed())));
-		row = get(script, &pane)?;
+		row = next;
+		facts = next_facts;
 	}
 }
 
@@ -186,4 +226,36 @@ pub fn transcript_text(messages: &[Value]) -> String {
 		);
 	}
 	out
+}
+
+#[cfg(test)]
+mod tests {
+	use serde_json::json;
+
+	use super::*;
+
+	#[test]
+	fn malformed_success_payloads_are_invalid_data_not_empty_or_agent_rows() {
+		for field in ["agents", "messages"] {
+			for reply in [
+				json!({ "ok": true }),
+				json!({ "ok": true, (field): {} }),
+				json!({ "ok": true, (field): [null] }),
+			] {
+				let error = object_rows(reply, field).expect_err("a missing or malformed array");
+				assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+			}
+		}
+		for reply in [
+			json!({ "ok": true }),
+			json!({ "ok": true, "agent": [] }),
+			json!({ "ok": true, "agent": "idle" }),
+			json!({ "ok": true, "agent": {"pane": 7, "state": "idle"} }),
+		] {
+			let error = wait_reply(reply)
+				.err()
+				.expect("a missing or malformed agent payload");
+			assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+		}
+	}
 }

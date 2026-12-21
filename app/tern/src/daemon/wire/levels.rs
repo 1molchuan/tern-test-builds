@@ -196,13 +196,17 @@ use super::*;
 /// out while a window below [`LINKS_LEVEL`] is attached.
 /// 89: [`Request::WidgetAction`]'s `value`, the value a plugin's widget
 /// card slider was let go at ([`WIDGET_SLIDER_LEVEL`]).
+/// 90: [`ClientInfo::controls`] in [`Inspect`] ([`CONTROL_WINDOWS_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 89;
+pub const VERSION: u32 = 90;
+
+/// The first level whose daemons report which clients take relayed controls.
+pub const CONTROL_WINDOWS_LEVEL: u32 = 90;
 
 /// The first level whose daemons hand [`Request::WidgetAction`]'s `value`
 /// to the plugin's host half; an older one drops it, so a window moves a

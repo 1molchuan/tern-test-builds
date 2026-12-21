@@ -75,3 +75,61 @@ fn agents_commands_answer_the_window_s_agents_and_their_conversations() {
 	let (missing, _) = session.control("agents transcript 999999");
 	assert!(missing.is_err(), "no block has that id: {missing:?}");
 }
+
+#[test]
+fn agents_transcript_returns_only_the_requested_tail_in_conversation_order() {
+	let shots = tempfile::tempdir().expect("a shots directory");
+	let mut session = session(shots.path());
+	run(&mut session, "ready");
+
+	let cards: Vec<_> = [
+		("omp.user", "check formatting"),
+		("omp.assistant", "formatted"),
+		("omp.user", "read the tests"),
+		("omp.assistant", "read"),
+		("omp.user", "run the tests"),
+		("omp.assistant", "all green"),
+	]
+	.into_iter()
+	.enumerate()
+	.map(|(ix, (role, text))| {
+		json!({
+			"id": format!("message-{ix}"), "k": "card", "p": { "role": role },
+			"c": [{ "id": format!("text-{ix}"), "k": "md", "p": { "text": text } }],
+		})
+	})
+	.collect();
+	let frames = [
+		json!({ "t": 0, "dir": "out", "verb": "q", "body": {
+			"q": "hello", "v": [1], "app": "omp", "features": ["send"],
+		} }),
+		json!({ "t": 0, "dir": "out", "verb": "o", "body": {
+			"id": "s:1", "mode": "inline", "title": "omp", "role": "omp.session",
+		} }),
+		json!({ "t": 1, "dir": "out", "verb": "f", "body": {
+			"sf": "s:1", "s": 1, "ops": [
+				["add", "main", "s:1", null, {"id": "main", "k": "col", "c": cards}],
+			],
+		} }),
+	];
+	let fixture = shots.path().join("conversation.jsonl");
+	let recording = frames.map(|frame| frame.to_string()).join("\n");
+	std::fs::write(&fixture, recording).expect("write the conversation recording");
+	run(&mut session, &format!("surface-play {:?}", fixture.display().to_string()));
+
+	let full = answer(&mut session, "agents transcript @focused");
+	assert_eq!(
+		full["messages"]
+			.as_array()
+			.expect("the full conversation")
+			.len(),
+		6
+	);
+	assert_eq!(
+		answer(&mut session, "agents transcript @focused 2"),
+		json!({ "messages": [
+			{ "role": "user", "text": "run the tests", "tools": [] },
+			{ "role": "assistant", "text": "all green", "tools": [] },
+		] })
+	);
+}

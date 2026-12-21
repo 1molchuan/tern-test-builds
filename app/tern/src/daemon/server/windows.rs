@@ -174,12 +174,7 @@ pub(super) fn control_window(
 	window: &str,
 	focused: Option<u64>,
 ) -> Option<u64> {
-	pick_window(clients, focused, |c| {
-		c.conn.ready
-			&& c.conn.kind == ClientKind::Window
-			&& c.offers.controls
-			&& c.key.window == window
-	})
+	pick_window(clients, focused, |c| c.takes_controls() && c.key.window == window)
 }
 
 /// The relay target among `clients` for which `qualifies`: `focused` when

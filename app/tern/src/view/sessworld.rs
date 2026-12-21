@@ -74,6 +74,7 @@ pub enum Sess {
 	#[op("agents list")]
 	Agents,
 	/// Answers one agent's row as `agent`.
+	/// Its `wait` facts let a control client tell old replies from new ones.
 	///
 	/// The agent is a block id as `tern ls` shows it, `@focused`, a title or
 	/// a program name. Fails when it names no agent.
@@ -159,7 +160,7 @@ impl Sess {
 			Self::Agents => Some(serde_json::json!({ "agents": agents::rows(app) })),
 			Self::Agent(agent) => {
 				let pane = agents::named(app, agent).ok()?;
-				Some(serde_json::json!({ "agent": agents::row(app, pane) }))
+				Some(agents::wait_row(app, pane))
 			},
 			Self::Transcript(agent, last) => {
 				let pane = agents::named(app, agent).ok()?;
