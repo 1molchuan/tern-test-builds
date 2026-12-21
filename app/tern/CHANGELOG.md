@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### omp & agent chats
+
+- **Fold finished work** (Settings › Agents › Chat, off by default): finished work shows only its "Worked for …" heading and tool icons; click the heading to list the steps
+
 ### Changed
 
 - Tern uses less memory, especially in idle windows, long lists and text-heavy views, and lays out text and lists faster
@@ -115,10 +121,6 @@ versions (`src/changelog.rs`).
 #### Tabs
 
 - Double-click a tab in the tab bar, Rail or vertical tab list to rename it
-
-#### omp & agent chats
-
-- **Fold finished work** (Settings › Agents › Chat, off by default): finished work shows only its "Worked for …" heading and tool icons; click the heading to list the steps
 
 #### Windows
 
