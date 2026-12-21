@@ -95,7 +95,7 @@ versions (`src/changelog.rs`).
 - A plugin's document showed pictures as their alt text and `<img>` tags as text, and its pictures could not be opened large
 ### Added
 
-- Typst (.typ) files start an installed tinymist language server or a configured override in Settings › Files & Editor › Language Servers
+- Typst (.typ) files start the tinymist language server from PATH or Zed's Typst extension, and servers other Zed extensions downloaded are found too
 
 ## 1.0.1
 
