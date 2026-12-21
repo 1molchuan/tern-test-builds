@@ -36,32 +36,39 @@ use crate::session::hosts::{self, HostId};
 /// Windows host's pane): split at `\` and `/`, written with `\`.
 pub fn resolve(into: &mut PathBuf, path: &str, cwd: &Path, home: &Path) {
 	into.as_mut_os_string().clear();
-	if path != "~"
-		&& !path.starts_with("~/")
-		&& let Some(native) = resolve_windows(path, cwd)
-	{
+	if path == "~" {
+		into.as_mut_os_string().push(home);
+		return;
+	}
+	let (path, base) = path
+		.strip_prefix("~/")
+		.map_or((path, cwd), |rest| (rest, home));
+	if let Some(native) = resolve_windows(path, base) {
 		into.as_mut_os_string().push(native);
 		return;
 	}
-	let rest = if path == "~" {
-		into.push(home);
-		""
-	} else if let Some(rest) = path.strip_prefix("~/") {
-		into.push(home);
-		rest
+	// Windows treats `/home` as drive-relative and `PathBuf::push` inserts
+	// backslashes. Keep the host's spelling in the link and its lookup key.
+	into.as_mut_os_string().push(if path.starts_with('/') {
+		Path::new("/")
 	} else {
-		if Path::new(path).is_relative() {
-			into.push(cwd);
-		}
-		path
-	};
-	for part in Path::new(rest).components() {
+		base
+	});
+	for part in path.split('/') {
 		match part {
-			Component::CurDir => {},
-			Component::ParentDir => up(into),
-			other => into.push(other),
+			"" | "." => {},
+			".." => up(into),
+			name => push_posix(into, Path::new(name)),
 		}
 	}
+}
+
+fn push_posix(into: &mut PathBuf, path: &Path) {
+	let text = into.as_mut_os_string();
+	if !text.is_empty() && !text.as_encoded_bytes().ends_with(b"/") {
+		text.push("/");
+	}
+	text.push(path);
 }
 
 /// [`resolve`] for a Windows path, or a relative path under a Windows `cwd`;
@@ -258,13 +265,38 @@ pub fn wsl_server(server: &str) -> bool {
 /// `path` under directory `dir` when relative.
 ///
 /// A Windows path rooted at a drive or a server ([`windows_absolute`])
-/// stays whole on any machine: a remote Windows host's path, which
-/// [`Path::join`] on a Mac would put under `dir`.
+/// stays whole on any machine. A POSIX root or an unexpanded remote home
+/// keeps `/` even on Windows, before the path reaches the file service.
 pub fn join(dir: &Path, path: &Path) -> PathBuf {
-	match path.to_str().and_then(windows_absolute) {
-		Some(windows) => PathBuf::from(windows),
-		None => dir.join(path),
+	if let Some(windows) = path.to_str().and_then(windows_absolute) {
+		return PathBuf::from(windows);
 	}
+	if dir.to_str().and_then(windows_absolute).is_some() {
+		#[cfg(not(windows))]
+		if let Some(native) = path.to_str().and_then(|p| resolve_windows(p, dir)) {
+			return PathBuf::from(native);
+		}
+		return dir.join(path);
+	}
+	if path.has_root() {
+		return path.to_path_buf();
+	}
+	let mut out = dir.to_path_buf();
+	if !path.is_empty() {
+		push_posix(&mut out, path);
+	}
+	out
+}
+
+/// A sibling of `path`, using the separators of the host that owns it.
+pub fn with_file_name(path: &Path, name: &str) -> PathBuf {
+	let parent = path
+		.to_str()
+		.and_then(windows_split)
+		.map(|(dir, _)| Path::new(dir))
+		.or_else(|| path.parent())
+		.unwrap_or(path);
+	join(parent, Path::new(name))
 }
 
 /// Local file trees run in the window, bypassing the daemon's translation
@@ -466,7 +498,7 @@ pub fn up(into: &mut PathBuf) {
 			into.pop();
 		},
 		Some(Component::RootDir | Component::Prefix(_)) => {},
-		_ => into.push(".."),
+		_ => push_posix(into, Path::new("..")),
 	}
 }
 
@@ -688,6 +720,29 @@ mod tests {
 		// This machine's home is a real directory.
 		resolve(&mut out, "~/../file", cwd, home);
 		assert_eq!(out, Path::new("/home/file"));
+	}
+
+	#[test]
+	fn remote_paths_keep_the_hosts_spelling_before_serialization() {
+		let cwd = Path::new("/home/me/project");
+		let home = Path::new("~");
+		let mut out = PathBuf::new();
+		for (written, expected) in [
+			("/etc/hosts", "/etc/hosts"),
+			("src/../lib/main.rs", "/home/me/project/lib/main.rs"),
+			("~/src/../../file", "~/../file"),
+			("../../../..", "/"),
+		] {
+			resolve_in(&mut out, 7, written, cwd, home);
+			assert_eq!(out.as_os_str(), expected);
+		}
+		let file = join(cwd, Path::new("src/main.rs"));
+		assert_eq!(file.as_os_str(), "/home/me/project/src/main.rs");
+		assert_eq!(with_file_name(&file, "lib.rs").as_os_str(), "/home/me/project/src/lib.rs");
+		assert_eq!(join(home, Path::new("src")).as_os_str(), "~/src");
+		assert_eq!(join(cwd, Path::new("/tmp/a")).as_os_str(), "/tmp/a");
+		assert_eq!(with_file_name(Path::new(r"C:\repo\a"), "b").as_os_str(), r"C:\repo\b");
+		assert_eq!(with_file_name(Path::new(r"\\box\share\a"), "b").as_os_str(), r"\\box\share\b");
 	}
 
 	#[test]

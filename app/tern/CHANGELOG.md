@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Windows
+
+- Terminal links, Files and Git could open the wrong path or miss a file on a Linux or macOS host
+
 ## 1.0.1
 
 ### Breaking Changes

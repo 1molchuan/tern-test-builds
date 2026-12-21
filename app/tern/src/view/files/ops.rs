@@ -377,7 +377,7 @@ fn problem(app: &Tern) -> Option<String> {
 				return Some(e.to_string());
 			}
 			let old = from.file_name().map_or_default(|n| n.to_string_lossy());
-			let to = from.with_file_name(name);
+			let to = crate::pathlink::with_file_name(from, name);
 			(!old.eq_ignore_ascii_case(name) && taken(&to)).then(|| {
 				stencil_i18n::tr!(
 					"files_carly.files_ops.name_already_exists",
@@ -391,7 +391,7 @@ fn problem(app: &Tern) -> Option<String> {
 					return Some(e.to_string());
 				}
 			}
-			taken(&parent.join(name)).then(|| {
+			taken(&crate::pathlink::join(parent, Path::new(name))).then(|| {
 				stencil_i18n::tr!(
 					"files_carly.files_ops.name_already_exists",
 					name = stencil_i18n::Arg::display(&name)
@@ -438,7 +438,7 @@ fn commit(app: &mut Tern) {
 				.file_name()
 				.map_or_default(|n| n.to_string_lossy().into_owned());
 			if old != name {
-				let to = from.with_file_name(&name);
+				let to = crate::pathlink::with_file_name(&from, &name);
 				filetree::run_op(
 					&mut app.session,
 					Op::Rename { from, to },
@@ -452,7 +452,7 @@ fn commit(app: &mut Tern) {
 			}
 		},
 		Edit::New { parent, dir } => {
-			let path = parent.join(&name);
+			let path = crate::pathlink::join(&parent, Path::new(&name));
 			let what = if dir { "folder" } else { "file" };
 			filetree::run_op(
 				&mut app.session,
@@ -760,7 +760,8 @@ pub fn paste_copied(app: &mut Tern, into: PathBuf) {
 /// Copies `items` into `into`; a single copy whose name was taken (the
 /// engine suffixes it) opens rename.
 fn copy_into(app: &mut Tern, items: Vec<PathBuf>, into: PathBuf) {
-	let rename = matches!(items.as_slice(), [one] if one.parent() == Some(into.as_path()) || exists(app, &into.join(one.file_name().unwrap_or_default())));
+	let rename = matches!(items.as_slice(), [one] if one.parent() == Some(into.as_path())
+		|| exists(app, &crate::pathlink::join(&into, Path::new(one.file_name().unwrap_or_default()))));
 	let label = stencil_i18n::tr!("files_carly.files_ops.copied_items", items = count_label(&items));
 	filetree::run_op(&mut app.session, Op::Copy { items, into }, label, false, rename);
 	super::sync(app);

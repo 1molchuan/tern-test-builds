@@ -815,7 +815,7 @@ fn edits_prompt(what: &str, comments: &[reviews::Comment], root: &Place, cwd: &P
 		 what you changed.\n"
 	);
 	for (i, c) in comments.iter().enumerate() {
-		let path = root.root.join(&c.path);
+		let path = stencil_files::proto::join(&root.root, c.path.as_bytes());
 		let path = shown(&path, root.host, root.host, cwd);
 		let _ = write!(out, "\n{}. {} ", i + 1, path.display());
 		if let Some(l) = &c.lines {
