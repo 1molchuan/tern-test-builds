@@ -31,6 +31,8 @@ struct Props {
 	peer:   u32,
 	headed: bool,
 	locale: u64,
+	/// Its second line is its agent's activity, which its label speaks.
+	speaks: bool,
 }
 
 /// The last projection on this particular button, not its position in the
@@ -157,8 +159,16 @@ pub(super) fn mount(doc: &mut Document, parent: NodeId, tab: u64, list: List) ->
 
 pub(super) enum Content<'a> {
 	/// `headed`: its panes' headers name them ([`tabbar::TabRow::headed`]),
-	/// so the title shows only to the screen reader.
-	Bar { faces: &'a [Card], sub: &'a str, post: bool, peer: u32, headed: bool },
+	/// so the title shows only to the screen reader. `activity`: `sub` is
+	/// its agent's activity ([`tabbar::TabRow::activity`]).
+	Bar {
+		faces:    &'a [Card],
+		sub:      &'a str,
+		activity: bool,
+		post:     bool,
+		peer:     u32,
+		headed:   bool,
+	},
 	/// `activity`: what the tab's agent says it is doing, a second line
 	/// under the title (empty: none; [`Settings::tab_activity`](crate::settings::Settings)).
 	Vertical { hits: &'a [usize], activity: &'a str },
@@ -181,11 +191,13 @@ pub(super) struct Row<'a> {
 /// Updates a mounted button, returning whether its projection changed.
 pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) -> bool {
 	let (tab, nth) = (row.tab, row.nth);
-	let (bar, faces, sub, post, peer, headed, hits) = match row.content {
-		Content::Bar { faces, sub, post, peer, headed } => {
-			(true, faces, sub, post, peer, headed, &[][..])
+	let (bar, faces, sub, speaks, post, peer, headed, hits) = match row.content {
+		Content::Bar { faces, sub, activity, post, peer, headed } => {
+			(true, faces, sub, activity, post, peer, headed, &[][..])
 		},
-		Content::Vertical { hits, activity } => (false, &[][..], activity, false, 0, false, hits),
+		Content::Vertical { hits, activity } => {
+			(false, &[][..], activity, !activity.is_empty(), false, 0, false, hits)
+		},
 	};
 	let props = Props {
 		tab,
@@ -200,6 +212,7 @@ pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) -> bool {
 		peer,
 		headed,
 		locale: stencil_i18n::revision(),
+		speaks,
 	};
 	let map = keymap::current();
 	let last = doc.state_mut::<Target>(root).expect("mounted tab");
@@ -233,7 +246,7 @@ pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) -> bool {
 		format!("{}{}{}", row.title, deck::spoken(cards), tabbar::spoken_limits(limited.as_deref()));
 	// The label replaces the row's text for a screen reader, so it carries the
 	// activity line.
-	if !bar && !sub.is_empty() {
+	if speaks {
 		spoken.push_str(", ");
 		spoken.push_str(sub);
 	}
@@ -360,7 +373,14 @@ mod tests {
 				on: true,
 				picked: false,
 				nth: Some(0),
-				content: Content::Bar { faces, sub: "", post: false, peer: 0, headed: false },
+				content: Content::Bar {
+					faces,
+					sub: "",
+					activity: false,
+					post: false,
+					peer: 0,
+					headed: false,
+				},
 			})
 		};
 		assert!(paint(&mut doc, &deck, &faces));

@@ -1249,19 +1249,12 @@ impl Pane {
 	}
 
 	/// What its program says it is doing while [mid-work](Self::working):
-	/// its current status record's message, else that record's title (a
-	/// background job's child record carries only a title).
+	/// its current status record's text ([`crate::attention::record_text`]).
 	pub fn activity(&self) -> Option<&str> {
 		if !self.working() {
 			return None;
 		}
-		let record = self.status()?;
-		record
-			.msg
-			.as_deref()
-			.or(record.title.as_deref())
-			.map(str::trim)
-			.filter(|text| !text.is_empty())
+		crate::attention::record_text(self.status()?)
 	}
 
 	/// Whether it works: while the running command reports its status (omp

@@ -1076,7 +1076,7 @@ pub fn toggle(app: &mut Tern) {
 }
 
 #[cfg(all(test, native))]
-mod tests {
+pub(in crate::view) mod tests {
 	use std::path::PathBuf;
 
 	use super::*;
@@ -1147,6 +1147,11 @@ mod tests {
 	/// The focused pane's terminal now holds `output` as its program wrote it.
 	fn print(app: &mut Tern, output: &[u8]) {
 		let id = app.session.focus_id().expect("a pane");
+		print_to(app, id, output);
+	}
+
+	/// Pane `id`'s terminal now holds `output` as its program wrote it.
+	pub(in crate::view) fn print_to(app: &mut Tern, id: u64, output: &[u8]) {
 		let mut screen = stencil_term::Screen::new(80, 24);
 		screen.feed(output);
 		let inbox = stencil_term::Inbox::new();
@@ -1156,8 +1161,25 @@ mod tests {
 		app.render();
 	}
 
+	/// The tab bar's tab's second line and its label.
+	fn bar_tab(app: &Tern) -> (String, String) {
+		let [(_, tab)] = super::super::tabbar::tab_nodes(app)[..] else {
+			panic!("one tab in the bar")
+		};
+		let [sub] = app.ui.query_all_in(tab, ".sub").expect("parses")[..] else {
+			panic!("one second line")
+		};
+		let label = app
+			.ui
+			.attr(tab, "aria-label")
+			.and_then(|v| v.text().map(|t| t.into_owned()))
+			.unwrap_or_default();
+		(app.ui.text_content(sub), label)
+	}
+
 	/// With the setting on, an agent's side tab says under its name what it
-	/// reports doing while it works or waits on you (its row and its label);
+	/// reports doing while it works or waits on you (its row and its label),
+	/// and so does its Rail tab, but not a pill, which has no second line;
 	/// off, or once the agent finishes, the row keeps its one line.
 	#[test]
 	fn an_agent_tab_says_what_it_is_doing_while_it_works_when_set() {
@@ -1189,6 +1211,27 @@ mod tests {
 		// "Allow edit?"
 		print(&mut app, b"\x1b]7501;state=blocked:kind=permission:app=omp:msg=QWxsb3cgZWRpdD8=\x07");
 		assert_eq!(activity_lines(&app), ["Allow edit?"]);
+
+		app.session.settings.tabs = TabOrientation::Horizontal;
+		app.session.settings.layout = Layout::Rail;
+		app.render();
+		let (sub, label) = bar_tab(&app);
+		assert_eq!(sub, "Allow edit?");
+		assert!(label.ends_with(", Allow edit?"), "{label:?}");
+		app.session.settings.layout = Layout::Float;
+		app.render();
+		let (sub, label) = bar_tab(&app);
+		assert_ne!(sub, "Allow edit?", "a pill keeps its own line");
+		assert!(!label.contains("Allow edit?"), "{label:?}");
+		app.session.settings.tabs = TabOrientation::Vertical;
+
+		// A background job's child record, reporting only its title
+		// ("Build the docs"), over a root record that says nothing.
+		print(
+			&mut app,
+			b"\x1b]7501;state=working:app=omp\x07\x1b]7501;id=jobs/1:state=working:title=QnVpbGQgdGhlIGRvY3M=\x07",
+		);
+		assert_eq!(activity_lines(&app), ["Build the docs"]);
 
 		print(&mut app, b"\x1b]7501;state=done:app=omp:msg=RG9uZQ==\x07");
 		assert!(activity_lines(&app).is_empty(), "a finished agent is not doing anything");
