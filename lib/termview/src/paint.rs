@@ -32,7 +32,7 @@ use stencil_kit::caret::CaretShape;
 use stencil_math::Vec2;
 use stencil_term::{Attrs, Color, ExtraCursorColor, PLACEHOLDER_CHAR, Palette, Run, Underline};
 use stencil_ui::{
-	ComputedStyle, PaintCx, Painted,
+	ComputedStyle, NodeId, PaintCx, Painted,
 	color::{Rgb8, Rgba},
 	css::{Property as P, Value},
 	gfx,
@@ -43,10 +43,12 @@ use stencil_ui::{
 };
 
 use crate::{
-	Metrics, THIN, blocks, boxdraw, branch,
+	Cells, Metrics, THIN, blocks, boxdraw, branch,
 	contrast::selection_tint,
 	images::Picture,
-	look::{Back, Inks, Look, Tone, cell_starts, cell_text, char_cols, joins, look, run_at},
+	look::{
+		Back, Inks, Look, Tone, cell_starts, cell_text, char_cols, in_word, joins, look, run_at,
+	},
 	powerline,
 	shape::{self, Plates},
 };
@@ -343,6 +345,12 @@ impl Shaped {
 		ox + f32::from(self.cols.start) * m.w
 	}
 
+	/// Whether its ink may lie in column `col`: one of its text's, or the blank
+	/// after them.
+	fn reaches(&self, col: u16) -> bool {
+		(self.cols.start..=self.cols.end).contains(&col)
+	}
+
 	/// Whether the glyphs of the cell at byte `cluster` of its text are drawn:
 	/// not those of another run's cells, nor of one drawn as a sprite.
 	fn draws(&self, cluster: u32) -> bool {
@@ -481,20 +489,64 @@ impl Sprite {
 	}
 }
 
-/// A covering cursor's element content: the sprite under the cursor
-/// ([`Sprite::covered`]), if any, over the element's content box, as the
-/// cells draw it but in the cursor's ink (the element's `color`), where the
-/// element's text would draw the font's glyph.
-pub struct CursorSprite(pub Option<Sprite>);
+/// A covering cursor's element content: what the cells draw under it, over the
+/// element's content box and in the cursor's ink (the element's `color`),
+/// where its text would not show that.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Covered {
+	/// Nothing: its text shows the character.
+	#[default]
+	Text,
+	/// The sprite of a character the font draws otherwise or not at all
+	/// ([`Sprite::covered`]).
+	Sprite(Sprite),
+	/// What lies there of a word whose letters [`join`], which its cells don't
+	/// part.
+	Word {
+		/// The element whose [`Cells`] draw the word.
+		cells: NodeId,
+		/// Its row among theirs.
+		row:   usize,
+		/// The column the cursor covers.
+		col:   u16,
+	},
+}
 
-impl Painted for CursorSprite {
+impl Painted for Covered {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let Some(sprite) = self.0 else {
-			return;
-		};
 		let ink = cx.style.color(P::Color);
 		let (rect, scale) = (cx.content.raw(), cx.scale);
-		sprite.draw(cx, rect, scale, ink);
+		match *self {
+			Self::Text => {},
+			Self::Sprite(sprite) => sprite.draw(cx, rect, scale, ink),
+			Self::Word { cells, row, col } => {
+				let doc = cx.doc;
+				let Some(mut cells) = doc.painted_mut::<Cells>(cells) else {
+					return;
+				};
+				let Cells { frame, snapped, .. } = &mut *cells;
+				let shapes = frame.rows.get_mut(row).and_then(|row| row.shaped.as_mut());
+				let (Some(shapes), Some(m)) = (shapes, frame.metrics) else {
+					return;
+				};
+				// Moved as the cells' box was, not as this element's own, which
+				// may round to the other side of a device pixel.
+				let at = cx.origin + *snapped;
+				let mask = GlyphMask::new(font_smoothing(cx.style), ink.to_rgba8().rgb());
+				let radii = cx.radii();
+				cx.scene.push_clip(rect, radii);
+				for shaped in shapes.iter_mut().filter(|shaped| shaped.reaches(col)) {
+					let Some(line) = shaped.para.lines.first() else {
+						continue;
+					};
+					let left = shaped.left(at.x - f32::from(col) * m.w, m);
+					let from = (left, at.y + line.baseline);
+					shaped.place(cx.fonts, from, mask, text_snap(cx.style), scale);
+					cx.scene.glyphs(&shaped.glyphs, &gfx::Paint::Solid(ink));
+				}
+				cx.scene.pop_clip();
+			},
+		}
 	}
 }
 
@@ -1039,6 +1091,15 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 			let rect = shape.of(cell, THIN);
 			cx.scene
 				.fill(rect, shape.radii(rect), &gfx::Paint::Solid(fill));
+			// In a word whose letters join, what lies under the cursor.
+			if shape.covers() && in_word(runs, col) {
+				cx.scene.push_clip(rect, shape.radii(rect));
+				for shaped in shapes.iter().filter(|shaped| shaped.reaches(col)) {
+					cx.scene.glyphs(&shaped.glyphs, &gfx::Paint::Solid(ink));
+				}
+				cx.scene.pop_clip();
+				continue;
+			}
 			let Some((_, shaped)) = under_cursor.filter(|_| shape.covers()) else {
 				continue;
 			};

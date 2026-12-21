@@ -1657,6 +1657,12 @@ impl Strip {
 		cols
 	}
 
+	/// An input method composes `text` at the cursor.
+	fn compose(&mut self, text: &str) {
+		let preedit = stencil_ui::InputEvent::Preedit { text: text.to_owned(), cursor: None };
+		self.doc.handle_input(preedit);
+	}
+
 	/// Where the second row shows ink (light) and where paper (dark), by
 	/// device pixel; `None` between the two. In the cells `inverse` it is the
 	/// other way round, and `None` along their edges.
@@ -1734,4 +1740,39 @@ fn letters_a_program_gives_two_columns_each_stay_apart() {
 	let apart = strip.shapes(0..0);
 	strip.print("\x1b]66;w=2;क\x07\x1b]66;w=2;म\x07");
 	assert!(!differ(&apart, &strip.shapes(0..0)));
+}
+
+#[test]
+fn a_covering_cursor_shows_the_ink_of_the_word_under_it() {
+	// The row starts on a whole device pixel at one scale, on half of one at
+	// the other.
+	for scale in [2.0, 1.25] {
+		let Some(mut strip) = Strip::new(scale) else {
+			return;
+		};
+		for word in WORDS {
+			let cols = strip.print(word);
+			let plain = strip.shapes(0..0);
+			// On each of its cells and on the blank after it.
+			for col in 0..=cols {
+				let at = col + 1;
+				let own = format!("\x1b[{at}G\x1b[?25h");
+				let extra = format!("\x1b[>1;2:2:{at} q");
+				for cursor in [own, extra] {
+					strip.print(word);
+					strip.feed(&cursor);
+					let shapes = strip.shapes(col..at);
+					assert!(!differ(&plain, &shapes), "{word} at {scale}: {cursor:?}");
+				}
+			}
+			// On the blank after it as an input method composes it.
+			strip.feed("\x1bc\n\x1b[?25l");
+			strip.compose(word);
+			let plain = strip.shapes(0..0);
+			strip.feed("\x1b[?25h");
+			let shapes = strip.shapes(cols..cols + 1);
+			assert!(!differ(&plain, &shapes), "{word} at {scale}: composed");
+			strip.compose("");
+		}
+	}
 }

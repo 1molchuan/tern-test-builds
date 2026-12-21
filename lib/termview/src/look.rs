@@ -316,6 +316,15 @@ pub fn cell_text(runs: &[Run], col: u16) -> (&str, u16) {
 	(&run.text[from..start(cell + 1).unwrap_or(run.text.len())], w)
 }
 
+/// Whether the ink of a word whose letters join ([`joins`]) may lie in the
+/// cell at column `col` of a row's `runs`: one of its cells or the blank after
+/// it.
+pub fn in_word(runs: &[Run], col: u16) -> bool {
+	let (cell, _) = cell_text(runs, col);
+	cell.starts_with(joins)
+		|| cell.trim().is_empty() && col > 0 && cell_text(runs, col - 1).0.starts_with(joins)
+}
+
 #[cfg(test)]
 mod tests {
 	use stencil_term::{Marker, Screen};
