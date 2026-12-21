@@ -13,27 +13,52 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Breaking Changes
+
+- `tern ls` lists each session's parked blocks, file blocks included, under the session (`parked` in `--json`) instead of as blocks in no tab (`detached`)
+
+#### omp & agent chats
+
+- A custom agent id of `vibe` no longer loads (it is the built-in Mistral Vibe's); rename it in Settings › Agents › Custom agents before upgrading
+
 ### Added
 
-#### Plugins
+- **Focus follows mouse**: moving the mouse over a pane can focus the pane without a click (Settings › General › Focus follows mouse)
+- **Rendered Markdown diffs**: the eye button in a Markdown file's diff renders it, removed words struck through beside the added ones, or both versions side by side
+- Typst (.typ) files start the tinymist language server from PATH or Zed's Typst extension, and servers other Zed extensions downloaded are found too
+- C++20/23 module files (`.cppm`, `.ixx`, `.mxx`, `.ccm`, `.cxxm`) now get C++ syntax highlighting, comment toggling, and `clangd` language server support
+- Ask about your agents from a shell: `tern agents` lists them with their state and model (`--json` adds each one's last message), `tern agents transcript` prints a conversation and `tern agents wait` waits until an agent is idle
+- `tern park BLOCK` and `tern unpark BLOCK [SESSION] [--no-focus]` park a block from a shell, as Park pane does, and bring it back in a tab of its own
+- Settings › Files & Editor chooses which math delimiters typed in notes and Markdown files become formulas: `$…$`, `\(…\)` and `\[…\]` beside `$$…$$`, standalone display blocks, or none
 
-- `cx.session:layout` leaves and floats name each pane's `kind`, so a plugin walking a tab needs no `cx.session:pane` call per pane
-- Plugins can set a split's exact share in any tab with `cx.layout:set_ratio`, using the split ids `cx.session:layout` now reports
-- Plugins can set a split's exact share in any tab with `cx.layout:set_ratio`, using the split ids `cx.session:layout` now reports
-- The `split_resized` event tells plugins when the user moves a tab's splits (dragging a divider, a resize chord or Even out splits), and `zoom_changed` when a tab's zoom turns on or off
-- Diffs in plugin views can make their lines clickable: a click tells the plugin which side and line numbers it landed on
-- Plugin commands can belong to one of the plugin's blocks: their keys work only there and can be changed in Settings › Keyboard, single keys like `j` included
-- **Plugin tests**: `tern plugin test DIR` runs the scenarios in a package's `tests` folder in a headless Tern, apart from your installed plugins and their data
-- Plugin windows can ask language servers for definitions, references and hover text, with the new `lsp` permission in Settings › Plugins
 #### omp & agent chats
 
 - **Fold finished work** (Settings › Agents › Chat, off by default): finished work shows only its "Worked for …" heading and tool icons; click the heading to list the steps
-- **Focus follows mouse**: moving the mouse over a pane can focus the pane without a click (Settings › General › Focus follows mouse)
+- **Mistral Vibe**: the `vibe` CLI is now a built-in agent — typing it in a Tern shell opens Tern's chat over ACP (via the `vibe-acp` it installs), and it appears in Settings › Agents and the palette's agent picker
+- Drop or paste audio, video, and PDF files into agent chats to send them as attachments or links, depending on what the agent supports
+
+#### Tabs
+
+- **Agent activity in tabs**: side tabs and Rail can say under a tab's name what its agent reports doing while it works or waits on you (Settings › Appearance › Show agent activity in tabs)
+
+#### Plugins
+
+- **Plugin tests**: `tern plugin test DIR` runs the scenarios in a package's `tests` folder in a headless Tern, apart from your installed plugins and their data
+- **Floating panels and host tools for plugins**: window plugins can float a persistent panel over panes (`overlay.panel`) and call Carly's host tools (`tern.tools`) once approved in Settings › Plugins
+- `cx.session:layout` leaves and floats name each pane's `kind`, so a plugin walking a tab needs no `cx.session:pane` call per pane
+- Plugins can set a split's exact share in any tab with `cx.layout:set_ratio`, using the split ids `cx.session:layout` now reports
+- The `split_resized` event tells plugins when the user moves a tab's splits (dragging a divider, a resize chord or Even out splits), and `zoom_changed` when a tab's zoom turns on or off
+- `cx.agents:list()` names each omp agent's session file as `omp_session_file`, the one `tern inspect --json` lists
+- Diffs in plugin views can make their lines clickable: a click tells the plugin which side and line numbers it landed on
+- Plugin commands can belong to one of the plugin's blocks: their keys work only there and can be changed in Settings › Keyboard, single keys like `j` included
+- Phone pickers can let you select a row to inspect it before applying your choice with a separate button
+- Plugin windows can ask language servers for definitions, references and hover text, with the new `lsp` permission in Settings › Plugins
 
 ### Changed
 
 - Tern uses less memory, especially in idle windows, long lists and text-heavy views, and lays out text and lists faster
-- Language servers stay running for 60 seconds after the last file or plugin query closes, so you can reopen or query without a restart (Settings › Files & Editor › Idle timeout)
+- Language servers stay running for 60 seconds after the last file or plugin query closes, so you can reopen or query without a restart (Settings › Files & Editor › Language Servers (LSP) › Idle timeout)
+- Copy stays in reach as you scroll through long code blocks, and right-clicking Markdown highlights the block Copy will put on the clipboard
 
 ### Fixed
 
@@ -111,47 +136,7 @@ versions (`src/changelog.rs`).
 - Files › Open With shows a plugin opener's own icon instead of a puzzle piece
 - A window plugin's `tern.timer` started from a key, command, palette or link handler did not fire until something else happened in the window
 - A plugin's document showed pictures as their alt text and `<img>` tags as text, and its pictures could not be opened large
-### Added
-
-- Typst (.typ) files start the tinymist language server from PATH or Zed's Typst extension, and servers other Zed extensions downloaded are found too
-### Added
-
-- C++20/23 module files (`.cppm`, `.ixx`, `.mxx`, `.ccm`, `.cxxm`) now get C++ syntax highlighting, comment toggling, and `clangd` language server support
-- `cx.agents:list()` names each omp agent's session file as `omp_session_file`, the one `tern inspect --json` lists
-- Phone pickers can let you select a row to inspect it before applying your choice with a separate button
-
-### Fixed
-
-#### Plugins
-
 - On phones, a program listing models in a picker no longer loses its action buttons
-- Ask about your agents from a shell: `tern agents` lists them with their state and model (`--json` adds each one's last message), `tern agents transcript` prints a conversation and `tern agents wait` waits until an agent is idle
-### Breaking Changes
-
-- `tern ls` lists each session's parked blocks, file blocks included, under the session (`parked` in `--json`) instead of as blocks in no tab (`detached`)
-- `tern park BLOCK` and `tern unpark BLOCK [SESSION] [--no-focus]` park a block from a shell, as Park pane does, and bring it back in a tab of its own
-#### Tabs
-
-- **Agent activity in tabs**: side tabs and Rail can say under a tab's name what its agent reports doing while it works or waits on you (Settings › Appearance › Show agent activity in tabs)
-- Markdown files and notes automatically convert math delimiters while typing: `$$…$$` by default, with `$…$`, `\(…\)`, `\[…\]` and standalone display math opt-in under Settings › Files & Editor. Automatic conversion can be turned off there too.
-- Settings › Files & Editor chooses which math delimiters typed in notes and Markdown files become formulas: `$…$`, `\(…\)` and `\[…\]` beside `$$…$$`, standalone display blocks, or none
-- **Rendered Markdown diffs**: the eye button in a Markdown file's diff renders it, removed words struck through beside the added ones, or both versions side by side
-#### omp & agent chats
-
-- Drop or paste audio, video, and PDF files into agent chats to send them as attachments or links, depending on what the agent supports
-### Breaking Changes
-
-#### omp & agent chats
-
-- A custom agent id of `vibe` no longer loads (it is the built-in Mistral Vibe's); rename it in Settings › Agents › Custom agents before upgrading
-
-### Added
-
-#### omp & agent chats
-
-- **Mistral Vibe**: the `vibe` CLI is now a built-in agent — typing it in a Tern shell opens Tern's chat over ACP (via the `vibe-acp` it installs), and it appears in Settings › Agents and the palette's agent picker
-- **Floating overlay panels & host tools for plugins**: window plugins can now mount persistent floating panels over panes (`overlay.panel`) without trapping background input, and invoke Tern's built-in host tools and workspace context (`tern.tools`) behind Settings › Plugins capability approvals (`tools` / `tools.write`)
-- **Floating panels and host tools for plugins**: window plugins can float a persistent panel over panes (`overlay.panel`) and call Carly's host tools (`tern.tools`) once approved in Settings › Plugins
 
 ## 1.0.1
 
@@ -192,7 +177,6 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
-- Copy stays in reach as you scroll through long code blocks, and right-clicking Markdown highlights the block Copy will put on the clipboard
 - Tern follows your system's light or dark appearance until you pick Light or Dark in Settings › Appearance
 - With Settings › General › New tabs start in set to Current directory, a new tab in an emptied session opens in its last terminal's folder
 - Quick terminal sessions never hibernate, even with Settings › Agents › Hibernate idle panes on
