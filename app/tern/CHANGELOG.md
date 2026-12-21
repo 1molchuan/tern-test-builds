@@ -50,6 +50,7 @@ versions (`src/changelog.rs`).
 - The `split_resized` event tells plugins when the user moves a tab's splits (dragging a divider, a resize chord or Even out splits), and `zoom_changed` when a tab's zoom turns on or off
 - `cx.agents:list()` names each omp agent's session file as `omp_session_file`, the one `tern inspect --json` lists
 - Diffs in plugin views can make their lines clickable: a click tells the plugin which side and line numbers it landed on
+- **Plugin actions in git blocks**: plugins can add toolbar buttons and items to the menus of changed files and picked diff lines with `tern.git`
 - Plugin commands can belong to one of the plugin's blocks: their keys work only there and can be changed in Settings › Keyboard, single keys like `j` included
 - Phone pickers can let you select a row to inspect it before applying your choice with a separate button
 - Plugin windows can ask language servers for definitions, references and hover text, with the new `lsp` permission in Settings › Plugins
