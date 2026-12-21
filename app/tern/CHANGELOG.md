@@ -40,6 +40,9 @@ versions (`src/changelog.rs`).
 
 - Antigravity chats started on the default model when agy's settings or `--model` named one the way older agy versions did, such as Gemini 4 Neon (XHigh)
 - A prompt given at launch, such as with `agy -i`, could run before the model, thinking level or mode chosen with it took effect
+#### omp & agent chats
+
+- In plan review, the model chip's arrow wrapped under the model's name, and the arrow on Approve sat off center.
 
 ## 1.0.1
 
