@@ -7,8 +7,10 @@ name: CI
 # formatting, lints or tests fail. Installed Terns update themselves to each
 # published build, so a broken one would reach every user.
 #
-# - `fmt`: `just fmt-check` on its own runner, so a formatting slip fails
-#   in a minute instead of after `linux` restores its build cache.
+# - `fmt`: `just fmt-check` and `bun run lint` (oxlint, oxfmt and the
+#   tools/css design linters) on their own runner, so a formatting or
+#   stylesheet slip fails in a minute instead of after `linux` restores its
+#   build cache.
 # - `linux`: `just clippy` and `just test` (nextest's `ci`
 #   profile, then the doctests) on a vmon-xlarge runner (16 vCPU, 32 GiB:
 #   the release's gate waits on this job, the slowest) of the stencil-ci
@@ -99,6 +101,12 @@ jobs:
 
          - name: Check formatting
            run: just fmt-check
+
+         # stencil-ci ships bun.
+         - name: Lint the stylesheets and the TypeScript SDK
+           run: |
+              bun install --frozen-lockfile
+              bun run lint
 
    linux:
       name: Linux (clippy, tests)
