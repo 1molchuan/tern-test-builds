@@ -60,6 +60,9 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Long provider names in the `/model` picker, such as MiniMax Token Plan (International), ran past the provider list into the models beside it instead of ending in an ellipsis
+#### macOS
+
+- Existing terminals keep access to external drives when another device updates Tern on this Mac
 
 ## 1.0.1
 
