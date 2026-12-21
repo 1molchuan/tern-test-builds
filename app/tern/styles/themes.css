@@ -21,8 +21,8 @@
 		--carly-pink: #ff4f9a;
 		--carly-violet: #7b5cff;
 		--carly-blue: #4f8cff;
-		/* Messages' blue (systemBlue): the block's own bubbles and send (carly-block.css) */
-		--carly-bubble: light-dark(#007aff, #0a84ff);
+		/* Messages' blue for outgoing bubbles and send (carly-block.css): >= 4.5:1 against #fff in both themes. */
+		--carly-bubble: light-dark(#006be0, #0064d2);
 		--carly-bubble-hover: color-mix(in oklab, var(--carly-bubble), light-dark(black, white) 14%);
 		--carly-bubble-press: color-mix(in oklab, var(--carly-bubble), light-dark(black, white) 24%);
 		--carly-bubble-sel: rgb(255 255 255/32%);
