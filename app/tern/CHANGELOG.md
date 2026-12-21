@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Tabs
+
+- In Float with side tabs, the toolbar could overlap the session name and spill over the terminal.
+
 ## 1.0.1
 
 ### Breaking Changes
