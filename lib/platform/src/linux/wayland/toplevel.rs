@@ -457,6 +457,8 @@ pub struct Toplevel {
 	viewport:    Option<WpViewport>,
 	/// The toplevel configure waiting for its `xdg_surface.configure`.
 	pending:     Cell<(i32, i32, States)>,
+	/// Compositor's recommended bounds in points for a floating window.
+	bounds:      Cell<Option<DSize>>,
 	/// The serial of the latest `xdg_surface.configure`, acknowledged and
 	/// applied once the events read with it are dispatched.
 	unacked:     Cell<Option<u32>>,
@@ -557,6 +559,7 @@ impl Toplevel {
 			backdrop: Cell::new(Backdrop::Material),
 			blurred: RefCell::new(None),
 			geometry: Cell::new(None),
+			bounds: Cell::new(None),
 			fractional,
 			viewport,
 			pending: Cell::new((0, 0, States::default())),
@@ -634,6 +637,18 @@ impl Toplevel {
 	/// `xdg_toplevel.configure`: remembered until the surface's configure.
 	pub fn toplevel_configure(&self, width: i32, height: i32, states: &[u8]) {
 		self.pending.set((width, height, parse_states(states)));
+	}
+
+	/// `xdg_toplevel.configure_bounds`: the compositor's available size.
+	pub fn configure_bounds(&self, width: i32, height: i32) {
+		self
+			.bounds
+			.set((width > 0 && height > 0).then(|| DSize::new(f64::from(width), f64::from(height))));
+	}
+
+	/// The compositor's recommended bounds, when it advertised them.
+	pub const fn bounds(&self) -> Option<DSize> {
+		self.bounds.get()
 	}
 
 	/// `xdg_surface.configure`: waits for [`Self::apply_configure`].

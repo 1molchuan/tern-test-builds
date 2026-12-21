@@ -155,6 +155,11 @@ versions (`src/changelog.rs`).
 #### Tabs
 
 - With Float and Side tabs, typing and pointer movement no longer shift the terminal, and full screen no longer leaves an empty strip at the top.
+### Fixed
+
+#### Linux
+
+- On Wayland, Tern could reopen a large window with its right and bottom edges off-screen.
 
 ## 1.0.1
 
