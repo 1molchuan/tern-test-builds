@@ -585,6 +585,12 @@ vi = "`tern dock` không kèm cạnh nào sẽ đặt nó trở lại nơi nó �
 zh-Hans = "`tern dock` 未指定方向时，会将画中画放回悬浮前的位置。"
 zh-Hant = "`tern dock` 未指定方向時，會將子母畫面放回懸浮前的位置。"
 
+[daemon.cli.park_details]
+en = "`tern park` takes the block out of its tab as Park pane does: its program keeps running, its card waits among its session's parked panes. A tab's only block takes the tab with it; a block that has its tab to itself, such as a Workplane, cannot be parked. The window showing the block's session parks it, so one must be open on this machine."
+
+[daemon.cli.unpark_details]
+en = "`tern unpark` brings a parked block back in a new last tab of SESSION (its id or name), else of the session it was parked from, and the window shows it there. With --no-focus the window goes on showing the tab it showed."
+
 [daemon.cli.open_details]
 en = "`tern open` shows files in file blocks beside the block it runs in (else\nthe focused one), the caret at LINE and COL; a file already open is\nfocused instead, unless --split or --tab asks for a new block. --preview\nputs one file in the tab's preview block and keeps the focus. With no\nTern running it starts one. --wait returns once every block it opened\ncloses (or the last window does): 0 when each was saved or clean, 1 when\nunsaved changes were discarded; so EDITOR='tern open --wait' edits a git\ncommit message beside the shell."
 ar = "يعرض `tern open` الملفات في كتل ملفات بجوار الكتلة التي يُنفَّذ فيها (أو\nالكتلة التي عليها التركيز)، ويضع مؤشر التحرير عند LINE وCOL. إذا كان الملف مفتوحًا،\nينتقل التركيز إليه بدلًا من ذلك، ما لم يطلب --split أو --tab كتلة جديدة. يفتح --preview\nملفًا واحدًا في كتلة المعاينة بعلامة التبويب دون نقل التركيز. إذا لم يكن\nTern قيد التشغيل، يشغّله الأمر. ينتهي --wait عند إغلاق كل الكتل التي فتحها\n(أو عند إغلاق النافذة الأخيرة): بالحالة 0 إذا حُفظت كلها أو لم تتضمن تغييرات، وبالحالة 1 إذا\nأُهملت تغييرات غير محفوظة؛ لذا يتيح EDITOR='tern open --wait' تحرير رسالة إيداع في git\nبجوار الصدفة."
@@ -1169,6 +1175,12 @@ ur = "پکچر اِن پکچر منظر کو واپس تقسیم شدہ ترتی
 vi = "một hình trong hình trở lại khung chia"
 zh-Hans = "将画中画放回分屏"
 zh-Hant = "將子母畫面放回分割畫面"
+
+[daemon.cli.park_summary]
+en = "a block out of its tab, its program running"
+
+[daemon.cli.unpark_summary]
+en = "a parked block back in a tab of its own"
 
 [daemon.cli.rename_summary]
 en = "a session, or a block's tab"
@@ -31274,6 +31286,9 @@ ur = "ڈیمَن کے ساکٹ کے لیے کوئی ڈائریکٹری نہیں"
 vi = "không có thư mục cho socket của daemon"
 zh-Hans = "没有可用于存放守护进程套接字的目录"
 zh-Hant = "沒有可用於存放背景服務通訊端的目錄"
+
+[daemon.script.no_window_shows_sessions]
+en = "no Tern window on this machine shows the sessions of window key {window}"
 
 [daemon.script.there_no_session]
 en = "there is no session"

@@ -132,6 +132,20 @@ pub fn spell_window(key: &str) -> String {
 	}
 }
 
+/// A window's reply line to a control line: its JSON when it says `ok`,
+/// else its `error` as the failure.
+///
+/// # Errors
+/// When the window says the line failed, or the reply is no JSON.
+pub fn answered(reply: &str) -> io::Result<serde_json::Value> {
+	let reply: serde_json::Value = serde_json::from_str(reply).map_err(io::Error::other)?;
+	if reply["ok"] == true {
+		return Ok(reply);
+	}
+	let why = reply["error"].as_str().unwrap_or("the window refused");
+	Err(io::Error::other(why.to_owned()))
+}
+
 /// Why window key `key` names no window, `None` when it does: a window (not
 /// a script) shows it, or the daemon keeps its structure (`held`) or panes
 /// (`panes`) for it. The first window's (empty) key always does: it is the
@@ -875,10 +889,10 @@ impl Script {
 			.iter()
 			.flat_map(SavedTab::blocks)
 			.collect();
-		let loose: Vec<u64> = self
-			.panes
-			.iter()
-			.map(|p| p.pane)
+		// Parked blocks, which no tab holds, and the daemon's other panes.
+		let parked = self.structure.spaces.iter().flat_map(|s| s.park.cards());
+		let loose: Vec<u64> = parked
+			.chain(self.panes.iter().map(|p| p.pane))
 			.filter(|id| !ids.contains(id))
 			.collect();
 		ids.extend(loose);
@@ -1616,6 +1630,55 @@ impl Script {
 		self.client.browser(json, timeout)
 	}
 
+	/// Runs world command `line` in the window on this machine that shows
+	/// this script's window key, relayed as `tern ctl`'s lines are
+	/// ([`Client::control`]); its answer, `{"ok":true,…}`.
+	///
+	/// # Errors
+	/// When no window on this machine shows those sessions, the window
+	/// refuses the line (its error says why) or the daemon goes away.
+	pub fn window_command(&self, line: &str) -> io::Result<serde_json::Value> {
+		// A daemon that does not say its clients' keys is taken at its word.
+		let shows = |c: &ClientInfo| {
+			c.kind == ClientKind::Window && c.window.as_ref().is_none_or(|key| *key == self.key)
+		};
+		if !self.clients.iter().any(shows) {
+			return Err(io::Error::new(
+				io::ErrorKind::NotFound,
+				stencil_i18n::tr!(
+					"daemon.script.no_window_shows_sessions",
+					window = stencil_i18n::Arg::display(&spell_window(&self.key)),
+				),
+			));
+		}
+		answered(&self.client.control(line)?)
+	}
+
+	/// Parks block `pane` in the window showing its session, as Park pane
+	/// does: out of every tab, its program running on.
+	///
+	/// # Errors
+	/// When no window shows the session, or the window refuses: an unknown
+	/// block, one parked already, or one that has its tab to itself.
+	pub fn park(&self, pane: u64) -> io::Result<()> {
+		self.window_command(&format!("park block {pane}")).map(drop)
+	}
+
+	/// Brings parked block `pane` back in a tab of its own, last in session
+	/// `space` (`None`: the session that parked it); the window shows it
+	/// when `focus`, else goes on showing what it showed.
+	///
+	/// # Errors
+	/// When no window shows the session, or the window refuses: a block
+	/// that is not parked, or a session on another host.
+	pub fn unpark(&self, pane: u64, space: Option<u64>, focus: bool) -> io::Result<()> {
+		let space = space.map_or_else(String::new, |space| format!(" in {space}"));
+		let quiet = if focus { "" } else { " quiet" };
+		self
+			.window_command(&format!("park unpark {pane}{space}{quiet}"))
+			.map(drop)
+	}
+
 	/// Follows `events` as they happen.
 	pub fn events(&self, events: Events) -> EventFeed {
 		self.client.subscribe(events)
@@ -2203,7 +2266,7 @@ fn lookup(s: &Structure, blocks: &[Named], spec: &str, near: Option<u64>) -> Res
 	}
 	let within: Vec<&Named> = blocks
 		.iter()
-		.filter(|b| space.is_none_or(|x| s.tab_of(b.id).is_some_and(|at| s.tabs[at].space == x)))
+		.filter(|b| space.is_none_or(|x| s.session_of(b.id) == Some(x)))
 		.collect();
 	if let Ok(id) = name.parse::<u64>()
 		&& within.iter().any(|b| b.id == id)
@@ -2492,6 +2555,15 @@ impl Structure {
 		let (space, limits) = (self.tabs[at].space, self.tabs[at].limits);
 		let tab = SavedTab { pips: tiles, limits, ..SavedTab::alone(id, space, front) };
 		self.tabs.insert(at + 1, tab);
+	}
+
+	/// The session block `id` is in: its tab's, else the one whose deck
+	/// holds it parked.
+	fn session_of(&self, id: u64) -> Option<u64> {
+		self
+			.tab_of(id)
+			.map(|at| self.tabs[at].space)
+			.or_else(|| self.spaces.iter().find(|s| s.park.holds(id)).map(|s| s.id))
 	}
 
 	/// The indices of session `space`'s tabs, in tab order.

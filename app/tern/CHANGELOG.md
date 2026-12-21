@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- `tern park BLOCK` and `tern unpark BLOCK [SESSION] [--no-focus]` park a block from a shell, as Park pane does, and bring it back in a tab of its own
+
 ## 1.0.1
 
 ### Breaking Changes

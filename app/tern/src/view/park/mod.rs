@@ -369,12 +369,31 @@ pub enum Op {
 	/// dragging a card up or down with the secondary button does.
 	#[op("park size {percent}")]
 	Size(u16),
+	/// Parks block `pane` as Park pane does, its program running on out of
+	/// every tab (`tern park`).
+	#[op("park block {pane}")]
+	Block(u64),
+	/// Brings parked block `pane` back in a tab of its own, last in session
+	/// `space` or else in the session that parked it, and shows it unless
+	/// `quiet`: then the window shows what it showed (`tern unpark`).
+	#[op("park unpark {pane} [in {space}] [quiet]")]
+	Unpark {
+		/// The parked block.
+		pane:  u64,
+		/// The session it goes to.
+		space: Option<u64>,
+		/// Leave the tab shown and the focus as they are.
+		quiet: bool,
+	},
 }
 
 impl Op {
 	/// Runs it; `park` fails without a focused pane, `park hand` and
 	/// `park deal` with nothing parked, `park pick` past the last card,
-	/// `park at` past 100, `park size` outside 50 to 200.
+	/// `park at` past 100, `park size` outside 50 to 200, `park block` for
+	/// a block in no tab, one parked already or one that has its tab to
+	/// itself, `park unpark` for a block that is not parked, an unknown
+	/// session or one on another host.
 	pub fn run(self, app: &mut Tern) -> Result<(), String> {
 		app.render();
 		match self {
@@ -427,9 +446,61 @@ impl Op {
 				}
 				pile::size(app, size);
 			},
+			Self::Block(pane) => park_block(app, pane)?,
+			Self::Unpark { pane, space, quiet } => unpark(app, pane, space, quiet)?,
 		}
 		Ok(())
 	}
+
+	/// Whether its reply goes out once it ran, not once the cards are still:
+	/// `tern park` and `tern unpark` send these to a window that may be out
+	/// of sight, which captures no face to wait for.
+	pub const fn at_once(self) -> bool {
+		matches!(self, Self::Block(_) | Self::Unpark { .. })
+	}
+}
+
+/// `park block`: parks block `pane` ([`park`]), or says why it cannot.
+fn park_block(app: &mut Tern, pane: u64) -> Result<(), String> {
+	let s = &app.session;
+	let id = stencil_i18n::Arg::display(&pane);
+	if s.parked(pane) {
+		return Err(tr!("blocks.park.block_n_is_already_parked", pane = id));
+	}
+	if s.indivisible(pane) {
+		return Err(tr!("blocks.park.block_n_has_its_tab_to_itself", pane = id));
+	}
+	if s.tab_of(pane).is_none() {
+		return Err(tr!("blocks.park.no_block_n_in_a_tab", pane = id));
+	}
+	park(app, pane);
+	Ok(())
+}
+
+/// `park unpark`: moves parked block `pane` into a new last tab of session
+/// `space`, else of the session whose deck holds it, focusing it unless
+/// `quiet`.
+fn unpark(app: &mut Tern, pane: u64, space: Option<u64>, quiet: bool) -> Result<(), String> {
+	let s = &app.session;
+	let Some(from) = s.parked_in(pane) else {
+		let id = stencil_i18n::Arg::display(&pane);
+		return Err(tr!("blocks.park.block_n_is_not_parked", pane = id));
+	};
+	let id = stencil_i18n::Arg::display(&pane);
+	let space = space.unwrap_or(from);
+	let session = stencil_i18n::Arg::display(&space);
+	if s.space_of(space).is_none() {
+		return Err(tr!("blocks.park.no_session_n", space = session));
+	}
+	// Refused only for a session on another host than the block's.
+	if !app.session.move_pane_to_space(pane, space) {
+		return Err(tr!("blocks.park.block_n_cannot_move_to_session_n", pane = id, space = session));
+	}
+	if !quiet {
+		app.session.focus(pane);
+	}
+	app.render();
+	Ok(())
 }
 
 /// The deck for `state`: its cards in order with their stacks, standings

@@ -104,6 +104,29 @@ State shows the new block in `tabs[].panes`, `panes` and `focused` (including
 its `label`, `running`, `prompt` and `error`). Neither the configured agent
 command nor the new-block kind is exposed directly in `tern ctl state`.
 
+## Parking blocks from a shell
+
+`tern park BLOCK` parks a block as Park pane does: it leaves its tab, its
+program keeps running, and its card waits among its session's parked panes.
+`tern unpark BLOCK [SESSION]` brings a parked block back in a new last tab of
+SESSION, else of the session it was parked from, and the window shows it
+there; `--no-focus` leaves the tab the window shows and its focus as they
+are, for a script that moves a block where someone else will look at it.
+
+```text
+$ tern park nvim
+$ tern unpark nvim work --no-focus --json
+{"block":7}
+```
+
+BLOCK is named as for every `tern` command (an id, `@focused`, a title, a
+program name, `SESSION/BLOCK`), parked blocks included; SESSION by id or
+name. Parking lives in the window, so both commands hand
+[`park block` and `park unpark`](terminal.md) to the window on this machine
+that shows the sessions, as `tern ctl` does, and fail with its reason: a block
+parked already, one that has its tab to itself, a block that is not parked.
+With no such window they fail at once.
+
 ## Examples
 
 Create sessions and filter the switcher, as in the sessions golden:

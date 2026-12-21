@@ -4,8 +4,9 @@
 //! socket, with a stand-in window that publishes a structure and adopts the
 //! ones the commands publish (edits made at once all landing), and with a
 //! real window session that must show what the commands add and keep it
-//! when it publishes again; and `tern plugin` on a temporary plugins
-//! directory with no daemon.
+//! when it publishes again; `tern park` and `tern unpark` with a stand-in
+//! window answering the lines they relay; and `tern plugin` on a temporary
+//! plugins directory with no daemon.
 #![cfg(unix)]
 
 use std::{
@@ -697,6 +698,98 @@ fn window(socket: &Path) -> (Session, u64) {
 	frames_until(&mut session, &[shell]);
 	eventually("the window's structure in the daemon", || (listed(socket) == [shell]).then_some(()));
 	(session, shell)
+}
+
+/// `tern ARGS…` against the daemon on `socket` while stand-in window
+/// `window` answers the control line it relays with `answer`: the line,
+/// and what the command did.
+fn relayed(socket: &Path, window: &Client, args: &[&str], answer: &str) -> (String, Output) {
+	let child = command(socket, args)
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped())
+		.spawn()
+		.expect("tern runs");
+	let (call, line) = eventually("the relayed control line", || {
+		window.updates().into_iter().find_map(|u| match u {
+			Update::ControlCall { call, line, .. } => Some((call, line)),
+			_ => None,
+		})
+	});
+	window.answer_control(call, answer.to_owned());
+	(line, child.wait_with_output().expect("tern ends"))
+}
+
+#[test]
+fn park_and_unpark_ask_the_window_showing_the_sessions() {
+	let d = daemon("park");
+	let (window, welcome) = connect(&d.socket);
+	let ids = welcome.ids;
+	let (work, other, tab, shell, parked) = (ids, ids + 1, ids + 2, ids + 3, ids + 4);
+	let tmp = std::env::temp_dir().to_string_lossy().into_owned();
+	window.publish(
+		json!({
+			"spaces": [
+				{ "id": work, "name": "work", "park": { "quiet": [parked] } },
+				{ "id": other, "name": "other" },
+			],
+			"space": work,
+			"tabs": [{
+				"id": tab, "space": work, "name": null, "root": { "Leaf": shell },
+				"focus": shell, "zoomed": false,
+			}],
+			"active": tab,
+			"panes": [
+				{ "id": shell, "cwd": tmp, "command": null },
+				{ "id": parked, "cwd": tmp, "command": null },
+			],
+			"recent": [],
+		})
+		.to_string(),
+	);
+	window.take_controls();
+	// An answer on the same connection: the structure and the offer are in.
+	window.inspect().expect("the daemon answers");
+	let (shell_id, parked_id) = (shell.to_string(), parked.to_string());
+
+	let (line, done) =
+		relayed(&d.socket, &window, &["park", &format!("work/{shell}"), "--json"], r#"{"ok":true}"#);
+	assert_eq!(line, format!("park block {shell}"));
+	assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+	let printed: Value = serde_json::from_slice(&done.stdout).expect("JSON");
+	assert_eq!(printed, json!({ "block": shell }));
+
+	// A parked block is found by id and as session/block, the session it
+	// is parked in; it comes back there unless another is named.
+	let (line, done) = relayed(&d.socket, &window, &["unpark", &parked_id], r#"{"ok":true}"#);
+	assert_eq!(line, format!("park unpark {parked}"));
+	assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+	let (line, _) = relayed(
+		&d.socket,
+		&window,
+		&["unpark", &format!("work/{parked}"), "other", "--no-focus"],
+		r#"{"ok":true}"#,
+	);
+	assert_eq!(line, format!("park unpark {parked} in {other} quiet"));
+	let missing = tern(&d.socket, &["unpark", &format!("other/{parked}")]);
+	assert!(!missing.status.success(), "parked in work, not other");
+	let missing = tern(&d.socket, &["unpark", &parked_id, "elsewhere"]);
+	assert!(String::from_utf8_lossy(&missing.stderr).contains("no session is called `elsewhere`"));
+
+	// What the window refuses fails with its reason.
+	let refusal = r#"{"ok":false,"error":"block 9 is not parked"}"#;
+	let (_, refused) = relayed(&d.socket, &window, &["unpark", &shell_id], refusal);
+	assert_eq!(refused.status.code(), Some(1));
+	let why = String::from_utf8_lossy(&refused.stderr);
+	assert!(why.contains("block 9 is not parked"), "{why}");
+	let usage = tern(&d.socket, &["unpark", &shell_id, "other", "more"]);
+	assert_eq!(usage.status.code(), Some(2));
+
+	// With no window showing the sessions, it says so at once.
+	window.detach();
+	let alone = tern(&d.socket, &["park", &shell_id]);
+	assert_eq!(alone.status.code(), Some(1));
+	let why = String::from_utf8_lossy(&alone.stderr);
+	assert!(why.contains("no Tern window on this machine shows the sessions"), "{why}");
 }
 
 /// `tern plugin ARGS…` with Tern's config (and so its plugins directory)
