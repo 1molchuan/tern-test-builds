@@ -1376,6 +1376,15 @@ fn agent_states(app: &mut Tern, events: &mut Vec<Event>) {
 /// toasts. Code run outside [`poll`] has none after it, so a timer it armed
 /// gets its poll scheduled here ([`wake_for_timers`]).
 fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) -> R) -> R {
+	let out = with_inner(app, render, f);
+	wake_for_timers(app);
+	out
+}
+
+/// [`with`] without scheduling the poll for the plugins' timers: [`poll`]
+/// reads their deadlines itself at its end, so its own entry skips the
+/// second scan.
+fn with_inner<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) -> R) -> R {
 	let mut window = std::mem::take(&mut app.plugins);
 	app.plugins.host.out = true;
 	let (version, toasts) = (app.session.version, app.session.out.toasts_queued());
@@ -1400,7 +1409,6 @@ fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) 
 	} else if render && std::mem::take(&mut app.plugins.chrome.redraw) {
 		crate::view::tabbar::sync(app);
 	}
-	wake_for_timers(app);
 	out
 }
 
@@ -2602,7 +2610,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 		queue_events(&mut app.plugins, events, at);
 	}
 	let more = !app.plugins.registry.plugins.is_empty()
-		&& with(app, true, |w, app| {
+		&& with_inner(app, true, |w, app| {
 			let unheard = deliver_events(w, app);
 			let more = run_ready(&mut w.registry, app);
 			for p in &w.registry.plugins {
