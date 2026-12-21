@@ -685,12 +685,16 @@ impl Chat {
 
 	/// The agent streams `text` into its reply.
 	fn stream(&mut self, text: &str) {
+		self.stream_in("s1", text);
+	}
+
+	fn stream_in(&mut self, session: &str, text: &str) {
 		let update = serde_json::from_value(json!({
 			"sessionUpdate": "agent_message_chunk",
 			"content": {"type": "text", "text": text},
 		}))
 		.expect("a reply chunk");
-		let note = acp::SessionNotification::new(acp::SessionId::new("s1"), update);
+		let note = acp::SessionNotification::new(acp::SessionId::new(session.to_owned()), update);
 		self.app.event(&mut self.ui, Event::Update(note));
 	}
 
@@ -997,6 +1001,79 @@ fn the_folder_chip_reopens_the_session_there_and_the_chat_follows_once_it_opens(
 	chat.reply(load, Ok(json!({})));
 	assert_eq!(chat.app.launch.cwd, there);
 	assert_eq!(chat.wire(3)[2]["params"]["cwd"], json!(there));
+}
+
+#[test]
+fn a_malformed_load_discards_the_partial_replay_and_keeps_the_original_chat() {
+	let mut chat =
+		Chat::with(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}));
+	chat.submit("hello", Delivery::Interrupt);
+	chat.stream("original");
+	chat.answer(Some("hello"), Ok(json!({"stopReason": "end_turn"})));
+	chat.app.reopen(acp::SessionId::new("s2"));
+	chat.stream_in("s2", "partial replay");
+	assert!(chat.says("partial replay"));
+	chat.reply(|p| matches!(p, Pending::Load(_)), Ok(json!(true)));
+	chat.stream_in("s2", "late chunk");
+	assert!(chat.says("original"));
+	assert!(!chat.says("partial replay") && !chat.says("late chunk"));
+	chat.submit("continue", Delivery::Interrupt);
+	assert_eq!(chat.wire(3)[2]["params"]["sessionId"], "s1");
+}
+
+#[test]
+fn a_malformed_resume_at_startup_falls_back_to_a_new_session() {
+	let mut chat = Chat::with(json!({
+		"protocolVersion": 1, "agentCapabilities": {"sessionCapabilities": {"resume": {}}}
+	}));
+	chat.app.session.id = None;
+	chat.app.reopen(acp::SessionId::new("saved"));
+	chat.reply(|p| matches!(p, Pending::Resume(_)), Ok(json!(true)));
+	assert_eq!(chat.sent(2), ["session/resume", "session/new"]);
+	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "fresh"})));
+	chat.submit("hello", Delivery::Interrupt);
+	assert_eq!(chat.wire(3)[2]["params"]["sessionId"], "fresh");
+}
+
+#[test]
+fn a_superseded_load_cannot_steal_the_next_prompt_or_undo_a_newer_replay() {
+	for cancelled in [false, true] {
+		let mut chat =
+			Chat::with(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}));
+		chat.app.reopen(acp::SessionId::new("s2"));
+		let id = chat.wire(1)[0]["id"].as_u64().expect("load id");
+		if cancelled {
+			// Esc already withdrew this load; switching must not cancel it twice.
+			chat.app.abandon(|p| matches!(p, Pending::Load(_)));
+		}
+		chat.app.reopen(acp::SessionId::new("s3"));
+		chat.stream_in("s3", "latest replay");
+		if cancelled {
+			let result = Err(RpcError::new(-32800, "cancelled"));
+			chat.app.event(&mut chat.ui, Event::Answer { id, result });
+		}
+		let latest = acp::SessionId::new("s3");
+		chat.reply(|p| matches!(p, Pending::Load(s) if *s == latest), Ok(Value::Null));
+		if !cancelled {
+			chat
+				.app
+				.event(&mut chat.ui, Event::Answer { id, result: Ok(json!({})) });
+		}
+		assert!(chat.says("latest replay"));
+		chat.submit("continue", Delivery::Interrupt);
+		let sent = chat.wire_until(|sent| sent.iter().any(|m| m["method"] == "session/prompt"));
+		let cancelled_ids: Vec<_> = sent
+			.iter()
+			.filter(|m| m["method"] == "$/cancel_request")
+			.map(|m| &m["params"]["requestId"])
+			.collect();
+		assert_eq!(cancelled_ids, [&json!(id)]);
+		let prompt = sent
+			.iter()
+			.find(|m| m["method"] == "session/prompt")
+			.unwrap();
+		assert_eq!(prompt["params"]["sessionId"], "s3");
+	}
 }
 
 #[test]

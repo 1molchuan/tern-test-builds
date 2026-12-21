@@ -17,6 +17,9 @@ versions (`src/changelog.rs`).
 
 - On touch screens, tapping Latest right after flicking up through a chat or terminal kept scrolling up instead of going back to the newest output
 - PLY models with 16-bit vertex colors, such as LAS scans converted with PDAL, showed their colors blown out, mostly to white
+#### omp & agent chats
+
+- Picking another session while one was still loading could leave the wrong conversation on screen or send your next message to the session picked first
 
 ## 1.0.1
 
