@@ -141,6 +141,9 @@ versions (`src/changelog.rs`).
 - A window plugin's `tern.timer` started from a key, command, palette or link handler did not fire until something else happened in the window
 - A plugin's document showed pictures as their alt text and `<img>` tags as text, and its pictures could not be opened large
 - On phones, a program listing models in a picker no longer loses its action buttons
+### Fixed
+
+- The Binary Ninja disassembly backend failed to open any binary
 
 ## 1.0.1
 
