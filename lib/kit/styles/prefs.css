@@ -941,10 +941,13 @@
 		animation: pfDot 0.2s var(--out);
 	}
 	.pf-lbl {
+		/* in the label's first line, centered on its capitals: (cap height - 1em) / 2 */
 		.t .ico.pf-warn-ic {
-			width: 13px;
-			height: 13px;
-			margin: 0 6px -2px 0;
+			display: inline-block;
+			width: 1em;
+			height: 1em;
+			margin-right: 6px;
+			vertical-align: -0.15em;
 			color: var(--warn);
 		}
 		.h.pf-warn {
