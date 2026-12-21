@@ -106,7 +106,8 @@ unfocused ones dim.
 A session is a set of tabs with a name, like a tmux session.
 **Switch session…** ⌃⌘K (Ctrl+Shift+Space) lists them; **New session**,
 **Rename session…** and **Close session** do what they say. **Lock session**
-keeps a session from being closed.
+keeps a session from being closed. With tabs down the side, drag a tab onto
+another session on the same computer to move it there.
 
 With **New tabs start in** set to **Current directory**, an empty session
 remembers its last directory for new tabs until you close the window.

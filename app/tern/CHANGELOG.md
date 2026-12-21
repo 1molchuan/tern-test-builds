@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Tabs
+
+- Drag a side tab onto another session's name or tabs to move it there, splits included; folded and empty sessions take it too
+
 ## 1.0.2
 
 ### Breaking Changes
