@@ -2464,6 +2464,34 @@ mod tests {
 			"the terminal starts under the lights"
 		);
 	}
+	/// Float with Side tabs has no pill, so typing never moves the terminal:
+	/// it runs to the window's top, or with the tabs auto-hidden starts under
+	/// the window's controls, which nothing else keeps it clear of.
+	#[test]
+	fn side_tabs_keep_the_float_terminal_still_while_typing() {
+		let settings = Settings {
+			layout: Layout::Float,
+			tabs: crate::settings::TabOrientation::Vertical,
+			tabs_autohide: true,
+			..Settings::default()
+		};
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1024.0, 600.0, 1.0);
+		app.render();
+		app.ui.update(1000.0);
+		let stage = app.stage.root();
+		assert_eq!(app.ui.rect(stage).raw().y, 0.0, "without controls the terminal runs to the top");
+		typed(&mut app);
+		app.ui.update(2000.0);
+		assert_eq!(app.ui.rect(stage).raw().y, 0.0, "typing leaves it there");
+		super::super::csd::force(&mut app, stencil_kit::chrome::controls::Controls::Lights);
+		app.ui.update(3000.0);
+		let under = app.ui.rect(stage).raw().y;
+		assert!(under > 0.0, "the terminal starts under the lights");
+		set_typing(&mut app, false);
+		app.ui.update(4000.0);
+		assert_eq!(app.ui.rect(stage).raw().y, under, "the pointer's return leaves it there");
+	}
 
 	/// Selecting another tab flows the fill on the shared layout motion: it
 	/// sets off from the tab left, the layout pass carries it to the one

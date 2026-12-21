@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
-	AtlasGeometry, Fragment, FragmentId, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Image,
-	Layer, Paint, Rect, Renderer, Scene,
+	AtlasGeometry, Fragment, FragmentId, GlyphFormat, GlyphImage, GlyphInstance, GlyphKey,
+	GlyphSource, Image, Layer, Paint, Rect, Renderer, Scene,
 };
 use stencil_math::{Mat4, Size, Vec3};
 
@@ -54,7 +54,12 @@ impl GlyphSource for Glyphs {
 				}
 			}
 		}
-		Some(GlyphImage { width, height, left, top, data, color })
+		let format = if color {
+			GlyphFormat::Color
+		} else {
+			GlyphFormat::Mask
+		};
+		Some(GlyphImage { width, height, left, top, data, format })
 	}
 }
 

@@ -1129,6 +1129,27 @@ fn selected_markdown_copies_as_its_source_on_request() {
 	}
 }
 
+/// A drag across a diff fence in a chat copies its lines' code: no line
+/// numbers, no `+`/`-` signs, each line's indentation kept on its line.
+#[test]
+fn selected_diff_lines_copy_only_their_code() {
+	let source = "```diff a.rs\n@@ -1,4 +1,4 @@\n fn f() {\n-\told();\n+\tnew();\n \n }\n```";
+	let (mut pane, md) = markdown_pane(source);
+	let unified = pane
+		.app
+		.ui
+		.query_all_in(md, ".md-diff-unified .md-dt")
+		.expect("selector parses");
+	let (first, last) = (unified[0], unified[unified.len() - 1]);
+	let (a, b) = (pane.app.ui.rect(first).raw(), pane.app.ui.rect(last).raw());
+	drag_select(
+		&mut pane,
+		Vec2::new(a.x + 1.0, a.center().y),
+		Vec2::new(b.max().x - 1.0, b.center().y),
+	);
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "fn f() {\n\told();\n\tnew();\n\n}");
+}
+
 #[test]
 fn inline_code_keeps_chip_ink_without_restyling_the_command() {
 	let mut pane = Pane::new();
@@ -18895,6 +18916,44 @@ fn a_picker_preview_follows_the_child_marked_focused_over_the_omp_role() {
 		["set", "b3", {"focused": true}]]));
 	pane.sync();
 	assert!(shown(&pane, "b3"), "the child marked focused comes into view, not the role's");
+}
+
+#[test]
+fn prefs_switch_rows_mark_the_query_as_it_is_typed() {
+	let sections = |on: bool| {
+		json!([{"id": "s", "page": "a", "rows": [{
+			"id": "hide", "label": "Hide thinking blocks", "hint": "Not shown to the user",
+			"control": {"k": "switch", "on": on},
+		}]}])
+	};
+	let marks = |pane: &Pane| -> Vec<String> {
+		let ui = &pane.app.ui;
+		ui.query_all("mark.pf-hit")
+			.expect("a selector")
+			.into_iter()
+			.map(|el| ui.text_content(el))
+			.collect()
+	};
+	let switches = |pane: &Pane| pane.app.ui.query_all(".pf-sw").expect("a selector");
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "pf", "k": "prefs", "p": {
+		"title": "Settings", "page": "a", "pages": [{"id": "a", "label": "A"}],
+		"query": "t", "sections": sections(false),
+	}})]);
+	assert_eq!(marks(&pane), ["t", "t", "t", "t"]);
+	pane.frame(json!([["set", "pf", {"query": "thinking"}]]));
+	pane.sync();
+	assert_eq!(marks(&pane), ["thinking"], "the first letter's marks are gone");
+
+	let before = switches(&pane);
+	pane.frame(json!([["set", "pf", {"sections": sections(true)}]]));
+	pane.sync();
+	assert_eq!(switches(&pane), before, "a flip under a query keeps the knob's slide");
+	assert!(pane.app.ui.has_class(before[0], "on"));
+
+	pane.frame(json!([["set", "pf", {"query": ""}]]));
+	pane.sync();
+	assert_eq!(marks(&pane), [""; 0], "clearing the search clears its marks");
 }
 
 #[test]

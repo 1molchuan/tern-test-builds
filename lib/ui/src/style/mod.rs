@@ -4263,7 +4263,7 @@ fn finalize(
 				computed.keyword(Property::ContainerType),
 				Some(Keyword::Size | Keyword::InlineSize)
 			) && (old.get(Property::ContainerName) != computed.get(Property::ContainerName)
-				|| old.get(Property::Display) != computed.get(Property::Display)
+				|| conditions::answers_queries(&old) != conditions::answers_queries(&computed)
 				|| old.get(Property::WritingMode) != computed.get(Property::WritingMode)
 				|| old.zoom() != computed.zoom())));
 	if query {

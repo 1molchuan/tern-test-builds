@@ -54,15 +54,25 @@ versions (`src/changelog.rs`).
 - Phone pickers can let you select a row to inspect it before applying your choice with a separate button
 - Plugin windows can ask language servers for definitions, references and hover text, with the new `lsp` permission in Settings › Plugins
 
+#### Windows
+
+- Text over solid backgrounds can use Windows ClearType for sharper small type without snapping letters to whole pixels.
+
 ### Changed
 
 - Tern uses less memory, especially in idle windows, long lists and text-heavy views, and lays out text and lists faster
 - Language servers stay running for 60 seconds after the last file or plugin query closes, so you can reopen or query without a restart (Settings › Files & Editor › Language Servers (LSP) › Idle timeout)
 - Copy stays in reach as you scroll through long code blocks, and right-clicking Markdown highlights the block Copy will put on the clipboard
+- SQLite: Find and Replace All are much faster on large tables, most of all sorted ones
+
+#### Plugins
+
+- The SDKs release with every Tern release and carry its version: `tern-sdk` on crates.io and PyPI, `@stencil-hq/tern` on npm and the Go module
 
 ### Fixed
 
 - On touch screens, tapping Latest right after flicking up through a chat or terminal kept scrolling up instead of going back to the newest output
+- **Sound** in screen tabs could crackle or cut out while either computer was busy, and at every pause when the other computer runs Windows
 - PLY models with 16-bit vertex colors, such as LAS scans converted with PDAL, showed their colors blown out, mostly to white
 - Undoing many large pastes in the editor no longer keeps all their text in memory past the undo history's limit
 - A program Tern resumes in a zsh tab after a restart, such as omp, no longer fails for lack of a terminal when powerlevel10k's instant prompt is on
@@ -73,6 +83,9 @@ versions (`src/changelog.rs`).
 - Tern no longer reopens an empty first window beside your other windows at launch after its last block closed
 - Thai and Lao words with SARA AM (ำ, ຳ) in terminal output no longer clip the vowel or swallow the spaces after it
 - Long file names in a pull request’s Files changed tab now shorten instead of covering the review controls in narrow GitHub blocks
+- Diffs in pull requests, chats and Markdown now color code by the file's language, and line numbers past 999 no longer wrap onto a second line
+- Side by side, diffs in pull requests, chats and Markdown numbered unchanged lines on the left with the new file's line numbers instead of the old one's
+- In translucent windows, scrolled code no longer shows through the bar over a pull request's changed files or the header over an Actions job's log
 - Tern no longer crashes when a pull request's Conversation tab shows two mentions from the same second, or its Checks tab lists a workflow's job more than once
 - Parked pane cards no longer overlap the widget bar at the bottom of the window
 - The auto-hidden sidebar no longer covers the bottom widget bar or opens when you point at its left edge
@@ -84,6 +97,11 @@ versions (`src/changelog.rs`).
 - Clicking a quoted file path with spaces in terminal output could open only part of the path or fail to open the file
 - Editor hover tooltips could appear behind a floating file card, hiding the documentation
 - PDFs using non-embedded CJK fonts or legacy CJK encodings could show blank text or misaligned Latin letter spacing
+- After you changed an option in Settings, such as Settings › Agents › Agent opens, scrolling down could jump the page back to that option
+- Copying lines from a diff in a chat or Markdown view also copied their line numbers and + and − signs, and put each line's indentation on a line of its own
+- The Binary Ninja disassembly backend failed to open any binary
+- With the Binary Ninja disassembly backend, showing an operand as an enumeration left it a plain number
+- Tern could crash while recovering from a Vulkan device loss
 
 #### omp & agent chats
 
@@ -98,10 +116,16 @@ versions (`src/changelog.rs`).
 - In the Last command card, Show output and Earlier in this pane could land partway through a long omp chat instead of at the command
 - ACP chats could stop answering when an agent or its tools tried to read from or configure the pane's terminal
 - Claude Code chats show how much of the 5-hour and weekly limits is used, instead of 5h N/A and 7d N/A until a limit is nearly reached
+- With Settings › Agents › Fold thinking on, every step of an omp thought could show twice once the agent went on to a tool call
+- Searching omp's settings left the first letter you typed highlighted throughout on/off settings instead of the whole search
+- In omp's settings, the warning icon on settings such as External thinking sat on its own line above the name instead of beside it
 
 #### Tabs
 
 - A disconnected host with a long name no longer pushes its Retry button out of the vertical tab list, where it covered and blurred a browser block beside the sidebar
+- In Float with side tabs, the toolbar could overlap the session name and spill over the terminal
+- With Float and Side tabs, typing and pointer movement no longer shift the terminal, and full screen no longer leaves an empty strip at the top
+- Switching to a tab with long agent chats stuttered, most of all when their agents were asleep
 
 #### Carly
 
@@ -114,16 +138,21 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - ACP agent chats (Antigravity, Claude, Codex, Copilot) now resume after Tern restarts or updates instead of dying or garbling the PowerShell pane they ran in
+- On Windows 10 PCs and virtual machines without a graphics card, gradient text had holes, gradient-filled boxes had square corners, and some borders filled their box
+- Carly said omp was not found when omp was installed only on your `PATH`, such as with Scoop's bun, and the omp Tern found ran without the rest of your `PATH`
 
 #### Linux
 
 - After its first launch, an update or a graphics driver update, Tern kept memory it no longer used until it restarted: tens of megabytes, or hundreds with OpenGL
 - Launching Tern from a launcher pinned to the GNOME dock no longer shows its window on a second Tern icon
+- On Wayland, Tern could reopen a large window with its right and bottom edges off-screen
+- Browser blocks on Linux played web audio and videos without sound
 
 #### iOS & Android
 
 - Tapping the size stepper beside Settings › Appearance › Font or UI font no longer opens the font chooser
 - Turning a phone sideways while viewing an image, diagram or 3D model no longer blanks the picture and scrambles the viewer's bars
+- On some Android phones, scrolling and animations no longer stay at 60 Hz with Settings › Advanced › Rendering › Frame rate set to Display or 120
 - A word no longer appears twice while the keyboard edits it in the chat composer
 
 #### Plugins

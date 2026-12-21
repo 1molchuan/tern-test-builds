@@ -203,6 +203,11 @@ impl Drop for Swapchain {
 }
 
 impl Swapchain {
+	/// Marks the swapchain outdated so the next acquire replaces it.
+	pub fn invalidate(&self) {
+		self.state.lock().outdated = true;
+	}
+
 	/// Takes back an acquire semaphore whose wait ran.
 	pub fn release(&self, semaphore: vk::Semaphore) {
 		self.state.lock().free.push(semaphore);
@@ -265,7 +270,7 @@ impl Swapchain {
 		};
 		#[cfg(target_os = "linux")]
 		let presented = if let Some(commits) = &self.handle.surface.commits {
-			let Some(result) = commits.present(self.generation, present) else {
+			let Some(result) = commits.present_buffer(self.generation, present) else {
 				// Unmapped since acquire. Submission already signals this
 				// image's semaphore: retire the swapchain, never re-signal it.
 				// As on an out-of-date present the flight pins it until done.

@@ -717,8 +717,11 @@ impl Canvas {
 				pass.scissor([r[0] + bound.origin[0], r[1] + bound.origin[1], r[2], r[3]]);
 				bound.scissor = Some(r);
 			}
-			if bound.pipe != Some(d.pipe) {
-				pass.pipeline(raster.pipeline(d.pipe));
+			// A multi-pass pipe leaves its last pass bound, so its first binds
+			// again.
+			let (first, rest) = raster.passes(d.pipe);
+			if bound.pipe != Some(d.pipe) || !rest.is_empty() {
+				pass.pipeline(first);
 				bound.pipe = Some(d.pipe);
 			}
 			if bound.tex != Some(d.tex) {
@@ -727,6 +730,11 @@ impl Canvas {
 			}
 			*issued += 1;
 			pass.draw(0..4, d.range.clone());
+			for pipeline in rest {
+				pass.pipeline(pipeline);
+				*issued += 1;
+				pass.draw(0..4, d.range.clone());
+			}
 		}
 	}
 
