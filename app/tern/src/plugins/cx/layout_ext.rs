@@ -377,13 +377,14 @@ pub(super) fn session_methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &m
 		};
 		let t = lua.create_table()?;
 		t.set("tab", lua_id(layout.tab))?;
-		t.set("root", tree_table(lua, &layout.root)?)?;
+		t.set("root", tree_table(lua, &app.session, &layout.root)?)?;
 		t.set("focus", lua_id(layout.focus))?;
 		t.set("zoomed", layout.zoomed)?;
 		let floats = lua.create_table()?;
 		for float in layout.floats {
 			let f = lua.create_table()?;
 			f.set("pane", lua_id(float.pane))?;
+			f.set("kind", app.session.pane(float.pane).map(crate::view::read::kind))?;
 			f.set("over", lua_id(float.over))?;
 			f.set("corner", corner_name(float.corner))?;
 			floats.push(f)?;
@@ -446,10 +447,15 @@ fn parse_corner(name: &str) -> mlua::Result<Corner> {
 	}
 }
 
-fn tree_table(lua: &Lua, tree: &TabTree) -> mlua::Result<Table> {
+/// `tree` as Lua tables: each leaf its `pane` and the `kind`
+/// `cx.session:pane` reports for it.
+fn tree_table(lua: &Lua, session: &Session, tree: &TabTree) -> mlua::Result<Table> {
 	let t = lua.create_table()?;
 	match tree {
-		TabTree::Pane(id) => t.set("pane", lua_id(*id))?,
+		TabTree::Pane(id) => {
+			t.set("pane", lua_id(*id))?;
+			t.set("kind", session.pane(*id).map(crate::view::read::kind))?;
+		},
 		TabTree::Split { axis, ratio, a, b } => {
 			t.set(
 				"split",
@@ -460,8 +466,8 @@ fn tree_table(lua: &Lua, tree: &TabTree) -> mlua::Result<Table> {
 				},
 			)?;
 			t.set("ratio", *ratio)?;
-			t.set(1, tree_table(lua, a)?)?;
-			t.set(2, tree_table(lua, b)?)?;
+			t.set(1, tree_table(lua, session, a)?)?;
+			t.set(2, tree_table(lua, session, b)?)?;
 		},
 	}
 	Ok(t)
@@ -630,6 +636,38 @@ mod tests {
 		assert_eq!(app_id(n), pane);
 		assert_eq!(lua_id(pane), n, "Lua sees the id `tern ls` shows");
 		assert_eq!(app.session.focus_id(), Some(pane));
+	}
+
+	#[test]
+	fn layout_leaves_and_floats_name_the_kind_pane_reports() {
+		let mut app = app();
+		run(
+			&mut app,
+			&carly(),
+			"
+			local terminal = cx.session:focused()
+			local block = assert(cx.canvas:open({title = 'T', md = 'x', focus = false,
+				target = terminal, dir = 'right'}))
+			local kinds = {}
+			local function walk(node)
+				if node.pane then
+					assert(node.kind == cx.session:pane(node.pane).kind, node.pane)
+					kinds[node.pane] = node.kind
+				else
+					walk(node[1])
+					walk(node[2])
+				end
+			end
+			walk(cx.session:layout(cx.session:tab_of(terminal)).root)
+			assert(kinds[terminal] == 'terminal', kinds[terminal])
+			assert(kinds[block] == 'plugin', kinds[block])
+			assert(cx.layout:float(block))
+			local floats = cx.session:layout(cx.session:tab_of(terminal)).floats
+			assert(#floats == 1 and floats[1].pane == block, #floats)
+			assert(floats[1].kind == 'plugin', floats[1].kind)
+		",
+		)
+		.expect("leaf kinds");
 	}
 
 	#[test]
