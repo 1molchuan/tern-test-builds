@@ -265,7 +265,7 @@ fn resize(app: &mut Tern, pane: u64, side: Dir, cells: f64) -> bool {
 	else {
 		return false;
 	};
-	let cell = crate::view::stage::cell_share(app);
+	let cell = crate::view::stage::cell_share(app, pane);
 	let cell = match axis {
 		Axis::Row => cell.w,
 		Axis::Column => cell.h,
@@ -403,36 +403,41 @@ mod tests {
 		}
 	}
 
-	/// A | (B | C) with no grid measured yet; the last pane's left edge after
-	/// `code` (with `c` the last pane) ran, in fractions of the tab.
-	fn nested_left_edge(code: &str) -> mlua::Result<f32> {
+	/// A | (B | C) split toward `dir` (`right` or `down`) with no grid
+	/// measured yet; the last pane's leading edge along it after `code` (with
+	/// `c` the last pane) ran, in fractions of the tab.
+	fn nested_edge(dir: &str, code: &str) -> mlua::Result<f32> {
 		let session = Session::new(Settings::default(), PathBuf::from("/home"), true);
 		let mut app = Tern::new(session);
 		run(
 			&mut app,
 			&format!(
-				"local b = cx.layout:split(cx.session:focused(), 'right'); local c = \
-				 cx.layout:split(b, 'right'); {code}"
+				"local b = cx.layout:split(cx.session:focused(), '{dir}'); local c = \
+				 cx.layout:split(b, '{dir}'); {code}"
 			),
 		)?;
 		let root = &app.session.tab().unwrap().root;
 		let c = *root.leaves().last().unwrap();
 		let (rects, _) = root.layout(crate::layout::FULL);
-		Ok(rects.iter().find(|(id, _)| *id == c).unwrap().1.x)
+		let rect = rects.iter().find(|(id, _)| *id == c).unwrap().1;
+		Ok(if dir == "down" { rect.y } else { rect.x })
 	}
 
 	#[test]
 	fn resize_before_a_grid_is_measured_moves_by_the_cells_asked_and_adds_up() {
-		let start = nested_left_edge("").unwrap();
-		let once = nested_left_edge("assert(cx.layout:resize(c, 'left', 8))").unwrap();
-		let twice =
-			nested_left_edge("cx.layout:resize(c, 'left', 4); cx.layout:resize(c, 'left', 4)")
-				.unwrap();
+		let left = |code: &str| nested_edge("right", code);
+		let start = left("").unwrap();
+		let once = left("assert(cx.layout:resize(c, 'left', 8))").unwrap();
+		let twice = left("cx.layout:resize(c, 'left', 4); cx.layout:resize(c, 'left', 4)").unwrap();
 		// Unmeasured, a tab counts 80 columns: 8 of them are a tenth of it.
 		assert!((start - once - 0.1).abs() < 1e-4, "moved {} of the tab", start - once);
 		assert!((once - twice).abs() < 1e-5, "two calls of 4 land at {twice}, one of 8 at {once}");
 		for cells in ["0/0", "math.huge"] {
-			assert!(nested_left_edge(&format!("cx.layout:resize(c, 'left', {cells})")).is_err());
+			assert!(left(&format!("cx.layout:resize(c, 'left', {cells})")).is_err());
 		}
+		// And 24 rows: 3 of them are an eighth of it.
+		let top = nested_edge("down", "").unwrap();
+		let up = nested_edge("down", "assert(cx.layout:resize(c, 'up', 3))").unwrap();
+		assert!((top - up - 0.125).abs() < 1e-4, "moved {} of the tab", top - up);
 	}
 }

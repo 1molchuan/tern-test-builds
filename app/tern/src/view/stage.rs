@@ -3889,15 +3889,22 @@ pub fn cell(app: &Tern) -> Option<Size> {
 }
 
 /// One terminal cell in fractions of the stage's width and height at its
-/// last layout, the tab's units: the measured [`cell`], else one guessed
-/// from the font size; an 80 by 24 cell tab before the stage was laid out.
-/// Steady between frames, however the panes' grids lag behind the layout.
-pub fn cell_share(app: &Tern) -> Size {
+/// last layout, the tab's units: pane `pane`'s measured cell, else the
+/// measured [`cell`], else one guessed from the font size; an 80 by 24 cell
+/// tab before the stage was laid out. Steady between frames, however the
+/// panes' grids lag behind the layout.
+pub fn cell_share(app: &Tern, pane: u64) -> Size {
 	let stage = app.ui.box_size(app.stage.root);
 	if stage.w <= 0.0 || stage.h <= 0.0 {
 		return Size::new(1.0 / 80.0, 1.0 / 24.0);
 	}
-	let cell = cell(app).unwrap_or_else(|| super::replica::metrics(&app.session));
+	let cell = app
+		.stage
+		.grid(&app.ui, pane)
+		.and_then(Grid::cell)
+		.map(Cell::size)
+		.or_else(|| cell(app))
+		.unwrap_or_else(|| super::replica::metrics(&app.session));
 	Size::new(cell.w / stage.w, cell.h / stage.h)
 }
 
