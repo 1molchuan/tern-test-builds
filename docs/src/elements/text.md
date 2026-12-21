@@ -587,6 +587,11 @@ it is its own scroller once its box is height-bound (comment cards scroll with t
 **Reading.** Without editing, the text is selectable like any surface text and the copy shortcut copies the
 selection; keys go to the program as usual. A mermaid fence draws as its diagram, as in an `md` node (with its
 Source toggle and Copy); editing shows its source.
+Pictures draw as in an `md` node
+(`![alt](path)`, or an `<img src=…>` tag with its `width` and `height`, in a block of only such tags or inside a line
+of text) and a click on one opens it large; editing shows their source. A block that starts with an HTML tag and holds
+anything but `<img>` tags (`<details>`, `<div align>`, a linked badge, a tag with a caption under it) stays as source. A relative path resolves against the pane's folder (a `doc` has no
+`cwd`).
 
 **Editing** (`edit: true`). A double click makes the text editable in place with Tern's rich Markdown editor,
 the caret at the double-clicked point (`.editing`, an `editing` event); it selects no word on the way. While

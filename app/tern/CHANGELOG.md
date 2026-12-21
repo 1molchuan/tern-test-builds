@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Plugins
+
+- A plugin's document showed pictures as their alt text and `<img>` tags as text, and its pictures could not be opened large
+
 ## 1.0.1
 
 ### Breaking Changes
