@@ -13,11 +13,13 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Focus follows mouse**: moving the mouse over a pane can focus the pane without a click (Settings › General › Focus follows mouse)
+
 ### Changed
 
 - Tern uses less memory, especially in idle windows, long lists and text-heavy views, and lays out text and lists faster
-
-- **Focus follows mouse**: moving the mouse over a pane can focus the pane without a click (Settings › General › Focus follows mouse)
 
 ### Fixed
 
