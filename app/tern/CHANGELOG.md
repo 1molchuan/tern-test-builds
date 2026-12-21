@@ -151,6 +151,7 @@ versions (`src/changelog.rs`).
 
 - **Mistral Vibe**: the `vibe` CLI is now a built-in agent — typing it in a Tern shell opens Tern's chat over ACP (via the `vibe-acp` it installs), and it appears in Settings › Agents and the palette's agent picker
 - **Floating overlay panels & host tools for plugins**: window plugins can now mount persistent floating panels over panes (`overlay.panel`) without trapping background input, and invoke Tern's built-in host tools and workspace context (`tern.tools`) behind Settings › Plugins capability approvals (`tools` / `tools.write`)
+- **Floating panels and host tools for plugins**: window plugins can float a persistent panel over panes (`overlay.panel`) and call Carly's host tools (`tern.tools`) once approved in Settings › Plugins
 
 ## 1.0.1
 
