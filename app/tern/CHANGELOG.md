@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - On touch screens, tapping Latest right after flicking up through a chat or terminal kept scrolling up instead of going back to the newest output
+- PLY models with 16-bit vertex colors, such as LAS scans converted with PDAL, showed their colors blown out, mostly to white
 
 ## 1.0.1
 
