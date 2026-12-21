@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Tabs
+
+- With Float and Side tabs, typing and pointer movement no longer shift the terminal, and full screen no longer leaves an empty strip at the top.
+
 ## 1.0.1
 
 ### Breaking Changes

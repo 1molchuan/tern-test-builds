@@ -1062,8 +1062,8 @@ html.lay-float {
 	}
 	/* typing (unless it holds focus), the glass dematerializes and its shadow goes; what it
 	   holds fades on its own clock (the tabs on the pill's, a button on its own). Vertical
-	   tabs have no pill (tabs.css) */
-	&:not(.tabs-v) .tb-in.tn-typing:not(:focus-within) {
+	   tabs have no pill (tabs-layout.css) */
+	&.tabs-h .tb-in.tn-typing:not(:focus-within) {
 		background-color: transparent;
 		backdrop-filter: none;
 		box-shadow: none;
@@ -1108,35 +1108,33 @@ html.lay-float {
 		width: 14px;
 		height: 14px;
 	}
-	/* tab peek and Mission Control (peek.css) cover the stage, under the
-	   pill's strip, as the stage does: their cards never run under the pill */
-	.tn-stage,
-	.tp {
+	/* tab peek and Mission Control (peek.css) share the stage's clearance
+	   for the pill. Side tabs have no pill, so neither reserves a strip */
+	&:where(.tabs-h) :is(.tn-stage, .tp) {
 		top: var(--tn-bar);
 	}
 	/* compact: the stage takes the bar's strip back while the pill is
 	   hidden (view/tabbar.rs set_typing marks it, and the overlay with it:
 	   never a :has() on the panel, which every press in a pane would
-	   re-match), and gives it back as it returns. Not where the window's
-	   controls sit in the strip (macOS's traffic lights, html.tl-sys, and
-	   Tern's own, html.csd-tl and html.csd: view/csd.rs; vertical tabs put
-	   them over the tab column): the terminal's first row stays under them */
-	&.dense-compact:not(:is(.csd, .csd-tl, .tl-sys).tabs-h) :is(.tn-stage, .tp).tn-typing {
-		top: 0;
-	}
-	/* …and the bar over it lets the pointer through to the terminal, but
-	   for a pill kept up by focus */
-	&.dense-compact:not(:is(.csd, .csd-tl, .tl-sys).tabs-h) #tabbar.tn-typing {
-		pointer-events: none;
-		-webkit-app-region: no-drag;
-		.tb-in:focus-within {
-			pointer-events: auto;
+	   re-match), and gives it back as it returns. Window controls in the
+	   strip (view/csd.rs) still need the space while the pill is hidden. */
+	&.tabs-h.dense-compact:not(.csd, .csd-tl, .tl-sys) {
+		:is(.tn-stage, .tp).tn-typing {
+			top: 0;
+		}
+		/* let the pointer through to the terminal, but for a pill kept up by focus */
+		#tabbar.tn-typing {
+			pointer-events: none;
+			-webkit-app-region: no-drag;
+			.tb-in:focus-within {
+				pointer-events: auto;
+			}
 		}
 	}
 	/* islands: the stage runs up under the bar (style.css), so the strip
 	   beside the pill lets the pointer through to the panes and the
 	   settings sheet; the pill alone takes it, and drags the window */
-	&.dense-islands {
+	&.tabs-h.dense-islands {
 		.tp {
 			top: 0;
 		}
