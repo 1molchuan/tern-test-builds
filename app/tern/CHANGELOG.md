@@ -145,6 +145,11 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - The Binary Ninja disassembly backend failed to open any binary
+### Fixed
+
+#### Tabs
+
+- In Float with side tabs, the toolbar could overlap the session name and spill over the terminal.
 
 ## 1.0.1
 

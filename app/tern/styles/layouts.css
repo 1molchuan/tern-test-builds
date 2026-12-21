@@ -1097,7 +1097,7 @@ html.lay-float {
 	.tb-sp {
 		display: none;
 	}
-	.tb-tools {
+	&:not(.tabs-v) .tb-tools {
 		display: flex;
 		margin-left: 4px;
 		padding-left: 4px;
