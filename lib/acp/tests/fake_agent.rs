@@ -22,7 +22,7 @@ const NOTES: &str = "notes.txt";
 /// stop an agent or a host command. Finding any controlling tty is a failure.
 const PANE_TTY_PROBE: &str = "if (: </dev/tty) 2>/dev/null; then stty -ixon </dev/tty; exit 1; fi";
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 fn prompt_turn_in_a_pane_pty() {
 	use std::{
@@ -44,7 +44,13 @@ fn prompt_turn_in_a_pane_pty() {
 	// SAFETY: both out-pointers are valid; no name, attributes or size are
 	// requested.
 	let opened = unsafe {
-		libc::openpty(&raw mut master, &raw mut slave, ptr::null_mut(), ptr::null(), ptr::null())
+		libc::openpty(
+			&raw mut master,
+			&raw mut slave,
+			ptr::null_mut(),
+			ptr::null_mut(),
+			ptr::null_mut(),
+		)
 	};
 	assert_eq!(opened, 0, "openpty: {}", io::Error::last_os_error());
 	// SAFETY: both descriptors were opened by openpty and are uniquely owned.
@@ -64,7 +70,11 @@ fn prompt_turn_in_a_pane_pty() {
 	// locks.
 	unsafe {
 		client.pre_exec(|| {
-			if libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY, 0) == -1 {
+			#[cfg(any(target_os = "linux", target_os = "android"))]
+			let controlling = libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY, 0);
+			#[cfg(not(any(target_os = "linux", target_os = "android")))]
+			let controlling = libc::ioctl(libc::STDIN_FILENO, libc::c_ulong::from(libc::TIOCSCTTY), 0);
+			if controlling == -1 {
 				return Err(io::Error::last_os_error());
 			}
 			Ok(())

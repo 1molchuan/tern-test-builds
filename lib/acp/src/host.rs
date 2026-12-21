@@ -645,7 +645,7 @@ async fn wait_exit(
 	reason = "the signature of Windows' version, which kills through `Child::start_kill`"
 )]
 fn kill(child: &mut Child) {
-	// The shell was spawned with `process_group(0)`, so its pid is the id of
+	// The shell was spawned in a session of its own, so its pid is the id of
 	// a group holding it and what it started, and it is not reaped yet
 	// (callers hold it), so the id is not reused.
 	if let Some(pid) = child.id() {
