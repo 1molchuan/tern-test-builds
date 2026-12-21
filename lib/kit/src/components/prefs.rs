@@ -2129,6 +2129,8 @@ fn restore(doc: &mut Document, root: NodeId, spot: &Spot) {
 		.or_else(|| landing(doc, stop));
 	// Without scrolling: the rebuild kept the page's scroll, and the reader
 	// may have scrolled the control out of view since it took focus.
+	// Nor does it select a text field's value, as `focus_doc` would: the
+	// next keystroke edits the value instead of replacing it.
 	if let Some(control) = control {
 		doc.focus(control);
 	}
