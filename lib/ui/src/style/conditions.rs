@@ -934,13 +934,20 @@ fn inline(axis: SizeAxis, vertical: bool) -> bool {
 	}
 }
 
+/// Whether an element's `display` lets it answer size queries.
+///
+/// `none` does: nothing below it renders, so its contents keep the answers
+/// they last matched under, and [`Document::invalidate_container_sizes`]
+/// tests them again once it has a box. Hiding and showing a container
+/// re-matches its contents only when an answer changed.
+pub(super) fn answers_queries(style: &super::ComputedStyle) -> bool {
+	!matches!(style.keyword(P::Display), Some(K::Contents | K::Inline | K::TableRow | K::TableCell))
+}
+
 fn eligible(doc: &Document, id: NodeId, q: &ContainerQuery) -> bool {
 	let s = &doc.nodes[id].style.computed;
 	if !matches!(s.keyword(P::ContainerType), Some(K::Size | K::InlineSize))
-		|| matches!(
-			s.keyword(P::Display),
-			Some(K::None | K::Contents | K::Inline | K::TableRow | K::TableCell)
-		)
+		|| !answers_queries(s)
 		|| q.name.as_ref().is_some_and(
 			|name| !matches!(s.get(P::ContainerName), Value::Idents(names) if names.contains(name)),
 		) {
@@ -1046,6 +1053,8 @@ impl Containers {
 impl Document {
 	/// A variable-only change need not run layout. Refresh the observed
 	/// bounds before the cascade descends, including previously missing vars.
+	/// Without a box there is no size to hold them against: the layout that
+	/// gives it one tests them.
 	pub(super) fn container_variables_changed(
 		&self,
 		id: NodeId,
@@ -1056,11 +1065,12 @@ impl Document {
 		let Some(watch) = sizes.observed.get_mut(&id) else {
 			return false;
 		};
+		let boxed = self.nodes[id].layout.has_box;
 		let mut flipped = false;
 		for test in &mut watch.tests {
 			if vars.overlaps(test.reads) || (scheme_changed && !test.lengths.is_empty()) {
 				test.resolve(&self.nodes[id].style.computed);
-				flipped |= test.update(self, id);
+				flipped |= boxed && test.update(self, id);
 			}
 		}
 		flipped
@@ -1081,6 +1091,8 @@ impl Document {
 
 	/// After layout, schedule a descendant re-match for observed breakpoints
 	/// whose truth changed. The query never observes the subject's own size.
+	/// A container that lost its box keeps its answers ([`answers_queries`]);
+	/// getting one again reports its geometry as changed.
 	pub(crate) fn invalidate_container_sizes(&mut self) -> bool {
 		let queue = &mut self.styles.container_sizes.get_mut().changed;
 		if queue.is_empty() {
@@ -1089,6 +1101,7 @@ impl Document {
 		let mut changed = std::mem::take(queue);
 		let mut dirty = false;
 		while let Some(id) = changed.pop() {
+			let boxed = self.nodes[id].layout.has_box;
 			let mut flipped = false;
 			{
 				let mut sizes = self.styles.container_sizes.borrow_mut();
@@ -1100,7 +1113,7 @@ impl Document {
 					if !eligible(self, id, &test.query) {
 						return false;
 					}
-					flipped |= test.update(self, id);
+					flipped |= boxed && test.update(self, id);
 					true
 				});
 				if watch.tests.is_empty() {
