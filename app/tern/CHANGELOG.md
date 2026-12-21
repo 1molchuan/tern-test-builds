@@ -108,6 +108,7 @@ versions (`src/changelog.rs`).
 ### Added
 
 - C++20/23 module files (`.cppm`, `.ixx`, `.mxx`, `.ccm`, `.cxxm`) now get C++ syntax highlighting, comment toggling, and `clangd` language server support
+- `cx.agents:list()` names each omp agent's session file as `omp_session_file`, the one `tern inspect --json` lists
 
 ## 1.0.1
 

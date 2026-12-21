@@ -236,6 +236,7 @@ impl UserData for AgentsCx<'_> {
 				value["state"] = state(pane).into();
 				value["delivery_error"] = json!(pane.agent.error);
 				value["last_message"] = last_message(pane).into();
+				value["omp_session_file"] = json!(pane.omp_session());
 				list.push(wire::from_json(lua, &value)?)?;
 			}
 			Ok(list)
@@ -1167,6 +1168,55 @@ mod tests {
 		assert_eq!(said(&mut session, b"\x1bc\x1b]9;4;4\x07"), "waiting_input");
 		session.pane_mut(id).expect("agent").exited = Some(0);
 		assert_eq!(said(&mut session, b""), "exited");
+	}
+
+	#[test]
+	fn agents_list_names_the_session_file_omp_reported() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let omp = app
+			.session
+			.new_agent(PathBuf::from("/tmp"), String::from("omp"), None);
+		fixture(&mut app.session, omp);
+		let other = app
+			.session
+			.new_agent(PathBuf::from("/tmp"), String::from("neutral-agent"), None);
+		neutral_fixture(&mut app.session, other);
+		let files = |app: &mut Tern| {
+			let lua = mlua::Lua::new();
+			let file = |value: Value| match value {
+				Value::String(file) => Some(String::from(&*file.to_str().expect("path"))),
+				Value::Boolean(false) => None,
+				unlisted => panic!("omp_session_file is {unlisted:?}"),
+			};
+			super::super::scoped(&lua, app, &Caller::Plugin("test".into()), |cx| {
+				lua.globals().set("cx", cx)?;
+				lua.globals().set("omp", lua_id(omp))?;
+				lua.globals().set("other", lua_id(other))?;
+				let (omp_file, other_file): (Value, Value) = lua
+					.load(
+						"local files = {}
+						for _, agent in ipairs(cx.agents:list()) do
+							files[agent.pane] = agent.omp_session_file or false
+						end
+						return files[omp], files[other]",
+					)
+					.eval()?;
+				Ok((file(omp_file), file(other_file)))
+			})
+			.expect("list")
+		};
+		assert_eq!(files(&mut app), (None, None));
+		let (path, reported) = if cfg!(windows) {
+			(r"C:\sessions\chat.jsonl", "Qzpcc2Vzc2lvbnNcY2hhdC5qc29ubA==")
+		} else {
+			("/tmp/chat.jsonl", "L3RtcC9jaGF0Lmpzb25s")
+		};
+		feed(
+			&mut app.session,
+			omp,
+			format!("\x1b]1337;SetUserVar=omp_session_file={reported}\x07").as_bytes(),
+		);
+		assert_eq!(files(&mut app), (Some(path.to_owned()), None));
 	}
 
 	#[test]

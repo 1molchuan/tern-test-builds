@@ -1556,7 +1556,7 @@ impl Pane {
 	/// [`OMP_SESSION_VAR`](crate::daemon::OMP_SESSION_VAR)), else the one its
 	/// daemon listed it with ([`Pane::listed_omp_session`]); `None` when
 	/// neither said one.
-	#[cfg(desktop)]
+	#[cfg(native)]
 	pub fn omp_session(&self) -> Option<&str> {
 		if let Some(shell_events::SessionHandle::Omp(file)) = &self.commands.handles.handle {
 			return Some(file.as_str());
