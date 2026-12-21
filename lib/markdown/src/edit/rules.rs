@@ -743,7 +743,7 @@ fn code(cx: &mut Cx<'_>, range: Range<usize>, m: &RuleMatch) -> bool {
 	mark_rule(cx, range, m, Mark::new(MarkType::Code))
 }
 
-/// `$$x$$`: inline math replacing the match on `$$` closure.
+/// Inline math replacing the match on delimiter closure.
 fn inline_math(cx: &mut Cx<'_>, range: Range<usize>, m: &RuleMatch) -> bool {
 	let Some(tex) = m.group(0) else {
 		return false;
@@ -1302,32 +1302,42 @@ fn find_close_tag(text: &str) -> Option<RuleMatch> {
 	})
 }
 
-/// `$$x$$` closing the text: an inline math span delimited by `$$…$$`
-/// ([`Math::Double::span`]: non-blank body, no backtick, not escaped).
-/// Single `$` stays literal text, and conversion only happens on `$$`
-/// closure. Group 1 is the trimmed TeX.
+/// A math span closing the text, using the Markdown parser's delimiter
+/// grammar. Group 1 is the trimmed TeX.
 fn find_inline_math(text: &str) -> Option<RuleMatch> {
-	if !text.ends_with("$$") {
+	if !text.ends_with('$') && !text.ends_with("\\)") && !text.ends_with("\\]") {
 		return None;
 	}
 	let b = text.as_bytes();
 	let mut i = 0;
 	while i < b.len() {
-		match b[i] {
-			b'\\' => i += 2,
-			b'$' if b.get(i + 1) == Some(&b'$') => match Math::Double.span(text, i) {
-				Some(span) if span.end == text.len() => {
-					let tex = text[span.body].trim().to_owned();
-					return Some(RuleMatch {
-						text:   text[i..].to_owned(),
-						start:  i,
-						groups: vec![Some(tex)],
-					});
-				},
-				Some(span) => i = span.end,
-				None => i += 2,
+		let width = match b[i] {
+			// The second dollar of an escaped pair is not an opener.
+			b'$' if i == 0 || b[i - 1] != b'$' => 1 + usize::from(b.get(i + 1) == Some(&b'$')),
+			b'\\' if matches!(b.get(i + 1), Some(b'(' | b'[')) => 2,
+			b'\\' => {
+				i += 2;
+				continue;
 			},
-			_ => i += 1,
+			// A code span being typed takes precedence over math inside it.
+			b'`' => return None,
+			_ => {
+				i += 1;
+				continue;
+			},
+		};
+		if let Some(span) = Math::On.span(text, i) {
+			let tex = text[span.body].trim();
+			if span.end == text.len() && !tex.is_empty() {
+				return Some(RuleMatch {
+					text:   text[i..].to_owned(),
+					start:  i,
+					groups: vec![Some(tex.to_owned())],
+				});
+			}
+			i = span.end;
+		} else {
+			i += width;
 		}
 	}
 	None

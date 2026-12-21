@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Typing `$…$`, `\(…\)` or `\[…\]` in notes and rendered Markdown files now typesets math as soon as the closing delimiter is typed.
+
 ## 1.0.1
 
 ### Breaking Changes

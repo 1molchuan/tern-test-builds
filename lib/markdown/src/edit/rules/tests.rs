@@ -460,11 +460,28 @@ fn inline_math_rule() {
 	check(&doc_![p!["<a>"]], "$$x$$", &doc_![p![inline_math("x"), "<a>"]]);
 	check(&doc_![p!["<a>"]], "a $$x^2$$", &doc_![p!["a ", inline_math("x^2"), "<a>"]]);
 	check(&doc_![p!["<a>"]], "a $$ O(n^2) $$", &doc_![p!["a ", inline_math("O(n^2)"), "<a>"]]);
-	// Single `$` and unclosed `$$` stay literal text.
-	check(&doc_![p!["<a>"]], "$x$", &doc_![p!["$x$<a>"]]);
+	check(&doc_![p!["<a>"]], "$x$", &doc_![p![inline_math("x"), "<a>"]]);
+	check(&doc_![p!["<a>"]], r"a \(\frac{1}{2}\)", &doc_![p![
+		"a ",
+		inline_math(r"\frac{1}{2}"),
+		"<a>"
+	]]);
+	check(&doc_![p!["<a>"]], r"a \[x^2\]", &doc_![p!["a ", inline_math("x^2"), "<a>"]]);
+	check(&doc_![p!["<a>"]], "$x_i$ + $y_i$", &doc_![p![
+		inline_math("x_i"),
+		" + ",
+		inline_math("y_i"),
+		"<a>"
+	]]);
+	// Unclosed and escaped delimiters and ordinary prices stay literal.
 	check(&doc_![p!["<a>"]], "$$x$", &doc_![p!["$$x$<a>"]]);
 	check(&doc_![p!["<a>"]], "$5 and $", &doc_![p!["$5 and $<a>"]]);
 	check(&doc_![p!["<a>"]], "\\$$x$$", &doc_![p!["\\$$x$$<a>"]]);
+	check(&doc_![p!["<a>"]], "$5 and $10", &doc_![p!["$5 and $10<a>"]]);
+	check(&doc_![p!["<a>"]], r"\$x$", &doc_![p![r"\$x$<a>"]]);
+	check(&doc_![p!["<a>"]], r"\\(x\)", &doc_![p![r"\\(x\)<a>"]]);
+	check(&doc_![p!["<a>"]], r"\( \)", &doc_![p![r"\( \)<a>"]]);
+	check(&doc_![p!["<a>"]], "`$x$`", &doc_![p![code!["$x$"], "<a>"]]);
 }
 
 #[test]

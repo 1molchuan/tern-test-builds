@@ -941,12 +941,13 @@ fn chords_and_commands_run_through_the_editor() {
 }
 
 #[test]
-fn inline_math_converts_on_double_dollar_closure_and_reveals_on_caret_reentry() {
-	let mut t = mount("");
-	// Single `$` stays text.
-	t.type_text("fix $O(n^2)$");
-	assert_eq!(t.ed.text(), "fix \\$O(n^2)\\$");
-	assert_eq!(t.ed.state().doc.child(0).child_count(), 1);
+fn inline_math_converts_on_delimiter_closure_and_reveals_on_caret_reentry() {
+	for text in ["fix $O(n^2)$", r"fix \(O(n^2)\)"] {
+		let mut t = mount("");
+		t.type_text(text);
+		assert_eq!(t.ed.text(), "fix $O(n^2)$");
+		assert_eq!(t.ed.state().doc.child(0).child(1).kind(), NodeType::InlineMath);
+	}
 
 	// Double `$$` stays text until closing `$$`.
 	let mut t = mount("");
