@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
-	AtlasGeometry, BlendMode, FillRule, Filter, Fragment, FragmentId, GlyphImage, GlyphInstance,
-	GlyphKey, GlyphSource, Gpu, Gradient, GradientGeometry, Image, ImageData, ImageFormat, ImageId,
-	ImageRegion, Layer, LineCap, Paint, PathBuilder, Radii, Rect, RenderOptions, Renderer, Sampling,
-	Scene, Shadow, Stop, StrokeStyle,
+	AtlasGeometry, BlendMode, FillRule, Filter, Fragment, FragmentId, GlyphFormat, GlyphImage,
+	GlyphInstance, GlyphKey, GlyphSource, Gpu, Gradient, GradientGeometry, Image, ImageData,
+	ImageFormat, ImageId, ImageRegion, Layer, LineCap, Paint, PathBuilder, Radii, Rect,
+	RenderOptions, Renderer, Sampling, Scene, Shadow, Stop, StrokeStyle,
 };
 use stencil_math::{Mat4, Vec2, Vec3};
 
@@ -25,7 +25,7 @@ impl GlyphSource for Blocks {
 			left:   0,
 			top:    3,
 			data:   vec![255; 9],
-			color:  false,
+			format: GlyphFormat::Mask,
 		})
 	}
 }
@@ -140,16 +140,20 @@ fn mixed_atlas_text_preserves_color_glyphs_and_paint_opacity() {
 		fn rasterize(&mut self, key: GlyphKey) -> Option<GlyphImage> {
 			let color = key.0 != 0;
 			Some(GlyphImage {
-				width: 1,
+				width:  1,
 				height: 1,
-				left: 0,
-				top: 1,
-				data: if color {
+				left:   0,
+				top:    1,
+				data:   if color {
 					vec![0, 128, 0, 128]
 				} else {
 					vec![255]
 				},
-				color,
+				format: if color {
+					GlyphFormat::Color
+				} else {
+					GlyphFormat::Mask
+				},
 			})
 		}
 	}
@@ -173,6 +177,107 @@ fn mixed_atlas_text_preserves_color_glyphs_and_paint_opacity() {
 	assert_eq!(image.pixel(2, 1), Rgba8([0; 4]));
 }
 
+/// Every key rasterizes to one `ClearType` pixel whose red, green and blue
+/// stripes are wholly, half and not covered, its top 1 px above the
+/// baseline.
+struct Stripes;
+
+impl GlyphSource for Stripes {
+	fn rasterize(&mut self, _key: GlyphKey) -> Option<GlyphImage> {
+		Some(GlyphImage {
+			width:  1,
+			height: 1,
+			left:   0,
+			top:    1,
+			data:   vec![255, 128, 0, 128],
+			format: GlyphFormat::Lcd,
+		})
+	}
+}
+
+#[cfg_attr(not(target_os = "macos"), test)]
+fn cleartype_glyphs_blend_each_stripe_where_the_text_pipeline_draws_them() {
+	let gpu = test_gpu::device().expect("GPU device");
+	let draw = |paint: &Paint, clear: Rgba| {
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		scene.glyphs(&[GlyphInstance { key: GlyphKey(0), x: 1.0, y: 2.0 }], paint);
+		let pixels = Renderer::new(&gpu)
+			.render_to_premul_rgba(&gpu, &scene, &mut Stripes, [3, 2], 1.0, clear)
+			.expect("RGBA readback");
+		pixels[3 + 1].0
+	};
+	let near = |got: [u8; 4], want: [u8; 4]| {
+		assert!(got.iter().zip(want).all(|(&g, w)| g.abs_diff(w) <= 1), "{got:?} is not {want:?}");
+	};
+	let black = Paint::Solid(Rgba::BLACK);
+	// The same black through the primitive pipeline (a gradient paint).
+	let gradient = Paint::Gradient(Gradient::new(
+		GradientGeometry::Linear { start: Vec2::new(0.0, 0.0), end: Vec2::new(3.0, 0.0) },
+		[Stop { offset: 0.0, color: Rgba::BLACK }, Stop { offset: 1.0, color: Rgba::BLACK }],
+	));
+	// The primitive pipeline draws the stripes' mean coverage as gray.
+	near(draw(&gradient, Rgba::WHITE), [128, 128, 128, 255]);
+	// A retained pane may start transparent and paint its backing before its
+	// text; a faded placement of that same pane must use grayscale instead.
+	let pane = Rect::new(0.0, 0.0, 12.0, 12.0);
+	let fragment = {
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		scene.fill(pane, Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+		scene.glyphs(&[GlyphInstance { key: GlyphKey(0), x: 5.0, y: 6.0 }], &black);
+		Arc::new(Fragment {
+			id: FragmentId::next(),
+			version: 1,
+			size: pane.size(),
+			origin: Vec2::ZERO,
+			scene,
+		})
+	};
+	let mut renderer = Renderer::new(&gpu);
+	for opacity in [1.0, 0.5, 1.0] {
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		if opacity < 1.0 {
+			let mut layer = Layer::new(pane);
+			layer.opacity = opacity;
+			scene.push_layer(layer);
+		}
+		scene.fragment(pane, &fragment);
+		if opacity < 1.0 {
+			scene.pop_layer();
+		}
+		let pixels = renderer
+			.render_to_premul_rgba(&gpu, &scene, &mut Stripes, [12, 12], 1.0, Rgba::WHITE)
+			.expect("RGBA readback");
+		let want = if opacity < 1.0 {
+			[191, 191, 191, 255]
+		} else if cfg!(windows) {
+			[0, 127, 255, 255]
+		} else {
+			[127, 127, 127, 255]
+		};
+		near(pixels[12 * 5 + 5].0, want);
+	}
+	if cfg!(windows) {
+		// Each channel of white darkens by its own stripe's coverage.
+		near(draw(&black, Rgba::WHITE), [0, 127, 255, 255]);
+		// Half-transparent white ink over black lights each channel by half
+		// its stripe.
+		near(draw(&Paint::Solid(Rgba::WHITE.with_alpha(0.5)), Rgba::BLACK), [128, 64, 0, 255]);
+		// On transparent targets the same glyph must retain a neutral mask.
+		near(draw(&black, Rgba::TRANSPARENT), [0, 0, 0, 128]);
+		// In one run, two overlapping half-covered green stripes compose to
+		// 3/4 coverage, not the sum of their coverages.
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		let glyph = GlyphInstance { key: GlyphKey(0), x: 1.0, y: 1.0 };
+		scene.glyphs(&[glyph; 2], &Paint::Solid(Rgba::WHITE));
+		let pixels = renderer
+			.render_to_premul_rgba(&gpu, &scene, &mut Stripes, [3, 2], 1.0, Rgba::BLACK)
+			.expect("RGBA readback");
+		near(pixels[1].0, [255, 192, 0, 255]);
+	} else {
+		near(draw(&black, Rgba::WHITE), [128, 128, 128, 255]);
+	}
+}
+
 fn render(scene: &Scene, w: u32, h: u32, clear: Rgba) -> Image {
 	let gpu = test_gpu::device().expect("GPU device");
 	Renderer::new(&gpu).render_to_image(&gpu, scene, &mut Blocks, w, h, 1.0, clear)
@@ -180,6 +285,7 @@ fn render(scene: &Scene, w: u32, h: u32, clear: Rgba) -> Image {
 
 test_gpu::batch!(shared_device_pixel_regressions:
 	mixed_atlas_text_preserves_color_glyphs_and_paint_opacity,
+	cleartype_glyphs_blend_each_stripe_where_the_text_pipeline_draws_them,
 	vector_layer_density_keeps_glyph_source_metrics,
 	small_path_keeps_its_hole_with_crisp_and_smooth_edges,
 	retained_path_preserves_fractional_clip_coverage,
@@ -304,7 +410,7 @@ fn glyphs_and_curved_paths_match_coverage_reference() {
 				left:   0,
 				top:    7,
 				data:   GLYPH.into_iter().flatten().collect(),
-				color:  false,
+				format: GlyphFormat::Mask,
 			})
 		}
 	}
@@ -1134,7 +1240,7 @@ impl GlyphSource for Patterns {
 				}
 			})
 			.collect();
-		Some(GlyphImage { width: 6, height: 6, left: 0, top: 6, data, color: false })
+		Some(GlyphImage { width: 6, height: 6, left: 0, top: 6, data, format: GlyphFormat::Mask })
 	}
 }
 

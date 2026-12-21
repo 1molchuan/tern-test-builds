@@ -571,6 +571,9 @@ pub struct Window {
 	/// the references' clips allow. A modest drop in the space needed
 	/// keeps the capacity, even if the raster briefly grows smaller.
 	pub cap: [u32; 2],
+	/// Every visible reference places this raster on the display pixel grid.
+	#[cfg(windows)]
+	pub lcd: bool,
 }
 
 /// Shared state a canvas reads while encoding: images, the dummy target and

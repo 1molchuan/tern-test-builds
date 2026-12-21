@@ -594,6 +594,29 @@ pub struct Shadow {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GlyphKey(pub u64);
 
+/// What a glyph bitmap's texels hold, and so which atlas array stores it.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum GlyphFormat {
+	/// A8 coverage, one byte a texel (the A8 array).
+	#[default]
+	Mask,
+	/// A color (emoji) bitmap in premultiplied RGBA (the RGBA array).
+	Color,
+	/// Subpixel (`ClearType`) coverage in RGBA: the coverage of the pixel's
+	/// red, green and blue stripes, then grayscale coverage. Drawn in
+	/// two passes that blend each channel by its own coverage where the text
+	/// pipeline draws it (Windows), as grayscale coverage elsewhere (the RGBA
+	/// array).
+	Lcd,
+}
+
+impl GlyphFormat {
+	/// Whether its texels are RGBA (the RGBA array) rather than A8.
+	pub const fn rgba(self) -> bool {
+		!matches!(self, Self::Mask)
+	}
+}
+
 /// A glyph bitmap in device px.
 #[derive(Clone, Debug, Default)]
 pub struct GlyphImage {
@@ -606,11 +629,11 @@ pub struct GlyphImage {
 	/// Vertical bearing: distance from the baseline up to the bitmap top, device
 	/// px.
 	pub top:    i32,
-	/// A8 coverage rows (`width` bytes each), or premultiplied RGBA when
-	/// `color`.
+	/// Texel rows as `format` says: `width` bytes each for A8 coverage,
+	/// `4 * width` for RGBA.
 	pub data:   Vec<u8>,
-	/// True for color (emoji) bitmaps in premultiplied RGBA.
-	pub color:  bool,
+	/// What the texels hold.
+	pub format: GlyphFormat,
 }
 
 /// A glyph the renderer draws on the GPU into its atlas slot instead of

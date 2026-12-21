@@ -1,7 +1,7 @@
 //! The `stencil-gfx` renderer's glyph source over a [`FontSystem`]
 //! (feature `gfx`).
 
-use stencil_gfx::{GlyphImage, GlyphKey as AtlasKey};
+use stencil_gfx::{GlyphFormat, GlyphImage, GlyphKey as AtlasKey};
 #[cfg(not(coretext))]
 use stencil_gfx::{GlyphScene, Scene};
 // CoreText draws SVG glyphs itself; the scenes serve the other backends.
@@ -62,21 +62,28 @@ impl stencil_gfx::GlyphSource for FontSystem {
 
 /// Maps an internal [`GlyphBitmap`] to the renderer-facing [`GlyphImage`].
 fn glyph_image(key: GlyphKey, mut bitmap: GlyphBitmap) -> GlyphImage {
-	if bitmap.color && key.wants_alpha_only() {
+	let mut format = if bitmap.color {
+		GlyphFormat::Color
+	} else if key.mask().subpixel() {
+		GlyphFormat::Lcd
+	} else {
+		GlyphFormat::Mask
+	};
+	if format.rgba() && key.wants_alpha_only() {
 		let len = bitmap.data.len() / 4;
 		for i in 0..len {
 			bitmap.data[i] = bitmap.data[4 * i + 3];
 		}
 		bitmap.data.truncate(len);
-		bitmap.color = false;
+		format = GlyphFormat::Mask;
 	}
 	GlyphImage {
-		width:  bitmap.width,
+		width: bitmap.width,
 		height: bitmap.height,
-		left:   bitmap.left,
-		top:    bitmap.top,
-		data:   bitmap.data,
-		color:  bitmap.color,
+		left: bitmap.left,
+		top: bitmap.top,
+		data: bitmap.data,
+		format,
 	}
 }
 

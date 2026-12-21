@@ -54,6 +54,10 @@ versions (`src/changelog.rs`).
 - Phone pickers can let you select a row to inspect it before applying your choice with a separate button
 - Plugin windows can ask language servers for definitions, references and hover text, with the new `lsp` permission in Settings › Plugins
 
+#### Windows
+
+- Text over solid backgrounds can use Windows ClearType for sharper small type without snapping letters to whole pixels.
+
 ### Changed
 
 - Tern uses less memory, especially in idle windows, long lists and text-heavy views, and lays out text and lists faster

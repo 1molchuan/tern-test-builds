@@ -1468,19 +1468,19 @@ fn short_of_memory_only_the_screen_shown_keeps_its_canvases() {
 /// redraw must replan the fragment's old glyph slots before replaying again.
 #[test]
 fn memory_pressure_releases_retained_atlas_bindings_before_side_render() {
-	use crate::{AtlasGeometry, GlyphInstance, atlas::Lookup};
+	use crate::{AtlasGeometry, GlyphFormat, GlyphInstance, atlas::Lookup};
 
 	struct Glyphs;
 	impl GlyphSource for Glyphs {
 		fn rasterize(&mut self, key: GlyphKey) -> Option<GlyphImage> {
-			let (data, color) = match key.0 {
-				1 => (vec![255; 16], false),
-				2 => ([255, 0, 0, 255].repeat(16), true),
-				3 => (vec![128; 16], false),
-				4 => ([0, 255, 0, 255].repeat(16), true),
+			let (data, format) = match key.0 {
+				1 => (vec![255; 16], GlyphFormat::Mask),
+				2 => ([255, 0, 0, 255].repeat(16), GlyphFormat::Color),
+				3 => (vec![128; 16], GlyphFormat::Mask),
+				4 => ([0, 255, 0, 255].repeat(16), GlyphFormat::Color),
 				_ => return None,
 			};
-			Some(GlyphImage { width: 4, height: 4, top: 4, data, color, ..Default::default() })
+			Some(GlyphImage { width: 4, height: 4, top: 4, data, format, ..Default::default() })
 		}
 	}
 
@@ -2205,7 +2205,12 @@ fn small_resizes_keep_the_frame_target() {
 
 /// What a fragment's references see of it, `shown` within it.
 fn seen(shown: Rect, reach: Size) -> Seen {
-	Seen { shown: Some(shown), reach }
+	Seen {
+		shown: Some(shown),
+		reach,
+		#[cfg(windows)]
+		resampled: false,
+	}
 }
 
 /// A window holds what shows and the margin around it on whole tiles,
