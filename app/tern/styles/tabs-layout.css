@@ -209,6 +209,10 @@ html.tabs-v:is(.lay-rail, .lay-studio, .lay-float) #tabbar {
    that heads it in rail and studio; leaving slides it back, quicker than
    it came. */
 html.tabs-v.tabs-auto {
+	/* The drawer and its reveal strip stop where the bottom widgets start. */
+	&.tn-widgets:not(.lay-dock) #sidebar {
+		bottom: var(--tn-wg-height);
+	}
 	#sidebar {
 		transform: translateX(calc(var(--vt-strip) - var(--vt-w)));
 		transition:

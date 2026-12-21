@@ -1107,6 +1107,27 @@ mod tests {
 	}
 
 	#[test]
+	fn a_long_host_name_keeps_retry_inside_the_column() {
+		let settings = Settings { tabs: TabOrientation::Vertical, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1024.0, 600.0, 1.0);
+		let host = app
+			.session
+			.stage_host("deploy@build-runner-eu-west-2.internal.example.com")
+			.expect("a host");
+		app.session
+			.set_host_state(host, HostState::Failed(String::from("timed out")));
+		app.render();
+		app.ui.update(1000.0);
+		let mut rect = |sel: &str| {
+			let nodes = app.ui.query_all(sel).expect("parses");
+			app.ui.rect(nodes[0]).raw()
+		};
+		let (head, retry) = (rect(".tn-vt-host"), rect(".tn-vt-host-retry"));
+		assert!(retry.x + retry.w <= head.x + head.w, "Retry stays inside its head");
+	}
+
+	#[test]
 	fn sessions_on_another_host_name_this_machine_first() {
 		let (mut app, host) = app();
 		app.session.set_host_state(host, HostState::Connected);

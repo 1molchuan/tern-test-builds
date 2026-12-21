@@ -269,6 +269,20 @@ function global:__ksi_hint([string] $line) {
 				__ksi_set_hint 'GIT_PAGER' 'cat'
 			}
 		}
+		'jj' {
+			$jjValued = @('-R', '--repository', '--at-op', '--at-operation', '--config', '--config-file', '--color')
+			while ($idx -lt $tokens.Count -and ([string]$tokens[$idx]).StartsWith('-')) {
+				$opt = [string]$tokens[$idx]
+				if ($opt -ceq '--') { $idx++; break }
+				if ($opt -cin $jjValued) { $idx++ }
+				$idx++
+			}
+			if ($idx -ge $tokens.Count) { return }
+			$verb = ([string]$tokens[$idx]).ToLowerInvariant()
+			if ($verb -in @('st', 'status', 'log', 'diff') -and ($isUnix -or (Get-Command cat -CommandType Application -ErrorAction Ignore))) {
+				__ksi_set_hint 'JJ_PAGER' 'cat'
+			}
+		}
 		'gh' {
 			if ($isUnix -or (Get-Command cat -CommandType Application -ErrorAction Ignore)) {
 				__ksi_set_hint 'GH_PAGER' 'cat'

@@ -483,8 +483,7 @@ impl FrameData {
 		}
 	}
 
-	/// Points a newly uploaded plan at the current atlas and path store.
-	/// A replay retaining the old frame data keeps its original bindings.
+	/// Points an upload or a replay at the current atlas and path store.
 	fn follow_atlas(&mut self, device: &gpu::Device, sh: &Shared) {
 		if self.atlas != sh.atlas.textures() || self.paths != sh.path_store.epoch() {
 			self.main = make_main_bind(device, sh, &self.buf);
@@ -1334,6 +1333,14 @@ impl Canvas {
 	/// The persistent frame's texture, once planned.
 	pub(crate) fn frame_texture(&self) -> Option<&gpu::Texture> {
 		self.frame.frame_target.as_ref().map(|f| &f.texture)
+	}
+
+	/// Releases the old atlas without discarding the filter parameters a
+	/// pending window copy still needs. Its glyph passes already submitted.
+	pub(crate) fn rebind_atlas(&mut self, sh: &Shared) {
+		if let Some(data) = &mut self.stream.frame_data {
+			data.follow_atlas(&self.device, sh);
+		}
 	}
 
 	/// Drops every cached layer raster and backdrop result (their targets

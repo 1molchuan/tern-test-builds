@@ -51,6 +51,20 @@
 
 @layer defaults;
 
+/* Clip the fan and pocket at the panes' foot, outside the pile's own zoom.
+   In Tiles and Islands the stage extends past that edge by half a gutter. */
+@scope (.pk-clip) {
+	:scope {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		html.tn-widgets:not(.lay-dock) & {
+			bottom: var(--tn-card-in, 0px);
+			overflow: clip;
+		}
+	}
+}
+
 @scope (.pk-pile, .pk-hand) {
 	:scope.pk-pile {
 	position: absolute;

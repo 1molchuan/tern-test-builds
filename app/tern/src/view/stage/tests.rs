@@ -123,6 +123,93 @@ fn chat_surface(turns: usize) -> Vec<u8> {
 	format!("\x1b_tsp;o;{open}\x1b\\\x1b_tsp;f;{frame}\x1b\\").into_bytes()
 }
 
+#[test]
+fn run_card_reveals_the_start_of_a_chat_and_an_earlier_command() {
+	use crate::{session::tests::Played, widgets::Placed};
+
+	let settings = Settings { widgets: vec![Placed::new("run")], ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let pane = app.session.focus_id().unwrap();
+	let screen = stencil_term::Screen::with_config(80, 24, stencil_term::Config {
+		surfaces: true,
+		..stencil_term::Config::default()
+	});
+	let inbox = stencil_term::Inbox::new();
+	app.session.pane_mut(pane).unwrap().term =
+		Some(stencil_term::Terminal::remote(screen, Played, &inbox));
+	let click = |app: &mut Tern, selector: &str| {
+		let node = app.ui.query_all(selector).unwrap()[0];
+		assert!(app.ui.click(node));
+		app.stage.reclaim_terms(&mut app.session);
+		deliver(app);
+	};
+
+	// Leave a row before the first command so scrolling to the very top is
+	// wrong.
+	inbox.push(b"welcome\r\n$ earlier\r\n\x1b]133;C;cmdline=earlier\x07");
+	inbox.push(&b"output\r\n".repeat(80));
+	inbox.push(b"\x1b]133;D;0\x07");
+	app.session.poll();
+	inbox.push(b"$ omp\r\n\x1b]133;C;cmdline=omp\x07");
+	inbox.push(&chat_surface(20));
+	app.session.poll();
+	let screen = app
+		.session
+		.focused()
+		.unwrap()
+		.term
+		.as_ref()
+		.unwrap()
+		.screen();
+	let (_, key) = screen.owning_anchor().unwrap();
+	app.render();
+	frame_at(&mut app, 0.0);
+	let chat_top = |app: &Tern| {
+		let grid = app.stage.grid(&app.ui, pane).unwrap();
+		grid.block_view(key).unwrap().0
+	};
+	assert!(chat_top(&app) > 800.0, "the view starts deep in the chat");
+	click(&mut app, "#widgetbar [data-widget='run']");
+	click(&mut app, ".wgc-foot .wgc-btn");
+	frame_at(&mut app, 100.0);
+	// `block_view` clamps to (0, 0) for a block wholly below the viewport,
+	// so the chat must also show.
+	let (top, bottom) = app
+		.stage
+		.grid(&app.ui, pane)
+		.unwrap()
+		.block_view(key)
+		.unwrap();
+	assert!(top < 1.0 && bottom > 400.0, "Show output reveals the first turn: {top}..{bottom}");
+
+	// Once omp exits its transcript stays in scrollback and the shell rows
+	// around it can show again. Jump across it from the live end.
+	app.stage.reclaim_terms(&mut app.session);
+	inbox.push(b"\x1b_tsp;x;{\"id\":\"s1\",\"keep\":true}\x1b\\\x1b]133;D;0\x07");
+	app.session.poll();
+	app.render();
+	frame_at(&mut app, 200.0);
+	app.stage.reclaim_terms(&mut app.session);
+	let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+	let handle = app.stage.grid_handle(pane).unwrap();
+	handle.with_grid(&mut app.ui, |grid, ui| grid.scroll_to_end(ui, term));
+	assert!(chat_top(&app) > 800.0);
+	click(&mut app, ".wgc-run-row.jumps");
+	frame_at(&mut app, 300.0);
+	app.stage.reclaim_terms(&mut app.session);
+	let screen = app
+		.session
+		.focused()
+		.unwrap()
+		.term
+		.as_ref()
+		.unwrap()
+		.screen();
+	let top = screen.lines_pushed() - screen.display_offset() as u64;
+	assert_eq!(top, 1, "the earlier command line");
+}
+
 /// The first frame of either chat must already show its latest reply
 /// even if the other chat was scrolled back when the user switched.
 #[test]

@@ -3084,12 +3084,13 @@ impl Shared {
 }
 
 impl Renderer {
-	/// Builds pipelines, atlases and buffers on `gpu`'s device.
+	/// Builds pipelines, empty glyph atlases and buffers on `gpu`'s device.
+	/// Monochrome and color glyphs allocate their first pages independently.
 	pub fn new(gpu: &Gpu) -> Self {
 		Self::with_atlas_geometry(gpu, AtlasGeometry::default())
 	}
 
-	/// [`Self::new`] with a custom glyph atlas size (memory budget).
+	/// [`Self::new`] with a custom glyph atlas page size and page limits.
 	pub fn with_atlas_geometry(gpu: &Gpu, geometry: AtlasGeometry) -> Self {
 		let device = &gpu.device;
 		let pipes = gpu.pipelines();
@@ -3516,23 +3517,34 @@ impl Renderer {
 		self.fragments.trim(&self.sh, web_time::Instant::now())
 	}
 
-	/// Lets go of what the last window frame did not draw, the system being
-	/// short of memory: the canvases of fragments out of sight, whatever
-	/// their retention, the targets and image textures kept for reuse, side
-	/// renders' canvases, and the glyph atlas beyond its first page. What
-	/// a later frame draws is made again. Between frames.
+	/// Under memory pressure, releases the canvases of fragments out of sight
+	/// regardless of retention, targets and image textures kept for reuse,
+	/// side renders' canvases and all glyph atlas pages. Later frames rebuild
+	/// what they need. A frame waiting for a drawable can still present.
 	pub fn release_unseen(&mut self, gpu: &Gpu) {
-		self.finish_shown();
+		self.settle(gpu);
 		#[cfg(target_os = "macos")]
 		self.hand_back();
 		self
 			.fragments
 			.release_hidden(&self.sh, web_time::Instant::now());
 		self.release_side_canvases();
+		// Visible canvases keep their pixels, not the uploads binding the
+		// old pages. The atlas epoch prevents replaying stale glyph slots.
+		for canvas in self.fragments.canvases_mut() {
+			canvas.shrink_frame_data();
+		}
 		let sh = shared_mut(&mut self.sh);
 		sh.recycler.clear();
 		sh.free_images.clear();
 		sh.atlas.shrink(gpu);
+		if self.drawn.is_some() {
+			// Only draw() leaves a pending frame. Its final pass copies
+			// the retained root; it no longer samples the glyphs.
+			self.root.rebind_atlas(sh);
+		} else {
+			self.root.shrink_frame_data();
+		}
 		tracing::info!(memory = ?self.memory(0), "released what no frame draws");
 	}
 
@@ -5509,6 +5521,11 @@ mod tests {
 				Compose::Present,
 				Encoding::Ahead,
 			);
+			if key == 2 {
+				// The copy to the drawable is still pending when pressure
+				// releases the textures the earlier passes sampled.
+				renderer.release_unseen(&gpu);
+			}
 			let drawn = renderer.drawn.take().unwrap();
 			renderer.submit_frame(&gpu, &target, drawn, None, None);
 			renderer.end_window_frame();

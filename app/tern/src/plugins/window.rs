@@ -706,8 +706,8 @@ impl WindowPlugin {
 			data: package.data_dir(paths),
 			wake: wake.clone(),
 			// Real time in a window; a headless session's virtual time, so
-			// its `wait` fires them ([`poll`] turns their deadlines into
-			// delays for `Tern::wake_for_plugins`).
+			// its `wait` fires them ([`poll`] and [`wake_for_timers`] turn
+			// their deadlines into delays for `Tern::wake_for_plugins`).
 			clock,
 		})?;
 		vm.join(children);
@@ -1373,8 +1373,18 @@ fn agent_states(app: &mut Tern, events: &mut Vec<Event>) {
 /// plugins), then puts it back: installs the sheets and reads the
 /// registrations the call made, runs a reload asked meanwhile, and (with
 /// `render`) re-renders when the call changed the session or queued
-/// toasts.
+/// toasts. Code run outside [`poll`] has none after it, so a timer it armed
+/// gets its poll scheduled here ([`wake_for_timers`]).
 fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) -> R) -> R {
+	let out = with_inner(app, render, f);
+	wake_for_timers(app);
+	out
+}
+
+/// [`with`] without scheduling the poll for the plugins' timers: [`poll`]
+/// reads their deadlines itself at its end, so its own entry skips the
+/// second scan.
+fn with_inner<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) -> R) -> R {
 	let mut window = std::mem::take(&mut app.plugins);
 	app.plugins.host.out = true;
 	let (version, toasts) = (app.session.version, app.session.out.toasts_queued());
@@ -1400,6 +1410,37 @@ fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) 
 		crate::view::tabbar::sync(app);
 	}
 	out
+}
+
+/// When the plugins' earliest timer or pause end is due, as a real instant:
+/// a manual clock (headless) is virtual, so the wait is as many real
+/// milliseconds as it has left.
+fn timers_deadline(window: &Window, real: Instant) -> Option<Instant> {
+	window
+		.registry
+		.plugins
+		.iter()
+		.flat_map(|p| {
+			let timer = p.vm.next_deadline().map(|at| {
+				let clock = p.vm.clock();
+				if clock.is_manual() {
+					real + at.saturating_duration_since(clock.now())
+				} else {
+					at
+				}
+			});
+			timer.into_iter().chain(p.vm.pause_end())
+		})
+		.min()
+}
+
+/// Schedules the window's poll for the plugins' earliest timer, for code
+/// that ran outside [`poll`]; a poll already scheduled for then or earlier
+/// stays the only one ([`Tern::wake_for_plugins`]).
+fn wake_for_timers(app: &mut Tern) {
+	if let Some(due) = timers_deadline(&app.plugins, Instant::now()) {
+		app.wake_for_plugins(due);
+	}
 }
 
 /// Installs the sheets plugins added with `tern.css` and, when they
@@ -1534,6 +1575,7 @@ pub fn reload(app: &mut Tern) {
 	if settled {
 		window_start(app);
 	}
+	wake_for_timers(app);
 	app.render();
 }
 
@@ -1715,6 +1757,7 @@ pub fn reload_one(app: &mut Tern, id: &str) {
 	app.plugins = window;
 	settle(app);
 	crate::view::keys::apply(app);
+	wake_for_timers(app);
 	app.render();
 }
 
@@ -2567,7 +2610,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 		queue_events(&mut app.plugins, events, at);
 	}
 	let more = !app.plugins.registry.plugins.is_empty()
-		&& with(app, true, |w, app| {
+		&& with_inner(app, true, |w, app| {
 			let unheard = deliver_events(w, app);
 			let more = run_ready(&mut w.registry, app);
 			for p in &w.registry.plugins {
@@ -2589,22 +2632,8 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 	if more {
 		return Some(real);
 	}
-	let deadline = app
-		.plugins
-		.registry
-		.plugins
-		.iter()
-		.flat_map(|p| {
-			let timer = p.vm.next_deadline().map(|at| {
-				let clock = p.vm.clock();
-				if clock.is_manual() {
-					real + at.saturating_duration_since(clock.now())
-				} else {
-					at
-				}
-			});
-			timer.into_iter().chain(p.vm.pause_end())
-		})
+	let deadline = timers_deadline(&app.plugins, real)
+		.into_iter()
 		.chain(app.plugins.agents.due)
 		.min();
 	#[cfg(hosts)]

@@ -461,7 +461,6 @@
 @scope (#wg-gallery) {
 	:scope {
 	position: fixed;
-	z-index: 42;
 	left: 50%;
 	bottom: calc(40px * var(--tn-zoom, 1) + var(--tn-wg-lift, 0px));
 	transform: translateX(-50%);
@@ -623,7 +622,6 @@
 	position: fixed;
 	left: 0;
 	top: 0;
-	z-index: 50;
 	display: flex;
 	pointer-events: none;
 	> .wg {

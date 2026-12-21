@@ -79,6 +79,8 @@ pub(super) enum Lane {
 pub(super) struct Gate {
 	/// A session exists.
 	pub(super) session:  bool,
+	/// A model, thinking level, mode or option the chat set is unanswered.
+	pub(super) settling: bool,
 	/// A turn runs.
 	pub(super) turn:     bool,
 	/// The running turn is being cancelled.
@@ -95,15 +97,20 @@ pub(super) struct Gate {
 impl Gate {
 	/// Where a submission `delivery` asks for goes. Nothing overtakes an
 	/// unanswered steer: while one is out, and while there is no session,
-	/// submissions queue. A running turn takes one that interrupts as a
-	/// steer when the agent supports them, else stops for it; a follow-up,
-	/// and anything while the turn is already stopping, waits for it to end.
+	/// submissions queue. A new turn waits for the settings the chat set to
+	/// land. A running turn takes one that interrupts as a steer when the
+	/// agent supports them, else stops for it; a follow-up, and anything
+	/// while the turn is already stopping, waits for it to end.
 	pub(super) const fn lane(self, delivery: Delivery) -> Lane {
 		if !self.session || self.steering {
 			return Lane::Queue;
 		}
 		if !self.turn {
-			return Lane::Prompt;
+			return if self.settling {
+				Lane::Queue
+			} else {
+				Lane::Prompt
+			};
 		}
 		if self.stopping || matches!(delivery, Delivery::FollowUp) {
 			Lane::Queue
@@ -114,10 +121,11 @@ impl Gate {
 		}
 	}
 
-	/// Whether a queued prompt may go: a session exists, no turn runs, no
-	/// steer is unanswered and no sign-in is owed.
+	/// Whether a queued prompt may go: a session exists, the settings the
+	/// chat set landed, no turn runs, no steer is unanswered and no sign-in
+	/// is owed.
 	pub(super) const fn drains(self) -> bool {
-		self.session && !self.turn && !self.steering && !self.owed
+		self.session && !self.settling && !self.turn && !self.steering && !self.owed
 	}
 }
 
@@ -313,6 +321,7 @@ impl App {
 			// A promptly edited message must not reach the old session while
 			// its replacement is still opening.
 			session:  self.session.id.is_some() && !self.opening_session(),
+			settling: self.settling(),
 			turn:     self.prompts.turn.is_some(),
 			stopping: self.prompts.turn.as_ref().is_some_and(|t| t.stopping),
 			steering: self.prompts.steering.is_some(),

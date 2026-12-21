@@ -73,10 +73,35 @@ pub fn use_paths(paths: Paths) {
 	*OVERRIDE.lock() = Some(Override { plugins: paths.plugins, data: Some(paths.data) });
 }
 
+#[cfg(test)]
+thread_local! {
+	/// [`use_dir_here`]'s directory: this test's thread only, so tests that
+	/// load packages never see each other's or leave one behind.
+	static OVERRIDE_HERE: std::cell::RefCell<Option<PathBuf>> =
+		const { std::cell::RefCell::new(None) };
+}
+
+/// [`use_dir`] for the calling thread only, as unit tests run on one thread
+/// each in a shared process.
+#[cfg(test)]
+pub(crate) fn use_dir_here(dir: PathBuf) {
+	OVERRIDE_HERE.with_borrow_mut(|here| *here = Some(dir));
+}
+
+/// The directory [`use_dir_here`] put in place on this thread.
+#[cfg(test)]
+fn dir_here() -> Option<PathBuf> {
+	OVERRIDE_HERE.with_borrow(Clone::clone)
+}
+
 /// Whether [`use_dir`] or [`use_paths`] put a directory in place of the
 /// user's.
 #[cfg(native)]
 pub(crate) fn overridden() -> bool {
+	#[cfg(test)]
+	if dir_here().is_some() {
+		return true;
+	}
 	OVERRIDE.lock().is_some()
 }
 
@@ -87,6 +112,10 @@ pub(crate) fn overridden() -> bool {
 /// the Files app's "On My iPhone/iPad › Tern › Plugins").
 #[cfg(native)]
 pub fn dir() -> Option<PathBuf> {
+	#[cfg(test)]
+	if let Some(here) = dir_here() {
+		return Some(here);
+	}
 	let overridden = OVERRIDE.lock().clone();
 	if let Some(Override { plugins, .. }) = overridden {
 		return Some(plugins);

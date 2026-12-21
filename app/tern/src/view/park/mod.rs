@@ -605,6 +605,61 @@ mod tests {
 		assert_eq!(app.session.park().cards().collect::<Vec<_>>(), [left]);
 	}
 
+	#[test]
+	fn parked_cards_stop_at_the_widget_bar_even_when_the_pile_is_zoomed() {
+		use stencil_ui::{InputEvent, Modifiers, Pointer, color::Rgba, css::Property};
+
+		use crate::{settings::Layout, widgets::Placed};
+
+		let (mut app, _, right) = split_app();
+		app.session.settings.layout = Layout::Tiles;
+		app.session.settings.widgets = vec![Placed::new("clock")];
+		app.session.settings.park_pile_size = 1.5;
+		park(&mut app, right);
+		laid_out(&mut app);
+		app.ui.update(2000.0);
+
+		let card = app.ui.query_all(".pk-card").unwrap()[0];
+		let bar = crate::view::widgets::bar(&app);
+		let top = app.ui.rect(bar).raw().y;
+		let rect = app.ui.rect(card).raw();
+		let [start, end] = app.ui.visible_part(card).unwrap();
+		assert!(end > start, "the card is still visible");
+		assert!((rect.y + end - top).abs() < 1.0, "the card ends at the bar");
+		let (x, y) = (rect.center().x, top - 8.0);
+		assert_eq!(app.ui.hit_test(x, y), Some(card));
+		app.ui.handle_input(InputEvent::PointerMove {
+			x,
+			y,
+			pointer: Pointer::MOUSE,
+			mods: Modifiers::default(),
+		});
+		app.drain_deferred();
+		app.ui.update(2016.0);
+		app.ui.update(3000.0);
+		tick(&mut app);
+		let rise = slot(&app.ui, card, "pk-rise");
+		let lifted = app.ui.rect(rise).raw();
+		assert!(lifted.y < rect.y && lifted.bottom() > top);
+
+		// Isolate the lifted artwork's contribution on either side of the clip.
+		let gpu = gfx::Gpu::new().expect("GPU");
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut edge = |ui: &mut Document| {
+			let clear = Rgba::TRANSPARENT;
+			let (scene, fonts) = ui.frame(&gpu, &mut renderer);
+			let image = renderer.render_to_image(&gpu, scene, fonts, 1280, 800, 1.0, clear);
+			let (x, y) = (x as u32, top.round() as u32);
+			[image.pixel(x, y - 1), image.pixel(x, y)]
+		};
+		let [above, inside] = edge(&mut app.ui);
+		app.ui.style(rise).set(Property::Opacity, 0.0);
+		app.ui.update(3000.0);
+		let [bare_above, bare_inside] = edge(&mut app.ui);
+		assert_ne!(above, bare_above, "the lifted card reaches the bar");
+		assert_eq!(inside, bare_inside, "the lifted card stops at the bar");
+	}
+
 	/// A card pressed and dragged out of the pile lands where the pane drag
 	/// shows (here: left of the pane it is dropped on), and the press deals
 	/// nothing by itself; the pile refuses its own card.

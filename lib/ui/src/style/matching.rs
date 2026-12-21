@@ -1176,13 +1176,13 @@ impl HasAnchors {
 		{
 			return true;
 		}
-		let cache = &parent.style.has_anchor_children;
-		let (revision, any) = cache.get();
-		if revision == self.revision {
-			return any;
+		let style = &parent.style;
+		if style.has_anchor_revision.get() == self.revision {
+			return style.has_anchor_children.get();
 		}
 		let any = parent.children.iter().any(|c| self.keyed(&nodes[*c]));
-		cache.set((self.revision, any));
+		style.has_anchor_revision.set(self.revision);
+		style.has_anchor_children.set(any);
 		any
 	}
 
@@ -1520,20 +1520,29 @@ impl AncestorDeps {
 
 	/// Whether filling or emptying `node` can flip a selector.
 	pub(crate) fn tests_empty(&self, doc: &Document, node: NodeId) -> bool {
-		self.empty.subjects.matches_node(&doc.nodes[node])
+		(!self.empty.subjects.is_empty() && self.empty.subjects.matches_node(&doc.nodes[node]))
 			|| (!self.empty.parents.is_empty()
 				&& doc.nodes[node]
 					.parent
 					.is_some_and(|p| self.empty.parents.matches_node(&doc.nodes[p])))
 	}
 
+	/// Whether a compiled selector has an ancestor or sibling `:has()` anchor.
+	pub(super) const fn tracks_has(&self) -> bool {
+		self.has_inside.any || self.has_beside.any
+	}
+
 	/// Keep a cached negative sibling-anchor lookup sound across a new or
 	/// changed child.
 	pub(super) fn note_has_child(&self, parent: &Node, child: &Node) {
 		let anchors = &self.has_beside;
-		let cache = &parent.style.has_anchor_children;
-		if anchors.any && cache.get() == (anchors.revision, false) && anchors.keyed(child) {
-			cache.set((anchors.revision, true));
+		let style = &parent.style;
+		if anchors.any
+			&& style.has_anchor_revision.get() == anchors.revision
+			&& !style.has_anchor_children.get()
+			&& anchors.keyed(child)
+		{
+			style.has_anchor_children.set(true);
 		}
 	}
 
@@ -1861,9 +1870,7 @@ impl AncestorDeps {
 	/// argument (`.ctx` in `:has(:is(.ctx .x))`): a change of its features
 	/// may flip matches anywhere below its parent ([`HasReach::Siblings`]).
 	pub(super) fn has_context(&self, n: &Node) -> bool {
-		(self.has_inside.any || self.has_beside.any)
-			&& !self.has_contexts.is_empty()
-			&& self.has_contexts.matches_node(n)
+		self.tracks_has() && !self.has_contexts.is_empty() && self.has_contexts.matches_node(n)
 	}
 
 	/// Pushes onto `out` (once each) the elements whose `:has()` may match
@@ -1884,7 +1891,7 @@ impl AncestorDeps {
 		change: HasChange,
 		out: &mut SmallVec<[(NodeId, HasReach); 4]>,
 	) {
-		if !(self.has_inside.any || self.has_beside.any) {
+		if !self.tracks_has() {
 			return;
 		}
 		let nodes = &doc.nodes;

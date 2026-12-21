@@ -2135,7 +2135,6 @@
 		> .sf-menu:last-child:not(:first-child) > .sf-menu-trigger {
 			width: 32px;
 			min-height: 28px;
-			padding-right: 2px;
 		}
 		/* its options are words over a line, no icon: no empty tile before them */
 		.sf-menu-item.rich {

@@ -246,6 +246,23 @@ press outside a popover or menu), `"detached"` (the lens block closed) or
 calling it. Reloading the plugin removes its mounts. Terminal and web leaves
 are granted only to panes, so window mounts cannot embed them.
 
+What each slot does for a mount:
+
+| Slot | Where it shows | Input | Dismissed by |
+| --- | --- | --- | --- |
+| `sidebar.panel` | In the sidebar | Like the sidebar's | Never |
+| `statusbar.widget` | A row of the widget bar | Like the widget bar's | Never |
+| `overlay.modal` | Above the window, as a dialog | Presses, keys and focus stay in the mount | Escape |
+| `statusbar.popover` | Above dialogs | Window shortcuts stand down | Escape, a press outside |
+| `context.menu` | Above popovers | Window shortcuts stand down | Escape, a press outside |
+| `inline.lens` | In the lens block | Like the block's | Never |
+
+The three floating slots give the mount a layer and nothing else: no
+anchor, size, surface, scrim or focus. The `.plugin-mount` lays out full
+width at the top of the window. Place and dress it with the entry's
+`styles`, which can tell the slots apart (`:scope[data-slot="overlay.modal"]`).
+Focus stays where it was until the mount focuses one of its own nodes.
+
 To display a native code, diff or Markdown leaf, put its text in
 `model.nativeLeaves[token]` with `kind = "code"`, `"diff"` or `"markdown"`,
 then call `ui.embed(key, "native", token)`. `kind = "code"` can also set `lang`.
@@ -420,8 +437,8 @@ Set `window.at` to the first index you supply and keep `window.size` at the
 total count. Use stable item ids across windows.
 
 Handle Home and End in `key`: move `selected` and supply the rows around it
-together. Don't rely on a second `range` for the [last requested span](../elements/lists.md#picker):
-if you drop those rows, scrolling straight back can leave placeholders.
+together. Once you've filled a `range`, you can drop those rows when you
+jump away. Scrolling back asks for them again.
 
 A `range` asks for data, not a change of selection. It can arrive on the
 first layout or a resize, and scrolling within the supplied rows sends

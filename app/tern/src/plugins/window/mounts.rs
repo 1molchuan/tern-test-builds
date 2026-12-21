@@ -634,6 +634,43 @@ mod tests {
 		assert_eq!(label_of(&app, "seen"), "go:click|dismissed");
 	}
 
+	/// Regression: Escape reached the focused terminal's program instead of
+	/// dismissing a floating mount, whose layer left the keys to the window.
+	#[test]
+	fn escape_dismisses_a_floating_mount_over_a_focused_terminal() {
+		for slot in ["statusbar.popover", "context.menu", "overlay.modal"] {
+			let (mut app, _dir) = window(&format!(
+				r#"local tern = require("tern")
+				tern.ui.mount("panel", {{
+					slot = "{slot}",
+					model = {{ label = "One" }},
+					closed = function(reason)
+						tern.ui.mount("seen", {{ slot = "statusbar.widget", model = {{ label = reason }} }})
+					end,
+				}})"#
+			));
+			let node = panel(&app).expect("mounted");
+			assert_eq!(app.ui.top_layer(), Some(node), "{slot} floats");
+			// The focused pane runs a program, which hears what Escape the
+			// window leaves it.
+			let pane = app.session.focus_id().expect("a pane");
+			app.session.pane_mut(pane).expect("the pane").term = Some(stencil_term::Terminal::remote(
+				stencil_term::Screen::new(80, 24),
+				crate::session::tests::Played,
+				&stencil_term::Inbox::new(),
+			));
+			app.ui.set_viewport(1280.0, 800.0, 1.0);
+			app.render();
+			let input = app.stage.grid(&app.ui, pane).expect("its grid").input();
+			app.ui.focus(input);
+			crate::view::extrakeys::press_key(&mut app, stencil_ui::Key::Escape);
+			app.drain_deferred();
+			poll(&mut app);
+			assert_eq!(panel(&app), None, "Escape dismisses a {slot} mount");
+			assert_eq!(label_of(&app, "seen"), "dismissed", "{slot}");
+		}
+	}
+
 	#[test]
 	fn mounts_name_their_entry_and_lease_only_approved_capabilities() {
 		let entry = r#"local tern = require("tern")

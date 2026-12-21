@@ -913,7 +913,7 @@ struct PickerState {
 	/// A placeholder's height (CSS px): the first loaded item's, else an
 	/// item's without a detail line.
 	pend_h:       f32,
-	/// The span of entries last asked for (`range`).
+	/// The last `range` request, until the program supplies all its rows.
 	asked:        Option<Range<usize>>,
 	hits:         HashMap<String, Vec<(usize, usize)>>,
 	columns:      Vec<Column>,
@@ -1412,7 +1412,7 @@ impl PickerState {
 	}
 
 	/// Asks the program for the mounted entries (`range`) when they include
-	/// placeholders, unless it asked for that span last.
+	/// placeholders, unless that request is still outstanding.
 	fn ask(&mut self, st: &mut State) {
 		if !self.windowed {
 			return;

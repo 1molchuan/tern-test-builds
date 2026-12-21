@@ -1545,10 +1545,13 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	cursor: grab;
 	opacity: 0;
 	transition: opacity 0.15s var(--ease);
+	/* the glyph never takes the pointer: hidden at rest it is still taller than the bar, so it would reach
+	   into the first row and, shrinking with the pill, let a resting pointer flip the hover every frame */
 	.ico {
 		width: 16px;
 		height: 16px;
 		opacity: 0;
+		pointer-events: none;
 	}
 	/* the bar at rest, centered in the room */
 	&::after {
