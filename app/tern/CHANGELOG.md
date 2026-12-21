@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- Diffs in plugin views can make their lines clickable: a click tells the plugin which side and line numbers it landed on
+
 ### Changed
 
 - Tern uses less memory, especially in idle windows, long lists and text-heavy views, and lays out text and lists faster

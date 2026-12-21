@@ -229,11 +229,7 @@ fn send_action(
 		// A check or radio entry of the node's context menu: its new state.
 		ev["checked"] = json!(checked);
 	}
-	let names: Vec<&str> =
-		[(mods.shift, "shift"), (mods.secondary, "ctrl"), (mods.alt, "alt"), (mods.primary, "meta")]
-			.into_iter()
-			.filter_map(|(on, name)| on.then_some(name))
-			.collect();
+	let names = mod_names(mods);
 	if !names.is_empty() {
 		ev["mods"] = json!(names);
 	}
@@ -241,6 +237,14 @@ fn send_action(
 		ev["values"] = values;
 	}
 	cx.st.event(ev);
+}
+
+/// The names of the modifiers `mods` holds, as an action event's `mods`.
+pub fn mod_names(mods: Modifiers) -> Vec<&'static str> {
+	[(mods.shift, "shift"), (mods.secondary, "ctrl"), (mods.alt, "alt"), (mods.primary, "meta")]
+		.into_iter()
+		.filter_map(|(on, name)| on.then_some(name))
+		.collect()
 }
 
 /// The state choosing check or radio entry `act` of node `id`'s `actions.menu`

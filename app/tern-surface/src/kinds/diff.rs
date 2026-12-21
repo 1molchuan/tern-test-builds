@@ -72,7 +72,7 @@ use crate::{
 	find::Query,
 	kinds::code::{self, Hl, Lit},
 	props::Props,
-	view::{Cx, FitWhen, Mounted, Pass, State},
+	view::{self, Cx, FitWhen, Mounted, Pass, State},
 };
 
 /// The vertical margins (CSS px) of a fold row (`.sf-dsep`), for row
@@ -543,6 +543,8 @@ struct DiffState {
 	/// The rows mounted, in item order (`window`): what each shows (in the
 	/// model's line indices) and its element.
 	rows:     Vec<(Line, NodeId)>,
+	/// The node's `actions.line`; `None`: lines are not clickable.
+	line_act: Option<String>,
 }
 
 /// What a row's height estimate reads ([`DiffState::estimate`]), in
@@ -1243,6 +1245,11 @@ fn sync(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	}
 	s.epoch = Some(epoch);
 	s.stale |= new_revision;
+	s.line_act = p
+		.obj("actions")
+		.and_then(|a| a.str("line"))
+		.map(str::to_owned);
+	ui.toggle_class(root, "sf-line-act", s.line_act.is_some());
 	let dom = *s.dom.get_or_insert_with(|| build(ui, root));
 	cx.st.track_items(dom.body);
 	let (text, hunks) = (p.str("text"), p.get("hunks").filter(|h| h.is_array()));
@@ -1361,10 +1368,83 @@ fn sync(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 				pan(ui, m.el, m.state::<DiffState>(), ev);
 			}
 		});
+		let key = node.id().to_owned();
+		cx.on(root, EventKind::Click, move |st: &mut State, ui, ev| {
+			if st.link_click(ui, ev).is_some() || view::click_selected(ui) {
+				return;
+			}
+			let Some(m) = st.nodes.get_mut(&key) else {
+				return;
+			};
+			let root = m.el;
+			let Some(event) = line_click(ui, root, &key, m.state::<DiffState>(), ev) else {
+				return;
+			};
+			ev.stop();
+			st.event(event);
+		});
 	}
 	if let Some(epoch) = started {
 		code::poll::<DiffState>(cx.ui, Rc::downgrade(cx.rc), root, node.id().to_owned(), epoch);
 	}
+}
+
+/// The `actions.line` event of a click on a line of diff `id`: its side and
+/// line numbers (`docs/src/elements/text.md`). `None` off a line, on a blank
+/// split half, or without `actions.line`.
+fn line_click(ui: &Document, root: NodeId, id: &str, s: &DiffState, ev: &Event) -> Option<Value> {
+	let act = s.line_act.as_deref()?;
+	let dl = ui
+		.inclusive_ancestors(ev.target)
+		.take_while(|&n| n != root)
+		.find(|&n| ui.has_class(n, "sf-dl"))?;
+	if ui.has_class(dl, "nil") {
+		return None;
+	}
+	let (row, half) = if ui.has_class(dl, "half") {
+		let row = ui.parent(dl)?;
+		(row, ui.children(row).iter().position(|&c| c == dl))
+	} else {
+		(dl, None)
+	};
+	let line = s.rows.iter().find(|&&(_, n)| n == row)?.0;
+	let num = |side: usize, i: usize| s.model.sides[side][i].num;
+	let (side, old, new) = match (line, half) {
+		(Line::One("ctx", _, n), _) => {
+			let o = s.model.rows.iter().find_map(|r| match *r {
+				Row::Ctx(o, at) if at == n => Some(o),
+				_ => None,
+			});
+			("new", o.map(|o| num(0, o)), Some(num(1, n)))
+		},
+		(Line::One(_, 0, o), _) => ("old", Some(num(0, o)), None),
+		(Line::One(_, _, n), _) => ("new", None, Some(num(1, n))),
+		(Line::ReviewCtx(o, n), _) => ("new", Some(num(0, o)), Some(num(1, n))),
+		(Line::Pair(false, Some(o), Some(n)), Some(h)) => {
+			(if h == 0 { "old" } else { "new" }, Some(num(0, o)), Some(num(1, n)))
+		},
+		(Line::Pair(true, Some(o), _), Some(0)) => ("old", Some(num(0, o)), None),
+		(Line::Pair(true, _, Some(n)), Some(1)) => ("new", None, Some(num(1, n))),
+		_ => return None,
+	};
+	let mut event = match act.split_once('=') {
+		Some((act, value)) => {
+			serde_json::json!({ "ev": "action", "id": id, "act": act, "value": value })
+		},
+		None => serde_json::json!({ "ev": "action", "id": id, "act": act }),
+	};
+	event["side"] = side.into();
+	if let Some(old) = old {
+		event["old"] = old.into();
+	}
+	if let Some(new) = new {
+		event["new"] = new.into();
+	}
+	let mods = view::mod_names(ev.mods);
+	if !mods.is_empty() {
+		event["mods"] = mods.into();
+	}
+	Some(event)
 }
 
 /// The cells `text` takes, a tab advancing to the next stop of every `tab`.

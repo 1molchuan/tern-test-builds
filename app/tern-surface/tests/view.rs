@@ -2973,6 +2973,138 @@ fn a_long_diff_mounts_only_its_rows_near_view() {
 	assert!(num > 1000, "the window followed the scroll to row {num}");
 }
 
+const LINE_DIFF: &str = "@@ -10,3 +20,4 @@\n ctx\n-old\n+new1\n+new2\n ctx2\n";
+
+/// A `diff` with `actions.line` drawn in `mode`.
+fn line_diff(mode: &str, actions: Value) -> Pane {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "d", "k": "diff",
+		"p": {"text": LINE_DIFF, "mode": mode, "actions": actions}})]);
+	pane.sync();
+	pane
+}
+
+/// The events of a click on `el` holding `mods`.
+fn line_click(pane: &mut Pane, el: NodeId, mods: Modifiers) -> Vec<Value> {
+	pane.click_with(el, mods);
+	pane.sync();
+	pane.events()
+}
+
+/// The `actions.line` event of diff `d` with `fields` (`side`, `old`, …).
+fn line_event(fields: Value) -> Value {
+	let mut ev = json!({"ev": "action", "id": "d", "act": "line", "sf": "s1"});
+	ev.as_object_mut()
+		.expect("object")
+		.extend(fields.as_object().expect("object").clone());
+	ev
+}
+
+/// Unified, a click on a line reports its side and 1-based numbers: a
+/// removed line its old one, an added line its new one, a context line both.
+#[test]
+fn a_unified_diff_line_click_sends_its_side_and_numbers() {
+	let mut pane = line_diff("unified", json!({"line": "line"}));
+	let rows = all(&pane, "[data-id='d'] .sf-dl");
+	assert_eq!(rows.len(), 5, "a row per line");
+	let none = Modifiers::default();
+	let alt = Modifiers { alt: true, ..Modifiers::default() };
+	assert_eq!(line_click(&mut pane, rows[0], none), [line_event(
+		json!({"side": "new", "old": 10, "new": 20})
+	)]);
+	assert_eq!(line_click(&mut pane, rows[1], none), [line_event(
+		json!({"side": "old", "old": 11})
+	)]);
+	assert_eq!(line_click(&mut pane, rows[2], none), [line_event(
+		json!({"side": "new", "new": 21})
+	)]);
+	assert_eq!(line_click(&mut pane, rows[3], alt), [line_event(
+		json!({"side": "new", "new": 22, "mods": ["alt"]})
+	)]);
+	assert_eq!(line_click(&mut pane, rows[4], none), [line_event(
+		json!({"side": "new", "old": 12, "new": 23})
+	)]);
+}
+
+/// Split, the half clicked is the side: a change half sends its own number,
+/// a context half both, and a blank half nothing.
+#[test]
+fn a_split_diff_line_click_sends_the_half_clicked() {
+	let mut pane = line_diff("split", json!({"line": "line"}));
+	let rows = all(&pane, "[data-id='d'] .sf-dr");
+	assert_eq!(rows.len(), 4, "a row per aligned pair");
+	let halves = |pane: &Pane, row: NodeId| pane.app.ui.children(row).to_vec();
+	let none = Modifiers::default();
+	let change = halves(&pane, rows[1]);
+	assert_eq!(line_click(&mut pane, change[0], none), [line_event(
+		json!({"side": "old", "old": 11})
+	)]);
+	assert_eq!(line_click(&mut pane, change[1], none), [line_event(
+		json!({"side": "new", "new": 21})
+	)]);
+	let added = halves(&pane, rows[2]);
+	assert!(pane.app.ui.has_class(added[0], "nil"), "the added line's old half is blank");
+	assert_eq!(
+		line_click(&mut pane, added[0], none),
+		Vec::<Value>::new(),
+		"a blank half sends nothing"
+	);
+	assert_eq!(line_click(&mut pane, added[1], none), [line_event(
+		json!({"side": "new", "new": 22})
+	)]);
+	let context = halves(&pane, rows[0]);
+	assert_eq!(line_click(&mut pane, context[1], none), [line_event(
+		json!({"side": "new", "old": 10, "new": 20})
+	)]);
+}
+
+/// `actions.line` names the act sent (`act=value` sending the value apart);
+/// without it the lines send nothing and take no pointer cursor.
+#[test]
+fn only_a_diff_with_actions_line_sends_line_clicks() {
+	let mut pane = line_diff("unified", json!({"line": "pick=3"}));
+	let row = all(&pane, "[data-id='d'] .sf-dl")[1];
+	assert_eq!(line_click(&mut pane, row, Modifiers::default()), [
+		json!({"ev": "action", "id": "d",
+		"act": "pick", "value": "3", "side": "old", "old": 11, "sf": "s1"})
+	]);
+	let mut pane = line_diff("unified", json!({}));
+	let d = pane.el("d").expect("diff");
+	assert!(!pane.app.ui.has_class(d, "sf-line-act"), "no pointer cursor");
+	let row = all(&pane, "[data-id='d'] .sf-dl")[1];
+	assert_eq!(line_click(&mut pane, row, Modifiers::default()), Vec::<Value>::new());
+}
+
+/// A long diff mounts only some rows: a click on one scrolled to reports
+/// that row's own line.
+#[test]
+fn a_line_click_in_a_scrolled_long_diff_reports_the_row_clicked() {
+	let mut pane = Pane::new();
+	let added = rust_lines(3000).replace('\n', "\n+");
+	pane.clip(300.0);
+	pane.main(&[json!({"id": "d", "k": "diff", "p": {
+		"text": format!("@@ -0,0 +1,3000 @@\n+{added}\n"), "mode": "unified", "actions": {"line": "line"}}})]);
+	pane.sync();
+	let d = pane.el("d").expect("diff");
+	let top = pane.app.ui.rect(d).raw().h / 2.0;
+	pane.scroll_to(top);
+	pane.sync();
+	let host = pane.app.ui.parent(pane.region()).expect("host");
+	let view = pane.app.ui.rect(host).raw();
+	let row = all(&pane, "[data-id='d'] .sf-dl")
+		.into_iter()
+		.find(|&r| {
+			let r = pane.app.ui.rect(r).raw();
+			r.y >= view.y && r.y + r.h <= view.y + view.h
+		})
+		.expect("a row in view");
+	let num: u64 = pane.child_text(row, "sf-dg").parse().expect("a number");
+	assert!(num > 1000, "scrolled far down: {num}");
+	assert_eq!(line_click(&mut pane, row, Modifiers::default()), [line_event(
+		json!({"side": "new", "new": num})
+	)]);
+}
+
 /// With Edits on Split, a wide block draws side by side only while each
 /// half holds its longest line unwrapped; one that would wrap there draws
 /// unified, and side by side again once that line is gone.

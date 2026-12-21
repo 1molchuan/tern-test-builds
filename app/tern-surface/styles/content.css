@@ -1730,6 +1730,10 @@
 	.sf-dl.nil {
 		background: var(--sf-shade);
 	}
+	/* `actions.line`: a click on a line reports it */
+	.sf-diff.sf-line-act .sf-dl:not(.nil) {
+		cursor: pointer;
+	}
 	/* unwrapped (`wrap: false`): a line per row; each text box clips its line, and every row's text (both
 	   halves) shifts by the block's one sideways offset while the numbers and markers stay */
 	.sf-diff.nowrap .sf-dl {

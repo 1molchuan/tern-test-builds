@@ -803,6 +803,12 @@ export type UiEvent = {
 	--- action/select/activate/change inside an `el` form: its enabled named controls (radio group: the checked
 	--- value, nil when none; lone checkbox: boolean; same-named checkboxes: array of checked values).
 	values: { [string]: any }?,
+	--- `diff` line clicks (`actions.line`): the side of the line clicked.
+	side: ("old" | "new")?,
+	--- `diff` line clicks (`actions.line`): the line's 1-based old number, absent for an added line.
+	old: number?,
+	--- `diff` line clicks (`actions.line`): the line's 1-based new number, absent for a removed line.
+	new: number?,
 	--- Host only: the window key of the window that sent the event, when a daemon knows it.
 	window: string?,
 	--- Host only: the sending client's connection, when a daemon knows it (see `PaneEvent.client`).
