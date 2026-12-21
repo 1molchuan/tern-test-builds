@@ -3422,28 +3422,44 @@ pub(crate) mod tests {
 	#[cfg(target_os = "macos")]
 	#[test]
 	fn a_remote_update_keeps_a_running_bundle_until_its_last_program_exits() {
+		use std::io::Read as _;
+
+		const NAME: &str =
+			"update::tests::a_remote_update_keeps_a_running_bundle_until_its_last_program_exits";
+		/// Set on the copy of the test binary run as the bundle's helper:
+		/// there the test only waits for its input to end (macOS can kill a
+		/// copy of a system program such as `/bin/cat`, even signed again).
+		const HELPER_ENV: &str = "TERN_TEST_BUNDLE_HELPER";
+		if std::env::var_os(HELPER_ENV).is_some() {
+			io::copy(&mut io::stdin(), &mut io::sink()).expect("wait for EOF");
+			return;
+		}
 		let tmp = tempfile::tempdir().expect("tmp");
 		let root = tmp.path().canonicalize().expect("absolute process paths");
 		let (name, bytes, install) = package(&root, "new");
 		let helper = install.exe.with_file_name("helper");
-		fs::copy("/bin/cat", &helper).expect("install a helper");
-		// macOS can kill a copied platform binary at launch. Sign just
-		// the temporary helper ad hoc so it waits for EOF on our pipe.
-		let signed = Command::new(CODESIGN)
-			.args(["--force", "--sign", "-"])
-			.arg(&helper)
-			.output()
-			.expect("sign the helper");
-		assert!(signed.status.success(), "{}", String::from_utf8_lossy(&signed.stderr));
+		fs::copy(std::env::current_exe().expect("exe"), &helper).expect("install a helper");
 		let mut child = Command::new(&helper)
+			.args(["--exact", NAME])
+			.env(HELPER_ENV, "1")
 			.stdin(Stdio::piped())
+			.stdout(Stdio::piped())
 			.spawn()
 			.expect("start the helper");
+		// The test harness prints before it runs a test: a helper killed at
+		// launch ends the pipe instead.
+		child
+			.stdout
+			.as_mut()
+			.expect("piped")
+			.read_exact(&mut [0])
+			.expect("the helper runs");
 		let sha = hex::encode(&Sha256::digest(&bytes));
 		let (base, _) = serve(&name, bytes, &sha);
 		install_newest(&base, &install, &mut |_, _| {}, &mut |_, _| {}).expect("install");
 		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
 		install.sweep();
+		assert_eq!(child.try_wait().expect("helper status"), None, "the helper still runs");
 		let running = stencil_os::process::executables()
 			.into_iter()
 			.find(|path| path.starts_with(&install.dir) && path.ends_with("Contents/MacOS/helper"))
