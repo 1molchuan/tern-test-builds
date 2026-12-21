@@ -202,7 +202,7 @@ struct Viewed {
 impl Viewed {
 	/// Holds nothing: no size, not in sync, no flow, nothing said of its
 	/// checkout, no blobs owed.
-	fn is_empty(&self) -> bool {
+	const fn is_empty(&self) -> bool {
 		self.size.is_none()
 			&& !self.synced
 			&& self.flow.is_none()
