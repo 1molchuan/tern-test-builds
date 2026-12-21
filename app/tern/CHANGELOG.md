@@ -98,6 +98,7 @@ versions (`src/changelog.rs`).
 - Copying lines from a diff in a chat or Markdown view also copied their line numbers and + and − signs, and put each line's indentation on a line of its own
 - The Binary Ninja disassembly backend failed to open any binary
 - With the Binary Ninja disassembly backend, showing an operand as an enumeration left it a plain number
+- Tern could crash while recovering from a Vulkan device loss
 
 #### omp & agent chats
 
