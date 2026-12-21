@@ -23,7 +23,7 @@ versions (`src/changelog.rs`).
 - After a timeout, the Rust and Python SDKs could report cached images from an earlier query instead of the ones you asked about
 #### omp & agent chats
 
-- Claude chats show the 5-hour limit's usage instead of `5h N/A` when the weekly limit is the one Claude reports on
+- Claude chats show the 5-hour limit's usage instead of "5h N/A" when Claude's rate limit update is about the weekly limit
 
 ## 1.0.1
 
