@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Semantic highlighting from some language servers could color the wrong part of a line in the editor
+
 ## 1.0.3
 
 ### Added
