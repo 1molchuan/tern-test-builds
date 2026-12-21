@@ -382,6 +382,9 @@ pub struct GlyphRuns {
 pub(super) struct GlyphRunKey {
 	pub(super) content:   u64,
 	pub(super) placement: [u32; 7],
+	/// The opaque backing within which its glyphs took subpixel variants.
+	#[cfg(windows)]
+	pub(super) subpixel:  Option<[u32; 4]>,
 }
 
 #[derive(Debug)]
@@ -413,9 +416,8 @@ pub(super) struct GlyphRun {
 	/// Unclipped span of all valid glyphs in the run, retained when culled
 	/// offscreen so subsequent offscreen frames stay O(1).
 	pub(super) full:    Option<Span>,
-	/// Whether any of its glyphs are `ClearType`
-	/// ([`GlyphFormat::Lcd`](crate::GlyphFormat::Lcd)), which decides its
-	/// pipeline (`Canvas::draw_glyphs`).
+	/// Whether it holds subpixel (`ClearType`) glyphs, which component-alpha
+	/// text draws (`Canvas::draw_glyphs`).
 	pub(super) lcd:     bool,
 }
 

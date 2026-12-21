@@ -63,7 +63,8 @@ pub enum GlyphMask {
 	/// `ClearType`: the coverage of each of an LCD's color stripes in `stripes`
 	/// order, each through the mask gamma table `0..=7` its own channel of the
 	/// text color selects (`tables`, red, green, blue): Chrome's LCD text on
-	/// Windows. Rasterized as RGBA, grayscale coverage in alpha.
+	/// Windows. Rasterized as RGBA (alpha unused); only for the variants the
+	/// renderer draws over opaque backgrounds ([`GlyphKey::subpixel`]).
 	#[cfg(dwrite)]
 	Lcd {
 		/// Gamma table indices of the red, green and blue stripes.
@@ -88,14 +89,6 @@ impl GlyphMask {
 	/// color `rgb` (Skia ignores the alpha).
 	pub fn new(smoothing: FontSmoothing, rgb: Rgb8) -> Self {
 		backend::glyph_mask(smoothing, rgb)
-	}
-
-	/// Whether its glyphs carry separate LCD stripe coverage on Windows.
-	pub const fn subpixel(self) -> bool {
-		cfg_select! {
-			dwrite => matches!(self, Self::Lcd { .. }),
-			_ => false,
-		}
 	}
 
 	/// The mask's 13 key bits: the mode in bits 0–2, its gamma table,
@@ -167,6 +160,19 @@ impl GlyphKey {
 		Self(((sized as u64) << 32) | ((glyph as u64) << 16) | (mask.bits() << 2) | (bin & 3) as u64)
 	}
 
+	/// Its `ClearType` variant for text in `ink` ([`GlyphMask::Lcd`]), while
+	/// the system smooths text with `ClearType`: only for the grayscale text
+	/// masks [`GlyphMask::new`] picks, as color glyph coverage
+	/// ([`Self::alpha_only`]) has no stripes.
+	#[cfg(dwrite)]
+	pub fn subpixel(self, ink: Rgb8) -> Option<Self> {
+		if self.0 & Self::ALPHA_ONLY != 0 || !matches!(self.mask(), GlyphMask::PreBlended(_)) {
+			return None;
+		}
+		let mask = backend::subpixel_mask(ink)?;
+		Some(Self::new(self.sized(), self.glyph(), self.bin(), mask))
+	}
+
 	/// Sized font id.
 	pub const fn sized(self) -> u32 {
 		(self.0 >> 32) as u32
@@ -203,7 +209,7 @@ pub struct GlyphBitmap {
 	pub top:    i32,
 	/// A8 coverage, row-major, `width` bytes per row; RGBA (`4 * width`
 	/// bytes per row) when `color` (premultiplied) or when its key's mask is
-	/// [`GlyphMask::subpixel`] (stripe coverage).
+	/// `GlyphMask::Lcd` (stripe coverage).
 	pub data:   Vec<u8>,
 	/// Color glyph (emoji) in premultiplied RGBA.
 	pub color:  bool,

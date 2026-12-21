@@ -753,13 +753,7 @@ fn smoothing_masks_rasterize_separately() {
 		// light text on dark gains coverage.
 		let white = GlyphMask::new(FontSmoothing::Auto, Rgb8::WHITE);
 		assert_ne!(none, white, "the pre-blend depends on the text luminance");
-		// Compare coverage in the same format, independent of the OS setting.
-		let white_gray = if white.subpixel() {
-			GlyphMask::PreBlended(7)
-		} else {
-			white
-		};
-		let (white_key, light) = raster(white_gray);
+		let (white_key, light) = raster(white);
 		assert_ne!(white_key, aa_key);
 		assert!(ink(&light.data) > ink(&aa.data), "the light-text pre-blend thickens stems");
 		return;

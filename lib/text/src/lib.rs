@@ -15,9 +15,10 @@
 //! family or PostScript name), DirectWrite's system fallback asked like
 //! Blink asks it, and glyph rasterization with the setup of Skia's
 //! `SkScalerContext_DW`, with light vertical hinting for small TrueType text
-//! without native hints. Windows follows the system's `ClearType` preference;
-//! both Windows coverage formats use Chrome's mask gamma (`ClearType` Text
-//! Tuner values when set). Elsewhere (and on macOS or Windows with
+//! without native hints, plus `ClearType` variants for the renderer to draw
+//! over opaque backgrounds while the system smooths text with `ClearType`
+//! (`GlyphKey::subpixel`). Both use Chrome's mask gamma (the `ClearType`
+//! Text Tuner's when the user ran it). Elsewhere (and on macOS or Windows with
 //! the `portable` feature) it is pure Rust: installed families come from the
 //! platform's font directories (fontconfig's and the XDG ones on Linux, the
 //! system and per-user font folders on Windows, `/system/fonts` and

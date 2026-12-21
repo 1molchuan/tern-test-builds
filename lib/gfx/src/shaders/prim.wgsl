@@ -518,13 +518,17 @@ fn image_tile_axis(p: f32, size: f32, gap: f32, repeat: f32) -> vec2f {
 	return vec2f(clamp(p / size, 0.0, 1.0), clamp(coverage * g.scale, 0.0, 1.0));
 }
 
-// Exact texel sampling shared by ordinary text and the general pipeline:
-// color (3) and ClearType (11) glyphs from the RGBA atlas, the rest A8
-// splatted.
+// Exact texel sampling shared by ordinary text and the general pipeline.
 fn glyph_texel(pr: Prim, pc: vec2f) -> vec4f {
+	return atlas_texel(pr, pc, pr.kind == 3u);
+}
+
+// The exact texel of `pr`'s glyph at `pc`: from the RGBA atlas when `rgba`,
+// else A8 splatted.
+fn atlas_texel(pr: Prim, pc: vec2f, rgba: bool) -> vec4f {
 	let uv = pr.p1;
 	let local = clamp(floor((pc - pr.quad.xy) * g.scale), vec2f(0.0), uv.zw - vec2f(1.0));
-	if pr.kind == 3u || pr.kind == 11u {
+	if rgba {
 		return textureLoad(color_atlas, vec2i(uv.xy + local), i32(pr.p0.x), 0);
 	}
 	return vec4f(textureLoad(mono_atlas, vec2i(uv.xy + local), i32(pr.p0.x), 0).r);
@@ -632,16 +636,12 @@ fn shade_glyph_effect(pr: Prim, pc: vec2f) -> Shaded {
 		return shaded_color(vec4f(0.0));
 	}
 	let colored = pr.kind == 9u;
-	let lcd = pr.kind == 12u;
 	var local = (pc - pr.rect.xy) / pr.rect.zw * uv.zw;
 	local = select(local, uv.zw - local, pr.r0.xy < vec2f(0.0));
-	let sample = glyph_blur(pr, local, colored || lcd);
+	let sample = glyph_blur(pr, local, colored);
 	let opacity = clamp(pr.p0.y, 0.0, 1.0);
 	if colored {
 		return Shaded(sample, opacity, INK_ALPHA);
-	}
-	if lcd {
-		return shaded_fill(sample.a * opacity);
 	}
 	return shaded_fill(sample.r * opacity);
 }
@@ -671,12 +671,10 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 		case 1u: {
 			s = shaded_color(shade_shadow(pr, p));
 		}
-		case 2u, 3u, 11u: {
+		case 2u, 3u: {
 			let texel = glyph_texel(pr, pixel_center(p));
 			if pr.kind == 3u {
 				s = Shaded(texel, 1.0, INK_ALPHA);
-			} else if pr.kind == 11u {
-				s = shaded_fill(texel.a);
 			} else {
 				s = shaded_fill(texel.r);
 			}
@@ -722,7 +720,7 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 		case 7u: {
 			s = shaded_fill(edge_cov(shape_sample(pr.extra, p).z * g.scale));
 		}
-		case 8u, 9u, 12u: {
+		case 8u, 9u: {
 			s = shade_glyph_effect(pr, pixel_center(p));
 		}
 		case 10u: {
@@ -757,11 +755,16 @@ fn fs_text(in: VOut) -> @location(0) vec4f {
 	return select(pr.color * texel.r, texel * pr.color.a, pr.kind == 3u) * clip;
 }
 
-// A run of text with ClearType glyphs (`Pipe::TextLcd`) blends each channel
-// over by its own coverage in two passes: `fs_text_lcd_darken` scales the
-// target by one minus the coverage channel by channel, `fs_text_lcd_ink`
-// adds the premultiplied ink. A8 and color glyphs among them blend as
-// `fs_text` does.
+// Text over an opaque backing with ClearType glyphs (11) among it
+// (`Pipe::TextLcd`, Windows) blends each channel over by its own coverage in
+// two passes: `fs_text_lcd_darken` scales the target by one minus the
+// coverage channel by channel, `fs_text_lcd_ink` adds the premultiplied ink.
+// A8 and color glyphs among them blend as `fs_text` does.
+
+// A text glyph's texel: ClearType and color glyphs from the RGBA atlas.
+fn text_lcd_texel(pr: Prim, pc: vec2f) -> vec4f {
+	return atlas_texel(pr, pc, pr.kind == 3u || pr.kind == 11u);
+}
 
 // The coverage of each color channel, times the ink's alpha.
 fn text_lcd_coverage(pr: Prim, texel: vec4f) -> vec3f {
@@ -775,14 +778,14 @@ fn text_lcd_coverage(pr: Prim, texel: vec4f) -> vec3f {
 fn fs_text_lcd_darken(in: VOut) -> @location(0) vec4f {
 	let pr = prims[in.idx];
 	let clip = prim_clip(pr, in.p);
-	return vec4f(text_lcd_coverage(pr, glyph_texel(pr, pixel_center(in.p))) * clip, 0.0);
+	return vec4f(text_lcd_coverage(pr, text_lcd_texel(pr, pixel_center(in.p))) * clip, 0.0);
 }
 
 @fragment
 fn fs_text_lcd_ink(in: VOut) -> @location(0) vec4f {
 	let pr = prims[in.idx];
 	let clip = prim_clip(pr, in.p);
-	let texel = glyph_texel(pr, pixel_center(in.p));
+	let texel = text_lcd_texel(pr, pixel_center(in.p));
 	if pr.kind == 11u {
 		return vec4f(pr.color.rgb * texel.rgb * clip, 0.0);
 	}

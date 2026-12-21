@@ -1,10 +1,11 @@
 //! DirectWrite glyph rasterization with the setup of Skia's
 //! `SkScalerContext_DW`, as Blink configures it on Windows
 //! (`font_platform_data_win.cc`: antialiased, subpixel positioned, hinted,
-//! embedded bitmaps allowed): coverage from `IDWriteGlyphRunAnalysis` in the
-//! rendering mode Skia picks for the face and size ([`mode`]), `ClearType`
-//! stripe coverage while the system smooths text with `ClearType`
-//! ([`GlyphMask::Lcd`], [`CLEARTYPE`]), else grayscale. At small sizes
+//! embedded bitmaps allowed): grayscale coverage from
+//! `IDWriteGlyphRunAnalysis` in the rendering mode Skia picks for the face
+//! and size ([`mode`]), and `ClearType` stripe coverage for the variants the
+//! renderer draws over opaque backgrounds while the system smooths text with
+//! `ClearType` ([`subpixel_mask`]). At small sizes
 //! TrueType outlines without hinting instructions use the portable backend's
 //! vertical grid fitting instead. Both paths use the same Windows mask gamma
 //! ([`PRE_BLEND`]). Color glyphs paint from the font bytes ([`color`]).
@@ -346,30 +347,29 @@ unsafe fn font_setting(action: SYSTEM_PARAMETERS_INFO_ACTION, value: &mut u32) -
 	.ok()
 }
 
-/// The coverage mask for text color `rgb`: `ClearType` stripe coverage, each
-/// stripe pre-blended for its own channel, like Chrome's LCD text on
-/// Windows while the system smooths text with `ClearType` ([`CLEARTYPE`]);
-/// else antialiased coverage pre-blended for its luminance, like Chrome's
-/// A8 text. `smoothing` is ignored, since Chrome honors
-/// `-webkit-font-smoothing` on macOS only.
+/// The coverage mask for text color `rgb`: antialiased coverage pre-blended
+/// for its luminance like Chrome's A8 text on Windows. `smoothing` is
+/// ignored, since Chrome honors `-webkit-font-smoothing` on macOS only.
 pub fn glyph_mask(_smoothing: FontSmoothing, rgb: Rgb8) -> GlyphMask {
-	match *CLEARTYPE {
-		// Skia's LCD pre-blend keeps the canonical color (3 bits a channel)
-		// rather than its luminance.
-		Some(stripes) => GlyphMask::Lcd { tables: rgb.0.map(|c| c >> 5), stripes },
-		None => GlyphMask::PreBlended(gamma_table(rgb, 1, 1)),
-	}
+	GlyphMask::PreBlended(gamma_table(rgb, 1, 1))
 }
 
-/// Applies the three gamma tables and stores grayscale coverage in alpha.
+/// The `ClearType` mask for text color `rgb`, each stripe pre-blended for
+/// its own channel like Chrome's LCD text on Windows, while the system
+/// smooths text with `ClearType` ([`CLEARTYPE`]).
+pub fn subpixel_mask(rgb: Rgb8) -> Option<GlyphMask> {
+	// Skia's LCD pre-blend keeps the canonical color (3 bits a channel)
+	// rather than its luminance.
+	CLEARTYPE.map(|stripes| GlyphMask::Lcd { tables: rgb.0.map(|c| c >> 5), stripes })
+}
+
+/// Applies the three gamma tables to RGBA stripe coverage.
 fn pre_blend_stripes(tables: [u8; 3], texels: &mut [u8]) {
 	let tables = tables.map(|table| &PRE_BLEND[usize::from(table & 7)]);
 	for texel in texels.as_chunks_mut::<4>().0 {
 		for (c, table) in texel.iter_mut().zip(tables) {
 			*c = table[usize::from(*c)];
 		}
-		let coverage = u16::from(texel[0]) + u16::from(texel[1]) + u16::from(texel[2]);
-		texel[3] = ((coverage + 1) / 3) as u8;
 	}
 }
 
@@ -416,7 +416,7 @@ pub fn rasterize(
 		let mut bitmap =
 			outline::rasterize(&data.outline_glyphs(), font, sized.px, glyph, bin, hinter)?;
 		if stripes.is_some() {
-			bitmap.data = bitmap.data.iter().flat_map(|&c| [c, c, c, c]).collect();
+			bitmap.data = bitmap.data.iter().flat_map(|&c| [c, c, c, 0]).collect();
 		}
 		Some(bitmap)
 	};

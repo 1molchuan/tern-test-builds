@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+#[cfg(windows)]
+use stencil_color::Rgb8;
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
 	AtlasGeometry, BlendMode, FillRule, Filter, Fragment, FragmentId, GlyphFormat, GlyphImage,
@@ -177,29 +179,37 @@ fn mixed_atlas_text_preserves_color_glyphs_and_paint_opacity() {
 	assert_eq!(image.pixel(2, 1), Rgba8([0; 4]));
 }
 
-/// Every key rasterizes to one `ClearType` pixel whose red, green and blue
-/// stripes are wholly, half and not covered, its top 1 px above the
-/// baseline.
+/// Marks the key of a [`Stripes`] subpixel variant.
+#[cfg(windows)]
+const SUBPIXEL: u64 = 1 << 63;
+
+/// Every key rasterizes to one quarter-covered grayscale pixel, its top 1 px
+/// above the baseline; its subpixel variant (Windows) to a `ClearType` pixel
+/// whose red, green and blue stripes are wholly, half and not covered.
 struct Stripes;
 
 impl GlyphSource for Stripes {
-	fn rasterize(&mut self, _key: GlyphKey) -> Option<GlyphImage> {
-		Some(GlyphImage {
-			width:  1,
-			height: 1,
-			left:   0,
-			top:    1,
-			data:   vec![255, 128, 0, 128],
-			format: GlyphFormat::Lcd,
-		})
+	#[cfg_attr(not(windows), expect(unused_variables, reason = "only Windows has variants"))]
+	fn rasterize(&mut self, key: GlyphKey) -> Option<GlyphImage> {
+		let pixel = |data, format| GlyphImage { width: 1, height: 1, left: 0, top: 1, data, format };
+		#[cfg(windows)]
+		if key.0 & SUBPIXEL != 0 {
+			return Some(pixel(vec![255, 128, 0, 0], GlyphFormat::Lcd));
+		}
+		Some(pixel(vec![64], GlyphFormat::Mask))
+	}
+
+	#[cfg(windows)]
+	fn subpixel(&mut self, key: GlyphKey, _ink: Rgb8) -> Option<GlyphKey> {
+		Some(GlyphKey(key.0 | SUBPIXEL))
 	}
 }
 
 #[cfg_attr(not(target_os = "macos"), test)]
-fn cleartype_glyphs_blend_each_stripe_where_the_text_pipeline_draws_them() {
+fn subpixel_variants_draw_only_on_opaque_text_and_grayscale_elsewhere() {
 	let gpu = test_gpu::device().expect("GPU device");
 	let draw = |paint: &Paint, clear: Rgba| {
-		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
 		scene.glyphs(&[GlyphInstance { key: GlyphKey(0), x: 1.0, y: 2.0 }], paint);
 		let pixels = Renderer::new(&gpu)
 			.render_to_premul_rgba(&gpu, &scene, &mut Stripes, [3, 2], 1.0, clear)
@@ -210,13 +220,15 @@ fn cleartype_glyphs_blend_each_stripe_where_the_text_pipeline_draws_them() {
 		assert!(got.iter().zip(want).all(|(&g, w)| g.abs_diff(w) <= 1), "{got:?} is not {want:?}");
 	};
 	let black = Paint::Solid(Rgba::BLACK);
-	// The same black through the primitive pipeline (a gradient paint).
+	// The same black through the primitive pipeline (a gradient paint) keeps
+	// the grayscale raster.
 	let gradient = Paint::Gradient(Gradient::new(
 		GradientGeometry::Linear { start: Vec2::new(0.0, 0.0), end: Vec2::new(3.0, 0.0) },
 		[Stop { offset: 0.0, color: Rgba::BLACK }, Stop { offset: 1.0, color: Rgba::BLACK }],
 	));
-	// The primitive pipeline draws the stripes' mean coverage as gray.
-	near(draw(&gradient, Rgba::WHITE), [128, 128, 128, 255]);
+	near(draw(&gradient, Rgba::WHITE), [191, 191, 191, 255]);
+	// On a transparent target the glyph keeps its grayscale raster.
+	near(draw(&black, Rgba::TRANSPARENT), [0, 0, 0, 64]);
 	// A retained pane may start transparent and paint its backing before its
 	// text; a faded placement of that same pane must use grayscale instead.
 	let pane = Rect::new(0.0, 0.0, 12.0, 12.0);
@@ -248,11 +260,11 @@ fn cleartype_glyphs_blend_each_stripe_where_the_text_pipeline_draws_them() {
 			.render_to_premul_rgba(&gpu, &scene, &mut Stripes, [12, 12], 1.0, Rgba::WHITE)
 			.expect("RGBA readback");
 		let want = if opacity < 1.0 {
-			[191, 191, 191, 255]
+			[223, 223, 223, 255]
 		} else if cfg!(windows) {
 			[0, 127, 255, 255]
 		} else {
-			[127, 127, 127, 255]
+			[191, 191, 191, 255]
 		};
 		near(pixels[12 * 5 + 5].0, want);
 	}
@@ -262,8 +274,6 @@ fn cleartype_glyphs_blend_each_stripe_where_the_text_pipeline_draws_them() {
 		// Half-transparent white ink over black lights each channel by half
 		// its stripe.
 		near(draw(&Paint::Solid(Rgba::WHITE.with_alpha(0.5)), Rgba::BLACK), [128, 64, 0, 255]);
-		// On transparent targets the same glyph must retain a neutral mask.
-		near(draw(&black, Rgba::TRANSPARENT), [0, 0, 0, 128]);
 		// In one run, two overlapping half-covered green stripes compose to
 		// 3/4 coverage, not the sum of their coverages.
 		let mut scene = Scene::new(Rgba8::TRANSPARENT);
@@ -274,7 +284,7 @@ fn cleartype_glyphs_blend_each_stripe_where_the_text_pipeline_draws_them() {
 			.expect("RGBA readback");
 		near(pixels[1].0, [255, 192, 0, 255]);
 	} else {
-		near(draw(&black, Rgba::WHITE), [128, 128, 128, 255]);
+		near(draw(&black, Rgba::WHITE), [191, 191, 191, 255]);
 	}
 }
 
@@ -285,7 +295,7 @@ fn render(scene: &Scene, w: u32, h: u32, clear: Rgba) -> Image {
 
 test_gpu::batch!(shared_device_pixel_regressions:
 	mixed_atlas_text_preserves_color_glyphs_and_paint_opacity,
-	cleartype_glyphs_blend_each_stripe_where_the_text_pipeline_draws_them,
+	subpixel_variants_draw_only_on_opaque_text_and_grayscale_elsewhere,
 	vector_layer_density_keeps_glyph_source_metrics,
 	small_path_keeps_its_hole_with_crisp_and_smooth_edges,
 	retained_path_preserves_fractional_clip_coverage,

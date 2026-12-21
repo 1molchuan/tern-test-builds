@@ -6,6 +6,8 @@
 
 use std::collections::hash_map::Entry;
 
+#[cfg(windows)]
+use stencil_color::Rgb8;
 use stencil_hash::HashMap;
 use stencil_math::Rect;
 
@@ -20,7 +22,7 @@ const PAGE: u32 = 2048;
 /// Pages in the A8 atlas.
 const MONO_PAGES: u32 = 4;
 /// Pages in the RGBA atlas: on Windows it also holds `ClearType` text
-/// ([`GlyphFormat::Lcd`]), four bytes a texel.
+/// (`GlyphFormat::Lcd`), four bytes a texel.
 const COLOR_PAGES: u32 = if cfg!(windows) { 4 } else { 2 };
 /// Most frames between atlas compactions that do not make room.
 const MAX_BACKOFF: u64 = 512;
@@ -357,6 +359,11 @@ pub struct Atlas {
 	unplaced:   u64,
 	/// Draws [`GlyphScene`]s for their slots, made on the first one.
 	painter:    Option<Box<Painter>>,
+	/// The subpixel variants the source named ([`GlyphSource::subpixel`]):
+	/// each grayscale glyph and ink to its variant's key. Dropped with the
+	/// glyphs a compaction or clear forgets, as every run is placed again.
+	#[cfg(windows)]
+	subpixel:   HashMap<(GlyphKey, Rgb8), GlyphKey>,
 	#[cfg(test)]
 	lookups:    usize,
 }
@@ -398,17 +405,19 @@ impl Atlas {
 		let sheet =
 			|format, pages: u32| Sheet::new(device, format, edge, pages.clamp(1, caps.max_layers));
 		Self {
-			mono:                 sheet(Format::R8, geo.mono_pages),
-			color:                sheet(Format::Rgba8, geo.color_pages),
-			glyphs:               HashMap::default(),
-			batch_keys:           HashMap::default(),
-			batch:                Vec::new(),
-			epoch:                0,
-			textures:             0,
-			unplaced:             0,
-			painter:              None,
+			mono:                     sheet(Format::R8, geo.mono_pages),
+			color:                    sheet(Format::Rgba8, geo.color_pages),
+			glyphs:                   HashMap::default(),
+			batch_keys:               HashMap::default(),
+			batch:                    Vec::new(),
+			epoch:                    0,
+			textures:                 0,
+			unplaced:                 0,
+			painter:                  None,
+			#[cfg(windows)]
+			subpixel:                 HashMap::default(),
 			#[cfg(test)]
-			lookups:              0,
+			lookups:                  0,
 		}
 	}
 
@@ -432,6 +441,8 @@ impl Atlas {
 	pub fn clear(&mut self) {
 		tracing::debug!(glyphs = self.glyphs.len(), "clearing the glyph atlas");
 		self.glyphs.clear();
+		#[cfg(windows)]
+		self.subpixel.clear();
 		self.epoch += 1;
 		for sheet in [&mut self.mono, &mut self.color] {
 			for page in &mut sheet.pages {
@@ -475,6 +486,8 @@ impl Atlas {
 				self
 					.glyphs
 					.retain(|_, slot| slot.is_none_or(|slot| slot.format.rgba() != rgba));
+				#[cfg(windows)]
+				self.subpixel.clear();
 				self.epoch += 1;
 			}
 		}
@@ -515,8 +528,8 @@ impl Atlas {
 
 	/// Queues a scene's absent glyphs through [`Self::queue_raster`].
 	pub(crate) fn queue_scene(&mut self, scene: &Scene) {
-		for (_, run) in scene.glyph_runs() {
-			for glyph in run {
+		for run in scene.glyph_runs() {
+			for glyph in run.glyphs {
 				self.queue_raster(glyph.key);
 			}
 		}
@@ -561,6 +574,35 @@ impl Atlas {
 			Some(None) => Lookup::Inkless,
 			None => Lookup::Absent,
 		}
+	}
+
+	/// Places the subpixel variant of grayscale glyph `key` for text in
+	/// `ink` as [`Self::get`] places a key, when the source names one
+	/// ([`GlyphSource::subpixel`]).
+	#[cfg(windows)]
+	pub(crate) fn get_subpixel(
+		&mut self,
+		gpu: &Gpu,
+		glyphs: &mut GlyphPass<'_>,
+		key: GlyphKey,
+		ink: Rgb8,
+		frame: u64,
+	) -> Option<GlyphSlot> {
+		let variant = match self.subpixel.entry((key, ink)) {
+			Entry::Occupied(entry) => *entry.get(),
+			Entry::Vacant(entry) => *entry.insert(glyphs.source.subpixel(key, ink)?),
+		};
+		self.get(gpu, glyphs, variant, frame)
+	}
+
+	/// What [`Self::get_subpixel`] did with `key` and `ink`, read-only:
+	/// `None` when the source named no variant.
+	#[cfg(windows)]
+	pub(crate) fn lookup_subpixel(&self, key: GlyphKey, ink: Rgb8) -> Option<Lookup> {
+		self
+			.subpixel
+			.get(&(key, ink))
+			.map(|&variant| self.lookup(variant))
 	}
 
 	/// Looks up (rasterizing and uploading on a miss) the slot for `key`.
