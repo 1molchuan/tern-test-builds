@@ -100,6 +100,9 @@ versions (`src/changelog.rs`).
 
 - Turning a phone sideways while viewing an image, diagram or 3D model no longer blanks the picture and scrambles the viewer's bars
 - Reconnecting to an image-heavy workspace could repeatedly disconnect on a slow link before the transcript images finished loading
+#### Plugins
+
+- A window plugin's `tern.timer` started from a key, command, palette or link handler did not fire until something else happened in the window
 
 ## 1.0.1
 

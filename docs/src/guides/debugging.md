@@ -272,10 +272,11 @@ and lens view updates, so `wait` fires a plugin's timers when virtual time
 reaches them. Each frame waits for the timers due by then to run and for what
 they render to reach the pane. `wait 2000` then `shot` shows a 1.8-second
 timer's result in every run, however long the frames take in real time.
-Handler budgets still count real time. Window halves still run their timers
-on real time. In a window, and on a daemon, host halves use real time as
-well. In the fixture's counter, `t` starts a one-second timer that adds a
-"Rang" badge:
+Handler budgets still count real time. Window halves' timers follow virtual
+time too and run once the run's time has passed them, but a frame does not
+wait for them. In a window, and on a daemon, host halves use real time. In
+the fixture's counter, `t` starts a one-second timer that adds a "Rang"
+badge:
 
 ```text
 type "t"
