@@ -526,6 +526,43 @@ fn inline_math_rule() {
 }
 
 #[test]
+fn literal_backtick_and_code_spans_around_inline_math() {
+	// A literal backtick already in the paragraph (an escaped `\`` in the
+	// source) does not disable the default `$$…$$` conversion.
+	check(&doc_![p!["`<a>"]], "$$x$$", &doc_![p!["`", inline_math("x"), "<a>"]]);
+	// Math after a closed code span still converts.
+	let math = MathInput::default();
+	let m = find_inline_math_with("`$$x$$` $$y$$", "", math).expect("math after the code span");
+	assert_eq!((m.start, m.text.as_str()), (8, "$$y$$"));
+	// A code span still takes precedence over math inside it while typing.
+	let single = MathInput { single_dollar: true, ..MathInput::default() };
+	assert!(find_inline_math_with("`$x$", "", single).is_none());
+}
+
+#[test]
+fn mixed_delimiters_keep_the_outer_double_dollar_formula() {
+	let math = MathInput { single_dollar: true, ..MathInput::default() };
+	check_with(
+		&doc_![p!["<a>"]],
+		r"$$\text{for $x$}$$",
+		&doc_![p![inline_math(r"\text{for $x$}"), "<a>"]],
+		math,
+	);
+}
+
+#[test]
+fn single_dollar_closer_checks_the_right_hand_context() {
+	let single = MathInput { single_dollar: true, ..MathInput::default() };
+	// Typing `$` before `10` in `$5-10` must not turn `$5-$` into math.
+	check_with(&doc_![p!["$5-<a>10"]], "$", &doc_![p!["$5-$<a>10"]], single);
+	// The right context follows the replaced selection (`to`), not its start.
+	let doc = doc_![p!["$5-XX10"]];
+	let st = EditorState::with_selection(doc.node().clone(), Selection::text(4, 6));
+	let s = input_with(&st, "$", single).0;
+	assert_eq!(s.doc, *doc_![p!["$5-$10"]].node());
+}
+
+#[test]
 fn math_input_defaults_and_mixed_variants() {
 	let default = MathInput::default();
 	assert_eq!(default, MathInput {

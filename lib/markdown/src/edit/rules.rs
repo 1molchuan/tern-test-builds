@@ -81,6 +81,8 @@ pub struct InputRule {
 	pub handler:  RuleHandler,
 	/// Backspace right after the rule restores the typed text.
 	pub undoable: bool,
+	/// What this rule takes from [`MathInput`].
+	math:         MathRule,
 }
 
 /// A rule that applied: the transactions the host applies, in order.
@@ -178,7 +180,7 @@ static RULES: [InputRule; 22] = [
 	rule(find_task, task_item),
 	rule(find_backtick_fence, code_block),
 	rule(find_tilde_fence, code_block),
-	rule(find_math_block, math_block),
+	math_rule(find_math_block, math_block, MathRule::Block),
 	rule(find_horizontal_rule, horizontal_rule),
 	rule(find_table_row, table),
 	rule(find_image, image),
@@ -188,14 +190,23 @@ static RULES: [InputRule; 22] = [
 	rule(find_italic_underscore, em),
 	rule(find_strike, strike),
 	rule(find_code, code),
-	rule(find_inline_math, inline_math),
+	math_rule(find_inline_math, inline_math, MathRule::Inline),
 	rule(find_html, html),
 	rule(find_close_tag, close_tag),
 ];
 
 /// An undoable rule.
 const fn rule(find: fn(&str) -> Option<RuleMatch>, handler: RuleHandler) -> InputRule {
-	InputRule { find, handler, undoable: true }
+	InputRule { find, handler, undoable: true, math: MathRule::Other }
+}
+
+/// An undoable math rule with its [`MathRule`] kind.
+const fn math_rule(
+	find: fn(&str) -> Option<RuleMatch>,
+	handler: RuleHandler,
+	math: MathRule,
+) -> InputRule {
+	InputRule { find, handler, undoable: true, math }
 }
 
 /// What a rule takes from [`MathInput`].
@@ -207,20 +218,6 @@ enum MathRule {
 	Block,
 	/// Inline or standalone math (`inline_math`).
 	Inline,
-}
-
-/// Which math rule `rule` is, if any.
-fn rule_math(rule: &InputRule) -> MathRule {
-	let find: fn(&str) -> Option<RuleMatch> = rule.find;
-	let block: fn(&str) -> Option<RuleMatch> = find_math_block;
-	let inline: fn(&str) -> Option<RuleMatch> = find_inline_math;
-	if std::ptr::fn_addr_eq(find, block) {
-		MathRule::Block
-	} else if std::ptr::fn_addr_eq(find, inline) {
-		MathRule::Inline
-	} else {
-		MathRule::Other
-	}
 }
 
 /// The shared part of every trigger. `insert`: the text is
@@ -250,10 +247,20 @@ fn run(
 	// matches (Tiptap's `createRuleTransaction`).
 	let mut input: Option<(Transaction, EditorState)> = None;
 	for rule in rules() {
-		let math_rule = rule_math(rule);
+		let math_rule = rule.math;
 		let found = match math_rule {
 			MathRule::Inline if !math.enabled => None,
-			MathRule::Inline => find_inline_math_with(&before, math),
+			MathRule::Inline => {
+				let after = if ends_with_math_closer(&before) {
+					let parent = rf.parent();
+					let offset =
+						to.saturating_sub(rf.start(rf.depth())).min(parent.content().size());
+					parent.text_between(offset, parent.content().size(), None, None)
+				} else {
+					String::new()
+				};
+				find_inline_math_with(&before, &after, math)
+			},
 			MathRule::Block if !(math.enabled && math.double_dollar) => None,
 			_ => (rule.find)(&before),
 		};
@@ -1413,27 +1420,78 @@ fn find_close_tag(text: &str) -> Option<RuleMatch> {
 	})
 }
 
+/// Whether `text` ends with a delimiter closure that can trigger a math
+/// input rule.
+fn ends_with_math_closer(text: &str) -> bool {
+	text.ends_with('$') || text.ends_with("\\)") || text.ends_with("\\]")
+}
+
+/// Offset past the closing run of `len` backticks matching an opener whose
+/// body starts at `from`.
+fn closing_backticks(s: &str, from: usize, len: usize) -> Option<usize> {
+	let b = s.as_bytes();
+	let mut i = from;
+	while i < b.len() {
+		if b[i] == b'`' {
+			let run = b[i..].iter().take_while(|&&c| c == b'`').count();
+			if run == len {
+				return Some(i + run);
+			}
+			i += run;
+		} else {
+			i += 1;
+		}
+	}
+	None
+}
+
+/// Whether `s[from..]` contains `closer` preceded by an even run of
+/// backslashes (unescaped).
+fn closer_after(s: &str, closer: &str, from: usize) -> bool {
+	let Some(rest) = s.get(from..) else {
+		return false;
+	};
+	rest.match_indices(closer).any(|(i, _)| {
+		let at = from + i;
+		s.as_bytes()[from..at]
+			.iter()
+			.rev()
+			.take_while(|&&c| c == b'\\')
+			.count()
+			.is_multiple_of(2)
+	})
+}
+
 /// A math span closing the text under the default [`MathInput`] (only
 /// `$$…$$`). Group 1 is the trimmed TeX.
 fn find_inline_math(text: &str) -> Option<RuleMatch> {
-	find_inline_math_with(text, MathInput::default())
+	find_inline_math_with(text, "", MathInput::default())
 }
 
 /// A math span closing the text, using the Markdown parser's delimiter
-/// grammar for the delimiters `math` enables. Group 1 is the trimmed TeX.
-fn find_inline_math_with(text: &str, math: MathInput) -> Option<RuleMatch> {
-	let closes = text.ends_with('$') || text.ends_with("\\)") || text.ends_with("\\]");
-	if !math.enabled || !closes {
+/// grammar for the delimiters `math` enables. `after` is the document text
+/// right after the caret (after the replaced selection), so the delimiter
+/// checks see the closer's right-hand context. Group 1 is the trimmed TeX.
+fn find_inline_math_with(text: &str, after: &str, math: MathInput) -> Option<RuleMatch> {
+	if !math.enabled || !ends_with_math_closer(text) {
 		return None;
 	}
+	let joined;
+	let s: &str = if after.is_empty() {
+		text
+	} else {
+		joined = format!("{text}{after}");
+		&joined
+	};
 	let b = text.as_bytes();
 	let mut i = 0;
+	let mut tick_open = false;
 	while i < b.len() {
-		let width = match b[i] {
+		let (width, closer, double_dollar) = match b[i] {
 			// The second dollar of an escaped pair is not an opener.
 			b'$' if i == 0 || b[i - 1] != b'$' => {
-				let double = b.get(i + 1) == Some(&b'$');
-				let allowed = if double {
+				let double_dollar = b.get(i + 1) == Some(&b'$');
+				let allowed = if double_dollar {
 					math.double_dollar
 				} else {
 					math.single_dollar
@@ -1441,46 +1499,68 @@ fn find_inline_math_with(text: &str, math: MathInput) -> Option<RuleMatch> {
 				if !allowed {
 					// Skip both bytes of a disabled `$$`, never re-reading its
 					// second dollar as a single opener.
-					i += if double { 2 } else { 1 };
+					i += if double_dollar { 2 } else { 1 };
 					continue;
 				}
-				1 + usize::from(double)
+				if double_dollar {
+					(2, "$$", true)
+				} else {
+					(1, "$", false)
+				}
 			},
 			b'\\' if matches!(b.get(i + 1), Some(b'(' | b'[')) => {
-				let allowed = if b[i + 1] == b'(' {
-					math.backslash_parens
+				let (allowed, closer) = if b[i + 1] == b'(' {
+					(math.backslash_parens, "\\)")
 				} else {
-					math.backslash_brackets
+					(math.backslash_brackets, "\\]")
 				};
 				if !allowed {
 					i += 2;
 					continue;
 				}
-				2
+				(2, closer, false)
 			},
 			b'\\' => {
 				i += 2;
 				continue;
 			},
-			// A code span being typed takes precedence over math inside it.
-			b'`' => return None,
+			b'`' => {
+				let run = b[i..].iter().take_while(|&&c| c == b'`').count();
+				if let Some(next) = closing_backticks(s, i + run, run) {
+					i = next;
+				} else {
+					// An unmatched backtick may be a code span still being
+					// typed: single-dollar and backslash math inside it stay
+					// literal. A double-dollar span keeps the legacy behavior
+					// after a literal backtick.
+					tick_open = true;
+					i += run;
+				}
+				continue;
+			},
 			_ => {
 				i += 1;
 				continue;
 			},
 		};
-		if let Some(span) = Math::On.span(text, i) {
-			let tex = text[span.body].trim();
-			if span.end == text.len() && !tex.is_empty() {
-				return Some(RuleMatch {
-					text:   text[i..].to_owned(),
-					start:  i,
-					groups: vec![Some(tex.to_owned())],
-				});
+		if let Some(span) = Math::On.span(s, i) {
+			if span.end == text.len() && !(tick_open && !double_dollar) {
+				let tex = s[span.body.clone()].trim();
+				if !tex.is_empty() {
+					return Some(RuleMatch {
+						text:   text[i..].to_owned(),
+						start:  i,
+						groups: vec![Some(tex.to_owned())],
+					});
+				}
 			}
 			i = span.end;
-		} else {
+		} else if closer_after(s, closer, i + width) {
 			i += width;
+		} else {
+			// An opener with no closer yet may be a span still being typed;
+			// don't convert any math inside it.
+			return None;
 		}
 	}
 	None

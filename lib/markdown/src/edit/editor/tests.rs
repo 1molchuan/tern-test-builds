@@ -1030,6 +1030,25 @@ fn inline_math_converts_on_delimiter_closure_and_reveals_on_caret_reentry() {
 }
 
 #[test]
+fn escaped_literal_backtick_allows_math_while_code_span_stays_protected() {
+	// A paragraph holding an escaped literal backtick (`\`` in Markdown)
+	// does not disable the default `$$…$$` conversion later in it.
+	let mut t = mount("\\`\n");
+	t.cmd(EditCommand::MoveLineEnd { extend: false });
+	t.type_text("$$x$$");
+	assert_eq!(t.shape(), "doc(paragraph(\"`\", inline_math))");
+	t.assert_round_trips();
+
+	// A real code span still takes precedence over dollar math typed in it.
+	let mut t = mount("");
+	t.ed
+		.set_math_input(MathInput { single_dollar: true, ..MathInput::default() });
+	t.type_text("`$x$`");
+	assert_eq!(t.shape(), "doc(paragraph(code(\"$x$\")))");
+	t.assert_round_trips();
+}
+
+#[test]
 fn math_block_reveals_on_caret_entry_and_folds_back_on_exit() {
 	let src = "Top.\n\n$$\nx^2\n$$\n\nBottom.\n";
 	let mut t = mount(src);

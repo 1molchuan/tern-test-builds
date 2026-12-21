@@ -15,6 +15,7 @@ mod daemon;
 mod dock_ask;
 mod draft;
 mod files_width;
+mod math_input;
 mod mission_blocks;
 mod monochrome;
 mod notebook_touch;
