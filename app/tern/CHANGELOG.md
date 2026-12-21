@@ -139,6 +139,17 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Drop or paste audio, video, and PDF files into agent chats to send them as attachments or links, depending on what the agent supports
+### Breaking Changes
+
+#### omp & agent chats
+
+- A custom agent id of `vibe` no longer loads (it is the built-in Mistral Vibe's); rename it in Settings › Agents › Custom agents before upgrading
+
+### Added
+
+#### omp & agent chats
+
+- **Mistral Vibe**: the `vibe` CLI is now a built-in agent — typing it in a Tern shell opens Tern's chat over ACP (via the `vibe-acp` it installs), and it appears in Settings › Agents and the palette's agent picker
 
 ## 1.0.1
 
