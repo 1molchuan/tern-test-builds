@@ -3788,6 +3788,21 @@ struct Revealed {
 	revision: u64,
 }
 
+/// A replacement can wrap before the first surviving source glyph.
+fn line_pos(ui: &Document, flow: NodeId, d: &Drawn, runs: &[Run], start: usize) -> Option<TextPos> {
+	if d.preedit.is_some() && start < d.text.len() {
+		let i = runs.partition_point(|r| r.start + r.len <= start);
+		if runs.get(i).is_none_or(|r| start < r.start) {
+			let &marked = ui
+				.children(flow)
+				.iter()
+				.find(|&&n| ui.has_class(n, "sf-ed-preedit"))?;
+			return Some(TextPos::new(ui, *ui.children(marked).first()?, 0));
+		}
+	}
+	pos_of(ui, runs, start)
+}
+
 /// Aligns gutter entries with logical line starts, including wrapped lines.
 fn place_gutters(ui: &mut Document, ed: &Ed, zoom: f32) {
 	let (Some(flow), Some(d)) = (ed.text, ed.drawn.as_ref()) else {
@@ -3811,8 +3826,9 @@ fn place_gutters(ui: &mut Document, ed: &Ed, zoom: f32) {
 			.attr(gutter, "data-offset")
 			.and_then(|value| value.text())
 			.and_then(|offset| offset.parse::<usize>().ok());
-		let rect =
-			offset.and_then(|offset| pos_of(ui, &runs, offset).and_then(|pos| ui.caret_rect(pos)));
+		let rect = offset
+			.and_then(|start| line_pos(ui, flow, d, &runs, start))
+			.and_then(|pos| ui.caret_rect(pos));
 		let top = rect.map_or_default(|rect| (rect.y - origin.y) / (scale * zoom).max(f32::EPSILON));
 		if top != 0.0 || ui.node(gutter).inline.is_some() {
 			ui.style(gutter).set(P::Top, top);
@@ -3825,7 +3841,7 @@ fn place_gutters(ui: &mut Document, ed: &Ed, zoom: f32) {
 fn line_rect(ui: &Document, ed: &Ed, line: usize) -> Option<gfx::Rect> {
 	let (flow, d) = (ed.text?, ed.drawn.as_ref()?);
 	let runs = runs(ui, flow, d)?;
-	pos_of(ui, &runs, line_start_byte(&d.text, line)).and_then(|pos| ui.caret_rect(pos))
+	ui.caret_rect(line_pos(ui, flow, d, &runs, line_start_byte(&d.text, line))?)
 }
 
 /// The byte index where logical line `line` (0-based) starts in `text`;

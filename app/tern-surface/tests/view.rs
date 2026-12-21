@@ -14139,6 +14139,17 @@ fn gutters_share_a_column_and_follow_wrapped_lines() {
 		assert!(rect.x + rect.w <= row.x + 0.5, "gutter stays outside the source text");
 	}
 
+	pane.frame(json!([["set", "ed", {"anchor": 0, "cursor": 10}]]));
+	pane.sync();
+	let wrapped = stencil_ui::input::Preedit { text: long.clone().into(), cursor: None };
+	pane.view.compose(&mut pane.app.ui, Some(&wrapped));
+	pane.sync();
+	let ui = &pane.app.ui;
+	let gutter = with_class(&pane, "sf-ed-gutter")[0];
+	assert!(glyph(&pane, &long[10..]).y > first.y + first.h, "replacement wraps before the suffix");
+	assert!((ui.rect_now(gutter).raw().y - first.y).abs() < 0.5, "gutter stays on the first row");
+	pane.view.compose(&mut pane.app.ui, None);
+
 	pane.frame(json!([["set", "ed", {"anchor": 1, "cursor": long.len()}]]));
 	pane.sync();
 	let marked = stencil_ui::input::Preedit { text: "短".into(), cursor: None };
