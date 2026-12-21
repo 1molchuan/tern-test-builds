@@ -4688,7 +4688,7 @@ def _mut_set_operand_repr_ex(params):
     if repr_name == "enum":
         if val is None:
             raise ValueError(f"no integer operand found at {_hex(ea)} (operand {op_index})")
-        enum_disp = getattr(IntegerDisplayType, "EnumDisplayType", IntegerDisplayType.DefaultIntegerDisplayType)
+        enum_disp = getattr(IntegerDisplayType, "EnumerationDisplayType", IntegerDisplayType.DefaultIntegerDisplayType)
         enum_id = None
         if target:
             if bv.get_type_by_name(target) is None and target not in bv.types:
