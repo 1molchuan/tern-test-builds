@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Word documents could drop ruby-annotated CJK text, and Word, ODT, and EPUB documents could show literal asterisks around bold and italic CJK punctuation
+
 ## 1.0.1
 
 ### Breaking Changes
