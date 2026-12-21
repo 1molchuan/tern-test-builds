@@ -750,17 +750,20 @@
 			);
 		}
 	}
+	/* the number and sign are gutter: a copied selection holds only the code */
 	.md-dn {
 		flex: none;
 		width: 4ch;
 		padding-right: 1ch;
 		text-align: right;
 		color: var(--t4);
+		user-select: none;
 	}
 	.md-dm {
 		flex: none;
 		width: 2ch;
 		color: var(--t3);
+		user-select: none;
 	}
 	/* no line numbers (no @@ header): no empty gutter, the sign under the head's path */
 	.md-diff-file.nonum {
