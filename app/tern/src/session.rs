@@ -1110,8 +1110,9 @@ impl Session {
 	/// Tells the plugins of every tab whose zoom turned on or off since they
 	/// last heard; a tab that closed zoomed sends nothing (`tab_closed` does).
 	fn note_zoom(&mut self) {
-		let Self { tabs, plugin, .. } = self;
+		let Self { tabs, plugin, wakes, .. } = self;
 		let PluginState { zoomed, events, .. } = plugin;
+		let heard = events.len();
 		zoomed.retain(|&id| {
 			let Some(tab) = tabs.iter().find(|t| t.id == id) else {
 				return false;
@@ -1126,6 +1127,10 @@ impl Session {
 				zoomed.push(tab.id);
 				events.push(crate::plugins::Event::ZoomChanged { tab: tab.id, zoomed: true });
 			}
+		}
+		// The plugins hear it in the delivery the session's wake runs.
+		if events.len() > heard {
+			wakes.wake.wake();
 		}
 	}
 
@@ -3022,6 +3027,9 @@ impl Session {
 					.events
 					.push(crate::plugins::Event::SplitResized { tab: id, split, ratio });
 			}
+		}
+		if moved {
+			self.wakes.wake.wake();
 		}
 		moved
 	}

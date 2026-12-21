@@ -444,7 +444,10 @@ fires once the gesture ends (a drag on release), one event per split whose
 share changed, nested splits that gave way included; a drag that ends where
 it started fires nothing. `cx.layout:set_ratio`, `cx.layout:even`,
 `cx.layout:resize` and arranging calls don't fire it, so a plugin that lays
-out tabs can tell the user's hand from its own moves.
+out tabs can tell the user's hand from its own moves. It tells gestures and
+commands apart from direct `cx.layout` writes, not people from plugins: a
+plugin that runs Even out splits through `cx:command` hears it like a user
+gesture.
 
 | Field | Meaning |
 | --- | --- |

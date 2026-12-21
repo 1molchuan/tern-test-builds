@@ -936,17 +936,25 @@ fn zoom_changed_tells_each_turn_on_and_off_and_nothing_else() {
 	let mut app = event_app(vec![probe]);
 	app.session.split(crate::layout::Axis::Row);
 	let tab = app.session.tab().expect("a tab").id;
+	// An idle window's frame: the plugins hear only what woke delivery.
+	let mut t = 0.0;
+	let mut frame = |app: &mut Tern| {
+		t += 16.0;
+		let _ = stencil_window::Doc::tick(app, t);
+		stencil_window::update(app, t);
+	};
+	frame(&mut app);
 	app.session.toggle_zoom();
-	let _ = poll(&mut app);
+	frame(&mut app);
 	app.session.toggle_zoom();
-	let _ = poll(&mut app);
+	frame(&mut app);
 	assert_eq!(heard(&app.plugins.registry.plugins[0]), [
 		format!("{tab} true"),
 		format!("{tab} false")
 	]);
 	app.session.new_tab();
 	app.session.toggle_zoom();
-	let _ = poll(&mut app);
+	frame(&mut app);
 	assert_eq!(heard(&app.plugins.registry.plugins[0]).len(), 2, "a lone block never zooms");
 }
 
@@ -1143,4 +1151,99 @@ fn a_slipping_double_click_tells_the_drag_then_the_even_share() {
 	assert!(dragged.starts_with(&format!("{split} ")) && evened.starts_with(&format!("{split} ")));
 	assert!(ratio(dragged) < 0.6 && ratio(dragged) > 0.55, "the slip's share: {dragged}");
 	assert_eq!(evened, &format!("{split} 0.5000"));
+}
+
+/// A divider held while a plugin moves another split of the tab
+/// (`cx.layout:set_ratio`) tells only the split the drag moved.
+#[test]
+fn a_drag_tells_only_its_own_split_when_a_plugin_moves_another_meanwhile() {
+	use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
+
+	let dir = tempfile::tempdir().unwrap();
+	let probe = start(
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("split_resized", function(ev)
+			table.insert(heard, string.format("%d", ev.split))
+		end)
+	"#,
+	);
+	let mut app = event_app(vec![probe]);
+	app.session.settings.shell = String::from("/bin/sh");
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	// `A | (B / C)`: the outer divider is dragged, the inner one moved by
+	// the plugin.
+	app.session.split(crate::layout::Axis::Row);
+	app.session.split(crate::layout::Axis::Column);
+	let tab = app.session.tab().expect("a tab").id;
+	let [(outer, _), (inner, _)] = app.session.split_ratios(tab)[..] else {
+		panic!("two splits");
+	};
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	app.ui.update(0.0);
+	app.ui.dispatch_pending();
+	app.drain_deferred();
+	let grip = app.ui.query_all(".tn-div.row").expect("divider selector")[0];
+	let r = app.ui.rect_now(grip).raw();
+	// Above where the inner divider meets it.
+	let (x, y) = (r.center().x, r.y + r.h * 0.25);
+	let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
+	app.ui
+		.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	app.drain_deferred();
+	app.ui
+		.handle_input(InputEvent::PointerMove { x: x - 40.0, y, pointer, mods });
+	app.drain_deferred();
+	let _ = stencil_window::Doc::tick(&mut app, 16.0);
+	stencil_window::update(&mut app, 16.0);
+	// What `cx.layout:set_ratio` does, between two moves of the drag.
+	let floor = crate::view::stage::floor(&app);
+	assert!(app.session.set_tab_ratio(tab, inner, 0.3, floor));
+	app.ui
+		.handle_input(InputEvent::PointerMove { x: x - 80.0, y, pointer, mods });
+	app.drain_deferred();
+	app.ui
+		.handle_input(InputEvent::PointerUp { x: x - 80.0, y, button, pointer, mods });
+	app.drain_deferred();
+	let _ = poll(&mut app);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), [outer.to_string()]);
+	let kept = app.session.split_ratios(tab)[1].1;
+	assert!((kept - 0.3).abs() < 1e-4, "the plugin's move stands: {kept}");
+}
+
+/// An edit that leaves the shown tab as it was (`{focus=false}`) unzooms
+/// and rezooms it unheard; a real unzoom after it is heard once.
+#[test]
+fn a_non_revealing_edit_of_a_zoomed_tab_tells_no_zoom_change() {
+	let dir = tempfile::tempdir().unwrap();
+	let probe = start(
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("zoom_changed", function(ev) table.insert(heard, tostring(ev.zoomed)) end)
+	"#,
+	);
+	let mut app = event_app(vec![probe]);
+	app.session.split(crate::layout::Axis::Row);
+	app.session.toggle_zoom();
+	let _ = poll(&mut app);
+	// What `cx.layout:split(..., {focus=false})` does: the split unzooms
+	// the tab, the restore zooms it back.
+	let shown = crate::session::Shown::capture(&app.session);
+	let target = app.session.focus_id().expect("a focused pane");
+	let _ =
+		app.session
+			.split_at(target, crate::layout::Dir::Right, crate::session::Launch::default());
+	shown.restore(&mut app.session);
+	assert!(app.session.tab().is_some_and(|t| t.zoomed), "the tab is zoomed again");
+	let _ = poll(&mut app);
+	app.session.toggle_zoom();
+	let _ = poll(&mut app);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), ["true", "false"]);
 }

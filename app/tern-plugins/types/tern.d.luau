@@ -2092,7 +2092,7 @@ export type FloatMovedEvent = {
 
 --- Window only: `split_resized` payload: the user moved a split (dragged or double-clicked a divider, a resize
 --- chord, or Even out splits); one event per split that changed. `cx.layout` calls (`set_ratio`, `even`,
---- `resize`) don't fire it.
+--- `resize`) don't fire it; a command a plugin runs through `cx:command` (Even out splits) does.
 export type SplitResizedEvent = {
 	--- The tab id.
 	tab: number,
