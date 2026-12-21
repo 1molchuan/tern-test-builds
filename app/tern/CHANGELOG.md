@@ -43,6 +43,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - In plan review, the model chip's arrow wrapped under the model's name, and the arrow on Approve sat off center.
+- Command lenses for `jj log`, `jj status` and `jj diff --git` no longer fall back to raw output when `ui.pager` is set to a pager such as `delta` or `less` (needs `jj` 0.41 or later)
 
 ## 1.0.1
 

@@ -307,6 +307,19 @@ _ksi_hints() {
 					_ksi_reply=(GIT_PAGER cat) ;;
 			esac
 			;;
+		jj)
+			while (( ${#w[@]} )) && [[ ${w[0]} == -* ]]; do
+				[[ ${w[0]} == -- ]] && { w=("${w[@]:1}"); break; }
+				case ${w[0]} in
+					-R|--repository|--at-op|--at-operation|--config|--config-file|--color)
+						(( ${#w[@]} > 1 )) && w=("${w[@]:1}") ;;
+				esac
+				w=("${w[@]:1}")
+			done
+			case ${w[0]-} in
+				st|status|log|diff) _ksi_reply=(JJ_PAGER cat) ;;
+			esac
+			;;
 		gh) _ksi_reply=(GH_PAGER cat) ;;
 		man) _ksi_reply=(MANPAGER cat) ;;
 		systemctl|journalctl) _ksi_reply=(SYSTEMD_PAGER cat) ;;

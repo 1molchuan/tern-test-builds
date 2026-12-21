@@ -224,6 +224,15 @@ _ksi_hints() {
 				reply=(GIT_PAGER cat)
 			fi
 			;;
+		jj)
+			while (( $#w )) && [[ $w[1] == -* ]]; do
+				[[ $w[1] == -- ]] && { shift w; break; }
+				[[ $w[1] == (-R|--repository|--at-op|--at-operation|--config|--config-file|--color) ]] &&
+					(( $#w > 1 )) && shift w
+				shift w
+			done
+			[[ ${w[1]-} == (st|status|log|diff) ]] && reply=(JJ_PAGER cat)
+			;;
 		gh) reply=(GH_PAGER cat) ;;
 		man) reply=(MANPAGER cat) ;;
 		systemctl|journalctl) reply=(SYSTEMD_PAGER cat) ;;
