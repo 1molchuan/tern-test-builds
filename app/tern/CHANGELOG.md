@@ -86,6 +86,9 @@ versions (`src/changelog.rs`).
 #### Linux
 
 - Launching Tern from a launcher pinned to the GNOME dock no longer shows its window on a second Tern icon
+#### Plugins
+
+- Escape now closes a plugin's popover, menu or modal mount while a terminal has focus, instead of reaching the shell
 
 ## 1.0.1
 

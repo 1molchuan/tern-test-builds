@@ -3248,6 +3248,7 @@ export type UiMounts = {
 	--- handler) as the event table a pane's service gets; `closed` hears why it went without `unmount`:
 	--- `"dismissed"` (Escape, a press outside a popover or menu), `"detached"` (its lens block closed) or `"failed"`
 	--- (with the error). A reload drops every mount. Raises for a pane slot or an entry the package lacks.
+	--- The floating slots (popover, modal, menu) give a layer only: the entry's `styles` place and dress the mount.
 	mount: (id: string, spec: UiMount) -> (),
 	--- Window only: hands mount `id`'s bundle a new model (its `update`); its nodes stay. Raises for an unknown id.
 	update: (id: string, model: any) -> (),
