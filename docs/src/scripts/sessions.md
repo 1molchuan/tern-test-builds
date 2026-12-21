@@ -133,8 +133,11 @@ answer. `tern agents wait AGENT --timeout SECONDS` gives the whole wait,
 including every window reply, 30 seconds by default; expiry exits with 124.
 It keeps waiting for the same block if its title changes, and fails if the
 block closes. If the agent has a queued chat prompt, an idle snapshot with
-the previous reply does not finish the wait. If Tern reports an old daemon,
-run **Restart session daemon** from the command palette.
+the previous reply does not finish the wait. `--until idle,waiting_input` also
+returns when the agent needs input; `--json` tells the two apart by `state`.
+A question already open counts, since a queued prompt waits behind it.
+If Tern reports an old daemon, run **Restart session daemon** from the command
+palette.
 ## Parking blocks from a shell
 
 `tern park BLOCK` parks a block as Park pane does: it leaves its tab, its

@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- `tern agents wait --until idle,waiting_input` also returns when the agent needs your input
+
 ## 1.0.2
 
 ### Breaking Changes

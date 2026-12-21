@@ -126,17 +126,27 @@ fn wait_reply(mut reply: Value) -> io::Result<(i64, Value, WaitFacts<String>)> {
 	Ok((pane, row, facts))
 }
 
-/// Waits until `agent` is idle, at most `timeout`; its row then.
+/// The states of an agent that end a [`wait`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Until {
+	/// It is idle.
+	pub idle:          bool,
+	/// It needs the user's input.
+	pub waiting_input: bool,
+}
+
+/// Waits until `agent` is in one of the states `until` holds, at most
+/// `timeout`; its row then.
 ///
 /// The agent is found once: a title that changes while it works still
 /// names the block it named first.
 /// If its prompt was queued, an idle snapshot of the previous reply does
-/// not end the wait.
+/// not end the wait; a question does, as the prompt waits behind it.
 ///
 /// # Errors
 /// When `agent` names no agent, it exits or could not take its prompt, the
 /// window cannot answer, or the time runs out ([`io::ErrorKind::TimedOut`]).
-pub fn wait(script: &Script, agent: &str, timeout: Duration) -> io::Result<Value> {
+pub fn wait(script: &Script, agent: &str, until: Until, timeout: Duration) -> io::Result<Value> {
 	let start = Instant::now();
 	let timed_out = || {
 		io::Error::new(
@@ -170,13 +180,16 @@ pub fn wait(script: &Script, agent: &str, timeout: Duration) -> io::Result<Value
 			return Err(io::Error::other(error.to_owned()));
 		}
 		match row["state"].as_str() {
-			Some("idle") if facts.accepts_idle(&baseline, row["last_message"].is_string()) => {
+			Some("idle")
+				if until.idle && facts.accepts_idle(&baseline, row["last_message"].is_string()) =>
+			{
+				return Ok(keyed(script, row));
+			},
+			Some("waiting_input") if until.waiting_input => {
 				return Ok(keyed(script, row));
 			},
 			Some("exited") => {
-				return Err(io::Error::other(tr!(
-					"cli.plugins_cx_agents.agent_exited_before_becoming_idle"
-				)));
+				return Err(io::Error::other(tr!("daemon.cli.agents_wait_exited")));
 			},
 			_ => {},
 		}

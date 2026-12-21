@@ -1125,6 +1125,39 @@ fn agents_wait_times_out_when_a_connected_window_does_not_answer_in_time() {
 }
 
 #[test]
+fn agents_wait_returns_when_the_agent_needs_input_only_if_asked() {
+	let d = daemon("agents-until");
+	let (window, _) = connect(&d.socket);
+	window.take_controls();
+	window.inspect().expect("the daemon answers");
+
+	let wait = |until: &[&str], states: &[&str]| {
+		let mut states = states.iter();
+		let args = [&["agents", "wait", "7", "--json", "--timeout", "5"], until].concat();
+		tern_answered(&d.socket, &[&window], &args, |_, _| {
+			let row = agent_row(7, states.next()?, Some("which one?"));
+			Some(agent_answer(row, false, Some("reply")))
+		})
+	};
+	// It ends at the last of the states the agent goes through.
+	for (until, states) in [
+		(&[][..], ["waiting_input", "idle"]),
+		(&["--until", "waiting_input"], ["idle", "waiting_input"]),
+		(&["--until", "idle,waiting_input"], ["working", "waiting_input"]),
+		(&["--until", "idle,waiting_input"], ["working", "idle"]),
+	] {
+		let (output, asked) = wait(until, &states);
+		let row: Value = serde_json::from_str(printed(&output)).expect("a row");
+		assert_eq!(row["state"], states[1], "{until:?}");
+		assert_eq!(asked.len(), 2, "{until:?}");
+	}
+
+	let (output, asked) = wait(&["--until", "idle,done"], &[]);
+	assert_eq!(output.status.code(), Some(2));
+	assert!(asked.is_empty(), "{asked:?}");
+}
+
+#[test]
 fn agents_wait_does_not_switch_to_a_pane_named_after_the_closed_pane() {
 	let d = daemon("agents-closed");
 	let (window, _) = connect(&d.socket);
