@@ -3342,6 +3342,8 @@ fn draw(ui: &mut Document, flow: NodeId, caret: NodeId, d: &Drawn) {
 					ui.append(flow, ph);
 				}
 			},
+			// The IME's marked text replaces the selection until commit or cancellation.
+			Piece::Text { selected: true, .. } if d.preedit.is_some() => continue,
 			Piece::Text { range, s, fx, selected } => {
 				// Preserve contiguous text runs when there are no line decorations.
 				if !lined {

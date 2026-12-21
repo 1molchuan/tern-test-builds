@@ -6277,6 +6277,16 @@ fn an_ime_composition_draws_at_the_focused_editors_caret() {
 	pane.view.compose(ui, None);
 	pane.sync();
 	assert!(!drawn(&pane, "ed").contains('['));
+	// A keyboard may start composing the word under the caret again on Backspace.
+	pane.frame(json!([["set", "ed", {"text": "a duplicates!", "anchor": 2, "cursor": 12}]]));
+	pane.sync();
+	for word in ["duplicates", "duplicate"] {
+		let marked = Preedit { text: word.into(), cursor: None };
+		pane.view.compose(&mut pane.app.ui, Some(&marked));
+		assert_eq!(drawn(&pane, "ed"), format!("a [{word}]|!"));
+	}
+	pane.view.compose(&mut pane.app.ui, None);
+	assert_eq!(drawn(&pane, "ed"), "a duplicates|!");
 }
 
 /// A click on an action commits the composition under way first: a

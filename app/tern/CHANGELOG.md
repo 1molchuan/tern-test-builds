@@ -124,6 +124,7 @@ versions (`src/changelog.rs`).
 
 - Tapping the size stepper beside Settings › Appearance › Font or UI font no longer opens the font chooser
 - Turning a phone sideways while viewing an image, diagram or 3D model no longer blanks the picture and scrambles the viewer's bars
+- A word no longer appears twice while the keyboard edits it in the chat composer
 
 #### Plugins
 
