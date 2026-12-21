@@ -899,14 +899,14 @@
 		box-shadow: none;
 	}
 	:scope .sf-md .md .code-head {
-		position: static;
+		position: sticky;
 		justify-content: flex-start;
 		gap: 0;
 		height: var(--sf-lh);
 		padding: 0;
 		border: 0;
 		border-radius: 0;
-		background: none;
+		background: var(--bg-3);
 		font: inherit;
 		color: var(--t4);
 		opacity: 1;
@@ -924,6 +924,7 @@
 		transition: opacity 0.15s var(--ease);
 	}
 	:scope .sf-md .md .code:hover .code-copy,
+	:scope .sf-md .md .code.head-shown .code-copy,
 	:scope .sf-md .md .code-copy:focus-visible {
 		opacity: 1;
 	}

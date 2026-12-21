@@ -13943,6 +13943,40 @@ fn run_is_offered_on_settled_shell_code_in_main_while_the_host_runs_code() {
 	assert_eq!((shell, code.as_str()), (Shell::Sh, "pkill -P 99151"));
 }
 
+#[test]
+fn markdown_copy_sticks_until_the_next_code_block() {
+	let mut pane = Pane::new();
+	let text = format!("```sh\n{}```", "pwd\n".repeat(60));
+	pane.main(&[json!({"id":"box","k":"col","c":[
+		{"id":"first","k":"md","p":{"text":text}},
+		{"id":"next","k":"md","p":{"text":text}},
+	]})]);
+	let scroller = pane.el("box").unwrap();
+	pane
+		.app
+		.ui
+		.set_style(scroller, "height:200px;overflow-y:auto");
+	pane.sync();
+	let next = pane.el("next").unwrap();
+	let [first_copy, next_copy] = all(&pane, ".code-copy")[..] else {
+		panic!("one Copy per code block")
+	};
+	let boundary = pane.app.ui.offset_in(next, scroller)[1];
+	let viewport = pane.app.ui.rect(scroller).raw();
+	for (y, copy) in [(boundary / 2.0, first_copy), (boundary * 1.5, next_copy)] {
+		pane.app.ui.set_scroll(scroller, 0.0, y);
+		pane.sync();
+		pane.move_to(viewport.center());
+		let ui = &mut pane.app.ui;
+		let button = ui.rect(copy).raw();
+		let at = button.center();
+		assert!((viewport.y..viewport.y + button.h).contains(&at.y));
+		let hit = ui.hit_test(at.x, at.y).expect("a hit on Copy");
+		assert_eq!(ui.closest(hit, ".code-copy"), Some(copy));
+	}
+	assert!(pane.app.ui.rect(first_copy).raw().max().y <= viewport.y);
+}
+
 /// An `md` node's props shape its code blocks: `cwd` goes with the run it
 /// asks for, `icons` makes Run and Copy icons named by their words,
 /// `head = "always"` keeps the head shown, and `run = false` offers no Run.

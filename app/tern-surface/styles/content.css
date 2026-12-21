@@ -295,12 +295,6 @@
 		}
 	}
 }
-@scope (.sf-chat-console) to (.sf-chat-reader, .sf-chat-spine) {
-	:scope .sf-md .md .code > .code-head {
-		position: sticky;
-		background: var(--bg-3);
-	}
-}
 
 /* tables share the surrounding prose's line box: a cell-height pitch under sans prose is shorter than
    an inline code chip's padded background, so chips on wrapped lines overlap their neighbours */
