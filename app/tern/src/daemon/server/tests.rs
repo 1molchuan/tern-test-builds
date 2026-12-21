@@ -1910,8 +1910,9 @@ fn a_launch_whose_first_window_holds_nothing_takes_a_kept_window() {
 	};
 	let kept = r#"{"panes":[{"id":7}],"spaces":[1]}"#;
 	// The first window's last block closed (its one session stays, empty),
-	// or it keeps two sessions without blocks; then Tern quits.
-	let launched = |first_layout: &str| {
+	// or it keeps two sessions without blocks, or a program of its key
+	// still runs (`stray`); then Tern quits.
+	let launched = |first_layout: &str, stray: bool| {
 		let (_wakeup, notes) = channel().expect("channel");
 		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
 		let first = join(&mut daemon, 1);
@@ -1924,6 +1925,9 @@ fn a_launch_whose_first_window_holds_nothing_takes_a_kept_window() {
 		daemon.note(Note::Request(2, Request::Layout(kept.to_owned())));
 		daemon.note(Note::Gone(1));
 		daemon.note(Note::Gone(2));
+		if stray {
+			fed_pane(&mut daemon, 9, "");
+		}
 		let launch = join(&mut daemon, 3);
 		daemon.note(Note::Request(3, hello("", true)));
 		let welcomed = welcome(&heard(&launch));
@@ -1935,18 +1939,78 @@ fn a_launch_whose_first_window_holds_nothing_takes_a_kept_window() {
 	};
 	// Nothing to show: the launch shows window 2's sessions alone, and
 	// keeps doing so.
-	let (welcomed, again) = launched(r#"{"panes":[],"spaces":[1]}"#);
+	let bare = r#"{"panes":[],"spaces":[1]}"#;
+	let (welcomed, again) = launched(bare, false);
 	assert_eq!(welcomed, (Some(String::from("2")), Some(kept.to_owned())));
 	assert_eq!(again.as_deref(), Some("2"));
 	// Sessions its user kept empty are something to show: it stays the
 	// first window and reopens window 2 beside it.
 	let kept_empty = r#"{"panes":[],"spaces":[1,2]}"#;
-	let ((key, layout), again) = launched(kept_empty);
+	let ((key, layout), again) = launched(kept_empty, false);
 	assert_eq!(key.as_deref(), Some(""));
 	let layout: serde_json::Value =
 		serde_json::from_str(&layout.expect("its structure")).expect("JSON");
 	assert_eq!(layout["windows"], serde_json::json!(["2"]));
 	assert_eq!(again.as_deref(), Some(""));
+	// So is a program still running under its key, which the structure
+	// does not name: taking window 2 would leave it with no window.
+	let ((key, _), again) = launched(bare, true);
+	assert_eq!(key.as_deref(), Some(""));
+	assert_eq!(again.as_deref(), Some(""));
+}
+
+#[test]
+fn a_launch_taking_a_kept_window_tells_the_windows_showing_every_window() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let hello = |window: &str, fresh, every| Request::Hello {
+		version: wire::VERSION,
+		identity: None,
+		kind: ClientKind::Window,
+		window: window.to_owned(),
+		fresh,
+		every,
+	};
+	let first = join(&mut daemon, 1);
+	daemon.note(Note::Request(1, hello("", true, false)));
+	let second = join(&mut daemon, 2);
+	daemon.note(Note::Request(2, hello("2", true, false)));
+	heard(&first);
+	heard(&second);
+	daemon.note(Note::Request(1, Request::Layout(String::from(r#"{"panes":[],"spaces":[1]}"#))));
+	daemon.note(Note::Request(
+		2,
+		Request::Layout(String::from(r#"{"panes":[{"id":7}],"spaces":[1]}"#)),
+	));
+	daemon.note(Note::Gone(1));
+	daemon.note(Note::Gone(2));
+	// A phone shows every window, the bare first one included.
+	let phone = join(&mut daemon, 3);
+	daemon.note(Note::Request(3, hello("9", false, true)));
+	heard(&phone);
+	// The launch takes window 2 and the bare structure goes: the phone
+	// hears the structures without it, and its next edit goes in.
+	let launch = join(&mut daemon, 4);
+	daemon.note(Note::Request(4, hello("", true, false)));
+	assert!(
+		matches!(&heard(&launch)[..], [Reply::Welcome { window: Some(key), .. }, ..] if key == "2")
+	);
+	let told: Vec<(String, u64)> = heard(&phone)
+		.into_iter()
+		.filter_map(|reply| match reply {
+			Reply::Layout { json, revision } => Some((json, revision)),
+			_ => None,
+		})
+		.collect();
+	let [(json, revision)] = &told[..] else {
+		panic!("the phone hears the structures once: {told:?}");
+	};
+	daemon.note(Note::Request(3, Request::SwapLayout {
+		id:   1,
+		base: *revision,
+		json: json.clone(),
+	}));
+	assert!(matches!(&heard(&phone)[..], [Reply::LayoutSwapped { id: 1, swapped: true, .. }]));
 }
 
 #[test]

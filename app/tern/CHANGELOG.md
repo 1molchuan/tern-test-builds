@@ -15,9 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-#### Windows
-
-- A first window left with no blocks no longer reopens as an empty window beside the others at the next launch: the launch shows a kept window instead, as it does after the first window is closed for good.
+- Tern no longer reopens an empty first window beside your other windows at launch after its last block closed.
 
 ## 1.0.1
 

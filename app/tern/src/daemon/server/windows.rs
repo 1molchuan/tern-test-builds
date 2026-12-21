@@ -700,12 +700,20 @@ impl Daemon {
 			self.drop_pane(pane);
 			self.emit(&Event::PaneClosed { pane, by: from });
 		}
-		self.windows.forget(&window);
 		self.saves.dirty = true;
-		self.saves.relaid = true;
 		self.sync_panes();
+		self.forget_window(&window, from);
+	}
+
+	/// Forgets window key `window`'s structure on client `by`'s behalf, so
+	/// no launch reopens it, and tells the windows showing every window,
+	/// whose structure held its part: else they would keep it, and the next
+	/// edit of theirs would be refused as made over a stale structure.
+	pub(super) fn forget_window(&mut self, window: &str, by: u64) {
+		self.windows.forget(window);
+		self.saves.relaid = true;
 		self.tell_every(None);
-		self.emit(&Event::LayoutChanged { by: from });
+		self.emit(&Event::LayoutChanged { by });
 	}
 
 	/// Client `id` may have used ids of its block ([`Client::spent`]).
