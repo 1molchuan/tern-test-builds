@@ -111,6 +111,13 @@ versions (`src/changelog.rs`).
 
 - C++20/23 module files (`.cppm`, `.ixx`, `.mxx`, `.ccm`, `.cxxm`) now get C++ syntax highlighting, comment toggling, and `clangd` language server support
 - `cx.agents:list()` names each omp agent's session file as `omp_session_file`, the one `tern inspect --json` lists
+- Phone pickers can let you select a row to inspect it before applying your choice with a separate button
+
+### Fixed
+
+#### Plugins
+
+- On phones, a program listing models in a picker no longer loses its action buttons
 
 ## 1.0.1
 

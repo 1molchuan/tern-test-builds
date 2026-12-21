@@ -10402,6 +10402,60 @@ fn a_picker_row_follows_its_item_and_redraws_only_when_its_item_changes() {
 	);
 }
 
+#[test]
+fn a_select_only_phone_picker_commits_by_action_but_desktop_still_activates() {
+	let mut pane = Pane::new();
+	pane.phone = true;
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+	["add", "pk", "layer", null, {"id": "pk", "k": "picker", "p": {
+		"title": "Snippets", "tap": "select", "selected": "a",
+		"items": [{"id": "a", "label": "Alpha"}, {"id": "b", "label": "Beta", "disabled": true}],
+		"actions": [{"id": "insert", "label": "Insert", "primary": true}]
+	}}]]));
+	pane.sync();
+	pane.pass(600.0);
+	pane.events();
+	let event = |ev: &str, item: &str| json!({"ev": ev, "sf": "s1", "id": "pk", "item": item});
+	let row = all(&pane, "#pk-a")[0];
+	let at = pane.middle(row);
+	pane.tap_at(at);
+	pane.sync();
+	assert_eq!(pane.events(), [event("select", "a")]);
+	pane.press(at, 1);
+	pane.release(at);
+	pane.press(at, 2);
+	pane.release(at);
+	pane.sync();
+	let clicks = pane.events();
+	assert!(!clicks.is_empty() && clicks.iter().all(|e| *e == event("select", "a")), "{clicks:?}");
+	let insert = all(&pane, ".pk-btn.primary")[0];
+	let button = pane.middle(insert);
+	pane.tap_at(button);
+	pane.sync();
+	assert_eq!(pane.events(), [json!({"ev":"action","sf":"s1","id":"pk","act":"insert"})]);
+
+	pane.phone = false;
+	pane.sync();
+	let row = all(&pane, "#pk-a")[0];
+	pane.click(row);
+	pane.sync();
+	assert_eq!(pane.events(), [event("activate", "a")]);
+
+	pane.phone = true;
+	pane.frame(json!([["set", "pk", {"tap": "activate"}]]));
+	pane.sync();
+	pane.pass(600.0);
+	for (id, expected) in
+		[("a", vec![event("select", "a"), event("activate", "a")]), ("b", vec![event("select", "b")])]
+	{
+		let row = all(&pane, &format!("#pk-{id}"))[0];
+		let at = pane.middle(row);
+		pane.tap_at(at);
+		pane.sync();
+		assert_eq!(pane.events(), expected);
+	}
+}
+
 /// A picker drawn as the phone's sheet loses its phone parts (the segmented
 /// scope control) when the host leaves the phone shell (an iPhone turned to
 /// landscape), and gets them back when it returns.

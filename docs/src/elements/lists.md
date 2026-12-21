@@ -1386,8 +1386,9 @@ selectable list in your own layout use [`list`](#list).
     bar always rise above your composer, folded or spread on the keyboard, as
     wide as the screen less 8px, and never cover it. Rows are 44px, the bar
     and its buttons 40px, and those that leave the pill less than 220px are
-    cut. A tap on a row sends `select` then `activate`; a tap on a button
-    sends the `scope` action. The editor shows its text whole.
+    cut. A tap on a row sends `select` then `activate` unless you set
+    `tap = "select"`; a tap on a button sends the `scope` action. The editor
+    shows its text whole.
   - **Typing into the bar.** With `anchor = { caret = id, query = { from, to } }`
     the bar is where the query is typed (`.sq-held`): `from` and `to` are
     UTF-16 offsets into that editor's `text`, the part of it the `query`
@@ -1466,7 +1467,7 @@ builder.
 | `query` | `string` | none | The search text. Unset hides the search (`.no-query`); `""` shows the placeholder |
 | `cursor` | `number` | end of `query` | Caret position in `query`, in UTF-16 units |
 | `placeholder` | `string` | `"Search <noun>…"` | Search placeholder |
-| `noun` | `string` | `"items"` | What the rows are, used in the placeholder and the empty texts |
+| `noun` | `string` | `"items"` | What the rows are, used in the placeholder and the empty texts. On a phone, `"models"` keeps your action bar unless the surface opts into omp's `omp.*` roles, where the model browser moves actions to a long press on a row. |
 | `anchor` | `"composer"` \| `{ caret = string, query = { number, number } }` | none | `"composer"` raises an `md` sheet out of your composer; `{ caret = id }` sits it by that editor's caret line (above). `query` (optional) is the part of that editor's `text`, as UTF-16 offsets `{ from, to }`, the picker's `query` is typed as: a scope bar shows it in the editor's place (above) |
 | `density` | `"regular"` \| `"snug"` | `"regular"` | `"snug"` (`.snug`): `rows` 30px and `cards` 48px, group headers 26px, and the head, search row, rail and `level` row tightened to match, the sheet's contents then scaled to 0.92 (CSS `zoom`, text included). Ignored on a phone |
 | `search` | `"head"` \| `"list"` \| `"bar"` | `"head"` | `"list"` (`.sq-list`) drops the head row: a search glyph and the query lead the column heads' row at the list's top, the count and `esc` go (the backdrop still sends the escape action), and `head` actions sit atop a `rail`. `"bar"` (`.sq-bar`) puts the search and the scopes in a bar beside an anchored sheet (above). Ignored on a phone, but for an inline picker's `"bar"` |
@@ -1475,6 +1476,7 @@ builder.
 | `message` | Spans | none | Error card text for `state = "error"` |
 | `empty` | Spans | `"No <noun> yet"` | Text when there are no rows and `query` is empty |
 | `total` | `number` | none | Catalog size; the count reads `"<shown> of <total>"` when it differs (`<shown>` is `window.size` with a `window`) |
+| `tap` | `"activate"` \| `"select"` | `"activate"` | On a phone, `"select"` sends only `select` on row taps, including repeated taps. Applies to sheets and inline bars. Desktop clicks and keyboard handling are unchanged. |
 
 ### Rows: `items`, `order`, selection
 
@@ -1551,6 +1553,13 @@ pane scrolls it into view once per move (wheel scrolling stays free). Without
 ### Events
 
 `id` is the picker node's id.
+
+To let someone inspect a snippet before inserting it, set `tap = "select"`
+and give the sheet a primary **Insert** action. Update `selected` on
+`select` and insert on the `action` or a desktop `activate`. Check for
+[`picker-tap`](../protocol/handshake.md) in `hello` and `features` events:
+older windows ignore `tap`. Without that feature, commit only on the
+explicit action if accidental activation would matter.
 
 | Gesture | Event |
 | --- | --- |
