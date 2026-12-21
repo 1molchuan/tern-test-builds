@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Rendered Markdown diffs**: the eye button in a Markdown file's diff renders it, removed words struck through beside the added ones, or both versions side by side
+
 ## 1.0.1
 
 ### Breaking Changes

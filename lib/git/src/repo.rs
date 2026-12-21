@@ -302,6 +302,10 @@ pub struct Open {
 	pub doc:       Option<Rc<DiffDoc>>,
 	/// The loaded file.
 	pub file:      Option<Rc<FileDoc>>,
+	/// Both sides of the file whole, for a diff drawn from them (a rendered
+	/// Markdown diff, [`RepoSession::load_whole_file`]), or why they could
+	/// not be read (the diff stands).
+	pub whole:     Option<Result<Rc<FileDoc>, String>>,
 	/// The latest diff's sides as they stream in (a provisional view until
 	/// `doc` arrives; full-file highlighting context after).
 	pub sides:     Option<Sides>,
@@ -338,6 +342,7 @@ impl Open {
 			mode,
 			doc: None,
 			file: None,
+			whole: None,
 			sides: None,
 			history: None,
 			picked: None,
@@ -551,6 +556,8 @@ struct Tickets {
 	diff:     u64,
 	/// Open file.
 	file:     u64,
+	/// Open file's both sides whole.
+	whole:    u64,
 	/// Previewed file.
 	peek:     u64,
 	/// File history.
@@ -965,6 +972,13 @@ impl RepoSession {
 				open.error = None;
 				open.file = Some(Rc::from(file));
 			},
+			Event::WholeSides(file) => {
+				let open = self
+					.open
+					.as_mut()
+					.filter(|o| ticket == self.tickets.whole && o.request.path == file.path)?;
+				open.whole = Some(Ok(Rc::from(file)));
+			},
 			Event::FileHistory { path, commits } => {
 				let open = self
 					.open
@@ -1049,6 +1063,14 @@ impl RepoSession {
 		let t = self.tickets;
 		if let Some(peek) = self.peek.as_mut().filter(|_| ticket == t.peek) {
 			peek.error = Some(error.to_owned());
+			return;
+		}
+		if what == "whole sides" {
+			// What was drawn from them shows the rows instead; the diff
+			// stands (and an older read's failure is moot).
+			if let Some(open) = self.open.as_mut().filter(|_| ticket == t.whole) {
+				open.whole = Some(Err(error.to_owned()));
+			}
 			return;
 		}
 		if let Some(open) = &mut self.open
@@ -2043,6 +2065,19 @@ impl RepoSession {
 			open.seek = Some(0);
 		}
 		self.open = Some(open);
+	}
+
+	/// Reads the open file's whole text at its new side, with the versions it
+	/// is compared with ([`FileDoc::bases`]), into [`Open::whole`] whatever
+	/// the mode shows: a diff drawn from the whole sides (a rendered Markdown
+	/// diff) reads them there. A new side the file is missing from (a deleted
+	/// file) is empty; a failure stays there, apart from the diff's own.
+	pub fn load_whole_file(&mut self) {
+		let Some(open) = &mut self.open else {
+			return;
+		};
+		open.whole = None;
+		self.tickets.whole = self.worker.submit(Job::WholeSides(open.request.clone()));
 	}
 
 	/// Closes the diff surface.
@@ -3283,6 +3318,61 @@ mod tests {
 		settle(&mut s, &mut notes, loaded("b.txt", 0));
 		let doc = s.open.as_ref().and_then(|o| o.doc.clone()).expect("doc");
 		assert!(!doc.patchable, "whitespace-blind rows are not stageable");
+	}
+
+	#[test]
+	fn a_deleted_files_whole_sides_read_beside_its_diff() {
+		let repo = TempRepo::new("deleted", 1);
+		std::fs::remove_file(repo.path().join("f0.txt")).expect("remove");
+		let (mut s, mut notes) = open(&repo);
+		settle(&mut s, &mut notes, |s| !s.snap.working.files.is_empty());
+		s.open_file(
+			DiffRequest {
+				path:       String::from("f0.txt"),
+				old_path:   None,
+				scope:      Scope::Unstaged,
+				whitespace: Default::default(),
+			},
+			OpenMode::Diff,
+		);
+		settle(&mut s, &mut notes, |s| s.open.as_ref().is_some_and(|o| o.doc.is_some()));
+		s.load_whole_file();
+		settle(&mut s, &mut notes, |s| s.open.as_ref().is_some_and(|o| o.whole.is_some()));
+		let open = s.open.as_ref().expect("open");
+		assert_eq!(open.error, None, "the diff stands");
+		let file = open.whole.clone().expect("answered").expect("read");
+		assert_eq!(file.text.to_string(), "", "the missing new side is empty");
+		assert_eq!(
+			file
+				.bases
+				.index
+				.as_ref()
+				.map(ToString::to_string)
+				.as_deref(),
+			Some("0\n")
+		);
+	}
+
+	#[test]
+	fn a_failed_whole_sides_read_leaves_the_diff_standing() {
+		let script = Script::default();
+		let mut s = script.session();
+		s.open_file(
+			DiffRequest {
+				path:       String::from("guide.md"),
+				old_path:   None,
+				scope:      Scope::Unstaged,
+				whitespace: Default::default(),
+			},
+			OpenMode::Diff,
+		);
+		s.load_whole_file();
+		let ticket = script.0.ticket.get();
+		let failed = Event::Failed { what: "whole sides".into(), error: String::from("gone") };
+		script.answer(&mut s, ticket, failed);
+		let open = s.open.as_ref().expect("open");
+		assert_eq!(open.error, None, "the diff stands");
+		assert_eq!(open.whole, Some(Err(String::from("gone"))));
 	}
 
 	#[test]

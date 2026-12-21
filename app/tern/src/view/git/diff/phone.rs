@@ -208,7 +208,11 @@ pub(super) fn sync_bar(app: &mut Tern, id: u64, bar: NodeId) {
 		let primary_label = format!("{verb} {count}");
 		(staged, lines, count, action, primary_label)
 	});
-	let (cur, n) = o.diff().map_or((0, 0), |d| (o.hunk, d.hunks.len()));
+	// A rendered Markdown diff counts its marked changes, as the header does.
+	let at = match super::rendered::position(app, id) {
+		Some((cur, n)) => head::counter(cur, n, true),
+		None => head::counter(o.hunk, o.diff().map_or(0, |d| d.hunks.len()), false),
+	};
 	let busy = side.is_some()
 		&& pick.is_none()
 		&& git::repo(app, id).is_some_and(|r| {
@@ -235,9 +239,7 @@ pub(super) fn sync_bar(app: &mut Tern, id: u64, bar: NodeId) {
 						title={tr!("git.diff_phone.previous_change")}
 						aria-label={tr!("git.diff_phone.previous_change")}
 						on:click={PhoneDiffAction::Step(-1)}><i:chev-up/></button>
-					<span class="kp-hn" title={tr!("git.diff_phone.current_change")}>
-						{if n == 0 { String::from("0/0") } else { format!("{}/{n}", cur + 1) }}
-					</span>
+					<span class="kp-hn" title={tr!("git.diff_phone.current_change")}>{at}</span>
 					<button class="kp-tb tp-press tp-btn"
 						title={tr!("git.diff_phone.next_change_rolls_into_the_next")}
 						aria-label={tr!("git.diff_phone.next_change")}

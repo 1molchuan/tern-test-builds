@@ -1784,6 +1784,13 @@ impl MarkdownHandle {
 		self.sections.get(at.checked_sub(1)?).map(|&(_, el)| el)
 	}
 
+	/// The top-level blocks drawn, in order: the source bytes each draws
+	/// and its element.
+	#[must_use]
+	pub fn sections(&self) -> &[(Range<usize>, NodeId)] {
+		&self.sections
+	}
+
 	/// The source bytes of the top-level blocks the clip viewport shows of
 	/// the view, as laid out (read after a flush); empty when it shows none.
 	#[must_use]

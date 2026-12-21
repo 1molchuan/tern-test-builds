@@ -1804,4 +1804,180 @@
 		color: var(--t4);
 	}
 }
+
+/* ---------- rendered Markdown (diff/rendered/): both sides drawn as documents in place of
+   the rows (.kd.rd), in the rows' status tints. Unified, GitHub's rendered prose diff: one
+   reading column holding both versions, removed words, lines and blocks struck where they stood
+   and added ones tinted, a bar in the gutter beside each changed top-level block; side by side a
+   row per top-level block with the missing side hatched like a split row's, an edited block's
+   two versions tinted with their changed words or lines a tier stronger. --kd-mdz follows the
+   diff text size. */
+.gb-surface {
+	.kd-rd {
+		display: none;
+	}
+	.kd.rd {
+		.kd-scroll,
+		.kd-mini,
+		.kp-hpin {
+			display: none;
+		}
+		.kd-view:not(.st) > .kd-rd {
+			display: block;
+			flex: 1;
+			min-height: 0;
+			overflow-y: auto;
+			overflow-x: hidden;
+			scrollbar-width: thin;
+			outline: none;
+			user-select: text;
+			font: 14px/1.6 var(--sans);
+			letter-spacing: -0.003em;
+			color: var(--t1);
+		}
+	}
+	.kd-rd-col {
+		zoom: var(--kd-mdz, 1);
+		max-width: 832px;
+		margin: 0 auto;
+		padding: 24px 40px 160px;
+		> .md > :first-child {
+			margin-top: 0;
+		}
+	}
+	.kd-rd-grid {
+		zoom: var(--kd-mdz, 1);
+		display: flex;
+		flex-direction: column;
+		padding-bottom: 160px;
+	}
+	.kd-rd-row {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		> .md {
+			min-width: 0;
+			padding: 6px 28px;
+			> :first-child {
+				margin-top: 0;
+			}
+			> :last-child {
+				margin-bottom: 0;
+			}
+		}
+		> .kd-rd-o {
+			box-shadow: inset -1px 0 0 var(--l1);
+		}
+		> .kd-rd-none {
+			background: repeating-linear-gradient(
+				135deg,
+				var(--l2) 0px,
+				var(--l2) 1px,
+				transparent 1px,
+				transparent 7px
+			);
+		}
+		&:first-child > .md {
+			padding-top: 24px;
+		}
+	}
+	/* a marked block's tint reaches a little past its text at the sides, as a row's does past its
+	   line; never up or down, where an edited block's old and new version meet */
+	.kd-rd {
+		/* cards (code, tables) are tinted as they stand, edge to edge; a list item's bullet stays
+		   put, its contents wearing the tint */
+		:is(.rd-ins, .rd-del):not(li),
+		li:is(.rd-ins, .rd-del) > * {
+			border-radius: 4px;
+			padding-inline: 6px;
+			margin-inline: -6px;
+		}
+		:is(.code, .tbl):is(.rd-ins, .rd-del) {
+			padding-inline: 0;
+			margin-inline: 0;
+		}
+		.rd-ins:not(li) {
+			background: var(--ok-tint);
+		}
+		.rd-del:not(li) {
+			background: var(--bad-tint);
+		}
+		/* a number sits on the item's first line: that line holds still too */
+		ol > li:is(.rd-ins, .rd-del) > * {
+			padding-inline-start: 0;
+			margin-inline-start: 0;
+		}
+		li.rd-ins > * {
+			background: var(--ok-tint);
+		}
+		li.rd-del > * {
+			background: var(--bad-tint);
+		}
+		.rd-w,
+		.rd-x {
+			border-radius: 3px;
+		}
+	}
+	/* a table row's cells may wear a column's ground: they take the mark themselves */
+	.kd-rd-grid {
+		.rd-ins :is(.rd-w, .rd-l, .rd-l > td) {
+			background: var(--ok-tint-strong);
+		}
+		.rd-del :is(.rd-w, .rd-l, .rd-l > td) {
+			background: var(--bad-tint-strong);
+		}
+	}
+	.kd-rd-col {
+		/* every line, row or word marked here was added, every struck one removed: lines and rows
+		   in the rows' tint, words a tier stronger, as the rows mark theirs */
+		:is(.rd-l, .rd-l > td) {
+			background: var(--ok-tint);
+		}
+		.rd-w {
+			background: var(--ok-tint-strong);
+		}
+		:is(span.rd-x, tr.rd-x > td) {
+			background: var(--bad-tint);
+		}
+		del.rd-x {
+			background: var(--bad-tint-strong);
+		}
+		/* struck on the text itself (a decoration stops at a nested block); a code card's head
+		   (its language, Copy) stays as it is */
+		.rd-x,
+		tr.rd-x > td,
+		li.rd-del > *,
+		:is(p, h1, h2, h3, h4).rd-del,
+		.rd-del :is(p, h1, h2, h3, h4, td, th, pre, .li-t) {
+			text-decoration: line-through;
+			text-decoration-color: var(--bad-ink);
+		}
+		/* the bar: straight, in the gutter beside the block, whatever its tint reaches; a card
+		   (code, table) clips what strays outside it, so its box (.rd-bar) wears it */
+		> .md > :is(.rd-ins, .rd-del, .rd-mod):not(.code, .tbl),
+		> .md > .rd-bar {
+			position: relative;
+			&::before {
+				content: '';
+				position: absolute;
+				top: 0;
+				bottom: 0;
+				left: calc(var(--rd-reach, 0px) - 20px);
+				width: 3px;
+				background: var(--rd-bar);
+			}
+		}
+		> .md > :is(.rd-ins, .rd-del):not(.code, .tbl) {
+			--rd-reach: 6px;
+		}
+		> .md > :is(.rd-ins, .rd-bar-ins) {
+			--rd-bar: var(--ok);
+		}
+		> .md > :is(.rd-del, .rd-bar-del) {
+			--rd-bar: var(--bad);
+		}
+		> .md > :is(.rd-mod, .rd-bar-mod) {
+			--rd-bar: var(--warn);
+		}
+	}
+}
 }

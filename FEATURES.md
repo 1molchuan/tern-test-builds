@@ -244,6 +244,7 @@ Guide: [`docs/src/guide/git.md`](docs/src/guide/git.md). Code: [`lib/git`](lib/g
 - **Review changes** walks the working tree, the branch since it left the default branch, its pull request (with `gh`) or any commit. Line comments follow their lines as the file changes and survive restarts; Ask agent and Send comments to agent hand them to the repository's agent.
 - **AI help** through omp: Explain with AI on a commit, commit messages from staged changes, and Stage with AI… for a described subset.
 - Image diffs have a before/after slider; diffs expand context 20 lines at a time.
+- Markdown diffs can be read rendered: one document with removed words, lines and blocks struck through beside the added ones, or both versions side by side ([`app/tern/src/view/git/diff/rendered`](app/tern/src/view/git/diff/rendered/mod.rs)).
 
 ### Plugins and SDKs
 

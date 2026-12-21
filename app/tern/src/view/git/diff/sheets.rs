@@ -92,6 +92,7 @@ pub fn view_sheet(app: &mut Tern, id: u64) {
 	} else {
 		split
 	};
+	let markdown = super::rendered::offered(app, id).then(|| super::rendered::on(app));
 	let spec = Spec::new(tr!("git.diff_sheets.view"))
 		.skins(super::super::PHONE_SKINS)
 		.sub(fmt::split_path(&path).1.to_owned())
@@ -165,6 +166,14 @@ pub fn view_sheet(app: &mut Tern, id: u64) {
 				});
 			})
 			.mount(ui, group);
+		if let Some(rendered) = markdown {
+			Row::new(tr!("git.diff_sheets.rendered_markdown"))
+				.key("rendered")
+				.switch(rendered, move |doc, on| {
+					crate::view::defer(doc, move |app| super::rendered::set(app, on));
+				})
+				.mount(ui, group);
+		}
 		let group = phone_sheet::group(ui, parts.page, &tr!("git.diff_sheets.file"));
 		Row::new(tr!("git.diff_sheets.find_in_diff"))
 			.icon(Icon::Search)
