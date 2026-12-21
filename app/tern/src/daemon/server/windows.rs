@@ -658,11 +658,13 @@ impl Daemon {
 	/// ([`ClientKind::Window`]) decides for its machine: only another such
 	/// window showing the key keeps it, not a mirror (a browser tab,
 	/// another machine, which attaches at its own launch without being
-	/// asked and would keep the key for as long as it runs). A mirror
-	/// closing ends the key only when no window at all shows it any more,
-	/// so mirrors closing at once each stop showing it and the last close
-	/// ends it. Scripts close no windows, and a window showing every
-	/// window ends none: it is no window of its key.
+	/// asked and would keep the key for as long as it runs). Such a mirror
+	/// stays connected: it sees each program end and hears that no
+	/// structure is kept ([`Daemon::tell_forgotten`]), so what it edits
+	/// next goes in. A mirror closing ends the key only when no window at
+	/// all shows it any more, so mirrors closing at once each stop showing
+	/// it and the last close ends it. Scripts close no windows, and a
+	/// window showing every window ends none: it is no window of its key.
 	pub(super) fn close_window(&mut self, from: u64) {
 		let Some(client) = self.clients.get_mut(&from) else {
 			return;
@@ -690,15 +692,38 @@ impl Daemon {
 			.collect();
 		tracing::info!(window = %window, panes = ended.len(), "window closed for good");
 		for pane in ended {
+			self.tell_pane(pane, &Reply::Exited { pane, status: 0 });
 			self.drop_pane(pane);
 			self.emit(&Event::PaneClosed { pane, by: from });
 		}
 		self.windows.forget(&window);
+		self.tell_forgotten(&window);
 		self.saves.dirty = true;
 		self.saves.relaid = true;
 		self.sync_panes();
 		self.tell_every(None);
 		self.emit(&Event::LayoutChanged { by: from });
+	}
+
+	/// Tells the windows still showing window key `window` (mirrors of a
+	/// window that closed for good) that no structure is kept for it, and
+	/// takes them to hold none ([`KeyState::known`]): an edit of theirs
+	/// made over the one that went is refused, and the next, made over
+	/// none, goes in ([`Daemon::swap_layout`]).
+	fn tell_forgotten(&mut self, window: &str) {
+		let frame = framed(&Reply::Layout { json: String::from("{}"), revision: 0 });
+		for client in self.clients.values_mut().filter(|c| {
+			c.conn.ready
+				&& c.conn.kind.is_window()
+				&& !c.key.every
+				&& !c.key.closed
+				&& c.key.window == window
+		}) {
+			client.key.known = 0;
+			if let Some(frame) = &frame {
+				let _ = client.conn.tx.send(frame.clone());
+			}
+		}
 	}
 
 	/// Client `id` may have used ids of its block ([`Client::spent`]).

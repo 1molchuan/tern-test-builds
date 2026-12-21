@@ -1555,8 +1555,10 @@ fn a_window_closes_for_good_past_a_mirror_and_a_mirror_closing_ends_nothing_show
 		other => panic!("no welcome: {other:?}"),
 	};
 	let structure = |pane: u64| format!(r#"{{"panes":[{{"id":{pane}}}],"spaces":[1]}}"#);
-	// This machine shows the first window and window 2; another machine
-	// mirrors each.
+	// This machine shows the first window and window 2, a program running
+	// in each; another machine mirrors each.
+	fed_pane(&mut daemon, 7, "");
+	fed_pane(&mut daemon, 8, "2");
 	let first = join(&mut daemon, 1);
 	daemon.note(Note::Request(1, hello(None, "", false)));
 	daemon.note(Note::Request(1, Request::Layout(structure(7))));
@@ -1566,23 +1568,47 @@ fn a_window_closes_for_good_past_a_mirror_and_a_mirror_closing_ends_nothing_show
 	heard(&first);
 	heard(&second);
 	// Both stay connected to the end.
-	let _mirrors = [(3, "", 7), (4, "2", 8)].map(|(id, key, pane)| {
+	let [mirror, _other] = [(3, "", 7), (4, "2", 8)].map(|(id, key, pane)| {
 		let mirror = join(&mut daemon, id);
 		daemon.note(Note::Request(id, hello(chain(), key, false)));
 		assert_eq!(welcome(&heard(&mirror)), (Some(key.to_owned()), Some(structure(pane))));
 		mirror
 	});
-	// The first window closes for good here: its mirror does not keep it,
-	// and a launch beside window 2 finds nothing under its key.
+	// The mirror shows the first window's program.
+	let epoch = daemon.epoch;
+	synced(&mut daemon, &mirror, 3, 7, epoch, None);
+	let known = daemon.revision_of("");
+	// The first window closes for good here: its mirror does not keep it.
+	// Its program ends, window 2's runs on, and the mirror sees the
+	// program end and hears that no structure is kept.
 	daemon.note(Note::Request(1, Request::CloseWindow));
 	daemon.note(Note::Gone(1));
+	assert!(!daemon.panes.contains_key(&7) && daemon.panes.contains_key(&8));
+	let told = heard(&mirror);
+	assert!(told.contains(&Reply::Exited { pane: 7, status: 0 }), "{told:?}");
+	assert!(told.contains(&Reply::Layout { json: String::from("{}"), revision: 0 }), "{told:?}");
+	// A launch beside window 2 finds nothing under its key.
 	let launch = join(&mut daemon, 5);
 	daemon.note(Note::Request(5, hello(None, "", true)));
 	assert_eq!(welcome(&heard(&launch)), (Some(String::new()), None));
+	// The mirror, still connected, edits on: an edit made over the
+	// structure that went is refused, the next one goes in.
+	let swap = |id, base| Request::SwapLayout { id, base, json: structure(9) };
+	daemon.note(Note::Request(3, swap(1, known)));
+	daemon.note(Note::Request(3, swap(2, 0)));
+	let answers: Vec<(u64, bool)> = heard(&mirror)
+		.into_iter()
+		.filter_map(|reply| match reply {
+			Reply::LayoutSwapped { id, swapped, .. } => Some((id, swapped)),
+			_ => None,
+		})
+		.collect();
+	assert_eq!(answers, [(1, false), (2, true)]);
 	// Window 2's mirror closes: this machine still shows it, so it stays.
 	daemon.note(Note::Request(4, Request::CloseWindow));
 	daemon.note(Note::Gone(4));
 	daemon.note(Note::Gone(2));
+	assert!(daemon.panes.contains_key(&8));
 	let back = join(&mut daemon, 6);
 	daemon.note(Note::Request(6, hello(None, "2", false)));
 	assert_eq!(welcome(&heard(&back)), (Some(String::from("2")), Some(structure(8))));
