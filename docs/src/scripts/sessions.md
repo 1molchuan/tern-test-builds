@@ -104,6 +104,38 @@ State shows the new block in `tabs[].panes`, `panes` and `focused` (including
 its `label`, `running`, `prompt` and `error`). Neither the configured agent
 command nor the new-block kind is exposed directly in `tern ctl state`.
 
+## Reading agents
+
+| Command | Does |
+| --- | --- |
+| `agents list` | Answers the window's agents as `agents`: the rows `cx.agents:list()` gives a plugin, whatever their session. |
+| `agents get <agent>` | Answers one agent's row as `agent`, along with `wait` facts about its queued prompt and last reply. |
+| `agents transcript <agent> [<last>]` | Answers the last messages of the agent's conversation as `messages`: 50 unless a count is given, at most 1000. |
+
+An agent is named by its block id as `tern ls` shows it, `@focused`, a title
+or a program name; a name of several words is quoted. Naming no block, or one
+that runs no agent, fails. These commands change nothing and reply at once,
+their answer merged into the reply line as the
+[control protocol](control.md) merges an object result:
+
+```text
+$ tern ctl agents list
+{"ok":true,"agents":[{"pane":7,"state":"idle","model":null,"title":"agent",…}]}
+```
+
+A scenario run by `tern shot` can run them, but shows their answer nowhere:
+they are for control clients. `tern agents` asks them of a window and prints
+the answer as text or JSON.
+
+`tern agents --all-windows` asks local windows that accept control commands,
+not browser tabs. Listing and transcript reads give each window 10 seconds to
+answer. `tern agents wait AGENT --timeout SECONDS` gives the whole wait,
+including every window reply, 30 seconds by default; expiry exits with 124.
+It keeps waiting for the same block if its title changes, and fails if the
+block closes. If the agent has a queued chat prompt, an idle snapshot with
+the previous reply does not finish the wait. If Tern reports an old daemon,
+run **Restart session daemon** from the command palette.
+
 ## Examples
 
 Create sessions and filter the switcher, as in the sessions golden:

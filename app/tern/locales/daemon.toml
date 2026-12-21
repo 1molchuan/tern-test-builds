@@ -1665,6 +1665,24 @@ vi = "mỗi lệnh cũng nhận [--json] [--window KEY]"
 zh-Hans = "所有子命令均支持 [--json] [--window KEY]"
 zh-Hant = "所有子命令均支援 [--json] [--window KEY]"
 
+[daemon.cli.agents_summary]
+en = "a window's agents, as its plugins see them"
+
+[daemon.cli.agents_details]
+en = "`tern agents` prints a line for each agent of the window: its block, its state (working, waiting_input, idle or exited), its model and its title. --json prints all of each agent, as `cx.agents:list()` gives it to a plugin, with its last message; --all-windows asks every native window that accepts control commands. `transcript` prints the last N messages of AGENT's conversation (50, at most 1000). `wait` returns once AGENT is idle and prints its last message; if a chat prompt was queued, it waits for the new reply. It fails when the agent closes, exits or could not take its prompt. The SECONDS limit (30) includes time spent waiting for the window to reply; expiry exits with 124. AGENT is a block id, @focused, a title or a program name. List and transcript give each window 10 seconds to answer."
+
+[daemon.cli.last_takes_a_count]
+en = "--last takes a count of messages, not {n}"
+
+[daemon.cli.agents_window_failed]
+en = "window {window}: {error}"
+
+[daemon.cli.agents_wait_timed_out]
+en = "timed out waiting for {agent} to become idle"
+
+[daemon.cli.agents_invalid_reply]
+en = "the window sent an invalid agents reply"
+
 [daemon.cli.restart_summary]
 en = "Tern again, as installed now"
 ar = "يعيد تشغيل Tern بالإصدار المثبّت حاليًا"
@@ -4814,6 +4832,9 @@ ur = "سیشن ڈیمَن کا ورژن `tern record` سے پرانا ہے: پہ
 vi = "daemon phiên có từ trước `tern record`: hãy chạy Restart session daemon từ bảng lệnh của Tern trước"
 zh-Hans = "会话守护进程的版本早于 `tern record` 命令，请先在 Tern 命令面板中执行“重启会话守护进程”"
 zh-Hant = "工作階段背景服務的版本早於 `tern record` 命令，請先在 Tern 命令面板中執行「重新啟動工作階段背景服務」"
+
+[daemon.cli.session_predates_control_relay]
+en = "the session daemon is too old for this control command: run Restart session daemon from Tern's palette first"
 
 [daemon.cli.recorded_into]
 en = "recorded into {dir}"

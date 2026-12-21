@@ -1983,7 +1983,9 @@ running omp (typed at the prompt; they have no `command`), both of
 omp_session_file}`. Unknown metadata is absent (`nil`). `omp_session_file` is
 the session file an omp agent reported, a path on the pane's host and the one
 `tern inspect --json` lists; other agents have none. Targets accept pane ids or
-resolve specs such as `"@focused"` and an agent title.
+resolve specs such as `"@focused"` and an agent title. From a shell, `tern
+agents --json` prints the same rows, `tern agents transcript AGENT` an agent's
+messages, and `tern agents wait AGENT` waits until it is idle.
 
 - `start({prompt, cwd, command?, how?}) -> pane`: opens like New agent block;
   omitted command and placement use settings. `how` is `"split"`, `"tab"` or

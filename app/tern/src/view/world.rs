@@ -1106,6 +1106,13 @@ impl scenario::World for World {
 		Ok(Settle::Until { done: ready, then: SETTLED_MS })
 	}
 
+	fn answer(&self, app: &Tern) -> Option<Value> {
+		match self {
+			Self::Sess(command) => command.answer(app),
+			_ => None,
+		}
+	}
+
 	/// A file of the crate's fixtures drops as its copy in the session's
 	/// scratch directory ([`super::fileworld::staged`]), as `file open` opens
 	/// it: shots show `~/tmp/fixtures/…`, never the checkout.
