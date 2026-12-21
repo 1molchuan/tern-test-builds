@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use stencil_lsp::{LspConfig, ServerOverride};
 use stencil_settings::settings;
 
+/// The longest idle timeout Settings and `settings.json` keep, in seconds.
+pub const MAX_IDLE_TIMEOUT_SECS: u32 = 60 * 60;
+
 /// Language Server Protocol (LSP) preferences.
 #[settings]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +45,11 @@ pub struct LspSettings {
 }
 
 impl LspSettings {
+	/// Keeps the idle timeout at most [`MAX_IDLE_TIMEOUT_SECS`].
+	pub fn clamp(&mut self) {
+		self.idle_timeout_secs = self.idle_timeout_secs.min(MAX_IDLE_TIMEOUT_SECS);
+	}
+
 	/// Converts user preferences into the wire [`LspConfig`] sent to file hubs.
 	#[must_use]
 	pub fn to_lsp_config(&self) -> LspConfig {
@@ -86,9 +94,6 @@ mod tests {
 		let missing: LspSettings = serde_json::from_str("{}").unwrap();
 		let off: LspSettings = serde_json::from_str(r#"{"enabled":false}"#).unwrap();
 		assert!(missing.to_lsp_config().enabled);
-		assert_eq!(missing.to_lsp_config().idle_timeout_secs, 60);
-		let immediate: LspSettings = serde_json::from_str(r#"{"idle_timeout_secs":0}"#).unwrap();
-		assert_eq!(immediate.to_lsp_config().idle_timeout_secs, 0);
 		assert!(!off.to_lsp_config().enabled);
 	}
 

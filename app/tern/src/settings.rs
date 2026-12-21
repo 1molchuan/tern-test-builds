@@ -1748,6 +1748,7 @@ impl Settings {
 		settings.carly.clamp();
 		settings.hibernate.clamp();
 		settings.agents.clamp();
+		settings.lsp.clamp();
 		settings.push_gateway = settings
 			.push_gateway
 			.take()

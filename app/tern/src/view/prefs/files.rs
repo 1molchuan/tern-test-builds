@@ -117,8 +117,8 @@ fn language_servers(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefs
 			&stencil_i18n::tr!("prefs.files.lsp_idle_timeout"),
 			&stencil_i18n::tr!("prefs.files.lsp_idle_timeout_hint"),
 			|s| i64::from(s.lsp.idle_timeout_secs),
-			|s, v| s.lsp.idle_timeout_secs = u32::try_from(v).unwrap_or(u32::MAX),
-			Steps::new(0, i64::from(u32::MAX), 15)
+			|s, v| s.lsp.idle_timeout_secs = u32::try_from(v).unwrap_or(0),
+			Steps::new(0, i64::from(crate::settings::lsp::MAX_IDLE_TIMEOUT_SECS), 15)
 				.unit(stencil_i18n::tr!("prefs.units.s"))
 				.zero(stencil_i18n::tr!("prefs.zero.off")),
 		);
