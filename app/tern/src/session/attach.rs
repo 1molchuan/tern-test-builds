@@ -1163,11 +1163,10 @@ impl Session {
 		}
 	}
 
+	/// Takes a ready welcome without waiting. A Wayland window needs its
+	/// geometry before showing; programs still wait for [`Session::set_wake`].
 	#[cfg(native)]
-	fn poll_attach(&mut self) -> bool {
-		if !self.wakes.ready {
-			return false;
-		}
+	pub(crate) fn poll_attach(&mut self) -> bool {
 		let Some(result) = self.attached.connecting.as_ref().and_then(Dial::take) else {
 			return false;
 		};
@@ -2552,7 +2551,8 @@ impl Session {
 	/// anything changed.
 	pub(super) fn apply_daemon(&mut self) -> bool {
 		#[cfg(native)]
-		let mut changed = self.poll_attach() | self.poll_restart() | self.poll_redial();
+		let mut changed =
+			(self.wakes.ready && self.poll_attach()) | self.poll_restart() | self.poll_redial();
 		#[cfg(wasm)]
 		let mut changed = self.poll_redial();
 		let ids: Vec<HostId> = self

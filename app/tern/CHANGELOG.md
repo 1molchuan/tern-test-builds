@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Linux
+
+- On Wayland, Tern could reopen a large window with its right and bottom edges off-screen.
+
 ## 1.0.1
 
 ### Breaking Changes
