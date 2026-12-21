@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Tern could release graphics resources too early after a Vulkan device loss
+
 ## 1.0.1
 
 ### Breaking Changes
