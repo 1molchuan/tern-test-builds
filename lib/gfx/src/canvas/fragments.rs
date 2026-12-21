@@ -2,7 +2,7 @@
 //! planning threads that render them in parallel.
 
 use super::*;
-use crate::{Size, Vec2};
+use crate::{Size, Vec2, timing::GpuTimer};
 
 mod levels;
 #[cfg(native)]
@@ -885,7 +885,7 @@ impl Rendered {
 
 	/// Records the frame's GPU timer start pass, submitted before all its
 	/// other recorders ([`GpuTimer::start_pass`]).
-	pub(crate) fn start_timing(&mut self, timer: &crate::timing::GpuTimer, device: &gpu::Device) {
+	pub(crate) fn start_timing(&mut self, timer: &GpuTimer, device: &gpu::Device) {
 		self.lead = timer.start_pass(device, self.encoding);
 	}
 

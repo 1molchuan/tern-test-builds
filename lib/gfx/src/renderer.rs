@@ -5072,6 +5072,7 @@ mod tests {
 		scope.end().expect("built-in raster pipelines");
 	}
 
+	#[cfg(native)]
 	#[test]
 	fn a_timed_frame_submits_its_start_pass_before_closed_fragment_recorders() {
 		use stencil_math::Size;
@@ -5123,19 +5124,17 @@ mod tests {
 			Encoding::Here,
 		);
 		let mut drawn = renderer.drawn.take().expect("the frame was drawn");
-		{
-			let Work { rendered, .. } = drawn.work.as_ref().expect("the frame kept its work");
-			assert_eq!(rendered.planned.len(), 4, "all four fragments planned");
-			assert!(
-				rendered.lead.is_some(),
-				"the timer starts in a lead pass of its own, not in the first fragment recorder"
-			);
-			assert!(
-				!rendered.closed.is_empty(),
-				"the empty first canvas left later offloaded canvases recording closed passes"
-			);
-		}
-		renderer.submit_and_end(&gpu, &mut drawn);
+		let Work { rendered, .. } = drawn.work.as_mut().expect("the frame kept its work");
+		// Close the drawing lap at the first worker recorder. A missing or
+		// later start loses the lap, so no frame time can be collected.
+		let first = rendered.closed.first_mut().expect("offloaded fragment passes");
+		renderer.gpu_timer.as_mut().unwrap().split(first);
+		let target = renderer.offscreen_target(&gpu.device, [96, 72], Format::Rgba8);
+		renderer.submit_frame(&gpu, &target, drawn, None, None);
+		renderer.end_window_frame();
+		gpu.device.wait();
+		renderer.poll_gpu_timing();
+		assert_eq!(renderer.take_gpu_times().len(), 1);
 	}
 
 	#[test]
