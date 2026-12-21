@@ -84,8 +84,11 @@ pub enum Keep {
 	Framebuffer(Arc<Framebuffer>),
 	/// A stopwatch's query pool.
 	Watch(Arc<Watch>),
-	/// A queue-to-queue signal or wait, through completion of this submission.
+	/// A queue-to-queue signal or wait, or the wait on an image never
+	/// presented, through completion of this submission.
 	Semaphore(Arc<Semaphore>),
+	/// A swapchain whose images' semaphores it names.
+	Swapchain(Arc<Swapchain>),
 }
 
 /// A host-visible buffer staging uploads.
@@ -137,6 +140,9 @@ struct Flights {
 	/// immediate `vkQueueWaitIdle` failed with a non-loss error. Kept out of
 	/// `queue` so an unsubmitted fence never stalls ordinary retirement.
 	unretired: Vec<Flight>,
+	/// Acquire semaphores of retired swapchains whose signals no submission
+	/// waits on yet ([`Core::orphan`]).
+	orphans:   Vec<vk::Semaphore>,
 	fences:    Vec<Arc<vk::Fence>>,
 }
 
@@ -1273,7 +1279,10 @@ impl Core {
 				// Indeterminate dispatch may have consumed the acquire
 				// semaphore and signaled the present semaphore; take ownership
 				// so `Drawable::drop` never puts it back in `held`, and mark
-				// the swapchain outdated so the next acquire replaces it.
+				// the swapchain outdated so the next acquire replaces it. An
+				// idle queue doesn't tell whether the acquire still signals
+				// its semaphore, so it is leaked: never waited on again,
+				// reused or destroyed.
 				let presented = present.and_then(Drawable::into_parts);
 				if let Some(image) = &presented {
 					image.swapchain.invalidate();
@@ -1292,13 +1301,9 @@ impl Core {
 					if let Some(signal) = signal {
 						keep.push(Keep::Semaphore(Arc::clone(signal)));
 					}
-					let acquired = presented
-						.as_ref()
-						.map(|image| (Arc::clone(&image.swapchain), image.acquire))
-						.into_iter()
-						.collect();
 					if let Some(image) = presented {
 						keep.push(Keep::Texture(image.texture));
+						keep.push(Keep::Swapchain(image.swapchain));
 					}
 					self.flights.lock().unretired.push(Flight {
 						serial: 0,
@@ -1306,7 +1311,7 @@ impl Core {
 						recorders: all,
 						keep,
 						staging,
-						acquired,
+						acquired: Vec::new(),
 					});
 					drop(queue);
 					drop(uploads);
@@ -1404,20 +1409,42 @@ impl Core {
 		}
 	}
 
-	/// Submits `wait` with no work, so the acquire semaphores of images
-	/// never presented are waited on and free; leaked once the device is
-	/// lost (the wait would never come).
-	pub fn consume(&self, swapchain: &Arc<Swapchain>, semaphores: Vec<vk::Semaphore>) {
-		if semaphores.is_empty() || self.lost() {
+	/// Retires `swapchain`, replaced or without a window: takes the acquire
+	/// semaphores of its images never presented, and submits a wait on them.
+	pub fn consume(&self, swapchain: &Arc<Swapchain>) {
+		let held = swapchain.take_held();
+		let pin = (!held.is_empty()).then(|| Keep::Swapchain(Arc::clone(swapchain)));
+		self.orphan(held);
+		self.wait_orphans(pin);
+	}
+
+	/// Takes acquire semaphores whose signals nothing waits on, from a
+	/// swapchain that goes: destroying one is valid only after a wait on it
+	/// ran. The next [`Self::consume`] or the shutdown submits that wait.
+	pub fn orphan(&self, semaphores: impl IntoIterator<Item = vk::Semaphore>) {
+		self.flights.lock().orphans.extend(semaphores);
+	}
+
+	/// Submits a wait with no work on the orphaned semaphores, which holds
+	/// `pin` and destroys them once it ran. They stay orphaned when the queue
+	/// rejects it, and are leaked once the device is lost (the signals may
+	/// never come).
+	fn wait_orphans(&self, pin: Option<Keep>) {
+		if self.lost() {
+			return;
+		}
+		let orphans = std::mem::take(&mut self.flights.lock().orphans);
+		if orphans.is_empty() {
 			return;
 		}
 		let Ok(fence) = self.fence() else {
+			self.orphan(orphans);
 			return;
 		};
 		let queue = self.queue.lock();
-		let stages = vec![vk::PipelineStageFlags::ALL_COMMANDS; semaphores.len()];
+		let stages = vec![vk::PipelineStageFlags::ALL_COMMANDS; orphans.len()];
 		let info = vk::SubmitInfo::default()
-			.wait_semaphores(&semaphores)
+			.wait_semaphores(&orphans)
 			.wait_dst_stage_mask(&stages);
 		let serial = self.submitted() + 1;
 		// SAFETY: the semaphores have pending signals from acquires; the queue
@@ -1425,17 +1452,20 @@ impl Core {
 		let outcome = classify_submit(unsafe { self.submit_queue(*queue, &[info], *fence) });
 		match outcome {
 			SubmitOutcome::Accepted | SubmitOutcome::Lost => {
-				let acquired = semaphores
+				let keep = orphans
 					.into_iter()
-					.map(|semaphore| (Arc::clone(swapchain), semaphore))
+					.map(|raw| {
+						Keep::Semaphore(Arc::new(Semaphore { raw, shared: Arc::clone(&self.shared) }))
+					})
+					.chain(pin)
 					.collect();
 				self.flights.lock().queue.push_back(Flight {
 					serial,
 					fence,
 					recorders: Vec::new(),
-					keep: Vec::new(),
+					keep,
 					staging: Vec::new(),
-					acquired,
+					acquired: Vec::new(),
 				});
 				self.submitted.store(serial, Ordering::Release);
 				drop(queue);
@@ -1444,27 +1474,29 @@ impl Core {
 				}
 			},
 			SubmitOutcome::Rejected(e) => {
-				self.flights.lock().fences.push(fence);
+				{
+					let mut flights = self.flights.lock();
+					flights.fences.push(fence);
+					flights.orphans.extend(orphans);
+				}
 				drop(queue);
 				let _ = self.error("submitting acquire waits", e);
 			},
 			SubmitOutcome::Indeterminate(e) => {
+				// Whether the wait ran is unknown, so the semaphores can be
+				// neither waited on again nor destroyed: they are leaked.
 				// SAFETY: the queue is used under its lock.
 				let idle = unsafe { self.wait_queue_idle(*queue) };
 				if matches!(idle, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)) {
 					self.flights.lock().fences.push(fence);
 				} else {
-					let acquired = semaphores
-						.into_iter()
-						.map(|semaphore| (Arc::clone(swapchain), semaphore))
-						.collect();
 					self.flights.lock().unretired.push(Flight {
 						serial: 0,
 						fence,
 						recorders: Vec::new(),
-						keep: Vec::new(),
+						keep: pin.into_iter().collect(),
 						staging: Vec::new(),
-						acquired,
+						acquired: Vec::new(),
 					});
 				}
 				drop(queue);
@@ -1745,6 +1777,7 @@ impl Core {
 		// A loss reported concurrently with wait_for can end the wait
 		// before its final poll. Retire those flights and their references.
 		self.poll();
+		self.wait_orphans(None);
 		let has_pending = {
 			let flights = self.flights.lock();
 			!flights.queue.is_empty() || !flights.unretired.is_empty()
@@ -2722,6 +2755,193 @@ mod tests {
 		drop(worker);
 		assert!(core.flights.lock().unretired.is_empty());
 		assert_eq!(primary.read_texture(&texture, [0, 0, 1, 1]).unwrap(), pixels);
+	}
+
+	/// A device and a texture to stand in for its swapchain images; `None`
+	/// without a headless Vulkan driver.
+	fn presenting() -> Option<(super::Device, super::Texture)> {
+		use crate::gpu::{Format, TextureDesc, Uses, backend::Device as _, types::InstanceDesc};
+
+		let desc = InstanceDesc { validate: true, ..InstanceDesc::default() };
+		let adapter = super::super::instance::adapters(desc).into_iter().next()?;
+		let primary = super::Device::open(&adapter, Default::default()).unwrap();
+		let desc = TextureDesc::new(
+			"swapchain image",
+			Format::Rgba8,
+			[1, 1],
+			Uses::COPY_SRC | Uses::COPY_DST,
+		);
+		let texture = primary.texture(&desc).unwrap();
+		primary.wait();
+		Some((primary, texture))
+	}
+
+	/// A semaphore with a signal nothing waits on, as an acquire leaves it.
+	fn acquired(core: &super::Core) -> vk::Semaphore {
+		// SAFETY: the device is live; the queue is used under its lock.
+		unsafe {
+			let semaphore = core
+				.raw
+				.create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
+				.unwrap();
+			let signals = [semaphore];
+			let info = vk::SubmitInfo::default().signal_semaphores(&signals);
+			core
+				.raw
+				.queue_submit(*core.queue.lock(), &[info], vk::Fence::null())
+				.unwrap();
+			semaphore
+		}
+	}
+
+	#[test]
+	fn an_unpresented_acquire_outlives_its_swapchain_until_a_wait_runs() {
+		use std::sync::Arc;
+
+		use super::Swapchain;
+		use crate::gpu::backend::Device as _;
+
+		let Some((primary, texture)) = presenting() else {
+			return;
+		};
+		let core = Arc::clone(primary.core());
+		for late in [false, true] {
+			let first = acquired(&core);
+			let swapchain = Swapchain::windowless(&core);
+			let drawable = swapchain.drawable(texture.clone(), first);
+			if late {
+				// The drawable goes after its surface retired the swapchain.
+				core.consume(&swapchain);
+				drop(swapchain);
+				drop(drawable);
+			} else {
+				drop(drawable);
+				core
+					.test_faults
+					.lock()
+					.submits
+					.push_back((false, Err(vk::Result::ERROR_OUT_OF_HOST_MEMORY)));
+				core.consume(&swapchain);
+				drop(swapchain);
+			}
+			assert!(core.flights.lock().queue.is_empty());
+			assert_eq!(core.flights.lock().orphans, [first], "late: {late}");
+
+			// The next swapchain to go takes it along.
+			let swapchain = Swapchain::windowless(&core);
+			drop(swapchain.drawable(texture.clone(), acquired(&core)));
+			core.test_faults.lock().hold_polls = true;
+			core.consume(&swapchain);
+			let weak = Arc::downgrade(&swapchain);
+			drop(swapchain);
+			assert!(core.flights.lock().orphans.is_empty());
+			assert_eq!(core.flights.lock().queue[0].keep.len(), 3);
+			assert_eq!(weak.strong_count(), 1, "the wait holds the swapchain it is for");
+			core.test_faults.lock().hold_polls = false;
+			primary.wait();
+			assert!(core.flights.lock().queue.is_empty());
+			assert_eq!(weak.strong_count(), 0);
+		}
+	}
+
+	#[test]
+	fn shutdown_waits_on_orphaned_acquires_unless_the_device_is_lost() {
+		use std::sync::Arc;
+
+		use super::Swapchain;
+
+		for lost in [false, true] {
+			let Some((primary, texture)) = presenting() else {
+				return;
+			};
+			let core = Arc::clone(primary.core());
+			let semaphore = acquired(&core);
+			let swapchain = Swapchain::windowless(&core);
+			drop(swapchain.drawable(texture, semaphore));
+			if lost {
+				core.lose();
+			} else {
+				core
+					.test_faults
+					.lock()
+					.submits
+					.push_back((false, Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY)));
+			}
+			core.consume(&swapchain);
+			drop(swapchain);
+			assert_eq!(core.flights.lock().orphans, [semaphore]);
+
+			let prior = core.submitted();
+			drop(primary);
+			assert!(core.flights.lock().queue.is_empty());
+			if lost {
+				assert_eq!(core.submitted(), prior, "a lost device is never waited on");
+				assert_eq!(core.flights.lock().orphans, [semaphore]);
+				// SAFETY: the loss is made up; its signal ran and nothing waits.
+				unsafe {
+					core.raw.device_wait_idle().unwrap();
+					core.raw.destroy_semaphore(semaphore, None);
+				}
+			} else {
+				assert_eq!(core.completed(), prior + 1);
+				assert!(core.flights.lock().orphans.is_empty());
+			}
+		}
+	}
+
+	#[test]
+	fn an_acquire_of_unknown_state_is_never_reused_or_destroyed() {
+		use std::sync::Arc;
+
+		use super::Swapchain;
+
+		let Some((primary, texture)) = presenting() else {
+			return;
+		};
+		let core = Arc::clone(primary.core());
+		let mut unknown = Vec::new();
+		for presented in [false, true] {
+			for dispatched in [false, true] {
+				for drained in [false, true] {
+					let semaphore = acquired(&core);
+					let swapchain = Swapchain::windowless(&core);
+					let drawable = swapchain.drawable(texture.clone(), semaphore);
+					{
+						let mut faults = core.test_faults.lock();
+						faults
+							.submits
+							.push_back((dispatched, Err(vk::Result::ERROR_UNKNOWN)));
+						if !drained {
+							faults
+								.queue_idle_results
+								.push_back(Err(vk::Result::ERROR_OUT_OF_HOST_MEMORY));
+						}
+					}
+					if presented {
+						core
+							.submit(Vec::new(), Vec::new(), Vec::new(), Some(drawable))
+							.unwrap_err();
+					} else {
+						drop(drawable);
+						core.consume(&swapchain);
+					}
+					let pins = if drained { 1 } else { 2 };
+					assert_eq!(Arc::strong_count(&swapchain), pins, "an unproved batch pins it");
+					unknown.push((swapchain, semaphore));
+				}
+			}
+		}
+		assert_eq!(core.flights.lock().unretired.len(), 4);
+
+		drop(primary);
+		assert!(core.flights.lock().unretired.is_empty());
+		assert!(core.flights.lock().orphans.is_empty());
+		for (swapchain, semaphore) in unknown {
+			assert_eq!(Arc::strong_count(&swapchain), 1);
+			assert!(swapchain.free().is_empty());
+			// SAFETY: the shutdown drained the queue: no signal or wait is left.
+			unsafe { core.raw.destroy_semaphore(semaphore, None) };
+		}
 	}
 
 	#[test]
