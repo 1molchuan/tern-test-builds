@@ -294,56 +294,58 @@ fn reading(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		|s| s.files.math_input,
 		|s, v| s.files.math_input = v,
 	);
-	switch(
-		doc,
-		prefs,
-		model,
-		sec,
-		&stencil_i18n::tr!("prefs.files.math_single_dollar"),
-		&stencil_i18n::tr!("prefs.files.math_single_dollar_hint"),
-		|s| s.files.math_single_dollar,
-		|s, v| s.files.math_single_dollar = v,
-	);
-	switch(
-		doc,
-		prefs,
-		model,
-		sec,
-		&stencil_i18n::tr!("prefs.files.math_double_dollar"),
-		&stencil_i18n::tr!("prefs.files.math_double_dollar_hint"),
-		|s| s.files.math_double_dollar,
-		|s, v| s.files.math_double_dollar = v,
-	);
-	switch(
-		doc,
-		prefs,
-		model,
-		sec,
-		&stencil_i18n::tr!("prefs.files.math_backslash_parens"),
-		&stencil_i18n::tr!("prefs.files.math_backslash_parens_hint"),
-		|s| s.files.math_backslash_parens,
-		|s, v| s.files.math_backslash_parens = v,
-	);
-	switch(
-		doc,
-		prefs,
-		model,
-		sec,
-		&stencil_i18n::tr!("prefs.files.math_backslash_brackets"),
-		&stencil_i18n::tr!("prefs.files.math_backslash_brackets_hint"),
-		|s| s.files.math_backslash_brackets,
-		|s, v| s.files.math_backslash_brackets = v,
-	);
-	switch(
-		doc,
-		prefs,
-		model,
-		sec,
-		&stencil_i18n::tr!("prefs.files.math_standalone_display"),
-		&stencil_i18n::tr!("prefs.files.math_standalone_display_hint"),
-		|s| s.files.math_standalone_display,
-		|s, v| s.files.math_standalone_display = v,
-	);
+	if model.settings.files.math_input {
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.files.math_single_dollar"),
+			&stencil_i18n::tr!("prefs.files.math_single_dollar_hint"),
+			|s| s.files.math_single_dollar,
+			|s, v| s.files.math_single_dollar = v,
+		);
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.files.math_double_dollar"),
+			&stencil_i18n::tr!("prefs.files.math_double_dollar_hint"),
+			|s| s.files.math_double_dollar,
+			|s, v| s.files.math_double_dollar = v,
+		);
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.files.math_backslash_parens"),
+			&stencil_i18n::tr!("prefs.files.math_backslash_parens_hint"),
+			|s| s.files.math_backslash_parens,
+			|s, v| s.files.math_backslash_parens = v,
+		);
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.files.math_backslash_brackets"),
+			&stencil_i18n::tr!("prefs.files.math_backslash_brackets_hint"),
+			|s| s.files.math_backslash_brackets,
+			|s, v| s.files.math_backslash_brackets = v,
+		);
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.files.math_standalone_display"),
+			&stencil_i18n::tr!("prefs.files.math_standalone_display_hint"),
+			|s| s.files.math_standalone_display,
+			|s, v| s.files.math_standalone_display = v,
+		);
+	}
 	segmented(
 		doc,
 		prefs,
