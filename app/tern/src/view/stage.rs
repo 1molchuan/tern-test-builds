@@ -3948,13 +3948,18 @@ fn drag_move(app: &mut Tern, current: NodeId, x: f32, y: f32) {
 
 /// A pointer past the pane floor can keep moving while the split stands still.
 fn move_split(app: &mut Tern, split: u64, ratio: f32) -> bool {
-	let Some(before) = app.session.tab().and_then(|tab| tab.root.ratio(split)) else {
+	let Some((tab, before)) = app
+		.session
+		.tab()
+		.and_then(|tab| Some((tab.id, tab.root.ratio(split)?)))
+	else {
 		return false;
 	};
 	if before == ratio {
 		return false;
 	}
-	app.session.set_ratio(split, ratio, floor(app));
+	let floor = floor(app);
+	app.session.set_tab_ratio(tab, split, ratio, floor);
 	app.session.tab().and_then(|tab| tab.root.ratio(split)) != Some(before)
 }
 
