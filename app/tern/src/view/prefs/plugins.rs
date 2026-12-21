@@ -138,10 +138,12 @@ fn grants(
 	for (part, caps) in asks {
 		for cap in caps.iter().filter(|c| tern_plugins::replica::cap::known(c)) {
 			let label = format!("{} · {part} · {cap}", entry.localized_name());
-			let hint = if cap.ends_with(".write") || cap == "clipboard" {
-				stencil_i18n::tr!("prefs.plugins.grant_write", part = part.as_str())
+			let hint = if cap == "lsp" {
+				stencil_i18n::tr!("prefs.plugins.grant_lsp")
+			} else if cap.ends_with(".write") || cap == "clipboard" {
+				stencil_i18n::tr!("prefs.plugins.grant_write", part = part.as_str()).into()
 			} else {
-				stencil_i18n::tr!("prefs.plugins.grant_read", part = part.as_str())
+				stencil_i18n::tr!("prefs.plugins.grant_read", part = part.as_str()).into()
 			};
 			let ctl = row(doc, prefs, sec, &format!("{part}: {cap}"), &hint);
 			let key = tern_plugins::replica::cap::approval_key(&entry.id, &part);

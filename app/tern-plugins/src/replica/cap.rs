@@ -131,7 +131,7 @@ impl Reply {
 /// The providers Tern knows, one per resource. A declaration naming anything
 /// else is ignored.
 pub const PROVIDERS: &[&str] =
-	&["board", "clipboard", "db", "files", "git", "procs", "session", "settings"];
+	&["board", "clipboard", "db", "files", "git", "lsp", "procs", "session", "settings"];
 
 /// The settings a `settings` lease reads and, with `settings.write` and a
 /// gesture, changes: the viewer's own appearance, nothing that reaches

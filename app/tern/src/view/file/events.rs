@@ -687,6 +687,12 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			}
 			true
 		},
+		FileEvent::LspQueryResponse { ticket, ok, payload_json } => {
+			if let Some(result) = app.files.lsp_queries.borrow_mut().get_mut(&ticket) {
+				*result = Some((ok, payload_json));
+			}
+			true
+		},
 		FileEvent::LspResponse { ticket, ok, payload_json } => {
 			lsp::on_response(app, ticket, ok, payload_json)
 		},

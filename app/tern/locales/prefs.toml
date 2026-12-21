@@ -58466,6 +58466,9 @@ vi = "Chạy trình định dạng bên ngoài của ngôn ngữ trước khi l�
 zh-Hans = "保存文件前运行该语言的外部格式化工具。"
 zh-Hant = "儲存檔案前執行該語言的外部格式化工具。"
 
+[prefs.plugins.grant_lsp]
+en = "Read-only code queries. A query may start the file's language server and send it the file's text."
+
 [prefs.plugins.grant_read]
 en = "Let {part} read this. Nothing is granted until you turn it on."
 ar = "السماح لـ {part} بقراءة هذا. لا يُمنح أي إذن حتى تفعّله."

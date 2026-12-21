@@ -16,6 +16,7 @@ use stencil_textbuf::{ChangeSet, Rope};
 use stencil_thread::Qos;
 
 use crate::{
+	LspError,
 	client::{LspClient, ServerEvent},
 	registry::{language_id_for_text, resolve_server, server_group},
 	types::{Diagnostic, LspConfig, ServerCapabilities, ServerStatus},
@@ -34,6 +35,8 @@ struct ServerKey {
 }
 
 struct TrackedDoc {
+	editor:   bool,
+	queries:  u32,
 	language: &'static str,
 	version:  i32,
 	text:     Rope,
@@ -50,10 +53,11 @@ enum State {
 }
 
 struct Slot {
-	instance: u64,
-	name:     String,
-	state:    State,
-	restarts: Vec<Instant>,
+	idle_since: Option<Instant>,
+	instance:   u64,
+	name:       String,
+	state:      State,
+	restarts:   Vec<Instant>,
 }
 
 /// The server actually serving an individual document (including its root).
@@ -181,6 +185,29 @@ pub struct LspManager {
 	host_env: fn(&str) -> HostEnvironment,
 }
 
+/// Keeps a document attached for a query without taking editor ownership.
+pub struct TransientLease {
+	mgr:  Arc<LspManager>,
+	path: PathBuf,
+}
+
+impl Drop for TransientLease {
+	fn drop(&mut self) {
+		let mut inner = self.mgr.inner.lock();
+		let doc = inner.docs.get_mut(&self.path).expect("leased document");
+		doc.queries -= 1;
+		if doc.queries == 0 && !doc.editor {
+			self.mgr.forget(&mut inner, &self.path);
+		}
+	}
+}
+
+fn close(client: Arc<LspClient>) {
+	let _ = stencil_thread::Builder::new("lsp-close", Qos::Utility).spawn(move || {
+		client.shutdown();
+	});
+}
+
 impl LspManager {
 	/// Creates a manager that resolves programs on this process's PATH.
 	#[must_use]
@@ -233,6 +260,7 @@ impl LspManager {
 			return;
 		}
 		let rebind = inner.config.enabled != config.enabled || inner.config.servers != config.servers;
+		let idle_changed = inner.config.idle_timeout_secs != config.idle_timeout_secs;
 		inner.config = config;
 		if !inner.config.diagnostics {
 			for (path, _) in inner.diagnostics.drain() {
@@ -242,6 +270,17 @@ impl LspManager {
 			}
 		}
 		if !rebind {
+			if idle_changed {
+				let idle: Vec<_> = inner
+					.servers
+					.iter()
+					.filter(|(_, slot)| slot.idle_since.is_some())
+					.map(|(key, _)| key.clone())
+					.collect();
+				for key in idle {
+					self.retire(&mut inner, &key);
+				}
+			}
 			return;
 		}
 		let clients = self.detach(&mut inner, None);
@@ -263,16 +302,33 @@ impl LspManager {
 
 	/// Tracks an open buffer, binding it to a process if enabled.
 	pub fn did_open(self: &Arc<Self>, path: PathBuf, version: i32, text: Rope) {
-		let Some(language) = language_id_for_text(&path, &text) else {
-			return;
-		};
 		let mut inner = self.inner.lock();
-		if inner.docs.contains_key(&path) {
-			return;
+		if let Some(doc) = inner.docs.get_mut(&path) {
+			if doc.editor {
+				return;
+			}
+			doc.editor = true;
+			doc.version = version;
+			doc.text = text;
+			let key = doc.server.take();
+			if let Some(Slot { state: State::Running(client), .. }) =
+				key.as_ref().and_then(|k| inner.servers.get(k))
+			{
+				let _ = client.did_close(&path);
+			}
+		} else {
+			let Some(language) = language_id_for_text(&path, &text) else {
+				return;
+			};
+			inner.docs.insert(path.clone(), TrackedDoc {
+				language,
+				version,
+				text,
+				server: None,
+				editor: true,
+				queries: 0,
+			});
 		}
-		inner
-			.docs
-			.insert(path.clone(), TrackedDoc { language, version, text, server: None });
 		if inner.config.enabled {
 			self.attach(&mut inner, &path);
 		}
@@ -309,9 +365,20 @@ impl LspManager {
 		}
 	}
 
-	/// Removes the snapshot and sends `didClose` if running.
-	pub fn did_close(&self, path: &Path) {
+	/// Releases the editor's snapshot when the last query has also finished.
+	pub fn did_close(self: &Arc<Self>, path: &Path) {
 		let mut inner = self.inner.lock();
+		if let Some(doc) = inner.docs.get_mut(path)
+			&& doc.queries > 0
+		{
+			doc.editor = false;
+			self.clear_diagnostics(&mut inner.diagnostics, path);
+			return;
+		}
+		self.forget(&mut inner, path);
+	}
+
+	fn forget(self: &Arc<Self>, inner: &mut Inner, path: &Path) {
 		if let Some(client) = inner.client_for(path) {
 			let _ = client.did_close(path);
 		}
@@ -322,13 +389,139 @@ impl LspManager {
 				.docs
 				.values()
 				.any(|doc| doc.server.as_ref() == Some(&key))
-			&& let Some(Slot { state: State::Running(client), .. }) = inner.servers.remove(&key)
 		{
-			drop(inner);
-			let _ = stencil_thread::Builder::new("lsp-close", Qos::Utility).spawn(move || {
-				client.shutdown();
-			});
+			self.retire(inner, &key);
 		}
+	}
+
+	fn retire(self: &Arc<Self>, inner: &mut Inner, key: &ServerKey) {
+		let ttl = Duration::from_secs(inner.config.idle_timeout_secs);
+		if !ttl.is_zero()
+			&& let Some(slot) = inner.servers.get_mut(key)
+			&& matches!(slot.state, State::Running(_))
+		{
+			slot.idle_since = Some(Instant::now());
+			let owner = Arc::downgrade(self);
+			// macOS can defer background timers well past a short idle timeout.
+			if stencil_thread::Builder::new("lsp-idle", Qos::Utility)
+				.spawn(move || {
+					std::thread::sleep(ttl);
+					if let Some(mgr) = owner.upgrade() {
+						mgr.expire_idle(Instant::now());
+					}
+				})
+				.is_ok()
+			{
+				return;
+			}
+		}
+		if let Some(Slot { state: State::Running(client), .. }) = inner.servers.remove(key) {
+			close(client);
+		}
+	}
+
+	/// Shuts down idle servers whose grace period has elapsed.
+	pub fn expire_idle(&self, now: Instant) {
+		let mut inner = self.inner.lock();
+		let ttl = Duration::from_secs(inner.config.idle_timeout_secs);
+		let Inner { docs, servers, .. } = &mut *inner;
+		for (_, slot) in servers.extract_if(|key, slot| {
+			slot
+				.idle_since
+				.is_some_and(|t| now.saturating_duration_since(t) >= ttl)
+				&& !docs.values().any(|d| d.server.as_ref() == Some(key))
+		}) {
+			if let State::Running(client) = slot.state {
+				close(client);
+			}
+		}
+	}
+
+	/// Attaches a document until the returned lease drops. An open editor's text
+	/// wins.
+	pub fn transient_open(
+		self: &Arc<Self>,
+		path: PathBuf,
+		text: Rope,
+	) -> Result<TransientLease, LspError> {
+		let mut inner = self.inner.lock();
+		if !inner.config.enabled {
+			return Err(LspError::Disabled);
+		}
+		let missing = || LspError::NoServer(path.display().to_string());
+		if let Some(doc) = inner.docs.get_mut(&path) {
+			if doc.server.is_none() {
+				return Err(missing());
+			}
+			doc.queries += 1;
+		} else {
+			let language = language_id_for_text(&path, &text).ok_or_else(missing)?;
+			inner.docs.insert(path.clone(), TrackedDoc {
+				language,
+				version: 0,
+				text,
+				server: None,
+				editor: false,
+				queries: 1,
+			});
+			self.attach(&mut inner, &path);
+			if inner.docs[&path].server.is_none() {
+				inner.docs.remove(&path);
+				return Err(missing());
+			}
+		}
+		Ok(TransientLease { mgr: Arc::clone(self), path })
+	}
+
+	/// Waits for an attached server to initialize, or for cancellation.
+	pub fn wait_client(
+		&self,
+		path: &Path,
+		deadline: Instant,
+		stop: &Receiver<()>,
+	) -> Result<Arc<LspClient>, LspError> {
+		loop {
+			{
+				let inner = self.inner.lock();
+				let slot = inner
+					.docs
+					.get(path)
+					.and_then(|d| d.server.as_ref())
+					.and_then(|key| inner.servers.get(key))
+					.ok_or_else(|| LspError::NoServer(path.display().to_string()))?;
+				match &slot.state {
+					State::Running(client) => return Ok(Arc::clone(client)),
+					State::Failed(detail) => {
+						return Err(LspError::Initialize {
+							server: slot.name.clone(),
+							detail: detail.clone(),
+						});
+					},
+					State::Starting { .. } => {},
+				}
+			}
+			let remaining = deadline.saturating_duration_since(Instant::now());
+			if remaining.is_zero() {
+				return Err(LspError::Timeout);
+			}
+			if !matches!(
+				stop.recv_timeout(remaining.min(Duration::from_millis(25))),
+				Err(flume::RecvTimeoutError::Timeout)
+			) {
+				return Err(LspError::Canceled);
+			}
+		}
+	}
+
+	/// Snapshots the text currently tracked for a document.
+	#[must_use]
+	pub fn doc_text(&self, path: &Path) -> Option<Rope> {
+		self
+			.inner
+			.lock()
+			.docs
+			.get(path)
+			.map(|doc| doc.text.snapshot())
 	}
 
 	/// Returns a ready client only after this document's `didOpen` is queued.
@@ -473,7 +666,8 @@ impl LspManager {
 		let key = ServerKey { group, workspace, override_language };
 		doc.server = Some(key.clone());
 		let language = doc.language;
-		if let Some(slot) = inner.servers.get(&key) {
+		if let Some(slot) = inner.servers.get_mut(&key) {
+			slot.idle_since = None;
 			if let State::Running(client) = &slot.state {
 				let _ = client.did_open(path, language, doc.version, &doc.text);
 			}
@@ -494,6 +688,7 @@ impl LspManager {
 		inner.next_instance += 1;
 		let (alive, stop) = flume::bounded(0);
 		inner.servers.insert(key.clone(), Slot {
+			idle_since: None,
 			instance,
 			name: key.group.clone(),
 			state: State::Starting { _alive: alive },
@@ -592,7 +787,8 @@ impl LspManager {
 					let Some(doc) = inner.docs.get(&path) else {
 						continue;
 					};
-					if doc.server.as_ref() != Some(key)
+					if !doc.editor
+						|| doc.server.as_ref() != Some(key)
 						|| params.version.is_some_and(|v| v != doc.version)
 					{
 						continue;
@@ -625,7 +821,7 @@ impl LspManager {
 					{
 						old.restarts.push(now);
 						mgr.start(&mut inner, key.clone(), lang, old.restarts);
-					} else {
+					} else if old.idle_since.is_none() {
 						old.state =
 							State::Failed(format!("Language server crashed repeatedly: {reason}"));
 						inner.servers.insert(key.clone(), old);

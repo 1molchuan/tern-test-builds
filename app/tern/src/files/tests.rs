@@ -867,6 +867,37 @@ fn a_search_brings_the_projects_matching_lines_and_a_newer_one_silences_it() {
 }
 
 #[test]
+fn path_queries_report_disabled_and_missing_files_without_opening_an_editor() {
+	let dir = tempfile::tempdir().unwrap();
+	let file = dir.path().join("query.rs");
+	std::fs::write(&file, "fn main() {}\n").unwrap();
+	let hub = hub();
+	let mut files = Files::new();
+	files.in_process(LOCAL, &hub);
+	for (path, code) in [(file, "disabled:"), (dir.path().join("missing.rs"), "not_found:")] {
+		let ticket = files.lsp_query(
+			LOCAL,
+			path.display().to_string(),
+			"hover",
+			r#"{"line":1,"col":1}"#.into(),
+		);
+		let mut heard = Vec::new();
+		wait(
+			&mut files,
+			&mut heard,
+			|e| matches!(e, FileEvent::LspQueryResponse { ticket: t, .. } if *t == ticket),
+		);
+		assert!(
+			heard.iter().any(
+				|e| matches!(e, FileEvent::LspQueryResponse { ticket: t, ok: false, payload_json }
+			if *t == ticket && serde_json::from_str::<String>(payload_json).unwrap().starts_with(code))
+			)
+		);
+		files.set_lsp_config(stencil_lsp::LspConfig { enabled: true, ..Default::default() });
+	}
+}
+
+#[test]
 fn lsp_is_off_by_default_and_workspace_edits_apply_to_open_and_closed_files() {
 	let dir = tempfile::tempdir().unwrap();
 	let open_path = dir.path().join("open.rs");

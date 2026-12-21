@@ -2034,7 +2034,29 @@ impl State {
 					self.lsp.set_config(config);
 				}
 			},
-			Request::LspRequest { id, handle, method, params_json } => {
+			Request::LspRequest { id, handle, path, method, params_json } => {
+				if handle == 0
+					&& let Some(path) = path
+				{
+					let Ok((canonical, _)) = resolve(Path::new(&path), false) else {
+						sink.send(Reply::LspResponse {
+							id,
+							ok: false,
+							payload_json: serde_json::Value::String(format!("not_found: {path}"))
+								.to_string(),
+						});
+						return;
+					};
+					let open = self
+						.paths
+						.get(&canonical)
+						.and_then(|h| self.files.get(h))
+						.map(|entry| entry.rope.snapshot());
+					self
+						.lsp
+						.dispatch_query(conn, id, canonical, open, method, params_json, sink);
+					return;
+				}
 				if method == "applyWorkspaceEdit" {
 					self.apply_workspace_edit(conn, id, &params_json, sink);
 					return;
@@ -3442,7 +3464,7 @@ fn content_hash(rope: &Rope, text: &TextMeta) -> u64 {
 /// `path`'s text in `encoding`: the rope, how it decoded, whether with
 /// replacements, and the file as read; [`Error::Binary`] when its first
 /// bytes look binary, as for an open.
-fn read_text(
+pub(super) fn read_text(
 	path: &Path,
 	encoding: &'static Encoding,
 ) -> Result<(Rope, TextMeta, bool, Disk), Error> {
