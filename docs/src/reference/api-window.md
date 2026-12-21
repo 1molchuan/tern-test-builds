@@ -1633,9 +1633,9 @@ return `nil`. `TabInfo` additionally includes `session`, `color`, one-based
 `position` and focused `pane`; all four participate in chrome cache invalidation.
 
 `layout(tab)` returns `{tab, root, floats, zoomed, focus}` or `nil`.
-A `TabTree` leaf is `{pane}`; a split is
+A `TabTree` leaf is `{pane, kind}`, `kind` as `pane(id).kind` reports it; a split is
 `{split = "right"|"down", ratio, [1] = left_or_top, [2] = right_or_bottom}`.
-Each float is `{pane, over, corner = "tl"|"tr"|"bl"|"br"}`. These are split
+Each float is `{pane, kind, over, corner = "tl"|"tr"|"bl"|"br"}`. These are split
 trees, not the TSP trees returned by `surface`.
 
 #### Pane reads and trees

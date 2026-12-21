@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- `cx.session:layout` leaves and floats name each pane's `kind`, so a plugin walking a tab needs no `cx.session:pane` call per pane
+
 ### Changed
 
 - Tern uses less memory, especially in idle windows, long lists and text-heavy views, and lays out text and lists faster

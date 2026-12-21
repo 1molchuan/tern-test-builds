@@ -966,7 +966,7 @@ export type ReopenEvent = {
 --- Native pane kinds; agent and plugin blocks are programs with terminal surfaces.
 export type PaneKind = "terminal" | "agent" | "plugin" | "browser" | "file" | "git"
 	| "database" | "notebook" | "board" | "canvas" | "procs" | "screen" | "profile" | "carly"
-	| "workplane"
+	| "workplane" | "disasm" | "chooser" | "files" | "github"
 
 --- A pane from host listing or window inspection; native blocks have no shell-state fields.
 export type PaneInfo = {
@@ -1622,10 +1622,10 @@ export type FloatOpts = { focus: boolean?, size: { number }? }
 export type BlockOpts = { focus: boolean?, target: number?, dir: Dir?, ratio: number? }
 --- Window only: a named session and its ordered tabs.
 export type SessionInfo = { id: number, name: string, current: boolean, locked: boolean, tabs: { number } }
---- A split tree: pane at a leaf; [1] left/top and [2] right/bottom at a split.
-export type TabTree = { pane: number?, split: ("right" | "down")?, ratio: number?, [number]: TabTree }
+--- A split tree: pane and its kind at a leaf; [1] left/top and [2] right/bottom at a split.
+export type TabTree = { pane: number?, kind: PaneKind?, split: ("right" | "down")?, ratio: number?, [number]: TabTree }
 --- A floating block and its tiled owner.
-export type Float = { pane: number, over: number, corner: Corner }
+export type Float = { pane: number, kind: PaneKind?, over: number, corner: Corner }
 --- A tab's current tree, floats, zoom and focused block.
 export type TabLayout = { tab: number, root: TabTree, floats: { Float }, zoomed: boolean, focus: number }
 --- Every tab's arrangement and parked panes, not programs; restore refuses after blocks open or close.
