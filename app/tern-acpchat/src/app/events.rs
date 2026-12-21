@@ -208,6 +208,7 @@ impl App {
 				}
 				self.sign_in.account = Some(status);
 			},
+			Event::QuotaStatus(status) => self.transcript.session.limits.set_quota(&status),
 			Event::Subagent { session_id, update } => {
 				let owner = owner(&session_id, self.session.id.as_ref(), self.session.opening.as_ref());
 				self.transcript.subagent(owner, update, now_ms());

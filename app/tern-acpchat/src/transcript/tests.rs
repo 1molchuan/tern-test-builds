@@ -3,7 +3,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 use stencil_acp::{
 	acp,
-	ext::{LimitStatus, Subagent, SubagentState},
+	ext::{self, LimitStatus, Subagent, SubagentState},
 };
 use tern_sdk::ui::Node;
 
@@ -1390,6 +1390,59 @@ fn a_rate_limit_stays_until_another_replaces_it() {
 	assert_eq!(t.session.limits.five_hour.as_ref(), Some(&limit), "independent windows");
 	usage(&mut t, Some(json!({"_claude/rateLimit": {"status": "rejected"}})));
 	assert_eq!(t.session.limits.other.as_ref().map(|l| l.status), Some(LimitStatus::Rejected));
+}
+
+/// Claude sends `allowed` events without usage; once a quota snapshot gave
+/// the plan's usage, such an event must not blank it out.
+#[test]
+fn a_quota_snapshot_sets_every_limit_and_outlasts_rate_limit_events() {
+	let mut t = Transcript::new();
+	let snapshot = ext::QuotaStatus::parse(&json!({ "pools": [
+		{ "poolId": "plan", "label": "Plan usage", "meters": [
+			{ "meterId": "five_hour", "usedPercent": 41.5, "window": "PT5H", "status": "ok",
+				"resetsAt": "2026-12-21T14:00:00Z" },
+			{ "meterId": "seven_day", "usedPercent": 12, "window": "P7D" },
+			{ "meterId": "seven_day_overage_included", "usedPercent": 3, "window": "P7D" },
+		] },
+		{ "poolId": "seven_day_sonnet", "label": "Sonnet weekly", "meters": [
+			{ "meterId": "seven_day", "usedPercent": 20, "window": "P7D" },
+		] },
+		{ "poolId": "seven_day_opus", "label": "Opus weekly", "meters": [
+			{ "meterId": "seven_day", "usedPercent": 91, "window": "P7D", "status": "warning" },
+		] },
+	] }))
+	.expect("a snapshot");
+	t.session.limits.set_quota(&snapshot);
+	let limits = &t.session.limits;
+	let five_hour = limits.five_hour.as_ref().expect("the 5-hour limit");
+	assert_eq!(
+		(five_hour.status, five_hour.utilization, five_hour.resets_at),
+		(LimitStatus::Allowed, Some(0.415), Some(1_797_861_600))
+	);
+	assert_eq!(limits.seven_day.as_ref().and_then(|l| l.utilization), Some(0.12), "the plan's week");
+	let other = limits.other.as_ref().expect("the limit near its cap");
+	assert_eq!(
+		(other.window.as_deref(), other.status, other.utilization),
+		(Some("Opus weekly"), LimitStatus::Warning, Some(0.91))
+	);
+
+	let u: acp::SessionUpdate = serde_json::from_value(json!({
+		"sessionUpdate": "usage_update", "used": 1, "size": 2,
+		"_meta": {"_claude/rateLimit": {"status": "allowed", "rateLimitType": "five_hour"}},
+	}))
+	.expect("valid update");
+	t.apply(u, 1_000, &mut |_, _| None);
+	assert_eq!(
+		t.session
+			.limits
+			.five_hour
+			.as_ref()
+			.and_then(|l| l.utilization),
+		Some(0.415)
+	);
+
+	t.session.limits.set_quota(&ext::QuotaStatus::default());
+	assert!(t.session.limits.five_hour.is_none(), "a new snapshot replaces the last one");
 }
 
 #[test]

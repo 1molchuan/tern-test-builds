@@ -274,6 +274,8 @@ struct Agent {
 	version:  String,
 	/// What images the agent takes per prompt.
 	images:   ext::ImageLimits,
+	/// Whether `initialize` advertised `agentCapabilities.quota`.
+	quota:    bool,
 	/// The install thread's reports.
 	install:  Option<Receiver<Installing>>,
 	/// The setup card's entry.

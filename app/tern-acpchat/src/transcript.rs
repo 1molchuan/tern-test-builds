@@ -200,16 +200,27 @@ pub struct Session {
 	pub limits:   Limits,
 }
 
+/// The account's usage limits the dock shows: the plan's 5-hour and weekly
+/// windows, and one other limit close to its cap.
 #[derive(Clone, Debug, Default)]
 pub struct Limits {
 	pub five_hour: Option<RateLimit>,
 	pub seven_day: Option<RateLimit>,
-	/// The most recent other warning, e.g. a model-specific cap.
+	/// The other limit near or at its cap, e.g. a model-specific cap.
 	pub other:     Option<RateLimit>,
+	/// Whether the limits come from a quota snapshot ([`Limits::set_quota`]).
+	/// A `_claude/rateLimit` event names one window and carries its usage
+	/// only near the cap; the snapshot already counts it, so events are
+	/// ignored once one arrived.
+	from_quota:    bool,
 }
 
 impl Limits {
+	/// A `_claude/rateLimit` event, for agents without quota snapshots.
 	fn update(&mut self, limit: RateLimit) {
+		if self.from_quota {
+			return;
+		}
 		let slot = match limit.window.as_deref() {
 			Some("five_hour") => &mut self.five_hour,
 			Some("seven_day") => &mut self.seven_day,
@@ -217,6 +228,44 @@ impl Limits {
 		};
 		*slot = Some(limit);
 	}
+
+	/// Replaces every limit with the agent's quota snapshot (`quota/status`,
+	/// `quota/status_update`). The 5-hour and weekly limits are the first
+	/// meters, in display order, with a `PT5H` or `P7D` window: the plan's.
+	/// The other limit is the first remaining meter [`near_limit`].
+	pub fn set_quota(&mut self, status: &ext::QuotaStatus) {
+		let mut limits = Self { from_quota: true, ..Self::default() };
+		for pool in &status.pools {
+			for meter in &pool.meters {
+				let limit = quota_limit(pool, meter);
+				let slot = match meter.window.as_deref() {
+					Some("PT5H") if limits.five_hour.is_none() => &mut limits.five_hour,
+					Some("P7D") if limits.seven_day.is_none() => &mut limits.seven_day,
+					_ if limits.other.is_none() && near_limit(&limit) => &mut limits.other,
+					_ => continue,
+				};
+				*slot = Some(limit);
+			}
+		}
+		*self = limits;
+	}
+}
+
+/// A quota meter as a rate limit. A meter without a status is under its
+/// limit; it is named after its pool (`Opus weekly`), else its own label.
+fn quota_limit(pool: &ext::QuotaPool, meter: &ext::QuotaMeter) -> RateLimit {
+	RateLimit {
+		status:      meter.status.unwrap_or(ext::LimitStatus::Allowed),
+		window:      pool.label.clone().or_else(|| meter.label.clone()),
+		utilization: meter.used_percent.map(|percent| percent / 100.0),
+		resets_at:   meter.resets_at,
+	}
+}
+
+/// Whether `limit` is worth a warning: near its cap (`allowed_warning`, or
+/// at least 80% used) or over it.
+pub fn near_limit(limit: &RateLimit) -> bool {
+	limit.status != ext::LimitStatus::Allowed || limit.utilization.is_some_and(|u| u >= 0.8)
 }
 
 /// One subagent of the roster ([`Transcript::subagents`]).

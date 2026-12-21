@@ -728,8 +728,7 @@ fn limit_fact(limit: &RateLimit) -> Option<(String, &'static str)> {
 	if limit.status == LimitStatus::Rejected {
 		return Some((named(&stencil_i18n::tr!("view_dock.limit_reached")), "error"));
 	}
-	let used = limit.utilization.filter(|u| *u >= 0.8);
-	if limit.status != LimitStatus::Warning && used.is_none() {
+	if !crate::transcript::near_limit(limit) {
 		return None;
 	}
 	let text = match limit.utilization {
