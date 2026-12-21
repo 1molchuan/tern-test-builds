@@ -172,17 +172,41 @@ pub(super) fn saved_model(
 }
 
 /// The legacy model matching `model` by id, else by name
-/// (case-insensitively).
+/// (case-insensitively), else by the id its name spells: Antigravity keeps
+/// accepting names it has since shortened (`Gemini 4 Neon (XHigh)`, now
+/// `Gemini Neon (XHigh)`), which its settings and `--model` may still hold.
 pub(super) fn legacy_find<'a>(
 	models: &'a legacy::Models,
 	model: &str,
 ) -> Option<&'a legacy::Model> {
-	models.available.iter().find(|m| m.id == model).or_else(|| {
-		models
-			.available
-			.iter()
-			.find(|m| m.name.eq_ignore_ascii_case(model))
-	})
+	models
+		.available
+		.iter()
+		.find(|m| m.id == model)
+		.or_else(|| {
+			models
+				.available
+				.iter()
+				.find(|m| m.name.eq_ignore_ascii_case(model))
+		})
+		.or_else(|| {
+			let slug = slug(model);
+			models.available.iter().find(|m| m.id == slug)
+		})
+}
+
+/// `name` as a model id spells it: lowercase ASCII letters and digits, other
+/// runs a single `-` (`Gemini 4 Neon (XHigh)` → `gemini-4-neon-xhigh`).
+fn slug(name: &str) -> String {
+	let mut out = String::with_capacity(name.len());
+	for c in name.chars() {
+		if c.is_ascii_alphanumeric() {
+			out.push(c.to_ascii_lowercase());
+		} else if !out.is_empty() && !out.ends_with('-') {
+			out.push('-');
+		}
+	}
+	out.trim_end_matches('-').to_owned()
 }
 
 impl App {

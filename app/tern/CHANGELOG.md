@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Antigravity chats started on the default model when agy's settings or `--model` named one the way older agy versions did, such as Gemini 4 Neon (XHigh)
+
 ## 1.0.1
 
 ### Breaking Changes

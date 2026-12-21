@@ -449,6 +449,49 @@ fn saved_antigravity_model_resolves_orchestrators_and_separate_effort() {
 }
 
 #[test]
+fn saved_antigravity_model_under_its_older_name_resolves_through_its_id() {
+	// agy 1.6.1's `session/new`, trimmed. Its CLI still resolves names that
+	// earlier versions saved, such as `Gemini 4 Neon (XHigh)`.
+	let session = json!({
+		"sessionId": "s",
+		"models": {"currentModelId": "gemini-4-neon-high", "availableModels": [
+			{"modelId": "gemini-4-neon-high", "name": "Gemini Neon (High)"},
+			{"modelId": "gemini-4-neon-xhigh", "name": "Gemini Neon (XHigh)"},
+			{"modelId": "gemini-4-carbon-high", "name": "Gemini Carbon (High)"}]},
+		"configOptions": [
+			{"id": "model", "name": "Model", "category": "model", "type": "select",
+				"currentValue": "gemini-4-neon", "options": [
+					{"value": "gemini-4-neon", "name": "Gemini Neon"},
+					{"value": "gemini-4-carbon", "name": "Gemini Carbon"}]},
+			{"id": "thought_level", "name": "Thinking Level", "category": "thought_level",
+				"type": "select", "currentValue": "high", "options": [
+					{"value": "high", "name": "High"}, {"value": "xhigh", "name": "Extra"}]}]
+	});
+	let legacy = legacy::Models::from_response(&session).expect("models state");
+	let config: Vec<acp::SessionConfigOption> =
+		serde_json::from_value(session["configOptions"].clone()).expect("options");
+	let pick = |saved: &str| {
+		saved_model(&config, Some(&legacy), saved).map(|(model, effort)| match model {
+			crate::overlay::ModelChoice::Config(_, value) => {
+				(value.0.to_string(), effort.map(|e| e.0.to_string()))
+			},
+			crate::overlay::ModelChoice::Legacy(id) => (id, None),
+		})
+	};
+	assert_eq!(
+		pick("Gemini 4 Neon (XHigh)"),
+		Some(("gemini-4-neon".to_owned(), Some("xhigh".to_owned())))
+	);
+	assert!(pick("Gemini 4 Neon (High)").is_none(), "already the session's model");
+	assert!(pick("Gemini 3 Pro (High)").is_none());
+	// `agy --model` with such a name.
+	assert_eq!(
+		legacy_find(&legacy, "Gemini 4 Carbon (High)").map(|m| m.id.as_str()),
+		Some("gemini-4-carbon-high")
+	);
+}
+
+#[test]
 fn legacy_models_match_by_id_then_name_and_show_by_name() {
 	let models = legacy::Models::from_response(&json!({
 		"sessionId": "s",
