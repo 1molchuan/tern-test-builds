@@ -13,10 +13,9 @@
 //! rendered on planning threads add recorders of their own, submitted
 //! before it (after the one holding the levels below them). Each canvas's
 //! per-frame arrays go straight into its streams, so no frame records a
-//! copy for them. The GPU frame timer's start timestamp goes to the first
-//! fragment canvas in submission order; when it begins no pass (or none plans)
-//! the root canvas's first pass or the final drawable pass takes it, and the
-//! passes of the other fragment canvases then precede the timed span.
+//! copy for them. The GPU frame timer's start timestamp is a stamp-only pass
+//! submitted before every pass of the frame (fragment canvases' worker
+//! recorders included); the final drawable pass takes its end.
 
 #[cfg(wasm)]
 use std::rc::Rc;
@@ -4175,10 +4174,6 @@ impl Renderer {
 		if let Some(timer) = &mut self.gpu_timer {
 			timer.select();
 		}
-		let stamp = self
-			.gpu_timer
-			.as_ref()
-			.and_then(crate::timing::GpuTimer::first_stamp);
 		#[cfg(native)]
 		let ready_epoch = self.sh.pipes.ready_epoch();
 		let (mut rendered, views) = self.plan_window(gpu, Frame {
@@ -4187,11 +4182,14 @@ impl Renderer {
 			px: placement.size,
 			scale,
 			clear,
-			stamp: stamp.as_ref(),
+			stamp: None,
 			window: placement.opaque.is_some(),
 			compose,
 			encoding,
 		});
+		if let Some(timer) = &self.gpu_timer {
+			rendered.start_timing(timer, &gpu.device);
+		}
 		#[cfg(native)]
 		{
 			let skipped = self.root.bufs.skipped_pipelines || rendered.skipped_pipelines;
@@ -4290,11 +4288,8 @@ impl Renderer {
 		t.plan_ms = (ms(start) - t.fragments_ms).max(0.0);
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("encode").entered();
-		// The start timestamp, unless a fragment canvas wrote it.
-		let mut writes = stamp
-			.as_ref()
-			.filter(|_| !rendered.stamped)
-			.map(Stamp::writes);
+		// The frame's start timestamp is its own pass before all of these.
+		let mut writes = None;
 		let own = if shown {
 			Recorded::default()
 		} else {

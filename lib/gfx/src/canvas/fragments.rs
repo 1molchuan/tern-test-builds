@@ -800,6 +800,9 @@ impl Shown {
 pub struct Rendered {
 	/// How to open a serial recorder after the last one was cut.
 	pub(super) encoding:          Encoding,
+	/// The pass starting the frame's GPU timer lap, submitted before every
+	/// other recorder ([`GpuTimer::start_pass`]).
+	pub(crate) lead:              Option<gpu::Commands>,
 	/// Recorders in submission order (children first): each level's worker
 	/// recorders after the caller's recorder for the levels below.
 	pub(crate) closed:            Vec<gpu::Commands>,
@@ -874,6 +877,12 @@ impl Rendered {
 		self.views.take()
 	}
 
+	/// Records the frame's GPU timer start pass, submitted before all its
+	/// other recorders ([`GpuTimer::start_pass`]).
+	pub(crate) fn start_timing(&mut self, timer: &crate::timing::GpuTimer, device: &gpu::Device) {
+		self.lead = timer.start_pass(device, self.encoding);
+	}
+
 	/// Submits `commands`, the frame's last recorder (their open one
 	/// continued with the frame's own canvas, else that canvas's alone),
 	/// after these canvases', then presents `present`, the drawable its last
@@ -884,9 +893,9 @@ impl Rendered {
 		commands: gpu::Commands,
 		present: Option<gpu::Drawable>,
 	) {
-		let Self { closed, open, senses, .. } = self;
+		let Self { lead, closed, open, senses, .. } = self;
 		let _span = tracing::trace_span!("submit_passes", present = present.is_some()).entered();
-		device.submit(closed.into_iter().chain(open).chain([commands]), present);
+		device.submit(lead.into_iter().chain(closed).chain(open).chain([commands]), present);
 		#[cfg(native)]
 		if !senses.is_empty() {
 			crate::sense::read_back(device, senses);
