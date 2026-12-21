@@ -1964,6 +1964,7 @@ fn block_line(block: &Block, detail: bool) -> String {
 	}
 	if !block.live
 		&& block.browser.is_none()
+		&& block.file.is_none()
 		&& !block.procs
 		&& block.git.is_none()
 		&& block.sqlite.is_none()
@@ -2010,6 +2011,10 @@ fn tree_text(tree: &Tree, detail: bool) -> String {
 				zoomed = stencil_i18n::Arg::display(&zoomed),
 			));
 			lines.extend(tab.blocks.iter().map(|b| block_line(b, detail)));
+		}
+		if !session.parked.is_empty() {
+			lines.push(stencil_i18n::tr!("daemon.cli.parked").into_owned());
+			lines.extend(session.parked.iter().map(|b| block_line(b, detail)));
 		}
 	}
 	if !tree.detached.is_empty() {

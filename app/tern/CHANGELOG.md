@@ -119,6 +119,9 @@ versions (`src/changelog.rs`).
 
 - On phones, a program listing models in a picker no longer loses its action buttons
 - Ask about your agents from a shell: `tern agents` lists them with their state and model (`--json` adds each one's last message), `tern agents transcript` prints a conversation and `tern agents wait` waits until an agent is idle
+### Breaking Changes
+
+- `tern ls` lists each session's parked blocks, file blocks included, under the session (`parked` in `--json`) instead of as blocks in no tab (`detached`)
 
 ## 1.0.1
 

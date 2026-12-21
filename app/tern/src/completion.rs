@@ -1043,6 +1043,10 @@ fn blocks(answer: &mut Answer, tree: &Tree) {
 				answer.add(Group::Blocks, block.id.to_string(), about);
 			}
 		}
+		for block in &session.parked {
+			let about = format!("{} ({} › parked)", block.label(), session.name);
+			answer.add(Group::Blocks, block.id.to_string(), about);
+		}
 	}
 	for block in &tree.detached {
 		answer.add(Group::Blocks, block.id.to_string(), block.label());
