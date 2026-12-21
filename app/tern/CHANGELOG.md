@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Hindi, Bengali, Tamil, Telugu, Kannada and Malayalam words in terminal output no longer show letters of different sizes with gaps and overlaps
 - Khmer and Burmese vowels in terminal output no longer land on the next letter
 
 ## 1.0.2

@@ -265,6 +265,30 @@ pub fn cell_starts(run: &Run, out: &mut Vec<usize>) {
 	}
 }
 
+/// Whether `c` is a letter that joins its neighbors into a word: one of the
+/// Brahmic scripts of South Asia, whose letters differ in width, connect and
+/// reach over each other, so a word reads only with its letters at the size
+/// and places its font gives them, not each on a cell of its own. Their
+/// digits stand alone, on their cells as any digits.
+pub fn joins(c: char) -> bool {
+	use xutf::Script as S;
+	let script = matches!(
+		xutf::script(u32::from(c)),
+		S::Bengali
+			| S::Devanagari
+			| S::Gujarati
+			| S::Gurmukhi
+			| S::Kannada
+			| S::Malayalam
+			| S::Oriya
+			| S::Sinhala
+			| S::Tamil
+			| S::Telugu
+	);
+	// The dandas, which end sentences in several of them, are of no script.
+	script && !c.is_numeric() || matches!(c, '\u{964}' | '\u{965}')
+}
+
 /// The run of a row's `runs` (in column order) that covers column `col`.
 pub fn run_at(runs: &[Run], col: u16) -> Option<&Run> {
 	let at = runs.partition_point(|run| run.col + run.cols <= col);
@@ -375,6 +399,12 @@ mod tests {
 		let l = look_of("\x1b[4:2;58;5;9m");
 		assert_eq!((l.underline, l.ul_color), (Underline::Double, Some(Tone::Ansi(9))));
 		assert_eq!(look_of("\x1b[4m").ul_color, None);
+	}
+
+	#[test]
+	fn letters_of_indic_words_join_and_their_digits_keep_their_cells() {
+		assert!("नमಕনতமతలമ।".chars().all(joins));
+		assert!(!"१೧১a日กአ─\u{f059} ".chars().any(joins));
 	}
 
 	#[test]

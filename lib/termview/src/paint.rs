@@ -8,7 +8,10 @@
 //! advances (in from it by half what [`crate::Options::cell_width`] added to
 //! the face's advance, so the face stays centered), and a wide character's
 //! are centered in its two cells when narrower than them, so a fallback
-//! face never drifts off the grid.
+//! face never drifts off the grid. A word whose letters join ([`joins`]:
+//! Hindi, Kannada, Tamil) is pinned as one: it starts at its first cell, and
+//! its letters keep the places the font gives them, all at the one size that
+//! fits its cells.
 //!
 //! Shaping is cached per row, with what placing it on the grid takes
 //! ([`Shaped`]), and dropped when the row's runs, the cell
@@ -43,7 +46,7 @@ use crate::{
 	Metrics, THIN, blocks, boxdraw, branch,
 	contrast::selection_tint,
 	images::Picture,
-	look::{Back, Inks, Look, Tone, cell_starts, char_cols, look},
+	look::{Back, Inks, Look, Tone, cell_starts, char_cols, joins, look},
 	powerline,
 	shape::{self, Plates},
 };
@@ -59,6 +62,12 @@ const RULE_MIX: f32 = 0.3;
 /// grid's background unless `--tv-pb-past` says. Only the blocks fade: their
 /// text is clamped to [`PAST_CONTRAST`] on the faded block.
 const PAST_MIX: f32 = 0.25;
+/// The largest size words whose letters join are drawn at, of the grid's:
+/// most fit their cells there, so the words of a line come out alike.
+const WORD: f32 = 0.8;
+/// How many sizes there are up to the grid's for such words to shrink to: a
+/// few fonts to rasterize, not one for every word on screen.
+const WORD_STEPS: f32 = 20.0;
 /// The text on the find's current match (`--tv-hit`, a solid yellow).
 const HIT_INK: Rgb8 = Rgb8([29, 29, 31]);
 /// The least WCAG contrast a past bar's block text keeps on its faded block.
@@ -258,7 +267,7 @@ struct Shaped {
 	shifts:  Vec<f32>,
 	/// What size each glyph is rasterized at ([`fit`]), in the same order as
 	/// `shifts`: 1, or less for a glyph whose cell's ink is wider than the
-	/// cell.
+	/// cell and for one of a word whose letters [`join`].
 	sizes:   Vec<f32>,
 	/// The cells drawn as sprites instead of glyphs ([`strokes`]), by byte.
 	strokes: Vec<Stroke>,
@@ -291,13 +300,20 @@ impl Shaped {
 			let pitch = f32::from(w) * m.w;
 			cell_starts(run, starts);
 			found = strokes(run, line, starts, pitch);
+			join(&run.text, starts);
 			let inset = if w == 2 && run.multicell.is_none() {
 				None
 			} else {
 				Some((m.w - m.advance) * 0.5)
 			};
-			let room =
-				Room { text: &run.text, starts, pitch: f32::from(w) * m.room(), tolerance, after };
+			let room = Room {
+				text: &run.text,
+				starts,
+				pitch: f32::from(w) * m.room(),
+				columns: pitch,
+				tolerance,
+				after,
+			};
 			fit(fonts, line, &room, &mut sizes);
 			pin(line, starts, &sizes, pitch, inset, &mut shifts);
 		}
@@ -342,7 +358,8 @@ impl Shaped {
 				for g in &grun.glyphs {
 					let x = left + g.x + shift.next().unwrap_or(0.0);
 					// A cell whose ink is wider than the cell rasterizes
-					// smaller ([`fit`]), inside its columns.
+					// smaller ([`fit`]), inside its columns, and so does a
+					// word whose letters join.
 					let size = size.next().unwrap_or(1.0);
 					if !self.draws(g.cluster) {
 						continue;
@@ -1089,6 +1106,21 @@ fn skip_ink_line(
 	}
 }
 
+/// Makes each word in `text` whose letters join ([`joins`]) a single cell as
+/// wide as its columns, to be placed and sized as one: of the `starts` of
+/// its cells only the first stays, the others move to its end.
+fn join(text: &str, starts: &mut [usize]) {
+	let joined = |at: usize| text[at..].starts_with(joins);
+	let mut end = text.len();
+	for i in (0..starts.len()).rev() {
+		if i > 0 && joined(starts[i]) && joined(starts[i - 1]) {
+			starts[i] = end;
+		} else {
+			end = starts[i];
+		}
+	}
+}
+
 /// Fills `shifts` with how far each glyph of `line` (in order) moves from its
 /// shaped x to sit on its run's character cells, `pitch` px wide, which
 /// start at bytes `starts` of the text: a cell's glyphs start `inset` px
@@ -1149,8 +1181,11 @@ struct Room<'a> {
 	text:      &'a str,
 	/// Where each cell starts in `text` (byte offsets), as [`pin`] takes them.
 	starts:    &'a [usize],
-	/// A cell's width (px).
+	/// The width (px) a cell's ink may take ([`Metrics::room`]).
 	pitch:     f32,
+	/// The width (px) of a cell's columns, which a word is sized by: what each
+	/// letter took past its own would add up.
+	columns:   f32,
 	/// How much wider than its room a cell's ink may be and keep its size
 	/// (px).
 	tolerance: f32,
@@ -1174,6 +1209,14 @@ impl Room<'_> {
 			None => self.after > 0,
 		}
 	}
+
+	/// Whether cell `cell` of the run is a word whose letters [`join`].
+	fn word(&self, cell: usize) -> bool {
+		self
+			.starts
+			.get(cell)
+			.is_some_and(|&at| self.text[at..].starts_with(joins))
+	}
 }
 
 /// Fills `sizes` with the factor each glyph of `line` (in order) is rasterized
@@ -1184,15 +1227,22 @@ impl Room<'_> {
 /// neighbours; shrinking it keeps the grid legible, as kitty's rescale does.
 /// A cell's room is the cells its cluster covers (all of a ligature the shaper
 /// merged into one glyph), and the cell after them when that one is blank:
-/// the space Nerd Fonts' wide icons are made to spill into.
+/// the space Nerd Fonts' wide icons are made to spill into. A word whose
+/// letters [`join`] takes half of that blank, so a gap still parts it from the
+/// next ([`word_size`]).
 fn fit(fonts: &mut text::FontSystem, line: &text::Line, room: &Room<'_>, sizes: &mut Vec<f32>) {
 	sizes.clear();
 	// Sizes the glyphs from `first` on, those of `cell` with `ink` px, up to
 	// cell `next` (the next one with glyphs, or past the run).
 	#[expect(clippy::cast_precision_loss, reason = "cells of a visible row")]
 	let settle = |sizes: &mut Vec<f32>, (cell, ink, first): (usize, f32, usize), next: usize| {
-		let cells = next.saturating_sub(cell).max(1) + usize::from(room.blank(next));
-		sizes[first..].fill(factor(ink, cells as f32 * room.pitch, room.tolerance));
+		let cells = next.saturating_sub(cell).max(1) as f32;
+		let blank = if room.blank(next) { 1.0 } else { 0.0 };
+		sizes[first..].fill(if room.word(cell) {
+			word_size(ink, (cells + blank * 0.5) * room.columns)
+		} else {
+			factor(ink, (cells + blank) * room.pitch, room.tolerance)
+		});
 	};
 	// The cell being measured, its ink (px from the cell's pen, where `pin`
 	// puts the cell's first glyph) and where its glyphs start in `sizes`,
@@ -1243,7 +1293,7 @@ pub fn cell_fit(
 	};
 	let item = InlineItem::Text { text: text.to_owned(), style, span: 0 };
 	let laid = text::layout(fonts, &[item], None, &para);
-	let room = Room { text, starts: &[0], pitch, tolerance, after: 0 };
+	let room = Room { text, starts: &[0], pitch, columns: pitch, tolerance, after: 0 };
 	let mut sizes = Vec::new();
 	fit(fonts, laid.lines.first()?, &room, &mut sizes);
 	sizes.first().copied().filter(|&f| f < 1.0)
@@ -1259,6 +1309,12 @@ fn factor(ink: f32, pitch: f32, tolerance: f32) -> f32 {
 	} else {
 		1.0
 	}
+}
+
+/// The size a word whose letters [`join`], `ink` px wide, is rasterized at to
+/// fit `width` px.
+fn word_size(ink: f32, width: f32) -> f32 {
+	((width / ink).min(WORD) * WORD_STEPS).floor().max(1.0) / WORD_STEPS
 }
 
 /// The weight bold (SGR 1) text draws in over the grid's `regular` weight
@@ -1466,28 +1522,39 @@ mod tests {
 		})
 	}
 
-	/// The first of a row's `runs` as it draws on [`LARGE`] cells.
-	fn drawn(fonts: &mut FontSystem, runs: &[Run]) -> Shaped {
+	/// The first of a row's `runs` as it draws on cells `m`.
+	fn drawn(fonts: &mut FontSystem, runs: &[Run], m: Metrics) -> Shaped {
 		let para = set(fonts, &runs[0].text, 1000.0);
-		let mut shaped = Shaped::new(&runs[0], para, fonts, LARGE, (1.0, 1), &mut Vec::new());
+		let mut shaped = Shaped::new(&runs[0], para, fonts, m, (1.0, 1), &mut Vec::new());
 		let snapping = text::TextSnap::default();
 		shaped.place(fonts, (0.0, 0.0), GlyphMask::default(), snapping, 1.0);
 		shaped
 	}
 
-	/// Checks that `shaped` draws `text` as its font sets it at the size its
-	/// first glyph has.
-	fn assert_set(fonts: &mut FontSystem, shaped: &Shaped, text: &str) {
-		let size = shaped.sizes[0];
-		let mut placed = shaped.glyphs.iter();
+	/// Checks that `shaped` draws `text`, from its glyph `first` on and from
+	/// `left`, as its font sets it at the size that glyph has; where its ink
+	/// ends.
+	fn assert_set(
+		fonts: &mut FontSystem,
+		shaped: &Shaped,
+		first: usize,
+		text: &str,
+		left: f32,
+	) -> f32 {
+		let size = shaped.sizes[first];
+		let mut placed = shaped.glyphs[first..].iter();
+		let mut end = left;
 		for run in &set(fonts, text, 1000.0 * size).lines[0].runs {
 			for g in &run.glyphs {
 				let at = placed.next().expect("a glyph");
-				let (x, y) = (g.x, g.y);
+				let (x, y) = (left + g.x, g.y);
 				assert!((at.x - x).abs() <= NEAR, "{text} at {size}: {} across for {x}", at.x);
 				assert!((at.y - y).abs() <= NEAR, "{text} at {size}: {} down for {y}", at.y);
+				let ink = fonts.ink(run.font, g.glyph).unwrap_or_default();
+				end = end.max(x + (ink.x + ink.w) * run.size);
 			}
 		}
+		end
 	}
 
 	#[test]
@@ -1498,10 +1565,56 @@ mod tests {
 			let mut screen = stencil_term::Screen::new(9, 1);
 			screen.feed(letter.as_bytes());
 			screen.feed(b"|");
-			let shaped = drawn(&mut fonts, &screen.runs(0));
+			let shaped = drawn(&mut fonts, &screen.runs(0), LARGE);
 			assert!(shaped.sizes[0] < 1.0, "{letter} is wider than its cell");
-			assert_set(&mut fonts, &shaped, letter);
+			assert_set(&mut fonts, &shaped, 0, letter, 0.0);
 		}
+	}
+
+	const WORDS: [&str; 6] = ["हिंदी", "ಕನ್ನಡ", "চাঁদ", "தமிழ்", "తెలుగు", "മലയാളം"];
+
+	#[test]
+	fn a_word_whose_letters_join_draws_as_its_font_sets_it_at_one_size() {
+		let mut fonts = FontSystem::new();
+		// Cells as wide as the face's advance, and ones set narrower and wider.
+		for w in [600.0, 500.0, 700.0] {
+			let m = Metrics { w, ..LARGE };
+			let inset = (w - m.advance) * 0.5;
+			for word in WORDS {
+				// Its ink takes half of a blank after it.
+				for (before, after, blank) in [("", "", 0.5), ("ab ", " cd", 0.5)] {
+					let mut screen = stencil_term::Screen::new(40, 1);
+					let mut print = |text: &str| {
+						screen.feed(text.as_bytes());
+						f32::from(screen.cursor().expect("a cursor").1) * w + inset
+					};
+					let (left, right) = (print(before), print(word) + blank * w);
+					print(after);
+					let shaped = drawn(&mut fonts, &screen.runs(0), m);
+					let end = assert_set(&mut fonts, &shaped, before.len(), word, left);
+					assert!(end <= right + NEAR, "{word} on {w}: ink to {end} of {right}");
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn a_word_whose_letters_join_is_no_smaller_than_it_has_to_be() {
+		let mut fonts = FontSystem::new();
+		let mut size = |text: String| {
+			let mut screen = stencil_term::Screen::new(40, 1);
+			screen.feed(text.as_bytes());
+			drawn(&mut fonts, &screen.runs(0), LARGE).sizes[0]
+		};
+		// Narrow letters come close to the size of the text around them.
+		let fits = size("ரரர".into());
+		assert!(fits > 0.7, "at {fits}");
+		// Others grow into a blank after them.
+		let grown = WORDS
+			.into_iter()
+			.filter(|word| size(format!("{word} ")) > size(format!("{word},")))
+			.count();
+		assert!(grown > 0, "none of {WORDS:?}");
 	}
 
 	#[test]
@@ -1531,7 +1644,8 @@ mod tests {
 		// blank columns after it.
 		let sizes = |fonts: &mut FontSystem, para: &Paragraph, text: &str, after: u16| {
 			let starts: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
-			let room = Room { text, starts: &starts, pitch: CELL, tolerance: 0.5, after };
+			let room =
+				Room { text, starts: &starts, pitch: CELL, columns: CELL, tolerance: 0.5, after };
 			let mut sizes = Vec::new();
 			fit(fonts, &para.lines[0], &room, &mut sizes);
 			sizes
