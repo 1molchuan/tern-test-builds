@@ -112,6 +112,7 @@ pub struct Shown {
 	zoomed:       bool,
 	events:       usize,
 	plugin_focus: Option<u64>,
+	plugin_zoom:  Vec<u64>,
 	previous:     Option<u64>,
 	recent:       Option<u64>,
 }
@@ -128,6 +129,7 @@ impl Shown {
 			zoomed:       s.tab().is_some_and(|t| t.zoomed),
 			events:       s.plugin.events.len(),
 			plugin_focus: s.plugin.focus,
+			plugin_zoom:  s.plugin.zoomed.clone(),
 			previous:     s.nav.previous_tab,
 			recent:       s.nav.recent.get(&s.space).copied(),
 		}
@@ -156,10 +158,16 @@ impl Shown {
 		}
 		let mut at = 0;
 		s.plugin.events.retain(|event| {
-			let keep = at < self.events || !matches!(event, crate::plugins::Event::Focus { .. });
+			let keep = at < self.events
+				|| !matches!(
+					event,
+					crate::plugins::Event::Focus { .. } | crate::plugins::Event::ZoomChanged { .. }
+				);
 			at += 1;
 			keep
 		});
+		s.plugin.zoomed = self.plugin_zoom;
+		s.note_zoom();
 		let focus = s.tab().map(|t| (t.focus, t.id));
 		s.plugin.focus = focus.map(|(pane, _)| pane);
 		if s.plugin.focus != self.plugin_focus

@@ -707,6 +707,20 @@ impl Node {
 		}
 	}
 
+	/// Every split's id and ratio, outermost first.
+	pub fn ratios(&self) -> Vec<(u64, f32)> {
+		fn walk(node: &Node, out: &mut Vec<(u64, f32)>) {
+			if let Node::Split(s) = node {
+				out.push((s.id, s.ratio));
+				walk(&s.a, out);
+				walk(&s.b, out);
+			}
+		}
+		let mut out = Vec::new();
+		walk(self, &mut out);
+		out
+	}
+
 	/// Sets split `split`'s ratio, clamped so every pane on both sides
 	/// keeps `floor` (the splits beneath give way, the nearest panes first
 	/// in proportion); false when there is no such split.

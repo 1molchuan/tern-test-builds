@@ -2090,6 +2090,26 @@ export type FloatMovedEvent = {
 	docked: Dir?,
 }
 
+--- Window only: `split_resized` payload: the user moved a split (dragged or double-clicked a divider, a resize
+--- chord, or Even out splits); one event per split that changed. `cx.layout` calls (`set_ratio`, `even`,
+--- `resize`) don't fire it.
+export type SplitResizedEvent = {
+	--- The tab id.
+	tab: number,
+	--- The split's id, as `cx.session:layout` gives it.
+	split: number,
+	--- Its first side's share now, as `cx.session:layout` gives it.
+	ratio: number,
+}
+
+--- Window only: `zoom_changed` payload: a tab's focused block began or stopped filling the tab, whatever did it.
+export type ZoomChangedEvent = {
+	--- The tab id.
+	tab: number,
+	--- Zoomed now.
+	zoomed: boolean,
+}
+
 --- Window only: `session_ended` payload: a session went away (closed here or elsewhere, `tern kill session`, or
 --- an `--end-on-success` block that exited 0). A shown one's window already shows the session it showed before.
 export type SessionEndedEvent = {
@@ -3158,9 +3178,10 @@ declare tern: {
 	--- Both deliver `locale(ev: LocaleEvent)` when their locale changes; window handlers also receive `cx`.
 	--- Window: `window_start(cx: WindowCx)` and `(ev, cx: WindowCx)`
 	--- for `focus`, `pane_created`, `pane_closed` (PaneLifecycleEvent), `tab_created`, `tab_closed` (TabEvent), `command_started`, `command_finished`, `cwd`,
-	--- `title`, `agent_finished`, `agent_state` (AgentStateEvent), `float_moved` (FloatMovedEvent), `session_ended`
-	--- (SessionEndedEvent), `budget` (BudgetEvent), `canvas_action(ev: CanvasAction, cx) -> boolean?` (truthy
-	--- consumes the owner's click), `canvas_resized` (CanvasResized; every owner handler runs),
+	--- `title`, `agent_finished`, `agent_state` (AgentStateEvent), `float_moved` (FloatMovedEvent), `split_resized`
+	--- (SplitResizedEvent), `zoom_changed` (ZoomChangedEvent), `session_ended` (SessionEndedEvent), `budget`
+	--- (BudgetEvent), `canvas_action(ev: CanvasAction, cx) -> boolean?` (truthy consumes the owner's click),
+	--- `canvas_resized` (CanvasResized; every owner handler runs),
 	--- `widget_action(ev: WidgetActionEvent, cx) -> boolean?` (truthy takes the click; none toasts),
 	--- `annotation(ev: AnnotationEvent, cx) -> boolean?` (one of this plugin's `cx.session:annotate` notes clicked,
 	--- hovered or left; truthy stops the plugin's later handlers),
