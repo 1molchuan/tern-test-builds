@@ -134,6 +134,7 @@ versions (`src/changelog.rs`).
 
 - **Agent activity in tabs**: side tabs and Rail can say under a tab's name what its agent reports doing while it works or waits on you (Settings › Appearance › Show agent activity in tabs)
 - Markdown files and notes automatically convert math delimiters while typing: `$$…$$` by default, with `$…$`, `\(…\)`, `\[…\]` and standalone display math opt-in under Settings › Files & Editor. Automatic conversion can be turned off there too.
+- Settings › Files & Editor chooses which math delimiters typed in notes and Markdown files become formulas: `$…$`, `\(…\)` and `\[…\]` beside `$$…$$`, standalone display blocks, or none
 
 ## 1.0.1
 
