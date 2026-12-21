@@ -103,6 +103,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - A window plugin's `tern.timer` started from a key, command, palette or link handler did not fire until something else happened in the window
+- Editor hover tooltips could appear behind a floating file card, hiding the documentation.
 
 ## 1.0.1
 
