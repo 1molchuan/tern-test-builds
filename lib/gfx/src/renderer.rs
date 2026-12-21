@@ -13,10 +13,9 @@
 //! rendered on planning threads add recorders of their own, submitted
 //! before it (after the one holding the levels below them). Each canvas's
 //! per-frame arrays go straight into its streams, so no frame records a
-//! copy for them. The GPU frame timer's start timestamp goes to the first
-//! fragment canvas in submission order; when it begins no pass (or none plans)
-//! the root canvas's first pass or the final drawable pass takes it, and the
-//! passes of the other fragment canvases then precede the timed span.
+//! copy for them. The GPU frame timer's start timestamp is a stamp-only pass
+//! submitted before every pass of the frame (fragment canvases' worker
+//! recorders included); the final drawable pass takes its end.
 
 #[cfg(wasm)]
 use std::rc::Rc;
@@ -53,7 +52,6 @@ use crate::{
 	limits,
 	scene::{BlendMode, FragmentId, GlyphSource, ImageId, ImageLease, ImageRetirement, Scene},
 	surface::Acquired,
-	timing::Stamp,
 };
 
 /// Internal render target format; drawables may use BGRA instead.
@@ -935,8 +933,6 @@ struct Drawn {
 	/// What the final pass clears the drawable to (premultiplied): the root
 	/// canvas's clear, or around a copied root canvas what surrounds it.
 	background:     PremulRgba,
-	/// No earlier pass took the frame's GPU start timestamp.
-	unstamped:      bool,
 	root:           Root,
 	/// The fragment canvases the final pass draws over the root canvas, in
 	/// paint order, which the root canvas left out ([`Rendered::pieces`]);
@@ -2753,8 +2749,6 @@ struct Frame<'a, 'g> {
 	/// Device px per logical px.
 	scale:    f32,
 	clear:    Rgba,
-	/// The frame's start timestamp, for the first fragment canvas.
-	stamp:    Option<&'a Stamp>,
 	/// This is a frame for a live surface rather than an offscreen render.
 	window:   bool,
 	/// Who composites the fragments the scene references at its top level.
@@ -2794,7 +2788,7 @@ fn plan_into(
 	gpu: &Gpu,
 	frame: Frame<'_, '_>,
 ) -> (Rendered, FragViews) {
-	let Frame { scene, glyphs, px, scale, clear, stamp, window, compose, encoding } = frame;
+	let Frame { scene, glyphs, px, scale, clear, window, compose, encoding } = frame;
 	let realized = fragments.realize_drawings(scene);
 	let scene = realized.as_deref().unwrap_or(scene);
 	let shared = shared_mut(sh);
@@ -2857,7 +2851,7 @@ fn plan_into(
 		&mut root as &mut dyn FnMut(&Shared),
 	));
 	let start = web_time::Instant::now();
-	let mut rendered = fragments.render(sh, gpu, &schedule, stamp, encoding, &mut caller);
+	let mut rendered = fragments.render(sh, gpu, &schedule, encoding, &mut caller);
 	let fragments_ms = ms_since(start);
 	fragments.finish_root(sh, &mut caller);
 	rendered.pieces = schedule.pieces().map(<[Piece]>::to_vec);
@@ -3856,7 +3850,8 @@ impl Renderer {
 	/// recorder holding no command reaches no GPU.
 	fn submit_work(gpu: &Gpu, drawn: &mut Drawn) {
 		crate::sense::discard(&mut drawn.senses);
-		if let Some(Work { rendered, commands }) = drawn.work.take() {
+		if let Some(Work { mut rendered, commands }) = drawn.work.take() {
+			rendered.lead = None;
 			rendered.submit(&gpu.device, commands, None);
 		}
 	}
@@ -3881,7 +3876,8 @@ impl Renderer {
 		#[cfg(any(windows, target_os = "linux"))]
 		if self.shows_ahead(gpu, surface) {
 			crate::sense::discard(&mut drawn.senses);
-			if let Some(Work { rendered, commands }) = drawn.work.take() {
+			if let Some(Work { mut rendered, commands }) = drawn.work.take() {
+				rendered.lead = None;
 				self.fragments.submit_ahead(&gpu.device, rendered, commands);
 			}
 			self.timings = self.root.timings;
@@ -3936,7 +3932,7 @@ impl Renderer {
 			// The present pass follows in a later submission: the frame's GPU
 			// time leaves out the wait between them.
 			if let Some(timer) = &mut self.gpu_timer {
-				timer.split(&mut commands, !drawn.unstamped);
+				timer.split(&mut commands);
 			}
 			self.fragments.submit_ahead(&gpu.device, rendered, commands);
 		}
@@ -4183,7 +4179,6 @@ impl Renderer {
 		h: u32,
 		scale: f32,
 		clear: Rgba,
-		stamp: Option<&Stamp>,
 	) -> (Rendered, FragViews) {
 		self.plan_window(gpu, Frame {
 			scene,
@@ -4192,7 +4187,6 @@ impl Renderer {
 			scale,
 			clear,
 			window: false,
-			stamp,
 			compose: Compose::Present,
 			encoding: Encoding::Here,
 		})
@@ -4227,10 +4221,6 @@ impl Renderer {
 		if let Some(timer) = &mut self.gpu_timer {
 			timer.select();
 		}
-		let stamp = self
-			.gpu_timer
-			.as_ref()
-			.and_then(crate::timing::GpuTimer::first_stamp);
 		#[cfg(native)]
 		let ready_epoch = self.sh.pipes.ready_epoch();
 		let (mut rendered, views) = self.plan_window(gpu, Frame {
@@ -4239,11 +4229,13 @@ impl Renderer {
 			px: placement.size,
 			scale,
 			clear,
-			stamp: stamp.as_ref(),
 			window: placement.opaque.is_some(),
 			compose,
 			encoding,
 		});
+		if let Some(timer) = &self.gpu_timer {
+			rendered.start_timing(timer, &gpu.device);
+		}
 		#[cfg(native)]
 		{
 			let skipped = self.root.bufs.skipped_pipelines || rendered.skipped_pipelines;
@@ -4330,6 +4322,7 @@ impl Renderer {
 			self.present_damage_base = None;
 			crate::sense::discard(&mut rendered.senses);
 			self.root.abandon_plan(self.sh.frame);
+			rendered.lead = None;
 			rendered.submit(&gpu.device, commands, None);
 			self.end_window_frame();
 			return;
@@ -4342,11 +4335,6 @@ impl Renderer {
 		t.plan_ms = (ms(start) - t.fragments_ms).max(0.0);
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("encode").entered();
-		// The start timestamp, unless a fragment canvas wrote it.
-		let mut writes = stamp
-			.as_ref()
-			.filter(|_| !rendered.stamped)
-			.map(Stamp::writes);
 		let own = if shown {
 			Recorded::default()
 		} else {
@@ -4361,7 +4349,7 @@ impl Renderer {
 				pipes.blit_over(&gpu.device, format, samples);
 			}
 			let env = Env { sh: &self.sh, frags: &views };
-			let own = self.root.encode(env, &mut commands, &mut writes);
+			let own = self.root.encode(env, &mut commands);
 			rendered.senses.extend(self.root.take_senses());
 			own
 		};
@@ -4383,14 +4371,12 @@ impl Renderer {
 			.flatten();
 		let passes = rendered.passes + own.passes;
 		let draws = rendered.draws + own.draws;
-		let unstamped = writes.is_some();
 		self.drawn = Some(Drawn {
 			senses: std::mem::take(&mut rendered.senses),
 			work: Some(Work { rendered, commands }),
 			version: self.frame_version,
 			placement,
 			background,
-			unstamped,
 			root: match blit_params {
 				Some(params) => Root::Blit((!blank).then_some(params)),
 				None => Root::Direct(views),
@@ -4508,10 +4494,7 @@ impl Renderer {
 			.as_ref()
 			.filter(|_| samples > 1)
 			.map(|m| &m.texture);
-		let stamp = self
-			.gpu_timer
-			.as_ref()
-			.and_then(|t| t.last_pass(drawn.unstamped));
+		let stamp = self.gpu_timer.as_ref().and_then(|t| t.last_pass());
 		let mut pass = commands.pass(&PassDesc {
 			resolve: msaa.map(|_| target),
 			// Under MSAA only the resolved drawable is kept.
@@ -4680,7 +4663,6 @@ impl Renderer {
 				scale,
 				clear,
 				window: false,
-				stamp: None,
 				compose: Compose::Canvas,
 				encoding: Encoding::Here,
 			});
@@ -4692,7 +4674,7 @@ impl Renderer {
 			return None;
 		}
 		let env = Env { sh: &self.sh, frags: &views };
-		let own = canvas.encode(env, &mut commands, &mut None);
+		let own = canvas.encode(env, &mut commands);
 		rendered.senses.extend(canvas.take_senses());
 		canvas.timings.passes = rendered.passes + own.passes;
 		canvas.timings.draws = rendered.draws + own.draws;
@@ -5088,6 +5070,72 @@ mod tests {
 			}
 		}
 		scope.end().expect("built-in raster pipelines");
+	}
+
+	#[test]
+	fn a_timed_frame_submits_its_start_pass_before_closed_fragment_recorders() {
+		use stencil_math::Size;
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		if !renderer.set_gpu_timing(&gpu, true) {
+			return;
+		}
+		let size = Size::new(40.0, 30.0);
+		let at = |i: usize| {
+			Rect::from_origin_size(
+				Vec2::new(4.0 + 46.0 * (i % 2) as f32, 4.0 + 34.0 * (i / 2) as f32),
+				size,
+			)
+		};
+		let mut root = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		for i in 0..4 {
+			let mut content = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+			for n in 0..1024 {
+				let color = if i == 0 {
+					Rgba::TRANSPARENT
+				} else {
+					Rgba::new((n % 40) as f32 / 40.0, ((n / 40) % 30) as f32 / 30.0, 0.5, 0.8)
+				};
+				let (x, y) = ((n % 40) as f32, ((n / 40) % 30) as f32);
+				content.fill(
+					Rect::from_origin_size(Vec2::new(x, y), Size::new(1.0, 1.0)),
+					Radii::ZERO,
+					&Paint::Solid(color),
+				);
+			}
+			let frag = Arc::new(Fragment {
+				id: FragmentId::next(),
+				version: 1,
+				size,
+				origin: Vec2::ZERO,
+				scene: content,
+			});
+			root.fragment(at(i), &frag);
+		}
+		renderer.draw_frame(
+			&gpu,
+			Placement { size: [96, 72], origin: None, format: Format::Rgba8, opaque: None },
+			&root,
+			&mut NoGlyphs,
+			1.0,
+			Rgba::BLACK,
+			Compose::Present,
+			Encoding::Here,
+		);
+		let mut drawn = renderer.drawn.take().expect("the frame was drawn");
+		{
+			let Work { rendered, .. } = drawn.work.as_ref().expect("the frame kept its work");
+			assert_eq!(rendered.planned.len(), 4, "all four fragments planned");
+			assert!(
+				rendered.lead.is_some(),
+				"the timer starts in a lead pass of its own, not in the first fragment recorder"
+			);
+			assert!(
+				!rendered.closed.is_empty(),
+				"the empty first canvas left later offloaded canvases recording closed passes"
+			);
+		}
+		renderer.submit_and_end(&gpu, &mut drawn);
 	}
 
 	#[test]

@@ -808,6 +808,9 @@ impl Shown {
 pub struct Rendered {
 	/// How to open a serial recorder after the last one was cut.
 	pub(super) encoding:          Encoding,
+	/// The pass starting the frame's GPU timer lap, submitted before every
+	/// other recorder ([`GpuTimer::start_pass`]).
+	pub(crate) lead:              Option<gpu::Commands>,
 	/// Recorders in submission order (children first): each level's worker
 	/// recorders after the caller's recorder for the levels below.
 	pub(crate) closed:            Vec<gpu::Commands>,
@@ -835,8 +838,6 @@ pub struct Rendered {
 	pub(crate) passes:            u32,
 	/// Instanced draws they issued.
 	pub(crate) draws:             u32,
-	/// The frame's start timestamp was written by one of them.
-	pub(crate) stamped:           bool,
 	/// A canvas could not write all of its frame streams.
 	pub(crate) upload_failed:     bool,
 	/// At least one fragment canvas skipped a shader still compiling in
@@ -882,6 +883,12 @@ impl Rendered {
 		self.views.take()
 	}
 
+	/// Records the frame's GPU timer start pass, submitted before all its
+	/// other recorders ([`GpuTimer::start_pass`]).
+	pub(crate) fn start_timing(&mut self, timer: &crate::timing::GpuTimer, device: &gpu::Device) {
+		self.lead = timer.start_pass(device, self.encoding);
+	}
+
 	/// Submits `commands`, the frame's last recorder (their open one
 	/// continued with the frame's own canvas, else that canvas's alone),
 	/// after these canvases', then presents `present`, the drawable its last
@@ -892,9 +899,9 @@ impl Rendered {
 		commands: gpu::Commands,
 		present: Option<gpu::Drawable>,
 	) {
-		let Self { closed, open, senses, .. } = self;
+		let Self { lead, closed, open, senses, .. } = self;
 		let _span = tracing::trace_span!("submit_passes", present = present.is_some()).entered();
-		device.submit(closed.into_iter().chain(open).chain([commands]), present);
+		device.submit(lead.into_iter().chain(closed).chain(open).chain([commands]), present);
 		#[cfg(native)]
 		if !senses.is_empty() {
 			crate::sense::read_back(device, senses);
@@ -972,11 +979,10 @@ pub fn bounds_reach(b: &Rect, origin: crate::Vec2, scale: f32, rect: [u32; 4]) -
 	!(x1 <= rx || y1 <= ry || x0 >= rx + rw || y0 >= ry + rh)
 }
 
-/// A canvas a planning worker rendered: its recorder, what it recorded (the
-/// render passes it began and draws it issued) and whether it wrote the
-/// start timestamp.
+/// A canvas a planning worker rendered: its recorder and what it recorded
+/// (the render passes it began and draws it issued).
 #[cfg(native)]
-pub(super) type Encoded = (Option<gpu::Commands>, Recorded, bool);
+pub(super) type Encoded = (Option<gpu::Commands>, Recorded);
 
 /// The canvases of the fragments frames draw, by [`FragmentId`]. Canvases a
 /// window frame did not draw stay, unplanned, within their [`Retention`]
@@ -1582,10 +1588,9 @@ impl FragCanvas {
 	}
 
 	/// Plans this canvas for its scheduled view, uploads and records it into
-	/// `commands` (the first pass it begins takes `stamp`, when still there),
-	/// and publishes the result for parents. The upload is skipped when the
-	/// plan encodes nothing. Returns what it recorded and, on native, saves
-	/// the time for the scheduler's next estimate.
+	/// `commands`, and publishes the result for parents. The upload is
+	/// skipped when the plan encodes nothing. Returns what it recorded and,
+	/// on native, saves the time for the scheduler's next estimate.
 	pub(super) fn render(
 		&mut self,
 		sh: &mut Access<'_>,
@@ -1594,7 +1599,6 @@ impl FragCanvas {
 		id: FragmentId,
 		recording: &Fragment,
 		(encoder, commands): (Encoding, &mut Option<gpu::Commands>),
-		stamp: &mut Option<gpu::Stamp<'_>>,
 	) -> Recorded {
 		#[cfg(native)]
 		let start = web_time::Instant::now();
@@ -1657,7 +1661,7 @@ impl FragCanvas {
 		}
 		let mut recorded = if encode {
 			let commands = commands.get_or_insert_with(|| encoder.commands(device));
-			canvas.encode(Env { sh, frags }, commands, stamp)
+			canvas.encode(Env { sh, frags }, commands)
 		} else {
 			Recorded::default()
 		};
@@ -1672,9 +1676,8 @@ impl FragCanvas {
 		recorded
 	}
 
-	/// [`Self::render`] into a recorder of its own; the first pass takes
-	/// `stamp`, if given. Returns the recorder, what it recorded and whether
-	/// `stamp` was written.
+	/// [`Self::render`] into a recorder of its own. Returns the recorder and
+	/// what it recorded.
 	#[cfg(native)]
 	pub(super) fn render_alone(
 		&mut self,
@@ -1684,14 +1687,10 @@ impl FragCanvas {
 		id: FragmentId,
 		recording: &Fragment,
 		encoding: Encoding,
-		stamp: Option<&Stamp>,
 	) -> Encoded {
 		let mut commands = None;
-		let mut writes = stamp.map(Stamp::writes);
-		let recorded =
-			self.render(sh, device, frags, id, recording, (encoding, &mut commands), &mut writes);
-		let stamped = stamp.is_some() && writes.is_none();
-		(commands, recorded, stamped)
+		let recorded = self.render(sh, device, frags, id, recording, (encoding, &mut commands));
+		(commands, recorded)
 	}
 }
 
