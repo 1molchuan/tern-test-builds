@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Plugins
+
+- A window plugin's `tern.timer` started from a key, command, palette or link handler did not fire until something else happened in the window
+
 ## 1.0.1
 
 ### Breaking Changes
