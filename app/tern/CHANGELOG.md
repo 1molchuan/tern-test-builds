@@ -112,6 +112,7 @@ versions (`src/changelog.rs`).
 - ACP chats could stop answering when an agent or its tools tried to read from or configure the pane's terminal
 - Claude Code chats show how much of the 5-hour and weekly limits is used, instead of 5h N/A and 7d N/A until a limit is nearly reached
 - With Settings › Agents › Fold thinking on, every step of an omp thought could show twice once the agent went on to a tool call
+- Searching omp's settings left the first letter you typed highlighted throughout on/off settings instead of the whole search
 
 #### Tabs
 
