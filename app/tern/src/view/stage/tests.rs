@@ -368,6 +368,7 @@ pub(in crate::view) fn asleep() -> Asleep {
 		loaded:           vec![newest],
 		snapshot:         42,
 		mirror_gen:       1,
+		rebuilt:          false,
 	};
 	let p = app.session.pane_mut(pane).expect("the pane");
 	p.term = None;
@@ -688,38 +689,88 @@ fn sleeping_draft_survives_eviction_and_a_failed_return_is_editable_again() {
 	assert!(composer::insert(&mut app, "second"));
 	assert!(composer::key(&mut app, &KeyPress::new(Key::Enter, Modifiers::default())));
 	assert!(composer::insert(&mut app, "draft"));
-	let meta = app
-		.session
-		.pane(pane)
-		.unwrap()
-		.hibernate_meta
-		.as_ref()
-		.unwrap();
-	let chunk = meta.loaded[0];
-	client.replay(wire::Reply::Hibernated {
-		pane:             crate::session::hosts::native(pane),
-		snapshot:         meta.snapshot,
-		title:            meta.title.clone(),
-		cwd:              meta.cwd.clone(),
-		cols:             meta.cols,
-		rows:             meta.rows,
-		omp_session_file: None,
-		keep_awake:       false,
-		header:           meta.header.clone(),
-		tail_screen:      meta.tail_screen.clone(),
-		tail_chunks:      archive.header.chunks.len() as u32,
-		loaded_chunks:    vec![chunk],
-		wake_error:       Some("offline".into()),
-		instance:         1,
-		history_lines:    0,
-	});
-	app.session.poll();
+	let snapshot = held(&app, pane).snapshot;
+	resend(&mut app, &client, pane, &archive, snapshot, Some("offline".into()));
 	app.render();
 	frame_at(&mut app, 33.33);
 	assert_eq!(draft(&app, pane), Some("résumé!\nsecond\ndraft"));
 	assert!(composer::insert(&mut app, "?"));
 	assert_eq!(draft(&app, pane), Some("résumé!\nsecond\ndraft?"));
 	assert!(!waking(&app, pane));
+}
+
+/// What the window keeps of sleeping pane `pane`.
+fn held(app: &Tern, pane: u64) -> &HibernatedMeta {
+	let pane = app.session.pane(pane).expect("the pane");
+	pane.hibernate_meta.as_ref().expect("it sleeps")
+}
+
+/// Its daemon shows sleeping pane `pane` as the window already holds it, as
+/// archive `snapshot`.
+fn resend(
+	app: &mut Tern,
+	client: &Client,
+	pane: u64,
+	archive: &stencil_term::FrozenSurfaceArchive,
+	snapshot: u64,
+	wake_error: Option<String>,
+) {
+	let meta = held(app, pane);
+	client.replay(wire::Reply::Hibernated {
+		pane: crate::session::hosts::native(pane),
+		snapshot,
+		title: meta.title.clone(),
+		cwd: meta.cwd.clone(),
+		cols: meta.cols,
+		rows: meta.rows,
+		omp_session_file: None,
+		keep_awake: false,
+		header: meta.header.clone(),
+		tail_screen: meta.tail_screen.clone(),
+		tail_chunks: archive.header.chunks.len() as u32,
+		loaded_chunks: meta.loaded.clone(),
+		wake_error,
+		instance: 1,
+		history_lines: 0,
+	});
+	app.session.poll();
+}
+
+/// Back in sight, a sleeping pane is rebuilt from what the window kept; its
+/// daemon then answers the sync that eviction asked for. The same archive
+/// leaves the mounted transcript alone, another one replaces it.
+#[test]
+fn a_returning_hibernated_pane_is_rebuilt_once_for_the_same_archive() {
+	let Asleep { mut app, pane, client, archive, .. } = asleep();
+	let transcript = |app: &Tern| {
+		app.ui
+			.query_all(".sf-main > [data-id]")
+			.expect("a valid selector")
+	};
+	app.session.select_tab(1);
+	app.render();
+	frame_at(&mut app, 16.66);
+	app.session.select_tab(0);
+	app.render();
+	frame_at(&mut app, 25.0);
+	deliver(&mut app);
+	let mounted = transcript(&app);
+	assert!(!mounted.is_empty(), "back in sight, its transcript is mounted");
+
+	let snapshot = held(&app, pane).snapshot;
+	resend(&mut app, &client, pane, &archive, snapshot, None);
+	app.render();
+	frame_at(&mut app, 33.33);
+	deliver(&mut app);
+	assert_eq!(transcript(&app), mounted, "the same archive keeps its elements");
+
+	resend(&mut app, &client, pane, &archive, snapshot + 1, None);
+	app.render();
+	frame_at(&mut app, 41.66);
+	deliver(&mut app);
+	let replaced = transcript(&app);
+	assert!(!replaced.is_empty(), "the new archive's transcript is mounted");
+	assert!(replaced.iter().all(|el| !mounted.contains(el)), "another archive replaces them");
 }
 
 /// The replacement's first screen confirms an atomic restart.
