@@ -83,6 +83,9 @@ versions (`src/changelog.rs`).
 - Tern no longer reopens an empty first window beside your other windows at launch after its last block closed
 - Thai and Lao words with SARA AM (ำ, ຳ) in terminal output no longer clip the vowel or swallow the spaces after it
 - Long file names in a pull request’s Files changed tab now shorten instead of covering the review controls in narrow GitHub blocks
+- Diffs in pull requests, chats and Markdown now color code by the file's language, and line numbers past 999 no longer wrap onto a second line
+- Side by side, diffs in pull requests, chats and Markdown numbered unchanged lines on the left with the new file's line numbers instead of the old one's
+- In translucent windows, scrolled code no longer shows through the bar over a pull request's changed files or the header over an Actions job's log
 - Tern no longer crashes when a pull request's Conversation tab shows two mentions from the same second, or its Checks tab lists a workflow's job more than once
 - Parked pane cards no longer overlap the widget bar at the bottom of the window
 - The auto-hidden sidebar no longer covers the bottom widget bar or opens when you point at its left edge

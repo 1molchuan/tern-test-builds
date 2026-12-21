@@ -489,6 +489,8 @@ struct Patch;
 /// What a [`Patch`] draws.
 #[derive(Clone, Copy)]
 struct PatchProps<'a> {
+	/// The file's path, whose language colors the lines.
+	path:  &'a str,
 	/// The file's hunks.
 	hunks: &'a str,
 	/// Their hash: a new one draws them again.
@@ -510,7 +512,7 @@ impl RetainedComponent for Patch {
 
 	fn mount(doc: &mut Document, parent: NodeId, props: PatchProps<'_>) -> (NodeId, PatchState) {
 		let handle = MarkdownView::default()
-			.source(fence(props.hunks))
+			.source(parts::diff_fence(props.path, props.hunks))
 			.mount(doc, parent);
 		doc.add_class(handle.root, "ghf-patch");
 		let root = handle.root;
@@ -520,23 +522,11 @@ impl RetainedComponent for Patch {
 	fn patch(doc: &mut Document, _: NodeId, state: &mut PatchState, props: PatchProps<'_>) {
 		if state.sum != props.sum {
 			state.sum = props.sum;
-			state.handle.set_source(doc, &fence(props.hunks));
+			state
+				.handle
+				.set_source(doc, &parts::diff_fence(props.path, props.hunks));
 		}
 	}
-}
-
-/// `hunks` as a Markdown diff fence, its backticks outnumbering any run in
-/// the diff so no line of it closes the fence.
-fn fence(hunks: &str) -> String {
-	let mut longest = 0;
-	let mut run = 0;
-	for b in hunks.bytes() {
-		run = if b == b'`' { run + 1 } else { 0 };
-		longest = longest.max(run);
-	}
-	let ticks = "`".repeat((longest + 1).max(3));
-	let end = if hunks.ends_with('\n') { "" } else { "\n" };
-	format!("{ticks}diff\n{hunks}{end}{ticks}\n")
 }
 
 /// A file's section as the tab draws it.
@@ -932,6 +922,7 @@ pub(super) fn sync(app: &mut Tern, id: u64, host: NodeId, repo: &Repo, pull: &mo
 								}
 								if let (Show::Open, Body::Hunks(p)) = (s.show, s.body) {
 									<Patch props={PatchProps {
+										path: &s.path,
 										hunks: patch_text(text, parsed.as_ref().map(|(_, parts, _)| &parts[p])),
 										sum: parsed.as_ref().map_or(0, |(_, parts, _)| parts[p].sum),
 									}}/>

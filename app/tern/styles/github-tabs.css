@@ -365,6 +365,8 @@
 	.ghf {
 		--ghf-bar: 44px;
 		--ghf-top: calc(var(--gh-sticky, 0px) + var(--ghf-bar));
+		/* the pane's surface without a glass window's alpha: what sticks hides the rows passing under it */
+		--ghf-solid: rgb(from var(--bg-3) r g b/100%);
 		padding: 0 16px 32px;
 	}
 	.ghf-bar {
@@ -377,7 +379,7 @@
 		height: var(--ghf-bar);
 		margin: 0 -16px;
 		padding: 0 12px 0 8px;
-		background: var(--bg-3);
+		background: var(--ghf-solid);
 		box-shadow: inset 0 -1px 0 var(--l1);
 	}
 	.ghf-tree-b {
@@ -629,6 +631,25 @@
 		flex-direction: column;
 		gap: 12px;
 	}
+	/* a stuck header's round corners: the surface outside them over the rows passing under, and the card's
+	   edge around them. It starts on the first card's own corners */
+	.ghf-files::before {
+		content: '';
+		position: sticky;
+		top: var(--ghf-top);
+		z-index: 2;
+		flex: none;
+		height: 12px;
+		margin-bottom: -24px;
+		background:
+			radial-gradient(circle at 12px 12px, transparent 11px, var(--l2) 11px 12px, transparent 12px) 0 0 /
+				12px 12px no-repeat,
+			radial-gradient(circle at 0 12px, transparent 11px, var(--l2) 11px 12px, transparent 12px) 100% 0 /
+				12px 12px no-repeat,
+			radial-gradient(circle at 12px 12px, transparent 11px, var(--ghf-solid) 11px) 0 0 / 12px 12px no-repeat,
+			radial-gradient(circle at 0 12px, transparent 11px, var(--ghf-solid) 11px) 100% 0 / 12px 12px no-repeat;
+		pointer-events: none;
+	}
 	.ghf-file {
 		position: relative;
 		border-radius: var(--r-card);
@@ -865,7 +886,7 @@
 			padding: 4px;
 			border-radius: var(--r-card);
 			border: 1px solid var(--l2);
-			background: var(--bg-3);
+			background: var(--ghf-solid);
 			box-shadow: var(--card-shadow);
 		}
 		.ghf-viewed-n {

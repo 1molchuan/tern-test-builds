@@ -754,8 +754,9 @@
 	/* the number and sign are gutter: a copied selection holds only the code */
 	.md-dn {
 		flex: none;
-		width: 4ch;
+		width: calc((var(--md-dn, 3) + 1) * 1ch);
 		padding-right: 1ch;
+		white-space: nowrap;
 		text-align: right;
 		color: var(--t4);
 		user-select: none;
