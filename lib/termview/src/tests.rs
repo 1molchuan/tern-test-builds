@@ -1663,6 +1663,19 @@ impl Strip {
 		self.doc.handle_input(preedit);
 	}
 
+	/// The find's current match is what the second row shows in `cols`, none
+	/// of it when that is empty.
+	fn find(&mut self, cols: std::ops::Range<u16>) {
+		let screen = self.term.screen_mut();
+		screen.set_marker(None);
+		let runs = screen.runs(1);
+		let text: String = cols.clone().map(|col| cell_text(&runs, col).0).collect();
+		let marker = (!cols.is_empty()).then(|| stencil_term::Marker::text(&text, 1));
+		screen.set_marker(marker.and_then(Result::ok));
+		let hit = (!cols.is_empty()).then_some((1, cols.start, cols.end - cols.start));
+		self.grid.set_hit(&mut self.doc, &mut self.term, hit);
+	}
+
 	/// Where the second row shows ink (light) and where paper (dark), by
 	/// device pixel; `None` between the two. In the cells `inverse` it is the
 	/// other way round, and `None` along their edges.
@@ -1774,5 +1787,24 @@ fn a_covering_cursor_shows_the_ink_of_the_word_under_it() {
 			assert!(!differ(&plain, &shapes), "{word} at {scale}: composed");
 			strip.compose("");
 		}
+	}
+}
+
+#[test]
+fn the_current_match_darkens_a_word_on_its_plate_only() {
+	let Some(mut strip) = Strip::new(2.0) else {
+		return;
+	};
+	for word in WORDS {
+		let cols = strip.print(word);
+		let plain = strip.shapes(0..0);
+		for from in 0..cols {
+			for to in from + 1..=cols {
+				strip.find(from..to);
+				let shapes = strip.shapes(from..to);
+				assert!(!differ(&plain, &shapes), "{word}: matched from {from} to {to}");
+			}
+		}
+		strip.find(0..0);
 	}
 }

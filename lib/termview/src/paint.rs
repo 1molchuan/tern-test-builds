@@ -974,6 +974,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 			// The find's current match is a solid yellow plate: its text
 			// reads in dark ink in both themes, as Apple's find indicator.
 			// (Marks split runs at a match's edges, so a run is in or out.)
+			let own = fg;
 			if hit.is_some_and(|(hr, c, n)| {
 				usize::from(hr) == r && run.col >= c && run.col + run.cols <= c + n
 			}) {
@@ -988,7 +989,23 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 					stroke.sprite.draw(cx, rect, scale, fg);
 				}
 				shaped.place(cx.fonts, (from, baseline), mask, snapping, scale);
-				cx.scene.glyphs(&shaped.glyphs, &gfx::Paint::Solid(fg));
+				let found = hit.filter(|h| usize::from(h.0) == r && run.text.contains(joins));
+				if let Some((_, col, cols)) = found {
+					// Letters that join may lie across the match's edges: dark on
+					// its plate only.
+					let x = |col: u16| snap(ox + f32::from(col) * m.w);
+					let end = runs.last().map_or_default(|last| last.col + last.cols);
+					let edges = [ox - m.w, x(col), x(col + cols), x(end + 1)];
+					for (i, ink) in [own, Rgba::from(HIT_INK), own].into_iter().enumerate() {
+						let w = edges[i + 1] - edges[i];
+						let part = gfx::Rect::new(edges[i], top - m.h, w, m.h * 3.0);
+						cx.scene.push_clip(part, gfx::Radii::ZERO);
+						cx.scene.glyphs(&shaped.glyphs, &gfx::Paint::Solid(ink));
+						cx.scene.pop_clip();
+					}
+				} else {
+					cx.scene.glyphs(&shaped.glyphs, &gfx::Paint::Solid(fg));
+				}
 			}
 			let strike = look.attrs.contains(Attrs::STRIKE);
 			if look.underline == Underline::None && !strike {
