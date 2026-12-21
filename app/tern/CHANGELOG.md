@@ -17,8 +17,7 @@ versions (`src/changelog.rs`).
 
 #### Plugins
 
-- Test your own plugin without a window: `tern plugin test DIR` runs the scenarios in the package's `tests` folder against it, its data kept apart from yours
-- The `plugins load DIR` scenario command loads a package into `tern shot` and `tern serve`, and `tern shot --prelude FILE` plays a scenario before each one
+- **Plugin tests**: `tern plugin test DIR` runs the scenarios in a package's `tests` folder headless against it, its data kept apart from yours; a scenario can also `plugins load DIR` itself, and `tern shot --prelude FILE` plays one before each scenario
 
 ## 1.0.1
 

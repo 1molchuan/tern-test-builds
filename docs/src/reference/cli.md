@@ -306,7 +306,7 @@ settings.
 ```sh
 tern plugin test .                      # every .txt in ./tests
 tern plugin test . tests/counter.txt    # one scenario
-tern plugin test . --out shots
+tern plugin test . --out ../shots
 ```
 
 Runs [scenarios](../scripts/index.md) against the package in `DIR` without a
@@ -323,8 +323,10 @@ plugins expect "Count: 0"
 shot counter
 ```
 
-Shots go to `--out DIR`, else `DIR/tests/shots`, in a directory per
-scenario. The plugin's `TERN_PLUGIN_DATA` is a directory of the run's own.
+Shots go to `--out DIR`, in a directory per scenario; without it, to a new
+temporary directory that each scenario's line of output names. Keep `--out`
+outside the package: a window that [links](#tern-plugin-link) it reloads the
+plugin whenever a file in its directory changes. The plugin's `TERN_PLUGIN_DATA` is a directory of the run's own.
 It doesn't touch the plugins folder or the daemon, and `--json` changes
 nothing.
 

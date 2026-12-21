@@ -128,8 +128,16 @@ fn plugin_test_runs_the_scenarios_in_a_package_s_tests_directory() {
 		String::from_utf8_lossy(&passed.stdout),
 		String::from_utf8_lossy(&passed.stderr)
 	);
-	let shot = tests.join("shots/counter/counter.png");
-	assert!(shot.is_file(), "the scenario's shot: {}", shot.display());
+	let said = String::from_utf8_lossy(&passed.stdout);
+	let shots = said
+		.split_whitespace()
+		.map(Path::new)
+		.find(|word| word.ends_with("counter") && word.is_dir())
+		.unwrap_or_else(|| panic!("the directory the shots went to: {said}"));
+	assert!(shots.join("counter.png").is_file(), "the scenario's shot in {}", shots.display());
+	assert!(!shots.starts_with(&package), "shots outside the watched package: {}", shots.display());
+	assert!(!tests.join("shots").exists(), "nothing written into the package");
+	std::fs::remove_dir_all(shots.parent().expect("the run's directory")).expect("cleanup");
 }
 
 #[test]
