@@ -227,15 +227,23 @@ impl Views {
 	/// nothing but `<img>` tags.
 	fn markup(&mut self, ui: &mut Document, node: &MdNode) -> Option<NodeView> {
 		let text = node.text_content();
-		let parsed = stencil_markdown::parse(&text, &Options::default());
-		if !images_only(&parsed) {
-			return None;
-		}
+		let parsed = pictures(&text)?;
 		let (dom, images) = self.build(ui, &parsed, false, false)?;
 		let what = Shown::Html(text.into());
 		self.drawn.borrow_mut().insert(dom, Drawn { what, images });
 		Some(NodeView { dom, content_dom: None })
 	}
+}
+
+/// `text` parsed, when it is nothing but `<img>` tags. Text that does not
+/// open with one is turned down before the parse.
+fn pictures(text: &str) -> Option<Parsed<'_>> {
+	let head = text.trim_ascii_start().as_bytes().get(..4)?;
+	if !head.eq_ignore_ascii_case(b"<img") {
+		return None;
+	}
+	let parsed = stencil_markdown::parse(text, &Options::default());
+	images_only(&parsed).then_some(parsed)
 }
 
 /// Whether `parsed` is one paragraph of `<img>` tags and nothing else
@@ -300,6 +308,10 @@ impl NodeViews for Views {
 			},
 			_ => false,
 		}
+	}
+
+	fn claims(&mut self, node: &MdNode) -> bool {
+		self.reading && is_picture(node)
 	}
 
 	fn destroy(&mut self, _ui: &mut Document, dom: NodeId) {
@@ -507,37 +519,8 @@ fn redraw_figures(ui: &mut Document, live: &mut Live) {
 fn is_picture(node: &MdNode) -> bool {
 	match node.kind() {
 		NodeType::Image => true,
-		NodeType::HtmlBlock => {
-			images_only(&stencil_markdown::parse(&node.text_content(), &Options::default()))
-		},
+		NodeType::HtmlBlock => pictures(&node.text_content()).is_some(),
 		_ => false,
-	}
-}
-
-/// Draws the HTML blocks of pictures the editor kept as the plain blocks
-/// they were (a replaced text turned one into `<img>` tags: it reuses a
-/// plain block's element, which no view was asked about).
-fn redraw_new_pictures(ui: &mut Document, live: &mut Live) {
-	if live.editing {
-		return;
-	}
-	let mut at = Vec::new();
-	live.editor.state().doc.descendants(&mut |node, pos, _, _| {
-		if node.kind() == NodeType::HtmlBlock && is_picture(node) {
-			at.push(pos);
-		}
-		true
-	});
-	let mut views = live.views();
-	for pos in at {
-		let drawn = live
-			.editor
-			.view()
-			.node_dom(pos)
-			.is_some_and(|dom| live.drawn.borrow().contains_key(&dom));
-		if !drawn {
-			live.editor.view_mut().redraw(ui, pos, &mut views);
-		}
 	}
 }
 
@@ -881,7 +864,6 @@ fn replace(ui: &mut Document, live: &mut Live, text: &str, sel: Option<(usize, u
 	// An outside change reports no text change; the selection is redrawn.
 	live.editor.take_events();
 	text.clone_into(&mut live.before);
-	redraw_new_pictures(ui, live);
 }
 
 /// The one edit turning `old` into `new`: the bytes between their common
