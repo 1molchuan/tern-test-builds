@@ -36,8 +36,8 @@ name: Tern
 # `vmon-*/from=stencil-ci`: tools/ci/vmon/stencil_ci_template.py, which
 # bakes the toolchains, SDKs, Docker images and a checkout at the workspace
 # path with every vmon leg's target/ pre-built, hence `clean: false`);
-# linux-arm64 and the macOS jobs run on GitHub's runners, which have the
-# arm64 and macOS hosts vmon lacks. vmon legs get vmon-large (8 vCPU, 16 GiB):
+# the macOS jobs run on GitHub's runners, which have the hosts vmon lacks.
+# The build legs run on vmon-large (8 vCPU, 16 GiB):
 # a release's ten legs together already saturate the cluster in the `tern`
 # link's ThinLTO, so 16-vCPU legs ran no faster, and at 32 GiB each the
 # ten overcommit the host's memory (one leg's VM was lost three times).
@@ -160,12 +160,7 @@ jobs:
               if [[ $main_push == false ]]; then
                  targets+=(macos-x86_64 windows-arm64 linux-musl-x86_64 linux-musl-arm64 linux-arm64 android-arm64 android-x86_64)
               fi
-              matrix=$(python3 -c '
-              import json, sys
-              print(json.dumps({"include": [
-                 {"target": t, "os": "ubuntu-22.04-arm" if t == "linux-arm64" else "vmon-large/from=stencil-ci"}
-                 for t in sys.argv[1:]
-              ]}))' "${targets[@]}")
+              matrix=$(python3 -c 'import json, sys; print(json.dumps({"target": sys.argv[1:]}))' "${targets[@]}")
               {
                  echo "signing=$signing"
                  echo "ci=$ci"
@@ -323,9 +318,9 @@ jobs:
       strategy:
          fail-fast: false
          matrix: ${{ fromJSON(needs.version.outputs.build_matrix) }}
-      runs-on: ${{ matrix.os }}
+      runs-on: vmon-large/from=stencil-ci
       steps:
-         # On vmon, over stencil-ci's pre-built checkout, keeping its target/.
+         # Over stencil-ci's pre-built checkout, keeping its target/.
          - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
            with: *warm-checkout
 
@@ -340,17 +335,15 @@ jobs:
            run: echo /usr/lib/llvm-20/bin >>"$GITHUB_PATH"
 
          # The pinned nightly, components and targets of rust-toolchain.toml
-         # (glibc legs install it inside their container).
+         # (linux-x86_64 installs it inside its container).
          - name: Install Rust
-           if: ${{ !startsWith(matrix.target, 'linux-') || startsWith(matrix.target, 'linux-musl-') }}
+           if: matrix.target != 'linux-x86_64'
            run: rustup toolchain install
 
-         # vmon legs start from stencil-ci's pre-built target/ (every vmon
-         # leg's, glibc legs' container one in target/almalinux), which
+         # The legs start from stencil-ci's pre-built target/ (every leg's,
+         # linux-x86_64's container one in target/almalinux), which
          # .cargo/config.toml's checksum freshness reuses: a build recompiles
-         # only the crates changed since the template's commit. linux-arm64
-         # builds from scratch: main never builds it, and GitHub gives a tag
-         # no other tag's cache.
+         # only the crates changed since the template's commit.
 
          # The Developer ID identity (PKCS #12) and the App Store Connect API
          # key as files; package-tern.sh signs, notarizes and staples with
@@ -512,6 +505,7 @@ jobs:
                - { leg: sway-vulkan, target: linux-x86_64, os: ubuntu-latest, display: sway, api: vulkan }
                - { leg: sway-gl, target: linux-x86_64, os: ubuntu-latest, display: sway, api: gl }
                - { leg: x11-vulkan, target: linux-x86_64, os: ubuntu-latest, display: x11, api: vulkan }
+               - { leg: weston-vulkan-arm64, target: linux-arm64, os: ubuntu-22.04-arm, display: weston, api: vulkan }
                - { leg: windows-warp, target: windows-x86_64, os: windows-latest, api: d3d11, gpu: cpu, adapter: 'Microsoft Basic Render Driver.*Direct3D 11' }
                - { leg: macos-metal, target: macos-arm64, os: macos-26, api: metal, adapter: '\(Metal[),]' }
       runs-on: ${{ matrix.os }}
