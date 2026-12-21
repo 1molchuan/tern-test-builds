@@ -13,6 +13,13 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### macOS
+
+- Thicken text skipped code and diffs in GitHub conversations, Actions logs, diffs in agent chats and code in notebooks' Markdown cells
+- Code blocks in rendered Markdown files now follow Settings › Files & Editor › Editor text thickness, even with Thicken text off
+
 ## 1.0.2
 
 ### Breaking Changes
