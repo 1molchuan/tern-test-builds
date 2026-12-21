@@ -15094,7 +15094,7 @@ zh-Hans = "绑定 {n}"
 zh-Hant = "繫結 {n}"
 
 [cli.plugins_window.command_block]
-en = "block must name one of this plugin's blocks as \"{plugin}.<block>\", not {value}"
+en = "block must be \"git\", \"file\" or one of this plugin's blocks as \"{plugin}.<block>\", not {value}"
 
 [cli.plugins_window.command]
 en = "command {what}"

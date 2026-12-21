@@ -143,7 +143,7 @@ Adds a palette row and the action `plugin.<plugin>.<id>`, which key binds
 | `description` | no | Hint under the command in Settings › Keyboard |
 | `icon` | no | A Tern icon name; unknown or absent shows `puzzle` |
 | `group` | no | Group in the palette and Settings › Keyboard (default: the plugin's localized `name`) |
-| `block` | no | One of this plugin's blocks as `<plugin>.<block>`. The command and its keys apply only while that block has focus and no text field in it has the caret. Elsewhere the palette hides the command without calling `available`. |
+| `block` | no | One of this plugin's blocks as `<plugin>.<block>`, or a built-in one: `git` or `file`. The command and its keys apply only while that block has focus and no text field in it has the caret (a file's editor is not one). Elsewhere the palette hides the command without calling `available`. In a built-in block, default `keys` need `cmd` and are left out when Tern binds them. |
 | `keys` | no | Default chords, each bound to the action as `tern.bind` would (`"cmd+shift+h"`, sequences `"ctrl+a>c"`) |
 | `available` | no | Called each time the palette lists rows; a falsy result hides the row. 4 ms budget, hook `available plugin.<plugin>.<id>`; an error hides the row |
 | `run` | yes | Runs the command, hook `command <id>`, 50 ms |

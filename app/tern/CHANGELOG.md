@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- Plugin commands can belong to git and file blocks too: their keys work only there and can be changed in Settings › Keyboard
+
 ## 1.0.2
 
 ### Breaking Changes

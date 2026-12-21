@@ -1423,6 +1423,12 @@ fn layer(rows: impl Iterator<Item = (Vec<Shortcut>, Action)>) -> Layer {
 	layer
 }
 
+/// Whether `block`, the scope of a plugin command, names a built-in pane
+/// kind. Plugin blocks always hold a `.` (`<plugin>.<block>`).
+pub fn native_scope(block: &str) -> bool {
+	matches!(block, "git" | "file")
+}
+
 fn scoped_action(plugin: &PluginKeys, action: &Action) -> bool {
 	matches!(action, Action::Plugin(name) if plugin.scopes.contains_key(name.as_ref()))
 }
@@ -1444,9 +1450,7 @@ fn plugin_binding(
 
 fn scoped_layer(keyboard: Keyboard, map: &Keymap, plugin: &PluginKeys) -> Layer {
 	layer(plugin.binds.iter().filter_map(|(spelled, name)| {
-		if !plugin.scopes.contains_key(name) {
-			return None;
-		}
+		let scope = plugin.scopes.get(name)?;
 		let (keys, action) = plugin_binding(keyboard, spelled, name)?;
 		if keys.len() > 1 {
 			tracing::warn!(
@@ -1463,6 +1467,29 @@ fn scoped_layer(keyboard: Keyboard, map: &Keymap, plugin: &PluginKeys) -> Layer 
 				"scoped plugin bind left out: it starts a bound sequence"
 			);
 			return None;
+		}
+		if native_scope(scope) {
+			// The pane's own single keys and typing never reach the keymap,
+			// so a default without ⌘ could take them.
+			if !keys.iter().all(|chord| chord.mods.primary) {
+				tracing::warn!(
+					keys = spelled,
+					action = name,
+					"scoped plugin bind left out: a key in a built-in pane needs cmd"
+				);
+				return None;
+			}
+			let taken = map.binds().iter().any(|(below, actions)| {
+				actions.iter().any(|a| !matches!(a, Action::Plugin(_))) && takes(&keys, true, below)
+			});
+			if taken {
+				tracing::warn!(
+					keys = spelled,
+					action = name,
+					"scoped plugin bind left out: the preset binds these keys"
+				);
+				return None;
+			}
 		}
 		Some((keys, action))
 	}))
@@ -2694,6 +2721,45 @@ mod tests {
 		let n = keys("n");
 		assert!(!defaults.get(&n).is_empty());
 		assert_eq!(map.get(&n).split_first(), Some((&action, defaults.get(&n))));
+	}
+
+	#[test]
+	fn a_plugin_default_in_a_built_in_block_never_takes_terns_keys() {
+		let name = "plugin.probe.next";
+		let action = Action::Plugin(name.into());
+		let settings = Settings::default();
+		let plain = Keymap::on(Keyboard::Apple, &settings, &PluginKeys::default()).0;
+		for scope in ["git", "file"] {
+			let mut plugin = PluginKeys::default();
+			plugin.actions.insert(name.into());
+			plugin.scopes.insert(name.into(), scope.into());
+			for chord in [
+				"j",
+				"n",
+				"alt+j",
+				"ctrl+k",
+				"cmd+a",
+				"cmd+c",
+				"cmd+v",
+				"cmd+x",
+				"cmd+z",
+				"cmd+s",
+				"cmd+f",
+				"cmd+left",
+				"cmd+backspace",
+			] {
+				plugin.binds = vec![(chord.into(), name.into())];
+				let map = Keymap::on(Keyboard::Apple, &settings, &plugin).0;
+				assert_eq!(map.get(&keys(chord)), plain.get(&keys(chord)), "{scope}: {chord}");
+			}
+			plugin.binds = vec![("cmd+alt+shift+j".into(), name.into())];
+			let map = Keymap::on(Keyboard::Apple, &settings, &plugin).0;
+			assert_eq!(map.get(&keys("cmd+alt+shift+j")), std::slice::from_ref(&action));
+
+			let recorded = user(&[("n", one(name))]);
+			let map = Keymap::on(Keyboard::Apple, &recorded, &plugin).0;
+			assert_eq!(map.get(&keys("n")).first(), Some(&action), "the user's choice wins");
+		}
 	}
 
 	#[test]

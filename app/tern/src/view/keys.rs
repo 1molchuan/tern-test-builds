@@ -1667,7 +1667,7 @@ fn digit(press: &KeyPress) -> bool {
 
 /// Whether `node` is a text field (a terminal's or a screen's input is not
 /// one here).
-pub(super) fn is_field(app: &Tern, node: NodeId) -> bool {
+pub fn is_field(app: &Tern, node: NodeId) -> bool {
 	is_field_in(&app.ui, node)
 }
 
