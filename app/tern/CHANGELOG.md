@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Antigravity subagents showed as cancelled when the main agent closed them after they finished, and as done when a cancelled turn stopped them first
+
 ## 1.0.1
 
 ### Breaking Changes
