@@ -432,6 +432,7 @@ impl Registry {
 	/// which makes it the carrier. Another takes over once the carrier
 	/// closed, the first open one other than the quick terminal; a process
 	/// no window of which ever carried them (a headless run) has no heir.
+	#[cfg(desktop)]
 	fn inherits(&mut self, slot: u64, carries: bool) -> bool {
 		if carries {
 			self.carrier.get_or_insert(slot);
@@ -1665,6 +1666,7 @@ mod tests {
 		assert_eq!(lowest_free(&taken(&["", "3"])), "2");
 	}
 
+	#[cfg(desktop)]
 	#[test]
 	fn the_account_and_the_updater_pass_to_the_first_window_left_open() {
 		let mut r = Registry::default();
