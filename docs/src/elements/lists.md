@@ -1569,7 +1569,9 @@ pane scrolls it into view once per move (wheel scrolling stays free). Without
 
 Group headers and placeholder rows send nothing. Keys are yours: handle them in `key`.
 
-The picker won't repeat the same `range` while it waits for you to fill it.
+The picker suppresses repeats of its most recent `range` request while that
+span is still missing rows. If it asks for A, then B, it can ask for A again
+before you've filled either one.
 Once you supply all the requested rows, you can drop them as the window moves.
 Scrolling back to those missing rows requests them again.
 

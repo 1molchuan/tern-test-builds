@@ -10725,6 +10725,36 @@ fn a_windowed_picker_asks_again_after_a_filled_span_leaves_the_window() {
 }
 
 #[test]
+fn shrinking_a_windowed_picker_retires_a_request_past_its_new_end() {
+	let mut pane = Pane::new();
+	let home = windowed_picker(0, 50, 5000, "s0");
+	let (list, _) = open_picker(&mut pane, home.clone());
+	let end = pane.app.ui.scroll_size(list).h;
+	let tail = |pane: &mut Pane| {
+		pane
+			.app
+			.ui
+			.scroll_to(list, 0.0, end, ScrollBehavior::Instant);
+		pane.sync();
+		ranges(pane)
+	};
+	let asked = tail(&mut pane);
+	assert!(matches!(asked.as_slice(), [(_, 5000)]));
+	// The filter cuts off the unanswered tail. Clearing it restores the
+	// original size without asking for any rows in between.
+	pane.frame(json!([["set", "pk", windowed_picker(0, 50, 50, "s0")]]));
+	pane.sync();
+	pane
+		.app
+		.ui
+		.scroll_to(list, 0.0, 0.0, ScrollBehavior::Instant);
+	pane.frame(json!([["set", "pk", home]]));
+	pane.sync();
+	assert!(ranges(&mut pane).is_empty());
+	assert_eq!(tail(&mut pane), asked);
+}
+
+#[test]
 fn a_windowed_picker_moving_its_window_is_no_new_row_set() {
 	let mut pane = Pane::new();
 	let (list, rows) = open_picker(&mut pane, windowed_picker(0, 50, 5000, "s0"));
