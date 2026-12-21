@@ -3303,12 +3303,13 @@ fn draw(ui: &mut Document, flow: NodeId, caret: NodeId, d: &Drawn) {
 	let mut start = 0;
 	let mut gutter_pending = lined;
 	for piece in &d.pieces {
+		// A replacement starts on this line even when its hidden text precedes the caret.
+		if gutter_pending {
+			gutter_pending = false;
+			draw_gutter(ui, flow, d, line, start);
+		}
 		match piece {
 			Piece::Caret => {
-				if gutter_pending {
-					gutter_pending = false;
-					draw_gutter(ui, flow, d, line, start);
-				}
 				if !d.ahead.is_empty() {
 					let ahead = ui.create(Tag::Span);
 					ui.add_class(ahead, "sf-ed-ahead");

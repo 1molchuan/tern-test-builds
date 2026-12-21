@@ -14162,13 +14162,19 @@ fn gutters_share_a_column_and_follow_wrapped_lines() {
 		assert!((ui.rect_now(gutter).raw().y - row.y).abs() < 0.5, "gutter follows its source line");
 	}
 
-	pane.frame(json!([["set", "ed", {
-		"text": "ab\ncd\nef", "anchor": 1, "cursor": 4, "gutter": ["1", "2", "3"],
-	}]]));
-	pane.sync();
-	pane.view.compose(&mut pane.app.ui, Some(&marked));
-	let gutters = with_class(&pane, "sf-ed-gutter");
-	assert_eq!(pane.app.ui.text_content(gutters[1]), "3");
+	for (anchor, cursor) in [(1, 4), (0, 4), (4, 0)] {
+		pane.frame(json!([["set", "ed", {
+			"text": "ab\ncd\nef", "anchor": anchor, "cursor": cursor, "gutter": ["1", "2", "3"],
+		}]]));
+		pane.sync();
+		pane.view.compose(&mut pane.app.ui, Some(&marked));
+		let labels = with_class(&pane, "sf-ed-gutter")
+			.into_iter()
+			.map(|n| pane.app.ui.text_content(n))
+			.collect::<Vec<_>>();
+		assert_eq!(labels, ["1", "3"]);
+		pane.view.compose(&mut pane.app.ui, None);
+	}
 }
 
 #[test]
