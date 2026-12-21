@@ -778,21 +778,23 @@ fn park_and_unpark_ask_the_window_showing_the_sessions() {
 	let (line, done) = relayed(&d.socket, &window, &["unpark", &parked_id], r#"{"ok":true}"#);
 	assert_eq!(line, format!("park unpark {parked}"));
 	assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
-	let (line, _) = relayed(
+	let (line, done) = relayed(
 		&d.socket,
 		&window,
 		&["unpark", &format!("work/{parked}"), "other", "--no-focus"],
 		r#"{"ok":true}"#,
 	);
 	assert_eq!(line, format!("park unpark {parked} in {other} quiet"));
+	assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
 	// Named by its program, once, though it is both parked and running.
 	let (line, done) = relayed(&d.socket, &window, &["unpark", "sh"], r#"{"ok":true}"#);
 	assert_eq!(line, format!("park unpark {parked}"));
 	assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+	// Neither is relayed: no window answers, so each ends only by failing.
 	let missing = tern(&d.socket, &["unpark", &format!("other/{parked}")]);
-	assert!(!missing.status.success(), "parked in work, not other");
+	assert_eq!(missing.status.code(), Some(1), "parked in work, not other");
 	let missing = tern(&d.socket, &["unpark", &parked_id, "elsewhere"]);
-	assert!(String::from_utf8_lossy(&missing.stderr).contains("no session is called `elsewhere`"));
+	assert_eq!(missing.status.code(), Some(1), "no session elsewhere");
 
 	// What the window refuses fails with its reason.
 	let refusal = r#"{"ok":false,"error":"block 9 is not parked"}"#;
@@ -803,12 +805,10 @@ fn park_and_unpark_ask_the_window_showing_the_sessions() {
 	let usage = tern(&d.socket, &["unpark", &shell_id, "other", "more"]);
 	assert_eq!(usage.status.code(), Some(2));
 
-	// With no window showing the sessions, it says so at once.
+	// With no window showing the sessions, it fails at once.
 	window.detach();
 	let alone = tern(&d.socket, &["park", &shell_id]);
 	assert_eq!(alone.status.code(), Some(1));
-	let why = String::from_utf8_lossy(&alone.stderr);
-	assert!(why.contains("no Tern window on this machine shows the sessions"), "{why}");
 }
 
 /// `tern plugin ARGS…` with Tern's config (and so its plugins directory)

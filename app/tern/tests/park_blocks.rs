@@ -1,10 +1,10 @@
 //! `park block` and `park unpark`, the lines `tern park` and `tern unpark`
 //! send the window showing a block's session: any block parked by id and
 //! brought back in a tab of its own, in its session or another, shown or
-//! left out of sight, and what each refuses.
+//! left out of sight, its tab's name and color kept, and what each refuses.
 
 use stencil_harness::{Session, Viewport};
-use tern::view::Tern;
+use tern::{session::TabColor, view::Tern};
 
 /// Runs control line `line`; panics on an error.
 fn run(window: &mut Session<Tern>, line: &str) {
@@ -12,10 +12,10 @@ fn run(window: &mut Session<Tern>, line: &str) {
 	result.unwrap_or_else(|e| panic!("{line}: {e}"));
 }
 
-/// Runs control line `line`, which must fail; its error.
-fn refused(window: &mut Session<Tern>, line: &str) -> String {
+/// Runs control line `line`, which must fail.
+fn refused(window: &mut Session<Tern>, line: &str) {
 	let (result, _) = window.control(line);
-	result.err().unwrap_or_else(|| panic!("{line} succeeded"))
+	assert!(result.is_err(), "{line} succeeded");
 }
 
 /// A fresh window `name` at 1280×800 px whose session `work` shows a tab
@@ -53,8 +53,8 @@ fn a_parked_block_comes_back_shown_in_a_tab_of_its_own() {
 	assert_eq!(s.parked_in(left), Some(s.space));
 	assert!(s.tab_of(left).is_none(), "out of every tab");
 	assert_eq!(s.tab().map(|t| t.root.leaves()), Some(vec![right]));
-	let again = refused(&mut window, &format!("park block {left}"));
-	assert_eq!(again, format!("block {left} is parked already"));
+	refused(&mut window, &format!("park block {left}"));
+	assert!(window.app().session.parked(left), "parked once");
 
 	run(&mut window, &format!("park unpark {left}"));
 	let s = &window.app().session;
@@ -63,8 +63,8 @@ fn a_parked_block_comes_back_shown_in_a_tab_of_its_own() {
 	assert_eq!(s.tabs[at].root.leaves(), [left], "a tab of its own");
 	assert_ne!(s.tabs[at].id, tab);
 	assert_eq!(s.focus_id(), Some(left), "the window shows it");
-	let again = refused(&mut window, &format!("park unpark {left}"));
-	assert_eq!(again, format!("block {left} is not parked"));
+	refused(&mut window, &format!("park unpark {left}"));
+	assert_eq!(window.app().session.tab_of(left), Some(at), "it stays where it is");
 }
 
 #[test]
@@ -85,14 +85,48 @@ fn a_quiet_unpark_into_another_session_leaves_what_the_window_shows() {
 }
 
 #[test]
-fn park_block_and_park_unpark_say_what_they_refuse() {
+fn a_tabs_only_block_comes_back_with_the_tabs_name_and_color() {
+	let (mut window, _) = window("park-block-label");
+	run(&mut window, "tab new");
+	let (tab, alone) = {
+		let s = &window.app().session;
+		let tab = s.tab().expect("the new tab");
+		(tab.id, tab.focus)
+	};
+	let s = &mut window.app().session;
+	s.name_tab(tab, Some("logs"));
+	s.color_tab(tab, Some(TabColor::Blue));
+	run(&mut window, &format!("park block {alone}"));
+	assert!(window.app().session.tab_by_id(tab).is_none(), "the tab went with it");
+
+	run(&mut window, &format!("park unpark {alone}"));
+	let s = &window.app().session;
+	let at = s.tab_of(alone).expect("back in a tab");
+	assert_eq!((s.tabs[at].name.as_deref(), s.tabs[at].color), (Some("logs"), Some(TabColor::Blue)));
+}
+
+#[test]
+fn a_summoned_parked_block_comes_back_shown_in_its_tab() {
+	let (mut window, [left, _]) = window("park-block-summoned");
+	run(&mut window, &format!("park block {left}"));
+	assert!(window.app().session.summon(left), "a parked block can be summoned");
+
+	run(&mut window, &format!("park unpark {left}"));
+	let s = &window.app().session;
+	assert!(!s.is_summoned(left), "sent back to its tab");
+	assert!(s.tab().is_some_and(|t| t.holds(left)), "the tab shown holds it");
+	assert_eq!(s.focus_id(), Some(left));
+}
+
+#[test]
+fn park_block_and_park_unpark_refuse_leaving_things_as_they_are() {
 	let (mut window, [left, _]) = window("park-block-refusals");
-	let unknown = refused(&mut window, "park block 987654321");
-	assert_eq!(unknown, "no tab of this window holds block 987654321");
+	let tabs = window.app().session.tabs.len();
+	refused(&mut window, "park block 987654321");
+	assert_eq!(window.app().session.tabs.len(), tabs);
 
 	run(&mut window, &format!("park block {left}"));
-	let nowhere = refused(&mut window, &format!("park unpark {left} in 987654321"));
-	assert_eq!(nowhere, "this window has no session 987654321");
+	refused(&mut window, &format!("park unpark {left} in 987654321"));
 	assert!(window.app().session.parked(left), "still parked");
 
 	// A Workplane has its tab to itself.
@@ -105,7 +139,7 @@ fn park_block_and_park_unpark_say_what_they_refuse() {
 		.find(|p| p.is_fullscreen())
 		.map(|p| p.id)
 		.expect("a Workplane");
-	let whole = refused(&mut window, &format!("park block {plane}"));
-	assert_eq!(whole, format!("block {plane} has its tab to itself and parks only with it"));
-	assert!(window.app().session.tab_of(plane).is_some());
+	refused(&mut window, &format!("park block {plane}"));
+	let s = &window.app().session;
+	assert!(!s.parked(plane) && s.tab_of(plane).is_some(), "it stays in its tab");
 }

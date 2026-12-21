@@ -2282,15 +2282,25 @@ fn lookup(s: &Structure, blocks: &[Named], spec: &str, near: Option<u64>) -> Res
 	let reference = near
 		.and_then(|n| s.tab_of(n))
 		.or_else(|| shown(space.unwrap_or(s.space)));
+	// The session preferred next: `near`'s (a parked one's too), else the
+	// reference tab's, else the one looked in.
+	let home = near
+		.and_then(|n| s.session_of(n))
+		.or_else(|| reference.map(|r| s.tabs[r].space))
+		.unwrap_or_else(|| space.unwrap_or(s.space));
 	for tier in tiers {
 		let found: Vec<u64> = within.iter().filter(|&&b| tier(b)).map(|b| b.id).collect();
 		if found.is_empty() {
 			continue;
 		}
-		let rank = |id: u64| match (s.tab_of(id), reference) {
-			(Some(at), Some(r)) if at == r => 0,
-			(Some(at), Some(r)) if s.tabs[at].space == s.tabs[r].space => 1,
-			_ => 2,
+		let rank = |id: u64| {
+			if reference.is_some() && s.tab_of(id) == reference {
+				0
+			} else if s.session_of(id) == Some(home) {
+				1
+			} else {
+				2
+			}
 		};
 		let best = found.iter().map(|&id| rank(id)).min().unwrap_or(2);
 		let found: Vec<u64> = found.into_iter().filter(|&id| rank(id) == best).collect();
@@ -2689,11 +2699,18 @@ impl Structure {
 	/// plane, what hung off it kept in tab `tab` of its own
 	/// ([`Self::strand`]); a Workplane closes its tab, and its sheets with
 	/// it. A block opened over a pane gives its slot back to that pane
-	/// instead ([`Self::uncover`]). Returns the panes closed: none when it
-	/// is in no tab.
+	/// instead ([`Self::uncover`]); a parked one leaves its session's deck.
+	/// Returns the panes closed: none when it is in no tab and no deck.
 	fn close(&mut self, pane: u64, tab: u64) -> Vec<u64> {
 		if self.uncover(pane) {
 			self.panes.retain(|p| p.id != pane);
+			return vec![pane];
+		}
+		// A parked block leaves its session's deck.
+		if let Some(space) = self.spaces.iter_mut().find(|s| s.park.holds(pane)) {
+			space.park.remove(pane);
+			self.panes.retain(|p| p.id != pane);
+			self.covers.retain(|&(_, under)| under != pane);
 			return vec![pane];
 		}
 		let Some(at) = self.tab_of(pane) else {
@@ -3529,6 +3546,16 @@ mod tests {
 		assert!(s.close(99, 90).is_empty());
 	}
 
+	#[test]
+	fn closing_a_parked_block_takes_it_out_of_its_sessions_deck() {
+		let mut s = structure();
+		s.panes.push(pane(7));
+		s.spaces[1].park.push(7, false);
+		assert_eq!(s.close(7, 90), [7]);
+		assert!(s.spaces[1].park.is_empty(), "no card is left for a block gone");
+		assert!(s.panes.iter().all(|p| p.id != 7));
+	}
+
 	/// Pane `under` parked in session 1's deck and block `block` in its slot
 	/// (a window's `Session::open_over`), as the window publishes it.
 	fn cover(s: &mut Structure, under: u64, block: u64) {
@@ -3617,6 +3644,17 @@ mod tests {
 			Err(Miss::Nothing(String::from("no block is called `play/2`")))
 		);
 		assert!(matches!(lookup(&s, &blocks, "htop", None), Err(Miss::Nothing(_))));
+	}
+
+	#[test]
+	fn a_parked_block_named_in_two_sessions_is_the_shown_sessions() {
+		let mut s = structure();
+		s.spaces[0].park.push(7, false);
+		s.spaces[1].park.push(8, false);
+		let blocks = [named(7, "", &["htop"]), named(8, "", &["htop"])];
+		assert_eq!(lookup(&s, &blocks, "htop", None), Ok(7), "work is shown");
+		assert_eq!(lookup(&s, &blocks, "htop", Some(6)), Ok(8), "beside a block of play");
+		assert_eq!(lookup(&s, &blocks, "play/htop", None), Ok(8));
 	}
 
 	/// The structure with tab 10 as 2 | (3 / 7), ratios off center.

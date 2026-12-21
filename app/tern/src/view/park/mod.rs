@@ -59,7 +59,7 @@ use super::{
 };
 use crate::{
 	layout::Place,
-	session::{Alert, Pane},
+	session::{Alert, Pane, hosts},
 	settings::PARK_PILE_SIZE_RANGE,
 };
 
@@ -233,16 +233,23 @@ pub fn park_focused(app: &mut Tern) {
 	}
 }
 
-/// Parks pane `pane`: its face is taken from the stage as it shows now,
-/// then its card joins the pile.
-pub fn park(app: &mut Tern, pane: u64) {
+/// Parks pane `pane`; false when the session refuses
+/// ([`Session::park_pane`](crate::session::Session::park_pane)).
+///
+/// Its face is taken from the stage as it shows now, then its card joins
+/// the pile; a pane off the stage, in a tab not shown, just joins the deck.
+pub fn park(app: &mut Tern, pane: u64) -> bool {
+	let staged = app.session.tab().is_some_and(|t| t.holds(pane));
 	if !app.session.park_pane(pane) {
-		return;
+		return false;
 	}
-	// The stage still has its live geometry until render.
-	face::take(app, pane);
-	pile::arriving(app, pane);
+	if staged {
+		// The stage still has its live geometry until render.
+		face::take(app, pane);
+		pile::arriving(app, pane);
+	}
 	app.render();
+	true
 }
 
 /// Deals parked pane `pane` into the current tab; the hand goes.
@@ -462,42 +469,46 @@ impl Op {
 
 /// `park block`: parks block `pane` ([`park`]), or says why it cannot.
 fn park_block(app: &mut Tern, pane: u64) -> Result<(), String> {
+	if park(app, pane) {
+		return Ok(());
+	}
 	let s = &app.session;
 	let id = stencil_i18n::Arg::display(&pane);
-	if s.parked(pane) {
-		return Err(tr!("blocks.park.block_n_is_already_parked", pane = id));
-	}
-	if s.indivisible(pane) {
-		return Err(tr!("blocks.park.block_n_has_its_tab_to_itself", pane = id));
-	}
-	if s.tab_of(pane).is_none() {
-		return Err(tr!("blocks.park.no_block_n_in_a_tab", pane = id));
-	}
-	park(app, pane);
-	Ok(())
+	Err(if s.parked(pane) {
+		tr!("blocks.park.block_n_is_already_parked", pane = id)
+	} else if s.indivisible(pane) {
+		tr!("blocks.park.block_n_has_its_tab_to_itself", pane = id)
+	} else {
+		tr!("blocks.park.no_block_n_in_a_tab", pane = id)
+	})
 }
 
 /// `park unpark`: moves parked block `pane` into a new last tab of session
-/// `space`, else of the session whose deck holds it, focusing it unless
-/// `quiet`.
+/// `space`, else of the session whose deck holds it, and unless `quiet`
+/// focuses it there, as dealing a card does (the hand goes, a summoned
+/// pane goes back to its tab).
 fn unpark(app: &mut Tern, pane: u64, space: Option<u64>, quiet: bool) -> Result<(), String> {
 	let s = &app.session;
+	let id = stencil_i18n::Arg::display(&pane);
 	let Some(from) = s.parked_in(pane) else {
-		let id = stencil_i18n::Arg::display(&pane);
 		return Err(tr!("blocks.park.block_n_is_not_parked", pane = id));
 	};
-	let id = stencil_i18n::Arg::display(&pane);
 	let space = space.unwrap_or(from);
 	let session = stencil_i18n::Arg::display(&space);
 	if s.space_of(space).is_none() {
 		return Err(tr!("blocks.park.no_session_n", space = session));
 	}
-	// Refused only for a session on another host than the block's.
-	if !app.session.move_pane_to_space(pane, space) {
+	// Refused here, not by the move, which would toast it in the window.
+	if hosts::host_of(pane) != hosts::host_of(space) {
 		return Err(tr!("blocks.park.block_n_cannot_move_to_session_n", pane = id, space = session));
 	}
+	if !app.session.move_pane_to_space(pane, space) {
+		return Err(tr!("blocks.park.block_n_is_not_parked", pane = id));
+	}
 	if !quiet {
+		app.session.send_back(pane);
 		app.session.focus(pane);
+		hand::close(app);
 	}
 	app.render();
 	Ok(())
