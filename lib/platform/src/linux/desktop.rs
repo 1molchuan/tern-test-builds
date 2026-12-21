@@ -27,6 +27,8 @@ use zbus::{
 	connection::Builder as BusBuilder, message::Type as MessageType,
 };
 
+#[cfg(feature = "notifications")]
+use super::associations::is_theme_icon_size;
 use super::{
 	payload::file_uri,
 	shared::{DesktopSettings, Message, Waker},
@@ -533,7 +535,7 @@ type NotifyBody<'a> = (
 ///
 /// The `desktop-entry` hint links the notification to `<app.id>.desktop`, and
 /// `app_icon` names the themed icon installed under `app.id` when `app` ships
-/// one; expiry is left to the server (`-1`).
+/// an installable theme-size PNG; expiry is left to the server (`-1`).
 #[cfg(feature = "notifications")]
 fn notify_body<'a>(
 	app: &'a AppIdentity,
@@ -562,7 +564,10 @@ fn notify_body<'a>(
 	if notification.silent {
 		hints.insert("suppress-sound", Variant::from(true));
 	}
-	let icon = if app.icon.is_some() && !app.id.is_empty() {
+	let has_theme_icon = app
+		.icon
+		.is_some_and(|icon| icon.png.iter().any(|&(size, _)| is_theme_icon_size(size)));
+	let icon = if has_theme_icon && !app.id.is_empty() {
 		app.id.as_str()
 	} else {
 		""
@@ -732,7 +737,11 @@ mod tests {
 		}
 
 		#[test]
-		fn notify_omits_icon_without_app_icon_and_desktop_entry_without_id() {
+		fn notify_omits_icon_without_installable_png_and_desktop_entry_without_id() {
+			const EMPTY_ICON: AppIcon = AppIcon { png: &[], icns: &[], ico: &[] };
+			const UNINSTALLABLE_ICON: AppIcon =
+				AppIcon { png: &[(1024, b"png")], icns: &[], ico: &[] };
+
 			let notification = Notification {
 				id: "pane:2".to_owned(),
 				title: "Done".to_owned(),
@@ -740,18 +749,20 @@ mod tests {
 				..Notification::default()
 			};
 
-			let no_icon = identity("com.example.tool", None);
-			let (_, _, app_icon, summary, _, _, hints, _) =
-				round_trip(&notify_body(&no_icon, 0, &notification));
-			assert_eq!(app_icon, "");
-			assert_eq!(summary, "Done");
-			assert_eq!(
-				hints
-					.get("desktop-entry")
-					.and_then(|v| <&str>::try_from(v).ok()),
-				Some("com.example.tool")
-			);
-			assert!(!hints.contains_key("suppress-sound"));
+			for icon in [None, Some(&EMPTY_ICON), Some(&UNINSTALLABLE_ICON)] {
+				let app = identity("com.example.tool", icon);
+				let (_, _, app_icon, summary, _, _, hints, _) =
+					round_trip(&notify_body(&app, 0, &notification));
+				assert_eq!(app_icon, "");
+				assert_eq!(summary, "Done");
+				assert_eq!(
+					hints
+						.get("desktop-entry")
+						.and_then(|v| <&str>::try_from(v).ok()),
+					Some("com.example.tool")
+				);
+				assert!(!hints.contains_key("suppress-sound"));
+			}
 
 			let no_id = identity("", Some(&ICON));
 			let (_, _, app_icon, _, _, _, hints, _) =
