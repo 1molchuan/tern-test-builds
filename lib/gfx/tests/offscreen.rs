@@ -179,6 +179,68 @@ fn mixed_atlas_text_preserves_color_glyphs_and_paint_opacity() {
 	assert_eq!(image.pixel(2, 1), Rgba8([0; 4]));
 }
 
+/// Every key rasterizes to an 8x8 grayscale block with every third texel
+/// empty, so covered and empty pixels share each 2x2 quad.
+struct Holed;
+
+impl GlyphSource for Holed {
+	fn rasterize(&mut self, _key: GlyphKey) -> Option<GlyphImage> {
+		let data = (0..64_u8)
+			.map(|i| {
+				if (i % 8 + i / 8) % 3 == 0 {
+					0
+				} else {
+					40 + 3 * i
+				}
+			})
+			.collect();
+		Some(GlyphImage { width: 8, height: 8, left: 0, top: 8, data, format: GlyphFormat::Mask })
+	}
+}
+
+/// WARP dropped covered pixels of gradient glyphs and paths, and filled the
+/// corners of gradient rounded boxes.
+#[test]
+fn gradient_ink_covers_exactly_what_solid_ink_does() {
+	use stencil_math::Affine2;
+
+	let gpu = test_gpu::device().expect("GPU device");
+	let gradient = Paint::Gradient(Gradient::new(
+		GradientGeometry::Linear { start: Vec2::ZERO, end: Vec2::new(40.0, 0.0) },
+		[Stop { offset: 0.0, color: Rgba::BLACK }, Stop { offset: 1.0, color: Rgba::BLACK }],
+	));
+	let mut path = PathBuilder::new();
+	path.move_to((3.0, 3.0).into());
+	path.line_to((37.0, 14.0).into());
+	path.line_to((8.0, 29.0).into());
+	path.close();
+	let path = path.finish().unwrap();
+	let glyphs = [2.0, 11.0, 20.0].map(|x| GlyphInstance { key: GlyphKey(0), x, y: 14.0 });
+	for shape in ["glyphs", "rounded box", "path"] {
+		let alphas = |paint: &Paint| -> Vec<u8> {
+			let mut scene = Scene::new(Rgba8::TRANSPARENT);
+			match shape {
+				"glyphs" => scene.glyphs(&glyphs, paint),
+				"path" => scene.fill_path(&path, FillRule::NonZero, Affine2::IDENTITY, paint),
+				_ => scene.fill(Rect::new(3.3, 2.6, 32.0, 26.0), Radii::all(11.0), paint),
+			}
+			Renderer::new(&gpu)
+				.render_to_premul_rgba(&gpu, &scene, &mut Holed, [40, 32], 1.0, Rgba::TRANSPARENT)
+				.expect("RGBA readback")
+				.into_iter()
+				.map(|pixel| pixel.0[3])
+				.collect()
+		};
+		let (solid, inked) = (alphas(&Paint::Solid(Rgba::BLACK)), alphas(&gradient));
+		let wrong = solid
+			.iter()
+			.zip(&inked)
+			.filter(|&(s, g)| s.abs_diff(*g) > 2)
+			.count();
+		assert_eq!(wrong, 0, "pixels of the {shape} whose coverage the gradient changed");
+	}
+}
+
 /// Marks the key of a [`Stripes`] subpixel variant.
 #[cfg(windows)]
 const SUBPIXEL: u64 = 1 << 63;

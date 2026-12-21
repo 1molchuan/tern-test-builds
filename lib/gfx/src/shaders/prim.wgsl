@@ -167,7 +167,8 @@ fn shade_rrect(pr: Prim, p: vec2f) -> Shaded {
 	let e = prim_exponent(pr);
 	let outer = rrect_cov(p, pr.rect, pr.r0, pr.r1, e);
 	if outer <= 0.0 {
-		return shaded_color(vec4f(0.0));
+		// The ink of a covered pixel, not INK_NONE (see `fs_prim`).
+		return shaded_fill(0.0);
 	}
 	let w = pr.p0;
 	if all(w == vec4f(0.0)) {
@@ -731,16 +732,17 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 		default: {}
 	}
 	var out = s.color;
+	// Never branch around the paint on something that differs between the
+	// pixels of one primitive, such as coverage: WARP (Windows 10) merges such
+	// a branch wrongly, dropping covered pixels and painting uncovered ones.
 	if s.ink != INK_NONE {
-		out = vec4f(0.0);
-		if s.scale > 0.0 {
-			var paint_position = p;
-			if pr.kind == 10u {
-				paint_position = mat2x2f(pr.p0.xy, pr.p0.zw) * p + pr.p1.xy;
-			}
-			let ink = paint(pr, paint_position, fp);
-			out = select(ink * s.scale, s.color * (ink.a * s.scale), s.ink == INK_ALPHA);
+		var paint_position = p;
+		if pr.kind == 10u {
+			paint_position = mat2x2f(pr.p0.xy, pr.p0.zw) * p + pr.p1.xy;
 		}
+		let ink = paint(pr, paint_position, fp);
+		let inked = select(ink * s.scale, s.color * (ink.a * s.scale), s.ink == INK_ALPHA);
+		out = select(vec4f(0.0), inked, s.scale > 0.0);
 	}
 	return out * clip;
 }
