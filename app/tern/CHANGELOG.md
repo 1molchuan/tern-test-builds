@@ -82,6 +82,7 @@ versions (`src/changelog.rs`).
 - An item dragged out of a scrolling list in a plugin or program view no longer disappears at the list's edge: it follows the pointer over the lists beside it
 - A pointer resting just under a split pane's drag grip no longer makes it flicker between the bar and the dotted handle, or takes clicks meant for the first line of the terminal
 - A split pane's drag grip no longer flickers between the bar and the dotted handle under a resting pointer, or takes clicks meant for the terminal's first line
+- Return did nothing in the close confirmation of a browser block or a block playing video or audio, and Esc could switch to another tab
 
 ## 1.0.1
 
@@ -154,7 +155,6 @@ versions (`src/changelog.rs`).
 - The first column of a Markdown table could show through a dialog or sheet over the conversation
 - Command toolbars on terminal blocks could turn dark in light glass windows
 - A lens's Raw view could wrap the last column of full-width output, such as `bat` frames
-- Return did nothing in the close confirmation of a browser block, or of a block playing video or audio
 
 #### omp & agent chats
 
