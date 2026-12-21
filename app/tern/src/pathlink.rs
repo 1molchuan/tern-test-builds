@@ -265,17 +265,15 @@ pub fn wsl_server(server: &str) -> bool {
 /// `path` under directory `dir` when relative.
 ///
 /// A Windows path rooted at a drive or a server ([`windows_absolute`])
-/// stays whole on any machine. A POSIX root or an unexpanded remote home
+/// stays whole on any machine. Under a Windows directory the path joins as
+/// [`stencil_files::proto::join`] spells file tree entries, so the result
+/// stays under its tree's root; a POSIX root or an unexpanded remote home
 /// keeps `/` even on Windows, before the path reaches the file service.
 pub fn join(dir: &Path, path: &Path) -> PathBuf {
 	if let Some(windows) = path.to_str().and_then(windows_absolute) {
 		return PathBuf::from(windows);
 	}
 	if dir.to_str().and_then(windows_absolute).is_some() {
-		#[cfg(not(windows))]
-		if let Some(native) = path.to_str().and_then(|p| resolve_windows(p, dir)) {
-			return PathBuf::from(native);
-		}
 		return dir.join(path);
 	}
 	if path.has_root() {
@@ -741,8 +739,17 @@ mod tests {
 		assert_eq!(with_file_name(&file, "lib.rs").as_os_str(), "/home/me/project/src/lib.rs");
 		assert_eq!(join(home, Path::new("src")).as_os_str(), "~/src");
 		assert_eq!(join(cwd, Path::new("/tmp/a")).as_os_str(), "/tmp/a");
-		assert_eq!(with_file_name(Path::new(r"C:\repo\a"), "b").as_os_str(), r"C:\repo\b");
-		assert_eq!(with_file_name(Path::new(r"\\box\share\a"), "b").as_os_str(), r"\\box\share\b");
+		// A Windows host's tree entry, renamed or created beside, stays
+		// under its root on any client (the duplicate-name check finds it).
+		for root in [r"C:\repo", r"\\box\share"] {
+			let root = Path::new(root);
+			let entry = stencil_files::proto::join(root, b"src/a");
+			let renamed = with_file_name(&entry, "b");
+			assert_eq!(stencil_files::proto::rel_of(root, &renamed).as_deref(), Some(&b"src/b"[..]));
+			let parent = stencil_files::proto::join(root, b"src");
+			let created = join(&parent, Path::new("c"));
+			assert_eq!(stencil_files::proto::rel_of(root, &created).as_deref(), Some(&b"src/c"[..]));
+		}
 	}
 
 	#[test]
