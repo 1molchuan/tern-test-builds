@@ -191,8 +191,10 @@ impl Mount {
 					doc.show_top_layer(parent, LayerTier::Menu, InputTrap::OverStage);
 					doc.set_layer_light_dismiss(parent, None);
 				},
+				// A sheet's tier: under every popover, menu and modal band, so
+				// a dialog open when it mounts keeps its input and Escape.
 				Slot::Panel => {
-					show_panel(doc, parent);
+					doc.show_top_layer(parent, LayerTier::Sheet, InputTrap::None);
 					doc.set_native_hole(parent, true);
 				},
 				_ => {
@@ -283,8 +285,13 @@ impl Mount {
 	}
 
 	/// Stops its VM, ends its lease and leaves, and removes its subtree (and
-	/// its layer).
-	pub(crate) fn retire(mut self, doc: &mut Document) {
+	/// its layer). Focus it held and no layer gave back returns to the pane
+	/// (a panel or sidebar field records no opener, as a modal does).
+	pub(crate) fn retire(mut self, app: &mut Tern) {
+		let doc = &mut app.ui;
+		let owned = doc
+			.focused()
+			.is_some_and(|f| doc.inclusive_ancestors(f).any(|n| n == self.parent));
 		self.lease.revoke();
 		self.leaves.clear(doc);
 		if doc.contains(self.parent) {
@@ -295,6 +302,9 @@ impl Mount {
 		}
 		if doc.contains(self.parent) {
 			doc.remove(self.parent);
+		}
+		if owned && app.ui.focused().is_none() {
+			crate::view::stage::focus_grid(app);
 		}
 	}
 }
@@ -322,10 +332,4 @@ fn host(app: &Tern, plugin: &str, target: &Target) -> Option<NodeId> {
 			slots::resolve(doc, block, Slot::Lens)
 		},
 	}
-}
-
-/// Presents `root` in the window's persistent floating panel layer
-/// (`overlay.panel`), above panes and chrome without trapping background input.
-pub(in crate::view) fn show_panel(doc: &mut Document, root: NodeId) {
-	doc.show_top_layer(root, LayerTier::Popover, InputTrap::None);
 }

@@ -72,7 +72,9 @@ use stencil_markdown_view::{Fence, MarkdownHandle, MarkdownView};
 use stencil_thread::Wake;
 use stencil_ui::{
 	Document, EventKind, Key, NodeId, PointerButton, RetainedComponent, Tag, TimerId,
-	css::Transform, ui,
+	css::Transform,
+	top_layer::{InputTrap, LayerTier},
+	ui,
 };
 use tern_carly::{
 	Answer, Attachment, Call, Event, Origin, ToolState, Voice,
@@ -1082,7 +1084,8 @@ fn show(app: &mut Tern) {
 	app.ui.remove_attr(root, "hidden");
 	// In the phone's Attention sheet she goes with it.
 	if !super::attention::holds_carly(app) {
-		super::replica::mount::show_panel(&mut app.ui, root);
+		app.ui
+			.show_top_layer(root, LayerTier::Popover, InputTrap::None);
 		app.ui.set_layer_light_dismiss(root, None);
 	}
 	sync(app);

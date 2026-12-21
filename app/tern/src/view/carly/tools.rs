@@ -412,7 +412,7 @@ fn build_registry() -> Vec<Builtin> {
 			},
 		},
 		Builtin {
-			run:        |app, call, _| send_input(app, &call.args),
+			run:        |app, call, caller| send_input(app, &call.args, caller),
 			access:     Access::Write,
 			visibility: Visibility::Shared,
 			tool:       Tool {
@@ -672,7 +672,7 @@ fn text_arg(args: &Value, key: &str) -> Option<String> {
 fn agents(app: &mut Tern, call: &Call, caller: &Caller) -> Outcome {
 	let result = match text_arg(&call.args, "operation").as_deref() {
 		None | Some("start") => start_agent(app, call, caller),
-		Some("prompt") => prompt_agent(app, &call.args),
+		Some("prompt") => prompt_agent(app, &call.args, caller),
 		Some(operation) => Err(format!("Unknown agents operation `{operation}` (start or prompt).")),
 	};
 	result.map_or_else(Answer::err, json_answer).into()
@@ -695,14 +695,21 @@ fn start_agent(app: &mut Tern, call: &Call, caller: &Caller) -> Result<Value, St
 	};
 	let prompt = text_arg(args, "prompt").unwrap_or_default();
 	ops::layout::begin(app, caller);
-	let id = ops::agents::start(app, cwd, text_arg(args, "command"), prompt, placement, true)?;
+	let id = ops::agents::start(
+		app,
+		cwd,
+		text_arg(args, "command"),
+		prompt,
+		placement,
+		caller.is_carly(),
+	)?;
 	Ok(
 		json!({ "block": id, "state": "starting", "note": "The prompt goes in once the agent is ready." }),
 	)
 }
 
 /// `agents operation=prompt`: `cx.agents:ask`'s op.
-fn prompt_agent(app: &mut Tern, args: &Value) -> Result<Value, String> {
+fn prompt_agent(app: &mut Tern, args: &Value, caller: &Caller) -> Result<Value, String> {
 	let spec = text_arg(args, "block").ok_or("prompt needs the agent's block")?;
 	let id = app
 		.session
@@ -712,7 +719,7 @@ fn prompt_agent(app: &mut Tern, args: &Value) -> Result<Value, String> {
 		return Err(format!("Block {id} runs no agent."));
 	}
 	let prompt = text_arg(args, "prompt").unwrap_or_default();
-	ops::agents::ask(app, id, &prompt, true)?;
+	ops::agents::ask(app, id, &prompt, caller.is_carly())?;
 	Ok(json!({ "block": id, "state": "prompted" }))
 }
 
@@ -1519,7 +1526,7 @@ fn read_block(app: &Tern, args: &Value) -> Answer {
 }
 
 /// `send_input`.
-fn send_input(app: &mut Tern, args: &Value) -> Outcome {
+fn send_input(app: &mut Tern, args: &Value, caller: &Caller) -> Outcome {
 	let spec = args
 		.get("block")
 		.and_then(Value::as_str)
@@ -1571,7 +1578,9 @@ fn send_input(app: &mut Tern, args: &Value) -> Outcome {
 	if submit {
 		term.write(b"\r");
 	}
+	// Only Carly's prompt is her turn (its edge glow), as with `cx:run`.
 	if submit
+		&& caller.is_carly()
 		&& !text.trim().is_empty()
 		&& let Some(pane) = app.session.pane_mut(id)
 	{
@@ -1755,6 +1764,7 @@ mod tests {
 		let Outcome::Now(answer) = send_input(
 			&mut app,
 			&json!({"block": target.to_string(), "text": "echo elsewhere", "submit": true}),
+			&Caller::Plugin(String::from("helper")),
 		) else {
 			panic!("input without a wait must answer immediately");
 		};
@@ -1968,6 +1978,45 @@ mod tests {
 		);
 		assert!(not_agent.error, "{}", not_agent.text);
 		assert!(direct_call(&mut app, "agents", json!({ "prompt": "x", "how": "sideways" })).error);
+	}
+
+	#[test]
+	fn only_carlys_agent_prompts_are_her_turn() {
+		let mut app = command_app();
+		let tools = direct();
+		let agents = tools
+			.iter()
+			.find(|builtin| builtin.tool.name == "agents")
+			.expect("agents");
+		let run = |app: &mut Tern, args: Value, caller: &Caller| {
+			let call = Call {
+				id: String::from("t"),
+				name: String::from("agents"),
+				args,
+				origin: tern_carly::Origin::User,
+			};
+			match (agents.run)(app, &call, caller) {
+				Outcome::Now(answer) => answer,
+				Outcome::Wait(_) => panic!("agents answers at once"),
+			}
+		};
+		let plugin = Caller::Plugin(String::from("helper"));
+		let carly = Caller::Carly { origin: tern_carly::Origin::User, turn: 1 };
+		let answer = run(&mut app, json!({ "prompt": "fix the build", "how": "tab" }), &plugin);
+		assert!(!answer.error, "{}", answer.text);
+		let reply: Value = serde_json::from_str(&answer.text).unwrap();
+		let id = reply["block"].as_u64().expect("block id");
+		let pane = app.session.pane_mut(id).expect("agent block");
+		assert!(pane.agent.pending && !pane.agent.carly_turn, "a plugin's agent is not hers");
+		for (caller, hers) in [(&plugin, false), (&carly, true)] {
+			let pane = app.session.pane_mut(id).expect("agent block");
+			(pane.agent.prompt, pane.agent.pending, pane.agent.carly_turn) = (None, false, false);
+			let prompt =
+				json!({ "operation": "prompt", "block": id.to_string(), "prompt": "and again" });
+			let answer = run(&mut app, prompt, caller);
+			assert!(!answer.error, "{}", answer.text);
+			assert_eq!(app.session.pane(id).expect("agent block").agent.carly_turn, hers);
+		}
 	}
 
 	#[test]

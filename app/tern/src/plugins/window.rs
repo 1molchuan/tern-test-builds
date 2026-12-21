@@ -153,10 +153,11 @@ impl Registry {
 /// What every plugin registered, gathered in plugin order.
 #[derive(Default)]
 struct Contributions {
-	/// The keymap's plugin layer: chord, action name.
-	binds:         Vec<(String, String)>,
-	/// The plugins' palette rows.
-	commands:      Vec<Command>,
+	/// The keymap's plugin layer: chord, action name (shared with
+	/// [`with`]'s placeholder).
+	binds:         Rc<[(String, String)]>,
+	/// The plugins' palette rows (shared with [`with`]'s placeholder).
+	commands:      Rc<[Command]>,
 	/// The plugins' Files pane header buttons.
 	files:         Vec<FilesButton>,
 	/// Which chrome formatters exist.
@@ -609,19 +610,14 @@ impl Window {
 	/// drops the formatters' caches.
 	fn rebuild(&mut self) {
 		self.contrib = Contributions::default();
+		let (mut binds, mut commands) = (Vec::new(), Vec::new());
 		for p in &self.registry.plugins {
 			let mut h = p.handlers.borrow_mut();
 			h.changed = false;
 			let name = self.registry.plugin_name(p);
 			let id = p.vm.id();
-			self
-				.contrib
-				.binds
-				.extend(h.binds.iter().map(|b| (b.chord.clone(), b.action.clone())));
-			self
-				.contrib
-				.commands
-				.extend(h.commands.iter().map(|d| d.command(id, name)));
+			binds.extend(h.binds.iter().map(|b| (b.chord.clone(), b.action.clone())));
+			commands.extend(h.commands.iter().map(|d| d.command(id, name)));
 			self
 				.contrib
 				.files
@@ -653,6 +649,8 @@ impl Window {
 				}
 			}
 		}
+		self.contrib.binds = binds.into();
+		self.contrib.commands = commands.into();
 		self.registry.version += 1;
 		self.chrome.forget();
 	}
@@ -1300,7 +1298,9 @@ fn unload(p: &WindowPlugin, app: &mut Tern) {
 	for func in &handlers(p, "unload") {
 		invoke(p, app, "unload", CALL, func, |_| Ok(MultiValue::new()), |_| Ok(()));
 	}
-	cx::cap::cancel(app, p.vm.lua());
+	// Its capability subscriptions, exports it awaits and held tool waits go
+	// with it, so none keeps its VM alive.
+	super::pending::cancel(app, p.vm.lua());
 	super::notes::forget(app, p.vm.id());
 }
 
@@ -1379,6 +1379,10 @@ fn agent_states(app: &mut Tern, events: &mut Vec<Event>) {
 fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) -> R) -> R {
 	let mut window = std::mem::take(&mut app.plugins);
 	app.plugins.host.out = true;
+	// What they registered stays readable (`actions` lists and resolves
+	// them); running one waits for the call to return ([`run_action`]).
+	app.plugins.contrib.binds = Rc::clone(&window.contrib.binds);
+	app.plugins.contrib.commands = Rc::clone(&window.contrib.commands);
 	let (version, toasts) = (app.session.version, app.session.out.toasts_queued());
 	let out = f(&mut window, app);
 	let inner = std::mem::replace(&mut app.plugins, window);

@@ -225,6 +225,250 @@ mod tests {
 		);
 	}
 
+	/// Runs `code` in plugin `helper`'s VM.
+	fn exec(app: &Tern, code: &str) {
+		app.plugins.registry.plugins[0]
+			.vm
+			.lua()
+			.load(code)
+			.exec()
+			.expect("runs");
+	}
+
+	#[test]
+	fn a_carly_export_reaches_tools_with_the_plugins_approvals_not_carlys() {
+		use mlua::MultiValue;
+		use tern_plugins::{
+			api::json::to_json_at,
+			clock::Clock,
+			vm::{Awaitable, Context, Owner, Profile, Setup, Vm},
+		};
+
+		let entry = r#"
+			local tern = require("tern")
+			tern.carly.export("probe", { sig = "() -> string", doc = "Probes tern.tools." },
+				function(cx, call)
+					local ok_list, err_list = pcall(tern.tools.list)
+					local ok_write, err_write = pcall(tern.tools.call, "open", { tab = 1 })
+					return tern.json.encode({
+						list = ok_list or tostring(err_list),
+						write = ok_write or tostring(err_write),
+					})
+				end)
+		"#;
+		let dir = tempfile::tempdir().expect("tempdir");
+		let carly = Vm::new(Setup {
+			context: Context::Window,
+			owner:   Owner {
+				id: String::from("carly"),
+				name: String::from("Carly"),
+				dir: dir.path().to_path_buf(),
+				..Owner::default()
+			},
+			profile: Profile::Carly,
+			data:    dir.path().join("carly"),
+			wake:    stencil_thread::Wake::Noop,
+			clock:   Clock::default(),
+		})
+		.expect("Carly's VM");
+		let caller =
+			crate::plugins::ops::Caller::Carly { origin: tern_carly::Origin::User, turn: 1 };
+		let probe = |grants: &[&str]| {
+			let (mut app, _dir) = window_with(entry, &["tools", "tools.write"], grants);
+			let data = super::super::carly::call(
+				carly.lua(),
+				&mut app,
+				&caller,
+				"helper",
+				"probe",
+				MultiValue::new(),
+			)
+			.expect("an awaitable");
+			let id = data.borrow::<Awaitable>().expect("awaitable").id;
+			let raw = carly
+				.outcome(id)
+				.expect("answered at once")
+				.map(|value| to_json_at(&value, "result").expect("json"))
+				.expect("the export answers");
+			serde_json::from_str::<serde_json::Value>(raw.as_str().expect("text")).expect("json")
+		};
+		let denied = probe(&[]);
+		assert!(
+			denied["list"]
+				.as_str()
+				.is_some_and(|e| e.contains("permission denied: tools")),
+			"Carly calling an unapproved plugin's export reaches no tool: {denied}"
+		);
+		let read = probe(&["tools"]);
+		assert_eq!(read["list"], true, "{read}");
+		assert!(
+			read["write"]
+				.as_str()
+				.is_some_and(|e| e.contains("permission denied: tools.write")),
+			"nor a write it was not approved for: {read}"
+		);
+	}
+
+	#[test]
+	fn a_process_list_waits_past_its_first_poll_for_the_sample() {
+		use std::time::{Duration, Instant};
+
+		if !stencil_procs::SUPPORTED {
+			return;
+		}
+		let entry = r#"
+			local tern = require("tern")
+			tern.command({
+				id = "procs",
+				title = "Processes",
+				run = function()
+					tern.tools.call("processes", {}):next(function(res, err)
+						RESULT = tern.json.encode({ ok = res ~= nil and not res.error, err = err or "" })
+					end)
+				end,
+			})
+		"#;
+		let (mut app, _dir) = window_with(entry, &["tools"], &["tools"]);
+		assert!(run_action(&mut app, "plugin.helper.procs"));
+		let asked = Instant::now();
+		// Past the first poll and the old one-second slack after it, with no
+		// sample with rates yet: the call waits on.
+		crate::plugins::pending::poll_at(&mut app, asked + Duration::from_secs(3));
+		poll(&mut app);
+		assert_eq!(app.carly.pending.len(), 1, "the call still waits for its sample");
+		exec(&app, "assert(RESULT == nil, RESULT)");
+		app.procs
+			.land(crate::session::hosts::LOCAL, stencil_procs::Snapshot {
+				seq:    9,
+				procs:  Vec::new(),
+				totals: stencil_procs::Totals::default(),
+				took:   Duration::ZERO,
+			});
+		crate::plugins::pending::poll_at(&mut app, asked + Duration::from_secs(4));
+		poll(&mut app);
+		assert!(app.carly.pending.is_empty());
+		assert_eq!(result(&app), serde_json::json!({ "ok": true, "err": "" }));
+	}
+
+	#[test]
+	fn unloading_a_plugin_drops_its_tool_waits_and_their_vm() {
+		if !stencil_procs::SUPPORTED {
+			return;
+		}
+		let entry = r#"
+			local tern = require("tern")
+			tern.command({
+				id = "procs",
+				title = "Processes",
+				run = function() tern.tools.call("processes", {}) end,
+			})
+		"#;
+		let (mut app, _dir) = window_with(entry, &["tools"], &["tools"]);
+		assert!(run_action(&mut app, "plugin.helper.procs"));
+		assert_eq!(app.carly.pending.len(), 1, "the call waits for a sample");
+		// As a reload or turning it off does.
+		let plugin = app.plugins.registry.plugins.remove(0);
+		let vm = plugin.vm.lua().weak();
+		super::super::unload(&plugin, &mut app);
+		drop(plugin);
+		assert!(app.carly.pending.is_empty(), "its wait went with it");
+		assert!(vm.try_upgrade().is_none(), "and nothing keeps its VM");
+	}
+
+	#[test]
+	fn remote_block_ids_round_trip_between_cx_and_tools() {
+		use crate::session::{Tab, hosts};
+
+		let entry = r#"
+			local tern = require("tern")
+			tern.command({
+				id = "trip",
+				title = "Trip",
+				run = function(cx)
+					local far = cx.session:focused()
+					local written = string.format("%.0f", far)
+					local ctx = tern.tools.context(far)
+					tern.tools.call("open", { block = NEAR }):next(function(_, _, cx2)
+						local left = cx2.session:focused() ~= far
+						tern.tools.call("open", { block = far }):next(function(res, err, cx3)
+							local back = err == nil and res ~= nil and not res.error and cx3.session:focused() == far
+							tern.tools.call("inspect", { object = "block", block = written }):next(function(seen)
+								RESULT = tern.json.encode({
+									packed = far >= 2 ^ 52,
+									left = left,
+									back = back,
+									text = res ~= nil and string.find(res.text, written, 1, true) ~= nil,
+									context = string.find(ctx, written, 1, true) ~= nil,
+									inspect = seen ~= nil and not seen.error,
+								})
+							end)
+						end)
+					end)
+				end,
+			})
+		"#;
+		let (mut app, _dir) =
+			window_with(entry, &["tools", "tools.write"], &["tools", "tools.write"]);
+		let near = app.session.focus_id().expect("a local block");
+		app.session.new_tab();
+		let at = app.session.nav.active;
+		let local = app.session.tabs[at].focus;
+		// Another host's block, as its daemon numbers it.
+		let far = hosts::tagged(1, (0x12 << 32) | 3);
+		app.session.pane_mut(local).expect("the new block").id = far;
+		let (tab, space) = (app.session.tabs[at].id, app.session.tabs[at].space);
+		app.session.tabs[at] = Tab::alone(tab, space, far);
+		app.session.focus(far);
+		assert_eq!(app.session.focus_id(), Some(far));
+		exec(&app, &format!("NEAR = {}", crate::plugins::ops::lua_id(near)));
+		assert!(run_action(&mut app, "plugin.helper.trip"));
+		for _ in 0..8 {
+			poll(&mut app);
+		}
+		assert_eq!(
+			result(&app),
+			serde_json::json!({
+				"packed": true,
+				"left": true,
+				"back": true,
+				"text": true,
+				"context": true,
+				"inspect": true,
+			})
+		);
+	}
+
+	#[test]
+	fn registered_actions_are_listed_and_run_by_label_from_a_window_command() {
+		let entry = r#"
+			local tern = require("tern")
+			HELLO = 0
+			tern.command({ id = "hello", title = "Say Hello Twice", run = function() HELLO += 1 end })
+			tern.command({
+				id = "probe",
+				title = "Probe",
+				run = function()
+					tern.tools.call("actions", { query = "say hello twice" }):next(function(found)
+						tern.tools.call("actions", { action = "Say Hello Twice" }):next(function(ran)
+							RESULT = tern.json.encode({
+								listed = found ~= nil and string.find(found.text, "plugin.helper.hello", 1, true) ~= nil,
+								ran = ran ~= nil and not ran.error,
+							})
+						end)
+					end)
+				end,
+			})
+		"#;
+		let (mut app, _dir) =
+			window_with(entry, &["tools", "tools.write"], &["tools", "tools.write"]);
+		assert!(run_action(&mut app, "plugin.helper.probe"));
+		for _ in 0..3 {
+			poll(&mut app);
+		}
+		assert_eq!(result(&app), serde_json::json!({ "listed": true, "ran": true }));
+		exec(&app, "assert(HELLO == 1, HELLO)");
+	}
+
 	#[test]
 	fn tools_reject_calls_outside_a_scoped_window_callback() {
 		let entry = r#"
