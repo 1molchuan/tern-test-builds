@@ -162,6 +162,18 @@ versions (`src/changelog.rs`).
 - At display scales like 135%, a pane could blur and shift whenever a rolling number such as omp's turn timer changed
 - Stepping back through regex find matches could freeze Tern in large files
 - Editing files with very long lines, like minified code, could lag while a language server ran
+- Local HTML and text files that don't name their encoding showed garbled characters in browser blocks, such as `Â·` instead of `·`
+- Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
+- Chats and terminals could stop showing new output until Tern restarted when other programs were running outside the window's tabs
+- Opening a file from the file manager could open an extra Tern window with a shell on Linux, or a second tab when the file was already open
+- Pressing F13–F20 did nothing in programs running in the terminal
+- Clicking a quoted file path with spaces in terminal output could open only part of the path or fail to open the file
+- The first column of a Markdown table could show through a dialog or sheet over the conversation
+- Plugin annotation badges on the same line covered each other, leaving only the top one readable and clickable
+- `tern web serve` could stop accepting new browser connections while other clients sent their requests very slowly
+- Stepping to the previous find match with a regular expression could freeze Tern in large files
+- Editing files with very long lines, like minified code, could lag while a language server was running
+- Split animations (equalizing panes, moving focus, plugin resizes) could stutter when a widened pane had a long scrollback
 - Sending large files to a remote `kitten transfer` used far more CPU than needed
 - `tern web serve` could stop accepting browsers while a slow client was sending a request
 - Opening a file from the file manager could open an extra window with a shell on Linux, or a second tab for an already open file
