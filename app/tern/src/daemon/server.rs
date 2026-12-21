@@ -1549,7 +1549,7 @@ impl Daemon {
 				checked = Instant::now();
 			}
 			self.pump_due();
-			self.resume_paused_panes();
+			self.resume_deliveries();
 			self.reap();
 			self.poll_sleepers();
 			if capabilities.elapsed() >= Duration::from_secs(10) {
@@ -2750,7 +2750,7 @@ impl Daemon {
 					self.send(to, &reply);
 				}
 			},
-			Request::Blobs { pane, ids } => self.send_blobs(from, pane, &ids),
+			Request::Blobs { pane, ids } => self.send_blobs(from, pane, ids),
 			// The network service orders its streams by it; here it says
 			// which panes somebody looks at.
 			Request::Shown { panes } => {
@@ -3157,32 +3157,27 @@ impl Daemon {
 	}
 
 	/// Answers client `from`'s [`Request::Blobs`]: sends it alone each of
-	/// blobs `ids` that pane `pane`'s screen holds or this machine's blob
-	/// cache keeps, else another pane's screen holds (its cache copy may
-	/// still be on its way to disk), as a [`Reply::Blob`].
-	fn send_blobs(&self, from: u64, pane: u64, ids: &[String]) {
-		let Some(p) = self.panes.get(&pane) else {
+	/// blobs `ids` that pane `pane` has ([`requested_blob`]) as a
+	/// [`Reply::Blob`]. A metered window gets them as the pane's credit
+	/// allows ([`Self::send_wanted_blobs`]).
+	fn send_blobs(&mut self, from: u64, pane: u64, ids: Vec<String>) {
+		let Some(client) = self.clients.get_mut(&from) else {
 			return;
 		};
+		if client.metered() {
+			client.view.want_blobs(pane, ids);
+			self.send_wanted_blobs(from);
+			return;
+		}
+		let asked = ids.len();
 		let mut found = 0;
 		for id in ids {
-			let blob = p.term.screen().find_blob(id).or_else(|| {
-				self.panes.values().find_map(|other| {
-					let blob = other.term.screen().surfaces().blob(id)?;
-					Some(RelayedBlob {
-						id:    id.clone(),
-						mime:  blob.mime().to_owned(),
-						bytes: blob.shared(),
-					})
-				})
-			});
-			let Some(RelayedBlob { id, mime, bytes }) = blob else {
-				continue;
-			};
-			found += 1;
-			self.send(from, &Reply::Blob { pane, id, mime, bytes: Bytes::from_owner(bytes) });
+			if let Some(reply) = requested_blob(&self.panes, pane, &id) {
+				found += 1;
+				client.send(&reply);
+			}
 		}
-		tracing::debug!(pane, asked = ids.len(), found, "sent a window blobs it lacked");
+		tracing::debug!(pane, asked, found, "sent a window blobs it lacked");
 	}
 
 	/// Sends `reply` to client `to`.
@@ -4647,6 +4642,24 @@ impl LiveReceipts {
 		};
 		client.send_pane_batch(pane, credit, prefix.chain([last]).chain(after))
 	}
+}
+
+/// Blob `id` that pane `pane`'s screen holds or this machine's blob cache
+/// keeps, else another pane's screen holds (its cache copy may still be on
+/// its way to disk); none for a pane that is gone.
+fn requested_blob(panes: &BTreeMap<u64, Pane>, pane: u64, id: &str) -> Option<Reply> {
+	let RelayedBlob { id, mime, bytes } =
+		panes.get(&pane)?.term.screen().find_blob(id).or_else(|| {
+			panes.values().find_map(|other| {
+				let blob = other.term.screen().surfaces().blob(id)?;
+				Some(RelayedBlob {
+					id:    id.to_owned(),
+					mime:  blob.mime().to_owned(),
+					bytes: blob.shared(),
+				})
+			})
+		})?;
+	Some(Reply::Blob { pane, id, mime, bytes: Bytes::from_owner(bytes) })
 }
 
 /// Accounts for both payload ownership and small frame descriptors.

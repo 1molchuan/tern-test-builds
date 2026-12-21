@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Reconnecting to an image-heavy workspace could repeatedly disconnect on a slow link before the transcript images finished loading
+
 ## 1.0.1
 
 ### Breaking Changes
