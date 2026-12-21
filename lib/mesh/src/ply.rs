@@ -34,7 +34,7 @@ use stencil_math::{DVec3, Vec2, Vec3};
 
 use crate::{
 	Error, Input,
-	mesh::{Groups, Map, Material, Mesh, Primitive, accumulate_normals, unit},
+	mesh::{Groups, Map, Material, Mesh, Primitive, accumulate_normals, byte16, unit},
 	polygon::Triangulator,
 };
 
@@ -1072,7 +1072,6 @@ impl Body {
 	/// bytes stored in 16 bits and stay as read.
 	fn widen(&mut self, color: &mut [u8; 4], raw: [f64; 4]) {
 		let sixteen = self.sixteen;
-		let wide = |value: f64| (value.clamp(0.0, 65535.0) / 257.0).round() as u8;
 		if !self.wide
 			&& sixteen
 				.iter()
@@ -1084,7 +1083,7 @@ impl Body {
 			for stored in &mut self.colors {
 				for (c, on) in stored.0.iter_mut().zip(sixteen) {
 					if on {
-						*c = wide(f64::from(*c));
+						*c = byte16(f64::from(*c));
 					}
 				}
 			}
@@ -1092,7 +1091,7 @@ impl Body {
 		if self.wide {
 			for ((c, value), on) in color.iter_mut().zip(raw).zip(sixteen) {
 				if on {
-					*c = wide(value);
+					*c = byte16(value);
 				}
 			}
 		}
