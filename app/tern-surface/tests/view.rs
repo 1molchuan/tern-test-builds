@@ -14150,6 +14150,14 @@ fn gutters_share_a_column_and_follow_wrapped_lines() {
 		let row = glyph(&pane, "tail");
 		assert!((ui.rect_now(gutter).raw().y - row.y).abs() < 0.5, "gutter follows its source line");
 	}
+
+	pane.frame(json!([["set", "ed", {
+		"text": "ab\ncd\nef", "anchor": 1, "cursor": 4, "gutter": ["1", "2", "3"],
+	}]]));
+	pane.sync();
+	pane.view.compose(&mut pane.app.ui, Some(&marked));
+	let gutters = with_class(&pane, "sf-ed-gutter");
+	assert_eq!(pane.app.ui.text_content(gutters[1]), "3");
 }
 
 #[test]
