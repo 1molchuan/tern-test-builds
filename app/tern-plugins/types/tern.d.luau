@@ -1282,7 +1282,7 @@ export type BrowserResult = {
 	error: { kind: string, message: string }?,
 }
 
---- An agent block in any session; unknown optional fields are tern.json.null.
+--- An agent block in any session; unknown optional fields are absent (nil).
 export type AgentBlock = {
 	pane: number, command: string?, model: string?, cwd: string,
 	state: "idle" | "working" | "waiting_input" | "exited", last_message: string?,
