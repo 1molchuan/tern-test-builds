@@ -832,7 +832,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 		picker_level::draw(ui, lv, p.obj("level"));
 	}
 	if let Some(ph) = &mut ps.phone {
-		picker_phone::render(ui, ph, &ps.drawn, p.get("level").is_some());
+		picker_phone::render(ui, ph, &ps.drawn, p.get("level").is_some(), cx.surface.speaks_omp());
 		// Inherit the keyboard from a typed command at the same detent as
 		// a tap on Search. Later frames must respect a drag back down.
 		if opened && cx.env.focused && query.is_some() && size == "md" && !modeless {

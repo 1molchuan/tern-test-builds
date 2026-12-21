@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Plugins
+
+- On phones, a program listing models in a picker no longer loses its action buttons
+
 ## 1.0.1
 
 ### Breaking Changes

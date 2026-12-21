@@ -1465,7 +1465,7 @@ builder.
 | `query` | `string` | none | The search text. Unset hides the search (`.no-query`); `""` shows the placeholder |
 | `cursor` | `number` | end of `query` | Caret position in `query`, in UTF-16 units |
 | `placeholder` | `string` | `"Search <noun>…"` | Search placeholder |
-| `noun` | `string` | `"items"` | What the rows are, used in the placeholder and the empty texts |
+| `noun` | `string` | `"items"` | What the rows are, used in the placeholder and the empty texts. On a phone, `"models"` keeps your action bar unless the surface opts into omp's `omp.*` roles, where the model browser moves actions to a long press on a row. |
 | `anchor` | `"composer"` \| `{ caret = string, query = { number, number } }` | none | `"composer"` raises an `md` sheet out of your composer; `{ caret = id }` sits it by that editor's caret line (above). `query` (optional) is the part of that editor's `text`, as UTF-16 offsets `{ from, to }`, the picker's `query` is typed as: a scope bar shows it in the editor's place (above) |
 | `density` | `"regular"` \| `"snug"` | `"regular"` | `"snug"` (`.snug`): `rows` 30px and `cards` 48px, group headers 26px, and the head, search row, rail and `level` row tightened to match, the sheet's contents then scaled to 0.92 (CSS `zoom`, text included). Ignored on a phone |
 | `search` | `"head"` \| `"list"` \| `"bar"` | `"head"` | `"list"` (`.sq-list`) drops the head row: a search glyph and the query lead the column heads' row at the list's top, the count and `esc` go (the backdrop still sends the escape action), and `head` actions sit atop a `rail`. `"bar"` (`.sq-bar`) puts the search and the scopes in a bar beside an anchored sheet (above). Ignored on a phone, but for an inline picker's `"bar"` |

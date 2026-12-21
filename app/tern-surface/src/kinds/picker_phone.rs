@@ -517,6 +517,7 @@ pub(super) fn render(
 	ph: &mut Phone,
 	drawn: &HashMap<&'static str, Value>,
 	leveled: bool,
+	speaks_omp: bool,
 ) {
 	let f = ph.f;
 	ph.leveled = leveled;
@@ -533,14 +534,16 @@ pub(super) fn render(
 	ui.toggle_class(f.root, "ph-lg", root_lg);
 	ui.toggle_class(f.root, "ph-roles", ph.roles);
 
-	// The model sheet: browsing models (not assigning, no strip open).
+	// Only omp moves the model browser's actions to long presses.
+	// Other programs can call their rows "models" without losing the bar.
 	let title = head(drawn, "title").and_then(Value::as_str).unwrap_or("");
 	let sub = head(drawn, "subtitle").map_or_default(|v| text::plain(&Span::parse(v)));
 	let assigning = ["Assigning", "Adding", "Replacing", "New fallback"]
 		.iter()
 		.any(|w| sub.starts_with(w));
 	let strip = drawn.get("strip").is_some_and(|s| !s.is_null());
-	ph.models = noun == "models"
+	ph.models = speaks_omp
+		&& noun == "models"
 		&& !strip
 		&& !assigning
 		&& !title.contains("task")
