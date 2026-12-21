@@ -71,6 +71,8 @@ versions (`src/changelog.rs`).
 - Thai and Lao words with SARA AM (ำ, ຳ) in terminal output no longer clip the vowel or swallow the spaces after it.
 - Long file names in a pull request’s Files changed tab now shorten instead of covering the review controls in narrow GitHub blocks.
 - Carly chat bubbles, Carly's avatar and pill glow, and the Fix it toast action lost their colors (making outgoing messages white-on-white in light mode)
+#### omp & agent chats
+
 - In the Last command card, Show output and Earlier in this pane could land partway through a long omp chat instead of at the command
 
 ## 1.0.1

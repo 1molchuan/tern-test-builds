@@ -173,7 +173,15 @@ fn run_card_reveals_the_start_of_a_chat_and_an_earlier_command() {
 	click(&mut app, "#widgetbar [data-widget='run']");
 	click(&mut app, ".wgc-foot .wgc-btn");
 	frame_at(&mut app, 100.0);
-	assert!(chat_top(&app) < 1.0, "Show output reveals the first turn");
+	// `block_view` clamps to (0, 0) for a block wholly below the viewport,
+	// so the chat must also show.
+	let (top, bottom) = app
+		.stage
+		.grid(&app.ui, pane)
+		.unwrap()
+		.block_view(key)
+		.unwrap();
+	assert!(top < 1.0 && bottom > 400.0, "Show output reveals the first turn: {top}..{bottom}");
 
 	// Once omp exits its transcript stays in scrollback and the shell rows
 	// around it can show again. Jump across it from the live end.
