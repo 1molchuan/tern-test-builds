@@ -44,9 +44,10 @@ session in a new tab (`omp --resume`).
 ### Other agents (ACP)
 
 With Settings › Agents › ACP chats › Open agent commands as ACP chats on,
-typing `claude`, `codex`, `copilot` or `agy` (Antigravity) in a new Tern
-shell opens that agent in Tern's chat over ACP, even through an alias, a
-wrapper function, `env`, `command` or a full path; `tern plain claude` or
+typing `claude`, `codex`, `copilot`, `agy` (Antigravity) or `vibe` (Mistral
+Vibe, through the `vibe-acp` it installs) in a new Tern shell opens that
+agent in Tern's chat over ACP, even through an alias, a wrapper function,
+`env`, `command` or a full path (`vibe`'s runs as typed); `tern plain claude` or
 `TERN_TSP=0 claude` runs its own interface. The chat
 takes the agent's interactive flags as typed: the session to open (`-c`,
 `--resume` with an id, a name to search for, or
