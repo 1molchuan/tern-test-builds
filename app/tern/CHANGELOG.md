@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Plugins
+
+- `cx.layout:resize` moves a divider by the cells asked in nested splits, and repeated calls in one turn add up instead of drifting
+
 ## 1.0.1
 
 ### Breaking Changes
