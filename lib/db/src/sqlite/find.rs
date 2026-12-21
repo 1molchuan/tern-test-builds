@@ -25,7 +25,7 @@ use crate::sqlite::{
 /// Rows a search back reads first, nearest its start; each later read is
 /// twice as long as the one before.
 #[cfg(native)]
-const PAGE: usize = 2000;
+const FIRST_READ_ROWS: usize = 2000;
 
 /// The find options.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,29 +229,61 @@ pub fn find_next(
 	search: &Search,
 	matcher: &Matcher,
 ) -> crate::sqlite::Result<Option<(usize, usize)>> {
-	let width = search.cols.len();
 	for run in runs(search) {
-		// Back, the run's last match is wanted: read the run in parts from its
-		// end, `PAGE` rows first, each twice as long. Forward is one part.
-		let mut end = run.end;
-		let mut len = if search.back { PAGE * width } else { run.len() };
-		while end > run.start {
-			let from = end.saturating_sub(len).max(run.start);
-			let mut found = None;
-			each_match(conn, search, matcher, from..end, |at, _, _| {
-				found = Some(at);
-				if search.back {
-					ControlFlow::Continue(())
-				} else {
-					ControlFlow::Break(())
-				}
-			})?;
-			if found.is_some() {
-				return Ok(found);
-			}
-			end = from;
-			len = len.saturating_mul(2);
+		let found = if search.back {
+			last_match(conn, search, matcher, run)?
+		} else {
+			first_match(conn, search, matcher, run)?
+		};
+		if found.is_some() {
+			return Ok(found);
 		}
+	}
+	Ok(None)
+}
+
+/// The first match among `cells`: one read, stopped at the match.
+#[cfg(native)]
+fn first_match(
+	conn: &Conn,
+	search: &Search,
+	matcher: &Matcher,
+	cells: Range<usize>,
+) -> crate::sqlite::Result<Option<(usize, usize)>> {
+	let mut found = None;
+	each_match(conn, search, matcher, cells, |at, _, _| {
+		found = Some(at);
+		ControlFlow::Break(())
+	})?;
+	Ok(found)
+}
+
+/// The last match among `cells`.
+///
+/// A statement reads upwards only, so the cells are read in parts from
+/// their end: `FIRST_READ_ROWS` rows, then twice as many each time. The
+/// first part with a match holds the last one.
+#[cfg(native)]
+fn last_match(
+	conn: &Conn,
+	search: &Search,
+	matcher: &Matcher,
+	cells: Range<usize>,
+) -> crate::sqlite::Result<Option<(usize, usize)>> {
+	let mut end = cells.end;
+	let mut len = FIRST_READ_ROWS * search.cols.len();
+	while end > cells.start {
+		let from = end.saturating_sub(len).max(cells.start);
+		let mut found = None;
+		each_match(conn, search, matcher, from..end, |at, _, _| {
+			found = Some(at);
+			ControlFlow::Continue(())
+		})?;
+		if found.is_some() {
+			return Ok(found);
+		}
+		end = from;
+		len = len.saturating_mul(2);
 	}
 	Ok(None)
 }
@@ -313,5 +345,10 @@ mod tests {
 		// A search back walks each run downwards.
 		assert_eq!(runs(&s((0, 1), false, true)), [0..1, 1..4]);
 		assert_eq!(runs(&s((0, 1), true, true)), [0..2, 2..4]);
+		// A start past the last cell wraps into the table.
+		assert_eq!(runs(&s((2, 1), true, false)), [1..4, 0..1]);
+		// No rows or no searched values: nothing to search.
+		assert_eq!(runs(&Search { rows: 0, ..s((0, 0), true, false) }), [0..0, 0..0]);
+		assert_eq!(runs(&Search { cols: Vec::new(), ..s((0, 0), true, false) }), [0..0, 0..0]);
 	}
 }

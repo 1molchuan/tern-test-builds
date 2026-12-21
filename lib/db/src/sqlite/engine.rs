@@ -1636,46 +1636,37 @@ mod tests {
 		assert!(matches!(page(&mut s, 2, 0, 10), Reply::Paged(Ok(p)) if p.rows.len() == 1));
 	}
 
-	#[test]
-	fn find_reports_the_first_match_or_a_bad_pattern() {
-		let mut s = session(30, PageCaps::default());
-		let search = find::Search {
-			sql:      String::from("SELECT rowid, a, b FROM t"),
-			encoding: None,
-			cols:     vec![1, 2],
-			rows:     30,
-			start:    (0, 0),
-			include:  true,
-			back:     false,
-		};
-		let found = s.apply(
-			4,
-			Op::Find {
-				search:  search.clone(),
-				pattern: String::from("ROW 12"),
-				options: find::Options::default(),
-			},
-			&mut |_| {},
-		);
-		assert!(matches!(found, Reply::Found(Ok(Some((11, 2))))), "{found:?}");
-		let bad = s.apply(
-			5,
-			Op::Find {
-				search,
-				pattern: String::from("("),
-				options: find::Options { regex: true, ..find::Options::default() },
-			},
-			&mut |_| {},
-		);
-		assert!(matches!(bad, Reply::Found(Err(_))));
-	}
-
 	/// The query the find tests search: row `r` holds `r + 1` and
 	/// `row {r + 1}` ([`session`]).
 	const FIND_SQL: &str = "SELECT rowid, a, b FROM t";
 
 	/// Whole cells, as a regular expression.
 	const FIND_OPTIONS: find::Options = find::Options { case: true, whole: true, regex: true };
+
+	/// A search of [`FIND_SQL`]'s values `cols` from `start`.
+	fn search(
+		rows: usize,
+		cols: &[usize],
+		start: (usize, usize),
+		include: bool,
+		back: bool,
+	) -> find::Search {
+		find::Search {
+			sql: String::from(FIND_SQL),
+			encoding: None,
+			cols: cols.to_vec(),
+			rows,
+			start,
+			include,
+			back,
+		}
+	}
+
+	/// How many times the session has read [`FIND_SQL`].
+	fn find_reads(s: &Session) -> usize {
+		let log = s.conn().log().entries(Source::App);
+		log.iter().filter(|e| e.sql.starts_with(FIND_SQL)).count()
+	}
 
 	/// What a search for `pattern` from `start` finds, and how many
 	/// statements it ran.
@@ -1687,21 +1678,11 @@ mod tests {
 		include: bool,
 		back: bool,
 	) -> (Option<(usize, usize)>, usize) {
-		let search = find::Search {
-			sql: String::from(FIND_SQL),
-			encoding: None,
-			cols: vec![1, 2],
-			rows,
-			start,
-			include,
-			back,
-		};
-		// The application's own statements: SQLite's error log reaches every
-		// connection's log, other tests' too.
-		let seen = s.conn().log().entries(Source::App).len();
+		let search = search(rows, &[1, 2], start, include, back);
+		let seen = find_reads(s);
 		let op = Op::Find { search, pattern: String::from(pattern), options: FIND_OPTIONS };
 		let reply = s.apply(4, op, &mut |_| {});
-		let ran = s.conn().log().entries(Source::App).len() - seen;
+		let ran = find_reads(s) - seen;
 		match reply {
 			Reply::Found(Ok(found)) => (found, ran),
 			other => panic!("{other:?}"),
@@ -1736,6 +1717,32 @@ mod tests {
 			})
 			.find(|&cell| matcher.matches(&text(cell)))
 			.map(|cell| (cell / 2, cell % 2 + 1))
+	}
+
+	#[test]
+	fn find_reports_the_first_match_or_a_bad_pattern() {
+		let mut s = session(30, PageCaps::default());
+		let search = search(30, &[1, 2], (0, 0), true, false);
+		let found = s.apply(
+			4,
+			Op::Find {
+				search:  search.clone(),
+				pattern: String::from("ROW 12"),
+				options: find::Options::default(),
+			},
+			&mut |_| {},
+		);
+		assert!(matches!(found, Reply::Found(Ok(Some((11, 2))))), "{found:?}");
+		let bad = s.apply(
+			5,
+			Op::Find {
+				search,
+				pattern: String::from("("),
+				options: find::Options { regex: true, ..find::Options::default() },
+			},
+			&mut |_| {},
+		);
+		assert!(matches!(bad, Reply::Found(Err(_))));
 	}
 
 	#[test]
@@ -1781,25 +1788,21 @@ mod tests {
 		check("row 8000", start, true, 3);
 		check("row 5000", start, true, 4);
 		check("none", start, true, 4);
+		// The cells either side of the first read's edge: none is lost
+		// between reads.
+		check("row 2501", start, true, 1);
+		check("2501", start, true, 2);
 		// From the last row the run is long enough for a third read, twice
 		// as long again.
 		check("row 5000", (rows - 1, 0), true, 2);
 		check("row 100", (rows - 1, 0), true, 3);
 
 		// Replace All reads the whole query once.
-		let seen = s.conn().log().since(0).len();
+		let seen = find_reads(&s);
 		let replaced = s.apply(
 			5,
 			Op::ReplaceAll {
-				search:  find::Search {
-					sql: String::from(FIND_SQL),
-					encoding: None,
-					cols: vec![2],
-					rows,
-					start,
-					include: true,
-					back: false,
-				},
+				search:  search(rows, &[2], start, true, false),
 				pattern: String::from("row (100|8000)"),
 				options: FIND_OPTIONS,
 				with:    String::from("gone"),
@@ -1813,8 +1816,7 @@ mod tests {
 			matches!(&replaced, Reply::Landed(l) if l.result.as_deref() == Ok("2 replacement(s) made.")),
 			"{replaced:?}"
 		);
-		let reads = s.conn().log().since(seen);
-		assert_eq!(reads.iter().filter(|e| e.sql.starts_with(FIND_SQL)).count(), 1);
+		assert_eq!(find_reads(&s) - seen, 1);
 	}
 
 	#[test]
@@ -1950,15 +1952,7 @@ mod tests {
 		assert!(matches!(&set, Reply::Landed(l) if l.result.is_ok() && l.status.dirty), "{set:?}");
 		let added = s.apply(21, Op::AddRecord { table: t.clone() }, &mut |_| {});
 		assert!(matches!(added, Reply::Record(Ok(Some(Value::Integer(4))))), "{added:?}");
-		let search = find::Search {
-			sql:      String::from("SELECT rowid, a, b FROM t"),
-			encoding: None,
-			cols:     vec![2],
-			rows:     4,
-			start:    (0, 0),
-			include:  true,
-			back:     false,
-		};
+		let search = search(4, &[2], (0, 0), true, false);
 		let replaced = s.apply(
 			22,
 			Op::ReplaceAll {
