@@ -77,6 +77,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - ACP chats could stop answering when an agent or its tools tried to read from or configure the pane's terminal.
+- Parked pane cards no longer overlap the widget bar at the bottom of the window
 
 ## 1.0.1
 
