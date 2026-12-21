@@ -81,6 +81,7 @@ versions (`src/changelog.rs`).
 - The auto-hidden sidebar no longer covers the bottom widget bar or opens when you point at its left edge
 - An item dragged out of a scrolling list in a plugin or program view no longer disappears at the list's edge: it follows the pointer over the lists beside it
 - A pointer resting just under a split pane's drag grip no longer makes it flicker between the bar and the dotted handle, or takes clicks meant for the first line of the terminal
+- A split pane's drag grip no longer flickers between the bar and the dotted handle under a resting pointer, or takes clicks meant for the terminal's first line
 
 ## 1.0.1
 
