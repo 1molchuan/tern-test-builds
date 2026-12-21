@@ -11,7 +11,7 @@ use crate::{
 	layout::{Corner, Dir, Place},
 	plugins::ops::layout::{begin, corner_name, grouping, parse_color},
 	session::{Arrange, Arranged, Arrangement, Rest, Session, TabGroup, TabTree, file::Where},
-	view::Tern,
+	view::{Tern, read},
 };
 
 /// Whether an operation should reveal its result (the default).
@@ -384,7 +384,7 @@ pub(super) fn session_methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &m
 		for float in layout.floats {
 			let f = lua.create_table()?;
 			f.set("pane", lua_id(float.pane))?;
-			f.set("kind", app.session.pane(float.pane).map(crate::view::read::kind))?;
+			f.set("kind", app.session.pane(float.pane).map(read::kind))?;
 			f.set("over", lua_id(float.over))?;
 			f.set("corner", corner_name(float.corner))?;
 			floats.push(f)?;
@@ -454,7 +454,7 @@ fn tree_table(lua: &Lua, session: &Session, tree: &TabTree) -> mlua::Result<Tabl
 	match tree {
 		TabTree::Pane(id) => {
 			t.set("pane", lua_id(*id))?;
-			t.set("kind", session.pane(*id).map(crate::view::read::kind))?;
+			t.set("kind", session.pane(*id).map(read::kind))?;
 		},
 		TabTree::Split { axis, ratio, a, b } => {
 			t.set(
