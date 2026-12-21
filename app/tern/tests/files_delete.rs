@@ -133,7 +133,7 @@ fn the_question_names_an_unsaved_file() {
 	folder.edit_both();
 	folder.press("shift+Delete");
 	let system = folder.answer("system");
-	assert!(system.contains(r"doomed.txt\n\nTheir unsaved changes are lost."), "{system}");
+	assert!(system.contains(r"doomed.txt\n\nThere are unsaved changes in an editor."), "{system}");
 }
 
 #[test]
@@ -147,7 +147,7 @@ fn the_phone_sheet_names_every_unsaved_file() {
 	folder.run("wait 600");
 	let body = folder.answer("tree .fb-cf-body");
 	for line in
-		["This can't be undone.", "doomed.txt", "kept.txt", "Their unsaved changes are lost."]
+		["This can't be undone.", "doomed.txt", "kept.txt", "There are unsaved changes in an editor."]
 	{
 		assert!(body.contains(line), "{line}: {body}");
 	}

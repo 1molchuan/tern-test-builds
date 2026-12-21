@@ -135,6 +135,7 @@ versions (`src/changelog.rs`).
 - Launching Tern from a launcher pinned to the GNOME dock no longer shows its window on a second Tern icon
 - On Wayland, Tern could reopen a large window with its right and bottom edges off-screen
 - Browser blocks on Linux played web audio and videos without sound
+- With `zenity`, a question naming a file with `&` or `<` in its name showed generic text instead of the question
 
 #### iOS & Android
 

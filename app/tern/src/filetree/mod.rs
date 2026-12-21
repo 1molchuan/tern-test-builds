@@ -1932,4 +1932,55 @@ mod tests {
 		assert!(files.accepts_stream(LOCAL));
 		assert!(!files.accepts_stream(LOCAL + 1), "another host cannot update this tree");
 	}
+
+	#[test]
+	fn a_permanent_delete_selects_nothing_and_names_what_failed() {
+		let mut session =
+			Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+		session
+			.files
+			.roots
+			.push(Root::new(RootKey { host: LOCAL, path: PathBuf::from("/a") }));
+		let gone = PathBuf::from("/a/gone");
+		let kept = PathBuf::from("/a/kept");
+		let mut finish = |done: Vec<PathBuf>, errors| {
+			let op = Op::Delete { items: vec![gone.clone(), kept.clone()] };
+			run_op_on(&mut session, LOCAL, op, "Deleted 2 items".to_owned(), false, false);
+			let id = session.files.next_op;
+			let mut effects = Vec::new();
+			let outcome = Outcome { done, errors, ..Outcome::default() };
+			op_done(&mut session, id, outcome, &mut effects);
+			assert!(session.files.roots[0].restore_sel.is_empty(), "nothing to select or reveal");
+			let [Effect::Toast { text, sub, error, undo: false }] = effects.as_slice() else {
+				panic!("one toast without Undo");
+			};
+			Toast { text: text.clone(), sub: sub.clone(), error: *error }
+		};
+
+		let partly = finish(vec![gone.clone()], vec![(kept.clone(), "Permission denied".to_owned())]);
+		let with_errors = stencil_i18n::tr!(
+			"cli.filetree_mod.with_errors",
+			value_1 = stencil_i18n::Arg::display(&"Deleted 2 items"),
+		);
+		assert_eq!(partly, Toast {
+			text:  with_errors,
+			sub:   "kept — Permission denied".to_owned(),
+			error: true,
+		});
+
+		let whole = finish(vec![gone.clone(), kept.clone()], Vec::new());
+		assert_eq!(whole, Toast {
+			text:  "Deleted 2 items".to_owned(),
+			sub:   String::new(),
+			error: false,
+		});
+	}
+
+	/// What a toast says.
+	#[derive(Debug, PartialEq, Eq)]
+	struct Toast {
+		text:  String,
+		sub:   String,
+		error: bool,
+	}
 }

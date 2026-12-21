@@ -99,6 +99,15 @@ enum Ask {
 	},
 }
 
+/// Why [`confirm_delete`] asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Why {
+	/// The host could not trash the items.
+	NoTrash,
+	/// The user asked to delete them permanently.
+	Asked,
+}
+
 /// Shows an operation's toast: errors in `--bad`, successes offering
 /// **Undo ⌘Z** for 6 s when `undo`. On the phone, an outcome's haptic goes
 /// with it and Undo is the phone's toast, in thumb reach.
@@ -108,7 +117,7 @@ pub fn toast(app: &mut Tern, text: &str, sub: &str, error: bool, undo: bool) {
 		&& sub.to_lowercase().contains("trash")
 	{
 		// The host has no trash: offer the permanent delete instead.
-		confirm_delete(app, host, items, true);
+		confirm_delete(app, host, items, Why::NoTrash);
 		return;
 	}
 	if super::super::phone::on(app) {
@@ -541,7 +550,7 @@ pub fn trash_selection(app: &mut Tern) {
 		title:    Some(stencil_i18n::tr!("files_carly.files_ops.move_to_trash").into_owned()),
 		message:  stencil_i18n::tr!("files_carly.files_ops.trash_files_with_unsaved_changes")
 			.into_owned(),
-		detail:   Some(lost_changes(&dirty)),
+		detail:   Some(unsaved_warning(&dirty)),
 		buttons:  vec![
 			stencil_i18n::tr!("files_carly.files_ops.move_to_trash").into_owned(),
 			stencil_i18n::tr!("files_carly.files_ops.cancel").into_owned(),
@@ -561,7 +570,7 @@ pub fn delete_selection(app: &mut Tern) {
 		app.system.beep();
 		return;
 	};
-	confirm_delete(app, host, paths, false);
+	confirm_delete(app, host, paths, Why::Asked);
 }
 
 /// The names of the files at or under `paths` on `host` that are dirty in an
@@ -583,12 +592,12 @@ fn unsaved(app: &Tern, host: hosts::HostId, paths: &[PathBuf]) -> Vec<String> {
 		.collect()
 }
 
-/// Warns that removing the `dirty` files loses their edits.
-fn lost_changes(dirty: &[String]) -> String {
+/// Names the `dirty` files and says their editors hold unsaved changes.
+fn unsaved_warning(dirty: &[String]) -> String {
 	format!(
 		"{}\n\n{}",
 		dirty.join("\n"),
-		stencil_i18n::tr!("files_carly.files_ops.their_unsaved_changes_are_lost")
+		stencil_i18n::tr!("files_carly.files_ops.there_are_unsaved_changes_in_an_editor")
 	)
 }
 
@@ -608,9 +617,8 @@ fn trash(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>) {
 }
 
 /// Asks before deleting `items` on `host` permanently (on the phone, in a
-/// sheet that names them, a warning tick as it asks). `no_trash`: the host
-/// could not trash them.
-fn confirm_delete(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>, no_trash: bool) {
+/// sheet that names them, a warning tick as it asks).
+fn confirm_delete(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>, why: Why) {
 	let what = count_label(&items);
 	let dirty = unsaved(app, host, &items);
 	if super::super::phone::on(app) {
@@ -623,7 +631,7 @@ fn confirm_delete(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>, no_t
 		.class("fb-confirm");
 		phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
 			let ui = &mut app.ui;
-			let body = if no_trash {
+			let body = if why == Why::NoTrash {
 				stencil_i18n::tr!(
 					"files_carly.files_ops.this_host_has_no_trash_so_this_can_t_be_undone"
 				)
@@ -632,7 +640,7 @@ fn confirm_delete(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>, no_t
 			};
 			stencil_ui::ui!(retain ui, parts.page => <p class="fb-cf-body">{body}</p>);
 			if !dirty.is_empty() {
-				for line in lost_changes(&dirty).lines().filter(|l| !l.is_empty()) {
+				for line in unsaved_warning(&dirty).lines().filter(|l| !l.is_empty()) {
 					// One `<p>` each: a retained template would reuse one node.
 					let p = ui.create(Tag::P);
 					ui.append(parts.page, p);
@@ -662,7 +670,7 @@ fn confirm_delete(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>, no_t
 		touch::haptic(app, Haptic::Warning);
 		return;
 	}
-	let mut detail = if no_trash {
+	let mut detail = if why == Why::NoTrash {
 		stencil_i18n::tr!("files_carly.files_ops.this_host_has_no_trash_items", items = what)
 	} else if dirty == [what.as_str()] {
 		// The warning below names the one item.
@@ -674,7 +682,7 @@ fn confirm_delete(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>, no_t
 		if !detail.is_empty() {
 			detail.push_str("\n\n");
 		}
-		detail.push_str(&lost_changes(&dirty));
+		detail.push_str(&unsaved_warning(&dirty));
 	}
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
