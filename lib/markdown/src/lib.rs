@@ -92,7 +92,7 @@ use stencil_color::Rgba8;
 pub use self::{
 	chunk::{ChunkIter, Definitions, chunk_iter, chunks, definitions},
 	diffs::{DiffFile, DiffHunk, DiffLine, DiffLineKind, diff_files},
-	inline::{Schemes, plain},
+	inline::{InlineMark, InlineMarks, Schemes, plain},
 	location::{Location, in_app_target, location},
 	map::{AtomKind, BlockKind, BlockSpan, Marks, Pair, Pos, Run, RunKind, SourceMap},
 	math::{Math, Span as MathSpan},

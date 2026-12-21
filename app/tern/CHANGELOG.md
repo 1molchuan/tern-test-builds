@@ -52,6 +52,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - `cx.layout:resize` moves a divider by the cells asked in nested splits, and repeated calls in one turn add up instead of drifting
+- Word documents could drop ruby-annotated CJK text, and Word, ODT, and EPUB documents could show literal asterisks around bold and italic CJK punctuation
 
 ## 1.0.1
 
