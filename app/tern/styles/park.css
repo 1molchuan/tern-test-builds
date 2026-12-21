@@ -51,6 +51,20 @@
 
 @layer defaults;
 
+/* Clip the fan and pocket at the panes' foot, outside the pile's own zoom.
+   In Tiles and Islands the stage extends past that edge by half a gutter. */
+@scope (.pk-clip) {
+	:scope {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		html.tn-widgets:not(.lay-dock) & {
+			bottom: var(--tn-card-in, 0px);
+			overflow: clip;
+		}
+	}
+}
+
 @scope (.pk-pile, .pk-hand) {
 	:scope.pk-pile {
 	position: absolute;
@@ -62,7 +76,9 @@
 	height: 140px;
 	pointer-events: none;
 	transition: opacity 0.25s var(--ease);
-	&.has {
+	/* On the phone the drawer lists parked panes. Neither the cards nor
+	   the empty drop target should cover the composer or the key row. */
+	html:not(.tn-phone) &:is(.has, .dragging) {
 		display: block;
 	}
 	&.dodge {
@@ -83,7 +99,6 @@
 	   reads whole instead of cut by the card it lies under */
 	&.dragging {
 		z-index: 29;
-		display: block;
 		pointer-events: auto;
 		opacity: 1;
 	}

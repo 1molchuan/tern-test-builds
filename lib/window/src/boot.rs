@@ -214,13 +214,16 @@ fn publish<T, W>(
 /// boot and the platform's launch instead of preceding them. The first frame
 /// waits for it, so the thread runs in [`Qos::Interactive`]. On Linux the
 /// shaders it compiles are kept in the cache folder of the app `name`s
-/// (its display name) unless the app keeps them elsewhere.
+/// (its display name) unless the app keeps them elsewhere, and the heap
+/// returns what the driver's compiles free
+/// ([`stencil_os::memory::keep_heap_trimmed`]).
 ///
 /// # Errors
 /// The thread could not be spawned.
 pub fn open_gpu(name: &'static str, app: fn() -> GpuOptions) -> std::io::Result<GpuOpening> {
 	#[cfg(not(target_os = "linux"))]
 	let _ = name;
+	stencil_os::memory::keep_heap_trimmed();
 	open_selected_gpu(app, move |options| {
 		#[cfg(target_os = "linux")]
 		{
@@ -375,7 +378,7 @@ fn warm(gpu: &Gpu) {
 /// launches find them compiled.
 #[cfg(target_os = "linux")]
 fn keep_shaders(app: &str) {
-	if let Some(dir) = stencil_sys::user::Env::current().cache_dir(app) {
+	if let Some(dir) = stencil_os::user::Env::current().cache_dir(app) {
 		stencil_ui::gfx::set_shader_cache(dir.join("shaders"));
 	}
 }
@@ -649,7 +652,7 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D>> Launch<D, F> {
 		tracing::error!(app = self.name, error = %err, "no GPU");
 		let message = stencil_i18n::tr!("gpu.unavailable", error = err,);
 		if let Some(display) = self.display {
-			stencil_sys::console::alert(display, &message);
+			stencil_os::console::alert(display, &message);
 		} else {
 			stencil_trace::errln!("{}: {message}", self.name);
 		}

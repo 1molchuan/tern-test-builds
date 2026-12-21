@@ -77,8 +77,9 @@
 //! programs in Tern's panes then can't reach the local network. The old
 //! bundle ends up where the staged one was, under the hidden
 //! `.<name>.old-<stamp>` (`LaunchServices` registers no app by a hidden name),
-//! out of the installation's folder, and goes with the staging folder. Only
-//! across volumes, or on a volume without the swap, is it renamed aside.
+//! and stays there while programs run from it. Remote installs keep such
+//! staging folders beside the installation for the same sweep as bundles
+//! renamed aside across volumes or on a volume without the swap.
 //! Each updater start also has this user's remote service (`tern remote
 //! serve`), which the system keeps running across updates, start again as
 //! the build installed when it runs one an install replaced
@@ -143,7 +144,7 @@ use flume::{Receiver, RecvTimeoutError, Sender};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use stencil_encoding::hex;
-use stencil_sys::user::Env;
+use stencil_os::user::Env;
 use stencil_thread::Wake;
 
 use crate::{
@@ -1086,7 +1087,7 @@ pub fn replaced(exe: &Path) -> bool {
 /// iCloud Drive and Tern's other grants. Elsewhere nothing needs the path.
 #[cfg(target_os = "macos")]
 fn runs_from(path: &Path) -> bool {
-	stencil_sys::process::executables()
+	stencil_os::process::executables()
 		.iter()
 		.any(|exe| exe.starts_with(path))
 }
@@ -1110,7 +1111,7 @@ fn remove(path: &Path) -> io::Result<()> {
 fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 	let meta = from.symlink_metadata()?;
 	if meta.is_symlink() {
-		return stencil_sys::fs::copy_link(from, to);
+		return stencil_os::fs::copy_link(from, to);
 	}
 	if meta.is_dir() {
 		fs::create_dir(to)?;
@@ -1127,7 +1128,7 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 fn link_tree(from: &Path, to: &Path) -> io::Result<()> {
 	let meta = from.symlink_metadata()?;
 	if meta.is_symlink() {
-		return stencil_sys::fs::copy_link(from, to);
+		return stencil_os::fs::copy_link(from, to);
 	}
 	if meta.is_dir() {
 		fs::create_dir(to)?;
@@ -1335,7 +1336,7 @@ fn unpack(archive: &Path, root: &Path) -> Result<(), String> {
 		c.arg("-xzf").arg(archive).arg("-C").arg(root);
 		c
 	};
-	let output = stencil_sys::console::windowless(&mut command)
+	let output = stencil_os::console::windowless(&mut command)
 		.stdin(Stdio::null())
 		.output()
 		.map_err(|e| {
@@ -2369,8 +2370,8 @@ pub fn install_newest(
 
 /// Installs `offer` over `install` at once: downloaded (reporting bytes
 /// received and expected), checked, unpacked (or made from its tree patch)
-/// and swapped in, staged in a folder beside the installation (on its
-/// volume) and gone after. What is left of earlier installs is swept first.
+/// and swapped in, staged beside the installation (on its volume).
+/// What is left of earlier installs is swept first.
 /// The offer is as its signed manifest has it where it was resolved
 /// ([`Offer::vouch`]: by [`install_newest`], or by the window that sent it
 /// over the link, [`newest`]).
@@ -2384,9 +2385,8 @@ pub(crate) fn install_offer(
 	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), String> {
 	install.sweep();
-	let dir = install
-		.dir
-		.join(format!(".tern-update-{}", std::process::id()));
+	let id = format!("{}-{}", now(), std::process::id());
+	let dir = install.dir.join(format!(".tern-update-{id}"));
 	let mut downloading = |step: Step| {
 		if let Step::Download { received, total } = step {
 			progress(received, total);
@@ -2396,7 +2396,20 @@ pub(crate) fn install_offer(
 		.and_then(|()| root_owned_if_root(&dir.join("root")))
 		.and_then(|()| install.entries(&dir.join("root")))
 		.and_then(|pairs| swap(&pairs, now()));
-	let _ = fs::remove_dir_all(&dir);
+	// On macOS `trade` left the old bundle inside `dir`. Keep its path
+	// resolvable for the daemon reaping the programs it started. Only name
+	// the folder for `Install::sweep` once staging is over: a concurrent
+	// sweep must never remove an update still being prepared.
+	if let Some(bundle) = &install.bundle
+		&& runs_from(&dir)
+	{
+		let aside = install.dir.join(format!(".{bundle}.old-{id}"));
+		if let Err(error) = fs::rename(&dir, &aside) {
+			tracing::warn!(path = %dir.display(), %error, "leaving a running build in its staging folder");
+		}
+	} else {
+		let _ = fs::remove_dir_all(&dir);
+	}
 	installed?;
 	tracing::info!("update installed");
 	Ok(())
@@ -2419,7 +2432,7 @@ pub(crate) fn install_offer(
 )]
 fn root_owned_if_root(root: &Path) -> Result<(), String> {
 	#[cfg(unix)]
-	if stencil_sys::user::is_root() {
+	if stencil_os::user::is_root() {
 		return make_root_only(root).map_err(|e| format!("{}: {e}", root.display()));
 	}
 	let _ = root;
@@ -2673,7 +2686,7 @@ pub fn await_predecessor() -> bool {
 		return true;
 	};
 	let _span = tracing::debug_span!("update_await_predecessor", pid).entered();
-	let gone = stencil_sys::process::exited_within(pid, PREDECESSOR_EXIT);
+	let gone = stencil_os::process::exited_within(pid, PREDECESSOR_EXIT);
 	if !gone {
 		tracing::warn!(pid, "the Tern this restart replaces is still running");
 	}
@@ -2691,7 +2704,7 @@ pub fn after_predecessor(then: impl FnOnce() + Send + 'static) {
 	};
 	let spawned = stencil_thread::Builder::new("tern-predecessor", stencil_thread::Qos::Background)
 		.spawn(move || {
-			while !stencil_sys::process::exited_within(pid, Duration::from_hours(1)) {}
+			while !stencil_os::process::exited_within(pid, Duration::from_hours(1)) {}
 			tracing::info!(pid, "the Tern this restart replaces exited");
 			then();
 		});
@@ -3404,6 +3417,41 @@ pub(crate) mod tests {
 			.flatten()
 			.any(|e| e.file_name().to_string_lossy().starts_with(".tern-update-"));
 		assert!(!staged);
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_remote_update_keeps_a_running_bundle_until_its_last_program_exits() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let root = tmp.path().canonicalize().expect("absolute process paths");
+		let (name, bytes, install) = package(&root, "new");
+		let helper = install.exe.with_file_name("helper");
+		fs::copy("/bin/cat", &helper).expect("install a helper");
+		// macOS can kill a copied platform binary at launch. Sign just
+		// the temporary helper ad hoc so it waits for EOF on our pipe.
+		let signed = Command::new(CODESIGN)
+			.args(["--force", "--sign", "-"])
+			.arg(&helper)
+			.output()
+			.expect("sign the helper");
+		assert!(signed.status.success(), "{}", String::from_utf8_lossy(&signed.stderr));
+		let mut child = Command::new(&helper)
+			.stdin(Stdio::piped())
+			.spawn()
+			.expect("start the helper");
+		let sha = hex::encode(&Sha256::digest(&bytes));
+		let (base, _) = serve(&name, bytes, &sha);
+		install_newest(&base, &install, &mut |_, _| {}, &mut |_, _| {}).expect("install");
+		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
+		install.sweep();
+		let running = stencil_os::process::executables()
+			.into_iter()
+			.find(|path| path.starts_with(&install.dir) && path.ends_with("Contents/MacOS/helper"))
+			.expect("macOS can still locate the running helper");
+		assert_eq!(fs::read_to_string(running.with_file_name("tern")).expect("old exe"), "old");
+		assert!(child.wait().expect("helper exits on EOF").success());
+		install.sweep();
+		assert_eq!(names(&install.dir), ["Tern.app"]);
 	}
 
 	#[test]

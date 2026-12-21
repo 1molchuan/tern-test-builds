@@ -375,17 +375,17 @@ struct ParagraphPaint {
 	ready:       bool,
 	/// Per span, resolved on first paint.
 	spans:       Vec<SpanInfo>,
-	/// Per span, what the reaching extensions memoized for it
-	/// ([`crate::ElementExtension::run_effects`]). Kept when the rest resets:
-	/// each memo checks the span it was taken for.
+	/// Per span while extensions reach the document, what they memoized
+	/// for [`crate::ElementExtension::run_effects`]. Each memo checks the
+	/// span it was taken for, so a paint reset need not discard it.
 	memos:       Vec<SpanMemo>,
 	/// Resolved spans whose paint depends on where the paragraph lies
 	/// (`background-clip: text`): resolved again at every paint.
 	positional:  Vec<u32>,
 	/// Index in `runs` of each line's first glyph run.
-	line_runs:   Vec<u32>,
+	line_runs:   SmallVec<[u32; 1]>,
 	/// Per glyph run of the paragraph, line by line.
-	runs:        Vec<RunPaint>,
+	runs:        SmallVec<[RunPaint; 1]>,
 	/// Only runs with a nontransparent CSS stroke need a retained outline.
 	strokes:     HashMap<usize, Option<RunStroke>>,
 	/// Glyph instances of the baked runs, each run's contiguous.
@@ -451,7 +451,7 @@ struct Replay {
 	/// Paragraph vertical origin `dy` at which `Emit::top` was last checked.
 	dy:    f32,
 	/// The runs in paint order.
-	emits: Vec<Emit>,
+	emits: SmallVec<[Emit; 1]>,
 	/// The bounds of the runs' line boxes from the paragraph's origin: while
 	/// they lie inside the clips' bounds no run is culled.
 	ink:   gfx::Rect,
@@ -532,7 +532,12 @@ impl RunStroke {
 impl ParagraphPaint {
 	/// Resets invalidated paint against the published paragraph. Otherwise
 	/// marks the [`Self::positional`] spans for resolving again.
-	fn prepare(&mut self, inline: &layout::InlineLayout) {
+	fn prepare(&mut self, inline: &layout::InlineLayout, reaching: bool) {
+		// Reach can change without a relayout or a paint invalidation.
+		let count = if reaching { inline.spans.len() } else { 0 };
+		if self.memos.len() != count {
+			self.memos.resize(count, SpanMemo::default());
+		}
 		if self.ready {
 			for si in self.positional.drain(..) {
 				self.spans[si as usize].ready = false;
@@ -540,8 +545,14 @@ impl ParagraphPaint {
 			return;
 		}
 		self.spans.clear();
-		self.spans.resize(inline.spans.len(), SpanInfo::default());
-		self.memos.resize(inline.spans.len(), SpanMemo::default());
+		// A label needs just two large slots (holder and text). Use
+		// amortized growth only if the paragraph later gains spans.
+		if self.spans.capacity() == 0 {
+			self.spans.reserve_exact(inline.spans.len());
+		}
+		self
+			.spans
+			.resize_with(inline.spans.len(), SpanInfo::default);
 		self.positional.clear();
 		self.line_runs.clear();
 		self.runs.clear();
@@ -603,6 +614,16 @@ impl ParagraphPaint {
 			replay.still = false;
 		} else if let Some(cached) = &replay.scene {
 			e.scene.append_cached(cached);
+			return true;
+		} else if let [emit] = &replay.emits[..]
+			&& emit.len <= 16
+			&& !spans[emit.span as usize].has_lines
+			&& let Some(paint @ gfx::Paint::Solid(_)) = &spans[emit.span as usize].paint
+		{
+			// Copy a short label's single command straight into the frame.
+			// Retaining and indexing a scene would dwarf its glyphs.
+			let start = runs[emit.run as usize].start as usize;
+			e.scene.glyphs(&glyphs[start..][..emit.len as usize], paint);
 			return true;
 		}
 		let keep = !moved && std::mem::replace(&mut replay.still, true);
@@ -976,11 +997,11 @@ pub fn paint_inline(
 			scale: e.scale,
 			offset: e.offset,
 			now: e.now,
-			capture_root: e.capture_root,
+			capture_root: e.capture.and_then(emit::Capture::root),
 		});
 	}
 	if is_field
-		&& e.capture_root.is_none()
+		&& !matches!(e.capture, Some(emit::Capture::Only(subject)) if !subject.field_overlays)
 		&& let Some(inline) = &n.layout.inline
 	{
 		spelling_marks(e, root, inline, bx, by);
@@ -1187,16 +1208,13 @@ fn paragraph(
 		e.mark_culled();
 		return;
 	}
-	baked.prepare(inline);
+	baked.prepare(inline, e.doc.extensions.reach() != 0);
 	if !info.decorations.is_empty() {
 		decorate_inline(e, info, para.writing_mode.is_vertical(), bx, by, view);
 	}
 	let doc = e.doc;
 	let atoms = FieldAtoms::of(doc, root);
-	if e
-		.capture_root
-		.is_none_or(|capture| e.doc.inclusive_ancestors(root).any(|id| id == capture))
-	{
+	if !e.outside_capture(root) {
 		if let Some(atoms) = &atoms {
 			atoms.backgrounds(e, para, dx, dy);
 		}
@@ -1220,7 +1238,7 @@ fn paragraph(
 	// run effects come with `affects_subtree`) picks or reshapes runs.
 	let plain_base = !affected
 		&& atoms.is_none()
-		&& e.capture_root.is_none()
+		&& e.capture.is_none()
 		&& !info.has_shadows
 		&& info.effect_outsets == gfx::Insets::ZERO;
 	if plain_base && baked.emit_whole(e, inline, gfx::Vec2::new(dx, dy), view) {
@@ -1266,11 +1284,10 @@ fn paragraph(
 			if si >= spans.len() || run.glyphs.is_empty() {
 				continue;
 			}
-			if e.capture_root.is_some_and(|capture| {
-				!doc
-					.inclusive_ancestors(inline.spans[si])
-					.any(|id| id == capture)
-			}) {
+			if e
+				.capture
+				.is_some_and(|capture| capture.excludes(doc, inline.spans[si]))
+			{
 				continue;
 			}
 			if let Some(v) = view {
@@ -1334,17 +1351,18 @@ fn paragraph(
 				joined = false;
 				whole = false;
 			}
-			if extension::run_effects(
-				doc,
-				root,
-				inline.spans[si],
-				&mut memos[si],
-				run,
-				Affine2::from_translation(
-					inline.origin + Vec2::Y * (line.baseline + run.baseline_shift),
-				),
-				effects,
-			) {
+			if !memos.is_empty()
+				&& extension::run_effects(
+					doc,
+					root,
+					inline.spans[si],
+					&mut memos[si],
+					run,
+					Affine2::from_translation(
+						inline.origin + Vec2::Y * (line.baseline + run.baseline_shift),
+					),
+					effects,
+				) {
 				e.scene.glyphs_effects(out, effects, paint);
 				joined = false;
 				whole = false;
@@ -1439,11 +1457,10 @@ fn vertical_paragraph(
 					continue;
 				};
 				if run.glyphs.is_empty()
-					|| e.capture_root.is_some_and(|capture| {
-						!doc
-							.inclusive_ancestors(inline.spans[si])
-							.any(|id| id == capture)
-					}) {
+					|| e
+						.capture
+						.is_some_and(|capture| capture.excludes(doc, inline.spans[si]))
+				{
 					continue;
 				}
 				if !info.ready {
@@ -1551,15 +1568,16 @@ fn vertical_paragraph(
 						block,
 						inline.origin + para.physical_point(0.0, base),
 					);
-					let has_effects = extension::run_effects(
-						doc,
-						root,
-						inline.spans[si],
-						&mut memos[si],
-						run,
-						map,
-						effects,
-					);
+					let has_effects = !memos.is_empty()
+						&& extension::run_effects(
+							doc,
+							root,
+							inline.spans[si],
+							&mut memos[si],
+							run,
+							map,
+							effects,
+						);
 					if has_effects && sideways {
 						for effect in effects.iter_mut() {
 							*effect = effect.clockwise_local();
@@ -1906,11 +1924,10 @@ fn paragraph_shadows(
 				continue;
 			};
 			if run.glyphs.is_empty()
-				|| e.capture_root.is_some_and(|capture| {
-					!doc
-						.inclusive_ancestors(inline.spans[si])
-						.any(|id| id == capture)
-				}) {
+				|| e
+					.capture
+					.is_some_and(|capture| capture.excludes(doc, inline.spans[si]))
+			{
 				continue;
 			}
 			if !info.ready {
@@ -2613,7 +2630,13 @@ fn inline_geom(
 	scale: f32,
 ) -> BoxGeom {
 	let border = geometry::snap_rect(border, at, scale);
-	BoxGeom { border, radii: convert::radii(style, border.w, border.h), widths, padding }
+	BoxGeom {
+		border,
+		radii: convert::radii(style, border.w, border.h),
+		widths,
+		padding,
+		lines: None,
+	}
 }
 
 /// Whether an inline element paints any box decoration.
@@ -2686,11 +2709,7 @@ fn decorate_inline(
 ) {
 	let doc = e.doc;
 	for decoration in &info.decorations {
-		if e.capture_root.is_some_and(|capture| {
-			!doc
-				.inclusive_ancestors(decoration.node)
-				.any(|id| id == capture)
-		}) {
+		if e.outside_capture(decoration.node) {
 			continue;
 		}
 		let style = &*doc.node(decoration.node).style.computed;
@@ -2905,12 +2924,21 @@ fn field_overlays(
 		}
 		caret += p.cursor.map_or(p.text.len(), |c| c.1);
 	}
+	// A side render samples this instant without publishing a new owner
+	// for the window's live blink slot.
 	let Some((opacity, blinks)) = input::caret_paint(doc, root) else {
-		doc.paint.caret_painted(root, false);
+		if e.capture.is_none() {
+			doc.paint.caret_painted(root, false);
+		}
 		return;
 	};
-	let slot = doc.paint.caret_slot().filter(|_| blinks);
-	doc.paint.caret_painted(root, slot.is_some());
+	let slot = doc
+		.paint
+		.caret_slot()
+		.filter(|_| blinks && e.capture.is_none());
+	if e.capture.is_none() {
+		doc.paint.caret_painted(root, slot.is_some());
+	}
 	let color = input::caret_color(style);
 	let mut r = para.caret_rect(0, caret, 1.0).translate(dx, dy);
 	if para.writing_mode.is_vertical() {

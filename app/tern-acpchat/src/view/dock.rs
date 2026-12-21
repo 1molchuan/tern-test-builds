@@ -6,6 +6,9 @@
 //! Roles match omp's so
 //! Tern's composer styles apply.
 
+use std::path::PathBuf;
+
+use serde_json::Value;
 use stencil_acp::ext::{AuthKind, AuthStatus, LimitStatus, RateLimit};
 use tern_sdk::{
 	Node,
@@ -16,7 +19,7 @@ use tern_sdk::{
 use crate::{
 	composer::{Attachment, Composer},
 	msg::Msg,
-	transcript::{Cost, Observed, Transcript},
+	transcript::{Cost, Limits, Observed, Transcript},
 	view::{self, compact},
 };
 
@@ -80,6 +83,9 @@ pub enum Action {
 	Focus(String),
 	/// Return to the parent's draft.
 	Back,
+	/// Move the chat to this folder, picked from Tern's folder chip
+	/// (`session.move`).
+	Move(PathBuf),
 }
 
 /// The working row's state.
@@ -110,6 +116,8 @@ pub struct Dock<'a> {
 	pub account:     Option<&'a AuthStatus>,
 	/// The parent, whose subagents stay accessible in a child.
 	pub transcript:  &'a Transcript,
+	/// The account's usage limits the dock shows.
+	pub limits:      &'a Limits,
 	/// The host can display a live tray above the composer.
 	pub tray:        bool,
 	/// The read-only child being viewed, if any.
@@ -417,7 +425,11 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 		.role("omp.editor")
 		.prop("composerPart", "composer")
 		.prop("markdown", true)
-		.prop("foldUnfocused", true);
+		.prop("foldUnfocused", true)
+		.on_action_with("session.move", |a| {
+			let dir = a.value.as_ref().and_then(Value::as_str).unwrap_or_default();
+			msg(Action::Move(PathBuf::from(dir)))
+		});
 	if cx.folded {
 		col = col.prop("folded", true);
 	}
@@ -620,7 +632,7 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 				.title(title),
 		);
 	}
-	let limits = &cx.transcript.session.limits;
+	let limits = cx.limits;
 	if limits.five_hour.is_some() || limits.seven_day.is_some() {
 		for (key, window) in [("5h", &limits.five_hour), ("7d", &limits.seven_day)] {
 			let active = window.as_ref().filter(|l| current_limit(l, cx.now));
@@ -718,8 +730,7 @@ fn limit_fact(limit: &RateLimit) -> Option<(String, &'static str)> {
 	if limit.status == LimitStatus::Rejected {
 		return Some((named(&stencil_i18n::tr!("view_dock.limit_reached")), "error"));
 	}
-	let used = limit.utilization.filter(|u| *u >= 0.8);
-	if limit.status != LimitStatus::Warning && used.is_none() {
+	if !crate::transcript::near_limit(limit) {
 		return None;
 	}
 	let text = match limit.utilization {
@@ -803,6 +814,7 @@ mod tests {
 			steering: None,
 			account: None,
 			transcript,
+			limits: &transcript.session.limits,
 			tray: false,
 			child: None,
 			now: 10_000,
