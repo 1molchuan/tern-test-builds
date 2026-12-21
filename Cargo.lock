@@ -8397,6 +8397,7 @@ name = "stencil-icons-build"
 version = "0.1.0"
 dependencies = [
  "stencil-math",
+ "stencil-xml",
 ]
 
 [[package]]
@@ -8749,6 +8750,7 @@ dependencies = [
 name = "stencil-pdf"
 version = "0.1.0"
 dependencies = [
+ "encoding_rs",
  "flate2",
  "miniz_oxide 0.9.1",
  "parking_lot",

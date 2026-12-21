@@ -18,7 +18,7 @@
 @layer defaults {
 	@scope (.tn-cy-block) {
 		:scope {
-			/* Messages' neutral gray beside its blue (`--carly-bubble`, carly.css), on the
+			/* Messages' neutral gray beside its blue (`--carly-bubble`, themes.css), on the
 			   block's own background. */
 			--cb-in: light-dark(
 				color-mix(in srgb, var(--t1) 8%, var(--bg-3)),

@@ -3991,6 +3991,9 @@ pub fn stepper_input<M: PrefsModel>(
 		ev.stop();
 		activate_node(doc, button);
 	});
+	// Its taps are its own: none reaches a row acting on a tap (a stacked
+	// font row pushing its family's editor).
+	doc.on_event(step_root, EventKind::Click, |_, ev| ev.stop());
 	let steps = Rc::new(steps);
 	for (button, sign) in [(minus, -1), (plus, 1)] {
 		let steps = Rc::clone(&steps);
@@ -5347,9 +5350,11 @@ mod tests {
 		use stencil_ui::{Document, InputEvent, Key, Modifiers, NodeId, Tag};
 
 		use super::super::{
-			Form, Group, Options, Page, Prefs, PrefsAction, PrefsModel, PrefsPolicy, back, find, list,
-			mount_model, section, segmented, set_query, set_stacked, set_wide, show, switch, sync,
+			Form, Group, Options, Page, Prefs, PrefsAction, PrefsModel, PrefsPolicy, Steps, back,
+			find, font, list, mount_model, section, segmented, set_query, set_stacked, set_wide, show,
+			stepper_input, switch, sync,
 		};
+		use crate::components::{FontKind, FontPicker};
 
 		#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 		enum P {
@@ -5393,6 +5398,8 @@ mod tests {
 			wrap:  bool,
 			mode:  u8,
 			extra: bool,
+			font:  String,
+			size:  i64,
 		}
 
 		#[derive(Default)]
@@ -5443,6 +5450,15 @@ mod tests {
 				}
 				if self.settings.wrap {
 					switch(doc, prefs, self, sec, "Margin", "", |s| s.extra, |s, v| s.extra = v);
+				}
+				// Stacked only, keeping the sheet's keyboard rows as they are.
+				if prefs.stacked(doc) {
+					let picker = FontPicker { kind: FontKind::Mono, list: false };
+					let get = |s: &Settings| s.font.clone();
+					let ctl =
+						font(doc, prefs, self, sec, "Font", "", "", picker, get, |s, v| s.font = v);
+					let steps = Steps::new(8, 24, 1);
+					stepper_input(doc, prefs, self, ctl, "Size", |s| s.size, |s, v| s.size = v, steps);
 				}
 				switch(doc, prefs, self, sec, &fixture("Wrap"), "", |s| s.wrap, |s, v| s.wrap = v);
 				let modes = [(0, "A"), (1, "B"), (2, "C")];
@@ -5721,6 +5737,37 @@ mod tests {
 			doc.update(0.0);
 			assert!(!prefs.wide(&doc), "a stacked sheet is never wide");
 			assert!(!doc.has_class(prefs.root(), "wide"));
+		}
+
+		/// A stacked font row's size stepper steps the size alone; a tap on
+		/// the row itself pushes the family's editor.
+		#[test]
+		fn a_stacked_font_rows_stepper_never_pushes_its_editor() {
+			let (mut doc, prefs, model, _) = open();
+			model.borrow_mut().settings.size = 12;
+			set_stacked(&mut doc, prefs, true);
+			show(&mut doc, prefs, P::One);
+			doc.update(0.0);
+			let editing = |doc: &Document| find(doc, prefs.doc(doc), "pf-edit").is_some();
+			let step = find(&doc, prefs.doc(&doc), "pf-step").expect("the size stepper");
+			let row = doc
+				.parent(doc.parent(step).expect("its control"))
+				.expect("the font row");
+			let [_, value, plus] = doc.children(step)[..] else {
+				panic!("− value +");
+			};
+
+			doc.click(plus);
+			doc.update(0.0);
+			assert_eq!(model.borrow().settings.size, 13, "+ stepped the size");
+			assert!(!editing(&doc), "and left the editor shut");
+			doc.click(value);
+			doc.update(0.0);
+			assert!(!editing(&doc), "so did a tap on the value");
+
+			doc.click(row);
+			doc.update(0.0);
+			assert!(editing(&doc), "a tap on the row pushes the editor");
 		}
 
 		#[test]

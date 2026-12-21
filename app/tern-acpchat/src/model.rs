@@ -658,7 +658,8 @@ pub fn meta_name(meta: Option<&acp::Meta>) -> Option<String> {
 /// `tool`:
 ///
 /// - MCP: a given `mcp__…` name; Codex `mcpToolCall` (`_meta.is_mcp_tool_call`
-///   or `rawInput {server, tool}`) → `mcp__<server>__<tool>`; Codex MCP startup
+///   or `rawInput {server, tool}`) and Antigravity's `call_mcp_tool` (`rawInput
+///   {ServerName, ToolName}`) → `mcp__<server>__<tool>`; Codex MCP startup
 ///   failures (title `mcp__<server>__startup`) keep their title.
 /// - Codex items without a name: guardian reviews (`guardian_assessment:` ids)
 ///   → `review`; fuzzy file search (`fuzzyFileSearch.` ids) → `find`; collab
@@ -739,7 +740,8 @@ fn alias(given: &str, tool: &Tool) -> &'static str {
 		"exitplanmode" | "enterplanmode" | "createplan" => "plan_mode",
 		"askuserquestion" | "ask" => "ask",
 		"skill" => "skill",
-		"sendmessage" | "taskstop" | "listagents" | "monitor" => "agent_control",
+		"sendmessage" | "taskstop" | "listagents" | "monitor" | "send_message"
+		| "manage_subagents" => "agent_control",
 		"compact" => "compaction",
 		"generateimage" | "generate_image" | "image_generation" | "imagegeneration" => "image",
 		_ => "tool",
@@ -782,6 +784,11 @@ fn mcp_name(tool: &Tool) -> Option<String> {
 		.unwrap_or(false);
 	if let (Some(server), Some(name)) = (field("server"), field("tool"))
 		&& (flagged || input.is_some_and(|i| i.get("arguments").is_some()))
+	{
+		return Some(format!("mcp__{server}__{name}"));
+	}
+	if tool.given.as_deref() == Some("call_mcp_tool")
+		&& let (Some(server), Some(name)) = (field("ServerName"), field("ToolName"))
 	{
 		return Some(format!("mcp__{server}__{name}"));
 	}

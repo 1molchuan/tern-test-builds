@@ -791,10 +791,9 @@ html.tabs-h.lay-tiles #tabbar .tb-add {
    through to them */
 html.tn-widgets {
 	--tn-wg-lift: max(0px, calc(var(--tn-home-clear) - 6px * var(--tn-zoom, 1)));
+	--tn-wg-height: calc(26px + (var(--tn-wg-lift) + var(--tn-inset, 0px)) / var(--tn-zoom, 1));
 	/* a toast (zoomed: its own px) lands 12px clear of the bar's strip, not on it */
-	--toast-bottom: calc(
-		26px + (var(--tn-wg-lift) + var(--tn-inset, 0px)) / var(--tn-zoom, 1) + 12px
-	);
+	--toast-bottom: calc(var(--tn-wg-height) + 12px);
 	.tn-stage {
 		bottom: calc(26px * var(--tn-zoom, 1) + var(--tn-wg-lift));
 	}
@@ -804,7 +803,7 @@ html.tn-widgets {
 		left: 0;
 		right: 0;
 		bottom: 0;
-		height: calc(26px + (var(--tn-wg-lift) + var(--tn-inset, 0px)) / var(--tn-zoom, 1));
+		height: var(--tn-wg-height);
 		display: flex;
 		align-items: center;
 		padding: 0 16px calc(var(--tn-wg-lift) / var(--tn-zoom, 1));
