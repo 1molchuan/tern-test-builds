@@ -74,6 +74,9 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - In the Last command card, Show output and Earlier in this pane could land partway through a long omp chat instead of at the command
+#### omp & agent chats
+
+- ACP chats could stop answering when an agent or its tools tried to read from or configure the pane's terminal.
 
 ## 1.0.1
 
