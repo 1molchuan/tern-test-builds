@@ -2348,6 +2348,22 @@ export type DocEdit = { find: string, replace: string, all: boolean? }
 	| { line: number, insert: string } | { heading: string, append: string }
 
 --- Desktop text/Markdown documents; paths resolve like file opens, relative to focused cwd.
+--- One-based lines and Unicode scalar columns, end exclusive. Columns are absent for unreadable targets.
+export type LspLocation = { path: string, line: number, col: number?, end_line: number, end_col: number? }
+--- The server's hover text and optional range, in the same coordinates as LspLocation.
+export type LspHover = { contents: string, kind: "markdown" | "plaintext", line: number?, col: number?, end_line: number?, end_col: number? }
+
+--- Desktop only. Requires the lsp grant. Absolute local paths and one-based lines and Unicode scalar columns.
+--- Positions use the text sent to the server, including unsaved edits. A timeout cancels the query.
+declare extern type LspCx with
+	--- Definition targets for the symbol at this position.
+	function definition(self, path: string, line: number, col: number): Awaitable<{LspLocation}>
+	--- References to this symbol, including its declaration by default.
+	function references(self, path: string, line: number, col: number, include_declaration: boolean?): Awaitable<{LspLocation}>
+	--- Hover documentation or nil when there is none.
+	function hover(self, path: string, line: number, col: number): Awaitable<LspHover?>
+end
+
 --- Async methods use the live buffer when open (undo/dirty/autosave), atomic disk writes otherwise.
 declare extern type DocsCx with
 	--- Opens a document and returns its pane; line is one-based; how defaults to default.
@@ -2708,6 +2724,8 @@ declare extern type WindowCx with
 	whiteboard: WhiteboardCx
 	--- Desktop text/Markdown files and session-owned notes.
 	docs: DocsCx
+	--- Read-only language server queries (desktop only, requires the lsp grant).
+	lsp: LspCx
 	--- Desktop Markdown task boards, lanes and stable card references.
 	board: BoardCx
 	--- Browser automation; snapshot reads and ref-based actions return awaitables.

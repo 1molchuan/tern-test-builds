@@ -51,6 +51,13 @@ fn test_env(_program: &str) -> HostEnvironment {
 }
 
 fn main() {
+	// nextest discovers this custom harness twice, once for ignored tests.
+	if std::env::args().any(|arg| arg == "--list") {
+		if !std::env::args().any(|arg| arg == "--ignored") {
+			println!("run_tests: test");
+		}
+		return;
+	}
 	if std::env::args().nth(1).as_deref() == Some("--mock-server") {
 		run_mock_server();
 		return;
@@ -645,7 +652,7 @@ fn run_tests() {
 	let (entered, waiting) = flume::bounded(1);
 	let (release, latch) = flume::bounded(1);
 	*SEARCH_GATE.lock() = Some((entered, latch));
-	mgr.set_config(enabled_cfg);
+	mgr.set_config(enabled_cfg.clone());
 	waiting.recv_timeout(Duration::from_secs(5)).unwrap();
 	let before = Rope::from(format!("// ERR\n{initial}").as_str());
 	let change = ChangeSet::from_edits(before.len(), vec![(3..6, Arc::from("LIVE"))]).unwrap();
@@ -782,7 +789,59 @@ fn run_tests() {
 	assert!(typst_mgr.client_for(&typst_chapter).is_some());
 	typst_mgr.shutdown_all();
 
+	transient_queries(enabled_cfg, &file, initial);
 	let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn transient_queries(cfg: LspConfig, file: &Path, initial: &str) {
+	let mgr = LspManager::with_host_env(cfg, test_env);
+	let (entered, waiting) = flume::bounded(1);
+	let (release, latch) = flume::bounded(1);
+	*SEARCH_GATE.lock() = Some((entered, latch));
+	let (_alive, stop) = flume::bounded(0);
+	let lease = mgr
+		.transient_open(file.to_owned(), Rope::from(initial))
+		.unwrap();
+	waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+	let (cancel, canceled) = flume::bounded(1);
+	cancel.send(()).unwrap();
+	let deadline = Instant::now() + Duration::from_secs(5);
+	assert!(matches!(
+		mgr.wait_client(file, deadline, &canceled, |_, _| ()),
+		Err(stencil_lsp::LspError::Canceled)
+	));
+	assert!(matches!(
+		mgr.wait_client(file, Instant::now(), &stop, |_, _| ()),
+		Err(stencil_lsp::LspError::Timeout)
+	));
+	mgr.did_open(file.to_owned(), 1, Rope::from("fn live() {}"));
+	release.send(()).unwrap();
+	let client = mgr
+		.wait_client(file, deadline, &stop, |client, text| {
+			assert_eq!(text.to_string(), "fn live() {}");
+			Arc::clone(client)
+		})
+		.unwrap();
+	let defs = client
+		.queries(Some(&stop))
+		.definition(file, Position::new(0, 4))
+		.unwrap();
+	assert_eq!(defs[0].range, Range::new(Position::new(0, 3), Position::new(0, 8)));
+	let second = mgr
+		.transient_open(file.to_owned(), Rope::from(initial))
+		.unwrap();
+	mgr.did_close(file);
+	drop(second);
+	assert_eq!(mgr.doc_text(file).unwrap().to_string(), "fn live() {}");
+	assert!(Arc::ptr_eq(&client, &mgr.client_for(file).unwrap()));
+	drop(lease);
+	assert!(mgr.doc_text(file).is_none());
+	mgr.did_open(file.to_owned(), 2, Rope::from(initial));
+	let next = mgr
+		.wait_client(file, Instant::now() + Duration::from_secs(5), &stop, |c, _| Arc::clone(c))
+		.unwrap();
+	assert!(!Arc::ptr_eq(&client, &next));
+	mgr.shutdown_all();
 }
 
 fn await_status(

@@ -16,6 +16,7 @@ use stencil_textbuf::{ChangeSet, Rope};
 use stencil_thread::Qos;
 
 use crate::{
+	LspError,
 	client::{LspClient, ServerEvent},
 	registry::{language_id_for_text, resolve_server, server_group},
 	types::{Diagnostic, LspConfig, ServerCapabilities, ServerStatus},
@@ -34,6 +35,8 @@ struct ServerKey {
 }
 
 struct TrackedDoc {
+	editor:   bool,
+	queries:  u32,
 	language: &'static str,
 	version:  i32,
 	text:     Rope,
@@ -44,6 +47,8 @@ enum State {
 	/// Dropping this slot cancels a stale or disabled initialize request.
 	Starting {
 		_alive: Sender<()>,
+		/// All waiters wake when this state (and its only sender) is dropped.
+		ready:  Receiver<()>,
 	},
 	Running(Arc<LspClient>),
 	Failed(String),
@@ -181,6 +186,29 @@ pub struct LspManager {
 	host_env: fn(&str) -> HostEnvironment,
 }
 
+/// Keeps a document attached for a query without taking editor ownership.
+pub struct TransientLease {
+	mgr:  Arc<LspManager>,
+	path: PathBuf,
+}
+
+impl Drop for TransientLease {
+	fn drop(&mut self) {
+		let mut inner = self.mgr.inner.lock();
+		let doc = inner.docs.get_mut(&self.path).expect("leased document");
+		doc.queries -= 1;
+		if doc.queries == 0 && !doc.editor {
+			self.mgr.forget(&mut inner, &self.path);
+		}
+	}
+}
+
+fn close(client: Arc<LspClient>) {
+	let _ = stencil_thread::Builder::new("lsp-close", Qos::Utility).spawn(move || {
+		client.shutdown();
+	});
+}
+
 impl LspManager {
 	/// Creates a manager that resolves programs on this process's PATH.
 	#[must_use]
@@ -263,16 +291,33 @@ impl LspManager {
 
 	/// Tracks an open buffer, binding it to a process if enabled.
 	pub fn did_open(self: &Arc<Self>, path: PathBuf, version: i32, text: Rope) {
-		let Some(language) = language_id_for_text(&path, &text) else {
-			return;
-		};
 		let mut inner = self.inner.lock();
-		if inner.docs.contains_key(&path) {
-			return;
+		if let Some(doc) = inner.docs.get_mut(&path) {
+			if doc.editor {
+				return;
+			}
+			doc.editor = true;
+			doc.version = version;
+			doc.text = text;
+			let key = doc.server.take();
+			if let Some(Slot { state: State::Running(client), .. }) =
+				key.as_ref().and_then(|k| inner.servers.get(k))
+			{
+				let _ = client.did_close(&path);
+			}
+		} else {
+			let Some(language) = language_id_for_text(&path, &text) else {
+				return;
+			};
+			inner.docs.insert(path.clone(), TrackedDoc {
+				language,
+				version,
+				text,
+				server: None,
+				editor: true,
+				queries: 0,
+			});
 		}
-		inner
-			.docs
-			.insert(path.clone(), TrackedDoc { language, version, text, server: None });
 		if inner.config.enabled {
 			self.attach(&mut inner, &path);
 		}
@@ -309,9 +354,20 @@ impl LspManager {
 		}
 	}
 
-	/// Removes the snapshot and sends `didClose` if running.
+	/// Releases the editor's snapshot when the last query has also finished.
 	pub fn did_close(&self, path: &Path) {
 		let mut inner = self.inner.lock();
+		if let Some(doc) = inner.docs.get_mut(path)
+			&& doc.queries > 0
+		{
+			doc.editor = false;
+			self.clear_diagnostics(&mut inner.diagnostics, path);
+			return;
+		}
+		self.forget(&mut inner, path);
+	}
+
+	fn forget(&self, inner: &mut Inner, path: &Path) {
 		if let Some(client) = inner.client_for(path) {
 			let _ = client.did_close(path);
 		}
@@ -324,11 +380,100 @@ impl LspManager {
 				.any(|doc| doc.server.as_ref() == Some(&key))
 			&& let Some(Slot { state: State::Running(client), .. }) = inner.servers.remove(&key)
 		{
-			drop(inner);
-			let _ = stencil_thread::Builder::new("lsp-close", Qos::Utility).spawn(move || {
-				client.shutdown();
-			});
+			close(client);
 		}
+	}
+
+	/// Attaches a document until the returned lease drops. An open editor's text
+	/// wins.
+	pub fn transient_open(
+		self: &Arc<Self>,
+		path: PathBuf,
+		text: Rope,
+	) -> Result<TransientLease, LspError> {
+		let mut inner = self.inner.lock();
+		if !inner.config.enabled {
+			return Err(LspError::Disabled);
+		}
+		let missing = || LspError::NoServer(path.display().to_string());
+		if let Some(doc) = inner.docs.get_mut(&path) {
+			if doc.server.is_none() {
+				return Err(missing());
+			}
+			doc.queries += 1;
+		} else {
+			let language = language_id_for_text(&path, &text).ok_or_else(missing)?;
+			inner.docs.insert(path.clone(), TrackedDoc {
+				language,
+				version: 0,
+				text,
+				server: None,
+				editor: false,
+				queries: 1,
+			});
+			self.attach(&mut inner, &path);
+			if inner.docs[&path].server.is_none() {
+				inner.docs.remove(&path);
+				return Err(missing());
+			}
+		}
+		Ok(TransientLease { mgr: Arc::clone(self), path })
+	}
+
+	/// Waits for initialization, then queues a request under the same lock as
+	/// document sync. The callback must only enqueue; wait for the reply after
+	/// this returns.
+	pub fn wait_client<T>(
+		&self,
+		path: &Path,
+		deadline: Instant,
+		stop: &Receiver<()>,
+		enqueue: impl FnOnce(&Arc<LspClient>, &Rope) -> T,
+	) -> Result<T, LspError> {
+		let missing = || LspError::NoServer(path.display().to_string());
+		loop {
+			let ready = {
+				let inner = self.inner.lock();
+				if stop.is_disconnected() {
+					return Err(LspError::Canceled);
+				}
+				if !inner.config.enabled {
+					return Err(LspError::Disabled);
+				}
+				let doc = inner.docs.get(path).ok_or_else(missing)?;
+				let slot = doc
+					.server
+					.as_ref()
+					.and_then(|k| inner.servers.get(k))
+					.ok_or_else(missing)?;
+				match &slot.state {
+					State::Running(client) => return Ok(enqueue(client, &doc.text)),
+					State::Failed(detail) => {
+						return Err(LspError::Initialize {
+							server: slot.name.clone(),
+							detail: detail.clone(),
+						});
+					},
+					State::Starting { ready, .. } => ready.clone(),
+				}
+			};
+			flume::Selector::new()
+				.recv(&ready, |_| Ok(()))
+				.recv(stop, |_| Err(LspError::Canceled))
+				.wait_deadline(deadline)
+				.map_err(|_| LspError::Timeout)??;
+		}
+	}
+
+	/// Snapshots the text currently tracked for a document.
+	#[must_use]
+	pub fn doc_text(&self, path: &Path) -> Option<Rope> {
+		self
+			.inner
+			.lock()
+			.docs
+			.get(path)
+			.map(|doc| doc.text.snapshot())
 	}
 
 	/// Returns a ready client only after this document's `didOpen` is queued.
@@ -496,7 +641,7 @@ impl LspManager {
 		inner.servers.insert(key.clone(), Slot {
 			instance,
 			name: key.group.clone(),
-			state: State::Starting { _alive: alive },
+			state: State::Starting { _alive: alive, ready: stop.clone() },
 			restarts,
 		});
 		self.publish_group(inner, &key);
@@ -592,7 +737,8 @@ impl LspManager {
 					let Some(doc) = inner.docs.get(&path) else {
 						continue;
 					};
-					if doc.server.as_ref() != Some(key)
+					if !doc.editor
+						|| doc.server.as_ref() != Some(key)
 						|| params.version.is_some_and(|v| v != doc.version)
 					{
 						continue;

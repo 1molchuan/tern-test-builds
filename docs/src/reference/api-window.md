@@ -1121,6 +1121,7 @@ running raises `cx is already in use`.
 | `cx.canvas` | [Canvas cx](#canvas-cx) | |
 | `cx.whiteboard` | [Whiteboard cx](#whiteboard-cx) (desktop) | |
 | `cx.docs` | [Documents cx](#documents-cx) (desktop) | |
+| `cx.lsp` | [LSP cx](#lsp-cx) (desktop) | Missing `lsp` permission, relative path or invalid coordinates |
 | `cx:run(pane, text)` | Writes `text` to the pane's program as typed; end with `"\r"` to run a shell command | `no program runs in that pane` |
 | `cx:open(target, how?)` | Tern's own open (routes don't run). With `how`, a path (absolute, `file://`, or relative to the focused pane's directory) opens in a file block placed by `how`. Without `how`, or for a non-path, `target` opens as a link clicked in the focused pane: files in a file block, folders in the Files pane, web links in a browser block or the browser, anything else through the system | ``unknown how `<how>` `` |
 | `cx:new_block(kind, args?, how?, opts?)` | Opens a plugin block of `kind` (`"<plugin>.<id>"`) with `args` on the window's current host, placed by `how` (default `default`), and focuses it (`opts.focus = false` keeps the shown focus). `opts.target`, `opts.dir` and `opts.ratio` [place and size it](#opening-at-a-saved-size) as for `cx.canvas:open`. Returns its pane, or `nil` (no toast: the caller decides) when no Ready plugin there defines `kind` | ``unknown how `<how>` ``; a bad `target`, `dir` or `ratio` |
@@ -1313,6 +1314,36 @@ local pane = cx.docs:open("/tmp/plan.md", {how = "beside"})
 await(cx.docs:edit("/tmp/plan.md", {heading = "Next", append = "- Ship\n"}))
 return await(cx.docs:outline("/tmp/plan.md"))
 ```
+
+### LSP cx
+
+Declare `capabilities = ["lsp"]` at the top level of `plugin.toml`. Once the
+user approves this read-only permission in Settings › Plugins, a query can
+start the configured language server and send it the file's text. The file
+need not be open. Queries use the open buffer, including a new file that
+hasn't been saved. Otherwise they use the text already held for another
+query, or read the file from disk. Positions refer to the revision the
+server sees when the request is sent. Timing out or unloading the plugin
+cancels the request. The server stops when its last file and query close.
+
+```lua
+cx.lsp:definition(path, line, col)                       -- Awaitable<{LspLocation}>
+cx.lsp:references(path, line, col, include_declaration?) -- Awaitable<{LspLocation}>, defaults to true
+cx.lsp:hover(path, line, col)                            -- Awaitable<LspHover?>
+```
+
+Paths are absolute and local. Lines and columns start at one, columns count
+Unicode scalars, and range ends are exclusive. A location is
+`{path, line, col, end_line, end_col}`. If the target file can't be read,
+`col` and `end_col` are absent. Hover returns `nil` for no documentation,
+otherwise `{contents, kind}` (`"markdown"` or `"plaintext"`) with `line`,
+`col`, `end_line` and `end_col` when the server provides a range.
+
+Missing permission, a relative path or a line or column that isn't an integer
+of at least one raises immediately. The awaitable rejects with `code: message`.
+Codes are `disabled`, `no_server`, `not_found`, `not_text`, `bad_position`
+(outside the file), `server_failed`, `timeout`, `canceled`, `closed`,
+`rpc_error`, `unsupported`, `io` and `disconnected`.
 
 ### Canvas cx
 

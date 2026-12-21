@@ -7968,6 +7968,18 @@ vi = "return cx.db:query({id}, 'SELECT a FROM t')"
 zh-Hans = "return cx.db:query({id}, 'SELECT a FROM t')"
 zh-Hant = "return cx.db:query({id}, 'SELECT a FROM t')"
 
+[cli.plugins_cx_lsp.not_granted]
+en = "lsp capability not granted"
+
+[cli.plugins_cx_lsp.absolute_path]
+en = "path must be an absolute path"
+
+[cli.plugins_cx_lsp.position]
+en = "line and col must be integers starting at 1"
+
+[cli.plugins_cx_lsp.timeout]
+en = "timeout: language server query timed out"
+
 [cli.plugins_cx_docs.line_is_one_based]
 en = "line is one-based"
 ar = "يبدأ ترقيم line من 1"
