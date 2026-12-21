@@ -497,13 +497,18 @@ mod tests {
 			app.drain_deferred();
 		};
 		let point = rect.center();
-		assert!(point.y < app.ui.rect_now(editor).raw().y);
-		assert!(
-			app.ui
-				.hit_test(point.x, point.y)
-				.is_some_and(|hit| app.ui.inclusive_ancestors(hit).any(|node| node == root)),
-			"the floating editor covers the documentation at {point:?}"
-		);
+		// Outside the floating editor's clip, and over the editor itself.
+		let over = gfx::Vec2::new(point.x, rect.bottom() - 4.0);
+		let top = app.ui.rect_now(editor).raw().y;
+		assert!(point.y < top && over.y > top, "{rect:?}");
+		for p in [point, over] {
+			assert!(
+				app.ui
+					.hit_test(p.x, p.y)
+					.is_some_and(|hit| app.ui.inclusive_ancestors(hit).any(|node| node == root)),
+				"the floating editor covers the documentation at {p:?}"
+			);
+		}
 		let move_to = |app: &mut Tern, p: gfx::Vec2| {
 			app.ui.handle_input(InputEvent::PointerMove {
 				x:       p.x,
