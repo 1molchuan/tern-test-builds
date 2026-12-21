@@ -296,10 +296,10 @@ impl Shaped {
 			} else {
 				Some((m.w - m.advance) * 0.5)
 			};
-			pin(line, starts, pitch, inset, &mut shifts);
-			let pitch = f32::from(w) * m.room();
-			let room = Room { text: &run.text, starts, pitch, tolerance, after };
+			let room =
+				Room { text: &run.text, starts, pitch: f32::from(w) * m.room(), tolerance, after };
 			fit(fonts, line, &room, &mut sizes);
+			pin(line, starts, &sizes, pitch, inset, &mut shifts);
 		}
 		Self { para, shifts, sizes, strokes: found, glyphs: Vec::new(), keyed: None, lifted: None }
 	}
@@ -363,10 +363,12 @@ impl Shaped {
 		let y_at = [baseline.to_bits(), scale.to_bits()];
 		if self.lifted != Some(y_at) {
 			self.lifted = Some(y_at);
+			let mut size = self.sizes.iter().copied();
 			let mut placed = 0;
 			for g in line.runs.iter().flat_map(|grun| &grun.glyphs) {
+				let y = baseline + g.y * size.next().unwrap_or(1.0);
 				if self.draws(g.cluster) {
-					self.glyphs[placed].y = ((baseline + g.y) * scale).round() / scale;
+					self.glyphs[placed].y = (y * scale).round() / scale;
 					placed += 1;
 				}
 			}
@@ -1042,15 +1044,18 @@ fn ink_gaps(
 		return;
 	};
 	let mut shift = shaped.shifts.iter().copied();
+	let mut fitted = shaped.sizes.iter().copied();
 	for grun in &line.runs {
 		for g in &grun.glyphs {
 			let pen = left + g.x + shift.next().unwrap_or(0.0);
-			if grun.size <= 0.0 {
+			let fitted = fitted.next().unwrap_or(1.0);
+			let (size, y) = (grun.size * fitted, g.y * fitted);
+			if size <= 0.0 {
 				continue;
 			}
-			let (top, bottom) = ((band.0 - g.y) / grun.size, (band.1 - g.y) / grun.size);
+			let (top, bottom) = ((band.0 - y) / size, (band.1 - y) / size);
 			if let Some((l, r)) = fonts.ink_across(grun.font, g.glyph, top, bottom) {
-				gaps.push((pen + l * grun.size - clearance, pen + r * grun.size + clearance));
+				gaps.push((pen + l * size - clearance, pen + r * size + clearance));
 			}
 		}
 	}
@@ -1087,11 +1092,19 @@ fn skip_ink_line(
 /// Fills `shifts` with how far each glyph of `line` (in order) moves from its
 /// shaped x to sit on its run's character cells, `pitch` px wide, which
 /// start at bytes `starts` of the text: a cell's glyphs start `inset` px
-/// right of the cell's left edge whatever the shaper's advances. Without an
+/// right of the cell's left edge whatever the shaper's advances, as far apart
+/// as they are shaped at the cell's size (`sizes`, from [`fit`]). Without an
 /// `inset` (wide characters) a cell's glyphs narrower than the cell are
 /// centered in it (a fallback face's ideographs are often narrower than two
 /// of the grid font's cells); wider ones keep to its left edge.
-fn pin(line: &text::Line, starts: &[usize], pitch: f32, inset: Option<f32>, shifts: &mut Vec<f32>) {
+fn pin(
+	line: &text::Line,
+	starts: &[usize],
+	sizes: &[f32],
+	pitch: f32,
+	inset: Option<f32>,
+	shifts: &mut Vec<f32>,
+) {
 	shifts.clear();
 	// Moves the glyphs from `first` on, those of `cell` whose first glyph
 	// is shaped at `x` and whose advance ends at `end`.
@@ -1104,7 +1117,9 @@ fn pin(line: &text::Line, starts: &[usize], pitch: f32, inset: Option<f32>, shif
 		};
 		#[expect(clippy::cast_precision_loss, reason = "column in a visible row")]
 		let at = cell as f32 * pitch + inset;
-		shifts[first..].fill(at - x);
+		for shift in &mut shifts[first..] {
+			*shift += at - x;
+		}
 	};
 	// The cell being placed, its first glyph's shaped x and that glyph's
 	// index in `shifts`.
@@ -1119,7 +1134,8 @@ fn pin(line: &text::Line, starts: &[usize], pitch: f32, inset: Option<f32>, shif
 			}
 			open = Some((cell, g.x, shifts.len()));
 		}
-		shifts.push(0.0);
+		let size = sizes.get(shifts.len()).copied().unwrap_or(1.0);
+		shifts.push(open.map_or(0.0, |(_, x, _)| (g.x - x) * (size - 1.0)));
 	}
 	if let Some(done) = open {
 		let end = line.runs.last().map_or(done.1, |grun| grun.x + grun.width);
@@ -1384,7 +1400,7 @@ mod tests {
 			..Line::default()
 		};
 		let mut shifts = Vec::new();
-		pin(&line, starts, pitch, inset, &mut shifts);
+		pin(&line, starts, &[], pitch, inset, &mut shifts);
 		line.runs[0]
 			.glyphs
 			.iter()
@@ -1432,6 +1448,60 @@ mod tests {
 		// 7.5 px advance keep the face centered in them.
 		assert_eq!(narrow(9.5, 1.0), [1.0, 10.5, 10.5, 20.0]);
 		assert_eq!(narrow(7.0, -0.25), [-0.25, 6.75, 6.75, 13.75]);
+	}
+
+	/// Cells so large that a mark a hair off its place shows over what
+	/// rounding moves ([`NEAR`]).
+	const LARGE: Metrics =
+		Metrics { font: 1000, w: 600.0, h: 1200.0, advance: 600.0 };
+	const NEAR: f32 = 4.0;
+
+	/// `text` as its font alone sets it, at `size` px.
+	fn set(fonts: &mut FontSystem, text: &str, size: f32) -> Paragraph {
+		let style = TextStyle { size, ..TextStyle::default() };
+		let item = InlineItem::Text { text: text.to_owned(), style, span: 0 };
+		text::layout(fonts, &[item], None, &ParagraphStyle {
+			white_space: WhiteSpace::Pre,
+			..ParagraphStyle::default()
+		})
+	}
+
+	/// The first of a row's `runs` as it draws on [`LARGE`] cells.
+	fn drawn(fonts: &mut FontSystem, runs: &[Run]) -> Shaped {
+		let para = set(fonts, &runs[0].text, 1000.0);
+		let mut shaped = Shaped::new(&runs[0], para, fonts, LARGE, (1.0, 1), &mut Vec::new());
+		let snapping = text::TextSnap::default();
+		shaped.place(fonts, (0.0, 0.0), GlyphMask::default(), snapping, 1.0);
+		shaped
+	}
+
+	/// Checks that `shaped` draws `text` as its font sets it at the size its
+	/// first glyph has.
+	fn assert_set(fonts: &mut FontSystem, shaped: &Shaped, text: &str) {
+		let size = shaped.sizes[0];
+		let mut placed = shaped.glyphs.iter();
+		for run in &set(fonts, text, 1000.0 * size).lines[0].runs {
+			for g in &run.glyphs {
+				let at = placed.next().expect("a glyph");
+				let (x, y) = (g.x, g.y);
+				assert!((at.x - x).abs() <= NEAR, "{text} at {size}: {} across for {x}", at.x);
+				assert!((at.y - y).abs() <= NEAR, "{text} at {size}: {} down for {y}", at.y);
+			}
+		}
+	}
+
+	#[test]
+	fn the_parts_of_a_shrunk_letter_keep_the_places_its_font_gives_them() {
+		let mut fonts = FontSystem::new();
+		// A vowel around its letter, one on both sides of it, a mark over one.
+		for letter in ["លោ", "ကော", "চাঁ"] {
+			let mut screen = stencil_term::Screen::new(9, 1);
+			screen.feed(letter.as_bytes());
+			screen.feed(b"|");
+			let shaped = drawn(&mut fonts, &screen.runs(0));
+			assert!(shaped.sizes[0] < 1.0, "{letter} is wider than its cell");
+			assert_set(&mut fonts, &shaped, letter);
+		}
 	}
 
 	#[test]

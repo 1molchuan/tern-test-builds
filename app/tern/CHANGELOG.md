@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Khmer and Burmese vowels in terminal output no longer land on the next letter
+
 ## 1.0.2
 
 ### Breaking Changes
