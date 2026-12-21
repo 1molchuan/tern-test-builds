@@ -103,7 +103,7 @@ use super::{
 use crate::{
 	layout::Node,
 	limits::Limits,
-	session::{Session, TabColor},
+	session::{Pane, Session, TabColor},
 	settings::Layout,
 };
 
@@ -180,41 +180,45 @@ const SWAP_IN_MS: f64 = 160.0;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabRow {
 	/// Its tab's id (stable across closes and moves, unlike `index`).
-	pub id:     u64,
+	pub id:       u64,
 	/// Its index into [`Session::tabs`] (what selecting it passes).
-	pub index:  usize,
+	pub index:    usize,
 	/// Title, without the session icon its focused leaf's icon wears
 	/// ([`Deck::beside`]).
-	pub title:  String,
+	pub title:    String,
 	/// Its color label.
-	pub color:  Option<TabColor>,
+	pub color:    Option<TabColor>,
 	/// Its resource limits (a gauge shows while it has any).
-	pub limits: Limits,
-	/// The focused leaf's directory, and the pane count when split.
-	pub sub:    String,
+	pub limits:   Limits,
+	/// The focused leaf's directory, and the pane count when split; in Rail
+	/// with [`Settings::tab_activity`](crate::settings::Settings), its
+	/// agent's activity instead while it reports one ([`Self::activity`]).
+	pub sub:      String,
+	/// `sub` is its agent's activity, which the tab's label speaks too.
+	pub activity: bool,
 	/// Pane count.
-	pub panes:  usize,
+	pub panes:    usize,
 	/// Active.
-	pub on:     bool,
+	pub on:       bool,
 	/// Picked with other tabs ([`picked`]).
-	pub picked: bool,
+	pub picked:   bool,
 	/// Its Deck icon.
-	pub deck:   Deck,
+	pub deck:     Deck,
 	/// Its title is a name ([`tab_name`]): its `title` heads its blocks with
 	/// it ([`tooltip`]).
-	pub named:  bool,
+	pub named:    bool,
 	/// Its blocks' labels ([`Session::tab_labels`]): its `title`'s lines.
-	pub labels: Vec<String>,
+	pub labels:   Vec<String>,
 	/// The open, unnamed tab of a split whose panes wear their headers
 	/// (Preferences › Panes): the headers name its panes, so the strip
 	/// keeps its icons and drops the title rather than say one twice.
-	pub headed: bool,
+	pub headed:   bool,
 	/// Where tabs are text alone ([`Layout::tab_icons`]): its blocks
 	/// (leaves and `PiPs`) whose icons lead the title, the others in
 	/// reading order, then the focused leaf the title names.
-	pub faces:  Vec<Card>,
+	pub faces:    Vec<Card>,
 	/// How often another client changed it (each change flashes it).
-	pub peer:   u32,
+	pub peer:     u32,
 }
 
 /// The strip's motion under way: its animations, the gliding fill, closing
@@ -362,6 +366,10 @@ fn rows_in(app: &Tern, space: u64, picked: &[u64]) -> Vec<TabRow> {
 				}
 			});
 			let deck = Deck::of(s, t);
+			// Only Rail shows the second line the activity takes.
+			let activity = pane
+				.filter(|_| s.settings.tab_activity && layout == Some(Layout::Rail))
+				.and_then(Pane::activity);
 			// Labels and flat faces share block order. The deck already
 			// computed every leaf's card; only floats and sheets need new ones.
 			let extra = !t.pips.is_empty() || !t.sheets.is_empty();
@@ -401,8 +409,12 @@ fn rows_in(app: &Tern, space: u64, picked: &[u64]) -> Vec<TabRow> {
 				limits: t.limits,
 				// Where the tab lists show a second line (rail, side lists), it
 				// leads with what the tab's icons say in words: the state a
-				// glyph's tint and badge alone would leave to guess.
-				sub: {
+				// glyph's tint and badge alone would leave to guess. With
+				// Settings::tab_activity, what the agent says it is doing takes
+				// the line while it works: the words for the state, and more.
+				sub: if let Some(activity) = activity {
+					activity.to_owned()
+				} else {
 					let place = if panes > 1 {
 						stencil_i18n::tr!("core.tabbar.panes", cwd = cwd.as_str(), count = panes)
 					} else {
@@ -413,6 +425,7 @@ fn rows_in(app: &Tern, space: u64, picked: &[u64]) -> Vec<TabRow> {
 						None => place,
 					}
 				},
+				activity: activity.is_some(),
 				panes,
 				on,
 				picked: picked.contains(&t.id),
@@ -1331,11 +1344,12 @@ fn patch_tab(doc: &mut Document, node: NodeId, rows: &[TabRow], i: usize) {
 		picked:  row.picked,
 		nth:     Some(i),
 		content: tabrow::Content::Bar {
-			faces:  &row.faces,
-			sub:    &row.sub,
-			post:   i > 0 && rows[i - 1].on,
-			peer:   row.peer,
-			headed: row.headed,
+			faces:    &row.faces,
+			sub:      &row.sub,
+			activity: row.activity,
+			post:     i > 0 && rows[i - 1].on,
+			peer:     row.peer,
+			headed:   row.headed,
 		},
 	});
 }

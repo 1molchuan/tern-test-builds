@@ -1248,6 +1248,15 @@ impl Pane {
 		!self.hibernated && self.state().is_some_and(State::under_way)
 	}
 
+	/// What its program says it is doing while [mid-work](Self::working):
+	/// its current status record's text ([`crate::attention::record_text`]).
+	pub fn activity(&self) -> Option<&str> {
+		if !self.working() {
+			return None;
+		}
+		crate::attention::record_text(self.status()?)
+	}
+
 	/// Whether it works: while the running command reports its status (omp
 	/// rests between turns), whether that says it is mid-work; else whether a
 	/// command runs at all. A sleeping pane's does not.

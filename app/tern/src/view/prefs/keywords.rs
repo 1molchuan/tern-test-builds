@@ -15,6 +15,10 @@ pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 			"dark mode light mode night color scheme theme",
 		),
 		(stencil_i18n::tr!("prefs.appearance.markdown_colors"), "colorful heading code colors"),
+		(
+			stencil_i18n::tr!("prefs.appearance.show_agent_activity_in_tabs"),
+			"status working task current step omp claude osc 7501",
+		),
 		(stencil_i18n::tr!("prefs.files.wrap_code"), "word wrap soft wrap long lines"),
 		(stencil_i18n::tr!("prefs.files.wrap_prose"), "word wrap soft wrap long lines"),
 		(stencil_i18n::tr!("prefs.files.line_numbers"), "gutter"),
