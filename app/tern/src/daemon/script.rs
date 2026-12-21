@@ -881,10 +881,10 @@ impl Script {
 			.iter()
 			.flat_map(SavedTab::blocks)
 			.collect();
-		let loose: Vec<u64> = self
-			.panes
-			.iter()
-			.map(|p| p.pane)
+		// Parked blocks, which no tab holds, and the daemon's other panes.
+		let parked = self.structure.spaces.iter().flat_map(|s| s.park.cards());
+		let loose: Vec<u64> = parked
+			.chain(self.panes.iter().map(|p| p.pane))
 			.filter(|id| !ids.contains(id))
 			.collect();
 		ids.extend(loose);
@@ -2629,6 +2629,13 @@ impl Structure {
 			self.panes.retain(|p| p.id != pane);
 			return vec![pane];
 		}
+		// A parked block leaves its session's deck.
+		if let Some(space) = self.spaces.iter_mut().find(|s| s.park.holds(pane)) {
+			space.park.remove(pane);
+			self.panes.retain(|p| p.id != pane);
+			self.covers.retain(|&(_, under)| under != pane);
+			return vec![pane];
+		}
 		let Some(at) = self.tab_of(pane) else {
 			return Vec::new();
 		};
@@ -3460,6 +3467,16 @@ mod tests {
 		assert_eq!(s.active, Some(11));
 		assert!(s.panes.iter().all(|p| p.id != 2 && p.id != 3));
 		assert!(s.close(99, 90).is_empty());
+	}
+
+	#[test]
+	fn closing_a_parked_block_takes_it_out_of_its_sessions_deck() {
+		let mut s = structure();
+		s.panes.push(pane(7));
+		s.spaces[1].park.push(7, false);
+		assert_eq!(s.close(7, 90), [7]);
+		assert!(s.spaces[1].park.is_empty(), "no card is left for a block gone");
+		assert!(s.panes.iter().all(|p| p.id != 7));
 	}
 
 	/// Pane `under` parked in session 1's deck and block `block` in its slot

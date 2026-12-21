@@ -736,7 +736,12 @@ fn tern_ls_lists_the_blocks_a_session_parks_file_blocks_too_and_not_as_detached(
 		.split(work.block, Axis::Row, &Launch::default())
 		.expect("a split")
 		.block;
-	let path = std::env::temp_dir().join(format!("tern-ls-parked-{}.txt", std::process::id()));
+	// A pane the daemon runs in no tab and no deck stays detached.
+	let (cli, cli_welcome) = connect_cli(&d.socket);
+	let loose = cli_welcome.ids + 1;
+	cli.start(pane(loose, "", &[]));
+	let dir = tempfile::tempdir().expect("a directory");
+	let path = dir.path().join("parked.txt");
 	std::fs::write(&path, "parked\n").expect("a file");
 	let path = path.display().to_string();
 	let target = Target { path: path.clone(), line: None, col: None };
@@ -754,11 +759,11 @@ fn tern_ls_lists_the_blocks_a_session_parks_file_blocks_too_and_not_as_detached(
 		window.publish();
 		script.reload().ok()?;
 		let tree = script.tree();
-		tree
+		let parked = tree
 			.sessions
 			.iter()
-			.any(|s| s.name == "work" && s.parked.len() == 2)
-			.then_some(tree)
+			.any(|s| s.name == "work" && s.parked.len() == 2);
+		(parked && tree.detached.iter().any(|b| b.id == loose)).then_some(tree)
 	});
 	let session = tree
 		.sessions
@@ -774,14 +779,14 @@ fn tern_ls_lists_the_blocks_a_session_parks_file_blocks_too_and_not_as_detached(
 		.flat_map(|t| t.blocks.iter().map(|b| b.id))
 		.collect();
 	assert_eq!(shown, [work.block]);
-	assert!(tree.detached.iter().all(|b| b.id != shell), "a parked pane isn't detached");
+	let detached: Vec<u64> = tree.detached.iter().map(|b| b.id).collect();
+	assert_eq!(detached, [loose], "parked blocks aren't detached");
 	let json = serde_json::to_value(&tree).expect("serializes");
 	let work_json = json["sessions"]
 		.as_array()
 		.and_then(|s| s.iter().find(|s| s["name"] == "work"))
 		.expect("work in the JSON");
 	assert_eq!(work_json["parked"][0]["id"], shell, "`tern ls --json` carries them");
-	let _ = std::fs::remove_file(&path);
 }
 
 #[test]

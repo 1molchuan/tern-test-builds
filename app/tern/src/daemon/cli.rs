@@ -1905,6 +1905,7 @@ fn block_line(block: &Block, detail: bool) -> String {
 	}
 	if !block.live
 		&& block.browser.is_none()
+		&& block.file.is_none()
 		&& !block.procs
 		&& block.git.is_none()
 		&& block.sqlite.is_none()
