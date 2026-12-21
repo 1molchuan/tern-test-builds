@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Plugins
+
+- Files › Open With shows a plugin opener's own icon instead of a puzzle piece
+
 ## 1.0.1
 
 ### Breaking Changes
