@@ -30,6 +30,12 @@ pub mod kind {
 	pub const GLYPH_COLOR_EFFECT: u32 = 9;
 	/// Binned retained path fill or expanded stroke.
 	pub const PATH: u32 = 10;
+	/// Subpixel (`ClearType`) glyph from the color atlas
+	/// ([`GlyphFormat::Lcd`](crate::GlyphFormat::Lcd)).
+	pub const GLYPH_LCD: u32 = 11;
+	/// [`GLYPH_LCD`] with a glyph effect or under a scale: grayscale
+	/// coverage, as subpixels no longer line up with the target's.
+	pub const GLYPH_LCD_EFFECT: u32 = 12;
 
 	/// The bits of [`Prim::kind`](super::Prim::kind) naming the kind. The
 	/// bits above carry the corner exponent of the prim's `rect`/`r0`/`r1`

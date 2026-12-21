@@ -160,6 +160,11 @@ pub enum Pipe {
 	/// Solid, untransformed atlas text without the other primitives' shading
 	/// occupying shader registers.
 	Text,
+	/// [`Pipe::Text`] with `ClearType` glyphs among it: two passes per draw
+	/// ([`Raster::passes`]), the first darkening each channel of the
+	/// target by its own coverage, the second adding the ink.
+	#[cfg(windows)]
+	TextLcd,
 	/// Solid rounded boxes and borders.
 	Rect,
 	/// Solid rounded fills, without border-pattern machinery.
@@ -489,6 +494,9 @@ pub struct Raster {
 	comp_pathless:      gpu::Pipeline,
 	comp_blit:          gpu::Pipeline,
 	text:               gpu::Pipeline,
+	/// [`Pipe::TextLcd`]'s two passes, in order.
+	#[cfg(windows)]
+	text_lcd:           [gpu::Pipeline; 2],
 	rect:               gpu::Pipeline,
 	fill:               gpu::Pipeline,
 	solid:              gpu::Pipeline,
@@ -2239,6 +2247,7 @@ impl Raster {
 			comp_pathless: target(&self.comp_pathless),
 			comp_blit: target(&self.comp_blit),
 			text: target(&self.text),
+			text_lcd: self.text_lcd.each_ref().map(target),
 			rect: target(&self.rect),
 			fill: target(&self.fill),
 			solid: target(&self.solid),
@@ -2414,6 +2423,27 @@ impl Raster {
 			pathless: true,
 		};
 		let text = simple("stencil text", "vs_prim", "fs_text");
+		// Component alpha with one source a pass (no dual-source blending):
+		// the first pass multiplies each channel of the target by one minus
+		// its coverage, the second adds the ink, so each channel blends over
+		// by its own subpixel's coverage.
+		#[cfg(windows)]
+		let text_lcd = [
+			Spec {
+				blend: Some(Blend {
+					color: [Factor::Zero, Factor::OneMinusSrc],
+					alpha: [Factor::Zero, Factor::One],
+				}),
+				..simple("stencil text lcd darken", "vs_prim", "fs_text_lcd_darken")
+			},
+			Spec {
+				blend: Some(Blend {
+					color: [Factor::One, Factor::One],
+					alpha: [Factor::Zero, Factor::One],
+				}),
+				..simple("stencil text lcd ink", "vs_prim", "fs_text_lcd_ink")
+			},
+		];
 		let rect = simple("stencil rect", "vs_prim", "fs_rect");
 		let fill = simple("stencil fill", "vs_fill", "fs_fill");
 		// These fragments read no clip overrides.
@@ -2505,6 +2535,8 @@ impl Raster {
 			comp_pathless,
 			comp_blit,
 			text,
+			#[cfg(windows)]
+			text_lcd: device.pipelines(text_lcd.each_ref().map(Spec::desc)),
 			rect,
 			fill,
 			solid,
@@ -2598,6 +2630,24 @@ impl Raster {
 		}
 	}
 
+	/// The pipelines a draw with `p` takes, one pass each: its first
+	/// ([`Self::pipeline`]), then the passes after it, which only
+	/// component-alpha text has.
+	pub(crate) fn passes(&self, p: Pipe) -> (&gpu::Pipeline, &[gpu::Pipeline]) {
+		let rest: &[gpu::Pipeline] = cfg_select! {
+			windows => {
+				if p == Pipe::TextLcd {
+					&self.text_lcd[1..]
+				} else {
+					&[]
+				}
+			},
+			_ => &[],
+		};
+		(self.pipeline(p), rest)
+	}
+
+	/// First (usually only) pipeline of a draw with `p`.
 	pub(crate) fn pipeline(&self, p: Pipe) -> &gpu::Pipeline {
 		match p {
 			Pipe::Prim => &self.prim,
@@ -2612,6 +2662,8 @@ impl Raster {
 			Pipe::CompPathless => &self.comp_pathless,
 			Pipe::CompBlit => &self.comp_blit,
 			Pipe::Text => &self.text,
+			#[cfg(windows)]
+			Pipe::TextLcd => &self.text_lcd[0],
 			Pipe::Rect => &self.rect,
 			Pipe::Fill => &self.fill,
 			Pipe::Solid => &self.solid,
@@ -5481,7 +5533,7 @@ mod tests {
 					left:   0,
 					top:    3,
 					data:   vec![if key.0 == 1 { 255 } else { 128 }; 9],
-					color:  false,
+					format: crate::GlyphFormat::Mask,
 				})
 			}
 		}

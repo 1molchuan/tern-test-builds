@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Windows
+
+- Text over solid backgrounds can use Windows ClearType for sharper small type without snapping letters to whole pixels.
+
 ## 1.0.1
 
 ### Breaking Changes

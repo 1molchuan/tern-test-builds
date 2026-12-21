@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::{
-	DeferredImage, DeferredRaster, ImageFormat, ImageId, deferred_grid, image::Mipmaps,
+	DeferredImage, DeferredRaster, GlyphFormat, ImageFormat, ImageId, deferred_grid, image::Mipmaps,
 	scene::ImageMapping, stretch,
 };
 
@@ -37,11 +37,7 @@ impl Canvas {
 		// Glyphs only drop clip levels, so the whole stack decides the
 		// pipeline.
 		let pathless = clips_pathless(&surf.clips, surf.clips.len());
-		let pipe = if paint_idx == NONE && effects.is_none() && !scaled && pathless {
-			Pipe::Text
-		} else {
-			self.prim_pipe(kind::GLYPH, pathless, paint_idx)
-		};
+		let text = paint_idx == NONE && effects.is_none() && !scaled && pathless;
 		let start = self.bufs.prim_count as u32;
 		let offset = surf.offset.map(|v| if v == 0.0 { 0.0 } else { v });
 		let key = GlyphRunKey {
@@ -99,7 +95,7 @@ impl Canvas {
 				// Its pages were marked used by the prepass (`Canvas::prepare`).
 				if let Some(bounds) = run.bounds {
 					surf.touch(bounds);
-					surf.add_draw(pipe, Tex::Dummy, start..end, bounds);
+					self.draw_glyphs(surf, start..end, bounds, (text, run.lcd, pathless), paint_idx);
 				}
 				self.bufs.runs.entries[ordinal] = Some(run);
 				return;
@@ -109,6 +105,7 @@ impl Canvas {
 		let mut bounds: Option<Rect> = None;
 		let mut span: Option<Span> = None;
 		let mut clipped = false;
+		let mut lcd = false;
 		// The run's effects, sliced once (when its first glyph would).
 		let run_effects = effects
 			.as_ref()
@@ -161,11 +158,14 @@ impl Canvas {
 			if !(quad.x + quad.w > quad.x && quad.y + quad.h > quad.y) {
 				clipped = true;
 			}
-			let mut p = prim(match (slot.color, effect.is_some() || scaled) {
-				(false, false) => kind::GLYPH,
-				(true, false) => kind::GLYPH_COLOR,
-				(false, true) => kind::GLYPH_EFFECT,
-				(true, true) => kind::GLYPH_COLOR_EFFECT,
+			lcd |= slot.format == GlyphFormat::Lcd;
+			let mut p = prim(match (slot.format, effect.is_some() || scaled) {
+				(GlyphFormat::Mask, false) => kind::GLYPH,
+				(GlyphFormat::Color, false) => kind::GLYPH_COLOR,
+				(GlyphFormat::Lcd, false) => kind::GLYPH_LCD,
+				(GlyphFormat::Mask, true) => kind::GLYPH_EFFECT,
+				(GlyphFormat::Color, true) => kind::GLYPH_COLOR_EFFECT,
+				(GlyphFormat::Lcd, true) => kind::GLYPH_LCD_EFFECT,
 			});
 			p.quad = quad;
 			p.rect = ink;
@@ -195,7 +195,7 @@ impl Canvas {
 		let end = self.bufs.prim_count as u32;
 		if let Some(bounds) = bounds {
 			surf.touch(bounds);
-			surf.add_draw(pipe, Tex::Dummy, start..end, bounds);
+			self.draw_glyphs(surf, start..end, bounds, (text, lcd, pathless), paint_idx);
 		}
 		surf.missing |= self.bufs.missing != missing;
 		// A glyph without room is retried next frame, not frozen out.
@@ -210,8 +210,55 @@ impl Canvas {
 				vis,
 				clipped,
 				full: if clipped { None } else { span },
+				lcd,
 			});
 		}
+	}
+
+	/// Component-alpha draws require an opaque backing and a 1:1 raster.
+	fn draw_glyphs(
+		&self,
+		surf: &mut Surf,
+		range: Range<u32>,
+		bounds: Rect,
+		(text, lcd, pathless): (bool, bool, bool),
+		paint: u32,
+	) {
+		#[cfg(windows)]
+		if text && lcd && surf.alpha == 1.0 {
+			let gray = self.prim_pipe(kind::GLYPH, pathless, paint);
+			if let Some(opaque) = surf.lcd_opaque {
+				// LCD erases the destination before adding the ink. Overlapping
+				// quads need separate draws to preserve source-over order.
+				let mut batch: Option<(u32, Rect, Pipe)> = None;
+				for at in range.clone() {
+					let ink = self.bufs.prims[at as usize].quad;
+					let pipe = if opaque.contains_rect(&ink) {
+						Pipe::TextLcd
+					} else {
+						gray
+					};
+					if let Some((first, area, prev)) = batch {
+						if prev == pipe && (pipe == gray || !area.intersects(&ink)) {
+							batch = Some((first, area.union(&ink), pipe));
+							continue;
+						}
+						surf.add_draw(prev, Tex::Dummy, first..at, area);
+					}
+					batch = Some((at, ink, pipe));
+				}
+				if let Some((first, area, pipe)) = batch {
+					surf.add_draw(pipe, Tex::Dummy, first..range.end, area);
+				}
+				return;
+			}
+		}
+		let pipe = if text && !lcd {
+			Pipe::Text
+		} else {
+			self.prim_pipe(kind::GLYPH, pathless, paint)
+		};
+		surf.add_draw(pipe, Tex::Dummy, range, bounds);
 	}
 
 	/// Gives a glyph run's instances (`prims` from `start`, their quads

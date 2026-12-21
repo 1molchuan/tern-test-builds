@@ -2049,7 +2049,12 @@ fn small_resizes_keep_the_frame_target() {
 
 /// What a fragment's references see of it, `shown` within it.
 fn seen(shown: Rect, reach: Size) -> Seen {
-	Seen { shown: Some(shown), reach }
+	Seen {
+		shown: Some(shown),
+		reach,
+		#[cfg(windows)]
+		resampled: false,
+	}
 }
 
 /// A window holds what shows and the margin around it on whole tiles,
