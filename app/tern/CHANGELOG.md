@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Linux
+
+- Desktop notifications could show a generic icon instead of Tern's
+
 ## 1.0.1
 
 ### Breaking Changes
