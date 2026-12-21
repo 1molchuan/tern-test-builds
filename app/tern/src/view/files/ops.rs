@@ -84,9 +84,19 @@ enum Edit {
 /// A question asked by a message box.
 enum Ask {
 	/// Trash these although some are dirty in an editor block.
-	TrashDirty(Vec<PathBuf>),
-	/// Delete these permanently (the host has no trash).
-	Delete(Vec<PathBuf>),
+	TrashDirty {
+		/// Where they are.
+		host:  hosts::HostId,
+		/// What to trash.
+		items: Vec<PathBuf>,
+	},
+	/// Delete these permanently.
+	Delete {
+		/// Where they are.
+		host:  hosts::HostId,
+		/// What to delete.
+		items: Vec<PathBuf>,
+	},
 }
 
 /// Shows an operation's toast: errors in `--bad`, successes offering
@@ -98,8 +108,7 @@ pub fn toast(app: &mut Tern, text: &str, sub: &str, error: bool, undo: bool) {
 		&& sub.to_lowercase().contains("trash")
 	{
 		// The host has no trash: offer the permanent delete instead.
-		let _ = host;
-		confirm_delete(app, items);
+		confirm_delete(app, host, items, true);
 		return;
 	}
 	if super::super::phone::on(app) {
@@ -515,15 +524,50 @@ fn count_label(paths: &[PathBuf]) -> String {
 	}
 }
 
-/// ⌘⌫: moves the selection to the trash, asking first when some of it is
-/// dirty in an editor block.
+/// ⌘⌫ / ⌦: moves the selection to the trash, asking first when some of it
+/// is dirty in an editor block.
 pub fn trash_selection(app: &mut Tern) {
 	let Some((host, paths)) = selection(app) else {
 		app.system.beep();
 		return;
 	};
-	let dirty: Vec<String> = app
-		.session
+	let dirty = unsaved(app, host, &paths);
+	if dirty.is_empty() {
+		trash(app, host, paths);
+		return;
+	}
+	let message = MessageBox {
+		kind:     MessageKind::Warning,
+		title:    Some(stencil_i18n::tr!("files_carly.files_ops.move_to_trash").into_owned()),
+		message:  stencil_i18n::tr!("files_carly.files_ops.trash_files_with_unsaved_changes")
+			.into_owned(),
+		detail:   Some(lost_changes(&dirty)),
+		buttons:  vec![
+			stencil_i18n::tr!("files_carly.files_ops.move_to_trash").into_owned(),
+			stencil_i18n::tr!("files_carly.files_ops.cancel").into_owned(),
+		],
+		default:  0,
+		cancel:   Some(1),
+		checkbox: None,
+	};
+	crate::view::ask::message_box_then(app, message, move |app: &mut Tern, result| {
+		answer(app, Ask::TrashDirty { host, items: paths }, &result);
+	});
+}
+
+/// ⇧⌦: deletes the selection permanently, once confirmed.
+pub fn delete_selection(app: &mut Tern) {
+	let Some((host, paths)) = selection(app) else {
+		app.system.beep();
+		return;
+	};
+	confirm_delete(app, host, paths, false);
+}
+
+/// The names of the files at or under `paths` on `host` that are dirty in an
+/// editor block.
+fn unsaved(app: &Tern, host: hosts::HostId, paths: &[PathBuf]) -> Vec<String> {
+	app.session
 		.file_block_ids()
 		.into_iter()
 		.filter_map(|id| app.session.pane(id).and_then(|p| p.file()))
@@ -536,28 +580,16 @@ pub fn trash_selection(app: &mut Tern) {
 				.file_name()
 				.map_or_default(|n| n.to_string_lossy().into_owned())
 		})
-		.collect();
-	if dirty.is_empty() {
-		trash(app, host, paths);
-		return;
-	}
-	let message = MessageBox {
-		kind:     MessageKind::Warning,
-		title:    Some(stencil_i18n::tr!("files_carly.files_ops.move_to_trash").into_owned()),
-		message:  stencil_i18n::tr!("files_carly.files_ops.trash_files_with_unsaved_changes")
-			.into_owned(),
-		detail:   Some(format!("{}\n\nTheir unsaved changes are lost.", dirty.join("\n"))),
-		buttons:  vec![
-			stencil_i18n::tr!("files_carly.files_ops.move_to_trash").into_owned(),
-			stencil_i18n::tr!("files_carly.files_ops.cancel").into_owned(),
-		],
-		default:  0,
-		cancel:   Some(1),
-		checkbox: None,
-	};
-	crate::view::ask::message_box_then(app, message, move |app: &mut Tern, result| {
-		answer(app, Ask::TrashDirty(paths), &result);
-	});
+		.collect()
+}
+
+/// Warns that removing the `dirty` files loses their edits.
+fn lost_changes(dirty: &[String]) -> String {
+	format!(
+		"{}\n\n{}",
+		dirty.join("\n"),
+		stencil_i18n::tr!("files_carly.files_ops.their_unsaved_changes_are_lost")
+	)
 }
 
 /// Moves `items` on `host` to the Trash, asking nothing (the phone's
@@ -571,15 +603,17 @@ fn trash(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>) {
 	let label =
 		stencil_i18n::tr!("files_carly.files_ops.moved_items_to_trash", items = count_label(&items));
 	app.tree.ops.trashing = (host != hosts::LOCAL).then(|| (host, items.clone()));
-	filetree::run_op(&mut app.session, Op::Trash { items }, label, false, false);
+	filetree::run_op_on(&mut app.session, host, Op::Trash { items }, label, false, false);
 	super::sync(app);
 }
 
-/// Asks before deleting `items` permanently (on the phone, in a sheet that
-/// names them, a warning tick as it asks).
-fn confirm_delete(app: &mut Tern, items: Vec<PathBuf>) {
+/// Asks before deleting `items` on `host` permanently (on the phone, in a
+/// sheet that names them, a warning tick as it asks). `no_trash`: the host
+/// could not trash them.
+fn confirm_delete(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>, no_trash: bool) {
+	let what = count_label(&items);
+	let dirty = unsaved(app, host, &items);
 	if super::super::phone::on(app) {
-		let what = count_label(&items);
 		let spec = phone_sheet::Spec::new(stencil_i18n::tr!(
 			"files_carly.files_ops.delete_what_permanently",
 			what = stencil_i18n::Arg::display(&what)
@@ -589,9 +623,22 @@ fn confirm_delete(app: &mut Tern, items: Vec<PathBuf>) {
 		.class("fb-confirm");
 		phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
 			let ui = &mut app.ui;
-			stencil_ui::ui!(retain ui, parts.page =>
-				<p class="fb-cf-body">{stencil_i18n::tr!("files_carly.files_ops.this_host_has_no_trash_so_this_can_t_be_undone")}</p>
-			);
+			let body = if no_trash {
+				stencil_i18n::tr!(
+					"files_carly.files_ops.this_host_has_no_trash_so_this_can_t_be_undone"
+				)
+			} else {
+				stencil_i18n::tr!("files_carly.files_ops.this_can_t_be_undone")
+			};
+			stencil_ui::ui!(retain ui, parts.page => <p class="fb-cf-body">{body}</p>);
+			if !dirty.is_empty() {
+				for line in lost_changes(&dirty).lines().filter(|l| !l.is_empty()) {
+					// One `<p>` each: a retained template would reuse one node.
+					let p = ui.create(Tag::P);
+					ui.append(parts.page, p);
+					stencil_ui::ui!(patch ui, p => <p class="fb-cf-body">{line.to_owned()}</p>);
+				}
+			}
 			let group =
 				phone_sheet::group(ui, parts.page, &stencil_i18n::tr!("files_carly.files_ops.delete"));
 			phone_sheet::Row::new(stencil_i18n::tr!(
@@ -604,7 +651,7 @@ fn confirm_delete(app: &mut Tern, items: Vec<PathBuf>) {
 				let items = items.clone();
 				crate::view::defer(doc, move |app| {
 					phone_sheet::close(app);
-					answer(app, Ask::Delete(items), &DialogResult::Message {
+					answer(app, Ask::Delete { host, items }, &DialogResult::Message {
 						button:  0,
 						checked: false,
 					});
@@ -615,15 +662,26 @@ fn confirm_delete(app: &mut Tern, items: Vec<PathBuf>) {
 		touch::haptic(app, Haptic::Warning);
 		return;
 	}
+	let mut detail = if no_trash {
+		stencil_i18n::tr!("files_carly.files_ops.this_host_has_no_trash_items", items = what)
+	} else if dirty == [what.as_str()] {
+		// The warning below names the one item.
+		String::new()
+	} else {
+		what
+	};
+	if !dirty.is_empty() {
+		if !detail.is_empty() {
+			detail.push_str("\n\n");
+		}
+		detail.push_str(&lost_changes(&dirty));
+	}
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(stencil_i18n::tr!("files_carly.files_ops.delete").into_owned()),
 		message:  stencil_i18n::tr!("files_carly.files_ops.delete_permanently_this_can_t_be_undone")
 			.into_owned(),
-		detail:   Some(stencil_i18n::tr!(
-			"files_carly.files_ops.this_host_has_no_trash_items",
-			items = count_label(&items)
-		)),
+		detail:   Some(detail),
 		buttons:  vec![
 			stencil_i18n::tr!("files_carly.files_ops.delete").into_owned(),
 			stencil_i18n::tr!("files_carly.files_ops.cancel").into_owned(),
@@ -633,22 +691,19 @@ fn confirm_delete(app: &mut Tern, items: Vec<PathBuf>) {
 		checkbox: None,
 	};
 	crate::view::ask::message_box_then(app, message, move |app: &mut Tern, result| {
-		answer(app, Ask::Delete(items), &result);
+		answer(app, Ask::Delete { host, items }, &result);
 	});
 }
 
 /// Message box `ask` answered `result`.
 fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 	let yes = matches!(result, DialogResult::Message { button: 0, .. });
-	let Some(host) = app.session.files.root().map(|r| r.key.host) else {
-		return;
-	};
 	match ask {
-		Ask::TrashDirty(items) if yes => trash(app, host, items),
-		Ask::Delete(items) if yes => {
+		Ask::TrashDirty { host, items } if yes => trash(app, host, items),
+		Ask::Delete { host, items } if yes => {
 			let label =
 				stencil_i18n::tr!("files_carly.files_ops.deleted_items", items = count_label(&items));
-			filetree::run_op(&mut app.session, Op::Delete { items }, label, false, false);
+			filetree::run_op_on(&mut app.session, host, Op::Delete { items }, label, false, false);
 			super::sync(app);
 		},
 		_ => {},

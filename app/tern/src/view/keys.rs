@@ -78,7 +78,7 @@
 //! | With focus in Files: ↑↓ ⇧↑↓ ⌥↑↓ ⌘↑ ←→ ⌥←→ ⌘←→ Home End ⇞⇟ | move, extend, siblings, parent, fold, fold deep, collapse/expand all, first/last, page |
 //! | … ⏎ ⌘↓ / ⌘⏎ / ⌥⌘⏎ / Space | open / open beside / open in a new tab / preview (focus stays) |
 //! | … ⌥⏎ / ⇧⏎ / ⌘T | insert the paths into the focused block / `cd` it there / new tab there |
-//! | … F2 / ⌘N / ⇧⌘N / ⌘⌫ / ⌘Z ⇧⌘Z | rename / new file / new folder / move to Trash / undo, redo the last file operation |
+//! | … F2 / ⌘N / ⇧⌘N / ⌘⌫ ⌦ / ⇧⌦ / ⌘Z ⇧⌘Z | rename / new file / new folder / move to Trash / delete permanently (asks first) / undo, redo the last file operation |
 //! | … ⌘C ⌘X ⌘V / ⌥⌘C ⌥⇧⌘C / ⌥⌘R | copy, cut, paste files / copy absolute, relative paths / reveal in Finder |
 //! | … ⌘A / ⌘F or / / ⇧⌘. / ⌘W / Esc / letters | select all / filter / hidden files / hide Files / one layer back / type-ahead |
 //! | ⌃⌘L | next layout (rail, float, tiles, studio) |

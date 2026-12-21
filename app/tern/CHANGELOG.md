@@ -30,6 +30,7 @@ versions (`src/changelog.rs`).
 - Ask about your agents from a shell: `tern agents` lists them with their state and model (`--json` adds each one's last message), `tern agents transcript` prints a conversation and `tern agents wait` waits until an agent is idle
 - `tern park BLOCK` and `tern unpark BLOCK [SESSION] [--no-focus]` park a block from a shell, as Park pane does, and bring it back in a tab of its own
 - Settings › Files & Editor chooses which math delimiters typed in notes and Markdown files become formulas: `$…$`, `\(…\)` and `\[…\]` beside `$$…$$`, standalone display blocks, or none
+- Files pane: ⌦ (Delete on Windows and Linux) moves the selection to the Trash, and ⇧⌦ (Shift+Delete) deletes it permanently after asking first
 
 #### omp & agent chats
 
