@@ -276,6 +276,43 @@ do --env {
 					[]
 				}
 			}
+			"jj" => {
+				let valued = [-R --repository --at-op --at-operation --config --config-file --color]
+				while ($w | is-not-empty) and ($w.0 starts-with "-") {
+					if $w.0 == "--" {
+						$w = ($w | skip 1)
+						break
+					}
+					if ($w.0 in $valued) { $w = ($w | skip 1) }
+					$w = ($w | skip 1)
+				}
+				let verb = ($w | get 0? | default "")
+				let rest = ($w | skip 1 | take until {|a| $a == "--"})
+				let has_flag = {|flags|
+					$rest | any {|a|
+						$flags | any {|f|
+							$a == $f or ($a starts-with $"($f)=") or ($f == "-T" and ($a starts-with "-T"))
+						}
+					}
+				}
+				if $verb in [st status] {
+					[{name: JJ_PAGER, value: cat}]
+				} else if $verb == "log" {
+					if (do $has_flag [-T --template -p --patch --stat -s --summary --git --color-words --types --name-only]) {
+						[]
+					} else {
+						[{name: JJ_PAGER, value: cat}]
+					}
+				} else if $verb == "diff" {
+					if (do $has_flag [--git]) and not (do $has_flag [--stat -s --summary --types --name-only --color-words]) {
+						[{name: JJ_PAGER, value: cat}]
+					} else {
+						[]
+					}
+				} else {
+					[]
+				}
+			}
 			"docker" => {
 				let first = ($w | get 0? | default "")
 				let second = ($w | get 1? | default "")

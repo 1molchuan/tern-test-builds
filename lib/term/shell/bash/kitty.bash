@@ -307,6 +307,28 @@ _ksi_hints() {
 					_ksi_reply=(GIT_PAGER cat) ;;
 			esac
 			;;
+		jj)
+			while (( ${#w[@]} )) && [[ ${w[0]} == -* ]]; do
+				[[ ${w[0]} == -- ]] && { w=("${w[@]:1}"); break; }
+				case ${w[0]} in
+					-R|--repository|--at-op|--at-operation|--config|--config-file|--color)
+						(( ${#w[@]} > 1 )) && w=("${w[@]:1}") ;;
+				esac
+				w=("${w[@]:1}")
+			done
+			case ${w[0]-} in
+				st|status) _ksi_reply=(JJ_PAGER cat) ;;
+				log)
+					_ksi_jj_has 11 -T --template -p --patch --stat -s --summary --git --color-words --types --name-only "${w[@]:1}" ||
+						_ksi_reply=(JJ_PAGER cat)
+					;;
+				diff)
+					_ksi_jj_has 1 --git "${w[@]:1}" &&
+						! _ksi_jj_has 6 --stat -s --summary --types --name-only --color-words "${w[@]:1}" &&
+						_ksi_reply=(JJ_PAGER cat)
+					;;
+			esac
+			;;
 		gh) _ksi_reply=(GH_PAGER cat) ;;
 		man) _ksi_reply=(MANPAGER cat) ;;
 		systemctl|journalctl) _ksi_reply=(SYSTEMD_PAGER cat) ;;
@@ -332,6 +354,23 @@ _ksi_ext_diff() {
 	done
 	[[ -n ${GIT_EXTERNAL_DIFF-} ]] && return 0
 	[[ -n $(command git config --get diff.external 2>/dev/null) ]]
+}
+
+_ksi_jj_has() {
+	builtin local count=$1 a f
+	shift
+	builtin local -a flags
+	flags=("${@:1:$count}")
+	shift "$count"
+	for a in "$@"; do
+		[[ $a == -- ]] && return 1
+		for f in "${flags[@]}"; do
+			if [[ $a == "$f" || $a == "$f="* || ( ${#f} -eq 2 && $f == -T && $a == -T* ) ]]; then
+				return 0
+			fi
+		done
+	done
+	return 1
 }
 
 # Exports the hints for command line `$1`, remembering what they replace.

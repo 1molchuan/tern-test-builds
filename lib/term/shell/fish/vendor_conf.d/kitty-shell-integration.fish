@@ -183,6 +183,30 @@ function __ksi_hints --description "Pager hints for a command line"
 			else if contains -- "$w[1]" log show branch tag stash reflog blame shortlog grep ls-files ls-tree
 				echo GIT_PAGER cat
 			end
+		case jj
+			while set -q w[1]; and string match -q -- '-*' $w[1]
+				if test "$w[1]" = --
+					set -e w[1]
+					break
+				end
+				if contains -- $w[1] -R --repository --at-op --at-operation --config --config-file --color; and set -q w[2]
+					set -e w[1]
+				end
+				set -e w[1]
+			end
+			set --local verb ""
+			set -q w[1]; and set verb "$w[1]"
+			set -e w[1]
+			switch "$verb"
+				case st status
+					echo JJ_PAGER cat
+				case log
+					__ksi_jj_has $w -- -T --template -p --patch --stat -s --summary --git --color-words --types --name-only; or echo JJ_PAGER cat
+				case diff
+					if __ksi_jj_has $w -- --git; and not __ksi_jj_has $w -- --stat -s --summary --types --name-only --color-words
+						echo JJ_PAGER cat
+					end
+			end
 		case gh
 			echo GH_PAGER cat
 		case man
@@ -202,6 +226,32 @@ function __ksi_hints --description "Pager hints for a command line"
 				echo BUILDKIT_PROGRESS plain
 			end
 	end
+end
+
+function __ksi_jj_has --description "Whether jj arguments before -- match any given flag"
+	set --local args
+	set --local flags
+	set --local in_flags 0
+	for item in $argv
+		if test $in_flags -eq 0
+			if test "$item" = --
+				set in_flags 1
+			else
+				set --append args "$item"
+			end
+		else
+			set --append flags "$item"
+		end
+	end
+	for a in $args
+		test "$a" = --; and return 1
+		for f in $flags
+			if test "$a" = "$f"; or string match -q -- "$f=*" "$a"; or begin; test "$f" = -T; and string match -q -- '-T*' "$a"; end
+				return 0
+			end
+		end
+	end
+	return 1
 end
 
 # Pager and progress variables exported for the command that is running, each

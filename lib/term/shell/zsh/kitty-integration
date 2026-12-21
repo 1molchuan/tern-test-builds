@@ -224,6 +224,26 @@ _ksi_hints() {
 				reply=(GIT_PAGER cat)
 			fi
 			;;
+		jj)
+			while (( $#w )) && [[ $w[1] == -* ]]; do
+				[[ $w[1] == -- ]] && { shift w; break; }
+				[[ $w[1] == (-R|--repository|--at-op|--at-operation|--config|--config-file|--color) ]] &&
+					(( $#w > 1 )) && shift w
+				shift w
+			done
+			case ${w[1]-} in
+				st|status) reply=(JJ_PAGER cat) ;;
+				log)
+					_ksi_jj_has 11 -T --template -p --patch --stat -s --summary --git --color-words --types --name-only "${(@)w[2,-1]}" ||
+						reply=(JJ_PAGER cat)
+					;;
+				diff)
+					_ksi_jj_has 1 --git "${(@)w[2,-1]}" &&
+						! _ksi_jj_has 6 --stat -s --summary --types --name-only --color-words "${(@)w[2,-1]}" &&
+						reply=(JJ_PAGER cat)
+					;;
+			esac
+			;;
 		gh) reply=(GH_PAGER cat) ;;
 		man) reply=(MANPAGER cat) ;;
 		systemctl|journalctl) reply=(SYSTEMD_PAGER cat) ;;
@@ -245,6 +265,24 @@ _ksi_ext_diff() {
 	(( ${@[(Ie)--no-ext-diff]} )) && return 1
 	[[ -n ${GIT_EXTERNAL_DIFF-} ]] && return 0
 	[[ -n $('command' 'git' config --get diff.external 2>/dev/null) ]]
+}
+
+# Whether any argument before `--` matches one of the `$count` flags passed first.
+_ksi_jj_has() {
+	'builtin' 'local' count=$1 a f
+	shift
+	'builtin' 'local' -a flags
+	flags=("${@[1,$count]}")
+	shift $count
+	for a in "$@"; do
+		[[ $a == -- ]] && return 1
+		for f in "${flags[@]}"; do
+			if [[ $a == "$f" || $a == "$f="* || ( $f == -T && $a == -T* ) ]]; then
+				return 0
+			fi
+		done
+	done
+	return 1
 }
 
 # Exports the hints for command line `$1`, remembering what they replace.

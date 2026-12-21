@@ -2729,6 +2729,45 @@ exit
 	}
 
 	#[test]
+	fn jj_hints_pager_only_for_lensed_subcommands() {
+		// `jj log`, `jj st`/`status`, and `jj diff --git` get `JJ_PAGER=cat` so
+		// user `ui.pager` tools (`delta`, `less`) do not abort lens capture;
+		// commands no lens reads keep their pager.
+		for (shell, rc) in [("/bin/zsh", ".zshrc"), ("/bin/bash", ".bashrc")] {
+			if !Path::new(shell).exists() {
+				continue;
+			}
+			let name = &shell[5..];
+			let integration = scratch(&format!("{name}-jj-pager"));
+			install(&integration).expect("install");
+			let home = scratch(&format!("{name}-jj-pager-home"));
+			fs::create_dir_all(&home).expect("create home");
+			let script = "TERN_LENSES=1\njj() { echo \"JJ_PAGER=[${JJ_PAGER-unset}]\"; }\n";
+			fs::write(home.join(rc), script).expect("write rc");
+			let input = concat!(
+				"jj log\n",
+				"jj -R /tmp/repo log -r ::@\n",
+				"jj st\n",
+				"jj status\n",
+				"jj diff --git\n",
+				"jj log -p\n",
+				"jj log -T builtin_log_oneline\n",
+				"jj diff\n",
+				"jj diff --git --stat\n",
+				"jj show\n",
+				"jj -R\n",
+				"exit\n",
+			);
+			let output = run_shell(shell, &[], &home, &home, &integration, input, "enabled");
+			assert!(!output.contains("shift count"), "{shell}: {output:?}");
+			assert_eq!(output.matches("JJ_PAGER=[cat]").count(), 5, "{shell}: {output:?}");
+			assert_eq!(output.matches("JJ_PAGER=[unset]").count(), 6, "{shell}: {output:?}");
+			let _ = fs::remove_dir_all(&home);
+			let _ = fs::remove_dir_all(&integration);
+		}
+	}
+
+	#[test]
 	fn bash_reports_no_expansion_with_its_aliases_off() {
 		// With `expand_aliases` off, `gst` runs no alias even though one is
 		// defined, and the terminal must not be told it does.
