@@ -706,6 +706,10 @@ pub struct Settings {
 	/// focus keys stay on the blocks; → still leaves a focused Files pane
 	/// (`view::commands::focus_dir`).
 	pub focus_enters_files:      bool = true,
+	/// Moving the mouse over a pane focuses the pane, without a click
+	/// (Settings › General › Focus follows mouse). Implemented in
+	/// `view::focus_follow`.
+	pub focus_follows_mouse:     bool,
 	/// Icons worn in place of programs' own on tabs, the palette's pane rows
 	/// and parked cards (Settings › Appearance › Program icons), by the
 	/// program's key (`codex`, `vim`: its icons' `data-program`) or its

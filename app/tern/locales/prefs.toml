@@ -3915,6 +3915,12 @@ vi = "Điều gì xảy ra khi di chuyển tiêu điểm qua rìa của một th
 zh-Hans = "设置尝试将焦点移出标签页边缘时的行为。"
 zh-Hant = "設定嘗試將焦點移出分頁邊緣時的行為。"
 
+[prefs.pages.focus_follows_mouse]
+en = "Focus follows mouse"
+
+[prefs.pages.moving_the_mouse_over_a_pane_focuses]
+en = "Moving the mouse over a pane focuses the pane, without a click."
+
 [prefs.pages.stay]
 en = "Stay"
 ar = "البقاء في المكان"

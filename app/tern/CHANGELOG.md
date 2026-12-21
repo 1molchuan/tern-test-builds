@@ -28,6 +28,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - **Fold finished work** (Settings › Agents › Chat, off by default): finished work shows only its "Worked for …" heading and tool icons; click the heading to list the steps
+- **Focus follows mouse**: moving the mouse over a pane can focus the pane without a click (Settings › General › Focus follows mouse)
 
 ### Changed
 
