@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Tern no longer crashes, and keeps crashing on every launch, when a GitHub block shows a description or comment with an issue reference such as `#12` following Chinese, Japanese or other non-Latin text
+
 ## 1.0.1
 
 ### Breaking Changes
