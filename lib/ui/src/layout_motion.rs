@@ -159,10 +159,6 @@ struct Exit {
 	/// A keyed template row's exit ([`Document::exit_retained`]): re-entry
 	/// cancels it and takes its subtree back as it was.
 	retained:  bool,
-	/// Rows a keyed scope let go of inside the exiting subtree, drawn until
-	/// the exit ends or is canceled, then pruned
-	/// ([`Document::prune_after_exit`]).
-	pruned:    Vec<NodeId>,
 }
 /// An indicator covering its target's border box ([`Document::glide_to`]).
 #[derive(Clone, Copy)]
@@ -226,6 +222,10 @@ pub(crate) struct State {
 	glides:  HashMap<NodeId, Track>,
 	/// [`Document::on_flip_travel`].
 	hooks:   HashMap<NodeId, TravelHook>,
+	/// Rows let go of inside an exiting subtree, by the exiting node: drawn
+	/// until that exit ends or is canceled, then pruned
+	/// ([`Document::prune_after_exit`]).
+	pruned:  HashMap<NodeId, NodeId>,
 }
 impl State {
 	pub(crate) fn freed(&mut self, node: NodeId) {
@@ -233,6 +233,9 @@ impl State {
 		self.exits.remove(&node);
 		if !self.hooks.is_empty() {
 			self.hooks.remove(&node);
+		}
+		if !self.pruned.is_empty() {
+			self.pruned.remove(&node);
 		}
 		if self.glides.is_empty() {
 			return;
@@ -454,7 +457,6 @@ impl Document {
 			was_inert,
 			done: Box::new(done),
 			retained,
-			pruned: Vec::new(),
 		});
 	}
 
@@ -479,37 +481,60 @@ impl Document {
 		Some(exit)
 	}
 
-	/// Prunes `row`, a keyed row inside the subtree of `exiting`, once that
-	/// exit ends or is canceled: until then the subtree shows what it showed.
-	/// An exit whose completion keeps its node (`exit_then` folding it) would
+	/// Prunes `row`, a row inside the subtree of `exiting`, once that exit
+	/// ends or is canceled: until then the subtree shows what it showed. An
+	/// exit whose completion keeps its node (`exit_then` folding it) would
 	/// otherwise leave the row in it for good. A retained template exit keeps
 	/// its subtree whole for re-entry, so its rows stay as they are.
 	pub(crate) fn prune_after_exit(&mut self, exiting: NodeId, row: NodeId) {
-		if let Some(exit) = self.layout_motion.exits.get_mut(&exiting)
-			&& !exit.retained
+		if self
+			.layout_motion
+			.exits
+			.get(&exiting)
+			.is_some_and(|exit| !exit.retained)
 		{
-			exit.pruned.push(row);
+			self.layout_motion.pruned.insert(row, exiting);
+		}
+	}
+
+	/// Keeps `row` when the exit it waits for ends: a slot or keyed scope
+	/// renders it again ([`Document::prune_after_exit`]).
+	pub(crate) fn reclaim_from_exit(&mut self, row: NodeId) {
+		if !self.layout_motion.pruned.is_empty() {
+			self.layout_motion.pruned.remove(&row);
+		}
+	}
+
+	/// Prunes the rows that waited for `node`'s exit, which just ended.
+	fn prune_after_exit_ends(&mut self, node: NodeId) {
+		if self.layout_motion.pruned.is_empty() {
+			return;
+		}
+		let rows: SmallVec<[NodeId; 8]> = self
+			.layout_motion
+			.pruned
+			.extract_if(|_, exiting| *exiting == node)
+			.map(|(row, _)| row)
+			.collect();
+		for row in rows {
+			self.prune_now(row);
 		}
 	}
 
 	fn complete_exit(&mut self, node: NodeId) {
 		if let Some(exit) = self.take_exit(node) {
 			(exit.done)(self);
-			for row in exit.pruned {
-				self.prune_now(row);
-			}
+			self.prune_after_exit_ends(node);
 		}
 	}
 
 	/// Restore an exiting node without disturbing its original `inert` state.
 	pub fn cancel_exit(&mut self, node: NodeId) -> bool {
-		let Some(exit) = self.take_exit(node) else {
-			return false;
-		};
-		for row in exit.pruned {
-			self.prune_now(row);
+		let canceled = self.take_exit(node).is_some();
+		if canceled {
+			self.prune_after_exit_ends(node);
 		}
-		true
+		canceled
 	}
 }
 
