@@ -96,6 +96,9 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - ACP agent chats (Antigravity, Claude, Codex, Copilot) now resume after Tern restarts or updates instead of dying or garbling the PowerShell pane they ran in
+#### iOS & Android
+
+- Turning a phone sideways while viewing an image, diagram or 3D model no longer blanks the picture and scrambles the viewer's bars
 
 ## 1.0.1
 
