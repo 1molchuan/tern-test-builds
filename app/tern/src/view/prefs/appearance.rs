@@ -1,4 +1,4 @@
-//! Appearance: the theme gallery, appearance, text (fonts, line height,
+//! Appearance: the theme gallery, backgrounds, text (fonts, line height,
 //! cell width, snapping text to pixels, thickening), the cursor's motion,
 //! interface style, panes (headers and the widget bar: what a pane says
 //! about itself, the same in every layout) and the chat style.
@@ -63,6 +63,8 @@ use super::{
 	super::touch::{self, Haptic},
 	TernPrefsModel, kit,
 };
+#[cfg(desktop)]
+use crate::settings::{BACKGROUND_INTERVAL_RANGE, BackgroundSource};
 use crate::{
 	profile::{Face, FontStyle},
 	settings::{
@@ -115,7 +117,10 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		gallery(doc, prefs, model, sec);
 		follow(doc, prefs, model, sec);
 		#[cfg(desktop)]
-		import_row(doc, prefs, model, sec);
+		{
+			import_row(doc, prefs, model, sec);
+			background(doc, prefs, model);
+		}
 		section(doc, prefs, &stencil_i18n::tr!("prefs.appearance.text"))
 	};
 	font(doc, prefs, model, sec);
@@ -409,6 +414,137 @@ fn appearance(
 		|s| s.theme,
 		|s, v| s.theme = v,
 	)
+}
+
+#[cfg(desktop)]
+fn background(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &tr!("prefs.background.title"));
+	let source = model.settings.background.source.as_ref();
+	let path = source.map_or("", BackgroundSource::path).to_owned();
+	let ctl = super::path_row(
+		doc,
+		prefs,
+		sec,
+		&tr!("prefs.background.source"),
+		&tr!("prefs.background.hint"),
+	);
+	crate::view::defer(doc, move |app| {
+		if app.ui.contains(ctl) {
+			background_picker(app, prefs, ctl, path);
+		}
+	});
+	let Some(source) = source else {
+		return;
+	};
+	let slides = matches!(source, BackgroundSource::Folder(_));
+	stepper(
+		doc,
+		prefs,
+		model,
+		sec,
+		&tr!("prefs.appearance.opacity"),
+		&tr!("prefs.background.opacity_hint"),
+		|s| i64::from(s.background.opacity),
+		|s, v| s.background.opacity = u8::try_from(v).unwrap_or(100),
+		Steps::new(0, 100, 5).unit(tr!("prefs.units.percent")),
+	);
+	if slides {
+		let (min, max) = BACKGROUND_INTERVAL_RANGE;
+		super::number(
+			doc,
+			prefs,
+			model,
+			sec,
+			&tr!("prefs.background.interval"),
+			&tr!("prefs.background.interval_hint"),
+			|s| s.background.interval,
+			|s, v| s.background.interval = v,
+			min,
+			max,
+		);
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&tr!("prefs.background.shuffle"),
+			&tr!("prefs.background.shuffle_hint"),
+			|s| s.background.shuffle,
+			|s, v| s.background.shuffle = v,
+		);
+	}
+}
+
+/// Opening a directory in the completion list is navigation, not a request
+/// to play every picture in it. Commit the finished path on Apply or Enter.
+#[cfg(desktop)]
+fn background_picker(app: &mut Tern, prefs: kit::Prefs, ctl: NodeId, path: String) {
+	use crate::view::git::pathpick;
+
+	let apply = app.ui.create(Tag::Button);
+	let clear = app.ui.create(Tag::Button);
+	let empty = path.is_empty();
+	let opts = pathpick::Opts {
+		value:       &path,
+		placeholder: "~/Pictures/",
+		kind:        pathpick::Kind::File,
+		inline:      false,
+		source:      crate::browse::Source::Local,
+		on_change:   std::rc::Rc::new(move |app, text| {
+			let changed = super::with_model(&app.ui, prefs, |m| {
+				m.settings
+					.background
+					.source
+					.as_ref()
+					.map_or("", BackgroundSource::path)
+					!= text.trim()
+			});
+			app.ui.set_attr(apply, "hidden", !changed);
+			app.ui.set_attr(clear, "hidden", changed || empty);
+		}),
+	};
+	let input = super::mount_path(app, ctl, &opts);
+	let doc = &mut app.ui;
+	doc.set_attr(input, "aria-label", tr!("prefs.background.source"));
+	doc.append(ctl, apply);
+	doc.append(ctl, clear);
+	ui!(patch doc, apply =>
+		<button class="btn sm" hidden={true} on:click={move |doc: &mut Document, _| {
+			apply_background(doc, prefs, input);
+		}}>{tr!("prefs.git.apply")}</button>
+	);
+	ui!(patch doc, clear =>
+		<button class="btn sm" hidden={empty} on:click={move |doc: &mut Document, _| {
+			set_background(doc, prefs, None);
+		}}>{tr!("prefs.hosts.clear")}</button>
+	);
+	doc.on_event(ctl, EventKind::KeyDown, move |doc, ev| {
+		if ev.target == input && ev.key == Some(Key::Enter) {
+			ev.prevent();
+			ev.stop();
+			apply_background(doc, prefs, input);
+		}
+	});
+}
+
+#[cfg(desktop)]
+fn apply_background(doc: &mut Document, prefs: kit::Prefs, input: NodeId) {
+	let text = doc.input_value(input).trim();
+	let source = if text.is_empty() {
+		None
+	} else if crate::view::git::pathpick::expand(text, Some(&crate::session::home_dir())).is_dir() {
+		Some(BackgroundSource::Folder(text.to_owned()))
+	} else {
+		Some(BackgroundSource::Image(text.to_owned()))
+	};
+	set_background(doc, prefs, source);
+}
+
+#[cfg(desktop)]
+fn set_background(doc: &mut Document, prefs: kit::Prefs, source: Option<BackgroundSource>) {
+	super::with_model(doc, prefs, |m| m.settings.background.source = source);
+	kit::refresh(doc, prefs);
+	kit::save_with::<TernPrefsModel>(doc, prefs, super::At::Client);
 }
 
 /// The window's own style (not on the phone): the layout, the material,

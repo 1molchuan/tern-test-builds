@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Terminal backgrounds**: choose an image or a folder slideshow for all shells and agent chats in Settings › Appearance › Background
 - **Focus follows mouse**: moving the mouse over a pane can focus the pane without a click (Settings › General › Focus follows mouse)
 - **Rendered Markdown diffs**: the eye button in a Markdown file's diff renders it, removed words struck through beside the added ones, or both versions side by side
 - Typst (.typ) files start the tinymist language server from PATH or Zed's Typst extension, and servers other Zed extensions downloaded are found too

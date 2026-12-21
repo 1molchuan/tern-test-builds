@@ -9,7 +9,7 @@ Every change applies at once.
 | --- | --- |
 | General | Your shell; what new tabs and splits start; copy on select; links; browser data; the Files pane; auto-save; macOS permissions, Windows Explorer integration and other system integration; updates; the tools Tern manages (omp, ovnfs, ABKit) |
 | Agents | The agent new agent blocks run, agent notifications, ACP chats, custom agents and MCP servers |
-| Appearance | Theme, light or dark, interface style (layout, tabs on top or side), panes, fonts, chat style, the cursor |
+| Appearance | Theme, light or dark, terminal backgrounds, interface style (layout, tabs on top or side), panes, fonts, chat style, the cursor |
 | Terminal | Scrolling and scrollback, native program surfaces and command output, folding, the native prompt, security (clipboard, links, notifications from programs) and pasting |
 | Lenses | Each built-in command lens, on or off |
 | Databases | SQLite blocks |
@@ -44,6 +44,19 @@ The palette also changes the look directly: **Change theme…** ⌃⌘T
 (Ctrl+Shift+M), **Next layout**, **Increase font size** ⌘= (Ctrl+Shift+=),
 **Decrease font size** ⌘- (Ctrl+Shift+-) and **Reset font size** ⌘0
 (Ctrl+Shift+Backspace).
+
+## Terminal backgrounds
+
+On desktop, open **Settings › Appearance › Background**. In **Source**,
+type or browse to a picture or a folder, then press Enter or click **Apply**.
+Paths can start with `~/` for your home folder. The background appears in
+every shell and agent chat. **Opacity** changes the picture, not the text.
+**Clear** removes the background.
+
+A folder plays in shuffled rounds, changing every 15 seconds. Turn off
+**Shuffle** for file name order, or set **Change every** to another interval.
+Tern skips unreadable images and subfolders. **Reload settings** picks up
+changes to the files. **Reduce motion** switches pictures without a fade.
 
 ## Mobile key row
 

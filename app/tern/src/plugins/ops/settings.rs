@@ -242,7 +242,7 @@ fn effective_range(key: &str, range: Option<Value>) -> Result<Option<Value>, Str
 }
 
 fn replace(tree: &mut Value, key: &str, value: Value) -> Result<(), String> {
-	let mut slot = tree;
+	let mut slot = &mut *tree;
 	for part in key.split('.') {
 		slot = slot.get_mut(part).ok_or_else(|| {
 			stencil_i18n::tr!(
@@ -251,11 +251,14 @@ fn replace(tree: &mut Value, key: &str, value: Value) -> Result<(), String> {
 			)
 		})?;
 	}
+	// A tagged enum (e.g. background.source) changes variants as one
+	// value, not by merging the new tag into the old one.
 	if key != "keybinds"
 		&& let Some(incoming) = value.as_object().filter(|_| slot.is_object())
+		&& schema::shape(key).kind != "enum"
 	{
 		for (field, value) in incoming {
-			replace(slot, field, value.clone())?;
+			replace(tree, &format!("{key}.{field}"), value.clone())?;
 		}
 		return Ok(());
 	}
@@ -840,6 +843,20 @@ mod tests {
 
 	fn patch(value: Value) -> Map<String, Value> {
 		value.as_object().expect("an object").clone()
+	}
+
+	#[test]
+	fn a_background_source_switch_replaces_the_old_variant_and_keeps_sibling_preferences() {
+		let mut value = tree(&Settings::default()).expect("settings");
+		replace(&mut value, "background", json!({"source":{"image":"sky.png"},"opacity":17}))
+			.expect("picture");
+		replace(&mut value, "background", json!({"source":{"folder":"sky"}})).expect("folder");
+		let settings: Settings = serde_json::from_value(value).expect("one source");
+		assert_eq!(
+			settings.background.source,
+			Some(crate::settings::BackgroundSource::Folder("sky".into()))
+		);
+		assert_eq!(settings.background.opacity, 17);
 	}
 
 	#[test]

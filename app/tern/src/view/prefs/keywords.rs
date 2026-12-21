@@ -14,6 +14,11 @@ pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 			stencil_i18n::tr!("prefs.appearance.appearance"),
 			"dark mode light mode night color scheme theme",
 		),
+		#[cfg(desktop)]
+		(
+			stencil_i18n::tr!("prefs.background.source"),
+			"background wallpaper image picture photo folder slideshow",
+		),
 		(stencil_i18n::tr!("prefs.appearance.markdown_colors"), "colorful heading code colors"),
 		(
 			stencil_i18n::tr!("prefs.appearance.show_agent_activity_in_tabs"),

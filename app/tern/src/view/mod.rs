@@ -54,6 +54,8 @@ mod asleep;
 mod attach;
 pub mod attention;
 pub mod automation;
+#[cfg(desktop)]
+mod background;
 pub mod banners;
 pub(crate) mod block;
 pub mod block_pill;
@@ -682,6 +684,8 @@ pub struct PhoneUi {
 #[cfg(desktop)]
 #[derive(Default)]
 pub struct Desktop {
+	/// The pictures shared by this window's terminal grids.
+	background:        background::Background,
 	/// The macOS permissions guide ([`permissions`]).
 	#[cfg(target_os = "macos")]
 	pub permissions:   permissions::View,
@@ -1159,6 +1163,8 @@ impl Tern {
 		// The focused pane now has its actual root. The chrome reads that
 		// root and the stage's final focus, screen and file state together.
 		if full {
+			#[cfg(desktop)]
+			background::sync(self);
 			reactive::provide_structural(self);
 		}
 		reactive::through(self, Phase::Overlays);

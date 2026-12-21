@@ -88,6 +88,29 @@ fn saves_only_values_off_their_defaults() {
 }
 
 #[test]
+fn background_round_trips_locally_and_rejects_a_bad_source_in_isolation() {
+	let mut settings = Settings::parse(
+		br#"{"background":{"source":{"folder":"Pictures/sky"},"interval":0,"opacity":180}}"#,
+	);
+	let changes = settings.changes().expect("settings diff");
+	assert_eq!(
+		changes,
+		serde_json::json!({"background": {
+			"source": {"folder": "Pictures/sky"},
+			"interval": BACKGROUND_INTERVAL_RANGE.0, "opacity": 100
+		}})
+	);
+	assert_eq!(Settings::parse(changes.to_string().as_bytes()), settings);
+	assert!(!side::host_part(&settings).contains_key("background"));
+	settings = Settings::parse(
+		br#"{"background":{"source":{"unknown":"x"},"shuffle":false,"interval":999999}}"#,
+	);
+	assert_eq!(settings.background.source, None);
+	assert!(!settings.background.shuffle);
+	assert_eq!(settings.background.interval, BACKGROUND_INTERVAL_RANGE.1);
+}
+
+#[test]
 fn color_adjustments_bound_extremes_and_omit_neutral_values() {
 	let mut settings = Settings::parse(
 		br#"{"color_adjustments":{"brightness":-150,"luminance":25,"gamma":0,"vibrance":140}}"#,

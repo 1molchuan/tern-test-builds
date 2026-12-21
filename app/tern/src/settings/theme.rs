@@ -8,6 +8,39 @@ use stencil_settings::settings;
 use stencil_window::grammar::Grammar;
 use tern_surface::Chat;
 
+/// A desktop background, read on the machine showing the window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackgroundSource {
+	/// One local picture.
+	Image(String),
+	/// A slideshow of the pictures directly inside this folder.
+	Folder(String),
+}
+
+impl BackgroundSource {
+	pub(crate) fn path(&self) -> &str {
+		match self {
+			Self::Image(path) | Self::Folder(path) => path,
+		}
+	}
+}
+
+/// The desktop terminal background (Settings › Appearance › Background).
+#[settings]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackgroundSettings {
+	/// A local path as `{"image": "..."}` or `{"folder": "..."}`; null turns it off.
+	pub source:   Option<BackgroundSource>,
+	/// Image opacity in percent, independent of the text and window opacity.
+	pub opacity:  u8 = 40,
+	/// Seconds between pictures in a folder.
+	pub interval: u32 = 15,
+	/// Show each picture once in random order instead of by file name.
+	pub shuffle:  bool = true,
+}
+
 /// Window-wide color corrections, independent of the selected light and dark
 /// themes.
 #[settings]
