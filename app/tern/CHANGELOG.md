@@ -71,6 +71,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - ACP agent chats (Antigravity, Claude, Codex, Copilot) now resume after Tern restarts or updates instead of dying or garbling the PowerShell pane they ran in
+- Carly said omp was not found when omp was installed only on your `PATH`, such as with Scoop's bun, and the omp Tern found ran without the rest of your `PATH`
 
 #### Linux
 
