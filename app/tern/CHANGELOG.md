@@ -166,6 +166,9 @@ versions (`src/changelog.rs`).
 - A window plugin's `tern.timer` started from a key, command, palette or link handler did not fire until something else happened in the window
 - A plugin's document showed pictures as their alt text and `<img>` tags as text, and its pictures could not be opened large
 - On phones, a program listing models in a picker no longer loses its action buttons
+### Fixed
+
+- On Windows and Linux, a hybrid laptop whose discrete GPU drives a display could draw on the integrated GPU and stutter; Automatic now keeps the discrete GPU
 
 ## 1.0.1
 
