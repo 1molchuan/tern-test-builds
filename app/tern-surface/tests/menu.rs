@@ -308,19 +308,30 @@ fn a_caret_sits_beside_its_label() {
 	);
 }
 
-/// A split's options chevron centers in its cell.
+/// A split's options chevron centers in its cell: a plain split's, and plan
+/// review's wider Approve one.
 #[test]
 fn a_split_chevron_centers_in_its_cell() {
-	let mut pane = Pane::new();
-	pane.main(&[json!({"id": "b", "k": "buttons", "p": {"variant": "split"}, "c": [
-		{"id": "go", "k": "button", "p": {"text": "Approve", "variant": "primary"}},
-		menu("more", json!({"trigger": "primary", "icon": "chev", "items": items()})),
-	]})]);
-	let trigger = pane.trigger("more");
-	let parts = [trigger, pane.child(trigger, "ico")];
-	let [cell, icon] = parts.map(|el| pane.app.ui.rect(el).raw());
-	assert!((icon.center().x - cell.center().x).abs() < 0.5, "centered: {cell:?} {icon:?}");
-	assert!((icon.center().y - cell.center().y).abs() < 0.5, "centered: {cell:?} {icon:?}");
+	for role in ["", "omp.plan.approve"] {
+		let mut pane = Pane::new();
+		pane.main(&[
+			json!({"id": "b", "k": "buttons", "p": {"variant": "split", "role": role}, "c": [
+				{"id": "go", "k": "button", "p": {"text": "Approve", "variant": "primary"}},
+				menu("more", json!({"trigger": "primary", "icon": "chev", "items": items()})),
+			]}),
+		]);
+		let trigger = pane.trigger("more");
+		let parts = [trigger, pane.child(trigger, "ico")];
+		let [cell, icon] = parts.map(|el| pane.app.ui.rect(el).raw());
+		assert!(
+			(icon.center().x - cell.center().x).abs() < 0.5,
+			"{role:?} centered: {cell:?} {icon:?}"
+		);
+		assert!(
+			(icon.center().y - cell.center().y).abs() < 0.5,
+			"{role:?} centered: {cell:?} {icon:?}"
+		);
+	}
 }
 
 #[test]
