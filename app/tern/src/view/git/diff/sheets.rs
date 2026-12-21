@@ -23,7 +23,7 @@ use tern_icons::Icon;
 
 use super::{head, open};
 use crate::view::{
-	Tern,
+	Tern, diff,
 	git::{self, Origin, editor, fmt, menus},
 	phone_sheet::{self, Detent, Row, Spec},
 	touch::{self, Haptic},
@@ -83,7 +83,7 @@ pub fn view_sheet(app: &mut Tern, id: u64) {
 			.is_some_and(|o| editor::can_edit(app, o, &path));
 	let settings = &app.session.settings.git;
 	let ws = settings.diff_whitespace;
-	let (wrap, split) = (super::wraps(app), super::splits(app));
+	let (wrap, split) = (diff::wraps(app), diff::splits(app));
 	// A picture changed on both sides: Side by side turns the before/after
 	// slider off instead.
 	let pictures = super::media::compares(app, id);
@@ -152,7 +152,7 @@ pub fn view_sheet(app: &mut Tern, id: u64) {
 		let group = phone_sheet::group(ui, parts.page, &tr!("git.diff_sheets.layout"));
 		Row::new(tr!("git.diff_sheets.wrap_long_lines"))
 			.switch(wrap, move |doc, _| {
-				crate::view::defer(doc, move |app| head::toggle_wrap(app, id));
+				crate::view::defer(doc, diff::toggle_wrap);
 			})
 			.mount(ui, group);
 		Row::new(tr!("git.diff_sheets.side_by_side"))
@@ -161,7 +161,7 @@ pub fn view_sheet(app: &mut Tern, id: u64) {
 					if pictures {
 						head::set_image_split(app, id, on);
 					} else {
-						head::set_split(app, on);
+						diff::set_split(app, on);
 					}
 				});
 			})

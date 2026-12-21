@@ -60,6 +60,8 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- **Pull request diffs**: Files changed shows files as the git block does: review comments sit under their lines (outdated ones folded), unchanged lines expand, and large files open at once
+- Side by side and line wrapping are now one setting for pull requests and the git block
 - Tern uses less memory, especially in idle windows, long lists and text-heavy views, and lays out text and lists faster
 - Language servers stay running for 60 seconds after the last file or plugin query closes, so you can reopen or query without a restart (Settings › Files & Editor › Language Servers (LSP) › Idle timeout)
 - Copy stays in reach as you scroll through long code blocks, and right-clicking Markdown highlights the block Copy will put on the clipboard
