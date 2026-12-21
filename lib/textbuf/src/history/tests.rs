@@ -24,6 +24,43 @@ fn edit(
 }
 
 #[test]
+fn undo_bounds_redo_text_and_keeps_the_next_steps() {
+	let mut h = History::with_limits(10, 4);
+	let mut rope = Rope::from("");
+	let mut sel = Selections::caret(0);
+	for s in ["aa", "bb", "cc"] {
+		let at = rope.len();
+		edit(&mut h, &mut rope, &mut sel, at..at, s, EditKind::Paste, 0.0);
+	}
+	for _ in 0..3 {
+		h.undo(&mut rope).unwrap();
+	}
+	assert!(rope.is_empty());
+	assert_eq!(h.bytes(), 4);
+	h.redo(&mut rope).unwrap();
+	assert_eq!(rope, "aa");
+	h.redo(&mut rope).unwrap();
+	assert_eq!(rope, "aabb");
+	assert!(!h.can_redo());
+}
+
+#[test]
+fn oversized_redo_remains_replayable_across_the_shared_limit() {
+	let mut h = History::with_limits(10, 3);
+	let mut rope = Rope::from("old");
+	let mut sel = Selections::caret(0);
+	edit(&mut h, &mut rope, &mut sel, 0..3, "", EditKind::Delete, 0.0);
+	edit(&mut h, &mut rope, &mut sel, 0..0, "large", EditKind::Paste, 1.0);
+	h.undo(&mut rope).unwrap();
+	assert!(rope.is_empty());
+	assert!(!h.can_undo());
+	assert_eq!(h.bytes(), 5);
+	h.redo(&mut rope).unwrap();
+	assert_eq!(rope, "large");
+	assert_eq!(h.bytes(), 0);
+}
+
+#[test]
 fn typing_runs_group_until_idle_jump_or_kind_change() {
 	let mut h = History::new();
 	let mut rope = Rope::from("");

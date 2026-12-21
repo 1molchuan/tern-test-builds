@@ -84,7 +84,7 @@ pub struct History {
 	/// Undo groups, oldest first.
 	undo:       VecDeque<Group>,
 	/// Redo groups, the next redo last.
-	redo:       Vec<Group>,
+	redo:       VecDeque<Group>,
 	/// Whether the newest undo group still accepts keystrokes.
 	open:       bool,
 	/// Stored text across both stacks.
@@ -114,7 +114,7 @@ impl History {
 	pub fn with_limits(max_groups: usize, max_bytes: usize) -> Self {
 		Self {
 			undo: VecDeque::new(),
-			redo: Vec::new(),
+			redo: VecDeque::new(),
 			open: false,
 			bytes: 0,
 			max_groups: max_groups.max(1),
@@ -197,7 +197,7 @@ impl History {
 			});
 			self.open = tx.kind.coalesces();
 		}
-		self.trim();
+		self.trim(EditKind::Undo);
 	}
 
 	/// Closes the open group: the next edit starts a new one.
@@ -212,12 +212,17 @@ impl History {
 		self.open = false;
 	}
 
-	/// Drops the oldest groups beyond the caps (never the newest).
-	fn trim(&mut self) {
-		while self.undo.len() > 1
-			&& (self.undo.len() > self.max_groups || self.bytes > self.max_bytes)
-		{
-			let old = self.undo.pop_front().expect("len > 1");
+	/// Trim from the far end of the stack that just grew, keeping the
+	/// immediate reverse step even if it alone exceeds the byte budget.
+	fn trim(&mut self, reverse: EditKind) {
+		let (grown, other) = if reverse == EditKind::Redo {
+			(&mut self.redo, &mut self.undo)
+		} else {
+			(&mut self.undo, &mut self.redo)
+		};
+		while grown.len() > self.max_groups || self.bytes > self.max_bytes {
+			let old = if grown.len() > 1 { grown.pop_front() } else { other.pop_front() };
+			let Some(old) = old else { break };
 			self.bytes -= old.bytes;
 		}
 	}
@@ -232,7 +237,8 @@ impl History {
 		self.bytes -= g.bytes;
 		let g = Self::reversed(g, reverse);
 		self.bytes += g.bytes;
-		self.redo.push(g);
+		self.redo.push_back(g);
+		self.trim(EditKind::Redo);
 		Some(tx)
 	}
 
@@ -240,13 +246,13 @@ impl History {
 	/// transaction (kind [`EditKind::Redo`]).
 	pub fn redo(&mut self, text: &mut Rope) -> Option<Transaction> {
 		self.break_group();
-		let g = self.redo.pop()?;
+		let g = self.redo.pop_back()?;
 		let (tx, reverse) = Self::step(text, &g, EditKind::Redo);
 		self.bytes -= g.bytes;
 		let g = Self::reversed(g, reverse);
 		self.bytes += g.bytes;
 		self.undo.push_back(g);
-		self.trim();
+		self.trim(EditKind::Undo);
 		Some(tx)
 	}
 
@@ -286,7 +292,7 @@ impl History {
 			top.materialize();
 		}
 		let mut bytes = 0;
-		for stack in [self.undo.make_contiguous(), self.redo.as_mut_slice()] {
+		for stack in [&mut self.undo, &mut self.redo] {
 			let mut r = remote.clone();
 			for g in stack.iter_mut().rev() {
 				g.from.map(&r);
