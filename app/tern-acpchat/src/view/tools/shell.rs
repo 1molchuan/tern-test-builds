@@ -457,7 +457,7 @@ struct Run {
 /// result text unless it failed (a failure's text is the error `node`
 /// shows).
 fn run(tool: &Tool, cx: &Cx<'_>) -> Run {
-	let running = !tool.status.settled() || tool.detached();
+	let running = !tool.status.settled();
 	let client = tool.content.iter().find_map(|c| match c {
 		acp::ToolCallContent::Terminal(t) => (cx.terminal)(&t.terminal_id.0),
 		_ => None,

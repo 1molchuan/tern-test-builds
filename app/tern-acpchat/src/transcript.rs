@@ -1153,7 +1153,14 @@ impl Transcript {
 		// after the reply. Ordinary calls must still settle with their turn.
 		if !cancelled && finished {
 			for job in self.jobs() {
-				if job.backgrounded() {
+				if job.detached()
+					|| job
+						.raw_input
+						.as_ref()
+						.and_then(|i| i.get("run_in_background"))
+						.and_then(Value::as_bool)
+						== Some(true)
+				{
 					spared.insert(job.id.clone());
 				}
 			}
@@ -1193,10 +1200,16 @@ impl Transcript {
 				})
 				.chain(turn.nested.iter_mut());
 			let mut changed = false;
-			for tool in tools.filter(|tool| calls.contains(&tool.id) && !tool.status.settled()) {
-				tool.status = ToolStatus::Cancelled;
-				tool.took = Some(now.saturating_sub(tool.started));
-				changed = true;
+			for tool in tools.filter(|tool| calls.contains(&tool.id)) {
+				if let Some(term) = tool.term.as_mut().filter(|term| !term.ended) {
+					term.ended = true;
+					changed = true;
+				}
+				if !tool.status.settled() {
+					tool.status = ToolStatus::Cancelled;
+					tool.took = Some(now.saturating_sub(tool.started));
+					changed = true;
+				}
 			}
 			if changed {
 				item.rev += 1;
