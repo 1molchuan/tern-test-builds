@@ -73,7 +73,7 @@ pub(crate) const COMMANDS: [&str; 35] = [
 /// Every command's syntax, a line each (some take two), as `tern <command>
 /// --help` and a wrong call show them (`crate::completion` completes every
 /// flag they name).
-pub(crate) const SYNTAX: [(&str, &str); 51] = [
+pub(crate) const SYNTAX: [(&str, &str); 53] = [
 	("ls", "tern ls [--json]                          "),
 	("inspect", "tern inspect [--json]                     "),
 	("new", "tern new session NAME [LAUNCH]            "),
@@ -120,6 +120,8 @@ pub(crate) const SYNTAX: [(&str, &str); 51] = [
 	("plugin", "tern plugin remove ID"),
 	("plugin", "tern plugin link DIR | unlink ID          "),
 	("plugin", "tern plugin types DIR                     "),
+	("plugin", "tern plugin test DIR [SCENARIO...] [--out DIR]"),
+	("plugin", "                                          "),
 	("plugin", "      "),
 	("restart", "tern restart [--json]                     "),
 	("reopen", "tern reopen [KEY...] [--json]             "),
@@ -175,6 +177,8 @@ const SYNTAX_DESCRIPTIONS: [Option<&str>; SYNTAX.len()] = [
 	None,
 	Some("daemon.cli.plugin_summary_5"),
 	Some("daemon.cli.plugin_summary_6"),
+	None,
+	Some("daemon.cli.plugin_test_summary"),
 	Some("daemon.cli.plugin_summary_7"),
 	Some("daemon.cli.restart_summary"),
 	Some("daemon.cli.reopen_summary"),
@@ -296,6 +300,7 @@ const VALUED: [&str; 15] = [
 	"--import-csv",
 	"--project",
 	"--last",
+	"--out",
 ];
 /// The flags of a block's launch.
 const LAUNCH: [&str; 3] = ["--cwd", "--keep-open", "--end-on-success"];
@@ -1369,6 +1374,11 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				));
 			}
 			Ok(ExitCode::SUCCESS)
+		},
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		("plugin", ["test", dir, scenarios @ ..]) => {
+			args.allow(&["--out"])?;
+			Ok(plugin::test(dir, scenarios, args.value("--out"))?)
 		},
 		_ => Err(Fail::Usage(if handles(name) {
 			stencil_i18n::tr!(

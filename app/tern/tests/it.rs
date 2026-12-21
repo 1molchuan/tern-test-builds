@@ -25,6 +25,7 @@ mod park_blocks;
 mod park_dodge;
 mod pdf_view;
 mod plan_doc;
+mod plugin_load;
 mod plugin_resize;
 mod plugins;
 mod quick_chat;

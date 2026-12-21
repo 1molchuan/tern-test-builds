@@ -1694,6 +1694,8 @@ en = "timed out waiting for {agent} to become idle"
 
 [daemon.cli.agents_invalid_reply]
 en = "the window sent an invalid agents reply"
+[daemon.cli.plugin_test_summary]
+en = "runs scenarios with DIR's package loaded"
 
 [daemon.cli.restart_summary]
 en = "Tern again, as installed now"

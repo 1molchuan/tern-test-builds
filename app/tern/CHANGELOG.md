@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 - The `split_resized` event tells plugins when the user moves a tab's splits (dragging a divider, a resize chord or Even out splits), and `zoom_changed` when a tab's zoom turns on or off
 - Diffs in plugin views can make their lines clickable: a click tells the plugin which side and line numbers it landed on
 - Plugin commands can belong to one of the plugin's blocks: their keys work only there and can be changed in Settings › Keyboard, single keys like `j` included
+- **Plugin tests**: `tern plugin test DIR` runs the scenarios in a package's `tests` folder in a headless Tern, apart from your installed plugins and their data
 
 ### Changed
 

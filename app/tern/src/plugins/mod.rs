@@ -40,16 +40,37 @@ use crate::settings::Settings;
 #[cfg(wasm)]
 use crate::view::Tern;
 
-/// The plugins directory [`use_dir`] put in place of the user's, for
-/// goldens and tests (world command `plugins fixtures`).
+/// The directories [`use_dir`] or [`use_paths`] put in place of the user's,
+/// for goldens and tests (world commands `plugins fixtures` and `plugins
+/// load`).
 #[cfg(native)]
-static OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
+static OVERRIDE: Mutex<Option<Override>> = Mutex::new(None);
+
+/// What [`OVERRIDE`] holds.
+#[cfg(native)]
+#[derive(Clone)]
+struct Override {
+	/// The plugins directory.
+	plugins: PathBuf,
+	/// The root of the plugins' data directories (`None`: the user's).
+	data:    Option<PathBuf>,
+}
 
 /// Makes [`dir`] answer `dir` in this process from now on (world command
 /// `plugins fixtures`, tests); the runtimes see it at their next load.
 #[cfg(native)]
 pub fn use_dir(dir: PathBuf) {
-	*OVERRIDE.lock() = Some(dir);
+	*OVERRIDE.lock() = Some(Override { plugins: dir, data: None });
+}
+
+/// Makes [`paths`] answer `paths` in this process from now on (world
+/// command `plugins load`).
+///
+/// With the root of the data directories replaced too, the plugins never
+/// read or write the user's data. The runtimes see both at their next load.
+#[cfg(native)]
+pub fn use_paths(paths: Paths) {
+	*OVERRIDE.lock() = Some(Override { plugins: paths.plugins, data: Some(paths.data) });
 }
 
 #[cfg(test)]
@@ -73,7 +94,8 @@ fn dir_here() -> Option<PathBuf> {
 	OVERRIDE_HERE.with_borrow(Clone::clone)
 }
 
-/// Whether [`use_dir`] put a directory in place of the user's.
+/// Whether [`use_dir`] or [`use_paths`] put a directory in place of the
+/// user's.
 #[cfg(native)]
 pub(crate) fn overridden() -> bool {
 	#[cfg(test)]
@@ -95,8 +117,8 @@ pub fn dir() -> Option<PathBuf> {
 		return Some(here);
 	}
 	let overridden = OVERRIDE.lock().clone();
-	if overridden.is_some() {
-		return overridden;
+	if let Some(Override { plugins, .. }) = overridden {
+		return Some(plugins);
 	}
 	if cfg!(not(hosts)) {
 		return stencil_os::user::home().map(|home| home.join("Documents").join("Plugins"));
@@ -105,10 +127,16 @@ pub fn dir() -> Option<PathBuf> {
 }
 
 /// The plugins directory and the root of their data directories
-/// (`<state>/plugin-data`, each plugin's `TERN_PLUGIN_DATA` beneath it).
+/// (`<state>/plugin-data`, each plugin's `TERN_PLUGIN_DATA` beneath it), or
+/// the ones [`use_paths`] put in their place.
 #[cfg(native)]
 pub fn paths() -> Option<Paths> {
-	Some(Paths { plugins: dir()?, data: crate::daemon::state_dir()?.join("plugin-data") })
+	let data = OVERRIDE.lock().as_ref().and_then(|over| over.data.clone());
+	let data = match data {
+		Some(data) => data,
+		None => crate::daemon::state_dir()?.join("plugin-data"),
+	};
+	Some(Paths { plugins: dir()?, data })
 }
 
 /// Which plugins `settings` lets load.

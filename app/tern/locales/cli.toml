@@ -5985,6 +5985,9 @@ vi = "không có plugin {id} trong {value_2}"
 zh-Hans = "{value_2} 中没有插件 {id}"
 zh-Hant = "{value_2} 中沒有外掛 {id}"
 
+[cli.plugins_cli.no_scenarios]
+en = "no scenarios in {path}"
+
 [cli.plugins_cx_actions.unknown_action]
 en = "Unknown action `{id}`."
 ar = "الإجراء `{id}` غير معروف."

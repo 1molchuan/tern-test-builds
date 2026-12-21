@@ -261,11 +261,12 @@ wait 300
 shot chat
 ```
 
-## Fixture plugins
+## Plugins
 
 | Command | Does |
 | --- | --- |
 | `plugins fixtures` | Loads the source tree's test plugins and reloads their host and window entries, waiting until they loaded. |
+| `plugins load <dir>` | Loads the package in a directory, or every package in a plugins directory, with every plugin enabled and its data kept in the run's scratch directory, waiting until they loaded. |
 | `plugins run <action>` | Runs a named keymap action, including a plugin action such as `plugin.hello.ask`. |
 | `plugins expect "<text>"` | Waits for text in the focused terminal's `main`, `dock` or native lens view, including surfaces from standalone programs. |
 
@@ -275,6 +276,11 @@ plugins are managed separately. The command restores plugin enable/disable
 choices from saved settings, even in a headless run. Invalid action syntax
 fails. `plugins expect` waits on surface content rather than terminal rows.
 Use `tree` or `dump` to inspect the rendered elements.
+
+`plugins load` takes a package of your own: a relative path starts at the
+working directory. It fails for a directory that holds no package, for a
+package that does not load, and when the window is attached to a session
+daemon.
 
 After a click or tap, `wait 500` advances the scenario clock. It doesn't
 guarantee the program has sent a new frame. Wait for something that changes:
