@@ -1059,7 +1059,7 @@ impl Transcript {
 				let cost = u
 					.cost
 					.map(|c| Cost { amount: c.amount, currency: c.currency });
-				if let Some(limit) = RateLimit::from_meta(u.meta.as_ref()) {
+				for limit in RateLimit::from_meta(u.meta.as_ref()) {
 					self.session.limits.update(limit);
 				}
 				if let (Some(index), Some(cost)) = (self.live, cost.as_ref()) {

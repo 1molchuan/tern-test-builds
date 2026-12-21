@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Claude chats show the 5-hour limit's usage instead of `5h N/A` when the weekly limit is the one Claude reports on
+
 ## 1.0.1
 
 ### Breaking Changes

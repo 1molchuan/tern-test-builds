@@ -10,7 +10,8 @@
 //! - Quota: `session/prompt` results carry `_meta.quota: {token_count:
 //!   {totalTokens, …}, model_usage: [{model, token_count}]}`.
 //! - Rate limits: Claude's `usage_update._meta["_claude/rateLimit"]` `{status,
-//!   rateLimitType?, utilization?, resetsAt?}`.
+//!   rateLimitType?, utilization?, resetsAt?, unifiedWindows?: {<window>:
+//!   {status, utilization?, resetsAt?}}}`.
 //! - Subagents: `session/update`s tagged `subagent_spawned`
 //!   `{subagentSessionId, name, task, prompt?}` and `subagent_state_update`
 //!   `{subagentSessionId, state}` on the owner session.
@@ -269,9 +270,36 @@ pub enum LimitStatus {
 }
 
 impl RateLimit {
-	/// From a `usage_update`'s `_meta`; `None` without a recognized status.
-	pub fn from_meta(meta: Option<&acp::Meta>) -> Option<Self> {
-		let limit = meta?.get("_claude/rateLimit")?;
+	/// From a `usage_update`'s `_meta`: the limit the event is about, then the
+	/// other plan windows (`five_hour`, `seven_day`) it lists in
+	/// `unifiedWindows`. Limits without a recognized status are left out.
+	pub fn from_meta(meta: Option<&acp::Meta>) -> Vec<Self> {
+		let Some(event) = meta.and_then(|meta| meta.get("_claude/rateLimit")) else {
+			return Vec::new();
+		};
+		let window = |name: &str| {
+			let limit = Self::parse(event.get("unifiedWindows")?.get(name)?)?;
+			Some(Self { window: Some(name.to_owned()), ..limit })
+		};
+		let mut limits = Vec::new();
+		if let Some(mut limit) = Self::parse(event) {
+			// The event may leave out what its window's own entry says.
+			if let Some(own) = limit.window.as_deref().and_then(window) {
+				limit.utilization = limit.utilization.or(own.utilization);
+				limit.resets_at = limit.resets_at.or(own.resets_at);
+			}
+			limits.push(limit);
+		}
+		for name in ["five_hour", "seven_day"] {
+			if limits.iter().all(|l| l.window.as_deref() != Some(name)) {
+				limits.extend(window(name));
+			}
+		}
+		limits
+	}
+
+	/// One limit object; `None` without a recognized status.
+	fn parse(limit: &Value) -> Option<Self> {
 		let status = match limit.get("status")?.as_str()? {
 			"allowed" => LimitStatus::Allowed,
 			"allowed_warning" => LimitStatus::Warning,
@@ -796,23 +824,58 @@ mod tests {
 				"utilization": 0.82, "resetsAt": 1767225600 },
 		});
 		let meta = meta.as_object();
-		assert_eq!(
-			RateLimit::from_meta(meta),
-			Some(RateLimit {
-				status:      LimitStatus::Warning,
-				window:      Some("five_hour".into()),
-				utilization: Some(0.82),
-				resets_at:   Some(1_767_225_600),
-			})
-		);
+		assert_eq!(RateLimit::from_meta(meta), [RateLimit {
+			status:      LimitStatus::Warning,
+			window:      Some("five_hour".into()),
+			utilization: Some(0.82),
+			resets_at:   Some(1_767_225_600),
+		}]);
 		let bare = json!({ "_claude/rateLimit": { "status": "rejected" } });
-		assert_eq!(
-			RateLimit::from_meta(bare.as_object()).map(|limit| (limit.status, limit.window)),
-			Some((LimitStatus::Rejected, None))
-		);
+		assert_eq!(RateLimit::from_meta(bare.as_object()), [RateLimit {
+			status:      LimitStatus::Rejected,
+			window:      None,
+			utilization: None,
+			resets_at:   None,
+		}]);
 		let odd = json!({ "_claude/rateLimit": { "status": "throttled" } });
-		assert_eq!(RateLimit::from_meta(odd.as_object()), None);
-		assert_eq!(RateLimit::from_meta(None), None);
+		assert_eq!(RateLimit::from_meta(odd.as_object()), []);
+		assert_eq!(RateLimit::from_meta(None), []);
+	}
+
+	#[test]
+	fn rate_limit_reads_every_unified_window() {
+		let limit = |status, window: &str, utilization, resets_at| RateLimit {
+			status,
+			window: Some(window.into()),
+			utilization: Some(utilization),
+			resets_at: Some(resets_at),
+		};
+		let read =
+			|event: Value| RateLimit::from_meta(json!({ "_claude/rateLimit": event }).as_object());
+		let windows = json!({
+			"five_hour": { "status": "allowed", "utilization": 0.06, "resetsAt": 1_797_867_000 },
+			"seven_day": { "status": "allowed_warning", "utilization": 0.82,
+				"resetsAt": 1_797_930_000, "surpassedThreshold": 0.75 },
+		});
+		let five_hour = limit(LimitStatus::Allowed, "five_hour", 0.06, 1_797_867_000);
+		let seven_day = limit(LimitStatus::Warning, "seven_day", 0.82, 1_797_930_000);
+		assert_eq!(
+			read(json!({ "status": "allowed_warning", "rateLimitType": "seven_day",
+				"utilization": 0.82, "resetsAt": 1_797_930_000, "unifiedWindows": windows })),
+			[seven_day.clone(), five_hour.clone()]
+		);
+		// The event's own window fills in what the event leaves out.
+		assert_eq!(
+			read(json!({ "status": "allowed", "rateLimitType": "five_hour",
+				"unifiedWindows": windows })),
+			[five_hour.clone(), seven_day.clone()]
+		);
+		// A model's cap comes with both plan windows.
+		assert_eq!(
+			read(json!({ "status": "rejected", "rateLimitType": "seven_day_opus",
+				"utilization": 1.0, "resetsAt": 1_797_940_000, "unifiedWindows": windows })),
+			[limit(LimitStatus::Rejected, "seven_day_opus", 1.0, 1_797_940_000), five_hour, seven_day]
+		);
 	}
 
 	#[test]
