@@ -1572,6 +1572,7 @@ fn typing_pause_shows_ghost_text_until_the_caret_moves() {
 	app.session.settings.files.edit_predictions = true;
 	let file = file_in(dir.path(), "sum.rs", "let total = ");
 	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
+	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
 	until(&mut app, "code view", |app| {
 		super::views::code_handle(app, id)
 			.and_then(|code| code.view(&app.ui))
@@ -1590,6 +1591,7 @@ fn typing_pause_shows_ghost_text_until_the_caret_moves() {
 	app.drain_deferred();
 	assert_eq!(text(&app, id).as_deref(), Some("let total = 1"));
 	assert!(code.view(&app.ui).is_some_and(|view| !view.has_ghost()));
+	assert!(app.files.predict.has_pending());
 	let typed_at = app.ui.now;
 	app.ui.update(typed_at + DEBOUNCE_MS + 1.0);
 	crate::view::stage::tick(&mut app);
@@ -1612,17 +1614,109 @@ fn typing_pause_shows_ghost_text_until_the_caret_moves() {
 	assert!(code.view(&app.ui).is_some_and(|view| !view.has_ghost()));
 	code.type_text(&mut app.ui, "2");
 	app.drain_deferred();
+	assert!(app.files.predict.has_pending());
 	let typed_at = app.ui.now;
 	code.command(&mut app.ui, EditCommand::MoveLeft { extend: false });
 	app.drain_deferred();
+	assert!(!app.files.predict.has_pending());
 	app.ui.update(typed_at + DEBOUNCE_MS + 1.0);
-	let deadline = Instant::now() + Duration::from_millis(500);
-	while Instant::now() < deadline {
+	crate::view::stage::tick(&mut app);
+	assert!(!app.files.predict.has_pending());
+	assert!(code.view(&app.ui).is_some_and(|view| !view.has_ghost()));
+}
+
+/// An edit that keeps a ghost suggestion on screen (accepting one word or
+/// typing through its prefix) leaves the rest of the suggestion alone instead
+/// of asking the provider for a replacement once the pause elapses.
+#[test]
+fn ghost_preserving_edits_keep_the_suggestion_past_the_pause() {
+	use std::sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	};
+
+	use stencil_ui::{EditCommand, InputEvent};
+
+	use super::predict::{DEBOUNCE_MS, PredictError, PredictProvider, PredictRequest};
+
+	struct Reply;
+
+	impl PredictProvider for Reply {
+		fn name(&self) -> &str {
+			"reply"
+		}
+
+		fn predict(
+			&self,
+			_req: &PredictRequest,
+			cancel: &AtomicBool,
+		) -> Result<Vec<String>, PredictError> {
+			if cancel.load(Ordering::Relaxed) {
+				return Err(PredictError::Cancelled);
+			}
+			Ok(vec![String::from("alpha beta")])
+		}
+	}
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	app.session.settings.files.edit_predictions = true;
+	let file = file_in(dir.path(), "sum.rs", "let total = ");
+	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
+	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
+	until(&mut app, "code view", |app| {
+		super::views::code_handle(app, id)
+			.and_then(|code| code.view(&app.ui))
+			.is_some()
+	});
+	app.files.predict.set_provider(Some(Arc::new(Reply)));
+	let code = super::views::code_handle(&app, id).expect("code view");
+	code
+		.with(&mut app.ui, |ui, view, doc| {
+			view.focus(ui);
+			view.set_caret(ui, doc, doc.text.len());
+		})
+		.expect("mounted code view");
+
+	// Type, wait out the pause, and let the ghost suggestion land.
+	code.type_text(&mut app.ui, "1");
+	app.drain_deferred();
+	let typed_at = app.ui.now;
+	app.ui.update(typed_at + DEBOUNCE_MS + 1.0);
+	crate::view::stage::tick(&mut app);
+	let deadline = Instant::now() + Duration::from_secs(5);
+	loop {
+		if code
+			.view(&app.ui)
+			.is_some_and(|view| view.ghost_text() == Some("alpha beta"))
+		{
+			break;
+		}
+		assert!(Instant::now() < deadline, "no ghost text after the typing pause");
 		crate::view::stage::tick(&mut app);
 		thread::sleep(Duration::from_millis(5));
 	}
-	assert!(
-		code.view(&app.ui).is_some_and(|view| !view.has_ghost()),
-		"a caret move cancels the pending prediction"
-	);
+
+	// Accepting one word keeps the remainder without scheduling a request.
+	code.command(&mut app.ui, EditCommand::MoveWordRight { extend: false });
+	app.drain_deferred();
+	assert_eq!(text(&app, id).as_deref(), Some("let total = 1alpha"));
+	assert_eq!(code.view(&app.ui).and_then(|view| view.ghost_text()), Some(" beta"));
+	assert!(!app.files.predict.has_pending());
+	let typed_at = app.ui.now;
+	app.ui.update(typed_at + DEBOUNCE_MS + 1.0);
+	crate::view::stage::tick(&mut app);
+	assert_eq!(code.view(&app.ui).and_then(|view| view.ghost_text()), Some(" beta"));
+
+	// Typing through the prefix keeps shrinking the same suggestion.
+	app.ui.handle_input(InputEvent::Text(" ".into()));
+	app.drain_deferred();
+	assert_eq!(text(&app, id).as_deref(), Some("let total = 1alpha "));
+	assert_eq!(code.view(&app.ui).and_then(|view| view.ghost_text()), Some("beta"));
+	assert!(!app.files.predict.has_pending());
+	let typed_at = app.ui.now;
+	app.ui.update(typed_at + DEBOUNCE_MS + 1.0);
+	crate::view::stage::tick(&mut app);
+	assert_eq!(code.view(&app.ui).and_then(|view| view.ghost_text()), Some("beta"));
 }

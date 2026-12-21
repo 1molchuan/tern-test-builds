@@ -24,7 +24,7 @@ use std::{
 	},
 };
 
-use stencil_code::Document;
+use stencil_code::{CodeView, Document};
 // The `omp auth-gateway stdio` handle edit predictions and inline edits
 // prefer over other providers.
 #[cfg(desktop)]
@@ -439,6 +439,12 @@ impl PredictEngine {
 		self.pending = Some(Pending { block_id, due_ms: now + DEBOUNCE_MS, generation, caret });
 	}
 
+	/// Whether a debounced prediction is waiting for its pause to elapse.
+	#[cfg(all(test, unix))]
+	pub(super) const fn has_pending(&self) -> bool {
+		self.pending.is_some()
+	}
+
 	/// Returns the recent edit snippets as a sliceable Vec.
 	pub fn recent_edits(&self) -> Vec<RecentEdit> {
 		self.recent_edits.iter().cloned().collect()
@@ -530,7 +536,13 @@ pub fn on_edited(app: &mut Tern, id: u64) {
 	if let Some((path, lang, rope, caret)) = &snapshot {
 		app.files.predict.note_edit(path, lang, rope, *caret);
 	}
-	if !app.session.settings.files.edit_predictions {
+	// An edit that keeps a suggestion on screen (accepting one word, typing
+	// through a ghost) leaves the remainder alone instead of replacing it
+	// after the pause.
+	let has_ghost = super::views::code_handle(app, id)
+		.and_then(|code| code.view(&app.ui))
+		.is_some_and(CodeView::has_ghost);
+	if !app.session.settings.files.edit_predictions || has_ghost {
 		app.files.predict.cancel();
 		return;
 	}
@@ -560,7 +572,11 @@ pub fn on_selection_changed(app: &mut Tern, id: u64) {
 /// The caret byte of block `id`'s code view, when it has one empty selection.
 fn caret_of(app: &Tern, id: u64) -> Option<usize> {
 	let code = super::views::code_handle(app, id)?;
-	let view = code.view(&app.ui)?;
+	single_caret(code.view(&app.ui)?)
+}
+
+/// The caret byte of `view` when it has one empty selection.
+fn single_caret(view: &CodeView) -> Option<usize> {
 	let sels = view.selections();
 	(sels.len() == 1 && sels.primary().is_empty()).then_some(sels.primary().head)
 }
@@ -720,24 +736,16 @@ fn snapshot_with_version(app: &Tern, id: u64) -> Option<(PathBuf, String, Rope, 
 	let doc_rc = app.files.doc_of_block(id)?.text.clone()?;
 	let code = super::views::code_handle(app, id)?;
 	let view = code.view(&app.ui)?;
-	if view.has_inline_ai()
-		|| view.selections().len() != 1
-		|| !view.selections().primary().is_empty()
-	{
+	if view.has_inline_ai() {
 		return None;
 	}
+	let caret = single_caret(view)?;
 	let doc = doc_rc.borrow();
 	if doc.read_only() {
 		return None;
 	}
 	let lang = language_of(&doc);
-	Some((
-		block.file.path.clone(),
-		lang,
-		doc.text.snapshot(),
-		view.selections().primary().head,
-		doc.version,
-	))
+	Some((block.file.path.clone(), lang, doc.text.snapshot(), caret, doc.version))
 }
 
 fn language_of(doc: &Document) -> String {
