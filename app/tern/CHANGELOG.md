@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- `tern events` tells scripts when an agent, or another program that reports its status, starts working, needs you, finishes or fails (`status_changed`)
+
 ## 1.0.2
 
 ### Breaking Changes

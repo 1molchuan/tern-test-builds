@@ -4432,7 +4432,7 @@ fn login_shell(settings: &Settings, args: &[String]) -> (String, Vec<String>) {
 /// (clipboard reads, permissions and file transfers are refused, as windows
 /// do), follows the omp it runs ([`Pane::omp`]) and the command its shell
 /// runs ([`Pane::running`]), and returns what subscribers hear of the rest
-/// (title, directory, bell), what the plugins' hooks hear (commands,
+/// (title, directory, bell, status), what the plugins' hooks hear (commands,
 /// title, directory) and what the prompt engine observes: when the
 /// directory changed or the shell reported its state, the last state
 /// reported and whether a new prompt came ([`Observed`]). What the program
@@ -4534,7 +4534,9 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed, bool, b
 			},
 			ShellEvent::Bell => heard.push(Event::Bell { pane: id }),
 			ShellEvent::Status(update) => {
-				pane.attention.reported(update);
+				if let Some(state) = pane.attention.reported(update) {
+					heard.push(Event::StatusChanged { pane: id, state });
+				}
 				asked = true;
 			},
 			ShellEvent::Notification(notification) => {

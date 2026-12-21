@@ -900,6 +900,9 @@ impl From<&Event> for pb::Event {
 			&Event::Bell { pane } => Kind::Bell(event::Bell { pane }),
 			&Event::PaneHibernated { pane } => Kind::PaneHibernated(event::PaneHibernated { pane }),
 			&Event::PaneWoke { pane } => Kind::PaneWoke(event::PaneWoke { pane }),
+			&Event::StatusChanged { pane, state } => {
+				Kind::StatusChanged(event::StatusChanged { pane, state: attention_code(state) })
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -929,6 +932,9 @@ impl TryFrom<pb::Event> for Event {
 			Kind::Bell(e) => Self::Bell { pane: e.pane },
 			Kind::PaneHibernated(e) => Self::PaneHibernated { pane: e.pane },
 			Kind::PaneWoke(e) => Self::PaneWoke { pane: e.pane },
+			Kind::StatusChanged(e) => {
+				Self::StatusChanged { pane: e.pane, state: attention_of(e.state)? }
+			},
 		})
 	}
 }

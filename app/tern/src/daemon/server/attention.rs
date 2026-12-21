@@ -39,6 +39,8 @@ pub(super) const SUMMARY_EVERY: Duration = Duration::from_millis(250);
 pub(super) struct Attention {
 	/// What it is doing.
 	state:    AttentionState,
+	/// What its status reports alone say it is doing.
+	status:   AttentionState,
 	/// What it said of that: its status report's `msg`, or the
 	/// notification it waits with.
 	message:  String,
@@ -77,6 +79,7 @@ impl Attention {
 	pub(super) fn new() -> Self {
 		Self {
 			state:                  AttentionState::Idle,
+			status:                 AttentionState::Idle,
 			message:                String::new(),
 			since:                  Instant::now(),
 			prompt:                 None,
@@ -146,8 +149,9 @@ impl Attention {
 		taken
 	}
 
-	/// Its current program status changed, including task and message edits.
-	pub(super) fn reported(&mut self, update: Update) {
+	/// Its current program status changed, including task and message edits;
+	/// returns the state its reports are in now if that is another one.
+	pub(super) fn reported(&mut self, update: Update) -> Option<AttentionState> {
 		let state = AttentionState::of(update.record.as_ref().map(|r| r.state));
 		let message = update
 			.record
@@ -156,6 +160,7 @@ impl Attention {
 			self.transition(state, &message);
 		}
 		self.enter(state, message, false);
+		(std::mem::replace(&mut self.status, state) != state).then_some(state)
 	}
 
 	/// Its program, whose terminal is `screen`, sent `notification`.
@@ -181,6 +186,12 @@ impl Attention {
 			self.enter(AttentionState::Idle, String::new(), false);
 			self.prompt = None;
 		}
+	}
+
+	/// Its program stopped for its pane to sleep, and its status reports
+	/// went with it: the first one after it wakes is a change.
+	pub(super) const fn slept(&mut self) {
+		self.status = AttentionState::Idle;
 	}
 
 	/// Reads the structured prompt it waits on from `screen`, after its state

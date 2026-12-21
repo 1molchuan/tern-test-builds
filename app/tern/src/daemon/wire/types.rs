@@ -302,7 +302,7 @@ pub struct Events(pub(super) u32);
 
 impl Events {
 	/// Every kind.
-	pub const ALL: Self = Self((1 << 12) - 1);
+	pub const ALL: Self = Self((1 << 13) - 1);
 	/// The name of every kind at once.
 	const ALL_NAME: &str = "all";
 	/// [`Event::Bell`].
@@ -316,7 +316,7 @@ impl Events {
 	/// [`Event::LayoutChanged`].
 	pub const LAYOUT_CHANGED: Self = Self(1 << 6);
 	/// Every kind with its name, as [`Event`] serializes it.
-	const NAMED: [(&str, Self); 12] = [
+	const NAMED: [(&str, Self); 13] = [
 		("client_connected", Self::CLIENT_CONNECTED),
 		("client_left", Self::CLIENT_LEFT),
 		("pane_spawned", Self::PANE_SPAWNED),
@@ -329,6 +329,7 @@ impl Events {
 		("bell", Self::BELL),
 		("pane_hibernated", Self::PANE_HIBERNATED),
 		("pane_woke", Self::PANE_WOKE),
+		("status_changed", Self::STATUS_CHANGED),
 	];
 	/// No kind.
 	pub const NONE: Self = Self(0);
@@ -344,6 +345,8 @@ impl Events {
 	pub const PANE_SPAWNED: Self = Self(1 << 2);
 	/// [`Event::PaneWoke`].
 	pub const PANE_WOKE: Self = Self(1 << 11);
+	/// [`Event::StatusChanged`].
+	pub const STATUS_CHANGED: Self = Self(1 << 12);
 	/// [`Event::TitleChanged`].
 	pub const TITLE_CHANGED: Self = Self(1 << 7);
 
@@ -462,6 +465,15 @@ pub enum Event {
 		/// The pane.
 		pane: u64,
 	},
+	/// The state of pane `pane`'s program status reports (OSC 7501, or the
+	/// progress standing in for them) changed; its notifications do not
+	/// count.
+	StatusChanged {
+		/// The pane.
+		pane:  u64,
+		/// The state its most urgent report is in now.
+		state: AttentionState,
+	},
 }
 
 impl Event {
@@ -480,6 +492,7 @@ impl Event {
 			Self::Bell { .. } => Events::BELL,
 			Self::PaneHibernated { .. } => Events::PANE_HIBERNATED,
 			Self::PaneWoke { .. } => Events::PANE_WOKE,
+			Self::StatusChanged { .. } => Events::STATUS_CHANGED,
 		}
 	}
 }
