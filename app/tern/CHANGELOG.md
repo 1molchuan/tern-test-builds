@@ -54,6 +54,9 @@ versions (`src/changelog.rs`).
 - `cx.layout:resize` moves a divider by the cells asked in nested splits, and repeated calls in one turn add up instead of drifting
 - Word documents could drop ruby-annotated CJK text, and Word, ODT, and EPUB documents could show literal asterisks around bold and italic CJK punctuation
 - Esc now cancels a drag or closes the widget editor without sending the key to the agent or terminal behind it
+#### Linux
+
+- After its first launch, an update or a graphics driver update, Tern kept memory it no longer used until it restarted: tens of megabytes, or hundreds with OpenGL
 
 ## 1.0.1
 
@@ -153,10 +156,6 @@ versions (`src/changelog.rs`).
 - The mouse wheel could stop scrolling an omp chat unless you held Shift
 - Moving the caret or switching clauses during IME composition could leave its highlight or caret stuck
 - Small text could look blurry, especially at fractional display scales
-
-#### Linux
-
-- After its first launch, an update or a graphics driver update, Tern kept memory it no longer used until it restarted: tens of megabytes, or hundreds with OpenGL
 
 #### iOS & Android
 
