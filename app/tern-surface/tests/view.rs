@@ -14108,12 +14108,14 @@ fn gutters_share_a_column_and_follow_wrapped_lines() {
 				"gutter": ["1 ", "100 "],
 			}},
 		]}],
+		["focus", "ed"],
 	]));
 	pane.sync();
 	let ui = &pane.app.ui;
 	let ed = pane.el("ed").expect("editor drawn");
 	let flow = ui.children(ui.children(ed)[0])[0];
-	let glyph = |text: &str| {
+	let glyph = |pane: &Pane, text: &str| {
+		let ui = &pane.app.ui;
 		let node = ui
 			.children(flow)
 			.iter()
@@ -14123,8 +14125,8 @@ fn gutters_share_a_column_and_follow_wrapped_lines() {
 		ui.caret_rect(TextPos::new(ui, node, 0))
 			.expect("source glyph laid out")
 	};
-	let first = glyph(&long);
-	let tail = glyph("tail");
+	let first = glyph(&pane, &long);
+	let tail = glyph(&pane, "tail");
 	assert!(tail.y - first.y > first.h * 2.0, "the source actually wraps");
 	assert!((tail.x - first.x).abs() < 0.5, "every line has the same text column");
 	for (gutter, row) in with_class(&pane, "sf-ed-gutter")
@@ -14135,6 +14137,18 @@ fn gutters_share_a_column_and_follow_wrapped_lines() {
 		assert!((rect.y - row.y).abs() < 0.5, "gutter follows its source line");
 		assert!(rect.h <= row.h + 0.5, "gutter never wraps");
 		assert!(rect.x + rect.w <= row.x + 0.5, "gutter stays outside the source text");
+	}
+
+	pane.frame(json!([["set", "ed", {"anchor": 1, "cursor": long.len()}]]));
+	pane.sync();
+	let marked = stencil_ui::input::Preedit { text: "短".into(), cursor: None };
+	for preedit in [Some(&marked), None] {
+		pane.view.compose(&mut pane.app.ui, preedit);
+		pane.sync();
+		let ui = &pane.app.ui;
+		let gutter = with_class(&pane, "sf-ed-gutter")[1];
+		let row = glyph(&pane, "tail");
+		assert!((ui.rect_now(gutter).raw().y - row.y).abs() < 0.5, "gutter follows its source line");
 	}
 }
 
