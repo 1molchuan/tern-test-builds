@@ -78,6 +78,7 @@ versions (`src/changelog.rs`).
 
 - ACP chats could stop answering when an agent or its tools tried to read from or configure the pane's terminal.
 - Parked pane cards no longer overlap the widget bar at the bottom of the window
+- The auto-hidden sidebar no longer covers the bottom widget bar or opens when you point at its left edge
 
 ## 1.0.1
 
