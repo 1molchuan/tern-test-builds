@@ -247,6 +247,11 @@ impl Body {
 		self.data.rh
 	}
 
+	/// Changes when a different source is installed.
+	pub(super) const fn revision(&self) -> u64 {
+		self.data.revision
+	}
+
 	/// Visual rows.
 	pub const fn layout(&self) -> &Layout {
 		&self.data.layout
@@ -429,6 +434,7 @@ pub(super) fn install(ui: &mut Document, root: NodeId, space: NodeId, id: u64) {
 /// survive closing and reopening a file.
 pub fn reset(app: &mut Tern, id: u64) {
 	super::media::clear(app, id);
+	super::rendered::reset(app, id);
 	let Some((ui, diff)) = split(app, id) else {
 		return;
 	};
@@ -637,6 +643,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 	}
 	update_scroll(app, id, pick, content_changed);
 	highlight(app, id, &show, content_changed);
+	super::rendered::sync(app, id, matches!(show, Show::Diff(_)));
 	if let Show::File(file) = &show {
 		if rebuilt {
 			// Release the old demand even if the scroller is now hidden.

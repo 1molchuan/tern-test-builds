@@ -676,7 +676,15 @@ impl Scheduling {
 				&& f.scale == raster
 				&& f.px == px
 				&& f.window.at == window.at
+				&& cfg_select! {
+					windows => f.window.lcd == window.lcd,
+					_ => true,
+				}
 				&& f.complete;
+			#[cfg(windows)]
+			if f.window.lcd != window.lcd {
+				f.canvas.damage.full_redraw = true;
+			}
 			let own = !placed || f.deps != deps || stale;
 			if own {
 				// Only its slots or what it composites changed: it may replay
@@ -1489,7 +1497,12 @@ impl FragCanvas {
 			scale: 0.0,
 			ideal: 0.0,
 			px: [0; 2],
-			window: Window { at: [0; 2], cap: [0; 2] },
+			window: Window {
+				at:                  [0; 2],
+				cap:                 [0; 2],
+				#[cfg(windows)]
+				lcd:                 false,
+			},
 			deps: 0,
 			dep_epochs: [0; 2],
 			slots: Vec::new(),
@@ -1833,10 +1846,13 @@ pub(super) const STALE_TILE: u64 = u64::MAX;
 pub(super) struct Seen {
 	/// Union of what each shows: the visible rect around it (its clips'
 	/// bounds) within the fragment.
-	pub(super) shown: Option<Rect>,
+	pub(super) shown:     Option<Rect>,
 	/// Size of the largest visible rect around one, unclipped: what the
 	/// clips could show of the fragment scrolled under them.
-	pub(super) reach: Size,
+	pub(super) reach:     Size,
+	/// One or more references resample or filter this raster.
+	#[cfg(windows)]
+	pub(super) resampled: bool,
 }
 
 impl Seen {
@@ -1922,7 +1938,15 @@ pub(super) fn window_of(
 			cap[axis] = cap[axis].max(prior_cap);
 		}
 	}
-	(Window { at, cap }, px)
+	(
+		Window {
+			at,
+			cap,
+			#[cfg(windows)]
+			lcd: !seen.resampled,
+		},
+		px,
+	)
 }
 
 /// Fills `out` with the starting hashes for window `to` (`[x, y, w, h]`

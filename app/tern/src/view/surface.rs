@@ -243,6 +243,8 @@ struct Look {
 	pub tab_width:         u8,
 	/// Runs of tool calls and thoughts fold under one head.
 	pub fold_work:         bool,
+	/// A finished run of work reads as its head and its tools' icons.
+	pub fold_finished:     bool,
 	/// omp's thoughts stay open without their heads.
 	pub expand_thoughts:   bool,
 	/// Lines a folded thinking step shows before it is cut off.
@@ -324,6 +326,7 @@ impl Look {
 			split_diffs: app.session.settings.surface_diffs == DiffLayout::Split,
 			tab_width: app.session.settings.surface_tab_width,
 			fold_work: app.session.settings.surface_fold_work,
+			fold_finished: app.session.settings.surface_fold_finished,
 			expand_thoughts: !app.session.settings.surface_fold_thinking,
 			thought_lines: app.session.settings.surface_thought_lines,
 			wrap_code: app.session.settings.surface_wrap,
@@ -965,6 +968,7 @@ fn env<'a>(
 		split_diffs: cx.split_diffs,
 		tab_width: cx.tab_width,
 		fold_work: cx.fold_work,
+		fold_finished: cx.fold_finished,
 		expand_thoughts: cx.expand_thoughts,
 		thought_lines: cx.thought_lines,
 		wrap_code: cx.wrap_code,
@@ -3678,13 +3682,12 @@ pub fn find_hits(term: &Terminal, views: &Views, query: &Query) -> Vec<NodeHit> 
 	hits
 }
 
-/// Whether a node of one of `term`'s surfaces (their documents and lens
-/// blocks' native views) holds `text` in its own text.
+/// Whether a surface's main content, dock or native lens view holds `text`.
 #[cfg(native)]
 pub fn shows(term: &Terminal, text: &str) -> bool {
 	term.screen().surfaces().iter().any(|surface| {
 		let doc = surface.doc();
-		let mut stack: Vec<_> = ["main", "native"]
+		let mut stack: Vec<_> = ["main", "native", "dock"]
 			.into_iter()
 			.filter_map(|id| doc.get(id))
 			.collect();
@@ -3850,7 +3853,7 @@ impl Play {
 		let Some(pane) = listener(app)? else {
 			return Ok(Settle::Retry(listening));
 		};
-		if app.plays.playing.iter().any(|p| p.pane == pane) {
+		if app.plays.in_pane(pane) {
 			return Err(CommandError::Failed(String::from(
 				"a paced recording is still playing in the focused pane",
 			)));
@@ -3877,6 +3880,19 @@ pub struct Plays {
 	playing: Vec<Paced>,
 	/// When the pending [`pump`] timer fires (document ms).
 	wake:    Option<f64>,
+}
+
+#[cfg(native)]
+impl Plays {
+	/// Whether any pane still has frames due on the document clock.
+	pub(super) fn any(&self) -> bool {
+		!self.playing.is_empty()
+	}
+
+	/// Whether the pane still has frames due on the document clock.
+	pub(super) fn in_pane(&self, pane: u64) -> bool {
+		self.playing.iter().any(|p| p.pane == pane)
+	}
 }
 
 /// A recording playing at its pace ([`Plays`]).

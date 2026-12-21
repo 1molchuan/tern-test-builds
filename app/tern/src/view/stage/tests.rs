@@ -123,6 +123,93 @@ fn chat_surface(turns: usize) -> Vec<u8> {
 	format!("\x1b_tsp;o;{open}\x1b\\\x1b_tsp;f;{frame}\x1b\\").into_bytes()
 }
 
+#[test]
+fn run_card_reveals_the_start_of_a_chat_and_an_earlier_command() {
+	use crate::{session::tests::Played, widgets::Placed};
+
+	let settings = Settings { widgets: vec![Placed::new("run")], ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let pane = app.session.focus_id().unwrap();
+	let screen = stencil_term::Screen::with_config(80, 24, stencil_term::Config {
+		surfaces: true,
+		..stencil_term::Config::default()
+	});
+	let inbox = stencil_term::Inbox::new();
+	app.session.pane_mut(pane).unwrap().term =
+		Some(stencil_term::Terminal::remote(screen, Played, &inbox));
+	let click = |app: &mut Tern, selector: &str| {
+		let node = app.ui.query_all(selector).unwrap()[0];
+		assert!(app.ui.click(node));
+		app.stage.reclaim_terms(&mut app.session);
+		deliver(app);
+	};
+
+	// Leave a row before the first command so scrolling to the very top is
+	// wrong.
+	inbox.push(b"welcome\r\n$ earlier\r\n\x1b]133;C;cmdline=earlier\x07");
+	inbox.push(&b"output\r\n".repeat(80));
+	inbox.push(b"\x1b]133;D;0\x07");
+	app.session.poll();
+	inbox.push(b"$ omp\r\n\x1b]133;C;cmdline=omp\x07");
+	inbox.push(&chat_surface(20));
+	app.session.poll();
+	let screen = app
+		.session
+		.focused()
+		.unwrap()
+		.term
+		.as_ref()
+		.unwrap()
+		.screen();
+	let (_, key) = screen.owning_anchor().unwrap();
+	app.render();
+	frame_at(&mut app, 0.0);
+	let chat_top = |app: &Tern| {
+		let grid = app.stage.grid(&app.ui, pane).unwrap();
+		grid.block_view(key).unwrap().0
+	};
+	assert!(chat_top(&app) > 800.0, "the view starts deep in the chat");
+	click(&mut app, "#widgetbar [data-widget='run']");
+	click(&mut app, ".wgc-foot .wgc-btn");
+	frame_at(&mut app, 100.0);
+	// `block_view` clamps to (0, 0) for a block wholly below the viewport,
+	// so the chat must also show.
+	let (top, bottom) = app
+		.stage
+		.grid(&app.ui, pane)
+		.unwrap()
+		.block_view(key)
+		.unwrap();
+	assert!(top < 1.0 && bottom > 400.0, "Show output reveals the first turn: {top}..{bottom}");
+
+	// Once omp exits its transcript stays in scrollback and the shell rows
+	// around it can show again. Jump across it from the live end.
+	app.stage.reclaim_terms(&mut app.session);
+	inbox.push(b"\x1b_tsp;x;{\"id\":\"s1\",\"keep\":true}\x1b\\\x1b]133;D;0\x07");
+	app.session.poll();
+	app.render();
+	frame_at(&mut app, 200.0);
+	app.stage.reclaim_terms(&mut app.session);
+	let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+	let handle = app.stage.grid_handle(pane).unwrap();
+	handle.with_grid(&mut app.ui, |grid, ui| grid.scroll_to_end(ui, term));
+	assert!(chat_top(&app) > 800.0);
+	click(&mut app, ".wgc-run-row.jumps");
+	frame_at(&mut app, 300.0);
+	app.stage.reclaim_terms(&mut app.session);
+	let screen = app
+		.session
+		.focused()
+		.unwrap()
+		.term
+		.as_ref()
+		.unwrap()
+		.screen();
+	let top = screen.lines_pushed() - screen.display_offset() as u64;
+	assert_eq!(top, 1, "the earlier command line");
+}
+
 /// The first frame of either chat must already show its latest reply
 /// even if the other chat was scrolled back when the user switched.
 #[test]
@@ -281,6 +368,7 @@ pub(in crate::view) fn asleep() -> Asleep {
 		loaded:           vec![newest],
 		snapshot:         42,
 		mirror_gen:       1,
+		rebuilt:          false,
 	};
 	let p = app.session.pane_mut(pane).expect("the pane");
 	p.term = None;
@@ -601,38 +689,88 @@ fn sleeping_draft_survives_eviction_and_a_failed_return_is_editable_again() {
 	assert!(composer::insert(&mut app, "second"));
 	assert!(composer::key(&mut app, &KeyPress::new(Key::Enter, Modifiers::default())));
 	assert!(composer::insert(&mut app, "draft"));
-	let meta = app
-		.session
-		.pane(pane)
-		.unwrap()
-		.hibernate_meta
-		.as_ref()
-		.unwrap();
-	let chunk = meta.loaded[0];
-	client.replay(wire::Reply::Hibernated {
-		pane:             crate::session::hosts::native(pane),
-		snapshot:         meta.snapshot,
-		title:            meta.title.clone(),
-		cwd:              meta.cwd.clone(),
-		cols:             meta.cols,
-		rows:             meta.rows,
-		omp_session_file: None,
-		keep_awake:       false,
-		header:           meta.header.clone(),
-		tail_screen:      meta.tail_screen.clone(),
-		tail_chunks:      archive.header.chunks.len() as u32,
-		loaded_chunks:    vec![chunk],
-		wake_error:       Some("offline".into()),
-		instance:         1,
-		history_lines:    0,
-	});
-	app.session.poll();
+	let snapshot = held(&app, pane).snapshot;
+	resend(&mut app, &client, pane, &archive, snapshot, Some("offline".into()));
 	app.render();
 	frame_at(&mut app, 33.33);
 	assert_eq!(draft(&app, pane), Some("résumé!\nsecond\ndraft"));
 	assert!(composer::insert(&mut app, "?"));
 	assert_eq!(draft(&app, pane), Some("résumé!\nsecond\ndraft?"));
 	assert!(!waking(&app, pane));
+}
+
+/// What the window keeps of sleeping pane `pane`.
+fn held(app: &Tern, pane: u64) -> &HibernatedMeta {
+	let pane = app.session.pane(pane).expect("the pane");
+	pane.hibernate_meta.as_ref().expect("it sleeps")
+}
+
+/// Its daemon shows sleeping pane `pane` as the window already holds it, as
+/// archive `snapshot`.
+fn resend(
+	app: &mut Tern,
+	client: &Client,
+	pane: u64,
+	archive: &stencil_term::FrozenSurfaceArchive,
+	snapshot: u64,
+	wake_error: Option<String>,
+) {
+	let meta = held(app, pane);
+	client.replay(wire::Reply::Hibernated {
+		pane: crate::session::hosts::native(pane),
+		snapshot,
+		title: meta.title.clone(),
+		cwd: meta.cwd.clone(),
+		cols: meta.cols,
+		rows: meta.rows,
+		omp_session_file: None,
+		keep_awake: false,
+		header: meta.header.clone(),
+		tail_screen: meta.tail_screen.clone(),
+		tail_chunks: archive.header.chunks.len() as u32,
+		loaded_chunks: meta.loaded.clone(),
+		wake_error,
+		instance: 1,
+		history_lines: 0,
+	});
+	app.session.poll();
+}
+
+/// Back in sight, a sleeping pane is rebuilt from what the window kept; its
+/// daemon then answers the sync that eviction asked for. The same archive
+/// leaves the mounted transcript alone, another one replaces it.
+#[test]
+fn a_returning_hibernated_pane_is_rebuilt_once_for_the_same_archive() {
+	let Asleep { mut app, pane, client, archive, .. } = asleep();
+	let transcript = |app: &Tern| {
+		app.ui
+			.query_all(".sf-main > [data-id]")
+			.expect("a valid selector")
+	};
+	app.session.select_tab(1);
+	app.render();
+	frame_at(&mut app, 16.66);
+	app.session.select_tab(0);
+	app.render();
+	frame_at(&mut app, 25.0);
+	deliver(&mut app);
+	let mounted = transcript(&app);
+	assert!(!mounted.is_empty(), "back in sight, its transcript is mounted");
+
+	let snapshot = held(&app, pane).snapshot;
+	resend(&mut app, &client, pane, &archive, snapshot, None);
+	app.render();
+	frame_at(&mut app, 33.33);
+	deliver(&mut app);
+	assert_eq!(transcript(&app), mounted, "the same archive keeps its elements");
+
+	resend(&mut app, &client, pane, &archive, snapshot + 1, None);
+	app.render();
+	frame_at(&mut app, 41.66);
+	deliver(&mut app);
+	let replaced = transcript(&app);
+	assert!(!replaced.is_empty(), "the new archive's transcript is mounted");
+	assert!(replaced.iter().all(|el| !mounted.contains(el)), "another archive replaces them");
 }
 
 /// The replacement's first screen confirms an atomic restart.

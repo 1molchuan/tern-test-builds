@@ -160,6 +160,11 @@ pub enum Pipe {
 	/// Solid, untransformed atlas text without the other primitives' shading
 	/// occupying shader registers.
 	Text,
+	/// [`Pipe::Text`] with `ClearType` glyphs among it: two passes per draw
+	/// ([`Raster::passes`]), the first darkening each channel of the
+	/// target by its own coverage, the second adding the ink.
+	#[cfg(windows)]
+	TextLcd,
 	/// Solid rounded boxes and borders.
 	Rect,
 	/// Solid rounded fills, without border-pattern machinery.
@@ -489,6 +494,9 @@ pub struct Raster {
 	comp_pathless:      gpu::Pipeline,
 	comp_blit:          gpu::Pipeline,
 	text:               gpu::Pipeline,
+	/// [`Pipe::TextLcd`]'s two passes, in order.
+	#[cfg(windows)]
+	text_lcd:           [gpu::Pipeline; 2],
 	rect:               gpu::Pipeline,
 	fill:               gpu::Pipeline,
 	solid:              gpu::Pipeline,
@@ -2239,6 +2247,7 @@ impl Raster {
 			comp_pathless: target(&self.comp_pathless),
 			comp_blit: target(&self.comp_blit),
 			text: target(&self.text),
+			text_lcd: self.text_lcd.each_ref().map(target),
 			rect: target(&self.rect),
 			fill: target(&self.fill),
 			solid: target(&self.solid),
@@ -2414,6 +2423,27 @@ impl Raster {
 			pathless: true,
 		};
 		let text = simple("stencil text", "vs_prim", "fs_text");
+		// Component alpha with one source a pass (no dual-source blending):
+		// the first pass multiplies each channel of the target by one minus
+		// its coverage, the second adds the ink, so each channel blends over
+		// by its own subpixel's coverage.
+		#[cfg(windows)]
+		let text_lcd = [
+			Spec {
+				blend: Some(Blend {
+					color: [Factor::Zero, Factor::OneMinusSrc],
+					alpha: [Factor::Zero, Factor::One],
+				}),
+				..simple("stencil text lcd darken", "vs_prim", "fs_text_lcd_darken")
+			},
+			Spec {
+				blend: Some(Blend {
+					color: [Factor::One, Factor::One],
+					alpha: [Factor::Zero, Factor::One],
+				}),
+				..simple("stencil text lcd ink", "vs_prim", "fs_text_lcd_ink")
+			},
+		];
 		let rect = simple("stencil rect", "vs_prim", "fs_rect");
 		let fill = simple("stencil fill", "vs_fill", "fs_fill");
 		// These fragments read no clip overrides.
@@ -2505,6 +2535,8 @@ impl Raster {
 			comp_pathless,
 			comp_blit,
 			text,
+			#[cfg(windows)]
+			text_lcd: device.pipelines(text_lcd.each_ref().map(Spec::desc)),
 			rect,
 			fill,
 			solid,
@@ -2598,6 +2630,24 @@ impl Raster {
 		}
 	}
 
+	/// The pipelines a draw with `p` takes, one pass each: its first
+	/// ([`Self::pipeline`]), then the passes after it, which only
+	/// component-alpha text has.
+	pub(crate) fn passes(&self, p: Pipe) -> (&gpu::Pipeline, &[gpu::Pipeline]) {
+		let rest: &[gpu::Pipeline] = cfg_select! {
+			windows => {
+				if p == Pipe::TextLcd {
+					&self.text_lcd[1..]
+				} else {
+					&[]
+				}
+			},
+			_ => &[],
+		};
+		(self.pipeline(p), rest)
+	}
+
+	/// First (usually only) pipeline of a draw with `p`.
 	pub(crate) fn pipeline(&self, p: Pipe) -> &gpu::Pipeline {
 		match p {
 			Pipe::Prim => &self.prim,
@@ -2612,6 +2662,8 @@ impl Raster {
 			Pipe::CompPathless => &self.comp_pathless,
 			Pipe::CompBlit => &self.comp_blit,
 			Pipe::Text => &self.text,
+			#[cfg(windows)]
+			Pipe::TextLcd => &self.text_lcd[0],
 			Pipe::Rect => &self.rect,
 			Pipe::Fill => &self.fill,
 			Pipe::Solid => &self.solid,
@@ -3084,12 +3136,13 @@ impl Shared {
 }
 
 impl Renderer {
-	/// Builds pipelines, atlases and buffers on `gpu`'s device.
+	/// Builds pipelines, empty glyph atlases and buffers on `gpu`'s device.
+	/// Monochrome and color glyphs allocate their first pages independently.
 	pub fn new(gpu: &Gpu) -> Self {
 		Self::with_atlas_geometry(gpu, AtlasGeometry::default())
 	}
 
-	/// [`Self::new`] with a custom glyph atlas size (memory budget).
+	/// [`Self::new`] with a custom glyph atlas page size and page limits.
 	pub fn with_atlas_geometry(gpu: &Gpu, geometry: AtlasGeometry) -> Self {
 		let device = &gpu.device;
 		let pipes = gpu.pipelines();
@@ -3516,23 +3569,34 @@ impl Renderer {
 		self.fragments.trim(&self.sh, web_time::Instant::now())
 	}
 
-	/// Lets go of what the last window frame did not draw, the system being
-	/// short of memory: the canvases of fragments out of sight, whatever
-	/// their retention, the targets and image textures kept for reuse, side
-	/// renders' canvases, and the glyph atlas beyond its first page. What
-	/// a later frame draws is made again. Between frames.
+	/// Under memory pressure, releases the canvases of fragments out of sight
+	/// regardless of retention, targets and image textures kept for reuse,
+	/// side renders' canvases and all glyph atlas pages. Later frames rebuild
+	/// what they need. A frame waiting for a drawable can still present.
 	pub fn release_unseen(&mut self, gpu: &Gpu) {
-		self.finish_shown();
+		self.settle(gpu);
 		#[cfg(target_os = "macos")]
 		self.hand_back();
 		self
 			.fragments
 			.release_hidden(&self.sh, web_time::Instant::now());
 		self.release_side_canvases();
+		// Visible canvases keep their pixels, not the uploads binding the
+		// old pages. The atlas epoch prevents replaying stale glyph slots.
+		for canvas in self.fragments.canvases_mut() {
+			canvas.shrink_frame_data();
+		}
 		let sh = shared_mut(&mut self.sh);
 		sh.recycler.clear();
 		sh.free_images.clear();
 		sh.atlas.shrink(gpu);
+		if self.drawn.is_some() {
+			// Only draw() leaves a pending frame. Its final pass copies
+			// the retained root; it no longer samples the glyphs.
+			self.root.rebind_atlas(sh);
+		} else {
+			self.root.shrink_frame_data();
+		}
 		tracing::info!(memory = ?self.memory(0), "released what no frame draws");
 	}
 
@@ -5481,7 +5545,7 @@ mod tests {
 					left:   0,
 					top:    3,
 					data:   vec![if key.0 == 1 { 255 } else { 128 }; 9],
-					color:  false,
+					format: crate::GlyphFormat::Mask,
 				})
 			}
 		}
@@ -5509,6 +5573,11 @@ mod tests {
 				Compose::Present,
 				Encoding::Ahead,
 			);
+			if key == 2 {
+				// The copy to the drawable is still pending when pressure
+				// releases the textures the earlier passes sampled.
+				renderer.release_unseen(&gpu);
+			}
 			let drawn = renderer.drawn.take().unwrap();
 			renderer.submit_frame(&gpu, &target, drawn, None, None);
 			renderer.end_window_frame();

@@ -803,6 +803,12 @@ export type UiEvent = {
 	--- action/select/activate/change inside an `el` form: its enabled named controls (radio group: the checked
 	--- value, nil when none; lone checkbox: boolean; same-named checkboxes: array of checked values).
 	values: { [string]: any }?,
+	--- `diff` line clicks (`actions.line`): the side of the line clicked.
+	side: ("old" | "new")?,
+	--- `diff` line clicks (`actions.line`): the line's 1-based old number, absent for an added line.
+	old: number?,
+	--- `diff` line clicks (`actions.line`): the line's 1-based new number, absent for a removed line.
+	new: number?,
 	--- Host only: the window key of the window that sent the event, when a daemon knows it.
 	window: string?,
 	--- Host only: the sending client's connection, when a daemon knows it (see `PaneEvent.client`).
@@ -966,7 +972,7 @@ export type ReopenEvent = {
 --- Native pane kinds; agent and plugin blocks are programs with terminal surfaces.
 export type PaneKind = "terminal" | "agent" | "plugin" | "browser" | "file" | "git"
 	| "database" | "notebook" | "board" | "canvas" | "procs" | "screen" | "profile" | "carly"
-	| "workplane"
+	| "workplane" | "disasm" | "chooser" | "files" | "github"
 
 --- A pane from host listing or window inspection; native blocks have no shell-state fields.
 export type PaneInfo = {
@@ -1282,12 +1288,14 @@ export type BrowserResult = {
 	error: { kind: string, message: string }?,
 }
 
---- An agent block in any session; unknown optional fields are tern.json.null.
+--- An agent block in any session; unknown optional fields are absent (nil).
 export type AgentBlock = {
 	pane: number, command: string?, model: string?, cwd: string,
 	state: "idle" | "working" | "waiting_input" | "exited", last_message: string?,
 	--- Why a queued prompt could not be delivered (for example, omp needs updating).
 	delivery_error: string?,
+	--- The session file of the omp it runs, a path on the pane's host, as `tern inspect --json` lists it.
+	omp_session_file: string?,
 }
 
 --- A chat message; tools retain the TSP call's name, target, status, metadata and text.
@@ -1622,10 +1630,10 @@ export type FloatOpts = { focus: boolean?, size: { number }? }
 export type BlockOpts = { focus: boolean?, target: number?, dir: Dir?, ratio: number? }
 --- Window only: a named session and its ordered tabs.
 export type SessionInfo = { id: number, name: string, current: boolean, locked: boolean, tabs: { number } }
---- A split tree: pane at a leaf; [1] left/top and [2] right/bottom at a split.
-export type TabTree = { pane: number?, split: ("right" | "down")?, ratio: number?, [number]: TabTree }
+--- A split tree: pane and its kind at a leaf; id, [1] left/top and [2] right/bottom at a split.
+export type TabTree = { pane: number?, kind: PaneKind?, id: number?, split: ("right" | "down")?, ratio: number?, [number]: TabTree }
 --- A floating block and its tiled owner.
-export type Float = { pane: number, over: number, corner: Corner }
+export type Float = { pane: number, kind: PaneKind?, over: number, corner: Corner }
 --- A tab's current tree, floats, zoom and focused block.
 export type TabLayout = { tab: number, root: TabTree, floats: { Float }, zoomed: boolean, focus: number }
 --- Every tab's arrangement and parked panes, not programs; restore refuses after blocks open or close.
@@ -1905,6 +1913,9 @@ export type CommandDef = {
 	icon: string?,
 	--- Palette group (default: the plugin name).
 	group: string?,
+	--- One of this plugin's blocks (`<plugin>.<block>`). The command and its keys apply only while
+	--- that block has focus and no text field in it has the caret. Hidden from the palette elsewhere.
+	block: string?,
 	--- Default chords (`"cmd+shift+h"`, `"ctrl+a>c"`).
 	keys: { string }?,
 	--- Whether the row shows now (4 ms budget).
@@ -2088,6 +2099,26 @@ export type FloatMovedEvent = {
 	stashed: ("left" | "right")?,
 	--- Docked into the split tree on that side of `over`: it no longer floats.
 	docked: Dir?,
+}
+
+--- Window only: `split_resized` payload: the user moved a split (dragged or double-clicked a divider, a resize
+--- chord, or Even out splits); one event per split that changed. `cx.layout` calls (`set_ratio`, `even`,
+--- `resize`) don't fire it; a command a plugin runs through `cx:command` (Even out splits) does.
+export type SplitResizedEvent = {
+	--- The tab id.
+	tab: number,
+	--- The split's id, as `cx.session:layout` gives it.
+	split: number,
+	--- Its first side's share now, as `cx.session:layout` gives it.
+	ratio: number,
+}
+
+--- Window only: `zoom_changed` payload: a tab's focused block began or stopped filling the tab, whatever did it.
+export type ZoomChangedEvent = {
+	--- The tab id.
+	tab: number,
+	--- Zoomed now.
+	zoomed: boolean,
 }
 
 --- Window only: `session_ended` payload: a session went away (closed here or elsewhere, `tern kill session`, or
@@ -2317,6 +2348,22 @@ export type DocEdit = { find: string, replace: string, all: boolean? }
 	| { line: number, insert: string } | { heading: string, append: string }
 
 --- Desktop text/Markdown documents; paths resolve like file opens, relative to focused cwd.
+--- One-based lines and Unicode scalar columns, end exclusive. Columns are absent for unreadable targets.
+export type LspLocation = { path: string, line: number, col: number?, end_line: number, end_col: number? }
+--- The server's hover text and optional range, in the same coordinates as LspLocation.
+export type LspHover = { contents: string, kind: "markdown" | "plaintext", line: number?, col: number?, end_line: number?, end_col: number? }
+
+--- Desktop only. Requires the lsp grant. Absolute local paths and one-based lines and Unicode scalar columns.
+--- Positions use the text sent to the server, including unsaved edits. A timeout cancels the query.
+declare extern type LspCx with
+	--- Definition targets for the symbol at this position.
+	function definition(self, path: string, line: number, col: number): Awaitable<{LspLocation}>
+	--- References to this symbol, including its declaration by default.
+	function references(self, path: string, line: number, col: number, include_declaration: boolean?): Awaitable<{LspLocation}>
+	--- Hover documentation or nil when there is none.
+	function hover(self, path: string, line: number, col: number): Awaitable<LspHover?>
+end
+
 --- Async methods use the live buffer when open (undo/dirty/autosave), atomic disk writes otherwise.
 declare extern type DocsCx with
 	--- Opens a document and returns its pane; line is one-based; how defaults to default.
@@ -2570,6 +2617,8 @@ declare extern type LayoutCx with
 	function unpark(self, pane: number, reveal: Reveal?): (boolean, string?)
 	--- Gives the tab's tiled blocks equal shares.
 	function even(self, tab: number): ()
+	--- Sets split's ratio in tab, clamped as a dragged divider; false when the tab has no such split.
+	function set_ratio(self, tab: number, split: number, ratio: number): boolean
 	--- Names a tab; nil or blank restores its pane's label. Raises for an unknown tab.
 	function name_tab(self, tab: number, name: string?): ()
 	--- Sets a tab's color; nil clears it. Raises for an unknown tab.
@@ -2675,6 +2724,8 @@ declare extern type WindowCx with
 	whiteboard: WhiteboardCx
 	--- Desktop text/Markdown files and session-owned notes.
 	docs: DocsCx
+	--- Read-only language server queries (desktop only, requires the lsp grant).
+	lsp: LspCx
 	--- Desktop Markdown task boards, lanes and stable card references.
 	board: BoardCx
 	--- Browser automation; snapshot reads and ref-based actions return awaitables.
@@ -2996,6 +3047,16 @@ declare tern: {
 		--- Stores `value` under `name`, replacing any; nil deletes it.
 		set: (name: string, value: string?) -> Awaitable<nil>,
 	},
+	--- Window only: Tern's built-in host tools and workspace context, backed by the same registry Carly uses.
+	--- Requires approved `tools` capability in the manifest for read access and `tools.write` for mutating tools.
+	tools: {
+		--- Host tool definitions the plugin is currently authorized to call.
+		list: () -> { ToolDef },
+		--- Workspace context (time, window outline, focused block or `target` pane preview).
+		context: (target: number?) -> string,
+		--- Invokes host tool `name` with JSON-safe object `args`; settles with `{ text, error, images? }`.
+		call: (name: string, args: { [string]: any }?) -> Awaitable<ToolResult>,
+	},
 
 	--- Synchronous file access on this context's machine; relative paths resolve against the plugin dir, failures raise.
 	fs: {
@@ -3156,9 +3217,10 @@ declare tern: {
 	--- Both deliver `locale(ev: LocaleEvent)` when their locale changes; window handlers also receive `cx`.
 	--- Window: `window_start(cx: WindowCx)` and `(ev, cx: WindowCx)`
 	--- for `focus`, `pane_created`, `pane_closed` (PaneLifecycleEvent), `tab_created`, `tab_closed` (TabEvent), `command_started`, `command_finished`, `cwd`,
-	--- `title`, `agent_finished`, `agent_state` (AgentStateEvent), `float_moved` (FloatMovedEvent), `session_ended`
-	--- (SessionEndedEvent), `budget` (BudgetEvent), `canvas_action(ev: CanvasAction, cx) -> boolean?` (truthy
-	--- consumes the owner's click), `canvas_resized` (CanvasResized; every owner handler runs),
+	--- `title`, `agent_finished`, `agent_state` (AgentStateEvent), `float_moved` (FloatMovedEvent), `split_resized`
+	--- (SplitResizedEvent), `zoom_changed` (ZoomChangedEvent), `session_ended` (SessionEndedEvent), `budget`
+	--- (BudgetEvent), `canvas_action(ev: CanvasAction, cx) -> boolean?` (truthy consumes the owner's click),
+	--- `canvas_resized` (CanvasResized; every owner handler runs),
 	--- `widget_action(ev: WidgetActionEvent, cx) -> boolean?` (truthy takes the click; none toasts),
 	--- `annotation(ev: AnnotationEvent, cx) -> boolean?` (one of this plugin's `cx.session:annotate` notes clicked,
 	--- hovered or left; truthy stops the plugin's later handlers),
@@ -3242,12 +3304,14 @@ declare tern: {
 --- `tern.ui`'s window mounts: the plugin's `ui` bundle in a window slot or one of its own lens blocks, with no pane.
 export type UiMounts = {
 	--- Window only: mounts (or replaces) mount `id` (letters, digits, `_`, `-`). `slot` is `"sidebar.panel"`,
-	--- `"statusbar.widget"`, `"statusbar.popover"`, `"overlay.modal"`, `"context.menu"` or `"inline.lens"`; a lens mount
+	--- `"statusbar.widget"`, `"statusbar.popover"`, `"overlay.modal"`, `"overlay.panel"`, `"context.menu"` or `"inline.lens"`; a lens mount
 	--- names `pane` and the plugin's `lens` id and takes that pane's newest block of it. Switching tabs never
 	--- hides a window mount. `event` hears what the bundle sends (`ui.send` or a bound event without its own
 	--- handler) as the event table a pane's service gets; `closed` hears why it went without `unmount`:
 	--- `"dismissed"` (Escape, a press outside a popover or menu), `"detached"` (its lens block closed) or `"failed"`
 	--- (with the error). A reload drops every mount. Raises for a pane slot or an entry the package lacks.
+	--- The floating slots (popover, modal, menu) give a layer only: the entry's `styles` place and dress the mount.
+	--- `"overlay.panel"` floats over the stage, top-right by default, under dialogs; nothing dismisses it.
 	mount: (id: string, spec: UiMount) -> (),
 	--- Window only: hands mount `id`'s bundle a new model (its `update`); its nodes stay. Raises for an unknown id.
 	update: (id: string, model: any) -> (),
@@ -3259,10 +3323,32 @@ export type UiMounts = {
 export type UiMount = {
 	--- The `[ui.<name>]` entry to mount (`"main"` when absent).
 	ui: string?,
-	slot: "sidebar.panel" | "statusbar.widget" | "statusbar.popover" | "overlay.modal" | "context.menu" | "inline.lens",
+	slot: "sidebar.panel" | "statusbar.widget" | "statusbar.popover" | "overlay.modal" | "overlay.panel" | "context.menu" | "inline.lens",
 	model: any?,
 	pane: number?,
 	lens: string?,
 	event: ((ev: { key: string, ev: string, value: string, [string]: any }, cx: WindowCx) -> ())?,
 	closed: ((reason: "dismissed" | "detached" | "failed", error: string?, cx: WindowCx) -> ())?,
+}
+
+--- One host tool entry returned by `tern.tools.list()`.
+export type ToolDef = {
+	name: string,
+	label: string,
+	description: string,
+	parameters: { [string]: any },
+	access: "read" | "write" | "read_write",
+}
+
+--- One base64-encoded image returned in `ToolResult.images` (e.g. `canvas_shot`).
+export type ToolImage = {
+	mime: string,
+	data: string,
+}
+
+--- Result resolved by `tern.tools.call(name, args)`.
+export type ToolResult = {
+	text: string,
+	error: boolean,
+	images: { ToolImage }?,
 }

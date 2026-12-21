@@ -770,6 +770,61 @@ fn container_nested_breakpoints_settle_and_resize() {
 	assert_eq!(doc.nodes[child].style.computed.number(Property::Opacity), Some(1.));
 }
 
+/// Hiding and showing a query container re-matches its contents only when a
+/// breakpoint they observe changed meanwhile, and they go on observing it.
+#[test]
+fn hidden_container_keeps_its_answers_until_one_changes() {
+	const LEAVES: usize = 20;
+	for retention in [EAGER, DEFERRED] {
+		let mut doc = doc_with(
+			".pane { container: pane / inline-size } .off { display: none }
+			@container pane (width < calc(10 * var(--u))) { .leaf { opacity: .5 } }",
+		);
+		let body = doc.body();
+		let pane = el(&mut doc, body, Tag::Div, "pane");
+		doc.set_retention(pane, retention);
+		doc.set_style(pane, "width: 200px; --u: 10px");
+		let leaves: Vec<_> = (0..LEAVES)
+			.map(|_| el(&mut doc, pane, Tag::Div, "leaf"))
+			.collect();
+		let opacity = |doc: &mut Document| {
+			doc.update(doc.now);
+			let style = &doc.nodes[leaves[LEAVES - 1]].style.computed;
+			style.number(Property::Opacity).unwrap_or(1.)
+		};
+		// Hides the pane, restyles it as `style` meanwhile, shows it again;
+		// the opacity its contents show with and the elements restyled.
+		let blink = |doc: &mut Document, style: &str| {
+			let before = doc.flush_times.restyled;
+			doc.add_class(pane, "off");
+			doc.update(doc.now);
+			doc.set_style(pane, style);
+			doc.update(doc.now);
+			doc.remove_class(pane, "off");
+			(opacity(doc), (doc.flush_times.restyled - before) as usize)
+		};
+		assert_eq!(opacity(&mut doc), 1.);
+
+		let (shown, restyled) = blink(&mut doc, "width: 200px; --u: 10px");
+		assert_eq!(shown, 1.);
+		assert!(restyled < LEAVES, "{restyled} restyled, no breakpoint crossed");
+
+		assert_eq!(blink(&mut doc, "width: 80px; --u: 10px").0, 0.5, "narrowed while hidden");
+		let (shown, restyled) = blink(&mut doc, "width: 80px; --u: 10px");
+		assert_eq!(shown, 0.5);
+		assert!(restyled < LEAVES, "{restyled} restyled, a matched query still holds");
+
+		doc.set_style(pane, "width: 200px; --u: 10px");
+		assert_eq!(opacity(&mut doc), 1., "shown again, its size is still observed");
+		assert_eq!(blink(&mut doc, "width: 200px; --u: 30px").0, 0.5, "the bound moved while hidden");
+		assert_eq!(
+			blink(&mut doc, "width: 200px; --u: 30px; display: contents").0,
+			1.,
+			"shown without a box, it answers no query"
+		);
+	}
+}
+
 #[test]
 fn starting_style_restarts_on_ancestor_reveal() {
 	let mut doc = doc_with(
@@ -2156,6 +2211,34 @@ fn has_anchors_in_tern_sheets_are_keyed() {
 }
 
 #[test]
+fn first_has_sheet_tracks_matches_in_an_existing_tree() {
+	let mut doc = Document::new();
+	let body = doc.body();
+	let card = el(&mut doc, body, Tag::Div, "card");
+	let label = el(&mut doc, card, Tag::Span, "label");
+	let item = el(&mut doc, card, Tag::Span, "");
+	doc.add_classes(item, "item\tselected\u{2003}item");
+	restyle(&mut doc);
+	assert!(
+		doc.add_sheet(
+			"late.css",
+			".card:has(> .selected){margin-left:1px} .label:has(+ .item){margin-right:2px}",
+		)
+		.is_empty()
+	);
+	assert_eq!(px(&style(&mut doc, card), Property::MarginLeft), 1.0);
+	assert_eq!(px(&base(&doc, label), Property::MarginRight), 2.0);
+
+	// Neither class had a `:has()` observer when the nodes were inserted.
+	doc.remove_class(item, "selected");
+	assert_eq!(px(&style(&mut doc, card), Property::MarginLeft), 0.0);
+	doc.detach(item);
+	assert_eq!(px(&style(&mut doc, label), Property::MarginRight), 0.0);
+	doc.append(card, item);
+	assert_eq!(px(&style(&mut doc, label), Property::MarginRight), 2.0);
+}
+
+#[test]
 fn has_follows_changes_below_and_beside_its_anchor() {
 	let mut doc = doc_with(
 		".card:has(.on){margin-left:1px} .card:has(> .on) .title{margin-top:2px} li:has(+ \
@@ -2482,6 +2565,40 @@ fn a_has_flip_before_a_later_sibling_subject_restyles_those_subjects_alone() {
 	assert_eq!(top(&mut doc, rows[0]), 0.0, "no `.row` before the first");
 	doc.remove_class(rows[3], "sel");
 	assert_eq!(top(&mut doc, rows[2]), 0.0);
+}
+
+/// A replacement subtree can acquire its classes and sibling order before
+/// its first style walk, then lose a sibling after a demand read.
+#[test]
+fn remounted_rows_keep_sibling_and_ancestor_matches() {
+	let mut doc = doc_with(".flag + .badge{margin-top:2px} .active .badge{margin-left:4px}");
+	let body = doc.body();
+	let list = el(&mut doc, body, Tag::Div, "");
+	restyle(&mut doc);
+
+	for _ in 0..2 {
+		let row = doc.create(Tag::Div);
+		let flag = doc.create(Tag::Span);
+		doc.add_classes(flag, "lead\u{2003}flag");
+		doc.append(row, flag);
+		let badge = doc.create(Tag::Span);
+		doc.add_classes(badge, "badge");
+		doc.append(row, badge);
+		doc.append(list, row);
+		doc.resolve_pending_styles(badge);
+		assert_eq!(px(&doc.node(badge).style.computed, Property::MarginTop), 2.0);
+
+		doc.remove(flag);
+		let current = style(&mut doc, badge);
+		assert_eq!(px(&current, Property::MarginTop), 0.0);
+		assert_eq!(px(&current, Property::MarginLeft), 0.0);
+		doc.add_class(list, "active");
+		assert_eq!(px(&style(&mut doc, badge), Property::MarginLeft), 4.0);
+
+		doc.remove(row);
+		doc.remove_class(list, "active");
+		restyle(&mut doc);
+	}
 }
 
 #[test]
@@ -3347,6 +3464,39 @@ fn composite_inline_writes_compute_as_the_cascade_does() {
 		panic!("a transform list");
 	};
 	assert_eq!(list, Transform::translate(21.0, 2.0), "px times the zoom");
+}
+
+/// Inheriting a reset longhand and keeping a CSSOM snapshot both see
+/// the same results with a composite patch as with a full cascade.
+#[test]
+fn composite_patches_preserve_snapshots_and_explicit_inheritance() {
+	use crate::css::Transform;
+	let mut doc = doc_with(".child { opacity: inherit; transform: inherit }");
+	let body = doc.body();
+	let host = el(&mut doc, body, Tag::Div, "");
+	let child = el(&mut doc, host, Tag::Span, "child");
+	doc.append_text(host, "first");
+	doc.append_text(host, "second");
+	doc.style(host)
+		.set(Property::Opacity, 1.0)
+		.set(Property::Transform, Transform::translate(2.0, 3.0));
+	let first = style(&mut doc, host);
+	doc.style(host).set(Property::Opacity, 0.5);
+	let second = style(&mut doc, child);
+	assert_eq!(second.number(Property::Opacity), Some(0.5));
+	assert_eq!(first.number(Property::Opacity), Some(1.0));
+	doc.style(host)
+		.set(Property::Transform, Transform::translate(8.0, 9.0))
+		.set(Property::Opacity, 1.0);
+	let last = style(&mut doc, host);
+	for &node in doc.children(host) {
+		let current = &doc.node(node).style.computed;
+		assert_eq!(current.number(Property::Opacity), Some(1.0));
+		assert_eq!(current.get(Property::Transform), last.get(Property::Transform));
+	}
+	assert_ne!(first.get(Property::Transform), last.get(Property::Transform));
+	assert_eq!(first.get(Property::Transform), second.get(Property::Transform));
+	assert_eq!(second.number(Property::Opacity), Some(0.5));
 }
 
 /// A patch stands only for the writes it was made of: after the element's
@@ -4519,6 +4669,36 @@ fn later_identical_elements_share_kept_styles() {
 	restyle(&mut doc);
 	let later = el(&mut doc, line, Tag::Span, "wide");
 	assert_eq!(px(&style(&mut doc, later), Property::Width), 50.0, "not the old viewport's");
+}
+
+/// Enough distinct cascades to split the shared style buckets. Revisiting
+/// the same rules in reverse order must not alias styles or reuse lengths
+/// computed at the old viewport.
+#[test]
+fn crowded_shared_styles_follow_their_rules_and_viewport() {
+	use std::fmt::Write as _;
+
+	let mut css = String::new();
+	for i in 1..=80 {
+		write!(css, ".s{i}{{width:{i}px;height:10vw}}").unwrap();
+	}
+	let mut doc = doc_with(&css);
+	let body = doc.body();
+	for (width, reverse) in [(1000.0, false), (1000.0, true), (500.0, true)] {
+		doc.set_viewport(width, 800.0, 1.0);
+		let rows: Vec<_> = (1..=80)
+			.map(|i| {
+				let n = if reverse { 81 - i } else { i };
+				(el(&mut doc, body, Tag::Span, &format!("s{n}")), n)
+			})
+			.collect();
+		restyle(&mut doc);
+		for (row, n) in rows {
+			let style = base(&doc, row);
+			assert_eq!(px(&style, Property::Width), n as f32);
+			assert_eq!(px(&style, Property::Height), width / 10.0);
+		}
+	}
 }
 
 /// A sibling with inline style, or with a running animation, runs its own

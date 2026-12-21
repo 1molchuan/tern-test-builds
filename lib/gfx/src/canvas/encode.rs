@@ -266,15 +266,12 @@ impl Canvas {
 		self.stream.held = true;
 	}
 
-	/// Lets go of frame streams once no upload came for [`STREAM_IDLE_FRAMES`]:
-	/// the next upload makes them again. Releasing even first-sized streams
-	/// keeps idle panes and hidden fragments from pinning stream ring buffers
-	/// indefinitely.
-	pub(super) fn shrink_frame_data(&mut self) {
-		if self.stream.frame_data.is_some() {
-			self.stream.frame_data = None;
-			self.stream.held = false;
-		}
+	/// Lets go of frame streams and the atlas textures they bind after
+	/// [`STREAM_IDLE_FRAMES`] or under memory pressure. The next upload
+	/// makes them again; the retained pixels stay valid.
+	pub(crate) fn shrink_frame_data(&mut self) {
+		self.stream.frame_data = None;
+		self.stream.held = false;
 	}
 
 	/// The filter bindings of the frame streams: none before the first
@@ -720,8 +717,11 @@ impl Canvas {
 				pass.scissor([r[0] + bound.origin[0], r[1] + bound.origin[1], r[2], r[3]]);
 				bound.scissor = Some(r);
 			}
-			if bound.pipe != Some(d.pipe) {
-				pass.pipeline(raster.pipeline(d.pipe));
+			// A multi-pass pipe leaves its last pass bound, so its first binds
+			// again.
+			let (first, rest) = raster.passes(d.pipe);
+			if bound.pipe != Some(d.pipe) || !rest.is_empty() {
+				pass.pipeline(first);
 				bound.pipe = Some(d.pipe);
 			}
 			if bound.tex != Some(d.tex) {
@@ -730,6 +730,11 @@ impl Canvas {
 			}
 			*issued += 1;
 			pass.draw(0..4, d.range.clone());
+			for pipeline in rest {
+				pass.pipeline(pipeline);
+				*issued += 1;
+				pass.draw(0..4, d.range.clone());
+			}
 		}
 	}
 

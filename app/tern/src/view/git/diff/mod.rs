@@ -15,6 +15,8 @@
 //! - [`media`]: old / new sides of media changes in two linked media viewers
 //!   (pictures, 3D models, PDF, video, audio) and the text, too-large and
 //!   missing-LFS cards.
+//! - [`rendered`]: a Markdown file's change drawn as documents, its changed
+//!   blocks and words marked (Rendered Markdown), in place of the rows.
 //! - [`minimap`]: the change rail beside the rows, their scrollbar.
 //! - [`history`]: the file's commits (History mode).
 //! - [`phone`]: the page it is on the phone: one control row, a pinned hunk bar
@@ -37,6 +39,7 @@ pub mod media;
 mod minimap;
 mod model;
 mod phone;
+pub mod rendered;
 mod sheets;
 mod snippet;
 
@@ -104,21 +107,23 @@ impl Nodes {
 #[derive(Default)]
 pub struct Diff {
 	/// Mounted nodes.
-	n:       Nodes,
+	n:        Nodes,
 	/// Whether a file was open at the last sync (enter animation).
-	open:    bool,
+	open:     bool,
 	/// Row state.
-	body:    body::Body,
+	body:     body::Body,
 	/// History list state.
-	history: history::History,
+	history:  history::History,
 	/// Uploaded image previews.
-	media:   media::Media,
+	media:    media::Media,
+	/// A Markdown change drawn rendered.
+	rendered: rendered::Rendered,
 	/// What the minimap's marks stand for.
-	mini:    minimap::Mini,
+	mini:     minimap::Mini,
 	/// The unrounded text size (px) while a pinch is under way.
-	pinch:   Option<f32>,
+	pinch:    Option<f32>,
 	/// The comment being written (a review's).
-	draft:   Option<comments::Draft>,
+	draft:    Option<comments::Draft>,
 }
 
 /// A step of the diff text size (⌘+ / ⌘- / ⌘0).
@@ -442,11 +447,13 @@ pub fn file_counts(app: &mut Tern, id: u64) {
 }
 
 /// Applies what landed in the background: re-renders the rows of block
-/// `id` in view that gained highlighting spans, and answers the sibling
-/// files its media viewers asked of git.
+/// `id` in view that gained highlighting spans, draws its rendered Markdown
+/// diff once aligned, and answers the sibling files its media viewers asked
+/// of git.
 pub fn poll(app: &mut Tern, id: u64) {
 	if surface(app, id).is_some_and(|d| d.open) {
 		body::poll(app, id);
+		rendered::poll(app, id);
 	}
 	media::poll(app, id);
 }
@@ -561,6 +568,8 @@ pub fn open_search(app: &mut Tern, id: u64) {
 	if mode == OpenMode::File && editor::open_find(app, id) {
 		return;
 	}
+	// Find searches the rows: a rendered Markdown diff shows them while it
+	// is open, the setting left as it is.
 	super::with_repo(app, id, |repo, _| {
 		if mode == OpenMode::File {
 			repo.set_mode(OpenMode::Diff);

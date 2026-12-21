@@ -5985,6 +5985,9 @@ vi = "không có plugin {id} trong {value_2}"
 zh-Hans = "{value_2} 中没有插件 {id}"
 zh-Hant = "{value_2} 中沒有外掛 {id}"
 
+[cli.plugins_cli.no_scenarios]
+en = "no scenarios in {path}"
+
 [cli.plugins_cx_actions.unknown_action]
 en = "Unknown action `{id}`."
 ar = "الإجراء `{id}` غير معروف."
@@ -7965,6 +7968,18 @@ vi = "return cx.db:query({id}, 'SELECT a FROM t')"
 zh-Hans = "return cx.db:query({id}, 'SELECT a FROM t')"
 zh-Hant = "return cx.db:query({id}, 'SELECT a FROM t')"
 
+[cli.plugins_cx_lsp.not_granted]
+en = "lsp capability not granted"
+
+[cli.plugins_cx_lsp.absolute_path]
+en = "path must be an absolute path"
+
+[cli.plugins_cx_lsp.position]
+en = "line and col must be integers starting at 1"
+
+[cli.plugins_cx_lsp.timeout]
+en = "timeout: language server query timed out"
+
 [cli.plugins_cx_docs.line_is_one_based]
 en = "line is one-based"
 ar = "يبدأ ترقيم line من 1"
@@ -9269,6 +9284,9 @@ ur = "git ریپوزٹری لوڈ کرنے کا مقررہ وقت ختم ہو گ
 vi = "quá thời gian tải kho lưu trữ git"
 zh-Hans = "加载 Git 仓库超时"
 zh-Hant = "載入 Git 儲存庫逾時"
+
+[cli.plugins_cx_layout.cells_must_be_a_finite_number]
+en = "cells must be a finite number"
 
 [cli.plugins_cx_layout.could_not_start]
 en = "could not start {value_1}"
@@ -15074,6 +15092,9 @@ ur = "بائنڈنگ {n}"
 vi = "bind {n}"
 zh-Hans = "绑定 {n}"
 zh-Hant = "繫結 {n}"
+
+[cli.plugins_window.command_block]
+en = "block must name one of this plugin's blocks as \"{plugin}.<block>\", not {value}"
 
 [cli.plugins_window.command]
 en = "command {what}"

@@ -847,17 +847,24 @@ enum HeaderAction {
 }
 
 /// A divider being dragged.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Drag {
 	/// The grip that captured the pointer.
 	grip:    NodeId,
 	/// Split geometry when the press began.
 	divider: Divider,
+	/// The tab whose divider it is.
+	tab:     u64,
+	/// That tab's split ratios when the press began.
+	before:  Vec<(u64, f32)>,
+	/// The splits the drag's own moves changed (the dragged one and those
+	/// beneath that gave way) and the ratio its last move left each at: the
+	/// finish publishes and tells the plugins those still there, not what
+	/// another writer moved meanwhile.
+	moved:   Vec<(u64, f32)>,
 	/// The ratio the pointer moved it to since the last frame, which
 	/// [`tick`] takes.
 	to:      Option<f32>,
-	/// A live resize needs publishing on release.
-	changed: bool,
 }
 
 /// The mounted stage.
@@ -3740,11 +3747,12 @@ fn edges(doc: &mut Document, root: NodeId, at: Option<Rect>) {
 /// adjacent pane mounts and departing ghosts aren't part of this key scope.
 fn sync_dividers(app: &mut Tern, dividers: &[Divider], root: Option<&Node>) {
 	let stage = app.stage.root;
-	if let Some(drag) = &app.stage.drag
-		&& !dividers.iter().any(|d| d.split == drag.divider.split)
+	if let Some(drag) = app
+		.stage
+		.drag
+		.take_if(|drag| !dividers.iter().any(|d| d.split == drag.divider.split))
 	{
-		app.stage.drag = None;
-		app.ui.remove_class(stage, "sizing");
+		drag_finish(app, drag);
 	}
 	let grips = dividers
 		.iter()
@@ -3805,7 +3813,12 @@ impl RetainedComponent for Grip {
 				on:pointercancel={|doc, ev| release_grip(doc, ev)}
 				on:lostpointercapture={|doc, ev| release_grip(doc, ev)}
 				on:dblclick={move |doc, _| super::defer_tracked(doc, move |app| {
-					if move_split(app, split, 0.5) {
+					let floor = floor(app);
+					if app.session.by_hand(|s| {
+						if let Some(id) = s.tab().map(|t| t.id) {
+							s.set_tab_ratio(id, split, 0.5, floor);
+						}
+					}) {
 						app.edited();
 					}
 				})}/>
@@ -3888,24 +3901,45 @@ pub fn cell(app: &Tern) -> Option<Size> {
 	measured(app).map(Cell::size)
 }
 
+/// One terminal cell in fractions of the stage's width and height at its
+/// last layout, the tab's units: pane `pane`'s measured cell, else the
+/// measured [`cell`], else one guessed from the font size; an 80 by 24 cell
+/// tab before the stage was laid out. Steady between frames, however the
+/// panes' grids lag behind the layout.
+pub fn cell_share(app: &Tern, pane: u64) -> Size {
+	let stage = app.ui.box_size(app.stage.root);
+	if stage.w <= 0.0 || stage.h <= 0.0 {
+		return Size::new(1.0 / 80.0, 1.0 / 24.0);
+	}
+	let cell = app
+		.stage
+		.grid(&app.ui, pane)
+		.and_then(Grid::cell)
+		.map(Cell::size)
+		.or_else(|| cell(app))
+		.unwrap_or_else(|| super::replica::metrics(&app.session));
+	Size::new(cell.w / stage.w, cell.h / stage.h)
+}
+
 /// Start from the split geometry displayed when the pointer took the grip.
 fn drag_start(app: &mut Tern, current: NodeId) {
 	let Some(d) = app.ui.component_state::<Grip>(current).copied() else {
 		return;
 	};
 	// During a lagged tab switch the old tab can still be on screen.
-	if app
+	let Some(tab) = app
 		.session
 		.tab()
-		.and_then(|tab| tab.root.ratio(d.split))
-		.is_none()
-	{
+		.filter(|tab| tab.root.ratio(d.split).is_some())
+	else {
 		return;
-	}
+	};
+	let (tab, before) = (tab.id, tab.root.ratios());
 	app.ui.add_class(current, "dragging");
 	// `.sizing`: the panes' grid sizes show while it drags (stage.css).
 	app.ui.add_class(app.stage.root, "sizing");
-	app.stage.drag = Some(Drag { grip: current, divider: d, to: None, changed: false });
+	app.stage.drag =
+		Some(Drag { grip: current, divider: d, tab, before, moved: Vec::new(), to: None });
 }
 
 /// Follows the pointer with the dragged divider: notes the ratio for the
@@ -3928,29 +3962,41 @@ fn drag_move(app: &mut Tern, current: NodeId, x: f32, y: f32) {
 
 /// A pointer past the pane floor can keep moving while the split stands still.
 fn move_split(app: &mut Tern, split: u64, ratio: f32) -> bool {
-	let Some(before) = app.session.tab().and_then(|tab| tab.root.ratio(split)) else {
+	let Some((tab, before)) = app
+		.session
+		.tab()
+		.and_then(|tab| Some((tab.id, tab.root.ratio(split)?)))
+	else {
 		return false;
 	};
 	if before == ratio {
 		return false;
 	}
-	app.session.set_ratio(split, ratio, floor(app));
+	let floor = floor(app);
+	app.session.set_tab_ratio(tab, split, ratio, floor);
 	app.session.tab().and_then(|tab| tab.root.ratio(split)) != Some(before)
 }
 
 /// Moves the dragged divider to the ratio its pointer last asked for.
 fn drag_apply(app: &mut Tern) {
-	let Some((split, ratio)) = app
+	let Some((tab, split, ratio)) = app
 		.stage
 		.drag
 		.as_mut()
-		.and_then(|d| Some((d.divider.split, d.to.take()?)))
+		.and_then(|d| Some((d.tab, d.divider.split, d.to.take()?)))
 	else {
 		return;
 	};
+	let before = app.session.split_ratios(tab);
 	if move_split(app, split, ratio) {
+		let after = app.session.split_ratios(tab);
 		if let Some(drag) = &mut app.stage.drag {
-			drag.changed = true;
+			for (id, ratio) in after {
+				if before.iter().any(|&(was, old)| was == id && old != ratio) {
+					drag.moved.retain(|&(was, _)| was != id);
+					drag.moved.push((id, ratio));
+				}
+			}
 		}
 		app.render_screens();
 	}
@@ -3959,17 +4005,27 @@ fn drag_apply(app: &mut Tern) {
 /// Ends a divider drag (released or canceled) where the pointer last took
 /// it.
 fn drag_end(app: &mut Tern, current: NodeId) {
-	if app.stage.drag.is_none_or(|d| d.grip != current) {
+	if app.stage.drag.as_ref().is_none_or(|d| d.grip != current) {
 		return;
 	}
 	// Still dragging: the last move lands without the arrangement's motion.
 	drag_apply(app);
 	if let Some(drag) = app.stage.drag.take() {
-		app.ui.remove_class(current, "dragging");
-		app.ui.remove_class(app.stage.root, "sizing");
-		if drag.changed {
-			app.edited();
-		}
+		drag_finish(app, drag);
+	}
+}
+
+/// Finishes divider drag `drag`, let go of or its grip gone (a tab switch,
+/// a zoom): publishes and tells the plugins the splits it moved.
+fn drag_finish(app: &mut Tern, drag: Drag) {
+	app.ui.remove_class(drag.grip, "dragging");
+	app.ui.remove_class(app.stage.root, "sizing");
+	let Drag { tab, mut before, moved, .. } = drag;
+	let now = app.session.split_ratios(tab);
+	// A split another writer set after the drag's last move is theirs.
+	before.retain(|(id, _)| moved.iter().any(|m| m.0 == *id && now.contains(m)));
+	if app.session.tell_resized(tab, &before) {
+		app.edited();
 	}
 }
 
@@ -4464,10 +4520,15 @@ pub fn return_focus(app: &mut Tern, prev: Option<NodeId>) {
 	}
 }
 
-/// Gives the focused pane's grid keyboard focus unless an overlay or
-/// another text field holds it.
-pub fn focus_grid(app: &mut Tern) {
+/// Whether an overlay over the panes (the palette, a menu, the find bar, an
+/// open popover) needs the keyboard to stay in the overlay.
+///
+/// # Arguments
+///
+/// * `app` - The window to check.
+pub(super) fn overlay_holds_keys(app: &Tern) -> bool {
 	if super::account::is_shown(app)
+		|| super::widgets::editing(app)
 		|| palette::is_open(app)
 		|| super::search::is_open(app)
 		|| menus::is_open(app)
@@ -4483,11 +4544,10 @@ pub fn focus_grid(app: &mut Tern) {
 		|| super::hud::is_open(app)
 		|| super::hosts::popover_open(app)
 		|| super::prefs::has_focus(app)
-		|| super::files::has_focus(app)
 		|| super::phone_sheet::is_open(app)
 		|| super::term_run::holds_keys(app)
 	{
-		return;
+		return true;
 	}
 	if super::carly::is_open(app)
 		&& app
@@ -4495,15 +4555,19 @@ pub fn focus_grid(app: &mut Tern) {
 			.focused()
 			.is_some_and(|f| app.ui.closest(f, "#carly").is_some())
 	{
-		return;
+		return true;
 	}
 	// A popover a control opened under `<body>` (a select's options, a
 	// color picker) keeps the keys: taking them closes it.
-	if app
-		.ui
+	app.ui
 		.focused()
 		.is_some_and(|f| app.ui.closest(f, ".pop").is_some())
-	{
+}
+
+/// Gives the focused pane's grid keyboard focus unless an overlay or
+/// another text field holds it.
+pub fn focus_grid(app: &mut Tern) {
+	if overlay_holds_keys(app) || super::files::has_focus(app) {
 		return;
 	}
 	// A touch client's keyboard is the user's to raise: its panes take
@@ -4589,7 +4653,12 @@ pub fn focus_grid(app: &mut Tern) {
 				grid.focus(doc);
 			}
 		});
-	} else if ui.focused().is_some_and(|f| ui.has_class(f, "tv-input")) {
+	} else if ui.focused().is_some_and(|f| {
+		// A click in a browser page focuses its block, not an element: one
+		// left in another block would take the keys back when a dialog
+		// over the page closes.
+		ui.has_class(f, "tv-input") || ui.closest(f, ".tn-pane").is_some_and(|p| Some(p) != mine)
+	}) {
 		ui.blur();
 	}
 }

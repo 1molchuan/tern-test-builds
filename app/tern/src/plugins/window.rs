@@ -39,13 +39,15 @@ use tern_plugins::{
 
 use super::{
 	Command, Decision, EditorHover, Event, FilesButton, FilesInput, Formatters, LinkRequest,
-	OpenRequest, PaneInput, Segment, StatusSource, TabInput, WidgetDecl, WinInput, cx, ops::lua_id,
+	OpenRequest, PaneInput, PluginKeys, Segment, StatusSource, TabInput, WidgetDecl, WinInput, cx,
+	ops::lua_id,
 };
 use crate::{session::Toast, view::Tern};
 
 pub mod carly;
 mod mounts;
 mod secrets;
+mod tools;
 
 /// The budget of a chrome formatter or an `available` check.
 const FORMATTER: Duration = Duration::from_millis(4);
@@ -54,7 +56,7 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 24] = [
+const EVENTS: [&str; 26] = [
 	"window_start",
 	"locale",
 	"canvas_action",
@@ -76,6 +78,8 @@ const EVENTS: [&str; 24] = [
 	"title",
 	"agent_finished",
 	"float_moved",
+	"split_resized",
+	"zoom_changed",
 	"session_ended",
 	"process_exit",
 	"unload",
@@ -152,10 +156,10 @@ impl Registry {
 /// What every plugin registered, gathered in plugin order.
 #[derive(Default)]
 struct Contributions {
-	/// The keymap's plugin layer: chord, action name.
-	binds:         Vec<(String, String)>,
-	/// The plugins' palette rows.
-	commands:      Vec<Command>,
+	/// Shortcuts and command scopes (shared with [`with`]'s placeholder).
+	keys:          Rc<PluginKeys>,
+	/// The plugins' palette rows (shared with [`with`]'s placeholder).
+	commands:      Rc<[Command]>,
 	/// The plugins' Files pane header buttons.
 	files:         Vec<FilesButton>,
 	/// Which chrome formatters exist.
@@ -296,6 +300,8 @@ struct Handlers {
 struct Def {
 	/// Its id within the plugin.
 	id:          String,
+	/// The block kind this command requires, if any.
+	block:       Option<String>,
 	/// Its label.
 	title:       String,
 	/// The hint in Settings › Keyboard.
@@ -349,9 +355,14 @@ impl Window {
 		self.registry.version
 	}
 
-	/// The keymap's plugin layer: chord, action name.
-	pub fn binds(&self) -> &[(String, String)] {
-		&self.contrib.binds
+	/// Shortcuts and command scopes for the keymap.
+	pub fn keys(&self) -> &PluginKeys {
+		&self.contrib.keys
+	}
+
+	/// The block kind `action` requires, if any.
+	pub fn scope(&self, action: &str) -> Option<&str> {
+		self.keys().scopes.get(action).map(String::as_str)
 	}
 
 	/// The plugins' palette rows (before their `available` checks).
@@ -608,19 +619,24 @@ impl Window {
 	/// drops the formatters' caches.
 	fn rebuild(&mut self) {
 		self.contrib = Contributions::default();
+		let (mut keys, mut commands) = (PluginKeys::default(), Vec::new());
 		for p in &self.registry.plugins {
 			let mut h = p.handlers.borrow_mut();
 			h.changed = false;
 			let name = self.registry.plugin_name(p);
 			let id = p.vm.id();
-			self
-				.contrib
-				.binds
-				.extend(h.binds.iter().map(|b| (b.chord.clone(), b.action.clone())));
-			self
-				.contrib
-				.commands
-				.extend(h.commands.iter().map(|d| d.command(id, name)));
+			for bind in &h.binds {
+				keys.actions.insert(bind.action.clone());
+				keys.binds.push((bind.chord.clone(), bind.action.clone()));
+			}
+			for def in &h.commands {
+				let command = def.command(id, name);
+				keys.actions.insert(command.action.clone());
+				if let Some(block) = &command.block {
+					keys.scopes.insert(command.action.clone(), block.clone());
+				}
+				commands.push(command);
+			}
 			self
 				.contrib
 				.files
@@ -652,6 +668,8 @@ impl Window {
 				}
 			}
 		}
+		self.contrib.keys = Rc::new(keys);
+		self.contrib.commands = commands.into();
 		self.registry.version += 1;
 		self.chrome.forget();
 	}
@@ -672,6 +690,8 @@ impl Def {
 	fn command(&self, plugin: &str, name: &str) -> Command {
 		Command {
 			action:      format!("plugin.{plugin}.{}", self.id),
+			block:       self.block.clone(),
+			conditional: self.available.is_some(),
 			title:       self.title.clone(),
 			description: self.description.clone(),
 			icon:        self.icon.clone(),
@@ -706,8 +726,8 @@ impl WindowPlugin {
 			data: package.data_dir(paths),
 			wake: wake.clone(),
 			// Real time in a window; a headless session's virtual time, so
-			// its `wait` fires them ([`poll`] turns their deadlines into
-			// delays for `Tern::wake_for_plugins`).
+			// its `wait` fires them ([`poll`] and [`wake_for_timers`] turn
+			// their deadlines into delays for `Tern::wake_for_plugins`).
 			clock,
 		})?;
 		vm.join(children);
@@ -752,6 +772,7 @@ fn install(
 ) -> mlua::Result<()> {
 	carly::install(vm, handlers)?;
 	secrets::install(vm)?;
+	tools::install(vm)?;
 	let lua = vm.lua();
 	let tern = vm.api();
 	let plugin = vm.id().to_owned();
@@ -771,8 +792,21 @@ fn install(
 				.get::<Option<String>>("icon")?
 				.and_then(|i| tern_plugins::vm::Vm::icon(lua, &i))
 				.unwrap_or_else(|| "puzzle".to_owned());
+			let block = def.get::<Option<String>>("block")?;
+			if let Some(b) = &block
+				&& !b
+					.strip_prefix(&format!("{id}."))
+					.is_some_and(tern_plugins::catalog::valid_id)
+			{
+				return Err(mlua::Error::runtime(stencil_i18n::tr!(
+					"cli.plugins_window.command_block",
+					plugin = id.as_str(),
+					value = b.as_str(),
+				)));
+			}
 			let keys = def.get::<Option<Vec<String>>>("keys")?.unwrap_or_default();
 			let row = Def {
+				block,
 				title: def.get("title")?,
 				description: def.get("description")?,
 				icon,
@@ -783,17 +817,22 @@ fn install(
 			};
 			let action = format!("plugin.{id}.{}", row.id);
 			let mut h = h.borrow_mut();
-			match h.commands.iter_mut().find(|d| d.id == row.id) {
-				Some(old) => *old = row,
-				None => h.commands.push(row),
-			}
+			let changed_scope = if let Some(old) = h.commands.iter_mut().find(|d| d.id == row.id) {
+				let changed = old.block != row.block;
+				*old = row;
+				changed
+			} else {
+				h.commands.push(row);
+				false
+			};
 			let owned = |b: &Binding| b.command && b.action == action;
-			if !h
-				.binds
-				.iter()
-				.filter(|b| owned(b))
-				.map(|b| &b.chord)
-				.eq(&keys)
+			if changed_scope
+				|| !h
+					.binds
+					.iter()
+					.filter(|b| owned(b))
+					.map(|b| &b.chord)
+					.eq(&keys)
 			{
 				h.binds.retain(|b| !owned(b));
 				h.binds.extend(keys.into_iter().map(|chord| Binding {
@@ -1227,6 +1266,15 @@ fn event_table(lua: &Lua, event: &Event) -> mlua::Result<Table> {
 			t.set("stashed", stashed.map(super::ops::layout::side_name))?;
 			t.set("docked", docked.map(super::ops::layout::dir_name))?;
 		},
+		Event::SplitResized { tab, split, ratio } => {
+			t.set("tab", lua_id(*tab))?;
+			t.set("split", lua_id(*split))?;
+			t.set("ratio", f64::from(*ratio))?;
+		},
+		Event::ZoomChanged { tab, zoomed } => {
+			t.set("tab", lua_id(*tab))?;
+			t.set("zoomed", *zoomed)?;
+		},
 		Event::SessionEnded { session, name, shown } => {
 			t.set("session", lua_id(*session))?;
 			t.set("name", name.as_str())?;
@@ -1298,7 +1346,9 @@ fn unload(p: &WindowPlugin, app: &mut Tern) {
 	for func in &handlers(p, "unload") {
 		invoke(p, app, "unload", CALL, func, |_| Ok(MultiValue::new()), |_| Ok(()));
 	}
-	cx::cap::cancel(app, p.vm.lua());
+	// Its capability subscriptions, exports it awaits and held tool waits go
+	// with it, so none keeps its VM alive.
+	super::pending::cancel(app, p.vm.lua());
 	super::notes::forget(app, p.vm.id());
 }
 
@@ -1373,10 +1423,24 @@ fn agent_states(app: &mut Tern, events: &mut Vec<Event>) {
 /// plugins), then puts it back: installs the sheets and reads the
 /// registrations the call made, runs a reload asked meanwhile, and (with
 /// `render`) re-renders when the call changed the session or queued
-/// toasts.
+/// toasts. Code run outside [`poll`] has none after it, so a timer it armed
+/// gets its poll scheduled here ([`wake_for_timers`]).
 fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) -> R) -> R {
+	let out = with_inner(app, render, f);
+	wake_for_timers(app);
+	out
+}
+
+/// [`with`] without scheduling the poll for the plugins' timers: [`poll`]
+/// reads their deadlines itself at its end, so its own entry skips the
+/// second scan.
+fn with_inner<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) -> R) -> R {
 	let mut window = std::mem::take(&mut app.plugins);
 	app.plugins.host.out = true;
+	// What they registered stays readable (`actions` lists and resolves
+	// them); running one waits for the call to return ([`run_action`]).
+	app.plugins.contrib.keys = Rc::clone(&window.contrib.keys);
+	app.plugins.contrib.commands = Rc::clone(&window.contrib.commands);
 	let (version, toasts) = (app.session.version, app.session.out.toasts_queued());
 	let out = f(&mut window, app);
 	let inner = std::mem::replace(&mut app.plugins, window);
@@ -1400,6 +1464,37 @@ fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) 
 		crate::view::tabbar::sync(app);
 	}
 	out
+}
+
+/// When the plugins' earliest timer or pause end is due, as a real instant:
+/// a manual clock (headless) is virtual, so the wait is as many real
+/// milliseconds as it has left.
+fn timers_deadline(window: &Window, real: Instant) -> Option<Instant> {
+	window
+		.registry
+		.plugins
+		.iter()
+		.flat_map(|p| {
+			let timer = p.vm.next_deadline().map(|at| {
+				let clock = p.vm.clock();
+				if clock.is_manual() {
+					real + at.saturating_duration_since(clock.now())
+				} else {
+					at
+				}
+			});
+			timer.into_iter().chain(p.vm.pause_end())
+		})
+		.min()
+}
+
+/// Schedules the window's poll for the plugins' earliest timer, for code
+/// that ran outside [`poll`]; a poll already scheduled for then or earlier
+/// stays the only one ([`Tern::wake_for_plugins`]).
+fn wake_for_timers(app: &mut Tern) {
+	if let Some(due) = timers_deadline(&app.plugins, Instant::now()) {
+		app.wake_for_plugins(due);
+	}
 }
 
 /// Installs the sheets plugins added with `tern.css` and, when they
@@ -1534,6 +1629,7 @@ pub fn reload(app: &mut Tern) {
 	if settled {
 		window_start(app);
 	}
+	wake_for_timers(app);
 	app.render();
 }
 
@@ -1715,6 +1811,7 @@ pub fn reload_one(app: &mut Tern, id: &str) {
 	app.plugins = window;
 	settle(app);
 	crate::view::keys::apply(app);
+	wake_for_timers(app);
 	app.render();
 }
 
@@ -1730,13 +1827,41 @@ pub fn ask_carly(app: &mut Tern, text: String) {
 	app.plugins.host.carly_asks.push(text);
 }
 
-/// Runs plugin action `name`: `plugin.<plugin>.<id>` (a `tern.command`)
-/// or `plugin.<plugin>.bind.<n>` (a function bind). False when no loaded
-/// plugin has it. Called from a plugin handler (the runtime is out), it
-/// queues the action until the handler returns and answers true.
+/// The focused plugin block, unless its text field owns the keys.
+pub fn focused_block(app: &Tern) -> Option<&str> {
+	let pane = app.session.focused()?;
+	let block = pane.plugin.as_ref()?;
+	let root = app.stage.pane_root(pane.id)?;
+	if app.ui.closest(app.ui.focused()?, ".tn-pane") != Some(root)
+		|| crate::view::files::has_focus(app)
+		|| app
+			.stage
+			.grid_handle(pane.id)
+			.and_then(|h| h.get(&app.ui))
+			.is_some_and(|g| g.at_surface_field())
+	{
+		return None;
+	}
+	Some(&block.kind)
+}
+
+/// Runs a plugin command or function bind. False when missing or out of scope.
+///
+/// Inside a plugin handler, checks scope before queuing the action and
+/// again when the queue drains.
 pub fn run_action(app: &mut Tern, name: &str) -> bool {
 	if app.plugins.host.out {
 		if name.starts_with("plugin.") {
+			if let Some(block) = app
+				.plugins
+				.commands()
+				.iter()
+				.find(|c| c.action == name)
+				.and_then(|c| c.block.as_deref())
+				&& focused_block(app) != Some(block)
+			{
+				return false;
+			}
 			app.plugins.host.actions.push(name.to_owned());
 			return true;
 		}
@@ -1748,6 +1873,11 @@ pub fn run_action(app: &mut Tern, name: &str) -> bool {
 	else {
 		return false;
 	};
+	if let Some(block) = app.plugins.scope(name)
+		&& focused_block(app) != Some(block)
+	{
+		return false;
+	}
 	with(app, true, |w, app| {
 		let Some(p) = w.registry.plugins.iter().find(|p| p.vm.id() == plugin) else {
 			return false;
@@ -2169,9 +2299,19 @@ fn route(
 
 /// The plugins' palette rows whose `available` check passes now (4 ms
 /// each; a failing check hides its row).
-pub fn palette_commands(app: &mut Tern) -> Vec<Command> {
+pub fn palette_commands(app: &mut Tern, block: Option<&str>) -> Vec<Command> {
 	if app.plugins.contrib.commands.is_empty() {
 		return Vec::new();
+	}
+	if app.plugins.host.out {
+		// An available hook can itself ask for the action list.
+		return app
+			.plugins
+			.commands()
+			.iter()
+			.filter(|c| !c.conditional && c.block.as_deref().is_none_or(|b| Some(b) == block))
+			.cloned()
+			.collect();
 	}
 	with(app, false, |w, app| {
 		let mut rows = Vec::new();
@@ -2182,6 +2322,7 @@ pub fn palette_commands(app: &mut Tern) -> Vec<Command> {
 				.borrow()
 				.commands
 				.iter()
+				.filter(|d| d.block.as_deref().is_none_or(|b| Some(b) == block))
 				.map(|d| (d.command(p.vm.id(), name), d.available.clone()))
 				.collect();
 			for (row, available) in defs {
@@ -2567,7 +2708,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 		queue_events(&mut app.plugins, events, at);
 	}
 	let more = !app.plugins.registry.plugins.is_empty()
-		&& with(app, true, |w, app| {
+		&& with_inner(app, true, |w, app| {
 			let unheard = deliver_events(w, app);
 			let more = run_ready(&mut w.registry, app);
 			for p in &w.registry.plugins {
@@ -2589,22 +2730,8 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 	if more {
 		return Some(real);
 	}
-	let deadline = app
-		.plugins
-		.registry
-		.plugins
-		.iter()
-		.flat_map(|p| {
-			let timer = p.vm.next_deadline().map(|at| {
-				let clock = p.vm.clock();
-				if clock.is_manual() {
-					real + at.saturating_duration_since(clock.now())
-				} else {
-					at
-				}
-			});
-			timer.into_iter().chain(p.vm.pause_end())
-		})
+	let deadline = timers_deadline(&app.plugins, real)
+		.into_iter()
 		.chain(app.plugins.agents.due)
 		.min();
 	#[cfg(hosts)]

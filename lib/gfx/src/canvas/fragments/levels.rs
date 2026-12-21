@@ -166,10 +166,14 @@ impl Fragments {
 		// own canvas's scale.
 		let max = sh.max_dim as f32;
 		let want = |wanted: &mut HashMap<FragmentId, (f32, Seen)>,
-		            crate::plan::VisibleFragment { id, size, scale, visible }| {
-			let (w, seen) = wanted.entry(id).or_default();
-			*w = w.max(scale);
-			seen.add(visible, size);
+		            f: crate::plan::VisibleFragment| {
+			let (w, seen) = wanted.entry(f.id).or_default();
+			*w = w.max(f.scale);
+			seen.add(f.visible, f.size);
+			#[cfg(windows)]
+			{
+				seen.resampled |= !f.lcd;
+			}
 		};
 		// Whether the present pass draws the scene's top-level fragments: its
 		// commands from the first reference on then only clip and reference.
@@ -210,6 +214,8 @@ impl Fragments {
 						size: frag.size,
 						scale,
 						visible,
+						#[cfg(windows)]
+						lcd: true,
 					});
 				}
 			} else {
@@ -279,6 +285,8 @@ impl Fragments {
 							return;
 						}
 						clash |= composed && hoists.contains(&f.id);
+						#[cfg(windows)]
+						let f = crate::plan::VisibleFragment { lcd: f.lcd && window.lcd, ..f };
 						want(wanted, f);
 						if kid_seen.insert(f.id) {
 							kid_ids.push(f.id);
