@@ -622,11 +622,13 @@ impl Window {
 			let name = self.registry.plugin_name(p);
 			let id = p.vm.id();
 			let keys = &mut self.contrib.keys;
-			keys
-				.binds
-				.extend(h.binds.iter().map(|b| (b.chord.clone(), b.action.clone())));
+			for bind in &h.binds {
+				keys.actions.insert(bind.action.clone());
+				keys.binds.push((bind.chord.clone(), bind.action.clone()));
+			}
 			for def in &h.commands {
 				let command = def.command(id, name);
+				keys.actions.insert(command.action.clone());
 				if let Some(block) = &command.block {
 					keys.scopes.insert(command.action.clone(), block.clone());
 				}
@@ -1812,7 +1814,9 @@ pub fn ask_carly(app: &mut Tern, text: String) {
 pub fn focused_block(app: &Tern) -> Option<&str> {
 	let pane = app.session.focused()?;
 	let block = pane.plugin.as_ref()?;
-	if crate::view::files::has_focus(app)
+	let root = app.stage.pane_root(pane.id)?;
+	if app.ui.closest(app.ui.focused()?, ".tn-pane") != Some(root)
+		|| crate::view::files::has_focus(app)
 		|| app
 			.stage
 			.grid_handle(pane.id)
@@ -1826,11 +1830,21 @@ pub fn focused_block(app: &Tern) -> Option<&str> {
 
 /// Runs a plugin command or function bind. False when missing or out of scope.
 ///
-/// Inside a plugin handler, queues the action until the handler returns
-/// and answers true. Scope is checked when the queue drains.
+/// Inside a plugin handler, checks scope before queuing the action and
+/// again when the queue drains.
 pub fn run_action(app: &mut Tern, name: &str) -> bool {
 	if app.plugins.host.out {
 		if name.starts_with("plugin.") {
+			if let Some(block) = app
+				.plugins
+				.commands()
+				.iter()
+				.find(|c| c.action == name)
+				.and_then(|c| c.block.as_deref())
+				&& focused_block(app) != Some(block)
+			{
+				return false;
+			}
 			app.plugins.host.actions.push(name.to_owned());
 			return true;
 		}

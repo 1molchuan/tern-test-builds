@@ -1040,7 +1040,7 @@ impl Keymap {
 			}
 		}
 		if !keybinds.is_empty() {
-			let user = user_layer(keyboard, keybinds, &mut errors);
+			let user = user_layer(&map, plugin, keybinds, &mut errors);
 			let (scoped, plain): (Layer, Layer) = user.into_iter().partition(|(keys, actions)| {
 				keys.len() == 1
 					&& !actions.is_empty()
@@ -1173,14 +1173,16 @@ impl Keymap {
 		}
 		if under == Under::Front {
 			layer.retain_mut(|(keys, actions)| {
-				let Some(&i) = self.index.get(keys) else {
-					return true;
-				};
-				let below = &mut self.binds[i].1;
-				below.retain(|a| !actions.contains(a));
-				actions.append(below);
-				std::mem::swap(actions, below);
-				false
+				// A press may try a physical key before its character.
+				let mut matched = false;
+				for (other, below) in &mut self.binds {
+					if other.len() == keys.len() && takes(keys, false, other) {
+						below.retain(|a| !actions.contains(a));
+						below.splice(..0, actions.iter().cloned());
+						matched = true;
+					}
+				}
+				!matched
 			});
 			if layer.is_empty() {
 				return;
@@ -1255,6 +1257,16 @@ impl Keymap {
 	/// the next key.
 	pub fn starts(&self, keys: &[Shortcut]) -> bool {
 		self.prefixes.contains(keys)
+	}
+
+	/// A scoped shortcut must leave every sequence intact, including
+	/// prefixes on a physical key that also matches its character.
+	pub(super) fn scoped_chord(&self, keys: &[Shortcut]) -> bool {
+		keys.len() == 1
+			&& !self
+				.prefixes
+				.iter()
+				.any(|prefix| takes(keys, false, prefix))
 	}
 
 	/// Every bound key with its actions, in display order.
@@ -1444,7 +1456,7 @@ fn scoped_layer(keyboard: Keyboard, map: &Keymap, plugin: &PluginKeys) -> Layer 
 			);
 			return None;
 		}
-		if map.starts(&keys) {
+		if !map.scoped_chord(&keys) {
 			tracing::warn!(
 				keys = spelled,
 				action = name,
@@ -1484,26 +1496,46 @@ fn plugin_layer(keyboard: Keyboard, preset: &Keymap, plugin: &PluginKeys) -> Lay
 	layer(rows)
 }
 
+fn remove_scoped(
+	plugin: &PluginKeys,
+	keys: &[Shortcut],
+	actions: &mut Vec<Action>,
+	errors: &mut Vec<String>,
+) {
+	actions.retain(|action| {
+		if !scoped_action(plugin, action) {
+			return true;
+		}
+		errors.push(tr!(
+			"stage.keymap.scoped_needs_one_chord",
+			spelled = spelled(keys).as_str(),
+			name = action.to_string().as_str(),
+		));
+		false
+	});
+}
+
 /// `keybinds` as a layer, with a message in `errors` for each entry or
 /// action left out: keys or names that do not parse, editor chords on a
 /// sequence (the views run them, a press at a time), and a chord bound
 /// beside sequences it starts.
 fn user_layer(
-	keyboard: Keyboard,
+	map: &Keymap,
+	plugin: &PluginKeys,
 	keybinds: &BTreeMap<String, Binding>,
 	errors: &mut Vec<String>,
 ) -> Layer {
 	let mut layer = Layer::new();
 	let mut names: Vec<&str> = Vec::new();
 	for (spelled, binding) in keybinds {
-		let keys = match keybind_keys(keyboard, spelled) {
+		let keys = match keybind_keys(map.keyboard, spelled) {
 			Ok(keys) => keys,
 			Err(err) => {
 				errors.push(format!("`{spelled}`: {err}"));
 				continue;
 			},
 		};
-		let actions = binding
+		let mut actions: Vec<Action> = binding
 			.actions()
 			.iter()
 			.filter(|name| name.as_str() != "unbind")
@@ -1523,21 +1555,43 @@ fn user_layer(
 				Some(action)
 			})
 			.collect();
+		// An absent plugin must not take a key or suppress a shorter
+		// binding as the prefix of an unavailable sequence.
+		if !actions.is_empty()
+			&& actions
+				.iter()
+				.all(|a| matches!(a, Action::Plugin(name) if !plugin.actions.contains(name.as_ref())))
+		{
+			continue;
+		}
+		if actions.iter().any(|a| scoped_action(plugin, a)) && !map.scoped_chord(&keys) {
+			remove_scoped(plugin, &keys, &mut actions, errors);
+			if actions.is_empty() {
+				continue;
+			}
+		}
 		layer.push((keys, actions));
 		names.push(spelled);
 	}
 	let starts: Vec<bool> = layer
 		.iter()
 		.map(|(keys, actions)| {
+			let scoped = actions.iter().any(|a| scoped_action(plugin, a));
 			!actions.is_empty()
-				&& layer
-					.iter()
-					.any(|(k, a)| !a.is_empty() && k.len() > keys.len() && k.starts_with(keys))
+				&& layer.iter().any(|(k, a)| {
+					!a.is_empty()
+						&& k.len() > keys.len()
+						&& (k.starts_with(keys) || (scoped && takes(keys, false, k)))
+				})
 		})
 		.collect();
 	let mut kept = Layer::new();
-	for ((entry, starts), spelled) in layer.into_iter().zip(starts).zip(names) {
+	for ((mut entry, starts), spelled) in layer.into_iter().zip(starts).zip(names) {
 		if starts {
+			remove_scoped(plugin, &entry.0, &mut entry.1, errors);
+			if entry.1.is_empty() {
+				continue;
+			}
 			errors.push(tr!(
 				"stage.keymap.starts_sequences_so_it_waits_for_their",
 				spelled = AsRef::<str>::as_ref(&spelled),
@@ -2615,6 +2669,7 @@ mod tests {
 			],
 			..PluginKeys::default()
 		};
+		plugin.actions.insert(name.into());
 		plugin.scopes.insert(name.into(), "probe.view".into());
 		let settings = preset(KeymapPreset::Tmux, "ctrl+b");
 		let defaults = Keymap::defaults(&settings, &PluginKeys::default());
@@ -2640,10 +2695,55 @@ mod tests {
 	}
 
 	#[test]
+	fn scoped_user_shortcuts_cannot_start_or_consume_sequences() {
+		let name = "plugin.probe.next";
+		let mut plugin = PluginKeys::default();
+		plugin.actions.insert(name.into());
+		plugin.scopes.insert(name.into(), "probe.view".into());
+		let mut settings = preset(KeymapPreset::Tmux, "ctrl+b");
+		settings.keybinds = user(&[
+			("ctrl+b", one(name)),
+			("j>k", one(name)),
+			("ctrl+g", one(name)),
+			("ctrl+g>g", one("split_right")),
+			("n>n", Binding::Many(vec![name.into(), "new_tab".into()])),
+		])
+		.keybinds;
+		let (map, errors) = Keymap::on(Keyboard::Apple, &settings, &plugin);
+		assert!(map.starts(&keys("ctrl+b")));
+		assert!(map.get(&keys("ctrl+b")).is_empty());
+		assert!(!map.starts(&keys("j")));
+		assert!(!map.unbinds(&keys("j>k")));
+		assert_eq!(map.get(&keys("ctrl+g>g")), [Action::Run(Command::SplitRight)]);
+		assert_eq!(map.get(&keys("n>n")), [Action::Run(Command::NewTab)]);
+		for chord in ["ctrl+b", "j>k", "ctrl+g", "n>n"] {
+			assert!(errors.iter().any(|e| e.contains(chord) && e.contains(name)), "{errors:?}");
+		}
+	}
+
+	#[test]
+	fn missing_plugin_shortcuts_leave_preset_chords_and_sequences_alone() {
+		let plugin = PluginKeys::default();
+		let mut settings = preset(KeymapPreset::Tmux, "ctrl+b");
+		let before = Keymap::defaults(&settings, &plugin);
+		settings
+			.keybinds
+			.insert("j".into(), one("plugin.gone.next"));
+		settings
+			.keybinds
+			.insert("ctrl+b".into(), one("plugin.gone.next"));
+		let (map, errors) = Keymap::new(&settings, &plugin);
+		assert!(errors.is_empty(), "{errors:?}");
+		assert_eq!(map.get(&keys("j")), before.get(&keys("j")));
+		assert!(map.starts(&keys("ctrl+b")));
+	}
+
+	#[test]
 	fn recording_a_scoped_plugin_shortcut_keeps_preset_and_user_fallbacks() {
 		let name = "plugin.probe.next";
 		let action = Action::Plugin(name.into());
 		let mut plugin = PluginKeys::default();
+		plugin.actions.insert(name.into());
 		plugin.scopes.insert(name.into(), "probe.view".into());
 		let mut settings = user(&[("j", one("split_right"))]);
 		let _ = apply(&settings, &plugin);

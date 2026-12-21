@@ -45143,6 +45143,9 @@ vi = "Hiện thẻ theo số"
 zh-Hans = "按编号切换标签页"
 zh-Hant = "按編號切換分頁"
 
+[prefs.keyboard.scoped_needs_one_chord]
+en = "Commands for a block take one key that does not start a sequence."
+
 [prefs.keyboard.a_modifier_tapped_alone_goes_only_with]
 en = "A modifier tapped alone goes only with more taps"
 ar = "لا يُقبل مفتاح تعديل وحده إلا عند الضغط عليه أكثر من مرة"

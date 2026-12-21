@@ -643,9 +643,11 @@ pub struct LinkRequest {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginKeys {
 	/// The keymap's plugin layer: chord, action name.
-	pub binds:  Vec<(String, String)>,
+	pub binds:   Vec<(String, String)>,
+	/// Actions registered by loaded commands and bindings.
+	pub actions: stencil_hash::HashSet<String>,
 	/// Block-scoped actions: action name to `<plugin>.<block>`.
-	pub scopes: stencil_hash::HashMap<String, String>,
+	pub scopes:  stencil_hash::HashMap<String, String>,
 }
 
 /// A palette row a plugin registered (`tern.command`).

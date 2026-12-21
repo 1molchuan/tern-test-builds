@@ -811,6 +811,10 @@ fn a_scoped_command_is_available_and_runs_only_in_its_block() {
 		icon:       "puzzle".into(),
 		fullscreen: false,
 	});
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	let input = app.stage.grid(&app.ui, pane).expect("pane grid").input();
+	app.ui.focus(input);
 	assert!(available(&mut app));
 	assert_eq!(
 		keys::resolve(&app, &j),
@@ -818,7 +822,44 @@ fn a_scoped_command_is_available_and_runs_only_in_its_block() {
 	);
 	assert!(run_action(&mut app, name));
 	assert_eq!(app.plugins.window_title(&win).as_deref(), Some("ran"));
+
+	crate::view::tabbar::focus_tabs(&mut app);
+	assert_eq!(app.session.focus_id(), Some(pane));
+	assert_eq!(keys::resolve(&app, &j), None);
+	assert!(!run_action(&mut app, name));
+	let block = focused_block(&app).map(str::to_owned);
+	assert!(palette_commands(&mut app, block.as_deref()).is_empty());
 	let _ = keymap::apply(&app.session.settings, &PluginKeys::default());
+}
+
+#[test]
+fn a_handler_cannot_queue_a_scoped_command_outside_its_block() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		local result = "not attempted"
+		tern.chrome.window_title(function() return result end)
+		tern.command({id = "next", title = "Next", block = "probe.view", run = function()
+			result = "ran"
+		end})
+		tern.command({id = "call", title = "Call", run = function(cx)
+			local ok = pcall(function() cx.actions:run("plugin.probe.next") end)
+			result = tostring(ok)
+		end})
+	"#,
+	);
+	assert!(run_action(&mut app, "plugin.probe.call"));
+	assert_eq!(
+		app.plugins
+			.window_title(&WinInput::of(&app.session))
+			.as_deref(),
+		Some("false")
+	);
 }
 
 #[test]

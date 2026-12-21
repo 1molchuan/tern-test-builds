@@ -891,6 +891,9 @@ fn add(
 		);
 	}
 	let keymap = keymap::current();
+	if scoped && !keymap.scoped_chord(&keys) {
+		return Err(stencil_i18n::tr!("prefs.keyboard.scoped_needs_one_chord").into_owned());
+	}
 	let binds: Vec<(Vec<Shortcut>, Action)> = match &row.target {
 		Target::One(action) => vec![(keys.clone(), action.clone())],
 		Target::Tabs => digit_row(press)
@@ -1393,9 +1396,8 @@ mod tests {
 		);
 	}
 
-	#[test]
-	fn scoped_plugin_shortcuts_name_their_block_and_allow_bare_characters() {
-		let command = crate::plugins::Command {
+	fn scoped_command() -> crate::plugins::Command {
+		crate::plugins::Command {
 			action:      "plugin.probe.next".into(),
 			block:       Some("probe.view".into()),
 			conditional: false,
@@ -1403,7 +1405,57 @@ mod tests {
 			description: Some("Next change.".into()),
 			group:       "Probe".into(),
 			icon:        "puzzle".into(),
-		};
+		}
+	}
+
+	#[test]
+	fn scoped_plugin_recording_leaves_user_sequences_intact() {
+		let mut app = crate::view::Tern::new(crate::session::Session::new(
+			Settings::default(),
+			std::env::temp_dir(),
+			true,
+		));
+		let mut model = super::TernPrefsModel::default();
+		let command = scoped_command();
+		let name = command.action.clone();
+		model.plugin_keys.actions.insert(name.clone());
+		model
+			.plugin_keys
+			.scopes
+			.insert(name.clone(), "probe.view".into());
+		model.plugin_commands.insert(name.as_str().into(), command);
+		model
+			.settings
+			.keybinds
+			.insert("ctrl+g>g".into(), super::Binding::One("new_tab".into()));
+		let before = model.settings.keybinds.clone();
+		let _ = super::keymap::apply(&model.settings, &model.plugin_keys);
+		let row = rows(&model.settings, &model.plugin_commands, &model.plugin_keys)
+			.into_iter()
+			.find(|row| matches!(&row.target, super::Target::One(super::Action::Plugin(_))))
+			.expect("scoped row");
+		let g = KeyPress::new(
+			Key::Char('g'),
+			stencil_ui::Held { ctrl: true, ..stencil_ui::Held::default() }
+				.modifiers(model.settings.keyboard().keymap()),
+		);
+		let result = super::add(&mut app.ui, &mut model, &row, std::slice::from_ref(&g));
+		assert_eq!(model.settings.keybinds, before);
+		assert!(result.is_err());
+		assert!(
+			super::add(&mut app.ui, &mut model, &row, &[
+				g,
+				KeyPress::new(Key::Char('j'), Modifiers::default())
+			])
+			.is_err()
+		);
+		assert_eq!(model.settings.keybinds, before);
+		let _ = super::keymap::apply(&Settings::default(), &PluginKeys::default());
+	}
+
+	#[test]
+	fn scoped_plugin_shortcuts_name_their_block_and_allow_bare_characters() {
+		let command = scoped_command();
 		let commands = super::PluginCommands::from([(command.action.as_str().into(), command)]);
 		let row = rows(&Settings::default(), &commands, &PluginKeys::default())
 			.into_iter()
@@ -1432,6 +1484,7 @@ mod tests {
 		};
 		let bindings = PluginKeys {
 			binds: vec![("ctrl+alt+shift+f8".into(), plugin.action.clone())],
+			actions: std::iter::once(plugin.action.clone()).collect(),
 			..PluginKeys::default()
 		};
 		let action = Action::Plugin(plugin.action.as_str().into());

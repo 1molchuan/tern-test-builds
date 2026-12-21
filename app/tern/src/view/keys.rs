@@ -853,10 +853,10 @@ fn applies_at(app: &Tern, here: &Here<'_>, action: &Action) -> bool {
 		},
 		Action::FindStep(_) => file.is_none() && find::is_open(app),
 		Action::Send(_) => grid,
-		Action::Plugin(name) => app
-			.plugins
-			.scope(name)
-			.is_none_or(|b| here.plugin_block == Some(b)),
+		Action::Plugin(name) => match app.plugins.scope(name) {
+			Some(block) => here.plugin_block == Some(block),
+			None => app.plugins.keys().actions.contains(name.as_ref()),
+		},
 		Action::Edge(_) => {
 			grid
 				&& app
@@ -1856,6 +1856,40 @@ mod tests {
 			..Default::default()
 		};
 		Keymap::new(&settings, &PluginKeys::default()).0
+	}
+
+	#[test]
+	fn scoped_digit_shortcuts_precede_physical_tab_keys_only_in_scope() {
+		let name = "plugin.probe.next";
+		let action = Action::Plugin(name.into());
+		let mut plugin = PluginKeys::default();
+		plugin.scopes.insert(name.into(), "probe.view".into());
+		plugin.actions.insert(name.into());
+		plugin.binds.push(("alt+1".into(), name.into()));
+		let map = Keymap::defaults(&crate::settings::Settings::default(), &plugin);
+		let digit = letter('1', mods(false, false, true, false));
+		assert_eq!(first(&map, &digit, |_| true).0, Some(Resolved::Run(action.clone())));
+		assert_eq!(first(&map, &digit, |a| *a != action).0, Some(Resolved::Run(Action::Tab(0))));
+	}
+
+	#[test]
+	fn missing_plugin_shortcuts_do_not_take_terminal_input() {
+		use crate::settings::{Binding, Settings};
+		let mut settings = Settings::default();
+		settings
+			.keybinds
+			.insert("j".into(), Binding::One("plugin.gone.next".into()));
+		settings
+			.keybinds
+			.insert("k".into(), Binding::Many(vec!["plugin.gone.prev".into(), "new_tab".into()]));
+		let app = Tern::new(crate::session::Session::new(settings, std::env::temp_dir(), true));
+		let _ = keymap::apply(&app.session.settings, app.plugins.keys());
+		assert_eq!(resolve(&app, &letter('j', NONE)), None);
+		assert_eq!(
+			resolve(&app, &letter('k', NONE)),
+			Some(Resolved::Run(Action::Run(Command::NewTab)))
+		);
+		let _ = keymap::apply(&Settings::default(), &PluginKeys::default());
 	}
 
 	#[test]

@@ -127,10 +127,12 @@ binding: both actions stay on it in plugin order, and a press runs the first
 that applies.
 
 Block-scoped commands go first on their chord, leaving the other actions as
-fallbacks outside the block. Use a single chord that doesn't start a bound
-sequence. In Settings › Keyboard you can even record a bare key like `j`
+fallbacks outside the block. In both plugin defaults and `keybinds`, a
+block-scoped command needs one chord that doesn't start a bound sequence.
+In Settings › Keyboard you can even record a bare key like `j`
 for these commands. A user's `keybinds` entry that assigns only block-scoped
-commands to a single chord also keeps the fallbacks. Any other entry replaces
+commands to a single chord also keeps the fallbacks. Tern ignores overrides
+that name only unloaded plugin actions. Any other entry replaces
 the bindings on those keys, including plugin defaults; `"unbind"` or `[]`
 removes them all.
 

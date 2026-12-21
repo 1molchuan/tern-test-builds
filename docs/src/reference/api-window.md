@@ -190,7 +190,8 @@ checked at the call: the keymap reads the bind when it is rebuilt, and leaves
 it out, logging `plugin bind left out`, when the chord or the action name
 doesn't parse. A global bind also loses to any conflicting default or
 preset. A block-scoped bind can share a chord with those actions, but can't
-be a sequence or start a bound sequence.
+be a sequence or start a bound sequence, even in `keybinds`. Overrides
+naming only unregistered plugin actions leave existing bindings intact.
 
 Keymap layers, lowest first: Tern's defaults and the keyboard preset, the
 plugins' binds, the user's `keybinds`. See
