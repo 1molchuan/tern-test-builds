@@ -753,6 +753,22 @@ fn the_composers_review_chip_asks_overrides_before_opening_a_review() {
 	assert!(init.success());
 	let mut app = Tern::new(Session::new(Settings::default(), repo.path().to_path_buf(), true));
 	let pane = app.session.focus_id().expect("focused pane");
+	// Clicks the chip: whether a review shows then, and the toasts.
+	let click = |app: &mut Tern| {
+		answer(app, vec![Ask::ReviewChanges { pane }]);
+		app.render();
+		let ui = &app.ui;
+		let toasts: Vec<String> = ui
+			.children(ui.body())
+			.iter()
+			.copied()
+			.filter(|&node| ui.has_class(node, "toast"))
+			.map(|node| ui.text_content(node))
+			.collect();
+		(app.session.glimpse().is_some(), toasts)
+	};
+	assert_eq!(click(&mut app), (true, vec![]), "Tern's review opens without a plugin");
+	assert_eq!(click(&mut app), (false, vec![]), "and closes again");
 
 	let dir = tempfile::tempdir().expect("tmp");
 	load_entry(
@@ -761,15 +777,20 @@ fn the_composers_review_chip_asks_overrides_before_opening_a_review() {
 		"probe",
 		r#"
 		local tern = require("tern")
-		tern.override("review_changes", function() return true end)
+		local asked = 0
+		tern.override("review_changes", function(cx)
+			asked += 1
+			cx:toast("info", "asked " .. asked)
+			return asked == 1
+		end)
 	"#,
 	);
-	answer(&mut app, vec![Ask::ReviewChanges { pane }]);
-	assert!(app.session.glimpse().is_none(), "the plugin took the review over");
-
-	app.plugins = Window::default();
-	answer(&mut app, vec![Ask::ReviewChanges { pane }]);
-	assert!(app.session.glimpse().is_some(), "Tern's own review opens without a plugin");
+	let (open, toasts) = click(&mut app);
+	assert!(!open, "the plugin took the review over");
+	assert_eq!(toasts, ["asked 1"]);
+	let (open, toasts) = click(&mut app);
+	assert!(open, "the plugin declined, so Tern's review opens");
+	assert_eq!(toasts.last().map(String::as_str), Some("asked 2"));
 }
 
 #[test]

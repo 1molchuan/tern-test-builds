@@ -3317,10 +3317,7 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				if app.session.focus_id() != Some(pane) {
 					app.session.focus(pane);
 				}
-				let review = super::commands::Command::ReviewChanges;
-				if !crate::plugins::override_command(app, review.id()) {
-					super::git::review::toggle(app);
-				}
+				super::commands::Command::ReviewChanges.run(app);
 			},
 			Ask::MoveSession { pane } => {
 				if app.session.focus_id() != Some(pane) {
