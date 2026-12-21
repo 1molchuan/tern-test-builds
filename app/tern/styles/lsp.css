@@ -38,6 +38,8 @@
 	pointer-events: auto;
 	.md {
 		padding: 10px 12px;
+		/* the card's ink, not a file block's reading copy (mdedit.css) around it */
+		color: inherit;
 		font: 400 13px/1.45 var(--sans);
 		overflow-wrap: anywhere;
 		user-select: text;
