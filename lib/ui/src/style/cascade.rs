@@ -15,7 +15,7 @@ use super::{
 	groups::{Values, ValuesDraft},
 	has_longhand, initial_style,
 	resolve::{Expanded, Inputs, resolve_picking_tracking},
-	sheet::{Matched, SheetOrigin, adds_no_url, confinement_allows},
+	sheet::{Matched, SheetOrigin, confinement_allows},
 	vars::Flat as VarsBase,
 };
 use crate::{
@@ -120,25 +120,29 @@ struct Unresolved<'a> {
 	confined: bool,
 }
 
-/// Applies the two scoped sheet checks of [`Declared::resolve`] to `list`,
-/// the longhands that `unresolved` resolved to under `vars`.
+/// Applies the two scoped sheet checks of [`Declared::resolve`]
+/// ([`confinement_allows`]) to `list`, the longhands that `unresolved`
+/// resolved to under `vars`.
 ///
-/// Returns `list`, or `None` if a scoped sheet gave it a `url()`.
+/// Returns `list`, or `None` if a scoped sheet gave it a `url()`, and whether
+/// resolving it under the trusted map picked a `light-dark()` branch.
 #[inline(never)]
 fn confine(
 	list: Option<Expanded>,
 	unresolved: Unresolved<'_>,
 	vars: &Rc<Vars>,
 	scheme: Scheme,
-) -> Option<Expanded> {
-	list.filter(|list| {
-		confinement_allows(unresolved.confined, list)
-			&& vars.trusted().is_none_or(|trusted| {
-				adds_no_url(list, || {
-					resolve_kept(unresolved.property, unresolved.raw, trusted, scheme).0
-				})
-			})
-	})
+) -> (Option<Expanded>, bool) {
+	let mut picked = false;
+	let list = list.filter(|list| {
+		confinement_allows(unresolved.confined, list, vars, |trusted| {
+			let (list, trusted_picked) =
+				resolve_kept(unresolved.property, unresolved.raw, trusted, scheme);
+			picked = trusted_picked;
+			list
+		})
+	});
+	(list, picked)
 }
 
 /// Declared values of one element.
@@ -252,7 +256,9 @@ impl<'a> Declared<'a> {
 	///   ([`Vars::trusted`]).
 	///
 	/// Returns the longhands the declaration resolved to (`None`: invalid at
-	/// computed-value time), and whether a `light-dark()` branch was picked.
+	/// computed-value time), and whether a `light-dark()` branch was picked,
+	/// under `vars` or under the trusted map: the second decides which
+	/// `url()` is allowed, so the result follows the color scheme then too.
 	#[inline]
 	fn resolve(&self, k: usize, vars: &Rc<Vars>, scheme: Scheme) -> (Option<Expanded>, bool) {
 		let unresolved = self.unresolved[k];
@@ -261,7 +267,8 @@ impl<'a> Declared<'a> {
 		if !unresolved.confined && vars.trusted().is_none() {
 			return (list, picked);
 		}
-		(confine(list, unresolved, vars, scheme), picked)
+		let (list, trusted_picked) = confine(list, unresolved, vars, scheme);
+		(list, picked || trusted_picked)
 	}
 
 	/// The slot of the longhand with id `i`.
@@ -549,7 +556,7 @@ fn each_declaration<'a, const CUSTOM_ONLY: bool>(
 /// only the other rules' declarations. A value is text, pasted where it is
 /// read, so what a confined rule's can assemble shows only in the
 /// declaration that reads it; that declaration is resolved under both maps
-/// and compared ([`adds_no_url`]).
+/// and compared ([`confinement_allows`]).
 fn custom_properties(
 	customs: &[Custom<'_>],
 	parent: &Rc<Vars>,
@@ -560,8 +567,14 @@ fn custom_properties(
 		// rules' declarations.
 		return Rc::clone(parent);
 	}
-	let vars = declare(customs.iter().map(|c| (c.name, c.raw)), parent, old);
+	let mut vars = declare(customs.iter().map(|c| (c.name, c.raw)), parent, old);
 	if parent.trusted().is_none() && !customs.iter().any(|c| c.confined) {
+		// `declare` may hand back the element's map from before, kept for its
+		// equal values. If a confined rule's custom property was in scope
+		// then, that map still holds the trusted map of that time.
+		if vars.trusted().is_some() {
+			Rc::make_mut(&mut vars).set_trusted(None);
+		}
 		return vars;
 	}
 	with_trusted_map(vars, customs, parent, old)
@@ -593,7 +606,7 @@ fn with_trusted_map(
 	}
 	// A map just built is set in place; one shared with the parent or with
 	// the element's map before is copied first.
-	Rc::make_mut(&mut vars).set_trusted(trusted);
+	Rc::make_mut(&mut vars).set_trusted(Some(trusted));
 	vars
 }
 

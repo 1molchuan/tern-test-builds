@@ -112,7 +112,8 @@ pub struct Vars {
 	/// ([`super::sheet::Rule::confined`]) declared a custom property, on the
 	/// element or an ancestor; `None`: none did, so it is this map. A `url()`
 	/// that a `var()` declaration resolves to under this map applies only if
-	/// it resolves to it under that one too ([`super::sheet::adds_no_url`]).
+	/// it resolves to it under that one too
+	/// ([`super::sheet::confinement_allows`]).
 	trusted:    Option<Rc<Self>>,
 }
 
@@ -144,9 +145,27 @@ impl Vars {
 		self.trusted.as_ref()
 	}
 
-	/// Sets `trusted` as the map without what confined rules declared.
-	pub(super) fn set_trusted(&mut self, trusted: Rc<Self>) {
-		self.trusted = Some(trusted);
+	/// Sets `trusted` as the map without what confined rules declared;
+	/// `None`: no confined rule declared a custom property in scope.
+	pub(super) fn set_trusted(&mut self, trusted: Option<Rc<Self>>) {
+		self.trusted = trusted;
+	}
+
+	/// The map a `url()` is compared with: [`Self::trusted`], or this map
+	/// where no confined rule declared a custom property.
+	fn baseline(&self) -> &Self {
+		self.trusted.as_deref().unwrap_or(self)
+	}
+
+	/// Whether `self` and `other` may differ in [`Self::baseline`] apart
+	/// from their own values: one has a trusted map, and they do not share
+	/// it. `false` for two maps outside any scoped sheet's variables.
+	fn baselines_differ(&self, other: &Self) -> bool {
+		match (&self.trusted, &other.trusted) {
+			(None, None) => false,
+			(Some(a), Some(b)) => !Rc::ptr_eq(a, b),
+			_ => true,
+		}
 	}
 
 	/// How many names are in scope.
@@ -256,7 +275,21 @@ impl Vars {
 	/// Maps over two bases add what the bases differ in, compared once for
 	/// every map over the same two ([`base_bits`]): a name a delta says
 	/// alike in both may set its bit too.
+	///
+	/// A name also counts when its value differs only between the two maps
+	/// without confined rules' declarations ([`Self::trusted`]): a scoped
+	/// sheet overrides it, so its value here stays, but what reads it may be
+	/// allowed another `url()`.
 	pub(super) fn changed_bits(&self, other: &Self) -> u64 {
+		let mut bits = self.value_bits(other);
+		if self.baselines_differ(other) {
+			bits |= self.baseline().value_bits(other.baseline());
+		}
+		bits
+	}
+
+	/// [`Self::changed_bits`] of the values in these two maps alone.
+	fn value_bits(&self, other: &Self) -> u64 {
 		let mut bits = 0;
 		self.diff_deltas(other, |name| {
 			bits |= bit(name);
@@ -421,8 +454,13 @@ impl Vars {
 }
 
 impl PartialEq for Vars {
+	/// Whether every name has the same value in both maps, and in their maps
+	/// without confined rules' declarations ([`Self::trusted`]): what reads
+	/// two equal maps resolves alike and is allowed the same `url()`s.
 	fn eq(&self, other: &Self) -> bool {
-		self.len == other.len && self.diff(other, |_| false)
+		let same = |a: &Self, b: &Self| a.len == b.len && a.diff(b, |_| false);
+		same(self, other)
+			&& (!self.baselines_differ(other) || same(self.baseline(), other.baseline()))
 	}
 }
 

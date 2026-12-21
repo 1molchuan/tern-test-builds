@@ -85,7 +85,7 @@ pub(crate) use self::{
 	cascade::{departs_undeclared, undeclared_style, zoom_lengths},
 	groups::group_mask,
 	inline::typed_declaration,
-	sheet::{SheetKeyframes, adds_no_url, confinement_allows},
+	sheet::{SheetKeyframes, confinement_allows},
 };
 pub use self::{
 	inline::{Bound, InlineStyle, PatchStyle, Style, VarValue},
@@ -4539,11 +4539,11 @@ fn spares(doc: &Document, node: NodeId, changed: &Longhands) -> Option<Longhands
 					continue;
 				}
 				// As the cascade resolves it ([`Rule::confined`]).
-				let resolved = resolve::resolve(p, raw, vars, n.style.base.scheme()).filter(|list| {
-					confinement_allows(confined, list)
-						&& vars.trusted().is_none_or(|trusted| {
-							adds_no_url(list, || resolve::resolve(p, raw, trusted, n.style.base.scheme()))
-						})
+				let scheme = n.style.base.scheme();
+				let resolved = resolve::resolve(p, raw, vars, scheme).filter(|list| {
+					confinement_allows(confined, list, vars, |trusted| {
+						resolve::resolve(p, raw, trusted, scheme)
+					})
 				});
 				for &l in longhands.iter().filter(|&&l| has_longhand(changed, l)) {
 					let value = resolved

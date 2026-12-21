@@ -4826,6 +4826,66 @@ fn a_trusted_url_variable_follows_the_sheets_and_variables_around_it() {
 }
 
 #[test]
+fn a_change_of_the_trusted_value_alone_restyles_what_reads_it() {
+	// The scoped sheet overrides `--icon` with the `url()` the trusted sheet
+	// names under `.on`, so it is allowed there only. Toggling `.on` changes
+	// no value on `inside` or below it, only the map without the scoped
+	// sheet's declarations.
+	const PROGRAM: &str = ".x{--a:ur;--b:l(/two.svg);--icon:var(--a)var(--b)}";
+	type Read = fn(&mut Document, NodeId) -> Vec<String>;
+	let computed: Read = |doc, reader| urls(&style(doc, reader));
+	for (host, read) in [
+		// The trusted value itself changes.
+		(
+			"[data-scope]{--icon:url(/one.svg)} [data-scope].on{--icon:url(/two.svg)} \
+			 .y{background-image:var(--icon)}",
+			computed,
+		),
+		// Only its `light-dark()` picks another branch.
+		(
+			"[data-scope]{--icon:light-dark(url(/one.svg),url(/two.svg))} \
+			 [data-scope].on{color-scheme:dark} .y{background-image:var(--icon)}",
+			computed,
+		),
+		// Keyframe tracks, which an animation keeps while its variables are
+		// equal.
+		(
+			"[data-scope]{--icon:url(/one.svg)} [data-scope].on{--icon:url(/two.svg)} .y{animation:h \
+			 100ms linear} @keyframes h{from,to{background-image:var(--icon)}}",
+			halfway as Read,
+		),
+	] {
+		let mut doc = with_program(host, PROGRAM, true);
+		let (root, inside, ..) = scoped_tree(&mut doc);
+		let reader = el(&mut doc, inside, Tag::Div, "y");
+		let found = read(&mut doc, reader);
+		assert!(found.is_empty(), "{host} loaded {found:?}");
+		doc.add_class(root, "on");
+		assert_eq!(read(&mut doc, reader), ["/two.svg"], "on: {host}");
+		doc.remove_class(root, "on");
+		let found = read(&mut doc, reader);
+		assert!(found.is_empty(), "off again, {host} loaded {found:?}");
+	}
+}
+
+#[test]
+fn a_scoped_variable_that_leaves_takes_its_trusted_map_along() {
+	// A trusted rule's `url()` beside a variable that only the scoped sheet
+	// declares is dropped: there is nothing to compare with. Then the scoped
+	// sheet goes and the trusted sheet declares the same value, so no value
+	// changes on `inside` or on the reader, which declares a variable too.
+	let host = ".x.h{--tone:blue} .y{--own:1;background:url(/a.svg) var(--tone)}";
+	let mut doc = with_program(host, ".x{--tone:blue}", true);
+	let (_, inside, ..) = scoped_tree(&mut doc);
+	let reader = el(&mut doc, inside, Tag::Div, "y");
+	let found = urls(&style(&mut doc, reader));
+	assert!(found.is_empty(), "beside the scoped --tone, loaded {found:?}");
+	assert_eq!(doc.remove_sheet("p"), 1);
+	doc.add_class(inside, "h");
+	assert_eq!(urls(&style(&mut doc, reader)), ["/a.svg"]);
+}
+
+#[test]
 fn scoped_keyframes_drop_urls_that_var_substitution_assembles() {
 	// The name holds a space, as a scoped sheet's private names do: the
 	// sheet's confinement decides, not the name. No variable of the sheet's

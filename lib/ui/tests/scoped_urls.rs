@@ -48,7 +48,6 @@ fn asked(gpu: &gfx::Gpu, host: &str, program: &str, scoped: bool) -> Vec<String>
 #[test]
 fn a_scoped_sheet_makes_the_document_load_nothing() {
 	let Ok(gpu) = gfx::Gpu::new() else {
-		eprintln!("no GPU; skipping");
 		return;
 	};
 	const BOX: &str = "body{margin:0} .x{width:16px;height:16px;background-color:red}";

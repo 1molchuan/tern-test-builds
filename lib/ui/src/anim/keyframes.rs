@@ -20,7 +20,7 @@ use super::{
 use crate::{
 	ComputedStyle, NodeId,
 	css::{DeclValue, Keyword, Length, Property, Timeline, TimingFunction, Value},
-	style::{SheetKeyframes, confinement_allows},
+	style::SheetKeyframes,
 };
 
 /// The iteration duration (ms) a scroll-driven animation with no duration
@@ -349,8 +349,7 @@ pub fn tracks(
 				DeclValue::Unresolved(raw) => {
 					uses_vars = true;
 					// A scoped sheet's `var()` may have assembled a `url()`.
-					let resolved = resolve(decl.property, raw, style)
-						.filter(|list| confinement_allows(keyframes.confined, list));
+					let resolved = resolve(decl.property, raw, style, keyframes.confined);
 					for (property, value) in resolved.unwrap_or_default() {
 						accept(property, value);
 					}

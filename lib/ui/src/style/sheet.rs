@@ -273,9 +273,8 @@ pub(super) struct Rule {
 	pub media:     Option<MediaQuery>,
 	pub starting:  bool,
 	/// From a scoped sheet ([`Document::replace_scoped_sheet`]): what its
-	/// `var()` declarations resolve to is checked again
-	/// ([`confinement_allows`]), and what its custom properties give other
-	/// rules' ([`adds_no_url`]).
+	/// `var()` declarations resolve to, and what its custom properties give
+	/// other rules', is checked again ([`confinement_allows`]).
 	pub confined:  bool,
 	conditions:    Option<Rc<Conditions>>,
 	/// Origin.
@@ -1324,8 +1323,8 @@ fn confine(
 /// This sees a `var()` declaration's text and a custom property's before
 /// substitution, which can still assemble a `url()` from pieces that each
 /// pass. So where a value is read, the cascade checks what a confined
-/// rule's declaration resolves to ([`confinement_allows`]), and what a
-/// confined rule's custom properties give any rule's ([`adds_no_url`]).
+/// rule's declaration resolves to, and what a confined rule's custom
+/// properties give any rule's ([`confinement_allows`]).
 fn escape(declaration: &Declaration) -> Option<&'static str> {
 	const URL: &str = "url()";
 	match &declaration.value {
@@ -1387,23 +1386,33 @@ fn each_url<'v>(value: &'v Value, f: &mut dyn FnMut(&'v str)) {
 	}
 }
 
-/// Whether the longhands `values` a `var()` declaration resolved to may
-/// apply. One that a confined rule or keyframes block holds (`confined`:
-/// [`Rule::confined`], [`SheetKeyframes::confined`]) may hold no `url()`:
-/// it is then invalid at computed-value time.
-pub(crate) fn confinement_allows(confined: bool, values: &[(Property, Value)]) -> bool {
-	!confined || !values.iter().any(|(_, value)| has_url(value))
-}
-
-/// Whether every `url()` among the longhands `values` a `var()` declaration
-/// resolved to is one it resolves to `without` the custom properties of
-/// confined rules too ([`super::Vars::trusted`]). One that is not was given
-/// by those, whatever pieces they pasted it from, and makes the declaration
-/// invalid at computed-value time.
-pub(crate) fn adds_no_url<T: AsRef<[(Property, Value)]>>(
+/// Whether the longhands `values` that a `var()` declaration resolved to under
+/// `vars` may apply. If not, the declaration is invalid at computed-value
+/// time.
+///
+/// Every place that resolves a `var()` declaration asks here (the cascade,
+/// a spared restyle, keyframes, script animations), so they decide alike:
+///
+/// - A declaration of a confined rule or keyframes block (`confined`:
+///   [`Rule::confined`], [`SheetKeyframes::confined`]) may hold no `url()`.
+/// - Any other declaration may hold a `url()` only if it resolves to it without
+///   the custom properties of confined rules too ([`super::Vars::trusted`]).
+///   One that it does not resolve to there was given by those, whatever pieces
+///   they pasted it from.
+///
+/// `under_trusted` resolves the same declaration under that map. It is called
+/// only when `values` holds a `url()` and `vars` has such a map.
+pub(crate) fn confinement_allows<T: AsRef<[(Property, Value)]>>(
+	confined: bool,
 	values: &[(Property, Value)],
-	without: impl FnOnce() -> Option<T>,
+	vars: &super::Vars,
+	under_trusted: impl FnOnce(&Rc<super::Vars>) -> Option<T>,
 ) -> bool {
+	// The usual case: no scoped sheet's rule or variable is involved.
+	let trusted = vars.trusted();
+	if !confined && trusted.is_none() {
+		return true;
+	}
 	let mut found: Vec<&str> = Vec::new();
 	for (_, value) in values {
 		each_url(value, &mut |url| found.push(url));
@@ -1411,13 +1420,20 @@ pub(crate) fn adds_no_url<T: AsRef<[(Property, Value)]>>(
 	if found.is_empty() {
 		return true;
 	}
-	// Rare: only now is the declaration resolved a second time.
-	let without = without();
-	let mut trusted: Vec<&str> = Vec::new();
-	for (_, value) in without.as_ref().map_or_default(AsRef::as_ref) {
-		each_url(value, &mut |url| trusted.push(url));
+	if confined {
+		return false;
 	}
-	found.iter().all(|url| trusted.contains(url))
+	// Not confined, so `vars` has the map: the first test returned otherwise.
+	let Some(trusted) = trusted else {
+		return true;
+	};
+	// Rare: only now is the declaration resolved a second time.
+	let without = under_trusted(trusted);
+	let mut kept: Vec<&str> = Vec::new();
+	for (_, value) in without.as_ref().map_or_default(AsRef::as_ref) {
+		each_url(value, &mut |url| kept.push(url));
+	}
+	found.iter().all(|url| kept.contains(url))
 }
 
 impl Document {

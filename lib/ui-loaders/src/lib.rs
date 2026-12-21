@@ -245,19 +245,46 @@ fn read(url: &str) -> Option<Vec<u8>> {
 /// whole file is held in memory before [`ImageLimits`] bound what it decodes
 /// to.
 fn read_file(path: &str, limit: u64) -> std::io::Result<Vec<u8>> {
+	// Asked of the path first, so that what is not a regular file is not
+	// opened at all.
+	regular_within(&std::fs::metadata(path)?, limit)?;
+	read_opened(open(path)?, limit)
+}
+
+/// Opens `path` for reading without waiting: opening a pipe otherwise waits
+/// for a writer. On Unix the file is opened with `O_NONBLOCK`, which changes
+/// nothing for a regular file.
+fn open(path: &str) -> std::io::Result<std::fs::File> {
+	let mut options = std::fs::OpenOptions::new();
+	options.read(true);
+	#[cfg(unix)]
+	std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+	options.open(path)
+}
+
+/// The bytes of the opened `file`, if it is a regular file of at most `limit`
+/// bytes.
+///
+/// The path may name another file by now than when [`read_file`] asked, so
+/// the handle is asked again: what it says is about the file that is read.
+fn read_opened(file: std::fs::File, limit: u64) -> std::io::Result<Vec<u8>> {
 	use std::io::Read;
 
-	// Asked before the file is opened: opening a pipe waits for a writer.
-	let meta = std::fs::metadata(path)?;
-	if !meta.is_file() || meta.len() > limit {
-		return Err(std::io::Error::other("not a regular file within the size limit"));
-	}
+	let meta = file.metadata()?;
+	regular_within(&meta, limit)?;
 	let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or_default());
-	// The file may have grown since: the limit holds either way.
-	std::fs::File::open(path)?
-		.take(limit)
-		.read_to_end(&mut bytes)?;
+	// The file may still grow: the limit holds either way.
+	file.take(limit).read_to_end(&mut bytes)?;
 	Ok(bytes)
+}
+
+/// Fails unless `meta` is of a regular file of at most `limit` bytes.
+fn regular_within(meta: &std::fs::Metadata, limit: u64) -> std::io::Result<()> {
+	if meta.is_file() && meta.len() <= limit {
+		Ok(())
+	} else {
+		Err(std::io::Error::other("not a regular file within the size limit"))
+	}
 }
 
 /// `bytes` as a raster when `stencil-image` knows the format, else as SVG,
@@ -448,6 +475,16 @@ mod tests {
 		#[cfg(unix)]
 		{
 			assert!(read("/dev/null").is_none(), "a device is not a regular file");
+			// The opened file is asked again, for a path that came to name
+			// something else after it was asked.
+			let device = std::fs::File::open("/dev/null").unwrap();
+			assert!(read_opened(device, MAX_FILE_BYTES).is_err(), "an opened device");
+			// A pipe with no writer: an open that waits would never return.
+			let pipe = path(&dir, "pipe");
+			let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+			assert!(made.is_ok_and(|status| status.success()), "mkfifo");
+			assert!(read(&pipe).is_none(), "a pipe is not a regular file");
+			assert!(read_opened(open(&pipe).unwrap(), MAX_FILE_BYTES).is_err(), "an opened pipe");
 			std::os::unix::fs::symlink("/dev/null", dir.join("to-device")).unwrap();
 			assert!(read(&path(&dir, "to-device")).is_none(), "a link to a device");
 			std::os::unix::fs::symlink(dir.join("a.svg"), dir.join("to-file")).unwrap();
