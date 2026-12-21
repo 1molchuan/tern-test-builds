@@ -72,6 +72,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - On touch screens, tapping Latest right after flicking up through a chat or terminal kept scrolling up instead of going back to the newest output
+- **Sound** in screen tabs could crackle or cut out while either computer was busy, and at every pause when the other computer runs Windows
 - PLY models with 16-bit vertex colors, such as LAS scans converted with PDAL, showed their colors blown out, mostly to white
 - Undoing many large pastes in the editor no longer keeps all their text in memory past the undo history's limit
 - A program Tern resumes in a zsh tab after a restart, such as omp, no longer fails for lack of a terminal when powerlevel10k's instant prompt is on
