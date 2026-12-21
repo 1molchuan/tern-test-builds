@@ -156,6 +156,7 @@ fn adapter(answer: JsValue) -> Option<Adapter> {
 				name
 			},
 			vendor:    map::vendor(&vendor),
+			device_id: None,
 			kind:      if fallback {
 				AdapterKind::Cpu
 			} else {

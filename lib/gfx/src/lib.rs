@@ -200,13 +200,14 @@ pub fn translucent_windows() -> bool {
 pub enum GpuChoice {
 	/// The system's pick: the discrete GPU, but on a hybrid laptop (Windows
 	/// and Linux: Optimus or switchable graphics, where the integrated GPU
-	/// drives the display) the integrated one, so the discrete GPU sleeps;
-	/// the Intel one on Intel Macs that pair it with an AMD GPU. Adapters
-	/// whose [`GpuInfo::name`] is in `avoid` (ones that hung before) are
-	/// skipped: another GPU (integrated first, headless allowed) when one is
-	/// left, else the CPU renderer where there is one (not on macOS, which
-	/// keeps the GPU that hung). [`Self::Discrete`] still asks for the
-	/// discrete GPU.
+	/// drives the display and the discrete GPU drives none) the integrated
+	/// one, so the discrete GPU sleeps; when the discrete GPU drives a display
+	/// too, it draws. The Intel one on Intel Macs that pair it with an AMD
+	/// GPU. Adapters whose [`GpuInfo::name`] is in `avoid` (ones that hung
+	/// before) are skipped: another GPU (integrated first, headless allowed)
+	/// when one is left, else the CPU renderer where there is one (not on
+	/// macOS, which keeps the GPU that hung). [`Self::Discrete`] still asks
+	/// for the discrete GPU.
 	Auto {
 		/// Names of adapters not to draw on.
 		avoid: Vec<String>,
@@ -547,7 +548,7 @@ async fn pick(desc: gpu::InstanceDesc, options: GpuOptions) -> Result<Picked, Er
 	let forced = named_apis();
 	let kept = |adapter: &gpu::Adapter| kept(adapter.info().api, forced, without);
 	#[cfg(not(any(target_os = "macos", wasm)))]
-	let boot = boot_vga_vendor();
+	let displays = display_gpus();
 	#[cfg(not(any(target_os = "macos", wasm)))]
 	let mut policy = Policy {
 		forced,
@@ -568,7 +569,8 @@ async fn pick(desc: gpu::InstanceDesc, options: GpuOptions) -> Result<Picked, Er
 			.iter()
 			.map(|adapter| adapter.info().clone())
 			.collect();
-		let without_gl = !gl_decides(&infos, &choice, &policy, without, || gl_hybrid(&infos, boot));
+		let without_gl =
+			!gl_decides(&infos, &choice, &policy, without, || gl_hybrid(&infos, &displays));
 		if !without_gl {
 			let mut gl = gpu::Adapter::list_gl(desc).await;
 			gl.retain(kept);
@@ -634,7 +636,7 @@ async fn pick(desc: gpu::InstanceDesc, options: GpuOptions) -> Result<Picked, Er
 		policy.low_power = match &choice {
 			GpuChoice::Integrated => true,
 			GpuChoice::Auto { .. } => {
-				let hybrid = hybrid(&infos, drives_display(boot));
+				let hybrid = hybrid(&infos, drives_display(&displays));
 				if hybrid {
 					tracing::info!(
 						"hybrid graphics: drawing on the integrated gpu that drives the display"
@@ -748,8 +750,18 @@ fn after_failed(adapters: &[gpu::AdapterInfo], policy: &Policy) -> Vec<(usize, R
 
 /// Whether the Vulkan listing is hybrid already or GL could make it so.
 #[cfg(target_os = "linux")]
-fn gl_hybrid(vulkan: &[gpu::AdapterInfo], boot: Option<u32>) -> bool {
-	boot.is_some_and(gpu::gl::names_vendor) || hybrid(vulkan, drives_display(boot))
+fn gl_hybrid(vulkan: &[gpu::AdapterInfo], displays: &[DisplayGpu]) -> bool {
+	let drives = drives_display(displays);
+	let hardware = |info: &gpu::AdapterInfo| !is_software(info.kind, &info.name);
+	// A discrete GPU driving a display keeps the window on it: the integrated
+	// GPU beside it is not the hybrid case GL is listed for.
+	if vulkan
+		.iter()
+		.any(|info| info.kind == gpu::AdapterKind::Discrete && hardware(info) && drives(info))
+	{
+		return false;
+	}
+	displays.iter().any(|gpu| gpu::gl::names_vendor(gpu.vendor)) || hybrid(vulkan, drives)
 }
 
 /// Whether GL's adapter, listed beside `vulkan` (Vulkan's adapters that
@@ -761,7 +773,8 @@ fn gl_hybrid(vulkan: &[gpu::AdapterInfo], boot: Option<u32>) -> bool {
 /// hardware discrete Vulkan adapter unless GL is asked for (`forced`,
 /// `prefer`), integrated GPUs come first (`GpuChoice::Integrated`, or a
 /// hybrid system, which GL's adapter makes one only as an integrated GPU of
-/// the boot display's vendor), Linux's defaults hand that adapter to GL
+/// a display-driving vendor while no discrete GPU drives a display),
+/// Linux's defaults hand that adapter to GL
 /// ([`rank`]'s NVK on Kepler), or it is avoided (a hang or a driver
 /// crash). `GpuChoice::Cpu` needs GL only for llvmpipe, where Vulkan has
 /// no lavapipe.
@@ -807,66 +820,182 @@ fn gl_decides(
 
 /// Whether `adapters` are a hybrid system's (a laptop with Optimus or
 /// switchable graphics): a discrete GPU beside an integrated one that
-/// `drives` the display. [`GpuChoice::Auto`] draws on the integrated GPU
-/// there: a terminal needs none of the discrete one's power, which would
-/// otherwise stay awake (and warm) the whole time Tern runs, every frame
-/// copied over to the integrated GPU's display.
+/// `drives` the display, with the discrete GPU driving none.
+/// [`GpuChoice::Auto`] draws on the integrated GPU there: a terminal needs
+/// none of the discrete one's power, which would otherwise stay awake (and
+/// warm) the whole time Tern runs, every frame copied over to the integrated
+/// GPU's display. When the discrete GPU drives a display too, it draws: every
+/// frame crossing back to it would be the slower path.
 #[cfg(any(not(any(target_os = "macos", wasm)), test))]
 fn hybrid(adapters: &[gpu::AdapterInfo], drives: impl Fn(&gpu::AdapterInfo) -> bool) -> bool {
 	let hardware = |info: &gpu::AdapterInfo| !is_software(info.kind, &info.name);
+	let drives_hardware = |info: &gpu::AdapterInfo| hardware(info) && drives(info);
 	adapters
 		.iter()
 		.any(|info| info.kind == gpu::AdapterKind::Discrete && hardware(info))
 		&& adapters
 			.iter()
-			.any(|info| info.kind == gpu::AdapterKind::Integrated && hardware(info) && drives(info))
+			.any(|info| info.kind == gpu::AdapterKind::Integrated && drives_hardware(info))
+		&& !adapters
+			.iter()
+			.any(|info| info.kind == gpu::AdapterKind::Discrete && drives_hardware(info))
+}
+
+/// A GPU that drives a display, identified as finely as the platform can
+/// report it: PCI vendor and device id when known.
+#[cfg(not(any(target_os = "macos", wasm)))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DisplayGpu {
+	vendor: u32,
+	device: Option<u32>,
 }
 
 /// Whether an adapter drives a display, as [`hybrid`] asks: on Windows a
 /// Direct3D adapter with outputs (DXGI lists the panel's on the integrated
 /// GPU of an Optimus laptop, none on its discrete one; a desktop's monitors
-/// hang off its discrete GPU); on Linux a GPU of the boot display's vendor
-/// (`/sys/class/drm/card*/device/boot_vga`, what Mesa's device selection
-/// reads); nowhere else.
-/// `boot` is [`boot_vga_vendor`]'s answer, read once per [`pick`].
+/// hang off its discrete GPU); on Linux a GPU matching a connected DRM
+/// connector's card ([`display_gpus`]) by PCI device id where both sides
+/// know it; nowhere else.
+/// `displays` is [`display_gpus`]'s answer, read once per [`pick`].
 #[cfg(not(any(target_os = "macos", wasm)))]
-fn drives_display(boot: Option<u32>) -> impl Fn(&gpu::AdapterInfo) -> bool {
+fn drives_display(displays: &[DisplayGpu]) -> impl Fn(&gpu::AdapterInfo) -> bool + '_ {
 	#[cfg(windows)]
 	{
-		let _ = boot;
-		|info: &gpu::AdapterInfo| info.api == gpu::Api::Direct3D11 && !info.headless
+		let _ = displays;
+		d3d11_drives_display
 	}
 	#[cfg(target_os = "linux")]
 	{
-		move |info: &gpu::AdapterInfo| boot.is_some_and(|vendor| vendor == info.vendor)
+		move |info: &gpu::AdapterInfo| {
+			displays.iter().any(|gpu| {
+				gpu.vendor == info.vendor
+					&& match (gpu.device, info.device_id) {
+						(Some(display), Some(adapter)) => display == adapter,
+						_ => true,
+					}
+			})
+		}
 	}
 	#[cfg(not(any(windows, target_os = "linux")))]
 	{
-		let _ = boot;
+		let _ = displays;
 		|_: &gpu::AdapterInfo| false
 	}
 }
 
-/// The PCI vendor id of the GPU the firmware booted the display on: the
-/// DRM card whose `boot_vga` is 1.
+/// Whether a Direct3D 11 adapter drives a display: it has outputs. Exposed to
+/// tests on every host so the Windows predicate is covered by the Linux suite
+/// as well.
+#[cfg(any(windows, test))]
+fn d3d11_drives_display(info: &gpu::AdapterInfo) -> bool {
+	info.api == gpu::Api::Direct3D11 && !info.headless
+}
+
+/// The GPUs that drive a display. Linux reads connected DRM connectors' cards
+/// plus the boot display's card from `/sys/class/drm`;
+/// [`display_gpus_from`] is the same over a fixture directory. Windows's
+/// adapter listing marks headless adapters itself, and other targets use
+/// neither, so they return none.
+#[cfg(not(any(target_os = "macos", wasm)))]
+fn display_gpus() -> Vec<DisplayGpu> {
+	#[cfg(target_os = "linux")]
+	{
+		display_gpus_from(std::path::Path::new("/sys/class/drm"))
+	}
+	#[cfg(not(target_os = "linux"))]
+	{
+		Vec::new()
+	}
+}
+
+/// The display-driving GPUs in a `/sys/class/drm`-shaped directory: every card
+/// with a connected connector, plus the `boot_vga` card if it is not already
+/// among them.
 #[cfg(target_os = "linux")]
-fn boot_vga_vendor() -> Option<u32> {
-	let cards = std::fs::read_dir("/sys/class/drm").ok()?;
+fn display_gpus_from(drm: &std::path::Path) -> Vec<DisplayGpu> {
+	let mut gpus = connected_gpus(drm);
+	if let Some(boot) = boot_vga_gpu(drm)
+		&& !gpus.contains(&boot)
+	{
+		gpus.push(boot);
+	}
+	gpus
+}
+
+/// The GPUs of the DRM cards under `drm` with a connected connector.
+#[cfg(target_os = "linux")]
+fn connected_gpus(drm: &std::path::Path) -> Vec<DisplayGpu> {
+	let Ok(entries) = std::fs::read_dir(drm) else {
+		return Vec::new();
+	};
+	let mut gpus = Vec::new();
+	for entry in entries.flatten() {
+		let name = entry.file_name();
+		let Some(card) = name
+			.to_str()
+			.and_then(|name| name.split_once('-').map(|(card, _)| card))
+		else {
+			continue;
+		};
+		if !card.starts_with("card") {
+			continue;
+		}
+		let connected = std::fs::read_to_string(entry.path().join("status"))
+			.is_ok_and(|status| status.trim() == "connected");
+		if !connected {
+			continue;
+		}
+		let Some(gpu) = card_gpu(drm, card) else {
+			continue;
+		};
+		if !gpus.contains(&gpu) {
+			gpus.push(gpu);
+		}
+	}
+	gpus
+}
+
+/// The PCI identity of the DRM card `card` under `drm`.
+#[cfg(target_os = "linux")]
+fn card_gpu(drm: &std::path::Path, card: &str) -> Option<DisplayGpu> {
+	let device = drm.join(card).join("device");
+	let vendor = std::fs::read_to_string(device.join("vendor")).ok()?;
+	let vendor = parse_hex_id(&vendor)?;
+	let device_id = std::fs::read_to_string(device.join("device"))
+		.ok()
+		.and_then(|device| parse_hex_id(&device));
+	Some(DisplayGpu { vendor, device: device_id })
+}
+
+/// A PCI id in sysfs's `0x...` form (or bare hex).
+#[cfg(target_os = "linux")]
+fn parse_hex_id(text: &str) -> Option<u32> {
+	let text = text.trim();
+	let digits = text
+		.strip_prefix("0x")
+		.or_else(|| text.strip_prefix("0X"))
+		.unwrap_or(text);
+	u32::from_str_radix(digits, 16).ok()
+}
+
+/// The GPU the firmware booted the display on: the DRM card whose `boot_vga`
+/// is 1.
+#[cfg(target_os = "linux")]
+fn boot_vga_gpu(drm: &std::path::Path) -> Option<DisplayGpu> {
+	let cards = std::fs::read_dir(drm).ok()?;
 	cards.flatten().find_map(|card| {
-		let device = card.path().join("device");
-		let boot = std::fs::read_to_string(device.join("boot_vga")).ok()?;
+		let name = card.file_name();
+		let name = name.to_str()?;
+		if !name.starts_with("card") || name.contains('-') {
+			return None;
+		}
+		let boot = std::fs::read_to_string(card.path().join("device/boot_vga")).ok()?;
 		if boot.trim() != "1" {
 			return None;
 		}
-		let vendor = std::fs::read_to_string(device.join("vendor")).ok()?;
-		u32::from_str_radix(vendor.trim().trim_start_matches("0x"), 16).ok()
+		card_gpu(drm, name)
 	})
-}
-
-/// Only Linux tells the boot display's vendor.
-#[cfg(not(any(target_os = "macos", target_os = "linux", wasm)))]
-const fn boot_vga_vendor() -> Option<u32> {
-	None
 }
 
 /// PCI vendor id of Intel's GPUs, as Vulkan and GL (from the vendor
@@ -1670,7 +1799,7 @@ mod test_gpu;
 mod tests {
 	use super::{
 		Apis, CrashedDriver, GpuChoice, GpuInfo, INTEL, Policy, Reason, after_failed, avoid_hung,
-		gl_decides,
+		d3d11_drives_display, gl_decides,
 		gpu::{
 			AdapterInfo,
 			AdapterKind::{self, Cpu, Discrete, Integrated, Other},
@@ -1693,6 +1822,7 @@ mod tests {
 		AdapterInfo {
 			name: name.to_owned(),
 			vendor,
+			device_id: None,
 			kind,
 			api,
 			driver: String::new(),
@@ -1818,33 +1948,39 @@ mod tests {
 	#[cfg(target_os = "linux")]
 	#[test]
 	fn gl_is_listed_only_where_it_could_come_first() {
-		use super::gl_hybrid;
+		use super::{DisplayGpu, gl_hybrid};
 		const ASPEED: u32 = 0x1a03;
+		let display = |vendor: u32| DisplayGpu { vendor, device: None };
 		let auto = GpuChoice::default();
 		let nvidia =
 			[adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce RTX 5070"), mesa_software(Vulkan)];
-		let decides = |vulkan: &[AdapterInfo], choice: &GpuChoice, prefer, boot| {
-			gl_decides(vulkan, choice, &Policy { prefer, ..LINUX }, None, || gl_hybrid(vulkan, boot))
-		};
+		let decides =
+			|vulkan: &[AdapterInfo], choice: &GpuChoice, prefer, displays: &[DisplayGpu]| {
+				gl_decides(vulkan, choice, &Policy { prefer, ..LINUX }, None, || {
+					gl_hybrid(vulkan, displays)
+				})
+			};
 		// A BMC drives the boot display: GL cannot make the desktop hybrid.
-		assert!(!decides(&nvidia, &auto, None, Some(ASPEED)));
-		assert!(!decides(&nvidia, &auto, None, None));
-		assert!(!decides(&nvidia, &GpuChoice::Discrete, None, Some(0x10de)));
-		assert!(!decides(&nvidia, &auto, Some(Vulkan), None));
-		// GL's adapter could be an integrated GPU of the boot display's vendor.
-		assert!(decides(&nvidia, &auto, None, Some(0x10de)));
-		assert!(decides(&nvidia, &auto, None, Some(INTEL)));
+		assert!(!decides(&nvidia, &auto, None, &[display(ASPEED)]));
+		assert!(!decides(&nvidia, &auto, None, &[]));
+		assert!(!decides(&nvidia, &GpuChoice::Discrete, None, &[display(0x10de)]));
+		assert!(!decides(&nvidia, &auto, Some(Vulkan), &[]));
+		// The discrete GPU drives a display too: keep it and skip GL.
+		assert!(!decides(&nvidia, &auto, None, &[display(0x10de)]));
+		assert!(!decides(&nvidia, &auto, None, &[display(0x10de), display(INTEL)]));
+		// GL's adapter could be an integrated GPU of a display-driving vendor.
+		assert!(decides(&nvidia, &auto, None, &[display(INTEL)]));
 		// Asked for, low power, Linux's defaults, avoided or no lavapipe.
-		assert!(decides(&nvidia, &auto, Some(OpenGl), None));
-		assert!(decides(&nvidia, &GpuChoice::Integrated, None, None));
-		assert!(decides(&[iris()[0].clone()], &auto, None, None));
+		assert!(decides(&nvidia, &auto, Some(OpenGl), &[]));
+		assert!(decides(&nvidia, &GpuChoice::Integrated, None, &[]));
+		assert!(decides(&[iris()[0].clone()], &auto, None, &[]));
 		let kepler = [adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce GT 710 (NVK GK208B)")];
-		assert!(decides(&kepler, &auto, None, None));
+		assert!(decides(&kepler, &auto, None, &[]));
 		let avoid = GpuChoice::Auto { avoid: vec!["NVIDIA GeForce RTX 5070".to_owned()] };
-		assert!(decides(&nvidia, &avoid, None, None));
-		assert!(decides(&nvidia[..1], &GpuChoice::Cpu, None, None));
-		assert!(!decides(&nvidia, &GpuChoice::Cpu, None, None));
-		assert!(decides(&[], &auto, None, None));
+		assert!(decides(&nvidia, &avoid, None, &[]));
+		assert!(decides(&nvidia[..1], &GpuChoice::Cpu, None, &[]));
+		assert!(!decides(&nvidia, &GpuChoice::Cpu, None, &[]));
+		assert!(decides(&[], &auto, None, &[]));
 		// Left out by `without` or `STENCIL_GPU_API`, GL never decides.
 		assert!(!gl_decides(&[], &auto, &LINUX, Some(OpenGlEs), || false));
 		let forced = |names| Policy { forced: Apis::named(names), ..LINUX };
@@ -1866,8 +2002,121 @@ mod tests {
 		assert_eq!(rank(&laptop, &low_power)[0], (1, Reason::Hardware));
 		// A desktop whose monitors hang off the discrete GPU keeps it.
 		assert!(!hybrid(&laptop, |info: &AdapterInfo| info.kind == Discrete));
+		// Displays on both: the discrete GPU keeps the window (no copies
+		// back to it from the integrated GPU).
+		assert!(!hybrid(&laptop, |_: &AdapterInfo| true));
 		// No discrete GPU: nothing to spare.
 		assert!(!hybrid(&laptop[1..], integrated_drives));
+	}
+
+	#[test]
+	fn windows_display_predicate_checks_d3d11_outputs() {
+		let adapter = adapter(Direct3D11, Discrete, 0x10de, "NVIDIA GeForce GTX 860M");
+		assert!(d3d11_drives_display(&adapter));
+		let headless = AdapterInfo { headless: true, ..adapter.clone() };
+		assert!(!d3d11_drives_display(&headless));
+		let vulkan = AdapterInfo { api: Vulkan, ..adapter };
+		assert!(!d3d11_drives_display(&vulkan));
+	}
+
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn same_vendor_adapters_are_matched_by_device_id() {
+		use super::{DisplayGpu, drives_display};
+		let integrated = AdapterInfo {
+			device_id: Some(0x164d),
+			..adapter(Vulkan, Integrated, 0x1002, "AMD Radeon 780M Graphics")
+		};
+		let discrete = AdapterInfo {
+			device_id: Some(0x73bf),
+			..adapter(Vulkan, Discrete, 0x1002, "AMD Radeon RX 7900 XTX")
+		};
+		let adapters = [integrated, discrete.clone()];
+		let on_integrated = [DisplayGpu { vendor: 0x1002, device: Some(0x164d) }];
+		assert!(hybrid(&adapters, drives_display(&on_integrated)));
+		let on_discrete = [DisplayGpu { vendor: 0x1002, device: Some(0x73bf) }];
+		assert!(!hybrid(&adapters, drives_display(&on_discrete)));
+		// A missing device id on either side falls back to vendor matching.
+		let unknown = [DisplayGpu { vendor: 0x1002, device: None }];
+		assert!(drives_display(&unknown)(&discrete));
+		let gl = AdapterInfo { api: OpenGl, kind: Other, device_id: None, ..discrete };
+		assert!(drives_display(&on_discrete)(&gl));
+	}
+
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn display_gpus_merge_connected_cards_and_boot_vga_fallback() {
+		use super::{DisplayGpu, connected_gpus, display_gpus_from};
+		struct Cleanup(std::path::PathBuf);
+		impl Drop for Cleanup {
+			fn drop(&mut self) {
+				let _ = std::fs::remove_dir_all(&self.0);
+			}
+		}
+		let dir =
+			std::env::temp_dir().join(format!("stencil-gfx-display-gpus-{}", std::process::id()));
+		let _cleanup = Cleanup(dir.clone());
+		let _ = std::fs::remove_dir_all(&dir);
+		let card = |name: &str, vendor: &str, device: Option<&str>, boot: bool| {
+			let path = dir.join(name).join("device");
+			std::fs::create_dir_all(&path).unwrap();
+			std::fs::write(path.join("vendor"), vendor).unwrap();
+			if let Some(device) = device {
+				std::fs::write(path.join("device"), device).unwrap();
+			}
+			if boot {
+				std::fs::write(path.join("boot_vga"), "1\n").unwrap();
+			}
+		};
+		let connector = |name: &str, status: &str| {
+			std::fs::create_dir_all(dir.join(name)).unwrap();
+			std::fs::write(dir.join(name).join("status"), status).unwrap();
+		};
+		card("card0", "0x10de\n", Some("0x2c58\n"), false);
+		card("card1", "0x8086\n", Some("0x7d67\n"), false);
+		card("card2", "0x1002\n", Some("0x73bf\n"), false);
+		card("card3", "1002\n", Some("0x164d\n"), false);
+		card("card4", "nothex\n", Some("0x1\n"), false);
+		card("card5", "0x1234\n", Some("0x5678\n"), true);
+		card("notcard", "0xdead\n", Some("0xbeef\n"), false);
+		connector("card0-DP-1", "connected\n");
+		connector("card0-HDMI-A-1", "disconnected\n");
+		connector("card1-eDP-1", "connected\n");
+		connector("card1-eDP-2", "connected\n");
+		connector("card2-DP-1", "connected\n");
+		connector("card3-DP-1", "connected\n");
+		connector("card4-DP-1", "connected\n");
+		connector("card5-DP-1", "disconnected\n");
+		connector("notcard-DP-1", "connected\n");
+		let mut connected = connected_gpus(&dir);
+		connected.sort_by_key(|gpu| (gpu.vendor, gpu.device));
+		assert_eq!(connected, [
+			DisplayGpu { vendor: 0x1002, device: Some(0x164d) },
+			DisplayGpu { vendor: 0x1002, device: Some(0x73bf) },
+			DisplayGpu { vendor: 0x10de, device: Some(0x2c58) },
+			DisplayGpu { vendor: 0x8086, device: Some(0x7d67) },
+		]);
+		let mut merged = display_gpus_from(&dir);
+		merged.sort_by_key(|gpu| (gpu.vendor, gpu.device));
+		assert_eq!(merged, [
+			DisplayGpu { vendor: 0x1002, device: Some(0x164d) },
+			DisplayGpu { vendor: 0x1002, device: Some(0x73bf) },
+			DisplayGpu { vendor: 0x10de, device: Some(0x2c58) },
+			DisplayGpu { vendor: 0x1234, device: Some(0x5678) },
+			DisplayGpu { vendor: 0x8086, device: Some(0x7d67) },
+		]);
+		let missing = dir.join("missing");
+		assert!(connected_gpus(&missing).is_empty());
+		assert!(display_gpus_from(&missing).is_empty());
+		std::fs::write(dir.join("card5-DP-1/status"), "connected\n").unwrap();
+		let boot = DisplayGpu { vendor: 0x1234, device: Some(0x5678) };
+		assert_eq!(
+			display_gpus_from(&dir)
+				.iter()
+				.filter(|gpu| **gpu == boot)
+				.count(),
+			1
+		);
 	}
 
 	#[test]

@@ -402,6 +402,7 @@ impl Adapter {
 		let info = AdapterInfo {
 			name,
 			vendor: properties.vendor_id,
+			device_id: Some(properties.device_id),
 			kind,
 			api: Api::Vulkan,
 			driver,

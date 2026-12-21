@@ -143,6 +143,7 @@ pub fn adapter(vendor: &str, renderer: &str, version: &str, es: bool) -> Adapter
 	AdapterInfo {
 		name: renderer.to_owned(),
 		vendor: vendor_id,
+		device_id: None,
 		kind,
 		api: if es { Api::OpenGlEs } else { Api::OpenGl },
 		driver: version.to_owned(),

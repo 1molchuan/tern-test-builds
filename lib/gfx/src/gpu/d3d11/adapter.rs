@@ -226,6 +226,7 @@ fn probe(raw: IDXGIAdapter1, validate: bool) -> Option<Adapter> {
 	let info = AdapterInfo {
 		name,
 		vendor: desc.VendorId,
+		device_id: Some(desc.DeviceId),
 		kind,
 		api: Api::Direct3D11,
 		driver: driver_version(&raw),

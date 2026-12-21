@@ -113,6 +113,7 @@ impl Backend for Trace {
 			vec![TraceAdapter(AdapterInfo {
 				name:      "trace".to_owned(),
 				vendor:    0,
+				device_id: None,
 				kind:      AdapterKind::Other,
 				api:       Api::Vulkan,
 				driver:    String::new(),

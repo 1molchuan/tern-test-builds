@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- On Windows and Linux, a hybrid laptop whose discrete GPU drives a display could draw on the integrated GPU and stutter; Automatic now keeps the discrete GPU
+
 ## 1.0.1
 
 ### Breaking Changes

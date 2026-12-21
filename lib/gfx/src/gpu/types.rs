@@ -827,6 +827,8 @@ pub struct AdapterInfo {
 	pub name:      String,
 	/// PCI vendor id, 0 when unknown.
 	pub vendor:    u32,
+	/// PCI device id, `None` when the API does not report one.
+	pub device_id: Option<u32>,
 	/// What kind of device it is.
 	pub kind:      AdapterKind,
 	/// The API it is driven through.
