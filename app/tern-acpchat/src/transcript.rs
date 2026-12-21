@@ -233,18 +233,26 @@ impl Limits {
 	/// Limits from the agent's quota snapshot (`quota/status`,
 	/// `quota/status_update`).
 	///
-	/// The plan's 5-hour and weekly windows come from the pool with a `PT5H`
-	/// meter, in display order. A `P7D` meter alone can be a model's weekly
-	/// limit, so it is never taken for the plan's week. The other limit is the
-	/// first remaining meter [`near_limit`].
+	/// The plan's 5-hour and weekly windows come from the `plan` pool, else
+	/// the pool with a `PT5H` meter, in display order: the plan lists only
+	/// the windows it has readings for, so after its 5-hour window resets it
+	/// can hold its week alone. A `P7D` meter of another pool is a model's
+	/// weekly limit, never the plan's week. The other limit is the first
+	/// remaining meter [`near_limit`].
 	pub fn from_quota(status: &ext::QuotaStatus) -> Self {
 		let mut limits = Self::default();
-		let plan = status.pools.iter().position(|pool| {
-			pool
-				.meters
-				.iter()
-				.any(|m| m.window.as_deref() == Some("PT5H"))
-		});
+		let plan = status
+			.pools
+			.iter()
+			.position(|pool| pool.id.as_deref() == Some("plan"))
+			.or_else(|| {
+				status.pools.iter().position(|pool| {
+					pool
+						.meters
+						.iter()
+						.any(|m| m.window.as_deref() == Some("PT5H"))
+				})
+			});
 		for (index, pool) in status.pools.iter().enumerate() {
 			let plan = plan == Some(index);
 			for meter in &pool.meters {

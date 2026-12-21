@@ -1487,6 +1487,25 @@ fn a_model_weekly_meter_does_not_fill_the_plan_week() {
 	);
 }
 
+/// After its 5-hour window resets, the plan can report its week alone; that
+/// week still fills `7d`, and a model's week beside it still does not.
+#[test]
+fn a_plan_with_only_its_week_still_fills_the_plan_week() {
+	let snapshot = ext::QuotaStatus::parse(&json!({ "pools": [
+		{ "poolId": "seven_day_opus", "label": "Opus weekly", "meters": [
+			{ "meterId": "seven_day", "usedPercent": 30, "window": "P7D" },
+		] },
+		{ "poolId": "plan", "label": "Plan usage", "meters": [
+			{ "meterId": "seven_day", "usedPercent": 12, "window": "P7D" },
+		] },
+	] }))
+	.expect("a snapshot");
+	let limits = Limits::from_quota(&snapshot);
+	assert!(limits.five_hour.is_none());
+	assert_eq!(limits.seven_day.as_ref().and_then(|l| l.utilization), Some(0.12), "the plan's week");
+	assert!(limits.other.is_none(), "the Opus week is under its cap");
+}
+
 #[test]
 fn preempted_turn_ends_without_abort_error_and_cancels_open_tools() {
 	let mut t = Transcript::new();

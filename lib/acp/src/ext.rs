@@ -364,6 +364,8 @@ pub struct QuotaStatus {
 /// An allowance usage counts against, such as `Plan usage` or `Opus weekly`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuotaPool {
+	/// `poolId`: a stable id, such as `plan` or `seven_day_opus`.
+	pub id:     Option<String>,
 	/// `label`: a display name.
 	pub label:  Option<String>,
 	/// `meters`, in display order.
@@ -405,6 +407,7 @@ impl QuotaPool {
 			.and_then(Value::as_array)
 			.map_or(&[][..], Vec::as_slice);
 		Some(Self {
+			id:     text(pool, "poolId"),
 			label:  text(pool, "label"),
 			meters: meters.iter().filter_map(QuotaMeter::parse).collect(),
 		})
