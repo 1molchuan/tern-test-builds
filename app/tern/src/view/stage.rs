@@ -3814,7 +3814,11 @@ impl RetainedComponent for Grip {
 				on:lostpointercapture={|doc, ev| release_grip(doc, ev)}
 				on:dblclick={move |doc, _| super::defer_tracked(doc, move |app| {
 					let floor = floor(app);
-					if app.session.by_hand(|s| s.set_ratio(split, 0.5, floor)) {
+					if app.session.by_hand(|s| {
+						if let Some(id) = s.tab().map(|t| t.id) {
+							s.set_tab_ratio(id, split, 0.5, floor);
+						}
+					}) {
 						app.edited();
 					}
 				})}/>
