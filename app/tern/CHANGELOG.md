@@ -57,6 +57,9 @@ versions (`src/changelog.rs`).
 #### Linux
 
 - After its first launch, an update or a graphics driver update, Tern kept memory it no longer used until it restarted: tens of megabytes, or hundreds with OpenGL
+#### omp & agent chats
+
+- Long provider names in the `/model` picker, such as MiniMax Token Plan (International), ran past the provider list into the models beside it instead of ending in an ellipsis
 
 ## 1.0.1
 
