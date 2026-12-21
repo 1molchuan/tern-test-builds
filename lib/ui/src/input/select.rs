@@ -1075,11 +1075,24 @@ fn cell_of(doc: &Document, node: NodeId) -> Option<(NodeId, NodeId, usize)> {
 	Some((cell, row, index))
 }
 
-/// The nearest ancestor of `node` the serializer copies as one line
-/// ([`SelectionSerializer::one_line`]).
+/// The nearest inclusive ancestor of `node` the serializer copies as one
+/// line ([`SelectionSerializer::one_line`]).
 fn one_line_of(doc: &Document, node: NodeId) -> Option<NodeId> {
 	let serializer = serializer(doc)?;
-	doc.ancestors(node).find(|&n| serializer.one_line(doc, n))
+	doc.inclusive_ancestors(node)
+		.find(|&n| serializer.one_line(doc, n))
+}
+
+/// Whether element `node` is a shown, selectable row copying as one line
+/// ([`SelectionSerializer::one_line`]) that the selection crosses before its
+/// end: its line is copied even when nothing in it is selectable text. The
+/// row holding the end starts its line with its selected text.
+fn crossed_row(doc: &Document, bounds: &Bounds, node: NodeId) -> bool {
+	!doc.node(node).is_text()
+		&& !bounds.end_chain.contains(node)
+		&& serializer(doc).is_some_and(|s| s.one_line(doc, node))
+		&& selectable(doc, node)
+		&& doc.inclusive_ancestors(node).all(|n| shown(doc, n))
 }
 
 /// The document's selection serializer, if it has one.
@@ -1301,6 +1314,10 @@ pub(super) fn text(doc: &Document, source: bool) -> String {
 		let (node, piece) = if let Some((region, source)) = source {
 			replaced = Some(region);
 			(region, Cow::Owned(source))
+		} else if crossed_row(doc, &bounds, node) {
+			// Its line starts here, so a row without text of its own (a
+			// blank diff line) still copies as a line.
+			(node, Cow::Borrowed(""))
 		} else {
 			let Some(piece) = copied_piece(doc, &bounds, node) else {
 				return;

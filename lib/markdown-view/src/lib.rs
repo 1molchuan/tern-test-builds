@@ -252,9 +252,10 @@ impl SelectionSerializer for MarkdownCopy {
 			.is_some_and(|li| doc.node(li).tag() == Some(Tag::Li))
 	}
 
-	/// A diff line's indentation and text, flex items apart, are one line.
+	/// A diff line's indentation and text, flex items apart, are one line,
+	/// a blank one included; a side without a line (`.nil`) is none.
 	fn one_line(&self, doc: &Document, node: NodeId) -> bool {
-		doc.has_class(node, "md-dl")
+		doc.has_class(node, "md-dl") && !doc.has_class(node, "nil")
 	}
 }
 

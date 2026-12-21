@@ -1098,7 +1098,7 @@ fn selected_markdown_copies_as_its_source_on_request() {
 /// numbers, no `+`/`-` signs, each line's indentation kept on its line.
 #[test]
 fn selected_diff_lines_copy_only_their_code() {
-	let source = "```diff a.rs\n@@ -1,3 +1,3 @@\n fn f() {\n-\told();\n+\tnew();\n }\n```";
+	let source = "```diff a.rs\n@@ -1,4 +1,4 @@\n fn f() {\n-\told();\n+\tnew();\n \n }\n```";
 	let (mut pane, md) = markdown_pane(source);
 	let unified = pane
 		.app
@@ -1112,7 +1112,7 @@ fn selected_diff_lines_copy_only_their_code() {
 		Vec2::new(a.x + 1.0, a.center().y),
 		Vec2::new(b.max().x - 1.0, b.center().y),
 	);
-	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "fn f() {\n\told();\n\tnew();\n}");
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "fn f() {\n\told();\n\tnew();\n\n}");
 }
 
 #[test]
