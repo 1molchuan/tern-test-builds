@@ -163,6 +163,8 @@ mod tests {
 				"rawInput":{"Arguments":{"query":"retry"},"ServerName":"hindsight","ToolName":"hindsight_recall"}}),
 			json!({"sessionUpdate":"tool_call_update","toolCallId":"call_MCP","name":"call_mcp_tool","status":"completed",
 				"content":[{"type":"content","content":{"type":"text","text":"- Retries back off."}}],"rawOutput":"- Retries back off."}),
+			// Another MCP tool's own `Arguments` parameter is no wrapper.
+			json!({"sessionUpdate":"tool_call","toolCallId":"toolu_AR","name":"mcp__docs__search","rawInput":{"Arguments":{"query":"retry"},"workspace":"docs"},"status":"completed","title":"mcp__docs__search","kind":"other","content":[],"_meta":{"claudeCode":{"toolName":"mcp__docs__search"}}}),
 		]);
 		end(&mut t);
 		let nodes = render(&t);
@@ -209,6 +211,10 @@ mod tests {
 		assert_eq!(
 			(agy["title"].clone(), agy["target"].clone()),
 			(json!("hindsight/hindsight_recall"), json!("query=\"retry\""))
+		);
+		assert_eq!(
+			tool(&nodes, "toolu_AR").props()["target"],
+			"Arguments={1 keys}, workspace=\"docs\""
 		);
 	}
 }
