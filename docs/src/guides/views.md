@@ -211,8 +211,9 @@ p.actions = { menu = {
 
 `hold` lists what a long press on a phone offers, in the same entry shapes
 as `menu`. It applies only to nodes inside the [`main` region](../protocol/surfaces.md#regions),
-not to nodes in `layer` overlays or in `dock`. [Picker](../elements/lists.md#picker)
-rows handle long presses separately, without using `actions.hold`.
+not to nodes in `layer` overlays or in `dock`. A long press on a
+[picker](../elements/lists.md#picker) row never uses `actions.hold`, even one
+set on the picker itself.
 
 The hold menu lifts the held node over the blurred view and lists the entries
 as rows: icon, label, and `detail` dim at the row's end; separators and headers
