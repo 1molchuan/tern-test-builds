@@ -188,7 +188,7 @@ tokens already.
 | `mdCode` | `code` |
 | `mdCodeBlock` | `code` |
 | `mdHeading`, `toolTitle` | `strong` |
-| `mdLink` | `link` |
+| `mdLink`, `mdExtensionLink` | `link` |
 | `statusLinePath` | `path` |
 | `syntaxNumber` | `num` |
 | `toolDiffAdded` | `ins` |
@@ -421,6 +421,7 @@ agent chat's transcript takes the hold there for its own menu.
 | `run` | bool | `true` | `false`: shell code blocks offer no Run (text the program does not trust) |
 | `icons` | bool | `false` | Code block heads are icons (`.code-icon`): Run a play (Stop a stop while it runs), Copy a copy that turns into a check once copied; their words are the tooltip and accessible name. The card is `.head-icons` |
 | `head` | `hover` \| `always` | `hover` | `hover`: a code block's head shows on hover or focus (and always on a phone, where nothing hovers); `always`: it always shows, in the flow above the code. The card is `.head-shown` while its head always shows |
+| `links` | string[] | none | Link schemes the program handles itself (e.g. `["cc-stretch"]`): the first 4 of 2 to 32 characters, never `http`, `https`, `mailto` or `file`. A Markdown link to one (`[grow this](cc-stretch:open/1)` or `<cc-stretch:open/1>`, not an HTML `<a>` tag) stays a link, drawn as `a[data-claimed]` in a softer link color with no tooltip, where a link of another unknown scheme draws as its text. A click on it never opens it, and its context menu offers no link: it sends `action` `link` with the link's target as `value` on the `md` node, so it works the same in a remote window, the browser and the phone. Requires the `links` feature ([Handshake](../protocol/handshake.md)) |
 
 ### Dialect
 
@@ -586,6 +587,11 @@ it is its own scroller once its box is height-bound (comment cards scroll with t
 **Reading.** Without editing, the text is selectable like any surface text and the copy shortcut copies the
 selection; keys go to the program as usual. A mermaid fence draws as its diagram, as in an `md` node (with its
 Source toggle and Copy); editing shows its source.
+Pictures draw as in an `md` node
+(`![alt](path)`, or an `<img src=…>` tag with its `width` and `height`, in a block of only such tags or inside a line
+of text) and a click on one opens it large; editing shows their source. A block that starts with an HTML tag and holds
+anything but `<img>` tags (`<details>`, `<div align>`, a linked badge, a tag with a caption under it) stays as source. A relative path resolves against the pane's folder (a `doc` has no
+`cwd`).
 
 **Editing** (`edit: true`). A double click makes the text editable in place with Tern's rich Markdown editor,
 the caret at the double-clicked point (`.editing`, an `editing` event); it selects no word on the way. While

@@ -135,7 +135,7 @@ pub const BUILTINS: &[Builtin] = &[
 		name:     "Claude Code",
 		launch:   BuiltinLaunch::Npm {
 			package: CLAUDE_ADAPTER,
-			pin:     "0.116.0",
+			pin:     "0.118.1",
 			cli_env: "CLAUDE_CODE_EXECUTABLE",
 		},
 		registry: "claude-acp",

@@ -734,6 +734,14 @@ struct PaneView {
 }
 
 impl PaneView {
+	/// The live surface owns key dispatch and, while a sheet covers it,
+	/// the touch area at the top of the pane.
+	fn bind_grid(&self, ui: &mut Document, grid: &Grid, term: Option<&Terminal>) {
+		let live = term.and_then(|term| self.surfaces.live(term));
+		ui.toggle_class(self.root, "tn-surface-modal", live.is_some_and(tern_surface::View::covered));
+		tern_surface::View::bind_grid(ui, grid.root(), live);
+	}
+
 	fn sync_grid(
 		&mut self,
 		ui: &mut Document,
@@ -752,11 +760,7 @@ impl PaneView {
 			super::surface::sync(ui, grid, &mut self.surfaces, term, me, cx);
 		}
 		self.surfaces.sync_notes(ui, &pane.notes);
-		tern_surface::View::bind_grid(
-			ui,
-			grid.root(),
-			pane.term.as_ref().and_then(|term| self.surfaces.live(term)),
-		);
+		self.bind_grid(ui, grid, pane.term.as_ref());
 		super::tmux::sync(
 			ui,
 			&mut self.tmux,
@@ -3884,6 +3888,26 @@ pub fn cell(app: &Tern) -> Option<Size> {
 	measured(app).map(Cell::size)
 }
 
+/// One terminal cell in fractions of the stage's width and height at its
+/// last layout, the tab's units: pane `pane`'s measured cell, else the
+/// measured [`cell`], else one guessed from the font size; an 80 by 24 cell
+/// tab before the stage was laid out. Steady between frames, however the
+/// panes' grids lag behind the layout.
+pub fn cell_share(app: &Tern, pane: u64) -> Size {
+	let stage = app.ui.box_size(app.stage.root);
+	if stage.w <= 0.0 || stage.h <= 0.0 {
+		return Size::new(1.0 / 80.0, 1.0 / 24.0);
+	}
+	let cell = app
+		.stage
+		.grid(&app.ui, pane)
+		.and_then(Grid::cell)
+		.map(Cell::size)
+		.or_else(|| cell(app))
+		.unwrap_or_else(|| super::replica::metrics(&app.session));
+	Size::new(cell.w / stage.w, cell.h / stage.h)
+}
+
 /// Start from the split geometry displayed when the pointer took the grip.
 fn drag_start(app: &mut Tern, current: NodeId) {
 	let Some(d) = app.ui.component_state::<Grip>(current).copied() else {
@@ -4468,6 +4492,7 @@ pub fn return_focus(app: &mut Tern, prev: Option<NodeId>) {
 /// * `app` - The window to check.
 pub(super) fn overlay_holds_keys(app: &Tern) -> bool {
 	if super::account::is_shown(app)
+		|| super::widgets::editing(app)
 		|| palette::is_open(app)
 		|| super::search::is_open(app)
 		|| menus::is_open(app)
@@ -4592,7 +4617,12 @@ pub fn focus_grid(app: &mut Tern) {
 				grid.focus(doc);
 			}
 		});
-	} else if ui.focused().is_some_and(|f| ui.has_class(f, "tv-input")) {
+	} else if ui.focused().is_some_and(|f| {
+		// A click in a browser page focuses its block, not an element: one
+		// left in another block would take the keys back when a dialog
+		// over the page closes.
+		ui.has_class(f, "tv-input") || ui.closest(f, ".tn-pane").is_some_and(|p| Some(p) != mine)
+	}) {
 		ui.blur();
 	}
 }
@@ -4626,6 +4656,8 @@ pub fn fit(app: &mut Tern) {
 	let motion = stage.motion.as_ref();
 	let traveling = |id| motion.is_some_and(|m| m.travels.contains_key(&id));
 	let mut plans = Vec::new();
+	// Panes whose scrollback rewrap waits for the rearrangement to land.
+	let mut postponed = Vec::new();
 	for view in &mut stage.panes {
 		let Some(handle) = view
 			.body
@@ -4664,7 +4696,7 @@ pub fn fit(app: &mut Tern) {
 			Sizing::Live
 		};
 		let run_code = super::runs::here(session, view.id);
-		if let Some(planned) = view.surfaces.plan_visible(
+		if let Some(mut planned) = view.surfaces.plan_visible(
 			ui,
 			handle,
 			term,
@@ -4675,6 +4707,16 @@ pub fn fit(app: &mut Tern) {
 			places,
 			run_code,
 		) {
+			// Rewrapping a long scrollback takes a frame of its own: one in
+			// the middle of a glide shows as a stall, one after it lands
+			// does not. Any glide counts: the stall is the whole window's.
+			if motion.is_some()
+				&& let Some(resize) = planned.fit.resize
+				&& resize.settles()
+			{
+				planned.fit.resize = resize.without_settle();
+				postponed.push(view.id);
+			}
 			plans.push((view.id, planned, run_code));
 		}
 	}
@@ -4747,7 +4789,10 @@ pub fn fit(app: &mut Tern) {
 		});
 		let wrote = ui.generation() != gen_before;
 		// Even a capped pane must take the final grid size on landing.
-		let settled = laid_out && !(wrote && ui.needs_flush()) && !traveling(view.id);
+		let settled = laid_out
+			&& !(wrote && ui.needs_flush())
+			&& !traveling(view.id)
+			&& !postponed.contains(&view.id);
 		view.pace.after_fit(ui, view.root, settled);
 		view.pace.follow(ui, false);
 	}
@@ -4974,7 +5019,7 @@ pub fn tick(app: &mut Tern) -> bool {
 				}
 				if active && let Some(term) = pane.term.as_mut() {
 					more |= super::surface::tick(doc, grid, &mut view.surfaces, term, &me, &shown);
-					tern_surface::View::bind_grid(doc, grid.root(), view.surfaces.live(term));
+					view.bind_grid(doc, grid, Some(term));
 				}
 			}
 		});

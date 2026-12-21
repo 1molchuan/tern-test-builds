@@ -963,8 +963,8 @@
 		margin-top: 0;
 	}
 }
-/* the name never gives way: the state shortens instead, and a failure is
-   its red dot (the reason in the name's title) */
+/* the name never gives way to the state, which shortens instead; a failure
+   is its red dot (the reason in the name's title) */
 .tn-vt-host-name {
 	flex: none;
 	max-width: 100%;
@@ -1036,6 +1036,11 @@
 	}
 }
 .tn-vt-host.failed {
+	/* Retry, not the name, keeps its room: a long name would push it out
+	   of the column, over the pane beside the sidebar */
+	.tn-vt-host-name {
+		flex-shrink: 1;
+	}
 	.tn-vt-host-name .nm {
 		color: var(--t2);
 	}

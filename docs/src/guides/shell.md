@@ -33,8 +33,8 @@ Every integrated shell reports, besides the marks:
   its own);
 - a bar cursor at the prompt and a block cursor while a command runs;
 - with **Command lenses** on, pager variables (`GIT_PAGER=cat`,
-  `MANPAGER=cat`, …) for the commands a lens reads, put back once the
-  command is done;
+  `JJ_PAGER=cat` for `jj` 0.41+, `MANPAGER=cat`, …) for the commands a lens
+  reads, put back once the command is done;
 - with **Native prompt** on (Settings › Terminal › Prompt), the shell's
   state (exit status, duration, jobs, the variables the prompt's parts
   read) at every prompt, and blank columns where Tern draws the prompt.

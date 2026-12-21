@@ -17,7 +17,7 @@ use std::rc::Rc;
 use serde_json::Value as Json;
 use stencil_ui::{
 	Document, NodeId,
-	top_layer::{InputTrap, LayerTier},
+	top_layer::{InputTrap, KeyScope, LayerTier},
 };
 use tern_plugins::{
 	catalog::UiBundle,
@@ -190,6 +190,9 @@ impl Mount {
 				_ => (LayerTier::Popover, InputTrap::OverStage),
 			};
 			doc.show_top_layer(parent, tier, trap);
+			// As Tern's own popovers and menus: the layer owns Escape, which a
+			// focused terminal hands back to the window instead of typing it.
+			doc.set_layer_key_scope(parent, KeyScope::Local);
 			if slot != Slot::Modal {
 				doc.set_layer_light_dismiss(parent, None);
 			}

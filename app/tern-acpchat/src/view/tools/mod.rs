@@ -365,10 +365,15 @@ fn finish(card: Card, head: &Head<'_>, cx: &Cx<'_>) -> Node<Msg> {
 // ---------------------------------------------------------------------------
 
 /// The call's raw input; Codex's `{arguments}` wrapper (dynamic and MCP
-/// calls) unwrapped.
+/// calls) and the `{Arguments}` of Antigravity's `call_mcp_tool` unwrapped.
 fn args(tool: &Tool) -> Option<&Value> {
 	let input = tool.raw_input.as_ref()?;
-	match input.get("arguments") {
+	let wrapper = if tool.given.as_deref() == Some("call_mcp_tool") {
+		"Arguments"
+	} else {
+		"arguments"
+	};
+	match input.get(wrapper) {
 		Some(inner @ Value::Object(_)) => Some(inner),
 		_ => Some(input),
 	}
@@ -573,7 +578,7 @@ fn display_path(path: &Path, cwd: &Path) -> String {
 	{
 		return rel.to_string_lossy().into_owned();
 	}
-	if let Some(home) = stencil_sys::user::home()
+	if let Some(home) = stencil_os::user::home()
 		&& let Ok(rel) = abs.strip_prefix(&home)
 	{
 		return format!("~/{}", rel.display());

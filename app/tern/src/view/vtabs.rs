@@ -1107,6 +1107,27 @@ mod tests {
 	}
 
 	#[test]
+	fn a_long_host_name_keeps_retry_inside_the_column() {
+		let settings = Settings { tabs: TabOrientation::Vertical, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1024.0, 600.0, 1.0);
+		let host = app
+			.session
+			.stage_host("deploy@build-runner-eu-west-2.internal.example.com")
+			.expect("a host");
+		app.session
+			.set_host_state(host, HostState::Failed(String::from("timed out")));
+		app.render();
+		app.ui.update(1000.0);
+		let mut rect = |sel: &str| {
+			let nodes = app.ui.query_all(sel).expect("parses");
+			app.ui.rect(nodes[0]).raw()
+		};
+		let (head, retry) = (rect(".tn-vt-host"), rect(".tn-vt-host-retry"));
+		assert!(retry.x + retry.w <= head.x + head.w, "Retry stays inside its head");
+	}
+
+	#[test]
 	fn sessions_on_another_host_name_this_machine_first() {
 		let (mut app, host) = app();
 		app.session.set_host_state(host, HostState::Connected);
@@ -1367,5 +1388,40 @@ mod tests {
 		app.session.settings.tabs = TabOrientation::Horizontal;
 		keys::run(&mut app, Action::Tab(1));
 		assert_eq!(app.session.nav.active, own[1]);
+	}
+
+	/// A double click on a tab's row opens its rename field.
+	#[test]
+	fn double_clicking_a_row_opens_rename_popover() {
+		use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
+
+		let settings = Settings { tabs: TabOrientation::Vertical, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1024.0, 600.0, 1.0);
+		app.render();
+		app.ui.update(1000.0);
+		let id = app.session.tabs[0].id;
+		let c = app
+			.ui
+			.rect(row(&app, id).expect("the tab's row"))
+			.raw()
+			.center();
+		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+		for clicks in [1, 2] {
+			app.ui.handle_input(InputEvent::PointerDown {
+				x: c.x,
+				y: c.y,
+				button,
+				clicks,
+				pointer,
+				mods,
+			});
+			app.drain_deferred();
+			app.ui
+				.handle_input(InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
+			app.drain_deferred();
+			app.render();
+		}
+		assert!(super::super::menus::editing(&app), "a double click opens the rename field");
 	}
 }
