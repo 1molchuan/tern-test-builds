@@ -653,12 +653,16 @@ impl Daemon {
 	}
 
 	/// Client `from`'s window closed for good, not as the app quit: it no
-	/// longer shows its key, and unless another window does (a mirror: a
-	/// browser tab, another machine), that key's programs end and its
-	/// structure goes, so no launch reopens it. Mirrors closing at once
-	/// each stop showing it, so the last close ends it. Scripts close no
-	/// windows, and a window showing every window ends none: it is no
-	/// window of its key.
+	/// longer shows its key, and that key's programs end and its structure
+	/// goes, so no launch reopens it. A window of the daemon's own user
+	/// ([`ClientKind::Window`]) decides for its machine: only another such
+	/// window showing the key keeps it, not a mirror (a browser tab,
+	/// another machine, which attaches at its own launch without being
+	/// asked and would keep the key for as long as it runs). A mirror
+	/// closing ends the key only when no window at all shows it any more,
+	/// so mirrors closing at once each stop showing it and the last close
+	/// ends it. Scripts close no windows, and a window showing every
+	/// window ends none: it is no window of its key.
 	pub(super) fn close_window(&mut self, from: u64) {
 		let Some(client) = self.clients.get_mut(&from) else {
 			return;
@@ -671,7 +675,11 @@ impl Daemon {
 			return;
 		}
 		let window = client.key.window.clone();
-		if self.shows(&window) {
+		let kept = match client.conn.kind {
+			ClientKind::Window => self.shown_here(&window),
+			_ => self.shows(&window),
+		};
+		if kept {
 			return;
 		}
 		let ended: Vec<u64> = self

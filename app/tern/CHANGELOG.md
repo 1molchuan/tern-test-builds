@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Windows
+
+- Closing a window while others stay open closes it for good even while another machine or a browser tab mirrors it: its programs end and no launch reopens it. Before, a Tern on another machine with this one among its hosts kept the first window alive, so it came back at every launch.
+
 ## 1.0.1
 
 ### Breaking Changes

@@ -1532,6 +1532,62 @@ fn a_remote_window_lists_and_shows_any_window_and_a_closed_key_comes_back() {
 	assert_eq!(welcome(&heard(&new)), (Some(String::from("2")), None));
 }
 
+#[test]
+fn a_window_closes_for_good_past_a_mirror_and_a_mirror_closing_ends_nothing_shown_here() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let chain = || {
+		Some(Identity::chain(
+			Vec::new(),
+			Hop::new("SHA256:k", Method::SshKey, "100.64.0.2", "server", "me"),
+		))
+	};
+	let hello = |identity, window: &str, fresh| Request::Hello {
+		version: wire::VERSION,
+		identity,
+		kind: ClientKind::Window,
+		window: window.to_owned(),
+		fresh,
+		every: false,
+	};
+	let welcome = |replies: &[Reply]| match replies {
+		[Reply::Welcome { window, layout, .. }, ..] => (window.clone(), layout.clone()),
+		other => panic!("no welcome: {other:?}"),
+	};
+	let structure = |pane: u64| format!(r#"{{"panes":[{{"id":{pane}}}],"spaces":[1]}}"#);
+	// This machine shows the first window and window 2; another machine
+	// mirrors each.
+	let first = join(&mut daemon, 1);
+	daemon.note(Note::Request(1, hello(None, "", false)));
+	daemon.note(Note::Request(1, Request::Layout(structure(7))));
+	let second = join(&mut daemon, 2);
+	daemon.note(Note::Request(2, hello(None, "2", true)));
+	daemon.note(Note::Request(2, Request::Layout(structure(8))));
+	heard(&first);
+	heard(&second);
+	let mut mirrors = Vec::new();
+	for (id, key, pane) in [(3, "", 7), (4, "2", 8)] {
+		let mirror = join(&mut daemon, id);
+		daemon.note(Note::Request(id, hello(chain(), key, false)));
+		assert_eq!(welcome(&heard(&mirror)), (Some(key.to_owned()), Some(structure(pane))));
+		mirrors.push(mirror);
+	}
+	// The first window closes for good here: its mirror does not keep it,
+	// and a launch beside window 2 finds nothing under its key.
+	daemon.note(Note::Request(1, Request::CloseWindow));
+	daemon.note(Note::Gone(1));
+	let launch = join(&mut daemon, 5);
+	daemon.note(Note::Request(5, hello(None, "", true)));
+	assert_eq!(welcome(&heard(&launch)), (Some(String::new()), None));
+	// Window 2's mirror closes: this machine still shows it, so it stays.
+	daemon.note(Note::Request(4, Request::CloseWindow));
+	daemon.note(Note::Gone(4));
+	daemon.note(Note::Gone(2));
+	let back = join(&mut daemon, 6);
+	daemon.note(Note::Request(6, hello(None, "2", false)));
+	assert_eq!(welcome(&heard(&back)), (Some(String::from("2")), Some(structure(8))));
+}
+
 /// A phone shows every window of the host at once: welcomed with every
 /// window key's structure together and their panes, it hears each
 /// window's edits put together, and its own edits go back into the
