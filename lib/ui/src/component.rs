@@ -643,10 +643,11 @@ impl<K: Eq + Hash> Keyed<K> {
 
 	fn take_live(&mut self, doc: &mut Document, key: &K) -> Option<NodeId> {
 		let old = self.current.remove(key).filter(|&n| doc.contains(n));
-		if let Some(node) = old
-			&& doc.is_exiting(node)
-		{
-			doc.cancel_exit(node);
+		if let Some(node) = old {
+			if doc.is_exiting(node) {
+				doc.cancel_exit(node);
+			}
+			doc.reclaim_from_exit(node);
 		}
 		old
 	}
@@ -718,11 +719,14 @@ impl Document {
 		}
 	}
 
-	fn prune_now(&mut self, node: NodeId) {
-		if !self.contains(node) || self.inclusive_ancestors(node).any(|p| self.is_exiting(p)) {
+	pub(crate) fn prune_now(&mut self, node: NodeId) {
+		if !self.contains(node) || self.is_exiting(node) {
 			return;
 		}
-		if let Some(exit) = self.state::<TemplateExit>(node) {
+		let exiting = self.ancestors(node).find(|&p| self.is_exiting(p));
+		if let Some(exiting) = exiting {
+			self.prune_after_exit(exiting, node);
+		} else if let Some(exit) = self.state::<TemplateExit>(node) {
 			self.exit_retained(node, exit.0);
 		} else {
 			self.remove(node);
@@ -918,8 +922,10 @@ impl<const N: usize> PatchFrame<N> {
 }
 
 /// Moves `node` to the cursor without detaching it when it already stands
-/// there.
+/// there. A row that waited for an exit to end before it was pruned stays,
+/// because the slot holds it again.
 fn place(doc: &mut Document, parent: NodeId, node: NodeId, cursor: &mut usize) {
+	doc.reclaim_from_exit(node);
 	let before = doc.children(parent).get(*cursor).copied();
 	if before != Some(node) {
 		if doc.parent(node).is_some() {
@@ -1627,6 +1633,133 @@ mod retained_tests {
 		assert!(!doc.is_exiting(row));
 		assert_eq!(doc.children(root), [row]);
 		assert_eq!(doc.children(row), [label]);
+	}
+
+	/// A block that fades over 200 ms once `.closing` and that its exit
+	/// keeps, folded, as Tern's work fold does.
+	struct Folding {
+		doc:   Document,
+		block: NodeId,
+	}
+
+	impl Folding {
+		fn new() -> Self {
+			let mut doc = Document::new();
+			doc.set_viewport(400.0, 300.0, 1.0);
+			assert!(
+				doc.add_sheet("exit", "div{transition:opacity 200ms linear} .closing{opacity:0}")
+					.is_empty()
+			);
+			let block = doc.create(Tag::Div);
+			doc.append(doc.body(), block);
+			Self { doc, block }
+		}
+
+		fn close(&mut self) {
+			let block = self.block;
+			self
+				.doc
+				.exit_then(block, crate::ExitTransition::class("closing"), move |doc| {
+					doc.add_class(block, "folded");
+				});
+			self.doc.update(self.doc.now + 16.0);
+		}
+
+		/// The closing finishes, or it is canceled.
+		fn end(&mut self, cancel: bool) {
+			if cancel {
+				assert!(self.doc.cancel_exit(self.block));
+			} else {
+				self.doc.update(self.doc.now + 214.0);
+				self.doc.update(self.doc.now + 16.0);
+				assert!(self.doc.has_class(self.block, "folded"));
+			}
+			assert!(!self.doc.is_exiting(self.block));
+		}
+	}
+
+	#[test]
+	fn rows_dropped_inside_an_exit_that_keeps_its_node_leave_when_it_ends() {
+		/// One paragraph row per text, as a Markdown view's blocks.
+		fn paragraphs(doc: &mut Document, root: NodeId, texts: &[&'static str]) {
+			doc.reconcile_children(
+				root,
+				texts.iter().map(|&text| (root, text, ())),
+				|doc, _, &text, ()| {
+					let p = doc.create(Tag::P);
+					doc.append_text(p, text);
+					p
+				},
+				|_, _, _, ()| {},
+			);
+		}
+		for cancel in [false, true] {
+			let mut f = Folding::new();
+			let root = f.doc.create(Tag::Div);
+			f.doc.append(f.block, root);
+			paragraphs(&mut f.doc, root, &["streamed"]);
+			f.doc.update(0.0);
+			let streamed = f.doc.children(root)[0];
+			f.close();
+			paragraphs(&mut f.doc, root, &["settled"]);
+			f.end(cancel);
+			assert!(!f.doc.contains(streamed), "canceled: {cancel}");
+			assert_eq!(f.doc.text_content(root), "settled", "canceled: {cancel}");
+		}
+	}
+
+	#[test]
+	fn a_slot_shown_again_inside_an_exit_that_keeps_its_node_keeps_its_row() {
+		fn render(doc: &mut Document, block: NodeId, visible: bool) -> NodeId {
+			ui!(retain doc,block => <div>if visible { <span>"row"</span> }</div>)
+		}
+		for cancel in [false, true] {
+			for again in [false, true] {
+				let mut f = Folding::new();
+				let root = render(&mut f.doc, f.block, true);
+				f.doc.update(0.0);
+				let row = f.doc.children(root)[0];
+				f.close();
+				render(&mut f.doc, f.block, false);
+				assert_eq!(f.doc.children(root), [row]);
+				if again {
+					render(&mut f.doc, f.block, true);
+				}
+				f.end(cancel);
+				let kept: &[NodeId] = if again { &[row] } else { &[] };
+				assert_eq!(f.doc.children(root), kept, "again: {again}, canceled: {cancel}");
+			}
+		}
+	}
+
+	#[test]
+	fn a_row_with_its_own_exit_starts_it_once_an_exit_that_keeps_its_node_ends() {
+		fn render(doc: &mut Document, block: NodeId, keys: &[u8]) -> NodeId {
+			ui!(retain doc,block => <div>
+				for key in keys.iter().copied(), key = key { <span exit={crate::ExitTransition::fade(200.)}>{key}</span> }
+			</div>)
+		}
+		for cancel in [false, true] {
+			for again in [false, true] {
+				let case = format!("again: {again}, canceled: {cancel}");
+				let mut f = Folding::new();
+				let root = render(&mut f.doc, f.block, &[1]);
+				f.doc.update(0.0);
+				let row = f.doc.children(root)[0];
+				f.close();
+				render(&mut f.doc, f.block, &[]);
+				assert!(!f.doc.is_exiting(row));
+				if again {
+					render(&mut f.doc, f.block, &[1]);
+				}
+				f.end(cancel);
+				assert_eq!(f.doc.is_exiting(row), !again, "{case}");
+				f.doc.update(f.doc.now + 216.0);
+				f.doc.update(f.doc.now + 16.0);
+				let kept: &[NodeId] = if again { &[row] } else { &[] };
+				assert_eq!(f.doc.children(root), kept, "{case}");
+			}
+		}
 	}
 
 	#[test]
