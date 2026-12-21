@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -383,6 +384,52 @@ def test_blob_query_from_a_handler_keeps_both_replies_in_order(
     term.send(reply + click if reply_first else click + reply)
     assert connected.blobs(["outer"]) == ["outer"]
     assert inner == ["inner"]
+
+
+@pytest.mark.parametrize("same_read", [False, True])
+def test_blob_query_finishes_before_the_next_click(connected: Session, term: Term, same_read: bool) -> None:
+    order: list[str] = []
+    second = b'\x1b_tsp;e;{"ev":"action","sf":"s1","id":"main.b","act":"click"}\x1b\\'
+
+    def first(_: ActionEvent) -> None:
+        order.append("start")
+        if not same_read:
+            term.send(second)
+        term.send(b'\x1b_tsp;r;{"r":"blobs","have":["a"]}\x1b\\')
+        order.extend(connected.blobs(["a"]))
+
+    connected.open().render(
+        [
+            ui.html.button("A", key="a", on_click=first),
+            ui.html.button("B", key="b", on_click=lambda _: order.append("b")),
+        ]
+    )
+    term.event(ev="action", sf="s1", id="main.a", act="click")
+    if same_read:
+        term.send(second)
+    connected.poll(0)
+    assert order == ["start", "a", "b"]
+
+
+def test_short_stream_writes_do_not_cost_a_blob_reply(term: Term) -> None:
+    class ShortStream(BytesIO):
+        limit = 5
+
+        def write(self, data: bytes) -> int:
+            return super().write(data[: self.limit])
+
+    output = ShortStream()
+    term.reply()
+    session = session_mod.start(term.in_r, output)
+    assert session is not None
+    with session:
+        output.limit = 0
+        with pytest.raises(BlockingIOError):
+            session.blobs(["a"], timeout=0)
+        output.limit = 5
+        term.send(b'\x1b_tsp;r;{"r":"blobs","have":["b"]}\x1b\\')
+        assert session.blobs(["b"]) == ["b"]
+        assert term.messages(output.getvalue())[-1].body == {"q": "blobs", "ids": ["b"]}
 
 
 def test_large_frames_are_chunked_at_the_negotiated_limit(term: Term) -> None:

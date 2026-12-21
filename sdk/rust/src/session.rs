@@ -445,6 +445,8 @@ pub struct Session<M = ()> {
 	out:      Out,
 	/// Splits TSP out of the input.
 	parser:   Parser,
+	/// The rest of a read when applying an ACK failed to write a frame.
+	parsed:   VecDeque<Item>,
 	/// Turns key bytes into keys.
 	keys:     Decoder,
 	/// What the terminal supports.
@@ -616,6 +618,7 @@ impl<M> Session<M> {
 		let mut session = Self {
 			out: Out { term: Box::new(term), enc: Encoder::default(), record },
 			parser: Parser::new(),
+			parsed: VecDeque::new(),
 			keys: Decoder::new(),
 			caps: Capabilities::default(),
 			surfaces: Vec::new(),
@@ -945,12 +948,16 @@ impl<M> Session<M> {
 	/// # Errors
 	/// [`Error::Timeout`] without a reply in 2 s, or I/O.
 	pub fn blobs(&mut self, ids: Vec<String>) -> Result<Vec<String>, Error> {
+		self.query_blobs(ids, QUERY_TIMEOUT)
+	}
+
+	fn query_blobs(&mut self, ids: Vec<String>, timeout: Duration) -> Result<Vec<String>, Error> {
 		self.out.send(&Message::Query(Query::Blobs { ids }))?;
 		// A write failure owes no reply. A timeout does: replies have no
 		// query id, so the next query must wait past any late ones.
 		self.due += 1;
 		self.have = None;
-		let deadline = Instant::now() + QUERY_TIMEOUT;
+		let deadline = Instant::now() + timeout;
 		loop {
 			if let Some(have) = self.have.take() {
 				return Ok(have);
@@ -1022,6 +1029,9 @@ impl<M> Session<M> {
 	/// Reads once, waiting at most `timeout` but releasing undecided input
 	/// after [`FLUSH_AFTER`] of quiet. Whether any input was handled.
 	fn read(&mut self, timeout: Option<Duration>) -> Result<bool, Error> {
+		if !self.parsed.is_empty() {
+			return self.dispatch_parsed();
+		}
 		let held = self.parser.pending() || self.keys.pending();
 		let flush_in = held.then(|| FLUSH_AFTER.saturating_sub(self.last_in.elapsed()));
 		let wait = match (timeout, flush_in) {
@@ -1033,10 +1043,8 @@ impl<M> Session<M> {
 			Some(0) => Err(Error::InputClosed),
 			Some(n) => {
 				self.last_in = Instant::now();
-				for item in self.parser.feed(&buf[..n]) {
-					self.item(item)?;
-				}
-				Ok(true)
+				self.parsed = self.parser.feed(&buf[..n]).into();
+				self.dispatch_parsed()
 			},
 			None => {
 				if held && self.last_in.elapsed() >= FLUSH_AFTER {
@@ -1051,6 +1059,14 @@ impl<M> Session<M> {
 				Ok(false)
 			},
 		}
+	}
+
+	/// Consume each item once, retaining any following it across I/O errors.
+	fn dispatch_parsed(&mut self) -> Result<bool, Error> {
+		while let Some(item) = self.parsed.pop_front() {
+			self.item(item)?;
+		}
+		Ok(true)
 	}
 
 	/// Handles one parsed input item.
@@ -1274,6 +1290,23 @@ mod tests {
 	}
 
 	const HELLO: &[u8] = b"\x1b_tsp;r;{\"r\":\"hello\",\"v\":1,\"credits\":2}\x1b\\";
+
+	#[test]
+	fn a_late_blob_reply_cannot_answer_the_next_query() {
+		let replies = b"x\x1b_tsp;r;{\"r\":\"blobs\",\"have\":[\"a\"]}\x1b\\\x1b_tsp;r;{\"r\":\"blobs\",\"have\":[\"b\"]}\x1b\\";
+		let term = Script(VecDeque::from([HELLO, replies]));
+		let mut session = Session::<()>::with_terminal(term, Options::new().record(None))
+			.unwrap()
+			.unwrap();
+		assert!(matches!(
+			session.query_blobs(vec!["a".into()], Duration::ZERO),
+			Err(super::Error::Timeout(_))
+		));
+		assert_eq!(session.blobs(vec!["b".into()]).unwrap(), ["b"]);
+		assert!(
+			matches!(session.next(Some(Duration::ZERO)).unwrap(), Some(super::Input::Key(k)) if k.is("x"))
+		);
+	}
 
 	/// The pane `%3`, run by `run`.
 	fn pane(run: super::RunTmux) -> TmuxPane {
