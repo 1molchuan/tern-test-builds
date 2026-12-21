@@ -632,7 +632,10 @@ impl<K: Eq + Hash> Keyed<K> {
 		if repeated {
 			static LOGGED: Once = Once::new();
 			LOGGED.call_once(|| {
-				tracing::error!(key = type_name::<K>(), "duplicate key in reconciliation scope; row dropped");
+				tracing::error!(
+					key = type_name::<K>(),
+					"duplicate key in reconciliation scope; row dropped"
+				);
 			});
 		}
 		repeated

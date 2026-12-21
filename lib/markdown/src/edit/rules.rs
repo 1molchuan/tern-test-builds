@@ -33,8 +33,9 @@ use crate::{
 		state::{EditorState, RuleUndo, Selection, Transaction},
 		transform::{Mappable, StepError, can_join, find_wrapping},
 	},
-	html_tag, needs_closing, open_elements,
+	html_tag,
 	math::closer_at,
+	needs_closing, open_elements,
 	tag::{self, HtmlBlock},
 };
 
@@ -254,8 +255,9 @@ fn run(
 			MathRule::Inline => {
 				let after = if ends_with_math_closer(&before) {
 					let parent = rf.parent();
-					let offset =
-						to.saturating_sub(rf.start(rf.depth())).min(parent.content().size());
+					let offset = to
+						.saturating_sub(rf.start(rf.depth()))
+						.min(parent.content().size());
 					parent.text_between(offset, parent.content().size(), None, None)
 				} else {
 					String::new()

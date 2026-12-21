@@ -815,16 +815,8 @@ impl Grammar for Agy {
 
 /// Vibe's subcommands: a positional naming one isn't a prompt (`update`
 /// replays as `--check-upgrade`).
-const VIBE_COMMANDS: &[&str] = &[
-	"config",
-	"help",
-	"logout",
-	"mcp",
-	"run-server",
-	"status",
-	"stop",
-	"update",
-];
+const VIBE_COMMANDS: &[&str] =
+	&["config", "help", "logout", "mcp", "run-server", "status", "stop", "update"];
 
 /// `vibe`: a prompt, `--resume [ID]` (a picker without one), `--model`,
 /// `--thinking` and `--approval-policy`. Everything else runs the CLI:
@@ -850,14 +842,11 @@ impl Grammar for Vibe {
 		match flag.name() {
 			// Vibe resumes the exact session an id names or shows its picker;
 			// it never searches, so a value that is no id runs the CLI.
-			"--resume" => set_start(
-				chat,
-				match values.into_iter().next() {
-					None => Start::Pick(None),
-					Some(id) if is_uuid(&id) => Start::Resume(id),
-					Some(_) => return None,
-				},
-			),
+			"--resume" => set_start(chat, match values.into_iter().next() {
+				None => Start::Pick(None),
+				Some(id) if is_uuid(&id) => Start::Resume(id),
+				Some(_) => return None,
+			}),
 			_ => return None,
 		}
 	}

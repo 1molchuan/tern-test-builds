@@ -560,11 +560,11 @@ fn mixed_delimiters_keep_the_outer_double_dollar_formula() {
 		&doc_![p!["$$so on$$ and ", inline_math("x"), "<a>"]],
 		math,
 	);
-	check(
-		&doc_![p!["<a>"]],
-		"$$so on$$ and $$x$$",
-		&doc_![p!["$$so on$$ and ", inline_math("x"), "<a>"]],
-	);
+	check(&doc_![p!["<a>"]], "$$so on$$ and $$x$$", &doc_![p![
+		"$$so on$$ and ",
+		inline_math("x"),
+		"<a>"
+	]]);
 }
 
 #[test]

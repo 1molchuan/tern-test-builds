@@ -376,7 +376,11 @@ mod tests {
 		std::fs::create_dir(&bin).unwrap();
 		let dirs = Dirs { agents: root.path().join("agents"), cache: root.path().join("cache") };
 		let exec = |name: &str| {
-			let file = bin.join(if cfg!(windows) { format!("{name}.exe") } else { name.to_owned() });
+			let file = bin.join(if cfg!(windows) {
+				format!("{name}.exe")
+			} else {
+				name.to_owned()
+			});
 			std::fs::write(&file, "#!/bin/sh\n").unwrap();
 			#[cfg(unix)]
 			{
@@ -401,7 +405,8 @@ mod tests {
 		let agent = vibe();
 		assert!(!agent.available);
 		assert_eq!(agent.cli_path, None);
-		// With `vibe-acp` beside it, that entry point launches, with no arguments.
+		// With `vibe-acp` beside it, that entry point launches, with no
+		// arguments.
 		let acp = exec("vibe-acp");
 		let agent = vibe();
 		assert!(agent.available);
