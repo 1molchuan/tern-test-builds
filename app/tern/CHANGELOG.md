@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Long file names in a pull request’s Files changed tab now shorten instead of covering the review controls in narrow GitHub blocks.
+
 ## 1.0.1
 
 ### Breaking Changes

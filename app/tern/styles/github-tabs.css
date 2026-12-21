@@ -680,7 +680,10 @@
 	.ghf-file.shut .ghf-fold .ico {
 		rotate: -90deg;
 	}
-	/* the path: its directory gives way first, the name stays whole */
+	.ghf-act {
+		flex: none;
+	}
+	/* Give the filename first claim on the path width, then fit the prefix. */
 	.ghf-path {
 		flex: 0 1 auto;
 		min-width: 0;
@@ -691,12 +694,18 @@
 		font-size: 13px;
 		user-select: text;
 	}
+	.ghf-path:has(> .ghf-arrow:not(.gone)) {
+		--ghf-arrow-width: 2em;
+	}
 	.ghf-dir,
-	.ghf-from {
-		flex: 0 1 auto;
-		min-width: 1ch;
+	.ghf-from,
+	.ghf-leaf {
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+	.ghf-dir,
+	.ghf-from {
+		min-width: 0;
 		color: var(--t3);
 	}
 	.ghf-from {
@@ -705,11 +714,14 @@
 	}
 	.ghf-arrow {
 		flex: none;
-		padding: 0 6px;
+		width: var(--ghf-arrow-width);
+		max-width: 100%;
+		text-align: center;
 		color: var(--t4);
 	}
 	.ghf-leaf {
 		flex: none;
+		max-width: calc(100% - var(--ghf-arrow-width, 0px));
 		color: var(--t1);
 		font-weight: 550;
 	}
@@ -871,6 +883,8 @@
 		.ghc {
 			background: none;
 		}
+	}
+	@container gh (width < 420px) {
 		.ghf-fh .ghf-n,
 		.ghf-viewed .lbl {
 			display: none;
