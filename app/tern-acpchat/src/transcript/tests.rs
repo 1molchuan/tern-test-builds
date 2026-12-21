@@ -3,11 +3,11 @@ use std::path::Path;
 use serde_json::{Value, json};
 use stencil_acp::{
 	acp,
-	ext::{LimitStatus, Subagent, SubagentState},
+	ext::{self, LimitStatus, Subagent, SubagentState},
 };
 use tern_sdk::ui::Node;
 
-use super::{Effect, End, ForkPoint, Rewind, Transcript};
+use super::{Effect, End, ForkPoint, Limits, Rewind, Transcript};
 use crate::{
 	model::{Block, CompactionStatus, Entry, Tone, ToolStatus, TurnStatus, User},
 	msg::Msg,
@@ -1427,6 +1427,63 @@ fn a_rate_limit_without_utilization_keeps_it_until_the_window_resets() {
 		five_hour(json!({"status": "allowed", "resetsAt": 1797885000})),
 		(LimitStatus::Allowed, None),
 		"a new window"
+	);
+}
+
+#[test]
+fn a_quota_snapshot_sets_plan_windows_and_one_near_limit() {
+	let snapshot = ext::QuotaStatus::parse(&json!({ "pools": [
+		{ "poolId": "plan", "label": "Plan usage", "meters": [
+			{ "meterId": "five_hour", "usedPercent": 41.5, "window": "PT5H", "status": "ok",
+				"resetsAt": "2026-12-21T14:00:00Z" },
+			{ "meterId": "seven_day", "usedPercent": 12, "window": "P7D" },
+			{ "meterId": "seven_day_overage_included", "usedPercent": 3, "window": "P7D" },
+		] },
+		{ "poolId": "seven_day_sonnet", "label": "Sonnet weekly", "meters": [
+			{ "meterId": "seven_day", "usedPercent": 20, "window": "P7D" },
+		] },
+		{ "poolId": "seven_day_opus", "label": "Opus weekly", "meters": [
+			{ "meterId": "seven_day", "usedPercent": 91, "window": "P7D", "status": "warning" },
+		] },
+	] }))
+	.expect("a snapshot");
+	let limits = Limits::from_quota(&snapshot);
+	let five_hour = limits.five_hour.as_ref().expect("the 5-hour limit");
+	assert_eq!(
+		(five_hour.status, five_hour.utilization, five_hour.resets_at),
+		(LimitStatus::Allowed, Some(0.415), Some(1_797_861_600))
+	);
+	assert_eq!(limits.seven_day.as_ref().and_then(|l| l.utilization), Some(0.12), "the plan's week");
+	let other = limits.other.as_ref().expect("the limit near its cap");
+	assert_eq!(
+		(other.window.as_deref(), other.status, other.utilization),
+		(Some("Opus weekly"), LimitStatus::Warning, Some(0.91))
+	);
+
+	let empty = Limits::from_quota(&ext::QuotaStatus::default());
+	assert!(empty.five_hour.is_none() && empty.seven_day.is_none() && empty.other.is_none());
+}
+
+/// A model's weekly meter alone is not the plan's weekly window: it must not
+/// fill the bare `7d` slot.
+#[test]
+fn a_model_weekly_meter_does_not_fill_the_plan_week() {
+	let snapshot = ext::QuotaStatus::parse(&json!({ "pools": [
+		{ "poolId": "plan", "label": "Plan usage", "meters": [
+			{ "meterId": "five_hour", "usedPercent": 41, "window": "PT5H" },
+		] },
+		{ "poolId": "seven_day_opus", "label": "Opus weekly", "meters": [
+			{ "meterId": "seven_day", "usedPercent": 100, "window": "P7D", "status": "exceeded" },
+		] },
+	] }))
+	.expect("a snapshot");
+	let limits = Limits::from_quota(&snapshot);
+	assert_eq!(limits.five_hour.as_ref().and_then(|l| l.utilization), Some(0.41));
+	assert!(limits.seven_day.is_none(), "an Opus-only week is not the plan's");
+	let other = limits.other.as_ref().expect("the Opus limit");
+	assert_eq!(
+		(other.window.as_deref(), other.status, other.utilization),
+		(Some("Opus weekly"), LimitStatus::Rejected, Some(1.0))
 	);
 }
 

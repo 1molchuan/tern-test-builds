@@ -19,7 +19,7 @@ use crate::{
 	overlay::Feed,
 	overlays::{auth, picker},
 	sessions::Index,
-	transcript::End,
+	transcript::{self, End},
 };
 
 /// The name `agentInfo` gives a custom agent configured without one (empty,
@@ -56,7 +56,19 @@ impl App {
 		{
 			self.session.legacy = Some(models);
 		}
+		// The schema has no quota capability yet, so it is read before parsing.
+		if matches!(request.what, Pending::Initialize) {
+			self.agent.quota =
+				super::Quota { supported: ext::supports_quota_status(&result), limits: None };
+		}
 		match request.what {
+			Pending::QuotaStatus => {
+				if let Some(status) = ext::QuotaStatus::parse(&result) {
+					self.agent.quota.limits = Some(transcript::Limits::from_quota(&status));
+				} else {
+					tracing::debug!(%result, "dropped a quota/status answer without pools");
+				}
+			},
 			Pending::Initialize => match serde_json::from_value::<acp::InitializeResponse>(result) {
 				Ok(init) if init.protocol_version != ProtocolVersion::V1 => {
 					self.transcript.error(
@@ -344,6 +356,9 @@ impl App {
 				.feed(picker::SESSIONS, Feed::Failed(err.message)),
 			Pending::Close => {
 				tracing::debug!(code = err.code, message = %err.message, "session/close failed");
+			},
+			Pending::QuotaStatus => {
+				tracing::debug!(code = err.code, message = %err.message, "quota/status failed");
 			},
 			Pending::Logout => {
 				self.transcript.notice(

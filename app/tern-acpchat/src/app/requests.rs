@@ -50,6 +50,8 @@ pub(super) enum Pending {
 	Close,
 	/// `logout`.
 	Logout,
+	/// `quota/status`: the account's quota snapshot.
+	QuotaStatus,
 	/// The legacy `session/set_model` to `model`; once it is answered,
 	/// thought level `effort` (the model switcher's).
 	SetLegacyModel {
