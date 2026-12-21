@@ -15,6 +15,7 @@ or replay a plugin surface without running the program that produced it.
 | `expect "<text>"` | Waits for a substring on one visible terminal row in the focused pane. |
 | `expect-gone "<text>"` | Waits until no visible terminal row in the focused pane holds the substring. |
 | `expect-cursor "<text>"` | Waits until the focused pane's cursor row, read from the cursor on, starts with the text. |
+| `expect-node "<selector>"` | Waits for a CSS selector to match a mounted element anywhere in Tern's window, including another pane. See [waiting for a program's next frame](#fixture-plugins). |
 | `finished` | Waits until no shell in any tab runs a command and each shows its prompt, then restarts the focused caret's blink. |
 | `exited` | Waits until the focused pane's program ended. |
 | `completing` | Waits for the completion popover to open. |
@@ -28,9 +29,9 @@ shell started it; `done` waits for it instead, however long it takes. Follow a
 key that ends a command (`key Control+c`) with `finished` rather than a `wait`;
 a line ended with `key Enter` may not have started yet, so type it with `run`.
 `expect` does not search across rows or through offscreen scrollback. `run`
-fails without a running shell; the `expect` forms fail without a focused
-terminal. An empty active tab satisfies `ready`, and no focused pane satisfies
-`git-read`. Real-work waits fail after 20 seconds.
+fails without a running shell; `expect`, `expect-gone` and `expect-cursor`
+fail without a focused terminal. An empty active tab satisfies `ready`, and
+no focused pane satisfies `git-read`. Real-work waits fail after 20 seconds.
 
 State: `focused.prompt`, `focused.running`, `focused.last`, `focused.exited`
 and `focused.git` describe the shell; `term_link` describes the hovered link.
@@ -260,17 +261,27 @@ shot chat
 | --- | --- |
 | `plugins fixtures` | Loads the source tree's test plugins and reloads their host and window entries, waiting until they loaded. |
 | `plugins run <action>` | Runs a named keymap action, including a plugin action such as `plugin.hello.ask`. |
-| `plugins expect "<text>"` | Waits for text in a surface belonging to the focused terminal. |
+| `plugins expect "<text>"` | Waits for text in the focused terminal's `main`, `dock` or native lens view, including surfaces from standalone programs. |
 
 Fixture plugins live in `app/tern-plugins/fixtures`. Loading them requires the
 fixture root and fails when the window is attached to a session daemon, whose
 plugins are managed separately. The command restores plugin enable/disable
 choices from saved settings, even in a headless run. Invalid action syntax
-fails. `plugins expect` waits on surface content rather than terminal rows,
-and times out after 20 seconds if the text never appears.
+fails. `plugins expect` waits on surface content rather than terminal rows.
+Use `tree` or `dump` to inspect the rendered elements.
 
-There is no dedicated plugin state field. Inspect the rendered surface with
-`tree` or `dump`, and use `plugins expect` to wait for its content.
+After a click or tap, `wait 500` advances the scenario clock. It doesn't
+guarantee the program has sent a new frame. Wait for something that changes:
+a new element with `expect-node` (a CSS selector in the window), or new
+surface text with `plugins expect`. Both time out after 20 seconds of real
+time. A mounted element can still be hidden.
+
+```text
+click "[data-id='main.save']"
+expect-node "[data-id='dock.status']"
+plugins expect "Saved"
+shot saved
+```
 
 ## See also
 

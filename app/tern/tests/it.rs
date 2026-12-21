@@ -30,6 +30,7 @@ mod read_dwell;
 mod remote;
 mod retro;
 mod structures;
+mod surface_wait;
 mod tab_faces;
 mod theme_marks;
 mod touch_select;

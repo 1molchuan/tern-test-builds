@@ -122,6 +122,10 @@ pub enum World {
 	/// harness timeout.
 	#[op("expect-cursor {text}")]
 	ExpectCursor(String),
+	/// Waits for a CSS selector to match a mounted element in the window.
+	/// Use after input that makes a program send another frame, before `shot`.
+	#[op("expect-node {selector}")]
+	ExpectNode(String),
 	/// Waits (real time) until no shell in any tab runs a command and each
 	/// shows its prompt (whole once it marked a command: shell integration),
 	/// then restarts the focused caret's blink.
@@ -448,9 +452,9 @@ pub enum Plugins {
 	Run(String),
 	/// Waits until a surface of the focused pane shows the text.
 	///
-	/// A plugin block's view, a lens block's native view. In real time while
-	/// the plugins work; while they wait on their timers alone, virtual time
-	/// runs until the timers fire.
+	/// A program's main view or dock, or a lens's native view. In real time
+	/// while the plugins work; while they wait on their timers alone, virtual
+	/// time runs until the timers fire.
 	#[op("plugins expect {text}")]
 	Expect(String),
 }
@@ -552,7 +556,7 @@ pub struct Script {
 	until:             Option<Instant>,
 	/// The command line `run` typed, which [`ran`] waits for.
 	typed:             Option<Typed>,
-	/// The text `expect`, `expect-gone` and `expect-cursor` wait for.
+	/// The text or selector the current expectation waits for.
 	expect:            Option<String>,
 	/// What `goto` or `insert-path` still types once the picker's listing
 	/// landed ([`super::picker::set_query`]).
@@ -692,6 +696,16 @@ impl scenario::World for World {
 					_ => expected,
 				};
 				return Ok(Settle::Until { done, then: 100.0 });
+			},
+			Self::ExpectNode(selector) => {
+				// Report a bad selector immediately, not as a timeout.
+				let matches =
+					stencil_harness::dump::query(&mut app.ui, selector).map_err(CommandError::Failed)?;
+				if !matches.is_empty() {
+					return Ok(Settle::NONE);
+				}
+				app.script.expect = Some(selector.clone());
+				return Ok(Settle::Await { on: node_awaiting, then: 0.0 });
 			},
 			Self::Exited => return Ok(Settle::Until { done: exited, then: SETTLED_MS }),
 			Self::Finished => {
@@ -1339,12 +1353,39 @@ const fn plugins_loaded(_: &Tern) -> bool {
 	true
 }
 
+/// Match the mounted tree, including controls without searchable text.
+fn node_awaiting(app: &Tern) -> Awaiting {
+	if let Some(selector) = app.script.expect.as_deref()
+		&& app
+			.ui
+			.query_all(selector)
+			.is_ok_and(|nodes| !nodes.is_empty())
+	{
+		return Awaiting::Nothing;
+	}
+	wait_for_frame(app, None)
+}
+
 /// What `plugins expect` still waits for: the plugins' work, or, while they
 /// wait on their timers alone, the session's clock. Once the text shows,
 /// what they still send lands too, before app time moves on.
 fn surface_awaiting(app: &Tern) -> Awaiting {
 	if surface_expected(app) {
 		return Awaiting::work(plugins_loaded(app));
+	}
+	wait_for_frame(app, app.session.focus_id())
+}
+
+/// Programs answer in real time, but replay and plugin timers need frames
+/// on the scenario clock. A selector can match in any pane; surface text
+/// can only match in the focused one.
+fn wait_for_frame(app: &Tern, pane: Option<u64>) -> Awaiting {
+	let playing = match pane {
+		Some(id) => app.plays.in_pane(id),
+		None => app.plays.any(),
+	};
+	if playing {
+		return Awaiting::Clock;
 	}
 	#[cfg(desktop)]
 	if app.session.plugins_wait_for_clock() {
