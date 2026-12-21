@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Typst (.typ) files start an installed tinymist language server or a configured override in Settings › Files & Editor › Language Servers
+
 ## 1.0.1
 
 ### Breaking Changes

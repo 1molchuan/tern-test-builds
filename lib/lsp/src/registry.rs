@@ -187,6 +187,13 @@ pub const BUILTIN_SERVERS: &[ServerSpec] = &[
 		languages:    &["markdown"],
 		root_markers: &[".marksman.toml", ".git"],
 	},
+	ServerSpec {
+		name:         "tinymist",
+		binary:       "tinymist",
+		args:         &["lsp"],
+		languages:    &["typst"],
+		root_markers: &["typst.toml", ".git"],
+	},
 ];
 
 /// Maps a file path to its standard LSP `languageId`.
@@ -241,6 +248,7 @@ fn language_id_for_type(kind: stencil_filetype::FileType) -> Option<&'static str
 		F::Yaml => "yaml",
 		F::Toml => "toml",
 		F::Markdown | F::Mdx => "markdown",
+		F::Typst => "typst",
 		_ => return None,
 	})
 }
@@ -526,6 +534,8 @@ mod tests {
 		assert_eq!(language_id_for_path(Path::new("main.go")), Some("go"));
 		assert_eq!(language_id_for_path(Path::new("Cargo.toml")), Some("toml"));
 		assert_eq!(language_id_for_path(Path::new("README.md")), Some("markdown"));
+		assert_eq!(language_id_for_path(Path::new("paper.typ")), Some("typst"));
+		assert_eq!(language_id_for_path(Path::new("PAPER.TYP")), Some("typst"));
 		assert_eq!(language_id_for_path(Path::new("init.luau")), Some("luau"));
 		assert_eq!(language_id_for_path(Path::new("flake.nix")), Some("nix"));
 		assert_eq!(language_id_for_path(Path::new("unknown.xyz")), None);
@@ -611,5 +621,115 @@ mod tests {
 		);
 		assert!(resolve_server("go", Path::new("/tmp"), &cfg, "".as_ref(), &zed).is_err());
 		let _ = std::fs::remove_dir_all(&data);
+	}
+
+	#[cfg(native)]
+	struct TempDir(PathBuf);
+
+	#[cfg(native)]
+	impl Drop for TempDir {
+		fn drop(&mut self) {
+			let _ = std::fs::remove_dir_all(&self.0);
+		}
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn typst_workspace_root_and_overrides() {
+		let base =
+			TempDir(std::env::temp_dir().join(format!("stencil-lsp-typst-{}", std::process::id())));
+		let repo = base.0.join("repo");
+		let pkg = repo.join("package");
+		let chapter = pkg.join("chapters/intro.typ");
+		let note = repo.join("notes/draft.typ");
+		let solo = base.0.join("standalone/paper.typ");
+		std::fs::create_dir_all(repo.join(".git")).unwrap();
+		std::fs::create_dir_all(chapter.parent().unwrap()).unwrap();
+		std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+		std::fs::create_dir_all(solo.parent().unwrap()).unwrap();
+		std::fs::write(pkg.join("typst.toml"), "[package]\nname = \"demo\"\n").unwrap();
+
+		let cfg = LspConfig { enabled: true, ..LspConfig::default() };
+		assert_eq!(server_group(&chapter, "typst", &cfg), Some(("tinymist".to_owned(), pkg.clone())));
+		assert_eq!(server_group(&note, "typst", &cfg), Some(("tinymist".to_owned(), repo)));
+		assert_eq!(
+			server_group(&solo, "typst", &cfg),
+			Some(("tinymist".to_owned(), solo.parent().unwrap().to_path_buf()))
+		);
+
+		let missing = resolve_server("typst", &pkg, &cfg, "".as_ref(), &[]).unwrap_err();
+		assert!(missing.contains("tinymist"), "unexpected error: {missing}");
+
+		let exe = std::env::current_exe().unwrap();
+		let mut custom = cfg.clone();
+		custom.servers.insert("typst".to_owned(), ServerOverride {
+			command: Some(exe.to_string_lossy().into_owned()),
+			args: Some(vec!["lsp".to_owned()]),
+			initialization_options: Some(serde_json::json!({"exportPdf": "never"})),
+			..ServerOverride::default()
+		});
+		assert_eq!(
+			server_group(&chapter, "typst", &custom),
+			Some(("custom:typst".to_owned(), pkg.clone()))
+		);
+		let resolved = resolve_server("typst", &pkg, &custom, "".as_ref(), &[]).unwrap();
+		assert_eq!(resolved.name, "custom:typst");
+		assert_eq!(resolved.command, exe);
+		assert_eq!(resolved.args, vec!["lsp"]);
+		assert_eq!(resolved.initialization_options, Some(serde_json::json!({"exportPdf": "never"})));
+
+		let mut disabled_builtin = cfg.clone();
+		disabled_builtin
+			.servers
+			.insert("tinymist".to_owned(), ServerOverride {
+				disabled: true,
+				..ServerOverride::default()
+			});
+		assert!(server_group(&chapter, "typst", &disabled_builtin).is_none());
+
+		let mut disabled_lang = cfg;
+		disabled_lang
+			.servers
+			.insert("typst".to_owned(), ServerOverride {
+				disabled: true,
+				..ServerOverride::default()
+			});
+		assert!(server_group(&chapter, "typst", &disabled_lang).is_none());
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn typst_resolves_builtin_tinymist_from_path_and_zed() {
+		use std::os::unix::fs::PermissionsExt;
+		let base =
+			TempDir(std::env::temp_dir().join(format!("stencil-lsp-tinymist-{}", std::process::id())));
+		let executable = |file: PathBuf| {
+			std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+			std::fs::write(&file, "#!/bin/sh\n").unwrap();
+			std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+			file
+		};
+		let bin_dir = base.0.join("bin");
+		let on_path = executable(bin_dir.join("tinymist"));
+		let languages = base.0.join("zed/languages");
+		let in_zed = executable(languages.join("tinymist/tinymist-v0.15.14/tinymist"));
+		let cfg = LspConfig { enabled: true, ..LspConfig::default() };
+
+		let from_path = resolve_server(
+			"typst",
+			&base.0,
+			&cfg,
+			bin_dir.as_os_str(),
+			std::slice::from_ref(&languages),
+		)
+		.unwrap();
+		assert_eq!(from_path.name, "tinymist");
+		assert_eq!(from_path.command, on_path);
+		assert_eq!(from_path.args, vec!["lsp"]);
+
+		let from_zed = resolve_server("typst", &base.0, &cfg, "".as_ref(), &[languages]).unwrap();
+		assert_eq!(from_zed.name, "tinymist");
+		assert_eq!(from_zed.command, in_zed);
+		assert_eq!(from_zed.args, vec!["lsp"]);
 	}
 }
