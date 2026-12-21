@@ -839,6 +839,10 @@ pub struct Settings {
 	/// groups under a "Worked for …" head, one line per step, in every chat
 	/// style; off, each call reads on its own. On by default.
 	pub surface_fold_work:       bool = true,
+	/// With [`Self::surface_fold_work`], a finished run of agent work reads
+	/// as its head and its tools' icons, its steps listed on a click; off,
+	/// it shows the lines of its last few steps. Off by default.
+	pub surface_fold_finished:   bool,
 	/// A thought in chat transcripts on surfaces reads as a "Thought for 5s"
 	/// row that opens into its steps; off, its steps show in full. Off by
 	/// default.

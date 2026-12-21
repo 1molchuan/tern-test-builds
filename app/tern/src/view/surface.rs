@@ -243,6 +243,8 @@ struct Look {
 	pub tab_width:         u8,
 	/// Runs of tool calls and thoughts fold under one head.
 	pub fold_work:         bool,
+	/// A finished run of work reads as its head and its tools' icons.
+	pub fold_finished:     bool,
 	/// omp's thoughts stay open without their heads.
 	pub expand_thoughts:   bool,
 	/// Lines a folded thinking step shows before it is cut off.
@@ -324,6 +326,7 @@ impl Look {
 			split_diffs: app.session.settings.surface_diffs == DiffLayout::Split,
 			tab_width: app.session.settings.surface_tab_width,
 			fold_work: app.session.settings.surface_fold_work,
+			fold_finished: app.session.settings.surface_fold_finished,
 			expand_thoughts: !app.session.settings.surface_fold_thinking,
 			thought_lines: app.session.settings.surface_thought_lines,
 			wrap_code: app.session.settings.surface_wrap,
@@ -965,6 +968,7 @@ fn env<'a>(
 		split_diffs: cx.split_diffs,
 		tab_width: cx.tab_width,
 		fold_work: cx.fold_work,
+		fold_finished: cx.fold_finished,
 		expand_thoughts: cx.expand_thoughts,
 		thought_lines: cx.thought_lines,
 		wrap_code: cx.wrap_code,

@@ -25,6 +25,9 @@ versions (`src/changelog.rs`).
 - Plugin commands can belong to one of the plugin's blocks: their keys work only there and can be changed in Settings › Keyboard, single keys like `j` included
 - **Plugin tests**: `tern plugin test DIR` runs the scenarios in a package's `tests` folder in a headless Tern, apart from your installed plugins and their data
 - Plugin windows can ask language servers for definitions, references and hover text, with the new `lsp` permission in Settings › Plugins
+#### omp & agent chats
+
+- **Fold finished work** (Settings › Agents › Chat, off by default): finished work shows only its "Worked for …" heading and tool icons; click the heading to list the steps
 
 ### Changed
 
