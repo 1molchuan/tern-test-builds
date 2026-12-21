@@ -4,11 +4,13 @@
 mod deck;
 mod playback;
 
+use std::path::PathBuf;
+
 use stencil_i18n::tr;
 use stencil_thread::{Qos, blocking};
 use stencil_ui::{Document, ImageKey, NodeId, PaintCx, Painted, TimerId, gfx};
 
-pub(super) use self::playback::{tick, video_ready};
+pub(super) use self::playback::video_ready;
 use self::{
 	deck::{Deck, Media},
 	playback::Playback,
@@ -22,11 +24,16 @@ pub(super) struct Background {
 	generation: u64,
 	frame:      Option<Frame>,
 	playback:   Option<Playback>,
-	// The worker owns the deck during a read. Only a deck with another
-	// candidate comes back to the window to wait for its next turn.
-	deck:       Option<Deck>,
+	next:       Option<Next>,
 	interval:   u32,
 	timer:      Option<TimerId>,
+}
+
+enum Next {
+	Open(PathBuf, bool),
+	Draw(Deck),
+	// A read started while visible finished after the window was covered.
+	Show(Box<(Deck, Media)>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -107,7 +114,7 @@ pub(super) fn reload(app: &mut Tern) {
 	let owner = app.stage.root();
 	let background = &mut app.desktop.background;
 	background.generation = background.generation.wrapping_add(1);
-	background.deck = None;
+	background.next = None;
 	playback::stop(background.playback.take());
 	if let Some(timer) = background.timer.take() {
 		app.ui.cancel_timer_for(owner, timer);
@@ -124,8 +131,27 @@ pub(super) fn reload(app: &mut Tern) {
 	if let Some(source) = wanted {
 		let folder = matches!(source, BackgroundSource::Folder(_));
 		let path = super::git::pathpick::expand(source.path(), Some(&crate::session::home_dir()));
-		load(app, move || Deck::open(path, folder));
+		app.desktop.background.next = Some(Next::Open(path, folder));
+		tick(app);
 	}
+}
+
+pub(super) fn tick(app: &mut Tern) {
+	let background = &mut app.desktop.background;
+	if !app.ui.occluded()
+		&& background.timer.is_none()
+		&& let Some(next) = background.next.take()
+	{
+		match next {
+			Next::Open(path, folder) => load(app, move || Deck::open(path, folder)),
+			Next::Draw(deck) => load(app, move || Ok(deck)),
+			Next::Show(ready) => {
+				let (deck, media) = *ready;
+				return show(app, deck, media);
+			},
+		}
+	}
+	playback::tick(app);
 }
 
 fn schedule(app: &mut Tern) {
@@ -140,11 +166,9 @@ fn schedule(app: &mut Tern) {
 	background.timer = Some(app.ui.after_for(owner, ms, move |doc| {
 		defer_tracked(doc, move |app| {
 			let background = &mut app.desktop.background;
-			if background.generation == generation
-				&& let Some(deck) = background.deck.take()
-			{
+			if background.generation == generation {
 				background.timer = None;
-				load(app, move || Ok(deck));
+				tick(app);
 			}
 		});
 	}));
@@ -161,6 +185,9 @@ fn load(app: &mut Tern, open: impl FnOnce() -> Result<Deck, String> + Send + 'st
 				return;
 			}
 			match result {
+				Ok((deck, Some(media))) if app.ui.occluded() => {
+					app.desktop.background.next = Some(Next::Show(Box::new((deck, media))));
+				},
 				Ok((deck, Some(media))) => show(app, deck, media),
 				Ok((_, None)) => {},
 				Err(error) => failed(&mut app.ui, &error),
@@ -214,9 +241,9 @@ fn show(app: &mut Tern, deck: Deck, media: Media) {
 			defer_tracked(doc, move |app| retire(app, old));
 		});
 	}
-	tick(app);
+	playback::tick(app);
 	if deck.has_next() {
-		app.desktop.background.deck = Some(deck);
+		app.desktop.background.next = Some(Next::Draw(deck));
 		schedule(app);
 	}
 	publish(app);
@@ -262,25 +289,76 @@ mod tests {
 	use super::*;
 	use crate::{session::Session, settings::Settings};
 
-	#[test]
-	fn a_picture_follows_the_grid_as_it_becomes_an_agent_and_clears_immediately() {
+	const PHOTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/goldens/fixtures/files/photo.jpg");
+
+	fn window(source: BackgroundSource) -> (Tern, flume::Receiver<()>) {
 		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
-		let (tx, rx) = flume::unbounded();
-		app.ui.set_work_wake(stencil_thread::Wake::new(move || {
-			let _ = tx.send(());
-		}));
-		let source = BackgroundSource::File(
-			concat!(env!("CARGO_MANIFEST_DIR"), "/goldens/fixtures/files/photo.jpg").into(),
-		);
+		let (tx, rx) = flume::bounded(1);
+		app.ui.set_work_wake(stencil_thread::Wake::Channel(tx));
 		app.session.settings.background.source = Some(source);
+		app.session.settings.background.shuffle = false;
+		app.session.settings.background.interval = 1;
 		app.render();
-		let (pane, _, grid) = app.stage.grid_handles().next().expect("shell");
-		let root = grid.root();
+		(app, rx)
+	}
+
+	fn wait_for(app: &mut Tern, rx: &flume::Receiver<()>, ready: impl Fn(&Background) -> bool) {
 		let deadline = std::time::Instant::now() + Duration::from_secs(5);
-		while app.ui.painted::<Frame>(root).is_none() {
+		while !ready(&app.desktop.background) {
 			rx.recv_deadline(deadline).expect("picture loaded");
 			app.poll();
 		}
+	}
+
+	#[test]
+	fn a_covered_window_holds_both_in_flight_and_due_slides_until_visible() {
+		let folder = tempfile::tempdir().unwrap();
+		std::fs::copy(PHOTO, folder.path().join("a.jpg")).unwrap();
+		let second = folder.path().join("b.jpg");
+		std::fs::write(&second, b"not yet a picture").unwrap();
+		let source = BackgroundSource::Folder(folder.path().to_string_lossy().into_owned());
+		let (mut app, rx) = window(source);
+		app.ui.set_occluded(true);
+		wait_for(&mut app, &rx, |bg| matches!(bg.next, Some(Next::Show(_))));
+		let root = app.stage.grid_handles().next().expect("shell").2.root();
+		assert!(app.ui.painted::<Frame>(root).is_none());
+		app.ui.set_occluded(false);
+		tick(&mut app);
+		let first = app
+			.ui
+			.painted::<Frame>(root)
+			.expect("first slide")
+			.current
+			.key;
+
+		app.ui.set_occluded(true);
+		app.ui.update(app.ui.now + 3_000.0);
+		app.ui.run_callbacks();
+		app.drain_deferred();
+		tick(&mut app);
+		assert!(app.desktop.background.timer.is_none());
+		assert!(matches!(app.desktop.background.next, Some(Next::Draw(_))));
+		// Reading this slide while hidden would have discarded it as invalid.
+		std::fs::copy(PHOTO, second).unwrap();
+		app.ui.set_occluded(false);
+		tick(&mut app);
+		wait_for(&mut app, &rx, |bg| bg.frame.is_some_and(|f| f.current.key != first));
+		assert_ne!(
+			app.ui
+				.painted::<Frame>(root)
+				.expect("second slide")
+				.current
+				.key,
+			first
+		);
+	}
+
+	#[test]
+	fn a_picture_follows_the_grid_as_it_becomes_an_agent_and_clears_immediately() {
+		let (mut app, rx) = window(BackgroundSource::File(PHOTO.into()));
+		let (pane, _, grid) = app.stage.grid_handles().next().expect("shell");
+		let root = grid.root();
+		wait_for(&mut app, &rx, |bg| bg.frame.is_some());
 		let image = app.ui.painted::<Frame>(root).expect("picture").current.key;
 		app.session.pane_mut(pane).expect("shell").agent.command = Some("omp".into());
 		app.session.settings.background.opacity = 23;

@@ -9,9 +9,10 @@ use std::{
 
 use bytes::Bytes;
 use stencil_av::{MediaSource, VideoFrame, VideoPlayer};
+use stencil_editor::media::AnimationStream;
 use stencil_filetype::{Class, FileType, HEAD_BYTES, sniff_binary};
 use stencil_i18n::tr;
-use stencil_image::{Format, Frames, Limits, PremulBitmap, decode_frames, fit, read_info};
+use stencil_image::{Format, Limits, PremulBitmap, read_info};
 use stencil_thread::Wake;
 
 const MAX_BYTES: u64 = 64 << 20;
@@ -20,39 +21,8 @@ const SOURCE_LIMITS: Limits = Limits { side: 16_384, pixels: 64 << 20 };
 
 pub(super) enum Media {
 	Still(PremulBitmap),
-	Animated { first: TimedFrame, decoder: Box<Animation> },
+	Animated { first: PremulBitmap, stream: Box<AnimationStream<Bytes>> },
 	Video { player: VideoPlayer, seq: u64, first: VideoFrame },
-}
-
-pub(super) struct TimedFrame {
-	pub(super) bitmap:   PremulBitmap,
-	pub(super) delay_ms: u32,
-}
-
-/// Keep the compressed bytes for rewinding, not a filmstrip of decoded frames.
-pub(super) struct Animation {
-	format: Format,
-	bytes:  Bytes,
-	frames: Option<Frames<Bytes>>,
-}
-
-impl Animation {
-	pub(super) fn advance(&mut self) -> Result<TimedFrame, String> {
-		let frame = match self.frames.as_mut().and_then(Iterator::next) {
-			Some(frame) => frame,
-			None => {
-				// Release the old canvas before allocating the next loop's. Unlike
-				// a still preview, the compositor keeps a full-size canvas between
-				// frames.
-				self.frames = None;
-				let frames = decode_frames(self.format, self.bytes.clone(), Limits::EMBEDDED)
-					.map_err(|e| e.to_string())?;
-				self.frames.insert(frames).next().ok_or_else(unreadable)?
-			},
-		}
-		.map_err(|e| e.to_string())?;
-		Ok(TimedFrame { bitmap: fit(frame.bitmap, MAX_SIDE), delay_ms: frame.delay_ms })
-	}
 }
 
 /// The current path stays out of the draw until another slide succeeds.
@@ -79,7 +49,8 @@ impl Deck {
 					{
 						return None;
 					}
-					entry.file_type().ok()?.is_file().then_some(path)
+					let kind = entry.file_type().ok()?;
+					(kind.is_file() || (kind.is_symlink() && path.is_file())).then_some(path)
 				})
 				.collect()
 		} else {
@@ -92,7 +63,7 @@ impl Deck {
 	}
 
 	/// Whether there is another candidate besides the displayed slide.
-	pub(super) fn has_next(&self) -> bool {
+	pub(super) const fn has_next(&self) -> bool {
 		!self.files.is_empty()
 	}
 
@@ -161,8 +132,7 @@ fn unreadable() -> String {
 
 fn media(path: &Path, wake: &Wake) -> Result<Media, String> {
 	// A file may have been replaced since the folder was listed.
-	let mut file = stencil_os::fs::open_no_follow(path, fs::File::options().read(true))
-		.map_err(|e| e.to_string())?;
+	let mut file = crate::files::disk::open_read(path).map_err(|e| e.to_string())?;
 	let meta = file.metadata().map_err(|e| e.to_string())?;
 	if !meta.is_file() {
 		return Err(tr!("files_carly.carly_attach.not_a_regular_file").into_owned());
@@ -204,9 +174,9 @@ fn media(path: &Path, wake: &Wake) -> Result<Media, String> {
 		if info.width == 0 || info.height == 0 {
 			return Err(unreadable());
 		}
-		let mut decoder = Box::new(Animation { format, bytes: bytes.into(), frames: None });
-		let first = decoder.advance()?;
-		return Ok(Media::Animated { first, decoder });
+		let (first, stream) =
+			AnimationStream::open(Bytes::from(bytes), format, Limits::EMBEDDED, MAX_SIDE)?;
+		return Ok(Media::Animated { first, stream: Box::new(stream) });
 	}
 	format
 		.preview(&bytes, MAX_SIDE, SOURCE_LIMITS)
@@ -357,22 +327,42 @@ mod tests {
 	const RED: &[u8] = b"!\xf9\x04\0\x03\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0";
 	const GREEN: &[u8] = b"!\xf9\x04\0\x0b\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02\x4c\x01\0";
 
+	fn next_frame(
+		stream: &mut AnimationStream<Bytes>,
+		doc: &mut stencil_ui::Document,
+		delay: f64,
+	) -> Result<PremulBitmap, String> {
+		doc.now += delay - 1.0;
+		assert!(stream.tick(doc)?.is_none());
+		doc.now += 1.0;
+		let (tx, rx) = flume::bounded(1);
+		doc.set_work_wake(Wake::Channel(tx));
+		if let Some(bitmap) = stream.tick(doc)? {
+			return Ok(bitmap);
+		}
+		rx.recv_timeout(std::time::Duration::from_secs(5))
+			.expect("late frame wake");
+		Ok(stream.tick(doc)?.expect("decoded frame"))
+	}
+
 	#[test]
 	fn an_animation_loops_at_its_own_delays_without_advancing_the_deck() {
 		let dir = tempfile::tempdir().unwrap();
 		fs::write(dir.path().join("a.gif"), [GIF, RED, GREEN, b";"].concat()).unwrap();
 		fs::write(dir.path().join("b.gif"), [GIF, RED, b";"].concat()).unwrap();
 		let mut deck = folder(dir.path()).unwrap();
-		let Some(Media::Animated { first, mut decoder }) = deck.next(false, &Wake::Noop).unwrap()
+		let Some(Media::Animated { first, mut stream }) = deck.next(false, &Wake::Noop).unwrap()
 		else {
 			panic!("expected an animation");
 		};
-		let sample = |frame: TimedFrame| (frame.bitmap.pixel(0, 0).0, frame.delay_ms);
-		let red = ([255, 0, 0, 255], 30);
-		let green = ([0, 255, 0, 255], 110);
-		assert_eq!(sample(first), red);
-		for expected in [green, red, green, red] {
-			assert_eq!(sample(decoder.advance().unwrap()), expected);
+		let red = [255, 0, 0, 255];
+		let green = [0, 255, 0, 255];
+		assert_eq!(first.pixel(0, 0).0, red);
+		let mut doc = stencil_ui::Document::new();
+		assert!(stream.tick(&mut doc).unwrap().is_none());
+		for (delay, expected) in [(30.0, green), (110.0, red), (30.0, green), (110.0, red)] {
+			let frame = next_frame(&mut stream, &mut doc, delay).unwrap();
+			assert_eq!(frame.pixel(0, 0).0, expected);
 		}
 		assert_eq!(width(deck.next(false, &Wake::Noop)), 1);
 	}
@@ -385,12 +375,14 @@ mod tests {
 		let oversized: &[u8] = b",\0\0\0\0\xff\xff\x01\0\0\x02\x02\x4c\x01\0;";
 		fs::write(&path, [GIF, RED, oversized].concat()).unwrap();
 		let mut deck = Deck::open(path, false).unwrap();
-		let Some(Media::Animated { first, mut decoder }) = deck.next(true, &Wake::Noop).unwrap()
+		let Some(Media::Animated { first, mut stream }) = deck.next(true, &Wake::Noop).unwrap()
 		else {
 			panic!("expected an animation");
 		};
-		assert_eq!(first.bitmap.pixel(0, 0).0, [255, 0, 0, 255]);
-		assert!(decoder.advance().is_err());
+		assert_eq!(first.pixel(0, 0).0, [255, 0, 0, 255]);
+		let mut doc = stencil_ui::Document::new();
+		assert!(stream.tick(&mut doc).unwrap().is_none());
+		assert!(next_frame(&mut stream, &mut doc, 30.0).is_err());
 		assert!(!deck.has_next());
 	}
 
@@ -407,16 +399,39 @@ mod tests {
 
 	#[cfg(unix)]
 	#[test]
-	fn a_file_swapped_for_a_link_after_listing_is_not_followed() {
+	fn links_follow_the_current_picture_but_not_directories_or_devices() {
+		use std::os::unix::fs::symlink;
+
 		let dir = tempfile::tempdir().unwrap();
-		let outside = tempfile::tempdir().unwrap();
-		let path = dir.path().join("picture.png");
-		let target = outside.path().join("other.png");
-		png(&path, 1);
-		png(&target, 2);
+		let pictures = dir.path().join("pictures");
+		fs::create_dir(&pictures).unwrap();
+		let link = dir.path().join("current.png");
+		png(&pictures.join("day.png"), 1);
+		png(&pictures.join("night.png"), 2);
+		symlink("pictures/day.png", &link).unwrap();
+		symlink("pictures", dir.path().join("directory.png")).unwrap();
+		symlink("missing", dir.path().join("broken.png")).unwrap();
+		let device = dir.path().join("device.png");
+		symlink("/dev/null", &device).unwrap();
+		assert_eq!(
+			width(
+				Deck::open(link.clone(), false)
+					.unwrap()
+					.next(false, &Wake::Noop)
+			),
+			1
+		);
+		assert!(
+			Deck::open(device, false)
+				.unwrap()
+				.next(false, &Wake::Noop)
+				.is_err()
+		);
+
 		let mut deck = folder(dir.path()).unwrap();
-		fs::remove_file(&path).unwrap();
-		std::os::unix::fs::symlink(target, path).unwrap();
-		assert!(deck.next(false, &Wake::Noop).is_err());
+		fs::remove_file(&link).unwrap();
+		symlink("pictures/night.png", link).unwrap();
+		assert_eq!(width(deck.next(false, &Wake::Noop)), 2);
+		assert!(!deck.has_next());
 	}
 }

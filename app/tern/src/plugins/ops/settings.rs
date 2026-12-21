@@ -144,8 +144,6 @@ fn overview_where(
 fn meta(key: &str) -> Result<Map<String, Value>, String> {
 	let shape = schema::shape(key);
 	let variants = match key {
-		// Serde's variants include the legacy "image" alias, which is read only.
-		"background.source" => json!(["file", "folder"]),
 		"layout" => json!(crate::settings::Layout::ALL.map(|choice| choice.label())),
 		"keymap" => json!(crate::settings::KeymapPreset::ALL.map(|choice| choice.name())),
 		#[cfg(desktop)]
@@ -871,6 +869,8 @@ mod tests {
 		let font = overview(&settings, "terminal.font_size").expect("one setting");
 		assert_eq!(font["settings"]["font_size"]["value"], 17);
 		assert_eq!(font["settings"]["font_size"]["type"], "integer");
+		let background = overview(&settings, "background.source").expect("background source");
+		assert_eq!(background["settings"]["background.source"]["enum"], json!(["file", "folder"]));
 		let host = host_overview(&settings, "").expect("the host's settings");
 		assert!(host["settings"].get("font_size").is_none());
 		assert_eq!(host["changed"], json!(["shell"]));

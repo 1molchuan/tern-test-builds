@@ -515,6 +515,7 @@ fn background_picker(app: &mut Tern, prefs: kit::Prefs, ctl: NodeId, path: Strin
 		inline:      false,
 		source:      crate::browse::Source::Local,
 		on_change:   std::rc::Rc::new(move |app, text| {
+			pathpick::cancel_local(&mut app.ui, prefs.root());
 			let changed = super::with_model(&app.ui, prefs, |m| {
 				m.settings
 					.background
@@ -553,19 +554,56 @@ fn background_picker(app: &mut Tern, prefs: kit::Prefs, ctl: NodeId, path: Strin
 
 #[cfg(desktop)]
 fn apply_background(doc: &mut Document, prefs: kit::Prefs, input: NodeId) {
+	use crate::view::git::pathpick;
+
 	let text = doc.input_value(input).trim();
-	let source = if text.is_empty() {
-		None
-	} else if crate::view::git::pathpick::expand(text, Some(&crate::session::home_dir())).is_dir() {
-		Some(BackgroundSource::Folder(text.to_owned()))
-	} else {
-		Some(BackgroundSource::File(text.to_owned()))
-	};
-	set_background(doc, prefs, source);
+	if text.is_empty() {
+		set_background(doc, prefs, None);
+		return;
+	}
+	let text = text.to_owned();
+	let previous = super::with_model(doc, prefs, |m| m.settings.background.source.clone());
+	// The sheet root outlives the field: Apply still counts if the user
+	// closes Settings or switches pages before the filesystem answers.
+	let started = pathpick::read_local(
+		doc,
+		prefs.root(),
+		move || {
+			let source = if pathpick::expand(&text, Some(&crate::session::home_dir())).is_dir() {
+				BackgroundSource::Folder(text)
+			} else {
+				BackgroundSource::File(text)
+			};
+			(previous, source)
+		},
+		|app, root, (previous, source)| {
+			if app.session.settings.background.source != previous {
+				return;
+			}
+			let prefs = kit::Prefs::from_root(root);
+			if prefs.is_open(&app.ui) {
+				set_background(&mut app.ui, prefs, Some(source));
+			} else {
+				// A closed sheet no longer mirrors other settings changes.
+				app.session.settings.background.source = Some(source);
+				app.session.save_settings();
+				app.render();
+			}
+		},
+	);
+	if let Err(error) = started {
+		stencil_kit::toast_level(
+			doc,
+			stencil_kit::ToastLevel::Error,
+			&tr!("prefs.background.failed"),
+			&error.to_string(),
+		);
+	}
 }
 
 #[cfg(desktop)]
 fn set_background(doc: &mut Document, prefs: kit::Prefs, source: Option<BackgroundSource>) {
+	crate::view::git::pathpick::cancel_local(doc, prefs.root());
 	super::with_model(doc, prefs, |m| m.settings.background.source = source);
 	kit::refresh(doc, prefs);
 	kit::save_with::<TernPrefsModel>(doc, prefs, super::At::Client);
@@ -2472,6 +2510,46 @@ mod tests {
 				r.y >= g.y && r.max().y <= g.max().y
 			})
 			.collect()
+	}
+
+	#[cfg(all(desktop, unix))]
+	#[test]
+	fn the_last_background_apply_keeps_a_folder_link_after_settings_close() {
+		let dir = tempfile::tempdir().unwrap();
+		let folder = dir.path().join("slides");
+		std::fs::create_dir(&folder).unwrap();
+		let link = dir.path().join("current.png");
+		std::os::unix::fs::symlink(folder, &link).unwrap();
+		let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_owned(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let (tx, rx) = flume::bounded(1);
+		app.ui.set_work_wake(stencil_thread::Wake::Channel(tx));
+		prefs::open(&mut app, Some(prefs::Page::Appearance));
+		app.render();
+		app.drain_deferred();
+		let input = app
+			.prefs
+			.git
+			.pickers
+			.last()
+			.expect("background picker")
+			.input;
+		for path in [&dir.path().join("old.png"), &link] {
+			app.ui.set_input_value(input, path.to_str().unwrap());
+			apply_background(&mut app.ui, app.prefs.kit, input);
+		}
+		prefs::close(&mut app);
+		app.session.settings.background.opacity = 65;
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+		while app.session.settings.background.source.is_none() {
+			rx.recv_deadline(deadline).expect("background resolved");
+			app.poll();
+		}
+		assert_eq!(
+			app.session.settings.background.source,
+			Some(BackgroundSource::Folder(link.to_str().unwrap().to_owned()))
+		);
+		assert_eq!(app.session.settings.background.opacity, 65);
 	}
 
 	/// Catalog-like `(id, dark)` looks: theme `d` has a dark and a light one.

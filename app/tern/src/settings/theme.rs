@@ -13,7 +13,6 @@ use tern_surface::Chat;
 #[serde(rename_all = "snake_case")]
 pub enum BackgroundSource {
 	/// One local image, animated GIF or video.
-	#[serde(alias = "image")]
 	File(String),
 	/// A slideshow of the images, GIFs and videos directly inside this folder.
 	Folder(String),

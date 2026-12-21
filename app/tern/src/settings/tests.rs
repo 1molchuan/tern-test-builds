@@ -114,9 +114,9 @@ fn background_round_trips_locally_and_rejects_a_bad_source_in_isolation() {
 }
 
 #[test]
-fn a_background_image_path_survives_a_bad_sibling_and_saves_as_a_file() {
-	let old = br#"{"background":{"source":{"image":"~/Pictures/sky.gif"},"fade_ms":"slow"}}"#;
-	let settings = Settings::parse(old);
+fn a_background_file_survives_a_bad_sibling() {
+	let input = br#"{"background":{"source":{"file":"~/Pictures/sky.gif"},"fade_ms":"slow"}}"#;
+	let settings = Settings::parse(input);
 	assert_eq!(
 		settings.background.source,
 		Some(BackgroundSource::File("~/Pictures/sky.gif".into()))
@@ -124,7 +124,7 @@ fn a_background_image_path_survives_a_bad_sibling_and_saves_as_a_file() {
 	let mut changes = settings.changes().expect("settings diff");
 	keep_unread(
 		changes.as_object_mut().expect("settings"),
-		Settings::values(old),
+		Settings::values(input),
 		&[],
 		&Settings::default(),
 	);
