@@ -469,8 +469,7 @@ impl Listbox {
 			keys: Vec::new(),
 			anchor: input,
 			hover_select: self.hover_select,
-			retained: stencil_hash::HashMap::default(),
-			empty_shown: false,
+			empty_nodes: None,
 			keep_focus: self.keep_focus,
 			row_class: self.row_class,
 			initial_selection: self.initial_selection,
@@ -557,11 +556,9 @@ struct State {
 	anchor:            Option<NodeId>,
 	/// Hovering an option highlights it ([`Listbox::hover_select`]).
 	hover_select:      bool,
-	/// An eager list's retained elements by entry identity.
-	retained:          stencil_hash::HashMap<u64, NodeId>,
-	/// The `.ck-empty` element (or the empty slot's container content)
-	/// while nothing matches.
-	empty_shown:       bool,
+	/// The eager empty slot's children while nothing matches (an empty
+	/// vector for a virtual list, whose model owns the empty content).
+	empty_nodes:       Option<Vec<NodeId>>,
 	keep_focus:        bool,
 	row_class:         String,
 	initial_selection: bool,
@@ -737,7 +734,7 @@ impl ListboxHandle {
 		if virtual_rows && count > 0 {
 			self.remember_extents(ui);
 		}
-		let (was_empty, mut retained, previous) = match ui.state_mut::<State>(self.root) {
+		let (empty_nodes, previous) = match ui.state_mut::<State>(self.root) {
 			Some(s) => {
 				s.rows = rows;
 				let previous = std::mem::replace(&mut s.shown, shown);
@@ -748,28 +745,24 @@ impl ListboxHandle {
 				s.groups = groups;
 				s.selected = selected;
 				s.keys.clone_from(&keys);
-				(
-					std::mem::take(&mut s.empty_shown),
-					std::mem::take(&mut s.retained),
-					filtering.then_some(previous),
-				)
+				(s.empty_nodes.take(), filtering.then_some(previous))
 			},
 			None => return,
 		};
-		if was_empty || (virtual_rows && count == 0) {
+		if virtual_rows && (empty_nodes.is_some() || count == 0) {
 			// Swapping between eager empty content and pulled options also
 			// retires the previous model's demand callback.
-			if virtual_rows && ui.items_revision(self.root).is_some() {
+			if ui.items_revision(self.root).is_some() {
 				ui.clear_items(self.root);
 			}
-			let stale: Vec<NodeId> = ui
-				.children(self.root)
-				.iter()
-				.copied()
-				.filter(|&n| !retained.values().any(|&r| r == n))
-				.collect();
-			for node in stale {
+			for node in ui.children(self.root).to_vec() {
 				ui.remove(node);
+			}
+		} else if let Some(nodes) = empty_nodes {
+			for node in nodes {
+				if ui.contains(node) && ui.parent(node) == Some(self.root) {
+					ui.remove(node);
+				}
 			}
 		}
 		if virtual_rows {
@@ -797,46 +790,40 @@ impl ListboxHandle {
 				ui.pin_item(self.root, pinned);
 			}
 		} else {
-			// Keyed reconcile: listed keys keep their elements, absent ones
-			// go, and only elements out of display order move, so options
-			// that stay keep their place, layout and running transitions.
-			let mut order = Vec::with_capacity(count);
-			for (entry, &key) in keys.iter().enumerate() {
-				let node = match retained.remove(&key) {
-					Some(node) if ui.contains(node) => {
-						self.rebind(ui, entry, node, stamps[entry], previous.as_deref())
-					},
-					_ => self.build(ui, entry, stamps[entry]),
-				};
-				order.push(node);
-			}
-			for (_, node) in retained.drain() {
-				ui.remove(node);
-			}
-			// Compare with the live order after removals: a filter that only
-			// drops rows leaves every surviving row in its final position.
-			let first = ui.patch_cursor(self.root);
-			for (entry, &node) in order.iter().enumerate() {
-				let before = ui.children(self.root).get(first + entry).copied();
-				if before != Some(node) {
-					ui.insert_before(self.root, node, before);
-				}
-			}
-			retained.extend(keys.iter().copied().zip(order));
-			if let Some(s) = ui.state_mut::<State>(self.root) {
-				s.retained = retained;
-			}
+			ui.reconcile_appended_children::<State, _, _>(
+				self.root,
+				keys
+					.iter()
+					.copied()
+					.enumerate()
+					.map(|(entry, key)| (key, entry)),
+				|ui, _, _, &entry| self.build(ui, entry, stamps[entry]),
+				|ui, node, _, &entry| {
+					self.rebind(ui, entry, node, stamps[entry], previous.as_deref());
+				},
+			);
 		}
 		if positions == 0 {
-			if let Some(empty) = empty {
+			let empty_nodes = if let Some(empty) = empty {
+				// A slot can insert several children. Record only those it
+				// adds, leaving the host's children alone on the next relist.
+				let unmanaged = (!virtual_rows).then(|| ui.children(self.root).to_vec());
 				empty(ui, self.root);
+				unmanaged.map_or_else(Vec::new, |unmanaged| {
+					ui.children(self.root)
+						.iter()
+						.copied()
+						.filter(|node| !unmanaged.contains(node))
+						.collect()
+				})
 			} else {
 				let el = ui.create(Tag::Div);
 				ui.add_class(el, "ck-empty");
 				ui.set_attr(el, "part", "empty");
 				ui.append_text(el, &stencil_i18n::tr!("search.no_matches"));
 				ui.append(self.root, el);
-			}
+				if virtual_rows { Vec::new() } else { vec![el] }
+			};
 			if virtual_rows {
 				// Empty content is eager, not selectable. Give its actual children
 				// measured slots so the list has a model and a natural height even
@@ -852,7 +839,7 @@ impl ListboxHandle {
 				ui.set_mounted_items(self.root, 0, &children);
 			}
 			if let Some(s) = ui.state_mut::<State>(self.root) {
-				s.empty_shown = true;
+				s.empty_nodes = Some(empty_nodes);
 			}
 		}
 		self.sync_active(ui);
@@ -1308,6 +1295,65 @@ mod tests {
 		assert_eq!(doc.text_content(option), "Alpha");
 	}
 
+	#[test]
+	fn eager_filters_keep_unmanaged_children_and_replace_only_owned_empty_content() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let list = Listbox::new(vec![row("Alpha", 1), row("Beta", 1)])
+			.matcher(|query, rows| {
+				rows
+					.iter()
+					.enumerate()
+					.filter(|(_, r)| r.label.contains(query))
+					.map(|(i, _)| (i, Match { score: 0.0, hits: Vec::new() }))
+					.collect()
+			})
+			.row_slot(|doc, option, index| {
+				doc.append_text(option, &format!("slot-{index}"));
+			})
+			.empty(|doc, parent| {
+				doc.append_text(parent, "No results");
+				doc.append_text(parent, "Try another query");
+			})
+			.mount(&mut doc, body);
+		let [alpha, beta] = doc.children(list.root).try_into().unwrap();
+		let header = doc.append_text(list.root, "Header");
+		let note = doc.append_text(list.root, "Note");
+		doc.insert_before(list.root, note, Some(beta));
+
+		// Even the same results must follow unmanaged children, in their
+		// existing relative order, without rebuilding the results.
+		list.filter(&mut doc, "");
+		assert_eq!(doc.children(list.root), [note, header, alpha, beta]);
+
+		// Duplicate row keys reuse the first option, now displaying the
+		// second source row and its custom slot.
+		list.filter(&mut doc, "Beta");
+		assert_eq!(doc.children(list.root), [note, header, alpha]);
+		assert_eq!(doc.text_content(alpha), "Betaslot-1");
+		assert!(!doc.contains(beta));
+
+		list.filter(&mut doc, "missing");
+		let [_, _, empty, hint] = doc.children(list.root).try_into().unwrap();
+		assert_eq!(doc.children(list.root), [note, header, empty, hint]);
+		assert_eq!(doc.text_content(empty), "No results");
+		assert_eq!(doc.text_content(hint), "Try another query");
+		assert!(!doc.contains(alpha));
+
+		doc.remove(hint);
+		let late = doc.append_text(list.root, "Late");
+		list.filter(&mut doc, "still missing");
+		let [_, _, _, next_empty, next_hint] = doc.children(list.root).try_into().unwrap();
+		assert_eq!(doc.children(list.root), [note, header, late, next_empty, next_hint]);
+		assert!(!doc.contains(empty) && !doc.contains(hint));
+
+		list.filter(&mut doc, "Beta");
+		let option = list.shown_nodes(&doc)[0].1;
+		assert_eq!(doc.children(list.root), [note, header, late, option]);
+		assert_eq!(doc.text_content(option), "Betaslot-1");
+		assert!(!doc.contains(next_empty) && !doc.contains(next_hint));
+	}
+
 	/// An eager grouped list reconciles in place: rows that stay keep their
 	/// elements and highlight through edits, filters and group reorders, and
 	/// the document shows headings and options in display order.
@@ -1370,6 +1416,9 @@ mod tests {
 		assert_eq!(shown(&doc, list), ["# Files", "a", "b", "cx*", "# Cmds", "d", "ex"]);
 		let [files, a, b, cx, cmds, d, ex] =
 			["Files", "a", "b", "cx", "Cmds", "d", "ex"].map(|t| node(&doc, list, t));
+		let header = doc.append_text(list.root, "Header");
+		list.filter(&mut doc, "");
+		assert_eq!(doc.children(list.root), [header, files, a, b, cx, cmds, d, ex]);
 
 		// Groups swap, rows reorder, one goes and two arrive.
 		list.set_rows(
@@ -1410,8 +1459,10 @@ mod tests {
 		assert_eq!([node(&doc, list, "Files"), node(&doc, list, "cx")], [files, cx]);
 		assert_ne!(node(&doc, list, "gx"), gx, "a filtered-out row rebuilds");
 
-		// No match shows the empty state alone; matches replace it.
+		// No match replaces the managed rows with the empty state;
+		// the unmanaged header stays through both transitions.
 		list.filter(&mut doc, "q");
+		assert_eq!(doc.children(list.root).first().copied(), Some(header));
 		assert_eq!(shown(&doc, list), Vec::<String>::new());
 		assert_eq!(list.selected(&doc), None);
 		assert!(
@@ -1420,6 +1471,7 @@ mod tests {
 				.any(|&n| doc.has_class(n, "ck-empty"))
 		);
 		list.filter(&mut doc, "x");
+		assert_eq!(doc.children(list.root).first().copied(), Some(header));
 		assert_eq!(shown(&doc, list), ["# Cmds", "ex*", "gx", "# Files", "cx", "fx"]);
 		assert!(
 			!doc

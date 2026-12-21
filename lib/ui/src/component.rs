@@ -515,7 +515,7 @@ impl Document {
 		if !self.contains(scope) {
 			return;
 		}
-		self.keyed_region::<(), K>(scope, |doc, model| {
+		self.keyed_region::<(), K, _>(scope, Self::prune_patch_node, |doc, model| {
 			let mut cursors = stencil_hash::HashMap::<NodeId, usize>::default();
 			let mut last: Option<(NodeId, usize)> = None;
 			for (parent, key, props) in rows {
@@ -546,11 +546,89 @@ impl Document {
 			}
 		});
 	}
+
+	/// Reconciles a single parent's keyed rows after its unmanaged children
+	/// (before any `::after`). `Site` identifies the owner of these rows.
+	/// This independent scope retires stale rows before placing survivors.
+	/// Mount may return a detached row; surviving rows keep their elements.
+	#[doc(hidden)]
+	pub fn reconcile_appended_children<Site: 'static, K: Eq + Hash + 'static, V>(
+		&mut self,
+		parent: NodeId,
+		rows: impl IntoIterator<Item = (K, V)>,
+		mut mount: impl FnMut(&mut Self, NodeId, &K, &V) -> NodeId,
+		mut patch: impl FnMut(&mut Self, NodeId, &K, &V),
+	) {
+		if !self.contains(parent) {
+			return;
+		}
+		let order = self.keyed_region::<Site, K, _>(parent, Self::prune_now, |doc, model| {
+			let rows = rows.into_iter();
+			let mut order = Vec::with_capacity(rows.size_hint().0);
+			for (key, props) in rows {
+				let node = if let Some(node) = model.take_live(doc, &key) {
+					patch(doc, node, &key, &props);
+					node
+				} else {
+					mount(doc, parent, &key, &props)
+				};
+				model.spare.insert(key, node);
+				order.push(node);
+			}
+			order
+		});
+
+		// Place the existing suffix backward so unmanaged children anywhere
+		// keep their relative order. A filter that only pruned rows moves none.
+		// Append a detached tail forward: inserting a whole new list at the
+		// front one row at a time would shift all its siblings on every insert.
+		let split = order
+			.iter()
+			.rposition(|&n| self.parent(n).is_some())
+			.map_or(0, |i| i + 1);
+		let (rows, tail) = order.split_at(split);
+		let mut before = None;
+		let after = usize::from(
+			self
+				.children(parent)
+				.last()
+				.is_some_and(|&n| self.node(n).pseudo == Some(crate::css::PseudoElement::After)),
+		);
+		for (placed, &node) in rows.iter().rev().enumerate() {
+			let children = self.children(parent);
+			let current = children
+				.len()
+				.checked_sub(placed + after + 1)
+				.and_then(|i| children.get(i))
+				.copied();
+			if current != Some(node) {
+				if self.parent(node).is_some() {
+					self.lift(node);
+				}
+				self.insert_before(parent, node, before);
+			}
+			before = Some(node);
+		}
+		for &node in tail {
+			self.append(parent, node);
+		}
+	}
 }
 
 struct KeyScope<Site, K>(Option<Keyed<K>>, PhantomData<Site>);
 
 impl<K: Eq + Hash> Keyed<K> {
+	fn take_live(&mut self, doc: &mut Document, key: &K) -> Option<NodeId> {
+		assert!(!self.spare.contains_key(key), "duplicate key in reconciliation scope");
+		let old = self.current.remove(key).filter(|&n| doc.contains(n));
+		if let Some(node) = old
+			&& doc.is_exiting(node)
+		{
+			doc.cancel_exit(node);
+		}
+		old
+	}
+
 	/// Keeps rows under a skipped memo that have not moved to a different
 	/// rendered destination in this transaction.
 	#[doc(hidden)]
@@ -568,13 +646,7 @@ impl<K: Eq + Hash> Keyed<K> {
 		key: K,
 		render: impl FnOnce(&mut Document, NodeId, Option<NodeId>, &K) -> NodeId,
 	) {
-		assert!(!self.spare.contains_key(&key), "duplicate key in reconciliation scope");
-		let old = self.current.remove(&key).filter(|&n| doc.contains(n));
-		if let Some(node) = old
-			&& doc.is_exiting(node)
-		{
-			doc.cancel_exit(node);
-		}
+		let old = self.take_live(doc, &key);
 		let before = doc.children(parent).get(*cursor).copied();
 		if let Some(node) = old
 			&& before != Some(node)
@@ -605,7 +677,7 @@ impl Document {
 		if outer {
 			self.states.patch_prune = Some(smallvec::SmallVec::new());
 		}
-		self.keyed_region::<Site, K>(owner, render);
+		self.keyed_region::<Site, K, _>(owner, Self::prune_patch_node, render);
 		if outer {
 			for node in self.states.patch_prune.take().expect("patch scope") {
 				self.prune_now(node);
@@ -632,16 +704,17 @@ impl Document {
 		}
 	}
 
-	fn keyed_region<Site: 'static, K: Eq + Hash + 'static>(
+	fn keyed_region<Site: 'static, K: Eq + Hash + 'static, R>(
 		&mut self,
 		owner: NodeId,
-		render: impl FnOnce(&mut Document, &mut Keyed<K>),
-	) {
+		prune: fn(&mut Self, NodeId),
+		render: impl FnOnce(&mut Self, &mut Keyed<K>) -> R,
+	) -> R {
 		let mut model = self
 			.state_mut::<KeyScope<Site, K>>(owner)
 			.map(|s| s.0.take().expect("reentrant keyed patch"))
 			.unwrap_or_default();
-		render(self, &mut model);
+		let result = render(self, &mut model);
 		if !model.skipped.is_empty() {
 			model.spare.extend(model.current.extract_if(|_, node| {
 				self
@@ -652,7 +725,7 @@ impl Document {
 		}
 		for (key, node) in model.current.drain() {
 			let retain = self.state::<TemplateExit>(node).is_some();
-			self.prune_patch_node(node);
+			prune(self, node);
 			if retain && self.contains(node) {
 				model.spare.insert(key, node);
 			}
@@ -663,6 +736,7 @@ impl Document {
 		} else {
 			self.set_state(owner, KeyScope::<Site, K>(Some(model), PhantomData));
 		}
+		result
 	}
 }
 
@@ -724,7 +798,7 @@ impl<const N: usize> PatchFrame<N> {
 				if !doc.contains(owner) {
 					return;
 				}
-				doc.keyed_region::<Site, K>(owner, |_, _| {});
+				doc.keyed_region::<Site, K, _>(owner, Document::prune_patch_node, |_, _| {});
 				if doc
 					.state::<KeyScope<Site, K>>(owner)
 					.is_some_and(|s| s.0.as_ref().is_some_and(|m| m.current.is_empty()))
@@ -735,7 +809,7 @@ impl<const N: usize> PatchFrame<N> {
 		}
 		self.nodes[index] = Some(parent);
 		self.seen[index] = true;
-		doc.keyed_region::<Site, K>(parent, render);
+		doc.keyed_region::<Site, K, _>(parent, Document::prune_patch_node, render);
 	}
 
 	/// Places a compiled slot in the current branch order without detaching
@@ -1409,6 +1483,60 @@ mod retained_tests {
 		render(&mut doc, body, &[(2, "changed")], false);
 		assert_eq!(doc.children(root), [head, tail]);
 		assert!(!doc.contains(one) && !doc.contains(two));
+	}
+
+	#[test]
+	fn appended_keyed_children_keep_pseudos_and_an_independent_managed_scope() {
+		struct Tail;
+		fn tail(doc: &mut Document, parent: NodeId, keys: &[u8]) {
+			doc.reconcile_appended_children::<Tail, _, _>(
+				parent,
+				keys.iter().copied().map(|key| (key, ())),
+				|doc, _, _, ()| doc.create(Tag::Button),
+				|_, _, _, ()| {},
+			);
+		}
+
+		let mut doc = Document::new();
+		assert!(
+			doc.add_sheet("test.css", ".rows::before{content:'before'}.rows::after{content:'after'}")
+				.is_empty()
+		);
+		let parent = doc.create(Tag::Div);
+		doc.add_class(parent, "rows");
+		doc.append(doc.body(), parent);
+		let header = doc.append_text(parent, "header");
+		doc.update(doc.now);
+		let [before, _, after] = doc.children(parent).try_into().unwrap();
+
+		doc.reconcile_children(
+			parent,
+			[(parent, 1u8, ())],
+			|doc, _, _, ()| doc.create(Tag::Button),
+			|_, _, _, ()| {},
+		);
+		let managed = doc.children(parent)[1];
+		assert_eq!(doc.children(parent), [before, managed, header, after]);
+
+		tail(&mut doc, parent, &[1, 2]);
+		let [_, _, _, one, two, _] = doc.children(parent).try_into().unwrap();
+		assert_ne!(managed, one, "equal keys in independent scopes have separate elements");
+		doc.focus(two);
+		tail(&mut doc, parent, &[2]);
+		assert_eq!(doc.children(parent), [before, managed, header, two, after]);
+		assert_eq!(doc.focused(), Some(two));
+		assert!(!doc.contains(one));
+
+		tail(&mut doc, parent, &[3, 2]);
+		let three = doc.children(parent)[3];
+		assert_eq!(doc.children(parent), [before, managed, header, three, two, after]);
+		doc.reconcile_children(
+			parent,
+			[(parent, 1u8, ())],
+			|doc, _, _, ()| doc.create(Tag::Button),
+			|_, _, _, ()| {},
+		);
+		assert_eq!(doc.children(parent), [before, managed, header, three, two, after]);
 	}
 
 	#[test]
