@@ -76,7 +76,7 @@ use self::{
 	cascade::{CascadeInput, LengthReads, Lengths, WORDS, cascade},
 	groups::Values,
 	matching::{
-		AncestorDeps, Bloom, Feature, HasChange, HasReach, Placement, STATES, Subject,
+		ActiveSubject, AncestorDeps, Bloom, Feature, HasChange, HasReach, Placement, STATES,
 		element_bounds, matches_any, push_subject, reach_below, subject_classes,
 	},
 	sheet::{Matched, Rule, RuleIndex, SheetRecord},
@@ -313,7 +313,7 @@ struct DeferredInputs {
 	change:   Change,
 	/// Descendant invalidation subjects (e.g. a pane losing `:hover`).
 	/// Re-match only what they reach, not the whole subtree.
-	subjects: Vec<(Subject, NodeId)>,
+	subjects: Vec<ActiveSubject>,
 }
 
 crate::lazy::vacant_default!(DeferredInputs);
@@ -379,7 +379,7 @@ impl MatchSig {
 		new_attrs: &[(Atom, u64)],
 		deps: &AncestorDeps,
 		root: NodeId,
-		out: &mut Vec<(Subject, NodeId)>,
+		out: &mut Vec<ActiveSubject>,
 	) -> bool {
 		let (old_classes, new_classes) = (self.classes.as_slice(), node.classes.as_slice());
 		let old_attrs = self.attrs.as_slice();
@@ -417,7 +417,7 @@ impl MatchSig {
 		attrs: &[(Atom, u64)],
 		deps: &AncestorDeps,
 		root: NodeId,
-		out: &mut Vec<(Subject, NodeId)>,
+		out: &mut Vec<ActiveSubject>,
 	) -> bool {
 		let classes = node.classes.as_slice();
 		let has = |name: Atom| attrs.iter().any(|(a, _)| *a == name);
@@ -1223,7 +1223,7 @@ struct Walk {
 	/// Subjects of the descendant invalidation sets of the visited element's
 	/// ancestors whose tested features changed: a descendant matching one
 	/// re-matches.
-	subjects:             Vec<(Subject, NodeId)>,
+	subjects:             Vec<ActiveSubject>,
 	/// Union of necessary class bits of the active subjects, or all ones if
 	/// any cannot be filtered by class. Restored on leaving each frame.
 	subject_classes:      u64,
@@ -1718,8 +1718,8 @@ impl Document {
 			let cache = &n.style.cache;
 			placement |=
 				n.style.children_marked && (self.styles.uses_position || self.styles.uses_siblings);
-			for (subject, root) in &cache.deferred_inputs.subjects {
-				push_subject(&mut walk.subjects, subject, *root);
+			for subject in &cache.deferred_inputs.subjects {
+				push_subject(&mut walk.subjects, subject.clone());
 			}
 			let change = cache.deferred_inputs.change;
 			pass = Pass {
@@ -2226,8 +2226,8 @@ fn defer_children(
 		// The replay re-matches everything the subjects reach.
 		inputs.subjects.clear();
 	} else if has_children {
-		for (subject, root) in &walk.subjects {
-			push_subject(&mut inputs.subjects, subject, *root);
+		for subject in &walk.subjects {
+			push_subject(&mut inputs.subjects, subject.clone());
 		}
 	}
 	walk.subjects.truncate(subjects);
@@ -3436,8 +3436,8 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			cache.deferred_rematch |= rematch_children;
 			let inputs = &mut *cache.deferred_inputs;
 			inputs.change = inputs.change.then(change);
-			for (subject, root) in &walk.subjects[subjects..] {
-				push_subject(&mut inputs.subjects, subject, *root);
+			for subject in &walk.subjects[subjects..] {
+				push_subject(&mut inputs.subjects, subject.clone());
 			}
 			n.dirty.insert(Dirty::DESCENDANT);
 		}
@@ -3499,8 +3499,8 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	}
 	// Left with this element by `visit_children`, as its own subjects are.
 	if let Some(inputs) = inputs {
-		for (subject, root) in &inputs.subjects {
-			push_subject(&mut walk.subjects, subject, *root);
+		for subject in inputs.subjects {
+			push_subject(&mut walk.subjects, subject);
 		}
 	}
 

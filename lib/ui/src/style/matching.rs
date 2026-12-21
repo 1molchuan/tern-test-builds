@@ -721,19 +721,35 @@ fn compound_class_bits(compound: &CompiledCompound) -> Option<u64> {
 	None
 }
 
+/// A [`Subject`] whose changed ancestor compound is `root`: the restyle walk
+/// tests the elements below it ([`matches_any`]).
+#[derive(Clone, Debug)]
+pub(super) struct ActiveSubject {
+	parts:   Subject,
+	root:    NodeId,
+	/// A matching element has a class with one of these bits
+	/// ([`compound_class_bits`]); `None` when any element may match.
+	classes: Option<u64>,
+}
+
+impl ActiveSubject {
+	fn new(parts: &Subject, root: NodeId) -> Self {
+		Self {
+			parts: Rc::clone(parts),
+			root,
+			classes: compound_class_bits(&parts[parts.len() - 1].1),
+		}
+	}
+}
+
 /// One necessary class per invalidation subject. A subject without a direct
 /// class (or `:is(...)` whose every alternative carries one) cannot be ruled
 /// out by a subtree's class bits.
-pub(super) fn subject_classes(subjects: &[(Subject, NodeId)]) -> u64 {
-	let mut bits = 0;
-	for (parts, _) in subjects {
-		let last = &parts[parts.len() - 1].1;
-		let Some(b) = compound_class_bits(last) else {
-			return u64::MAX;
-		};
-		bits |= b;
-	}
-	bits
+pub(super) fn subject_classes(subjects: &[ActiveSubject]) -> u64 {
+	subjects
+		.iter()
+		.try_fold(0, |bits, subject| Some(bits | subject.classes?))
+		.unwrap_or(u64::MAX)
 }
 
 /// A descendant invalidation entry of a feature (class, attribute or state
@@ -1602,7 +1618,7 @@ impl AncestorDeps {
 		old: (&[Atom], &dyn Fn(Atom) -> bool),
 		new: (&[Atom], &dyn Fn(Atom) -> bool),
 		root: NodeId,
-		out: &mut Vec<(Subject, NodeId)>,
+		out: &mut Vec<ActiveSubject>,
 	) -> bool {
 		let entries = match feature {
 			Feature::Class(class) => self.descendant_classes.get(&class),
@@ -1617,7 +1633,7 @@ impl AncestorDeps {
 			let Some(subject) = &entry.subject else {
 				return false;
 			};
-			push_subject(out, subject, root);
+			push_subject(out, ActiveSubject::new(subject, root));
 		}
 		true
 	}
@@ -3448,23 +3464,30 @@ pub(super) fn element_bounds(doc: &Document, parent: NodeId) -> (Option<NodeId>,
 	(children.iter().find(pick).copied(), children.iter().rev().find(pick).copied())
 }
 
-/// Adds active subject `subject` rooted at `root` to `out`, once.
-pub(super) fn push_subject(out: &mut Vec<(Subject, NodeId)>, subject: &Subject, root: NodeId) {
+/// Adds `subject` to `out`, once.
+pub(super) fn push_subject(out: &mut Vec<ActiveSubject>, subject: ActiveSubject) {
 	if !out
 		.iter()
-		.any(|(s, r)| *r == root && Rc::ptr_eq(s, subject))
+		.any(|s| s.root == subject.root && Rc::ptr_eq(&s.parts, &subject.parts))
 	{
-		out.push((Rc::clone(subject), root));
+		out.push(subject);
 	}
 }
 
 /// Whether element `node` matches one of `subjects` (the active ones of
-/// descendant invalidation sets).
-pub(super) fn matches_any(doc: &Document, node: NodeId, subjects: &[(Subject, NodeId)]) -> bool {
+/// descendant invalidation sets). A focus move activates a hundred or more
+/// over whole panes, so their class bits rule out most before any selector
+/// match.
+pub(super) fn matches_any(doc: &Document, node: NodeId, subjects: &[ActiveSubject]) -> bool {
 	let matcher = SelectorMatcher(MatchCx::new(doc));
-	subjects
+	let own = doc.nodes[node]
+		.classes
 		.iter()
-		.any(|(parts, root)| matcher.matches(parts, node, SelectorScope::Subject(*root), false))
+		.fold(0, |bits, class| bits | class.bit());
+	subjects.iter().any(|s| {
+		s.classes.is_none_or(|bits| bits & own != 0)
+			&& matcher.matches(&s.parts, node, SelectorScope::Subject(s.root), false)
+	})
 }
 
 /// Whether one of `subjects` can match an element below `node`, itself at
@@ -3472,8 +3495,8 @@ pub(super) fn matches_any(doc: &Document, node: NodeId, subjects: &[(Subject, No
 /// depth; one of `>` steps alone only as many levels below its root as it
 /// has compounds (`.on > *` at the root's children, no deeper), so past that
 /// the walk need not enter a subtree for it.
-pub(super) fn reach_below(doc: &Document, node: NodeId, subjects: &[(Subject, NodeId)]) -> bool {
-	subjects.iter().any(|(parts, root)| {
+pub(super) fn reach_below(doc: &Document, node: NodeId, subjects: &[ActiveSubject]) -> bool {
+	subjects.iter().any(|ActiveSubject { parts, root, .. }| {
 		if parts.iter().any(|(link, _)| *link != Combinator::Child) {
 			return true;
 		}
