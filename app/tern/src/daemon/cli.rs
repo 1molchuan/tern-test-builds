@@ -32,7 +32,7 @@ use crate::{
 };
 
 /// The commands, as `tern <command>` (`crate::completion` completes each).
-pub(crate) const COMMANDS: [&str; 33] = [
+pub(crate) const COMMANDS: [&str; 35] = [
 	"ls",
 	"inspect",
 	"new",
@@ -41,6 +41,8 @@ pub(crate) const COMMANDS: [&str; 33] = [
 	"move",
 	"pip",
 	"dock",
+	"park",
+	"unpark",
 	"rename",
 	"focus",
 	"close",
@@ -71,7 +73,7 @@ pub(crate) const COMMANDS: [&str; 33] = [
 /// Every command's syntax, a line each (some take two), as `tern <command>
 /// --help` and a wrong call show them (`crate::completion` completes every
 /// flag they name).
-pub(crate) const SYNTAX: [(&str, &str); 49] = [
+pub(crate) const SYNTAX: [(&str, &str); 51] = [
 	("ls", "tern ls [--json]                          "),
 	("inspect", "tern inspect [--json]                     "),
 	("new", "tern new session NAME [LAUNCH]            "),
@@ -83,6 +85,8 @@ pub(crate) const SYNTAX: [(&str, &str); 49] = [
 	("move", "tern move BLOCK window KEY [--whole-tab]"),
 	("pip", "tern pip BLOCK [--over BLOCK] [--corner tl|tr|bl|br]"),
 	("dock", "tern dock BLOCK [left|right|up|down]      "),
+	("park", "tern park BLOCK                           "),
+	("unpark", "tern unpark BLOCK [SESSION] [--no-focus]  "),
 	("rename", "tern rename SESSION|BLOCK NAME            "),
 	("focus", "tern focus BLOCK                          "),
 	("close", "tern close BLOCK"),
@@ -140,6 +144,8 @@ const SYNTAX_DESCRIPTIONS: [Option<&str>; SYNTAX.len()] = [
 	None,
 	None,
 	Some("daemon.cli.dock_summary"),
+	Some("daemon.cli.park_summary"),
+	Some("daemon.cli.unpark_summary"),
 	Some("daemon.cli.rename_summary"),
 	Some("daemon.cli.focus_summary"),
 	None,
@@ -196,7 +202,7 @@ fn block_note() -> std::borrow::Cow<'static, str> {
 }
 
 /// Details of the commands that have more to say than their syntax.
-const DETAILS: [(&str, &str); 17] = [
+const DETAILS: [(&str, &str); 19] = [
 	("record", "daemon.cli.record_details"),
 	("move", "daemon.cli.move_details"),
 	("download", "daemon.cli.download_details"),
@@ -208,6 +214,8 @@ const DETAILS: [(&str, &str); 17] = [
 	("agents", "daemon.cli.agents_details"),
 	("pip", "daemon.cli.pip_details"),
 	("dock", "daemon.cli.dock_details"),
+	("park", "daemon.cli.park_details"),
+	("unpark", "daemon.cli.unpark_details"),
 	("open", "daemon.cli.open_details"),
 	("db", "daemon.cli.db_details"),
 	("browser", "daemon.cli.browser_details"),
@@ -691,6 +699,26 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let mut script = args.script()?;
 			let pane = script.resolve(block)?;
 			script.dock(pane, dir)?;
+			done(json, "block", pane)?;
+			Ok(ExitCode::SUCCESS)
+		},
+		("park", [block]) => {
+			args.allow(&[])?;
+			let script = args.script()?;
+			let pane = script.resolve(block)?;
+			script.park(pane)?;
+			done(json, "block", pane)?;
+			Ok(ExitCode::SUCCESS)
+		},
+		("unpark", [block, session @ ..]) if session.len() <= 1 => {
+			args.allow(&["--no-focus"])?;
+			let script = args.script()?;
+			let pane = script.resolve(block)?;
+			let session = session
+				.first()
+				.map(|session| script.session(session))
+				.transpose()?;
+			script.unpark(pane, session, !args.has("--no-focus"))?;
 			done(json, "block", pane)?;
 			Ok(ExitCode::SUCCESS)
 		},
@@ -1515,13 +1543,7 @@ fn record(args: &Args, dir: Option<&Path>, stop: bool) -> Result<ExitCode, Fail>
 	}
 	// Each answer is the control protocol's JSON: `ok`, else its `error`.
 	let ask = |line: &str| -> Result<serde_json::Value, Fail> {
-		let reply: serde_json::Value =
-			serde_json::from_str(&client.control(line, None)?).map_err(io::Error::other)?;
-		if reply["ok"] == true {
-			return Ok(reply);
-		}
-		let why = reply["error"].as_str().unwrap_or("the window refused");
-		Err(Fail::Io(io::Error::other(why.to_owned())))
+		Ok(script::answered(&client.control(line, None)?)?)
 	};
 	let recording =
 		|state: &serde_json::Value| state["recording"]["dir"].as_str().map(str::to_owned);

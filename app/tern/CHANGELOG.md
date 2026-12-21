@@ -122,6 +122,7 @@ versions (`src/changelog.rs`).
 ### Breaking Changes
 
 - `tern ls` lists each session's parked blocks, file blocks included, under the session (`parked` in `--json`) instead of as blocks in no tab (`detached`)
+- `tern park BLOCK` and `tern unpark BLOCK [SESSION] [--no-focus]` park a block from a shell, as Park pane does, and bring it back in a tab of its own
 
 ## 1.0.1
 

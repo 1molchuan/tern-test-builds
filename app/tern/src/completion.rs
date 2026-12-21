@@ -295,6 +295,16 @@ const COMMANDS: &[Cmd] = &[
 	},
 	Cmd {
 		flags: SCRIPT,
+		args: &[Arg::Block],
+		..cmd("park", "take a block out of its tab, its program running")
+	},
+	Cmd {
+		flags: &[JSON, WINDOW, flag("--no-focus", "leave the tab the window shows")],
+		args: &[Arg::Block, Arg::Session],
+		..cmd("unpark", "bring a parked block back in a tab of its own")
+	},
+	Cmd {
+		flags: SCRIPT,
 		args: &[Arg::Target, Arg::Text],
 		verbs: &[Cmd { args: &[Arg::Session, Arg::Text], ..cmd("session", "a session") }, Cmd {
 			args: &[Arg::Block, Arg::Text],

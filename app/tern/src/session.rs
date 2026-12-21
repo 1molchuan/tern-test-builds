@@ -3926,10 +3926,11 @@ impl Session {
 
 	/// Moves pane `pane` (with its `PiPs`; or a parked pane) into a new last
 	/// tab of space `space` without revealing it; a pane alone in its tab
-	/// takes the tab along (its name and color). False, nothing changed, for
-	/// unknown panes or spaces, a tab's only pane into its own space, or a
-	/// space on another host (which toasts why: its program cannot move
-	/// machines).
+	/// takes the tab along (its name and color), as a parked pane gets back
+	/// the name and color of the tab it was alone in ([`park::Park::labels`]).
+	/// False, nothing changed, for unknown panes or spaces, a tab's only pane
+	/// into its own space, or a space on another host (which toasts why: its
+	/// program cannot move machines).
 	pub fn move_pane_to_space(&mut self, pane: u64, space: u64) -> bool {
 		let at = self.tab_of(pane);
 		if (at.is_none() && !self.parked(pane))
@@ -3938,18 +3939,20 @@ impl Session {
 		{
 			return false;
 		}
-		let pips = match at {
+		let (pips, label) = match at {
 			Some(at) if self.tabs[at].root == Node::Leaf(pane) => {
 				return self.move_tab_to_space(self.tabs[at].id, space);
 			},
-			Some(_) => self.detach(pane),
-			None => {
-				self.unpark(pane);
-				Vec::new()
-			},
+			Some(_) => (self.detach(pane), None),
+			None => (Vec::new(), self.take_parked(pane)),
 		};
 		let id = self.id_on(hosts::host_of(pane));
-		self.push_tab(Tab { pips, ..Tab::alone(id, space, pane) });
+		let mut tab = Tab { pips, ..Tab::alone(id, space, pane) };
+		if let Some(label) = label {
+			tab.name = label.name;
+			tab.color = label.color;
+		}
+		self.push_tab(tab);
 		self.touch();
 		true
 	}

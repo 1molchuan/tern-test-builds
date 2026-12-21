@@ -901,6 +901,9 @@ impl scenario::World for World {
 			},
 			Self::Park(op) => {
 				op.run(app).map_err(CommandError::Failed)?;
+				if op.at_once() {
+					return Ok(Settle::NONE);
+				}
 				// The hand's motion, turns and face captures run on the app's
 				// clock.
 				let on = |app: &Tern| Awaiting::clock(super::park::ready(app));

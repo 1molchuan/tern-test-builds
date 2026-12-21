@@ -158,6 +158,8 @@ there is no top-level scroll-position or clipboard field.
 | `park close` | Closes the parked panes at rest. |
 | `park at <percent>` | Rests the pile with its center `percent` of the way across the bottom edge (50 is the middle), as sliding it there does. |
 | `park size <percent>` | Sizes the pile at `percent` of its own size (50 to 200), as dragging a card up or down with the secondary button does. |
+| `park block <block>` | Parks the block with that id (as `tern ls` shows it) as Park pane does, wherever it is: `tern park`. |
+| `park unpark <block> [in <session>] [quiet]` | Brings the parked block back in a new last tab of the session with that id, else of the session that parked it, and focuses it there; `quiet` leaves the tab shown and the focus as they are: `tern unpark`. |
 | `power-off [<progress>]` | Closes the current session and plays its close effect to progress 0–1. Defaults to 1. |
 
 `alert` requires a focused pane and does not run the named command or exit
@@ -166,7 +168,11 @@ its program. `inbox go` fails if the inbox is closed or has no selection.
 capture to be ready. `park` fails without a focused pane, `park hand` and
 `park deal` with nothing parked, `park pick` past the last card, `park at`
 past 100 and `park size` outside 50 to 200; each
-waits for the cards' images to be captured. `power-off 0` still closes the
+waits for the cards' images to be captured. `park block` fails for a block in
+no tab, one parked already or one that has its tab to itself (a Workplane),
+`park unpark` for a block that is not parked, an unknown session or one on
+another host; both reply as soon as they ran, since a window out of sight
+captures no card images. `power-off 0` still closes the
 session; the argument controls only the effect's timeline. Progress is rounded
 to thousandths, and reduced motion uses a fade instead of the power-off.
 
