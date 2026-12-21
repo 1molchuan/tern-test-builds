@@ -121,8 +121,17 @@ pub struct NodeStyle {
 	/// Parsing SVG `d` is independent of the cascade and of the viewport.
 	/// A `use` instance reuses this hint when it re-cascades its source.
 	svg_path_hint:       OnceCell<Rc<Option<Value>>>,
-	/// At this sibling-anchor index revision, a child may have a matching key.
-	has_anchor_children: Cell<(u32, bool)>,
+	/// Classes in this subtree, this element included. Removals may leave
+	/// bits set; only the absence of a bit rules out descendant selectors.
+	/// Tree construction needs this summary before there is a matching cache.
+	subtree_classes:     u64,
+	/// An element child was inserted, removed or marked since the last
+	/// sibling hash ([`sign_children`]).
+	children_marked:     bool,
+	/// Sibling-anchor index revision for `has_anchor_children`.
+	has_anchor_revision: Cell<u32>,
+	/// A child may have a matching key at that revision.
+	has_anchor_children: Cell<bool>,
 	/// The element (or text node) has been styled at least once.
 	styled:              bool,
 	/// Matching cache, boxed on the first write: text nodes never write it.
@@ -138,6 +147,9 @@ impl Default for NodeStyle {
 			pseudo:              crate::lazy::Lazy::default(),
 			last_change:         Invalidation::None,
 			svg_path_hint:       OnceCell::new(),
+			subtree_classes:     0,
+			children_marked:     false,
+			has_anchor_revision: Cell::default(),
 			has_anchor_children: Cell::default(),
 			styled:              false,
 			cache:               crate::lazy::Lazy::default(),
@@ -178,9 +190,6 @@ crate::lazy::vacant_default!(PseudoStyles);
 /// Cached inputs of an element's style walk.
 #[derive(Clone, Debug, Default)]
 struct NodeCache {
-	/// Classes in this subtree, this element included. Removals may leave
-	/// bits set; only the absence of a bit rules out descendant selectors.
-	subtree_classes:  u64,
 	/// A demand read published this node without visiting its children. Its
 	/// child inputs share the deferred plan, but are not a reveal (no fresh
 	/// animations). The frame replays them with its other pending changes.
@@ -234,9 +243,6 @@ struct NodeCache {
 	/// hashed, 0 for none (`:nth-last-*` invalidation: a change of it says
 	/// the element children changed).
 	siblings:         u64,
-	/// An element child was marked for restyle since `siblings` was hashed
-	/// ([`child_marked`]): inserted, or a tested class or attribute changed.
-	children_marked:  bool,
 	/// The lowest index in the child list of the children marked since
 	/// `siblings` was hashed, 0 when one was not among the last few
 	/// ([`child_marked`]) and before the first hash: the children before it
@@ -921,9 +927,16 @@ impl Styles {
 		self.keyframes.len()
 	}
 
-	/// Whether some selector tests class `class`: toggling another one
-	/// restyles nothing.
-	pub(crate) fn tests_class(&self, class: Atom) -> bool {
+	/// A detached node already awaiting a match has no ancestors to mark.
+	/// Keep observing `:has()` changes and edits that must wake a clean tree.
+	pub(crate) fn needs_class_mark(&self, node: &Node, class: Atom) -> bool {
+		if node.parent.is_none()
+			&& self.dirty
+			&& node.dirty.contains(Dirty::STYLE)
+			&& !self.deps.tracks_has()
+		{
+			return false;
+		}
 		self.deps.tests_class(class)
 	}
 
@@ -1313,8 +1326,8 @@ fn element_rules_eq(kept: &[Matched], all: &[Matched]) -> bool {
 }
 impl Walk {
 	/// Could any active selector's subject occur in this inclusive subtree?
-	const fn subjects_reach(&self, cache: &NodeCache) -> bool {
-		self.subject_classes == u64::MAX || self.subject_classes & cache.subtree_classes != 0
+	const fn subjects_reach(&self, style: &NodeStyle) -> bool {
+		self.subject_classes == u64::MAX || self.subject_classes & style.subtree_classes != 0
 	}
 
 	/// The table is nonempty and its bucket count is a power of two.
@@ -1704,7 +1717,7 @@ impl Document {
 			let n = &self.nodes[id];
 			let cache = &n.style.cache;
 			placement |=
-				cache.children_marked && (self.styles.uses_position || self.styles.uses_siblings);
+				n.style.children_marked && (self.styles.uses_position || self.styles.uses_siblings);
 			for (subject, root) in &cache.deferred_inputs.subjects {
 				push_subject(&mut walk.subjects, subject, *root);
 			}
@@ -2038,7 +2051,7 @@ pub(crate) fn may_restyle(doc: &Document, node: NodeId) -> bool {
 				.intersects(Dirty::STYLE | Dirty::CASCADE | Dirty::ANIMATED)
 				|| (id != node
 					&& (cache.refresh_children
-						|| (cache.children_marked
+						|| (n.style.children_marked
 							&& (doc.styles.uses_position || doc.styles.uses_siblings))))
 				|| cache.deferred
 				|| cache.deferred_move
@@ -2403,6 +2416,18 @@ fn lengths(doc: &Document, on_root: bool) -> Lengths<'_> {
 }
 
 impl NodeStyle {
+	/// Before the first walk both lower bounds are zero. There is no
+	/// earlier child to record and no need to allocate a matching cache.
+	fn mark_child(&mut self, index: usize, element: bool) {
+		self.children_marked |= element;
+		if let Some(cache) = self.cache.held_mut() {
+			cache.dirty_from = cache.dirty_from.min(index);
+			if element {
+				cache.marked_from = cache.marked_from.min(index);
+			}
+		}
+	}
+
 	pub(crate) fn has_starting(&self) -> bool {
 		self.cache.has_starting
 	}
@@ -2608,6 +2633,14 @@ pub(crate) fn leaving(doc: &mut Document, node: NodeId, index: Option<usize>) {
 	has_event(doc, node, HasEvent::Leaving, index);
 }
 
+/// Keep ordinary tree edits out of anchor invalidation until a sheet uses
+/// `:has()`.
+fn has_event(doc: &mut Document, node: NodeId, event: HasEvent, index: Option<usize>) {
+	if doc.styles.deps.tracks_has() {
+		invalidate_has(doc, node, event, index);
+	}
+}
+
 /// Marks the elements whose `:has()` `event` at element `node` may flip for
 /// re-matching, with what their `:has()` decides for
 /// ([`matching::AncestorDeps::has_anchors`]).
@@ -2635,10 +2668,7 @@ pub(crate) fn leaving(doc: &mut Document, node: NodeId, index: Option<usize>) {
 /// in place, its root inserted first and each element appended and given
 /// its classes and attributes after, searches twice instead of once per
 /// change.
-fn has_event(doc: &mut Document, node: NodeId, event: HasEvent, index: Option<usize>) {
-	if !doc.styles.deps.tracks_has() {
-		return;
-	}
+fn invalidate_has(doc: &mut Document, node: NodeId, event: HasEvent, index: Option<usize>) {
 	let n = &doc.nodes[node];
 	if n.is_text() || n.pseudo.is_some() {
 		return;
@@ -2799,9 +2829,11 @@ fn mark_has_reach(doc: &mut Document, node: NodeId, reach: HasReach) {
 /// (Insertions mark the inserted node, which already reaches the parent.)
 pub(crate) fn children_changed(doc: &mut Document, parent: NodeId, index: usize) {
 	// A marked child after the removed one stands one lower now.
-	let from = &mut doc.nodes[parent].style.cache.dirty_from;
-	if *from != usize::MAX && *from > index {
-		*from -= 1;
+	if let Some(cache) = doc.nodes[parent].style.cache.held_mut()
+		&& cache.dirty_from != usize::MAX
+		&& cache.dirty_from > index
+	{
+		cache.dirty_from -= 1;
 	}
 	let n = &doc.nodes[parent];
 	if n.is_text() || n.pseudo.is_some() {
@@ -2812,9 +2844,11 @@ pub(crate) fn children_changed(doc: &mut Document, parent: NodeId, index: usize)
 	let lists = n.style.cache.lists;
 	if doc.styles.uses_position || doc.styles.uses_siblings || lists {
 		// The places from the removed child's on are hashed again.
-		let cache = &mut doc.nodes[parent].style.cache;
-		cache.children_marked = true;
-		cache.marked_from = cache.marked_from.min(index);
+		let style = &mut doc.nodes[parent].style;
+		style.children_marked = true;
+		if let Some(cache) = style.cache.held_mut() {
+			cache.marked_from = cache.marked_from.min(index);
+		}
 		// Only the children need a structural check. `leaving` and the
 		// `:empty` transition mark any affected selectors on the parent.
 		request_resolution(doc, parent);
@@ -2824,9 +2858,10 @@ pub(crate) fn children_changed(doc: &mut Document, parent: NodeId, index: usize)
 /// Every child of `parent` but its generated ones was taken out at once
 /// (`clear_children`): the ones left moved down the list.
 pub(crate) fn children_cleared(nodes: &mut Nodes, parent: NodeId) {
-	let cache = &mut nodes[parent].style.cache;
-	cache.dirty_from = 0;
-	cache.marked_from = 0;
+	if let Some(cache) = nodes[parent].style.cache.held_mut() {
+		cache.dirty_from = 0;
+		cache.marked_from = 0;
+	}
 }
 
 /// Whether element `node` matches `:empty`: no children but generated ones
@@ -2885,7 +2920,7 @@ fn untouched(doc: &Document, node: NodeId, pass: &Pass, walk: &Walk) -> bool {
 	let cache = &n.style.cache;
 	// Text re-shares a replaced parent style; elements read only `recascade`.
 	(!pass.parent_changed || !n.is_text())
-		&& !walk.subjects_reach(cache)
+		&& !walk.subjects_reach(&n.style)
 		&& n.style.styled
 		&& !cache.deferred
 		&& !cache.deferred_move
@@ -3440,9 +3475,9 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		}
 	}
 
-	let cache = &mut doc.nodes[node].style.cache;
-	let marked = std::mem::take(&mut cache.children_marked);
-	let marked_from = std::mem::replace(&mut cache.marked_from, usize::MAX);
+	let style = &mut doc.nodes[node].style;
+	let marked = std::mem::take(&mut style.children_marked);
+	let marked_from = std::mem::replace(&mut style.cache.marked_from, usize::MAX);
 
 	// `:first-child` / `:last-child` invalidation: only needed when the child
 	// list changed, on first style, full restyle, or deferred replay.
@@ -3610,7 +3645,7 @@ impl Frame {
 		let parent_classes = walk.subject_classes;
 		walk.subject_classes |= subject_classes(&walk.subjects[subjects..]);
 		let marked_only =
-			plan.idle() && !lists && !walk.subjects_reach(&n.style.cache) && walk.resolve.is_none();
+			plan.idle() && !lists && !walk.subjects_reach(&n.style) && walk.resolve.is_none();
 		let next = if marked_only { from.min(len) } else { 0 };
 		if next == len {
 			n.style.cache.lists = false;
@@ -3702,10 +3737,10 @@ fn tail_index(children: &[NodeId], child: NodeId) -> usize {
 pub(crate) fn include_classes(nodes: &mut Nodes, mut id: NodeId, bits: u64) {
 	loop {
 		let n = &mut nodes[id];
-		if bits & !n.style.cache.subtree_classes == 0 {
+		if bits & !n.style.subtree_classes == 0 {
 			break;
 		}
-		n.style.cache.subtree_classes |= bits;
+		n.style.subtree_classes |= bits;
 		let Some(parent) = n.parent else { break };
 		id = parent;
 	}
@@ -3731,12 +3766,7 @@ pub(crate) fn child_marked(nodes: &mut Nodes, node: NodeId) {
 	};
 	let element = n.pseudo.is_none() && !n.is_text();
 	let at = tail_index(&nodes[parent].children, node);
-	let cache = &mut nodes[parent].style.cache;
-	cache.dirty_from = cache.dirty_from.min(at);
-	if element {
-		cache.children_marked = true;
-		cache.marked_from = cache.marked_from.min(at);
-	}
+	nodes[parent].style.mark_child(at, element);
 }
 
 /// [`child_marked`] for `child` just inserted at `index` of `parent`'s
@@ -3744,21 +3774,12 @@ pub(crate) fn child_marked(nodes: &mut Nodes, node: NodeId) {
 pub(crate) fn child_inserted(nodes: &mut Nodes, parent: NodeId, child: NodeId, index: usize) {
 	let n = &mut nodes[child];
 	let element = n.pseudo.is_none() && !n.is_text();
-	let bits = n
-		.classes
-		.iter()
-		.fold(n.style.cache.subtree_classes, |bits, c| bits | c.bit());
-	// Text nodes have no classes: they keep no cache.
-	if n.style.cache.subtree_classes != bits {
-		n.style.cache.subtree_classes = bits;
+	for class in &n.classes {
+		n.style.subtree_classes |= class.bit();
 	}
+	let bits = n.style.subtree_classes;
 	include_classes(nodes, parent, bits);
-	let cache = &mut nodes[parent].style.cache;
-	cache.dirty_from = cache.dirty_from.min(index);
-	if element {
-		cache.children_marked = true;
-		cache.marked_from = cache.marked_from.min(index);
-	}
+	nodes[parent].style.mark_child(index, element);
 }
 
 /// Records that `child` of `parent` has a style flag set (it is marked, or
@@ -3766,13 +3787,12 @@ pub(crate) fn child_inserted(nodes: &mut Nodes, parent: NodeId, child: NodeId, i
 /// latest ([`NodeCache::dirty_from`]). Every writer of `Dirty::STYLE`,
 /// `CASCADE`, `ANIMATED` or `DESCENDANT` calls it for the node it flags.
 pub(crate) fn child_dirty(nodes: &mut Nodes, parent: NodeId, child: NodeId) {
-	let n = &nodes[parent];
-	if n.style.cache.dirty_from == 0 {
-		return;
+	let n = &mut nodes[parent];
+	if let Some(cache) = n.style.cache.held_mut()
+		&& cache.dirty_from != 0
+	{
+		cache.dirty_from = cache.dirty_from.min(tail_index(&n.children, child));
 	}
-	let at = tail_index(&n.children, child);
-	let cache = &mut nodes[parent].style.cache;
-	cache.dirty_from = cache.dirty_from.min(at);
 }
 
 /// Hashes `parent`'s element children from child index `from` on, in order,

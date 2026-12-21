@@ -2512,6 +2512,40 @@ fn a_has_flip_before_a_later_sibling_subject_restyles_those_subjects_alone() {
 	assert_eq!(top(&mut doc, rows[2]), 0.0);
 }
 
+/// A replacement subtree can acquire its classes and sibling order before
+/// its first style walk, then lose a sibling after a demand read.
+#[test]
+fn remounted_rows_keep_sibling_and_ancestor_matches() {
+	let mut doc = doc_with(".flag + .badge{margin-top:2px} .active .badge{margin-left:4px}");
+	let body = doc.body();
+	let list = el(&mut doc, body, Tag::Div, "");
+	restyle(&mut doc);
+
+	for _ in 0..2 {
+		let row = doc.create(Tag::Div);
+		let flag = doc.create(Tag::Span);
+		doc.add_classes(flag, "lead\u{2003}flag");
+		doc.append(row, flag);
+		let badge = doc.create(Tag::Span);
+		doc.add_classes(badge, "badge");
+		doc.append(row, badge);
+		doc.append(list, row);
+		doc.resolve_pending_styles(badge);
+		assert_eq!(px(&doc.node(badge).style.computed, Property::MarginTop), 2.0);
+
+		doc.remove(flag);
+		let current = style(&mut doc, badge);
+		assert_eq!(px(&current, Property::MarginTop), 0.0);
+		assert_eq!(px(&current, Property::MarginLeft), 0.0);
+		doc.add_class(list, "active");
+		assert_eq!(px(&style(&mut doc, badge), Property::MarginLeft), 4.0);
+
+		doc.remove(row);
+		doc.remove_class(list, "active");
+		restyle(&mut doc);
+	}
+}
+
 #[test]
 fn an_ancestor_class_change_re_matches_only_descendants_its_selectors_can_reach() {
 	let mut doc = doc_with(
