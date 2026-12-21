@@ -93,6 +93,9 @@ versions (`src/changelog.rs`).
 - Files › Open With shows a plugin opener's own icon instead of a puzzle piece
 - A window plugin's `tern.timer` started from a key, command, palette or link handler did not fire until something else happened in the window
 - A plugin's document showed pictures as their alt text and `<img>` tags as text, and its pictures could not be opened large
+### Added
+
+- Typst (.typ) files start an installed tinymist language server or a configured override in Settings › Files & Editor › Language Servers
 
 ## 1.0.1
 

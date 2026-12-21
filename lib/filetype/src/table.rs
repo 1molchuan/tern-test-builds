@@ -95,6 +95,7 @@ file_types! {
 	AsciiDoc: Text, "AsciiDoc Document", text, ["adoc", "asciidoc"], [mime::TEXT_ASCIIDOC], [];
 	MediaWiki: Text, "MediaWiki Document", text, ["mediawiki", "wiki"], ["text/x-wiki"], [];
 	Tex: Text, "TeX Document", text, ["tex"], ["application/x-tex"], [];
+	Typst: Text, "Typst Document", text, ["typ"], [], [];
 	Man: Text, "Manual Page", text, ["1", "2", "3", "4", "5", "6", "7", "8", "9", "1p", "3p", "3pm", "man", "mdoc"], ["application/x-troff-man", "text/troff"], [];
 
 	Gzip: Archive, "Compressed Archive", binary, ["gz", "gzip"], [mime::APPLICATION_GZIP], [];

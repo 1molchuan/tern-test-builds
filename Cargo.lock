@@ -8497,6 +8497,7 @@ dependencies = [
  "stencil-os",
  "stencil-textbuf",
  "stencil-thread",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
 ]

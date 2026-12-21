@@ -7,6 +7,7 @@
 //! server.
 
 use std::{
+	borrow::Cow,
 	io::BufWriter,
 	path::Path,
 	sync::Arc,
@@ -35,7 +36,18 @@ fn test_env(_program: &str) -> HostEnvironment {
 		entered.send(()).unwrap();
 		release.recv_timeout(Duration::from_secs(5)).unwrap();
 	}
-	HostEnvironment::Inherit(Default::default())
+	// Explicit environment without PATH or ambient Zed discovery dirs
+	// (HOME/XDG_DATA_HOME/LOCALAPPDATA) so missing-server tests do not depend
+	// on binaries installed on the host.
+	#[cfg(windows)]
+	let vars: Vec<(String, String)> = std::env::var("SYSTEMROOT")
+		.ok()
+		.map(|v| (String::from("SYSTEMROOT"), v))
+		.into_iter()
+		.collect();
+	#[cfg(not(windows))]
+	let vars: Vec<(String, String)> = Vec::new();
+	HostEnvironment::Login(Cow::Owned(vars))
 }
 
 fn main() {
@@ -736,6 +748,40 @@ fn run_tests() {
 		}
 	}
 	mgr.shutdown_all();
+
+	// Typst documents map to `typst`, resolve multi-file roots at `typst.toml`,
+	// try built-in `tinymist`, and start when overridden for `typst`.
+	let typst_root = dir.join("paper");
+	let typst_chapter = typst_root.join("chapters/intro.typ");
+	std::fs::create_dir_all(typst_chapter.parent().unwrap()).unwrap();
+	std::fs::write(typst_root.join("typst.toml"), "[package]\nname = \"paper\"\n").unwrap();
+	std::fs::write(&typst_chapter, "= Introduction\n").unwrap();
+	let mut typst_cfg = LspConfig { enabled: true, ..LspConfig::default() };
+	let typst_mgr = LspManager::with_host_env(typst_cfg.clone(), test_env);
+	typst_mgr.did_open(typst_chapter.clone(), 1, Rope::from("= Introduction\n"));
+	let missing = await_status(&typst_mgr, &typst_chapter, |s| matches!(s, ServerStatus::Error(_)));
+	assert!(matches!(&missing.status, ServerStatus::Error(msg) if msg.contains("tinymist")));
+	assert_eq!(
+		(missing.language.as_str(), missing.workspace.as_path()),
+		("typst", typst_root.as_path())
+	);
+	typst_cfg.servers.insert(
+		"typst".to_owned(),
+		serde_json::from_value(json!({
+			"command": exe,
+			"args": ["--mock-server"],
+		}))
+		.unwrap(),
+	);
+	typst_mgr.set_config(typst_cfg);
+	let ready = await_status(&typst_mgr, &typst_chapter, |s| matches!(s, ServerStatus::Ready));
+	assert_eq!(
+		(ready.language.as_str(), ready.workspace.as_path()),
+		("typst", typst_root.as_path())
+	);
+	assert!(typst_mgr.client_for(&typst_chapter).is_some());
+	typst_mgr.shutdown_all();
+
 	let _ = std::fs::remove_dir_all(&dir);
 }
 
