@@ -360,6 +360,7 @@ pub const GRID: Options = Options {
 	autocorrect:    true,
 	pointer:        Pointer::Text,
 	scrollbar:      Scrollbar::Auto,
+	command_blocks: false,
 };
 
 /// Scrollback kept per pane by default, the `scrollback_lines` setting's

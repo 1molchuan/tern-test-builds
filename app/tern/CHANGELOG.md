@@ -24,6 +24,7 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Focus follows mouse**: moving the mouse over a pane can focus the pane without a click (Settings › General › Focus follows mouse)
+- **Command blocks**: a line can divide each shell command and its output from the next; point at one for its status and duration, to copy the command or output, or to fold it (Settings › Terminal › Command blocks)
 - **Rendered Markdown diffs**: the eye button in a Markdown file's diff renders it, removed words struck through beside the added ones, or both versions side by side
 - Typst (.typ) files start the tinymist language server from PATH or Zed's Typst extension, and servers other Zed extensions downloaded are found too
 - C++20/23 module files (`.cppm`, `.ixx`, `.mxx`, `.ccm`, `.cxxm`) now get C++ syntax highlighting, comment toggling, and `clangd` language server support

@@ -54,6 +54,8 @@
 //! that selection rather than scroll). A host on a touch screen draws touch
 //! controls over the cells ([`Grid::set_touch`]): pills on failed commands'
 //! prompt rows and on folds, and a prompt stepper for the back pill.
+//! With [`Options::command_blocks`] on, a line divides the shell's commands,
+//! each with a toolbar under the pointer (`commands.rs`).
 //!
 //! Profiling separates `grid_fit`, `grid_update`, `grid_paint` and
 //! `grid_images`; image uploads and evictions are debug diagnostics. No
@@ -162,6 +164,7 @@ mod blocks;
 mod boxdraw;
 mod branch;
 mod cell;
+mod commands;
 mod compose;
 pub mod contrast;
 mod copy;
@@ -770,6 +773,10 @@ pub struct Options {
 	pub pointer:        Pointer,
 	/// When the overlay scrollbar shows ([`Scrollbar`]).
 	pub scrollbar:      Scrollbar,
+	/// Each shell command and its output read as one block, a line dividing
+	/// it from the next and a toolbar on it under the pointer (see
+	/// `commands.rs`; off by default).
+	pub command_blocks: bool,
 }
 
 /// When a grid's overlay scrollbar shows ([`Options::scrollbar`]).
@@ -812,6 +819,7 @@ impl Default for Options {
 			autocorrect:    true,
 			pointer:        Pointer::Text,
 			scrollbar:      Scrollbar::Auto,
+			command_blocks: false,
 		}
 	}
 }
@@ -995,6 +1003,8 @@ pub struct Grid {
 	scrolling: Scrolling,
 	/// The surface blocks, the layer and the cover.
 	surfaces:  Surfaces,
+	/// The shell's commands as blocks ([`Options::command_blocks`]).
+	commands:  Option<commands::Commands>,
 	/// The dock and the scroll edge.
 	dock:      Dock,
 	/// The overlay scrollbar.
@@ -1824,6 +1834,7 @@ impl Grid {
 			view: Viewport::default(),
 			scrolling: Scrolling::default(),
 			surfaces: Surfaces { blocks_el: blocks, layer, cover, ..Surfaces::default() },
+			commands: None,
 			dock: Dock { el: dock, ..Dock::default() },
 			track: Track {
 				bar,
@@ -1870,6 +1881,13 @@ impl Grid {
 		ui.toggle_class(self.root, "arrow", options.pointer == Pointer::Arrow);
 		ui.toggle_class(self.track.bar, "always", options.scrollbar == Scrollbar::Always);
 		ui.toggle_class(self.track.bar, "never", options.scrollbar == Scrollbar::Never);
+		if options.command_blocks != self.commands.is_some() {
+			if let Some(commands) = self.commands.take() {
+				commands.unmount(ui);
+			} else {
+				self.commands = Some(commands::Commands::mount(ui, self.body, self.surfaces.blocks_el));
+			}
+		}
 		let (old, new) = (self.options.cursor, options.cursor);
 		self.cursor.restyled |=
 			(old.shape, old.programs, old.blink) != (new.shape, new.programs, new.blink);

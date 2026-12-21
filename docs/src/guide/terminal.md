@@ -26,6 +26,12 @@ Lenses](../guides/lenses.md)).
 
 In the same section:
 
+- **Command blocks** (off by default): a line divides each command and its
+  output from the next, whatever ran, pipelines and `&&` lists included.
+  Point at one for how it ended, how long it took, **Copy command**, **Copy
+  output** and, for output longer than the screen, **Fold**. The status,
+  duration and Copy command need Native prompt on. Lens blocks keep their
+  own toolbar.
 - **Fold output longer than**: a command's long output folds to its first
   and last lines once it finishes. **Fold or unfold long output** toggles
   it.
