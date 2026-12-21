@@ -63,7 +63,6 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- Browser blocks on macOS and Linux played web audio and videos without sound when using ABKit
 - On touch screens, tapping Latest right after flicking up through a chat or terminal kept scrolling up instead of going back to the newest output
 - PLY models with 16-bit vertex colors, such as LAS scans converted with PDAL, showed their colors blown out, mostly to white
 - Undoing many large pastes in the editor no longer keeps all their text in memory past the undo history's limit
@@ -87,6 +86,9 @@ versions (`src/changelog.rs`).
 - Editor hover tooltips could appear behind a floating file card, hiding the documentation
 - PDFs using non-embedded CJK fonts or legacy CJK encodings could show blank text or misaligned Latin letter spacing
 - After you changed an option in Settings, such as Settings › Agents › Agent opens, scrolling down could jump the page back to that option
+- Copying lines from a diff in a chat or Markdown view also copied their line numbers and + and − signs, and put each line's indentation on a line of its own
+- The Binary Ninja disassembly backend failed to open any binary
+- With the Binary Ninja disassembly backend, showing an operand as an enumeration left it a plain number
 
 #### omp & agent chats
 
@@ -106,6 +108,8 @@ versions (`src/changelog.rs`).
 #### Tabs
 
 - A disconnected host with a long name no longer pushes its Retry button out of the vertical tab list, where it covered and blurred a browser block beside the sidebar
+- In Float with side tabs, the toolbar could overlap the session name and spill over the terminal
+- With Float and Side tabs, typing and pointer movement no longer shift the terminal, and full screen no longer leaves an empty strip at the top
 
 #### Carly
 
@@ -124,6 +128,8 @@ versions (`src/changelog.rs`).
 
 - After its first launch, an update or a graphics driver update, Tern kept memory it no longer used until it restarted: tens of megabytes, or hundreds with OpenGL
 - Launching Tern from a launcher pinned to the GNOME dock no longer shows its window on a second Tern icon
+- On Wayland, Tern could reopen a large window with its right and bottom edges off-screen
+- Browser blocks on Linux played web audio and videos without sound
 
 #### iOS & Android
 
@@ -143,27 +149,6 @@ versions (`src/changelog.rs`).
 - A window plugin's `tern.timer` started from a key, command, palette or link handler did not fire until something else happened in the window
 - A plugin's document showed pictures as their alt text and `<img>` tags as text, and its pictures could not be opened large
 - On phones, a program listing models in a picker no longer loses its action buttons
-### Fixed
-
-- The Binary Ninja disassembly backend failed to open any binary
-### Fixed
-
-#### Tabs
-
-- In Float with side tabs, the toolbar could overlap the session name and spill over the terminal.
-### Fixed
-
-#### Tabs
-
-- With Float and Side tabs, typing and pointer movement no longer shift the terminal, and full screen no longer leaves an empty strip at the top.
-### Fixed
-
-#### Linux
-
-- On Wayland, Tern could reopen a large window with its right and bottom edges off-screen.
-### Fixed
-
-- On Wayland, Tern could quit just after opening its first window with Vulkan
 
 ## 1.0.1
 
@@ -214,7 +199,6 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- Copying lines from a diff in a chat or Markdown view also copied their line numbers and + and − signs, and put each line's indentation on a line of its own
 - Tern could crash with OpenGL on Wayland, closing all its windows
 - Chats and terminals could stop showing new output until restart while other programs ran outside the window's tabs
 - Remote hosts could reconnect slowly after waking Tern, retry an address they no longer used, or stay on the relay instead of connecting directly
