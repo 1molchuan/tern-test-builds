@@ -495,12 +495,7 @@ fn saved(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, list: No
 		ui!(patch doc, conn_btn =>
 			<button class="btn sm" on:click={move |doc: &mut Document, _| {
 				let address = address.clone();
-				crate::view::defer(doc, move |app| {
-					if let Err(error) = app.session.add_host(&address) {
-						stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &stencil_i18n::tr!("prefs.hosts.could_not_connect"), &error);
-					}
-					app.render();
-				});
+				crate::view::defer(doc, move |app| crate::view::hosts::connect_saved(app, &address));
 			}}><i:server/>{stencil_i18n::tr!("prefs.hosts.connect")}</button>
 		);
 		let forget_btn = doc.create(Tag::Button);
