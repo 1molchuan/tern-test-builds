@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
+- On some Android phones, scrolling stayed at 60 Hz even with the frame rate set to Display or 120
 
 
 ## 1.0.0
