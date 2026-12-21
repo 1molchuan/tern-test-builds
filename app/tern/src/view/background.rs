@@ -2,23 +2,26 @@
 //! their children, leaving cursor, selection and program colors alone.
 
 mod deck;
+mod playback;
 
 use stencil_i18n::tr;
-use stencil_image::PremulBitmap;
 use stencil_thread::{Qos, blocking};
 use stencil_ui::{Document, ImageKey, NodeId, PaintCx, Painted, TimerId, gfx};
 
-use self::deck::Deck;
-use super::{Tern, defer_tracked};
+pub(super) use self::playback::{tick, video_ready};
+use self::{
+	deck::{Deck, Media},
+	playback::Playback,
+};
+use super::{Tern, defer_tracked, services::Capability};
 use crate::settings::{BackgroundSettings, BackgroundSource};
-
-const MAX_FADE_MS: f64 = 1400.0;
 
 #[derive(Default)]
 pub(super) struct Background {
 	source:     Option<BackgroundSource>,
 	generation: u64,
 	frame:      Option<Frame>,
+	playback:   Option<Playback>,
 	// The worker owns the deck during a read. Only a deck with another
 	// candidate comes back to the window to wait for its next turn.
 	deck:       Option<Deck>,
@@ -89,24 +92,30 @@ pub(super) fn sync(app: &mut Tern) {
 	if background.timer.is_some() && background.interval != settings.interval {
 		schedule(app);
 	}
-	if app.desktop.background.frame.is_some() {
+	if let Some(frame) = &mut app.desktop.background.frame {
+		if (!app.session.settings.background.crossfade || app.ui.reduced_motion)
+			&& let Some(old) = frame.previous.take()
+		{
+			app.ui.remove_image(old.key);
+		}
 		publish(app);
 	}
 }
 
-/// Reload settings also re-reads an unchanged image or directory.
+/// Reload settings also re-reads an unchanged file or directory.
 pub(super) fn reload(app: &mut Tern) {
 	let owner = app.stage.root();
 	let background = &mut app.desktop.background;
 	background.generation = background.generation.wrapping_add(1);
 	background.deck = None;
+	playback::stop(background.playback.take());
 	if let Some(timer) = background.timer.take() {
 		app.ui.cancel_timer_for(owner, timer);
 	}
 	if let Some(frame) = background.frame.take() {
-		app.ui.release_image_for(owner, frame.current.key);
+		app.ui.remove_image(frame.current.key);
 		if let Some(old) = frame.previous {
-			app.ui.release_image_for(owner, old.key);
+			app.ui.remove_image(old.key);
 		}
 		publish(app);
 	}
@@ -144,14 +153,15 @@ fn schedule(app: &mut Tern) {
 fn load(app: &mut Tern, open: impl FnOnce() -> Result<Deck, String> + Send + 'static) {
 	let generation = app.desktop.background.generation;
 	let shuffle = app.session.settings.background.shuffle;
-	let (tx, rx) = flume::bounded::<Result<(Deck, Option<PremulBitmap>), String>>(1);
+	let video_wake = app.service_wake(Capability::Background);
+	let (tx, rx) = flume::bounded::<Result<(Deck, Option<Media>), String>>(1);
 	let wake = app.ui.receive(app.stage.root(), rx, move |doc, result| {
 		defer_tracked(doc, move |app| {
 			if app.desktop.background.generation != generation {
 				return;
 			}
 			match result {
-				Ok((deck, Some(bitmap))) => show(app, deck, bitmap),
+				Ok((deck, Some(media))) => show(app, deck, media),
 				Ok((_, None)) => {},
 				Err(error) => failed(&mut app.ui, &error),
 			}
@@ -159,8 +169,8 @@ fn load(app: &mut Tern, open: impl FnOnce() -> Result<Deck, String> + Send + 'st
 	});
 	if let Err(error) = blocking::run(Qos::Utility, move || {
 		let result = open().and_then(|mut deck| {
-			let bitmap = deck.next(shuffle)?;
-			Ok((deck, bitmap))
+			let media = deck.next(shuffle, &video_wake)?;
+			Ok((deck, media))
 		});
 		if tx.send(result).is_ok() {
 			wake.wake();
@@ -179,39 +189,32 @@ fn failed(ui: &mut Document, error: &str) {
 	);
 }
 
-fn show(app: &mut Tern, deck: Deck, bitmap: PremulBitmap) {
+fn show(app: &mut Tern, deck: Deck, media: Media) {
 	let owner = app.stage.root();
-	let size = gfx::Size::new(bitmap.width as f32, bitmap.height as f32);
-	let key = app.ui.add_mipmapped_image_for(owner, gfx::ImageData {
-		width:  bitmap.width,
-		height: bitmap.height,
-		format: gfx::ImageFormat::Rgba8Premul,
-		bytes:  bitmap.into_bytes(),
-	});
 	let background = &mut app.desktop.background;
+	playback::stop(background.playback.take());
+	let (current, playback) = playback::start(&mut app.ui, owner, media);
+	background.playback = playback;
 	// A shorter interval can overtake the previous fade's cleanup timer.
 	if let Some(old) = background.frame.and_then(|frame| frame.previous) {
-		app.ui.release_image_for(owner, old.key);
+		app.ui.remove_image(old.key);
 	}
-	let previous = background.frame.map(|frame| frame.current);
 	let settings = &app.session.settings.background;
-	let fade_ms = MAX_FADE_MS.min(f64::from(settings.interval) * 1000.0 / 2.0);
-	background.frame = Some(Frame {
-		current: Slide { key, size },
-		previous,
-		start: app.ui.now,
-		fade_ms,
-		opacity: settings.opacity,
-	});
-	if let Some(old) = previous {
-		if app.ui.reduced_motion {
-			retire(app, old);
-		} else {
-			app.ui.after_for(owner, fade_ms, move |doc| {
-				defer_tracked(doc, move |app| retire(app, old));
-			});
-		}
+	let fade_ms = f64::from(settings.fade_ms).min(f64::from(settings.interval) * 500.0);
+	let mut previous = background.frame.map(|frame| frame.current);
+	if (!settings.crossfade || app.ui.reduced_motion)
+		&& let Some(old) = previous.take()
+	{
+		app.ui.remove_image(old.key);
 	}
+	background.frame =
+		Some(Frame { current, previous, start: app.ui.now, fade_ms, opacity: settings.opacity });
+	if let Some(old) = previous {
+		app.ui.after_for(owner, fade_ms, move |doc| {
+			defer_tracked(doc, move |app| retire(app, old));
+		});
+	}
+	tick(app);
 	if deck.has_next() {
 		app.desktop.background.deck = Some(deck);
 		schedule(app);
@@ -224,7 +227,7 @@ fn retire(app: &mut Tern, old: Slide) {
 		&& frame.previous == Some(old)
 	{
 		frame.previous = None;
-		app.ui.release_image_for(app.stage.root(), old.key);
+		app.ui.remove_image(old.key);
 	}
 }
 
@@ -266,7 +269,7 @@ mod tests {
 		app.ui.set_work_wake(stencil_thread::Wake::new(move || {
 			let _ = tx.send(());
 		}));
-		let source = BackgroundSource::Image(
+		let source = BackgroundSource::File(
 			concat!(env!("CARGO_MANIFEST_DIR"), "/goldens/fixtures/files/photo.jpg").into(),
 		);
 		app.session.settings.background.source = Some(source);

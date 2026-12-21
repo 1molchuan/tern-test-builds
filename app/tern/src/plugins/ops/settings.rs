@@ -144,6 +144,8 @@ fn overview_where(
 fn meta(key: &str) -> Result<Map<String, Value>, String> {
 	let shape = schema::shape(key);
 	let variants = match key {
+		// Serde's variants include the legacy "image" alias, which is read only.
+		"background.source" => json!(["file", "folder"]),
 		"layout" => json!(crate::settings::Layout::ALL.map(|choice| choice.label())),
 		"keymap" => json!(crate::settings::KeymapPreset::ALL.map(|choice| choice.name())),
 		#[cfg(desktop)]
@@ -848,8 +850,8 @@ mod tests {
 	#[test]
 	fn a_background_source_switch_replaces_the_old_variant_and_keeps_sibling_preferences() {
 		let mut value = tree(&Settings::default()).expect("settings");
-		replace(&mut value, "background", json!({"source":{"image":"sky.png"},"opacity":17}))
-			.expect("picture");
+		replace(&mut value, "background", json!({"source":{"file":"sky.mp4"},"opacity":17}))
+			.expect("video");
 		replace(&mut value, "background", json!({"source":{"folder":"sky"}})).expect("folder");
 		let settings: Settings = serde_json::from_value(value).expect("one source");
 		assert_eq!(

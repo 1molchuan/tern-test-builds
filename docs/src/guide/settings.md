@@ -48,15 +48,22 @@ The palette also changes the look directly: **Change theme…** ⌃⌘T
 ## Terminal backgrounds
 
 On desktop, open **Settings › Appearance › Background**. In **Source**,
-type or browse to a picture or a folder, then press Enter or click **Apply**.
-Paths can start with `~/` for your home folder. The background appears in
-every shell and agent chat. **Opacity** changes the picture, not the text.
-**Clear** removes the background.
+type or browse to a local image, animated GIF, video or folder, then press
+Enter or click **Apply**. Paths can start with `~/` for your home folder.
+The background appears in every shell and agent chat. **Opacity** starts
+at 30% and affects only the background. **Clear** removes it.
 
-A folder plays in shuffled rounds, changing every 15 seconds. Turn off
-**Shuffle** for file name order, or set **Change every** to another interval.
-Tern skips unreadable images and subfolders. **Reload settings** picks up
-changes to the files. **Reduce motion** switches pictures without a fade.
+GIFs and videos loop without sound. Video support depends on the codecs
+available to Tern. A folder can mix stills, animations and videos. Tern
+skips unsupported files and subfolders. **Reload settings** picks up changes
+to the files.
+
+Slides change every 15 seconds by default, even if a video is still playing.
+Set **Change every** to any interval from 1 second to 24 hours. Turn off
+**Shuffle** for file name order. **Crossfade** blends slides for 1,400 ms
+by default. Adjust **Fade duration** or turn off **Crossfade** for instant
+cuts. A fade never lasts longer than half the slide interval. **Reduce
+motion** pauses animations and videos and switches slides without fading.
 
 ## Mobile key row
 

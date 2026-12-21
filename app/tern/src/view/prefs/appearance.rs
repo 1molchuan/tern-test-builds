@@ -64,7 +64,7 @@ use super::{
 	TernPrefsModel, kit,
 };
 #[cfg(desktop)]
-use crate::settings::{BACKGROUND_INTERVAL_RANGE, BackgroundSource};
+use crate::settings::{BACKGROUND_FADE_MS_RANGE, BACKGROUND_INTERVAL_RANGE, BackgroundSource};
 use crate::{
 	profile::{Face, FontStyle},
 	settings::{
@@ -472,11 +472,35 @@ fn background(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel)
 			|s| s.background.shuffle,
 			|s, v| s.background.shuffle = v,
 		);
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&tr!("prefs.background.crossfade"),
+			&tr!("prefs.background.crossfade_hint"),
+			|s| s.background.crossfade,
+			|s, v| s.background.crossfade = v,
+		);
+		if model.settings.background.crossfade {
+			let (min, max) = BACKGROUND_FADE_MS_RANGE;
+			stepper(
+				doc,
+				prefs,
+				model,
+				sec,
+				&tr!("prefs.background.duration"),
+				&tr!("prefs.background.duration_hint"),
+				|s| i64::from(s.background.fade_ms),
+				|s, v| s.background.fade_ms = u32::try_from(v).unwrap_or(BACKGROUND_FADE_MS_RANGE.1),
+				Steps::new(i64::from(min), i64::from(max), 100).unit(tr!("prefs.units.ms")),
+			);
+		}
 	}
 }
 
 /// Opening a directory in the completion list is navigation, not a request
-/// to play every picture in it. Commit the finished path on Apply or Enter.
+/// to start a slideshow. Commit the finished path on Apply or Enter.
 #[cfg(desktop)]
 fn background_picker(app: &mut Tern, prefs: kit::Prefs, ctl: NodeId, path: String) {
 	use crate::view::git::pathpick;
@@ -535,7 +559,7 @@ fn apply_background(doc: &mut Document, prefs: kit::Prefs, input: NodeId) {
 	} else if crate::view::git::pathpick::expand(text, Some(&crate::session::home_dir())).is_dir() {
 		Some(BackgroundSource::Folder(text.to_owned()))
 	} else {
-		Some(BackgroundSource::Image(text.to_owned()))
+		Some(BackgroundSource::File(text.to_owned()))
 	};
 	set_background(doc, prefs, source);
 }

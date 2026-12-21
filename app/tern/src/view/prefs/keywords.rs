@@ -17,7 +17,13 @@ pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 		#[cfg(desktop)]
 		(
 			stencil_i18n::tr!("prefs.background.source"),
-			"background wallpaper image picture photo folder slideshow",
+			"background wallpaper image picture photo animated gif video movie loop folder slideshow \
+			 crossfade",
+		),
+		#[cfg(desktop)]
+		(
+			stencil_i18n::tr!("prefs.background.crossfade"),
+			"background slideshow transition fade dissolve",
 		),
 		(stencil_i18n::tr!("prefs.appearance.markdown_colors"), "colorful heading code colors"),
 		(

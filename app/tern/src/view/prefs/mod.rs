@@ -918,6 +918,7 @@ impl PrefsModel for TernPrefsModel {
 				|| plugins
 				|| cloud
 				|| delay(old) != delay(&next)
+				|| old.background.crossfade != next.background.crossfade
 				|| old.lsp.enabled != next.lsp.enabled
 				|| old.files.math_input != next.files.math_input
 				|| old.hibernate.enabled != next.hibernate.enabled

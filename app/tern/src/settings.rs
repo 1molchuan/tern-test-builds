@@ -76,6 +76,9 @@ pub const DEFAULT_AGENT: &str = "omp";
 /// Smallest and largest slideshow intervals in seconds.
 pub const BACKGROUND_INTERVAL_RANGE: (u32, u32) = (1, 86_400);
 
+/// Smallest and largest slideshow crossfade durations in milliseconds.
+pub const BACKGROUND_FADE_MS_RANGE: (u32, u32) = (100, 10_000);
+
 /// The default background opacity (%): the baked profile's
 /// `background-opacity = 0.6` ([`crate::profile`]).
 pub const DEFAULT_OPACITY: u8 = 60;
@@ -490,7 +493,7 @@ pub struct Settings {
 	/// Color adjustments applied to the window after drawing its contents.
 	#[section]
 	pub color_adjustments:       ColorAdjustments,
-	/// Desktop background picture or slideshow behind terminal text.
+	/// An image, GIF, video or slideshow behind terminal text on desktop.
 	#[section]
 	pub background:              BackgroundSettings,
 	/// Finishing a selection copies it.
@@ -1741,6 +1744,10 @@ impl Settings {
 			.background
 			.interval
 			.clamp(BACKGROUND_INTERVAL_RANGE.0, BACKGROUND_INTERVAL_RANGE.1);
+		settings.background.fade_ms = settings
+			.background
+			.fade_ms
+			.clamp(BACKGROUND_FADE_MS_RANGE.0, BACKGROUND_FADE_MS_RANGE.1);
 		settings.opacity = settings.opacity.min(100);
 		settings.pane_opacity = settings.pane_opacity.map(|o| o.min(100));
 		settings.blur = settings.blur.min(MAX_BLUR);
