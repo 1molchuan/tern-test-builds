@@ -612,6 +612,42 @@ impl Script {
 		Ok(script)
 	}
 
+	/// Another connection to this script's daemon, for window key `window`.
+	///
+	/// # Errors
+	/// When the daemon no longer answers.
+	pub fn in_window(&self, window: &str) -> io::Result<Self> {
+		Self::connect_in(&self.socket, window)
+	}
+
+	/// The window key this script connected for.
+	pub fn key(&self) -> &str {
+		&self.key
+	}
+
+	/// The keys of the windows on the daemon's machine, sorted: where a
+	/// relayed control line ([`Self::control`]) can find a window.
+	pub fn window_keys(&self) -> Vec<String> {
+		let mut keys: Vec<String> = self
+			.clients
+			.iter()
+			.filter(|client| client.kind == ClientKind::Window)
+			.filter_map(|client| client.window.clone())
+			.collect();
+		keys.sort_unstable();
+		keys.dedup();
+		keys
+	}
+
+	/// Runs the control-protocol command line `line` in the window showing
+	/// this script's window key, as `tern ctl` does; the window's reply line.
+	///
+	/// # Errors
+	/// When the daemon refuses it or the connection drops.
+	pub fn control(&self, line: &str) -> io::Result<String> {
+		self.client.control(line)
+	}
+
 	/// Has the daemon relay the open `request` (`open::Request` JSON) to a
 	/// window that takes opens, whose plugins' routes see it; its answers
 	/// follow on the returned [`RelayedOpen`](super::client::RelayedOpen).

@@ -104,6 +104,29 @@ State shows the new block in `tabs[].panes`, `panes` and `focused` (including
 its `label`, `running`, `prompt` and `error`). Neither the configured agent
 command nor the new-block kind is exposed directly in `tern ctl state`.
 
+## Reading agents
+
+| Command | Does |
+| --- | --- |
+| `agents list` | Answers the window's agents as `agents`: the rows `cx.agents:list()` gives a plugin, whatever their session. |
+| `agents get <agent>` | Answers one agent's row as `agent`. |
+| `agents transcript <agent> [<last>]` | Answers the last messages of the agent's conversation as `messages`: 50 unless a count is given, at most 1000. |
+
+An agent is named by its block id as `tern ls` shows it, `@focused`, a title
+or a program name; a name of several words is quoted. Naming no block, or one
+that runs no agent, fails. These commands change nothing and reply at once,
+their answer merged into the reply line as the
+[control protocol](control.md) merges an object result:
+
+```text
+$ tern ctl agents list
+{"ok":true,"agents":[{"pane":7,"state":"idle","model":null,"title":"agent",…}]}
+```
+
+A scenario run by `tern shot` can run them, but shows their answer nowhere:
+they are for control clients. `tern agents` asks them of a window and prints
+the answer as text or JSON.
+
 ## Examples
 
 Create sessions and filter the switcher, as in the sessions golden:

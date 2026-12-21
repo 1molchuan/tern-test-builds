@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Ask about your agents from a shell: `tern agents` lists them with their state and model (`--json` adds each one's last message), `tern agents transcript` prints a conversation and `tern agents wait` waits until an agent is idle
+
 ## 1.0.1
 
 ### Breaking Changes

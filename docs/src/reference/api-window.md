@@ -1966,7 +1966,9 @@ Operations on a loading or failed notebook raise the real loading/file error.
 running omp (typed at the prompt; their `command` is `tern.json.null`), both of
 `kind = "agent"`: `{pane, command, model, cwd, state, last_message}`. Unknown
 metadata is `tern.json.null`. Targets accept pane ids or resolve specs such as
-`"@focused"` and an agent title.
+`"@focused"` and an agent title. From a shell, `tern agents --json` prints the
+same rows, `tern agents transcript AGENT` an agent's messages, and
+`tern agents wait AGENT` waits until it is idle.
 
 - `start({prompt, cwd, command?, how?}) -> pane`: opens like New agent block;
   omitted command and placement use settings. `how` is `"split"`, `"tab"` or

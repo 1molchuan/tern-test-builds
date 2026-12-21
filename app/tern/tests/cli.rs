@@ -4,8 +4,9 @@
 //! socket, with a stand-in window that publishes a structure and adopts the
 //! ones the commands publish (edits made at once all landing), and with a
 //! real window session that must show what the commands add and keep it
-//! when it publishes again; and `tern plugin` on a temporary plugins
-//! directory with no daemon.
+//! when it publishes again; `tern agents` against stand-in windows that
+//! answer the control lines relayed to them; and `tern plugin` on a
+//! temporary plugins directory with no daemon.
 #![cfg(unix)]
 
 use std::{
@@ -801,4 +802,155 @@ fn plugin_commands_install_list_link_and_remove_packages() {
 fn json_of_plugin(config: &Path) -> Value {
 	let text = plugin_ok(config, &["list", "--json"]);
 	serde_json::from_str(&text).unwrap_or_else(|e| panic!("no JSON ({e}): {text}"))
+}
+
+/// Runs `tern ARGS…` while each of `windows` answers the control lines the
+/// daemon relays to it with what `answer` says for its index and the line;
+/// what the command printed, and the lines the windows were asked.
+fn tern_answered(
+	socket: &Path,
+	windows: &[&Client],
+	args: &[&str],
+	mut answer: impl FnMut(usize, &str) -> Value,
+) -> (Output, Vec<String>) {
+	let mut child = command(socket, args)
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped())
+		.spawn()
+		.expect("tern starts");
+	let deadline = Instant::now() + Duration::from_secs(60);
+	let mut asked = Vec::new();
+	while child.try_wait().expect("tern's status").is_none() {
+		for (index, window) in windows.iter().enumerate() {
+			for update in window.updates() {
+				if let Update::ControlCall { call, line, .. } = update {
+					window.answer_control(call, answer(index, &line).to_string());
+					asked.push(line);
+				}
+			}
+		}
+		if Instant::now() >= deadline {
+			let _ = child.kill();
+			panic!("tern {args:?} did not end; the windows were asked {asked:?}");
+		}
+		thread::sleep(Duration::from_millis(5));
+	}
+	(child.wait_with_output().expect("tern's output"), asked)
+}
+
+/// What `output` printed, asserting the command succeeded.
+fn printed(output: &Output) -> &str {
+	assert!(
+		output.status.success(),
+		"tern failed ({}): {}",
+		output.status,
+		String::from_utf8_lossy(&output.stderr)
+	);
+	std::str::from_utf8(&output.stdout).expect("UTF-8 output")
+}
+
+/// An agent's row as a window answers it.
+fn agent_row(pane: u64, state: &str, last_message: Option<&str>) -> Value {
+	json!({
+		"pane": pane, "kind": "agent", "title": "fix the build", "command": "omp",
+		"model": "opus", "state": state, "delivery_error": null,
+		"last_message": last_message,
+	})
+}
+
+#[test]
+fn agents_asks_the_windows_for_their_agents_and_waits_until_one_is_idle() {
+	let d = daemon("agents");
+	let (first, _) = connect(&d.socket);
+	let (second, _) =
+		Client::connect_as(&d.socket, ClientKind::Window, "2").expect("a second window");
+	for window in [&first, &second] {
+		window.take_controls();
+		window.inspect().expect("the daemon answers");
+	}
+	let windows = [&first, &second];
+	let list = |index: usize, _: &str| json!({ "ok": true, "agents": [agent_row(7 + index as u64, "working", None)] });
+
+	// The window of the command's key answers; each row names it.
+	let (output, asked) = tern_answered(&d.socket, &windows, &["agents"], list);
+	assert_eq!(printed(&output), "7\tworking\topus\tfix the build\n");
+	assert_eq!(asked, ["agents list"]);
+	let (output, _) =
+		tern_answered(&d.socket, &windows, &["agents", "--json", "--window", "2"], list);
+	let mut row = agent_row(8, "working", None);
+	row["window"] = json!("2");
+	let rows: Value = serde_json::from_str(printed(&output)).expect("JSON rows");
+	assert_eq!(rows, json!([row]));
+
+	// Every window answers, each line after its window's key.
+	let (output, asked) = tern_answered(&d.socket, &windows, &["agents", "--all-windows"], list);
+	assert_eq!(
+		printed(&output),
+		"\"\"\t7\tworking\topus\tfix the build\n2\t8\tworking\topus\tfix the build\n"
+	);
+	assert_eq!(asked, ["agents list", "agents list"]);
+
+	// A transcript asks for the agent as one word, with the count.
+	let (output, asked) = tern_answered(
+		&d.socket,
+		&windows,
+		&["agents", "transcript", "fix the build", "--last", "2"],
+		|_, _| {
+			json!({ "ok": true, "messages": [
+				{ "role": "user", "text": "go", "tools": [] },
+				{ "role": "assistant", "text": "done", "tools": [] },
+			] })
+		},
+	);
+	assert_eq!(printed(&output), "user: go\n\nassistant: done\n");
+	assert_eq!(asked, ["agents transcript \"fix the build\" 2"]);
+
+	// Waiting finds the agent once, asks for its block until it is idle,
+	// and prints what it said last.
+	let mut polls = 0;
+	let (output, asked) = tern_answered(
+		&d.socket,
+		&windows,
+		&["agents", "wait", "fix the build", "--timeout", "30"],
+		|_, _| {
+			polls += 1;
+			let row = if polls < 3 {
+				agent_row(7, "working", None)
+			} else {
+				agent_row(7, "idle", Some("all green"))
+			};
+			json!({ "ok": true, "agent": row })
+		},
+	);
+	assert_eq!(printed(&output), "all green\n");
+	assert_eq!(asked, ["agents get \"fix the build\"", "agents get \"7\"", "agents get \"7\""]);
+
+	// An agent still working when the time is up exits 124, as `tern wait`.
+	let (output, _) = tern_answered(
+		&d.socket,
+		&windows,
+		&["agents", "wait", "7", "--timeout", "0.3"],
+		|_, _| json!({ "ok": true, "agent": agent_row(7, "working", None) }),
+	);
+	assert_eq!(output.status.code(), Some(124), "{}", String::from_utf8_lossy(&output.stderr));
+
+	// An agent that exits can no longer become idle.
+	let (output, _) = tern_answered(
+		&d.socket,
+		&windows,
+		&["agents", "wait", "7"],
+		|_, _| json!({ "ok": true, "agent": agent_row(7, "exited", None) }),
+	);
+	assert_eq!(output.status.code(), Some(1), "{}", String::from_utf8_lossy(&output.stderr));
+
+	// What the window refuses, the command fails with.
+	let (output, _) = tern_answered(
+		&d.socket,
+		&windows,
+		&["agents", "transcript", "nobody"],
+		|_, _| json!({ "ok": false, "error": "no agent is named nobody" }),
+	);
+	assert_eq!(output.status.code(), Some(1));
+	let stderr = String::from_utf8_lossy(&output.stderr);
+	assert!(stderr.contains("no agent is named nobody"), "{stderr}");
 }

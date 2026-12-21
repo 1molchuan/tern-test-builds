@@ -6,6 +6,7 @@ mod checkout;
 #[cfg(unix)]
 mod json_script;
 
+mod agents;
 mod av_view;
 mod browser;
 mod cli;

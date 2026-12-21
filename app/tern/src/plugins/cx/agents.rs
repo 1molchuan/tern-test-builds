@@ -190,6 +190,58 @@ pub fn model(pane: &Pane) -> Option<String> {
 	doc.chat_model().map(|node| content(doc, node))
 }
 
+/// How many messages a transcript holds unless asked otherwise.
+const TRANSCRIPT_LAST: usize = 50;
+/// The most messages a transcript holds.
+const TRANSCRIPT_MAX: usize = 1000;
+
+/// Agent `pane`'s row as `cx.agents:list()` and the `agents` world commands
+/// answer it: its pane record, with what its conversation shows.
+pub fn row(app: &Tern, pane: &Pane) -> Json {
+	let mut value = pane_info(app, pane);
+	value["pane"] = lua_id(pane.id).into();
+	if let Some(id) = value["tab"].as_u64() {
+		value["tab"] = lua_id(id).into();
+	}
+	if let Some(id) = value["session"].as_u64() {
+		value["session"] = lua_id(id).into();
+	}
+	value["command"] = json!(pane.agent.command);
+	value["model"] = model(pane).into();
+	value["state"] = state(pane).into();
+	value["delivery_error"] = json!(pane.agent.error);
+	value["last_message"] = last_message(pane).into();
+	value
+}
+
+/// The [`row`] of every agent in the window, whatever its session.
+pub fn rows(app: &Tern) -> Vec<Json> {
+	agents(&app.session, AgentScope { all_sessions: true })
+		.map(|pane| row(app, pane))
+		.collect()
+}
+
+/// The agent pane `spec` names: a pane id as `tern ls` shows it,
+/// `@focused`, a title or a program name.
+///
+/// # Errors
+/// When `spec` names no pane, or one that runs no agent.
+pub fn named<'a>(app: &'a Tern, spec: &str) -> Result<&'a Pane, String> {
+	let id = resolve_spec(&app.session, spec)
+		.ok_or_else(|| stencil_i18n::tr!("cli.plugins_cx_agents.agent_not_found").into_owned())?;
+	app.session
+		.pane(id)
+		.filter(|pane| pane.is_agent())
+		.ok_or_else(|| stencil_i18n::tr!("cli.plugins_cx_agents.pane_runs_no_agent").into_owned())
+}
+
+/// The last `last` messages of agent `pane`'s conversation
+/// ([`TRANSCRIPT_LAST`] unless given, at most [`TRANSCRIPT_MAX`]), as
+/// `cx.agents:transcript` answers them.
+pub fn recent(pane: &Pane, last: Option<usize>) -> Vec<Json> {
+	transcript(pane, last.unwrap_or(TRANSCRIPT_LAST).min(TRANSCRIPT_MAX))
+}
+
 fn resolve(app: &Tern, spec: Value) -> mlua::Result<u64> {
 	let id = match spec {
 		Value::Integer(id) if id >= 0 => Some(app_id(id)),
@@ -222,20 +274,7 @@ impl UserData for AgentsCx<'_> {
 		methods.add_method("list", |lua, cx, ()| {
 			let app = borrow(&cx.app)?;
 			let list = lua.create_table()?;
-			for pane in agents(&app.session, AgentScope { all_sessions: true }) {
-				let mut value = pane_info(&app, pane);
-				value["pane"] = lua_id(pane.id).into();
-				if let Some(id) = value["tab"].as_u64() {
-					value["tab"] = lua_id(id).into();
-				}
-				if let Some(id) = value["session"].as_u64() {
-					value["session"] = lua_id(id).into();
-				}
-				value["command"] = json!(pane.agent.command);
-				value["model"] = model(pane).into();
-				value["state"] = state(pane).into();
-				value["delivery_error"] = json!(pane.agent.error);
-				value["last_message"] = last_message(pane).into();
+			for value in rows(&app) {
 				list.push(wire::from_json(lua, &value)?)?;
 			}
 			Ok(list)
@@ -281,15 +320,10 @@ impl UserData for AgentsCx<'_> {
 			let last = opts
 				.map(|opts| opts.get::<Option<usize>>("last"))
 				.transpose()?
-				.flatten()
-				.unwrap_or(50)
-				.min(1000);
+				.flatten();
 			let app = borrow(&cx.app)?;
 			let id = resolve(&app, spec)?;
-			wire::from_json(
-				lua,
-				&json!(transcript(app.session.pane(id).expect("resolved agent"), last)),
-			)
+			wire::from_json(lua, &json!(recent(app.session.pane(id).expect("resolved agent"), last)))
 		});
 		methods.add_method("ask", |_, cx, (spec, text): (Value, String)| {
 			let mut app = borrow(&cx.app)?;

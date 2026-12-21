@@ -399,6 +399,22 @@ const COMMANDS: &[Cmd] = &[
 	},
 	Cmd { flags: SCRIPT, args: &[Arg::Block], ..cmd("process", "a block's processes") },
 	Cmd {
+		flags: &[JSON, WINDOW, flag("--all-windows", "the agents of every window")],
+		verbs: &[
+			Cmd {
+				flags: &[valued("--last", "how many messages", Arg::Text)],
+				args: &[Arg::Block],
+				..cmd("transcript", "the last messages of an agent's conversation")
+			},
+			Cmd {
+				flags: &[TIMEOUT],
+				args: &[Arg::Block],
+				..cmd("wait", "wait until an agent is idle and print its last message")
+			},
+		],
+		..cmd("agents", "a window's agents and their state")
+	},
+	Cmd {
 		flags: &[JSON, WINDOW, valued("--filter", "only these kinds, joined by commas", Arg::Events)],
 		..cmd("events", "the daemon's events as JSON lines")
 	},

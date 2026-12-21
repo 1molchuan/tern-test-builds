@@ -2,7 +2,8 @@
 //! the command line.
 //!
 //! Built over [`super::script`] and [`super::open`] ([`SYNTAX`] lists them);
-//! `tern plugin` over [`crate::plugins::cli`].
+//! `tern plugin` over [`crate::plugins::cli`], `tern agents` over
+//! [`super::agents`].
 //! Blocks are named by id, `@focused`, title or program name, as
 //! `session/block` to look in one session. Output is short and plain; `--json`
 //! prints what any command found or did as JSON instead.
@@ -19,6 +20,7 @@ use serde::Serialize;
 use stencil_term::{CaptureFormat, Mods, MouseAction, MouseButton};
 
 use super::{
+	agents,
 	client::{Client, Restarted},
 	open::{self, Place, Target},
 	script::{self, Block, Created, Inspection, Launch, Move, Script, Tree},
@@ -30,7 +32,7 @@ use crate::{
 };
 
 /// The commands, as `tern <command>` (`crate::completion` completes each).
-pub(crate) const COMMANDS: [&str; 32] = [
+pub(crate) const COMMANDS: [&str; 33] = [
 	"ls",
 	"inspect",
 	"new",
@@ -51,6 +53,7 @@ pub(crate) const COMMANDS: [&str; 32] = [
 	"send",
 	"capture",
 	"process",
+	"agents",
 	"events",
 	"open",
 	"db",
@@ -68,7 +71,7 @@ pub(crate) const COMMANDS: [&str; 32] = [
 /// Every command's syntax, a line each (some take two), as `tern <command>
 /// --help` and a wrong call show them (`crate::completion` completes every
 /// flag they name).
-pub(crate) const SYNTAX: [(&str, &str); 46] = [
+pub(crate) const SYNTAX: [(&str, &str); 49] = [
 	("ls", "tern ls [--json]                          "),
 	("inspect", "tern inspect [--json]                     "),
 	("new", "tern new session NAME [LAUNCH]            "),
@@ -93,6 +96,9 @@ pub(crate) const SYNTAX: [(&str, &str); 46] = [
 	("send", "tern send BLOCK mouse press|release|move COL ROW [--button B] [--mods M]"),
 	("capture", "tern capture BLOCK [--html|--ansi] [--scrollback] [--surfaces]"),
 	("process", "tern process BLOCK [--json]"),
+	("agents", "tern agents [--all-windows] [--json]      "),
+	("agents", "tern agents transcript AGENT [--last N] [--json]"),
+	("agents", "tern agents wait AGENT [--timeout SECONDS] [--json]"),
 	("events", "tern events [--filter KIND,...]           "),
 	("open", "tern open [--split right|down|--tab|--preview] [--wait] PATH[:LINE[:COL]]..."),
 	(
@@ -147,6 +153,9 @@ const SYNTAX_DESCRIPTIONS: [Option<&str>; SYNTAX.len()] = [
 	None,
 	None,
 	None,
+	Some("daemon.cli.agents_summary"),
+	None,
+	None,
 	Some("daemon.cli.events_summary"),
 	None,
 	None,
@@ -187,7 +196,7 @@ fn block_note() -> std::borrow::Cow<'static, str> {
 }
 
 /// Details of the commands that have more to say than their syntax.
-const DETAILS: [(&str, &str); 16] = [
+const DETAILS: [(&str, &str); 17] = [
 	("record", "daemon.cli.record_details"),
 	("move", "daemon.cli.move_details"),
 	("download", "daemon.cli.download_details"),
@@ -196,6 +205,7 @@ const DETAILS: [(&str, &str); 16] = [
 	("capture", "daemon.cli.capture_details"),
 	("quick", "daemon.cli.quick_details"),
 	("wait", "daemon.cli.wait_details"),
+	("agents", "daemon.cli.agents_details"),
 	("pip", "daemon.cli.pip_details"),
 	("dock", "daemon.cli.dock_details"),
 	("open", "daemon.cli.open_details"),
@@ -262,7 +272,7 @@ fn usage(name: &str) -> String {
 }
 
 /// Flags that take a value.
-const VALUED: [&str; 14] = [
+const VALUED: [&str; 15] = [
 	"--window",
 	"--cwd",
 	"--until",
@@ -277,6 +287,7 @@ const VALUED: [&str; 14] = [
 	"--table",
 	"--import-csv",
 	"--project",
+	"--last",
 ];
 /// The flags of a block's launch.
 const LAUNCH: [&str; 3] = ["--cwd", "--keep-open", "--end-on-success"];
@@ -1055,6 +1066,54 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				print_json(&process)?;
 			} else {
 				out(&process_text(&process));
+			}
+			Ok(ExitCode::SUCCESS)
+		},
+		("agents", []) => {
+			args.allow(&["--all-windows"])?;
+			let everywhere = args.has("--all-windows");
+			let script = args.script()?;
+			let rows = if everywhere {
+				agents::everywhere(&script)?
+			} else {
+				agents::list(&script)?
+			};
+			if json {
+				print_json(&rows)?;
+			} else {
+				out(&agents::text(&rows, everywhere));
+			}
+			Ok(ExitCode::SUCCESS)
+		},
+		("agents", ["transcript", agent]) => {
+			args.allow(&["--last"])?;
+			let last = args
+				.value("--last")
+				.map(|n| {
+					n.parse::<u16>().map_err(|_| {
+						Fail::Usage(stencil_i18n::tr!(
+							"daemon.cli.last_takes_a_count",
+							n = stencil_i18n::Arg::display(&n),
+						))
+					})
+				})
+				.transpose()?;
+			let messages = agents::transcript(&args.script()?, agent, last)?;
+			if json {
+				print_json(&messages)?;
+			} else {
+				out(&agents::transcript_text(&messages));
+			}
+			Ok(ExitCode::SUCCESS)
+		},
+		("agents", ["wait", agent]) => {
+			args.allow(&["--timeout"])?;
+			let timeout = args.timeout()?.unwrap_or(agents::WAIT);
+			let row = agents::wait(&args.script()?, agent, timeout)?;
+			if json {
+				print_json(&row)?;
+			} else if let Some(message) = row["last_message"].as_str() {
+				out(message);
 			}
 			Ok(ExitCode::SUCCESS)
 		},
