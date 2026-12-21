@@ -63,6 +63,7 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Existing terminals keep access to external drives when another device updates Tern on this Mac
+- Tern no longer reopens an empty first window beside your other windows at launch after its last block closed.
 
 ## 1.0.1
 

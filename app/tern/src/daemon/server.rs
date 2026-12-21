@@ -3316,6 +3316,8 @@ impl Daemon {
 		} else {
 			let first = self.opens_kept(id, &key.window, fresh);
 			if let Some(kept) = self.kept_for_first(&key.window, fresh, kind) {
+				// What the empty key still held was bare: no window reopens it.
+				self.forget_window("", id);
 				key.window = kept;
 			}
 			key.known = self.revision_of(&key.window);
