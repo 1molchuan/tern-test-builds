@@ -1895,6 +1895,61 @@ fn a_launch_whose_first_window_closed_for_good_takes_a_kept_window() {
 }
 
 #[test]
+fn a_launch_whose_first_window_holds_nothing_takes_a_kept_window() {
+	let hello = |window: &str, fresh| Request::Hello {
+		version: wire::VERSION,
+		identity: None,
+		kind: ClientKind::Window,
+		window: window.to_owned(),
+		fresh,
+		every: false,
+	};
+	let welcome = |replies: &[Reply]| match replies {
+		[Reply::Welcome { window, layout, .. }, ..] => (window.clone(), layout.clone()),
+		other => panic!("no welcome: {other:?}"),
+	};
+	let kept = r#"{"panes":[{"id":7}],"spaces":[1]}"#;
+	// The first window's last block closed (its one session stays, empty),
+	// or it keeps two sessions without blocks; then Tern quits.
+	let launched = |first_layout: &str| {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let first = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello("", true)));
+		let second = join(&mut daemon, 2);
+		daemon.note(Note::Request(2, hello("2", true)));
+		heard(&first);
+		heard(&second);
+		daemon.note(Note::Request(1, Request::Layout(first_layout.to_owned())));
+		daemon.note(Note::Request(2, Request::Layout(kept.to_owned())));
+		daemon.note(Note::Gone(1));
+		daemon.note(Note::Gone(2));
+		let launch = join(&mut daemon, 3);
+		daemon.note(Note::Request(3, hello("", true)));
+		let welcomed = welcome(&heard(&launch));
+		// What a later launch beside it would open.
+		daemon.note(Note::Gone(3));
+		let again = join(&mut daemon, 4);
+		daemon.note(Note::Request(4, hello("", true)));
+		(welcomed, welcome(&heard(&again)).0)
+	};
+	// Nothing to show: the launch shows window 2's sessions alone, and
+	// keeps doing so.
+	let (welcomed, again) = launched(r#"{"panes":[],"spaces":[1]}"#);
+	assert_eq!(welcomed, (Some(String::from("2")), Some(kept.to_owned())));
+	assert_eq!(again.as_deref(), Some("2"));
+	// Sessions its user kept empty are something to show: it stays the
+	// first window and reopens window 2 beside it.
+	let kept_empty = r#"{"panes":[],"spaces":[1,2]}"#;
+	let ((key, layout), again) = launched(kept_empty);
+	assert_eq!(key.as_deref(), Some(""));
+	let layout: serde_json::Value =
+		serde_json::from_str(&layout.expect("its structure")).expect("JSON");
+	assert_eq!(layout["windows"], serde_json::json!(["2"]));
+	assert_eq!(again.as_deref(), Some(""));
+}
+
+#[test]
 fn the_quick_terminal_keeps_its_sessions_and_no_launch_reopens_it() {
 	let (_wakeup, notes) = channel().expect("channel");
 	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);

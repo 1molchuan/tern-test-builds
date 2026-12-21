@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Windows
+
+- A first window left with no blocks no longer reopens as an empty window beside the others at the next launch: the launch shows a kept window instead, as it does after the first window is closed for good.
+
 ## 1.0.1
 
 ### Breaking Changes
