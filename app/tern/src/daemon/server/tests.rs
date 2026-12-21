@@ -444,6 +444,77 @@ fn a_mirror_paused_inside_a_synchronized_update_catches_up_on_the_held_frame() {
 	assert_eq!(text(mirror.runs(0)), "x".repeat(20), "the live screen parses on");
 }
 
+/// A metered window whose mirror lacks more of a pane's blobs than its
+/// credit covers (a reconnecting phone, an image-heavy transcript) gets
+/// them as it parses them, in the order it asked: all at once they would
+/// overrun a slow link's reply budget, and the host would drop it.
+#[test]
+fn blobs_a_window_asks_for_wait_for_its_credit() {
+	use sha2::{Digest as _, Sha256};
+	use stencil_encoding::hex;
+
+	let (_, notes) = channel().unwrap();
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let panes = [7, 8, 9];
+	for pane in panes {
+		fed_pane(&mut daemon, pane, "");
+	}
+
+	// Three panes request more than the connection budget in total. The
+	// last blob also exceeds a pane's ordinary credit on its own.
+	let p = daemon.panes.get_mut(&7).expect("pane 7");
+	let inbox = p.inbox.as_ref().expect("program inbox");
+	let ids: Vec<String> = (0..5u8)
+		.map(|n| {
+			let len = if n == 4 { 5 << 20 } else { 1 << 20 };
+			let bytes: Arc<[u8]> = vec![n; len].into();
+			let id = hex::encode(&Sha256::digest(&bytes));
+			inbox.push_blob(RelayedBlob { id: id.clone(), mime: String::from("image/png"), bytes });
+			id
+		})
+		.collect();
+	p.term.pump();
+
+	let rx = hello_at(&mut daemon, 1, 74);
+	heard(&rx);
+	let epoch = daemon.epoch;
+	for pane in panes {
+		synced(&mut daemon, &rx, 1, pane, epoch, None);
+	}
+	for pane in panes {
+		daemon.note(Note::Request(1, Request::Blobs { pane, ids: ids.clone() }));
+	}
+	let mut sent: BTreeMap<u64, Vec<String>> = BTreeMap::new();
+	let mut receipts = VecDeque::new();
+	let mut take = |receipts: &mut VecDeque<(u64, u64)>| {
+		let mut total = 0;
+		for reply in received(&rx) {
+			match reply {
+				Reply::Blob { pane, id, bytes, .. } => {
+					total += bytes.len();
+					sent.entry(pane).or_default().push(id);
+				},
+				Reply::PaneReceipt { pane, bytes } => receipts.push_back((pane, bytes)),
+				reply => panic!("only blobs and their receipts: {reply:?}"),
+			}
+		}
+		total
+	};
+	let first = take(&mut receipts);
+	assert!(
+		(1..client::CLIENT_PANE_CREDIT as usize).contains(&first),
+		"{first} bytes before credit"
+	);
+	// Each parsed blob's credit lets the next ones go.
+	while let Some((pane, bytes)) = receipts.pop_front() {
+		daemon.pane_credit(1, pane, bytes);
+		take(&mut receipts);
+	}
+	for pane in panes {
+		assert_eq!(sent[&pane], ids);
+	}
+}
+
 /// A window closing for good ends its panes for every window of its key: a
 /// viewer still connected loses its state of them, and the bytes it had in
 /// flight for them no longer count toward its viewer-wide allowance.

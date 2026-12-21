@@ -99,6 +99,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Turning a phone sideways while viewing an image, diagram or 3D model no longer blanks the picture and scrambles the viewer's bars
+- Reconnecting to an image-heavy workspace could repeatedly disconnect on a slow link before the transcript images finished loading
 
 ## 1.0.1
 
