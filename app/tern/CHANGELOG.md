@@ -160,6 +160,9 @@ versions (`src/changelog.rs`).
 #### Linux
 
 - On Wayland, Tern could reopen a large window with its right and bottom edges off-screen.
+### Fixed
+
+- On Wayland, Tern could quit just after opening its first window with Vulkan
 
 ## 1.0.1
 

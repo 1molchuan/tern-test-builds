@@ -265,7 +265,7 @@ impl Swapchain {
 		};
 		#[cfg(target_os = "linux")]
 		let presented = if let Some(commits) = &self.handle.surface.commits {
-			let Some(result) = commits.present(self.generation, present) else {
+			let Some(result) = commits.present_buffer(self.generation, present) else {
 				// Unmapped since acquire. Submission already signals this
 				// image's semaphore: retire the swapchain, never re-signal it.
 				// As on an out-of-date present the flight pins it until done.

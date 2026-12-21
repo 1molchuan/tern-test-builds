@@ -757,6 +757,9 @@ impl Win {
 	/// asked for.
 	#[cfg(feature = "webview")]
 	pub fn commit_soon(&self) {
+		if let Some(wayland) = self.wayland() {
+			wayland.web_commit_needed();
+		}
 		if !self.framing.get() {
 			self.request_frame();
 		}
