@@ -800,6 +800,20 @@ impl Core {
 		unsafe { self.raw.queue_wait_idle(queue) }
 	}
 
+	/// Blocks until every queue of the device is idle, for a lane whose own
+	/// queue cannot be drained.
+	fn device_idle(&self) -> Result<(), vk::Result> {
+		let foreground = self
+			.worker
+			.as_ref()
+			.map_or(&self.queue, |worker| &worker.foreground.queue);
+		let _foreground = foreground.lock();
+		let _background = self.background_queue.as_ref().map(|queue| queue.lock());
+		// SAFETY: the device's only two queues are both locked, so no lane
+		// uses either during the wait.
+		unsafe { self.raw.device_wait_idle() }
+	}
+
 	/// Records an error from draining a queue after an indeterminate submit.
 	fn report_queue_idle_error(&self, error: vk::Result) {
 		let err = self.error("waiting for the queue", error);
@@ -1749,8 +1763,7 @@ impl Core {
 				},
 				Err(e) => {
 					self.report_queue_idle_error(e);
-					// SAFETY: last-resort device-wide drain before teardown.
-					match unsafe { self.raw.device_wait_idle() } {
+					match self.device_idle() {
 						Ok(()) => true,
 						Err(vk::Result::ERROR_DEVICE_LOST) => {
 							let _ = self.error("waiting for the device", vk::Result::ERROR_DEVICE_LOST);
@@ -2663,6 +2676,52 @@ mod tests {
 		drop(primary);
 		assert_eq!(weak_readback.strong_count(), 0);
 		assert!(core.flights.lock().unretired.is_empty());
+	}
+
+	#[test]
+	fn worker_shutdown_drains_the_device_when_its_queue_cannot() {
+		use std::sync::Arc;
+
+		use super::{super::instance, Device};
+		use crate::gpu::{
+			Format, TextureDesc, TextureWrite, Uses, backend::Device as _, types::InstanceDesc,
+		};
+
+		let desc = InstanceDesc { validate: true, ..InstanceDesc::default() };
+		let Some(adapter) = instance::adapters(desc).into_iter().next() else {
+			return;
+		};
+		let primary = Device::open(&adapter, Default::default()).unwrap();
+		let desc = TextureDesc::new(
+			"worker drain",
+			Format::Rgba8,
+			[1, 1],
+			Uses::SAMPLED | Uses::COPY_SRC | Uses::COPY_DST,
+		);
+		let texture = primary.texture(&desc).unwrap();
+		let pixels = [1_u8, 2, 3, 4];
+		let write = TextureWrite { at: [0, 0], size: [1, 1], layer: 0, mip: 0, stride: 4 };
+		primary.write_texture(&texture, &write, &pixels).unwrap();
+		primary.wait();
+
+		let worker = primary.background().unwrap();
+		let core = Arc::clone(worker.core());
+		{
+			let mut faults = core.test_faults.lock();
+			faults
+				.submits
+				.push_back((true, Err(vk::Result::ERROR_UNKNOWN)));
+			// Both the drain after the submission and the one at shutdown fail.
+			faults
+				.queue_idle_results
+				.extend([Err(vk::Result::ERROR_OUT_OF_HOST_MEMORY); 2]);
+		}
+		assert!(worker.read_texture(&texture, [0, 0, 1, 1]).is_err());
+		assert_eq!(core.flights.lock().unretired.len(), 1);
+
+		drop(worker);
+		assert!(core.flights.lock().unretired.is_empty());
+		assert_eq!(primary.read_texture(&texture, [0, 0, 1, 1]).unwrap(), pixels);
 	}
 
 	#[test]
