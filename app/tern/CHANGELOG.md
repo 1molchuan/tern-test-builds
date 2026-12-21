@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Carly chat bubbles, Carly's avatar and pill glow, and the Fix it toast action lost their colors (making outgoing messages white-on-white in light mode)
+
 ## 1.0.1
 
 ### Breaking Changes

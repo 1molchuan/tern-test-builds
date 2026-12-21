@@ -17,21 +17,6 @@
    thing scales with the font (`--tn-zoom`); its top clears the layout's bar
    (`--tn-bar`, window px). */
 
-/* Carly's brand palette: the glow inside her pill, the block's gradient, the blue of the
-   actions that start her (report.css) and the block's bubbles */
-:root {
-	--carly-pink: #ff4f9a;
-	--carly-violet: #7b5cff;
-	--carly-blue: #4f8cff;
-	/* Messages' blue (systemBlue): the block's own bubbles and send (carly-block.css) */
-	--carly-bubble: light-dark(#007aff, #0a84ff);
-	--carly-bubble-hover: color-mix(in oklab, var(--carly-bubble), light-dark(black, white) 14%);
-	--carly-bubble-press: color-mix(in oklab, var(--carly-bubble), light-dark(black, white) 24%);
-	--carly-bubble-sel: rgb(255 255 255/32%);
-	--carly-glass-shadow: rgb(0 0 0/5.4%);
-	--carly-block-gradient: linear-gradient(120deg, #ff4f9a, #8b5cf6 55%, #3b82f6);
-}
-
 @layer defaults {
 	@scope (#carly.tn-carly) {
 		:scope {
