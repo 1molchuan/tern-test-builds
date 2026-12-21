@@ -3316,17 +3316,16 @@ impl Prepared {
 				if shaped.at_pen {
 					// Each following caret is the next pen. As with positioned
 					// glyphs, finish the last advance at the run's exact end.
-					let offset = 0.0 * scale;
 					for (current, &[left, right]) in positions {
 						let (at, next) = (left + shift, right + shift);
 						add_stop(current, at, next);
-						pen = at + offset;
+						pen = at;
 						run.glyphs.push(PlacedGlyph {
 							glyph:   current.glyphs.0 as u16,
-							x:       pen,
+							x:       at,
 							y:       f32::from_bits(current.glyphs.1) * scale,
 							cluster: current.orig.0,
-							advance: (next + offset) - pen,
+							advance: next - at,
 						});
 					}
 				} else {
