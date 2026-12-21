@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- An item dragged out of a scrolling list in a plugin or program view no longer disappears at the list's edge: it follows the pointer over the lists beside it
+
 ## 1.0.1
 
 ### Breaking Changes
