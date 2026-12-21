@@ -388,7 +388,7 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["kt", "kts", "kotlin"], "Kotlin"),
 	(&["swift"], "Swift"),
 	(&["c"], "C"),
-	(&["cpp", "cc", "cxx", "c++", "hpp", "hxx", "hh"], "C++"),
+	(&["cpp", "cc", "cxx", "c++", "hpp", "hxx", "hh", "cppm", "ixx", "mxx", "ccm", "cxxm"], "C++"),
 	(&["cs", "csharp"], "C#"),
 	(&["wgsl"], "WGSL"),
 	(&["hlsl", "hlsli"], "HLSL"),
