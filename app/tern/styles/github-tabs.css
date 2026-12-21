@@ -883,8 +883,6 @@
 		.ghc {
 			background: none;
 		}
-	}
-	@container gh (width < 420px) {
 		.ghf-fh .ghf-n,
 		.ghf-viewed .lbl {
 			display: none;
