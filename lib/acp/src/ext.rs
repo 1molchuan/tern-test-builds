@@ -11,7 +11,7 @@
 //!   {totalTokens, …}, model_usage: [{model, token_count}]}`.
 //! - Rate limits: Claude's `usage_update._meta["_claude/rateLimit"]` `{status,
 //!   rateLimitType?, utilization?, resetsAt?, unifiedWindows?: {<window>:
-//!   {status, utilization?, resetsAt?}}}`.
+//!   {status?, utilization?, resetsAt?}}}`.
 //! - Subagents: `session/update`s tagged `subagent_spawned`
 //!   `{subagentSessionId, name, task, prompt?}` and `subagent_state_update`
 //!   `{subagentSessionId, state}` on the owner session.
@@ -269,20 +269,40 @@ pub enum LimitStatus {
 	Rejected,
 }
 
+impl LimitStatus {
+	/// From a limit's `status`; `None` when it isn't a known one.
+	fn parse(status: &Value) -> Option<Self> {
+		match status.as_str()? {
+			"allowed" => Some(Self::Allowed),
+			"allowed_warning" => Some(Self::Warning),
+			"rejected" => Some(Self::Rejected),
+			_ => None,
+		}
+	}
+}
+
 impl RateLimit {
 	/// From a `usage_update`'s `_meta`: the limit the event is about, then the
 	/// other plan windows (`five_hour`, `seven_day`) it lists in
-	/// `unifiedWindows`. Limits without a recognized status are left out.
+	/// `unifiedWindows`. Limits with an unknown status are left out, and so is
+	/// the event's own without one; a listed window without one is allowed.
 	pub fn from_meta(meta: Option<&acp::Meta>) -> Vec<Self> {
 		let Some(event) = meta.and_then(|meta| meta.get("_claude/rateLimit")) else {
 			return Vec::new();
 		};
 		let window = |name: &str| {
-			let limit = Self::parse(event.get("unifiedWindows")?.get(name)?)?;
-			Some(Self { window: Some(name.to_owned()), ..limit })
+			let entry = event.get("unifiedWindows")?.get(name)?.as_object()?;
+			let status = match entry.get("status") {
+				Some(status) => LimitStatus::parse(status)?,
+				None => LimitStatus::Allowed,
+			};
+			Some(Self { window: Some(name.to_owned()), ..Self::read(entry, status) })
 		};
 		let mut limits = Vec::new();
-		if let Some(mut limit) = Self::parse(event) {
+		if let Some(entry) = event.as_object()
+			&& let Some(status) = entry.get("status").and_then(LimitStatus::parse)
+		{
+			let mut limit = Self::read(entry, status);
 			// The event may leave out what its window's own entry says.
 			if let Some(own) = limit.window.as_deref().and_then(window) {
 				limit.utilization = limit.utilization.or(own.utilization);
@@ -298,15 +318,9 @@ impl RateLimit {
 		limits
 	}
 
-	/// One limit object; `None` without a recognized status.
-	fn parse(limit: &Value) -> Option<Self> {
-		let status = match limit.get("status")?.as_str()? {
-			"allowed" => LimitStatus::Allowed,
-			"allowed_warning" => LimitStatus::Warning,
-			"rejected" => LimitStatus::Rejected,
-			_ => return None,
-		};
-		Some(Self {
+	/// One limit object, in the given state.
+	fn read(limit: &acp::Meta, status: LimitStatus) -> Self {
+		Self {
 			status,
 			window: limit
 				.get("rateLimitType")
@@ -314,7 +328,7 @@ impl RateLimit {
 				.map(str::to_owned),
 			utilization: limit.get("utilization").and_then(Value::as_f64),
 			resets_at: limit.get("resetsAt").and_then(Value::as_i64),
-		})
+		}
 	}
 }
 
@@ -876,6 +890,20 @@ mod tests {
 				"utilization": 1.0, "resetsAt": 1_797_940_000, "unifiedWindows": windows })),
 			[limit(LimitStatus::Rejected, "seven_day_opus", 1.0, 1_797_940_000), five_hour, seven_day]
 		);
+		// Windows may come without a status; an unknown one drops the
+		// window.
+		let event = |five_hour: Value| {
+			json!({ "status": "allowed", "rateLimitType": "seven_day", "unifiedWindows": {
+				"five_hour": five_hour,
+				"seven_day": { "utilization": 0.368, "resetsAt": 2_051_654_400 },
+			} })
+		};
+		let seven_day = limit(LimitStatus::Allowed, "seven_day", 0.368, 2_051_654_400);
+		assert_eq!(read(event(json!({ "utilization": 0.125, "resetsAt": 2_051_222_400 }))), [
+			seven_day.clone(),
+			limit(LimitStatus::Allowed, "five_hour", 0.125, 2_051_222_400),
+		]);
+		assert_eq!(read(event(json!({ "status": "throttled", "utilization": 0.125 }))), [seven_day]);
 	}
 
 	#[test]
