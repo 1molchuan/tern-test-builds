@@ -216,8 +216,9 @@ service and UI bundle.
 
 A plugin with a `window` entry can show any of its `[ui.<name>]` entries
 without a pane (`tern.ui.mount(id, { ui = "<name>", slot = … })`, `main` by
-default): in the sidebar, the widget bar, a popover, a modal, a context menu
-or one of its own command lens blocks. The window entry supplies the model
+default): in the sidebar, the widget bar, a popover, a modal, a persistent
+floating panel (`overlay.panel`), a context menu or one of its own command lens
+blocks. The window entry supplies the model
 and hears the bundle's events. Switching tabs never hides a window mount. A
 mount leases its entry's approved capabilities like a pane's instance, and
 its model's `nativeLeaves` show the host's own picker for a terminal or page
@@ -255,11 +256,13 @@ What each slot does for a mount:
 | `overlay.modal` | Above the window, as a dialog | Presses, keys and focus stay in the mount | Escape |
 | `statusbar.popover` | Above dialogs | Window shortcuts stand down | Escape, a press outside |
 | `context.menu` | Above popovers | Window shortcuts stand down | Escape, a press outside |
+| `overlay.panel` | Over the stage, under dialogs, popovers and menus; top-right by default | Like the stage's | Never |
 | `inline.lens` | In the lens block | Like the block's | Never |
 
-The three floating slots give the mount a layer and nothing else: no
+The popover, modal and menu slots give the mount a layer and nothing else: no
 anchor, size, surface, scrim or focus. The `.plugin-mount` lays out full
-width at the top of the window. Place and dress it with the entry's
+width at the top of the window; an `overlay.panel` starts in the window's
+top-right corner instead. Place and dress it with the entry's
 `styles`, which can tell the slots apart (`:scope[data-slot="overlay.modal"]`).
 Focus stays where it was until the mount focuses one of its own nodes.
 

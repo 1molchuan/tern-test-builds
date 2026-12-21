@@ -1048,6 +1048,50 @@ tern.secrets.get("api.token"):next(function(token, err, cx)
 end)
 ```
 
+## `tern.tools`
+
+```lua
+tern.tools.list: () -> { ToolDef }
+tern.tools.context: (target: number?) -> string
+tern.tools.call: (name: string, args: { [string]: any }?) -> Awaitable<ToolResult>
+```
+
+Exposes Tern's built-in host tools (the same registry and workspace context
+Carly uses: `inspect`, `read_block`, `open`, `session`, `arrange`,
+`send_input`, `run_command`, `actions`, `configure`, `processes`, `agents`,
+`tasks`, `canvas_*`) to desktop window plugins behind Tern's capability approval
+model.
+
+- Declare `capabilities = ["tools"]` in `plugin.toml` (and approve it in
+  Settings › Plugins) for read-only discovery, workspace context and read-only
+  tool calls.
+- Declare `capabilities = ["tools", "tools.write"]` (and approve both) to
+  discover and invoke mutating tools (`open`, `send_input`, `arrange`,
+  `configure`, `run_command`, mutating `session`/`actions`/`processes`/`tasks`/
+  `canvas_*` operations).
+- Must be called inside a scoped window callback (such as a command, event,
+  mount event or timer handler); calling at module load raises
+  `tern.tools needs a scoped window callback`.
+- A plugin's calls get its own approvals, also inside a `tern.carly.export`
+  function Carly called.
+- Block ids are the ones `cx` uses: a `block` (or an `arrange` tab's
+  `blocks`) may be an id from `cx.session` or a tool's text, as a number or
+  written out, and the ids in `text` and `context` are the same `cx` ids.
+
+| Function | Behavior |
+| --- | --- |
+| `list()` | Returns `{ name, label, description, parameters, access }` for each host tool this plugin is authorized to call (`"read"`, `"write"`, or `"read_write"`) |
+| `context(target?)` | Returns the current window outline and focused-block (or `target` pane) summary |
+| `call(name, args?)` | Runs host tool `name` and returns an `Awaitable<{ text: string, error: boolean, images?: { { mime: string, data: string } } }>` |
+
+```lua
+tern.tools.call("inspect", { object = "window" }):next(function(res, err, cx)
+	if res and not res.error then
+		tern.log.info(res.text)
+	end
+end)
+```
+
 ## Window cx
 
 Carly uses the same window methods and capabilities as a loaded window plugin:

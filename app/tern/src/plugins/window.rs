@@ -47,6 +47,7 @@ use crate::{session::Toast, view::Tern};
 pub mod carly;
 mod mounts;
 mod secrets;
+mod tools;
 
 /// The budget of a chrome formatter or an `available` check.
 const FORMATTER: Duration = Duration::from_millis(4);
@@ -155,10 +156,10 @@ impl Registry {
 /// What every plugin registered, gathered in plugin order.
 #[derive(Default)]
 struct Contributions {
-	/// Shortcuts and command scopes.
-	keys:          PluginKeys,
-	/// The plugins' palette rows.
-	commands:      Vec<Command>,
+	/// Shortcuts and command scopes (shared with [`with`]'s placeholder).
+	keys:          Rc<PluginKeys>,
+	/// The plugins' palette rows (shared with [`with`]'s placeholder).
+	commands:      Rc<[Command]>,
 	/// The plugins' Files pane header buttons.
 	files:         Vec<FilesButton>,
 	/// Which chrome formatters exist.
@@ -355,7 +356,7 @@ impl Window {
 	}
 
 	/// Shortcuts and command scopes for the keymap.
-	pub const fn keys(&self) -> &PluginKeys {
+	pub fn keys(&self) -> &PluginKeys {
 		&self.contrib.keys
 	}
 
@@ -618,12 +619,12 @@ impl Window {
 	/// drops the formatters' caches.
 	fn rebuild(&mut self) {
 		self.contrib = Contributions::default();
+		let (mut keys, mut commands) = (PluginKeys::default(), Vec::new());
 		for p in &self.registry.plugins {
 			let mut h = p.handlers.borrow_mut();
 			h.changed = false;
 			let name = self.registry.plugin_name(p);
 			let id = p.vm.id();
-			let keys = &mut self.contrib.keys;
 			for bind in &h.binds {
 				keys.actions.insert(bind.action.clone());
 				keys.binds.push((bind.chord.clone(), bind.action.clone()));
@@ -634,7 +635,7 @@ impl Window {
 				if let Some(block) = &command.block {
 					keys.scopes.insert(command.action.clone(), block.clone());
 				}
-				self.contrib.commands.push(command);
+				commands.push(command);
 			}
 			self
 				.contrib
@@ -667,6 +668,8 @@ impl Window {
 				}
 			}
 		}
+		self.contrib.keys = Rc::new(keys);
+		self.contrib.commands = commands.into();
 		self.registry.version += 1;
 		self.chrome.forget();
 	}
@@ -769,6 +772,7 @@ fn install(
 ) -> mlua::Result<()> {
 	carly::install(vm, handlers)?;
 	secrets::install(vm)?;
+	tools::install(vm)?;
 	let lua = vm.lua();
 	let tern = vm.api();
 	let plugin = vm.id().to_owned();
@@ -1342,7 +1346,9 @@ fn unload(p: &WindowPlugin, app: &mut Tern) {
 	for func in &handlers(p, "unload") {
 		invoke(p, app, "unload", CALL, func, |_| Ok(MultiValue::new()), |_| Ok(()));
 	}
-	cx::cap::cancel(app, p.vm.lua());
+	// Its capability subscriptions, exports it awaits and held tool waits go
+	// with it, so none keeps its VM alive.
+	super::pending::cancel(app, p.vm.lua());
 	super::notes::forget(app, p.vm.id());
 }
 
@@ -1431,12 +1437,12 @@ fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) 
 fn with_inner<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) -> R) -> R {
 	let mut window = std::mem::take(&mut app.plugins);
 	app.plugins.host.out = true;
-	// Keep the command catalog visible to cx.actions:list without re-entering
-	// the VMs.
-	app.plugins.contrib.commands = std::mem::take(&mut window.contrib.commands);
+	// What they registered stays readable (`actions` lists and resolves
+	// them); running one waits for the call to return ([`run_action`]).
+	app.plugins.contrib.keys = Rc::clone(&window.contrib.keys);
+	app.plugins.contrib.commands = Rc::clone(&window.contrib.commands);
 	let (version, toasts) = (app.session.version, app.session.out.toasts_queued());
 	let out = f(&mut window, app);
-	window.contrib.commands = std::mem::take(&mut app.plugins.contrib.commands);
 	let inner = std::mem::replace(&mut app.plugins, window);
 	app.plugins.registry.reload_asked |= inner.registry.reload_asked;
 	settle(app);
