@@ -17,6 +17,7 @@ mod dock_ask;
 mod draft;
 mod files_width;
 mod lightbox_phone;
+mod math_input;
 mod mission_blocks;
 mod monochrome;
 mod notebook_touch;

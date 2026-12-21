@@ -1283,6 +1283,18 @@ pub struct FileSettings {
 	pub font_thicken:             u8 = 105,
 	/// Markdown opens as an editorial document (else as highlighted source).
 	pub markdown_rendered:        bool = true,
+	/// Auto-convert math delimiters while typing in the Markdown editor.
+	pub math_input:               bool = true,
+	/// Typing a closing `$…$` converts it to inline math.
+	pub math_single_dollar:       bool,
+	/// Typing a closing `$$…$$` converts it to math.
+	pub math_double_dollar:       bool = true,
+	/// Typing a closing `\(…\)` converts it to inline math.
+	pub math_backslash_parens:    bool,
+	/// Typing a closing `\[…\]` converts it to math.
+	pub math_backslash_brackets:  bool,
+	/// A standalone `$$…$$` or `\[…\]` typed as a block becomes display math.
+	pub math_standalone_display:  bool,
 	/// Code wraps long lines.
 	// A phone reads code wrapped, and saves on its own: it has no
 	// ⌘S (the phone's file page).
