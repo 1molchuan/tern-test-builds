@@ -420,8 +420,8 @@ pub(crate) fn resolve_server(
 	))
 }
 
-/// The folders where an installed Zed keeps the language servers it downloads
-/// for itself, from the host's environment `var`; only those that exist.
+/// The folders where Zed stores downloaded language servers (`languages/` and
+/// `extensions/work/`), resolved from `var`; only existing directories.
 #[cfg(native)]
 pub(crate) fn zed_languages(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
 	let dir = |name: &str| var(name).filter(|v| !v.is_empty()).map(PathBuf::from);
@@ -442,7 +442,7 @@ pub(crate) fn zed_languages(var: impl Fn(&str) -> Option<std::ffi::OsString>) ->
 	}
 	data
 		.into_iter()
-		.map(|d| d.join("languages"))
+		.flat_map(|d| [d.join("languages"), d.join("extensions").join("work")])
 		.filter(|d| d.is_dir())
 		.collect()
 }
@@ -506,11 +506,24 @@ fn zed_server(
 	None
 }
 
-/// The newest Node.js Zed installed next to `languages` (`…/node/node-v22…`):
-/// the folder holding its `node`.
+/// The Zed data directory holding `dir` (`…/languages` or `…/extensions/work`).
 #[cfg(native)]
-fn zed_node(languages: &Path) -> Option<PathBuf> {
-	let mut installs: Vec<_> = std::fs::read_dir(languages.parent()?.join("node"))
+fn zed_data_root(dir: &Path) -> Option<&Path> {
+	let parent = dir.parent()?;
+	if dir.file_name().is_some_and(|n| n == "work")
+		&& parent.file_name().is_some_and(|n| n == "extensions")
+	{
+		parent.parent()
+	} else {
+		Some(parent)
+	}
+}
+
+/// The newest Node.js Zed installed in the data directory holding `dir`
+/// (`…/node/node-v22…`): the folder holding its `node`.
+#[cfg(native)]
+fn zed_node(dir: &Path) -> Option<PathBuf> {
+	let mut installs: Vec<_> = std::fs::read_dir(zed_data_root(dir)?.join("node"))
 		.ok()?
 		.filter_map(|e| Some(e.ok()?.path()))
 		.collect();
@@ -624,25 +637,14 @@ mod tests {
 	}
 
 	#[cfg(native)]
-	struct TempDir(PathBuf);
-
-	#[cfg(native)]
-	impl Drop for TempDir {
-		fn drop(&mut self) {
-			let _ = std::fs::remove_dir_all(&self.0);
-		}
-	}
-
-	#[cfg(native)]
 	#[test]
 	fn typst_workspace_root_and_overrides() {
-		let base =
-			TempDir(std::env::temp_dir().join(format!("stencil-lsp-typst-{}", std::process::id())));
-		let repo = base.0.join("repo");
+		let base = tempfile::tempdir().unwrap();
+		let repo = base.path().join("repo");
 		let pkg = repo.join("package");
 		let chapter = pkg.join("chapters/intro.typ");
 		let note = repo.join("notes/draft.typ");
-		let solo = base.0.join("standalone/paper.typ");
+		let solo = base.path().join("standalone/paper.typ");
 		std::fs::create_dir_all(repo.join(".git")).unwrap();
 		std::fs::create_dir_all(chapter.parent().unwrap()).unwrap();
 		std::fs::create_dir_all(note.parent().unwrap()).unwrap();
@@ -699,37 +701,50 @@ mod tests {
 
 	#[cfg(unix)]
 	#[test]
-	fn typst_resolves_builtin_tinymist_from_path_and_zed() {
+	fn typst_resolves_builtin_tinymist_from_path_and_zed_extension() {
 		use std::os::unix::fs::PermissionsExt;
-		let base =
-			TempDir(std::env::temp_dir().join(format!("stencil-lsp-tinymist-{}", std::process::id())));
+		let base = tempfile::tempdir().unwrap();
 		let executable = |file: PathBuf| {
 			std::fs::create_dir_all(file.parent().unwrap()).unwrap();
 			std::fs::write(&file, "#!/bin/sh\n").unwrap();
 			std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
 			file
 		};
-		let bin_dir = base.0.join("bin");
+		let bin_dir = base.path().join("bin");
 		let on_path = executable(bin_dir.join("tinymist"));
-		let languages = base.0.join("zed/languages");
-		let in_zed = executable(languages.join("tinymist/tinymist-v0.15.14/tinymist"));
+		let zed_data = if cfg!(target_os = "macos") {
+			base.path().join("Library/Application Support/Zed")
+		} else {
+			base.path().join("zed")
+		};
+		let work = zed_data.join("extensions/work");
+		executable(work.join("typst/tinymist-v0.14.0/tinymist"));
+		let in_zed = executable(work.join("typst/tinymist-v0.15.14/tinymist"));
+		let zed_npm = executable(work.join("yaml/node_modules/.bin/yaml-language-server"));
+		let zed_node_bin = executable(zed_data.join("node/node-v22.5.1/bin/node"));
+		let zed = zed_languages(|name| match name {
+			"HOME" | "XDG_DATA_HOME" => Some(base.path().as_os_str().to_owned()),
+			_ => None,
+		});
+		assert_eq!(zed, vec![work]);
 		let cfg = LspConfig { enabled: true, ..LspConfig::default() };
 
-		let from_path = resolve_server(
-			"typst",
-			&base.0,
-			&cfg,
-			bin_dir.as_os_str(),
-			std::slice::from_ref(&languages),
-		)
-		.unwrap();
+		let from_path =
+			resolve_server("typst", base.path(), &cfg, bin_dir.as_os_str(), &zed).unwrap();
 		assert_eq!(from_path.name, "tinymist");
 		assert_eq!(from_path.command, on_path);
 		assert_eq!(from_path.args, vec!["lsp"]);
 
-		let from_zed = resolve_server("typst", &base.0, &cfg, "".as_ref(), &[languages]).unwrap();
+		let from_zed = resolve_server("typst", base.path(), &cfg, "".as_ref(), &zed).unwrap();
 		assert_eq!(from_zed.name, "tinymist");
 		assert_eq!(from_zed.command, in_zed);
 		assert_eq!(from_zed.args, vec!["lsp"]);
+
+		let yaml = resolve_server("yaml", base.path(), &cfg, "".as_ref(), &zed).unwrap();
+		assert_eq!(yaml.command, zed_npm);
+		assert!(
+			std::env::split_paths(&yaml.path).any(|dir| dir == zed_node_bin.parent().unwrap()),
+			"an npm extension server without node on PATH borrows Zed's"
+		);
 	}
 }

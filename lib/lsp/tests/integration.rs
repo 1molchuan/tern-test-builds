@@ -7,6 +7,7 @@
 //! server.
 
 use std::{
+	borrow::Cow,
 	io::BufWriter,
 	path::Path,
 	sync::Arc,
@@ -35,7 +36,18 @@ fn test_env(_program: &str) -> HostEnvironment {
 		entered.send(()).unwrap();
 		release.recv_timeout(Duration::from_secs(5)).unwrap();
 	}
-	HostEnvironment::Inherit(Default::default())
+	// Explicit environment without PATH or ambient Zed discovery dirs
+	// (HOME/XDG_DATA_HOME/LOCALAPPDATA) so missing-server tests do not depend
+	// on binaries installed on the host.
+	#[cfg(windows)]
+	let vars: Vec<(String, String)> = std::env::var("SYSTEMROOT")
+		.ok()
+		.map(|v| (String::from("SYSTEMROOT"), v))
+		.into_iter()
+		.collect();
+	#[cfg(not(windows))]
+	let vars: Vec<(String, String)> = Vec::new();
+	HostEnvironment::Login(Cow::Owned(vars))
 }
 
 fn main() {
