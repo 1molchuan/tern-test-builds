@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Editor hover tooltips could appear behind a floating file card, hiding the documentation.
+
 ## 1.0.1
 
 ### Breaking Changes
