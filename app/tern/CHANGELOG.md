@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Plugins
+
+- A plugin's screen drew parts of its content (a document's text, a code block's header) over a dialog opened above it and took its clicks
+
 ## 1.0.1
 
 ### Breaking Changes
