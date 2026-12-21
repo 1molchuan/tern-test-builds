@@ -150,6 +150,11 @@ versions (`src/changelog.rs`).
 #### Tabs
 
 - In Float with side tabs, the toolbar could overlap the session name and spill over the terminal.
+### Fixed
+
+#### Tabs
+
+- With Float and Side tabs, typing and pointer movement no longer shift the terminal, and full screen no longer leaves an empty strip at the top.
 
 ## 1.0.1
 

@@ -355,13 +355,10 @@ html.csd {
 	}
 }
 
-/* float's islands run the panes up under the bar: under window controls
-   in it (Tern's own; macOS's traffic lights, html.tl-sys, view/csd.rs, while
-   the tabs run along it) they start under it, so the top pane's header and
-   terminal and the settings sheet's close button stay clear of the
-   controls, and the bar beside the pill drags the window again */
-html.csd.lay-float.dense-islands,
-html:is(.csd-tl, .tl-sys).lay-float.tabs-h.dense-islands {
+/* float's islands run the panes up under the bar unless window controls
+   share the top strip with the pill. The pane and Settings close button
+   stay clear of the controls, and the bar beside the pill drags the window */
+html:is(.csd, .csd-tl, .tl-sys).lay-float.tabs-h.dense-islands {
 	#tabbar {
 		pointer-events: auto;
 	}
