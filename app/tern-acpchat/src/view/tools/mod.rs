@@ -365,10 +365,10 @@ fn finish(card: Card, head: &Head<'_>, cx: &Cx<'_>) -> Node<Msg> {
 // ---------------------------------------------------------------------------
 
 /// The call's raw input; Codex's `{arguments}` wrapper (dynamic and MCP
-/// calls) unwrapped.
+/// calls) and Antigravity's `{Arguments}` (`call_mcp_tool`) unwrapped.
 fn args(tool: &Tool) -> Option<&Value> {
 	let input = tool.raw_input.as_ref()?;
-	match input.get("arguments") {
+	match input.get("arguments").or_else(|| input.get("Arguments")) {
 		Some(inner @ Value::Object(_)) => Some(inner),
 		_ => Some(input),
 	}

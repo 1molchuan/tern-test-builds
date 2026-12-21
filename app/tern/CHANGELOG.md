@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Antigravity chats showed messages to subagents, stopped subagents and MCP calls as raw tool names and arguments
+
 ## 1.0.1
 
 ### Breaking Changes

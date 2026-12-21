@@ -585,6 +585,8 @@ fn every_claude_tool_codex_item_and_antigravity_tool_gets_one_canonical_name() {
 		("write_file", "write"),
 		("search_web", "web_search"),
 		("invoke_subagent", "task"),
+		("send_message", "agent_control"),
+		("manage_subagents", "agent_control"),
 		("define_subagent", "tool"),
 	];
 	cases.extend(antigravity.map(|(name, want)| {
@@ -593,6 +595,14 @@ fn every_claude_tool_codex_item_and_antigravity_tool_gets_one_canonical_name() {
 			"title":format!("Run {name}"),"status":"in_progress","rawInput":{}});
 		(id, vec![call], want.to_owned())
 	}));
+	cases.push((
+		"call_mcp".to_owned(),
+		vec![json!({"sessionUpdate":"tool_call","toolCallId":"call_mcp","name":"call_mcp_tool",
+			"kind":"execute","title":"MCP Tool hindsight_recall","status":"in_progress",
+			"rawInput":{"Arguments":{"query":"retry"},"ServerName":"hindsight",
+				"ToolName":"hindsight_recall"}})],
+		"mcp__hindsight__hindsight_recall".to_owned(),
+	));
 	let mut wrong = Vec::new();
 	for (id, updates, want) in cases {
 		let mut t = Transcript::new();

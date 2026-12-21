@@ -443,6 +443,11 @@ impl Transcript {
 		});
 	}
 
+	/// The tray's name for the subagent running session `id`.
+	pub(crate) fn agent_label(&self, id: &str) -> Option<&str> {
+		self.agents.iter().find(|a| a.id == id).map(Agent::label)
+	}
+
 	/// The tasks that can open a dedicated transcript.
 	pub(crate) fn observed(&self) -> impl Iterator<Item = Observed<'_>> {
 		self.agents.iter().filter_map(|a| {
