@@ -97,8 +97,43 @@ pub struct RuleRun {
 	pub rule:  Transaction,
 }
 
-/// Runs the input rules for `text` typed over `from..to`. `None`:
-/// no rule applies; insert the text as usual.
+/// Which math delimiters typed in the editor become formulas.
+///
+/// The default reads only `$$…$$` (upstream behavior); the other
+/// delimiters are opt-in. Formulas already in the document always edit
+/// and round-trip as math regardless of these switches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MathInput {
+	/// Master switch: when `false`, no math input rule runs.
+	pub enabled:            bool,
+	/// `$…$` inline math.
+	pub single_dollar:      bool,
+	/// `$$…$$` inline math and `$$` fence blocks.
+	pub double_dollar:      bool,
+	/// `\(…\)` inline math.
+	pub backslash_parens:   bool,
+	/// `\[…\]` math.
+	pub backslash_brackets: bool,
+	/// A whole-paragraph `$$…$$` or `\[…\]` becomes a `MathBlock` instead
+	/// of inline math.
+	pub standalone_display: bool,
+}
+
+impl Default for MathInput {
+	fn default() -> Self {
+		Self {
+			enabled:            true,
+			single_dollar:      false,
+			double_dollar:      true,
+			backslash_parens:   false,
+			backslash_brackets: false,
+			standalone_display: false,
+		}
+	}
+}
+
+/// Runs the input rules for `text` typed over `from..to` under `math`.
+/// `None`: no rule applies; insert the text as usual.
 ///
 /// The host must not call this while an IME composition is in progress;
 /// [`handle_composition_end`] runs the rules when it ends.
@@ -107,24 +142,24 @@ pub fn handle_text_input(
 	from: usize,
 	to: usize,
 	text: &str,
+	math: MathInput,
 ) -> Option<RuleRun> {
-	run(state, from, to, text, true)
+	run(state, from, to, text, true, math)
 }
 
-/// Runs the input rules for Enter at the caret (the rules see a typed
-/// `"\n"` that is not inserted). `Some`: the rule
-/// handled Enter.
-pub fn handle_enter(state: &EditorState) -> Option<RuleRun> {
+/// Runs the input rules for Enter at the caret under `math` (the rules see
+/// a typed `"\n"` that is not inserted). `Some`: the rule handled Enter.
+pub fn handle_enter(state: &EditorState, math: MathInput) -> Option<RuleRun> {
 	let pos = state.selection.cursor()?;
-	run(state, pos, pos, "\n", false)
+	run(state, pos, pos, "\n", false, math)
 }
 
-/// Runs the input rules at the caret after an IME composition ended
-/// (the composed text is already in the
-/// document, the typed text is empty).
-pub fn handle_composition_end(state: &EditorState) -> Option<RuleRun> {
+/// Runs the input rules at the caret under `math` after an IME composition
+/// ended (the composed text is already in the document, the typed text is
+/// empty).
+pub fn handle_composition_end(state: &EditorState, math: MathInput) -> Option<RuleRun> {
 	let pos = state.selection.cursor()?;
-	run(state, pos, pos, "", false)
+	run(state, pos, pos, "", false, math)
 }
 
 /// Every input rule, in the order they are tried.
@@ -163,9 +198,41 @@ const fn rule(find: fn(&str) -> Option<RuleMatch>, handler: RuleHandler) -> Inpu
 	InputRule { find, handler, undoable: true }
 }
 
+/// What a rule takes from [`MathInput`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MathRule {
+	/// A non-math rule.
+	Other,
+	/// `$$` fence block creation (`math_block`).
+	Block,
+	/// Inline or standalone math (`inline_math`).
+	Inline,
+}
+
+/// Which math rule `rule` is, if any.
+fn rule_math(rule: &InputRule) -> MathRule {
+	let find: fn(&str) -> Option<RuleMatch> = rule.find;
+	let block: fn(&str) -> Option<RuleMatch> = find_math_block;
+	let inline: fn(&str) -> Option<RuleMatch> = find_inline_math;
+	if std::ptr::fn_addr_eq(find, block) {
+		MathRule::Block
+	} else if std::ptr::fn_addr_eq(find, inline) {
+		MathRule::Inline
+	} else {
+		MathRule::Other
+	}
+}
+
 /// The shared part of every trigger. `insert`: the text is
 /// typed (and inserted before the rule runs).
-fn run(state: &EditorState, from: usize, to: usize, text: &str, insert: bool) -> Option<RuleRun> {
+fn run(
+	state: &EditorState,
+	from: usize,
+	to: usize,
+	text: &str,
+	insert: bool,
+	math: MathInput,
+) -> Option<RuleRun> {
 	if from > to || to > state.doc.content().size() {
 		return None;
 	}
@@ -183,7 +250,14 @@ fn run(state: &EditorState, from: usize, to: usize, text: &str, insert: bool) ->
 	// matches (Tiptap's `createRuleTransaction`).
 	let mut input: Option<(Transaction, EditorState)> = None;
 	for rule in rules() {
-		let Some(m) = (rule.find)(&before) else {
+		let math_rule = rule_math(rule);
+		let found = match math_rule {
+			MathRule::Inline if !math.enabled => None,
+			MathRule::Inline => find_inline_math_with(&before, math),
+			MathRule::Block if !(math.enabled && math.double_dollar) => None,
+			_ => (rule.find)(&before),
+		};
+		let Some(m) = found else {
 			continue;
 		};
 		if !matches_document(&rf, &m, text) {
@@ -202,8 +276,13 @@ fn run(state: &EditorState, from: usize, to: usize, text: &str, insert: bool) ->
 			state
 		};
 		let mut tr = base.tr();
-		let ok =
-			(rule.handler)(&mut Cx { tr: &mut tr, dry: false, layout: None }, start..input_end, &m);
+		let ok = {
+			let mut cx = Cx { tr: &mut tr, dry: false, layout: None };
+			match math_rule {
+				MathRule::Inline => inline_math_with(&mut cx, start..input_end, &m, math),
+				_ => (rule.handler)(&mut cx, start..input_end, &m),
+			}
+		};
 		if !ok || tr.steps().is_empty() {
 			continue;
 		}
@@ -629,6 +708,17 @@ fn math_block(cx: &mut Cx<'_>, range: Range<usize>, _: &RuleMatch) -> bool {
 		replace_from += parent.child(j).node_size();
 	}
 	let replace_to = rs.after(d);
+	replace_with_math_block(cx, replace_from, replace_to, tex)
+}
+
+/// Replaces `replace_from..replace_to` with a `MathBlock` of `tex` and an
+/// empty paragraph after it for the caret.
+fn replace_with_math_block(
+	cx: &mut Cx<'_>,
+	replace_from: usize,
+	replace_to: usize,
+	tex: String,
+) -> bool {
 	let node = NodeType::MathBlock.create(
 		Some(Attrs::Tex(Arc::from(tex))),
 		Fragment::empty(),
@@ -745,9 +835,30 @@ fn code(cx: &mut Cx<'_>, range: Range<usize>, m: &RuleMatch) -> bool {
 
 /// Inline math replacing the match on delimiter closure.
 fn inline_math(cx: &mut Cx<'_>, range: Range<usize>, m: &RuleMatch) -> bool {
+	inline_math_with(cx, range, m, MathInput::default())
+}
+
+/// Inline math replacing the match on delimiter closure, or a `MathBlock`
+/// when a whole-paragraph display span is configured standalone.
+fn inline_math_with(cx: &mut Cx<'_>, range: Range<usize>, m: &RuleMatch, math: MathInput) -> bool {
 	let Some(tex) = m.group(0) else {
 		return false;
 	};
+	let display = m.text.starts_with("$$") || m.text.starts_with("\\[");
+	if math.standalone_display && display {
+		let doc = cx.doc();
+		let rs = doc.resolve(range.start);
+		if alone_in_paragraph(&rs, &range) {
+			let d = rs.depth();
+			let parent = rs.node(d - 1);
+			let index = rs.index(d - 1);
+			if parent.can_replace_with(index, index + 1, NodeType::MathBlock, None)
+				&& replace_with_math_block(cx, rs.before(d), rs.after(d), tex.to_owned())
+			{
+				return true;
+			}
+		}
+	}
 	let node = NodeType::InlineMath.create(
 		Some(Attrs::Tex(Arc::from(tex))),
 		Fragment::empty(),
@@ -1302,10 +1413,17 @@ fn find_close_tag(text: &str) -> Option<RuleMatch> {
 	})
 }
 
-/// A math span closing the text, using the Markdown parser's delimiter
-/// grammar. Group 1 is the trimmed TeX.
+/// A math span closing the text under the default [`MathInput`] (only
+/// `$$…$$`). Group 1 is the trimmed TeX.
 fn find_inline_math(text: &str) -> Option<RuleMatch> {
-	if !text.ends_with('$') && !text.ends_with("\\)") && !text.ends_with("\\]") {
+	find_inline_math_with(text, MathInput::default())
+}
+
+/// A math span closing the text, using the Markdown parser's delimiter
+/// grammar for the delimiters `math` enables. Group 1 is the trimmed TeX.
+fn find_inline_math_with(text: &str, math: MathInput) -> Option<RuleMatch> {
+	let closes = text.ends_with('$') || text.ends_with("\\)") || text.ends_with("\\]");
+	if !math.enabled || !closes {
 		return None;
 	}
 	let b = text.as_bytes();
@@ -1313,8 +1431,33 @@ fn find_inline_math(text: &str) -> Option<RuleMatch> {
 	while i < b.len() {
 		let width = match b[i] {
 			// The second dollar of an escaped pair is not an opener.
-			b'$' if i == 0 || b[i - 1] != b'$' => 1 + usize::from(b.get(i + 1) == Some(&b'$')),
-			b'\\' if matches!(b.get(i + 1), Some(b'(' | b'[')) => 2,
+			b'$' if i == 0 || b[i - 1] != b'$' => {
+				let double = b.get(i + 1) == Some(&b'$');
+				let allowed = if double {
+					math.double_dollar
+				} else {
+					math.single_dollar
+				};
+				if !allowed {
+					// Skip both bytes of a disabled `$$`, never re-reading its
+					// second dollar as a single opener.
+					i += if double { 2 } else { 1 };
+					continue;
+				}
+				1 + usize::from(double)
+			},
+			b'\\' if matches!(b.get(i + 1), Some(b'(' | b'[')) => {
+				let allowed = if b[i + 1] == b'(' {
+					math.backslash_parens
+				} else {
+					math.backslash_brackets
+				};
+				if !allowed {
+					i += 2;
+					continue;
+				}
+				2
+			},
 			b'\\' => {
 				i += 2;
 				continue;

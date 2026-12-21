@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- Typing `$…$`, `\(…\)` or `\[…\]` in notes and rendered Markdown files now typesets math as soon as the closing delimiter is typed.
+- Markdown files and notes automatically convert math delimiters while typing: `$$…$$` by default, with `$…$`, `\(…\)`, `\[…\]` and standalone display math opt-in under Settings › Files & Editor. Automatic conversion can be turned off there too.
 
 ## 1.0.1
 

@@ -396,6 +396,19 @@ pub struct ResolvedFileSettings {
 }
 
 impl FileSettings {
+	/// Automatic math delimiter conversion while typing in Markdown.
+	#[must_use]
+	pub const fn math_input(&self) -> stencil_markdown::edit::rules::MathInput {
+		stencil_markdown::edit::rules::MathInput {
+			enabled:            self.math_input,
+			single_dollar:      self.math_single_dollar,
+			double_dollar:      self.math_double_dollar,
+			backslash_parens:   self.math_backslash_parens,
+			backslash_brackets: self.math_backslash_brackets,
+			standalone_display: self.math_standalone_display,
+		}
+	}
+
 	/// Looks up a per-language override matching `language` or `extension`
 	/// (ASCII case-insensitively).
 	#[must_use]
@@ -630,5 +643,36 @@ max_line_length = 100
 		assert_eq!(parse_rulers("100, 80, 80, abc, 0"), vec![80, 100]);
 		assert_eq!(format_rulers(&[80, 100]), "80, 100");
 		assert_eq!(parse_rulers(""), Vec::<u32>::new());
+	}
+
+	#[test]
+	fn math_input_defaults_to_legacy_double_dollar_and_maps_each_switch() {
+		let legacy = FileSettings::default().math_input();
+		assert_eq!(legacy, stencil_markdown::edit::rules::MathInput {
+			enabled:            true,
+			single_dollar:      false,
+			double_dollar:      true,
+			backslash_parens:   false,
+			backslash_brackets: false,
+			standalone_display: false,
+		});
+
+		let files = FileSettings {
+			math_input: false,
+			math_single_dollar: true,
+			math_double_dollar: false,
+			math_backslash_parens: true,
+			math_backslash_brackets: true,
+			math_standalone_display: true,
+			..FileSettings::default()
+		};
+		assert_eq!(files.math_input(), stencil_markdown::edit::rules::MathInput {
+			enabled:            false,
+			single_dollar:      true,
+			double_dollar:      false,
+			backslash_parens:   true,
+			backslash_brackets: true,
+			standalone_display: true,
+		});
 	}
 }

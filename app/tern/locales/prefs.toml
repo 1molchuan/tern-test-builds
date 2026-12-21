@@ -54866,6 +54866,42 @@ vi = "Khối Markdown mới bắt đầu ở dạng đã kết xuất hoặc mã
 zh-Hans = "新建的 Markdown 块以渲染效果或源码形式打开；{shortcut} 可切换单个块。"
 zh-Hant = "新的 Markdown 區塊以渲染檢視或原始碼開啟；{shortcut} 可切換單一區塊。"
 
+[prefs.files.math_input]
+en = "Automatic math conversion"
+
+[prefs.files.math_input_hint]
+en = "While typing, closing a chosen math delimiter typesets the formula as math. Existing Markdown rendering is unchanged."
+
+[prefs.files.math_single_dollar]
+en = "Single dollar math"
+
+[prefs.files.math_single_dollar_hint]
+en = "Typing `$formula$` converts the closed span to inline math."
+
+[prefs.files.math_double_dollar]
+en = "Double dollar math"
+
+[prefs.files.math_double_dollar_hint]
+en = "Typing `$$formula$$` converts the closed span to math."
+
+[prefs.files.math_backslash_parens]
+en = "Parenthesis math"
+
+[prefs.files.math_backslash_parens_hint]
+en = "Typing `\\(formula\\)` converts the closed span to inline math."
+
+[prefs.files.math_backslash_brackets]
+en = "Bracket math"
+
+[prefs.files.math_backslash_brackets_hint]
+en = "Typing `\\[formula\\]` converts the closed span to math."
+
+[prefs.files.math_standalone_display]
+en = "Standalone display math"
+
+[prefs.files.math_standalone_display_hint]
+en = "Render a standalone `$$…$$` or `\\[…\\]` formula as a block when typing."
+
 [prefs.files.rendered]
 en = "Rendered"
 ar = "معروض"
