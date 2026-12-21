@@ -159,8 +159,11 @@ pub fn nodes(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Vec<Node<Msg>> {
 	let second = jobs.next();
 	let count = usize::from(first.is_some()) + usize::from(second.is_some()) + jobs.count();
 	let show_agents = !tray && (running > 0 || observed);
-	if show_agents || first.is_some() {
-		nodes.push(counters(show_agents.then_some(running), first, count));
+	let mut pill = (show_agents || first.is_some())
+		.then(|| counters(show_agents.then_some(running), first, count));
+	let working_row = cx.child.is_none() && cx.busy.is_some();
+	if !working_row && let Some(pill) = pill.take() {
+		nodes.push(pill);
 	}
 	if cx.child.is_none() && (!cx.queued.is_empty() || cx.steering.is_some()) {
 		nodes.push(queue(cx.steering, cx.queued));
@@ -172,15 +175,16 @@ pub fn nodes(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Vec<Node<Msg>> {
 		{
 			status = status.child(working(busy));
 		}
-		if tray || first.is_some() {
-			nodes.push(
-				ui::row()
-					.key("activity")
-					.role("omp.hud.activity")
-					.align("center")
-					.child(status)
-					.into(),
-			);
+		if tray || pill.is_some() || first.is_some() {
+			let mut activity = ui::row()
+				.key("activity")
+				.role("omp.hud.activity")
+				.align("center")
+				.child(status);
+			if let Some(pill) = pill {
+				activity = activity.child(pill);
+			}
+			nodes.push(activity.into());
 		} else {
 			nodes.push(status.into());
 		}

@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Claude's background commands and Monitor watches stay in the running-jobs pill after the turn ends, until they finish; while Claude works, the pill sits on the Working line
+
 ## 1.0.1
 
 ### Breaking Changes

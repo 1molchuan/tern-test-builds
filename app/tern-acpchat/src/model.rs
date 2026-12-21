@@ -503,6 +503,9 @@ pub struct TermBuf {
 	pub output: String,
 	/// Its exit code, once it exited.
 	pub exit:   Option<i32>,
+	/// Whether it exited, also when no exit code came (Claude reports none
+	/// for a command that went to the background).
+	pub ended:  bool,
 }
 
 /// One tool call, merged from `tool_call` and its `tool_call_update`s.
@@ -595,6 +598,36 @@ impl Tool {
 			.iter()
 			.find(|(i, _)| *i == index)
 			.map(|(_, blob)| blob.as_str())
+	}
+
+	/// Whether Claude runs this call's work on after the call returns: a Bash
+	/// command it asked to background (`run_in_background`) or whose result
+	/// names its task (`backgroundTaskId`, also for a command moved there
+	/// mid-run), or a Monitor's watch.
+	pub fn backgrounded(&self) -> bool {
+		if self.given.as_deref() == Some("Monitor") {
+			return true;
+		}
+		let job = self
+			.meta
+			.get("claudeCode")
+			.and_then(|c| c.get("toolResponse"))
+			.and_then(|r| r.get("backgroundTaskId"))
+			.is_some_and(Value::is_string);
+		job || self
+			.raw_input
+			.as_ref()
+			.and_then(|i| i.get("run_in_background"))
+			.and_then(Value::as_bool)
+			== Some(true)
+	}
+
+	/// Whether this call settled while its backgrounded work runs on: the
+	/// agent holds its terminal open until `terminal_exit`.
+	pub fn detached(&self) -> bool {
+		self.status == ToolStatus::Done
+			&& self.backgrounded()
+			&& self.term.as_ref().is_some_and(|t| !t.ended)
 	}
 
 	/// Re-derives [`Tool::name`] (see [`tool_name`]).
