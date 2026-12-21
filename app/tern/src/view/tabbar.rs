@@ -103,7 +103,7 @@ use super::{
 use crate::{
 	layout::Node,
 	limits::Limits,
-	session::{Session, TabColor},
+	session::{Pane, Session, TabColor},
 	settings::Layout,
 };
 
@@ -401,8 +401,15 @@ fn rows_in(app: &Tern, space: u64, picked: &[u64]) -> Vec<TabRow> {
 				limits: t.limits,
 				// Where the tab lists show a second line (rail, side lists), it
 				// leads with what the tab's icons say in words: the state a
-				// glyph's tint and badge alone would leave to guess.
-				sub: {
+				// glyph's tint and badge alone would leave to guess. With
+				// Settings::tab_activity, what the agent says it is doing takes
+				// the line while it works: the words for the state, and more.
+				sub: if let Some(activity) = pane
+					.filter(|_| s.settings.tab_activity)
+					.and_then(Pane::activity)
+				{
+					activity.to_owned()
+				} else {
 					let place = if panes > 1 {
 						stencil_i18n::tr!("core.tabbar.panes", cwd = cwd.as_str(), count = panes)
 					} else {

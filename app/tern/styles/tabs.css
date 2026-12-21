@@ -77,9 +77,12 @@ html.tabs-h .tn-vt-ghosts {
 		/* the title gives way last (tabbar.rs meta, .keys): from its own width, the shortcut beside it takes the
 		   whole shrink (a weight that leaves the title under a 1/128 px share, short of an ellipsis) until it is
 		   gone, and once its room can't hold the whole shortcut that wraps past the one-line height, out of sight,
-		   rather than show cut or cut the title */
-		.lbl {
+		   rather than show cut or cut the title. The title stacks over its activity line (tabrow.rs .vtx) */
+		.vtx {
 			flex: 1 1 auto;
+			min-width: 0;
+			display: flex;
+			flex-direction: column;
 		}
 		.meta.keys {
 			flex: 0 10000000 auto;
@@ -103,6 +106,24 @@ html.tabs-h .tn-vt-ghosts {
 		}
 	}
 	.g-sp-cur::part(head) {
+		color: var(--t2);
+	}
+}
+/* what a tab's agent says it is doing (tabrow.rs .act; Settings › Appearance › Show agent
+   activity in tabs): a second line under the title, in meta ink and cut at its tail. The row
+   grows to hold it; one-line rows keep the column's 30px (shell.css) */
+#sidebar .tn-vt .nav-row.act-on {
+	height: auto;
+	min-height: 30px;
+	padding-block: 6px;
+	.act {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		font-size: var(--fs-meta);
+		line-height: var(--lh-meta);
+		color: var(--t3);
+	}
+	&:is(:hover, .on) .act {
 		color: var(--t2);
 	}
 }

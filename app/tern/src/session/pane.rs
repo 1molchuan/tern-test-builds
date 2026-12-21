@@ -1248,6 +1248,22 @@ impl Pane {
 		!self.hibernated && self.state().is_some_and(State::under_way)
 	}
 
+	/// What its program says it is doing while [mid-work](Self::working):
+	/// its current status record's message, else that record's title (a
+	/// background job's child record carries only a title).
+	pub fn activity(&self) -> Option<&str> {
+		if !self.working() {
+			return None;
+		}
+		let record = self.status()?;
+		record
+			.msg
+			.as_deref()
+			.or(record.title.as_deref())
+			.map(str::trim)
+			.filter(|text| !text.is_empty())
+	}
+
 	/// Whether it works: while the running command reports its status (omp
 	/// rests between turns), whether that says it is mid-work; else whether a
 	/// command runs at all. A sleeping pane's does not.

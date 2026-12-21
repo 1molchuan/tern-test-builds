@@ -694,6 +694,12 @@ pub struct Settings {
 	/// across sessions). Tabs along the top keep the current session's
 	/// numbers: [`Session::numbered_tabs`](crate::session::Session).
 	pub global_tab_numbers:      bool,
+	/// A tab says, under its name, what its agent is doing: the focused
+	/// pane's program status message (OSC 7501 `msg`) while it works or
+	/// waits on you (Settings › Appearance › Show agent activity in tabs).
+	/// Side tabs and the Rail layout's tabs show it: `view::vtabs`,
+	/// `view::tabbar`.
+	pub tab_activity:            bool,
 	/// What moving focus further towards the tab's edge does (Settings ›
 	/// General › At the edge of a tab): stay, go on to the previous or next
 	/// tab (← and → between tabs along the top, ↑ and ↓ between side tabs;

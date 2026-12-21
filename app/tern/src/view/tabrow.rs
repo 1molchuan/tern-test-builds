@@ -158,16 +158,10 @@ pub(super) fn mount(doc: &mut Document, parent: NodeId, tab: u64, list: List) ->
 pub(super) enum Content<'a> {
 	/// `headed`: its panes' headers name them ([`tabbar::TabRow::headed`]),
 	/// so the title shows only to the screen reader.
-	Bar {
-		faces:  &'a [Card],
-		sub:    &'a str,
-		post:   bool,
-		peer:   u32,
-		headed: bool,
-	},
-	Vertical {
-		hits: &'a [usize],
-	},
+	Bar { faces: &'a [Card], sub: &'a str, post: bool, peer: u32, headed: bool },
+	/// `activity`: what the tab's agent says it is doing, a second line
+	/// under the title (empty: none; [`Settings::tab_activity`](crate::settings::Settings)).
+	Vertical { hits: &'a [usize], activity: &'a str },
 }
 
 pub(super) struct Row<'a> {
@@ -191,7 +185,7 @@ pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) -> bool {
 		Content::Bar { faces, sub, post, peer, headed } => {
 			(true, faces, sub, post, peer, headed, &[][..])
 		},
-		Content::Vertical { hits } => (false, &[][..], "", false, 0, false, hits),
+		Content::Vertical { hits, activity } => (false, &[][..], activity, false, 0, false, hits),
 	};
 	let props = Props {
 		tab,
@@ -235,14 +229,20 @@ pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) -> bool {
 	} else {
 		faces
 	};
-	let spoken =
+	let mut spoken =
 		format!("{}{}{}", row.title, deck::spoken(cards), tabbar::spoken_limits(limited.as_deref()));
+	// The label replaces the row's text for a screen reader, so it carries the
+	// activity line.
+	if !bar && !sub.is_empty() {
+		spoken.push_str(", ");
+		spoken.push_str(sub);
+	}
 	let mut fc = None;
 	let mut cap = None;
 	ui!(patch doc, root =>
 		<button class={if bar { "tt kit-tab" } else { "nav-row" }} class:on={row.on}
 			class:picked={row.picked} class:working={row.deck.working()} class:post={post}
-			class:headed={headed}
+			class:headed={headed} class:act-on={!bar && !sub.is_empty()}
 			class:tn-pc={peer > 0} class:odd={peer % 2 == 1} data-tc={row.color.map(TabColor::key)}
 			role={bar.then_some("tab")} aria-current={(!bar && row.on).then_some("page")}
 			aria-selected={bar.then_some(if row.on { "true" } else { "false" })}
@@ -252,13 +252,18 @@ pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) -> bool {
 				<span ref={&mut fc} class="fc" aria-hidden="true"/>
 				<span class="tx"><span class="nm">{row.title}</span><span class="sub">{sub}</span></span>
 			} else {
-				<span class="lbl">
-					if hits.is_empty() {
-						{row.title}
-					} else {
-						for (start, run, hit) in runs(row.title, hits), key = start {
-							<span>if hit { <mark>{run}</mark> } else { {run} }</span>
+				<span class="vtx">
+					<span class="lbl">
+						if hits.is_empty() {
+							{row.title}
+						} else {
+							for (start, run, hit) in runs(row.title, hits), key = start {
+								<span>if hit { <mark>{run}</mark> } else { {run} }</span>
+							}
 						}
+					</span>
+					if !sub.is_empty() {
+						<span class="act">{sub}</span>
 					}
 				</span>
 			}

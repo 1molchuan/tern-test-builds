@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Tabs
+
+- **Agent activity in tabs**: side tabs and Rail can say under a tab's name what its agent reports doing while it works or waits on you (Settings › Appearance › Show agent activity in tabs)
+
 ## 1.0.1
 
 ### Breaking Changes
