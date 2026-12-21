@@ -1,12 +1,13 @@
 //! Components and children: what `ui!` markup mounts.
 
 use std::{
-	any::{Any, TypeId},
+	any::{Any, TypeId, type_name},
 	borrow::Cow,
 	collections::VecDeque,
 	hash::Hash,
 	marker::PhantomData,
 	rc::Rc,
+	sync::Once,
 };
 
 use smallvec::SmallVec;
@@ -566,6 +567,9 @@ impl Document {
 			let rows = rows.into_iter();
 			let mut order = Vec::with_capacity(rows.size_hint().0);
 			for (key, props) in rows {
+				if model.repeated(&key) {
+					continue;
+				}
 				let node = if let Some(node) = model.take_live(doc, &key) {
 					patch(doc, node, &key, &props);
 					node
@@ -618,8 +622,23 @@ impl Document {
 struct KeyScope<Site, K>(Option<Keyed<K>>, PhantomData<Site>);
 
 impl<K: Eq + Hash> Keyed<K> {
+	/// Whether this pass already placed a row under `key`. Keys often come
+	/// from data that does not promise them unique (a GitHub timeline, a
+	/// check rollup), so release builds drop the repeat (logged once) rather
+	/// than take the app down; debug builds panic to point at the caller.
+	fn repeated(&self, key: &K) -> bool {
+		let repeated = self.spare.contains_key(key);
+		debug_assert!(!repeated, "duplicate key in reconciliation scope");
+		if repeated {
+			static LOGGED: Once = Once::new();
+			LOGGED.call_once(|| {
+				tracing::error!(key = type_name::<K>(), "duplicate key in reconciliation scope; row dropped");
+			});
+		}
+		repeated
+	}
+
 	fn take_live(&mut self, doc: &mut Document, key: &K) -> Option<NodeId> {
-		assert!(!self.spare.contains_key(key), "duplicate key in reconciliation scope");
 		let old = self.current.remove(key).filter(|&n| doc.contains(n));
 		if let Some(node) = old
 			&& doc.is_exiting(node)
@@ -646,6 +665,9 @@ impl<K: Eq + Hash> Keyed<K> {
 		key: K,
 		render: impl FnOnce(&mut Document, NodeId, Option<NodeId>, &K) -> NodeId,
 	) {
+		if self.repeated(&key) {
+			return;
+		}
 		let old = self.take_live(doc, &key);
 		let before = doc.children(parent).get(*cursor).copied();
 		if let Some(node) = old
