@@ -660,6 +660,12 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 					*slot = Entry::Item(id);
 				}
 			}
+			// A filled span may be evicted before it comes back into view.
+			ps.asked.take_if(|span| {
+				entries
+					.get(span.clone())
+					.is_none_or(|rows| !rows.contains(&Entry::Pending))
+			});
 			entries
 		} else if p.get("order").is_some() {
 			order

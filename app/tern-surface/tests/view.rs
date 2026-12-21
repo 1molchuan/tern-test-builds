@@ -10685,6 +10685,46 @@ fn scrolling_a_windowed_picker_into_placeholders_asks_once_for_the_mounted_span(
 }
 
 #[test]
+fn a_windowed_picker_asks_again_after_a_filled_span_leaves_the_window() {
+	let mut pane = Pane::new();
+	let home = windowed_picker(0, 50, 100_000, "s0");
+	let (list, _) = open_picker(&mut pane, home.clone());
+	let scroll = |pane: &mut Pane, y| {
+		pane.app.ui.scroll_to(list, 0.0, y, ScrollBehavior::Instant);
+		pane.sync();
+	};
+	let end = pane.app.ui.scroll_size(list).h;
+	scroll(&mut pane, end);
+	let asked = ranges(&mut pane);
+	let [(from, to)] = asked[..] else {
+		panic!("expected one request at the end: {asked:?}")
+	};
+	assert_eq!(to, 100_000);
+	let fill = |pane: &mut Pane, count| {
+		let rows = windowed_picker(from as usize, count, 100_000, "s0");
+		pane.frame(json!([["set", "pk", rows]]));
+		pane.sync();
+	};
+	let count = (to - from) as usize;
+	fill(&mut pane, count - 1);
+	assert!(ranges(&mut pane).is_empty(), "no repeat while a row is outstanding");
+	fill(&mut pane, count);
+	assert!(all(&pane, ".pk-row.pend").is_empty());
+	// Home supplies its own rows in the same frame, before the next layout.
+	pane
+		.app
+		.ui
+		.scroll_to(list, 0.0, 0.0, ScrollBehavior::Instant);
+	pane.frame(json!([["set", "pk", home]]));
+	pane.sync();
+	assert!(ranges(&mut pane).is_empty(), "Home was supplied without a request");
+	scroll(&mut pane, end);
+	assert_eq!(ranges(&mut pane), asked);
+	fill(&mut pane, count);
+	assert_eq!(all(&pane, "#pk-s99999").len(), 1);
+}
+
+#[test]
 fn a_windowed_picker_moving_its_window_is_no_new_row_set() {
 	let mut pane = Pane::new();
 	let (list, rows) = open_picker(&mut pane, windowed_picker(0, 50, 5000, "s0"));

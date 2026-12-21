@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Long lists in plugins could show blank rows when you jumped to the top and scrolled straight back to the end
+
 ## 1.0.1
 
 ### Breaking Changes
