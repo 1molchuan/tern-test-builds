@@ -282,6 +282,9 @@
 
 /* Standalone Markdown and Spine overlay controls; Reader and Console reserve a row. */
 @scope (:root, .sf-chat-spine) to (.sf-chat-reader, .sf-chat-console) {
+	.sf-md .md .code.head-shown > .code-head {
+		margin: 4px 4px 0;
+	}
 	.sf-md .md .code:not(.head-shown) {
 		display: flex;
 		flex-direction: column;
@@ -379,11 +382,8 @@
 		-webkit-user-select: none;
 	}
 	.sf-md .md .code:hover > .code-head,
-	.sf-md .md .code-head:focus-within {
-		opacity: 1;
-	}
+	.sf-md .md .code-head:focus-within,
 	.sf-md .md .code.head-shown > .code-head {
-		margin: 4px 4px 0;
 		opacity: 1;
 	}
 	/* an icon head (an `md` node's icons): square buttons, their words in title and aria-label */
