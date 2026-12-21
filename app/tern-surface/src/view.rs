@@ -1587,6 +1587,9 @@ enum Do {
 	/// Runs this action (`toggle`, `copy`, `open`, `zoom`, `select`,
 	/// `activate` or custom).
 	Action(String),
+	/// Sends a `diff` line's action with its fields (`side`, `old`, `new`):
+	/// `actions.line` ([`crate::kinds::diff`]).
+	Line(String, serde_json::Map<String, Value>),
 	/// Reports a control the user flipped ([`kinds::el::changed`]).
 	Flip,
 	/// Copies a thought's text ([`crate::thoughts::text`]): its Copy button.
