@@ -1665,6 +1665,9 @@ vi = "mỗi lệnh cũng nhận [--json] [--window KEY]"
 zh-Hans = "所有子命令均支持 [--json] [--window KEY]"
 zh-Hant = "所有子命令均支援 [--json] [--window KEY]"
 
+[daemon.cli.plugin_test_summary]
+en = "runs scenarios with DIR's package loaded"
+
 [daemon.cli.restart_summary]
 en = "Tern again, as installed now"
 ar = "يعيد تشغيل Tern بالإصدار المثبّت حاليًا"

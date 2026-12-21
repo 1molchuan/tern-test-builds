@@ -437,6 +437,12 @@ const COMMANDS: &[Cmd] = &[
 			Cmd { args: &[Arg::Dir], ..cmd("link", "use a plugin where it is") },
 			Cmd { args: &[Arg::Plugin], ..cmd("unlink", "stop using a linked plugin") },
 			Cmd { args: &[Arg::Dir], ..cmd("types", "write DIR/tern.d.luau for luau-lsp") },
+			Cmd {
+				flags: &[valued("--out", "write the shots here", Arg::Dir)],
+				args: &[Arg::Dir],
+				rest: Some(Arg::Path),
+				..cmd("test", "run a package's scenarios headless")
+			},
 		],
 		..cmd("plugin", "manage plugins")
 	},

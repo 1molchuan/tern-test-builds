@@ -442,6 +442,17 @@ pub enum Plugins {
 	/// defaults).
 	#[op("plugins fixtures")]
 	Fixtures,
+	/// Makes this process's plugins the package in a directory, or every
+	/// package in a plugins directory, loaded now (only without a daemon,
+	/// whose plugins are its own), and waits (real time) until they loaded
+	/// and what they sent is in.
+	///
+	/// A plugin of your own in a headless run (`tern shot`, `tern serve`); a
+	/// relative path starts at the working directory. Every package runs,
+	/// whatever `settings.json` turns off, and their data directories are the
+	/// session's own, never the user's. Fails when a package does not load.
+	#[op("plugins load {dir}")]
+	Load(String),
 	/// Runs an action by name, as a key would (`new_tab`,
 	/// `plugin.hello.say_hi`).
 	#[op("plugins run {action}")]
@@ -1073,6 +1084,24 @@ impl scenario::World for World {
 				crate::plugins::reload(app);
 				return Ok(Settle::Until { done: plugins_loaded, then: SETTLED_MS });
 			},
+			Self::Plugins(Plugins::Load(dir)) => {
+				if app.session.attached() {
+					return Err(CommandError::Failed(
+						stencil_i18n::tr!(
+							"core.world_scenario.plugins_load_a_daemon_runs_this_machine_s_panes"
+						)
+						.into_owned(),
+					));
+				}
+				crate::plugins::use_paths(load_paths(dir).map_err(CommandError::Failed)?);
+				// Every package it names runs: a headless session's settings
+				// are the defaults, a served window's may turn some off.
+				app.session.settings.plugins = true;
+				app.session.settings.plugins_disabled.clear();
+				app.session.reload_plugins();
+				crate::plugins::reload(app);
+				return Ok(Settle::Until { done: plugins_loaded, then: SETTLED_MS });
+			},
 			Self::Plugins(Plugins::Run(name)) => {
 				let action = name
 					.parse::<super::keymap::Action>()
@@ -1335,6 +1364,56 @@ fn plugins_loaded(app: &Tern) -> bool {
 #[cfg(not(desktop))]
 const fn plugins_loaded(_: &Tern) -> bool {
 	true
+}
+
+/// The plugins directory and data root `plugins load` puts in place of the
+/// user's for `dir`.
+///
+/// A package (a directory with a `plugin.toml`) is linked from a plugins
+/// directory staged in the session's scratch directory
+/// ([`crate::session::scratch_dir`]); any other directory is the plugins
+/// directory itself. The data root is staged beside the link.
+///
+/// # Errors
+/// `dir` is no directory, holds no package, or holds one that does not load.
+fn load_paths(dir: &str) -> Result<tern_plugins::manifest::Paths, String> {
+	let failed = |path: &Path, error: &dyn fmt::Display| {
+		stencil_i18n::tr!(
+			"core.world_scenario.plugins_load_failed",
+			path = path.to_string_lossy(),
+			error = error.to_string(),
+		)
+	};
+	let dir = std::path::absolute(dir).map_err(|e| failed(Path::new(dir), &e))?;
+	if !dir.is_dir() {
+		return Err(stencil_i18n::tr!(
+			"core.world_scenario.plugins_load_not_a_directory",
+			path = dir.to_string_lossy(),
+		));
+	}
+	let stage = crate::session::scratch_dir().join("tern-plugins-load");
+	let plugins = if dir.join("plugin.toml").is_file() {
+		let links = stage.join("plugins");
+		std::fs::create_dir_all(&links)
+			.and_then(|()| {
+				std::fs::write(links.join("package.path"), dir.as_os_str().as_encoded_bytes())
+			})
+			.map_err(|e| failed(&links, &e))?;
+		links
+	} else {
+		dir.clone()
+	};
+	let installed = tern_plugins::manifest::load(&plugins);
+	if let Some(problem) = installed.problems.first() {
+		return Err(failed(Path::new(&problem.dir), &problem.error));
+	}
+	if installed.packages.is_empty() {
+		return Err(stencil_i18n::tr!(
+			"core.world_scenario.plugins_load_no_package",
+			path = dir.to_string_lossy(),
+		));
+	}
+	Ok(tern_plugins::manifest::Paths { plugins, data: stage.join("data") })
 }
 
 /// What `plugins expect` still waits for: the plugins' work, or, while they

@@ -22,7 +22,7 @@ shot split-status
 
 | Command | Does |
 | --- | --- |
-| `tern shot [SCENARIO...] [--out DIR] [--size WxH[@S]] [--scale S] [--theme light\|dark\|both] [--flat]` | Runs scenarios offscreen and writes a PNG plus its layout JSON for every `shot` command, into `DIR/<scenario>/` (default `target/shots/tern`). `SCENARIO` is a `.txt` file, a directory of them or the name of a Tern golden. |
+| `tern shot [SCENARIO...] [--out DIR] [--size WxH[@S]] [--scale S] [--theme light\|dark\|both] [--flat] [--prelude FILE]` | Runs scenarios offscreen and writes a PNG plus its layout JSON for every `shot` command, into `DIR/<scenario>/` (default `target/shots/tern`). `SCENARIO` is a `.txt` file, a directory of them or the name of a Tern golden. `--prelude FILE` plays the scenario in `FILE` at the start of each one. |
 | `tern serve [--control EP] [--out DIR]` | A headless window on a control endpoint, until `quit`. |
 | `tern --control EP [ARGS]` | An ordinary window that also listens on a control endpoint. |
 | `tern ctl [--control EP] COMMAND...` | Sends one command to `serve` or a window and prints its JSON reply. In a Tern pane, without `--control`: to the window showing the pane. |

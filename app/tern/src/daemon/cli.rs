@@ -68,7 +68,7 @@ pub(crate) const COMMANDS: [&str; 32] = [
 /// Every command's syntax, a line each (some take two), as `tern <command>
 /// --help` and a wrong call show them (`crate::completion` completes every
 /// flag they name).
-pub(crate) const SYNTAX: [(&str, &str); 46] = [
+pub(crate) const SYNTAX: [(&str, &str); 47] = [
 	("ls", "tern ls [--json]                          "),
 	("inspect", "tern inspect [--json]                     "),
 	("new", "tern new session NAME [LAUNCH]            "),
@@ -111,6 +111,7 @@ pub(crate) const SYNTAX: [(&str, &str); 46] = [
 	("plugin", "tern plugin link DIR | unlink ID          "),
 	("plugin", "tern plugin types DIR                     "),
 	("plugin", "      "),
+	("plugin", "tern plugin test DIR [SCENARIO...] [--out DIR]  "),
 	("restart", "tern restart [--json]                     "),
 	("reopen", "tern reopen [KEY...] [--json]             "),
 	("quick", "tern quick                                "),
@@ -161,6 +162,7 @@ const SYNTAX_DESCRIPTIONS: [Option<&str>; SYNTAX.len()] = [
 	Some("daemon.cli.plugin_summary_5"),
 	Some("daemon.cli.plugin_summary_6"),
 	Some("daemon.cli.plugin_summary_7"),
+	Some("daemon.cli.plugin_test_summary"),
 	Some("daemon.cli.restart_summary"),
 	Some("daemon.cli.reopen_summary"),
 	Some("daemon.cli.quick_summary"),
@@ -262,7 +264,7 @@ fn usage(name: &str) -> String {
 }
 
 /// Flags that take a value.
-const VALUED: [&str; 14] = [
+const VALUED: [&str; 15] = [
 	"--window",
 	"--cwd",
 	"--until",
@@ -277,6 +279,7 @@ const VALUED: [&str; 14] = [
 	"--table",
 	"--import-csv",
 	"--project",
+	"--out",
 ];
 /// The flags of a block's launch.
 const LAUNCH: [&str; 3] = ["--cwd", "--keep-open", "--end-on-success"];
@@ -1282,6 +1285,10 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				));
 			}
 			Ok(ExitCode::SUCCESS)
+		},
+		("plugin", ["test", dir, scenarios @ ..]) => {
+			args.allow(&["--out"])?;
+			Ok(plugin::test(dir, scenarios, args.value("--out"))?)
 		},
 		_ => Err(Fail::Usage(if handles(name) {
 			stencil_i18n::tr!(

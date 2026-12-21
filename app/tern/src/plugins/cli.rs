@@ -457,6 +457,76 @@ pub fn types(dir: &str) -> io::Result<PathBuf> {
 	Ok(file)
 }
 
+/// Runs `scenarios` headless with the package in `dir` loaded first, and
+/// answers how they went: `tern shot`'s exit code.
+///
+/// A scenario is a file, or a directory for its `.txt` files; with none,
+/// the package's `tests` directory. Each plays in this executable's `tern
+/// shot` after a `plugins load` of the package, so the user's plugins and
+/// their data stay out of it; its shots go to `out` (default
+/// `<dir>/tests/shots`).
+///
+/// # Errors
+/// When `dir` holds no valid package, there is no scenario to run, or this
+/// executable cannot be started.
+pub fn test(
+	dir: &str,
+	scenarios: &[&str],
+	out: Option<&str>,
+) -> io::Result<std::process::ExitCode> {
+	use std::process::ExitCode;
+
+	let package = local_dir(dir)?;
+	validate(&package)?;
+	let tests = package.join("tests");
+	let named: Vec<PathBuf> = if scenarios.is_empty() {
+		vec![tests.clone()]
+	} else {
+		scenarios.iter().map(PathBuf::from).collect()
+	};
+	let mut files = Vec::new();
+	for path in named {
+		if path.is_dir() {
+			let mut found: Vec<PathBuf> = fs::read_dir(&path)?
+				.filter_map(|entry| Some(entry.ok()?.path()))
+				.filter(|file| file.extension().is_some_and(|e| e == "txt"))
+				.collect();
+			found.sort();
+			files.extend(found);
+		} else if !scenarios.is_empty() {
+			files.push(path);
+		}
+	}
+	if files.is_empty() {
+		return Err(io::Error::new(
+			io::ErrorKind::NotFound,
+			stencil_i18n::tr!(
+				"cli.plugins_cli.no_scenarios",
+				path = stencil_i18n::Arg::display(&tests.display()),
+			),
+		));
+	}
+	let load = package
+		.to_string_lossy()
+		.replace('\\', "\\\\")
+		.replace('"', "\\\"");
+	let prelude = std::env::temp_dir().join(format!("tern-plugin-test-{}.txt", std::process::id()));
+	fs::write(&prelude, format!("plugins load \"{load}\"\n"))?;
+	let status = Command::new(std::env::current_exe()?)
+		.arg("shot")
+		.arg("--prelude")
+		.arg(&prelude)
+		.arg("--out")
+		.arg(out.map_or_else(|| tests.join("shots"), PathBuf::from))
+		.args(&files)
+		.status();
+	let _ = fs::remove_file(&prelude);
+	Ok(status?
+		.code()
+		.and_then(|code| u8::try_from(code).ok())
+		.map_or(ExitCode::FAILURE, ExitCode::from))
+}
+
 /// The `.path` file in `plugins` that names `dir`.
 fn link_to(plugins: &Path, dir: &Path) -> io::Result<Option<PathBuf>> {
 	for entry in fs::read_dir(plugins)? {
