@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- C++20/23 module files (`.cppm`, `.ixx`, `.mxx`, `.ccm`, `.cxxm`) now get C++ syntax highlighting, comment toggling, and `clangd` language server support
+
 ## 1.0.1
 
 ### Breaking Changes

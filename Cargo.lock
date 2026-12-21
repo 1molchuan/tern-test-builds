@@ -8333,6 +8333,7 @@ dependencies = [
  "serde_json",
  "simd-adler32",
  "stencil-cfg",
+ "stencil-filetype",
  "stencil-hash",
  "stencil-thread",
  "stencil-ui",

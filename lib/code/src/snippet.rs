@@ -854,7 +854,7 @@ pub fn language_key(language: Option<&str>) -> String {
 		"python" | "py" => String::from("python"),
 		"go" | "golang" => String::from("go"),
 		"c" => String::from("c"),
-		"c++" | "cpp" | "cxx" | "cppm" | "ixx" | "mxx" | "ccm" | "cxxm" => String::from("cpp"),
+		"c++" | "cpp" | "cxx" => String::from("cpp"),
 		"html" | "xml" => String::from("html"),
 		"css" | "scss" => String::from("css"),
 		"markdown" | "md" => String::from("markdown"),
