@@ -14,8 +14,10 @@
 //! group appends each keystroke's inverse to a list (no text copying) and
 //! composes them when it closes.
 //!
-//! Caps: 10,000 groups or 64 MiB of stored text; the oldest groups go first
-//! (the newest group is always kept, so a huge reload stays undoable).
+//! Caps: 10,000 groups or 64 MiB of stored text across both stacks; the
+//! oldest groups go first, undo groups from the oldest, then redo groups from
+//! the last to redo. The step just made, redone or undone is always kept, so
+//! a huge reload stays undoable (and redoable once undone).
 //!
 //! Collaboration: each window undoes only its own edits. A remote or disk
 //! change applied to the text is folded in with [`History::transform_all`],
@@ -212,18 +214,21 @@ impl History {
 		self.open = false;
 	}
 
-	/// Trim from the far end of the stack that just grew, keeping the
-	/// immediate reverse step even if it alone exceeds the byte budget.
-	fn trim(&mut self, reverse: EditKind) {
-		let (grown, other) = if reverse == EditKind::Redo {
-			(&mut self.redo, &mut self.undo)
-		} else {
-			(&mut self.undo, &mut self.redo)
-		};
-		while grown.len() > self.max_groups || self.bytes > self.max_bytes {
-			let old = if grown.len() > 1 { grown.pop_front() } else { other.pop_front() };
-			let Some(old) = old else { break };
-			self.bytes -= old.bytes;
+	/// Drops the oldest groups beyond the caps: undo groups oldest first,
+	/// then redo groups last-to-redo first. Keeps the step that just moved
+	/// onto `grown` (the newest undo, or after an undo the next redo) even
+	/// if it alone exceeds the byte cap.
+	fn trim(&mut self, grown: EditKind) {
+		let (keep_undo, keep_redo) = if grown == EditKind::Redo { (0, 1) } else { (1, 0) };
+		while self.undo.len() > self.max_groups || self.bytes > self.max_bytes {
+			let old = if self.undo.len() > keep_undo {
+				self.undo.pop_front()
+			} else if self.redo.len() > keep_redo {
+				self.redo.pop_front()
+			} else {
+				break;
+			};
+			self.bytes -= old.expect("len > keep").bytes;
 		}
 	}
 

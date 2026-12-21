@@ -45,6 +45,24 @@ fn undo_bounds_redo_text_and_keeps_the_next_steps() {
 }
 
 #[test]
+fn undo_over_the_cap_drops_old_undo_groups_before_newer_redos() {
+	let mut h = History::with_limits(10, 10);
+	let mut rope = Rope::from("oldold");
+	let mut sel = Selections::caret(0);
+	edit(&mut h, &mut rope, &mut sel, 0..6, "", EditKind::Delete, 0.0);
+	edit(&mut h, &mut rope, &mut sel, 0..0, "aaaa", EditKind::Paste, 1.0);
+	edit(&mut h, &mut rope, &mut sel, 4..4, "bbbb", EditKind::Paste, 2.0);
+	h.undo(&mut rope).unwrap();
+	h.undo(&mut rope).unwrap();
+	assert!(rope.is_empty());
+	assert!(!h.can_undo(), "the old delete goes before the newer pastes' redos");
+	assert_eq!(h.bytes(), 8);
+	h.redo(&mut rope).unwrap();
+	h.redo(&mut rope).unwrap();
+	assert_eq!(rope, "aaaabbbb");
+}
+
+#[test]
 fn oversized_redo_remains_replayable_across_the_shared_limit() {
 	let mut h = History::with_limits(10, 3);
 	let mut rope = Rope::from("old");
