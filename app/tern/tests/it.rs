@@ -22,6 +22,7 @@ mod pane_resize;
 mod park_dodge;
 mod pdf_view;
 mod plan_doc;
+mod plugin_resize;
 mod plugins;
 mod quick_chat;
 mod read_dwell;
