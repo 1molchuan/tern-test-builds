@@ -36,6 +36,7 @@ versions (`src/changelog.rs`).
 - A split pane's drag grip no longer flickers between the bar and the dotted handle under a resting pointer, or takes clicks meant for the terminal's first line
 - Return did nothing in the close confirmation of a browser block or a block playing video or audio, and Esc could switch to another tab
 - A usage widget disappeared from the widget bar when omp answered without usage for its provider, as when its auth broker was out of reach; it now keeps the last reading, dimmed, for up to a day
+- The OpenCode Go usage widget now shows the OpenCode logo in the widget bar and its card
 - Reconnecting to an image-heavy workspace could repeatedly disconnect on a slow link before the transcript images finished loading
 - Clicking a quoted file path with spaces in terminal output could open only part of the path or fail to open the file
 - Editor hover tooltips could appear behind a floating file card, hiding the documentation
