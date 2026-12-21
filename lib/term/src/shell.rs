@@ -2764,9 +2764,9 @@ exit
 		if let Some(fish) = which_fish() {
 			fs::create_dir_all(home.join(".config/fish")).expect("create");
 			// fish 4's prompt runs `jj` for its VCS part; keep it off the stub.
-			let script = "set -gx TERN_LENSES 1\nfunction fish_vcs_prompt; end\nfunction jj; if set -q \
-			              JJ_PAGER; echo \"JJ_PAGER=[$JJ_PAGER]\"; else; echo \"JJ_PAGER=[unset]\"; end; \
-			              end\n";
+			let script = "set -gx TERN_LENSES 1\nfunction fish_vcs_prompt; end\nfunction jj; if set \
+			              -q JJ_PAGER; echo \"JJ_PAGER=[$JJ_PAGER]\"; else; echo \
+			              \"JJ_PAGER=[unset]\"; end; end\n";
 			fs::write(home.join(".config/fish/config.fish"), script).expect("write fish");
 			runs.push((
 				"fish",

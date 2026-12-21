@@ -342,19 +342,16 @@ fn a_phone_plan_approve_chevron_centers_in_its_cell() {
 	let root = pane.app.ui.root();
 	pane.app.ui.add_class(root, "tn-phone");
 	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
-		["add", "ov", "layer", null, {"id": "ov", "k": "overlay", "p": {
-			"anchor": "center", "size": "lg", "modal": true, "role": "omp.overlay.planReview", "head": "Plan",
-		}, "c": [{"id": "b", "k": "buttons", "p": {"variant": "split", "role": "omp.plan.approve"}, "c": [
-			{"id": "go", "k": "button", "p": {"text": "Approve", "variant": "primary"}},
-			menu("more", json!({"trigger": "primary", "icon": "chev", "items": items()})),
-		]}]}]]));
+	["add", "ov", "layer", null, {"id": "ov", "k": "overlay", "p": {
+		"anchor": "center", "size": "lg", "modal": true, "role": "omp.overlay.planReview", "head": "Plan",
+	}, "c": [{"id": "b", "k": "buttons", "p": {"variant": "split", "role": "omp.plan.approve"}, "c": [
+		{"id": "go", "k": "button", "p": {"text": "Approve", "variant": "primary"}},
+		menu("more", json!({"trigger": "primary", "icon": "chev", "items": items()})),
+	]}]}]]));
 	pane.sync();
 	let trigger = pane.trigger("more");
 	let [cell, icon] = [trigger, pane.child(trigger, "ico")].map(|el| pane.app.ui.rect(el).raw());
-	assert!(
-		(icon.center().x - cell.center().x).abs() < 0.5,
-		"centered: {cell:?} {icon:?}"
-	);
+	assert!((icon.center().x - cell.center().x).abs() < 0.5, "centered: {cell:?} {icon:?}");
 }
 
 #[test]

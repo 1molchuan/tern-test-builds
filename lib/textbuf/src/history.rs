@@ -219,7 +219,11 @@ impl History {
 	/// onto `grown` (the newest undo, or after an undo the next redo) even
 	/// if it alone exceeds the byte cap.
 	fn trim(&mut self, grown: EditKind) {
-		let (keep_undo, keep_redo) = if grown == EditKind::Redo { (0, 1) } else { (1, 0) };
+		let (keep_undo, keep_redo) = if grown == EditKind::Redo {
+			(0, 1)
+		} else {
+			(1, 0)
+		};
 		while self.undo.len() > self.max_groups || self.bytes > self.max_bytes {
 			let old = if self.undo.len() > keep_undo {
 				self.undo.pop_front()
