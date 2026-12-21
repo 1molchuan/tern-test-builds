@@ -18850,6 +18850,44 @@ fn a_picker_preview_follows_the_child_marked_focused_over_the_omp_role() {
 }
 
 #[test]
+fn prefs_switch_rows_mark_the_query_as_it_is_typed() {
+	let sections = |on: bool| {
+		json!([{"id": "s", "page": "a", "rows": [{
+			"id": "hide", "label": "Hide thinking blocks", "hint": "Not shown to the user",
+			"control": {"k": "switch", "on": on},
+		}]}])
+	};
+	let marks = |pane: &Pane| -> Vec<String> {
+		let ui = &pane.app.ui;
+		ui.query_all("mark.pf-hit")
+			.expect("a selector")
+			.into_iter()
+			.map(|el| ui.text_content(el))
+			.collect()
+	};
+	let switches = |pane: &Pane| pane.app.ui.query_all(".pf-sw").expect("a selector");
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "pf", "k": "prefs", "p": {
+		"title": "Settings", "page": "a", "pages": [{"id": "a", "label": "A"}],
+		"query": "t", "sections": sections(false),
+	}})]);
+	assert_eq!(marks(&pane), ["t", "t", "t", "t"]);
+	pane.frame(json!([["set", "pf", {"query": "thinking"}]]));
+	pane.sync();
+	assert_eq!(marks(&pane), ["thinking"], "the first letter's marks are gone");
+
+	let before = switches(&pane);
+	pane.frame(json!([["set", "pf", {"sections": sections(true)}]]));
+	pane.sync();
+	assert_eq!(switches(&pane), before, "a flip under a query keeps the knob's slide");
+	assert!(pane.app.ui.has_class(before[0], "on"));
+
+	pane.frame(json!([["set", "pf", {"query": ""}]]));
+	pane.sync();
+	assert_eq!(marks(&pane), [""; 0], "clearing the search clears its marks");
+}
+
+#[test]
 fn prefs_children_go_where_their_slot_says_over_their_omp_role() {
 	let mut pane = Pane::new();
 	let row = |id: &str| json!({"id": id, "label": id, "control": {"k": "switch", "value": false}});

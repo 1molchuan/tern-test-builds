@@ -55,6 +55,10 @@ versions (`src/changelog.rs`).
 - Phone pickers can let you select a row to inspect it before applying your choice with a separate button
 - Plugin windows can ask language servers for definitions, references and hover text, with the new `lsp` permission in Settings › Plugins
 
+#### Windows
+
+- Text over solid backgrounds can use Windows ClearType for sharper small type without snapping letters to whole pixels.
+
 ### Changed
 
 - Tern uses less memory, especially in idle windows, long lists and text-heavy views, and lays out text and lists faster
@@ -69,6 +73,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - On touch screens, tapping Latest right after flicking up through a chat or terminal kept scrolling up instead of going back to the newest output
+- **Sound** in screen tabs could crackle or cut out while either computer was busy, and at every pause when the other computer runs Windows
 - PLY models with 16-bit vertex colors, such as LAS scans converted with PDAL, showed their colors blown out, mostly to white
 - Undoing many large pastes in the editor no longer keeps all their text in memory past the undo history's limit
 - A program Tern resumes in a zsh tab after a restart, such as omp, no longer fails for lack of a terminal when powerlevel10k's instant prompt is on
@@ -109,6 +114,8 @@ versions (`src/changelog.rs`).
 - ACP chats could stop answering when an agent or its tools tried to read from or configure the pane's terminal
 - Claude Code chats show how much of the 5-hour and weekly limits is used, instead of 5h N/A and 7d N/A until a limit is nearly reached
 - With Settings › Agents › Fold thinking on, every step of an omp thought could show twice once the agent went on to a tool call
+- Searching omp's settings left the first letter you typed highlighted throughout on/off settings instead of the whole search
+- In omp's settings, the warning icon on settings such as External thinking sat on its own line above the name instead of beside it
 
 #### Tabs
 
@@ -127,6 +134,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - ACP agent chats (Antigravity, Claude, Codex, Copilot) now resume after Tern restarts or updates instead of dying or garbling the PowerShell pane they ran in
+- On Windows 10 PCs and virtual machines without a graphics card, gradient text had holes, gradient-filled boxes had square corners, and some borders filled their box
 - Carly said omp was not found when omp was installed only on your `PATH`, such as with Scoop's bun, and the omp Tern found ran without the rest of your `PATH`
 
 #### Linux

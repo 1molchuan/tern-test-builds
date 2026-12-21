@@ -6,21 +6,24 @@
 
 use std::collections::hash_map::Entry;
 
+#[cfg(windows)]
+use stencil_color::Rgb8;
 use stencil_hash::HashMap;
 use stencil_math::Rect;
 
 use crate::{
 	Filter, Gpu, Layer, Renderer,
 	gpu::{self, Format, TextureCopy, TextureDesc, TextureWrite, Uses},
-	scene::{GlyphImage, GlyphKey, GlyphScene, GlyphSource, Scene},
+	scene::{GlyphFormat, GlyphImage, GlyphKey, GlyphScene, GlyphSource, Scene},
 };
 
 /// Atlas page edge in texels.
 const PAGE: u32 = 2048;
 /// Pages in the A8 atlas.
 const MONO_PAGES: u32 = 4;
-/// Pages in the RGBA atlas.
-const COLOR_PAGES: u32 = 2;
+/// Pages in the RGBA atlas: on Windows it also holds `ClearType` text
+/// (`GlyphFormat::Lcd`), four bytes a texel.
+const COLOR_PAGES: u32 = if cfg!(windows) { 4 } else { 2 };
 /// Most frames between atlas compactions that do not make room.
 const MAX_BACKOFF: u64 = 512;
 
@@ -45,21 +48,21 @@ impl Default for AtlasGeometry {
 #[derive(Copy, Clone, Debug)]
 pub struct GlyphSlot {
 	/// Array layer (page).
-	pub page:  u32,
+	pub page:   u32,
 	/// Texel x.
-	pub x:     u32,
+	pub x:      u32,
 	/// Texel y.
-	pub y:     u32,
+	pub y:      u32,
 	/// Width in texels.
-	pub w:     u32,
+	pub w:      u32,
 	/// Height in texels.
-	pub h:     u32,
+	pub h:      u32,
 	/// Bitmap left minus pen x.
-	pub left:  i32,
+	pub left:   i32,
 	/// Baseline to bitmap top.
-	pub top:   i32,
-	/// True when stored in the color atlas.
-	pub color: bool,
+	pub top:    i32,
+	/// What its texels hold, and so its atlas ([`GlyphFormat::rgba`]).
+	pub format: GlyphFormat,
 }
 
 #[derive(Debug, Default)]
@@ -356,6 +359,11 @@ pub struct Atlas {
 	unplaced:   u64,
 	/// Draws [`GlyphScene`]s for their slots, made on the first one.
 	painter:    Option<Box<Painter>>,
+	/// The subpixel variants the source named ([`GlyphSource::subpixel`]):
+	/// each grayscale glyph and ink to its variant's key. Dropped with the
+	/// glyphs a compaction or clear forgets, as every run is placed again.
+	#[cfg(windows)]
+	subpixel:   HashMap<(GlyphKey, Rgb8), GlyphKey>,
 	#[cfg(test)]
 	lookups:    usize,
 }
@@ -384,7 +392,7 @@ impl GlyphSlot {
 		if self.page >= SET_PAGES {
 			return None;
 		}
-		Some(1 << (self.page + if self.color { SET_PAGES } else { 0 }))
+		Some(1 << (self.page + if self.format.rgba() { SET_PAGES } else { 0 }))
 	}
 }
 
@@ -397,17 +405,19 @@ impl Atlas {
 		let sheet =
 			|format, pages: u32| Sheet::new(device, format, edge, pages.clamp(1, caps.max_layers));
 		Self {
-			mono:                 sheet(Format::R8, geo.mono_pages),
-			color:                sheet(Format::Rgba8, geo.color_pages),
-			glyphs:               HashMap::default(),
-			batch_keys:           HashMap::default(),
-			batch:                Vec::new(),
-			epoch:                0,
-			textures:             0,
-			unplaced:             0,
-			painter:              None,
+			mono:                     sheet(Format::R8, geo.mono_pages),
+			color:                    sheet(Format::Rgba8, geo.color_pages),
+			glyphs:                   HashMap::default(),
+			batch_keys:               HashMap::default(),
+			batch:                    Vec::new(),
+			epoch:                    0,
+			textures:                 0,
+			unplaced:                 0,
+			painter:                  None,
+			#[cfg(windows)]
+			subpixel:                 HashMap::default(),
 			#[cfg(test)]
-			lookups:              0,
+			lookups:                  0,
 		}
 	}
 
@@ -431,6 +441,8 @@ impl Atlas {
 	pub fn clear(&mut self) {
 		tracing::debug!(glyphs = self.glyphs.len(), "clearing the glyph atlas");
 		self.glyphs.clear();
+		#[cfg(windows)]
+		self.subpixel.clear();
 		self.epoch += 1;
 		for sheet in [&mut self.mono, &mut self.color] {
 			for page in &mut sheet.pages {
@@ -463,17 +475,19 @@ impl Atlas {
 	/// Starts `frame`: compacts each atlas that ran out of room in the frame
 	/// before ([`Sheet::begin_frame`]), forgetting its glyphs (a new epoch).
 	pub fn begin_frame(&mut self, frame: u64) {
-		for color in [false, true] {
-			let sheet = if color {
+		for rgba in [false, true] {
+			let sheet = if rgba {
 				&mut self.color
 			} else {
 				&mut self.mono
 			};
 			if sheet.begin_frame(frame) {
-				tracing::debug!(color, "compacting the glyph atlas: the last frame ran out of room");
+				tracing::debug!(rgba, "compacting the glyph atlas: the last frame ran out of room");
 				self
 					.glyphs
-					.retain(|_, slot| slot.is_none_or(|slot| slot.color != color));
+					.retain(|_, slot| slot.is_none_or(|slot| slot.format.rgba() != rgba));
+				#[cfg(windows)]
+				self.subpixel.clear();
 				self.epoch += 1;
 			}
 		}
@@ -514,8 +528,8 @@ impl Atlas {
 
 	/// Queues a scene's absent glyphs through [`Self::queue_raster`].
 	pub(crate) fn queue_scene(&mut self, scene: &Scene) {
-		for (_, run) in scene.glyph_runs() {
-			for glyph in run {
+		for run in scene.glyph_runs() {
+			for glyph in run.glyphs {
 				self.queue_raster(glyph.key);
 			}
 		}
@@ -562,6 +576,35 @@ impl Atlas {
 		}
 	}
 
+	/// Places the subpixel variant of grayscale glyph `key` for text in
+	/// `ink` as [`Self::get`] places a key, when the source names one
+	/// ([`GlyphSource::subpixel`]).
+	#[cfg(windows)]
+	pub(crate) fn get_subpixel(
+		&mut self,
+		gpu: &Gpu,
+		glyphs: &mut GlyphPass<'_>,
+		key: GlyphKey,
+		ink: Rgb8,
+		frame: u64,
+	) -> Option<GlyphSlot> {
+		let variant = match self.subpixel.entry((key, ink)) {
+			Entry::Occupied(entry) => *entry.get(),
+			Entry::Vacant(entry) => *entry.insert(glyphs.source.subpixel(key, ink)?),
+		};
+		self.get(gpu, glyphs, variant, frame)
+	}
+
+	/// What [`Self::get_subpixel`] did with `key` and `ink`, read-only:
+	/// `None` when the source named no variant.
+	#[cfg(windows)]
+	pub(crate) fn lookup_subpixel(&self, key: GlyphKey, ink: Rgb8) -> Option<Lookup> {
+		self
+			.subpixel
+			.get(&(key, ink))
+			.map(|&variant| self.lookup(variant))
+	}
+
 	/// Looks up (rasterizing and uploading on a miss) the slot for `key`.
 	/// `None` for inkless glyphs or when every page is in use this frame.
 	pub fn get(
@@ -577,7 +620,7 @@ impl Atlas {
 		}
 		if let Some(entry) = self.glyphs.get(&key.0) {
 			let slot = (*entry)?;
-			let sheet = if slot.color {
+			let sheet = if slot.format.rgba() {
 				&mut self.color
 			} else {
 				&mut self.mono
@@ -589,15 +632,23 @@ impl Atlas {
 			self.glyphs.insert(key.0, None);
 			return None;
 		};
-		let (width, height, left, top, color) = match &miss {
-			Miss::Image(img) => (img.width, img.height, img.left, img.top, img.color),
-			Miss::Scene(glyph) => (glyph.width, glyph.height, glyph.left, glyph.top, glyph.color),
+		let (width, height, left, top, format) = match &miss {
+			Miss::Image(img) => (img.width, img.height, img.left, img.top, img.format),
+			Miss::Scene(glyph) => {
+				let format = if glyph.color {
+					GlyphFormat::Color
+				} else {
+					GlyphFormat::Mask
+				};
+				(glyph.width, glyph.height, glyph.left, glyph.top, format)
+			},
 		};
 		if width == 0 || height == 0 {
 			self.glyphs.insert(key.0, None);
 			return None;
 		}
-		let sheet = if color {
+		let rgba = format.rgba();
+		let sheet = if rgba {
 			&mut self.color
 		} else {
 			&mut self.mono
@@ -631,7 +682,7 @@ impl Atlas {
 				tracing::warn!(
 					width = w,
 					height = h,
-					color,
+					rgba,
 					"no room in the glyph atlas: every page is in use"
 				);
 			}
@@ -652,13 +703,13 @@ impl Atlas {
 			},
 		}
 		if let Some(p) = evicted {
-			tracing::debug!(page = p, color, "evicting a glyph atlas page");
+			tracing::debug!(page = p, rgba, "evicting a glyph atlas page");
 			self
 				.glyphs
-				.retain(|_, s| s.is_none_or(|s| s.color != color || s.page != p));
+				.retain(|_, s| s.is_none_or(|s| s.format.rgba() != rgba || s.page != p));
 			self.epoch += 1;
 		}
-		let slot = GlyphSlot { page, x, y, w, h, left, top, color };
+		let slot = GlyphSlot { page, x, y, w, h, left, top, format };
 		self.glyphs.insert(key.0, Some(slot));
 		Some(slot)
 	}

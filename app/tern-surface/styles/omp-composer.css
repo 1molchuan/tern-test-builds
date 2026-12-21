@@ -2299,7 +2299,10 @@
 	.sf-overlay[data-role='omp.autocomplete'] .sf-list {
 		--sf-row: 32px;
 	}
-	.sf-layer.sf-short-list .sf-overlay[data-role='omp.autocomplete'] .sf-list > .sf-list-scroll.max {
+	.sf-layer.sf-short-list
+		.sf-overlay[data-role='omp.autocomplete']
+		.sf-list
+		> .sf-list-scroll.max {
 		max-height: calc(var(--sf-popup-rows) * var(--sf-row)) !important;
 	}
 	.sf-overlay[data-role='omp.autocomplete'] .sf-item {
