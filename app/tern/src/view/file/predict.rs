@@ -122,6 +122,11 @@ struct Pending {
 	due_ms:     f64,
 	/// Generation at schedule time.
 	generation: u64,
+	/// Caret byte the edit left behind, when it left a single caret.
+	///
+	/// The selection change every edit reports for that caret keeps the
+	/// pending request; any other selection change cancels it.
+	caret:      Option<usize>,
 }
 
 /// Abstraction over FIM / edit-prediction backends (mockable in tests).
@@ -427,10 +432,11 @@ impl PredictEngine {
 	}
 
 	/// Schedules a debounced prediction for `block_id` [`DEBOUNCE_MS`] after
-	/// `now`, cancelling any prior pending or in-flight request.
-	pub fn schedule(&mut self, block_id: u64, now: f64) {
+	/// `now`, cancelling any prior pending or in-flight request. `caret` is
+	/// the caret byte the edit left behind, if it left a single caret.
+	pub fn schedule(&mut self, block_id: u64, now: f64, caret: Option<usize>) {
 		let generation = self.cancel();
-		self.pending = Some(Pending { block_id, due_ms: now + DEBOUNCE_MS, generation });
+		self.pending = Some(Pending { block_id, due_ms: now + DEBOUNCE_MS, generation, caret });
 	}
 
 	/// Returns the recent edit snippets as a sliceable Vec.
@@ -519,22 +525,44 @@ fn run_provider(
 
 /// Schedules a debounced edit prediction after a local edit on file block `id`.
 pub fn on_edited(app: &mut Tern, id: u64) {
+	let snapshot = snapshot_for_block(app, id);
 	// Always record cross-file context for non-sensitive text files.
-	if let Some((path, lang, rope, caret)) = snapshot_for_block(app, id) {
-		app.files.predict.note_edit(&path, &lang, &rope, caret);
+	if let Some((path, lang, rope, caret)) = &snapshot {
+		app.files.predict.note_edit(path, lang, rope, *caret);
 	}
 	if !app.session.settings.files.edit_predictions {
 		app.files.predict.cancel();
 		return;
 	}
 	let now = app.ui.now;
-	app.files.predict.schedule(id, now);
+	let caret = snapshot.as_ref().map(|(_, _, _, caret)| *caret);
+	app.files.predict.schedule(id, now, caret);
 	app.ui.wake_at(now + DEBOUNCE_MS);
 }
 
 /// Cancels any pending or in-flight prediction when the selection moves.
-pub fn on_selection_changed(app: &mut Tern, _id: u64) {
+///
+/// Every edit reports the caret it left behind as a selection change right
+/// after the edit itself; that report keeps the debounce the edit scheduled.
+/// Any other selection change cancels it.
+pub fn on_selection_changed(app: &mut Tern, id: u64) {
+	if app.files.predict.pending.as_ref().is_some_and(|pending| {
+		pending.block_id == id
+			&& pending
+				.caret
+				.is_some_and(|caret| caret_of(app, id) == Some(caret))
+	}) {
+		return;
+	}
 	app.files.predict.cancel();
+}
+
+/// The caret byte of block `id`'s code view, when it has one empty selection.
+fn caret_of(app: &Tern, id: u64) -> Option<usize> {
+	let code = super::views::code_handle(app, id)?;
+	let view = code.view(&app.ui)?;
+	let sels = view.selections();
+	(sels.len() == 1 && sels.primary().is_empty()).then_some(sels.primary().head)
 }
 
 /// Immediately triggers an edit prediction for the focused code view (`⌥\` or

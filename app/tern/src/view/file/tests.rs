@@ -1532,3 +1532,97 @@ fn remote_paths_fold_with_slashes() {
 	assert_eq!(fold_posix(r"~\a\..\..\file"), "~/../file");
 	assert_eq!(fold_posix("/~/../file"), "/file");
 }
+
+/// A pause in typing asks the configured provider for a prediction and shows
+/// its ghost text; the selection change each edit emits for its own caret
+/// must not cancel the debounce, while moving the caret still does.
+#[test]
+fn typing_pause_shows_ghost_text_until_the_caret_moves() {
+	use std::sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	};
+
+	use stencil_ui::EditCommand;
+
+	use super::predict::{DEBOUNCE_MS, PredictError, PredictProvider, PredictRequest};
+
+	struct Reply;
+
+	impl PredictProvider for Reply {
+		fn name(&self) -> &str {
+			"reply"
+		}
+
+		fn predict(
+			&self,
+			_req: &PredictRequest,
+			cancel: &AtomicBool,
+		) -> Result<Vec<String>, PredictError> {
+			if cancel.load(Ordering::Relaxed) {
+				return Err(PredictError::Cancelled);
+			}
+			Ok(vec![String::from(" + 1")])
+		}
+	}
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	app.session.settings.files.edit_predictions = true;
+	let file = file_in(dir.path(), "sum.rs", "let total = ");
+	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
+	until(&mut app, "code view", |app| {
+		super::views::code_handle(app, id)
+			.and_then(|code| code.view(&app.ui))
+			.is_some()
+	});
+	app.files.predict.set_provider(Some(Arc::new(Reply)));
+	let code = super::views::code_handle(&app, id).expect("code view");
+	code
+		.with(&mut app.ui, |ui, view, doc| {
+			view.set_caret(ui, doc, doc.text.len());
+		})
+		.expect("mounted code view");
+
+	// Typing schedules a debounced prediction for the caret it leaves.
+	code.type_text(&mut app.ui, "1");
+	app.drain_deferred();
+	assert_eq!(text(&app, id).as_deref(), Some("let total = 1"));
+	assert!(code.view(&app.ui).is_some_and(|view| !view.has_ghost()));
+	let typed_at = app.ui.now;
+	app.ui.update(typed_at + DEBOUNCE_MS + 1.0);
+	crate::view::stage::tick(&mut app);
+	let deadline = Instant::now() + Duration::from_secs(5);
+	loop {
+		if code
+			.view(&app.ui)
+			.is_some_and(|view| view.ghost_text() == Some(" + 1"))
+		{
+			break;
+		}
+		assert!(Instant::now() < deadline, "no ghost text after the typing pause");
+		crate::view::stage::tick(&mut app);
+		thread::sleep(Duration::from_millis(5));
+	}
+
+	// A caret move before the pause elapses cancels the scheduled request.
+	code.command(&mut app.ui, EditCommand::MoveLeft { extend: false });
+	app.drain_deferred();
+	assert!(code.view(&app.ui).is_some_and(|view| !view.has_ghost()));
+	code.type_text(&mut app.ui, "2");
+	app.drain_deferred();
+	let typed_at = app.ui.now;
+	code.command(&mut app.ui, EditCommand::MoveLeft { extend: false });
+	app.drain_deferred();
+	app.ui.update(typed_at + DEBOUNCE_MS + 1.0);
+	let deadline = Instant::now() + Duration::from_millis(500);
+	while Instant::now() < deadline {
+		crate::view::stage::tick(&mut app);
+		thread::sleep(Duration::from_millis(5));
+	}
+	assert!(
+		code.view(&app.ui).is_some_and(|view| !view.has_ghost()),
+		"a caret move cancels the pending prediction"
+	);
+}
