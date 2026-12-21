@@ -1452,6 +1452,14 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		return;
 	};
 	if ed.drawn.as_ref() != Some(&next) {
+		// Only preserve a hidden label's width while the source gutter is unchanged.
+		if next.preedit.is_some()
+			&& ed.gutter_pad.is_some()
+			&& ed.drawn.as_ref().is_some_and(|d| d.gutter != next.gutter)
+		{
+			ed.gutter_pad = None;
+			ui.style(flow).clear(P::PaddingLeft);
+		}
 		draw(ui, flow, caret, &next);
 		ed.drawn = Some(next);
 		ed.geom = None;

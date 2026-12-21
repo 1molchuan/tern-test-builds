@@ -14216,6 +14216,19 @@ fn gutters_share_a_column_and_follow_wrapped_lines() {
 		pane.sync();
 		assert_eq!(glyph(&pane, "ef").x, x, "cancelling keeps the column aligned");
 	}
+
+	pane.frame(json!([["set", "ed", {"text": "abc", "anchor": 0, "cursor": 0, "gutter": ["9"]}]]));
+	pane.sync();
+	pane.view.compose(&mut pane.app.ui, Some(&marked));
+	pane.sync();
+	let narrow = glyph(&pane, "abc").x;
+	pane.frame(json!([["set", "ed", {"gutter": ["100"]}]]));
+	pane.sync();
+	assert!(glyph(&pane, "abc").x > narrow, "a wider label moves the text during composition");
+	pane.frame(json!([["set", "ed", {"gutter": []}]]));
+	pane.sync();
+	assert!(glyph(&pane, "abc").x < narrow, "removing the gutter releases its padding");
+	assert_eq!(with_class(&pane, "sf-ed-preedit").len(), 1);
 }
 
 #[test]
