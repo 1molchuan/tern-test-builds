@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- Tapping the size stepper beside Settings › Appearance › Font or UI font no longer opens the font chooser
+
 ## 1.0.1
 
 ### Breaking Changes
