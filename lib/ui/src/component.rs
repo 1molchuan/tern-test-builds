@@ -715,12 +715,21 @@ impl Document {
 		}
 	}
 
-	fn prune_now(&mut self, node: NodeId) {
-		if !self.contains(node) || self.inclusive_ancestors(node).any(|p| self.is_exiting(p)) {
+	pub(crate) fn prune_now(&mut self, node: NodeId) {
+		if !self.contains(node) || self.is_exiting(node) {
 			return;
 		}
-		if let Some(exit) = self.state::<TemplateExit>(node) {
-			self.exit_retained(node, exit.0);
+		let template = self.state::<TemplateExit>(node).map(|exit| exit.0);
+		let exiting = self.ancestors(node).find(|&p| self.is_exiting(p));
+		if let Some(exiting) = exiting {
+			// A row with its own exit stays in its scope, which prunes it again.
+			if template.is_none() {
+				self.prune_after_exit(exiting, node);
+			}
+			return;
+		}
+		if let Some(exit) = template {
+			self.exit_retained(node, exit);
 		} else {
 			self.remove(node);
 		}
@@ -1624,6 +1633,55 @@ mod retained_tests {
 		assert!(!doc.is_exiting(row));
 		assert_eq!(doc.children(root), [row]);
 		assert_eq!(doc.children(row), [label]);
+	}
+
+	#[test]
+	fn rows_dropped_inside_an_exit_that_keeps_its_node_leave_when_it_ends() {
+		/// One paragraph row per text, as a Markdown view's blocks.
+		fn paragraphs(doc: &mut Document, root: NodeId, texts: &[&'static str]) {
+			doc.reconcile_children(
+				root,
+				texts.iter().map(|&text| (root, text, ())),
+				|doc, _, &text, ()| {
+					let p = doc.create(Tag::P);
+					doc.append_text(p, text);
+					p
+				},
+				|_, _, _, ()| {},
+			);
+		}
+		// The block closes and stays, folded, or its closing is canceled; its
+		// rows are drawn again while it closes.
+		for cancel in [false, true] {
+			let mut doc = Document::new();
+			doc.set_viewport(400.0, 300.0, 1.0);
+			assert!(
+				doc.add_sheet("exit", "div{transition:opacity 200ms linear} .closing{opacity:0}")
+					.is_empty()
+			);
+			let block = doc.create(Tag::Div);
+			doc.append(doc.body(), block);
+			let root = doc.create(Tag::Div);
+			doc.append(block, root);
+			paragraphs(&mut doc, root, &["streamed"]);
+			doc.update(0.0);
+			let streamed = doc.children(root)[0];
+			doc.exit_then(block, crate::ExitTransition::class("closing"), move |doc| {
+				doc.add_class(block, "folded");
+			});
+			doc.update(16.0);
+			paragraphs(&mut doc, root, &["settled"]);
+			if cancel {
+				assert!(doc.cancel_exit(block));
+			} else {
+				doc.update(230.0);
+				doc.update(246.0);
+				assert!(doc.has_class(block, "folded"));
+			}
+			assert!(!doc.is_exiting(block));
+			assert!(!doc.contains(streamed), "canceled: {cancel}");
+			assert_eq!(doc.text_content(root), "settled", "canceled: {cancel}");
+		}
 	}
 
 	#[test]

@@ -156,6 +156,13 @@ struct Exit {
 	run:       ExitRun,
 	was_inert: bool,
 	done:      Box<dyn FnOnce(&mut Document)>,
+	/// A keyed template row's exit ([`Document::exit_retained`]): re-entry
+	/// cancels it and takes its subtree back as it was.
+	retained:  bool,
+	/// Rows a keyed scope let go of inside the exiting subtree, drawn until
+	/// the exit ends or is canceled, then pruned
+	/// ([`Document::prune_after_exit`]).
+	pruned:    Vec<NodeId>,
 }
 /// An indicator covering its target's border box ([`Document::glide_to`]).
 #[derive(Clone, Copy)]
@@ -442,10 +449,13 @@ impl Document {
 				))
 			},
 		};
-		self
-			.layout_motion
-			.exits
-			.insert(node, Exit { run, was_inert, done: Box::new(done) });
+		self.layout_motion.exits.insert(node, Exit {
+			run,
+			was_inert,
+			done: Box::new(done),
+			retained,
+			pruned: Vec::new(),
+		});
 	}
 
 	/// Whether this node is still drawn for its exit.
@@ -469,15 +479,37 @@ impl Document {
 		Some(exit)
 	}
 
+	/// Prunes `row`, a keyed row inside the subtree of `exiting`, once that
+	/// exit ends or is canceled: until then the subtree shows what it showed.
+	/// An exit whose completion keeps its node (`exit_then` folding it) would
+	/// otherwise leave the row in it for good. A retained template exit keeps
+	/// its subtree whole for re-entry, so its rows stay as they are.
+	pub(crate) fn prune_after_exit(&mut self, exiting: NodeId, row: NodeId) {
+		if let Some(exit) = self.layout_motion.exits.get_mut(&exiting)
+			&& !exit.retained
+		{
+			exit.pruned.push(row);
+		}
+	}
+
 	fn complete_exit(&mut self, node: NodeId) {
 		if let Some(exit) = self.take_exit(node) {
 			(exit.done)(self);
+			for row in exit.pruned {
+				self.prune_now(row);
+			}
 		}
 	}
 
 	/// Restore an exiting node without disturbing its original `inert` state.
 	pub fn cancel_exit(&mut self, node: NodeId) -> bool {
-		self.take_exit(node).is_some()
+		let Some(exit) = self.take_exit(node) else {
+			return false;
+		};
+		for row in exit.pruned {
+			self.prune_now(row);
+		}
+		true
 	}
 }
 
