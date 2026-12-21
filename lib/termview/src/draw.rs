@@ -433,7 +433,8 @@ impl Grid {
 					_ => usize::from(r),
 				};
 				let runs = frame.rows.get(row)?.runs.as_deref()?;
-				Some(cell_text(runs, c))
+				let (ch, cols) = cell_text(runs, c);
+				Some((ch.to_owned(), cols))
 			})
 			.unwrap_or_default();
 		let field = composed

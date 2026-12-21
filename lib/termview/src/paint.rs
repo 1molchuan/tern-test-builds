@@ -303,6 +303,75 @@ impl Shaped {
 		}
 		Self { para, shifts, sizes, strokes: found, glyphs: Vec::new(), keyed: None, lifted: None }
 	}
+
+	/// Whether the glyphs of the cell at byte `cluster` of its text are drawn:
+	/// not those of one drawn as a sprite.
+	fn draws(&self, cluster: u32) -> bool {
+		self
+			.strokes
+			.binary_search_by_key(&(cluster as usize), |s| s.byte)
+			.is_err()
+	}
+
+	/// Places the glyphs it draws, its left edge at `left` and its baseline
+	/// at `baseline` (px). Each cell's glyphs are pinned to its columns so
+	/// fallback and wide glyphs never drift off the grid (screen runs never
+	/// mix widths; a run that does keeps its shaped places). Keyed again only
+	/// where the run moved across or its mask changed, lifted again where it
+	/// moved up or down.
+	fn place(
+		&mut self,
+		fonts: &mut text::FontSystem,
+		(left, baseline): (f32, f32),
+		mask: GlyphMask,
+		snapping: text::TextSnap,
+		scale: f32,
+	) {
+		let Some(line) = self.para.lines.first() else {
+			return;
+		};
+		let x_at = ([left.to_bits(), scale.to_bits()], mask, snapping);
+		if self.keyed != Some(x_at) {
+			self.keyed = Some(x_at);
+			self.lifted = None;
+			self.glyphs.clear();
+			let mut shift = self.shifts.iter().copied();
+			let mut size = self.sizes.iter().copied();
+			for grun in &line.runs {
+				let run_glyphs = self.para.run_glyphs(fonts, grun, mask, snapping, scale);
+				for g in &grun.glyphs {
+					let x = left + g.x + shift.next().unwrap_or(0.0);
+					// A cell whose ink is wider than the cell rasterizes
+					// smaller ([`fit`]), inside its columns.
+					let size = size.next().unwrap_or(1.0);
+					if !self.draws(g.cluster) {
+						continue;
+					}
+					let (key, pen) = if size < 1.0 {
+						run_glyphs.rescaled(fonts, size).key(g, x * scale)
+					} else {
+						run_glyphs.key(g, x * scale)
+					};
+					self.glyphs.push(gfx::GlyphInstance {
+						key: gfx::GlyphKey(key.0),
+						x:   pen / scale,
+						y:   0.0,
+					});
+				}
+			}
+		}
+		let y_at = [baseline.to_bits(), scale.to_bits()];
+		if self.lifted != Some(y_at) {
+			self.lifted = Some(y_at);
+			let mut placed = 0;
+			for g in line.runs.iter().flat_map(|grun| &grun.glyphs) {
+				if self.draws(g.cluster) {
+					self.glyphs[placed].y = ((baseline + g.y) * scale).round() / scale;
+					placed += 1;
+				}
+			}
+		}
+	}
 }
 
 /// A character cell drawn as a sprite on the grid instead of with its
@@ -828,65 +897,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 					let rect = gfx::Rect::new(left + stroke.x, top, stroke.w, m.h);
 					stroke.sprite.draw(cx, rect, scale, fg);
 				}
-				// Each cell's glyphs are pinned to its columns so fallback
-				// and wide glyphs never drift off the grid (screen runs never
-				// mix widths; a run that does keeps its shaped places).
-				// Keyed again only where the run moved across or its mask
-				// changed, lifted again where it moved up or down.
-				let x_at = ([left.to_bits(), scale.to_bits()], mask, snapping);
-				let y_at = [baseline.to_bits(), scale.to_bits()];
-				if shaped.keyed != Some(x_at) {
-					shaped.glyphs.clear();
-					let mut shift = shaped.shifts.iter().copied();
-					let mut size = shaped.sizes.iter().copied();
-					for grun in &line.runs {
-						let run_glyphs = shaped
-							.para
-							.run_glyphs(cx.fonts, grun, mask, snapping, scale);
-						for g in &grun.glyphs {
-							let x = left + g.x + shift.next().unwrap_or(0.0);
-							// A cell whose ink is wider than the cell rasterizes
-							// smaller ([`fit`]), inside its columns.
-							let size = size.next().unwrap_or(1.0);
-							let cluster = g.cluster as usize;
-							if shaped
-								.strokes
-								.binary_search_by_key(&cluster, |s| s.byte)
-								.is_ok()
-							{
-								continue;
-							}
-							let (key, pen) = if size < 1.0 {
-								run_glyphs.rescaled(cx.fonts, size).key(g, x * scale)
-							} else {
-								run_glyphs.key(g, x * scale)
-							};
-							shaped.glyphs.push(gfx::GlyphInstance {
-								key: gfx::GlyphKey(key.0),
-								x:   pen / scale,
-								y:   snap(baseline + g.y),
-							});
-						}
-					}
-					shaped.keyed = Some(x_at);
-					shaped.lifted = Some(y_at);
-				} else if shaped.lifted != Some(y_at) {
-					let mut out = shaped.glyphs.iter_mut();
-					for g in line.runs.iter().flat_map(|grun| &grun.glyphs) {
-						let cluster = g.cluster as usize;
-						if shaped
-							.strokes
-							.binary_search_by_key(&cluster, |s| s.byte)
-							.is_ok()
-						{
-							continue;
-						}
-						if let Some(placed) = out.next() {
-							placed.y = snap(baseline + g.y);
-						}
-					}
-					shaped.lifted = Some(y_at);
-				}
+				shaped.place(cx.fonts, (left, baseline), mask, snapping, scale);
 				cx.scene.glyphs(&shaped.glyphs, &gfx::Paint::Solid(fg));
 			}
 			let strike = look.attrs.contains(Attrs::STRIKE);

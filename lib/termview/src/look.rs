@@ -265,24 +265,31 @@ pub fn cell_starts(run: &Run, out: &mut Vec<usize>) {
 	}
 }
 
+/// The run of a row's `runs` (in column order) that covers column `col`.
+pub fn run_at(runs: &[Run], col: u16) -> Option<&Run> {
+	let at = runs.partition_point(|run| run.col + run.cols <= col);
+	runs.get(at).filter(|run| run.col <= col)
+}
+
 /// The text of the cell at column `col` of a row's `runs` (a character and
 /// its combining marks) and the columns it covers; empty when the cell is
 /// blank or its run mixes widths.
-pub fn cell_text(runs: &[Run], col: u16) -> (String, u16) {
-	let Some(run) = runs.iter().find(|r| (r.col..r.col + r.cols).contains(&col)) else {
-		return (String::new(), 1);
+pub fn cell_text(runs: &[Run], col: u16) -> (&str, u16) {
+	let Some((run, w)) = run_at(runs, col).and_then(|run| Some((run, char_cols(run)?))) else {
+		return ("", 1);
 	};
-	let Some(w) = char_cols(run) else {
-		return (String::new(), 1);
+	let start = |cell: usize| {
+		if run.clusters.is_empty() {
+			run.text.char_indices().nth(cell).map(|(i, _)| i)
+		} else {
+			run.clusters.get(cell).map(|&i| i as usize)
+		}
 	};
-	let mut starts = Vec::new();
-	cell_starts(run, &mut starts);
 	let cell = usize::from((col - run.col) / w);
-	let Some(&from) = starts.get(cell) else {
-		return (String::from(" "), w);
+	let Some(from) = start(cell) else {
+		return (" ", w);
 	};
-	let to = starts.get(cell + 1).copied().unwrap_or(run.text.len());
-	(run.text[from..to].to_owned(), w)
+	(&run.text[from..start(cell + 1).unwrap_or(run.text.len())], w)
 }
 
 #[cfg(test)]
@@ -375,12 +382,12 @@ mod tests {
 		let mut screen = Screen::new(20, 1);
 		screen.feed("   xyz\x1b[31m日本\u{1100}\u{1161}e\u{301}x".as_bytes());
 		let runs = screen.runs(0);
-		assert_eq!(cell_text(&runs, 4), (String::from("y"), 1));
-		assert_eq!(cell_text(&runs, 6), (String::from("日"), 2));
-		assert_eq!(cell_text(&runs, 8), (String::from("本"), 2));
-		assert_eq!(cell_text(&runs, 10), (String::from("\u{1100}\u{1161}"), 2));
-		assert_eq!(cell_text(&runs, 12), (String::from("e\u{301}"), 1));
-		assert_eq!(cell_text(&runs, 13), (String::from("x"), 1));
-		assert_eq!(cell_text(&runs, 16), (String::new(), 1));
+		assert_eq!(cell_text(&runs, 4), ("y", 1));
+		assert_eq!(cell_text(&runs, 6), ("日", 2));
+		assert_eq!(cell_text(&runs, 8), ("本", 2));
+		assert_eq!(cell_text(&runs, 10), ("\u{1100}\u{1161}", 2));
+		assert_eq!(cell_text(&runs, 12), ("e\u{301}", 1));
+		assert_eq!(cell_text(&runs, 13), ("x", 1));
+		assert_eq!(cell_text(&runs, 16), ("", 1));
 	}
 }
