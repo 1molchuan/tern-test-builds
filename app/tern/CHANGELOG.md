@@ -68,6 +68,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Tapping the size stepper beside Settings › Appearance › Font or UI font no longer opens the font chooser
+- Thai and Lao words with SARA AM (ำ, ຳ) in terminal output no longer clip the vowel or swallow the spaces after it.
 
 ## 1.0.1
 
