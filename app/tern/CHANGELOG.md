@@ -85,6 +85,7 @@ versions (`src/changelog.rs`).
 - Clicking a quoted file path with spaces in terminal output could open only part of the path or fail to open the file
 - Editor hover tooltips could appear behind a floating file card, hiding the documentation
 - PDFs using non-embedded CJK fonts or legacy CJK encodings could show blank text or misaligned Latin letter spacing
+- After you changed an option in Settings, such as Settings › Agents › Agent opens, scrolling down could jump the page back to that option
 
 #### omp & agent chats
 
