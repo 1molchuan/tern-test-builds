@@ -34,6 +34,7 @@ use crate::{
 		transform::{Mappable, StepError, can_join, find_wrapping},
 	},
 	html_tag, needs_closing, open_elements,
+	math::closer_at,
 	tag::{self, HtmlBlock},
 };
 
@@ -1445,23 +1446,6 @@ fn closing_backticks(s: &str, from: usize, len: usize) -> Option<usize> {
 	None
 }
 
-/// Whether `s[from..]` contains `closer` preceded by an even run of
-/// backslashes (unescaped).
-fn closer_after(s: &str, closer: &str, from: usize) -> bool {
-	let Some(rest) = s.get(from..) else {
-		return false;
-	};
-	rest.match_indices(closer).any(|(i, _)| {
-		let at = from + i;
-		s.as_bytes()[from..at]
-			.iter()
-			.rev()
-			.take_while(|&&c| c == b'\\')
-			.count()
-			.is_multiple_of(2)
-	})
-}
-
 /// A math span closing the text under the default [`MathInput`] (only
 /// `$$…$$`). Group 1 is the trimmed TeX.
 fn find_inline_math(text: &str) -> Option<RuleMatch> {
@@ -1555,11 +1539,15 @@ fn find_inline_math_with(text: &str, after: &str, math: MathInput) -> Option<Rul
 				}
 			}
 			i = span.end;
-		} else if closer_after(s, closer, i + width) {
-			i += width;
+		} else if width == 1 {
+			// A lone dollar may be ordinary prose or currency.
+			i += 1;
+		} else if let Some(close) = closer_at(s, closer, i + width) {
+			// A refused span's closing delimiter is not a new opener.
+			i = close + closer.len();
 		} else {
-			// An opener with no closer yet may be a span still being typed;
-			// don't convert any math inside it.
+			// An unfinished multi-character span takes precedence over
+			// delimiters typed inside it until its closer arrives.
 			return None;
 		}
 	}

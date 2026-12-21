@@ -541,12 +541,29 @@ fn literal_backtick_and_code_spans_around_inline_math() {
 
 #[test]
 fn mixed_delimiters_keep_the_outer_double_dollar_formula() {
-	let math = MathInput { single_dollar: true, ..MathInput::default() };
+	let math = MathInput { single_dollar: true, backslash_parens: true, ..MathInput::default() };
 	check_with(
 		&doc_![p!["<a>"]],
 		r"$$\text{for $x$}$$",
 		&doc_![p![inline_math(r"\text{for $x$}"), "<a>"]],
 		math,
+	);
+	check_with(
+		&doc_![p!["<a>"]],
+		r"Price $5, \(x\)",
+		&doc_![p!["Price $5, ", inline_math("x"), "<a>"]],
+		math,
+	);
+	check_with(
+		&doc_![p!["<a>"]],
+		"$$so on$$ and $x$",
+		&doc_![p!["$$so on$$ and ", inline_math("x"), "<a>"]],
+		math,
+	);
+	check(
+		&doc_![p!["<a>"]],
+		"$$so on$$ and $$x$$",
+		&doc_![p!["$$so on$$ and ", inline_math("x"), "<a>"]],
 	);
 }
 
