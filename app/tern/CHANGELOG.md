@@ -61,6 +61,10 @@ versions (`src/changelog.rs`).
 - Copy stays in reach as you scroll through long code blocks, and right-clicking Markdown highlights the block Copy will put on the clipboard
 - SQLite: Find and Replace All are much faster on large tables, most of all sorted ones
 
+#### Plugins
+
+- The SDKs release with every Tern release and carry its version: `tern-sdk` on crates.io and PyPI, `@stencil-hq/tern` on npm and the Go module
+
 ### Fixed
 
 - On touch screens, tapping Latest right after flicking up through a chat or terminal kept scrolling up instead of going back to the newest output
