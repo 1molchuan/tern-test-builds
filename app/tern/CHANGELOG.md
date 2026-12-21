@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- A usage widget disappeared from the widget bar when omp answered without usage for its provider, as when its auth broker was out of reach; it now keeps the last reading, dimmed, for up to a day
+
 ## 1.0.1
 
 ### Breaking Changes
