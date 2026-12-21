@@ -1569,11 +1569,11 @@ pane scrolls it into view once per move (wheel scrolling stays free). Without
 
 Group headers and placeholder rows send nothing. Keys are yours: handle them in `key`.
 
-The picker remembers the last `range` it requested, even after you fill it.
-For example, suppose it requests the last rows at End. You supply them, then
-Home replaces them with a complete first window. Home needs no `range`, so
-scrolling straight back to the exact same span at the end leaves placeholders.
-The picker won't request that span again until it requests a different one.
+The picker suppresses repeats of its most recent `range` request while that
+span is still missing rows. If it asks for A, then B, it can ask for A again
+before you've filled either one.
+Once you supply all the requested rows, you can drop them as the window moves.
+Scrolling back to those missing rows requests them again.
 
 ### Styling
 

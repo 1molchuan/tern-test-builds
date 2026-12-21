@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 
 - Claude chats show the 5-hour limit's usage instead of "5h N/A" when Claude's rate limit update is about the weekly limit
 - Undoing many large pastes in the editor no longer keeps all their text in memory past the undo history's limit
+- Long lists in plugins could show blank rows when you jumped to the top and scrolled straight back to the end
 
 ## 1.0.1
 

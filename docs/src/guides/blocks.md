@@ -420,8 +420,8 @@ Set `window.at` to the first index you supply and keep `window.size` at the
 total count. Use stable item ids across windows.
 
 Handle Home and End in `key`: move `selected` and supply the rows around it
-together. Don't rely on a second `range` for the [last requested span](../elements/lists.md#picker):
-if you drop those rows, scrolling straight back can leave placeholders.
+together. Once you've filled a `range`, you can drop those rows when you
+jump away. Scrolling back asks for them again.
 
 A `range` asks for data, not a change of selection. It can arrive on the
 first layout or a resize, and scrolling within the supplied rows sends
