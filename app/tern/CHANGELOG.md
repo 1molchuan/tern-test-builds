@@ -63,6 +63,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- On some Android phones, scrolling stayed at 60 Hz even with the frame rate set to Display or 120
 - On touch screens, tapping Latest right after flicking up through a chat or terminal kept scrolling up instead of going back to the newest output
 - PLY models with 16-bit vertex colors, such as LAS scans converted with PDAL, showed their colors blown out, mostly to white
 - Undoing many large pastes in the editor no longer keeps all their text in memory past the undo history's limit
