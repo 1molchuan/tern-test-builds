@@ -39,8 +39,8 @@ Every integrated shell reports, besides the marks:
   state (exit status, duration, jobs, the variables the prompt's parts
   read) at every prompt, and blank columns where Tern draws the prompt.
 
-It also wraps `ssh` to carry Tern's terminfo entry to the host (on Windows,
-to say `TERM=xterm-256color` there instead), and, while
+It also wraps `ssh` to carry Tern's terminfo entry to the host (PowerShell
+and nushell on Windows say `TERM=xterm-256color` there instead), and, while
 agent CLIs open as ACP chats, `claude`, `codex`, `copilot`, `agy` and `vibe`.
 `tern`'s own command line completes through the Tern that started the
 shell. A line that starts with `?` asks omp ([below](#asking-omp-with-)).
