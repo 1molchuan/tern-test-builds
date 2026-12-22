@@ -1438,19 +1438,21 @@ export type GitFile = {
 export type GitStatus = {
 	staged: { GitFile }, unstaged: { GitFile }, conflicts: { GitFile }, operation: string?,
 }
---- What a review compares. `side` is set for `worktree`, `tip` and `base` for `branch`, `commit`
---- for `commit`, `oldest` and `newest` for `range`.
-export type GitReviewSource = {
-	kind: "worktree" | "branch" | "commit" | "range",
-	side: ("unstaged" | "staged")?, tip: string?, base: string?,
-	commit: string?, oldest: string?, newest: string?,
-}
+--- What a review compares.
+export type GitReviewSource =
+	{ kind: "worktree", side: "unstaged" | "staged" }
+	--- `base` is set when one was chosen.
+	| { kind: "branch", tip: string, base: string? }
+	| { kind: "commit", commit: string }
+	| { kind: "range", oldest: string, newest: string }
 --- Lines of the open diff, 1-based and inclusive; `quote` is the text of line `to`.
 export type GitReviewLines = { side: "old" | "new", from: number, to: number, quote: string }
 --- What a review block shows; paths are repo-relative.
 export type GitReview = {
-	repo: string, source: GitReviewSource, path: string?,
-	--- The picked lines, else the line the cursor is on.
+	repo: string, source: GitReviewSource,
+	--- The open file; nil while a source just switched to is still being read.
+	path: string?,
+	--- The picked lines, else the line the cursor is on; nil without a text diff and in a file's history.
 	lines: GitReviewLines?,
 	--- Files marked reviewed in what it compares.
 	viewed: { string },

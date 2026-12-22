@@ -2216,8 +2216,8 @@ end
 | --- | --- |
 | `repo` | The repository's root |
 | `source` | What is compared, by `kind`: `worktree` (`side`: `unstaged` or `staged`), `branch` (`tip`, and `base` when one was chosen), `commit` (`commit`) or `range` (`oldest`, `newest`) |
-| `path` | The open file, or `nil` |
-| `lines` | The picked lines, else the cursor's line: `side` (`old` or `new`), `from`, `to`, and `quote`, the text of line `to`. `nil` when the open file shows no diff |
+| `path` | The open file, or `nil`, also while a source just switched to is still being read |
+| `lines` | The picked lines, else the cursor's line: `side` (`old` or `new`), `from`, `to`, and `quote`, the text of line `to`. `nil` when `path` is, when the open file shows no text diff, and in its history |
 | `viewed` | Paths marked reviewed in what is compared |
 
 ### Settings cx
