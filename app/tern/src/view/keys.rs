@@ -1325,6 +1325,7 @@ pub fn install(app: &mut Tern) {
 	app.ui.on(body, EventKind::KeyDown, keydown_event);
 	app.ui.on(body, EventKind::KeyUp, keyup_event);
 	app.ui.on_capture(body, EventKind::KeyDown, interrupt_event);
+	app.ui.on_capture(body, EventKind::KeyDown, recorded_event);
 	app.ui
 		.on_capture(body, EventKind::PointerDown, interrupt_event);
 	app.ui
@@ -1366,6 +1367,33 @@ fn follow_numbers(app: &mut Tern, press: &KeyPress, down: bool) {
 	let typing = option_types(app, Modifiers { alt: true, alt_right: false, ..press.mods });
 	let keyboard = app.session.settings.keyboard();
 	tabbar::hold_numbers(app, numbers(held, press, down, !typing, keyboard));
+}
+
+/// The document's capture-phase keydown listener for the keys the user gave
+/// plugin commands of a built-in block ([`Keymap::recorded`]): the block's
+/// own handlers (a file list's J, K and type-ahead) would stop them first.
+fn recorded_event(doc: &mut Document, ev: &mut Event) {
+	if !KeyContext::current(doc).is_some_and(|ctx| ctx.keymap.has_recorded())
+		|| doc.layer_owns_keys()
+	{
+		return;
+	}
+	let Some(press) = ev.key_press() else {
+		return;
+	};
+	let recorded = KeyContext::current(doc).is_some_and(|ctx| match ctx.resolve(doc, &press) {
+		Some(Resolved::Run(action)) => {
+			chords(&press).any(|chord| ctx.keymap.recorded(&chord, &action))
+		},
+		_ => false,
+	});
+	if !recorded {
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	let (mods, time) = (ev.mods, ev.time);
+	super::defer_tracked(doc, move |app| keydown_app(app, &press, mods, time));
 }
 
 fn interrupt_event(doc: &mut Document, ev: &mut Event) {

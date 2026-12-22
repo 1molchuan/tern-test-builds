@@ -1965,7 +1965,7 @@ export type CommandDef = {
 	--- One of this plugin's blocks (`<plugin>.<block>`), or a built-in one: `"git"` or `"file"`. The
 	--- command and its keys apply only while that block has focus and no text field in it has the caret
 	--- (a file's editor is not one). Hidden from the palette elsewhere. In a built-in block, default
-	--- `keys` need `cmd` and never replace Tern's.
+	--- `keys` need `cmd` on Apple keyboards and `ctrl` on PC keyboards, and never replace Tern's.
 	block: string?,
 	--- Default chords (`"cmd+shift+h"`, `"ctrl+a>c"`).
 	keys: { string }?,

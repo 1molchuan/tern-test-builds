@@ -137,9 +137,11 @@ the bindings on those keys, including plugin defaults; `"unbind"` or `[]`
 removes them all.
 
 In the built-in `git` and `file` blocks, Tern's keys come first. A command's
-default key there needs `cmd` (Ctrl on PCs) and is left out, with a warning,
-when the defaults or the preset bind it. A user can still record any key for
-the command in Settings › Keyboard.
+default key there needs `cmd` on Apple keyboards and `ctrl` on PC keyboards, so
+list one of each: `keys = { "cmd+alt+shift+z", "ctrl+alt+shift+z" }`. The other
+keyboard's is left out, with a warning, and so is a key that Tern binds or that
+edits text there. A user can still record any key for the command in Settings ›
+Keyboard.
 
 Choose chords the defaults leave free: the hello fixture uses
 `ctrl+alt+shift+h`. The binds are rebuilt on every reload and whenever a
