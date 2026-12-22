@@ -13,6 +13,7 @@ use std::borrow::Cow;
 
 use stencil_i18n::Locale;
 use stencil_macros::keymap;
+use stencil_termview::CommandPart;
 use stencil_ui::Shortcut;
 use tern_icons::Icon;
 use tern_surface::Chat;
@@ -494,8 +495,15 @@ pub enum Command {
 	/// Write the focused pane's scrollback to a file and open it.
 	#[key(label = "core.commands.open_scrollback", icon = Icon::File)]
 	OpenScrollback,
-	/// Fold or unfold the long command output nearest the focused pane's
-	/// view.
+	/// Copy the command line of the focused pane's command block in view
+	/// ([`stencil_termview::Grid::copy_command`]).
+	#[key(label = "core.commands.copy_command", icon = Icon::Terminal)]
+	CopyCommand,
+	/// Copy what the focused pane's command block in view printed.
+	#[key(label = "core.commands.copy_command_output", icon = Icon::Copy)]
+	CopyCommandOutput,
+	/// Fold or unfold the output of the focused pane's command block in
+	/// view, else the long output nearest its view.
 	#[key(
 		id = "toggle_output_fold",
 		label = "core.commands.toggle_output_fold",
@@ -1931,6 +1939,9 @@ impl Command {
 				.focus_id()
 				.and_then(|id| app.stage.grid(&app.ui, id))
 				.is_some_and(stencil_termview::Grid::has_marks),
+			// The focused pane shows a command block with that to copy.
+			Self::CopyCommand => has_command(app, CommandPart::Line),
+			Self::CopyCommandOutput => has_command(app, CommandPart::Output),
 			// The draft editor is open, or the focused pane's composer holds
 			// a draft.
 			Self::EditDraft => super::draft::available(app),
@@ -2419,6 +2430,14 @@ impl Command {
 				return;
 			},
 			Self::OpenScrollback => open_scrollback(app),
+			Self::CopyCommand => {
+				copy_command(app, CommandPart::Line);
+				return;
+			},
+			Self::CopyCommandOutput => {
+				copy_command(app, CommandPart::Output);
+				return;
+			},
 			Self::FoldOutput => {
 				fold_output(app);
 				return;
@@ -3177,8 +3196,36 @@ fn jump_reply(app: &mut Tern) {
 	}
 }
 
-/// Folds or unfolds the long command output nearest the focused pane's
-/// view ([`stencil_termview::Grid::toggle_fold`]).
+/// Whether the focused pane shows a command block with `part` to copy
+/// ([`stencil_termview::Grid::has_command`]).
+fn has_command(app: &Tern, part: CommandPart) -> bool {
+	app
+		.session
+		.focus_id()
+		.and_then(|id| app.stage.grid(&app.ui, id))
+		.is_some_and(|grid| grid.has_command(part))
+}
+
+/// Copies `part` of the focused pane's command block in view
+/// ([`stencil_termview::Grid::copy_command`]).
+fn copy_command(app: &mut Tern, part: CommandPart) {
+	let Some(id) = app.session.focus_id() else {
+		return;
+	};
+	let Some(handle) = app.stage.grid_handle(id) else {
+		return;
+	};
+	let Tern { ui, session, .. } = app;
+	if let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) {
+		handle.with_term(ui, Some(term), |grid, ui, term| {
+			if let Some(term) = term {
+				grid.copy_command(ui, term, part);
+			}
+		});
+	}
+}
+
+/// Folds or unfolds the command output at the focused pane's view ([`stencil_termview::Grid::toggle_fold`]).
 fn fold_output(app: &mut Tern) {
 	let Some(id) = app.session.focus_id() else {
 		return;

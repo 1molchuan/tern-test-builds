@@ -3167,6 +3167,8 @@ mod tests {
 				| Command::PromptDown
 				| Command::ReplyStart
 				| Command::OpenScrollback
+				| Command::CopyCommand
+				| Command::CopyCommandOutput
 				| Command::FoldOutput
 				| Command::Clear
 				| Command::Restart,
