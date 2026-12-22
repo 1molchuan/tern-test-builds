@@ -9,8 +9,9 @@ pub(super) struct Windows {
 	pub(super) layouts:    BTreeMap<String, String>,
 	/// The revision of each window key's structure, by window key: what
 	/// `revision` was when it changed last ([`Windows::revise`]), also when
-	/// that left nothing to keep in `layouts`; a key without one has none
-	/// (0). A script's edit goes in only over the revision it edited
+	/// that left nothing to keep in `layouts`, until no client uses the key
+	/// ([`Daemon::retire_revision`]); a key without one has none (0). A
+	/// script's edit goes in only over the revision it edited
 	/// ([`Request::SwapLayout`]).
 	pub(super) revisions:  HashMap<String, u64>,
 	/// The last revision a structure got.
@@ -712,6 +713,19 @@ impl Daemon {
 		self.emit(&Event::LayoutChanged { by });
 	}
 
+	/// Drops window key `window`'s revision once the daemon keeps no
+	/// structure for the key and no client is left to edit over it. The
+	/// structures together did not change, so their revision stays.
+	pub(super) fn retire_revision(&mut self, window: &str) {
+		let used = self
+			.clients
+			.values()
+			.any(|c| !c.key.every && c.key.window == window);
+		if !used && !self.windows.layouts.contains_key(window) {
+			self.windows.revisions.remove(window);
+		}
+	}
+
 	/// Client `id` may have used ids of its block ([`Client::spent`]).
 	pub(super) fn spend(&mut self, id: u64) {
 		if let Some(client) = self.clients.get_mut(&id) {
@@ -959,6 +973,9 @@ impl Daemon {
 			self.windows.layouts.insert(window, json);
 		} else {
 			self.windows.layouts.remove(&window);
+			// A window showing every window may have emptied a key no client
+			// uses: none leaves it later.
+			self.retire_revision(&window);
 		}
 		#[cfg(hosts)]
 		self.refresh_board_targets();

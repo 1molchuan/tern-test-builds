@@ -1523,6 +1523,51 @@ fn a_window_whose_last_block_a_script_closed_keeps_what_it_opens_next() {
 	assert_eq!(daemon.windows.layouts.get("2").map(String::as_str), Some(next));
 }
 
+/// The revision of a window key left with no structure lasts while a client
+/// uses the key, and goes with the last one: scripts opening and emptying
+/// one window after another leave nothing behind.
+#[test]
+fn an_emptied_window_keys_revision_goes_with_its_last_client() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let hello = |kind, window: &str, every| Request::Hello {
+		version: wire::VERSION,
+		identity: None,
+		kind,
+		window: window.to_owned(),
+		fresh: false,
+		every,
+	};
+	let one = r#"{"spaces":[{"id":1,"name":"s"}],"space":1,"tabs":[{"id":11,"space":1,"name":null,"root":{"Leaf":7},"focus":7,"zoomed":false}],"active":11,"panes":[{"id":7,"cwd":"/","command":null}],"recent":[]}"#;
+	let emptied = r#"{"spaces":[],"space":0,"tabs":[],"active":null,"panes":[],"recent":[]}"#;
+	let _script = join(&mut daemon, 1);
+	daemon.note(Note::Request(1, hello(ClientKind::Cli, "2", false)));
+	let _window = join(&mut daemon, 2);
+	daemon.note(Note::Request(2, hello(ClientKind::Window, "2", false)));
+	daemon.note(Note::Request(1, Request::Layout(one.to_owned())));
+	daemon.note(Note::Request(1, Request::Layout(emptied.to_owned())));
+	let (revision, every) = (daemon.revision_of("2"), daemon.windows.every);
+	assert_ne!(revision, 0);
+	daemon.note(Note::Gone(1));
+	assert_eq!(daemon.revision_of("2"), revision, "the window still edits over it");
+	daemon.note(Note::Gone(2));
+	assert!(!daemon.windows.revisions.contains_key("2"));
+	assert_eq!(daemon.windows.every, every, "the structures together did not change");
+
+	// A key with a structure keeps its revision with no client on it. A
+	// window showing every window that empties it leaves none.
+	let _script = join(&mut daemon, 3);
+	daemon.note(Note::Request(3, hello(ClientKind::Cli, "2", false)));
+	daemon.note(Note::Request(3, Request::Layout(one.to_owned())));
+	daemon.note(Note::Gone(3));
+	assert_ne!(daemon.revision_of("2"), 0);
+	let _phone = join(&mut daemon, 4);
+	daemon.note(Note::Request(4, hello(ClientKind::Window, "", true)));
+	daemon.note(Note::Request(4, Request::Layout(emptied.to_owned())));
+	assert!(!daemon.windows.layouts.contains_key("2"));
+	assert!(!daemon.windows.revisions.contains_key("2"));
+}
+
 #[test]
 fn another_machines_window_takes_the_sessions_no_window_shows() {
 	let (_wakeup, notes) = channel().expect("channel");
