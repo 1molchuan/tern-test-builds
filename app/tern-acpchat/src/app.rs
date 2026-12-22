@@ -52,6 +52,7 @@ mod answers;
 mod commands;
 mod events;
 mod input;
+mod news;
 mod prompts;
 mod quota;
 mod render;
@@ -61,6 +62,7 @@ mod session;
 mod sign_in;
 
 use agent::Installing;
+use news::News;
 use prompts::Steer;
 use requests::{Request, Requests};
 use session::Place;
@@ -141,6 +143,7 @@ fn chat(launch: Launch) -> Exit {
 			app.leave.exit = Some(Exit::Quit(code));
 		}
 		app.drain_install();
+		app.drain_news();
 		app.poll(&mut ui);
 		if let Some(method) = app.sign_in.login.take() {
 			let Some(next) = app.sign_in_here(ui, method) else {
@@ -249,6 +252,8 @@ struct App {
 	draft:        Draft,
 	/// What the view keeps between renders.
 	screen:       Screen,
+	/// The agent's release notes being read.
+	news:         News,
 	/// Leaving the chat.
 	leave:        Leave,
 }
@@ -526,6 +531,7 @@ impl App {
 				escaped:    None,
 			},
 			screen: Screen { main: Main::new(), child: None, logo, dirty: true },
+			news: News::new(&launch.tern_version),
 			leave: Leave::default(),
 			launch,
 		}

@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 use serde_json::Value;
-use stencil_acp::{acp, ext};
+use stencil_acp::{acp, ext, news::Notes};
 
 use crate::transcript::Cost;
 
@@ -120,6 +120,10 @@ pub enum Entry {
 		/// How far it got.
 		state:  SetupState,
 	},
+	/// The agent's release notes (`omp.changelog`). For the user alone: they
+	/// never reach the agent, a copy or a stored session. `None` once a newer
+	/// card replaced it: it draws nothing, and no entry's index moves.
+	News(Option<Notes>),
 }
 
 /// A user prompt.

@@ -423,6 +423,7 @@ impl App {
 		let here = place.cwd == self.launch.cwd && place.add_dirs == self.launch.add_dirs;
 		self.session.moving = (!here).then(|| (id.clone(), place.clone()));
 		self.session.opening = Some(id.clone());
+		self.news.forget();
 		if load {
 			self.session.observer = None;
 			self.screen.child = None;
