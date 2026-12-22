@@ -1413,6 +1413,17 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if !secret {
 		ed.ghost.push_str(p.str("ghost").unwrap_or_default());
 	}
+	// Atom boundaries can change without changing the styled runs.
+	let atom = |d: &Decor| (d.atom == Some(true)).then_some((d.from, d.to));
+	if ed.geom.is_some()
+		&& ed
+			.decor
+			.iter()
+			.filter_map(atom)
+			.ne(decor.iter().filter_map(atom))
+	{
+		ed.geom = None;
+	}
 	ed.decor = decor;
 	ed.atomic = cx.env.phone;
 	let ahead = ed.ahead_shown(&shown, ui.now).into_owned();
@@ -2029,9 +2040,14 @@ pub fn host_text(ui: &Document, m: &mut Mounted) -> Option<HostText> {
 			if let Some(g) = ed.geom.as_ref().filter(|g| !current || g.at == at) {
 				g.lines.clone()
 			} else if current {
-				let lines = text_runs(ui, flow, d, ed.cursor, typed)
+				let mut lines = text_runs(ui, flow, d, ed.cursor, typed)
 					.and_then(|runs| field_lines(ui, &runs, &text))
 					.unwrap_or_default();
+				for atom in ed.edit_decor(now).filter(|d| d.is_atom()) {
+					let from = utf16_to_byte(&text, atom.from);
+					let to = utf16_to_byte(&text, atom.to);
+					keep_atom_edges(&mut lines, from..to);
+				}
 				ed.geom = Some(Geom { at, lines: lines.clone() });
 				lines
 			} else {
@@ -2100,6 +2116,25 @@ fn text_runs(
 /// hide.
 pub fn set_hosted(ui: &mut Document, m: &Mounted, hosted: bool) {
 	ui.toggle_class(m.el, "hosted", hosted);
+}
+
+/// The host can only place a caret at the same edges as native editing.
+/// Keep both ends of each visual line even when the label wraps.
+fn keep_atom_edges(lines: &mut [FieldLine], atom: Range<usize>) {
+	let first = lines.partition_point(|l| l.stops.last().is_some_and(|s| s.0 <= atom.start));
+	for line in &mut lines[first..] {
+		let stops = &mut line.stops;
+		if stops[0].0 >= atom.end {
+			break;
+		}
+		let from = stops.partition_point(|s| s.0 <= atom.start).max(1);
+		let to = stops
+			.partition_point(|s| s.0 < atom.end)
+			.min(stops.len() - 1);
+		if from < to {
+			stops.drain(from..to);
+		}
+	}
 }
 
 /// The drawn lines of `text` (its `runs`) for the host's text system, in

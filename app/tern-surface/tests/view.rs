@@ -6530,6 +6530,72 @@ fn a_caret_after_a_wrapping_composition_draws_at_its_end() {
 }
 
 #[test]
+fn a_hosted_composer_publishes_only_the_edges_of_inline_references() {
+	let mut pane = Pane::new();
+	let mut config = *pane.app.ui.host_config();
+	config.caps.text_interaction = true;
+	pane.app.ui.set_host_config(config);
+	let chip = "\u{f41b} #200";
+	let before = format!("{chip}\niPad, as the recording shows.");
+	let text = format!("{before} {chip}");
+	let len = text.encode_utf16().count();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": before, "cursor": len - 7,
+				"decor": [{"from": 0, "to": 6, "s": "success strong", "atom": true}]}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	let publish = |pane: &mut Pane| pane.view.host_text(&mut pane.app.ui, true).expect("hosted");
+	publish(&mut pane);
+	pane.sync();
+	pane.view.sent(&mut pane.app.ui, EditSent::Text(" #200"));
+	let query = format!("{before} #200");
+	pane.frame(json!([["set", "ed", {"text": query, "cursor": len - 2}]]));
+	pane.sync();
+	// Arrow Up changes the remote suggestion; Tab accepts it. Both
+	// reach the hosted editor as non-typing keys.
+	pane.view.sent(&mut pane.app.ui, EditSent::Other);
+	pane.sync();
+	let pending = publish(&mut pane);
+	assert_eq!(pending.selection, (query.len(), query.len()));
+	pane.view.sent(&mut pane.app.ui, EditSent::Other);
+	let decor = |atom: bool| {
+		json!([
+			{"from": 0, "to": 6, "s": "success strong", "atom": true},
+			{"from": len - 6, "to": len, "s": "success strong", "atom": atom}
+		])
+	};
+	pane.frame(json!([["set", "ed", {"text": text, "cursor": len, "decor": decor(true)}]]));
+	pane.sync();
+	let host = publish(&mut pane);
+	assert_eq!(host.selection, (text.len(), text.len()));
+	let [first, last] = host.lines.as_slice() else {
+		panic!("expected two lines: {:?}", host.lines);
+	};
+	assert!(matches!(first.stops.as_slice(), [(0, _), (b, _)] if *b == chip.len()));
+	let &[(start, _), (end, x)] = last.stops.last_chunk().expect("reference edges");
+	assert_eq!((start, end), (text.len() - chip.len(), text.len()));
+	assert!((host.caret.x - x).abs() < 2.0, "host and editor agree on the trailing edge");
+	pane.view.sent(&mut pane.app.ui, EditSent::Text(" next"));
+	pane.sync();
+	let typed = publish(&mut pane);
+	assert_eq!(typed.text, format!("{text} next"));
+	assert_eq!(typed.selection, (typed.text.len(), typed.text.len()));
+	assert!(typed.lines[1].stops.iter().any(|&(b, _)| b == end));
+
+	// Same text and style, but the label is now editable character by character.
+	pane.frame(json!([["set", "ed", {"text": typed.text, "cursor": len + 5}]]));
+	pane.sync();
+	publish(&mut pane);
+	pane.frame(json!([["set", "ed", {"decor": decor(false)}]]));
+	pane.sync();
+	let editable = publish(&mut pane);
+	assert!(editable.lines[1].stops.iter().any(|&(b, _)| b == end - 2));
+}
+
+#[test]
 fn line_ends_reach_past_an_image_chip() {
 	// omp's attachment tokens start with a Nerd icon, drawn as an inline
 	// block of its own: Home and End still reach the drawn line's ends,

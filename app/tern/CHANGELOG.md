@@ -71,6 +71,9 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - The Git toolbar shows a spinner in place of the Fetch, Pull or Push icon while it runs, keeping the commit counts visible
+#### omp & agent chats
+
+- On iPhone and iPad, the caret could appear inside an issue reference after accepting a suggestion with Tab
 
 ## 1.0.2
 
