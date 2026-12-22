@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 
 - With side tabs and remote hosts attached, Next tab across sessions and Previous tab across sessions could jump out of the sidebar's host-grouped order
 - A link like `#401` in a GitHub block opens the pull request when the number is one, instead of saying GitHub did not answer
+- Greek lowercase omega (ω) showed as a capital Ω in agent chats and other interface text
 
 ## 1.0.2
 
