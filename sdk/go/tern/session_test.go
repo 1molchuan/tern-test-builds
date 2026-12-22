@@ -964,3 +964,77 @@ func TestPrintFallback(t *testing.T) {
 		t.Fatalf("ask without TSP: %v", err)
 	}
 }
+
+func TestSessionClipboardNext(t *testing.T) {
+	ft, opts := newTerm(t)
+	s := connect(t, ft, opts)
+
+	ft.send("a")
+	ft.send("\x1b]5522;first 剪贴板\x07")
+	ft.send("\x1b]5522;\x07")
+	ft.send("\x1b]5522;st")
+	ft.send("🚀\x1b")
+	ft.send("\\")
+	ft.send("b")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	want := []Input{
+		Key{Name: "a", Text: "a"},
+		Clipboard("first 剪贴板"),
+		Clipboard{},
+		Clipboard("st🚀"),
+		Key{Name: "b", Text: "b"},
+	}
+	for i, w := range want {
+		in, err := s.Next(ctx)
+		if err != nil {
+			t.Fatalf("Next %d: %v", i, err)
+		}
+		switch w := w.(type) {
+		case Key:
+			if got, ok := in.(Key); !ok || got != w {
+				t.Fatalf("Next %d = %#v, want %+v", i, in, w)
+			}
+		case Clipboard:
+			if got, ok := in.(Clipboard); !ok || got == nil || !bytes.Equal(got, w) {
+				t.Fatalf("Next %d = %#v, want Clipboard %q", i, in, w)
+			}
+		}
+	}
+}
+
+func TestSessionClipboardFlushesPendingEscape(t *testing.T) {
+	ft, opts := newTerm(t)
+	s := connect(t, ft, opts)
+
+	ft.send("\x1b")
+	ft.send("\x1b]5522;clip\x07")
+	ft.send("x")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	want := []Input{
+		Key{Name: "escape"},
+		Clipboard("clip"),
+		Key{Name: "x", Text: "x"},
+	}
+	for i, w := range want {
+		in, err := s.Next(ctx)
+		if err != nil {
+			t.Fatalf("Next %d: %v", i, err)
+		}
+		switch w := w.(type) {
+		case Key:
+			if got, ok := in.(Key); !ok || got != w {
+				t.Fatalf("Next %d = %#v, want %+v", i, in, w)
+			}
+		case Clipboard:
+			if got, ok := in.(Clipboard); !ok || !bytes.Equal(got, w) {
+				t.Fatalf("Next %d = %#v, want Clipboard %q", i, in, w)
+			}
+		}
+	}
+}
