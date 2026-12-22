@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- On iPhone and iPad, the caret could appear inside an issue reference after accepting a suggestion with Tab
+
 ## 1.0.2
 
 ### Breaking Changes
