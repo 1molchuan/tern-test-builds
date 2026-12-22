@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- The copy icon no longer covers the last characters of a device code when signing in
+
 ## 1.0.2
 
 ### Breaking Changes
