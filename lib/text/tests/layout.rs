@@ -4,7 +4,7 @@ use std::path::Path;
 
 use stencil_color::Rgb8;
 use stencil_css::{Property, parse_value, values::Ligatures};
-use stencil_math::{Affine2, Vec2};
+use stencil_math::{Affine2, Rect, Vec2};
 use stencil_path::{PathBuilder, Seg};
 use stencil_text::{
 	BoxAlign, Direction, EllipsisAt, Family, Fit, FitLines, FitMode, FontSmoothing, FontSystem,
@@ -1897,9 +1897,11 @@ fn glyph_positions_and_advances_survive_switching_direction_between_lines() {
 		for run in &mut runs {
 			run.text_range.start -= start;
 			run.text_range.end -= start;
-			for glyph in &mut run.glyphs {
+			let mut glyphs = run.glyphs.to_vec();
+			for glyph in &mut glyphs {
 				glyph.cluster -= start as u32;
 			}
+			run.glyphs = glyphs.into();
 		}
 		assert_eq!(runs, alone.lines[0].runs, "{value}");
 		start += value.len() + 1;
@@ -2219,6 +2221,68 @@ fn trimmed_caret_boxes_follow_their_own_span_across_bidi_and_newlines() {
 		assert_eq!(para.logical_stop_boxes(0).count(), 3, "no box for the line break");
 		assert_eq!(para.logical_stop_boxes(1).collect::<Vec<_>>(), [(2, right[1])]);
 	}
+}
+
+/// A span's box on a line is the union of its stops' boxes there, across
+/// reordered runs, boxes of another height, forced breaks and letters set
+/// so tight that they step back.
+#[test]
+fn span_boxes_unite_the_stops_of_each_run() {
+	let mut fonts = fonts();
+	let tight = InlineItem::Text {
+		text:  "tight".into(),
+		style: TextStyle { letter_spacing: -20.0, ..sans(14.0) },
+		span:  3,
+	};
+	let items = [
+		run("one שלום two", 0),
+		InlineItem::Box {
+			width:    12.0,
+			height:   29.0,
+			baseline: 21.0,
+			align:    BoxAlign::Baseline,
+			span:     1,
+		},
+		run("b\n\nשלום c", 2),
+		// Of the run's own span: its box spans two heights.
+		InlineItem::Box {
+			width:    9.0,
+			height:   31.0,
+			baseline: 20.0,
+			align:    BoxAlign::Baseline,
+			span:     2,
+		},
+		tight,
+		run(" and more words to wrap", 2),
+	];
+	let mut lines = 0;
+	for direction in [Direction::Ltr, Direction::Rtl] {
+		for width in [None, Some(90.0)] {
+			let wrap = ParagraphStyle { white_space: WhiteSpace::PreWrap, ..pre(direction) };
+			let para = layout(&mut fonts, &items, width, &wrap);
+			for line in 0..para.lines.len() {
+				let mut united: Vec<(u32, Rect)> = Vec::new();
+				for (span, rect) in para.logical_stop_boxes(line) {
+					match united.last_mut() {
+						Some((last, all)) if *last == span => *all = all.union(&rect),
+						_ => united.push((span, rect)),
+					}
+				}
+				let boxes: Vec<_> = para.logical_span_boxes(line).collect();
+				assert_eq!(boxes.len(), united.len(), "{direction:?} line {line}");
+				for ((span, a), (other, b)) in boxes.into_iter().zip(united) {
+					assert_eq!(span, other);
+					let far = |a: f32, b: f32| (a - b).abs() > 1e-3;
+					assert!(
+						!(far(a.x, b.x) || far(a.y, b.y) || far(a.w, b.w) || far(a.h, b.h)),
+						"{direction:?} line {line}: {a:?} != {b:?}"
+					);
+				}
+				lines += 1;
+			}
+		}
+	}
+	assert!(lines > 4, "forced breaks made lines");
 }
 
 /// Under a device scale text lays out as Blink does under zoom-for-DSF:
