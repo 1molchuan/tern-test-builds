@@ -10047,9 +10047,37 @@ fn clickable_lists_and_folded_questions_fill_their_column() {
 		let el = pane.el(id).expect(id);
 		pane.app.ui.rect(el).raw().w
 	});
-	assert!(list >= column, "the list: {list} of {column}");
+	assert!((list - column).abs() < 1.0, "the list: {list} of {column}");
 	assert!(fold >= column, "the folded question: {fold} of {column}");
 	assert!(chip < column / 2.0, "the chip: {chip} of {column}");
+}
+
+/// A row longer than its pane wraps there instead of widening the list past
+/// the pane's edge, where its text was cut off.
+#[test]
+fn a_clickable_list_wraps_a_long_row_in_a_narrow_pane() {
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(420.0, 600.0, 1.0);
+	let long = "Old hits are pruned from the front of the window on every call. ".repeat(4);
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "ov", "layer", null, {"id": "ov", "k": "overlay", "p": {
+			"size": "full", "modal": true, "role": "omp.overlay.annotateText", "head": "Annotate text",
+		}, "c": [{"id": "body", "k": "col", "c": [
+			{"id": "pane", "k": "col", "p": {"role": "omp.review.pane", "grow": 1}, "c": [
+				{"id": "lines", "k": "list", "p": {"role": "omp.review.text", "actions": {"click": "select"}}, "c": [
+					{"id": "short", "k": "item", "p": {"label": "short", "value": "1"}},
+					{"id": "long", "k": "item", "p": {"label": long, "value": "2"}},
+				]},
+			]},
+		]}]}]]));
+	pane.sync();
+	let [column, list, short, long] = ["pane", "lines", "short", "long"].map(|id| {
+		let el = pane.el(id).expect(id);
+		pane.app.ui.rect(el).raw()
+	});
+	assert!((list.w - column.w).abs() < 1.0, "the list: {} of {}", list.w, column.w);
+	assert!(long.w <= column.w, "the long row: {} of {}", long.w, column.w);
+	assert!(long.h > short.h * 1.5, "it wraps: {} over {}", long.h, short.h);
 }
 
 #[test]
