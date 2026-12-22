@@ -148,6 +148,9 @@ versions (`src/changelog.rs`).
 - Updating Tern on macOS could list a second, older Tern in Open With and app pickers
 - Terminal apps using automatic themes could stay unreadable after switching between light and dark windows or closing the active window.
 - Remote hosts reached through the relay could become unreachable until `tern remote serve` was restarted
+#### omp & agent chats
+
+- A long note on an answered `ask` question ran past the edge of its card
 
 ## 1.0.2
 

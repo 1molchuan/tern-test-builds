@@ -2423,9 +2423,11 @@
 		background: var(--fill-2);
 		font: 13px/20px var(--sans);
 	}
-	/* the answers as a joined track: words on one --l1 track, the chosen one on a flat --l2 plate */
+	/* the answers as a joined track: words on one --l1 track, the chosen one on a flat --l2 plate;
+	   no wider than the card past its 22px indent, so a long note is cut there */
 	.sf-row[data-role='omp.ask.pills'] {
 		align-self: flex-start;
+		max-width: calc(100% - 22px);
 		gap: 0;
 		padding: 2px;
 		border-radius: var(--ctl-r);
@@ -2453,9 +2455,10 @@
 	.sf-row[data-role='omp.ask.pills'] > .sf-button[data-role='omp.ask.pill.more'] {
 		color: var(--t3);
 	}
+	/* gives way before the answer beside it */
 	.sf-text[data-role='omp.ask.fold.note'] {
 		min-width: 0;
-		flex: 0 1 auto;
+		flex: 0 1000 auto;
 		font: 13px/24px var(--sans);
 		color: var(--t3);
 		.sf-t-em {

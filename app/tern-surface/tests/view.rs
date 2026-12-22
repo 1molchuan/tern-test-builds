@@ -5424,6 +5424,47 @@ fn an_ask_note_grows_with_its_lines_then_scrolls() {
 	assert_eq!(measure("short").0, one, "deleting lines releases the extra space");
 }
 
+/// A folded question's long note is cut inside the card, beside option pills
+/// (a wrapping row) and beside a typed answer, which stays whole.
+#[test]
+fn a_folded_questions_long_note_is_cut_inside_the_card() {
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(420.0, 600.0, 1.0);
+	let long = "keep the old rows until the migration is done ".repeat(8);
+	let note = |id: &str| {
+		json!({"id": id, "k": "text", "p": {"role": "omp.ask.fold.note", "truncate": "end", "lines": 1,
+			"spans": [{"s": "dim", "t": "✎ "}, {"s": "em", "t": long}]}})
+	};
+	pane.main(&[json!({"id": "ask", "k": "col", "p": {"role": "omp.ask.card"}, "c": [
+		{"id": "picked", "k": "col", "p": {"role": "omp.ask.fold"}, "c": [
+			{"id": "pills", "k": "row", "p": {"role": "omp.ask.pills", "align": "center", "wrap": true}, "c": [
+				{"id": "pill", "k": "button", "p": {"role": "omp.ask.pill", "text": "Option A", "on": true}},
+				note("picked-note"),
+			]},
+		]},
+		{"id": "typed", "k": "col", "p": {"role": "omp.ask.fold"}, "c": [
+			{"id": "answered", "k": "row", "p": {"role": "omp.ask.pills", "align": "center"}, "c": [
+				{"id": "answer", "k": "text", "p": {"role": "omp.ask.fold.answer", "truncate": "end",
+					"lines": 1, "text": "SQLite"}},
+				note("typed-note"),
+			]},
+		]},
+	]})]);
+	for (fold, row, note) in
+		[("picked", "pills", "picked-note"), ("typed", "answered", "typed-note")]
+	{
+		let [fold, row, note] = [fold, row, note].map(|id| pane.el(id).expect(id));
+		let [outer, track, cut] = [fold, row, note].map(|el| pane.app.ui.rect(el).raw());
+		let edge = outer.x + outer.w;
+		assert!(track.x + track.w <= edge, "the row {track:?} leaves the question {outer:?}");
+		assert!(cut.x + cut.w <= edge, "the note {cut:?} leaves the question {outer:?}");
+		let text = pane.app.ui.text_content(note);
+		assert!(text.ends_with('…'), "the note is not cut: {text}");
+	}
+	let answer = pane.el("answer").expect("answer");
+	assert_eq!(pane.app.ui.text_content(answer), "SQLite", "the note gives way first");
+}
+
 #[test]
 fn the_composer_grows_to_contain_wrapped_drafts() {
 	for in_row in [false, true] {
