@@ -34,7 +34,8 @@
 //! A press on another session's row switches to it, unless
 //! [`crate::settings::CrossSessionClick::Stay`] holds it: then the row
 //! flashes and the current session stays; a double click still switches.
-//! Dragging a row moves its tab within its session's group, and dragging a
+//! Dragging a row moves its tab within its session's group or onto another
+//! session's on the same host, and dragging a
 //! group's head moves the whole session among its host's: the switcher
 //! order, which restarts keep ([`super::tabdrag`]). ⌥↑↓ on a focused head
 //! moves its session too.
@@ -356,6 +357,25 @@ pub fn groups_of(app: &Tern, host: HostId) -> Vec<(u64, NodeId)> {
 	mounted(&app.ui, list(app))
 		.filter_map(|(space, h)| (host_of(space) == host).then_some((space, h.root)))
 		.collect()
+}
+
+/// The session whose group shows at `at` (window px), and the group's head.
+/// Heads and rows still moving to a new place count where they show, but
+/// for a held tab's.
+pub fn group_at(app: &Tern, at: Vec2) -> Option<(u64, NodeId)> {
+	let (ui, list) = (&app.ui, list(app));
+	if !ui.rect_now(list).raw().contains(at) {
+		return None;
+	}
+	let shows = |node| ui.rect_now(node).raw().contains(at);
+	mounted(ui, list)
+		.find(|&(_, h)| {
+			shows(h.head)
+				|| !h.collapsed(ui)
+					&& group_rows(ui, h).any(|(_, row)| !ui.has_class(row, "lifted") && shows(row))
+		})
+		.or_else(|| mounted(ui, list).find(|(_, h)| shows(h.root)))
+		.map(|(space, h)| (space, h.head))
 }
 
 /// The sidebar row for a tab, if visible in the current filter.
