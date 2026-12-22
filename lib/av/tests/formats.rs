@@ -4,7 +4,8 @@
 //! files in a temporary directory and verifies probing, waveform extraction,
 //! audio playback, and video decoding (including zero-copy `IOSurface` frames
 //! via Apple `AVFoundation` on macOS and rendered RGBA pixels across all
-//! backends). Skips gracefully when `ffmpeg` is not installed.
+//! backends). Skips gracefully when `ffmpeg` or `ffprobe` is not installed:
+//! the fallback backend runs both.
 
 use std::{
 	path::{Path, PathBuf},
@@ -48,13 +49,15 @@ impl Drop for TempDir {
 }
 
 fn ffmpeg_available() -> bool {
-	Command::new("ffmpeg")
-		.arg("-version")
-		.stdin(Stdio::null())
-		.stdout(Stdio::null())
-		.stderr(Stdio::null())
-		.status()
-		.is_ok_and(|s| s.success())
+	["ffmpeg", "ffprobe"].into_iter().all(|program| {
+		Command::new(program)
+			.arg("-version")
+			.stdin(Stdio::null())
+			.stdout(Stdio::null())
+			.stderr(Stdio::null())
+			.status()
+			.is_ok_and(|s| s.success())
+	})
 }
 
 fn run_ffmpeg(args: &[&str], out: &Path) -> Result<(), String> {

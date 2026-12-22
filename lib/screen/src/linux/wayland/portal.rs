@@ -40,7 +40,7 @@ use zbus::{
 	message::{Flags, Type as MessageType},
 };
 
-use super::{DEVICE_KEYBOARD, DEVICE_POINTER, Status, chores::Chore, options};
+use super::{DEVICE_KEYBOARD, DEVICE_POINTER, Status, Target, chores::Chore, options};
 use crate::{Failure, FailureKind, proto::SessionEnv};
 
 /// The longest the host's sharing dialog may stay unanswered.
@@ -48,6 +48,9 @@ pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(180);
 /// The longest a portal call may take to return (not its dialog's answer,
 /// which comes later as a signal).
 const METHOD_TIMEOUT: Duration = Duration::from_secs(25);
+/// The longest [`offers_virtual`] waits: listing displays cannot wait as long
+/// as sharing one.
+const LIST_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// The portal's bus name.
 const DESTINATION: &str = "org.freedesktop.portal.Desktop";
@@ -68,6 +71,8 @@ const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
 /// `ScreenCast` source types: a monitor.
 const SOURCE_MONITOR: u32 = 1;
+/// `ScreenCast` source types: a virtual monitor made for the session.
+const SOURCE_VIRTUAL: u32 = 4;
 /// `ScreenCast` cursor modes: drawn into the frames.
 const CURSOR_EMBEDDED: u32 = 2;
 /// `ScreenCast` cursor modes: sent as stream metadata.
@@ -94,6 +99,8 @@ struct Response {
 /// What the host's portal offers, and so how a session goes.
 #[derive(Clone, Copy, Debug)]
 pub struct Plan {
+	/// What it shares.
+	target:        Target,
 	/// The `ScreenCast` interface's version.
 	screen_cast:   u32,
 	/// The `RemoteDesktop` interface's version, if the portal has it.
@@ -136,6 +143,8 @@ pub struct Stream {
 	pub node: u32,
 	/// Its size in the compositor's logical coordinates (what input speaks).
 	pub size: Option<(u32, u32)>,
+	/// Its `ScreenCast` source type, from portals that say.
+	source:   Option<u32>,
 }
 
 /// What `Start` granted.
@@ -176,17 +185,7 @@ impl Portal {
 		status: Arc<Status>,
 		chores: flume::Sender<Chore>,
 	) -> Result<Self, Failure> {
-		let address = session_bus(env);
-		let conn = {
-			// The connection's tasks and timers run on the shared I/O runtime.
-			let _runtime = stencil_os::io(Qos::User).enter();
-			wait(
-				Builder::address(address.as_str())
-					.method_timeout(METHOD_TIMEOUT)
-					.build(),
-			)
-		}
-		.map_err(|e| {
+		let conn = connect_bus(&session_bus(env), METHOD_TIMEOUT).map_err(|e| {
 			Failure::new(
 				FailureKind::Unsupported,
 				stencil_i18n::tr!("portal.dbus_unreachable", error = stencil_i18n::Arg::display(&e)),
@@ -222,36 +221,35 @@ impl Portal {
 		Ok(Self { conn, sender, responses, session, status, signals })
 	}
 
-	/// What the portal offers.
+	/// What the portal offers a session sharing `target`.
 	///
 	/// # Errors
 	///
 	/// [`FailureKind::Unsupported`] without the `ScreenCast` interface.
-	pub fn plan(&self) -> Result<Plan, Failure> {
+	pub fn plan(&self, target: Target) -> Result<Plan, Failure> {
 		let screen_cast = self.version(SCREEN_CAST).ok_or_else(|| {
 			Failure::new(FailureKind::Unsupported, stencil_i18n::tr!("portal.no_screencast"))
 		})?;
 		let remote = self.version(REMOTE_DESKTOP);
 		let clipboard = remote.is_some() && self.version(CLIPBOARD).is_some();
 		let cursor_modes = if screen_cast >= 2 {
-			self
-				.property_u32(SCREEN_CAST, "AvailableCursorModes")
-				.unwrap_or(0)
+			property_u32(&self.conn, SCREEN_CAST, "AvailableCursorModes").unwrap_or(0)
 		} else {
 			0
 		};
 		tracing::debug!(
+			?target,
 			screen_cast,
 			remote_desktop = ?remote,
 			clipboard,
 			cursor_modes,
 			"desktop portal"
 		);
-		Ok(Plan { screen_cast, remote, clipboard, cursor_mode: cursor_mode(cursor_modes) })
+		Ok(Plan { target, screen_cast, remote, clipboard, cursor_mode: cursor_mode(cursor_modes) })
 	}
 
-	/// Creates a session, selects keyboard, pointer and one monitor (and the
-	/// clipboard) and starts it: the host's dialog shows unless a remembered
+	/// Creates a session, selects keyboard, pointer and the plan's target (and
+	/// the clipboard) and starts it: the host's dialog shows unless a remembered
 	/// choice restores it. When the portal lists `RemoteDesktop` but its
 	/// session fails (the frontend offers it while the backend serving the
 	/// desktop lacks it: GNOME's under niri; or a `RemoteDesktop`-only
@@ -285,19 +283,16 @@ impl Portal {
 		};
 		let persist = remote.map_or(plan.screen_cast >= 4, |version| version >= 2);
 		let file = persist
-			.then(|| token_path(remote.is_none() && plan.remote()))
+			.then(|| token_path(plan.target, remote.is_none() && plan.remote()))
 			.flatten();
-		let (started, (path, clipboard)) = with_restore(file.as_deref(), |restore| {
+		let (started, (path, stream, clipboard)) = with_restore(file.as_deref(), |restore| {
 			// A rejected selection cannot be repeated on the same session.
 			self.abandon();
 			let path = self.create_session(main)?;
 			let (started, clipboard) = self.select_and_start(plan, remote, &path, restore)?;
-			Ok((started, (path, clipboard)))
+			let stream = plan.target.stream(&started)?;
+			Ok((started, (path, stream, clipboard)))
 		})?;
-		let stream = *started
-			.streams
-			.first()
-			.ok_or_else(|| Failure::new(FailureKind::Other, stencil_i18n::tr!("portal.no_screen")))?;
 		Ok(Session {
 			path,
 			stream,
@@ -306,7 +301,7 @@ impl Portal {
 		})
 	}
 
-	/// Selects the devices, monitor and clipboard and starts the session.
+	/// Selects the devices, target and clipboard and starts the session.
 	fn select_and_start(
 		&self,
 		plan: &Plan,
@@ -314,7 +309,7 @@ impl Portal {
 		path: &OwnedObjectPath,
 		restore: Option<&str>,
 	) -> Result<(Started, bool), RequestFailure> {
-		let Plan { screen_cast, clipboard, cursor_mode, .. } = *plan;
+		let Plan { target, screen_cast, clipboard, cursor_mode, .. } = *plan;
 		let main = if remote.is_some() {
 			REMOTE_DESKTOP
 		} else {
@@ -323,8 +318,7 @@ impl Portal {
 		tracing::debug!(remote = remote.is_some(), restoring = restore.is_some(), "portal session");
 
 		if let Some(version) = remote {
-			let available = self
-				.property_u32(REMOTE_DESKTOP, "AvailableDeviceTypes")
+			let available = property_u32(&self.conn, REMOTE_DESKTOP, "AvailableDeviceTypes")
 				.unwrap_or(DEVICE_KEYBOARD | DEVICE_POINTER);
 			let token = new_token();
 			let mut options = HashMap::from([
@@ -340,7 +334,7 @@ impl Portal {
 		let token = new_token();
 		let mut options = HashMap::from([
 			("handle_token", Variant::from(token.as_str())),
-			("types", Variant::from(SOURCE_MONITOR)),
+			("types", Variant::from(target.source_type())),
 			("multiple", Variant::from(false)),
 		]);
 		if screen_cast >= 2 {
@@ -491,11 +485,7 @@ impl Portal {
 	where
 		B: Serialize + DynamicType,
 	{
-		wait(
-			self
-				.conn
-				.call_method(Some(DESTINATION), path, Some(iface), method, body),
-		)
+		call(&self.conn, path, iface, method, body)
 	}
 
 	/// Calls a request method and waits for its answer (a dialog's, at most
@@ -568,23 +558,102 @@ impl Portal {
 
 	/// The `version` property of `iface`; `None` when the portal lacks it.
 	fn version(&self, iface: &str) -> Option<u32> {
-		self.property_u32(iface, "version")
-	}
-
-	/// A `u32` property of the portal's `iface`.
-	fn property_u32(&self, iface: &str, name: &str) -> Option<u32> {
-		let reply = self.call(PATH, PROPERTIES, "Get", &(iface, name)).ok()?;
-		let value: OwnedVariant = reply.body().deserialize().ok()?;
-		match unwrap(&value) {
-			Variant::U32(value) => Some(*value),
-			_ => None,
-		}
+		property_u32(&self.conn, iface, "version")
 	}
 }
 
 impl Drop for Portal {
 	fn drop(&mut self) {
 		self.shutdown();
+	}
+}
+
+impl Target {
+	/// The `ScreenCast` source type a session asks for.
+	const fn source_type(self) -> u32 {
+		match self {
+			Self::Monitor => SOURCE_MONITOR,
+			Self::Virtual => SOURCE_VIRTUAL,
+		}
+	}
+
+	/// The stream `started` shares of it. A portal may ignore the source type
+	/// asked for and share something real: that is no virtual display.
+	fn stream(self, started: &Started) -> Result<Stream, Failure> {
+		let stream = *started
+			.streams
+			.first()
+			.ok_or_else(|| Failure::new(FailureKind::Other, stencil_i18n::tr!("portal.no_screen")))?;
+		if self == Self::Virtual && stream.source.is_some_and(|source| source != SOURCE_VIRTUAL) {
+			return Err(Failure::new(
+				FailureKind::Unsupported,
+				stencil_i18n::tr!("portal.no_virtual_display"),
+			));
+		}
+		Ok(stream)
+	}
+}
+
+/// Whether the portal of the graphical session `env` names makes virtual
+/// displays.
+///
+/// Not Hyprland's: it lists the source type for regions and workspaces of
+/// real monitors, and shares those.
+pub fn offers_virtual(env: &SessionEnv) -> bool {
+	/// The session bus whose portal last offered them. A portal too slow to
+	/// answer again must not take a display being shared off the list.
+	static OFFERED: Mutex<Option<String>> = Mutex::new(None);
+
+	let hyprland = env.get("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+		|| env
+			.get("XDG_CURRENT_DESKTOP")
+			.is_some_and(|desktops| desktops.split(':').any(|name| name == "Hyprland"));
+	if hyprland {
+		return false;
+	}
+	let address = session_bus(env);
+	if OFFERED.lock().as_deref() == Some(address.as_str()) {
+		return true;
+	}
+	let types = connect_bus(&address, LIST_TIMEOUT)
+		.inspect_err(|e| tracing::debug!(error = %e, "no session bus to ask for virtual displays"))
+		.ok()
+		.and_then(|conn| property_u32(&conn, SCREEN_CAST, "AvailableSourceTypes"));
+	let offered = types.is_some_and(|types| types & SOURCE_VIRTUAL != 0);
+	if offered {
+		*OFFERED.lock() = Some(address);
+	}
+	offered
+}
+
+/// Connects to the session bus at `address`, whose calls take at most
+/// `timeout`. The connection's tasks and timers run on the shared I/O runtime.
+fn connect_bus(address: &str, timeout: Duration) -> zbus::Result<Connection> {
+	let _runtime = stencil_os::io(Qos::User).enter();
+	wait(Builder::address(address).method_timeout(timeout).build())
+}
+
+/// Calls the portal's `method` on `path` over `conn` and returns the reply.
+fn call<B>(
+	conn: &Connection,
+	path: &str,
+	iface: &str,
+	method: &str,
+	body: &B,
+) -> zbus::Result<Message>
+where
+	B: Serialize + DynamicType,
+{
+	wait(conn.call_method(Some(DESTINATION), path, Some(iface), method, body))
+}
+
+/// A `u32` property of the portal's `iface`.
+fn property_u32(conn: &Connection, iface: &str, name: &str) -> Option<u32> {
+	let reply = call(conn, PATH, PROPERTIES, "Get", &(iface, name)).ok()?;
+	let value: OwnedVariant = reply.body().deserialize().ok()?;
+	match unwrap(&value) {
+		Variant::U32(value) => Some(*value),
+		_ => None,
 	}
 }
 
@@ -829,8 +898,8 @@ fn string_list(value: Option<&OwnedVariant>) -> Vec<String> {
 }
 
 /// What a `Start` answer granted: `streams` (`a(ua{sv})`: node, then
-/// properties with the logical `size` as `(ii)`), `devices` (`u`),
-/// `clipboard_enabled` (`b`), `restore_token` (`s`).
+/// properties with the logical `size` as `(ii)` and the `source_type` as
+/// `u`), `devices` (`u`), `clipboard_enabled` (`b`), `restore_token` (`s`).
 fn parse_start(results: &Results) -> Started {
 	let mut started = Started::default();
 	if let Some(Variant::U32(devices)) = results.get("devices").map(|value| unwrap(value)) {
@@ -860,20 +929,27 @@ fn stream(value: &Variant<'_>) -> Option<Stream> {
 	let Variant::U32(node) = unwrap(node) else {
 		return None;
 	};
-	let mut size = None;
+	let (mut size, mut source) = (None, None);
 	if let Variant::Dict(properties) = unwrap(properties) {
 		for (key, value) in properties.iter() {
-			if let (Variant::Str(key), Variant::Structure(pair)) = (unwrap(key), unwrap(value))
-				&& key.as_str() == "size"
-				&& let [Variant::I32(width), Variant::I32(height)] = pair.fields()
-				&& *width > 0
-				&& *height > 0
-			{
-				size = Some((*width as u32, *height as u32));
+			let Variant::Str(key) = unwrap(key) else {
+				continue;
+			};
+			match (key.as_str(), unwrap(value)) {
+				("size", Variant::Structure(pair)) => {
+					if let [Variant::I32(width), Variant::I32(height)] = pair.fields()
+						&& *width > 0
+						&& *height > 0
+					{
+						size = Some((*width as u32, *height as u32));
+					}
+				},
+				("source_type", Variant::U32(kind)) => source = Some(*kind),
+				_ => {},
 			}
 		}
 	}
-	Some(Stream { node: *node, size })
+	Some(Stream { node: *node, size, source })
 }
 
 /// Only a portal rejection of a selection or Start can be a rejected
@@ -939,17 +1015,19 @@ fn with_restore<T>(
 	Ok(result)
 }
 
-/// Where the restore token lives: `$XDG_STATE_HOME/stencil-screen/`
-/// (`~/.local/state` by default).
-fn token_path(view_only_fallback: bool) -> Option<PathBuf> {
+/// Where the restore token of sessions sharing `target` lives:
+/// `$XDG_STATE_HOME/stencil-screen/` (`~/.local/state` by default). A grant
+/// restores what it was given for, so each target keeps its own.
+fn token_path(target: Target, view_only_fallback: bool) -> Option<PathBuf> {
 	let state = std::env::var_os("XDG_STATE_HOME")
 		.map(PathBuf::from)
 		.filter(|dir| dir.is_absolute())
 		.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))?;
-	let name = if view_only_fallback {
-		"portal-screencast-restore-token"
-	} else {
-		"portal-restore-token"
+	let name = match (target, view_only_fallback) {
+		(Target::Monitor, false) => "portal-restore-token",
+		(Target::Monitor, true) => "portal-screencast-restore-token",
+		(Target::Virtual, false) => "portal-virtual-restore-token",
+		(Target::Virtual, true) => "portal-virtual-screencast-restore-token",
 	};
 	Some(state.join("stencil-screen").join(name))
 }
@@ -991,12 +1069,191 @@ fn save_token(path: &Path, token: Option<&str>) {
 
 #[cfg(test)]
 mod tests {
+	use std::os::unix::net::UnixListener;
+
 	use zbus::{
-		ObjectPath,
+		Guid, ObjectPath,
+		names::BusName,
 		wire::{self, LE, serialized::Context},
 	};
 
 	use super::*;
+	use crate::{server::Shared, source::Sink};
+
+	/// A session bus with only a portal on it, which grants every session at
+	/// once and shares a stream of source type `shares`.
+	struct MockPortal {
+		/// The bus socket.
+		socket: PathBuf,
+		/// The source types sessions selected, in order.
+		asked:  flume::Receiver<u32>,
+		/// Sessions the client closed.
+		closed: flume::Receiver<()>,
+	}
+
+	impl MockPortal {
+		/// Serves connections until the test ends; the portal says it offers
+		/// `available` source types.
+		fn start(available: u32, shares: u32) -> Self {
+			let socket = std::env::temp_dir().join(new_token());
+			let listener = UnixListener::bind(&socket).expect("bus socket");
+			let (asked_tx, asked) = flume::unbounded();
+			let (closed_tx, closed) = flume::unbounded();
+			stencil_thread::Builder::new("mock-portal", Qos::User)
+				.spawn(move || {
+					while let Ok((stream, _)) = listener.accept() {
+						let conn = {
+							let _runtime = stencil_os::io(Qos::User).enter();
+							let bus = Builder::unix_stream(stream).server(Guid::generate()).p2p();
+							wait(bus.build()).expect("handshake")
+						};
+						serve(&conn, available, shares, &asked_tx, &closed_tx);
+					}
+				})
+				.expect("thread");
+			Self { socket, asked, closed }
+		}
+
+		/// A session on this bus.
+		fn env(&self) -> SessionEnv {
+			let address = format!("unix:path={}", self.socket.display());
+			std::iter::once(("DBUS_SESSION_BUS_ADDRESS", address.as_str())).collect()
+		}
+
+		/// Starts a session sharing `target`, and leaves it again.
+		fn share(&self, target: Target) -> Result<Session, Failure> {
+			let status = Arc::new(Status::new(Sink(Arc::new(Shared::detached())), target));
+			let (chores, _) = flume::unbounded();
+			let portal = Portal::connect(&self.env(), status, chores)?;
+			portal.start(&portal.plan(target)?)
+		}
+	}
+
+	impl Drop for MockPortal {
+		fn drop(&mut self) {
+			let _ = fs::remove_file(&self.socket);
+		}
+	}
+
+	/// Answers one client's calls until it leaves. The interface versions are
+	/// ones without restore tokens, so no test touches the user's.
+	fn serve(
+		conn: &Connection,
+		available: u32,
+		shares: u32,
+		asked: &flume::Sender<u32>,
+		closed: &flume::Sender<()>,
+	) {
+		let mut messages = MessageStream::from(conn);
+		while let Some(Ok(message)) = next(&mut messages) {
+			let header = message.header();
+			if header.message_type() != MessageType::MethodCall {
+				continue;
+			}
+			let member = header.member().expect("a method").as_str();
+			let body = message.body();
+			let results = match member {
+				"Hello" => {
+					wait(conn.reply(&header, &":1.7")).expect("reply");
+					continue;
+				},
+				"Get" => {
+					let (iface, name): (String, String) = body.deserialize().expect("a property");
+					let value = match (iface.as_str(), name.as_str()) {
+						(SCREEN_CAST, "version") => 3,
+						(SCREEN_CAST, "AvailableSourceTypes") => available,
+						(SCREEN_CAST, "AvailableCursorModes") => CURSOR_EMBEDDED,
+						(REMOTE_DESKTOP, "version") => 1,
+						(REMOTE_DESKTOP, "AvailableDeviceTypes") => DEVICE_KEYBOARD | DEVICE_POINTER,
+						_ => {
+							let error = "org.freedesktop.DBus.Error.InvalidArgs";
+							wait(conn.reply_error(&header, error, &"no such property")).expect("reply");
+							continue;
+						},
+					};
+					wait(conn.reply(&header, &Variant::from(value))).expect("reply");
+					continue;
+				},
+				"CreateSession" => {
+					HashMap::from([("session_handle", Variant::from("/org/freedesktop/portal/s"))])
+				},
+				"SelectSources" => {
+					let (_, options): (OwnedObjectPath, Results) = body.deserialize().expect("options");
+					let Some(Variant::U32(types)) = options.get("types").map(|v| unwrap(v)) else {
+						panic!("no source types");
+					};
+					asked.send(*types).expect("the test listens");
+					HashMap::new()
+				},
+				"Close" => {
+					let _ = closed.send(());
+					continue;
+				},
+				"SelectDevices" => HashMap::new(),
+				"Start" => {
+					let stream = HashMap::from([("source_type", Variant::from(shares))]);
+					HashMap::from([
+						("devices", Variant::from(DEVICE_KEYBOARD | DEVICE_POINTER)),
+						("streams", Variant::from(vec![(42_u32, stream)])),
+					])
+				},
+				_ => {
+					let _ = wait(conn.reply(&header, &()));
+					continue;
+				},
+			};
+			let request =
+				ObjectPath::try_from(format!("{PATH}/request/{}", new_token())).expect("a path");
+			wait(conn.reply(&header, &request)).expect("reply");
+			let answer = (0_u32, results);
+			wait(conn.emit_signal(None::<BusName<'_>>, &request, REQUEST, "Response", &answer))
+				.expect("signal");
+		}
+	}
+
+	#[test]
+	fn a_virtual_display_is_asked_for_only_by_name() {
+		let portal = MockPortal::start(SOURCE_MONITOR | SOURCE_VIRTUAL, SOURCE_VIRTUAL);
+		let session = portal.share(Target::of("virtual")).expect("shared");
+		assert_eq!((session.stream.node, session.devices), (42, Some(3)), "with control");
+		assert_eq!(portal.asked.try_recv(), Ok(SOURCE_VIRTUAL));
+		let closed = portal.closed.recv_timeout(METHOD_TIMEOUT);
+		assert_eq!(closed, Ok(()), "the display goes with its session");
+		for id in ["portal", "DP-1"] {
+			portal.share(Target::of(id)).expect("shared");
+			assert_eq!(portal.asked.try_recv(), Ok(SOURCE_MONITOR), "{id}");
+		}
+	}
+
+	#[test]
+	fn a_real_screen_never_passes_for_a_virtual_display() {
+		let portal = MockPortal::start(SOURCE_MONITOR | SOURCE_VIRTUAL, SOURCE_MONITOR);
+		let failure = portal.share(Target::Virtual).err().expect("refused");
+		assert_eq!(failure.kind, FailureKind::Unsupported);
+		// Refused outright: no second, view-only session prompts the host.
+		assert_eq!(portal.asked.try_iter().count(), 1);
+	}
+
+	#[test]
+	fn a_virtual_display_is_listed_where_the_portal_makes_one() {
+		let ids = |env: &SessionEnv| {
+			let displays = crate::linux::wayland::displays(env).expect("displays");
+			assert!(displays[0].primary && displays[1..].iter().all(|d| !d.primary));
+			displays.into_iter().map(|d| d.id).collect::<Vec<_>>()
+		};
+		let monitors = MockPortal::start(SOURCE_MONITOR, SOURCE_MONITOR);
+		assert_eq!(ids(&monitors.env()), ["portal"]);
+		let makes = MockPortal::start(SOURCE_MONITOR | SOURCE_VIRTUAL, SOURCE_VIRTUAL);
+		assert_eq!(ids(&makes.env()), ["portal", "virtual"]);
+		// Hyprland's lists the type for parts of real monitors.
+		let address = format!("unix:path={}", makes.socket.display());
+		let hyprland =
+			[("DBUS_SESSION_BUS_ADDRESS", address.as_str()), ("XDG_CURRENT_DESKTOP", "Hyprland")];
+		assert_eq!(ids(&hyprland.into_iter().collect()), ["portal"]);
+		// No bus at all: what was listed before.
+		let nowhere = std::iter::once(("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus"));
+		assert_eq!(ids(&nowhere.collect()), ["portal"]);
+	}
 
 	/// `results` as a portal sends them: through the wire format, so values
 	/// arrive wrapped as D-Bus delivers them.
@@ -1041,10 +1298,10 @@ mod tests {
 			("streams", Variant::from(streams)),
 		]));
 		assert_eq!(parse_start(&results), Started {
-			streams:       vec![Stream { node: 61, size: Some((1280, 800)) }, Stream {
-				node: 62,
-				size: None,
-			}],
+			streams:       vec![
+				Stream { node: 61, size: Some((1280, 800)), source: Some(SOURCE_MONITOR) },
+				Stream { node: 62, size: None, source: Some(SOURCE_MONITOR) },
+			],
 			devices:       3,
 			clipboard:     true,
 			restore_token: Some("0a1b2c3d-token".to_owned()),
@@ -1057,7 +1314,7 @@ mod tests {
 		let streams = vec![(44_u32, HashMap::from([("size", Variant::from((1920_i32, 1080_i32)))]))];
 		let results = over_the_wire(HashMap::from([("streams", Variant::from(streams))]));
 		assert_eq!(parse_start(&results), Started {
-			streams: vec![Stream { node: 44, size: Some((1920, 1080)) }],
+			streams: vec![Stream { node: 44, size: Some((1920, 1080)), source: None }],
 			..Started::default()
 		});
 		assert_eq!(parse_start(&Results::new()), Started::default());

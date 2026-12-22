@@ -757,7 +757,7 @@ fn note<'a>(app: &Tern, t: &Thread<'a>) -> Note<'a> {
 		diff:     if hunk.is_empty() {
 			String::new()
 		} else {
-			format!("```diff\n{}\n```", hunk_tail(hunk, HUNK_LINES))
+			parts::diff_fence(&t.root.path, &hunk_tail(hunk, HUNK_LINES))
 		},
 		posts:    std::iter::once(t.root)
 			.chain(t.replies.iter().copied())

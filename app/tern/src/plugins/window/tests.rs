@@ -61,7 +61,7 @@ fn files_buttons_replace_by_id_and_run_with_the_panes_folder_and_selection() {
 		..Window::default()
 	};
 	app.plugins.rebuild();
-	let button = |id: &str, title: &str, icon: &str| FilesButton {
+	let button = |id: &str, title: &str, icon: &str| PaneButton {
 		plugin: String::from("probe"),
 		id:     id.to_owned(),
 		title:  title.to_owned(),

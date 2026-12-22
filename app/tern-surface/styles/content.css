@@ -780,7 +780,11 @@
 		box-sizing: content-box;
 		max-height: var(--sf-clamp);
 		mask-image: linear-gradient(180deg, #000 calc(100% - 2.2 * var(--sf-lh)), transparent);
-		-webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 2.2 * var(--sf-lh)), transparent);
+		-webkit-mask-image: linear-gradient(
+			180deg,
+			#000 calc(100% - 2.2 * var(--sf-lh)),
+			transparent
+		);
 	}
 	/* its button (looks: data.css, with .sf-ansi-more): inside the block's rounded well */
 	.sf-code > .sf-code-more {
@@ -1204,7 +1208,11 @@
 	}
 	.sf-shell.clamped.sv-below .sf-shell-panes {
 		mask-image: linear-gradient(180deg, #000 calc(100% - 2.2 * var(--sf-lh)), transparent);
-		-webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 2.2 * var(--sf-lh)), transparent);
+		-webkit-mask-image: linear-gradient(
+			180deg,
+			#000 calc(100% - 2.2 * var(--sf-lh)),
+			transparent
+		);
 	}
 	.sf-shell.clamped.sv-above:not(.sv-pinned) .sf-shell-panes {
 		mask-image: linear-gradient(180deg, transparent, #000 calc(1.6 * var(--sf-lh)));
@@ -1377,7 +1385,9 @@
 	.sf-shell-segment.st-skipped {
 		opacity: 0.32;
 	}
-	.sf-shell:is(.sv-running, .sv-trailing) .sf-shell-row:not(.active) .sf-shell-segment:not(.active),
+	.sf-shell:is(.sv-running, .sv-trailing)
+		.sf-shell-row:not(.active)
+		.sf-shell-segment:not(.active),
 	.sf-shell:is(.sv-running, .sv-trailing)
 		.sf-shell-row.has-active-segment
 		.sf-shell-segment:not(.active) {

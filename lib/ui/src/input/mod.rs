@@ -309,6 +309,9 @@ pub enum InputEvent {
 	},
 	/// Key pressed (`repeat` for auto-repeat) at `physical`.
 	KeyDown { key: Key, mods: Modifiers, repeat: bool, physical: Physical },
+	/// The host's menu bar left the key press a handler held for it
+	/// ([`Document::after_menus`]): what the handler held runs.
+	KeyUnclaimed,
 	/// Key released at `physical`.
 	KeyUp { key: Key, mods: Modifiers, physical: Physical },
 	/// Committed text for the focused field.
@@ -1137,6 +1140,12 @@ pub struct InputState {
 	/// (`keys::down`), until the next input other than the IME's commit and
 	/// commands: handed to them if the IME passes it back as a command.
 	ime_key: Option<KeyPress>,
+	/// The host's menu bar gets the next key press handlers leave
+	/// ([`Document::set_menus_next`]).
+	menus_next: bool,
+	/// What a handler does with the key press if the menu bar leaves it
+	/// ([`Document::after_menus`]), until the next input.
+	held_key: Option<Box<dyn FnOnce(&mut Document)>>,
 	/// The host's timestamp of the input being handled (document time ms),
 	/// until [`Document::handle_input`] returns.
 	time: Option<f64>,
@@ -2008,6 +2017,9 @@ fn handle(doc: &mut Document, event: InputEvent, hit_test: HitTest<'_>) -> bool 
 	if !matches!(event, InputEvent::Preedit { .. } | InputEvent::Text(_) | InputEvent::Command(_)) {
 		doc.input.ime_key = None;
 	}
+	if !matches!(event, InputEvent::KeyUnclaimed) {
+		doc.input.held_key = None;
+	}
 	let handled = match event {
 		InputEvent::PointerMove { x, y, pointer, mods } => {
 			if let Some(ran) = handles::moved(doc, pointer.id, gfx::Vec2::new(x, y)) {
@@ -2127,7 +2139,15 @@ fn handle(doc: &mut Document, event: InputEvent, hit_test: HitTest<'_>) -> bool 
 			kinetic::track(doc, &wheel);
 			ran
 		},
-		InputEvent::KeyDown { key, mods, physical, .. } => keys::down(doc, key, mods, physical),
+		InputEvent::KeyDown { key, mods, physical, .. } => {
+			let handled = keys::down(doc, key, mods, physical);
+			doc.input.menus_next = false;
+			handled
+		},
+		InputEvent::KeyUnclaimed => doc.input.held_key.take().is_some_and(|run| {
+			run(doc);
+			true
+		}),
 		InputEvent::KeyUp { key, mods, physical } => keys::up(doc, key, mods, physical),
 		InputEvent::Text(text) => keys::text(doc, text, false),
 		InputEvent::Paste(text) => keys::text(doc, text, true),
@@ -2178,6 +2198,35 @@ fn finish(doc: &mut Document, handled: bool) -> bool {
 }
 
 impl Document {
+	/// Says whether the host's menu bar gets the next
+	/// [`InputEvent::KeyDown`] should handlers leave it, so they can hold it
+	/// ([`Self::after_menus`]): the window runtime calls it before each on
+	/// macOS.
+	pub const fn set_menus_next(&mut self, next: bool) {
+		self.input.menus_next = next;
+	}
+
+	/// Holds the key press being handled until the host's menu bar had it:
+	/// `run` acts on it if no menu item does. For handlers that take keys
+	/// they do not know, as a terminal passing them to its program, which
+	/// would otherwise take the shortcuts macOS and its user gave menu items.
+	///
+	/// Returns false, dropping `run`, when no menu bar is next: the caller
+	/// acts on the key itself. The key's default action does not run.
+	pub fn after_menus(&mut self, run: impl FnOnce(&mut Self) + 'static) -> bool {
+		if self.input.menus_next {
+			self.input.held_key = Some(Box::new(run));
+		}
+		self.input.menus_next
+	}
+
+	/// Whether a handler of the last input held its key for the menu bar
+	/// ([`Self::after_menus`]): the host answers with
+	/// [`InputEvent::KeyUnclaimed`] unless a menu item took it.
+	pub const fn holds_key(&self) -> bool {
+		self.input.held_key.is_some()
+	}
+
 	/// Feeds one input event: updates hover/active/focus state, dispatches to
 	/// handlers, runs default actions and delivers the events they raised.
 	///

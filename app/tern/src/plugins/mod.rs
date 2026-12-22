@@ -196,9 +196,9 @@ pub(crate) use window::carly::install_tasks as install_carly_tasks;
 pub(crate) use window::load_entry;
 #[cfg(native)]
 pub use window::{
-	Window, editor_hover, files_button, focused_block, load, locale_changed, notification_action,
-	override_command, palette_commands, poll, reload, reload_one, route_link, route_open,
-	run_action, set_wake, window_start,
+	Window, editor_hover, files_button, focused_block, git_entry, load, locale_changed,
+	notification_action, override_command, palette_commands, poll, reload, reload_one, route_link,
+	route_open, run_action, set_wake, window_start,
 };
 
 /// Cancels pending exports from one cancelled Carly Lua tool.
@@ -928,18 +928,43 @@ pub fn widget_action(
 	app.session.widget_action(host, plugin, action);
 }
 
-/// A button a plugin added to the Files pane's header
-/// (`tern.files.button`).
+/// A button or menu item a plugin added to a built-in pane's own: the Files
+/// pane's header (`tern.files.button`) or the git blocks ([`GitSpot`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FilesButton {
+pub struct PaneButton {
 	/// The plugin's id (`data-plugin` on the button).
 	pub plugin: String,
 	/// Its id within the plugin (`data-id`).
 	pub id:     String,
-	/// Its tooltip and accessible name.
+	/// Its tooltip and accessible name, or the menu item's label.
 	pub title:  String,
 	/// Its icon's name (`tern_surface::icons::named`).
 	pub icon:   String,
+}
+
+/// Where git blocks take plugins' buttons and menu items.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GitSpot {
+	/// The toolbar (`tern.git.button`).
+	Toolbar,
+	/// A changed file's context menu (`tern.git.file_item`).
+	File,
+	/// The context menu of picked diff lines (`tern.git.line_item`).
+	Lines,
+}
+
+impl GitSpot {
+	/// Every spot.
+	pub const ALL: [Self; 3] = [Self::Toolbar, Self::File, Self::Lines];
+
+	/// The `tern.git` function adding to it.
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Toolbar => "button",
+			Self::File => "file_item",
+			Self::Lines => "line_item",
+		}
+	}
 }
 
 /// Where `editor_hover` handlers' replies wait for the file editor: the
@@ -1030,6 +1055,22 @@ pub struct FilesInput {
 	pub selection: Vec<String>,
 	/// The tab shown: `files`, `changes` or `refs`.
 	pub tab:       &'static str,
+}
+
+/// What a git block's button or menu item is about, as its handler sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GitInput {
+	/// The git block (none: the Files pane's Changes tab).
+	pub pane:  Option<u64>,
+	/// The repository's root, absolute on its host.
+	pub root:  String,
+	/// That host (its name).
+	pub host:  String,
+	/// The file, relative to the root ([`GitSpot::File`] and
+	/// [`GitSpot::Lines`]).
+	pub path:  Option<String>,
+	/// The file's lines ([`GitSpot::Lines`]).
+	pub lines: Option<crate::reviews::Lines>,
 }
 
 /// Which chrome formatters the plugins registered, so the chrome builds
@@ -1418,7 +1459,12 @@ impl Window {
 	}
 
 	/// The Files pane's plugin buttons: none.
-	pub const fn files_buttons(&self) -> &[FilesButton] {
+	pub const fn files_buttons(&self) -> &[PaneButton] {
+		&[]
+	}
+
+	/// The git blocks' plugin buttons and menu items: none.
+	pub const fn git_entries(&self, _: GitSpot) -> &[PaneButton] {
 		&[]
 	}
 }
@@ -1444,6 +1490,12 @@ pub const fn run_action(_: &mut Tern, _: &str) -> bool {
 /// No Files pane button runs here.
 #[cfg(wasm)]
 pub const fn files_button(_: &mut Tern, _: &str, _: &str, _: &FilesInput) -> bool {
+	false
+}
+
+/// No git block button or menu item runs here.
+#[cfg(wasm)]
+pub const fn git_entry(_: &mut Tern, _: GitSpot, _: &str, _: &str, _: &GitInput) -> bool {
 	false
 }
 
