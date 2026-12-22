@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Windows
+
+- Choose whether plain right-click in a terminal pastes or opens the context menu (Settings › General › Selection)
+
 ## 1.0.2
 
 ### Breaking Changes

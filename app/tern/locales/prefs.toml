@@ -4371,6 +4371,18 @@ vi = "Dán đoạn văn bản được chọn gần nhất trong bất kỳ ứn
 zh-Hans = "粘贴最近一次在任意应用中选中的文本。"
 zh-Hant = "貼上最近一次在任意應用中選中的文字。"
 
+[prefs.pages.right_click]
+en = "Right-click"
+
+[prefs.pages.right_click_hint]
+en = "What a plain right-click in a terminal does. Shift+right-click, a selection, or a link always opens the menu."
+
+[prefs.pages.paste]
+en = "Paste"
+
+[prefs.pages.context_menu]
+en = "Context menu"
+
 [prefs.pages.desktop]
 en = "Desktop"
 ar = "سطح المكتب"

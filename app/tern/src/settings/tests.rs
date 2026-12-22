@@ -116,6 +116,26 @@ fn i18n_language_preference_round_trips_and_auto_is_omitted() {
 }
 
 #[test]
+fn right_click_defaults_to_paste_and_round_trips_context_menu() {
+	let defaults = Settings::default();
+	assert_eq!(defaults.right_click, RightClick::Paste);
+	assert!(
+		defaults
+			.changes()
+			.expect("json")
+			.get("right_click")
+			.is_none()
+	);
+
+	let menu = Settings { right_click: RightClick::ContextMenu, ..Settings::default() };
+	let changes = menu.changes().expect("json");
+	assert_eq!(changes, serde_json::json!({"right_click": "context_menu"}));
+	assert_eq!(Settings::parse(changes.to_string().as_bytes()), menu);
+	assert_eq!(Settings::parse(br#"{"right_click":"menu"}"#).right_click, RightClick::ContextMenu);
+	assert_eq!(Settings::parse(br#"{"right_click":"paste"}"#).right_click, RightClick::Paste);
+}
+
+#[test]
 fn font_keys_move_both_sizes_and_keep_their_gap() {
 	let mut s = Settings::default();
 	s.zoom_font(16);

@@ -1003,6 +1003,166 @@ fn windows_right_click_requests_clipboard_even_when_a_cli_tracks_mouse() {
 	assert_eq!(&*actions.borrow(), &["paste", "paste", "menu"]);
 }
 
+#[test]
+fn windows_right_click_menu_mode_opens_menu_without_pasting_or_reporting() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut doc = Document::new();
+	doc.add_compiled(&SHEET);
+	doc.set_viewport(800.0, 600.0, 1.0);
+	let body = doc.body();
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	let mut screen = stencil_term::Screen::new(80, 24);
+	screen.feed(b"hello https://example.com   ");
+	let inbox = stencil_term::Inbox::new();
+	let term = Rc::new(RefCell::new(Terminal::remote(screen, Recorder(sent.clone()), &inbox)));
+	let handle = GridHandle::mount(&mut doc, body, term.clone());
+	let root = handle.root();
+	doc.set_style(root, "width:800px;height:600px");
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.set_options(doc, Options {
+			keyboard: Keyboard::Windows,
+			right_click: RightClick::Menu,
+			..Options::default()
+		});
+		grid.adopt_cell(doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+		grid.draw(doc, &mut term.borrow_mut());
+	});
+	doc.update(0.0);
+	let actions = Rc::new(RefCell::new(Vec::new()));
+	let out = actions.clone();
+	doc.on_action::<TermAction>(root, move |_, action| {
+		out.borrow_mut().push(action.clone());
+		true
+	});
+
+	let mut cell = |row, col| {
+		handle
+			.with_grid(&mut doc, |grid, doc| grid.cell_rect(doc, row, col, 1).unwrap().center())
+			.unwrap()
+	};
+	let blank = cell(2, 2);
+	let link = cell(0, 8);
+	let mut right_click = |at: Vec2, shift: bool| {
+		let mut ev = Event::new(EventKind::PointerDown, root);
+		ev.button = PointerButton::Secondary;
+		ev.mods.shift = shift;
+		ev.x = at.x;
+		ev.y = at.y;
+		pointerdown(&mut doc, root, &mut ev);
+		doc.drain_work();
+	};
+
+	// Plain right-click on empty cell opens the context menu without pasting.
+	right_click(blank, false);
+	// Same under mouse reporting (?1000h): menu takes precedence, program sees
+	// nothing.
+	term.borrow_mut().screen_mut().feed(b"\x1b[?1000h");
+	right_click(blank, false);
+	// Plain right-click on a URL under ?1000h opens the menu carrying the URL.
+	right_click(link, false);
+	// Plain right-click with a selection under ?1000h opens the menu with
+	// selected=true.
+	term.borrow_mut().screen_mut().select_word_range((0, 1));
+	right_click(blank, false);
+	// Shift+right-click also opens the context menu.
+	right_click(blank, true);
+
+	assert!(sent.lock().is_empty(), "mouse reporting must not swallow Windows menu clicks");
+	let recorded = actions.borrow();
+	assert_eq!(recorded.len(), 5);
+	assert!(recorded.iter().all(|a| matches!(a, TermAction::Menu(_))), "{recorded:?}");
+	let TermAction::Menu(plain) = &recorded[0] else {
+		unreachable!()
+	};
+	assert!(!plain.selected && plain.link.is_none());
+	let TermAction::Menu(reporting) = &recorded[1] else {
+		unreachable!()
+	};
+	assert!(!reporting.selected && reporting.link.is_none());
+	let TermAction::Menu(on_link) = &recorded[2] else {
+		unreachable!()
+	};
+	assert_eq!(on_link.link.as_deref(), Some("https://example.com"));
+	let TermAction::Menu(with_sel) = &recorded[3] else {
+		unreachable!()
+	};
+	assert!(with_sel.selected);
+	let TermAction::Menu(shifted) = &recorded[4] else {
+		unreachable!()
+	};
+	assert!(shifted.selected);
+}
+
+#[test]
+fn windows_right_click_paste_mode_opens_menu_on_selection_or_url_without_pasting() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut doc = Document::new();
+	doc.add_compiled(&SHEET);
+	doc.set_viewport(800.0, 600.0, 1.0);
+	let body = doc.body();
+	let mut screen = stencil_term::Screen::new(80, 24);
+	screen.feed(b"hello https://example.com   ");
+	let inbox = stencil_term::Inbox::new();
+	let term = Rc::new(RefCell::new(Terminal::remote(screen, Silent, &inbox)));
+	let handle = GridHandle::mount(&mut doc, body, term.clone());
+	let root = handle.root();
+	doc.set_style(root, "width:800px;height:600px");
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.set_options(doc, Options {
+			keyboard: Keyboard::Windows,
+			right_click: RightClick::Paste,
+			..Options::default()
+		});
+		grid.adopt_cell(doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+		grid.draw(doc, &mut term.borrow_mut());
+	});
+	doc.update(0.0);
+	let actions = Rc::new(RefCell::new(Vec::new()));
+	let out = actions.clone();
+	doc.on_action::<TermAction>(root, move |_, action| {
+		out.borrow_mut().push(action.clone());
+		true
+	});
+
+	let mut cell = |row, col| {
+		handle
+			.with_grid(&mut doc, |grid, doc| grid.cell_rect(doc, row, col, 1).unwrap().center())
+			.unwrap()
+	};
+	let blank = cell(2, 2);
+	let link = cell(0, 8);
+	let mut right_click = |at: Vec2| {
+		let mut ev = Event::new(EventKind::PointerDown, root);
+		ev.button = PointerButton::Secondary;
+		ev.x = at.x;
+		ev.y = at.y;
+		pointerdown(&mut doc, root, &mut ev);
+		doc.drain_work();
+	};
+
+	// Empty cell with no selection pastes.
+	right_click(blank);
+	// Over a URL opens the menu carrying the URL, never pastes.
+	right_click(link);
+	// With an active selection opens the menu with selected=true, never pastes.
+	term.borrow_mut().screen_mut().select_word_range((0, 1));
+	right_click(blank);
+
+	let recorded = actions.borrow();
+	assert_eq!(recorded.len(), 3);
+	assert_eq!(recorded[0], TermAction::RequestPaste);
+	let TermAction::Menu(on_link) = &recorded[1] else {
+		panic!("expected menu on URL, got {:?}", recorded[1]);
+	};
+	assert_eq!(on_link.link.as_deref(), Some("https://example.com"));
+	let TermAction::Menu(with_sel) = &recorded[2] else {
+		panic!("expected menu with selection, got {:?}", recorded[2]);
+	};
+	assert!(with_sel.selected);
+}
+
 /// What a test policy holds back from its program.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Holds {

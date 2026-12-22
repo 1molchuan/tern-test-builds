@@ -71,6 +71,11 @@ pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 			"equalize even out auto resize panes blocks",
 		),
 		(stencil_i18n::tr!("core.update_view.update_automatically"), "auto update upgrade"),
+		#[cfg(target_os = "windows")]
+		(
+			stencil_i18n::tr!("prefs.pages.right_click"),
+			"right click secondary mouse clipboard paste context menu popup terminal",
+		),
 	];
 	let table = table.map(|(label, words)| (label.to_lowercase(), words));
 	// The page just built: a search builds every page in turn, and the

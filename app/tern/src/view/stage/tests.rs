@@ -2025,3 +2025,16 @@ fn desktop_termlinks_sync_does_not_touch_dom_without_phone_marks() {
 	super::super::termlinks::sync(&mut app);
 	assert_eq!(app.ui.generation(), gen_before);
 }
+
+#[test]
+fn grid_style_wires_windows_right_click_setting() {
+	let paste = Settings::default();
+	assert_eq!(
+		GridStyle::of(&paste, false).options.right_click,
+		stencil_termview::RightClick::Paste
+	);
+
+	let menu =
+		Settings { right_click: crate::settings::RightClick::ContextMenu, ..Settings::default() };
+	assert_eq!(GridStyle::of(&menu, false).options.right_click, stencil_termview::RightClick::Menu);
+}
