@@ -1225,19 +1225,22 @@ impl Win {
 			Some((element, caret)) => (element, Some(caret)),
 			None => (0, None),
 		};
-		let prev = self.input_element.replace(element);
+		self.input_element.set(element);
 		self.caret.set(caret);
 		if caret.is_none() {
 			self.end_composition();
-		} else if prev != 0 && prev != element && self.composing.get() {
-			let text = self.preedit.take();
-			self.dropped.replace(Some(text));
-			if let Some(xkb) = self.shared.seat.xkb.borrow_mut().as_mut() {
-				xkb.reset_compose();
-			}
-			self.end_composition();
 		}
 		self.sync_text_input();
+	}
+
+	/// Clears any active composition and resets compose state when the
+	/// backend restarts the input method for a different field.
+	pub fn reset_composition(&self) {
+		self.dropped.take();
+		if let Some(xkb) = self.shared.seat.xkb.borrow_mut().as_mut() {
+			xkb.reset_compose();
+		}
+		self.end_composition();
 	}
 
 	/// Turns the input method on (the default) or off for focused fields; a
