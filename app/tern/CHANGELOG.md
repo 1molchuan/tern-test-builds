@@ -48,6 +48,7 @@ versions (`src/changelog.rs`).
 - Programs using the Python SDK no longer merge Alt+Escape into the next key, or take cursor position replies for F3
 - Programs using the Rust SDK now receive Ctrl, Alt and Shift key sequences sent as modifyOtherKeys sequences
 - Programs using the Rust SDK no longer merge Alt+Escape into the next key, and no longer report cursor position replies as F3
+- Programs using the Go SDK now receive Ctrl, Alt and Shift key sequences sent as modifyOtherKeys sequences
 
 ## 1.0.2
 
