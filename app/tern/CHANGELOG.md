@@ -77,6 +77,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Running `tern` directly as a terminal's sole command (such as in Windows Terminal or resuming a Command Prompt ACP chat) no longer exits with no output
+- `luau-lsp` no longer rejects the definitions from `tern plugin types` and reports `tern` as an unknown global
 
 ## 1.0.2
 

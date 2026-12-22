@@ -385,14 +385,18 @@ export type I18nApi = {
 	host_t: (domain: string, key: string, args: I18nArgs?) -> string?,
 }
 
+-- WindowCx returns several different Awaitable<T>s. Default the context through
+-- an alias so Luau doesn't expand those types inside the recursive `next` signature.
+type AwaitableContext = WindowCx
+
 --- An async result; plugins register `next`, Carly's lua calls use `await`.
-export type Awaitable<T> = {
+export type Awaitable<T, C = AwaitableContext> = {
 	--- Operation kind for diagnostics.
 	kind: string,
 	--- VM-local operation id.
 	id: number,
 	--- Runs on the VM thread as hook `await`; window callbacks receive a fresh `cx`.
-	next: (self: Awaitable<T>, fn: (result: T?, err: string?, cx: WindowCx?) -> ()) -> (),
+	next: (self: Awaitable<T, C>, fn: (result: T?, err: string?, cx: C?) -> ()) -> (),
 }
 
 --- Options of `tern.process.run`.
