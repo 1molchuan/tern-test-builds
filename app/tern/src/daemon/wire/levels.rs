@@ -204,13 +204,19 @@ use super::*;
 /// 93: a restarted pane may reopen itself, going on with what it runs
 /// ([`Spawn::reopens`] in [`Request::RestartPane`]).
 /// 94: [`Event::StatusChanged`].
+/// 95: omp sessions run `omp usage --json` for the usage widgets
+/// ([`super::super::omp::OmpRequest::Usage`], [`OMP_USAGE_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 94;
+pub const VERSION: u32 = 95;
+
+/// The first level whose daemons run `omp usage --json` for a window
+/// ([`super::super::omp::OmpRequest::Usage`]).
+pub const OMP_USAGE_LEVEL: u32 = 95;
 
 /// The first level whose local windows receive a pane's live PTY child PID.
 pub const CHILD_PID_LEVEL: u32 = 92;

@@ -27,7 +27,10 @@ use stencil_i18n::tr;
 use stencil_ui::{Document, NodeId, ui};
 use tern_icons::Icon;
 
-use super::{super::draw::FittedIcon, Card, Cx};
+use super::{
+	super::{draw::FittedIcon, feeds::Source},
+	Card, Cx,
+};
 use crate::usage::{Account, Amount, Cell, Provider, Quiet, Window, left};
 
 /// Provider `provider`'s usage widget's card.
@@ -191,18 +194,26 @@ impl Card for UsageCard {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
 		let feeds = &cx.app.widgets.feeds;
 		let reading = feeds.provider(&self.id);
-		let chat = reading.is_some_and(|(_, chat)| chat);
+		let source = reading.map(|(_, source)| source);
+		let chat = matches!(source, Some(Source::Chat));
 		let provider = reading.map(|(p, _)| p);
-		let report = chat || feeds.usage.is_some();
-		let generated = if chat {
-			provider.and_then(|p| p.accounts.first()?.fetched)
-		} else {
-			provider
-				.and_then(|p| p.held)
-				.or_else(|| feeds.usage.as_ref()?.generated)
+		let report = matches!(source, Some(Source::Chat | Source::Host(_))) || feeds.usage.is_some();
+		let generated = match source {
+			Some(Source::Chat) => provider.and_then(|p| p.accounts.first()?.fetched),
+			_ => provider.and_then(|p| p.held).or_else(|| {
+				match source {
+					Some(Source::Host(host)) => host.report.as_ref(),
+					_ => feeds.usage.as_ref(),
+				}?
+				.generated
+			}),
 		};
-		let busy = !chat && feeds.fetching();
-		let failed = feeds.failed.as_ref().filter(|_| !chat);
+		let busy = match source {
+			Some(Source::Chat) => false,
+			Some(Source::Host(host)) => host.busy,
+			_ => feeds.fetching(),
+		};
+		let failed = feeds.failure(source);
 		let mut changed = self.chat != chat
 			|| self.busy != busy
 			|| self.report != report
@@ -211,8 +222,8 @@ impl Card for UsageCard {
 			self.provider = provider.cloned();
 			changed = true;
 		}
-		if self.failed.as_ref() != failed {
-			self.failed = failed.cloned();
+		if self.failed.as_deref() != failed {
+			self.failed = failed.map(str::to_owned);
 			changed = true;
 		}
 		if !changed && self.now.is_some_and(|was| !self.time_changed(was, cx.now)) {

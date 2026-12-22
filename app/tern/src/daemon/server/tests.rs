@@ -801,6 +801,51 @@ fn omp_posts_answer_by_ticket_out_of_order_and_cancels_closes_and_caps_hold() {
 	assert!(matches!(&refused[..], [(7, 64, Err(OmpFailure::Refused(_)))]), "{refused:?}");
 }
 
+#[test]
+#[cfg(unix)]
+fn omp_usage_answers_with_the_hosts_report_and_a_fresh_one_drops_its_cache() {
+	use std::os::unix::fs::PermissionsExt as _;
+
+	use super::super::omp::{OmpFailure, OmpRequest};
+
+	fn dir() -> PathBuf {
+		std::env::temp_dir().join(format!("tern-omp-usage-{}", std::process::id()))
+	}
+	fn omp() -> Option<std::process::Command> {
+		Some(std::process::Command::new(dir().join("omp")))
+	}
+	let write = |script: &str| {
+		let omp = dir().join("omp");
+		std::fs::write(&omp, script).unwrap();
+		std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).unwrap();
+	};
+	std::fs::create_dir_all(dir()).unwrap();
+	write(
+		r#"#!/bin/sh
+case "$*" in
+"usage invalidate") : > "$0.fresh" ;;
+"usage --json") [ -e "$0.fresh" ] && echo '{"fresh":true}' || echo '{"fresh":false}' ;;
+*) exit 2 ;;
+esac
+"#,
+	);
+
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	daemon.agents.omp_launcher = omp;
+	let window = welcomed(&mut daemon, 1);
+	let mut ask = |ticket, fresh| {
+		let json = serde_json::to_string(&OmpRequest::Usage { ticket, fresh }).unwrap();
+		daemon.note(Note::Request(1, Request::Omp { id: 5, json }));
+		omp_answers(&window, 1, Duration::from_secs(10))
+	};
+	assert_eq!(ask(1, false), [(5, 1, Ok(serde_json::json!({ "fresh": false })))]);
+	assert_eq!(ask(2, true), [(5, 2, Ok(serde_json::json!({ "fresh": true })))]);
+	write("#!/bin/sh\necho 'no login' >&2\nexit 1\n");
+	assert_eq!(ask(3, false), [(5, 3, Err(OmpFailure::Exited(String::from("no login"))))]);
+	std::fs::remove_dir_all(dir()).unwrap();
+}
+
 /// The hosted Carly replies waiting on `rx`.
 #[cfg(hosts)]
 fn carly_heard(rx: &Frames) -> Vec<tern_carly::remote::Reply> {

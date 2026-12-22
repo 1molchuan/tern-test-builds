@@ -10,8 +10,10 @@
 //! session with its daemon ([`VitalsSession`]), and their history starts
 //! over at each change of host. A host too old to report them, or out of
 //! reach before its first sample, leaves them empty. Cards that list the
-//! host's processes sample them the same way ([`ProcFeed`]). Usage and the
-//! clock stay this machine's.
+//! host's processes sample them the same way ([`ProcFeed`]). Usage comes
+//! from this machine's omp, the connected hosts' ([`host_usage`]) and open
+//! agent chats, one of them at a time ([`Feeds::provider`]); the clock stays
+//! this machine's.
 //!
 //! `widgets fixture` ([`Feeds::fixture`]) stops them and lays out fixed
 //! data instead, so scenarios shoot the same pixels every run.
@@ -62,6 +64,8 @@ pub struct Feeds {
 	/// Chat readings stay separate: an omp refresh must never hold a chat's
 	/// accounts over a change of source.
 	chats:      Vec<ChatReading>,
+	/// The remote hosts' omp reports.
+	hosts:      Vec<HostUsage>,
 	/// The last usage report.
 	pub usage:  Option<Report>,
 	/// Why the last usage run brought no report.
@@ -91,6 +95,20 @@ struct ChatReading {
 mod chat_usage;
 #[cfg(desktop)]
 pub(super) use chat_usage::observe;
+#[path = "host_usage.rs"]
+mod host_usage;
+use host_usage::HostUsage;
+
+/// Where a provider's reading comes from.
+#[derive(Clone, Copy)]
+pub(super) enum Source<'a> {
+	/// This machine's omp.
+	Here,
+	/// A remote host's omp.
+	Host(&'a HostUsage),
+	/// An agent chat.
+	Chat,
+}
 
 /// What the widgets shown need fed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -104,38 +122,75 @@ struct Needs {
 }
 
 impl Feeds {
-	/// Prefer a complete omp provider. Never pool it with a chat, even if
-	/// both readings give the same email address.
-	pub(super) fn provider(&self, id: &str) -> Option<(&crate::usage::Provider, bool)> {
-		let omp = self.usage.as_ref().and_then(|report| report.provider(id));
-		if let Some(provider) = omp.filter(|p| p.held.is_none() && self.failed.is_none()) {
-			return Some((provider, false));
-		}
-		let chat = self
-			.chats
-			.iter()
-			.filter(|r| r.provider.id == id)
-			.max_by_key(|r| (r.provider.held.is_none(), r.read, r.pane));
-		if let Some(chat) = chat
-			&& (chat.provider.held.is_none()
-				|| omp.is_none_or(|p| p.held.is_none_or(|at| at < chat.read)))
-		{
-			return Some((&chat.provider, true));
-		}
-		omp.map(|p| (p, false))
+	/// Provider `id`'s reading: the focused host's omp, else this machine's,
+	/// a live chat's, another host's, and last the newest held one. Never a
+	/// sum: two of them may tell of the same account.
+	pub(super) fn provider(&self, id: &str) -> Option<(&crate::usage::Provider, Source<'_>)> {
+		self
+			.readings()
+			.filter(|(p, ..)| p.id == id)
+			.max_by_key(|&(_, _, key)| key)
+			.map(|(p, source, _)| (p, source))
 	}
 
+	/// The reading shown of each provider.
 	pub(super) fn providers(&self) -> impl Iterator<Item = &crate::usage::Provider> {
-		self
-			.usage
-			.iter()
-			.flat_map(|r| &r.providers)
-			.chain(self.chats.iter().map(|r| &r.provider))
-			.filter(|p| {
-				self
-					.provider(&p.id)
-					.is_some_and(|(winner, _)| std::ptr::eq(winner, *p))
+		self.readings().map(|(p, ..)| p).filter(|p| {
+			self
+				.provider(&p.id)
+				.is_some_and(|(winner, _)| std::ptr::eq(winner, *p))
+		})
+	}
+
+	/// Every reading, with its precedence: its rank, when it was read (only
+	/// where the newest wins) and a tie break.
+	fn readings(
+		&self,
+	) -> impl Iterator<Item = (&crate::usage::Provider, Source<'_>, (u8, Timestamp, u64))> {
+		let omp = |report: Option<&'_ Report>, failed: bool, rank: u8| {
+			let generated = report.and_then(|r| r.generated);
+			move |held: Option<Timestamp>| {
+				if held.is_none() && !failed {
+					(rank, Timestamp::MIN)
+				} else {
+					(0, held.or(generated).unwrap_or(Timestamp::MIN))
+				}
+			}
+		};
+		let here = self.usage.iter().flat_map(move |report| {
+			let key = omp(Some(report), self.failed.is_some(), 3);
+			report.providers.iter().map(move |p| {
+				let (rank, read) = key(p.held);
+				(p, Source::Here, (rank, read, 0))
 			})
+		});
+		let hosts = self.hosts.iter().flat_map(move |usage| {
+			let rank = if usage.host == self.host { 4 } else { 1 };
+			let key = omp(usage.report.as_ref(), usage.failed.is_some(), rank);
+			usage
+				.report
+				.iter()
+				.flat_map(|r| &r.providers)
+				.map(move |p| {
+					let (rank, read) = key(p.held);
+					(p, Source::Host(usage), (rank, read, u64::MAX - u64::from(usage.host)))
+				})
+		});
+		let chats = self.chats.iter().map(|chat| {
+			let rank = if chat.provider.held.is_none() { 2 } else { 0 };
+			(&chat.provider, Source::Chat, (rank, chat.read, chat.pane))
+		});
+		here.chain(hosts).chain(chats)
+	}
+
+	/// Why the last run behind `source` brought no report (`None`: this
+	/// machine's).
+	pub(super) fn failure<'a>(&'a self, source: Option<Source<'a>>) -> Option<&'a str> {
+		match source {
+			Some(Source::Host(usage)) => usage.failed.as_deref(),
+			Some(Source::Chat) => None,
+			Some(Source::Here) | None => self.failed.as_deref(),
+		}
 	}
 
 	/// Hands the samplers the window's wake.
@@ -207,6 +262,7 @@ impl Feeds {
 		};
 		self.fixture = true;
 		self.sampling = false;
+		self.hosts.clear();
 		self.remote = None;
 		#[cfg(desktop)]
 		{
@@ -490,6 +546,8 @@ pub fn fetch(app: &mut Tern, fresh: bool) {
 			.get_or_insert_with(|| tr!("widgets.feeds.headless_sessions_don_t_run_omp").into_owned());
 		return;
 	}
+	host_usage::ask(app, fresh);
+	let feeds = &mut app.widgets.feeds;
 	let wake = feeds.wake.clone();
 	let fetcher = feeds
 		.fetcher
@@ -516,10 +574,12 @@ pub fn fetch(app: &mut Tern, fresh: bool) {
 	fetcher.fetch(fresh);
 }
 
-/// This platform runs no omp.
+/// This platform runs no omp of its own: only its hosts' are asked.
 #[cfg(not(desktop))]
-pub const fn fetch(app: &mut Tern, fresh: bool) {
-	let _ = (app, fresh, STALE);
+pub fn fetch(app: &mut Tern, fresh: bool) {
+	if !app.widgets.feeds.fixture && !app.session.ephemeral() {
+		host_usage::ask(app, fresh);
+	}
 }
 
 /// A card's process sampler on the host the meters show ([`Feeds::host`]):
@@ -636,7 +696,7 @@ pub fn poll(app: &mut Tern) -> bool {
 		}
 		feeds.vitals.push_back(sample);
 	}
-	news | poll_usage(feeds)
+	news | poll_usage(feeds) | host_usage::poll(app)
 }
 
 /// The newest sample of the host the meters show.

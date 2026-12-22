@@ -799,8 +799,8 @@ message Request {
     repeated uint32 loaded = 6;
   }
   // A message for omp session `id` of this client (level 29): `request` is
-  // `daemon::omp::OmpRequest` JSON (post to the host's omp gateway, cancel a
-  // post, end).
+  // `daemon::omp::OmpRequest` JSON (post to the host's omp gateway, run
+  // `omp usage --json` (level 95), cancel a post, end).
   message Omp {
     uint64 id = 1;
     string request = 2;

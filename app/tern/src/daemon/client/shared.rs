@@ -1318,7 +1318,11 @@ impl Shared {
 				let inbox = self.subsystems().omps.get(id).cloned();
 				if let Some(inbox) = inbox {
 					inbox.file(id, &json);
-					self.notify(Capability::Carly);
+					self.notify(if inbox.widgets {
+						Capability::Widgets
+					} else {
+						Capability::Carly
+					});
 				}
 			},
 			Reply::Notebook { id, json } => {
