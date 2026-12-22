@@ -837,6 +837,7 @@ struct RenderState {
 	code:     usize,
 	task:     u32,
 	fence:    u32,
+	figure:   usize,
 	mermaid:  usize,
 	scan:     usize,
 	held:     bool,
@@ -2028,6 +2029,7 @@ impl MarkdownHandle {
 		builder.code_index = state.code;
 		builder.task = state.task;
 		builder.fence = state.fence;
+		builder.figure = state.figure;
 		builder.mermaid = state.mermaid;
 		builder.wraps = state.wraps;
 		builder.groups = state.groups;
@@ -2180,6 +2182,8 @@ pub struct Builder<'b> {
 	task:        u32,
 	/// The next source code block ([`Fence::index`]).
 	fence:       u32,
+	/// The next SVG or embedded figure, including those nested in cards.
+	figure:      usize,
 	/// The next mermaid index.
 	mermaid:     usize,
 	/// Renderer state before each top-level block, when requested.
@@ -2230,6 +2234,7 @@ impl<'b> Builder<'b> {
 			run: 0,
 			task: 0,
 			fence: 0,
+			figure: 0,
 			mermaid: 0,
 			states: None,
 			lazy: false,
@@ -2299,6 +2304,7 @@ impl<'b> Builder<'b> {
 				code:     self.code_index,
 				task:     self.task,
 				fence:    self.fence,
+				figure:   self.figure,
 				mermaid:  self.mermaid,
 				scan:     self.scan,
 				held:     self.out.held,

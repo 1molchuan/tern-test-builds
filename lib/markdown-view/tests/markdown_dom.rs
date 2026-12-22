@@ -25,10 +25,14 @@ use std::{
 };
 
 use serde_json::Value;
+use stencil_color::Rgba;
+use stencil_diagram_view::figure::settle_figures;
 use stencil_markdown_view::{MarkdownAction, MarkdownHandle, MarkdownView};
 use stencil_ui::{
 	Document, InlineStyle, InputEvent, Key, Modifiers, NodeId, NodeKind, Pointer, PointerButton,
-	ScrollBlock, css, input::selection_text,
+	ScrollBlock, css,
+	gfx::{Gpu, Renderer},
+	input::selection_text,
 };
 
 /// A normalized DOM node.
@@ -1173,6 +1177,61 @@ d(x,y) = d(y,x)
 	handle.set_streaming(false);
 	handle.set_source(&mut doc, &format!("{open}\n```"));
 	assert_eq!(with_class(&doc, handle.root, "sfig").len(), 1, "closed: a figure");
+}
+
+#[test]
+fn streamed_svg_keeps_its_ink_through_new_lines_cards_and_the_final_frame() {
+	let gpu = Gpu::new().expect("GPU");
+	let mut renderer = Renderer::new(&gpu);
+	let mut doc = Document::new();
+	setup(&mut doc);
+	let body = doc.body();
+	let mut source = String::from(
+		"::::cards\n:::card First\n  ```svg\n  <svg viewBox=\"0 0 80 40\"><rect x=\"5\" y=\"15\" \
+		 width=\"70\" height=\"10\" fill=\"lime\"/>",
+	);
+	let mut view = MarkdownView::default()
+		.streaming(true)
+		.source(&source)
+		.mount(&mut doc, body);
+	// Get the first line on screen. The next indented line forces Markdown
+	// to join slices instead of borrowing the entire SVG from its source.
+	for now in [0.0, 16.0] {
+		doc.update(now);
+		doc.scene(&gpu, &mut renderer);
+		settle_figures();
+	}
+	let mut now = 500.0;
+	for delta in [
+		"\n",
+		"  <line x1=\"5\" y1=\"30\"",
+		" x2=\"75\" y2=\"30\" stroke=\"blue\" stroke-width=\"4\"/>",
+		"\n  <rect width=\"50\"",
+		" height=\"10\"/>",
+		"\n</svg>\n```\n:::\n:::card Second\n```svg\n<svg viewBox=\"0 0 80 40\">",
+		"<rect wid",
+		"th=\"40\" height=\"40\"/>",
+		"</svg>\n```\n:::\n::::",
+		"",
+	] {
+		source.push_str(delta);
+		view.set_streaming(!delta.is_empty());
+		view.set_source(&mut doc, &source);
+		// Check the first paint after each append, not a settled capture.
+		now += 100.0;
+		doc.update(now);
+		let first = with_class(&doc, view.root, "md-card")[0];
+		let center = doc
+			.rect(with_class(&doc, first, "sfig-body")[0])
+			.raw()
+			.center();
+		doc.scene(&gpu, &mut renderer);
+		let (scene, fonts) = doc.last_frame();
+		let image = renderer.render_to_image(&gpu, scene, fonts, 800, 600, 1.0, Rgba::WHITE);
+		let pixel = image.pixel(center.x as u32, center.y as u32);
+		assert!(pixel.0[1] > 240 && pixel.0[0] < 15, "after {delta:?}: {pixel:?}");
+		settle_figures();
+	}
 }
 
 #[test]

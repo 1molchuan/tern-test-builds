@@ -19,6 +19,12 @@ versions (`src/changelog.rs`).
 
 - **Floating console**: omp's interactive commands open in a black terminal over the top of the chat, which stays visible and scrolls behind it
 
+### Fixed
+
+#### omp & agent chats
+
+- SVGs could flash blank as new lines of a drawing streamed in
+
 ## 1.0.2
 
 ### Breaking Changes
