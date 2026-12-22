@@ -2311,14 +2311,15 @@ pub(super) fn widget_action(app: &mut Tern, plugin: &str, action: &widget::Widge
 }
 
 /// Runs only `plugin`'s `annotation` handlers on what the reader did to its
-/// note `id` on pane `pane` (`cx.session:annotate`), stopping at the first
-/// truthy result.
+/// note `id` on pane `pane` (with a path for Git notes), stopping at the
+/// first truthy result.
 pub(super) fn annotation(
 	app: &mut Tern,
 	plugin: &str,
 	pane: u64,
 	id: &str,
 	act: tern_surface::notes::NoteAct,
+	path: Option<&str>,
 ) {
 	with(app, true, |w, app| {
 		let Some(p) = w.registry.plugins.iter().find(|p| p.vm.id() == plugin) else {
@@ -2336,6 +2337,9 @@ pub(super) fn annotation(
 					ev.set("pane", lua_id(pane))?;
 					ev.set("id", id)?;
 					ev.set("act", act.name())?;
+					if let Some(path) = path {
+						ev.set("path", path)?;
+					}
 					Ok(MultiValue::from_vec(vec![Value::Table(ev)]))
 				},
 				|value| Ok(truthy(&value)),

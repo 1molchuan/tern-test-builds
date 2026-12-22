@@ -256,6 +256,8 @@ pub struct Pane {
 	pub(crate) cold_search:   Option<ColdSearch>,
 	/// The notes plugins set on its text, which its surface views draw.
 	pub notes:                PaneNotes,
+	/// Notes and file badges plugins contribute to this git pane, never saved.
+	pub git_annotations:      git::annotations::Annotations,
 }
 
 /// The notes plugins set on a pane's text (`cx.session:annotate`), which
@@ -1191,6 +1193,7 @@ impl Pane {
 			show_unsent: false,
 			cold_search: None,
 			notes: PaneNotes::default(),
+			git_annotations: git::annotations::Annotations::default(),
 		}
 	}
 

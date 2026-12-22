@@ -98,7 +98,12 @@ use crate::{
 	pathlink,
 	plugins::ops::agents,
 	reviews::{self, Part},
-	session::{Pane, file::Where, hosts},
+	session::{
+		Pane,
+		file::Where,
+		git::annotations::{Source as AnnotationSource, WorktreeSide},
+		hosts,
+	},
 	view::{
 		Tern,
 		file::send::{self, shown},
@@ -560,6 +565,37 @@ fn source_of(app: &Tern, id: u64) -> Option<ReviewSource> {
 /// What review `id`'s notes belong to ([`crate::reviews::Source`]).
 pub(in crate::view::git) fn notes_source(app: &Tern, id: u64) -> reviews::Source {
 	reviews::Source::of(source_of(app, id).as_ref())
+}
+
+/// What the source switcher currently selects, regardless of the open file.
+pub(super) fn annotation_selection<'a>(
+	app: &Tern,
+	id: u64,
+	source: Option<&'a ReviewSource>,
+) -> AnnotationSource<&'a str> {
+	match source {
+		Some(source) => AnnotationSource::from_review(source),
+		None => AnnotationSource::Worktree(Some(match side(app, id) {
+			Side::Unstaged => WorktreeSide::Unstaged,
+			Side::Staged => WorktreeSide::Staged,
+		})),
+	}
+}
+
+/// The selection only supplies a source to surfaces comparing its trees.
+pub(super) fn annotation_scope<'a>(
+	app: &Tern,
+	id: u64,
+	source: Option<&'a ReviewSource>,
+	scope: &'a Scope,
+) -> Option<AnnotationSource<&'a str>> {
+	let selected = annotation_selection(app, id, source);
+	match source {
+		Some(source @ ReviewSource::Branch { .. }) => {
+			(detail_of(app, id, source).is_some_and(|d| d.scope == *scope)).then_some(selected)
+		},
+		_ => (AnnotationSource::from_scope(scope) == Some(selected)).then_some(selected),
+	}
 }
 
 /// What `source` holds, once review `id`'s repository read it.
@@ -1550,6 +1586,154 @@ mod tests {
 	fn shown(app: &Tern, id: u64) -> Option<(String, Scope)> {
 		let open = git::repo(app, id)?.open.as_ref()?;
 		Some((open.request.path.clone(), open.request.scope.clone()))
+	}
+
+	#[cfg(desktop)]
+	#[test]
+	fn guarded_annotations_follow_the_review_selection_not_the_retained_diff() {
+		use crate::plugins::{
+			cx,
+			ops::{Caller, lua_id},
+		};
+
+		let dir = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		settle(&mut app, |app| shown(app, id) == Some(("a.txt".into(), Scope::Unstaged)));
+		let head = git::repo(&app, id)
+			.unwrap()
+			.snap
+			.head
+			.oid()
+			.unwrap()
+			.to_owned();
+		let commit = Scope::Commit(head.clone());
+
+		let lua = mlua::Lua::new();
+		lua.globals().set("pane", lua_id(id)).unwrap();
+		lua.globals().set("commit", head.as_str()).unwrap();
+		let caller = Caller::Plugin(String::from("review-test"));
+		let run = |app: &mut Tern, src: &str| {
+			cx::scoped(&lua, app, &caller, |cx| {
+				lua.globals().set("cx", cx)?;
+				lua.load(src).exec()
+			})
+			.unwrap();
+		};
+		let visible = |app: &Tern, scope: &Scope| {
+			let marks = &app.session.pane(id).unwrap().git_annotations;
+			let source = git::annotation_scope(app, id, scope);
+			(
+				marks
+					.badges("a.txt", source)
+					.map(|(_, badge)| badge.to_owned())
+					.collect::<Vec<_>>(),
+				marks
+					.notes("a.txt", source)
+					.map(|(_, note)| (note.from, note.title.clone()))
+					.collect::<Vec<_>>(),
+			)
+		};
+
+		run(
+			&mut app,
+			r#"
+			worktree = {
+				source = {kind = "worktree", side = "unstaged"},
+				files = {["a.txt"] = {badge = "work"}},
+				notes = {{id = "note", path = "a.txt", side = "new", from = 1, line = 2,
+					title = "Check range", text = "Review these lines."}},
+			}
+			assert(cx.git:annotate(pane, worktree))
+		"#,
+		);
+		assert_eq!(
+			visible(&app, &Scope::Unstaged),
+			(vec![String::from("work")], vec![(Some(1), Some(String::from("Check range")))],)
+		);
+
+		// Just the selection changes. The worker hasn't replaced the open diff.
+		app.session
+			.set_review_source(id, Some(ReviewSource::Commit(head.clone())));
+		assert_eq!(shown(&app, id).unwrap().1, Scope::Unstaged);
+		let version = app.session.version;
+		run(
+			&mut app,
+			r#"
+			assert(not cx.git:annotate(pane, {source = worktree.source}))
+		"#,
+		);
+		assert_eq!(app.session.version, version);
+		assert_eq!(visible(&app, &Scope::Unstaged), Default::default());
+		app.session.set_review_source(id, None);
+		assert_eq!(visible(&app, &Scope::Unstaged).0, ["work"]);
+
+		// Changing just the side also rejects an unstaged result, even if its
+		// diff is retained.
+		git::view_mut(&mut app, id).unwrap().review.side = Some(Side::Staged);
+		assert_eq!(shown(&app, id).unwrap().1, Scope::Unstaged);
+		run(
+			&mut app,
+			r#"
+			assert(not cx.git:annotate(pane, worktree))
+			assert(cx.git:annotate(pane, {
+				source = {kind = "worktree"},
+				files = {["a.txt"] = {badge = "index"}},
+			}))
+		"#,
+		);
+		assert_eq!(visible(&app, &Scope::Unstaged), Default::default());
+		assert_eq!(visible(&app, &Scope::Staged).0, ["index"]);
+
+		app.session
+			.set_review_source(id, Some(ReviewSource::Commit(head)));
+		run(
+			&mut app,
+			r#"
+			assert(cx.git:annotate(pane, {
+				source = {kind = "commit", commit = commit},
+				files = {["a.txt"] = {badge = "commit"}},
+			}))
+		"#,
+		);
+		assert_eq!(visible(&app, &commit).0, ["commit"]);
+		assert_eq!(visible(&app, &Scope::Staged), Default::default());
+	}
+
+	#[test]
+	fn regular_git_uses_the_open_home_scope_then_the_inspector_selection() {
+		use stencil_git::repo::Selection;
+
+		let dir = tempfile::tempdir().expect("a directory");
+		let (mut app, review) = reviewing(dir.path());
+		settle(&mut app, |app| shown(app, review).is_some());
+		let id = app
+			.session
+			.new_git(git::root(&app, review).unwrap(), Where::Tab);
+		let repo = git::repo_mut(&mut app, id).unwrap();
+		let head = repo.snap.head.oid().unwrap().to_owned();
+		let open = repo.open.as_mut().unwrap();
+		open.request.scope = Scope::Commit(head.clone());
+		open.mode = OpenMode::History;
+		assert_eq!(
+			git::annotation_selection(&app, id),
+			Some(AnnotationSource::Worktree(Some(WorktreeSide::Unstaged))),
+		);
+
+		let repo = git::repo_mut(&mut app, id).unwrap();
+		repo.close_file();
+		repo.sel = Selection::Wip;
+		assert_eq!(git::annotation_selection(&app, id), Some(AnnotationSource::Worktree(None)));
+		assert_eq!(
+			git::annotation_scope(&app, id, &Scope::Staged),
+			Some(AnnotationSource::Worktree(Some(WorktreeSide::Staged))),
+		);
+
+		git::repo_mut(&mut app, id).unwrap().sel =
+			Selection::Commits { ids: vec![head.clone()], anchor: head.clone() };
+		assert_eq!(
+			git::annotation_selection(&app, id),
+			Some(AnnotationSource::Commit(head.as_str()))
+		);
 	}
 
 	#[test]

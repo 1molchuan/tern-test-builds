@@ -319,7 +319,7 @@ ends that happened meanwhile (at most 64 per plugin). The payload:
 | `canvas_action` | `(ev, cx) -> boolean?` | `CanvasAction`: `{pane, owner, act, node, item?, value?, mods?, text?, title?, about?}` |
 | `canvas_resized` | `(ev, cx)` | `CanvasResized`: `{pane, owner, node, sizes}` |
 | `widget_action` | `(ev, cx) -> boolean?` | `{widget: string, row: string, act: string, value: number?}`; see [`widget_action`](#widget_action) |
-| `annotation` | `(ev, cx) -> boolean?` | `{pane: number, id: string, act: "click" \| "enter" \| "leave"}`; see [`annotation`](#annotation) |
+| `annotation` | `(ev, cx) -> boolean?` | `{pane: number, id: string, act: "click" \| "enter" \| "leave", path: string?}`; see [`annotation`](#annotation) |
 | `notification_action` | `(ev, cx)` | `{id: string, pane: number?}`; see [`notification_action`](#notification_action) |
 | `editor_hover` | `(ev, cx)` | `EditorHover`: `{pane, host, path, uri, language?, revision, byte, word, position, range}` with `ev:read()` and `ev:reply(markdown)`; see [`editor_hover`](#editor_hover) |
 | `process_exit` | `(ev, cx)` | See [`unload` and `process_exit`](#unload-and-process_exit) |
@@ -648,14 +648,17 @@ sliders their sliders.
 The reader acted on one of the plugin's notes
 ([`cx.session:annotate`](api-window.md#annotations)) in this window: a plain
 click on its text (one that selected nothing) or on its badge, or the
-pointer coming onto it or leaving it. Only that plugin's handlers run, in
-registration order; the first truthy return stops the rest.
+pointer coming onto it or leaving it. A click on a
+[`cx.git:annotate`](api-window.md#git-annotations) inline note also emits this
+event, with `path`. Only the note owner's handlers run, in registration order;
+the first truthy return stops the rest.
 
 | Field | Meaning |
 | --- | --- |
 | `pane` | The pane the note is on |
 | `id` | The note's `id` |
 | `act` | `"click"`, `"enter"` or `"leave"` (the pointer moving from one note onto another delivers the first's `leave`, then the other's `enter`) |
+| `path` | The Git note's repository-relative path; absent for surface notes |
 
 ### `notification_action`
 
