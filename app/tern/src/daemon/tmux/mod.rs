@@ -68,11 +68,13 @@ pub(super) struct Server {
 }
 
 impl Server {
-	/// A command running `exe` against this server: its socket in front,
-	/// `TMUX` removed (not a tmux started inside another) and
-	/// `TMUX_TMPDIR` as the client had it; stdio left to the caller.
+	/// A command running `exe` against this server: answering in UTF-8
+	/// whatever the daemon's locale (`-u`), its socket in front, `TMUX`
+	/// removed (not a tmux started inside another) and `TMUX_TMPDIR` as the
+	/// client had it; stdio left to the caller.
 	pub(super) fn command(&self) -> Command {
 		let mut command = Command::new(&self.exe);
+		command.arg("-u");
 		if let Some(socket) = &self.socket {
 			command.args(socket);
 		}
@@ -176,7 +178,7 @@ pub(super) fn ask(client: &Client) -> Option<Answer> {
 	let _span = tracing::debug_span!("tmux_dir", pid = client.pid).entered();
 	let mut command = client.server().command();
 	command
-		.args(["list-clients", "-F", "#{client_pid},#{session_id},#{pane_current_path}"])
+		.args(["list-clients", "-F", view::CLIENT_DIRS])
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::null());
@@ -227,6 +229,14 @@ mod tests {
 
 	fn argv(args: &[&str]) -> Vec<String> {
 		args.iter().map(|&a| a.to_owned()).collect()
+	}
+
+	#[test]
+	fn a_server_is_asked_in_utf8_whatever_the_locale() {
+		let socket = Some([String::from("-L"), String::from("work")]);
+		let server = Server { exe: PathBuf::from("tmux"), socket, tmp_dir: None };
+		let command = server.command();
+		assert_eq!(command.get_args().collect::<Vec<_>>(), ["-u", "-L", "work"]);
 	}
 
 	#[test]

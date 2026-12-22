@@ -11,6 +11,10 @@ use crate::daemon::wire::{TmuxOverlay, TmuxView, TmuxWindow};
 /// field but a name or a path has a comma, and those come last.
 pub(in crate::daemon) const SEP: char = ',';
 
+/// What `list-clients -F` says of each client for [`super::ask`]: its
+/// process, session and the directory of the pane it shows.
+pub(super) const CLIENT_DIRS: &str = "#{client_pid},#{session_id},#{pane_current_path}";
+
 /// Every client of the server: pid, session, size (the control client's
 /// own height is empty).
 pub(in crate::daemon) const CLIENTS: &str =
@@ -341,6 +345,7 @@ mod tests {
 	fn no_query_asks_for_what_a_client_without_utf8_gets_rewritten() {
 		let queries = [
 			CLIENTS.to_owned(),
+			CLIENT_DIRS.to_owned(),
 			session_query(1),
 			windows_query(1),
 			panes_query(1),
