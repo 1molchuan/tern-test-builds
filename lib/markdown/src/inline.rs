@@ -1417,22 +1417,27 @@ impl<'s, 'a> Scanner<'s, 'a> {
 		}
 		let rest = &self.s[pos..];
 		let in_brackets = !self.brackets.is_empty();
-		let mut end = rest
-			.find(|c: char| c.is_whitespace() || c == '<' || (in_brackets && c == ']'))
-			.unwrap_or(rest.len());
+		// One pass, so unspaced text with many URLs stays linear. The trim
+		// below drops the unbalanced `)` it stops after.
 		let mut depth = 0usize;
-		let candidate = &rest.as_bytes()[..end];
-		for (i, &c) in candidate.iter().enumerate() {
-			match c {
-				b'(' => depth += 1,
-				b')' if depth > 0 => depth -= 1,
-				b')' if candidate.get(i + 1).is_some_and(|n| !n.is_ascii()) => {
-					end = i;
-					break;
-				},
-				_ => {},
-			}
-		}
+		let mut unbalanced = false;
+		let mut end = rest
+			.find(|c: char| {
+				if c.is_whitespace()
+					|| c == '<' || (in_brackets && c == ']')
+					|| (unbalanced && !c.is_ascii())
+				{
+					return true;
+				}
+				unbalanced = c == ')' && depth == 0;
+				match c {
+					'(' => depth += 1,
+					')' => depth = depth.saturating_sub(1),
+					_ => {},
+				}
+				false
+			})
+			.unwrap_or(rest.len());
 		let opens = xutf::UnitSet::new(b"(").count::<xutf::Utf8>(&rest.as_bytes()[..end]);
 		let mut closes = xutf::UnitSet::new(b")").count::<xutf::Utf8>(&rest.as_bytes()[..end]);
 		while end > scheme {
