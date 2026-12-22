@@ -78,7 +78,7 @@ struct Item {
 #[derive(Clone, PartialEq, Eq)]
 enum Offer {
 	/// Saved here, not in the window.
-	Saved(crate::daemon::remote::SavedHost),
+	Saved(crate::daemon::remote::HostSpec),
 	/// Shared by a host's machine.
 	Shared(crate::session::hosts::Offered),
 }
@@ -95,8 +95,6 @@ struct OfferRow {
 	status:  String,
 	/// What a tap connects to.
 	offer:   Offer,
-	/// Saved here: the spec to forget, with the name to show.
-	forget:  Option<(crate::daemon::remote::HostSpec, String)>,
 }
 
 /// Mounts the hidden page into `<body>`.
@@ -379,15 +377,11 @@ fn saved(app: &Tern) -> Vec<crate::daemon::remote::SavedHost> {
 fn offers(app: &Tern) -> (Vec<OfferRow>, Vec<OfferRow>) {
 	let saved = saved(app)
 		.into_iter()
-		.map(|h| {
-			let name = h.name.clone().unwrap_or_else(|| h.spec.name());
-			OfferRow {
-				address: h.spec.to_string(),
-				name:    name.clone(),
-				status:  tr!("phone.hosts.saved_tap_to_connect").into_owned(),
-				forget:  Some((h.spec.clone(), name)),
-				offer:   Offer::Saved(h),
-			}
+		.map(|h| OfferRow {
+			address: h.spec.to_string(),
+			name:    h.name.unwrap_or_else(|| h.spec.name()),
+			status:  tr!("phone.hosts.saved_tap_to_connect").into_owned(),
+			offer:   Offer::Saved(h.spec),
 		})
 		.collect();
 	let shared = app
@@ -401,7 +395,6 @@ fn offers(app: &Tern) -> (Vec<OfferRow>, Vec<OfferRow>) {
 				name:    o.name.clone(),
 				status:  tr!("phone.hosts.saved_on_host", host = &from),
 				offer:   Offer::Shared(o),
-				forget:  None,
 			}
 		})
 		.collect();
@@ -420,7 +413,10 @@ fn saved_button(doc: &mut Document, wrap: NodeId, row: &OfferRow) -> NodeId {
 #[cfg(native)]
 fn offer_button(doc: &mut Document, button: NodeId, row: &OfferRow) {
 	let mut av = NodeId::default();
-	let forget = row.forget.clone();
+	let saved = match &row.offer {
+		Offer::Saved(spec) => Some(spec.clone()),
+		Offer::Shared(_) => None,
+	};
 	let offer = row.offer.clone();
 	let label = tr!(
 		"phone.hosts.saved_host_description",
@@ -438,7 +434,7 @@ fn offer_button(doc: &mut Document, button: NodeId, row: &OfferRow) {
 					}
 					touch::haptic(app, Haptic::Light);
 					let added = match &offer {
-						Offer::Saved(h) => app.session.add_host(&h.spec.to_string()),
+						Offer::Saved(spec) => app.session.add_host(&spec.to_string()),
 						Offer::Shared(o) => app.session.add_shared_host(o),
 					};
 					if let Err(error) = added {
@@ -454,13 +450,13 @@ fn offer_button(doc: &mut Document, button: NodeId, row: &OfferRow) {
 			}}
 			on:pointerdown={move |doc, ev| {
 				if ev.button == PointerButton::Secondary
-					&& let Some((spec, name)) = forget.clone()
+					&& let Some(spec) = saved.clone()
 				{
 					ev.prevent();
 					let anchor = ev.current;
 					crate::view::defer(doc, move |app| {
 						touch::haptic(app, Haptic::Medium);
-						saved_menu(app, anchor, spec.clone(), name.clone());
+						saved_menu(app, anchor, spec);
 					});
 				}
 			}}>
@@ -476,24 +472,38 @@ fn offer_button(doc: &mut Document, button: NodeId, row: &OfferRow) {
 		.set(stencil_ui::css::Property::BackgroundImage, stencil_kit::avatar_background(&row.name));
 }
 
+/// A swipe action outlives a rename: resolve the spec in the latest listing.
+#[cfg(native)]
+fn saved_name(app: &Tern, spec: &crate::daemon::remote::HostSpec) -> Option<String> {
+	app.ui
+		.state::<Listing>(app.phone_ui.bar.hosts.root)?
+		.saved
+		.iter()
+		.find(|row| matches!(&row.offer, Offer::Saved(s) if s == spec))
+		.map(|row| row.name.clone())
+}
+
 /// Mounts `row`'s swipe-left Forget under `wrap`, over its `button`.
 #[cfg(native)]
 fn offer_acts(doc: &mut Document, wrap: NodeId, button: NodeId, row: &OfferRow) {
-	let Some((spec, _)) = row.forget.clone() else {
+	let Offer::Saved(spec) = &row.offer else {
 		return;
 	};
+	let spec = spec.clone();
 	let acts = vec![Act::new(tr!("phone.hosts.forget"), "close", move |app| {
-		let name = crate::daemon::remote::saved_name(&spec).unwrap_or_else(|| spec.name());
-		super::prefs::host::confirm_forget_saved(app, spec.clone(), name);
+		if let Some(name) = saved_name(app, &spec) {
+			super::prefs::host::confirm_forget_saved(app, spec.clone(), name);
+		}
 	})];
 	phone_swipe::actions(doc, wrap, button, acts);
 }
 
-/// Saved host `spec`'s long-press menu, shown as `name`: Connect, Rename…,
-/// Forget….
+/// Saved host `spec`'s long-press menu: Connect, Rename…, Forget….
 #[cfg(native)]
-fn saved_menu(app: &mut Tern, anchor: NodeId, spec: crate::daemon::remote::HostSpec, name: String) {
-	let title = crate::daemon::remote::saved_name(&spec).unwrap_or(name);
+fn saved_menu(app: &mut Tern, anchor: NodeId, spec: crate::daemon::remote::HostSpec) {
+	let Some(title) = saved_name(app, &spec) else {
+		return;
+	};
 	let sheet = Spec::new(title)
 		.at(phone_sheet::Detent::Medium)
 		.class("hp-menu");
@@ -527,10 +537,10 @@ fn saved_menu(app: &mut Tern, anchor: NodeId, spec: crate::daemon::remote::HostS
 			.on_click(move |doc| {
 				let spec = spec_rename.clone();
 				crate::view::defer(doc, move |app| {
-					let current =
-						crate::daemon::remote::saved_name(&spec).unwrap_or_else(|| spec.name());
 					phone_sheet::close(app);
-					super::menus::rename_saved_host(app, anchor, spec, &current);
+					if let Some(current) = saved_name(app, &spec) {
+						super::menus::rename_saved_host(app, anchor, spec, &current);
+					}
 				});
 			})
 			.mount(ui, group);
@@ -541,9 +551,10 @@ fn saved_menu(app: &mut Tern, anchor: NodeId, spec: crate::daemon::remote::HostS
 			.on_click(move |doc| {
 				let spec = spec.clone();
 				crate::view::defer(doc, move |app| {
-					let name = crate::daemon::remote::saved_name(&spec).unwrap_or_else(|| spec.name());
 					phone_sheet::close(app);
-					super::prefs::host::confirm_forget_saved(app, spec, name);
+					if let Some(name) = saved_name(app, &spec) {
+						super::prefs::host::confirm_forget_saved(app, spec, name);
+					}
 				});
 			})
 			.mount(ui, group);

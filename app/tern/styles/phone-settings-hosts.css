@@ -98,8 +98,12 @@
 		.tn-hr-verify {
 			background: var(--accent-tint);
 		}
-		.tn-hr.off .tn-hdot {
-			background: var(--t4);
+		/* Disconnected, not disabled: only the status dot goes dim. */
+		.pf-row.tn-hr.off {
+			opacity: 1;
+			.tn-hdot {
+				background: var(--t4);
+			}
 		}
 		.tn-hr-none {
 			font: var(--tp-meta, 13px) / 18px var(--sans);

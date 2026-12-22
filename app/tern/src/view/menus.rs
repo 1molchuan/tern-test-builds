@@ -2070,7 +2070,9 @@ fn open_rename(
 	});
 	let rect = app.ui.rect(origin);
 	let raw = rect.raw();
-	if origin == app.ui.body() || raw.is_empty() {
+	if !super::phone::on(app) {
+		place_at(&mut app.ui, pop, raw.x, raw.y + raw.h + 6.0);
+	} else if origin == app.ui.body() || raw.is_empty() {
 		place_at(&mut app.ui, pop, 8.0, 56.0);
 	} else {
 		app.ui.set_layer_anchor_sizing(
@@ -2144,10 +2146,12 @@ fn rename_cancel(app: &mut Tern, pop: NodeId) {
 	let restore = app.menus.opener.take();
 	close(app);
 	app.render();
-	let restore = restore
-		.filter(|&n| app.ui.contains(n))
-		.or_else(|| super::prefs::is_open(app).then(|| super::prefs::root(app)));
-	super::stage::return_focus(app, restore);
+	// Saving a host name can rebuild the Settings row that opened the editor.
+	if super::prefs::is_open(app) && restore.is_none_or(|n| !app.ui.contains(n)) {
+		app.prefs.kit.focus(&mut app.ui);
+	} else {
+		super::stage::return_focus(app, restore);
+	}
 }
 
 #[cfg(test)]

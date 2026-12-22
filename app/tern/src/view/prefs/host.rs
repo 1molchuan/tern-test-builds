@@ -381,12 +381,21 @@ fn saved(doc: &mut Document, _prefs: kit::Prefs, model: &TernPrefsModel, rows: N
 			stencil_i18n::tr!("prefs.hosts.rename_name", name = stencil_i18n::Arg::display(&name));
 		let hr = doc.create(Tag::Div);
 		doc.append(rows, hr);
-		let spec_btn = spec.clone();
+		// Settings rebuilds the row after a successful rename. Both entry
+		// points use the same spec and display name as the visible row.
+		let rename = {
+			let (spec, name) = (spec.clone(), name.clone());
+			move |doc: &mut Document| {
+				let (spec, name) = (spec.clone(), name.clone());
+				crate::view::defer(doc, move |app| menus::rename_saved_host(app, hr, spec, &name));
+			}
+		};
+		let rename_btn = rename.clone();
 		ui!(patch doc, hr =>
 			<div class="pf-row tn-hr off">
 				<span class="tn-hdot" aria-hidden="true"/>
 				<div class="tn-hr-who">
-					<div class="tn-hr-t"><span class="tn-hr-nm">{name}</span></div>
+					<div class="tn-hr-t"><span class="tn-hr-nm">{&name}</span></div>
 					<div class="tn-hr-s">{address.clone()}</div>
 				</div>
 				<div class="tn-hr-acts">
@@ -394,12 +403,7 @@ fn saved(doc: &mut Document, _prefs: kit::Prefs, model: &TernPrefsModel, rows: N
 						aria-label={rename_label.clone()} title={rename_label}
 						on:click={move |doc: &mut Document, ev: &mut Event| {
 							ev.stop();
-							let spec = spec_btn.clone();
-							crate::view::defer(doc, move |app| {
-								let current = crate::daemon::remote::saved_name(&spec)
-									.unwrap_or_else(|| spec.name());
-								menus::rename_saved_host(app, hr, spec, &current);
-							});
+							rename_btn(doc);
 						}}><i:pen/></button>
 					<button class="tn-hr-act tp-press tp-btn" type="button" on:click={move |doc: &mut Document, _| {
 						let address = address.clone();
@@ -420,28 +424,17 @@ fn saved(doc: &mut Document, _prefs: kit::Prefs, model: &TernPrefsModel, rows: N
 			ev.prevent();
 			ev.stop();
 			let (x, y) = (ev.x, ev.y);
-			let (spec_rename, spec_forget) = (spec.clone(), spec.clone());
+			let (spec, name) = (spec.clone(), name.clone());
 			let items = vec![
 				MenuItem::new(stencil_i18n::tr!("phone.actions.rename"))
 					.lead(Icon::Pen)
-					.on_click(move |doc: &mut Document| {
-						let spec = spec_rename.clone();
-						crate::view::defer(doc, move |app| {
-							let current =
-								crate::daemon::remote::saved_name(&spec).unwrap_or_else(|| spec.name());
-							menus::rename_saved_host(app, hr, spec, &current);
-						});
-					}),
+					.on_click(rename.clone()),
 				MenuItem::new(stencil_i18n::tr!("prefs.host.forget_ellipsis"))
 					.lead(Icon::Trash)
 					.danger()
 					.on_click(move |doc: &mut Document| {
-						let spec = spec_forget.clone();
-						crate::view::defer(doc, move |app| {
-							let name =
-								crate::daemon::remote::saved_name(&spec).unwrap_or_else(|| spec.name());
-							confirm_forget_saved(app, spec, name);
-						});
+						let (spec, name) = (spec.clone(), name.clone());
+						crate::view::defer(doc, move |app| confirm_forget_saved(app, spec, name));
 					}),
 			];
 			crate::view::defer(doc, move |app| {

@@ -1717,13 +1717,29 @@ fn phone_renames_connected_and_saved_hosts_sharing_an_ip_without_reconnecting() 
 	use stencil_window::App as _;
 	use tern::{daemon::remote, session::hosts::HostState, settings};
 
-	let (_tmp, dir) = scratch();
+	// The hosts store uses process-wide configuration. Give just this test a
+	// private directory, even when libtest runs its siblings concurrently.
+	const CHILD_DIR: &str = "TERN_TEST_PHONE_RENAME_DIR";
+	let Some(dir) = std::env::var_os(CHILD_DIR) else {
+		let (_tmp, dir) = scratch();
+		let status = Command::new(std::env::current_exe().expect("the test binary"))
+			.args([
+				"--exact",
+				"remote::phone_renames_connected_and_saved_hosts_sharing_an_ip_without_reconnecting",
+				"--nocapture",
+			])
+			.env(CHILD_DIR, &dir)
+			.env(settings::CONFIG_DIR_ENV, dir.join("client"))
+			.status()
+			.expect("run phone rename in isolation");
+		assert!(status.success(), "phone rename child exited with {status}");
+		assert!(dir.join("client/hosts").is_file(), "child saved the hosts");
+		return;
+	};
+	let dir = PathBuf::from(dir);
 	stencil_platform::set_app_identity(Tern::identity());
 	let config_dir = dir.join("client");
 	std::fs::create_dir_all(&config_dir).expect("client config directory");
-	// SAFETY: nextest runs each integration test in a process of its own;
-	// nothing else reads TERN_CONFIG_DIR in this process.
-	unsafe { std::env::set_var(settings::CONFIG_DIR_ENV, &config_dir) };
 
 	// Two remote host entries sharing the same IP (10.0.0.5) on distinct ports:
 	// before renaming, both default to the identical name "10.0.0.5".
@@ -1845,6 +1861,7 @@ fn phone_renames_connected_and_saved_hosts_sharing_an_ip_without_reconnecting() 
 			.expect("selector")[0];
 		assert_eq!(app.ui.focused(), Some(input), "rename input is focused");
 		assert_eq!(app.ui.input_value(input), expected_current, "prefilled with current name");
+		let in_settings = view::prefs::is_open(app);
 		app.ui.set_input_value(input, next_name);
 		app.ui.handle_input(InputEvent::KeyDown {
 			key:      Key::Enter,
@@ -1854,6 +1871,12 @@ fn phone_renames_connected_and_saved_hosts_sharing_an_ip_without_reconnecting() 
 		});
 		pump(app, now);
 		assert!(!view::menus::editing(app), "rename popover closed after Enter");
+		if in_settings {
+			assert!(
+				view::prefs::has_focus(app),
+				"focus returned to Settings after saving {next_name}"
+			);
+		}
 	};
 	let host_row_by_addr = |app: &Tern, selector: &str, addr: &str| -> NodeId {
 		app.ui
@@ -1931,6 +1954,12 @@ fn phone_renames_connected_and_saved_hosts_sharing_an_ip_without_reconnecting() 
 		"saved row updated immediately in #tn-ph-hosts: {}",
 		app.ui.text_content(saved_row)
 	);
+
+	click(&mut app, saved_row, PointerButton::Secondary, &mut now);
+	let title = app.ui.query_all(".hp-menu .ps-title").expect("selector")[0];
+	assert_eq!(app.ui.text_content(title), "Production");
+	view::phone_sheet::close(&mut app);
+	pump(&mut app, &mut now);
 
 	// 2. Settings › Computers and hosts: rename saved host inline & via
 	//    long-press, and rename connected host from its subpage & via
