@@ -1,7 +1,8 @@
 //! The macOS bundle's checked-in files (`assets/macos/Tern.app`), which
 //! `tools/build/package-tern.sh` ships without running Tern, against what
-//! `tern bundle` writes.
-#![cfg(unix)]
+//! `tern bundle` writes. Only on a Mac: a build declares the file types it
+//! opens, and HEIF is decoded by macOS alone.
+#![cfg(target_os = "macos")]
 
 use std::{
 	collections::BTreeMap,

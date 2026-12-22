@@ -525,6 +525,16 @@ fn has_network_address() -> bool {
 			.is_ok_and(|addr| !addr.ip().is_loopback() && !addr.ip().is_unspecified())
 }
 
+/// A server on every address, linked to `relay`, that offers only its own
+/// addresses: what public STUN servers and the router say depends on the
+/// network the tests run in.
+fn serve_punching(dir: &Path, relay: &SharedRelay) -> Server {
+	let server =
+		serve_at(dir, "0.0.0.0:0", &["--relay", &relay.url, "--no-stun", "--no-portmap"], &[]);
+	server.logged("its relay link up", |l| l.contains("relay link up"));
+	server
+}
+
 /// A client that knows the host only by its endpoint id signals over the
 /// v3 relay and punches straight onto a direct path at connect time,
 /// without relaying the login.
@@ -538,8 +548,7 @@ fn a_host_reached_by_endpoint_id_punches_directly() {
 	let me = key(&dir.join("id_me"));
 	authorize(&dir, &[&me]);
 	let relay = &*RELAY;
-	let server = serve_at(&dir, "0.0.0.0:0", &["--relay", &relay.url], &[]);
-	server.logged("its relay link up", |l| l.contains("relay link up"));
+	let server = serve_punching(&dir, relay);
 	let spec: HostSpec = server.endpoint_id.parse().expect("an endpoint id");
 	let opts = options(&dir, &dir.join("id_me"));
 	let (client, welcome) = connect_with(&spec, &opts).expect("punches directly");
@@ -579,8 +588,7 @@ fn a_direct_address_one_process_learned_is_dialed_first_by_the_next() {
 	let (_tmp, dir) = scratch();
 	let me = key(&dir.join("id_me"));
 	authorize(&dir, &[&me]);
-	let server = serve_at(&dir, "0.0.0.0:0", &["--relay", &relay.url], &[]);
-	server.logged("its relay link up", |l| l.contains("relay link up"));
+	let server = serve_punching(&dir, relay);
 	let spec: HostSpec = server.endpoint_id.parse().expect("an endpoint id");
 	let (client, welcome) =
 		connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("punches directly");
