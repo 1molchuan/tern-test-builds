@@ -268,14 +268,14 @@ fn a_shaped_bar_draws_its_blocks_as_shapes_without_powerline_glyphs() {
 fn an_image_under_the_text_draws_over_the_cells_backgrounds() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	<stencil_kit::Kit as stencil_ui::Plugin>::register();
-	let [red, green, blue] =
-		[[255, 0, 0], [0, 255, 0], [0, 0, 255]].map(|[r, g, b]| Rgba8([r, g, b, 255]));
+	let [red, green, blue, yellow] =
+		[[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]].map(|[r, g, b]| Rgba8([r, g, b, 255]));
 	let mut doc = Document::new();
 	doc.add_compiled(&SHEET);
 	doc.set_viewport(420.0, 220.0, 1.0);
 	let body = doc.body();
 	let mut grid = Grid::mount(&mut doc, body);
-	doc.set_style(grid.root(), "--tv-px:0px;--tv-py:0px;width:400px;height:200px");
+	doc.set_style(grid.root(), "--tv-px:0px;--tv-py:0px;--tv-bg:#ffff00;width:400px;height:200px");
 	grid.adopt_cell(&mut doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 	let inbox = stencil_term::Inbox::new();
 	let mut term = Terminal::remote(stencil_term::Screen::new(40, 8), Silent, &inbox);
@@ -293,11 +293,20 @@ fn an_image_under_the_text_draws_over_the_cells_backgrounds() {
 		row(2, "z=-1", "    "),
 		row(3, "z=-1", "\x1b[38;2;0;0;255m\u{2588}\u{2588}\u{2588}\u{2588}"),
 		row(4, "z=-1073741825", "    "),
+		row(5, "z=-1", "\x1b[38;2;0;0;255m\u{2588}\u{2588}\u{2588}\u{2588}"),
+		"\x1b[5H".into(),
 	] {
 		inbox.push(output.as_bytes());
 	}
 	term.pump();
+	// An input method composes over the last row's text and image.
+	grid.focus(&mut doc);
+	doc.handle_input(stencil_ui::InputEvent::Preedit { text: "....".into(), cursor: None });
 	grid.draw(&mut doc, &mut term);
+	let composing = doc
+		.painted::<Cells>(grid.drawn.rows_el)
+		.is_some_and(|cells| cells.frame.composed.is_some());
+	assert!(composing, "the composition draws as a row");
 	doc.update(0.0);
 	let gpu = gfx::Gpu::new().expect("GPU");
 	let mut renderer = gfx::Renderer::new(&gpu);
@@ -315,6 +324,9 @@ fn an_image_under_the_text_draws_over_the_cells_backgrounds() {
 		blue,  // which stays under the text
 		red,   // a z-index under the backgrounds too
 	]);
+	// Above the composition's dots.
+	let composed = image.pixel((cells.x + 16.0) as u32, (cells.y + 4.0 * 17.0 + 3.0) as u32);
+	assert_eq!(composed, yellow, "a composition hides the text and the image it covers");
 }
 
 #[test]

@@ -765,10 +765,15 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 		looks.extend(runs.iter().map(|run| look(run, palette, bold_bright)));
 	};
 	// Pictures between the backgrounds and the text need every row's
-	// background down before them; without one a row draws in one go.
+	// background down before them; without one a row draws in one go. So does
+	// the composition always: its background hides the text and pictures under
+	// it.
 	let layered = pictures.iter().any(|p| p.layer == Layer::UnderText);
 	if layered {
 		for (r, row) in rows.iter().enumerate() {
+			if *composed == Some(r) {
+				continue;
+			}
 			if let Some(runs) = &row.runs {
 				look_up(looks, runs);
 				backs(cx, r, runs, looks, &row.plates);
@@ -784,7 +789,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 		let plates = &row.plates;
 		let keep = kept(plates);
 		look_up(looks, runs);
-		if !layered {
+		if !layered || *composed == Some(r) {
 			backs(cx, r, runs, looks, plates);
 		}
 		let shapes = row.shaped.get_or_insert_with(|| {
