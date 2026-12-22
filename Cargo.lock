@@ -10068,6 +10068,7 @@ dependencies = [
  "regex",
  "regex-automata",
  "serde_json",
+ "stencil-diff",
  "stencil-filetype",
  "stencil-i18n",
  "stencil-os",

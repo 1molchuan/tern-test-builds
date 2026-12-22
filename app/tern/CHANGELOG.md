@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Git command lenses could show escaped filenames, link to the wrong file or mistake ` -> ` in a filename for a rename
+
 ## 1.0.2
 
 ### Breaking Changes

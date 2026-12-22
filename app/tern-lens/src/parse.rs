@@ -43,7 +43,7 @@ pub fn columns(lines: &[&str]) -> Option<Columns> {
 		line.fill(&mut blank);
 	}
 	let mut groups: Vec<(usize, usize)> = Vec::new();
-	for (start, end) in header.words() {
+	for (start, end) in header.words(false) {
 		if let Some(last) = groups.last_mut() {
 			let single = start - last.1 == 1;
 			let joined = if rows.is_empty() {
@@ -92,12 +92,16 @@ pub fn columns(lines: &[&str]) -> Option<Columns> {
 /// at that column too.
 #[must_use]
 pub fn packed(lines: &[&str]) -> Vec<String> {
+	packed_columns(lines, false)
+}
+
+pub(crate) fn packed_columns(lines: &[&str], git_paths: bool) -> Vec<String> {
 	let laid: Vec<Laid> = lines
 		.iter()
 		.filter(|l| !l.trim().is_empty())
 		.map(|l| Laid::new(l.trim()))
 		.collect();
-	let words: Vec<Vec<(usize, usize)>> = laid.iter().map(Laid::words).collect();
+	let words: Vec<Vec<(usize, usize)>> = laid.iter().map(|l| l.words(git_paths)).collect();
 	let Some(first) = words.first() else {
 		return Vec::new();
 	};
@@ -170,15 +174,20 @@ impl Laid {
 	}
 
 	/// Display-column extents of the runs of non-blank characters.
-	fn words(&self) -> Vec<(usize, usize)> {
+	fn words(&self, git_paths: bool) -> Vec<(usize, usize)> {
 		let mut out: Vec<(usize, usize)> = Vec::new();
 		let mut open = false;
+		let mut quoted_until = 0;
 		for &(byte, col, w) in &self.clusters {
-			if self.text[byte..].starts_with(char::is_whitespace) {
+			let tail = &self.text[byte..];
+			if byte >= quoted_until && tail.starts_with(char::is_whitespace) {
 				open = false;
 			} else if open && let Some(last) = out.last_mut() {
 				last.1 = col + w;
 			} else {
+				if git_paths && let Some(end) = stencil_diff::patch::quoted_end(tail.as_bytes()) {
+					quoted_until = byte + end + 1;
+				}
 				out.push((col, col + w));
 				open = true;
 			}
@@ -521,6 +530,11 @@ impl Forest {
 mod tests {
 	use super::*;
 	use crate::testing::find;
+
+	#[test]
+	fn packed_treats_quotes_as_literal_cell_text() {
+		assert_eq!(packed(&["\"foo  zoo\"", "bar   zip"]), ["\"foo", "bar", "zoo\"", "zip"]);
+	}
 
 	/// Labels of `nodes` and their descendants as `depth:label`, depth-first.
 	fn outline(nodes: &[TreeNode], depth: usize, out: &mut Vec<String>) {
