@@ -21,7 +21,9 @@
 //! Either rebuilds as the hosts change ([`sync`]): a link's state, its next
 //! try, who acts there.
 
-use std::{cell::Cell, rc::Rc};
+#[cfg(native)]
+use std::cell::Cell;
+use std::rc::Rc;
 
 use stencil_kit::{MenuItem, prefs::section};
 use stencil_ui::{Document, Event, EventKind, NodeId, PointerButton, Tag, TimerId, ui};
