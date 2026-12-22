@@ -139,6 +139,9 @@ versions (`src/changelog.rs`).
 
 - Plugin confirmations now show the message below the title when one is provided
 - Plugins get their `cx.git` answers while a `tern.timer` runs, instead of waiting until the next key press
+#### Remote
+
+- Tapping Send in a remote chat while Tern was reconnecting did nothing; the message now goes once the host is back
 
 ## 1.0.2
 

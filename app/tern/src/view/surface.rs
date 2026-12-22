@@ -139,6 +139,10 @@ struct Mounted {
 	/// media outputs of the capture ([`refresh_hidden`]). Capture-only
 	/// layout events are discarded, but earlier user actions are not.
 	held:      Vec<Output>,
+	/// A press on the prompt composer's Send ([`sends`]) made while the link
+	/// to the program was lost: like a Return, it goes once the link is back
+	/// and the program shows the draft ([`View::unsent`]).
+	send:      Option<Value>,
 	/// The part of its block shown at its last fit ([`View::fit`]): a
 	/// change (a reflow, a scroll) fits it again and reads its marks
 	/// ([`View::marks`]) again.
@@ -867,6 +871,16 @@ fn wakes(event: &Value) -> bool {
 	)
 }
 
+/// Whether `event` of surface `key` presses its prompt composer's Send.
+fn sends(surfaces: &stencil_term::Surfaces, key: SurfaceId, event: &Value) -> bool {
+	event.get("ev").and_then(Value::as_str) == Some("action")
+		&& event
+			.get("id")
+			.and_then(Value::as_str)
+			.and_then(|id| surfaces.get(key)?.doc().get(id))
+			.is_some_and(|node| node.role() == Some("omp.composer.send"))
+}
+
 /// The ask of a media output of surface `key` of pane `pane`
 /// ([`Output::Media`], [`Output::Unmedia`]); `None` for any other output.
 fn media_ask(pane: u64, key: SurfaceId, out: Output) -> Option<Ask> {
@@ -1169,6 +1183,7 @@ impl Views {
 					unfocused: (surface.doc().epoch().instance(), surface.unfocused()),
 					copies: Vec::new(),
 					held: Vec::new(),
+					send: None,
 					fitted: None,
 					remark: false,
 					marked: None,
@@ -1459,10 +1474,27 @@ impl Views {
 			}
 			// The link to the program is lost: a click now acts on a frame it
 			// may no longer show (a confirmation it already withdrew), and it
-			// would land unasked once the link is back (tern-sdk#375).
+			// would land unasked once the link is back (tern-sdk#375). Send
+			// acts on the user's own draft instead: it waits, once however
+			// often it is pressed, and goes after the draft's edits if the
+			// composer still offers it.
 			let stale = term.input_held();
-			for out in m.held.drain(..).chain(m.view.take()) {
+			let waits = stale || m.view.unsent();
+			let send = if waits {
+				None
+			} else {
+				m.send
+					.take()
+					.filter(|event| sends(term.screen().surfaces(), m.key, event))
+			};
+			let outs = m.held.drain(..).chain(m.view.take());
+			for out in outs.chain(send.map(Output::Event)) {
 				match out {
+					Output::Event(event)
+						if waits && sends(term.screen().surfaces(), m.key, &event) =>
+					{
+						m.send = Some(event);
+					},
 					Output::Event(_) if stale => {},
 					// Clicks, and splits let go of (`change`), go to the
 					// canvas's owner.
@@ -2622,6 +2654,7 @@ impl Views {
 			|| !self.parted.is_empty()
 			|| self.mounted.iter().any(|m| {
 				!m.held.is_empty()
+					|| (m.send.is_some() && !term.input_held())
 					|| surfaces.get(m.key).is_none_or(|s| {
 						m.seq < s.seq()
 							|| s.reveal().is_some_and(|r| r.serial > m.reveal)
