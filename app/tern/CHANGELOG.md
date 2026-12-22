@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Git blocks kept a branch's old upstream after you set or removed it in a terminal, until a commit or another branch moved
+
 ## 1.0.2
 
 ### Breaking Changes
