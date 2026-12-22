@@ -667,6 +667,7 @@ fn every_message_round_trips_through_a_frame() {
 			replayed:   false,
 			gone:       false,
 			generation: 1 << 45,
+			child_pid:  Some(12345),
 		},
 		Reply::Synced {
 			pane:       9,
@@ -675,6 +676,7 @@ fn every_message_round_trips_through_a_frame() {
 			replayed:   true,
 			gone:       true,
 			generation: 0,
+			child_pid:  None,
 		},
 		Reply::Blob {
 			pane:  2,

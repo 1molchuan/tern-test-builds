@@ -108,6 +108,7 @@ versions (`src/changelog.rs`).
 - A plugin's commands can belong to one of its blocks, with keys that work only there and can be changed in Settings › Keyboard
 - Plugins can set a split's exact share (`cx.layout:set_ratio`) and hear when you resize splits (`split_resized`) or zoom a tab (`zoom_changed`)
 - `cx.session:layout` gives each pane's `kind`, and `cx.agents:list()` each omp agent's session file (`omp_session_file`)
+- `cx.agents:try_ask` tells whether a prompt was accepted, queued or refused, and `cx.agents:list()` gives each local agent pane's `pid`
 - Diffs in plugin views can have clickable lines
 - Pickers on phones can let you look at a row before you confirm it with a button
 

@@ -1292,10 +1292,17 @@ export type BrowserResult = {
 export type AgentBlock = {
 	pane: number, command: string?, model: string?, cwd: string,
 	state: "idle" | "working" | "waiting_input" | "exited", last_message: string?,
+	--- Live local PTY child PID (which may be the shell), nil for remote panes or panes without a live local child.
+	pid: number?,
 	--- Why a queued prompt could not be delivered (for example, omp needs updating).
 	delivery_error: string?,
 	--- The session file of the omp it runs, a path on the pane's host, as `tern inspect --json` lists it.
 	omp_session_file: string?,
+}
+
+--- Prompt admission: accepted means dispatched by Tern, not acknowledged by the agent.
+export type AgentAskResult = {
+	status: "accepted" | "queued" | "busy" | "exited",
 }
 
 --- A chat message; tools retain the TSP call's name, target, status, metadata and text.
@@ -1329,6 +1336,9 @@ declare extern type AgentsCx with
 	--- Native prompts queue until sendable=true, even if already editable/focused; bootstrap false is not an error.
 	--- Blank/concurrent pending prompts or unsupported native omp error.
 	function ask(self, agent: number | string | Agent, text: string): ()
+	--- Like ask, but reports immediate dispatch, queued admission, an occupied prompt slot, or a gone/ended agent.
+	--- Invalid arguments and unsupported delivery still error.
+	function try_ask(self, agent: number | string | Agent, text: string): AgentAskResult
 	--- Desktop async: resolves with last assistant text when idle; timeout is ms (default 30000).
 	--- Queued/newly submitted prompts are not idle; delivery errors reject the awaitable.
 	--- Carly uses await(...); plugins use :next(function(message, err, cx) ... end).

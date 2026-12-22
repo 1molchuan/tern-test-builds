@@ -3676,18 +3676,54 @@ impl Daemon {
 			instance: p.instance,
 			restart_id,
 		};
-		let synced = Reply::Synced {
-			pane,
-			seq: p.seq,
-			lines: scrollback_end(screen),
-			replayed: false,
-			gone: false,
-			generation: screen.history_generation(),
-		};
+		let child_pid = p.live_child_pid();
+		let seq = p.seq;
+		let lines = scrollback_end(screen);
+		let generation = screen.history_generation();
 		self.broadcast_at(&blank, skip, &window, &level);
-		self.broadcast_at(&synced, skip, &window, |version| {
-			version >= wire::PULL_LEVEL && level(version)
-		});
+		let with_pid = OnceCell::new();
+		let without_pid = OnceCell::new();
+		for (&id, client) in &self.clients {
+			if !(client.conn.ready
+				&& client.pulls()
+				&& client.key.sees(&window)
+				&& level(client.conn.version)
+				&& client.hears(pane))
+			{
+				continue;
+			}
+			let pid = if client.takes_child_pid() {
+				child_pid
+			} else {
+				None
+			};
+			// The spawner already drew its blank mirror, but could not know its
+			// PID.
+			if Some(id) == skip && pid.is_none() {
+				continue;
+			}
+			let cached = if pid.is_some() {
+				&with_pid
+			} else {
+				&without_pid
+			};
+			if let Some(frame) = cached.get_or_init(|| {
+				shared_frame(
+					&Reply::Synced {
+						pane,
+						seq,
+						lines,
+						replayed: false,
+						gone: false,
+						generation,
+						child_pid: pid,
+					},
+					usize::MAX,
+				)
+			}) {
+				let _ = client.conn.tx.send_frame(frame.clone());
+			}
+		}
 	}
 
 	/// Brings pane `pane`'s mirror in client `from` into sync
@@ -3724,8 +3760,15 @@ impl Daemon {
 			.get(&pane)
 			.is_some_and(|p| client.key.sees(&p.window) && (tmux || p.shadow.is_none()));
 		if !shows {
-			let gone =
-				Reply::Synced { pane, seq: 0, lines: 0, replayed: false, gone: true, generation: 0 };
+			let gone = Reply::Synced {
+				pane,
+				seq: 0,
+				lines: 0,
+				replayed: false,
+				gone: true,
+				generation: 0,
+				child_pid: None,
+			};
 			self.send(from, &gone);
 			return;
 		}
@@ -3851,7 +3894,19 @@ impl Daemon {
 				framed(&Reply::SleepState { pane, can_sleep, keep_awake }).map(SharedFrame::from),
 			);
 		}
-		let synced = Reply::Synced { pane, seq: p.seq, lines, replayed, gone: false, generation };
+		let synced = Reply::Synced {
+			pane,
+			seq: p.seq,
+			lines,
+			replayed,
+			gone: false,
+			generation,
+			child_pid: if client.takes_child_pid() {
+				p.live_child_pid()
+			} else {
+				None
+			},
+		};
 		let Some(done) = framed(&synced) else {
 			return;
 		};
