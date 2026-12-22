@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Virtual display**: use a remote GNOME or KDE Wayland desktop whose monitors are off by picking Virtual display in its screen block
+
 ## 1.0.2
 
 ### Breaking Changes
