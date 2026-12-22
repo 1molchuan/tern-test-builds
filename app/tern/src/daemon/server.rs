@@ -4206,6 +4206,7 @@ impl Daemon {
 		];
 		env.extend(crate::settings::pane_vars(
 			self.defaults.looks.surfaces.lenses,
+			&self.defaults.lenses.off(),
 			self.defaults.looks.surfaces.complete,
 		));
 		// A host preference: this machine's own switch.

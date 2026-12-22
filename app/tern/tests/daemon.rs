@@ -1781,6 +1781,18 @@ fn a_setting_turned_off_keeps_its_variable_out_of_new_panes() {
 }
 
 #[test]
+fn a_pane_names_the_lenses_turned_off_to_its_shell() {
+	let config = settings_dir("envlensoff", r#"{"lenses_disabled": ["git.log", "git.diff"]}"#);
+	let d = daemon_with("envlensoff", &[("TERN_CONFIG_DIR", config.to_str().expect("UTF-8"))]);
+	let (script, welcome) = connect_cli(&d.socket);
+	let id = welcome.ids + 1;
+	let print = "echo \"off[$TERN_LENSES_OFF]\"; sleep 30";
+	script.start(pane(id, "/bin/sh", &["-c", print]));
+	capture_until(&script, id, "the lenses turned off", |t| t.contains("off[git.log git.diff]"));
+	let _ = std::fs::remove_dir_all(&config);
+}
+
+#[test]
 fn panes_start_from_a_login_environment_not_the_daemons_starters() {
 	let d = daemon_with("cleanenv", &[
 		("NO_COLOR", "1"),

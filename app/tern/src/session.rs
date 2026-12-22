@@ -1828,6 +1828,7 @@ impl Session {
 		env.push(profile::blob_dir_var());
 		env.extend(crate::settings::pane_vars(
 			self.settings.command_lenses,
+			&self.settings.lenses_disabled,
 			self.settings.native_completion,
 		));
 		env.push(crate::settings::acp_var(&self.settings.agents));

@@ -16,6 +16,13 @@ use super::{Settings, agents};
 /// shell integration exports pager hints for recognized commands.
 pub const LENSES_ENV: &str = "TERN_LENSES";
 
+/// Set in a pane's environment to the ids of the command lenses turned off one
+/// by one, space-separated.
+///
+/// The shell integration leaves a git alias its pager when the lens that would
+/// show its output is among them.
+pub const LENSES_OFF_ENV: &str = "TERN_LENSES_OFF";
+
 /// Set to `1` in a pane's environment while native completion is on, so the
 /// shell's Tab widget sends its candidates to Tern.
 pub const COMPLETE_ENV: &str = "TERN_COMPLETE";
@@ -57,17 +64,18 @@ pub fn acp_var(agents: &agents::AgentSettings) -> (String, String) {
 	(String::from(ACP_ENV), String::from(value))
 }
 
-/// Environment variables for a new pane: [`EXE_ENV`], [`LENSES_ENV`] and
-/// [`COMPLETE_ENV`].
+/// Environment variables for a new pane: [`EXE_ENV`], [`LENSES_ENV`],
+/// [`LENSES_OFF_ENV`] (the lenses `off`) and [`COMPLETE_ENV`].
 ///
 /// The executable is empty when the system can't say; the flags are `1` when on
 /// and empty when off, so a pane never inherits them from the Tern pane this
 /// process (a window, the daemon) was started in.
-pub fn pane_vars(lenses: bool, complete: bool) -> [(String, String); 3] {
+pub fn pane_vars(lenses: bool, off: &[String], complete: bool) -> [(String, String); 4] {
 	let flag = |on: bool| String::from(if on { "1" } else { "" });
 	[
 		(String::from(EXE_ENV), String::from(crate::exe().unwrap_or_default())),
 		(String::from(LENSES_ENV), flag(lenses)),
+		(String::from(LENSES_OFF_ENV), off.join(" ")),
 		(String::from(COMPLETE_ENV), flag(complete)),
 	]
 }

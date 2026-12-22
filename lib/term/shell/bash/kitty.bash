@@ -294,6 +294,10 @@ _ksi_hints() {
 	w=("${w[@]:1}")
 	case $prog in
 		git)
+			if [[ -n ${_ksi_git_line-} ]]; then
+				_ksi_git_viewed "${w[@]}" && _ksi_reply=(GIT_PAGER cat)
+				return 0
+			fi
 			while [[ ${w[0]-} == -* ]]; do
 				# `git -p log` asks for the pager: leave it be.
 				[[ ${w[0]} == -p || ${w[0]} == --paginate ]] && return 0
@@ -504,30 +508,10 @@ _ksi_expand_alias() {
 	return 0
 }
 
-# With `TERN_LENSES=1`, command line `$1` with the git alias it runs spelled
-# out, in `_ksi_git_line`, or empty when it runs none: only git knows `git st`
-# runs `git status`. Plain `git <name> …` lines only; `!` aliases run a shell.
-_ksi_git_alias() {
-	_ksi_git_line=
-	[[ ${TERN_LENSES-} == 1 && $1 == 'git '* && $1 != *[$'\n'\|\;\&\<\>]* ]] || return 0
-	builtin local rest="${1#git }" name value builtins
-	builtin local -i depth
-	# An alias may name another, so look a few deep.
-	for (( depth = 0; depth < 5; depth++ )); do
-		rest=${rest#"${rest%%[![:blank:]]*}"}
-		name=${rest%%[[:blank:]]*}
-		[[ $name == [[:alnum:]]* && $name != *[![:alnum:]-]* ]] || break
-		# `||` keeps a missing alias from ending a shell with `set -e`.
-		value=$(command git config --get "alias.$name" 2>/dev/null) || break
-		[[ -n $value && $value != '!'* && $value != *$'\n'* ]] || break
-		# git ignores an alias named like one of its commands.
-		builtins=$(command git --list-cmds=builtins 2>/dev/null) || builtins=
-		[[ $'\n'$builtins$'\n' != *$'\n'"$name"$'\n'* ]] || break
-		rest=$value${rest#"$name"}
-		_ksi_git_line="git $rest"
-	done
-	return 0
-}
+# git aliases (../git/aliases.sh); without that file there are none.
+_ksi_git_alias() { _ksi_git_line=; }
+[[ ! -r ${BASH_SOURCE[0]%/*}/../git/aliases.sh ]] ||
+	builtin source "${BASH_SOURCE[0]%/*}/../git/aliases.sh"
 
 # Reports the start of a command's output, with the command line, shell-quoted
 # so that the terminal can show it and run it again, and the line with its
