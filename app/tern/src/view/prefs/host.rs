@@ -336,13 +336,14 @@ fn host_menu(doc: &mut Document, prefs: kit::Prefs, anchor: NodeId, id: HostId, 
 		.filter(|&(_, can)| can)
 		.map(|(up, _)| step(up))
 		.collect();
-	if !steps.is_empty() {
+	let movable = !steps.is_empty();
+	if movable {
 		items.push(menus::icon_row(stencil_i18n::tr!("core.menus.move"), Icon::Grip, steps));
 	}
 	#[cfg(native)]
 	items.push(MenuItem::separator());
 	#[cfg(wasm)]
-	if !steps.is_empty() {
+	if movable {
 		items.push(MenuItem::separator());
 	}
 	items.extend([

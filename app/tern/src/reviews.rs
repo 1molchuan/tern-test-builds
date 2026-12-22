@@ -356,7 +356,6 @@ impl Reviews {
 	}
 
 	/// A number that moves with every change to any repository's notes.
-	#[cfg(native)]
 	pub const fn rev(&self) -> u64 {
 		self.rev
 	}
