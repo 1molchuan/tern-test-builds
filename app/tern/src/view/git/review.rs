@@ -349,9 +349,13 @@ fn showing_with(app: &Tern, id: u64, kept: Option<&Showing>) -> Option<Showing> 
 }
 
 /// The picked lines of review `id`, else the line cursor's, in the file
-/// `shown` names.
+/// `shown` names. None while its diff shows rendered: the rows, with their
+/// picks and cursor, are hidden then.
 pub fn lines(app: &Tern, id: u64, shown: &Showing) -> Option<reviews::Lines> {
 	shown.path.as_ref()?;
+	if diff::rendered::shown(app, id) {
+		return None;
+	}
 	diff::target(app, id)
 }
 
@@ -1857,6 +1861,110 @@ mod tests {
 			assert(r.path == "a.txt" and r.lines == nil)
 		"#,
 		);
+	}
+
+	#[test]
+	fn plugins_read_no_lines_from_a_rendered_markdown_diff() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let mut app = reviewing_app(dir.path());
+		std::fs::write(dir.path().join("a.md"), "# One\n\nText.\n").expect("write");
+		app.session.settings.git.diff_markdown_rendered = true;
+		let id = open_review(&mut app);
+		let start = Instant::now();
+		while !(diff::rendered::shown(&app, id) && diff::target(&app, id).is_some()) {
+			assert!(start.elapsed() < Duration::from_secs(20), "the diff did not render");
+			std::thread::sleep(Duration::from_millis(10));
+			app.poll();
+			app.render();
+			app.ui.update(0.0);
+		}
+		lua(
+			&mut app,
+			id,
+			r#"
+			local r = cx.git:review(pane)
+			assert(r.path == "a.md" and r.lines == nil, "the rows' cursor is hidden")
+		"#,
+		);
+
+		app.session.settings.git.diff_markdown_rendered = false;
+		app.render();
+		settle(&mut app, |app| !diff::rendered::shown(app, id));
+		lua(&mut app, id, "assert(cx.git:review(pane).lines.from == 1)");
+	}
+
+	#[test]
+	fn enter_clicks_the_plugin_note_the_line_cursor_is_on() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let probe = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		load_entry(
+			&mut app,
+			probe.path(),
+			"probe",
+			r#"
+			heard = {}
+			tern.on("annotation", function(ev)
+				table.insert(heard, `{ev.id} {ev.act} {ev.path}`)
+				return true
+			end)
+		"#,
+		);
+		settle(&mut app, |app| {
+			reads(app, id, "a.txt", &Scope::Unstaged) && diff::target(app, id).is_some()
+		});
+		app.ui.update(0.0);
+		let enter = |app: &mut Tern| {
+			app.ui.handle_input(stencil_ui::InputEvent::KeyDown {
+				key:      stencil_ui::Key::Enter,
+				mods:     Default::default(),
+				repeat:   false,
+				physical: Default::default(),
+			});
+			app.drain_deferred();
+		};
+		lua(
+			&mut app,
+			id,
+			r#"
+			assert(cx.git:annotate(pane, {notes = {
+				{id = "late", path = "a.txt", side = "new", to = 1, text = "Check this."},
+			}}))
+		"#,
+		);
+		app.render();
+		app.ui.update(0.0);
+		diff::focus(&mut app, id);
+		enter(&mut app);
+		assert_eq!(plugin_strings(&app, "heard"), [""; 0], "the cursor is on code");
+
+		// Rows of a note hold no line.
+		while diff::target(&app, id).is_some() {
+			step_line(&mut app, id, 1);
+		}
+		assert_eq!(shown(&app, id).map(|(path, _)| path).as_deref(), Some("a.txt"));
+		enter(&mut app);
+		assert_eq!(plugin_strings(&app, "heard"), ["late click a.txt"]);
+
+		// A note put before it does not take the cursor.
+		lua(
+			&mut app,
+			id,
+			r#"
+			local function note(id)
+				return {id = id, path = "a.txt", side = "new", to = 1, text = "Check this."}
+			end
+			assert(cx.git:annotate(pane, {notes = {note("first"), note("late")}}))
+		"#,
+		);
+		app.render();
+		enter(&mut app);
+		assert_eq!(plugin_strings(&app, "heard"), ["late click a.txt"; 2]);
+
+		// Without its note the cursor is back on the line.
+		lua(&mut app, id, "assert(cx.git:annotate(pane, {}))");
+		app.render();
+		assert_eq!(diff::target(&app, id).map(|l| l.start), Some(1));
 	}
 
 	#[test]

@@ -27,9 +27,10 @@
 //!
 //! A review (`git::review`) reads with a line cursor (`.kc`): one visual
 //! row of the open file's diff that ↓ / ↑ move ([`move_cursor`]) and a
-//! press puts under the pointer. A file it opens lands the cursor where the
-//! review asks ([`land`], [`Land`]) once its diff shows; the cursor stays on
-//! its row while the same file and side reload, and goes with them.
+//! press puts under the pointer, and Enter clicks the plugin's note it is on
+//! ([`enter`]). A file it opens lands the cursor where the review asks
+//! ([`land`], [`Land`]) once its diff shows; the cursor stays on its row
+//! while the same file and side reload, and goes with them.
 
 use std::{
 	collections::{BTreeMap, BTreeSet},
@@ -399,8 +400,9 @@ enum RowsAction {
 	PluginNote { shape: u64, note: usize },
 }
 
-/// Hands a click on block `id`'s plugin note `note` to its plugin, unless the
-/// rows were laid out again or the plugin dropped the note since.
+/// Hands a click (or Enter) on block `id`'s plugin note `note` to its
+/// plugin, unless the rows were laid out again or the plugin dropped the note
+/// since.
 fn plugin_note(app: &mut Tern, id: u64, shape: u64, note: usize) {
 	let Some(b) = surface(app, id)
 		.map(|d| &d.body)
@@ -423,6 +425,25 @@ fn plugin_note(app: &mut Tern, id: u64, shape: u64, note: usize) {
 	}
 	let (owner, key, path) = (Arc::clone(owner), Rc::clone(key), path.clone());
 	crate::plugins::notes::git_event(app, id, &owner, &key, &path);
+}
+
+/// Enter on block `id`'s rows: a click on the plugin's note the line cursor
+/// is on. Rows a rendered Markdown diff hides take none.
+pub(super) fn enter(app: &mut Tern, id: u64) {
+	if super::rendered::shown(app, id) {
+		return;
+	}
+	let owner = owner(app, id);
+	let Some(b) = surface(app, id).map(|d| &d.body) else {
+		return;
+	};
+	let Some(cursor) = b.cursor.as_ref().filter(|c| Some(&c.owner) == owner.as_ref()) else {
+		return;
+	};
+	if let Some(&Vis::Note { note, .. }) = b.rows.layout.vis.get(cursor.vis) {
+		let shape = b.rows.shape;
+		plugin_note(app, id, shape, note);
+	}
 }
 
 fn note_menu(app: &mut Tern, id: u64, comment: u64, anchor: NodeId) {
@@ -1075,11 +1096,18 @@ fn rebuild(
 	let going = preserve_scroll
 		.then(|| RowAnchor::at_offset(&b.rows, ui.scroll_target(n.scroll)?[1]))
 		.flatten();
-	let cursor = (!content_changed
-		&& !split_changed
-		&& (b.annotations.plugins.is_some() || annotations.plugins.is_some()))
-	.then(|| RowAnchor::at(&b.rows, b.cursor.as_ref()?.vis))
-	.flatten();
+	let cursor = b.cursor.as_ref().map(|c| c.vis).filter(|_| {
+		!content_changed
+			&& !split_changed
+			&& (b.annotations.plugins.is_some() || annotations.plugins.is_some())
+	});
+	// On a note the cursor goes with the note, and once that is gone to the
+	// line it was under.
+	let cursor_note = cursor.and_then(|at| match *b.rows.layout.vis.get(at)? {
+		Vis::Note { note, line } => Some((b.notes.get(note)?.kind.key(), line)),
+		_ => None,
+	});
+	let cursor = cursor.and_then(|at| (0..=at).rev().find_map(|at| RowAnchor::at(&b.rows, at)));
 	b.rows.set_font(font);
 	b.width = width;
 	b.annotations = annotations;
@@ -1126,7 +1154,15 @@ fn rebuild(
 			.flat_map(|(source, notes)| notes.on(source, &doc.request.path));
 		place_notes(b, doc, comments, &plugins, width);
 	}
-	if let Some(at) = cursor.and_then(|anchor| anchor.locate(&b.rows))
+	let cursor_note = cursor_note.and_then(|(key, line)| {
+		let at = b.notes.iter().position(|n| n.kind.key() == key)?;
+		b.rows
+			.layout
+			.vis
+			.iter()
+			.rposition(|v| matches!(*v, Vis::Note { note, line: l } if note == at && l <= line))
+	});
+	if let Some(at) = cursor_note.or_else(|| cursor.and_then(|anchor| anchor.locate(&b.rows)))
 		&& let Some(cursor) = &mut b.cursor
 	{
 		cursor.vis = at;

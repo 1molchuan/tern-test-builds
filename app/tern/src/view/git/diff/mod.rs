@@ -49,7 +49,7 @@ use stencil_git::{
 };
 use stencil_i18n::tr;
 use stencil_math::Vec2;
-use stencil_ui::{Document, EventKind, NodeId, ScrollBehavior, ScrollPhase, ui};
+use stencil_ui::{Document, EventKind, Key, Modifiers, NodeId, ScrollBehavior, ScrollPhase, ui};
 
 pub use self::{
 	body::{
@@ -206,6 +206,12 @@ pub fn mount(app: &mut Tern, id: u64) {
 	ui.on(scroll, EventKind::PointerDown, move |doc, ev| body::press(doc, id, ev));
 	ui.on(scroll, EventKind::PointerMove, move |doc, ev| body::drag(doc, id, ev));
 	ui.on(scroll, EventKind::PointerUp, move |doc, ev| body::release(doc, id, ev));
+	ui.on(scroll, EventKind::KeyDown, move |doc, ev| {
+		// A focused button among the rows takes its own Enter.
+		if ev.target == ev.current && ev.key == Some(Key::Enter) && ev.mods == Modifiers::default() {
+			crate::view::defer(doc, move |app| body::enter(app, id));
+		}
+	});
 	ui.on(mini, EventKind::PointerDown, move |doc, ev| minimap::press(doc, id, mini, ev));
 	ui.on(mini, EventKind::PointerMove, move |doc, ev| minimap::drag(doc, id, mini, ev));
 	ui.on(mini, EventKind::PointerUp, move |doc, _| minimap::release(doc, id, mini));
