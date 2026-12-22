@@ -147,6 +147,7 @@ versions (`src/changelog.rs`).
 - Tern could crash while quitting on Linux
 - Updating Tern on macOS could list a second, older Tern in Open With and app pickers
 - Terminal apps using automatic themes could stay unreadable after switching between light and dark windows or closing the active window.
+- Remote hosts reached through the relay could become unreachable until `tern remote serve` was restarted
 
 ## 1.0.2
 
