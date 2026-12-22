@@ -13,6 +13,11 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Programs using the Python SDK now receive Ctrl, Alt and Shift key sequences sent as modifyOtherKeys sequences
+- Programs using the Python SDK no longer merge Alt+Escape into the next key, and no longer report cursor position replies as F3
+
 ## 1.0.2
 
 ### Breaking Changes
