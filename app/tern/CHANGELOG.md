@@ -58,6 +58,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Scrolling a pane is much smoother on phones and tablets with slower graphics, above all with anti-aliasing off
+- Images that programs such as ratatui apps draw over a colored background no longer come out blank
 
 ## 1.0.2
 
