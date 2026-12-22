@@ -82,6 +82,7 @@ versions (`src/changelog.rs`).
 #### Linux
 
 - Git marks in Files could stay out of date after edits in collapsed folders, staging or commits outside Tern
+- Git command lenses could show escaped filenames, link to the wrong file or mistake ` -> ` in a filename for a rename
 
 ## 1.0.2
 
