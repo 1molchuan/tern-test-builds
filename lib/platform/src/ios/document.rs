@@ -776,7 +776,7 @@ mod tests {
 			secret:      false,
 			field:       Some(TextField {
 				id: 7,
-				hosted: false,
+				live: false,
 				frame: DRect { x: 90.0, y: 40.0, w: 300.0, h: 60.0 }.as_rect(),
 				text: text.to_owned(),
 				selection,

@@ -350,7 +350,7 @@ impl Ime {
 						JValue::Int(offset(anchor)),
 						JValue::Int(offset(focus)),
 						JValue::Bool(report.autocorrect),
-						JValue::Bool(report.hosted),
+						JValue::Bool(report.live),
 					],
 				)?;
 			}

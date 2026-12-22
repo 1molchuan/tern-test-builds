@@ -22,8 +22,8 @@ pub struct Report {
 	pub field:       Option<Mirror>,
 	/// The field takes prose: the keyboard may suggest and autocorrect.
 	pub autocorrect: bool,
-	/// Whether the app owns the editor.
-	pub hosted:      bool,
+	/// Publish composing revisions as edits instead of preedit.
+	pub live:        bool,
 }
 
 /// A field's text with its selection in UTF-16 units, as Java strings
@@ -47,7 +47,7 @@ pub struct FieldSync {
 	/// The text and its `(anchor, focus)` byte selection.
 	field:       Option<(String, (usize, usize))>,
 	autocorrect: bool,
-	hosted:      bool,
+	live:        bool,
 	/// Something changed since the last [`FieldSync::report`].
 	dirty:       bool,
 }
@@ -83,9 +83,9 @@ impl FieldSync {
 			self.field = field.map(|field| (field.text.clone(), field.selection));
 			self.dirty = true;
 		}
-		let hosted = field.is_some_and(|field| field.hosted);
-		if self.autocorrect != autocorrect || self.hosted != hosted {
-			self.hosted = hosted;
+		let live = field.is_some_and(|field| field.live);
+		if self.autocorrect != autocorrect || self.live != live {
+			self.live = live;
 			self.autocorrect = autocorrect;
 			self.dirty = true;
 		}
@@ -121,7 +121,7 @@ impl FieldSync {
 				text:   text.clone(),
 			}),
 			autocorrect: self.autocorrect,
-			hosted:      self.hosted,
+			live:        self.live,
 		})
 	}
 }
@@ -168,6 +168,18 @@ mod tests {
 			(1, 4),
 			"mid-character floors, past the end clamps"
 		);
+	}
+
+	#[test]
+	fn composition_policy_changes_without_moving_the_caret() {
+		let mut sync = FieldSync::default();
+		let mut input = field("@src", (4, 4));
+		for live in [false, true, false] {
+			input.live = live;
+			sync.set_field(Some(&input), true);
+			assert_eq!(sync.report().map(|report| report.live), Some(live));
+			assert!(sync.report().is_none());
+		}
 	}
 
 	#[test]

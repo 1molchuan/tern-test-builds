@@ -122,7 +122,7 @@ versions (`src/changelog.rs`).
 
 #### iOS & Android
 
-- On Android, slash command suggestions appear as you type without needing to add a space and backspace
+- On Android, slash commands and `@`, `^` and `#` suggestions update as you type in the chat composer
 - Tapping the size stepper beside Settings › Appearance › Font or UI font no longer opens the font chooser
 - Turning a phone sideways while viewing an image, diagram or 3D model no longer blanks the picture and scrambles the viewer's bars
 

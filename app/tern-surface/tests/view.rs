@@ -6613,6 +6613,64 @@ fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 	assert!(!pane.view.accepts(&pane.app.ui, up));
 }
 
+#[test]
+fn prompt_completions_publish_composing_edits_only_at_a_trigger() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"role": "omp.editor"}},
+		]}],
+		["focus", "ed"],
+	]));
+	for (text, live) in [
+		("/", true),
+		("/review", true),
+		("/review draft", false),
+		("look at @src", true),
+		("é ^file", true),
+		("#issue", true),
+		("a@b", false),
+		("see /path", false),
+		("hello", false),
+	] {
+		pane.frame(json!([["set", "ed", {"text": text, "cursor": text.encode_utf16().count()}]]));
+		pane.sync();
+		let host = pane
+			.view
+			.host_text(&mut pane.app.ui, true)
+			.expect("published");
+		assert_eq!(host.live, live, "{text}");
+	}
+	for (text, marked, live) in [
+		("", "/rev", true),
+		("look at ", "@src", true),
+		("look at @", "src", true),
+		("mail", "@src", false),
+		("/review", " draft", false),
+		("/", "review draft", false),
+		("", "hello @src", false),
+	] {
+		pane.frame(json!([["set", "ed", {"text": text, "cursor": text.len()}]]));
+		pane.sync();
+		let preedit = stencil_ui::input::Preedit { text: marked.into(), cursor: None };
+		pane.view.compose(&mut pane.app.ui, Some(&preedit));
+		let host = pane
+			.view
+			.host_text(&mut pane.app.ui, true)
+			.expect("published");
+		assert_eq!(host.live, live, "{text}{marked}");
+		assert_eq!(host.text, text, "preedit stays out of the committed mirror");
+		pane.view.compose(&mut pane.app.ui, None);
+	}
+	pane.frame(json!([["set", "ed", {"role": "omp.editor.ask", "text": "@src", "cursor": 4}]]));
+	pane.sync();
+	let host = pane
+		.view
+		.host_text(&mut pane.app.ui, true)
+		.expect("published");
+	assert!(!host.live, "ordinary fields keep preedit");
+}
+
 /// Typing the program has yet to show: native edits and the host's text
 /// system work on the text it will hold, and its frames catch them up.
 #[test]
