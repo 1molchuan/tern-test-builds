@@ -34,9 +34,9 @@ name: Tern
 # Linux: macOS, Windows and Android
 # builds are cross-compiled, signed, notarized and packaged there.
 # Jobs run on Namespace runners, the Linux ones in the image of
-# tools/ci/namespace/Dockerfile (toolchains and SDKs), except the Linux smoke
-# legs, on GitHub's. Each build leg keeps target/ on a cache volume of its own,
-# which only runs on main commit: run this by hand on main to warm a release.
+# tools/ci/namespace/Dockerfile (toolchains and SDKs), except the Linux and
+# Windows smoke legs, on GitHub's. Each build leg keeps target/ on its own
+# cache volume. Run this by hand on main to warm the cache for a release.
 # Five legs build at a time, which leaves the CI gate room beside them.
 # The binaries ship stripped; each target's debug symbols (.dSYM, .debug,
 # .pdb, the unstripped libtern.so) are a -symbols archive beside its
@@ -431,7 +431,9 @@ jobs:
                - { leg: sway-gl, target: linux-x86_64, os: ubuntu-latest, display: sway, api: gl }
                - { leg: x11-vulkan, target: linux-x86_64, os: ubuntu-latest, display: x11, api: vulkan }
                - { leg: weston-vulkan-arm64, target: linux-arm64, os: ubuntu-22.04-arm, display: weston, api: vulkan }
-               - { leg: windows-warp, target: windows-x86_64, os: namespace-profile-windows-large, api: d3d11, gpu: cpu, adapter: 'Microsoft Basic Render Driver.*Direct3D 11' }
+               # WARP can render offscreen on Namespace, but DXGI needs a
+               # desktop session to create the packaged app's swapchain.
+               - { leg: windows-warp, target: windows-x86_64, os: windows-latest, api: d3d11, gpu: cpu, adapter: 'Microsoft Basic Render Driver.*Direct3D 11' }
                - { leg: macos-metal, target: macos-arm64, os: namespace-profile-macos-small, api: metal, adapter: '\(Metal[),]' }
       runs-on: ${{ matrix.os }}
       timeout-minutes: 12
