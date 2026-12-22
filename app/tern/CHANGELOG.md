@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Breaking Changes
+
+- Programs using the TypeScript SDK receive OSC 5522 packets as clipboard input instead of keys, so input handlers must handle or skip clipboard packets explicitly
+
 ## 1.0.2
 
 ### Breaking Changes

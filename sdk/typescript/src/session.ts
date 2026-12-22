@@ -91,10 +91,11 @@ export interface Capabilities {
    readonly hour12: boolean;
 }
 
-/** One thing read from the session: a key, or an event no handler took. */
+/** One thing read from the session: a key, an event no handler took, or an OSC 5522 clipboard packet. */
 export type SessionInput =
    | { readonly type: 'key'; readonly key: Key }
-   | { readonly type: 'event'; readonly event: TspEvent };
+   | { readonly type: 'event'; readonly event: TspEvent }
+   | { readonly type: 'clipboard'; readonly bytes: Uint8Array };
 
 const encoder = new TextEncoder();
 const DA1_QUERY = '\x1b[c';
@@ -319,7 +320,7 @@ export class Session implements AsyncIterable<SessionInput>, AsyncDisposable {
       return promise;
    }
 
-   /** The next key or unhandled event; `null` once the session is closed. */
+   /** The next key, unhandled event or clipboard packet; `null` once the session is closed. */
    next(): Promise<SessionInput | null> {
       const input = this.#queue.shift();
       if (input) return Promise.resolve(input);
@@ -334,7 +335,7 @@ export class Session implements AsyncIterable<SessionInput>, AsyncDisposable {
       return promise;
    }
 
-   /** Keys and unhandled events until the session closes. */
+   /** Keys, unhandled events and clipboard packets until the session closes. */
    async *[Symbol.asyncIterator](): AsyncGenerator<SessionInput, void, undefined> {
       for (;;) {
          const input = await this.next();
@@ -547,6 +548,10 @@ export class Session implements AsyncIterable<SessionInput>, AsyncDisposable {
             case 'event':
                this.#recordLine('in', 'e', {}, item.event.raw);
                this.#event(item.event);
+               break;
+            case 'clipboard':
+               for (const key of this.#keys.flush()) this.#deliver({ type: 'key', key });
+               this.#deliver({ type: 'clipboard', bytes: item.bytes });
                break;
          }
       }
