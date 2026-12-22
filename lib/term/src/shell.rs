@@ -134,8 +134,14 @@ const WSL_DIR: &str = "TERN_WSL_INTEGRATION";
 const WSL_FLAG: &str = "wsl";
 
 /// The variables WSL hands a shell from Windows (`WSLENV`): `u` only into
-/// WSL, `p` a path, translated. Absent ones are skipped.
+/// WSL, `p` a path, translated. Absent ones are skipped. The terminal's
+/// identity goes along, so programs in WSL detect Tern and its kitty graphics
+/// as they do in a native pane.
 const WSL_SHARED: &[&str] = &[
+	"COLORTERM/u",
+	"TERM_PROGRAM/u",
+	"TERM_PROGRAM_VERSION/u",
+	"KITTY_WINDOW_ID/u",
 	"KITTY_SHELL_INTEGRATION/u",
 	"TERN_WSL_INTEGRATION/up",
 	"TERN_PROMPT_COLUMNS/u",
@@ -1161,10 +1167,11 @@ mod tests {
 		assert_eq!(
 			shared,
 			concat!(
+				"COLORTERM/u:TERM_PROGRAM/u:TERM_PROGRAM_VERSION/u:KITTY_WINDOW_ID/u:",
 				"KITTY_SHELL_INTEGRATION/u:TERN_WSL_INTEGRATION/up:",
 				"TERN_PROMPT_COLUMNS/u:TERN_PROMPT_ENV/u:TERN_PROMPT_FILE/up",
 			),
-			"the flags and prompt variables go into WSL, the paths translated",
+			"the terminal's identity, flags and prompt variables go into WSL, the paths translated",
 		);
 		// wsl.exe's command line carries the script unchanged.
 		assert!(!WSL_START.contains(['"', '\\', '\n']), "{WSL_START}");
