@@ -19,7 +19,7 @@ use stencil_git::{
 use super::{Shared, app_id, borrow, lua_id, resolve_spec};
 use crate::{
 	plugins::pending,
-	reviews::Side,
+	reviews::{Lines, Side},
 	session::hosts,
 	view::{
 		Tern,
@@ -49,7 +49,8 @@ impl UserData for GitCx<'_> {
 						.into_owned(),
 				));
 			}
-			review_table(lua, shown).map(Some)
+			let lines = review::lines(&app, id, &shown);
+			review_table(lua, shown, lines).map(Some)
 		});
 		methods.add_method("repo", |lua, cx, target: Value| background(lua, cx, target, Read::Repo));
 		methods.add_method("status", |lua, cx, repo: Value| background(lua, cx, repo, Read::Status));
@@ -353,8 +354,8 @@ fn mutate(lua: &Lua, cx: &GitCx<'_>, target: Value, op: Op) -> mlua::Result<AnyU
 	})
 }
 
-/// What `cx.git:review` answers for `shown`.
-fn review_table(lua: &Lua, shown: Showing) -> mlua::Result<Table> {
+/// What `cx.git:review` answers for `shown` and its picked `lines`.
+fn review_table(lua: &Lua, shown: Showing, lines: Option<Lines>) -> mlua::Result<Table> {
 	let source = lua.create_table()?;
 	match shown.source {
 		None => {
@@ -380,7 +381,7 @@ fn review_table(lua: &Lua, shown: Showing) -> mlua::Result<Table> {
 	out.set("repo", shown.root.root.to_string_lossy())?;
 	out.set("source", source)?;
 	out.set("path", shown.path)?;
-	if let Some(lines) = shown.lines {
+	if let Some(lines) = lines {
 		let at = lua.create_table()?;
 		at.set("side", match lines.side {
 			Side::Old => "old",
@@ -391,7 +392,7 @@ fn review_table(lua: &Lua, shown: Showing) -> mlua::Result<Table> {
 		at.set("quote", lines.quote)?;
 		out.set("lines", at)?;
 	}
-	out.set("viewed", shown.viewed)?;
+	out.set("viewed", lua.create_sequence_from(shown.viewed.iter().map(String::as_str))?)?;
 	Ok(out)
 }
 

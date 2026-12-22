@@ -569,6 +569,8 @@ impl Reaction for Git {
 		let mut retained = sheet_roots(app, &mounted(app));
 		retained.extend(super::prefs::git::retained_root(app));
 		app.session.retain_repos(&retained);
+		#[cfg(native)]
+		crate::plugins::reviews_rendered(app);
 	}
 }
 

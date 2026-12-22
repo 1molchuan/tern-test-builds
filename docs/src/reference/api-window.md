@@ -1042,6 +1042,7 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `cwd` | `({pane, path}, cx)` |
 | `title` | `({pane, title}, cx)` |
 | `agent_state` | `({pane, old, new}, cx)`: an agent's state, as `cx.agents:list()` gives it (`working`, `waiting_input`, `idle`, `exited`), changed; `old` is `nil` for an agent new since the last look |
+| `review_changed` | `({pane}, cx)`: a review of a local repository opened, or shows another source, side or file, or other files marked reviewed; read it with `cx.git:review(ev.pane)` |
 | `agent_finished` | `({pane, result}, cx)`: an agent's turn ended (`result` is `done` or `failed` as it reported) or the agent did (`exited`, or `closed` with its block) |
 | `float_moved` | `({pane, tab, over, corner?, stashed?, docked?}, cx)`: the user let go of a float they dragged or threw; it snapped to `corner` of `over`, slid off the `stashed` edge, or docked on the `docked` side of `over` |
 | `split_resized` | `({tab, split, ratio}, cx)`: the user moved a split (dragged or double-clicked a divider, a resize chord, or Even out splits), one event per split that changed; `split` is the split's `id` in `cx.session:layout`, `ratio` its share now; `cx.layout` calls never fire it |
@@ -2219,6 +2220,9 @@ end
 | `path` | The open file, or `nil`, also while a source just switched to is still being read |
 | `lines` | The picked lines, else the cursor's line: `side` (`old` or `new`), `from`, `to`, and `quote`, the text of line `to`. `nil` when `path` is, when the open file shows no text diff, and in its history |
 | `viewed` | Paths marked reviewed in what is compared |
+
+The `review_changed` event tells when to read again: it fires when any of
+these but `lines` changed.
 
 ### Settings cx
 

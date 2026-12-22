@@ -17,7 +17,7 @@
 
 use std::{
 	cell::RefCell,
-	collections::{HashMap, VecDeque},
+	collections::{BTreeMap, HashMap, VecDeque},
 	hash::Hash,
 	path::PathBuf,
 	rc::{Rc, Weak},
@@ -42,7 +42,15 @@ use super::{
 	OpenRequest, PaneButton, PaneInput, PluginKeys, Segment, StatusSource, TabInput, WidgetDecl,
 	WinInput, cx, ops::lua_id,
 };
-use crate::{reviews, session::Toast, view::Tern};
+use crate::{
+	reviews,
+	session::Toast,
+	view::{
+		Tern,
+		git::review::{self, Watched},
+		services::Capability,
+	},
+};
 
 pub mod carly;
 mod mounts;
@@ -56,7 +64,7 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 26] = [
+const EVENTS: [&str; 27] = [
 	"window_start",
 	"locale",
 	"canvas_action",
@@ -67,6 +75,7 @@ const EVENTS: [&str; 26] = [
 	"editor_hover",
 	"budget",
 	"agent_state",
+	"review_changed",
 	"focus",
 	"pane_created",
 	"pane_closed",
@@ -99,6 +108,9 @@ pub struct Window {
 	chrome:   ChromeCache,
 	/// The `agent_state` polling.
 	agents:   AgentWatch,
+	/// What reviews last showed, while a plugin listens to
+	/// `review_changed`.
+	reviews:  Option<BTreeMap<u64, Watched>>,
 	/// What reaches outside the VMs: the wake, the watcher, Carly's queued
 	/// questions and the processes that outlive a reload.
 	host:     Host,
@@ -1268,7 +1280,9 @@ fn event_table(lua: &Lua, event: &Event) -> mlua::Result<Table> {
 			t.set("pane", lua_id(*pane))?;
 			t.set("tab", lua_id(*tab))?;
 		},
-		Event::PaneCreated { pane } | Event::PaneClosed { pane } => t.set("pane", lua_id(*pane))?,
+		Event::PaneCreated { pane } | Event::PaneClosed { pane } | Event::ReviewChanged { pane } => {
+			t.set("pane", lua_id(*pane))?;
+		},
 		Event::TabCreated { tab } | Event::TabClosed { tab } => t.set("tab", lua_id(*tab))?,
 		Event::CommandStarted { pane, line } => {
 			t.set("pane", lua_id(*pane))?;
@@ -1409,6 +1423,14 @@ fn process_exits(p: &WindowPlugin, app: &mut Tern) {
 	}
 }
 
+/// Whether a plugin has a `tern.on(name)` handler.
+fn listens(w: &Window, name: &str) -> bool {
+	w.registry
+		.plugins
+		.iter()
+		.any(|p| p.handlers.borrow().events.iter().any(|(e, _)| e == name))
+}
+
 /// How often agents' states are compared at most ([`agent_states`]).
 const AGENT_LOOK: Duration = Duration::from_millis(250);
 
@@ -1416,15 +1438,8 @@ const AGENT_LOOK: Duration = Duration::from_millis(250);
 /// (`cx.agents:list()`'s) changed since the last look, while a plugin
 /// listens; looks at most every [`AGENT_LOOK`].
 fn agent_states(app: &mut Tern, events: &mut Vec<Event>) {
-	let listens = app.plugins.registry.plugins.iter().any(|p| {
-		p.handlers
-			.borrow()
-			.events
-			.iter()
-			.any(|(e, _)| e == "agent_state")
-	});
 	let w = &mut app.plugins;
-	if !listens {
+	if !listens(w, "agent_state") {
 		w.agents.states = None;
 		w.agents.due = None;
 		return;
@@ -1456,6 +1471,48 @@ fn agent_states(app: &mut Tern, events: &mut Vec<Event>) {
 		events.extend(changed);
 	}
 	app.plugins.agents.states = Some(states);
+}
+
+/// Starts or stops comparing what reviews show, as plugins listen to
+/// `review_changed`; what they show at the start is no change. Runs as
+/// every call into the plugins ends ([`settle`]), so a new listener misses
+/// nothing after it.
+fn learn_reviews(app: &mut Tern) {
+	if !listens(&app.plugins, "review_changed") {
+		app.plugins.reviews = None;
+	} else if app.plugins.reviews.is_none() {
+		app.plugins.reviews = Some(review::watch(app, &BTreeMap::new()));
+	}
+}
+
+/// Queues a `review_changed` event for every review that shows something
+/// else than at the last render, while a plugin listens (`view::git`, once
+/// the reviews are synced).
+pub fn reviews_rendered(app: &mut Tern) {
+	let Some(before) = app.plugins.reviews.take() else {
+		return;
+	};
+	let now = review::watch(app, &before);
+	let mut news = false;
+	for (&pane, now) in &now {
+		if before
+			.get(&pane)
+			.is_some_and(|before| before.shown == now.shown)
+		{
+			continue;
+		}
+		news = true;
+		let event = Event::ReviewChanged { pane };
+		let events = &mut app.session.plugin.events;
+		if !events.contains(&event) {
+			events.push(event);
+		}
+	}
+	app.plugins.reviews = Some(now);
+	// A mark alone renders without waking the plugins.
+	if news {
+		app.service_wake(Capability::Plugins).wake();
+	}
 }
 
 /// Runs `f` with the runtime out of `app` (re-entered hook paths find no
@@ -1577,6 +1634,7 @@ fn settle(app: &mut Tern) {
 			.set_plugin_icons(app.plugins.contrib.program_icons.clone());
 	}
 	mounts::sync(app);
+	learn_reviews(app);
 }
 
 /// Puts sheet `name` (`src`) in place, last in the cascade the first time,
@@ -2850,6 +2908,23 @@ pub fn load_entry(app: &mut Tern, dir: &std::path::Path, id: &str, entry: &str) 
 		..Window::default()
 	};
 	app.plugins.rebuild();
+}
+
+/// The strings in global table `name` of `app`'s only window plugin.
+#[cfg(test)]
+pub fn plugin_strings(app: &Tern, name: &str) -> Vec<String> {
+	app.plugins.registry.plugins[0]
+		.vm
+		.lua()
+		.globals()
+		.get(name)
+		.expect("a table of strings")
+}
+
+/// Whether what reviews show is being compared.
+#[cfg(test)]
+pub const fn watches_reviews(app: &Tern) -> bool {
+	app.plugins.reviews.is_some()
 }
 
 #[cfg(test)]
