@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::{
 	Config, DecodedChunk, FrozenSurfaceArchive, FrozenSurfaceHeader, LiveQuery, ProgramFeatures,
 	Screen, ScrollBy, StandIn, Surface, SurfaceBlind, SurfaceEnv, SurfaceId, SurfaceState,
-	surface::{Document, EpochId, Kind},
+	surface::{Document, EpochId, Kind, Node},
 };
 
 /// `ESC _ tsp;<verb>[;<params>];<body> ESC \`.
@@ -455,6 +455,17 @@ fn agent_rows(doc: &Document) -> Vec<(String, EpochId)> {
 	out
 }
 
+/// The outermost `agent` nodes under `node`, by a walk of the whole tree.
+fn outermost_agents<'a>(doc: &'a Document, node: &'a Node, out: &mut Vec<&'a str>) {
+	if node.kind() == Kind::Agent {
+		out.push(node.id());
+		return;
+	}
+	for child in doc.children(node) {
+		outermost_agents(doc, child, out);
+	}
+}
+
 /// Whether `doc`'s agents epoch moved since `seen`, which then follows it.
 fn agents_moved(doc: &Document, seen: &mut EpochId) -> bool {
 	doc.check();
@@ -616,6 +627,14 @@ fn an_unmoved_agents_epoch_means_unchanged_agent_rows() {
 			if rng.below(6) == 0 {
 				drop(doc.evict_settled());
 			}
+			let mut outermost = Vec::new();
+			outermost_agents(&doc, doc.root(), &mut outermost);
+			let indexed: Vec<&str> = doc
+				.agents_in(doc.root())
+				.into_iter()
+				.map(Node::id)
+				.collect();
+			assert_eq!(indexed, outermost, "seed {seed}");
 			let now = agent_rows(&doc);
 			if agents_moved(&doc, &mut seen) {
 				moved += 1;

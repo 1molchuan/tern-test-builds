@@ -647,6 +647,8 @@ pub struct Document {
 	overlays:  HashSet<Arc<str>, foldhash::fast::RandomState>,
 	/// Model chips, independently of visibility and tree order.
 	models:    HashSet<Arc<str>, foldhash::fast::RandomState>,
+	/// Every `agent` node ([`Document::agents_in`]).
+	agent_ids: HashSet<Arc<str>, foldhash::fast::RandomState>,
 	/// Every card node by id (see the module docs).
 	cards:     Index,
 	/// The focused node.
@@ -708,6 +710,7 @@ impl Document {
 			nodes,
 			overlays: HashSet::default(),
 			models: HashSet::default(),
+			agent_ids: HashSet::default(),
 			cards: Index::default(),
 			focus: None,
 			unfocused: 0,
@@ -795,6 +798,35 @@ impl Document {
 				.find(|child| paths.contains(child.id()))?;
 		}
 		Some(node)
+	}
+
+	/// The outermost `agent` nodes at or under `node` of the program's tree,
+	/// in document order. Only branches leading to one are followed, so a
+	/// long transcript around them is never walked.
+	#[must_use]
+	pub fn agents_in<'a>(&'a self, node: &'a Node) -> Vec<&'a Node> {
+		let mut paths: HashSet<&str, foldhash::fast::RandomState> = HashSet::default();
+		for id in &self.agent_ids {
+			let mut at = &self.nodes[id];
+			while paths.insert(at.id()) {
+				let Some(parent) = &at.parent else { break };
+				at = &self.nodes[parent];
+			}
+		}
+		let mut out = Vec::new();
+		let mut stack = vec![node];
+		while let Some(node) = stack.pop() {
+			if node.kind == Kind::Agent {
+				out.push(node);
+				continue;
+			}
+			for child in node.children.iter().rev() {
+				if paths.contains(&**child) {
+					stack.push(&self.nodes[child]);
+				}
+			}
+		}
+		out
 	}
 
 	/// The node that owns the caret and IME, if any.
@@ -1101,10 +1133,12 @@ impl Document {
 			);
 			assert_eq!(self.overlays.contains(&node.id), node.blocking_overlay());
 			assert_eq!(self.models.contains(&node.id), part::model(node));
+			assert_eq!(self.agent_ids.contains(&node.id), node.kind == Kind::Agent);
 		});
 		assert_eq!(reached, self.nodes.len(), "every node is reachable from the root");
 		assert!(self.overlays.iter().all(|id| self.nodes.contains_key(id)));
 		assert!(self.models.iter().all(|id| self.nodes.contains_key(id)));
+		assert!(self.agent_ids.iter().all(|id| self.nodes.contains_key(id)));
 		let mut carded = 0;
 		for host in self.nodes.values() {
 			assert!(host.card.is_none() || host.props.contains_key(CARD), "{} card", host.id);
@@ -1521,6 +1555,7 @@ impl Document {
 			}
 			if node.kind == Kind::Agent {
 				self.agents = stamp;
+				self.agent_ids.insert(Arc::clone(&node.id));
 			}
 			self.nodes.insert(Arc::clone(&node.id), node);
 		}
@@ -1860,6 +1895,7 @@ impl Document {
 		}
 		if node.kind == Kind::Agent {
 			self.agents = self.next_stamp();
+			self.agent_ids.remove(id);
 		}
 		if self.focus.as_deref() == Some(id) {
 			self.focus = None;

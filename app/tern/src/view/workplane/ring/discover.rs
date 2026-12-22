@@ -66,23 +66,13 @@ pub(in crate::view) fn stamp(key: SurfaceId, doc: &Document) -> Stamp {
 pub(in crate::view) fn discover(doc: &Document) -> Vec<Found> {
 	let mut out: Vec<Found> = Vec::new();
 	let mut by_id = HashMap::<String, usize>::default();
-	if let Some(main) = doc.get("main") {
-		let mut stack = vec![main];
-		while let Some(node) = stack.pop() {
-			if node.kind() == Kind::Agent {
-				if let Some(found) = row(doc, node) {
-					if let Some(&i) = by_id.get(&found.id) {
-						out[i] = found;
-					} else {
-						by_id.insert(found.id.clone(), out.len());
-						out.push(found);
-					}
-				}
-				continue;
-			}
-			let at = stack.len();
-			stack.extend(doc.children(node));
-			stack[at..].reverse();
+	let rows = doc.get("main").map_or_default(|main| doc.agents_in(main));
+	for found in rows.into_iter().filter_map(|node| row(doc, node)) {
+		if let Some(&i) = by_id.get(&found.id) {
+			out[i] = found;
+		} else {
+			by_id.insert(found.id.clone(), out.len());
+			out.push(found);
 		}
 	}
 	for card in tray(doc).into_iter().flat_map(|t| doc.children(t)) {
