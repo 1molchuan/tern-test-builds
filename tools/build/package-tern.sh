@@ -11,9 +11,9 @@
 # Windows, linux-arm64 and musl targets, which are cross-compiled, x86_64
 # Linux for linux-x86_64, and x86_64 Linux or macOS for Android:
 #   macOS    clang and LLVM's ld64.lld link against the macOS SDK (pinned
-#            below); a host build of Tern packages the executable, and the
-#            menu bar icon's (tern-tray) as its helper app Tern Tray.app
-#            (`tern bundle --exe --helper`), rcodesign signs and notarizes, and
+#            below); the executable, and the menu bar icon's (tern-tray) as
+#            its helper app Tern Tray.app, go into the checked-in bundle
+#            (app/tern/assets/macos), rcodesign signs and notarizes, and
 #            libdmg-hfsplus's hfsplus and dmg (built from the pinned commit)
 #            with hfsprogs' mkfs.hfsplus write the disk image
 #   Windows  cargo-xwin, which fetches the MSVC CRT and Windows SDK and
@@ -438,23 +438,6 @@ linux-arm64 | linux-musl-*)
 	objcopy=objcopy
 	;;
 esac
-# A macOS bundle's Info.plist and icon come from this host's own Tern (`tern
-# bundle`), which runs once and needs no optimization. Built unoptimized, at
-# the lowest priority and in its own target directory (so neither build waits
-# on the other's lock), it fills the cores the shipped build leaves idle
-# while it compiles and links tern, instead of a second release build
-# after it. Both compiling tern at once can exhaust the host's memory:
-# the kernel then kills the bundler's compilers first (`choom`, which they
-# inherit), and the bundler builds again alone once the shipped build is done.
-if [[ $target == macos-* ]]; then
-	bundler_dir=$target_dir/bundler
-	bundler_build=(cargo build -p tern --bin tern --no-default-features --locked
-		--config profile.dev.opt-level=0 --config 'profile.dev.package."*".opt-level=0')
-	CARGO_TARGET_DIR=$bundler_dir choom -n 1000 -- nice -n 19 "${bundler_build[@]}" \
-		>"$stage/bundler.log" 2>&1 &
-	bundler=$!
-	trap 'kill "$bundler" 2>/dev/null || true; rm -rf "$stage"' EXIT
-fi
 # Release builds carry Luau's native code generator for plugins; dev builds
 # leave it out (`luau-jit`, app/tern/Cargo.toml). Every `ci` profile build
 # leaves out Tern's default features but the devtools (`devtools`): Send to
@@ -543,16 +526,17 @@ macos-*)
 		https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-ARCH-unknown-linux-musl.tar.gz \
 		dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002 \
 		4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f 1)/rcodesign
-	if ! wait "$bundler" && ! { grep -q SIGKILL "$stage/bundler.log" &&
-		CARGO_TARGET_DIR=$bundler_dir "${bundler_build[@]}" >"$stage/bundler.log" 2>&1; }; then
-		cat "$stage/bundler.log" >&2
-		echo "$0: building the host Tern that writes the bundle failed" >&2
-		exit 1
-	fi
-	tail -n 1 "$stage/bundler.log" >&2
-	"$bundler_dir/debug/tern" bundle --exe "$bin" --helper "$tray" \
-		--icns app/tern/assets/icon/tern.icns --out "$stage/bundle" --version "$version" >&2
-	app=$stage/bundle/Tern.app
+	# What `tern bundle` writes, checked in (`just tern-bundle`) and compared
+	# with it by app/tern/tests/bundle.rs: packaging builds no Tern for this host.
+	app=$stage/Tern.app
+	cp -R app/tern/assets/macos/Tern.app "$app"
+	helper="$app/Contents/Helpers/Tern Tray.app"
+	sed -i "s/@VERSION@/$version/g" "$app/Contents/Info.plist" "$helper/Contents/Info.plist"
+	install -D "$bin" "$app/Contents/MacOS/tern"
+	install -D "$tray" "$helper/Contents/MacOS/tern"
+	for bundle in "$app" "$helper"; do
+		install -D -m 644 app/tern/assets/icon/tern.icns "$bundle/Contents/Resources/tern.icns"
+	done
 	# Before signing: the bundle's seal covers them.
 	cp "${notices[@]}" "$app/Contents/Resources/"
 	archive=$out/$name.zip

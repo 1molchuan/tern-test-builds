@@ -3,9 +3,11 @@ name: CI
 # The gate every commit passes before Tern ships it: `just ci` (justfile) on
 # trusted runners. Runs on each push to main (PRs use pr.yml), and is
 # called by .github/workflows/tern.yml, whose publishing jobs (`publish`,
-# `testflight`) wait for it, so a release tag never ships a commit whose
-# formatting, lints or tests fail. Installed Terns update themselves to each
-# published build, so a broken one would reach every user.
+# `testflight-upload`) wait for it, so a release tag never ships a commit
+# whose formatting, lints or tests fail. Installed Terns update themselves to
+# each published build, so a broken one would reach every user. A release
+# pushes main and its tag together: the tag's call cancels main's run on that
+# commit (`concurrency`), so the gate runs once, inside the release's run.
 #
 # - `fmt`: `just fmt-check` and `bun run lint` (oxlint, oxfmt and the
 #   tools/css design linters) on their own runner, so a formatting or
@@ -47,12 +49,15 @@ name: CI
 # Clippy runs at the workspace's lint levels, as `just clippy` does: denied
 # lints and compile errors fail the gate, warnings do not.
 #
-# Except for `windows-test` (rust-cache), build caches work like tern.yml's:
-# jobs restore the newest target directory a main run saved and its source mtimes
-# (tools/build/cache-mtimes.py). On a miss, keep stencil-ci's pre-built
-# checkout and target together. Only main saves, and only with a new record
-# after a complete build. `just test` propagates nextest's exit 100 for a
-# failed test (not a failed build, 101): keep that build but fail the gate.
+# Except for `windows-test` (rust-cache), jobs restore the newest build cache
+# a main run saved and its source mtimes (tools/build/cache-mtimes.py). Each
+# caches only what it builds, never all of target/: stencil-ci's holds every
+# release leg's output. `linux` builds in target/debug, which stencil-ci
+# pre-builds, so a miss starts from that and the template's own mtimes; the
+# cross-compiling jobs build in target/gate, theirs alone. Only main saves,
+# and only with a new record after a complete build. `just test` propagates
+# nextest's exit 100 for a failed test (not a failed build, 101): keep that
+# build but fail the gate.
 on:
    push:
       branches: [main]
@@ -60,6 +65,12 @@ on:
 
 permissions:
    contents: read
+
+# One gate per commit. A called workflow sees its caller's ref: a release
+# tag's call cancels main's run, and a main run that starts later waits.
+concurrency:
+   group: ci-${{ github.sha }}
+   cancel-in-progress: ${{ startsWith(github.ref, 'refs/tags/') }}
 
 defaults:
    run:
@@ -154,8 +165,10 @@ jobs:
            id: cache
            uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
            with:
-              path: |
-                 target
+              path: &linux-cache |
+                 target/debug
+                 target/.rustc_info.json
+                 target/source-tree.json
                  ~/.cargo/registry/index
                  ~/.cargo/registry/cache
                  ~/.cargo/git/db
@@ -194,20 +207,20 @@ jobs:
                  exit "$status"
               }
 
+         # The incremental state is stencil-ci's own `cargo check`'s: this
+         # job builds without (CARGO_INCREMENTAL).
          - name: Record the cache's source tree
            id: record
            if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (success() || steps.test.outputs.status == '100') }}
-           run: tools/build/cache-mtimes.py record
+           run: |
+              rm -rf target/debug/incremental
+              tools/build/cache-mtimes.py record
 
          - name: Save the build cache
            if: ${{ !cancelled() && steps.record.outcome == 'success' && hashFiles('target/.rustc_info.json') != '' }}
            uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
            with:
-              path: |
-                 target
-                 ~/.cargo/registry/index
-                 ~/.cargo/registry/cache
-                 ~/.cargo/git/db
+              path: *linux-cache
               key: ci-linux-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
    macos-clippy:
@@ -237,8 +250,9 @@ jobs:
            id: cache
            uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
            with:
-              path: |
-                 target
+              path: &gate-cache |
+                 target/gate
+                 target/source-tree.json
                  ~/.cargo/registry/index
                  ~/.cargo/registry/cache
                  ~/.cargo/git/db
@@ -253,6 +267,8 @@ jobs:
 
          # The SDK is stencil-ci's $TERN_MACOS_SDK (package-tern.sh's pin).
          - name: Clippy for aarch64-apple-darwin
+           env: &gate-target
+              CARGO_TARGET_DIR: ${{ github.workspace }}/target/gate
            run: just check-macos
 
          - name: Record the cache's source tree
@@ -261,14 +277,10 @@ jobs:
            run: tools/build/cache-mtimes.py record
 
          - name: Save the build cache
-           if: steps.record.outcome == 'success' && hashFiles('target/.rustc_info.json') != ''
+           if: steps.record.outcome == 'success' && hashFiles('target/gate/.rustc_info.json') != ''
            uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
            with:
-              path: |
-                 target
-                 ~/.cargo/registry/index
-                 ~/.cargo/registry/cache
-                 ~/.cargo/git/db
+              path: *gate-cache
               key: ci-macos-clippy-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
    macos-test-build:
@@ -299,11 +311,7 @@ jobs:
            id: cache
            uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
            with:
-              path: |
-                 target
-                 ~/.cargo/registry/index
-                 ~/.cargo/registry/cache
-                 ~/.cargo/git/db
+              path: *gate-cache
               key: ci-macos-test-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
               restore-keys: |
                  ci-macos-test-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
@@ -321,6 +329,7 @@ jobs:
               sudo mkdir -p "$workspace"
               sudo mount --bind "$GITHUB_WORKSPACE" "$workspace"
               cd "$workspace"
+              export CARGO_TARGET_DIR=$workspace/target/gate
               just archive-macos-tests "$RUNNER_TEMP/macos-tests.tar.zst"
 
          - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -337,14 +346,10 @@ jobs:
            run: tools/build/cache-mtimes.py record
 
          - name: Save the build cache
-           if: steps.record.outcome == 'success' && hashFiles('target/.rustc_info.json') != ''
+           if: steps.record.outcome == 'success' && hashFiles('target/gate/.rustc_info.json') != ''
            uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
            with:
-              path: |
-                 target
-                 ~/.cargo/registry/index
-                 ~/.cargo/registry/cache
-                 ~/.cargo/git/db
+              path: *gate-cache
               key: ci-macos-test-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
    macos-test:
@@ -433,11 +438,7 @@ jobs:
            id: cache
            uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
            with:
-              path: |
-                 target
-                 ~/.cargo/registry/index
-                 ~/.cargo/registry/cache
-                 ~/.cargo/git/db
+              path: *gate-cache
               key: ci-windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
               restore-keys: |
                  ci-windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
@@ -452,6 +453,7 @@ jobs:
          # keeps package-tern.sh's pinned cargo-xwin under target/cross and
          # its sysroot in ~/.cache/cargo-xwin.
          - name: Clippy for x86_64-pc-windows-msvc
+           env: *gate-target
            run: |
               xwin=$(printf '%s\n' "$PWD"/target/cross/cargo-xwin-* | sort -V | tail -n 1)
               if [[ ! -x $xwin/cargo-xwin ]]; then
@@ -466,12 +468,8 @@ jobs:
            run: tools/build/cache-mtimes.py record
 
          - name: Save the build cache
-           if: steps.record.outcome == 'success' && hashFiles('target/.rustc_info.json') != ''
+           if: steps.record.outcome == 'success' && hashFiles('target/gate/.rustc_info.json') != ''
            uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
            with:
-              path: |
-                 target
-                 ~/.cargo/registry/index
-                 ~/.cargo/registry/cache
-                 ~/.cargo/git/db
+              path: *gate-cache
               key: ci-windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
