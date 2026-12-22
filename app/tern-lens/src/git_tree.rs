@@ -335,7 +335,7 @@ fn conflict(word: &str) -> Option<(&'static str, &'static str)> {
 }
 
 /// A path as git prints it, surrounding quotes removed.
-fn unquote(p: &str) -> String {
+pub(crate) fn unquote(p: &str) -> String {
 	match quoted_path(p) {
 		Some((path, "")) => path,
 		_ => p.strip_circumfix('"', '"').unwrap_or(p).to_owned(),
@@ -343,7 +343,7 @@ fn unquote(p: &str) -> String {
 }
 
 /// `old -> new` into `(new, Some(old))`, a plain path into `(path, None)`.
-fn renamed(p: &str, separator: &str) -> (String, Option<String>) {
+pub(crate) fn renamed(p: &str, separator: &str) -> (String, Option<String>) {
 	let path = |s: &str| unquote(if separator == " " { s.trim() } else { s });
 	if let Some((from, rest)) = quoted_path(p) {
 		return match rest.strip_prefix(separator) {
