@@ -131,6 +131,9 @@ versions (`src/changelog.rs`).
 
 - Clicking a "Worked for …" line right under your message could hit the message's Edit button and rewind the chat
 - Buttons in a widget's card respond to clicks in the Dock layout instead of dragging the window
+#### Linux
+
+- One program killed for running out of memory no longer closes every tab, on systemd 253 or later
 
 ## 1.0.2
 
