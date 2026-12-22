@@ -7989,6 +7989,7 @@ zh-Hant = "line 與 col 必須是從 1 開始的整數"
 en = "timeout: language server query timed out"
 zh-Hans = "timeout: 语言服务器查询超时"
 zh-Hant = "timeout：語言伺服器查詢超時"
+zh-Hant = "timeout: 語言伺服器查詢超時"
 
 [cli.plugins_cx_docs.line_is_one_based]
 en = "line is one-based"
