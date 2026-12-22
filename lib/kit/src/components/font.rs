@@ -172,29 +172,32 @@ struct PickerState {
 /// rows show, in order.
 struct Open {
 	/// The `.pop.font-pop`.
-	pop:        NodeId,
+	pop:             NodeId,
 	/// The list of families.
-	list:       ListboxHandle,
+	list:            ListboxHandle,
 	/// The specimen under it.
-	specimen:   NodeId,
+	specimen:        NodeId,
 	/// Every family, in the rows' order.
-	families:   Rc<[FamilyInfo]>,
+	families:        Rc<[FamilyInfo]>,
 	/// The installed fonts `families` lists
 	/// ([`FontSystem::installed_generation`]).
-	generation: u64,
+	generation:      u64,
+	/// Active locale revision when `families` was listed.
+	locale_revision: u64,
 	/// Which families the rows show.
-	which:      Show,
+	which:           Show,
 }
 
 impl Clone for Open {
 	fn clone(&self) -> Self {
 		Self {
-			pop:        self.pop,
-			list:       self.list,
-			specimen:   self.specimen,
-			families:   Rc::clone(&self.families),
-			generation: self.generation,
-			which:      self.which,
+			pop:             self.pop,
+			list:            self.list,
+			specimen:        self.specimen,
+			families:        Rc::clone(&self.families),
+			generation:      self.generation,
+			locale_revision: self.locale_revision,
+			which:           self.which,
 		}
 	}
 }
@@ -326,16 +329,21 @@ fn entry(text: &str, caret: usize, list: bool) -> (Range<usize>, &str) {
 }
 
 /// `families` in the order a picker lists them: a mono picker's
-/// fixed-pitch ones first, each run in the order given (by name).
+/// fixed-pitch ones first, and within each group families with a localized
+/// display name for the active locale before the rest.
 fn ordered(mut families: Vec<FamilyInfo>, kind: FontKind) -> Vec<FamilyInfo> {
-	if kind == FontKind::Mono {
-		families.sort_by_key(|family| !family.mono);
+	match kind {
+		FontKind::Text => families.sort_by_key(|family| family.display_name.is_none()),
+		FontKind::Mono => {
+			families.sort_by_key(|family| (!family.mono, family.display_name.is_none()));
+		},
 	}
 	families
 }
 
 /// `families` (in [`ordered`] order) as rows: a mono picker's grouped,
-/// the app's own marked built in, the one named `current` checked.
+/// localized names shown with their canonical English name as detail, the
+/// app's own marked built in, the one matching `current` checked.
 fn rows(families: &[FamilyInfo], kind: FontKind, current: &str) -> Vec<ListboxRow> {
 	let current = family_key(current);
 	let (mono, other, built_in) =
@@ -348,27 +356,50 @@ fn rows(families: &[FamilyInfo], kind: FontKind, current: &str) -> Vec<ListboxRo
 				FontKind::Mono => other.to_string(),
 				FontKind::Text => String::new(),
 			},
-			label: family.name.clone(),
+			label: family.display_name().to_owned(),
 			detail: if family.registered {
 				built_in.to_string()
+			} else if family.display_name.is_some() {
+				family.name.clone()
 			} else {
 				String::new()
 			},
-			selected: !current.is_empty() && family_key(&family.name) == current,
+			selected: family.matches_key(&current),
 			..ListboxRow::default()
 		})
 		.collect()
 }
 
-/// The rows matching `query` (a family's name, typed in part), in display
-/// order, with the characters matched: every row for an empty query or one
-/// naming a listed family (to choose another); else, group by group, names
-/// starting with it, then those with a word starting with it, then those
-/// containing it (spaces, `-`, `_` and case ignored), then those holding
-/// its letters in order, best first.
+/// Secondary canonical name on a localized font row, ignoring built-in labels.
+fn detail_alias<'a>(row: &'a ListboxRow, built_in_key: &str) -> Option<&'a str> {
+	(!row.detail.is_empty() && family_key(&row.detail) != built_in_key)
+		.then_some(row.detail.as_str())
+}
+
+/// Matches `text` against `query` / `needle` using the same tiering as
+/// [`rank`].
+fn match_text(text: &str, query: &str, needle: &[char]) -> Option<(u8, Match)> {
+	match contains(text, needle) {
+		Some((tier, hits)) => Some((tier, Match { score: 0.0, hits })),
+		None => fuzzy::fuzzy(query, text).map(|m| (3, m)),
+	}
+}
+
+/// The rows matching `query` (a family's display name or canonical alias,
+/// typed in part), in display order, with the characters matched: every row for
+/// an empty query or one naming a listed family (to choose another); else,
+/// group by group, names starting with it, then those with a word starting with
+/// it, then those containing it (spaces, `-`, `_` and case ignored), then
+/// those holding its letters in order, best first. Matches via the secondary
+/// canonical alias keep empty highlight indices so `label` is never mismarked.
 fn rank(query: &str, rows: &[ListboxRow]) -> Vec<(usize, Match)> {
 	let needle = family_key(query);
-	if needle.is_empty() || rows.iter().any(|row| family_key(&row.label) == needle) {
+	let built_in_key = family_key(&tr!("font.built_in"));
+	if needle.is_empty()
+		|| rows.iter().any(|row| {
+			family_key(&row.label) == needle
+				|| detail_alias(row, &built_in_key).is_some_and(|alias| family_key(alias) == needle)
+		}) {
 		return (0..rows.len()).map(|i| (i, Match::default())).collect();
 	}
 	let needle: Vec<char> = needle.chars().collect();
@@ -378,12 +409,15 @@ fn rank(query: &str, rows: &[ListboxRow]) -> Vec<(usize, Match)> {
 		if i > 0 && row.group != rows[i - 1].group {
 			group += 1;
 		}
-		let (tier, m) = match contains(&row.label, &needle) {
-			Some((tier, hits)) => (tier, Match { score: 0.0, hits }),
-			None => match fuzzy::fuzzy(query, &row.label) {
-				Some(m) => (3, m),
-				None => continue,
-			},
+		let label_match = match_text(&row.label, query, &needle);
+		let alias_match = detail_alias(row, &built_in_key)
+			.and_then(|alias| match_text(alias, query, &needle))
+			.map(|(tier, m)| (tier, Match { score: m.score, hits: Vec::new() }));
+		let (tier, m) = match (label_match, alias_match) {
+			(Some(l), Some(a)) if a.0 < l.0 || (a.0 == l.0 && a.0 == 3 && a.1.score > l.1.score) => a,
+			(Some(l), _) => l,
+			(None, Some(a)) => a,
+			(None, None) => continue,
 		};
 		found.push((group, tier, i, m));
 	}
@@ -504,7 +538,7 @@ fn show(doc: &mut Document, input: NodeId, which: Show) {
 	let current = open
 		.families
 		.iter()
-		.position(|family| !key.is_empty() && family_key(&family.name) == key);
+		.position(|family| family.matches_key(&key));
 	match (current, which) {
 		(Some(i), _) => {
 			open.list.select_source(doc, i, ListboxReveal::Nearest);
@@ -519,6 +553,7 @@ fn show(doc: &mut Document, input: NodeId, which: Show) {
 /// Builds `input`'s list (empty) under `anchor` and marks it open.
 fn mount_list(doc: &mut Document, input: NodeId, picker: FontPicker, anchor: NodeId) -> Open {
 	let generation = doc.fonts.installed_generation();
+	let locale_revision = stencil_i18n::revision();
 	let families: Rc<[FamilyInfo]> = ordered(doc.fonts.families(), picker.kind).into();
 	let body = doc.body();
 	let pop = doc.create(Tag::Div);
@@ -567,7 +602,7 @@ fn mount_list(doc: &mut Document, input: NodeId, picker: FontPicker, anchor: Nod
 		relist(doc, input, pop);
 		false
 	});
-	let open = Open { pop, list, specimen, families, generation, which: Show::All };
+	let open = Open { pop, list, specimen, families, generation, locale_revision, which: Show::All };
 	if let Some(s) = doc.state_mut::<PickerState>(input) {
 		s.open = Some(open.clone());
 	}
@@ -579,11 +614,12 @@ fn mount_list(doc: &mut Document, input: NodeId, picker: FontPicker, anchor: Nod
 /// newly installed family, whose listing lands frames later.
 fn relist(doc: &mut Document, input: NodeId, pop: NodeId) {
 	let generation = doc.fonts.installed_generation();
+	let locale_revision = stencil_i18n::revision();
 	let Some((kind, which)) = doc.state::<PickerState>(input).and_then(|s| {
-		let open = s
-			.open
-			.as_ref()
-			.filter(|open| open.pop == pop && open.generation != generation)?;
+		let open = s.open.as_ref().filter(|open| {
+			open.pop == pop
+				&& (open.generation != generation || open.locale_revision != locale_revision)
+		})?;
 		Some((s.picker.kind, open.which))
 	}) else {
 		return;
@@ -595,6 +631,7 @@ fn relist(doc: &mut Document, input: NodeId, pop: NodeId) {
 	{
 		open.families = families;
 		open.generation = generation;
+		open.locale_revision = locale_revision;
 	}
 	show(doc, input, which);
 }
@@ -981,7 +1018,23 @@ mod tests {
 	}
 
 	fn family(name: &str, mono: bool) -> FamilyInfo {
-		FamilyInfo { name: name.to_owned(), mono, symbol: false, registered: false }
+		FamilyInfo {
+			name: name.to_owned(),
+			display_name: None,
+			mono,
+			symbol: false,
+			registered: false,
+		}
+	}
+
+	fn localized_family(name: &str, display: &str, mono: bool) -> FamilyInfo {
+		FamilyInfo {
+			name: name.to_owned(),
+			display_name: Some(display.to_owned()),
+			mono,
+			symbol: false,
+			registered: false,
+		}
 	}
 
 	#[test]
@@ -1067,5 +1120,73 @@ mod tests {
 		press(&mut doc, Key::Escape);
 		assert!(!field.is_open(&doc));
 		assert_eq!(field.value(&doc), "Geist,");
+	}
+
+	#[test]
+	fn localized_families_sort_first_and_search_by_either_name() {
+		let list = vec![
+			family("Arial", false),
+			localized_family("Microsoft YaHei", "微软雅黑", false),
+			family("JetBrains Mono", true),
+			localized_family("Sarasa Mono SC", "更纱黑体", true),
+			FamilyInfo {
+				name:         "BuiltIn Mono".to_owned(),
+				display_name: None,
+				mono:         true,
+				symbol:       false,
+				registered:   true,
+			},
+		];
+
+		let text_order = ordered(list.clone(), FontKind::Text);
+		assert_eq!(
+			text_order
+				.iter()
+				.map(|f| f.display_name())
+				.collect::<Vec<_>>(),
+			["微软雅黑", "更纱黑体", "Arial", "JetBrains Mono", "BuiltIn Mono"]
+		);
+
+		let mono_order = ordered(list, FontKind::Mono);
+		assert_eq!(
+			mono_order
+				.iter()
+				.map(|f| f.display_name())
+				.collect::<Vec<_>>(),
+			["更纱黑体", "JetBrains Mono", "BuiltIn Mono", "微软雅黑", "Arial"]
+		);
+
+		let mono_rows = rows(&mono_order, FontKind::Mono, "微软雅黑");
+		assert!(mono_rows[3].selected, "localized name selects canonical family");
+		assert_eq!(mono_rows[3].detail, "Microsoft YaHei");
+
+		let zh_hits = rank("微软", &mono_rows);
+		assert_eq!(zh_hits.len(), 1);
+		assert_eq!(mono_rows[zh_hits[0].0].label, "微软雅黑");
+		assert!(!zh_hits[0].1.hits.is_empty(), "label match highlights label chars");
+
+		let en_hits = rank("yahei", &mono_rows);
+		assert_eq!(en_hits.len(), 1);
+		assert_eq!(mono_rows[en_hits[0].0].label, "微软雅黑");
+		assert!(en_hits[0].1.hits.is_empty(), "alias match must not highlight label indices");
+
+		assert_eq!(rank("Microsoft YaHei", &mono_rows).len(), mono_rows.len());
+		assert_eq!(rank("微软雅黑", &mono_rows).len(), mono_rows.len());
+
+		// Built-in badge detail must never match as a font name alias.
+		assert!(rank("built-in", &mono_rows).iter().all(|(i, _)| {
+			mono_rows[*i].label != "BuiltIn Mono"
+				|| mono_rows[*i].label.to_lowercase().contains("built")
+		}));
+		let built_in_label = stencil_i18n::tr!("font.built_in").into_owned();
+		let badge_only = vec![FamilyInfo {
+			name:         "Geist".to_owned(),
+			display_name: None,
+			mono:         false,
+			symbol:       false,
+			registered:   true,
+		}];
+		let badge_rows = rows(&badge_only, FontKind::Text, "");
+		assert!(rank(&built_in_label, &badge_rows).is_empty());
 	}
 }

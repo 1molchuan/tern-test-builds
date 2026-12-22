@@ -543,10 +543,11 @@ fn list_installed() -> Arc<[FamilyInfo]> {
 		.iter()
 		.filter(|(_, name)| !name.starts_with('.') && *name != "LastResort")
 		.map(|(key, name)| FamilyInfo {
-			name:       name.clone(),
-			mono:       mono.contains(key),
-			symbol:     symbolic.contains(key) && symbolic_face(name),
-			registered: false,
+			name:         name.clone(),
+			display_name: None,
+			mono:         mono.contains(key),
+			symbol:       symbolic.contains(key) && symbolic_face(name),
+			registered:   false,
 		})
 		.collect()
 }

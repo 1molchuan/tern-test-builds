@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Font pickers now show localized font names for Tern's active language, place matching fonts first, search both localized and English names, and Windows CJK font fallback follows Tern's language setting
+
 ## 1.0.2
 
 ### Breaking Changes

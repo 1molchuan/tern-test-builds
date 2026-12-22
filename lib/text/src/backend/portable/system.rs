@@ -14,7 +14,7 @@ use std::{
 	},
 };
 
-use fontdb::{Database, FaceInfo, ID, Source, Style};
+use fontdb::{Database, FaceInfo, ID, Language, Source, Style};
 use parking_lot::Mutex;
 use skrifa::{
 	FontRef, MetadataProvider,
@@ -30,7 +30,7 @@ use crate::{
 	fonts::{
 		Face, FaceData, FaceId, FaceStyle, FamilyInfo, FontSystem, Presentation, SYSTEM_MONO,
 		SYSTEM_UI, cjk_shared, emoji_presentation, family_key, has_color_tables, match_face,
-		symbolic, width_axis_range, width_percent,
+		pick_localized_name, symbolic, width_axis_range, width_percent,
 	},
 };
 
@@ -110,8 +110,54 @@ struct Index {
 	scan:     Vec<(ID, OnceLock<Coverage>)>,
 	/// Width ranges read on first use, shared across family/name aliases.
 	widths:   Mutex<HashMap<ID, (f32, f32)>>,
-	/// Every family once, as [`Index::families`] lists it on first use.
-	families: OnceLock<Vec<FamilyInfo>>,
+	/// Every family once with its localized names, as [`Index::families`] lists
+	/// it on first use.
+	families: OnceLock<Vec<IndexedFamily>>,
+}
+
+/// Family metadata indexed from font files before resolving a locale-specific
+/// display name.
+struct IndexedFamily {
+	name:      String,
+	localized: Vec<(String, String)>,
+	mono:      bool,
+	symbol:    bool,
+}
+
+/// Maps non-English `fontdb::Language` entries to BCP 47 tags for localized
+/// family lookup.
+fn fontdb_language_tag(lang: Language) -> Option<&'static str> {
+	match lang {
+		Language::Unknown => None,
+		Language::Chinese_PeoplesRepublicOfChina => Some("zh-CN"),
+		Language::Chinese_Singapore => Some("zh-SG"),
+		Language::Chinese_Taiwan => Some("zh-TW"),
+		Language::Chinese_HongKongSAR => Some("zh-HK"),
+		Language::Chinese_MacaoSAR => Some("zh-MO"),
+		Language::Japanese_Japan => Some("ja-JP"),
+		Language::Korean_Korea => Some("ko-KR"),
+		_ => match lang.primary_language() {
+			"Arabic" => Some("ar"),
+			"French" => Some("fr"),
+			"German" => Some("de"),
+			"Italian" => Some("it"),
+			"Portuguese" => Some("pt"),
+			"Russian" => Some("ru"),
+			"Spanish" => Some("es"),
+			"Thai" => Some("th"),
+			"Turkish" => Some("tr"),
+			"Ukrainian" => Some("uk"),
+			"Vietnamese" => Some("vi"),
+			"Polish" => Some("pl"),
+			"Dutch" => Some("nl"),
+			"Hebrew" => Some("he"),
+			"Greek" => Some("el"),
+			"Hindi" => Some("hi"),
+			"Swedish" => Some("sv"),
+			"Indonesian" => Some("id"),
+			_ => None,
+		},
+	}
 }
 
 impl Index {
@@ -155,23 +201,51 @@ impl Index {
 		Self { db, names, scan, widths: Mutex::default(), families: OnceLock::new() }
 	}
 
-	/// Every family once (by [`family_key`] of its first name): fixed-pitch
-	/// when a face of it is, symbolic when its most regular face is.
-	fn families(&self) -> &[FamilyInfo] {
+	/// Every family once (by [`family_key`] of its English or first name):
+	/// fixed-pitch when a face of it is, symbolic when its most regular face is,
+	/// merging localized names across faces.
+	fn families(&self) -> &[IndexedFamily] {
 		self.families.get_or_init(|| {
 			let mut at: HashMap<String, usize> = HashMap::default();
-			let mut families: Vec<FamilyInfo> = Vec::new();
+			let mut families: Vec<IndexedFamily> = Vec::new();
 			for &(id, _) in &self.scan {
 				let Some(face) = self.db.face(id) else {
 					continue;
 				};
-				let Some((name, _)) = face.families.first() else {
+				let Some((name, _)) = face
+					.families
+					.iter()
+					.find(|(_, lang)| lang.primary_language() == "English")
+					.or_else(|| face.families.first())
+				else {
 					continue;
 				};
 				let key = family_key(name);
 				if let Some(&i) = at.get(&key) {
 					families[i].mono |= face.monospaced;
+					for (loc_name, lang) in &face.families {
+						if let Some(tag) = fontdb_language_tag(*lang)
+							&& !loc_name.trim().is_empty()
+							&& !families[i]
+								.localized
+								.iter()
+								.any(|(t, n)| t == tag && n == loc_name)
+						{
+							families[i]
+								.localized
+								.push((tag.to_owned(), loc_name.clone()));
+						}
+					}
 					continue;
+				}
+				let mut localized = Vec::new();
+				for (loc_name, lang) in &face.families {
+					if let Some(tag) = fontdb_language_tag(*lang)
+						&& !loc_name.trim().is_empty()
+						&& !localized.iter().any(|(t, n)| t == tag && n == loc_name)
+					{
+						localized.push((tag.to_owned(), loc_name.clone()));
+					}
 				}
 				let symbol = self
 					.db
@@ -180,11 +254,11 @@ impl Index {
 					})
 					.unwrap_or(false);
 				at.insert(key, families.len());
-				families.push(FamilyInfo {
+				families.push(IndexedFamily {
 					name: name.clone(),
+					localized,
 					mono: face.monospaced,
 					symbol,
-					registered: false,
 				});
 			}
 			families
@@ -392,9 +466,11 @@ impl Installed {
 	}
 }
 
-/// The installed families (the added directories' first), each once, with
-/// whether each is fixed-pitch.
+/// The installed families (the added directories' first), each once, with a
+/// localized display name for the active locale when available, and whether
+/// each is fixed-pitch.
 pub fn installed_families(fonts: &FontSystem) -> Arc<[FamilyInfo]> {
+	let locale = stencil_i18n::active_locale();
 	let mut seen = HashSet::default();
 	let registered = registered();
 	fonts
@@ -402,7 +478,20 @@ pub fn installed_families(fonts: &FontSystem) -> Arc<[FamilyInfo]> {
 		.indexes(registered.as_deref())
 		.flat_map(Index::families)
 		.filter(|family| seen.insert(family_key(&family.name)))
-		.cloned()
+		.map(|family| FamilyInfo {
+			name:         family.name.clone(),
+			display_name: pick_localized_name(
+				family
+					.localized
+					.iter()
+					.map(|(tag, name)| (tag.as_str(), name.as_str())),
+				&family.name,
+				&locale,
+			),
+			mono:         family.mono,
+			symbol:       family.symbol,
+			registered:   false,
+		})
 		.collect()
 }
 
