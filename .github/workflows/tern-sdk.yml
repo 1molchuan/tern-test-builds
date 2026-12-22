@@ -10,8 +10,8 @@ name: Tern SDK
 # and @stencil-hq/tern to npm. Each only where its registry lacks the
 # version, so re-running a run retries what failed.
 #
-# Run by hand on any ref it checks the versions and runs the suites a release
-# would, and publishes nothing.
+# Dispatch without a release run to test any ref without publishing. To
+# resume an interrupted release, dispatch on main with its Tern run ID.
 #
 # Credentials: crates.io, PyPI and npm trust this workflow by its file name
 # (Trusted Publishing) and take the job's OIDC token instead of a secret, npm
@@ -21,18 +21,17 @@ on:
       workflows: [Tern]
       types: [completed]
    workflow_dispatch:
+      inputs:
+         release_run:
+            description: Successful Tern release run ID (leave empty to test only)
+            type: string
+            required: false
 
 permissions:
    contents: read
 
-# The release's commit and tag; a hand run's own commit.
-env:
-   SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
-   TAG: ${{ github.event.workflow_run.head_branch }}
-
-# Serialize a release's runs without letting a hand run displace a queued one.
 concurrency:
-   group: tern-sdk-${{ github.event.workflow_run.head_branch || github.ref }}
+   group: tern-sdk-${{ github.event_name }}-${{ inputs.release_run || github.ref }}
    cancel-in-progress: false
 
 defaults:
@@ -40,13 +39,30 @@ defaults:
       shell: bash
 
 jobs:
-   check:
-      # Hand runs, and Tern runs that shipped a release: a `v<version>` tag's.
+   # crates.io accepts workflow_dispatch but not workflow_run. The completion
+   # event only schedules the release; it cannot publish or mint an ID token.
+   dispatch:
       if: >-
-         github.repository == 'stencil-hq/tern' && (github.event_name == 'workflow_dispatch' ||
-         (github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v')))
+         github.repository == 'stencil-hq/tern' && github.event_name == 'workflow_run' &&
+         github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v')
+      runs-on: ubuntu-24.04
+      permissions:
+         actions: write
+      steps:
+         - name: Dispatch the shipped SDK
+           env:
+              GH_TOKEN: ${{ github.token }}
+              RUN_ID: ${{ github.event.workflow_run.id }}
+           run: gh workflow run tern-sdk.yml --repo "$GITHUB_REPOSITORY" --ref main -f release_run="$RUN_ID"
+
+   check:
+      if: github.repository == 'stencil-hq/tern' && github.event_name == 'workflow_dispatch'
       runs-on: namespace-profile-tern-linux-large
+      permissions:
+         actions: read
+         contents: read
       outputs:
+         sha: ${{ steps.source.outputs.sha }}
          publish: ${{ steps.version.outputs.publish }}
          version: ${{ steps.version.outputs.version }}
          crate: ${{ steps.version.outputs.crate }}
@@ -54,10 +70,37 @@ jobs:
          npm: ${{ steps.version.outputs.npm }}
          go: ${{ steps.version.outputs.go }}
       steps:
-         - &checkout
-           uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+         - name: Select the tested commit or verify a shipped release
+           id: source
+           env:
+              GH_TOKEN: ${{ github.token }}
+              RUN_ID: ${{ inputs.release_run }}
+           run: |
+              if [[ -z $RUN_ID ]]; then
+                 echo "sha=$GITHUB_SHA" >>"$GITHUB_OUTPUT"
+                 exit 0
+              fi
+              [[ $GITHUB_REF == refs/heads/main && $RUN_ID =~ ^[0-9]+$ ]] ||
+                 { echo "::error::dispatch on main with a numeric Tern run ID"; exit 1; }
+              run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
+              jq -e --arg repo "$GITHUB_REPOSITORY" '
+                 .head_repository.full_name == $repo and .path == ".github/workflows/tern.yml" and
+                 .conclusion == "success" and (.event == "push" or .event == "workflow_dispatch")
+              ' <<<"$run" >/dev/null || { echo "::error::not a successful Tern run"; exit 1; }
+              tag=$(jq -r .head_branch <<<"$run")
+              sha=$(jq -r .head_sha <<<"$run")
+              [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] ||
+                 { echo "::error::not a release tag"; exit 1; }
+              # Compare resolves lightweight and annotated tags alike. A
+              # moved tag must not publish the prior build's SDK.
+              status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...tags/$tag?per_page=1" --jq .status)
+              [[ $status == identical ]] || { echo "::error::release tag moved"; exit 1; }
+              echo "sha=$sha" >>"$GITHUB_OUTPUT"
+              echo "tag=$tag" >>"$GITHUB_OUTPUT"
+
+         - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
            with:
-              ref: ${{ env.SHA }}
+              ref: ${{ steps.source.outputs.sha }}
               persist-credentials: false
 
          - name: Check the runner image
@@ -68,9 +111,11 @@ jobs:
          # when it may publish (a shipped release only).
          - name: Version
            id: version
+           env:
+              TAG: ${{ steps.source.outputs.tag }}
            run: |
               version=$(bun tools/build/sdk-version.ts)
-              if [[ $GITHUB_EVENT_NAME == workflow_run && $TAG != "v$version" ]]; then
+              if [[ -n $TAG && $TAG != "v$version" ]]; then
                  echo "::error::the SDK at $TAG is $version; tools/build/release.sh writes the tag's version into it"
                  exit 1
               fi
@@ -95,13 +140,13 @@ jobs:
               2) go=true ;;
               *) exit "$tagged" ;;
               esac
-              release=false
-              [[ "$crate$pypi$npm$go" == *true* ]] && release=true
-              test=$release publish=false
-              case $GITHUB_EVENT_NAME in
-              workflow_dispatch) test=true ;;
-              workflow_run) publish=$release ;;
-              esac
+              test=true publish=false
+              if [[ -n $TAG ]]; then
+                 test=false
+                 if [[ "$crate$pypi$npm$go" == *true* ]]; then
+                    test=true publish=true
+                 fi
+              fi
               echo "SDK $version: crates.io missing=$crate, PyPI missing=$pypi, npm missing=$npm, Go tag missing=$go"
               {
                  echo "version=$version"
@@ -138,7 +183,11 @@ jobs:
          contents: write
          id-token: write
       steps:
-         - *checkout
+         - &checkout
+           uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+           with:
+              ref: ${{ needs.check.outputs.sha }}
+              persist-credentials: false
 
          # A lightweight tag on the release commit, which the Go module proxy
          # resolves as github.com/stencil-hq/tern/sdk/go/tern@v<version>.
@@ -147,6 +196,7 @@ jobs:
            env:
               GH_TOKEN: ${{ github.token }}
               VERSION: ${{ needs.check.outputs.version }}
+              SHA: ${{ needs.check.outputs.sha }}
            run: |
               gh api "repos/$GITHUB_REPOSITORY/git/refs" \
                  -f "ref=refs/tags/sdk/go/tern/v$VERSION" -f "sha=$SHA" >/dev/null
