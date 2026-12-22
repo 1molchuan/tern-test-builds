@@ -129,6 +129,55 @@ versions (`src/changelog.rs`).
 - **Floating console**: omp's interactive commands open in a terminal over the chat, which stays readable behind it
 - **Recorded changes** shows every file's diff in one scroll, with the file list in a drawer; V marks a file reviewed and moves to the next
 - Inference pills show a thinking face and the tag's note, and also appear for tags in inline code
+- Picking another session while one was still loading could leave the wrong conversation on screen or send your next message to the session picked first
+- Antigravity chats showed messages to subagents, stopped subagents and MCP calls as raw tool names and arguments
+- Antigravity subagents showed as cancelled when the main agent closed them after they finished, and as done when a cancelled turn stopped them first
+- Antigravity chats started on the default model when agy's settings or `--model` named one the way older agy versions did, such as Gemini 4 Neon (XHigh)
+- A prompt given at launch, such as with `agy -i`, could run before the model, thinking level or mode chosen with it took effect
+- In plan review, the model chip's arrow wrapped under the model's name, and the arrow on Approve sat off center
+- Text, figures and code after an SVG stay visible when the agent leaves out the drawing's closing Markdown fence
+- Long provider names in the `/model` picker, such as MiniMax Token Plan (International), ran past the provider list into the models beside it instead of ending in an ellipsis
+- In the Last command card, Show output and Earlier in this pane could land partway through a long omp chat instead of at the command
+- ACP chats could stop answering when an agent or its tools tried to read from or configure the pane's terminal
+- Claude Code chats show how much of the 5-hour and weekly limits is used, instead of 5h N/A and 7d N/A until a limit is nearly reached
+- With Settings › Agents › Fold thinking on, every step of an omp thought could show twice once the agent went on to a tool call
+- Searching omp's settings left the first letter you typed highlighted throughout on/off settings instead of the whole search
+- In omp's settings, the warning icon on settings such as External thinking sat on its own line above the name instead of beside it
+
+#### Tabs
+
+- A disconnected host with a long name no longer pushes its Retry button out of the vertical tab list, where it covered and blurred a browser block beside the sidebar
+- In Float with side tabs, the toolbar could overlap the session name and spill over the terminal
+- With Float and Side tabs, typing and pointer movement no longer shift the terminal, and full screen no longer leaves an empty strip at the top
+- Switching to a tab with long agent chats stuttered, most of all when their agents were asleep
+
+#### Carly
+
+- Carly chat bubbles, Carly's avatar and pill glow, and the Fix it toast action lost their colors (making outgoing messages white-on-white in light mode)
+
+#### macOS
+
+- Existing terminals keep access to external drives when another device updates Tern on this Mac
+
+#### Windows
+
+- ACP agent chats (Antigravity, Claude, Codex, Copilot) now resume after Tern restarts or updates instead of dying or garbling the PowerShell pane they ran in
+- On Windows 10 PCs and virtual machines without a graphics card, gradient text had holes, gradient-filled boxes had square corners, and some borders filled their box
+- Carly said omp was not found when omp was installed only on your `PATH`, such as with Scoop's bun, and the omp Tern found ran without the rest of your `PATH`
+
+#### Linux
+
+- After its first launch, an update or a graphics driver update, Tern kept memory it no longer used until it restarted: tens of megabytes, or hundreds with OpenGL
+- Launching Tern from a launcher pinned to the GNOME dock no longer shows its window on a second Tern icon
+- On Wayland, Tern could reopen a large window with its right and bottom edges off-screen
+- Browser blocks on Linux played web audio and videos without sound
+
+#### iOS & Android
+
+- Tapping the size stepper beside Settings › Appearance › Font or UI font no longer opens the font chooser
+- Turning a phone sideways while viewing an image, diagram or 3D model no longer blanks the picture and scrambles the viewer's bars
+- On some Android phones, scrolling and animations no longer stay at 60 Hz with Settings › Advanced › Rendering › Frame rate set to Display or 120
+- A word no longer appears twice while the keyboard edits it in the chat composer
 
 #### Plugins
 

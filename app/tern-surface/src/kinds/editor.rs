@@ -1063,7 +1063,7 @@ impl Ed {
 	/// (on its prompt, ghost or placeholder) or before it is drawn.
 	fn byte_under(&self, ui: &Document, at: Vec2) -> Option<usize> {
 		let d = self.drawn.as_ref()?;
-		let runs = runs(ui, self.text?, d.text.len())?;
+		let runs = runs(ui, self.text?, d)?;
 		byte_at(ui, &runs, ui.text_position_at(at)?)
 	}
 
@@ -1452,6 +1452,14 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		return;
 	};
 	if ed.drawn.as_ref() != Some(&next) {
+		// Only preserve a hidden label's width while the source gutter is unchanged.
+		if next.preedit.is_some()
+			&& ed.gutter_pad.is_some()
+			&& ed.drawn.as_ref().is_some_and(|d| d.gutter != next.gutter)
+		{
+			ed.gutter_pad = None;
+			ui.style(flow).clear(P::PaddingLeft);
+		}
 		draw(ui, flow, caret, &next);
 		ed.drawn = Some(next);
 		ed.geom = None;
@@ -1702,7 +1710,7 @@ fn edit_plan(
 	let current = !ui.styles().dirty && !ui.layout().dirty && d.text == text;
 	let mut goal = ed.goal;
 	let mut drawn_at = |at, m| {
-		let runs = current.then(|| runs(ui, flow, d.text.len())).flatten();
+		let runs = current.then(|| runs(ui, flow, d)).flatten();
 		drawn(ui, flow, runs.as_deref(), text, at, m, &mut goal)
 	};
 	let sel = ed.sel_for(text, op, cursor, ui.now, &mut drawn_at);
@@ -2042,7 +2050,7 @@ fn text_runs(
 	cursor: usize,
 	typed: usize,
 ) -> Option<Vec<Run>> {
-	let mut runs = runs(ui, flow, d.text.len())?;
+	let mut runs = runs(ui, flow, d)?;
 	if typed == 0 {
 		return Some(runs);
 	}
@@ -2193,7 +2201,7 @@ pub fn misspelling_at(ui: &Document, m: &Mounted, id: &str, at: Vec2) -> Option<
 	}
 	let ed = m.get::<Ed>()?;
 	let (flow, d) = (ed.text?, ed.drawn.as_ref()?);
-	let runs = runs(ui, flow, d.text.len())?;
+	let runs = runs(ui, flow, d)?;
 	let off = byte_to_utf16(&d.text, byte_at(ui, &runs, ui.text_position_at(at)?)?);
 	let decor = ed
 		.decor
@@ -2456,7 +2464,7 @@ fn caret_under(st: &mut State, ui: &mut Document, id: &str, at: Vec2) {
 	let (Some(flow), Some(d), false) = (ed.text, &ed.drawn, ed.modal) else {
 		return;
 	};
-	let Some(runs) = runs(ui, flow, d.text.len()) else {
+	let Some(runs) = runs(ui, flow, d) else {
 		return;
 	};
 	let Some(b) = math_byte_at(ui, flow, &d.md_math, at)
@@ -2621,7 +2629,7 @@ fn pointer_up(st: &mut State, ui: &mut Document, ev: &Event, id: &str) {
 	};
 	let text = &d.text;
 	let now = ui.now;
-	let Some(runs) = runs(ui, flow, text.len()) else {
+	let Some(runs) = runs(ui, flow, d) else {
 		return;
 	};
 	let mut picked: Option<(usize, usize)> = None;
@@ -2673,9 +2681,8 @@ fn pointer_up(st: &mut State, ui: &mut Document, ev: &Event, id: &str) {
 }
 
 /// The text nodes drawing the editor's text (not its prompt, ghost or
-/// placeholder), in order; `None` when they do not add up to the text's
-/// `len` bytes (a run drawn as other characters).
-fn runs(ui: &Document, flow: NodeId, len: usize) -> Option<Vec<Run>> {
+/// placeholder), in source order; `None` if they cannot account for the source bytes.
+fn runs(ui: &Document, flow: NodeId, d: &Drawn) -> Option<Vec<Run>> {
 	const APART: [&str; 9] = [
 		"sf-ed-prompt",
 		"sf-ed-ghost",
@@ -2701,13 +2708,20 @@ fn runs(ui: &Document, flow: NodeId, len: usize) -> Option<Vec<Run>> {
 				at += t.len();
 			},
 			NodeKind::Element(_) => {
-				if !APART.iter().any(|c| ui.has_class(n, c)) {
+				// The caret separates the visible runs on either side of the replaced selection.
+				if d.preedit.is_some() && ui.has_class(n, "sf-caret") {
+					for piece in &d.pieces {
+						if let Piece::Text { selected: true, range, .. } = piece {
+							at += range.len();
+						}
+					}
+				} else if !APART.iter().any(|c| ui.has_class(n, c)) {
 					stack.extend(ui.children(n).iter().rev());
 				}
 			},
 		}
 	}
-	(at == len).then_some(out)
+	(at == d.text.len()).then_some(out)
 }
 
 /// The text byte at document position `pos`, when it is in one of `runs`.
@@ -3297,12 +3311,13 @@ fn draw(ui: &mut Document, flow: NodeId, caret: NodeId, d: &Drawn) {
 	let mut start = 0;
 	let mut gutter_pending = lined;
 	for piece in &d.pieces {
+		// A replacement starts on this line even when its hidden text precedes the caret.
+		if gutter_pending {
+			gutter_pending = false;
+			draw_gutter(ui, flow, d, line, start);
+		}
 		match piece {
 			Piece::Caret => {
-				if gutter_pending {
-					gutter_pending = false;
-					draw_gutter(ui, flow, d, line, start);
-				}
 				if !d.ahead.is_empty() {
 					let ahead = ui.create(Tag::Span);
 					ui.add_class(ahead, "sf-ed-ahead");
@@ -3340,6 +3355,12 @@ fn draw(ui: &mut Document, flow: NodeId, caret: NodeId, d: &Drawn) {
 					ui.add_class(ph, "sf-ed-ph");
 					text::append(ui, ph, &d.placeholder);
 					ui.append(flow, ph);
+				}
+			},
+			// The IME hides the selection, but decorations still index the source lines.
+			Piece::Text { selected: true, range, .. } if d.preedit.is_some() => {
+				if lined {
+					line += d.text[range.clone()].matches('\n').count();
 				}
 			},
 			Piece::Text { range, s, fx, selected } => {
@@ -3656,7 +3677,10 @@ fn preedit_caret(p: &Preedit) -> usize {
 pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let ed = m.state::<Ed>();
 	let mut moved = false;
-	if let Some(flow) = ed.text {
+	// A replacement can temporarily hide the widest source gutter label.
+	if let Some(flow) = ed.text
+		&& (ed.preedit.is_none() || ed.gutter_pad.is_none())
+	{
 		let width = cx
 			.ui
 			.children(flow)
@@ -3776,6 +3800,21 @@ struct Revealed {
 	revision: u64,
 }
 
+/// A replacement can wrap before the first surviving source glyph.
+fn line_pos(ui: &Document, flow: NodeId, d: &Drawn, runs: &[Run], start: usize) -> Option<TextPos> {
+	if d.preedit.is_some() && start < d.text.len() {
+		let i = runs.partition_point(|r| r.start + r.len <= start);
+		if runs.get(i).is_none_or(|r| start < r.start) {
+			let &marked = ui
+				.children(flow)
+				.iter()
+				.find(|&&n| ui.has_class(n, "sf-ed-preedit"))?;
+			return Some(TextPos::new(ui, *ui.children(marked).first()?, 0));
+		}
+	}
+	pos_of(ui, runs, start)
+}
+
 /// Aligns gutter entries with logical line starts, including wrapped lines.
 fn place_gutters(ui: &mut Document, ed: &Ed, zoom: f32) {
 	let (Some(flow), Some(d)) = (ed.text, ed.drawn.as_ref()) else {
@@ -3784,7 +3823,7 @@ fn place_gutters(ui: &mut Document, ed: &Ed, zoom: f32) {
 	if d.gutter.is_empty() {
 		return;
 	}
-	let Some(runs) = runs(ui, flow, d.text.len()) else {
+	let Some(runs) = runs(ui, flow, d) else {
 		return;
 	};
 	let origin = ui.rect_now(flow).raw();
@@ -3799,8 +3838,9 @@ fn place_gutters(ui: &mut Document, ed: &Ed, zoom: f32) {
 			.attr(gutter, "data-offset")
 			.and_then(|value| value.text())
 			.and_then(|offset| offset.parse::<usize>().ok());
-		let rect =
-			offset.and_then(|offset| pos_of(ui, &runs, offset).and_then(|pos| ui.caret_rect(pos)));
+		let rect = offset
+			.and_then(|start| line_pos(ui, flow, d, &runs, start))
+			.and_then(|pos| ui.caret_rect(pos));
 		let top = rect.map_or_default(|rect| (rect.y - origin.y) / (scale * zoom).max(f32::EPSILON));
 		if top != 0.0 || ui.node(gutter).inline.is_some() {
 			ui.style(gutter).set(P::Top, top);
@@ -3812,8 +3852,8 @@ fn place_gutters(ui: &mut Document, ed: &Ed, zoom: f32) {
 /// editor `ed`, when it is drawn. Needs layout.
 fn line_rect(ui: &Document, ed: &Ed, line: usize) -> Option<gfx::Rect> {
 	let (flow, d) = (ed.text?, ed.drawn.as_ref()?);
-	let runs = runs(ui, flow, d.text.len())?;
-	pos_of(ui, &runs, line_start_byte(&d.text, line)).and_then(|pos| ui.caret_rect(pos))
+	let runs = runs(ui, flow, d)?;
+	ui.caret_rect(line_pos(ui, flow, d, &runs, line_start_byte(&d.text, line))?)
 }
 
 /// The byte index where logical line `line` (0-based) starts in `text`;
