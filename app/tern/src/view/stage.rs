@@ -1347,9 +1347,11 @@ fn edge_bar(doc: &mut Document, ev: &mut Event) {
 /// the session keeps its size (while it has one), an open overview lays out
 /// for it ([`super::peek::stage_resized`]), the pile of parked panes
 /// follows ([`super::park::stage_resized`]), the settings window takes
-/// or gives up its column of pages ([`super::prefs::stage_resized`]) and
+/// or gives up its column of pages ([`super::prefs::stage_resized`]),
 /// the Files pane pushes the stage or floats over it as the window's width
-/// asks ([`super::files::stage_resized`]).
+/// asks ([`super::files::stage_resized`]) and the Agent Inspector takes the
+/// room beside the chat the stage now leaves it
+/// ([`super::inspector_dock::stage_resized`]).
 fn resized(app: &mut Tern, size: stencil_ui::gfx::Size) {
 	if size.w > 0.0 && size.h > 0.0 {
 		app.session.stage_size = size;
@@ -1358,6 +1360,19 @@ fn resized(app: &mut Tern, size: stencil_ui::gfx::Size) {
 	super::park::stage_resized(app, size);
 	super::prefs::stage_resized(app);
 	super::files::stage_resized(app);
+	super::inspector_dock::stage_resized(app, size);
+}
+
+/// The share of the stage's width (0–1) pane `id` is laid out at in the tab
+/// shown; `None` while it is not laid out there.
+pub(super) fn width_share(app: &Tern, id: u64) -> Option<f32> {
+	app.stage
+		.laid
+		.as_ref()?
+		.panes
+		.iter()
+		.find(|&&(pane, _)| pane == id)
+		.map(|&(_, r)| r.w)
 }
 
 /// The font settings [`sync_face`] applies: Font and its bold, italic and
@@ -2526,7 +2541,7 @@ fn sync(app: &mut Tern, change: Change) {
 					.map(|x| (x, 0.0))
 					.or(carried)
 					.unwrap_or((0.0, 0.0));
-				let to = -sign * (w + super::files::room(app));
+				let to = -sign * (w + super::files::room(app) + super::inspector_dock::room(app));
 				let slide = Slide { start: app.ui.now, from, to, v };
 				let cards = app
 					.session
@@ -3407,9 +3422,10 @@ fn travel(
 
 /// Starts the tab switch's [`Slide`] that [`sync`] set up: the tab leaving
 /// (the held panes and the Files pane, [`super::files::depart`]) and the
-/// tab shown travel together, clipped to the stage and the Files pane's
-/// room (the tab column stays clear); [`end_motion`] when it ends, and the
-/// Files pane lands ([`super::files::land`]).
+/// tab shown travel together, clipped to the stage, the Files pane's and
+/// the Agent Inspector's room (the tab column stays clear, the inspector
+/// stays in place over the panes passing under it); [`end_motion`] when it
+/// ends, and the Files pane lands ([`super::files::land`]).
 fn start_slide(app: &mut Tern) {
 	let Some(motion) = &app.stage.motion else {
 		return;
@@ -3488,7 +3504,7 @@ fn start_slide(app: &mut Tern) {
 	}
 	let clip = InsetRect {
 		top:    Length::ZERO,
-		right:  Length::ZERO,
+		right:  Length::Px(-super::inspector_dock::room(app)),
 		bottom: Length::ZERO,
 		left:   Length::Px(-super::files::room(app)),
 		radii:  InsetRect::SQUARE,
@@ -4603,7 +4619,10 @@ pub(super) fn overlay_holds_keys(app: &Tern) -> bool {
 /// Gives the focused pane's grid keyboard focus unless an overlay or
 /// another text field holds it.
 pub fn focus_grid(app: &mut Tern) {
-	if overlay_holds_keys(app) || super::files::has_focus(app) {
+	if overlay_holds_keys(app)
+		|| super::files::has_focus(app)
+		|| super::inspector_dock::has_focus(app)
+	{
 		return;
 	}
 	// A touch client's keyboard is the user's to raise: its panes take

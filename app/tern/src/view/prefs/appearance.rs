@@ -670,6 +670,16 @@ fn programs(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		|s| s.agents_tray,
 		|s, v| s.agents_tray = v,
 	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.appearance.agent_inspector"),
+		&stencil_i18n::tr!("prefs.appearance.agent_inspector_hint"),
+		|s| s.agent_inspector,
+		|s, v| s.agent_inspector = v,
+	);
 	segmented(
 		doc,
 		prefs,

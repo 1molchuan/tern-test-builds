@@ -659,6 +659,10 @@ pub struct Document {
 	stamp:     u64,
 	/// Stamp of the last change anywhere (focus included).
 	version:   u64,
+	/// Stamp of the last change to an `agent` node's subtree or to where
+	/// `agent` nodes sit in the tree: one added, moved or removed, alone or
+	/// with what holds it ([`Document::agents_epoch`]).
+	agents:    u64,
 	/// Snapshot provenance boundary; not an identity or a cache key.
 	restored:  u64,
 	/// Nodes with `settled` set.
@@ -710,6 +714,7 @@ impl Document {
 			suspended: false,
 			stamp: 1,
 			version: 1,
+			agents: 1,
 			restored: 0,
 			settled: 0,
 			weight,
@@ -848,6 +853,16 @@ impl Document {
 	#[must_use]
 	pub const fn subtree_epoch(&self, node: &Node) -> EpochId {
 		EpochId::new(self.instance.0, node.subtree)
+	}
+
+	/// Cache key for every `agent` node of the program's tree with its
+	/// subtree, and for their membership and order: it moves when one is
+	/// added, removed or moved (with what holds it or alone), or anything at
+	/// or below one changes, and stays while the rest of the tree (a
+	/// transcript's text streaming in) changes.
+	#[must_use]
+	pub const fn agents_epoch(&self) -> EpochId {
+		EpochId::new(self.instance.0, self.agents)
 	}
 
 	/// Whether this node's current state came from a restored snapshot,
@@ -1079,6 +1094,11 @@ impl Document {
 				assert_eq!(self.nodes[child].parent.as_deref(), Some(node.id()), "parent of {child}");
 			}
 			assert!(node.subtree >= node.version, "{} stamps", node.id);
+			assert!(
+				node.kind != Kind::Agent || self.agents >= node.subtree,
+				"{} agents stamp",
+				node.id
+			);
 			assert_eq!(self.overlays.contains(&node.id), node.blocking_overlay());
 			assert_eq!(self.models.contains(&node.id), part::model(node));
 		});
@@ -1499,6 +1519,9 @@ impl Document {
 			if part::model(&node) {
 				self.models.insert(Arc::clone(&node.id));
 			}
+			if node.kind == Kind::Agent {
+				self.agents = stamp;
+			}
 			self.nodes.insert(Arc::clone(&node.id), node);
 		}
 		for host in &hosts {
@@ -1550,6 +1573,7 @@ impl Document {
 				node = node.as_ref()
 			));
 		}
+		let agents = self.holds_agent(&node);
 		let old = self.nodes[&node].parent.clone().expect("not the root");
 		self.detach(&node, &old);
 		let index = self.insert_index(&target, before).expect("validated above");
@@ -1565,6 +1589,9 @@ impl Document {
 		self.touch(&old);
 		self.touch(&target);
 		self.touch(&node);
+		if agents {
+			self.agents = self.stamp;
+		}
 		Ok(())
 	}
 
@@ -1793,6 +1820,19 @@ impl Document {
 			.unwrap_or(0)
 	}
 
+	/// Whether `id` or a node below it is an `agent`.
+	fn holds_agent(&self, id: &str) -> bool {
+		let mut stack = vec![id];
+		while let Some(id) = stack.pop() {
+			let node = &self.nodes[id];
+			if node.kind == Kind::Agent {
+				return true;
+			}
+			stack.extend(node.children.iter().map(|c| &**c));
+		}
+		false
+	}
+
 	/// Takes `id` out of `parent`'s child list.
 	fn detach(&mut self, id: &str, parent: &str) {
 		if let Some(parent) = self.nodes.get_mut(parent)
@@ -1817,6 +1857,9 @@ impl Document {
 		}
 		if node.settled {
 			self.settled -= 1;
+		}
+		if node.kind == Kind::Agent {
+			self.agents = self.next_stamp();
 		}
 		if self.focus.as_deref() == Some(id) {
 			self.focus = None;
@@ -1849,7 +1892,8 @@ impl Document {
 		}
 	}
 
-	/// Stamps `id`'s version and the subtree stamp of it and its ancestors.
+	/// Stamps `id`'s version and the subtree stamp of it and its ancestors,
+	/// and the agents stamp when one of them is an `agent`.
 	fn touch(&mut self, id: &str) {
 		let stamp = self.next_stamp();
 		self.version = stamp;
@@ -1858,11 +1902,16 @@ impl Document {
 		};
 		node.version = stamp;
 		node.subtree = stamp;
+		let mut agent = node.kind == Kind::Agent;
 		let mut at = node.parent.clone();
 		while let Some(current) = at.take() {
 			let node = self.nodes.get_mut(&current).expect("an indexed ancestor");
 			node.subtree = stamp;
+			agent |= node.kind == Kind::Agent;
 			at.clone_from(&node.parent);
+		}
+		if agent {
+			self.agents = stamp;
 		}
 	}
 

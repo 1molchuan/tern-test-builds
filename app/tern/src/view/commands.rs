@@ -885,6 +885,14 @@ pub enum Command {
 	/// Show or hide the Files pane.
 	#[key(label = "core.commands.files", icon = Icon::Files)]
 	Files,
+	/// Show or hide the Agent Inspector beside omp's chat
+	/// ([`super::inspector_dock`]).
+	#[key(
+		label = "core.commands.agent_inspector",
+		icon = Icon::DockRight,
+		keywords = "core.command_keywords.agent_inspector",
+	)]
+	AgentInspector,
 	/// Focus the Files pane (showing it), or back to the focused block.
 	#[key(label = "core.commands.focus_files", icon = Icon::Files)]
 	FocusFiles,
@@ -1916,6 +1924,7 @@ impl Command {
 			Self::KeepQuick => false,
 			// A column to hide: tabs down the side.
 			Self::Sidebar => vtabs::vertical(app),
+			Self::AgentInspector => super::inspector_dock::supported(app),
 			// The focused pane shows a chat with a prompt.
 			Self::ReplyStart => app
 				.session
@@ -2646,6 +2655,11 @@ impl Command {
 			Self::Files => {
 				palette::close(app);
 				super::files::toggle(app);
+				return;
+			},
+			Self::AgentInspector => {
+				palette::close(app);
+				super::inspector_dock::toggle(app);
 				return;
 			},
 			Self::FocusFiles => {

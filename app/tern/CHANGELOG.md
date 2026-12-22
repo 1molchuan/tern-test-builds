@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### omp & agent chats
+
+- **Agent Inspector**: a column beside omp's chat lists its subagents with their model, effort and current step; search them, then open, message, retry or stop one (Settings › Appearance › Agent Inspector)
+
 ## 1.0.2
 
 ### Breaking Changes

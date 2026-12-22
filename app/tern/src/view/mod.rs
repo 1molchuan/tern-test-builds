@@ -111,6 +111,8 @@ pub mod hangs;
 pub mod hosts;
 pub mod hud;
 pub mod inbox;
+mod inspector;
+pub mod inspector_dock;
 pub(crate) mod keymap;
 pub(crate) mod keys;
 pub mod lightbox;
@@ -514,6 +516,8 @@ pub struct Tern {
 	pub prefs:                prefs::Prefs,
 	/// The Files pane (the file tree).
 	pub tree:                 files::TreeView,
+	/// The Agent Inspector's column beside the stage.
+	pub insp_dock:            inspector_dock::Dock,
 	/// The native menu bar ([`window::menu_bar`]).
 	pub bar:                  stencil_window::Menus,
 	/// Secure Keyboard Entry as the window last showed it.
@@ -896,6 +900,7 @@ impl Tern {
 			hosts: hosts::Hosts::default(),
 			prefs: prefs::Prefs::default(),
 			tree: files::TreeView::default(),
+			insp_dock: inspector_dock::Dock::default(),
 			bar: stencil_window::Menus::default(),
 			secure: secure::Secure::default(),
 			csd: stencil_kit::chrome::controls::WindowControls::default(),
@@ -1018,6 +1023,7 @@ impl Tern {
 		hosts::install(&mut app);
 		summon::install(&mut app);
 		stage::install(&mut app);
+		inspector_dock::install(&mut app);
 		secure::install(&mut app);
 		csd::install(&mut app);
 		tabbar::install(&mut app);

@@ -718,6 +718,7 @@ fn discrete(settings: &Settings) -> Settings {
 		adjust_cell_width: stencil_kit::cell::CellAdjust::NONE,
 		adjust_cell_height: stencil_kit::cell::CellAdjust::NONE,
 		prefs_width: 0,
+		inspector_width: 0,
 		park_pile: 0.0,
 		park_pile_size: 0.0,
 		git: git::discrete(&settings.git),

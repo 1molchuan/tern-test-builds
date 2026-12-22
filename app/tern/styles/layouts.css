@@ -1202,3 +1202,15 @@
 		}
 	}
 }
+
+/* the Agent Inspector's toggle among the tab bar's tools (view/inspector_dock.rs): offered while the focused pane is an
+   omp chat the column can stand beside (.offered), pressed while it is on */
+#tabbar .tn-insp-t {
+	&:not(.offered) {
+		display: none;
+	}
+	&[aria-pressed='true'] {
+		color: var(--accent-ink);
+		background: var(--accent-tint);
+	}
+}

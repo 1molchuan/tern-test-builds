@@ -888,6 +888,7 @@ pub fn titlebar_height(layout: Layout, zoom: f32) -> f64 {
 pub fn mount(app: &mut Tern) {
 	let body = app.ui.body();
 	let files = super::files::is_open(app);
+	let inspector = super::inspector_dock::toggle_label(app);
 	let ui = &mut app.ui;
 	// The strip paints into a retained fragment: a change in it records it
 	// alone, and the window's own scene stays a few references. The strip,
@@ -931,6 +932,9 @@ pub fn mount(app: &mut Tern) {
 					<button class="icon-btn tn-files-t" title={super::files::toggle_title(files)} aria-label={stencil_i18n::tr!("core.tabbar.files")}
 						aria-pressed={if files { "true" } else { "false" }}
 						on:click={|doc, _| super::defer(doc, |app| Command::Files.run(app))}><i:files/></button>
+					<button class="icon-btn tn-insp-t" title={inspector.as_ref()}
+						aria-label={inspector.as_ref()} aria-pressed="false"
+						on:click={|doc, _| super::defer(doc, |app| Command::AgentInspector.run(app))}><i:dock-right/></button>
 					<button class="icon-btn" title={Command::SplitRight.title()} aria-label={stencil_i18n::tr!("core.tabbar.split_right")}
 						on:click={|doc, _| super::defer(doc, |app| Command::SplitRight.run(app))}><i:split/></button>
 					<button class="icon-btn" title={Command::SplitDown.title()} aria-label={stencil_i18n::tr!("core.tabbar.split_down")}
