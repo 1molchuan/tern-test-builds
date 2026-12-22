@@ -6,8 +6,8 @@ name: CI
 # `testflight-upload`) wait for it, so a release tag never ships a commit
 # whose formatting, lints or tests fail. Installed Terns update themselves to
 # each published build, so a broken one would reach every user. A release
-# pushes main and its tag together: the tag's call cancels main's run on that
-# commit (`concurrency`), so the gate runs once, inside the release's run.
+# pushes main and its tag together: main's run then skips its jobs (`tagged`),
+# so the gate runs once, inside the release's run.
 #
 # - `fmt`: `just fmt-check` and `bun run lint` (oxlint, oxfmt and the
 #   tools/css design linters) on their own runner, so a formatting or
@@ -28,9 +28,9 @@ name: CI
 # - `windows-test`: renderer and FXC tests on Direct3D 11's software
 #   rasterizer (WARP), on main pushes and release tags.
 #
-# Every job runs on Namespace runners. The Linux ones boot the image of
-# tools/ci/namespace/Dockerfile, which holds the toolchains, SDKs, mold and
-# Mesa.
+# Every job but `tagged` runs on Namespace runners. The Linux ones boot the
+# image of tools/ci/namespace/Dockerfile, which holds the toolchains, SDKs,
+# mold and Mesa.
 #
 # `linux` links with mold: the compilers run the `ld` in $COMPILER_PATH ahead
 # of the system's. Unlike linker rustflags, $COMPILER_PATH leaves the cached
@@ -60,8 +60,9 @@ on:
 permissions:
    contents: read
 
-# One gate per commit. A called workflow sees its caller's ref: a release
-# tag's call cancels main's run, and a main run that starts later waits.
+# One gate per commit. A called workflow sees its caller's ref: the call of a
+# tag pushed after main's run started cancels that run, and a main run that
+# starts later waits.
 concurrency:
    group: ci-${{ github.sha }}
    cancel-in-progress: ${{ startsWith(github.ref, 'refs/tags/') }}
@@ -79,20 +80,53 @@ env:
    NEXTEST_PROFILE: ci
 
 jobs:
-   # workflow_call inherits the caller's event. Never dispatch a PR caller
-   # (or a fork's own pushes) to the private runner fleet.
-   fmt:
-      name: Formatting
-      if: &trusted >-
-         github.repository == 'stencil-hq/tern' &&
-         (github.event_name == 'workflow_dispatch' ||
-         (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))))
-      runs-on: namespace-profile-tern-linux-large;overrides.cache-tag=tern-fmt
+   # Whether this is main's run on a commit whose release runs the gate:
+   # skipped jobs leave the commit green, while jobs the release cancelled
+   # would show it as failed. A release that skips the gate (`CI: skip` in
+   # its tag) leaves it to main's run. On GitHub's runner, which starts
+   # before the release gets to its call.
+   tagged:
+      name: Release tag
+      if: github.repository == 'stencil-hq/tern'
+      runs-on: ubuntu-24.04
+      outputs:
+         release: ${{ steps.tag.outputs.release }}
       steps:
          - &checkout
            uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
            with:
               persist-credentials: false
+
+         - id: tag
+           run: |
+              release=false
+              if [[ $GITHUB_REF == refs/heads/main ]]; then
+                 # An annotated tag lists its commit on a second line, `<tag>^{}`.
+                 tag=$(git ls-remote --tags origin 'v[0-9]*' |
+                    awk -v commit="$GITHUB_SHA" '$1 == commit { tag = $2 } END { sub(/\^\{\}$/, "", tag); print tag }')
+                 if [[ -n $tag ]]; then
+                    release=true
+                    git fetch --quiet --depth=1 origin "+$tag:$tag"
+                    if [[ $(git cat-file -t "$tag") == tag ]] && grep -qx 'CI: skip' <<<"$(git cat-file tag "$tag")"; then
+                       release=false
+                    fi
+                 fi
+              fi
+              echo "release=$release" >>"$GITHUB_OUTPUT"
+
+   # workflow_call inherits the caller's event. Never dispatch a PR caller
+   # (or a fork's own pushes) to the private runner fleet.
+   fmt:
+      name: Formatting
+      needs: tagged
+      if: &trusted >-
+         github.repository == 'stencil-hq/tern' &&
+         needs.tagged.outputs.release != 'true' &&
+         (github.event_name == 'workflow_dispatch' ||
+         (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))))
+      runs-on: namespace-profile-tern-linux-large;overrides.cache-tag=tern-fmt
+      steps:
+         - *checkout
 
          - &image
            name: Check the runner image
@@ -108,6 +142,7 @@ jobs:
 
    linux:
       name: Linux (clippy, tests)
+      needs: tagged
       if: *trusted
       # tern's library and its unit-test crate take ~6 GB of rustc each, more
       # on -Zthreads=8 (see Cargo.toml), beside the rest of the test build: the
@@ -159,6 +194,7 @@ jobs:
 
    macos-clippy:
       name: macOS (clippy)
+      needs: tagged
       if: *trusted
       runs-on: namespace-profile-tern-linux-large;overrides.cache-tag=tern-macos-clippy
       env:
@@ -184,6 +220,7 @@ jobs:
 
    macos-test-build:
       name: macOS (build tests)
+      needs: tagged
       if: *trusted
       # rustc needs the memory, as in `linux`.
       runs-on: namespace-profile-tern-linux-xlarge;overrides.cache-tag=tern-macos-test
@@ -225,8 +262,8 @@ jobs:
 
    macos-test:
       name: macOS (tests)
+      needs: [tagged, macos-test-build]
       if: *trusted
-      needs: macos-test-build
       runs-on: namespace-profile-macos-large
       steps:
          - *checkout
@@ -258,6 +295,7 @@ jobs:
 
    windows-test:
       name: Windows (D3D11 WARP tests)
+      needs: tagged
       if: *trusted
       runs-on: namespace-profile-windows-large
       steps:
@@ -287,6 +325,7 @@ jobs:
 
    windows:
       name: Windows (clippy)
+      needs: tagged
       if: *trusted
       runs-on: namespace-profile-tern-linux-large;overrides.cache-tag=tern-windows-clippy
       steps:

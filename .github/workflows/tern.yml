@@ -156,8 +156,8 @@ jobs:
               } >>"$GITHUB_OUTPUT"
 
    # The CI gate for this commit: `publish` and `testflight-upload` wait for
-   # it; the builds run beside it. It cancels main's own run on the commit,
-   # which release.sh and retag push with the tag (ci.yml's `concurrency`).
+   # it; the builds run beside it. Main's own run on the commit, which
+   # release.sh and retag push with the tag, skips its jobs (ci.yml's `tagged`).
    # Rerunning this run's failed jobs reruns a failed gate job, then publishes.
    ci:
       name: CI
