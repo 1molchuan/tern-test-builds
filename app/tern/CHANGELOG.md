@@ -13,6 +13,13 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Tabs
+
+- Start a session with ⇧⌘N (Ctrl+Alt+N). In Files, ⇧⌘N still creates a folder
+- Assign ⌃Tab and ⌃⇧Tab to Next tab and Previous tab in Settings › Keyboard to cycle through the session's tabs without losing those shortcuts in browser blocks
+
 ## 1.0.2
 
 ### Breaking Changes

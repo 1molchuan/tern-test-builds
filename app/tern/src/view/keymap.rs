@@ -548,7 +548,8 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("pc:ctrl+shift+f1", Action::Run(Command::ShowCommands)),
 	// A browser block with tabs takes Chrome's tab keys, ahead of Tern's on
 	// the same chords; one without keeps them Tern's (a new tab, closing
-	// the block, the previous tab).
+	// the block, the previous tab). ⌃Tab stays the program's elsewhere:
+	// recording it for Next tab keeps the browser's ahead ([`bind`]).
 	("apple:cmd+t", Action::Browser(BrowserKey::NewTab)),
 	("pc:ctrl+t", Action::Browser(BrowserKey::NewTab)),
 	("apple:cmd+t", Action::Run(Command::WorkspaceSymbols)),
@@ -568,6 +569,10 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("cmd>cmd", Action::Run(Command::Carly)),
 	("apple:ctrl+cmd+k", Action::Run(Command::SwitchSession)),
 	("pc:ctrl+shift+space", Action::Run(Command::SwitchSession)),
+	// Files keeps ⇧⌘N for New Folder when focused. On PCs Ctrl+Shift+N
+	// opens a window; Ctrl+Alt+Shift+N opens a note.
+	("apple:shift+cmd+n", Action::Run(Command::NewSession)),
+	("pc:ctrl+alt+n", Action::Run(Command::NewSession)),
 	("apple:ctrl+alt+cmd+k", Action::Run(Command::FindPane)),
 	("pc:ctrl+alt+shift+space", Action::Run(Command::FindPane)),
 	("apple:ctrl+alt+cmd+r", Action::Run(Command::ShowRunning)),
@@ -1950,9 +1955,11 @@ pub fn apply(settings: &Settings, plugin: &PluginKeys) -> Vec<String> {
 	errors
 }
 
-/// Binds `keys` to `action` (keeping fallbacks for a scoped command), as
-/// recording them on the preferences page does; returns what else they ran, and
-/// what the sequences they start or the chord starting them ran, now unbound.
+/// Binds `keys` to `action` (keeping fallbacks for a scoped command, and a
+/// block's own tab navigation ahead of Tern's: [`keeps_block_tabs`]),
+/// as recording them on the preferences page does;
+/// returns what else they ran, and what the sequences they start or the chord
+/// starting them ran, now unbound.
 pub fn bind(settings: &mut Settings, keys: &[Shortcut], action: &Action) -> Vec<Action> {
 	let plugin = plugin_binds();
 	if scoped_action(&plugin, action) {
@@ -1975,18 +1982,45 @@ pub fn bind(settings: &mut Settings, keys: &[Shortcut], action: &Action) -> Vec<
 		return Vec::new();
 	}
 	let now = Keymap::new(settings, &plugin).0;
+	let mut kept: Vec<Action> = Vec::new();
 	let mut taken: Vec<Action> = Vec::new();
 	for (other, actions) in now.binds() {
 		if takes(keys, true, other) {
+			let same = other.len() == keys.len();
 			for a in actions {
-				if a != action && !taken.contains(a) {
+				if a == action || kept.contains(a) || taken.contains(a) {
+					continue;
+				}
+				if same && keeps_block_tabs(a, action) {
+					kept.push(a.clone());
+				} else {
 					taken.push(a.clone());
 				}
 			}
 		}
 	}
-	rebind(settings, keys, vec![action.clone()]);
+	kept.push(action.clone());
+	rebind(settings, keys, kept);
 	taken
+}
+
+/// Recording the matching session command adds a fallback rather than
+/// taking a browser or SQL editor's tab navigation away. Unrelated
+/// rebindings still replace the chord.
+fn keeps_block_tabs(below: &Action, action: &Action) -> bool {
+	use sqlite::execute::Key as Sql;
+	match action {
+		Action::Run(Command::NextTab) => matches!(
+			below,
+			Action::Browser(BrowserKey::NextTab) | Action::Sqlite(SqliteChord::Execute(Sql::NextTab))
+		),
+		Action::Run(Command::PrevTab) => matches!(
+			below,
+			Action::Browser(BrowserKey::PrevTab)
+				| Action::Sqlite(SqliteChord::Execute(Sql::PreviousTab))
+		),
+		_ => false,
+	}
 }
 
 /// Takes `action` off `keys` in `settings`' `keybinds`; they keep running
@@ -2816,6 +2850,33 @@ mod tests {
 		assert!(settings.keybinds.is_empty(), "{:?}", settings.keybinds);
 	}
 
+	/// Recording ⌃Tab for Next tab keeps a browser block's own ⌃Tab ahead of
+	/// it, as a preset does; a command that is no tab command takes the key
+	/// from both, and an entry written by hand runs just what it names.
+	#[test]
+	fn recording_a_tab_command_keeps_the_browsers_tab_key_ahead() {
+		let keyboard = Settings::default().keyboard();
+		let ctrl_tab = keybind_keys(keyboard, "ctrl+tab").expect("ctrl+tab");
+		let next = Action::Run(Command::NextTab);
+		let browser = Action::Browser(BrowserKey::NextTab);
+		let mut settings = Settings::default();
+		assert!(bind(&mut settings, &ctrl_tab, &next).is_empty());
+		let map = Keymap::new(&settings, &PluginKeys::default()).0;
+		let sql = Action::Sqlite(SqliteChord::Execute(sqlite::execute::Key::NextTab));
+		assert_eq!(map.get(&ctrl_tab), [browser.clone(), sql.clone(), next.clone()]);
+		let split = Action::Run(Command::SplitRight);
+		assert_eq!(bind(&mut settings, &ctrl_tab, &split), [browser, sql, next.clone()]);
+		let map = Keymap::new(&settings, &PluginKeys::default()).0;
+		assert_eq!(map.get(&ctrl_tab), [split]);
+		let by_hand = user(&[("ctrl+tab", one("next_tab"))]);
+		assert_eq!(
+			Keymap::new(&by_hand, &PluginKeys::default())
+				.0
+				.get(&ctrl_tab),
+			[next]
+		);
+	}
+
 	#[test]
 	fn a_chord_on_a_digit_takes_the_same_chord_on_its_key() {
 		// Ctrl+Shift+1 and Alt+2 pick tabs by digit and by the digit row's
@@ -3021,6 +3082,9 @@ mod tests {
 		assert_eq!(ctrl_shift(Key::Char('~')), run(Command::NewShellBlock));
 		assert_eq!(ctrl(f("f12")), run(Command::OpenFile));
 		assert_eq!(ctrl_shift(Key::Space), run(Command::SwitchSession));
+		// ⇧⌘N lands on New window's Ctrl+Shift+N, ⌥⌘N's on New note.
+		assert_eq!(get("ctrl+alt+n"), [Action::Run(Command::NewSession)]);
+		assert_eq!(get("ctrl+shift+n"), [Action::Run(Command::NewWindow)]);
 		assert_eq!(ctrl_shift(Key::Char('J')), run(Command::SwitchHost));
 		assert_eq!(ctrl_shift(Key::Char('Y')), run(Command::AddRemoteHost));
 		assert_eq!(ctrl_shift(Key::Char('M')), run(Command::Theme));
