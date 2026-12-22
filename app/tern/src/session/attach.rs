@@ -3182,7 +3182,16 @@ impl Session {
 						header,
 						tail_screen,
 						loaded: loaded_chunks,
+						rebuilt: false,
 					};
+					// Coming into sight rebuilt the terminal before this answer
+					// to its sync came. Showing the same, it stays, with its
+					// views and their elements.
+					let current = p.term.is_some()
+						&& p
+							.hibernate_meta
+							.as_ref()
+							.is_some_and(|held| held.rebuilt && held.shows_as(&meta));
 					p.instance = instance;
 					p.cold_search = None;
 					p.hibernated = true;
@@ -3203,7 +3212,9 @@ impl Session {
 					meta.title.clone_into(&mut p.title);
 					p.ended = None;
 					p.hibernate_meta = Some(meta);
-					if on_screen {
+					if on_screen && current {
+						seed(p);
+					} else if on_screen {
 						let queue = p.wake_queue().clone();
 						let meta = p.hibernate_meta.as_ref().expect("set above");
 						p.term = Some(hibernated_terminal(
@@ -4086,6 +4097,32 @@ impl Session {
 		self.host(host_of(id)).and_then(|h| h.link.client())
 	}
 
+	/// The live local PTY child for `pane`, not its foreground command.
+	/// A window's daemon confirms it in the pane stream; inspection never
+	/// asks the daemon or looks up an OS process.
+	#[cfg(native)]
+	pub(crate) fn local_child_pid(&self, pane: &Pane) -> Option<u32> {
+		if !super::hosts::on_this_machine(host_of(pane.id))
+			|| !pane.body.is_program()
+			|| pane.plugin.is_some()
+			|| pane.exited.is_some()
+			|| pane.hibernated
+		{
+			return None;
+		}
+		pane
+			.term
+			.as_ref()
+			.and_then(|term| term.child_pid())
+			.or_else(|| self.client_of(pane.id)?.local_child_pid(native(pane.id)))
+	}
+
+	/// A browser window has no local PTY.
+	#[cfg(wasm)]
+	pub(crate) const fn local_child_pid(&self, _pane: &Pane) -> Option<u32> {
+		None
+	}
+
 	/// Whether this window can offer the pane's daemon-backed sleep commands.
 	pub fn sleep_commands(&self, pane: &Pane) -> bool {
 		(pane.can_sleep || pane.hibernated)
@@ -4217,7 +4254,8 @@ impl Session {
 			return;
 		}
 		let queue = pane.wake_queue().clone();
-		let meta = pane.hibernate_meta.as_ref().expect("checked above");
+		let meta = pane.hibernate_meta.as_mut().expect("checked above");
+		meta.rebuilt = true;
 		pane.term =
 			Some(hibernated_terminal(native(id), meta, &client, (*config).clone(), surfaces, &queue));
 		seed(pane);

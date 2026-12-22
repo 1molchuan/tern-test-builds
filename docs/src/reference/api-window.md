@@ -95,13 +95,13 @@ have ordinary plugin API capabilities.
 ## Registration
 
 Every registering member (`tern.command`, `tern.bind`, `tern.override`,
-`tern.route.*`, `tern.chrome.*`, `tern.files.button`, `tern.css`, `tern.on`,
-`tern.carly.export`, `tern.carly.context`) may be called while
-the entry loads or later, from any handler. Registrations made during a call
-take effect when the call returns: the palette rows, the keymap's plugin
-layer, the Files pane's buttons and the formatters are read again, and new
-sheets are installed. A
-reload drops them all with the VM and runs the entry again.
+`tern.route.*`, `tern.chrome.*`, `tern.files.button`, `tern.git.*`,
+`tern.css`, `tern.on`, `tern.carly.export`, `tern.carly.context`) may be
+called while the entry loads or later, from any handler. Registrations made
+during a call take effect when the call returns: the palette rows, the
+keymap's plugin layer, the Files pane's and git blocks' entries and the
+formatters are read again, and new sheets are installed. A reload drops them
+all with the VM and runs the entry again.
 
 Plugins are ordered by id. "Plugin order" below means that order, and within
 one plugin, registration order.
@@ -922,6 +922,68 @@ tern.files.button({
 		if target then
 			cx:open(target, "beside")
 		end
+	end,
+})
+```
+
+## `tern.git`
+
+```lua
+tern.git.button: (def: GitEntryDef<GitInfo>) -> ()
+tern.git.file_item: (def: GitEntryDef<GitFileInfo>) -> ()
+tern.git.line_item: (def: GitEntryDef<GitLinesInfo>) -> ()
+
+type GitEntryDef<Info> = {
+	id: string,
+	title: string,
+	icon: string?,
+	run: (info: Info, cx: WindowCx) -> (),
+}
+
+type GitInfo = { pane: number?, root: string, host: string }
+type GitFileInfo = GitInfo & { path: string }
+type GitLinesInfo = GitFileInfo & { side: "old" | "new", from: number, to: number }
+```
+
+Add actions to Tern's git blocks
+([Chrome and Styling](../guides/chrome.md#git-block-buttons-and-menu-items)).
+Every plugin's entries show after Tern's own, in plugin order.
+
+| Function | Adds |
+| --- | --- |
+| `button` | A button at the end of every git block's toolbar. Reviews and phones have no toolbar |
+| `file_item` | An item in a changed file's context menu, in git blocks, reviews and the Files pane's Changes tab. The menus of a folder and of several files picked together don't show it |
+| `line_item` | An item in the context menu of the lines picked in a git block's or review's diff |
+
+`id`, `title` and `icon` are as for [`tern.files.button`](#ternfilesbutton);
+an item shows its title as its label. A click runs `run` with what it was on
+and a fresh `cx`, hook `git.<function> <id>`, 50 ms.
+
+| `info` field | Given to | Meaning |
+| --- | --- | --- |
+| `pane` | all | The git block's pane id; `nil` from the Files pane's Changes tab |
+| `root` | all | The repository's root, absolute on its host |
+| `host` | all | That host's name |
+| `path` | `file_item`, `line_item` | The file, relative to `root` |
+| `side` | `line_item` | The side the numbers count on: `new` when any picked line is there, else `old` (only removed lines are picked) |
+| `from`, `to` | `line_item` | The first and last picked line, from 1; lines between them may be unpicked |
+
+Each raises ``tern.git.<function>: bad id `<id>` (letters, digits, `_` and
+`-`)``, and a conversion error when `title` is not a string or `run` is not a
+function. Registering an `id` again with the same function replaces that
+entry in place. A handler error is toasted like any other hook's.
+
+Buttons render as `<button class="icon-btn gb-tb gb-plugin"
+data-plugin="<plugin>" data-id="<id>">` inside `.gb-plugins` in the toolbar,
+`.gb-tools`.
+
+```lua
+tern.git.line_item({
+	id = "comment",
+	title = "Comment in review",
+	icon = "message",
+	run = function(lines, cx)
+		cx:copy(string.format("%s:%d-%d (%s)", lines.path, lines.from, lines.to, lines.side))
 	end,
 })
 ```
@@ -2054,19 +2116,36 @@ Operations on a loading or failed notebook raise the real loading/file error.
 
 `cx.agents:list()` returns agents across every session: agent blocks, and shells
 running omp (typed at the prompt; they have no `command`), both of
-`kind = "agent"`: `{pane, command, model, cwd, state, last_message,
-omp_session_file}`. Unknown metadata is absent (`nil`). `omp_session_file` is
-the session file an omp agent reported, a path on the pane's host and the one
-`tern inspect --json` lists; other agents have none. Targets accept pane ids or
-resolve specs such as `"@focused"` and an agent title. From a shell, `tern
-agents --json` prints the same rows, `tern agents transcript AGENT` an agent's
-messages, and `tern agents wait AGENT` waits until it is idle.
+`kind = "agent"`: `{pane, command, model, cwd, state, last_message, pid,
+omp_session_file}`. Unknown metadata is absent (`nil`). `pid` is the integer PID
+of the live local PTY child. It is `nil` for remote panes, panes without a live
+local child, and local daemons that have not reported a PID. If the agent was
+started from an existing shell, the PID identifies the shell, not necessarily
+the agent. `omp_session_file` is the session file an omp agent reported, a path
+on the pane's host and the one `tern inspect --json` lists; other agents have
+none. Targets accept pane ids, handles returned by `cx.agents:get`, and resolve
+specs such as `"@focused"` or an agent title. From a shell, `tern agents --json`
+prints the same rows, `tern agents transcript AGENT` an agent's messages, and
+`tern agents wait AGENT` waits until it is idle.
 
 - `start({prompt, cwd, command?, how?}) -> pane`: opens like New agent block;
   omitted command and placement use settings. `how` is `"split"`, `"tab"` or
   `"replace_if_alone"`. The window submits the prompt once input is ready, even
   after the launching VM resets.
-- `ask(agent, text)`: pastes one prompt and presses Enter; requires ready input.
+- `ask(agent, text)`: dispatches one prompt when ready or queues it until the
+  pane is ready. Returns no value; raises if the prompt cannot be admitted.
+- `try_ask(agent, text) -> {status: string}`: same dispatch and queue behavior,
+  with a locale-independent admission status:
+  - `"accepted"`: Tern dispatched the prompt. This does not mean the agent
+    acknowledged it or started a turn.
+  - `"queued"`: Tern is holding the prompt until the pane is ready.
+  - `"busy"`: the pane already has a pending prompt, including one just
+    dispatched whose turn has not started yet. The new prompt is not retained.
+  - `"exited"`: the agent has exited or the target no longer names a pane.
+    The new prompt is not retained.
+
+  Invalid arguments, blank prompts, non-agent panes, and unsupported delivery
+  still raise. Use `wait` to observe the turn after admission.
 - Desktop `wait(agent, {timeout?}) -> Awaitable<string?>`: waits until idle, returning
   the last assistant text. Timeout is milliseconds (default 30000). Gone/exited
   agents and timeout reject. Queued/submitted input is not prematurely idle.
@@ -2074,7 +2153,8 @@ messages, and `tern agents wait AGENT` waits until it is idle.
   TSP chat. Roles are `"user"`/`"assistant"`; thinking/chrome are excluded, tool
   call metadata/output is retained. Default last=50, max=1000; zero is empty.
   Non-omp agents have no structured transcript.
-- `interrupt(agent)`: Ctrl-C, preserving the block.
+- `interrupt(agent)`: stops the current turn, preserving the block: omp as its
+  composer's Stop does, keeping the draft; any other agent by Ctrl-C.
 - `stop(agent)`: closes the block and ends its program without a confirmation.
 
 Working/idle comes from progress OSC 9;4; paused progress or an ask overlay is

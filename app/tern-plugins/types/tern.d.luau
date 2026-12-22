@@ -1292,10 +1292,17 @@ export type BrowserResult = {
 export type AgentBlock = {
 	pane: number, command: string?, model: string?, cwd: string,
 	state: "idle" | "working" | "waiting_input" | "exited", last_message: string?,
+	--- Live local PTY child PID (which may be the shell), nil for remote panes or panes without a live local child.
+	pid: number?,
 	--- Why a queued prompt could not be delivered (for example, omp needs updating).
 	delivery_error: string?,
 	--- The session file of the omp it runs, a path on the pane's host, as `tern inspect --json` lists it.
 	omp_session_file: string?,
+}
+
+--- Prompt admission: accepted means dispatched by Tern, not acknowledged by the agent.
+export type AgentAskResult = {
+	status: "accepted" | "queued" | "busy" | "exited",
 }
 
 --- A chat message; tools retain the TSP call's name, target, status, metadata and text.
@@ -1329,6 +1336,9 @@ declare extern type AgentsCx with
 	--- Native prompts queue until sendable=true, even if already editable/focused; bootstrap false is not an error.
 	--- Blank/concurrent pending prompts or unsupported native omp error.
 	function ask(self, agent: number | string | Agent, text: string): ()
+	--- Like ask, but reports immediate dispatch, queued admission, an occupied prompt slot, or a gone/ended agent.
+	--- Invalid arguments and unsupported delivery still error.
+	function try_ask(self, agent: number | string | Agent, text: string): AgentAskResult
 	--- Desktop async: resolves with last assistant text when idle; timeout is ms (default 30000).
 	--- Queued/newly submitted prompts are not idle; delivery errors reject the awaitable.
 	--- Carly uses await(...); plugins use :next(function(message, err, cx) ... end).
@@ -1336,7 +1346,8 @@ declare extern type AgentsCx with
 	--- Last messages in chronological order (default 50, max 1000); last=0 returns none.
 	--- Reads the omp.session TSP chat, excluding chrome/thinking; non-omp agents return {}.
 	function transcript(self, agent: number | string | Agent, opts: { last: number? }?): { AgentMessage }
-	--- Sends Ctrl-C to interrupt the current turn without closing its block.
+	--- Interrupts the current turn without closing its block: omp as its composer's Stop does, keeping the draft;
+	--- any other agent by Ctrl-C.
 	function interrupt(self, agent: number | string | Agent): ()
 	--- Closes the agent block and ends its program, without an interactive confirmation.
 	function stop(self, agent: number | string | Agent): ()
@@ -1899,6 +1910,44 @@ export type FilesButtonDef = {
 	icon: string?,
 	--- Runs on click.
 	run: (files: FilesInfo, cx: WindowCx) -> (),
+}
+
+--- Window only: a git block's repository as a `tern.git.button` handler sees it.
+export type GitInfo = {
+	--- The git block's pane id; nil from the Files pane's Changes tab.
+	pane: number?,
+	--- The repository's root, absolute on its host.
+	root: string,
+	--- That host's name.
+	host: string,
+}
+
+--- Window only: a changed file as a `tern.git.file_item` handler sees it.
+export type GitFileInfo = GitInfo & {
+	--- The file, relative to `root`.
+	path: string,
+}
+
+--- Window only: picked diff lines as a `tern.git.line_item` handler sees them.
+export type GitLinesInfo = GitFileInfo & {
+	--- The side the numbers count on: `new` when any picked line is there, else `old` (only removed lines).
+	side: "old" | "new",
+	--- The first picked line, from 1.
+	from: number,
+	--- The last picked line; lines between the two may be unpicked.
+	to: number,
+}
+
+--- Window only: a git toolbar button or menu item for `tern.git`.
+export type GitEntryDef<Info> = {
+	--- Id within the plugin, for this function (`data-id` on a button).
+	id: string,
+	--- A button's tooltip and accessible name, a menu item's label.
+	title: string,
+	--- Named icon (default and unknown: `puzzle`).
+	icon: string?,
+	--- Runs on click.
+	run: (info: Info, cx: WindowCx) -> (),
 }
 
 --- Window only: a palette command for `tern.command`.
@@ -3292,6 +3341,20 @@ declare tern: {
 		--- a click runs `run` with the pane's folder and selection (hook `files button <id>`, 50 ms). Registering an
 		--- `id` again replaces that button in place. Raises ``tern.files.button: bad id `<id>` ``.
 		button: (def: FilesButtonDef) -> (),
+	},
+
+	--- Window only: the git blocks. Each function adds an entry after Tern's own; registering an `id` again with it
+	--- replaces that entry in place, and all go when the plugin unloads. Clicks run hook `git.<function> <id>`
+	--- (50 ms). Each raises ``tern.git.<function>: bad id `<id>` ``.
+	git: {
+		--- Window only: adds a button to every git block's toolbar (`.gb-plugin[data-plugin][data-id]`). Reviews and
+		--- phones have no toolbar.
+		button: (def: GitEntryDef<GitInfo>) -> (),
+		--- Window only: adds an item to a changed file's context menu, in git blocks, reviews and the Files pane's
+		--- Changes tab. Folders and several files picked together don't show it.
+		file_item: (def: GitEntryDef<GitFileInfo>) -> (),
+		--- Window only: adds an item to the context menu of the lines picked in a git block's or review's diff.
+		line_item: (def: GitEntryDef<GitLinesInfo>) -> (),
 	},
 
 	--- Window only: installs global CSS as sheet `plugin:local:<id>:<name>`, replacing an earlier one of that name.

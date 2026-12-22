@@ -16,13 +16,24 @@
 :root {
 	--tv-font: var(--mono);
 	--tv-bg: light-dark(#fcfcfb, #0b0b0c);
-	--tv-fg: light-dark(#1f2126, #e4e4e7);
 	--tv-cur: light-dark(#2b2d33, #e4e4e7);
 	--tv-cur-ink: light-dark(#fcfcfb, #0b0b0c);
 	--tv-sel: var(--accent-tint-strong);
 	--tv-m1: light-dark(rgba(245, 177, 61, 0.42), rgba(245, 177, 61, 0.34));
 	--tv-m2: var(--accent-tint-strong);
 	--tv-m3: var(--live-tint-strong);
+}
+
+/* a terminal that is black in every theme (`.tv-night`): a theme's own colors are tuned for its
+   background, so it takes the palette below, dark side, instead */
+.tv-night {
+	color-scheme: dark;
+	--tv-bg: #000;
+}
+
+:root,
+.tv-night {
+	--tv-fg: light-dark(#1f2126, #e4e4e7);
 	--ansi0: light-dark(#1f2126, #50525a);
 	--ansi1: light-dark(#cf3a3f, #ff6166);
 	--ansi2: light-dark(#1d8a5a, #3ecf8e);
@@ -198,7 +209,7 @@
 .tv-block {
 	transition: padding-top 0.6s spring(600ms, 0.12);
 	&.grid-selected::after {
-		content: "";
+		content: '';
 		position: absolute;
 		inset: 0;
 		background: color-mix(in srgb, var(--tv-sel) 50%, transparent);

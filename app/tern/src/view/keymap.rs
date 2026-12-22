@@ -1496,9 +1496,11 @@ fn plugin_layer(keyboard: Keyboard, preset: &Keymap, plugin: &PluginKeys) -> Lay
 	layer(rows)
 }
 
+/// Takes the actions that run in a plugin's block off the chord the user
+/// `spelled`, with a message in `errors` for each.
 fn remove_scoped(
 	plugin: &PluginKeys,
-	keys: &[Shortcut],
+	spelled: &str,
 	actions: &mut Vec<Action>,
 	errors: &mut Vec<String>,
 ) {
@@ -1508,7 +1510,7 @@ fn remove_scoped(
 		}
 		errors.push(tr!(
 			"stage.keymap.scoped_needs_one_chord",
-			spelled = spelled(keys).as_str(),
+			spelled = spelled,
 			name = action.to_string().as_str(),
 		));
 		false
@@ -1565,7 +1567,7 @@ fn user_layer(
 			continue;
 		}
 		if actions.iter().any(|a| scoped_action(plugin, a)) && !map.scoped_chord(&keys) {
-			remove_scoped(plugin, &keys, &mut actions, errors);
+			remove_scoped(plugin, spelled, &mut actions, errors);
 			if actions.is_empty() {
 				continue;
 			}
@@ -1588,7 +1590,7 @@ fn user_layer(
 	let mut kept = Layer::new();
 	for ((mut entry, starts), spelled) in layer.into_iter().zip(starts).zip(names) {
 		if starts {
-			remove_scoped(plugin, &entry.0, &mut entry.1, errors);
+			remove_scoped(plugin, spelled, &mut entry.1, errors);
 			if entry.1.is_empty() {
 				continue;
 			}
@@ -2672,8 +2674,8 @@ mod tests {
 		plugin.actions.insert(name.into());
 		plugin.scopes.insert(name.into(), "probe.view".into());
 		let settings = preset(KeymapPreset::Tmux, "ctrl+b");
-		let defaults = Keymap::defaults(&settings, &PluginKeys::default());
-		let map = Keymap::defaults(&settings, &plugin);
+		let (defaults, _) = Keymap::on(Keyboard::Apple, &settings, &PluginKeys::default());
+		let (map, _) = Keymap::on(Keyboard::Apple, &settings, &plugin);
 		let j = keys("j");
 		assert!(!defaults.get(&j).is_empty());
 		assert_eq!(map.get(&j).split_first(), Some((&action, defaults.get(&j))));
@@ -2686,7 +2688,7 @@ mod tests {
 			.keybinds
 			.insert("j".into(), Binding::Many(Vec::new()));
 		settings.keybinds.insert("n".into(), one(name));
-		let (map, errors) = Keymap::new(&settings, &plugin);
+		let (map, errors) = Keymap::on(Keyboard::Apple, &settings, &plugin);
 		assert!(errors.is_empty(), "{errors:?}");
 		assert!(map.unbinds(&j));
 		let n = keys("n");
@@ -2725,14 +2727,14 @@ mod tests {
 	fn missing_plugin_shortcuts_leave_preset_chords_and_sequences_alone() {
 		let plugin = PluginKeys::default();
 		let mut settings = preset(KeymapPreset::Tmux, "ctrl+b");
-		let before = Keymap::defaults(&settings, &plugin);
+		let (before, _) = Keymap::on(Keyboard::Apple, &settings, &plugin);
 		settings
 			.keybinds
 			.insert("j".into(), one("plugin.gone.next"));
 		settings
 			.keybinds
 			.insert("ctrl+b".into(), one("plugin.gone.next"));
-		let (map, errors) = Keymap::new(&settings, &plugin);
+		let (map, errors) = Keymap::on(Keyboard::Apple, &settings, &plugin);
 		assert!(errors.is_empty(), "{errors:?}");
 		assert_eq!(map.get(&keys("j")), before.get(&keys("j")));
 		assert!(map.starts(&keys("ctrl+b")));

@@ -1538,7 +1538,7 @@ pub fn run(app: &mut Tern, origin: &Origin, action: Action) {
 		Action::PrevChange => step_change(app, origin, -1),
 		Action::NextFile => in_block(app, origin, |app, id| super::diff::step_file(app, id, 1)),
 		Action::PrevFile => in_block(app, origin, |app, id| super::diff::step_file(app, id, -1)),
-		Action::ToggleWrap => in_block(app, origin, super::diff::toggle_wrap),
+		Action::ToggleWrap => crate::view::diff::toggle_wrap(app),
 		Action::CycleWhitespace => in_block(app, origin, super::diff::cycle_whitespace),
 		Action::ToggleRendered => in_block(app, origin, super::diff::rendered::toggle),
 		Action::ExpandContext => in_block(app, origin, super::diff::expand_context),

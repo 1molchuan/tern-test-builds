@@ -307,8 +307,8 @@ pub fn recent(pane: &Pane, last: Option<usize>) -> Vec<Json> {
 	transcript(pane, last.unwrap_or(TRANSCRIPT_LAST).min(TRANSCRIPT_MAX))
 }
 
-fn resolve(app: &Tern, spec: Value) -> mlua::Result<u64> {
-	let id = match spec {
+fn resolve_id(app: &Tern, spec: Value) -> mlua::Result<Option<u64>> {
+	Ok(match spec {
 		Value::Integer(id) if id >= 0 => Some(app_id(id)),
 		Value::Number(id)
 			if id.is_finite() && id >= 0.0 && id.fract() == 0.0 && id <= (1u64 << 53) as f64 =>
@@ -322,14 +322,19 @@ fn resolve(app: &Tern, spec: Value) -> mlua::Result<u64> {
 				stencil_i18n::tr!("cli.plugins_cx_agents.agent_must_be_a_pane_id_resolve").into_owned(),
 			));
 		},
-	}
-	.ok_or_else(|| {
+	})
+}
+
+fn not_agent() -> mlua::Error {
+	mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_agents.pane_runs_no_agent").into_owned())
+}
+
+fn resolve(app: &Tern, spec: Value) -> mlua::Result<u64> {
+	let id = resolve_id(app, spec)?.ok_or_else(|| {
 		mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_agents.agent_not_found").into_owned())
 	})?;
 	if app.session.pane(id).is_none_or(|pane| !pane.is_agent()) {
-		return Err(mlua::Error::runtime(
-			stencil_i18n::tr!("cli.plugins_cx_agents.pane_runs_no_agent").into_owned(),
-		));
+		return Err(not_agent());
 	}
 	Ok(id)
 }
@@ -395,21 +400,33 @@ impl UserData for AgentsCx<'_> {
 			let id = resolve(&app, spec)?;
 			ops::ask(&mut app, id, &text, cx.caller.is_carly()).map_err(mlua::Error::runtime)
 		});
+		methods.add_method("try_ask", |lua, cx, (spec, text): (Value, Value)| {
+			let Value::String(text) = text else {
+				return Err(mlua::Error::FromLuaConversionError {
+					from:    text.type_name(),
+					to:      "string".into(),
+					message: None,
+				});
+			};
+			let text = text.to_str()?;
+			let mut app = borrow(&cx.app)?;
+			let id = resolve_id(&app, spec)?;
+			if id
+				.and_then(|id| app.session.pane(id))
+				.is_some_and(|pane| !pane.is_agent())
+			{
+				return Err(not_agent());
+			}
+			let status = ops::try_ask(&mut app, id, &text, cx.caller.is_carly())
+				.map_err(mlua::Error::runtime)?;
+			let result = lua.create_table_with_capacity(0, 1)?;
+			result.set("status", status)?;
+			Ok(result)
+		});
 		methods.add_method("interrupt", |_, cx, spec: Value| {
 			let mut app = borrow(&cx.app)?;
 			let id = resolve(&app, spec)?;
-			let term = app
-				.session
-				.pane_mut(id)
-				.filter(|pane| pane.alive())
-				.and_then(|pane| pane.term.as_mut())
-				.ok_or_else(|| {
-					mlua::Error::runtime(
-						stencil_i18n::tr!("cli.plugins_cx_agents.agent_runs_no_program").into_owned(),
-					)
-				})?;
-			term.write(b"\x03");
-			Ok(())
+			ops::interrupt(&mut app, id).map_err(mlua::Error::runtime)
 		});
 		methods.add_method("stop", |_, cx, spec: Value| {
 			let mut app = borrow(&cx.app)?;
@@ -1099,6 +1116,196 @@ mod tests {
 		submit(&mut app, id, "generic\nprompt").expect("PTY prompt");
 		assert_eq!(&*input.lock(), b"generic\nprompt\r");
 		assert!(app.session.pane(id).expect("agent").agent.pending);
+	}
+
+	fn agent_lua(lua: &mlua::Lua, app: &mut Tern, caller: &Caller, code: &str) {
+		super::super::scoped(lua, app, caller, |cx| {
+			lua.globals().set("cx", cx)?;
+			lua.load(code).exec()
+		})
+		.expect("agent API");
+	}
+
+	#[test]
+	fn agents_try_ask_distinguishes_queued_dispatch_and_occupied_slots() {
+		let plugin = Caller::Plugin("test".into());
+		let carly = Caller::Carly { origin: tern_carly::Origin::User, turn: 1 };
+		for native in [true, false] {
+			let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+			let command = if native { "omp" } else { "other-agent" };
+			let id = app
+				.session
+				.new_agent(PathBuf::from("/tmp"), command.into(), None);
+			let input = if native {
+				fixture_features(&mut app.session, id, &["edit", "undo", "send"], false)
+			} else {
+				attach(&mut app.session, id, stencil_term::Screen::new(80, 24))
+			};
+			let lua = mlua::Lua::new();
+			lua.globals().set("pane", lua_id(id)).expect("pane");
+			agent_lua(
+				&lua,
+				&mut app,
+				&plugin,
+				r"
+				assert(cx.agents:try_ask(pane, '  first\nsecond  ').status == 'queued')
+				assert(not pcall(function() cx.agents:try_ask(pane, '  ') end))
+				",
+			);
+			agent_lua(
+				&lua,
+				&mut app,
+				&carly,
+				"assert(cx.agents:try_ask(pane, 'overwrite').status == 'busy')",
+			);
+			assert!(!app.session.pane(id).expect("agent").agent.carly_turn);
+			assert!(!poll(&mut app.session));
+			assert!(input.lock().is_empty());
+
+			if native {
+				sendability(&mut app.session, id, 100, true);
+			} else {
+				feed(&mut app.session, id, b"\x1b]133;A\x07> \x1b]133;B\x07");
+			}
+			assert!(poll(&mut app.session));
+			agent_lua(
+				&lua,
+				&mut app,
+				&plugin,
+				"assert(cx.agents:try_ask(pane, 'too early').status == 'busy')",
+			);
+			let mut expected = if native {
+				event("  first\nsecond  ")
+			} else {
+				b"  first\nsecond  \r".to_vec()
+			};
+			assert_eq!(*input.lock(), expected);
+
+			feed(&mut app.session, id, b"\x1b]9;4;3\x07\x1b]9;4;0\x07");
+			app.session.poll();
+			agent_lua(
+				&lua,
+				&mut app,
+				&carly,
+				"
+				assert(cx.agents:try_ask(pane, 'next').status == 'accepted')
+				assert(cx.agents:try_ask(pane, 'too early').status == 'busy')
+				",
+			);
+			let pane = app.session.pane(id).expect("agent");
+			assert!(pane.agent.carly_turn && pane.agent.pending && pane.agent.prompt.is_none());
+			assert!(!poll(&mut app.session));
+			if native {
+				expected.extend(event("next"));
+			} else {
+				expected.extend_from_slice(b"next\r");
+			}
+			assert_eq!(*input.lock(), expected);
+		}
+	}
+
+	#[test]
+	fn agents_try_ask_distinguishes_missing_agents_from_invalid_targets() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.session.new_block(crate::settings::BlockKind::Shell);
+		let shell = app.session.focus_id().expect("shell");
+		let id = app
+			.session
+			.new_agent(PathBuf::from("/tmp"), "omp".into(), None);
+		let lua = mlua::Lua::new();
+		let plugin = Caller::Plugin("test".into());
+		lua.globals().set("pane", lua_id(id)).expect("pane");
+		lua.globals().set("shell", lua_id(shell)).expect("shell");
+		app.session.pane_mut(id).expect("agent").exited = Some(1);
+		agent_lua(
+			&lua,
+			&mut app,
+			&plugin,
+			"
+			local agent = cx.agents:get(pane)
+			assert(cx.agents:try_ask(agent, 'hi').status == 'exited')
+			assert(not pcall(function() cx.agents:ask(agent, 'hi') end))
+			assert(not pcall(function() cx.agents:try_ask(shell, 'hi') end))
+			assert(not pcall(function() cx.agents:try_ask({}, 'hi') end))
+			assert(not pcall(function() cx.agents:try_ask(pane, 42) end))
+			assert(not pcall(function() cx.agents:try_ask(agent, ' ') end))
+			cx.agents:stop(agent)
+			assert(cx.agents:try_ask(agent, 'hi').status == 'exited')
+			assert(cx.agents:try_ask(pane, 'hi').status == 'exited')
+			assert(cx.agents:try_ask('missing agent', 'hi').status == 'exited')
+			assert(not pcall(function() cx.agents:try_ask('missing agent', ' ') end))
+			",
+		);
+	}
+
+	#[test]
+	fn agents_try_ask_and_ask_raise_on_native_delivery_errors() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let id = app
+			.session
+			.new_agent(PathBuf::from("/tmp"), "omp".into(), None);
+		fixture_features(&mut app.session, id, &["edit", "undo", "send"], false);
+		let lua = mlua::Lua::new();
+		let plugin = Caller::Plugin("test".into());
+		lua.globals().set("pane", lua_id(id)).expect("pane");
+		let errors = "
+			for _, name in ipairs({'try_ask', 'ask'}) do
+				local ok, err = pcall(function() cx.agents[name](cx.agents, pane, 'later') end)
+				assert(not ok and string.find(tostring(err), 'update omp', 1, true))
+			end
+		";
+		agent_lua(
+			&lua,
+			&mut app,
+			&plugin,
+			"assert(cx.agents:try_ask(pane, 'original').status == 'queued')",
+		);
+		let input = fixture_features(&mut app.session, id, &["edit", "undo"], true);
+		assert!(poll(&mut app.session));
+		agent_lua(&lua, &mut app, &plugin, errors);
+		let pane = app.session.pane_mut(id).expect("agent");
+		assert_eq!(pane.agent.prompt.as_deref(), Some("original"));
+		pane.agent.prompt = None;
+		pane.agent.error = None;
+		agent_lua(&lua, &mut app, &plugin, errors);
+		assert!(input.lock().is_empty());
+	}
+
+	#[test]
+	fn agents_interrupt_stops_omp_by_its_composer_and_others_by_ctrl_c() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let mut agent = |command: &str| {
+			app.session
+				.new_agent(PathBuf::from("/tmp"), command.to_owned(), None)
+		};
+		let (omp, dialect, plain) = (agent("omp"), agent("claude"), agent("other-agent"));
+		let omp_input = fixture(&mut app.session, omp);
+		// Another program's chat in omp's dialect: its composer may not take
+		// the action.
+		let dialect_input = fixture(&mut app.session, dialect);
+		let hello = json!({"q": "hello", "v": [1], "app": "claude", "features": ["send"]});
+		feed(&mut app.session, dialect, format!("\x1b_tsp;q;{hello}\x1b\\").as_bytes());
+		app.session
+			.pane_mut(dialect)
+			.unwrap()
+			.term
+			.as_mut()
+			.unwrap()
+			.respond(|_| {});
+		dialect_input.lock().clear();
+		let plain_input = attach(&mut app.session, plain, stencil_term::Screen::new(80, 24));
+		for id in [omp, dialect, plain] {
+			ops::interrupt(&mut app, id).expect("interrupted");
+		}
+		let stop = json!({"ev": "action", "sf": "s:1", "id": "k", "act": "interrupt"});
+		assert_eq!(*omp_input.lock(), format!("\x1b_tsp;e;{stop}\x1b\\").into_bytes());
+		assert_eq!(*dialect_input.lock(), b"\x03");
+		assert_eq!(*plain_input.lock(), b"\x03");
+
+		app.session.pane_mut(omp).unwrap().exited = Some(0);
+		omp_input.lock().clear();
+		assert!(ops::interrupt(&mut app, omp).is_err());
+		assert!(omp_input.lock().is_empty());
 	}
 
 	#[test]

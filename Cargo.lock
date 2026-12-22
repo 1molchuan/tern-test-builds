@@ -8235,6 +8235,7 @@ dependencies = [
  "stencil-math",
  "stencil-path",
  "stencil-thread",
+ "tempfile",
  "thiserror 2.0.21",
  "tiny-skia",
  "tracing",
@@ -8537,6 +8538,7 @@ dependencies = [
 name = "stencil-markdown-view"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "parking_lot",
  "serde_json",
  "stencil-color",
@@ -10170,7 +10172,7 @@ dependencies = [
 
 [[package]]
 name = "tern-sdk"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "base64 0.23.1",
  "libc",
