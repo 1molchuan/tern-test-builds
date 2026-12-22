@@ -398,18 +398,7 @@ impl UserData for AgentsCx<'_> {
 		methods.add_method("interrupt", |_, cx, spec: Value| {
 			let mut app = borrow(&cx.app)?;
 			let id = resolve(&app, spec)?;
-			let term = app
-				.session
-				.pane_mut(id)
-				.filter(|pane| pane.alive())
-				.and_then(|pane| pane.term.as_mut())
-				.ok_or_else(|| {
-					mlua::Error::runtime(
-						stencil_i18n::tr!("cli.plugins_cx_agents.agent_runs_no_program").into_owned(),
-					)
-				})?;
-			term.write(b"\x03");
-			Ok(())
+			ops::interrupt(&mut app, id).map_err(mlua::Error::runtime)
 		});
 		methods.add_method("stop", |_, cx, spec: Value| {
 			let mut app = borrow(&cx.app)?;
@@ -1099,6 +1088,43 @@ mod tests {
 		submit(&mut app, id, "generic\nprompt").expect("PTY prompt");
 		assert_eq!(&*input.lock(), b"generic\nprompt\r");
 		assert!(app.session.pane(id).expect("agent").agent.pending);
+	}
+
+	#[test]
+	fn agents_interrupt_stops_omp_by_its_composer_and_others_by_ctrl_c() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let mut agent = |command: &str| {
+			app.session
+				.new_agent(PathBuf::from("/tmp"), command.to_owned(), None)
+		};
+		let (omp, dialect, plain) = (agent("omp"), agent("claude"), agent("other-agent"));
+		let omp_input = fixture(&mut app.session, omp);
+		// Another program's chat in omp's dialect: its composer may not take
+		// the action.
+		let dialect_input = fixture(&mut app.session, dialect);
+		let hello = json!({"q": "hello", "v": [1], "app": "claude", "features": ["send"]});
+		feed(&mut app.session, dialect, format!("\x1b_tsp;q;{hello}\x1b\\").as_bytes());
+		app.session
+			.pane_mut(dialect)
+			.unwrap()
+			.term
+			.as_mut()
+			.unwrap()
+			.respond(|_| {});
+		dialect_input.lock().clear();
+		let plain_input = attach(&mut app.session, plain, stencil_term::Screen::new(80, 24));
+		for id in [omp, dialect, plain] {
+			ops::interrupt(&mut app, id).expect("interrupted");
+		}
+		let stop = json!({"ev": "action", "sf": "s:1", "id": "k", "act": "interrupt"});
+		assert_eq!(*omp_input.lock(), format!("\x1b_tsp;e;{stop}\x1b\\").into_bytes());
+		assert_eq!(*dialect_input.lock(), b"\x03");
+		assert_eq!(*plain_input.lock(), b"\x03");
+
+		app.session.pane_mut(omp).unwrap().exited = Some(0);
+		omp_input.lock().clear();
+		assert!(ops::interrupt(&mut app, omp).is_err());
+		assert!(omp_input.lock().is_empty());
 	}
 
 	#[test]

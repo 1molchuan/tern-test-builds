@@ -2136,7 +2136,8 @@ messages, and `tern agents wait AGENT` waits until it is idle.
   TSP chat. Roles are `"user"`/`"assistant"`; thinking/chrome are excluded, tool
   call metadata/output is retained. Default last=50, max=1000; zero is empty.
   Non-omp agents have no structured transcript.
-- `interrupt(agent)`: Ctrl-C, preserving the block.
+- `interrupt(agent)`: stops the current turn, preserving the block: omp as its
+  composer's Stop does, keeping the draft; any other agent by Ctrl-C.
 - `stop(agent)`: closes the block and ends its program without a confirmation.
 
 Working/idle comes from progress OSC 9;4; paused progress or an ask overlay is
