@@ -14,6 +14,7 @@ from conftest import Term
 from tern_sdk import session as session_mod
 from tern_sdk import ui
 from tern_sdk import wire
+from tern_sdk.input import Clipboard
 from tern_sdk.keys import Key
 from tern_sdk.reconcile import ReconcileError
 from tern_sdk.session import Session
@@ -53,6 +54,31 @@ def test_da1_first_means_no_tsp(term: Term) -> None:
 
 def test_no_answer_times_out(term: Term) -> None:
     assert session_mod.start(term.in_r, term.out_w, app="demo", timeout=0.05) is None
+
+
+def test_clipboard_packets_reach_session_input_beside_keys(term: Term) -> None:
+    term.reply()
+    s = session_mod.start(term.in_r, term.out_w, app="demo")
+    assert s is not None
+    term.send(b"x\x1b]5522;type=read:status=DATA;YWJj\x07y")
+    assert s.poll(0.05) == Key("x", "x")
+    assert s.poll(0.05) == Clipboard(b"type=read:status=DATA;YWJj")
+    assert s.poll(0.05) == Key("y", "y")
+    assert s.poll(0.01) is None
+    s.close()
+
+
+def test_escape_before_clipboard_stays_escape_not_alt_with_next_key(term: Term) -> None:
+    term.reply()
+    s = session_mod.start(term.in_r, term.out_w, app="demo")
+    assert s is not None
+    term.send(b"\x1b")
+    term.send(b"\x1b]5522;clip\x07x")
+    assert s.poll(0.05) == Key("escape")
+    assert s.poll(0.05) == Clipboard(b"clip")
+    assert s.poll(0.05) == Key("x", "x")
+    assert s.poll(0.01) is None
+    s.close()
 
 
 def test_input_before_the_reply_is_kept(term: Term) -> None:
