@@ -15,19 +15,62 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Terminal backgrounds**: set an image, GIF, muted video or slideshow for shells and agent chats (Settings › Appearance › Background)
+- **Command blocks**: a line divides shell commands; point at one, or use the palette, to copy the command or its output or fold it (Settings › Terminal › Command blocks)
+- **Connect from Switch host…**: the switcher also lists saved hosts that aren't connected; pick one to connect to it
+- AI usage cards show when a limit will run out before it resets
+- `tern agents wait --until idle,waiting_input` also returns when an agent needs your input, and prints which state it is in
+- `tern events --filter status_changed` prints each pane's current state, then every change
 - Files pane: ⌦ (Delete on Windows and Linux) moves the selection to the Trash, and ⇧⌦ (Shift+Delete) deletes it permanently after asking first
 
 #### omp & agent chats
 
+- **Agent Inspector**: a column beside an omp chat lists its agents with search, filters and actions (Settings › Appearance › Programs)
+- **What's New for agents**: after Claude Code, Codex, Copilot, Antigravity or Mistral Vibe updates, a new chat shows its release notes once; `/changelog` shows them any time
+- **Usage widgets** show limits from agent chats and from omp on connected hosts, including in the browser
 - omp's `/login` and `/model` pickers show Neuralwatt's logo
+
+#### Tabs
+
+- **Tear-off tabs**: drag a tab out of the window to open it in a new one, its programs still running
+- Drag a side tab onto another session on the same machine to move it there
+- Start a session with ⇧⌘N (Ctrl+Shift+F9 on Windows and Linux). In Files, ⇧⌘N still creates a folder
+- Record ⌃Tab and ⌃⇧Tab for Next tab and Previous tab in Settings › Keyboard without losing them in browser blocks and the SQL editor
+
+#### Windows
+
+- Choose whether a plain right-click in a terminal pastes or opens the context menu (Settings › General › Selection)
+
+#### iOS & Android
+
+- Rename connected or saved hosts from the Hosts list or Settings › Computers and hosts without reconnecting
+
+#### Plugins
+
+- **Git reviews for plugins**: `cx.git:review` reads what a review shows; `review_changed` and `git_changed` tell when to read again
+- **Plugin notes in git diffs**: `cx.git:annotate` adds notes and file badges, optionally for one `repo` and `source`; click a note or press Enter on it in Review changes
+- Plugin commands can apply only in git or file blocks (`block = "git"` or `"file"`), with keys that never take typing or the block's own shortcuts
+- A plugin can mix blocks drawn with `view` and native UI entries in one package
 
 ### Changed
 
 - The Git toolbar shows a spinner in place of the Fetch, Pull or Push icon while it runs, keeping the commit counts visible
+- Side tabs: switch between Files, Changes and Branches & tags in one click from the Files pane's header
+- Code spans in commit messages show as chips and copy with their backticks
+- Turkish: more of the interface is translated, including the disassembler, explorer and widgets
+- Font pickers on Windows and Linux list fonts by their names in Tern's language first, and find them by English name too
 
 #### macOS
 
 - Tern uses about 7 MB less memory for the system font
+
+#### Windows
+
+- Chinese characters missing from the chosen font follow Tern's language when it is Chinese, Japanese or Korean
+
+#### Plugins
+
+- In plugin `keys` hints on PCs, `cmd` shows Ctrl; use `meta`, `super` or `win` for the Windows or Super key
 
 ### Fixed
 
@@ -51,7 +94,10 @@ versions (`src/changelog.rs`).
 - Links in parentheses in chats and Markdown could take the closing `)` and Korean or other non-Latin text right after it, as in `PR(https://x.dev/1)은`
 - In Nix code, an escape in a string, such as `\"` or `''$`, or braces inside `${…}` could leave the code after it in the wrong colors
 - Buttons in a widget's card dragged the window instead of responding to clicks in the Dock layout
-- Processes showed Mac shortcuts for Quit, Force Quit and Copy on Windows and Linux
+- Menus, tooltips and keycaps could show Mac symbols on Windows, Linux and Tern Web, or keys you had changed
+- Closing one of several windows left its programs running when an idle mirror showed it; the close question now names anyone still viewing them
+- Git aliases such as `git st` open the same native views as their commands in zsh and bash, and keep their pager when no view can show the output
+- Turkish: search in Settings, pickers and the palette missed words with dotted or dotless I in the other case
 - Closing Tern's first window while another stayed open stopped update checks and Stencil sign-in until a restart
 - The Clock widget and the Branch card's commit times showed English weekday and month names in other interface languages
 - Simplified and Traditional Chinese showed English text in newer Settings, recovery, feedback, agent chat, DevTools Recorder and CLI messages
@@ -59,6 +105,9 @@ versions (`src/changelog.rs`).
 - Greek lowercase omega (ω) showed as a capital Ω in agent chats and other interface text
 - Rust, Python and Go SDKs: programs missed Shift+Enter, Ctrl+Enter and other modified keys inside tmux with `extended-keys` set to `always`
 - Rust and Python SDKs: Alt+Escape merged into the next key, and cursor position replies were taken for F3
+- Python, TypeScript and Go SDKs: programs that turn on paste events (mode 5522) didn't get them
+- SDKs: a cut-off clipboard packet blocked all later input, Ctrl+C included
+- TypeScript SDK: a malformed byte could swallow the next key or arrive as `�`
 - Rust SDK: programs could get Escape late, or the next key as Alt+key, when Tern sent them a message right after it
 
 #### omp & agent chats
@@ -89,6 +138,8 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Images sent through shared memory came out blank
+- Thicken text skipped code and diffs in GitHub conversations, Actions logs, agent chats and notebooks
+- Code blocks in rendered Markdown files ignored Settings › Files & Editor › Editor text thickness
 - Updating Tern could list a second, older Tern in Open With and app pickers
 
 #### Windows
@@ -104,6 +155,8 @@ versions (`src/changelog.rs`).
 - On Wayland, keys could get stuck repeating when typing with an input method such as fcitx5
 - Git marks in Files could stay out of date after edits in collapsed folders, staging or commits outside Tern
 - Desktop notifications could show a generic icon instead of Tern's
+- The GPU widget could show 0% or no reading while an NVIDIA GPU was busy
+- Files deleted from a Btrfs subvolume inside your home folder go to the home Trash, or to the subvolume's own when they can't be copied exactly
 - With `zenity`, a question naming a file with `&` or `<` in its name showed generic text instead of the question
 
 #### iOS & Android
@@ -115,6 +168,8 @@ versions (`src/changelog.rs`).
 - A word could appear twice while the keyboard edited it in the chat composer
 - Scrolling a pane is much smoother on phones and tablets with slower graphics, above all with anti-aliasing off
 - Android's Back slid pages at half the display's frame rate after a pause
+- On Xiaomi phones, tapping a terminal opened Xiaomi's Secure Keyboard instead of your own keyboard
+- On Android devices with a Mali-G52 GPU, the window could stay black after you returned to it with several busy panes open
 
 #### Plugins
 
