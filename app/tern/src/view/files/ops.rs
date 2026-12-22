@@ -827,9 +827,9 @@ pub fn paste_copied(app: &mut Tern, into: PathBuf) {
 /// engine suffixes it) opens rename.
 fn copy_into(app: &mut Tern, items: Vec<PathBuf>, into: PathBuf) {
 	let rename = matches!(items.as_slice(), [one] if one.parent() == Some(into.as_path())
-		|| one.file_name().is_some_and(|name| {
-			exists(app, &proto::join(&into, &proto::path_bytes(Path::new(name))))
-		}));
+	|| one.file_name().is_some_and(|name| {
+		exists(app, &proto::join(&into, &proto::path_bytes(Path::new(name))))
+	}));
 	let label = stencil_i18n::tr!("files_carly.files_ops.copied_items", items = count_label(&items));
 	filetree::run_op(&mut app.session, Op::Copy { items, into }, label, false, rename);
 	super::sync(app);

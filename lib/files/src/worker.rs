@@ -25,11 +25,11 @@
 //!   listed one is re-read at most four times a second. Where it sees listed
 //!   folders only (Linux), a [`watch::RepoWatch`] beside it schedules status
 //!   runs, or a 5 s poll where that can't cover the repository. Without a live
-//!   watcher, listed folders are re-read every 5 s while shown. Hidden for
-//!   10 s, the watchers and status stop; shown again, listed folders are re-read
-//!   (as deltas) and status runs once. Root switches keep up to four inactive roots
-//!   and their watchers for the same grace period, without listing or running
-//!   status while inactive; rapid switches replay cached results.
+//!   watcher, listed folders are re-read every 5 s while shown. Hidden for 10
+//!   s, the watchers and status stop; shown again, listed folders are re-read
+//!   (as deltas) and status runs once. Root switches keep up to four inactive
+//!   roots and their watchers for the same grace period, without listing or
+//!   running status while inactive; rapid switches replay cached results.
 //!
 //! Nothing here touches the front end's thread.
 

@@ -6339,10 +6339,14 @@ fn an_ime_composition_draws_at_the_focused_editors_caret() {
 	pane.view.compose(ui, None);
 	pane.sync();
 	assert!(!drawn(&pane, "ed").contains('['));
-	// A keyboard may start composing the word under the caret again on Backspace.
+	// A keyboard may start composing the word under the caret again on
+	// Backspace.
 	pane.frame(json!([["set", "ed", {"text": "a duplicates!", "cursor": 12}]]));
 	pane.sync();
-	pane.view.host_select(&mut pane.app.ui, 2, 12).expect("native selection");
+	pane
+		.view
+		.host_select(&mut pane.app.ui, 2, 12)
+		.expect("native selection");
 	for word in ["duplicates", "duplicate"] {
 		let marked = Preedit { text: word.into(), cursor: None };
 		pane.view.compose(&mut pane.app.ui, Some(&marked));
@@ -6360,9 +6364,14 @@ fn an_ime_composition_draws_at_the_focused_editors_caret() {
 		.expect("commit over native selection");
 	assert_eq!(
 		commit.event,
-		Some(json!({"ev": "edit", "sf": "s1", "id": "ed", "from": 2, "to": 12, "text": "duplicate", "cursor": 11, "len": 13}))
+		Some(
+			json!({"ev": "edit", "sf": "s1", "id": "ed", "from": 2, "to": 12, "text": "duplicate", "cursor": 11, "len": 13})
+		)
 	);
-	let host = pane.view.host_text(&mut pane.app.ui, true).expect("published");
+	let host = pane
+		.view
+		.host_text(&mut pane.app.ui, true)
+		.expect("published");
 	assert_eq!(host.text, "a duplicate!");
 }
 

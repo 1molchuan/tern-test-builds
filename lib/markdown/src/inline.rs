@@ -1424,7 +1424,8 @@ impl<'s, 'a> Scanner<'s, 'a> {
 		let mut end = rest
 			.find(|c: char| {
 				if c.is_whitespace()
-					|| c == '<' || (in_brackets && c == ']')
+					|| c == '<'
+					|| (in_brackets && c == ']')
 					|| (unbalanced && !c.is_ascii())
 				{
 					return true;

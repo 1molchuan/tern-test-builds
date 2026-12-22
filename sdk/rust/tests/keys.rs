@@ -69,13 +69,10 @@ fn cursor_position_reports_are_dropped_but_f3_is_kept() {
 	for seq in [&b"\x1b[R"[..], b"\x1b[1;1R", b"\x1b[12;40R", b"\x1b[12;2R", b"\x1b[1;40R"] {
 		assert_splits(seq, &[]);
 	}
-	assert_eq!(
-		decode_all(b"a\x1b[12;40Rb"),
-		vec![
-			Key { text: Some("a".into()), ..Key::named("a") },
-			Key { text: Some("b".into()), ..Key::named("b") }
-		]
-	);
+	assert_eq!(decode_all(b"a\x1b[12;40Rb"), vec![
+		Key { text: Some("a".into()), ..Key::named("a") },
+		Key { text: Some("b".into()), ..Key::named("b") }
+	]);
 	assert!(decode_all(b"\x1bOR")[0].is("f3"));
 	assert!(decode_all(b"\x1b[13;5~")[0].is("ctrl+f3"));
 	// tmux sends F3 with modifiers in the form of a report from row 1.
@@ -102,7 +99,8 @@ fn alt_escape_keeps_escape_and_next_key() {
 		}
 	}
 
-	// Chunk-split Alt+Escape followed by a plain key (held ESC ESC until 3rd byte).
+	// Chunk-split Alt+Escape followed by a plain key (held ESC ESC until 3rd
+	// byte).
 	let mut d = Decoder::new();
 	assert!(d.feed(b"\x1b").is_empty());
 	assert!(d.feed(b"\x1b").is_empty());

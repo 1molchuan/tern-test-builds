@@ -492,8 +492,7 @@ impl Document {
 		// nearest edge in UTF-16 units, not bytes.
 		// The lines may still be of longer text the app expected, so a stop
 		// need not be a boundary in this one.
-		let units =
-			|from: usize, to: usize| utf16_len(field.text.get(from..to).unwrap_or_default());
+		let units = |from: usize, to: usize| utf16_len(field.text.get(from..to).unwrap_or_default());
 		let i = line.stops.partition_point(|&(b, _)| b <= byte);
 		let at = match (line.stops[..i].last(), line.stops.get(i)) {
 			(Some(&(left, _)), Some(&(right, x)))

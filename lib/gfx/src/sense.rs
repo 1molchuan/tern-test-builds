@@ -56,7 +56,6 @@ use std::sync::{
 	Arc,
 	atomic::{AtomicBool, AtomicUsize, Ordering},
 };
-
 #[cfg(native)]
 use std::{sync::LazyLock, time::Duration};
 
@@ -313,9 +312,7 @@ pub fn finish_sensing() {
 		return;
 	};
 	let (done, finished) = flume::bounded(1);
-	if tx.send(Job::Finish(done)).is_ok()
-		&& finished.recv_timeout(Duration::from_secs(5)).is_err()
-	{
+	if tx.send(Job::Finish(done)).is_ok() && finished.recv_timeout(Duration::from_secs(5)).is_err() {
 		tracing::warn!("the backdrop sense reader did not finish");
 	}
 }

@@ -98,8 +98,8 @@
 //! on disk is kept in `<cache>/updates/kept/<stamp>/root`, laid out as its
 //! package unpacks ([`Install::pack`]: files hard-linked where the volume
 //! allows, else copied; a bundle under a hidden name, so `LaunchServices`
-//! doesn't list a second Tern), and [`Shared`] names it with the installation it
-//! came from ([`Previous`]). While the build that install brought is still
+//! doesn't list a second Tern), and [`Shared`] names it with the installation
+//! it came from ([`Previous`]). While the build that install brought is still
 //! on disk ([`way_back`]) the window offers to go back to it: the kept build
 //! is swapped in as an update is, the build it replaces is skipped (no check
 //! downloads it again; a newer build installs as usual, which ends the skip),

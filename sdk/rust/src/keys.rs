@@ -269,7 +269,7 @@ fn escape(b: &[u8], flush: bool) -> Step {
 				Step::Wait => Step::Wait,
 				Step::Took(n, key) => {
 					Step::Took(n + 1, key.map(|k| Key { alt: true, text: None, ..k }))
-				}
+				},
 			},
 			_ => Step::Took(2, Some(Key { alt: true, ..Key::named("escape") })),
 		},
@@ -431,7 +431,11 @@ fn other_key(code: u32, mods: u32) -> Option<Key> {
 			let mut key = Key::named(name).with_mods(mods);
 			key.shift |= upper;
 			if !key.ctrl && !key.alt && !key.meta {
-				key.text = Some(if key.shift { ch.to_uppercase().collect() } else { ch.to_string() });
+				key.text = Some(if key.shift {
+					ch.to_uppercase().collect()
+				} else {
+					ch.to_string()
+				});
 			}
 			return Some(key);
 		},

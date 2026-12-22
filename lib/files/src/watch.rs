@@ -7,7 +7,8 @@
 //!
 //! [`RepoWatch`] watches a whole git worktree for what can change its
 //! `git status`: for a view of a repository with no Files tree listing it,
-//! and on Linux for the Files engine, whose tree watch sees listed folders only.
+//! and on Linux for the Files engine, whose tree watch sees listed folders
+//! only.
 
 use std::{
 	io,

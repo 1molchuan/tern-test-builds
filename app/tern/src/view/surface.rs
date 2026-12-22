@@ -1310,8 +1310,7 @@ impl Views {
 			// were.
 			ui.blur();
 			grid.focus(ui);
-			if let Some(m) =
-				stand_in.and_then(|s| self.mounted.iter_mut().find(|m| m.key == s.screen))
+			if let Some(m) = stand_in.and_then(|s| self.mounted.iter_mut().find(|m| m.key == s.screen))
 			{
 				m.view.enter_tray(ui);
 			}
@@ -1490,9 +1489,7 @@ impl Views {
 			let outs = m.held.drain(..).chain(m.view.take());
 			for out in outs.chain(send.map(Output::Event)) {
 				match out {
-					Output::Event(event)
-						if waits && sends(term.screen().surfaces(), m.key, &event) =>
-					{
+					Output::Event(event) if waits && sends(term.screen().surfaces(), m.key, &event) => {
 						m.send = Some(event);
 					},
 					Output::Event(_) if stale => {},

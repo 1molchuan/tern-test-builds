@@ -1469,7 +1469,8 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		return;
 	};
 	if ed.drawn.as_ref() != Some(&next) {
-		// Only preserve a hidden label's width while the source gutter is unchanged.
+		// Only preserve a hidden label's width while the source gutter is
+		// unchanged.
 		if next.preedit.is_some()
 			&& ed.gutter_pad.is_some()
 			&& ed.drawn.as_ref().is_some_and(|d| d.gutter != next.gutter)
@@ -2741,7 +2742,8 @@ fn pointer_up(st: &mut State, ui: &mut Document, ev: &Event, id: &str) {
 }
 
 /// The text nodes drawing the editor's text (not its prompt, ghost or
-/// placeholder), in source order; `None` if they cannot account for the source bytes.
+/// placeholder), in source order; `None` if they cannot account for the source
+/// bytes.
 fn runs(ui: &Document, flow: NodeId, d: &Drawn) -> Option<Vec<Run>> {
 	const APART: [&str; 9] = [
 		"sf-ed-prompt",
@@ -2768,7 +2770,8 @@ fn runs(ui: &Document, flow: NodeId, d: &Drawn) -> Option<Vec<Run>> {
 				at += t.len();
 			},
 			NodeKind::Element(_) => {
-				// The caret separates the visible runs on either side of the replaced selection.
+				// The caret separates the visible runs on either side of the
+				// replaced selection.
 				if d.preedit.is_some() && ui.has_class(n, "sf-caret") {
 					for piece in &d.pieces {
 						if let Piece::Text { selected: true, range, .. } = piece {
@@ -3371,7 +3374,8 @@ fn draw(ui: &mut Document, flow: NodeId, caret: NodeId, d: &Drawn) {
 	let mut start = 0;
 	let mut gutter_pending = lined;
 	for piece in &d.pieces {
-		// A replacement starts on this line even when its hidden text precedes the caret.
+		// A replacement starts on this line even when its hidden text precedes
+		// the caret.
 		if gutter_pending {
 			gutter_pending = false;
 			draw_gutter(ui, flow, d, line, start);
@@ -3417,7 +3421,8 @@ fn draw(ui: &mut Document, flow: NodeId, caret: NodeId, d: &Drawn) {
 					ui.append(flow, ph);
 				}
 			},
-			// The IME hides the selection, but decorations still index the source lines.
+			// The IME hides the selection, but decorations still index the source
+			// lines.
 			Piece::Text { selected: true, range, .. } if d.preedit.is_some() => {
 				if lined {
 					line += d.text[range.clone()].matches('\n').count();

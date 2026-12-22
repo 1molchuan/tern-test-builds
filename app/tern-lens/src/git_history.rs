@@ -2144,8 +2144,8 @@ mod tests {
 
 	#[test]
 	fn commit_name_lists_link_the_files_git_quotes() {
-		let commit = "commit 39857c8d39857c8d39857c8d39857c8d39857c8d\nAuthor: A <a@b.c>\nDate:   Mon Dec \
-		              21 10:00:00 2026 +0000\n\n    subject\n\n";
+		let commit = "commit 39857c8d39857c8d39857c8d39857c8d39857c8d\nAuthor: A <a@b.c>\nDate:   \
+		              Mon Dec 21 10:00:00 2026 +0000\n\n    subject\n\n";
 		for (flag, files, expected) in [
 			("--name-only", r#""caf\303\251.txt""#, "caf%C3%A9.txt"),
 			("--name-status", "A\t\"caf\\303\\251.txt\"", "caf%C3%A9.txt"),
