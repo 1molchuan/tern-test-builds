@@ -484,7 +484,7 @@ fn draw_all(app: &mut Tern, editing: bool) {
 	let cx = Cx { app, facts: facts.as_ref(), decls: &decls, pane, now };
 	let previous = app.widgets.drawn.as_ref();
 	let locale_changed = previous.is_some_and(|d| d.locale != drawn.locale);
-	let previous = previous.filter(|d| !locale_changed);
+	let previous = previous.filter(|_| !locale_changed);
 	let mut after = false;
 	let mut patches = Vec::new();
 	for root in slots(app) {
