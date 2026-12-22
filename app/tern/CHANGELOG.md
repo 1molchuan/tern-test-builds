@@ -68,6 +68,9 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Clicking the git chip in an agent's composer opened Tern's review even when a plugin replaces Review changes
+### Changed
+
+- The Git toolbar shows a spinner in place of the Fetch, Pull or Push icon while it runs, keeping the commit counts visible
 
 ## 1.0.2
 
