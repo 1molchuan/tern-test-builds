@@ -118,9 +118,9 @@ fn run() -> std::io::Result<i32> {
 /// and every standard handle is that console's or missing. A pipe, a file
 /// or `NUL` there means a caller collects the output or waits for the exit
 /// code (a program starting `tern` with a hidden console of its own);
-/// `STARTF_USESTDHANDLES` or `WT_SESSION` on a console with one process
-/// means a pseudoconsole host (Tern's own PTY launcher, `wt.exe`) started
-/// this launcher directly as the pane's sole process and expects it to stay
+/// `STARTF_USESTDHANDLES` on a console with one process means a
+/// pseudoconsole host (Tern's own PTY launcher, `wt.exe`) started this
+/// launcher directly as the pane's sole process and expects it to stay
 /// attached and wait.
 #[cfg(windows)]
 fn alone() -> bool {
@@ -157,13 +157,7 @@ fn alone() -> bool {
 	// `GetStartupInfoW` initializes it and cannot fail.
 	unsafe { GetStartupInfoW(&raw mut startup) };
 	let explicit_std_handles = (startup.dwFlags & STARTF_USESTDHANDLES) != 0;
-	let in_windows_terminal = std::env::var_os("WT_SESSION").is_some();
-	should_detach(ConsoleState {
-		attached_processes,
-		console_handles_only,
-		explicit_std_handles,
-		in_windows_terminal,
-	})
+	should_detach(ConsoleState { attached_processes, console_handles_only, explicit_std_handles })
 }
 
 /// Process console attachment signals inspected by [`alone`].
@@ -175,23 +169,18 @@ struct ConsoleState {
 	console_handles_only: bool,
 	/// Whether `STARTUPINFOW.dwFlags` has `STARTF_USESTDHANDLES` set.
 	explicit_std_handles: bool,
-	/// Whether `WT_SESSION` is present in the environment.
-	in_windows_terminal:  bool,
 }
 
 /// Whether `tern.com` should drop its console and spawn `tern.exe` detached:
 /// only when all standard handles are console handles (or missing) and either
 /// no console is attached (Windows 11 24H2+ Explorer/Run with the `detached`
 /// manifest policy) or this launcher is alone in a console Windows created
-/// without an explicit pseudoconsole host (`STARTF_USESTDHANDLES` or
-/// `WT_SESSION`).
+/// without an explicit pseudoconsole host (`STARTF_USESTDHANDLES`).
 #[cfg(any(windows, test))]
 const fn should_detach(state: ConsoleState) -> bool {
 	state.console_handles_only
 		&& (state.attached_processes == 0
-			|| (state.attached_processes == 1
-				&& !state.explicit_std_handles
-				&& !state.in_windows_terminal))
+			|| (state.attached_processes == 1 && !state.explicit_std_handles))
 }
 
 /// A job holding `child` that ends it when the job's last handle (the one
@@ -245,7 +234,6 @@ mod tests {
 			attached_processes:   0,
 			console_handles_only: true,
 			explicit_std_handles: false,
-			in_windows_terminal:  false,
 		}));
 		// DETACHED_PROCESS with explicit INVALID_HANDLE_VALUE handles still has
 		// no console.
@@ -253,61 +241,42 @@ mod tests {
 			attached_processes:   0,
 			console_handles_only: true,
 			explicit_std_handles: true,
-			in_windows_terminal:  false,
 		}));
-		// Pre-24H2 Explorer/Run/shortcut (ConHost or Windows Terminal DefTerm):
-		// Windows opened a console for this launcher alone without
-		// STARTF_USESTDHANDLES.
+		// Pre-24H2 Explorer/Run/shortcut (ConHost or Windows Terminal DefTerm)
+		// or `CREATE_NEW_CONSOLE`: Windows opened a console for this launcher
+		// alone without STARTF_USESTDHANDLES.
 		assert!(should_detach(ConsoleState {
 			attached_processes:   1,
 			console_handles_only: true,
 			explicit_std_handles: false,
-			in_windows_terminal:  false,
 		}));
 	}
 
 	#[test]
-	fn stays_attached_in_conpty_windows_terminal_shells_and_pipes() {
-		// Tern ConPTY direct launch (e.g. ResumePlan::Direct): count == 1 with
-		// STARTF_USESTDHANDLES.
+	fn stays_attached_in_conpty_shells_and_pipes() {
+		// Tern ConPTY (`ResumePlan::Direct`) or `wt.exe` direct launch:
+		// count == 1 with STARTF_USESTDHANDLES.
 		assert!(!should_detach(ConsoleState {
 			attached_processes:   1,
 			console_handles_only: true,
 			explicit_std_handles: true,
-			in_windows_terminal:  false,
-		}));
-		// Windows Terminal direct launch (`wt.exe tern ...`): WT_SESSION set.
-		assert!(!should_detach(ConsoleState {
-			attached_processes:   1,
-			console_handles_only: true,
-			explicit_std_handles: false,
-			in_windows_terminal:  true,
-		}));
-		assert!(!should_detach(ConsoleState {
-			attached_processes:   1,
-			console_handles_only: true,
-			explicit_std_handles: true,
-			in_windows_terminal:  true,
 		}));
 		// Inside a shell (PowerShell / cmd): another process shares the console.
 		assert!(!should_detach(ConsoleState {
 			attached_processes:   2,
 			console_handles_only: true,
 			explicit_std_handles: false,
-			in_windows_terminal:  false,
 		}));
 		// Redirected stdio (pipe/file/NUL): caller collects output or waits.
 		assert!(!should_detach(ConsoleState {
 			attached_processes:   0,
 			console_handles_only: false,
 			explicit_std_handles: true,
-			in_windows_terminal:  false,
 		}));
 		assert!(!should_detach(ConsoleState {
 			attached_processes:   1,
 			console_handles_only: false,
 			explicit_std_handles: false,
-			in_windows_terminal:  false,
 		}));
 	}
 }
