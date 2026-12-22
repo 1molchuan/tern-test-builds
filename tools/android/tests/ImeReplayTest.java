@@ -151,7 +151,7 @@ public final class ImeReplayTest {
         sim.due = sim.reports.size();
         for (Object[] r : reports) {
             activity.setTextField(session, (Long) r[0], (String) r[1], (Integer) r[2],
-                    (Integer) r[3], true);
+                    (Integer) r[3], true, live);
         }
     }
 
@@ -209,16 +209,22 @@ public final class ImeReplayTest {
     }
 
     private static boolean lagged;
+    private static boolean live;
 
     private static void start(boolean field, String text) {
+        start(field, text, false);
+    }
+
+    private static void start(boolean field, String text, boolean liveEdits) {
+        live = liveEdits;
         session++;
         lag = lagged;
         sim = new Sim(field, text);
         activity.setTextInput(session, true, false, false, false);
         if (field) {
-            activity.setTextField(session, 0, text, text.length(), text.length(), true);
+            activity.setTextField(session, 0, text, text.length(), text.length(), true, live);
         } else {
-            activity.setTextField(session, 0, null, 0, 0, false);
+            activity.setTextField(session, 0, null, 0, 0, false, false);
         }
     }
 
@@ -434,6 +440,153 @@ public final class ImeReplayTest {
         check("suggestion replaces the word", k, "hello world ", 11);
     }
 
+    private static void slashCommandSelection() {
+        start(true, "/", true);
+        Keyboard k = new Keyboard("keyboard moves before command");
+        compose(k, "review");
+        k.call(() -> k.ic().setSelection(0, 0));
+        k.call(() -> k.ic().commitText("x", 1));
+        check("keyboard cursor move", k, "x/review", 1);
+
+        start(true, "/", true);
+        Keyboard app = new Keyboard("app moves before command");
+        compose(app, "review");
+        settle();
+        sim.anchor = sim.focus = 0;
+        activity.setTextField(session, Long.MAX_VALUE, sim.text, 0, 0, true, live);
+        app.call(() -> app.ic().commitText("x", 1));
+        check("app cursor move", app, "x/review", 1);
+
+        start(true, "/", true);
+        Keyboard next = new Keyboard("reconnected command");
+        compose(next, "review");
+        next.ic().closeConnection();
+        next.connect();
+        next.call(() -> next.ic().commitText("!", 1));
+        check("reconnected command", next, "/review!");
+
+        start(true, "/", true);
+        Keyboard overlap = new Keyboard("overlapping connections");
+        InputConnection previous = overlap.ic();
+        overlap.connect();
+        compose(overlap, "rev");
+        previous.closeConnection();
+        overlap.call(() -> overlap.ic().setComposingText("review", 1));
+        overlap.call(() -> overlap.ic().finishComposingText());
+        check("previous connection closes during composition", overlap, "/review");
+    }
+
+    private static void blurBeforeHandoff() {
+        for (String initial : new String[] {"/", ""}) {
+            start(true, initial, !initial.isEmpty());
+            Keyboard k = new Keyboard("blur before handoff");
+            compose(k, "rev");
+            InputConnection owner = k.ic();
+            k.connect();
+            try {
+                Method cancel = view.getClass().getDeclaredMethod("cancelConnection");
+                cancel.setAccessible(true);
+                cancel.invoke(view);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+            k.connect();
+            if (owner.commitText("stale", 1)) {
+                throw new AssertionError("previous connection survived blur");
+            }
+            k.call(() -> k.ic().commitText("!", 1));
+            check("blur before handoff", k, initial.isEmpty() ? "!" : "/rev!");
+        }
+    }
+
+    private static void liveCompletion() {
+        start(true, "look at @");
+        Keyboard k = new Keyboard("completion policy");
+        compose(k, "s");
+        settle();
+        live = true;
+        k.call(() -> activity.setTextField(session, Long.MAX_VALUE, sim.text,
+                sim.anchor, sim.focus, true, live));
+        if (!sim.text.equals("look at @s") || !sim.preedit.isEmpty()) {
+            throw new AssertionError("pending composition not published: " + sim.edits);
+        }
+        k.call(() -> k.ic().setComposingText("src", 1));
+        check("live mention without restart", k, "look at @src");
+        live = false;
+        k.batch(() -> {
+            k.ic().finishComposingText();
+            k.ic().commitText(" ", 1);
+            k.ic().setComposingText("draft", 1);
+        });
+        if (!sim.preedit.equals("draft") || !sim.text.equals("look at @src ")) {
+            throw new AssertionError("ordinary prose committed early: " + sim.edits);
+        }
+        k.call(() -> k.ic().finishComposingText());
+        check("ordinary prose after mention", k, "look at @src draft");
+    }
+
+    private static void slashCommand() {
+        start(true, "");
+        Keyboard trigger = new Keyboard("composed trigger");
+        trigger.call(() -> trigger.ic().setComposingText("/rev", 1));
+        settle();
+        live = true;
+        trigger.call(() -> activity.setTextField(session, Long.MAX_VALUE, sim.text,
+                sim.anchor, sim.focus, true, live));
+        if (!sim.text.equals("/rev") || !sim.preedit.isEmpty()) {
+            throw new AssertionError("composed trigger not published: " + sim.edits);
+        }
+        trigger.call(() -> trigger.ic().setComposingText("/review", 1));
+        live = false;
+        trigger.batch(() -> {
+            trigger.ic().commitText("/review", 1);
+            trigger.ic().commitText(" ", 1);
+            trigger.ic().setComposingText("draft", 1);
+        });
+        if (!sim.text.equals("/review ") || !sim.preedit.equals("draft")) {
+            throw new AssertionError("argument committed in the same batch: " + sim.edits);
+        }
+        trigger.call(() -> trigger.ic().finishComposingText());
+        check("batched command argument", trigger, "/review draft");
+
+        for (String separator : new String[] {" ", "\u00a0", "\n"}) {
+            start(true, "/", true);
+            Keyboard word = new Keyboard("uninterrupted command");
+            compose(word, "review");
+            String revision = "review" + separator + "draft";
+            live = false;
+            word.call(() -> word.ic().setComposingText(revision, 1));
+            if (!sim.text.equals("/review") || !sim.preedit.equals(revision)) {
+                throw new AssertionError("multiword revision committed early: " + sim.edits);
+            }
+            word.call(() -> word.ic().finishComposingText());
+            check("uninterrupted command", word, "/" + revision);
+        }
+
+        for (String separator : new String[] {"-", " "}) {
+            start(true, "/", true);
+            Keyboard k = new Keyboard("slash command");
+            compose(k, "review");
+            if (!sim.text.equals("/review") || !sim.preedit.isEmpty()) {
+                throw new AssertionError("command still awaiting commit: " + sim.edits);
+            }
+            k.batch(() -> {
+                k.ic().commitText("review", 1);
+                k.ic().commitText(separator, 1);
+            });
+            k.call(() -> k.ic().deleteSurroundingText(1, 0));
+            check("slash command after '" + separator + "' and backspace", k, "/review");
+        }
+        start(true, "/review ");
+        Keyboard k = new Keyboard("command arguments");
+        compose(k, "draft");
+        if (!sim.preedit.equals("draft") || !sim.text.equals("/review ")) {
+            throw new AssertionError("argument committed early: " + sim.edits);
+        }
+        k.call(() -> k.ic().finishComposingText());
+        check("command arguments", k, "/review draft");
+    }
+
     public static void main(String[] args) throws Exception {
         System.load(args[0]);
         Looper.prepareMainLooper();
@@ -489,6 +642,14 @@ public final class ImeReplayTest {
             boolean field = mode % 2 == 0;
             lagged = mode >= 2;
             Runnable[] cases = {
+                () -> {
+                    if (field) {
+                        slashCommand();
+                        liveCompletion();
+                        slashCommandSelection();
+                        blurBeforeHandoff();
+                    }
+                },
                 () -> swiftKeyHelloWorld(field),
                 () -> finishThenSpace(field),
                 () -> autocorrect(field),

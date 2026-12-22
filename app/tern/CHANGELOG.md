@@ -208,6 +208,7 @@ versions (`src/changelog.rs`).
 
 #### iOS & Android
 
+- On Android, slash commands and `@`, `^` and `#` suggestions update as you type in the chat composer
 - Tapping the size stepper beside Settings › Appearance › Font or UI font no longer opens the font chooser
 - Turning a phone sideways while viewing an image, diagram or 3D model no longer blanks the picture and scrambles the viewer's bars
 - On some Android phones, scrolling and animations no longer stay at 60 Hz with Settings › Advanced › Rendering › Frame rate set to Display or 120

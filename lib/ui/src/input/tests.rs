@@ -6071,6 +6071,7 @@ fn a_host_text_handle_drag_delivers_select() {
 		area,
 		Some(HostText {
 			text: text.into(),
+			live: false,
 			selection: (0, 5),
 			frame: gfx::Rect::new(0.0, 0.0, 110.0, 20.0),
 			caret: gfx::Rect::new(50.0, 0.0, 2.0, 20.0),
@@ -6123,6 +6124,7 @@ fn a_long_press_in_host_text_offers_paste() {
 		area,
 		Some(HostText {
 			text:      "hello".into(),
+			live:      false,
 			selection: (5, 5),
 			frame:     gfx::Rect::new(0.0, 0.0, 110.0, 20.0),
 			caret:     gfx::Rect::new(50.0, 0.0, 2.0, 20.0),

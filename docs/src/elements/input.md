@@ -210,6 +210,10 @@ typed text. The field must be the `focus` for the composition to appear at its
 caret. A block's `key` handler gets the committed text like typing: one key per
 character, each with its `text`.
 
+On Android, prompt composers receive edits while the keyboard is still composing
+a leading slash command or a token starting with `@`, `^` or `#`, so suggestions
+can update before the keyboard commits the word.
+
 ## `editor`
 
 A multi-line field. Text soft-wraps (`white-space: pre-wrap`, breaking

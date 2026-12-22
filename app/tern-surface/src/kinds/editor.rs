@@ -143,7 +143,10 @@ use stencil_i18n::tr;
 use stencil_math::Vec2;
 use stencil_term::{Document as TermDoc, Kind, Node};
 use stencil_tex::Paint as TexPaint;
-use stencil_textbuf::segment;
+use stencil_textbuf::{
+	segment,
+	trigger::{self, Start},
+};
 use stencil_ui::{
 	Document, EditCommand, Event, EventKind, FieldLine, HostText, InlineStyle, NodeId, NodeKind,
 	PointerButton, ScrollbarPolicy, SvgElement, Tag, TextPos,
@@ -559,6 +562,8 @@ struct Ed {
 	/// The program edits modally (a vim `mode`) or not at all (`readonly`):
 	/// native editing steps aside.
 	modal:      bool,
+	/// Prompt composers filter completions on edits, not visual preedit.
+	prompt:     bool,
 	/// The native selection, drawn instead of the program's caret and
 	/// anchor; dropped when the text changes.
 	sel:        Option<Sel>,
@@ -1403,6 +1408,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	ed.reported = cursor;
 	ed.anchor = anchor.map(|_| shown_sel.anchor);
 	ed.modal = mode.is_some() || readonly;
+	ed.prompt = prompt;
 	ed.ghost.clear();
 	if !secret {
 		ed.ghost.push_str(p.str("ghost").unwrap_or_default());
@@ -1997,6 +2003,16 @@ pub fn host_text(ui: &Document, m: &mut Mounted) -> Option<HostText> {
 	};
 	let text = text.to_owned();
 	let selection = (utf16_to_byte(&text, anchor), utf16_to_byte(&text, focus));
+	let live = ed.prompt
+		&& match &ed.preedit {
+			Some(p) if p.text.contains(char::is_whitespace) => false,
+			Some(p) => {
+				let before = &text[..selection.0.min(selection.1)];
+				let marked = &p.text[..preedit_caret(p)];
+				live_completion(marked, before.chars().next_back()) || live_completion(before, None)
+			},
+			None => live_completion(&text[..selection.1], None),
+		};
 	let frame = ui.rect_now(scroll).raw();
 	let caret = ed.caret;
 	let typed = ed
@@ -2024,7 +2040,16 @@ pub fn host_text(ui: &Document, m: &mut Mounted) -> Option<HostText> {
 		},
 		_ => Vec::new(),
 	};
-	Some(HostText { text, selection, frame, caret, lines })
+	Some(HostText { text, live, selection, frame, caret, lines })
+}
+
+fn live_completion(before: &str, preceding: Option<char>) -> bool {
+	let caret = before.len();
+	(preceding.is_none()
+		&& trigger::find(before, caret, "/", Start::Line, None).is_some_and(|m| m.range.start == 0))
+		|| ["@", "^", "#"]
+			.iter()
+			.any(|prefix| trigger::find(before, caret, prefix, Start::Token, preceding).is_some())
 }
 
 /// How many bytes of typing drawn at the caret (`cursor`, UTF-16 into the
