@@ -26,7 +26,7 @@
 			--ft-he: 6px;
 			--ft-hl: 18px;
 			--ft-kept: 1;
-			--ft-tools-count: 3;
+			--ft-rv: 2;
 		}
 	}
 }
@@ -187,11 +187,10 @@
    their room and a long name gives way in its middle, keeping its tail (.mid: span.h ends in the ellipsis, span.t
    stays whole; view/files/mod.rs name_tail). The sums are of the tools' own sizes: a button and the gap after it
    (--ft-hs) and the overlay's inset from the header's end (--ft-he; the title's from its start is --ft-hx);
-   --ft-kept counts the buttons shown at rest (Hide, and a pressed pin), --ft-tools-count includes the tools that
-   fade in on Files (pin and More; More alone in a narrow pane), and --ft-pb counts the plugins' (.ft-plugins) */
+   --ft-kept counts the buttons shown at rest (Hide, and a pressed pin), --ft-rv those that fade in beside them (pin
+   and More; More alone in a narrow pane), --ft-pb the plugins' (.ft-plugins) and --ft-sw is the view switcher's room
+   while it shows (.segmented) */
 	.ft-head {
-		--ft-all-tools: calc(var(--ft-he) + (var(--ft-tools-count) + var(--ft-pb, 0)) * var(--ft-hs));
-		--ft-tools-room: var(--ft-all-tools);
 		container-type: inline-size;
 		container-name: files-head;
 		position: relative;
@@ -199,40 +198,45 @@
 		flex: none;
 		display: flex;
 		align-items: center;
-		padding: 0 calc(var(--ft-he) + var(--ft-kept) * var(--ft-hs)) 0 var(--ft-hx);
+		padding: 0 calc(var(--ft-he) + var(--ft-kept) * var(--ft-hs) + var(--ft-sw, 0px)) 0
+			var(--ft-hx);
 		box-shadow: inset 0 -1px 0 var(--l1);
 		min-width: 0;
 		/* the title ends a gap before the first tool: the room comes at once and goes only when the tools have faded
 	   (.15s), so the two never overlap */
 		transition: padding-right 0s 0.15s;
 		.ft:hover &,
-		&:focus-within,
+		&:has(.ft-hb:focus-visible),
 		&:has(.ft-hb[aria-expanded='true']) {
-			padding-right: var(--ft-tools-room);
+			padding-right: calc(
+				var(--ft-he) + (var(--ft-kept) + var(--ft-rv) + var(--ft-pb, 0)) * var(--ft-hs) +
+					var(--ft-sw, 0px)
+			);
 			transition: padding-right 0s;
 		}
 		&.pinned {
 			--ft-kept: 2;
+			--ft-rv: 1;
+		}
+		/* the switcher's three 22px segments, their gaps and its padding, and the gap after it; More holds the pin */
+		&.segmented {
+			--ft-rv: 1;
+			--ft-sw: calc(74px + var(--ft-hg));
 		}
 	}
-	/* Keep the same edge with the switcher in or out, even when hover
-	   tools disappear on Changes and Branches & tags. */
+	/* The view switcher stands beside Hide on every tab, and the tools that come and go fade in before it, over the
+	   name's end. Out of room it leaves the flow but keeps its place, which band.rs measures. */
 	.ft-fv {
 		flex: none;
-		margin-left: auto;
+		order: 2;
 		&.out {
 			position: absolute;
-			right: var(--ft-all-tools);
+			right: var(--ft-hs);
 			top: calc(50% - 11px);
 		}
 	}
-	.ft .ft-head.segmented {
-		column-gap: 6px;
-		padding-right: var(--ft-all-tools);
-		transition: padding-right 0s;
-		.ft-tools {
-			padding-left: 0;
-		}
+	.ft .ft-fv .fv-b {
+		width: 22px;
 	}
 	.ft-gl {
 		display: flex;
@@ -404,13 +408,13 @@
 			color: var(--accent-ink);
 			background: var(--accent-tint);
 		}
-		/* a pressed pin stays shown at rest, beside Hide (in the room .pinned keeps) */
+		/* a pressed pin stays shown at rest, beside Hide or the view switcher (in the room .pinned keeps) */
 		&.on {
 			order: 1;
 		}
 	}
 	.ft-hide {
-		order: 2;
+		order: 3;
 	}
 	/* the plugins' buttons (tern.files.button), before More; they stay on every tab and in a narrow pane (More doesn't
    hold them) */
@@ -426,7 +430,7 @@
 	/* A narrow pane keeps only More and Hide (and a pressed pin); More holds the rest. */
 	@container files-tree (width < 182px) {
 		.ft-head {
-			--ft-tools-count: calc(var(--ft-kept) + 1);
+			--ft-rv: 1;
 		}
 	}
 	@container files-head (width < 182px) {
@@ -436,6 +440,9 @@
 				display: grid;
 			}
 		}
+	}
+	.ft-head.segmented .ft-opt:not(.on) {
+		display: none;
 	}
 	.ft {
 		&.collapsing > :not(.ft-grip) {
@@ -589,10 +596,11 @@
 		&.t-refs .ft-rv:not(.ft-plugin) {
 			display: none;
 		}
-		/* …so the name keeps the room those tools would have taken on hover */
+		/* …so the name keeps the room those tools would have taken */
 		&.t-changes .ft-head,
 		&.t-refs .ft-head {
-			--ft-tools-room: calc(var(--ft-he) + (var(--ft-kept) + var(--ft-pb, 0)) * var(--ft-hs));
+			--ft-kept: 1;
+			--ft-rv: 0;
 		}
 	}
 

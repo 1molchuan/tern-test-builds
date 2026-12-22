@@ -16,8 +16,9 @@
 //! pane, a large avatar: [`fit`] measures each frame), it leaves the band,
 //! the name comes back and the header's title drops the views down instead
 //! ([`super::switch`]). With Side tabs, the same control sits in the
-//! Files pane header if there's room alongside the title and header tools.
-//! With either placement, the Changes sheet omits its duplicate ±.
+//! Files pane's header beside Hide (`.ft-fv`), where that leaves the folder
+//! name [`HEAD_NAME`] with every header tool shown. With either placement,
+//! the Changes sheet omits its duplicate ±.
 
 use stencil_ui::{Document, NodeId, RetainedComponent, Tag, css::Length, ui};
 use tern_icons::Icon;
@@ -32,6 +33,22 @@ const TO: f32 = 4.0;
 /// The session name's room (CSS px) beyond the name: 6 before it, 2 after
 /// (files-layout.css, `.tn-session-tab .nm`).
 const NAME_ROOM: f32 = 8.0;
+
+/// The least room (CSS px) the Side tabs control leaves the folder name in
+/// the pane's header while the tools show: what the narrowest pane leaves
+/// it without the control. At rest the name has the tools' room as well.
+const HEAD_NAME: f32 = 56.0;
+
+/// A header tool and the gap after it (CSS px; files.css, `--ft-hs`).
+const HEAD_TOOL: f32 = 33.0;
+
+/// Between the folder name's room and the control (CSS px): the title's end
+/// padding and the gap before the tools (files.css, `.ft-title`, `--ft-hg`).
+const HEAD_GAP: f32 = 10.0;
+
+/// The host chip at its narrowest and the gap before it (CSS px; files.css,
+/// `.ft-host`, `--ft-gap`).
+const HEAD_HOST: f32 = 51.0;
 
 /// The control in the band ([`mount`], [`fit`]).
 #[derive(Debug, Default)]
@@ -259,27 +276,40 @@ pub fn fit(app: &mut Tern) {
 	app.render();
 }
 
-/// The segments end before the fully revealed tools whether they're in or
-/// out of flow. Leave enough room for the folder glyph and an abbreviated
-/// name, plus the host chip when present.
+/// Whether the Side tabs header has room for the control, which stands in
+/// one place shown or not: [`HEAD_NAME`] before it with every tool shown
+/// (More, a pressed pin, the plugins'), and the host chip when there is one.
+/// The Files tab's tools count on every tab, so switching views never moves
+/// it. A pane that isn't laid out keeps the last answer, right again the
+/// moment it shows.
 fn fits_header(app: &mut Tern, zoom: f32) -> bool {
+	let last = app.tree.band.header;
 	if !vtabs::vertical(app) || !super::shows(app) {
-		return false;
+		return last;
 	}
+	let plugins = app.plugins.files_buttons().len();
 	let ui = &mut app.ui;
 	let Some(head) = super::part(ui, app.tree.root, &["ft-head"]) else {
-		return false;
+		return last;
 	};
-	let Some(segments) = super::part(ui, head, &["ft-fv"]) else {
-		return false;
+	let (Some(segments), Some(name), Some(host)) = (
+		super::part(ui, head, &["ft-tools", "ft-fv"]),
+		super::part(ui, head, &["ft-title", "ft-name"]),
+		super::part(ui, head, &["ft-title", "ft-host"]),
+	) else {
+		return last;
 	};
 	if !ui.rendered(segments) {
-		return false;
+		return last;
 	}
-	let remote =
-		super::part(ui, head, &["ft-title", "ft-host"]).is_some_and(|host| ui.has_class(host, "on"));
-	let min = if remote { 131.0 } else { 80.0 };
-	ui.rect(segments).raw().x - ui.rect(head).raw().x >= min * zoom
+	let tools = 1 + usize::from(ui.has_class(head, "pinned")) + plugins;
+	let host = if ui.has_class(host, "on") {
+		HEAD_HOST
+	} else {
+		0.0
+	};
+	let need = HEAD_NAME + host + HEAD_GAP + tools as f32 * HEAD_TOOL;
+	ui.rect(segments).raw().x - ui.rect(name).raw().x >= need * zoom
 }
 
 /// Gives the band's room (files-layout.css) the lead's width from the last

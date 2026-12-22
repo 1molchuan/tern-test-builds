@@ -26,8 +26,8 @@
 //!                            shows the views, [`band`])
 //!   header.ft-head
 //!     button.ft-title  glyph · root name · host chip · chevron (the views' door, [`switch`])
-//!     div.ft-fv        views as segments, with Side tabs ([`band::Segments`])
-//!     div.ft-tools     pin · plugins · more (new file, collapse all, …) · hide
+//!     div.ft-tools     pin · plugins · more (new file, collapse all, …) · div.ft-fv (the views as
+//!                      segments, with Side tabs, [`band::Segments`]) · hide
 //!     div.ft-views[role=tablist]  Files · Changes · Branches & tags, dropped from the title
 //!   div.ft-filter   funnel · input · count (shown on ⌘F or /)
 //!   div.ft-main                 a retained fragment ([`sync_retention`])
@@ -305,9 +305,6 @@ impl RetainedComponent for FilesPane {
 						</span>
 						<span class="ft-tc" aria-hidden="true"><i:chev/></span>
 					</button>
-					if head.header_tabs {
-						<band::Segments props={(band::Placement::Header, head.view_tabs.then_some(head.tab))}/>
-					}
 					<div class="ft-tools">
 						<button class="icon-btn ft-hb ft-rv ft-opt" class:on={head.pinned}
 							aria-pressed={if head.pinned { "true" } else { "false" }}
@@ -332,6 +329,9 @@ impl RetainedComponent for FilesPane {
 							on:click={|doc, ev| { doc.emit(ev.current, TreeAction::MoreMenu(ev.current)); }}>
 							<i:more/>
 						</button>
+						if head.header_tabs {
+							<band::Segments props={(band::Placement::Header, head.view_tabs.then_some(head.tab))}/>
+						}
 						<button class="icon-btn ft-hb ft-hide"
 							title={toggle_title(true)}
 							aria-label={stencil_i18n::tr!("files_carly.files_mod.hide_files")}

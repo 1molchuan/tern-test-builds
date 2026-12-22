@@ -109,6 +109,40 @@ fn narrowing_a_wide_window_floats_the_pane() {
 }
 
 #[test]
+fn the_side_tabs_switcher_stands_beside_hide_and_leaves_the_name_room() {
+	let mut session = window("files-side-room", 1280.0);
+	for line in [
+		"ready",
+		"layout studio",
+		"tabs vertical",
+		"git open fixture",
+		"files show",
+		"files width 256",
+	] {
+		run(&mut session, line);
+	}
+	let mut at = Vec::new();
+	for index in [2, 3, 1] {
+		run(&mut session, &format!("click \".ft-fv:not(.out) .fv-b:nth-child({index})\""));
+		run(&mut session, "wait 300");
+		let ui = &session.app().ui;
+		let rect = |selector: &str| ui.rect_now(ui.query_all(selector).unwrap()[0]).raw();
+		let (views, hide) = (rect(".ft-fv"), rect(".ft-hide"));
+		let gap = hide.x - (views.x + views.w);
+		assert!((0.0..=8.0).contains(&gap), "view {index}: {gap}px before Hide");
+		at.push(views.x);
+		// The pointer is in the pane, so the Files tab shows its tools.
+		if index == 1 {
+			let more = rect(".ft-tools > .ft-rv:not(.ft-opt)");
+			let room = more.x - rect(".ft-name").x;
+			assert!(more.x + more.w <= views.x, "More stands before the views");
+			assert!(room >= 56.0, "{room}px for the folder name");
+		}
+	}
+	assert!(at.iter().all(|x| (x - at[0]).abs() < 0.5), "the views moved: {at:?}");
+}
+
+#[test]
 fn side_tabs_keep_the_files_view_when_the_switcher_moves_to_the_dropdown() {
 	let mut session = window("files-side-views", 1280.0);
 	for line in [
