@@ -84,6 +84,7 @@ versions (`src/changelog.rs`).
 - Programs resumed after a restart, such as omp, could fail in zsh with powerlevel10k's instant prompt
 - Reconnecting to a workspace with many images could disconnect over and over on a slow link
 - Diffs in pull requests, chats and Markdown now color code by language and number their lines correctly side by side
+- Moving the line cursor in a git review could hide the line’s code, line numbers and + or − sign
 - Copying lines from a diff in a chat or Markdown also copied line numbers and + and − signs
 - Long file names could cover the review controls of a pull request, and code could show through its headers in translucent windows
 - Clicking a quoted file path with spaces in a terminal could fail to open the file
