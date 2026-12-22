@@ -749,6 +749,30 @@ fn skipped_collections_read_scalars_tags_and_empty_nodes() {
 }
 
 #[test]
+fn skipped_block_keys_take_their_column_at_their_properties() {
+	for body in [
+		"{p}&a deep: [1,\n{p} 2,\n]\n",
+		"{p}!t deep: [1,\n{p} 2,\n]\n",
+		"{p}&a !t deep: [1,\n{p} 2,\n]\n",
+		"{p}&a deep: |\n{p}  x\n{p}  # note\n",
+		"{p}deep: 1\n{p}&a deep2: [1,\n{p} 2,\n]\n",
+		// An item whose node starts the next line.
+		"{p}- \n{p}  &a k: [1,\n{p}   2,\n]\n",
+		"{p}- \n{p}  &a k: |\n{p}    x\n{p}    # note\n",
+	] {
+		skips_block_like_shallow(body);
+	}
+}
+
+#[test]
+fn skipped_compact_keys_take_their_column_past_their_properties() {
+	// After `- ` on the line, the properties come before the key's column.
+	skips_block_like_shallow("{p}- &a k: [1,\n{p}      2,\n]\n");
+	let tree = skips_block_like_shallow("{p}- &a k: |2\n{p}       x\n{p}     # note\n");
+	assert_eq!(leading(&tree, "after"), ["note"]);
+}
+
+#[test]
 fn set_scalars_keep_style() {
 	assert_eq!(
 		set(WORKFLOW, "env/RUST_LOG", New::Str("debug")),

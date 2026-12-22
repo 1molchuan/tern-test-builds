@@ -5,12 +5,11 @@
 use std::ops::Range;
 
 use super::scalar::{self, flow_ind, ws};
-use crate::{Comment, Comments, Format, Key, Node, NodeId, SyntaxError, Tree, Value};
-
 /// How deep collections may nest, block and flow alike (a stream's root
 /// list counts one): no node sits deeper in the tree. A collection past it
 /// is skipped with an error, so the descent stays off the stack's end.
-pub(super) const MAX_DEPTH: usize = 128;
+pub(super) use crate::binary::MAX_DEPTH;
+use crate::{Comment, Comments, Format, Key, Node, NodeId, SyntaxError, Tree, Value};
 
 /// The error a collection past [`MAX_DEPTH`] gets.
 const TOO_DEEP: &str = "collections nest too deep";
@@ -543,7 +542,12 @@ impl<'a> P<'a> {
 	/// read). Answers where it ends and what it leaves open.
 	fn skip_block_node(&mut self, mut i: usize, mut n: isize, mut value: bool) -> (usize, Open) {
 		let ls = self.line_start(i);
+		// A node starting its line has its column at its properties, as
+		// [`Self::block_map`] reads it; past a `- ` or `? ` on the line,
+		// [`Self::node`] reads them before the column.
+		let mut leads = self.only_ws_before(i);
 		loop {
+			let node = i;
 			while matches!(self.at(i), b'&' | b'!') {
 				i = self.prop_end(i);
 				while ws(self.at(i)) {
@@ -556,15 +560,17 @@ impl<'a> P<'a> {
 				self.pos = self.past_break(end);
 				return (end, if value { Open::Value(n) } else { Open::None });
 			}
+			let col = (if leads { node } else { i } - ls) as isize;
 			if self.is_dash(i) || (c == b'?' && (self.eol(i + 1) || ws(self.at(i + 1)))) {
-				n = (i - ls) as isize;
+				n = col;
 				i += 1;
 			} else if let Some(colon) = self.key_colon(i) {
-				n = (i - ls) as isize;
+				n = col;
 				i = colon + 1;
 			} else {
 				break;
 			}
+			leads = false;
 			value = true;
 			while ws(self.at(i)) {
 				i += 1;
