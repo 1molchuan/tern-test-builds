@@ -340,8 +340,13 @@ fn listed_indices(app: &Tern) -> impl Iterator<Item = usize> + '_ {
 		.filter_map(|(id, _)| app.session.tab_index(id))
 }
 
+/// Session `space`'s mounted group.
+pub fn group(app: &Tern, space: u64) -> Option<NavGroupHandle> {
+	mounted(&app.ui, list(app)).find_map(|(id, h)| (id == space).then_some(h))
+}
+
 fn group_head(app: &Tern, space: u64) -> Option<NodeId> {
-	mounted(&app.ui, list(app)).find_map(|(id, h)| (id == space).then_some(h.head))
+	group(app, space).map(|h| h.head)
 }
 
 /// Mounted tab rows in a session, in drag order.

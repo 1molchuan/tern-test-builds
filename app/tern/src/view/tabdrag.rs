@@ -2,7 +2,7 @@
 //! and the vertical list ([`super::vtabs`]).
 //!
 //! A primary press on a tab arms a drag (a finger's does not: it scrolls
-//! the list). Past [`THRESHOLD`] px of travel the tab lifts
+//! the list). Past [`THRESHOLD`] px of travel along the list the tab lifts
 //! (`.lifted`, its list `.dragging`) and follows the pointer along its list —
 //! across the tab bar, down the rail's tab bar and the vertical list — while
 //! the tabs between its place and the one under it slide out of its way. The
@@ -20,12 +20,20 @@
 //! drops onto another session's group on its host, folded or empty too:
 //! the group's head shows it takes the tab (`.drop`), and the release moves
 //! the tab, whole, to the end of that session
-//! ([`Session::move_tab_to_space`]). Released outside the window across the
-//! edge away from its list (above or below a tab bar, left or right of a
-//! vertical list), a lifted tab tears off into a window of its own
-//! ([`windows::move_to`]): the whole tab, splits and programs running on.
-//! When no window can open, it springs back into its place instead. Travel
-//! past the list's ends stays reordering, even where it leaves the window.
+//! ([`Session::move_tab_to_space`]). It leaves its own group only
+//! [`CROSSING`] px past the group's end, so a drag that overshoots still
+//! drops at the first or last place; from there each group it enters takes
+//! it, and between groups the last one keeps it ([`other_group`]).
+//!
+//! Released more than [`EDGE`] px outside the window across the edge away
+//! from its list (above or below a tab bar, left or right of a vertical
+//! list), a tab tears off into a window of its own ([`windows::move_to`]):
+//! the whole tab, splits and programs running on. Out there the held card
+//! fades and a label at the window's edge names what the release does
+//! (`.tearing`, [`tears`]). A tab that can't leave (the window's only one,
+//! one that can't be handed off, no window to open) shows neither and
+//! springs back into its place. Travel past the list's ends stays
+//! reordering, even where it leaves the window.
 //!
 //! A session moves the same way in the vertical list: a press on its
 //! group's head ([`arm_session`]) lifts the whole group, the other groups
@@ -41,6 +49,7 @@
 //! [`Session::move_tab_to_space`]: crate::session::Session::move_tab_to_space
 //! [`Session::move_space_to`]: crate::session::Session::move_space_to
 
+use stencil_i18n::tr;
 use stencil_kit::{
 	drag::{self, Arm, AutoScroll, Axis},
 	motion::{Keyframe, spring_frames, timing},
@@ -50,6 +59,7 @@ use stencil_ui::{
 	Document, Event, EventKind, NodeId, PointerButton, TimerId, Zoom,
 	anim::{AnimId, Fill},
 	css::{Property, TimingFunction, Transform},
+	gfx::Size,
 	ui,
 };
 
@@ -64,6 +74,14 @@ use crate::{session::hosts::host_of, settings::Layout};
 const THRESHOLD: f32 = 4.0;
 /// How far (px) a held tab may travel past the first or last place.
 const OVERDRAG: f32 = 8.0;
+/// How far (px, at the list's zoom) past its own group's end a held side
+/// tab goes before another session takes it: over the gap between groups
+/// and well into the next one's head.
+const CROSSING: f32 = 16.0;
+/// How far (px) past the window's edge a held tab tears off, and how far
+/// beside the vertical list another session still takes it: a reorder that
+/// drifts off sideways stays one.
+const EDGE: f32 = 32.0;
 /// How long a landing card takes to fade back into a tab (ms), ending with
 /// the motion carrying it: the `.landing` transitions (`layouts.css`,
 /// `tabs.css`).
@@ -166,6 +184,9 @@ struct Press {
 	from:         usize,
 	/// The slot it would drop into.
 	to:           usize,
+	/// The other session the tab left its own group for, whether or not it
+	/// can take it ([`other_group`]).
+	over:         Option<u64>,
 	/// The other session it would move to instead, and its group's head
 	/// (`.drop`).
 	target:       Option<(u64, NodeId)>,
@@ -284,7 +305,15 @@ fn start(app: &mut Tern, list: List, what: What, id: u64, space: u64, ev: &Event
 		space,
 		shown_space: app.session.space,
 		start: Vec2::new(ev.x, ev.y),
-		arm: Arm::new(Vec2::new(ev.x, ev.y), THRESHOLD, Axis::Both),
+		arm: Arm::new(
+			Vec2::new(ev.x, ev.y),
+			THRESHOLD,
+			if vertical {
+				Axis::Vertical
+			} else {
+				Axis::Horizontal
+			},
+		),
 		scroll_start: app.ui.node(host).scroll[usize::from(vertical)],
 		scroll: AutoScroll::default(),
 		at: Vec2::new(ev.x, ev.y),
@@ -295,6 +324,7 @@ fn start(app: &mut Tern, list: List, what: What, id: u64, space: u64, ev: &Event
 		slots: Vec::new(),
 		from: 0,
 		to: 0,
+		over: None,
 		target: None,
 	});
 }
@@ -401,13 +431,42 @@ fn shown(app: &Tern, list: List, what: What, space: u64) -> Vec<(u64, NodeId)> {
 	}
 }
 
-/// The other session whose group `p`'s tab is held over in the vertical
-/// list, and the group's head.
-fn other_group(app: &Tern, p: &Press) -> Option<(u64, NodeId)> {
+/// The other session `p`'s tab is held over in the vertical list: the one
+/// whose group is level with the pointer, up to [`EDGE`] px beside the
+/// list. Level with none (a gap, a list's end) it stays with the last one,
+/// and it leaves its own group only [`CROSSING`] px past that one's end.
+fn other_group(app: &Tern, p: &Press) -> Option<u64> {
 	if p.list != List::Vertical || p.what != What::Tab {
 		return None;
 	}
-	vtabs::group_at(app, p.at).filter(|&(space, _)| space != p.space)
+	let list = app.ui.rect_now(vtabs::list(app)).raw();
+	// Beside a window edge the reach is up to where the tab tears off.
+	let width = app.ui.viewport.w;
+	let left = if list.x < EDGE { 0.0 } else { list.x };
+	let right = if list.right() > width - EDGE {
+		width
+	} else {
+		list.right()
+	};
+	if p.at.x < left - EDGE || p.at.x > right + EDGE {
+		return None;
+	}
+	let Some((space, _)) = vtabs::group_at(app, Vec2::new(list.center().x, p.at.y)) else {
+		return p.over;
+	};
+	if space == p.space {
+		return None;
+	}
+	if p.over.is_none()
+		&& let Some(own) = vtabs::group(app, p.space)
+	{
+		let own = app.ui.rect_now(own.root).raw();
+		let past = (own.y - p.at.y).max(p.at.y - own.bottom());
+		if p.zoom.local(past) < CROSSING {
+			return None;
+		}
+	}
+	Some(space)
 }
 
 /// Shows that `target`'s group takes the held tab, and `p`'s last one no
@@ -433,14 +492,16 @@ fn unaim(ui: &mut Document, p: &Press) {
 }
 
 /// The pointer moved over or held by `list`'s host: past the threshold the
-/// pressed tab lifts, then follows.
+/// pressed tab lifts, then follows. One pulled straight off its list lifts
+/// where it would tear off.
 fn follow(app: &mut Tern, list: List, x: f32, y: f32) {
+	let viewport = app.ui.viewport;
 	let Some(p) = app.tab_drag.press.as_mut().filter(|p| p.list == list) else {
 		return;
 	};
 	p.at = Vec2::new(x, y);
 	if !p.lifted {
-		if !p.arm.advance(Vec2::new(x, y)) {
+		if !p.arm.advance(p.at) && !outside(viewport, p) {
 			return;
 		}
 		p.lifted = true;
@@ -454,8 +515,12 @@ fn follow(app: &mut Tern, list: List, x: f32, y: f32) {
 		let body = app.ui.body();
 		let layer = ui!(retain &mut app.ui, body =>
 			<div class="tn-tabdrag-layer" aria-hidden="true"
-				style="position:fixed;left:0;top:0;width:0;height:0;pointer-events:none"/>
+				style="position:fixed;left:0;top:0;width:0;height:0;pointer-events:none">
+				<span class="tn-tear">{tr!("stage.picker.new_window")}</span>
+			</div>
 		);
+		app.ui
+			.attach_component_sheets(layer, "tn-tabdrag", &[tabbar::TABS]);
 		app.ui.show_top_layer(
 			layer,
 			stencil_ui::top_layer::LayerTier::Popover,
@@ -573,10 +638,15 @@ fn place(app: &mut Tern) {
 	let offset =
 		travel.clamp(low - held.start - OVERDRAG, high - (held.start + held.size) + OVERDRAG);
 	p.to = drop_slot(&p.slots, from, offset);
-	let other = other_group(app, &p);
-	let target = other.filter(|&(space, _)| host_of(space) == host_of(p.space));
+	p.over = other_group(app, &p);
+	let target = p
+		.over
+		.filter(|&space| host_of(space) == host_of(p.space))
+		.and_then(|space| Some((space, vtabs::group(app, space)?.head)));
 	aim(&mut app.ui, &mut p, target);
-	if other.is_some() && target.is_none() {
+	let tearing = tears(app, &p);
+	show_tearing(app, host, p.at, tearing);
+	if p.over.is_some() && target.is_none() {
 		// Another host's session cannot take it: it goes back.
 		p.to = from;
 	}
@@ -586,7 +656,7 @@ fn place(app: &mut Tern) {
 		let head = measure(app, &p, host, space, head);
 		travel.max(head.start + head.size - held.start)
 	});
-	if (p.to != from || target.is_some()) && !p.moved {
+	if (p.to != from || target.is_some() || tearing) && !p.moved {
 		// A drag now, so the release selects nothing.
 		p.moved = true;
 		app.ui.deny_click();
@@ -675,40 +745,68 @@ fn drop_held(app: &mut Tern, list: List, at: Vec2) {
 		return;
 	};
 	p.at = at;
-	if p.lifted && tear_off(app, &p) {
+	if p.lifted && outside(app.ui.viewport, &p) {
+		tear_off(app, &p);
 		return;
 	}
 	drag::finish(app, drag::Finish::Commit(p), commit, cancel_press, None);
 }
 
-/// Whether `p`'s pointer is outside the window across the edge away from its
-/// list (above or below a horizontal list, left or right of a vertical one):
-/// where a released tab tears off into a window of its own. Travel past the
-/// list's ends stays reordering.
-fn outside(app: &Tern, p: &Press) -> bool {
-	let size = app.ui.viewport;
-	if p.vertical {
-		p.at.x < 0.0 || p.at.x > size.w
+/// Whether `p` holds a tab more than [`EDGE`] px outside the window (its
+/// `viewport`) across the edge away from its list (above or below a
+/// horizontal list, left or right of a vertical one), where a release is no
+/// reorder. Travel past the list's ends stays one.
+fn outside(viewport: Size, p: &Press) -> bool {
+	let (at, size) = if p.vertical {
+		(p.at.x, viewport.w)
 	} else {
-		p.at.y < 0.0 || p.at.y > size.h
+		(p.at.y, viewport.h)
+	};
+	p.what == What::Tab && (at < -EDGE || at > size + EDGE)
+}
+
+/// Whether releasing `p` now tears its tab off into a new window: held
+/// [`outside`], one that can be handed off and not the window's only one
+/// (the window would stay behind with a fresh shell).
+fn tears(app: &Tern, p: &Press) -> bool {
+	outside(app.ui.viewport, p)
+		&& app.session.tabs.len() > 1
+		&& windows::can_open(app)
+		&& app.session.can_hand_off_tab(p.id)
+}
+
+/// Shows whether a release tears the held tab off (`.tearing`): its card in
+/// `host` fades, and the drag's layer names the new window at the edge of
+/// this one nearest the pointer `at`.
+fn show_tearing(app: &mut Tern, host: NodeId, at: Vec2, tearing: bool) {
+	app.ui.toggle_class(host, "tearing", tearing);
+	let Some(layer) = app.tab_drag.layer else {
+		return;
+	};
+	app.ui.toggle_class(layer, "tearing", tearing);
+	if tearing {
+		let size = app.ui.viewport;
+		app.ui
+			.style(layer)
+			.var("--tear-x", (at.x / size.w).clamp(0.0, 1.0))
+			.var("--tear-y", (at.y / size.h).clamp(0.0, 1.0));
 	}
 }
 
-/// A lifted tab released outside the window moves whole to a new window
-/// (Move tab to window… → New window), its programs running on; when no
-/// window can open it springs back into its place. False when the drag
-/// carries on as an ordinary drop.
-fn tear_off(app: &mut Tern, p: &Press) -> bool {
-	if p.what != What::Tab || !outside(app, p) {
-		return false;
-	}
-	if windows::can_open(app) {
+/// A tab released [`outside`] the window moves whole to a new window (Move
+/// tab to window… → New window), its programs running on. One that can't
+/// springs back into its place, a toast saying why when it can't be handed
+/// off.
+fn tear_off(app: &mut Tern, p: &Press) {
+	if tears(app, p) {
 		release(app, p);
-		windows::move_to(app, windows::Moving::Tab(p.id), windows::Target::New);
 	} else {
 		settle(app, p);
+		if app.session.tabs.len() < 2 || !windows::can_open(app) {
+			return;
+		}
 	}
-	true
+	windows::move_to(app, windows::Moving::Tab(p.id), windows::Target::New);
 }
 
 /// Restores a canceled press without changing the session.
@@ -823,6 +921,7 @@ fn release(app: &mut Tern, p: &Press) {
 	scroll.stop(&mut app.ui);
 	let host = host(app, p.list);
 	app.ui.remove_class(host, "dragging");
+	app.ui.remove_class(host, "tearing");
 	unaim(&mut app.ui, p);
 	rest(&mut app.ui, &p.slots);
 }
@@ -1085,7 +1184,7 @@ mod tests {
 			.into_iter()
 			.find(|&(id, _)| id == space)
 			.expect("listed");
-		let to = Vec2::new(x, app.ui.rect(group).raw().y + 10.0);
+		let to = Vec2::new(x, app.ui.rect(group).raw().y + 14.0);
 		let (head_space, head) = vtabs::group_at(app, to).expect("the group's head");
 		assert_eq!(head_space, space);
 		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
@@ -1212,6 +1311,111 @@ mod tests {
 		assert_eq!(ids(&app), tabs);
 	}
 
+	/// Session `space`'s group in the vertical list.
+	fn group_rect(app: &mut Tern, space: u64) -> Rect {
+		let group = vtabs::group(app, space).expect("listed");
+		app.ui.rect(group.root).raw()
+	}
+
+	/// Between two groups the session the tab was held over last keeps it.
+	#[test]
+	fn a_side_tab_let_go_between_groups_goes_to_the_session_it_was_over() {
+		let (mut app, [first, second], [home, other, _]) = grouped();
+		let (head, at) = drag_onto(&mut app, second, other);
+		let above = group_rect(&mut app, home).bottom();
+		let gap = f32::midpoint(above, group_rect(&mut app, other).y);
+		assert_eq!(vtabs::group_at(&app, Vec2::new(at.x, gap)), None, "no group shows there");
+		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+		send(&mut app, InputEvent::PointerMove { x: at.x, y: gap, pointer, mods });
+		assert!(app.ui.has_class(head, "drop"));
+		let_go(&mut app, (at.x, gap));
+		assert_eq!(ids(&app), [first]);
+		let s = &app.session;
+		let moved = s.space_tabs(other).last().map(|&i| s.tabs[i].id);
+		assert_eq!(moved, Some(second));
+	}
+
+	/// A side tab dragged a little past its own group's end, onto the next
+	/// one's head, drops at the end of its own session.
+	#[test]
+	fn a_side_tab_that_overshoots_its_group_drops_at_its_end() {
+		let (mut app, [first, second], [home, other, _]) = grouped();
+		let row = vtabs::row(&app, first).expect("listed");
+		let Vec2 { x, y } = app.ui.rect(row).raw().center();
+		let to = group_rect(&mut app, other).y + 2.0;
+		assert!(to - group_rect(&mut app, home).bottom() < CROSSING);
+		let (head_space, head) = vtabs::group_at(&app, Vec2::new(x, to)).expect("a head");
+		assert_eq!(head_space, other);
+		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+		send(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		send(&mut app, InputEvent::PointerMove { x, y: to, pointer, mods });
+		assert!(!app.ui.has_class(head, "drop"));
+		let_go(&mut app, (x, to));
+		assert_eq!(ids(&app), [second, first]);
+	}
+
+	/// A reorder that slips a little past the window's edge stays one.
+	#[test]
+	fn a_tab_dragged_just_past_the_window_edge_still_reorders() {
+		let (mut app, [first, second]) = window(["alpha", "beta"]);
+		let Vec2 { x, y } = shown(&mut app, first).center();
+		let end = shown(&mut app, second).right();
+		lift(&mut app, (x, y), &[x + 10.0, end]);
+		let_go(&mut app, (end, 4.0 - EDGE));
+		assert_eq!(ids(&app), [second, first]);
+	}
+
+	/// Whether the drag shows that a release opens a new window.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	fn shows_tearing(app: &Tern) -> bool {
+		let layer = app.tab_drag.layer.expect("a lifted tab");
+		let shows = app.ui.has_class(layer, "tearing");
+		assert_eq!(app.ui.has_class(tabbar::tabs_host(app), "tearing"), shows);
+		shows
+	}
+
+	/// The window's only tab never leaves it for a fresh shell: let go
+	/// outside, it springs back.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	#[test]
+	fn the_only_tab_released_outside_the_window_springs_back() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let (mut app, [first, second]) = attached_window(dir.path(), ["alpha", "beta"]);
+		let index = app.session.tab_index(second).expect("open");
+		app.session.close_tab(index);
+		app.render();
+		app.ui.update(2000.0);
+		app.ui.update(3000.0);
+		assert!(app.session.can_hand_off_tab(first), "only its being alone keeps it");
+		let Vec2 { x, y } = shown(&mut app, first).center();
+		lift(&mut app, (x, y), &[x + 20.0]);
+		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+		send(&mut app, InputEvent::PointerMove { x: x + 20.0, y: 900.0, pointer, mods });
+		assert!(!shows_tearing(&app));
+		let_go(&mut app, (x + 20.0, 900.0));
+		assert_eq!(ids(&app), [first]);
+		assert!(app.tab_drag.landed.is_some(), "it springs back");
+	}
+
+	/// A tab that can't be handed off springs back when let go outside.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	#[test]
+	fn a_tab_that_cannot_be_handed_off_springs_back() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let (mut app, [first, second]) = attached_window(dir.path(), ["alpha", "beta"]);
+		let pane = app.session.tab_by_id(first).expect("open").focus;
+		app.session.pane_mut(pane).expect("a pane").exited = Some(1);
+		assert!(!app.session.can_hand_off_tab(first));
+		let Vec2 { x, y } = shown(&mut app, first).center();
+		lift(&mut app, (x, y), &[x + 20.0]);
+		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+		send(&mut app, InputEvent::PointerMove { x: x + 20.0, y: 900.0, pointer, mods });
+		assert!(!shows_tearing(&app));
+		let_go(&mut app, (x + 20.0, 900.0));
+		assert_eq!(ids(&app), [first, second]);
+		assert!(app.tab_drag.landed.is_some(), "it springs back");
+	}
+
 	/// A tab let go outside the window away from its list springs back to
 	/// its place when no window can open, instead of dropping at the list's
 	/// end.
@@ -1250,8 +1454,12 @@ mod tests {
 		send(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		send(&mut app, InputEvent::PointerMove { x, y: 900.0, pointer, mods });
 		assert!(lifted(&app));
+		assert!(shows_tearing(&app), "the tab shows that it will leave");
+		send(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
+		assert!(!shows_tearing(&app), "back over the list it stays");
 		let_go(&mut app, (x, 900.0));
 		assert!(!lifted(&app));
+		assert!(!app.ui.has_class(tabbar::tabs_host(&app), "tearing"));
 		assert_eq!(ids(&app), [second], "the tab left this window for a new one");
 	}
 
