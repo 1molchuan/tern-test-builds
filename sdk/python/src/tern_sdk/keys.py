@@ -42,6 +42,7 @@ _CSI_LETTER: Final = {
     "A": "up", "B": "down", "C": "right", "D": "left", "E": "begin", "H": "home", "F": "end",
     "P": "f1", "Q": "f2", "R": "f3", "S": "f4",
 }  # fmt: skip
+_F3_MODS: Final = frozenset(str(m) for m in range(2, 17))
 _TILDE: Final = {
     1: "home", 2: "insert", 3: "delete", 4: "end", 5: "page_up", 6: "page_down", 7: "home",
     8: "end", 11: "f1", 12: "f2", 13: "f3", 14: "f4", 15: "f5", 17: "f6", 18: "f7", 19: "f8",
@@ -126,9 +127,12 @@ def _other_key(code: int, mods: tuple[bool, bool, bool, bool]) -> Key | None:
 def _csi(seq: str) -> Key | None:
     """Decodes the body of a CSI sequence (between `ESC [` and its end)."""
     final, body = seq[-1], seq[:-1]
-    if body[:1] in ("?", "<", ">", "=") or final == "R":
+    if body[:1] in ("?", "<", ">", "="):
         return None
     params = body.split(";") if body else []
+    # `CSI row;col R` is a cursor report, except tmux's modified F3, `CSI 1;mods R`.
+    if final == "R" and not (len(params) == 2 and params[0] == "1" and params[1] in _F3_MODS):
+        return None
     if final in _CSI_LETTER or final == "Z":
         mods = _mods(params[1]) if len(params) > 1 else _mods("")
         if mods is None:
@@ -144,7 +148,7 @@ def _csi(seq: str) -> Key | None:
         if mods is None:
             return None
         if params[0] == "27":
-            if len(params) < 3 or not params[2].isdigit():
+            if len(params) < 3 or not params[2].isdigit() or len(params[2]) > 7:
                 return None
             return _other_key(int(params[2]), mods)
         name = _TILDE.get(int(params[0]))

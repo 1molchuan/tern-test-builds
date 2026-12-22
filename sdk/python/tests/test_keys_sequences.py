@@ -48,6 +48,7 @@ def test_modify_other_keys_sequences_decode_with_all_splits(seq: bytes, want: Ke
         b"\x1b[27;5;0~",
         b"\x1b[27;5;55296~",  # surrogate
         b"\x1b[27;5;1114112~",  # past U+10FFFF
+        b"\x1b[27;5;" + b"9" * 5000 + b"~",  # more digits than `int` takes
         b"\x1b[27;5;57358~",  # kitty private-use code, not a modifyOtherKeys code
     ],
 )
@@ -56,13 +57,14 @@ def test_modify_other_keys_releases_and_invalid_codes_are_dropped(seq: bytes) ->
 
 
 def test_cursor_position_reports_are_dropped_but_f3_is_kept() -> None:
-    for report in (b"\x1b[R", b"\x1b[1;1R", b"\x1b[12;40R", b"\x1b[1;2R"):
+    for report in (b"\x1b[R", b"\x1b[1;1R", b"\x1b[12;40R", b"\x1b[1;40R", b"\x1b[2;2R"):
         assert _decode(report) == []
         for split in range(1, len(report)):
             assert _decode(report, split) == []
     assert _decode(b"a\x1b[12;40Rb") == [Key("a", "a"), Key("b", "b")]
     assert _decode(b"\x1bOR") == [Key("f3")]
     assert _decode(b"\x1b[13;5~") == [Key("f3", ctrl=True)]
+    assert _decode(b"\x1b[1;2R") == [Key("f3", shift=True)]  # tmux's Shift+F3
 
 
 @pytest.mark.parametrize(

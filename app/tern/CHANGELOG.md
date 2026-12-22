@@ -44,6 +44,8 @@ versions (`src/changelog.rs`).
 - OpenCode chats now reopen in the saved session's directory when the pane opens in a different folder
 - Programs using the Python SDK now receive Ctrl, Alt and Shift key sequences sent as modifyOtherKeys sequences
 - Programs using the Python SDK no longer merge Alt+Escape into the next key, and no longer report cursor position replies as F3
+- Programs using the Python SDK receive Shift+Enter, Ctrl+Enter and other modified keys inside tmux when its `extended-keys` is `always`
+- Programs using the Python SDK no longer merge Alt+Escape into the next key, or take cursor position replies for F3
 
 ## 1.0.2
 
