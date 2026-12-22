@@ -495,6 +495,11 @@ impl Client {
 		self.conn.version >= wire::PULL_LEVEL && self.conn.kind.is_window()
 	}
 
+	/// Whether this window can use PIDs from the daemon's machine.
+	pub(super) fn takes_child_pid(&self) -> bool {
+		self.conn.kind == ClientKind::Window && self.conn.version >= wire::CHILD_PID_LEVEL
+	}
+
 	/// A window that speaks per-pane parsed-byte credit
 	/// ([`wire::CREDIT_LEVEL`]).
 	pub(super) const fn metered(&self) -> bool {

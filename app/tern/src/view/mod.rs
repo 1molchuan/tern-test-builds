@@ -958,10 +958,7 @@ impl Tern {
 			scan: scan::Sheet::default(),
 			git,
 			carly: carly::Carly::default(),
-			#[cfg(native)]
 			plugins: crate::plugins::Window::default(),
-			#[cfg(wasm)]
-			plugins: crate::plugins::Window,
 			plugin_sheets: plugins::Sheets::default(),
 			#[cfg(native)]
 			syntaxes: crate::syntaxes::Listener::default(),

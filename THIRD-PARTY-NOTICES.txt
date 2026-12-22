@@ -435,6 +435,8 @@ SOURCE NOTICE: lib/theme-geist/fonts/web/NOTICE.md
 
 `lib/theme-geist/tools/web-fonts.py` subsets Inter and DejaVu Sans for the web (Inter also
 instanced at weight 400). All platforms use the unmodified Twemoji font from the release below.
+The turning thinking face in `lib/markdown-view/images/thinking.webp` is an animation made from
+Twemoji's art, scaled down with its background removed, under the same CC BY 4.0.
 
 | Face | Upstream | License | Notice |
 | --- | --- | --- | --- |

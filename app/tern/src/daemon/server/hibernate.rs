@@ -2369,6 +2369,7 @@ impl Daemon {
 			replayed: false,
 			gone: false,
 			generation: h.meta.snapshot,
+			child_pid: None,
 		};
 		frames.extend(shared_frame(&synced, limit));
 		let client = self.clients.get_mut(&from).expect("syncing viewer");

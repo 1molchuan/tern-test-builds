@@ -1753,7 +1753,7 @@ const fn sync(pane: u64, epoch: u64, have: Option<u64>) -> Request {
 }
 
 const fn synced(pane: u64, seq: u64, lines: u64) -> Reply {
-	Reply::Synced { pane, seq, lines, replayed: false, gone: false, generation: 0 }
+	Reply::Synced { pane, seq, lines, replayed: false, gone: false, generation: 0, child_pid: None }
 }
 
 const fn page(pane: u64, before: u64) -> Request {
@@ -1797,6 +1797,7 @@ fn panes_sync_in_the_windows_order_two_at_a_time() {
 		replayed:   false,
 		gone:       true,
 		generation: 0,
+		child_pid:  None,
 	});
 	client.shared.apply(synced(4, 0, 0));
 	assert_eq!(drain(&sent), none());
@@ -1999,6 +2000,7 @@ fn a_reconnect_resumes_mirrors_within_the_same_daemon_run() {
 		replayed:   true,
 		gone:       false,
 		generation: 0,
+		child_pid:  None,
 	});
 	assert!(client.in_sync(1));
 	assert_eq!(drain(&sent), [sync(3, 7, Some(0))]);
@@ -2096,6 +2098,7 @@ fn a_metered_reconnect_resumes_mirrors_and_returns_the_replays_credit() {
 		replayed:   true,
 		gone:       false,
 		generation: 0,
+		child_pid:  None,
 	});
 	assert!(client.in_sync(1));
 	term.pump();
