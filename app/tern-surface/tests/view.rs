@@ -12588,6 +12588,36 @@ fn a_program_sheet_error_is_reported_once() {
 }
 
 #[test]
+fn a_program_sheet_assembles_no_url_from_its_variables() {
+	// Neither value spells `url(`: substitution pastes it together.
+	const ASSEMBLED: &str = "--a: ur; --b: l(/evil.png); --c: none; background-image: \
+	                         var(--a)var(--b); display: var(--c)";
+	let mut pane = Pane::new();
+	pane.main(&[el("b", json!({"tag": "div", "class": "box", "text": "in"}), &[])]);
+	let body = pane.app.ui.body();
+	let outside = pane.app.ui.create(Tag::Div);
+	pane.app.ui.add_class(outside, "host");
+	pane.app.ui.append(body, outside);
+	// The `url()`s of an element's background, and whether the rule applied.
+	let background = |pane: &Pane, el: NodeId| {
+		let computed = &pane.app.ui.node(el).style().computed;
+		assert!(computed.is(Property::Display, Keyword::None), "the rule's var() applies");
+		computed.get(Property::BackgroundImage).to_string()
+	};
+	// In a sheet of the app's own, the text loads the image.
+	pane
+		.app
+		.ui
+		.add_sheet("host.css", &format!(".host {{ {ASSEMBLED} }}"));
+	pane.sheet("main", Some(&format!(".box {{ {ASSEMBLED} }}")));
+	pane.sync();
+	assert!(background(&pane, outside).contains("/evil.png"));
+	let inside = pane.el("b").expect("drawn");
+	let image = background(&pane, inside);
+	assert!(!image.contains("url("), "the program's sheet loads {image}");
+}
+
+#[test]
 fn a_program_sheet_error_on_the_first_sync_names_its_surface() {
 	let mut pane = Pane::new();
 	pane.sheet("main", Some(".a { position: fixed }"));

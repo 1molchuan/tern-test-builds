@@ -9280,6 +9280,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "flume",
+ "libc",
  "stencil-cfg",
  "stencil-color",
  "stencil-encoding",
