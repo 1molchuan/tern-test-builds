@@ -3169,14 +3169,24 @@ impl Session {
 	}
 
 	/// The index of the tab `step` places along from the active one across
-	/// every space's tabs, the spaces in switcher order: past a space's last
-	/// tab comes the next space's first, wrapping after the last space.
+	/// every space's tabs: in vertical tab mode, in the vertical list's
+	/// host-grouped order ([`Self::listed_spaces`]); otherwise in switcher
+	/// order. Past a space's last tab comes the next space's first, wrapping
+	/// after the last space.
 	pub fn cycled_tab_across(&self, step: isize) -> Option<usize> {
-		let tabs: Vec<usize> = self
-			.spaces
-			.iter()
-			.flat_map(|space| self.space_tabs(space.id))
-			.collect();
+		let tabs: Vec<usize> = if self.settings.tabs == TabOrientation::Vertical {
+			self
+				.listed_spaces()
+				.into_iter()
+				.flat_map(|space| self.space_tabs(space.id))
+				.collect()
+		} else {
+			self
+				.spaces
+				.iter()
+				.flat_map(|space| self.space_tabs(space.id))
+				.collect()
+		};
 		let n = isize::try_from(tabs.len()).ok().filter(|&n| n > 0)?;
 		let at = tabs.iter().position(|&i| i == self.nav.active);
 		let from = at.and_then(|a| isize::try_from(a).ok()).unwrap_or(0);

@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Tabs
+
+- With side tabs and remote hosts attached, Next tab across sessions and Previous tab across sessions could jump out of the sidebar's host-grouped order
+
 ## 1.0.2
 
 ### Breaking Changes
