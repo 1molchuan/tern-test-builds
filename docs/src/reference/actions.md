@@ -45,7 +45,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `switch_session` | Switch session… | ⌃⌘K | Ctrl+Shift+Space | Pressed again while the switcher has focus, closes it |
 | `find_pane` | Find pane in all sessions… | ⌃⌥⌘K | Ctrl+Alt+Shift+Space | The palette's Panes scope: every session's panes under their session's name; ↵ switches to the pane's session and focuses it. Pressed again while it has focus, closes it |
 | `show_running` | Show running tabs… | ⌃⌥⌘R | Ctrl+Alt+Shift+D | The palette's Panes scope with Running only on: every session's panes where a command or an agent works, or a program waits on you. Pressed again while it has focus, closes it |
-| `new_session` | New session | | | |
+| `new_session` | New session | ⇧⌘N | Ctrl+Alt+N | In Files, ⇧⌘N still creates a folder |
 | `rename_session` | Rename session… | | | |
 | `lock_session` | Lock session | | | Shows as current while the session is locked |
 | `close_session` | Close session | | | Destructive |
@@ -55,8 +55,8 @@ Every command can be overridden. The override is consulted at the top of the com
 | `expand_all_sessions` | Expand all sessions | | | Unfolds every session in the vertical tab list |
 | `close_tab` | Close tab | ⌥⌘W | Ctrl+Shift+Q, Ctrl+Alt+Shift+W | Destructive |
 | `reopen_closed_tab` | Reopen closed tab | ⌥⇧⌘T | Ctrl+Alt+Shift+U | The tab closed last, back in its place; the palette lists the others under Recently closed |
-| `next_tab` | Next tab | ⇧⌘] | Ctrl+Shift+→ | |
-| `previous_tab` | Previous tab | ⇧⌘[ | Ctrl+Shift+← | |
+| `next_tab` | Next tab | ⇧⌘] | Ctrl+Shift+→ | Within the current session, wrapping. Recorded on ⌃Tab, it comes after `browser.next_tab` |
+| `previous_tab` | Previous tab | ⇧⌘[ | Ctrl+Shift+← | Within the current session, wrapping. Recorded on ⌃⇧Tab, it comes after `browser.previous_tab` |
 | `next_tab_across_sessions` | Next tab across sessions | | | Past a session's last tab, the next session's first |
 | `previous_tab_across_sessions` | Previous tab across sessions | | | |
 | `move_tab_right` | Move tab right | | Ctrl+Shift+. | |

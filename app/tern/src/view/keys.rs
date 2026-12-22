@@ -56,6 +56,7 @@
 //! | With a board block focused (outside its fields): ↑↓←→ / K J H L, ⌥ or ⇧ with them, Space X, ↵ F2, N O ⇧N ⇧O, ⌫, ⌘Z ⇧⌘Z, ⌘I I, /, V, ⇧X, Esc | select, move, mark done, edit, new, delete, undo, details, filter, view, hide done (`keymap::board`; `view::board`) |
 //! | With a screen block focused (Control on): every key Tern doesn't bind, ⌃ and ⌥ chords and unbound ⌘ ones too; ⌘C / ⌘V; ⌃⌥⎋ (PCs: Ctrl+Alt+Esc) | goes to its host by position (`view::screen`); copy / paste on the host with its chord (⌘ on a Mac, else Ctrl), this clipboard's text going first; view only (the pointer and keys stay here), pressed twice it goes to the host |
 //! | ⌃⌘K | switch session (the palette's Sessions scope; F2 / ⇧⌘⌫ rename / close the selected session) |
+//! | ⇧⌘N (PCs: Ctrl+Alt+N) | new session (focused Files keep ⇧⌘N for a new folder) |
 //! | ⌃⌘H / ⌃⌘N | switch host (the palette's Hosts scope) / add a remote host |
 //! | ⌘D / ⇧⌘D | split right / split down |
 //! | ⌘W / ⌥⌘W | close pane / close tab |
@@ -90,7 +91,7 @@
 //! | ⌃⇧↑ (PCs: Ctrl+Shift+↑) | the parked panes' hand, its first card lifted; again: deal the lifted card into the current tab (open: ←→ pick, ↵ deal, ⌫ close the pane, Esc or ⌃⇧↓ back) |
 //! | ⇧⌘S | horizontal ↔ vertical tabs |
 //! | ⌘B (PCs: Ctrl+Alt+Shift+\\) | hide the vertical tab column to a strip at the window's edge, or show it again (`sidebar`; ⌘B is a new branch in a git block, bold in a Markdown view or a SQLite sheet) |
-//! | ⌃⇧⇥ | show the previous tab (the last one shown; again: back) |
+//! | ⌃⇧⇥ | show the previous tab (the last one shown; again: back). ⌃⇥ and ⌃⇧⇥ recorded for next / previous tab step through the session's tabs, wrapping, a browser block's own tabs first (`keymap::bind`) |
 //! | ⇧⌘G | go to directory (a new tab there; ⌘↵ a split), or the newer find match while the find bar is open (in a code or hex view, its previous match) |
 //! | ⌥⌘P | insert a path at the cursor |
 //! | ↑↓ ⌃P ⌃N ⇥ ⇧⇥ / ↵ → / Esc ⌃G / ⌃W | with the shell's Tab completions open (`complete`): move / accept / dismiss / clear the filter; ⌫ on an empty filter dismisses and erases on the line |
@@ -2516,6 +2517,110 @@ mod tests {
 		run(&mut app, Action::Browser(BrowserKey::CloseTab));
 		assert_eq!(tabs(&app).len(), 2);
 		assert_eq!(app.session.focus_id(), Some(web), "the block stays");
+	}
+
+	/// ⌃Tab and ⌃⇧Tab recorded for Next tab and Previous tab (Settings ›
+	/// Keyboard) step through the current session's tabs, wrapping and never
+	/// into another session; a browser block with tabs still takes them for
+	/// its own, and resetting the commands gives the keys their defaults back.
+	#[test]
+	fn recorded_ctrl_tab_cycles_the_sessions_tabs_but_a_browsers_own_first() {
+		use stencil_kit::browser::TabEdit;
+
+		use crate::view::keymap::BrowserKey;
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let settings =
+			crate::settings::Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let keyboard = settings.keyboard();
+		let mut app =
+			Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		apply(&mut app);
+		let held =
+			|shift: bool| Held { shift, ctrl: true, ..Held::default() }.modifiers(keyboard.keymap());
+		let next = KeyPress::new(Key::Tab, held(false));
+		let previous = KeyPress::new(Key::Tab, held(true));
+		let (next_tab, prev_tab) = (Action::Run(Command::NextTab), Action::Run(Command::PrevTab));
+		let show_previous = Action::Run(Command::ShowPreviousTab);
+		// Out of the box ⌃Tab is the terminal program's and ⌃⇧Tab shows the
+		// tab shown last.
+		assert_eq!(resolve(&app, &next), None);
+		assert_eq!(resolve(&app, &previous), Some(Resolved::Run(show_previous.clone())));
+
+		let session = app.session.new_space(None);
+		app.session.new_tab();
+		app.session.new_tab();
+		let tabs = app.session.space_tabs(session);
+		let ids: Vec<u64> = tabs.iter().map(|&i| app.session.tabs[i].id).collect();
+		assert_eq!(ids.len(), 3);
+		app.session.select_tab(tabs[2]);
+		app.render();
+
+		let chord = |spelled: &str| keymap::extra_key(&app.session.settings, spelled).expect(spelled);
+		let (ctrl_tab, ctrl_shift_tab) = (chord("ctrl+tab"), chord("ctrl+shift+tab"));
+		let settings = &mut app.session.settings;
+		assert!(keymap::bind(settings, &ctrl_tab, &next_tab).is_empty());
+		assert_eq!(keymap::bind(settings, &ctrl_shift_tab, &prev_tab), [show_previous.clone()]);
+		apply(&mut app);
+
+		let shown = |app: &Tern| app.session.tab().map(|t| t.id);
+		for (press, to) in [(&next, 0), (&next, 1), (&previous, 0), (&previous, 2)] {
+			type_key(&mut app, press);
+			assert_eq!(shown(&app), Some(ids[to]), "{press:?}");
+			assert_eq!(app.session.space, session, "never into another session");
+		}
+
+		let web = app
+			.session
+			.new_browser("https://a.example/", crate::session::file::Where::Beside);
+		app.render();
+		assert_eq!(resolve(&app, &next), Some(Resolved::Run(next_tab.clone())), "no tabs yet");
+		crate::view::browser::edit_tabs(&mut app, web, TabEdit::New);
+		assert_eq!(resolve(&app, &next), Some(Resolved::Run(Action::Browser(BrowserKey::NextTab))));
+		assert_eq!(
+			resolve(&app, &previous),
+			Some(Resolved::Run(Action::Browser(BrowserKey::PrevTab)))
+		);
+
+		let settings = &mut app.session.settings;
+		keymap::reset(settings, &next_tab);
+		keymap::reset(settings, &prev_tab);
+		keymap::reset(settings, &show_previous);
+		assert!(settings.keybinds.is_empty(), "{:?}", settings.keybinds);
+	}
+
+	/// New session's ⇧⌘N (PCs: Ctrl+Alt+N) starts a session; on a
+	/// Mac a focused Files pane keeps ⇧⌘N for its New Folder.
+	#[test]
+	fn the_new_session_key_starts_one_but_files_keeps_new_folder() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let settings =
+			crate::settings::Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let keyboard = settings.keyboard();
+		let mut app =
+			Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		apply(&mut app);
+		let press = if keyboard.is_pc() {
+			letter('n', Held { ctrl: true, alt: true, ..Held::default() }.modifiers(keyboard.keymap()))
+		} else {
+			letter('n', mods(true, false, false, true))
+		};
+		let before = app.session.spaces.len();
+		assert_eq!(resolve(&app, &press), Some(Resolved::Run(Action::Run(Command::NewSession))));
+		type_key(&mut app, &press);
+		assert_eq!(app.session.spaces.len(), before + 1);
+		let started = app.session.space;
+		if keyboard.is_pc() {
+			return;
+		}
+		crate::view::files::focus(&mut app);
+		app.render();
+		assert!(crate::view::files::has_focus(&app));
+		type_key(&mut app, &press);
+		assert_eq!(app.session.spaces.len(), before + 1, "Files keeps ⇧⌘N for New Folder");
+		assert_eq!(app.session.space, started);
 	}
 
 	/// Settings' and the palette's shortcuts toggle: open and focused they

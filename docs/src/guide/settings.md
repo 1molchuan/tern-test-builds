@@ -66,6 +66,10 @@ records a shortcut, and **×** on a keycap removes one. Keys typed one after
 another make a sequence, and a modifier tapped alone counts, like ⌘ twice. Changes are kept as `keybinds` in `settings.json`, and a dot
 marks each changed row.
 
+Record ⌃Tab for **Next tab** and ⌃⇧Tab for **Previous tab** to cycle through
+the [current session's tabs](tabs-panes-sessions.md#tabs). A browser block
+with its own tabs still uses those keys to switch between them.
+
 Settings › Keyboard › Preset › Shortcuts lays another terminal's default
 keys over Tern's: Ghostty, kitty, cmux or tmux. Its chords take their keys;
 Tern's other shortcuts stay. With tmux, you press the prefix, then a key of
@@ -125,6 +129,7 @@ Keyboard shows the ones your keyboard and preset use.
 | Tab 1 to 9 | ⌘1…⌘9 (Ctrl+Shift+1…9) |
 | **Next block**, **Previous block** | ⌘] ⌘[ (Ctrl+Shift+] Ctrl+Shift+[) |
 | **Switch session…** | ⌃⌘K (Ctrl+Shift+Space) |
+| **New session** | ⇧⌘N (Ctrl+Alt+N) |
 | **Find pane in all sessions…** | ⌃⌥⌘K (Ctrl+Alt+Shift+Space) |
 | **Show running tabs…** | ⌃⌥⌘R (Ctrl+Alt+Shift+D) |
 | **Copy link to chat** (an omp chat) | ⌥⇧⌘C (Ctrl+Alt+Shift+C) |
