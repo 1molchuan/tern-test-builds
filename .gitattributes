@@ -2,3 +2,6 @@
 * text=auto eol=lf
 
 Cargo.lock linguist-generated
+
+# Changelog is append-mostly; auto-merge by unioning both sides.
+app/tern/CHANGELOG.md merge=union
