@@ -7697,9 +7697,11 @@ zh-Hant = "終止"
 
 [tray.switch_model]
 en = "Switch model"
+zh-Hans = "切换模型"
 
 [tray.stop_hold_kill]
 en = "Stop turn · hold to kill"
+zh-Hans = "停止当前轮次 · 长按终止"
 
 [tray.kill_again]
 en = "Kill? Press again"

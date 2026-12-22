@@ -5987,6 +5987,7 @@ zh-Hant = "{value_2} 中沒有外掛 {id}"
 
 [cli.plugins_cli.no_scenarios]
 en = "no scenarios in {path}"
+zh-Hans = "{path} 中没有场景"
 
 [cli.plugins_cx_actions.unknown_action]
 en = "Unknown action `{id}`."
@@ -7970,15 +7971,19 @@ zh-Hant = "return cx.db:query({id}, 'SELECT a FROM t')"
 
 [cli.plugins_cx_lsp.not_granted]
 en = "lsp capability not granted"
+zh-Hans = "未授予 lsp 权限"
 
 [cli.plugins_cx_lsp.absolute_path]
 en = "path must be an absolute path"
+zh-Hans = "path 必须是绝对路径"
 
 [cli.plugins_cx_lsp.position]
 en = "line and col must be integers starting at 1"
+zh-Hans = "line 和 col 必须是从 1 开始的整数"
 
 [cli.plugins_cx_lsp.timeout]
 en = "timeout: language server query timed out"
+zh-Hans = "timeout: 语言服务器查询超时"
 
 [cli.plugins_cx_docs.line_is_one_based]
 en = "line is one-based"
@@ -9287,6 +9292,7 @@ zh-Hant = "載入 Git 儲存庫逾時"
 
 [cli.plugins_cx_layout.cells_must_be_a_finite_number]
 en = "cells must be a finite number"
+zh-Hans = "cells 必须是有限数值"
 
 [cli.plugins_cx_layout.could_not_start]
 en = "could not start {value_1}"
@@ -15095,6 +15101,7 @@ zh-Hant = "繫結 {n}"
 
 [cli.plugins_window.command_block]
 en = "block must name one of this plugin's blocks as \"{plugin}.<block>\", not {value}"
+zh-Hans = "block 必须以 \"{plugin}.<block>\" 格式指定此插件的某个块，而不是 {value}"
 
 [cli.plugins_window.command]
 en = "command {what}"

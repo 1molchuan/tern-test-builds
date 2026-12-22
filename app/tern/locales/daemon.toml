@@ -587,9 +587,11 @@ zh-Hant = "`tern dock` 未指定方向時，會將子母畫面放回懸浮前的
 
 [daemon.cli.park_details]
 en = "`tern park` takes the block out of its tab as Park pane does: its program keeps running, its card waits among its session's parked panes. A tab's only block takes the tab with it; a block that has its tab to itself, such as a Workplane, cannot be parked. The window showing the block's session parks it, so one must be open on this machine."
+zh-Hans = "`tern park` 将块移出其标签页，效果与“暂存窗格”相同：其中的程序会继续运行，卡片会保留在该会话已搁置的窗格中。如果标签页中只有这一个块，标签页会一并关闭；本身独占整个标签页的块（例如工作面）无法搁置。该操作由显示此块所属会话的窗口执行，因此本机上必须打开相应窗口。"
 
 [daemon.cli.unpark_details]
 en = "`tern unpark` brings a parked block back in a new last tab of SESSION (its id or name), else of the session it was parked from, and the window shows it there. With --no-focus the window goes on showing the tab it showed."
+zh-Hans = "`tern unpark` 将已搁置的块恢复到 SESSION（按 ID 或名称指定；未指定则为原先搁置它的会话）末尾的新标签页中，并在窗口中显示。使用 --no-focus 时，窗口会保持显示当前标签页。"
 
 [daemon.cli.open_details]
 en = "`tern open` shows files in file blocks beside the block it runs in (else\nthe focused one), the caret at LINE and COL; a file already open is\nfocused instead, unless --split or --tab asks for a new block. --preview\nputs one file in the tab's preview block and keeps the focus. With no\nTern running it starts one. --wait returns once every block it opened\ncloses (or the last window does): 0 when each was saved or clean, 1 when\nunsaved changes were discarded; so EDITOR='tern open --wait' edits a git\ncommit message beside the shell."
@@ -1178,9 +1180,11 @@ zh-Hant = "將子母畫面放回分割畫面"
 
 [daemon.cli.park_summary]
 en = "a block out of its tab, its program running"
+zh-Hans = "将块移出标签页，同时保持其中的程序运行"
 
 [daemon.cli.unpark_summary]
 en = "a parked block back in a tab of its own"
+zh-Hans = "将已搁置的块恢复到独立标签页中"
 
 [daemon.cli.rename_summary]
 en = "a session, or a block's tab"
@@ -1679,23 +1683,30 @@ zh-Hant = "所有子命令均支援 [--json] [--window KEY]"
 
 [daemon.cli.agents_summary]
 en = "a window's agents, as its plugins see them"
+zh-Hans = "列出窗口中的智能体（与插件所见一致）"
 
 [daemon.cli.agents_details]
 en = "`tern agents` prints a line for each agent of the window: its block, its state (working, waiting_input, idle or exited), its model and its title. --json prints all of each agent, as `cx.agents:list()` gives it to a plugin, with its last message; --all-windows asks every native window that accepts control commands. `transcript` prints the last N messages of AGENT's conversation (50, at most 1000). `wait` returns once AGENT is idle and prints its last message; if a chat prompt was queued, it waits for the new reply. It fails when the agent closes, exits or could not take its prompt. The SECONDS limit (30) includes time spent waiting for the window to reply; expiry exits with 124. AGENT is a block id, @focused, a title or a program name. List and transcript give each window 10 seconds to answer."
+zh-Hans = "`tern agents` 为窗口中的每个智能体输出一行：所属块、状态（working、waiting_input、idle 或 exited）、模型和标题。--json 输出每个智能体的完整信息（与插件调用 `cx.agents:list()` 获得的数据一致，并附带最后一条消息）；--all-windows 查询所有接受控制命令的原生窗口。`transcript` 输出 AGENT 最近 N 条对话消息（默认 50，最多 1000）。`wait` 在 AGENT 进入空闲状态后返回并输出其最后一条消息；若有排队的聊天提示词，则会等待新回复完成。若智能体关闭、退出或未能接收提示词，命令会失败。SECONDS 超时上限（默认 30）包含等待窗口响应的时间，超时退出码为 124。AGENT 可以是块 ID、@focused、标题或程序名。列出智能体和 transcript 为每个窗口提供 10 秒响应时间。"
 
 [daemon.cli.last_takes_a_count]
 en = "--last takes a count of messages, not {n}"
+zh-Hans = "--last 需要传入消息数量，而不是 {n}"
 
 [daemon.cli.agents_window_failed]
 en = "window {window}: {error}"
+zh-Hans = "窗口 {window}：{error}"
 
 [daemon.cli.agents_wait_timed_out]
 en = "timed out waiting for {agent} to become idle"
+zh-Hans = "等待 {agent} 进入空闲状态超时"
 
 [daemon.cli.agents_invalid_reply]
 en = "the window sent an invalid agents reply"
+zh-Hans = "窗口返回的智能体响应无效"
 [daemon.cli.plugin_test_summary]
 en = "runs scenarios with DIR's package loaded"
+zh-Hans = "加载 DIR 中的插件包并运行场景测试"
 
 [daemon.cli.restart_summary]
 en = "Tern again, as installed now"
@@ -4849,6 +4860,7 @@ zh-Hant = "工作階段背景服務的版本早於 `tern record` 命令，請先
 
 [daemon.cli.session_predates_control_relay]
 en = "the session daemon is too old for this control command: run Restart session daemon from Tern's palette first"
+zh-Hans = "会话守护进程版本过旧，不支持此控制命令：请先在 Tern 命令面板中执行“重启会话守护进程”"
 
 [daemon.cli.recorded_into]
 en = "recorded into {dir}"
@@ -6112,6 +6124,7 @@ zh-Hant = "不在任何分頁中"
 
 [daemon.cli.parked]
 en = "  parked"
+zh-Hans = "  已搁置"
 
 [daemon.cli.no_sessions]
 en = "no sessions"
@@ -31315,6 +31328,7 @@ zh-Hant = "沒有可用於存放背景服務通訊端的目錄"
 
 [daemon.script.no_window_shows_sessions]
 en = "no Tern window on this machine shows the sessions of window key {window}"
+zh-Hans = "本机上没有 Tern 窗口显示窗口键 {window} 对应的会话"
 
 [daemon.script.there_no_session]
 en = "there is no session"
