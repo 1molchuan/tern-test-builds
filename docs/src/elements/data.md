@@ -956,7 +956,10 @@ keycap text itself.
 | `home`, `end` | `↖` `↘` | — | `Home` `End` | — |
 
 Both keyboards uppercase single characters and function keys (`o` → `O`, `f5` → `F5`). Other names show as
-written. Send each key as a separate string, not a formatted shortcut like `"Ctrl+K"`.
+written, glyphs such as `⌘` included. Send each key as a separate string, not a formatted shortcut like `"Ctrl+K"`.
+
+Every `keys` prop takes these names. In [`tern.bind`](../guides/commands.md), `cmd` names the Windows or Super key on a
+PC: show such a shortcut with `meta` there.
 
 **Build it:** `tern.ui.node("kbd", { keys = { "ctrl", "o" } })`. There is no dedicated builder.
 

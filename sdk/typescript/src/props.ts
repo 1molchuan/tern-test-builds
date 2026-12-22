@@ -391,7 +391,7 @@ export interface MenuItem {
    /** The row's text (default from `id`: `open-file` reads "Open file"). */
    readonly label?: string;
    readonly icon?: IconName;
-   /** Shortcut keys drawn at the right (`['cmd', 'shift', 'C']` reads ⌘⇧C), display only. */
+   /** Shortcut keys drawn at the right (`['cmd', 'shift', 'C']` reads ⌘⇧C, Ctrl ⇧ C on PCs), display only. */
    readonly keys?: string | readonly string[];
    /** A second line under the label (a rich row); a right-click menu shows it as the tooltip. */
    readonly detail?: string;
@@ -1344,7 +1344,7 @@ export interface FieldTextProps {
 export interface InputProps extends FieldTextProps {
    /** A leading icon. */
    readonly icon?: IconName;
-   /** One keycap for a chord at the end while the field is idle and empty (`['cmd', 'f']` draws ⌘F). */
+   /** One keycap for a chord at the end while the field is idle and empty (`['cmd', 'f']` draws ⌘F, Ctrl F on PCs). */
    readonly keys?: string | readonly string[];
    /** Keeps the mono face for the text in a sans region. */
    readonly mono?: boolean;
