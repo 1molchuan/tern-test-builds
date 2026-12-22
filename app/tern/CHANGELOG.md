@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- The Clock widget and the Branch card's commit times showed English weekday and month names in other interface languages
+
 ## 1.0.2
 
 ### Breaking Changes
