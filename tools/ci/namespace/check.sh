@@ -8,7 +8,7 @@ missing() {
 	exit 1
 }
 
-for tool in just bun llvm-config; do
+for tool in just bun llvm-config ninja; do
 	command -v "$tool" >/dev/null || missing "$tool"
 done
 [[ -x $(llvm-config --bindir)/ld64.lld ]] || missing ld64.lld

@@ -17,12 +17,13 @@ FROM ${NAMESPACE_BASE_IMAGE_REF} AS base
 USER root
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Cross toolchains (the 20 series for the Windows legs), OpenJDK for the
-# Android SDK's tools, mold for the Linux gate, and Mesa's software renderers,
-# a font and jq for its tests.
+# Cross toolchains (the 20 series for the Windows legs), Ninja, which
+# cargo-xwin has CMake generate for, OpenJDK for the Android SDK's tools, mold
+# for the Linux gate, and Mesa's software renderers, a font and jq for its
+# tests.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential pkg-config git curl ca-certificates xz-utils zip unzip jq \
-    python3 openssl gh clang lld llvm cmake zlib1g-dev libbz2-dev hfsprogs \
+    python3 openssl gh clang lld llvm cmake ninja-build zlib1g-dev libbz2-dev hfsprogs \
     clang-20 lld-20 llvm-20 openjdk-17-jdk-headless mold \
     mesa-vulkan-drivers libvulkan1 libegl1 libegl-mesa0 libgl1-mesa-dri fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
