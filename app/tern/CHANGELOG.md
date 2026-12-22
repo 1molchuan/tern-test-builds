@@ -54,7 +54,7 @@ versions (`src/changelog.rs`).
 - `eza` listings with short options that take a value, such as `eza -l -s=age` or `-s=size`, keep their columns and sort order instead of showing wrong dates or plain output
 #### iOS & Android
 
-- Tapping Other in an omp question now opens the keyboard so you can type your answer.
+- Tapping Other in an omp question put the keyboard away instead of letting you type your answer
 
 ## 1.0.2
 

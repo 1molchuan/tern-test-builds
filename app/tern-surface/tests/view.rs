@@ -10120,53 +10120,29 @@ fn an_items_field_edits_the_row_in_its_labels_place() {
 }
 
 #[test]
-fn virtual_ask_opens_other_in_place_and_returns_to_the_list() {
+fn only_an_enabled_other_answer_asks_for_typing() {
 	let mut pane = Pane::new();
-	pane.app.ui.set_lazy(true);
-	let mut items: Vec<_> = (0..300)
-		.map(|i| {
-			json!({"id": format!("q/o{i}"), "k": "item",
-			"p": {"role": "omp.ask.check", "label": format!("Option {i}")}})
-		})
-		.collect();
-	items.push(json!({"id": "q/other", "k": "item",
-		"p": {"role": "omp.ask.check", "label": "Other…"}}));
-	pane.main(&[json!({"id": "options", "k": "list",
-	"p": {"role": "omp.ask.options", "max": {"lines": 5}, "selected": "q/other"},
-	"c": items})]);
-	assert_eq!(all(&pane, ".virtual .sf-types").len(), 1);
-	assert_eq!(all(&pane, "[data-item='q/other'].sf-types").len(), 1);
+	pane.main(&[json!({"id": "options", "k": "list", "p": {"role": "omp.ask.options"}, "c": [
+		{"id": "a/option:0", "k": "item", "p": {"role": "omp.ask.option", "label": "Postgres"}},
+		{"id": "a/other", "k": "item", "p": {"role": "omp.ask.other", "label": "Other…"}},
+		{"id": "b/other", "k": "item", "p": {"role": "omp.ask.option", "label": "Other…"}},
+		{"id": "c/other", "k": "item", "p": {"role": "omp.ask.check", "label": "Other…"}},
+		{"id": "docs/other", "k": "item", "p": {"label": "other"}}
+	]})]);
+	let types = |pane: &Pane, id: &str| pane.app.ui.has_class(pane.el(id).expect("row"), "sf-types");
+	for (id, typed) in [
+		("a/option:0", false),
+		("a/other", true),
+		("b/other", true),
+		("c/other", true),
+		("docs/other", false),
+	] {
+		assert_eq!(types(&pane, id), typed, "{id}");
+	}
 
-	pane.frame(json!([["add", "answer", "q/other", null,
-		{"id": "answer", "k": "editor", "p": {"text": "duckdb", "cursor": 6}}],
-		["focus", "answer"]]));
+	pane.frame(json!([["set", "c/other", {"disabled": true}]]));
 	pane.sync();
-	assert!(all(&pane, ".sf-item").len() < 50);
-	assert_eq!(all(&pane, ".virtual .sel .sf-item-field .sf-editor").len(), 1);
-	let host = pane
-		.view
-		.host_text(&mut pane.app.ui, true)
-		.expect("focused answer");
-	assert_eq!(host.text, "duckdb");
-	let list = all(&pane, ".sf-list-scroll")[0];
-	pane
-		.app
-		.ui
-		.scroll_to(list, 0.0, 0.0, ScrollBehavior::Instant);
-	pane.sync();
-	assert!(all(&pane, "[data-item='q/other']").is_empty());
-	let end = pane.app.ui.max_scroll(list)[1];
-	pane
-		.app
-		.ui
-		.scroll_to(list, 0.0, end, ScrollBehavior::Instant);
-	pane.sync();
-	assert_eq!(all(&pane, "[data-item='q/other'] .sf-editor").len(), 1);
-
-	pane.frame(json!([["del", "answer"]]));
-	pane.sync();
-	assert_eq!(all(&pane, ".virtual [data-item='q/other'].sf-types").len(), 1);
-	assert!(all(&pane, ".sf-editor").is_empty());
+	assert!(!types(&pane, "c/other"), "a disabled row opens no field");
 }
 
 #[test]
