@@ -77,6 +77,13 @@ pub(in crate::view) fn policy(app: &Tern, id: u64) -> EditorPolicy {
 				})
 				.map_or_default(keymap::caps)
 		},
+		location_keys: |doc, mode| {
+			let location = keymap::Action::Run(crate::view::commands::Command::FocusAddress);
+			keymap::current()
+				.keys(&location)
+				.find(|chords| keys::binding_wins(doc, mode, chords, &location))
+				.map_or_default(|chords| keymap::label(&keymap::caps(chords)))
+		},
 		markdown_chord: keys::markdown_chord,
 		markdown_keys: |doc, chord| markdown_keys(doc, chord, false),
 		waker: Some(Rc::new(move |_, _| waker.clone())),

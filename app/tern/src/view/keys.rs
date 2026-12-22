@@ -1420,8 +1420,19 @@ pub(in crate::view) fn code_policy() -> stencil_code::CodePolicy {
 	stencil_code::CodePolicy {
 		keeps: Some(Rc::new(kept_in_file)),
 		chord: code_chord,
+		keys: code_keys,
 		..stencil_code::CodePolicy::default()
 	}
+}
+
+/// The shortcut code views show for `chord` ([`stencil_code::CodePolicy::keys`]).
+/// Tern's own commands step through a file's changes.
+pub(in crate::view) fn code_keys(_: &Document, chord: CodeChord) -> String {
+	keymap::shown_label(&match chord {
+		CodeChord::StepChange(false) => Action::Run(Command::NextChange),
+		CodeChord::StepChange(true) => Action::Run(Command::PrevChange),
+		chord => Action::Code(chord),
+	})
 }
 
 /// Puts `settings.json`'s preset, the plugins' binds and `keybinds` in
@@ -2088,6 +2099,33 @@ mod tests {
 		let new_tab = Action::Run(Command::NewTab);
 		assert_eq!(available_caps(&app, &new_tab), ["F7"]);
 		assert_eq!(resolve(&app, &press(Key::F(7), false)), Some(Resolved::Run(new_tab)));
+	}
+
+	#[test]
+	fn an_editors_next_change_hint_follows_the_rebound_command() {
+		use crate::settings::{Binding, Settings};
+
+		let plugins = PluginKeys::default();
+		let next = Action::Run(Command::NextChange);
+		let mut settings = Settings::default();
+		for (keys, actions) in Keymap::defaults(&settings, &plugins).binds() {
+			if actions.contains(&next) {
+				settings
+					.keybinds
+					.insert(keymap::spelled(keys), Binding::Many(Vec::new()));
+			}
+		}
+		let hint = |settings: &Settings| {
+			keymap::apply(settings, &plugins);
+			code_keys(&Document::new(), CodeChord::StepChange(false))
+		};
+		let unbound = hint(&settings);
+		settings
+			.keybinds
+			.insert("f9".into(), Binding::One(next.to_string()));
+		let rebound = hint(&settings);
+		keymap::apply(&Settings::default(), &plugins);
+		assert_eq!([unbound.as_str(), rebound.as_str()], ["", "F9"]);
 	}
 
 	#[test]

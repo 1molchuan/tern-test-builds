@@ -1150,7 +1150,14 @@ fn open_menu(ed: &mut MarkdownEditor, ui: &mut UiDoc, unit: (usize, usize)) {
 		);
 	}
 	items.push(MenuItem::separator());
-	items.push(op(stencil_i18n::tr!("markdown_handle.delete"), "⌫", Op::Delete).danger());
+	items.push(
+		op(
+			stencil_i18n::tr!("markdown_handle.delete"),
+			&stencil_kit::named_chord(&["backspace"]),
+			Op::Delete,
+		)
+		.danger(),
+	);
 	show_menu(
 		ed,
 		ui,

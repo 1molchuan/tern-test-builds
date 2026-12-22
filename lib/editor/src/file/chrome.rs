@@ -154,11 +154,7 @@ impl FileView {
 					.unwrap_or(&status.path)
 			};
 			set_text(ui, self.head.loc_name, name);
-			ui.set_attr(
-				self.head.loc,
-				"title",
-				tr!("file_toolbar.location_title", path = &status.path),
-			);
+			self.sync_location_title(ui, status);
 			ui.set_attr(
 				self.head.loc,
 				"aria-label",
@@ -445,7 +441,8 @@ impl FileView {
 				rules.with(ui, |ui, view| view.refresh_keys(ui));
 			}
 		}
-		self.refresh_save_keys(ui);
+		self.refresh_status_keys(ui);
+		self.patch_git_chip(ui);
 	}
 
 	fn save_keys(&self, ui: &UiDocument) -> Vec<Cow<'static, str>> {
@@ -454,6 +451,15 @@ impl FileView {
 			.map(|p| p.save_keys)
 			.unwrap_or(crate::host::default_save_keys);
 		keys(ui, self.kind, self.mode)
+	}
+
+	fn sync_location_title(&self, ui: &mut UiDocument, status: &Status) {
+		let keys = ui
+			.context::<EditorPolicy>(self.root)
+			.map(|p| p.location_keys)
+			.unwrap_or(crate::host::default_location_keys);
+		let title = shortcut_title(&status.path, &keys(ui, self.mode));
+		ui.set_attr(self.head.loc, "title", title);
 	}
 
 	fn sync_save_titles(&self, ui: &mut UiDocument, status: &Status) {
@@ -478,11 +484,13 @@ impl FileView {
 		}
 	}
 
-	/// A rebind or mode switch can change whether Save has a shortcut.
-	fn refresh_save_keys(&mut self, ui: &mut UiDocument) {
+	/// A rebind or mode switch can change whether Save and the location field
+	/// have a shortcut.
+	fn refresh_status_keys(&mut self, ui: &mut UiDocument) {
 		let Some(status) = &self.disk.shown else {
 			return;
 		};
+		self.sync_location_title(ui, status);
 		self.sync_save_titles(ui, status);
 		if !self.touch.on && matches!(status.bar, Bar::Deleted { .. }) {
 			let failed = status.save_failed.clone();
@@ -553,7 +561,7 @@ impl FileView {
 			return;
 		}
 		if old.is_some_and(|old| old.kind != spec.kind || old.mode != spec.mode) {
-			self.refresh_save_keys(ui);
+			self.refresh_status_keys(ui);
 		}
 		ui.set_attr(self.root, "data-kind", kind_name(spec.kind));
 		ui.set_attr(self.root, "data-mode", spec.mode.name());

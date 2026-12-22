@@ -1028,7 +1028,7 @@ impl FormView {
 								}}>{mark}</button>
 						}
 					</div>
-					<span class="ed-df-pop-hint">{tr!("data_form.cycles")}</span>
+					<span class="ed-df-pop-hint">{tr!("data_form.cycles", shortcut = stencil_kit::named_chord(&["tab"]))}</span>
 				</div>
 				for (i, c) in pop.choices.iter().enumerate(), key = (c.version.clone(), c.tag.clone()) {
 					<div class="ed-df-choice tp-press" class:on={pop.pick == Some(i)}
@@ -1084,7 +1084,7 @@ impl FormView {
 					</div>
 				}
 				<div class="ed-df-pop-foot">
-					<span>{tr!("data_form.writes")}</span>
+					<span>{tr!("data_form.writes", shortcut = stencil_kit::named_chord(&["enter"]))}</span>
 					<span class="mono">{model::writes(recipe, &name, &writes)}</span>
 				</div>
 			</div>

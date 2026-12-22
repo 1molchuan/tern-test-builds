@@ -202,6 +202,9 @@ pub struct EditorPolicy {
 	/// unavailable.
 	pub save_keys:
 		fn(&stencil_ui::Document, stencil_code::Kind, Mode) -> Vec<std::borrow::Cow<'static, str>>,
+	/// Shortcut of the file's location field, empty when unbound or taken in
+	/// the mode.
+	pub location_keys:      fn(&stencil_ui::Document, Mode) -> String,
 	/// Host shortcut claims for the data views, even before focus enters them.
 	pub data_keys:          crate::data::KeyClaims,
 	/// Window waker handed to background decode/parse workers.
@@ -264,6 +267,23 @@ pub(crate) fn default_save_keys(
 	vec![stencil_kit::keycap("cmd").into(), "S".into()]
 }
 
+pub(crate) fn default_location_keys(_: &stencil_ui::Document, _: Mode) -> String {
+	stencil_kit::primary_chord("L")
+}
+
+/// The shortcut to show for rendered Markdown `chord` at `node`.
+pub(crate) fn policy_markdown_keys(
+	doc: &stencil_ui::Document,
+	node: NodeId,
+	chord: crate::markdown::keys::Chord,
+) -> String {
+	let keys = doc
+		.context::<EditorPolicy>(node)
+		.map(|p| p.markdown_keys)
+		.unwrap_or(default_markdown_keys);
+	keys(doc, chord)
+}
+
 pub(crate) fn default_markdown_keys(
 	_: &stencil_ui::Document,
 	chord: crate::markdown::keys::Chord,
@@ -282,6 +302,7 @@ impl Default for EditorPolicy {
 			adds_languages:     false,
 			mode_keys:          DEFAULT_MODE_KEYS.clone(),
 			save_keys:          default_save_keys,
+			location_keys:      default_location_keys,
 			data_keys:          crate::data::KeyClaims::default(),
 			waker:              None,
 			open_value_editor:  None,
@@ -314,6 +335,7 @@ impl PartialEq for EditorPolicy {
 			&& self.adds_languages == other.adds_languages
 			&& self.mode_keys == other.mode_keys
 			&& std::ptr::fn_addr_eq(self.save_keys, other.save_keys)
+			&& std::ptr::fn_addr_eq(self.location_keys, other.location_keys)
 			&& self.data_keys == other.data_keys
 			&& opt_rc_eq(&self.waker, &other.waker)
 			&& opt_rc_eq(&self.open_value_editor, &other.open_value_editor)

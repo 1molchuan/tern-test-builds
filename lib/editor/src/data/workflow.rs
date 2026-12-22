@@ -647,7 +647,10 @@ impl WorkflowView {
 				text(doc, pop, "ed-dw-next mono", &local);
 			}
 		}
-		text(doc, pop, "ed-dw-hint", &tr!("data_workflow.cron_keys"));
+		text(doc, pop, "ed-dw-hint", &tr!(
+			"data_workflow.cron_keys",
+			shortcut = stencil_kit::named_chord(&["enter"])
+		));
 	}
 
 	/// The inline editor's field holding `value`.

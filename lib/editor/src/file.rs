@@ -1380,10 +1380,17 @@ impl FileView {
 		let touch = self.touch.on;
 		ui.set_attr(self.head.git_steps, "hidden", !(touch && now.is_some()));
 		if let Some((baseline, n)) = now {
+			let next_change = |ui: &UiDocument| {
+				stencil_code::chord_keys(ui, self.root, stencil_code::keys::Chord::StepChange(false))
+			};
 			let title = match baseline {
 				_ if touch => tr!("file_git.phone_hint", count = n),
-				git::Baseline::Index => tr!("file_git.unstaged_hint", count = n),
-				git::Baseline::Head => tr!("file_git.staged_hint", count = n),
+				git::Baseline::Index => {
+					tr!("file_git.unstaged_hint", count = n, shortcut = next_change(ui))
+				},
+				git::Baseline::Head => {
+					tr!("file_git.staged_hint", count = n, shortcut = next_change(ui))
+				},
 			};
 			ui.set_attr(self.head.git_chip, "title", title);
 		} else {

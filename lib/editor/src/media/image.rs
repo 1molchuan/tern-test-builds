@@ -462,7 +462,12 @@ impl ImageHandle {
 					<span ref={&mut page_count} class="ed-page-n"/>
 					<span ref={&mut page_next_slot}/>
 				</span>
-				<button ref={&mut zoom} class="ed-zoom" title={stencil_i18n::tr!("media_image.zoom_hint")} aria-label={stencil_i18n::tr!("media_image.zoom")} aria-haspopup="menu"
+				<button ref={&mut zoom} class="ed-zoom" title={stencil_i18n::tr!(
+					"media_image.zoom_hint",
+					larger = stencil_kit::primary_chord("+"),
+					smaller = stencil_kit::primary_chord("−"),
+					fit = stencil_kit::primary_chord("0")
+				)} aria-label={stencil_i18n::tr!("media_image.zoom")} aria-haspopup="menu"
 					on:pointerdown={|_: &mut Document, ev| ev.stop()}
 					on:click={move |doc: &mut Document, ev| zoom_menu(doc, root, ev)}>
 					<span ref={&mut zoom_t} class="ed-zoom-t"/>
