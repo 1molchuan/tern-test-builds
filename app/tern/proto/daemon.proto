@@ -1522,8 +1522,9 @@ message Reply {
     repeated PaneInfo panes = 3;
     repeated ClientInfo clients = 4;
     // The revision of `layout` (level 62), which changes with each
-    // structure the daemon keeps for the window key: the `base` of a
-    // `Request.SwapLayout` editing it. 0: none kept, or an older daemon.
+    // structure the daemon takes for the window key, one it keeps nothing
+    // of included: the `base` of a `Request.SwapLayout` editing it. 0: none
+    // taken yet, or an older daemon.
     uint64 revision = 5;
   }
   // The answer to `Request.SwapLayout` (level 62).

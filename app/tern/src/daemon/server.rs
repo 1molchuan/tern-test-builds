@@ -2338,6 +2338,9 @@ impl Daemon {
 					{
 						self.windows.dropped.insert(client.key.window.clone());
 					}
+					if !client.key.every {
+						self.retire_revision(&client.key.window);
+					}
 					// One that left without a hello came all the same.
 					self.life.joined |= !client.conn.ready;
 					// A script that used none of the ids its welcome gave it

@@ -495,9 +495,9 @@ pub struct Inspect {
 	/// Every client that said hello.
 	pub clients:  Vec<ClientInfo>,
 	/// The revision of `layout`, which changes with each structure the
-	/// daemon keeps for the window key: the `base` of a
-	/// [`Request::SwapLayout`] editing it. 0: none kept, or a daemon before
-	/// [`SWAP_LEVEL`].
+	/// daemon takes for the window key, one it keeps nothing of included:
+	/// the `base` of a [`Request::SwapLayout`] editing it. 0: none taken
+	/// yet, or a daemon before [`SWAP_LEVEL`].
 	pub revision: u64,
 }
 
