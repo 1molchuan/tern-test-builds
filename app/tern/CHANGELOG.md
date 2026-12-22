@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - In Nix code, an escape in a string, such as `\"` or `''$`, or braces inside `${…}` could leave the code after it in the wrong colours
 - The rendered Markdown view left change marks, the caret and the selection where they were when an image loading above them moved the text
+- In Polish, open pull requests and issues in GitHub blocks were labeled “Otwórz” (the command) instead of “Otwarty”
 
 ## 1.0.2
 
