@@ -685,6 +685,7 @@ impl GridStyle {
 				autocorrect: settings.chat_autocorrect,
 				pointer: settings.pointer_shape.pointer(),
 				scrollbar: settings.scrollbar.scrollbar(),
+				right_click: settings.right_click.right_click(),
 				..profile::GRID
 			},
 			font: settings.font_size,

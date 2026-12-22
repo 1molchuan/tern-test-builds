@@ -314,6 +314,21 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		|s| s.middle_paste,
 		|s, v| s.middle_paste = v,
 	);
+	#[cfg(target_os = "windows")]
+	segmented(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.right_click"),
+		&stencil_i18n::tr!("prefs.pages.right_click_hint"),
+		&[
+			(settings::RightClick::Paste, &stencil_i18n::tr!("prefs.pages.paste")),
+			(settings::RightClick::ContextMenu, &stencil_i18n::tr!("prefs.pages.context_menu")),
+		],
+		|s| s.right_click,
+		|s, v| s.right_click = v,
+	);
 
 	let command_click = stencil_i18n::tr!(
 		"prefs.pages.modifier_click",

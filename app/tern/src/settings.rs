@@ -29,9 +29,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 pub use shell::{
 	ACP_ENV, AgentPlacement, BlockKind, COMPLETE_ENV, ENV_CAPTURE_ENV, EXE_ENV, FocusEdge,
-	LENSES_ENV, MiddlePaste, NewBlocks, PasteSettings, Permission, PointerShape, Scrollbar,
-	SplitDir, TabDir, acp_var, localized_prompt_style_label, pane_vars, prompt_segment_names,
-	prompt_style_label, start_folder_in,
+	LENSES_ENV, MiddlePaste, NewBlocks, PasteSettings, Permission, PointerShape, RightClick,
+	Scrollbar, SplitDir, TabDir, acp_var, localized_prompt_style_label, pane_vars,
+	prompt_segment_names, prompt_style_label, start_folder_in,
 };
 use stencil_i18n::LanguagePref;
 use stencil_kit::cell::CellAdjust;
@@ -491,6 +491,8 @@ pub struct Settings {
 	pub copy_on_select:          bool,
 	/// Whether a middle click pastes the primary selection (Linux).
 	pub middle_paste:            MiddlePaste = MiddlePaste::Desktop,
+	/// What a plain right-click in a terminal does (Windows).
+	pub right_click:             RightClick = RightClick::Paste,
 	/// Eased mouse-wheel steps in terminals, editors and lists; off,
 	/// scrolling is immediate and terminals use whole rows.
 	pub smooth_scroll:           bool = true,

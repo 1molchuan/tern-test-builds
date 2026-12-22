@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use stencil_settings::settings;
 use stencil_term::{ClipboardPolicy, PromptConfig, PromptStyle};
-use stencil_termview::{Pointer, Scrollbar as GridScrollbar};
+use stencil_termview::{Pointer, RightClick as GridRightClick, Scrollbar as GridScrollbar};
 use stencil_window::grammar::Grammar;
 
 use super::{Settings, agents};
@@ -206,6 +206,31 @@ impl MiddlePaste {
 			Self::Desktop => None,
 			Self::On => Some(true),
 			Self::Off => Some(false),
+		}
+	}
+}
+
+/// What a plain right-click in a terminal does (Windows; Settings › General ›
+/// Selection).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RightClick {
+	/// Pastes when there is no selection or link (the default, matching
+	/// Windows Terminal); on a selection or link, opens the context menu
+	/// unless a program tracks the mouse. Shift+right-click always opens the
+	/// context menu.
+	#[default]
+	Paste,
+	/// Opens the context menu.
+	ContextMenu,
+}
+
+impl RightClick {
+	/// The grid's right-click behavior.
+	pub const fn right_click(self) -> GridRightClick {
+		match self {
+			Self::Paste => GridRightClick::Paste,
+			Self::ContextMenu => GridRightClick::Menu,
 		}
 	}
 }

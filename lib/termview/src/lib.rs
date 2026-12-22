@@ -773,6 +773,26 @@ pub struct Options {
 	pub pointer:        Pointer,
 	/// When the overlay scrollbar shows ([`Scrollbar`]).
 	pub scrollbar:      Scrollbar,
+	/// What a plain right-click over cells does on Windows
+	/// ([`Keyboard::Windows`]).
+	pub right_click:    RightClick,
+}
+
+/// What a plain right-click over cells does on Windows
+/// ([`Options::right_click`]).
+///
+/// Shift+right-click always opens the context menu.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RightClick {
+	/// Pastes from the system clipboard ([`TermAction::RequestPaste`]) when
+	/// there is no selection or link (even while a program tracks the mouse);
+	/// on a selection or link, falls through to mouse reporting or the context
+	/// menu.
+	#[default]
+	Paste,
+	/// Opens the context menu ([`TermAction::Menu`]), even while a program
+	/// tracks the mouse.
+	Menu,
 }
 
 /// When a grid's overlay scrollbar shows ([`Options::scrollbar`]).
@@ -815,6 +835,7 @@ impl Default for Options {
 			autocorrect:    true,
 			pointer:        Pointer::Text,
 			scrollbar:      Scrollbar::Auto,
+			right_click:    RightClick::Paste,
 		}
 	}
 }
