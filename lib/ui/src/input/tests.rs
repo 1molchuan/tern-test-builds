@@ -4038,7 +4038,8 @@ fn an_element_copying_its_source_copies_it_as_a_block() {
 /// A selection covering a typeset formula (an `svg` with no text) copies
 /// its copy text in place: inline within its line, a block formula on a
 /// line of its own; one covering an element with text copies its copy text
-/// for all of it, one ending inside it its text.
+/// for all of it (running out of it from either edge too), one within it, or
+/// starting or ending part way through it, its text.
 #[test]
 fn a_copied_formula_is_its_source() {
 	let mut app = app();
@@ -4063,12 +4064,19 @@ fn a_copied_formula_is_its_source() {
 	assert_eq!(selection_text(&app.ui), "area $\\pi r^2$ here\n$$e^{i\\pi}$$\ndone");
 	app.ui.set_copy_text(after, Some("[done]".into()));
 	select_between(&mut app, p, after);
-	assert_eq!(
-		selection_text(&app.ui),
-		"area $\\pi r^2$ here\n$$e^{i\\pi}$$\ndone",
-		"the selection ends inside it"
-	);
+	assert_eq!(selection_text(&app.ui), "area $\\pi r^2$ here\n$$e^{i\\pi}$$\n[done]");
+	let done = app.ui.children(after)[0];
+	for (from, to, copied) in [(0, 4, "done"), (0, 3, "don"), (1, 4, "one")] {
+		let selection = Selection {
+			anchor: TextPos::new(&app.ui, done, from),
+			focus:  TextPos::new(&app.ui, done, to),
+		};
+		super::select::set_selection(&mut app.ui, Some(selection));
+		assert_eq!(selection_text(&app.ui), copied, "{from}..{to}");
+	}
 	app.ui.set_copy_text(display, Some("[formula]".into()));
+	select_between(&mut app, p, after);
+	app.ui.set_copy_text(after, None);
 	assert_eq!(selection_text(&app.ui), "area $\\pi r^2$ here\n[formula]\ndone");
 }
 

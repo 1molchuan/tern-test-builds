@@ -1,0 +1,8 @@
+/* A code span in a commit message (git/code.rs), wherever a commit shows:
+   the graph's rows, the inspector, the peek and the phone's peek card. */
+code.git-code {
+	font: 0.9em/1 var(--mono);
+	padding: 1px 4px;
+	border-radius: 5px;
+	background: var(--fill-2);
+}

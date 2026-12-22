@@ -37,6 +37,7 @@ use crate::view::{
 	git::{
 		self, Origin,
 		avatar::AuthorAvatar,
+		code,
 		dialog::{self, Form},
 		fmt, menus, ref_label,
 	},
@@ -472,6 +473,7 @@ fn mount_message(
 	let local = c.commit.as_ref().is_some_and(|c| c.local);
 	let loading = c.ai.as_ref().is_some_and(|a| a.state == AiState::Loading);
 	let has_body = !body.trim().is_empty();
+	let mut subject_node = NodeId::default();
 	let mut body_node = NodeId::default();
 	let mut more = NodeId::default();
 	let mut ai_slot = None;
@@ -521,13 +523,13 @@ fn mount_message(
 					</button>
 				</div>
 			}
-			<h2 class="ki-subject">{subject}</h2>
+			<h2 ref={&mut subject_node} class="ki-subject"/>
 			if !phone && local {
 				<div class="ki-local"><i:push/>{tr!("git.inspector_detail.not_pushed_yet")}</div>
 			}
 			if has_body {
 				<div class="ki-bodybox">
-					<pre ref={&mut body_node} class="ki-body">{body.trim_end()}</pre>
+					<pre ref={&mut body_node} class="ki-body"/>
 					<div class="ki-msg-foot">
 						<button ref={&mut more} class="ki-more" on:click={move |doc: &mut Document, ev| {
 							doc.emit(ev.current, DetailAction::ToggleMore(id, body_node, ev.current));
@@ -554,7 +556,9 @@ fn mount_message(
 			}
 		</section>
 	);
+	code::set_text(&mut app.ui, subject_node, subject);
 	if has_body {
+		code::set_text(&mut app.ui, body_node, body.trim_end());
 		sync_message(app, id, body_node, more);
 	} else if let Some(m) = msg(app, id) {
 		m.reset();
