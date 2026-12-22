@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### omp & agent chats
+
+- omp's `/login` and `/model` pickers show Neuralwatt's logo
+
 ## 1.0.2
 
 ### Breaking Changes
