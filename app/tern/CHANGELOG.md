@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- `eza` listings with short options that take a value, such as `eza -l -s=age` or `-s=size`, keep their columns and sort order instead of showing wrong dates or plain output
+
 ## 1.0.2
 
 ### Breaking Changes
