@@ -90,6 +90,9 @@ versions (`src/changelog.rs`).
 
 - Opening a subagent from the agent cards with ⏎ left the keyboard nowhere: ←← and typing did nothing until a click
 - New sessions in a remote host's window no longer vanish on reconnect after a script on the host closed the window's last tab
+#### Windows
+
+- Windows process rows, tab titles, and session restores could misidentify programs or show raw drive paths when command lines used executable suffixes or backslashes
 
 ## 1.0.2
 

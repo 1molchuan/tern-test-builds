@@ -1124,7 +1124,8 @@ pub(super) fn restartable(line: &str) -> bool {
 		return false;
 	};
 	let name = name.to_lowercase();
-	match Program::named(&name) {
+	let name = crate::program::strip_exe(&name);
+	match Program::named(name) {
 		Program::Claude
 		| Program::Codex
 		| Program::Omp
@@ -1144,7 +1145,7 @@ pub(super) fn restartable(line: &str) -> bool {
 		| Program::Lazygit
 		| Program::Pager => true,
 		// Not the GUI editors' launchers, which open windows of their own.
-		Program::Editor => !matches!(name.as_str(), "zed" | "code" | "cursor" | "subl" | "windsurf"),
+		Program::Editor => !matches!(name, "zed" | "code" | "cursor" | "subl" | "windsurf"),
 		// Not emacsclient, which may open a frame of the server's.
 		Program::Emacs => name == "emacs",
 		_ => false,
@@ -2673,6 +2674,8 @@ mod tests {
 			"less log.txt",
 			"gemini",
 			"emacs -nw notes.org",
+			"emacs.exe",
+			"nvim.exe",
 		] {
 			assert!(restartable(line) || line.starts_with("tern acp"), "{line:?}");
 			// An agent pane whose chat reported no session runs it again.
@@ -2689,6 +2692,11 @@ mod tests {
 			"npm run dev",
 			"rm -rf build",
 			"code --wait x",
+			"code.cmd .",
+			"code.exe .",
+			"cursor.cmd .",
+			"zed.exe .",
+			"emacsclient.exe",
 			"kubectl apply -f x.yaml",
 			"brew upgrade",
 			"claude; rm -rf x",
