@@ -597,9 +597,14 @@ enum Condition {
 }
 
 /// Both flags are unions over individual compounds and their incoming
-/// links, so joining a boundary to a subject adds no further tests.
-fn compile_selector(styles: &mut Styles, source: &Selector) -> CompiledSelector {
-	let selector = CompiledSelector::new(source, &mut styles.deps);
+/// links, so joining a boundary to a subject adds no further tests. `roots`
+/// are those of the rule's `@scope`, if any.
+fn compile_selector(
+	styles: &mut Styles,
+	source: &Selector,
+	roots: &[CompiledSelector],
+) -> CompiledSelector {
+	let selector = CompiledSelector::new(source, roots, &mut styles.deps);
 	styles.uses_position = styles.uses_position || selector.uses_position();
 	styles.uses_siblings = styles.uses_siblings || selector.uses_siblings();
 	selector
@@ -622,7 +627,7 @@ fn host_boundary(styles: &mut Styles) -> CompiledSelector {
 		specificity:    0,
 		pseudo_element: None,
 	};
-	CompiledSelector::new(&HOST, &mut styles.deps)
+	CompiledSelector::new(&HOST, &[], &mut styles.deps)
 }
 
 fn boundary(styles: &mut Styles, root: &CompiledSelector, subjects: &[CompiledSelector]) {
@@ -662,7 +667,12 @@ impl Groups {
 		component: Option<&'static str>,
 		source: &[Selector],
 	) -> (Box<[CompiledSelector]>, Option<Rc<Conditions>>) {
-		let subjects: Box<[_]> = source.iter().map(|s| compile_selector(styles, s)).collect();
+		let group = self.intern(styles, conditions, component);
+		let roots = group.as_deref().map_or_default(Conditions::scope_roots);
+		let subjects: Box<[_]> = source
+			.iter()
+			.map(|s| compile_selector(styles, s, roots))
+			.collect();
 		// Even a document rule without conditions can cross a host via ::part.
 		if component.is_some()
 			|| source
@@ -672,7 +682,6 @@ impl Groups {
 			let host = self.host.get_or_insert_with(|| host_boundary(styles));
 			boundary(styles, host, &subjects);
 		}
-		let group = self.intern(styles, conditions, component);
 		if let Some(group) = &group {
 			for condition in &group.chain {
 				if let Condition::Scope { roots, limits, .. } = condition {
@@ -743,7 +752,7 @@ impl Conditions {
 					} else {
 						0
 					};
-					let mut compile = |s: &Selector| compile_selector(styles, s);
+					let mut compile = |s: &Selector| compile_selector(styles, s, &[]);
 					let compiled: Rc<[CompiledSelector]> = roots.iter().map(&mut compile).collect();
 					let limits = limits.iter().map(compile).collect();
 					// The registry matches roots without a host or enclosing scope.
