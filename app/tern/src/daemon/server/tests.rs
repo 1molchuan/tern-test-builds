@@ -1803,6 +1803,86 @@ fn a_relaunched_phone_opens_on_the_tab_it_showed_last() {
 	assert!(back.recent.contains(&(2, 21)));
 }
 
+/// `tern focus` moves a phone only within the session it shows: one in
+/// another session is for the computer's window, and the phone stays.
+#[test]
+fn a_phone_follows_a_focus_only_in_the_session_it_shows() {
+	use crate::session::attach::Structure;
+
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let hello = |identity, every| Request::Hello {
+		version: wire::VERSION,
+		identity,
+		kind: ClientKind::Window,
+		window: String::new(),
+		fresh: false,
+		every,
+	};
+	// Session 1 has pane 7; session 2 panes 8 and 9, a tab each.
+	let structure = |reveal: Option<u64>| {
+		let reveal = reveal.map_or_else(String::new, |pane| format!(r#","reveal":{pane}"#));
+		let tab = |id: u64, space: u64, pane: u64| {
+			format!(
+				r#"{{"id":{id},"space":{space},"name":null,"root":{{"Leaf":{pane}}},"focus":{pane},"zoomed":false}}"#
+			)
+		};
+		format!(
+			r#"{{"spaces":[{{"id":1,"name":"a"}},{{"id":2,"name":"b"}}],"space":1,"active":11,
+			"tabs":[{},{},{}],"panes":[{{"id":7,"cwd":"/","command":null}},
+			{{"id":8,"cwd":"/","command":null}},{{"id":9,"cwd":"/","command":null}}]{reveal}}}"#,
+			tab(11, 1, 7),
+			tab(21, 2, 8),
+			tab(22, 2, 9)
+		)
+	};
+	let told = |rx: &Frames| {
+		heard(rx)
+			.into_iter()
+			.find_map(|reply| match reply {
+				Reply::Layout { json, .. } => {
+					Some(serde_json::from_str::<Structure>(&json).expect("reads"))
+				},
+				_ => None,
+			})
+			.expect("a structure")
+	};
+	for pane in [7, 8, 9] {
+		fed_pane(&mut daemon, pane, "");
+	}
+	let mac = join(&mut daemon, 1);
+	daemon.note(Note::Request(1, hello(None, false)));
+	daemon.note(Note::Request(1, Request::Layout(structure(None))));
+	let phone = join(&mut daemon, 2);
+	let key = Identity::chain(
+		Vec::new(),
+		Hop::new("SHA256:k", Method::SshKey, "100.64.0.2", "server", "me"),
+	);
+	daemon.note(Note::Request(2, hello(Some(key), true)));
+	// The phone shows session 2.
+	let mut mine: Structure = serde_json::from_str(&structure(None)).expect("reads");
+	(mine.space, mine.active) = (2, Some(21));
+	daemon.note(Note::Request(2, Request::Layout(serde_json::to_string(&mine).expect("encodes"))));
+	heard(&mac);
+	heard(&phone);
+	// A script focuses a pane of session 1, then one of session 2.
+	for (pane, phone_follows) in [(7, None), (9, Some(9))] {
+		let script = join(&mut daemon, 10 + pane);
+		daemon.note(Note::Request(10 + pane, Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Cli,
+			window:   String::new(),
+			fresh:    false,
+			every:    false,
+		}));
+		daemon.note(Note::Request(10 + pane, Request::Layout(structure(Some(pane)))));
+		assert_eq!(told(&mac).reveal, Some(pane), "the computer's window follows");
+		assert_eq!(told(&phone).reveal, phone_follows);
+		drop(script);
+	}
+}
+
 #[test]
 fn a_browser_op_of_a_closed_first_window_goes_to_another_browsing_window() {
 	let (_wakeup, notes) = channel().expect("channel");
