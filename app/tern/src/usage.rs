@@ -18,7 +18,7 @@ use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 #[cfg(desktop)]
-pub use self::fetcher::Fetcher;
+pub use self::fetcher::{Fetcher, report};
 
 /// Every provider omp reports usage limits for.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -265,7 +265,14 @@ pub enum UsageError {
 /// # Errors
 /// When `json` is not JSON, or not an object.
 pub fn parse(json: &[u8]) -> Result<Report, UsageError> {
-	let doc: Value = serde_json::from_slice(json)?;
+	read(&serde_json::from_slice(json)?)
+}
+
+/// [`parse`], of a document already read as JSON.
+///
+/// # Errors
+/// When `doc` is not an object.
+pub fn read(doc: &Value) -> Result<Report, UsageError> {
 	let doc = doc.as_object().ok_or(UsageError::NotObject)?;
 	let now = doc.get("generatedAt").and_then(timestamp);
 	let reports = doc
@@ -954,7 +961,7 @@ pub fn fixture(now: Timestamp) -> Report {
 mod fetcher {
 	use std::{
 		io::{ErrorKind, Read},
-		process::Stdio,
+		process::{Command, Stdio},
 		thread::JoinHandle,
 		time::{Duration, Instant},
 	};
@@ -962,7 +969,7 @@ mod fetcher {
 	use flume::{Receiver, TryRecvError};
 	use stencil_thread::{Builder, Qos, Wake};
 
-	use super::{Report, parse};
+	use super::{Report, Value};
 
 	/// How long one omp run may take before it is killed.
 	const LIMIT: Duration = Duration::from_secs(60);
@@ -1030,23 +1037,33 @@ mod fetcher {
 		}
 	}
 
-	/// One run: `omp usage invalidate` first when `fresh`, then `omp usage
-	/// --json`, read.
+	/// One run of this machine's omp, read.
 	fn run(fresh: bool) -> Outcome {
+		super::read(&report(crate::omp::command, fresh)?).map_err(|error| unread(&error))
+	}
+
+	/// Says that omp's report does not read.
+	fn unread(error: &dyn std::error::Error) -> String {
+		tracing::warn!(%error, "omp's usage report does not read");
+		stencil_i18n::tr!("cli.usage.omp_s_usage_report_didn_t_read").into_owned()
+	}
+
+	/// What `omp usage --json` prints, `omp usage invalidate` run first when
+	/// `fresh`; `omp` builds its command.
+	///
+	/// # Errors
+	/// What the widget says instead.
+	pub fn report(omp: fn() -> Option<Command>, fresh: bool) -> Result<Value, String> {
 		if fresh {
 			// A stale report still beats none.
-			let _ = output(&["usage", "invalidate"]);
+			let _ = output(omp, &["usage", "invalidate"]);
 		}
-		let json = output(&["usage", "--json"])?;
-		parse(&json).map_err(|error| {
-			tracing::warn!(%error, "omp's usage report does not read");
-			stencil_i18n::tr!("cli.usage.omp_s_usage_report_didn_t_read").into_owned()
-		})
+		serde_json::from_slice(&output(omp, &["usage", "--json"])?).map_err(|error| unread(&error))
 	}
 
 	/// What omp run with `args` prints, within [`LIMIT`].
-	fn output(args: &[&str]) -> Result<Vec<u8>, String> {
-		let Some(mut command) = crate::omp::command() else {
+	fn output(omp: fn() -> Option<Command>, args: &[&str]) -> Result<Vec<u8>, String> {
+		let Some(mut command) = omp() else {
 			tracing::warn!(?args, "omp isn't installed");
 			return Err(String::from(NOT_INSTALLED));
 		};

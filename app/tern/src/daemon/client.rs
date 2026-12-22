@@ -3181,6 +3181,12 @@ impl Client {
 		self.shared.level() >= wire::OMP_LEVEL
 	}
 
+	/// Whether the daemon (as its last welcome said) runs `omp usage --json`
+	/// for a window ([`Client::usage_session`]).
+	pub fn runs_omp_usage(&self) -> bool {
+		self.shared.level() >= wire::OMP_USAGE_LEVEL
+	}
+
 	/// Whether the daemon (as its last welcome said) hosts Carly for a
 	/// window ([`OmpSession::agent`]).
 	pub fn runs_carly(&self) -> bool {

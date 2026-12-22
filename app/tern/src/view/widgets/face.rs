@@ -15,6 +15,7 @@ use tern_icons::Icon;
 use super::{
 	Tern,
 	draw::{Act, Face, Glyph, Meter},
+	feeds::Source,
 	pane::Facts,
 };
 use crate::{
@@ -393,7 +394,7 @@ pub(super) fn usage(cx: &Cx<'_>, id: &str, style: Style) -> Face {
 	let feeds = &cx.app.widgets.feeds;
 	let icon =
 		Some(Glyph::Named(tr!("widgets.face.provider", id = stencil_i18n::Arg::display(&id))));
-	let Some((p, chat)) = feeds.provider(id) else {
+	let Some((p, source)) = feeds.provider(id) else {
 		if feeds.usage.is_some() {
 			return Face::Blank(tr!("widgets.face.usage", id = stencil_i18n::Arg::display(&id)));
 		}
@@ -409,7 +410,7 @@ pub(super) fn usage(cx: &Cx<'_>, id: &str, style: Style) -> Face {
 		icon,
 		value: Some(peak),
 		text: usage_text(p, cx.now),
-		title: usage_title(p, cx.now, feeds.failed.as_deref(), chat),
+		title: usage_title(p, cx.now, feeds.failure(Some(source)), source),
 		level: level(peak, (0.75, 1.0)),
 		tone: p.held.map(|_| String::from("muted")),
 		..Meter::default()
@@ -447,8 +448,8 @@ pub fn usage_text(p: &Provider, now: Timestamp) -> String {
 /// A usage widget's tooltip: the provider, then every window (meters too)
 /// with its share, accounts and reset; `failed`: why the last refresh
 /// brought nothing new.
-fn usage_title(p: &Provider, now: Timestamp, failed: Option<&str>, chat: bool) -> String {
-	let mut out = if chat {
+fn usage_title(p: &Provider, now: Timestamp, failed: Option<&str>, source: Source<'_>) -> String {
+	let mut out = if matches!(source, Source::Chat) {
 		tr!("widgets.mod.usage", value = stencil_i18n::Arg::display(&p.name))
 	} else {
 		tr!("widgets.face.usage_as_omp_reports_it", value = stencil_i18n::Arg::display(&p.name))
@@ -466,9 +467,12 @@ fn usage_title(p: &Provider, now: Timestamp, failed: Option<&str>, chat: bool) -
 			let _ = write!(out, ", resets in {}", crate::usage::left(at, now));
 		}
 	}
-	if chat {
+	if !matches!(source, Source::Here) {
 		if let Some(read) = p.held {
 			let _ = write!(out, "\nRead {} ago", crate::usage::left(now, read));
+		}
+		if let Some(why) = failed {
+			let _ = write!(out, "\nLast refresh: {why}");
 		}
 		return out;
 	}
@@ -577,7 +581,7 @@ mod tests {
 			quiet:    Vec::new(),
 			held:     Some(read),
 		};
-		let title = usage_title(&p, now, None, false);
+		let title = usage_title(&p, now, None, Source::Here);
 		assert!(title.ends_with("\nRead 1h35m ago; omp reports no usage for it now"), "{title}");
 	}
 

@@ -84,10 +84,20 @@ won't show a widget unless their agent reports limits. Antigravity 1.6.1
 or later can use its own `agy usage` command instead: Tern checks when the
 chat opens and after a turn if the reading is over five minutes old.
 
-A current omp report takes precedence for that provider. Otherwise the
-widget shows the newest reading from one open chat, never a sum across
-hosts or accounts. Its card names the source. When the chat closes the
-reading dims and stays available for up to a day from when it was read.
+Tern also runs `omp usage --json` on each connected remote host while a
+usage widget shows, when both sides have this version of Tern. A widget
+shows one reading, never a sum across hosts or accounts, because two hosts
+may be signed in to the same account. It picks, in order:
+
+1. omp on the focused pane's host
+2. omp on this machine
+3. the newest open agent chat
+4. omp on another connected host
+
+A reading from a remote host names that host. The reading is the
+provider's, not necessarily the account the focused pane uses. When a chat
+closes or a host drops off, its reading dims and stays available for up to
+a day from when it was read.
 
 ### When an agent needs you
 

@@ -155,7 +155,7 @@ mod tests {
 	use serde_json::json;
 
 	use super::*;
-	use crate::usage::Report;
+	use crate::{usage::Report, view::widgets::feeds::Source};
 
 	fn snapshot(provider: &str, at: i64, account: Option<&str>, used: f64) -> Value {
 		json!({"provider":provider,"name":"Agent","at":at,"account":account,"meters":[
@@ -174,8 +174,8 @@ mod tests {
 			now,
 		);
 		assert_eq!(f.providers().count(), 2);
-		let (claude, chat) = f.provider("anthropic").unwrap();
-		assert!(chat);
+		let (claude, source) = f.provider("anthropic").unwrap();
+		assert!(matches!(source, Source::Chat));
 		assert_eq!(claude.windows[0].label, "5h");
 		assert_eq!(claude.windows[1].duration, Some(Duration::from_hours(168)));
 		assert_eq!(claude.peak(), 0.41);
@@ -220,8 +220,8 @@ mod tests {
 			f.usage = Some(Report { providers: vec![p], ..Report::default() });
 			f.observe_chats([(1, None, Some(&chat))].into_iter(), now);
 			assert_eq!(f.providers().count(), 1);
-			let (p, from_chat) = f.provider("anthropic").unwrap();
-			assert!(!from_chat);
+			let (p, source) = f.provider("anthropic").unwrap();
+			assert!(matches!(source, Source::Here));
 			assert_eq!((p.accounts.len(), p.peak()), (1, 0.41));
 			f.usage.as_mut().unwrap().providers[0].held = Some(now);
 			assert_eq!(f.provider("anthropic").unwrap().0.peak(), 0.72);
