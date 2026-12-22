@@ -22,7 +22,7 @@ use stencil_time::date;
 use stencil_ui::{InlineStyle, SvgElement, Tag};
 
 use super::{Cx, Face, StyleDef, reading};
-use crate::view::widgets::{clock_text, draw::Tree, tree::El};
+use crate::view::widgets::{draw::Tree, tree::El};
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
@@ -89,9 +89,9 @@ fn twelve(h: i8) -> (i8, std::borrow::Cow<'static, str>) {
 	(
 		h12,
 		if h < 12 {
-			tr!("widgets.clock_text.am")
+			tr!("widgets.skins_clock.am")
 		} else {
-			tr!("widgets.clock_text.pm")
+			tr!("widgets.skins_clock.pm")
 		},
 	)
 }

@@ -37845,6 +37845,51 @@ vi = "{n} đang làm việc"
 zh-Hans = "{n} 个运行中"
 zh-Hant = "{n} 個執行中"
 
+[widgets.skins_clock.am]
+en = "AM"
+ar = "ص"
+bg = "пр.об."
+bn = "AM"
+cs = "dop."
+da = "AM"
+de = "AM"
+el = "π.μ."
+es = "a. m."
+et = "AM"
+fa = "ق.ظ."
+fi = "ap."
+fil = "AM"
+fr = "AM"
+he = "לפנה״צ"
+hi = "AM"
+hr = "AM"
+hu = "de."
+id = "AM"
+it = "AM"
+ja = "午前"
+kk = "AM"
+ko = "오전"
+lt = "priešpiet"
+ms = "PG"
+nb = "a.m."
+nl = "a.m."
+pl = "AM"
+pt-BR = "AM"
+pt-PT = "a.m."
+ro = "a.m."
+ru = "AM"
+si = "පෙ.ව."
+sk = "AM"
+sr = "AM"
+sv = "fm"
+th = "AM"
+tr = "ÖÖ"
+uk = "дп"
+ur = "AM"
+vi = "SA"
+zh-Hans = "上午"
+zh-Hant = "上午"
+
 [widgets.skins_clock.analog]
 en = "Analog"
 ar = "بعقارب"
@@ -38069,6 +38114,51 @@ ur = "{time} · {date} · دن کا {value}% گزر چکا ہے"
 vi = "{time} · {date} · {value}% ngày đã trôi qua"
 zh-Hans = "{time} · {date} · 今日已过 {value}%"
 zh-Hant = "{time} · {date} · 今日已過 {value}%"
+
+[widgets.skins_clock.pm]
+en = "PM"
+ar = "م"
+bg = "сл.об."
+bn = "PM"
+cs = "odp."
+da = "PM"
+de = "PM"
+el = "μ.μ."
+es = "p. m."
+et = "PM"
+fa = "ب.ظ."
+fi = "ip."
+fil = "PM"
+fr = "PM"
+he = "אחה״צ"
+hi = "PM"
+hr = "PM"
+hu = "du."
+id = "PM"
+it = "PM"
+ja = "午後"
+kk = "PM"
+ko = "오후"
+lt = "popiet"
+ms = "PTG"
+nb = "p.m."
+nl = "p.m."
+pl = "PM"
+pt-BR = "PM"
+pt-PT = "p.m."
+ro = "p.m."
+ru = "PM"
+si = "ප.ව."
+sk = "PM"
+sr = "PM"
+sv = "em"
+th = "PM"
+tr = "ÖS"
+uk = "пп"
+ur = "PM"
+vi = "CH"
+zh-Hans = "下午"
+zh-Hant = "下午"
 
 [widgets.skins_clock.time]
 en = "Time"
@@ -41793,134 +41883,6 @@ tr = "\nSon {secs} sn içinde en yüksek hız · {down} indirme, {up} yükleme"
 [widgets.skins_size.pane_count]
 en = " · pane {index} of {total}"
 tr = " · Bölme {index}/{total}"
-
-[widgets.clock_text.am]
-en = "AM"
-tr = "ÖÖ"
-
-[widgets.clock_text.april]
-en = "April"
-tr = "Nisan"
-
-[widgets.clock_text.august]
-en = "August"
-tr = "Ağustos"
-
-[widgets.clock_text.date_with_year]
-en = "{weekday} {day} {month} {year}"
-tr = "{day} {month} {year} {weekday}"
-
-[widgets.clock_text.date_without_year]
-en = "{weekday}, {day} {month}"
-tr = "{day} {month} {weekday}"
-
-[widgets.clock_text.december]
-en = "December"
-tr = "Aralık"
-
-[widgets.clock_text.february]
-en = "February"
-tr = "Şubat"
-
-[widgets.clock_text.fri]
-en = "Fri"
-tr = "Cum"
-
-[widgets.clock_text.friday]
-en = "Friday"
-tr = "Cuma"
-
-[widgets.clock_text.january]
-en = "January"
-tr = "Ocak"
-
-[widgets.clock_text.july]
-en = "July"
-tr = "Temmuz"
-
-[widgets.clock_text.june]
-en = "June"
-tr = "Haziran"
-
-[widgets.clock_text.march]
-en = "March"
-tr = "Mart"
-
-[widgets.clock_text.may]
-en = "May"
-tr = "Mayıs"
-
-[widgets.clock_text.mon]
-en = "Mon"
-tr = "Pzt"
-
-[widgets.clock_text.monday]
-en = "Monday"
-tr = "Pazartesi"
-
-[widgets.clock_text.month_and_year]
-en = "{month} {year}"
-tr = "{month} {year}"
-
-[widgets.clock_text.november]
-en = "November"
-tr = "Kasım"
-
-[widgets.clock_text.october]
-en = "October"
-tr = "Ekim"
-
-[widgets.clock_text.pm]
-en = "PM"
-tr = "ÖS"
-
-[widgets.clock_text.sat]
-en = "Sat"
-tr = "Cmt"
-
-[widgets.clock_text.saturday]
-en = "Saturday"
-tr = "Cumartesi"
-
-[widgets.clock_text.september]
-en = "September"
-tr = "Eylül"
-
-[widgets.clock_text.short_date]
-en = "{weekday} {day}"
-tr = "{day} {weekday}"
-
-[widgets.clock_text.sun]
-en = "Sun"
-tr = "Paz"
-
-[widgets.clock_text.sunday]
-en = "Sunday"
-tr = "Pazar"
-
-[widgets.clock_text.thu]
-en = "Thu"
-tr = "Per"
-
-[widgets.clock_text.thursday]
-en = "Thursday"
-tr = "Perşembe"
-
-[widgets.clock_text.tue]
-en = "Tue"
-tr = "Sal"
-
-[widgets.clock_text.tuesday]
-en = "Tuesday"
-tr = "Salı"
-
-[widgets.clock_text.wed]
-en = "Wed"
-tr = "Çar"
-
-[widgets.clock_text.wednesday]
-en = "Wednesday"
-tr = "Çarşamba"
 
 [widgets.cards_cpu.physical_cores]
 en = "{n} physical"

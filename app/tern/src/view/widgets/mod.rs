@@ -26,7 +26,6 @@
 //! Styles: `styles/widgets.css`.
 
 mod cards;
-mod clock_text;
 mod draw;
 mod edit;
 mod face;
