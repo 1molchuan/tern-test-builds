@@ -29,6 +29,9 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Lists in omp's code review, git view and extension links could leave most of the pane empty, or run past its edge in a narrow one
+#### omp & agent chats
+
+- The copy icon no longer covers the last characters of a device code when signing in
 
 ## 1.0.2
 
