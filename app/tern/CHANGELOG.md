@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Over a slow remote connection, a restarted terminal could show its old scrollback, or a chat could go blank
+
 #### omp & agent chats
 
 - Long-running agent chats whose scrollback was still loading when Tern reattached could open blank until restarted

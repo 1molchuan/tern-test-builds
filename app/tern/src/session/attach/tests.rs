@@ -1829,6 +1829,7 @@ fn attach_keeps_scrollback_that_arrives_before_a_snapshot_installs() {
 		top:        0,
 		more:       false,
 		generation: 0,
+		request:    0,
 	});
 	assert!(session.apply_daemon());
 	let screen = session

@@ -952,15 +952,21 @@ impl Shared {
 				self.snapshot(pane, (cols, rows), exited, keep_open, screen, instance, restart_id);
 				self.notify(Capability::Session);
 			},
-			Reply::History { pane, bytes, top, more, generation, .. } => {
-				let mut instance = 0;
+			Reply::History { pane, bytes, top, more, generation, request, .. } => {
+				let mut instance = None;
 				self.schedule(|panes, out| {
-					instance = panes
-						.map
-						.get(&pane)
-						.map_or(0, |state| state.screen_instance);
-					panes.pull.paged(pane, (top, generation), more, out);
+					if panes
+						.pull
+						.paged(pane, request, (top, generation), more, out)
+					{
+						let state = panes.map.get(&pane);
+						instance = Some(state.map_or(0, |state| state.screen_instance));
+					}
 				});
+				let Some(instance) = instance else {
+					tracing::debug!(pane, request, "scrollback page of an earlier screen dropped");
+					return;
+				};
 				self.push(Update::History { pane, bytes, instance });
 			},
 			Reply::Exited { pane, status } => {

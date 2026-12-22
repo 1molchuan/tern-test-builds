@@ -654,6 +654,9 @@ pub enum Request {
 		/// rewrapped them, output folded), it answers with a fresh
 		/// [`Reply::Snapshot`] and [`Reply::Synced`] instead of a page.
 		generation: u64,
+		/// Names this request in the [`Reply::History`] answering it, never 0
+		/// (0 from a window before level 93).
+		request:    u64,
 	},
 	/// The panes this window shows now, the focused one first
 	/// ([`PULL_LEVEL`]): the network service sends their streams ahead of

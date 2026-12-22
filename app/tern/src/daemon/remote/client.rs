@@ -2810,6 +2810,7 @@ mod tests {
 			top: 0,
 			more: false,
 			generation: 0,
+			request: 0,
 		};
 		let mut histories = HistoryGate::default();
 		let mut applied = Vec::new();
@@ -2856,6 +2857,7 @@ mod tests {
 			top: 10,
 			more: true,
 			generation: 0,
+			request: 0,
 		};
 		let mut histories = HistoryGate::default();
 		let mut applied = Vec::new();
