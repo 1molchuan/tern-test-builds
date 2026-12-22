@@ -130,6 +130,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Clicking a "Worked for …" line right under your message could hit the message's Edit button and rewind the chat
+- Buttons in a widget's card respond to clicks in the Dock layout instead of dragging the window
 
 ## 1.0.2
 
