@@ -774,9 +774,9 @@ fn drawable_ready(host: &Host, _: Option<&Surface>) -> bool {
 /// the next refresh looks again.
 const DRAWABLE_RETURNS: bool = cfg!(target_os = "ios");
 
-/// Whether `event` is the user's input (pointer, wheel, gestures, keys,
-/// text, a drag over the window), which keeps the display at its full rate
-/// for [`INPUT_HOLD_MS`].
+/// Whether `event` is the user's input (pointer, wheel, gestures, Android's
+/// Back, keys, text, a drag over the window), which keeps the display at its
+/// full rate for [`INPUT_HOLD_MS`].
 const fn interactive(event: &Event) -> bool {
 	matches!(
 		event,
@@ -792,6 +792,7 @@ const fn interactive(event: &Event) -> bool {
 			| Event::FingerSwipe { .. }
 			| Event::Pressure { .. }
 			| Event::Pencil { .. }
+			| Event::Back
 			| Event::Key { .. }
 			| Event::KeyUnclaimed
 			| Event::Text(_)
