@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Tabs
+
+- **Tear-off tabs**: drag a tab out of the window to open it in a new window of its own, its programs still running
+
 ## 1.0.2
 
 ### Breaking Changes
