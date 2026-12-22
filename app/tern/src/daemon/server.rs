@@ -36,7 +36,8 @@
 //! mirrors that window. A window showing every window (`every`: a phone)
 //! sees every window key's panes and their structures together
 //! ([`every`]).
-//! A window closed for good ends its key's panes ([`Request::CloseWindow`]);
+//! A window closed for good ends its key's panes unless another window
+//! holds the key ([`Request::CloseWindow`], [`Client::holds`]);
 //! a launch's first window, its key's structure gone so, takes a kept
 //! window's key instead ([`Daemon::kept_for_first`]). The first window of a
 //! launch or of a restart's replacement hears the keys whose structure no
@@ -2387,6 +2388,7 @@ impl Daemon {
 				self.sizes_left(id);
 				if window_left {
 					self.refresh_terminal_themes();
+					self.tell_viewers();
 				}
 				for (to, reply) in self.hubs.relay.left(id) {
 					self.send(to, &reply);
@@ -2553,6 +2555,7 @@ impl Daemon {
 				// One too old to say what it shows shows every pane.
 				if kind.is_window() {
 					self.tell_sight();
+					self.tell_viewers();
 				}
 			},
 			Request::Spawn(spawn) => {
@@ -2717,6 +2720,18 @@ impl Daemon {
 				self.apply_screen_env();
 			},
 			Request::CloseWindow => self.close_window(from),
+			Request::FollowViewers => {
+				if let Some(client) = self.clients.get_mut(&from) {
+					client.key.viewers.get_or_insert_default();
+				}
+				self.tell_viewers();
+			},
+			Request::Viewed => {
+				if let Some(client) = self.clients.get_mut(&from) {
+					client.key.viewed = true;
+				}
+				self.tell_viewers();
+			},
 			Request::Focus => {
 				let changed = self.windows.focused.replace(from) != Some(from);
 				let Some(client) = self.clients.get(&from) else {
@@ -2783,7 +2798,9 @@ impl Daemon {
 			// which panes somebody looks at.
 			Request::Shown { panes } => {
 				let mut wake = Vec::new();
+				let mut every = false;
 				if let Some(client) = self.clients.get_mut(&from) {
+					every = client.key.every;
 					client.view.shown = panes;
 					client.view.said = true;
 					for &pane in &client.view.shown {
@@ -2799,6 +2816,9 @@ impl Daemon {
 				}
 				self.refresh_terminal_themes();
 				self.tell_sight();
+				if every {
+					self.tell_viewers();
+				}
 				self.live_shown();
 				for pane in wake {
 					let _ = self.wake(pane);
@@ -3398,6 +3418,7 @@ impl Daemon {
 		client.key.window = key.window;
 		client.key.every = key.every;
 		client.key.known = key.known;
+		client.key.viewed = version < wire::VIEWERS_LEVEL;
 		// Shown again, its sessions are no launch's to take.
 		if client.conn.kind.is_window() && !client.key.every {
 			self.windows.dropped.remove(&client.key.window);
@@ -4318,6 +4339,8 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Theme(_) => "theme",
 		Request::Focus => "focus",
 		Request::CloseWindow => "close_window",
+		Request::FollowViewers => "follow_viewers",
+		Request::Viewed => "viewed",
 		Request::ListDir { .. } => "list_dir",
 		Request::CancelList { .. } => "cancel_list",
 		Request::Whoami { .. } => "whoami",

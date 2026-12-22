@@ -690,6 +690,19 @@ pub struct TmuxOverlay {
 	pub active: bool,
 }
 
+/// Who else views a window's sessions ([`Reply::Viewers`]), each named as
+/// its daemon knows the person behind it; an empty name is a window of the
+/// daemon's own user, or a person it has no name for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Viewers {
+	/// Those whose window keeps the programs running once this one closes
+	/// for good ([`Request::CloseWindow`]); empty: they end.
+	pub keeping: Vec<String>,
+	/// Those with a pane of it on screen who keep nothing (phones, which
+	/// show every window): they lose what ends.
+	pub losing:  Vec<String>,
+}
+
 /// What a daemon's panes ask of their user and who looks at them
 /// ([`Reply::Attention`]): what a tray icon or a phone's notifications
 /// show without a window.

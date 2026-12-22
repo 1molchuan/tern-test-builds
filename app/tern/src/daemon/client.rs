@@ -1802,10 +1802,33 @@ impl Client {
 	}
 
 	/// Closes this window for good, not as the app quits: unless another
-	/// window shows its key, the daemon ends that key's programs and forgets
-	/// its structure, so no launch reopens it.
+	/// window holds its key ([`Client::viewers`]), the daemon ends that
+	/// key's programs and forgets its structure, so no launch reopens it.
 	pub fn close_window(&self) {
 		self.shared.send(&Request::CloseWindow);
+	}
+
+	/// Has the daemon tell this window who else views its sessions
+	/// ([`Client::viewers`]).
+	pub fn follow_viewers(&self) {
+		self.shared.offer(Offer::Viewers);
+	}
+
+	/// Who else views the window's sessions, as the daemon last said
+	/// ([`Client::follow_viewers`]); nobody from a daemon older than
+	/// [`wire::VIEWERS_LEVEL`].
+	pub fn viewers(&self) -> wire::Viewers {
+		self.shared.session.lock().viewers.clone()
+	}
+
+	/// The window's user asked for the sessions it shows here, or has them
+	/// on screen ([`Request::Viewed`]): from now on another window of the
+	/// key closing for good ends none of them.
+	pub fn viewed(&self) {
+		let bit = Offer::Viewed as u8;
+		if self.shared.meta.offers.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+			self.shared.send(&Request::Viewed);
+		}
 	}
 
 	/// Ends pane `pane`'s program.

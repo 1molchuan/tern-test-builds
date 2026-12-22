@@ -331,10 +331,22 @@ message Request {
   }
   // The window gained focus: sizes follow it from now on.
   message Focus {}
-  // The window closes for good, not as the app quits (level 16): unless
-  // another window shows its key, the key's programs end and its structure
-  // goes, so no launch reopens it.
+  // The window closes for good, not as the app quits (level 16): the key's
+  // programs end and its structure goes, so no launch reopens it, unless
+  // another window holds the key. A window of the daemon's own user showing
+  // it does; one of another machine or a browser tab does once its user
+  // viewed it (`Viewed`, level 96; one below that level always does). A
+  // mirror attached on its own, which nobody looked at, stays connected and
+  // sees the programs end (`Reply.Exited`) and its structure go
+  // (`Reply.Layout` with `{}`).
   message CloseWindow {}
+  // Tell this window who else views its key (level 96), answered by
+  // `Reply.Viewers` once someone does and at each change.
+  message FollowViewers {}
+  // This window's user asked for it or has had its panes on screen (level
+  // 96; said once on each connection): another window of its key closing
+  // for good ends nothing.
+  message Viewed {}
   // How much of a directory a listing wants.
   enum Depth {
     DEPTH_UNSPECIFIED = 0;
@@ -1116,6 +1128,9 @@ message Request {
     RestartPane restart_pane = 92;
     // Level 85.
     PluginMessage plugin_message = 93;
+    // Level 96.
+    FollowViewers follow_viewers = 94;
+    Viewed viewed = 95;
   }
   // 71: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 23, 29, 71;
@@ -1432,6 +1447,16 @@ message Reply {
   message Panes {
     uint64 epoch = 1;
     repeated uint64 panes = 2;
+  }
+  // Who else views the window's sessions, for one that said
+  // `Request.FollowViewers` (level 96): by name, those whose window keeps
+  // the programs running once this one closes for good (`keeping`; empty:
+  // they end), and those with a pane of it on screen who keep nothing and
+  // lose what ends (`losing`: phones). An empty name is a window of the
+  // daemon's own user, or a person it has no name for.
+  message Viewers {
+    repeated string keeping = 1;
+    repeated string losing = 2;
   }
   // What the daemon's panes ask of their user and who looks at them, for a
   // client that said `Request.Attention` (level 48): every pane of every
@@ -2123,6 +2148,8 @@ message Reply {
     SleepState sleep_state = 74;
     // Level 85.
     PluginAnswer plugin_answer = 75;
+    // Level 96.
+    Viewers viewers = 76;
   }
   // 59: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 17, 21, 59;

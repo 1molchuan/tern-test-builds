@@ -183,8 +183,9 @@ pub(super) struct ConnMeta {
 	pub(super) pull_gen: AtomicU64,
 }
 
-/// What a window offers to do for the daemon after its hello, which the
-/// daemon keeps for that connection only ([`Shared::offer`]).
+/// What a window offers to do for the daemon after its hello, or tells it
+/// of itself, which the daemon keeps for that connection only
+/// ([`Shared::offer`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub(super) enum Offer {
@@ -198,13 +199,24 @@ pub(super) enum Offer {
 	LiveAudio  = 1 << 3,
 	/// Takes relayed opens ([`Request::Opens`]).
 	Opens      = 1 << 4,
+	/// Hears who else views its sessions ([`Request::FollowViewers`]).
+	Viewers    = 1 << 5,
+	/// Its user viewed it ([`Request::Viewed`]).
+	Viewed     = 1 << 6,
 }
 
 impl Offer {
 	/// Every offer, in the order a reconnected link says them again.
 	#[cfg(native)]
-	const ALL: [Self; 5] =
-		[Self::Browsers, Self::Controls, Self::Relaunches, Self::LiveAudio, Self::Opens];
+	const ALL: [Self; 7] = [
+		Self::Browsers,
+		Self::Controls,
+		Self::Relaunches,
+		Self::LiveAudio,
+		Self::Opens,
+		Self::Viewers,
+		Self::Viewed,
+	];
 
 	/// The request that makes it.
 	const fn request(self) -> Request {
@@ -214,6 +226,8 @@ impl Offer {
 			Self::Relaunches => Request::Relaunches,
 			Self::LiveAudio => Request::LiveAudio,
 			Self::Opens => Request::Opens,
+			Self::Viewers => Request::FollowViewers,
+			Self::Viewed => Request::Viewed,
 		}
 	}
 
@@ -387,6 +401,9 @@ pub(super) struct SessionState {
 	/// Where the panes' attention summaries go while they are followed
 	/// ([`Client::attend`]).
 	pub(super) attention: Option<Sender<Summary>>,
+	/// Who else views the window's sessions, as this connection's daemon
+	/// last said ([`Client::viewers`]).
+	pub(super) viewers:   wire::Viewers,
 	/// Where file hub replies and link news go (`crate::files::client`).
 	pub(super) files:     Option<crate::files::client::LinkSink>,
 	/// Where canvas hub replies and link news go (`crate::canvas::client`).
@@ -496,7 +513,11 @@ impl Shared {
 	pub(in crate::daemon) fn welcomed(&self, conn: u64, version: u32, room: Option<Room>) {
 		self.meta.conn.store(conn, Ordering::Relaxed);
 		self.meta.level.store(version, Ordering::Relaxed);
-		self.session.lock().room = room;
+		{
+			let mut session = self.session.lock();
+			session.room = room;
+			session.viewers = wire::Viewers::default();
+		}
 		if version < wire::HIBERNATE_LEVEL {
 			self.subsystems().sleep.clear();
 			let failed: Vec<(u64, u64)> = {
@@ -1366,6 +1387,7 @@ impl Shared {
 				let conn = self.meta.conn.load(Ordering::Relaxed);
 				self.push(Update::ControlCall { call, line, conn });
 			},
+			Reply::Viewers(viewers) => self.session.lock().viewers = viewers,
 			Reply::LiveCall { pane, call, ask } => {
 				let conn = self.meta.conn.load(Ordering::Relaxed);
 				self.push(Update::LiveCall { pane, call, ask, conn });

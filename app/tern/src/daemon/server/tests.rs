@@ -1857,15 +1857,17 @@ fn a_window_closes_for_good_past_a_mirror_and_a_mirror_closing_ends_nothing_show
 	let epoch = daemon.epoch;
 	synced(&mut daemon, &mirror, 3, 7, epoch, None);
 	let known = daemon.revision_of("");
-	// The first window closes for good here: its mirror does not keep it.
-	// Its program ends, window 2's runs on, and the mirror sees the
-	// program end and hears that no structure is kept.
+	// The first window closes for good here: its mirror, which nobody
+	// viewed, does not keep it. Its program ends, window 2's runs on, and
+	// the mirror sees the program end and hears that no structure is kept.
 	daemon.note(Note::Request(1, Request::CloseWindow));
 	daemon.note(Note::Gone(1));
 	assert!(!daemon.panes.contains_key(&7) && daemon.panes.contains_key(&8));
 	let told = heard(&mirror);
 	assert!(told.contains(&Reply::Exited { pane: 7, status: 0 }), "{told:?}");
-	assert!(told.contains(&Reply::Layout { json: String::from("{}"), revision: 0 }), "{told:?}");
+	let gone = daemon.revision_of("");
+	assert!(gone > known);
+	assert!(told.contains(&Reply::Layout { json: String::from("{}"), revision: gone }), "{told:?}");
 	// A launch beside window 2 finds nothing under its key.
 	let launch = join(&mut daemon, 5);
 	daemon.note(Note::Request(5, hello(None, "", true)));
@@ -1874,7 +1876,7 @@ fn a_window_closes_for_good_past_a_mirror_and_a_mirror_closing_ends_nothing_show
 	// structure that went is refused, the next one goes in.
 	let swap = |id, base| Request::SwapLayout { id, base, json: structure(9) };
 	daemon.note(Note::Request(3, swap(1, known)));
-	daemon.note(Note::Request(3, swap(2, 0)));
+	daemon.note(Note::Request(3, swap(2, gone)));
 	let answers: Vec<(u64, bool)> = heard(&mirror)
 		.into_iter()
 		.filter_map(|reply| match reply {
@@ -1891,6 +1893,129 @@ fn a_window_closes_for_good_past_a_mirror_and_a_mirror_closing_ends_nothing_show
 	let back = join(&mut daemon, 6);
 	daemon.note(Note::Request(6, hello(None, "2", false)));
 	assert_eq!(welcome(&heard(&back)), (Some(String::from("2")), Some(structure(8))));
+}
+
+/// A mirror somebody viewed keeps a window's programs as that closes for
+/// good, as does one too old to say whether anybody did; the window hears
+/// beforehand who keeps them and which phone would lose them, and they end
+/// with the next close once nobody is left.
+#[test]
+fn a_viewed_mirror_keeps_a_closed_windows_programs_and_the_window_hears_who_views_them() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let hello = |who: Option<&str>, version, every| Request::Hello {
+		version,
+		identity: who.map(|name| {
+			let key = format!("SHA256:k {name}");
+			Identity::chain(
+				Vec::new(),
+				Hop::new(&key, Method::SshKey, "100.64.0.2", "server", "me"),
+			)
+		}),
+		kind: ClientKind::Window,
+		window: String::new(),
+		fresh: false,
+		every,
+	};
+	let viewers = |rx: &Frames| {
+		heard(rx)
+			.into_iter()
+			.filter_map(|reply| match reply {
+				Reply::Viewers(viewers) => Some((viewers.keeping, viewers.losing)),
+				_ => None,
+			})
+			.next_back()
+	};
+	let names = |names: &[&str]| -> Vec<String> { names.iter().map(|&n| n.to_owned()).collect() };
+	let structure = r#"{"panes":[{"id":7}],"spaces":[1]}"#;
+	fed_pane(&mut daemon, 7, "");
+	let window = join(&mut daemon, 1);
+	daemon.note(Note::Request(1, hello(None, wire::VERSION, false)));
+	daemon.note(Note::Request(1, Request::Layout(structure.to_owned())));
+	daemon.note(Note::Request(1, Request::FollowViewers));
+	let _mirror = join(&mut daemon, 2);
+	daemon.note(Note::Request(2, hello(Some("can@laptop"), wire::VERSION, false)));
+	let _phone = join(&mut daemon, 3);
+	daemon.note(Note::Request(3, hello(Some("phone"), wire::VERSION, true)));
+	assert_eq!(viewers(&window), None, "nobody looks at it yet");
+	daemon.note(Note::Request(3, Request::Shown { panes: vec![7] }));
+	assert_eq!(viewers(&window), Some((names(&[]), names(&["phone"]))));
+	daemon.note(Note::Request(2, Request::Viewed));
+	assert_eq!(viewers(&window), Some((names(&["can@laptop"]), names(&["phone"]))));
+	daemon.note(Note::Request(1, Request::CloseWindow));
+	daemon.note(Note::Gone(1));
+	assert!(daemon.panes.contains_key(&7), "the laptop still uses it");
+	assert_eq!(daemon.windows.layouts.get("").map(String::as_str), Some(structure));
+	daemon.note(Note::Gone(2));
+
+	// Back in a window here, an older Tern on the laptop counts as viewed.
+	let window = join(&mut daemon, 4);
+	daemon.note(Note::Request(4, hello(None, wire::VERSION, false)));
+	daemon.note(Note::Request(4, Request::FollowViewers));
+	let _old = join(&mut daemon, 5);
+	daemon.note(Note::Request(5, hello(Some("can@laptop"), wire::VIEWERS_LEVEL - 1, false)));
+	assert_eq!(viewers(&window), Some((names(&["can@laptop"]), names(&["phone"]))));
+	daemon.note(Note::Gone(5));
+	assert_eq!(viewers(&window), Some((names(&[]), names(&["phone"]))));
+	daemon.note(Note::Request(4, Request::CloseWindow));
+	assert!(!daemon.panes.contains_key(&7), "a phone keeps nothing");
+}
+
+/// A launch taking a kept window forgets the bare first window's structure:
+/// another machine's window showing that key hears it, so its next edit
+/// goes in rather than being refused over a structure nobody keeps.
+#[test]
+fn a_mirror_of_a_forgotten_first_window_edits_on() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let hello = |identity, window: &str, fresh| Request::Hello {
+		version: wire::VERSION,
+		identity,
+		kind: ClientKind::Window,
+		window: window.to_owned(),
+		fresh,
+		every: false,
+	};
+	fed_pane(&mut daemon, 8, "2");
+	for (id, key, structure) in [
+		(1, "", r#"{"panes":[],"spaces":[1]}"#),
+		(2, "2", r#"{"panes":[{"id":8}],"spaces":[1]}"#),
+	] {
+		let _window = join(&mut daemon, id);
+		daemon.note(Note::Request(id, hello(None, key, false)));
+		daemon.note(Note::Request(id, Request::Layout(structure.to_owned())));
+		daemon.note(Note::Gone(id));
+	}
+	let mirror = join(&mut daemon, 3);
+	let chain = Identity::chain(
+		Vec::new(),
+		Hop::new("SHA256:k", Method::SshKey, "100.64.0.2", "server", "me"),
+	);
+	daemon.note(Note::Request(3, hello(Some(chain), "", false)));
+	heard(&mirror);
+	let launch = join(&mut daemon, 4);
+	daemon.note(Note::Request(4, hello(None, "", true)));
+	assert!(matches!(
+		&heard(&launch)[..],
+		[Reply::Welcome { window: Some(window), .. }, ..] if window == "2"
+	));
+	let revision = heard(&mirror)
+		.into_iter()
+		.find_map(|reply| match reply {
+			Reply::Layout { json, revision } if json == "{}" => Some(revision),
+			_ => None,
+		})
+		.expect("the mirror hears it went");
+	daemon.note(Note::Request(3, Request::SwapLayout {
+		id:   1,
+		base: revision,
+		json: String::from(r#"{"panes":[{"id":9}],"spaces":[1]}"#),
+	}));
+	assert!(
+		heard(&mirror)
+			.iter()
+			.any(|reply| matches!(reply, Reply::LayoutSwapped { id: 1, swapped: true, .. }))
+	);
 }
 
 /// A phone shows every window of the host at once: welcomed with every

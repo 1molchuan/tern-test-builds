@@ -49,6 +49,13 @@ tern remote attach HOST [WINDOW]  # show one of them in Tern
 `tern remote attach` picks the window running sessions when there's only
 one and asks which otherwise; `1` names the host's first window.
 
+Two windows showing the same sessions share them. Closing one for good,
+while its Tern keeps other windows open, leaves the programs running if
+someone picked or looked at the sessions in the other window, and the close
+question names who. A window that only reconnected by itself doesn't keep
+them running. A phone doesn't either: the question says when one has the
+sessions on screen.
+
 The Files pane works on the host's files; **Files: Upload files to remote
 folder…** and **Files: Download to this machine** copy between machines.
 In a shell on the host, `tern download PATH` and `tern upload` do the same.

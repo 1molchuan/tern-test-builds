@@ -1738,6 +1738,27 @@ fn a_reconnect_offers_the_daemon_again_what_the_window_offered() {
 	assert_eq!(offered(&sent), [Request::LiveAudio, Request::Opens], "every connection anew");
 }
 
+/// A window says once on each connection that its user viewed it, however
+/// often it is: a reconnected link's daemon else took it for a mirror
+/// nobody looked at. Who the last daemon named is forgotten with it.
+#[test]
+fn a_viewed_window_says_so_once_on_each_connection() {
+	let (client, sent) = recording(wire::VERSION, None);
+	drain(&sent);
+	client.follow_viewers();
+	client.viewed();
+	client.viewed();
+	assert_eq!(drain(&sent), [Request::FollowViewers, Request::Viewed]);
+	let viewers = wire::Viewers { keeping: vec![String::from("can@laptop")], losing: Vec::new() };
+	client.hear(Reply::Viewers(viewers.clone()));
+	assert_eq!(client.viewers(), viewers);
+	client.shared.welcomed(1, wire::VERSION, None);
+	assert_eq!(client.viewers(), wire::Viewers::default());
+	drain(&sent);
+	client.shared.reconnected();
+	assert_eq!(drain(&sent), [Request::FollowViewers, Request::Viewed]);
+}
+
 /// Takes what a recording client sent since the last call.
 fn drain(sent: &Mutex<Vec<Request>>) -> Vec<Request> {
 	std::mem::take(&mut *sent.lock())

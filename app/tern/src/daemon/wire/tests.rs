@@ -186,6 +186,8 @@ fn every_message_round_trips_through_a_frame() {
 		Request::Theme(Box::default()),
 		Request::Focus,
 		Request::CloseWindow,
+		Request::FollowViewers,
+		Request::Viewed,
 		Request::Stop,
 		Request::Upgrade {
 			id:       4,
@@ -556,6 +558,10 @@ fn every_message_round_trips_through_a_frame() {
 		},
 		Reply::Recorded { pane: 4, cast: Bytes::from_static(b"\x1f\x8b"), error: None },
 		Reply::Recorded { pane: 4, cast: Bytes::new(), error: Some(String::from("no such pane")) },
+		Reply::Viewers(Viewers {
+			keeping: vec![String::new(), String::from("can@laptop")],
+			losing:  vec![String::from("phone")],
+		}),
 		Reply::LiveCall { pane: 4, call: String::from("c"), ask: LiveAsk::Offer },
 		Reply::LiveCall {
 			pane: 4,

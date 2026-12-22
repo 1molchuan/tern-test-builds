@@ -71,16 +71,6 @@ impl Windows {
 		revision
 	}
 
-	/// Forgets window key `window`'s revision: its structure went, and with
-	/// it, for a window's key, the structures together changed.
-	pub(super) fn unrevise(&mut self, window: &str) {
-		self.revisions.remove(window);
-		if window_key(window) {
-			self.revision += 1;
-			self.every = self.revision;
-		}
-	}
-
 	/// Takes `order` as the session order of the structures together
 	/// ([`Windows::order`]), under a revision of its own when it changed;
 	/// whether it did.
@@ -110,12 +100,13 @@ impl Windows {
 		self.every = revision;
 	}
 
-	/// Forgets window key `window`'s structure, its revision and whose
-	/// sizes apply there: its window closed for good.
-	pub(super) fn forget(&mut self, window: &str) {
+	/// Forgets window key `window`'s structure and whose sizes apply there:
+	/// its window closed for good. Returns the revision the key has without
+	/// one ([`Windows::revise`]).
+	pub(super) fn forget(&mut self, window: &str) -> u64 {
 		self.layouts.remove(window);
-		self.unrevise(window);
 		self.sizing.remove(window);
+		self.revise(window)
 	}
 
 	/// The window keys whose sizes client `id` held, which now apply
@@ -692,18 +683,18 @@ impl Daemon {
 	}
 
 	/// Client `from`'s window closed for good, not as the app quit: it no
-	/// longer shows its key, and that key's programs end and its structure
-	/// goes, so no launch reopens it. A window of the daemon's own user
-	/// ([`ClientKind::Window`]) decides for its machine: only another such
-	/// window showing the key keeps it, not a mirror (a browser tab,
-	/// another machine, which attaches at its own launch without being
-	/// asked and would keep the key for as long as it runs). Such a mirror
+	/// longer shows its key, and unless another window holds that
+	/// ([`Client::holds`]), the key's programs end and its structure goes,
+	/// so no launch reopens it. A window of the daemon's own user holds it,
+	/// and so does one of another machine or a browser tab whose user
+	/// viewed it; one a launch attached on its own, which nobody looked at,
+	/// does not, or it would keep the key for as long as it runs. That one
 	/// stays connected: it sees each program end and hears that no
-	/// structure is kept ([`Daemon::tell_forgotten`]), so what it edits
-	/// next goes in. A mirror closing ends the key only when no window at
-	/// all shows it any more, so mirrors closing at once each stop showing
-	/// it and the last close ends it. Scripts close no windows, and a
-	/// window showing every window ends none: it is no window of its key.
+	/// structure is kept ([`Daemon::forget_window`]). Windows closing at
+	/// once each stop holding it, so the last close ends it. Scripts close
+	/// no windows, and a window showing every window ends none: it is no
+	/// window of its key. The closing window's user is told all of this
+	/// beforehand ([`Daemon::tell_viewers`]).
 	pub(super) fn close_window(&mut self, from: u64) {
 		let Some(client) = self.clients.get_mut(&from) else {
 			return;
@@ -713,15 +704,10 @@ impl Daemon {
 		}
 		client.key.closed = true;
 		let every = client.key.every;
-		let client_kind = client.conn.kind;
 		let window = client.key.window.clone();
 		self.refresh_terminal_themes();
-		let kept = every
-			|| match client_kind {
-				ClientKind::Window => self.shown_here(&window),
-				_ => self.shows(&window),
-			};
-		if kept {
+		self.tell_viewers();
+		if every || self.clients.values().any(|c| c.holds(&window)) {
 			return;
 		}
 		let ended: Vec<u64> = self
@@ -739,51 +725,95 @@ impl Daemon {
 		self.saves.dirty = true;
 		self.sync_panes();
 		self.forget_window(&window, from);
-		self.tell_forgotten(&window);
+	}
+
+	/// Tells each window that follows it ([`Request::FollowViewers`]) who
+	/// else views its key, where that changed since it last heard: so its
+	/// user knows, before closing it for good, whether its programs end
+	/// ([`Daemon::close_window`]) and who loses them.
+	pub(super) fn tell_viewers(&mut self) {
+		let changed: Vec<(u64, wire::Viewers)> = self
+			.clients
+			.iter()
+			.filter_map(|(&id, c)| {
+				let told = c.key.viewers.as_ref()?;
+				if c.key.closed || c.key.every {
+					return None;
+				}
+				let now = self.viewers_of(id, &c.key.window);
+				(now != *told).then_some((id, now))
+			})
+			.collect();
+		for (id, viewers) in changed {
+			self.send(id, &Reply::Viewers(viewers.clone()));
+			if let Some(client) = self.clients.get_mut(&id) {
+				client.key.viewers = Some(viewers);
+			}
+		}
+	}
+
+	/// Who views window key `window` besides client `id`: the windows that
+	/// hold it, and those showing every window (phones) with a pane of it
+	/// on screen, which hold nothing.
+	fn viewers_of(&self, id: u64, window: &str) -> wire::Viewers {
+		let mut viewers = wire::Viewers::default();
+		for (_, c) in self.clients.iter().filter(|&(&other, _)| other != id) {
+			if c.holds(window) {
+				viewers.keeping.push(c.viewer());
+			} else if c.conn.ready
+				&& c.key.every
+				&& !c.key.closed
+				&& c
+					.view
+					.shown
+					.iter()
+					.any(|pane| self.panes.get(pane).is_some_and(|p| p.window == window))
+			{
+				viewers.losing.push(c.viewer());
+			}
+		}
+		for names in [&mut viewers.keeping, &mut viewers.losing] {
+			names.sort_unstable();
+			names.dedup();
+		}
+		viewers
 	}
 
 	/// Forgets window key `window`'s structure on client `by`'s behalf, so
-	/// no launch reopens it, and tells the windows showing every window,
-	/// whose structure held its part: else they would keep it, and the next
-	/// edit of theirs would be refused as made over a stale structure.
+	/// no launch reopens it, and tells the windows that held it, or its part
+	/// of the structures together: else they would keep it, and the next
+	/// edit of theirs would be refused as made over a stale structure. The
+	/// key's revision moves on for as long as one of them is left, so an
+	/// edit still on its way over the structure that went is refused and
+	/// brings nothing back.
 	pub(super) fn forget_window(&mut self, window: &str, by: u64) {
-		self.windows.forget(window);
+		let revision = self.windows.forget(window);
+		if let Some(frame) = framed(&Reply::Layout { json: String::from("{}"), revision }) {
+			for client in self
+				.clients
+				.values()
+				.filter(|c| c.conn.ready && c.conn.kind.is_window() && c.key.shows(window))
+			{
+				let _ = client.conn.tx.send(frame.clone());
+			}
+		}
+		self.retire_revision(window);
 		self.saves.relaid = true;
 		self.tell_every(None);
 		self.emit(&Event::LayoutChanged { by });
 	}
 
 	/// Drops window key `window`'s revision once the daemon keeps no
-	/// structure for the key and no client is left to edit over it. The
-	/// structures together did not change, so their revision stays.
+	/// structure for the key and no client is left to edit over it (one yet
+	/// to be welcomed holds none). The structures together did not change,
+	/// so their revision stays.
 	pub(super) fn retire_revision(&mut self, window: &str) {
 		let used = self
 			.clients
 			.values()
-			.any(|c| !c.key.every && c.key.window == window);
+			.any(|c| c.conn.ready && !c.key.every && c.key.window == window);
 		if !used && !self.windows.layouts.contains_key(window) {
 			self.windows.revisions.remove(window);
-		}
-	}
-
-	/// Tells the windows still showing window key `window` (mirrors of a
-	/// window that closed for good) that no structure is kept for it, and
-	/// takes them to hold none ([`KeyState::known`]): an edit of theirs
-	/// made over the one that went is refused, and the next, made over
-	/// none, goes in ([`Daemon::swap_layout`]).
-	fn tell_forgotten(&mut self, window: &str) {
-		let frame = framed(&Reply::Layout { json: String::from("{}"), revision: 0 });
-		for client in self.clients.values_mut().filter(|c| {
-			c.conn.ready
-				&& c.conn.kind.is_window()
-				&& !c.key.every
-				&& !c.key.closed
-				&& c.key.window == window
-		}) {
-			client.key.known = 0;
-			if let Some(frame) = &frame {
-				let _ = client.conn.tx.send(frame.clone());
-			}
 		}
 	}
 
@@ -1066,6 +1096,7 @@ impl Daemon {
 		if !moved.is_empty() {
 			keys.push(window.clone());
 			self.refresh_terminal_themes();
+			self.tell_viewers();
 			self.relist(&moved, &keys);
 		}
 		if kept {

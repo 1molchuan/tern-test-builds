@@ -139,10 +139,18 @@ pub enum Request {
 	Focus,
 	/// The window closes for good, not as the app quits: that key's programs
 	/// end and its structure goes, so no launch reopens it, unless another
-	/// window still shows its key. For a window of the daemon's own user,
-	/// only another such window counts, not a mirror (another machine, a
-	/// browser tab); for a mirror, any window does.
+	/// window holds its key: one of the daemon's own user showing it, or one
+	/// of another machine or a browser tab whose user viewed it
+	/// ([`Request::Viewed`]). A mirror attached on its own, which nobody
+	/// looked at, holds nothing: it sees the programs end.
 	CloseWindow,
+	/// Tell this window who else views its key ([`Reply::Viewers`], from
+	/// [`VIEWERS_LEVEL`] on), so it can say what closing it for good does.
+	FollowViewers,
+	/// This window's user asked for it or has had its panes on screen
+	/// ([`VIEWERS_LEVEL`]), so another window of its key closing for good
+	/// ends nothing. Said once on each connection.
+	Viewed,
 	/// List a directory on the daemon's machine; answered by
 	/// [`Reply::Dir`] batches carrying the same `id`.
 	ListDir {
