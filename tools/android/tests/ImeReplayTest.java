@@ -2,6 +2,7 @@ package so.stencil.platform;
 
 import android.content.Context;
 import android.os.Looper;
+import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
@@ -158,6 +159,7 @@ public final class ImeReplayTest {
     /** The keyboard's side of a connection; every call settles native code's reports. */
     private static final class Keyboard {
         private final String name;
+        private EditorInfo info;
         private InputConnection ic;
         private Object mirror;
         int restarts;
@@ -173,9 +175,17 @@ public final class ImeReplayTest {
             } catch (IllegalAccessException e) {
                 throw new AssertionError(e);
             }
-            ic = view.onCreateInputConnection(new EditorInfo());
+            info = new EditorInfo();
+            ic = view.onCreateInputConnection(info);
             if (ic == null) {
                 throw new AssertionError(name + ": no input connection");
+            }
+        }
+
+        void expectType(int expected) {
+            if (info.inputType != expected) {
+                throw new AssertionError(name + ": input type " + info.inputType
+                        + ", expected " + expected);
             }
         }
 
@@ -217,15 +227,24 @@ public final class ImeReplayTest {
 
     private static void start(boolean field, String text, boolean liveEdits) {
         live = liveEdits;
+        begin(field, text, false, false);
+    }
+
+    private static void start(boolean field, String text, boolean raw, boolean secret) {
+        live = false;
+        begin(field, text, raw, secret);
+    }
+
+    private static void begin(boolean field, String text, boolean raw, boolean secret) {
         session++;
         lag = lagged;
         sim = new Sim(field, text);
-        activity.setTextInput(session, true, false, false, false);
         if (field) {
             activity.setTextField(session, 0, text, text.length(), text.length(), true, live);
         } else {
             activity.setTextField(session, 0, null, 0, 0, false, false);
         }
+        activity.setTextInput(session, true, false, raw, secret);
     }
 
     private static void check(String name, Keyboard keyboard, String expected) {
@@ -587,6 +606,41 @@ public final class ImeReplayTest {
         check("command arguments", k, "/review draft");
     }
 
+    private static void inputModes() {
+        start(false, "", true, false);
+        Keyboard raw = new Keyboard("raw terminal");
+        raw.expectType(InputType.TYPE_NULL);
+        raw.call(() -> raw.ic().sendKeyEvent(
+                new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_J)));
+        check("raw key reaches the terminal on key down", raw, "j");
+        raw.call(() -> raw.ic().sendKeyEvent(
+                new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_J)));
+        check("key up does not repeat the key", raw, "j");
+        raw.call(() -> raw.ic().commitText("k", 1));
+        check("raw terminal also accepts direct commits", raw, "jk");
+
+        start(false, "");
+        Keyboard composing = new Keyboard("composing terminal");
+        composing.expectType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        composing.call(() -> composing.ic().setComposingText("ni", 1));
+        if (!sim.text.isEmpty() || !sim.preedit.equals("ni")) {
+            throw new AssertionError("terminal did not hold the preedit: " + sim.edits);
+        }
+        composing.call(() -> composing.ic().commitText("你", 1));
+        check("only the selected candidate reaches the terminal", composing, "你");
+
+        for (boolean field : new boolean[] {false, true}) {
+            start(field, "", true, true);
+            Keyboard secret = new Keyboard(field ? "secret field" : "unmirrored secret");
+            secret.expectType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            if ((secret.info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0) {
+                throw new AssertionError("secret field allows personalized learning");
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         System.load(args[0]);
         Looper.prepareMainLooper();
@@ -638,6 +692,12 @@ public final class ImeReplayTest {
         fieldMirror.setAccessible(true);
 
         int failed = 0;
+        try {
+            inputModes();
+        } catch (AssertionError e) {
+            failed++;
+            System.out.println("FAIL " + e.getMessage());
+        }
         for (int mode = 0; mode < 4; mode++) {
             boolean field = mode % 2 == 0;
             lagged = mode >= 2;

@@ -1636,18 +1636,11 @@ public final class StencilActivity extends NativeActivity {
     static final int SECRET_INPUT_TYPE = InputType.TYPE_CLASS_TEXT
             | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
 
-    /**
-     * The input type of the connection where native code reports no field (a
-     * terminal's cells). Raw keys ({@code raw}: the input takes no input method) ask
-     * for a visible password: keyboards then commit each key as it is typed, with no
-     * word held back as a composition until it is finished, no suggestions and no
-     * autocorrection, as terminals read keys. Otherwise the keyboard may compose (an
-     * input method's languages, gesture typing) but suggests nothing it could not
-     * replace: only the text being typed is mirrored.
-     */
-    static int editorInputType(boolean raw) {
-        int variation = raw ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD : 0;
-        return InputType.TYPE_CLASS_TEXT | variation | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+    private static int editorInputType(boolean raw) {
+        if (raw) {
+            return InputType.TYPE_NULL;
+        }
+        return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
     }
 
