@@ -425,7 +425,8 @@ fn english(strings: &IDWriteLocalizedStrings) -> Option<String> {
 
 /// Adds every family of `fonts` (the typographic collection or not) to
 /// `families` under the [`family_key`] of each of its localized names, for
-/// the keys no family listed before has.
+/// the keys no family listed before has. The name a family is listed by
+/// ([`english`]) wins over another family's localized one.
 fn list_families(
 	fonts: &IDWriteFontCollection,
 	typographic: bool,
@@ -433,6 +434,7 @@ fn list_families(
 ) {
 	// SAFETY: plain getter on a live collection.
 	let count = unsafe { fonts.GetFontFamilyCount() };
+	let mut aliases = Vec::new();
 	for index in 0..count {
 		// SAFETY: `index` is below the family count.
 		let Ok(names) = (unsafe {
@@ -442,11 +444,14 @@ fn list_families(
 		}) else {
 			continue;
 		};
-		for name in localized(&names) {
-			families
-				.entry(family_key(&name))
-				.or_insert(FamilyAt { typographic, index });
+		let at = FamilyAt { typographic, index };
+		if let Some(name) = english(&names) {
+			families.entry(family_key(&name)).or_insert(at);
 		}
+		aliases.extend(localized(&names).map(|name| (family_key(&name), at)));
+	}
+	for (key, at) in aliases {
+		families.entry(key).or_insert(at);
 	}
 }
 

@@ -240,8 +240,8 @@ fn map(
 }
 
 /// `MapCharacters`' face for `ch` in `presentation` from base family
-/// `family` (empty: none) at `weight` and `style`, in the [`locale`] Blink
-/// would use; `None` unless it maps `ch`.
+/// `family` (empty: none) at `weight` and `style`, in its
+/// [`fallback_locale`]; `None` unless it maps `ch`.
 fn map_characters(
 	fonts: &mut FontSystem,
 	family: &HSTRING,
@@ -261,9 +261,10 @@ fn map_characters(
 	if let Some(selector) = selector {
 		len += selector.encode_utf16(&mut text[len..]).len();
 	}
-	let active = stencil_i18n::active_locale();
-	let locale =
-		HSTRING::from(fallback_locale(ch, presentation, active.tag(), USER_LOCALE.as_str()));
+	// Faces found here outlive any `with_locale` scope, in the fallback cache
+	// and in laid-out text.
+	let app = stencil_i18n::process_locale();
+	let locale = HSTRING::from(fallback_locale(ch, presentation, app.tag(), USER_LOCALE.as_str()));
 	let source: IDWriteTextAnalysisSource = Cluster { text, len: len as u32, locale }.into();
 	let collection = collection()?;
 	let (mut mapped, mut font, mut scale) = (0, None, 0.0);

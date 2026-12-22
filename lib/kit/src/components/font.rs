@@ -341,16 +341,37 @@ fn ordered(mut families: Vec<FamilyInfo>, kind: FontKind) -> Vec<FamilyInfo> {
 	families
 }
 
+/// The one of `families` that `name` names: by its canonical name, which is
+/// what settings store, else by its localized one.
+fn named(families: &[FamilyInfo], name: &str) -> Option<usize> {
+	let key = family_key(name);
+	if key.is_empty() {
+		return None;
+	}
+	families
+		.iter()
+		.position(|family| family_key(&family.name) == key)
+		.or_else(|| {
+			families.iter().position(|family| {
+				family
+					.display_name
+					.as_deref()
+					.is_some_and(|display| family_key(display) == key)
+			})
+		})
+}
+
 /// `families` (in [`ordered`] order) as rows: a mono picker's grouped,
 /// localized names shown with their canonical English name as detail, the
-/// app's own marked built in, the one matching `current` checked.
+/// app's own marked built in, the one [`named`] `current` checked.
 fn rows(families: &[FamilyInfo], kind: FontKind, current: &str) -> Vec<ListboxRow> {
-	let current = family_key(current);
+	let current = named(families, current);
 	let (mono, other, built_in) =
 		(tr!("font.monospaced"), tr!("font.other_fonts"), tr!("font.built_in"));
 	families
 		.iter()
-		.map(|family| ListboxRow {
+		.enumerate()
+		.map(|(i, family)| ListboxRow {
 			group: match kind {
 				FontKind::Mono if family.mono => mono.to_string(),
 				FontKind::Mono => other.to_string(),
@@ -364,7 +385,7 @@ fn rows(families: &[FamilyInfo], kind: FontKind, current: &str) -> Vec<ListboxRo
 			} else {
 				String::new()
 			},
-			selected: family.matches_key(&current),
+			selected: current == Some(i),
 			..ListboxRow::default()
 		})
 		.collect()
@@ -534,12 +555,7 @@ fn show(doc: &mut Document, input: NodeId, which: Show) {
 		close(doc, input);
 		return;
 	}
-	let key = family_key(name);
-	let current = open
-		.families
-		.iter()
-		.position(|family| family.matches_key(&key));
-	match (current, which) {
+	match (named(&open.families, name), which) {
 		(Some(i), _) => {
 			open.list.select_source(doc, i, ListboxReveal::Nearest);
 		},
@@ -1120,6 +1136,21 @@ mod tests {
 		press(&mut doc, Key::Escape);
 		assert!(!field.is_open(&doc));
 		assert_eq!(field.value(&doc), "Geist,");
+	}
+
+	#[test]
+	fn a_canonical_name_wins_over_another_familys_localized_one() {
+		let families = ordered(
+			vec![family("Song", false), localized_family("Old Song", "Song", false)],
+			FontKind::Text,
+		);
+		assert_eq!(families[0].name, "Old Song", "the localized family lists first");
+		assert_eq!(named(&families, "song"), Some(1));
+		let checked: Vec<bool> = rows(&families, FontKind::Text, "Song")
+			.iter()
+			.map(|row| row.selected)
+			.collect();
+		assert_eq!(checked, [false, true]);
 	}
 
 	#[test]

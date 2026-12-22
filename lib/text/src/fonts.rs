@@ -953,20 +953,10 @@ impl FamilyInfo {
 	pub fn display_name(&self) -> &str {
 		self.display_name.as_deref().unwrap_or(&self.name)
 	}
-
-	/// Whether normalized `query_key` matches either the canonical
-	/// [`Self::name`] or the localized [`Self::display_name`].
-	pub fn matches_key(&self, query_key: &str) -> bool {
-		!query_key.is_empty()
-			&& (family_key(&self.name) == query_key
-				|| self
-					.display_name
-					.as_deref()
-					.is_some_and(|display| family_key(display) == query_key))
-	}
 }
 
 /// Normalizes a BCP 47 / POSIX locale tag for ASCII case-insensitive matching.
+#[cfg(any(not(coretext), test))]
 fn normalize_locale_tag(tag: &str) -> String {
 	tag.trim().replace('_', "-").to_ascii_lowercase()
 }
@@ -976,7 +966,9 @@ fn normalize_locale_tag(tag: &str) -> String {
 /// or when it matches `canonical` after [`family_key`] normalization.
 ///
 /// Simplified and Traditional Chinese candidates are kept strictly disjoint so
-/// a `zh-Hans` UI never picks a `zh-TW` font name and vice versa.
+/// a `zh-Hans` UI never picks a `zh-TW` font name and vice versa. Serbian,
+/// Cyrillic unless its tag says Latin, takes a name in the other script last.
+#[cfg(any(not(coretext), test))]
 pub fn pick_localized_name<'a>(
 	entries: impl IntoIterator<Item = (&'a str, &'a str)>,
 	canonical: &str,
@@ -1029,6 +1021,7 @@ pub fn pick_localized_name<'a>(
 		if primary != exact {
 			parents.push(primary.clone());
 		}
+		let latin = locale.script() == Some("Latn");
 		for (tag, name) in entries {
 			if name.trim().is_empty() {
 				continue;
@@ -1039,7 +1032,7 @@ pub fn pick_localized_name<'a>(
 			} else if let Some(pos) = parents.iter().position(|p| p == &norm) {
 				1 + pos
 			} else if norm.split('-').next() == Some(primary.as_str()) {
-				100
+				100 + usize::from(norm.split('-').any(|part| part == "latn") != latin)
 			} else {
 				continue;
 			};
@@ -1469,9 +1462,11 @@ impl FontSystem {
 	/// named face or alias can change the primary font even without a
 	/// missing glyph, so both shaping and CSS font lengths depend on this.
 	/// A new [`Self::set_device_scale`] counts too: the metrics and line
-	/// struts of text laid out before differ.
-	pub const fn cascade_generation(&self) -> u64 {
-		self.cascade
+	/// struts of text laid out before differ. So does a new language, which
+	/// Han fallback may follow. Both counters only grow, so their sum moves
+	/// whenever either does.
+	pub fn cascade_generation(&self) -> u64 {
+		self.cascade + stencil_i18n::revision()
 	}
 
 	/// Lays text out for a display of `scale` device px per CSS px (1 by
@@ -3447,6 +3442,16 @@ mod tests {
 	}
 
 	#[test]
+	fn a_language_switch_shapes_laid_out_text_again() {
+		let fonts = super::FontSystem::new();
+		let before = fonts.cascade_generation();
+		stencil_i18n::set_locale(stencil_i18n::Locale::parse("ja").unwrap());
+		let after = fonts.cascade_generation();
+		stencil_i18n::set_locale(stencil_i18n::Locale::EN);
+		assert_ne!(after, before);
+	}
+
+	#[test]
 	fn pick_localized_name_respects_locale_and_keeps_zh_scripts_separate() {
 		use stencil_i18n::Locale;
 
@@ -3505,6 +3510,11 @@ mod tests {
 			)
 			.as_deref(),
 			Some("맑은 고딕")
+		);
+		let serbian = [("sr-Latn-CS", "Slova"), ("sr-Cyrl-CS", "Слова")];
+		assert_eq!(
+			super::pick_localized_name(serbian, "Letters", &Locale::parse("sr").unwrap()).as_deref(),
+			Some("Слова")
 		);
 		// Deduplicate when localized name equals canonical name.
 		assert_eq!(
