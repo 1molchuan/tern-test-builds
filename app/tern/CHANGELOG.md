@@ -134,6 +134,7 @@ versions (`src/changelog.rs`).
 #### Linux
 
 - One program killed for running out of memory no longer closes every tab, on systemd 253 or later
+- The lower part of a full-screen program could stay blank after its window shrank and grew back in the background, as tiling window managers do
 
 ## 1.0.2
 
