@@ -801,9 +801,15 @@ fn labels() -> Json {
 			"profile": tr!("widgets.procs.profile"),
 			"profileTitle": tr!("widgets.procs.sample_its_call_stacks_into_a_flame_graph"),
 			"quit": tr!("widgets.procs.quit_2"),
-			"quitTitle": tr!("widgets.procs.quit"),
+			"quitTitle": tr!(
+				"widgets.procs.quit",
+				shortcut = crate::view::keymap::chord_label("backspace"),
+			),
 			"forceQuit": tr!("widgets.procs.force_quit_2"),
-			"forceQuitTitle": tr!("widgets.procs.force_quit"),
+			"forceQuitTitle": tr!(
+				"widgets.procs.force_quit",
+				shortcut = crate::view::keymap::chord_label("cmd+backspace"),
+			),
 			"stop": tr!("widgets.procs.stop"),
 			"continue": tr!("widgets.procs.continue"),
 			"stopTitle": tr!("widgets.procs.pause_the_processes_sigstop"),
@@ -2716,12 +2722,17 @@ mod tests {
 	#[test]
 	fn labels_provide_platform_shortcut_keycaps() {
 		let v = super::labels();
-		if cfg!(any(target_os = "windows", target_os = "linux")) {
+		let title = |key: &str| v["labels"][key].as_str().expect("a title").to_owned();
+		if cfg!(any(target_os = "windows", target_os = "linux", target_os = "android")) {
 			assert_eq!(v["keys"]["quit"], serde_json::json!(["Backspace"]));
 			assert_eq!(v["keys"]["forceQuit"], serde_json::json!(["Ctrl", "Backspace"]));
+			assert!(title("quitTitle").ends_with("  Backspace"));
+			assert!(title("forceQuitTitle").ends_with("  Ctrl+Backspace"));
 		} else {
 			assert_eq!(v["keys"]["quit"], serde_json::json!(["⌫"]));
 			assert_eq!(v["keys"]["forceQuit"], serde_json::json!(["⌘", "⌫"]));
+			assert!(title("quitTitle").ends_with("  ⌫"));
+			assert!(title("forceQuitTitle").ends_with("  ⌘⌫"));
 		}
 	}
 }

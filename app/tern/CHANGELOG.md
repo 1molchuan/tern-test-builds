@@ -93,6 +93,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Windows process rows, tab titles, and session restores could misidentify programs or show raw drive paths when command lines used executable suffixes or backslashes
+- Processes showed Mac shortcuts for Quit, Force Quit and Copy on Windows and Linux
 
 ## 1.0.2
 

@@ -1073,7 +1073,7 @@ mod tests {
 		};
 		let quit_caps = texts_under(&ops, "root/foot/quit/k");
 		let force_caps = texts_under(&ops, "root/foot/force/k");
-		if cfg!(any(target_os = "windows", target_os = "linux")) {
+		if cfg!(any(target_os = "windows", target_os = "linux", target_os = "android")) {
 			assert!(quit_caps.contains(&String::from("Backspace")), "{quit_caps:?}");
 			assert!(!quit_caps.contains(&String::from("⌫")), "{quit_caps:?}");
 			assert!(force_caps.contains(&String::from("Ctrl")), "{force_caps:?}");
