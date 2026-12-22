@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- Scrolling a pane is much smoother on phones and tablets with slower graphics, above all with anti-aliasing off
+
 ## 1.0.2
 
 ### Breaking Changes
