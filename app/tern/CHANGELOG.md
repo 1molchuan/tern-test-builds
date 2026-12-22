@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Git aliases such as `git st` now open the same native view as the command they stand for (zsh and bash)
+
 ## 1.0.2
 
 ### Breaking Changes
