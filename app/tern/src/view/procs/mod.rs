@@ -733,6 +733,20 @@ const DAEMON: Option<super::bundled::DaemonGrants> = Some(cap::daemon_grants);
 #[cfg(not(desktop))]
 const DAEMON: Option<super::bundled::DaemonGrants> = None;
 
+/// Host keycaps for a keybind spelling (e.g. `"cmd+backspace"` -> `["Ctrl",
+/// "Backspace"]` on PCs, `["⌘", "⌫"]` on Macs).
+fn shortcut_caps(spelled: &str) -> Vec<String> {
+	spelled.parse::<stencil_ui::Shortcut>().map_or_else(
+		|_| vec![spelled.to_owned()],
+		|s| {
+			crate::view::keymap::caps(&[s])
+				.into_iter()
+				.map(std::borrow::Cow::into_owned)
+				.collect()
+		},
+	)
+}
+
 /// Translated column header label for `column`.
 fn col_label(column: Column) -> std::borrow::Cow<'static, str> {
 	match column {
@@ -767,6 +781,10 @@ fn labels() -> Json {
 		.collect();
 	json!({
 		"columns": columns,
+		"keys": {
+			"quit": shortcut_caps("backspace"),
+			"forceQuit": shortcut_caps("cmd+backspace"),
+		},
 		"labels": {
 			"processes": tr!("widgets.procs.processes"),
 			"cpu": tr!("widgets.procs.cpu_2"),
@@ -1871,7 +1889,7 @@ fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
 			tr!("widgets.procs.quit_processes")
 		})
 		.lead(Icon::X)
-		.sub(crate::view::menus::glyphs("⌫"))
+		.sub(crate::view::menus::spelled("backspace"))
 		.on_click({
 			let targets = targets.clone();
 			let helpers = helpers.clone();
@@ -1887,7 +1905,7 @@ fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
 			tr!("widgets.procs.force_quit_processes")
 		})
 		.lead(Icon::Bolt)
-		.sub(crate::view::menus::glyphs("⌘⌫"))
+		.sub(crate::view::menus::spelled("cmd+backspace"))
 		.on_click({
 			let targets = targets.clone();
 			move |doc| {
@@ -1904,7 +1922,7 @@ fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
 			tr!("widgets.procs.copy_rows")
 		})
 		.lead(Icon::Copy)
-		.sub(crate::view::menus::glyphs("⌘C"))
+		.sub(crate::view::menus::spelled("cmd+c"))
 		.on_click(move |doc| {
 			super::defer(doc, move |app| {
 				dispatch_event(app, id, "procs", "click", json!({ "cmd": "copy" }));
@@ -2693,5 +2711,17 @@ mod tests {
 		let quoted = "procs filter \"node\"".parse::<Script>();
 		assert_eq!(quoted, Ok(Script::Filter(String::from("node"))));
 		assert!("procs sort size".parse::<Script>().is_err(), "only the columns it names");
+	}
+
+	#[test]
+	fn labels_provide_platform_shortcut_keycaps() {
+		let v = super::labels();
+		if cfg!(any(target_os = "windows", target_os = "linux")) {
+			assert_eq!(v["keys"]["quit"], serde_json::json!(["Backspace"]));
+			assert_eq!(v["keys"]["forceQuit"], serde_json::json!(["Ctrl", "Backspace"]));
+		} else {
+			assert_eq!(v["keys"]["quit"], serde_json::json!(["⌫"]));
+			assert_eq!(v["keys"]["forceQuit"], serde_json::json!(["⌘", "⌫"]));
+		}
 	}
 }
