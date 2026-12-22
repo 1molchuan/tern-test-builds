@@ -4,50 +4,42 @@
 use std::fs;
 
 use serde::Deserialize;
-use serde_json::Value;
-use stencil_harness::{
-	Session,
-	session::{SizeOverride, run_file},
-};
+use stencil_harness::{Session, Viewport};
 use stencil_image::{Bitmap, Format, Limits, decode};
+use stencil_window::Json;
 use tern::view::Tern;
 
-use crate::checkout;
+/// Runs control line `line`; panics on an error.
+fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
+	let (result, _) = session.control(line);
+	result.unwrap_or_else(|e| panic!("{line}: {e}"))
+}
 
 #[test]
 fn git_review_cursor_keeps_code_numbers_and_signs_visible() {
 	let shots = tempfile::tempdir().unwrap();
-	let scenario = checkout::crate_dir().join("goldens/git-review-cursor.txt");
-	let mut session = Session::<Tern>::new(Vec::new()).unwrap();
-	let sizing = SizeOverride { scale: Some(1.0), ..SizeOverride::default() };
+	let mut session = Session::<Tern>::new(Vec::new()).expect("a GPU and a boot");
+	let viewport = Viewport { width: 1440.0, height: 900.0, scale: 1.0 };
 	for (dark, suffix) in [(false, ""), (true, "-dark")] {
-		run_file(&mut session, &scenario, shots.path().to_owned(), sizing, dark, suffix).unwrap();
-		for (shot, kind, gutter) in
-			[("cursor-added", ".add.kc", ".kd-g.n"), ("cursor-removed", ".del.kc", ".kd-g.o")]
-		{
-			let name = format!("{shot}{suffix}");
-			let base = shots.path().join(name);
-			let png = fs::read(base.with_extension("png")).unwrap();
+		session
+			.open("git-review-cursor", shots.path().to_owned(), viewport, dark, suffix)
+			.expect("tern boots");
+		for line in ["git open fixture", "git wait", "git review wip", "git wait", "key j", "key j"] {
+			run(&mut session, line);
+		}
+		// k steps back onto the added line, then onto the removed one above it.
+		for (kind, gutter) in [("add", ".kd-g.n"), ("del", ".kd-g.o")] {
+			run(&mut session, "key k");
+			run(&mut session, "wait 300");
+			let shot = run(&mut session, &format!("shot cursor-{kind}")).expect("shot replies");
+			let png = fs::read(shot["png"].as_str().expect("png path")).unwrap();
 			let image = decode(Format::Png, &png, Limits::EMBEDDED).unwrap();
-			let dump = fs::read(base.with_extension("layout.json")).unwrap();
-			let layout: Value = serde_json::from_slice(&dump).unwrap();
-			let elements = layout["elements"].as_array().unwrap();
-			let row = elements
-				.iter()
-				.filter_map(|el| el["path"].as_str())
-				.find(|path| path.ends_with(kind) && path.contains(".gb.review"))
-				.expect("the cursor is on the expected changed row");
 			for cell in [gutter, ".kd-pm", ".kd-c"] {
-				let bounds = elements
-					.iter()
-					.find_map(|el| {
-						let path = el["path"].as_str()?.strip_prefix(row)?.strip_prefix('>')?;
-						path
-							.ends_with(cell)
-							.then(|| <[f64; 4]>::deserialize(&el["rect"]).unwrap())
-					})
-					.expect("the changed row has code and a numbered gutter");
-				assert!(has_ink(&image, bounds), "{shot}{suffix}: {cell} is covered by the cursor");
+				let selector = format!(".gb.review .kd-r.kc.{kind} {cell}");
+				let dump = run(&mut session, &format!("dump {selector}")).expect("dump");
+				let bounds = <[f64; 4]>::deserialize(&dump["elements"][0]["rect"])
+					.unwrap_or_else(|e| panic!("no {selector} box: {e}"));
+				assert!(has_ink(&image, bounds), "{selector}{suffix} is covered by the cursor");
 			}
 		}
 	}
