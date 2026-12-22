@@ -130,25 +130,6 @@ fn rrect_sd(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, n: f32) -> f32 {
 	return length(max(e, vec2f(0.0))) + min(max(e.x, e.y), 0.0);
 }
 
-// Signed distance (logical px) to a rect with circular/elliptical corners (n <= 2).
-fn rrect_sd_circ(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f) -> f32 {
-	let h = rect.zw * 0.5;
-	let q = p - rect.xy - h;
-	var r: vec2f;
-	if q.x < 0.0 {
-		r = select(r1.zw, r0.xy, q.y < 0.0);
-	} else {
-		r = select(r1.xy, r0.zw, q.y < 0.0);
-	}
-	let a = abs(q);
-	let d = a - h + r;
-	if d.x > 0.0 && d.y > 0.0 && r.x > 0.0 && r.y > 0.0 {
-		return ellipse_sd(d, r);
-	}
-	let e = a - h;
-	return length(max(e, vec2f(0.0))) + min(max(e.x, e.y), 0.0);
-}
-
 // Coverage of the shaded point (a pixel, or a sample under MSAA) at signed
 // distance `d` (device px) inside (< 0) or outside an edge: a ramp
 // 1 / g.edge device px wide centered on the edge, a step with
@@ -171,9 +152,9 @@ fn erf_approx(x: f32) -> f32 {
 	return sign(x) * (1.0 - poly * exp(-a * a));
 }
 
-// Standard normal CDF of x / sigma.
-fn phi(x: f32, sigma: f32) -> f32 {
-	return 0.5 + 0.5 * erf_approx(x / (1.41421356 * sigma));
+// Standard normal CDF of x / sigma, for inv_s = 1 / (sigma * sqrt(2)).
+fn phi(x: f32, inv_s: f32) -> f32 {
+	return 0.5 + 0.5 * erf_approx(x * inv_s);
 }
 
 fn cross2(a: vec2f, b: vec2f) -> f32 {

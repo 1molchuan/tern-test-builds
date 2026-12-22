@@ -29,51 +29,42 @@ pub(super) struct Planned {
 /// as the first thing in its raster, in the layer's local px.
 pub(super) struct Seed {
 	/// The draw, its transform and clip to be set by the raster's surface.
-	pub(super) comp: Comp,
+	pub(super) comp:     Comp,
 	/// The backdrop atlas it samples.
-	pub(super) tex:  Tex,
+	pub(super) tex:      Tex,
 	/// The backdrop's result key: the seed's item hash.
 	pub(super) key:      u64,
 	/// Whether every filter in the seed backdrop's chain was compiled.
 	pub(super) complete: bool,
 }
 
-fn backdrop_result_opaque(parent: &Surf, filters: &[Filter], scale: f32, margin: u32) -> bool {
-	if parent.through || !parent.opaque_pixels || filters.is_empty() {
-		return false;
-	}
-	let mut seen_glass = false;
-	for f in filters {
-		match f {
-			Filter::Glass(_) => seen_glass = true,
-			Filter::Blur(r) => {
-				if seen_glass || (3.0 * r * scale).ceil() as u32 > margin {
-					return false;
-				}
+/// Whether a backdrop of `parent` filtered by `filters` is opaque wherever its
+/// composite samples it: every texel read is, and no filter reads past the
+/// `margin` texels the extraction fills or past what a glass pass drew.
+fn opaque_backdrop(parent: &Surf, filters: &[Filter], margin: u32) -> bool {
+	let mut glass = false;
+	!parent.through
+		&& parent.opaque_pixels
+		&& filters.iter().all(|f| match f {
+			Filter::Glass(_) => {
+				glass = true;
+				true
 			},
-			Filter::Saturate(_) | Filter::Brightness(_) => {},
-			_ => return false,
-		}
-	}
-	true
+			Filter::Blur(r) => !glass && (3.0 * r * parent.scale).ceil() as u32 <= margin,
+			Filter::Saturate(_) | Filter::Brightness(_) => true,
+			_ => false,
+		})
 }
 
-fn glass_scissor_pad(filters: &[Filter], m: &Mat4, scale: f32) -> Option<[u32; 2]> {
-	let mut seen_glass = false;
-	for f in filters {
-		match f {
-			Filter::Glass(_) => seen_glass = true,
-			Filter::Saturate(_) | Filter::Brightness(_) => {},
-			_ if seen_glass => return None,
-			_ => {},
-		}
-	}
-	let (sx, sy, ..) = axis_aligned(m).filter(|&(sx, sy, ..)| sx > 0.0 && sy > 0.0)?;
-	let min_s = sx.min(sy);
-	let pad_x = ((0.5 * sx / min_s).max(1.5 * sx)).ceil() as u32 + 2;
-	let pad_y = ((0.5 * sy / min_s).max(1.5 * sy)).ceil() as u32 + 2;
-	let _ = scale;
-	Some([pad_x, pad_y])
+/// How far past its region (texels per axis) a glass result is sampled when
+/// composited under `m`: the edge's coverage ramp and a bilinear tap. `None`
+/// when `m` is not upright.
+pub(super) fn glass_reach(m: &Mat4) -> Option<[u32; 2]> {
+	let (sx, sy, ..) = upright(m)?;
+	// The ramp ends half a px of the denser axis out in local px, the quad
+	// 1.5 px of the parent's.
+	let ramp = 0.5 / sx.min(sy);
+	Some([sx, sy].map(|s| (s * ramp.max(1.5)).ceil() as u32 + 2))
 }
 
 impl Canvas {
@@ -209,6 +200,7 @@ impl Canvas {
 		}
 		let key = h.finish();
 		let frame = sh.frame;
+		let opaque = opaque_backdrop(parent, filters, margin);
 		let space = DispSpace::from_transform(&m, shape, parent.origin, Vec2::from(tex_origin));
 		let reused = self
 			.caches
@@ -267,7 +259,6 @@ impl Canvas {
 					groups: Vec::new(),
 				});
 			}
-			let skip_punch = backdrop_result_opaque(parent, filters, scale, margin);
 			let batch = parent.batch.as_mut()?;
 			let at = if let Some(at) = batch
 				.groups
@@ -292,8 +283,6 @@ impl Canvas {
 			};
 			let group = &mut batch.groups[at];
 			group.area += area;
-			let scissor_pad =
-				glass.is_some().then(|| glass_scissor_pad(filters, &m, scale)).flatten();
 			group.jobs.push(BackdropJob {
 				key,
 				region: [rx0 as u32, ry0 as u32, rw, rh],
@@ -301,19 +290,19 @@ impl Canvas {
 				ext: [tw, th],
 				tex_origin: Vec2::from(tex_origin),
 				// The punch and composite pushed below.
-				comps: if sense_only || vibrant {
-					[usize::MAX; 2]
-				} else if seed {
-					[if skip_punch { usize::MAX } else { self.bufs.comps.len() }, usize::MAX]
-				} else if skip_punch {
-					[usize::MAX, self.bufs.comps.len()]
-				} else {
-					[self.bufs.comps.len(), self.bufs.comps.len() + 1]
+				comps: {
+					let at = self.bufs.comps.len();
+					let pushed = if sense_only || vibrant {
+						0
+					} else {
+						usize::from(!opaque) + usize::from(!seed)
+					};
+					at..at + pushed
 				},
 				draws,
 				space,
 				glass,
-				glass_scissor_pad: scissor_pad,
+				glass_reach: glass_reach(&m),
 				sense: sense.map(Ticket::new),
 				sense_region,
 				vibrant: ink.take(),
@@ -404,8 +393,7 @@ impl Canvas {
 		// window's page), the unfiltered content must not show through it.
 		// The punch clears what the composite leaves of them (see mode 3 in
 		// `composite.wgsl`); over an opaque result it clears nothing.
-		let skip_punch = backdrop_result_opaque(parent, filters, scale, margin);
-		if !skip_punch {
+		if !opaque {
 			let punch = Comp { params: [opacity, 3.0, parent.packed_clip(), mask_kind], ..comp };
 			self.push_comp(parent, punch, Pipe::Comp(BlendMode::DestinationOut), out);
 		}
@@ -461,7 +449,7 @@ impl Canvas {
 		opacity: f32,
 		scale: f32,
 	) -> Option<Seed> {
-		let (sx, sy, tx, ty) = axis_aligned(m).filter(|&(sx, sy, ..)| sx > 0.0 && sy > 0.0)?;
+		let (sx, sy, tx, ty) = upright(m)?;
 		let planned =
 			self.plan_backdrop(cx, sh, parent, layer, m, shape, radii, opacity, Read::Seed)?;
 		self.flush_backdrops(cx, sh, parent);
@@ -702,15 +690,11 @@ impl Canvas {
 				.iter()
 				.zip(&slots)
 				.filter_map(|(j, slot)| {
-					let scissor = match j.glass_scissor_pad {
-						Some([px, py]) => {
-							let sx0 = (slot[0] + j.margin).saturating_sub(px).max(slot[0]);
-							let sy0 = (slot[1] + j.margin).saturating_sub(py).max(slot[1]);
-							let sx1 =
-								(slot[0] + j.margin + j.region[2] + px).min(slot[0] + j.ext[0]);
-							let sy1 =
-								(slot[1] + j.margin + j.region[3] + py).min(slot[1] + j.ext[1]);
-							[sx0, sy0, sx1.saturating_sub(sx0), sy1.saturating_sub(sy0)]
+					let scissor = match j.glass_reach {
+						Some(reach) => {
+							let lo = [0, 1].map(|i| j.margin.saturating_sub(reach[i]));
+							let hi = [0, 1].map(|i| (j.margin + j.region[i + 2] + reach[i]).min(j.ext[i]));
+							[slot[0] + lo[0], slot[1] + lo[1], hi[0] - lo[0], hi[1] - lo[1]]
 						},
 						None => [slot[0], slot[1], j.ext[0], j.ext[1]],
 					};
@@ -778,12 +762,10 @@ impl Canvas {
 					complete,
 				});
 				let (src, texel) = self.backdrop_src(atlas, *slot, j.tex_origin);
-				for at in j.comps {
-					if let Some(c) = self.bufs.comps.get_mut(at) {
-						c.src = src;
-						c.extra[0] = texel.x;
-						c.extra[1] = texel.y;
-					}
+				for c in &mut self.bufs.comps[j.comps.clone()] {
+					c.src = src;
+					c.extra[0] = texel.x;
+					c.extra[1] = texel.y;
 				}
 			}
 			// Vibrant ink's passes read the results right away.

@@ -173,9 +173,11 @@ pub enum Pipe {
 	Image,
 	/// Analytic box shadows without the other primitives' shading.
 	Shadow,
-	/// Sharp (`sigma * scale < 0.1`) outer/inset box shadows fetched once per vertex.
+	/// A box shadow too sharp to blur (under a tenth of a device px of sigma),
+	/// its instance read once per vertex.
 	ShadowSharp,
-	/// Unclipped outer rounded/superellipse box shadows fetched once per vertex.
+	/// An unclipped blurred outer box shadow, its instance read once per
+	/// vertex.
 	ShadowSimple,
 	/// Layer/backdrop composite with a blend mode.
 	Comp(BlendMode),
@@ -196,20 +198,49 @@ pub enum Pipe {
 	/// Pixel-aligned composites wholly inside their clips: a plain texture
 	/// copy with opacity.
 	CompBlit,
-	/// Axis-aligned unmasked composite with source-edge AA and square clips trimmed.
+	/// Upright unmasked composite inside its square clips, antialiased along
+	/// its source's edges alone.
 	CompEdgeBlit,
-	/// Pixel-aligned normal-blend composite with a linear gradient mask and
-	/// square clips trimmed to the quad, with an opaque-plateau fast path.
+	/// [`Pipe::CompBlit`] through a linear mask.
 	CompLinearMask,
-	/// Normal-blend composite with either an unclipped local rounded shape or a
-	/// single parent rounded clip (circular or superellipse).
+	/// Upright unmasked composite within one rounded rect: its own shape or
+	/// its parent's clip.
 	CompRRect,
-	/// Axis-aligned backdrop composite with a single rounded/superellipse shape.
+	/// Upright unmasked backdrop result within one rounded rect.
 	CompBackdrop,
-	/// Axis-aligned backdrop destination-out punch matching `CompBackdrop`.
+	/// The destination-out punch under a [`Pipe::CompBackdrop`].
 	CompBackdropPunch,
 	/// The primitive uber-shader with a registered paint kind's paint.
 	Paint(PaintKind),
+}
+
+impl Pipe {
+	/// Whether its instances are composites (`Canvas::comps`).
+	pub(crate) const fn composites(self) -> bool {
+		matches!(
+			self,
+			Self::Comp(_)
+				| Self::CompactComp(_)
+				| Self::CompPathless
+				| Self::CompBlit
+				| Self::CompEdgeBlit
+				| Self::CompLinearMask
+				| Self::CompRRect
+				| Self::CompBackdrop
+				| Self::CompBackdropPunch
+		)
+	}
+
+	/// Whether it can leave a pixel of an opaque target less than opaque.
+	pub(crate) const fn lowers_alpha(self) -> bool {
+		match self {
+			Self::Comp(mode) | Self::CompactComp(mode) => {
+				!matches!(mode, BlendMode::Normal | BlendMode::Plus | BlendMode::Screen)
+			},
+			Self::CompBackdropPunch => true,
+			_ => false,
+		}
+	}
 }
 
 /// An instanced draw: `range` indexes `prims` or `comps` depending on `pipe`.
@@ -502,45 +533,45 @@ impl FreeImages {
 /// sample count.
 #[derive(Clone, Debug)]
 pub struct Raster {
-	format:             Format,
-	pub(crate) samples: u32,
-	prim:               gpu::Pipeline,
-	prim_pathless:      gpu::Pipeline,
-	compact:            Option<Box<CompactRaster>>,
-	comp_pathless:      gpu::Pipeline,
-	comp_blit:          gpu::Pipeline,
-	comp_edge_blit:     gpu::Pipeline,
-	comp_linear_mask:   gpu::Pipeline,
-	comp_rrect:         gpu::Pipeline,
-	comp_backdrop:      gpu::Pipeline,
-	comp_backdrop_punch: gpu::Pipeline,
-	text:               gpu::Pipeline,
+	format:                Format,
+	pub(crate) samples:    u32,
+	prim:                  gpu::Pipeline,
+	prim_pathless:         gpu::Pipeline,
+	compact:               Option<Box<CompactRaster>>,
+	comp_pathless:         gpu::Pipeline,
+	comp_blit:             gpu::Pipeline,
+	comp_edge_blit:        gpu::Pipeline,
+	comp_linear_mask:      gpu::Pipeline,
+	comp_rrect:            gpu::Pipeline,
+	comp_backdrop:         gpu::Pipeline,
+	comp_backdrop_punch:   gpu::Pipeline,
+	text:                  gpu::Pipeline,
 	/// [`Pipe::TextLcd`]'s two passes, in order.
 	#[cfg(windows)]
-	text_lcd:           [gpu::Pipeline; 2],
-	rect:               gpu::Pipeline,
-	fill:               gpu::Pipeline,
-	solid:              gpu::Pipeline,
-	image:              gpu::Pipeline,
-	shadow:             gpu::Pipeline,
-	shadow_sharp:       gpu::Pipeline,
-	shadow_simple:      gpu::Pipeline,
-	comp_normal:        gpu::Pipeline,
-	comp_blend:         gpu::Pipeline,
-	comp_source_out:    gpu::Pipeline,
-	comp_screen:        gpu::Pipeline,
-	comp_exclusion:     gpu::Pipeline,
-	comp_xor:           gpu::Pipeline,
-	comp_knockout:      gpu::Pipeline,
-	comp_mask:          gpu::Pipeline,
-	comp_plus:          gpu::Pipeline,
-	pub(crate) filter:  gpu::Pipeline,
+	text_lcd:              [gpu::Pipeline; 2],
+	rect:                  gpu::Pipeline,
+	fill:                  gpu::Pipeline,
+	solid:                 gpu::Pipeline,
+	image:                 gpu::Pipeline,
+	shadow:                gpu::Pipeline,
+	shadow_sharp:          gpu::Pipeline,
+	shadow_simple:         gpu::Pipeline,
+	comp_normal:           gpu::Pipeline,
+	comp_blend:            gpu::Pipeline,
+	comp_source_out:       gpu::Pipeline,
+	comp_screen:           gpu::Pipeline,
+	comp_exclusion:        gpu::Pipeline,
+	comp_xor:              gpu::Pipeline,
+	comp_knockout:         gpu::Pipeline,
+	comp_mask:             gpu::Pipeline,
+	comp_plus:             gpu::Pipeline,
+	pub(crate) filter:     gpu::Pipeline,
 	pub(crate) extract_1x: gpu::Pipeline,
 	/// The primitive pipelines of the registered paint kinds, by
 	/// [`PaintKind::slot`]. Each slot is `None` only while Direct3D 11
 	/// phase-2 background warming is still compiling it (the pipeline lives
 	/// in [`Warm::paints`]).
-	paints:             Vec<Option<gpu::Pipeline>>,
+	paints:                Vec<Option<gpu::Pipeline>>,
 }
 
 /// Pipelines, layouts and fixed resources. Cloning shares the handles: every
@@ -1098,7 +1129,7 @@ pub fn shared_mut(sh: &mut SharedRef) -> &mut Shared {
 }
 
 /// Edge ramp slope per device px that reads as a hard edge.
-const HARD_EDGE: f32 = 1.0e4;
+pub(crate) const HARD_EDGE: f32 = 1.0e4;
 
 /// Milliseconds since `start`.
 fn ms_since(start: web_time::Instant) -> f64 {
@@ -2564,11 +2595,7 @@ impl Raster {
 			samples,
 			pathless: false,
 		};
-		let extract_1x = Spec {
-			label: "stencil extract 1x",
-			fs: "fs_extract_1x",
-			..filter
-		};
+		let extract_1x = Spec { label: "stencil extract 1x", fs: "fs_extract_1x", ..filter };
 		let compact = device.info().uses_compact_pipelines().then(|| {
 			Box::new(CompactRaster::new(
 				device,
@@ -4513,6 +4540,8 @@ impl Renderer {
 			})
 			.flatten();
 		let passes = rendered.passes + own.passes;
+		let filter_passes = rendered.filter_passes + own.filter_passes;
+		let backdrop_passes = rendered.backdrop_passes + own.backdrop_passes;
 		let draws = rendered.draws + own.draws;
 		self.drawn = Some(Drawn {
 			senses: std::mem::take(&mut rendered.senses),
@@ -4530,6 +4559,8 @@ impl Renderer {
 			present_damage,
 		});
 		self.root.timings.passes = passes;
+		self.root.timings.filter_passes = filter_passes;
+		self.root.timings.backdrop_passes = backdrop_passes;
 		self.root.timings.draws = draws;
 		self.root.timings.unchanged = false;
 		drop(span);
@@ -4820,6 +4851,8 @@ impl Renderer {
 		let own = canvas.encode(env, &mut commands);
 		rendered.senses.extend(canvas.take_senses());
 		canvas.timings.passes = rendered.passes + own.passes;
+		canvas.timings.filter_passes = rendered.filter_passes + own.filter_passes;
+		canvas.timings.backdrop_passes = rendered.backdrop_passes + own.backdrop_passes;
 		canvas.timings.draws = rendered.draws + own.draws;
 		Some((commands, i, rendered))
 	}

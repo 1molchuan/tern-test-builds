@@ -175,7 +175,7 @@ impl Canvas {
 	/// This plan's damaged rects when `target` is the persistent frame
 	/// redrawn in part (`Some(&[])`: nothing to redraw); `None` for a whole
 	/// redraw.
-	pub(crate) fn partial(&self, target: Tex) -> Option<&[[u32; 4]]> {
+	pub(super) fn partial(&self, target: Tex) -> Option<&[[u32; 4]]> {
 		(target == Tex::Frame)
 			.then_some(self.damage.redraw.as_deref())
 			.flatten()

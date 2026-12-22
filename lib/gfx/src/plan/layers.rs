@@ -135,10 +135,10 @@ impl Canvas {
 		// backdrops inside read it), so it is never cached.
 		let through = see_through(layer) && self.damage.hashes.backdrop_below[at];
 		// Glass holding vibrant ink starts its raster with its own filtered
-		// backdrop ([`Self::plan_seed`]), the face the ink reads. Like a
-		// see-through layer's, that raster depends on what lies under it: it
-		// is never cached, and its passes run among the parent's (after the
-		// backdrop's).
+		// backdrop ([`Self::plan_seed`]), the face the ink reads. That raster
+		// depends on what lies under it: it is keyed by the backdrop's result
+		// too, and like a see-through layer's, its passes run among the
+		// parent's (after the backdrop's).
 		let seed: Option<Seed> = backdrop
 			.filter(|_| {
 				!layer.backdrop.is_empty()
@@ -174,18 +174,17 @@ impl Canvas {
 		} else {
 			self.damage.hashes.layer[at]
 		};
-		let seed_complete = seed.as_ref().is_none_or(|s| s.complete);
-		let layer_content = match &seed {
-			Some(s) => mix(content, mix(s.key, SEED_ITEM)),
-			None => content,
-		};
-		let mut key = mix(layer_content, hash_of(&(((scale, glyph_scale), [fx, fy].map(step)), phase)));
+		let content = seed
+			.as_ref()
+			.map_or(content, |s| mix(content, mix(s.key, SEED_ITEM)));
+		let mut key = mix(content, hash_of(&(((scale, glyph_scale), [fx, fy].map(step)), phase)));
 		if seed.is_some() {
-			let need_rel = shift(need, [-grid[0], -grid[1]]);
-			key = mix(key, hash_of(&need_rel.map(|v| v as u64)));
+			// Ink inside reads the face up to the raster's edges, so another
+			// window onto the same layer is another raster.
+			key = mix(key, hash_of(&shift(need, [-grid[0], -grid[1]]).map(|v| v as u64)));
 		}
 		let hit = !through
-			&& seed_complete
+			&& seed.as_ref().is_none_or(|s| s.complete)
 			&& self.caches.cache.get(&key).is_some_and(|e| {
 				(e.created < frame || e.ordered)
 					&& e.scale == scale
@@ -196,11 +195,7 @@ impl Canvas {
 					&& (layer.raster_offset.is_none() || e.offset == Vec2::new(fx, fy))
 					&& e.factor == factor
 					&& e.complete
-					&& if seed.is_some() {
-						shift(e.rect, grid) == need
-					} else {
-						contains(shift(e.rect, grid), need)
-					}
+					&& contains(shift(e.rect, grid), need)
 			});
 		// A group whose content changed in the plan before too (a list
 		// scrolled by what it holds, text streaming in) would get a new
@@ -215,13 +210,19 @@ impl Canvas {
 				.prev_layers
 				.get(&at)
 				.is_some_and(|&(was, missed)| missed && was != content);
-		let seed_restless = seed.is_some()
-			&& self
-				.bufs
-				.prev_layers
-				.get(&at)
-				.is_none_or(|&(was, _)| was != layer_content);
-		self.bufs.layers.insert(at, (layer_content, !hit));
+		// Glass over content that moves gets a new face every plan: only one
+		// planned alike the time before is worth keeping.
+		let settled = seed.as_ref().is_none_or(|s| {
+			s.complete
+				&& unfiltered
+				&& factor == 1.0
+				&& self
+					.bufs
+					.prev_layers
+					.get(&at)
+					.is_some_and(|&(was, _)| was == content)
+		});
+		self.bufs.layers.insert(at, (content, !hit));
 		if restless
 			&& foldable_filters
 			&& let Some(shift) = self.folded(cx, sh, parent, layer, &m, fold, at, usize::MAX)
@@ -242,10 +243,8 @@ impl Canvas {
 			// A key already rendered or sampled this frame (the same content on
 			// two layers) keeps its raster: replacing it would retarget every
 			// planned reference to `Tex::Cache(key)`.
-			let cacheable = !through
-				&& seed_complete
-				&& (seed.is_none() || (unfiltered && factor == 1.0 && !seed_restless))
-				&& self.caches.cache.get(&key).is_none_or(|e| e.used < frame);
+			let cacheable =
+				!through && settled && self.caches.cache.get(&key).is_none_or(|e| e.used < frame);
 			// Cached rasters cover more than is visible so small pans and
 			// scrolls keep hitting.
 			let rect = if cacheable && !inline {
@@ -259,7 +258,8 @@ impl Canvas {
 			// A see-through layer's passes run inside the parent's pass stream
 			// (after the parent's content so far), so backdrops inside can read
 			// the ancestors' content; a seeded one's, after its backdrop. Hold
-			// before `insert_cache` so a seeded cache entry stays `ordered = false`.
+			// before `insert_cache` so a seeded cache entry stays `ordered =
+			// false`.
 			let saved = inline.then(|| {
 				self.surfaces.hold += 1;
 				std::mem::take(&mut self.bufs.ops)

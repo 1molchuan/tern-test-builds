@@ -240,22 +240,22 @@ fn blur_row(px: f32, ym: f32, rect: vec4f, r0: vec4f, r1: vec4f, e: f32, inv_e: 
 	if tl.y > 0.0 && ym < top + tl.y {
 		let k = (top + tl.y - ym) / tl.y;
 		xl = left + tl.x * (1.0 - superellipse_arc_f32(k, e, inv_e));
-		hl = phi_fast(px - xl, inv_s);
+		hl = phi(px - xl, inv_s);
 	} else if bl.y > 0.0 && ym > bottom - bl.y {
 		let k = (ym - bottom + bl.y) / bl.y;
 		xl = left + bl.x * (1.0 - superellipse_arc_f32(k, e, inv_e));
-		hl = phi_fast(px - xl, inv_s);
+		hl = phi(px - xl, inv_s);
 	}
 	var xr = right;
 	var hr = phi_right;
 	if tr.y > 0.0 && ym < top + tr.y {
 		let k = (top + tr.y - ym) / tr.y;
 		xr = right - tr.x * (1.0 - superellipse_arc_f32(k, e, inv_e));
-		hr = phi_fast(px - xr, inv_s);
+		hr = phi(px - xr, inv_s);
 	} else if br.y > 0.0 && ym > bottom - br.y {
 		let k = (ym - bottom + br.y) / br.y;
 		xr = right - br.x * (1.0 - superellipse_arc_f32(k, e, inv_e));
-		hr = phi_fast(px - xr, inv_s);
+		hr = phi(px - xr, inv_s);
 	}
 	return select(0.0, hl - hr, xr > xl);
 }
@@ -295,11 +295,11 @@ fn blurred_rrect(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, e: f32, sigma: f32
 	let c1 = vec4f(select(vec2f(0.0), r1.xy, right_on), select(vec2f(0.0), r1.zw, left_on));
 	let band_top = max(band.x, band.y);
 	let band_bottom = max(band.z, band.w);
-	let phi_left = phi_fast(p.x - rect.x, inv_s);
-	let phi_right = phi_fast(p.x - (rect.x + rect.z), inv_s);
+	let phi_left = phi(p.x - rect.x, inv_s);
+	let phi_right = phi(p.x - (rect.x + rect.z), inv_s);
 	// Between the corner bands the horizontal extent is constant.
 	if lo >= top + band_top && hi <= bottom - band_bottom {
-		return clamp((phi_fast(hi - p.y, inv_s) - phi_fast(lo - p.y, inv_s)) * (phi_left - phi_right), 0.0, 1.0);
+		return clamp((phi(hi - p.y, inv_s) - phi(lo - p.y, inv_s)) * (phi_left - phi_right), 0.0, 1.0);
 	}
 	// Only steps [0, n_top) and [n_bot, steps) center in a corner band (a
 	// step misplaced by rounding sits at the band's edge, where the corner
@@ -310,13 +310,13 @@ fn blurred_rrect(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, e: f32, sigma: f32
 	let dy = (hi - lo) / f32(steps);
 	let n_top = u32(clamp(ceil((top + band_top - lo) / dy - 0.5), 0.0, f32(steps)));
 	let n_bot = u32(clamp(floor((bottom - band_bottom - lo) / dy - 0.5) + 1.0, 0.0, f32(steps)));
-	var prev = phi_fast(lo - p.y, inv_s);
+	var prev = phi(lo - p.y, inv_s);
 	var sum = 0.0;
 	var end = 0u;
 	while end < steps {
 		end = max(end + 1u, select(0u, n_bot, end == n_top));
 		let y1 = lo + dy * f32(end);
-		let next = phi_fast(y1 - p.y, inv_s);
+		let next = phi(y1 - p.y, inv_s);
 		sum += (next - prev) * blur_row(p.x, y1 - 0.5 * dy, rect, c0, c1, e, inv_e, inv_s, phi_left, phi_right);
 		prev = next;
 	}
@@ -800,6 +800,9 @@ fn fs_shadow(in: VOut) -> @location(0) vec4f {
 	return shade_shadow(pr, in.p) * clip;
 }
 
+// `shade_shadow` for the two shapes most shadows take, their record passed as
+// flat varyings: reading it per fragment and keeping both the blurred and the
+// sharp branch costs Adreno several times the shading itself.
 struct ShadowSharpOut {
 	@builtin(position) pos: vec4f,
 	@location(0) @interpolate(perspective, SAMPLING) p: vec2f,
@@ -810,7 +813,7 @@ struct ShadowSharpOut {
 	@location(5) @interpolate(flat) box_r0: vec4f,
 	@location(6) @interpolate(flat) box_r1: vec4f,
 	@location(7) @interpolate(flat) color: vec4f,
-	@location(8) @interpolate(flat) flags: vec4f, // (e_shape, e_box, inset, 0)
+	@location(8) @interpolate(flat) flags: vec3f, // (e_shape, e_box, inset)
 	@location(9) @interpolate(flat) clip: u32,
 };
 
@@ -828,7 +831,7 @@ fn vs_shadow_sharp(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u3
 	o.box_r0 = data[pr.extra];
 	o.box_r1 = data[pr.extra + 1u];
 	o.color = pr.color;
-	o.flags = vec4f(prim_exponent(pr), pr.p0.z, pr.p0.y, 0.0);
+	o.flags = vec3f(prim_exponent(pr), pr.p0.z, pr.p0.y);
 	o.clip = pr.clip;
 	return o;
 }
@@ -865,14 +868,13 @@ struct ShadowSimpleOut {
 	@location(5) @interpolate(flat) box_r0: vec4f,
 	@location(6) @interpolate(flat) box_r1: vec4f,
 	@location(7) @interpolate(flat) color: vec4f,
-	@location(8) @interpolate(flat) params: vec4f, // (sigma, e_shape, 1/e_shape, e_box)
+	@location(8) @interpolate(flat) params: vec3f, // (sigma, e_shape, e_box)
 };
 
 @vertex
 fn vs_shadow_simple(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> ShadowSimpleOut {
 	let pr = prims[i];
 	let p = pr.quad.xy + quad_corner(v) * pr.quad.zw;
-	let e = prim_exponent(pr);
 	var o: ShadowSimpleOut;
 	o.pos = vec4f(to_ndc(p), 0.0, 1.0);
 	o.p = p;
@@ -883,112 +885,17 @@ fn vs_shadow_simple(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u
 	o.box_r0 = data[pr.extra];
 	o.box_r1 = data[pr.extra + 1u];
 	o.color = pr.color;
-	o.params = vec4f(pr.p0.x, e, 1.0 / e, pr.p0.z);
+	o.params = vec3f(pr.p0.x, prim_exponent(pr), pr.p0.z);
 	return o;
-}
-
-fn phi_fast(x: f32, inv_s: f32) -> f32 {
-	return 0.5 + 0.5 * erf_approx(x * inv_s);
-}
-
-fn blur_row_simple(px: f32, ym: f32, rect: vec4f, r0: vec4f, r1: vec4f, e: f32, inv_e: f32, inv_s: f32, phi_left: f32, phi_right: f32) -> f32 {
-	let top = rect.y;
-	let bottom = rect.y + rect.w;
-	let left = rect.x;
-	let right = rect.x + rect.z;
-	let tl = r0.xy;
-	let tr = r0.zw;
-	let br = r1.xy;
-	let bl = r1.zw;
-	var xl = left;
-	var hl = phi_left;
-	if tl.y > 0.0 && ym < top + tl.y {
-		let k = clamp((top + tl.y - ym) / tl.y, 0.0, 1.0);
-		xl = left + tl.x * (1.0 - superellipse_arc_f32(k, e, inv_e));
-		hl = phi_fast(px - xl, inv_s);
-	} else if bl.y > 0.0 && ym > bottom - bl.y {
-		let k = clamp((ym - bottom + bl.y) / bl.y, 0.0, 1.0);
-		xl = left + bl.x * (1.0 - superellipse_arc_f32(k, e, inv_e));
-		hl = phi_fast(px - xl, inv_s);
-	}
-	var xr = right;
-	var hr = phi_right;
-	if tr.y > 0.0 && ym < top + tr.y {
-		let k = clamp((top + tr.y - ym) / tr.y, 0.0, 1.0);
-		xr = right - tr.x * (1.0 - superellipse_arc_f32(k, e, inv_e));
-		hr = phi_fast(px - xr, inv_s);
-	} else if br.y > 0.0 && ym > bottom - br.y {
-		let k = clamp((ym - bottom + br.y) / br.y, 0.0, 1.0);
-		xr = right - br.x * (1.0 - superellipse_arc_f32(k, e, inv_e));
-		hr = phi_fast(px - xr, inv_s);
-	}
-	return select(0.0, hl - hr, xr > xl);
-}
-
-fn blurred_rrect_simple(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, e: f32, inv_e: f32, sigma: f32) -> f32 {
-	if rect.z <= 0.0 || rect.w <= 0.0 {
-		return 0.0;
-	}
-	let top = rect.y;
-	let bottom = rect.y + rect.w;
-	let lo = max(top, p.y - 3.0 * sigma);
-	let hi = min(bottom, p.y + 3.0 * sigma);
-	if hi <= lo {
-		return 0.0;
-	}
-	let inv_s = 1.0 / (1.41421356 * sigma);
-	let reach = 4.0 * sigma;
-	let rx = vec4f(r0.x, r0.z, r1.x, r1.z);
-	let ry = vec4f(r0.y, r0.w, r1.y, r1.w);
-	let left_gap = p.x - rect.x - reach;
-	let right_gap = (rect.x + rect.z) - reach - p.x;
-	let q = clamp(vec4f(left_gap, right_gap, right_gap, left_gap) / max(rx, vec4f(1e-6)), vec4f(0.0), vec4f(1.0));
-	let band = ry * (vec4f(1.0) - superellipse_arc(vec4f(1.0) - q, e));
-	let left_on = band.x > 0.0 || band.w > 0.0;
-	let right_on = band.y > 0.0 || band.z > 0.0;
-	let c0 = vec4f(select(vec2f(0.0), r0.xy, left_on), select(vec2f(0.0), r0.zw, right_on));
-	let c1 = vec4f(select(vec2f(0.0), r1.xy, right_on), select(vec2f(0.0), r1.zw, left_on));
-	let band_top = max(band.x, band.y);
-	let band_bottom = max(band.z, band.w);
-	let phi_left = phi_fast(p.x - rect.x, inv_s);
-	let phi_right = phi_fast(p.x - (rect.x + rect.z), inv_s);
-	if lo >= top + band_top && hi <= bottom - band_bottom {
-		return clamp((phi_fast(hi - p.y, inv_s) - phi_fast(lo - p.y, inv_s)) * (phi_left - phi_right), 0.0, 1.0);
-	}
-	let steps = 16u;
-	let dy = (hi - lo) / f32(steps);
-	let n_top = u32(clamp(ceil((top + band_top - lo) / dy - 0.5), 0.0, f32(steps)));
-	let n_bot = u32(clamp(floor((bottom - band_bottom - lo) / dy - 0.5) + 1.0, 0.0, f32(steps)));
-	var prev = phi_fast(lo - p.y, inv_s);
-	var sum = 0.0;
-	var end = 0u;
-	while end < steps {
-		end = max(end + 1u, select(0u, n_bot, end == n_top));
-		let y1 = lo + dy * f32(end);
-		let next = phi_fast(y1 - p.y, inv_s);
-		sum += (next - prev) * blur_row_simple(p.x, y1 - 0.5 * dy, rect, c0, c1, e, inv_e, inv_s, phi_left, phi_right);
-		prev = next;
-	}
-	return clamp(sum, 0.0, 1.0);
 }
 
 @fragment
 fn fs_shadow_simple(in: ShadowSimpleOut) -> @location(0) vec4f {
-	let box_cov = rrect_cov(in.p, in.box_rect, in.box_r0, in.box_r1, in.params.w);
+	let box_cov = rrect_cov(in.p, in.box_rect, in.box_r0, in.box_r1, in.params.z);
 	if box_cov >= 1.0 {
 		return vec4f(0.0);
 	}
-	let sigma = in.params.x;
-	var shape: f32;
-	if sigma * g.scale < 0.1 {
-		if in.rect.z <= 0.0 || in.rect.w <= 0.0 {
-			shape = 0.0;
-		} else {
-			shape = rrect_cov(in.p, in.rect, in.r0, in.r1, in.params.y);
-		}
-	} else {
-		shape = blurred_rrect_simple(in.p, in.rect, in.r0, in.r1, in.params.y, in.params.z, sigma);
-	}
+	let shape = blurred_rrect(in.p, in.rect, in.r0, in.r1, in.params.y, in.params.x);
 	return in.color * (shape * (1.0 - box_cov));
 }
 

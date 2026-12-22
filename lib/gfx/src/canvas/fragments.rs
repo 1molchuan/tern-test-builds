@@ -836,6 +836,10 @@ pub struct Rendered {
 	pub(crate) backdrops:         u32,
 	/// Render passes they began.
 	pub(crate) passes:            u32,
+	/// Of those, [`FrameTimings::filter_passes`](crate::FrameTimings::filter_passes).
+	pub(crate) filter_passes:     u32,
+	/// Of those, [`FrameTimings::backdrop_passes`](crate::FrameTimings::backdrop_passes).
+	pub(crate) backdrop_passes:   u32,
 	/// Instanced draws they issued.
 	pub(crate) draws:             u32,
 	/// A canvas could not write all of its frame streams.
@@ -933,10 +937,12 @@ impl Rendered {
 /// ([`Canvas::replay_plan`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Recorded {
-	pub(crate) passes:        u32,
-	pub(crate) draws:         u32,
-	pub(crate) replayed:      bool,
-	pub(crate) upload_failed: bool,
+	pub(crate) passes:          u32,
+	pub(crate) filter_passes:   u32,
+	pub(crate) backdrop_passes: u32,
+	pub(crate) draws:           u32,
+	pub(crate) replayed:        bool,
+	pub(crate) upload_failed:   bool,
 }
 
 /// The smallest rect (`[x, y, w, h]`) holding all of `rects`; `None` for

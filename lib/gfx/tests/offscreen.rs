@@ -458,6 +458,17 @@ test_gpu::batch!(shared_device_pixel_regressions:
 	a_removed_image_inside_a_cached_layer_matches_a_fresh_render,
 	image_updates_clip_to_the_image_and_the_rows_given,
 	partial_redraw_keeps_transformed_composites_that_reach_into_the_damage,
+	comp_homogeneous_scaled_matrix_matches_identity,
+	comp_fractional_square_clip_preserves_aa,
+	comp_single_shape_set_tiny_radii_scaled_stays_elliptical,
+	comp_eccentric_rounded_clip_keeps_outer_coverage_ramp,
+	comp_linear_mask_large_coordinates_preserves_alpha,
+	a_repeating_mask_steps_where_it_did_unclipped,
+	pixel_aligned_layers_look_alike_without_antialiasing,
+	shadow_simple_eccentric_corner_matches_clipped_shadow,
+	backdrop_glass_then_blur_keeps_punch_over_opaque_parent,
+	backdrop_glass_magnified_scale_keeps_outer_coverage,
+	seeded_glass_warm_cache_after_ancestor_clip_change_matches_fresh,
 );
 
 const RED: Rgba = Rgba::new(1.0, 0.0, 0.0, 1.0);
@@ -2874,7 +2885,11 @@ fn comp_homogeneous_scaled_matrix_matches_identity() {
 	let make = |scale_w: f32| {
 		let mut scene = Scene::new(Rgba8::TRANSPARENT);
 		scene.fill(Rect::new(0.0, 0.0, 16.0, 16.0), Radii::ZERO, &Paint::Solid(RED));
-		scene.fill(Rect::new(16.0, 0.0, 16.0, 16.0), Radii::ZERO, &Paint::Solid(Rgba::new(0.0, 0.0, 1.0, 1.0)));
+		scene.fill(
+			Rect::new(16.0, 0.0, 16.0, 16.0),
+			Radii::ZERO,
+			&Paint::Solid(Rgba::new(0.0, 0.0, 1.0, 1.0)),
+		);
 		let mut layer = Layer::new(Rect::new(0.0, 0.0, 32.0, 16.0));
 		layer.transform = Mat4::IDENTITY * scale_w;
 		layer.backdrop = vec![Filter::Brightness(1.0)];
@@ -2902,8 +2917,9 @@ fn comp_fractional_square_clip_preserves_aa() {
 	scene.pop_layer();
 	scene.pop_layer();
 	let img = render(&scene, 32, 16, Rgba::WHITE);
-	// At pixel center x=10.5: shape coverage = 0.375, clip coverage = 0.75 => 0.28125.
-	// Over white, dark brightness(0) leaves RGB ~ 255 * (1 - 0.28125) = 183 (not 159).
+	// At pixel center x=10.5: shape coverage = 0.375, clip coverage = 0.75 =>
+	// 0.28125. Over white, dark brightness(0) leaves RGB ~ 255 * (1 - 0.28125) =
+	// 183 (not 159).
 	let px = img.pixels[8 * 32 + 10].0;
 	assert!((176..=190).contains(&px[0]), "expected ~183, got {px:?}");
 }
@@ -2916,10 +2932,10 @@ fn comp_single_shape_set_tiny_radii_scaled_stays_elliptical() {
 		let mut layer = Layer::new(Rect::new(0.0, 0.0, 1.0, 1.0));
 		layer.transform = Mat4::from_scale(Vec3::new(4000.0, 4000.0, 1.0));
 		let r = Radii {
-			tl: Vec2::new(0.0015, 0.00075),
-			tr: Vec2::new(0.0015, 0.00075),
-			br: Vec2::new(0.0015, 0.00075),
-			bl: Vec2::new(0.0015, 0.00075),
+			tl:       Vec2::new(0.0015, 0.00075),
+			tr:       Vec2::new(0.0015, 0.00075),
+			br:       Vec2::new(0.0015, 0.00075),
+			bl:       Vec2::new(0.0015, 0.00075),
 			exponent: 2.0,
 		};
 		if as_shape_set {
@@ -2939,7 +2955,7 @@ fn comp_single_shape_set_tiny_radii_scaled_stays_elliptical() {
 	// At pixel (1, 1) (center 1.5, 1.5): inside a 6x3 ellipse corner
 	// (d = (4.5, 1.5), sd = -0.43 px -> dark), whereas a 6x6 circle corner
 	// would be outside (sd = +0.36 px -> bright).
-	let px = with_set.pixels[1 * 32 + 1].0;
+	let px = with_set.pixels[32 + 1].0;
 	assert!(px[0] < 80, "elliptical corner must stay inside at (1, 1), got {px:?}");
 }
 
@@ -2948,16 +2964,13 @@ fn comp_eccentric_rounded_clip_keeps_outer_coverage_ramp() {
 	let mut scene = Scene::new(Rgba8::TRANSPARENT);
 	scene.fill(Rect::new(0.0, 0.0, 2016.0, 16.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 	let mut outer = Layer::new(Rect::new(0.0, 0.0, 2016.0, 16.0));
-	outer.clip = Some((
-		Rect::new(0.0, 0.0, 2000.0, 10.0),
-		Radii {
-			tl: Vec2::new(1000.0, 2.0),
-			tr: Vec2::new(1000.0, 2.0),
-			br: Vec2::new(1000.0, 2.0),
-			bl: Vec2::new(1000.0, 2.0),
-			exponent: 2.0,
-		},
-	));
+	outer.clip = Some((Rect::new(0.0, 0.0, 2000.0, 10.0), Radii {
+		tl:       Vec2::new(1000.0, 2.0),
+		tr:       Vec2::new(1000.0, 2.0),
+		br:       Vec2::new(1000.0, 2.0),
+		bl:       Vec2::new(1000.0, 2.0),
+		exponent: 2.0,
+	}));
 	scene.push_layer(outer);
 	let inner = Layer::new(Rect::new(0.0, 0.0, 2016.0, 16.0));
 	scene.push_layer(inner);
@@ -2965,8 +2978,11 @@ fn comp_eccentric_rounded_clip_keeps_outer_coverage_ramp() {
 	scene.pop_layer();
 	scene.pop_layer();
 	let img = render(&scene, 2016, 16, Rgba::WHITE);
-	let px = img.pixels[1 * 2016 + 2001].0;
-	assert!(px[1] < 245 && px[2] < 245, "outer eccentric clip ramp must not be clipped at x=2001: {px:?}");
+	let px = img.pixels[2016 + 2001].0;
+	assert!(
+		px[1] < 245 && px[2] < 245,
+		"outer eccentric clip ramp must not be clipped at x=2001: {px:?}"
+	);
 }
 
 #[cfg_attr(not(target_os = "macos"), test)]
@@ -2976,35 +2992,98 @@ fn comp_linear_mask_large_coordinates_preserves_alpha() {
 	scene.fill(Rect::new(0.0, 0.0, 4.0, 4.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 4.0, 4.0));
 	layer.mask = Some(Mask::Linear {
-		start: Vec2::new(a, a),
-		end: Vec2::new(a + 4.0, a - 4.0),
-		stops: vec![(0.0, 0.0), (1.0, 1.0)],
+		start:     Vec2::new(a, a),
+		end:       Vec2::new(a + 4.0, a - 4.0),
+		stops:     vec![(0.0, 0.0), (1.0, 1.0)],
 		repeating: false,
 	});
 	scene.push_layer(layer);
 	scene.fill(Rect::new(0.0, 0.0, 4.0, 4.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
 	scene.pop_layer();
 	let img = render(&scene, 4, 4, Rgba::WHITE);
-	// At pixel center (1.5, 0.5): mask alpha = 0.25 -> RGB ~ 191 (not 0.125 -> 223).
-	let px = img.pixels[0 * 4 + 1].0;
+	// At pixel center (1.5, 0.5): mask alpha = 0.25 -> RGB ~ 191 (not 0.125 ->
+	// 223).
+	let px = img.pixels[1].0;
 	assert!((180..=202).contains(&px[0]), "expected ~191 at alpha 0.25, got {px:?}");
+}
+
+/// A repeating mask starts over within one pixel: clipping the layer must not
+/// move that step.
+#[cfg_attr(not(target_os = "macos"), test)]
+fn a_repeating_mask_steps_where_it_did_unclipped() {
+	let gpu = test_gpu::device().expect("GPU device");
+	let draw = |clip: Option<Rect>, len: f32| {
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		if let Some(clip) = clip {
+			scene.push_clip(clip, Radii::ZERO);
+		}
+		let bounds = Rect::new(6.0, 4.0 / 3.0, 12.0, 32.0);
+		let mut layer = Layer::new(bounds);
+		layer.mask = Some(Mask::Linear {
+			start:     Vec2::ZERO,
+			end:       Vec2::new(0.0, len),
+			stops:     vec![(0.0, 1.0), (1.0, 0.0)],
+			repeating: true,
+		});
+		scene.push_layer(layer);
+		scene.fill(bounds, Radii::ZERO, &Paint::Solid(Rgba::BLACK));
+		scene.pop_layer();
+		if clip.is_some() {
+			scene.pop_clip();
+		}
+		Renderer::new(&gpu).render_to_image(&gpu, &scene, &mut Blocks, 60, 102, 3.0, Rgba::WHITE)
+	};
+	for len in [4.5, 5.5, 7.5, 9.5] {
+		let whole = draw(None, len);
+		for top in [7_u16, 11, 16, 23, 31] {
+			let clipped = draw(Some(Rect::new(7.0, f32::from(top) / 3.0, 9.0, 20.0)), len);
+			for y in usize::from(top)..usize::from(top) + 60 {
+				let at = y * 60 + 30;
+				let (a, b) = (whole.pixels[at].0[0], clipped.pixels[at].0[0]);
+				assert!(a.abs_diff(b) <= 2, "period {len}, clip {top}, row {y}: {b} against {a}");
+			}
+		}
+	}
+}
+
+/// Edges on the pixel grid have no partly covered pixels, so a clipped,
+/// moved layer looks the same with anti-aliasing off.
+#[cfg_attr(not(target_os = "macos"), test)]
+fn pixel_aligned_layers_look_alike_without_antialiasing() {
+	let gpu = test_gpu::device().expect("GPU device");
+	let mut scene = Scene::new(Rgba8::TRANSPARENT);
+	scene.push_clip(Rect::new(5.0, 6.0, 20.0, 17.0), Radii::ZERO);
+	let mut layer = Layer::new(Rect::new(0.0, 0.0, 24.0, 24.0));
+	layer.transform = Mat4::from_translation(Vec3::new(3.0, 2.0, 0.0));
+	layer.opacity = 0.5;
+	scene.push_layer(layer);
+	scene.fill(Rect::new(0.0, 0.0, 12.0, 24.0), Radii::ZERO, &Paint::Solid(RED));
+	scene.fill(Rect::new(12.0, 0.0, 12.0, 24.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
+	scene.pop_layer();
+	scene.pop_clip();
+	let draw = |antialias| {
+		renderer_with(&gpu, antialias, 1)
+			.render_to_image(&gpu, &scene, &mut Blocks, 32, 32, 1.0, Rgba::WHITE)
+			.pixels
+	};
+	assert_eq!(draw(false), draw(true));
 }
 
 #[cfg_attr(not(target_os = "macos"), test)]
 fn shadow_simple_eccentric_corner_matches_clipped_shadow() {
 	let radii = Radii {
-		tl: Vec2::new(100.0, 1.0),
-		tr: Vec2::ZERO,
-		br: Vec2::ZERO,
-		bl: Vec2::ZERO,
+		tl:       Vec2::new(100.0, 1.0),
+		tr:       Vec2::ZERO,
+		br:       Vec2::ZERO,
+		bl:       Vec2::ZERO,
 		exponent: 2.0,
 	};
 	let shadow = Shadow {
 		offset: Vec2::ZERO,
-		blur: 0.5, // sigma = 0.25
+		blur:   0.5, // sigma = 0.25
 		spread: 0.0,
-		color: Rgba::BLACK,
-		inset: false,
+		color:  Rgba::BLACK,
+		inset:  false,
 	};
 	let make = |clip: bool| {
 		let mut scene = Scene::new(Rgba8::TRANSPARENT);
@@ -3018,7 +3097,10 @@ fn shadow_simple_eccentric_corner_matches_clipped_shadow() {
 		}
 		scene
 	};
-	assert_eq!(render(&make(false), 220, 40, Rgba::WHITE), render(&make(true), 220, 40, Rgba::WHITE));
+	assert_eq!(
+		render(&make(false), 220, 40, Rgba::WHITE),
+		render(&make(true), 220, 40, Rgba::WHITE)
+	);
 }
 
 #[cfg_attr(not(target_os = "macos"), test)]
@@ -3036,8 +3118,9 @@ fn backdrop_glass_then_blur_keeps_punch_over_opaque_parent() {
 	let pixels = renderer
 		.render_to_premul_rgba(&gpu, &scene, &mut Blocks, [64, 64], 1.0, Rgba::WHITE)
 		.unwrap();
-	// The 20x20 glass result blurred by sigma=16 samples transparent atlas padding;
-	// punch must keep the destination translucent instead of blending unfiltered white back in.
+	// The 20x20 glass result blurred by sigma=16 samples transparent atlas
+	// padding; punch must keep the destination translucent instead of blending
+	// unfiltered white back in.
 	let center = pixels[10 * 64 + 10].0;
 	assert!(center[3] < 250, "expected translucent result when punch is kept, got {center:?}");
 }
@@ -3054,12 +3137,16 @@ fn backdrop_glass_magnified_scale_keeps_outer_coverage() {
 	scene.push_layer(layer);
 	scene.pop_layer();
 	let img = render(&scene, 80, 32, RED);
-	// Right edge is at 10 + 2*16 = 42; 3.5 px past it (x=45) is only 0.219 local px out
-	// so the backdrop composite still blends glass over RED there.
+	// Right edge is at 10 + 2*16 = 42; 3.5 px past it (x=45) is only 0.219 local
+	// px out so the backdrop composite still blends glass over RED there.
 	let inside = img.pixels[16 * 80 + 40].0;
 	let outside_edge = img.pixels[16 * 80 + 45].0;
 	assert_ne!(inside, [255, 0, 0, 255], "glass should affect interior: {inside:?}");
-	assert_ne!(outside_edge, [255, 0, 0, 255], "glass scissor must shade outer AA fringe: {outside_edge:?}");
+	assert_ne!(
+		outside_edge,
+		[255, 0, 0, 255],
+		"glass scissor must shade outer AA fringe: {outside_edge:?}"
+	);
 }
 
 #[cfg_attr(not(target_os = "macos"), test)]
@@ -3067,7 +3154,8 @@ fn seeded_glass_warm_cache_after_ancestor_clip_change_matches_fresh() {
 	let make = |clip_w: f32| {
 		let mut scene = Scene::new(Rgba8::TRANSPARENT);
 		scene.fill(Rect::new(0.0, 0.0, 128.0, 64.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
-		// Bright stripe just past clip_w=48 that a wider cached seeded raster could leak.
+		// Bright stripe just past clip_w=48 that a wider cached seeded raster
+		// could leak.
 		scene.fill(Rect::new(50.0, 0.0, 20.0, 64.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 		let mut outer = Layer::new(Rect::new(0.0, 0.0, 128.0, 64.0));
 		outer.clip = Some((Rect::new(0.0, 0.0, clip_w, 64.0), Radii::ZERO));
@@ -3090,6 +3178,7 @@ fn seeded_glass_warm_cache_after_ancestor_clip_change_matches_fresh() {
 	let _ = warm.render_to_image(&gpu, &make(80.0), &mut Blocks, 128, 64, 1.0, Rgba::BLACK);
 	let after_warm = warm.render_to_image(&gpu, &make(48.0), &mut Blocks, 128, 64, 1.0, Rgba::BLACK);
 	let mut fresh = Renderer::new(&gpu);
-	let after_fresh = fresh.render_to_image(&gpu, &make(48.0), &mut Blocks, 128, 64, 1.0, Rgba::BLACK);
+	let after_fresh =
+		fresh.render_to_image(&gpu, &make(48.0), &mut Blocks, 128, 64, 1.0, Rgba::BLACK);
 	assert_eq!(after_warm, after_fresh);
 }
