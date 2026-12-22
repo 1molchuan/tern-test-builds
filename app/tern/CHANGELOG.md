@@ -352,6 +352,9 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Git folder and file pickers listed nothing in the home folder of a Linux or macOS host, and review comments sent to agents could name files with `\`
+#### Updates
+
+- Tern keeps checking for updates after you close its first window if another window stays open.
 
 ## 1.0.1
 

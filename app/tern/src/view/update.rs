@@ -198,6 +198,27 @@ pub fn start(app: &mut Tern, wake: stencil_thread::Wake) {
 	}
 }
 
+/// Whether the window's updater keeps asking for a build whose patch its
+/// last check found pending ([`Updater::following`]): what the window that
+/// takes over from this one resumes ([`resume`]).
+#[cfg(desktop)]
+pub(super) fn following(app: &Tern) -> bool {
+	app.desktop
+		.update
+		.updater
+		.as_ref()
+		.is_some_and(Updater::following)
+}
+
+/// Has the updater this window started go on with what the window before
+/// it left under way ([`following`]).
+#[cfg(desktop)]
+pub(super) fn resume(app: &Tern) {
+	if let Some(updater) = &app.desktop.update.updater {
+		updater.follow();
+	}
+}
+
 /// Applies what the updater reported since the last poll, and Restart to
 /// Update's install once it is done.
 pub fn poll(app: &mut Tern) {

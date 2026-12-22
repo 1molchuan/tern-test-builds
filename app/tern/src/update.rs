@@ -134,7 +134,7 @@ use std::{
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
 	sync::{
-		LazyLock, OnceLock,
+		Arc, LazyLock, OnceLock,
 		atomic::{AtomicBool, Ordering},
 	},
 	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -1817,6 +1817,9 @@ enum Job {
 	Check,
 	/// Automatic checks on or off.
 	Auto(bool),
+	/// Keep asking for the build whose patch a check found pending
+	/// ([`Updater::follow`]).
+	Follow,
 }
 
 /// The updater: a thread that checks, downloads and unpacks, reporting
@@ -1824,11 +1827,14 @@ enum Job {
 #[derive(Debug)]
 pub struct Updater {
 	/// Work to do.
-	jobs:   Sender<Job>,
+	jobs:      Sender<Job>,
 	/// What it reports.
-	events: Receiver<Status>,
+	events:    Receiver<Status>,
 	/// The way back, as it changes.
-	backs:  Receiver<Back>,
+	backs:     Receiver<Back>,
+	/// Its last check found the patch of a newer build pending, so it asks
+	/// again on the wait's schedule ([`Updater::following`]).
+	following: Arc<AtomicBool>,
 }
 
 impl Updater {
@@ -1843,9 +1849,11 @@ impl Updater {
 		let (jobs, rx) = flume::unbounded();
 		let (tx, events) = flume::unbounded();
 		let (back_tx, backs) = flume::unbounded();
+		let following = Arc::new(AtomicBool::new(false));
+		let follows = following.clone();
 		stencil_thread::Builder::new("tern-update", stencil_thread::Qos::Background)
-			.spawn(move || run(&access, auto, &rx, &tx, &back_tx, &wake))?;
-		Ok(Self { jobs, events, backs })
+			.spawn(move || run(&access, auto, &rx, &tx, &back_tx, &follows, &wake))?;
+		Ok(Self { jobs, events, backs, following })
 	}
 
 	/// Checks now, whatever the schedule.
@@ -1871,6 +1879,21 @@ impl Updater {
 	pub fn poll_back(&self) -> Option<Back> {
 		self.backs.try_iter().last()
 	}
+
+	/// Whether it keeps asking for a build whose patch its last check found
+	/// pending, automatic checks on or off: what a manual check leaves
+	/// under way.
+	pub fn following(&self) -> bool {
+		self.following.load(Ordering::Relaxed)
+	}
+
+	/// Keeps asking for the build whose patch the updater before this one
+	/// found pending ([`Updater::following`]), without a check now and
+	/// without turning automatic checks on: the window it ran in closed,
+	/// and this one took over.
+	pub fn follow(&self) {
+		let _ = self.jobs.send(Job::Follow);
+	}
 }
 
 /// The updater thread; ends when the [`Updater`] goes.
@@ -1880,6 +1903,7 @@ fn run(
 	jobs: &Receiver<Job>,
 	events: &Sender<Status>,
 	backs: &Sender<Back>,
+	follows: &AtomicBool,
 	wake: &Wake,
 ) {
 	let mut last = None;
@@ -1902,7 +1926,7 @@ fn run(
 			return;
 		},
 	};
-	install.sweep();
+	let lock = sweep_idle(install, &store);
 	let mut last_back = None;
 	let mut offer_back = |shared: &Shared| {
 		let way = back(&store, install, shared);
@@ -1913,11 +1937,12 @@ fn run(
 			}
 		}
 	};
-	if let Ok(_lock) = store.state_lock() {
+	if lock.is_ok() {
 		let shared = store.load();
 		store.sweep_kept(shared.previous.as_ref().map(|p| p.folder.as_str()));
 		offer_back(&shared);
 	}
+	drop(lock);
 	// The system keeps this user's remote service running across updates:
 	// still on the build an install replaced, it would serve phones an older
 	// protocol and, on macOS, lack the Local Network approval that follows
@@ -1936,6 +1961,11 @@ fn run(
 				auto = on;
 				false
 			},
+			Ok(Job::Follow) => {
+				following = true;
+				follows.store(true, Ordering::Relaxed);
+				false
+			},
 			Err(RecvTimeoutError::Timeout) => false,
 			Err(RecvTimeoutError::Disconnected) => return,
 		};
@@ -1945,6 +1975,7 @@ fn run(
 			let shared = store.load();
 			next_try = Instant::now() + shared.retry();
 			following = shared.waiting.is_some();
+			follows.store(following, Ordering::Relaxed);
 			emit(status);
 			offer_back(&shared);
 		} else {
@@ -1952,6 +1983,18 @@ fn run(
 			offer_back(&shared);
 		}
 	}
+}
+
+/// Deletes what earlier installs set aside in `install`
+/// ([`Install::sweep`]) under `store`'s state lock, which it returns: an
+/// install under way holds that lock (Restart to Update in a window that
+/// closed since, another Tern), and what it set aside is its way back until
+/// it is done. Without the lock (the store cannot be written) no install
+/// runs either.
+fn sweep_idle(install: &Install, store: &Store) -> io::Result<File> {
+	let lock = store.state_lock();
+	install.sweep();
+	lock
 }
 
 /// One check at build service `base`: asks for the newest build and
@@ -2907,6 +2950,39 @@ pub(crate) mod tests {
 			.collect();
 		left.sort();
 		assert_eq!(left, [".ternx.old-1", "notes.txt", "tern"]);
+	}
+
+	/// An updater starting while an install is under way (the window that
+	/// started it closed, and another took the updater over) leaves what
+	/// the install set aside, its way back, until the install is done.
+	#[test]
+	fn a_starting_updater_sweeps_only_once_an_install_under_way_is_done() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let dir = tmp.path().join("bin");
+		let store = Store { dir: tmp.path().join("updates") };
+		fs::create_dir_all(&dir).expect("bin");
+		fs::create_dir_all(&store.dir).expect("updates");
+		let aside = dir.join(".tern.old-1");
+		for path in [&dir.join("tern"), &aside] {
+			fs::write(path, "").expect("write");
+		}
+		let install = Install { dir: dir.clone(), exe: dir.join("tern"), bundle: None };
+		let installing = store.state_lock().expect("the install's lock");
+		let (started, starts) = flume::bounded(0);
+		std::thread::scope(|scope| {
+			let sweeper = stencil_thread::Builder::new("test-sweep", stencil_thread::Qos::User)
+				.spawn_scoped(scope, || {
+					started.send(()).expect("started");
+					drop(sweep_idle(&install, &store));
+				})
+				.expect("spawn sweeper");
+			starts.recv().expect("started");
+			std::thread::sleep(Duration::from_millis(100));
+			assert!(aside.exists(), "kept while the install holds the lock");
+			drop(installing);
+			sweeper.join().expect("swept");
+		});
+		assert!(!aside.exists(), "swept once the install is done");
 	}
 
 	/// A folder install in `<tmp>/bin` of an executable "old" and an

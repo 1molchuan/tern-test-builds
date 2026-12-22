@@ -1553,13 +1553,7 @@ impl Doc for Tern {
 		// in `services::install`.
 		#[cfg(desktop)]
 		{
-			super::account::attach(self, bus.waker(Capability::Account));
-			super::update::start(self, bus.waker(Capability::Update));
-			if let Some(access) = super::account::access(self) {
-				crate::report::start(access.clone());
-				crate::crash::start(access);
-			}
-			super::managed::start(self, &bus.waker(Capability::Managed));
+			super::windows::carry(self);
 			super::cloud::attach(self, bus.waker(Capability::Cloud));
 		}
 		super::carly::set_wake(self, bus.waker(Capability::Carly));
