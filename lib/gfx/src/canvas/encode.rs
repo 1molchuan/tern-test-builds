@@ -700,9 +700,14 @@ impl Canvas {
 	}
 
 	/// The texels of a target `extent` large that `draws` can change
-	/// ([`reaches`]); `None` when unknown.
+	/// ([`reaches`]); `None` when unknown. Bounds the planner could not measure
+	/// reach everything, and a union would drop their NaNs.
 	fn drawn_area(&self, draws: &[Draw], globals: u32, extent: [u32; 2]) -> Option<[u32; 4]> {
 		let g = &self.bufs.globals[globals as usize / SLOT as usize];
+		let measured = |b: &Rect| [b.x, b.y, b.w, b.h].iter().all(|v| v.is_finite());
+		if !draws.iter().all(|d| measured(&d.bounds)) {
+			return None;
+		}
 		let all = draws.iter().map(|d| d.bounds).reduce(|a, b| a.union(&b))?;
 		let extent = Vec2::new(extent[0] as f32, extent[1] as f32);
 		let lo = (all.origin() - g.origin) * g.scale - Vec2::splat(REACH_PAD);
