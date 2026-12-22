@@ -33,16 +33,6 @@ impl Showing {
 		Self { space: s.space, active: s.active, recent: s.recent.clone() }
 	}
 
-	/// Whether pane `pane` of `all` is in the session it shows.
-	fn shows(&self, all: &Structure, pane: u64) -> bool {
-		all.tabs.iter().any(|t| {
-			t.space == self.space
-				&& (t.root.contains(pane)
-					|| t.pips.iter().any(|pip| pip.pane == pane)
-					|| t.sheets.iter().any(|sheet| sheet.holds(pane)))
-		})
-	}
-
 	/// Shows it in `all`, as far as its sessions and tabs are still there.
 	fn restore(&self, all: &mut Structure) {
 		let in_space =
@@ -252,9 +242,6 @@ impl Daemon {
 		let mut all = merge(parts, front, &self.windows.order);
 		if let Some(showing) = who.and_then(|who| self.windows.showing.get(who)) {
 			showing.restore(&mut all);
-			// `tern focus` in a session it does not show is for the window
-			// holding that one: a phone stays where its user is.
-			all.reveal = all.reveal.filter(|&pane| showing.shows(&all, pane));
 		}
 		serde_json::to_string(&all)
 			.map_err(|error| tracing::warn!(%error, "cannot encode every window's structure"))
@@ -273,15 +260,14 @@ impl Daemon {
 		if to.peek().is_none() {
 			return;
 		}
-		// Each its own: what it shows decides whether it follows a `tern
-		// focus`.
+		let json = self
+			.every_layout(None)
+			.unwrap_or_else(|| String::from("{}"));
+		let Some(frame) = framed(&Reply::Layout { json, revision: self.windows.every }) else {
+			return;
+		};
 		for (_, client) in to {
-			let json = self
-				.every_layout(Some(&client.conn.identity.actor()))
-				.unwrap_or_else(|| String::from("{}"));
-			if let Some(frame) = framed(&Reply::Layout { json, revision: self.windows.every }) {
-				let _ = client.conn.tx.send(frame);
-			}
+			let _ = client.conn.tx.send(frame.clone());
 		}
 	}
 

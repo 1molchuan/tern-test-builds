@@ -101,7 +101,6 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Reopening Tern on a phone showed the computer's tab instead of the one you left
-- `tern focus` in another session pulled a phone off the one it was showing
 
 ## 1.0.2
 
