@@ -5,8 +5,17 @@ use stencil_ui::{Document, Event, Key, Modifiers, NodeId};
 use super::ops;
 use crate::{
 	session::explorer::ViewMode,
-	view::{Tern, defer},
+	view::{Tern, defer, keymap},
 };
+
+/// Both keys move items to the trash. Show the usual one for this keyboard.
+pub(super) fn trash_key() -> &'static str {
+	if keymap::names_keys(keymap::keyboard()) {
+		"delete"
+	} else {
+		"cmd+backspace"
+	}
+}
 
 /// Handles `KeyDown` synchronously on `Document` (preventing/stopping consumed
 /// keys immediately) and defers the state update to `Tern`.

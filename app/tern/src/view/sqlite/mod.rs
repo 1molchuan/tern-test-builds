@@ -69,6 +69,7 @@ pub mod tools;
 pub mod world;
 
 use std::{
+	borrow::Cow,
 	collections::HashMap,
 	path::{Path, PathBuf},
 	sync::Arc,
@@ -89,7 +90,9 @@ use stencil_kit::{
 	Chip, Kbds, MenuChild, MenuItem, Segmented, SegmentedAction, ToastLevel, Toolbar,
 };
 use stencil_math::Vec2;
-use stencil_ui::{Document, Key, NodeId, PointerButton, RetainedComponent, Tag, css::Length, ui};
+use stencil_ui::{
+	Document, EventKind, Key, NodeId, PointerButton, RetainedComponent, Tag, css::Length, ui,
+};
 use stencil_window::system::{
 	Contents, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog,
 };
@@ -97,7 +100,7 @@ use tern_icons::Icon;
 
 use super::{
 	Tern, guard,
-	keymap::{SqliteChord, sqlite::tools::Key as ToolsKey},
+	keymap::{self, SqliteChord, sqlite::tools::Key as ToolsKey},
 	menus,
 	pathask::{self, PathAsk, PathKind},
 	services::{self, Capability},
@@ -673,6 +676,7 @@ struct SqlitePaneProps {
 	can_write:        bool,
 	write_busy:       bool,
 	sheet:            Option<Sheet>,
+	sheet_focused:    bool,
 	sheet_width:      u16,
 	log_open:         bool,
 	show_view_switch: bool,
@@ -793,7 +797,8 @@ impl RetainedComponent for SqlitePane {
 			.class("sq-chip mem")
 			.label(tr!("sqlite.database.in_memory"))
 			.title(tr!("sqlite.database.an_in_memory_database_closing_it_loses"));
-		let write_kbds = Kbds::default().keys(&["⌘", "S"]);
+		let write_keys = keymap::shown_caps(&keymap::Action::Sqlite(SqliteChord::Write));
+		let (write_title, write_kbds) = chord_button(SqliteChord::Write, &write_keys);
 
 		let noted = !matches!(p.state_card, StateCardKind::None);
 		let dir = p.dir.as_str();
@@ -896,7 +901,7 @@ impl RetainedComponent for SqlitePane {
 							class:busy={write_busy}
 							disabled={(!can_write).then_some("")}
 							aria-disabled={(!can_write).then_some("true")}
-							title={chord_title(SqliteChord::Write)}
+							title={write_title}
 							aria-label={SqliteChord::Write.label().into_owned()}
 							on:click={SqliteAct::Write}>
 							<span class="lbl">{tr!("sqlite.database.write_changes")}</span>
@@ -1218,7 +1223,29 @@ fn mount(
 
 /// A chord's tooltip: its label and keys (`Write changes  ⌘S`).
 fn chord_title(chord: SqliteChord) -> String {
-	let keys = super::keymap::shown_label(&super::keymap::Action::Sqlite(chord));
+	title_with_keys(chord, &keymap::shown_label(&keymap::Action::Sqlite(chord)))
+}
+
+/// The button and its tooltip show the same binding.
+fn chord_button(chord: SqliteChord, caps: &[Cow<'static, str>]) -> (String, Kbds) {
+	(title_with_keys(chord, &keymap::label(caps)), Kbds::default().keys(caps))
+}
+
+/// Shared shortcuts depend on which block and sheet have the keys.
+fn area_caps(app: &Tern, id: u64, chord: SqliteChord) -> Vec<Cow<'static, str>> {
+	if focused(app) == Some(id)
+		&& let Some(view) = app.stage.registered::<SqliteView>(id)
+		&& view.is_open()
+		&& !view.in_sheet(&app.ui)
+		&& !view.dialogs.is_open()
+	{
+		super::keys::available_caps(app, &keymap::Action::Sqlite(chord))
+	} else {
+		Vec::new()
+	}
+}
+
+fn title_with_keys(chord: SqliteChord, keys: &str) -> String {
 	let label = chord.label();
 	if keys.is_empty() {
 		label.into_owned()
@@ -2216,6 +2243,21 @@ pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factor
 		let block = cx.pane.sqlite().expect("a SQLite block");
 		let view = mount(cx.ui, cx.slots.body, id, block, waker);
 		let owner = view.root;
+		// A focus change within the same pane doesn't re-run its stage reaction.
+		// Compare the settled focus with the last patch: queued events and a
+		// move between two controls in the sheet need no new presentation.
+		let pane = cx.slots.root;
+		let sheet = view.pane(cx.ui).sheet;
+		for kind in [EventKind::FocusIn, EventKind::FocusOut] {
+			cx.ui.on_capture_event(sheet, kind, move |doc, _| {
+				if let Some(state) = doc.component_state::<SqlitePane>(owner)
+					&& matches!(state.props.area, Area::Execute | Area::Browse)
+					&& state.props.sheet_focused != doc.focused_within(sheet).is_some()
+				{
+					doc.invalidate(pane);
+				}
+			});
+		}
 		services::subscribe(cx.ui, owner, &[Capability::Sqlite, Capability::Files], move |app| {
 			receive_results(app, id, owner);
 		});
@@ -2265,29 +2307,38 @@ pub(super) fn sync_provider(app: &mut Tern) {
 }
 
 fn sync(app: &mut Tern, id: u64) {
-	let phone_on = super::phone::on(app);
-	let Tern { ui, session, stage, .. } = app;
-	if let Some(view) = stage.registered_mut::<SqliteView>(id)
-		&& let Some(block) = session.pane(id).and_then(Pane::sqlite)
-	{
-		view.phone.on = phone_on;
-		sync_view(ui, view, block, &session.settings.sqlite);
-	}
-}
+	use keymap::sqlite::{browse::Key as Browse, execute::Key as Execute};
 
-/// Brings `view` up to date with `block`.
-fn sync_view(
-	ui: &mut Document,
-	view: &mut SqliteView,
-	block: &SqliteBlock,
-	settings: &SqliteSettings,
-) {
+	let Some(block) = block_of(&app.session, id) else {
+		return;
+	};
+	// Resolve shared bindings before borrowing the stage for the patch.
+	let mut run_keys = Vec::new();
+	let mut filter_keys = String::new();
+	match block.area {
+		Area::Browse => {
+			filter_keys =
+				keymap::label(&area_caps(app, id, SqliteChord::Browse(Browse::GlobalFilter)));
+		},
+		Area::Execute => run_keys = area_caps(app, id, SqliteChord::Execute(Execute::Execute)),
+		Area::Structure | Area::Pragmas => {},
+	}
+	let phone_on = super::phone::on(app);
+	let Some(view) = app.stage.registered_mut::<SqliteView>(id) else {
+		return;
+	};
+	let ui = &mut app.ui;
+	let settings = &app.session.settings.sqlite;
+	view.phone.on = phone_on;
 	sync_chrome(ui, view, block);
 	if view.is_open() {
 		match block.area {
 			Area::Structure => structure::sync(ui, view, block, settings),
-			Area::Browse => browse::sync(ui, view, block, settings),
-			Area::Execute => execute::sync(ui, view, block, settings),
+			Area::Browse => {
+				view.browse.columns.filters.global.set_keys(ui, filter_keys);
+				browse::sync(ui, view, block, settings);
+			},
+			Area::Execute => execute::sync(ui, view, run_keys, settings),
 			Area::Pragmas => pragmas::sync(ui, view, block, settings),
 		}
 		match block.sheet {
@@ -2372,6 +2423,7 @@ fn sync_chrome(ui: &mut Document, view: &SqliteView, block: &SqliteBlock) {
 		can_write: open && status.dirty && !status.read_only && !busy,
 		write_busy: busy && status.dirty,
 		sheet: block.sheet,
+		sheet_focused: view.in_sheet(ui),
 		sheet_width: block.sheet_width,
 		log_open: block.log_open,
 		// A SQLite database named .json stays a database: trust the host's open
@@ -4395,13 +4447,64 @@ mod access_tests {
 mod host_tests {
 	use std::{path::Path, time::Duration};
 
-	use super::Phase;
+	use super::{Area, Phase, Sheet, Start, Target};
 	use crate::{
 		daemon::{client::Client, wire},
 		session::{Session, file::Where},
-		settings::Settings,
-		view::Tern,
+		settings::{Binding, Settings},
+		view::{Tern, keys},
 	};
+
+	pub(super) fn shortcut_app<const N: usize>(
+		bindings: [(&str, Binding); N],
+	) -> (tempfile::TempDir, Tern, u64) {
+		let dir = tempfile::tempdir().unwrap();
+		let settings = Settings {
+			keybinds: bindings
+				.into_iter()
+				.map(|(key, action)| (key.into(), action))
+				.collect(),
+			..Settings::default()
+		};
+		let mut app = Tern::new(Session::new(settings, dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		keys::apply(&mut app);
+		let id = app
+			.session
+			.new_sqlite(Target::Memory, Start::Open, Where::Beside);
+		app.render();
+		until(&mut app, "the database to open", super::settled);
+		(dir, app, id)
+	}
+
+	#[test]
+	fn area_shortcuts_follow_focus_into_and_out_of_the_sheet() {
+		let (_dir, mut app, id) = shortcut_app([
+			("f6", Binding::One("sqlite.execute.execute".into())),
+			("f7", Binding::One("sqlite.browse.global_filter".into())),
+		]);
+		app.session.set_sqlite_sheet(id, Some(Sheet::Schema));
+		for (area, selector, expected) in
+			[(Area::Execute, ".sq-x-run .kbd", "F6"), (Area::Browse, ".sq-gfilter .kbd", "F7")]
+		{
+			app.session.set_sqlite_area(id, area);
+			app.render();
+			let sheet = app.ui.query_all(".sq-sheet-head button").unwrap()[0];
+			let outside = app.ui.query_all(".tn-sql").unwrap()[0];
+			for (target, hint) in [(outside, expected), (sheet, ""), (outside, expected)] {
+				app.ui.focus(target);
+				app.ui.dispatch_pending();
+				app.drain_deferred();
+				assert_eq!(app.ui.focused(), Some(target));
+				let caps = app.ui.query_all(selector).unwrap();
+				let shown = caps
+					.first()
+					.map_or_default(|&node| app.ui.text_content(node));
+				assert_eq!(shown, hint, "{area:?}");
+			}
+		}
+	}
 
 	/// A daemon serving in `dir` (another host to the window), and a
 	/// window connection to it.
@@ -4424,7 +4527,7 @@ mod host_tests {
 	}
 
 	/// Polls `app` until `done` holds.
-	fn until(app: &mut Tern, what: &str, done: impl Fn(&Tern) -> bool) {
+	pub(super) fn until(app: &mut Tern, what: &str, done: impl Fn(&Tern) -> bool) {
 		let deadline = web_time::Instant::now() + Duration::from_secs(20);
 		while !done(app) {
 			assert!(web_time::Instant::now() < deadline, "gave up waiting for {what}");

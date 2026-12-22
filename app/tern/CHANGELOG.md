@@ -90,6 +90,7 @@ versions (`src/changelog.rs`).
 - Thai and Lao text in terminals could lose spaces or have its vowels clipped
 - Command lenses for `jj` fell back to raw output when it paged through `less` or `delta` (needs `jj` 0.41 or later)
 - Esc to cancel a drag or close the widget editor also reached the terminal or agent behind it
+- Menus, tooltips and buttons in the disassembler, file browser and other views could show Mac shortcuts on Windows and Linux
 - Return did nothing when Tern asked to close a browser, video or audio block
 - A split pane's drag grip flickered and took clicks meant for the terminal's first line
 - Parked pane cards and the auto-hidden sidebar could cover the bottom widget bar

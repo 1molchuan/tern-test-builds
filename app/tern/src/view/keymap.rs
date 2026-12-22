@@ -1792,11 +1792,15 @@ fn caps_on(keyboard: Keyboard, keys: &[Shortcut]) -> Vec<Cow<'static, str>> {
 }
 
 /// Whether `keyboard` labels keys by name as PCs do (`Ctrl`, `Shift`,
-/// `+`-joined) rather than in macOS's glyphs (`⌃⇧T`): Windows and Linux. A
-/// Mac with Ctrl and ⌘ swapped reads keys as PCs do but labels them as
-/// macOS does, which reports and draws its Ctrl key as ⌘ everywhere.
-const fn names_keys(keyboard: Keyboard) -> bool {
-	matches!(keyboard, Keyboard::Windows | Keyboard::Linux)
+/// `+`-joined) rather than in macOS's glyphs (`⌃⇧T`). Web input follows
+/// the browser, not the daemon. A Mac with Ctrl and ⌘ swapped still draws
+/// its Ctrl key as ⌘.
+pub(super) fn names_keys(keyboard: Keyboard) -> bool {
+	match keyboard {
+		Keyboard::Windows | Keyboard::Linux => true,
+		Keyboard::Apple | Keyboard::Swapped => false,
+		Keyboard::Web => stencil_kit::shortcut_keymap() == stencil_ui::Keymap::Pc,
+	}
 }
 
 /// `shortcut` as keycaps on `keyboard`: macOS's glyphs in its order on
@@ -1818,10 +1822,10 @@ fn chord_caps(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<Cow<'static, str>>
 		.or_else(|| caps.pop())
 		.unwrap_or(Cow::Borrowed("?"));
 	let m = shortcut.mods;
-	let win = if matches!(keyboard, Keyboard::Linux) {
-		"Super"
-	} else {
+	let win = if keyboard == Keyboard::Windows {
 		"Win"
+	} else {
+		"Super"
 	};
 	caps.clear();
 	caps.extend(
@@ -2461,6 +2465,16 @@ mod tests {
 		assert_eq!(modifier_caps_on(Keyboard::Apple, mods), ["⇧", "⌘"]);
 		assert_eq!(modifier_caps_on(Keyboard::Windows, mods), ["Ctrl", "Shift"]);
 		assert_eq!(modifier_caps_on(Keyboard::Linux, keys("ctrl+a")[0].mods), ["Super"]);
+	}
+
+	#[test]
+	fn web_shortcut_labels_follow_the_viewer_without_changing_the_binding() {
+		let chord = keys("cmd+enter");
+		let caps = caps_on(Keyboard::Web, &chord);
+		match stencil_kit::shortcut_keymap() {
+			stencil_ui::Keymap::Apple => assert_eq!(caps, ["⌘", "↵"]),
+			stencil_ui::Keymap::Pc => assert_eq!(caps, ["Ctrl", "Enter"]),
+		}
 	}
 
 	#[test]
