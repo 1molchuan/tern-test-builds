@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- A link like `#401` in a GitHub block opens the pull request when the number is one, instead of saying GitHub did not answer
+
 ## 1.0.2
 
 ### Breaking Changes
