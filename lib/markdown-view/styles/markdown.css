@@ -176,14 +176,6 @@
 		transform: translateY(4px);
 	}
 }
-@keyframes mdThinking {
-	from {
-		object-position: 0 0;
-	}
-	to {
-		object-position: 100% 0;
-	}
-}
 @keyframes mdImgWait {
 	50% {
 		opacity: 0.55;
@@ -367,16 +359,13 @@
 			font-weight: 600;
 			white-space: nowrap;
 		}
-		/* the face, turning: `object-position` picks one of the frames `thinking.rs` draws side by side */
+		/* the face, drawn and turned by `thinking.rs` */
 		i {
 			display: inline-block;
 			width: 14px;
 			height: 14px;
 			margin-right: 5px;
 			vertical-align: middle;
-			object-fit: cover;
-			object-position: 0 0;
-			animation: mdThinking 1s steps(15, jump-none) infinite;
 		}
 	}
 	/* tab groups (`:::tabs`): kit's underlined tab strip over the chosen panel */
