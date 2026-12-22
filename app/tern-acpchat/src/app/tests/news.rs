@@ -10,7 +10,10 @@ use std::{
 	},
 };
 
-use super::{super::news::quiet, *};
+use super::{
+	super::news::{News, quiet},
+	*,
+};
 use crate::Start;
 
 const CHANGELOG: &str = "# Changelog\n\n## 1.6.2\n\n- Added sandboxes\n- Fixed the hint\n\n## \
@@ -88,6 +91,29 @@ impl Chat {
 		}
 	}
 
+	/// The next new chat with this agent, now that the notes' URL answers
+	/// `served`.
+	fn next_chat(&mut self, served: &'static str) {
+		self.app.transcript.clear();
+		self.app.launch.start = Start::New;
+		self.app.news = News::new("test");
+		self.app.news.fetch = Arc::new(move |_| Ok(served.as_bytes().to_vec()));
+		self.app.check_news();
+		self.news_settled();
+	}
+
+	/// The release notes being read are there to be shown.
+	fn news_read(&self) {
+		let deadline = Instant::now() + Duration::from_secs(30);
+		let news = &self.app.news;
+		while news.launch.as_ref().is_some_and(|rx| rx.is_empty())
+			|| news.asked.as_ref().is_some_and(|rx| rx.is_empty())
+		{
+			assert!(Instant::now() < deadline, "the notes never came");
+			std::thread::sleep(Duration::from_millis(1));
+		}
+	}
+
 	/// The version recorded as seen.
 	fn seen(&self) -> Option<String> {
 		fs::read_to_string(self.app.seen_path()).ok()
@@ -159,6 +185,60 @@ fn notes_that_come_after_a_prompt_wait_for_the_next_chat() {
 }
 
 #[test]
+fn notes_wait_while_a_draft_is_unsent() {
+	for send in [false, true] {
+		let (mut chat, _) = Chat::updated(Some("1.6.0"), Some(CHANGELOG));
+		chat.initialized();
+		chat.session("s1");
+		chat.app.draft.composer.set("hel", None);
+		chat.news_read();
+		chat.app.drain_news();
+		assert!(chat.news_cards().is_empty());
+		chat.app.draft.composer.set("", None);
+		if send {
+			chat.submit("hello", Delivery::Interrupt);
+		}
+		chat.app.drain_news();
+		let (cards, seen) = if send {
+			(vec![], "1.6.0")
+		} else {
+			(vec![(1, 2)], "1.6.2")
+		};
+		assert_eq!(chat.news_cards(), cards);
+		assert_eq!(chat.seen().as_deref(), Some(seen));
+	}
+}
+
+#[test]
+fn asked_for_notes_wait_for_a_draft_only_before_the_conversation() {
+	let (mut chat, _) = Chat::updated(None, Some(CHANGELOG));
+	chat.app.launch.whats_new = false;
+	chat.initialized();
+	chat.session("s1");
+	chat.submit("/changelog", Delivery::Interrupt);
+	chat.app.draft.composer.set("hel", None);
+	chat.news_read();
+	chat.app.drain_news();
+	assert!(chat.news_cards().is_empty());
+	chat.app.draft.composer.set("", None);
+	chat.submit("hello", Delivery::Interrupt);
+	chat.app.draft.composer.set("more", None);
+	chat.app.drain_news();
+	assert_eq!(chat.news_cards().len(), 1);
+}
+
+#[test]
+fn notes_another_chat_showed_meanwhile_stay_away() {
+	let (mut chat, _) = Chat::updated(Some("1.6.0"), Some(CHANGELOG));
+	chat.initialized();
+	chat.news_read();
+	fs::write(chat.app.seen_path(), "1.6.3").expect("the seen version");
+	chat.app.drain_news();
+	assert!(chat.news_cards().is_empty());
+	assert_eq!(chat.seen().as_deref(), Some("1.6.3"));
+}
+
+#[test]
 fn notes_that_come_after_another_session_opened_stay_away() {
 	let (mut chat, _) = Chat::updated(Some("1.6.0"), Some(CHANGELOG));
 	chat.initialized();
@@ -194,11 +274,27 @@ fn a_version_with_nothing_new_is_recorded_without_a_download() {
 }
 
 #[test]
-fn a_range_without_notes_is_recorded() {
+fn a_version_not_listed_yet_shows_once_it_is() {
 	let (mut chat, _) = Chat::updated(Some("1.6.1"), Some("## 1.6.1\n\n- Old\n"));
 	chat.initialized();
 	chat.news_settled();
 	assert!(chat.news_cards().is_empty());
+	assert_eq!(chat.seen().as_deref(), Some("1.6.1"));
+	chat.next_chat(CHANGELOG);
+	assert_eq!(chat.news_cards(), [(0, 1)]);
+	assert_eq!(chat.seen().as_deref(), Some("1.6.2"));
+}
+
+#[test]
+fn a_release_listed_before_the_installed_one_leaves_that_unseen() {
+	let listed = "## 1.6.1\n\n- Fixed a crash\n\n## 1.6.0\n\n- Older news\n";
+	let (mut chat, _) = Chat::updated(Some("1.6.0"), Some(listed));
+	chat.initialized();
+	chat.news_settled();
+	assert_eq!(chat.news_cards(), [(1, 1)]);
+	assert_eq!(chat.seen().as_deref(), Some("1.6.1"));
+	chat.next_chat(CHANGELOG);
+	assert_eq!(chat.news_cards(), [(0, 1)]);
 	assert_eq!(chat.seen().as_deref(), Some("1.6.2"));
 }
 
@@ -251,11 +347,8 @@ fn changelog_shows_the_recent_notes_whatever_the_setting() {
 	chat.app.launch.whats_new = false;
 	chat.initialized();
 	chat.session("s1");
-	chat.app.transcript.session.commands =
-		vec![acp::AvailableCommand::new("changelog", "The agent's own")];
 	let commands = chat.app.all_commands();
-	let own: Vec<_> = commands.iter().filter(|(n, _)| n == "changelog").collect();
-	assert!(matches!(own[..], [(_, about)] if about != "The agent's own"));
+	assert_eq!(commands.iter().filter(|(n, _)| n == "changelog").count(), 1);
 
 	chat.app.transcript.notice(Tone::Info, "earlier");
 	chat.submit("/changelog", Delivery::Interrupt);
@@ -321,18 +414,20 @@ fn changelog_says_when_the_notes_cant_be_loaded() {
 }
 
 #[test]
-fn a_custom_agent_keeps_its_own_changelog() {
-	let (mut chat, _) = Chat::updated(None, Some(CHANGELOG));
-	chat.app.launch.agent.source = Source::Custom;
-	chat.initialized();
-	chat.session("s1");
-	chat.app.transcript.session.commands =
-		vec![acp::AvailableCommand::new("changelog", "The agent's own")];
-	let commands = chat.app.all_commands();
-	let own: Vec<_> = commands.iter().filter(|(n, _)| n == "changelog").collect();
-	assert!(matches!(own[..], [(_, about)] if about == "The agent's own"));
-	chat.submit("/changelog", Delivery::Interrupt);
-	assert_eq!(chat.prompted(1), ["/changelog"]);
+fn an_agent_keeps_its_own_changelog() {
+	for source in [Source::BuiltIn, Source::Custom] {
+		let (mut chat, _) = Chat::updated(None, Some(CHANGELOG));
+		chat.app.launch.agent.source = source;
+		chat.initialized();
+		chat.session("s1");
+		chat.app.transcript.session.commands =
+			vec![acp::AvailableCommand::new("changelog", "The agent's own")];
+		let commands = chat.app.all_commands();
+		let own: Vec<_> = commands.iter().filter(|(n, _)| n == "changelog").collect();
+		assert!(matches!(own[..], [(_, about)] if about == "The agent's own"));
+		chat.submit("/changelog", Delivery::Interrupt);
+		assert_eq!(chat.prompted(1), ["/changelog"]);
+	}
 }
 
 #[test]

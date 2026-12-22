@@ -4,8 +4,9 @@
 //!
 //! A project publishes them as a `CHANGELOG.md` or as GitHub releases
 //! ([`Source`]). What was downloaded is kept under `cache/news/` and read
-//! again until it lacks the installed version. The text is remote and
-//! untrusted: it is only cut into Markdown pieces here, never interpreted.
+//! again until a version newer than all in it is installed. The text is
+//! remote and untrusted: it is only cut into Markdown pieces here, never
+//! interpreted.
 
 use std::{
 	borrow::Cow,
@@ -144,9 +145,11 @@ fn cli_version(cli: &Path, wait: Duration) -> Option<Version> {
 /// `current`, or without `seen` for `current` and the releases before it
 /// ([`RECENT`] in all); `None` when there are none.
 ///
-/// Prereleases count only when `current` is one. Downloads through `fetch`
-/// unless the cache holds `current` (and, of GitHub releases, the rest of the
-/// range); an error says why that failed.
+/// Prereleases count only when `current` is one. A `current` its project
+/// hasn't listed yet is left out: [`Notes::version`] is then an older one.
+/// Downloads through `fetch` unless the cache reaches up to `current`; of
+/// GitHub releases, then only the pages the range lacks. An error says why
+/// that failed.
 pub fn notes(
 	id: &str,
 	source: Source,
@@ -159,16 +162,23 @@ pub fn notes(
 		Source::Changelog(_) => format!("{id}.md"),
 		Source::Releases { .. } => format!("{id}.json"),
 	});
+	let mut known = Vec::new();
 	if let Ok(cached) = fs::read(&path)
 		&& let Ok(releases) = parse(source, &cached)
-		&& releases.iter().any(|release| release.version == *current)
-		&& (matches!(source, Source::Changelog(_)) || covers(&releases, current, seen))
+		// A newer one listed without `current` means its project skipped it.
+		&& releases
+			.iter()
+			.any(|release| release.counts(current) && release.version >= *current)
 	{
-		return Ok(merge(&pick(&releases, current, seen)));
+		if matches!(source, Source::Changelog(_)) || covers(&releases, current, seen) {
+			return Ok(merge(&pick(&releases, current, seen)));
+		}
+		drop(releases);
+		known = cached;
 	}
 	let bytes = match source {
 		Source::Changelog(url) => fetch(url)?,
-		Source::Releases { repo, .. } => pages(source, repo, current, seen, fetch)?,
+		Source::Releases { repo, .. } => pages(source, repo, current, seen, known, fetch)?,
 	};
 	let releases = parse(source, &bytes)?;
 	if releases.is_empty() {
@@ -192,18 +202,28 @@ struct Published {
 	body:       Option<String>,
 }
 
-/// `repo`'s newest releases as JSON: page after page until they cover what
-/// [`notes`] was asked for ([`covers`]), at most [`PAGES`].
+/// `repo`'s newest releases as JSON: those `known` (what this returned
+/// before, or empty), then page after page until they cover what [`notes`]
+/// was asked for ([`covers`]), at most [`PAGES`] in all.
 fn pages(
 	source: Source,
 	repo: &str,
 	current: &Version,
 	seen: Option<&Version>,
+	known: Vec<u8>,
 	fetch: &Fetch,
 ) -> Result<Vec<u8>, String> {
-	let mut all: Vec<Published> = Vec::new();
-	let mut bytes = Vec::new();
-	for page in 1..=PAGES {
+	let mut all: Vec<Published> = if known.is_empty() {
+		Vec::new()
+	} else {
+		serde_json::from_slice(&known).map_err(|e| e.to_string())?
+	};
+	let mut bytes = known;
+	// Releases published since only push the known ones onto later pages, so
+	// reading on repeats some and skips none.
+	let read = all.len() / PAGE;
+	all.truncate(read * PAGE);
+	for page in read + 1..=PAGES {
 		let url = format!("https://api.github.com/repos/{repo}/releases?per_page={PAGE}&page={page}");
 		let mut list: Vec<Published> =
 			serde_json::from_slice(&fetch(&url)?).map_err(|e| e.to_string())?;
@@ -217,15 +237,32 @@ fn pages(
 	Ok(bytes)
 }
 
-/// Whether `releases`, the newest ones, reach down to `seen`, or without it
-/// hold [`RECENT`] up to `current`.
+/// Whether `releases`, the newest ones, reach down to `seen` or hold every
+/// patch release above it, or without it hold [`RECENT`] up to `current`.
 fn covers(releases: &[Release<'_>], current: &Version, seen: Option<&Version>) -> bool {
-	match seen {
-		Some(seen) => releases
-			.iter()
-			.any(|release| release.counts(current) && release.version <= *seen),
-		None => pick(releases, current, None).len() == RECENT,
-	}
+	let Some(seen) = seen else {
+		return pick(releases, current, None).len() == RECENT;
+	};
+	releases
+		.iter()
+		.any(|release| release.counts(current) && release.version <= *seen)
+		|| patches(releases, current, seen)
+}
+
+/// Whether `current` is a later patch of `seen`'s minor version and
+/// `releases` hold it and every patch between them.
+fn patches(releases: &[Release<'_>], current: &Version, seen: &Version) -> bool {
+	!current.is_pre()
+		&& !seen.is_pre()
+		&& (seen.major, seen.minor) == (current.major, current.minor)
+		&& seen.patch < current.patch
+		&& (seen.patch + 1..=current.patch).all(|patch| {
+			releases.iter().any(|release| {
+				let Version { major, minor, patch: listed, .. } = release.version;
+				release.counts(current)
+					&& (major, minor, listed) == (current.major, current.minor, patch)
+			})
+		})
 }
 
 /// One release as its source describes it.
@@ -724,6 +761,27 @@ mod tests {
 	}
 
 	#[test]
+	fn a_skipped_version_is_not_downloaded_for_again() {
+		let root = tempfile::tempdir().unwrap();
+		let dirs = dirs(root.path());
+		let calls = Arc::new(AtomicUsize::new(0));
+		let fetch: Fetch = {
+			let calls = Arc::clone(&calls);
+			Arc::new(move |_| {
+				calls.fetch_add(1, Ordering::Relaxed);
+				Ok(b"## 2.1.355\n\n- Fixed a crash\n\n## 2.1.353\n\n- Older\n".to_vec())
+			})
+		};
+		for _ in 0..2 {
+			let seen = v("2.1.353");
+			let notes =
+				notes("claude", source("claude"), &dirs, &v("2.1.354"), Some(&seen), &fetch).unwrap();
+			assert_eq!(notes, None);
+			assert_eq!(calls.load(Ordering::Relaxed), 1);
+		}
+	}
+
+	#[test]
 	fn what_is_no_changelog_fails_and_is_not_cached() {
 		let root = tempfile::tempdir().unwrap();
 		let dirs = dirs(root.path());
@@ -767,8 +825,7 @@ mod tests {
 		assert_eq!(load("0.999.0", Some("0.985.0")), (14, 2));
 		// Nothing older than 100 releases is looked for.
 		assert_eq!(load("0.999.0", Some("0.1.0")), (100, 10));
-		// A cache that ends inside the range is read anew, one that covers it
-		// isn't.
+		// Of a range the cache ends inside, only the missing pages are read.
 		assert_eq!(load("0.999.0", None), (5, 1));
 		let again = |seen: &str| {
 			calls.store(0, Ordering::Relaxed);
@@ -778,7 +835,40 @@ mod tests {
 				.unwrap();
 			(notes.releases, calls.load(Ordering::Relaxed))
 		};
-		assert_eq!(again("0.985.0"), (14, 2));
+		assert_eq!(again("0.985.0"), (14, 1));
 		assert_eq!(again("0.985.0"), (14, 0));
+		assert_eq!(again("0.1.0"), (100, 8));
+		assert_eq!(again("0.1.0"), (100, 0));
+	}
+
+	#[test]
+	fn no_page_is_read_past_the_last_patch_shown() {
+		let root = tempfile::tempdir().unwrap();
+		let dirs = dirs(root.path());
+		let calls = Arc::new(AtomicUsize::new(0));
+		// Page 1 holds 1.0.99 down to 1.0.90, page 2 1.0.89 down to 1.0.80.
+		let fetch: Fetch = {
+			let calls = Arc::clone(&calls);
+			Arc::new(move |url| {
+				calls.fetch_add(1, Ordering::Relaxed);
+				let page: usize = url.rsplit_once("&page=").unwrap().1.parse().unwrap();
+				let list: Vec<_> = (0..PAGE)
+					.map(|i| {
+						let patch = 109 - 10 * page - i;
+						serde_json::json!({"tag_name": format!("v1.0.{patch}"), "body": "- x"})
+					})
+					.collect();
+				Ok(serde_json::to_vec(&list).unwrap())
+			})
+		};
+		for (seen, releases, pages) in [("1.0.89", 10, 1), ("1.0.88", 11, 2)] {
+			let _ = fs::remove_dir_all(&dirs.cache);
+			calls.store(0, Ordering::Relaxed);
+			let (current, seen) = (v("1.0.99"), v(seen));
+			let notes = notes("copilot", source("copilot"), &dirs, &current, Some(&seen), &fetch)
+				.unwrap()
+				.unwrap();
+			assert_eq!((notes.releases, calls.load(Ordering::Relaxed)), (releases, pages));
+		}
 	}
 }

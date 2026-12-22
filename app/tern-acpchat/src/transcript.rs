@@ -550,15 +550,21 @@ impl Transcript {
 		self.items.len() - 1
 	}
 
-	/// Places `entry` after the welcome card (first without one), unless the
-	/// conversation has begun (nothing in it may move) or release notes show
-	/// already. Whether it did.
-	pub fn introduce(&mut self, entry: Entry) -> bool {
-		if self
+	/// Whether neither the conversation has begun nor release notes show:
+	/// Tern may still seat the composer in the middle of the pane, and the
+	/// first such entry moves it down.
+	pub fn opening(&self) -> bool {
+		!self
 			.items
 			.iter()
 			.any(|item| matches!(item.entry, Entry::User(_) | Entry::Turn(_) | Entry::News(Some(_))))
-		{
+	}
+
+	/// Places `entry` after the welcome card (first without one), unless the
+	/// conversation has begun (nothing in it may move) or release notes show
+	/// already ([`Transcript::opening`]). Whether it did.
+	pub fn introduce(&mut self, entry: Entry) -> bool {
+		if !self.opening() {
 			return false;
 		}
 		let index = self

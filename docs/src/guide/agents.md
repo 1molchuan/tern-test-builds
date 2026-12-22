@@ -64,8 +64,9 @@ Tern's chat more tools.
 After one of these agents was updated, the next new chat with it opens with
 a **What's New** card: the release notes since the version you last used,
 folded by kind. Type `/changelog` to see the notes of the installed version
-and the four releases before it at any time. A chat shows one such card: a
-new one replaces the last. The notes come from the agent's public repository
+and the four releases before it at any time; an agent with a `/changelog`
+command of its own runs that instead. A chat shows one such card: a new one
+replaces the last. The notes come from the agent's public repository
 on GitHub and are only shown to you, never sent to the agent. Turn the card
 off with Settings › Agents › ACP chats › Show What's New after an agent
 updates; then nothing is downloaded unless you type `/changelog`. Claude

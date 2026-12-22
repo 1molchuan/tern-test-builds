@@ -35,7 +35,7 @@ pub(super) struct News {
 	/// How they are downloaded.
 	pub(super) fetch:  Fetch,
 	/// What the launch's check finds.
-	pub(super) launch: Option<Receiver<Unseen>>,
+	pub(super) launch: Option<Receiver<Notes>>,
 	/// What `/changelog` gets: `None` when the notes can't be loaded.
 	pub(super) asked:  Option<Receiver<Option<Notes>>>,
 	/// The launch's check was made or skipped: there is one per chat.
@@ -60,14 +60,6 @@ impl News {
 	}
 }
 
-/// Notes the user hasn't seen.
-pub(super) struct Unseen {
-	/// The installed version, seen once they show.
-	version: Version,
-	/// The notes.
-	notes:   Notes,
-}
-
 /// What reading an agent's release notes takes.
 struct Reader {
 	agent:    Agent,
@@ -88,26 +80,27 @@ impl Reader {
 	}
 
 	/// The notes of the releases since the version in the file `seen`, which
-	/// moves to the installed version when there are none to show (a first run,
-	/// the same or an older version, nothing published). It stays when the
-	/// version is unknown or the download failed.
-	fn unseen(&self, seen: &Path) -> Option<Unseen> {
+	/// moves to the installed version when that is no update (a first run, an
+	/// older version). After an update it stays until notes show: the
+	/// installed version's may be published later.
+	fn unseen(&self, seen: &Path) -> Option<Notes> {
 		let version = news::installed(&self.agent, &self.reported)?;
-		let last = fs::read_to_string(seen)
-			.ok()
-			.and_then(|text| news::version(&text));
-		let notes = match &last {
-			Some(last) if version > *last => self.notes(&version, Some(last)).ok()?,
-			_ => None,
-		};
-		if let Some(notes) = notes {
-			return Some(Unseen { version, notes });
+		let last = last_seen(seen);
+		if let Some(last) = &last
+			&& version > *last
+		{
+			return self.notes(&version, Some(last)).ok().flatten();
 		}
 		if last.as_ref() != Some(&version) {
 			record(seen, &version);
 		}
 		None
 	}
+}
+
+/// The version in the file `seen`.
+fn last_seen(seen: &Path) -> Option<Version> {
+	news::version(&fs::read_to_string(seen).ok()?)
 }
 
 /// Writes `version` to the file `seen`.
@@ -198,15 +191,25 @@ impl App {
 		});
 	}
 
-	/// Shows the notes that were read.
+	/// Shows the notes that were read. While a card would move the composer
+	/// under a draft they wait, unread, for the input that sends or clears it.
 	pub(super) fn drain_news(&mut self) {
+		if self.drafting() && self.transcript.opening() {
+			return;
+		}
 		match self.news.launch.as_ref().map(Receiver::try_recv) {
-			Some(Ok(unseen)) => {
+			Some(Ok(notes)) => {
 				self.news.launch = None;
-				// The version stays unseen when the card comes too late, so the
-				// next new chat shows it.
-				if !self.prompted() && self.transcript.introduce(Entry::News(Some(unseen.notes))) {
-					record(&self.seen_path(), &unseen.version);
+				let seen = self.seen_path();
+				// Only the newest version shown counts as seen: the installed one
+				// may not be listed yet. It stays unseen when the card comes too
+				// late, so the next new chat shows it, unless another chat did.
+				let version = notes.version.clone();
+				if !self.prompted()
+					&& last_seen(&seen).is_none_or(|last| last < version)
+					&& self.transcript.introduce(Entry::News(Some(notes)))
+				{
+					record(&seen, &version);
 					self.screen.dirty = true;
 				}
 			},
@@ -227,6 +230,12 @@ impl App {
 				.transcript
 				.notice(Tone::Info, stencil_i18n::tr!("app_news.couldn_t_load", agent = self.name()));
 		}
+	}
+
+	/// Whether the composer holds something unsent.
+	fn drafting(&self) -> bool {
+		let composer = &self.draft.composer;
+		!composer.text.is_empty() || !composer.attachments().is_empty()
 	}
 
 	/// Whether the user sent a prompt that isn't in the transcript: it waits

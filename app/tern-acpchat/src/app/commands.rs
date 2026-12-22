@@ -173,7 +173,7 @@ impl App {
 				},
 			},
 			"agents" => self.open_roster(),
-			"changelog" if self.launch.agent.news().is_some() => self.ask_news(),
+			"changelog" if self.has_news() => self.ask_news(),
 			"logout" if self.agent.can_logout() => {
 				let note = (self.launch.agent.id == CLAUDE).then(|| {
 					stencil_i18n::tr!("app_commands.this_also_signs_you_out_of_the_claude_command_line")
@@ -205,7 +205,7 @@ impl App {
 		let list = self.agent.can_list() || self.session.index.is_some();
 		let fork = self.agent.can_fork() && self.launch.fork.is_some();
 		let logout = self.agent.can_logout();
-		let news = self.launch.agent.news().is_some();
+		let news = self.has_news();
 		COMMANDS
 			.iter()
 			.filter(|(name, _)| match *name {
@@ -219,10 +219,22 @@ impl App {
 			.collect()
 	}
 
+	/// Whether `/changelog` is the chat's: the agent publishes release notes
+	/// and has no command of that name itself.
+	fn has_news(&self) -> bool {
+		self.launch.agent.news().is_some()
+			&& !self
+				.transcript
+				.session
+				.commands
+				.iter()
+				.any(|c| c.name == "changelog")
+	}
+
 	/// The agent's commands a typed `/name` reaches: those named like one of
-	/// the chat's own run the chat's (`/changelog` only where it has one).
+	/// the chat's own run the chat's, except `/changelog`
+	/// ([`App::has_news`]).
 	fn agent_commands(&self) -> Vec<(String, String)> {
-		let news = self.launch.agent.news().is_some();
 		self
 			.transcript
 			.session
@@ -231,7 +243,7 @@ impl App {
 			.filter(|c| {
 				!COMMANDS
 					.iter()
-					.any(|(name, _)| *name == c.name && (news || *name != "changelog"))
+					.any(|(name, _)| *name == c.name && *name != "changelog")
 			})
 			.map(|c| (c.name.clone(), c.description.clone()))
 			.collect()
