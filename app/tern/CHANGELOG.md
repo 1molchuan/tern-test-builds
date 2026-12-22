@@ -49,6 +49,7 @@ versions (`src/changelog.rs`).
 - Programs using the Rust SDK now receive Ctrl, Alt and Shift key sequences sent as modifyOtherKeys sequences
 - Programs using the Rust SDK no longer merge Alt+Escape into the next key, and no longer report cursor position replies as F3
 - Programs using the Go SDK now receive Ctrl, Alt and Shift key sequences sent as modifyOtherKeys sequences
+- Go SDK programs no longer miss Shift+Enter, Ctrl+Enter and other modified keys inside tmux with `extended-keys` set to `always`
 
 ## 1.0.2
 
