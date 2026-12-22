@@ -10030,6 +10030,28 @@ fn clicks_resolve_actions_against_the_document() {
 	);
 }
 
+/// A click action keeps a node as wide as its content, but for a list and a
+/// folded question, whose rows are pressed anywhere across the column.
+#[test]
+fn clickable_lists_and_folded_questions_fill_their_column() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "column", "k": "col", "c": [
+		{"id": "list", "k": "list", "p": {"actions": {"click": "select"}},
+			"c": [{"id": "i", "k": "item", "p": {"label": "short"}}]},
+		{"id": "fold", "k": "col", "p": {"role": "omp.ask.fold", "actions": {"click": "open"}},
+			"c": [{"id": "f", "k": "text", "p": {"text": "short"}}]},
+		{"id": "chip", "k": "row", "p": {"actions": {"click": "go"}},
+			"c": [{"id": "c", "k": "text", "p": {"text": "short"}}]},
+	]})]);
+	let [column, list, fold, chip] = ["column", "list", "fold", "chip"].map(|id| {
+		let el = pane.el(id).expect(id);
+		pane.app.ui.rect(el).raw().w
+	});
+	assert!(list >= column, "the list: {list} of {column}");
+	assert!(fold >= column, "the folded question: {fold} of {column}");
+	assert!(chip < column / 2.0, "the chip: {chip} of {column}");
+}
+
 #[test]
 fn an_items_field_edits_the_row_in_its_labels_place() {
 	let mut pane = Pane::new();

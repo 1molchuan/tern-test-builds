@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Lists in omp's code review, git view and extension links could leave most of the pane empty, or run past its edge in a narrow one
+
 ## 1.0.2
 
 ### Breaking Changes
