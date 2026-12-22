@@ -192,14 +192,14 @@ pub fn lens_seed(surface: &stencil_term::surface::Surface) -> Option<tern_plugin
 
 #[cfg(native)]
 pub(crate) use window::carly::install_tasks as install_carly_tasks;
-#[cfg(all(test, native))]
-pub(crate) use window::load_entry;
 #[cfg(native)]
 pub use window::{
 	Window, editor_hover, files_button, focused_block, git_entry, load, locale_changed,
-	notification_action, override_command, palette_commands, poll, reload, reload_one, route_link,
-	route_open, run_action, set_wake, window_start,
+	notification_action, override_command, palette_commands, poll, reload, reload_one,
+	reviews_rendered, route_link, route_open, run_action, set_wake, window_start,
 };
+#[cfg(all(test, native))]
+pub(crate) use window::{load_entry, plugin_strings, watches_reviews};
 
 /// Cancels pending exports from one cancelled Carly Lua tool.
 #[cfg(native)]
@@ -494,6 +494,11 @@ pub enum Event {
 		/// The state now.
 		new:  &'static str,
 	},
+	/// What a git review shows changed (`review_changed`).
+	ReviewChanged {
+		/// The review's pane.
+		pane: u64,
+	},
 	/// A drag (or throw) let a floating block go (`float_moved`).
 	FloatMoved {
 		/// The block.
@@ -579,6 +584,7 @@ impl Event {
 			Self::Title { .. } => "title",
 			Self::AgentFinished { .. } => "agent_finished",
 			Self::AgentState { .. } => "agent_state",
+			Self::ReviewChanged { .. } => "review_changed",
 			Self::FloatMoved { .. } => "float_moved",
 			Self::SplitResized { .. } => "split_resized",
 			Self::ZoomChanged { .. } => "zoom_changed",

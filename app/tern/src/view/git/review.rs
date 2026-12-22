@@ -66,7 +66,7 @@
 //!
 //! and `div.gr-empty` over the center, its card while there is no file.
 
-use std::{fmt::Write as _, path::Path, rc::Rc};
+use std::{collections::BTreeMap, fmt::Write as _, path::Path, rc::Rc};
 
 use stencil_git::{
 	model::{DiffRequest, ReviewDetail, ReviewSource, Scope, WorkingFile, short},
@@ -253,18 +253,19 @@ pub fn is(app: &Tern, id: u64) -> bool {
 		.is_some_and(|g| g.review)
 }
 
-/// What a review shows, for plugins (`cx.git:review`).
+/// What a review shows, for plugins: `cx.git:review` answers it, and
+/// `review_changed` fires when it differs.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Showing {
 	/// Its repository.
 	pub root:   Place,
 	/// What it reads (`None`: the working tree).
 	pub source: Option<ReviewSource>,
-	/// The side of the working tree its files are from.
-	pub side:   &'static str,
+	/// The side of the working tree its files are from (`None`: it reads a
+	/// [`Self::source`]).
+	pub side:   Option<&'static str>,
 	/// The open file, once the source is read.
 	pub path:   Option<String>,
-	/// The picked lines, else the line cursor's.
-	pub lines:  Option<reviews::Lines>,
 	/// Its files marked reviewed.
 	pub viewed: Vec<String>,
 }
@@ -280,14 +281,30 @@ pub fn showing(app: &Tern, id: u64) -> Option<Showing> {
 	let open = git::repo(app, id)
 		.and_then(|r| r.open.as_ref())
 		.filter(|o| scope.as_ref() == Some(home(o)));
+	let source = source_of(app, id);
 	Some(Showing {
-		root:   git::root(app, id)?,
-		source: source_of(app, id),
-		side:   side(app, id).value(),
-		path:   open.map(|o| o.request.path.clone()),
-		lines:  open.and_then(|_| diff::target(app, id)),
+		root: git::root(app, id)?,
+		side: source.is_none().then(|| side(app, id).value()),
+		source,
+		path: open.map(|o| o.request.path.clone()),
 		viewed: scope.map_or_default(|scope| reviewed(app, id, &scope)),
 	})
+}
+
+/// The picked lines of review `id`, else the line cursor's, in the file
+/// `shown` names.
+pub fn lines(app: &Tern, id: u64, shown: &Showing) -> Option<reviews::Lines> {
+	shown.path.as_ref()?;
+	diff::target(app, id)
+}
+
+/// What every review of a local repository shows, those of hidden tabs too.
+pub fn showings(app: &Tern) -> BTreeMap<u64, Showing> {
+	git::mounted(app)
+		.into_iter()
+		.filter(|&id| hosts::host_of(id) == hosts::LOCAL)
+		.filter_map(|id| Some((id, showing(app, id)?)))
+		.collect()
 }
 
 /// Opens a review of the focused pane's checkout over the tab, or closes
@@ -1393,7 +1410,11 @@ mod tests {
 	};
 
 	use super::*;
-	use crate::{session::Session, settings::Settings};
+	use crate::{
+		plugins::{load_entry, plugin_strings, watches_reviews},
+		session::Session,
+		settings::Settings,
+	};
 
 	/// Runs `git args` in `dir`.
 	fn git(dir: &Path, args: &[&str]) {
@@ -1405,9 +1426,9 @@ mod tests {
 		assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 	}
 
-	/// A checkout in `dir` with `a.txt`, `b.txt` and `c.txt` committed and
-	/// edited since, and a window reviewing it: the review's id.
-	fn reviewing(dir: &Path) -> (Tern, u64) {
+	/// Makes `dir` a checkout with `a.txt`, `b.txt` and `c.txt` committed
+	/// and edited since.
+	fn checkout(dir: &Path) {
 		git(dir, &["init", "-q", "-b", "main"]);
 		git(dir, &["config", "user.name", "Test"]);
 		git(dir, &["config", "user.email", "test@example.com"]);
@@ -1420,13 +1441,30 @@ mod tests {
 		for name in ["a.txt", "b.txt", "c.txt"] {
 			std::fs::write(dir.join(name), "two\n").expect("write");
 		}
+	}
+
+	/// A window on a [`checkout`] in `dir`.
+	fn reviewing_app(dir: &Path) -> Tern {
+		checkout(dir);
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, dir.to_path_buf(), true));
 		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.ui.set_viewport(1440.0, 900.0, 1.0);
-		toggle(&mut app);
+		app
+	}
+
+	/// Opens the review of `app`'s checkout: its id.
+	fn open_review(app: &mut Tern) -> u64 {
+		toggle(app);
 		let id = app.session.glimpse().expect("the review glimpses").pane;
-		assert!(is(&app, id));
+		assert!(is(app, id));
+		id
+	}
+
+	/// A window reviewing a [`checkout`] in `dir`: the review's id.
+	fn reviewing(dir: &Path) -> (Tern, u64) {
+		let mut app = reviewing_app(dir);
+		let id = open_review(&mut app);
 		(app, id)
 	}
 
@@ -1733,5 +1771,153 @@ mod tests {
 				.is_some_and(|n| n.read.is_empty()),
 			"the stale mark is gone"
 		);
+	}
+
+	/// Makes a plugin that writes down what a review shows on every
+	/// `review_changed` the only one of `app`, listening from now on.
+	fn listen(app: &mut Tern, dir: &Path) {
+		load_entry(
+			app,
+			dir,
+			"probe",
+			r#"
+			heard = {}
+			tern.on("review_changed", function(ev, cx)
+				local r = cx.git:review(ev.pane)
+				table.insert(heard, string.format("%d %s/%s %s %d", ev.pane, r.source.kind,
+					r.source.side or "-", r.path or "-", #r.viewed))
+			end)
+		"#,
+		);
+		app.poll();
+	}
+
+	/// What [`listen`]'s plugin heard since `from`, once no more comes.
+	fn heard(app: &mut Tern, from: usize) -> Vec<String> {
+		for _ in 0..10 {
+			std::thread::sleep(Duration::from_millis(10));
+			app.poll();
+			app.render();
+		}
+		app.poll();
+		plugin_strings(app, "heard").split_off(from)
+	}
+
+	#[test]
+	fn a_review_tells_plugins_when_it_shows_something_else() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let probe = tempfile::tempdir().expect("a directory");
+		let mut app = reviewing_app(dir.path());
+		// The branch adds d.txt; b.txt is staged, a.txt and c.txt are not.
+		git(dir.path(), &["checkout", "-q", "-b", "feature"]);
+		std::fs::write(dir.path().join("d.txt"), "one\n").expect("write");
+		git(dir.path(), &["add", "d.txt"]);
+		git(dir.path(), &["commit", "-q", "-m", "second"]);
+		git(dir.path(), &["add", "b.txt"]);
+		listen(&mut app, probe.path());
+
+		let id = open_review(&mut app);
+		settle(&mut app, |app| shown(app, id).is_some());
+		let opened = heard(&mut app, 0);
+		assert_eq!(opened.last(), Some(&format!("{id} worktree/unstaged a.txt 0")));
+
+		let mut from = opened.len();
+		let mut news = |app: &mut Tern| {
+			let news = heard(app, from);
+			from += news.len();
+			news
+		};
+		step_file(&mut app, id, 1);
+		assert_eq!(news(&mut app), [format!("{id} worktree/unstaged c.txt 0")]);
+		toggle_open_read(&mut app, id);
+		assert_eq!(news(&mut app), [format!("{id} worktree/unstaged c.txt 1")]);
+		toggle_open_read(&mut app, id);
+		assert_eq!(news(&mut app), [format!("{id} worktree/unstaged c.txt 0")]);
+		set_side(&mut app, id, Side::Staged);
+		assert_eq!(news(&mut app), [format!("{id} worktree/staged b.txt 0")]);
+
+		let branch =
+			ReviewSource::Branch { tip: String::from("feature"), base: Some(String::from("main")) };
+		set_source(&mut app, id, Some(branch));
+		app.poll();
+		settle(&mut app, |app| {
+			shown(app, id).is_some_and(|(_, scope)| matches!(scope, Scope::Compare { .. }))
+		});
+		assert_eq!(news(&mut app), [format!("{id} branch/- - 0"), format!("{id} branch/- d.txt 0")]);
+	}
+
+	#[test]
+	fn a_review_stays_silent_for_the_cursor_and_picked_lines() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let probe = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		listen(&mut app, probe.path());
+		settle(&mut app, |app| {
+			reads(app, id, "a.txt", &Scope::Unstaged) && diff::target(app, id).is_some()
+		});
+		let from = heard(&mut app, 0).len();
+
+		let cursor = diff::target(&app, id);
+		step_line(&mut app, id, 1);
+		assert_ne!(diff::target(&app, id), cursor, "the cursor moved");
+		assert_eq!(shown(&app, id).map(|(path, _)| path).as_deref(), Some("a.txt"));
+		let root = git::root(&app, id).expect("a repository");
+		let repo = app.session.repos.get_mut(&root).expect("a repository");
+		repo.pick_row(0, false, false);
+		repo.pick_row(1, true, false);
+		app.render();
+		assert_eq!(heard(&mut app, from), [""; 0]);
+	}
+
+	#[test]
+	fn a_plugin_that_starts_to_listen_hears_only_later_changes() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let probe = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		settle(&mut app, |app| reads(app, id, "a.txt", &Scope::Unstaged));
+		listen(&mut app, probe.path());
+		assert_eq!(heard(&mut app, 0), [""; 0]);
+		step_file(&mut app, id, 1);
+		assert_eq!(heard(&mut app, 0), [format!("{id} worktree/unstaged b.txt 0")]);
+	}
+
+	/// The changed review is in a hidden tab: those are compared too.
+	#[test]
+	fn changes_before_a_frame_are_one_event_per_review() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let other = tempfile::tempdir().expect("a directory");
+		let probe = tempfile::tempdir().expect("a directory");
+		let (mut app, _) = reviewing(dir.path());
+		let id = app.session.keep_glimpse(Where::Tab).expect("the review");
+		app.render();
+		settle(&mut app, |app| reads(app, id, "a.txt", &Scope::Unstaged));
+		checkout(other.path());
+		app.session.new_tab_in(other.path().to_path_buf());
+		app.render();
+		let beside = app
+			.session
+			.review_git(Place::local(other.path().to_path_buf()), None);
+		app.render();
+		settle(&mut app, |app| reads(app, beside, "a.txt", &Scope::Unstaged));
+		listen(&mut app, probe.path());
+		assert_eq!(heard(&mut app, 0), [""; 0]);
+
+		toggle_read(&mut app, id, &["a.txt".to_owned()]);
+		toggle_read(&mut app, id, &["b.txt".to_owned()]);
+		assert_eq!(heard(&mut app, 0), [format!("{id} worktree/unstaged a.txt 2")]);
+	}
+
+	#[test]
+	fn reviews_are_not_compared_while_no_plugin_listens() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let probe = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		listen(&mut app, probe.path());
+		assert!(watches_reviews(&app));
+		load_entry(&mut app, probe.path(), "probe", "heard = {}");
+		settle(&mut app, |app| reads(app, id, "a.txt", &Scope::Unstaged));
+		step_file(&mut app, id, 1);
+		assert_eq!(heard(&mut app, 0), [""; 0]);
+		assert!(!watches_reviews(&app));
 	}
 }

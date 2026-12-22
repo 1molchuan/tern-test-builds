@@ -308,6 +308,7 @@ ends that happened meanwhile (at most 64 per plugin). The payload:
 | `cwd` | `(ev, cx)` | `{pane: number, path: string}` |
 | `title` | `(ev, cx)` | `{pane: number, title: string}` |
 | `agent_state` | `(ev, cx)` | `{pane: number, old: string?, new: string}` |
+| `review_changed` | `(ev, cx)` | `{pane: number}` |
 | `agent_finished` | `(ev, cx)` | `{pane: number, result: "done" \| "failed" \| "exited" \| "closed"}` |
 | `float_moved` | `(ev, cx)` | `{pane: number, tab: number, over: number, corner: string?, stashed: string?, docked: string?}` |
 | `split_resized` | `(ev, cx)` | `{tab: number, split: number, ratio: number}` |
@@ -407,6 +408,36 @@ since the last look fires with `old` nil. A closed agent fires
 | `pane` | The agent's pane |
 | `old` | Its state at the last look (`nil`: new since) |
 | `new` | Its state now |
+
+### `review_changed`
+
+A review opened, or what it shows changed: its source, its side of the
+working tree, its open file, or the files marked reviewed. Read the new
+state with `cx.git:review`:
+
+```lua
+tern.on("review_changed", function(ev, cx)
+	local r = cx.git:review(ev.pane)
+	if r then
+		tern.log.info(r.source.kind, r.path, #r.viewed)
+	end
+end)
+```
+
+It fires after the change, once per review however much changed before the
+frame. Switching the source fires twice: `path` is `nil` until the new
+source is read, then its first file opens. Opening a review whose
+repository is not loaded yet does the same.
+
+Moving the line cursor, picking lines, writing Tern's own comments and
+closing the review fire nothing (`pane_closed` tells of the last). Only
+reviews of local repositories fire it, those in hidden tabs included. The
+window compares reviews only while some plugin listens; what they show when
+it starts to is not a change.
+
+| Field | Meaning |
+| --- | --- |
+| `pane` | The review's pane |
 
 ### `agent_finished`
 

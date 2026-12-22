@@ -18,6 +18,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Plugins can read what a review shows: the open file, the lines you picked and the files you marked reviewed
+- The `review_changed` event tells plugins when a review opens or shows another source, side or file, or when you mark a file reviewed
 
 ## 1.0.2
 
