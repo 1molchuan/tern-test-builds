@@ -2170,17 +2170,6 @@
 	.sf-tool[data-role='omp.tool.task'] > .sf-tool-body {
 		gap: 0;
 	}
-	/* The fitted cutoff is a row boundary, including the body's top inset.
-	   The text preview's extra padding and fade would expose part of a name. */
-	.sf-tool[data-role='omp.tool.task'].clamped:not(.tail)
-		> .sf-tool-body:has(> .sf-agent.st-pending:not(.collapsible)) {
-		max-height: var(--sf-clamp);
-		mask-image: none;
-		-webkit-mask-image: none;
-		> .sf-agent.sf-tool-hr::before {
-			top: 0;
-		}
-	}
 
 	/* ---------- tool: approval (status "ask", looks by `confirm`), resolved chips */
 	.sf-tool.card.st-ask {

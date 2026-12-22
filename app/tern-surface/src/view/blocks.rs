@@ -683,22 +683,8 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 		}
 		b.prompts.reset(ids.len());
 		let seen = b.subtree;
-		// Full-screen apps and pickers can also open as `omp.session`. Only a
-		// page containing transcript blocks should keep the chat's measure.
-		let mut transcript = false;
 		for (i, id) in ids.iter().enumerate() {
 			let block = doc.get(id);
-			if !transcript && cx.surface.mode() == SurfaceMode::Screen && cx.surface.chat() {
-				transcript = block.is_some_and(|n| {
-					n.kind() == Kind::Tool
-						|| part::chat(n).is_some()
-						|| fold::annotation(doc, n)
-						|| n.role().is_some_and(|role| {
-							matches!(role, "omp.fleet.receipt" | "omp.custom")
-								|| role.starts_with("omp.marker.")
-						})
-				});
-			}
 			let restamped = block.is_some_and(|n| doc.subtree_epoch(n).newer_than(seen));
 			let changed = if let Some((index, sig)) = b.sigs.get_mut(id) {
 				let next = if reset || restamped {
@@ -722,7 +708,6 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 				b.prompts.push(i);
 			}
 		}
-		cx.ui.toggle_class(main, "sf-transcript", transcript);
 		for id in old.keys() {
 			b.sigs.remove(id);
 		}

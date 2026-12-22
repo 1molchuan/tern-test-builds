@@ -305,14 +305,6 @@ pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		Kind::Skeleton => skeleton::fit(cx, node, m),
 		Kind::Select => select::fit(cx, node, m),
 		Kind::Web => web::fit(cx, node, m),
-		Kind::Row if node.role() == Some("omp.fleet.receipt.acts") => {
-			if let Some(parent) = cx.ui.parent(m.el) {
-				let width = cx.st.css(cx.ui.box_size(m.el).w);
-				cx.ui
-					.style(parent)
-					.var("--receipt-actions", stencil_ui::css::Length::Px(width));
-			}
-		},
 		Kind::Col if crate::tray::is_tray(node) => crate::tray::fit(cx, node, m),
 		Kind::Col if crate::tape::is_tape(node) => crate::tape::fit(cx, node, m),
 		Kind::Col => {

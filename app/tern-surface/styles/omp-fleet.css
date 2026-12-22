@@ -454,27 +454,6 @@
 			opacity: 1;
 			transition-duration: 0s;
 		}
-		/* A report already has its own status and heading. The controls sit
-		   alongside that heading, not in a column beside the entire report. */
-		&:has(> .sf-card[data-role='omp.custom']) {
-			padding-left: 0;
-			&::after {
-				content: none;
-			}
-			> .sf-card {
-				flex: 1 1 0;
-				min-width: 0;
-			}
-			> [data-role='omp.fleet.receipt.acts'] {
-				position: absolute;
-				top: 0;
-				right: 0;
-			}
-			&:has(> [data-role='omp.fleet.receipt.acts']) > .sf-card > .sf-card-head {
-				min-height: 20px;
-				padding-right: calc(var(--receipt-actions, 0px) + 10px);
-			}
-		}
 	}
 }
 

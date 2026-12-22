@@ -2297,8 +2297,7 @@
 	}
 
 	/* ---------- the inline ask: omp's questions at the transcript's end, above the composer (omp's
-	   `omp.ask.card`), on the card surface so the open question stays raised even with a white
-	   accent. `ask` and how many are answered head it;
+	   `omp.ask.card`), a /btw note's accent-washed card. `ask` and how many are answered head it;
 	   the question being answered is open on the card's raised face, its controls the ask form's
 	   (omp-panels.css); every other question folds to one quiet line over its answer or a few option
 	   pills a click picks; Cancel and Submit sit under a hairline at its foot. While a composer draft
@@ -2310,8 +2309,8 @@
 		gap: 14px;
 		padding: 12px var(--ask-x) 0;
 		border-radius: 12px;
-		background: var(--bg-4);
-		box-shadow: inset 0 0 0 1px var(--l2);
+		background: var(--accent-tint);
+		box-shadow: inset 0 0 0 1px var(--accent-border);
 		animation: omp-arrive 0.28s var(--out) backwards;
 		> :is([data-role='omp.ask.card.body'], [data-role='omp.ask.skip']):last-child {
 			margin-bottom: 12px;
