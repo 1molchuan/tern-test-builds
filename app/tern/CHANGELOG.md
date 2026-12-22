@@ -107,6 +107,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Files pane: confirming a delete after the pane moved to another host deleted the files at those paths on the new host
+
 #### Linux
 
 - With `zenity`, a question naming a file with `&` or `<` in its name showed generic text instead of the question
