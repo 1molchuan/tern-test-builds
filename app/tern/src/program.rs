@@ -718,39 +718,31 @@ const fn is_windows_drive(word: &str) -> bool {
 
 /// Whether `word` reads as a path.
 fn is_path(word: &str) -> bool {
-	word.contains('/') || word.contains('\\') || word.starts_with('~') || is_windows_drive(word)
+	word.contains('/') || word.starts_with('~') || is_windows_drive(word)
 }
 
-/// The last component of path `word` (`~` for home, `/` or `\` for the root,
-/// `C:\` for a drive root).
+/// The last component of path `word` (`~` for home, `/` for the root, `C:\`
+/// for a drive root). Only a drive path splits at `\`: elsewhere it is text
+/// (`rg '\bfoo\b'`).
 fn last_component(word: &str) -> String {
-	let trimmed = word.trim_end_matches(['/', '\\']);
-	if trimmed.is_empty() {
-		return if word.contains('\\') {
-			String::from("\\")
+	if is_windows_drive(word) {
+		let trimmed = word.trim_end_matches(['/', '\\']);
+		return if trimmed.len() == 2 {
+			word.get(..3).unwrap_or(word).to_owned()
 		} else {
-			String::from("/")
+			base(trimmed).to_owned()
 		};
+	}
+	let trimmed = word.trim_end_matches('/');
+	if trimmed.is_empty() {
+		return String::from("/");
 	}
 	if trimmed == "~" {
 		return String::from("~");
 	}
-	if trimmed.len() == 2
-		&& trimmed.as_bytes()[0].is_ascii_alphabetic()
-		&& trimmed.as_bytes()[1] == b':'
-	{
-		return if word.len() > 2 {
-			format!("{trimmed}{}", &word[2..3])
-		} else {
-			trimmed.to_owned()
-		};
-	}
-	let name = base(trimmed);
-	if name.is_empty() {
-		trimmed.to_owned()
-	} else {
-		name.to_owned()
-	}
+	Path::new(trimmed)
+		.file_name()
+		.map_or_else(|| trimmed.to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
 /// A short clean name for pane `pane` (Tidy tab title).
@@ -780,11 +772,13 @@ fn tidy_text(text: &str, cwd: &Path) -> String {
 		return dir_name(cwd);
 	};
 	let program = base(first);
-	if !first.ends_with(['/', '\\']) && Program::named(&program.to_lowercase()) == Program::Shell {
-		return dir_name(cwd);
-	}
-	if words.len() == 1 && is_path(first) {
+	let shell = Program::named(&program.to_lowercase()) == Program::Shell;
+	// A Windows console starts out titled with its shell's path.
+	if words.len() == 1 && is_path(first) && !(shell && is_windows_drive(first)) {
 		return last_component(first);
+	}
+	if shell {
+		return dir_name(cwd);
 	}
 	match words.iter().skip(1).find(|w| !w.starts_with('-')) {
 		Some(arg) if is_path(arg) => format!("{program} {}", last_component(arg)),
@@ -918,6 +912,8 @@ mod tests {
 		assert_eq!(tidy_text(r"C:\Users\u\src\", cwd), "src");
 		assert_eq!(tidy_text(r"nvim C:\src\notes.md", cwd), "nvim notes.md");
 		assert_eq!(tidy_text(r"C:\Windows\System32\pwsh.exe", cwd), "work");
+		assert_eq!(tidy_text(r"rg '\bfoo\b' src", cwd), r"rg \bfoo\b", "a pattern, not a path");
+		assert_eq!(tidy_text("me@host:~/src/cmd", cwd), "cmd", "a directory, not a shell");
 		assert_eq!(ellipsize(&"x".repeat(40)).chars().count(), TIDY_MAX);
 	}
 
