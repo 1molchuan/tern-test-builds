@@ -130,6 +130,17 @@ pub const DEFAULT_PREFS_WIDTH: u16 = 440;
 /// The narrowest a program's settings sheet docks (px).
 pub const MIN_PREFS_WIDTH: u16 = 360;
 
+/// The Agent Inspector's default width (px; [`Settings::inspector_width`]).
+pub const DEFAULT_INSPECTOR_WIDTH: u16 = 300;
+
+/// The narrowest and widest Agent Inspector (px; the view also keeps the
+/// chat beside it at least [`MIN_INSPECTOR_CHAT`] wide, else folds it).
+pub const INSPECTOR_WIDTH_RANGE: (u16, u16) = (272, 520);
+
+/// The narrowest the omp chat beside the Agent Inspector gets (px): a
+/// narrower one folds the inspector away until the chat has room again.
+pub const MIN_INSPECTOR_CHAT: u16 = 460;
+
 /// Smallest and largest [`Settings::park_pile_size`] (times its own size).
 pub const PARK_PILE_SIZE_RANGE: (f32, f32) = (0.5, 2.0);
 
@@ -887,6 +898,12 @@ pub struct Settings {
 	/// feature out and omp shows them as before the tray, as counts over
 	/// the composer. Running sessions follow at once. On by default.
 	pub agents_tray:             bool = true,
+	/// The Agent Inspector: a column at the stage's right edge beside omp's
+	/// chat showing its subagents and their state (`view::inspector`),
+	/// while the focused pane is an omp chat with the tray and the window
+	/// has room (Settings › Appearance › Programs › Agent Inspector, the
+	/// palette's Show Agent Inspector). Off by default.
+	pub agent_inspector:         bool,
 	/// omp's composer stays open while its pane is not the one being typed
 	/// in; off (the default), it folds to one row.
 	pub keep_composer_open:      bool,
@@ -1045,6 +1062,10 @@ pub struct Settings {
 	/// its pane (px, at least [`MIN_PREFS_WIDTH`]; the pane also keeps it
 	/// within its own width).
 	pub prefs_width:             u16 = DEFAULT_PREFS_WIDTH,
+	/// How wide the Agent Inspector stands (px,
+	/// [`INSPECTOR_WIDTH_RANGE`]); kept while the window is too narrow to
+	/// show it that wide, so it comes back as it was.
+	pub inspector_width:         u16 = DEFAULT_INSPECTOR_WIDTH,
 	/// Where the parked panes' pile rests on the stage's bottom edge: its
 	/// center as a share of the stage's width (0.5, the middle), set by
 	/// sliding a card of the pile sideways (`view::park`).
@@ -1764,6 +1785,9 @@ impl Settings {
 		settings.padding_x = settings.padding_x.min(MAX_PADDING);
 		settings.padding_y = settings.padding_y.min(MAX_PADDING);
 		settings.prefs_width = settings.prefs_width.max(MIN_PREFS_WIDTH);
+		settings.inspector_width = settings
+			.inspector_width
+			.clamp(INSPECTOR_WIDTH_RANGE.0, INSPECTOR_WIDTH_RANGE.1);
 		settings.park_pile = if settings.park_pile.is_finite() {
 			settings.park_pile.clamp(0.0, 1.0)
 		} else {

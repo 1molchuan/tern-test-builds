@@ -143,6 +143,34 @@ above the front one; click one to bring it forward. While you type, a new one
 waits for a pause first. Turn it off under Settings › Agents › Notifications
 › Bring to the middle.
 
+## Agent Inspector
+
+In an omp chat, click the right sidebar button in the tab bar or run
+**Show Agent Inspector** in the palette. The inspector follows the focused
+chat. It needs **Agents tray** under Settings › Appearance › Programs.
+
+- Each row shows the agent's name, current activity, model and thinking
+  effort when available. A dot next to the timer marks a running agent.
+- Click the magnifying glass or press `/` in the inspector to search by
+  agent, assignment, model or recent tool activity. Filter by
+  status or use the sliders button to sort siblings by status, recent activity
+  or name. Searching also looks inside collapsed branches. Switching chats
+  keeps the sort order and restores each pane's search, filter and selection.
+- Select an agent to see its task, context usage and cost when reported by
+  omp. Click the history icon to inspect recent tools and their targets.
+  The message button addresses a draft to that agent. It
+  doesn't send it. The other controls depend on what the agent offers, such
+  as switching its model, stopping a turn or retrying a failed run.
+- Press ↑ or ↓ in search to inspect a result and Enter to open it. Escape
+  clears the search, then returns to the chat. The timeline button opens
+  Work Tape for the session. While the inspector is open the tray folds to
+  status dots unless a job is queued, running or failed. Its keyboard shortcut
+  still brings the cards back.
+- Drag the left edge to resize. Double-click the edge or press Home with
+  it focused to reset the width. The inspector folds when the chat needs
+  the room, then returns at your preferred width. Close it with × to leave
+  it off.
+
 ## Workplane
 
 **New Workplane** opens a Workplane in a tab of its own: a plane you pan and

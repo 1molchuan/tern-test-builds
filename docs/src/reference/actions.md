@@ -225,6 +225,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | Id | Palette label | Apple | PC | Notes |
 | --- | --- | --- | --- | --- |
 | `files` | Show/hide files | ⌃⌘E | Ctrl+Shift+E | |
+| `agent_inspector` | Show/hide Agent Inspector | | | |
 | `focus_files` | Focus Files | ⇧⌘E | Ctrl+0 | |
 | `reveal_active_file` | Files: Reveal active file | | | |
 | `reveal_cwd` | Files: Reveal directory | | | |
