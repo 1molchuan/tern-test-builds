@@ -1888,9 +1888,6 @@
 			.gb.gp .kg-row.gp-lift {
 				transform: none;
 			}
-			.gp-bar .gp-b.busy::before {
-				animation: gpFade 0.8s linear infinite alternate;
-			}
 		}
 	}
 	@keyframes gpRangeIn {
