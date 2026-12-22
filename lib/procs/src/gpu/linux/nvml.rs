@@ -40,8 +40,14 @@ impl Card {
 }
 
 impl Nvml {
-	/// Finds the cards bound to the PCI driver at `driver` in sysfs.
-	pub(super) fn new(driver: &Path) -> Self {
+	/// Finds the cards bound to the PCI driver at `driver` in sysfs. `params`
+	/// is the text of the driver's `/proc/driver/nvidia/params`.
+	pub(super) fn new(driver: &Path, params: &str) -> Self {
+		// Coarse-grained power control: a card stays powered for as long as any
+		// process has it open, as NVML would until it shuts down.
+		if params.lines().any(|line| line == "DynamicPowerManagement: 1") {
+			return Self { cards: Vec::new(), api: OnceCell::new() };
+		}
 		let cards = fs::read_dir(driver)
 			.into_iter()
 			.flatten()
@@ -198,17 +204,26 @@ mod tests {
 	#[test]
 	fn lists_only_pci_devices() {
 		let dir = driver(&[("0000:01:00.0", "active"), ("0000:41:00.0", "suspended")]);
-		let nvml = Nvml::new(dir.path());
+		let nvml = Nvml::new(dir.path(), "DynamicPowerManagement: 3\n");
 		let mut buses: Vec<_> = nvml.cards.iter().map(|c| c.bus.to_str().unwrap()).collect();
 		buses.sort_unstable();
 		assert_eq!(buses, ["0000:01:00.0", "0000:41:00.0"]);
-		assert!(Nvml::new(&dir.path().join("absent")).cards.is_empty());
+		assert!(Nvml::new(&dir.path().join("absent"), "").cards.is_empty());
+	}
+
+	#[test]
+	fn coarse_power_control_leaves_cards_alone() {
+		let dir = driver(&[("0000:01:00.0", "active")]);
+		let params = "EnableMSI: 1\nDynamicPowerManagement: 1\n";
+		let mut nvml = Nvml::new(dir.path(), params);
+		assert_eq!(nvml.readings().count(), 0);
+		assert!(nvml.api.get().is_none());
 	}
 
 	#[test]
 	fn sleeping_cards_never_load_the_driver() {
 		let dir = driver(&[("0000:01:00.0", "suspended"), ("0000:41:00.0", "suspending")]);
-		let mut nvml = Nvml::new(dir.path());
+		let mut nvml = Nvml::new(dir.path(), "");
 		assert_eq!(nvml.readings().collect::<Vec<_>>(), [None, None]);
 		assert!(nvml.api.get().is_none());
 	}
@@ -240,7 +255,7 @@ mod tests {
 
 		const BUS: &str = "0000:01:00.0";
 		let dir = driver(&[(BUS, "active")]);
-		let mut nvml = Nvml::new(dir.path());
+		let mut nvml = Nvml::new(dir.path(), "");
 		nvml.api = OnceCell::from(Some(Api {
 			handle,
 			utilization,

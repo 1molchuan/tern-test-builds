@@ -78,7 +78,10 @@ impl Gpu {
 		Self {
 			devices: Path::new("/dev/dri").exists() || Path::new("/dev/nvidiactl").exists(),
 			busy_files,
-			nvml: nvml::Nvml::new(Path::new("/sys/bus/pci/drivers/nvidia")),
+			nvml: nvml::Nvml::new(
+				Path::new("/sys/bus/pci/drivers/nvidia"),
+				&fs::read_to_string("/proc/driver/nvidia/params").unwrap_or_default(),
+			),
 			procs: HashMap::new(),
 			at: None,
 			tick: 0,
