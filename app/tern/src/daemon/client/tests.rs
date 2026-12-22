@@ -2133,6 +2133,26 @@ fn a_mirror_resized_there_and_back_without_focus_takes_the_daemons_screen() {
 	assert_eq!(syncs(drain(&sent)), none(), "the fresh mirror lost nothing");
 }
 
+/// The main screen rewraps instead of cutting rows: a shell's mirror, with
+/// the reader's place in its scrollback, stays.
+#[test]
+fn a_main_screen_resized_there_and_back_without_focus_keeps_its_mirror() {
+	let (client, sent, mut terms) = full_screen_panes(1);
+	client.shared.apply(Reply::Output {
+		pane:   1,
+		bytes:  Bytes::from_static(b"\x1b[?1049l"),
+		seq:    5,
+		credit: 0,
+	});
+	terms[0].pump();
+	assert!(!terms[0].screen().alt_screen());
+	client.focus(false);
+	terms[0].resize(20, 3);
+	terms[0].resize(20, 8);
+	client.focus(true);
+	assert_eq!(syncs(drain(&sent)), none());
+}
+
 /// A size the daemon did not have reaches the program, which repaints:
 /// its output is enough.
 #[test]

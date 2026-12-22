@@ -254,8 +254,9 @@ pub(super) struct PaneState {
 	/// The columns and rows the daemon has for it, as far as this window
 	/// knows: its last screen's, or the last this window told it.
 	pub(super) told:            Option<(u16, u16)>,
-	/// Its mirror took a size the daemon was not told, so cells the daemon
-	/// still has may be missing from it ([`PaneState::sized`]).
+	/// Its mirror fitted a full-screen program to a size the daemon was not
+	/// told, so cells the daemon still has may be missing from it
+	/// ([`PaneState::sized`]).
 	pub(super) strayed:         bool,
 	/// Whether this window reads its checkout and shows it itself, as it
 	/// last said ([`PaneLink::tell_checkout`]).
@@ -285,10 +286,10 @@ impl PaneState {
 			return self.strayed;
 		}
 		if sent {
+			// Told a new size, the program repaints for it.
 			self.told = Some((cols, rows));
+			self.strayed = false;
 		}
-		// Told a new size, the program repaints for it.
-		self.strayed = !sent;
 		false
 	}
 }
@@ -1659,6 +1660,17 @@ impl Link for PaneLink {
 
 	fn holds_input(&self) -> bool {
 		self.shared.session.lock().held.on
+	}
+
+	fn refitted(&mut self) {
+		self
+			.shared
+			.panes
+			.lock()
+			.map
+			.entry(self.pane)
+			.or_default()
+			.strayed = true;
 	}
 
 	fn resize(&mut self, cols: u16, rows: u16, width: u16, height: u16) {
