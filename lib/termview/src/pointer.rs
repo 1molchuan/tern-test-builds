@@ -136,13 +136,13 @@ const fn mouse_button(button: PointerButton) -> MouseButton {
 /// Press on the grid: focuses it; reports the press to a program tracking
 /// the mouse (unless shift is held), opens a URL on ⌘-click, else the
 /// primary button selects (double-click: word, triple: line, shift:
-/// extend), the secondary opens the context menu (on Windows, pastes or
-/// opens the context menu per [`Options::right_click`]; Shift, a selection,
-/// or a link always opens the menu), the middle button pastes the primary
-/// selection and the Back side button goes back ([`TermAction::Back`]). On
-/// surface content the secondary opens the context menu, the middle button
-/// pastes and Back goes back too (a node with its own `menu` actions stopped
-/// the press before it got here).
+/// extend), the secondary opens the context menu (on Windows, pastes when
+/// there is no selection or link or opens the context menu per
+/// [`Options::right_click`]; Shift always opens the menu), the middle button
+/// pastes the primary selection and the Back side button goes back
+/// ([`TermAction::Back`]). On surface content the secondary opens the context
+/// menu, the middle button pastes and Back goes back too (a node with its own
+/// `menu` actions stopped the press before it got here).
 pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	// A native field embedded in a surface owns its text and gestures.
 	let focus = doc.input().press_focus();

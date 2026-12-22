@@ -4375,7 +4375,7 @@ zh-Hant = "貼上最近一次在任意應用中選中的文字。"
 en = "Right-click"
 
 [prefs.pages.right_click_hint]
-en = "What a plain right-click in a terminal does. Shift+right-click, a selection, or a link always opens the menu."
+en = "What a plain right-click in a terminal does. Shift+right-click always opens the menu."
 
 [prefs.pages.paste]
 en = "Paste"

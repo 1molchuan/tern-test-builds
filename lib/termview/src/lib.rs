@@ -778,11 +778,13 @@ pub struct Options {
 /// What a plain right-click over cells does on Windows
 /// ([`Options::right_click`]).
 ///
-/// Shift+right-click, a selection, or a link always opens the context menu.
+/// Shift+right-click always opens the context menu.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RightClick {
-	/// Pastes from the system clipboard ([`TermAction::RequestPaste`]), even
-	/// while a program tracks the mouse.
+	/// Pastes from the system clipboard ([`TermAction::RequestPaste`]) when
+	/// there is no selection or link (even while a program tracks the mouse);
+	/// on a selection or link, falls through to mouse reporting or the context
+	/// menu.
 	#[default]
 	Paste,
 	/// Opens the context menu ([`TermAction::Menu`]), even while a program

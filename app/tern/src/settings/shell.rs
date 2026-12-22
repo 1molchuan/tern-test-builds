@@ -215,12 +215,13 @@ impl MiddlePaste {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RightClick {
-	/// Pastes from the clipboard (the default, matching Windows Terminal);
-	/// Shift+right-click, a selection, or a link still opens the context menu.
+	/// Pastes when there is no selection or link (the default, matching
+	/// Windows Terminal); on a selection or link, opens the context menu
+	/// unless a program tracks the mouse. Shift+right-click always opens the
+	/// context menu.
 	#[default]
 	Paste,
 	/// Opens the context menu.
-	#[serde(alias = "menu")]
 	ContextMenu,
 }
 

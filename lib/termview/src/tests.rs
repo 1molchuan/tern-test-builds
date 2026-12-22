@@ -1102,10 +1102,11 @@ fn windows_right_click_paste_mode_opens_menu_on_selection_or_url_without_pasting
 	doc.add_compiled(&SHEET);
 	doc.set_viewport(800.0, 600.0, 1.0);
 	let body = doc.body();
+	let sent = Arc::new(Mutex::new(Vec::new()));
 	let mut screen = stencil_term::Screen::new(80, 24);
 	screen.feed(b"hello https://example.com   ");
 	let inbox = stencil_term::Inbox::new();
-	let term = Rc::new(RefCell::new(Terminal::remote(screen, Silent, &inbox)));
+	let term = Rc::new(RefCell::new(Terminal::remote(screen, Recorder(sent.clone()), &inbox)));
 	let handle = GridHandle::mount(&mut doc, body, term.clone());
 	let root = handle.root();
 	doc.set_style(root, "width:800px;height:600px");
@@ -1133,9 +1134,10 @@ fn windows_right_click_paste_mode_opens_menu_on_selection_or_url_without_pasting
 	};
 	let blank = cell(2, 2);
 	let link = cell(0, 8);
-	let mut right_click = |at: Vec2| {
+	let mut right_click = |at: Vec2, shift: bool| {
 		let mut ev = Event::new(EventKind::PointerDown, root);
 		ev.button = PointerButton::Secondary;
+		ev.mods.shift = shift;
 		ev.x = at.x;
 		ev.y = at.y;
 		pointerdown(&mut doc, root, &mut ev);
@@ -1143,24 +1145,64 @@ fn windows_right_click_paste_mode_opens_menu_on_selection_or_url_without_pasting
 	};
 
 	// Empty cell with no selection pastes.
-	right_click(blank);
+	right_click(blank, false);
 	// Over a URL opens the menu carrying the URL, never pastes.
-	right_click(link);
+	right_click(link, false);
 	// With an active selection opens the menu with selected=true, never pastes.
 	term.borrow_mut().screen_mut().select_word_range((0, 1));
-	right_click(blank);
+	right_click(blank, false);
+	assert!(sent.lock().is_empty());
 
-	let recorded = actions.borrow();
-	assert_eq!(recorded.len(), 3);
-	assert_eq!(recorded[0], TermAction::RequestPaste);
-	let TermAction::Menu(on_link) = &recorded[1] else {
-		panic!("expected menu on URL, got {:?}", recorded[1]);
-	};
-	assert_eq!(on_link.link.as_deref(), Some("https://example.com"));
-	let TermAction::Menu(with_sel) = &recorded[2] else {
-		panic!("expected menu with selection, got {:?}", recorded[2]);
-	};
-	assert!(with_sel.selected);
+	{
+		let recorded = actions.borrow();
+		assert_eq!(recorded.len(), 3);
+		assert_eq!(recorded[0], TermAction::RequestPaste);
+		let TermAction::Menu(on_link) = &recorded[1] else {
+			panic!("expected menu on URL, got {:?}", recorded[1]);
+		};
+		assert_eq!(on_link.link.as_deref(), Some("https://example.com"));
+		let TermAction::Menu(with_sel) = &recorded[2] else {
+			panic!("expected menu with selection, got {:?}", recorded[2]);
+		};
+		assert!(with_sel.selected);
+	}
+
+	// Under ?1000h mouse tracking, Paste mode preserves pass-through on links
+	// and selections while Shift+right-click still opens the menu and blank
+	// cells without a selection still paste.
+	actions.borrow_mut().clear();
+	term.borrow_mut().screen_mut().clear_selection();
+	term.borrow_mut().screen_mut().feed(b"\x1b[?1000h");
+
+	sent.lock().clear();
+	right_click(link, false);
+	assert!(actions.borrow().is_empty(), "URL under ?1000h must not paste or open menu");
+	assert!(!sent.lock().is_empty(), "URL under ?1000h should forward mouse press");
+
+	sent.lock().clear();
+	term.borrow_mut().screen_mut().select_word_range((0, 1));
+	right_click(blank, false);
+	assert!(actions.borrow().is_empty(), "selection under ?1000h must not paste or open menu");
+	assert!(!sent.lock().is_empty(), "selection under ?1000h should forward mouse press");
+
+	sent.lock().clear();
+	right_click(blank, true);
+	assert!(sent.lock().is_empty(), "Shift+right-click must not send mouse press");
+	{
+		let recorded = actions.borrow();
+		assert_eq!(recorded.len(), 1);
+		let TermAction::Menu(shifted) = &recorded[0] else {
+			panic!("expected menu on Shift+right-click, got {:?}", recorded[0]);
+		};
+		assert!(shifted.selected);
+	}
+
+	actions.borrow_mut().clear();
+	sent.lock().clear();
+	term.borrow_mut().screen_mut().clear_selection();
+	right_click(blank, false);
+	assert!(sent.lock().is_empty(), "blank cell paste under ?1000h must not send mouse press");
+	assert_eq!(&*actions.borrow(), &[TermAction::RequestPaste]);
 }
 
 /// What a test policy holds back from its program.
