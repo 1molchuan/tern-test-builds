@@ -51,6 +51,7 @@ versions (`src/changelog.rs`).
 - Programs using the Go SDK now receive Ctrl, Alt and Shift key sequences sent as modifyOtherKeys sequences
 - Go SDK programs no longer miss Shift+Enter, Ctrl+Enter and other modified keys inside tmux with `extended-keys` set to `always`
 - Images sent through shared memory no longer come out blank on macOS, as they did in mdfried
+- `eza` listings with short options that take a value, such as `eza -l -s=age` or `-s=size`, keep their columns and sort order instead of showing wrong dates or plain output
 
 ## 1.0.2
 
