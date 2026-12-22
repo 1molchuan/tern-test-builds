@@ -660,10 +660,10 @@ fn entry_key(app: &Tern, action: Action, group: &str, label: &str) -> u64 {
 		Action::Git(n) => {
 			stamp(&("git", group, label, p.git.borrow().hits.get(n).map(|h| &h.item.action)))
 		},
-		Action::SavedHost(_)
-		| Action::PluginCommand(_)
-		| Action::PluginBlock(_)
-		| Action::Scoped(_) => stamp(&(std::mem::discriminant(&action), group, label)),
+		Action::SavedHost(n) => stamp(&("saved host", &app.hosts.saved[n].spec)),
+		Action::PluginCommand(_) | Action::PluginBlock(_) | Action::Scoped(_) => {
+			stamp(&(std::mem::discriminant(&action), group, label))
+		},
 		#[cfg(desktop)]
 		Action::AgentBlock(_) => stamp(&(std::mem::discriminant(&action), group, label)),
 		_ => stamp(&action),
@@ -699,6 +699,7 @@ fn display_group(group: &str) -> Cow<'_, str> {
 	use super::git::palette::Group;
 	match group {
 		"Sessions" => stencil_i18n::tr!("core.palette.sessions"),
+		"Saved, not connected" => stencil_i18n::tr!("prefs.hosts.saved_not_connected"),
 		"Create" => stencil_i18n::tr!("core.palette_group.create"),
 		"Add" => stencil_i18n::tr!("core.palette_group.add"),
 		"Open" => stencil_i18n::tr!("core.palette_group.open"),
@@ -1547,8 +1548,8 @@ fn word_marks(query: &str, label: &str) -> Vec<usize> {
 }
 
 /// Every host for the Hosts scope's pick (remote ones only to disconnect,
-/// those running an older Tern to update, the saved ones not connected to
-/// forget), the current one checked; switching also offers Add remote host….
+/// those running an older Tern to update, or disconnected saved hosts to
+/// connect or forget). Switching checks the current host and offers to add one.
 fn host_items(app: &Tern) -> Vec<Item> {
 	let pick = app.hosts.pick;
 	let s = &app.session;
@@ -1581,18 +1582,30 @@ fn host_items(app: &Tern) -> Vec<Item> {
 			danger: pick == super::hosts::Pick::Disconnect,
 		})
 		.collect();
-	if pick == super::hosts::Pick::Forget {
+	if app.palette.scope == Scope::Hosts
+		&& matches!(pick, super::hosts::Pick::Switch | super::hosts::Pick::Forget)
+	{
+		let forget = pick == super::hosts::Pick::Forget;
+		let group = if forget {
+			pick.group()
+		} else {
+			"Saved, not connected"
+		};
 		out.extend(app.hosts.saved.iter().enumerate().map(|(n, h)| Item {
 			action: Action::SavedHost(n),
-			group:  pick.group().into(),
+			group:  group.into(),
 			icon:   Icon::Server.any(),
 			label:  h.name.clone().unwrap_or_else(|| h.spec.name()),
-			sub:    stencil_i18n::tr!(
-				"core.palette.value1_saved_not_connected",
-				value1 = stencil_i18n::Arg::display(&h.spec)
-			),
+			sub:    if forget {
+				stencil_i18n::tr!(
+					"core.palette.value1_saved_not_connected",
+					value1 = stencil_i18n::Arg::display(&h.spec)
+				)
+			} else {
+				h.spec.to_string()
+			},
 			keys:   Vec::new(),
-			danger: true,
+			danger: forget,
 		}));
 	}
 	if pick == super::hosts::Pick::Switch {

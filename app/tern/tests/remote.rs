@@ -1718,3 +1718,67 @@ fn a_host_halfs_widget_shows_in_a_remote_windows_bar_and_follows_the_host() {
 	let view = tern::plugins::widget(&app, "kata", "held", None).expect("a view");
 	assert_eq!(view.tone.as_deref(), Some("accent"));
 }
+
+#[test]
+fn switch_host_uses_the_keyboard_for_saved_and_attached_hosts() {
+	use stencil_ui::{InputEvent, Key, Modifiers};
+	use tern::view::commands::Command as Action;
+
+	const FIXTURE: &str = "TERN_TEST_SWITCH_HOST_FIXTURE";
+	let Some(root) = std::env::var_os(FIXTURE).map(PathBuf::from) else {
+		// Keep the real hosts file private to the child process.
+		let root = tempfile::tempdir().expect("a private config directory");
+		std::fs::write(
+			root.path().join("hosts"),
+			"me@devbox\n127.0.0.1:1\tBuild runner\n127.0.0.1:2\tStaging runner\n",
+		)
+		.expect("a hosts file");
+		let output = Command::new(std::env::current_exe().expect("the test binary"))
+			.args(["--exact", "remote::switch_host_uses_the_keyboard_for_saved_and_attached_hosts"])
+			.env(FIXTURE, root.path())
+			.env(tern::settings::CONFIG_DIR_ENV, root.path())
+			.output()
+			.expect("run in a private profile");
+		assert!(
+			output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+			"{}\n{}",
+			String::from_utf8_lossy(&output.stdout),
+			String::from_utf8_lossy(&output.stderr)
+		);
+		return;
+	};
+
+	let settings = Settings { reconnect_hosts: false, ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, root, false));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let local = app.session.space;
+	let devbox = app
+		.session
+		.stage_host("me@devbox")
+		.expect("an attached host");
+	let work = app.session.new_space_on(devbox, Some(String::from("Work")));
+	app.session.switch_space(local);
+
+	let choose = |app: &mut Tern, name: &str| {
+		let now = app.ui.now;
+		Action::SwitchHost.run(app);
+		app.ui.handle_input(InputEvent::Text(name.into()));
+		stencil_window::update(app, now);
+		app.ui.handle_input(InputEvent::KeyDown {
+			key:      Key::Enter,
+			mods:     Modifiers::default(),
+			repeat:   false,
+			physical: Default::default(),
+		});
+		stencil_window::update(app, now);
+	};
+	choose(&mut app, "devbox");
+	assert_eq!(app.session.space, work, "attached hosts still switch sessions");
+
+	app.session.switch_space(local);
+	choose(&mut app, "build runner");
+	let added = |address| app.session.hosts().iter().any(|h| h.address() == address);
+	assert!(added("127.0.0.1:1"), "Enter connects the matching saved host");
+	assert!(!added("127.0.0.1:2"), "unselected hosts stay disconnected");
+	assert!(!app.session.settings.reconnect_hosts);
+}
