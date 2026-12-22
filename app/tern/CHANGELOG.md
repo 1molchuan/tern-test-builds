@@ -117,6 +117,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - omp's `/login` and `/model` pickers show Neuralwatt's logo
+- Git blocks kept a branch's old upstream after you set or removed it in a terminal, until a commit or another branch moved
 
 ## 1.0.2
 
