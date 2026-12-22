@@ -19,6 +19,9 @@ versions (`src/changelog.rs`).
 - The rendered Markdown view left change marks, the caret and the selection where they were when an image loading above them moved the text
 - In Polish, open pull requests and issues in GitHub blocks were labeled “Otwórz” (the command) instead of “Otwarty”
 #### Tabs
+- Programs that show large text (kitty's text sizing) could freeze Tern when they wrote over it
+- Colors that a program or theme script set were missing from **Record pane** clips, and when a phone or another computer opened the pane
+- Copy, Select All and Use Selection for Find did nothing in the right-click menu of a Files block's preview
 
 - Moving a tab into the empty session you were in left the window blank until you clicked the tab
 #### Tabs
