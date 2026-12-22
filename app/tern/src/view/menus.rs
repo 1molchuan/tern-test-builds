@@ -2068,9 +2068,23 @@ fn open_rename(
 		}
 		true
 	});
-	let rect = app.ui.rect(origin).raw();
-	place_at(&mut app.ui, pop, rect.x, rect.y + rect.h + 6.0);
-	super::dock::seat(app, pop, Some(origin), rect.x, rect.y);
+	let rect = app.ui.rect(origin);
+	let raw = rect.raw();
+	if origin == app.ui.body() || raw.is_empty() {
+		place_at(&mut app.ui, pop, 8.0, 56.0);
+	} else {
+		app.ui.set_layer_anchor_sizing(
+			pop,
+			Some(AnchorPlacement {
+				anchor: Anchor::Rect(rect),
+				prefer: Side::Below,
+				gap:    6.0,
+				margin: 8.0,
+			}),
+			AnchorSizing::Fixed(Overflow::Flip),
+		);
+	}
+	super::dock::seat(app, pop, Some(origin), raw.x, raw.y);
 	app.menus.rename = Some(pop);
 	app.ui.show_top_layer(
 		pop,
@@ -2114,6 +2128,8 @@ fn rename_commit(app: &mut Tern, pop: NodeId, name: &str) {
 					&stencil_i18n::tr!("core.menus.could_not_save_the_host_s_name"),
 					&error.to_string(),
 				);
+			} else {
+				super::prefs::refresh(app);
 			}
 		},
 	}
@@ -2128,6 +2144,9 @@ fn rename_cancel(app: &mut Tern, pop: NodeId) {
 	let restore = app.menus.opener.take();
 	close(app);
 	app.render();
+	let restore = restore
+		.filter(|&n| app.ui.contains(n))
+		.or_else(|| super::prefs::is_open(app).then(|| super::prefs::root(app)));
 	super::stage::return_focus(app, restore);
 }
 

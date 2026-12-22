@@ -457,9 +457,10 @@ fn offer_button(doc: &mut Document, button: NodeId, row: &OfferRow) {
 					&& let Some((spec, name)) = forget.clone()
 				{
 					ev.prevent();
+					let anchor = ev.current;
 					crate::view::defer(doc, move |app| {
 						touch::haptic(app, Haptic::Medium);
-						saved_menu(app, spec.clone(), name.clone());
+						saved_menu(app, anchor, spec.clone(), name.clone());
 					});
 				}
 			}}>
@@ -478,19 +479,22 @@ fn offer_button(doc: &mut Document, button: NodeId, row: &OfferRow) {
 /// Mounts `row`'s swipe-left Forget under `wrap`, over its `button`.
 #[cfg(native)]
 fn offer_acts(doc: &mut Document, wrap: NodeId, button: NodeId, row: &OfferRow) {
-	let Some((spec, name)) = row.forget.clone() else {
+	let Some((spec, _)) = row.forget.clone() else {
 		return;
 	};
 	let acts = vec![Act::new(tr!("phone.hosts.forget"), "close", move |app| {
-		super::prefs::host::confirm_forget_saved(app, spec.clone(), name.clone());
+		let name = crate::daemon::remote::saved_name(&spec).unwrap_or_else(|| spec.name());
+		super::prefs::host::confirm_forget_saved(app, spec.clone(), name);
 	})];
 	phone_swipe::actions(doc, wrap, button, acts);
 }
 
-/// Saved host `spec`'s long-press menu, shown as `name`: Connect, Forget.
+/// Saved host `spec`'s long-press menu, shown as `name`: Connect, Rename…,
+/// Forget….
 #[cfg(native)]
-fn saved_menu(app: &mut Tern, spec: crate::daemon::remote::HostSpec, name: String) {
-	let sheet = Spec::new(name.clone())
+fn saved_menu(app: &mut Tern, anchor: NodeId, spec: crate::daemon::remote::HostSpec, name: String) {
+	let title = crate::daemon::remote::saved_name(&spec).unwrap_or(name);
+	let sheet = Spec::new(title)
 		.at(phone_sheet::Detent::Medium)
 		.class("hp-menu");
 	phone_sheet::open(app, sheet, move |app, parts| {
@@ -516,17 +520,30 @@ fn saved_menu(app: &mut Tern, spec: crate::daemon::remote::HostSpec, name: Strin
 				});
 			})
 			.mount(ui, group);
-		let spec = spec.clone();
+		let spec_rename = spec.clone();
+		Row::new(tr!("phone.actions.rename"))
+			.icon(Icon::Pen)
+			.key("rename")
+			.on_click(move |doc| {
+				let spec = spec_rename.clone();
+				crate::view::defer(doc, move |app| {
+					let current =
+						crate::daemon::remote::saved_name(&spec).unwrap_or_else(|| spec.name());
+					phone_sheet::close(app);
+					super::menus::rename_saved_host(app, anchor, spec, &current);
+				});
+			})
+			.mount(ui, group);
 		Row::new(tr!("phone.hosts.forget_2"))
 			.icon(Icon::Trash)
 			.destructive()
 			.key("forget")
 			.on_click(move |doc| {
 				let spec = spec.clone();
-				let name = name.clone();
 				crate::view::defer(doc, move |app| {
+					let name = crate::daemon::remote::saved_name(&spec).unwrap_or_else(|| spec.name());
 					phone_sheet::close(app);
-					super::prefs::host::confirm_forget_saved(app, spec.clone(), name.clone());
+					super::prefs::host::confirm_forget_saved(app, spec, name);
 				});
 			})
 			.mount(ui, group);
@@ -562,9 +579,10 @@ fn host_row(doc: &mut Document, wrap: NodeId, item: &Item) {
 			on:pointerdown={move |doc, ev| {
 				if ev.button == PointerButton::Secondary {
 					ev.prevent();
+					let anchor = ev.current;
 					crate::view::defer(doc, move |app| {
 						touch::haptic(app, Haptic::Medium);
-						menu(app, id);
+						menu(app, anchor, id);
 					});
 				}
 			}}>
@@ -663,9 +681,11 @@ fn forget(app: &mut Tern, id: HostId) {
 }
 
 /// Host `id`'s long-press menu: Open, Windows… (which of its windows the
-/// phone shows), Update, Move up / down (where it can go), Disconnect,
-/// Forget.
-fn menu(app: &mut Tern, id: HostId) {
+/// phone shows), Rename…, Update, Move up / down (where it can go),
+/// Disconnect, Forget.
+fn menu(app: &mut Tern, anchor: NodeId, id: HostId) {
+	#[cfg(wasm)]
+	let _ = anchor;
 	let Some(host) = app.session.host(id) else {
 		return;
 	};
@@ -706,6 +726,23 @@ fn menu(app: &mut Tern, id: HostId) {
 							phone_sheet::close(app);
 							super::picker::open_host_windows(app, id);
 						})
+					})
+					.mount(ui, group);
+			}
+			#[cfg(native)]
+			if remote {
+				Row::new(tr!("phone.actions.rename"))
+					.icon(Icon::Pen)
+					.key("rename")
+					.on_click(move |doc| {
+						crate::view::defer(doc, move |app| {
+							let Some(current) = app.session.host(id).map(|h| h.name.clone()) else {
+								phone_sheet::close(app);
+								return;
+							};
+							phone_sheet::close(app);
+							super::menus::rename_host(app, anchor, id, &current);
+						});
 					})
 					.mount(ui, group);
 			}

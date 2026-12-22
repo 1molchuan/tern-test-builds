@@ -69,6 +69,23 @@
 				height: 14px;
 			}
 		}
+		.tn-hr-acts {
+			flex: none;
+			display: flex;
+			align-items: center;
+			gap: 4px;
+		}
+		.tn-hr-rename {
+			flex: none;
+			width: var(--tp-ctl, 44px);
+			height: var(--tp-ctl, 44px);
+			border-radius: var(--ctl-r-touch);
+			color: var(--t2);
+			.ico {
+				width: 17px;
+				height: 17px;
+			}
+		}
 		.tn-hr-verify,
 		.tn-hr-act {
 			flex: none;

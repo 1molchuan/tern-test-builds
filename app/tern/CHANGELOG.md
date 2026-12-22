@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### iOS & Android
+
+- Rename connected or saved remote hosts from the Hosts list or Settings › Computers and hosts without reconnecting or resetting host keys
+
 ## 1.0.2
 
 ### Breaking Changes
