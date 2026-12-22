@@ -140,8 +140,11 @@ In the built-in `git` and `file` blocks, Tern's keys come first. A command's
 default key there needs `cmd` on Apple keyboards and `ctrl` on PC keyboards, so
 list one of each: `keys = { "cmd+alt+shift+z", "ctrl+alt+shift+z" }`. The other
 keyboard's is left out, with a warning, and so is a key that Tern binds or that
-edits text there. A user can still record any key for the command in Settings ›
-Keyboard.
+edits text there. A key the block handles itself, such as `cmd+alt+0`
+(`ctrl+alt+0`) for a paragraph in rendered Markdown, runs the block's own
+command. A user can still record any key for the command in Settings › Keyboard,
+and that one comes before the block's own. A single character is still typed in
+a file's editor, so there it runs nothing.
 
 Choose chords the defaults leave free: the hello fixture uses
 `ctrl+alt+shift+h`. The binds are rebuilt on every reload and whenever a

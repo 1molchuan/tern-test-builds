@@ -932,6 +932,83 @@ fn plugin_commands_scoped_to_files_apply_in_the_editor_but_not_its_fields() {
 }
 
 #[test]
+fn plugin_keys_leave_a_files_typing_and_its_editors_own_keys_alone() {
+	use std::cell::Cell;
+
+	use stencil_ui::{EventKind, InputEvent, Key, Modifiers};
+
+	use crate::view::keys;
+
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, block) = window_on(&hub(), dir.path());
+	until(&mut app, "loaded document", |app| {
+		app.files
+			.doc_of_block(block)
+			.is_some_and(|doc| doc.load == Load::Ready)
+	});
+	app.session.set_file_mode(block, Mode::Source);
+	let plugin = tempfile::tempdir().unwrap();
+	crate::plugins::load_entry(
+		&mut app,
+		plugin.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		tern.command({id = "mark", title = "Mark", block = "file",
+			keys = {"cmd+alt+shift+z", "ctrl+alt+shift+z"},
+			run = function(cx) cx:toast("info", "marked") end})
+	"#,
+	);
+	app.session
+		.settings
+		.keybinds
+		.insert("j".into(), crate::settings::Binding::One("plugin.probe.mark".into()));
+	keys::apply(&mut app);
+	// Whether the key was taken from the host's text input, and whether the
+	// command ran by now.
+	let press = |app: &mut Tern, key: char, mods: Modifiers| {
+		app.render();
+		crate::view::stage::focus_grid(app);
+		keys::publish(app);
+		let taken = app.ui.handle_input(InputEvent::KeyDown {
+			key: Key::Char(key),
+			mods,
+			repeat: false,
+			physical: Default::default(),
+		});
+		app.drain_deferred();
+		app.render();
+		let ui = &app.ui;
+		let ran = ui
+			.children(ui.body())
+			.iter()
+			.any(|&node| ui.has_class(node, "toast") && ui.text_content(node) == "marked");
+		(taken, ran)
+	};
+	assert_eq!(
+		press(&mut app, 'j', Modifiers::default()),
+		(false, false),
+		"a recorded character is typed"
+	);
+
+	// A default key runs unless the block ran a key of its own on it; Vim's
+	// Normal mode, which takes every key, has none on this one.
+	let free = Modifiers { primary: true, alt: true, shift: true, ..Modifiers::default() };
+	toggle_vim_mode(&mut app);
+	let own = Rc::new(Cell::new(true));
+	let root = app.stage.pane_root(block).unwrap();
+	let owns = Rc::clone(&own);
+	app.ui.on(root, EventKind::KeyDown, move |_, ev| {
+		if owns.get() {
+			ev.prevent();
+		}
+	});
+	assert!(!press(&mut app, 'z', free).1, "the block's own key");
+	own.set(false);
+	assert_eq!(press(&mut app, 'z', free), (true, true));
+}
+
+#[test]
 fn language_server_follows_the_focused_source_not_its_neighbours() {
 	use lsp::{Status, focused_server};
 	use stencil_lsp::ServerStatus;

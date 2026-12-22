@@ -1009,6 +1009,8 @@ pub struct Keymap {
 	prefixes: HashSet<Vec<Shortcut>>,
 	/// The chords the user gave plugin commands of a built-in block.
 	recorded: Vec<(Shortcut, Action)>,
+	/// The plugin commands of a built-in block ([`native_scope`]), by name.
+	native:   HashSet<String>,
 }
 
 impl Keymap {
@@ -1040,6 +1042,12 @@ impl Keymap {
 	) -> (Self, Vec<String>) {
 		let mut errors = Vec::new();
 		let mut map = Self::preset(keyboard, settings, &mut errors);
+		map.native = plugin
+			.scopes
+			.iter()
+			.filter(|(_, block)| native_scope(block))
+			.map(|(name, _)| name.clone())
+			.collect();
 		if !plugin.binds.is_empty() {
 			map.over(plugin_layer(keyboard, &map, plugin), Under::Dropped);
 			if !plugin.scopes.is_empty() {
@@ -1054,13 +1062,7 @@ impl Keymap {
 					Some((<&[Shortcut; 1]>::try_from(&**keys).ok()?, actions))
 				})
 				.flat_map(|([chord], actions)| actions.iter().map(move |a| (chord, a)))
-				.filter(|(_, action)| match action {
-					Action::Plugin(name) => plugin
-						.scopes
-						.get(name.as_ref())
-						.is_some_and(|s| native_scope(s)),
-					_ => false,
-				})
+				.filter(|(_, action)| map.native_action(action))
 				.map(|(chord, action)| (chord.clone(), action.clone()))
 				.collect();
 			let (scoped, plain): (Layer, Layer) = user.into_iter().partition(|(keys, actions)| {
@@ -1082,6 +1084,11 @@ impl Keymap {
 	/// block.
 	pub const fn has_recorded(&self) -> bool {
 		!self.recorded.is_empty()
+	}
+
+	/// Whether `action` is a plugin's command of a built-in block.
+	pub fn native_action(&self, action: &Action) -> bool {
+		matches!(action, Action::Plugin(name) if self.native.contains(name.as_ref()))
 	}
 
 	/// Whether the user gave `chord` to `action`, a plugin's command of a
@@ -1504,7 +1511,9 @@ fn scoped_layer(keyboard: Keyboard, map: &Keymap, plugin: &PluginKeys) -> Layer 
 		}
 		if native_scope(scope) {
 			// The pane's own single keys and typing never reach the keymap,
-			// so a default without ⌘ (Ctrl on PCs) could take them.
+			// so a default without ⌘ (Ctrl on PCs) could take them. Its own
+			// ⌘ keys outside the keymap (rendered Markdown's ⌘⌥0) come first
+			// while the key is dispatched (`keys::KeyContext::yields`).
 			if !keys.iter().all(|chord| chord.mods.primary) {
 				tracing::warn!(
 					keys = spelled,

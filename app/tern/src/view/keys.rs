@@ -382,7 +382,26 @@ fn advance_in(
 	{
 		return (None, Sequence::default());
 	}
-	first(keymap, press, here)
+	// A character the user gave a plugin's command of a built-in block is
+	// still typed where text is edited (a file's editor).
+	let typing = types(press)
+		&& doc
+			.focused()
+			.and_then(|n| doc.edit_context(n))
+			.is_some_and(|context| !context.read_only);
+	first(keymap, press, |action| here(action) && !(typing && keymap.native_action(action)))
+}
+
+/// Whether `press` types or edits text where text is edited: a character,
+/// Space, a dead key, or a plain ↵, ⇥, ⌫ or ⌦, without ⌃, ⌥ or ⌘.
+fn types(press: &KeyPress) -> bool {
+	let mods = press.mods;
+	!(mods.primary || mods.secondary || mods.alt)
+		&& match press.key {
+			Key::Char(_) | Key::Space => true,
+			Key::Enter | Key::Tab | Key::Backspace | Key::Delete => !mods.shift,
+			_ => press.physical.us().is_some(),
+		}
 }
 
 /// Whether an audio or video file view has focus: its media keys (Space,
@@ -1026,6 +1045,16 @@ impl KeyContext {
 		advance_in(doc, &self.keymap, press, here, option, self.keyboard, self.media).0
 	}
 
+	/// Whether `press`, which resolved to `resolved`, runs a plugin command of
+	/// a built-in block by its default key: the block's own keys come first,
+	/// also those the keymap does not know (rendered Markdown's ⌘⌥0). A key
+	/// the user gave the command comes before them ([`recorded_event`]).
+	fn yields(&self, press: &KeyPress, resolved: Option<&Resolved>) -> bool {
+		matches!(resolved, Some(Resolved::Run(action))
+			if self.keymap.native_action(action)
+				&& !chords(press).any(|chord| self.keymap.recorded(&chord, action)))
+	}
+
 	/// Whether `press` is the transcript's copy ([`super::transcript::takes`]).
 	fn copies(&self, press: &KeyPress) -> bool {
 		let m = press.mods;
@@ -1246,9 +1275,17 @@ pub fn closes_popover(app: &Tern, press: &KeyPress) -> bool {
 }
 
 /// Whether a focused code, hex or Markdown view hands `press` to the app
-/// (`CodePolicy::keeps`): Tern's actions and every key of a sequence.
-pub(super) fn kept_in_file(doc: &Document, _: NodeId, press: &KeyPress) -> bool {
-	KeyContext::current(doc).is_some_and(|ctx| is_kept(ctx.resolve(doc, press)))
+/// (`CodePolicy::keeps`): Tern's actions and every key of a sequence. A
+/// plugin's default key ([`KeyContext::yields`]) reaches the app only when the
+/// view has nothing of its own on it, as it does past Vim's catch-all.
+pub(super) fn kept_in_file(doc: &Document, root: NodeId, press: &KeyPress) -> bool {
+	KeyContext::current(doc).is_some_and(|ctx| {
+		let resolved = ctx.resolve(doc, press);
+		if ctx.yields(press, resolved.as_ref()) {
+			return stencil_code::vim::swallows(doc, root, press);
+		}
+		is_kept(resolved)
+	})
 }
 
 /// The code or hex view chord `press` runs where focus is
@@ -1512,6 +1549,13 @@ fn keydown_event(doc: &mut Document, ev: &mut Event) {
 		super::defer(doc, |app| {
 			let _ = dismiss_chrome(app);
 		});
+		return;
+	}
+	// The focused view ran its own key, which a plugin's default gives way to.
+	if ev.is_prevented()
+		&& KeyContext::current(doc)
+			.is_some_and(|ctx| ctx.yields(&press, ctx.resolve(doc, &press).as_ref()))
+	{
 		return;
 	}
 	if claims(doc, &press) {
