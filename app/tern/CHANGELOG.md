@@ -55,6 +55,9 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Tapping Other in an omp question put the keyboard away instead of letting you type your answer
+#### iOS & Android
+
+- Scrolling a pane is much smoother on phones and tablets with slower graphics, above all with anti-aliasing off
 
 ## 1.0.2
 
