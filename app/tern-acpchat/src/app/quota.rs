@@ -5,7 +5,7 @@ use stencil_acp::{
 	ext::{LimitStatus, QuotaStatus},
 };
 
-use super::App;
+use super::{App, requests::Pending};
 use crate::{
 	agy,
 	quota::{Meter, Snapshot},
@@ -13,6 +13,16 @@ use crate::{
 };
 
 impl App {
+	/// Drops the limits of an account the agent is no longer signed in to,
+	/// and the readings of it still on their way.
+	pub(super) fn drop_quota(&mut self) {
+		self.transcript.session.limits = Limits::default();
+		self.forget(|p| matches!(p, Pending::QuotaStatus));
+		self.agent.quota.limits = None;
+		self.agent.quota.snapshot = None;
+		self.agent.quota.agy.discard();
+	}
+
 	pub(super) fn read_quota(&mut self, status: &QuotaStatus) {
 		self.agent.quota.limits = Some(Limits::from_quota(status));
 		let agent = &self.launch.agent;

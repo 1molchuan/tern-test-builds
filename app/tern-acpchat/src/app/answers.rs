@@ -5,7 +5,7 @@ use serde_json::Value;
 use stencil_acp::{
 	ProtocolVersion, RpcError, acp,
 	catalog::Source,
-	ext::{self, SteerOutcome, legacy},
+	ext::{self, AuthKind, SteerOutcome, legacy},
 };
 
 use super::{
@@ -240,6 +240,9 @@ impl App {
 			},
 			Pending::Close => {},
 			Pending::Logout => {
+				// Not every agent reports the change (`_auth/status_update`).
+				self.drop_quota();
+				self.sign_in.account.take_if(|a| a.kind != AuthKind::None);
 				self.transcript.notice(
 					Tone::Success,
 					stencil_i18n::tr!("app_answers.signed_out_of", agent = self.name()),

@@ -1626,6 +1626,42 @@ fn quota_switch_discards_the_pending_answer_and_never_renames_a_reading() {
 }
 
 #[test]
+fn signing_out_drops_the_accounts_limits_without_an_auth_push() {
+	let mut chat = Chat::opened(json!({"protocolVersion":1,"agentCapabilities":{"quota":{}}}));
+	let auth = |status: Value| Event::AuthStatus(serde_json::from_value(status).unwrap());
+	let account = json!({"kind":"account","label":"Plan","account":{"email":"sun@example.org"}});
+	chat.app.event(&mut chat.ui, auth(account));
+	let pushed = QuotaStatus::parse(&quota_snapshot(10, 20)).unwrap();
+	chat.app.event(&mut chat.ui, Event::QuotaStatus(pushed));
+	assert!(chat.app.agent.quota.snapshot.is_some());
+
+	let sign_out = |chat: &mut Chat| {
+		let request = Request {
+			what:   Pending::Logout,
+			method: acp::AGENT_METHOD_NAMES.logout,
+			params: Value::Null,
+		};
+		chat.app.answer(&mut chat.ui, request, Ok(json!({})));
+	};
+	sign_out(&mut chat);
+	assert!(chat.app.agent.quota.snapshot.is_none());
+	assert!(chat.limit_facts().is_empty());
+	assert!(chat.app.sign_in.account.is_none(), "the next reading is not this account's");
+	assert!(
+		!chat
+			.app
+			.requests
+			.in_flight(|p| matches!(p, Pending::QuotaStatus))
+	);
+
+	// What an agent that does report it says stays.
+	let out = json!({"kind":"none","label":"Not logged in"});
+	chat.app.event(&mut chat.ui, auth(out));
+	sign_out(&mut chat);
+	assert!(chat.app.sign_in.account.is_some());
+}
+
+#[test]
 fn an_agent_without_quota_cannot_publish_unsolicited_limits() {
 	let mut chat = Chat::opened(json!({"protocolVersion":1}));
 	chat.app.event(

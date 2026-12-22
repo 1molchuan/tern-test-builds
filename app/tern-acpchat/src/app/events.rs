@@ -208,11 +208,7 @@ impl App {
 					.as_ref()
 					.is_some_and(|old| *old != status)
 				{
-					self.transcript.session.limits = transcript::Limits::default();
-					self.forget(|p| matches!(p, Pending::QuotaStatus));
-					self.agent.quota.limits = None;
-					self.agent.quota.snapshot = None;
-					self.agent.quota.agy.discard();
+					self.drop_quota();
 				}
 				self.sign_in.account = Some(status);
 			},
