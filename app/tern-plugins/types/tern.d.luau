@@ -385,11 +385,14 @@ export type I18nApi = {
 	host_t: (domain: string, key: string, args: I18nArgs?) -> string?,
 }
 
--- WindowCx returns several different Awaitable<T>s. Default the context through
--- an alias so Luau doesn't expand those types inside the recursive `next` signature.
+-- Awaitable's body must not name WindowCx: its members return Awaitables of other
+-- types, and Luau's new solver rejects the whole file for such a cycle. So the
+-- context is the parameter `C`, whose default needs this alias because the old
+-- solver resolves defaults before WindowCx is declared.
 type AwaitableContext = WindowCx
 
 --- An async result; plugins register `next`, Carly's lua calls use `await`.
+--- Write `Awaitable<T>`: `C`, the context `next` callbacks get, defaults to `WindowCx`.
 export type Awaitable<T, C = AwaitableContext> = {
 	--- Operation kind for diagnostics.
 	kind: string,
