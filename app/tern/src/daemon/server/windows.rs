@@ -692,12 +692,18 @@ impl Daemon {
 	}
 
 	/// Client `from`'s window closed for good, not as the app quit: it no
-	/// longer shows its key, and unless another window does (a mirror: a
-	/// browser tab, another machine), that key's programs end and its
-	/// structure goes, so no launch reopens it. Mirrors closing at once
-	/// each stop showing it, so the last close ends it. Scripts close no
-	/// windows, and a window showing every window ends none: it is no
-	/// window of its key.
+	/// longer shows its key, and that key's programs end and its structure
+	/// goes, so no launch reopens it. A window of the daemon's own user
+	/// ([`ClientKind::Window`]) decides for its machine: only another such
+	/// window showing the key keeps it, not a mirror (a browser tab,
+	/// another machine, which attaches at its own launch without being
+	/// asked and would keep the key for as long as it runs). Such a mirror
+	/// stays connected: it sees each program end and hears that no
+	/// structure is kept ([`Daemon::tell_forgotten`]), so what it edits
+	/// next goes in. A mirror closing ends the key only when no window at
+	/// all shows it any more, so mirrors closing at once each stop showing
+	/// it and the last close ends it. Scripts close no windows, and a
+	/// window showing every window ends none: it is no window of its key.
 	pub(super) fn close_window(&mut self, from: u64) {
 		let Some(client) = self.clients.get_mut(&from) else {
 			return;
@@ -707,9 +713,15 @@ impl Daemon {
 		}
 		client.key.closed = true;
 		let every = client.key.every;
+		let client_kind = client.conn.kind;
 		let window = client.key.window.clone();
 		self.refresh_terminal_themes();
-		if every || self.shows(&window) {
+		let kept = every
+			|| match client_kind {
+				ClientKind::Window => self.shown_here(&window),
+				_ => self.shows(&window),
+			};
+		if kept {
 			return;
 		}
 		let ended: Vec<u64> = self
@@ -720,12 +732,14 @@ impl Daemon {
 			.collect();
 		tracing::info!(window = %window, panes = ended.len(), "window closed for good");
 		for pane in ended {
+			self.tell_pane(pane, &Reply::Exited { pane, status: 0 });
 			self.drop_pane(pane);
 			self.emit(&Event::PaneClosed { pane, by: from });
 		}
 		self.saves.dirty = true;
 		self.sync_panes();
 		self.forget_window(&window, from);
+		self.tell_forgotten(&window);
 	}
 
 	/// Forgets window key `window`'s structure on client `by`'s behalf, so
@@ -749,6 +763,27 @@ impl Daemon {
 			.any(|c| !c.key.every && c.key.window == window);
 		if !used && !self.windows.layouts.contains_key(window) {
 			self.windows.revisions.remove(window);
+		}
+	}
+
+	/// Tells the windows still showing window key `window` (mirrors of a
+	/// window that closed for good) that no structure is kept for it, and
+	/// takes them to hold none ([`KeyState::known`]): an edit of theirs
+	/// made over the one that went is refused, and the next, made over
+	/// none, goes in ([`Daemon::swap_layout`]).
+	fn tell_forgotten(&mut self, window: &str) {
+		let frame = framed(&Reply::Layout { json: String::from("{}"), revision: 0 });
+		for client in self.clients.values_mut().filter(|c| {
+			c.conn.ready
+				&& c.conn.kind.is_window()
+				&& !c.key.every
+				&& !c.key.closed
+				&& c.key.window == window
+		}) {
+			client.key.known = 0;
+			if let Some(frame) = &frame {
+				let _ = client.conn.tx.send(frame.clone());
+			}
 		}
 	}
 

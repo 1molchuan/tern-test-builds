@@ -137,9 +137,11 @@ pub enum Request {
 	Theme(Box<Theme>),
 	/// The window gained focus: sizes follow it from now on.
 	Focus,
-	/// The window closes for good, not as the app quits: unless another
-	/// window shows its key, that key's programs end and its structure goes,
-	/// so no launch reopens it.
+	/// The window closes for good, not as the app quits: that key's programs
+	/// end and its structure goes, so no launch reopens it, unless another
+	/// window still shows its key. For a window of the daemon's own user,
+	/// only another such window counts, not a mirror (another machine, a
+	/// browser tab); for a mirror, any window does.
 	CloseWindow,
 	/// List a directory on the daemon's machine; answered by
 	/// [`Reply::Dir`] batches carrying the same `id`.

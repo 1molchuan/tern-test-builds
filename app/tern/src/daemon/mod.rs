@@ -66,8 +66,10 @@
 //! sessions are on that host, and it reopens there), as is
 //! one whose window closed for good
 //! ([`Request::CloseWindow`](wire::Request::CloseWindow): a window closed
-//! while the app keeps others open, unless another window mirrors it),
-//! whose programs end. Quitting keeps every window's. Panes learn their
+//! while the app keeps others open, unless another window of the daemon's
+//! own user shows it; a mirror from another machine or a browser tab does
+//! not keep it, and sees its programs end), whose programs end. Quitting
+//! keeps every window's. Panes learn their
 //! key (`TERN_WINDOW_KEY`), as do the processes window plugins start, so
 //! scripts run in them work on their window (a script in a pane follows
 //! it to the key whose structure names it now,
