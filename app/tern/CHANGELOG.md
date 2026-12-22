@@ -74,6 +74,9 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - On iPhone and iPad, moving the caret onto an inline reference in the message box could show it inside the reference
+#### Windows
+
+- Running `tern` directly as a terminal's sole command (such as in Windows Terminal or resuming a Command Prompt ACP chat) no longer exits with no output
 
 ## 1.0.2
 
