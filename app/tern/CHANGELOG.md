@@ -145,6 +145,7 @@ versions (`src/changelog.rs`).
 - Updating a host from another machine downloaded and installed a build the host's own Tern had already installed
 - Static wallpapers set by plugins no longer flash when panes repaint.
 - Tern could crash while quitting on Linux
+- Updating Tern on macOS could list a second, older Tern in Open With and app pickers
 
 ## 1.0.2
 

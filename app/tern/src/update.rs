@@ -97,7 +97,8 @@
 //! Going back ([`go_back`]): before an install swaps a build in, the build
 //! on disk is kept in `<cache>/updates/kept/<stamp>/root`, laid out as its
 //! package unpacks ([`Install::pack`]: files hard-linked where the volume
-//! allows, else copied), and [`Shared`] names it with the installation it
+//! allows, else copied; a bundle under a hidden name, so `LaunchServices`
+//! doesn't list a second Tern), and [`Shared`] names it with the installation it
 //! came from ([`Previous`]). While the build that install brought is still
 //! on disk ([`way_back`]) the window offers to go back to it: the kept build
 //! is swapped in as an update is, the build it replaces is skipped (no check
@@ -937,7 +938,8 @@ impl Install {
 	}
 
 	/// Puts what an update replaces at this installation into `root` (which
-	/// doesn't exist yet) as its package unpacks: on macOS the bundle,
+	/// doesn't exist yet) as its package unpacks: on macOS the bundle, hidden
+	/// as `.<name>` (`LaunchServices` would list it as a second Tern),
 	/// elsewhere the [`Install::names`] present in a `tern/` folder (the
 	/// executable as [`PACKAGED_EXE`]; the [`NOTICES`] only where
 	/// [`Install::keeps_notices`]), so [`Install::entries`] swaps them
@@ -949,7 +951,7 @@ impl Install {
 	fn pack(&self, root: &Path) -> io::Result<()> {
 		fs::create_dir_all(root)?;
 		if let Some(bundle) = &self.bundle {
-			return link_tree(&self.dir.join(bundle), &root.join(bundle));
+			return link_tree(&self.dir.join(bundle), &root.join(format!(".{bundle}")));
 		}
 		let folder = root.join("tern");
 		fs::create_dir(&folder)?;
@@ -1586,6 +1588,24 @@ impl Store {
 			}
 		}
 	}
+
+	/// Hides the macOS bundle in kept build `folder` as [`Install::pack`]
+	/// does: Tern 1.0.2 and earlier kept it under its visible name. Not while
+	/// a process runs from it ([`runs_from`]).
+	fn hide_kept(&self, folder: &str) {
+		let Ok(bundle) = staged_bundle(&self.kept_root(folder)) else {
+			return;
+		};
+		let Some(name) = bundle.file_name().and_then(|n| n.to_str()) else {
+			return;
+		};
+		if !name.starts_with('.')
+			&& !runs_from(&bundle)
+			&& let Err(error) = fs::rename(&bundle, bundle.with_file_name(format!(".{name}")))
+		{
+			tracing::warn!(error = %error, "cannot hide the build kept to go back to");
+		}
+	}
 }
 
 /// The folder of [`Store::kept`] in the updates folder.
@@ -1951,7 +1971,11 @@ fn run(
 	};
 	if lock.is_ok() {
 		let shared = store.load();
-		store.sweep_kept(shared.previous.as_ref().map(|p| p.folder.as_str()));
+		let kept = shared.previous.as_ref().map(|p| p.folder.as_str());
+		store.sweep_kept(kept);
+		if let Some(folder) = kept {
+			store.hide_kept(folder);
+		}
 		offer_back(&shared);
 	}
 	drop(lock);
@@ -2943,6 +2967,50 @@ pub(crate) mod tests {
 		assert_eq!(read(&staged), "new");
 		assert_eq!(names(&root), ["a.app"]);
 		assert_eq!(names(&apps), ["a.app", "b.app"]);
+	}
+
+	/// macOS: the bundle kept to go back to is hidden from `LaunchServices`,
+	/// also one an earlier Tern kept visible, and going back installs it
+	/// under the installed bundle's own name.
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_kept_bundle_is_hidden_until_going_back_installs_it() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let apps = tmp.path().join("Applications");
+		let exe = bundle(&apps, "Tern.app", "old").join("Contents/MacOS/tern");
+		let install = Install {
+			dir:    apps.clone(),
+			exe:    exe.clone(),
+			bundle: Some(String::from("Tern.app")),
+		};
+		let store = Store { dir: tmp.path().join("updates") };
+		let installed = |release: Release| {
+			let stamp = Stamp::of(&exe).expect("stamp");
+			Some(Installed { release, stamp })
+		};
+		let old = release("a", "aaaaaaaaaa");
+		let before = Shared { installed: installed(old.clone()), ..Shared::default() };
+		let previous = keep(&install, &store, &before, 7).expect("kept");
+		let root = store.kept_root(&previous.folder);
+		assert_eq!(names(&root), [".Tern.app"]);
+
+		fs::rename(root.join(".Tern.app"), root.join("Tern.app")).expect("rename");
+		store.hide_kept(&previous.folder);
+		assert_eq!(names(&root), [".Tern.app"]);
+
+		// A new bundle, not a write in place: the kept files are hard links.
+		fs::remove_dir_all(&apps).expect("rm");
+		bundle(&apps, "Tern.app", "new");
+		store
+			.save(&Shared {
+				installed: installed(release("b", "bbbbbbbbbb")),
+				previous: Some(previous),
+				..Shared::default()
+			})
+			.expect("save");
+		assert_eq!(go_back_to(&install, &store).expect("go back"), old);
+		assert_eq!(fs::read_to_string(&exe).expect("exe"), "old");
+		assert_eq!(names(&apps), ["Tern.app"]);
 	}
 
 	#[test]
