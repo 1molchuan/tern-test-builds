@@ -21,6 +21,9 @@ versions (`src/changelog.rs`).
 #### Tabs
 
 - Moving a tab into the empty session you were in left the window blank until you clicked the tab
+#### Tabs
+
+- With side tabs and remote hosts attached, Next tab across sessions and Previous tab across sessions could jump out of the sidebar's host-grouped order
 
 ## 1.0.2
 
