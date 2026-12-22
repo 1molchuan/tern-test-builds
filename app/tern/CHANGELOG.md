@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### omp & agent chats
+
+- **Floating console**: omp's interactive commands open in a black terminal over the top of the chat, which stays visible and scrolls behind it
+
 ## 1.0.2
 
 ### Breaking Changes
