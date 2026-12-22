@@ -1291,12 +1291,14 @@ impl Views {
 			})
 		};
 		if carry && stranded(ui) {
+			// The composer first: the cards give the keys back to where they
+			// were.
 			ui.blur();
-			let entered = stand_in
-				.and_then(|s| self.mounted.iter_mut().find(|m| m.key == s.screen))
-				.is_some_and(|m| m.view.enter_tray(ui));
-			if !entered {
-				grid.focus(ui);
+			grid.focus(ui);
+			if let Some(m) =
+				stand_in.and_then(|s| self.mounted.iter_mut().find(|m| m.key == s.screen))
+			{
+				m.view.enter_tray(ui);
 			}
 		}
 		changed

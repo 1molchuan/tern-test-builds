@@ -238,7 +238,12 @@ fn a_chat_standing_in_takes_the_keys_from_the_cards_it_hides() {
 			"the keys are on something shown"
 		);
 		match agent {
-			Agent::Cards => assert!(in_tray(&app, pane), "in the stand-in's cards"),
+			Agent::Cards => {
+				assert!(in_tray(&app, pane), "in the stand-in's cards");
+				press_key(&mut app, Key::Down);
+				let grid = app.stage.grid(&app.ui, pane).unwrap();
+				assert!(grid.focused(&app.ui), "which give them back to the composer");
+			},
 			Agent::NoCards => {
 				// Typed straight on, with no click or key to find the composer.
 				written.lock().clear();
