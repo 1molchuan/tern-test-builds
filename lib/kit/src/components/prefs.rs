@@ -4491,7 +4491,7 @@ fn suggestions(doc: &mut Document, root: NodeId, value: &str) {
 					<span ref={&mut text}/>
 				</button>
 			);
-			let label = family.as_ref().map_or(s.as_str(), |f| f.name.as_str());
+			let label = family.as_ref().map_or(s.as_str(), FamilyInfo::display_name);
 			doc.set_text(text, label);
 			if let Some(family) = family.as_ref().filter(|f| !f.symbol) {
 				super::font::set_family(doc, text, &family.name);
@@ -4514,7 +4514,7 @@ fn suggestions(doc: &mut Document, root: NodeId, value: &str) {
 			doc.set_attr(row, "aria-selected", on.to_string());
 			let children = doc.children(row).to_vec();
 			if let Some(&text) = children.first() {
-				let label = family.as_ref().map_or(s.as_str(), |f| f.name.as_str());
+				let label = family.as_ref().map_or(s.as_str(), FamilyInfo::display_name);
 				doc.set_text(text, label);
 				if let Some(family) = family.as_ref().filter(|f| !f.symbol) {
 					super::font::set_family(doc, text, &family.name);
