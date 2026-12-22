@@ -7,8 +7,8 @@
 
 use std::{
 	ffi::{CStr, CString},
-	fs, io, mem,
-	os::unix::fs::{MetadataExt, PermissionsExt},
+	fs, io,
+	os::unix::fs::{MetadataExt, PermissionsExt, lchown},
 	path::Path,
 };
 
@@ -49,12 +49,21 @@ pub fn move_new(from: &Path, to: &Path) -> Result<(), MoveError> {
 /// Moves `from` to the new path `to` by copying it and then removing it.
 ///
 /// Refused with `EXDEV` for a mount point, and where the kernel reports no
-/// mount IDs, as a mount inside `from` could not be told apart.
+/// mount IDs, as a mount inside `from` could not be told apart. Nothing moves
+/// when permissions or a read-only subvolume would keep part of the original
+/// from being removed.
 pub fn relocate(from: &Path, to: &Path) -> Result<(), MoveError> {
-	let parent = from.parent().and_then(|parent| mount_id(parent, true));
-	let Some(mount) = mount_id(from, false).filter(|&mount| parent == Some(mount)) else {
-		return Err(MoveError::Unmoved(io::Error::from_raw_os_error(libc::EXDEV)));
+	let unmoved = |errno| MoveError::Unmoved(io::Error::from_raw_os_error(errno));
+	let Some(parent) = from.parent() else {
+		return Err(unmoved(libc::EXDEV));
 	};
+	let Some(mount) = mount_id(from, false).filter(|&mount| mount_id(parent, true) == Some(mount))
+	else {
+		return Err(unmoved(libc::EXDEV));
+	};
+	fs::metadata(parent)
+		.and_then(|folder| check_removable(parent, &folder, &fs::symlink_metadata(from)?, false))
+		.map_err(MoveError::Unmoved)?;
 	let mut made = false;
 	if let Err(error) = copy(from, to, mount, &mut made) {
 		if made {
@@ -95,6 +104,31 @@ fn same_mount(path: &Path, mount: u64) -> io::Result<()> {
 	}
 }
 
+/// Fails where `entry` could not be removed from the folder `dir`, described
+/// by `folder`. With `unlock`, the removal first makes a folder of this user
+/// writable.
+fn check_removable(
+	dir: &Path,
+	folder: &fs::Metadata,
+	entry: &fs::Metadata,
+	unlock: bool,
+) -> io::Result<()> {
+	let uid = crate::user::uid();
+	let path = c_path(dir)?;
+	// SAFETY: a NUL-terminated path that outlives the call.
+	if unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) } != 0 {
+		let error = io::Error::last_os_error();
+		if !unlock || folder.uid() != uid || error.raw_os_error() == Some(libc::EROFS) {
+			return Err(error);
+		}
+	}
+	// A sticky folder lets only root and the owners remove an entry.
+	if folder.mode() & libc::S_ISVTX != 0 && ![0, folder.uid(), entry.uid()].contains(&uid) {
+		return Err(io::Error::from_raw_os_error(libc::EPERM));
+	}
+	Ok(())
+}
+
 /// Copies `from`, which is on `mount`, to the new path `to`. Sets `made`
 /// once `to` is ours.
 fn copy(from: &Path, to: &Path, mount: u64, made: &mut bool) -> io::Result<()> {
@@ -108,7 +142,9 @@ fn copy(from: &Path, to: &Path, mount: u64, made: &mut bool) -> io::Result<()> {
 		private_dirs().create(to)?;
 		*made = true;
 		for entry in fs::read_dir(from)? {
-			let name = entry?.file_name();
+			let entry = entry?;
+			check_removable(from, &meta, &entry.metadata()?, true)?;
+			let name = entry.file_name();
 			copy(&from.join(&name), &to.join(&name), mount, &mut false)?;
 		}
 	} else if kind.is_file() {
@@ -128,17 +164,19 @@ fn copy(from: &Path, to: &Path, mount: u64, made: &mut bool) -> io::Result<()> {
 	keep_metadata(from, to, &meta)
 }
 
-/// Gives `to` the group, extended attributes, permissions and times of
+/// Gives `to` the owner, group, extended attributes, permissions and times of
 /// `from`, described by `meta`.
 fn keep_metadata(from: &Path, to: &Path, meta: &fs::Metadata) -> io::Result<()> {
-	// Best effort: only a member of the group may give it.
-	let _ = std::os::unix::fs::lchown(to, None, Some(meta.gid()));
+	// Best effort: only root may give the owner, only a member the group.
+	if lchown(to, Some(meta.uid()), Some(meta.gid())).is_err() {
+		let _ = lchown(to, None, Some(meta.gid()));
+	}
 	let (source, target) = (c_path(from)?, c_path(to)?);
 	copy_xattrs(&source, &target)?;
 	if !meta.is_symlink() {
 		let copied = fs::symlink_metadata(to)?;
 		let mut mode = meta.mode() & 0o7777;
-		// A copy this user owns must not run as, or for, someone else.
+		// A copy that changed hands must not run as, or for, its new owner.
 		if copied.uid() != meta.uid() {
 			mode &= !libc::S_ISUID;
 		}
@@ -147,21 +185,10 @@ fn keep_metadata(from: &Path, to: &Path, meta: &fs::Metadata) -> io::Result<()> 
 		}
 		fs::set_permissions(to, fs::Permissions::from_mode(mode))?;
 	}
-	// SAFETY: plain data, valid all zeroes.
-	let mut times: [libc::timespec; 2] = unsafe { mem::zeroed() };
-	times[0].tv_sec = meta.atime() as _;
-	times[0].tv_nsec = meta.atime_nsec() as _;
-	times[1].tv_sec = meta.mtime() as _;
-	times[1].tv_nsec = meta.mtime_nsec() as _;
-	// SAFETY: a NUL-terminated path and the two times the call reads.
-	let done = unsafe {
-		libc::utimensat(libc::AT_FDCWD, target.as_ptr(), times.as_ptr(), libc::AT_SYMLINK_NOFOLLOW)
-	};
-	if done == 0 {
-		Ok(())
-	} else {
-		Err(io::Error::last_os_error())
-	}
+	let times = fs::FileTimes::new()
+		.set_accessed(meta.accessed()?)
+		.set_modified(meta.modified()?);
+	fs::set_times_nofollow(to, times)
 }
 
 /// Copies the extended attributes (a POSIX ACL is one) of `from` to `to`,

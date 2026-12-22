@@ -148,7 +148,7 @@ mod relocated {
 		let old = SystemTime::UNIX_EPOCH + Duration::new(981_173_106, 123_456_789);
 		fs::create_dir_all(from.join("locked")).unwrap();
 		fs::write(from.join("locked/run"), "#!/bin/sh").unwrap();
-		fs::set_permissions(from.join("locked/run"), fs::Permissions::from_mode(0o751)).unwrap();
+		fs::set_permissions(from.join("locked/run"), fs::Permissions::from_mode(0o6751)).unwrap();
 		set_note(&from.join("locked/run"));
 		set_note(&from.join("locked"));
 		symlink("/nowhere", from.join("dangling")).unwrap();
@@ -168,7 +168,7 @@ mod relocated {
 		assert!(fs::symlink_metadata(&from).is_err(), "the original is left");
 		let run = to.join("locked/run");
 		assert_eq!(fs::read_to_string(&run).unwrap(), "#!/bin/sh");
-		for (path, mode) in [(&run, 0o751), (&to.join("locked"), 0o500)] {
+		for (path, mode) in [(&run, 0o6751), (&to.join("locked"), 0o500)] {
 			let meta = fs::metadata(path).unwrap();
 			assert_eq!(meta.mode() & 0o7777, mode);
 			assert_eq!(meta.modified().unwrap(), old);
@@ -208,6 +208,30 @@ mod relocated {
 		assert_eq!(fs::read_to_string(from.join("locked/short")).unwrap(), "a");
 		assert_eq!(fs::read_to_string(from.join(&long)).unwrap(), "b");
 		fs::set_permissions(from.join("locked"), fs::Permissions::from_mode(0o700)).unwrap();
+	}
+
+	#[test]
+	fn a_folder_that_cannot_be_removed_stays_whole() {
+		let scratch = Scratch::new();
+		let (locked, to) = (scratch.0.join("locked"), scratch.0.join("to"));
+		let from = locked.join("from");
+		fs::create_dir_all(&from).unwrap();
+		fs::write(from.join("a"), "a").unwrap();
+		fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+
+		let moved = relocate(&from, &to);
+
+		fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+		if crate::user::uid() == 0 {
+			// Root removes it all the same.
+			moved.map_err(MoveError::into_error).unwrap();
+			return;
+		}
+		let failed = moved.unwrap_err();
+		assert!(matches!(failed, MoveError::Unmoved(_)), "{failed:?}");
+		assert_eq!(failed.into_error().kind(), io::ErrorKind::PermissionDenied);
+		assert_eq!(fs::read_to_string(from.join("a")).unwrap(), "a");
+		assert!(fs::symlink_metadata(&to).is_err(), "a copy is left");
 	}
 
 	#[test]
@@ -277,6 +301,28 @@ mod relocated {
 		assert_eq!(fs::read_to_string(&file).unwrap(), "text");
 		assert_eq!(fs::read_to_string(folder.join("deep")).unwrap(), "deep");
 		assert_eq!(fs::read_dir(&volume).unwrap().count(), 2, "a volume trash was made");
+
+		// A read-only snapshot inside cannot be emptied, so nothing moves.
+		// A name no other test trashes into the shared home trash.
+		let held = volume.join("holds-snapshot");
+		fs::rename(&folder, &held).unwrap();
+		let snapshot = held.join("snapshot");
+		let btrfs = |args: &[&str]| {
+			let done = std::process::Command::new("btrfs")
+				.args(args)
+				.status()
+				.unwrap();
+			assert!(done.success());
+		};
+		let (source, target) = (volume.to_str().unwrap(), snapshot.to_str().unwrap());
+		btrfs(&["subvolume", "snapshot", "-r", source, target]);
+		let result = trash(std::slice::from_ref(&held)).pop().unwrap();
+		btrfs(&["property", "set", "-f", target, "ro", "false"]);
+		assert_eq!(result.unwrap_err().kind(), io::ErrorKind::ReadOnlyFilesystem);
+		assert_eq!(fs::read_to_string(held.join("deep")).unwrap(), "deep");
+		assert_eq!(fs::read_to_string(snapshot.join("doomed.txt")).unwrap(), "text");
+		assert!(fs::symlink_metadata(home.join("files/holds-snapshot")).is_err());
+		assert!(fs::symlink_metadata(home.join("info/holds-snapshot.trashinfo")).is_err());
 		fs::remove_dir_all(&volume).unwrap();
 	}
 }
