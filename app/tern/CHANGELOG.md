@@ -137,6 +137,7 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Existing terminals keep access to external drives when another device updates Tern on this Mac
+- Shortcuts set for menu items in System Settings, and macOS's own window tiling keys, did nothing while a terminal had the keyboard
 
 #### Windows
 

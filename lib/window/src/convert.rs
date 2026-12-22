@@ -234,6 +234,7 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		Event::Key { key, code, unshifted, mods, down: false, .. } => {
 			InputEvent::KeyUp { key: key.lowercase(), mods, physical: Physical { code, unshifted } }
 		},
+		Event::KeyUnclaimed => InputEvent::KeyUnclaimed,
 		Event::Text(text) => InputEvent::Text(text),
 		Event::Preedit { cursor, text } => InputEvent::Preedit { text, cursor },
 		Event::Command(command) => InputEvent::Command(command),
