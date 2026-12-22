@@ -1036,8 +1036,9 @@ fn source_piece(doc: &Document, bounds: &Bounds, element: NodeId) -> Option<Stri
 }
 
 /// The copy text ([`Document::set_copy_text`]) of a shown, selectable element
-/// the selection covers whole: each end of the selection lies outside it, or
-/// at that edge of its content.
+/// the selection covers whole and runs out of: an end of the selection lies
+/// outside it, and the other too or at that edge of its content. A selection
+/// within the element copies the text it selects.
 fn whole_copy_text<'a>(doc: &'a Document, bounds: &Bounds, element: NodeId) -> Option<&'a str> {
 	let copy = doc.node(element).input.copy_text.as_deref()?;
 	// Whether `pos` sits at the start (or `last`, the end) of `element`.
@@ -1062,10 +1063,13 @@ fn whole_copy_text<'a>(doc: &'a Document, bounds: &Bounds, element: NodeId) -> O
 					})
 				})
 	};
+	let starts_inside = bounds.start_chain.contains(element);
+	let ends_inside = bounds.end_chain.contains(element);
 	(shown(doc, element)
 		&& selectable(doc, element)
-		&& (!bounds.start_chain.contains(element) || at_edge(bounds.start, false))
-		&& (!bounds.end_chain.contains(element) || at_edge(bounds.end, true)))
+		&& !(starts_inside && ends_inside)
+		&& (!starts_inside || at_edge(bounds.start, false))
+		&& (!ends_inside || at_edge(bounds.end, true)))
 	.then_some(copy)
 }
 

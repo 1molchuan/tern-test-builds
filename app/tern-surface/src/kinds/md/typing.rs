@@ -17,7 +17,7 @@
 
 use std::ops::Range;
 
-use stencil_markdown::{Math, backtick_runs};
+use stencil_markdown::{Math, backtick_runs, escaped};
 use stencil_term::surface::{Derived, EpochId};
 
 /// Time between steps (ms).
@@ -375,16 +375,6 @@ fn delimiter_row(line: &str) -> bool {
 		count += 1;
 	}
 	lead || count > 1
-}
-
-/// Whether the byte at `at` follows an odd run of backslashes.
-fn escaped(b: &[u8], at: usize) -> bool {
-	!b[..at]
-		.iter()
-		.rev()
-		.take_while(|&&c| c == b'\\')
-		.count()
-		.is_multiple_of(2)
 }
 
 /// Where a paragraph's text is code: its closed code spans, and everything

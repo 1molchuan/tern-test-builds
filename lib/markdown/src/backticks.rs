@@ -3,6 +3,8 @@
 
 use std::ops::Range;
 
+use crate::block::{fence_line, list_marker};
+
 /// A backtick run that opens a code span, or that nothing closes.
 pub struct BacktickRun {
 	/// The code span, backticks included; the run itself when nothing closes
@@ -54,8 +56,45 @@ pub fn backtick_runs(text: &str) -> impl Iterator<Item = BacktickRun> {
 	})
 }
 
+/// Calls `each` with the ranges of `text` a code span can lie in: its
+/// paragraphs, which a blank line, a fenced block or the next list item ends.
+/// Fenced blocks and fence lines indented as code are in none.
+pub fn code_paragraphs(text: &str, mut each: impl FnMut(Range<usize>)) {
+	let (mut start, mut at) = (0, 0);
+	// The run that opened the fenced block `at` is in.
+	let mut fence: Option<&str> = None;
+	for line in text.split_inclusive('\n') {
+		let end = at + line.len();
+		if let Some(open) = fence {
+			if fence_line(line).is_some_and(|(run, info)| info.is_empty() && run.starts_with(open)) {
+				fence = None;
+			}
+			start = end;
+		} else {
+			let bare = line.trim();
+			fence = fence_line(line)
+				.filter(|(run, info)| !(run.starts_with('`') && info.contains('`')))
+				.map(|(run, _)| run);
+			// Indented too far to open a block, a fence line is literal.
+			let literal = fence.is_some()
+				|| bare.is_empty()
+				|| (fence_line(line).is_none() && fence_line(bare).is_some());
+			if literal || list_marker(bare).is_some() {
+				if start < at {
+					each(start..at);
+				}
+				start = if literal { end } else { at };
+			}
+		}
+		at = end;
+	}
+	if start < at {
+		each(start..at);
+	}
+}
+
 /// Whether the byte at `at` follows an odd run of backslashes.
-fn escaped(b: &[u8], at: usize) -> bool {
+pub fn escaped(b: &[u8], at: usize) -> bool {
 	!b[..at]
 		.iter()
 		.rev()
@@ -73,6 +112,33 @@ mod tests {
 		backtick_runs(text)
 			.filter_map(|run| Some([&text[run.span], &text[run.body?]]))
 			.collect()
+	}
+
+	/// The closed spans of `text`'s paragraphs, as written.
+	fn paragraph_spans(text: &str) -> Vec<&str> {
+		let mut found = Vec::new();
+		code_paragraphs(text, |p| {
+			let paragraph = &text[p];
+			found.extend(
+				backtick_runs(paragraph).filter_map(|run| run.body.map(|_| &paragraph[run.span])),
+			);
+		});
+		found
+	}
+
+	#[test]
+	fn a_span_stays_within_its_paragraph_and_outside_fenced_blocks() {
+		assert_eq!(paragraph_spans("- Don't close `foo\n- bar `baz` here"), ["`baz`"]);
+		assert!(paragraph_spans("- drop the ` key\n- add the ` key").is_empty());
+		assert!(paragraph_spans("1. a `\n2) b `\n* c `\n  + d `\n\ne `").is_empty());
+		assert_eq!(paragraph_spans("- a `wrapped\n  span`\n-not `an\nitem`"), [
+			"`wrapped\n  span`",
+			"`an\nitem`"
+		]);
+		assert!(paragraph_spans("````\n`a`\n```\n`b`\n````").is_empty());
+		assert!(paragraph_spans("~~~ sh\n`a`").is_empty());
+		assert_eq!(paragraph_spans("``` `a` ```\n`b`"), ["``` `a` ```", "`b`"]);
+		assert_eq!(paragraph_spans("    ```\n    x\n    ```\n\nthen `c`"), ["`c`"]);
 	}
 
 	#[test]

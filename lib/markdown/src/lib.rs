@@ -92,7 +92,7 @@ use std::borrow::Cow;
 use stencil_color::Rgba8;
 
 pub use self::{
-	backticks::{BacktickRun, backtick_runs},
+	backticks::{BacktickRun, backtick_runs, code_paragraphs, escaped},
 	chunk::{ChunkIter, Definitions, chunk_iter, chunks, definitions},
 	diffs::{DiffFile, DiffHunk, DiffLine, DiffLineKind, diff_files},
 	inline::{InlineMark, InlineMarks, Schemes, plain},

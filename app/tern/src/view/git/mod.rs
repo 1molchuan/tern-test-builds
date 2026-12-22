@@ -1658,15 +1658,16 @@ mod tests {
 			.collect()
 	}
 
-	/// What a triple click on element `node` copies.
-	fn copied_line(app: &mut Tern, node: NodeId) -> String {
+	/// What `clicks` clicks at the start of element `node` copy.
+	fn copied(app: &mut Tern, node: NodeId, clicks: u32) -> String {
 		use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
 
 		let rect = app.ui.rect(node).raw();
-		let (x, y) = (rect.x + 2.0, rect.y + 6.0);
+		// Past a chip's left padding.
+		let (x, y) = (rect.x + 6.0, rect.y + 6.0);
 		let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
 		app.ui
-			.handle_input(InputEvent::PointerDown { x, y, button, clicks: 3, pointer, mods });
+			.handle_input(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
 		app.ui
 			.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
 		stencil_ui::input::selection_text(&app.ui)
@@ -1687,12 +1688,14 @@ mod tests {
 			}
 			assert!(git.status().expect("git runs").success());
 		};
-		commit(&["plain subject"], "2026-01-01T10:00:00Z");
+		commit(&["`init` the repository"], "2026-01-01T10:00:00Z");
 		commit(
 			&[
 				"fix: handle `None`",
 				"Calls `locate` once, not ` twice.",
 				"```\nlet a = `b`;\n```\nSpans `two\nlines`.",
+				"- Don't close `foo\n- bar `baz` here",
+				"- drop the ` key\n- add the ` key\n- a `wrapped\n  span`",
 			],
 			"2026-01-02T10:00:00Z",
 		);
@@ -1715,16 +1718,22 @@ mod tests {
 			.with(&root, |repo, _| repo.select_commit(&newest, false, false));
 		// The row's summary stands in until the whole message is read, which
 		// brings the second chip.
-		shown(&mut app, ".ki-body > .git-code", 1);
+		shown(&mut app, ".ki-body > .git-code", 3);
 		let body = shown(&mut app, ".ki-body", 0);
 		assert_eq!(
 			drawn(&app, body),
-			"Calls [locate] once, not ` twice.\n\n```\nlet a = `b`;\n```\nSpans [two\nlines]."
+			"Calls [locate] once, not ` twice.\n\n```\nlet a = `b`;\n```\nSpans [two\nlines].\n\n- \
+			 Don't close `foo\n- bar [baz] here\n\n- drop the ` key\n- add the ` key\n- a [wrapped\n  \
+			 span]"
 		);
 		let title = shown(&mut app, ".ki-subject", 0);
 		assert_eq!(drawn(&app, title), "fix: handle [None]");
 		app.ui.update(app.ui.now + 1000.0);
-		assert_eq!(copied_line(&mut app, title), "fix: handle `None`");
+		// A selection running out of a chip keeps its backticks; one within it
+		// is the bare word.
+		assert_eq!(copied(&mut app, title, 3), "fix: handle `None`");
+		let chip = app.ui.children(title)[1];
+		assert_eq!(copied(&mut app, chip, 2), "None");
 
 		let id = block_for(&app, &root).expect("its block");
 		let row = shown(&mut app, ".kg-row", 0);
@@ -1733,12 +1742,13 @@ mod tests {
 		assert_eq!(drawn(&app, card), "fix: handle [None]");
 		peek::close(&mut app);
 
-		// Refilling a row with the text it shows keeps its chips.
+		// Refilling a row with the text it shows keeps its nodes.
+		let nodes = app.ui.children(subject).to_vec();
 		app.session.repos.with(&root, |repo, _| {
 			repo.set_snapshot(std::rc::Rc::new((*repo.snap).clone()));
 		});
 		app.render();
-		assert_eq!(drawn(&app, subject), "fix: handle [None]");
+		assert_eq!(app.ui.children(subject), nodes);
 
 		// The row that showed the chips takes the next commit's plain text.
 		app.session.repos.with(&root, |repo, _| {
@@ -1751,5 +1761,18 @@ mod tests {
 		assert_eq!(drawn(&app, subject), "plain again");
 		assert_eq!(drawn(&app, summary), "no ticks");
 		assert_eq!(app.ui.text_content(subject), "plain again");
+
+		let oldest = app.session.repos.get(&root).expect("open").snap.commits[1]
+			.id
+			.clone();
+		app.session
+			.repos
+			.with(&root, |repo, _| repo.select_commit(&oldest, false, false));
+		shown(&mut app, ".ki-subject > .git-code", 0);
+		let title = shown(&mut app, ".ki-subject", 0);
+		assert_eq!(drawn(&app, title), "[init] the repository");
+		app.ui.update(app.ui.now + 1000.0);
+		assert_eq!(copied(&mut app, title, 3), "`init` the repository");
+		assert_eq!(copied(&mut app, title, 2), "init");
 	}
 }
