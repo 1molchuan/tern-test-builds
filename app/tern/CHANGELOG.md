@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- The sidebar session + button and session menu ignored plugin overrides of the new tab command
+
 ## 1.0.2
 
 ### Breaking Changes
