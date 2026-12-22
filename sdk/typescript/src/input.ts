@@ -1,7 +1,7 @@
 /**
- * The input layer's stream parser: splits TSP replies, events and DA1
- * answers out of the pty's input and passes every other byte through as key
- * bytes.
+ * The input layer's stream parser: splits TSP replies, events, DA1 answers
+ * and OSC 5522 clipboard packets out of the pty's input and passes every
+ * other byte through as key bytes.
  */
 import {
    concatBytes,
@@ -18,26 +18,31 @@ export type InputItem =
    | { readonly type: 'keys'; readonly bytes: Uint8Array }
    | { readonly type: 'reply'; readonly reply: Reply }
    | { readonly type: 'event'; readonly event: TspEvent }
+   | { readonly type: 'clipboard'; readonly bytes: Uint8Array }
    | { readonly type: 'da1' };
 
-/** A TSP message longer than this is dropped. */
+/** A TSP or clipboard message longer than this is dropped. */
 export const MAX_INPUT_MESSAGE = 32 * 1024 * 1024;
 
 const ESC = 0x1b;
 const BEL = 0x07;
 const APC_TSP = [0x74, 0x73, 0x70, 0x3b];
 const OSC_TSP = [0x38, 0x37, 0x37, 0x3b, 0x74, 0x73, 0x70, 0x3b];
+const OSC_CLIPBOARD = [0x35, 0x35, 0x32, 0x32, 0x3b];
 const PASTE_START = [ESC, 0x5b, 0x32, 0x30, 0x30, 0x7e];
 const PASTE_END = [ESC, 0x5b, 0x32, 0x30, 0x31, 0x7e];
 const EMPTY = new Uint8Array();
+const ESC_BYTE = Uint8Array.of(ESC);
 const decoder = new TextDecoder();
 
-/** A TSP message being collected up to its terminator. */
+/** A TSP or OSC 5522 message being collected up to its terminator. */
 interface Collecting {
    parts: Uint8Array[];
    size: number;
    /** The last byte seen was an ESC that may start ST. */
    esc: boolean;
+   /** An OSC 5522 clipboard packet rather than a TSP message. */
+   clipboard: boolean;
 }
 
 /** Where `needle` starts in `bytes` at or after `from`, or -1. */
@@ -79,7 +84,8 @@ type Escape =
    | { readonly kind: 'pass'; readonly end: number }
    | { readonly kind: 'da1'; readonly end: number }
    | { readonly kind: 'paste'; readonly end: number }
-   | { readonly kind: 'tsp'; readonly start: number };
+   | { readonly kind: 'tsp'; readonly start: number }
+   | { readonly kind: 'clipboard'; readonly start: number };
 
 /** Matches `prefix` at `at`: the bytes after it, `need` when cut short, or -1 on a mismatch. */
 function matchPrefix(bytes: Uint8Array, at: number, prefix: readonly number[]): number | 'need' {
@@ -95,10 +101,18 @@ function matchPrefix(bytes: Uint8Array, at: number, prefix: readonly number[]): 
 function escapeAt(bytes: Uint8Array, i: number): Escape {
    const next = bytes[i + 1];
    if (next === undefined) return { kind: 'need' };
-   if (next === 0x5f || next === 0x5d) {
-      const end = matchPrefix(bytes, i + 2, next === 0x5f ? APC_TSP : OSC_TSP);
+   if (next === 0x5f) {
+      const end = matchPrefix(bytes, i + 2, APC_TSP);
       if (end === 'need') return { kind: 'need' };
       return end < 0 ? { kind: 'pass', end: i + 2 } : { kind: 'tsp', start: end };
+   }
+   if (next === 0x5d) {
+      const tspEnd = matchPrefix(bytes, i + 2, OSC_TSP);
+      if (tspEnd !== 'need' && tspEnd >= 0) return { kind: 'tsp', start: tspEnd };
+      const clipEnd = matchPrefix(bytes, i + 2, OSC_CLIPBOARD);
+      if (clipEnd !== 'need' && clipEnd >= 0) return { kind: 'clipboard', start: clipEnd };
+      if (tspEnd === 'need' || clipEnd === 'need') return { kind: 'need' };
+      return { kind: 'pass', end: i + 2 };
    }
    if (next !== 0x5b) return { kind: 'pass', end: i + 1 };
    let j = i + 2;
@@ -122,13 +136,14 @@ function escapeAt(bytes: Uint8Array, i: number): Escape {
 
 /**
  * A streaming parser of the pty's input. Feed it bytes as they arrive; it
- * returns, in order, key bytes (passed through exactly), replies, events
- * and DA1 answers. Undecided prefixes wait for more bytes or `flush()`.
+ * returns, in order, key bytes (passed through exactly), replies, events,
+ * clipboard packets and DA1 answers. Undecided prefixes wait for more bytes
+ * or `flush()`.
  */
 export class InputParser {
    /** Bytes held until more input decides them. */
    #held: Uint8Array = EMPTY;
-   /** A TSP message being collected, and whether it came as OSC 877. */
+   /** A TSP message or OSC 5522 packet being collected. */
    #message: Collecting | null = null;
    /** Inside a bracketed paste: bytes pass through until its end. */
    #paste = false;
@@ -190,7 +205,13 @@ export class InputParser {
                break;
             case 'tsp':
                pass(esc);
-               this.#message = { parts: [], size: 0, esc: false };
+               this.#message = { parts: [], size: 0, esc: false, clipboard: false };
+               i = found.start;
+               keys = i;
+               break;
+            case 'clipboard':
+               pass(esc);
+               this.#message = { parts: [], size: 0, esc: false, clipboard: true };
                i = found.start;
                keys = i;
                break;
@@ -200,7 +221,7 @@ export class InputParser {
       return out;
    }
 
-   /** Releases held undecided bytes as keys; a TSP message already recognized stays. */
+   /** Releases held undecided bytes as keys; a message already recognized stays. */
    flush(): InputItem[] {
       if (this.#paste || this.#held.length === 0) return [];
       const bytes = this.#held;
@@ -218,13 +239,25 @@ export class InputParser {
             this.#finish(out);
             return i + 1;
          }
-         this.#message = null;
-         return i;
+         if (!msg.clipboard) {
+            this.#message = null;
+            return i;
+         }
+         // A lone ESC inside an OSC 5522 body stays in the packet until BEL or ST
+         // (only `ESC \` terminates), matching the Rust, Python and Go SDKs.
+         this.#append(ESC_BYTE);
       }
+      let start = i;
       for (let j = i; j < bytes.length; j++) {
          const b = bytes[j];
          if (b !== BEL && b !== ESC) continue;
-         this.#append(bytes.subarray(i, j));
+         if (b === ESC && bytes[j + 1] !== undefined && bytes[j + 1] !== 0x5c) {
+            if (msg.clipboard) continue;
+            this.#append(bytes.subarray(start, j));
+            this.#message = null;
+            return j;
+         }
+         this.#append(bytes.subarray(start, j));
          if (b === BEL) {
             this.#finish(out);
             return j + 1;
@@ -234,14 +267,10 @@ export class InputParser {
             msg.esc = true;
             return j + 1;
          }
-         if (after === 0x5c) {
-            this.#finish(out);
-            return j + 2;
-         }
-         this.#message = null;
-         return j;
+         this.#finish(out);
+         return j + 2;
       }
-      this.#append(bytes.subarray(i));
+      this.#append(bytes.subarray(start));
       return bytes.length;
    }
 
@@ -257,11 +286,15 @@ export class InputParser {
       msg.parts.push(part.slice());
    }
 
-   /** Ends the open message and delivers it when it is an `r` or `e` with a JSON object. */
+   /** Ends the open message and delivers it when it is a clipboard packet or an `r` or `e` with a JSON object. */
    #finish(out: InputItem[]): void {
       const msg = this.#message;
       this.#message = null;
       if (!msg || msg.size > MAX_INPUT_MESSAGE) return;
+      if (msg.clipboard) {
+         out.push({ type: 'clipboard', bytes: concatBytes(msg.parts) });
+         return;
+      }
       const split = splitMessage(concatBytes(msg.parts));
       if (!split || (split.verb !== 'r' && split.verb !== 'e')) return;
       let body: unknown;
