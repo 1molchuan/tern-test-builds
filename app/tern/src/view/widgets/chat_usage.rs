@@ -128,7 +128,7 @@ fn provider(snapshot: Snapshot, host: Option<&str>, read: Timestamp) -> Option<P
 			resets,
 			accounts: 1,
 		});
-		cells.push(Some(Cell { used, resets, exhausted: m.exhausted, amount: None }));
+		cells.push(Some(Cell { used, resets, exhausted: m.exhausted, amount: None, pace: None }));
 	}
 	let mut name = snapshot.name;
 	if let Some(host) = host {

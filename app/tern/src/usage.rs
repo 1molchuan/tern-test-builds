@@ -222,6 +222,72 @@ pub struct Cell {
 	pub exhausted: bool,
 	/// What it counts, when that is not a percentage (dollars, requests).
 	pub amount:    Option<Amount>,
+	/// How its spending keeps up with the window, when that can be told.
+	pub pace:      Option<Pace>,
+}
+
+/// How an account's spending compares with an even spread over its window,
+/// when omp last measured it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pace {
+	/// Which side of an even spread it is on.
+	pub stage: Stage,
+	/// When the limit runs out at the rate so far; only for [`Stage::Over`].
+	pub empty: Option<Timestamp>,
+}
+
+/// Which side of an even spread an account's spending is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+	/// Slower.
+	Under,
+	/// Within [`Pace::TOLERANCE`] of it.
+	On,
+	/// Faster.
+	Over,
+}
+
+impl Pace {
+	/// Windows this long follow the calendar, and omp gives many of them a
+	/// nominal 30 days: when they began is not known.
+	const MONTH_MS: u64 = 28 * 24 * 3_600_000;
+	/// The share of a window that must have passed before it has a pace: the
+	/// first requests of a new window project wildly.
+	const SETTLED: f64 = 0.05;
+	/// How far from an even spread still counts as on pace.
+	const TOLERANCE: f64 = 0.05;
+
+	/// The pace of a window lasting `duration_ms` until `resets`, its share
+	/// `used` spent at `measured`.
+	fn new(used: f64, duration_ms: u64, resets: Timestamp, measured: Timestamp) -> Option<Self> {
+		if used <= 0.0 || duration_ms >= Self::MONTH_MS {
+			return None;
+		}
+		let total = duration_ms as f64;
+		let ahead = resets.duration_since(measured).as_millis() as f64;
+		let elapsed = total - ahead;
+		let expected = elapsed / total;
+		if !(Self::SETTLED..1.0).contains(&expected) {
+			return None;
+		}
+		let delta = used - expected;
+		let stage = if delta.abs() <= Self::TOLERANCE + 1e-9 {
+			Stage::On
+		} else if delta > 0.0 {
+			Stage::Over
+		} else {
+			Stage::Under
+		};
+		let empty = (stage == Stage::Over)
+			.then(|| {
+				let lasts = (elapsed * (1.0 - used) / used).round();
+				measured
+					.checked_add(jiff::SignedDuration::from_millis(lasts as i64))
+					.ok()
+			})
+			.flatten();
+		Some(Self { stage, empty })
+	}
 }
 
 /// A limit counted in a unit of its own: `used` of `limit` `unit`s.
@@ -279,7 +345,7 @@ pub fn read(doc: &Value) -> Result<Report, UsageError> {
 		.get("reports")
 		.and_then(Value::as_array)
 		.map_or(&[][..], Vec::as_slice);
-	let limits = limits(reports);
+	let limits = limits(reports, now);
 	let capacity = doc.get("capacity").and_then(Value::as_object);
 
 	let mut ids: Vec<&str> = capacity
@@ -448,6 +514,8 @@ struct Limit<'a> {
 	resets:   Option<Timestamp>,
 	/// The share spent: `amount.usedFraction`, else `used / limit`.
 	used:     Option<f32>,
+	/// How the spending keeps up with the window.
+	pace:     Option<Pace>,
 	/// `status` (`ok`, `warning`, `exhausted`).
 	status:   Option<&'a str>,
 	/// `amount`, when it counts something other than percent.
@@ -475,7 +543,7 @@ impl Limit<'_> {
 }
 
 /// Every account's limits from `reports`.
-fn limits(reports: &[Value]) -> Vec<Limit<'_>> {
+fn limits(reports: &[Value], now: Option<Timestamp>) -> Vec<Limit<'_>> {
 	reports
 		.iter()
 		.enumerate()
@@ -483,10 +551,11 @@ fn limits(reports: &[Value]) -> Vec<Limit<'_>> {
 		.flat_map(|(account, report)| {
 			let provider = report.get("provider").and_then(Value::as_str);
 			let limits = report.get("limits").and_then(Value::as_array);
+			let measured = report.get("fetchedAt").and_then(timestamp).or(now);
 			limits
 				.into_iter()
 				.flatten()
-				.filter_map(move |limit| self::limit(account, provider, limit.as_object()?))
+				.filter_map(move |limit| self::limit(account, provider, limit.as_object()?, measured))
 		})
 		.collect()
 }
@@ -497,12 +566,15 @@ fn limit<'a>(
 	account: usize,
 	provider: Option<&'a str>,
 	limit: &'a Map<String, Value>,
+	measured: Option<Timestamp>,
 ) -> Option<Limit<'a>> {
 	let scope = limit.get("scope").and_then(Value::as_object);
 	let field = |object: Option<&'a Map<String, Value>>, key: &str| {
 		object.and_then(|o| o.get(key)).and_then(Value::as_str)
 	};
 	let window = limit.get("window").and_then(Value::as_object);
+	let duration = window.and_then(|w| w.get("durationMs")).and_then(millis);
+	let resets = window.and_then(|w| w.get("resetsAt")).and_then(timestamp);
 	let amount = limit.get("amount").and_then(Value::as_object);
 	let number = |key: &str| amount.and_then(|a| a.get(key)).and_then(Value::as_f64);
 	let cap = number("limit").filter(|cap| cap.is_finite() && *cap > 0.0);
@@ -522,8 +594,13 @@ fn limit<'a>(
 		name: field(Some(limit), "label"),
 		id: field(window, "id").or_else(|| field(scope, "windowId")),
 		label: field(window, "label"),
-		duration: window.and_then(|w| w.get("durationMs")).and_then(millis),
-		resets: window.and_then(|w| w.get("resetsAt")).and_then(timestamp),
+		duration,
+		resets,
+		// A step that gives back part of the limit (`resetLabel`: `regen`,
+		// `tick`) is no reset to spread it until.
+		pace: used
+			.filter(|_| field(window, "resetLabel").is_none_or(|label| label == "resets"))
+			.and_then(|used| Pace::new(used, duration?, resets?, measured?)),
 		used: used.filter(|u| u.is_finite()).map(|u| u as f32),
 		status: field(Some(limit), "status"),
 		amount: counted,
@@ -544,11 +621,15 @@ fn cell(
 		.filter(|l| l.account == account)
 		.filter_map(|l| Some((l, l.used?)))
 		.max_by(|(_, a), (_, b)| a.total_cmp(b))
-		.map(|(l, used)| Cell {
-			used:      share(f64::from(used)),
-			resets:    l.resets.filter(|at| now.is_none_or(|now| *at > now)),
-			exhausted: l.status == Some("exhausted") || used >= 1.0,
-			amount:    l.amount.clone(),
+		.map(|(l, used)| {
+			let exhausted = l.status == Some("exhausted") || used >= 1.0;
+			Cell {
+				used: share(f64::from(used)),
+				resets: l.resets.filter(|at| now.is_none_or(|now| *at > now)),
+				exhausted,
+				amount: l.amount.clone(),
+				pace: l.pace.filter(|_| !exhausted),
+			}
 		})
 }
 
@@ -1549,6 +1630,80 @@ mod tests {
 		assert!(matches!(parse(b"[]"), Err(UsageError::NotObject)));
 		assert!(matches!(parse(b"omp: command failed"), Err(UsageError::Json(_))));
 		assert_eq!(parse(b"{}").expect("empty"), Report::default());
+	}
+
+	/// The pace read for one account's 10-hour window (`window` over it),
+	/// `used` spent, measured four hours in.
+	fn pace_with(used: f64, window: &Value, status: &str) -> Option<Pace> {
+		let mut span = json!({
+			"id": "10h", "label": "10 Hours", "durationMs": 10 * HOUR, "resetsAt": NOW + 6 * HOUR,
+		});
+		for (key, value) in window.as_object().expect("an object") {
+			span[key] = value.clone();
+		}
+		let doc = json!({
+			"generatedAt": NOW + HOUR,
+			"reports": [{"provider": "acme-cloud", "fetchedAt": NOW, "limits": [{
+				"scope": {"provider": "acme-cloud"},
+				"window": span,
+				"amount": {"usedFraction": used},
+				"status": status,
+			}]}],
+		});
+		let report = parse(doc.to_string().as_bytes()).expect("the report reads");
+		report.providers[0].accounts[0].cells[0]
+			.as_ref()
+			.expect("a limit")
+			.pace
+	}
+
+	fn pace(used: f64) -> Option<Pace> {
+		pace_with(used, &json!({}), "ok")
+	}
+
+	#[test]
+	fn pace_compares_spending_with_an_even_spread_when_it_was_measured() {
+		let stage = |used| pace(used).expect("a pace").stage;
+		assert_eq!(stage(0.34), Stage::Under);
+		assert_eq!(stage(0.35), Stage::On);
+		assert_eq!(stage(0.45), Stage::On);
+		assert_eq!(stage(0.46), Stage::Over);
+		// 80% in four hours: the rest lasts one more, from `fetchedAt`.
+		assert_eq!(pace(0.8), Some(Pace { stage: Stage::Over, empty: at(1) }));
+		// 46%: 16,904 seconds more. Up to 5 points ahead tells no such time.
+		let runs_out = Timestamp::from_millisecond(NOW + 16_904_348).expect("a valid time");
+		assert_eq!(pace(0.46), Some(Pace { stage: Stage::Over, empty: Some(runs_out) }));
+		assert_eq!(pace(0.45), Some(Pace { stage: Stage::On, empty: None }));
+		assert_eq!(pace(0.41), Some(Pace { stage: Stage::On, empty: None }));
+		assert_eq!(pace(0.2), Some(Pace { stage: Stage::Under, empty: None }));
+	}
+
+	#[test]
+	fn limits_that_tell_no_pace_have_none() {
+		assert_eq!(pace(0.0), None, "unused");
+		assert_eq!(pace(1.0), None, "full");
+		assert_eq!(pace_with(0.8, &json!({}), "exhausted"), None, "spent, says omp");
+		let odd = |window: Value| pace_with(0.8, &window, "ok");
+		assert_eq!(odd(json!({"resetsAt": null})), None, "no reset");
+		assert_eq!(odd(json!({"resetsAt": "soon"})), None, "a reset that doesn't read");
+		assert_eq!(odd(json!({"durationMs": null})), None, "no duration");
+		assert_eq!(odd(json!({"resetsAt": NOW - HOUR})), None, "already reset");
+		assert_eq!(odd(json!({"resetsAt": NOW + 11 * HOUR})), None, "not begun");
+		assert_eq!(odd(json!({"resetLabel": "tick"})), None, "a partial reset");
+		let month = json!({"durationMs": 30 * 24 * HOUR, "resetsAt": NOW + 10 * 24 * HOUR});
+		assert_eq!(odd(month), None, "a nominal month");
+	}
+
+	#[test]
+	fn a_window_has_no_pace_until_a_twentieth_of_it_has_passed() {
+		let after = |minutes: i64| {
+			let resets = NOW + 10 * HOUR - minutes * 60_000;
+			pace_with(0.2, &json!({"resetsAt": resets}), "ok")
+		};
+		assert_eq!(after(0), None);
+		assert_eq!(after(29), None);
+		// 20% in half an hour: the rest lasts two hours.
+		assert_eq!(after(30), Some(Pace { stage: Stage::Over, empty: at(2) }));
 	}
 
 	#[test]
