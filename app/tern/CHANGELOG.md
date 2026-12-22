@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Images sent through shared memory no longer come out blank on macOS, as they did in mdfried
+
 ## 1.0.2
 
 ### Breaking Changes
