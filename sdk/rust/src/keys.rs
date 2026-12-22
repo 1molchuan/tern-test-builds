@@ -351,9 +351,11 @@ fn csi_key(params: &[u8], fin: u8) -> Option<Key> {
 	}
 	let num = |i: usize| f.get(i).and_then(|v| v.first()).copied().unwrap_or(0);
 	let mods = num(1).max(1);
-	// CSI R is a cursor position report, not F3 (which is SS3 R or CSI 13 ~).
 	match fin {
-		b'A' | b'B' | b'C' | b'D' | b'H' | b'F' | b'E' | b'P' | b'Q' | b'S' => {
+		// A cursor position report, unless it reads as F3 with modifiers
+		// (`CSI 1;mods R`), which tmux and xterm send.
+		b'R' if num(0) != 1 || !(2..=16).contains(&mods) => None,
+		b'A' | b'B' | b'C' | b'D' | b'H' | b'F' | b'E' | b'P' | b'Q' | b'R' | b'S' => {
 			let name = match fin {
 				b'A' => "up",
 				b'B' => "down",
@@ -364,6 +366,7 @@ fn csi_key(params: &[u8], fin: u8) -> Option<Key> {
 				b'E' => "begin",
 				b'P' => "f1",
 				b'Q' => "f2",
+				b'R' => "f3",
 				_ => "f4",
 			};
 			Some(Key::named(name).with_mods(mods))
