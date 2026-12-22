@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- Tapping Other in an omp question now opens the keyboard so you can type your answer.
+
 ## 1.0.2
 
 ### Breaking Changes

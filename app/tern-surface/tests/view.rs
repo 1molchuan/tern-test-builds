@@ -10070,6 +10070,56 @@ fn an_items_field_edits_the_row_in_its_labels_place() {
 }
 
 #[test]
+fn virtual_ask_opens_other_in_place_and_returns_to_the_list() {
+	let mut pane = Pane::new();
+	pane.app.ui.set_lazy(true);
+	let mut items: Vec<_> = (0..300)
+		.map(|i| {
+			json!({"id": format!("q/o{i}"), "k": "item",
+			"p": {"role": "omp.ask.check", "label": format!("Option {i}")}})
+		})
+		.collect();
+	items.push(json!({"id": "q/other", "k": "item",
+		"p": {"role": "omp.ask.check", "label": "Other…"}}));
+	pane.main(&[json!({"id": "options", "k": "list",
+	"p": {"role": "omp.ask.options", "max": {"lines": 5}, "selected": "q/other"},
+	"c": items})]);
+	assert_eq!(all(&pane, ".virtual .sf-types").len(), 1);
+	assert_eq!(all(&pane, "[data-item='q/other'].sf-types").len(), 1);
+
+	pane.frame(json!([["add", "answer", "q/other", null,
+		{"id": "answer", "k": "editor", "p": {"text": "duckdb", "cursor": 6}}],
+		["focus", "answer"]]));
+	pane.sync();
+	assert!(all(&pane, ".sf-item").len() < 50);
+	assert_eq!(all(&pane, ".virtual .sel .sf-item-field .sf-editor").len(), 1);
+	let host = pane
+		.view
+		.host_text(&mut pane.app.ui, true)
+		.expect("focused answer");
+	assert_eq!(host.text, "duckdb");
+	let list = all(&pane, ".sf-list-scroll")[0];
+	pane
+		.app
+		.ui
+		.scroll_to(list, 0.0, 0.0, ScrollBehavior::Instant);
+	pane.sync();
+	assert!(all(&pane, "[data-item='q/other']").is_empty());
+	let end = pane.app.ui.max_scroll(list)[1];
+	pane
+		.app
+		.ui
+		.scroll_to(list, 0.0, end, ScrollBehavior::Instant);
+	pane.sync();
+	assert_eq!(all(&pane, "[data-item='q/other'] .sf-editor").len(), 1);
+
+	pane.frame(json!([["del", "answer"]]));
+	pane.sync();
+	assert_eq!(all(&pane, ".virtual [data-item='q/other'].sf-types").len(), 1);
+	assert!(all(&pane, ".sf-editor").is_empty());
+}
+
+#[test]
 fn inline_ask_note_edits_the_option_without_choosing_it() {
 	let id = "form/questions/3/options/2";
 	for virtual_list in [false, true] {
