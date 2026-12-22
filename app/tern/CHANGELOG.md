@@ -71,6 +71,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - The Rust, Python, TypeScript and Go SDKs are released with Tern and carry its version
+- In plugin `keys` hints on PCs, `cmd` now shows Ctrl; use `meta`, `super` or `win` for the Windows or Super key
 
 ### Fixed
 

@@ -88,7 +88,7 @@ use crate::{
 	settings::sqlite::SqliteSettings,
 	view::{
 		Tern,
-		keymap::{self, SqliteChord, sqlite::cell::Key as Chord},
+		keymap::{SqliteChord, sqlite::cell::Key as Chord},
 		menus,
 	},
 };
@@ -377,7 +377,6 @@ struct CellPaneProps<'a> {
 	import_title:   String,
 	export_title:   String,
 	null_title:     String,
-	apply_title:    String,
 }
 
 impl Default for CellPaneProps<'_> {
@@ -408,7 +407,6 @@ impl Default for CellPaneProps<'_> {
 			import_title:   String::new(),
 			export_title:   String::new(),
 			null_title:     String::new(),
-			apply_title:    String::new(),
 		}
 	}
 }
@@ -423,6 +421,7 @@ impl CellPaneProps<'_> {
 		rtl: NodeId,
 		hex: NodeId,
 		info: &Signal<String>,
+		apply_keys: &[std::borrow::Cow<'static, str>],
 	) -> (NodeId, NodeId, NodeId) {
 		let p = self;
 		let mode_opts: Vec<SelectOption<String>> = Mode::ALL
@@ -457,8 +456,7 @@ impl CellPaneProps<'_> {
 		} else {
 			("Insert", "Typing inserts; click (or press Insert) to overwrite instead")
 		};
-		let apply = keymap::Action::Sqlite(SqliteChord::Cell(Chord::Apply));
-		let kbds = Kbds::default().keys(&keymap::shown_caps(&apply));
+		let (apply_title, kbds) = super::chord_button(SqliteChord::Cell(Chord::Apply), apply_keys);
 		let mut bar = NodeId::default();
 		let mut mode_button = NodeId::default();
 		let mut tools = NodeId::default();
@@ -551,7 +549,7 @@ impl CellPaneProps<'_> {
 							title={ovr_title} aria-pressed={if p.overwrite { "true" } else { "false" }}
 							on:click={CellAct::ToggleOverwrite}>{ovr_label}</button>
 						<button class="btn sm sq-ce-apply" class:dirty={p.modified} disabled={dis}
-							title={p.apply_title} on:click={CellAct::Apply}>
+							title={apply_title} on:click={CellAct::Apply}>
 							<span class="lbl">{tr!("sqlite.cell.apply")}</span><Kbds props={kbds}/>
 						</button>
 					</div>
@@ -639,6 +637,9 @@ pub struct CellView {
 	applied:     Option<(bool, u8, bool)>,
 	/// The info line updates independently as the caret moves.
 	info:        Signal<String>,
+
+	/// The pane resolves shared shortcuts; editor-only patches reuse them.
+	pub(super) apply_keys: Vec<std::borrow::Cow<'static, str>>,
 }
 
 /// Mounts block `id`'s Edit Cell sheet into `parent`.
@@ -647,7 +648,6 @@ pub fn mount(ui: &mut Document, parent: NodeId, id: u64, waker: stencil_thread::
 		import_title: title(Chord::Import),
 		export_title: title(Chord::Export),
 		null_title: title(Chord::SetNull),
-		apply_title: tr!("sqlite.cell.apply_data_to_cell").into_owned(),
 		..CellPaneProps::default()
 	};
 	let root = ui.create(Tag::Section);
@@ -667,7 +667,7 @@ pub fn mount(ui: &mut Document, parent: NodeId, id: u64, waker: stencil_thread::
 	});
 	let hex = HexEditor::mount(ui, root, id);
 	let info = Signal::new(String::new());
-	let (code_box, image_box, tools) = props.patch(ui, root, rtl.root, hex.root, &info);
+	let (code_box, image_box, tools) = props.patch(ui, root, rtl.root, hex.root, &info, &[]);
 	let doc: Rc<RefCell<Option<CodeDocument>>> = Rc::new(RefCell::new(None));
 	let source: CodeSource = Rc::new(OptDoc(Rc::clone(&doc)));
 	let code = CodeHandle::mount(ui, code_box, source, Layout::Block);
@@ -743,6 +743,7 @@ pub fn mount(ui: &mut Document, parent: NodeId, id: u64, waker: stencil_thread::
 		waker,
 		applied: None,
 		info,
+		apply_keys: Vec::new(),
 	}
 }
 
@@ -1248,10 +1249,9 @@ fn show(ui: &mut Document, cv: &mut CellView, settings: &SqliteSettings) {
 			import_title: title(Chord::Import),
 			export_title: title(Chord::Export),
 			null_title: title(Chord::SetNull),
-			apply_title: tr!("sqlite.cell.apply_data_to_cell").into_owned(),
 			..CellPaneProps::default()
 		}
-		.patch(ui, cv.root, cv.rtl.root, cv.hex.root, &cv.info);
+		.patch(ui, cv.root, cv.rtl.root, cv.hex.root, &cv.info, &cv.apply_keys);
 		return;
 	}
 	let cell = cv.cell.as_ref().expect("checked");
@@ -1336,9 +1336,8 @@ fn show(ui: &mut Document, cv: &mut CellView, settings: &SqliteSettings) {
 		import_title: title(Chord::Import),
 		export_title: title(Chord::Export),
 		null_title: title(Chord::SetNull),
-		apply_title: tr!("sqlite.cell.apply_data_to_cell").into_owned(),
 	}
-	.patch(ui, cv.root, cv.rtl.root, cv.hex.root, &cv.info);
+	.patch(ui, cv.root, cv.rtl.root, cv.hex.root, &cv.info, &cv.apply_keys);
 }
 
 /// The info line for the edited data (DB4S `updateCellInfoAndMode`).

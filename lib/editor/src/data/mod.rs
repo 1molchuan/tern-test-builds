@@ -47,6 +47,60 @@ fn add_key(key: stencil_ui::Key, mods: stencil_ui::Modifiers) -> bool {
 	mods.primary && key.lowercase() == stencil_ui::Key::Char('n')
 }
 
+/// Row shortcuts the host takes before the outline or rules view can run them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyClaims {
+	outline:   RowClaims,
+	rules:     RowClaims,
+	copy_path: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct RowClaims {
+	fix:    bool,
+	insert: bool,
+}
+
+impl KeyClaims {
+	/// Probe the same primary-key gestures the rows handle. Outline rows have
+	/// an edit context; rule rows do not, so the host may keep different keys.
+	pub fn resolve(keeps: impl Fn(Mode, &stencil_ui::KeyPress) -> bool) -> Self {
+		use stencil_ui::{Key, KeyPress, Modifiers, Physical};
+		let primary = |key: Key, shift| {
+			let (code, unshifted) = key.us_physical();
+			KeyPress {
+				key,
+				mods: Modifiers { primary: true, shift, ..Default::default() },
+				physical: Physical { code, unshifted },
+			}
+		};
+		let rows = |mode| RowClaims {
+			fix:    keeps(mode, &primary(Key::Char('.'), false)),
+			insert: keeps(mode, &primary(Key::Enter, false)),
+		};
+		Self {
+			outline:   rows(Mode::Outline),
+			rules:     rows(Mode::Rules),
+			copy_path: keeps(Mode::Outline, &primary(Key::Char('C'), true)),
+		}
+	}
+
+	fn get(doc: &stencil_ui::Document, root: El) -> Self {
+		doc.context::<crate::EditorPolicy>(root)
+			.map_or_default(|p| p.data_keys)
+	}
+}
+
+impl RowClaims {
+	const fn fix_keys(self) -> &'static [&'static str] {
+		if self.fix { &[] } else { &["cmd", "."] }
+	}
+
+	const fn insert_keys(self) -> &'static [&'static str] {
+		if self.insert { &[] } else { &["cmd", "enter"] }
+	}
+}
+
 /// What the data views may fetch and where they keep it
 /// ([`crate::FileView::set_net`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

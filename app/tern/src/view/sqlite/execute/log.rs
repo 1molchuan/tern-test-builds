@@ -28,7 +28,7 @@ use stencil_ui::{Document as UiDocument, NodeId, PointerButton, Tag, ui};
 use tern_icons::Icon;
 
 use crate::{
-	session::{Pane, sqlite::SqliteBlock},
+	session::Pane,
 	settings::sqlite::SqliteSettings,
 	view::{
 		Tern,
@@ -68,24 +68,26 @@ impl CodeData for OptDoc {
 /// The SQL Log drawer.
 pub struct LogView {
 	/// `.sq-log`.
-	pub root: NodeId,
+	pub root:    NodeId,
+	/// Its shortcut can change without a new log entry.
+	find_button: NodeId,
 	/// The entries, read-only.
-	code:     CodeHandle,
+	code:        CodeHandle,
 	/// Its document (made with the window's waker, [`prepare`]).
-	doc:      Rc<RefCell<Option<Document>>>,
+	doc:         Rc<RefCell<Option<Document>>>,
 	/// The window's wake for its document.
-	waker:    stencil_thread::Wake,
+	waker:       stencil_thread::Wake,
 	/// Whose entries show.
-	source:   Source,
+	source:      Source,
 	/// Last projection: log revision, source and whether the phone list is
 	/// visible.
-	shown:    Option<(u64, Source, bool)>,
+	shown:       Option<(u64, Source, bool)>,
 	/// Entries in the document.
-	rows:     usize,
+	rows:        usize,
 	/// The log's counter at the last poll.
-	seen:     u64,
+	seen:        u64,
 	/// The font (size, family) the view last applied.
-	applied:  Option<(u8, String)>,
+	applied:     Option<(u8, String)>,
 }
 
 /// The most entries the phone's list shows.
@@ -117,7 +119,7 @@ fn patch_log(
 	source: Source,
 	entries: &[Entry],
 	phone: bool,
-) -> NodeId {
+) -> (NodeId, NodeId) {
 	let count = match entries.len() {
 		0 => tr!("sqlite.execute_log.no_entries").into_owned(),
 		1 => String::from("1 entry"),
@@ -146,6 +148,7 @@ fn patch_log(
 	let mut head = NodeId::default();
 	let mut modes = NodeId::default();
 	let mut host = NodeId::default();
+	let mut find_button = NodeId::default();
 	ui!(patch doc, root =>
 		<div class="sq-log" class:empty={entries.is_empty()}>
 			<PageHead title="SQL log" sub={count.as_str()}/>
@@ -159,8 +162,7 @@ fn patch_log(
 					}}/>
 				<span class="sq-sp"/>
 				<span class="sq-log-n">{if entries.is_empty() { "" } else { count.as_str() }}</span>
-				<button class="icon-btn sq-hb" aria-label={tr!("sqlite.execute_log.find_in_the_log")}
-					title={tr!("sqlite.execute_log.find_in_the_log_f")}
+				<button ref={&mut find_button} class="icon-btn sq-hb" aria-label={tr!("sqlite.execute_log.find_in_the_log")}
 					on:click={LogAct::Find}><i:search/></button>
 				<button class="btn sm quiet" title={tr!("sqlite.execute_log.clear_the_entries_shown")}
 					on:click={LogAct::Clear}>{tr!("sqlite.execute_log.clear")}</button>
@@ -196,7 +198,7 @@ fn patch_log(
 	Toolbar::attach(doc, head);
 	doc.set_attr(modes, "aria-label", tr!("sqlite.execute_log.submitted_by"));
 	doc.set_attr(modes, "title", tr!("sqlite.execute_log.show_what_the_user_or_the_application"));
-	host
+	(host, find_button)
 }
 
 impl LogView {
@@ -274,7 +276,7 @@ pub fn mount_log(
 ) -> LogView {
 	let root = ui.create(Tag::Div);
 	ui.append(parent, root);
-	let host = patch_log(ui, root, Source::User, &[], false);
+	let (host, find_button) = patch_log(ui, root, Source::User, &[], false);
 	ui.on_action(root, move |doc, act: &LogAct| {
 		let act = act.clone();
 		crate::view::defer(doc, move |app| match act {
@@ -351,6 +353,7 @@ pub fn mount_log(
 	});
 	LogView {
 		root,
+		find_button,
 		code,
 		doc,
 		waker,
@@ -403,10 +406,18 @@ fn clear_log(app: &mut Tern, id: u64) {
 pub fn sync_log(
 	ui: &mut UiDocument,
 	view: &mut SqliteView,
-	_block: &SqliteBlock,
+	find_keys: &[Cow<'static, str>],
 	settings: &SqliteSettings,
 ) {
 	let SqliteView { db, log, .. } = view;
+	ui.set_attr(
+		log.find_button,
+		"title",
+		super::super::title_with_keys(
+			tr!("sqlite.execute_log.find_in_the_log"),
+			&crate::view::keymap::label(find_keys),
+		),
+	);
 	let font = (settings.results_font_size.max(6), settings.editor_font.clone());
 	if log.applied.as_ref() != Some(&font) {
 		log.code
@@ -551,7 +562,7 @@ pub fn set_source(app: &mut Tern, id: u64, source: Source) {
 
 /// Global Find also routes to the log, even when rebinding its shortcut
 /// removed the editor's own Find from that key.
-fn find_keys(app: &Tern, view: &SqliteView) -> Vec<Cow<'static, str>> {
+pub(in crate::view::sqlite) fn find_keys(app: &Tern, view: &SqliteView) -> Vec<Cow<'static, str>> {
 	if super::super::focused(app) != Some(view.id) || !focused(app, view) || !log_open(app, view.id)
 	{
 		return Vec::new();
@@ -637,10 +648,44 @@ mod tests {
 		app.session.set_sqlite_log(id, true);
 		app.render();
 		let view = app.stage.registered::<SqliteView>(id).unwrap();
-		view.log.code.focus(&mut app.ui);
+		let root = view.root;
+		let code = view.log.code;
+		let button = app.ui.query_all(".sq-log-head .sq-hb").unwrap()[0];
+		let title = |app: &crate::view::Tern| {
+			app.ui
+				.attr(button, "title")
+				.unwrap()
+				.text()
+				.unwrap()
+				.into_owned()
+		};
+		let label = stencil_i18n::tr!("sqlite.execute_log.find_in_the_log");
+		code.focus(&mut app.ui);
+		app.ui.dispatch_pending();
+		app.drain_deferred();
+		let view = app.stage.registered::<SqliteView>(id).unwrap();
 		assert_eq!(super::find_keys(&app, view), [if apple { "⌘" } else { "Ctrl" }, "F"]);
-		app.ui.focus(view.root);
+		let key = if apple { "⌘F" } else { "Ctrl+F" };
+		assert_eq!(title(&app), format!("{label}  {key}"));
+
+		// A new editor shortcut takes precedence without another log entry.
+		app.session
+			.settings
+			.keybinds
+			.insert("f7".into(), Binding::One("editor.find".into()));
+		crate::view::keys::apply(&mut app);
+		app.render();
+		assert_eq!(title(&app), format!("{label}  F7"));
+		app.ui.focus(button);
+		app.ui.dispatch_pending();
+		app.drain_deferred();
+		assert_eq!(title(&app), format!("{label}  {key}"));
+		app.ui.focus(root);
+		app.ui.dispatch_pending();
+		app.drain_deferred();
+		let view = app.stage.registered::<SqliteView>(id).unwrap();
 		assert!(super::find_keys(&app, view).is_empty());
+		assert_eq!(title(&app), label);
 	}
 
 	#[test]

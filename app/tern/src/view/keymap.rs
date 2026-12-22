@@ -1902,22 +1902,12 @@ pub fn shown_caps(action: &Action) -> Vec<Cow<'static, str>> {
 /// keyboards (`⌃⇧T`), `+`-joined on PCs (`Ctrl+Shift+T`), a sequence's
 /// chords spaced (`⌃B %`).
 pub fn label(caps: &[Cow<'static, str>]) -> String {
-	let pc = names_keys(keyboard());
-	let mut label = String::new();
-	let mut joined = false;
-	for cap in caps {
-		if cap == Kbds::THEN {
-			label.push(' ');
-			joined = false;
-			continue;
-		}
-		if pc && joined {
-			label.push('+');
-		}
-		label.push_str(cap);
-		joined = true;
-	}
-	label
+	let map = if names_keys(keyboard()) {
+		stencil_ui::Keymap::Pc
+	} else {
+		stencil_ui::Keymap::Apple
+	};
+	stencil_kit::caps_label(caps, map)
 }
 
 /// [`shown_caps`] as one [`label`]; empty when no key runs `action`.
@@ -1942,6 +1932,22 @@ fn plugin_binds() -> Rc<PluginKeys> {
 /// The keymap in effect.
 pub fn current() -> Rc<Keymap> {
 	CURRENT.with(|k| Rc::clone(&k.borrow()))
+}
+
+/// Identity of an immutable keymap for retained shortcut hints. A weak
+/// reference prevents address reuse without keeping the bindings themselves.
+#[derive(Clone, Default)]
+pub(super) struct Revision(std::rc::Weak<Keymap>);
+
+impl PartialEq for Revision {
+	fn eq(&self, other: &Self) -> bool {
+		self.0.ptr_eq(&other.0)
+	}
+}
+
+/// The bindings currently in effect, for comparison across renders.
+pub(super) fn revision() -> Revision {
+	CURRENT.with(|k| Revision(Rc::downgrade(&k.borrow())))
 }
 
 /// Puts the defaults with `settings`' preset, the plugins' binds `plugin`

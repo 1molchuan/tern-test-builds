@@ -878,8 +878,10 @@ pub fn cd_here(app: &mut Tern) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			&stencil_i18n::tr!("files_carly.files_ops.busy_inserts_the_path_instead")
-				.replace("⌥⏎", &stencil_kit::named_chord(&["alt", "enter"])),
+			&stencil_i18n::tr!(
+				"files_carly.files_ops.busy_inserts_the_path_instead",
+				keys = stencil_kit::named_chord(&["alt", "enter"])
+			),
 			"",
 		);
 		return;

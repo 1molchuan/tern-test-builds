@@ -393,7 +393,7 @@ struct Labels {
 struct PaneProps {
 	id:          u64,
 	labels:      Labels,
-	keymap:      Option<Rc<super::keymap::Keymap>>,
+	keymap:      super::keymap::Revision,
 	zoom:        f32,
 	process:     String,
 	pid:         u32,
@@ -1713,12 +1713,9 @@ fn sync_view(
 		.expect("mounted profile pane")
 		.props;
 	let searching = !view.query.is_empty();
-	let keymap = super::keymap::current();
+	let keymap = super::keymap::revision();
 	if old.labels == labels
-		&& old
-			.keymap
-			.as_ref()
-			.is_some_and(|old| Rc::ptr_eq(old, &keymap))
+		&& old.keymap == keymap
 		&& old.show == view.show
 		&& old.zoom == zoom
 		&& old.process == block.process
@@ -1737,7 +1734,7 @@ fn sync_view(
 	let props = PaneProps {
 		id: view.id,
 		labels,
-		keymap: Some(keymap),
+		keymap,
 		zoom,
 		process: block.process.clone(),
 		pid: block.pid,

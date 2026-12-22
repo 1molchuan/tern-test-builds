@@ -586,10 +586,34 @@ fn wins(
 pub(super) fn binding_wins(doc: &Document, mode: Mode, keys: &[Shortcut], action: &Action) -> bool {
 	let map = keymap::current();
 	let context = KeyContext::current(doc).filter(|ctx| Rc::ptr_eq(&ctx.keymap, &map));
-	wins(&map, keys, action, |other| match other {
-		_ if other == action => true,
+	wins(&map, keys, action, |other| {
+		other == action
+			|| editor_claim(mode, other)
+				.unwrap_or_else(|| context.is_none_or(|ctx| ctx.applies.contains(&address(other))))
+	})
+}
+
+/// Claims determined by the target editor alone. An inactive split must
+/// not inherit a notebook, browser or terminal's local shortcuts.
+fn editor_claim(mode: Mode, action: &Action) -> Option<bool> {
+	let data = matches!(mode, Mode::Outline | Mode::Rules);
+	Some(match action {
 		Action::Code(chord) => code_applies(chord, Some(mode), false, false),
 		Action::Markdown(_) => mode == Mode::Rendered,
+		Action::Edit(_) if data => mode == Mode::Outline,
+		Action::Run(Command::Save | Command::SaveAs | Command::Revert) if data => true,
+		Action::Run(
+			Command::LspGoToDefinition
+			| Command::LspGoToTypeDefinition
+			| Command::LspGoToImplementation
+			| Command::LspFindReferences
+			| Command::LspCodeActions
+			| Command::LspRenameSymbol
+			| Command::LspHover
+			| Command::LspTriggerCompletion
+			| Command::LspNextDiagnostic
+			| Command::LspPrevDiagnostic,
+		) if !mode.is_code() => false,
 		Action::Sqlite(_)
 		| Action::Notebook(_)
 		| Action::Board(_)
@@ -598,8 +622,23 @@ pub(super) fn binding_wins(doc: &Document, mode: Mode, keys: &[Shortcut], action
 		| Action::Browser(_)
 		| Action::Git(_)
 		| Action::Send(_)
-		| Action::Edge(_) => false,
-		_ => context.is_none_or(|ctx| ctx.applies.contains(&address(other))),
+		| Action::Edge(_)
+		| Action::FindStep(_)
+		| Action::Run(
+			Command::InspectPage
+			| Command::KeepQuick
+			| Command::FocusGlance
+			| Command::ReleaseScreen
+			| Command::ScreenFullScreen
+			| Command::ScreenGrab
+			| Command::CopySessionLink
+			| Command::SelectAll
+			| Command::Copy
+			| Command::Paste
+			| Command::Find
+			| Command::ReplyStart,
+		) => false,
+		_ => return None,
 	})
 }
 
@@ -616,18 +655,14 @@ pub(super) fn available_caps(app: &Tern, action: &Action) -> Vec<Cow<'static, st
 		.map_or_default(keymap::caps)
 }
 
-/// An outline's legend mounts before focus enters the editor. Resolve as
-/// if the outline held focus, including its registered edit context.
-pub(super) fn outline_keeps(app: &Tern, press: &KeyPress) -> bool {
-	let here = Here {
-		embed: app.is_embed(),
-		file: Some(Mode::Outline),
-		editor: Some(Mode::Outline),
-		..Here::default()
-	};
+/// Data hints mount before focus enters the editor. Project the target
+/// mode, including the edit context that Outline (but not Rules) registers.
+pub(super) fn data_keeps(app: &Tern, mode: Mode, press: &KeyPress) -> bool {
+	let here =
+		Here { embed: app.is_embed(), file: Some(mode), editor: Some(mode), ..Here::default() };
 	is_kept(
 		first(&keymap::current(), press, |action| {
-			matches!(action, Action::Edit(_)) || applies_at(app, &here, action)
+			editor_claim(mode, action).unwrap_or_else(|| applies_at(app, &here, action))
 		})
 		.0,
 	)

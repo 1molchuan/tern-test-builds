@@ -1020,7 +1020,7 @@ fn menu(doc: &mut Document, root: NodeId, x: f32, y: f32, invoker: NodeId) {
 		|label: std::borrow::Cow<'static, str>, keys: &[&str], a: Act, danger: bool| PopupItem::Row {
 			label: label.into_owned(),
 			detail: None,
-			keys: Some(stencil_kit::named_chord(keys)),
+			keys: (!keys.is_empty()).then(|| stencil_kit::named_chord(keys)),
 			icon: None,
 			checked: None,
 			radio: false,
@@ -1029,13 +1029,14 @@ fn menu(doc: &mut Document, root: NodeId, x: f32, y: f32, invoker: NodeId) {
 			on_click: Rc::new(move |doc| act(doc, root, a)),
 		};
 	let mut items = Vec::new();
+	let keys = super::KeyClaims::get(doc, root).rules;
 	if editable && fix {
-		items.push(item(tr!("data_rules.menu_fix"), &["cmd", "."], Act::Fix, false));
+		items.push(item(tr!("data_rules.menu_fix"), keys.fix_keys(), Act::Fix, false));
 		items.push(PopupItem::Separator);
 	}
 	if editable {
 		items.push(item(tr!("data_rules.menu_edit"), &["enter"], Act::Edit, false));
-		items.push(item(tr!("data_rules.menu_insert"), &["cmd", "enter"], Act::Insert, false));
+		items.push(item(tr!("data_rules.menu_insert"), keys.insert_keys(), Act::Insert, false));
 		items.push(item(tr!("data_rules.menu_comment"), &["alt", "enter"], Act::Comment, false));
 		items.push(item(tr!("data_rules.menu_move_up"), &["cmd", "up"], Act::MoveBy(-1), false));
 		items.push(item(tr!("data_rules.menu_move_down"), &["cmd", "down"], Act::MoveBy(1), false));

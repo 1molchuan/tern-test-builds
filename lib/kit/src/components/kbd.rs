@@ -248,6 +248,27 @@ fn named_chord_on(map: Keymap, keys: &[impl AsRef<str>]) -> String {
 	named_caps(map, keys).join(if map == Keymap::Pc { "+" } else { "" })
 }
 
+/// Format already resolved caps as a label, keeping [`Kbds::THEN`]
+/// boundaries between chords and using `+` within PC chords.
+pub fn caps_label(caps: &[impl AsRef<str>], map: Keymap) -> String {
+	let mut label = String::new();
+	let mut joined = false;
+	for cap in caps {
+		let cap = cap.as_ref();
+		if cap == Kbds::THEN {
+			label.push(' ');
+			joined = false;
+			continue;
+		}
+		if map == Keymap::Pc && joined {
+			label.push('+');
+		}
+		label.push_str(cap);
+		joined = true;
+	}
+	label
+}
+
 /// The shortcut key with `key` (a name [`keycap`] takes: `Enter`, `A`) as
 /// one label [`Kbd`] and tooltips read, the way the viewer's keyboard writes
 /// it: `⌘⏎`, `⌘A` on Apple's, `Ctrl+Enter`, `Ctrl+A` on PCs.
@@ -458,6 +479,8 @@ mod tests {
 	#[test]
 	fn a_sequence_draws_a_cap_per_chord_with_then_only_between_caps() {
 		let keys = written_caps("Ctrl+B %");
+		assert_eq!(super::caps_label(&keys, Keymap::Pc), "Ctrl+B %");
+		assert_eq!(super::caps_label(&["⌘", "K", Kbds::THEN, "⌘", "S"], Keymap::Apple), "⌘K ⌘S");
 		let boxed = drawn(Kbds::default().keys(&keys));
 		assert_eq!(
 			boxed,

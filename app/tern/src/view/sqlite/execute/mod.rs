@@ -42,6 +42,7 @@ use stencil_ui::{
 use stencil_window::system::DialogResult;
 use tern_icons::Icon;
 
+pub(super) use self::log::find_keys as log_find_keys;
 pub use self::{
 	close::{guard_close, project_saved, project_unsaved},
 	log::{LogView, find as find_log, focused as log_focused, mount_log, sync_log},
@@ -69,10 +70,11 @@ enum ExecAct {
 
 #[derive(Default)]
 struct ExecuteProps {
-	can_run:  bool,
-	running:  bool,
-	run_keys: Vec<Cow<'static, str>>,
-	chips:    Vec<tabs::Chip>,
+	can_run:    bool,
+	running:    bool,
+	run_keys:   Vec<Cow<'static, str>>,
+	stop_title: String,
+	chips:      Vec<tabs::Chip>,
 }
 
 #[derive(Default)]
@@ -121,10 +123,10 @@ impl RetainedComponent for ExecutePane {
 						<i:play/><span class="lbl">{tr!("sqlite.execute.execute")}</span><Kbds props={kbds}/>
 					</button>
 					<button class="icon-btn sq-hb" class:dis={!p.can_run} disabled={run_dis}
-						title={chord_title(Chord::ExecuteLine)} aria-label={Chord::ExecuteLine.label()}
+						title={super::chord_title(SqliteChord::Execute(Chord::ExecuteLine))} aria-label={Chord::ExecuteLine.label()}
 						on:click={ExecAct::Run(Scope::Line)}><i:corner-down-right/></button>
 					<button class="icon-btn sq-hb sq-x-stop" class:dis={!p.running} disabled={stop_dis}
-						title={chord_title(Chord::Stop)} aria-label={Chord::Stop.label()}
+						title={p.stop_title.as_str()} aria-label={Chord::Stop.label()}
 						on:click={ExecAct::Stop}><i:stop/></button>
 					<span class="sq-div"/>
 					<button class="icon-btn sq-hb" aria-label={tr!("sqlite.execute.sql_menu")} title="SQL"
@@ -406,16 +408,11 @@ fn save_split(app: &mut Tern, fraction: f32, editor: bool) {
 	app.session.save_settings();
 }
 
-/// A chord's tooltip: its label and keys.
-fn chord_title(chord: Chord) -> String {
-	let keys = super::super::keymap::shown_label(&super::super::keymap::Action::Sqlite(
-		super::super::keymap::SqliteChord::Execute(chord),
-	));
-	if keys.is_empty() {
-		chord.label().into_owned()
-	} else {
-		format!("{}  {keys}", chord.label())
-	}
+/// The toolbar and read-only notice share the binding that can stop the run.
+pub(super) fn stop_title(app: &Tern, id: u64) -> String {
+	let chord = SqliteChord::Execute(Chord::Stop);
+	let keys = super::shortcut_caps(app, id, chord);
+	super::title_with_keys(chord.label(), &keymap::label(&keys))
 }
 
 /// A chord's keycaps for a menu row.
@@ -446,6 +443,7 @@ pub fn sync(
 	ui: &mut Document,
 	view: &mut SqliteView,
 	run_keys: Vec<Cow<'static, str>>,
+	stop_title: String,
 	settings: &SqliteSettings,
 ) {
 	apply_settings(ui, view, settings);
@@ -462,6 +460,7 @@ pub fn sync(
 		can_run: view.is_open() && !running,
 		running,
 		run_keys,
+		stop_title,
 		chips: tabs::chips(&view.execute, settings),
 	});
 	results::sync(ui, view, settings);
@@ -939,11 +938,12 @@ fn refused(app: &mut Tern, block: u64, _slot: u32) {
 		.registered::<crate::view::sqlite::SqliteView>(block)
 		.is_some_and(|v| v.execute.running.is_some())
 	{
+		let stop = stop_title(app, block);
 		stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Info,
 			&tr!("sqlite.execute.the_editor_is_read_only_while_statements"),
-			&tr!("sqlite.execute.stop"),
+			&stop,
 		);
 	}
 }
@@ -990,7 +990,7 @@ fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuContext)
 			.on_click(move |doc: &mut Document| code.run_chord(doc, c))
 	};
 	let area = |key: Chord| {
-		let caps = super::area_caps(app, block, SqliteChord::Execute(key));
+		let caps = super::shortcut_caps(app, block, SqliteChord::Execute(key));
 		stencil_kit::MenuItem::new(key.label())
 			.sub(menus::chord(&caps))
 			.on_click(move |doc: &mut Document| {

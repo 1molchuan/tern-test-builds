@@ -1100,21 +1100,9 @@ fn drag_end(doc: &mut Document, root: El, _ev: &mut Event) {
 	}
 }
 
-/// The outline's Copy Path gesture, for a host to check in its keymap.
-pub fn copy_path_press() -> stencil_ui::KeyPress {
-	stencil_ui::KeyPress {
-		key:      Key::Char('C'),
-		mods:     stencil_ui::Modifiers { primary: true, shift: true, ..Default::default() },
-		physical: stencil_ui::Physical { code: stencil_ui::Code::KeyC, unshifted: Some('c') },
-	}
-}
-
 /// The outline yields to any host action, not only the editor's Copy.
 pub(super) fn copy_path_keys(doc: &Document, node: El) -> &'static [&'static str] {
-	if doc
-		.context::<crate::EditorPolicy>(node)
-		.is_some_and(|policy| policy.outline_keeps_copy_path)
-	{
+	if super::KeyClaims::get(doc, node).copy_path {
 		&[]
 	} else {
 		&["shift", "cmd", "c"]
@@ -1158,8 +1146,9 @@ fn menu(doc: &mut Document, root: El, x: f32, y: f32, invoker: El) {
 		}
 	};
 	let mut items = Vec::new();
+	let keys = super::KeyClaims::get(doc, root).outline;
 	if editable && fix {
-		items.push(item(tr!("data_outline.menu_fix"), &["cmd", "."], Act::Fix, false));
+		items.push(item(tr!("data_outline.menu_fix"), keys.fix_keys(), Act::Fix, false));
 		items.push(PopupItem::Separator);
 	}
 	if editable {
@@ -1167,7 +1156,7 @@ fn menu(doc: &mut Document, root: El, x: f32, y: f32, invoker: El) {
 		if has_key {
 			items.push(item(tr!("data_outline.menu_rename"), &["F2"], Act::Rename, false));
 		}
-		items.push(item(tr!("data_outline.menu_insert"), &["cmd", "enter"], Act::Insert, false));
+		items.push(item(tr!("data_outline.menu_insert"), keys.insert_keys(), Act::Insert, false));
 		if has_node {
 			items.push(item(tr!("data_outline.menu_duplicate"), &["cmd", "d"], Act::Duplicate, false));
 			items.push(item(tr!("data_outline.menu_move_up"), &["cmd", "up"], Act::MoveBy(-1), false));

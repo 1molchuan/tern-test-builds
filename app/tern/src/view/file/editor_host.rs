@@ -125,12 +125,12 @@ pub(in crate::view) fn policy(app: &Tern, id: u64) -> EditorPolicy {
 	policy
 }
 
-/// The outline's legend is built before its rows take focus. Resolve the
-/// host's claim in that context, not the previously focused pane.
+/// Resolve the data views' shortcuts in their row context, not the
+/// previously focused pane.
 pub(in crate::view) fn refresh_keys(app: &Tern, policy: &mut EditorPolicy) {
 	policy.mode_keys = mode_keys();
-	policy.outline_keeps_copy_path =
-		keys::outline_keeps(app, &stencil_editor::data::outline::copy_path_press());
+	policy.data_keys =
+		stencil_editor::data::KeyClaims::resolve(|mode, press| keys::data_keeps(app, mode, press));
 }
 
 /// A block menu opens in the editor whose key context dispatch will use.
@@ -568,6 +568,105 @@ mod tests {
 	}
 
 	#[test]
+	fn save_hints_follow_rebinds_and_mode_changes_without_another_status_update() {
+		let settings = Settings {
+			swap_ctrl_cmd: true,
+			keybinds: [
+				("ctrl+s".into(), Binding::One("unbind".into())),
+				("f8".into(), Binding::Many(vec!["inspect_page".into(), "save".into()])),
+			]
+			.into(),
+			..Settings::default()
+		};
+		let dir = tempfile::tempdir().unwrap();
+		let mut app = window(dir.path(), settings);
+		let parent = app.ui.body();
+		let policy = policy(&app, 0);
+		app.ui.provide(parent, policy);
+		let handle = FileHandle::mount(
+			&mut app.ui,
+			parent,
+			Kind::Markdown,
+			Mode::Source,
+			false,
+			Rc::new(RefCell::new(None::<Document>)),
+		);
+		let titles = |ui: &UiDocument| {
+			[".ed-dirty", ".ed-chips .ed-chip:not(.lock)"].map(|selector| {
+				let node = ui.query_all_in(handle.root(), selector).unwrap()[0];
+				ui.attr(node, "title").unwrap().text().unwrap().into_owned()
+			})
+		};
+		let mut status = Status { dirty: true, new_file: true, ..Status::default() };
+		handle.with_view(&mut app.ui, |ui, view| view.status(ui, &status, ui.now));
+		let bare = titles(&app.ui).map(|title| title.strip_suffix("  F8").unwrap().to_owned());
+		app.session.settings.keybinds.remove("f8");
+		keys::apply(&mut app);
+		handle.with_view(&mut app.ui, |ui, view| view.refresh_keys(ui));
+		assert_eq!(titles(&app.ui), bare);
+		app.session
+			.settings
+			.keybinds
+			.insert("f9".into(), Binding::One("save".into()));
+		keys::apply(&mut app);
+		handle.with_view(&mut app.ui, |ui, view| view.refresh_keys(ui));
+		assert_eq!(titles(&app.ui), bare.each_ref().map(|title| format!("{title}  F9")));
+		handle.with_view(&mut app.ui, |ui, view| view.set_kind(ui, Kind::Markdown, Mode::Hex));
+		assert_eq!(titles(&app.ui), bare);
+		handle.with_view(&mut app.ui, |ui, view| {
+			view.set_kind(ui, Kind::Markdown, Mode::Source);
+			status.read_only = Some("locked".into());
+			view.status(ui, &status, ui.now);
+		});
+		assert_eq!(titles(&app.ui), bare);
+	}
+
+	#[test]
+	fn rule_fix_shows_the_viewers_shortcut_only_when_the_host_leaves_it_free() {
+		let dir = tempfile::tempdir().unwrap();
+		let mut app = window(dir.path(), Settings { swap_ctrl_cmd: true, ..Settings::default() });
+		let mut policy = policy(&app, 0);
+		let parent = app.ui.body();
+		app.ui.provide(parent, policy.clone());
+		let meta = FileMeta::new(".gitignore", Kind::Rules, 7, Default::default(), false);
+		let data = Document::new(Rope::from("*.log \n"), meta, &stencil_thread::Wake::Noop);
+		let handle = FileHandle::mount(
+			&mut app.ui,
+			parent,
+			Kind::Rules,
+			Mode::Rules,
+			false,
+			Rc::new(RefCell::new(data)),
+		);
+		handle.with(&mut app.ui, |ui, view, doc| {
+			view.status(
+				ui,
+				&Status { path: ".gitignore".into(), load: Load::Ready, ..Status::default() },
+				ui.now,
+			);
+			view.show(ui, doc.as_deref());
+		});
+		let keys = stencil_kit::primary_chord(".");
+		for (binding, visible) in [("palette", false), ("edit.copy", true), ("unbind", true)] {
+			app.session
+				.settings
+				.keybinds
+				.insert("ctrl+.".into(), Binding::One(binding.into()));
+			keys::apply(&mut app);
+			refresh_keys(&app, &mut policy);
+			app.ui.provide(handle.root(), policy.clone());
+			handle.with_view(&mut app.ui, |ui, view| view.refresh_keys(ui));
+			let fix = app
+				.ui
+				.query_all_in(handle.root(), ".ed-dr-row [data-act=fix]")
+				.unwrap()[0];
+			let text = app.ui.text_content(fix);
+			assert!(!text.is_empty());
+			assert_eq!(text.contains(&keys), visible, "{binding}");
+		}
+	}
+
+	#[test]
 	fn outline_legend_accounts_for_the_host_before_focus_and_after_rebinding() {
 		let settings = Settings {
 			swap_ctrl_cmd: true,
@@ -599,9 +698,14 @@ mod tests {
 		});
 		let copy_path = stencil_kit::named_chord(&["shift", "cmd", "c"]);
 		assert!(!app.ui.text_content(handle.root()).contains(&copy_path));
-		for (binding, visible) in
-			[("unbind", true), ("edit.copy", false), ("editor.select_line", true), ("palette", false)]
-		{
+		for (binding, visible) in [
+			("unbind", true),
+			("edit.copy", false),
+			("editor.select_line", true),
+			("inspect_page", true),
+			("save", false),
+			("palette", false),
+		] {
 			app.session
 				.settings
 				.keybinds

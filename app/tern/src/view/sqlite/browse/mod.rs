@@ -325,7 +325,7 @@ pub struct BrowseView {
 	/// The table picker.
 	picker:             SelectHandle<ObjectId>,
 	/// The bindings last shown by the table picker.
-	shortcuts:          Weak<keymap::Keymap>,
+	shortcuts:          keymap::Revision,
 	/// The column tools (filters, sorting, columns, formats).
 	pub columns:        columns::ColumnsView,
 	/// The find & replace bar.
@@ -359,8 +359,8 @@ pub struct BrowseView {
 impl BrowseView {
 	/// The table picker mounts once, outside the toolbar's retained patch.
 	fn sync_shortcuts(&mut self, ui: &mut Document) {
-		let current = Rc::downgrade(&keymap::current());
-		if self.shortcuts.ptr_eq(&current) {
+		let current = keymap::revision();
+		if self.shortcuts == current {
 			return;
 		}
 		self.shortcuts = current;
@@ -790,7 +790,7 @@ pub fn mount(ui: &mut Document, parent: NodeId, id: u64) -> BrowseView {
 	let mut browse = BrowseView {
 		root,
 		picker,
-		shortcuts: Weak::new(),
+		shortcuts: keymap::Revision::default(),
 		columns: columns::mount(ui, col_tools, col_bar, id),
 		find,
 		goto,

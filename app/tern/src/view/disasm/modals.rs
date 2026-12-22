@@ -657,7 +657,7 @@ pub fn sync(ui: &mut Document, view: &DisasmView, block: &DisasmBlock) {
 			view.inspector.rev,
 			view.sidebar.rev,
 			view.pseudo.rev,
-			std::rc::Rc::as_ptr(&keymap::current()).addr(),
+			keymap::revision(),
 		)
 	});
 	ui!(retain ui, slot =>
@@ -3668,25 +3668,42 @@ fn patch_preview_text(input: &str) -> (String, bool) {
 
 #[cfg(test)]
 mod tests {
+	use super::*;
 	use crate::{
 		plugins::PluginKeys,
 		settings::{Binding, Settings},
-		view::keymap::{self, Action, DisasmChord},
+		view::keymap::Action,
 	};
 
 	#[test]
-	fn search_dialog_does_not_advertise_rebound_find_next() {
+	fn an_open_dialog_updates_its_shortcut_without_resetting_the_input() {
+		let mut ui = Document::new();
+		let body = ui.body();
 		let mut settings = Settings::default();
-		settings
-			.keybinds
-			.insert("f8".into(), Binding::One(Action::Disasm(DisasmChord::FindNext).to_string()));
 		let plugins = PluginKeys::default();
-		let errors = keymap::apply(&settings, &plugins);
-		let status = super::search_status_text(false, 0);
-		keymap::apply(&Settings::default(), &plugins);
+		let block = DisasmBlock::new(Default::default(), None, &settings.disasm);
+		let mut view = super::super::mount(&mut ui, body, 1, &block);
+		view.modal = ActiveModal::LoadHeader { path: String::new() };
+		let bind = |settings: &mut Settings, key: &str| {
+			settings.keybinds.clear();
+			settings
+				.keybinds
+				.insert(key.into(), Binding::One(Action::Disasm(DisasmChord::LoadHeader).to_string()));
+			assert!(keymap::apply(settings, &plugins).is_empty());
+		};
+		bind(&mut settings, "f6");
+		sync(&mut ui, &view, &block);
+		let hint = |ui: &Document| ui.text_content(ui.query_all(".da-modal-kbd").unwrap()[0]);
+		assert_eq!(hint(&ui), "F6");
+		let input = ui.focused().expect("header path field");
+		ui.set_input_value(input, "types.h");
 
-		assert!(errors.is_empty(), "{errors:?}");
-		assert!(status.contains("Enter"), "{status}");
-		assert!(!status.contains("F8"), "{status}");
+		bind(&mut settings, "f7");
+		bind(&mut settings, "f8");
+		sync(&mut ui, &view, &block);
+		keymap::apply(&Settings::default(), &plugins);
+		assert_eq!(hint(&ui), "F8");
+		assert_eq!(ui.focused(), Some(input));
+		assert_eq!(ui.input_value(input), "types.h");
 	}
 }
