@@ -2108,7 +2108,7 @@
 }
 
 /* ---------- full-screen covers (apps, the prefs page, screen pickers) span the pane, off the transcript's measure */
-.tv-cover > .sf-chat-console.sf-main:not([data-surface='omp.rewind']) {
+.tv-cover > .sf-chat-console.sf-main:not([data-surface='omp.rewind'], .sf-transcript) {
 	max-width: none;
 	margin: 0;
 	padding-left: 0;

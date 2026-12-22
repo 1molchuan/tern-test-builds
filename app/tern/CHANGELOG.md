@@ -482,6 +482,12 @@ versions (`src/changelog.rs`).
 - TypeScript SDK: after a `session.blobs()` query failed to send, the next one could hang or return the wrong blob IDs
 - Stylesheets using `:has()` before a `~` sibling selector could make Tern lag on every change inside the matched element
 - Canvas plugins couldn't apply drag reorders or drops because the action didn't say which item moved
+- A notification during a reply could leave its Copy button and turn summary covering the request metrics
+- A collapsed task could cut through a pending agent's name
+- A long hash in an agent report could push Open chat and Retry out of the pane
+- Full-screen conversations could stretch past your chosen chat width
+- A bright accent could make the frame around a question stand out more than the question itself
+
 
 ## 1.0.0
 

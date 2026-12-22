@@ -51,12 +51,12 @@
 }
 
 /* the pane cover (prefs, full-screen apps, screen pickers) is a page of its own: no measure, edge to edge */
-.tv-cover .sf-chat-reader.sf-main:not([data-surface='omp.rewind']) {
+.tv-cover .sf-chat-reader.sf-main:not([data-surface='omp.rewind'], .sf-transcript) {
 	align-items: stretch;
 	gap: var(--sf-block-gap);
 	padding: 6px 0;
 }
-.tv-cover .sf-chat-reader.sf-main:not([data-surface='omp.rewind']) > * {
+.tv-cover .sf-chat-reader.sf-main:not([data-surface='omp.rewind'], .sf-transcript) > * {
 	align-self: stretch;
 	max-width: none;
 }

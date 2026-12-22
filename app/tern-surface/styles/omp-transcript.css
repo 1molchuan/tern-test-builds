@@ -657,15 +657,24 @@
 	}
 	/* a footer more of the chat follows than a new message (an attempt omp retried, then the retry's
 	   work): its reply keeps the room the footer gets before a message, so it never covers what
-	   follows; a request's usage line under the reply keeps it instead */
+	   follows; a request's usage line under the reply keeps it instead. The view pairs the blocks
+	   across toasts, whose hidden elements still count as CSS siblings. */
 	.sf-main
 		> [data-role='omp.assistant']:has(> [data-role='omp.turn.usage']):has(
 			+ :not(.sf-card[data-role='omp.user'])
-		):not(:has(+ .sf-col > [data-role='omp.usage.turn'])),
-	.sf-main
-		> [data-role='omp.assistant']:has(> [data-role='omp.turn.usage'])
-		+ .sf-col:has(> [data-role='omp.usage.turn']):has(+ :not(.sf-card[data-role='omp.user'])) {
+		):not(.sf-with-metrics) {
 		margin-bottom: var(--sf-turn-gap);
+	}
+	.sf-main > .sf-under-reply {
+		/* Leave the copy button's entire hit box clear of the following block. */
+		margin-bottom: max(0px, 24px - var(--sf-work-gap));
+	}
+	.sf-main > .sf-with-metrics > .sf-row[data-role='omp.turn.usage'] {
+		align-items: center;
+		padding-top: 0;
+		> .sf-icon[data-role='omp.turn.copy'] {
+			margin-block: 0;
+		}
 	}
 	/* work right under that footer keeps the gap it hangs in: no pulling up to the reply */
 	.sf-main
@@ -731,7 +740,7 @@
 }
 
 @scope (.sf-main) {
-	:scope > .sf:has(+ .sf-col > [data-role='omp.usage.turn']) > [data-role='omp.turn.usage'] {
+	:scope > .sf-with-metrics > [data-role='omp.turn.usage'] {
 		top: calc(100% + 20px);
 	}
 }
@@ -2288,7 +2297,8 @@
 	}
 
 	/* ---------- the inline ask: omp's questions at the transcript's end, above the composer (omp's
-	   `omp.ask.card`), a /btw note's accent-washed card. `ask` and how many are answered head it;
+	   `omp.ask.card`), on the card surface so the open question stays raised even with a white
+	   accent. `ask` and how many are answered head it;
 	   the question being answered is open on the card's raised face, its controls the ask form's
 	   (omp-panels.css); every other question folds to one quiet line over its answer or a few option
 	   pills a click picks; Cancel and Submit sit under a hairline at its foot. While a composer draft
@@ -2300,8 +2310,8 @@
 		gap: 14px;
 		padding: 12px var(--ask-x) 0;
 		border-radius: 12px;
-		background: var(--accent-tint);
-		box-shadow: inset 0 0 0 1px var(--accent-border);
+		background: var(--bg-4);
+		box-shadow: inset 0 0 0 1px var(--l2);
 		animation: omp-arrive 0.28s var(--out) backwards;
 		> :is([data-role='omp.ask.card.body'], [data-role='omp.ask.skip']):last-child {
 			margin-bottom: 12px;

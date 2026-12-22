@@ -1521,20 +1521,21 @@
 }
 
 /* ---------- screen surfaces (apps, prefs, screen pickers) own the whole cover: no column, no rail */
-.tv-cover > .sf-chat-spine.sf-region.sf-main:not([data-surface='omp.rewind']) {
+.tv-cover > .sf-chat-spine.sf-region.sf-main:not([data-surface='omp.rewind'], .sf-transcript) {
 	max-width: none;
 	margin: 0;
 	padding: 6px 0;
 	gap: var(--sf-block-gap);
 }
-.tv-cover > .sf-chat-spine.sf-region.sf-main:not([data-surface='omp.rewind'])::before {
+.tv-cover
+	> .sf-chat-spine.sf-region.sf-main:not([data-surface='omp.rewind'], .sf-transcript)::before {
 	content: none;
 }
-.tv-cover > .sf-chat-spine.sf-region.sf-main:not([data-surface='omp.rewind']) > * {
+.tv-cover > .sf-chat-spine.sf-region.sf-main:not([data-surface='omp.rewind'], .sf-transcript) > * {
 	margin-left: 0;
 }
 .tv-cover
-	> .sf-chat-spine.sf-region.sf-main:not([data-surface='omp.rewind'])
+	> .sf-chat-spine.sf-region.sf-main:not([data-surface='omp.rewind'], .sf-transcript)
 	> :is(
 		.sf,
 		.sf-section,
