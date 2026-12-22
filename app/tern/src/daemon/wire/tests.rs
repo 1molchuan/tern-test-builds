@@ -1651,7 +1651,11 @@ fn hibernation_messages_round_trip_and_ride_their_streams() {
 	};
 	assert_eq!(search.route(), None);
 	assert_eq!(Reply::decode(Bytes::from(search.encode())), Ok(search));
-	for event in [Event::PaneHibernated { pane: 3 }, Event::PaneWoke { pane: 3 }] {
+	for event in
+		[Event::PaneHibernated { pane: 3 }, Event::PaneWoke { pane: 3 }, Event::StatusChanged {
+			pane:  3,
+			state: AttentionState::Failed,
+		}] {
 		assert!(Events::ALL.contains(event.kind()));
 		let reply = Reply::Event(event);
 		assert_eq!(Reply::decode(Bytes::from(reply.encode())), Ok(reply));

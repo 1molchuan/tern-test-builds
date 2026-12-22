@@ -26,8 +26,10 @@ use crate::{
 /// Live Update.
 pub const MAX_OPTIONS: usize = 3;
 
-/// What a pane's program is doing, as far as its user is concerned.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+/// What a pane's program is doing, as far as its user is concerned;
+/// serialized as OSC 7501 names it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum AttentionState {
 	/// At rest, or it never said.
 	#[default]
@@ -36,10 +38,13 @@ pub enum AttentionState {
 	Working,
 	/// It waits on the user: it says it is blocked (OSC 7501 `blocked`),
 	/// or, not reporting its status, sent a notification (OSC 9/99/777).
+	#[serde(rename = "blocked")]
 	Waiting,
 	/// It says it finished a piece of work (OSC 7501 `done`).
+	#[serde(rename = "done")]
 	Finished,
 	/// It says it failed and stopped (OSC 7501 `error`).
+	#[serde(rename = "error")]
 	Failed,
 }
 

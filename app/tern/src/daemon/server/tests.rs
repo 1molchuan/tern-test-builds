@@ -5830,6 +5830,44 @@ fn a_panes_status_reports_say_how_it_stands_and_what_it_waits_with() {
 }
 
 #[test]
+fn subscribers_hear_each_change_of_a_panes_reported_status_once() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	fed_pane(&mut daemon, 7, "");
+	let rx = hello_at(&mut daemon, 1, wire::VERSION);
+	daemon.note(Note::Request(1, Request::Subscribe { events: wire::Events::STATUS_CHANGED }));
+	heard(&rx);
+	let mut told = |bytes: &[u8]| -> Vec<String> {
+		written(&mut daemon, 7, bytes);
+		heard(&rx)
+			.into_iter()
+			.filter_map(|reply| match reply {
+				Reply::Event(event) => {
+					let event = serde_json::to_value(event).expect("serializes");
+					assert_eq!(event["event"], "status_changed");
+					assert_eq!(event["pane"], 7);
+					Some(event["state"].as_str().expect("a state").to_owned())
+				},
+				_ => None,
+			})
+			.collect()
+	};
+	// Progress stands in for reports; a notification between them is none.
+	assert_eq!(told(b"\x1b]9;4;3\x07"), ["working"]);
+	assert!(told(b"\x1b]777;notify;Claude;Needs your approval\x07").is_empty());
+	assert!(told(b"\x1b]9;4;1;50\x07").is_empty());
+	assert_eq!(told(b"\x1b]9;4;0\x07"), ["idle"]);
+
+	// A whole turn in one stretch of output.
+	let turn = b"\x1b]7501;state=working\x07\x1b]7501;state=blocked\x07\x1b]7501;state=done\x07";
+	assert_eq!(told(turn), ["working", "blocked", "done"]);
+	// Another task or message in the same state is no change.
+	assert_eq!(told(b"\x1b]7501;state=working:id=a\x07"), ["working"]);
+	assert!(told(b"\x1b]7501;state=working:id=b:progress=40\x07").is_empty());
+	assert_eq!(told(b"\x1b]7501;state=error:id=b\x07"), ["error"]);
+}
+
+#[test]
 fn a_notification_waits_only_from_a_program_that_reports_no_status_until_it_is_typed_at() {
 	let (_wakeup, notes) = channel().expect("channel");
 	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
@@ -6254,6 +6292,43 @@ fn settle_sleep(daemon: &mut Daemon, wakeup: &Wakeup) {
 		}
 		daemon.poll_sleepers();
 	}
+}
+
+/// A program put to sleep while it works is heard working again once it
+/// woke.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_pane_put_to_sleep_working_is_heard_working_once_it_wakes() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let command = format!("printf '\\033]7501;state=working\\007'\nexec {CHAT_PROGRAM}");
+	let (wakeup, mut daemon, window, _session) = sleepy_daemon(dir.path(), &command);
+	let events = wire::Events::STATUS_CHANGED.with(wire::Events::PANE_HIBERNATED);
+	daemon.note(Note::Request(1, Request::Subscribe { events }));
+	let told = || -> Vec<Event> {
+		heard(&window)
+			.into_iter()
+			.filter_map(|reply| match reply {
+				Reply::Event(event) => Some(event),
+				_ => None,
+			})
+			.collect()
+	};
+	let working = [Event::StatusChanged { pane: 7, state: AttentionState::Working }];
+	let pane = daemon.panes.get_mut(&7).expect("the pane");
+	pane.term.screen_mut().feed(b"\x1b]7501;state=working\x07");
+	assert_eq!(answer(7, pane).0, working);
+
+	daemon.request(1, Request::Hibernate { id: 1, pane: 7 });
+	settle_sleep(&mut daemon, &wakeup);
+	assert_eq!(told(), [Event::PaneHibernated { pane: 7 }]);
+
+	daemon.request(1, Request::Wake { id: 2, pane: 7 });
+	let mut woken = Vec::new();
+	run_until(&mut daemon, &wakeup, &[], |_, _| {
+		woken.extend(told());
+		!woken.is_empty()
+	});
+	assert_eq!(woken, working);
 }
 
 /// A sleeping pane resizes, pages its surface, is searched and captured

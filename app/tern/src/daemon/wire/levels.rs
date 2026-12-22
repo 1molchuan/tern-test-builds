@@ -203,13 +203,14 @@ use super::*;
 /// ([`CHILD_PID_LEVEL`]).
 /// 93: a restarted pane may reopen itself, going on with what it runs
 /// ([`Spawn::reopens`] in [`Request::RestartPane`]).
+/// 94: [`Event::StatusChanged`].
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 93;
+pub const VERSION: u32 = 94;
 
 /// The first level whose local windows receive a pane's live PTY child PID.
 pub const CHILD_PID_LEVEL: u32 = 92;

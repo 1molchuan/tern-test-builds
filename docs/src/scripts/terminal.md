@@ -213,6 +213,16 @@ turn; selecting a different child in the same state is a new attention event.
 Clearing an id removes its entire subtree and surfaces the next most urgent
 remaining record.
 
+From a shell, `tern events --filter status_changed` prints a JSON line each
+time the state of a pane's most urgent record changes, such as
+`{"event":"status_changed","pane":7,"state":"done"}`. With no record left, the
+state is `idle`. `OSC 9;4` progress standing in for a record counts; another
+record or message in the same state, such as a second question, does not. It
+prints only changes after it has subscribed, so give it a moment before
+sending a prompt. A program that exits, or whose pane is closed or put to
+sleep, may leave its last state standing: add `pane_exited`, `pane_closed` and
+`pane_hibernated` to the filter to hear that too.
+
 For example, a file passed to `feed` can contain:
 
 ```text

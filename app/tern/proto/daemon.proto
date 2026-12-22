@@ -1311,6 +1311,11 @@ message Event {
   message PaneWoke {
     uint64 pane = 1;
   }
+  // The state of a pane's program status reports changed (level 94).
+  message StatusChanged {
+    uint64 pane = 1;
+    AttentionState state = 2;
+  }
 
   oneof kind {
     ClientConnected client_connected = 1;
@@ -1325,6 +1330,7 @@ message Event {
     Bell bell = 10;
     PaneHibernated pane_hibernated = 11;
     PaneWoke pane_woke = 12;
+    StatusChanged status_changed = 13;
   }
 }
 

@@ -1837,6 +1837,7 @@ impl Daemon {
 		cold.kept_shell = kept_shell;
 		cold.kept_shell_started = kept.then_some(shell_started).flatten();
 		p.sleep = Sleep::Hibernated(Box::new(cold));
+		p.attention.slept();
 		self.saves.dirty = true;
 		self.saves.resume_dirty = true;
 		if !kept {
