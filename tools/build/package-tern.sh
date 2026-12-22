@@ -528,7 +528,8 @@ macos-*)
 		4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f 1)/rcodesign
 	# What `tern bundle` writes, checked in (`just tern-bundle`) and compared
 	# with it by app/tern/tests/bundle.rs: packaging builds no Tern for this host.
-	app=$stage/Tern.app
+	app=$stage/bundle/Tern.app
+	mkdir "$stage/bundle"
 	cp -R app/tern/assets/macos/Tern.app "$app"
 	helper="$app/Contents/Helpers/Tern Tray.app"
 	sed -i "s/@VERSION@/$version/g" "$app/Contents/Info.plist" "$helper/Contents/Info.plist"

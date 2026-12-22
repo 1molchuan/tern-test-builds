@@ -40,8 +40,9 @@ name: Tern
 # The binaries ship stripped; each target's debug symbols (.dSYM, .debug,
 # .pdb, the unstripped libtern.so) are a -symbols archive beside its
 # packages, kept as a run artifact and, when publishing, on build.stencil.so
-# for admins. The `testflight` job builds Tern for iPhone and iPad on macOS
-# and, for a release tag, uploads it to App Store Connect for TestFlight.
+# for admins. The `ios` job compiles Tern for iPhone and iPad on Linux, and
+# `testflight` links and packages it on macOS; for a release tag,
+# `testflight-upload` sends it to App Store Connect for TestFlight.
 # Every published build carries tern-build-manifest.txt, a manifest of its
 # files signed with Stencil's release key (upload.sh, through Cloud KMS; the
 # scheme omp's updater shares), as two web files: installed Terns take no
