@@ -13,12 +13,6 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
-### Changed
-
-#### omp & agent chats
-
-- Inference pills show a turning thinking face, hold the note of a tag that has one, and also show for tags written as inline code
-
 ## 1.0.2
 
 ### Breaking Changes
@@ -75,6 +69,10 @@ versions (`src/changelog.rs`).
 - Language servers keep running for 60 seconds after you close their last file, so reopening it needs no restart (Settings › Files & Editor › Language Servers (LSP) › Idle timeout)
 - Copy stays in reach as you scroll long code blocks, and right-clicking Markdown highlights the block it will copy
 - Find and Replace All are much faster in large SQLite tables
+
+#### omp & agent chats
+
+- Inference pills show a turning thinking face, hold the note of a tag that has one, and also show for tags written as inline code
 
 #### Plugins
 
