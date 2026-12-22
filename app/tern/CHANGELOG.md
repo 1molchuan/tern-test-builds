@@ -327,6 +327,7 @@ versions (`src/changelog.rs`).
 - Browser blocks played web audio and video without sound
 - Tern launched from the GNOME dock showed up as a second icon
 - On Wayland, a large window could reopen partly off-screen
+- Desktop notifications could show a generic icon instead of Tern's
 
 #### iOS & Android
 
