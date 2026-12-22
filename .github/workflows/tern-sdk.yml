@@ -60,6 +60,9 @@ jobs:
               ref: ${{ env.SHA }}
               persist-credentials: false
 
+         - name: Check the runner image
+           run: tools/ci/namespace/check.sh
+
          # Which registries lack the SDK version (`true` for each that does);
          # `test` when this run tests it (a hand run always does), `publish`
          # when it may publish (a shipped release only).
@@ -109,12 +112,6 @@ jobs:
                  echo "test=$test"
                  echo "publish=$publish"
               } >>"$GITHUB_OUTPUT"
-
-         # The pinned nightly of rust-toolchain.toml, which .cargo/config.toml
-         # needs.
-         - name: Install Rust
-           if: steps.version.outputs.test == 'true'
-           run: rustup toolchain install
 
          - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
            if: steps.version.outputs.test == 'true'

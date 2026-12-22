@@ -94,9 +94,9 @@ jobs:
            with:
               persist-credentials: false
 
-         # A no-op unless rust-toolchain.toml moved past the image's.
-         - name: Install Rust
-           run: rustup toolchain install
+         - &image
+           name: Check the runner image
+           run: tools/ci/namespace/check.sh
 
          - name: Check formatting
            run: just fmt-check
@@ -117,15 +117,13 @@ jobs:
          COMPILER_PATH: /usr/libexec/mold
       steps:
          - *checkout
+         - *image
 
          # The crates' test fixtures and the Chrome captures svg-gfx's tests
          # compare against (tools/oracle/native), from cdn.stencil.so
          # (tools/assets): clippy's and the tests' test targets embed them.
          - name: Fetch assets
            run: python3 tools/assets/assets.py fetch lib app tools/oracle/native
-
-         - name: Install Rust
-           run: rustup toolchain install
 
          - &cache
            name: Mount the build cache
@@ -172,9 +170,7 @@ jobs:
          - name: Fetch assets
            run: python3 tools/assets/assets.py fetch lib app tools/oracle/native
 
-         - name: Install Rust
-           run: rustup toolchain install
-
+         - *image
          - *cache
          - *mtimes
 
@@ -200,9 +196,7 @@ jobs:
          - name: Fetch assets
            run: python3 tools/assets/assets.py fetch lib app tools/oracle/native
 
-         - name: Install Rust
-           run: rustup toolchain install
-
+         - *image
          - *cache
          - *mtimes
 
@@ -307,9 +301,7 @@ jobs:
          - name: Put LLVM 20 first
            run: echo /usr/lib/llvm-20/bin >>"$GITHUB_PATH"
 
-         - name: Install Rust
-           run: rustup toolchain install
-
+         - *image
          - *cache
          - *mtimes
 

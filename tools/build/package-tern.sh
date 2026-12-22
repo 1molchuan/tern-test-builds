@@ -339,7 +339,8 @@ macos-*)
 	# export list rustc gives a dependency's cdylib (sevenz-rust2 builds one).
 	env=${triple//-/_}
 	declare -x "CARGO_TARGET_${env^^}_LINKER=clang" "CC_$env=clang" "CXX_$env=clang++" "AR_$env=llvm-ar"
-	linker=(--target="$triple" -mlinker-version=907 --ld-path="$(command -v ld64.lld)")
+	ld=$(command -v ld64.lld) || { echo "$0: no ld64.lld on PATH (LLVM's lld)" >&2; exit 1; }
+	linker=(--target="$triple" -mlinker-version=907 --ld-path="$ld")
 	cross=(env SDKROOT="$sdk" RUSTFLAGS="${linker[*]/#/-Clink-arg=}"
 		TERN_NO_EXPORTS=1 CARGO_PROFILE_CI_SPLIT_DEBUGINFO=packed CARGO_PROFILE_CI_STRIP=symbols)
 	build=(cargo build)

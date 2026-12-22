@@ -8,7 +8,9 @@
 #
 #     nsc github profile update --profile_id <id> --dockerfile tools/ci/namespace/Dockerfile
 #
-# (the profiles take no build context, so nothing is COPYed in).
+# Wait for both profiles' custom images to be ready before releasing. A
+# successful registry push precedes optimization and runner availability.
+# The profiles take no build context, so nothing is COPYed in.
 ARG NAMESPACE_BASE_IMAGE_REF=""
 FROM ${NAMESPACE_BASE_IMAGE_REF} AS base
 
@@ -56,7 +58,7 @@ RUN set -eux; \
     curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain nightly-2026-12-13; \
     "$HOME/.cargo/bin/rustup" component add --toolchain nightly-2026-12-13 rustfmt clippy rust-analyzer; \
     "$HOME/.cargo/bin/rustup" target add --toolchain nightly-2026-12-13 \
-        aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc \
+        aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios x86_64-pc-windows-msvc aarch64-pc-windows-msvc \
         x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-unknown-linux-gnu \
         aarch64-linux-android x86_64-linux-android wasm32-unknown-unknown; \
     sudo ln -sf "$HOME"/.cargo/bin/* /usr/local/bin/
@@ -81,5 +83,9 @@ RUN set -eux; tmp=$(mktemp -d); cross=/opt/tern/cross; \
     sdk=$cross/android-sdk; mkdir -p "$sdk/cmdline-tools"; mv "$tmp/cmdline-tools" "$sdk/cmdline-tools/latest"; \
     JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" \
         --install 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.1.12297006' </dev/null; \
+    test -f "$sdk/platforms/android-36/android.jar"; test -x "$sdk/build-tools/35.0.0/aapt2"; \
+    test -d "$sdk/ndk/27.1.12297006"; \
+    test -x "$(llvm-config --bindir)/ld64.lld"; \
+    just --version; bun --version; cargo-nextest --version; \
     echo 'platforms;android-36 build-tools;35.0.0 ndk;27.1.12297006' >"$sdk/.installed"; \
     rm -rf "$tmp"

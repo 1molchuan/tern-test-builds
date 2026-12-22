@@ -83,7 +83,7 @@ defaults:
 jobs:
    version:
       if: github.repository == 'stencil-hq/tern'
-      runs-on: namespace-profile-linux-small
+      runs-on: namespace-profile-tern-linux-large
       outputs:
          version: ${{ steps.version.outputs.version }}
          publish: ${{ steps.version.outputs.publish }}
@@ -95,6 +95,12 @@ jobs:
            uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
            with:
               persist-credentials: false
+
+         # Don't fan out a release onto stock Ubuntu during an image rollout.
+         - &image
+           name: Check the runner image
+           run: tools/ci/namespace/check.sh
+
          # A release tag names the version and publishes; any other ref
          # builds the workspace version for testing. The Windows signing mode
          # and the CI gate are the run's inputs, else the release tag's
@@ -168,10 +174,7 @@ jobs:
       steps:
          - *checkout
 
-         # The pinned nightly with its wasm32-unknown-unknown target
-         # (rust-toolchain.toml).
-         - name: Install Rust
-           run: rustup toolchain install
+         - *image
 
          - &cache
            name: Mount the build cache
@@ -224,6 +227,9 @@ jobs:
          VERSION: ${{ needs.version.outputs.version }}
          TARGET: ${{ matrix.target }}
          SIGN_WINDOWS: ${{ startsWith(matrix.target, 'windows-') && needs.version.outputs.sign_windows == 'true' }}
+         TERN_MACOS_SDK: &sdk /opt/macos-sdk/MacOSX15.5.sdk
+         TERN_CROSS_DIR: /opt/tern/cross
+         JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
       strategy:
          fail-fast: false
          max-parallel: 5
@@ -254,11 +260,7 @@ jobs:
            if: startsWith(matrix.target, 'windows-')
            run: echo /usr/lib/llvm-20/bin >>"$GITHUB_PATH"
 
-         # The pinned nightly, components and targets of rust-toolchain.toml
-         # (linux-x86_64 installs it inside its container).
-         - name: Install Rust
-           if: matrix.target != 'linux-x86_64'
-           run: rustup toolchain install
+         - *image
 
          # .cargo/config.toml's checksum freshness reuses the cached target/
          # (linux-x86_64's container one in target/almalinux).
@@ -552,12 +554,10 @@ jobs:
       needs: version
       runs-on: namespace-profile-tern-linux-large;overrides.cache-tag=tern-ios
       env:
-         TERN_MACOS_SDK: /opt/macos-sdk/MacOSX15.5.sdk
+         TERN_MACOS_SDK: *sdk
       steps:
          - *checkout
-
-         - name: Install Rust
-           run: rustup toolchain install
+         - *image
 
          - *cache
          - *mtimes
