@@ -392,7 +392,7 @@ fn review_table(lua: &Lua, shown: Showing, lines: Option<Lines>) -> mlua::Result
 		at.set("quote", lines.quote)?;
 		out.set("lines", at)?;
 	}
-	out.set("viewed", shown.viewed)?;
+	out.set("viewed", lua.create_sequence_from(shown.viewed.iter().map(String::as_str))?)?;
 	Ok(out)
 }
 

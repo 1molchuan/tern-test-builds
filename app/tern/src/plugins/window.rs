@@ -47,7 +47,7 @@ use crate::{
 	session::Toast,
 	view::{
 		Tern,
-		git::review::{self, Showing},
+		git::review::{self, Watched},
 		services::Capability,
 	},
 };
@@ -110,7 +110,7 @@ pub struct Window {
 	agents:   AgentWatch,
 	/// What reviews last showed, while a plugin listens to
 	/// `review_changed`.
-	reviews:  Option<BTreeMap<u64, Showing>>,
+	reviews:  Option<BTreeMap<u64, Watched>>,
 	/// What reaches outside the VMs: the wake, the watcher, Carly's queued
 	/// questions and the processes that outlive a reload.
 	host:     Host,
@@ -1474,12 +1474,14 @@ fn agent_states(app: &mut Tern, events: &mut Vec<Event>) {
 }
 
 /// Starts or stops comparing what reviews show, as plugins listen to
-/// `review_changed`; what they show at the start is no change.
+/// `review_changed`; what they show at the start is no change. Runs as
+/// every call into the plugins ends ([`settle`]), so a new listener misses
+/// nothing after it.
 fn learn_reviews(app: &mut Tern) {
 	if !listens(&app.plugins, "review_changed") {
 		app.plugins.reviews = None;
 	} else if app.plugins.reviews.is_none() {
-		app.plugins.reviews = Some(review::showings(app));
+		app.plugins.reviews = Some(review::watch(app, &BTreeMap::new()));
 	}
 }
 
@@ -1490,10 +1492,13 @@ pub fn reviews_rendered(app: &mut Tern) {
 	let Some(before) = app.plugins.reviews.take() else {
 		return;
 	};
-	let now = review::showings(app);
+	let now = review::watch(app, &before);
 	let mut news = false;
-	for (&pane, shown) in &now {
-		if before.get(&pane) == Some(shown) {
+	for (&pane, now) in &now {
+		if before
+			.get(&pane)
+			.is_some_and(|before| before.shown == now.shown)
+		{
 			continue;
 		}
 		news = true;
@@ -1629,6 +1634,7 @@ fn settle(app: &mut Tern) {
 			.set_plugin_icons(app.plugins.contrib.program_icons.clone());
 	}
 	mounts::sync(app);
+	learn_reviews(app);
 }
 
 /// Puts sheet `name` (`src`) in place, last in the cascade the first time,
@@ -2844,7 +2850,6 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 			}
 			unheard || more
 		});
-	learn_reviews(app);
 	for (pane, event, canvas) in app.session.take_canvas_actions() {
 		super::deliver_canvas_action(app, pane, &canvas, &event);
 	}

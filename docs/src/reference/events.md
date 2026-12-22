@@ -424,10 +424,10 @@ tern.on("review_changed", function(ev, cx)
 end)
 ```
 
-It fires after the change, once per review however much changed before the
-frame. Switching the source fires twice: `path` is `nil` until the new
-source is read, then its first file opens. Opening a review whose
-repository is not loaded yet does the same.
+It fires after the change, and says only that something changed: several
+changes in a row may come as one event, and `cx.git:review` answers what the
+review shows by then. While a new source or repository is being read,
+`path` is `nil`; the event fires again once its first file opens.
 
 Moving the line cursor, picking lines, writing Tern's own comments and
 closing the review fire nothing (`pane_closed` tells of the last). Only

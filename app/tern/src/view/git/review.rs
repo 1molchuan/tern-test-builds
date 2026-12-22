@@ -66,10 +66,15 @@
 //!
 //! and `div.gr-empty` over the center, its card while there is no file.
 
-use std::{collections::BTreeMap, fmt::Write as _, path::Path, rc::Rc};
+use std::{
+	collections::BTreeMap,
+	fmt::Write as _,
+	path::Path,
+	rc::{Rc, Weak},
+};
 
 use stencil_git::{
-	model::{DiffRequest, ReviewDetail, ReviewSource, Scope, WorkingFile, short},
+	model::{DiffRequest, ReviewDetail, ReviewSource, Scope, Snapshot, WorkingFile, short},
 	repo::{Open, OpenMode, RepoSession, adjacent},
 	repos::Place,
 };
@@ -267,11 +272,51 @@ pub struct Showing {
 	/// The open file, once the source is read.
 	pub path:   Option<String>,
 	/// Its files marked reviewed.
-	pub viewed: Vec<String>,
+	pub viewed: Rc<[String]>,
+}
+
+/// What a review last showed, for `review_changed` ([`watch`]).
+pub struct Watched {
+	/// What it showed.
+	pub shown: Showing,
+	/// What its [`Showing::viewed`] was read from.
+	read:      ReadFrom,
+}
+
+/// What the files marked reviewed are read from: they stay the same while
+/// it does. Weak, so it keeps no old snapshot alive.
+struct ReadFrom {
+	/// [`reviews::Reviews::rev`].
+	marks:  u64,
+	/// The repository's snapshot, with the working tree's files.
+	snap:   Option<Weak<Snapshot>>,
+	/// The files of the source its review read.
+	detail: Option<Weak<ReviewDetail>>,
+}
+
+impl PartialEq for ReadFrom {
+	fn eq(&self, other: &Self) -> bool {
+		fn same<T>(a: Option<&Weak<T>>, b: Option<&Weak<T>>) -> bool {
+			match (a, b) {
+				(Some(a), Some(b)) => a.ptr_eq(b),
+				(None, None) => true,
+				_ => false,
+			}
+		}
+		self.marks == other.marks
+			&& same(self.snap.as_ref(), other.snap.as_ref())
+			&& same(self.detail.as_ref(), other.detail.as_ref())
+	}
 }
 
 /// What git block `id` shows, when it is a review.
 pub fn showing(app: &Tern, id: u64) -> Option<Showing> {
+	showing_with(app, id, None)
+}
+
+/// [`showing`], taking the files marked reviewed from `kept` while it is of
+/// the same source and side (the caller knows that nothing else moved).
+fn showing_with(app: &Tern, id: u64, kept: Option<&Showing>) -> Option<Showing> {
 	if !is(app, id) {
 		return None;
 	}
@@ -282,12 +327,19 @@ pub fn showing(app: &Tern, id: u64) -> Option<Showing> {
 		.and_then(|r| r.open.as_ref())
 		.filter(|o| scope.as_ref() == Some(home(o)));
 	let source = source_of(app, id);
+	let side = source.is_none().then(|| side(app, id).value());
+	let viewed = match kept {
+		Some(kept) if kept.source == source && kept.side == side => Rc::clone(&kept.viewed),
+		_ => scope
+			.map_or_default(|scope| reviewed(app, id, &scope))
+			.into(),
+	};
 	Some(Showing {
 		root: git::root(app, id)?,
-		side: source.is_none().then(|| side(app, id).value()),
 		source,
+		side,
 		path: open.map(|o| o.request.path.clone()),
-		viewed: scope.map_or_default(|scope| reviewed(app, id, &scope)),
+		viewed,
 	})
 }
 
@@ -299,11 +351,26 @@ pub fn lines(app: &Tern, id: u64, shown: &Showing) -> Option<reviews::Lines> {
 }
 
 /// What every review of a local repository shows, those of hidden tabs too.
-pub fn showings(app: &Tern) -> BTreeMap<u64, Showing> {
+///
+/// Runs with every render of the git views, so the files marked reviewed
+/// are read again only when what they come from moved since `before`.
+pub fn watch(app: &Tern, before: &BTreeMap<u64, Watched>) -> BTreeMap<u64, Watched> {
 	git::mounted(app)
 		.into_iter()
 		.filter(|&id| hosts::host_of(id) == hosts::LOCAL)
-		.filter_map(|id| Some((id, showing(app, id)?)))
+		.filter_map(|id| {
+			let repo = git::repo(app, id);
+			let read = ReadFrom {
+				marks:  app.session.reviews.rev(),
+				snap:   repo.map(|r| Rc::downgrade(&r.snap)),
+				detail: repo
+					.and_then(|r| r.review.as_ref()?.detail.as_ref())
+					.map(Rc::downgrade),
+			};
+			let kept = before.get(&id).filter(|w| w.read == read);
+			let shown = showing_with(app, id, kept.map(|w| &w.shown))?;
+			Some((id, Watched { shown, read }))
+		})
 		.collect()
 }
 
@@ -1411,7 +1478,7 @@ mod tests {
 
 	use super::*;
 	use crate::{
-		plugins::{load_entry, plugin_strings, watches_reviews},
+		plugins::{load_entry, plugin_strings, reload_one, run_action, watches_reviews},
 		session::Session,
 		settings::Settings,
 	};
@@ -1843,7 +1910,7 @@ mod tests {
 		settle(&mut app, |app| {
 			shown(app, id).is_some_and(|(_, scope)| matches!(scope, Scope::Compare { .. }))
 		});
-		assert_eq!(news(&mut app), [format!("{id} branch/- - 0"), format!("{id} branch/- d.txt 0")]);
+		assert_eq!(news(&mut app).last(), Some(&format!("{id} branch/- d.txt 0")));
 	}
 
 	#[test]
@@ -1881,6 +1948,64 @@ mod tests {
 		assert_eq!(heard(&mut app, 0), [format!("{id} worktree/unstaged b.txt 0")]);
 	}
 
+	/// The change comes right after the command, with no poll between them.
+	#[test]
+	fn a_listener_a_command_adds_hears_the_very_next_change() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let probe = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		settle(&mut app, |app| reads(app, id, "a.txt", &Scope::Unstaged));
+		load_entry(
+			&mut app,
+			probe.path(),
+			"probe",
+			r#"
+			heard = {}
+			tern.command({id = "listen", title = "Listen", run = function()
+				tern.on("review_changed", function(ev, cx)
+					table.insert(heard, tostring(#cx.git:review(ev.pane).viewed))
+				end)
+			end})
+		"#,
+		);
+		assert!(run_action(&mut app, "plugin.probe.listen"));
+		toggle_open_read(&mut app, id);
+		assert_eq!(heard(&mut app, 0), ["1"]);
+	}
+
+	#[test]
+	fn the_watch_reads_the_reviewed_files_again_only_when_they_can_differ() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		settle(&mut app, |app| {
+			reads(app, id, "a.txt", &Scope::Unstaged) && diff::target(app, id).is_some()
+		});
+		toggle_open_read(&mut app, id);
+		let marked = watch(&app, &BTreeMap::new());
+		assert_eq!(*marked[&id].shown.viewed, ["a.txt"]);
+
+		step_line(&mut app, id, 1);
+		let moved = watch(&app, &marked);
+		assert!(Rc::ptr_eq(&moved[&id].shown.viewed, &marked[&id].shown.viewed), "read again");
+
+		set_side(&mut app, id, Side::Staged);
+		assert!(watch(&app, &moved)[&id].shown.viewed.is_empty(), "another side");
+		set_side(&mut app, id, Side::Unstaged);
+		toggle_read(&mut app, id, &["b.txt".to_owned()]);
+		assert_eq!(*watch(&app, &moved)[&id].shown.viewed, ["a.txt", "b.txt"]);
+
+		// An edit makes a mark stale: the snapshot moved, not the marks.
+		let marked = watch(&app, &moved);
+		std::fs::write(dir.path().join("a.txt"), "three\n").expect("write");
+		let root = git::root(&app, id).expect("a repository");
+		app.session
+			.repos
+			.get_mut(&root)
+			.expect("a repository")
+			.refresh();
+		settle(&mut app, |app| *watch(app, &marked)[&id].shown.viewed == ["b.txt"]);
+	}
+
 	/// The changed review is in a hidden tab: those are compared too.
 	#[test]
 	fn changes_before_a_frame_are_one_event_per_review() {
@@ -1914,10 +2039,11 @@ mod tests {
 		let (mut app, id) = reviewing(dir.path());
 		listen(&mut app, probe.path());
 		assert!(watches_reviews(&app));
-		load_entry(&mut app, probe.path(), "probe", "heard = {}");
+		// Its package is not installed, so reloading it only drops it.
+		reload_one(&mut app, "probe");
+		assert!(!watches_reviews(&app));
 		settle(&mut app, |app| reads(app, id, "a.txt", &Scope::Unstaged));
 		step_file(&mut app, id, 1);
-		assert_eq!(heard(&mut app, 0), [""; 0]);
 		assert!(!watches_reviews(&app));
 	}
 }
