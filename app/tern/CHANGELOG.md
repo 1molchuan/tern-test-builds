@@ -32,6 +32,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - The copy icon no longer covers the last characters of a device code when signing in
+- The sidebar session + button and session menu ignored plugin overrides of the new tab command
 
 ## 1.0.2
 

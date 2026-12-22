@@ -763,8 +763,7 @@ fn mount_group(ui: &mut Document, parent: NodeId, group: &Group) -> NodeId {
 				if space != app.session.space {
 					app.session.switch_space(space);
 				}
-				app.session.new_tab();
-				app.render();
+				super::commands::Command::NewTab.run(app);
 			},
 			NavGroupAction::Toggle(folded) => app.session.set_folded(space, folded),
 		});
@@ -1543,5 +1542,78 @@ pub(in crate::view) mod tests {
 			app.render();
 		}
 		assert!(super::super::menus::editing(&app), "a double click opens the rename field");
+	}
+
+	#[test]
+	fn a_session_heads_plus_button_runs_the_new_tab_override() {
+		let settings = Settings { tabs: TabOrientation::Vertical, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		let first = app.session.space;
+		let second = app.session.new_space(Some(String::from("second")));
+		assert_eq!(app.session.space, second);
+
+		let click_plus = |app: &mut Tern, space: u64| {
+			app.render();
+			let button = app
+				.ui
+				.query_all("[part=action]")
+				.expect("action buttons")
+				.into_iter()
+				.find(|&b| {
+					app.ui.inclusive_ancestors(b).any(|n| {
+						app.ui
+							.state::<SpaceKey>(n)
+							.is_some_and(|key| key.0 == space)
+					})
+				})
+				.expect("the session head's + button");
+			assert!(app.ui.click(button));
+			app.drain_deferred();
+			app.render();
+		};
+		let toasts = |app: &Tern| {
+			app.ui
+				.children(app.ui.body())
+				.iter()
+				.copied()
+				.filter(|&n| app.ui.has_class(n, "toast"))
+				.map(|n| app.ui.text_content(n))
+				.collect::<Vec<_>>()
+		};
+
+		// With no override, the button opens a tab in its own session.
+		click_plus(&mut app, first);
+		assert_eq!(app.session.space, first);
+		assert_eq!(app.session.space_tabs(first).len(), 2);
+		assert_eq!(app.session.space_tabs(second).len(), 1);
+		assert!(toasts(&app).is_empty());
+
+		let dir = tempfile::tempdir().expect("tmp");
+		crate::plugins::load_entry(
+			&mut app,
+			dir.path(),
+			"probe",
+			r#"
+			local tern = require("tern")
+			local calls = 0
+			tern.override("new_tab", function(cx)
+				calls = calls + 1
+				cx:toast("info", "override " .. calls)
+				return calls == 1
+			end)
+			"#,
+		);
+
+		// Returning true runs the override instead of the built-in.
+		click_plus(&mut app, first);
+		assert!(toasts(&app).iter().any(|t| t.contains("override 1")));
+		assert_eq!(app.session.space_tabs(first).len(), 2);
+
+		// Returning false falls through to the built-in.
+		click_plus(&mut app, first);
+		assert!(toasts(&app).iter().any(|t| t.contains("override 2")));
+		assert_eq!(app.session.space_tabs(first).len(), 3);
 	}
 }
