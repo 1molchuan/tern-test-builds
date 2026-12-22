@@ -236,6 +236,14 @@ impl Lines {
 	}
 }
 
+impl From<Vec<String>> for Lines {
+	fn from(lines: Vec<String>) -> Self {
+		let mut out = Self::default();
+		out.extend(0, lines);
+		out
+	}
+}
+
 /// Both sides of the open file's diff as they stream in from the worker.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sides {
@@ -299,7 +307,7 @@ pub struct Open {
 	/// Diff, whole file or history.
 	pub mode:      OpenMode,
 	/// The loaded diff.
-	pub doc:       Option<Rc<DiffDoc>>,
+	pub doc:       Option<Arc<DiffDoc>>,
 	/// The loaded file.
 	pub file:      Option<Rc<FileDoc>>,
 	/// Both sides of the file whole, for a diff drawn from them (a rendered
@@ -360,7 +368,7 @@ impl Open {
 	/// and trees, under any whitespace mode. A whitespace change keeps the
 	/// previous mode's diff up until its replacement arrives, rather than
 	/// dropping the view to a loading state for what is often the same diff.
-	pub fn diff(&self) -> Option<&Rc<DiffDoc>> {
+	pub fn diff(&self) -> Option<&Arc<DiffDoc>> {
 		let request = &self.request;
 		self.doc.as_ref().filter(|d| {
 			d.request.path == request.path
@@ -681,7 +689,7 @@ pub struct Peek {
 	/// What was asked for.
 	pub request:     DiffRequest,
 	/// The diff, once read.
-	pub doc:         Option<Rc<DiffDoc>>,
+	pub doc:         Option<Arc<DiffDoc>>,
 	/// Why it could not be read.
 	pub error:       Option<String>,
 	/// Its engine reads no previews (a remote host's older Tern): the asker
@@ -953,7 +961,7 @@ impl RepoSession {
 					open.seek = Some(last.row);
 				}
 				open.error = None;
-				open.doc = Some(Rc::from(doc));
+				open.doc = Some(Arc::from(doc));
 				if let Some(search) = &mut open.search {
 					search.hits = diff_hits(open.doc.as_deref(), &search.query);
 					search.cur = search.cur.min(search.hits.len().saturating_sub(1));
@@ -963,7 +971,7 @@ impl RepoSession {
 				let peek = self.peek.as_mut().filter(|_| ticket == self.tickets.peek)?;
 				peek.error = None;
 				match peeked {
-					Peeked::Doc(doc) => peek.doc = Some(Rc::from(doc)),
+					Peeked::Doc(doc) => peek.doc = Some(Arc::from(doc)),
 					Peeked::Unsupported => peek.unsupported = true,
 				}
 			},

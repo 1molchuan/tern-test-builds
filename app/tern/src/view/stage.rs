@@ -225,6 +225,11 @@ const LAG_MS: f64 = 16.0;
 /// How long the stage rests after a warm-up before the next (ms,
 /// [`Warming`]): the window takes input and draws between them.
 const WARM_GAP_MS: f64 = 100.0;
+
+/// How long (ms) a sleeping pane keeps its terminal and views after it left
+/// sight ([`let_go`]): coming back to its tab sooner shows them as they were,
+/// where rebuilding a long transcript holds up a frame.
+const LINGER_MS: f64 = 30_000.0;
 /// The most frames a warm-up takes ([`Warming`]): its views fill their
 /// windows a few blocks a frame ([`tern_surface::View::pace`]); views
 /// still settling after them finish when the pane shows.
@@ -724,6 +729,9 @@ struct PaneView {
 	/// pane not placed lets go of its views when memory runs short
 	/// ([`shed`]).
 	placed:    bool,
+	/// When (document ms) it lets go of its terminal and views, for a
+	/// sleeping pane out of sight that holds any ([`LINGER_MS`]).
+	lets_go:   Option<f64>,
 	/// Coalesces writes to the grid and the program's surface views.
 	pace:      PanePace,
 	/// Its failed wake ([`crate::session::Pane::wake_error`]) was toasted:
@@ -1246,17 +1254,22 @@ pub fn mount(app: &mut Tern) {
 		.on_capture_event(body, EventKind::PointerDown, edge_bar);
 }
 
-/// Marks the stage `.win-tr` / `.win-br` while its top-right / bottom-right
-/// corner is the window's, as laid out (`size`, before transforms), so a
-/// pane there keeps its scrollbar's ends clear of the window's rounded
-/// corner (`style.css`). Each layout places the stage in its own rules
-/// (bars, tab column, widget bar, dock); its edges move only with its size.
+/// Marks the stage `.win-tr` / `.win-br` / `.win-bl` while its top-right /
+/// bottom-right / bottom-left corner is the window's, as laid out (`size`,
+/// before transforms), so a pane there keeps its scrollbar's ends clear of
+/// the window's rounded corner, and a card there is square in a square one
+/// (`style.css`). A stage of cards reaches past the window's edges by their
+/// padding. Each layout places the stage in its own rules (bars, tab column,
+/// widget bar, dock); its edges move only with its size.
 fn window_corners(doc: &mut Document, stage: NodeId, size: gfx::Size) {
 	let at = doc.offset_in(stage, doc.root());
-	let meets = |edge: f32, window: f32| (edge - window).abs() < 0.5;
-	let right = meets(at.x + size.w, doc.viewport.w);
-	doc.toggle_class(stage, "win-tr", right && meets(at.y, 0.0));
-	doc.toggle_class(stage, "win-br", right && meets(at.y + size.h, doc.viewport.h));
+	let left = at.x < 0.5;
+	let top = at.y < 0.5;
+	let right = at.x + size.w > doc.viewport.w - 0.5;
+	let foot = at.y + size.h > doc.viewport.h - 0.5;
+	doc.toggle_class(stage, "win-tr", right && top);
+	doc.toggle_class(stage, "win-br", right && foot);
+	doc.toggle_class(stage, "win-bl", left && foot);
 }
 
 /// Widest strip between a pane's scrollbar and the window's right edge that
@@ -1536,6 +1549,9 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		recording: Recording::Fragment,
 		styling:   Styling::Deferred,
 	});
+	// Layouts without pane headers hide them for good, and every focus move
+	// recolors one.
+	ui.set_retention(bar, Retention { styling: Styling::Deferred, ..Retention::NONE });
 	// The grid (or page, or file) first: the card and the veil stack over
 	// it.
 	let registered = factory.zip(app.session.pane(id));
@@ -1682,6 +1698,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		tmux: super::tmux::Layer::default(),
 		warm: false,
 		placed: false,
+		lets_go: None,
 		pace: PanePace::default(),
 		wake_told: false,
 		asleep: super::asleep::Asleep::default(),
@@ -1712,6 +1729,23 @@ fn drop_views(app: &mut Tern, panes: &[u64]) {
 	}
 	if !asks.is_empty() {
 		super::surface::answer(app, asks);
+	}
+}
+
+/// Drops the views of the sleeping panes out of sight for [`LINGER_MS`]
+/// ([`drop_views`]).
+fn let_go(app: &mut Tern) {
+	let now = app.ui.now;
+	let Tern { session, stage, .. } = app;
+	let due: Vec<u64> = stage
+		.panes
+		.iter_mut()
+		.filter_map(|view| view.lets_go.take_if(|at| now >= *at).map(|_| view.id))
+		// It may have woken since the last sync.
+		.filter(|&id| session.pane(id).is_some_and(|p| p.hibernated))
+		.collect();
+	if !due.is_empty() {
+		drop_views(app, &due);
 	}
 }
 
@@ -2641,7 +2675,6 @@ fn sync(app: &mut Tern, change: Change) {
 	let window_focused = session.window_focused;
 	let tick = stage.ticks;
 	let in_tick = stage.in_tick;
-	let mut evicted = Vec::new();
 	for view in &mut stage.panes {
 		// A pane on its way out of sight (zooming in) shows until the
 		// motion ends.
@@ -2720,15 +2753,19 @@ fn sync(app: &mut Tern, change: Change) {
 			} else {
 				false
 			};
-			// A sleeping pane out of sight keeps nothing alive: its views,
-			// their DOM and its mirror go, its tail comes back with sight.
-			// Defer until after the loop so any open draft editor commits
-			// before unmounting and media teardown asks dispatch immediately.
-			if evict {
-				evicted.push(me);
+			// A sleeping pane out of sight soon keeps nothing alive: its
+			// views, their DOM and its mirror go, its tail comes back with
+			// sight.
+			if !evict {
+				view.lets_go = None;
+			} else if view.lets_go.is_none() {
+				let due = ui.now + LINGER_MS;
+				view.lets_go = Some(due);
+				ui.wake_at(due);
 			}
 			continue;
 		};
+		view.lets_go = None;
 		// A sleeping pane coming into sight rebuilds its tail and dock from
 		// what its daemon showed of it.
 		if session
@@ -2918,7 +2955,6 @@ fn sync(app: &mut Tern, change: Change) {
 		super::record::sync_pane(ui, view.root, &mut view.rec, me, session, recorder);
 	}
 	reactive::through(app, Phase::Documents);
-	drop_views(app, &evicted);
 	super::quicklook::sync(app);
 	if full {
 		reactive::blocks(app);
@@ -4936,6 +4972,7 @@ pub fn tick(app: &mut Tern) -> bool {
 	{
 		catch_up(app);
 	}
+	let_go(app);
 	let mut frames = warm(app);
 	let visible = drawn(app);
 	let visible_set: HashSet<u64> = visible.iter().copied().collect();

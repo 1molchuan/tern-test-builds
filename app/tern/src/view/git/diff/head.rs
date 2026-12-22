@@ -15,7 +15,7 @@ use super::{
 	nodes, open,
 };
 use crate::view::{
-	Tern,
+	Tern, diff,
 	git::{self, Origin, dialog, editor, fmt, menus},
 };
 
@@ -57,10 +57,10 @@ pub(super) fn install(doc: &mut Document, root: NodeId, id: u64) {
 					},
 				);
 			},
-			HeadAction::ToggleWrap => toggle_wrap(app, id),
+			HeadAction::ToggleWrap => diff::toggle_wrap(app),
 			HeadAction::ToggleRendered => super::rendered::toggle(app, id),
 			HeadAction::CycleWs => cycle_whitespace(app, id),
-			HeadAction::SetSplit(split) => set_split(app, split),
+			HeadAction::SetSplit(split) => diff::set_split(app, split),
 			HeadAction::SetImageSplit(split) => set_image_split(app, id, split),
 			HeadAction::Hunk(delta) => hunk(app, id, delta),
 			HeadAction::OpenSearch => super::open_search(app, id),
@@ -174,9 +174,9 @@ pub fn sync(app: &mut Tern, id: u64) {
 	let counted = file_mode || rendered.is_some();
 	let from = req.old_path.as_deref().filter(|o| *o != req.path);
 	let stats = doc.filter(|d| !d.binary).map(|d| (d.adds, d.dels));
-	let split = super::splits(app);
+	let split = diff::splits(app);
 	let ws = repo.whitespace;
-	let wrap = super::wraps(app);
+	let wrap = diff::wraps(app);
 	let kind = doc
 		.and_then(|d| d.assets.as_deref())
 		.map(|a| super::media::change_kind(a, &req.path));
@@ -482,22 +482,6 @@ pub(super) fn set_image_split(app: &mut Tern, id: u64, split: bool) {
 	}
 }
 
-/// Sets and persists split / unified.
-pub(super) fn set_split(app: &mut Tern, split: bool) {
-	let phone = crate::view::phone::on(app);
-	let git = &mut app.session.settings.git;
-	let on = if phone {
-		&mut git.phone_diff_split
-	} else {
-		&mut git.diff_split
-	};
-	if *on != split {
-		*on = split;
-		app.session.save_settings();
-		app.render();
-	}
-}
-
 /// A change counter's label: change `cur` of `n`. `counted` changes (a
 /// rendered or whole-file view's, numbered from 1) show a dash before the
 /// first; hunks are numbered from 0.
@@ -575,20 +559,6 @@ pub fn step_file(app: &mut Tern, id: u64, delta: isize) {
 pub fn cycle_whitespace(app: &mut Tern, _id: u64) {
 	let settings = &mut app.session.settings.git;
 	settings.diff_whitespace = settings.diff_whitespace.next();
-	app.session.save_settings();
-	app.render();
-}
-
-/// Toggles and persists wrapping long lines.
-pub fn toggle_wrap(app: &mut Tern, _id: u64) {
-	let phone = crate::view::phone::on(app);
-	let settings = &mut app.session.settings.git;
-	let on = if phone {
-		&mut settings.phone_diff_wrap
-	} else {
-		&mut settings.diff_wrap
-	};
-	*on = !*on;
 	app.session.save_settings();
 	app.render();
 }
@@ -674,7 +644,7 @@ pub(super) fn picked_lines(o: &Open) -> usize {
 		o.rows
 			.iter()
 			.filter_map(|&row| doc.rows.get(row))
-			.filter(|row| super::model::is_change(row.kind))
+			.filter(|row| diff::model::is_change(row.kind))
 			.count()
 	})
 }

@@ -4653,7 +4653,9 @@ fn a_window_resuming_a_pane_gets_again_only_the_output_it_missed() {
 	let [
 		Reply::Output { seq: 3, bytes: three, .. },
 		Reply::Output { seq: 4, bytes: four, .. },
-		Reply::Synced { pane: 7, seq: 4, lines: 0, replayed: true, gone: false, generation: 0 },
+		Reply::Synced {
+			pane: 7, seq: 4, lines: 0, replayed: true, gone: false, generation: 0, ..
+		},
 	] = &replies[..]
 	else {
 		panic!("outputs 3 and 4 again, then in sync: {replies:?}");
@@ -4953,6 +4955,7 @@ fn syncing_a_pane_the_window_may_not_show_finds_it_gone() {
 			replayed: false,
 			gone: true,
 			generation: 0,
+			child_pid: None,
 		}]);
 	}
 	written(&mut daemon, 7, b"hi");
@@ -5025,6 +5028,7 @@ fn a_structure_naming_another_keys_pane_takes_it_with_its_screen() {
 		replayed:   false,
 		gone:       true,
 		generation: 0,
+		child_pid:  None,
 	}]);
 	written(&mut daemon, 7, b"on");
 	assert!(heard(&giver).is_empty(), "the giving window hears it no more");
@@ -5243,26 +5247,40 @@ fn a_pane_a_pulling_window_starts_is_in_sync_there_and_reaches_the_others_blank(
 		pane,
 		cwd: run.path().to_string_lossy().into_owned(),
 		program: String::from("/bin/sh"),
-		args: ["-c", "printf hi; sleep 30"].map(String::from).to_vec(),
+		args: ["-c", "printf hi; read answer"].map(String::from).to_vec(),
 		cols: 80,
 		rows: 24,
 		theme: None,
-		keep_open: false,
+		keep_open: true,
 		prompt: None,
 		plugin: None,
 		limits: None,
 		reopens: None,
 	};
+	let (window, _) = crate::daemon::client::recording(wire::VERSION, None);
+	let mirror = window.spawn(spawn.clone(), stencil_term::Config::default());
+	assert_eq!(window.local_child_pid(pane), None, "it hasn't started");
 	daemon.note(Note::Request(1, Request::Spawn(spawn)));
-	assert!(of_pane(heard(&spawner), pane).is_empty(), "its mirror starts blank");
+	let pid = daemon.panes[&pane].term.child_pid().expect("a live PTY");
+	let ours = of_pane(heard(&spawner), pane);
+	assert!(
+		matches!(&ours[..], [Reply::Synced { seq: 0, child_pid: Some(child), .. }] if *child == pid),
+		"the spawner learns its PID without a redundant screen checkpoint: {ours:?}"
+	);
+	for reply in ours {
+		window.hear(reply);
+	}
+	assert_eq!(window.local_child_pid(pane), Some(pid));
+	assert_eq!(mirror.child_pid(), None, "the terminal is still a proxy");
 	let theirs = of_pane(heard(&other), pane);
 	assert!(
 		matches!(&theirs[..], [Reply::Snapshot { .. }, Reply::Synced {
 			seq: 0,
 			replayed: false,
 			gone: false,
+			child_pid: Some(child),
 			..
-		}]),
+		}] if *child == pid),
 		"{theirs:?}"
 	);
 	let older = of_pane(heard(&old), pane);
@@ -5279,6 +5297,44 @@ fn a_pane_a_pulling_window_starts_is_in_sync_there_and_reaches_the_others_blank(
 		let seqs: Vec<u64> = outputs(replies).iter().map(|(seq, _)| *seq).collect();
 		assert_eq!(seqs, (1..).take(seqs.len()).collect::<Vec<u64>>());
 	}
+
+	let epoch = daemon.epoch;
+	let resumed = welcomed(&mut daemon, 4);
+	assert!(
+		synced(&mut daemon, &resumed, 4, pane, epoch, None)
+			.iter()
+			.any(
+				|reply| matches!(reply, Reply::Synced { child_pid: Some(child), .. } if *child == pid)
+			)
+	);
+	let remote = join(&mut daemon, 5);
+	daemon.note(Note::Request(5, remote_hello(wire::VERSION, "")));
+	heard(&remote);
+	assert!(
+		synced(&mut daemon, &remote, 5, pane, epoch, None)
+			.iter()
+			.any(|reply| matches!(reply, Reply::Synced { gone: false, child_pid: None, .. }))
+	);
+
+	daemon.request(1, Request::Input { pane, bytes: Bytes::from_static(b"\r") });
+	let deadline = Instant::now() + Duration::from_secs(3);
+	while daemon.panes[&pane].exited.is_none() {
+		assert!(Instant::now() < deadline, "the program did not exit");
+		if let Ok(note) = wakeup.rx.recv_timeout(Duration::from_millis(20)) {
+			daemon.note(note);
+		}
+		daemon.reap();
+	}
+	for reply in applied(&mut daemon, &spawner, 1) {
+		window.hear(reply);
+	}
+	assert_eq!(window.local_child_pid(pane), None, "the PTY child exited");
+	let later = welcomed(&mut daemon, 6);
+	assert!(
+		synced(&mut daemon, &later, 6, pane, epoch, None)
+			.iter()
+			.any(|reply| matches!(reply, Reply::Synced { gone: false, child_pid: None, .. }))
+	);
 	daemon.note(Note::Request(1, Request::Kill { pane }));
 }
 
@@ -6213,28 +6269,40 @@ mod hibernation {
 		let dir = tempfile::tempdir().unwrap();
 		let command = format!("exec {CHAT_PROGRAM}");
 		let (wakeup, mut daemon, window, _) = sleepy_daemon(dir.path(), &command);
+		let (mirror, _) = crate::daemon::client::recording(wire::VERSION, None);
+		let epoch = daemon.epoch;
+		for reply in synced(&mut daemon, &window, 1, 7, epoch, None) {
+			mirror.hear(reply);
+		}
+		assert_eq!(mirror.local_child_pid(7), daemon.panes[&7].term.child_pid());
 		daemon.begin_hibernate(7).unwrap();
 		settle_sleep(&mut daemon, &wakeup);
+		for reply in applied(&mut daemon, &window, 1) {
+			mirror.hear(reply);
+		}
+		assert_eq!(mirror.local_child_pid(7), None);
 		daemon.wake(7).unwrap();
 		settle_sleep(&mut daemon, &wakeup);
 		let before = daemon.panes[&7].term.child_pid().unwrap();
-		applied(&mut daemon, &window, 1);
+		for reply in applied(&mut daemon, &window, 1) {
+			mirror.hear(reply);
+		}
+		assert_eq!(mirror.local_child_pid(7), Some(before));
 		daemon.request(1, Request::RestartPane {
 			id:    9,
 			spawn: shell(dir.path(), &["-c", "exec /bin/cat"]),
 		});
-		assert_ne!(daemon.panes[&7].term.child_pid().unwrap(), before);
+		let after = daemon.panes[&7].term.child_pid().unwrap();
+		assert_ne!(after, before);
 		let replies = heard(&window);
 		assert!(
 			replies
 				.iter()
 				.any(|r| matches!(r, Reply::Snapshot { pane: 7, restart_id: 9, .. }))
 		);
-		assert!(
-			replies
-				.iter()
-				.any(|r| matches!(r, Reply::Synced { pane: 7, .. }))
-		);
+		assert!(replies.iter().any(
+			|r| matches!(r, Reply::Synced { pane: 7, child_pid: Some(pid), .. } if *pid == after)
+		));
 	}
 
 	#[test]

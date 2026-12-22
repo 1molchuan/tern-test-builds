@@ -2045,6 +2045,11 @@
 	:scope .sf-row[data-role='omp.composer.bar'] > .sf-brand {
 		transition: opacity 0.16s var(--ease);
 	}
+	/* the strip and its hairline lie on the glass */
+	:scope.sf-folded .sf-row[data-role='omp.composer.bar'] {
+		--t3: var(--glass-t3);
+		--l2: var(--glass-l2);
+	}
 	:scope.sf-folded .sf-row[data-role='omp.composer.bar'] > .sf-brand {
 		opacity: 0;
 	}
@@ -4835,11 +4840,7 @@
 		color: var(--t3);
 	}
 	:scope .sf-prefs .pf .pf-lbl .t .ico.pf-warn-ic {
-		display: inline-block;
-		width: 12px;
-		height: 12px;
-		margin: 0 var(--sf-cw) 0 0;
-		vertical-align: -1px;
+		margin-right: var(--sf-cw);
 	}
 	:scope .sf-prefs .pf .pf-lbl mark {
 		padding: 0;

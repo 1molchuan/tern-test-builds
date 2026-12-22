@@ -793,6 +793,7 @@ const fn interactive(event: &Event) -> bool {
 			| Event::Pressure { .. }
 			| Event::Pencil { .. }
 			| Event::Key { .. }
+			| Event::KeyUnclaimed
 			| Event::Text(_)
 			| Event::Preedit { .. }
 			| Event::Command(_)
@@ -816,6 +817,7 @@ const fn echoed(event: &Event) -> bool {
 			| Event::Pencil { .. }
 			| Event::Back
 			| Event::Key { down: true, .. }
+			| Event::KeyUnclaimed
 			| Event::Text(_)
 			| Event::Preedit { .. }
 			| Event::Command(_)
@@ -2188,6 +2190,17 @@ impl<D: Doc> DocWindow<D> {
 			},
 			Event::FocusTextField { id, at } => convert::text_field_node(self.doc.ui(), id)
 				.is_some_and(|node| self.dispatch(InputEvent::FocusField { node, x: at.x, y: at.y })),
+			// A key a handler holds for the menu bar comes back as
+			// `KeyUnclaimed` if no item takes it.
+			#[cfg(target_os = "macos")]
+			Event::Key { down: true, .. } => {
+				self.doc.ui().set_menus_next(host.menus_next());
+				let handled = self.input(host, event, time);
+				if self.doc.ui().holds_key() {
+					host.hold_key();
+				}
+				handled
+			},
 			other => self.input(host, other, time),
 		}
 	}
@@ -2472,7 +2485,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			|| host.display_monitor(),
 			self.channel.is_some(),
 		);
-		#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+		#[cfg(target_os = "android")]
+		self.perf.set_refresh_ms(1000.0 / host.refresh_hz());
+		#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
 		self.perf.set_refresh_ms((time.target - time.now) * 1000.0);
 		self.sync_locale();
 		let visible = on_screen(host);

@@ -951,8 +951,8 @@ impl From<&Reply> for pb::Reply {
 					})
 					.collect(),
 			}),
-			&Reply::Synced { pane, seq, lines, replayed, gone, generation } => {
-				Kind::Synced(reply::Synced { pane, seq, lines, replayed, gone, generation })
+			&Reply::Synced { pane, seq, lines, replayed, gone, generation, child_pid } => {
+				Kind::Synced(reply::Synced { pane, seq, lines, replayed, gone, generation, child_pid })
 			},
 			Reply::PaneSaved { id, cols, rows, exited, keep_open, screen, history } => {
 				Kind::PaneSaved(reply::PaneSaved {
@@ -1208,6 +1208,7 @@ impl TryFrom<pb::Reply> for Reply {
 				replayed:   m.replayed,
 				gone:       m.gone,
 				generation: m.generation,
+				child_pid:  m.child_pid,
 			},
 			Kind::PaneSaved(m) => Self::PaneSaved {
 				id:        m.id,

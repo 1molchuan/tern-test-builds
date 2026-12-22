@@ -233,7 +233,7 @@ pub(super) fn sync(app: &mut Tern, id: u64, diff: bool) {
 	};
 	match ready(app, id, revision) {
 		Ready::Drawn(texts, aligned) => {
-			let key = (revision, super::splits(app));
+			let key = (revision, crate::view::diff::splits(app));
 			if surface(app, id).is_some_and(|d| d.rendered.key != Some(key)) {
 				build(app, id, key, &texts, &aligned);
 			}
