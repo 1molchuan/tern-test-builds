@@ -36,6 +36,7 @@ versions (`src/changelog.rs`).
 - **Fold finished work** (Settings › Agents › Chat, off by default): finished work shows only its "Worked for …" heading and tool icons; click the heading to list the steps
 - **Mistral Vibe**: the `vibe` CLI is now a built-in agent — typing it in a Tern shell opens Tern's chat over ACP (via the `vibe-acp` it installs), and it appears in Settings › Agents and the palette's agent picker
 - Drop or paste audio, video, and PDF files into agent chats to send them as attachments or links, depending on what the agent supports
+- omp's `/live` call panel names its voice model; click it to switch between GPT-Live and Grok Voice mid-call, in a picker beside the panel instead of over it
 
 #### Tabs
 
