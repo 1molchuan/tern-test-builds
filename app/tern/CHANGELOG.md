@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- `tmux -CC` over ssh to a host without a UTF-8 locale showed nothing; its windows and panes now open as tabs
+
 ## 1.0.2
 
 ### Breaking Changes
