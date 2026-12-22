@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Long-running agent chats whose scrollback was still loading when Tern reattached could open blank until restarted
+
 ## 1.0.2
 
 ### Breaking Changes
