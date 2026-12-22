@@ -311,8 +311,12 @@ impl Canvas {
 		if let Some(kind) = self.custom_paint(paint) {
 			return Pipe::Paint(kind);
 		}
-		if kind == kind::PATH && paint == NONE && pathless && self.compact {
-			Pipe::SolidPath
+		if kind == kind::PATH && pathless && self.compact {
+			if paint == NONE {
+				Pipe::SolidPath
+			} else {
+				Pipe::PaintedPath
+			}
 		} else if kind != kind::PATH && pathless {
 			match kind {
 				kind::RRECT if paint == NONE => Pipe::Rect,
@@ -487,6 +491,84 @@ impl Canvas {
 		Some((clipped_local, clipped_parent != bounds))
 	}
 
+	fn single_rrect_shape(&self, c: &Comp) -> bool {
+		if c.shape.w > 0.0 {
+			return true;
+		}
+		if c.shape.w < 0.0 && c.sr0[1].to_bits() == NONE {
+			let sidx = c.sr0[0].to_bits() as usize;
+			return self
+				.bufs
+				.data
+				.get(sidx)
+				.is_some_and(|hdr| *hdr == [1.0, 0.0, 0.0, 0.0]);
+		}
+		false
+	}
+
+	fn axis_aligned_square_trim(
+		&self,
+		surf: &Surf,
+		c: &Comp,
+	) -> Option<(Rect, (f32, f32, f32, f32))> {
+		if self.bufs.globals[surf.globals as usize / SLOT as usize].edge != 1.0 {
+			return None;
+		}
+		let (sx, sy, tx, ty) = axis_aligned(&c.m).filter(|&(sx, sy, ..)| sx > 0.0 && sy > 0.0)?;
+		let bounds = project_bounds(&c.m, &c.quad)?;
+		let clipped_parent = self.square_clips_intersect(surf, c.params[2].to_bits(), bounds)?;
+		let clipped_local = Rect::new(
+			(clipped_parent.x - tx) / sx,
+			(clipped_parent.y - ty) / sy,
+			clipped_parent.w / sx,
+			clipped_parent.h / sy,
+		);
+		if clipped_local.is_empty() {
+			return None;
+		}
+		Some((clipped_local, (sx, sy, tx, ty)))
+	}
+
+	fn single_rounded_clip(
+		&self,
+		surf: &Surf,
+		mut clip: u32,
+		bounds: Rect,
+	) -> Option<(u32, Rect)> {
+		let mut rounded = NONE;
+		let mut clipped = bounds;
+		while clip != NONE {
+			let at = clip as usize;
+			let record = self.bufs.data[at + 3];
+			if record[0] > 0.5 {
+				return None;
+			}
+			let is_square =
+				self.bufs.data[at + 1] == [0.0; 4] && self.bufs.data[at + 2] == [0.0; 4];
+			let cr = Rect::from(self.bufs.data[at]);
+			if is_square {
+				if !cr.contains_rect(&clipped) {
+					if !surf.near_pixel_aligned(cr) {
+						return None;
+					}
+					clipped = clipped.intersect(&cr);
+				}
+			} else {
+				if rounded != NONE {
+					return None;
+				}
+				rounded = clip;
+				clipped = clipped.intersect(&cr.outset(1.0 / surf.scale));
+			}
+			let parent = record[1].to_bits();
+			if parent >= clip {
+				break;
+			}
+			clip = parent;
+		}
+		(rounded != NONE && !clipped.is_empty()).then_some((rounded, clipped))
+	}
+
 	fn mask_has_hard_stop(&self, base: u32, n: u32) -> bool {
 		if n < 2 {
 			return false;
@@ -562,13 +644,14 @@ impl Canvas {
 					},
 					_ => pipe,
 				}
-			} else if pipe == Pipe::Shadow
-				&& p.clip == NONE
-				&& p.p0[1] <= 0.5
-				&& (p.kind >> 16) == 0
-				&& p.p0[2] <= 2.0
-			{
-				Pipe::ShadowSimple
+			} else if pipe == Pipe::Shadow {
+				if p.p0[0] * surf.scale < 0.1 {
+					Pipe::ShadowSharp
+				} else if p.clip == NONE && p.p0[1] <= 0.5 {
+					Pipe::ShadowSimple
+				} else {
+					pipe
+				}
 			} else {
 				pipe
 			}
@@ -608,18 +691,67 @@ impl Canvas {
 			comp.quad = clipped_local;
 			comp.params[2] = row_bits(NONE);
 			Pipe::CompLinearMask
+		} else if matches!(
+			(pipe, comp.params[1]),
+			(Pipe::Comp(BlendMode::Normal), 1.0) | (Pipe::Comp(BlendMode::DestinationOut), 3.0)
+		) && comp.params[3] == 0.0
+			&& self.single_rrect_shape(&comp)
+			&& axis_aligned(&comp.m).is_some_and(|(sx, sy, ..)| sx > 0.0 && sy > 0.0)
+			&& (comp.params[2].to_bits() == NONE
+				|| self.axis_aligned_square_trim(surf, &comp).is_some())
+		{
+			if comp.params[2].to_bits() != NONE
+				&& let Some((clipped_local, _)) = self.axis_aligned_square_trim(surf, &comp)
+			{
+				comp.quad = clipped_local;
+				comp.params[2] = row_bits(NONE);
+			}
+			if pipe == Pipe::Comp(BlendMode::Normal) {
+				Pipe::CompBackdrop
+			} else {
+				Pipe::CompBackdropPunch
+			}
 		} else if pipe == Pipe::Comp(BlendMode::Normal)
 			&& comp.params[1] == 0.0
 			&& comp.params[3] == 0.0
-			&& comp.params[2].to_bits() == NONE
-			&& comp.shape.w > 0.0
-			&& self.bufs.globals[surf.globals as usize / SLOT as usize].edge == 1.0
-			&& {
-				let shift = comp.m.w_axis.truncate().truncate();
-				comp.m == Mat4::from_translation(shift.extend(0.0))
-					&& comp.src.contains_rect(&comp.shape.outset(1.0 / surf.scale))
-			}
+			&& (comp.shape.w == 0.0
+				|| (comp.shape.w > 0.0
+					&& comp.sr0 == [0.0; 4]
+					&& comp.sr1 == [0.0; 4]
+					&& comp.shape.contains_rect(&comp.src)))
+			&& let Some((clipped_local, _)) = self.axis_aligned_square_trim(surf, &comp)
 		{
+			comp.quad = clipped_local;
+			comp.params[2] = row_bits(NONE);
+			Pipe::CompEdgeBlit
+		} else if pipe == Pipe::Comp(BlendMode::Normal)
+			&& comp.params[1] == 0.0
+			&& comp.params[3] == 0.0
+			&& self.bufs.globals[surf.globals as usize / SLOT as usize].edge == 1.0
+			&& axis_aligned(&comp.m).is_some_and(|(sx, sy, ..)| sx > 0.0 && sy > 0.0)
+			&& comp.params[2].to_bits() == NONE
+			&& self.single_rrect_shape(&comp)
+		{
+			Pipe::CompRRect
+		} else if pipe == Pipe::Comp(BlendMode::Normal)
+			&& comp.params[1] == 0.0
+			&& comp.params[3] == 0.0
+			&& comp.shape.w == 0.0
+			&& self.bufs.globals[surf.globals as usize / SLOT as usize].edge == 1.0
+			&& let Some((sx, sy, tx, ty)) =
+				axis_aligned(&comp.m).filter(|&(sx, sy, ..)| sx > 0.0 && sy > 0.0)
+			&& let Some(bounds) = project_bounds(&comp.m, &comp.quad)
+			&& let Some((rounded, clipped_parent)) =
+				self.single_rounded_clip(surf, comp.params[2].to_bits(), bounds)
+		{
+			let clipped_local = Rect::new(
+				(clipped_parent.x - tx) / sx,
+				(clipped_parent.y - ty) / sy,
+				clipped_parent.w / sx,
+				clipped_parent.h / sy,
+			);
+			comp.quad = clipped_local;
+			comp.params[2] = row_bits(rounded);
 			Pipe::CompRRect
 		} else {
 			let pipe = self.comp_pipe(surf, pipe, &comp);
@@ -630,6 +762,19 @@ impl Canvas {
 			}
 			pipe
 		};
+		if !matches!(
+			pipe,
+			Pipe::Comp(BlendMode::Normal | BlendMode::Plus | BlendMode::Screen)
+				| Pipe::CompBlit
+				| Pipe::CompEdgeBlit
+				| Pipe::CompLinearMask
+				| Pipe::CompRRect
+				| Pipe::CompBackdrop
+				| Pipe::CompPathless
+				| Pipe::CompactComp(BlendMode::Normal | BlendMode::Plus | BlendMode::Screen)
+		) {
+			surf.opaque_pixels = false;
+		}
 		let bounds = project_bounds(&comp.m, &comp.quad).unwrap_or(surf.bounds);
 		surf.touch(bounds);
 		let idx = self.bufs.comps.len() as u32;

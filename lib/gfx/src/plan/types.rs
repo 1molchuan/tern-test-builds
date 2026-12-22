@@ -684,6 +684,9 @@ pub(super) struct Surf {
 	/// A destination-reading blend has written this surface. A backdrop
 	/// filter must read its pixels, not just replay its instanced draws.
 	pub(super) blended:       bool,
+	/// Whether every pixel drawn into this surface so far is guaranteed opaque
+	/// (`clear.a >= 1.0`, no partial redraw, and no alpha-lowering blend).
+	pub(super) opaque_pixels: bool,
 	/// Backdrop recomputation waiting to be flushed.
 	pub(super) batch:         Option<BackdropBatch>,
 	/// The current command left glyphs out for want of atlas room.

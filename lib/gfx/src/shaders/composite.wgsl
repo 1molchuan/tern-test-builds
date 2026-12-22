@@ -272,14 +272,105 @@ fn fs_comp_blit(in: BlitOut) -> @location(0) vec4f {
 	return textureSampleLevel(tex, lin, in.uv, 0.0) * in.opacity;
 }
 
-struct CompRRectOut {
+struct CompBackdropOut {
 	@builtin(position) pos: vec4f,
 	@location(0) uv: vec2f,
 	@location(1) @interpolate(perspective, SAMPLING) local: vec2f,
 	@location(2) @interpolate(flat) shape: vec4f,
 	@location(3) @interpolate(flat) sr0: vec4f,
 	@location(4) @interpolate(flat) sr1: vec4f,
-	@location(5) @interpolate(flat) opacity: f32,
+	@location(5) @interpolate(flat) params: vec3f, // (opacity, exponent, inv_px)
+};
+
+@vertex
+fn vs_comp_backdrop(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CompBackdropOut {
+	let c = comps[i];
+	let corner = vec2f(f32(v & 1u), f32(v >> 1u));
+	let lp = c.quad.xy + corner * c.quad.zw;
+	let h = c.m * vec4f(lp, 0.0, 1.0);
+	let d = (h.xy - g.origin * h.w) * g.scale;
+	var o: CompBackdropOut;
+	o.pos = vec4f(d.x / g.size.x * 2.0 - h.w, h.w - d.y / g.size.y * 2.0, 0.0, h.w);
+	o.uv = (d - c.src.xy) * (c.extra.xy / c.src.zw);
+	o.local = lp;
+	let inv_px = max(min(abs(c.m[0].x), abs(c.m[1].y)) * g.scale, 1e-6);
+	if c.shape.z < 0.0 {
+		let sidx = bitcast<u32>(c.sr0.x);
+		o.shape = data[sidx + 1u];
+		o.sr0 = data[sidx + 2u];
+		o.sr1 = data[sidx + 3u];
+		o.params = vec3f(c.params.x, data[sidx + 4u].x, inv_px);
+	} else {
+		o.shape = c.shape;
+		o.sr0 = c.sr0;
+		o.sr1 = c.sr1;
+		o.params = vec3f(c.params.x, 2.0, inv_px);
+	}
+	return o;
+}
+
+@fragment
+fn fs_comp_backdrop(in: CompBackdropOut) -> @location(0) vec4f {
+	let cov = edge_cov(rrect_sd(in.local, in.shape, in.sr0, in.sr1, in.params.y) * in.params.z);
+	return textureSampleLevel(tex, lin, in.uv, 0.0) * (in.params.x * cov);
+}
+
+@fragment
+fn fs_comp_backdrop_punch(in: CompBackdropOut) -> @location(0) vec4f {
+	let color = textureSampleLevel(tex, lin, in.uv, 0.0);
+	if color.a >= 1.0 {
+		return vec4f(0.0);
+	}
+	let cov = edge_cov(rrect_sd(in.local, in.shape, in.sr0, in.sr1, in.params.y) * in.params.z);
+	let k = in.params.x * cov;
+	let d = 1.0 - k * color.a;
+	let punch = select(0.0, clamp(k * (1.0 - color.a) / d, 0.0, 1.0), d > 1e-5);
+	return vec4f(0.0, 0.0, 0.0, punch);
+}
+
+struct CompEdgeBlitOut {
+	@builtin(position) pos: vec4f,
+	@location(0) uv: vec2f,
+	@location(1) @interpolate(perspective, SAMPLING) local: vec2f,
+	@location(2) @interpolate(flat) src_ch: vec4f,
+	@location(3) @interpolate(flat) inv_px_op: vec3f,
+};
+
+@vertex
+fn vs_comp_edge_blit(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CompEdgeBlitOut {
+	let c = comps[i];
+	let corner = vec2f(f32(v & 1u), f32(v >> 1u));
+	let lp = c.quad.xy + corner * c.quad.zw;
+	let h = c.m * vec4f(lp, 0.0, 1.0);
+	let d = (h.xy - g.origin * h.w) * g.scale;
+	var o: CompEdgeBlitOut;
+	o.pos = vec4f(d.x / g.size.x * 2.0 - h.w, h.w - d.y / g.size.y * 2.0, 0.0, h.w);
+	o.uv = (lp - c.src.xy) / c.src.zw * c.extra.xy;
+	o.local = lp;
+	let half = c.src.zw * 0.5;
+	o.src_ch = vec4f(c.src.xy + half, half);
+	o.inv_px_op = vec3f(abs(c.m[0].x) * g.scale, abs(c.m[1].y) * g.scale, c.params.x);
+	return o;
+}
+
+@fragment
+fn fs_comp_edge_blit(in: CompEdgeBlitOut) -> @location(0) vec4f {
+	let d = (abs(in.local - in.src_ch.xy) - in.src_ch.zw) * in.inv_px_op.xy;
+	let cov = edge_cov(length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0));
+	return textureSampleLevel(tex, lin, in.uv, 0.0) * (in.inv_px_op.z * cov);
+}
+
+struct CompRRectOut {
+	@builtin(position) pos: vec4f,
+	@location(0) uv: vec2f,
+	@location(1) @interpolate(perspective, SAMPLING) local: vec2f,
+	@location(2) @interpolate(perspective, SAMPLING) clip_p: vec2f,
+	@location(3) @interpolate(flat) shape: vec4f,
+	@location(4) @interpolate(flat) sr0: vec4f,
+	@location(5) @interpolate(flat) sr1: vec4f,
+	@location(6) @interpolate(flat) src_ch: vec4f,
+	@location(7) @interpolate(flat) params: vec4f, // (opacity, exponent, shape_inv_px, 0.0)
+	@location(8) @interpolate(flat) src_scale: vec2f,
 };
 
 @vertex
@@ -293,17 +384,41 @@ fn vs_comp_rrect(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32)
 	o.pos = vec4f(d.x / g.size.x * 2.0 - h.w, h.w - d.y / g.size.y * 2.0, 0.0, h.w);
 	o.uv = (lp - c.src.xy) / c.src.zw * c.extra.xy;
 	o.local = lp;
-	o.shape = c.shape;
-	o.sr0 = c.sr0;
-	o.sr1 = c.sr1;
-	o.opacity = c.params.x;
+	let half = c.src.zw * 0.5;
+	o.src_ch = vec4f(c.src.xy + half, half);
+	o.src_scale = vec2f(abs(c.m[0].x) * g.scale, abs(c.m[1].y) * g.scale);
+	let clip = bitcast<u32>(c.params.z);
+	if clip != NONE {
+		o.clip_p = h.xy;
+		o.shape = data[clip];
+		o.sr0 = data[clip + 1u];
+		o.sr1 = data[clip + 2u];
+		o.params = vec4f(c.params.x, data[clip + 3u].w, g.scale, 0.0);
+	} else {
+		o.clip_p = lp;
+		let inv_px = max(min(abs(c.m[0].x), abs(c.m[1].y)) * g.scale, 1e-6);
+		if c.shape.z < 0.0 {
+			let sidx = bitcast<u32>(c.sr0.x);
+			o.shape = data[sidx + 1u];
+			o.sr0 = data[sidx + 2u];
+			o.sr1 = data[sidx + 3u];
+			o.params = vec4f(c.params.x, data[sidx + 4u].x, inv_px, 0.0);
+		} else {
+			o.shape = c.shape;
+			o.sr0 = c.sr0;
+			o.sr1 = c.sr1;
+			o.params = vec4f(c.params.x, 2.0, inv_px, 0.0);
+		}
+	}
 	return o;
 }
 
 @fragment
 fn fs_comp_rrect(in: CompRRectOut) -> @location(0) vec4f {
-	let cov = edge_cov(rrect_sd_circ(in.local, in.shape, in.sr0, in.sr1) * g.scale);
-	return textureSampleLevel(tex, lin, in.uv, 0.0) * (in.opacity * cov);
+	let sd = (abs(in.local - in.src_ch.xy) - in.src_ch.zw) * in.src_scale;
+	let src_cov = edge_cov(length(max(sd, vec2f(0.0))) + min(max(sd.x, sd.y), 0.0));
+	let r_cov = edge_cov(rrect_sd(in.clip_p, in.shape, in.sr0, in.sr1, in.params.y) * in.params.z);
+	return textureSampleLevel(tex, lin, in.uv, 0.0) * (in.params.x * src_cov * r_cov);
 }
 
 struct LinearMaskOut {

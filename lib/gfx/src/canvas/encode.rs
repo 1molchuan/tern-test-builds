@@ -773,8 +773,11 @@ impl Canvas {
 			| Pipe::CompactComp(_)
 			| Pipe::CompPathless
 			| Pipe::CompBlit
+			| Pipe::CompEdgeBlit
 			| Pipe::CompLinearMask
 			| Pipe::CompRRect
+			| Pipe::CompBackdrop
+			| Pipe::CompBackdropPunch
 		) || g.edge <= 0.0
 		{
 			return scissor;

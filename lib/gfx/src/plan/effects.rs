@@ -253,6 +253,18 @@ impl Canvas {
 			};
 			let group = &mut batch.groups[at];
 			group.area += area;
+			let skip_punch = !parent.through
+				&& parent.opaque_pixels
+				&& !filters.is_empty()
+				&& filters.iter().all(|f| {
+					matches!(
+						f,
+						Filter::Glass(_)
+							| Filter::Blur(_)
+							| Filter::Saturate(_)
+							| Filter::Brightness(_)
+					)
+				});
 			group.jobs.push(BackdropJob {
 				key,
 				region: [rx0 as u32, ry0 as u32, rw, rh],
@@ -263,7 +275,9 @@ impl Canvas {
 				comps: if sense_only || vibrant {
 					[usize::MAX; 2]
 				} else if seed {
-					[self.bufs.comps.len(), usize::MAX]
+					[if skip_punch { usize::MAX } else { self.bufs.comps.len() }, usize::MAX]
+				} else if skip_punch {
+					[usize::MAX, self.bufs.comps.len()]
 				} else {
 					[self.bufs.comps.len(), self.bufs.comps.len() + 1]
 				},
@@ -360,8 +374,22 @@ impl Canvas {
 		// window's page), the unfiltered content must not show through it.
 		// The punch clears what the composite leaves of them (see mode 3 in
 		// `composite.wgsl`); over an opaque result it clears nothing.
-		let punch = Comp { params: [opacity, 3.0, parent.packed_clip(), mask_kind], ..comp };
-		self.push_comp(parent, punch, Pipe::Comp(BlendMode::DestinationOut), out);
+		let skip_punch = !parent.through
+			&& parent.opaque_pixels
+			&& !filters.is_empty()
+			&& filters.iter().all(|f| {
+				matches!(
+					f,
+					Filter::Glass(_)
+						| Filter::Blur(_)
+						| Filter::Saturate(_)
+						| Filter::Brightness(_)
+				)
+			});
+		if !skip_punch {
+			let punch = Comp { params: [opacity, 3.0, parent.packed_clip(), mask_kind], ..comp };
+			self.push_comp(parent, punch, Pipe::Comp(BlendMode::DestinationOut), out);
+		}
 		// Seeding glass draws the result into its own raster instead.
 		if !seed {
 			self.push_comp(parent, comp, Pipe::Comp(BlendMode::Normal), out);
@@ -655,9 +683,14 @@ impl Canvas {
 				.iter()
 				.zip(&slots)
 				.filter_map(|(j, slot)| {
+					let sx0 = (slot[0] + j.margin).saturating_sub(2).max(slot[0]);
+					let sy0 = (slot[1] + j.margin).saturating_sub(2).max(slot[1]);
+					let sx1 = (slot[0] + j.margin + j.region[2] + 2).min(slot[0] + j.ext[0]);
+					let sy1 = (slot[1] + j.margin + j.region[3] + 2).min(slot[1] + j.ext[1]);
 					Some(GlassSlot {
 						space: at_slot(j, slot),
-						rect:  [slot[0], slot[1], j.ext[0], j.ext[1]],
+						rect: [slot[0], slot[1], j.ext[0], j.ext[1]],
+						scissor: [sx0, sy0, sx1.saturating_sub(sx0), sy1.saturating_sub(sy0)],
 						shape: j.glass?,
 					})
 				})
@@ -779,7 +812,7 @@ impl Canvas {
 	) -> Tex {
 		let device = cx.device;
 		let mut cur = input;
-		for f in filters {
+		for (idx, f) in filters.iter().enumerate() {
 			// Identity steps cost a pass and change nothing.
 			if identity_filter(f, scale) {
 				continue;
@@ -812,7 +845,10 @@ impl Canvas {
 							self.blur(sh, device, cur, ext, g.sigma() * scale, true, ops, release)
 						},
 						EffectState::Ready => {
-							self.glass(sh, device, cur, ext, g, glass, scale, ops, release)
+							let tight = filters[idx + 1..]
+								.iter()
+								.all(|rf| identity_filter(rf, scale));
+							self.glass(sh, device, cur, ext, g, glass, scale, ops, release, tight)
 						},
 					}
 				},

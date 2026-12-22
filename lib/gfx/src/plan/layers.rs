@@ -1243,6 +1243,7 @@ impl Canvas {
 		parent.segs.push(Seg::Ops(vec![op]));
 		parent.touch(bounds);
 		parent.blended = true;
+		parent.opaque_pixels = false;
 		// This surface must also keep the blend in paint order when it is
 		// see-through for backdrop filters.
 		if parent.through
