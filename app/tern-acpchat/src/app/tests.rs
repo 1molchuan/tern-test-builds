@@ -1239,7 +1239,7 @@ fn a_malformed_resume_at_startup_falls_back_to_a_new_session() {
 	assert_eq!(chat.wire(3)[2]["params"]["sessionId"], "fresh");
 }
 
-/// Starts reopening an OpenCode session from a different pane directory.
+/// Starts reopening an `OpenCode` session from a different pane directory.
 fn restore_open_code(folder: &str, capabilities: Value) -> (Chat, PathBuf, PathBuf) {
 	let mut chat = Chat::with(json!({
 		"protocolVersion": 1,
@@ -1255,7 +1255,7 @@ fn restore_open_code(folder: &str, capabilities: Value) -> (Chat, PathBuf, PathB
 	(chat, saved, pane)
 }
 
-/// The structured refusal OpenCode returns with its session's directory.
+/// The structured refusal `OpenCode` returns with its session's directory.
 fn cwd_mismatch(cwd: &Path, directory: &Path) -> RpcError {
 	RpcError {
 		code:    RpcError::INVALID_PARAMS,

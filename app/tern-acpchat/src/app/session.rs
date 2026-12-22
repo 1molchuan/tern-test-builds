@@ -449,8 +449,8 @@ impl App {
 		}
 	}
 
-	/// OpenCode reports the saved directory when the pane's cwd can't open
-	/// its session. Follow it on startup, not when moving an open chat.
+	/// Follows the saved directory reported by `OpenCode` on startup, not
+	/// when moving an open chat.
 	pub(super) fn retry_reopen_in_session_folder(
 		&mut self,
 		id: &acp::SessionId,
