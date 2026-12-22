@@ -211,22 +211,30 @@ mod tests {
 	#[test]
 	fn geist_draws_lowercase_omega_from_a_fallback_not_its_capital() {
 		// Geist 1.800 mapped U+03C9 to its Ω glyph, so Greek ω drew as Ω in Geist
-		// text.
+		// text. Inter maps both, so it stands in for the cascade's Greek
+		// fallback.
+		const FALLBACK: &str = "Greek fallback fixture";
+		let inter: &[u8] = include_bytes!("../fonts/web/Inter-Fallback.ttf");
 		let mut fonts = FontSystem::new();
 		GEIST.register_fonts(&mut fonts).unwrap();
 		for italic in [false, true] {
+			fonts
+				.add_face_data(FALLBACK, inter, (100.0, 900.0), italic)
+				.unwrap();
+		}
+		for italic in [false, true] {
 			let style = TextStyle {
-				families: vec![Family::from_name("Geist")],
+				families: vec![Family::from_name("Geist"), Family::from_name(FALLBACK)],
 				italic,
 				..TextStyle::default()
 			};
-			let mut from_geist = |ch| {
-				fonts
-					.face_for_char(&style, ch)
-					.is_some_and(|(_, face)| FACES[..2].iter().any(|geist| *face.data == *geist.data))
+			let geist = FACES[usize::from(italic)].data;
+			let mut drawn_from = |ch| {
+				let (_, face) = fonts.face_for_char(&style, ch).expect("mapped character");
+				(*face.data == *geist, *face.data == *inter)
 			};
-			assert!(from_geist('Ω'), "italic {italic}: Ω");
-			assert!(!from_geist('ω'), "italic {italic}: ω");
+			assert_eq!(drawn_from('Ω'), (true, false), "italic {italic}: Ω");
+			assert_eq!(drawn_from('ω'), (false, true), "italic {italic}: ω");
 		}
 	}
 

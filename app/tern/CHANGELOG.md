@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Greek lowercase omega (ω) showed as a capital Ω in agent chats and other interface text
+
 ## 1.0.2
 
 ### Breaking Changes
