@@ -75,6 +75,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Moving between panes with long agent chats could drop frames, more so with many agents running
 - On Windows and Linux hybrid laptops, Automatic now prefers the discrete GPU when it drives a display to avoid stuttering
 - On touch screens, tapping Latest right after flicking up through a chat or terminal kept scrolling up instead of going back to the newest output
 - **Sound** in screen tabs could crackle or cut out while either computer was busy, and at every pause when the other computer runs Windows
