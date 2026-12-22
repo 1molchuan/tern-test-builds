@@ -27,6 +27,10 @@ versions (`src/changelog.rs`).
 
 - SVGs could flash blank as new lines of a drawing streamed in
 
+### Added
+
+- **Virtual display**: use a remote GNOME or KDE Wayland desktop whose monitors are off by picking Virtual display in its screen block
+
 ## 1.0.2
 
 ### Breaking Changes

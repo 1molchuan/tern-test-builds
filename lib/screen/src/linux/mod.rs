@@ -23,7 +23,7 @@ use crate::{
 pub fn displays(session: Option<&SessionEnv>) -> Result<Vec<Display>, Failure> {
 	let session = hosted(session);
 	if wayland::detect(&session) {
-		wayland::displays()
+		wayland::displays(&session)
 	} else if x11::detect(&session) {
 		x11::displays(&session)
 	} else {
