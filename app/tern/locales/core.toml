@@ -26903,7 +26903,6 @@ zh-Hant = "Tern 已在復原模式中啟動"
 [core.update_view.your_sessions_were_kept_but_not_reopened]
 en = "Your sessions were kept but not reopened. You can restore them now or in Settings › General › Updates."
 zh-Hans = "你的会话已保留，但尚未重新打开。你可以现在恢复，或在“设置 › 常规 › 更新”中恢复。"
-zh-Hant = "你的工作階段已保留，但未重新開啟。你可以現在恢復，或在「設定 › 通用 › 更新」中恢復。"
 zh-Hant = "你的工作階段已保留，但未重新開啟。你可以現在恢復，或在「設定 › 一般 › 更新」中恢復。"
 
 [core.update_view.saved_sessions_weren_t_reopened]
