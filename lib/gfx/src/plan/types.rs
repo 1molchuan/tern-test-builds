@@ -477,6 +477,10 @@ pub(super) struct BackdropJob {
 	pub(super) space:        DispSpace,
 	/// The region's geometry when its filters hold glass.
 	pub(super) glass:        Option<GlassShape>,
+	/// Extra texels around `region` for the Glass pass scissor, or `None` to
+	/// shade the full slot (rotated/skewed/projective transforms or a spatial
+	/// filter following glass).
+	pub(super) glass_scissor_pad: Option<[u32; 2]>,
 	/// The layer's backdrop sense request, reduced where the batch runs.
 	pub(super) sense:        Option<Ticket>,
 	/// Unfiltered sense request in parent texels `[x0, y0, x1, y1]`.
@@ -684,6 +688,9 @@ pub(super) struct Surf {
 	/// A destination-reading blend has written this surface. A backdrop
 	/// filter must read its pixels, not just replay its instanced draws.
 	pub(super) blended:       bool,
+	/// Whether every pixel drawn into this surface so far is guaranteed opaque
+	/// (`clear.a >= 1.0`, no partial redraw, and no alpha-lowering blend).
+	pub(super) opaque_pixels: bool,
 	/// Backdrop recomputation waiting to be flushed.
 	pub(super) batch:         Option<BackdropBatch>,
 	/// The current command left glyphs out for want of atlas room.
@@ -700,6 +707,17 @@ impl Surf {
 		let lo = (rect.origin() - self.origin) * self.scale;
 		let hi = (rect.max() - self.origin) * self.scale;
 		lo.fract() == Vec2::ZERO && hi.fract() == Vec2::ZERO
+	}
+
+	/// Both ends of each axis lie within `2e-3` device px of the target's
+	/// integer pixel grid (absorbs `f32` round-trip drift at non-power-of-two
+	/// scales like `3.0` while rejecting real subpixel positions; `2e-3` px is
+	/// < 0.5 LSB in RGBA8 and cannot change pixel-center rasterization).
+	pub(super) fn near_pixel_aligned(&self, rect: Rect) -> bool {
+		let lo = (rect.origin() - self.origin) * self.scale;
+		let hi = (rect.max() - self.origin) * self.scale;
+		(lo - lo.round()).abs().cmple(Vec2::splat(2e-3)).all()
+			&& (hi - hi.round()).abs().cmple(Vec2::splat(2e-3)).all()
 	}
 
 	/// An identity-filter raster can disappear only if its resolved pixels land

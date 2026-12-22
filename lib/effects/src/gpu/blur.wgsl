@@ -52,31 +52,58 @@ fn variable_blur(device: vec2f) -> vec4f {
 	let ratio_step = ratio * ratio;
 	var weight = 1.0;
 	var i = 1;
-	while (i <= radius) {
-		weight *= ratio;
-		ratio *= ratio_step;
-		var w = weight;
-		if interior {
-			// A linear fetch between adjacent texels evaluates both Gaussian
-			// weights at once. Sparse taps aren't adjacent; keep them separate.
+	if interior {
+		while (i <= radius) {
+			weight *= ratio;
+			ratio *= ratio_step;
+			var w = weight;
 			var distance = spacing * f32(i);
 			if spacing == 1.0 && i < radius {
 				weight *= ratio;
 				ratio *= ratio_step;
 				w += weight;
 				distance += weight / max(w, 1e-20);
-				i++;
+				i += 1;
 			}
 			let offset = axis * distance;
 			let lo = textureSampleLevel(src, lin, (device + at - offset) * inv_size, 0.0);
 			let hi = textureSampleLevel(src, lin, (device + at + offset) * inv_size, 0.0);
 			sum += (lo + hi) * w;
-		} else {
+			weights += 2.0 * w;
+			i += 1;
+		}
+	} else if aligned {
+		let extent = fp.v[6].zw;
+		let hi_clamp = max(extent - vec2f(0.5), vec2f(0.5));
+		let clamp_mode = (fp.flags & 1u) != 0u;
+		let empty_extent = any(extent <= vec2f(0.0));
+		while (i <= radius) {
+			weight *= ratio;
+			ratio *= ratio_step;
+			let w = weight;
+			let offset = axis * (spacing * f32(i));
+			let p_lo = device - offset;
+			let p_hi = device + offset;
+			let e_lo = clamp(min(p_lo + vec2f(0.5), extent + vec2f(0.5) - p_lo), vec2f(0.0), vec2f(1.0));
+			let e_hi = clamp(min(p_hi + vec2f(0.5), extent + vec2f(0.5) - p_hi), vec2f(0.0), vec2f(1.0));
+			let c_lo = select(select(e_lo.x * e_lo.y, 1.0, clamp_mode), 0.0, empty_extent);
+			let c_hi = select(select(e_hi.x * e_hi.y, 1.0, clamp_mode), 0.0, empty_extent);
+			let t_lo = textureSampleLevel(src, lin, (clamp(p_lo, vec2f(0.5), hi_clamp) + at) * inv_size, 0.0) * c_lo;
+			let t_hi = textureSampleLevel(src, lin, (clamp(p_hi, vec2f(0.5), hi_clamp) + at) * inv_size, 0.0) * c_hi;
+			sum += (t_lo + t_hi) * w;
+			weights += 2.0 * w;
+			i += 1;
+		}
+	} else {
+		while (i <= radius) {
+			weight *= ratio;
+			ratio *= ratio_step;
+			let w = weight;
 			let offset = step * f32(i);
 			sum += (spatial_sample_local_at(local.xy - offset, at) + spatial_sample_local_at(local.xy + offset, at)) * w;
+			weights += 2.0 * w;
+			i += 1;
 		}
-		weights += 2.0 * w;
-		i += 1;
 	}
 	return sum / max(weights, 1e-6);
 }

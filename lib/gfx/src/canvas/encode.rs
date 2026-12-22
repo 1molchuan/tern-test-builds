@@ -366,10 +366,44 @@ impl Canvas {
 						None => (self.texture_of(env, *target), None),
 					};
 					let rects = partial.unwrap_or(&[]);
+					let color_size = color.size();
+					let max_w = (extent[0] + 2).min(color_size[0]);
+					let max_h = (extent[1] + 2).min(color_size[1]);
+					let used_area = (extent[0] > 0 && extent[1] > 0).then(|| [0, 0, max_w, max_h]);
+					let draw_area = if whole && load == Load::Load && !draws.is_empty() {
+						self.bufs.globals.get(*globals as usize / SLOT as usize).and_then(|g| {
+							let mut u: Option<Rect> = None;
+							for d in draws {
+								let b = d.bounds;
+								if !b.x.is_finite() || !b.y.is_finite() || !b.w.is_finite() || !b.h.is_finite() {
+									return None;
+								}
+								u = Some(match u {
+									Some(prev) => prev.union(&b),
+									None => b,
+								});
+							}
+							let u = u?;
+							let lo = (u.origin() - g.origin) * g.scale - stencil_math::Vec2::splat(2.0);
+							let hi = (u.max() - g.origin) * g.scale + stencil_math::Vec2::splat(2.0);
+							let x0 = lo.x.floor().clamp(0.0, max_w as f32) as u32;
+							let y0 = lo.y.floor().clamp(0.0, max_h as f32) as u32;
+							let x1 = hi.x.ceil().clamp(0.0, max_w as f32) as u32;
+							let y1 = hi.y.ceil().clamp(0.0, max_h as f32) as u32;
+							(x1 > x0 && y1 > y0).then_some([x0, y0, x1 - x0, y1 - y0])
+						})
+					} else {
+						None
+					};
 					let mut pass = commands.pass(&PassDesc {
 						resolve,
-						// All a partial redraw touches.
-						area: if whole { None } else { bounds(rects) },
+						// All a partial redraw touches; for whole Load::Load passes, the tight
+						// padded union of draw bounds clamped to the used extent + 2-texel guard.
+						area: if whole {
+							(load == Load::Load).then_some(draw_area.or(used_area)).flatten()
+						} else {
+							bounds(rects)
+						},
 						..PassDesc::new("stencil pass", color, load)
 					});
 					passes += 1;
@@ -514,6 +548,11 @@ impl Canvas {
 						debug_assert!(false, "planned extract renders into unresolved target {target:?}");
 						continue;
 					}
+					let extract_1x = slots.iter().all(|&(p, _)| {
+						self.bufs.fparams.get(p as usize / SLOT as usize).is_some_and(|fp| {
+							fp.mode == fmode::EXTRACT && fp.v[1][3] <= 1.0 && (fp.flags & 2) == 0
+						})
+					});
 					let mut pass = if *target == Tex::Sense && std::mem::replace(&mut sensed, true) {
 						let mut pass = commands.pass(&PassDesc::new(
 							"stencil sense",
@@ -526,7 +565,7 @@ impl Canvas {
 						self.begin_cleared(env, commands, *target, Some(*extent))
 					};
 					passes += 1;
-					pass.pipeline(&base.filter);
+					pass.pipeline(if extract_1x { &base.extract_1x } else { &base.filter });
 					pass.bind(1, self.bind_of(env, *src), &[]);
 					pass.bind(2, &dummy.bind, &[]);
 					for &(params, r) in slots {
@@ -730,7 +769,15 @@ impl Canvas {
 	pub(super) fn composite_scissor(&self, draw: &Draw, g: &Globals, scissor: [u32; 4]) -> [u32; 4] {
 		if !matches!(
 			draw.pipe,
-			Pipe::Comp(_) | Pipe::CompactComp(_) | Pipe::CompPathless | Pipe::CompBlit
+			Pipe::Comp(_)
+			| Pipe::CompactComp(_)
+			| Pipe::CompPathless
+			| Pipe::CompBlit
+			| Pipe::CompEdgeBlit
+			| Pipe::CompLinearMask
+			| Pipe::CompRRect
+			| Pipe::CompBackdrop
+			| Pipe::CompBackdropPunch
 		) || g.edge <= 0.0
 		{
 			return scissor;

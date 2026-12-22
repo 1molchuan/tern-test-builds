@@ -174,8 +174,18 @@ impl Canvas {
 		} else {
 			self.damage.hashes.layer[at]
 		};
-		let key = mix(content, hash_of(&(((scale, glyph_scale), [fx, fy].map(step)), phase)));
-		let hit = !inline
+		let seed_complete = seed.as_ref().is_none_or(|s| s.complete);
+		let layer_content = match &seed {
+			Some(s) => mix(content, mix(s.key, SEED_ITEM)),
+			None => content,
+		};
+		let mut key = mix(layer_content, hash_of(&(((scale, glyph_scale), [fx, fy].map(step)), phase)));
+		if seed.is_some() {
+			let need_rel = shift(need, [-grid[0], -grid[1]]);
+			key = mix(key, hash_of(&need_rel.map(|v| v as u64)));
+		}
+		let hit = !through
+			&& seed_complete
 			&& self.caches.cache.get(&key).is_some_and(|e| {
 				(e.created < frame || e.ordered)
 					&& e.scale == scale
@@ -186,7 +196,11 @@ impl Canvas {
 					&& (layer.raster_offset.is_none() || e.offset == Vec2::new(fx, fy))
 					&& e.factor == factor
 					&& e.complete
-					&& contains(shift(e.rect, grid), need)
+					&& if seed.is_some() {
+						shift(e.rect, grid) == need
+					} else {
+						contains(shift(e.rect, grid), need)
+					}
 			});
 		// A group whose content changed in the plan before too (a list
 		// scrolled by what it holds, text streaming in) would get a new
@@ -201,7 +215,13 @@ impl Canvas {
 				.prev_layers
 				.get(&at)
 				.is_some_and(|&(was, missed)| missed && was != content);
-		self.bufs.layers.insert(at, (content, !hit));
+		let seed_restless = seed.is_some()
+			&& self
+				.bufs
+				.prev_layers
+				.get(&at)
+				.is_none_or(|&(was, _)| was != layer_content);
+		self.bufs.layers.insert(at, (layer_content, !hit));
 		if restless
 			&& foldable_filters
 			&& let Some(shift) = self.folded(cx, sh, parent, layer, &m, fold, at, usize::MAX)
@@ -222,10 +242,13 @@ impl Canvas {
 			// A key already rendered or sampled this frame (the same content on
 			// two layers) keeps its raster: replacing it would retarget every
 			// planned reference to `Tex::Cache(key)`.
-			let cacheable = !inline && self.caches.cache.get(&key).is_none_or(|e| e.used < frame);
+			let cacheable = !through
+				&& seed_complete
+				&& (seed.is_none() || (unfiltered && factor == 1.0 && !seed_restless))
+				&& self.caches.cache.get(&key).is_none_or(|e| e.used < frame);
 			// Cached rasters cover more than is visible so small pans and
 			// scrolls keep hitting.
-			let rect = if cacheable {
+			let rect = if cacheable && !inline {
 				expand(need, geom.full, max)
 			} else {
 				need
@@ -233,6 +256,14 @@ impl Canvas {
 			let (w, h) = (rect[2] as u32, rect[3] as u32);
 			let origin = origin_of(rect);
 			let rel = shift(rect, [-grid[0], -grid[1]]);
+			// A see-through layer's passes run inside the parent's pass stream
+			// (after the parent's content so far), so backdrops inside can read
+			// the ancestors' content; a seeded one's, after its backdrop. Hold
+			// before `insert_cache` so a seeded cache entry stays `ordered = false`.
+			let saved = inline.then(|| {
+				self.surfaces.hold += 1;
+				std::mem::take(&mut self.bufs.ops)
+			});
 			let direct = cacheable && unfiltered && factor == 1.0;
 			let target = if direct {
 				self.insert_cache(sh, cx.device, key, rel, scale, Vec2::new(fx, fy), factor, [w, h]);
@@ -240,13 +271,6 @@ impl Canvas {
 			} else {
 				Tex::Pool(self.acquire(sh, cx.device, w, h))
 			};
-			// A see-through layer's passes run inside the parent's pass stream
-			// (after the parent's content so far), so backdrops inside can read
-			// the ancestors' content; a seeded one's, after its backdrop.
-			let saved = inline.then(|| {
-				self.surfaces.hold += 1;
-				std::mem::take(&mut self.bufs.ops)
-			});
 			// The surface plans relative to `base`, near its raster.
 			let base = rebase(origin);
 			let from_base = Mat4::from_translation(base.extend(0.0));
@@ -1227,6 +1251,7 @@ impl Canvas {
 		parent.segs.push(Seg::Ops(vec![op]));
 		parent.touch(bounds);
 		parent.blended = true;
+		parent.opaque_pixels = false;
 		// This surface must also keep the blend in paint order when it is
 		// see-through for backdrop filters.
 		if parent.through

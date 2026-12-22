@@ -130,6 +130,25 @@ fn rrect_sd(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, n: f32) -> f32 {
 	return length(max(e, vec2f(0.0))) + min(max(e.x, e.y), 0.0);
 }
 
+// Signed distance (logical px) to a rect with circular/elliptical corners (n <= 2).
+fn rrect_sd_circ(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f) -> f32 {
+	let h = rect.zw * 0.5;
+	let q = p - rect.xy - h;
+	var r: vec2f;
+	if q.x < 0.0 {
+		r = select(r1.zw, r0.xy, q.y < 0.0);
+	} else {
+		r = select(r1.xy, r0.zw, q.y < 0.0);
+	}
+	let a = abs(q);
+	let d = a - h + r;
+	if d.x > 0.0 && d.y > 0.0 && r.x > 0.0 && r.y > 0.0 {
+		return ellipse_sd(d, r);
+	}
+	let e = a - h;
+	return length(max(e, vec2f(0.0))) + min(max(e.x, e.y), 0.0);
+}
+
 // Coverage of the shaded point (a pixel, or a sample under MSAA) at signed
 // distance `d` (device px) inside (< 0) or outside an edge: a ramp
 // 1 / g.edge device px wide centered on the edge, a step with
@@ -170,6 +189,19 @@ fn edge_crossing(a: vec2f, b: vec2f, ray: vec2f) -> i32 {
 	if (na <= 0.0 && nb > 0.0) || (nb <= 0.0 && na > 0.0) {
 		let t = cross2(a, b - a) / (nb - na);
 		if t > 0.0 && t <= 1.0 {
+			return select(1, -1, nb > na);
+		}
+	}
+	return 0;
+}
+
+// Division-free crossing test using precomputed `det = cross2(a, b - a)`.
+fn edge_crossing_det(a: vec2f, b: vec2f, det: f32, ray: vec2f) -> i32 {
+	let na = cross2(ray, a);
+	let nb = cross2(ray, b);
+	if (na <= 0.0 && nb > 0.0) || (nb <= 0.0 && na > 0.0) {
+		let d = nb - na;
+		if (d > 0.0 && det > 0.0 && det <= d) || (d < 0.0 && det < 0.0 && det >= d) {
 			return select(1, -1, nb > na);
 		}
 	}
@@ -295,8 +327,12 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 	var winding = initial;
 	var distance2 = 1e30;
 	var i = 0u;
+	var indices = vec4u(0u);
 	while (i < count) {
-		let e = path_edge(list, i, stored);
+		if (i & 3u) == 0u {
+			indices = bitcast<vec4u>(path_row(list + (i >> 2u), stored));
+		}
+		let e = path_row(indices[i & 3u], stored);
 		let delta = e.zw - e.xy;
 		let t = clamp(dot(local - e.xy, delta) / max(dot(delta, delta), 1e-30), 0.0, 1.0);
 		let d = local - (e.xy + t * delta);
@@ -313,6 +349,8 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 	// removed the device.
 	var coverage = 0.0;
 	let xs = (vec4f(0.0, 1.0, 2.0, 3.0) * 0.5 - 0.75) * radius;
+	let r_center = local - reference;
+	let bound_r = 0.76 * radius;
 	var row = 0u;
 	while (row < 4u) {
 		let y0 = (f32(row) * 0.5 - 0.75) * radius;
@@ -320,21 +358,46 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 		var w0 = vec4i(initial);
 		var w1 = vec4i(initial);
 		var i = 0u;
+		var indices = vec4u(0u);
 		while (i < count) {
-			let e = path_edge(list, i, stored);
+			if (i & 3u) == 0u {
+				indices = bitcast<vec4u>(path_row(list + (i >> 2u), stored));
+			}
+			let e = path_row(indices[i & 3u], stored);
 			let a = e.xy - reference;
 			let b = e.zw - reference;
+			let na0 = cross2(r_center, a);
+			let nb0 = cross2(r_center, b);
+			let ma = bound_r * (abs(a.x) + abs(a.y)) + 1e-5;
+			let mb = bound_r * (abs(b.x) + abs(b.y)) + 1e-5;
+			if (na0 > ma && nb0 > mb) || (na0 < -ma && nb0 < -mb) {
+				i += 1u;
+				continue;
+			}
+			let det = cross2(a, b - a);
+			if na0 < -ma && nb0 > mb && det > 0.0 && det <= (nb0 - mb) - (na0 + ma) {
+				w0 -= vec4i(1);
+				w1 -= vec4i(1);
+				i += 1u;
+				continue;
+			}
+			if na0 > ma && nb0 < -mb && det < 0.0 && det >= (nb0 + mb) - (na0 - ma) {
+				w0 += vec4i(1);
+				w1 += vec4i(1);
+				i += 1u;
+				continue;
+			}
 			w0 += vec4i(
-				edge_crossing(a, b, local + vec2f(xs.x, y0) - reference),
-				edge_crossing(a, b, local + vec2f(xs.y, y0) - reference),
-				edge_crossing(a, b, local + vec2f(xs.z, y0) - reference),
-				edge_crossing(a, b, local + vec2f(xs.w, y0) - reference),
+				edge_crossing_det(a, b, det, local + vec2f(xs.x, y0) - reference),
+				edge_crossing_det(a, b, det, local + vec2f(xs.y, y0) - reference),
+				edge_crossing_det(a, b, det, local + vec2f(xs.z, y0) - reference),
+				edge_crossing_det(a, b, det, local + vec2f(xs.w, y0) - reference),
 			);
 			w1 += vec4i(
-				edge_crossing(a, b, local + vec2f(xs.x, y1) - reference),
-				edge_crossing(a, b, local + vec2f(xs.y, y1) - reference),
-				edge_crossing(a, b, local + vec2f(xs.z, y1) - reference),
-				edge_crossing(a, b, local + vec2f(xs.w, y1) - reference),
+				edge_crossing_det(a, b, det, local + vec2f(xs.x, y1) - reference),
+				edge_crossing_det(a, b, det, local + vec2f(xs.y, y1) - reference),
+				edge_crossing_det(a, b, det, local + vec2f(xs.z, y1) - reference),
+				edge_crossing_det(a, b, det, local + vec2f(xs.w, y1) - reference),
 			);
 			i += 1u;
 		}

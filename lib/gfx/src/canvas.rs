@@ -1063,7 +1063,7 @@ impl Canvas {
 	/// A canvas with nothing drawn and no frame streams yet.
 	pub(crate) fn new(device: &gpu::Device) -> Self {
 		Self {
-			compact:  device.info().is_llvmpipe(),
+			compact:  device.info().uses_compact_pipelines(),
 			frame:    FrameState {
 				frame_target: None,
 				frame_key:    [0; 4],

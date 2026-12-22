@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- Scrolling chats, menus, the sidebar, Files and Settings stuttered on Android phones and tablets with Qualcomm Adreno graphics
+
 ## 1.0.2
 
 ### Breaking Changes
