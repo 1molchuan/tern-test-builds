@@ -348,7 +348,7 @@ fn clock(now: Timestamp) -> Meter {
 	let at = now.to_zoned(tz);
 	Meter {
 		text: at.strftime("%H:%M").to_string(),
-		title: at.strftime("%A %-d %B %Y").to_string(),
+		title: stencil_time::date::weekday_date_year(at.date()),
 		..Meter::default()
 	}
 }

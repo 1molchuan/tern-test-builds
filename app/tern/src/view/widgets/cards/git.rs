@@ -363,8 +363,7 @@ impl Operation {
 
 impl Commit {
 	fn title(&self) -> String {
-		let zoned = self.time.to_zoned(zone());
-		let when = zoned.strftime("%a %-d %b %Y, %H:%M");
+		let when = stencil_time::date::stamp(self.time.to_zoned(zone()).datetime());
 		format!("{}\n{} · {when}", self.id, self.author)
 	}
 

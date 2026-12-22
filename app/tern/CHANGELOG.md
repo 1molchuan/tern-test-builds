@@ -94,6 +94,7 @@ versions (`src/changelog.rs`).
 
 - Windows process rows, tab titles, and session restores could misidentify programs or show raw drive paths when command lines used executable suffixes or backslashes
 - Processes showed Mac shortcuts for Quit, Force Quit and Copy on Windows and Linux
+- The Clock widget and the Branch card's commit times showed English weekday and month names in other interface languages
 
 ## 1.0.2
 

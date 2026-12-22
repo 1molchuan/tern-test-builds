@@ -16,8 +16,9 @@
 //! of the day; the card (`cards::clock`) tells the rest. Every style keeps
 //! one shape, so a minute's turn updates the text and hands in place.
 
-use jiff::{Zoned, tz::TimeZone};
+use jiff::tz::TimeZone;
 use stencil_i18n::tr;
+use stencil_time::date;
 use stencil_ui::{InlineStyle, SvgElement, Tag};
 
 use super::{Cx, Face, StyleDef, reading};
@@ -36,7 +37,7 @@ pub const STYLES: &[StyleDef] = &[
 pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 	let at = cx.now.to_zoned(zone());
 	let (h, m) = (at.hour(), at.minute());
-	let date = at.strftime("%A %-d %B %Y").to_string();
+	let date = date::weekday_date_year(at.date());
 	let time = format!("{h:02}:{m:02}");
 	let (els, title) = match style {
 		"text" => (vec![clock(&format!("{h:02}"), m, None)], format!("{time} · {date}")),
@@ -64,7 +65,7 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 			(vec![el], title)
 		},
 		_ => {
-			let day = reading("wg-clock-date", weekday_day(&at), "Wed 28");
+			let day = El::span("wg-clock-date").text(date::weekday_day(at.date()));
 			(vec![day, clock(&format!("{h:02}"), m, None)], format!("{time} · {date}"))
 		},
 	};
@@ -79,11 +80,6 @@ fn zone() -> TimeZone {
 	} else {
 		TimeZone::system()
 	}
-}
-
-/// `Sun 27`.
-fn weekday_day(at: &Zoned) -> String {
-	at.strftime("%a %-d").to_string()
 }
 
 /// Hour `h` (0–23) on a 12-hour clock, and its meridiem: 0 is `12 AM`, 12

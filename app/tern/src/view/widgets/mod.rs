@@ -482,11 +482,9 @@ fn draw_all(app: &mut Tern, editing: bool) {
 	};
 	let mut card = cards::take(app);
 	let cx = Cx { app, facts: facts.as_ref(), decls: &decls, pane, now };
-	let previous = app
-		.widgets
-		.drawn
-		.as_ref()
-		.filter(|d| d.locale == drawn.locale);
+	let previous = app.widgets.drawn.as_ref();
+	let locale_changed = previous.is_some_and(|d| d.locale != drawn.locale);
+	let previous = previous.filter(|d| !locale_changed);
 	let mut after = false;
 	let mut patches = Vec::new();
 	for root in slots(app) {
@@ -533,7 +531,7 @@ fn draw_all(app: &mut Tern, editing: bool) {
 		}
 	}
 	ui.set_attr(app.widgets.empty, "hidden", !(editing && app.session.settings.widgets.is_empty()));
-	cards::give(app, card, read);
+	cards::give(app, card, read || locale_changed);
 	if editing {
 		edit::sync(app, &Seen { facts: facts.as_ref(), decls: &decls, pane, now });
 	}
