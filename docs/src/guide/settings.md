@@ -51,7 +51,7 @@ On desktop, open **Settings › Appearance › Background**. In **Source**,
 type or browse to a local image, animated GIF, video or folder, then press
 Enter or click **Apply**. Paths can start with `~/` for your home folder.
 The background appears in every shell and agent chat. **Opacity** starts
-at 30% and affects only the background. **Clear** removes it.
+at 20% and affects only the background. **Clear** removes it.
 
 GIFs and videos loop without sound. Video support depends on the codecs
 available to Tern. A folder can mix stills, animations and videos. Tern

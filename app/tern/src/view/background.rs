@@ -32,7 +32,7 @@ pub(super) struct Background {
 enum Next {
 	Open(PathBuf, bool),
 	Draw(Deck),
-	// A read started while visible finished after the window was covered.
+	// A read started while a terminal showed finished after none did.
 	Show(Box<(Deck, Media)>),
 }
 
@@ -88,6 +88,16 @@ fn source(settings: &BackgroundSettings) -> Option<&BackgroundSource> {
 	settings.source.as_ref().filter(|_| settings.opacity != 0)
 }
 
+/// Whether a terminal shows: nothing decodes or plays behind other tabs'
+/// panes, or while the window is out of sight.
+fn watched(app: &Tern) -> bool {
+	!app.ui.occluded()
+		&& app
+			.stage
+			.grid_handles()
+			.any(|(_, pane, _)| !app.ui.has_class(pane, "off"))
+}
+
 /// Runs after the stage has mounted the active tab's grids.
 pub(super) fn sync(app: &mut Tern) {
 	let settings = &app.session.settings.background;
@@ -106,6 +116,12 @@ pub(super) fn sync(app: &mut Tern) {
 			app.ui.remove_image(old.key);
 		}
 		publish(app);
+	}
+	// A tab switch may have brought back what waited for a terminal.
+	let background = &app.desktop.background;
+	let waiting = background.timer.is_none() && background.next.is_some();
+	if (waiting || background.playback.is_some()) && watched(app) {
+		app.ui.wake_at(app.ui.now);
 	}
 }
 
@@ -137,8 +153,9 @@ pub(super) fn reload(app: &mut Tern) {
 }
 
 pub(super) fn tick(app: &mut Tern) {
+	let watched = watched(app);
 	let background = &mut app.desktop.background;
-	if !app.ui.occluded()
+	if watched
 		&& background.timer.is_none()
 		&& let Some(next) = background.next.take()
 	{
@@ -168,7 +185,9 @@ fn schedule(app: &mut Tern) {
 			let background = &mut app.desktop.background;
 			if background.generation == generation {
 				background.timer = None;
-				tick(app);
+				// The next slide waits for a frame: a minimized window gets
+				// none, whether or not its system reports it covered.
+				app.ui.wake_at(app.ui.now);
 			}
 		});
 	}));
@@ -185,7 +204,7 @@ fn load(app: &mut Tern, open: impl FnOnce() -> Result<Deck, String> + Send + 'st
 				return;
 			}
 			match result {
-				Ok((deck, Some(media))) if app.ui.occluded() => {
+				Ok((deck, Some(media))) if !watched(app) => {
 					app.desktop.background.next = Some(Next::Show(Box::new((deck, media))));
 				},
 				Ok((deck, Some(media))) => show(app, deck, media),
@@ -351,6 +370,55 @@ mod tests {
 				.key,
 			first
 		);
+	}
+
+	#[test]
+	fn slides_wait_while_no_terminal_shows() {
+		let folder = tempfile::tempdir().unwrap();
+		for name in ["a.jpg", "b.jpg"] {
+			std::fs::copy(PHOTO, folder.path().join(name)).unwrap();
+		}
+		let source = BackgroundSource::Folder(folder.path().to_string_lossy().into_owned());
+		let (mut app, rx) = window(source);
+		wait_for(&mut app, &rx, |bg| bg.frame.is_some());
+		app.ui.update(app.ui.now + 3_000.0);
+		app.ui.run_callbacks();
+		app.drain_deferred();
+		let panes: Vec<_> = app.stage.grid_handles().map(|(_, pane, _)| pane).collect();
+		for &pane in &panes {
+			app.ui.add_class(pane, "off");
+		}
+		tick(&mut app);
+		assert!(app.desktop.background.timer.is_none(), "the slide is due");
+		assert!(matches!(app.desktop.background.next, Some(Next::Draw(_))));
+		for &pane in &panes {
+			app.ui.remove_class(pane, "off");
+		}
+		tick(&mut app);
+		assert!(app.desktop.background.next.is_none(), "its read started");
+	}
+
+	/// The default opacity over the harshest picture for each default theme.
+	#[test]
+	fn text_reads_over_a_white_or_black_picture_by_default() {
+		let themes = crate::themes::Themes::builtin();
+		let opacity = f32::from(BackgroundSettings::default().opacity) / 100.0;
+		for (dark, picture) in [(true, 255.0), (false, 0.0)] {
+			let theme = themes.get(themes.chosen(dark, None)).expect("default theme");
+			let v = theme.variant;
+			let behind = stencil_color::Rgb8(
+				v.background
+					.0
+					.map(|c| (f32::from(c) + (picture - f32::from(c)) * opacity).round() as u8),
+			);
+			let text = v.foreground.contrast(behind);
+			assert!(text >= 4.5, "{}: text {text:.2}", theme.name);
+			// Colored output, and bright black for comments and hints.
+			for i in [1, 2, 3, 4, 5, 6, 8] {
+				let color = v.ansi[i].contrast(behind);
+				assert!(color >= 3.0, "{}: color {i} {color:.2}", theme.name);
+			}
+		}
 	}
 
 	#[test]

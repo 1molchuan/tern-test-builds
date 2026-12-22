@@ -35,7 +35,7 @@ pub struct BackgroundSettings {
 	/// them as `{"folder": "..."}`. GIFs and videos loop silently. Null turns it off.
 	pub source:    Option<BackgroundSource>,
 	/// Background opacity in percent, independent of the text and window opacity.
-	pub opacity:   u8 = 30,
+	pub opacity:   u8 = 20,
 	/// Seconds between slides in a folder.
 	pub interval:  u32 = 15,
 	/// Show each file once in random order instead of by file name.

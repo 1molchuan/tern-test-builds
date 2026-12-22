@@ -5,7 +5,11 @@ use stencil_image::PremulBitmap;
 use stencil_thread::{Qos, blocking};
 use stencil_ui::{Document, ImageKey, NodeId, gfx};
 
-use super::{Slide, Tern, deck::Media, failed, publish};
+use super::{Slide, Tern, deck::Media, failed, publish, watched};
+
+/// Video frames that may arrive without a window frame between them. More
+/// mean the window is minimized or suspended, where no tick can pause it.
+const UNSEEN: u32 = 30;
 
 impl Slide {
 	fn bitmap(ui: &mut Document, owner: NodeId, bitmap: PremulBitmap, still: bool) -> Self {
@@ -33,7 +37,7 @@ impl From<VideoTexture> for Slide {
 
 pub(super) enum Playback {
 	Animation { key: ImageKey, stream: Box<AnimationStream<Bytes>> },
-	Video { player: VideoPlayer, seq: u64, texture: VideoTexture, playing: bool },
+	Video { player: VideoPlayer, seq: u64, texture: VideoTexture, playing: bool, unseen: u32 },
 }
 
 pub(super) fn start(ui: &mut Document, owner: NodeId, media: Media) -> (Slide, Option<Playback>) {
@@ -45,7 +49,7 @@ pub(super) fn start(ui: &mut Document, owner: NodeId, media: Media) -> (Slide, O
 		},
 		Media::Video { player, seq, first } => {
 			let texture = VideoTexture::upload(ui, owner, None, first);
-			(texture.into(), Some(Playback::Video { player, seq, texture, playing: false }))
+			(texture.into(), Some(Playback::Video { player, seq, texture, playing: false, unseen: 0 }))
 		},
 	}
 }
@@ -60,14 +64,17 @@ pub(super) fn stop(playback: Option<Playback>) {
 }
 
 pub(super) fn tick(app: &mut Tern) {
-	let playing = !app.ui.reduced_motion && !app.ui.occluded();
+	let playing = !app.ui.reduced_motion && watched(app);
 	match &mut app.desktop.background.playback {
-		Some(Playback::Video { player, playing: running, .. }) if *running != playing => {
-			*running = playing;
-			if playing {
-				player.play();
-			} else {
-				player.pause();
+		Some(Playback::Video { player, playing: running, unseen, .. }) => {
+			*unseen = 0;
+			if *running != playing {
+				*running = playing;
+				if playing {
+					player.play();
+				} else {
+					player.pause();
+				}
 			}
 		},
 		Some(Playback::Animation { key, stream }) if playing => match stream.tick(&mut app.ui) {
@@ -92,19 +99,27 @@ pub(super) fn tick(app: &mut Tern) {
 }
 
 pub(in crate::view) fn video_ready(app: &mut Tern) {
-	if app.ui.occluded() || app.ui.reduced_motion {
-		return;
-	}
+	let watched = !app.ui.reduced_motion && watched(app);
 	let background = &mut app.desktop.background;
-	let Some(Playback::Video { player, seq, texture, playing: true }) = &mut background.playback
+	let Some(Playback::Video { player, seq, texture, playing, unseen }) = &mut background.playback
 	else {
 		return;
 	};
+	if !*playing {
+		return;
+	}
+	if !watched || *unseen >= UNSEEN {
+		// A window out of sight may get no tick: the next one plays on.
+		*playing = false;
+		player.pause();
+		return;
+	}
 	if let Some((next, image)) = player.latest_frame()
 		&& next != *seq
 		&& let Some(frame) = &mut background.frame
 	{
 		*seq = next;
+		*unseen += 1;
 		*texture = VideoTexture::upload(&mut app.ui, app.stage.root(), Some(*texture), image);
 		if frame.current.key != texture.key {
 			frame.current = (*texture).into();
