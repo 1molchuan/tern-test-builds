@@ -916,6 +916,9 @@ impl Daemon {
 	/// the key's revision now ([`Daemon::revision_of`]).
 	pub(super) fn relay_layout(&mut self, by: u64, window: String, json: String) -> u64 {
 		let every = window_key(&window);
+		if every {
+			self.follow_reveal(&json);
+		}
 		let revision = self.relay_key(by, window, json);
 		if every {
 			self.tell_every(None);

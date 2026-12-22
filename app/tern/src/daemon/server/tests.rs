@@ -1964,6 +1964,27 @@ fn a_relaunched_phone_opens_on_the_tab_it_showed_last() {
 	let back = welcomed(&phone);
 	assert_eq!(shows(&back), (2, None));
 	assert!(back.recent.contains(&(2, 21)));
+	// A script focuses a block of session 1: the phone follows, publishing
+	// nothing, and opens there next.
+	let _script = join(&mut daemon, 6);
+	daemon.note(Note::Request(6, Request::Hello {
+		version:  wire::VERSION,
+		identity: None,
+		kind:     ClientKind::Cli,
+		window:   String::new(),
+		fresh:    false,
+		every:    false,
+	}));
+	let focused = desktop(&every_tab[..2]).replacen(
+		r#""space":1,"active":11,"#,
+		r#""space":1,"active":11,"reveal":7,"#,
+		1,
+	);
+	daemon.note(Note::Request(6, Request::Layout(focused)));
+	daemon.note(Note::Gone(4));
+	let phone = join(&mut daemon, 7);
+	daemon.note(Note::Request(7, hello(Some(("SHA256:k", "100.64.0.2")))));
+	assert_eq!(shows(&welcomed(&phone)), (1, Some(11)));
 }
 
 #[test]

@@ -271,6 +271,33 @@ impl Daemon {
 		}
 	}
 
+	/// Has the windows showing every window open next on the tab structure
+	/// `json` asks windows to show (`tern focus`), if it does: they follow
+	/// it, and publish nothing for that.
+	pub(super) fn follow_reveal(&mut self, json: &str) {
+		// Few structures name one: the others are not read for it.
+		if !json.contains(r#""reveal":"#) {
+			return;
+		}
+		let Ok(s) = serde_json::from_str::<Structure>(json) else {
+			return;
+		};
+		let (Some(_), Some(tab)) = (s.reveal, s.active) else {
+			return;
+		};
+		for client in self
+			.clients
+			.values()
+			.filter(|c| c.conn.ready && c.key.every)
+		{
+			if let Some(showing) = self.windows.showing.get_mut(&client.conn.identity.actor()) {
+				(showing.space, showing.active) = (s.space, Some(tab));
+				showing.recent.retain(|&(space, _)| space != s.space);
+				showing.recent.push((s.space, tab));
+			}
+		}
+	}
+
 	/// Adopts structure `json` that window `by`, showing every window, made
 	/// from theirs together: each window key whose structure it changed gets
 	/// its part ([`split`]; a new session goes to the lowest key keeping a
