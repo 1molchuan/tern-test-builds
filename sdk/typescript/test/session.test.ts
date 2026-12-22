@@ -763,7 +763,9 @@ describe('clipboard input', () => {
       const { term, session } = await connected();
       const name = async (): Promise<string> => {
          const input = await session.next();
-         return input?.type === 'key' ? `${input.key.ctrl ? 'ctrl+' : ''}${input.key.name}` : 'other';
+         return input?.type === 'key'
+            ? `${input.key.ctrl ? 'ctrl+' : ''}${input.key.name}`
+            : 'other';
       };
       term.input.type('\x1b]5522;type=read;Zm9v');
       term.input.type('\x03');
