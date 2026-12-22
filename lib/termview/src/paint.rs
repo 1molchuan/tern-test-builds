@@ -42,7 +42,7 @@ use stencil_ui::{
 use crate::{
 	Metrics, THIN, blocks, boxdraw, branch,
 	contrast::selection_tint,
-	images::Picture,
+	images::{Layer, Picture},
 	look::{Back, Inks, Look, Tone, cell_starts, char_cols, look},
 	powerline,
 	shape::{self, Plates},
@@ -668,17 +668,32 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 		extra_colors,
 		..
 	} = frame;
-	draw_pictures(cx, pictures.iter().filter(|p| p.below), Vec2::new(ox, oy));
+	let origin = Vec2::new(ox, oy);
+	draw_pictures(cx, pictures, Layer::UnderCells, origin);
 	let hit = *hit;
 	let grid_bg = inks.tone(crate::look::Tone::Bg).to_rgba8().rgb();
 	let window_h = cx.doc.viewport.h.max(1.0);
-	for (r, row) in rows.iter_mut().enumerate() {
-		let Some(runs) = &row.runs else {
-			continue;
-		};
-		#[expect(clippy::cast_precision_loss, reason = "row index of a visible grid")]
-		let below = frame_tops.get(r).copied().unwrap_or(r as f32 * m.h);
+	#[expect(clippy::cast_precision_loss, reason = "row index of a visible grid")]
+	let row_down = |r: usize| frame_tops.get(r).copied().unwrap_or(r as f32 * m.h);
+	let var = |name: &str, or: f32| {
+		style
+			.var(name)
+			.and_then(|v| v.trim().parse::<f32>().ok())
+			.map_or(or, |v| v.clamp(0.0, 1.0))
+	};
+	// How much of its colors a row's prompt bar keeps.
+	let kept = |plates: &Plates| {
+		if plates.past && !plates.strips.is_empty() {
+			var("--tv-pb-past", PAST_MIX)
+		} else {
+			1.0
+		}
+	};
+	// Draws what lies behind row `r`'s text.
+	let backs = |cx: &mut PaintCx<'_>, r: usize, runs: &[Run], looks: &[Look], plates: &Plates| {
+		let below = row_down(r);
 		let top = oy + below;
+		let keep = kept(plates);
 		if *composed == Some(r) {
 			let bg = gfx::Paint::Solid(inks.tone(crate::look::Tone::Bg));
 			for run in runs {
@@ -691,20 +706,6 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 					.fill(gfx::Rect::new(x0, y0, x1 - x0, y1 - y0), gfx::Radii::ZERO, &bg);
 			}
 		}
-		looks.clear();
-		looks.extend(runs.iter().map(|run| look(run, palette, *bold_bright)));
-		let plates = &row.plates;
-		let var = |name: &str, or: f32| {
-			style
-				.var(name)
-				.and_then(|v| v.trim().parse::<f32>().ok())
-				.map_or(or, |v| v.clamp(0.0, 1.0))
-		};
-		let keep = if plates.past && !plates.strips.is_empty() {
-			var("--tv-pb-past", PAST_MIX)
-		} else {
-			1.0
-		};
 		if !plates.strips.is_empty() {
 			let mix = var("--tv-pb-rule", RULE_MIX);
 			let bg = inks.tone(Tone::Bg);
@@ -715,7 +716,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 				shape::draw(cx, plates.form, strip, at, mix, &color);
 			}
 		}
-		for (run, look) in runs.iter().zip(&*looks) {
+		for (run, look) in runs.iter().zip(looks) {
 			let Some(back) = look.back else {
 				continue;
 			};
@@ -756,6 +757,35 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 			let rect = gfx::Rect::new(ox + f32::from(col) * m.w, top, f32::from(cols) * m.w, m.h);
 			cx.scene
 				.fill(rect, gfx::Radii::all(MARK_RADIUS), &gfx::Paint::Solid(inks.hit));
+		}
+	};
+	let bold_bright = *bold_bright;
+	let look_up = |looks: &mut Vec<Look>, runs: &[Run]| {
+		looks.clear();
+		looks.extend(runs.iter().map(|run| look(run, palette, bold_bright)));
+	};
+	// Pictures between the backgrounds and the text need every row's
+	// background down before them; without one a row draws in one go.
+	let layered = pictures.iter().any(|p| p.layer == Layer::UnderText);
+	if layered {
+		for (r, row) in rows.iter().enumerate() {
+			if let Some(runs) = &row.runs {
+				look_up(looks, runs);
+				backs(cx, r, runs, looks, &row.plates);
+			}
+		}
+		draw_pictures(cx, pictures, Layer::UnderText, origin);
+	}
+	for (r, row) in rows.iter_mut().enumerate() {
+		let Some(runs) = &row.runs else {
+			continue;
+		};
+		let top = oy + row_down(r);
+		let plates = &row.plates;
+		let keep = kept(plates);
+		look_up(looks, runs);
+		if !layered {
+			backs(cx, r, runs, looks, plates);
 		}
 		let shapes = row.shaped.get_or_insert_with(|| {
 			runs
@@ -1009,7 +1039,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 			}
 		}
 	}
-	draw_pictures(cx, pictures.iter().filter(|p| !p.below), Vec2::new(ox, oy));
+	draw_pictures(cx, pictures, Layer::OverText, origin);
 	if frame.clip_h.is_some() {
 		cx.scene.pop_clip();
 	}
@@ -1240,13 +1270,9 @@ fn bold(regular: f32) -> f32 {
 	(regular + 300.0).clamp(700.0, 900.0)
 }
 
-/// Draws `pictures` with the cells' origin at `(ox, oy)`.
-fn draw_pictures<'a>(
-	cx: &mut PaintCx<'_>,
-	pictures: impl Iterator<Item = &'a Picture>,
-	origin: Vec2,
-) {
-	for picture in pictures {
+/// Draws those of `pictures` on `layer` with the cells' origin at `origin`.
+fn draw_pictures(cx: &mut PaintCx<'_>, pictures: &[Picture], layer: Layer, origin: Vec2) {
+	for picture in pictures.iter().filter(|p| p.layer == layer) {
 		let Some(image) = cx.image(picture.key) else {
 			continue;
 		};

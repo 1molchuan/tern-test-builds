@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 use stencil_math::Vec2;
-use stencil_ui::{Key, Tag};
+use stencil_ui::{
+	Key, Tag,
+	color::{Rgba, Rgba8},
+};
 
 use super::{
 	fit::grid_size, pointer::grab_hover, typing::commits_as_paste, wheel::in_dock_scroller, *,
@@ -259,6 +262,59 @@ fn a_shaped_bar_draws_its_blocks_as_shapes_without_powerline_glyphs() {
 	assert_eq!((dir.pen.fg, dir.pen.bg), (indexed(31), indexed(236)));
 	// A payload without a shape of its own draws Rounded.
 	assert_eq!(row.plates().form, stencil_term::PromptShape::Rounded.form());
+}
+
+#[test]
+fn an_image_under_the_text_draws_over_the_cells_backgrounds() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let [red, green, blue] =
+		[[255, 0, 0], [0, 255, 0], [0, 0, 255]].map(|[r, g, b]| Rgba8([r, g, b, 255]));
+	let mut doc = Document::new();
+	doc.add_compiled(&SHEET);
+	doc.set_viewport(420.0, 220.0, 1.0);
+	let body = doc.body();
+	let mut grid = Grid::mount(&mut doc, body);
+	doc.set_style(grid.root(), "--tv-px:0px;--tv-py:0px;width:400px;height:200px");
+	grid.adopt_cell(&mut doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+	let inbox = stencil_term::Inbox::new();
+	let mut term = Terminal::remote(stencil_term::Screen::new(40, 8), Silent, &inbox);
+	// One green pixel stretched over four cells of a row, then the row's
+	// text on red.
+	let row = |row: u32, keys: &str, text: &str| {
+		format!(
+			"\x1b[{row}H\x1b_Ga=T,q=2,f=32,s=1,v=1,c=4,r=1,C=1,i={row},{keys};AP8A/w==\x1b\\\x1b[48;\
+			 2;255;0;0m{text}\x1b[0m"
+		)
+	};
+	let placeholder = "\x1b[38;5;1m\u{10eeee}\u{305}\u{305}\u{10eeee}\u{10eeee}\u{10eeee}";
+	for output in [
+		row(1, "U=1", placeholder),
+		row(2, "z=-1", "    "),
+		row(3, "z=-1", "\x1b[38;2;0;0;255m\u{2588}\u{2588}\u{2588}\u{2588}"),
+		row(4, "z=-1073741825", "    "),
+	] {
+		inbox.push(output.as_bytes());
+	}
+	term.pump();
+	grid.draw(&mut doc, &mut term);
+	doc.update(0.0);
+	let gpu = gfx::Gpu::new().expect("GPU");
+	let mut renderer = gfx::Renderer::new(&gpu);
+	doc.scene(&gpu, &mut renderer);
+	let (scene, fonts) = doc.last_frame();
+	let image = renderer.render_to_image(&gpu, scene, fonts, 420, 220, 1.0, Rgba::TRANSPARENT);
+	let cells = doc.rect(grid.drawn.rows_el).raw();
+	let shown = [0.0, 1.0, 2.0, 3.0].map(|row: f32| {
+		let (x, y) = (cells.x + 16.0, cells.y + (row + 0.5) * 17.0);
+		image.pixel(x as u32, y as u32)
+	});
+	assert_eq!(shown, [
+		green, // a Unicode placeholder
+		green, // a negative z-index
+		blue,  // which stays under the text
+		red,   // a z-index under the backgrounds too
+	]);
 }
 
 #[test]

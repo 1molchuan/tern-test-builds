@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Images that programs such as ratatui apps draw over a colored background no longer come out blank
+
 ## 1.0.2
 
 ### Breaking Changes
