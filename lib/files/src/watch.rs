@@ -6,7 +6,8 @@
 //! when expanded or refreshed.
 //!
 //! [`RepoWatch`] watches a whole git worktree for what can change its
-//! `git status`, for a view of a repository with no Files tree listing it.
+//! `git status`: for a view of a repository with no Files tree listing it,
+//! and on Linux for the Files engine, whose tree watch sees listed folders only.
 
 use std::{
 	io,
@@ -26,7 +27,7 @@ use stencil_vcs::git::{Excludes, GitRepo};
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub use self::none::{Event, TreeWatch, tree};
-use crate::proto::rel_of;
+use crate::proto::{RelPath, join, rel_of};
 
 /// Directories a [`RepoWatch`] adds at most where the OS watches one
 /// directory at a time (inotify): past it the watch reports itself not live
@@ -66,14 +67,15 @@ impl RepoWatch {
 		latency: Duration,
 		changed: impl Fn() + Send + 'static,
 	) -> io::Result<Self> {
-		Self::start_except(root, latency, Vec::new(), changed)
+		Self::start_except(root, latency, &[], changed)
 	}
 
-	/// Like `start`, ignoring writes under the engine's quiet folders.
+	/// Like `start`, ignoring writes under the folders `quiet` (relative to
+	/// `root`).
 	pub(super) fn start_except(
 		root: &Path,
 		latency: Duration,
-		quiet: Vec<PathBuf>,
+		quiet: &[RelPath],
 		changed: impl Fn() + Send + 'static,
 	) -> io::Result<Self> {
 		let root = std::fs::canonicalize(root)?;
@@ -83,6 +85,8 @@ impl RepoWatch {
 				"the git directory is outside the worktree",
 			));
 		}
+		// Events name real paths, whatever link `root` was reached through.
+		let quiet = quiet.iter().map(|rel| join(&root, rel)).collect();
 		Self::listen(&root, latency, quiet, changed)
 	}
 

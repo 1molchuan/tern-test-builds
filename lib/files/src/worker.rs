@@ -21,11 +21,13 @@
 //!   apply in order) and the folders they touched are re-listed at once,
 //!   without waiting for the watcher.
 //! - The platform watcher ([`stencil_os::watch::tree`]) reports folders; a
-//!   change in a folder the front end hasn't listed is dropped at once, a
-//!   listed one is re-read at most four times a second. Without a live watcher,
-//!   listed folders are re-read every 5 s while shown. Hidden for 10 s, the
-//!   watcher and status stop; shown again, listed folders are re-read (as
-//!   deltas) and status runs once. Root switches keep up to four inactive roots
+//!   change in a folder the front end hasn't listed re-reads no folder, a
+//!   listed one is re-read at most four times a second. Where it sees listed
+//!   folders only (Linux), a [`watch::RepoWatch`] beside it schedules status
+//!   runs, or a 5 s poll where that can't cover the repository. Without a live
+//!   watcher, listed folders are re-read every 5 s while shown. Hidden for
+//!   10 s, the watchers and status stop; shown again, listed folders are re-read
+//!   (as deltas) and status runs once. Root switches keep up to four inactive roots
 //!   and their watchers for the same grace period, without listing or running
 //!   status while inactive; rapid switches replay cached results.
 //!
@@ -655,7 +657,7 @@ impl Root {
 
 	/// Installing inotify watches walks the worktree. Don't hold up listings
 	/// or keep a retired root alive while that runs.
-	fn watch_repo(&mut self, tx: &flume::Sender<Msg>, latency: Duration) {
+	fn watch_repo(&mut self, tx: &flume::Sender<Msg>, config: &Config) {
 		let Some(repo) = &self.repo else {
 			return;
 		};
@@ -663,7 +665,10 @@ impl Root {
 		let target = Arc::downgrade(&slot);
 		self.repo_watch = Some(slot);
 		let path = repo.git.root().to_owned();
-		let quiet = self.quiet.iter().map(|q| join(&self.path, q)).collect();
+		// The repository may reach above the Files root, and so may its quiet
+		// folders.
+		let quiet = quiet_in(&path, &config.quiet);
+		let latency = config.latency;
 		let (tx, session) = (tx.clone(), self.session);
 		let notify = move || {
 			let _ = tx.send(Msg::RepoChanged { session });
@@ -672,8 +677,11 @@ impl Root {
 			if target.strong_count() == 0 {
 				return;
 			}
-			let watch = watch::RepoWatch::start_except(&path, latency, quiet, notify.clone());
+			let watch = watch::RepoWatch::start_except(&path, latency, &quiet, notify.clone());
+			// One that cannot cover the tree is dropped: polling stands in, and
+			// its inotify watches go back to the user's other programs.
 			if let Ok(watch) = watch
+				&& watch.live()
 				&& let Some(slot) = target.upgrade()
 			{
 				let _ = slot.set(watch);
@@ -1312,7 +1320,7 @@ impl Main {
 						w.add(&join(&root.path, dir));
 					}
 					if w.live() {
-						root.watch_repo(&self.tx, self.config.latency);
+						root.watch_repo(&self.tx, &self.config);
 					}
 				}
 				root.watch = Some(w);
