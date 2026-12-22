@@ -1031,7 +1031,7 @@ exec sleep 30
 }
 
 #[test]
-fn osc7577_resumes_program_with_exact_argv_and_cwd_and_respects_clear_and_missing_cwd() {
+fn osc7577_resumes_program_with_exact_argv_and_cwd_once_that_is_there_and_respects_clear() {
 	let shell = if Path::new("/bin/zsh").exists() {
 		"/bin/zsh"
 	} else {
@@ -1089,10 +1089,9 @@ exec sleep 30
 		pane(p_ok, &helper_s, &["set", out_ok.to_str().unwrap(), work_ok.to_str().unwrap()]),
 		Config::default(),
 	);
-	let _b = client.spawn(
-		pane(p_gone, &helper_s, &["set", out_gone.to_str().unwrap(), work_gone.to_str().unwrap()]),
-		Config::default(),
-	);
+	// An agent pane: its own shell stands in while the folder is missing.
+	let command = format!("{helper_s} set {} {}", out_gone.display(), work_gone.display());
+	let _b = client.spawn(pane(p_gone, shell, &["-l", "-c", &command]), Config::default());
 	let _c = client.spawn(
 		pane(p_clear, &helper_s, &["clear", out_clear.to_str().unwrap(), work_ok.to_str().unwrap()]),
 		Config::default(),
@@ -1119,6 +1118,15 @@ exec sleep 30
 	assert_eq!(lines[3], "ARG=<a; echo PWNED>");
 	thread::sleep(Duration::from_millis(300));
 	assert!(!out_gone.exists(), "missing explicit cwd must not resume");
+	// The explicit cwd is back (a drive mounted late): the program resumes
+	// there.
+	std::fs::create_dir(&work_gone).expect("work_gone back");
+	let got = eventually("the late resume's output", || std::fs::read_to_string(&out_gone).ok());
+	let pwd = got.lines().next().and_then(|l| l.strip_prefix("PWD="));
+	assert_eq!(
+		std::fs::canonicalize(pwd.expect("its directory")).expect("canonical"),
+		std::fs::canonicalize(&work_gone).expect("canonical")
+	);
 	assert!(!out_clear.exists(), "cleared record must not resume");
 	let _ = std::fs::remove_dir_all(&dir);
 }

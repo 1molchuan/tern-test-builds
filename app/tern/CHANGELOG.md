@@ -241,6 +241,12 @@ versions (`src/changelog.rs`).
 - Diffs in pull requests, chats and Markdown could miss syntax colors and show wrong line numbers side by side
 - Copying from a diff in a chat or Markdown also copied line numbers and + and − signs
 - Long file names could cover a pull request's review controls, and code could show through its headers in translucent windows
+- Programs resumed after a restart, such as omp, could fail in zsh with powerlevel10k's instant prompt
+- omp and other programs resumed after a restart were lost when their folder, such as a network drive, mounted after Tern started; they now wait for it
+- Reconnecting to a workspace with many images could disconnect over and over on a slow link
+- Diffs in pull requests, chats and Markdown now color code by language and number their lines correctly side by side
+- Copying lines from a diff in a chat or Markdown also copied line numbers and + and − signs
+- Long file names could cover the review controls of a pull request, and code could show through its headers in translucent windows
 - Clicking a quoted file path with spaces in a terminal could fail to open the file
 - Thai and Lao text in terminals could lose spaces or have its vowels clipped
 - Command lenses for `jj` showed raw output when it paged through `less` or `delta` (needs `jj` 0.41 or later)
