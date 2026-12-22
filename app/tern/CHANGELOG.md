@@ -122,6 +122,7 @@ versions (`src/changelog.rs`).
 
 - omp's `/login` and `/model` pickers show Neuralwatt's logo
 - Git blocks kept a branch's old upstream after you set or removed it in a terminal, until a commit or another branch moved
+- Programs that show large text (kitty's text sizing) could freeze Tern when they wrote over it
 
 ## 1.0.2
 
