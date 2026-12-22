@@ -85,6 +85,7 @@ versions (`src/changelog.rs`).
 - Git command lenses could show escaped filenames, link to the wrong file or mistake ` -> ` in a filename for a rename
 - Simplified Chinese showed English text in newer Settings, recovery, feedback, Git fast-forward, agent chat, DevTools Recorder and CLI messages
 - Traditional Chinese showed English text in newer Settings, recovery, feedback, Git fast-forward, agent chat, DevTools Recorder and CLI messages
+- On Linux (Wayland), keys could get stuck repeating when typing with an input method such as fcitx5
 
 ## 1.0.2
 
