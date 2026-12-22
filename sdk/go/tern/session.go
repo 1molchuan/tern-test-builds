@@ -424,6 +424,11 @@ func (s *Session) process(chunks <-chan readResult) {
 			case it.DA1 && !handshakeDone && s.tmuxPane == "":
 				handshakeDone = true
 				s.handshake <- nil
+			case it.Clipboard != nil:
+				for _, k := range keys.Flush() {
+					s.push(k)
+				}
+				s.push(Clipboard(it.Clipboard))
 			}
 		}
 		if flushKeys {
@@ -564,9 +569,9 @@ func (s *Session) dispatch(ev Event) bool {
 	return b != nil && b.route(ev)
 }
 
-// Next returns the next key or unhandled event, running node handlers for
-// the events they handle on the calling goroutine. It returns io.EOF when
-// input ends and ErrClosed after Close.
+// Next returns the next key, unhandled event or clipboard packet, running
+// node handlers for the events they handle on the calling goroutine. It
+// returns io.EOF when input ends and ErrClosed after Close.
 func (s *Session) Next(ctx context.Context) (Input, error) {
 	for {
 		in, err := s.pop(ctx)
@@ -580,9 +585,9 @@ func (s *Session) Next(ctx context.Context) (Input, error) {
 	}
 }
 
-// Run calls fn with each key and unhandled event until fn returns an error
-// (ErrStop ends it with nil), ctx is done or input ends. Handlers run on
-// Run's goroutine.
+// Run calls fn with each key, unhandled event or clipboard packet until fn
+// returns an error (ErrStop ends it with nil), ctx is done or input ends.
+// Handlers run on Run's goroutine.
 func (s *Session) Run(ctx context.Context, fn func(Input) error) error {
 	for {
 		in, err := s.Next(ctx)
