@@ -1234,9 +1234,13 @@ impl Win {
 	}
 
 	/// Clears any active composition and resets compose state when the
-	/// backend restarts the input method for a different field.
+	/// backend restarts the input method for a different field. The input
+	/// method's commit of the dropped text on the way goes nowhere
+	/// ([`Win::ime_done`]).
 	pub fn reset_composition(&self) {
-		self.dropped.take();
+		if self.composing.get() {
+			self.dropped.replace(Some(self.preedit.take()));
+		}
 		if let Some(xkb) = self.shared.seat.xkb.borrow_mut().as_mut() {
 			xkb.reset_compose();
 		}

@@ -256,12 +256,15 @@ impl TextInputState {
 	}
 
 	/// Whether a `zwp_text_input_v3.done` event with `serial` belongs to the
-	/// active native field session.
+	/// active native field session. Serial 0 says nothing about the session:
+	/// Smithay (niri, COSMIC) sends it whenever the input method had not yet
+	/// seen the latest commit, such as a caret move while typing. The protocol
+	/// has clients apply such a batch, and dropping it would lose typed text.
 	pub const fn accepts_done(&self, serial: u32) -> bool {
 		let Some(native) = self.native else {
 			return false;
 		};
-		serial.wrapping_sub(native.serial) <= self.commits.wrapping_sub(native.serial)
+		serial == 0 || serial.wrapping_sub(native.serial) <= self.commits.wrapping_sub(native.serial)
 	}
 }
 

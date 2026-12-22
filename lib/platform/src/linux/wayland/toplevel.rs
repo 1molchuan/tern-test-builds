@@ -1651,14 +1651,14 @@ mod tests {
 		// Field 1 enables at serial 1 and moves at serial 2.
 		assert!(!state.sync_native(&mut requests, Some((1, rect(10.0, 20.0)))));
 		assert!(!state.sync_native(&mut requests, Some((1, rect(19.0, 20.0)))));
-		assert!(!state.accepts_done(0));
+		// Smithay's serial for a batch that crossed a caret move.
+		assert!(state.accepts_done(0));
 		assert!(state.accepts_done(1));
 		assert!(state.accepts_done(2));
 		assert!(!state.accepts_done(3));
 
 		// Switching to field 2 commits disable (3) and enable (4).
 		assert!(state.sync_native(&mut requests, Some((2, rect(19.0, 20.0)))));
-		assert!(!state.accepts_done(0));
 		assert!(!state.accepts_done(1));
 		assert!(!state.accepts_done(2));
 		assert!(!state.accepts_done(3));
@@ -1669,6 +1669,7 @@ mod tests {
 		// while preserving the commit serial counter.
 		state.clear_native();
 		state.note_commit();
+		assert!(!state.accepts_done(0));
 		assert!(!state.accepts_done(4));
 		assert!(!state.accepts_done(5));
 		assert_eq!(state.commits, 5);
