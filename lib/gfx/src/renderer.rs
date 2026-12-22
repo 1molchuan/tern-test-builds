@@ -5127,7 +5127,10 @@ mod tests {
 		let Work { rendered, .. } = drawn.work.as_mut().expect("the frame kept its work");
 		// Close the drawing lap at the first worker recorder. A missing or
 		// later start loses the lap, so no frame time can be collected.
-		let first = rendered.closed.first_mut().expect("offloaded fragment passes");
+		let first = rendered
+			.closed
+			.first_mut()
+			.expect("offloaded fragment passes");
 		renderer.gpu_timer.as_mut().unwrap().split(first);
 		let target = renderer.offscreen_target(&gpu.device, [96, 72], Format::Rgba8);
 		renderer.submit_frame(&gpu, &target, drawn, None, None);

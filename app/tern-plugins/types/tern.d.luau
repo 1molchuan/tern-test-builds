@@ -1336,7 +1336,8 @@ declare extern type AgentsCx with
 	--- Last messages in chronological order (default 50, max 1000); last=0 returns none.
 	--- Reads the omp.session TSP chat, excluding chrome/thinking; non-omp agents return {}.
 	function transcript(self, agent: number | string | Agent, opts: { last: number? }?): { AgentMessage }
-	--- Sends Ctrl-C to interrupt the current turn without closing its block.
+	--- Interrupts the current turn without closing its block: omp as its composer's Stop does, keeping the draft;
+	--- any other agent by Ctrl-C.
 	function interrupt(self, agent: number | string | Agent): ()
 	--- Closes the agent block and ends its program, without an interactive confirmation.
 	function stop(self, agent: number | string | Agent): ()
