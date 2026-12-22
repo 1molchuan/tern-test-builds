@@ -752,6 +752,25 @@ fn a_reload_that_changes_a_blocks_kind_drops_what_the_old_one_showed() {
 	crate::block::feed_screen(&mut screen, 2, &outs);
 	assert!(!screen.surfaces().iter().any(|s| s.is_open()), "the old view closed");
 	assert_eq!(bytes(&outs, 3), "", "a UI block that never drew has no surface to close");
+
+	// A model still queued when `view` takes over never reaches a window.
+	let launch = BlockLaunch { kind: "swap.b".into(), ..BlockLaunch::default() };
+	let _link = rt.start_block(4, &launch, 80, 24).expect("starts");
+	let end = Instant::now() + Duration::from_secs(5);
+	while rt.ui_checkpoint(4).is_none() && Instant::now() < end {
+		std::thread::sleep(Duration::from_millis(5));
+	}
+	assert!(rt.ui_checkpoint(4).is_some());
+	write("a", "b");
+	rt.reload(Switches::default());
+	let outs = collect(&rt, Duration::from_secs(5), |o| drawn(o, 1, 4));
+	assert!(drawn(&outs, 1, 4), "{outs:?}");
+	assert!(
+		!outs
+			.iter()
+			.any(|o| matches!(o, Out::UiFrame { pane: 4, .. })),
+		"{outs:?}"
+	);
 }
 
 #[test]

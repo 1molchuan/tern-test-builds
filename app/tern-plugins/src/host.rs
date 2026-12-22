@@ -1230,8 +1230,9 @@ impl Runtime {
 
 	/// Starts every running block (of plugin `only`, when given) on its
 	/// plugin's new worker; ends those whose plugin or block type is gone.
-	/// Drops what a block showed as the other kind: its UI image once `view`
-	/// draws it, its surface once a UI entry does.
+	/// Drops what a block showed as the other kind: its UI image, with the
+	/// frames still queued, once `view` draws it, its surface once a UI entry
+	/// does.
 	fn restart_blocks(&self, only: Option<&str>) {
 		let router = &self.shared.router;
 		let mut gone = Vec::new();
@@ -1263,6 +1264,10 @@ impl Runtime {
 						let mut bytes = Vec::new();
 						crate::block::close(&mut bytes, None, false);
 						outs.push(Out::PaneBytes { pane, bytes });
+					} else {
+						self.shared.outbox.lock().retain(|out| {
+							!matches!(out, Out::UiFrame { pane: p, .. } | Out::UiReplica { pane: p, .. } if *p == pane)
+						});
 					}
 				}
 				if !router.send(&record.plugin, start) {
