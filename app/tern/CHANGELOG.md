@@ -138,6 +138,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Plugin confirmations now show the message below the title when one is provided
+- Plugins get their `cx.git` answers while a `tern.timer` runs, instead of waiting until the next key press
 
 ## 1.0.2
 
