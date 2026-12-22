@@ -889,6 +889,12 @@ impl AdapterInfo {
 			_ => false,
 		}
 	}
+
+	/// GPUs where smaller specialized pipelines pay off over uber-shaders:
+	/// llvmpipe (per-draw JIT cost) and Qualcomm Adreno (tight GPR budget).
+	pub(crate) fn uses_compact_pipelines(&self) -> bool {
+		self.is_llvmpipe() || self.vendor == 0x5143 || self.name.contains("Adreno")
+	}
 }
 
 /// What a device can do, read once as it opens.

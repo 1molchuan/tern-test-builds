@@ -1414,9 +1414,9 @@ fn compile_module(
 		.map_err(|e| core.error(&format!("shader module `{entry}`"), e))
 }
 
-/// The options SPIR-V is written with for `core`'s device, wgpu's on
-/// Vulkan: out-of-range indices read the last element (`Restrict`), loops
-/// are bounded, the y flip is the viewport's.
+/// The options SPIR-V is written with for `core`'s device: unchecked bounds
+/// and no synthetic loop-bounding counters (built-in shaders cap loops
+/// explicitly via `limits::wgsl`), and the y flip is the viewport's.
 fn spv_options(core: &Core) -> spv::Options<'static> {
 	let mut flags = spv::WriterFlags::FORCE_POINT_SIZE;
 	if core.vendor != QUALCOMM {
@@ -1434,12 +1434,12 @@ fn spv_options(core: &Core) -> spv::Options<'static> {
 		lang_version,
 		flags,
 		bounds_check_policies: BoundsCheckPolicies {
-			index:         BoundsCheckPolicy::Restrict,
-			buffer:        BoundsCheckPolicy::Restrict,
-			image_load:    BoundsCheckPolicy::Restrict,
+			index:         BoundsCheckPolicy::Unchecked,
+			buffer:        BoundsCheckPolicy::Unchecked,
+			image_load:    BoundsCheckPolicy::Unchecked,
 			binding_array: BoundsCheckPolicy::Unchecked,
 		},
-		force_loop_bounding: true,
+		force_loop_bounding: false,
 		// `@group(g) @binding(b)` is set `g`, binding `b`.
 		fake_missing_bindings: true,
 		..spv::Options::default()

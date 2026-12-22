@@ -416,6 +416,89 @@ impl Canvas {
 		true
 	}
 
+	/// Intersects `bounds` with every clip in `clip` when all clips are
+	/// rounded-rect clips with zero radii and any clipping edge is pixel-aligned.
+	pub(super) fn square_clips_intersect(
+		&self,
+		surf: &Surf,
+		mut clip: u32,
+		bounds: Rect,
+	) -> Option<Rect> {
+		let mut clipped = bounds;
+		while clip != NONE {
+			let at = clip as usize;
+			let record = self.bufs.data[at + 3];
+			if record[0] > 0.5
+				|| self.bufs.data[at + 1] != [0.0; 4]
+				|| self.bufs.data[at + 2] != [0.0; 4]
+			{
+				return None;
+			}
+			let cr = Rect::from(self.bufs.data[at]);
+			if !cr.contains_rect(&clipped) {
+				if !surf.near_pixel_aligned(cr) {
+					return None;
+				}
+				clipped = clipped.intersect(&cr);
+			}
+			let parent = record[1].to_bits();
+			if parent >= clip {
+				break;
+			}
+			clip = parent;
+		}
+		Some(clipped)
+	}
+
+	/// Returns `(clipped_local_quad, was_clip_trimmed)` when a normal-blend
+	/// composite is a pure pixel-aligned translation constrained only by
+	/// pixel-aligned square clips.
+	pub(super) fn aligned_comp_quad(&self, surf: &Surf, c: &Comp) -> Option<(Rect, bool)> {
+		if c.params[1] != 0.0
+			|| self.bufs.globals[surf.globals as usize / SLOT as usize].edge != 1.0
+		{
+			return None;
+		}
+		let shift = c.m.w_axis.truncate().truncate();
+		if c.m != Mat4::from_translation(shift.extend(0.0)) {
+			return None;
+		}
+		let visible = c.quad.intersect(&c.src);
+		if visible.is_empty() {
+			return None;
+		}
+		if c.shape.w > 0.0
+			&& (c.sr0 != [0.0; 4] || c.sr1 != [0.0; 4] || !c.shape.contains_rect(&visible))
+		{
+			return None;
+		}
+		if c.shape.w < 0.0 {
+			return None;
+		}
+		let bounds = visible + shift;
+		if !surf.near_pixel_aligned(bounds) {
+			return None;
+		}
+		let clipped_parent = self.square_clips_intersect(surf, c.params[2].to_bits(), bounds)?;
+		let clipped_local = clipped_parent - shift;
+		if clipped_local.is_empty() || !surf.near_pixel_aligned(clipped_local + shift) {
+			return None;
+		}
+		Some((clipped_local, clipped_parent != bounds))
+	}
+
+	fn mask_has_hard_stop(&self, base: u32, n: u32) -> bool {
+		if n < 2 {
+			return false;
+		}
+		let start = base as usize;
+		let end = start + n as usize;
+		let Some(stops) = self.bufs.data.get(start..end) else {
+			return true;
+		};
+		stops.windows(2).any(|w| w[1][0] <= w[0][0])
+	}
+
 	/// Antialiasing reach of a clip edge on `surf`, in logical px: a pixel
 	/// plus the edge ramp (what [`ClipEntry::rounded`] insets a level's
 	/// interior by).
@@ -479,6 +562,13 @@ impl Canvas {
 					},
 					_ => pipe,
 				}
+			} else if pipe == Pipe::Shadow
+				&& p.clip == NONE
+				&& p.p0[1] <= 0.5
+				&& (p.kind >> 16) == 0
+				&& p.p0[2] <= 2.0
+			{
+				Pipe::ShadowSimple
 			} else {
 				pipe
 			}
@@ -501,12 +591,45 @@ impl Canvas {
 	pub(super) fn push_comp(&mut self, surf: &mut Surf, mut comp: Comp, pipe: Pipe, tex: Tex) {
 		// Every composite's first parameter is its opacity.
 		comp.params[0] *= surf.alpha;
-		let pipe = self.comp_pipe(surf, pipe, &comp);
-		if pipe == Pipe::CompBlit {
-			// Integer source edges give the padded AA fringe zero coverage.
-			// Omit it rather than sampling clamped edge texels outside the source.
-			comp.quad = comp.src;
-		}
+		let pipe = if pipe == Pipe::Comp(BlendMode::Normal)
+			&& matches!(comp.params[3], 0.0 | -1.0)
+			&& (comp.params[3] != -1.0 || comp.quad.contains_rect(&comp.src))
+			&& let Some((clipped_local, _)) = self.aligned_comp_quad(surf, &comp)
+		{
+			comp.quad = clipped_local;
+			comp.params[2] = row_bits(NONE);
+			Pipe::CompBlit
+		} else if pipe == Pipe::Comp(BlendMode::Normal)
+			&& comp.params[3] == 1.0
+			&& let Some((clipped_local, trimmed)) = self.aligned_comp_quad(surf, &comp)
+			&& (!(trimmed || clipped_local != comp.quad)
+				|| !self.mask_has_hard_stop(comp.extra[2] as u32, comp.extra[3] as u32))
+		{
+			comp.quad = clipped_local;
+			comp.params[2] = row_bits(NONE);
+			Pipe::CompLinearMask
+		} else if pipe == Pipe::Comp(BlendMode::Normal)
+			&& comp.params[1] == 0.0
+			&& comp.params[3] == 0.0
+			&& comp.params[2].to_bits() == NONE
+			&& comp.shape.w > 0.0
+			&& self.bufs.globals[surf.globals as usize / SLOT as usize].edge == 1.0
+			&& {
+				let shift = comp.m.w_axis.truncate().truncate();
+				comp.m == Mat4::from_translation(shift.extend(0.0))
+					&& comp.src.contains_rect(&comp.shape.outset(1.0 / surf.scale))
+			}
+		{
+			Pipe::CompRRect
+		} else {
+			let pipe = self.comp_pipe(surf, pipe, &comp);
+			if pipe == Pipe::CompBlit {
+				// Integer source edges give the padded AA fringe zero coverage.
+				// Omit it rather than sampling clamped edge texels outside the source.
+				comp.quad = comp.src;
+			}
+			pipe
+		};
 		let bounds = project_bounds(&comp.m, &comp.quad).unwrap_or(surf.bounds);
 		surf.touch(bounds);
 		let idx = self.bufs.comps.len() as u32;
@@ -964,19 +1087,38 @@ impl Canvas {
 		};
 		let (l, t) = (l.max(quad.x), t.max(quad.y));
 		let (r, b) = (r.min(quad.right()), b.min(quad.bottom()));
+		// Snap inner seams to the exact f32 values vertex positions reconstruct,
+		// keeping them inside the cutout (already inset by `pad`).
+		let h0 = t - quad.y;
+		let t = quad.y + h0;
+		let w1 = l - quad.x;
+		let l = quad.x + w1;
+		let h1 = b - t;
+		let b = t + h1;
+		if l >= r || t >= b {
+			return None;
+		}
+		let mut w2 = quad.right() - r;
+		if r + w2 < quad.right() {
+			w2 = w2.next_up();
+		}
+		let mut h3 = quad.bottom() - b;
+		if b + h3 < quad.bottom() {
+			h3 = h3.next_up();
+		}
 		let strips = [
-			Rect::from_origin_size(quad.origin(), Size::new(quad.w, t - quad.y)),
-			Rect::new(quad.x, t, l - quad.x, b - t),
-			Rect::new(r, t, quad.right() - r, b - t),
-			Rect::new(quad.x, b, quad.w, quad.bottom() - b),
+			Rect::from_origin_size(quad.origin(), Size::new(quad.w, h0)),
+			Rect::new(quad.x, t, w1, h1),
+			Rect::new(r, t, w2, h1),
+			Rect::new(quad.x, b, quad.w, h3),
 		];
-		// Vertex position is origin + size. If a difference can't reconstruct
-		// its endpoint in f32, don't risk a rasterization crack or doubled seam.
+		// Verify interior seams match bit-for-bit (zero crack, zero doubled seam)
+		// and outer edges reach quad without shrinking.
 		(strips[0].bottom() == t
 			&& strips[1].right() == l
 			&& strips[1].bottom() == b
-			&& strips[2].right() == quad.right()
-			&& strips[3].bottom() == quad.bottom())
+			&& strips[2].right() >= quad.right()
+			&& strips[3].bottom() >= quad.bottom())
 		.then_some(strips)
 	}
 

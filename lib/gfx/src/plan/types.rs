@@ -702,6 +702,17 @@ impl Surf {
 		lo.fract() == Vec2::ZERO && hi.fract() == Vec2::ZERO
 	}
 
+	/// Both ends of each axis lie within `2e-3` device px of the target's
+	/// integer pixel grid (absorbs `f32` round-trip drift at non-power-of-two
+	/// scales like `3.0` while rejecting real subpixel positions; `2e-3` px is
+	/// < 0.5 LSB in RGBA8 and cannot change pixel-center rasterization).
+	pub(super) fn near_pixel_aligned(&self, rect: Rect) -> bool {
+		let lo = (rect.origin() - self.origin) * self.scale;
+		let hi = (rect.max() - self.origin) * self.scale;
+		(lo - lo.round()).abs().cmple(Vec2::splat(2e-3)).all()
+			&& (hi - hi.round()).abs().cmple(Vec2::splat(2e-3)).all()
+	}
+
 	/// An identity-filter raster can disappear only if its resolved pixels land
 	/// 1:1 and its parent's clip doesn't apply partial coverage to the group.
 	/// Clipping each overlapping child separately would darken that edge.

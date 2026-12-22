@@ -33,7 +33,9 @@ pub(super) struct Seed {
 	/// The backdrop atlas it samples.
 	pub(super) tex:  Tex,
 	/// The backdrop's result key: the seed's item hash.
-	pub(super) key:  u64,
+	pub(super) key:      u64,
+	/// Whether every filter in the seed backdrop's chain was compiled.
+	pub(super) complete: bool,
 }
 
 impl Canvas {
@@ -417,8 +419,10 @@ impl Canvas {
 			self.plan_backdrop(cx, sh, parent, layer, m, shape, radii, opacity, Read::Seed)?;
 		self.flush_backdrops(cx, sh, parent);
 		let entry = self.caches.backdrops.get(&planned.key)?;
-		let (src, texel) = self.backdrop_src(entry.atlas, entry.origin, planned.tex_origin);
-		let tex = Tex::Backdrop(entry.atlas);
+		let complete = entry.complete;
+		let (atlas, origin) = (entry.atlas, entry.origin);
+		let (src, texel) = self.backdrop_src(atlas, origin, planned.tex_origin);
+		let tex = Tex::Backdrop(atlas);
 		// `src` is in the parent's device px, where local px `p` lands at
 		// `p·s + b`.
 		let s = Vec2::new(sx, sy) * parent.scale;
@@ -447,7 +451,7 @@ impl Canvas {
 			params: [1.0, 0.0, row_bits(NONE), mask_kind],
 			extra: [texel.x, texel.y, mask_base, mask_n],
 		};
-		Some(Seed { comp, tex, key: planned.key })
+		Some(Seed { comp, tex, key: planned.key, complete })
 	}
 
 	/// Points vibrant ink's pass parameters `params` (index in

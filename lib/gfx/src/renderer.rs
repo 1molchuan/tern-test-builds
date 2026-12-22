@@ -173,6 +173,8 @@ pub enum Pipe {
 	Image,
 	/// Analytic box shadows without the other primitives' shading.
 	Shadow,
+	/// Unclipped outer circular/elliptical box shadows fetched once per vertex.
+	ShadowSimple,
 	/// Layer/backdrop composite with a blend mode.
 	Comp(BlendMode),
 	/// Fixed-function blend with rounded clip chains, including local backdrop
@@ -190,6 +192,12 @@ pub enum Pipe {
 	/// Pixel-aligned composites wholly inside their clips: a plain texture
 	/// copy with opacity.
 	CompBlit,
+	/// Pixel-aligned normal-blend composite with a linear gradient mask and
+	/// square clips trimmed to the quad, with an opaque-plateau fast path.
+	CompLinearMask,
+	/// Unclipped normal-blend composite with a circular/elliptical rounded-rect
+	/// shape contained inside its source footprint.
+	CompRRect,
 	/// The primitive uber-shader with a registered paint kind's paint.
 	Paint(PaintKind),
 }
@@ -491,6 +499,8 @@ pub struct Raster {
 	compact:            Option<Box<CompactRaster>>,
 	comp_pathless:      gpu::Pipeline,
 	comp_blit:          gpu::Pipeline,
+	comp_linear_mask:   gpu::Pipeline,
+	comp_rrect:         gpu::Pipeline,
 	text:               gpu::Pipeline,
 	/// [`Pipe::TextLcd`]'s two passes, in order.
 	#[cfg(windows)]
@@ -500,6 +510,7 @@ pub struct Raster {
 	solid:              gpu::Pipeline,
 	image:              gpu::Pipeline,
 	shadow:             gpu::Pipeline,
+	shadow_simple:      gpu::Pipeline,
 	comp_normal:        gpu::Pipeline,
 	comp_blend:         gpu::Pipeline,
 	comp_source_out:    gpu::Pipeline,
@@ -510,6 +521,7 @@ pub struct Raster {
 	comp_mask:          gpu::Pipeline,
 	comp_plus:          gpu::Pipeline,
 	pub(crate) filter:  gpu::Pipeline,
+	pub(crate) extract_1x: gpu::Pipeline,
 	/// The primitive pipelines of the registered paint kinds, by
 	/// [`PaintKind::slot`]. Each slot is `None` only while Direct3D 11
 	/// phase-2 background warming is still compiling it (the pipeline lives
@@ -2242,6 +2254,8 @@ impl Raster {
 			compact: None,
 			comp_pathless: target(&self.comp_pathless),
 			comp_blit: target(&self.comp_blit),
+			comp_linear_mask: target(&self.comp_linear_mask),
+			comp_rrect: target(&self.comp_rrect),
 			text: target(&self.text),
 			text_lcd: self.text_lcd.each_ref().map(target),
 			rect: target(&self.rect),
@@ -2249,6 +2263,7 @@ impl Raster {
 			solid: target(&self.solid),
 			image: target(&self.image),
 			shadow: target(&self.shadow),
+			shadow_simple: target(&self.shadow_simple),
 			comp_normal: target(&self.comp_normal),
 			comp_blend: target(&self.comp_blend),
 			comp_source_out: target(&self.comp_source_out),
@@ -2340,13 +2355,39 @@ impl Raster {
 			label: "stencil comp blit",
 			layout: main_layout,
 			module: &comp_module,
-			vs: "vs_comp_flat",
+			vs: "vs_comp_blit",
 			fs: "fs_comp_blit",
 			format,
 			blend: Some(over),
 			topology: strip,
 			samples,
 			// `fs_comp_blit` reads neither override, so it takes no values.
+			pathless: false,
+		};
+		let comp_linear_mask = Spec {
+			label: "stencil comp linear mask",
+			layout: main_layout,
+			module: &comp_module,
+			vs: "vs_comp_linear_mask",
+			fs: "fs_comp_linear_mask",
+			format,
+			blend: Some(over),
+			topology: strip,
+			samples,
+			// `fs_comp_linear_mask` reads neither override, so it takes no values.
+			pathless: false,
+		};
+		let comp_rrect = Spec {
+			label: "stencil comp rrect",
+			layout: main_layout,
+			module: &comp_module,
+			vs: "vs_comp_rrect",
+			fs: "fs_comp_rrect",
+			format,
+			blend: Some(over),
+			topology: strip,
+			samples,
+			// `fs_comp_rrect` reads neither override, so it takes no values.
 			pathless: false,
 		};
 		let comp_blend = Spec {
@@ -2446,6 +2487,10 @@ impl Raster {
 		let solid = Spec { pathless: false, ..simple("stencil solid", "vs_solid", "fs_solid") };
 		let image = Spec { pathless: false, ..simple("stencil image", "vs_image", "fs_image") };
 		let shadow = simple("stencil shadow", "vs_prim", "fs_shadow");
+		let shadow_simple = Spec {
+			pathless: false,
+			..simple("stencil shadow simple", "vs_shadow_simple", "fs_shadow_simple")
+		};
 		let filter = Spec {
 			label: "stencil filter",
 			layout: filter_layout,
@@ -2458,7 +2503,12 @@ impl Raster {
 			samples,
 			pathless: false,
 		};
-		let compact = device.info().is_llvmpipe().then(|| {
+		let extract_1x = Spec {
+			label: "stencil extract 1x",
+			fs: "fs_extract_1x",
+			..filter
+		};
+		let compact = device.info().uses_compact_pipelines().then(|| {
 			Box::new(CompactRaster::new(
 				device,
 				&fill,
@@ -2483,12 +2533,15 @@ impl Raster {
 			prim_pathless,
 			comp_pathless,
 			comp_blit,
+			comp_linear_mask,
+			comp_rrect,
 			text,
 			rect,
 			fill,
 			solid,
 			image,
 			shadow,
+			shadow_simple,
 			comp_normal,
 			comp_blend,
 			comp_source_out,
@@ -2499,18 +2552,22 @@ impl Raster {
 			comp_mask,
 			comp_plus,
 			filter,
+			extract_1x,
 		];
 		let [
 			prim,
 			prim_pathless,
 			comp_pathless,
 			comp_blit,
+			comp_linear_mask,
+			comp_rrect,
 			text,
 			rect,
 			fill,
 			solid,
 			image,
 			shadow,
+			shadow_simple,
 			comp_normal,
 			comp_blend,
 			comp_source_out,
@@ -2521,6 +2578,7 @@ impl Raster {
 			comp_mask,
 			comp_plus,
 			filter,
+			extract_1x,
 		] = device.pipelines(specs.each_ref().map(Spec::desc));
 		let mut raster = Self {
 			format,
@@ -2530,6 +2588,8 @@ impl Raster {
 			prim_pathless,
 			comp_pathless,
 			comp_blit,
+			comp_linear_mask,
+			comp_rrect,
 			text,
 			#[cfg(windows)]
 			text_lcd: device.pipelines(text_lcd.each_ref().map(Spec::desc)),
@@ -2538,6 +2598,7 @@ impl Raster {
 			solid,
 			image,
 			shadow,
+			shadow_simple,
 			comp_normal,
 			comp_blend,
 			comp_source_out,
@@ -2548,6 +2609,7 @@ impl Raster {
 			comp_mask,
 			comp_plus,
 			filter,
+			extract_1x,
 			paints: Vec::new(),
 		};
 		if build_paints {
@@ -2657,6 +2719,8 @@ impl Raster {
 			Pipe::CompactComp(mode) => self.compact.as_ref().unwrap().composite(mode),
 			Pipe::CompPathless => &self.comp_pathless,
 			Pipe::CompBlit => &self.comp_blit,
+			Pipe::CompLinearMask => &self.comp_linear_mask,
+			Pipe::CompRRect => &self.comp_rrect,
 			Pipe::Text => &self.text,
 			#[cfg(windows)]
 			Pipe::TextLcd => &self.text_lcd[0],
@@ -2665,6 +2729,7 @@ impl Raster {
 			Pipe::Solid => &self.solid,
 			Pipe::Image => &self.image,
 			Pipe::Shadow => &self.shadow,
+			Pipe::ShadowSimple => &self.shadow_simple,
 			Pipe::Comp(BlendMode::Normal) => &self.comp_normal,
 			Pipe::Comp(BlendMode::SourceOut) => &self.comp_source_out,
 			Pipe::Comp(BlendMode::Screen) => &self.comp_screen,
