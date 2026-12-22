@@ -86,6 +86,9 @@ versions (`src/changelog.rs`).
 - Simplified Chinese showed English text in newer Settings, recovery, feedback, Git fast-forward, agent chat, DevTools Recorder and CLI messages
 - Traditional Chinese showed English text in newer Settings, recovery, feedback, Git fast-forward, agent chat, DevTools Recorder and CLI messages
 - On Linux (Wayland), keys could get stuck repeating when typing with an input method such as fcitx5
+#### omp & agent chats
+
+- Opening a subagent from the agent cards with ⏎ left the keyboard nowhere: ←← and typing did nothing until a click
 
 ## 1.0.2
 
