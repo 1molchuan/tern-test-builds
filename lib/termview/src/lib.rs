@@ -116,7 +116,10 @@
 //! lies there ([`stencil_ui::Document::set_scroll_anchor`]: the box at it, or
 //! the item of the view's virtual list standing there), so content settling
 //! above it, a reflow or the view remounting its window never move what it
-//! shows, and at the end the view stays tail-locked above the dock. That
+//! shows, and at the end the view stays tail-locked above the dock. A fold
+//! the user opens there lets go of the end ([`Grid::hold_place`]), so its
+//! head stays put and its content opens below; once settled, the view
+//! follows again if it still shows the end ([`Grid::follow_at_end`]). That
 //! hold is the reading position: only the user's scrolling moves it; a draw
 //! places the view by it and never takes it again from geometry still
 //! settling, so a block shrinking for a moment clamps the view without
@@ -1222,8 +1225,9 @@ struct Viewport {
 	stale:     bool,
 	/// Where the viewport's top is held inside the block it falls in, which
 	/// places the viewport from layout to layout: the reading position,
-	/// chosen by the user's scrolling ([`Grid::place`]) and maintained by
-	/// the UI engine across layouts.
+	/// chosen by the user's scrolling ([`Grid::place`]) or opening a fold at
+	/// the end ([`Grid::hold_place`]), and maintained by the UI engine across
+	/// layouts.
 	spot:      Option<Hold>,
 	/// The last layout cut the position it wanted short at the content's
 	/// ends (the held content below what is laid out): the hold stays for

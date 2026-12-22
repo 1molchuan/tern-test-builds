@@ -14,6 +14,8 @@ use crate::{
 	settings::Settings,
 };
 
+mod folds;
+
 /// A frame at `t` ms, as a window draws it; whether it asks for another.
 fn frame_at(app: &mut Tern, t: f64) -> bool {
 	let ticked = stencil_window::Doc::tick(app, t);

@@ -2038,7 +2038,7 @@ export interface SplitProps {
 export interface ScrollProps {
    /** `bar` (default) or `fade` edges. */
    readonly variant?: 'bar' | 'fade' | (string & {});
-   /** `end` keeps to the end while content grows, until the user scrolls up. */
+   /** `end` keeps to the end while content grows, until the user scrolls up or opens a fold that runs past it. */
    readonly stick?: 'end' | (string & {});
    /** A stuck view follows its end (default `true` with `stick`); a change wins. */
    readonly pinned?: boolean;

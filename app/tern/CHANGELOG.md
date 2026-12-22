@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Opening a section, tool or other fold at the end of a chat keeps its heading in place instead of jumping to the end
+
 ## 1.0.2
 
 ### Breaking Changes

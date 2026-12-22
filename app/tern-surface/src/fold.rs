@@ -2270,6 +2270,7 @@ fn flip(ui: &mut UiDocument, st: &mut State, key: &str) {
 	head.show_all(all);
 	head.moving = true;
 	refold(ui, st, key);
+	st.folded_at(ui, st.regions[0], all);
 }
 
 /// The user clicks the line of step `step` (its first block id) of the run
@@ -2282,6 +2283,7 @@ fn toggle(ui: &mut UiDocument, st: &mut State, key: &str, step: &str) {
 	if head.opened.contains(step) {
 		head.moving = true;
 		fold_back(ui, st, key, step);
+		st.folded_at(ui, st.regions[0], false);
 		return;
 	}
 	let Some(found) = head.steps.iter().find(|s| s.ids[0] == step) else {
@@ -2312,6 +2314,7 @@ fn toggle(ui: &mut UiDocument, st: &mut State, key: &str, step: &str) {
 		}
 	}
 	refold(ui, st, key);
+	st.folded_at(ui, st.regions[0], true);
 }
 
 /// Opens disclosures of steps whose blocks were stubs or not mounted when
@@ -2363,7 +2366,7 @@ fn open_step(ui: &mut UiDocument, st: &mut State, ids: &[String]) -> Vec<String>
 		.collect();
 	for id in &collapsed {
 		if !st.nodes.get(id).is_some_and(kinds::previews) {
-			st.toggle(ui, id);
+			st.flip(ui, id);
 		}
 	}
 	collapsed
@@ -2645,7 +2648,7 @@ fn apply(ui: &mut UiDocument, st: &mut State, key: &str, model: bool) {
 		.collect();
 	for id in shut {
 		if st.nodes.get(&id).and_then(kinds::collapsed) == Some(false) {
-			st.toggle(ui, &id);
+			st.flip(ui, &id);
 		}
 	}
 	for (md, seat) in seats {
