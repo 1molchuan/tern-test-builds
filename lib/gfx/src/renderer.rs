@@ -353,8 +353,11 @@ pub struct BackdropEntry {
 #[derive(Debug)]
 pub struct BackdropAtlas {
 	pub target: Target,
-	/// Used extent (what the filter passes covered).
+	/// Extent the slots are placed in, before `factor`.
 	pub ext:    [u32; 2],
+	/// How much smaller `target` holds it: a chain ending in a blur keeps the
+	/// blur's own resolution, and composites interpolate it.
+	pub factor: f32,
 	/// Last frame that rendered or sampled one of its results.
 	pub used:   u64,
 }

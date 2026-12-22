@@ -60,6 +60,7 @@ versions (`src/changelog.rs`).
 - Turkish: more of the interface is translated, including the disassembler, explorer and widgets
 - Font pickers on Windows and Linux list fonts by their names in Tern's language first, and find them by English name too
 - A window showing few different characters or emoji uses up to 17 MB less video memory
+- Windows and blurred panels use less video memory at most sizes
 
 #### macOS
 

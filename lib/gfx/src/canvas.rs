@@ -927,12 +927,14 @@ fn place_glyphs(
 }
 
 impl Shared {
-	/// Pooled texture size for a logical extent: 64 px steps up to 256 px,
-	/// then deterministic 1/4-octave steps, at most the device limit.
+	/// Pooled texture size for a logical extent: 64 px steps up to 512 px,
+	/// then deterministic 1/8-octave steps, at most the device limit.
+	/// Coarser ones leave up to half of a window's frame unused, finer ones
+	/// make a changing size allocate more often.
 	fn bucket(&self, extent: [u32; 2]) -> [u32; 2] {
 		extent.map(|v| {
 			let v = v.max(1);
-			let step = (v.next_power_of_two() >> 2).max(64);
+			let step = (v.next_power_of_two() >> 3).max(64);
 			let size = v.next_multiple_of(step);
 			// llvmpipe bakes pot_width and pot_height into native sampling
 			// code (lp_static_texture_state). Crossing either boundary can

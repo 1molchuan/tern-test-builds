@@ -1732,6 +1732,62 @@ fn damage_reuses_backdrops_away_from_changes_and_recomputes_under_them() {
 	);
 }
 
+/// A backdrop chain ending in a blur is kept at the blur's resolution and
+/// interpolated by the composite; one more filter after it needs the full
+/// size. Both must show the same pixels.
+#[test]
+fn a_backdrop_kept_at_blur_resolution_matches_the_full_size_one() {
+	let saturate = Filter::ColorMatrix([
+		[1.6, -0.5, -0.1, 0.0, 0.0],
+		[-0.2, 1.3, -0.1, 0.0, 0.0],
+		[-0.2, -0.5, 1.7, 0.0, 0.0],
+		[0.0, 0.0, 0.0, 1.0, 0.0],
+	]);
+	// Changes no 8-bit value, but is no identity to skip.
+	let barely = Filter::ColorMatrix([
+		[1.0, 0.0, 0.0, 0.0, 1e-5],
+		[0.0, 1.0, 0.0, 0.0, 0.0],
+		[0.0, 0.0, 1.0, 0.0, 0.0],
+		[0.0, 0.0, 0.0, 1.0, 0.0],
+	]);
+	let whole = [Rect::new(20.0, 20.0, 200.0, 120.0)];
+	let fractional = [Rect::new(20.3, 21.7, 133.3, 91.9)];
+	let several = [
+		Rect::new(4.0, 10.0, 70.0, 130.0),
+		Rect::new(85.5, 10.0, 70.0, 60.0),
+		Rect::new(165.0, 30.0, 70.0, 100.0),
+	];
+	for (name, panes) in [("whole", &whole[..]), ("fractional", &fractional), ("several", &several)]
+	{
+		for chain in [vec![Filter::Blur(12.0)], vec![saturate.clone(), Filter::Blur(20.0)]] {
+			let scene = |chain: &[Filter]| {
+				let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+				for i in 0..24_u8 {
+					let hue = |k: u8| f32::from(i.wrapping_mul(k) % 11) / 10.0;
+					let color = Rgba::new(hue(3), hue(5), hue(7), 1.0);
+					let bar = Rect::new(f32::from(i) * 10.0, 0.0, 10.0, 160.0);
+					scene.fill(bar, Radii::ZERO, &Paint::Solid(color));
+				}
+				for &pane in panes {
+					let mut layer = Layer::new(pane);
+					layer.backdrop = chain.to_vec();
+					layer.backdrop_shape = Some((pane, Radii::all(9.0)));
+					scene.push_layer(layer);
+					scene.pop_layer();
+				}
+				scene
+			};
+			let full: Vec<_> = chain.iter().cloned().chain([barely.clone()]).collect();
+			let kept = render(&scene(&chain), 240, 160, Rgba::WHITE);
+			let reference = render(&scene(&full), 240, 160, Rgba::WHITE);
+			let unfiltered = render(&scene(&[]), 240, 160, Rgba::WHITE);
+			assert!(max_diff(&unfiltered, &reference, 0, 240, 0, 160) > 40, "{name}: nothing blurred");
+			let diff = max_diff(&kept, &reference, 0, 240, 0, 160);
+			assert!(diff <= 1, "{name}, {} filters: differ by {diff}", chain.len());
+		}
+	}
+}
+
 #[cfg_attr(not(target_os = "macos"), test)]
 fn backdrop_over_a_changed_clear_color_matches_a_fresh_render() {
 	let gpu = test_gpu::device().expect("Metal device");

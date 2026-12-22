@@ -479,16 +479,16 @@ impl Canvas {
 		origin: [u32; 2],
 		tex_origin: Vec2,
 	) -> (Rect, Vec2) {
-		let ext = self
+		let (ext, factor) = self
 			.caches
 			.backdrop_atlases
 			.get(&atlas)
-			.map_or([1, 1], |a| a.ext);
+			.map_or(([1, 1], 1.0), |a| (a.ext, a.factor));
 		let dims = self.dims_of(Tex::Backdrop(atlas));
 		let (w, h) = (ext[0] as f32, ext[1] as f32);
 		(
 			Rect::new(tex_origin[0] - origin[0] as f32, tex_origin[1] - origin[1] as f32, w, h),
-			Vec2::new(w / dims[0] as f32, h / dims[1] as f32),
+			Vec2::new(w / (factor * dims[0] as f32), h / (factor * dims[1] as f32)),
 		)
 	}
 
@@ -631,7 +631,12 @@ impl Canvas {
 				}
 				continue;
 			}
-			let tmp = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
+			// Vibrant ink reads its backdrop texel by texel, at full size.
+			let last = filters.iter().rposition(|f| !identity_filter(f, scale));
+			let (chain, blur) = match last.map(|i| (i, &filters[i])) {
+				Some((i, Filter::Blur(s))) if !keep => (&filters[..i], Some(*s * scale)),
+				_ => (&filters[..], None),
+			};
 			let mut extract = Vec::with_capacity(jobs.len());
 			for ((j, slot), (cell, size)) in jobs.iter().zip(&slots).zip(cell_at.iter().zip(&cells)) {
 				let from = from(j, slot);
@@ -641,7 +646,19 @@ impl Canvas {
 				p.v[2] = [j.ext[0] as f32, j.ext[1] as f32, 0.0, 0.0];
 				extract.push((self.push_fparams(p), [cell[0], cell[1], size[0], size[1]]));
 			}
-			ops.push(Op::Extract { target: tmp, extent: ext, src, slots: extract });
+			ops.push(Op::Extract { target: Tex::Dummy, extent: ext, src, slots: extract });
+			// A lone blur's extraction writes its downsampled atlas right away;
+			// the full-size texture is only made for a chain that needs it.
+			let folded = blur
+				.filter(|_| chain.iter().all(|f| identity_filter(f, scale)))
+				.and_then(|sigma| self.fold_downsample(sh, device, Tex::Dummy, ext, sigma, &mut ops));
+			let (tmp, tmp_ext, folded) = if let Some((t, w, f)) = folded {
+				(t, w, f as f32)
+			} else {
+				let full = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
+				retarget_last(&mut ops, Tex::Dummy, full);
+				(full, ext, 1.0)
+			};
 			// Each job's plane mapping with its texel 0 at the atlas's.
 			let at_slot = |j: &BackdropJob, slot: &[u32; 2]| DispSpace {
 				tex_origin: j.space.tex_origin - Vec2::new(slot[0] as f32, slot[1] as f32),
@@ -668,8 +685,20 @@ impl Canvas {
 			// is 0) lets later passes and later groups in the same batch reuse
 			// the same scratch textures instead of allocating a fresh chain per
 			// backdrop group.
-			let out = self
-				.apply_filters(cx, sh, scale, tmp, ext, &filters, true, &space, &glass, &mut ops, true);
+			let chained = self
+				.apply_filters(cx, sh, scale, tmp, ext, chain, true, &space, &glass, &mut ops, true);
+			let (out, out_ext, factor) = match blur {
+				Some(sigma) => {
+					let sigma = sigma / folded;
+					let (low, low_ext, factor) =
+						self.blur_reduced(sh, device, chained, tmp_ext, sigma, true, &mut ops, true);
+					(low, low_ext, factor * folded)
+				},
+				None => (chained, ext, 1.0),
+			};
+			if chained != tmp && chained != out {
+				self.release(chained);
+			}
 			if let Some(composed) = source {
 				self.release(composed);
 			}
@@ -694,14 +723,16 @@ impl Canvas {
 				if retargeted {
 					self.release(out);
 				}
-				self.take_target(sh, device, ext[0], ext[1])
+				self.take_target(sh, device, out_ext[0], out_ext[1])
 			};
-			self
-				.caches
-				.backdrop_atlases
-				.insert(atlas, BackdropAtlas { target, ext, used: frame });
+			self.caches.backdrop_atlases.insert(atlas, BackdropAtlas {
+				target,
+				ext,
+				factor,
+				used: frame,
+			});
 			if !retargeted {
-				ops.push(Op::Copy { src: out, dst: Tex::Backdrop(atlas), extent: ext });
+				ops.push(Op::Copy { src: out, dst: Tex::Backdrop(atlas), extent: out_ext });
 				self.release(out);
 			}
 			self.timings.backdrops += jobs.len() as u32;
@@ -1075,19 +1106,7 @@ impl Canvas {
 		ops: &mut Vec<Op>,
 		release: bool,
 	) -> Tex {
-		if sigma.is_nan() || sigma < 0.2 {
-			return src;
-		}
-		let (from, from_ext, folded) = match self.fold_downsample(sh, device, src, ext, sigma, ops) {
-			Some((t, w, f)) => (t, w, f as f32),
-			None => (src, ext, 1.0),
-		};
-		let (low, cw, factor) =
-			self.blur_low(sh, device, from, from_ext, sigma / folded, clamp, ops, release);
-		if release && from != src {
-			self.release(from);
-		}
-		let factor = factor * folded;
+		let (low, cw, factor) = self.blur_reduced(sh, device, src, ext, sigma, clamp, ops, release);
 		if factor <= 1.0 {
 			return low;
 		}
@@ -1102,7 +1121,36 @@ impl Canvas {
 		up
 	}
 
-	/// [`Self::blur`] of `src` without its upsample, and without folding
+	/// [`Self::blur`] of `src` without its upsample: the result, its extent
+	/// and the factor it is downsampled by; `src` itself when `sigma` blurs
+	/// nothing.
+	pub(super) fn blur_reduced(
+		&mut self,
+		sh: &Shared,
+		device: &gpu::Device,
+		src: Tex,
+		ext: [u32; 2],
+		sigma: f32,
+		clamp: bool,
+		ops: &mut Vec<Op>,
+		release: bool,
+	) -> (Tex, [u32; 2], f32) {
+		if sigma.is_nan() || sigma < 0.2 {
+			return (src, ext, 1.0);
+		}
+		let (from, from_ext, folded) = match self.fold_downsample(sh, device, src, ext, sigma, ops) {
+			Some((t, w, f)) => (t, w, f as f32),
+			None => (src, ext, 1.0),
+		};
+		let (low, cw, factor) =
+			self.blur_low(sh, device, from, from_ext, sigma / folded, clamp, ops, release);
+		if release && from != src {
+			self.release(from);
+		}
+		(low, cw, factor * folded)
+	}
+
+	/// [`Self::blur_reduced`] without folding
 	/// its halvings into the extraction that wrote `src` (so `src` stays
 	/// whole for other readers): halve resolution until sigma <= 4, then
 	/// the separable blur. Returns the result, its extent and the factor
