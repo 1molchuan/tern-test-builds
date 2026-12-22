@@ -735,7 +735,7 @@ impl Tray {
 	/// Whether the cards are asked for on their own: something is queued,
 	/// running or failed.
 	const fn want(&self) -> bool {
-		!self.quiet && !self.compact || self.job
+		!self.quiet && (!self.compact || self.job)
 	}
 
 	/// The tier shown: dots while the composer folds unfocused, else the
