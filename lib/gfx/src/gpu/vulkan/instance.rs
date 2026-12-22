@@ -309,18 +309,27 @@ pub fn adapters(desc: InstanceDesc) -> Vec<Adapter> {
 		.collect()
 }
 
+/// Arm's PCI vendor id, which its drivers and Mesa's report for Mali GPUs.
+const ARM: u32 = 0x13b5;
+
 /// A physical device that runs the renderer.
 pub struct Adapter {
 	/// The instance it belongs to.
-	pub instance: Arc<Instance>,
+	pub instance:           Arc<Instance>,
 	/// The device.
-	pub physical: vk::PhysicalDevice,
+	pub physical:           vk::PhysicalDevice,
 	/// The queue family every submission goes to: graphics, presenting to
 	/// the display the instance was asked for.
-	pub family:   u32,
+	pub family:             u32,
 	/// The device's API version, as far as the instance goes.
-	pub version:  u32,
-	info:         AdapterInfo,
+	pub version:            u32,
+	/// [`Caps::parallel_recording`](crate::gpu::Caps::parallel_recording):
+	/// false for Arm's own driver. On a Mali-G52 (r34p0), passes of command
+	/// buffers recorded on several threads that load their attachments
+	/// overlap into GPU faults (data invalid, imprecise) and in the end a
+	/// lost device, full barriers between them or not.
+	pub parallel_recording: bool,
+	info:                   AdapterInfo,
 }
 
 impl std::fmt::Debug for Adapter {
@@ -377,12 +386,16 @@ impl Adapter {
 		// SAFETY: as above.
 		let extensions =
 			unsafe { raw.enumerate_device_extension_properties(physical) }.unwrap_or_default();
+		// Vulkan 1.1 drivers may not say which they are; Arm's own is then the
+		// only one for its GPUs.
+		let mut arm_driver = properties.vendor_id == ARM;
 		let driver =
 			if version >= vk::API_VERSION_1_2 || has(&extensions, khr::driver_properties::NAME) {
 				let mut driver = vk::PhysicalDeviceDriverProperties::default();
 				let mut properties2 = vk::PhysicalDeviceProperties2::default().push_next(&mut driver);
 				// SAFETY: the device offers the driver properties structure.
 				unsafe { raw.get_physical_device_properties2(physical, &mut properties2) };
+				arm_driver = driver.driver_id == vk::DriverId::ARM_PROPRIETARY;
 				let text = |text: Result<&CStr, std::ffi::FromBytesUntilNulError>| {
 					text.map_or_else(|_| String::new(), |text| text.to_string_lossy().into_owned())
 				};
@@ -424,7 +437,14 @@ impl Adapter {
 			low_power: false,
 			headless: false,
 		};
-		Some(Self { instance: Arc::clone(instance), physical, family, version, info })
+		Some(Self {
+			instance: Arc::clone(instance),
+			physical,
+			family,
+			version,
+			parallel_recording: !arm_driver,
+			info,
+		})
 	}
 }
 

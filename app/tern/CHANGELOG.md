@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- On Android devices with ARM Mali graphics, the window no longer turns black after you come back to it with several panes open
+
 ## 1.0.2
 
 ### Breaking Changes
