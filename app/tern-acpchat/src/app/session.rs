@@ -653,6 +653,8 @@ impl App {
 				method: ext::QUOTA_STATUS,
 				params: json!({}),
 			});
+		} else {
+			self.refresh_agy(true);
 		}
 		if let Some(saved) = default_model
 			&& let Some((model, effort)) =

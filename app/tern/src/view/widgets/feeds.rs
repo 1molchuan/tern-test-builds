@@ -59,6 +59,9 @@ pub struct Feeds {
 	/// The usage runner, once a usage widget showed.
 	#[cfg(desktop)]
 	fetcher:    Option<crate::usage::Fetcher>,
+	/// Chat readings stay separate: an omp refresh must never hold a chat's
+	/// accounts over a change of source.
+	chats:      Vec<ChatReading>,
 	/// The last usage report.
 	pub usage:  Option<Report>,
 	/// Why the last usage run brought no report.
@@ -77,6 +80,18 @@ pub struct Feeds {
 	hidden:     bool,
 }
 
+struct ChatReading {
+	pane:     u64,
+	read:     Timestamp,
+	provider: crate::usage::Provider,
+}
+
+#[cfg(desktop)]
+#[path = "chat_usage.rs"]
+mod chat_usage;
+#[cfg(desktop)]
+pub(super) use chat_usage::observe;
+
 /// What the widgets shown need fed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Needs {
@@ -89,6 +104,40 @@ struct Needs {
 }
 
 impl Feeds {
+	/// Prefer a complete omp provider. Never pool it with a chat, even if
+	/// both readings give the same email address.
+	pub(super) fn provider(&self, id: &str) -> Option<(&crate::usage::Provider, bool)> {
+		let omp = self.usage.as_ref().and_then(|report| report.provider(id));
+		if let Some(provider) = omp.filter(|p| p.held.is_none() && self.failed.is_none()) {
+			return Some((provider, false));
+		}
+		let chat = self
+			.chats
+			.iter()
+			.filter(|r| r.provider.id == id)
+			.max_by_key(|r| (r.provider.held.is_none(), r.read, r.pane));
+		if let Some(chat) = chat
+			&& (chat.provider.held.is_none()
+				|| omp.is_none_or(|p| p.held.is_none_or(|at| at < chat.read)))
+		{
+			return Some((&chat.provider, true));
+		}
+		omp.map(|p| (p, false))
+	}
+
+	pub(super) fn providers(&self) -> impl Iterator<Item = &crate::usage::Provider> {
+		self
+			.usage
+			.iter()
+			.flat_map(|r| &r.providers)
+			.chain(self.chats.iter().map(|r| &r.provider))
+			.filter(|p| {
+				self
+					.provider(&p.id)
+					.is_some_and(|(winner, _)| std::ptr::eq(winner, *p))
+			})
+	}
+
 	/// Hands the samplers the window's wake.
 	pub fn set_wake(&mut self, wake: stencil_thread::Wake) {
 		self.wake = wake;

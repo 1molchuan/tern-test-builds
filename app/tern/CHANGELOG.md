@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### omp & agent chats
+
+- **Usage widgets** show limits from local and remote agent chats, including Claude Code, Codex and Antigravity, without requiring omp
+
 ## 1.0.2
 
 ### Breaking Changes

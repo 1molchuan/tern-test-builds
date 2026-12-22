@@ -313,24 +313,22 @@ fn catalog(app: &Tern, decls: &[crate::plugins::WidgetDecl]) -> Vec<Entry> {
 			about:  builtin_about(b).into_owned(),
 		})
 		.collect();
-	if let Some(report) = &app.widgets.feeds.usage {
-		out.extend(report.providers.iter().map(|p| {
-			let windows: Vec<String> = p
-				.headline()
-				.iter()
-				.map(|w| p.window_name(w, false))
-				.collect();
-			Entry {
-				group:  Group::Usage,
-				placed: Placed::new(usage_id(&p.id)),
-				name:   p.name.clone(),
-				about:  tr!(
-					"widgets.edit.limits",
-					value = stencil_i18n::Arg::display(&(windows.join(" and "))),
-				),
-			}
-		}));
-	}
+	out.extend(app.widgets.feeds.providers().map(|p| {
+		let windows: Vec<String> = p
+			.headline()
+			.iter()
+			.map(|w| p.window_name(w, false))
+			.collect();
+		Entry {
+			group:  Group::Usage,
+			placed: Placed::new(usage_id(&p.id)),
+			name:   p.name.clone(),
+			about:  tr!(
+				"widgets.edit.limits",
+				value = stencil_i18n::Arg::display(&(windows.join(" and "))),
+			),
+		}
+	}));
 	out.extend(decls.iter().map(|d| Entry {
 		group:  Group::Plugins,
 		placed: Placed::new(plugin_id(&d.plugin, &d.id)),
@@ -416,8 +414,7 @@ pub(super) fn sync(app: &mut Tern, seen: &Seen<'_>) {
 /// it gave nothing.
 fn note(app: &Tern) -> Option<String> {
 	let feeds = &app.widgets.feeds;
-	let empty = feeds.usage.as_ref().is_none_or(|r| r.providers.is_empty());
-	if !empty {
+	if feeds.providers().next().is_some() {
 		return None;
 	}
 	Some(match (&feeds.failed, &feeds.usage) {
