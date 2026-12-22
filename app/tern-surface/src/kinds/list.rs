@@ -27,8 +27,9 @@
 //!
 //! An `item` renders on its own too (one row outside a list). Its children
 //! take its label's place: an `input` or `editor` child edits the row in
-//! place (omp's Other answer typed in its own row). A virtual list draws no
-//! children. A `tabs` strip sends `select` with the tab id.
+//! place (omp's Other answer typed in its own row). A virtual list keeps
+//! that editor across row recycling. A `tabs` strip sends `select` with
+//! the tab id.
 //!
 //! DOM:
 //! - `list`: `div.sf-list(role=listbox) > div.sf-list-scroll(.max: own
@@ -253,6 +254,8 @@ struct ItemData {
 	icon:     Option<String>,
 	/// `hint` key names.
 	hint:     Vec<String>,
+	/// Other opens a text field on the first tap, before its editor arrives.
+	other:    bool,
 	/// Inline action advertised by an omp ask choice's menu.
 	note:     bool,
 	/// `disabled`.
@@ -279,6 +282,12 @@ impl ItemData {
 				.filter_map(Value::as_str)
 				.map(str::to_owned)
 				.collect(),
+			other: !disabled
+				&& match p.str("role") {
+					Some("omp.ask.other" | "omp.ask.other.check") => true,
+					Some("omp.ask.option" | "omp.ask.check") => node.id().ends_with("/other"),
+					_ => false,
+				},
 			note: !disabled
 				&& matches!(p.str("role"), Some("omp.ask.option" | "omp.ask.check"))
 				&& p.obj("actions").is_some_and(|a| {
@@ -433,6 +442,9 @@ impl ItemView {
 				ui.patch_component::<Kbds>(self.hint, Kbds::default().named_keys(&keys));
 			}
 			ui.toggle_class(self.hint, "sf-hidden", new.hint.is_empty());
+		}
+		if old.is_none_or(|(o, _)| o.other != new.other) {
+			ui.toggle_class(self.el, "sf-types", new.other);
 		}
 		if old.is_none_or(|(o, _)| o.disabled != new.disabled) {
 			ui.toggle_class(self.el, "off", new.disabled);
@@ -703,6 +715,17 @@ struct DrawnRow {
 	sel:        bool,
 }
 
+impl DrawnRow {
+	fn remove(self, ui: &mut UiDoc) {
+		if let Some(field) = self.view.field
+			&& let Some(&editor) = ui.children(field).first()
+		{
+			ui.lift(editor);
+		}
+		ui.remove(self.view.el);
+	}
+}
+
 /// A drawn `list`.
 #[derive(Default)]
 struct ListState {
@@ -736,6 +759,8 @@ struct ListState {
 	generation: u64,
 	/// Virtual: the mounted rows, items `first..first + drawn.len()`.
 	drawn:      Vec<DrawnRow>,
+	/// The list owns the answer editor across row recycling.
+	answer:     Option<(usize, NodeId)>,
 	/// Virtual: the first mounted item.
 	first:      usize,
 	/// Quick-popup budget at the last fit.
@@ -853,7 +878,7 @@ impl ListState {
 				self.drawn.push(row);
 			}
 			for row in old.into_iter().flatten() {
-				ui.remove(row.view.el);
+				row.remove(ui);
 			}
 			self.first = wanted.start;
 			let els: Vec<NodeId> = self.drawn.iter().map(|r| r.view.el).collect();
@@ -875,6 +900,18 @@ impl ListState {
 				row.generation = self.generation;
 				changed = true;
 			}
+			let answer = self.answer.filter(|&(i, _)| i == self.first + k);
+			if let Some((_, editor)) = answer {
+				let field = row.view.field(ui);
+				if ui.parent(editor) != Some(field) {
+					ui.append(field, editor);
+					changed = true;
+				}
+			}
+			if let Some(field) = row.view.field {
+				ui.toggle_class(field, "sf-hidden", answer.is_none());
+				ui.toggle_class(row.view.label, "sf-hidden", answer.is_some());
+			}
 			let sel = self.selected.as_deref() == Some(item.id.as_str());
 			if sel != row.sel {
 				row.sel = sel;
@@ -889,7 +926,7 @@ impl ListState {
 	/// Removes the mounted rows.
 	fn clear_rows(&mut self, ui: &mut UiDoc) {
 		for row in self.drawn.drain(..) {
-			ui.remove(row.view.el);
+			row.remove(ui);
 		}
 		self.first = 0;
 	}
@@ -989,18 +1026,28 @@ fn render_list(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		ls.sel_el = None;
 		if !virt {
 			ls.clear_rows(ui);
+			ls.answer = None;
 			ls.rows.clear();
 			ls.rows_epoch = None;
 			ui.clear_items(dom.slot);
 		}
 	}
 	if virt {
-		// Item elements mounted before the list went virtual leave the slot;
-		// the drawn rows in it are the virtual container's and stay.
-		if !m.kids.is_empty() {
-			m.kids = cx.place_children(dom.slot, &[] as &[&str]);
-		}
+		let answer = if p.str("role") == Some("omp.ask.options") {
+			doc.children(node).enumerate().find_map(|(i, item)| {
+				let child = doc.children(item).next()?;
+				matches!(child.kind(), Kind::Input | Kind::Editor).then_some((i, child.id()))
+			})
+		} else {
+			None
+		};
+		let answer = answer.and_then(|(i, id)| {
+			let editor = cx.child(id)?;
+			m.kids.push(id.to_owned());
+			Some((i, editor))
+		});
 		let ls = m.state::<ListState>();
+		ls.answer = answer;
 		if ls.refresh_rows(doc, node) {
 			ls.generation += 1;
 		}
