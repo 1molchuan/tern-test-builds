@@ -113,6 +113,8 @@ _cross-macos command:
         echo "set SDKROOT or TERN_MACOS_SDK to a macOS SDK (tools/build/package-tern.sh pins the one CI uses)" >&2
         exit 1
     fi
+    # Debian and Ubuntu link only some of LLVM's tools into /usr/bin.
+    command -v llvm-config >/dev/null && PATH=$PATH:$(llvm-config --bindir)
     ld=$(command -v ld64.lld) || { echo "no ld64.lld on PATH (LLVM's lld)" >&2; exit 1; }
     rustup target add aarch64-apple-darwin
     # As package-tern.sh's macOS legs: the C and C++ the build scripts hold

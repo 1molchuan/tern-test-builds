@@ -1726,6 +1726,61 @@ fn shrinking_grid_resizes_once_when_the_split_lands() {
 	assert_eq!(widths, [initial, cols(&app)]);
 }
 
+/// Moving the keys from one chat to another opens the new one's composer at
+/// once and folds the old one's in the next frame: no frame restyles both. Back
+/// before that frame, the first never folds.
+#[test]
+fn a_focus_move_folds_the_old_composer_a_frame_after_the_new_one_opens() {
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	app.ui.set_viewport(1400.0, 800.0, 1.0);
+	let old = app.session.focus_id().unwrap();
+	app.session.split(crate::layout::Axis::Row);
+	let new = app.session.focus_id().unwrap();
+	for id in [old, new] {
+		app.session.pane_mut(id).unwrap().term = Some(super::super::surface::omp_chat(
+			serde_json::json!({}),
+			crate::session::tests::Played,
+		));
+	}
+	let dock = |app: &Tern, id: u64, class: &str| {
+		let root = app.stage.pane(id).expect("mounted").root;
+		let docks = app.ui.query_all(".sf-dock").expect("a valid selector");
+		docks
+			.into_iter()
+			.filter(|&d| app.ui.ancestors(d).any(|a| a == root))
+			.any(|d| app.ui.has_class(d, class))
+	};
+	let folded = |app: &Tern| [old, new].map(|id| dock(app, id, "sf-folded"));
+	app.session.focus(old);
+	app.render();
+	let mut t = 0.0;
+	for _ in 0..60 {
+		frame_at(&mut app, t);
+		t += 16.7;
+	}
+	assert_eq!(folded(&app), [false, true], "only the chat without the keys is folded");
+
+	app.session.focus(new);
+	app.render();
+	frame_at(&mut app, t);
+	assert_eq!(folded(&app), [false, false], "the new one opens first");
+	assert!(dock(&app, old, "sf-unfocused"), "the old one has lost the keys all the same");
+	frame_at(&mut app, t + 8.3);
+	assert_eq!(folded(&app), [true, false], "the old one folds in the next frame");
+
+	t += 1000.0;
+	frame_at(&mut app, t);
+	app.session.focus(old);
+	app.render();
+	app.session.focus(new);
+	app.render();
+	for n in 0..4 {
+		frame_at(&mut app, t + f64::from(n) * 8.3);
+		assert_eq!(folded(&app), [true, false], "a move and back changes neither");
+	}
+}
+
 /// Of two stacked panes only the lower one reaches the stage's foot
 /// (`.foot`): the dock layout runs that pane's wash on down under the dock,
 /// which a pane ending at a divider would paint over the pane below it.

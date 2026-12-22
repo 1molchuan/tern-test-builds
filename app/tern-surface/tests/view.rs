@@ -19347,6 +19347,52 @@ fn a_list_reading_up_names_each_group_under_its_items() {
 }
 
 #[test]
+fn a_sheet_rising_from_the_composer_clears_the_dialog_over_it() {
+	let mut pane = Pane::new();
+	// A long chat seats the composer at the pane's bottom, so the sheet rises.
+	let chat: Vec<Value> = (0..60)
+		.map(|i| json!({"id": format!("m{i}"), "k": "text", "p": {"text": format!("line {i}")}}))
+		.collect();
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col", "c": chat}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "column", "k": "col", "c": [
+				{"id": "dialog", "k": "col", "p": {"role": "omp.dock.dialog"}, "c": [
+					{"id": "call", "k": "card", "p": {"role": "omp.app.live"}, "c": [
+						{"id": "phase", "k": "text", "p": {"text": "listening"}},
+					]},
+				]},
+				{"id": "composer", "k": "col", "p": {"role": "omp.editor", "folded": true}, "c": [
+					{"id": "ed", "k": "editor", "p": {"text": "", "cursor": 0}},
+				]},
+			]},
+		]}],
+		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+			{"id": "pk", "k": "picker", "p": {
+				"size": "md",
+				"anchor": "composer",
+				"items": [{"id": "a", "label": "Alpha"}, {"id": "b", "label": "Beta"}],
+				"selected": "a",
+			}},
+		]}],
+	]));
+	for _ in 0..3 {
+		pane.sync();
+		pane.now += 1000.0;
+		pane.app.ui.update(pane.now);
+	}
+	let rect = |id: NodeId| pane.app.ui.rect_now(id).raw();
+	let dialog = rect(pane.el("dialog").expect("the dialog"));
+	let composer = rect(pane.el("composer").expect("the composer"));
+	let sheet = rect(all(&pane, ".pk-sheet")[0]);
+	assert!(dialog.h > 0.0 && dialog.bottom() <= composer.y, "{dialog:?} over {composer:?}");
+	assert!(
+		sheet.h > 0.0 && (sheet.bottom() <= dialog.y || sheet.y >= composer.bottom()),
+		"sheet {sheet:?}, dialog {dialog:?}, composer {composer:?}"
+	);
+}
+
+#[test]
 fn a_scope_bar_takes_the_typed_query_and_the_caret_from_its_anchor_editor() {
 	/// The picker node: its search as `search`, the query `query` typed as
 	/// offsets 9.. of the editor's text.

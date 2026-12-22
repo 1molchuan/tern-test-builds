@@ -1544,6 +1544,9 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		recording: Recording::Fragment,
 		styling:   Styling::Deferred,
 	});
+	// Layouts without pane headers hide them for good, and every focus move
+	// recolors one.
+	ui.set_retention(bar, Retention { styling: Styling::Deferred, ..Retention::NONE });
 	// The grid (or page, or file) first: the card and the veil stack over
 	// it.
 	let registered = factory.zip(app.session.pane(id));

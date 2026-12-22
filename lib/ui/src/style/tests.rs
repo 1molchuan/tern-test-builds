@@ -2055,7 +2055,7 @@ fn ancestor_filter_rejects_unrelated_chat_roles_but_rematches_dynamic_ones() {
 
 	let mut deps = AncestorDeps::default();
 	let list = crate::css::parse_selectors(SELECTOR).unwrap();
-	let selector = CompiledSelector::new(&list[0], &mut deps);
+	let selector = CompiledSelector::new(&list[0], &[], &mut deps);
 	let filter = selector.ancestor_filter(&mut deps.bloom_values);
 	let mut bloom = Bloom::default();
 	bloom.ensure(deps.bloom_values);
@@ -5097,4 +5097,115 @@ fn aria_modals_index_matches_query_all_across_mutations() {
 	check(&doc, "remove_attr removes from index");
 	doc.remove(detached);
 	check(&doc, "removed node dropped from index");
+}
+
+/// What the element index finds below a change is what a full restyle finds,
+/// through random class, attribute, tree and visibility changes, some of them
+/// made while a deferred boundary hides the elements.
+#[test]
+fn indexed_ancestor_changes_match_a_full_restyle() {
+	const CSS: &str = ".on .a{margin-left:1px}.on [data-role^='x.']{margin-top:2px}
+		.on .b>*{margin-right:3px}.on .a .c{margin-bottom:4px}.on>:not(.a){padding-right:5px}
+		[data-role='y'] .c{padding-left:6px}.on :is(.b,[data-role='x.1']){padding-top:7px}
+		.off{display:none}";
+	const NODES: usize = 120;
+	let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+	let mut below = |n: usize| {
+		seed ^= seed << 13;
+		seed ^= seed >> 7;
+		seed ^= seed << 17;
+		usize::try_from(seed % n as u64).expect("below a usize")
+	};
+	// The same changes to both, the second restyled in full every time.
+	let mut docs = [doc_with(CSS), doc_with(CSS)];
+	let mut nodes: [Vec<NodeId>; 2] = docs.each_ref().map(|doc| vec![doc.body()]);
+	for i in 1..NODES {
+		let parent = below(i);
+		let class = ["a", "b", "c", ""][below(4)];
+		for (doc, nodes) in docs.iter_mut().zip(&mut nodes) {
+			let node = el(doc, nodes[parent], Tag::Div, class);
+			nodes.push(node);
+		}
+	}
+	for &node in nodes[0].iter().step_by(7).skip(1) {
+		docs[0].set_retention(node, DEFERRED);
+	}
+	for step in 0..600 {
+		for _ in 0..=below(3) {
+			let (at, kind, value) = (1 + below(NODES - 1), below(8), below(5));
+			// Never below itself: a node's parent always comes before it.
+			let parent = below(at);
+			for (doc, nodes) in docs.iter_mut().zip(&nodes) {
+				let node = nodes[at];
+				match kind {
+					0..5 => doc.toggle_class(
+						node,
+						["on", "a", "b", "c", "off"][value],
+						!doc.has_class(node, ["on", "a", "b", "c", "off"][value]),
+					),
+					5 if value == 4 => doc.remove_attr(node, "data-role"),
+					5 | 6 => doc.set_attr(node, "data-role", ["x.1", "x.2", "y", "z", "x."][value]),
+					_ => doc.append(nodes[parent], node),
+				}
+			}
+		}
+		docs[1].styles.full = true;
+		docs.iter_mut().for_each(restyle);
+		for (&a, &b) in nodes[0].iter().zip(&nodes[1]) {
+			if docs[1]
+				.inclusive_ancestors(b)
+				.any(|n| docs[1].has_class(n, "off"))
+			{
+				continue;
+			}
+			let [found, full] = [(&docs[0], a), (&docs[1], b)].map(|(doc, node)| {
+				let style = &doc.node(node).style.computed;
+				[
+					Property::MarginLeft,
+					Property::MarginTop,
+					Property::MarginRight,
+					Property::MarginBottom,
+					Property::PaddingRight,
+					Property::PaddingLeft,
+					Property::PaddingTop,
+				]
+				.map(|p| px(style, p))
+			});
+			assert_eq!(found, full, "step {step}, {a:?}");
+		}
+	}
+}
+
+/// A class toggled on a pane restyles the few elements its rules name, not
+/// the ones beside them or in another pane, however many share a class.
+#[test]
+fn an_ancestor_change_restyles_only_what_its_rules_name() {
+	let mut doc = doc_with(
+		".pane.on [data-role='line']{margin-left:1px}.pane.on .git .icon{margin-top:2px}
+		 .pane.on .card>*{margin-right:3px}",
+	);
+	let body = doc.body();
+	let mut panes = [body; 2].map(|body| {
+		let pane = el(&mut doc, body, Tag::Div, "pane");
+		for _ in 0..60 {
+			let row = el(&mut doc, pane, Tag::Div, "row");
+			el(&mut doc, row, Tag::Span, "icon");
+		}
+		let line = el(&mut doc, pane, Tag::Div, "");
+		doc.set_attr(line, "data-role", "line");
+		let git = el(&mut doc, pane, Tag::Div, "git");
+		let icon = el(&mut doc, git, Tag::Span, "icon");
+		let card = el(&mut doc, pane, Tag::Div, "card");
+		let child = el(&mut doc, card, Tag::Div, "");
+		[pane, line, icon, child]
+	});
+	let named = panes[0];
+	let restyled = restyled_by(&mut doc, |doc| doc.add_class(named[0], "on"));
+	assert_eq!(restyled, named);
+	panes.reverse();
+	let restyled = restyled_by(&mut doc, |doc| {
+		doc.remove_class(named[0], "on");
+		doc.add_class(panes[0][0], "on");
+	});
+	assert_eq!(restyled, [named, panes[0]].concat());
 }

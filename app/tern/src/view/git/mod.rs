@@ -99,7 +99,10 @@ use super::{
 	reactive::{self, Change, Phase, Reaction},
 	services::Capability,
 };
-use crate::session::{Pane, Toast};
+use crate::{
+	plugins::GitInput,
+	session::{Pane, Toast},
+};
 
 const PANE: Sheet = sheet!("../../../styles/git.css");
 const GRAPH: Sheet = sheet!("../../../styles/git-graph.css");
@@ -259,6 +262,20 @@ impl Origin {
 	/// The repository at `root`, from no block.
 	pub const fn repo(root: Place) -> Self {
 		Self { root, block: None }
+	}
+
+	/// The repository as a plugin's button there sees it.
+	pub fn plugin_input(&self, app: &Tern) -> GitInput {
+		GitInput {
+			pane:  self.block,
+			root:  self.root.root.to_string_lossy().into_owned(),
+			host:  app
+				.session
+				.host(self.root.host)
+				.map_or_default(|h| h.name.clone()),
+			path:  None,
+			lines: None,
+		}
 	}
 }
 
