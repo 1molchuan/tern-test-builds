@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- A file dragged from the Files sidebar could land twice, in a chat in another window or in a Markdown document
+
 ## 1.0.2
 
 ### Breaking Changes
