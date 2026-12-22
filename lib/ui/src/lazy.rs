@@ -21,9 +21,29 @@ impl<T: Vacant + Clone> Clone for Lazy<T> {
 }
 
 impl<T: Vacant> Lazy<T> {
+	/// Vacant state, for `const` values.
+	pub const fn new() -> Self {
+		Self(None)
+	}
+
 	/// The state, when the node holds its own.
 	pub fn held_mut(&mut self) -> Option<&mut T> {
 		self.0.as_deref_mut()
+	}
+
+	/// The state itself, the default when the node holds none.
+	pub fn into_inner(self) -> T {
+		self.0.map_or_else(T::default, |state| *state)
+	}
+}
+
+/// A list most nodes leave empty: an empty one holds no box.
+impl<E> From<Vec<E>> for Lazy<Vec<E>>
+where
+	Vec<E>: Vacant,
+{
+	fn from(list: Vec<E>) -> Self {
+		Self((!list.is_empty()).then(|| Box::new(list)))
 	}
 }
 
