@@ -520,9 +520,23 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
 	if !m.ui.is_empty() {
 		for block in &m.blocks {
 			let name = block.ui.as_deref().unwrap_or(crate::catalog::MAIN_UI);
+			if m.ui.contains_key(name) {
+				continue;
+			}
 			// Without an entry of its own, a block is its host entry's to draw.
-			if !m.ui.contains_key(name) && (block.ui.is_some() || m.host.is_none()) {
+			if block.ui.is_some() || m.host.is_none() {
 				return Err(format!("block {:?} names no UI entry {name:?}", block.id));
+			}
+			// Unless the package meant to have one: a near `main` no block asks
+			// for by name.
+			let slip = m.ui.keys().find(|entry| {
+				one_slip(entry, name) && !m.blocks.iter().any(|b| b.ui.as_ref() == Some(*entry))
+			});
+			if let Some(slip) = slip {
+				return Err(format!(
+					"block {:?} names no UI entry {name:?}: is [ui.{slip}] a misspelt [ui.{name}]?",
+					block.id
+				));
 			}
 		}
 	} else if let Some(block) = m.blocks.iter().find(|b| b.ui.is_some()) {
@@ -553,6 +567,20 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
 		}
 	}
 	Ok(m)
+}
+
+/// Whether `name` is one typing slip from `word`: a letter changed, added or
+/// left out, or two neighbors swapped.
+fn one_slip(name: &str, word: &str) -> bool {
+	let (a, b) = (name.as_bytes(), word.as_bytes());
+	let same = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+	match (&a[same..], &b[same..]) {
+		([_, a @ ..], [_, b @ ..]) if a == b => true,
+		([_, a @ ..], b) if a == b => true,
+		(a, [_, b @ ..]) if a == b => true,
+		([x, y, a @ ..], [v, w, b @ ..]) => x == w && y == v && a == b,
+		_ => false,
+	}
 }
 
 fn parse_locale(field: &str, tag: &str) -> Result<Locale, String> {
@@ -1112,6 +1140,13 @@ description = "Une grappe"
 		);
 		let beside = parse(&format!("{base}{side}")).expect("the host entry draws the block");
 		assert_eq!(beside.blocks[0].ui, None);
+		for slip in ["mian", "man", "mainn", "nain"] {
+			let entry = format!("{base}[ui.{slip}]\nentry = \"u.luau\"\n");
+			let block = "[[blocks]]\nid = \"b\"\ntitle = \"B\"\n";
+			rejects(&format!("{entry}{block}"), &format!("is [ui.{slip}] a misspelt [ui.main]?"));
+			let named = format!("{entry}{block}[[blocks]]\nid = \"c\"\ntitle = \"C\"\nui = \"{slip}\"\n");
+			parse(&named).expect("a block asks for the entry by that name");
+		}
 		rejects(
 			&format!("{base}[[blocks]]\nid = \"b\"\ntitle = \"B\"\nui = \"side\"\n"),
 			"the package has none",

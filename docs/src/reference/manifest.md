@@ -267,6 +267,7 @@ the same rule: a browser's instances lease on the daemon that runs them.
 | `[ui.side]` with `slot = "sidebar.panel"` | `slot "sidebar.panel" is not a pane's: a window entry mounts it with tern.ui.mount` |
 | `[[blocks]]` with `ui = "x"` and no `[ui.x]` | `block "b" names no UI entry "x"` |
 | `[[blocks]]` without `ui` beside `[ui.side]`, with neither `host` nor `[ui.main]` | `block "b" names no UI entry "main"` |
+| `[[blocks]]` without `ui` beside `host` and `[ui.mian]`, which no block names | `block "b" names no UI entry "main": is [ui.mian] a misspelt [ui.main]?` |
 | `capabilities = ["shell"]` | `unknown capability "shell"` |
 | An entry with modules and messages over 1 MiB | `ui.main: its entry, modules and messages are over the 1048576-byte UI source limit (comments count)` |
 | `[ui.main]` with 33 `modules` | `ui.main: more than 32 modules` |
