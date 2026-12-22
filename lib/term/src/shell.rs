@@ -2657,7 +2657,8 @@ exit
 	fn git_aliases_are_reported_expanded_and_hinted() {
 		// `git st` runs `git status`, which only git knows. The builtin `log`
 		// cannot be aliased, `!` aliases are shell commands, and lines with
-		// lists are left alone.
+		// lists are left alone. A name with no alias (`lfs`) must not fire the
+		// user's ERR trap.
 		if which("git").is_none() {
 			return;
 		}
@@ -2680,9 +2681,11 @@ exit
 				"TERN_LENSES=1\n",
 				"git() { echo \"PAGER=[${GIT_PAGER-unset}]\"; }\n",
 				"alias g=git\n",
+				"trap 'echo ERR_FIRED' ERR\n",
 			);
 			fs::write(home.join(rc), script).expect("write rc");
-			let input = "git st\ngit s -sb\ngit dw\ng st\ngit log\ngit sh\ngit st; true\nexit\n";
+			let input =
+				"git st\ngit s -sb\ngit dw\ng st\ngit log\ngit sh\ngit st; true\ngit lfs\nexit\n";
 			let output = run_shell(shell, &[], &home, &home, &integration, input, "enabled");
 			for mark in [
 				r"cmdline=git\ st;cmdline_expanded=git\ status",
@@ -2692,10 +2695,14 @@ exit
 				r"cmdline=git\ log",
 				r"cmdline=git\ sh",
 				r"cmdline=git\ st\;\ true",
+				r"cmdline=git\ lfs",
 			] {
 				let mark = format!("\x1b]133;C;{mark}\x07");
 				assert!(output.contains(&mark), "{shell} did not report {mark:?}:\n{output:?}");
 			}
+			// Only before the output mark: the prompt hooks are not under test.
+			let fired = "ERR_FIRED\r\n\x1b]133;C;";
+			assert!(!output.contains(fired), "{shell} fired the ERR trap: {output:?}");
 			// `dw` and `log` run `diff` and `log`, which page.
 			assert_eq!(output.matches("PAGER=[cat]").count(), 2, "{shell}: {output:?}");
 			let _ = fs::remove_dir_all(&home);
