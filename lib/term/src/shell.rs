@@ -134,20 +134,44 @@ const WSL_DIR: &str = "TERN_WSL_INTEGRATION";
 const WSL_FLAG: &str = "wsl";
 
 /// The variables WSL hands a shell from Windows (`WSLENV`): `u` only into
-/// WSL, `p` a path, translated. Absent ones are skipped. The terminal's
-/// identity goes along, so programs in WSL detect Tern and its kitty graphics
-/// as they do in a native pane.
+/// WSL, `p` a path, translated. Absent ones are skipped.
 const WSL_SHARED: &[&str] = &[
-	"COLORTERM/u",
-	"TERM_PROGRAM/u",
-	"TERM_PROGRAM_VERSION/u",
-	"KITTY_WINDOW_ID/u",
 	"KITTY_SHELL_INTEGRATION/u",
 	"TERN_WSL_INTEGRATION/up",
 	"TERN_PROMPT_COLUMNS/u",
 	"TERN_PROMPT_ENV/u",
 	"TERN_PROMPT_FILE/up",
 ];
+
+/// The terminal's identity ([`crate::pty`]'s `child_env`), which WSL hands
+/// every program it starts from a pane, with or without the integration.
+#[cfg(any(windows, test))]
+const WSL_IDENTITY: &[&str] =
+	&["COLORTERM/u", "TERM_PROGRAM/u", "TERM_PROGRAM_VERSION/u", "KITTY_WINDOW_ID/u"];
+
+/// Lists the terminal's identity ([`WSL_IDENTITY`]) in `WSLENV`, after any
+/// variables the environment lists, so that a program in WSL detects Tern and
+/// its kitty graphics as one in a native pane does: a login shell, an agent
+/// block (`--shell-type login -- codex`), `wsl -e …`, a pane without the
+/// integration, or `wsl` typed in another shell. A variable already listed
+/// keeps its entry.
+#[cfg(any(windows, test))]
+pub(crate) fn share_identity_with_wsl(env: &mut Env) {
+	let listed = env.text("WSLENV").unwrap_or_default().to_owned();
+	let named = |entry: &str| entry.split('/').next().unwrap_or(entry).to_owned();
+	let present: Vec<String> = listed.split(':').map(named).collect();
+	let entries: Vec<&str> = listed
+		.split(':')
+		.filter(|entry| !entry.is_empty())
+		.chain(
+			WSL_IDENTITY
+				.iter()
+				.copied()
+				.filter(|entry| !present.contains(&named(entry))),
+		)
+		.collect();
+	env.set("WSLENV", entries.join(":"));
+}
 
 /// What wsl.exe runs (`--exec /bin/sh -c`) in place of the user's login
 /// shell: a POSIX `sh` script that starts that shell (its `/etc/passwd`
@@ -1160,6 +1184,37 @@ mod tests {
 	}
 
 	#[test]
+	fn every_wsl_spawn_gets_the_terminals_identity() {
+		let identity = WSL_IDENTITY.join(":");
+		let dir = scratch("wsl-identity");
+
+		// An agent block: the integration leaves the command alone, the
+		// identity still goes into WSL.
+		let mut env = Env::new(Some(&[]));
+		share_identity_with_wsl(&mut env);
+		let mut args: Vec<String> = ["--shell-type", "login", "--", "codex"]
+			.map(str::to_owned)
+			.to_vec();
+		assert!(!inject("wsl.exe", &mut args, &mut env, &dir));
+		assert_eq!(env.text("WSLENV"), Some(identity.as_str()));
+
+		// A login shell: the identity, then the integration's variables.
+		let mut args = Vec::new();
+		assert!(inject("wsl.exe", &mut args, &mut env, &dir));
+		let shared = format!("{identity}:{}", WSL_SHARED.join(":"));
+		assert_eq!(env.text("WSLENV"), Some(shared.as_str()));
+
+		// The caller's entries come first and keep their flags.
+		let mut env = Env::new(Some(&[("WSLENV".into(), "GOPATH/l:TERM_PROGRAM".into())]));
+		share_identity_with_wsl(&mut env);
+		assert_eq!(
+			env.text("WSLENV"),
+			Some("GOPATH/l:TERM_PROGRAM:COLORTERM/u:TERM_PROGRAM_VERSION/u:KITTY_WINDOW_ID/u"),
+		);
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
 	fn a_wsl_spawn_starts_the_login_shell_through_the_integration() {
 		let dir = scratch("wsl");
 		let start = ["--exec", "/bin/sh", "-c", WSL_START].map(str::to_owned);
@@ -1167,11 +1222,10 @@ mod tests {
 		assert_eq!(
 			shared,
 			concat!(
-				"COLORTERM/u:TERM_PROGRAM/u:TERM_PROGRAM_VERSION/u:KITTY_WINDOW_ID/u:",
 				"KITTY_SHELL_INTEGRATION/u:TERN_WSL_INTEGRATION/up:",
 				"TERN_PROMPT_COLUMNS/u:TERN_PROMPT_ENV/u:TERN_PROMPT_FILE/up",
 			),
-			"the terminal's identity, flags and prompt variables go into WSL, the paths translated",
+			"the flags and prompt variables go into WSL, the paths translated",
 		);
 		// wsl.exe's command line carries the script unchanged.
 		assert!(!WSL_START.contains(['"', '\\', '\n']), "{WSL_START}");

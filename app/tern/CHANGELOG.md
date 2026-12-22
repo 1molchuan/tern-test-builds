@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- Programs in WSL panes see Tern as their terminal (`TERM_PROGRAM`, `COLORTERM`, `KITTY_WINDOW_ID`), so Codex CLI and others show images there as they do in native panes
+- Codex CLI and other programs that detect the terminal from its environment show images in WSL panes
 
 ## 1.0.2
 
