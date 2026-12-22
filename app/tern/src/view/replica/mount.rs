@@ -169,7 +169,7 @@ impl Mount {
 		super::grant_images(&mut app.ui, parent, bundle, &mut leases);
 		let grants = super::host(leases, app.capabilities.lease(lease.clone()), &app.replica_feel);
 		let doc = &mut app.ui;
-		let instance = match Instance::mount_with(bundle, doc, parent, model, grants) {
+		let instance = match Instance::mount_with(super::source(bundle), doc, parent, model, grants) {
 			Ok(instance) => instance,
 			Err(error) => {
 				lease.revoke();
