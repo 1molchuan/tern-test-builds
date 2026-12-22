@@ -1238,8 +1238,7 @@ pub fn mount(app: &mut Tern) {
 		ui!(patch doc, actions =>
 			<div>
 				<button class="btn accent" on:click={|doc, _| super::defer(doc, |app| {
-					app.session.new_tab();
-					app.render();
+					Command::NewTab.run(app);
 				})}>
 					<i:plus/>{tr!("stage.stage.new_tab")}<Kbds keys={&keys}/>
 				</button>

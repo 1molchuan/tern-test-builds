@@ -33,6 +33,7 @@ versions (`src/changelog.rs`).
 
 - The copy icon no longer covers the last characters of a device code when signing in
 - The sidebar session + button and session menu ignored plugin overrides of the new tab command
+- A session's + button and New Tab menu item, and New Tab in an empty session, ignored plugin overrides of the new tab command
 
 ## 1.0.2
 
