@@ -59,6 +59,7 @@ versions (`src/changelog.rs`).
 - Code spans in commit messages show as chips and copy with their backticks
 - Turkish: more of the interface is translated, including the disassembler, explorer and widgets
 - Font pickers on Windows and Linux list fonts by their names in Tern's language first, and find them by English name too
+- A window showing few different characters or emoji uses up to 17 MB less video memory
 
 #### macOS
 
