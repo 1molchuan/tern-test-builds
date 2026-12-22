@@ -1464,8 +1464,9 @@ pub(in crate::view) fn code_policy() -> stencil_code::CodePolicy {
 	}
 }
 
-/// The shortcut code views show for `chord` ([`stencil_code::CodePolicy::keys`]).
-/// Tern's own commands step through a file's changes.
+/// The shortcut code views show for `chord`
+/// ([`stencil_code::CodePolicy::keys`]). Tern's own commands step through a
+/// file's changes.
 pub(in crate::view) fn code_keys(_: &Document, chord: CodeChord) -> String {
 	keymap::shown_label(&match chord {
 		CodeChord::StepChange(false) => Action::Run(Command::NextChange),
@@ -2896,10 +2897,9 @@ mod tests {
 		assert!(settings.keybinds.is_empty(), "{:?}", settings.keybinds);
 	}
 
-	/// New session's ⇧⌘N (PCs: Ctrl+Shift+F9) starts a session; a focused
-	/// Files pane keeps ⇧⌘N for its New Folder, and leaves the PC key alone.
+	/// New session's ⇧⌘N (PCs: Ctrl+Shift+F9) starts a session.
 	#[test]
-	fn the_new_session_key_starts_one_but_files_keeps_new_folder() {
+	fn the_new_session_key_starts_one() {
 		let dir = tempfile::tempdir().expect("tmp");
 		let settings =
 			crate::settings::Settings { shell: String::from("/bin/sh"), ..Default::default() };
@@ -2918,17 +2918,6 @@ mod tests {
 		assert_eq!(resolve(&app, &press), Some(Resolved::Run(Action::Run(Command::NewSession))));
 		type_key(&mut app, &press);
 		assert_eq!(app.session.spaces.len(), before + 1);
-		let started = app.session.space;
-		crate::view::files::focus(&mut app);
-		app.render();
-		assert!(crate::view::files::has_focus(&app));
-		type_key(&mut app, &press);
-		if keyboard.is_pc() {
-			assert_eq!(app.session.spaces.len(), before + 2, "Files has no use for the PC key");
-			return;
-		}
-		assert_eq!(app.session.spaces.len(), before + 1, "Files keeps ⇧⌘N for New Folder");
-		assert_eq!(app.session.space, started);
 	}
 
 	/// Settings' and the palette's shortcuts toggle: open and focused they

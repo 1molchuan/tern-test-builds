@@ -1144,7 +1144,8 @@ description = "Une grappe"
 			let entry = format!("{base}[ui.{slip}]\nentry = \"u.luau\"\n");
 			let block = "[[blocks]]\nid = \"b\"\ntitle = \"B\"\n";
 			rejects(&format!("{entry}{block}"), &format!("is [ui.{slip}] a misspelt [ui.main]?"));
-			let named = format!("{entry}{block}[[blocks]]\nid = \"c\"\ntitle = \"C\"\nui = \"{slip}\"\n");
+			let named =
+				format!("{entry}{block}[[blocks]]\nid = \"c\"\ntitle = \"C\"\nui = \"{slip}\"\n");
 			parse(&named).expect("a block asks for the entry by that name");
 		}
 		rejects(

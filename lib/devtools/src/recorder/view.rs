@@ -252,29 +252,29 @@ impl Panel {
 		ui.toggle_class(panel.record, "on", recording);
 		ui.set_attr(panel.record, "aria-pressed", if recording { "true" } else { "false" });
 		let (label, title) = if recording {
-			(tr!("recorder.stop"), tr!(
-				"recorder.stop_tooltip",
-				shortcut = stencil_kit::primary_chord("E")
-			))
+			(
+				tr!("recorder.stop"),
+				tr!("recorder.stop_tooltip", shortcut = stencil_kit::primary_chord("E")),
+			)
 		} else {
-			(tr!("recorder.start"), tr!(
-				"recorder.start_tooltip",
-				shortcut = stencil_kit::primary_chord("E")
-			))
+			(
+				tr!("recorder.start"),
+				tr!("recorder.start_tooltip", shortcut = stencil_kit::primary_chord("E")),
+			)
 		};
 		ui.set_text(panel.record_text, &label);
 		ui.set_attr(panel.record, "aria-label", label);
 		ui.set_attr(panel.record, "title", title);
 		let (label, title) = if model.replaying {
-			(tr!("recorder.stop_replay"), tr!(
-				"recorder.stop_replay_tooltip",
-				shortcut = stencil_kit::primary_chord("Enter")
-			))
+			(
+				tr!("recorder.stop_replay"),
+				tr!("recorder.stop_replay_tooltip", shortcut = stencil_kit::primary_chord("Enter")),
+			)
 		} else {
-			(tr!("recorder.replay"), tr!(
-				"recorder.replay_tooltip",
-				shortcut = stencil_kit::primary_chord("Enter")
-			))
+			(
+				tr!("recorder.replay"),
+				tr!("recorder.replay_tooltip", shortcut = stencil_kit::primary_chord("Enter")),
+			)
 		};
 		ui.set_text(panel.replay_text, &label);
 		ui.set_attr(panel.replay, "aria-label", label);

@@ -1,4 +1,5 @@
-//! Delete and ⇧Delete in the Files pane, in a headless window.
+//! Delete, ⇧Delete and New Folder's key in the Files pane, in a headless
+//! window.
 
 use std::path::PathBuf;
 
@@ -177,6 +178,18 @@ fn shift_delete_confirmed_deletes_the_file() {
 	folder.run("files wait");
 	assert!(!folder.doomed.exists());
 	assert!(folder.kept.exists());
+}
+
+/// ⇧⌘N makes a folder while a row of Files has the focus, though it starts a
+/// session elsewhere. PCs start one with a key Files has no use for.
+#[test]
+fn new_folder_keeps_the_new_sessions_key_in_files() {
+	let mut folder = Folder::open("files-new-folder-key");
+	let sessions = folder.session.app().session.spaces.len();
+	let pc = cfg!(any(windows, target_os = "linux"));
+	folder.press(if pc { "ctrl+shift+F9" } else { "cmd+shift+n" });
+	let started = folder.session.app().session.spaces.len() - sessions;
+	assert_eq!(started, usize::from(pc));
 }
 
 #[test]

@@ -1061,7 +1061,8 @@ pub(super) fn locale_changed(app: &mut Tern) {
 		if app.ui.contains(tab) {
 			let label = s.localized_label();
 			app.ui.set_text(words, &label);
-			app.ui.set_attr(tab, "title", format!("{label}  {}", super::keymap::chord_label("tab")));
+			app.ui
+				.set_attr(tab, "title", format!("{label}  {}", super::keymap::chord_label("tab")));
 		}
 	}
 	set_hint(app, scope);

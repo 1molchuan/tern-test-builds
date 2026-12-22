@@ -91,7 +91,7 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 				&stencil_i18n::tr!(
 					"files_carly.file_actions.save_as_to_make_it_one_s",
 					shortcut = crate::view::keymap::shown_label(&crate::view::keymap::Action::Run(
-						Command::SaveAs
+						crate::view::commands::Command::SaveAs
 					))
 				),
 			);

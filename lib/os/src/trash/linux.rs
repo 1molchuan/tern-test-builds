@@ -149,11 +149,13 @@ fn store(from: &Path, name: &OsStr, place: &Place, volume: Volume) -> Result<Pat
 			done => return done.map(|()| to),
 		}
 	}
-	Err(io::Error::other(stencil_i18n::tr!(
-		"trash.name_exhausted",
-		path = files.display().to_string(),
-	))
-	.into())
+	Err(
+		io::Error::other(stencil_i18n::tr!(
+			"trash.name_exhausted",
+			path = files.display().to_string(),
+		))
+		.into(),
+	)
 }
 
 /// Whether `path` (absolute) has a usable trash: the home trash's mount or

@@ -961,10 +961,9 @@ fn paint(ui: &mut Document, d: &mut EditIndex) {
 		ui.set_attr(
 			p,
 			"title",
-			why.unwrap_or_else(|| tr!(
-				"sqlite.dialogs_edit_index.run_it",
-				shortcut = stencil_kit::primary_chord("Enter")
-			)),
+			why.unwrap_or_else(|| {
+				tr!("sqlite.dialogs_edit_index.run_it", shortcut = stencil_kit::primary_chord("Enter"))
+			}),
 		);
 	}
 }

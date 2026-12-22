@@ -528,14 +528,11 @@ fn node_menu(app: &mut Tern, id: u64, node: u32, x: f32, y: f32) {
 		0 => {},
 		1 => {
 			let (icon, text, keys, to) = zooms.remove(0);
-			items.push(
-				MenuItem::new(text)
-					.lead(icon)
-					.keys(&keys)
-					.on_click(move |doc: &mut Document| {
-						crate::view::defer(doc, move |app| zoom(app, id, to));
-					}),
-			);
+			items.push(MenuItem::new(text).lead(icon).keys(&keys).on_click(
+				move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| zoom(app, id, to));
+				},
+			));
 		},
 		_ => {
 			let buttons = zooms

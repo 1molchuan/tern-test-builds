@@ -3250,8 +3250,7 @@ mod tests {
 		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
 			let chord = |spelled: &str| keybind_keys(keyboard, spelled).expect(spelled);
 			for p in KeymapPreset::ALL {
-				let (map, _) =
-					Keymap::on(keyboard, &preset(p, DEFAULT_PREFIX), &PluginKeys::default());
+				let (map, _) = Keymap::on(keyboard, &preset(p, DEFAULT_PREFIX), &PluginKeys::default());
 				assert_eq!(
 					map.get(&chord("ctrl+shift+f9")),
 					[Action::Run(Command::NewSession)],

@@ -497,8 +497,7 @@ fn swallows_exactly_the_chords_without_a_command() {
 				let mode = h.vim.mode();
 				let out = h.key(stroke);
 				let cancels = stroke.is_cancel();
-				let ran =
-					cancels || out.sels.is_some() || out.action.is_some() || h.vim.mode() != mode;
+				let ran = cancels || out.sels.is_some() || out.action.is_some() || h.vim.mode() != mode;
 				assert_eq!(swallows, !ran, "{start} then {stroke}");
 			}
 		}

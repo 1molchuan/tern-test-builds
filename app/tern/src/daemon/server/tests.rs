@@ -1907,10 +1907,7 @@ fn a_viewed_mirror_keeps_a_closed_windows_programs_and_the_window_hears_who_view
 		version,
 		identity: who.map(|name| {
 			let key = format!("SHA256:k {name}");
-			Identity::chain(
-				Vec::new(),
-				Hop::new(&key, Method::SshKey, "100.64.0.2", "server", "me"),
-			)
+			Identity::chain(Vec::new(), Hop::new(&key, Method::SshKey, "100.64.0.2", "server", "me"))
 		}),
 		kind: ClientKind::Window,
 		window: String::new(),
@@ -1977,10 +1974,9 @@ fn a_mirror_of_a_forgotten_first_window_edits_on() {
 		every: false,
 	};
 	fed_pane(&mut daemon, 8, "2");
-	for (id, key, structure) in [
-		(1, "", r#"{"panes":[],"spaces":[1]}"#),
-		(2, "2", r#"{"panes":[{"id":8}],"spaces":[1]}"#),
-	] {
+	for (id, key, structure) in
+		[(1, "", r#"{"panes":[],"spaces":[1]}"#), (2, "2", r#"{"panes":[{"id":8}],"spaces":[1]}"#)]
+	{
 		let _window = join(&mut daemon, id);
 		daemon.note(Note::Request(id, hello(None, key, false)));
 		daemon.note(Note::Request(id, Request::Layout(structure.to_owned())));

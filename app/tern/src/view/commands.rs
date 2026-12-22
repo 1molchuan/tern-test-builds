@@ -3190,8 +3190,7 @@ fn jump_reply(app: &mut Tern) {
 /// Whether the focused pane shows a command block with `part` to copy
 /// ([`stencil_termview::Grid::has_command`]).
 fn has_command(app: &Tern, part: CommandPart) -> bool {
-	app
-		.session
+	app.session
 		.focus_id()
 		.and_then(|id| app.stage.grid(&app.ui, id))
 		.is_some_and(|grid| grid.has_command(part))
@@ -3216,7 +3215,8 @@ fn copy_command(app: &mut Tern, part: CommandPart) {
 	}
 }
 
-/// Folds or unfolds the command output at the focused pane's view ([`stencil_termview::Grid::toggle_fold`]).
+/// Folds or unfolds the command output at the focused pane's view
+/// ([`stencil_termview::Grid::toggle_fold`]).
 fn fold_output(app: &mut Tern) {
 	let Some(id) = app.session.focus_id() else {
 		return;

@@ -71,16 +71,13 @@ impl Report {
 	/// Ages the report while no newer one comes: once it is `after` old its
 	/// providers are held ([`Provider::held`]), and past [`HOLD`] they leave.
 	pub fn lapse(&mut self, now: Timestamp, after: jiff::SignedDuration) {
-		let read = self
-			.generated
-			.filter(|at| now.duration_since(*at) >= after);
+		let read = self.generated.filter(|at| now.duration_since(*at) >= after);
 		for provider in &mut self.providers {
 			provider.held = provider.held.or(read);
 		}
-		self.providers.retain(|p| {
-			p.held
-				.is_none_or(|read| now.duration_since(read) <= HOLD)
-		});
+		self
+			.providers
+			.retain(|p| p.held.is_none_or(|read| now.duration_since(read) <= HOLD));
 	}
 }
 
@@ -291,12 +288,7 @@ impl Pace {
 
 	/// The pace of a window lasting `duration_ms` until `resets`, its share
 	/// `used` spent at `measured`.
-	pub fn new(
-		used: f64,
-		duration_ms: u64,
-		resets: Timestamp,
-		measured: Timestamp,
-	) -> Option<Self> {
+	pub fn new(used: f64, duration_ms: u64, resets: Timestamp, measured: Timestamp) -> Option<Self> {
 		if used <= 0.0 || duration_ms >= Self::MONTH_MS {
 			return None;
 		}

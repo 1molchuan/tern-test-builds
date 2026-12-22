@@ -677,7 +677,9 @@ fn keydown(doc: &mut Document, ev: &mut Event) {
 				Some(Key::Enter) => picker.held,
 				_ => return,
 			};
-		doc.state_mut::<Listing>(input).expect("mounted picker").held = hold;
+		doc.state_mut::<Listing>(input)
+			.expect("mounted picker")
+			.held = hold;
 		if hold {
 			ev.prevent();
 			ev.stop();

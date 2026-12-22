@@ -227,16 +227,6 @@ use stencil_ui::{
 	text, ui,
 };
 
-use self::{
-	compose::Composition,
-	keys::{Press, page_scrollback, press, send_key, term_mods},
-	look::{cell_text, in_word},
-	paint::{Face, Frame, Row, Source},
-	pointer::{pointerdown, pointermove, pointerup},
-	segments::{Layout, Pos, Span},
-	track::{bar_move, bar_up},
-	wheel::wheel,
-};
 pub use self::{
 	commands::CommandPart,
 	copy::{CopyOutcome, PagedCopy},
@@ -247,6 +237,16 @@ pub use self::{
 	surfaces::Cover,
 	track::bar_down,
 	typing::{keydown, release_held, release_ready},
+};
+use self::{
+	compose::Composition,
+	keys::{Press, page_scrollback, press, send_key, term_mods},
+	look::{cell_text, in_word},
+	paint::{Face, Frame, Row, Source},
+	pointer::{pointerdown, pointermove, pointerup},
+	segments::{Layout, Pos, Span},
+	track::{bar_move, bar_up},
+	wheel::wheel,
 };
 
 /// The grid stylesheet: palette tokens for both themes, rows, runs, cursor,

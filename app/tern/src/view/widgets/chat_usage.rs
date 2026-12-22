@@ -233,11 +233,8 @@ mod tests {
 			let p = provider(Snapshot::deserialize(&omp).unwrap(), None, minutes(30)).unwrap();
 			let report =
 				Report { providers: vec![p], generated: Some(minutes(30)), ..Report::default() };
-			let mut f = Feeds {
-				usage: Some(report),
-				failed: Some("timed out".into()),
-				..Feeds::default()
-			};
+			let mut f =
+				Feeds { usage: Some(report), failed: Some("timed out".into()), ..Feeds::default() };
 			f.observe_chats([(1, None, Some(&chat))].into_iter(), minutes(45));
 			f.observe_chats(std::iter::empty(), minutes(50));
 			assert_eq!(f.provider("anthropic").unwrap().0.peak(), 0.41);

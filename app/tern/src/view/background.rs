@@ -404,7 +404,9 @@ mod tests {
 		let themes = crate::themes::Themes::builtin();
 		let opacity = f32::from(BackgroundSettings::default().opacity) / 100.0;
 		for (dark, picture) in [(true, 255.0), (false, 0.0)] {
-			let theme = themes.get(themes.chosen(dark, None)).expect("default theme");
+			let theme = themes
+				.get(themes.chosen(dark, None))
+				.expect("default theme");
 			let v = theme.variant;
 			let behind = stencil_color::Rgb8(
 				v.background

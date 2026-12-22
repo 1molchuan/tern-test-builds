@@ -356,8 +356,7 @@ fn grip_down(app: &mut Tern, x: f32, current: NodeId) {
 	let Some((_, w)) = app.insp_dock.shown else {
 		return;
 	};
-	app.insp_dock.drag =
-		Some(Grip { x0: x, w0: w, prev: app.session.settings.inspector_width });
+	app.insp_dock.drag = Some(Grip { x0: x, w0: w, prev: app.session.settings.inspector_width });
 	app.ui.set_pointer_capture(current);
 	app.ui.add_class(current, "dragging");
 	let html = app.ui.root();
@@ -396,7 +395,14 @@ fn grip_up(app: &mut Tern, current: NodeId, cancel: bool) {
 	app.ui.remove_class(html, "tn-insp-drag");
 	let reached = app.insp_dock.shown.map_or(grip.w0, |(_, w)| w);
 	app.session.settings.inspector_width = grip.prev;
-	set_width(app, if cancel { grip.prev } else { grip.keeps(reached) });
+	set_width(
+		app,
+		if cancel {
+			grip.prev
+		} else {
+			grip.keeps(reached)
+		},
+	);
 }
 
 #[cfg(test)]

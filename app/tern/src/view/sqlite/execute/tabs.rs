@@ -2141,8 +2141,7 @@ mod tests {
 			.set_phase(Phase::Open);
 
 		let held = Held { ctrl: true, ..Held::default() };
-		let press =
-			KeyPress::new(Key::Tab, held.modifiers(app.session.settings.keyboard().keymap()));
+		let press = KeyPress::new(Key::Tab, held.modifiers(app.session.settings.keyboard().keymap()));
 		let next_sql_tab = Action::Sqlite(SqliteChord::Execute(Chord::NextTab));
 		assert_eq!(keys::resolve(&app, &press), Some(Resolved::Run(next_sql_tab)));
 

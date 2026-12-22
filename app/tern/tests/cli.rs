@@ -1211,8 +1211,7 @@ fn agents_wait_returns_an_open_question_but_not_one_just_answered() {
 
 	// The window shows the agent waiting all along.
 	let wait = |timeout: &str| {
-		let args =
-			["agents", "wait", &block, "--until", "idle,waiting_input", "--timeout", timeout];
+		let args = ["agents", "wait", &block, "--until", "idle,waiting_input", "--timeout", timeout];
 		tern_answered(&d.socket, &[&window], &args, |_, _| {
 			Some(agent_answer(agent_row(agent, "waiting_input", None), false, None))
 		})

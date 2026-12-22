@@ -2735,8 +2735,8 @@ exit
 		}
 	}
 
-	/// The pager each git command in [`run_git_aliases`]'s `output` was given, in
-	/// order.
+	/// The pager each git command in [`run_git_aliases`]'s `output` was given,
+	/// in order.
 	fn alias_pagers(output: &str) -> Vec<&str> {
 		output
 			.split("PAGER=[")
@@ -2778,7 +2778,8 @@ exit
 		// off; `--oneline` overrides `format.pretty`.
 		let aliases = "\tl = log\n\tlo = log --oneline\n\tbr = branch\n\tdw = diff -w\n\tdi = diff \
 		               --no-ext-diff\n\tsl = stash list\n";
-		let config = "[format]\n\tpretty = %h %s\n[column]\n\tui = auto\n[diff]\n\texternal = difft\n";
+		let config =
+			"[format]\n\tpretty = %h %s\n[column]\n\tui = auto\n[diff]\n\texternal = difft\n";
 		let input = "git l\ngit lo\ngit br\ngit dw\ngit di\ngit sl\nexit\n";
 		let rc = "TERN_LENSES_OFF='git.blame git.stash'\n";
 		for shell in ["/bin/zsh", "/bin/bash"] {

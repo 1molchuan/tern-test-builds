@@ -440,7 +440,8 @@ mod tests {
 			for cut in 0..=stream.len() {
 				let mut parser = Parser::new();
 				let mut items = parser.feed(&stream[..cut]);
-				// The parts of an opener or a key are keys of their own after a flush.
+				// The parts of an opener or a key are keys of their own after a
+				// flush.
 				if cut >= 7 && cut <= stream.len() - key.len() {
 					assert_eq!(parser.flush(), []);
 				}

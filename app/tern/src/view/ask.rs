@@ -1190,7 +1190,11 @@ mod tests {
 		});
 		app.session.set_wake(Wake::Noop);
 		let pane = app.session.focus_id().expect("a pane");
-		app.session.pane_mut(pane).expect("the pane").commands.running =
+		app.session
+			.pane_mut(pane)
+			.expect("the pane")
+			.commands
+			.running =
 			Some(Running { line: String::from("sleep 300"), started: web_time::Instant::now() });
 		let mut beside = sleeping(ConfirmClose::Never);
 		for window in [&mut app, &mut beside] {

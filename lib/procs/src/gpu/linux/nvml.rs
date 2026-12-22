@@ -45,7 +45,10 @@ impl Nvml {
 	pub(super) fn new(driver: &Path, params: &str) -> Self {
 		// Coarse-grained power control: a card stays powered for as long as any
 		// process has it open, as NVML would until it shuts down.
-		if params.lines().any(|line| line == "DynamicPowerManagement: 1") {
+		if params
+			.lines()
+			.any(|line| line == "DynamicPowerManagement: 1")
+		{
 			return Self { cards: Vec::new(), api: OnceCell::new() };
 		}
 		let cards = fs::read_dir(driver)

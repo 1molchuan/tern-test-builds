@@ -82,7 +82,11 @@ fn acts(bytes: &[u8]) -> bool {
 			.windows(EV.len())
 			.enumerate()
 			.filter(|(_, key)| *key == EV)
-			.any(|(at, _)| ANSWERS.iter().any(|name| bytes[at + EV.len()..].starts_with(name)))
+			.any(|(at, _)| {
+				ANSWERS
+					.iter()
+					.any(|name| bytes[at + EV.len()..].starts_with(name))
+			})
 }
 
 /// What a pane's program asks of its user.
@@ -292,12 +296,9 @@ impl Attention {
 				.into_iter()
 				.flat_map(|chat| chat.doc().blocking_overlays())
 		};
-		let asks_anew = prompt.as_ref().is_some_and(|new| {
-			self
-				.prompt
-				.as_ref()
-				.is_none_or(|old| !new.asks_same(old))
-		});
+		let asks_anew = prompt
+			.as_ref()
+			.is_some_and(|new| self.prompt.as_ref().is_none_or(|old| !new.asks_same(old)));
 		if asks_anew || overlays().any(|id| !self.overlays.contains(id)) {
 			self.acted = None;
 		}

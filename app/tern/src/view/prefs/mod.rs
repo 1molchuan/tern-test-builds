@@ -315,23 +315,19 @@ impl kit::Page for Page {
 			Self::Notebooks => {
 				stencil_i18n::tr!("prefs.pages.notebooks_lead")
 			},
-			Self::Carly => {
-				stencil_i18n::tr!(
-					"prefs.pages.carly_lead",
-					key = crate::view::keymap::chord_label("cmd")
-				)
-				.into()
-			},
+			Self::Carly => stencil_i18n::tr!(
+				"prefs.pages.carly_lead",
+				key = crate::view::keymap::chord_label("cmd")
+			)
+			.into(),
 			Self::Keyboard if MOBILE => {
 				stencil_i18n::tr!("prefs.pages.keyboard_mobile_lead")
 			},
-			Self::Keyboard => {
-				stencil_i18n::tr!(
-					"prefs.pages.keyboard_lead",
-					key = crate::view::keymap::chord_label("cmd")
-				)
-				.into()
-			},
+			Self::Keyboard => stencil_i18n::tr!(
+				"prefs.pages.keyboard_lead",
+				key = crate::view::keymap::chord_label("cmd")
+			)
+			.into(),
 			Self::Git => {
 				stencil_i18n::tr!("prefs.pages.git_lead")
 			},

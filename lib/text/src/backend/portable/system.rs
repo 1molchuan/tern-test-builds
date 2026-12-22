@@ -141,7 +141,7 @@ fn canonical(face: &FaceInfo) -> Option<&str> {
 fn localized_names(font: &FontRef) -> Vec<(String, String)> {
 	/// Windows' language id for Hong Kong, which skrifa tags `zh-Hant`: a
 	/// Taiwanese name must win over it in Traditional Chinese.
-	const HONG_KONG: u16 = 0x0C04;
+	const HONG_KONG: u16 = 0x0c04;
 	let Ok(table) = font.name() else {
 		return Vec::new();
 	};
@@ -928,11 +928,11 @@ mod tests {
 			(0x0407, "de"),
 			(0x0408, "el"),
 			(0x0409, "Canonical"),
-			(0x040A, "es"),
-			(0x040B, "fi"),
-			(0x040C, "fr"),
-			(0x040D, "he"),
-			(0x040E, "hu"),
+			(0x040a, "es"),
+			(0x040b, "fi"),
+			(0x040c, "fr"),
+			(0x040d, "he"),
+			(0x040e, "hu"),
 			(0x0410, "it"),
 			(0x0411, "ja"),
 			(0x0412, "ko"),
@@ -942,29 +942,29 @@ mod tests {
 			(0x0416, "pt-BR"),
 			(0x0418, "ro"),
 			(0x0419, "ru"),
-			(0x041A, "hr"),
-			(0x041B, "sk"),
-			(0x041D, "sv"),
-			(0x041E, "th"),
-			(0x041F, "tr"),
+			(0x041a, "hr"),
+			(0x041b, "sk"),
+			(0x041d, "sv"),
+			(0x041e, "th"),
+			(0x041f, "tr"),
 			(0x0420, "ur"),
 			(0x0421, "id"),
 			(0x0422, "uk"),
 			(0x0425, "et"),
 			(0x0427, "lt"),
 			(0x0429, "fa"),
-			(0x042A, "vi"),
+			(0x042a, "vi"),
 			(0x0439, "hi"),
-			(0x043E, "ms"),
-			(0x043F, "kk"),
-			(0x045B, "si"),
+			(0x043e, "ms"),
+			(0x043f, "kk"),
+			(0x045b, "si"),
 			(0x0464, "fil"),
 			(0x0804, "zh-Hans"),
 			(0x0816, "pt-PT"),
-			(0x081A, "Serbian in Latin"),
+			(0x081a, "Serbian in Latin"),
 			(0x0845, "bn"),
-			(0x0C04, "Hong Kong"),
-			(0x0C1A, "sr"),
+			(0x0c04, "Hong Kong"),
+			(0x0c1a, "sr"),
 		];
 		let data = named_font("Canonical", NAMES);
 		let names = localized_names(&FontRef::new(&data).unwrap());

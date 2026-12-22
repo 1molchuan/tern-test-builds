@@ -128,11 +128,8 @@ fn a_shut_history_stays_reachable_where_it_may_hold_a_match() {
 	data.done.as_mut().unwrap().entries.clear();
 	let count = data.done.as_ref().unwrap().count;
 	let row = |filter: Filter, query: &str| {
-		let history = list::history(&data, &Options {
-			filter,
-			query: query.into(),
-			..Options::default()
-		});
+		let history =
+			list::history(&data, &Options { filter, query: query.into(), ..Options::default() });
 		history.group.map(|_| history.count)
 	};
 	assert_eq!(row(Filter::All, ""), Some(count));
@@ -144,7 +141,8 @@ fn a_shut_history_stays_reachable_where_it_may_hold_a_match() {
 
 /// An app whose focused pane shows a recorded omp chat with agents.
 fn chat(dir: &Path, agent_inspector: bool) -> (Tern, u64) {
-	let settings = Settings { shell: String::from("/bin/sh"), agent_inspector, ..Settings::default() };
+	let settings =
+		Settings { shell: String::from("/bin/sh"), agent_inspector, ..Settings::default() };
 	let mut app = Tern::new(Session::new(settings, dir.to_owned(), true));
 	app.session.set_wake(stencil_thread::Wake::Noop);
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
@@ -174,8 +172,13 @@ fn a_chat_shows_nothing_of_the_inspector_while_its_setting_is_off() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, pane) = chat(dir.path(), false);
 	assert!(available(&app, pane), "the chat has agents to inspect");
-	let offered =
-		|app: &Tern| !app.ui.query_all(".tn-insp-t.offered, .tn-inspector.on").unwrap().is_empty();
+	let offered = |app: &Tern| {
+		!app
+			.ui
+			.query_all(".tn-insp-t.offered, .tn-inspector.on")
+			.unwrap()
+			.is_empty()
+	};
 	assert!(!offered(&app));
 	crate::view::inspector_dock::toggle(&mut app);
 	assert!(offered(&app));

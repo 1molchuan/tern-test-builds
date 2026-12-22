@@ -437,7 +437,11 @@ pub(super) fn enter(app: &mut Tern, id: u64) {
 	let Some(b) = surface(app, id).map(|d| &d.body) else {
 		return;
 	};
-	let Some(cursor) = b.cursor.as_ref().filter(|c| Some(&c.owner) == owner.as_ref()) else {
+	let Some(cursor) = b
+		.cursor
+		.as_ref()
+		.filter(|c| Some(&c.owner) == owner.as_ref())
+	else {
 		return;
 	};
 	if let Some(&Vis::Note { note, .. }) = b.rows.layout.vis.get(cursor.vis) {

@@ -925,14 +925,8 @@ mod tests {
 			(toned(&doc, ".wgc-usage-cr"), flames)
 		};
 		let reset = quiet_pace("6h");
-		let row = vec![
-			warned("1h"),
-			reset.clone(),
-			reset.clone(),
-			reset.clone(),
-			reset,
-			warned("4h"),
-		];
+		let row =
+			vec![warned("1h"), reset.clone(), reset.clone(), reset.clone(), reset, warned("4h")];
 		assert_eq!(cells(0), (row, 2));
 		// Past the time it was to run out, the reset is back, still toned.
 		let (row, flames) = cells(61);
