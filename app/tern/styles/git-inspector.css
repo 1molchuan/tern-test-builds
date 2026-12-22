@@ -367,7 +367,7 @@
 			margin-left: 2px;
 		}
 	}
-	/* the Files pane's Changes tab while the title bar over the pane names the view (view/files/band.rs): no ± */
+	/* The Files pane's view switcher already shows the Changes glyph. */
 	.ft.tabs :scope .ki-eyebrow > .ico {
 		display: none;
 	}
