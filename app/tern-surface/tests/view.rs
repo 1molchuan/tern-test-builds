@@ -16661,19 +16661,107 @@ fn a_runs_head_times_it_by_its_stamps_and_sums_the_lines_its_tools_changed() {
 	assert!(label.ends_with("0.3s"), "{label}");
 }
 
+/// A finished edit of `path`, its recorded patch `text`.
+fn recorded_edit(id: &str, path: &str, text: &str) -> Value {
+	json!({"id": id, "k": "tool", "p": {"name": "edit", "title": "Edit",
+		"status": "done", "targetKind": "path", "target": path, "meta": ["+1 −1"]},
+		"c": [{"id": format!("{id}.patch"), "k": "diff", "p": {"path": path, "text": text}}]})
+}
+
+/// A patch adding `lines` lines that read `word`.
+fn added(word: &str, lines: usize) -> String {
+	format!("@@ -0,0 +1,{lines} @@\n{}", format!("+{word}\n").repeat(lines))
+}
+
+/// Fits the open review until its scroll, rows and drawer rest.
+fn settle_review(pane: &mut Pane) {
+	for _ in 0..3 {
+		wait(pane, 400.0);
+		for _ in 0..8 {
+			if !pane.fit() && !pane.view.window_pending(&pane.app.ui) {
+				break;
+			}
+		}
+	}
+}
+
+/// A pane `width` px wide reviewing one run of `edits`.
+fn review(width: f32, edits: &[Value]) -> Pane {
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(width, 800.0, 1.0);
+	pane.work = true;
+	let mut nodes = vec![json!({"id": "q", "k": "md", "p": {"text": "Change"}})];
+	nodes.extend_from_slice(edits);
+	pane.main(&nodes);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	pane.click(with_class(&pane, "sf-work-counter")[0]);
+	settle_review(&mut pane);
+	pane
+}
+
+/// The review's files in the order they stack, `false` for a folded one.
+fn review_files(pane: &Pane) -> Vec<(String, bool)> {
+	with_class(pane, "sf-wr-part")
+		.into_iter()
+		.map(|part| {
+			(attr(pane, part, "aria-label").expect("named"), !pane.app.ui.has_class(part, "shut"))
+		})
+		.collect()
+}
+
+/// The review's current file, which its list must show as current too.
+fn review_current(pane: &Pane) -> String {
+	let on: Vec<_> = with_class(pane, "sf-wr-part")
+		.into_iter()
+		.filter(|&part| pane.app.ui.has_class(part, "on"))
+		.map(|part| attr(pane, part, "aria-label").expect("named"))
+		.collect();
+	let listed: Vec<_> = with_class(pane, "sf-wr-file")
+		.into_iter()
+		.filter(|&row| pane.app.ui.has_class(row, "on"))
+		.map(|row| attr(pane, row, "title").expect("titled"))
+		.collect();
+	assert_eq!(on.len(), 1);
+	assert_eq!(on, listed, "the list follows the diff");
+	on.into_iter().next().expect("one")
+}
+
+/// How far (px) the header of file `path` sits below the top of the diff.
+fn header_offset(pane: &mut Pane, path: &str) -> f32 {
+	let part = with_class(pane, "sf-wr-part")
+		.into_iter()
+		.find(|&part| attr(pane, part, "aria-label").as_deref() == Some(path))
+		.expect("stacked");
+	let header = pane.child(part, "sf-wr-fh");
+	let viewport = with_class(pane, "sf-wr-viewport")[0];
+	pane.app.ui.rect(header).raw().y - pane.app.ui.rect(viewport).raw().y
+}
+
+/// Whether the review's file list shows whole inside its card.
+fn review_list_shown(pane: &mut Pane) -> bool {
+	let (card, side) = (with_class(pane, "sf-wr-card")[0], with_class(pane, "sf-wr-side")[0]);
+	let (card, side) = (pane.app.ui.rect(card).raw(), pane.app.ui.rect(side).raw());
+	side.x + side.w <= card.x + card.w + 0.5
+}
+
+/// The row of file `path` in the review's list.
+fn review_row(pane: &Pane, path: &str) -> NodeId {
+	with_class(pane, "sf-wr-file")
+		.into_iter()
+		.find(|&row| attr(pane, row, "title").as_deref() == Some(path))
+		.expect("listed")
+}
+
 #[test]
 fn work_counter_previews_its_run_and_reviews_a_frozen_copy_without_unfolding() {
 	use stencil_ui::Key;
 
 	let mut pane = Pane::new();
-	// Wide enough for the review to dock its file list beside the diff.
 	pane.app.ui.set_viewport(1280.0, 800.0, 1.0);
 	pane.work = true;
 	let edit = |id: &str, path: &str, after: &str| {
-		json!({"id": id, "k": "tool", "p": {"name": "edit", "title": "Edit",
-			"status": "done", "targetKind": "path", "target": path, "meta": ["+1 −1"]},
-			"c": [{"id": format!("{id}.patch"), "k": "diff", "p": {"path": path,
-				"text": format!("@@ -1 +1 @@\n-before\n+{after}")}}]})
+		recorded_edit(id, path, &format!("@@ -1 +1 @@\n-before\n+{after}"))
 	};
 	pane.main(&[
 		edit("old", "unrelated.rs", "earlier turn"),
@@ -16713,195 +16801,264 @@ fn work_counter_previews_its_run_and_reviews_a_frozen_copy_without_unfolding() {
 		("b.rs".into(), "+1".into(), "−1".into())
 	]);
 
-	// File and diff rows materialize from the scroll windows of the laid-out
-	// dialog.
-	let draw_review = |pane: &mut Pane| {
-		pane.sync();
-		for _ in 0..4 {
-			if !pane.view.window_pending(&pane.app.ui) {
-				break;
-			}
-			pane.fit();
-		}
-	};
-
 	pane.click(counter);
-	draw_review(&mut pane);
+	settle_review(&mut pane);
 	assert!(!pane.app.ui.has_class(heads[1], "open"));
 	assert!(with_class(&pane, "sf-work-preview").is_empty());
+	pane.click(with_class(&pane, "sf-wr-files")[0]);
+	settle_review(&mut pane);
 	let files = with_class(&pane, "sf-wr-file");
 	assert_eq!(files.len(), 2, "the previous turn is not in this review");
 	let folder = with_class(&pane, "sf-wr-folder")[0];
 	pane.click(folder);
-	draw_review(&mut pane);
+	settle_review(&mut pane);
 	assert!(with_class(&pane, "sf-wr-file").is_empty(), "collapsing src hides its file rows");
 	pane.click(with_class(&pane, "sf-wr-path-mode")[0]);
-	draw_review(&mut pane);
+	settle_review(&mut pane);
 	assert!(with_class(&pane, "sf-wr-folder").is_empty());
 	assert_eq!(
 		with_class(&pane, "sf-wr-file").len(),
 		2,
 		"flat mode keeps both files reachable despite the collapsed branch"
 	);
-	let file = |pane: &Pane, path: &str| {
-		with_class(pane, "sf-wr-file")
-			.into_iter()
-			.find(|&el| attr(pane, el, "title").as_deref() == Some(path))
-			.expect("file visible")
-	};
-	pane.click(file(&pane, "src/a.rs"));
-	pane.key(Key::Char('v'));
-	draw_review(&mut pane);
-	assert!(
+	pane.key(Key::Escape);
+	settle_review(&mut pane);
+	let shown = |pane: &Pane| {
 		pane
 			.app
 			.ui
-			.text_content(with_class(&pane, "gr-read")[0])
-			.starts_with("1 of 2")
+			.text_content(with_class(pane, "sf-wr-viewport")[0])
+	};
+	let text = shown(&pane);
+	assert!(
+		text.contains("first edit") && text.contains("second edit"),
+		"every file's diff is in the one scroll: {text}"
 	);
-	let selected_diff = |pane: &Pane| pane.app.ui.text_content(with_class(pane, "sf-wr-diff")[0]);
-	assert!(selected_diff(&pane).contains("first edit"));
 	let card = with_class(&pane, "sf-wr-card")[0];
 	let width = pane.app.ui.rect_now(card).raw().w;
 	let zoom = with_class(&pane, "sf-wr-zoom")[0];
 	pane.app.ui.focus(zoom);
 	pane.key(Key::Enter);
-	draw_review(&mut pane);
+	settle_review(&mut pane);
 	assert!(
 		pane.app.ui.rect_now(card).raw().w > width,
 		"Zoom expands the review without leaving it"
 	);
 	pane.key(Key::Space);
-	draw_review(&mut pane);
+	settle_review(&mut pane);
 	assert_eq!(pane.app.ui.rect_now(card).raw().w, width, "Space restores the review");
+	let position = |pane: &Pane| pane.app.ui.text_content(with_class(pane, "kd-hn")[0]);
 	let next = with_class(&pane, "sf-wr-next")[0];
+	assert_eq!(position(&pane), "1/3");
 	pane.click(next);
-	draw_review(&mut pane);
-	assert_eq!(pane.app.ui.text_content(with_class(&pane, "kd-hn")[0]), "2/2");
+	settle_review(&mut pane);
+	assert_eq!((position(&pane).as_str(), review_current(&pane).as_str()), ("2/3", "src/a.rs"));
+	pane.click(next);
+	settle_review(&mut pane);
+	assert_eq!(
+		(position(&pane).as_str(), review_current(&pane).as_str()),
+		("3/3", "src/b.rs"),
+		"changes step on into the next file"
+	);
+	let split = |pane: &Pane| {
+		with_class(pane, "sf-wr-diff")
+			.into_iter()
+			.map(|diff| pane.app.ui.has_class(diff, "split"))
+			.collect::<Vec<_>>()
+	};
 	pane.click(with_class(&pane, "kd-lay-s")[0]);
-	draw_review(&mut pane);
-	assert!(
-		pane
-			.app
-			.ui
-			.has_class(with_class(&pane, "sf-wr-diff")[0], "split")
-	);
+	settle_review(&mut pane);
+	assert_eq!(split(&pane), [true, true]);
 	pane.click(with_class(&pane, "kd-lay-u")[0]);
-	draw_review(&mut pane);
-	assert!(
-		!pane
-			.app
-			.ui
-			.has_class(with_class(&pane, "sf-wr-diff")[0], "split")
-	);
+	settle_review(&mut pane);
+	assert_eq!(split(&pane), [false, false]);
 	pane.frame(json!([["set", "b.patch", {"text": "@@ -1 +1 @@\n-before\n+later edit"}]]));
 	pane.sync();
-	pane.click(file(&pane, "src/b.rs"));
-	draw_review(&mut pane);
-	assert!(selected_diff(&pane).contains("second edit"), "even an unvisited file was frozen");
+	settle_review(&mut pane);
+	assert!(shown(&pane).contains("second edit"), "the review was frozen");
+	pane.app.ui.focus(with_class(&pane, "sf-wr-viewport")[0]);
 	pane.key(Key::Escape);
 	pane.sync();
 	assert!(with_class(&pane, "sf-work-review").is_empty());
 	assert_eq!(pane.app.ui.focused(), Some(counter));
 	pane.key(Key::Enter);
-	draw_review(&mut pane);
-	pane.click(file(&pane, "src/b.rs"));
-	draw_review(&mut pane);
-	assert!(selected_diff(&pane).contains("later edit"), "reopening takes a new snapshot");
-	pane.key(Key::Char('['));
-	draw_review(&mut pane);
-	assert!(selected_diff(&pane).contains("first edit"));
-	pane.key(Key::Char(']'));
-	draw_review(&mut pane);
-	assert!(selected_diff(&pane).contains("later edit"));
+	settle_review(&mut pane);
+	assert!(shown(&pane).contains("later edit"), "reopening takes a new snapshot");
 	pane.key(Key::Escape);
 	pane.sync();
 	pane.click(pane.child(heads[0], "sf-work-counter"));
-	draw_review(&mut pane);
-	assert!(selected_diff(&pane).contains("earlier turn"), "the completed run is still reviewable");
+	settle_review(&mut pane);
+	assert!(shown(&pane).contains("earlier turn"), "the completed run is still reviewable");
 }
 
 #[test]
-fn a_narrow_review_hides_its_file_list_until_pointed_at_or_docked() {
+fn a_reviews_file_list_waits_past_the_edge_until_asked_for() {
 	use stencil_ui::Key;
 
-	// 800px: narrower than a review docks its file list at.
-	let mut pane = Pane::new();
-	pane.work = true;
-	let edit = |id: &str, path: &str, after: &str| {
-		json!({"id": id, "k": "tool", "p": {"name": "edit", "title": "Edit",
-			"status": "done", "targetKind": "path", "target": path, "meta": ["+1 −1"]},
-			"c": [{"id": format!("{id}.patch"), "k": "diff", "p": {"path": path,
-				"text": format!("@@ -1 +1 @@\n-before\n+{after}")}}]})
-	};
-	pane.main(&[
-		json!({"id": "q", "k": "md", "p": {"text": "Change"}}),
-		edit("a", "src/a.rs", "first edit"),
-		edit("b", "src/b.rs", "second edit"),
+	// However wide, the list never takes room from the diff.
+	for width in [800.0, 1600.0] {
+		let mut pane = review(width, &[
+			recorded_edit("a", "src/a.rs", &added("alpha", 100)),
+			recorded_edit("b", "src/b.rs", &added("beta", 100)),
+		]);
+		let viewport = with_class(&pane, "sf-wr-viewport")[0];
+		let whole = pane.app.ui.rect(viewport).raw().w;
+		assert!(!review_list_shown(&mut pane), "the list waits past the card's edge");
+		assert_eq!(pane.app.ui.focused(), Some(viewport), "the diff takes the keyboard");
+
+		let lip = with_class(&pane, "sf-wr-lip")[0];
+		point_at_el(&mut pane, lip);
+		settle_review(&mut pane);
+		assert!(review_list_shown(&mut pane), "resting on the lip slides the list in");
+		let r = pane.app.ui.rect(viewport).raw();
+		pane.move_to(gfx::Vec2::new(r.x + 40.0, r.center().y));
+		settle_review(&mut pane);
+		assert!(!review_list_shown(&mut pane), "leaving it lets the list go");
+
+		pane.key(Key::Right);
+		settle_review(&mut pane);
+		assert!(review_list_shown(&mut pane), "the keyboard in the list shows it");
+		pane.key(Key::Escape);
+		settle_review(&mut pane);
+		assert!(
+			!with_class(&pane, "sf-work-review").is_empty(),
+			"Escape leaves the list, not the review"
+		);
+		assert_eq!(pane.app.ui.focused(), Some(viewport));
+		assert!(!review_list_shown(&mut pane));
+
+		let files = with_class(&pane, "sf-wr-files")[0];
+		pane.click(files);
+		settle_review(&mut pane);
+		assert!(review_list_shown(&mut pane), "Files opens the list, pointed at or not");
+		assert_eq!(pane.app.ui.rect(viewport).raw().w, whole, "over the diff, not beside it");
+		pane.click(review_row(&pane, "src/b.rs"));
+		settle_review(&mut pane);
+		assert_eq!(review_current(&pane), "src/b.rs");
+		assert_eq!(header_offset(&mut pane, "src/b.rs"), 0.0);
+		assert!(review_list_shown(&mut pane), "it stays under the pointer, to jump again");
+		pane.move_to(gfx::Vec2::new(r.x + 40.0, r.center().y));
+		settle_review(&mut pane);
+		assert!(!review_list_shown(&mut pane), "and goes once the pointer does");
+	}
+}
+
+#[test]
+fn a_reviews_files_stack_in_list_order_and_the_current_one_follows_the_scroll() {
+	use stencil_ui::Key;
+
+	let mut pane = review(1280.0, &[
+		recorded_edit("r", "README.md", &added("read", 3)),
+		recorded_edit("a", "src/a.rs", &added("alpha", 200)),
+		recorded_edit("n", "src/deep/n.rs", &added("nested", 200)),
+		recorded_edit("z", "src/z.rs", &added("zeta", 200)),
 	]);
-	pane.sync();
-	pane.pass(FOLDED_MS);
-	pane.click(with_class(&pane, "sf-work-counter")[0]);
-	wait(&mut pane, 0.0);
-	pane.fit();
-	wait(&mut pane, 0.0);
-	let card = with_class(&pane, "sf-wr-card")[0];
-	let side = with_class(&pane, "sf-wr-side")[0];
-	let lip = with_class(&pane, "sf-wr-lip")[0];
-	let viewport = with_class(&pane, "sf-wr-viewport")[0];
-	let shown = |pane: &mut Pane| {
-		let (card, side) = (pane.app.ui.rect(card).raw(), pane.app.ui.rect(side).raw());
-		side.x + side.w <= card.x + card.w + 0.5
-	};
-	assert!(!shown(&mut pane), "the list waits past the card's edge");
-	assert_eq!(pane.app.ui.focused(), Some(viewport), "the diff takes the keyboard");
-
-	point_at_el(&mut pane, lip);
-	wait(&mut pane, 500.0);
-	assert!(shown(&mut pane), "resting on the lip slides the list in");
-	let middle = pane.app.ui.rect(viewport).raw().center();
-	pane.move_to(middle);
-	wait(&mut pane, 0.0);
-	wait(&mut pane, 800.0);
-	assert!(!shown(&mut pane), "leaving it lets the list go");
-
-	pane.key(Key::Right);
-	wait(&mut pane, 0.0);
-	wait(&mut pane, 500.0);
-	assert!(shown(&mut pane), "the keyboard in the list shows it");
-	pane.key(Key::Escape);
-	wait(&mut pane, 0.0);
-	wait(&mut pane, 800.0);
-	assert!(
-		!with_class(&pane, "sf-work-review").is_empty(),
-		"Escape leaves the list, not the review"
-	);
-	assert_eq!(pane.app.ui.focused(), Some(viewport));
-	assert!(!shown(&mut pane));
-
-	pane.click(with_class(&pane, "sf-wr-files")[0]);
-	wait(&mut pane, 0.0);
-	pane.fit();
-	wait(&mut pane, 0.0);
-	let (diff, list) = (pane.app.ui.rect(viewport).raw(), pane.app.ui.rect(side).raw());
-	assert!(
-		shown(&mut pane) && diff.x + diff.w <= list.x + 0.5,
-		"Files docks the list beside the diff"
-	);
-	let second = with_class(&pane, "sf-wr-file")
+	let order = ["src/deep/n.rs", "src/a.rs", "src/z.rs", "README.md"];
+	assert_eq!(review_files(&pane), order.map(|path| (path.to_owned(), true)));
+	let listed: Vec<_> = with_class(&pane, "sf-wr-file")
 		.into_iter()
-		.find(|&row| attr(&pane, row, "title").as_deref() == Some("src/b.rs"))
-		.expect("listed");
-	pane.click(second);
-	wait(&mut pane, 0.0);
-	pane.fit();
+		.map(|row| attr(&pane, row, "title").expect("titled"))
+		.collect();
+	assert_eq!(listed, order, "the list and the diff agree");
+	assert!(
+		!pane
+			.app
+			.ui
+			.text_content(with_class(&pane, "sf-wr-viewport")[0])
+			.contains("zeta"),
+		"a file far below has no rows yet"
+	);
+
+	let viewport = with_class(&pane, "sf-wr-viewport")[0];
+	assert_eq!(review_current(&pane), order[0]);
+	for path in &order[1..3] {
+		pane.key(Key::Char(']'));
+		settle_review(&mut pane);
+		assert_eq!(review_current(&pane), *path);
+		assert_eq!(header_offset(&mut pane, path), 0.0, "{path} starts at the top");
+	}
+	// Its header stays while its own rows pass.
+	let y = pane.app.ui.node(viewport).scroll.y;
+	pane.app.ui.set_scroll(viewport, 0.0, y + 500.0);
+	settle_review(&mut pane);
+	assert_eq!(header_offset(&mut pane, order[2]), 0.0);
+	assert_eq!(review_current(&pane), order[2]);
+
+	// Three lines can't reach the top, and are current all the same...
+	pane.key(Key::Char(']'));
+	settle_review(&mut pane);
+	assert!(header_offset(&mut pane, order[3]) > 0.0);
+	assert_eq!(review_current(&pane), order[3]);
+	// ...until the user scrolls.
+	let y = pane.app.ui.node(viewport).scroll.y;
+	pane.app.ui.set_scroll(viewport, 0.0, y - 60.0);
+	settle_review(&mut pane);
+	assert_eq!(review_current(&pane), order[2]);
+	pane.key(Key::Home);
+	settle_review(&mut pane);
+	assert_eq!(review_current(&pane), order[0]);
+}
+
+#[test]
+fn a_reviewed_file_folds_to_its_header_and_the_next_unread_one_comes_up() {
+	use stencil_ui::Key;
+
+	let mut pane = review(1280.0, &[
+		recorded_edit("a", "a.rs", &added("alpha", 200)),
+		recorded_edit("b", "b.rs", &added("beta", 200)),
+		recorded_edit("c", "c.rs", &added("gamma", 200)),
+	]);
+	let open = |pane: &Pane| {
+		review_files(pane)
+			.into_iter()
+			.map(|(_, open)| open)
+			.collect::<Vec<_>>()
+	};
+	let viewport = with_class(&pane, "sf-wr-viewport")[0];
+	// Ticked from deep inside it, the file folds under its header, which stays.
+	pane.app.ui.set_scroll(viewport, 0.0, 1500.0);
+	settle_review(&mut pane);
+	pane.click(with_class(&pane, "sf-wr-fh")[0]);
+	settle_review(&mut pane);
+	assert_eq!(open(&pane), [false, true, true]);
+	assert_eq!(header_offset(&mut pane, "a.rs"), 0.0);
+	let height = pane.app.ui.rect(with_class(&pane, "sf-wr-fh")[0]).raw().h;
+	assert_eq!(header_offset(&mut pane, "b.rs"), height, "the next file is right under it");
+	pane.key(Key::Enter);
+	settle_review(&mut pane);
+	assert_eq!(open(&pane), [true, true, true], "Enter unfolds it again");
+
+	pane.key(Key::Char('v'));
+	settle_review(&mut pane);
+	assert_eq!(open(&pane), [false, true, true]);
+	assert_eq!(review_current(&pane), "b.rs");
+	assert_eq!(header_offset(&mut pane, "b.rs"), 0.0);
 	assert!(
 		pane
 			.app
 			.ui
-			.text_content(with_class(&pane, "sf-wr-diff")[0])
-			.contains("second edit")
+			.text_content(with_class(&pane, "gr-read")[0])
+			.starts_with("1 of 3")
 	);
+	// Changes in folded files are passed over.
+	pane.key(Key::Char(']'));
+	settle_review(&mut pane);
+	pane.key(Key::Char('v'));
+	settle_review(&mut pane);
+	assert_eq!(open(&pane), [false, true, false]);
+	pane.click(with_class(&pane, "sf-wr-prev")[0]);
+	settle_review(&mut pane);
+	assert_eq!(review_current(&pane), "b.rs");
+	assert!(attr(&pane, with_class(&pane, "sf-wr-prev")[0], "disabled").is_some());
+
+	// Picked from the list, a reviewed file opens to be read, still reviewed.
+	pane.click(with_class(&pane, "sf-wr-files")[0]);
+	settle_review(&mut pane);
+	pane.click(review_row(&pane, "a.rs"));
+	settle_review(&mut pane);
+	assert_eq!(open(&pane), [true, true, false]);
+	assert_eq!(review_current(&pane), "a.rs");
+	assert!(pane.app.ui.has_class(review_row(&pane, "a.rs"), "read"));
 }
 
 #[test]
@@ -19374,6 +19531,52 @@ fn a_list_reading_up_names_each_group_under_its_items() {
 	// The header just over the bottom edge names the files itself.
 	scroll_by_files(&mut pane, 10.0);
 	assert_eq!(stuck(&pane), None);
+}
+
+#[test]
+fn a_sheet_rising_from_the_composer_clears_the_dialog_over_it() {
+	let mut pane = Pane::new();
+	// A long chat seats the composer at the pane's bottom, so the sheet rises.
+	let chat: Vec<Value> = (0..60)
+		.map(|i| json!({"id": format!("m{i}"), "k": "text", "p": {"text": format!("line {i}")}}))
+		.collect();
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col", "c": chat}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "column", "k": "col", "c": [
+				{"id": "dialog", "k": "col", "p": {"role": "omp.dock.dialog"}, "c": [
+					{"id": "call", "k": "card", "p": {"role": "omp.app.live"}, "c": [
+						{"id": "phase", "k": "text", "p": {"text": "listening"}},
+					]},
+				]},
+				{"id": "composer", "k": "col", "p": {"role": "omp.editor", "folded": true}, "c": [
+					{"id": "ed", "k": "editor", "p": {"text": "", "cursor": 0}},
+				]},
+			]},
+		]}],
+		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+			{"id": "pk", "k": "picker", "p": {
+				"size": "md",
+				"anchor": "composer",
+				"items": [{"id": "a", "label": "Alpha"}, {"id": "b", "label": "Beta"}],
+				"selected": "a",
+			}},
+		]}],
+	]));
+	for _ in 0..3 {
+		pane.sync();
+		pane.now += 1000.0;
+		pane.app.ui.update(pane.now);
+	}
+	let rect = |id: NodeId| pane.app.ui.rect_now(id).raw();
+	let dialog = rect(pane.el("dialog").expect("the dialog"));
+	let composer = rect(pane.el("composer").expect("the composer"));
+	let sheet = rect(all(&pane, ".pk-sheet")[0]);
+	assert!(dialog.h > 0.0 && dialog.bottom() <= composer.y, "{dialog:?} over {composer:?}");
+	assert!(
+		sheet.h > 0.0 && (sheet.bottom() <= dialog.y || sheet.y >= composer.bottom()),
+		"sheet {sheet:?}, dialog {dialog:?}, composer {composer:?}"
+	);
 }
 
 #[test]

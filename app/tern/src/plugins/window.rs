@@ -38,11 +38,11 @@ use tern_plugins::{
 };
 
 use super::{
-	Command, Decision, EditorHover, Event, FilesButton, FilesInput, Formatters, LinkRequest,
-	OpenRequest, PaneInput, PluginKeys, Segment, StatusSource, TabInput, WidgetDecl, WinInput, cx,
-	ops::lua_id,
+	Command, Decision, EditorHover, Event, FilesInput, Formatters, GitInput, GitSpot, LinkRequest,
+	OpenRequest, PaneButton, PaneInput, PluginKeys, Segment, StatusSource, TabInput, WidgetDecl,
+	WinInput, cx, ops::lua_id,
 };
-use crate::{session::Toast, view::Tern};
+use crate::{reviews, session::Toast, view::Tern};
 
 pub mod carly;
 mod mounts;
@@ -160,8 +160,9 @@ struct Contributions {
 	keys:          Rc<PluginKeys>,
 	/// The plugins' palette rows (shared with [`with`]'s placeholder).
 	commands:      Rc<[Command]>,
-	/// The plugins' Files pane header buttons.
-	files:         Vec<FilesButton>,
+	/// The plugins' buttons and menu items on built-in panes (shared with
+	/// [`with`]'s placeholder).
+	buttons:       Rc<Buttons>,
 	/// Which chrome formatters exist.
 	formatters:    Formatters,
 	/// `tern.chrome.program_icon` choices, the first plugin's for a key
@@ -172,6 +173,15 @@ struct Contributions {
 	widgets:       Vec<WidgetDecl>,
 	/// A plugin listens to `editor_hover`: file editors track the pointer.
 	editor_hover:  bool,
+}
+
+/// The plugins' buttons and menu items on built-in panes, in plugin order.
+#[derive(Default, PartialEq, Eq)]
+struct Buttons {
+	/// The Files pane's header.
+	files: Vec<PaneButton>,
+	/// The git blocks', by [`GitSpot`].
+	git:   [Vec<PaneButton>; GitSpot::ALL.len()],
 }
 
 /// The chrome formatters' cached results, by input.
@@ -274,6 +284,8 @@ struct Handlers {
 	program_icons: Vec<(String, tern_icons::Icon)>,
 	/// `tern.files.button` buttons.
 	files:         Vec<ButtonDef>,
+	/// `tern.git` buttons and menu items, by [`GitSpot`].
+	git:           [Vec<ButtonDef>; GitSpot::ALL.len()],
 	/// `tern.on`: event name, handler.
 	events:        Vec<(String, Function)>,
 	/// Carly's documented exports.
@@ -336,11 +348,12 @@ struct WidgetViews {
 	panes: HashMap<PaneInput, HashMap<usize, Option<WidgetView>>>,
 }
 
-/// A `tern.files.button` button.
+/// A button or menu item on a built-in pane (`tern.files.button`,
+/// `tern.git`).
 struct ButtonDef {
 	/// Its id within the plugin.
 	id:    String,
-	/// Its tooltip.
+	/// Its tooltip or label.
 	title: String,
 	/// Its icon's name.
 	icon:  String,
@@ -371,8 +384,14 @@ impl Window {
 	}
 
 	/// The plugins' Files pane header buttons, in plugin order.
-	pub fn files_buttons(&self) -> &[FilesButton] {
-		&self.contrib.files
+	pub fn files_buttons(&self) -> &[PaneButton] {
+		&self.contrib.buttons.files
+	}
+
+	/// The plugins' buttons or menu items at `spot` of the git blocks, in
+	/// plugin order.
+	pub fn git_entries(&self, spot: GitSpot) -> &[PaneButton] {
+		&self.contrib.buttons.git[spot as usize]
 	}
 
 	/// Whether a plugin listens to `editor_hover` (file editors then report
@@ -620,6 +639,7 @@ impl Window {
 	fn rebuild(&mut self) {
 		self.contrib = Contributions::default();
 		let (mut keys, mut commands) = (PluginKeys::default(), Vec::new());
+		let mut buttons = Buttons::default();
 		for p in &self.registry.plugins {
 			let mut h = p.handlers.borrow_mut();
 			h.changed = false;
@@ -637,15 +657,16 @@ impl Window {
 				}
 				commands.push(command);
 			}
-			self
-				.contrib
-				.files
-				.extend(h.files.iter().map(|b| FilesButton {
-					plugin: p.vm.id().to_owned(),
-					id:     b.id.clone(),
-					title:  b.title.clone(),
-					icon:   b.icon.clone(),
-				}));
+			let button = |b: &ButtonDef| PaneButton {
+				plugin: id.to_owned(),
+				id:     b.id.clone(),
+				title:  b.title.clone(),
+				icon:   b.icon.clone(),
+			};
+			buttons.files.extend(h.files.iter().map(button));
+			for (all, own) in buttons.git.iter_mut().zip(&h.git) {
+				all.extend(own.iter().map(button));
+			}
 			self.contrib.editor_hover |= h.events.iter().any(|(e, _)| e == "editor_hover");
 			self.contrib.formatters.tab |= h.tab_title.is_some();
 			self.contrib.formatters.window |= h.window_title.is_some();
@@ -670,6 +691,7 @@ impl Window {
 		}
 		self.contrib.keys = Rc::new(keys);
 		self.contrib.commands = commands.into();
+		self.contrib.buttons = Rc::new(buttons);
 		self.registry.version += 1;
 		self.chrome.forget();
 	}
@@ -993,33 +1015,15 @@ fn install(
 	tern.set("chrome", chrome)?;
 
 	let files = lua.create_table()?;
-	let h = Rc::clone(handlers);
-	files.set(
-		"button",
-		lua.create_function(move |_, def: Table| {
-			let id: String = def.get("id")?;
-			if !valid_name(&id) {
-				return Err(mlua::Error::runtime(stencil_i18n::tr!(
-					"cli.plugins_window.tern_files_button_bad_id_letters_digits",
-					id = stencil_i18n::Arg::display(&id),
-				)));
-			}
-			let icon = def
-				.get::<Option<String>>("icon")?
-				.and_then(|i| tern_surface::icons::named(&i))
-				.map_or("puzzle", |i| i.name())
-				.to_owned();
-			let button = ButtonDef { title: def.get("title")?, icon, run: def.get("run")?, id };
-			let mut h = h.borrow_mut();
-			match h.files.iter_mut().find(|b| b.id == button.id) {
-				Some(old) => *old = button,
-				None => h.files.push(button),
-			}
-			h.changed = true;
-			Ok(())
-		})?,
-	)?;
+	files.set("button", button_fn(lua, handlers, "tern.files.button", |h| &mut h.files)?)?;
 	tern.set("files", files)?;
+
+	let git = lua.create_table()?;
+	for spot in GitSpot::ALL {
+		let api = format!("tern.git.{}", spot.name());
+		git.set(spot.name(), button_fn(lua, handlers, api, move |h| &mut h.git[spot as usize])?)?;
+	}
+	tern.set("git", git)?;
 
 	let h = Rc::clone(handlers);
 	tern.set(
@@ -1054,6 +1058,41 @@ fn install(
 		})?,
 	)?;
 	Ok(())
+}
+
+/// The function `api` (its name in errors), which adds a button to the
+/// handlers' `list` or replaces the one of its id.
+fn button_fn(
+	lua: &Lua,
+	handlers: &Rc<RefCell<Handlers>>,
+	api: impl Into<String>,
+	list: impl Fn(&mut Handlers) -> &mut Vec<ButtonDef> + 'static,
+) -> mlua::Result<Function> {
+	let (h, api) = (Rc::clone(handlers), api.into());
+	lua.create_function(move |_, def: Table| {
+		let id: String = def.get("id")?;
+		if !valid_name(&id) {
+			return Err(mlua::Error::runtime(stencil_i18n::tr!(
+				"cli.plugins_window.button_bad_id_letters_digits",
+				api = api.as_str(),
+				id = stencil_i18n::Arg::display(&id),
+			)));
+		}
+		let icon = def
+			.get::<Option<String>>("icon")?
+			.and_then(|i| tern_surface::icons::named(&i))
+			.map_or("puzzle", |i| i.name())
+			.to_owned();
+		let button = ButtonDef { title: def.get("title")?, icon, run: def.get("run")?, id };
+		let mut h = h.borrow_mut();
+		let buttons = list(&mut h);
+		match buttons.iter_mut().find(|b| b.id == button.id) {
+			Some(old) => *old = button,
+			None => buttons.push(button),
+		}
+		h.changed = true;
+		Ok(())
+	})
 }
 
 /// Whether `name` is a command id or sheet name: ASCII letters, digits,
@@ -1441,6 +1480,7 @@ fn with_inner<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut 
 	// them); running one waits for the call to return ([`run_action`]).
 	app.plugins.contrib.keys = Rc::clone(&window.contrib.keys);
 	app.plugins.contrib.commands = Rc::clone(&window.contrib.commands);
+	app.plugins.contrib.buttons = Rc::clone(&window.contrib.buttons);
 	let (version, toasts) = (app.session.version, app.session.out.toasts_queued());
 	let out = f(&mut window, app);
 	let inner = std::mem::replace(&mut app.plugins, window);
@@ -1521,11 +1561,13 @@ fn settle(app: &mut Tern) {
 	}
 	if changed {
 		let hover = app.plugins.contrib.editor_hover;
+		let buttons = Rc::clone(&app.plugins.contrib.buttons);
 		app.plugins.rebuild();
 		app.plugins.chrome.redraw = true;
 		crate::view::keys::apply(app);
-		// The file editors start or stop reporting the pointer.
-		if app.plugins.contrib.editor_hover != hover {
+		// The file editors start or stop reporting the pointer; the panes
+		// show the buttons.
+		if app.plugins.contrib.editor_hover != hover || app.plugins.contrib.buttons != buttons {
 			app.render();
 		}
 	}
@@ -1915,28 +1957,42 @@ pub fn run_action(app: &mut Tern, name: &str) -> bool {
 /// with the pane as `files` and a fresh `cx`. False when no loaded plugin
 /// has it.
 pub fn files_button(app: &mut Tern, plugin: &str, id: &str, files: &FilesInput) -> bool {
+	let hook =
+		stencil_i18n::tr!("cli.plugins_window.files_button", id = stencil_i18n::Arg::display(&id));
+	press(app, plugin, id, &hook, |h| &h.files, |lua| files_table(lua, files))
+}
+
+/// Runs plugin `plugin`'s button or menu item `id` at `spot` of the git
+/// blocks (`tern.git`) with what it is about as `git` and a fresh `cx`.
+/// False when no loaded plugin has it.
+pub fn git_entry(app: &mut Tern, spot: GitSpot, plugin: &str, id: &str, git: &GitInput) -> bool {
+	let hook = format!("git.{} {id}", spot.name());
+	press(app, plugin, id, &hook, |h| &h.git[spot as usize], |lua| git_table(lua, git))
+}
+
+/// Runs button `id` of plugin `plugin`'s `list` as `hook`, with the table
+/// `input` builds and a fresh `cx`. False when no loaded plugin has it.
+fn press(
+	app: &mut Tern,
+	plugin: &str,
+	id: &str,
+	hook: &str,
+	list: impl Fn(&Handlers) -> &Vec<ButtonDef>,
+	input: impl Fn(&Lua) -> mlua::Result<Table>,
+) -> bool {
 	with(app, true, |w, app| {
 		let Some(p) = w.registry.plugins.iter().find(|p| p.vm.id() == plugin) else {
 			return false;
 		};
-		let func = p
-			.handlers
-			.borrow()
-			.files
+		let func = list(&p.handlers.borrow())
 			.iter()
 			.find(|b| b.id == id)
 			.map(|b| b.run.clone());
 		let Some(func) = func else {
 			return false;
 		};
-		let hook = stencil_i18n::tr!(
-			"cli.plugins_window.files_button",
-			id = stencil_i18n::Arg::display(&id),
-		);
-		let args = |lua: &Lua| -> mlua::Result<MultiValue> {
-			Ok(MultiValue::from_vec(vec![Value::Table(files_table(lua, files)?)]))
-		};
-		invoke(p, app, &hook, CALL, &func, args, |_| Ok(()));
+		let args = |lua: &Lua| Ok(MultiValue::from_vec(vec![Value::Table(input(lua)?)]));
+		invoke(p, app, hook, CALL, &func, args, |_| Ok(()));
 		true
 	})
 }
@@ -1948,6 +2004,25 @@ fn files_table(lua: &Lua, files: &FilesInput) -> mlua::Result<Table> {
 	t.set("host", files.host.as_str())?;
 	t.set("selection", lua.create_sequence_from(files.selection.iter().map(String::as_str))?)?;
 	t.set("tab", files.tab)?;
+	Ok(t)
+}
+
+/// What a git block's button or menu item is about, as its handler sees it.
+fn git_table(lua: &Lua, git: &GitInput) -> mlua::Result<Table> {
+	let t = lua.create_table()?;
+	t.set("pane", git.pane.map(lua_id))?;
+	t.set("root", git.root.as_str())?;
+	t.set("host", git.host.as_str())?;
+	t.set("path", git.path.as_deref())?;
+	if let Some(lines) = &git.lines {
+		let side = match lines.side {
+			reviews::Side::Old => "old",
+			reviews::Side::New => "new",
+		};
+		t.set("side", side)?;
+		t.set("from", lines.start)?;
+		t.set("to", lines.end)?;
+	}
 	Ok(t)
 }
 

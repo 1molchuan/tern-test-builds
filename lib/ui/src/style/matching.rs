@@ -12,6 +12,7 @@ use hashbrown::{HashTable, hash_table::Entry};
 use smallvec::SmallVec;
 use stencil_hash::{FixedState, HashMap, HashSet};
 
+use super::elements::ElementIndex;
 use crate::{
 	Atom, AttrValue, Document, ElementState, Node, NodeId, Nodes, Tag,
 	css::{
@@ -739,6 +740,205 @@ impl ActiveSubject {
 			root,
 			classes: compound_class_bits(&parts[parts.len() - 1].1),
 		}
+	}
+}
+
+/// The most elements a feature says enough about to start a lookup from them
+/// without looking for a rarer one.
+const FEW_CARRIERS: usize = 32;
+
+/// The most elements a lookup tests. Past that the walk tests what is below
+/// the change instead.
+const MANY_CARRIERS: usize = 1024;
+
+impl CompiledCompound {
+	/// Adds to `out` elements among which are all those the compound matches,
+	/// by the class, `id` or attribute it names that the fewest carry, or the
+	/// ones of every alternative of an `:is()`. False, leaving `out` as it
+	/// was, when it names none or they are more than `most`.
+	fn carriers(&self, index: &ElementIndex, most: usize, out: &mut Vec<NodeId>) -> bool {
+		type Lists<'a> = SmallVec<[&'a [NodeId]; 4]>;
+		let count = |lists: &Lists<'_>| lists.iter().map(|list| list.len()).sum::<usize>();
+		if self.never {
+			return true;
+		}
+		let mut fewest: Option<Lists<'_>> = self
+			.classes
+			.iter()
+			.map(|&class| index.class(class))
+			.chain(
+				self
+					.id
+					.as_ref()
+					.and_then(|id| index.value(Atom::ID, id.as_str())),
+			)
+			.min_by_key(|list| list.len())
+			.map(|list| SmallVec::from_slice(&[list]));
+		for (name, selector) in &self.attrs {
+			if fewest.as_ref().is_some_and(|f| count(f) <= FEW_CARRIERS) {
+				break;
+			}
+			let mut lists = Lists::new();
+			if index.values(*name, selector, &mut lists)
+				&& fewest.as_ref().is_none_or(|f| count(&lists) < count(f))
+			{
+				fewest = Some(lists);
+			}
+		}
+		if let Some(lists) = fewest {
+			let few = count(&lists) <= most;
+			if few {
+				out.extend(lists.into_iter().flatten());
+			}
+			return few;
+		}
+		self.pseudo.iter().any(|p| {
+			let CompiledPseudo::Is(list) = p else {
+				return false;
+			};
+			let start = out.len();
+			let all = list
+				.iter()
+				.filter(|alt| !alt.never())
+				.all(|alt| alt.own().carriers(index, most, out))
+				&& out.len() - start <= most;
+			if !all {
+				out.truncate(start);
+			}
+			all
+		})
+	}
+}
+
+/// Looks up the elements below one node that active subjects select
+/// ([`ActiveSubject::find`]).
+#[derive(Debug, Default)]
+pub(super) struct Finder {
+	/// The elements the last lookup found.
+	pub found: Vec<NodeId>,
+	/// Whether the elements tested so far stand below the node: its subjects
+	/// name the same few over and over, and every open pane has its own.
+	below:     HashMap<NodeId, bool>,
+}
+
+impl Finder {
+	/// Starts over for lookups below another node.
+	pub fn begin(&mut self) {
+		self.below.clear();
+	}
+
+	/// Keeps the live elements found that stand below `node`.
+	fn retain_below(&mut self, doc: &Document, node: NodeId) {
+		let below = &mut self.below;
+		self.found.retain(|&e| {
+			*below.entry(e).or_insert_with(|| {
+				is_live_element(doc, e) && doc.inclusive_ancestors(e).skip(1).any(|a| a == node)
+			})
+		});
+	}
+
+	/// Replaces the elements found with their descendants `levels` down, or
+	/// all of them without `levels`. False past [`MANY_CARRIERS`].
+	fn descend(&mut self, doc: &Document, levels: Option<usize>) -> bool {
+		let found = &mut self.found;
+		let (mut start, mut level) = (0, 0);
+		while levels.map_or(start < found.len() || level == 0, |levels| level < levels) {
+			let end = found.len();
+			for at in start..end {
+				if let Some(n) = doc.nodes.get(found[at]) {
+					found.extend_from_slice(&n.children);
+				}
+			}
+			start = end;
+			level += 1;
+			if levels.is_none() && found.len() > MANY_CARRIERS {
+				return false;
+			}
+		}
+		if levels.is_some() {
+			found.drain(..start);
+		}
+		true
+	}
+}
+
+/// Whether `node` is an element of the tree itself: not freed, no text, not
+/// generated.
+fn is_live_element(doc: &Document, node: NodeId) -> bool {
+	doc.nodes
+		.get(node)
+		.is_some_and(|n| !n.is_text() && n.pseudo.is_none())
+}
+
+impl ActiveSubject {
+	/// Finds the elements below `node` the subject matches, `node` being its
+	/// root or below it, by the features its compounds name
+	/// ([`ElementIndex`]). False when they name too little: the walk then
+	/// tests every element ([`matches_any`]).
+	pub(super) fn find(&self, doc: &Document, node: NodeId, finder: &mut Finder) -> bool {
+		if !self.gather(doc, node, finder) {
+			return false;
+		}
+		let matcher = SelectorMatcher(MatchCx::new(doc));
+		finder.found.retain(|&e| {
+			is_live_element(doc, e)
+				&& matcher.matches(&self.parts, e, SelectorScope::Subject(self.root), false)
+		});
+		true
+	}
+
+	/// Collects elements below `node` among which are all those the subject
+	/// matches: the ones its own compound names when they are few, else what
+	/// is below the few an ancestor compound names (`.git .icon`: the icons
+	/// are many). By `>` steps alone it stands a fixed number of levels below
+	/// its root.
+	fn gather(&self, doc: &Document, node: NodeId, finder: &mut Finder) -> bool {
+		let index = &doc.styles.elements;
+		let last = self.parts.len() - 1;
+		let own = &self.parts[last].1;
+		finder.found.clear();
+		if own.carriers(index, FEW_CARRIERS, &mut finder.found) {
+			finder.retain_below(doc, node);
+			return true;
+		}
+		// Below a root above `node`, an ancestor compound's elements may stand
+		// between the two.
+		if node == self.root {
+			for at in (0..last).rev() {
+				let link = self.parts[at + 1].0;
+				if link != Combinator::Child && link != Combinator::Descendant {
+					break;
+				}
+				if self.parts[at]
+					.1
+					.carriers(index, FEW_CARRIERS, &mut finder.found)
+				{
+					finder.retain_below(doc, node);
+					let tied = self.parts[at + 1..]
+						.iter()
+						.all(|(link, _)| *link == Combinator::Child);
+					if finder.descend(doc, tied.then_some(last - at)) {
+						return true;
+					}
+					break;
+				}
+			}
+			if self
+				.parts
+				.iter()
+				.all(|(link, _)| *link == Combinator::Child)
+			{
+				finder.found.clear();
+				finder.found.push(node);
+				return finder.descend(doc, Some(self.parts.len()));
+			}
+		}
+		finder.found.clear();
+		if own.carriers(index, MANY_CARRIERS, &mut finder.found) {
+			finder.retain_below(doc, node);
+			return true;
+		}
+		false
 	}
 }
 
@@ -1529,6 +1729,11 @@ pub(super) struct AncestorDeps {
 }
 
 impl AncestorDeps {
+	/// The attributes selectors test (`id` included).
+	pub(super) fn tested_attrs(&self) -> impl ExactSizeIterator<Item = &Atom> {
+		self.selector_attrs.keys()
+	}
+
 	#[cfg(test)]
 	pub(super) const fn unkeyed_has_anchors(&self) -> bool {
 		!self.has_inside.rest.is_empty() || !self.has_beside.rest.is_empty()
@@ -2228,8 +2433,10 @@ fn relaxed_prefix(
 }
 
 impl CompiledSelector {
-	/// Compiles `selector`, recording its ancestor features into `deps`.
-	pub(super) fn new(selector: &Selector, deps: &mut AncestorDeps) -> Self {
+	/// Compiles `selector`, recording its ancestor features into `deps`. A
+	/// `:scope` in it is one of `roots`, those of the rule's `@scope`: a
+	/// feature it tests changes nothing on other elements.
+	pub(super) fn new(selector: &Selector, roots: &[Self], deps: &mut AncestorDeps) -> Self {
 		let parts: Box<[(Combinator, CompiledCompound)]> = selector
 			.parts
 			.iter()
@@ -2242,7 +2449,14 @@ impl CompiledSelector {
 				(*combinator, compiled)
 			})
 			.collect();
-		Self::record_path(&parts, parts.len(), deps);
+		let mut roots = roots.iter().filter(|root| !root.never_matches());
+		let scope = match (roots.next(), roots.next()) {
+			(Some(Self { parts, .. }), None) => parts
+				.last()
+				.map_or_default(|(_, root)| Relaxed::default().with(root)),
+			_ => Relaxed::default(),
+		};
+		Self::record_path(&parts, parts.len(), &scope, deps);
 		Self { parts, pseudo_element: selector.pseudo_element, specificity: selector.specificity }
 	}
 
@@ -2270,12 +2484,16 @@ impl CompiledSelector {
 		// Descendant entries entirely within the subject use the same
 		// compound and suffix as before the join. The other dependency
 		// passes still see the full path, including the boundary prefix.
-		Self::record_path(&path, self.parts.len(), deps);
+		Self::record_path(&path, self.parts.len(), &Relaxed::default(), deps);
 	}
 
+	/// Records what a change to the elements of path `parts` invalidates,
+	/// its first `new_ancestors` compounds as ancestors. An element `:scope`
+	/// matches meets `scope`.
 	fn record_path(
 		parts: &[(Combinator, CompiledCompound)],
 		new_ancestors: usize,
+		scope: &Relaxed,
 		deps: &mut AncestorDeps,
 	) {
 		let last = parts.len().saturating_sub(1);
@@ -2289,9 +2507,14 @@ impl CompiledSelector {
 			for i in 0..ancestors {
 				if !parts[i + 1].0.is_sibling() {
 					let subject = deps.intern(&parts[i + 1..]);
-					parts[i]
-						.1
-						.record_descendants(&Relaxed::default(), subject.as_ref(), deps, true);
+					let compound = &parts[i].1;
+					let anywhere = Relaxed::default();
+					let outer = if compound.pseudo.contains(&CompiledPseudo::Scope) {
+						scope
+					} else {
+						&anywhere
+					};
+					compound.record_descendants(outer, subject.as_ref(), deps, true);
 				}
 			}
 		}
@@ -3805,6 +4028,6 @@ fn compile_list(list: &[Selector]) -> Vec<CompiledSelector> {
 		.filter(|s| {
 			s.pseudo_element.is_none() && !s.parts.iter().any(|(link, _)| *link == Combinator::Part)
 		})
-		.map(|s| CompiledSelector::new(s, &mut deps))
+		.map(|s| CompiledSelector::new(s, &[], &mut deps))
 		.collect()
 }

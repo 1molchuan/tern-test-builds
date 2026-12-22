@@ -1483,6 +1483,15 @@ impl Client {
 		Ok(())
 	}
 
+	/// The local daemon's last confirmation of this pane's live PTY child.
+	#[cfg(native)]
+	pub(crate) fn local_child_pid(&self, pane: u64) -> Option<u32> {
+		if self.quit_requested() {
+			return None;
+		}
+		self.shared.panes.lock().map.get(&pane)?.child_pid
+	}
+
 	/// Pane `pane`'s recording as the daemon last said; `None` while it is
 	/// not recorded.
 	pub fn recording(&self, pane: u64) -> Option<Recording> {
@@ -1565,6 +1574,7 @@ impl Client {
 			let inbox = self.shared.pane_inbox(&mut panes, pane);
 			let state = panes.map.entry(pane).or_default();
 			state.pending = None;
+			state.child_pid = None;
 			state.inbox = Some(inbox.clone());
 			state.cold_inbox = None;
 			panes.pull.spawned(pane);

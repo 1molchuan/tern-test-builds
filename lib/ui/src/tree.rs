@@ -2697,6 +2697,15 @@ impl Document {
 		self.mark_descendant(parent);
 	}
 
+	/// Has the style walk come by `id`, which the walk itself found to
+	/// re-match ([`style::reach_subjects`]).
+	pub(crate) fn mark_below(&mut self, id: NodeId) {
+		if let Some(parent) = self.nodes[id].parent {
+			style::child_dirty(&mut self.nodes, parent, id);
+			self.mark_descendant(Some(parent));
+		}
+	}
+
 	/// [`Self::mark_style`] for `child` just inserted at `index` of
 	/// `parent`'s children: the style walk and the `:has()`s above take the
 	/// index as it is, so neither looks for the child among its siblings.

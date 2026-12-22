@@ -468,6 +468,14 @@ pub fn picked_text(app: &Tern, id: u64) -> String {
 		.join("\n")
 }
 
+/// The file's lines the picked rows of block `id`'s diff span, first to
+/// last: on the new side when any row has a line there, else on the old
+/// side. `None` without picked rows, or while no diff shows.
+pub fn picked_lines(app: &Tern, id: u64) -> Option<crate::reviews::Lines> {
+	open(app, id).filter(|o| !o.rows.is_empty())?;
+	body::comment_target(app, id, None)
+}
+
 /// Block `id`'s diff selection for an agent: the lines its text selection
 /// covers, on the sides it covers, else its picked rows; `None` without
 /// either, or while no diff shows.

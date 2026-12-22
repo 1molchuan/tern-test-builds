@@ -1684,7 +1684,7 @@ fn a_launch_never_starts_the_panes_its_daemon_runs() {
 	use crate::daemon::{
 		client::{self, Client, Welcome},
 		identity::Identity,
-		wire::{PULL_LEVEL, Reply, Request},
+		wire::{CHILD_PID_LEVEL, PULL_LEVEL, Reply, Request},
 	};
 
 	// The structure the daemon kept: a tab with one shell.
@@ -1716,13 +1716,21 @@ fn a_launch_never_starts_the_panes_its_daemon_runs() {
 			.iter()
 			.any(|r| matches!(r, Request::Spawn(spawn) if spawn.pane == native))
 	};
-	let synced =
-		|gone| Reply::Synced { pane: native, seq: 0, lines: 0, replayed: false, gone, generation: 0 };
+	let synced = |gone, child_pid| Reply::Synced {
+		pane: native,
+		seq: 0,
+		lines: 0,
+		replayed: false,
+		gone,
+		generation: 0,
+		child_pid,
+	};
 
 	// It runs there: its screen is asked for and shows.
-	let (mut s, client, sent) = launch(PULL_LEVEL);
+	let (mut s, client, sent) = launch(CHILD_PID_LEVEL);
 	assert!(!started(&sent), "the running pane is not started again");
 	assert!(s.pane(pane).is_some_and(|p| p.term.is_none() && p.alive()), "it waits");
+	assert_eq!(s.pane(pane).and_then(|p| s.local_child_pid(p)), None);
 	client.hear(Reply::Panes { epoch: 1, panes: vec![native] });
 	s.poll();
 	let asked = sent
@@ -1741,9 +1749,10 @@ fn a_launch_never_starts_the_panes_its_daemon_runs() {
 		instance:   0,
 		restart_id: 0,
 	});
-	client.hear(synced(false));
+	client.hear(synced(false, Some(12345)));
 	s.poll();
 	assert!(s.pane(pane).is_some_and(|p| p.term.is_some()), "it shows its screen");
+	assert_eq!(s.pane(pane).and_then(|p| s.local_child_pid(p)), Some(12345));
 	assert!(!started(&sent));
 
 	// The daemon lists the panes it runs without it: it starts here.
@@ -1757,7 +1766,7 @@ fn a_launch_never_starts_the_panes_its_daemon_runs() {
 	client.hear(Reply::Panes { epoch: 1, panes: vec![native] });
 	s.poll();
 	assert!(!started(&sent));
-	client.hear(synced(true));
+	client.hear(synced(true, None));
 	s.poll();
 	assert!(started(&sent), "a pane the daemon found gone starts");
 

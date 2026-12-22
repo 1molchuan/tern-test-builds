@@ -45,7 +45,7 @@ jobs:
       if: >-
          github.repository == 'stencil-hq/tern' && (github.event_name == 'workflow_dispatch' ||
          (github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v')))
-      runs-on: vmon-large/from=stencil-ci
+      runs-on: namespace-profile-tern-linux-large
       outputs:
          publish: ${{ steps.version.outputs.publish }}
          version: ${{ steps.version.outputs.version }}
@@ -59,7 +59,9 @@ jobs:
            with:
               ref: ${{ env.SHA }}
               persist-credentials: false
-              clean: false
+
+         - name: Check the runner image
+           run: tools/ci/namespace/check.sh
 
          # Which registries lack the SDK version (`true` for each that does);
          # `test` when this run tests it (a hand run always does), `publish`
@@ -111,18 +113,6 @@ jobs:
                  echo "publish=$publish"
               } >>"$GITHUB_OUTPUT"
 
-         # The pinned nightly of rust-toolchain.toml, which .cargo/config.toml
-         # needs.
-         - name: Install Rust
-           if: steps.version.outputs.test == 'true'
-           run: rustup toolchain install
-
-         - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
-           if: steps.version.outputs.test == 'true'
-           with: &uv
-              version: latest-known
-              enable-cache: false
-
          - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
            if: steps.version.outputs.test == 'true'
            with:
@@ -143,7 +133,7 @@ jobs:
    publish:
       needs: check
       if: needs.check.outputs.publish == 'true'
-      runs-on: vmon-large/from=stencil-ci
+      runs-on: namespace-profile-tern-linux-large
       permissions:
          contents: write
          id-token: write
@@ -174,10 +164,6 @@ jobs:
            env:
               CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
            run: cargo publish -p tern-sdk
-
-         - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
-           if: needs.check.outputs.pypi == 'true'
-           with: *uv
 
          - name: Publish to PyPI
            if: needs.check.outputs.pypi == 'true'

@@ -113,6 +113,8 @@ _cross-macos command:
         echo "set SDKROOT or TERN_MACOS_SDK to a macOS SDK (tools/build/package-tern.sh pins the one CI uses)" >&2
         exit 1
     fi
+    # Debian and Ubuntu link only some of LLVM's tools into /usr/bin.
+    command -v llvm-config >/dev/null && PATH=$PATH:$(llvm-config --bindir)
     ld=$(command -v ld64.lld) || { echo "no ld64.lld on PATH (LLVM's lld)" >&2; exit 1; }
     rustup target add aarch64-apple-darwin
     # As package-tern.sh's macOS legs: the C and C++ the build scripts hold
@@ -485,6 +487,19 @@ remote-bench *args:
 tern-icons:
     cargo run -p stencil-window --example app-icon --locked -- app/tern/assets/icon tern
     cargo run -p stencil-window --example mask --locked -- app/tern-icons/svg/tern.svg 36 app/tern/assets/tray.png
+
+# Rewrite the macOS bundle's checked-in files (app/tern/assets/macos/Tern.app), which package-tern.sh
+# fills with the executables, icons and version, after a change to what `tern bundle` declares.
+[group('tern')]
+tern-bundle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exe=$(mktemp -d)/tern
+    touch "$exe"
+    out=app/tern/assets/macos
+    cargo run -p tern --bin tern --locked -- bundle --exe "$exe" --helper "$exe" \
+        --icns app/tern/assets/icon/tern.icns --version @VERSION@ --out "$out"
+    find "$out" -type d \( -name MacOS -o -name Resources \) -prune -exec rm -r {} +
 
 # ---------------------------------------------------------------------------
 # UI bench
