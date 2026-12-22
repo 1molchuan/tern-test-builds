@@ -1,9 +1,12 @@
 //! The freedesktop.org trash specification: the home trash
-//! (`$XDG_DATA_HOME/Trash`) for items on its device, else the volume's
+//! (`$XDG_DATA_HOME/Trash`) for items on its mount, else the volume's
 //! `$topdir/.Trash/$uid` (an administrator-made, sticky `.Trash`) or
 //! `$topdir/.Trash-$uid`. Each item gets a unique name under `files/` and a
 //! `info/<name>.trashinfo` record with its original path and deletion date,
 //! created first (exclusively) so concurrent trashers never share a name.
+//!
+//! A volume is a mount ([`Volume`]): Btrfs subvolumes of one mount share a
+//! trash, and [`relocate`] copies where a rename cannot cross them.
 
 use std::{
 	ffi::{CString, OsStr, OsString},
@@ -15,8 +18,11 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+use self::relocate::{MoveError, move_new};
 use super::{Trashed, existing, occupied};
 use crate::fs::{private_dirs, private_files};
+
+pub mod relocate;
 
 /// A trash directory and the volume top its records are relative to (none
 /// for the home trash, whose records hold absolute paths).
@@ -25,6 +31,15 @@ struct Place {
 	dir: PathBuf,
 	/// The volume's top directory for a per-volume trash.
 	top: Option<PathBuf>,
+}
+
+/// What tells volumes apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Volume {
+	/// The mount, by the ID `statx` reports.
+	Mount(u64),
+	/// The device, where the kernel reports no mount ID (before 5.8).
+	Device(u64),
 }
 
 /// Moves each path into its volume's trash.
@@ -41,8 +56,7 @@ fn trash_one(path: &Path) -> io::Result<Trashed> {
 			stencil_i18n::tr!("trash.cannot_trash", path = from.display().to_string()),
 		)
 	})?;
-	let device = fs::symlink_metadata(&from)?.dev();
-	let place = locate(&from, device, true)?.ok_or_else(|| {
+	let place = locate(&from, volume(&from, false)?, true)?.ok_or_else(|| {
 		io::Error::new(
 			io::ErrorKind::Unsupported,
 			stencil_i18n::tr!("trash.no_trash", path = from.display().to_string()),
@@ -82,9 +96,11 @@ fn trash_one(path: &Path) -> io::Result<Trashed> {
 		}
 		drop(file);
 		let to = files.join(&candidate);
-		match rename_new(&from, &to) {
+		match move_new(&from, &to) {
 			Ok(()) => return Ok(Trashed { from, to }),
-			Err(error) => {
+			// Part of the original is gone: the copy and its record stay.
+			Err(MoveError::Copied(error)) => return Err(error),
+			Err(MoveError::Unmoved(error)) => {
 				remove_record(&info_path);
 				if error.kind() != io::ErrorKind::AlreadyExists {
 					return Err(error);
@@ -98,14 +114,11 @@ fn trash_one(path: &Path) -> io::Result<Trashed> {
 	)))
 }
 
-/// Whether `path` (absolute) has a usable trash: the home trash's device,
+/// Whether `path` (absolute) has a usable trash: the home trash's mount,
 /// or a per-volume trash that exists or can be made.
 pub fn has_trash(path: &Path) -> bool {
-	let device = fs::symlink_metadata(path)
-		.map(|meta| meta.dev())
-		.ok()
-		.or_else(|| nearest_device(path));
-	device.is_some_and(|device| matches!(locate(path, device, false), Ok(Some(_))))
+	let volume = volume(path, false).ok().or_else(|| nearest_volume(path));
+	volume.is_some_and(|volume| matches!(locate(path, volume, false), Ok(Some(_))))
 }
 
 /// Renames `from` to `to` without replacing an existing `to`
@@ -167,12 +180,12 @@ fn remove_record(info: &Path) {
 	}
 }
 
-/// The trash for an item on `device` at `path`: the home trash when it is
-/// on that device, else the volume's. With `create` the directories are
+/// The trash for an item on `volume` at `path`: the home trash when it is
+/// on that volume, else the volume's. With `create` the directories are
 /// made; without, only whether one is usable is checked.
-fn locate(path: &Path, device: u64, create: bool) -> io::Result<Option<Place>> {
+fn locate(path: &Path, volume: Volume, create: bool) -> io::Result<Option<Place>> {
 	if let Some(home) = crate::user::Env::current().data_home()
-		&& nearest_device(&home) == Some(device)
+		&& nearest_volume(&home) == Some(volume)
 	{
 		let dir = home.join("Trash");
 		if create {
@@ -182,7 +195,7 @@ fn locate(path: &Path, device: u64, create: bool) -> io::Result<Option<Place>> {
 		}
 		return Ok(Some(Place { dir, top: None }));
 	}
-	let top = volume_top(path, device)?;
+	let top = volume_top(path, volume)?;
 	let uid = crate::user::uid();
 	let shared = top.join(".Trash");
 	let admin = fs::symlink_metadata(&shared)
@@ -207,19 +220,54 @@ fn locate(path: &Path, device: u64, create: bool) -> io::Result<Option<Place>> {
 	Ok(Some(Place { dir, top: Some(top) }))
 }
 
-/// The device of `path` or of its nearest existing ancestor.
-fn nearest_device(path: &Path) -> Option<u64> {
-	path
-		.ancestors()
-		.find_map(|dir| fs::metadata(dir).ok())
-		.map(|meta| meta.dev())
+/// The volume of `path`, or with `follow` of what it links to.
+fn volume(path: &Path, follow: bool) -> io::Result<Volume> {
+	if let Some(mount) = mount_id(path, follow) {
+		return Ok(Volume::Mount(mount));
+	}
+	let meta = if follow {
+		fs::metadata(path)
+	} else {
+		fs::symlink_metadata(path)
+	};
+	Ok(Volume::Device(meta?.dev()))
 }
 
-/// The topmost directory above `path` still on `device` (its mount point).
-fn volume_top(path: &Path, device: u64) -> io::Result<PathBuf> {
+/// The ID of the mount holding `path`, or with `follow` what it links to;
+/// none when it cannot be asked or the kernel does not report one.
+pub(super) fn mount_id(path: &Path, follow: bool) -> Option<u64> {
+	let path = c_path(path).ok()?;
+	let flags = libc::AT_NO_AUTOMOUNT | if follow { 0 } else { libc::AT_SYMLINK_NOFOLLOW };
+	let mut stat = mem::MaybeUninit::<libc::statx>::zeroed();
+	// SAFETY: a NUL-terminated path and room for the `statx` the call fills.
+	let done = unsafe {
+		libc::syscall(
+			libc::SYS_statx,
+			libc::AT_FDCWD,
+			path.as_ptr(),
+			flags,
+			libc::STATX_MNT_ID,
+			stat.as_mut_ptr(),
+		)
+	};
+	if done != 0 {
+		return None;
+	}
+	// SAFETY: plain data, zeroed and then filled by the successful call.
+	let stat = unsafe { stat.assume_init() };
+	(stat.stx_mask & libc::STATX_MNT_ID != 0).then_some(stat.stx_mnt_id)
+}
+
+/// The volume of `path` or of its nearest existing ancestor.
+fn nearest_volume(path: &Path) -> Option<Volume> {
+	path.ancestors().find_map(|dir| volume(dir, true).ok())
+}
+
+/// The topmost directory above `path` still on `volume` (its mount point).
+fn volume_top(path: &Path, on: Volume) -> io::Result<PathBuf> {
 	let mut top = fs::canonicalize(path.parent().unwrap_or(path))?;
 	while let Some(up) = top.parent() {
-		if fs::metadata(up).is_ok_and(|meta| meta.dev() == device) {
+		if volume(up, true).is_ok_and(|volume| volume == on) {
 			top = up.to_path_buf();
 		} else {
 			break;
