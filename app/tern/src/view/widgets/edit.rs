@@ -423,14 +423,14 @@ fn note(app: &Tern) -> Option<String> {
 	if feeds.providers().next().is_some() {
 		return None;
 	}
-	Some(match (&feeds.failed, &feeds.usage) {
+	Some(match (feeds.failure(None), feeds.reported()) {
 		(Some(why), _) => {
 			tr!("widgets.edit.no_usage_from_omp", why = stencil_i18n::Arg::display(&why))
 		},
-		(None, Some(_)) => {
+		(None, true) => {
 			tr!("widgets.edit.omp_reports_no_usage_limits_for_your_accounts").into_owned()
 		},
-		(None, None) => tr!("widgets.edit.reading_usage_from_omp").into_owned(),
+		(None, false) => tr!("widgets.edit.reading_usage_from_omp").into_owned(),
 	})
 }
 

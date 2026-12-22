@@ -1,38 +1,44 @@
 //! Connected hosts' own omp usage reports, each asked of its daemon and
-//! kept apart: the same account may be signed in on several hosts.
+//! kept apart: the same account may be signed in on several hosts. In a
+//! browser tab the daemon's own machine is one of them.
 
 use jiff::Timestamp;
 use web_time::Instant;
 
-use super::{Feeds, STALE, Tern, hosts::HostId};
+use super::{
+	Feeds, STALE, Tern,
+	hosts::{self, HostId},
+};
 use crate::{
 	daemon::{
 		client::{Client, OmpSession},
 		omp::OmpFailure,
 	},
-	usage::{HOLD, Report},
+	usage::{CURRENT, Report},
 };
 
 /// One host's omp, as its daemon reports it.
 pub(in crate::view::widgets) struct HostUsage {
 	/// The host.
 	pub(super) host: HostId,
+	/// Its name, as of the last answer.
+	pub(super) name: String,
 	/// Asks its daemon.
 	session: OmpSession,
 	/// The run asked for last.
 	ticket: u64,
 	/// Whether that run has not answered yet.
-	pub(in crate::view::widgets) busy: bool,
+	pub(super) busy: bool,
 	/// When the last run ended (`None`: ask at the next chance).
 	fetched: Option<Instant>,
 	/// Its last report, the providers named with the host.
 	pub(in crate::view::widgets) report: Option<Report>,
 	/// Why the last run brought no report.
-	pub(in crate::view::widgets) failed: Option<String>,
+	pub(super) failed: Option<String>,
 }
 
-/// Asks every connected remote host whose report is missing or [`STALE`]
-/// (`fresh`: all of them, without omp's cached reports).
+/// Asks every connected host but this machine whose report is missing or
+/// [`STALE`] (`fresh`: all of them, without omp's cached reports).
 pub(super) fn ask(app: &mut Tern, fresh: bool) {
 	// A run a dropped link lost is asked again.
 	poll(app);
@@ -40,7 +46,7 @@ pub(super) fn ask(app: &mut Tern, fresh: bool) {
 	let hosts: Vec<_> = session
 		.hosts()
 		.iter()
-		.filter(|h| !h.is_local())
+		.filter(|h| !hosts::on_this_machine(h.id))
 		.map(|h| (h.id, h.link.client()))
 		.collect();
 	let now = stencil_time::clock::now();
@@ -61,7 +67,7 @@ pub(super) fn poll(app: &mut Tern) -> bool {
 }
 
 impl Feeds {
-	/// Asks `hosts`, the remote hosts with their clients while attached. A
+	/// Asks `hosts`, the other machines with their clients while attached. A
 	/// host out of reach keeps its last reading, held; one that left or
 	/// whose daemon is too old has none.
 	fn ask_hosts(&mut self, hosts: &[(HostId, Option<&Client>)], fresh: bool, now: Timestamp) {
@@ -84,6 +90,7 @@ impl Feeds {
 			let at = known.unwrap_or_else(|| {
 				self.hosts.push(HostUsage {
 					host,
+					name: String::new(),
 					session: client.usage_session(),
 					ticket: 0,
 					busy: false,
@@ -121,6 +128,7 @@ impl HostUsage {
 			}
 			news = true;
 			self.busy = false;
+			name.clone_into(&mut self.name);
 			if result == Err(OmpFailure::Lost) {
 				self.fetched = None;
 				continue;
@@ -143,26 +151,27 @@ impl HostUsage {
 					self.report = Some(report);
 					self.failed = None;
 				},
-				Err(why) => self.failed = Some(why),
+				// One failed run says nothing of the last reading; a row of them
+				// lets it age.
+				Err(why) => {
+					if self.failed.replace(why).is_some()
+						&& let Some(report) = &mut self.report
+					{
+						report.lapse(now, CURRENT);
+					}
+				},
 			}
 		}
 		news
 	}
 
-	/// The host is out of reach: its reading is held up to [`HOLD`], and
-	/// asked for again once it is back.
+	/// The host is out of reach: its reading is held at once, and asked for
+	/// again once it is back.
 	fn hold(&mut self, now: Timestamp) {
 		self.fetched = None;
-		let Some(report) = &mut self.report else {
-			return;
-		};
-		let read = report.generated;
-		for provider in &mut report.providers {
-			provider.held = provider.held.or(read);
+		if let Some(report) = &mut self.report {
+			report.lapse(now, jiff::SignedDuration::ZERO);
 		}
-		report
-			.providers
-			.retain(|p| p.held.is_some_and(|at| now.duration_since(at) <= HOLD));
 	}
 }
 
@@ -212,9 +221,13 @@ mod tests {
 	}
 
 	fn take(feeds: &mut Feeds) {
+		take_at(feeds, NOW);
+	}
+
+	fn take_at(feeds: &mut Feeds, now: Timestamp) {
 		for usage in &mut feeds.hosts {
 			let name = if usage.host == 1 { "Loft" } else { "Studio" };
-			usage.take(name, NOW);
+			usage.take(name, now);
 		}
 	}
 
@@ -273,7 +286,45 @@ mod tests {
 		take(&mut feeds);
 		let (p, source) = feeds.provider("anthropic").unwrap();
 		assert_eq!(p.peak(), 0.25);
-		assert_eq!(feeds.failure(Some(source)), Some("no login"));
+		assert_eq!(feeds.failure(Some(source)).as_deref(), Some("no login"));
+	}
+
+	#[test]
+	fn a_failed_refresh_keeps_the_account_until_a_row_of_them_ages_it() {
+		let (client, sent) = recording(OMP_USAGE_LEVEL, None);
+		let hosts = [(1, Some(&client))];
+		let here = crate::usage::read(&doc("anthropic", 0.75)).unwrap();
+		let mut feeds = Feeds { host: 1, usage: Some(here), ..Feeds::default() };
+		let run = |feeds: &mut Feeds, minutes: i64, result: Result<Value, OmpFailure>| {
+			let now = NOW + jiff::SignedDuration::from_mins(minutes);
+			feeds.ask_hosts(&hosts, true, now);
+			let &(id, ticket, _) = asked(&sent).last().unwrap();
+			answer(&client, id, ticket, result);
+			take_at(feeds, now);
+			let (p, _) = feeds.provider("anthropic").unwrap();
+			(p.peak(), p.held)
+		};
+		let fail = || Err(OmpFailure::Exited("timed out".into()));
+		assert_eq!(run(&mut feeds, 0, Ok(doc("anthropic", 0.25))), (0.25, None));
+		assert_eq!(run(&mut feeds, 5, fail()), (0.25, None));
+		assert_eq!(run(&mut feeds, 10, fail()), (0.25, None));
+		assert_eq!(run(&mut feeds, 60, fail()), (0.75, None), "an hour without news");
+		feeds.usage = None;
+		assert_eq!(run(&mut feeds, 65, fail()), (0.25, Some(NOW)));
+	}
+
+	#[test]
+	fn a_host_that_never_reported_says_why() {
+		let (client, sent) = recording(OMP_USAGE_LEVEL, None);
+		let mut feeds = Feeds { failed: Some("omp isn't installed".into()), ..Feeds::default() };
+		feeds.ask_hosts(&[(1, Some(&client))], false, NOW);
+		let (id, ticket, _) = asked(&sent)[0];
+		answer(&client, id, ticket, Err(OmpFailure::Exited("no login".into())));
+		take(&mut feeds);
+		assert!(!feeds.reported());
+		assert_eq!(feeds.failure(None).as_deref(), Some("omp isn't installed\nLoft: no login"));
+		feeds.host = 1;
+		assert_eq!(feeds.failure(None).as_deref(), Some("Loft: no login\nomp isn't installed"));
 	}
 
 	#[test]

@@ -399,11 +399,11 @@ pub(super) fn usage(cx: &Cx<'_>, id: &str, style: Style) -> Face {
 	let icon =
 		Some(Glyph::Named(tr!("widgets.face.provider", id = stencil_i18n::Arg::display(&id))));
 	let Some((p, source)) = feeds.provider(id) else {
-		if feeds.usage.is_some() {
-			return Face::Blank(tr!("widgets.face.usage", id = stencil_i18n::Arg::display(&id)));
-		}
-		let (text, title) = match &feeds.failed {
-			Some(why) => (String::from("—"), why.clone()),
+		let (text, title) = match feeds.failure(None) {
+			Some(why) => (String::from("—"), why.into_owned()),
+			None if feeds.reported() => {
+				return Face::Blank(tr!("widgets.face.usage", id = stencil_i18n::Arg::display(&id)));
+			},
 			None => (String::from("…"), tr!("widgets.face.reading_usage_from_omp").into_owned()),
 		};
 		let tone = Some(String::from("muted"));
@@ -414,7 +414,7 @@ pub(super) fn usage(cx: &Cx<'_>, id: &str, style: Style) -> Face {
 		icon,
 		value: Some(peak),
 		text: usage_text(p, cx.now),
-		title: usage_title(p, cx.now, feeds.failure(Some(source)), source),
+		title: usage_title(p, cx.now, feeds.failure(Some(source)).as_deref(), source),
 		level: level(peak, (0.75, 1.0)),
 		tone: p.held.map(|_| String::from("muted")),
 		..Meter::default()
@@ -459,10 +459,10 @@ fn usage_title(p: &Provider, now: Timestamp, failed: Option<&str>, source: Sourc
 		tr!("widgets.face.usage_as_omp_reports_it", value = stencil_i18n::Arg::display(&p.name))
 	};
 	for w in &p.windows {
-		let name = match &w.meter {
-			Some(_) if w.model.is_none() => format!("{} ({})", w.label, p.window_name(w, false)),
-			_ => p.window_name(w, false),
-		};
+		let mut name = p.window_name(w, false);
+		if w.meter.is_some() && w.model.is_none() && !name.ends_with(&w.label) {
+			name = format!("{} ({name})", w.label);
+		}
 		out.push_str(&tr!(
 			"widgets.face.window_usage",
 			name = name.as_str(),
@@ -475,21 +475,11 @@ fn usage_title(p: &Provider, now: Timestamp, failed: Option<&str>, source: Sourc
 			out.push_str(&tr!("widgets.face.resets_in", time = crate::usage::left(at, now)));
 		}
 	}
-	if !matches!(source, Source::Here) {
-		if let Some(read) = p.held {
-			let _ = write!(out, "\nRead {} ago", crate::usage::left(now, read));
-		}
-		if let Some(why) = failed {
-			let _ = write!(out, "\nLast refresh: {why}");
-		}
-		return out;
-	}
 	if let Some(read) = p.held {
-		let _ = write!(
-			out,
-			"\nRead {} ago; omp reports no usage for it now",
-			crate::usage::left(now, read)
-		);
+		let _ = write!(out, "\nRead {} ago", crate::usage::left(now, read));
+		if matches!(source, Source::Here) && failed.is_none() {
+			out.push_str("; omp reports no usage for it now");
+		}
 	}
 	if let Some(why) = failed {
 		out.push_str(&tr!("widgets.face.last_refresh", why = why));

@@ -12,10 +12,10 @@
 //! - Accounts (two or more): one row per account, its email's local part over
 //!   its `@domain`, then a cell per window: label, share (tinted as it fills,
 //!   red when spent), a thin meter and the time to its reset; the cell that
-//!   stops the account first is set off on a soft tint. A line under them names
-//!   the windows spent faster than an even spread and when each runs out; an
-//!   account without one has no such line. (A single account's windows say
-//!   beside the share whether they are over, on or under pace.)
+//!   stops the account first is set off on a soft tint. A window spent faster
+//!   than an even spread tells when it runs out instead, behind a flame, and
+//!   leaves its reset to the tooltip. (A single account's windows say beside
+//!   the share whether they are over, on or under pace.)
 //! - Other accounts: those without a window of the widget (extra usage only),
 //!   and those omp has no usage for or signed out, one line each.
 //!
@@ -119,8 +119,6 @@ struct Row {
 	domain: String,
 	/// A cell per headline window; `None` where it has no limit.
 	cells:  Vec<Option<CellView>>,
-	/// The pace of each window that is over it, by its column's label.
-	paces:  Vec<(String, PaceView)>,
 	/// The tooltip.
 	title:  String,
 }
@@ -133,8 +131,12 @@ struct CellView {
 	used:  f32,
 	/// `data-level`.
 	level: &'static str,
-	/// Time to its reset, or `—`.
-	reset: String,
+	/// Time until it runs out ([`Self::out`]), else to its reset, or `—`.
+	time:  String,
+	/// It runs out before its reset, in `time`.
+	out:   bool,
+	/// `data-tone` of the time: `warn` over pace.
+	tone:  Option<&'static str>,
 	/// It is the window that stops the account first.
 	bind:  bool,
 }
@@ -145,6 +147,8 @@ struct PaceView {
 	text: String,
 	/// `data-tone`: `warn` when it runs out before its reset.
 	tone: Option<&'static str>,
+	/// Time until it runs out (`1d7h`), while that is to come.
+	out:  Option<String>,
 }
 
 /// One of the other accounts' lines.
@@ -213,7 +217,7 @@ impl Card for UsageCard {
 		let source = reading.map(|(_, source)| source);
 		let chat = matches!(source, Some(Source::Chat));
 		let provider = reading.map(|(p, _)| p);
-		let report = matches!(source, Some(Source::Chat | Source::Host(_))) || feeds.usage.is_some();
+		let report = source.is_some() || feeds.reported();
 		let generated = match source {
 			Some(Source::Chat) => provider.and_then(|p| p.accounts.first()?.fetched),
 			_ => provider.and_then(|p| p.held).or_else(|| {
@@ -224,11 +228,7 @@ impl Card for UsageCard {
 				.generated
 			}),
 		};
-		let busy = match source {
-			Some(Source::Chat) => false,
-			Some(Source::Host(host)) => host.busy,
-			_ => feeds.fetching(),
-		};
+		let busy = feeds.busy(source);
 		let failed = feeds.failure(source);
 		let mut changed = self.chat != chat
 			|| self.busy != busy
@@ -238,8 +238,8 @@ impl Card for UsageCard {
 			self.provider = provider.cloned();
 			changed = true;
 		}
-		if self.failed.as_deref() != failed {
-			self.failed = failed.map(str::to_owned);
+		if self.failed.as_deref() != failed.as_deref() {
+			self.failed = failed.map(std::borrow::Cow::into_owned);
 			changed = true;
 		}
 		if !changed && self.now.is_some_and(|was| !self.time_changed(was, cx.now)) {
@@ -271,7 +271,7 @@ impl Card for UsageCard {
 		};
 		let (content, sub) = match (self.report, self.provider.as_ref()) {
 			(false, _) => match self.failed.as_deref() {
-				Some(why) if why.contains("isn't installed") => {
+				Some(why) if why.lines().all(|line| line.contains("isn't installed")) => {
 					let say = tr!("widgets.cards_usage.no_usage").into_owned();
 					(Body::Empty(say, None), String::new())
 				},
@@ -364,7 +364,7 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 			let share = pct(w.used, w.used >= 1.0);
 			// The window's label only where the name doesn't already say the
 			// window.
-			let mut title = if name == w.label || w.model.is_some() {
+			let mut title = if name.ends_with(&w.label) || w.model.is_some() {
 				tr!(
 					"widgets.cards_usage.used_2",
 					name = stencil_i18n::Arg::display(&name),
@@ -457,7 +457,6 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 fn row(a: &Account, n: usize, columns: &[usize], labels: &[String], now: Timestamp) -> Row {
 	let (local, domain) = who(a.who.as_deref(), n);
 	let bind = a.binding(columns);
-	let mut paces = Vec::new();
 	let mut title = a.who.clone().unwrap_or_else(|| {
 		tr!("widgets.cards_usage.account", value = stencil_i18n::Arg::display(&(n + 1)),)
 	});
@@ -477,21 +476,24 @@ fn row(a: &Account, n: usize, columns: &[usize], labels: &[String], now: Timesta
 			if c.resets.is_some() {
 				title.push_str(&tr!("widgets.cards_usage.resets_in", reset = reset.as_str()));
 			}
-			if c.pace.is_some_and(|p| p.stage == Stage::Over)
-				&& let Some(pace) = pace(c, now)
-			{
-				paces.push((label.clone(), pace));
+			let over = pace(c, now).filter(|p| p.tone.is_some());
+			if let Some(over) = &over {
+				let _ = write!(title, ", {}", over.text);
 			}
+			let tone = over.as_ref().and_then(|p| p.tone);
+			let out = over.and_then(|p| p.out);
 			Some(CellView {
 				pct,
 				used: c.used,
 				level: level(c.used, c.exhausted),
-				reset,
+				out: out.is_some(),
+				time: out.unwrap_or(reset),
+				tone,
 				bind: bind == Some(i),
 			})
 		})
 		.collect();
-	Row { local, domain, cells, paces, title }
+	Row { local, domain, cells, title }
 }
 
 /// What the card says of limit `c`'s pace at `now`: nothing once its window
@@ -508,6 +510,7 @@ fn pace(c: &Cell, now: Timestamp) -> Option<PaceView> {
 		return Some(PaceView {
 			text: tr!("widgets.cards_usage.pace_empty", value = stencil_i18n::Arg::display(&value)),
 			tone: Some("warn"),
+			out:  Some(value),
 		});
 	}
 	let (text, tone) = match pace.stage {
@@ -515,7 +518,7 @@ fn pace(c: &Cell, now: Timestamp) -> Option<PaceView> {
 		Stage::On => (tr!("widgets.cards_usage.pace_on"), None),
 		Stage::Over => (tr!("widgets.cards_usage.pace_over"), Some("warn")),
 	};
-	Some(PaceView { text: text.into_owned(), tone })
+	Some(PaceView { text: text.into_owned(), tone, out: None })
 }
 
 /// What the card calls window `w` of provider `p`: omp's untimed `extra`
@@ -761,31 +764,25 @@ fn sections(doc: &mut Document, parent: NodeId, body: &Body) -> NodeId {
 							<div class="wgc-sh"><span>{tr!("widgets.cards_usage.accounts")}</span></div>
 							for (i, a) in u.accounts.iter().enumerate(), key = key(&u.accounts, i, |a| (&a.local, &a.domain)) {
 								<div class="wgc-usage-acct" title={&a.title}>
-									<div class="wgc-usage-al">
-										<div class="wgc-usage-who">
-											<span class="wgc-usage-local">{a.local.as_str()}</span>
-											<span class="wgc-usage-dom">{a.domain.as_str()}</span>
-										</div>
-										for (col, (label, cell)) in u.columns.iter().zip(&a.cells).enumerate(), key = key(&u.windows, col, |w| (&w.name, "")) {
-											<div class="wgc-usage-cell" class:none={cell.is_none()} aria-hidden={cell.is_none().then_some("true")}
-												data-level={cell.as_ref().map(|c| c.level)} class:bind={cell.as_ref().is_some_and(|c| c.bind)}>
-												<div class="wgc-usage-cl">
-													<span class="wgc-usage-clab">{label.as_str()}</span>
-													<span class="wgc-usage-cp">{cell.as_ref().map(|c| c.pct.as_str())}</span>
-												</div>
-												if let Some(c) = cell {
-													<div class="wgc-meter"><div class="wgc-fill" style:--v={c.used.clamp(0.0, 1.0)}/></div>
-													<span class="wgc-usage-cr">{c.reset.as_str()}</span>
-												} else {
-													<span>"—"</span>
-												}
-											</div>
-										}
+									<div class="wgc-usage-who">
+										<span class="wgc-usage-local">{a.local.as_str()}</span>
+										<span class="wgc-usage-dom">{a.domain.as_str()}</span>
 									</div>
-									if !a.paces.is_empty() {
-										<div class="wgc-usage-paces">
-											for (i, (label, pace)) in a.paces.iter().enumerate(), key = key(&a.paces, i, |(label, _)| (label, "")) {
-												<span class="wgc-usage-pace" data-tone={pace.tone}>{format!("{label} {}", pace.text)}</span>
+									for (col, (label, cell)) in u.columns.iter().zip(&a.cells).enumerate(), key = key(&u.windows, col, |w| (&w.name, "")) {
+										<div class="wgc-usage-cell" class:none={cell.is_none()} aria-hidden={cell.is_none().then_some("true")}
+											data-level={cell.as_ref().map(|c| c.level)} class:bind={cell.as_ref().is_some_and(|c| c.bind)}>
+											<div class="wgc-usage-cl">
+												<span class="wgc-usage-clab">{label.as_str()}</span>
+												<span class="wgc-usage-cp">{cell.as_ref().map(|c| c.pct.as_str())}</span>
+											</div>
+											if let Some(c) = cell {
+												<div class="wgc-meter"><div class="wgc-fill" style:--v={c.used.clamp(0.0, 1.0)}/></div>
+												<span class="wgc-usage-cr" data-tone={c.tone}>
+													if c.out { <i:flame/> }
+													<span>{c.time.as_str()}</span>
+												</span>
+											} else {
+												<span>"—"</span>
 											}
 										</div>
 									}
@@ -836,14 +833,31 @@ mod tests {
 	}
 
 	/// The pace texts the card shows at `later` minutes past the report, each
-	/// with its tone, for accounts with a 10-hour window each, measured four
-	/// hours in.
+	/// with its tone ([`card_at`]).
 	fn paces(used: &[f64], later: i64) -> Vec<(String, Option<String>)> {
 		paces_at(used, later * 60_000)
 	}
 
 	/// [`paces`], `later` milliseconds past the report.
 	fn paces_at(used: &[f64], later: i64) -> Vec<(String, Option<String>)> {
+		toned(&card_at(used, later), ".wgc-usage-pace")
+	}
+
+	/// The texts `selector` finds, each with its tone.
+	fn toned(doc: &Document, selector: &str) -> Vec<(String, Option<String>)> {
+		doc.query_all(selector)
+			.expect("selector")
+			.into_iter()
+			.map(|node| {
+				let tone = doc.attr(node, "data-tone").and_then(|tone| tone.text());
+				(doc.text_content(node), tone.map(|tone| tone.to_string()))
+			})
+			.collect()
+	}
+
+	/// The card `later` milliseconds past the report, for accounts with a
+	/// 10-hour window each, measured four hours in.
+	fn card_at(used: &[f64], later: i64) -> Document {
 		const MINUTE: i64 = 60_000;
 		const NOW: i64 = 1_800_000_000_000;
 		let reports: Vec<_> = used
@@ -863,14 +877,7 @@ mod tests {
 		let mut doc = Document::new();
 		let root = doc.root();
 		sections(&mut doc, root, &body);
-		doc.query_all(".wgc-usage-pace")
-			.expect("selector")
-			.into_iter()
-			.map(|node| {
-				let tone = doc.attr(node, "data-tone").and_then(|tone| tone.text());
-				(doc.text_content(node), tone.map(|tone| tone.to_string()))
-			})
-			.collect()
+		doc
 	}
 
 	fn quiet_pace(text: &str) -> (String, Option<String>) {
@@ -909,10 +916,27 @@ mod tests {
 	}
 
 	#[test]
-	fn of_several_accounts_only_those_over_pace_say_so() {
+	fn of_several_accounts_those_over_pace_tell_when_they_run_out_for_their_reset() {
 		let used = [0.8, 0.41, 1.0, 0.2, 0.0, 0.5];
-		assert_eq!(paces(&used, 0), [warned("10h runs out in 1h"), warned("10h runs out in 4h")]);
-		assert_eq!(paces(&used, 61), [warned("10h over pace"), warned("10h runs out in 2h59m")]);
-		assert!(paces(&[0.41, 0.2], 0).is_empty());
+		let cells = |later: i64| {
+			let doc = card_at(&used, later * 60_000);
+			assert!(toned(&doc, ".wgc-usage-pace").is_empty(), "no line of its own");
+			let flames = doc.query_all(".wgc-usage-cr svg").expect("selector").len();
+			(toned(&doc, ".wgc-usage-cr"), flames)
+		};
+		let reset = quiet_pace("6h");
+		let row = vec![
+			warned("1h"),
+			reset.clone(),
+			reset.clone(),
+			reset.clone(),
+			reset,
+			warned("4h"),
+		];
+		assert_eq!(cells(0), (row, 2));
+		// Past the time it was to run out, the reset is back, still toned.
+		let (row, flames) = cells(61);
+		assert_eq!((&row[0], &row[1]), (&warned("4h59m"), &quiet_pace("4h59m")));
+		assert_eq!((&row[5], flames), (&warned("2h59m"), 1));
 	}
 }

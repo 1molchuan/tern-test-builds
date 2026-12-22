@@ -35,6 +35,10 @@ pub struct Report {
 /// How long a reading holds over reports that tell none for its provider.
 pub const HOLD: jiff::SignedDuration = jiff::SignedDuration::from_hours(24);
 
+/// How old a reading may get, while nothing newer comes, before it counts
+/// as held: a good part of the shortest window (5h) has passed by then.
+pub const CURRENT: jiff::SignedDuration = jiff::SignedDuration::from_hours(1);
+
 impl Report {
 	/// Provider `id`'s limits, when omp reports any.
 	pub fn provider(&self, id: &str) -> Option<&Provider> {
@@ -63,6 +67,21 @@ impl Report {
 			.providers
 			.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
 	}
+
+	/// Ages the report while no newer one comes: once it is `after` old its
+	/// providers are held ([`Provider::held`]), and past [`HOLD`] they leave.
+	pub fn lapse(&mut self, now: Timestamp, after: jiff::SignedDuration) {
+		let read = self
+			.generated
+			.filter(|at| now.duration_since(*at) >= after);
+		for provider in &mut self.providers {
+			provider.held = provider.held.or(read);
+		}
+		self.providers.retain(|p| {
+			p.held
+				.is_none_or(|read| now.duration_since(read) <= HOLD)
+		});
+	}
 }
 
 /// One provider's usage windows and the accounts behind them.
@@ -78,8 +97,8 @@ pub struct Provider {
 	pub accounts: Vec<Account>,
 	/// The accounts omp knows without usage to tell.
 	pub quiet:    Vec<Quiet>,
-	/// When omp read these numbers, once a later report told none
-	/// ([`Report::hold`]).
+	/// When these numbers were read, once a later report told none
+	/// ([`Report::hold`]) or none came for long ([`Report::lapse`]).
 	pub held:     Option<Timestamp>,
 }
 
@@ -113,23 +132,36 @@ impl Provider {
 
 	/// What a widget or card calls window `w`: its model's name (`Flash
 	/// Lite`; `short`: [`family`], `Lite`); else its meter's name (`Fable`;
-	/// `short`: its first three letters, `Fab`) when the provider has
-	/// windows without one too; else its label (`5h`).
+	/// `short`: its first three letters, `Fab`, unless another meter begins
+	/// with them too) when the provider has windows without that meter, and
+	/// its label after it when the meter has several (`Gemini 5h`); else its
+	/// label (`5h`).
 	pub fn window_name(&self, w: &Window, short: bool) -> String {
 		if let Some(model) = &w.model {
 			return if short { family(model) } else { model.clone() };
 		}
-		match &w.meter {
-			Some(meter) if self.windows.iter().any(|o| o.meter.is_none()) => {
-				let name = capitalized(meter);
-				if short {
-					name.chars().take(3).collect()
-				} else {
-					name
-				}
-			},
-			_ => w.label.clone(),
+		let Some(meter) = &w.meter else {
+			return w.label.clone();
+		};
+		let meters = || self.windows.iter().map(|o| o.meter.as_ref());
+		if meters().all(|other| other == Some(meter)) {
+			return w.label.clone();
 		}
+		let mut name = capitalized(meter);
+		if short {
+			let head: String = name.chars().take(3).collect();
+			let alike = meters()
+				.flatten()
+				.any(|other| other != meter && capitalized(other).starts_with(&head));
+			if !alike {
+				name = head;
+			}
+		}
+		if meters().filter(|other| *other == Some(meter)).count() > 1 {
+			name.push(' ');
+			name.push_str(&w.label);
+		}
+		name
 	}
 }
 
@@ -259,7 +291,12 @@ impl Pace {
 
 	/// The pace of a window lasting `duration_ms` until `resets`, its share
 	/// `used` spent at `measured`.
-	fn new(used: f64, duration_ms: u64, resets: Timestamp, measured: Timestamp) -> Option<Self> {
+	pub fn new(
+		used: f64,
+		duration_ms: u64,
+		resets: Timestamp,
+		measured: Timestamp,
+	) -> Option<Self> {
 		if used <= 0.0 || duration_ms >= Self::MONTH_MS {
 			return None;
 		}
@@ -1442,6 +1479,39 @@ mod tests {
 		assert_eq!(labels(&codex.headline()), ["7d"]);
 		assert_eq!(codex.window_name(&codex.windows[0], true), "7d");
 		assert!((codex.peak() - 0.4).abs() < 1e-6);
+	}
+
+	#[test]
+	fn windows_of_several_meters_keep_both_names() {
+		let report = report();
+		let mut provider = report.provider("anthropic").expect("claude").clone();
+		let window = |meter: &str, label: &str| Window {
+			label: label.to_owned(),
+			meter: Some(meter.to_owned()),
+			..provider.windows[0].clone()
+		};
+		let windows = |other: &str| {
+			vec![
+				window("Gemini Models", "5h"),
+				window("Gemini Models", "7d"),
+				window(other, "5h"),
+				window(other, "7d"),
+			]
+		};
+		let (apart, alike) = (windows("Claude Models"), windows("Gemma Models"));
+		let names = |p: &Provider, short: bool| -> Vec<String> {
+			p.windows.iter().map(|w| p.window_name(w, short)).collect()
+		};
+		provider.windows = apart;
+		assert_eq!(names(&provider, false), [
+			"Gemini Models 5h",
+			"Gemini Models 7d",
+			"Claude Models 5h",
+			"Claude Models 7d"
+		]);
+		assert_eq!(names(&provider, true), ["Gem 5h", "Gem 7d", "Cla 5h", "Cla 7d"]);
+		provider.windows = alike;
+		assert_eq!(names(&provider, true), names(&provider, false), "`Gem` would name both");
 	}
 
 	#[test]

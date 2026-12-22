@@ -18,7 +18,7 @@
 //! `widgets fixture` ([`Feeds::fixture`]) stops them and lays out fixed
 //! data instead, so scenarios shoot the same pixels every run.
 
-use std::{collections::VecDeque, time::Duration};
+use std::{borrow::Cow, collections::VecDeque, time::Duration};
 
 use jiff::Timestamp;
 #[cfg(desktop)]
@@ -64,7 +64,7 @@ pub struct Feeds {
 	/// Chat readings stay separate: an omp refresh must never hold a chat's
 	/// accounts over a change of source.
 	chats:      Vec<ChatReading>,
-	/// The remote hosts' omp reports.
+	/// The other machines' omp reports.
 	hosts:      Vec<HostUsage>,
 	/// The last usage report.
 	pub usage:  Option<Report>,
@@ -84,9 +84,16 @@ pub struct Feeds {
 	hidden:     bool,
 }
 
+/// An agent chat's own reading of its account.
 struct ChatReading {
+	/// The chat's pane.
 	pane:     u64,
+	/// When it was read, by the clock of the chat's machine: with the
+	/// account, what tells a new reading from this one.
+	at:       Timestamp,
+	/// The same by this machine's clock, never ahead of it.
 	read:     Timestamp,
+	/// The reading.
 	provider: crate::usage::Provider,
 }
 
@@ -143,53 +150,74 @@ impl Feeds {
 	}
 
 	/// Every reading, with its precedence: its rank, when it was read (only
-	/// where the newest wins) and a tie break.
+	/// where the newest wins) and a tie break. A failed run alone changes
+	/// none of it: the widget would show another account until the next one.
 	fn readings(
 		&self,
 	) -> impl Iterator<Item = (&crate::usage::Provider, Source<'_>, (u8, Timestamp, u64))> {
-		let omp = |report: Option<&'_ Report>, failed: bool, rank: u8| {
-			let generated = report.and_then(|r| r.generated);
-			move |held: Option<Timestamp>| {
-				if held.is_none() && !failed {
-					(rank, Timestamp::MIN)
-				} else {
-					(0, held.or(generated).unwrap_or(Timestamp::MIN))
-				}
-			}
+		let key = |p: &crate::usage::Provider, rank: u8, read: Timestamp, tie: u64| {
+			p.held.map_or((rank, read, tie), |read| (0, read, tie))
 		};
-		let here = self.usage.iter().flat_map(move |report| {
-			let key = omp(Some(report), self.failed.is_some(), 3);
-			report.providers.iter().map(move |p| {
-				let (rank, read) = key(p.held);
-				(p, Source::Here, (rank, read, 0))
-			})
-		});
+		let here = self
+			.usage
+			.iter()
+			.flat_map(|report| &report.providers)
+			.map(move |p| (p, Source::Here, key(p, 3, Timestamp::MIN, 0)));
 		let hosts = self.hosts.iter().flat_map(move |usage| {
 			let rank = if usage.host == self.host { 4 } else { 1 };
-			let key = omp(usage.report.as_ref(), usage.failed.is_some(), rank);
+			let tie = u64::MAX - u64::from(usage.host);
 			usage
 				.report
 				.iter()
-				.flat_map(|r| &r.providers)
-				.map(move |p| {
-					let (rank, read) = key(p.held);
-					(p, Source::Host(usage), (rank, read, u64::MAX - u64::from(usage.host)))
-				})
+				.flat_map(|report| &report.providers)
+				.map(move |p| (p, Source::Host(usage), key(p, rank, Timestamp::MIN, tie)))
 		});
-		let chats = self.chats.iter().map(|chat| {
-			let rank = if chat.provider.held.is_none() { 2 } else { 0 };
-			(&chat.provider, Source::Chat, (rank, chat.read, chat.pane))
+		let chats = self.chats.iter().map(move |chat| {
+			(&chat.provider, Source::Chat, key(&chat.provider, 2, chat.read, chat.pane))
 		});
 		here.chain(hosts).chain(chats)
 	}
 
-	/// Why the last run behind `source` brought no report (`None`: this
-	/// machine's).
-	pub(super) fn failure<'a>(&'a self, source: Option<Source<'a>>) -> Option<&'a str> {
+	/// Why the last run behind `source` brought no report. Without a reading
+	/// to show (`None`): why each omp asked gave none, a line each, the
+	/// focused host's first and the other machines' by name.
+	pub(super) fn failure<'a>(&'a self, source: Option<Source<'a>>) -> Option<Cow<'a, str>> {
 		match source {
-			Some(Source::Host(usage)) => usage.failed.as_deref(),
+			Some(Source::Host(usage)) => usage.failed.as_deref().map(Cow::Borrowed),
 			Some(Source::Chat) => None,
-			Some(Source::Here) | None => self.failed.as_deref(),
+			Some(Source::Here) => self.failed.as_deref().map(Cow::Borrowed),
+			None => {
+				let hosts = |focused: bool| {
+					self
+						.hosts
+						.iter()
+						.filter(move |usage| (usage.host == self.host) == focused)
+						.filter_map(|usage| {
+							let why = usage.failed.as_ref()?;
+							Some(format!("{}: {why}", usage.name))
+						})
+				};
+				let lines: Vec<String> = hosts(true)
+					.chain(self.failed.clone())
+					.chain(hosts(false))
+					.collect();
+				(!lines.is_empty()).then(|| Cow::Owned(lines.join("\n")))
+			},
+		}
+	}
+
+	/// Whether any omp has reported yet, whatever it told.
+	pub(super) fn reported(&self) -> bool {
+		self.usage.is_some() || self.hosts.iter().any(|usage| usage.report.is_some())
+	}
+
+	/// Whether a run behind `source` (`None`: any) is under way.
+	pub(super) fn busy(&self, source: Option<Source<'_>>) -> bool {
+		match source {
+			Some(Source::Host(usage)) => usage.busy,
+			Some(Source::Chat) => false,
+			Some(Source::Here) => self.fetching(),
+			None => self.fetching() || self.hosts.iter().any(|usage| usage.busy),
 		}
 	}
 
@@ -221,7 +249,7 @@ impl Feeds {
 		self.vitals.back()
 	}
 
-	/// Whether a usage run is under way.
+	/// Whether a run of this machine's omp is under way.
 	#[cfg_attr(
 		not(desktop),
 		expect(
@@ -229,7 +257,7 @@ impl Feeds {
 			reason = "the desktop body reads the fetcher, which is not const"
 		)
 	)]
-	pub fn fetching(&self) -> bool {
+	fn fetching(&self) -> bool {
 		#[cfg(desktop)]
 		return self
 			.fetcher
@@ -729,7 +757,15 @@ fn poll_usage(feeds: &mut Feeds) -> bool {
 			feeds.usage = Some(report);
 			feeds.failed = None;
 		},
-		Err(why) => feeds.failed = Some(why),
+		Err(why) => {
+			// One failed run says nothing of the last reading; a row of them
+			// lets it age.
+			if feeds.failed.replace(why).is_some()
+				&& let Some(report) = &mut feeds.usage
+			{
+				report.lapse(jiff::Timestamp::now(), crate::usage::CURRENT);
+			}
+		},
 	}
 	true
 }

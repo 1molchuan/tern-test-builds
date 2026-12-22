@@ -9,7 +9,7 @@ use serde_json::Value;
 use tern_acpchat::quota::{PROP, Snapshot};
 
 use super::{ChatReading, Feeds, Tern, hosts};
-use crate::usage::{Account, Cell, HOLD, Provider, Window};
+use crate::usage::{Account, CURRENT, Cell, HOLD, Pace, Provider, Window};
 
 pub(in crate::view::widgets) fn observe(app: &mut Tern) {
 	let feeds = &mut app.widgets.feeds;
@@ -50,19 +50,32 @@ impl Feeds {
 		for (pane, host, prop) in live {
 			let Some(prop) = prop else {
 				// A live dock dropping its reading (e.g. on sign-out) is different
-				// from a chat going away. Don't retain a previous identity there.
-				self.chats.retain(|c| c.pane != pane);
+				// from a chat going away. Don't retain a previous identity there,
+				// nor what closed chats left of the same account.
+				if let Some(i) = self.chats.iter().position(|c| c.pane == pane) {
+					let gone = self.chats.remove(i).provider;
+					self.chats.retain(|c| {
+						let p = &c.provider;
+						p.held.is_none()
+							|| p.id != gone.id
+							|| p.name != gone.name
+							|| p.accounts[0].who != gone.accounts[0].who
+					});
+				}
 				continue;
 			};
-			let Some(read) = prop
+			let Some(at) = prop
 				.get("at")
 				.and_then(Value::as_i64)
 				.and_then(|ms| Timestamp::from_millisecond(ms).ok())
 			else {
 				continue;
 			};
+			// The window can't ask a chat again: an idle one's reading ages as
+			// if the chat had closed.
+			let held = |read: Timestamp| (now.duration_since(read) >= CURRENT).then_some(read);
 			if let Some(chat) = self.chats.iter_mut().find(|c| c.pane == pane) {
-				if chat.read == read
+				if chat.at == at
 					&& chat.provider.accounts[0].who.as_deref()
 						== prop.get("account").and_then(Value::as_str)
 					&& chat.provider.id
@@ -71,15 +84,18 @@ impl Feeds {
 							.and_then(Value::as_str)
 							.unwrap_or_default()
 				{
-					chat.provider.held = None;
+					chat.provider.held = held(chat.read);
 					continue;
 				}
 				self.chats.retain(|c| c.pane != pane);
 			}
-			if let Ok(snapshot) = Snapshot::deserialize(prop)
-				&& let Some(provider) = provider(snapshot, host, read)
+			let read = at.min(now);
+			if now.duration_since(read) <= HOLD
+				&& let Ok(snapshot) = Snapshot::deserialize(prop)
+				&& let Some(mut provider) = provider(snapshot, host, read)
 			{
-				self.chats.push(ChatReading { pane, read, provider });
+				provider.held = held(read);
+				self.chats.push(ChatReading { pane, at, read, provider });
 			}
 		}
 		self
@@ -119,6 +135,9 @@ fn provider(snapshot: Snapshot, host: Option<&str>, read: Timestamp) -> Option<P
 			.reset
 			.and_then(|s| Timestamp::from_second(s).ok())
 			.filter(|at| *at > read);
+		let pace = duration
+			.filter(|_| !m.exhausted)
+			.and_then(|d| Pace::new(m.used, u64::try_from(d.as_millis()).ok()?, resets?, read));
 		windows.push(Window {
 			label,
 			duration,
@@ -128,7 +147,7 @@ fn provider(snapshot: Snapshot, host: Option<&str>, read: Timestamp) -> Option<P
 			resets,
 			accounts: 1,
 		});
-		cells.push(Some(Cell { used, resets, exhausted: m.exhausted, amount: None, pace: None }));
+		cells.push(Some(Cell { used, resets, exhausted: m.exhausted, amount: None, pace }));
 	}
 	let mut name = snapshot.name;
 	if let Some(host) = host {
@@ -187,6 +206,77 @@ mod tests {
 		assert_eq!(f.provider("anthropic").unwrap().0.held, Some(now));
 		f.observe_chats(std::iter::empty(), now + Duration::from_hours(25));
 		assert!(f.provider("anthropic").is_none());
+	}
+
+	#[test]
+	fn an_idle_chats_reading_ages_like_a_closed_ones() {
+		let mut f = Feeds::default();
+		let start = Timestamp::UNIX_EPOCH;
+		let idle = snapshot("anthropic", 0, Some("sun@example.org"), 0.41);
+		let mut held = |hours: i64| {
+			let now = start + jiff::SignedDuration::from_hours(hours);
+			f.observe_chats([(1, None, Some(&idle))].into_iter(), now);
+			f.provider("anthropic").map(|(p, _)| p.held)
+		};
+		assert_eq!(held(0), Some(None));
+		assert_eq!(held(1), Some(Some(start)));
+		assert_eq!(held(25), None);
+		assert_eq!(held(26), None, "still on the dock, still too old");
+	}
+
+	#[test]
+	fn a_failed_omp_run_keeps_its_report_until_both_are_held_and_the_later_wins() {
+		let minutes = |n: i64| Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_mins(n);
+		let omp = snapshot("anthropic", 0, Some("sun@example.org"), 0.41);
+		for (read, later) in [(20, 0.41), (40, 0.72)] {
+			let chat = snapshot("anthropic", read * 60_000, Some("moon@example.org"), 0.72);
+			let p = provider(Snapshot::deserialize(&omp).unwrap(), None, minutes(30)).unwrap();
+			let report =
+				Report { providers: vec![p], generated: Some(minutes(30)), ..Report::default() };
+			let mut f = Feeds {
+				usage: Some(report),
+				failed: Some("timed out".into()),
+				..Feeds::default()
+			};
+			f.observe_chats([(1, None, Some(&chat))].into_iter(), minutes(45));
+			f.observe_chats(std::iter::empty(), minutes(50));
+			assert_eq!(f.provider("anthropic").unwrap().0.peak(), 0.41);
+			f.usage.as_mut().unwrap().lapse(minutes(95), CURRENT);
+			f.observe_chats(std::iter::empty(), minutes(95));
+			assert_eq!(f.provider("anthropic").unwrap().0.peak(), later);
+		}
+	}
+
+	#[test]
+	fn signing_out_drops_what_closed_chats_read_of_the_account() {
+		let mut f = Feeds::default();
+		let now = Timestamp::UNIX_EPOCH;
+		let sun = snapshot("anthropic", 0, Some("sun@example.org"), 0.41);
+		let moon = snapshot("anthropic", 0, Some("moon@example.org"), 0.72);
+		let live = [(1, None, Some(&sun)), (2, None, Some(&sun)), (3, None, Some(&moon))];
+		f.observe_chats(live.into_iter(), now);
+		f.observe_chats([(2, None, None)].into_iter(), now);
+		let p = f.providers().next().unwrap();
+		assert_eq!(p.accounts[0].who.as_deref(), Some("moon@example.org"));
+		assert_eq!(f.chats.len(), 1);
+	}
+
+	#[test]
+	fn a_chats_windows_have_a_pace() {
+		let mut f = Feeds::default();
+		let hours = |n: i64| Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(n);
+		let quota = json!({"provider":"anthropic","name":"Agent","at":0,"account":null,"meters":[
+ {"window":"PT5H","used":0.8,"reset":hours(1).as_second(),"exhausted":false},
+ {"window":"PT5H","used":1.0,"reset":hours(1).as_second(),"exhausted":true}]});
+		f.observe_chats([(1, None, Some(&quota))].into_iter(), hours(0));
+		let (p, _) = f.provider("anthropic").unwrap();
+		let paces: Vec<_> = p.accounts[0]
+			.cells
+			.iter()
+			.map(|c| c.as_ref().unwrap().pace)
+			.collect();
+		// 80% was spent in four hours, level with the window.
+		assert_eq!(paces, [Some(Pace { stage: crate::usage::Stage::On, empty: None }), None]);
 	}
 
 	#[test]
