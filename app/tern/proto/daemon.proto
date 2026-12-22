@@ -239,10 +239,11 @@ message Spawn {
   // before level 35 skips it and starts the program unconfined, so a window
   // sends it only to one at that level or later.
   TabLimits limits = 11;
-  // The block closed with its tab that this one reopens (protocol 81): the
-  // daemon starts it as a restart would bring that block back, resuming the
-  // chat or program it ran. Unset, or a block the daemon no longer keeps:
-  // the program afresh, as a daemon before level 81 starts it.
+  // The block closed with its tab that this one reopens (protocol 81), or
+  // the restarted pane itself (protocol 92): the daemon starts it as a
+  // restart would bring that block back, resuming the chat or program it
+  // ran. Unset, or a block the daemon no longer keeps: the program afresh,
+  // as a daemon before those levels starts it.
   optional uint64 reopens = 12;
 }
 

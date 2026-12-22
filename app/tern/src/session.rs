@@ -3580,10 +3580,10 @@ impl Session {
 	}
 
 	/// Holds tab `id` to `limits` (none: lifts them): its programs restart,
-	/// each in the tab's sandbox with the new ceilings, or outside any. Asks
-	/// nothing; `view::guard::limit` confirms first. On a Mac, a tab of this
-	/// machine given limits registers Tern's limits helper
-	/// ([`crate::limits::register_helper`]).
+	/// each in the tab's sandbox with the new ceilings, or outside any, and
+	/// go on with the chats they ran. Asks nothing; `view::guard::limit`
+	/// confirms first. On a Mac, a tab of this machine given limits registers
+	/// Tern's limits helper ([`crate::limits::register_helper`]).
 	pub fn limit_tab(&mut self, id: u64, limits: Limits) {
 		let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
 			return;
@@ -3597,8 +3597,11 @@ impl Session {
 		}
 		tab.limits = limits;
 		let blocks = tab.blocks();
-		for pane in blocks {
-			self.restart(pane);
+		for id in blocks {
+			if let Some(pane) = self.pane_mut(id) {
+				pane.reopens = Some(hosts::native(id));
+			}
+			self.restart(id);
 		}
 		self.touch();
 	}

@@ -1691,8 +1691,9 @@ fn daemons_get_the_resolved_plugin_locale_on_attachment_and_on_changes() {
 
 /// A limited tab's programs start in its sandbox: its restarted pane
 /// and a split into it do, a new tab's pane doesn't, and lifting the
-/// limits restarts them unconfined. A daemon that would ignore the
-/// limits starts nothing there and the pane says why.
+/// limits restarts them unconfined. The restarted ones reopen themselves,
+/// so their chats go on. A daemon that would ignore the limits starts
+/// nothing there and the pane says why.
 #[cfg(desktop)]
 #[test]
 fn a_limited_tabs_panes_start_in_its_sandbox() {
@@ -1723,10 +1724,11 @@ fn a_limited_tabs_panes_start_in_its_sandbox() {
 		s.set_wake(Wake::Noop);
 		(s, sent)
 	};
-	let spawns = |sent: &parking_lot::Mutex<Vec<Request>>| -> Vec<(u64, Option<TabLimits>)> {
+	type Started = (u64, Option<TabLimits>, Option<u64>);
+	let spawns = |sent: &parking_lot::Mutex<Vec<Request>>| -> Vec<Started> {
 		let sent = sent.lock();
 		let spawns = sent.iter().filter_map(|r| match r {
-			Request::Spawn(spawn) => Some((spawn.pane, spawn.limits)),
+			Request::Spawn(spawn) => Some((spawn.pane, spawn.limits, spawn.reopens)),
 			_ => None,
 		});
 		spawns.collect()
@@ -1743,15 +1745,15 @@ fn a_limited_tabs_panes_start_in_its_sandbox() {
 	s.new_tab_in(std::env::temp_dir());
 	let other = s.focus_id().expect("a new tab's pane");
 	let confined = Some(TabLimits { tab: hosts::native(tab), limits });
+	let [first, split, other] = [first, split, other].map(hosts::native);
 	assert_eq!(spawns(&sent), [
-		(hosts::native(first), confined),
-		(hosts::native(split), confined),
-		(hosts::native(other), None),
+		(first, confined, Some(first)),
+		(split, confined, None),
+		(other, None, None),
 	]);
 	sent.lock().clear();
 	s.limit_tab(tab, Limits::NONE);
-	let lifted = spawns(&sent);
-	assert_eq!(lifted, [(hosts::native(first), None), (hosts::native(split), None)]);
+	assert_eq!(spawns(&sent), [(first, None, Some(first)), (split, None, Some(split))]);
 
 	let (mut s, sent) = attached(LIMITS_LEVEL - 1);
 	let (tab, first) = s.tab().map(|t| (t.id, t.focus)).expect("a tab");

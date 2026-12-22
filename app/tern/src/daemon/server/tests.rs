@@ -3152,9 +3152,9 @@ fn a_spawn_never_replaces_a_running_pane() {
 
 /// A block reopened with its closed tab comes back as a restart would bring
 /// it: an agent block whose omp reported its session relaunches its own
-/// command resuming it. One with nothing to resume, or reopening a block
-/// the daemon no longer keeps, runs its command afresh, never a login shell
-/// in its place.
+/// command resuming it, as does a running one that restarts reopening
+/// itself. One with nothing to resume, or reopening a block the daemon no
+/// longer keeps, runs its command afresh, never a login shell in its place.
 #[cfg(unix)]
 #[test]
 fn a_reopened_agent_block_resumes_its_chat_and_else_starts_afresh() {
@@ -3202,6 +3202,20 @@ fn a_reopened_agent_block_resumes_its_chat_and_else_starts_afresh() {
 	assert_eq!(args(&daemon, 8), ["-c", "sleep 30"]);
 	// Pane 5 reopened once already.
 	daemon.note(Note::Request(1, Request::Spawn(agent(9, Some(5)))));
+	assert_eq!(args(&daemon, 9), ["-c", "sleep 30"]);
+
+	// A running block reopening itself goes on with its chat, however often;
+	// restarted without, it starts afresh.
+	let resumed = ["-c", "sleep 30 --resume \"$1\"", "tern", file.as_str()];
+	daemon.panes.get_mut(&9).expect("it runs").handles.handle = Some(Handle::Omp(file.clone()));
+	for id in [1, 2] {
+		daemon.note(Note::Request(1, Request::RestartPane { id, spawn: agent(9, Some(9)) }));
+		assert_eq!(args(&daemon, 9), resumed);
+	}
+	daemon.note(Note::Request(1, Request::RestartPane { id: 3, spawn: agent(9, None) }));
+	assert_eq!(args(&daemon, 9), ["-c", "sleep 30"]);
+	// One with no chat reopens as it started.
+	daemon.note(Note::Request(1, Request::RestartPane { id: 4, spawn: agent(9, Some(9)) }));
 	assert_eq!(args(&daemon, 9), ["-c", "sleep 30"]);
 }
 
@@ -6303,6 +6317,26 @@ mod hibernation {
 		assert!(replies.iter().any(
 			|r| matches!(r, Reply::Synced { pane: 7, child_pid: Some(pid), .. } if *pid == after)
 		));
+	}
+
+	#[test]
+	fn a_sleeping_pane_restarted_to_go_on_resumes_its_chat() {
+		let dir = tempfile::tempdir().unwrap();
+		let (wakeup, mut daemon, _window, session) = sleepy_daemon(dir.path(), "exit 0");
+		daemon.begin_hibernate(7).unwrap();
+		settle_sleep(&mut daemon, &wakeup);
+		assert!(daemon.panes[&7].is_hibernated());
+		let mut spawn = shell(dir.path(), &["-c", "exec /bin/sh chat.sh"]);
+		spawn.reopens = Some(7);
+		daemon.request(1, Request::RestartPane { id: 9, spawn });
+		let p = &daemon.panes[&7];
+		assert!(p.sleep.is_awake());
+		let session = session.canonicalize().unwrap();
+		assert_eq!(p.args[1..], [
+			"exec /bin/sh chat.sh --resume \"$1\"",
+			"tern",
+			session.to_str().unwrap()
+		]);
 	}
 
 	#[test]

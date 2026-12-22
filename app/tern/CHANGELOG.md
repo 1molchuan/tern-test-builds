@@ -179,6 +179,7 @@ versions (`src/changelog.rs`).
 
 #### Tabs
 
+- Changing a tab's vCPU or RAM limit started its omp or agent chat over instead of going on with the open session
 - A disconnected host with a long name no longer pushes its Retry button out of the vertical tab list, where it covered and blurred a browser block beside the sidebar
 - In Float with side tabs, the toolbar could overlap the session name and spill over the terminal
 - With Float and Side tabs, typing and pointer movement no longer shift the terminal, and full screen no longer leaves an empty strip at the top
