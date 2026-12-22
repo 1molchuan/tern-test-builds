@@ -65,19 +65,11 @@ pub struct Entry {
 /// resolve against `home` (else the current directory), absolute paths stay.
 pub fn expand(text: &str, home: Option<&Path>) -> PathBuf {
 	let text = text.trim();
-	let base = || home.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+	let base = home.unwrap_or_else(|| Path::new("."));
 	if text.is_empty() || text == "~" {
-		return base();
+		return base.to_path_buf();
 	}
-	if let Some(rest) = text.strip_prefix("~/") {
-		return base().join(rest);
-	}
-	let path = Path::new(text);
-	if path.is_absolute() {
-		path.to_path_buf()
-	} else {
-		base().join(path)
-	}
+	crate::pathlink::join(base, Path::new(text.strip_prefix("~/").unwrap_or(text)))
 }
 
 /// `path` for display, with the home directory shortened to `~`.
@@ -576,6 +568,22 @@ mod tests {
 		assert_eq!(tilde(&home.join("src"), Some(home)), "~/src");
 		assert_eq!(tilde(home, Some(home)), "~");
 		assert_eq!(tilde(Path::new("/tmp"), Some(home)), "/tmp");
+	}
+
+	#[test]
+	fn remote_completion_preserves_absolute_and_home_relative_directories() {
+		for (typed, expected) in [
+			("/home/me/repo", "/home/me/repo"),
+			("~/work/repo", "~/work/repo"),
+			("work/repo", "~/work/repo"),
+			(r"C:\work\repo", r"C:\work\repo"),
+		] {
+			let path = expand(typed, Some(Path::new("~")));
+			assert_eq!(path.as_os_str(), expected);
+		}
+		let (dir, prefix) = split("work/re");
+		assert_eq!(expand(&dir, Some(Path::new("~"))).as_os_str(), "~/work/");
+		assert_eq!(prefix, "re");
 	}
 
 	#[test]

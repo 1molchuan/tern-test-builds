@@ -536,8 +536,14 @@ fn snippet_of(
 		_ => None,
 	};
 	Some(DiffSnippet {
-		file: FileRef { host: hosts::host_of(id), path: repo.root.join(&request.path) },
-		old: request.old_path.as_ref().map(|old| repo.root.join(old)),
+		file: FileRef {
+			host: hosts::host_of(id),
+			path: stencil_files::proto::join(&repo.root, request.path.as_bytes()),
+		},
+		old: request
+			.old_path
+			.as_ref()
+			.map(|old| stencil_files::proto::join(&repo.root, old.as_bytes())),
 		scope: snippet::scope_label(&request.scope, subject),
 		runs,
 	})

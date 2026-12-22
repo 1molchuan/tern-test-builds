@@ -314,7 +314,7 @@ fn ask_about(app: &mut Tern, id: u64, target: Option<Lines>, question: &str) {
 	let (Some(open), Some(root)) = (super::open(app, id), git::root(app, id)) else {
 		return;
 	};
-	let file = root.root.join(&open.request.path);
+	let file = stencil_files::proto::join(&root.root, open.request.path.as_bytes());
 	let snippet = target
 		.as_ref()
 		.and_then(|l| super::hunk_snippet(app, id, l.side, l.start, l.end));

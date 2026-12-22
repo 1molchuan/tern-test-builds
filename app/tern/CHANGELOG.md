@@ -346,6 +346,9 @@ versions (`src/changelog.rs`).
 - `tern.timer` in a window plugin could fire late, waiting for something else to happen
 - Files › Open With did not show a plugin's own icon
 - After a timeout, the Rust and Python SDKs could report images from an earlier query
+#### Windows
+
+- Terminal links, Files and Git could open the wrong path or miss a file on a Linux or macOS host
 
 ## 1.0.1
 

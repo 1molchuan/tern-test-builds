@@ -808,6 +808,7 @@ impl Script {
 
 	/// Block `id` (`focus`: its tab's focused block).
 	fn block(&self, id: u64, focus: Option<u64>) -> Block {
+		use stencil_files::proto::path_string;
 		let saved = self.structure.panes.iter().find(|p| p.id == id);
 		let info = self.panes.iter().find(|p| p.pane == id);
 		let pip = self.structure.tabs.iter().find_map(|t| t.pip(id));
@@ -822,10 +823,7 @@ impl Script {
 						.and_then(|f| f.title.clone())
 				})
 				.unwrap_or_default(),
-			cwd: info.map_or_else(
-				|| saved.map_or_default(|p| p.cwd.to_string_lossy().into_owned()),
-				|p| p.cwd.clone(),
-			),
+			cwd: info.map_or_else(|| saved.map_or_default(|p| path_string(&p.cwd)), |p| p.cwd.clone()),
 			program: info.map_or_default(|p| p.program.clone()),
 			args: info.map_or_default(|p| p.args.clone()),
 			command: saved.and_then(|p| p.command.clone()),
@@ -834,18 +832,18 @@ impl Script {
 			procs: saved.is_some_and(|p| p.procs.is_some()),
 			git: saved
 				.and_then(|p| p.git.as_ref())
-				.map(|g| g.root.to_string_lossy().into_owned()),
+				.map(|g| path_string(&g.root)),
 			sqlite: saved.and_then(|p| p.sqlite.as_ref()).map(|b| {
 				b.target
 					.path()
-					.map_or_else(|| String::from(MEMORY_DB), |p| p.to_string_lossy().into_owned())
+					.map_or_else(|| String::from(MEMORY_DB), path_string)
 			}),
 			notebook: saved
 				.and_then(|p| p.notebook.as_ref())
-				.map(|b| b.path.to_string_lossy().into_owned()),
+				.map(|b| path_string(&b.path)),
 			board: saved
 				.and_then(|p| p.board.as_ref())
-				.map(|b| b.path.to_string_lossy().into_owned()),
+				.map(|b| path_string(&b.path)),
 			canvas: saved
 				.and_then(|p| p.canvas.as_ref())
 				.map(|b| b.canvas.clone()),

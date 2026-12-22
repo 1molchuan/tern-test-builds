@@ -738,7 +738,7 @@ fn commit_rename(app: &mut Tern) {
 	let Some((_, from)) = super::abs(app, &rel) else {
 		return;
 	};
-	let to = from.with_file_name(&name);
+	let to = crate::pathlink::with_file_name(&from, &name);
 	app.tree.phone.flash = Some(rows::join(super::parent(&rel), name.as_bytes()));
 	filetree::run_op(
 		&mut app.session,
@@ -1066,7 +1066,8 @@ fn copy_menu(app: &mut Tern, rel: &[u8]) {
 fn preview(app: &mut Tern, row: NodeId, target: &Target, pv: NodeId) {
 	let file = match target {
 		Target::Entry { rel, dir: false } => super::abs(app, rel),
-		Target::Change { path, .. } => super::repo(app).map(|repo| (repo.host, repo.root.join(path))),
+		Target::Change { path, .. } => super::repo(app)
+			.map(|repo| (repo.host, stencil_files::proto::join(&repo.root, path.as_bytes()))),
 		Target::Entry { rel, dir: true } => {
 			folder_preview(app, rel, pv);
 			return;
