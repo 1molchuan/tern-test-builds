@@ -702,11 +702,13 @@ fn a_view_block_a_model_block_and_a_mount_only_entry_share_a_package() {
 fn a_reload_that_changes_a_blocks_kind_drops_what_the_old_one_showed() {
 	let tmp = tempfile::tempdir().unwrap();
 	let plugins = tmp.path().join("plugins");
-	// `model` draws with the UI entry, `view` with a surface.
+	// `model` draws with the UI entry, `view` with a surface; `mute` is a UI
+	// block that never publishes a model.
 	let write = |model: &str, view: &str| {
 		let manifest = format!(
 			"[ui.side]\nentry = \"ui.luau\"\n[[blocks]]\nid = \"{model}\"\ntitle = \"M\"\nui = \
-			 \"side\"\n[[blocks]]\nid = \"{view}\"\ntitle = \"V\"\n"
+			 \"side\"\n[[blocks]]\nid = \"{view}\"\ntitle = \"V\"\n[[blocks]]\nid = \"mute\"\ntitle \
+			 = \"N\"\nui = \"side\"\n"
 		);
 		let host = format!(
 			r#"
@@ -715,6 +717,7 @@ fn a_reload_that_changes_a_blocks_kind_drops_what_the_old_one_showed() {
 			tern.block.define("{view}", {{ init = init, view = function()
 				return {{ main = tern.ui.col({{ tern.ui.text("view") }}) }}
 			end }})
+			tern.block.define("mute", {{ init = init, model = function() error("no") end }})
 			"#
 		);
 		plugin(&plugins, "swap", &manifest, &host);
@@ -727,7 +730,7 @@ fn a_reload_that_changes_a_blocks_kind_drops_what_the_old_one_showed() {
 		let launch = BlockLaunch { kind: kind.into(), ..BlockLaunch::default() };
 		rt.start_block(pane, &launch, 80, 24).expect("starts")
 	};
-	let _links = (start(1, "swap.a"), start(2, "swap.b"));
+	let _links = (start(1, "swap.a"), start(2, "swap.b"), start(3, "swap.mute"));
 	let drawn = |outs: &[Out], model: u64, view: u64| {
 		has_frame(outs, view)
 			&& outs
@@ -748,6 +751,7 @@ fn a_reload_that_changes_a_blocks_kind_drops_what_the_old_one_showed() {
 	assert!(rt.ui_checkpoint(2).is_some());
 	crate::block::feed_screen(&mut screen, 2, &outs);
 	assert!(!screen.surfaces().iter().any(|s| s.is_open()), "the old view closed");
+	assert_eq!(bytes(&outs, 3), "", "a UI block that never drew has no surface to close");
 }
 
 #[test]

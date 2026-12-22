@@ -646,6 +646,8 @@ struct BlockRecord {
 	cols:       u16,
 	/// Height in cells.
 	rows:       u16,
+	/// Whether a UI entry draws it (`Entry::block_ui`), not a surface.
+	direct:     bool,
 	/// Complete UI image for subscribers attaching after the last update.
 	checkpoint: Option<crate::replica::Frame>,
 	/// Its exit status, shared with its [`LuaLink`].
@@ -1253,12 +1255,15 @@ impl Runtime {
 					gone.push((pane, record.launch.kind.clone()));
 					continue;
 				};
-				if entry.block_ui(ty).is_none() {
+				let direct = entry.block_ui(ty).is_some();
+				if direct != record.direct {
+					record.direct = direct;
 					record.checkpoint = None;
-				} else if record.checkpoint.is_none() {
-					let mut bytes = Vec::new();
-					crate::block::close(&mut bytes, None, false);
-					outs.push(Out::PaneBytes { pane, bytes });
+					if direct {
+						let mut bytes = Vec::new();
+						crate::block::close(&mut bytes, None, false);
+						outs.push(Out::PaneBytes { pane, bytes });
+					}
 				}
 				if !router.send(&record.plugin, start) {
 					gone.push((pane, record.launch.kind.clone()));
@@ -1331,13 +1336,14 @@ impl Runtime {
 			.map(|link| Box::new(link) as Box<dyn stencil_term::Link>);
 		}
 		let missing = || tr!("host.no_block", kind = launch.kind.as_str());
-		let (entry, _) = self.catalog.block(&launch.kind).ok_or_else(missing)?;
+		let (entry, ty) = self.catalog.block(&launch.kind).ok_or_else(missing)?;
 		let plugin = entry.id.clone();
 		let router = &self.shared.router;
 		let exit = ExitCell::default();
 		router.0.blocks.lock().insert(pane, BlockRecord {
 			plugin: plugin.clone(),
 			launch: launch.clone(),
+			direct: entry.block_ui(ty).is_some(),
 			checkpoint: None,
 			cols,
 			rows,
