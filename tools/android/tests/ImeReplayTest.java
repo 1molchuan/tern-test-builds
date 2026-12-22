@@ -606,10 +606,15 @@ public final class ImeReplayTest {
         check("command arguments", k, "/review draft");
     }
 
-    private static void inputModes() {
+    /** Terminal and secret inputs where passwords open Xiaomi's Secure Keyboard, or not. */
+    private static void inputModes(boolean secureKeyboard) {
+        String system = secureKeyboard ? " (secure keyboard)" : "";
         start(false, "", true, false);
-        Keyboard raw = new Keyboard("raw terminal");
-        raw.expectType(InputType.TYPE_NULL);
+        Keyboard raw = new Keyboard("raw terminal" + system);
+        raw.expectType(secureKeyboard ? InputType.TYPE_NULL
+                : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                        | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         raw.call(() -> raw.ic().sendKeyEvent(
                 new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_J)));
         check("raw key reaches the terminal on key down", raw, "j");
@@ -620,7 +625,7 @@ public final class ImeReplayTest {
         check("raw terminal also accepts direct commits", raw, "jk");
 
         start(false, "");
-        Keyboard composing = new Keyboard("composing terminal");
+        Keyboard composing = new Keyboard("composing terminal" + system);
         composing.expectType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         composing.call(() -> composing.ic().setComposingText("ni", 1));
@@ -632,7 +637,7 @@ public final class ImeReplayTest {
 
         for (boolean field : new boolean[] {false, true}) {
             start(field, "", true, true);
-            Keyboard secret = new Keyboard(field ? "secret field" : "unmirrored secret");
+            Keyboard secret = new Keyboard((field ? "secret field" : "unmirrored secret") + system);
             secret.expectType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
                     | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             if ((secret.info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0) {
@@ -691,12 +696,18 @@ public final class ImeReplayTest {
         fieldMirror = StencilActivity.class.getDeclaredField("field");
         fieldMirror.setAccessible(true);
 
+        Field secureKeyboard = StencilActivity.class.getDeclaredField("secureKeyboard");
+        secureKeyboard.setAccessible(true);
+
         int failed = 0;
-        try {
-            inputModes();
-        } catch (AssertionError e) {
-            failed++;
-            System.out.println("FAIL " + e.getMessage());
+        for (boolean on : new boolean[] {true, false}) {
+            secureKeyboard.setBoolean(activity, on);
+            try {
+                inputModes(on);
+            } catch (AssertionError e) {
+                failed++;
+                System.out.println("FAIL " + e.getMessage());
+            }
         }
         for (int mode = 0; mode < 4; mode++) {
             boolean field = mode % 2 == 0;

@@ -24,6 +24,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Selection;
@@ -103,6 +104,10 @@ public final class StencilActivity extends NativeActivity {
     // The keyboard types each key at once where native code reports no field (a
     // terminal whose input takes no input method): see editorInputType.
     private boolean rawKeys;
+    // The system swaps the keyboard for Xiaomi's Secure Keyboard in password inputs
+    // (see secureKeyboardOn); read whenever the window gains focus, as the user turns
+    // it off in the system's settings.
+    private boolean secureKeyboard;
     // The focused input takes a secret: the keyboard types a password (see
     // SECRET_INPUT_TYPE).
     private boolean secretKeys;
@@ -1409,6 +1414,9 @@ public final class StencilActivity extends NativeActivity {
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
+        if (hasFocus) {
+            secureKeyboard = secureKeyboardOn();
+        }
         if (!hasFocus && editor != null) {
             editor.cancelConnection();
         }
@@ -1481,7 +1489,8 @@ public final class StencilActivity extends NativeActivity {
             info.initialCapsMode = 0;
             FieldMirror mirror = field != null && field.session == generation ? field : null;
             if (mirror == null) {
-                info.inputType = secretKeys ? SECRET_INPUT_TYPE : editorInputType(rawKeys);
+                info.inputType = secretKeys ? SECRET_INPUT_TYPE
+                        : editorInputType(rawKeys, secureKeyboard);
                 info.initialSelStart = ORIGIN;
                 info.initialSelEnd = ORIGIN;
                 connection = new EditorConnection(this, generation);
@@ -1636,12 +1645,57 @@ public final class StencilActivity extends NativeActivity {
     static final int SECRET_INPUT_TYPE = InputType.TYPE_CLASS_TEXT
             | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
 
-    private static int editorInputType(boolean raw) {
-        if (raw) {
+    /**
+     * The input type of the connection where native code reports no field (a
+     * terminal's cells). Raw keys ({@code raw}: the input takes no input method) ask
+     * for a visible password: keyboards then commit each key as it is typed, with no
+     * word held back as a composition until it is finished, no suggestions and no
+     * autocorrection, as terminals read keys. Where that would open Xiaomi's Secure
+     * Keyboard instead of the user's ({@code secureKeyboard}), they ask for key events
+     * alone, a type that keyboard leaves to the user's. Otherwise the keyboard may
+     * compose (an input method's languages, gesture typing) but suggests nothing it
+     * could not replace: only the text being typed is mirrored.
+     */
+    static int editorInputType(boolean raw, boolean secureKeyboard) {
+        if (raw && secureKeyboard) {
             return InputType.TYPE_NULL;
         }
-        return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        int variation = raw ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD : 0;
+        return InputType.TYPE_CLASS_TEXT | variation | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+    }
+
+    /**
+     * This system is a MIUI or HyperOS that opens Xiaomi's Secure Keyboard for every
+     * password input, visible ones included: its input method service does where the
+     * property is set, except in global builds. The property alone does not tell: other
+     * systems for Xiaomi's phones (LineageOS) set it too, without Xiaomi's classes.
+     */
+    private static final boolean HAS_SECURE_KEYBOARD = hasSecureKeyboard();
+
+    private static boolean hasSecureKeyboard() {
+        try {
+            return !Class.forName("miui.os.Build").getField("IS_GLOBAL_BUILD").getBoolean(null)
+                    && "1".equals(Class.forName("android.os.SystemProperties")
+                            .getMethod("get", String.class)
+                            .invoke(null, "ro.miui.has_security_keyboard"));
+        } catch (ReflectiveOperationException e) {
+            return false;
+        }
+    }
+
+    /** Password inputs open Xiaomi's Secure Keyboard: it is on unless the user turned it off. */
+    private boolean secureKeyboardOn() {
+        if (!HAS_SECURE_KEYBOARD) {
+            return false;
+        }
+        try {
+            return Settings.Secure.getInt(getContentResolver(), "enable_miui_security_ime", 1) != 0;
+        } catch (SecurityException e) {
+            // Android refuses apps the settings it hides; whether Xiaomi hides its own
+            // is up to the build.
+            return true;
+        }
     }
 
     /** The edit kind of key event {@code event}, or -1 for none. */
