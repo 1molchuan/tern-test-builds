@@ -19,7 +19,7 @@ use crate::{
 	overlay::Feed,
 	overlays::{auth, picker},
 	sessions::Index,
-	transcript::{self, End},
+	transcript::End,
 };
 
 /// The name `agentInfo` gives a custom agent configured without one (empty,
@@ -58,13 +58,12 @@ impl App {
 		}
 		// The schema has no quota capability yet, so it is read before parsing.
 		if matches!(request.what, Pending::Initialize) {
-			self.agent.quota =
-				super::Quota { supported: ext::supports_quota_status(&result), limits: None };
+			self.agent.quota.supported = ext::supports_quota_status(&result);
 		}
 		match request.what {
 			Pending::QuotaStatus => {
 				if let Some(status) = ext::QuotaStatus::parse(&result) {
-					self.agent.quota.limits = Some(transcript::Limits::from_quota(&status));
+					self.read_quota(&status);
 				} else {
 					tracing::debug!(%result, "dropped a quota/status answer without pools");
 				}

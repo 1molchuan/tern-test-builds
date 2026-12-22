@@ -287,6 +287,9 @@ pub fn tick(app: &mut Tern) {
 /// element per widget, and redraws those whose face changed.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("widgets_sync").entered();
+	// Record a chat's last reading even before its widget is placed.
+	#[cfg(desktop)]
+	feeds::observe(app);
 	let bar = has_bar(app);
 	// A window narrowed into the phone shell has none left to edit.
 	if !bar && editing(app) {

@@ -70,6 +70,25 @@ fold into dots. Claude Code and Codex stream the work over ACP; for
 Antigravity, Tern reads the child transcripts saved on the machine running
 the chat.
 
+### Usage widgets
+
+Open a chat, then choose **Edit widgets…** in the palette and add its
+usage widget. You don't need omp. Tern uses the limits the agent reports
+over ACP, including from custom agents and chats on remote hosts. Both the
+window and the host running the chat need this version of Tern. An older
+chat can keep running; reopen it after upgrading to share its readings.
+
+Claude Code and Codex need an adapter that reports quota (for example,
+Claude Code 0.118.1 and Codex 2.16.1, not Codex 2.13.0). Copilot and Vibe
+won't show a widget unless their agent reports limits. Antigravity 1.6.1
+or later can use its own `agy usage` command instead: Tern checks when the
+chat opens and after a turn if the reading is over five minutes old.
+
+A current omp report takes precedence for that provider. Otherwise the
+widget shows the newest reading from one open chat, never a sum across
+hosts or accounts. Its card names the source. When the chat closes the
+reading dims and stays available for up to a day from when it was read.
+
 ### When an agent needs you
 
 An agent that waits for you (an approval, a question, a plan to review, a

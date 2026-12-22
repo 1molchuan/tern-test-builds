@@ -50,6 +50,7 @@ struct UsageCard {
 	icon:      Option<Icon>,
 	provider:  Option<Provider>,
 	report:    bool,
+	chat:      bool,
 	generated: Option<Timestamp>,
 	busy:      bool,
 	failed:    Option<String>,
@@ -189,27 +190,36 @@ struct Refresh;
 impl Card for UsageCard {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
 		let feeds = &cx.app.widgets.feeds;
-		let report = feeds.usage.as_ref();
-		let provider = report.and_then(|r| r.provider(&self.id));
-		// A held reading (`Provider::held`) is as old as when omp read it.
-		let generated = provider
-			.and_then(|p| p.held)
-			.or_else(|| report.and_then(|r| r.generated));
-		let busy = feeds.fetching();
-		let mut changed =
-			self.busy != busy || self.report != report.is_some() || self.generated != generated;
+		let reading = feeds.provider(&self.id);
+		let chat = reading.is_some_and(|(_, chat)| chat);
+		let provider = reading.map(|(p, _)| p);
+		let report = chat || feeds.usage.is_some();
+		let generated = if chat {
+			provider.and_then(|p| p.accounts.first()?.fetched)
+		} else {
+			provider
+				.and_then(|p| p.held)
+				.or_else(|| feeds.usage.as_ref()?.generated)
+		};
+		let busy = !chat && feeds.fetching();
+		let failed = feeds.failed.as_ref().filter(|_| !chat);
+		let mut changed = self.chat != chat
+			|| self.busy != busy
+			|| self.report != report
+			|| self.generated != generated;
 		if self.provider.as_ref() != provider {
 			self.provider = provider.cloned();
 			changed = true;
 		}
-		if self.failed != feeds.failed {
-			self.failed.clone_from(&feeds.failed);
+		if self.failed.as_ref() != failed {
+			self.failed = failed.cloned();
 			changed = true;
 		}
 		if !changed && self.now.is_some_and(|was| !self.time_changed(was, cx.now)) {
 			return false;
 		}
-		self.report = report.is_some();
+		self.report = report;
+		self.chat = chat;
 		self.generated = generated;
 		self.busy = busy;
 		self.now = Some(cx.now);
@@ -235,8 +245,7 @@ impl Card for UsageCard {
 		let (content, sub) = match (self.report, self.provider.as_ref()) {
 			(false, _) => match self.failed.as_deref() {
 				Some(why) if why.contains("isn't installed") => {
-					let say = tr!("widgets.cards_usage.usage_comes_from_omp_which_isn_t_installed_here")
-						.into_owned();
+					let say = tr!("widgets.cards_usage.no_usage").into_owned();
 					(Body::Empty(say, None), String::new())
 				},
 				Some(why) => {
@@ -273,7 +282,7 @@ impl Card for UsageCard {
 						<span class="wgc-sub" class:none={sub.is_empty()}>{sub}</span>
 					</div>
 					<span class="wgc-meta wgc-usage-when">{when}</span>
-					<div class="wgc-tools">
+					<div class="wgc-tools" hidden={self.chat}>
 						<button class="wgc-act wgc-usage-refresh" class:busy={self.busy}
 							aria-label={tr!("widgets.cards_usage.refresh_usage")} title={tr!("widgets.cards_usage.ask_omp_for_usage_again")}
 							on:click={|doc, ev| { ev.stop(); doc.emit(ev.current, Refresh); }}><i:refresh/></button>

@@ -393,7 +393,10 @@ pub(super) fn usage(cx: &Cx<'_>, id: &str, style: Style) -> Face {
 	let feeds = &cx.app.widgets.feeds;
 	let icon =
 		Some(Glyph::Named(tr!("widgets.face.provider", id = stencil_i18n::Arg::display(&id))));
-	let Some(report) = &feeds.usage else {
+	let Some((p, chat)) = feeds.provider(id) else {
+		if feeds.usage.is_some() {
+			return Face::Blank(tr!("widgets.face.usage", id = stencil_i18n::Arg::display(&id)));
+		}
 		let (text, title) = match &feeds.failed {
 			Some(why) => (String::from("—"), why.clone()),
 			None => (String::from("…"), tr!("widgets.face.reading_usage_from_omp").into_owned()),
@@ -401,15 +404,12 @@ pub(super) fn usage(cx: &Cx<'_>, id: &str, style: Style) -> Face {
 		let tone = Some(String::from("muted"));
 		return Face::Meter(Meter { icon, text, title, tone, ..Meter::default() }, style);
 	};
-	let Some(p) = report.provider(id) else {
-		return Face::Blank(tr!("widgets.face.usage", id = stencil_i18n::Arg::display(&id)));
-	};
 	let peak = p.peak();
 	let meter = Meter {
 		icon,
 		value: Some(peak),
 		text: usage_text(p, cx.now),
-		title: usage_title(p, cx.now, feeds.failed.as_deref()),
+		title: usage_title(p, cx.now, feeds.failed.as_deref(), chat),
 		level: level(peak, (0.75, 1.0)),
 		tone: p.held.map(|_| String::from("muted")),
 		..Meter::default()
@@ -447,9 +447,12 @@ pub fn usage_text(p: &Provider, now: Timestamp) -> String {
 /// A usage widget's tooltip: the provider, then every window (meters too)
 /// with its share, accounts and reset; `failed`: why the last refresh
 /// brought nothing new.
-fn usage_title(p: &Provider, now: Timestamp, failed: Option<&str>) -> String {
-	let mut out =
-		tr!("widgets.face.usage_as_omp_reports_it", value = stencil_i18n::Arg::display(&p.name),);
+fn usage_title(p: &Provider, now: Timestamp, failed: Option<&str>, chat: bool) -> String {
+	let mut out = if chat {
+		tr!("widgets.mod.usage", value = stencil_i18n::Arg::display(&p.name))
+	} else {
+		tr!("widgets.face.usage_as_omp_reports_it", value = stencil_i18n::Arg::display(&p.name))
+	};
 	for w in &p.windows {
 		let name = match &w.meter {
 			Some(_) if w.model.is_none() => format!("{} ({})", w.label, p.window_name(w, false)),
@@ -462,6 +465,12 @@ fn usage_title(p: &Provider, now: Timestamp, failed: Option<&str>) -> String {
 		if let Some(at) = w.resets {
 			let _ = write!(out, ", resets in {}", crate::usage::left(at, now));
 		}
+	}
+	if chat {
+		if let Some(read) = p.held {
+			let _ = write!(out, "\nRead {} ago", crate::usage::left(now, read));
+		}
+		return out;
 	}
 	if let Some(read) = p.held {
 		let _ = write!(
@@ -568,7 +577,7 @@ mod tests {
 			quiet:    Vec::new(),
 			held:     Some(read),
 		};
-		let title = usage_title(&p, now, None);
+		let title = usage_title(&p, now, None, false);
 		assert!(title.ends_with("\nRead 1h35m ago; omp reports no usage for it now"), "{title}");
 	}
 

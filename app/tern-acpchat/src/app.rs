@@ -53,6 +53,7 @@ mod commands;
 mod events;
 mod input;
 mod prompts;
+mod quota;
 mod render;
 mod requests;
 mod rewind;
@@ -296,6 +297,9 @@ struct Quota {
 	/// limits in the dock. They belong to the connection, so replaying or
 	/// restoring a session's transcript never changes them.
 	limits:    Option<Limits>,
+	/// Bound to the identity at receipt, not at render.
+	snapshot:  Option<crate::quota::Snapshot>,
+	agy:       crate::agy::quota::Reader,
 }
 
 /// Signing in: the ways the agent offers, what a sign-in would send again,

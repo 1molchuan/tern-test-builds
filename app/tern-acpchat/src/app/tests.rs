@@ -1574,3 +1574,79 @@ fn composer_placeholder_uses_session_title_once_named() {
 		json!("Ask Antigravity — / commands · @ files")
 	);
 }
+
+#[test]
+fn quota_switch_discards_the_pending_answer_and_never_renames_a_reading() {
+	let mut chat = Chat::opened(json!({"protocolVersion":1,"agentCapabilities":{"quota":{}}}));
+	let auth = |email: &str| {
+		Event::AuthStatus(
+			serde_json::from_value(json!({"kind":"account","label":"Plan","account":{"email":email}}))
+				.unwrap(),
+		)
+	};
+	chat.app.event(&mut chat.ui, auth("sun@example.org"));
+	let pushed = || Event::QuotaStatus(QuotaStatus::parse(&quota_snapshot(10, 20)).unwrap());
+	chat.app.event(&mut chat.ui, pushed());
+	assert_eq!(
+		chat
+			.app
+			.agent
+			.quota
+			.snapshot
+			.as_ref()
+			.unwrap()
+			.account
+			.as_deref(),
+		Some("sun@example.org")
+	);
+	chat.app.event(&mut chat.ui, auth("moon@example.org"));
+	assert!(chat.app.agent.quota.snapshot.is_none());
+	assert!(
+		!chat
+			.app
+			.requests
+			.in_flight(|p| matches!(p, Pending::QuotaStatus))
+	);
+	chat.app.event(&mut chat.ui, pushed());
+	assert_eq!(
+		chat
+			.app
+			.agent
+			.quota
+			.snapshot
+			.as_ref()
+			.unwrap()
+			.account
+			.as_deref(),
+		Some("moon@example.org")
+	);
+}
+
+#[test]
+fn an_agent_without_quota_cannot_publish_unsolicited_limits() {
+	let mut chat = Chat::opened(json!({"protocolVersion":1}));
+	chat.app.event(
+		&mut chat.ui,
+		Event::QuotaStatus(QuotaStatus::parse(&quota_snapshot(10, 20)).unwrap()),
+	);
+	assert!(chat.app.agent.quota.snapshot.is_none());
+}
+
+#[test]
+fn agy_quota_never_runs_the_command_for_old_clients_or_when_acp_can_answer() {
+	for (version, capabilities) in
+		[("1.6.0", json!({})), ("1.6.1", json!({"quota":{}})), ("1.6.1-preview", json!({}))]
+	{
+		let mut chat = Chat::opened(
+			json!({"protocolVersion":1,"agentInfo":{"name":"agy","version":version},"agentCapabilities":capabilities}),
+		);
+		chat.app.agent.spec = Some(stencil_acp::launch::Spec {
+			program: "missing-agent".into(),
+			args:    vec![],
+			env:     vec![],
+		});
+		chat.app.refresh_agy(true);
+		assert!(!chat.app.agent.quota.agy.running());
+	}
+	assert!(crate::agy::quota::supports("1.6.1"));
+}
