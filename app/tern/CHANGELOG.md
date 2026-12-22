@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Windows
+
+- `ssh` from nushell could end with "missing or unsuitable terminal: xterm-kitty", such as when it starts tmux
+
 ## 1.0.2
 
 ### Breaking Changes
