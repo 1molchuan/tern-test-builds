@@ -6,6 +6,8 @@
 //! lines through scrolling, resizes and snapshots; nothing is indexed here.
 //! A command's line, exit status and duration come from the bars, so a shell
 //! that sends none (Tern's native prompt off) tells only where its output is.
+//! The bars keep the line only while the host asks for it
+//! ([`crate::SurfaceEnv::keep_commands`]).
 
 use std::ops::Range;
 
@@ -21,9 +23,11 @@ const REACH: usize = 512;
 /// ([`Screen::command_at`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CommandBlock<'a> {
-	/// The command line, when the shell reported it to a prompt Tern draws.
+	/// The command line, when the shell reported it to a prompt Tern draws
+	/// while the host had it kept ([`crate::SurfaceEnv::keep_commands`]).
 	pub line:        Option<&'a str>,
-	/// The range row its output starts on; `None` when it printed nothing.
+	/// The range row its output starts on; `None` when it printed nothing
+	/// (yet, while it runs).
 	pub output:      Option<i64>,
 	/// It is still running.
 	pub running:     bool,
@@ -46,6 +50,27 @@ impl Screen {
 			.into_iter()
 			.flatten()
 			.filter(|&row| self.starts_prompt(row))
+	}
+
+	/// The range row the newest prompt within `rows` starts on; `None` on
+	/// the alternate screen. Unlike [`Screen::prompt_rows`] it leaves no
+	/// scrollback unpacked, however far up the prompt is.
+	#[must_use]
+	pub fn last_prompt(&self, rows: Range<i64>) -> Option<i64> {
+		if self.alt_screen() {
+			return None;
+		}
+		let grid = rows.start.max(0)..rows.end.min(self.rows as i64);
+		if let Some(row) = grid.rev().find(|&row| self.starts_prompt(row)) {
+			return Some(row);
+		}
+		let len = self.scroll.history.len() as i64;
+		let index = |row: i64| usize::try_from(len + row.min(0)).unwrap_or(0);
+		self
+			.scroll
+			.history
+			.rposition_in(index(rows.start)..index(rows.end), |line| line.prompt == Prompt::Start)
+			.map(|at| at as i64 - len)
 	}
 
 	/// The command run at the prompt starting on range row `row`. `None` when
@@ -76,7 +101,9 @@ impl Screen {
 				|| output.is_some_and(|at| self.shell.command_row == Some(self.abs_of_range(at))));
 		Some(CommandBlock {
 			line: bar.and_then(|bar| bar.bar.command()),
-			output,
+			// The cursor still where its output would start: none yet.
+			output: output
+				.filter(|&at| !running || at != self.cursor.row as i64 || self.cursor.col > 0),
 			running,
 			status,
 			duration_ms: status.and_then(|_| self.bar_below(row)?.bar.shell_state()?.duration_ms),
@@ -93,7 +120,7 @@ impl Screen {
 	pub fn command_text(&self, row: i64) -> Option<String> {
 		let output = self.command_at(row)?.output?;
 		let text = self.whole_output(self.abs_of_range(output));
-		(!text.trim().is_empty()).then_some(text)
+		(!text.is_empty()).then_some(text)
 	}
 
 	/// Folds the output of the command run at the prompt on range row `row`
@@ -142,14 +169,23 @@ impl Screen {
 
 #[cfg(test)]
 mod tests {
-	use super::*;
-	use crate::{Config, Event};
+	use std::sync::Arc;
 
-	/// A 40×10 screen that can fold output, no length set for it to fold by
-	/// itself.
+	use super::*;
+	use crate::{Config, Event, SurfaceEnv};
+
+	/// A 40×10 screen that keeps command lines and can fold output, no
+	/// length set for it to fold by itself.
 	fn screen() -> Screen {
-		let config = Config { scrollback_lines: 2000, fold_long_output: true, ..Config::default() };
-		Screen::with_config(40, 10, config)
+		let config = Config {
+			surfaces: true,
+			scrollback_lines: 2000,
+			fold_long_output: true,
+			..Config::default()
+		};
+		let mut s = Screen::with_config(40, 10, config);
+		s.set_surface_env(SurfaceEnv { keep_commands: true, ..s.surface_env() });
+		s
 	}
 
 	/// A prompt Tern draws, the last command line having taken `ms`.
@@ -222,6 +258,73 @@ mod tests {
 			.restore_history(&s.save_history())
 			.expect("a scrollback");
 		assert_eq!(all(&restored), want, "restored");
+	}
+
+	#[test]
+	fn a_command_leaves_its_prompts_bar_alone_unless_lines_are_kept() {
+		let mut s = screen();
+		s.set_surface_env(SurfaceEnv { keep_commands: false, ..s.surface_env() });
+		s.feed(prompt(None).as_bytes());
+		let bar = |s: &Screen, row| s.line_at_range(row).and_then(|line| line.bar.clone());
+		let before = bar(&s, 0).expect("a bar");
+		s.feed(enter("make", "x\r\n").as_bytes());
+		assert!(Arc::ptr_eq(&before.bar, &bar(&s, 0).expect("a bar").bar), "drawn again");
+		assert_eq!(s.command_at(0).expect("a command").line, None);
+		s.feed(format!("\x1b]133;D;0\x07{}", prompt(None)).as_bytes());
+		s.set_surface_env(SurfaceEnv { keep_commands: true, ..s.surface_env() });
+		s.feed(enter("ls", "y\r\n").as_bytes());
+		assert_eq!(s.command_at(2).expect("a command").line, Some("ls"));
+	}
+
+	#[test]
+	fn the_newest_prompt_is_found_from_any_row_below_it() {
+		let mut s = screen();
+		s.feed(prompt(None).as_bytes());
+		s.feed(enter("seq 600", &format!("{}\x1b]133;D;0\x07", lines(600))).as_bytes());
+		s.feed(prompt(None).as_bytes());
+		let [first, live] = prompts(&s)[..] else {
+			panic!("two prompts");
+		};
+		let oldest = -(s.history_len() as i64);
+		assert_eq!(s.last_prompt(oldest..live + 1), Some(live));
+		assert_eq!(s.last_prompt(oldest..live), Some(first), "from the grid");
+		assert_eq!(s.last_prompt(oldest..first + 1), Some(first), "from its own row");
+		assert_eq!(s.last_prompt(oldest..first), None);
+		assert_eq!(s.last_prompt(first + 1..live), None, "only its output");
+	}
+
+	#[test]
+	fn a_running_command_has_no_output_before_it_prints() {
+		let mut s = screen();
+		s.feed(prompt(None).as_bytes());
+		s.feed(enter("sleep 9", "").as_bytes());
+		let command = s.command_at(0).expect("a command");
+		assert!(command.running);
+		assert_eq!(command.output, None);
+		s.feed(b"\r\n");
+		assert_eq!(s.command_text(0).as_deref(), Some("\n"), "an empty line is output");
+	}
+
+	#[test]
+	fn an_output_with_a_surface_far_down_folds_up_to_it() {
+		let mut s = screen();
+		s.feed(prompt(None).as_bytes());
+		s.feed(enter("tool", &lines(60)).as_bytes());
+		s.feed(b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"flow\"}\x1b\\");
+		s.feed(
+			b"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":1,\"ops\":[[\"add\",\"main\",\"s1\",null,\
+			{\"id\":\"main\",\"k\":\"col\",\"c\":[{\"id\":\"t\",\"k\":\"text\",\"p\":{\"text\":\"doc\"}}]}]]}\x1b\\",
+		);
+		s.feed(format!("{}\x1b]133;D;0\x07{}", lines(60), prompt(None)).as_bytes());
+		let anchors = s.anchors().len();
+		assert_eq!(anchors, 1, "the surface stays in the output");
+		let row = prompts(&s)[0];
+		assert_eq!(s.command_at(row).and_then(|c| c.fold), Some(OutputFold::Open));
+		assert_eq!(s.toggle_command_fold(row), Some(OutputFold::Folded));
+		let row = prompts(&s)[0];
+		assert_eq!(s.anchors().len(), anchors);
+		assert_eq!(s.command_at(row).and_then(|c| c.fold), Some(OutputFold::Folded));
+		assert_eq!(s.toggle_command_fold(row), Some(OutputFold::Open));
 	}
 
 	#[test]

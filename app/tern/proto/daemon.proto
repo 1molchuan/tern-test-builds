@@ -186,6 +186,9 @@ message SurfaceEnv {
   // The "Agents tray" setting is off: `hello` leaves out the `tray`
   // feature; unset (an older window): the tray.
   bool no_tray = 9;
+  // The "Command blocks" setting is on: Tern's prompts keep the command
+  // lines run at them; unset (an older window): not kept.
+  bool keep_commands = 10;
 }
 
 // A plugin block type a pane runs in place of a program (protocol 14).

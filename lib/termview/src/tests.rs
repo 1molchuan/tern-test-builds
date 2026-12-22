@@ -2154,11 +2154,9 @@ fn command_blocks_divide_the_commands_and_copy_the_one_pressed() {
 	doc.add_compiled(&SHEET);
 	doc.set_viewport(800.0, 600.0, 1.0);
 	let body = doc.body();
-	let term = Rc::new(RefCell::new(Terminal::remote(
-		stencil_term::Screen::new(80, 24),
-		Silent,
-		&stencil_term::Inbox::new(),
-	)));
+	let mut screen = stencil_term::Screen::new(80, 24);
+	screen.set_surface_env(stencil_term::SurfaceEnv { keep_commands: true, ..screen.surface_env() });
+	let term = Rc::new(RefCell::new(Terminal::remote(screen, Silent, &stencil_term::Inbox::new())));
 	let handle = GridHandle::mount(&mut doc, body, term.clone());
 	doc.set_style(handle.root(), "width:800px;height:600px");
 	handle.with_grid(&mut doc, |grid, doc| {
@@ -2223,4 +2221,77 @@ fn command_blocks_divide_the_commands_and_copy_the_one_pressed() {
 	assert_eq!(shown(&mut doc, "\x1b[?1049l").len(), 3);
 	handle.with_grid(&mut doc, |grid, doc| grid.set_options(doc, Options::default()));
 	assert!(shown(&mut doc, "").is_empty(), "off");
+}
+
+/// A command whose prompt scrolled above the view keeps its toolbar at the
+/// view's top, and a host's copy and fold commands act on the command a
+/// reader is at: the last one at the live end, the one at the view's top
+/// while scrolled back.
+#[test]
+fn command_blocks_keep_the_toolbar_of_a_command_whose_prompt_is_above_the_view() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut doc = Document::new();
+	doc.add_compiled(&SHEET);
+	doc.set_viewport(800.0, 408.0, 1.0);
+	let body = doc.body();
+	let config = stencil_term::Config { fold_long_output: true, ..stencil_term::Config::default() };
+	let mut screen = stencil_term::Screen::with_config(80, 24, config);
+	screen.set_surface_env(stencil_term::SurfaceEnv { keep_commands: true, ..screen.surface_env() });
+	let prompt = "\x1b_npp;s;{\"status\":0}\x1b\\\x1b]133;A\x07  \x1b]133;B\x07";
+	let run = |line: &str, n: usize| {
+		let output: String = (1..=n).map(|i| format!("{line} {i}\r\n")).collect();
+		format!("{prompt}{line}\r\n\x1b]133;C;cmdline={line}\x07{output}\x1b]133;D;0\x07")
+	};
+	screen.feed(format!("{}{}{prompt}", run("first", 60), run("second", 60)).as_bytes());
+	let term = Rc::new(RefCell::new(Terminal::remote(screen, Silent, &stencil_term::Inbox::new())));
+	let handle = GridHandle::mount(&mut doc, body, term);
+	doc.set_style(handle.root(), "width:800px;height:408px");
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.set_options(doc, Options { command_blocks: true, ..Options::default() });
+		grid.adopt_cell(doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+	});
+	let draw = |doc: &mut Document| {
+		for _ in 0..2 {
+			handle.with(doc, |grid, doc, term| grid.draw(doc, term.expect("a terminal")));
+			doc.update(0.0);
+		}
+	};
+	let copy = |doc: &mut Document, part: CommandPart| {
+		handle.with(doc, |grid, doc, term| {
+			assert!(grid.has_command(part), "{part:?}");
+			assert!(grid.copy_command(doc, term.expect("a terminal"), part), "{part:?}");
+		});
+		doc.copied().map(str::to_owned).expect("copied")
+	};
+	draw(&mut doc);
+	let bars = doc
+		.query_all(".tv-cmd:not(.gone):not(.bare) .tv-cmd-bar")
+		.expect("selector");
+	let [bar] = bars[..] else {
+		panic!("the one command in view has a toolbar: {}", bars.len());
+	};
+	let (at, view) = (doc.rect(bar).raw(), doc.rect(handle.root()).raw());
+	assert!(at.y >= view.y && at.y < view.y + 34.0, "{at:?} in the top row of {view:?}");
+	assert_eq!(copy(&mut doc, CommandPart::Line), "second");
+	assert!(copy(&mut doc, CommandPart::Output).starts_with("second 1\nsecond 2\n"));
+
+	handle.with(&mut doc, |grid, doc, term| {
+		grid.scroll_by(doc, term.expect("a terminal"), 70);
+	});
+	draw(&mut doc);
+	assert_eq!(copy(&mut doc, CommandPart::Line), "first");
+	let folded = handle.with(&mut doc, |grid, doc, term| {
+		let term = term.expect("a terminal");
+		assert!(grid.toggle_fold(doc, term));
+		term.screen().scrollback_text()
+	});
+	let folded = folded.expect("mounted");
+	assert!(folded.contains("first 10\n▸ 40 more lines\nfirst 51\n"), "{folded}");
+	assert!(folded.contains("second 30\n"), "only that one folds");
+
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.set_options(doc, Options::default());
+		assert!(!grid.has_command(CommandPart::Line), "off");
+	});
 }

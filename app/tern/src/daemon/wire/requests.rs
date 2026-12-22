@@ -189,6 +189,9 @@ pub enum Request {
 		fold_lines:    Option<NonZeroU32>,
 		/// The "Agents tray" setting is off: `hello` leaves out `tray`.
 		no_tray:       bool,
+		/// The "Command blocks" setting is on: prompts keep the command lines
+		/// run at them.
+		keep_commands: bool,
 	},
 	/// Keep pane `pane` after its program exits (its screen and exit status
 	/// stay until it is killed), or let it go as usual.

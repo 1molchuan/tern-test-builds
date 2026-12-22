@@ -55,7 +55,8 @@
 //! controls over the cells ([`Grid::set_touch`]): pills on failed commands'
 //! prompt rows and on folds, and a prompt stepper for the back pill.
 //! With [`Options::command_blocks`] on, a line divides the shell's commands,
-//! each with a toolbar under the pointer (`commands.rs`).
+//! each with a toolbar under the pointer (`commands.rs`), if its prompt is in
+//! view or above it.
 //!
 //! Profiling separates `grid_fit`, `grid_update`, `grid_paint` and
 //! `grid_images`; image uploads and evictions are debug diagnostics. No
@@ -237,6 +238,7 @@ use self::{
 	wheel::wheel,
 };
 pub use self::{
+	commands::CommandPart,
 	copy::{CopyOutcome, PagedCopy},
 	inline::Control,
 	keys::{Keyboard, OptionAsAlt},

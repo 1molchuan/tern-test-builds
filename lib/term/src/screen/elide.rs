@@ -773,11 +773,14 @@ impl Screen {
 			};
 		}
 		// Reads only the rows the least output that folds takes: this is
-		// asked for every command a draw shows.
+		// asked for every command a draw shows. With them there,
+		// [`Screen::toggle_output_fold`] has lines to fold whatever follows.
 		let least = FOLD_HEAD + FOLD_TAIL + 2;
+		let end = output + least as i64;
 		let in_history = self.scroll.pushed >= self.abs_of_range(output) + FOLD_HEAD as u64 + 2;
 		(in_history
-			&& (output + 1..output + least as i64).all(|row| {
+			&& end <= self.output_limit()
+			&& (output + 1..end).all(|row| {
 				self
 					.line_at_range(row)
 					.is_some_and(|line| line.prompt != Prompt::Start && line.surface.is_none())
@@ -785,8 +788,15 @@ impl Screen {
 		.then_some(OutputFold::Open)
 	}
 
+	/// The range row the newest output ends before while no prompt follows
+	/// it: the cursor's, or the one below when that holds text.
+	fn output_limit(&self) -> i64 {
+		self.cursor.row as i64 + i64::from(self.cursor.col > 0)
+	}
+
 	/// Folds the finished output starting on range row `output`, or unfolds
-	/// it; how it shows then, `None` when nothing changed.
+	/// it; how it shows then, `None` when nothing changed. A surface among
+	/// its lines can't go behind a marker: it stays, the lines before it fold.
 	pub(super) fn toggle_output_fold(&mut self, output: i64) -> Option<OutputFold> {
 		if let Some(i) = self.output_marker(output) {
 			return match self.activate(i)? {
@@ -796,22 +806,21 @@ impl Screen {
 			};
 		}
 		let start = self.abs_of_range(output);
-		let cursor = self.cursor.row as i64 + i64::from(self.cursor.col > 0);
-		let end = (output + 1..cursor)
+		let limit = self.output_limit();
+		let end = (output + 1..limit)
 			.find(|&row| self.starts_prompt(row))
-			.unwrap_or(cursor);
+			.unwrap_or(limit);
 		let lo = start + FOLD_HEAD as u64;
+		let anchors = &self.tsp.anchors;
+		let surface = anchors
+			.get(anchors.partition_point(|&(abs, _)| abs < lo))
+			.map_or(u64::MAX, |&(abs, _)| abs);
 		let hi = self
 			.abs_of_range(end)
 			.saturating_sub(FOLD_TAIL as u64)
-			.min(self.scroll.pushed);
-		if hi < lo + 2
-			|| self
-				.tsp
-				.anchors
-				.iter()
-				.any(|&(abs, _)| (lo..hi).contains(&abs))
-		{
+			.min(self.scroll.pushed)
+			.min(surface);
+		if hi < lo + 2 {
 			return None;
 		}
 		self.fold(lo, hi);

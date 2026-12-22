@@ -3666,6 +3666,7 @@ fn windows_get_the_images_they_take_apart_and_older_ones_the_raw_output() {
 		hour12:        false,
 		fold_lines:    None,
 		no_tray:       false,
+		keep_commands: false,
 	}));
 	heard(&new);
 	heard(&old);
@@ -3868,6 +3869,7 @@ fn a_window_attaching_gets_a_quiet_programs_timers_as_they_are_now() {
 		hour12:        false,
 		fold_lines:    None,
 		no_tray:       false,
+		keep_commands: false,
 	}));
 	heard(&first);
 	// A program starts a timer, then prints nothing more.
@@ -3958,6 +3960,7 @@ fn an_older_network_window_gets_a_large_screen_bare_first_then_whole() {
 		hour12:        false,
 		fold_lines:    None,
 		no_tray:       false,
+		keep_commands: false,
 	}));
 	heard(&first);
 	// A surface holding more than a grid ever does (an omp chat).
@@ -4594,6 +4597,7 @@ fn a_window_too_old_for_the_agents_tray_takes_it_from_programs_while_attached() 
 		hour12:        false,
 		fold_lines:    None,
 		no_tray:       false,
+		keep_commands: false,
 	}));
 	heard(&window);
 	// omp opens its session's surface: it listens.
@@ -4638,6 +4642,7 @@ fn a_window_too_old_for_the_agents_tray_takes_it_from_programs_while_attached() 
 		hour12:        false,
 		fold_lines:    None,
 		no_tray:       false,
+		keep_commands: false,
 	}));
 	assert!(!tray(&daemon));
 	assert!(features_told(&typed).is_empty());
@@ -4657,6 +4662,7 @@ fn a_window_too_old_for_the_agents_tray_takes_it_from_programs_while_attached() 
 		hour12:        false,
 		fold_lines:    None,
 		no_tray:       true,
+		keep_commands: false,
 	}));
 	assert!(!tray(&daemon));
 	let told = features_told(&typed);
@@ -4685,6 +4691,7 @@ fn a_window_too_old_for_a_feature_takes_it_from_programs_while_attached() {
 		hour12:        false,
 		fold_lines:    None,
 		no_tray:       false,
+		keep_commands: false,
 	}));
 	heard(&window);
 	written(&mut daemon, 7, b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\"}\x1b\\");
@@ -6447,6 +6454,7 @@ fn sleepy_daemon(dir: &Path, command: &str) -> (Wakeup, Daemon, Frames, PathBuf)
 		hour12:        false,
 		fold_lines:    None,
 		no_tray:       false,
+		keep_commands: false,
 	}));
 	daemon.request(
 		1,

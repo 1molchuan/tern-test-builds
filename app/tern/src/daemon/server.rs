@@ -113,8 +113,8 @@ use crate::{
 };
 
 /// What panes learn before a window says ([`Request::Surfaces`]):
-/// `settings`' native surfaces, command lenses, native completion and
-/// output folding, in the dark, on a 24-hour clock.
+/// `settings`' native surfaces, command lenses, native completion, output
+/// folding and command blocks, in the dark, on a 24-hour clock.
 const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 	SurfaceEnv {
 		enabled:       settings.native_surfaces,
@@ -125,6 +125,7 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 		complete:      settings.native_completion,
 		fold_lines:    NonZeroU32::new(settings.fold_output_lines),
 		no_tray:       !settings.agents_tray,
+		keep_commands: settings.command_blocks,
 	}
 }
 
@@ -2697,6 +2698,7 @@ impl Daemon {
 				hour12,
 				fold_lines,
 				no_tray,
+				keep_commands,
 			} => {
 				let surfaces = SurfaceEnv {
 					enabled,
@@ -2707,6 +2709,7 @@ impl Daemon {
 					complete,
 					fold_lines,
 					no_tray,
+					keep_commands,
 				};
 				self.saves.dirty |= !self.defaults.told || surfaces != self.defaults.looks.surfaces;
 				self.defaults.looks.surfaces = surfaces;

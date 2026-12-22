@@ -8,8 +8,10 @@
 //! prompt's row, where a lens block has its own (which it keeps, this one
 //! staying away): how the command ended and how long it ran, Copy command,
 //! Copy output and, for output longer than the screen, Fold. What the shell
-//! didn't report ([`stencil_term::CommandBlock`]) has no control there. A
-//! block whose prompt is above the view shows none.
+//! didn't report ([`stencil_term::CommandBlock`]) has no control there. While
+//! the prompt is above the view, the toolbar stays at the view's top until
+//! the next prompt pushes it out. Hosts reach the same actions without the
+//! pointer ([`Grid::copy_command`], [`Grid::toggle_fold`]).
 //!
 //! DOM: `.tv-grid > div.tv-cmds > div.tv-cmd(.first)(.bare)(.gone) >
 //! div.tv-cmd-bar > span.tv-cmd-meta(.failed) + button.tv-cmd-btn × 3`.
@@ -18,7 +20,16 @@ use stencil_icons::{Icon, IconHandle};
 use stencil_term::{CommandBlock, OutputFold, Screen};
 use stencil_ui::{Document, EventKind, NodeId, Tag, css::Property as P};
 
-use crate::{Grid, Length, gfx, inline::duration, lend, px};
+use crate::{Grid, Length, Terminal, gfx, inline::duration, lend, px};
+
+/// What [`Grid::copy_command`] copies of a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandPart {
+	/// The command line.
+	Line,
+	/// The whole text it printed, folded lines included.
+	Output,
+}
 
 /// What a block's button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,11 +45,12 @@ enum Action {
 /// Where a block is drawn (px, viewport).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Place {
-	/// The top of its prompt, bar included.
+	/// The top of its prompt, bar included, or the view's if that is lower.
 	top:    f32,
 	/// Its height, down to the next prompt or the view's end.
 	height: f32,
-	/// How far below `top` its prompt's row starts.
+	/// How far below `top` its toolbar's row starts: its prompt's, or the
+	/// view's top one once the prompt is above it.
 	row:    f32,
 }
 
@@ -111,7 +123,8 @@ struct Block {
 	place:  Option<Place>,
 	/// The toolbar as last shown.
 	bar:    Bar,
-	/// It is the content's first (`.first`: nothing to divide it from).
+	/// Nothing to divide it from shows (`.first`): it is the content's first
+	/// or starts above the view.
 	first:  bool,
 }
 
@@ -239,8 +252,20 @@ struct Want {
 	place:  Place,
 	/// What its toolbar shows.
 	bar:    Bar,
-	/// Nothing is above it.
+	/// No divider shows above it.
 	first:  bool,
+}
+
+/// The newest prompt above a view, kept between draws: a long output is
+/// searched for its prompt once, then only the lines that scrolled in.
+#[derive(Clone, Copy, Debug)]
+struct Above {
+	/// [`Screen::history_generation`] when it was searched.
+	generation: u64,
+	/// The absolute line searched up from.
+	top:        u64,
+	/// The absolute line of the newest prompt above `top`.
+	prompt:     Option<u64>,
 }
 
 /// The command blocks of one grid (see the module docs).
@@ -251,6 +276,8 @@ pub struct Commands {
 	blocks: Vec<Block>,
 	/// The host's clip height as last applied (px).
 	clip:   Option<f32>,
+	/// The prompt last found above the view.
+	above:  Option<Above>,
 }
 
 impl Commands {
@@ -260,7 +287,7 @@ impl Commands {
 		let host = ui.create(Tag::Div);
 		ui.add_class(host, "tv-cmds");
 		ui.insert_before(body, host, Some(surfaces));
-		Self { host, blocks: Vec::new(), clip: None }
+		Self { host, blocks: Vec::new(), clip: None, above: None }
 	}
 
 	/// Unmounts the blocks.
@@ -268,11 +295,51 @@ impl Commands {
 		ui.remove(self.host);
 	}
 
-	/// Hides every block (a reset grid).
+	/// Hides every block (a reset grid), another screen's rows to come.
 	pub fn hide(&mut self, ui: &mut Document) {
+		self.above = None;
 		for block in &mut self.blocks {
 			block.hide(ui);
 		}
+	}
+
+	/// The range row of the newest prompt above range row `top`: that of the
+	/// command whose output is there.
+	fn above(&mut self, screen: &Screen, top: i64) -> Option<i64> {
+		// The grid's rows change in place: read each time.
+		if top > 0
+			&& let Some(row) = screen.last_prompt(0..top)
+		{
+			return Some(row);
+		}
+		if screen.alt_screen() {
+			return None;
+		}
+		let top = top.min(0);
+		let pushed = screen.lines_pushed();
+		let row = |abs: u64| abs.wrapping_sub(pushed).cast_signed();
+		let end = screen.abs_row_at_range(top);
+		// Still so when no line above either end was renumbered since and the
+		// prompt is there, above this end too.
+		let known = self.above.filter(|known| {
+			screen.history_numbered_below(known.generation, known.top.min(end))
+				&& known.prompt.is_none_or(|prompt| {
+					let at = row(prompt);
+					prompt < end && screen.prompt_rows(at..at + 1).next().is_some()
+				})
+		});
+		let (from, older) = known.map_or((i64::MIN, None), |known| (row(known.top), known.prompt));
+		let prompt = screen
+			.last_prompt(from..top)
+			.map(|row| screen.abs_row_at_range(row))
+			.or(older);
+		// Lines a resize left to rewrap later aren't searched yet.
+		self.above = (!screen.has_deferred_reflow()).then_some(Above {
+			generation: screen.history_generation(),
+			top: end,
+			prompt,
+		});
+		prompt.map(row)
 	}
 
 	/// Shows `wants`, each in the elements it had, else in free ones.
@@ -315,27 +382,45 @@ pub fn sync(grid: &mut Grid, ui: &mut Document, screen: &Screen) {
 	if screen.owning_anchor().is_none() {
 		let (top, _) = layout.at(scroll);
 		let (last, _) = layout.at(scroll + view_h);
-		for row in screen
+		let mut shown = screen
 			.prompt_rows(top..last + 1)
 			.filter(|&row| !layout.hidden(row))
-		{
+			.peekable();
+		// The command whose output the view starts in, unless it starts on a
+		// prompt.
+		let above = if shown.peek() == Some(&top) {
+			None
+		} else {
+			commands
+				.above(screen, top)
+				.filter(|&row| !layout.hidden(row))
+		};
+		for row in above.into_iter().chain(shown) {
 			let at = layout.top(row) - scroll;
 			if at >= view_h {
 				break;
 			}
+			// A prompt above the view leaves its block at the view's top.
+			let from = at.max(0.0);
 			if let Some(above) = wants.last_mut() {
-				above.place.height = px(at) - above.place.top;
+				above.place.height = px(from) - above.place.top;
 			}
 			wants.push(Want {
 				prompt: screen.abs_row_at_range(row),
 				place:  Place {
-					top:    px(at),
-					height: px(layout.total() - scroll).min(clip) - px(at),
-					row:    px(layout.gap(row)),
+					top:    px(from),
+					height: px(layout.total() - scroll).min(clip) - px(from),
+					row:    px((layout.y(row) - scroll - from).max(0.0)),
 				},
 				bar:    Bar::of(screen.command_at(row)),
-				first:  row == layout.first || (screen.cleared() && row == 0),
+				first:  at < 0.0 || row == layout.first || (screen.cleared() && row == 0),
 			});
+		}
+		// The next prompt coming up takes the toolbar out of the view.
+		if let Some(top) = wants.first_mut()
+			&& top.place.top <= 0.0
+		{
+			top.place.row = top.place.row.min(top.place.height - px(layout.row_h));
 		}
 	}
 	commands.place(ui, grid.root, wants);
@@ -345,45 +430,140 @@ pub fn sync(grid: &mut Grid, ui: &mut Document, screen: &Screen) {
 /// A press of `action`'s button on block `el` of grid `root`.
 fn act(doc: &mut Document, root: NodeId, el: NodeId, action: Action) {
 	lend(doc, root, |grid, ui, term| {
-		let Some(term) = term else {
-			return;
-		};
-		let Some(prompt) = grid
+		let prompt = grid
 			.commands
 			.as_ref()
-			.and_then(|commands| commands.blocks.iter().find(|block| block.el == el)?.prompt)
-		else {
-			return;
+			.and_then(|commands| commands.blocks.iter().find(|block| block.el == el)?.prompt);
+		if let (Some(term), Some(prompt)) = (term, prompt) {
+			grid.command_action(ui, term, prompt, action);
+		}
+	});
+}
+
+impl Grid {
+	/// The block host commands act on: the last command in view at the live
+	/// end, else the one at the view's top (where "previous prompt" puts it).
+	/// `None` with [`Options::command_blocks`] off or no command in view.
+	///
+	/// [`Options::command_blocks`]: crate::Options::command_blocks
+	fn command_block(&self) -> Option<&Block> {
+		let ran = self
+			.commands
+			.as_ref()?
+			.blocks
+			.iter()
+			.filter(|block| block.prompt.is_some() && block.bar.ran);
+		if self.view.scroll >= self.tail() - 0.5 {
+			ran.max_by_key(|block| block.prompt)
+		} else {
+			ran.min_by_key(|block| block.prompt)
+		}
+	}
+
+	/// Whether [`Grid::copy_command`] has `part` of a command to copy.
+	pub fn has_command(&self, part: CommandPart) -> bool {
+		self.command_block().is_some_and(|block| match part {
+			CommandPart::Line => block.bar.line,
+			CommandPart::Output => block.bar.output,
+		})
+	}
+
+	/// Copies `part` of the command its block's toolbar would: the last one
+	/// in view at the live end, the one at the view's top while scrolled
+	/// back. False when there is none
+	/// ([`Options::command_blocks`](crate::Options::command_blocks) off
+	/// included).
+	pub fn copy_command(
+		&mut self,
+		ui: &mut Document,
+		term: &mut Terminal,
+		part: CommandPart,
+	) -> bool {
+		let action = match part {
+			CommandPart::Line => Action::CopyCommand,
+			CommandPart::Output => Action::CopyOutput,
 		};
+		self
+			.command_block()
+			.and_then(|block| block.prompt)
+			.is_some_and(|prompt| self.command_action(ui, term, prompt, action))
+	}
+
+	/// Folds or unfolds the output of the command [`Grid::copy_command`]
+	/// copies; false when it can't fold.
+	pub(super) fn fold_command(&mut self, ui: &mut Document, term: &mut Terminal) -> bool {
+		self
+			.command_block()
+			.filter(|block| block.bar.fold.is_some())
+			.and_then(|block| block.prompt)
+			.is_some_and(|prompt| self.command_action(ui, term, prompt, Action::Fold))
+	}
+
+	/// Does `action` to the command run at the prompt on absolute line
+	/// `prompt`; false when there was nothing to do.
+	fn command_action(
+		&mut self,
+		ui: &mut Document,
+		term: &mut Terminal,
+		prompt: u64,
+		action: Action,
+	) -> bool {
 		let screen = term.screen();
 		let row = prompt.wrapping_sub(screen.lines_pushed()).cast_signed();
 		let Some(command) = screen.command_at(row) else {
-			return;
+			return false;
 		};
+		let output = command.output.unwrap_or(row + 1);
 		let text = match action {
 			Action::CopyCommand => command.line.map(str::to_owned),
 			Action::CopyOutput => screen.command_text(row),
 			Action::Fold => {
-				if term.screen_mut().toggle_command_fold(row).is_some() {
-					grid.draw(ui, term);
+				let folded = term.screen_mut().toggle_command_fold(row).is_some();
+				if folded {
+					self.draw(ui, term);
 				}
-				return;
+				return folded;
 			},
 		};
 		let Some(text) = text else {
-			return;
+			return false;
 		};
 		ui.copy(text);
-		// What was copied flashes: the prompt's rows or the output's.
-		let layout = &grid.view.layout;
-		let below = |at: f64| px(at - layout.top(row));
-		let prompt = below(layout.y(row));
-		let output = below(layout.y(command.output.unwrap_or(row + 1)));
-		let (block, zoom) = (ui.rect(el).raw(), grid.zoom(ui));
-		let (from, to) = match action {
-			Action::CopyCommand => (prompt * zoom, output * zoom),
-			_ => (output * zoom, block.h),
+		self.flash_command(ui, prompt, (row, output), action);
+		true
+	}
+
+	/// Flashes what `action` copied of the command at `prompt`, its prompt
+	/// and output starting on range rows `rows`: the prompt's rows or the
+	/// output's, or the view's edge they are past.
+	fn flash_command(
+		&mut self,
+		ui: &mut Document,
+		prompt: u64,
+		(row, output): (i64, i64),
+		action: Action,
+	) {
+		let Some(commands) = &self.commands else {
+			return;
 		};
-		grid.flash_copied_at(ui, gfx::Rect::new(block.x, block.y + from, block.w, to - from));
-	});
+		let Some(place) = commands
+			.blocks
+			.iter()
+			.find(|block| block.prompt == Some(prompt))
+			.and_then(|block| block.place)
+		else {
+			return;
+		};
+		let view = &self.view;
+		let y = |row| px((view.layout.y(row) - view.scroll).clamp(0.0, view.view_h));
+		let (from, to) = match action {
+			Action::CopyCommand => (y(row), y(output)),
+			_ => (y(output), place.top + place.height),
+		};
+		let from = from.min(px(view.view_h) - 1.0);
+		let to = to.max(from + 1.0);
+		let (host, zoom) = (ui.rect(commands.host).raw(), self.zoom(ui));
+		let rect = gfx::Rect::new(host.x, host.y + from * zoom, host.w, (to - from) * zoom);
+		self.flash_copied_at(ui, rect);
+	}
 }

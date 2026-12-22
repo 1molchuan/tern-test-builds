@@ -688,9 +688,13 @@ impl Screen {
 
 	/// The command line the shell said it runs at the current prompt (after
 	/// [`Screen::prompt_bar_command`]): a bar Tern draws keeps it, so it
-	/// stays with the prompt's row ([`Screen::command_at`]). A program's own
-	/// marks inside the command leave the first one.
+	/// stays with the prompt's row ([`Screen::command_at`]), when the host
+	/// asks ([`crate::SurfaceEnv::keep_commands`]). A program's own marks
+	/// inside the command leave the first one.
 	pub(super) fn prompt_bar_command_line(&mut self, line: &str) {
+		if !self.tsp.surfaces.env.keep_commands {
+			return;
+		}
 		if let Some(inputs) = self.shell.bars.current.as_ref().and_then(|b| b.inputs())
 			&& inputs.command.is_none()
 			&& !line.is_empty()

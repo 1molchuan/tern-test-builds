@@ -148,10 +148,14 @@ impl Grid {
 		true
 	}
 
-	/// Folds or unfolds the long command output nearest the view
-	/// ([`stencil_term::Screen::toggle_fold_in_view`]); false when there is
-	/// none.
+	/// Folds or unfolds the output of the command in view its block's Fold
+	/// button would ([`Options::command_blocks`]), else the long command
+	/// output nearest the view ([`stencil_term::Screen::toggle_fold_in_view`]);
+	/// false when there is none.
 	pub fn toggle_fold(&mut self, ui: &mut Document, term: &mut Terminal) -> bool {
+		if self.fold_command(ui, term) {
+			return true;
+		}
 		if !term.screen_mut().toggle_fold_in_view() {
 			return false;
 		}

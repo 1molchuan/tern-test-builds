@@ -793,7 +793,8 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
    nothing else drawn at rest. Under the pointer a block shows its toolbar at
    the right end of its prompt's row, as a lens block does (.sf-block-bar):
    the floating chip's small glass, 18px or the row's height if that is less
-   (the pane's top would cut it), its controls a pixel in. */
+   (the pane's top would cut it), its controls a pixel in. With the prompt
+   above the view it stays in the view's top row (--tv-cmd-row). */
 .tv-cmds {
 	position: absolute;
 	left: calc(-1 * var(--tv-px, 0px));
