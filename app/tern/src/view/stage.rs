@@ -4217,7 +4217,7 @@ fn sync_head(
 	ui.set_attr(view.root, "aria-label", label);
 	let bar = resolve(ui, view.root, Slot::Header).expect("pane header");
 	let locale = stencil_i18n::revision();
-	let bindings = Bindings(super::keymap::current());
+	let bindings = super::keymap::revision();
 	let key = (
 		(
 			head.title.clone(),
@@ -4242,17 +4242,6 @@ fn sync_head(
 
 /// Marker type for memoizing a pane header patch on its `.tn-head` node.
 struct HeaderMemo;
-
-/// An applied keymap is immutable. Keep its identity alive in the command
-/// memo so an allocator reusing an address can't retain stale shortcuts.
-#[derive(Clone)]
-struct Bindings(std::rc::Rc<super::keymap::Keymap>);
-
-impl PartialEq for Bindings {
-	fn eq(&self, other: &Self) -> bool {
-		std::rc::Rc::ptr_eq(&self.0, &other.0)
-	}
-}
 
 fn zoom_title(head: &Head<'_>) -> String {
 	match head.float {
@@ -4289,7 +4278,7 @@ fn patch_header(ui: &mut Document, bar: NodeId, id: u64, head: &Head<'_>) -> Nod
 	} else {
 		HStatus::None
 	};
-	let bindings = Bindings(super::keymap::current());
+	let bindings = super::keymap::revision();
 	let locale = stencil_i18n::revision();
 	let restore = head.float.unwrap_or(head.zoomed);
 	let floating = head.float.is_some();
@@ -4308,9 +4297,9 @@ fn patch_header(ui: &mut Document, bar: NodeId, id: u64, head: &Head<'_>) -> Nod
 			}}>
 			<div class="tn-focus" aria-hidden="true"/>
 			<span ref={&mut glyph} class="tn-glyph" aria-hidden="true"/>
-			<span class="tn-st" memo={(head.agent, live, locale)}>
+			<span class="tn-st" memo={(head.agent, live, locale, bindings.clone())}>
 				if head.agent {
-					<span class="tn-kind" title={tr!("stage.stage.agent_block_a")}>
+					<span class="tn-kind" title={tr!("stage.stage.agent_block_a", shortcut = super::keymap::shown_label(&super::keymap::Action::Run(Command::NewAgentBlock)))}>
 						<i:sparkle/>{tr!("stage.stage.agent")}
 					</span>
 				}
@@ -4329,7 +4318,10 @@ fn patch_header(ui: &mut Document, bar: NodeId, id: u64, head: &Head<'_>) -> Nod
 				if let Some(f) = dot {
 					<span class="tn-dirty" class:saving={f.saving} role="img"
 						aria-label={if f.saving { tr!("stage.stage.saving") } else { tr!("stage.stage.edited") }}
-						title={if f.saving { tr!("stage.stage.saving_progress") } else { tr!("stage.stage.unsaved_changes") }}/>
+						title={if f.saving { tr!("stage.stage.saving_progress") } else { tr!(
+							"stage.stage.unsaved_changes",
+							shortcut = super::keymap::shown_label(&super::keymap::Action::Run(Command::Save))
+						).into() }}/>
 				}
 			</span>
 			<span ref={&mut cwd} class="tn-cwd" title={head.path}/>

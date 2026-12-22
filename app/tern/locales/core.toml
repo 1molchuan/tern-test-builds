@@ -41505,8 +41505,12 @@ en = "Replace on line"
 tr = "Satırda değiştir"
 
 [core.search.open_updated]
-en = "{count, plural, =1 {# open file updated} other {# open files updated}} (undoable with ⌘Z)"
-tr = "{count, plural, other {# açık dosya güncellendi}} (⌘Z ile geri alınabilir)"
+en = "{count, plural, =1 {# open file updated} other {# open files updated}} (undoable with {shortcut})"
+tr = "{count, plural, other {# açık dosya güncellendi}} ({shortcut} ile geri alınabilir)"
+
+[core.search.open_updated_unbound]
+en = "{count, plural, =1 {# open file updated} other {# open files updated}} (undoable)"
+tr = "{count, plural, other {# açık dosya güncellendi}} (geri alınabilir)"
 
 [core.search.replaced]
 en = "Replaced {count, plural, =1 {# match} other {# matches}} in {files, plural, =1 {# file} other {# files}}"

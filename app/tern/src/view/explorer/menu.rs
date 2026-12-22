@@ -7,14 +7,14 @@ use stencil_kit::MenuItem;
 use stencil_ui::{Document, NodeId};
 use tern_icons::Icon;
 
-use super::{model::EntryItem, ops};
+use super::{input, model::EntryItem, ops};
 use crate::{
 	session::{
 		explorer::{GroupBy, SortKey},
 		file::{FileRef, Where},
 		hosts,
 	},
-	view::{Tern, menus},
+	view::{Tern, keymap, menus},
 };
 
 /// Shows the context menu for a clicked entry (or current multi-selection),
@@ -73,7 +73,7 @@ pub fn show_entry_menu(app: &mut Tern, pane_id: u64, entry: EntryItem, x: f32, y
 			open.push(
 				MenuItem::new(tr!("files_carly.files_menu.open"))
 					.lead(Icon::Open)
-					.keys("⏎")
+					.keys(&stencil_kit::named_chord(&["enter"]))
 					.on_click(move |doc: &mut Document| {
 						let e = e.clone();
 						crate::view::defer(doc, move |app| {
@@ -88,7 +88,10 @@ pub fn show_entry_menu(app: &mut Tern, pane_id: u64, entry: EntryItem, x: f32, y
 				vec![
 					menus::RowButton {
 						icon:  Icon::Split,
-						title: tr!("files_carly.explorer.open_beside_key").into_owned(),
+						title: tr!(
+							"files_carly.explorer.open_beside_key",
+							shortcut = stencil_kit::named_chord(&["alt", "enter"]),
+						),
 						on:    false,
 						run:   Rc::new(move |app: &mut Tern| {
 							ops::open_file(app, host, p_beside.clone(), Where::Beside);
@@ -171,7 +174,7 @@ pub fn show_entry_menu(app: &mut Tern, pane_id: u64, entry: EntryItem, x: f32, y
 	edit.extend([
 		MenuItem::new(tr!("files_carly.files_menu.duplicate"))
 			.lead(Icon::Stack)
-			.keys("⌘D")
+			.sub(menus::spelled("cmd+d"))
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| ops::duplicate_selected(app, pane_id));
 			}),
@@ -181,7 +184,7 @@ pub fn show_entry_menu(app: &mut Tern, pane_id: u64, entry: EntryItem, x: f32, y
 			tr!("files_carly.files_menu.cut").into_owned()
 		})
 		.lead(Icon::Scissors)
-		.keys("⌘X")
+		.sub(menus::spelled("cmd+x"))
 		.on_click(move |doc: &mut Document| {
 			crate::view::defer(doc, move |app| ops::cut_selected(app, pane_id));
 		}),
@@ -191,7 +194,7 @@ pub fn show_entry_menu(app: &mut Tern, pane_id: u64, entry: EntryItem, x: f32, y
 			tr!("files_carly.files_menu.copy").into_owned()
 		})
 		.lead(Icon::Copy)
-		.keys("⌘C")
+		.sub(menus::spelled("cmd+c"))
 		.on_click(move |doc: &mut Document| {
 			crate::view::defer(doc, move |app| ops::copy_selected(app, pane_id));
 		}),
@@ -201,7 +204,6 @@ pub fn show_entry_menu(app: &mut Tern, pane_id: u64, entry: EntryItem, x: f32, y
 		edit.push(
 			MenuItem::new(tr!("files_carly.explorer.paste_into_folder"))
 				.lead(Icon::Clipboard)
-				.keys("⌘V")
 				.on_click(move |doc: &mut Document| {
 					let into = into.clone();
 					crate::view::defer(doc, move |app| ops::paste_into(app, pane_id, Some(into)));
@@ -216,7 +218,7 @@ pub fn show_entry_menu(app: &mut Tern, pane_id: u64, entry: EntryItem, x: f32, y
 			tr!("files_carly.files_menu.move_to_trash").into_owned()
 		})
 		.lead(Icon::Trash)
-		.keys("⌘⌫")
+		.sub(menus::spelled(input::trash_key()))
 		.danger()
 		.on_click(move |doc: &mut Document| {
 			crate::view::defer(doc, move |app| ops::trash_selected(app, pane_id));
@@ -269,7 +271,10 @@ pub fn show_background_menu(app: &mut Tern, pane_id: u64, x: f32, y: f32) {
 			},
 			menus::RowButton {
 				icon:  Icon::FolderPlus,
-				title: tr!("files_carly.explorer.new_folder_key").into_owned(),
+				title: tr!(
+					"files_carly.explorer.new_folder_key",
+					shortcut = keymap::chord_label("shift+cmd+n"),
+				),
 				on:    false,
 				run:   Rc::new(move |app: &mut Tern| ops::create_new(app, pane_id, true)),
 			},
@@ -279,7 +284,7 @@ pub fn show_background_menu(app: &mut Tern, pane_id: u64, x: f32, y: f32) {
 		make.push(
 			MenuItem::new(tr!("files_carly.files_menu.paste"))
 				.lead(Icon::Clipboard)
-				.keys("⌘V")
+				.sub(menus::spelled("cmd+v"))
 				.on_click(move |doc: &mut Document| {
 					crate::view::defer(doc, move |app| ops::paste_into(app, pane_id, None));
 				}),
@@ -291,7 +296,7 @@ pub fn show_background_menu(app: &mut Tern, pane_id: u64, x: f32, y: f32) {
 		history.push(
 			MenuItem::new(tr!("files_carly.files_ops.undo"))
 				.lead(Icon::Undo)
-				.keys("⌘Z")
+				.sub(menus::spelled("cmd+z"))
 				.on_click(move |doc: &mut Document| {
 					crate::view::defer(doc, move |app| ops::undo(app, pane_id));
 				}),
@@ -301,7 +306,7 @@ pub fn show_background_menu(app: &mut Tern, pane_id: u64, x: f32, y: f32) {
 		history.push(
 			MenuItem::new(tr!("files_carly.file_phone.redo"))
 				.lead(Icon::Redo)
-				.keys("⇧⌘Z")
+				.sub(menus::spelled("shift+cmd+z"))
 				.on_click(move |doc: &mut Document| {
 					crate::view::defer(doc, move |app| ops::redo(app, pane_id));
 				}),
@@ -354,7 +359,7 @@ pub fn show_background_menu(app: &mut Tern, pane_id: u64, x: f32, y: f32) {
 	let refresh = vec![
 		MenuItem::new(tr!("files_carly.explorer.refresh"))
 			.lead(Icon::Refresh)
-			.keys("⌘R")
+			.sub(menus::spelled("cmd+r"))
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| {
 					if let Some(view) = app

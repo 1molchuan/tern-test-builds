@@ -28,7 +28,7 @@ use crate::{
 		file::FileRef,
 		hosts,
 	},
-	view::Tern,
+	view::{Tern, keymap::chord_label},
 };
 
 /// Typed actions emitted by the Explorer pane's toolbar, grips and footer
@@ -327,13 +327,13 @@ impl RetainedComponent for ExplorerPane {
 							title={tr!("files_carly.explorer.home_path", path = p.home.as_str())} aria-label={tr!("files_carly.explorer.home")}
 							on:click={PaneAct::GoHome}><i:home/></button>
 						<button class="icon-btn sm ex-tbtn" class:dis={!p.can_back} type="button"
-							title={tr!("files_carly.explorer.back_shortcut")} aria-label={tr!("files_carly.explorer.back")}
+							title={tr!("files_carly.explorer.back_shortcut", shortcut = chord_label("cmd+["))} aria-label={tr!("files_carly.explorer.back")}
 							on:click={PaneAct::GoBack}><i:back/></button>
 						<button class="icon-btn sm ex-tbtn" class:dis={!p.can_forward} type="button"
-							title={tr!("files_carly.explorer.forward_shortcut")} aria-label={tr!("files_carly.explorer.forward")}
+							title={tr!("files_carly.explorer.forward_shortcut", shortcut = chord_label("cmd+]"))} aria-label={tr!("files_carly.explorer.forward")}
 							on:click={PaneAct::GoForward}><i:forward/></button>
 						<button class="icon-btn sm ex-tbtn" class:dis={!p.can_up} type="button"
-							title={tr!("files_carly.explorer.enclosing_folder")} aria-label={tr!("files_carly.explorer.parent_folder")}
+							title={tr!("files_carly.explorer.enclosing_folder", shortcut = chord_label("cmd+up"))} aria-label={tr!("files_carly.explorer.parent_folder")}
 							on:click={PaneAct::GoUp}><i:arrow-up/></button>
 					</div>
 
@@ -413,16 +413,16 @@ impl RetainedComponent for ExplorerPane {
 
 					<div class="ex-seg" role="group" aria-label={tr!("files_carly.explorer.view_mode")}>
 						<button class="ex-seg-btn" class:on={p.mode == ViewMode::Grid} type="button"
-							title={tr!("files_carly.explorer.grid_view_shortcut")} aria-label={tr!("files_carly.explorer.grid_view")}
+							title={tr!("files_carly.explorer.grid_view_shortcut", shortcut = chord_label("cmd+1"))} aria-label={tr!("files_carly.explorer.grid_view")}
 							on:click={PaneAct::SetMode(ViewMode::Grid)}><i:grid/></button>
 						<button class="ex-seg-btn" class:on={p.mode == ViewMode::List} type="button"
-							title={tr!("files_carly.explorer.list_view_shortcut")} aria-label={tr!("files_carly.explorer.list_view")}
+							title={tr!("files_carly.explorer.list_view_shortcut", shortcut = chord_label("cmd+2"))} aria-label={tr!("files_carly.explorer.list_view")}
 							on:click={PaneAct::SetMode(ViewMode::List)}><i:list/></button>
 						<button class="ex-seg-btn" class:on={p.mode == ViewMode::Columns} type="button"
-							title={tr!("files_carly.explorer.columns_view_shortcut")} aria-label={tr!("files_carly.explorer.columns_view")}
+							title={tr!("files_carly.explorer.columns_view_shortcut", shortcut = chord_label("cmd+3"))} aria-label={tr!("files_carly.explorer.columns_view")}
 							on:click={PaneAct::SetMode(ViewMode::Columns)}><i:columns/></button>
 						<button class="ex-seg-btn" class:on={p.mode == ViewMode::Gallery} type="button"
-							title={tr!("files_carly.explorer.gallery_view_shortcut")} aria-label={tr!("files_carly.explorer.gallery_view")}
+							title={tr!("files_carly.explorer.gallery_view_shortcut", shortcut = chord_label("cmd+4"))} aria-label={tr!("files_carly.explorer.gallery_view")}
 							on:click={PaneAct::SetMode(ViewMode::Gallery)}><i:cards/></button>
 					</div>
 
@@ -431,13 +431,13 @@ impl RetainedComponent for ExplorerPane {
 							title={tr!("files_carly.explorer.sort_group")} aria-label={tr!("files_carly.explorer.sort_group")}
 							on:click={|doc, ev| doc.emit(ev.current, PaneAct::ShowSortMenu(ev.current))}><i:sliders/></button>
 						<button class="icon-btn sm ex-tbtn" class:on={p.show_hidden} type="button"
-							title={tr!("files_carly.explorer.show_hidden_files_shortcut")} aria-label={tr!("files_carly.files_menu.show_hidden_files")}
+							title={tr!("files_carly.explorer.show_hidden_files_shortcut", shortcut = chord_label("cmd+."))} aria-label={tr!("files_carly.files_menu.show_hidden_files")}
 							on:click={PaneAct::ToggleHidden}><i:eye/></button>
 						<button class="icon-btn sm ex-tbtn" type="button"
-							title={tr!("files_carly.explorer.new_folder_shortcut")} aria-label={tr!("files_carly.files_menu.new_folder")}
+							title={tr!("files_carly.explorer.new_folder_shortcut", shortcut = chord_label("shift+cmd+n"))} aria-label={tr!("files_carly.files_menu.new_folder")}
 							on:click={PaneAct::NewFolder}><i:folder-plus/></button>
 						<button class="icon-btn sm ex-tbtn" class:on={p.preview_open} type="button"
-							title={tr!("files_carly.explorer.toggle_preview_inspector_shortcut")} aria-label={tr!("files_carly.explorer.toggle_preview")}
+							title={tr!("files_carly.explorer.toggle_preview_inspector_shortcut", shortcut = chord_label("alt+cmd+p"))} aria-label={tr!("files_carly.explorer.toggle_preview")}
 							on:click={PaneAct::TogglePreview}><i:dock-right/></button>
 					</div>
 				</div>
@@ -463,7 +463,7 @@ impl RetainedComponent for ExplorerPane {
 										<button class="icon-btn sm" type="button" title={tr!("files_carly.explorer.full_pane_preview_shortcut")}
 											on:click={DetailAct::ToggleQuickLook}><i:full-screen/></button>
 									}
-									<button class="btn sm accent" type="button" title={tr!("files_carly.explorer.open_shortcut")}
+									<button class="btn sm accent" type="button" title={tr!("files_carly.explorer.open_shortcut", shortcut = stencil_kit::named_chord(&["enter"]))}
 										on:click={|doc, ev| {
 											doc.emit(ev.current, DetailAct::Open { beside: false, alt: ev.mods.alt });
 										}}>{tr!("files_carly.files_menu.open")}</button>
@@ -489,13 +489,13 @@ impl RetainedComponent for ExplorerPane {
 										<div class="ex-k">{tr!("files_carly.explorer.total_size")}</div><div class="ex-v tab">{size.clone()}</div>
 									</div>
 									<div class="ex-insp-acts">
-										<button class="icon-btn sm" type="button" title={tr!("files_carly.explorer.copy_shortcut")} aria-label={tr!("files_carly.files_menu.copy")}
+										<button class="icon-btn sm" type="button" title={tr!("files_carly.explorer.copy_shortcut", shortcut = chord_label("cmd+c"))} aria-label={tr!("files_carly.files_menu.copy")}
 											on:click={DetailAct::Copy}><i:copy/></button>
-										<button class="icon-btn sm" type="button" title={tr!("files_carly.explorer.cut_shortcut")} aria-label={tr!("files_carly.files_menu.cut")}
+										<button class="icon-btn sm" type="button" title={tr!("files_carly.explorer.cut_shortcut", shortcut = chord_label("cmd+x"))} aria-label={tr!("files_carly.files_menu.cut")}
 											on:click={DetailAct::Cut}><i:scissors/></button>
-										<button class="icon-btn sm" type="button" title={tr!("files_carly.explorer.duplicate_shortcut")} aria-label={tr!("files_carly.files_menu.duplicate")}
+										<button class="icon-btn sm" type="button" title={tr!("files_carly.explorer.duplicate_shortcut", shortcut = chord_label("cmd+d"))} aria-label={tr!("files_carly.files_menu.duplicate")}
 											on:click={DetailAct::Duplicate}><i:stack/></button>
-										<button class="icon-btn sm bad" type="button" title={tr!("files_carly.explorer.move_to_trash_shortcut")} aria-label={tr!("files_carly.files_menu.move_to_trash")}
+										<button class="icon-btn sm bad" type="button" title={tr!("files_carly.explorer.move_to_trash_shortcut", shortcut = chord_label(super::input::trash_key()))} aria-label={tr!("files_carly.files_menu.move_to_trash")}
 											on:click={DetailAct::Trash}><i:trash/></button>
 									</div>
 								},
@@ -536,7 +536,7 @@ impl RetainedComponent for ExplorerPane {
 										<div class="ex-k">{tr!("files_carly.explorer.location")}</div><div class="ex-v ex-v-path" title={location.clone()}>{location.clone()}</div>
 									</div>
 									<div class="ex-insp-acts">
-										<button class="icon-btn sm" type="button" title={tr!("files_carly.explorer.new_folder_shortcut")} aria-label={tr!("files_carly.files_menu.new_folder")}
+										<button class="icon-btn sm" type="button" title={tr!("files_carly.explorer.new_folder_shortcut", shortcut = chord_label("shift+cmd+n"))} aria-label={tr!("files_carly.files_menu.new_folder")}
 											on:click={DetailAct::NewFolder}><i:folder-plus/></button>
 										<button class="icon-btn sm" type="button" title={tr!("files_carly.file_context_menu.terminal_here")} aria-label={tr!("files_carly.file_context_menu.terminal_here")}
 											on:click={DetailAct::TerminalHere}><i:terminal/></button>
@@ -583,11 +583,11 @@ impl RetainedComponent for ExplorerPane {
 					</div>
 					<div class="ex-foot-r">
 						if p.can_undo {
-							<button class="ex-foot-btn" type="button" title={tr!("files_carly.explorer.undo_file_operation_shortcut")}
+							<button class="ex-foot-btn" type="button" title={tr!("files_carly.explorer.undo_file_operation_shortcut", shortcut = chord_label("cmd+z"))}
 								on:click={PaneAct::Undo}>{tr!("files_carly.files_ops.undo")}</button>
 						}
 						if p.can_redo {
-							<button class="ex-foot-btn" type="button" title={tr!("files_carly.explorer.redo_file_operation_shortcut")}
+							<button class="ex-foot-btn" type="button" title={tr!("files_carly.explorer.redo_file_operation_shortcut", shortcut = chord_label("shift+cmd+z"))}
 								on:click={PaneAct::Redo}>{tr!("files_carly.file_phone.redo")}</button>
 						}
 						if p.mode == ViewMode::Grid {

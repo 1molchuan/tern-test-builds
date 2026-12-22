@@ -115,7 +115,7 @@ pub fn facts(app: &Tern, was: Option<&Facts>) -> Facts {
 	}) {
 		let (id, view) = view;
 		if let Some(image) = view.image_facts(&app.ui) {
-			return image_facts(id, &image);
+			return image_facts(&app.ui, id, &image);
 		}
 		if let Some(model) = view.model_facts(&app.ui) {
 			return model_facts(id, &model);
@@ -167,9 +167,19 @@ pub fn facts(app: &Tern, was: Option<&Facts>) -> Facts {
 
 /// An image block's facts: format and file size, the pixel under the
 /// pointer (or the frame), dimensions and zoom.
-fn image_facts(pane: u64, facts: &stencil_editor::ImageFacts) -> Facts {
+fn image_facts(doc: &stencil_ui::Document, pane: u64, facts: &stencil_editor::ImageFacts) -> Facts {
 	let (text, title) = match (facts.readout(), facts.frame) {
-		(Some(readout), _) => (readout, tr!("widgets.pane.pixel_under_pointer")),
+		(Some(readout), _) => {
+			let chord: stencil_ui::Shortcut = "shift+cmd+c".parse().expect("image chord parses");
+			let press = stencil_ui::KeyPress::new(chord.key, chord.mods);
+			let title = if crate::view::keys::kept_in_file(doc, doc.root(), &press) {
+				tr!("widgets.pane.pixel_under_pointer_plain")
+			} else {
+				let shortcut = crate::view::keymap::label(&crate::view::keymap::caps(&[chord]));
+				tr!("widgets.pane.pixel_under_pointer", shortcut = shortcut).into()
+			};
+			(readout, title)
+		},
 		(None, Some((at, of))) => (
 			tr!(
 				"widgets.pane.frame",

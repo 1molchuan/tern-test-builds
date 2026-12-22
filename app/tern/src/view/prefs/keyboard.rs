@@ -194,7 +194,7 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		let hint = doc.create(Tag::P);
 		doc.append(sec, hint);
 		ui!(patch doc, hint =>
-			<p class="tn-pf-hint">{stencil_i18n::tr!("prefs.keyboard.hover_a_command_below_records_a_shortcut")}</p>
+			<p class="tn-pf-hint">{stencil_i18n::tr!("prefs.keyboard.hover_a_command_below_records_a_shortcut", key = crate::view::keymap::chord_label("cmd"))}</p>
 		);
 	}
 	if !model.settings.keybinds.is_empty() {
@@ -1125,7 +1125,10 @@ fn label(action: &Action, plugin: Option<&crate::plugins::Command>) -> String {
 			b"\x15" => stencil_i18n::tr!("prefs.keyboard.delete_to_line_start").into_owned(),
 			b"\x1bb" => stencil_i18n::tr!("prefs.keyboard.word_left").into_owned(),
 			b"\x1bf" => stencil_i18n::tr!("prefs.keyboard.word_right").into_owned(),
-			b"\x1b\r" => stencil_i18n::tr!("prefs.keyboard.send_esc").into_owned(),
+			b"\x1b\r" => stencil_i18n::tr!(
+				"prefs.keyboard.send_esc",
+				shortcut = crate::view::keymap::chord_label("enter")
+			),
 			_ => stencil_i18n::tr!("prefs.keyboard.send_text").into_owned(),
 		},
 		Action::Edit(_) => {

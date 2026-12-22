@@ -15,8 +15,8 @@ en = "Add bookmark"
 tr = "Yer imi ekle"
 
 [disasm.add_or_edit_bookmark_at_current_address_alt_m]
-en = "Add or edit bookmark at current address (Alt+M)"
-tr = "Geçerli adrese yer imi ekle veya düzenle (Alt+M)"
+en = "Add or edit bookmark at current address ({shortcut})"
+tr = "Geçerli adrese yer imi ekle veya düzenle ({shortcut})"
 
 [disasm.address]
 en = "Address"
@@ -67,8 +67,8 @@ en = "Close drawer"
 tr = "Alt paneli kapat"
 
 [disasm.close_drawer_j]
-en = "Close drawer (⌘J)"
-tr = "Alt paneli kapat (⌘J)"
+en = "Close drawer ({shortcut})"
+tr = "Alt paneli kapat ({shortcut})"
 
 [disasm.close_inspector]
 en = "Close Inspector"
@@ -214,13 +214,13 @@ tr = "Yükleniyor…"
 en = "Name"
 tr = "Ad"
 
-[disasm.navigate_back_esc]
-en = "Navigate back (Esc / ⌘[)"
-tr = "Geri git (Esc / ⌘[)"
+[disasm.navigate_back]
+en = "Navigate back"
+tr = "Geri git"
 
 [disasm.navigate_forward]
-en = "Navigate forward (⌘])"
-tr = "İleri git (⌘])"
+en = "Navigate forward"
+tr = "İleri git"
 
 [disasm.navigation]
 en = "Navigation"
@@ -274,9 +274,9 @@ tr = "Dosya oluştur / dışa aktar"
 en = "Recent Expressions"
 tr = "Son ifadeler"
 
-[disasm.redo_undone_mutation_z]
-en = "Redo undone mutation (⇧⌘Z)"
-tr = "Geri alınan değişikliği yinele (⇧⌘Z)"
+[disasm.redo_undone_mutation]
+en = "Redo undone mutation"
+tr = "Geri alınan değişikliği yinele"
 
 [disasm.remove_bookmark]
 en = "Remove bookmark"
@@ -326,13 +326,9 @@ tr = "Veritabanını kaydet"
 en = "Save database ●"
 tr = "Veritabanını kaydet ●"
 
-[disasm.save_database_dirty_shortcut]
-en = "Save database (unsaved changes)  ⌘S"
-tr = "Veritabanını kaydet (kaydedilmemiş değişiklikler)  ⌘S"
-
-[disasm.save_database_shortcut]
-en = "Save database  ⌘S"
-tr = "Veritabanını kaydet  ⌘S"
+[disasm.save_database_unsaved]
+en = "Save database (unsaved changes)"
+tr = "Veritabanını kaydet (kaydedilmemiş değişiklikler)"
 
 [disasm.search]
 en = "Search…"
@@ -399,8 +395,8 @@ en = "Toggle console and tools"
 tr = "Konsolu ve araçları aç/kapat"
 
 [disasm.toggle_console_tools_shortcut]
-en = "Toggle console & tools  ⌘J"
-tr = "Konsolu ve araçları aç/kapat  ⌘J"
+en = "Toggle console & tools  {shortcut}"
+tr = "Konsolu ve araçları aç/kapat  {shortcut}"
 
 [disasm.toggle_horizontal_or_vertical_split]
 en = "Toggle horizontal or vertical split"
@@ -438,9 +434,9 @@ tr = "Bölünmüş görünümü aç/kapat"
 en = "Toggle split view"
 tr = "Bölünmüş görünümü aç/kapat"
 
-[disasm.undo_last_database_mutation_z]
-en = "Undo last database mutation (⌘Z)"
-tr = "Son veritabanı değişikliğini geri al (⌘Z)"
+[disasm.undo_last_database_mutation]
+en = "Undo last database mutation"
+tr = "Son veritabanı değişikliğini geri al"
 
 [disasm.undo_log]
 en = "Undo Log"

@@ -632,7 +632,7 @@ fn link_title(url: &str, plain: bool) -> String {
 	if plain {
 		return url.to_owned();
 	}
-	match Keymap::HOST {
+	match stencil_kit::shortcut_keymap() {
 		Keymap::Apple => stencil_i18n::tr!("link.open_command", url = url),
 		Keymap::Pc => stencil_i18n::tr!("link.open_control", url = url),
 	}

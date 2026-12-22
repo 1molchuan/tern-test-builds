@@ -1964,7 +1964,10 @@ fn row_actions(
 				</button>
 			} else {
 				<button class="ki-act icon" tabindex="-1"
-					title={tr!("git.changes_files.discard_changes")}
+					title={tr!(
+						"git.changes_files.discard_changes",
+						shortcut = stencil_kit::named_chord(&["backspace"])
+					)}
 					aria-label={tr!("git.changes_files.discard_changes_2")}
 					on:click={|doc, ev| row_button(doc, ev, RowAction::Discard)}><i:revert/></button>
 				<button class="ki-act" tabindex="-1"

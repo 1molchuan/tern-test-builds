@@ -677,13 +677,20 @@ fn self_hosted(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 	let placeholder = if saved == Some(true) {
 		stencil_i18n::tr!("prefs.hosts.saved_type_to_replace")
 	} else {
-		stencil_i18n::tr!("prefs.hosts.paste_key_then")
+		stencil_i18n::tr!(
+			"prefs.hosts.paste_key_then",
+			shortcut = crate::view::keymap::chord_label("enter")
+		)
+		.into()
 	};
 	let input = doc.create(Tag::Input);
 	doc.append(ctl, input);
 	ui!(patch doc, input =>
 		<input class="pf-in" type="password" placeholder={placeholder.clone()} autocomplete="off"
-			spellcheck="false" aria-label={stencil_i18n::tr!("prefs.hosts.api_key")} title={stencil_i18n::tr!("prefs.hosts.api_key_2")}
+			spellcheck="false" aria-label={stencil_i18n::tr!("prefs.hosts.api_key")} title={stencil_i18n::tr!(
+				"prefs.hosts.api_key_2",
+				shortcut = crate::view::keymap::chord_label("enter")
+			)}
 			on:keydown={move |doc: &mut Document, ev: &mut Event| {
 				if ev.key != Some(Key::Enter) {
 					return;

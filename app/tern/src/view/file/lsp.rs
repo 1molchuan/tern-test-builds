@@ -2332,8 +2332,8 @@ fn show_references(
 		caret_rect_of(app, block, doc_id).unwrap_or_else(|| gfx::Rect::new(100.0, 100.0, 8.0, 16.0));
 	let heading = format!("{title} ({})", items.len());
 	let rows = reference_rows(items, beside);
-	let props =
-		ListProps { block, host, heading, rows, hint: "↑↓ · ⏎ · Esc".into(), selected: 0 };
+	let hint = format!("↑↓ · {} · Esc", stencil_kit::named_chord(&["enter"])).into();
+	let props = ListProps { block, host, heading, rows, hint, selected: 0 };
 	open_list(app, props, anchor, 420.0, 280.0);
 }
 
@@ -2534,7 +2534,11 @@ fn show_code_actions(app: &mut Tern, block: u64, host: HostId, items: Vec<CodeAc
 		host,
 		heading,
 		rows,
-		hint: stencil_i18n::tr!("files_carly.editor.apply_hint"),
+		hint: stencil_i18n::tr!(
+			"files_carly.editor.apply_hint",
+			shortcut = stencil_kit::named_chord(&["enter"])
+		)
+		.into(),
 		selected: 0,
 	};
 	open_list(app, props, anchor, 380.0, 240.0);
@@ -2623,7 +2627,7 @@ impl RenameBox {
 		let mut input = NodeId::default();
 		ui!(patch doc, root =>
 			<div id="tn-lsp-rename" class="lsp-pop lsp-rename">
-				<div class="lsp-rename-head">{stencil_i18n::tr!("files_carly.editor.rename_hint")}</div>
+				<div class="lsp-rename-head">{stencil_i18n::tr!("files_carly.editor.rename_hint", shortcut = stencil_kit::named_chord(&["enter"]))}</div>
 				<input ref={&mut input} class="lsp-rename-in" type="text"
 					on:keydown={|doc, ev| {
 						let Some(press) = ev.key_press() else { return };

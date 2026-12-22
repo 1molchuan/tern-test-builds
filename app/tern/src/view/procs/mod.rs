@@ -1895,7 +1895,7 @@ fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
 			tr!("widgets.procs.quit_processes")
 		})
 		.lead(Icon::X)
-		.sub(crate::view::menus::spelled("backspace"))
+		.sub(menus::spelled("backspace"))
 		.on_click({
 			let targets = targets.clone();
 			let helpers = helpers.clone();
@@ -1911,7 +1911,7 @@ fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
 			tr!("widgets.procs.force_quit_processes")
 		})
 		.lead(Icon::Bolt)
-		.sub(crate::view::menus::spelled("cmd+backspace"))
+		.sub(menus::spelled("cmd+backspace"))
 		.on_click({
 			let targets = targets.clone();
 			move |doc| {
@@ -1928,7 +1928,11 @@ fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
 			tr!("widgets.procs.copy_rows")
 		})
 		.lead(Icon::Copy)
-		.sub(crate::view::menus::spelled("cmd+c"))
+		.sub(if cfg!(native) {
+			menus::keycaps(super::commands::Command::Copy)
+		} else {
+			menus::spelled("cmd+c")
+		})
 		.on_click(move |doc| {
 			super::defer(doc, move |app| {
 				dispatch_event(app, id, "procs", "click", json!({ "cmd": "copy" }));

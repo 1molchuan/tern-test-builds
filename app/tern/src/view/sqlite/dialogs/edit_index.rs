@@ -207,12 +207,18 @@ impl RetainedComponent for IndexListsPane {
 					<button class="icon-btn" class:dis={!can_add}
 						aria-label={tr!("sqlite.dialogs_edit_index.add_to_index")}
 						aria-disabled={if can_add { "false" } else { "true" }}
-						title={tr!("sqlite.dialogs_edit_index.add_to_index_2")}
+						title={tr!(
+							"sqlite.dialogs_edit_index.add_to_index_2",
+							shortcut = stencil_kit::named_chord(&["enter"])
+						)}
 						on:click={move |doc, _| doc.emit(root, IndexAct::AddPicked)}><i:chev-r/></button>
 					<button class="icon-btn flip" class:dis={!can_remove}
 						aria-label={tr!("sqlite.dialogs_edit_index.remove_from_index")}
 						aria-disabled={if can_remove { "false" } else { "true" }}
-						title={tr!("sqlite.dialogs_edit_index.remove_from_index_2")}
+						title={tr!(
+							"sqlite.dialogs_edit_index.remove_from_index_2",
+							shortcut = stencil_kit::named_chord(&["backspace"])
+						)}
 						on:click={move |doc, _| doc.emit(root, IndexAct::RemovePicked)}><i:chev-r/></button>
 				</div>
 				<div class="sq-ei-side wide">
@@ -228,12 +234,18 @@ impl RetainedComponent for IndexListsPane {
 						<button class="icon-btn" class:dis={!can_up}
 							aria-label={tr!("sqlite.dialogs_edit_index.move_up")}
 							aria-disabled={if can_up { "false" } else { "true" }}
-							title={tr!("sqlite.dialogs_edit_index.move_up_2")}
+							title={tr!(
+								"sqlite.dialogs_edit_index.move_up_2",
+								shortcut = stencil_kit::named_chord(&["alt", "up"])
+							)}
 							on:click={move |doc, _| doc.emit(root, IndexAct::Move(false))}><i:chev-up/></button>
 						<button class="icon-btn" class:dis={!can_down}
 							aria-label={tr!("sqlite.dialogs_edit_index.move_down")}
 							aria-disabled={if can_down { "false" } else { "true" }}
-							title={tr!("sqlite.dialogs_edit_index.move_down_2")}
+							title={tr!(
+								"sqlite.dialogs_edit_index.move_down_2",
+								shortcut = stencil_kit::named_chord(&["alt", "down"])
+							)}
 							on:click={move |doc, _| doc.emit(root, IndexAct::Move(true))}><i:chev/></button>
 					</div>
 					<div class="sq-lt sq-ei-list" role="listbox" aria-label={tr!("sqlite.dialogs_edit_index.index_columns")} tabindex="0"
@@ -949,7 +961,10 @@ fn paint(ui: &mut Document, d: &mut EditIndex) {
 		ui.set_attr(
 			p,
 			"title",
-			why.unwrap_or_else(|| tr!("sqlite.dialogs_edit_index.run_it").into_owned()),
+			why.unwrap_or_else(|| tr!(
+				"sqlite.dialogs_edit_index.run_it",
+				shortcut = stencil_kit::primary_chord("Enter")
+			)),
 		);
 	}
 }

@@ -1869,11 +1869,15 @@ fn caps_on(keyboard: Keyboard, keys: &[Shortcut]) -> Vec<Cow<'static, str>> {
 }
 
 /// Whether `keyboard` labels keys by name as PCs do (`Ctrl`, `Shift`,
-/// `+`-joined) rather than in macOS's glyphs (`⌃⇧T`): Windows and Linux. A
-/// Mac with Ctrl and ⌘ swapped reads keys as PCs do but labels them as
-/// macOS does, which reports and draws its Ctrl key as ⌘ everywhere.
-const fn names_keys(keyboard: Keyboard) -> bool {
-	matches!(keyboard, Keyboard::Windows | Keyboard::Linux)
+/// `+`-joined) rather than in macOS's glyphs (`⌃⇧T`). Web input follows
+/// the browser, not the daemon. A Mac with Ctrl and ⌘ swapped still draws
+/// its Ctrl key as ⌘.
+pub(super) fn names_keys(keyboard: Keyboard) -> bool {
+	match keyboard {
+		Keyboard::Windows | Keyboard::Linux => true,
+		Keyboard::Apple | Keyboard::Swapped => false,
+		Keyboard::Web => stencil_kit::shortcut_keymap() == stencil_ui::Keymap::Pc,
+	}
 }
 
 /// `shortcut` as keycaps on `keyboard`: macOS's glyphs in its order on
@@ -1895,10 +1899,10 @@ fn chord_caps(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<Cow<'static, str>>
 		.or_else(|| caps.pop())
 		.unwrap_or(Cow::Borrowed("?"));
 	let m = shortcut.mods;
-	let win = if matches!(keyboard, Keyboard::Linux) {
-		"Super"
-	} else {
+	let win = if keyboard == Keyboard::Windows {
 		"Win"
+	} else {
+		"Super"
 	};
 	caps.clear();
 	caps.extend(
@@ -1924,17 +1928,21 @@ fn modifier_caps_on(keyboard: Keyboard, mods: Modifiers) -> Vec<Cow<'static, str
 	caps
 }
 
-/// The key prose names for command `command`: `usual` (a chord spelled as
-/// keybinds are, `cmd+t`) when the keymap in effect runs the command by it,
-/// else the first key it shows ([`shown_label`]), else "no key".
+/// The key prose names for command `command` ([`action_label`]).
 pub fn command_label(command: Command, usual: &str) -> String {
+	action_label(&Action::Run(command), usual)
+}
+
+/// The key prose names for `action`: `usual` (a chord spelled as keybinds
+/// are, `cmd+t`) when the keymap in effect runs the action by it, else the
+/// first key it shows ([`shown_label`]), else "no key".
+pub fn action_label(action: &Action, usual: &str) -> String {
 	let keymap = current();
-	let action = Action::Run(command);
 	let usual: Option<Shortcut> = usual.parse().ok();
 	let keys = keymap
-		.keys(&action)
+		.keys(action)
 		.find(|keys| usual.as_ref().is_some_and(|u| *keys == [u.clone()]))
-		.or_else(|| keymap.keys(&action).next());
+		.or_else(|| keymap.keys(action).next());
 	keys.map_or_else(|| String::from("no key"), |keys| label(&caps(keys)))
 }
 
@@ -1975,22 +1983,12 @@ pub fn shown_caps(action: &Action) -> Vec<Cow<'static, str>> {
 /// keyboards (`⌃⇧T`), `+`-joined on PCs (`Ctrl+Shift+T`), a sequence's
 /// chords spaced (`⌃B %`).
 pub fn label(caps: &[Cow<'static, str>]) -> String {
-	let pc = names_keys(keyboard());
-	let mut label = String::new();
-	let mut joined = false;
-	for cap in caps {
-		if cap == Kbds::THEN {
-			label.push(' ');
-			joined = false;
-			continue;
-		}
-		if pc && joined {
-			label.push('+');
-		}
-		label.push_str(cap);
-		joined = true;
-	}
-	label
+	let map = if names_keys(keyboard()) {
+		stencil_ui::Keymap::Pc
+	} else {
+		stencil_ui::Keymap::Apple
+	};
+	stencil_kit::caps_label(caps, map)
 }
 
 /// [`shown_caps`] as one [`label`]; empty when no key runs `action`.
@@ -2015,6 +2013,22 @@ fn plugin_binds() -> Rc<PluginKeys> {
 /// The keymap in effect.
 pub fn current() -> Rc<Keymap> {
 	CURRENT.with(|k| Rc::clone(&k.borrow()))
+}
+
+/// Identity of an immutable keymap for retained shortcut hints. A weak
+/// reference prevents address reuse without keeping the bindings themselves.
+#[derive(Clone, Default)]
+pub(super) struct Revision(std::rc::Weak<Keymap>);
+
+impl PartialEq for Revision {
+	fn eq(&self, other: &Self) -> bool {
+		self.0.ptr_eq(&other.0)
+	}
+}
+
+/// The bindings currently in effect, for comparison across renders.
+pub(super) fn revision() -> Revision {
+	CURRENT.with(|k| Revision(Rc::downgrade(&k.borrow())))
 }
 
 /// Puts the defaults with `settings`' preset, the plugins' binds `plugin`
@@ -2567,6 +2581,16 @@ mod tests {
 		assert_eq!(modifier_caps_on(Keyboard::Apple, mods), ["⇧", "⌘"]);
 		assert_eq!(modifier_caps_on(Keyboard::Windows, mods), ["Ctrl", "Shift"]);
 		assert_eq!(modifier_caps_on(Keyboard::Linux, keys("ctrl+a")[0].mods), ["Super"]);
+	}
+
+	#[test]
+	fn web_shortcut_labels_follow_the_viewer_without_changing_the_binding() {
+		let chord = keys("cmd+enter");
+		let caps = caps_on(Keyboard::Web, &chord);
+		match stencil_kit::shortcut_keymap() {
+			stencil_ui::Keymap::Apple => assert_eq!(caps, ["⌘", "↵"]),
+			stencil_ui::Keymap::Pc => assert_eq!(caps, ["Ctrl", "Enter"]),
+		}
 	}
 
 	#[test]
