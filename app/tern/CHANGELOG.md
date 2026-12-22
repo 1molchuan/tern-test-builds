@@ -34,6 +34,9 @@ versions (`src/changelog.rs`).
 - The copy icon no longer covers the last characters of a device code when signing in
 - The sidebar session + button and session menu ignored plugin overrides of the new tab command
 - A session's + button and New Tab menu item, and New Tab in an empty session, ignored plugin overrides of the new tab command
+#### Plugins
+
+- Reloading or turning off a plugin while another or Carly had a pending operation, or two plugins subscribing to updates at once, could crash Tern
 
 ## 1.0.2
 
