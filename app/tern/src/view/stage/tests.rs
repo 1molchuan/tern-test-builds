@@ -20,6 +20,15 @@ fn frame_at(app: &mut Tern, t: f64) -> bool {
 	stencil_window::update(app, t) || ticked
 }
 
+/// Plays from `t` until a sleeping pane that just left sight has let its
+/// terminal and views go ([`LINGER_MS`]); the time then.
+fn outlast(app: &mut Tern, t: f64) -> f64 {
+	let due = t + LINGER_MS;
+	frame_at(app, due);
+	frame_at(app, due + 8.33);
+	due + 8.33
+}
+
 /// Whether pane view `root` holds a transcript still filling in
 /// ([`tern_surface::View::pace`]: `.sf-filling`).
 fn filling(ui: &stencil_ui::Document, root: NodeId) -> bool {
@@ -368,6 +377,7 @@ pub(in crate::view) fn asleep() -> Asleep {
 		loaded:           vec![newest],
 		snapshot:         42,
 		mirror_gen:       1,
+		rebuilt:          false,
 	};
 	let p = app.session.pane_mut(pane).expect("the pane");
 	p.term = None;
@@ -587,14 +597,16 @@ fn a_hibernated_pane_evicts_off_tab_skips_warming_and_reflows_without_waking() {
 	app.render();
 	frame_at(&mut app, 16.66);
 	assert_eq!(app.session.focus_id(), Some(other));
+	let t = outlast(&mut app, 16.66);
 	let p = app.session.pane(pane).expect("the pane");
 	assert!(p.hibernated, "it sleeps on");
 	assert!(p.term.is_none(), "out of sight, its terminal is evicted");
+	assert!(app.stage.surfaces(pane).is_none_or(|v| v.is_empty()), "and its views");
 	assert_ne!(cold(&app), Some(pane), "a sleeping pane is never warmed up");
 
 	app.session.select_tab(0);
 	app.render();
-	frame_at(&mut app, 25.0);
+	frame_at(&mut app, t + 8.33);
 	deliver(&mut app);
 	let p = app.session.pane(pane).expect("the pane");
 	assert!(!p.waking, "coming into sight does not wake it");
@@ -621,8 +633,8 @@ fn a_hibernated_pane_evicts_off_tab_skips_warming_and_reflows_without_waking() {
 
 	app.ui.set_viewport(760.0, 600.0, 1.0);
 	app.render();
-	frame_at(&mut app, 33.33);
-	frame_at(&mut app, 41.66);
+	frame_at(&mut app, t + 16.66);
+	frame_at(&mut app, t + 25.0);
 	let p = app.session.pane(pane).expect("the pane");
 	assert!(p.hibernated && !p.waking, "a resize never wakes it");
 	let reflowed = p.term.as_ref().expect("its terminal").screen().cols();
@@ -668,6 +680,36 @@ fn typing_in_a_hibernated_composer_updates_locally_and_respects_wake_on_type() {
 	assert!(waking(&app, pane), "the first keystroke wakes it");
 }
 
+/// Flipping away from a sleeping pane and back keeps its transcript mounted,
+/// each visit counting its time out of sight anew.
+#[test]
+fn a_hibernated_pane_shown_again_soon_keeps_its_views() {
+	let Asleep { mut app, pane, .. } = asleep();
+	let transcript = |app: &Tern| {
+		app.ui
+			.query_all(".sf-main > [data-id]")
+			.expect("a valid selector")
+	};
+	let mounted = transcript(&app);
+	assert!(!mounted.is_empty(), "shown, its transcript is mounted");
+	let mut t = 16.66;
+	for _ in 0..3 {
+		app.session.select_tab(1);
+		app.render();
+		frame_at(&mut app, t);
+		t += LINGER_MS / 2.0;
+		frame_at(&mut app, t);
+		app.session.select_tab(0);
+		app.render();
+		t += 8.33;
+		frame_at(&mut app, t);
+		assert_eq!(transcript(&app), mounted, "the same elements");
+	}
+	outlast(&mut app, t);
+	assert!(app.session.pane(pane).is_some_and(|p| p.term.is_some()), "in sight, it stays");
+	assert_eq!(transcript(&app), mounted);
+}
+
 #[test]
 fn sleeping_draft_survives_eviction_and_a_failed_return_is_editable_again() {
 	use super::super::composer;
@@ -677,10 +719,11 @@ fn sleeping_draft_survives_eviction_and_a_failed_return_is_editable_again() {
 	app.session.select_tab(1);
 	app.render();
 	frame_at(&mut app, 16.66);
+	let t = outlast(&mut app, 16.66);
 	assert!(app.session.pane(pane).unwrap().term.is_none());
 	app.session.select_tab(0);
 	app.render();
-	frame_at(&mut app, 25.0);
+	frame_at(&mut app, t + 8.33);
 	deliver(&mut app);
 	assert_eq!(draft(&app, pane), Some("résumé"));
 	assert!(composer::insert(&mut app, "!"));
@@ -688,38 +731,91 @@ fn sleeping_draft_survives_eviction_and_a_failed_return_is_editable_again() {
 	assert!(composer::insert(&mut app, "second"));
 	assert!(composer::key(&mut app, &KeyPress::new(Key::Enter, Modifiers::default())));
 	assert!(composer::insert(&mut app, "draft"));
-	let meta = app
-		.session
-		.pane(pane)
-		.unwrap()
-		.hibernate_meta
-		.as_ref()
-		.unwrap();
-	let chunk = meta.loaded[0];
-	client.replay(wire::Reply::Hibernated {
-		pane:             crate::session::hosts::native(pane),
-		snapshot:         meta.snapshot,
-		title:            meta.title.clone(),
-		cwd:              meta.cwd.clone(),
-		cols:             meta.cols,
-		rows:             meta.rows,
-		omp_session_file: None,
-		keep_awake:       false,
-		header:           meta.header.clone(),
-		tail_screen:      meta.tail_screen.clone(),
-		tail_chunks:      archive.header.chunks.len() as u32,
-		loaded_chunks:    vec![chunk],
-		wake_error:       Some("offline".into()),
-		instance:         1,
-		history_lines:    0,
-	});
-	app.session.poll();
+	let snapshot = held(&app, pane).snapshot;
+	resend(&mut app, &client, pane, &archive, snapshot, Some("offline".into()));
 	app.render();
-	frame_at(&mut app, 33.33);
+	frame_at(&mut app, t + 16.66);
 	assert_eq!(draft(&app, pane), Some("résumé!\nsecond\ndraft"));
 	assert!(composer::insert(&mut app, "?"));
 	assert_eq!(draft(&app, pane), Some("résumé!\nsecond\ndraft?"));
 	assert!(!waking(&app, pane));
+}
+
+/// What the window keeps of sleeping pane `pane`.
+fn held(app: &Tern, pane: u64) -> &HibernatedMeta {
+	let pane = app.session.pane(pane).expect("the pane");
+	pane.hibernate_meta.as_ref().expect("it sleeps")
+}
+
+/// Its daemon shows sleeping pane `pane` as the window already holds it, as
+/// archive `snapshot`.
+fn resend(
+	app: &mut Tern,
+	client: &Client,
+	pane: u64,
+	archive: &stencil_term::FrozenSurfaceArchive,
+	snapshot: u64,
+	wake_error: Option<String>,
+) {
+	let meta = held(app, pane);
+	client.replay(wire::Reply::Hibernated {
+		pane: crate::session::hosts::native(pane),
+		snapshot,
+		title: meta.title.clone(),
+		cwd: meta.cwd.clone(),
+		cols: meta.cols,
+		rows: meta.rows,
+		omp_session_file: None,
+		keep_awake: false,
+		header: meta.header.clone(),
+		tail_screen: meta.tail_screen.clone(),
+		tail_chunks: archive.header.chunks.len() as u32,
+		loaded_chunks: meta.loaded.clone(),
+		wake_error,
+		instance: 1,
+		history_lines: 0,
+	});
+	app.session.poll();
+}
+
+/// Back in sight after its eviction, a sleeping pane is rebuilt from what
+/// the window kept; its daemon then answers the sync that eviction asked
+/// for. The same archive leaves the mounted transcript alone, another one
+/// replaces it.
+#[test]
+fn a_returning_hibernated_pane_is_rebuilt_once_for_the_same_archive() {
+	let Asleep { mut app, pane, client, archive, .. } = asleep();
+	let transcript = |app: &Tern| {
+		app.ui
+			.query_all(".sf-main > [data-id]")
+			.expect("a valid selector")
+	};
+	app.session.select_tab(1);
+	app.render();
+	frame_at(&mut app, 16.66);
+	let t = outlast(&mut app, 16.66);
+	assert!(app.session.pane(pane).unwrap().term.is_none());
+	app.session.select_tab(0);
+	app.render();
+	frame_at(&mut app, t + 8.33);
+	deliver(&mut app);
+	let mounted = transcript(&app);
+	assert!(!mounted.is_empty(), "back in sight, its transcript is mounted");
+
+	let snapshot = held(&app, pane).snapshot;
+	resend(&mut app, &client, pane, &archive, snapshot, None);
+	app.render();
+	frame_at(&mut app, t + 16.66);
+	deliver(&mut app);
+	assert_eq!(transcript(&app), mounted, "the same archive keeps its elements");
+
+	resend(&mut app, &client, pane, &archive, snapshot + 1, None);
+	app.render();
+	frame_at(&mut app, t + 25.0);
+	deliver(&mut app);
+	let replaced = transcript(&app);
+	assert!(!replaced.is_empty(), "the new archive's transcript is mounted");
+	assert!(replaced.iter().all(|el| !mounted.contains(el)), "another archive replaces them");
 }
 
 /// The replacement's first screen confirms an atomic restart.
@@ -834,6 +930,7 @@ fn off_tab_agent_prompt_requests_wake_and_only_the_daemon_confirms_a_pin() {
 	app.session.select_tab(1);
 	app.render();
 	frame_at(&mut app, 16.66);
+	outlast(&mut app, 16.66);
 	assert!(app.session.pane(pane).unwrap().term.is_none());
 	crate::plugins::ops::agents::ask(&mut app, pane, "review", true).unwrap();
 	assert!(waking(&app, pane));
@@ -1629,6 +1726,61 @@ fn shrinking_grid_resizes_once_when_the_split_lands() {
 	assert_eq!(widths, [initial, cols(&app)]);
 }
 
+/// Moving the keys from one chat to another opens the new one's composer at
+/// once and folds the old one's in the next frame: no frame restyles both. Back
+/// before that frame, the first never folds.
+#[test]
+fn a_focus_move_folds_the_old_composer_a_frame_after_the_new_one_opens() {
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	app.ui.set_viewport(1400.0, 800.0, 1.0);
+	let old = app.session.focus_id().unwrap();
+	app.session.split(crate::layout::Axis::Row);
+	let new = app.session.focus_id().unwrap();
+	for id in [old, new] {
+		app.session.pane_mut(id).unwrap().term = Some(super::super::surface::omp_chat(
+			serde_json::json!({}),
+			crate::session::tests::Played,
+		));
+	}
+	let dock = |app: &Tern, id: u64, class: &str| {
+		let root = app.stage.pane(id).expect("mounted").root;
+		let docks = app.ui.query_all(".sf-dock").expect("a valid selector");
+		docks
+			.into_iter()
+			.filter(|&d| app.ui.ancestors(d).any(|a| a == root))
+			.any(|d| app.ui.has_class(d, class))
+	};
+	let folded = |app: &Tern| [old, new].map(|id| dock(app, id, "sf-folded"));
+	app.session.focus(old);
+	app.render();
+	let mut t = 0.0;
+	for _ in 0..60 {
+		frame_at(&mut app, t);
+		t += 16.7;
+	}
+	assert_eq!(folded(&app), [false, true], "only the chat without the keys is folded");
+
+	app.session.focus(new);
+	app.render();
+	frame_at(&mut app, t);
+	assert_eq!(folded(&app), [false, false], "the new one opens first");
+	assert!(dock(&app, old, "sf-unfocused"), "the old one has lost the keys all the same");
+	frame_at(&mut app, t + 8.3);
+	assert_eq!(folded(&app), [true, false], "the old one folds in the next frame");
+
+	t += 1000.0;
+	frame_at(&mut app, t);
+	app.session.focus(old);
+	app.render();
+	app.session.focus(new);
+	app.render();
+	for n in 0..4 {
+		frame_at(&mut app, t + f64::from(n) * 8.3);
+		assert_eq!(folded(&app), [true, false], "a move and back changes neither");
+	}
+}
+
 /// Of two stacked panes only the lower one reaches the stage's foot
 /// (`.foot`): the dock layout runs that pane's wash on down under the dock,
 /// which a pane ending at a divider would paint over the pane below it.
@@ -1684,16 +1836,17 @@ fn expanded_draft_is_preserved_when_sleeping_pane_tab_hides() {
 	app.session.settings.hibernate.wake_on_type = false;
 	assert!(composer::insert(&mut app, "hello"));
 	assert!(draft_editor::open(&mut app, pane));
-	// Switch to a new tab so `pane` leaves the stage and is evicted.
+	// Switch to a new tab so `pane` leaves the stage and, later, is evicted.
 	app.session.new_tab();
 	app.render();
 	frame_at(&mut app, 16.66);
 	assert!(!draft_editor::is_open(&app));
+	let t = outlast(&mut app, 16.66);
 	assert!(app.session.pane(pane).unwrap().term.is_none());
 	// Return to the sleeping pane's tab: its draft must still be intact.
 	app.session.focus(pane);
 	app.render();
-	frame_at(&mut app, 33.33);
+	frame_at(&mut app, t + 8.33);
 	assert_eq!(draft(&app, pane), Some("hello"));
 }
 

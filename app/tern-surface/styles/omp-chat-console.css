@@ -2045,6 +2045,11 @@
 	:scope .sf-row[data-role='omp.composer.bar'] > .sf-brand {
 		transition: opacity 0.16s var(--ease);
 	}
+	/* the strip and its hairline lie on the glass */
+	:scope.sf-folded .sf-row[data-role='omp.composer.bar'] {
+		--t3: var(--glass-t3);
+		--l2: var(--glass-l2);
+	}
 	:scope.sf-folded .sf-row[data-role='omp.composer.bar'] > .sf-brand {
 		opacity: 0;
 	}

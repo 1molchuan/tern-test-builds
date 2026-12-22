@@ -82,6 +82,7 @@ pub mod csd;
 #[cfg(native)]
 pub mod daemon;
 pub mod deck;
+pub mod diff;
 pub mod disasm;
 pub mod dock;
 pub mod draft;

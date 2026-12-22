@@ -981,6 +981,19 @@
 	.sf-row[data-role='omp.app.live.phase'] {
 		gap: 8px;
 	}
+	/* the voice model: a long name ends in an ellipsis instead of pushing the phase off its line */
+	.sf-card[data-role='omp.app.live'] .sf-button[data-role='omp.app.qbtn'] {
+		flex: 0 1 auto;
+		max-width: min(240px, calc(100% - 120px));
+		> .sf-btn-label {
+			overflow: hidden;
+		}
+	}
+	/* the call's own controls: one group at the line's end, wrapped as one under the phase in a narrow pane */
+	.sf-row[data-role='omp.app.live.controls'] {
+		gap: inherit;
+		margin-left: auto;
+	}
 	/* the phase's glyph is the terminal's; here a dot in the tone with a soft halo */
 	.sf-text[data-role='omp.app.live.dot'] {
 		flex: none;
