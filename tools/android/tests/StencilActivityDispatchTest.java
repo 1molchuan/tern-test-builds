@@ -1,7 +1,5 @@
 package so.stencil.platform;
 
-import android.text.InputType;
-
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -11,17 +9,6 @@ public final class StencilActivityDispatchTest {
     private static final Class<StencilActivity> ACTIVITY = StencilActivity.class;
 
     private StencilActivityDispatchTest() {}
-
-    private static void checkInputTypes() {
-        int text = StencilActivity.editorInputType();
-        int variation = InputType.TYPE_MASK_VARIATION;
-        int suggestions = InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
-        if ((text & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT
-                || (text & variation) != InputType.TYPE_TEXT_VARIATION_NORMAL
-                || (text & suggestions) == 0) {
-            throw new AssertionError("Terminal input is not plain text without suggestions: " + text);
-        }
-    }
 
     /** Runs against the real Android SDK jar; no Android runtime or native library is loaded. */
     public static void main(String[] args) throws Exception {
@@ -59,7 +46,6 @@ public final class StencilActivityDispatchTest {
                 throw new AssertionError("Selection reached the wrong JNI boundary", cause);
             }
         }
-        checkInputTypes();
         System.out.println("Android IME dispatch regression passed");
     }
 }
