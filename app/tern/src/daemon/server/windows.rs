@@ -43,6 +43,9 @@ pub(super) struct Windows {
 	/// The session order of every window key's structures together, as a
 	/// window showing every window last published it ([`every::merge`]).
 	pub(super) order:      Vec<u64>,
+	/// What each device's window showing every window last showed itself: its
+	/// next one opens there ([`Daemon::every_layout`]).
+	pub(super) showing:    stencil_hash::HashMap<crate::daemon::identity::Actor, every::Showing>,
 }
 
 impl Windows {

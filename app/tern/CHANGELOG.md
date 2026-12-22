@@ -98,6 +98,10 @@ versions (`src/changelog.rs`).
 #### Linux
 
 - Desktop notifications could show a generic icon instead of Tern's
+#### iOS & Android
+
+- Reopening Tern on a phone showed the computer's tab instead of the one you left
+- `tern focus` in another session pulled a phone off the one it was showing
 
 ## 1.0.2
 

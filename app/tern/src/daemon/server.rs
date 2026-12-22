@@ -1100,6 +1100,7 @@ impl Daemon {
 				checkouts:  stencil_hash::HashMap::default(),
 				every:      0,
 				order:      Vec::new(),
+				showing:    stencil_hash::HashMap::default(),
 			},
 			defaults: ScreenDefaults {
 				looks:     Looks { surfaces: surfaces_of(&Settings::default()), ..Looks::default() },
@@ -3094,7 +3095,7 @@ impl Daemon {
 		}
 		let key = &client.key;
 		let (layout, revision) = if key.every {
-			(self.every_layout(), self.windows.every)
+			(self.every_layout(Some(&client.conn.identity.actor())), self.windows.every)
 		} else {
 			(self.windows.layouts.get(&key.window).cloned(), self.revision_of(&key.window))
 		};
@@ -3312,7 +3313,7 @@ impl Daemon {
 		}
 		let layout = if key.every {
 			key.known = self.windows.every;
-			self.every_layout()
+			self.every_layout(Some(&identity.as_ref().unwrap_or(&self.local).actor()))
 		} else {
 			let first = self.opens_kept(id, &key.window, fresh);
 			if let Some(kept) = self.kept_for_first(&key.window, fresh, kind) {
