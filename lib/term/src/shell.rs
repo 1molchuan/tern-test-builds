@@ -2654,6 +2654,63 @@ exit
 	}
 
 	#[test]
+	fn git_aliases_are_reported_expanded_and_hinted() {
+		// `git st` runs `git status`, which only git knows. The builtin `log`
+		// cannot be aliased, `!` aliases are shell commands, and lines with
+		// lists are left alone. A name with no alias (`lfs`) must not fire the
+		// user's ERR trap.
+		if which("git").is_none() {
+			return;
+		}
+		for (shell, rc) in [("/bin/zsh", ".zshrc"), ("/bin/bash", ".bashrc")] {
+			if !Path::new(shell).exists() {
+				continue;
+			}
+			let name = &shell[5..];
+			let integration = scratch(&format!("{name}-git-alias"));
+			install(&integration).expect("install");
+			let home = scratch(&format!("{name}-git-alias-home"));
+			fs::create_dir_all(&home).expect("create home");
+			fs::write(
+				home.join(".gitconfig"),
+				"[alias]\n\tst = status\n\ts = st\n\tdw = diff -w --color\n\tlog = status\n\tsh = \
+				 !echo\n",
+			)
+			.expect("write .gitconfig");
+			let script = concat!(
+				"TERN_LENSES=1\n",
+				"git() { echo \"PAGER=[${GIT_PAGER-unset}]\"; }\n",
+				"alias g=git\n",
+				"trap 'echo ERR_FIRED' ERR\n",
+			);
+			fs::write(home.join(rc), script).expect("write rc");
+			let input =
+				"git st\ngit s -sb\ngit dw\ng st\ngit log\ngit sh\ngit st; true\ngit lfs\nexit\n";
+			let output = run_shell(shell, &[], &home, &home, &integration, input, "enabled");
+			for mark in [
+				r"cmdline=git\ st;cmdline_expanded=git\ status",
+				r"cmdline=git\ s\ -sb;cmdline_expanded=git\ status\ -sb",
+				r"cmdline=git\ dw;cmdline_expanded=git\ diff\ -w\ --color",
+				r"cmdline=g\ st;cmdline_expanded=git\ status",
+				r"cmdline=git\ log",
+				r"cmdline=git\ sh",
+				r"cmdline=git\ st\;\ true",
+				r"cmdline=git\ lfs",
+			] {
+				let mark = format!("\x1b]133;C;{mark}\x07");
+				assert!(output.contains(&mark), "{shell} did not report {mark:?}:\n{output:?}");
+			}
+			// Only before the output mark: the prompt hooks are not under test.
+			let fired = "ERR_FIRED\r\n\x1b]133;C;";
+			assert!(!output.contains(fired), "{shell} fired the ERR trap: {output:?}");
+			// `dw` and `log` run `diff` and `log`, which page.
+			assert_eq!(output.matches("PAGER=[cat]").count(), 2, "{shell}: {output:?}");
+			let _ = fs::remove_dir_all(&home);
+			let _ = fs::remove_dir_all(&integration);
+		}
+	}
+
+	#[test]
 	fn git_keeps_its_pager_when_asked_for_one() {
 		// `git -p log` / `git --paginate diff` ask for the pager, so no
 		// `GIT_PAGER=cat` hint overrides it; `git log -p` (patches) still

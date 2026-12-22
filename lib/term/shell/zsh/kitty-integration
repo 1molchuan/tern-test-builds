@@ -473,18 +473,37 @@ _ksi_sched_mark() {
 	'builtin' 'return' $1
 }
 
+# With `TERN_LENSES=1`, command line `$1` with the git alias it runs spelled
+# out, in `REPLY`, or empty when it runs none: only git knows `git st` runs
+# `git status`. Plain `git <name> …` lines only; `!` aliases run a shell.
+_ksi_git_alias() {
+	REPLY=
+	[[ $TERN_LENSES == 1 && $1 == 'git '* && $1 != *[$'\n'\|\;\&\<\>]* ]] || return 0
+	'builtin' 'local' rest=${1#git } name value
+	'builtin' 'local' -i depth
+	# An alias may name another, so look a few deep.
+	for (( depth = 0; depth < 5; depth++ )); do
+		rest=${rest#"${rest%%[^[:blank:]]*}"}
+		name=${rest%%[[:blank:]]*}
+		[[ $name == [[:alnum:]]* && $name != *[^[:alnum:]-]* ]] || break
+		# `||` keeps a missing alias from firing the user's ERR trap.
+		value=$('command' 'git' config --get "alias.$name" 2>/dev/null) || break
+		[[ -n $value && $value != '!'* && $value != *$'\n'* ]] || break
+		# git ignores an alias named like one of its commands.
+		[[ $'\n'$('command' 'git' --list-cmds=builtins 2>/dev/null)$'\n' != *$'\n'$name$'\n'* ]] || break
+		rest=$value${rest#"$name"}
+		REPLY="git $rest"
+	done
+}
+
 # Reports the start of a command's output, with the command line the shell read,
 # shell-quoted so that the terminal can show it and run it again, and the line
-# with aliases expanded (`$2`) when the line starts with an alias (`$3` also
-# differs for plain lines: zsh rewrites `a; b` as two lines).
+# with aliases expanded (`$2`) when there is one.
 _ksi_command_start() {
 	'builtin' 'local' fmt=$'\e]133;C;cmdline=%q\a'
 	'builtin' 'local' -a args
 	args=("$1")
-	# `(A)` keeps a one-word line an array: without it `[1]` takes the first
-	# character, and a lone `gst` would never be found among the aliases.
-	'builtin' 'local' first=${${(Az)1}[1]}
-	if [[ -n $2 && $2 != "$1" ]] && (( ${+aliases[$first]} )); then
+	if [[ -n $2 && $2 != "$1" ]]; then
 		fmt=$'\e]133;C;cmdline=%q;cmdline_expanded=%q\a'
 		args+=("$2")
 	fi
@@ -498,8 +517,15 @@ _ksi_command_start() {
 _ksi_preexec() {
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
 	(( _ksi_running = 1 ))
-	(( _ksi_marks )) && _ksi_command_start "$1" "$3"
-	_ksi_hint "${3:-$1}"
+	# `$3` also differs for plain lines (zsh rewrites `a; b` as two lines), so
+	# it counts only when the line starts with an alias. `(A)` keeps a one-word
+	# line an array: without it `[1]` takes the first character.
+	'builtin' 'local' first=${${(Az)1}[1]} expanded= REPLY
+	(( ${+aliases[$first]} )) && expanded=$3
+	_ksi_git_alias "${expanded:-$1}"
+	expanded=${REPLY:-$expanded}
+	(( _ksi_marks )) && _ksi_command_start "$1" "$expanded"
+	_ksi_hint "${REPLY:-${3:-$1}}"
 	_ksi_set_title "$1"
 	_ksi_set_cursor $'\e[2 q'
 }

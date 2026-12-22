@@ -504,6 +504,31 @@ _ksi_expand_alias() {
 	return 0
 }
 
+# With `TERN_LENSES=1`, command line `$1` with the git alias it runs spelled
+# out, in `_ksi_git_line`, or empty when it runs none: only git knows `git st`
+# runs `git status`. Plain `git <name> …` lines only; `!` aliases run a shell.
+_ksi_git_alias() {
+	_ksi_git_line=
+	[[ ${TERN_LENSES-} == 1 && $1 == 'git '* && $1 != *[$'\n'\|\;\&\<\>]* ]] || return 0
+	builtin local rest="${1#git }" name value builtins
+	builtin local -i depth
+	# An alias may name another, so look a few deep.
+	for (( depth = 0; depth < 5; depth++ )); do
+		rest=${rest#"${rest%%[![:blank:]]*}"}
+		name=${rest%%[[:blank:]]*}
+		[[ $name == [[:alnum:]]* && $name != *[![:alnum:]-]* ]] || break
+		# `||` keeps a missing alias from ending a shell with `set -e`.
+		value=$(command git config --get "alias.$name" 2>/dev/null) || break
+		[[ -n $value && $value != '!'* && $value != *$'\n'* ]] || break
+		# git ignores an alias named like one of its commands.
+		builtins=$(command git --list-cmds=builtins 2>/dev/null) || builtins=
+		[[ $'\n'$builtins$'\n' != *$'\n'"$name"$'\n'* ]] || break
+		rest=$value${rest#"$name"}
+		_ksi_git_line="git $rest"
+	done
+	return 0
+}
+
 # Reports the start of a command's output, with the command line, shell-quoted
 # so that the terminal can show it and run it again, and the line with its
 # alias expanded (`$2`) when there is one.
@@ -571,11 +596,12 @@ _ksi_preexec() {
 
 _ksi_begin() {
 	[[ $- != *u* ]] || { _ksi_nounset_off _ksi_begin "$1"; return 0; }
-	builtin local _ksi_line="$1" _ksi_expanded
+	builtin local _ksi_line="$1" _ksi_expanded _ksi_git_line
 	_ksi_state=1
 	_ksi_expand_alias "$_ksi_line"
-	(( _ksi_marks )) && _ksi_command_start "$_ksi_line" "$_ksi_expanded"
-	_ksi_hint "${_ksi_expanded:-$_ksi_line}"
+	_ksi_git_alias "${_ksi_expanded:-$_ksi_line}"
+	(( _ksi_marks )) && _ksi_command_start "$_ksi_line" "${_ksi_git_line:-$_ksi_expanded}"
+	_ksi_hint "${_ksi_git_line:-${_ksi_expanded:-$_ksi_line}}"
 	_ksi_set_title "$_ksi_line"
 	(( _ksi_cursor )) && _ksi_emit "$_ksi_block"
 	(( ! _ksi_npp )) || _npp_preexec "$_ksi_line" "$_ksi_expanded"
