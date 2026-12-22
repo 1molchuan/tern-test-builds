@@ -65,6 +65,9 @@ versions (`src/changelog.rs`).
 
 - Opening a section, tool or other fold at the end of a chat keeps its heading in place instead of jumping to the end
 - Program style sheets could assemble a blocked `url()` from variables or escapes and make Tern read local files, running out of memory on an endless one
+#### Plugins
+
+- Clicking the git chip in an agent's composer opened Tern's review even when a plugin replaces Review changes
 
 ## 1.0.2
 

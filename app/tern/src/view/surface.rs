@@ -3340,7 +3340,7 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				if app.session.focus_id() != Some(pane) {
 					app.session.focus(pane);
 				}
-				super::git::review::toggle(app);
+				super::commands::Command::ReviewChanges.run(app);
 			},
 			Ask::MoveSession { pane } => {
 				if app.session.focus_id() != Some(pane) {

@@ -741,6 +741,59 @@ fn a_canvas_split_let_go_of_keeps_its_shares_and_tells_its_owner() {
 }
 
 #[test]
+fn the_composers_review_chip_asks_overrides_before_opening_a_review() {
+	use crate::view::surface::{Ask, answer};
+
+	let repo = tempfile::tempdir().expect("repo");
+	let init = std::process::Command::new("git")
+		.args(["init", "-q"])
+		.current_dir(repo.path())
+		.status()
+		.expect("git");
+	assert!(init.success());
+	let mut app = Tern::new(Session::new(Settings::default(), repo.path().to_path_buf(), true));
+	let pane = app.session.focus_id().expect("focused pane");
+	// Clicks the chip: whether a review shows then, and the toasts.
+	let click = |app: &mut Tern| {
+		answer(app, vec![Ask::ReviewChanges { pane }]);
+		app.render();
+		let ui = &app.ui;
+		let toasts: Vec<String> = ui
+			.children(ui.body())
+			.iter()
+			.copied()
+			.filter(|&node| ui.has_class(node, "toast"))
+			.map(|node| ui.text_content(node))
+			.collect();
+		(app.session.glimpse().is_some(), toasts)
+	};
+	assert_eq!(click(&mut app), (true, vec![]), "Tern's review opens without a plugin");
+	assert_eq!(click(&mut app), (false, vec![]), "and closes again");
+
+	let dir = tempfile::tempdir().expect("tmp");
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		local asked = 0
+		tern.override("review_changes", function(cx)
+			asked += 1
+			cx:toast("info", "asked " .. asked)
+			return asked == 1
+		end)
+	"#,
+	);
+	let (open, toasts) = click(&mut app);
+	assert!(!open, "the plugin took the review over");
+	assert_eq!(toasts, ["asked 1"]);
+	let (open, toasts) = click(&mut app);
+	assert!(open, "the plugin declined, so Tern's review opens");
+	assert_eq!(toasts.last().map(String::as_str), Some("asked 2"));
+}
+
+#[test]
 fn a_command_can_only_name_its_own_plugins_blocks() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
