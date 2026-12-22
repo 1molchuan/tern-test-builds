@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- OpenCode chats now reopen in the saved session's directory when the pane opens in a different folder
+
 ## 1.0.2
 
 ### Breaking Changes

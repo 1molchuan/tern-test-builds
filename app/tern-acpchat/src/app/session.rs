@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use stencil_acp::{
-	acp,
+	RpcError, acp,
 	catalog::Source,
 	ext::{self, legacy},
 };
@@ -447,6 +447,45 @@ impl App {
 				.meta(self.session_meta());
 			self.request(acp::AGENT_METHOD_NAMES.session_resume, &request, Pending::Resume(id));
 		}
+	}
+
+	/// OpenCode reports the saved directory when the pane's cwd can't open
+	/// its session. Follow it on startup, not when moving an open chat.
+	pub(super) fn retry_reopen_in_session_folder(
+		&mut self,
+		id: &acp::SessionId,
+		err: &RpcError,
+	) -> bool {
+		// A pending move already has a destination, from the picker or this
+		// retry.
+		if self.session.id.is_some()
+			|| self.session.moving.is_some()
+			|| err.code != RpcError::INVALID_PARAMS
+			|| !self
+				.agent
+				.init
+				.as_ref()
+				.and_then(|init| init.agent_info.as_ref())
+				.is_some_and(|info| info.name.eq_ignore_ascii_case("opencode"))
+		{
+			return false;
+		}
+		let Some(data) = &err.data else {
+			return false;
+		};
+		let Some(directory) = data.get("directory").and_then(Value::as_str).map(Path::new) else {
+			return false;
+		};
+		if !directory.is_absolute()
+			|| directory == self.launch.cwd
+			|| data.get("sessionId").and_then(Value::as_str) != Some(&id.0)
+			|| data.get("cwd").and_then(Value::as_str).map(Path::new) != Some(&self.launch.cwd)
+		{
+			return false;
+		}
+		let place = Place { cwd: directory.to_owned(), add_dirs: self.launch.add_dirs.clone() };
+		self.reopen_in(id.clone(), place);
+		true
 	}
 
 	/// Restore the original conversation before reporting a failed load or
