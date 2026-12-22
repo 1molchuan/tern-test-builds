@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Programs using the Go SDK now receive Ctrl, Alt and Shift key sequences sent as modifyOtherKeys sequences
+
 ## 1.0.2
 
 ### Breaking Changes
