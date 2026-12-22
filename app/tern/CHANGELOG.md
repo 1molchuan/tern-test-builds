@@ -348,7 +348,7 @@ versions (`src/changelog.rs`).
 - After a timeout, the Rust and Python SDKs could report images from an earlier query
 #### Windows
 
-- Terminal links, Files and Git could open the wrong path or miss a file on a Linux or macOS host
+- Git folder and file pickers listed nothing in the home folder of a Linux or macOS host, and review comments sent to agents could name files with `\`
 
 ## 1.0.1
 

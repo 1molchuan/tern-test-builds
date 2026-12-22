@@ -40,10 +40,12 @@ pub fn resolve(into: &mut PathBuf, path: &str, cwd: &Path, home: &Path) {
 		into.as_mut_os_string().push(home);
 		return;
 	}
-	let (path, base) = path
-		.strip_prefix("~/")
-		.map_or((path, cwd), |rest| (rest, home));
-	if let Some(native) = resolve_windows(path, base) {
+	// Below a POSIX home `C:` is a name (`~/C:/x`).
+	let (path, base, windows) = match path.strip_prefix("~/") {
+		Some(rest) => (rest, home, home.to_str().and_then(windows_absolute).is_some()),
+		None => (path, cwd, true),
+	};
+	if windows && let Some(native) = resolve_windows(path, base) {
 		into.as_mut_os_string().push(native);
 		return;
 	}
@@ -96,6 +98,8 @@ fn resolve_windows(path: &str, cwd: &Path) -> Option<String> {
 			fold(&mut names, above);
 			(root, path)
 		},
+		// A Windows client reads `/x` as on the directory's drive too.
+		None if cfg!(windows) => (cwd.filter(|(root, _)| !root.is_empty())?.0, path),
 		None => return None,
 	};
 	fold(&mut names, rest);
@@ -286,15 +290,18 @@ pub fn join(dir: &Path, path: &Path) -> PathBuf {
 	out
 }
 
-/// A sibling of `path`, using the separators of the host that owns it.
+/// `path`'s sibling `name`, spelled as the file tree spells its entries.
+/// `name` is one name whatever it looks like: a POSIX host may hold a file
+/// called `C:`.
 pub fn with_file_name(path: &Path, name: &str) -> PathBuf {
 	let parent = path
 		.to_str()
+		.filter(|text| !text.starts_with('/'))
 		.and_then(windows_split)
 		.map(|(dir, _)| Path::new(dir))
 		.or_else(|| path.parent())
 		.unwrap_or(path);
-	join(parent, Path::new(name))
+	stencil_files::proto::join(parent, name.as_bytes())
 }
 
 /// Local file trees run in the window, bypassing the daemon's translation
@@ -739,6 +746,12 @@ mod tests {
 		assert_eq!(with_file_name(&file, "lib.rs").as_os_str(), "/home/me/project/src/lib.rs");
 		assert_eq!(join(home, Path::new("src")).as_os_str(), "~/src");
 		assert_eq!(join(cwd, Path::new("/tmp/a")).as_os_str(), "/tmp/a");
+		// A POSIX host's names may look like Windows drives.
+		assert_eq!(with_file_name(&file, "C:").as_os_str(), "/home/me/project/src/C:");
+		for home in ["~", "/home/me"] {
+			resolve_in(&mut out, 7, "~/C:/notes.txt", cwd, Path::new(home));
+			assert_eq!(out.as_os_str(), format!("{home}/C:/notes.txt").as_str());
+		}
 		// A Windows host's tree entry, renamed or created beside, stays
 		// under its root on any client (the duplicate-name check finds it).
 		for root in [r"C:\repo", r"\\box\share"] {
@@ -774,6 +787,8 @@ mod tests {
 		assert_eq!(at("x", Path::new(r"\\server\share")), Path::new(r"\\server\share\x"));
 		// A rooted path with no drive is on the directory's.
 		assert_eq!(at(r"\x\y", Path::new(r"D:\proj")), Path::new(r"D:\x\y"));
+		#[cfg(windows)]
+		assert_eq!(at("/x/y", Path::new(r"D:\proj")).as_os_str(), r"D:\x\y");
 		// `~` is still the home directory.
 		assert_eq!(at("~/notes.txt", cwd), Path::new("/home/me/notes.txt"));
 	}

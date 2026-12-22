@@ -11,7 +11,10 @@
 
 use std::path::{Path, PathBuf};
 
-use stencil_files::ops::{Op, validate_name};
+use stencil_files::{
+	ops::{Op, validate_name},
+	proto,
+};
 use stencil_kit::{InlineEdit, InlineEditAction, InlineSelection, TREE_ROW, ToastLevel};
 use stencil_ui::{EventKind, NodeId, Tag, css::Property as P};
 use stencil_window::{
@@ -391,7 +394,7 @@ fn problem(app: &Tern) -> Option<String> {
 					return Some(e.to_string());
 				}
 			}
-			taken(&crate::pathlink::join(parent, Path::new(name))).then(|| {
+			taken(&proto::join(parent, name.as_bytes())).then(|| {
 				stencil_i18n::tr!(
 					"files_carly.files_ops.name_already_exists",
 					name = stencil_i18n::Arg::display(&name)
@@ -452,7 +455,7 @@ fn commit(app: &mut Tern) {
 			}
 		},
 		Edit::New { parent, dir } => {
-			let path = crate::pathlink::join(&parent, Path::new(&name));
+			let path = proto::join(&parent, name.as_bytes());
 			let what = if dir { "folder" } else { "file" };
 			filetree::run_op(
 				&mut app.session,
@@ -761,7 +764,9 @@ pub fn paste_copied(app: &mut Tern, into: PathBuf) {
 /// engine suffixes it) opens rename.
 fn copy_into(app: &mut Tern, items: Vec<PathBuf>, into: PathBuf) {
 	let rename = matches!(items.as_slice(), [one] if one.parent() == Some(into.as_path())
-		|| exists(app, &crate::pathlink::join(&into, Path::new(one.file_name().unwrap_or_default()))));
+		|| one.file_name().is_some_and(|name| {
+			exists(app, &proto::join(&into, &proto::path_bytes(Path::new(name))))
+		}));
 	let label = stencil_i18n::tr!("files_carly.files_ops.copied_items", items = count_label(&items));
 	filetree::run_op(&mut app.session, Op::Copy { items, into }, label, false, rename);
 	super::sync(app);

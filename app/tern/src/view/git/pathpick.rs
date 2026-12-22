@@ -69,7 +69,18 @@ pub fn expand(text: &str, home: Option<&Path>) -> PathBuf {
 	if text.is_empty() || text == "~" {
 		return base.to_path_buf();
 	}
-	crate::pathlink::join(base, Path::new(text.strip_prefix("~/").unwrap_or(text)))
+	// A POSIX host's names may look like Windows drives (`~/C:/x`, `/C:/x`).
+	if let Some(rest) = text.strip_prefix("~/") {
+		return stencil_files::proto::join(base, rest.as_bytes());
+	}
+	let windows = base
+		.to_str()
+		.and_then(crate::pathlink::windows_absolute)
+		.is_some();
+	if text.starts_with('/') && !windows {
+		return PathBuf::from(text);
+	}
+	crate::pathlink::join(base, Path::new(text))
 }
 
 /// `path` for display, with the home directory shortened to `~`.
@@ -576,6 +587,9 @@ mod tests {
 			("/home/me/repo", "/home/me/repo"),
 			("~/work/repo", "~/work/repo"),
 			("work/repo", "~/work/repo"),
+			("~/", "~"),
+			("~/C:/repo", "~/C:/repo"),
+			("/C:/repo", "/C:/repo"),
 			(r"C:\work\repo", r"C:\work\repo"),
 		] {
 			let path = expand(typed, Some(Path::new("~")));
