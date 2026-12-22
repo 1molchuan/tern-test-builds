@@ -1254,17 +1254,22 @@ pub fn mount(app: &mut Tern) {
 		.on_capture_event(body, EventKind::PointerDown, edge_bar);
 }
 
-/// Marks the stage `.win-tr` / `.win-br` while its top-right / bottom-right
-/// corner is the window's, as laid out (`size`, before transforms), so a
-/// pane there keeps its scrollbar's ends clear of the window's rounded
-/// corner (`style.css`). Each layout places the stage in its own rules
-/// (bars, tab column, widget bar, dock); its edges move only with its size.
+/// Marks the stage `.win-tr` / `.win-br` / `.win-bl` while its top-right /
+/// bottom-right / bottom-left corner is the window's, as laid out (`size`,
+/// before transforms), so a pane there keeps its scrollbar's ends clear of
+/// the window's rounded corner, and a card there is square in a square one
+/// (`style.css`). A stage of cards reaches past the window's edges by their
+/// padding. Each layout places the stage in its own rules (bars, tab column,
+/// widget bar, dock); its edges move only with its size.
 fn window_corners(doc: &mut Document, stage: NodeId, size: gfx::Size) {
 	let at = doc.offset_in(stage, doc.root());
-	let meets = |edge: f32, window: f32| (edge - window).abs() < 0.5;
-	let right = meets(at.x + size.w, doc.viewport.w);
-	doc.toggle_class(stage, "win-tr", right && meets(at.y, 0.0));
-	doc.toggle_class(stage, "win-br", right && meets(at.y + size.h, doc.viewport.h));
+	let left = at.x < 0.5;
+	let top = at.y < 0.5;
+	let right = at.x + size.w > doc.viewport.w - 0.5;
+	let foot = at.y + size.h > doc.viewport.h - 0.5;
+	doc.toggle_class(stage, "win-tr", right && top);
+	doc.toggle_class(stage, "win-br", right && foot);
+	doc.toggle_class(stage, "win-bl", left && foot);
 }
 
 /// Widest strip between a pane's scrollbar and the window's right edge that

@@ -47,7 +47,7 @@ versions (`src/changelog.rs`).
 
 #### Windows
 
-- Sharper small text on solid backgrounds with ClearType
+- Text on solid backgrounds can use ClearType, for sharper small type
 
 #### Plugins
 
@@ -144,6 +144,7 @@ versions (`src/changelog.rs`).
 
 - Antigravity, Claude, Codex and Copilot chats broke when Tern restarted or updated; they now resume
 - Gradients and some borders were drawn wrong on Windows 10 without a graphics card
+- Panes left a dark wedge in the window's square bottom corners on Windows 10
 - Carly could not find omp when it was only on your `PATH`, such as with Scoop's bun
 
 #### Linux
