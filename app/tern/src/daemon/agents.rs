@@ -141,7 +141,9 @@ pub struct Until {
 /// The agent is found once: a title that changes while it works still
 /// names the block it named first.
 /// If its prompt was queued, an idle snapshot of the previous reply does
-/// not end the wait; a question does, as the prompt waits behind it.
+/// not end the wait; a question does, as the prompt waits behind it. One
+/// already open counts too, unless its user just answered it and its
+/// program still shows it: the daemon, which sees every answer, tells.
 ///
 /// # Errors
 /// When `agent` names no agent, it exits or could not take its prompt, the
@@ -172,6 +174,9 @@ pub fn wait(script: &Script, agent: &str, until: Until, timeout: Duration) -> io
 	let (pane, mut row, mut facts) = get(&line)?;
 	let baseline = facts.baseline();
 	let line = format!("agents get \"{pane}\"");
+	// The question was open when last looked: the row asked for after that
+	// shows it, not the one before it.
+	let mut open = false;
 	loop {
 		if remaining().is_zero() {
 			return Err(timed_out());
@@ -186,14 +191,23 @@ pub fn wait(script: &Script, agent: &str, until: Until, timeout: Duration) -> io
 				return Ok(keyed(script, row));
 			},
 			Some("waiting_input") if until.waiting_input => {
-				return Ok(keyed(script, row));
+				if open {
+					return Ok(keyed(script, row));
+				}
+				let settled = script.settled(pane.cast_unsigned(), remaining());
+				if remaining().is_zero() {
+					return Err(timed_out());
+				}
+				open = !settled?;
 			},
 			Some("exited") => {
 				return Err(io::Error::other(tr!("daemon.cli.agents_wait_exited")));
 			},
-			_ => {},
+			_ => open = false,
 		}
-		std::thread::sleep(WAIT_POLL.min(remaining()));
+		if !open {
+			std::thread::sleep(WAIT_POLL.min(remaining()));
+		}
 		let (found, next, next_facts) = get(&line)?;
 		if found != pane {
 			return Err(io::Error::other(tr!("cli.plugins_cx_agents.agent_is_gone").into_owned()));

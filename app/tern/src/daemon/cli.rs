@@ -1157,8 +1157,14 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let row = agents::wait(&args.script()?, agent, until, timeout)?;
 			if json {
 				print_json(&row)?;
-			} else if let Some(message) = row["last_message"].as_str() {
-				out(message);
+			} else {
+				// Told which states end the wait, it says which one did.
+				if args.has("--until") {
+					out(row["state"].as_str().unwrap_or_default());
+				}
+				if let Some(message) = row["last_message"].as_str() {
+					out(message);
+				}
 			}
 			Ok(ExitCode::SUCCESS)
 		},

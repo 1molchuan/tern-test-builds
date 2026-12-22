@@ -5962,10 +5962,8 @@ fn subscribers_hear_each_change_of_a_panes_reported_status_once() {
 	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
 	fed_pane(&mut daemon, 7, "");
 	let rx = hello_at(&mut daemon, 1, wire::VERSION);
-	daemon.note(Note::Request(1, Request::Subscribe { events: wire::Events::STATUS_CHANGED }));
 	heard(&rx);
-	let mut told = |bytes: &[u8]| -> Vec<String> {
-		written(&mut daemon, 7, bytes);
+	let events = || -> Vec<String> {
 		heard(&rx)
 			.into_iter()
 			.filter_map(|reply| match reply {
@@ -5973,11 +5971,24 @@ fn subscribers_hear_each_change_of_a_panes_reported_status_once() {
 					let event = serde_json::to_value(event).expect("serializes");
 					assert_eq!(event["event"], "status_changed");
 					assert_eq!(event["pane"], 7);
-					Some(event["state"].as_str().expect("a state").to_owned())
+					let state = event["state"].as_str().expect("a state");
+					Some(match event.get("outcome") {
+						Some(outcome) => format!("{state} {}", outcome.as_str().expect("an outcome")),
+						None => state.to_owned(),
+					})
 				},
 				_ => None,
 			})
 			.collect()
+	};
+	// How the pane stood before it subscribed comes first.
+	written(&mut daemon, 7, b"\x1b]9;4;4;50\x07");
+	assert!(events().is_empty());
+	daemon.note(Note::Request(1, Request::Subscribe { events: wire::Events::STATUS_CHANGED }));
+	assert_eq!(events(), ["waiting_input"]);
+	let mut told = |bytes: &[u8]| {
+		written(&mut daemon, 7, bytes);
+		events()
 	};
 	// Progress stands in for reports; a notification between them is none.
 	assert_eq!(told(b"\x1b]9;4;3\x07"), ["working"]);
@@ -5987,11 +5998,66 @@ fn subscribers_hear_each_change_of_a_panes_reported_status_once() {
 
 	// A whole turn in one stretch of output.
 	let turn = b"\x1b]7501;state=working\x07\x1b]7501;state=blocked\x07\x1b]7501;state=done\x07";
-	assert_eq!(told(turn), ["working", "blocked", "done"]);
+	assert_eq!(told(turn), ["working", "waiting_input", "idle done"]);
 	// Another task or message in the same state is no change.
 	assert_eq!(told(b"\x1b]7501;state=working:id=a\x07"), ["working"]);
 	assert!(told(b"\x1b]7501;state=working:id=b:progress=40\x07").is_empty());
-	assert_eq!(told(b"\x1b]7501;state=error:id=b\x07"), ["error"]);
+	assert_eq!(told(b"\x1b]7501;state=error:id=b\x07"), ["idle error"]);
+}
+
+#[test]
+fn a_question_is_settled_from_its_answer_until_the_next_or_while_it_stays_open() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	fed_pane(&mut daemon, 7, "");
+	let _rx = hello_at(&mut daemon, 1, wire::VERSION);
+	let settled = |daemon: &Daemon, later: Duration| {
+		let pane = &daemon.panes[&7];
+		pane
+			.attention
+			.settled(pane.term.screen(), Instant::now() + later)
+	};
+	let sent = |daemon: &mut Daemon, bytes: &'static [u8]| {
+		let bytes = Bytes::from_static(bytes);
+		daemon.note(Note::Request(1, Request::Input { pane: 7, bytes }));
+	};
+	let now = Duration::ZERO;
+	assert!(settled(&daemon, now), "it asks nothing");
+
+	written(&mut daemon, 7, b"\x1b]7501;state=blocked:msg=T25lPw==\x07");
+	assert!(!settled(&daemon, now));
+	// What a view says on its own, the pointer and the wheel answer nothing.
+	for bytes in [
+		&b"\x1b_tsp;e;{\"ev\":\"ack\",\"s\":3}\x1b\\"[..],
+		b"\x1b[I",
+		b"\x1b[<35;4;2M",
+		b"\x1b[<64;4;2M",
+	] {
+		sent(&mut daemon, bytes);
+		assert!(!settled(&daemon, now), "{}", bytes.escape_ascii());
+	}
+
+	sent(&mut daemon, b"y\r");
+	assert!(settled(&daemon, now));
+	written(&mut daemon, 7, b"\x1b]7501;state=blocked:msg=T25lPw==:progress=40\x07");
+	assert!(settled(&daemon, now), "the same question again");
+	assert!(!settled(&daemon, attention::ANSWER_SETTLES), "it is still open");
+
+	// Another message, and another task's question.
+	written(&mut daemon, 7, b"\x1b]7501;state=blocked:msg=VHdvPw==\x07");
+	assert!(!settled(&daemon, now));
+	sent(&mut daemon, b"\x1b_tsp;e;{\"act\":\"allow\",\"ev\":\"action\",\"id\":\"a\"}\x1b\\");
+	assert!(settled(&daemon, now));
+	written(&mut daemon, 7, b"\x1b]7501;state=blocked:id=b:msg=VHdvPw==\x07");
+	assert!(!settled(&daemon, now));
+	sent(&mut daemon, b"\x1b[<0;4;2M");
+	assert!(settled(&daemon, now));
+
+	// The same question once it worked again is a new one.
+	written(&mut daemon, 7, b"\x1b]7501;state=working:id=b\x07\x1b]7501;state=clear\x07");
+	assert!(settled(&daemon, now));
+	written(&mut daemon, 7, b"\x1b]7501;state=blocked:id=b:msg=VHdvPw==\x07");
+	assert!(!settled(&daemon, now));
 }
 
 #[test]
@@ -6431,6 +6497,8 @@ fn a_pane_put_to_sleep_working_is_heard_working_once_it_wakes() {
 	let (wakeup, mut daemon, window, _session) = sleepy_daemon(dir.path(), &command);
 	let events = wire::Events::STATUS_CHANGED.with(wire::Events::PANE_HIBERNATED);
 	daemon.note(Note::Request(1, Request::Subscribe { events }));
+	// How the pane stands as the window subscribes.
+	heard(&window);
 	let told = || -> Vec<Event> {
 		heard(&window)
 			.into_iter()

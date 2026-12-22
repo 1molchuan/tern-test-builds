@@ -2141,7 +2141,7 @@ impl Client {
 	}
 
 	/// Asks for the current state with the deadline of the calling operation.
-	fn inspect_within(&self, timeout: Duration) -> io::Result<Inspect> {
+	pub(super) fn inspect_within(&self, timeout: Duration) -> io::Result<Inspect> {
 		match self.ask(|id| Request::Inspect { id }, Some(timeout))? {
 			Reply::Inspect { inspect, .. } => Ok(inspect),
 			_ => Err(unexpected()),
@@ -2700,7 +2700,8 @@ impl Client {
 	}
 
 	/// Subscribes to `events` (replacing an earlier subscription); they
-	/// arrive on the feed, which ends the subscription when dropped.
+	/// arrive on the feed ([`Request::Subscribe`]), which ends the
+	/// subscription when dropped.
 	pub fn subscribe(&self, events: Events) -> EventFeed {
 		let (tx, rx) = flume::unbounded();
 		self.shared.session.lock().feed = Some((events, tx));

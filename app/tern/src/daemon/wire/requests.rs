@@ -284,7 +284,8 @@ pub enum Request {
 		flavors: Vec<(String, Bytes)>,
 	},
 	/// The events this client wants from now on, as [`Reply::Event`]
-	/// (none: stop).
+	/// (none: stop). With [`Events::STATUS_CHANGED`], how every running pane
+	/// stands comes at once.
 	Subscribe {
 		/// The kinds.
 		events: Events,

@@ -13,18 +13,18 @@
 use std::time::SystemTime;
 use std::{
 	path::Path,
+	sync::Arc,
 	time::{Duration, Instant},
 };
 
-use stencil_term::{Notification, Screen, status::Update};
+use stencil_term::{MouseAction, MouseButton, Notification, Screen, status::Update};
 
-#[cfg(doc)]
-use super::Request;
 use super::{
-	ClientKind, Daemon, Pane, Reply, framed,
+	ClientKind, Daemon, Pane, Reply, Request, framed, live,
 	wire::{ClientSummary, PaneSummary, Summary},
 };
 use crate::{
+	agent_snapshot,
 	attention::{self, AttentionState, Prompt},
 	daemon::QUICK_WINDOW,
 };
@@ -33,6 +33,57 @@ use crate::{
 /// program changes state many times a second is told once per stretch, as
 /// it stood at its end.
 pub(super) const SUMMARY_EVERY: Duration = Duration::from_millis(250);
+
+/// How long a question its user acted on counts as answered while its
+/// program still shows it: one open longer was not answered (an arrow key,
+/// a half-typed reply).
+pub(super) const ANSWER_SETTLES: Duration = Duration::from_secs(10);
+
+/// The events of a surface that can answer its program's question; the
+/// others tell what the view does (acks, focus, sizes) or edit a field.
+const ANSWERS: [&[u8]; 5] = [b"action\"", b"activate\"", b"change\"", b"select\"", b"send\""];
+
+/// The pane in which `request` has its user act on what its program shows:
+/// a key, a paste, a click or an action in its surface, not what a view
+/// says on its own or the pointer passing over it.
+pub(super) fn acted_in(request: &Request) -> Option<u64> {
+	match request {
+		Request::Key { pane, .. } | Request::Paste { pane, .. } => Some(*pane),
+		Request::Mouse {
+			pane,
+			action: MouseAction::Press,
+			button: Some(MouseButton::Left | MouseButton::Middle | MouseButton::Right),
+			..
+		} => Some(*pane),
+		Request::Input { pane, bytes } if acts(bytes) => Some(*pane),
+		_ => None,
+	}
+}
+
+/// Whether `bytes` a client sent a pane ([`Request::Input`]) are its user
+/// acting ([`acted_in`]).
+fn acts(bytes: &[u8]) -> bool {
+	const EV: &[u8] = b"\"ev\":\"";
+	// A mouse report's button code: 32 marks a motion, 64 the wheel.
+	let clicked = |code: u32| code & (32 | 64) == 0;
+	if let Some(report) = bytes.strip_prefix(b"\x1b[<") {
+		return clicked(
+			report
+				.iter()
+				.take_while(|b| b.is_ascii_digit())
+				.fold(0, |code: u32, b| code.wrapping_mul(10).wrapping_add(u32::from(b - b'0'))),
+		);
+	}
+	if let Some([code, ..]) = bytes.strip_prefix(b"\x1b[M") {
+		return clicked(u32::from(code.wrapping_sub(32)));
+	}
+	live::typed(bytes)
+		|| bytes
+			.windows(EV.len())
+			.enumerate()
+			.filter(|(_, key)| *key == EV)
+			.any(|(at, _)| ANSWERS.iter().any(|name| bytes[at + EV.len()..].starts_with(name)))
+}
 
 /// What a pane's program asks of its user.
 #[derive(Debug)]
@@ -51,6 +102,11 @@ pub(super) struct Attention {
 	/// It waits with a notification, not a status report: no report will
 	/// say it stopped, so the user typing into it does.
 	noticed:  bool,
+	/// When its user last acted in it ([`acted_in`]); `None` since it asked
+	/// something else.
+	acted:    Option<Instant>,
+	/// The question and permission overlays its chat showed.
+	overlays: Vec<Arc<str>>,
 	/// The states it entered since the push policy last looked, oldest
 	/// first, each with what it said of it ([`Attention::take_entered`]):
 	/// every change exactly once, however many one stretch of output made.
@@ -84,6 +140,8 @@ impl Attention {
 			since:                  Instant::now(),
 			prompt:                 None,
 			noticed:                false,
+			acted:                  None,
+			overlays:               Vec::new(),
 			#[cfg(hosts)]
 			entered:                Vec::new(),
 			#[cfg(hosts)]
@@ -115,6 +173,11 @@ impl Attention {
 	/// What it is doing.
 	pub(super) const fn state(&self) -> AttentionState {
 		self.state
+	}
+
+	/// What its status reports alone say it is doing.
+	pub(super) const fn status(&self) -> AttentionState {
+		self.status
 	}
 
 	/// What it said of that.
@@ -156,6 +219,9 @@ impl Attention {
 		let message = update
 			.record
 			.map_or_else(String::new, attention::status_text);
+		if state == AttentionState::Waiting && (update.entered || message != self.message) {
+			self.acted = None;
+		}
 		if update.entered && self.state == state {
 			self.transition(state, &message);
 		}
@@ -179,6 +245,26 @@ impl Attention {
 		}
 	}
 
+	/// Its user acted in it at `now` ([`acted_in`]).
+	pub(super) const fn acted(&mut self, now: Instant) {
+		self.acted = Some(now);
+	}
+
+	/// Whether no question of its program, whose terminal is `screen`, waits
+	/// for an answer at `now`: it asks nothing, or its user acted since it
+	/// asked, at most [`ANSWER_SETTLES`] ago. It asks as a window's agent
+	/// waits for input: with a blocked status or an overlay in its chat.
+	pub(super) fn settled(&self, screen: &Screen, now: Instant) -> bool {
+		let status = AttentionState::of(screen.status().current().map(|r| r.state));
+		let asks = status == AttentionState::Waiting
+			|| agent_snapshot::chat_surface(screen)
+				.is_some_and(|chat| chat.doc().has_blocking_overlay());
+		!asks
+			|| self
+				.acted
+				.is_some_and(|at| now.saturating_duration_since(at) < ANSWER_SETTLES)
+	}
+
 	/// Its program exited: it neither works nor waits any more. What it
 	/// said it finished or failed at stays.
 	pub(super) fn ended(&mut self) {
@@ -200,6 +286,23 @@ impl Attention {
 		let prompt = (self.state == AttentionState::Waiting)
 			.then(|| attention::prompt(screen, &self.message))
 			.flatten();
+		let chat = agent_snapshot::chat_surface(screen);
+		let overlays = || {
+			chat
+				.into_iter()
+				.flat_map(|chat| chat.doc().blocking_overlays())
+		};
+		let asks_anew = prompt.as_ref().is_some_and(|new| {
+			self
+				.prompt
+				.as_ref()
+				.is_none_or(|old| !new.asks_same(old))
+		});
+		if asks_anew || overlays().any(|id| !self.overlays.contains(id)) {
+			self.acted = None;
+		}
+		self.overlays.clear();
+		self.overlays.extend(overlays().cloned());
 		#[cfg(hosts)]
 		if prompt != self.prompt {
 			self.question += 1;

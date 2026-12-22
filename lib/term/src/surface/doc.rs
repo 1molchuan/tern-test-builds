@@ -754,7 +754,13 @@ impl Document {
 	/// ancestors need a visibility check, regardless of transcript edits.
 	#[must_use]
 	pub fn has_blocking_overlay(&self) -> bool {
-		self.overlays.iter().any(|id| self.shown(id))
+		self.blocking_overlays().next().is_some()
+	}
+
+	/// The ids of the overlays [`Self::has_blocking_overlay`] finds, in no
+	/// order.
+	pub fn blocking_overlays(&self) -> impl Iterator<Item = &Arc<str>> {
+		self.overlays.iter().filter(move |id| self.shown(id))
 	}
 
 	fn shown(&self, id: &str) -> bool {

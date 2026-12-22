@@ -789,6 +789,7 @@ fn every_message_round_trips_through_a_frame() {
 					hibernated:       true,
 					keep_awake:       true,
 					can_sleep:        true,
+					settled:          true,
 				}],
 				clients:  vec![
 					ClientInfo {

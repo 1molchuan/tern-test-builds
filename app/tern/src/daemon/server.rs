@@ -2518,6 +2518,9 @@ impl Daemon {
 		if let Some(p) = typed.and_then(|pane| self.panes.get_mut(&pane)) {
 			p.attention.answered();
 		}
+		if let Some(p) = attention::acted_in(&request).and_then(|pane| self.panes.get_mut(&pane)) {
+			p.attention.acted(Instant::now());
+		}
 		// Its user, not its view (TSP events, reports), is the pane's last
 		// typist, whose viewer hosts the program's live audio by default.
 		match &request {
@@ -2937,6 +2940,16 @@ impl Daemon {
 			Request::Subscribe { events } => {
 				if let Some(client) = self.clients.get_mut(&from) {
 					client.events = events;
+				}
+				// How the panes stand goes first, so no change falls between
+				// asking for it and subscribing.
+				if events.contains(Events::STATUS_CHANGED) {
+					for (&pane, p) in &self.panes {
+						if p.exited.is_none() && p.shadow.is_none() {
+							let state = p.attention.status();
+							self.send(from, &Reply::Event(Event::StatusChanged { pane, state }));
+						}
+					}
 				}
 			},
 			Request::Wait { id, pane, until } => {

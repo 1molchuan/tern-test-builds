@@ -203,7 +203,8 @@ use super::*;
 /// ([`CHILD_PID_LEVEL`]).
 /// 93: a restarted pane may reopen itself, going on with what it runs
 /// ([`Spawn::reopens`] in [`Request::RestartPane`]).
-/// 94: [`Event::StatusChanged`].
+/// 94: [`Event::StatusChanged`], and whether a pane's question was answered
+/// ([`PaneInfo::settled`]).
 /// 95: omp sessions run `omp usage --json` for the usage widgets
 /// ([`super::super::omp::OmpRequest::Usage`], [`OMP_USAGE_LEVEL`]).
 ///

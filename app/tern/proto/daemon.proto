@@ -1240,6 +1240,8 @@ message PaneInfo {
   bool keep_awake = 18;
   // The daemon can stop and resume this program (level 84).
   bool can_sleep = 19;
+  // No question of its program waits for an answer (level 94).
+  bool settled = 20;
 }
 
 // One process of a pane.
@@ -1311,7 +1313,8 @@ message Event {
   message PaneWoke {
     uint64 pane = 1;
   }
-  // The state of a pane's program status reports changed (level 94).
+  // The state of a pane's program status reports changed, or how it stands
+  // as the client subscribes (level 94).
   message StatusChanged {
     uint64 pane = 1;
     AttentionState state = 2;

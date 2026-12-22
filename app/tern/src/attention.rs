@@ -26,10 +26,8 @@ use crate::{
 /// Live Update.
 pub const MAX_OPTIONS: usize = 3;
 
-/// What a pane's program is doing, as far as its user is concerned;
-/// serialized as OSC 7501 names it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "lowercase")]
+/// What a pane's program is doing, as far as its user is concerned.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AttentionState {
 	/// At rest, or it never said.
 	#[default]
@@ -38,13 +36,10 @@ pub enum AttentionState {
 	Working,
 	/// It waits on the user: it says it is blocked (OSC 7501 `blocked`),
 	/// or, not reporting its status, sent a notification (OSC 9/99/777).
-	#[serde(rename = "blocked")]
 	Waiting,
 	/// It says it finished a piece of work (OSC 7501 `done`).
-	#[serde(rename = "done")]
 	Finished,
 	/// It says it failed and stopped (OSC 7501 `error`).
-	#[serde(rename = "error")]
 	Failed,
 }
 
@@ -58,6 +53,26 @@ impl AttentionState {
 			Some(State::Error) => Self::Failed,
 			Some(state) if state.under_way() => Self::Working,
 			_ => Self::Idle,
+		}
+	}
+
+	/// Its name to scripts, one of those `tern agents` and
+	/// `cx.agents:list()` give an agent: a program that finished or failed is
+	/// idle again.
+	pub const fn agent_state(self) -> &'static str {
+		match self {
+			Self::Working => "working",
+			Self::Waiting => "waiting_input",
+			Self::Idle | Self::Finished | Self::Failed => "idle",
+		}
+	}
+
+	/// How the work of a program idle again ended, when it said so.
+	pub const fn outcome(self) -> Option<&'static str> {
+		match self {
+			Self::Finished => Some("done"),
+			Self::Failed => Some("error"),
+			Self::Idle | Self::Working | Self::Waiting => None,
 		}
 	}
 
@@ -275,6 +290,27 @@ pub struct Prompt {
 	pub scopes:  bool,
 	/// How to deliver an answer into the program's TSP surface.
 	pub action:  PromptAction,
+}
+
+impl Prompt {
+	/// Whether `other` asks the same: the answers it recorded and what it
+	/// says beside the question may differ.
+	pub fn asks_same(&self, other: &Self) -> bool {
+		self.text == other.text
+			&& self.options == other.options
+			&& match (&self.action, &other.action) {
+				(
+					PromptAction::Questions { surface, node_id, item_id, .. },
+					PromptAction::Questions {
+						surface: other_surface,
+						node_id: other_node,
+						item_id: other_item,
+						..
+					},
+				) => (surface, node_id, item_id) == (other_surface, other_node, other_item),
+				(action, other) => action == other,
+			}
+	}
 }
 
 /// An answer to a [`Prompt`] given outside its own buttons: on a

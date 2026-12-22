@@ -467,11 +467,13 @@ pub enum Event {
 	},
 	/// The state of pane `pane`'s program status reports (OSC 7501, or the
 	/// progress standing in for them) changed; its notifications do not
-	/// count.
+	/// count. A new subscriber hears first how every running pane stands.
 	StatusChanged {
 		/// The pane.
 		pane:  u64,
-		/// The state its most urgent report is in now.
+		/// The state its most urgent report is in now; serialized as an
+		/// agent's `state` and the `outcome` of finished work.
+		#[serde(flatten, serialize_with = "agent_state")]
 		state: AttentionState,
 	},
 }
@@ -561,6 +563,11 @@ pub struct PaneInfo {
 	pub keep_awake:       bool,
 	/// The daemon can stop and resume its program ([`HIBERNATE_LEVEL`]).
 	pub can_sleep:        bool,
+	/// No question of its program waits for an answer: it asks nothing, or
+	/// its user acted in it a moment ago and it did not ask anew. `false`
+	/// from daemons that don't say and while it sleeps.
+	#[serde(skip)]
+	pub settled:          bool,
 }
 
 /// One chunk matching a [`Request::SurfaceSearch`].
@@ -802,6 +809,22 @@ pub struct Proc {
 	pub argv: Vec<String>,
 	/// Its working directory, when readable.
 	pub cwd:  Option<String>,
+}
+
+/// Serializes a status as the `state` an agent has
+/// ([`AttentionState::agent_state`]), with the `outcome` it ended work with.
+#[allow(
+	clippy::trivially_copy_pass_by_ref,
+	reason = "serde's `serialize_with` passes the field by reference"
+)]
+fn agent_state<S: Serializer>(state: &AttentionState, s: S) -> Result<S::Ok, S::Error> {
+	#[derive(Serialize)]
+	struct Stands {
+		state:   &'static str,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		outcome: Option<&'static str>,
+	}
+	Stands { state: state.agent_state(), outcome: state.outcome() }.serialize(s)
 }
 
 /// Serializes published structure JSON as JSON rather than as a string.
