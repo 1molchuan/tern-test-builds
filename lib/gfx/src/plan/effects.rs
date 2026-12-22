@@ -38,6 +38,44 @@ pub(super) struct Seed {
 	pub(super) complete: bool,
 }
 
+fn backdrop_result_opaque(parent: &Surf, filters: &[Filter], scale: f32, margin: u32) -> bool {
+	if parent.through || !parent.opaque_pixels || filters.is_empty() {
+		return false;
+	}
+	let mut seen_glass = false;
+	for f in filters {
+		match f {
+			Filter::Glass(_) => seen_glass = true,
+			Filter::Blur(r) => {
+				if seen_glass || (3.0 * r * scale).ceil() as u32 > margin {
+					return false;
+				}
+			},
+			Filter::Saturate(_) | Filter::Brightness(_) => {},
+			_ => return false,
+		}
+	}
+	true
+}
+
+fn glass_scissor_pad(filters: &[Filter], m: &Mat4, scale: f32) -> Option<[u32; 2]> {
+	let mut seen_glass = false;
+	for f in filters {
+		match f {
+			Filter::Glass(_) => seen_glass = true,
+			Filter::Saturate(_) | Filter::Brightness(_) => {},
+			_ if seen_glass => return None,
+			_ => {},
+		}
+	}
+	let (sx, sy, ..) = axis_aligned(m).filter(|&(sx, sy, ..)| sx > 0.0 && sy > 0.0)?;
+	let min_s = sx.min(sy);
+	let pad_x = ((0.5 * sx / min_s).max(1.5 * sx)).ceil() as u32 + 2;
+	let pad_y = ((0.5 * sy / min_s).max(1.5 * sy)).ceil() as u32 + 2;
+	let _ = scale;
+	Some([pad_x, pad_y])
+}
+
 impl Canvas {
 	/// Plans `layer` reading what lies under `shape` (local px, mapped by
 	/// `m` into `parent`), for `purpose`. `None` where nothing is read: the
@@ -229,6 +267,7 @@ impl Canvas {
 					groups: Vec::new(),
 				});
 			}
+			let skip_punch = backdrop_result_opaque(parent, filters, scale, margin);
 			let batch = parent.batch.as_mut()?;
 			let at = if let Some(at) = batch
 				.groups
@@ -253,18 +292,8 @@ impl Canvas {
 			};
 			let group = &mut batch.groups[at];
 			group.area += area;
-			let skip_punch = !parent.through
-				&& parent.opaque_pixels
-				&& !filters.is_empty()
-				&& filters.iter().all(|f| {
-					matches!(
-						f,
-						Filter::Glass(_)
-							| Filter::Blur(_)
-							| Filter::Saturate(_)
-							| Filter::Brightness(_)
-					)
-				});
+			let scissor_pad =
+				glass.is_some().then(|| glass_scissor_pad(filters, &m, scale)).flatten();
 			group.jobs.push(BackdropJob {
 				key,
 				region: [rx0 as u32, ry0 as u32, rw, rh],
@@ -284,6 +313,7 @@ impl Canvas {
 				draws,
 				space,
 				glass,
+				glass_scissor_pad: scissor_pad,
 				sense: sense.map(Ticket::new),
 				sense_region,
 				vibrant: ink.take(),
@@ -374,18 +404,7 @@ impl Canvas {
 		// window's page), the unfiltered content must not show through it.
 		// The punch clears what the composite leaves of them (see mode 3 in
 		// `composite.wgsl`); over an opaque result it clears nothing.
-		let skip_punch = !parent.through
-			&& parent.opaque_pixels
-			&& !filters.is_empty()
-			&& filters.iter().all(|f| {
-				matches!(
-					f,
-					Filter::Glass(_)
-						| Filter::Blur(_)
-						| Filter::Saturate(_)
-						| Filter::Brightness(_)
-				)
-			});
+		let skip_punch = backdrop_result_opaque(parent, filters, scale, margin);
 		if !skip_punch {
 			let punch = Comp { params: [opacity, 3.0, parent.packed_clip(), mask_kind], ..comp };
 			self.push_comp(parent, punch, Pipe::Comp(BlendMode::DestinationOut), out);
@@ -683,14 +702,22 @@ impl Canvas {
 				.iter()
 				.zip(&slots)
 				.filter_map(|(j, slot)| {
-					let sx0 = (slot[0] + j.margin).saturating_sub(2).max(slot[0]);
-					let sy0 = (slot[1] + j.margin).saturating_sub(2).max(slot[1]);
-					let sx1 = (slot[0] + j.margin + j.region[2] + 2).min(slot[0] + j.ext[0]);
-					let sy1 = (slot[1] + j.margin + j.region[3] + 2).min(slot[1] + j.ext[1]);
+					let scissor = match j.glass_scissor_pad {
+						Some([px, py]) => {
+							let sx0 = (slot[0] + j.margin).saturating_sub(px).max(slot[0]);
+							let sy0 = (slot[1] + j.margin).saturating_sub(py).max(slot[1]);
+							let sx1 =
+								(slot[0] + j.margin + j.region[2] + px).min(slot[0] + j.ext[0]);
+							let sy1 =
+								(slot[1] + j.margin + j.region[3] + py).min(slot[1] + j.ext[1]);
+							[sx0, sy0, sx1.saturating_sub(sx0), sy1.saturating_sub(sy0)]
+						},
+						None => [slot[0], slot[1], j.ext[0], j.ext[1]],
+					};
 					Some(GlassSlot {
 						space: at_slot(j, slot),
 						rect: [slot[0], slot[1], j.ext[0], j.ext[1]],
-						scissor: [sx0, sy0, sx1.saturating_sub(sx0), sy1.saturating_sub(sy0)],
+						scissor,
 						shape: j.glass?,
 					})
 				})

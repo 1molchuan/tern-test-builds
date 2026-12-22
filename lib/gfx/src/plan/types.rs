@@ -477,6 +477,10 @@ pub(super) struct BackdropJob {
 	pub(super) space:        DispSpace,
 	/// The region's geometry when its filters hold glass.
 	pub(super) glass:        Option<GlassShape>,
+	/// Extra texels around `region` for the Glass pass scissor, or `None` to
+	/// shade the full slot (rotated/skewed/projective transforms or a spatial
+	/// filter following glass).
+	pub(super) glass_scissor_pad: Option<[u32; 2]>,
 	/// The layer's backdrop sense request, reduced where the batch runs.
 	pub(super) sense:        Option<Ticket>,
 	/// Unfiltered sense request in parent texels `[x0, y0, x1, y1]`.

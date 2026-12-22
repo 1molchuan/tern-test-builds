@@ -10,11 +10,7 @@ use std::{
 };
 
 use ash::vk;
-use naga::{
-	ShaderStage,
-	back::spv,
-	proc::{BoundsCheckPolicies, BoundsCheckPolicy},
-};
+use naga::{ShaderStage, back::spv};
 use parking_lot::Mutex;
 use smallvec::SmallVec;
 use stencil_hash::HashMap;
@@ -1433,13 +1429,6 @@ fn spv_options(core: &Core) -> spv::Options<'static> {
 	spv::Options {
 		lang_version,
 		flags,
-		bounds_check_policies: BoundsCheckPolicies {
-			index:         BoundsCheckPolicy::Unchecked,
-			buffer:        BoundsCheckPolicy::Unchecked,
-			image_load:    BoundsCheckPolicy::Unchecked,
-			binding_array: BoundsCheckPolicy::Unchecked,
-		},
-		force_loop_bounding: false,
 		// `@group(g) @binding(b)` is set `g`, binding `b`.
 		fake_missing_bindings: true,
 		..spv::Options::default()

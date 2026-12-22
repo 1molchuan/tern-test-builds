@@ -14,11 +14,8 @@ fn fs_copy(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 	return copy_pixel(vec2i(pos.xy));
 }
 
-// 1:1 backdrop extraction without downsampling loops or other filter modes
-// occupying shader registers.
-@fragment
-fn fs_extract_1x(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-	let q = vec2i(pos.xy);
+// 1:1 mirrored backdrop extraction shared by `fs_extract_1x` and `fs_filter`.
+fn extract_1x_pixel(q: vec2i) -> vec4f {
 	let origin = vec2i(fp.v[0].xy);
 	let size = vec2i(fp.v[0].zw);
 	let extent = vec2i(fp.v[2].xy) - vec2i(1);
@@ -32,6 +29,13 @@ fn fs_extract_1x(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 		mirrored_offset(p0.y, margin.y, extent.y, size.y, inside_y),
 	);
 	return textureLoad(src, origin + m, 0);
+}
+
+// 1:1 backdrop extraction without downsampling loops or other filter modes
+// occupying shader registers.
+@fragment
+fn fs_extract_1x(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	return extract_1x_pixel(vec2i(pos.xy));
 }
 
 // Paired Gaussian taps, symmetric about the center. The planner packs
@@ -220,11 +224,7 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 			let inside_x = p0.x >= margin.x && last.x <= hi.x;
 			let inside_y = p0.y >= margin.y && last.y <= hi.y;
 			if f == 1 {
-				let m = vec2i(
-					mirrored_offset(p0.x, margin.x, extent.x, size.x, inside_x),
-					mirrored_offset(p0.y, margin.y, extent.y, size.y, inside_y),
-				);
-				return post(textureLoad(src, origin + m, 0));
+				return post(extract_1x_pixel(q));
 			}
 			// A folded color matrix clamps each input separately, so only
 			// merge box taps when no matrix is present.

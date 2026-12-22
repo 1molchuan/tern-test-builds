@@ -179,7 +179,11 @@ impl Canvas {
 			Some(s) => mix(content, mix(s.key, SEED_ITEM)),
 			None => content,
 		};
-		let key = mix(layer_content, hash_of(&(((scale, glyph_scale), [fx, fy].map(step)), phase)));
+		let mut key = mix(layer_content, hash_of(&(((scale, glyph_scale), [fx, fy].map(step)), phase)));
+		if seed.is_some() {
+			let need_rel = shift(need, [-grid[0], -grid[1]]);
+			key = mix(key, hash_of(&need_rel.map(|v| v as u64)));
+		}
 		let hit = !through
 			&& seed_complete
 			&& self.caches.cache.get(&key).is_some_and(|e| {
@@ -192,7 +196,11 @@ impl Canvas {
 					&& (layer.raster_offset.is_none() || e.offset == Vec2::new(fx, fy))
 					&& e.factor == factor
 					&& e.complete
-					&& contains(shift(e.rect, grid), need)
+					&& if seed.is_some() {
+						shift(e.rect, grid) == need
+					} else {
+						contains(shift(e.rect, grid), need)
+					}
 			});
 		// A group whose content changed in the plan before too (a list
 		// scrolled by what it holds, text streaming in) would get a new

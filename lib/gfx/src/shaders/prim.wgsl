@@ -955,7 +955,7 @@ fn blurred_rrect_simple(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, e: f32, inv
 	if lo >= top + band_top && hi <= bottom - band_bottom {
 		return clamp((phi_fast(hi - p.y, inv_s) - phi_fast(lo - p.y, inv_s)) * (phi_left - phi_right), 0.0, 1.0);
 	}
-	let steps = 8u;
+	let steps = 16u;
 	let dy = (hi - lo) / f32(steps);
 	let n_top = u32(clamp(ceil((top + band_top - lo) / dy - 0.5), 0.0, f32(steps)));
 	let n_bot = u32(clamp(floor((bottom - band_bottom - lo) / dy - 0.5) + 1.0, 0.0, f32(steps)));

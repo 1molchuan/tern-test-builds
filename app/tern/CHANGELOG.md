@@ -74,6 +74,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Scrolling, menus and frosted glass layers on Android and mobile GPUs (especially Qualcomm Adreno) could stutter heavily
 - Switching panes or tabs could stutter with long agent chats, most of all with many agents running or asleep
 - GitHub blocks could crash Tern, on every launch too, when an issue reference such as `#12` followed Chinese, Japanese or other non-Latin text
 - Pull requests with two mentions in the same second, or a job listed twice under Checks, could crash Tern

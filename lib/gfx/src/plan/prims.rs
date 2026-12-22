@@ -420,6 +420,12 @@ impl Canvas {
 		true
 	}
 
+	fn square_clip_covers(&self, surf: &Surf, cr: Rect, bounds: Rect) -> bool {
+		let edge = self.bufs.globals[surf.globals as usize / SLOT as usize].edge;
+		cr.outset(-self.clip_pad(surf)).contains_rect(&bounds)
+			|| (edge == 1.0 && surf.near_pixel_aligned(cr) && cr.contains_rect(&bounds))
+	}
+
 	/// Intersects `bounds` with every clip in `clip` when all clips are
 	/// rounded-rect clips with zero radii and any clipping edge is pixel-aligned.
 	pub(super) fn square_clips_intersect(
@@ -439,7 +445,7 @@ impl Canvas {
 				return None;
 			}
 			let cr = Rect::from(self.bufs.data[at]);
-			if !cr.contains_rect(&clipped) {
+			if !self.square_clip_covers(surf, cr, clipped) {
 				if !surf.near_pixel_aligned(cr) {
 					return None;
 				}
@@ -547,7 +553,7 @@ impl Canvas {
 				self.bufs.data[at + 1] == [0.0; 4] && self.bufs.data[at + 2] == [0.0; 4];
 			let cr = Rect::from(self.bufs.data[at]);
 			if is_square {
-				if !cr.contains_rect(&clipped) {
+				if !self.square_clip_covers(surf, cr, clipped) {
 					if !surf.near_pixel_aligned(cr) {
 						return None;
 					}
@@ -558,7 +564,19 @@ impl Canvas {
 					return None;
 				}
 				rounded = clip;
-				clipped = clipped.intersect(&cr.outset(1.0 / surf.scale));
+				// Elliptical and superelliptical SDFs can report partial
+				// coverage more than one device pixel past `cr`; only trim
+				// when every corner is circular with exponent <= 2.
+				let r0 = self.bufs.data[at + 1];
+				let r1 = self.bufs.data[at + 2];
+				let circular = record[3] <= 2.0
+					&& (r0[0] - r0[1]).abs() <= 1e-4
+					&& (r0[2] - r0[3]).abs() <= 1e-4
+					&& (r1[0] - r1[1]).abs() <= 1e-4
+					&& (r1[2] - r1[3]).abs() <= 1e-4;
+				if circular {
+					clipped = clipped.intersect(&cr.outset(1.0 / surf.scale));
+				}
 			}
 			let parent = record[1].to_bits();
 			if parent >= clip {
