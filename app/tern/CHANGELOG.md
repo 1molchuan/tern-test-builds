@@ -82,6 +82,7 @@ versions (`src/changelog.rs`).
 - Sound in screen tabs could crackle or cut out while either computer was busy, or at pauses when the other one runs Windows
 - Tern could open an extra, empty window at launch
 - Programs resumed after a restart, such as omp, could fail in zsh with powerlevel10k's instant prompt
+- omp and other programs resumed after a restart were lost when their folder, such as a network drive, mounted after Tern started; they now wait for it
 - Reconnecting to a workspace with many images could disconnect over and over on a slow link
 - Diffs in pull requests, chats and Markdown now color code by language and number their lines correctly side by side
 - Copying lines from a diff in a chat or Markdown also copied line numbers and + and − signs

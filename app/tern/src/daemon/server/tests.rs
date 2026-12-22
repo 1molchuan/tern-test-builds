@@ -1362,6 +1362,78 @@ fn a_chat_whose_folder_is_missing_waits_for_it_instead_of_resuming_elsewhere() {
 	assert_ne!(daemon.state().expect("a state").panes, [saved]);
 }
 
+/// A program whose OSC 7577 record names a folder that is not there runs
+/// nowhere, a login shell standing in, and resumes in its pane once the
+/// folder is: also when it was the pane's own first process, and when the
+/// daemon restarts while it waits.
+#[cfg(unix)]
+#[test]
+fn a_record_whose_explicit_folder_is_missing_waits_for_it() {
+	if stencil_os::user::is_elevated() {
+		return; // OSC resume is disabled for an elevated daemon.
+	}
+	let dir = tempfile::tempdir().expect("tmp");
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	fed_pane(&mut daemon, 7, "");
+	let template = Daemon::snapshot_pane(7, &daemon.panes[&7], 0);
+	daemon.drop_pane(7);
+	let cases = [
+		("agent", "/bin/sh", vec![String::from("-c"), String::from("cat")], false),
+		("first", "/bin/cat", Vec::new(), true),
+	];
+	for (name, program, args, first_process) in cases {
+		let folder = dir.path().join(name);
+		let saved = PaneState {
+			program: program.to_owned(),
+			args,
+			// The pane's own folder is there: only the record's is not.
+			cwd: dir.path().to_string_lossy().into_owned(),
+			resume: vec![ResumeRecord {
+				pid: 2,
+				argv: vec![String::from("/bin/cat")],
+				cwd: Some(folder.to_string_lossy().into_owned()),
+				process_cwd: None,
+				first_process,
+				ancestors: Vec::new(),
+				user: stencil_os::user::current_id().expect("a user"),
+				started: Some(1),
+				exited_at_ms: None,
+			}],
+			saved_at_ms: Some(1),
+			..template.clone()
+		};
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		daemon
+			.windows
+			.layouts
+			.insert(String::new(), String::from(r#"{"panes":[{"id":7}]}"#));
+		assert!(daemon.restore_pane(saved.clone(), String::new()), "{name}: a login shell");
+		assert_ne!(daemon.panes[&7].program, "/bin/cat", "{name}: not run elsewhere");
+		assert!(!daemon.panes[&7].args.iter().any(|arg| arg == "/bin/cat"), "{name}");
+		let kept = daemon.state().expect("a state");
+		assert_eq!(kept.panes, [saved], "{name}: saved as it was kept");
+		// A daemon starting meanwhile waits again.
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut next = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		next.restore(kept);
+		next.resume_awaiting();
+		assert!(next.saves.awaiting.contains_key(&7), "{name}: still waiting");
+		std::fs::create_dir(&folder).expect("the folder back");
+		next.resume_awaiting();
+		assert!(next.saves.awaiting.is_empty(), "{name}");
+		let pane = &next.panes[&7];
+		assert_eq!((pane.instance, &pane.cwd), (2, &folder), "{name}");
+		assert!(
+			pane.program == "/bin/cat" || pane.args.iter().any(|arg| arg == "/bin/cat"),
+			"{name}: {} {:?}",
+			pane.program,
+			pane.args
+		);
+	}
+}
+
 #[test]
 fn a_script_edit_goes_in_only_over_the_structure_it_was_made_from() {
 	let (_wakeup, notes) = channel().expect("channel");
