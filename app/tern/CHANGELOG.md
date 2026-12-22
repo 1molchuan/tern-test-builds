@@ -112,6 +112,11 @@ versions (`src/changelog.rs`).
 #### Linux
 
 - With `zenity`, a question naming a file with `&` or `<` in its name showed generic text instead of the question
+### Added
+
+#### omp & agent chats
+
+- omp's `/login` and `/model` pickers show Neuralwatt's logo
 
 ## 1.0.2
 
