@@ -2840,8 +2840,15 @@ mod tests {
 	/// `Synced` lets the scrollback pages it asks for through.
 	#[test]
 	fn a_resumed_panes_pages_pass_after_its_synced() {
-		let synced =
-			|pane, gone| Reply::Synced { pane, seq: 9, lines: 0, replayed: true, gone, generation: 0 };
+		let synced = |pane, gone| Reply::Synced {
+			pane,
+			seq: 9,
+			lines: 0,
+			replayed: true,
+			gone,
+			generation: 0,
+			child_pid: None,
+		};
 		let page = |pane| Reply::History {
 			pane,
 			cols: 80,

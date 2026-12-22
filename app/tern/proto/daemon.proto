@@ -1466,6 +1466,8 @@ message Reply {
     bool replayed = 4;
     bool gone = 5;
     uint64 generation = 6;
+    // Live PTY child on this machine, sent only to local windows (level 92).
+    optional uint32 child_pid = 7;
   }
   // A pane's program exited.
   message Exited {

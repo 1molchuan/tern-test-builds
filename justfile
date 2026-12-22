@@ -488,6 +488,19 @@ tern-icons:
     cargo run -p stencil-window --example app-icon --locked -- app/tern/assets/icon tern
     cargo run -p stencil-window --example mask --locked -- app/tern-icons/svg/tern.svg 36 app/tern/assets/tray.png
 
+# Rewrite the macOS bundle's checked-in files (app/tern/assets/macos/Tern.app), which package-tern.sh
+# fills with the executables, icons and version, after a change to what `tern bundle` declares.
+[group('tern')]
+tern-bundle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exe=$(mktemp -d)/tern
+    touch "$exe"
+    out=app/tern/assets/macos
+    cargo run -p tern --bin tern --locked -- bundle --exe "$exe" --helper "$exe" \
+        --icns app/tern/assets/icon/tern.icns --version @VERSION@ --out "$out"
+    find "$out" -type d \( -name MacOS -o -name Resources \) -prune -exec rm -r {} +
+
 # ---------------------------------------------------------------------------
 # UI bench
 # ---------------------------------------------------------------------------
