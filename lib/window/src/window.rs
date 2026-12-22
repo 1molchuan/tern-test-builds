@@ -2057,6 +2057,13 @@ impl<D: Doc> DocWindow<D> {
 		if matches!(event, Event::CloseRequested) {
 			tracing::info!(window = self.name, "window close requested");
 		}
+		// Ahead of the document's system, which takes the event as its own.
+		// The event path requests the frame that makes up for it.
+		match event {
+			Event::Power(PowerEvent::Resume | PowerEvent::DisplayWake) => self.woke = true,
+			Event::Power(PowerEvent::LowMemory) => self.short_of_memory = true,
+			_ => {},
+		}
 		// A forwarded launch: its arguments, then its open requests.
 		let event = match event {
 			Event::SecondInstance { args, cwd } => {
@@ -2127,18 +2134,6 @@ impl<D: Doc> DocWindow<D> {
 			},
 			Event::Fullscreen(_) => {
 				self.sync_inset(host);
-				self.doc.host_event(host, &event)
-			},
-			// The event path requests the frame that redraws.
-			Event::Power(PowerEvent::Resume | PowerEvent::DisplayWake) => {
-				self.woke = true;
-				self.doc.host_event(host, &event)
-			},
-			// The app drops what is out of sight first; the frame this asks
-			// for then lets go of what it no longer draws.
-			Event::Power(PowerEvent::LowMemory) => {
-				self.short_of_memory = true;
-				host.request_frame();
 				self.doc.host_event(host, &event)
 			},
 			Event::Menu(id) => {

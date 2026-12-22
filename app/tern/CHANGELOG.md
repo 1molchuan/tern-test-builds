@@ -75,6 +75,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Files pane: confirming a delete after the pane moved to another host deleted the files at those paths on the new host
+- Parts of the window could stay blank or garbled after the computer or its display woke from sleep
 - Programs that show large text (kitty's text sizing) could freeze Tern when they wrote over it
 - Tern could crash when filtering Processes hid the selected process in a scrolled list
 - A program's style sheet could make Tern read local files, or run out of memory on an endless one
@@ -162,6 +163,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Reopening Tern on a phone showed the computer's tab instead of the one you left
+- Tern kept graphics memory for what was out of sight when the phone ran short of memory, so the system could close it
 - Tapping Other in an omp question put the keyboard away instead of letting you type your answer
 - Moving the caret onto an inline reference in the message box on iPhone and iPad could show it inside the reference
 - On Android, slash commands and `@`, `^` and `#` suggestions did not update while the keyboard composed a word
