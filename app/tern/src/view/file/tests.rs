@@ -1608,6 +1608,13 @@ fn remote_paths_fold_with_slashes() {
 	assert_eq!(fold_posix("/~/../file"), "/file");
 }
 
+/// Runs what an edit made straight on a code view emitted, as the window does
+/// after an input event.
+fn deliver(app: &mut Tern) {
+	app.ui.drain_work();
+	app.drain_deferred();
+}
+
 /// A pause in typing asks the configured provider for a prediction and shows
 /// its ghost text; the selection change each edit emits for its own caret
 /// must not cancel the debounce, while moving the caret still does.
@@ -1663,7 +1670,7 @@ fn typing_pause_shows_ghost_text_until_the_caret_moves() {
 
 	// Typing schedules a debounced prediction for the caret it leaves.
 	code.type_text(&mut app.ui, "1");
-	app.drain_deferred();
+	deliver(&mut app);
 	assert_eq!(text(&app, id).as_deref(), Some("let total = 1"));
 	assert!(code.view(&app.ui).is_some_and(|view| !view.has_ghost()));
 	assert!(app.files.predict.has_pending());
@@ -1685,14 +1692,14 @@ fn typing_pause_shows_ghost_text_until_the_caret_moves() {
 
 	// A caret move before the pause elapses cancels the scheduled request.
 	code.command(&mut app.ui, EditCommand::MoveLeft { extend: false });
-	app.drain_deferred();
+	deliver(&mut app);
 	assert!(code.view(&app.ui).is_some_and(|view| !view.has_ghost()));
 	code.type_text(&mut app.ui, "2");
-	app.drain_deferred();
+	deliver(&mut app);
 	assert!(app.files.predict.has_pending());
 	let typed_at = app.ui.now;
 	code.command(&mut app.ui, EditCommand::MoveLeft { extend: false });
-	app.drain_deferred();
+	deliver(&mut app);
 	assert!(!app.files.predict.has_pending());
 	app.ui.update(typed_at + DEBOUNCE_MS + 1.0);
 	crate::view::stage::tick(&mut app);
@@ -1756,7 +1763,7 @@ fn ghost_preserving_edits_keep_the_suggestion_past_the_pause() {
 
 	// Type, wait out the pause, and let the ghost suggestion land.
 	code.type_text(&mut app.ui, "1");
-	app.drain_deferred();
+	deliver(&mut app);
 	let typed_at = app.ui.now;
 	app.ui.update(typed_at + DEBOUNCE_MS + 1.0);
 	crate::view::stage::tick(&mut app);
@@ -1775,7 +1782,7 @@ fn ghost_preserving_edits_keep_the_suggestion_past_the_pause() {
 
 	// Accepting one word keeps the remainder without scheduling a request.
 	code.command(&mut app.ui, EditCommand::MoveWordRight { extend: false });
-	app.drain_deferred();
+	deliver(&mut app);
 	assert_eq!(text(&app, id).as_deref(), Some("let total = 1alpha"));
 	assert_eq!(code.view(&app.ui).and_then(|view| view.ghost_text()), Some(" beta"));
 	assert!(!app.files.predict.has_pending());
@@ -1786,7 +1793,7 @@ fn ghost_preserving_edits_keep_the_suggestion_past_the_pause() {
 
 	// Typing through the prefix keeps shrinking the same suggestion.
 	app.ui.handle_input(InputEvent::Text(" ".into()));
-	app.drain_deferred();
+	deliver(&mut app);
 	assert_eq!(text(&app, id).as_deref(), Some("let total = 1alpha "));
 	assert_eq!(code.view(&app.ui).and_then(|view| view.ghost_text()), Some("beta"));
 	assert!(!app.files.predict.has_pending());
