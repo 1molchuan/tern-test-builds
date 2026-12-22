@@ -3871,8 +3871,7 @@ fn rests(pane: &wire::PaneInfo, process: Option<&wire::ProcessInfo>) -> bool {
 	};
 	if front.pid == child.pid {
 		let name = profile::shell_name(&child.name);
-		let shell =
-			matches!(name.as_str(), "powershell" | "cmd") || Program::named(&name) == Program::Shell;
+		let shell = Program::named(&name) == Program::Shell;
 		let command = profile::command_flag(&pane.program);
 		return shell && !pane.args.iter().any(|arg| arg == command);
 	}

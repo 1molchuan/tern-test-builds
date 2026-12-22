@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Windows
+
+- Windows process rows, tab titles, and session restores could misidentify programs or show raw drive paths when command lines used executable suffixes or backslashes
+
 ## 1.0.2
 
 ### Breaking Changes

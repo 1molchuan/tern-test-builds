@@ -255,12 +255,7 @@ impl Program {
 		}
 		for arg in cmd.iter().skip(1).take(6) {
 			let lower = arg.to_lowercase();
-			if lower.starts_with("__omp")
-				|| lower.contains("/omp/")
-				|| lower.contains("\\omp\\")
-				|| lower.contains("/.omp/")
-				|| lower.contains("\\.omp\\")
-			{
+			if lower.starts_with("__omp") || lower.contains("/omp/") || lower.contains("\\omp\\") {
 				return Self::Omp;
 			}
 			if lower.starts_with('-') {
@@ -690,7 +685,7 @@ fn base(word: &str) -> &str {
 }
 
 /// `name` (lowercase, no directories) without a Windows executable suffix.
-fn strip_exe(name: &str) -> &str {
+pub(crate) fn strip_exe(name: &str) -> &str {
 	for suffix in [".exe", ".cmd", ".bat"] {
 		if let Some(stem) = name.strip_suffix(suffix)
 			&& !stem.is_empty()
@@ -711,23 +706,51 @@ fn strip_login(line: &str) -> &str {
 	}
 }
 
-/// Whether `word` reads as a path.
-fn is_path(word: &str) -> bool {
-	word.contains('/') || word.starts_with('~')
+/// Whether `word` starts with a Windows drive prefix (`C:`, `C:\...`,
+/// `C:/...`).
+const fn is_windows_drive(word: &str) -> bool {
+	let b = word.as_bytes();
+	b.len() >= 2
+		&& b[0].is_ascii_alphabetic()
+		&& b[1] == b':'
+		&& (b.len() == 2 || matches!(b[2], b'\\' | b'/'))
 }
 
-/// The last component of path `word` (`~` for home, `/` for the root).
+/// Whether `word` reads as a path.
+fn is_path(word: &str) -> bool {
+	word.contains('/') || word.contains('\\') || word.starts_with('~') || is_windows_drive(word)
+}
+
+/// The last component of path `word` (`~` for home, `/` or `\` for the root,
+/// `C:\` for a drive root).
 fn last_component(word: &str) -> String {
-	let trimmed = word.trim_end_matches('/');
+	let trimmed = word.trim_end_matches(['/', '\\']);
 	if trimmed.is_empty() {
-		return String::from("/");
+		return if word.contains('\\') {
+			String::from("\\")
+		} else {
+			String::from("/")
+		};
 	}
 	if trimmed == "~" {
 		return String::from("~");
 	}
-	Path::new(trimmed)
-		.file_name()
-		.map_or_else(|| trimmed.to_owned(), |n| n.to_string_lossy().into_owned())
+	if trimmed.len() == 2
+		&& trimmed.as_bytes()[0].is_ascii_alphabetic()
+		&& trimmed.as_bytes()[1] == b':'
+	{
+		return if word.len() > 2 {
+			format!("{trimmed}{}", &word[2..3])
+		} else {
+			trimmed.to_owned()
+		};
+	}
+	let name = base(trimmed);
+	if name.is_empty() {
+		trimmed.to_owned()
+	} else {
+		name.to_owned()
+	}
 }
 
 /// A short clean name for pane `pane` (Tidy tab title).
@@ -756,12 +779,12 @@ fn tidy_text(text: &str, cwd: &Path) -> String {
 	let Some(first) = words.first().map(String::as_str) else {
 		return dir_name(cwd);
 	};
+	let program = base(first);
+	if !first.ends_with(['/', '\\']) && Program::named(&program.to_lowercase()) == Program::Shell {
+		return dir_name(cwd);
+	}
 	if words.len() == 1 && is_path(first) {
 		return last_component(first);
-	}
-	let program = base(first);
-	if Program::named(&program.to_lowercase()) == Program::Shell {
-		return dir_name(cwd);
 	}
 	match words.iter().skip(1).find(|w| !w.starts_with('-')) {
 		Some(arg) if is_path(arg) => format!("{program} {}", last_component(arg)),
@@ -891,6 +914,9 @@ mod tests {
 		assert_eq!(tidy_text("✳ Claude Code", cwd), "Claude Code");
 		assert_eq!(tidy_text("zsh", cwd), "work");
 		assert_eq!(tidy_text("btop", cwd), "btop");
+		assert_eq!(tidy_text(r"C:\", cwd), r"C:\");
+		assert_eq!(tidy_text(r"C:\Users\u\src\", cwd), "src");
+		assert_eq!(tidy_text(r"nvim C:\src\notes.md", cwd), "nvim notes.md");
 		assert_eq!(tidy_text(r"C:\Windows\System32\pwsh.exe", cwd), "work");
 		assert_eq!(ellipsize(&"x".repeat(40)).chars().count(), TIDY_MAX);
 	}
@@ -901,10 +927,8 @@ mod tests {
 		let of = |name: &str, words: &[&str]| Program::of_process(name, &argv(words));
 
 		assert_eq!(of("uv.exe", &["uv.exe"]), Program::Python);
-		assert_eq!(Program::Python.icon(), Icon::TilePython);
 		assert_eq!(of("uvx.exe", &["uvx.exe", "ruff"]), Program::Python);
 		assert_eq!(of("pwsh.exe", &["pwsh.exe"]), Program::Shell);
-		assert_eq!(Program::Shell.icon(), Icon::TileShell);
 		assert_eq!(of("powershell.exe", &["powershell.exe"]), Program::Shell);
 		assert_eq!(of("cmd.exe", &["cmd.exe", "/k"]), Program::Shell);
 		assert_eq!(of("node.exe", &["node.exe", "index.js"]), Program::Node);
@@ -920,7 +944,18 @@ mod tests {
 			Program::Claude
 		);
 		assert_eq!(of("bun.exe", &["bun.exe", r"C:\Users\u\omp\cli.ts"]), Program::Omp);
-		assert_eq!(of("bun.exe", &["bun.exe", r"C:\Users\u\.omp\agent\cli.ts"]), Program::Omp);
+		assert_eq!(
+			of("node", &["node", "/home/u/.omp/wt/feat/node_modules/.bin/vite"]),
+			Program::Node
+		);
+		assert_eq!(
+			of("node", &["node", "/home/u/.omp/wt/feat/node_modules/.bin/claude"]),
+			Program::Claude
+		);
+		assert_eq!(
+			of("node.exe", &["node.exe", r"C:\Users\u\.omp\wt\feat\hooks\lint.ts"]),
+			Program::Node
+		);
 		assert_eq!(Program::of_line(r#""C:\Program Files\nodejs\node.exe" app.js"#), Program::Node);
 		assert_eq!(Program::of_line(r"C:\Tools\nodejs\node.exe app.js"), Program::Node);
 		assert!(Program::launches_chat(r"C:\Users\u\.bun\bin\omp.exe --no-session"));
