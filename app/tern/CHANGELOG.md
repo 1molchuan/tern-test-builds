@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- Reopening Tern on a phone showed the computer's tab instead of the one you left
+
 ## 1.0.2
 
 ### Breaking Changes

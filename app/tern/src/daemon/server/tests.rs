@@ -1713,6 +1713,96 @@ fn a_phone_shows_every_window_and_its_edits_go_back_to_each() {
 	assert!(!daemon.panes.contains_key(&7) && !daemon.panes.contains_key(&8));
 }
 
+/// A phone keeps nothing of what it showed: relaunched, it is welcomed with
+/// the session and tab it showed last, not the focused window's, until they
+/// are gone.
+#[test]
+fn a_relaunched_phone_opens_on_the_tab_it_showed_last() {
+	use crate::session::attach::Structure;
+
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	// A phone says hello with its key, from an address that changes.
+	let hello = |phone: Option<(&str, &str)>| Request::Hello {
+		version:  wire::VERSION,
+		identity: phone.map(|(key, from)| {
+			Identity::chain(Vec::new(), Hop::new(key, Method::SshKey, from, "server", "me"))
+		}),
+		kind:     ClientKind::Window,
+		window:   String::new(),
+		fresh:    false,
+		every:    phone.is_some(),
+	};
+	let welcomed = |rx: &Frames| {
+		heard(rx)
+			.into_iter()
+			.find_map(|reply| match reply {
+				Reply::Welcome { layout: Some(json), .. } => {
+					Some(serde_json::from_str::<Structure>(&json).expect("reads"))
+				},
+				_ => None,
+			})
+			.expect("a welcome with the structure")
+	};
+	let shows = |s: &Structure| (s.space, s.active);
+	// Session 1 has tab 11; session 2 tabs 21 and 22. The computer shows 11,
+	// and 21 last in session 2.
+	let tab = |id: u64, space: u64, pane: u64| {
+		format!(
+			r#"{{"id":{id},"space":{space},"name":null,"root":{{"Leaf":{pane}}},"focus":{pane},"zoomed":false}}"#
+		)
+	};
+	let desktop = |tabs: &[String]| {
+		format!(
+			r#"{{"spaces":[{{"id":1,"name":"a"}},{{"id":2,"name":"b"}}],"space":1,"active":11,
+			"recent":[[2,21]],"tabs":[{}],"panes":[{{"id":7,"cwd":"/","command":null}},
+			{{"id":8,"cwd":"/","command":null}},{{"id":9,"cwd":"/","command":null}}]}}"#,
+			tabs.join(",")
+		)
+	};
+	for pane in [7, 8, 9] {
+		fed_pane(&mut daemon, pane, "");
+	}
+	let mac = join(&mut daemon, 1);
+	daemon.note(Note::Request(1, hello(None)));
+	let every_tab = [tab(11, 1, 7), tab(21, 2, 8), tab(22, 2, 9)];
+	daemon.note(Note::Request(1, Request::Layout(desktop(&every_tab))));
+	let phone = join(&mut daemon, 2);
+	daemon.note(Note::Request(2, hello(Some(("SHA256:k", "100.64.0.2")))));
+	let mut mine = welcomed(&phone);
+	assert_eq!(shows(&mine), (1, Some(11)), "at first what the computer shows");
+	heard(&mac);
+	// The phone switches to 22, then is gone.
+	(mine.space, mine.active, mine.recent) = (2, Some(22), vec![(1, 11), (2, 22)]);
+	daemon.note(Note::Request(2, Request::Layout(serde_json::to_string(&mine).expect("encodes"))));
+	daemon.note(Note::Gone(2));
+	assert!(
+		!heard(&mac)
+			.iter()
+			.any(|r| matches!(r, Reply::Layout { .. })),
+		"the computer keeps its own tab"
+	);
+	let phone = join(&mut daemon, 3);
+	daemon.note(Note::Request(3, hello(Some(("SHA256:k", "192.168.1.5")))));
+	let back = welcomed(&phone);
+	assert_eq!(shows(&back), (2, Some(22)));
+	assert!(back.recent.contains(&(2, 22)) && !back.recent.contains(&(2, 21)));
+	daemon.note(Note::Gone(3));
+	// Another phone is not taken there.
+	let other = join(&mut daemon, 5);
+	daemon.note(Note::Request(5, hello(Some(("SHA256:other", "100.64.0.3")))));
+	assert_eq!(shows(&welcomed(&other)), (1, Some(11)));
+	daemon.note(Note::Gone(5));
+	// Its tab closed on the computer: its session still shows, on the tab the
+	// computer showed there.
+	daemon.note(Note::Request(1, Request::Layout(desktop(&every_tab[..2]))));
+	let phone = join(&mut daemon, 4);
+	daemon.note(Note::Request(4, hello(Some(("SHA256:k", "100.64.0.2")))));
+	let back = welcomed(&phone);
+	assert_eq!(shows(&back), (2, None));
+	assert!(back.recent.contains(&(2, 21)));
+}
+
 #[test]
 fn a_browser_op_of_a_closed_first_window_goes_to_another_browsing_window() {
 	let (_wakeup, notes) = channel().expect("channel");
