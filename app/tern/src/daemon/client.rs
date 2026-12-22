@@ -493,8 +493,8 @@ pub enum Update {
 		pane:     u64,
 		/// The scrollback snapshot.
 		bytes:    Bytes,
-		/// The pane's lifecycle instance when the page arrived
-		/// ([`wire::Reply::Snapshot::instance`], 0 before
+		/// The lifecycle instance of the pane's latest screen when the page
+		/// arrived ([`wire::Reply::Snapshot::instance`], 0 before
 		/// [`wire::HIBERNATE_LEVEL`]).
 		instance: u64,
 	},

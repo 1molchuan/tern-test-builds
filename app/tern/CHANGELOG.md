@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- Over a slow remote connection, a restarted terminal could show its old scrollback, or a chat could go blank
+- Over a slow or dropped remote connection, a restarted terminal could show its old scrollback, or a chat could go blank
 
 #### omp & agent chats
 

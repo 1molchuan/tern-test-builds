@@ -138,12 +138,18 @@ impl Pull {
 		self.generation
 	}
 
-	/// Forgets what was in flight on the last connection.
+	/// Forgets what was in flight on the last connection. A scrollback page
+	/// is due again: a mirror that resumes by replay gets no fresh screen to
+	/// start its paging over, and the page may hold a surface's anchor.
 	fn restart(&mut self) {
 		self.generation += 1;
 		self.listed = false;
 		self.told = None;
-		self.page = None;
+		if let Some((pane, _)) = self.page.take()
+			&& let Some(mirror) = self.mirrors.get_mut(&pane)
+		{
+			mirror.first = true;
+		}
 		for mirror in self.mirrors.values_mut() {
 			mirror.phase = Phase::Due;
 			mirror.wanted = false;
@@ -642,6 +648,34 @@ mod tests {
 		out.clear();
 		pull.prioritize(&[2, 1], 1, false, &mut out);
 		assert!(out.contains(&Request::Sync { pane: 2, epoch: 7, have: None }));
+	}
+
+	/// A page in flight when the connection dropped is asked for again once
+	/// the mirror resumes by replay: no fresh screen starts its paging over.
+	/// One that came is not.
+	#[test]
+	fn a_page_lost_with_its_connection_is_asked_for_again() {
+		let mut pull = Pull::default();
+		let mut out = Vec::new();
+		pull.welcomed(wire::PULL_LEVEL, &mut out);
+		pull.listed(7, vec![1], &mut out);
+		pull.prioritize(&[1], 1, false, &mut out);
+		pull.synced(1, (3, 500, 2), false, false, &mut out);
+		let page =
+			|request| Request::HistoryPage { pane: 1, before: 500, max: PAGE, generation: 2, request };
+		assert_eq!(out.last(), Some(&page(1)));
+		let resume = |pull: &mut Pull| {
+			let mut out = Vec::new();
+			pull.lost();
+			pull.welcomed(wire::PULL_LEVEL, &mut out);
+			pull.listed(7, vec![1], &mut out);
+			out.clear();
+			pull.synced(1, (3, 0, 0), true, false, &mut out);
+			out
+		};
+		assert_eq!(resume(&mut pull), [page(2)]);
+		assert!(pull.paged(1, 2, (400, 2), true, &mut out));
+		assert_eq!(resume(&mut pull), []);
 	}
 
 	/// The daemon answers a page whose numbering moved (a resize rewrapped
