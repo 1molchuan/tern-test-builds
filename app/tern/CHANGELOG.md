@@ -101,6 +101,15 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Reopening Tern on a phone showed the computer's tab instead of the one you left
+### Added
+
+- Files pane: ⌦ (Delete on Windows and Linux) moves the selection to the Trash, and ⇧⌦ (Shift+Delete) deletes it permanently after asking first
+
+### Fixed
+
+#### Linux
+
+- With `zenity`, a question naming a file with `&` or `<` in its name showed generic text instead of the question
 
 ## 1.0.2
 

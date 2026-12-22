@@ -324,6 +324,8 @@ struct Pending {
 	open:   bool,
 	/// A single suffixed paste opens rename.
 	rename: bool,
+	/// A permanent delete: what it did is gone, so nothing to select.
+	delete: bool,
 }
 
 /// What an operation was.
@@ -1532,17 +1534,30 @@ fn open_to(session: &mut Session, rel: RelPath, focus: bool) {
 
 /// Runs a file operation; its outcome arrives through [`poll`].
 pub fn run_op(session: &mut Session, op: Op, label: String, open: bool, rename: bool) {
-	let _span = tracing::debug_span!("filetree_operation").entered();
 	let Some(host) = session.files.root().map(|r| r.key.host) else {
 		return;
 	};
+	run_op_on(session, host, op, label, open, rename);
+}
+
+/// [`run_op`] on `host`, whichever root shows now.
+pub fn run_op_on(
+	session: &mut Session,
+	host: HostId,
+	op: Op,
+	label: String,
+	open: bool,
+	rename: bool,
+) {
+	let _span = tracing::debug_span!("filetree_operation").entered();
 	let files = &mut session.files;
 	files.next_op += 1;
 	let id = files.next_op;
 	tracing::debug!(id, host, "filetree operation requested");
+	let delete = matches!(op, Op::Delete { .. });
 	files
 		.pending
-		.insert(id, Pending { host, kind: Step::Do, label, open, rename });
+		.insert(id, Pending { host, kind: Step::Do, label, open, rename, delete });
 	files.send(host, Request::Op { id, change: Change::Run(op) });
 	files.generation += 1;
 }
@@ -1567,6 +1582,7 @@ pub fn undo(session: &mut Session, redo: bool) -> bool {
 		label: step.label,
 		open: false,
 		rename: false,
+		delete: false,
 	});
 	files.send(step.host, Request::Op { id, change: Change::Revert(step.record) });
 	files.generation += 1;
@@ -1641,7 +1657,7 @@ fn op_done(session: &mut Session, id: u32, outcome: Outcome, effects: &mut Vec<E
 		.errors
 		.first()
 		.map(|(p, e)| format!("{} — {e}", shown(p)))
-		.or_else(|| outcome.done.first().map(shown))
+		.or_else(|| outcome.done.first().filter(|_| !pending.delete).map(shown))
 		.unwrap_or_default();
 	// A detail the title already says (its file's name) is dropped.
 	let sub = if !error && !sub.is_empty() && text.contains(&sub) {
@@ -1663,6 +1679,7 @@ fn op_done(session: &mut Session, id: u32, outcome: Outcome, effects: &mut Vec<E
 		let rels: Vec<RelPath> = outcome
 			.done
 			.iter()
+			.filter(|_| !pending.delete)
 			.filter_map(|p| rel_of(&root.key.path, p))
 			.collect();
 		if let Some(first) = rels.first().cloned() {
@@ -1914,5 +1931,56 @@ mod tests {
 		files.stream_roots.insert(LOCAL, a.path);
 		assert!(files.accepts_stream(LOCAL));
 		assert!(!files.accepts_stream(LOCAL + 1), "another host cannot update this tree");
+	}
+
+	#[test]
+	fn a_permanent_delete_selects_nothing_and_names_what_failed() {
+		let mut session =
+			Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+		session
+			.files
+			.roots
+			.push(Root::new(RootKey { host: LOCAL, path: PathBuf::from("/a") }));
+		let gone = PathBuf::from("/a/gone");
+		let kept = PathBuf::from("/a/kept");
+		let mut finish = |done: Vec<PathBuf>, errors| {
+			let op = Op::Delete { items: vec![gone.clone(), kept.clone()] };
+			run_op_on(&mut session, LOCAL, op, "Deleted 2 items".to_owned(), false, false);
+			let id = session.files.next_op;
+			let mut effects = Vec::new();
+			let outcome = Outcome { done, errors, ..Outcome::default() };
+			op_done(&mut session, id, outcome, &mut effects);
+			assert!(session.files.roots[0].restore_sel.is_empty(), "nothing to select or reveal");
+			let [Effect::Toast { text, sub, error, undo: false }] = effects.as_slice() else {
+				panic!("one toast without Undo");
+			};
+			Toast { text: text.clone(), sub: sub.clone(), error: *error }
+		};
+
+		let partly = finish(vec![gone.clone()], vec![(kept.clone(), "Permission denied".to_owned())]);
+		let with_errors = stencil_i18n::tr!(
+			"cli.filetree_mod.with_errors",
+			value_1 = stencil_i18n::Arg::display(&"Deleted 2 items"),
+		);
+		assert_eq!(partly, Toast {
+			text:  with_errors,
+			sub:   "kept — Permission denied".to_owned(),
+			error: true,
+		});
+
+		let whole = finish(vec![gone.clone(), kept.clone()], Vec::new());
+		assert_eq!(whole, Toast {
+			text:  "Deleted 2 items".to_owned(),
+			sub:   String::new(),
+			error: false,
+		});
+	}
+
+	/// What a toast says.
+	#[derive(Debug, PartialEq, Eq)]
+	struct Toast {
+		text:  String,
+		sub:   String,
+		error: bool,
 	}
 }

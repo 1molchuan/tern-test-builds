@@ -919,7 +919,7 @@ fn drawn(
 		let root = ui!(retain ui, body =>
 			<div class="tn-ask">
 				if let Some(text) = text { <p class="tn-ask-msg">{text}</p> }
-				if let Some(detail) = detail { <p class="fm-help">{detail}</p> }
+				if let Some(detail) = detail { <p class="fm-help tn-ask-detail">{detail}</p> }
 			</div>
 		);
 		if let Some((label, on)) = checkbox {

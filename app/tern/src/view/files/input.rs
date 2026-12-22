@@ -618,6 +618,7 @@ fn will_handle_key(key: Key, m: Modifiers, ta_empty: bool) -> bool {
 		| Key::Enter
 		| Key::Escape => true,
 		Key::Backspace if cmd => true,
+		Key::Delete if !cmd && !alt && !ctrl => true,
 		Key::F(2) if !cmd => true,
 		Key::Char(c) if cmd => {
 			!ctrl
@@ -794,6 +795,14 @@ fn tree_key(app: &mut Tern, key: Key, m: Modifiers, now: f64) -> bool {
 		Key::Escape => escape(app),
 		Key::Backspace if cmd => {
 			super::ops::trash_selection(app);
+			true
+		},
+		Key::Delete if !cmd && !alt && !ctrl => {
+			if shift {
+				super::ops::delete_selection(app);
+			} else {
+				super::ops::trash_selection(app);
+			}
 			true
 		},
 		Key::F(2) if !cmd => {
