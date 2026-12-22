@@ -29,7 +29,7 @@ per-user service after a reboot. For unattended startup, opt in below.
 
 | Command | Does |
 | --- | --- |
-| **Switch host…** ⌃⌘H (Ctrl+Shift+J) | Show another host's sessions |
+| **Switch host…** ⌃⌘H (Ctrl+Shift+J) | Show another host's sessions, or connect to a saved host |
 | **Switch host window…** | Show another of the current host's windows here: the sessions its window there runs, or those a window left running |
 | **New session on host…** | Start a session there |
 | **Disconnect from host…** | Close the connection; the host's programs keep running |

@@ -298,7 +298,7 @@ Every command can be overridden. The override is consulted at the top of the com
 
 | Id | Palette label | Apple | PC | Notes |
 | --- | --- | --- | --- | --- |
-| `switch_host` | Switch host… | ⌃⌘H | Ctrl+Shift+J | Filter hosts and press Enter to switch or connect to a saved host, even with auto-connect off |
+| `switch_host` | Switch host… | ⌃⌘H | Ctrl+Shift+J | Also lists saved hosts that aren't connected; choosing one connects to it |
 | `switch_host_window` | Switch host window… | | | Which of the current remote host's windows this window shows |
 | `add_remote_host` | Add remote host… | ⌃⌘N | Ctrl+Shift+Y | |
 | `new_session_on_host` | New session on host… | | | |
