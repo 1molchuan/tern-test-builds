@@ -127,7 +127,7 @@ mod tests {
 		text::{Family, FontSystem, GlyphMask, InlineItem, TextSnap, TextStyle, layout},
 	};
 
-	use super::{GEIST, PRODUCT};
+	use super::{FACES, GEIST, PRODUCT};
 
 	#[test]
 	fn every_sheet_parses() {
@@ -205,6 +205,28 @@ mod tests {
 				}
 			}
 			assert_eq!(visible, 1, "{cluster}: expected one visible glyph");
+		}
+	}
+
+	#[test]
+	fn geist_draws_lowercase_omega_from_a_fallback_not_its_capital() {
+		// Geist 1.800 mapped U+03C9 to its Ω glyph, so Greek ω drew as Ω in Geist
+		// text.
+		let mut fonts = FontSystem::new();
+		GEIST.register_fonts(&mut fonts).unwrap();
+		for italic in [false, true] {
+			let style = TextStyle {
+				families: vec![Family::from_name("Geist")],
+				italic,
+				..TextStyle::default()
+			};
+			let mut from_geist = |ch| {
+				fonts
+					.face_for_char(&style, ch)
+					.is_some_and(|(_, face)| FACES[..2].iter().any(|geist| *face.data == *geist.data))
+			};
+			assert!(from_geist('Ω'), "italic {italic}: Ω");
+			assert!(!from_geist('ω'), "italic {italic}: ω");
 		}
 	}
 
