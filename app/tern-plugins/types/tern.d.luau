@@ -1128,7 +1128,7 @@ export type AnnotationEvent = {
 	pane: number,
 	--- The note's id.
 	id: string,
-	--- A click, or (surface notes only) the pointer coming onto it or leaving it.
+	--- A click (Enter on a Git note is one too), or (surface notes only) the pointer coming onto it or leaving it.
 	act: "click" | "enter" | "leave",
 	--- The repository-relative path for a Git note; absent for surface notes.
 	path: string?,
@@ -1457,30 +1457,33 @@ export type GitReviewSource =
 	| { kind: "range", oldest: string, newest: string }
 --- Lines of the open diff, 1-based and inclusive; `quote` is the text of line `to`.
 export type GitReviewLines = { side: "old" | "new", from: number, to: number, quote: string }
---- What a review block shows; paths are repo-relative.
+--- What a review block shows; `repo` is the repository's root (GitRepo.root), paths are repo-relative. `repo` and
+--- `source` fit GitAnnotationSet as they are.
 export type GitReview = {
 	repo: string, source: GitReviewSource,
 	--- The open file; nil while a source just switched to is still being read.
 	path: string?,
-	--- The picked lines, else the line the cursor is on; nil without a text diff and in a file's history.
+	--- The picked lines, else the line the cursor is on; nil without a text diff, while Markdown shows rendered and in
+	--- a file's history.
 	lines: GitReviewLines?,
 	--- Files marked reviewed in what it compares.
 	viewed: { string },
 }
 --- Repository input: descriptor from repo(), path, local pane id, or session:resolve-style spec.
 export type GitTarget = GitRepo | string | number
---- Inline note on a displayed diff. Use the new path for a rename.
+--- Inline note under line `to` of a displayed diff, 1-based; `from` starts an inclusive range, as in GitReviewLines.
+--- Use the new path for a rename.
 export type GitNoteSpec = {
 	path: string,
 	id: string,
 	side: "old" | "new",
 	from: number?,
-	line: number,
+	to: number,
 	title: string?,
 	text: string,
 	tone: ("info" | "warning" | "error")?,
 }
---- Match a selected changes source; use full commit ids and exact ref names.
+--- Match a selected changes source, a GitReviewSource or a looser one; use full commit ids and exact ref names.
 export type GitAnnotationSource =
 	{ kind: "worktree", side: ("staged" | "unstaged")? }
 	| { kind: "commit", commit: string }
@@ -1488,13 +1491,17 @@ export type GitAnnotationSource =
 	| { kind: "branch", tip: string, base: string? }
 --- A plugin's replacement set on one Git or Review pane.
 export type GitAnnotationSet = {
-	source: GitAnnotationSource?,
+	--- The root of the repository the pane has to show, as GitReview.repo, GitRepo.root and GitChangedEvent.repo name
+	--- it. Give it for a late result: a worktree `source` matches in every repository.
+	repo: string?,
+	source: (GitAnnotationSource | GitReviewSource)?,
 	notes: { GitNoteSpec }?,
 	files: { [string]: { badge: string } }?,
 }
 --- Desktop window only: git block reads and mutations; await in Carly, :next(fn) in plugins.
 declare extern type GitCx with
-	--- What the review in pane `pane` shows now, read at once (not an Awaitable); nil when it is not a review.
+	--- What the review in pane `pane` shows now, read at once (not an Awaitable); nil for a missing or remote pane or
+	--- one that is not a review.
 	function review(self, pane: number | string): GitReview?
 	--- Finds a repository from path or local pane/spec (e.g. "@focused"), reporting branch/upstream/state.
 	function repo(self, path_or_pane: GitTarget): Awaitable<GitRepo>
@@ -1525,7 +1532,8 @@ declare extern type GitCx with
 	--- All mutations use the block's shared worker, undo journal and refresh; failures reject awaitables.
 	function open(self, repo: GitTarget, opts: { how: How? }?): Awaitable<number>
 	--- Plugins only: synchronously replaces this plugin's diff notes and file badges; {} clears.
-	--- False for a missing, non-Git or remote pane or a source mismatch. A diff note click emits annotation.
+	--- False for a missing, non-Git or remote pane or a repo or source mismatch. A diff note click, or Enter with a
+	--- review's line cursor on it, emits annotation.
 	function annotate(self, pane: number | string, spec: GitAnnotationSet): boolean
 end
 
@@ -2201,10 +2209,10 @@ export type ReviewChangedEvent = {
 }
 
 --- Window only: `git_changed` payload: the refs, working tree or running operation of a local repository Tern
---- follows changed. `cx.git:repo(ev.root)` and `cx.git:status(ev.root)` read it now.
+--- follows changed. `cx.git:repo(ev.repo)` and `cx.git:status(ev.repo)` read it now.
 export type GitChangedEvent = {
-	--- The repository's root, as `cx.git:repo` gives it.
-	root: string,
+	--- The repository's root, as GitRepo.root and GitReview.repo name it.
+	repo: string,
 }
 
 --- Window only: `float_moved` payload: a drag or throw let a floating block go. Keyboard moves and plugin calls

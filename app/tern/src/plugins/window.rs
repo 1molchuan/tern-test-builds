@@ -1361,7 +1361,7 @@ fn event_table(lua: &Lua, event: &Event) -> mlua::Result<Table> {
 			t.set("old", *old)?;
 			t.set("new", *new)?;
 		},
-		Event::GitChanged { root } => t.set("root", root.as_str())?,
+		Event::GitChanged { repo } => t.set("repo", repo.as_str())?,
 		Event::FloatMoved { pane, tab, over, corner, stashed, docked } => {
 			t.set("pane", lua_id(*pane))?;
 			t.set("tab", lua_id(*tab))?;
@@ -1599,7 +1599,7 @@ fn git_changes(app: &mut Tern, events: &mut Vec<Event>) {
 		events.extend(
 			see_repos(app)
 				.into_iter()
-				.map(|root| Event::GitChanged { root }),
+				.map(|repo| Event::GitChanged { repo }),
 		);
 	}
 }

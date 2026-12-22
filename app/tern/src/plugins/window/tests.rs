@@ -1652,7 +1652,7 @@ fn refresh(app: &mut Tern, root: &Place) {
 /// A plugin noting the root of every `git_changed`.
 const GIT_PROBE: &str = r#"
 	heard = {}
-	tern.on("git_changed", function(ev) table.insert(heard, ev.root) end)
+	tern.on("git_changed", function(ev) table.insert(heard, ev.repo) end)
 "#;
 
 #[test]
@@ -1749,11 +1749,11 @@ fn git_changed_names_the_root_plugins_read() {
 		r#"
 		heard = {}
 		tern.on("git_changed", function(ev, cx)
-			cx.git:repo(ev.root):next(function(repo, err, cx)
+			cx.git:repo(ev.repo):next(function(repo, err, cx)
 				assert(repo, err)
-				cx.git:status(ev.root):next(function(status, err)
+				cx.git:status(ev.repo):next(function(status, err)
 					assert(status, err)
-					table.insert(heard, tostring(repo.root == ev.root))
+					table.insert(heard, tostring(repo.root == ev.repo))
 					table.insert(heard, status.unstaged[1].path)
 				end)
 			end)

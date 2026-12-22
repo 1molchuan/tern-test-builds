@@ -1640,7 +1640,7 @@ mod tests {
 			worktree = {
 				source = {kind = "worktree", side = "unstaged"},
 				files = {["a.txt"] = {badge = "work"}},
-				notes = {{id = "note", path = "a.txt", side = "new", from = 1, line = 2,
+				notes = {{id = "note", path = "a.txt", side = "new", from = 1, to = 2,
 					title = "Check range", text = "Review these lines."}},
 			}
 			assert(cx.git:annotate(pane, worktree))

@@ -309,7 +309,7 @@ ends that happened meanwhile (at most 64 per plugin). The payload:
 | `title` | `(ev, cx)` | `{pane: number, title: string}` |
 | `agent_state` | `(ev, cx)` | `{pane: number, old: string?, new: string}` |
 | `review_changed` | `(ev, cx)` | `{pane: number}` |
-| `git_changed` | `(ev, cx)` | `{root: string}` |
+| `git_changed` | `(ev, cx)` | `{repo: string}` |
 | `agent_finished` | `(ev, cx)` | `{pane: number, result: "done" \| "failed" \| "exited" \| "closed"}` |
 | `float_moved` | `(ev, cx)` | `{pane: number, tab: number, over: number, corner: string?, stashed: string?, docked: string?}` |
 | `split_resized` | `(ev, cx)` | `{tab: number, split: number, ratio: number}` |
@@ -450,9 +450,9 @@ through `cx.git`:
 
 ```lua
 tern.on("git_changed", function(ev, cx)
-	cx.git:status(ev.root):next(function(status, err)
+	cx.git:status(ev.repo):next(function(status, err)
 		if status then
-			tern.log.info(ev.root, #status.unstaged)
+			tern.log.info(ev.repo, #status.unstaged)
 		end
 	end)
 end)
@@ -473,7 +473,7 @@ for the first event.
 
 | Field | Meaning |
 | --- | --- |
-| `root` | The repository's root, as `cx.git:repo` gives it |
+| `repo` | The repository's root: the `root` of `cx.git:repo` and the `repo` of `cx.git:review` |
 
 ### `agent_finished`
 
@@ -649,9 +649,10 @@ The reader acted on one of the plugin's notes
 ([`cx.session:annotate`](api-window.md#annotations)) in this window: a plain
 click on its text (one that selected nothing) or on its badge, or the
 pointer coming onto it or leaving it. A click on a
-[`cx.git:annotate`](api-window.md#git-annotations) inline note also emits this
-event, with `path`. Only the note owner's handlers run, in registration order;
-the first truthy return stops the rest.
+[`cx.git:annotate`](api-window.md#git-annotations) inline note, or Enter with
+a review's line cursor on it, also emits this event, as a `"click"` with
+`path`. Only the note owner's handlers run, in registration order; the first
+truthy return stops the rest.
 
 | Field | Meaning |
 | --- | --- |

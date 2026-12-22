@@ -3,7 +3,7 @@
 
 use std::{
 	collections::HashSet,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	rc::Rc,
 	time::{Duration, Instant},
 };
@@ -47,18 +47,14 @@ impl UserData for GitCx<'_> {
 	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
 		methods.add_method("review", |lua, cx, pane: Value| {
 			let app = borrow(&cx.app)?;
-			let Some(id) = super::read::resolve(&app, pane)? else {
+			let Some(id) =
+				super::read::resolve(&app, pane)?.filter(|&id| hosts::host_of(id) == hosts::LOCAL)
+			else {
 				return Ok(None);
 			};
 			let Some(shown) = review::showing(&app, id) else {
 				return Ok(None);
 			};
-			if hosts::host_of(id) != hosts::LOCAL {
-				return Err(mlua::Error::runtime(
-					stencil_i18n::tr!("cli.plugins_cx_git.git_operates_on_local_repositories")
-						.into_owned(),
-				));
-			}
 			let lines = review::lines(&app, id, &shown);
 			review_table(lua, shown, lines).map(Some)
 		});
@@ -66,6 +62,7 @@ impl UserData for GitCx<'_> {
 			let Caller::Plugin(owner) = cx.caller.as_ref() else {
 				return Err(annotation_error("only a plugin's window half sets annotations"));
 			};
+			let repo = annotation_repo(&spec)?;
 			let set = annotations(&spec)?;
 			let mut app = borrow(&cx.app)?;
 			let Some(id) =
@@ -73,6 +70,14 @@ impl UserData for GitCx<'_> {
 			else {
 				return Ok(false);
 			};
+			if let Some(repo) = &repo
+				&& !app.session.pane(id).is_some_and(|pane| {
+					pane
+						.git()
+						.is_some_and(|git| Path::new(&*git.root.to_string_lossy()) == repo.as_path())
+				}) {
+				return Ok(false);
+			}
 			if let Some(guard) = &set.source
 				&& !guard.matches(git::annotation_selection(&app, id))
 			{
@@ -225,6 +230,20 @@ fn table(value: Value, field: &str) -> mlua::Result<Option<Table>> {
 	}
 }
 
+/// The repository a replacement is for. Moving a pane to another one drops
+/// its notes, so only the call itself has to be checked against it.
+fn annotation_repo(spec: &Table) -> mlua::Result<Option<PathBuf>> {
+	let repo = match spec.raw_get::<Value>("repo")? {
+		Value::Nil => return Ok(None),
+		value => text(value, "repo", 4096)?,
+	};
+	let repo = PathBuf::from(&*repo.to_str()?);
+	if !repo.is_absolute() {
+		return Err(annotation_error("`repo` must be the absolute path of a repository's root"));
+	}
+	Ok(Some(repo))
+}
+
 fn annotation_source(spec: &Table) -> mlua::Result<Source> {
 	let name = |field: &str| {
 		let value = text(spec.raw_get(field)?, field, 4096)?;
@@ -290,7 +309,7 @@ fn single_line(text: &str) -> bool {
 /// Decode a whole replacement before touching the pane. Read raw table
 /// entries so metatables cannot add fields or disguise a sparse array.
 fn annotations(spec: &Table) -> mlua::Result<Set> {
-	fields(spec, &["source", "notes", "files"])?;
+	fields(spec, &["repo", "source", "notes", "files"])?;
 	let source = table(spec.raw_get("source")?, "source")?
 		.as_ref()
 		.map(annotation_source)
@@ -316,7 +335,7 @@ fn annotations(spec: &Table) -> mlua::Result<Set> {
 			let Some(note) = table(notes.raw_get(index)?, "note")? else {
 				return Err(annotation_error("`notes` must be a dense array"));
 			};
-			fields(&note, &["path", "id", "side", "from", "line", "title", "text", "tone"])?;
+			fields(&note, &["path", "id", "side", "from", "to", "title", "text", "tone"])?;
 			let path = path(note.raw_get("path")?)?;
 			let id = text(note.raw_get("id")?, "id", 128)?;
 			let id = id.to_str()?.to_owned();
@@ -333,9 +352,9 @@ fn annotations(spec: &Table) -> mlua::Result<Set> {
 				Value::Nil => None,
 				value => Some(line(value, "from")?),
 			};
-			let line = line(note.raw_get("line")?, "line")?;
+			let line = line(note.raw_get("to")?, "to")?;
 			if from.is_some_and(|from| from > line) {
-				return Err(annotation_error("`from` must not be after `line`"));
+				return Err(annotation_error("`from` must not be after `to`"));
 			}
 			let title = match note.raw_get::<Value>("title")? {
 				Value::Nil => None,
@@ -786,7 +805,7 @@ mod tests {
 			&alpha,
 			r#"
 			path = "src/[odd]\nfile.rs"
-			note = {path = path, id = "same", side = "new", line = 42, text = "check"}
+			note = {path = path, id = "same", side = "new", to = 42, text = "check"}
 			spec = {notes = {note}, files = {[path] = {badge = "α"}}}
 			assert(cx.git:annotate(git_pane, spec))
 			assert(cx.git:annotate("@focused", {files = {[path] = {badge = "review"}}}))
@@ -824,10 +843,13 @@ mod tests {
 			reject({notes = {[1] = note, [3] = note}})
 			reject({notes = {note, note}})
 			reject({notes = {note, extra = note}})
-			reject({notes = {note, {path = "src/file", id = "bad", side = "new", line = 0, text = "x"}}})
-			reject({notes = {{path = "src/file", id = "blank", side = "new", line = 1, text = "\n "}}})
+			reject({repo = "", files = {}})
+			reject({repo = "src", files = {}})
+			reject({repo = {root = "/"}, files = {}})
+			reject({notes = {note, {path = "src/file", id = "bad", side = "new", to = 0, text = "x"}}})
+			reject({notes = {{path = "src/file", id = "blank", side = "new", to = 1, text = "\n "}}})
 			local function bad_note(from, title)
-				reject({notes = {{path = path, id = "bad", side = "new", line = 42,
+				reject({notes = {{path = path, id = "bad", side = "new", to = 42,
 					from = from, title = title, text = "check"}}})
 			end
 			bad_note(43, nil)
@@ -928,6 +950,52 @@ mod tests {
 				.collect::<Vec<_>>(),
 			[("beta", "β")]
 		);
+	}
+
+	/// Every repository has a working tree: `source` alone cannot tell the
+	/// one a late answer is about from the one the pane shows by then.
+	#[test]
+	fn late_annotations_miss_the_repository_a_pane_moved_to() {
+		let dir = tempfile::tempdir().unwrap();
+		let next = tempfile::tempdir().unwrap();
+		let mut app = Tern::new(crate::session::Session::new(
+			crate::settings::Settings::default(),
+			dir.path().into(),
+			true,
+		));
+		let id = app
+			.session
+			.review_git(Place::local(dir.path().into()), None);
+		let lua = Lua::new();
+		lua.globals().set("pane", lua_id(id)).unwrap();
+		let run = |app: &mut Tern, code: &str| {
+			super::super::scoped(&lua, app, &Caller::Plugin("late".into()), |cx| {
+				lua.globals().set("cx", cx)?;
+				lua.load(code).exec()
+			})
+			.unwrap();
+		};
+		run(
+			&mut app,
+			r#"
+			local r = cx.git:review(pane)
+			spec = {repo = r.repo, source = r.source, files = {["a.txt"] = {badge = "1"}}}
+			assert(cx.git:annotate(pane, spec))
+		"#,
+		);
+		assert!(!app.session.pane(id).unwrap().git_annotations.is_empty());
+
+		app.session.navigate_git(id, next.path().into());
+		run(&mut app, "assert(not cx.git:annotate(pane, spec))");
+		assert!(app.session.pane(id).unwrap().git_annotations.is_empty());
+		run(
+			&mut app,
+			r#"
+			spec.repo = cx.git:review(pane).repo
+			assert(cx.git:annotate(pane, spec))
+		"#,
+		);
+		assert!(!app.session.pane(id).unwrap().git_annotations.is_empty());
 	}
 
 	#[test]

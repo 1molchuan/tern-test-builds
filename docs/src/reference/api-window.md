@@ -1043,7 +1043,7 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `title` | `({pane, title}, cx)` |
 | `agent_state` | `({pane, old, new}, cx)`: an agent's state, as `cx.agents:list()` gives it (`working`, `waiting_input`, `idle`, `exited`), changed; `old` is `nil` for an agent new since the last look |
 | `review_changed` | `({pane}, cx)`: a review of a local repository opened, or shows another source, side or file, or other files marked reviewed; read it with `cx.git:review(ev.pane)` |
-| `git_changed` | `({root}, cx)`: the refs, working tree or running operation of a local repository Tern follows for a git view changed; read it with `cx.git:repo(ev.root)` or `cx.git:status(ev.root)` |
+| `git_changed` | `({repo}, cx)`: the refs, working tree or running operation of a local repository Tern follows for a git view changed; read it with `cx.git:repo(ev.repo)` or `cx.git:status(ev.repo)` |
 | `agent_finished` | `({pane, result}, cx)`: an agent's turn ended (`result` is `done` or `failed` as it reported) or the agent did (`exited`, or `closed` with its block) |
 | `float_moved` | `({pane, tab, over, corner?, stashed?, docked?}, cx)`: the user let go of a float they dragged or threw; it snapped to `corner` of `over`, slid off the `stashed` edge, or docked on the `docked` side of `over` |
 | `split_resized` | `({tab, split, ratio}, cx)`: the user moved a split (dragged or double-clicked a divider, a resize chord, or Even out splits), one event per split that changed; `split` is the split's `id` in `cx.session:layout`, `ratio` its share now; `cx.layout` calls never fire it |
@@ -2192,8 +2192,8 @@ resetting a VM drops late answers.
 | `stash_push(repo, {message?})` | Stash tracked and untracked changes |
 | `stash_pop(repo, {index?})` | Apply and drop a stash, newest first with zero-based index (default 0) |
 | `open(repo, {how?})` | Git pane id; native placement vocabulary, default reuses a block in the tab |
-| `review(pane)` | What a review block shows now, or `nil` when the pane is not a review |
-| `annotate(pane, {source?, notes?, files?})` | Synchronously replaces this plugin's [Git annotations](#git-annotations) on a local Git or Review pane |
+| `review(pane)` | What a review block shows now, or `nil` for a missing or remote pane or one that is not a review |
+| `annotate(pane, {repo?, source?, notes?, files?})` | Synchronously replaces this plugin's [Git annotations](#git-annotations) on a local Git or Review pane |
 
 `diff` cannot combine `staged = true` and `rev`. Mutations share the git block's
 serialized worker, undo journal and refresh of every open block on the root.
@@ -2218,10 +2218,10 @@ end
 
 | Field | Meaning |
 | --- | --- |
-| `repo` | The repository's root |
+| `repo` | The repository's root: the `root` of `repo(target)` and the `repo` of `git_changed` |
 | `source` | What is compared, by `kind`: `worktree` (`side`: `unstaged` or `staged`), `branch` (`tip`, and `base` when one was chosen), `commit` (`commit`) or `range` (`oldest`, `newest`) |
 | `path` | The open file, or `nil`, also while a source just switched to is still being read |
-| `lines` | The picked lines, else the cursor's line: `side` (`old` or `new`), `from`, `to`, and `quote`, the text of line `to`. `nil` when `path` is, when the open file shows no text diff, and in its history |
+| `lines` | The picked lines, else the cursor's line: `side` (`old` or `new`), `from`, `to`, and `quote`, the text of line `to`. `nil` when `path` is, when the open file shows no text diff, while its Markdown shows rendered, and in its history |
 | `viewed` | Paths marked reviewed in what is compared |
 
 The `review_changed` event tells when to read again: it fires when any of
@@ -2232,14 +2232,16 @@ these but `lines` changed.
 A window plugin can add inline notes to diff lines and short badges to rows in
 the Git file list. Pass a pane id or `cx.session:resolve`-style spec, not a
 repository descriptor. `annotate` returns `true` when the replacement is
-accepted, or `false` for a missing, non-Git or remote pane or a source mismatch.
-Carly cannot call it.
+accepted, or `false` for a missing, non-Git or remote pane or a `repo` or
+`source` mismatch. Carly cannot call it.
 
 ```lua
+local r = assert(cx.git:review("@focused"))
 cx.git:annotate("@focused", {
+	repo = r.repo,
 	source = {kind = "worktree", side = "unstaged"},
 	notes = {
-		{path = "src/main.rs", id = "check", side = "new", from = 40, line = 42,
+		{path = "src/main.rs", id = "check", side = "new", from = 40, to = 42,
 		 title = "Empty input", text = "Check that this handles empty input.", tone = "warning"},
 	},
 	files = {["src/main.rs"] = {badge = "1"}},
@@ -2254,20 +2256,24 @@ the same pane, but go away when the pane closes, switches repositories, or the
 plugin unloads. Whole-file and rendered Markdown views show no notes.
 
 - `notes` is an array of up to 256 notes, in display order at the same line.
-  Each `id` is nonempty and unique in the call (up to 128 bytes). `line` is
-  a 1-based line number on `side` `"old"` or `"new"`. Optional `from` starts an
-  inclusive range on that side and cannot be after `line`; the note is attached
-  at `line`. Optional `title` is plain single-line text up to 200 bytes, with no
-  control characters. `text` must not be blank and is at most 2048 bytes;
-  `tone` is `"info"` (the default), `"warning"` or `"error"`. A note on a folded
-  line appears when that line is revealed.
+  Each `id` is nonempty and unique in the call (up to 128 bytes). `side`
+  (`"old"` or `"new"`), `from` and `to` name lines as `lines` of `review`
+  does: 1-based and inclusive. The note shows under line `to`; `from` is
+  optional and cannot be after it. Optional `title` is plain single-line text
+  up to 200 bytes, with no control characters. `text` must not be blank and is
+  at most 2048 bytes; `tone` is `"info"` (the default), `"warning"` or
+  `"error"`. A note on a folded line appears when that line is revealed.
 - `files` maps up to 512 paths to `{badge = "…"}`. Badges are one to eight
   characters with no control characters or line breaks.
 - Use the literal repository-relative path shown in the file list (the new path
   for a rename), at most 4096 bytes, with `/` between components.
 
-Supply `source` if the result belongs to one source and should not be applied
-after the user switches away:
+A result that arrives late may find the pane on something else. Supply `repo`,
+the root of the repository it is about, and `source`, what it compares; both
+take what `review` answered as it is. Without `repo`, `{kind = "worktree"}`
+matches the working tree of whichever repository the pane shows by then.
+`repo` is an absolute path, compared with the root as `review`, `repo` and
+`git_changed` name it. `source` is one of:
 
 | Source | Shape |
 | --- | --- |
@@ -2291,8 +2297,9 @@ reappear when you switch back. File history does not show guarded notes.
 Without `source`, notes match the path, side and line in any displayed diff
 and badges match the path in any of that pane's changed-file lists.
 
-Clicking an inline note sends your plugin an [`annotation`](events.md#annotation)
-event with `act = "click"` and its `path`.
+Clicking an inline note, or pressing Enter with a review's line cursor on it
+(↓ and ↑ step onto notes), sends your plugin an
+[`annotation`](events.md#annotation) event with `act = "click"` and its `path`.
 
 ### Settings cx
 

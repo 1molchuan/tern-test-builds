@@ -8,7 +8,7 @@ tern.command({
 		if cx.git.annotate then
 			assert(cx.git:annotate("@focused", {
 				notes = {
-					{ id = "layout", path = "src/graph.rs", side = "new", line = 1,
+					{ id = "layout", path = "src/graph.rs", side = "new", to = 1,
 						text = "Does this still hold for a merge?\nCheck the lane order with two parents.", tone = "warning" },
 				},
 				files = { ["src/graph.rs"] = { badge = "2" } },
@@ -24,7 +24,7 @@ tern.command({
 		assert(cx.git:annotate("@focused", {
 			source = { kind = "worktree", side = "unstaged" },
 			notes = {
-				{ id = "layout", path = "src/graph.rs", side = "new", from = 1, line = 6,
+				{ id = "layout", path = "src/graph.rs", side = "new", from = 1, to = 6,
 					title = "omp - open", text = "Does this still hold for a merge?", tone = "warning" },
 			},
 		}))

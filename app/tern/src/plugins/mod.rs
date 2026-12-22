@@ -526,7 +526,7 @@ pub enum Event {
 	/// (`git_changed`).
 	GitChanged {
 		/// Its worktree root.
-		root: String,
+		repo: String,
 	},
 	/// A drag (or throw) let a floating block go (`float_moved`).
 	FloatMoved {
