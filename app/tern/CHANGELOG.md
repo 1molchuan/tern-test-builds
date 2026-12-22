@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Windows
+
+- Running `tern` directly as a terminal's sole command (such as in Windows Terminal or resuming a Command Prompt ACP chat) no longer exits with no output
+
 ## 1.0.2
 
 ### Breaking Changes
