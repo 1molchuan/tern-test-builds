@@ -84,6 +84,7 @@ versions (`src/changelog.rs`).
 - Git marks in Files could stay out of date after edits in collapsed folders, staging or commits outside Tern
 - Git command lenses could show escaped filenames, link to the wrong file or mistake ` -> ` in a filename for a rename
 - Simplified Chinese showed English text in newer Settings, recovery, feedback, Git fast-forward, agent chat, DevTools Recorder and CLI messages
+- Traditional Chinese showed English text in newer Settings, recovery, feedback, Git fast-forward, agent chat, DevTools Recorder and CLI messages
 
 ## 1.0.2
 

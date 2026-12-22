@@ -2206,10 +2206,12 @@ zh-Hant = "{agent} 不支援工作階段分叉；這是一個新工作階段"
 [app_session.stop_the_turn_esc_before_moving_to_another_folder]
 en = "Stop the turn (Esc) before moving to another folder"
 zh-Hans = "请先停止当前轮次（Esc），再切换到其他文件夹"
+zh-Hant = "請先停止目前這一輪（Esc），再移動到其他資料夾"
 
 [app_session.wait_for_the_session_to_open_before_moving]
 en = "Wait for the session to open before moving to another folder"
 zh-Hans = "请等待会话打开后再切换到其他文件夹"
+zh-Hant = "請等待工作階段開啟後再移動到其他資料夾"
 
 [app_session.can_t_reopen_sessions_this_is_a_new_one]
 en = "{agent} can't reopen sessions; this is a new one"
@@ -10179,6 +10181,7 @@ zh-Hant = "{count, plural, other {有 {count} 個智慧代理正在執行}}"
 [view_dock.remove_image]
 en = "Remove image"
 zh-Hans = "移除图片"
+zh-Hant = "移除圖片"
 
 [view_dock.image_number]
 en = "Image {number}"
@@ -11353,10 +11356,12 @@ zh-Hant = "列出智慧代理"
 [view_tools_agents.stop_agents]
 en = "{count, plural, one {Stop agent} other {Stop agents}}"
 zh-Hans = "{count, plural, other {停止智能体}}"
+zh-Hant = "{count, plural, other {停止智慧代理}}"
 
 [view_tools_agents.stop_all_agents]
 en = "Stop all agents"
 zh-Hans = "停止所有智能体"
+zh-Hant = "停止所有智慧代理"
 
 [view_tools_agents.review]
 en = "Review"
@@ -14871,14 +14876,17 @@ zh-Hant = "這一輪 {duration} · {count} tok{cost}"
 [view_transcript.cache_line]
 en = "\nCache: {read} read · {written} written · {hit}% hit"
 zh-Hans = "\n缓存：读取 {read} · 写入 {written} · 命中率 {hit}%"
+zh-Hant = "\n快取：讀取 {read} · 寫入 {written} · 命中率 {hit}%"
 
 [view_transcript.first_output]
 en = "\nFirst output after {duration}"
 zh-Hans = "\n首次输出耗时 {duration}"
+zh-Hant = "\n首次輸出（{duration} 後）"
 
 [view_transcript.copy_reply]
 en = "Copy reply"
 zh-Hans = "复制回复"
+zh-Hant = "複製回覆"
 
 [view_transcript.edit_message]
 en = "Edit message"
