@@ -1493,6 +1493,11 @@ impl Store {
 			.unwrap_or_default()
 	}
 
+	/// [`awaits_restart`], as this store's state has it.
+	fn awaits_restart(&self, install: &Install, commit: &str) -> bool {
+		restart_pending(&self.load(), install).is_some_and(|release| release.commit == commit)
+	}
+
 	/// Replaces the shared state (a rename: readers never see half).
 	fn save(&self, shared: &Shared) -> io::Result<()> {
 		let tmp = self.dir.join(format!("state.json.{}", std::process::id()));
@@ -1690,6 +1695,13 @@ fn restart_pending(shared: &Shared, install: &Install) -> Option<Release> {
 	(Some(installed.release.commit.as_str()) != crate::commit()
 		&& Stamp::of(&install.exe) == Some(installed.stamp))
 	.then(|| installed.release.clone())
+}
+
+/// Whether an update already put build `commit` on disk at `install`, while
+/// this process still runs the one it replaced: starting again is enough to
+/// run it. `false` when nothing recorded which build is there.
+pub(crate) fn awaits_restart(install: &Install, commit: &str) -> bool {
+	Store::open().is_ok_and(|store| store.awaits_restart(install, commit))
 }
 
 /// Go back: installs the build the one on disk replaced ([`way_back`]) and
@@ -4117,6 +4129,27 @@ pub(crate) mod tests {
 		// Something else was installed over it since.
 		fs::write(&exe, "build c, longer").expect("write");
 		assert_eq!(restart_pending(&shared, &install), None);
+	}
+
+	#[test]
+	fn only_the_build_an_update_left_on_disk_awaits_a_restart() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let exe = tmp.path().join("tern");
+		fs::write(&exe, "build b").expect("write");
+		let install = Install { dir: tmp.path().to_path_buf(), exe: exe.clone(), bundle: None };
+		let store = Store { dir: tmp.path().to_path_buf() };
+		assert!(!store.awaits_restart(&install, "bbbbbbbbbb"));
+		let stamp = Stamp::of(&exe).expect("stamp");
+		let shared = Shared {
+			installed: Some(Installed { release: release("b", "bbbbbbbbbb"), stamp }),
+			..Shared::default()
+		};
+		store.save(&shared).expect("save");
+		assert!(store.awaits_restart(&install, "bbbbbbbbbb"));
+		assert!(!store.awaits_restart(&install, "cccccccccc"));
+		// Something else was installed over it since: which build is unknown.
+		fs::write(&exe, "build c, longer").expect("write");
+		assert!(!store.awaits_restart(&install, "bbbbbbbbbb"));
 	}
 
 	#[test]

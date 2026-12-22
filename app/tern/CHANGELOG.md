@@ -142,6 +142,7 @@ versions (`src/changelog.rs`).
 #### Remote
 
 - Tapping Send in a remote chat while Tern was reconnecting did nothing; the message now goes once the host is back
+- Updating a host from another machine downloaded and installed a build the host's own Tern had already installed
 
 ## 1.0.2
 
