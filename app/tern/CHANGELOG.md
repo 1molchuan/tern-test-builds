@@ -105,6 +105,10 @@ versions (`src/changelog.rs`).
 
 - Files pane: ⌦ (Delete on Windows and Linux) moves the selection to the Trash, and ⇧⌦ (Shift+Delete) deletes it permanently after asking first
 
+#### macOS
+
+- Tern uses about 7 MB less memory for the system font
+
 ### Fixed
 
 - Files pane: confirming a delete after the pane moved to another host deleted the files at those paths on the new host
