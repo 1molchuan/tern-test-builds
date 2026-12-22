@@ -1650,6 +1650,7 @@ impl Reaction for Prefs {
 	// host.
 	const SHEET: Option<(&'static str, &'static Sheet)> = Some((kit::PREFS_HOST, &PREFS));
 	const SKINS: &'static [Sheet] = &[
+		super::phone_sheet::SHEET,
 		PHONE_SETTINGS,
 		PHONE_SETTINGS_APPEARANCE,
 		PHONE_SETTINGS_CARDS,
