@@ -3602,6 +3602,10 @@ impl Session {
 				pane.reopens = Some(hosts::native(id));
 			}
 			self.restart(id);
+			// One that reached no daemon leaves its next restart a fresh start.
+			if let Some(pane) = self.pane_mut(id) {
+				pane.reopens = None;
+			}
 		}
 		self.touch();
 	}
