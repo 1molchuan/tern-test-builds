@@ -139,6 +139,21 @@ pub(super) fn avatar(
 		.images(app.git.avatars.images())
 }
 
+/// `hunks` of the file at `path` as a Markdown diff fence, drawn in the
+/// file's language; its backticks outnumber any run in the diff, so no line
+/// of it closes the fence.
+pub(super) fn diff_fence(path: &str, hunks: &str) -> String {
+	let mut longest = 0;
+	let mut run = 0;
+	for b in hunks.bytes() {
+		run = if b == b'`' { run + 1 } else { 0 };
+		longest = longest.max(run);
+	}
+	let ticks = "`".repeat((longest + 1).max(3));
+	let end = if hunks.ends_with('\n') { "" } else { "\n" };
+	format!("{ticks}diff\n+++ b/{path}\n{hunks}{end}{ticks}\n")
+}
+
 /// What a [`Prose`] draws: a Markdown body of repository `repo`, for
 /// GitHub block `block`.
 #[derive(Clone)]

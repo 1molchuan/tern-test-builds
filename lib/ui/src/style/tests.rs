@@ -771,6 +771,61 @@ fn container_nested_breakpoints_settle_and_resize() {
 	assert_eq!(doc.nodes[child].style.computed.number(Property::Opacity), Some(1.));
 }
 
+/// Hiding and showing a query container re-matches its contents only when a
+/// breakpoint they observe changed meanwhile, and they go on observing it.
+#[test]
+fn hidden_container_keeps_its_answers_until_one_changes() {
+	const LEAVES: usize = 20;
+	for retention in [EAGER, DEFERRED] {
+		let mut doc = doc_with(
+			".pane { container: pane / inline-size } .off { display: none }
+			@container pane (width < calc(10 * var(--u))) { .leaf { opacity: .5 } }",
+		);
+		let body = doc.body();
+		let pane = el(&mut doc, body, Tag::Div, "pane");
+		doc.set_retention(pane, retention);
+		doc.set_style(pane, "width: 200px; --u: 10px");
+		let leaves: Vec<_> = (0..LEAVES)
+			.map(|_| el(&mut doc, pane, Tag::Div, "leaf"))
+			.collect();
+		let opacity = |doc: &mut Document| {
+			doc.update(doc.now);
+			let style = &doc.nodes[leaves[LEAVES - 1]].style.computed;
+			style.number(Property::Opacity).unwrap_or(1.)
+		};
+		// Hides the pane, restyles it as `style` meanwhile, shows it again;
+		// the opacity its contents show with and the elements restyled.
+		let blink = |doc: &mut Document, style: &str| {
+			let before = doc.flush_times.restyled;
+			doc.add_class(pane, "off");
+			doc.update(doc.now);
+			doc.set_style(pane, style);
+			doc.update(doc.now);
+			doc.remove_class(pane, "off");
+			(opacity(doc), (doc.flush_times.restyled - before) as usize)
+		};
+		assert_eq!(opacity(&mut doc), 1.);
+
+		let (shown, restyled) = blink(&mut doc, "width: 200px; --u: 10px");
+		assert_eq!(shown, 1.);
+		assert!(restyled < LEAVES, "{restyled} restyled, no breakpoint crossed");
+
+		assert_eq!(blink(&mut doc, "width: 80px; --u: 10px").0, 0.5, "narrowed while hidden");
+		let (shown, restyled) = blink(&mut doc, "width: 80px; --u: 10px");
+		assert_eq!(shown, 0.5);
+		assert!(restyled < LEAVES, "{restyled} restyled, a matched query still holds");
+
+		doc.set_style(pane, "width: 200px; --u: 10px");
+		assert_eq!(opacity(&mut doc), 1., "shown again, its size is still observed");
+		assert_eq!(blink(&mut doc, "width: 200px; --u: 30px").0, 0.5, "the bound moved while hidden");
+		assert_eq!(
+			blink(&mut doc, "width: 200px; --u: 30px; display: contents").0,
+			1.,
+			"shown without a box, it answers no query"
+		);
+	}
+}
+
 #[test]
 fn starting_style_restarts_on_ancestor_reveal() {
 	let mut doc = doc_with(

@@ -417,16 +417,8 @@ fn dirty_fragment_canvases_plan_on_the_planners_like_inline_content() {
 		dots(&mut inline, r.origin());
 		inline.pop_clip();
 	}
-	let (rendered, _) = Renderer::new(&gpu).plan_frame(
-		&gpu,
-		&referenced,
-		&mut NoGlyphs,
-		96,
-		72,
-		1.0,
-		Rgba::BLACK,
-		None,
-	);
+	let (rendered, _) =
+		Renderer::new(&gpu).plan_frame(&gpu, &referenced, &mut NoGlyphs, 96, 72, 1.0, Rgba::BLACK);
 	assert!(!rendered.closed.is_empty(), "the canvases planned in planning jobs");
 	let mut renderer = Renderer::new(&gpu);
 	let a = renderer.render_to_image(&gpu, &referenced, &mut NoGlyphs, 96, 72, 1.0, Rgba::BLACK);
@@ -459,8 +451,7 @@ fn serial_fragment_canvases_share_one_recorder() {
 	scene.fragment(Rect::new(0.0, 0.0, 40.0, 30.0), &fragment(1, FragmentId::next()));
 	scene.fragment(Rect::new(20.0, 30.0, 40.0, 30.0), &outer);
 	let mut renderer = Renderer::new(&gpu);
-	let (rendered, _) =
-		renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
+	let (rendered, _) = renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
 	assert_eq!(rendered.planned.len(), 3, "both levels rendered");
 	assert!(rendered.closed.is_empty(), "nothing set aside before the root canvas");
 	assert!(rendered.open.is_some(), "the root canvas records into their recorder");
@@ -508,13 +499,13 @@ fn views_kept_while_rendering_match_a_fresh_listing() {
 		}
 	};
 	let (rendered, kept) =
-		renderer.plan_frame(&gpu, &scene_of(1), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
+		renderer.plan_frame(&gpu, &scene_of(1), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
 	assert_eq!(rendered.planned.len(), 3);
 	same(&renderer, &kept);
 	drop((rendered, kept));
 	renderer.render_offscreen(&gpu, &scene_of(1), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
 	let (rendered, kept) =
-		renderer.plan_frame(&gpu, &scene_of(2), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
+		renderer.plan_frame(&gpu, &scene_of(2), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
 	assert!(!rendered.planned.is_empty() && rendered.planned.len() < 3);
 	same(&renderer, &kept);
 }
@@ -1018,7 +1009,7 @@ fn passes_submitted_ahead_draw_like_passes_submitted_here() {
 		Rgba::BLACK,
 	);
 	let (mut rendered, _) =
-		renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
+		renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
 	assert_eq!(rendered.planned.len(), 2);
 	let commands = rendered.take_commands(&gpu.device);
 	renderer
@@ -1057,7 +1048,7 @@ fn a_frame_shown_ahead_ends_before_the_next_render() {
 		Rgba::BLACK,
 	);
 	let (mut rendered, _) =
-		renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
+		renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
 	let commands = rendered.take_commands(&gpu.device);
 	renderer
 		.fragments
@@ -1468,19 +1459,19 @@ fn short_of_memory_only_the_screen_shown_keeps_its_canvases() {
 /// redraw must replan the fragment's old glyph slots before replaying again.
 #[test]
 fn memory_pressure_releases_retained_atlas_bindings_before_side_render() {
-	use crate::{AtlasGeometry, GlyphInstance, atlas::Lookup};
+	use crate::{AtlasGeometry, GlyphFormat, GlyphInstance, atlas::Lookup};
 
 	struct Glyphs;
 	impl GlyphSource for Glyphs {
 		fn rasterize(&mut self, key: GlyphKey) -> Option<GlyphImage> {
-			let (data, color) = match key.0 {
-				1 => (vec![255; 16], false),
-				2 => ([255, 0, 0, 255].repeat(16), true),
-				3 => (vec![128; 16], false),
-				4 => ([0, 255, 0, 255].repeat(16), true),
+			let (data, format) = match key.0 {
+				1 => (vec![255; 16], GlyphFormat::Mask),
+				2 => ([255, 0, 0, 255].repeat(16), GlyphFormat::Color),
+				3 => (vec![128; 16], GlyphFormat::Mask),
+				4 => ([0, 255, 0, 255].repeat(16), GlyphFormat::Color),
 				_ => return None,
 			};
-			Some(GlyphImage { width: 4, height: 4, top: 4, data, color, ..Default::default() })
+			Some(GlyphImage { width: 4, height: 4, top: 4, data, format, ..Default::default() })
 		}
 	}
 
@@ -2205,7 +2196,12 @@ fn small_resizes_keep_the_frame_target() {
 
 /// What a fragment's references see of it, `shown` within it.
 fn seen(shown: Rect, reach: Size) -> Seen {
-	Seen { shown: Some(shown), reach }
+	Seen {
+		shown: Some(shown),
+		reach,
+		#[cfg(windows)]
+		resampled: false,
+	}
 }
 
 /// A window holds what shows and the margin around it on whole tiles,

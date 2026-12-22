@@ -64,7 +64,7 @@ pub mod inspector;
 pub mod menus;
 pub mod pages;
 pub mod palette;
-mod patch_view;
+pub(in crate::view) mod patch_view;
 pub mod pathpick;
 pub mod peek;
 mod ref_label;
@@ -317,7 +317,13 @@ fn mount_block(ui: &mut Document, body: NodeId, id: u64, root: Place) -> GitView
 	let root_node = ui!(retain ui, body => <div/>);
 	let (regions, _) = block_frame(ui, root_node, id, Layout::default());
 	ui.attach_component_sheets(root_node, "tn-git", &[
-		PANE, GRAPH, INSPECTOR, DIFF, PHONE, REPO_PHONE,
+		PANE,
+		GRAPH,
+		INSPECTOR,
+		super::diff::SHEET,
+		DIFF,
+		PHONE,
+		REPO_PHONE,
 	]);
 	pages::install(ui, root_node, id);
 	GitView {
@@ -466,8 +472,8 @@ pub(in crate::view) fn install(app: &mut Tern) {
 			debug_assert!(errors.is_empty(), "{}: {errors:?}", sheet.name);
 		}
 	};
-	skins("empty", &[PANE, GRAPH, INSPECTOR, DIFF, PHONE]);
-	skins("segmented", &[PANE, INSPECTOR, DIFF, PHONE, REPO_PHONE]);
+	skins("empty", &[PANE, GRAPH, INSPECTOR, super::diff::SHEET, DIFF, PHONE]);
+	skins("segmented", &[PANE, INSPECTOR, super::diff::SHEET, DIFF, PHONE, REPO_PHONE]);
 	skins("avatar", &[GRAPH, REPO_PHONE]);
 	skins("field", &[INSPECTOR, PHONE]);
 	refdrag::install(app);

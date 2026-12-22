@@ -4835,11 +4835,7 @@
 		color: var(--t3);
 	}
 	:scope .sf-prefs .pf .pf-lbl .t .ico.pf-warn-ic {
-		display: inline-block;
-		width: 12px;
-		height: 12px;
-		margin: 0 var(--sf-cw) 0 0;
-		vertical-align: -1px;
+		margin-right: var(--sf-cw);
 	}
 	:scope .sf-prefs .pf .pf-lbl mark {
 		padding: 0;
