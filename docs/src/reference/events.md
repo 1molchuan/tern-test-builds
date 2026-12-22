@@ -434,6 +434,12 @@ when it was closed and opens again. Neither does a read that finds nothing
 new, nor loading more history, selecting a commit or opening a diff. The
 window compares repositories only while some plugin listens.
 
+A git view has to be on screen for changes to be told as they happen: a git
+block, or the Changes or Branches tab of the Files pane. While none shows
+the repository, a change may be told late, or not at all once the last git
+view of it closes. Read what you need once at the start instead of waiting
+for the first event.
+
 | Field | Meaning |
 | --- | --- |
 | `root` | The repository's root, as `cx.git:repo` gives it |

@@ -17,7 +17,7 @@ versions (`src/changelog.rs`).
 
 #### Plugins
 
-- The `git_changed` event tells plugins when files, branches, commits or a merge change in a repository a git block or the Files pane shows
+- The `git_changed` event tells plugins when files, branches, commits or a merge change in a repository a git block or the Files pane's git tabs show
 
 ### Fixed
 
