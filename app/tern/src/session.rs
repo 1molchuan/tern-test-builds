@@ -3174,19 +3174,15 @@ impl Session {
 	/// order. Past a space's last tab comes the next space's first, wrapping
 	/// after the last space.
 	pub fn cycled_tab_across(&self, step: isize) -> Option<usize> {
-		let tabs: Vec<usize> = if self.settings.tabs == TabOrientation::Vertical {
-			self
-				.listed_spaces()
-				.into_iter()
-				.flat_map(|space| self.space_tabs(space.id))
-				.collect()
+		let spaces = if self.settings.tabs == TabOrientation::Vertical {
+			self.listed_spaces()
 		} else {
-			self
-				.spaces
-				.iter()
-				.flat_map(|space| self.space_tabs(space.id))
-				.collect()
+			self.spaces.iter().collect()
 		};
+		let tabs: Vec<usize> = spaces
+			.into_iter()
+			.flat_map(|space| self.space_tabs(space.id))
+			.collect();
 		let n = isize::try_from(tabs.len()).ok().filter(|&n| n > 0)?;
 		let at = tabs.iter().position(|&i| i == self.nav.active);
 		let from = at.and_then(|a| isize::try_from(a).ok()).unwrap_or(0);
