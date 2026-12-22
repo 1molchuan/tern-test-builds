@@ -10,7 +10,7 @@
 //! an inline Type Layout Inspector + C Declaration editor, Type Library /
 //! FLIRT Signature controls, and persistent address bookmarks.
 
-use std::{fmt::Write as _, rc::Rc};
+use std::{borrow::Cow, fmt::Write as _, rc::Rc};
 
 use stencil_disasm::{
 	DisasmOp, ExportInfo, FunctionInfo, ImportInfo, ListSort, NameInfo, ProblemInfo, SegmentInfo,
@@ -178,7 +178,7 @@ struct TypeDetailData {
 #[derive(Clone)]
 enum SideBodyData {
 	Standard {
-		empty:  Option<&'static str>,
+		empty:  Option<Cow<'static, str>>,
 		rows:   Rc<Vec<SideRowData>>,
 		footer: Option<SideFooterData>,
 	},
@@ -338,7 +338,7 @@ impl RetainedComponent for SidebarPane {
 							match &p.body {
 								SideBodyData::Standard { empty, rows, footer } => <div class="da-side-list-inner">
 									if let Some(msg) = empty {
-										<div class="da-side-empty">{*msg}</div>
+										<div class="da-side-empty">{msg.as_ref()}</div>
 									} else {
 										for (i, row, selected) in rows.iter().enumerate().map(|(i, row)| (i, row, row.target.selected(selection, i))), key = row.key {
 											<div class="da-row da-srow" class:on={selected} title={row.tip.clone()}
@@ -947,7 +947,7 @@ fn build_functions(view: &DisasmView, block: &DisasmBlock) -> SideBodyData {
 	let shown = rows.len();
 	if shown == 0 {
 		return SideBodyData::Standard {
-			empty:  Some("No matching functions."),
+			empty:  Some("No matching functions.".into()),
 			rows:   Rc::new(Vec::new()),
 			footer: None,
 		};
@@ -1034,7 +1034,7 @@ fn build_names(view: &DisasmView, block: &DisasmBlock) -> SideBodyData {
 	let shown = rows.len();
 	if shown == 0 {
 		return SideBodyData::Standard {
-			empty:  Some("No matching names."),
+			empty:  Some("No matching names.".into()),
 			rows:   Rc::new(Vec::new()),
 			footer: None,
 		};
@@ -1121,7 +1121,7 @@ fn build_strings(view: &DisasmView) -> SideBodyData {
 	let shown = rows.len();
 	if shown == 0 {
 		return SideBodyData::Standard {
-			empty:  Some("No matching strings."),
+			empty:  Some("No matching strings.".into()),
 			rows:   Rc::new(Vec::new()),
 			footer: None,
 		};
@@ -1204,7 +1204,7 @@ fn build_types(view: &DisasmView) -> SideBodyData {
 	let shown = rows.len();
 	if shown == 0 {
 		return SideBodyData::Standard {
-			empty:  Some("No local types loaded."),
+			empty:  Some("No local types loaded.".into()),
 			rows:   Rc::new(Vec::new()),
 			footer: None,
 		};
@@ -1326,7 +1326,7 @@ fn build_imports(view: &DisasmView) -> SideBodyData {
 	let shown = rows.len();
 	if shown == 0 {
 		return SideBodyData::Standard {
-			empty:  Some("No matching imports."),
+			empty:  Some("No matching imports.".into()),
 			rows:   Rc::new(Vec::new()),
 			footer: None,
 		};
@@ -1415,7 +1415,7 @@ fn build_exports(view: &DisasmView) -> SideBodyData {
 	let shown = rows.len();
 	if shown == 0 {
 		return SideBodyData::Standard {
-			empty:  Some("No matching exports."),
+			empty:  Some("No matching exports.".into()),
 			rows:   Rc::new(Vec::new()),
 			footer: None,
 		};
@@ -1491,7 +1491,7 @@ fn build_segments(view: &DisasmView) -> SideBodyData {
 
 	let total = rows.len() as u64;
 	let shown = rows.len();
-	let empty = (shown == 0).then_some("No matching segments.");
+	let empty = (shown == 0).then_some("No matching segments.".into());
 	let out: Vec<SideRowData> = rows
 		.into_iter()
 		.map(|seg| {
@@ -1555,7 +1555,13 @@ fn build_bookmarks(view: &DisasmView, block: &DisasmBlock) -> SideBodyData {
 	let shown = rows.len();
 	if shown == 0 {
 		return SideBodyData::Standard {
-			empty:  Some("No bookmarks yet. Press M or Alt+M to bookmark the current address."),
+			empty:  Some(
+				format!(
+					"No bookmarks yet. Press M or {} to bookmark the current address.",
+					crate::view::keymap::chord_label("alt+m")
+				)
+				.into(),
+			),
 			rows:   Rc::new(Vec::new()),
 			footer: None,
 		};
@@ -1621,7 +1627,7 @@ fn build_problems(view: &DisasmView) -> SideBodyData {
 	let shown = rows.len();
 	if shown == 0 {
 		return SideBodyData::Standard {
-			empty:  Some("No analysis problems reported."),
+			empty:  Some("No analysis problems reported.".into()),
 			rows:   Rc::new(Vec::new()),
 			footer: None,
 		};

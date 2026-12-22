@@ -4297,9 +4297,9 @@ fn patch_header(ui: &mut Document, bar: NodeId, id: u64, head: &Head<'_>) -> Nod
 			}}>
 			<div class="tn-focus" aria-hidden="true"/>
 			<span ref={&mut glyph} class="tn-glyph" aria-hidden="true"/>
-			<span class="tn-st" memo={(head.agent, live, locale)}>
+			<span class="tn-st" memo={(head.agent, live, locale, bindings.clone())}>
 				if head.agent {
-					<span class="tn-kind" title={tr!("stage.stage.agent_block_a")}>
+					<span class="tn-kind" title={tr!("stage.stage.agent_block_a", shortcut = super::keymap::shown_label(&super::keymap::Action::Run(Command::NewAgentBlock)))}>
 						<i:sparkle/>{tr!("stage.stage.agent")}
 					</span>
 				}
@@ -4318,7 +4318,10 @@ fn patch_header(ui: &mut Document, bar: NodeId, id: u64, head: &Head<'_>) -> Nod
 				if let Some(f) = dot {
 					<span class="tn-dirty" class:saving={f.saving} role="img"
 						aria-label={if f.saving { tr!("stage.stage.saving") } else { tr!("stage.stage.edited") }}
-						title={if f.saving { tr!("stage.stage.saving_progress") } else { tr!("stage.stage.unsaved_changes") }}/>
+						title={if f.saving { tr!("stage.stage.saving_progress") } else { tr!(
+							"stage.stage.unsaved_changes",
+							shortcut = super::keymap::shown_label(&super::keymap::Action::Run(Command::Save))
+						).into() }}/>
 				}
 			</span>
 			<span ref={&mut cwd} class="tn-cwd" title={head.path}/>

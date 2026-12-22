@@ -393,7 +393,10 @@ impl RetainedComponent for NotebookPane {
 					</span>
 					<span class="nb-dot" class:on={props.dirty} role="img"
 						aria-label={tr!("blocks.notebook.unsaved_changes")}
-						title={tr!("blocks.notebook.unsaved_changes_s")}/>
+						title={tr!(
+							"blocks.notebook.unsaved_changes_s",
+							shortcut = keymap::shown_label(&keymap::Action::Notebook(NotebookChord::Save))
+						)}/>
 					<span class="nb-sp"/>
 					<span class="nb-acts" on:pointerdown={|_doc, ev| ev.stop()}>
 						<button class="icon-btn nb-hb"
@@ -1003,6 +1006,11 @@ fn chord_title(chord: NotebookChord) -> String {
 	} else {
 		format!("{label}  {keys}")
 	}
+}
+
+/// The key text about saving names.
+fn save_label() -> String {
+	keymap::action_label(&keymap::Action::Notebook(NotebookChord::Save), "cmd+s")
 }
 
 /// The keycaps a menu row shows for `chord`.

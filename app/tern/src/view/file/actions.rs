@@ -88,7 +88,12 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 				&mut app.ui,
 				stencil_kit::ToastLevel::Info,
 				&stencil_i18n::tr!("files_carly.file_actions.a_note_has_no_file"),
-				&stencil_i18n::tr!("files_carly.file_actions.save_as_to_make_it_one_s"),
+				&stencil_i18n::tr!(
+					"files_carly.file_actions.save_as_to_make_it_one_s",
+					shortcut = crate::view::keymap::shown_label(&crate::view::keymap::Action::Run(
+						Command::SaveAs
+					))
+				),
 			);
 		},
 		FileAction::Reveal if local => app.system.reveal_path(&file.path),

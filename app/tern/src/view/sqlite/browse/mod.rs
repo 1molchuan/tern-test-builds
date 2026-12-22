@@ -1130,7 +1130,12 @@ impl GridModel for Cells<'_> {
 			header = header.italic().title(tr!(
 				"sqlite.browse.references_value_column_hold_and_click_to",
 				value = stencil_i18n::Arg::display(&(table.name)),
-				column = stencil_i18n::Arg::display(&(column))
+				column = stencil_i18n::Arg::display(&(column)),
+				keys = keymap::modifier_label(stencil_ui::Modifiers {
+					primary: true,
+					shift: true,
+					..Default::default()
+				})
 			));
 		}
 		header

@@ -1918,17 +1918,21 @@ fn modifier_caps_on(keyboard: Keyboard, mods: Modifiers) -> Vec<Cow<'static, str
 	caps
 }
 
-/// The key prose names for command `command`: `usual` (a chord spelled as
-/// keybinds are, `cmd+t`) when the keymap in effect runs the command by it,
-/// else the first key it shows ([`shown_label`]), else "no key".
+/// The key prose names for command `command` ([`action_label`]).
 pub fn command_label(command: Command, usual: &str) -> String {
+	action_label(&Action::Run(command), usual)
+}
+
+/// The key prose names for `action`: `usual` (a chord spelled as keybinds
+/// are, `cmd+t`) when the keymap in effect runs the action by it, else the
+/// first key it shows ([`shown_label`]), else "no key".
+pub fn action_label(action: &Action, usual: &str) -> String {
 	let keymap = current();
-	let action = Action::Run(command);
 	let usual: Option<Shortcut> = usual.parse().ok();
 	let keys = keymap
-		.keys(&action)
+		.keys(action)
 		.find(|keys| usual.as_ref().is_some_and(|u| *keys == [u.clone()]))
-		.or_else(|| keymap.keys(&action).next());
+		.or_else(|| keymap.keys(action).next());
 	keys.map_or_else(|| String::from("no key"), |keys| label(&caps(keys)))
 }
 

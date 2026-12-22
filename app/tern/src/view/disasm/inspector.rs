@@ -14,8 +14,18 @@ use stencil_disasm::{EaInfo, XrefEntry, XrefTreeNode};
 use stencil_ui::{Document, NodeId, RetainedComponent, Tag, ui};
 use tern_icons::Icon;
 
-use super::{ActiveModal, DisasmView, InspectorState};
-use crate::session::disasm::DisasmBlock;
+use super::{ActiveModal, DisasmView, InspectorState, chord_label, chord_title};
+use crate::{session::disasm::DisasmBlock, view::keymap::DisasmChord};
+
+/// What the stack section says before its frame loads.
+fn load_frame_hint() -> String {
+	let keys = chord_label(DisasmChord::StackFrame);
+	if keys.is_empty() {
+		String::from("Load frame to inspect stack variables.")
+	} else {
+		format!("Load frame ({keys}) to inspect stack variables.")
+	}
+}
 
 /// Maximum incoming/outgoing cross-references shown inline before linking to
 /// the full `X` picker.
@@ -309,7 +319,7 @@ impl RetainedComponent for InspectorPane {
 							<button class="da-insp-link" title="Open Cross-References (X)"
 								on:click={InspAct::OpenXrefs(p.addr.ea, false)}>{"Xrefs"}</button>
 							if let Some(fea) = p.addr.func_ea {
-								<button class="da-insp-link" title="Edit function bounds and attributes (Alt+P)"
+								<button class="da-insp-link" title={chord_title("Edit function bounds and attributes", DisasmChord::EditFunction)}
 									on:click={InspAct::EditFunction(fea)}>{stencil_i18n::tr!("disasm.edit")}</button>
 							}
 						</div>
@@ -321,7 +331,7 @@ impl RetainedComponent for InspectorPane {
 							<div class="da-insp-head-acts">
 								<button class="da-insp-link" title="Edit anterior comment lines above EA (I)"
 									on:click={InspAct::OpenNamedComment(p.comments.ea, "anterior")}>{"+ Anterior"}</button>
-								<button class="da-insp-link" title="Edit posterior comment lines below EA (Shift+I)"
+								<button class="da-insp-link" title={chord_title("Edit posterior comment lines below EA", DisasmChord::PosteriorComment)}
 									on:click={InspAct::OpenNamedComment(p.comments.ea, "posterior")}>{"+ Posterior"}</button>
 							</div>
 						</div>
@@ -373,7 +383,7 @@ impl RetainedComponent for InspectorPane {
 								if let Some(ref post) = p.comments.post {
 									<div class="da-insp-item">
 										<span class="da-insp-sub">{"Posterior"}</span>
-										<div class="da-insp-cmt da-sel" title="Double-click to edit posterior comment (Shift+I)"
+										<div class="da-insp-cmt da-sel" title={chord_title("Double-click to edit posterior comment", DisasmChord::PosteriorComment)}
 											on:dblclick={InspAct::OpenNamedComment(p.comments.ea, "posterior")}>{post.clone()}</div>
 									</div>
 								}
@@ -385,14 +395,14 @@ impl RetainedComponent for InspectorPane {
 						<section class="da-insp-sec">
 							<div class="da-insp-head">
 								<span>{"Stack Frame"}</span>
-								<button class="da-insp-link" title="Load or refresh function stack frame (Ctrl+K)"
+								<button class="da-insp-link" title={chord_title("Load or refresh function stack frame", DisasmChord::StackFrame)}
 									on:click={InspAct::LoadStackFrame(sf.target_fea)}>
 									{if sf.has_loaded { "Refresh" } else { "Load" }}
 								</button>
 							</div>
 							<div class="da-insp-stack">
 								if !sf.has_loaded {
-									<div class="da-insp-muted">{"Load frame (Ctrl+K) to inspect stack variables."}</div>
+									<div class="da-insp-muted">{load_frame_hint()}</div>
 								} else {
 									if let Some(ref sum) = sf.summary {
 										<div class="da-insp-meta">{sum.clone()}</div>
@@ -570,7 +580,7 @@ impl RetainedComponent for InspectorPane {
 							<span>{"Xrefs Tree"}</span>
 							<div class="da-insp-seg" role="group" aria-label="Xrefs tree direction">
 								<button class="da-insp-seg-btn" class:on={!p.xref_tree_from}
-									title="Load recursive incoming Xrefs To tree (Shift+X)"
+									title={chord_title("Load recursive incoming Xrefs To tree", DisasmChord::XrefsTree)}
 									on:click={InspAct::LoadXrefTree(p.ea, "to")}>{stencil_i18n::tr!("disasm.to")}</button>
 								<button class="da-insp-seg-btn" class:on={p.xref_tree_from}
 									title="Load recursive outgoing Xrefs From tree"

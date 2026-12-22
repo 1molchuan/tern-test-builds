@@ -622,9 +622,9 @@ impl RetainedComponent for ProfilerPane {
 						</div>
 						<div class="fl-ffacts">{foot.map_or("", |f| f.facts.as_str())}</div>
 					</div>
-					<button class="btn sm quiet" title={tr!("widgets.profiler.zoom_into_it")}
+					<button class="btn sm quiet" title={tr!("widgets.profiler.zoom_into_it", shortcut = stencil_kit::named_chord(&["enter"]))}
 						on:click={ProfilerAction::ZoomSelected}>
-						{tr!("widgets.profiler.zoom")}<Kbds keys={&["⏎"]}/>
+						{tr!("widgets.profiler.zoom")}<Kbds named_keys={&["enter"]}/>
 					</button>
 					<button class="btn sm quiet" title={copy_title}
 						on:click={ProfilerAction::Copy}>
@@ -700,9 +700,9 @@ impl RetainedComponent for ProfilerPane {
 									<div class="fl-card-s">{dial.sub.as_str()}</div>
 									<div class="fl-card-acts">
 										if dial.here {
-											<button class="btn sm" title={tr!("widgets.profiler.stop_and_show_the_profile")}
+											<button class="btn sm" title={tr!("widgets.profiler.stop_and_show_the_profile", shortcut = stencil_kit::named_chord(&["enter"]))}
 												on:click={ProfilerAction::Stop}>
-												{tr!("widgets.profiler.stop")}<Kbds keys={&["⏎"]}/>
+												{tr!("widgets.profiler.stop")}<Kbds named_keys={&["enter"]}/>
 											</button>
 											<button class="btn sm quiet" title={tr!("widgets.profiler.cancel_and_close_the_block_esc")}
 												on:click={ProfilerAction::Cancel}>

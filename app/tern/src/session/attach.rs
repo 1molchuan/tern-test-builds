@@ -3353,11 +3353,14 @@ impl Session {
 			(
 				stencil_i18n::tr!("cli.session_attach.lost_the_session_daemon").into_owned(),
 				// A browser tab has no programs of its own to restart.
-				String::from(if cfg!(wasm) {
-					"Reconnecting…"
+				if cfg!(wasm) {
+					String::from("Reconnecting…")
 				} else {
-					"Reconnecting… · press ↵ in a pane to restart it here"
-				}),
+					format!(
+						"Reconnecting… · press {} in a pane to restart it here",
+						crate::view::keymap::chord_label("enter")
+					)
+				},
 			)
 		} else {
 			(

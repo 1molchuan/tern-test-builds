@@ -763,7 +763,12 @@ pub fn terminal(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		model,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.pinch_zoom"),
-		&stencil_i18n::tr!("prefs.pages.pinch_zoom_hint"),
+		&stencil_i18n::tr!(
+			"prefs.pages.pinch_zoom_hint",
+			up = key(Command::FontUp, "cmd+="),
+			down = key(Command::FontDown, "cmd+-"),
+			reset = key(Command::FontReset, "cmd+0")
+		),
 		|s| s.pinch_zoom,
 		|s, v| s.pinch_zoom = v,
 	);

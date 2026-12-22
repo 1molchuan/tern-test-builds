@@ -1489,7 +1489,10 @@ fn build(cx: &mut Cx<'_>, el: NodeId, id: &str) -> Dom {
 	ui.append_text(tape_label, &tr!("tray.tape"));
 	let float = div(ui, el, "sf-tray-float", Tag::Div);
 	let hint = div(ui, float, "sf-tray-hint", Tag::Div);
-	ui.append_text(hint, &tr!("tray.open_esc_back"));
+	ui.append_text(hint, &tr!(
+		"tray.open_esc_back",
+		shortcut = stencil_kit::named_chord(&["enter"])
+	));
 
 	let key = id.to_owned();
 	// Presses act without taking the keyboard from where it is: the

@@ -895,7 +895,14 @@ fn render_lists(
 											doc.emit(ev.current, SegRowAction::MoveSide(ev.current));
 										}}><i:{if side == Side::Left { Icon::ArrowRight } else { Icon::ArrowLeft }}/></button>
 									<button class="x" tabindex="-1" aria-label={stencil_i18n::tr!("prefs.segments.remove_title", title = title.as_ref())}
-										title={format!("{}  ⌫", stencil_i18n::tr!("prefs.segments.remove_title", title = title.as_ref()))}
+										title={format!(
+											"{}  {}",
+											stencil_i18n::tr!(
+												"prefs.segments.remove_title",
+												title = title.as_ref()
+											),
+											crate::view::keymap::chord_label("backspace")
+										)}
 										on:click={|doc: &mut Document, ev: &mut Event| {
 											ev.stop();
 											doc.emit(ev.current, SegRowAction::Drop(ev.current));

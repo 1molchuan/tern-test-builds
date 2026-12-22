@@ -481,7 +481,7 @@ fn profiles(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
 					<span class="t">{profile.name.clone()}</span>
 					<span class="s">{format!("{} <{}>", profile.identity.name, profile.identity.email)}</span>
 				</span>
-				<span class="icon-btn del" title={stencil_i18n::tr!("prefs.git.delete_profile")} aria-hidden="true"
+				<span class="icon-btn del" title={stencil_i18n::tr!("prefs.git.delete_profile", shortcut = crate::view::keymap::chord_label("backspace"))} aria-hidden="true"
 					on:click={move |doc: &mut Document, ev: &mut Event| {
 						ev.stop();
 						delete_profile(doc, prefs, &del);

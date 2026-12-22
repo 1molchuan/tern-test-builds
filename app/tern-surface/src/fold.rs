@@ -656,7 +656,11 @@ impl More {
 	fn build(cx: &mut Cx<'_>, key: &str) -> Self {
 		let ui = &mut *cx.ui;
 		let el = deco(ui, "sf-work-more");
-		ui.set_attr(el, "title", tr!("fold.show_the_work"));
+		ui.set_attr(
+			el,
+			"title",
+			tr!("fold.show_the_work", shortcut = stencil_kit::named_chord(&["enter"])),
+		);
 		let icons = [(); Self::ICONS].map(|()| {
 			let ic = el_in(ui, el, Tag::Span, "sf-work-more-ic");
 			ui.set_attr(ic, "aria-hidden", "true");
@@ -2472,15 +2476,16 @@ fn apply(ui: &mut UiDocument, st: &mut State, key: &str, model: bool) {
 			dom.more.draw(ui, &head.steps, plan, head.projection.held);
 		}
 		if dom.painted_all != Some(all) {
+			let enter = stencil_kit::named_chord(&["enter"]);
 			ui.toggle_class(dom.el, "open", all);
 			ui.set_attr(dom.label, "aria-expanded", expanded(all));
 			ui.set_attr(
 				dom.el,
 				"title",
 				if all {
-					tr!("fold.fold_the_work")
+					tr!("fold.fold_the_work", shortcut = enter)
 				} else {
-					tr!("fold.show_the_work")
+					tr!("fold.show_the_work", shortcut = enter)
 				},
 			);
 			dom.painted_all = Some(all);

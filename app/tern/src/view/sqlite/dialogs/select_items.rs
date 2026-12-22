@@ -155,10 +155,10 @@ impl RetainedComponent for ItemsPane {
 						</div>
 					</div>
 					<div class="mid">
-						<button class="icon-btn" title={tr!("sqlite.dialogs_select_items.add")}
+						<button class="icon-btn" title={tr!("sqlite.dialogs_select_items.add", shortcut = stencil_kit::named_chord(&["enter"]))}
 							aria-label={tr!("sqlite.dialogs_select_items.add_2")}
 							on:click={ItemsAct::Shift(0)}><i:chev-r/></button>
-						<button class="icon-btn" title={tr!("sqlite.dialogs_select_items.remove")}
+						<button class="icon-btn" title={tr!("sqlite.dialogs_select_items.remove", shortcut = stencil_kit::named_chord(&["enter"]))}
 							aria-label={tr!("sqlite.dialogs_select_items.remove_2")}
 							on:click={ItemsAct::Shift(1)}><i:back/></button>
 					</div>
@@ -186,10 +186,10 @@ impl RetainedComponent for ItemsPane {
 						</div>
 					</div>
 					<div class="side">
-						<button class="icon-btn" title={tr!("sqlite.dialogs_select_items.move_up")}
+						<button class="icon-btn" title={tr!("sqlite.dialogs_select_items.move_up", shortcut = stencil_kit::named_chord(&["alt", "up"]))}
 							aria-label={tr!("sqlite.dialogs_select_items.move_up_2")}
 							on:click={ItemsAct::Reorder(true)}><i:chev-up/></button>
-						<button class="icon-btn" title={tr!("sqlite.dialogs_select_items.move_down")}
+						<button class="icon-btn" title={tr!("sqlite.dialogs_select_items.move_down", shortcut = stencil_kit::named_chord(&["alt", "down"]))}
 							aria-label={tr!("sqlite.dialogs_select_items.move_down_2")}
 							on:click={ItemsAct::Reorder(false)}><i:chev/></button>
 					</div>

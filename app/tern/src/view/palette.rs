@@ -916,7 +916,7 @@ pub fn mount(app: &mut Tern) {
 			let mut labels = Vec::with_capacity(Scope::TABS.len());
 			for &scope in Scope::TABS {
 				let label = scope.localized_label();
-				let title = format!("{label}  ⇥");
+				let title = format!("{label}  {}", super::keymap::chord_label("tab"));
 				let tab = ui.create(Tag::Button);
 				ui.append(scopes, tab);
 				ui!(patch ui, tab =>
@@ -1061,7 +1061,7 @@ pub(super) fn locale_changed(app: &mut Tern) {
 		if app.ui.contains(tab) {
 			let label = s.localized_label();
 			app.ui.set_text(words, &label);
-			app.ui.set_attr(tab, "title", format!("{label}  ⇥"));
+			app.ui.set_attr(tab, "title", format!("{label}  {}", super::keymap::chord_label("tab")));
 		}
 	}
 	set_hint(app, scope);

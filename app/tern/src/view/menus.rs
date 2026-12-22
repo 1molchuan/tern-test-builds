@@ -462,14 +462,6 @@ pub(super) fn chord_fragment(caps: Vec<Cow<'static, str>>) -> MenuChild {
 	})
 }
 
-/// A chord `written` as one label (a view's own `⇧⌘C`, `⇧Tab`, `esc`, or
-/// [`super::keymap::label`]'s `⌃⇧T`, `Ctrl+Shift+T`, `⌃B %`) as keycaps
-/// ([`chord`]), split as the kit splits a menu row's written shortcut
-/// ([`stencil_kit::written_caps`]).
-pub(super) fn glyphs(written: &str) -> MenuChild {
-	chord(&stencil_kit::written_caps(written))
-}
-
 /// A view's own fixed chord `spelled` as keybinds spell it (`cmd+shift+.`)
 /// as the keycaps ([`chord`]) of the keyboard in effect; the spelling itself
 /// where it does not parse ([`super::keymap::chord_label`]).

@@ -43,6 +43,7 @@ use crate::{
 	view::{
 		Tern,
 		file::{self, DocHandle, SaveState},
+		keymap,
 		pathask::{self, PathAsk, PathKind},
 	},
 };
@@ -1606,7 +1607,12 @@ impl RetainedComponent for TabChip {
 				}
 				if chip.close {
 					<button class="sq-x-close" aria-label={tr!("sqlite.execute_tabs.close_sql_tab")}
-						title={tr!("sqlite.execute_tabs.close_sql_tab_w")}
+						title={tr!(
+							"sqlite.execute_tabs.close_sql_tab_w",
+							shortcut = keymap::shown_label(&keymap::Action::Sqlite(keymap::SqliteChord::Execute(
+								super::Chord::CloseTab
+							)))
+						)}
 						on:pointerdown={|_, ev| ev.stop()}
 						on:click={move |doc, ev| {
 							ev.stop();
