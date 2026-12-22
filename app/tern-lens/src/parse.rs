@@ -43,7 +43,7 @@ pub fn columns(lines: &[&str]) -> Option<Columns> {
 		line.fill(&mut blank);
 	}
 	let mut groups: Vec<(usize, usize)> = Vec::new();
-	for (start, end) in header.words(false) {
+	for (start, end) in header.words(Quoting::Literal) {
 		if let Some(last) = groups.last_mut() {
 			let single = start - last.1 == 1;
 			let joined = if rows.is_empty() {
@@ -92,16 +92,22 @@ pub fn columns(lines: &[&str]) -> Option<Columns> {
 /// at that column too.
 #[must_use]
 pub fn packed(lines: &[&str]) -> Vec<String> {
-	packed_columns(lines, false)
+	packed_columns(lines, Quoting::Literal)
 }
 
-pub(crate) fn packed_columns(lines: &[&str], git_paths: bool) -> Vec<String> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Quoting {
+	Literal,
+	Git,
+}
+
+pub(crate) fn packed_columns(lines: &[&str], quoting: Quoting) -> Vec<String> {
 	let laid: Vec<Laid> = lines
 		.iter()
 		.filter(|l| !l.trim().is_empty())
 		.map(|l| Laid::new(l.trim()))
 		.collect();
-	let words: Vec<Vec<(usize, usize)>> = laid.iter().map(|l| l.words(git_paths)).collect();
+	let words: Vec<Vec<(usize, usize)>> = laid.iter().map(|l| l.words(quoting)).collect();
 	let Some(first) = words.first() else {
 		return Vec::new();
 	};
@@ -174,7 +180,7 @@ impl Laid {
 	}
 
 	/// Display-column extents of the runs of non-blank characters.
-	fn words(&self, git_paths: bool) -> Vec<(usize, usize)> {
+	fn words(&self, quoting: Quoting) -> Vec<(usize, usize)> {
 		let mut out: Vec<(usize, usize)> = Vec::new();
 		let mut open = false;
 		let mut quoted_until = 0;
@@ -185,7 +191,9 @@ impl Laid {
 			} else if open && let Some(last) = out.last_mut() {
 				last.1 = col + w;
 			} else {
-				if git_paths && let Some(end) = stencil_diff::patch::quoted_end(tail.as_bytes()) {
+				if quoting == Quoting::Git
+					&& let Some(end) = stencil_diff::patch::quoted_end(tail.as_bytes())
+				{
 					quoted_until = byte + end + 1;
 				}
 				out.push((col, col + w));

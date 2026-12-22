@@ -392,17 +392,30 @@ fn status_short(lines: &[OutputLine]) -> Option<Status> {
 					s.sections[CONFLICTS].push(entry(c, rest));
 					continue;
 				}
-				let staged = change(x).map(|c| entry(c, rest));
-				if let Some(c) = change(y) {
-					let unstaged = match &staged {
-						Some(e) => {
-							Entry { change: c, path: e.path.clone(), from: None, note: None }
-						},
-						None => entry(c, rest),
-					};
-					s.sections[UNSTAGED].push(unstaged);
+				match (change(x), change(y)) {
+					(Some(staged), Some(unstaged)) => {
+						let (path, from) = if xy.contains(['R', 'C']) {
+							renamed(rest, " -> ")
+						} else {
+							(unquote(rest), None)
+						};
+						let row = |change, code, path| Entry {
+							change,
+							path,
+							note: None,
+							from: if matches!(code, "R" | "C") {
+								from.clone()
+							} else {
+								None
+							},
+						};
+						s.sections[STAGED].push(row(staged, x, path.clone()));
+						s.sections[UNSTAGED].push(row(unstaged, y, path));
+					},
+					(Some(c), None) => s.sections[STAGED].push(entry(c, rest)),
+					(None, Some(c)) => s.sections[UNSTAGED].push(entry(c, rest)),
+					(None, None) => {},
 				}
-				s.sections[STAGED].extend(staged);
 			},
 		}
 	}
@@ -485,7 +498,7 @@ fn status_columns(args: &[String]) -> bool {
 			_ => continue,
 		};
 		enabled = true;
-		for mode in modes.split(',') {
+		for mode in modes.split([',', ' ']) {
 			match mode {
 				"never" => enabled = false,
 				"always" | "auto" => enabled = true,
@@ -595,12 +608,10 @@ fn list_paths(s: &mut Status, area: Option<usize>, rows: &mut Vec<&str>, columns
 	};
 	let Some(first) = rows.first() else { return };
 	let may_pack = columns && first.contains(char::is_whitespace);
-	if let Some(paths) = may_pack.then(|| parse::packed_columns(rows, true))
+	if let Some(paths) = may_pack.then(|| parse::packed_columns(rows, parse::Quoting::Git))
 		&& (paths.is_sorted_by(|x, y| x < y) || rows.iter().any(quoted_column))
-		&& let entries = paths.iter().map(|p| entry(change, p)).collect::<Vec<_>>()
-		&& entries.is_sorted_by(|x, y| x.path < y.path)
 	{
-		s.sections[a].extend(entries);
+		s.sections[a].extend(paths.iter().map(|p| entry(change, p)));
 	} else {
 		s.sections[a].extend(rows.iter().map(|p| entry(change, p)));
 	}
@@ -1813,6 +1824,19 @@ mod tests {
 	}
 
 	#[test]
+	fn short_status_attaches_worktree_rename_to_the_unstaged_row() {
+		let v = view(lens("git status -s"), "DR old.txt -> new.txt\n", 0).unwrap();
+		let staged = section_of(&v, "staged");
+		let unstaged = section_of(&v, "unstaged");
+		assert_eq!(labels(staged), ["new.txt"]);
+		assert_eq!(labels(unstaged), ["old.txt → new.txt"]);
+		assert_eq!(find(staged, "item")[0]["p"]["label"][1]["href"], "file:///tmp/new.txt");
+		let label = &find(unstaged, "item")[0]["p"]["label"];
+		assert_eq!(label[1]["href"], "file:///tmp/old.txt");
+		assert_eq!(label[3]["href"], "file:///tmp/new.txt");
+	}
+
+	#[test]
 	fn short_status_links_quoted_paths_and_only_splits_real_renames() {
 		let out = r#"RM "ol\"d -> name.txt" -> "caf\303\251.txt"
 ?? "a -> b.txt"
@@ -1845,6 +1869,17 @@ mod tests {
 	}
 
 	#[test]
+	fn columned_status_keeps_repository_order_from_a_subdirectory() {
+		let out = "Untracked files:\n\t\"\\303\\251.txt\" ../z.txt\n";
+		let v = view(lens("git status --column=always"), out, 0).unwrap();
+		let untracked = section_of(&v, "untracked");
+		assert_eq!(labels(untracked), ["é.txt", "../z.txt"]);
+		let items = find(untracked, "item");
+		assert_eq!(items[0]["p"]["label"][1]["href"], "file:///tmp/%C3%A9.txt");
+		assert_eq!(items[1]["p"]["label"][1]["href"], "file:///tmp/../z.txt");
+	}
+
+	#[test]
 	fn long_status_keeps_single_paths_beside_quoted_rows() {
 		let out = "Untracked files:\n\tannual-report final.txt\n\t\"caf\\303\\251\"\n";
 		let v = view(lens("git status"), out, 0).unwrap();
@@ -1859,6 +1894,7 @@ mod tests {
 			("--no-column", single),
 			("--column=plain", single),
 			("--column=never,dense", single),
+			(r#"--column="never dense""#, single),
 			("--column=always,plain", single),
 			("--no-column --column=always", packed),
 			("--column=plain,column", packed),
