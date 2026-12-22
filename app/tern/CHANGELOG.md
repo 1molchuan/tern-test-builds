@@ -123,6 +123,35 @@ versions (`src/changelog.rs`).
 - Language servers stay on for 60 seconds after their last file closes (Settings › Files & Editor › Language Servers (LSP) › Idle timeout)
 - Copy stays in reach as you scroll long code blocks, and right-clicking Markdown highlights the block it will copy
 - Find and Replace All are much faster in large SQLite tables
+- Tern uses less memory, especially in idle windows, long lists and text-heavy views, and lays out text and lists faster
+- Language servers stay running for 60 seconds after the last file or plugin query closes, so you can reopen or query without a restart (Settings › Files & Editor › Language Servers (LSP) › Idle timeout)
+- Copy stays in reach as you scroll through long code blocks, and right-clicking Markdown highlights the block Copy will put on the clipboard
+
+### Fixed
+
+- Edit predictions in file editors now appear after you pause typing instead of only when triggered manually
+- On touch screens, tapping Latest right after flicking up through a chat or terminal kept scrolling up instead of going back to the newest output
+- PLY models with 16-bit vertex colors, such as LAS scans converted with PDAL, showed their colors blown out, mostly to white
+- Undoing many large pastes in the editor no longer keeps all their text in memory past the undo history's limit
+- A program Tern resumes in a zsh tab after a restart, such as omp, no longer fails for lack of a terminal when powerlevel10k's instant prompt is on
+- Command lenses for `jj log`, `jj status` and `jj diff --git` no longer fall back to raw output when `jj` pages through `less` (its default) or `delta` (needs `jj` 0.41 or later)
+- Tern no longer crashes, and keeps crashing on every launch, when a GitHub block shows a description or comment with an issue reference such as `#12` following Chinese, Japanese or other non-Latin text
+- Word documents could drop ruby-annotated CJK text, and Word, ODT, and EPUB documents could show literal asterisks around bold and italic CJK punctuation
+- Esc now cancels a drag or closes the widget editor without sending the key to the agent or terminal behind it
+- Tern no longer reopens an empty first window beside your other windows at launch after its last block closed
+- Thai and Lao words with SARA AM (ำ, ຳ) in terminal output no longer clip the vowel or swallow the spaces after it
+- Long file names in a pull request’s Files changed tab now shorten instead of covering the review controls in narrow GitHub blocks
+- Tern no longer crashes when a pull request's Conversation tab shows two mentions from the same second, or its Checks tab lists a workflow's job more than once
+- Parked pane cards no longer overlap the widget bar at the bottom of the window
+- The auto-hidden sidebar no longer covers the bottom widget bar or opens when you point at its left edge
+- A split pane's drag grip no longer flickers between the bar and the dotted handle under a resting pointer, or takes clicks meant for the terminal's first line
+- Return did nothing in the close confirmation of a browser block or a block playing video or audio, and Esc could switch to another tab
+- A usage widget disappeared from the widget bar when omp answered without usage for its provider, as when its auth broker was out of reach; it now keeps the last reading, dimmed, for up to a day
+- The OpenCode Go usage widget now shows the OpenCode logo in the widget bar and its card
+- Reconnecting to an image-heavy workspace could repeatedly disconnect on a slow link before the transcript images finished loading
+- Clicking a quoted file path with spaces in terminal output could open only part of the path or fail to open the file
+- Editor hover tooltips could appear behind a floating file card, hiding the documentation
+- PDFs using non-embedded CJK fonts or legacy CJK encodings could show blank text or misaligned Latin letter spacing
 
 #### omp & agent chats
 
