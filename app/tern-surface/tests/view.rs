@@ -16493,6 +16493,62 @@ fn empty_replies_of_requests_that_only_called_tools_keep_the_work_run_whole() {
 	assert_eq!(work_lines(&pane).len(), 4, "empty replies add no step, the thought is its own");
 }
 
+#[test]
+fn a_prompts_hover_buttons_never_take_clicks_on_the_work_head_below() {
+	let tool = |id: &str| json!({"id": id, "k": "tool", "p": {"role": "omp.tool.bash", "title": "Bash", "status": "done"}});
+	let prompt = json!({"id": "p", "k": "card", "p": {"role": "omp.user"}, "c": [
+		{"id": "p.tools", "k": "row", "p": {"role": "omp.user.tools", "align": "center"}, "c": [
+			{"id": "p.copy", "k": "icon", "p": {"name": "copy", "role": "omp.user.tool",
+				"actions": {"click": "copy-message"}}},
+			{"id": "p.edit", "k": "icon", "p": {"name": "pencil", "role": "omp.user.tool",
+				"actions": {"click": "edit-message"}}},
+		]},
+		{"id": "p.md", "k": "md", "p": {"text": "Build it"}},
+	]});
+	let empty = json!({"id": "r0", "k": "col", "p": {"role": "omp.assistant"}, "c": []});
+	for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
+		let gap = |nodes: &[Value]| {
+			let mut pane = Pane::new();
+			pane.chat = chat;
+			pane.work = true;
+			pane.main(nodes);
+			pane.pass(1000.0);
+			let head = with_class(&pane, "sf-work-head")[0];
+			let card = pane.el("p").expect("drawn");
+			let ui = &mut pane.app.ui;
+			let gap = ui.rect(head).raw().y - ui.rect(card).raw().max().y;
+			(pane, head, card, gap)
+		};
+		let (.., plain) = gap(&[prompt.clone(), tool("t0"), tool("t1")]);
+		let (mut pane, head, card, after_empty) =
+			gap(&[prompt.clone(), empty.clone(), tool("t0"), tool("t1")]);
+		assert!(
+			(after_empty - plain).abs() < 0.5,
+			"{chat:?}: an empty reply moves the head from {plain} to {after_empty} under the prompt"
+		);
+
+		let over = pane.app.ui.rect(card).raw().center();
+		pane.move_to(over);
+		pane.pass(1000.0);
+		let edit = pane.el("p.edit").expect("drawn");
+		let ui = &mut pane.app.ui;
+		let x = ui.rect(edit).raw().center().x;
+		let top = ui.rect(head).raw().y;
+		let hit = ui.hit_test(x, top - 2.0).expect("a hit in the gap");
+		assert_eq!(
+			ui.closest(hit, "[data-role='omp.user.tool']"),
+			Some(edit),
+			"{chat:?}: Edit takes clicks in the gap"
+		);
+		let hit = ui.hit_test(x, top + 1.0).expect("a hit on the head");
+		assert_eq!(
+			ui.closest(hit, ".sf-work-head"),
+			Some(head),
+			"{chat:?}: the head takes clicks from its top edge"
+		);
+	}
+}
+
 /// A request interrupted before it answered (a model switch mid-turn, which
 /// omp continues after) leaves a reply holding at most thoughts and the
 /// turn's usage footer: the work on both sides is one run.

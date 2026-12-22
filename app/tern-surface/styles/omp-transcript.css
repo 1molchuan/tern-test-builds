@@ -165,15 +165,20 @@
 		--sf-work-gap: var(--sf-reply-gap, 0px);
 	}
 	/* Commentary leads straight into its work, whether the head follows the reply or starts
-	   inside it. A finished turn with a hover footer keeps its clearance. */
+	   inside it. A finished turn with a hover footer keeps its clearance, and so does the block
+	   above a reply that shows nothing: without a box, it adds no gap to take back. */
 	:scope
-		> .sf-col[data-role^='omp.assistant']:not(:has(> [data-role='omp.turn.usage']))
+		> .sf-col[data-role^='omp.assistant']:not(.sf-void, :has(> [data-role='omp.turn.usage']))
 		+ .sf-work-head,
 	:scope > [data-role^='omp.assistant'] > .sf-md + .sf-work-head,
 	:scope > * > .sf-deco + .sf-work:not(.sf-folded) {
 		margin-top: calc(0px - var(--sf-work-gap));
 	}
 	:scope .sf-work-head {
+		/* over the hover footer of the block above (z-index 1, earlier in the tree), whose buttons'
+		   hit boxes reach past the gap: a click on the head is never theirs */
+		position: relative;
+		z-index: 1;
 		display: flex;
 		align-items: center;
 		gap: 4px;
