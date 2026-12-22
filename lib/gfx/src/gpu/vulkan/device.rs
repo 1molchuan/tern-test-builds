@@ -2022,6 +2022,7 @@ impl Device {
 			// Drivers compile pipelines on the calling thread, and do so
 			// thread-safely.
 			parallel_pipelines: true,
+			parallel_recording: adapter.parallel_recording,
 		};
 		let limits = Limits {
 			buffer_align:      limits

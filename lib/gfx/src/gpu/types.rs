@@ -922,6 +922,9 @@ pub struct Caps {
 	pub timestamps:         bool,
 	/// Pipelines build faster in parallel than one after another.
 	pub parallel_pipelines: bool,
+	/// Recorders filled on several threads can go into one submission. False
+	/// where the driver faults on them; canvases then record on the caller.
+	pub parallel_recording: bool,
 }
 
 impl Caps {
