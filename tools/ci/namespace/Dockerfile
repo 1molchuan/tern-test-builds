@@ -10,7 +10,9 @@
 #
 # Wait for both profiles' custom images to be ready before releasing. A
 # successful registry push precedes optimization and runner availability.
-# The profiles take no build context, so nothing is COPYed in.
+# The profiles take no build context, so nothing is COPYed in. Both have 32 GB
+# of swap (`--swap_memory 32768`): compiling `tern` on a cold cache runs out of
+# the large profile's 16 GB.
 ARG NAMESPACE_BASE_IMAGE_REF=""
 FROM ${NAMESPACE_BASE_IMAGE_REF} AS base
 
