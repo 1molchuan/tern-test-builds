@@ -32,8 +32,27 @@ const TIDY_MAX: usize = 32;
 
 /// Shells: a pane running one of these (or nothing) shows the prompt.
 const SHELLS: &[&str] = &[
-	"zsh", "bash", "fish", "sh", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "pwsh", "xonsh",
-	"elvish", "oil", "osh", "ysh", "yash", "ion", "murex",
+	"zsh",
+	"bash",
+	"fish",
+	"sh",
+	"dash",
+	"ksh",
+	"mksh",
+	"tcsh",
+	"csh",
+	"nu",
+	"pwsh",
+	"powershell",
+	"cmd",
+	"xonsh",
+	"elvish",
+	"oil",
+	"osh",
+	"ysh",
+	"yash",
+	"ion",
+	"murex",
 ];
 
 /// The program a pane runs: a cataloged application or its family.
@@ -236,7 +255,12 @@ impl Program {
 		}
 		for arg in cmd.iter().skip(1).take(6) {
 			let lower = arg.to_lowercase();
-			if lower.starts_with("__omp") || lower.contains("/omp/") {
+			if lower.starts_with("__omp")
+				|| lower.contains("/omp/")
+				|| lower.contains("\\omp\\")
+				|| lower.contains("/.omp/")
+				|| lower.contains("\\.omp\\")
+			{
 				return Self::Omp;
 			}
 			if lower.starts_with('-') {
@@ -411,6 +435,7 @@ impl Program {
 	/// The program called `name` (lowercase, no directories); process
 	/// blocks name their rows' programs with it.
 	pub fn named(name: &str) -> Self {
+		let name = strip_exe(name);
 		match name {
 			n if SHELLS.contains(&n.trim_start_matches('-')) => Self::Shell,
 			"nvim" | "vim" | "vi" | "gvim" | "neovim" | "lvim" | "vimdiff" | "nvimdiff" => Self::Vim,
@@ -664,6 +689,18 @@ fn base(word: &str) -> &str {
 	word.rsplit(['/', '\\']).next().unwrap_or(word)
 }
 
+/// `name` (lowercase, no directories) without a Windows executable suffix.
+fn strip_exe(name: &str) -> &str {
+	for suffix in [".exe", ".cmd", ".bat"] {
+		if let Some(stem) = name.strip_suffix(suffix)
+			&& !stem.is_empty()
+		{
+			return stem;
+		}
+	}
+	name
+}
+
 /// `line` without a shell title's `user@host:` prefix.
 fn strip_login(line: &str) -> &str {
 	match line.split_once(':') {
@@ -722,7 +759,7 @@ fn tidy_text(text: &str, cwd: &Path) -> String {
 	if words.len() == 1 && is_path(first) {
 		return last_component(first);
 	}
-	let program = first.rsplit('/').next().unwrap_or(first);
+	let program = base(first);
 	if Program::named(&program.to_lowercase()) == Program::Shell {
 		return dir_name(cwd);
 	}
@@ -854,6 +891,42 @@ mod tests {
 		assert_eq!(tidy_text("✳ Claude Code", cwd), "Claude Code");
 		assert_eq!(tidy_text("zsh", cwd), "work");
 		assert_eq!(tidy_text("btop", cwd), "btop");
+		assert_eq!(tidy_text(r"C:\Windows\System32\pwsh.exe", cwd), "work");
 		assert_eq!(ellipsize(&"x".repeat(40)).chars().count(), TIDY_MAX);
+	}
+
+	#[test]
+	fn windows_executables_and_paths_resolve_to_their_programs() {
+		let argv = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+		let of = |name: &str, words: &[&str]| Program::of_process(name, &argv(words));
+
+		assert_eq!(of("uv.exe", &["uv.exe"]), Program::Python);
+		assert_eq!(Program::Python.icon(), Icon::TilePython);
+		assert_eq!(of("uvx.exe", &["uvx.exe", "ruff"]), Program::Python);
+		assert_eq!(of("pwsh.exe", &["pwsh.exe"]), Program::Shell);
+		assert_eq!(Program::Shell.icon(), Icon::TileShell);
+		assert_eq!(of("powershell.exe", &["powershell.exe"]), Program::Shell);
+		assert_eq!(of("cmd.exe", &["cmd.exe", "/k"]), Program::Shell);
+		assert_eq!(of("node.exe", &["node.exe", "index.js"]), Program::Node);
+		assert_eq!(of("cargo.exe", &["cargo.exe", "test"]), Program::Cargo);
+		assert_eq!(of("git.exe", &["git.exe", "status"]), Program::Git);
+		assert_eq!(of("antigravity.exe", &["antigravity.exe"]), Program::Antigravity);
+		assert_eq!(of("python3.13.exe", &["python3.13.exe", "-m", "venv"]), Program::Python);
+		assert_eq!(of("omp.exe", &["omp.exe"]), Program::Omp);
+		assert_eq!(of("CLAUDE.EXE", &["CLAUDE.EXE"]), Program::Claude);
+
+		assert_eq!(
+			of("node.exe", &["node.exe", r"C:\Users\u\AppData\Roaming\npm\claude.cmd"]),
+			Program::Claude
+		);
+		assert_eq!(of("bun.exe", &["bun.exe", r"C:\Users\u\omp\cli.ts"]), Program::Omp);
+		assert_eq!(of("bun.exe", &["bun.exe", r"C:\Users\u\.omp\agent\cli.ts"]), Program::Omp);
+		assert_eq!(Program::of_line(r#""C:\Program Files\nodejs\node.exe" app.js"#), Program::Node);
+		assert_eq!(Program::of_line(r"C:\Tools\nodejs\node.exe app.js"), Program::Node);
+		assert!(Program::launches_chat(r"C:\Users\u\.bun\bin\omp.exe --no-session"));
+
+		assert_eq!(Program::named(".exe"), Program::Other);
+		assert_eq!(Program::named(".cmd"), Program::Other);
+		assert_eq!(Program::named("foo.exe.bak"), Program::Other);
 	}
 }
