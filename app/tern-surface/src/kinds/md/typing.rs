@@ -17,7 +17,7 @@
 
 use std::ops::Range;
 
-use stencil_markdown::Math;
+use stencil_markdown::{Math, backtick_runs};
 use stencil_term::surface::{Derived, EpochId};
 
 /// Time between steps (ms).
@@ -399,34 +399,12 @@ struct Code {
 impl Code {
 	/// The code of `text`.
 	fn of(text: &str) -> Self {
-		let b = text.as_bytes();
-		let run = |at: usize| b[at..].iter().take_while(|&&c| c == b'`').count();
 		let mut spans = Vec::new();
-		let mut at = 0;
-		while let Some(found) = text[at..].find('`') {
-			let start = at + found;
-			let len = run(start);
-			at = start + len;
-			if len == 1 && escaped(b, start) {
-				continue;
+		for run in backtick_runs(text) {
+			if run.body.is_none() {
+				return Self { spans, open: run.span.start };
 			}
-			let mut from = at;
-			let close = loop {
-				let Some(found) = text[from..].find('`') else {
-					break None;
-				};
-				let close = from + found;
-				let n = run(close);
-				if n == len {
-					break Some(close + n);
-				}
-				from = close + n;
-			};
-			let Some(end) = close else {
-				return Self { spans, open: start };
-			};
-			spans.push(start..end);
-			at = end;
+			spans.push(run.span);
 		}
 		Self { spans, open: text.len() }
 	}

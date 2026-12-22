@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Code spans in commit messages show as inline code chips in the Git block's commit list, commit details and commit peek
+
 ## 1.0.2
 
 ### Breaking Changes
