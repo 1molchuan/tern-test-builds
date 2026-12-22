@@ -1239,6 +1239,70 @@ fn a_malformed_resume_at_startup_falls_back_to_a_new_session() {
 	assert_eq!(chat.wire(3)[2]["params"]["sessionId"], "fresh");
 }
 
+/// Starts reopening an `OpenCode` session from a different pane directory.
+fn restore_open_code(folder: &str, capabilities: Value) -> (Chat, PathBuf, PathBuf) {
+	let mut chat = Chat::with(json!({
+		"protocolVersion": 1,
+		"agentInfo": {"name": "OpenCode", "version": "2.6.6"},
+		"agentCapabilities": capabilities,
+	}));
+	let saved = chat.app.launch.cwd.clone();
+	let pane = saved.join(folder);
+	chat.app.session.id = None;
+	chat.app.launch.cwd.clone_from(&pane);
+	chat.app.launch.start = crate::Start::Resume("saved".into());
+	chat.app.open_start();
+	(chat, saved, pane)
+}
+
+/// The structured refusal `OpenCode` returns with its session's directory.
+fn cwd_mismatch(cwd: &Path, directory: &Path) -> RpcError {
+	RpcError {
+		code:    RpcError::INVALID_PARAMS,
+		message: format!("Invalid params: session saved does not belong to cwd: {}", cwd.display()),
+		data:    Some(json!({"sessionId": "saved", "cwd": cwd, "directory": directory})),
+	}
+}
+
+#[test]
+fn opencode_startup_reopens_the_saved_session_in_its_own_directory() {
+	for (method, load, folder) in
+		[("session/load", true, "Документы"), ("session/resume", false, "node_modules")]
+	{
+		let (mut chat, saved, pane) = restore_open_code(
+			folder,
+			json!({"loadSession": load, "sessionCapabilities": {"resume": {}}}),
+		);
+		let reopening = |p: &Pending| matches!(p, Pending::Load(_) | Pending::Resume(_));
+		chat.reply(reopening, Err(cwd_mismatch(&pane, &saved)));
+		let sent = chat.wire(2);
+		assert_eq!(sent[0]["method"], method);
+		assert_eq!(sent[0]["params"]["cwd"], json!(pane));
+		assert_eq!(sent[1]["method"], method);
+		assert_eq!(sent[1]["params"]["sessionId"], "saved");
+		assert_eq!(sent[1]["params"]["cwd"], json!(saved));
+		assert_eq!(chat.app.launch.cwd, pane);
+		chat.reply(reopening, Ok(json!({})));
+		assert_eq!(chat.app.launch.cwd, saved);
+		chat.submit("continue", Delivery::Interrupt);
+		assert_eq!(chat.wire(3)[2]["params"]["sessionId"], "saved");
+	}
+}
+
+#[test]
+fn opencode_startup_does_not_follow_a_second_directory_refusal() {
+	let (mut chat, saved, pane) = restore_open_code("elsewhere", json!({"loadSession": true}));
+	let load = |p: &Pending| matches!(p, Pending::Load(_));
+	chat.reply(load, Err(cwd_mismatch(&pane, &saved)));
+	chat.reply(load, Err(cwd_mismatch(&saved, &pane)));
+	let sent = chat.wire(3);
+	assert_eq!(sent[2]["method"], "session/new");
+	assert_eq!(sent[2]["params"]["cwd"], json!(pane));
+	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "fresh"})));
+	chat.submit("continue", Delivery::Interrupt);
+	assert_eq!(chat.wire(4)[3]["params"]["sessionId"], "fresh");
+}
+
 #[test]
 fn a_superseded_load_cannot_steal_the_next_prompt_or_undo_a_newer_replay() {
 	for cancelled in [false, true] {

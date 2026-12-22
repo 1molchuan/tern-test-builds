@@ -322,7 +322,9 @@ impl App {
 				self.open_auth_for(&err, need);
 			},
 			Pending::Load(id) | Pending::Resume(id) => {
-				self.reopen_failed(&id, |app| app.session_error(err));
+				if !self.retry_reopen_in_session_folder(&id, &err) {
+					self.reopen_failed(&id, |app| app.session_error(err));
+				}
 			},
 			Pending::New(..) | Pending::Fork => {
 				self.session_error(err);
