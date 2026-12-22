@@ -223,7 +223,7 @@ use stencil_ui::{
 use self::{
 	compose::Composition,
 	keys::{Press, page_scrollback, press, send_key, term_mods},
-	look::cell_text,
+	look::{cell_text, in_word},
 	paint::{Face, Frame, Row, Source},
 	pointer::{pointerdown, pointermove, pointerup},
 	segments::{Layout, Pos, Span},
@@ -884,6 +884,9 @@ struct Caret {
 	at:    Option<(u16, u16)>,
 	/// The character under it (drawn inverted inside the block).
 	ch:    String,
+	/// The row of the cells that draws a word whose letters join there
+	/// ([`look::in_word`]).
+	word:  Option<usize>,
 	/// Columns it covers (2 over a wide character).
 	cols:  u16,
 	/// The cursor's shape: the program's, else the host's.
@@ -904,13 +907,16 @@ struct Caret {
 #[derive(Default)]
 struct Cells {
 	/// The rows.
-	frame: Frame,
+	frame:   Frame,
 	/// Their text window's caret and generation.
-	text:  a11y::Text,
+	text:    a11y::Text,
+	/// How far (px) their box moved onto whole device pixels when last painted.
+	snapped: Vec2,
 }
 
 impl Painted for Cells {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		self.snapped = cx.content.raw().origin() - cx.origin;
 		paint::paint_retained(&mut self.frame, cx);
 	}
 
@@ -1014,10 +1020,9 @@ pub struct Grid {
 struct Cursor {
 	/// The cursor's element (`.tv-cursor`).
 	el:            NodeId,
-	/// The powerline separator or branch drawing glyph under a covering
-	/// cursor, which its element paints as the cells do rather than as its
-	/// text ([`paint::CursorSprite`]).
-	sprite:        Option<paint::Sprite>,
+	/// What the element of a covering cursor paints as the cells do rather
+	/// than as its text.
+	covered:       paint::Covered,
 	/// The covering cursor's font size (px) while the character under it
 	/// draws wider than its cell, shrunk as the cells shrink it
 	/// ([`paint::cell_fit`]); `None` keeps the grid's.
@@ -1809,7 +1814,7 @@ impl Grid {
 		doc.set_painted(rows, Cells::default());
 		doc.set_painted(fx, Effects::default());
 		doc.set_painted(fx_top, Effects::default());
-		doc.set_painted(cursor, paint::CursorSprite(None));
+		doc.set_painted(cursor, paint::Covered::default());
 		doc.observe_size(root, resized);
 		let glyphs = policy(doc, root).prompt_glyphs;
 		let mut grid = Self {

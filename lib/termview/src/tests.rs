@@ -1728,3 +1728,214 @@ fn conpty_multi_row_block_spans_scrollback_and_keeps_tail_visible() {
 		})
 		.expect("mounted");
 }
+
+/// Two dark rows of 13 px text, drawn as a program prints on the second.
+struct Strip {
+	doc:   Document,
+	grid:  Grid,
+	inbox: stencil_term::Inbox,
+	term:  Terminal,
+	gfx:   (gfx::Gpu, gfx::Renderer),
+}
+
+impl Strip {
+	const CELL: Metrics = Metrics { font: 13, w: 7.8, h: 20.0, advance: 7.8 };
+	const COLS: u16 = 12;
+	/// The blank (px) around the rows.
+	const PAD: f32 = 10.0;
+
+	/// On a display of `scale` device pixels per px; `None` without a GPU to
+	/// draw on.
+	fn new(scale: f32) -> Option<Self> {
+		let gpu = gfx::Gpu::new().ok()?;
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		<stencil_kit::Kit as stencil_ui::Plugin>::register();
+		let mut doc = Document::new();
+		doc.add_compiled(&SHEET);
+		let pad = Self::PAD;
+		let w = f32::from(Self::COLS) * Self::CELL.w + 2.0 * pad;
+		let h = 2.0 * Self::CELL.h + 2.0 * pad;
+		doc.set_viewport(w, h, scale);
+		let body = doc.body();
+		let mut grid = Grid::mount(&mut doc, body);
+		let style = format!(
+			"color-scheme:dark;position:absolute;inset:0;--tv-px:{pad}px;--tv-py:{pad}px;width:{w}px;\
+			 height:{h}px"
+		);
+		doc.set_style(grid.root(), &style);
+		grid.adopt_cell(&mut doc, Cell(Self::CELL));
+		doc.update(0.0);
+		grid.focus(&mut doc);
+		let inbox = stencil_term::Inbox::new();
+		let term = Terminal::remote(stencil_term::Screen::new(Self::COLS, 2), Silent, &inbox);
+		let renderer = gfx::Renderer::new(&gpu);
+		Some(Self { doc, grid, inbox, term, gfx: (gpu, renderer) })
+	}
+
+	/// The program prints `output`.
+	fn feed(&mut self, output: &str) {
+		self.inbox.push(output.as_bytes());
+		self.term.pump();
+	}
+
+	/// The program starts over with `text` alone, the cursor hidden; the
+	/// columns it takes.
+	fn print(&mut self, text: &str) -> u16 {
+		self.feed(&format!("\x1bc\n{text}"));
+		let cols = self.term.screen().cursor().expect("a cursor").1;
+		assert!(cols > 1, "{text:?} takes several cells");
+		self.feed("\x1b[?25l");
+		cols
+	}
+
+	/// An input method composes `text` at the cursor.
+	fn compose(&mut self, text: &str) {
+		let preedit = stencil_ui::InputEvent::Preedit { text: text.to_owned(), cursor: None };
+		self.doc.handle_input(preedit);
+	}
+
+	/// The find's current match is what the second row shows in `cols`, none
+	/// of it when that is empty.
+	fn find(&mut self, cols: std::ops::Range<u16>) {
+		let screen = self.term.screen_mut();
+		screen.set_marker(None);
+		let runs = screen.runs(1);
+		let text: String = cols.clone().map(|col| cell_text(&runs, col).0).collect();
+		let marker = (!cols.is_empty()).then(|| stencil_term::Marker::text(&text, 1));
+		screen.set_marker(marker.and_then(Result::ok));
+		let hit = (!cols.is_empty()).then_some((1, cols.start, cols.end - cols.start));
+		self.grid.set_hit(&mut self.doc, &mut self.term, hit);
+	}
+
+	/// Where the second row shows ink (light) and where paper (dark), by
+	/// device pixel; `None` between the two. In the cells `inverse` it is the
+	/// other way round, and `None` along their edges.
+	fn shapes(&mut self, inverse: std::ops::Range<u16>) -> Vec<Option<bool>> {
+		self.grid.draw(&mut self.doc, &mut self.term);
+		self.doc.update(0.0);
+		self.grid.tick(&mut self.doc, Some(&mut self.term), true);
+		self.doc.update(0.0);
+		let (gpu, renderer) = &mut self.gfx;
+		let scene = self.doc.scene(gpu, renderer).clone();
+		let scale = self.doc.scale;
+		let edge = |col: u16| (Self::PAD + f32::from(col) * Self::CELL.w) * scale;
+		let (start, end) = (edge(inverse.start), edge(inverse.end));
+		let below = |rows: f32| ((Self::PAD + rows * Self::CELL.h) * scale) as u32;
+		let (left, right) = (edge(0) as u32, edge(Self::COLS) as u32);
+		let (top, bottom) = (below(1.0), below(2.0));
+		let fonts = &mut self.doc.fonts;
+		let black = stencil_ui::color::Rgba::BLACK;
+		let image = renderer.render_to_image(gpu, &scene, fonts, right, bottom, scale, black);
+		let mut out = Vec::new();
+		// At its top and bottom are the corners of what lies over the cells.
+		for y in top + 4..bottom - 4 {
+			for x in left..right {
+				let shade = image.pixel(x, y).0[1];
+				let at = x as f32 + 0.5;
+				let clear = (at - start).abs() > 1.0 && (at - end).abs() > 1.0;
+				let ink = (clear && !(80..160).contains(&shade)).then_some(shade >= 160);
+				out.push(ink.map(|ink| ink != (start..end).contains(&at)));
+			}
+		}
+		out
+	}
+}
+
+/// Whether ink of one is paper of the other anywhere.
+fn differ(a: &[Option<bool>], b: &[Option<bool>]) -> bool {
+	a.iter()
+		.zip(b)
+		.any(|(a, b)| a.is_some_and(|a| b.is_some_and(|b| a != b)))
+}
+
+const WORDS: [&str; 6] = ["नमस्ते", "ಕನ್ನಡ", "বাংলা", "தமிழ்", "తెలుగు", "മലയാളം"];
+
+#[test]
+fn a_word_whose_letters_join_draws_alike_however_it_is_split() {
+	let Some(mut strip) = Strip::new(2.0) else {
+		return;
+	};
+	for word in WORDS {
+		let cols = strip.print(word);
+		let plain = strip.shapes(0..0);
+		assert!(plain.contains(&Some(true)), "{word}: drawn");
+		// Every letter in a color of its own, barely apart.
+		strip.print(word);
+		strip.feed("\r");
+		for (blue, c) in (200..).zip(word.chars()) {
+			strip.feed(&format!("\x1b[38;2;230;230;{blue}m{c}"));
+		}
+		assert!(!differ(&plain, &strip.shapes(0..0)), "{word}: colored");
+		// A selection dragged across it.
+		for to in 0..cols {
+			strip.print(word);
+			strip.term.screen_mut().select((1, 0), (1, to));
+			assert!(!differ(&plain, &strip.shapes(0..0)), "{word}: selected to {to}");
+		}
+	}
+}
+
+#[test]
+fn letters_a_program_gives_two_columns_each_stay_apart() {
+	let Some(mut strip) = Strip::new(2.0) else {
+		return;
+	};
+	strip.print("क म");
+	let apart = strip.shapes(0..0);
+	strip.print("\x1b]66;w=2;क\x07\x1b]66;w=2;म\x07");
+	assert!(!differ(&apart, &strip.shapes(0..0)));
+}
+
+#[test]
+fn a_covering_cursor_shows_the_ink_of_the_word_under_it() {
+	// The row starts on a whole device pixel at one scale, on half of one at
+	// the other.
+	for scale in [2.0, 1.25] {
+		let Some(mut strip) = Strip::new(scale) else {
+			return;
+		};
+		for word in WORDS {
+			let cols = strip.print(word);
+			let plain = strip.shapes(0..0);
+			// On each of its cells and on the blank after it.
+			for col in 0..=cols {
+				let at = col + 1;
+				let own = format!("\x1b[{at}G\x1b[?25h");
+				let extra = format!("\x1b[>1;2:2:{at} q");
+				for cursor in [own, extra] {
+					strip.print(word);
+					strip.feed(&cursor);
+					let shapes = strip.shapes(col..at);
+					assert!(!differ(&plain, &shapes), "{word} at {scale}: {cursor:?}");
+				}
+			}
+			// On the blank after it as an input method composes it.
+			strip.feed("\x1bc\n\x1b[?25l");
+			strip.compose(word);
+			let plain = strip.shapes(0..0);
+			strip.feed("\x1b[?25h");
+			let shapes = strip.shapes(cols..cols + 1);
+			assert!(!differ(&plain, &shapes), "{word} at {scale}: composed");
+			strip.compose("");
+		}
+	}
+}
+
+#[test]
+fn the_current_match_darkens_a_word_on_its_plate_only() {
+	let Some(mut strip) = Strip::new(2.0) else {
+		return;
+	};
+	for word in WORDS {
+		let cols = strip.print(word);
+		let plain = strip.shapes(0..0);
+		for from in 0..cols {
+			for to in from + 1..=cols {
+				strip.find(from..to);
+				let shapes = strip.shapes(from..to);
+				assert!(!differ(&plain, &shapes), "{word}: matched from {from} to {to}");
+			}
+		}
+		strip.find(0..0);
+	}
+}

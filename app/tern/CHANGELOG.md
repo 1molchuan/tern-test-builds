@@ -59,6 +59,8 @@ versions (`src/changelog.rs`).
 
 - Scrolling a pane is much smoother on phones and tablets with slower graphics, above all with anti-aliasing off
 - Images that programs such as ratatui apps draw over a colored background no longer come out blank
+- Hindi, Bengali, Tamil, Telugu, Kannada and Malayalam words in terminal output no longer show letters of different sizes with gaps and overlaps
+- Khmer and Burmese vowels in terminal output no longer land on the next letter
 
 ## 1.0.2
 
