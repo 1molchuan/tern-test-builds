@@ -1394,6 +1394,9 @@ impl<'s, 'a> Scanner<'s, 'a> {
 	/// boundary (start, whitespace, `*`, `_`, `~`, `(`), trimmed of trailing
 	/// punctuation and quotes, unbalanced `)` and an entity-like `&name;`.
 	/// Inside link text it ends before `]`, so the enclosing link still closes.
+	///
+	/// Unlike GFM, it also ends before an unbalanced `)` that non-ASCII text
+	/// follows: Korean attaches particles to it (`PR(https://x/1)은`).
 	fn bare_url(&mut self, pos: usize) -> Option<usize> {
 		let b = &self.s.as_bytes()[pos..];
 		let www = starts_with_ci(b, "www.");
@@ -1417,6 +1420,19 @@ impl<'s, 'a> Scanner<'s, 'a> {
 		let mut end = rest
 			.find(|c: char| c.is_whitespace() || c == '<' || (in_brackets && c == ']'))
 			.unwrap_or(rest.len());
+		let mut depth = 0usize;
+		let candidate = &rest.as_bytes()[..end];
+		for (i, &c) in candidate.iter().enumerate() {
+			match c {
+				b'(' => depth += 1,
+				b')' if depth > 0 => depth -= 1,
+				b')' if candidate.get(i + 1).is_some_and(|n| !n.is_ascii()) => {
+					end = i;
+					break;
+				},
+				_ => {},
+			}
+		}
 		let opens = xutf::UnitSet::new(b"(").count::<xutf::Utf8>(&rest.as_bytes()[..end]);
 		let mut closes = xutf::UnitSet::new(b")").count::<xutf::Utf8>(&rest.as_bytes()[..end]);
 		while end > scheme {

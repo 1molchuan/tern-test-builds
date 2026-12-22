@@ -258,6 +258,10 @@ versions (`src/changelog.rs`).
 - Word documents could drop Chinese and Japanese text with reading aids, and Word, ODT and EPUB files could show stray asterisks
 - PLY 3D models with 16-bit colors looked washed out
 - Disassembly with Binary Ninja could not open binaries or show operands as enumerations
+- Word documents could drop Chinese and Japanese text with reading aids (ruby), and Word, ODT and EPUB files could show stray asterisks
+- 3D models in PLY files with 16-bit colors looked washed out
+- The Binary Ninja disassembly backend could not open binaries or show operands as enumerations
+- Links in parentheses in chats and Markdown could take the closing `)` and Korean or other non-Latin text right after it, as in `PR(https://x.dev/1)은`
 
 #### omp & agent chats
 
