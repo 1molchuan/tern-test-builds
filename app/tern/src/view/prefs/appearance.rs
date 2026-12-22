@@ -622,9 +622,10 @@ fn window_style(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		model,
 		sec,
 		&stencil_i18n::tr!("prefs.appearance.layout"),
-		&format!(
-			"How much chrome frames the terminals ({} cycles them).",
-			keymap::command_label(Command::NextLayout, "ctrl+cmd+l")
+		&tr!(
+			"prefs.appearance.layout_hint",
+			shortcut =
+				stencil_i18n::Arg::display(&(keymap::command_label(Command::NextLayout, "ctrl+cmd+l"))),
 		),
 		&layouts,
 		|s| s.layout,
@@ -718,9 +719,11 @@ fn window_tabs(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		model,
 		sec,
 		&stencil_i18n::tr!("prefs.appearance.tabs"),
-		&format!(
-			"Along the top, or down the side with every session's tabs ({}).",
-			keymap::command_label(Command::ToggleTabOrientation, "cmd+shift+s")
+		&tr!(
+			"prefs.appearance.tabs_hint",
+			shortcut = stencil_i18n::Arg::display(
+				&(keymap::command_label(Command::ToggleTabOrientation, "cmd+shift+s"))
+			),
 		),
 		&[
 			(TabOrientation::Horizontal, &stencil_i18n::tr!("prefs.appearance.top")),
@@ -735,10 +738,9 @@ fn window_tabs(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		model,
 		sec,
 		&stencil_i18n::tr!("prefs.appearance.hide_side_tabs"),
-		&format!(
-			"Side tabs tuck into a strip at the window's edge and slide out while the pointer rests \
-			 there ({} hides or shows them).",
-			keymap::command_label(Command::Sidebar, "cmd+b")
+		&tr!(
+			"prefs.appearance.hide_side_tabs_hint",
+			shortcut = stencil_i18n::Arg::display(&(keymap::command_label(Command::Sidebar, "cmd+b"))),
 		),
 		|s| s.tabs_autohide,
 		|s, v| s.tabs_autohide = v,
@@ -2451,11 +2453,14 @@ fn peek(doc: &mut Document, prefs: kit::Prefs, index: usize) {
 	let copied = name.clone();
 	Menu::default()
 		.class("ph-ap-menu")
-		.label(format!("Peek at {name}"))
+		.label(tr!("prefs.appearance.peek_at_theme", name = stencil_i18n::Arg::display(&(name)),))
 		.item(
-			MenuItem::new(format!("Use {name}"))
-				.lead(Icon::Check)
-				.on_click(move |doc: &mut Document| keep(doc, prefs, Some(index), Haptic::Success)),
+			MenuItem::new(tr!(
+				"prefs.appearance.use_theme",
+				name = stencil_i18n::Arg::display(&(name)),
+			))
+			.lead(Icon::Check)
+			.on_click(move |doc: &mut Document| keep(doc, prefs, Some(index), Haptic::Success)),
 		)
 		.item(
 			MenuItem::new(stencil_i18n::tr!("prefs.appearance.copy_name"))

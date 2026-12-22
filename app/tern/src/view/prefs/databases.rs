@@ -12,6 +12,7 @@
 use std::rc::Rc;
 
 use stencil_db::sqlite::ident::Quotes;
+use stencil_i18n::tr;
 use stencil_kit::{
 	FontKind, FontPicker, MenuItem, SubmitPolicy, TextArea, TextAreaAction,
 	prefs::{
@@ -967,8 +968,8 @@ fn extensions(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel)
 			doc,
 			row,
 			Icon::X,
-			"Remove",
-			"Remove",
+			&tr!("prefs.databases.remove_extension"),
+			&tr!("prefs.databases.remove_extension"),
 			move |doc: &mut Document| {
 				let removed = super::with_model(doc, prefs, |m| {
 					let paths = &mut m.settings.sqlite.extensions;
@@ -1150,7 +1151,7 @@ fn phone_colors(
 	let crow = doc.create(Tag::Div);
 	doc.append(sec, crow);
 	ui!(patch doc, crow =>
-		<div class="pf-db-crow" data-q={format!("{group} {about}").to_lowercase()}>
+		<div class="pf-db-crow" data-q={stencil_i18n::search_key(&format!("{group} {about}"))}>
 			<button class="pf-db-chead tp-press" aria-expanded="false"
 				on:click={|doc: &mut Document, ev: &mut Event| {
 					let open = doc.attr(ev.current, "aria-expanded").and_then(|v| v.text())

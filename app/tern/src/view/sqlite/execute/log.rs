@@ -73,9 +73,9 @@ pub struct LogView {
 	waker:    stencil_thread::Wake,
 	/// Whose entries show.
 	source:   Source,
-	/// Last projection: log revision, source and whether the phone list is
-	/// visible.
-	shown:    Option<(u64, Source, bool)>,
+	/// Last projection: log revision, source, whether the phone list is
+	/// visible and the localization revision.
+	shown:    Option<(u64, Source, bool, u64)>,
 	/// Entries in the document.
 	rows:     usize,
 	/// The log's counter at the last poll.
@@ -116,7 +116,7 @@ fn patch_log(
 ) -> NodeId {
 	let count = match entries.len() {
 		0 => tr!("sqlite.execute_log.no_entries").into_owned(),
-		1 => String::from("1 entry"),
+		1 => tr!("sqlite.execute_log.one_entry").into_owned(),
 		n => tr!("sqlite.execute_log.n_entries", n = stencil_i18n::Arg::display(&n)),
 	};
 	let mut rows = entries
@@ -142,9 +142,10 @@ fn patch_log(
 	let mut head = NodeId::default();
 	let mut modes = NodeId::default();
 	let mut host = NodeId::default();
+	let page_title = tr!("sqlite.database.sql_log");
 	ui!(patch doc, root =>
 		<div class="sq-log" class:empty={entries.is_empty()}>
-			<PageHead title="SQL log" sub={count.as_str()}/>
+			<PageHead title={page_title.as_ref()} sub={count.as_str()}/>
 			<div ref={&mut head} class="sq-log-head" aria-label={tr!("sqlite.execute_log.sql_log")}>
 				<span class="sq-log-t">{tr!("sqlite.execute_log.sql_log")}</span>
 				<Segmented ref={&mut modes} props={seg}
@@ -290,7 +291,13 @@ pub fn mount_log(
 				app.render();
 			},
 			LogAct::PhoneOpen(sql) => {
-				super::tabs::open_sql(app, id, "Log", sql.to_string(), false);
+				super::tabs::open_sql(
+					app,
+					id,
+					&tr!("sqlite.execute_log.log_tab"),
+					sql.to_string(),
+					false,
+				);
 				crate::view::sqlite::phone_query::open_sql(app, id);
 			},
 			LogAct::PhoneContext { sql, x, y } => {
@@ -301,7 +308,13 @@ pub fn mount_log(
 						move |doc: &mut UiDocument| {
 							let sql = a.to_string();
 							crate::view::defer(doc, move |app| {
-								super::tabs::open_sql(app, id, "Log", sql, true);
+								super::tabs::open_sql(
+									app,
+									id,
+									&tr!("sqlite.execute_log.log_tab"),
+									sql,
+									true,
+								);
 								crate::view::sqlite::phone_query::open_sql(app, id);
 							});
 						},
@@ -321,7 +334,13 @@ pub fn mount_log(
 						move |doc: &mut UiDocument| {
 							let sql = c.to_string();
 							crate::view::defer(doc, move |app| {
-								super::tabs::open_sql(app, id, "Log", sql, false);
+								super::tabs::open_sql(
+									app,
+									id,
+									&tr!("sqlite.execute_log.log_tab"),
+									sql,
+									false,
+								);
 								crate::view::sqlite::phone_query::open_sql(app, id);
 							});
 						},
@@ -414,12 +433,12 @@ pub fn sync_log(
 		return;
 	};
 	let phone = crate::view::sqlite::phone_query::on(ui);
-	let key = (db.log().seq(), log.source, phone);
+	let key = (db.log().seq(), log.source, phone, stencil_i18n::revision());
 	if log.shown == Some(key) {
 		return;
 	}
 	let _span = tracing::trace_span!("sql_log_sync", source = source_code(log.source)).entered();
-	let restart = log.shown.is_none_or(|(_, source, _)| source != log.source);
+	let restart = log.shown.is_none_or(|(_, source, ..)| source != log.source);
 	let entries = db.log().entries(log.source);
 	patch_log(ui, log.root, log.source, &entries, phone);
 	let grew = {

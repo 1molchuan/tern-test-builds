@@ -26,6 +26,7 @@
 //! Styles: `styles/widgets.css`.
 
 mod cards;
+mod clock_text;
 mod draw;
 mod edit;
 mod face;
@@ -518,7 +519,9 @@ fn draw_all(app: &mut Tern, editing: bool) {
 			patches.push((root, at, preview, face.filter(|_| patch), next, label));
 		}
 	}
-	let read = card.as_mut().is_some_and(|c| c.read(&cx));
+	let read = card
+		.as_mut()
+		.is_some_and(|c| c.read(&cx) || previous.is_none());
 	let pane = cx.pane;
 	let ui = &mut app.ui;
 	for (root, at, preview, face, next, name) in patches {

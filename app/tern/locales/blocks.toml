@@ -29397,7 +29397,7 @@ sk = "Ďalšie odložené panely: {left_out}"
 sr = "још одложених окана: {left_out}"
 sv = "{left_out} fler parkerade paneler"
 th = "พาเนลที่พักไว้อีก {left_out} พาเนล"
-tr = "{left_out} park edilmiş bölme daha"
+tr = "Kenara alınan {left_out} bölme daha"
 uk = "ще {left_out} серед відкладених панелей"
 ur = "{left_out} مزید پین الگ رکھے گئے ہیں"
 vi = "thêm {left_out} khung tạm ẩn"
@@ -29632,7 +29632,7 @@ sk = "žiadne odložené panely"
 sr = "нема одложених окана"
 sv = "inget är parkerat"
 th = "ไม่มีพาเนลที่พักไว้"
-tr = "park edilmiş bir şey yok"
+tr = "Kenara alınan bölme yok"
 uk = "нічого не відкладено"
 ur = "کوئی پین الگ نہیں رکھا گیا"
 vi = "không có gì đang tạm ẩn"
@@ -29722,7 +29722,7 @@ sk = "Odložiť"
 sr = "Одложи"
 sv = "Parkera"
 th = "พักพาเนล"
-tr = "Park et"
+tr = "Kenara al"
 uk = "Відкласти"
 ur = "عارضی طور پر الگ کریں"
 vi = "Tạm ẩn"
@@ -29857,7 +29857,7 @@ sk = "Odložené panely"
 sr = "Одложена окна"
 sv = "Parkerade paneler"
 th = "พาเนลที่พักไว้"
-tr = "Park edilmiş bölmeler"
+tr = "Kenara alınan bölmeler"
 uk = "Відкладені панелі"
 ur = "الگ رکھے گئے پینز"
 vi = "Khung đã tạm ẩn"
@@ -31708,3 +31708,31 @@ ur = "بلاک تیرتا ہوا نہیں ہے یا ہدف اس کے ٹیب کا
 vi = "khối không nổi, hoặc đích không phải là lá của thẻ chứa nó"
 zh-Hans = "块未悬浮，或目标不是其所在标签页的叶节点"
 zh-Hant = "區塊未懸浮，或目標不是其所在分頁的葉節點"
+
+[blocks.notebook.try_again]
+en = "Try again"
+tr = "Yeniden dene"
+
+[blocks.replica.share_terminal]
+en = "Share a terminal view…"
+tr = "Terminal görünümü paylaş…"
+
+[blocks.replica.share_web]
+en = "Share an open web page…"
+tr = "Açık web sayfası paylaş…"
+
+[blocks.replica.private_web_unavailable]
+en = "Private native web views are unavailable in this client."
+tr = "Bu istemci gizli web görünümlerini desteklemiyor."
+
+[blocks.replica.no_shareable_panes]
+en = "No shareable panes on this connection"
+tr = "Bu bağlantıda paylaşılabilecek bölme yok"
+
+[blocks.replica.stop_sharing]
+en = "Stop sharing"
+tr = "Paylaşımı durdur"
+
+[blocks.replica.share_with]
+en = "Share {target} with {owner}"
+tr = "{target} görünümünü {owner} ile paylaş"

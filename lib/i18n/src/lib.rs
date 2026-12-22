@@ -39,6 +39,27 @@ pub use state::{
 	system_separators, with_locale,
 };
 
+/// A case-insensitive key for filtering UI labels. Turkish searches also
+/// accept an ASCII i for both dotted and dotless I, so English shortcuts
+/// and aliases still match. Never use this for display or identity.
+pub fn search_key(text: &str) -> String {
+	if !text.contains(['ı', 'İ']) || !state::with_active(|locale, _| locale.language() == "tr") {
+		return text.to_lowercase();
+	}
+	text.replace(['ı', 'İ'], "i").to_lowercase()
+}
+
+/// The per-character form for finders that retain source indices for
+/// highlighting. Unicode lowercasing alone expands İ to i plus a dot.
+#[inline]
+pub fn search_lowercase(c: char) -> std::char::ToLowercase {
+	if matches!(c, 'ı' | 'İ') && state::with_active(|locale, _| locale.language() == "tr") {
+		'i'.to_lowercase()
+	} else {
+		c.to_lowercase()
+	}
+}
+
 /// Defines a static catalog and translation helpers in the invoking module.
 ///
 /// `files` lists locale files relative to the invoking crate's manifest

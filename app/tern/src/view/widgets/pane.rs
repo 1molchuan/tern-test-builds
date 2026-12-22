@@ -160,8 +160,8 @@ pub fn facts(app: &Tern, was: Option<&Facts>) -> Facts {
 		cwd:   Line::new(s.place.label.clone(), s.place.path.clone()),
 		git:   s.git,
 		run:   Run { line, tone, live: s.running.is_some() && s.busy, snap },
-		lines: Line::new(lines, "Scrollback"),
-		size:  Line::new(size, "Columns × rows"),
+		lines: Line::new(lines, tr!("widgets.cards_lines.scrollback")),
+		size:  Line::new(size, tr!("widgets.pane.columns_by_rows")),
 	}
 }
 
@@ -169,28 +169,31 @@ pub fn facts(app: &Tern, was: Option<&Facts>) -> Facts {
 /// pointer (or the frame), dimensions and zoom.
 fn image_facts(pane: u64, facts: &stencil_editor::ImageFacts) -> Facts {
 	let (text, title) = match (facts.readout(), facts.frame) {
-		(Some(readout), _) => (readout, "Pixel under the pointer  ⇧⌘C copies its color"),
+		(Some(readout), _) => (readout, tr!("widgets.pane.pixel_under_pointer")),
 		(None, Some((at, of))) => (
 			tr!(
 				"widgets.pane.frame",
 				at = stencil_i18n::Arg::display(&at),
 				of = stencil_i18n::Arg::display(&of),
 			),
-			"Frame",
+			tr!("widgets.pane.image_frame"),
 		),
-		(None, None) => (String::new(), ""),
+		(None, None) => (String::new(), std::borrow::Cow::Borrowed("")),
 	};
 	Facts {
 		pane,
 		cwd: Line::new(
 			format!("{} · {}", facts.kind(), stencil_editor::human_size(facts.bytes)),
-			"Format and file size",
+			tr!("widgets.pane.format_and_size"),
 		),
 		git: None,
 		// The readout follows the pointer: it never morphs.
 		run: Run { line: Line::new(text, title), tone: None, live: false, snap: true },
-		lines: Line::new(format!("{} × {}", facts.width, facts.height), "Dimensions"),
-		size: Line::new(format!("{:.0}%", facts.zoom), "Zoom"),
+		lines: Line::new(
+			format!("{} × {}", facts.width, facts.height),
+			tr!("widgets.pane.dimensions"),
+		),
+		size: Line::new(format!("{:.0}%", facts.zoom), tr!("widgets.screen.zoom")),
 	}
 }
 
@@ -198,20 +201,23 @@ fn image_facts(pane: u64, facts: &stencil_editor::ImageFacts) -> Facts {
 /// draws.
 fn model_facts(pane: u64, facts: &stencil_editor::ModelFacts) -> Facts {
 	let kind = if facts.format.is_empty() {
-		"3D model"
+		tr!("widgets.pane.model_3d")
 	} else {
-		facts.format
+		std::borrow::Cow::Borrowed(facts.format)
 	};
 	let (lines, size) = if facts.format.is_empty() {
 		(Line::default(), Line::default())
 	} else {
-		(Line::new(facts.vertex_count(), "Vertices"), Line::new(facts.primitives(), "Primitives"))
+		(
+			Line::new(facts.vertex_count(), tr!("widgets.pane.vertices")),
+			Line::new(facts.primitives(), tr!("widgets.pane.primitives")),
+		)
 	};
 	Facts {
 		pane,
 		cwd: Line::new(
 			format!("{kind} · {}", stencil_editor::human_size(facts.bytes)),
-			"Format and file size",
+			tr!("widgets.pane.format_and_size"),
 		),
 		git: None,
 		run: Run::default(),

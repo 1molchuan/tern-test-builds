@@ -234,7 +234,7 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 				"topic_notebooks" => stencil_i18n::tr!("prefs.keyboard.topic_notebooks"),
 				"topic_boards" => stencil_i18n::tr!("prefs.keyboard.topic_boards"),
 				"topic_canvases" => stencil_i18n::tr!("prefs.keyboard.topic_canvases"),
-				"topic_disassembler" => Cow::Borrowed("Disassembler"),
+				"topic_disassembler" => tr!("prefs.disasm.title"),
 				"topic_git" => stencil_i18n::tr!("prefs.keyboard.topic_git"),
 				_ => unreachable!("unknown shortcut topic"),
 			},
@@ -764,9 +764,9 @@ fn rows(settings: &Settings, plugins: &PluginCommands, plugin_keys: &PluginKeys)
 		topic: Topic::Builtin(topic),
 		order,
 		label: stencil_i18n::tr!("prefs.keyboard.show_tab_by_number").into_owned(),
-		hint: format!(
-			"Record modifiers with a digit; {} shows the tenth. · goto_tab:N",
-			keymap::shown_label(&Action::Tab(9))
+		hint: tr!(
+			"prefs.keyboard.bind_digit_hint",
+			tenth = stencil_i18n::Arg::display(&keymap::shown_label(&Action::Tab(9)))
 		),
 		target: Target::Tabs,
 		chords: tabs,
@@ -916,7 +916,7 @@ fn add(
 	}
 	let caps = keymap::label(&caps);
 	if binds.iter().all(|(k, a)| keymap.get(k).contains(a)) {
-		return Err(format!("{caps} already does this"));
+		return Err(tr!("prefs.keyboard.shortcut_already_bound", caps = caps.as_str()));
 	}
 	let prev = model.settings.keybinds.clone();
 	let mut taken: Vec<String> = Vec::new();
@@ -939,8 +939,8 @@ fn add(
 		toast_action(
 			doc,
 			ToastLevel::Info,
-			&format!("{caps} now runs {}", row.label),
-			&format!("Instead of {}", taken.join(", ")),
+			&tr!("prefs.keyboard.shortcut_now_runs", caps = caps.as_str(), label = row.label.as_str()),
+			&tr!("prefs.keyboard.replaces_shortcuts", shortcuts = taken.join(", ").as_str()),
 			&stencil_i18n::tr!("prefs.keyboard.undo"),
 			"",
 			move |doc: &mut Document| restore(doc, prefs, prev.clone()),
@@ -969,12 +969,12 @@ fn bindable(shortcut: &Shortcut, scoped: bool) -> Result<(), String> {
 			*pick(&mut mods) = true;
 			keymap::modifier_label(mods)
 		};
-		Err(format!(
-			"Add {}, {} or {}: programs need {}",
-			held(|m| &mut m.secondary),
-			held(|m| &mut m.alt),
-			held(|m| &mut m.primary),
-			keymap::label(&caps)
+		Err(tr!(
+			"prefs.keyboard.add_modifier",
+			ctrl = stencil_i18n::Arg::display(&held(|m| &mut m.secondary)),
+			alt = stencil_i18n::Arg::display(&held(|m| &mut m.alt)),
+			primary = stencil_i18n::Arg::display(&held(|m| &mut m.primary)),
+			key = stencil_i18n::Arg::display(&keymap::label(&caps))
 		))
 	}
 }
@@ -1166,7 +1166,7 @@ fn hint(action: &Action) -> String {
 		Action::Notebook(_) => tr!("prefs.keyboard.context_notebook"),
 		Action::Board(_) => tr!("prefs.keyboard.context_board"),
 		Action::Canvas(_) => tr!("prefs.keyboard.context_canvas"),
-		Action::Disasm(_) => Cow::Borrowed("In disassembler blocks."),
+		Action::Disasm(_) => tr!("prefs.keyboard.in_disassembler"),
 		Action::Plugin(_) => tr!("prefs.keyboard.context_plugin"),
 		Action::Run(Command::KeepQuick) => tr!("prefs.keyboard.context_quick"),
 		Action::Run(

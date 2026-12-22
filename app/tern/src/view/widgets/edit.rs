@@ -325,7 +325,13 @@ fn catalog(app: &Tern, decls: &[crate::plugins::WidgetDecl]) -> Vec<Entry> {
 			name:   p.name.clone(),
 			about:  tr!(
 				"widgets.edit.limits",
-				value = stencil_i18n::Arg::display(&(windows.join(" and "))),
+				value = stencil_i18n::Arg::display(
+					&(stencil_i18n::format_list(
+						&stencil_i18n::active_locale(),
+						&windows,
+						stencil_i18n::ListStyle::And
+					))
+				),
 			),
 		}
 	}));

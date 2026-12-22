@@ -38,7 +38,7 @@ sk = "Agenti, ktorí pracujú alebo na vás čakajú"
 sr = "Агенти који раде и они који чекају на тебе"
 sv = "Agenter som arbetar eller väntar på dig"
 th = "เอเจนต์ที่กำลังทำงานและที่รอคุณ"
-tr = "Çalışan aracılar ve sizi bekleyenler"
+tr = "Çalışan ve sizi bekleyen ajanlar"
 uk = "Агенти, які працюють або чекають на ваші дії"
 ur = "کام کرنے والے ایجنٹس اور آپ کے منتظر ایجنٹس"
 vi = "Các tác nhân đang làm việc và những tác nhân đang chờ bạn"
@@ -803,7 +803,7 @@ sk = "Agenti"
 sr = "Агенти"
 sv = "Agenter"
 th = "เอเจนต์"
-tr = "Aracılar"
+tr = "Ajanlar"
 uk = "Агенти"
 ur = "ایجنٹس"
 vi = "Tác nhân"
@@ -1658,7 +1658,7 @@ sk = "Tu sa zobrazujú bloky agentov aj omp alebo Claude spustené v shelli. Vid
 sr = "Овде се приказују блокови агената, као и omp или Claude покренути у љусци. Види се шта раде и шта чекају."
 sv = "Här visas agentblock samt omp och Claude som startats i ett skal, med information om vad de gör och vad de väntar på."
 th = "บล็อกเอเจนต์ รวมถึง omp หรือ Claude ที่เริ่มจากเชลล์ จะแสดงที่นี่พร้อมสิ่งที่กำลังทำและสิ่งที่รออยู่"
-tr = "Aracı blokları ve kabukta başlatılan omp veya Claude, ne yaptıkları ve neyi bekledikleriyle burada görünür."
+tr = "Burada ajan bloklarının ve kabukta başlatılan omp veya Claude oturumlarının durumunu görebilirsiniz."
 uk = "Тут відображаються блоки агентів, а також omp і Claude, запущені в командній оболонці. Видно, що вони роблять і на що чекають."
 ur = "ایجنٹ بلاکس اور شیل میں شروع کیے گئے omp یا Claude یہاں دکھائی دیتے ہیں، ساتھ یہ بھی کہ وہ کیا کر رہے ہیں اور کس چیز کا انتظار کر رہے ہیں۔"
 vi = "Khối tác nhân, và omp hay Claude khởi chạy trong shell, hiển thị ở đây cùng với những gì chúng làm và chờ."
@@ -1703,7 +1703,7 @@ sk = "Agenti"
 sr = "Агенти"
 sv = "Agenter"
 th = "เอเจนต์"
-tr = "Aracılar"
+tr = "Ajanlar"
 uk = "Агенти"
 ur = "ایجنٹس"
 vi = "Tác nhân"
@@ -1793,7 +1793,7 @@ sk = "Kliknutím na agenta naň prejdete"
 sr = "Кликни на агента да пређеш на њега"
 sv = "Klicka på en agent för att gå till den"
 th = "คลิกเอเจนต์เพื่อไปยังเอเจนต์นั้น"
-tr = "Bir aracıya gitmek için tıklayın"
+tr = "Ajana gitmek için tıklayın"
 uk = "Натисніть агента, щоб перейти до нього"
 ur = "کسی ایجنٹ پر جانے کے لیے اس پر کلک کریں"
 vi = "Nhấp vào một tác nhân để chuyển đến"
@@ -1928,7 +1928,7 @@ sk = "Nový agent"
 sr = "Нови агент"
 sv = "Ny agent"
 th = "เอเจนต์ใหม่"
-tr = "Yeni aracı"
+tr = "Yeni ajan"
 uk = "Новий агент"
 ur = "نیا ایجنٹ"
 vi = "Tác nhân mới"
@@ -1973,7 +1973,7 @@ sk = "Na žiadnej karte nie sú agenti"
 sr = "Нема агената ни на једној картици"
 sv = "Inga agenter i någon flik"
 th = "ไม่มีเอเจนต์ในแท็บใดเลย"
-tr = "Hiçbir sekmede aracı yok"
+tr = "Hiçbir sekmede ajan yok"
 uk = "У жодній вкладці немає агентів"
 ur = "کسی ٹیب میں کوئی ایجنٹ نہیں"
 vi = "Không có tác nhân trong thẻ nào"
@@ -19028,7 +19028,7 @@ sk = "Váš agent"
 sr = "Твој агент"
 sv = "Din agent"
 th = "เอเจนต์ของคุณ"
-tr = "Aracınız"
+tr = "Ajanınız"
 uk = "Ваш агент"
 ur = "آپ کا ایجنٹ"
 vi = "Tác nhân của bạn"
@@ -21458,7 +21458,7 @@ sk = "Žiadny agent nepracuje ani nečaká"
 sr = "Ниједан агент не ради нити чека"
 sv = "Ingen agent arbetar eller väntar"
 th = "ไม่มีเอเจนต์ที่กำลังทำงานหรือรออยู่"
-tr = "Çalışan veya bekleyen aracı yok"
+tr = "Çalışan veya bekleyen ajan yok"
 uk = "Жоден агент не працює й не очікує"
 ur = "کوئی ایجنٹ کام یا انتظار نہیں کر رہا"
 vi = "Không có tác nhân nào đang làm việc hay chờ"
@@ -21503,7 +21503,7 @@ sk = "Žiadny agent nepracuje"
 sr = "Ниједан агент не ради"
 sv = "Inga agenter arbetar"
 th = "ไม่มีเอเจนต์กำลังทำงาน"
-tr = "İş başında aracı yok"
+tr = "Çalışan ajan yok"
 uk = "Жоден агент не працює"
 ur = "کوئی ایجنٹ کام نہیں کر رہا"
 vi = "Không có tác nhân nào đang làm việc"
@@ -37253,7 +37253,7 @@ sk = "Hotovo: {n}"
 sr = "{n} завршено"
 sv = "{n} klara"
 th = "เสร็จแล้ว {n}"
-tr = "{n} tamam"
+tr = "{n} tamamlandı"
 uk = "Завершено: {n}"
 ur = "{n} مکمل"
 vi = "{n} xong"
@@ -37433,7 +37433,7 @@ sk = "{n, plural, one {# čaká na vás} few {# čakajú na vás} many {# čaká
 sr = "{n, plural, one {# агент те чека} few {# агента те чекају} other {# агената те чека}}"
 sv = "{n, plural, one {# behöver dig} other {# behöver dig}}"
 th = "{n, plural, other {รอคุณอยู่ #}}"
-tr = "{n, plural, one {# tanesi sana ihtiyaç duyuyor} other {# tanesi sana ihtiyaç duyuyor}}"
+tr = "{n, plural, other {# ajan yanıt bekliyor}}"
 uk = "{n, plural, one {# агент чекає на вас} few {# агенти чекають на вас} many {# агентів чекають на вас} other {# агента чекають на вас}}"
 ur = "{n, plural, one {# کو آپ کی ضرورت ہے} other {# کو آپ کی ضرورت ہے}}"
 vi = "{n, plural, other {# cần bạn}}"
@@ -37478,7 +37478,7 @@ sk = "V žiadnej karte nie je agent"
 sr = "Нема агената ни у једној картици"
 sv = "Ingen flik har någon agent"
 th = "ไม่มีเอเจนต์ในแท็บใดเลย"
-tr = "Hiçbir sekmede aracı yok"
+tr = "Hiçbir sekmede ajan yok"
 uk = "На жодній вкладці немає агента"
 ur = "کسی ٹیب میں کوئی ایجنٹ نہیں"
 vi = "Không có tác nhân trong bất kỳ thẻ nào"
@@ -37523,7 +37523,7 @@ sk = "Žiadni agenti"
 sr = "Нема агената"
 sv = "Inga agenter"
 th = "ไม่มีเอเจนต์"
-tr = "Aracı yok"
+tr = "Ajan yok"
 uk = "Агентів немає"
 ur = "کوئی ایجنٹ نہیں"
 vi = "Không có tác nhân"
@@ -37568,7 +37568,7 @@ sk = "hotovo"
 sr = "завршено"
 sv = "klar"
 th = "เสร็จแล้ว"
-tr = "tamam"
+tr = "tamamlandı"
 uk = "завершено"
 ur = "مکمل"
 vi = "xong"
@@ -40268,7 +40268,7 @@ sk = "{what} {value1}{code} po {value2}"
 sr = "{what} {value1}{code} после {value2}"
 sv = "{what} {value1}{code} efter {value2}"
 th = "{what} {value1}{code} หลังผ่านไป {value2}"
-tr = "{what} {value1}{code}, {value2} sonrasında"
+tr = "{what} {value2} sonra {value1}{code}"
 uk = "{what} {value1}{code} через {value2}"
 ur = "{what} {value2} کے بعد {value1}{code}"
 vi = "{what} {value1}{code} sau {value2}"
@@ -40538,7 +40538,7 @@ sk = "spustení, dokončených {pct} %"
 sr = "извршава се, завршено {pct}%"
 sv = "körningar, {pct} % klart"
 th = "ครั้ง เสร็จแล้ว {pct}%"
-tr = "çalıştırma, %{pct} tamamlandı"
+tr = "çalışıyor, %{pct} tamamlandı"
 uk = "запусків, виконано {pct}%"
 ur = "بار چلایا گیا، {pct}% مکمل"
 vi = "lần chạy, {pct}% hoàn tất"
@@ -40583,7 +40583,7 @@ sk = "spustení, čaká sa"
 sr = "извршава се, на чекању"
 sv = "körningar, väntar"
 th = "ครั้ง กำลังรอ"
-tr = "çalıştırma, bekliyor"
+tr = "çalışıyor, beklemede"
 uk = "запусків, очікування"
 ur = "بار چلایا گیا، انتظار جاری ہے"
 vi = "lần chạy, đang chờ"
@@ -41489,3 +41489,471 @@ ur = "پراسیسز کے ہوسٹ نے جواب نہیں دیا"
 vi = "Máy chủ của các tiến trình không phản hồi"
 zh-Hans = "进程所在的主机没有响应"
 zh-Hant = "程序所在的主機沒有回應"
+
+[widgets.cards_agents.here]
+en = "Here"
+tr = "Burada"
+
+[widgets.cards_agents.parked]
+en = "Parked"
+tr = "Kenara alınmış"
+
+[widgets.cards_git.cherry_picking]
+en = "Cherry-picking"
+tr = "Cherry-pick sürüyor"
+
+[widgets.cards_git.merging]
+en = "Merging"
+tr = "Birleştiriliyor"
+
+[widgets.cards_git.rebasing]
+en = "Rebasing"
+tr = "Rebase sürüyor"
+
+[widgets.cards_git.reverting]
+en = "Reverting"
+tr = "Geri alınıyor"
+
+[widgets.cards_load.load_unavailable]
+en = "This system keeps no load average. The CPU widget shows how busy the processor is."
+tr = "Bu sistem ortalama yükü ölçmüyor. İşlemci kullanımını CPU bileşeninde görebilirsiniz."
+
+[widgets.cards_load.running_count]
+en = "{running} of {total}"
+tr = "{running} iş parçacığı / {total} çekirdek"
+
+[widgets.cards_load.show_processes]
+en = "Show processes"
+tr = "İşlemleri göster"
+
+[widgets.cards_lsp.copy_error]
+en = "Copy error"
+tr = "Hatayı kopyala"
+
+[widgets.cards_lsp.disable]
+en = "Disable servers"
+tr = "Sunucuları kapat"
+
+[widgets.cards_lsp.disable_all]
+en = "Disable language servers for all files"
+tr = "Dil sunucularını tüm dosyalar için kapat"
+
+[widgets.cards_lsp.enable]
+en = "Enable servers"
+tr = "Sunucuları aç"
+
+[widgets.cards_lsp.enable_all]
+en = "Enable language servers for all files"
+tr = "Dil sunucularını tüm dosyalar için aç"
+
+[widgets.cards_lsp.host]
+en = "Host"
+tr = "Ana makine"
+
+[widgets.cards_lsp.not_reported]
+en = "Not reported"
+tr = "Bildirilmedi"
+
+[widgets.cards_lsp.overrides_disabled]
+en = "Disabled in server overrides. Change the override in Settings."
+tr = "Bu sunucu, sunucuya özel ayarlarda kapalı. Ayarlar’dan açabilirsiniz."
+
+[widgets.cards_lsp.reconnect]
+en = "Reconnect the host to manage this server."
+tr = "Bu sunucuyu yönetmek için ana makineye yeniden bağlanın."
+
+[widgets.cards_lsp.restart]
+en = "Restart server"
+tr = "Sunucuyu yeniden başlat"
+
+[widgets.cards_lsp.retry]
+en = "Retry server"
+tr = "Yeniden dene"
+
+[widgets.cards_lsp.server]
+en = "Server"
+tr = "Sunucu"
+
+[widgets.cards_lsp.server_error]
+en = "Server error"
+tr = "Sunucu hatası"
+
+[widgets.cards_lsp.settings]
+en = "Open language server settings"
+tr = "Dil sunucusu ayarlarını aç"
+
+[widgets.cards_lsp.start]
+en = "Start server"
+tr = "Sunucuyu başlat"
+
+[widgets.cards_lsp.status_error]
+en = "Error"
+tr = "Hata"
+
+[widgets.cards_lsp.status_off]
+en = "Off"
+tr = "Kapalı"
+
+[widgets.cards_lsp.status_ready]
+en = "Ready"
+tr = "Hazır"
+
+[widgets.cards_lsp.status_starting]
+en = "Starting"
+tr = "Başlatılıyor"
+
+[widgets.cards_lsp.status_stopped]
+en = "Stopped"
+tr = "Durduruldu"
+
+[widgets.cards_lsp.status_waiting]
+en = "Waiting"
+tr = "Bekliyor"
+
+[widgets.cards_lsp.title]
+en = "Language server"
+tr = "Dil sunucusu"
+
+[widgets.cards_lsp.unknown_host]
+en = "Unknown host"
+tr = "Bilinmeyen ana makine"
+
+[widgets.cards_lsp.wait_for_status]
+en = "Waiting for the host to report server status."
+tr = "Ana makinenin sunucu durumunu bildirmesi bekleniyor."
+
+[widgets.cards_lsp.workspace]
+en = "Workspace"
+tr = "Çalışma alanı"
+
+[widgets.cards_memory.used]
+en = "Used"
+tr = "Kullanılan"
+
+[widgets.cards_run.earlier_in_pane]
+en = "Earlier in this pane"
+tr = "Bu bölmedeki önceki komutlar"
+
+[widgets.cards_run.interrupt]
+en = "Interrupt"
+tr = "Durdur"
+
+[widgets.cards_run.show_output]
+en = "Show output"
+tr = "Çıktıyı göster"
+
+[widgets.cards_size.zoomed]
+en = "Zoomed"
+tr = "Yakınlaştırılmış"
+
+[widgets.cards_usage.across_accounts]
+en = " across {n} accounts"
+tr = " · {n} hesapta"
+
+[widgets.cards_usage.limits]
+en = "Limits"
+tr = "Kotalar"
+
+[widgets.cards_usage.next_reset]
+en = " · next reset in {reset}"
+tr = " · {reset} sonra yenilenir"
+
+[widgets.cards_usage.spent]
+en = " · {n} spent"
+tr = " · {n} hesabın kotası dolu"
+
+[widgets.cards_usage.spent_inline]
+en = ", {n} spent"
+tr = ", {n} hesabın kotası dolu"
+
+[widgets.cards_version.release_notes]
+en = "Release notes"
+tr = "Sürüm notları"
+
+[widgets.disk.mount_point]
+en = "Mounted at"
+tr = "Bağlantı noktası"
+
+[widgets.disk.shared_with]
+en = "Shares space with"
+tr = "Ortak alan kullanan birimler"
+
+[widgets.pane.columns_by_rows]
+en = "Columns × rows"
+tr = "Sütun × satır"
+
+[widgets.pane.dimensions]
+en = "Dimensions"
+tr = "Boyutlar"
+
+[widgets.pane.format_and_size]
+en = "Format and file size"
+tr = "Biçim ve dosya boyutu"
+
+[widgets.pane.image_frame]
+en = "Frame"
+tr = "Kare"
+
+[widgets.pane.model_3d]
+en = "3D model"
+tr = "3B model"
+
+[widgets.pane.pixel_under_pointer]
+en = "Pixel under the pointer  ⇧⌘C copies its color"
+tr = "İşaretçinin altındaki piksel · Rengi kopyala ⇧⌘C"
+
+[widgets.pane.primitives]
+en = "Primitives"
+tr = "Temel şekiller"
+
+[widgets.pane.vertices]
+en = "Vertices"
+tr = "Köşeler"
+
+[widgets.cards_git.step]
+en = " · step {at} of {of}"
+tr = " · Adım {at}/{of}"
+
+[widgets.cards_usage.resets_in]
+en = " (resets in {reset})"
+tr = " ({reset} sonra yenilenir)"
+
+[widgets.face.across_accounts]
+en = " across {count} accounts"
+tr = " · {count} hesapta"
+
+[widgets.face.last_refresh]
+en = "\nLast refresh: {why}"
+tr = "\nSon yenileme · {why}"
+
+[widgets.face.resets_in]
+en = ", resets in {time}"
+tr = ", {time} sonra yenilenir"
+
+[widgets.face.window_usage]
+en = "\n{name}: {usage} used"
+tr = "\n{name} · Kullanılan {usage}"
+
+[widgets.skins_cpu.load]
+en = "\nLoad {one} {five} {fifteen}"
+tr = "\nYük {one} {five} {fifteen}"
+
+[widgets.skins_gpu.memory_in_use]
+en = ", {size} of memory in use"
+tr = ", {size} bellek kullanımda"
+
+[widgets.skins_lines.command_count]
+en = "\n{n} {count, plural, =1 {command} other {commands}}"
+tr = "\n{n} {count, plural, one {komut} other {komut}}"
+
+[widgets.skins_lines.failed_count]
+en = ", {n} failed"
+tr = ", {n} başarısız"
+
+[widgets.skins_lines.full]
+en = ", full at {limit} (the oldest go)"
+tr = ", {limit} satır sınırına ulaşıldı (en eski satırlar silinir)"
+
+[widgets.skins_lines.limit_usage]
+en = ", {share} of {limit}"
+tr = ", {limit} satır sınırının {share} kadarı dolu"
+
+[widgets.skins_lines.line]
+en = "line"
+tr = "satır"
+
+[widgets.skins_lines.line_plural]
+en = "lines"
+tr = "satır"
+
+[widgets.skins_lines.one_running]
+en = ", one running"
+tr = ", 1 komut çalışıyor"
+
+[widgets.skins_lines.viewing_lines_up]
+en = "\nViewing {n} lines up"
+tr = "\nGörünüm {n} satır yukarıda"
+
+[widgets.skins_lines.viewing_one_line_up]
+en = "\nViewing 1 line up"
+tr = "\nGörünüm 1 satır yukarıda"
+
+[widgets.skins_lines.viewing_top]
+en = "\nViewing the top"
+tr = "\nEn üst satır görüntüleniyor"
+
+[widgets.skins_memory.pressure_hint]
+en = "\nPressure {word}"
+tr = "\nBellek baskısı · {word}"
+
+[widgets.skins_network.peak]
+en = "\nPeak {down} down, {up} up in the last {secs} s"
+tr = "\nSon {secs} sn içinde en yüksek hız · {down} indirme, {up} yükleme"
+
+[widgets.skins_size.pane_count]
+en = " · pane {index} of {total}"
+tr = " · Bölme {index}/{total}"
+
+[widgets.clock_text.am]
+en = "AM"
+tr = "ÖÖ"
+
+[widgets.clock_text.april]
+en = "April"
+tr = "Nisan"
+
+[widgets.clock_text.august]
+en = "August"
+tr = "Ağustos"
+
+[widgets.clock_text.date_with_year]
+en = "{weekday} {day} {month} {year}"
+tr = "{day} {month} {year} {weekday}"
+
+[widgets.clock_text.date_without_year]
+en = "{weekday}, {day} {month}"
+tr = "{day} {month} {weekday}"
+
+[widgets.clock_text.december]
+en = "December"
+tr = "Aralık"
+
+[widgets.clock_text.february]
+en = "February"
+tr = "Şubat"
+
+[widgets.clock_text.fri]
+en = "Fri"
+tr = "Cum"
+
+[widgets.clock_text.friday]
+en = "Friday"
+tr = "Cuma"
+
+[widgets.clock_text.january]
+en = "January"
+tr = "Ocak"
+
+[widgets.clock_text.july]
+en = "July"
+tr = "Temmuz"
+
+[widgets.clock_text.june]
+en = "June"
+tr = "Haziran"
+
+[widgets.clock_text.march]
+en = "March"
+tr = "Mart"
+
+[widgets.clock_text.may]
+en = "May"
+tr = "Mayıs"
+
+[widgets.clock_text.mon]
+en = "Mon"
+tr = "Pzt"
+
+[widgets.clock_text.monday]
+en = "Monday"
+tr = "Pazartesi"
+
+[widgets.clock_text.month_and_year]
+en = "{month} {year}"
+tr = "{month} {year}"
+
+[widgets.clock_text.november]
+en = "November"
+tr = "Kasım"
+
+[widgets.clock_text.october]
+en = "October"
+tr = "Ekim"
+
+[widgets.clock_text.pm]
+en = "PM"
+tr = "ÖS"
+
+[widgets.clock_text.sat]
+en = "Sat"
+tr = "Cmt"
+
+[widgets.clock_text.saturday]
+en = "Saturday"
+tr = "Cumartesi"
+
+[widgets.clock_text.september]
+en = "September"
+tr = "Eylül"
+
+[widgets.clock_text.short_date]
+en = "{weekday} {day}"
+tr = "{day} {weekday}"
+
+[widgets.clock_text.sun]
+en = "Sun"
+tr = "Paz"
+
+[widgets.clock_text.sunday]
+en = "Sunday"
+tr = "Pazar"
+
+[widgets.clock_text.thu]
+en = "Thu"
+tr = "Per"
+
+[widgets.clock_text.thursday]
+en = "Thursday"
+tr = "Perşembe"
+
+[widgets.clock_text.tue]
+en = "Tue"
+tr = "Sal"
+
+[widgets.clock_text.tuesday]
+en = "Tuesday"
+tr = "Salı"
+
+[widgets.clock_text.wed]
+en = "Wed"
+tr = "Çar"
+
+[widgets.clock_text.wednesday]
+en = "Wednesday"
+tr = "Çarşamba"
+
+[widgets.cards_cpu.physical_cores]
+en = "{n} physical"
+tr = "{n} fiziksel çekirdek"
+
+[widgets.cards_gpu.cores]
+en = "{cores}-core GPU"
+tr = "{cores} çekirdekli GPU"
+
+[widgets.skins_cpu.peak_and_average]
+en = "\nPeak {peak}, average {mean} over the last {secs} s"
+tr = "\nSon {secs} sn · En yüksek {peak}, ortalama {mean}"
+
+[widgets.skins_memory.breakdown_hint]
+en = "\nApp {app} · wired {wired} · compressed {compressed} · cached files {cached}"
+tr = "\nUygulamalar {app} · Ayrılmış {wired} · Sıkıştırılmış {compressed} · Önbellekteki dosyalar {cached}"
+
+[widgets.skins_size.small_grid]
+en = " · smaller than 80 × 24"
+tr = " · 80 × 24 boyutundan küçük"
+
+[widgets.skins_size.zoomed]
+en = " (zoomed)"
+tr = " (yakınlaştırılmış)"
+
+[widgets.face.waiting]
+en = "{n} waiting"
+tr = "{n} bekliyor"
+
+[widgets.skins_run.runs]
+en = "runs"
+tr = "çalışıyor"
+
+[widgets.skins_run.command_fallback]
+en = "command"
+tr = "komut"

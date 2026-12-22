@@ -211,10 +211,10 @@ impl RetainedComponent for InspectorPane {
 		ui!(patch doc, root =>
 			<aside class="da-sheet" aria-label="Address Inspector">
 				<header class="da-sheet-head">
-					<span class="da-sheet-title">{"Inspector"}</span>
+					<span class="da-sheet-title">{stencil_i18n::tr!("disasm.inspector")}</span>
 					<span class="da-sheet-ea">{p.ea_str.clone()}</span>
-					<button class="da-ic-btn da-sheet-close" title="Close Inspector (])"
-						aria-label="Close Inspector"
+					<button class="da-ic-btn da-sheet-close" title={stencil_i18n::tr!("disasm.close_inspector_shortcut")}
+						aria-label={stencil_i18n::tr!("disasm.close_inspector")}
 						on:click={InspAct::Close}>
 						<i:x/>
 					</button>
@@ -222,9 +222,9 @@ impl RetainedComponent for InspectorPane {
 				<div class="da-sheet-body">
 					<section class="da-insp-sec">
 						<div class="da-insp-head">
-							<span>{"Address"}</span>
+							<span>{stencil_i18n::tr!("disasm.address")}</span>
 							<button class="da-insp-icon" class:on={p.addr.is_bookmarked}
-								title="Toggle bookmark (M)" aria-label="Toggle bookmark"
+								title={stencil_i18n::tr!("disasm.toggle_bookmark_m")} aria-label={stencil_i18n::tr!("disasm.toggle_bookmark")}
 								on:click={InspAct::ToggleBookmark(p.addr.ea)}>
 								<i:star/>
 							</button>
@@ -293,24 +293,24 @@ impl RetainedComponent for InspectorPane {
 									target: format!("0x{:x}", p.addr.ea),
 									lvar_func: None,
 									old_name: p.addr.cur_name.clone(),
-								}}>{"Rename"}</button>
+								}}>{stencil_i18n::tr!("files_carly.files_phone_acts.rename")}</button>
 							<button class="da-insp-link" title="Set C type or prototype (Y)"
 								on:click={InspAct::OpenSetType {
 									ea: p.addr.ea,
 									value: p.addr.cur_ty.clone(),
 								}}>{"Type"}</button>
-							<button class="da-insp-link" title="Edit comment (;)"
+							<button class="da-insp-link" title={stencil_i18n::tr!("disasm.edit_comment")}
 								on:click={InspAct::OpenComment {
 									ea: p.addr.ea,
 									repeatable: false,
 									kind: None,
 									value: p.addr.cur_cmt.clone(),
-								}}>{"Comment"}</button>
+								}}>{stencil_i18n::tr!("disasm.comment")}</button>
 							<button class="da-insp-link" title="Open Cross-References (X)"
 								on:click={InspAct::OpenXrefs(p.addr.ea, false)}>{"Xrefs"}</button>
 							if let Some(fea) = p.addr.func_ea {
 								<button class="da-insp-link" title="Edit function bounds and attributes (Alt+P)"
-									on:click={InspAct::EditFunction(fea)}>{"Edit"}</button>
+									on:click={InspAct::EditFunction(fea)}>{stencil_i18n::tr!("disasm.edit")}</button>
 							}
 						</div>
 					</section>
@@ -348,8 +348,8 @@ impl RetainedComponent for InspectorPane {
 								}
 								if let Some(ref cmt) = p.comments.reg {
 									<div class="da-insp-item">
-										<span class="da-insp-sub">{"Comment"}</span>
-										<div class="da-insp-cmt da-sel" title="Double-click to edit comment (;)"
+										<span class="da-insp-sub">{stencil_i18n::tr!("disasm.comment")}</span>
+										<div class="da-insp-cmt da-sel" title={stencil_i18n::tr!("disasm.double_click_to_edit_comment")}
 											on:dblclick={InspAct::OpenComment {
 												ea: p.comments.ea,
 												repeatable: false,
@@ -455,7 +455,7 @@ impl RetainedComponent for InspectorPane {
 										<span class="da-lvar-name da-mono">{var.name.clone()}</span>
 										<span class="da-lvar-ty da-mono">{var.ty.clone()}</span>
 										<span class="da-lvar-loc da-mono">{var.loc.clone()}</span>
-										<button class="da-lvar-ren" title="Rename local variable (N)" aria-label="Rename variable"
+										<button class="da-lvar-ren" title="Rename local variable (N)" aria-label={stencil_i18n::tr!("disasm.rename_variable")}
 											on:click={move |doc, ev| {
 												ev.stop();
 												if let Some(st) = doc.component_state::<InspectorPane>(root)
@@ -519,7 +519,7 @@ impl RetainedComponent for InspectorPane {
 								<span class="da-insp-cnt">{format!("{} · {}", p.xrefs.to_len, p.xrefs.from_len)}</span>
 							</span>
 							<button class="da-insp-link" title="Open full Xrefs picker (X)"
-								on:click={InspAct::OpenXrefs(p.xrefs.ea, false)}>{"All"}</button>
+								on:click={InspAct::OpenXrefs(p.xrefs.ea, false)}>{stencil_i18n::tr!("disasm.all")}</button>
 						</div>
 						<div class="da-xref-list">
 							if !p.xrefs.loaded {
@@ -571,15 +571,15 @@ impl RetainedComponent for InspectorPane {
 							<div class="da-insp-seg" role="group" aria-label="Xrefs tree direction">
 								<button class="da-insp-seg-btn" class:on={!p.xref_tree_from}
 									title="Load recursive incoming Xrefs To tree (Shift+X)"
-									on:click={InspAct::LoadXrefTree(p.ea, "to")}>{"To"}</button>
+									on:click={InspAct::LoadXrefTree(p.ea, "to")}>{stencil_i18n::tr!("disasm.to")}</button>
 								<button class="da-insp-seg-btn" class:on={p.xref_tree_from}
 									title="Load recursive outgoing Xrefs From tree"
-									on:click={InspAct::LoadXrefTree(p.ea, "from")}>{"From"}</button>
+									on:click={InspAct::LoadXrefTree(p.ea, "from")}>{stencil_i18n::tr!("disasm.from")}</button>
 							</div>
 						</div>
 						<div class="da-xref-list">
 							if !p.xref_tree_loaded {
-								<div class="da-insp-muted">{"Choose To or From (Shift+X) to expand recursive references."}</div>
+								<div class="da-insp-muted">{stencil_i18n::tr!("disasm.xref_tree_hint")}</div>
 							} else {
 								for (i, row) in p.xref_tree_rows.iter().enumerate(), key = (i, row.ea) {
 									<div class="da-xref-tree-row" style:padding-left={row.indent_px} title={row.tip.clone()}

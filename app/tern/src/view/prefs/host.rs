@@ -25,6 +25,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use stencil_i18n::tr;
 use stencil_kit::{MenuItem, prefs::section};
 use stencil_ui::{Document, Event, EventKind, NodeId, PointerButton, Tag, TimerId, ui};
 use tern_icons::Icon;
@@ -463,7 +464,10 @@ fn shared(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
 			.iter()
 			.find(|h| h.id == offer.from)
 			.map_or_default(|h| h.name.as_str());
-		let (name, line) = (offer.name.clone(), format!("Saved on {from} · {}", offer.address));
+		let (name, line) = (
+			offer.name.clone(),
+			tr!("prefs.host.saved_on_address", from = from, address = offer.address.as_str()),
+		);
 		let offer = offer.clone();
 		let hr = doc.create(Tag::Div);
 		doc.append(rows, hr);
@@ -635,10 +639,7 @@ fn page(doc: &mut Document, prefs: kit::Prefs, _model: &TernPrefsModel, snap: &H
 		let address = item.address.clone();
 		Row::new(stencil_i18n::tr!("prefs.host.notices"))
 			.icon(Icon::Bell)
-			.title(format!(
-				"Say when {} can't be reached or its connection drops; off, only its status shows it",
-				item.name
-			))
+			.title(tr!("prefs.host.notify_when_unreachable", name = item.name.as_str()))
 			.key("notices")
 			.switch(!snap.quiet, move |doc, on| {
 				let addr = address.clone();
@@ -796,8 +797,10 @@ struct Countdown {
 /// 2", the seconds rounded up.
 fn retrying(attempt: u32, left: Option<f64>) -> String {
 	match left.filter(|&ms| ms > 0.0) {
-		Some(ms) => format!("Retrying in {}s · try {attempt}", (ms / 1000.0).ceil()),
-		None => format!("Retrying now · try {attempt}"),
+		Some(ms) => {
+			tr!("prefs.host.retry_in_attempt", seconds = (ms / 1000.0).ceil(), attempt = attempt)
+		},
+		None => tr!("prefs.host.retry_now_attempt", attempt = attempt),
 	}
 }
 
@@ -996,7 +999,7 @@ pub fn confirm_retrust(app: &mut Tern, id: HostId) {
 pub fn confirm_forget_saved(app: &mut Tern, spec: crate::daemon::remote::HostSpec, name: String) {
 	confirm(
 		app,
-		&format!("Forget {name}?"),
+		&tr!("prefs.host.forget_name_question", name = name.as_str()),
 		&stencil_i18n::tr!(
 			"prefs.host.removes_name_and_its_pinned_host_key",
 			name = stencil_i18n::Arg::display(&name)

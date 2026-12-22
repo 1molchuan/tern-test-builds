@@ -931,7 +931,10 @@ fn lfs(doc: &mut Document, prefs: kit::Prefs, repo_prefs: &RepoPrefs) {
 	);
 	for pattern in &repo_prefs.lfs_patterns {
 		let p = pattern.clone();
-		let label = format!("Stop tracking {pattern}");
+		let label = stencil_i18n::tr!(
+			"prefs.git.stop_tracking_pattern",
+			pattern = stencil_i18n::Arg::display(&(pattern)),
+		);
 		let row = list.row(doc, "");
 		IconHandle::mount(Icon::Database, doc, row);
 		let span = doc.create(Tag::Span);

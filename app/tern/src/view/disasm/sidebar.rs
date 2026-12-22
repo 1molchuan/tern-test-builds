@@ -248,9 +248,9 @@ impl RetainedComponent for SidebarPane {
 		let til_ref = &mut state.til_input;
 
 		ui!(patch doc, root =>
-			<aside class="da-side" aria-label="Navigator">
+			<aside class="da-side" aria-label={stencil_i18n::tr!("disasm.navigator")}>
 				<div class="da-side-rail" class:hidden={!p.collapsed} hidden={!p.collapsed}
-					role="tablist" aria-label="Navigator sections">
+					role="tablist" aria-label={stencil_i18n::tr!("disasm.navigator_sections")}>
 					for (tab, title, count) in p.rail.iter().copied(), key = tab as u8 {
 						<button class="da-rail-btn" class:on={tab == p.tab}
 							title={format!("{title} ({count})")} aria-label={title}
@@ -279,7 +279,7 @@ impl RetainedComponent for SidebarPane {
 								match p.tab {
 									SideTab::Types => <button class="da-ic-btn" title="New local type…" aria-label="New local type"
 										on:click={SideAct::AddLocalType}><i:plus/></button>,
-									SideTab::Bookmarks => <button class="da-ic-btn" title="Add or edit bookmark at current address (Alt+M)" aria-label="Add bookmark"
+									SideTab::Bookmarks => <button class="da-ic-btn" title={stencil_i18n::tr!("disasm.add_or_edit_bookmark_at_current_address_alt_m")} aria-label={stencil_i18n::tr!("disasm.add_bookmark")}
 										on:click={SideAct::AddBookmark}><i:plus/></button>,
 									SideTab::Libs => <button class="da-ic-btn" title="Refresh type libraries & signatures" aria-label="Refresh type libraries and signatures"
 										on:click={SideAct::RefreshLibs}><i:refresh/></button>,
@@ -288,14 +288,14 @@ impl RetainedComponent for SidebarPane {
 							</span>
 							<button class="da-ic-btn" title={p.sort_tip.clone()} aria-label={p.sort_tip.clone()}
 								on:click={SideAct::CycleSort}><i:list-ordered/></button>
-							<button class="da-ic-btn" title="Cycle sidebar: Full / Rail / Hidden ([)" aria-label="Cycle sidebar visibility"
+							<button class="da-ic-btn" title={stencil_i18n::tr!("disasm.cycle_sidebar_full_rail_hidden")} aria-label={stencil_i18n::tr!("disasm.cycle_sidebar_visibility")}
 								on:click={SideAct::CycleSidebar}><i:sidebar/></button>
 						</div>
 					</div>
 					<div class="da-side-filter-row">
 						<i:search/>
 						<input ref={filter_ref} class="da-side-filter" autocomplete="off" spellcheck="false"
-							placeholder="Filter…" aria-label="Filter navigator"
+							placeholder={stencil_i18n::tr!("files_carly.explorer.filter")} aria-label={stencil_i18n::tr!("disasm.filter_navigator")}
 							on:input={|doc, ev| {
 								let q = doc.input_value(ev.current).to_owned();
 								doc.emit(ev.current, SideAct::FilterInput(q));
@@ -401,7 +401,7 @@ impl RetainedComponent for SidebarPane {
 												<span class={if row.is_str { "da-srow-lbl da-srow-str" } else { "da-srow-lbl" }}>{row.label.clone()}</span>
 												if let Some((bm_ea, ref _bm_note)) = row.bm_edit {
 													<span class="da-srow-acts">
-														<button class="da-row-del" title="Edit bookmark note" aria-label="Edit bookmark note"
+														<button class="da-row-del" title={stencil_i18n::tr!("disasm.edit_bookmark_note")} aria-label={stencil_i18n::tr!("disasm.edit_bookmark_note")}
 															on:click={move |doc, ev| {
 																ev.stop();
 																if let Some(st) = doc.component_state::<SidebarPane>(root)
@@ -412,7 +412,7 @@ impl RetainedComponent for SidebarPane {
 																	doc.emit(ev.current, SideAct::EditBookmark { ea: *ea, note: note.clone() });
 																}
 															}}><i:pen/></button>
-														<button class="da-row-del" title="Remove bookmark" aria-label="Remove bookmark"
+														<button class="da-row-del" title={stencil_i18n::tr!("disasm.remove_bookmark")} aria-label={stencil_i18n::tr!("disasm.remove_bookmark")}
 															on:click={move |doc, ev| {
 																ev.stop();
 																doc.emit(ev.current, SideAct::ToggleBookmark(bm_ea));
@@ -430,8 +430,8 @@ impl RetainedComponent for SidebarPane {
 												if foot.total > foot.shown as u64
 													&& let Some((tab, next_limit)) = foot.load_more
 												{
-													<button class="btn sm quiet" title="Fetch next page"
-														on:click={SideAct::LoadMore(tab, next_limit)}>{"Load more"}</button>
+													<button class="btn sm quiet" title={stencil_i18n::tr!("disasm.fetch_next_page")}
+														on:click={SideAct::LoadMore(tab, next_limit)}>{stencil_i18n::tr!("disasm.load_more")}</button>
 												}
 												if foot.show_rebase {
 													<button class="btn sm quiet" title="Rebase loaded program by signed delta"
@@ -521,7 +521,7 @@ impl RetainedComponent for SidebarPane {
 															on:click={move |doc, ev| {
 																ev.stop();
 																doc.emit(ev.current, SideAct::LoadTypeLib(tl_name.clone()));
-															}}>{"Load"}</button>
+															}}>{stencil_i18n::tr!("disasm.load")}</button>
 													}
 												</span>
 												<span class="da-srow-meta">{tl.meta_lbl.clone()}</span>
@@ -564,7 +564,7 @@ impl RetainedComponent for SidebarPane {
 														on:click={move |doc, ev| {
 															ev.stop();
 															doc.emit(ev.current, SideAct::ApplySig(sig_name.clone()));
-														}}>{"Apply"}</button>
+														}}>{stencil_i18n::tr!("files_carly.files_phone_branches.apply")}</button>
 												</span>
 												<span class="da-srow-meta">{sig.meta_lbl.clone()}</span>
 											</div>
@@ -586,7 +586,7 @@ impl RetainedComponent for SidebarPane {
 											on:click={SideAct::EditType {
 												name: td.name.clone(),
 												c_decl: td.c_decl.clone(),
-											}}>{"Edit"}</button>
+											}}>{stencil_i18n::tr!("disasm.edit")}</button>
 										<button class="da-ic-btn" title="Close type layout" aria-label="Close type layout"
 											on:click={SideAct::CloseTypeDetail}><i:x/></button>
 									</div>

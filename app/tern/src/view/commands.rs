@@ -230,7 +230,7 @@ pub enum Command {
 	NewGitBlock,
 	/// Open a Files (Explorer/Finder) block in the focused pane's directory
 	/// ([`super::explorer`]).
-	#[key(text = "New files block", icon = Icon::Folder)]
+	#[key(label = "core.commands.new_files_block", icon = Icon::Folder)]
 	NewFilesBlock,
 	/// List the pull requests of the focused pane's GitHub repository in a
 	/// GitHub block ([`super::github`]).
@@ -1146,7 +1146,7 @@ pub enum Command {
 	)]
 	SearchProject,
 	/// Search and replace across the focused pane's project.
-	#[key(text = "Replace in project…", icon = Icon::Diff)]
+	#[key(label = "core.commands.replace_in_project", icon = Icon::Diff)]
 	ReplaceInProject,
 	/// The project search pinned to the focused pane's folder (a file's
 	/// own folder), searched alone rather than its whole project.
@@ -1158,19 +1158,19 @@ pub enum Command {
 	SearchFolder,
 	/// Format the focused text document using the configured or detected
 	/// external formatter.
-	#[key(text = "Format document", icon = Icon::Code)]
+	#[key(label = "core.commands.format_document", icon = Icon::Code)]
 	FormatDocument,
 	/// Format the primary selection in the focused text document.
-	#[key(text = "Format selection", icon = Icon::Code)]
+	#[key(label = "core.commands.format_selection", icon = Icon::Code)]
 	FormatSelection,
 	/// Toggle automatic formatting on save (`files.format_on_save`).
-	#[key(text = "Toggle format on save", icon = Icon::Check)]
+	#[key(label = "core.commands.toggle_format_on_save", icon = Icon::Check)]
 	ToggleFormatOnSave,
 	/// Jump to a symbol in the focused file (`⇧⌘O`).
-	#[key(text = "Go to symbol in file…", icon = Icon::Hash)]
+	#[key(label = "core.commands.document_symbols", icon = Icon::Hash)]
 	DocumentSymbols,
 	/// Jump to a symbol across the project workspace (`⌘T`).
-	#[key(text = "Go to symbol in workspace…", icon = Icon::FileCode)]
+	#[key(label = "core.commands.workspace_symbols", icon = Icon::FileCode)]
 	WorkspaceSymbols,
 	/// Open a new note (Markdown kept with the session) beside the
 	/// focused block.
@@ -1211,16 +1211,16 @@ pub enum Command {
 	#[key(label = "core.commands.download_grammar", icon = Icon::Download)]
 	DownloadGrammar,
 	/// Enable or disable Vim modal editing in file editors.
-	#[key(text = "Toggle Vim mode", icon = Icon::Terminal)]
+	#[key(label = "core.commands.toggle_vim_mode", icon = Icon::Terminal)]
 	ToggleVimMode,
 	/// Insert a TextMate/LSP snippet into the focused file editor.
-	#[key(text = "Insert snippet…", icon = Icon::FileCode)]
+	#[key(label = "core.commands.insert_snippet", icon = Icon::FileCode)]
 	InsertSnippet,
 	/// Jump backward in the workspace navigation jump list.
-	#[key(text = "Navigate back", icon = Icon::Back)]
+	#[key(label = "core.commands.navigate_back", icon = Icon::Back)]
 	NavigateBack,
 	/// Jump forward in the workspace navigation jump list.
-	#[key(text = "Navigate forward", icon = Icon::ChevR)]
+	#[key(label = "core.commands.navigate_forward", icon = Icon::ChevR)]
 	NavigateForward,
 	/// Toggle inline git blame annotations in code views.
 	#[key(label = "core.commands.toggle_git_blame", icon = Icon::Commit)]
@@ -1249,80 +1249,80 @@ pub enum Command {
 	PrevChange,
 	/// Enable or disable daemon-side Language Servers (LSP).
 	#[key(
-		text = "Toggle Language Server (LSP)",
+		label = "core.commands.toggle_lsp",
 		icon = Icon::Code,
 		keywords = "core.command_keywords.toggle_lsp",
 	)]
 	ToggleLsp,
 	/// Restart the active language server for the focused file (or all servers).
 	#[key(
-		text = "Restart Language Server",
+		label = "core.commands.restart_lsp",
 		icon = Icon::Refresh,
 		keywords = "core.command_keywords.restart_lsp",
 	)]
 	RestartLsp,
 	/// Jump to the symbol definition under the caret via LSP.
 	#[key(
-		text = "Go to Definition",
+		label = "core.commands.lsp_go_to_definition",
 		icon = Icon::ArrowRight,
 		keywords = "core.command_keywords.lsp_go_to_definition",
 	)]
 	LspGoToDefinition,
 	/// Jump to the symbol type definition under the caret via LSP.
 	#[key(
-		text = "Go to Type Definition",
+		label = "core.commands.lsp_go_to_type_definition",
 		icon = Icon::ArrowRight,
 		keywords = "core.command_keywords.lsp_go_to_type_definition",
 	)]
 	LspGoToTypeDefinition,
 	/// Jump to the symbol implementation under the caret via LSP.
 	#[key(
-		text = "Go to Implementation",
+		label = "core.commands.lsp_go_to_implementation",
 		icon = Icon::ArrowRight,
 		keywords = "core.command_keywords.lsp_go_to_implementation",
 	)]
 	LspGoToImplementation,
 	/// Find all references to the symbol under the caret via LSP.
 	#[key(
-		text = "Find References",
+		label = "core.commands.lsp_find_references",
 		icon = Icon::Search,
 		keywords = "core.command_keywords.lsp_find_references",
 	)]
 	LspFindReferences,
 	/// Rename the symbol under the caret across workspace files via LSP.
 	#[key(
-		text = "Rename Symbol",
+		label = "core.commands.lsp_rename_symbol",
 		icon = Icon::Pen,
 		keywords = "core.command_keywords.lsp_rename_symbol",
 	)]
 	LspRenameSymbol,
 	/// Show available LSP quick-fixes and refactorings at the caret.
 	#[key(
-		text = "Code Actions",
+		label = "core.commands.lsp_code_actions",
 		icon = Icon::Sparkle,
 		keywords = "core.command_keywords.lsp_code_actions",
 	)]
 	LspCodeActions,
 	/// Show LSP hover documentation at the caret.
-	#[key(text = "Hover", icon = Icon::Info, keywords = "core.command_keywords.lsp_hover")]
+	#[key(label = "core.commands.lsp_hover", icon = Icon::Info, keywords = "core.command_keywords.lsp_hover")]
 	LspHover,
 	/// Jump to the next diagnostic in the focused file (wrapping).
 	#[key(
-		text = "Next Diagnostic",
+		label = "core.commands.lsp_next_diagnostic",
 		icon = Icon::Warn,
 		keywords = "core.command_keywords.lsp_next_diagnostic",
 	)]
 	LspNextDiagnostic,
 	/// Jump to the previous diagnostic in the focused file (wrapping).
 	#[key(
-		text = "Previous Diagnostic",
+		label = "core.commands.lsp_prev_diagnostic",
 		icon = Icon::Warn,
 		keywords = "core.command_keywords.lsp_prev_diagnostic",
 	)]
 	LspPrevDiagnostic,
 	/// Trigger LSP autocomplete popup at the caret.
 	#[key(
-		text = "Trigger Autocomplete",
+		label = "core.commands.lsp_trigger_completion",
 		icon = Icon::Code,
 		keywords = "core.command_keywords.lsp_trigger_completion",
 	)]
@@ -1365,15 +1365,15 @@ pub enum Command {
 	SendSelectionToAgent,
 	/// Open the Inline AI Edit prompt bar anchored to the current selection or
 	/// caret in the focused code view ([`super::file::inline_ai`]).
-	#[key(text = "Inline AI edit…", icon = Icon::Sparkle)]
+	#[key(label = "core.commands.inline_ai_edit", icon = Icon::Sparkle)]
 	InlineAiEdit,
 	/// Toggle automatic ghost-text AI edit predictions after typing pauses
 	/// ([`super::file::predict`]).
-	#[key(text = "Toggle edit predictions", icon = Icon::Sparkle)]
+	#[key(label = "core.commands.toggle_edit_predictions", icon = Icon::Sparkle)]
 	ToggleEditPredictions,
 	/// Trigger an edit prediction immediately at the primary caret
 	/// ([`super::file::predict`]).
-	#[key(text = "Trigger edit prediction", icon = Icon::Wand)]
+	#[key(label = "core.commands.trigger_edit_prediction", icon = Icon::Wand)]
 	TriggerEditPrediction,
 	/// Sign in to a Stencil account: the browser opens and the sign-in card
 	/// waits for it.

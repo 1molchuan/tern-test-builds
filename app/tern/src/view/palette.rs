@@ -209,8 +209,8 @@ impl Scope {
 			Self::Panes | Self::Running => stencil_i18n::tr!("core.palette_group.panes"),
 			Self::Files => stencil_i18n::tr!("core.palette.files"),
 			Self::Search | Self::Manual => stencil_i18n::tr!("core.palette.search"),
-			Self::Symbols => Cow::Borrowed("Symbols"),
-			Self::WorkspaceSymbols => Cow::Borrowed("Workspace"),
+			Self::Symbols => stencil_i18n::tr!("core.palette.symbols"),
+			Self::WorkspaceSymbols => stencil_i18n::tr!("core.palette.workspace"),
 			Self::Git => Cow::Borrowed("Git"),
 		}
 	}
@@ -241,8 +241,8 @@ impl Scope {
 			Self::Hosts => stencil_i18n::tr!("core.palette.find_a_host"),
 			Self::Files => stencil_i18n::tr!("core.palette.open_a_file_path_line_for_commands"),
 			Self::Search => stencil_i18n::tr!("core.palette.search_in_project_for_commands"),
-			Self::Symbols => Cow::Borrowed("Go to symbol in file… (> for commands)"),
-			Self::WorkspaceSymbols => Cow::Borrowed("Go to symbol in workspace… (> for commands)"),
+			Self::Symbols => stencil_i18n::tr!("core.palette.go_to_symbol"),
+			Self::WorkspaceSymbols => stencil_i18n::tr!("core.palette.go_to_workspace_symbol"),
 			Self::Git => stencil_i18n::tr!("core.palette.find_a_branch_or_commit"),
 			Self::Manual => stencil_i18n::tr!("core.palette.search_the_manual"),
 		}
@@ -709,6 +709,8 @@ fn display_group(group: &str) -> Cow<'_, str> {
 		"Notebook" => stencil_i18n::tr!("core.palette_group.notebook"),
 		"Board" => stencil_i18n::tr!("core.palette_group.board"),
 		"Canvas" => stencil_i18n::tr!("core.palette_group.canvas"),
+		"Symbols" => stencil_i18n::tr!("core.palette.symbols"),
+		"Workspace Symbols" => stencil_i18n::tr!("core.palette.workspace_symbols"),
 		"Disassembler" => Cow::Borrowed("Disassembler"),
 		"Commands" => stencil_i18n::tr!("core.palette.commands"),
 		"Plugins" => stencil_i18n::tr!("core.palette_group.plugins"),
@@ -3357,8 +3359,8 @@ fn symbols_status(app: &mut Tern) {
 		app.palette.empty_note.replace(None);
 	} else {
 		app.palette.empty_note.replace(Some((
-			String::from("No open text file"),
-			String::from("Focus a text file block to jump to its document symbols."),
+			stencil_i18n::tr!("core.palette.no_open_file").into_owned(),
+			stencil_i18n::tr!("core.palette.focus_file").into_owned(),
 		)));
 	}
 	let foot = app.palette.controller().foot;
@@ -3398,18 +3400,18 @@ fn workspace_symbols_status(app: &mut Tern) {
 	let ws = &app.palette.ws_symbols;
 	let running = ws.ticket.is_some();
 	let note = if let Some(err) = &ws.error {
-		Some((String::from("Cannot index symbols"), err.clone()))
+		Some((stencil_i18n::tr!("core.palette.index_failed").into_owned(), err.clone()))
 	} else if running && ws.symbols.is_empty() {
-		Some((String::from("Indexing workspace symbols…"), String::new()))
+		Some((stencil_i18n::tr!("core.palette.indexing_workspace").into_owned(), String::new()))
 	} else {
 		None
 	};
 	app.palette.empty_note.replace(note);
 	let foot = app.palette.controller().foot;
 	let status = if running {
-		String::from("Indexing…")
+		stencil_i18n::tr!("core.palette.indexing").into_owned()
 	} else if !ws.symbols.is_empty() {
-		format!("{} symbols", ws.symbols.len())
+		stencil_i18n::tr!("core.palette.symbol_count", count = ws.symbols.len())
 	} else {
 		String::new()
 	};

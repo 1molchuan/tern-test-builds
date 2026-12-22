@@ -992,15 +992,14 @@ fn find_prefix<'a>(
 	let first = buffer.chars().next()?;
 	let starts = |label: &str| {
 		if cycle {
-			return label
-				.chars()
-				.next()
-				.is_some_and(|c| c.to_lowercase().eq(first.to_lowercase()));
+			return label.chars().next().is_some_and(|c| {
+				stencil_i18n::search_lowercase(c).eq(stencil_i18n::search_lowercase(first))
+			});
 		}
-		let mut l = label.chars().flat_map(char::to_lowercase);
+		let mut l = label.chars().flat_map(stencil_i18n::search_lowercase);
 		buffer
 			.chars()
-			.flat_map(char::to_lowercase)
+			.flat_map(stencil_i18n::search_lowercase)
 			.all(|b| l.next() == Some(b))
 	};
 	(0..n)

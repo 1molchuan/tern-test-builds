@@ -843,13 +843,12 @@ pub fn section<M: PrefsModel<Settings = crate::settings::Settings>>(
 		model,
 		sec,
 		&stencil_i18n::tr!("core.update_view.update_automatically"),
-		"Check for Tern updates every hour and download them in the background.",
+		&stencil_i18n::tr!("core.update_view.check_hourly"),
 		Some(|on| {
 			if on {
-				"Tern installs downloaded updates when you quit."
+				stencil_i18n::tr!("core.update_view.install_on_quit")
 			} else {
-				"Choose Check for updates to download a new build, then Restart to update to install \
-				 it."
+				stencil_i18n::tr!("core.update_view.manual_update")
 			}
 		}),
 		|s| s.auto_update,
@@ -861,13 +860,12 @@ pub fn section<M: PrefsModel<Settings = crate::settings::Settings>>(
 		model,
 		sec,
 		&stencil_i18n::tr!("core.update_view.update_tools_automatically"),
-		"Keep Tern’s managed tools up to date in the background.",
+		&stencil_i18n::tr!("core.update_view.keep_tools_updated"),
 		Some(|on| {
 			if on {
-				"Tern installs new builds of omp, ovnfs and ABKit as it finds them."
+				stencil_i18n::tr!("core.update_view.install_tools")
 			} else {
-				"Tern still manages these tools. Choose Check for updates in a tool’s section to \
-				 install a new build."
+				stencil_i18n::tr!("core.update_view.manual_tools")
 			}
 		}),
 		|s| s.update_tools,
@@ -879,8 +877,7 @@ pub fn section<M: PrefsModel<Settings = crate::settings::Settings>>(
 		model,
 		sec,
 		&stencil_i18n::tr!("core.update_view.show_whats_new_after_updating"),
-		"Open the release notes of the versions you skipped once Tern starts on a new one. The \
-		 palette's What's new shows them any time.",
+		&stencil_i18n::tr!("core.update_view.whats_new_hint"),
 		|s| s.whats_new,
 		|s, v| s.whats_new = v,
 	);

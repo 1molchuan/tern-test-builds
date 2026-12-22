@@ -88,7 +88,7 @@ pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 			"right click secondary mouse clipboard paste context menu popup terminal",
 		),
 	];
-	let table = table.map(|(label, words)| (label.to_lowercase(), words));
+	let table = table.map(|(label, words)| (stencil_i18n::search_key(&label), words));
 	// The page just built: a search builds every page in turn, and the
 	// window's document holds every pane's elements besides.
 	let page = prefs.target(doc);

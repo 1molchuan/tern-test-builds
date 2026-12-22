@@ -327,7 +327,7 @@ fn preview_bar(config: &PromptConfig, layout: Layout, dark: prompt::Look) -> Pro
 /// Whether `entry` matches the search `query` (lowercase words, each in its
 /// name, title, what it shows or its family).
 fn matches(query: &str, name: &str, title: &str, about: &str, family: &str) -> bool {
-	let hay = format!("{name} {title} {about} {family}").to_lowercase();
+	let hay = stencil_i18n::search_key(&format!("{name} {title} {about} {family}"));
 	query.split_whitespace().all(|word| hay.contains(word))
 }
 
@@ -401,7 +401,7 @@ pub(super) fn build(
 	if let Some(holder) = holder {
 		// Search finds the segments by name too.
 		let names: Vec<_> = Engine::catalog().iter().map(|s| s.title()).collect();
-		let q = format!("prompt segments {hint} {}", names.join(" ")).to_lowercase();
+		let q = stencil_i18n::search_key(&format!("prompt segments {hint} {}", names.join(" ")));
 		doc.set_attr(holder, "data-q", q);
 		doc.set_attr(holder, "id", ROW_ID);
 	}
@@ -1201,7 +1201,7 @@ fn find_key(doc: &mut Document, prefs: kit::Prefs, ev: &mut Event) {
 
 /// The search changed: the catalog shows what matches.
 fn find_input(doc: &mut Document, prefs: kit::Prefs, text: &str) {
-	let query = text.trim().to_lowercase();
+	let query = stencil_i18n::search_key(text.trim());
 	if let Some(catalog) =
 		designer(doc, prefs).and_then(|root| descendant(doc, root, "tn-sd-catlist"))
 	{
@@ -1552,7 +1552,7 @@ mod tests {
 			let (title, about, family) = describe(seg.name());
 			assert!(!title.is_empty() && !about.is_empty(), "{}", seg.name());
 			assert_eq!(family, Some(seg.family()));
-			assert!(matches(&seg.name().to_lowercase(), seg.name(), &title, &about, ""));
+			assert!(matches(&stencil_i18n::search_key(seg.name()), seg.name(), &title, &about, ""));
 		}
 		let names = [String::from("kubecontext"), String::from("vi_mode")];
 		let (state, values) = sampled(&names);

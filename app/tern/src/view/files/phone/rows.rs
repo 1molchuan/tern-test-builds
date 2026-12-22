@@ -363,13 +363,15 @@ fn title_parts(title: &RowTitle) -> Vec<(NamePartKind, String)> {
 }
 
 fn marked_parts(name: &str, query: &str) -> Vec<(NamePartKind, String)> {
-	let lower = name.to_lowercase();
-	let ql = query.to_lowercase();
+	let lower = stencil_i18n::search_key(name);
+	let ql = stencil_i18n::search_key(query);
 	let leaf_q = ql.rsplit('/').next().unwrap_or(&ql);
-	if let Some(at) = lower
-		.find(leaf_q)
-		.filter(|_| !leaf_q.is_empty() && lower.len() == name.len())
-	{
+	if let Some(at) = lower.find(leaf_q).filter(|at| {
+		!leaf_q.is_empty()
+			&& lower.len() == name.len()
+			&& name.is_char_boundary(*at)
+			&& name.is_char_boundary(*at + leaf_q.len())
+	}) {
 		let mut out = Vec::new();
 		if at > 0 {
 			out.push((NamePartKind::Text, name[..at].to_owned()));
@@ -386,7 +388,7 @@ fn marked_parts(name: &str, query: &str) -> Vec<(NamePartKind, String)> {
 	for c in name.chars() {
 		if want
 			.peek()
-			.is_some_and(|w| c.to_lowercase().eq(w.to_lowercase()))
+			.is_some_and(|w| stencil_i18n::search_lowercase(c).eq(stencil_i18n::search_lowercase(*w)))
 		{
 			want.next();
 			if !plain.is_empty() {

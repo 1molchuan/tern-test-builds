@@ -379,13 +379,13 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 				)
 			};
 			if w.accounts > 1 {
-				let _ = write!(title, " across {} accounts", w.accounts);
+				title.push_str(&tr!("widgets.cards_usage.across_accounts", n = w.accounts));
 				if spent > 0 {
-					let _ = write!(title, ", {spent} spent");
+					title.push_str(&tr!("widgets.cards_usage.spent_inline", n = spent));
 				}
 			}
 			if w.resets.is_some() {
-				let _ = write!(title, " · next reset in {reset}");
+				title.push_str(&tr!("widgets.cards_usage.next_reset", reset = reset.as_str()));
 			}
 			Win {
 				name,
@@ -435,7 +435,7 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 				value = stencil_i18n::Arg::display(&(counted.len())),
 			);
 			if spent > 0 {
-				let _ = write!(sub, " · {spent} spent");
+				sub.push_str(&tr!("widgets.cards_usage.spent", n = spent));
 			}
 			sub
 		},
@@ -447,7 +447,7 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 			value = stencil_i18n::Arg::display(&(counted.len())),
 		)
 	} else {
-		String::from("Limits")
+		tr!("widgets.cards_usage.limits").into_owned()
 	};
 	(Body::Usage(Usage { heading, windows, columns: labels, accounts, others }), sub)
 }
@@ -475,7 +475,7 @@ fn row(a: &Account, n: usize, columns: &[usize], labels: &[String], now: Timesta
 			let pct = pct(c.used, c.exhausted);
 			let _ = write!(title, " · {label} {pct}");
 			if c.resets.is_some() {
-				let _ = write!(title, " (resets in {reset})");
+				title.push_str(&tr!("widgets.cards_usage.resets_in", reset = reset.as_str()));
 			}
 			if c.pace.is_some_and(|p| p.stage == Stage::Over)
 				&& let Some(pace) = pace(c, now)

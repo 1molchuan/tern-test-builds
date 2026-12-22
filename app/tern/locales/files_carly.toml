@@ -3773,7 +3773,7 @@ sk = "Odoslať agentovi…"
 sr = "Пошаљи агенту…"
 sv = "Skicka till agent…"
 th = "ส่งไปยังเอเจนต์…"
-tr = "Aracıya gönder…"
+tr = "Ajana gönder…"
 uk = "Надіслати агенту…"
 ur = "ایجنٹ کو بھیجیں…"
 vi = "Gửi cho tác nhân…"
@@ -7058,7 +7058,7 @@ sk = "Nie je k dispozícii žiadny blok agenta, do ktorého by sa dal odoslať v
 sr = "Нема блока агента којем се може послати избор"
 sv = "Det finns inget agentblock att skicka till"
 th = "ไม่มีบล็อกเอเจนต์ให้ส่งไป"
-tr = "Gönderilecek aracı bloğu yok"
+tr = "Gönderilebilecek bir ajan bloğu yok"
 uk = "Немає блоку агента, якому можна надіслати виділене"
 ur = "بھیجنے کے لیے کوئی ایجنٹ بلاک نہیں ہے"
 vi = "Không có khối tác nhân để gửi đến"
@@ -7103,7 +7103,7 @@ sk = "Vytvorte blok cez položku „Nový blok agenta“ a potom výber odošlit
 sr = "Покрени агента помоћу опције „Нови блок агента“, па поново пошаљи избор"
 sv = "Skapa ett block med Nytt agentblock och skicka sedan markeringen igen"
 th = "สร้างบล็อกด้วย «บล็อกเอเจนต์ใหม่» แล้วส่งส่วนที่เลือกอีกครั้ง"
-tr = "Yeni aracı bloğuyla bir tane başlat, sonra seçimi yeniden gönder"
+tr = "Yeni bir ajan bloğu açıp seçimi yeniden gönderin"
 uk = "Створіть блок командою «Новий блок агента», а потім надішліть виділене ще раз"
 ur = "نیا ایجنٹ بلاک کا اختیار استعمال کریں، پھر منتخب حصہ دوبارہ بھیجیں"
 vi = "Tạo một khối bằng Khối tác nhân mới, rồi gửi lại lựa chọn"
@@ -7148,7 +7148,7 @@ sk = "Spustite ho príkazom Nový blok agenta a potom súbor odošlite znova"
 sr = "Покрени једног помоћу „Нови блок агента“, па поново пошаљи датотеку"
 sv = "Starta en med Nytt agentblock och skicka sedan filen igen"
 th = "เริ่มเอเจนต์ด้วย \"บล็อกเอเจนต์ใหม่\" แล้วส่งไฟล์อีกครั้ง"
-tr = "Yeni aracı bloğu ile bir tane başlatın, ardından dosyayı yeniden gönderin"
+tr = "Yeni bir ajan bloğu açıp dosyayı yeniden gönderin"
 uk = "Запустіть його через «Новий блок агента», а потім надішліть файл ще раз"
 ur = "نیا ایجنٹ بلاک بنا کر ایک شروع کریں، پھر فائل دوبارہ بھیجیں"
 vi = "Hãy bắt đầu một tác nhân bằng Khối tác nhân mới, rồi gửi lại tệp"
@@ -9398,7 +9398,7 @@ sk = "Otvoriť vedľa"
 sr = "Отвори у суседном окну"
 sv = "Öppna vid sidan om"
 th = "เปิดด้านข้าง"
-tr = "Yana Aç"
+tr = "Yan bölmede aç"
 uk = "Відкрити поруч"
 ur = "پہلو میں کھولیں"
 vi = "Mở sang bên"
@@ -9443,7 +9443,7 @@ sk = "Otvoriť na novej karte"
 sr = "Отвори у новој картици"
 sv = "Öppna i ny flik"
 th = "เปิดในแท็บใหม่"
-tr = "Yeni Sekmede Aç"
+tr = "Yeni sekmede aç"
 uk = "Відкрити в новій вкладці"
 ur = "نئے ٹیب میں کھولیں"
 vi = "Mở trong thẻ mới"
@@ -9533,7 +9533,7 @@ sk = "Nový súbor"
 sr = "Нова датотека"
 sv = "Ny fil"
 th = "ไฟล์ใหม่"
-tr = "Yeni Dosya"
+tr = "Yeni dosya"
 uk = "Новий файл"
 ur = "نئی فائل"
 vi = "Tệp mới"
@@ -9578,7 +9578,7 @@ sk = "Nový priečinok"
 sr = "Нова фасцикла"
 sv = "Ny mapp"
 th = "โฟลเดอร์ใหม่"
-tr = "Yeni Klasör"
+tr = "Yeni klasör"
 uk = "Нова папка"
 ur = "نیا فولڈر"
 vi = "Thư mục mới"
@@ -9983,7 +9983,7 @@ sk = "Premenovať…"
 sr = "Преименуј…"
 sv = "Byt namn…"
 th = "เปลี่ยนชื่อ…"
-tr = "Yeniden Adlandır…"
+tr = "Yeniden adlandır…"
 uk = "Перейменувати…"
 ur = "نام بدلیں…"
 vi = "Đổi tên…"
@@ -10208,7 +10208,7 @@ sk = "Presunúť do koša"
 sr = "Премести у корпу"
 sv = "Flytta till papperskorgen"
 th = "ย้ายไปถังขยะ"
-tr = "Çöp Kutusuna Taşı"
+tr = "Çöp kutusuna taşı"
 uk = "Перемістити в кошик"
 ur = "ردی کی ٹوکری میں بھیجیں"
 vi = "Chuyển vào Thùng rác"
@@ -10343,7 +10343,7 @@ sk = "Zobraziť skryté súbory"
 sr = "Прикажи скривене датотеке"
 sv = "Visa dolda filer"
 th = "แสดงไฟล์ที่ซ่อน"
-tr = "Gizli Dosyaları Göster"
+tr = "Gizli dosyaları göster"
 uk = "Показувати приховані файли"
 ur = "پوشیدہ فائلیں دکھائیں"
 vi = "Hiện tệp ẩn"
@@ -10388,7 +10388,7 @@ sk = "Zobraziť ignorované súbory"
 sr = "Прикажи игнорисане датотеке"
 sv = "Visa ignorerade filer"
 th = "แสดงไฟล์ที่ละเว้น"
-tr = "Yok Sayılan Dosyaları Göster"
+tr = "Yok sayılan dosyaları göster"
 uk = "Показувати ігноровані файли"
 ur = "نظر انداز کی گئی فائلیں دکھائیں"
 vi = "Hiện tệp bị bỏ qua"
@@ -10523,7 +10523,7 @@ sk = "Zoradiť podľa"
 sr = "Сортирај по"
 sv = "Sortera efter"
 th = "เรียงตาม"
-tr = "Sıralama Ölçütü"
+tr = "Sıralama ölçütü"
 uk = "Сортувати за"
 ur = "ترتیب بلحاظ"
 vi = "Sắp xếp theo"
@@ -10613,7 +10613,7 @@ sk = "Dátum zmeny"
 sr = "Датум измене"
 sv = "Ändringsdatum"
 th = "วันที่แก้ไข"
-tr = "Değiştirilme Tarihi"
+tr = "Değiştirilme tarihi"
 uk = "Дата змінення"
 ur = "تبدیلی کی تاریخ"
 vi = "Ngày sửa đổi"
@@ -37838,7 +37838,7 @@ sk = "Terminál tu"
 sr = "Терминал овде"
 sv = "Terminal här"
 th = "เปิดเทอร์มินัลที่นี่"
-tr = "Burada terminal"
+tr = "Terminali burada aç"
 uk = "Термінал тут"
 ur = "یہاں ٹرمینل"
 vi = "Terminal tại đây"
@@ -37928,7 +37928,7 @@ sk = "Otvoriť v"
 sr = "Отвори у"
 sv = "Öppna i"
 th = "เปิดใน"
-tr = "Şurada aç"
+tr = "Başka bir yerde aç"
 uk = "Відкрити в"
 ur = "اس میں کھولیں"
 vi = "Mở bằng"
@@ -38023,3 +38023,815 @@ ur = "{name} کھولیں"
 vi = "Mở {name}"
 zh-Hans = "打开 {name}"
 zh-Hant = "開啟 {name}"
+
+[files_carly.explorer.3d_models]
+en = "3D Models"
+tr = "3B modeller"
+
+[files_carly.explorer.archives]
+en = "Archives"
+tr = "Arşivler"
+
+[files_carly.explorer.audio]
+en = "Audio"
+tr = "Ses"
+
+[files_carly.explorer.back]
+en = "Back"
+tr = "Geri"
+
+[files_carly.explorer.back_shortcut]
+en = "Back (⌘[)"
+tr = "Geri (⌘[)"
+
+[files_carly.explorer.beside]
+en = "Beside"
+tr = "Yanında"
+
+[files_carly.explorer.cannot_open_folder]
+en = "Cannot open folder"
+tr = "Klasör açılamadı"
+
+[files_carly.explorer.cannot_paste_across_different_hosts_yet]
+en = "Cannot paste across different hosts yet"
+tr = "Farklı makineler arasında yapıştırma henüz desteklenmiyor"
+
+[files_carly.explorer.clean]
+en = "Clean"
+tr = "Değişiklik yok"
+
+[files_carly.explorer.clear_filter]
+en = "Clear filter"
+tr = "Filtreyi temizle"
+
+[files_carly.explorer.close_preview]
+en = "Close preview"
+tr = "Önizlemeyi kapat"
+
+[files_carly.explorer.close_preview_shortcut]
+en = "Close preview (Space / Esc)"
+tr = "Önizlemeyi kapat (Boşluk / Esc)"
+
+[files_carly.explorer.columns_view]
+en = "Columns view"
+tr = "Sütun görünümü"
+
+[files_carly.explorer.columns_view_shortcut]
+en = "Columns view (⌘3)"
+tr = "Sütun görünümü (⌘3)"
+
+[files_carly.explorer.config]
+en = "Config"
+tr = "Yapılandırma"
+
+[files_carly.explorer.conflicted]
+en = "Conflicted"
+tr = "Çakışma var"
+
+[files_carly.explorer.copied_items]
+en = "{count, plural, =1 {Copied # item} other {Copied # items}}"
+tr = "{count, plural, one {# öğe kopyalandı} other {# öğe kopyalandı}}"
+
+[files_carly.explorer.copy_items]
+en = "Copy {count} Items"
+tr = "{count} öğeyi kopyala"
+
+[files_carly.explorer.copy_shortcut]
+en = "Copy (⌘C)"
+tr = "Kopyala (⌘C)"
+
+[files_carly.explorer.create_a_new_folder_or_file_from_the_toolbar_or_context_menu]
+en = "Create a new folder or file from the toolbar or context menu."
+tr = "Araç çubuğundan veya sağ tık menüsünden klasör ya da dosya oluşturun."
+
+[files_carly.explorer.cut_items]
+en = "Cut {count} Items"
+tr = "{count} öğeyi kes"
+
+[files_carly.explorer.cut_items_toast]
+en = "{count, plural, =1 {Cut # item} other {Cut # items}}"
+tr = "{count, plural, one {# öğe kesildi} other {# öğe kesildi}}"
+
+[files_carly.explorer.cut_shortcut]
+en = "Cut (⌘X)"
+tr = "Kes (⌘X)"
+
+[files_carly.explorer.data]
+en = "Data"
+tr = "Veri"
+
+[files_carly.explorer.date]
+en = "{month} {day}, {year}"
+tr = "{day} {month} {year}"
+
+[files_carly.explorer.document]
+en = "Document"
+tr = "Belge"
+
+[files_carly.explorer.documents]
+en = "Documents"
+tr = "Belgeler"
+
+[files_carly.explorer.duplicate_shortcut]
+en = "Duplicate (⌘D)"
+tr = "Çoğalt (⌘D)"
+
+[files_carly.explorer.earlier]
+en = "Earlier"
+tr = "Daha önce"
+
+[files_carly.explorer.enclosing_folder]
+en = "Enclosing folder (⌘↑)"
+tr = "Üst klasör (⌘↑)"
+
+[files_carly.explorer.enter_path]
+en = "Enter path…"
+tr = "Yol girin…"
+
+[files_carly.explorer.executable]
+en = "Executable"
+tr = "Yürütülebilir dosya"
+
+[files_carly.explorer.expand]
+en = "Expand"
+tr = "Genişlet"
+
+[files_carly.explorer.files]
+en = "Files"
+tr = "Dosyalar"
+
+[files_carly.explorer.files_count]
+en = "{f} files"
+tr = "{f} dosya"
+
+[files_carly.explorer.files_size]
+en = "Files Size"
+tr = "Dosya boyutu"
+
+[files_carly.explorer.filter]
+en = "Filter…"
+tr = "Filtrele…"
+
+[files_carly.explorer.folder_alias]
+en = "Folder Alias"
+tr = "Klasör bağlantısı"
+
+[files_carly.explorer.folders]
+en = "Folders"
+tr = "Klasörler"
+
+[files_carly.explorer.folders_and_files_count]
+en = "{d} folders, {f} files"
+tr = "{d} klasör, {f} dosya"
+
+[files_carly.explorer.folders_count]
+en = "{d} folders"
+tr = "{d} klasör"
+
+[files_carly.explorer.fonts]
+en = "Fonts"
+tr = "Yazı tipleri"
+
+[files_carly.explorer.forward]
+en = "Forward"
+tr = "İleri"
+
+[files_carly.explorer.forward_shortcut]
+en = "Forward (⌘])"
+tr = "İleri (⌘])"
+
+[files_carly.explorer.full_pane_preview_shortcut]
+en = "Full-pane preview (Space)"
+tr = "Bölmenin tamamında önizle (Boşluk)"
+
+[files_carly.explorer.gallery_view]
+en = "Gallery view"
+tr = "Galeri görünümü"
+
+[files_carly.explorer.gallery_view_shortcut]
+en = "Gallery view (⌘4)"
+tr = "Galeri görünümü (⌘4)"
+
+[files_carly.explorer.git_branch]
+en = "Git branch"
+tr = "Git dalı"
+
+[files_carly.explorer.git_status]
+en = "Git Status"
+tr = "Git durumu"
+
+[files_carly.explorer.grid_icon_size]
+en = "Grid icon size"
+tr = "Izgara simgesi boyutu"
+
+[files_carly.explorer.grid_view]
+en = "Grid view"
+tr = "Izgara görünümü"
+
+[files_carly.explorer.grid_view_shortcut]
+en = "Grid view (⌘1)"
+tr = "Izgara görünümü (⌘1)"
+
+[files_carly.explorer.group_by]
+en = "Group By"
+tr = "Grupla"
+
+[files_carly.explorer.home]
+en = "Home"
+tr = "Ana klasör"
+
+[files_carly.explorer.home_path]
+en = "Home: {path}"
+tr = "Ana klasör · {path}"
+
+[files_carly.explorer.images]
+en = "Images"
+tr = "Görseller"
+
+[files_carly.explorer.items]
+en = "Items"
+tr = "Öğeler"
+
+[files_carly.explorer.items_count]
+en = "{total, plural, =1 {# item} other {# items}}"
+tr = "{total, plural, one {# öğe} other {# öğe}}"
+
+[files_carly.explorer.items_selected]
+en = "{n} items selected"
+tr = "{n} öğe seçildi"
+
+[files_carly.explorer.items_summary]
+en = "{total} ({dirs, plural, =1 {# folder} other {# folders}}, {files, plural, =1 {# file} other {# files}})"
+tr = "{total} öğe ({dirs, plural, one {# klasör} other {# klasör}}, {files, plural, one {# dosya} other {# dosya}})"
+
+[files_carly.explorer.keep_folders_on_top]
+en = "Keep Folders on Top"
+tr = "Klasörleri üstte tut"
+
+[files_carly.explorer.kind]
+en = "Kind"
+tr = "Tür"
+
+[files_carly.explorer.larger_icons]
+en = "Larger icons"
+tr = "Simgeleri büyüt"
+
+[files_carly.explorer.list_view]
+en = "List view"
+tr = "Liste görünümü"
+
+[files_carly.explorer.list_view_shortcut]
+en = "List view (⌘2)"
+tr = "Liste görünümü (⌘2)"
+
+[files_carly.explorer.location]
+en = "Location"
+tr = "Konum"
+
+[files_carly.explorer.modified]
+en = "Modified"
+tr = "Değiştirildi"
+
+[files_carly.explorer.month_apr]
+en = "Apr"
+tr = "Nis"
+
+[files_carly.explorer.month_aug]
+en = "Aug"
+tr = "Ağu"
+
+[files_carly.explorer.month_dec]
+en = "Dec"
+tr = "Ara"
+
+[files_carly.explorer.month_feb]
+en = "Feb"
+tr = "Şub"
+
+[files_carly.explorer.month_jan]
+en = "Jan"
+tr = "Oca"
+
+[files_carly.explorer.month_jul]
+en = "Jul"
+tr = "Tem"
+
+[files_carly.explorer.month_jun]
+en = "Jun"
+tr = "Haz"
+
+[files_carly.explorer.month_mar]
+en = "Mar"
+tr = "Mar"
+
+[files_carly.explorer.month_may]
+en = "May"
+tr = "May"
+
+[files_carly.explorer.month_nov]
+en = "Nov"
+tr = "Kas"
+
+[files_carly.explorer.month_oct]
+en = "Oct"
+tr = "Eki"
+
+[files_carly.explorer.month_sep]
+en = "Sep"
+tr = "Eyl"
+
+[files_carly.explorer.move_to_trash_shortcut]
+en = "Move to Trash (⌘⌫)"
+tr = "Çöp kutusuna taşı (⌘⌫)"
+
+[files_carly.explorer.new_folder_key]
+en = "New Folder  ⇧⌘N"
+tr = "Yeni klasör  ⇧⌘N"
+
+[files_carly.explorer.new_folder_shortcut]
+en = "New Folder (⇧⌘N)"
+tr = "Yeni klasör (⇧⌘N)"
+
+[files_carly.explorer.next_shortcut]
+en = "Next (↓)"
+tr = "Sonraki (↓)"
+
+[files_carly.explorer.no_matching_files]
+en = "No matching files"
+tr = "Eşleşen dosya yok"
+
+[files_carly.explorer.no_matching_items]
+en = "No matching items"
+tr = "Eşleşen öğe yok"
+
+[files_carly.explorer.none]
+en = "None"
+tr = "Yok"
+
+[files_carly.explorer.nothing_in_this_folder_matches_your_filter]
+en = "Nothing in this folder matches your filter."
+tr = "Bu klasörde filtrenizle eşleşen öğe yok."
+
+[files_carly.explorer.open_beside]
+en = "Open Beside"
+tr = "Yan bölmede aç"
+
+[files_carly.explorer.open_beside_key]
+en = "Open Beside  ⌥⏎"
+tr = "Yanında aç  ⌥⏎"
+
+[files_carly.explorer.open_folder]
+en = "Open Folder"
+tr = "Klasörü aç"
+
+[files_carly.explorer.open_git_block]
+en = "Open Git Block"
+tr = "Git bloğunu aç"
+
+[files_carly.explorer.open_in_new_files_block]
+en = "Open in New Files Block"
+tr = "Yeni dosya bloğunda aç"
+
+[files_carly.explorer.open_shortcut]
+en = "Open (⏎)"
+tr = "Aç (⏎)"
+
+[files_carly.explorer.other]
+en = "Other"
+tr = "Diğer"
+
+[files_carly.explorer.parent_folder]
+en = "Up"
+tr = "Üst klasör"
+
+[files_carly.explorer.paste_into_folder]
+en = "Paste into Folder"
+tr = "Klasöre yapıştır"
+
+[files_carly.explorer.path]
+en = "Path"
+tr = "Yol"
+
+[files_carly.explorer.permissions]
+en = "Permissions"
+tr = "İzinler"
+
+[files_carly.explorer.plain_text]
+en = "Plain Text"
+tr = "Düz metin"
+
+[files_carly.explorer.polling]
+en = "Polling"
+tr = "Düzenli olarak denetleniyor"
+
+[files_carly.explorer.preview]
+en = "Preview"
+tr = "Önizleme"
+
+[files_carly.explorer.preview_and_inspector]
+en = "Preview and Inspector"
+tr = "Önizleme ve ayrıntılar"
+
+[files_carly.explorer.preview_double_click_or_press_to_open]
+en = "Preview — double-click or press ⏎ to open"
+tr = "Önizleme · Açmak için çift tıklayın veya Enter’a basın"
+
+[files_carly.explorer.previous_30_days]
+en = "Previous 30 Days"
+tr = "Son 30 gün"
+
+[files_carly.explorer.previous_7_days]
+en = "Previous 7 Days"
+tr = "Son 7 gün"
+
+[files_carly.explorer.previous_shortcut]
+en = "Previous (↑)"
+tr = "Önceki (↑)"
+
+[files_carly.explorer.quick_look]
+en = "Quick Look"
+tr = "Hızlı önizleme"
+
+[files_carly.explorer.recursive_search]
+en = "Recursive search"
+tr = "Alt klasörlerde ara"
+
+[files_carly.explorer.redid_file_operation]
+en = "Redid file operation"
+tr = "Dosya işlemi tekrarlandı"
+
+[files_carly.explorer.redo_file_operation_shortcut]
+en = "Redo file operation (⇧⌘Z)"
+tr = "Dosya işlemini yinele (⇧⌘Z)"
+
+[files_carly.explorer.refresh]
+en = "Refresh"
+tr = "Yenile"
+
+[files_carly.explorer.remote_media_can_be_opened_in_a_file_block]
+en = "Remote media can be opened in a File block"
+tr = "Uzak makinedeki medya bir dosya bloğunda açılabilir"
+
+[files_carly.explorer.scripts]
+en = "Scripts"
+tr = "Betikler"
+
+[files_carly.explorer.search_subfolders_recursively]
+en = "Search subfolders recursively"
+tr = "Alt klasörlerde de ara"
+
+[files_carly.explorer.select_a_file_to_preview]
+en = "Select a file to preview"
+tr = "Önizlemek için bir dosya seçin"
+
+[files_carly.explorer.selection]
+en = "Selection"
+tr = "Seçim"
+
+[files_carly.explorer.selection_count]
+en = "{n} of {total} selected"
+tr = "{total} öğeden {n} tanesi seçildi"
+
+[files_carly.explorer.show_hidden_files_shortcut]
+en = "Show hidden files (⌘.)"
+tr = "Gizli dosyaları göster (⌘.)"
+
+[files_carly.explorer.showing_first]
+en = "Showing first {amount} of {size}"
+tr = "{size} boyutundaki dosyanın ilk {amount} kadarı gösteriliyor"
+
+[files_carly.explorer.showing_first_open]
+en = "Showing first {amount} of {size} — open file to view all"
+tr = "{size} boyutundaki dosyanın ilk {amount} kadarı gösteriliyor. Tamamını görmek için dosyayı açın."
+
+[files_carly.explorer.size]
+en = "Size"
+tr = "Boyut"
+
+[files_carly.explorer.smaller_icons]
+en = "Smaller icons"
+tr = "Simgeleri küçült"
+
+[files_carly.explorer.sort_group]
+en = "Sort & group"
+tr = "Sırala ve grupla"
+
+[files_carly.explorer.source_code]
+en = "Source Code"
+tr = "Kaynak kodu"
+
+[files_carly.explorer.special_file]
+en = "Special File"
+tr = "Özel dosya"
+
+[files_carly.explorer.staged]
+en = "Staged"
+tr = "Hazırlandı"
+
+[files_carly.explorer.symbolic_link]
+en = "Symbolic Link"
+tr = "Sembolik bağlantı"
+
+[files_carly.explorer.this_folder_is_empty]
+en = "This folder is empty"
+tr = "Bu klasör boş"
+
+[files_carly.explorer.this_year]
+en = "This Year"
+tr = "Bu yıl"
+
+[files_carly.explorer.today]
+en = "Today"
+tr = "Bugün"
+
+[files_carly.explorer.today_time]
+en = "Today, {time}"
+tr = "Bugün, {time}"
+
+[files_carly.explorer.toggle_preview]
+en = "Toggle preview"
+tr = "Önizlemeyi aç veya kapat"
+
+[files_carly.explorer.toggle_preview_inspector_shortcut]
+en = "Toggle preview & inspector (⌥⌘P)"
+tr = "Önizleme ve ayrıntıları aç veya kapat (⌥⌘P)"
+
+[files_carly.explorer.too_large]
+en = "{size} is too large to preview"
+tr = "{size} boyutundaki dosya önizleme için fazla büyük"
+
+[files_carly.explorer.total_size]
+en = "Total Size"
+tr = "Toplam boyut"
+
+[files_carly.explorer.trash_items]
+en = "Move {count} Items to Trash"
+tr = "{count} öğeyi çöp kutusuna taşı"
+
+[files_carly.explorer.try_a_shorter_search_query_or_clear_the_filter]
+en = "Try a shorter search query or clear the filter."
+tr = "Daha kısa bir ifade arayın veya filtreyi temizleyin."
+
+[files_carly.explorer.undid_file_operation]
+en = "Undid file operation"
+tr = "Dosya işlemi geri alındı"
+
+[files_carly.explorer.undo_file_operation_shortcut]
+en = "Undo file operation (⌘Z)"
+tr = "Dosya işlemini geri al (⌘Z)"
+
+[files_carly.explorer.unknown_date]
+en = "Unknown Date"
+tr = "Tarih bilinmiyor"
+
+[files_carly.explorer.untracked]
+en = "Untracked"
+tr = "İzlenmiyor"
+
+[files_carly.explorer.video]
+en = "Video"
+tr = "Video"
+
+[files_carly.explorer.view_mode]
+en = "View mode"
+tr = "Görünüm biçimi"
+
+[files_carly.explorer.yesterday]
+en = "Yesterday"
+tr = "Dün"
+
+[files_carly.explorer.yesterday_time]
+en = "Yesterday, {time}"
+tr = "Dün, {time}"
+
+[files_carly.editor.navigation_unavailable]
+en = "Navigation unavailable for this file"
+tr = "Bu dosyada kodda gezinme kullanılamıyor"
+
+[files_carly.editor.no_definition]
+en = "No definition found"
+tr = "Tanım bulunamadı"
+
+[files_carly.editor.definitions]
+en = "Definitions"
+tr = "Tanımlar"
+
+[files_carly.editor.no_references]
+en = "No references found"
+tr = "Kullanıldığı yerler bulunamadı"
+
+[files_carly.editor.no_quick_fixes]
+en = "No quick fixes available"
+tr = "Uygulanabilir hızlı düzeltme yok"
+
+[files_carly.editor.cannot_rename]
+en = "Cannot rename symbol here"
+tr = "Sembol burada yeniden adlandırılamıyor"
+
+[files_carly.editor.no_edits]
+en = "Server returned no edits"
+tr = "Sunucudan düzenleme gelmedi"
+
+[files_carly.editor.renamed]
+en = "Renamed symbol"
+tr = "Sembol yeniden adlandırıldı"
+
+[files_carly.editor.completion]
+en = "Completion"
+tr = "Tamamlama"
+
+[files_carly.editor.restarting]
+en = "Restarting language server…"
+tr = "Dil sunucusu yeniden başlatılıyor…"
+
+[files_carly.editor.enabled]
+en = "Enabled"
+tr = "Etkin"
+
+[files_carly.editor.disabled]
+en = "Disabled"
+tr = "Devre dışı"
+
+[files_carly.editor.lsp_disabled]
+en = "LSP is disabled — enable it first"
+tr = "Önce dil sunucularını (LSP) etkinleştirin"
+
+[files_carly.editor.waiting_for_file]
+en = "Waiting for the file to open on its host"
+tr = "Dosyanın ana makinede açılması bekleniyor"
+
+[files_carly.editor.diagnostics]
+en = "Diagnostics"
+tr = "Tanılama"
+
+[files_carly.editor.no_diagnostics]
+en = "No diagnostics in this file"
+tr = "Bu dosyada tanılama iletisi yok"
+
+[files_carly.editor.autocomplete]
+en = "Autocomplete"
+tr = "Otomatik tamamlama"
+
+[files_carly.editor.unsupported_snippet]
+en = "Unsupported snippet or conflicting edits. The file was not changed."
+tr = "Kod parçası desteklenmiyor veya düzenlemeler çakışıyor. Dosya değiştirilmedi."
+
+[files_carly.editor.no_workspace_edit]
+en = "Action has no direct workspace edit"
+tr = "Bu eylem çalışma alanında doğrudan bir düzenleme yapmıyor"
+
+[files_carly.editor.outside_fs]
+en = "The server returned a location outside the file system"
+tr = "Sunucu dosya sistemi dışında bir konum döndürdü"
+
+[files_carly.editor.references]
+en = "References"
+tr = "Kullanıldığı yerler"
+
+[files_carly.editor.open_definition_beside]
+en = "Open Definition Beside"
+tr = "Tanımı yan bölmede aç"
+
+[files_carly.editor.updated_files]
+en = "Updated {files, plural, =1 {# file} other {# files}}"
+tr = "{files, plural, other {# dosya güncellendi}}"
+
+[files_carly.editor.location]
+en = "Ln {line}, Col {column}"
+tr = "Satır {line}, Sütun {column}"
+
+[files_carly.editor.code_action_count]
+en = "Code Actions ({count})"
+tr = "Kod eylemleri ({count})"
+
+[files_carly.editor.quick_fix]
+en = "★ quickfix"
+tr = "★ hızlı düzeltme"
+
+[files_carly.editor.apply_hint]
+en = "⏎ Apply · Esc"
+tr = "⏎ Uygula · Esc"
+
+[files_carly.editor.rename_hint]
+en = "Rename Symbol (⏎ to apply, Esc to cancel)"
+tr = "Sembolü yeniden adlandır (⏎ uygular, Esc iptal eder)"
+
+[files_carly.editor.read_only]
+en = "File is read-only"
+tr = "Dosya salt okunur"
+
+[files_carly.editor.format_failed]
+en = "Format failed"
+tr = "Biçimlendirme başarısız oldu"
+
+[files_carly.editor.formatted]
+en = "Formatted with {formatter}"
+tr = "{formatter} ile biçimlendirildi"
+
+[files_carly.editor.no_grammar]
+en = "No Tree-sitter grammar for this file"
+tr = "Bu dosya için Tree-sitter dilbilgisi yok"
+
+[files_carly.editor.grammar_builtin]
+en = "{language} grammar is built in"
+tr = "{language} dilbilgisi yerleşik"
+
+[files_carly.editor.grammar_installed]
+en = "{language} grammar is already installed"
+tr = "{language} dilbilgisi zaten kurulu"
+
+[files_carly.editor.grammar_download]
+en = "Downloading {language} grammar…"
+tr = "{language} dilbilgisi indiriliyor…"
+
+[files_carly.editor.grammar_install_ok]
+en = "Installed {language} grammar"
+tr = "{language} dilbilgisi kuruldu"
+
+[files_carly.editor.grammar_install_failed]
+en = "Could not download {language} grammar"
+tr = "{language} dilbilgisi indirilemedi"
+
+[files_carly.editor.custom_ai]
+en = "Custom AI"
+tr = "Özel yapay zekâ"
+
+[files_carly.editor.no_provider]
+en = "No provider"
+tr = "Sağlayıcı yok"
+
+[files_carly.editor.unavailable_on_web]
+en = "Unavailable on web"
+tr = "Web sürümünde kullanılamıyor"
+
+[files_carly.editor.inline_ai_requires_a_native_tern_host]
+en = "Inline AI requires a native Tern host."
+tr = "Yerinde yapay zekâ ile düzenleme, Tern’in yerel sürümünü gerektirir."
+
+[files_carly.editor.ai_returned_an_empty_response]
+en = "AI returned an empty response"
+tr = "Yapay zekâ boş yanıt döndürdü"
+
+[files_carly.editor.sensitive]
+en = "Sensitive files are never sent to AI providers."
+tr = "Hassas dosyalar yapay zekâ sağlayıcılarına gönderilmez."
+
+[files_carly.editor.inline_blocked]
+en = "Inline AI blocked"
+tr = "Yapay zekâ ile yerinde düzenleme engellendi"
+
+[files_carly.editor.inline_read_only]
+en = "Inline AI edit requires an editable buffer."
+tr = "Yerinde yapay zekâ ile düzenleme için dosyanın yazılabilir olması gerekir."
+
+[files_carly.editor.prediction_blocked]
+en = "Edit prediction blocked"
+tr = "Düzenleme önerisi engellendi"
+
+[files_carly.editor.prediction_no_provider]
+en = "No prediction provider configured"
+tr = "Düzenleme önerileri için sağlayıcı ayarlanmamış"
+
+[files_carly.editor.prediction_configure]
+en = "Configure an endpoint in Settings › Files or sign in with omp."
+tr = "Ayarlar › Dosyalar ve Düzenleyici bölümünde bir uç nokta ayarlayın veya omp ile oturum açın."
+
+[files_carly.editor.prediction_enabled]
+en = "Edit predictions enabled"
+tr = "Düzenleme önerileri açıldı"
+
+[files_carly.editor.prediction_disabled]
+en = "Edit predictions disabled"
+tr = "Düzenleme önerileri kapatıldı"
+
+[files_carly.editor.outline_count]
+en = "Outline {count}"
+tr = "Ana hatlar ({count})"
+
+[files_carly.editor.wiki_links]
+en = "Wikilinks"
+tr = "Viki bağlantıları"
+
+[files_carly.editor.ai_configure_provider]
+en = "No AI provider configured. Sign in with omp, set OPENAI_API_KEY / ANTHROPIC_API_KEY, or configure a custom endpoint in Settings › Files."
+tr = "Yapay zekâ sağlayıcısı ayarlanmamış. omp ile oturum açın, OPENAI_API_KEY / ANTHROPIC_API_KEY değişkenlerinden birini ayarlayın veya Ayarlar › Dosyalar ve Düzenleyici bölümünde özel bir uç nokta belirtin."
+
+[files_carly.editor.language_servers]
+en = "Language Servers (LSP)"
+tr = "Dil sunucuları (LSP)"
+
+[files_carly.files_phone_acts.move_entry]
+en = "Move {name}"
+tr = "Taşı · {name}"
+
+[files_carly.files_phone_acts.move_from]
+en = "from {folder}/"
+tr = "Kaynak klasör · {folder}/"
+
+[files_carly.files_phone_acts.moved_entry]
+en = "Moved {name} to {folder}/"
+tr = "{name}, {folder}/ klasörüne taşındı"
+
+[files_carly.files_phone_acts.moved_items]
+en = "Moved {count} items to {folder}/"
+tr = "{count} öğe {folder}/ klasörüne taşındı"

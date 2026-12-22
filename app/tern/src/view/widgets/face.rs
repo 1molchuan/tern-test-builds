@@ -74,7 +74,7 @@ pub(super) fn builtin(cx: &Cx<'_>, b: Builtin, style: Style) -> Face {
 			use crate::view::file::lsp::{Status, focused_server};
 
 			let Some(server) = focused_server(cx.app) else {
-				return Face::Blank(b.name().into());
+				return Face::Blank(super::edit::builtin_name(b).into_owned());
 			};
 			let name = server.server.unwrap_or("LSP");
 			let state = server.state.label();
@@ -290,15 +290,15 @@ fn agents(app: &Tern) -> Meter {
 		let (word, rank) = match p.state() {
 			Some(State::Blocked) => {
 				waiting += 1;
-				("waiting on you", 3)
+				(tr!("widgets.skins_agents.phrase_waiting"), 3)
 			},
 			Some(State::Done) => {
 				done += 1;
-				("done", 2)
+				(tr!("widgets.skins_agents.phrase_done"), 2)
 			},
 			Some(State::Working) => {
 				working += 1;
-				("working", 1)
+				(tr!("widgets.skins_agents.phrase_working"), 1)
 			},
 			_ => continue,
 		};
@@ -308,9 +308,13 @@ fn agents(app: &Tern) -> Meter {
 		}
 	}
 	let mut parts = Vec::new();
-	for (n, word) in [(working, "working"), (waiting, "waiting"), (done, "done")] {
+	for (n, key) in [
+		(working, "widgets.skins_agents.working"),
+		(waiting, "widgets.face.waiting"),
+		(done, "widgets.skins_agents.done"),
+	] {
 		if n > 0 {
-			parts.push(format!("{n} {word}"));
+			parts.push(tr!(key, n = n));
 		}
 	}
 	let idle = parts.is_empty();
@@ -459,12 +463,16 @@ fn usage_title(p: &Provider, now: Timestamp, failed: Option<&str>, source: Sourc
 			Some(_) if w.model.is_none() => format!("{} ({})", w.label, p.window_name(w, false)),
 			_ => p.window_name(w, false),
 		};
-		let _ = write!(out, "\n{name}: {} used", percent(w.used));
+		out.push_str(&tr!(
+			"widgets.face.window_usage",
+			name = name.as_str(),
+			usage = percent(w.used)
+		));
 		if w.accounts > 1 {
-			let _ = write!(out, " across {} accounts", w.accounts);
+			out.push_str(&tr!("widgets.face.across_accounts", count = w.accounts));
 		}
 		if let Some(at) = w.resets {
-			let _ = write!(out, ", resets in {}", crate::usage::left(at, now));
+			out.push_str(&tr!("widgets.face.resets_in", time = crate::usage::left(at, now)));
 		}
 	}
 	if !matches!(source, Source::Here) {
@@ -484,7 +492,7 @@ fn usage_title(p: &Provider, now: Timestamp, failed: Option<&str>, source: Sourc
 		);
 	}
 	if let Some(why) = failed {
-		let _ = write!(out, "\nLast refresh: {why}");
+		out.push_str(&tr!("widgets.face.last_refresh", why = why));
 	}
 	out
 }

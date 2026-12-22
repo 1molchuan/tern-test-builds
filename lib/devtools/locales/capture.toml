@@ -1,130 +1,156 @@
 [film.extension]
 en = "Choose a file name ending in .mp4."
+tr = "Sonu .mp4 ile biten bir dosya adı seçin."
 zh-Hans = "请选择以 .mp4 结尾的文件名。"
 zh-Hant = "請選擇以 .mp4 結尾的檔案名稱。"
 
 [film.preview]
 en = "Preview"
+tr = "Önizleme"
 zh-Hans = "预览"
 zh-Hant = "預覽"
 
 [film.export]
 en = "Export MP4"
+tr = "MP4 olarak dışa aktar"
 zh-Hans = "导出 MP4"
 zh-Hant = "匯出 MP4"
 
 [film.copy]
 en = "Copy Lua"
+tr = "Lua kodunu kopyala"
 zh-Hans = "复制 Lua"
 zh-Hant = "複製 Lua"
 
 [film.copied]
 en = "Lua copied. Redaction hides pixels in the film, not the text in the script."
+tr = "Lua kodu kopyalandı. Karartılan bilgiler videoda görünmez ancak betikte metin olarak kalır."
 zh-Hans = "已复制 Lua。遮盖仅隐藏影片画面中的像素，不会移除脚本中的文本。"
 zh-Hant = "已複製 Lua。遮蓋只會隱藏影片中的像素，不會隱藏指令碼中的文字。"
 
 [film.reset]
 en = "Reset from steps"
+tr = "Adımlardan yeniden oluştur"
 zh-Hans = "按步骤重置"
 zh-Hant = "從步驟重置"
 
 [film.lua]
 en = "Film script"
+tr = "Film betiği"
 zh-Hans = "影片脚本"
 zh-Hant = "影片指令碼"
 
 [film.trust]
 en = "Preview and export run Lua and app commands. Only run trusted recordings."
+tr = "Önizleme ve dışa aktarma sırasında Lua kodu ve uygulama komutları çalıştırılır. Yalnızca güvendiğiniz kayıtları çalıştırın."
 zh-Hans = "预览和导出会执行 Lua 和应用命令，请仅运行受信任的录制内容。"
 zh-Hant = "預覽和匯出會執行 Lua 和應用程式命令。只執行可信的錄製內容。"
 
 [film.rendering]
 en = "Rendering preview…"
+tr = "Önizleme hazırlanıyor…"
 zh-Hans = "正在渲染预览…"
 zh-Hant = "正在渲染預覽…"
 
 [film.exporting]
 en = "Exporting MP4…"
+tr = "MP4 olarak dışa aktarılıyor…"
 zh-Hans = "正在导出 MP4…"
 zh-Hant = "正在匯出 MP4…"
 
 [film.exported]
 en = "Exported {path}"
+tr = "Dışa aktarıldı · {path}"
 zh-Hans = "已导出到 {path}"
 zh-Hant = "已匯出 {path}"
 
 [film.preset]
 en = "Film preset"
+tr = "Film ön ayarı"
 zh-Hans = "影片预设"
 zh-Hant = "影片預設"
 
 [film.studio]
 en = "Studio"
+tr = "Stüdyo"
 zh-Hans = "影棚"
 zh-Hant = "攝影棚"
 
 [film.close]
 en = "Close"
+tr = "Yakın plan"
 zh-Hans = "近景"
 zh-Hant = "特寫"
 
 [film.flat]
 en = "Flat"
+tr = "Düz"
 zh-Hans = "平面"
 zh-Hant = "平面"
 
 [film.beat]
 en = "Beat"
+tr = "Vuruş"
 zh-Hans = "节拍"
 zh-Hant = "節拍"
 
 [film.direction]
 en = "Direction"
+tr = "Çekim biçimi"
 zh-Hans = "导演指令"
 zh-Hant = "方向"
 
 [film.target]
 en = "CSS selector"
+tr = "CSS seçicisi"
 zh-Hans = "CSS 选择器"
 zh-Hant = "CSS 選擇器"
 
 [film.auto]
 en = "Auto"
+tr = "Otomatik"
 zh-Hans = "自动"
 zh-Hant = "自動"
 
 [film.frame]
 en = "Frame"
+tr = "Kadrajla"
 zh-Hans = "取景"
 zh-Hant = "取景"
 
 [film.follow]
 en = "Follow"
+tr = "Takip et"
 zh-Hans = "跟拍"
 zh-Hant = "跟隨"
 
 [film.lift]
 en = "Lift"
+tr = "Öne çıkar"
 zh-Hans = "浮起"
 zh-Hant = "抬升"
 
 [film.cut]
 en = "Cut"
+tr = "Kes"
 zh-Hans = "切镜"
 zh-Hant = "切鏡"
 
 [film.redact]
 en = "Redact"
+tr = "Karart"
 zh-Hans = "遮盖"
 zh-Hant = "遮蓋"
 
 [film.invalid_bpm]
 en = "Enter a tempo greater than zero."
+tr = "Sıfırdan büyük bir tempo girin."
 zh-Hans = "请输入大于 0 的节拍速度。"
 zh-Hant = "請輸入大於零的拍速。"
 
 [film.redact_target]
 en = "Enter a CSS selector to redact on step {index}."
+tr = "{index}. adımda karartılacak alan için bir CSS seçicisi girin."
 zh-Hans = "请为第 {index} 步输入要遮盖元素的 CSS 选择器。"
 zh-Hant = "請輸入要在步驟 {index} 遮蓋的 CSS 選擇器。"
 

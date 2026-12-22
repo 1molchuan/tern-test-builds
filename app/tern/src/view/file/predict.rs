@@ -615,11 +615,11 @@ pub fn toggle(app: &mut Tern) {
 		}
 	}
 	let title = if enabled {
-		"Edit predictions enabled"
+		stencil_i18n::tr!("files_carly.editor.prediction_enabled")
 	} else {
-		"Edit predictions disabled"
+		stencil_i18n::tr!("files_carly.editor.prediction_disabled")
 	};
-	stencil_kit::toast(&mut app.ui, title, "");
+	stencil_kit::toast(&mut app.ui, &title, "");
 }
 
 /// Advances the prediction engine each frame: fires due debounced requests and
@@ -694,8 +694,8 @@ fn dispatch_for_block(app: &mut Tern, id: u64, generation: u64, interactive: boo
 			stencil_kit::toast_level(
 				&mut app.ui,
 				stencil_kit::ToastLevel::Info,
-				"Edit prediction blocked",
-				"Sensitive files are never sent to AI providers.",
+				&stencil_i18n::tr!("files_carly.editor.prediction_blocked"),
+				&stencil_i18n::tr!("files_carly.editor.sensitive"),
 			);
 		}
 		return;
@@ -710,8 +710,8 @@ fn dispatch_for_block(app: &mut Tern, id: u64, generation: u64, interactive: boo
 			stencil_kit::toast_level(
 				&mut app.ui,
 				stencil_kit::ToastLevel::Info,
-				"No prediction provider configured",
-				"Configure an endpoint in Settings › Files or sign in with omp.",
+				&stencil_i18n::tr!("files_carly.editor.prediction_no_provider"),
+				&stencil_i18n::tr!("files_carly.editor.prediction_configure"),
 			);
 		}
 		return;

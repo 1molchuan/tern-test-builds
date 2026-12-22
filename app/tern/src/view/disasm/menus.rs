@@ -63,7 +63,7 @@ pub fn open_actions_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		.unwrap_or_default();
 
 	let items = vec![
-		MenuItem::new("Jump to address…")
+		MenuItem::new(stencil_i18n::tr!("disasm.jump_to_address"))
 			.lead(Icon::Compass)
 			.keys("G")
 			.on_click(move |doc: &mut Document| {
@@ -74,13 +74,13 @@ pub fn open_actions_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 					});
 				});
 			}),
-		MenuItem::new("Search…")
+		MenuItem::new(stencil_i18n::tr!("disasm.search"))
 			.lead(Icon::Search)
 			.keys("⌘F")
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| super::open_search_modal(app, id, SearchKind::Text))
 			}),
-		MenuItem::new("Calculator…")
+		MenuItem::new(stencil_i18n::tr!("disasm.calculator"))
 			.lead(Icon::Sigma)
 			.keys("?")
 			.on_click(move |doc: &mut Document| {
@@ -89,17 +89,22 @@ pub fn open_actions_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 					super::open_modal(app, id, ActiveModal::Calculator { expr: calc_expr.clone() });
 				});
 			}),
-		MenuItem::new("Open Raw File Beside")
+		MenuItem::new(stencil_i18n::tr!("disasm.open_raw_file_beside"))
 			.lead(Icon::Open)
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| super::open_raw_file(app, id))
 			}),
 		MenuItem::separator(),
-		MenuItem::submenu("File", build_file_top_menu(app, id)).lead(Icon::File),
-		MenuItem::submenu("Edit", build_edit_top_menu(app, id)).lead(Icon::Pen),
-		MenuItem::submenu("Jump", build_jump_top_menu(app, id)).lead(Icon::Compass),
-		MenuItem::submenu("Search", build_search_top_menu(app, id)).lead(Icon::Search),
-		MenuItem::submenu("View & Layout", build_view_top_menu(app, id)).lead(Icon::Columns),
+		MenuItem::submenu(stencil_i18n::tr!("disasm.file"), build_file_top_menu(app, id))
+			.lead(Icon::File),
+		MenuItem::submenu(stencil_i18n::tr!("disasm.edit"), build_edit_top_menu(app, id))
+			.lead(Icon::Pen),
+		MenuItem::submenu(stencil_i18n::tr!("disasm.jump"), build_jump_top_menu(app, id))
+			.lead(Icon::Compass),
+		MenuItem::submenu(stencil_i18n::tr!("disasm.search_menu"), build_search_top_menu(app, id))
+			.lead(Icon::Search),
+		MenuItem::submenu(stencil_i18n::tr!("disasm.view_and_layout"), build_view_top_menu(app, id))
+			.lead(Icon::Columns),
 		MenuItem::submenu("Decompiler", build_decompiler_top_menu(app, id)).lead(Icon::Code),
 	];
 
@@ -205,9 +210,9 @@ fn build_file_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
 		.registered::<crate::view::disasm::DisasmView>(id)
 		.is_some_and(|v| v.dirty);
 	let save_label = if dirty {
-		"Save database ●"
+		stencil_i18n::tr!("disasm.save_database_dirty")
 	} else {
-		"Save database"
+		stencil_i18n::tr!("disasm.save_database")
 	};
 
 	vec![
@@ -219,7 +224,7 @@ fn build_file_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
 					super::open_modal(app, id, ActiveModal::LoadHeader { path: String::new() });
 				});
 			}),
-		MenuItem::new("Run script file…")
+		MenuItem::new(stencil_i18n::tr!("disasm.run_script_file"))
 			.lead(Icon::Play)
 			.keys("⌥F7")
 			.on_click(move |doc: &mut Document| {
@@ -236,7 +241,7 @@ fn build_file_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| super::save_db(app, id))
 			}),
-		MenuItem::new("Open raw file beside")
+		MenuItem::new(stencil_i18n::tr!("disasm.open_raw_file_beside_file_menu"))
 			.lead(Icon::Open)
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| super::open_raw_file(app, id))
@@ -257,13 +262,13 @@ fn build_edit_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
 	let reg_hint = highlighted_reg(app, id);
 
 	vec![
-		MenuItem::new("Undo")
+		MenuItem::new(stencil_i18n::tr!("files_carly.file_phone.undo"))
 			.lead(Icon::Undo)
 			.keys("⌘Z")
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| super::undo(app, id))
 			}),
-		MenuItem::new("Redo")
+		MenuItem::new(stencil_i18n::tr!("files_carly.file_phone.redo"))
 			.lead(Icon::Redo)
 			.keys("⇧⌘Z")
 			.on_click(move |doc: &mut Document| {
@@ -298,7 +303,7 @@ fn build_jump_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
 	let cg_ea = func_ea.unwrap_or(ea);
 
 	vec![
-		MenuItem::new("Jump to address…")
+		MenuItem::new(stencil_i18n::tr!("disasm.jump_to_address"))
 			.lead(Icon::Compass)
 			.keys("G")
 			.on_click(move |doc: &mut Document| {
@@ -309,7 +314,7 @@ fn build_jump_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
 					});
 				});
 			}),
-		MenuItem::new("Jump back")
+		MenuItem::new(stencil_i18n::tr!("disasm.jump_back"))
 			.lead(Icon::Back)
 			.keys("esc")
 			.disabled(!has_back)
@@ -318,7 +323,7 @@ fn build_jump_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
 					super::nav_back(app, id);
 				});
 			}),
-		MenuItem::new("Jump forward")
+		MenuItem::new(stencil_i18n::tr!("disasm.jump_forward"))
 			.lead(Icon::Forward)
 			.keys("⌥→")
 			.disabled(!has_forward)
@@ -362,7 +367,7 @@ fn build_jump_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
 				crate::view::defer(doc, move |app| open_call_graph(app, id, cg_ea, "both"))
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Bookmark position…")
+		MenuItem::new(stencil_i18n::tr!("disasm.bookmark_position"))
 			.lead(Icon::Star)
 			.keys("⌥M")
 			.checked(bookmarked)
@@ -370,7 +375,7 @@ fn build_jump_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| open_bookmark_note(app, id, ea))
 			}),
-		MenuItem::new("Jump to bookmark…")
+		MenuItem::new(stencil_i18n::tr!("disasm.jump_to_bookmark"))
 			.lead(Icon::List)
 			.keys("⌃M")
 			.on_click(move |doc: &mut Document| {
@@ -402,9 +407,9 @@ fn build_view_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
 		.map(|v| v.calc_expr.clone())
 		.unwrap_or_default();
 	let split_dir_label = if split_vertical {
-		"Split vertical (top / bottom)"
+		stencil_i18n::tr!("disasm.split_vertical_top_bottom")
 	} else {
-		"Split horizontal (left / right)"
+		stencil_i18n::tr!("disasm.split_horizontal_left_right")
 	};
 	let split_dir_icon = if split_vertical {
 		Icon::SplitDown
@@ -417,7 +422,7 @@ fn build_view_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
 		build_primary_surface_submenu(app, id),
 		build_split_surface_submenu(app, id),
 		MenuItem::separator(),
-		MenuItem::new("Toggle split")
+		MenuItem::new(stencil_i18n::tr!("disasm.toggle_split"))
 			.lead(Icon::Split)
 			.checked(split_open)
 			.on_click(move |doc: &mut Document| {
@@ -429,7 +434,7 @@ fn build_view_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| super::toggle_split_vertical(app, id))
 			}),
-		MenuItem::new("Swap panes (⇄)")
+		MenuItem::new(stencil_i18n::tr!("disasm.swap_panes"))
 			.lead(Icon::Swap)
 			.disabled(!split_open)
 			.on_click(move |doc: &mut Document| {
@@ -450,7 +455,7 @@ fn build_view_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
 		build_subviews_submenu(app, id),
 		MenuItem::separator(),
 		build_sidebar_mode_submenu(app, id),
-		MenuItem::new("Toggle Inspector")
+		MenuItem::new(stencil_i18n::tr!("disasm.toggle_inspector_view_menu"))
 			.lead(Icon::DockRight)
 			.keys("]")
 			.checked(insp_open)
@@ -459,7 +464,7 @@ fn build_view_top_menu(app: &Tern, id: u64) -> Vec<MenuItem> {
 			}),
 		build_drawer_submenu(app, id),
 		MenuItem::separator(),
-		MenuItem::new("Calculator…")
+		MenuItem::new(stencil_i18n::tr!("disasm.calculator"))
 			.lead(Icon::Sigma)
 			.keys("?")
 			.on_click(move |doc: &mut Document| {
@@ -737,14 +742,17 @@ pub fn disasm_row(
 	));
 
 	let rename_fallback = token_target.and(token_owned);
-	items.push(MenuItem::new("Rename…").lead(Icon::Pen).keys("N").on_click(
-		move |doc: &mut Document| {
-			let rename_fallback = rename_fallback.clone();
-			crate::view::defer(doc, move |app| {
-				open_rename_for_ea(app, id, target_ea, rename_fallback.clone());
-			});
-		},
-	));
+	items.push(
+		MenuItem::new(stencil_i18n::tr!("disasm.rename"))
+			.lead(Icon::Pen)
+			.keys("N")
+			.on_click(move |doc: &mut Document| {
+				let rename_fallback = rename_fallback.clone();
+				crate::view::defer(doc, move |app| {
+					open_rename_for_ea(app, id, target_ea, rename_fallback.clone());
+				});
+			}),
+	);
 	items.push(
 		MenuItem::new("Set type…")
 			.lead(Icon::Type)
@@ -801,7 +809,7 @@ pub fn disasm_row(
 	// The row's address as a bookmark; jumping anywhere, search and the
 	// layout are the ⋯ menu's (and their keys).
 	items.push(
-		MenuItem::new("Bookmark…")
+		MenuItem::new(stencil_i18n::tr!("disasm.bookmark"))
 			.lead(Icon::Star)
 			.keys("⌥M")
 			.checked(is_bookmarked(app, id, ea))
@@ -842,7 +850,7 @@ pub fn disasm_row(
 	}
 	if has_highlights {
 		items.push(
-			MenuItem::new("Clear all highlights")
+			MenuItem::new(stencil_i18n::tr!("disasm.clear_all_highlights"))
 				.lead(Icon::X)
 				.on_click(move |doc: &mut Document| {
 					crate::view::defer(doc, move |app| super::clear_all_highlights(app, id))
@@ -1192,12 +1200,14 @@ pub fn pseudo_line(
 		);
 	}
 	if let Some(line_str) = active_line_text {
-		copy_items.push(MenuItem::new("Copy line").lead(Icon::Copy).on_click(
-			move |doc: &mut Document| {
-				let line_str = line_str.clone();
-				crate::view::defer(doc, move |app| copy_text(app, &line_str, "pseudocode line"));
-			},
-		));
+		copy_items.push(
+			MenuItem::new(stencil_i18n::tr!("disasm.copy_line"))
+				.lead(Icon::Copy)
+				.on_click(move |doc: &mut Document| {
+					let line_str = line_str.clone();
+					crate::view::defer(doc, move |app| copy_text(app, &line_str, "pseudocode line"));
+				}),
+		);
 	}
 	if has_func {
 		copy_items.push(
@@ -1470,7 +1480,7 @@ pub fn function_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: Stri
 	let name_for_copy = name;
 
 	let copy_items = vec![
-		MenuItem::new("Name")
+		MenuItem::new(stencil_i18n::tr!("disasm.name"))
 			.lead(Icon::Copy)
 			.on_click(move |doc: &mut Document| {
 				let name_for_copy = name_for_copy.clone();
@@ -1535,7 +1545,7 @@ pub fn function_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: Stri
 				crate::view::defer(doc, move |app| super::open_xrefs_tree(app, id, ea, "to"))
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Rename…")
+		MenuItem::new(stencil_i18n::tr!("disasm.rename"))
 			.lead(Icon::Pen)
 			.keys("N")
 			.on_click(move |doc: &mut Document| {
@@ -1565,7 +1575,7 @@ pub fn function_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: Stri
 					super::open_stack_frame(app, id);
 				});
 			}),
-		MenuItem::new("Toggle bookmark")
+		MenuItem::new(stencil_i18n::tr!("disasm.toggle_bookmark"))
 			.lead(Icon::Star)
 			.keys("M")
 			.checked(bookmarked)
@@ -1642,7 +1652,7 @@ pub fn name_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: String) 
 				crate::view::defer(doc, move |app| open_call_graph(app, id, ea, "both"))
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Rename…")
+		MenuItem::new(stencil_i18n::tr!("disasm.rename"))
 			.lead(Icon::Pen)
 			.keys("N")
 			.on_click(move |doc: &mut Document| {
@@ -1657,7 +1667,7 @@ pub fn name_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: String) 
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| open_set_type_for_ea(app, id, ea, None))
 			}),
-		MenuItem::new("Toggle bookmark")
+		MenuItem::new(stencil_i18n::tr!("disasm.toggle_bookmark"))
 			.lead(Icon::Star)
 			.keys("M")
 			.checked(bookmarked)
@@ -1949,7 +1959,7 @@ pub fn string_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, text: String
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| open_rename_for_ea(app, id, ea, None))
 			}),
-		MenuItem::new("Toggle bookmark")
+		MenuItem::new(stencil_i18n::tr!("disasm.toggle_bookmark"))
 			.lead(Icon::Star)
 			.keys("M")
 			.checked(bookmarked)
@@ -2141,7 +2151,7 @@ pub fn symbol_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: String
 				crate::view::defer(doc, move |app| open_call_graph(app, id, ea, "both"))
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Rename…")
+		MenuItem::new(stencil_i18n::tr!("disasm.rename"))
 			.lead(Icon::Pen)
 			.keys("N")
 			.on_click(move |doc: &mut Document| {
@@ -2156,7 +2166,7 @@ pub fn symbol_row(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, name: String
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| open_set_type_for_ea(app, id, ea, None))
 			}),
-		MenuItem::new("Toggle bookmark")
+		MenuItem::new(stencil_i18n::tr!("disasm.toggle_bookmark"))
 			.lead(Icon::Star)
 			.keys("M")
 			.checked(bookmarked)
@@ -2287,7 +2297,7 @@ pub fn navband(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64) {
 			.on_click(move |doc: &mut Document| {
 				crate::view::defer(doc, move |app| show_in_hex(app, id, ea))
 			}),
-		MenuItem::new("Toggle bookmark")
+		MenuItem::new(stencil_i18n::tr!("disasm.toggle_bookmark"))
 			.lead(Icon::Star)
 			.keys("M")
 			.checked(bookmarked)
@@ -2369,12 +2379,14 @@ fn build_disasm_copy_submenu(
 		);
 	}
 	if !line_text.trim().is_empty() {
-		copy_items.push(MenuItem::new("Copy line").lead(Icon::Copy).on_click(
-			move |doc: &mut Document| {
-				let line_text = line_text.clone();
-				crate::view::defer(doc, move |app| copy_text(app, &line_text, "line"));
-			},
-		));
+		copy_items.push(
+			MenuItem::new(stencil_i18n::tr!("disasm.copy_line"))
+				.lead(Icon::Copy)
+				.on_click(move |doc: &mut Document| {
+					let line_text = line_text.clone();
+					crate::view::defer(doc, move |app| copy_text(app, &line_text, "line"));
+				}),
+		);
 	}
 	if !bytes_hex.trim().is_empty() {
 		copy_items.push(MenuItem::new("Copy raw bytes").lead(Icon::Binary).on_click(
