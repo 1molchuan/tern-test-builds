@@ -2168,6 +2168,13 @@ export type ReviewChangedEvent = {
 	pane: number,
 }
 
+--- Window only: `git_changed` payload: the refs, working tree or running operation of a local repository Tern
+--- follows changed. `cx.git:repo(ev.root)` and `cx.git:status(ev.root)` read it now.
+export type GitChangedEvent = {
+	--- The repository's root, as `cx.git:repo` gives it.
+	root: string,
+}
+
 --- Window only: `float_moved` payload: a drag or throw let a floating block go. Keyboard moves and plugin calls
 --- don't fire it.
 export type FloatMovedEvent = {
@@ -3302,6 +3309,7 @@ declare tern: {
 	--- Window: `window_start(cx: WindowCx)` and `(ev, cx: WindowCx)`
 	--- for `focus`, `pane_created`, `pane_closed` (PaneLifecycleEvent), `tab_created`, `tab_closed` (TabEvent), `command_started`, `command_finished`, `cwd`,
 	--- `title`, `agent_finished`, `agent_state` (AgentStateEvent), `review_changed` (ReviewChangedEvent),
+	--- `git_changed` (GitChangedEvent),
 	--- `float_moved` (FloatMovedEvent), `split_resized` (SplitResizedEvent), `zoom_changed` (ZoomChangedEvent), `session_ended` (SessionEndedEvent), `budget`
 	--- (BudgetEvent), `canvas_action(ev: CanvasAction, cx) -> boolean?` (truthy consumes the owner's click),
 	--- `canvas_resized` (CanvasResized; every owner handler runs),

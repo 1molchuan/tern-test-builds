@@ -1043,6 +1043,7 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `title` | `({pane, title}, cx)` |
 | `agent_state` | `({pane, old, new}, cx)`: an agent's state, as `cx.agents:list()` gives it (`working`, `waiting_input`, `idle`, `exited`), changed; `old` is `nil` for an agent new since the last look |
 | `review_changed` | `({pane}, cx)`: a review of a local repository opened, or shows another source, side or file, or other files marked reviewed; read it with `cx.git:review(ev.pane)` |
+| `git_changed` | `({root}, cx)`: the refs, working tree or running operation of a local repository Tern follows for a git view changed; read it with `cx.git:repo(ev.root)` or `cx.git:status(ev.root)` |
 | `agent_finished` | `({pane, result}, cx)`: an agent's turn ended (`result` is `done` or `failed` as it reported) or the agent did (`exited`, or `closed` with its block) |
 | `float_moved` | `({pane, tab, over, corner?, stashed?, docked?}, cx)`: the user let go of a float they dragged or threw; it snapped to `corner` of `over`, slid off the `stashed` edge, or docked on the `docked` side of `over` |
 | `split_resized` | `({tab, split, ratio}, cx)`: the user moved a split (dragged or double-clicked a divider, a resize chord, or Even out splits), one event per split that changed; `split` is the split's `id` in `cx.session:layout`, `ratio` its share now; `cx.layout` calls never fire it |
@@ -2195,6 +2196,7 @@ resetting a VM drops late answers.
 
 `diff` cannot combine `staged = true` and `rev`. Mutations share the git block's
 serialized worker, undo journal and refresh of every open block on the root.
+The `git_changed` event tells when a repository a git view shows changed.
 
 ```lua
 local repo = await(cx.git:repo("@focused"))

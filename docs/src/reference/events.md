@@ -309,6 +309,7 @@ ends that happened meanwhile (at most 64 per plugin). The payload:
 | `title` | `(ev, cx)` | `{pane: number, title: string}` |
 | `agent_state` | `(ev, cx)` | `{pane: number, old: string?, new: string}` |
 | `review_changed` | `(ev, cx)` | `{pane: number}` |
+| `git_changed` | `(ev, cx)` | `{root: string}` |
 | `agent_finished` | `(ev, cx)` | `{pane: number, result: "done" \| "failed" \| "exited" \| "closed"}` |
 | `float_moved` | `(ev, cx)` | `{pane: number, tab: number, over: number, corner: string?, stashed: string?, docked: string?}` |
 | `split_resized` | `(ev, cx)` | `{tab: number, split: number, ratio: number}` |
@@ -438,6 +439,41 @@ it starts to is not a change.
 | Field | Meaning |
 | --- | --- |
 | `pane` | The review's pane |
+
+### `git_changed`
+
+Something in a repository changed, whoever changed it: a file, the index, a
+branch, tag, stash or other ref, `HEAD`, a branch's upstream, or a merge,
+rebase, cherry-pick or revert that began or ended. A linked worktree that
+was added, removed or moved to another commit counts too. Read the new state
+through `cx.git`:
+
+```lua
+tern.on("git_changed", function(ev, cx)
+	cx.git:status(ev.root):next(function(status, err)
+		if status then
+			tern.log.info(ev.root, #status.unstaged)
+		end
+	end)
+end)
+```
+
+It covers the local repositories Tern already follows for a git view, and
+starts following none: it fires when Tern next reads the repository, once
+however much changed since. A repository's first read fires nothing, also
+when it was closed and opens again. Neither does a read that finds nothing
+new, nor loading more history, selecting a commit or opening a diff. The
+window compares repositories only while some plugin listens.
+
+A git view has to be on screen for changes to be told as they happen: a git
+block, or the Changes or Branches tab of the Files pane. While none shows
+the repository, a change may be told late, or not at all once the last git
+view of it closes. Read what you need once at the start instead of waiting
+for the first event.
+
+| Field | Meaning |
+| --- | --- |
+| `root` | The repository's root, as `cx.git:repo` gives it |
 
 ### `agent_finished`
 

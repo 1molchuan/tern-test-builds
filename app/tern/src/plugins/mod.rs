@@ -522,6 +522,12 @@ pub enum Event {
 		/// The review's pane.
 		pane: u64,
 	},
+	/// A repository's refs, working tree or running operation changed
+	/// (`git_changed`).
+	GitChanged {
+		/// Its worktree root.
+		root: String,
+	},
 	/// A drag (or throw) let a floating block go (`float_moved`).
 	FloatMoved {
 		/// The block.
@@ -608,6 +614,7 @@ impl Event {
 			Self::AgentFinished { .. } => "agent_finished",
 			Self::AgentState { .. } => "agent_state",
 			Self::ReviewChanged { .. } => "review_changed",
+			Self::GitChanged { .. } => "git_changed",
 			Self::FloatMoved { .. } => "float_moved",
 			Self::SplitResized { .. } => "split_resized",
 			Self::ZoomChanged { .. } => "zoom_changed",
