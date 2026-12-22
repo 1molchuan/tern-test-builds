@@ -1128,6 +1128,7 @@ impl Views {
 			.rfind(|surface| !surfaces.covers(surface) && Some(surface.key()) != waiting)
 			.map(|surface| surface.key());
 		let mut at = 0;
+		let mut carry = false;
 		for surface in surfaces.iter() {
 			let key = surface.key();
 			let cover = surfaces.covers(surface);
@@ -1221,6 +1222,8 @@ impl Views {
 			let under = stand_in.is_some_and(|s| s.inline == key);
 			if under != m.under {
 				m.under = under;
+				// The keys in its cards would stay on a strip no longer shown.
+				carry |= under && m.view.tray_focused(ui);
 				m.view.set_hidden(ui, under);
 				for (_, copy) in &m.copies {
 					copy.set_hidden(ui, under);
@@ -1277,6 +1280,16 @@ impl Views {
 		if switching {
 			self.stand_in = stand_in;
 			grid.scroll_to_end(ui, term);
+		}
+		// The chat standing in takes them in its own cards, else its composer.
+		if carry {
+			ui.blur();
+			let entered = stand_in
+				.and_then(|s| self.mounted.iter_mut().find(|m| m.key == s.screen))
+				.is_some_and(|m| m.view.enter_tray(ui));
+			if !entered {
+				grid.focus(ui);
+			}
 		}
 		changed
 	}

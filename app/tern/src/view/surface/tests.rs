@@ -159,6 +159,72 @@ fn double_left_reenters_the_tray_as_soon_as_an_agent_hands_back_focus() {
 	assert_eq!(&*written.lock(), b"a");
 }
 
+/// omp opens a subagent's chat as a screen surface standing in for the
+/// session's: the keys the session's cards held go to the stand-in's, not
+/// to a strip hidden with the session (where no key reached anything).
+#[test]
+fn a_chat_standing_in_takes_the_keys_from_the_cards_it_hides() {
+	use stencil_ui::InputEvent;
+	use stencil_window::Doc;
+
+	use crate::{
+		session::{Session, tests::heard_pane},
+		settings::Settings,
+	};
+
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let pane = app.session.focus_id().unwrap();
+	let (_inbox, _written) = heard_pane(&mut app.session, pane);
+	let recording = include_str!("../../../goldens/fixtures/omp-tray-viewing.jsonl");
+	let first = "1".parse().unwrap();
+	let feed = |app: &mut Tern, bytes: &[u8]| {
+		let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+		term.screen_mut().feed(bytes);
+	};
+	feed(&mut app, &replay(recording, None, Some(&first)).unwrap());
+	let draw = |app: &mut Tern| {
+		app.render();
+		app.ui.dispatch_pending();
+		app.drain_deferred();
+		crate::view::keys::publish(app);
+	};
+	let press = |app: &mut Tern, key| {
+		let mods = Modifiers::default();
+		let physical = Default::default();
+		app.ui()
+			.handle_input(InputEvent::KeyDown { key, mods, physical, repeat: false });
+		app.ui()
+			.handle_input(InputEvent::KeyUp { key, mods, physical });
+		app.stage.reclaim_terms(&mut app.session);
+		app.drain_deferred();
+	};
+	let in_tray = |app: &Tern| app.stage.surfaces(pane).unwrap().tray_focused(&app.ui);
+	draw(&mut app);
+	press(&mut app, Key::Left);
+	press(&mut app, Key::Left);
+	assert!(in_tray(&app));
+
+	// The stand-in: the session's theme and first frame, as surface s:2.
+	let lines: Vec<&str> = recording.lines().collect();
+	let open = r#"{"t":1,"dir":"out","verb":"o","body":{"id":"s:2","mode":"screen","inline":true,"role":"omp.session"}}"#;
+	let agent = [open, &lines[1].replace("s:1", "s:2"), &lines[2].replace("s:1", "s:2")].join("\n");
+	feed(&mut app, &replay(&agent, None, None).unwrap());
+	draw(&mut app);
+	draw(&mut app);
+	let focus = app.ui.focused().expect("something has the keys");
+	assert!(
+		!app
+			.ui
+			.inclusive_ancestors(focus)
+			.any(|a| app.ui.has_class(a, "sf-hidden")),
+		"the keys are on something shown"
+	);
+	assert!(in_tray(&app), "in the stand-in's cards");
+}
+
 fn verbs(bytes: &[u8]) -> Vec<String> {
 	String::from_utf8_lossy(bytes)
 		.split("\x1b_tsp;")

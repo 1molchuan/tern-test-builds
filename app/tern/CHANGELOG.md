@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Opening a subagent from the agent cards with ⏎ left the keyboard nowhere: ←← and typing did nothing until a click
+
 ## 1.0.2
 
 ### Breaking Changes
