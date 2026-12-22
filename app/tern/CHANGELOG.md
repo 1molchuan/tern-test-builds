@@ -65,6 +65,38 @@ versions (`src/changelog.rs`).
 #### Tabs
 
 - **Agent activity in tabs**: side tabs and Rail can show what an agent is doing under the tab's name (Settings › Appearance › Show agent activity in tabs)
+- A disconnected host with a long name no longer pushes its Retry button out of the vertical tab list, where it covered and blurred a browser block beside the sidebar
+- In Float with side tabs, the toolbar could overlap the session name and spill over the terminal
+- With Float and Side tabs, typing and pointer movement no longer shift the terminal, and full screen no longer leaves an empty strip at the top
+- Switching to a tab with long agent chats stuttered, most of all when their agents were asleep
+
+#### Carly
+
+- Carly chat bubbles, Carly's avatar and pill glow, and the Fix it toast action lost their colors (making outgoing messages white-on-white in light mode)
+
+#### macOS
+
+- Existing terminals keep access to external drives when another device updates Tern on this Mac
+- Shortcuts set for menu items in System Settings, and macOS's own window tiling keys, did nothing while a terminal had the keyboard
+
+#### Windows
+
+- ACP agent chats (Antigravity, Claude, Codex, Copilot) now resume after Tern restarts or updates instead of dying or garbling the PowerShell pane they ran in
+- On Windows 10 PCs and virtual machines without a graphics card, gradient text had holes, gradient-filled boxes had square corners, and some borders filled their box
+- Carly said omp was not found when omp was installed only on your `PATH`, such as with Scoop's bun, and the omp Tern found ran without the rest of your `PATH`
+
+#### Linux
+
+- After its first launch, an update or a graphics driver update, Tern kept memory it no longer used until it restarted: tens of megabytes, or hundreds with OpenGL
+- Launching Tern from a launcher pinned to the GNOME dock no longer shows its window on a second Tern icon
+- On Wayland, Tern could reopen a large window with its right and bottom edges off-screen
+- Browser blocks on Linux played web audio and videos without sound
+
+#### iOS & Android
+
+- Tapping the size stepper beside Settings › Appearance › Font or UI font no longer opens the font chooser
+- Turning a phone sideways while viewing an image, diagram or 3D model no longer blanks the picture and scrambles the viewer's bars
+- On some Android phones, scrolling and animations no longer stay at 60 Hz with Settings › Advanced › Rendering › Frame rate set to Display or 120
 
 #### Plugins
 

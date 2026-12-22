@@ -844,6 +844,69 @@ fn a_control_chord_ending_a_composition_reaches_the_program_after_it() {
 	assert!(sent.lock().is_empty(), "the composition goes on");
 }
 
+/// On macOS a key for the program waits for the menu bar: a shortcut the
+/// user or the system gave a menu item (⌃⌥⌘↑ for Zoom, 🌐⌃← for tiling)
+/// never reaches the program, any other key does, once.
+#[test]
+fn keys_reach_the_program_only_when_the_menu_bar_leaves_them() {
+	use stencil_ui::{InputEvent, Physical};
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut doc = Document::new();
+	let body = doc.body();
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	let mut screen = stencil_term::Screen::new(80, 24);
+	screen.feed(b"\x1b[>1u");
+	let inbox = stencil_term::Inbox::new();
+	let term = Rc::new(RefCell::new(Terminal::remote(screen, Recorder(sent.clone()), &inbox)));
+	let handle = GridHandle::mount(&mut doc, body, term);
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.set_options(doc, Options { keyboard: Keyboard::Apple, ..Options::default() });
+	});
+	let input = handle.get(&doc).unwrap().input();
+	doc.focus(input);
+	let down =
+		|key, mods| InputEvent::KeyDown { key, mods, repeat: false, physical: Physical::default() };
+	let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
+	let all = Modifiers { primary: true, alt: true, ..ctrl };
+
+	for (key, mods, bytes) in [
+		(Key::Up, all, "\x1b[1;15A"),
+		(Key::Left, ctrl, "\x1b[1;5D"),
+		// Keys with a default action in a text field: it must not run.
+		(Key::Tab, Modifiers::default(), "\t"),
+		(Key::Enter, Modifiers::default(), "\r"),
+	] {
+		// The menu bar takes it: nothing more comes.
+		doc.set_menus_next(true);
+		assert!(!doc.handle_input(down(key, mods)), "{key:?} is left to the menu bar");
+		assert!(doc.holds_key());
+		assert_eq!(doc.focused(), Some(input));
+		assert!(sent.lock().is_empty(), "{key:?} waits");
+
+		// It leaves it.
+		doc.set_menus_next(true);
+		doc.handle_input(down(key, mods));
+		assert!(doc.handle_input(InputEvent::KeyUnclaimed));
+		assert!(!doc.handle_input(InputEvent::KeyUnclaimed), "{key:?} is sent once");
+		assert_eq!(String::from_utf8_lossy(&sent.lock()), bytes);
+		sent.lock().clear();
+
+		// Without a menu bar next it goes right away.
+		assert!(doc.handle_input(down(key, mods)));
+		assert!(!doc.holds_key());
+		assert_eq!(String::from_utf8_lossy(&sent.lock()), bytes);
+		sent.lock().clear();
+	}
+	assert!(doc.node(input).input().value().is_empty());
+
+	// ⌘C and the menus' standard chords are never held.
+	let cmd = Modifiers { primary: true, ..Modifiers::default() };
+	doc.set_menus_next(true);
+	doc.handle_input(down(Key::Char('m'), cmd));
+	assert!(!doc.holds_key());
+}
+
 #[test]
 fn shift_arrows_select_at_the_shell_but_reach_raw_programs_unmodified() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
