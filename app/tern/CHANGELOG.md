@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Linux
+
+- Git marks in Files could stay out of date after edits in collapsed folders, staging or commits outside Tern
+
 ## 1.0.2
 
 ### Breaking Changes
