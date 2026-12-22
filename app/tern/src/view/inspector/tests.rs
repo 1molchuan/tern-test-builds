@@ -1,5 +1,7 @@
 //! Exercise the same event boundary as a real pane; no model or remote job.
 
+use std::path::Path;
+
 use serde_json::json;
 
 use super::*;
@@ -119,30 +121,73 @@ fn a_failed_agent_in_history_is_not_a_success_or_counted_twice() {
 }
 
 #[test]
-fn controls_follow_the_live_agent_not_a_stale_pane_or_turn() {
-	let dir = tempfile::tempdir().unwrap();
-	let settings =
-		Settings { shell: String::from("/bin/sh"), agent_inspector: true, ..Settings::default() };
-	let mut app = Tern::new(Session::new(settings, dir.path().to_owned(), true));
+fn a_shut_history_stays_reachable_where_it_may_hold_a_match() {
+	let mut data =
+		input(1, NodeId::default(), include_str!("../../../goldens/fixtures/omp-tray-done.jsonl"))
+			.data;
+	data.done.as_mut().unwrap().entries.clear();
+	let count = data.done.as_ref().unwrap().count;
+	let row = |filter: Filter, query: &str| {
+		let history = list::history(&data, &Options {
+			filter,
+			query: query.into(),
+			..Options::default()
+		});
+		history.group.map(|_| history.count)
+	};
+	assert_eq!(row(Filter::All, ""), Some(count));
+	assert_eq!(row(Filter::Done, ""), Some(count));
+	assert_eq!(row(Filter::Failed, ""), Some(count));
+	assert_eq!(row(Filter::All, "probe"), Some(count));
+	assert_eq!(row(Filter::Live, ""), None);
+}
+
+/// An app whose focused pane shows a recorded omp chat with agents.
+fn chat(dir: &Path, agent_inspector: bool) -> (Tern, u64) {
+	let settings = Settings { shell: String::from("/bin/sh"), agent_inspector, ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, dir.to_owned(), true));
 	app.session.set_wake(stencil_thread::Wake::Noop);
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
 	let pane = app.session.focus_id().unwrap();
-	let feed = |app: &mut Tern, bytes: &[u8]| {
-		app.stage.reclaim_terms(&mut app.session);
-		app.session
-			.pane_mut(pane)
-			.unwrap()
-			.term
-			.as_mut()
-			.unwrap()
-			.screen_mut()
-			.feed(bytes);
-		app.render();
-		app.stage.reclaim_terms(&mut app.session);
-	};
 	let recording = include_str!("../../../goldens/fixtures/fleet-glance.jsonl");
-	let bytes = crate::view::surface::recorded(recording);
-	feed(&mut app, &bytes);
+	feed(&mut app, pane, &crate::view::surface::recorded(recording));
+	(app, pane)
+}
+
+/// The program in `pane` writes `bytes`.
+fn feed(app: &mut Tern, pane: u64, bytes: &[u8]) {
+	app.stage.reclaim_terms(&mut app.session);
+	app.session
+		.pane_mut(pane)
+		.unwrap()
+		.term
+		.as_mut()
+		.unwrap()
+		.screen_mut()
+		.feed(bytes);
+	app.render();
+	app.stage.reclaim_terms(&mut app.session);
+}
+
+#[test]
+fn a_chat_shows_nothing_of_the_inspector_while_its_setting_is_off() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, pane) = chat(dir.path(), false);
+	assert!(available(&app, pane), "the chat has agents to inspect");
+	let offered =
+		|app: &Tern| !app.ui.query_all(".tn-insp-t.offered, .tn-inspector.on").unwrap().is_empty();
+	assert!(!offered(&app));
+	crate::view::inspector_dock::toggle(&mut app);
+	assert!(offered(&app));
+	app.stage.reclaim_terms(&mut app.session);
+	crate::view::inspector_dock::toggle(&mut app);
+	assert!(!offered(&app));
+}
+
+#[test]
+fn controls_follow_the_live_agent_not_a_stale_pane_or_turn() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, pane) = chat(dir.path(), true);
 	let source = Source { pane, instance: live(&app, pane).unwrap().doc().epoch().instance() };
 	let actions = |app: &Tern| {
 		app.stage
@@ -169,7 +214,7 @@ fn controls_follow_the_live_agent_not_a_stale_pane_or_turn() {
 		.unwrap();
 	let update =
 		json!({"sf":surface.id(), "s":3, "ops":[["set", agent.id(), {"switchModel":true}]]});
-	feed(&mut app, format!("\x1b_tsp;f;{update}\x1b\\").as_bytes());
+	feed(&mut app, pane, format!("\x1b_tsp;f;{update}\x1b\\").as_bytes());
 	perform(&mut app, source, Verb::Model, "UxPhone");
 	perform(&mut app, source, Verb::Stop, "UxPhone");
 	assert_eq!(&actions(&app)[2..], [
@@ -179,7 +224,7 @@ fn controls_follow_the_live_agent_not_a_stale_pane_or_turn() {
 	let id = live(&app, pane).unwrap().id();
 	let tray_id = model::tray(live(&app, pane).unwrap().doc()).unwrap().id();
 	let readonly = json!({"sf":id,"s":4,"ops":[["set",tray_id,{"readonly":true}]]});
-	feed(&mut app, format!("\x1b_tsp;f;{readonly}\x1b\\").as_bytes());
+	feed(&mut app, pane, format!("\x1b_tsp;f;{readonly}\x1b\\").as_bytes());
 	perform(&mut app, source, Verb::Retry, "UxCharts");
 	perform(&mut app, source, Verb::Stop, "UxPhone");
 	assert_eq!(actions(&app).len(), 4, "a read-only update revokes the old buttons");

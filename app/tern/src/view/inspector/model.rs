@@ -190,8 +190,6 @@ pub(super) struct Done {
 	pub names:   String,
 	/// Its closer look's rows, newest first; empty while that look is shut.
 	pub entries: Vec<DoneEntry>,
-	/// How many of [`Self::count`] [`Self::entries`] leaves out.
-	pub more:    u64,
 }
 
 /// One finished agent in the done card's closer look.
@@ -582,7 +580,6 @@ fn done(doc: &Document, card: &Node, peek: Option<&Node>) -> Done {
 		count,
 		names: first(doc, card, |n| role(n) == Some("omp.tray.doing"))
 			.map_or_default(|n| leaf_text(doc, n)),
-		more: count.saturating_sub(entries.len() as u64),
 		entries,
 	}
 }
@@ -766,12 +763,9 @@ mod tests {
 			json!([{"id": "tray", "k": "col", "p": {"role": "omp.tray"}, "c": kids}])
 		};
 		let shut = snapshot(json!([]), dock(false)).done.expect("done");
-		assert_eq!(
-			(shut.count, shut.names.as_str(), shut.entries.len(), shut.more),
-			(3, "Map, Lint, Audit", 0, 3)
-		);
+		assert_eq!((shut.count, shut.names.as_str(), shut.entries.len()), (3, "Map, Lint, Audit", 0));
 		let open = snapshot(json!([]), dock(true)).done.expect("done");
-		assert_eq!(open.more, 1);
+		assert_eq!(open.count, 3);
 		assert_eq!(open.entries[0], DoneEntry {
 			id:       "Map".into(),
 			name:     "Map".into(),

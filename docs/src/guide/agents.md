@@ -146,9 +146,10 @@ waits for a pause first. Turn it off under Settings › Agents › Notifications
 
 ## Agent Inspector
 
-In an omp chat, click the right sidebar button in the tab bar or run
+Turn on **Agent Inspector** under Settings › Appearance › Programs or run
 **Show Agent Inspector** in the palette. The inspector follows the focused
-chat. It needs **Agents tray** under Settings › Appearance › Programs.
+omp chat; while it is on, a button in the tab bar hides it. It needs
+**Agents tray** on the same settings page.
 
 - Each row shows the agent's name, current activity, model and thinking
   effort when available. A dot next to the timer marks a running agent.
@@ -163,8 +164,8 @@ chat. It needs **Agents tray** under Settings › Appearance › Programs.
   doesn't send it. The other controls depend on what the agent offers, such
   as switching its model, stopping a turn or retrying a failed run.
 - Press ↑ or ↓ in search to inspect a result and Enter to open it. Escape
-  clears the search, then returns to the chat. The timeline button opens
-  Work Tape for the session. While the inspector is open the tray folds to
+  clears the search, then returns to the chat. **Tape** opens the Tape of
+  the session. While the inspector is open the tray folds to
   status dots unless a job is queued, running or failed. Its keyboard shortcut
   still brings the cards back.
 - Drag the left edge to resize. Double-click the edge or press Home with

@@ -7,7 +7,7 @@ use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use tern_surface::fleet::Status;
 
-use super::model::{Agent, DoneEntry, Snapshot};
+use super::model::{Agent, Done, DoneEntry, Snapshot};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Filter {
@@ -48,6 +48,10 @@ impl Filter {
 #[derive(Default)]
 pub(super) struct History<'a> {
 	pub counts:  [usize; 4],
+	/// The done card, while it holds or may hold what the filter asks for.
+	pub group:   Option<&'a Done>,
+	/// How many agents [`Self::group`]'s row stands for.
+	pub count:   u64,
 	pub entries: Vec<&'a DoneEntry>,
 }
 
@@ -56,9 +60,18 @@ pub(super) fn history<'a>(data: &'a Snapshot, options: &Options) -> History<'a> 
 	for a in &data.agents {
 		out.counts[Filter::of(a) as usize] += 1;
 	}
-	let Some(group) = data.done.as_ref().filter(|g| !g.entries.is_empty()) else {
+	let Some(group) = data.done.as_ref() else {
 		return out;
 	};
+	if group.entries.is_empty() {
+		// Shut, it names its agents but not how each ended: opening it is
+		// the way to the finished and failed ones it holds.
+		if options.filter != Filter::Live {
+			out.group = Some(group);
+			out.count = group.count;
+		}
+		return out;
+	}
 	let mut known: HashSet<_> = data.agents.iter().map(|a| a.id.as_str()).collect();
 	let query = options.query.trim().to_lowercase();
 	for entry in &group.entries {
@@ -78,6 +91,13 @@ pub(super) fn history<'a>(data: &'a Snapshot, options: &Options) -> History<'a> 
 			}
 		}
 		out.entries.push(entry);
+	}
+	if options.filter == Filter::All && query.is_empty() {
+		out.group = Some(group);
+		out.count = group.count;
+	} else if !out.entries.is_empty() {
+		out.group = Some(group);
+		out.count = out.entries.len() as u64;
 	}
 	out
 }

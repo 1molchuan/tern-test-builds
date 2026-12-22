@@ -1931,8 +1931,6 @@
 }
 @scope (.tn-stage) {
 	:scope > .tn-inspector {
-		container-type: inline-size;
-		container-name: inspector;
 		position: absolute;
 		z-index: 31;
 		top: 0;

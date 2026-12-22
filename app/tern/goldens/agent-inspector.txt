@@ -4,7 +4,8 @@ size 1280 800
 ready
 surface-play "goldens/fixtures/omp-tray.jsonl" until 1
 wait 700
-click ".tn-insp-t"
+palette "Show Agent Inspector"
+key Enter
 wait 300
 click ".ai-entry[data-agent='AppleMetal'] .ai-item"
 move 480 420

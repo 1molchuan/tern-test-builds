@@ -35,7 +35,7 @@ fn mark(a: &Agent) -> Option<&'static str> {
 	match a.status? {
 		Status::Failed => Some("failed"),
 		Status::Done => Some("done"),
-		Status::Queued => Some("waiting"),
+		Status::Queued => Some("queued"),
 		Status::Running if a.waiting => Some("waiting"),
 		Status::Running => Some("working"),
 		_ => None,
@@ -111,9 +111,8 @@ pub(super) fn panel(doc: &mut Document, root: NodeId, s: &mut State) {
 	let enabled = s.input.listening;
 	let sort = s.options.sort.title();
 	let expanded = tray.is_some_and(|t| t.peek.as_deref() == Some("done"));
-	let super::list::History { counts, entries: history } = super::list::history(data, &s.options);
-	let all = s.options.filter == Filter::All && query.trim().is_empty();
-	let done = data.done.as_ref().filter(|_| all || !history.is_empty());
+	let super::list::History { counts, group: done, count: finished, entries: history } =
+		super::list::history(data, &s.options);
 	let field = &mut s.field;
 	let labels = &mut s.labels;
 	let rows = s.rows.iter().enumerate().map(|(i, row)| {
@@ -250,7 +249,7 @@ pub(super) fn panel(doc: &mut Document, root: NodeId, s: &mut State) {
 										<button class="ai-steer" disabled={(!enabled).then_some(true)} title={tr!("stage.inspector.message")} aria-label={tr!("stage.inspector.message")} on:click={Action::Run(Verb::Steer, a.id.clone())}><i:message/></button>
 									}
 									if a.acts.model {
-										<button class="ai-change" disabled={(!enabled).then_some(true)} title={tr!("stage.inspector.model")} aria-label={tr!("stage.inspector.model")} on:click={Action::Run(Verb::Model, a.id.clone())}><i:box/></button>
+										<button class="ai-change" disabled={(!enabled).then_some(true)} title={tr!("stage.inspector.model")} aria-label={tr!("stage.inspector.model")} on:click={Action::Run(Verb::Model, a.id.clone())}><i:asterisk/></button>
 									}
 									if a.acts.retry {
 										<button class="ai-retry" disabled={(!enabled).then_some(true)} on:click={Action::Run(Verb::Retry, a.id.clone())}><i:refresh/>{tr!("stage.inspector.retry")}</button>
@@ -264,7 +263,7 @@ pub(super) fn panel(doc: &mut Document, root: NodeId, s: &mut State) {
 										<button class="ai-peek" aria-expanded={if s.activity { "true" } else { "false" }} title={tr!("stage.inspector.activity")} aria-label={tr!("stage.inspector.activity")} on:click={Action::Activity}><i:history/></button>
 									}
 									if a.acts.stop {
-										<button class="ai-stop" disabled={(!enabled).then_some(true)} title={tr!("stage.inspector.stop")} aria-label={tr!("stage.inspector.stop")} on:click={Action::Run(Verb::Stop, a.id.clone())}><i:circle-stop/></button>
+										<button class="ai-stop" disabled={(!enabled).then_some(true)} title={tr!("stage.inspector.stop")} aria-label={tr!("stage.inspector.stop")} on:click={Action::Run(Verb::Stop, a.id.clone())}><i:stop/></button>
 									}
 								</div>
 							</div>
@@ -273,7 +272,7 @@ pub(super) fn panel(doc: &mut Document, root: NodeId, s: &mut State) {
 				}
 				if let Some(group) = done {
 					<button class="ai-finished" aria-expanded={if expanded { "true" } else { "false" }} disabled={(!enabled).then_some(true)} on:click={Action::Run(Verb::Finished, String::new())}>
-						<span class="ai-line"><i:history/><span class="ai-name">{tr!("stage.inspector.history")}</span><span>{if all { group.count } else { history.len() as u64 }}</span><i:chev/></span>
+						<span class="ai-line"><i:history/><span class="ai-name">{tr!("stage.inspector.history")}</span><span>{finished}</span><i:chev/></span>
 						if !expanded { <span class="ai-sub">{group.names.as_str()}</span> }
 					</button>
 					for e in history, key = e.id.clone() {
@@ -281,9 +280,6 @@ pub(super) fn panel(doc: &mut Document, root: NodeId, s: &mut State) {
 							<span class="ai-line"><span class="ai-name">{e.name.as_str()}</span><span>{state_label(e.status)}</span></span>
 							<span class="ai-sub">{e.meta.as_str()}</span>
 						</button>
-					}
-					if expanded && group.more > 0 && tray.is_some_and(|t| t.hub) {
-						<button class="ai-more" disabled={(!enabled).then_some(true)} on:click={Action::Run(Verb::Hub, String::new())}>{tr!("stage.inspector.all_agents")}</button>
 					}
 				}
 			</div>
@@ -293,7 +289,7 @@ pub(super) fn panel(doc: &mut Document, root: NodeId, s: &mut State) {
 						<button class="ai-hub" disabled={(!enabled).then_some(true)} on:click={Action::Run(Verb::Hub, String::new())}><i:list-tree/>{tr!("stage.inspector.all_agents")}</button>
 					}
 					if tray.is_some_and(|t| !t.readonly) {
-						<button class="ai-tape" disabled={(!enabled).then_some(true)} on:click={Action::Run(Verb::Tape, String::new())}><i:activity/>{tr!("stage.inspector.timeline")}</button>
+						<button class="ai-tape" disabled={(!enabled).then_some(true)} on:click={Action::Run(Verb::Tape, String::new())}><i:activity/>{tr!("stage.inspector.tape")}</button>
 					}
 				</footer>
 			}

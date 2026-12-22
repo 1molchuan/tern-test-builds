@@ -96,7 +96,7 @@
 			}
 		}
 		.ai-clear {
-			width: 18px;
+			width: 20px;
 			height: 20px;
 		}
 	}
@@ -138,27 +138,32 @@
 		}
 	}
 	.ai-list {
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
 		overflow-x: hidden;
 		padding: 6px 7px;
+		> * {
+			flex: none;
+		}
 	}
-	.ai-entry,
-	.ai-finished,
-	.ai-past {
-		margin-bottom: 1px;
-		border-radius: 8px;
-	}
-	/* the house selection: a neutral plate, never accent (files.css) */
+	/* the house selection: a neutral plate, never accent (files.css), fainter once the keys are elsewhere */
 	.ai-entry {
+		border-radius: var(--row-r);
 		&:hover:not(.selected) {
 			background: var(--fill-2);
 		}
 		&.selected {
-			background: var(--row-cur);
+			background: var(--fill-3);
+			.ai:focus-within & {
+				background: var(--row-cur);
+			}
 		}
 	}
+	/* the hit box reaches into the list's own inset, the chevron keeps its place */
 	.ai-row {
 		display: flex;
 		align-items: flex-start;
@@ -166,8 +171,9 @@
 	}
 	.ai-fold {
 		flex: none;
-		width: 15px;
+		width: 20px;
 		height: 28px;
+		margin-left: -5px;
 		color: var(--t3);
 		border-radius: 5px;
 		svg {
@@ -195,9 +201,12 @@
 		padding: 6px 9px;
 		width: 100%;
 		text-align: left;
-		border-radius: 8px;
+		border-radius: var(--row-r);
 		&:active:not(:disabled) {
 			background: var(--fill-2);
+		}
+		&:focus-visible {
+			box-shadow: var(--row-focus);
 		}
 	}
 	.ai-item {
@@ -249,13 +258,12 @@
 		display: block;
 		flex: 1;
 		color: var(--t3);
-		font-size: 11.5px;
-		line-height: 15px;
 	}
 	.selected .ai-sub {
 		color: var(--t2);
 	}
-	/* working: the accent dot; waiting: its outline; failed: red; done: a grey tick */
+	/* the tray's state colors (omp-fleet.css, omp-tray.css). working: the accent; waiting on its own agents or jobs:
+	   the accent at rest; queued: an outline; failed: red; done: a grey tick */
 	.ai-mark {
 		flex: none;
 		display: flex;
@@ -268,10 +276,13 @@
 			background: var(--accent);
 		}
 		&[data-state='waiting'] {
+			background: var(--accent-ring);
+		}
+		&[data-state='queued'] {
 			box-shadow: inset 0 0 0 1px var(--t3);
 		}
 		&[data-state='failed'] {
-			background: var(--bad-ink);
+			background: var(--bad);
 		}
 		&[data-state='done'] {
 			width: 10px;
@@ -304,8 +315,6 @@
 		display: none;
 	}
 	.ai-task {
-		font-size: 11.5px;
-		line-height: 16px;
 		overflow-wrap: anywhere;
 		color: var(--t2);
 		max-height: 48px;
@@ -326,10 +335,14 @@
 			color: var(--bad-ink);
 		}
 	}
-	.ai-target,
-	.ai-plus,
-	.ai-minus {
+	.ai-target {
 		color: var(--t3);
+	}
+	.ai-plus {
+		color: var(--ok-ink);
+	}
+	.ai-minus {
+		color: var(--bad-ink);
 	}
 	.ai-context {
 		margin-left: auto;
@@ -359,9 +372,9 @@
 			min-width: 25px;
 			height: 24px;
 			padding: 0 6px;
-			font-size: 11.5px;
+			font-size: 12px;
 			font-weight: 500;
-			border-radius: 5px;
+			border-radius: var(--ctl-r-sm);
 			color: var(--t2);
 			svg {
 				width: 13px;
@@ -377,7 +390,7 @@
 		}
 	}
 	.ai-actions {
-		margin: 1px 0 0 -6px;
+		margin-left: -6px;
 		flex-wrap: wrap;
 		.ai-open,
 		.ai-peek[aria-expanded='true'] {
@@ -389,7 +402,7 @@
 		}
 		.ai-stop {
 			margin-left: auto;
-			color: var(--t3);
+			color: var(--bad-ink);
 		}
 		.ai-stop:hover:not(:disabled) {
 			color: var(--bad-ink);
@@ -408,6 +421,9 @@
 	}
 	.ai-finished {
 		color: var(--t3);
+		&[aria-expanded='true'] svg:last-child {
+			transform: rotate(180deg);
+		}
 	}
 	.ai-finished:hover,
 	.ai-past:hover:not(:disabled) {
@@ -424,11 +440,6 @@
 	.ai-empty svg {
 		width: 20px;
 		height: 20px;
-	}
-	.ai-more {
-		width: 100%;
-		padding: 8px 0;
-		color: var(--accent-ink);
 	}
 	@container agents (width < 340px) {
 		.ai-bar {
