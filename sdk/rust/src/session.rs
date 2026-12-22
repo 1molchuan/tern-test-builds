@@ -1071,6 +1071,12 @@ impl<M> Session<M> {
 
 	/// Handles one parsed input item.
 	fn item(&mut self, item: Item) -> Result<(), Error> {
+		// A message after a held ESC proves the ESC starts no sequence.
+		if !matches!(item, Item::Keys(_)) {
+			for key in self.keys.flush() {
+				self.inbox.push_back(Input::Key(key));
+			}
+		}
 		match item {
 			Item::Keys(bytes) => {
 				for key in self.keys.feed(&bytes) {
@@ -1093,12 +1099,7 @@ impl<M> Session<M> {
 				self.event(event)?;
 			},
 			Item::Da1 => {},
-			Item::Osc5522(payload) => {
-				for key in self.keys.flush() {
-					self.inbox.push_back(Input::Key(key));
-				}
-				self.inbox.push_back(Input::Clipboard(payload));
-			},
+			Item::Osc5522(payload) => self.inbox.push_back(Input::Clipboard(payload)),
 		}
 		Ok(())
 	}

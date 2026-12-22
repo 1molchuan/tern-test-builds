@@ -442,13 +442,29 @@ fn a_lone_escape_becomes_a_key_after_quiet() {
 #[test]
 fn an_escape_before_a_clipboard_packet_stays_escape_and_the_next_key_stays_plain() {
 	let (mut session, pipes) = connected::<()>(2);
-	pipes.borrow_mut().input.push_back(b"\x1b\x1b]5522;clip\x07x".to_vec());
+	pipes
+		.borrow_mut()
+		.input
+		.push_back(b"\x1b\x1b]5522;clip\x07x".to_vec());
 	let input = session.next(Some(Duration::from_secs(5))).expect("next");
 	assert!(matches!(input, Some(Input::Key(k)) if k.is("escape")));
 	let input = session.next(Some(Duration::from_secs(5))).expect("next");
 	assert!(matches!(input, Some(Input::Clipboard(bytes)) if bytes.as_slice() == b"clip"));
 	let input = session.next(Some(Duration::from_secs(5))).expect("next");
 	assert!(matches!(input, Some(Input::Key(k)) if k.is("x")));
+}
+
+#[test]
+fn an_escape_before_an_ack_or_reply_stays_escape_and_the_next_key_stays_plain() {
+	for message in [event(&json!({"ev": "ack", "sf": "s1", "s": 1})), hello(2), DA1.to_vec()] {
+		let (mut session, pipes) = connected::<()>(2);
+		let bytes = [b"\x1b".as_slice(), &message, b"x"].concat();
+		pipes.borrow_mut().input.push_back(bytes);
+		for chord in ["escape", "x"] {
+			let input = session.next(Some(Duration::ZERO)).expect("next");
+			assert!(matches!(input, Some(Input::Key(k)) if k.is(chord)), "expected {chord}");
+		}
+	}
 }
 
 #[test]
