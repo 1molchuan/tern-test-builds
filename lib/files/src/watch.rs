@@ -66,6 +66,16 @@ impl RepoWatch {
 		latency: Duration,
 		changed: impl Fn() + Send + 'static,
 	) -> io::Result<Self> {
+		Self::start_except(root, latency, Vec::new(), changed)
+	}
+
+	/// Like `start`, ignoring writes under the engine's quiet folders.
+	pub(super) fn start_except(
+		root: &Path,
+		latency: Duration,
+		quiet: Vec<PathBuf>,
+		changed: impl Fn() + Send + 'static,
+	) -> io::Result<Self> {
 		let root = std::fs::canonicalize(root)?;
 		if !root.join(".git").is_dir() {
 			return Err(io::Error::new(
@@ -73,7 +83,7 @@ impl RepoWatch {
 				"the git directory is outside the worktree",
 			));
 		}
-		Self::worktree(&root, latency, changed)
+		Self::listen(&root, latency, quiet, changed)
 	}
 
 	/// Watches a canonical worktree root even if its index lives elsewhere.
@@ -81,6 +91,15 @@ impl RepoWatch {
 	pub fn worktree(
 		root: &Path,
 		latency: Duration,
+		changed: impl Fn() + Send + 'static,
+	) -> io::Result<Self> {
+		Self::listen(root, latency, Vec::new(), changed)
+	}
+
+	fn listen(
+		root: &Path,
+		latency: Duration,
+		quiet: Vec<PathBuf>,
 		changed: impl Fn() + Send + 'static,
 	) -> io::Result<Self> {
 		let excludes = GitRepo::discover(root)
@@ -98,14 +117,21 @@ impl RepoWatch {
 		let shared = Arc::clone(&dirs);
 		let tree = Arc::new(tree(root, latency, move |events: Vec<Event>| {
 			let mut dirs = shared.lock();
-			let counted = events.iter().filter(|event| dirs.counts(event)).count();
+			let counted = events.iter().any(|event| {
+				if let Event::Dir(path) | Event::File(path) | Event::Removed(path) = event
+					&& quiet.iter().any(|q| path.starts_with(q))
+				{
+					return false;
+				}
+				dirs.counts(event)
+			});
 			if let Some(tree) = dirs.tree.upgrade() {
 				for event in &events {
 					dirs.follow(&tree, event);
 				}
 			}
 			drop(dirs);
-			if counted > 0 {
+			if counted {
 				changed();
 			}
 		})?);
