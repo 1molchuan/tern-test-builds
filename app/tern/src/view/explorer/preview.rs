@@ -532,8 +532,10 @@ fn present_text(
 	cut: bool,
 	parsed: Option<Parsed>,
 ) {
-	meta.read_only =
-		Some(tr!("files_carly.explorer.preview_double_click_or_press_to_open").into_owned());
+	meta.read_only = Some(tr!(
+		"files_carly.explorer.preview_double_click_or_press_to_open",
+		shortcut = stencil_kit::named_chord(&["enter"]),
+	));
 	// Data views skip a document that still reports itself as opening.
 	let note = cut.then(|| {
 		tr!(

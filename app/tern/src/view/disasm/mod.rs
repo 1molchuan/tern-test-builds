@@ -53,7 +53,11 @@ pub use self::state::{
 	InspectorState, LINEAR_PAGE_ROWS, LinearState, PendingKind, PseudoState, ReplEntry, ResizeDrag,
 	ResizeTarget, SidebarState, TopMenuKind,
 };
-use super::{Tern, keymap::DisasmChord, services::Capability};
+use super::{
+	Tern,
+	keymap::{self, Action, DisasmChord},
+	services::Capability,
+};
 use crate::session::{
 	Pane,
 	disasm::{
@@ -64,6 +68,44 @@ use crate::session::{
 	file::{FileRef, Open, Where},
 	hosts,
 };
+
+/// Prefer configured keys, but a local Shift gesture runs before the keymap
+/// and can't start a global sequence, even one bound to the same action.
+fn chord_label(chord: DisasmChord) -> String {
+	let shift = stencil_ui::Modifiers { shift: true, ..Default::default() };
+	let map = keymap::current();
+	let action = Action::Disasm(chord);
+	if let Some(binding) = map.keys(&action).find(|binding| {
+		let [first, rest @ ..] = *binding else {
+			return false;
+		};
+		if first.mods != shift {
+			return true;
+		}
+		let key = super::keys::binding_press(first).latin_key().lowercase();
+		keys::SHIFT_GESTURES
+			.iter()
+			.find(|(k, _)| *k == key)
+			.is_none_or(|(_, local)| rest.is_empty() && *local == chord)
+	}) {
+		return keymap::label(&keymap::caps(binding));
+	}
+	keys::SHIFT_GESTURES
+		.iter()
+		.find(|(_, local)| *local == chord)
+		.map_or_else(String::new, |&(key, _)| {
+			keymap::label(&keymap::caps(&[stencil_ui::Shortcut { key, mods: shift }]))
+		})
+}
+
+fn chord_title(title: &str, chord: DisasmChord) -> String {
+	let keys = chord_label(chord);
+	if keys.is_empty() {
+		title.to_owned()
+	} else {
+		format!("{title}  {keys}")
+	}
+}
 
 /// Opens `file` in a new (or reused) `DisasmBlock` pane at `how`.
 pub fn open_file(app: &mut Tern, file: FileRef, how: Where) -> Option<u64> {
@@ -245,9 +287,9 @@ impl RetainedComponent for DisasmPane {
 			.as_deref()
 			.map_or_else(String::new, |s| format!("{s} › "));
 		let save_title = if p.dirty {
-			stencil_i18n::tr!("disasm.save_database_dirty_shortcut")
+			stencil_i18n::tr!("disasm.save_database_unsaved")
 		} else {
-			stencil_i18n::tr!("disasm.save_database_shortcut")
+			stencil_i18n::tr!("disasm.save_database")
 		};
 
 		let slice_pills: Vec<(String, bool)> = p
@@ -372,12 +414,12 @@ impl RetainedComponent for DisasmPane {
 						<button class="da-ic-btn da-btn-repl"
 							class:on={drawer_open}
 							aria-pressed={bool_str(drawer_open)}
-							title={stencil_i18n::tr!("disasm.toggle_console_tools_shortcut")}
+							title={stencil_i18n::tr!("disasm.toggle_console_tools_shortcut", shortcut = keymap::chord_label("cmd+j"))}
 							aria-label={stencil_i18n::tr!("disasm.toggle_console_and_tools")}
 							on:click={DisasmAct::ToggleDrawer}><i:terminal/></button>
 						<button class="da-ic-btn da-btn-save"
 							class:is-dirty={dirty}
-							title={save_title}
+							title={chord_title(&save_title, DisasmChord::Save)}
 							aria-label={stencil_i18n::tr!("disasm.save_database")}
 							on:click={DisasmAct::SaveDb}>
 							<i:save/>

@@ -12331,49 +12331,49 @@ zh-Hans = "此主机没有废纸篓，无法撤销此操作。"
 zh-Hant = "此主機沒有廢紙簍，無法復原此操作。"
 
 [files_carly.files_ops.busy_inserts_the_path_instead]
-en = "Busy — ⌥⏎ inserts the path instead"
-ar = "مشغول — استخدم ⌥⏎ لإدراج المسار بدلًا من ذلك"
-bg = "Заето — с ⌥⏎ вместо това се вмъква пътят"
-bn = "ব্যস্ত — এর পরিবর্তে ⌥⏎ পাথ সন্নিবেশ করে"
-cs = "Probíhá jiná operace — stisknutím ⌥⏎ místo toho vložíte cestu"
-da = "Optaget — ⌥⏎ indsætter stien i stedet"
-de = "Vorgang läuft – ⌥⏎ fügt stattdessen den Pfad ein"
-el = "Απασχολημένο — το ⌥⏎ εισάγει τη διαδρομή αντ' αυτού"
-es = "Ocupado — ⌥⏎ inserta la ruta en su lugar"
-et = "Hõivatud — ⌥⏎ lisab selle asemel tee"
-fa = "مشغول است — میان‌بر ⌥⏎ به‌جای آن مسیر را درج می‌کند"
-fi = "Varattu — ⌥⏎ lisää polun"
-fil = "Abala — ⌥⏎ ang gamitin para ipasok ang path"
-fr = "Occupé — ⌥⏎ insère le chemin à la place"
-he = "עסוק — ⌥⏎ מוסיף את הנתיב במקום"
-hi = "व्यस्त — ⌥⏎ दबाने पर इसकी जगह पाथ डाला जाएगा"
-hr = "Zauzeto — umjesto toga umetni putanju tipkama ⌥⏎"
-hu = "A terminál foglalt — a ⌥⏎ helyette beszúrja az útvonalat"
-id = "Sedang sibuk — gunakan ⌥⏎ untuk menyisipkan jalur"
-it = "Operazione in corso — con ⌥⏎ si inserisce invece il percorso"
-ja = "処理中 — ⌥⏎で代わりにパスを挿入"
-kk = "Бос емес — ⌥⏎ оның орнына жолды кірістіреді"
-ko = "작업 중 — ⌥⏎을 누르면 대신 경로를 삽입합니다"
-lt = "Užimta – paspaudus ⌥⏎ bus įterptas kelias"
-ms = "Sibuk — gunakan ⌥⏎ untuk menyisipkan laluan"
-nb = "Opptatt – ⌥⏎ setter inn stien i stedet"
-nl = "Bezig — ⌥⏎ voegt in plaats daarvan het pad in"
-pl = "Zajęte — ⌥⏎ zamiast tego wstawia ścieżkę"
-pt-BR = "Ocupado — ⌥⏎ insere o caminho em vez disso"
-pt-PT = "Ocupado — ⌥⏎ insere o caminho em alternativa"
-ro = "Ocupat — folosește ⌥⏎ pentru a insera calea în schimb"
-ru = "Занято — по ⌥⏎ будет вставлен путь"
-si = "කාර්යබහුලයි — ⌥⏎ මඟින් ඒ වෙනුවට මාර්ගය ඇතුළත් කරයි"
-sk = "Terminál je zaneprázdnený — ⌥⏎ namiesto toho vloží cestu"
-sr = "Заузето — уместо тога, ⌥⏎ умеће путању"
-sv = "Upptagen – ⌥⏎ infogar sökvägen i stället"
-th = "กำลังทำงาน — กด ⌥⏎ เพื่อแทรกพาธแทน"
-tr = "Meşgul — ⌥⏎ bunun yerine yolu ekler"
-uk = "Зайнято — натомість ⌥⏎ вставляє шлях"
-ur = "مصروف ہے — ⌥⏎ اس کے بجائے پاتھ درج کرتا ہے"
-vi = "Đang bận — ⌥⏎ sẽ chèn đường dẫn thay thế"
-zh-Hans = "正忙 — 可按 ⌥⏎ 插入路径"
-zh-Hant = "正忙 — 可按 ⌥⏎ 插入路徑"
+en = "Busy — {keys} inserts the path instead"
+ar = "مشغول — استخدم {keys} لإدراج المسار بدلًا من ذلك"
+bg = "Заето — с {keys} вместо това се вмъква пътят"
+bn = "ব্যস্ত — এর পরিবর্তে {keys} পাথ সন্নিবেশ করে"
+cs = "Probíhá jiná operace — stisknutím {keys} místo toho vložíte cestu"
+da = "Optaget — {keys} indsætter stien i stedet"
+de = "Vorgang läuft – {keys} fügt stattdessen den Pfad ein"
+el = "Απασχολημένο — το {keys} εισάγει τη διαδρομή αντ' αυτού"
+es = "Ocupado — {keys} inserta la ruta en su lugar"
+et = "Hõivatud — {keys} lisab selle asemel tee"
+fa = "مشغول است — میان‌بر {keys} به‌جای آن مسیر را درج می‌کند"
+fi = "Varattu — {keys} lisää polun"
+fil = "Abala — {keys} ang gamitin para ipasok ang path"
+fr = "Occupé — {keys} insère le chemin à la place"
+he = "עסוק — {keys} מוסיף את הנתיב במקום"
+hi = "व्यस्त — {keys} दबाने पर इसकी जगह पाथ डाला जाएगा"
+hr = "Zauzeto — umjesto toga umetni putanju tipkama {keys}"
+hu = "A terminál foglalt — a {keys} helyette beszúrja az útvonalat"
+id = "Sedang sibuk — gunakan {keys} untuk menyisipkan jalur"
+it = "Operazione in corso — con {keys} si inserisce invece il percorso"
+ja = "処理中 — {keys}で代わりにパスを挿入"
+kk = "Бос емес — {keys} оның орнына жолды кірістіреді"
+ko = "작업 중 — {keys}을 누르면 대신 경로를 삽입합니다"
+lt = "Užimta – paspaudus {keys} bus įterptas kelias"
+ms = "Sibuk — gunakan {keys} untuk menyisipkan laluan"
+nb = "Opptatt – {keys} setter inn stien i stedet"
+nl = "Bezig — {keys} voegt in plaats daarvan het pad in"
+pl = "Zajęte — {keys} zamiast tego wstawia ścieżkę"
+pt-BR = "Ocupado — {keys} insere o caminho em vez disso"
+pt-PT = "Ocupado — {keys} insere o caminho em alternativa"
+ro = "Ocupat — folosește {keys} pentru a insera calea în schimb"
+ru = "Занято — по {keys} будет вставлен путь"
+si = "කාර්යබහුලයි — {keys} මඟින් ඒ වෙනුවට මාර්ගය ඇතුළත් කරයි"
+sk = "Terminál je zaneprázdnený — {keys} namiesto toho vloží cestu"
+sr = "Заузето — уместо тога, {keys} умеће путању"
+sv = "Upptagen – {keys} infogar sökvägen i stället"
+th = "กำลังทำงาน — กด {keys} เพื่อแทรกพาธแทน"
+tr = "Meşgul — {keys} bunun yerine yolu ekler"
+uk = "Зайнято — натомість {keys} вставляє шлях"
+ur = "مصروف ہے — {keys} اس کے بجائے پاتھ درج کرتا ہے"
+vi = "Đang bận — {keys} sẽ chèn đường dẫn thay thế"
+zh-Hans = "正忙 — 可按 {keys} 插入路径"
+zh-Hant = "正忙 — 可按 {keys} 插入路徑"
 
 [files_carly.files_ops.delete]
 en = "Delete"
@@ -38041,8 +38041,8 @@ en = "Back"
 tr = "Geri"
 
 [files_carly.explorer.back_shortcut]
-en = "Back (⌘[)"
-tr = "Geri (⌘[)"
+en = "Back ({shortcut})"
+tr = "Geri ({shortcut})"
 
 [files_carly.explorer.beside]
 en = "Beside"
@@ -38077,8 +38077,8 @@ en = "Columns view"
 tr = "Sütun görünümü"
 
 [files_carly.explorer.columns_view_shortcut]
-en = "Columns view (⌘3)"
-tr = "Sütun görünümü (⌘3)"
+en = "Columns view ({shortcut})"
+tr = "Sütun görünümü ({shortcut})"
 
 [files_carly.explorer.config]
 en = "Config"
@@ -38097,8 +38097,8 @@ en = "Copy {count} Items"
 tr = "{count} öğeyi kopyala"
 
 [files_carly.explorer.copy_shortcut]
-en = "Copy (⌘C)"
-tr = "Kopyala (⌘C)"
+en = "Copy ({shortcut})"
+tr = "Kopyala ({shortcut})"
 
 [files_carly.explorer.create_a_new_folder_or_file_from_the_toolbar_or_context_menu]
 en = "Create a new folder or file from the toolbar or context menu."
@@ -38113,8 +38113,8 @@ en = "{count, plural, =1 {Cut # item} other {Cut # items}}"
 tr = "{count, plural, one {# öğe kesildi} other {# öğe kesildi}}"
 
 [files_carly.explorer.cut_shortcut]
-en = "Cut (⌘X)"
-tr = "Kes (⌘X)"
+en = "Cut ({shortcut})"
+tr = "Kes ({shortcut})"
 
 [files_carly.explorer.data]
 en = "Data"
@@ -38133,16 +38133,16 @@ en = "Documents"
 tr = "Belgeler"
 
 [files_carly.explorer.duplicate_shortcut]
-en = "Duplicate (⌘D)"
-tr = "Çoğalt (⌘D)"
+en = "Duplicate ({shortcut})"
+tr = "Çoğalt ({shortcut})"
 
 [files_carly.explorer.earlier]
 en = "Earlier"
 tr = "Daha önce"
 
 [files_carly.explorer.enclosing_folder]
-en = "Enclosing folder (⌘↑)"
-tr = "Üst klasör (⌘↑)"
+en = "Enclosing folder ({shortcut})"
+tr = "Üst klasör ({shortcut})"
 
 [files_carly.explorer.enter_path]
 en = "Enter path…"
@@ -38197,8 +38197,8 @@ en = "Forward"
 tr = "İleri"
 
 [files_carly.explorer.forward_shortcut]
-en = "Forward (⌘])"
-tr = "İleri (⌘])"
+en = "Forward ({shortcut})"
+tr = "İleri ({shortcut})"
 
 [files_carly.explorer.full_pane_preview_shortcut]
 en = "Full-pane preview (Space)"
@@ -38209,8 +38209,8 @@ en = "Gallery view"
 tr = "Galeri görünümü"
 
 [files_carly.explorer.gallery_view_shortcut]
-en = "Gallery view (⌘4)"
-tr = "Galeri görünümü (⌘4)"
+en = "Gallery view ({shortcut})"
+tr = "Galeri görünümü ({shortcut})"
 
 [files_carly.explorer.git_branch]
 en = "Git branch"
@@ -38229,8 +38229,8 @@ en = "Grid view"
 tr = "Izgara görünümü"
 
 [files_carly.explorer.grid_view_shortcut]
-en = "Grid view (⌘1)"
-tr = "Izgara görünümü (⌘1)"
+en = "Grid view ({shortcut})"
+tr = "Izgara görünümü ({shortcut})"
 
 [files_carly.explorer.group_by]
 en = "Group By"
@@ -38281,8 +38281,8 @@ en = "List view"
 tr = "Liste görünümü"
 
 [files_carly.explorer.list_view_shortcut]
-en = "List view (⌘2)"
-tr = "Liste görünümü (⌘2)"
+en = "List view ({shortcut})"
+tr = "Liste görünümü ({shortcut})"
 
 [files_carly.explorer.location]
 en = "Location"
@@ -38341,16 +38341,16 @@ en = "Sep"
 tr = "Eyl"
 
 [files_carly.explorer.move_to_trash_shortcut]
-en = "Move to Trash (⌘⌫)"
-tr = "Çöp kutusuna taşı (⌘⌫)"
+en = "Move to Trash ({shortcut})"
+tr = "Çöp kutusuna taşı ({shortcut})"
 
 [files_carly.explorer.new_folder_key]
-en = "New Folder  ⇧⌘N"
-tr = "Yeni klasör  ⇧⌘N"
+en = "New Folder  {shortcut}"
+tr = "Yeni klasör  {shortcut}"
 
 [files_carly.explorer.new_folder_shortcut]
-en = "New Folder (⇧⌘N)"
-tr = "Yeni klasör (⇧⌘N)"
+en = "New Folder ({shortcut})"
+tr = "Yeni klasör ({shortcut})"
 
 [files_carly.explorer.next_shortcut]
 en = "Next (↓)"
@@ -38377,8 +38377,8 @@ en = "Open Beside"
 tr = "Yan bölmede aç"
 
 [files_carly.explorer.open_beside_key]
-en = "Open Beside  ⌥⏎"
-tr = "Yanında aç  ⌥⏎"
+en = "Open Beside  {shortcut}"
+tr = "Yanında aç  {shortcut}"
 
 [files_carly.explorer.open_folder]
 en = "Open Folder"
@@ -38393,8 +38393,8 @@ en = "Open in New Files Block"
 tr = "Yeni dosya bloğunda aç"
 
 [files_carly.explorer.open_shortcut]
-en = "Open (⏎)"
-tr = "Aç (⏎)"
+en = "Open ({shortcut})"
+tr = "Aç ({shortcut})"
 
 [files_carly.explorer.other]
 en = "Other"
@@ -38433,8 +38433,8 @@ en = "Preview and Inspector"
 tr = "Önizleme ve ayrıntılar"
 
 [files_carly.explorer.preview_double_click_or_press_to_open]
-en = "Preview — double-click or press ⏎ to open"
-tr = "Önizleme · Açmak için çift tıklayın veya Enter’a basın"
+en = "Preview — double-click or press {shortcut} to open"
+tr = "Önizleme · Açmak için çift tıklayın veya {shortcut}’a basın"
 
 [files_carly.explorer.previous_30_days]
 en = "Previous 30 Days"
@@ -38461,8 +38461,8 @@ en = "Redid file operation"
 tr = "Dosya işlemi tekrarlandı"
 
 [files_carly.explorer.redo_file_operation_shortcut]
-en = "Redo file operation (⇧⌘Z)"
-tr = "Dosya işlemini yinele (⇧⌘Z)"
+en = "Redo file operation ({shortcut})"
+tr = "Dosya işlemini yinele ({shortcut})"
 
 [files_carly.explorer.refresh]
 en = "Refresh"
@@ -38493,8 +38493,8 @@ en = "{n} of {total} selected"
 tr = "{total} öğeden {n} tanesi seçildi"
 
 [files_carly.explorer.show_hidden_files_shortcut]
-en = "Show hidden files (⌘.)"
-tr = "Gizli dosyaları göster (⌘.)"
+en = "Show hidden files ({shortcut})"
+tr = "Gizli dosyaları göster ({shortcut})"
 
 [files_carly.explorer.showing_first]
 en = "Showing first {amount} of {size}"
@@ -38553,8 +38553,8 @@ en = "Toggle preview"
 tr = "Önizlemeyi aç veya kapat"
 
 [files_carly.explorer.toggle_preview_inspector_shortcut]
-en = "Toggle preview & inspector (⌥⌘P)"
-tr = "Önizleme ve ayrıntıları aç veya kapat (⌥⌘P)"
+en = "Toggle preview & inspector ({shortcut})"
+tr = "Önizleme ve ayrıntıları aç veya kapat ({shortcut})"
 
 [files_carly.explorer.too_large]
 en = "{size} is too large to preview"
@@ -38577,8 +38577,8 @@ en = "Undid file operation"
 tr = "Dosya işlemi geri alındı"
 
 [files_carly.explorer.undo_file_operation_shortcut]
-en = "Undo file operation (⌘Z)"
-tr = "Dosya işlemini geri al (⌘Z)"
+en = "Undo file operation ({shortcut})"
+tr = "Dosya işlemini geri al ({shortcut})"
 
 [files_carly.explorer.unknown_date]
 en = "Unknown Date"

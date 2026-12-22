@@ -684,8 +684,13 @@ pub(super) fn replaced(
 		return false;
 	}
 	app.search.replacing = None;
-	let detail = if open_buffers_updated > 0 {
-		tr!("core.search.open_updated", count = open_buffers_updated)
+	let detail = if errors.is_empty() && open_buffers_updated > 0 {
+		let undo = keymap::shown_label(&keymap::Action::Code(stencil_code::keys::Chord::Undo));
+		if undo.is_empty() {
+			tr!("core.search.open_updated_unbound", count = open_buffers_updated)
+		} else {
+			tr!("core.search.open_updated", count = open_buffers_updated, shortcut = undo)
+		}
 	} else {
 		String::new()
 	};

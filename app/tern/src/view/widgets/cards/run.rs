@@ -359,7 +359,7 @@ impl Shell {
 					<span class="wgc-hint"/>
 					<button class="wgc-btn" hidden={output.is_none()} title={tr!("widgets.cards_run.scroll_the_pane_to_where_its_output_starts")} on:click={RunAction::Show(output)}><i:corner-down-right/><span>{tr!("widgets.cards_run.show_output")}</span></button>
 					<button class="wgc-btn" hidden={!self.ready || line.is_empty()} title={tr!("widgets.cards_run.type_the_command_on_the_prompt_again_and_run_it")} on:click={RunAction::Repeat}><i:repeat/><span>{tr!("widgets.cards_run.run_again")}</span></button>
-					<button class="wgc-btn danger" hidden={!running} title={tr!("widgets.cards_run.send_c_to_the_program")} on:click={RunAction::Interrupt}><i:stop/><span>{tr!("widgets.cards_run.interrupt")}</span><span class="wgc-run-kbd">{"⌃C"}</span></button>
+					<button class="wgc-btn danger" hidden={!running} title={tr!("widgets.cards_run.send_c_to_the_program")} on:click={RunAction::Interrupt}><i:stop/><span>{tr!("widgets.cards_run.interrupt")}</span><span class="wgc-run-kbd">{stencil_kit::named_chord(&["ctrl", "c"])}</span></button>
 				</div>
 			</div>
 		);

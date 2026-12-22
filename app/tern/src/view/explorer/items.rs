@@ -1289,7 +1289,7 @@ impl RetainedComponent for StagePane {
 										on:click={DetailAct::ToggleQuickLook}>{tr!("files_carly.explorer.expand")}</button>
 									<button class="btn sm" type="button" title={tr!("files_carly.explorer.open_beside")}
 										on:click={DetailAct::Open { beside: true, alt: false }}>{tr!("files_carly.explorer.beside")}</button>
-									<button class="btn sm accent" type="button" title={tr!("files_carly.explorer.open_shortcut")}
+									<button class="btn sm accent" type="button" title={tr!("files_carly.explorer.open_shortcut", shortcut = stencil_kit::named_chord(&["enter"]))}
 										on:click={DetailAct::Open { beside: false, alt: false }}>
 										{if item.is_dir { tr!("files_carly.explorer.open_folder") } else { tr!("files_carly.files_menu.open") }}
 									</button>

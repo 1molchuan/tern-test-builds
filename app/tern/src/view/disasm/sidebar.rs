@@ -279,7 +279,7 @@ impl RetainedComponent for SidebarPane {
 								match p.tab {
 									SideTab::Types => <button class="da-ic-btn" title="New local type…" aria-label="New local type"
 										on:click={SideAct::AddLocalType}><i:plus/></button>,
-									SideTab::Bookmarks => <button class="da-ic-btn" title={stencil_i18n::tr!("disasm.add_or_edit_bookmark_at_current_address_alt_m")} aria-label={stencil_i18n::tr!("disasm.add_bookmark")}
+									SideTab::Bookmarks => <button class="da-ic-btn" title={stencil_i18n::tr!("disasm.add_or_edit_bookmark_at_current_address_alt_m", shortcut = crate::view::keymap::chord_label("alt+m"))} aria-label={stencil_i18n::tr!("disasm.add_bookmark")}
 										on:click={SideAct::AddBookmark}><i:plus/></button>,
 									SideTab::Libs => <button class="da-ic-btn" title="Refresh type libraries & signatures" aria-label="Refresh type libraries and signatures"
 										on:click={SideAct::RefreshLibs}><i:refresh/></button>,
