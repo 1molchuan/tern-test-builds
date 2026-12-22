@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Plugins
+
+- Reloading or turning off a plugin while another or Carly had a pending operation, or two plugins subscribing to updates at once, could crash Tern
+
 ## 1.0.2
 
 ### Breaking Changes

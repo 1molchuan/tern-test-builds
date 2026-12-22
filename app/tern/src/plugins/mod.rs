@@ -94,6 +94,29 @@ fn dir_here() -> Option<PathBuf> {
 	OVERRIDE_HERE.with_borrow(Clone::clone)
 }
 
+/// A bare window-plugin VM with id `id`, for unit tests in `plugins::*`.
+#[cfg(all(test, native))]
+pub(crate) fn test_vm(id: &str) -> tern_plugins::vm::Vm {
+	use tern_plugins::{
+		clock::Clock,
+		vm::{Context, Owner, Profile, Setup, Vm},
+	};
+	Vm::new(Setup {
+		context: Context::Window,
+		owner:   Owner {
+			id: id.into(),
+			name: id.into(),
+			dir: std::env::temp_dir(),
+			..Owner::default()
+		},
+		data:    std::env::temp_dir(),
+		clock:   Clock::default(),
+		wake:    stencil_thread::Wake::Noop,
+		profile: Profile::Plugin,
+	})
+	.unwrap()
+}
+
 /// Whether [`use_dir`] or [`use_paths`] put a directory in place of the
 /// user's.
 #[cfg(native)]
