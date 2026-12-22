@@ -578,6 +578,42 @@ fn readme_html_draws_as_github_draws_it() {
 }
 
 #[test]
+fn inference_tags_draw_pills_in_prose_and_code_spans() {
+	let (doc, md) = mount(
+		"Bare [INFERENCE].\n\nNoted [INFERENCE: jobs *agree*].\n\nCode `[INFERENCE]`.\n\nBoth \
+		 `[inference: jobs agree]`.\n\nNot `[INFERENCE] x`, `a[INFERENCE]` or `[INFERENCE: x] y`.",
+	);
+	let drawn: Vec<_> = elements(&doc, md)
+		.iter()
+		.map(|&(_, p)| {
+			let pills: Vec<_> = with_class(&doc, p, "md-pill")
+				.iter()
+				.map(|&pill| doc.text_content(pill))
+				.collect();
+			(doc.text_content(p), pills.join("|"))
+		})
+		.collect();
+	let want = [
+		("Bare inference.", "inference"),
+		("Noted inference jobs agree.", "inference jobs agree"),
+		("Code inference.", "inference"),
+		("Both inference jobs agree.", "inference jobs agree"),
+		("Not [INFERENCE] x, a[INFERENCE] or [INFERENCE: x] y.", ""),
+	]
+	.map(|(text, pills)| (text.to_owned(), pills.to_owned()));
+	assert_eq!(drawn, want);
+}
+
+#[test]
+fn a_note_broken_over_lines_stays_one_pill() {
+	let (doc, md) = mount("So **[INFERENCE: one  \n*two  \nthree*]** on.");
+	let pills = with_class(&doc, md, "md-pill");
+	assert_eq!(pills.len(), 1);
+	assert_eq!(doc.text_content(pills[0]), "inference one two three");
+	assert!(with_class(&doc, md, "br").is_empty());
+}
+
+#[test]
 fn extensions_render_their_documented_markup() {
 	let src = "\
 3. three\n4. four\n\n- loose one\n\n- loose two\n\nColor #1e90ff and `#ff000080`.\n\n![a \

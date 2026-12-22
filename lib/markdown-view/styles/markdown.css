@@ -344,7 +344,8 @@
 			}
 		}
 	}
-	/* `[INFERENCE]`: a severity pill (its dot and word) on a tint of its tone */
+	/* `[INFERENCE]`: a severity pill (its dot and word) on a tint of its tone; `.noted`
+	   (`[INFERENCE: note]`) runs on with the note and wraps with the prose around it */
 	.md-pill {
 		gap: 5px;
 		padding: 0 7px;
@@ -357,6 +358,21 @@
 		}
 		&.warning i {
 			background: var(--warn);
+		}
+		/* as tall as a bare one */
+		&.noted {
+			padding: 2px 7px;
+		}
+		&.noted i {
+			display: inline-block;
+			width: 7px;
+			height: 7px;
+			margin-right: 5px;
+			border-radius: 50%;
+			vertical-align: middle;
+		}
+		b {
+			font-weight: 600;
 		}
 	}
 	/* tab groups (`:::tabs`): kit's underlined tab strip over the chosen panel */

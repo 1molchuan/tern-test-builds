@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### omp & agent chats
+
+- Inference pills hold the note of a tag that has one, and also show for tags written as inline code
+
 ## 1.0.2
 
 ### Breaking Changes
