@@ -877,6 +877,7 @@ fn install(
 				.unwrap_or_else(|| "puzzle".to_owned());
 			let block = def.get::<Option<String>>("block")?;
 			if let Some(b) = &block
+				&& !crate::view::keymap::native_scope(b)
 				&& !b
 					.strip_prefix(&format!("{id}."))
 					.is_some_and(tern_plugins::catalog::valid_id)
@@ -2025,12 +2026,20 @@ pub fn ask_carly(app: &mut Tern, text: String) {
 	app.plugins.host.carly_asks.push(text);
 }
 
-/// The focused plugin block, unless its text field owns the keys.
+/// The focused block a command can be scoped to, a plugin's or a built-in
+/// one ([`native_scope`](crate::view::keymap::native_scope)), unless a text
+/// field in it owns the keys.
 pub fn focused_block(app: &Tern) -> Option<&str> {
 	let pane = app.session.focused()?;
-	let block = pane.plugin.as_ref()?;
+	let kind = match &pane.plugin {
+		Some(block) => block.kind.as_str(),
+		None => Some(crate::view::read::kind(pane))
+			.filter(|kind| crate::view::keymap::native_scope(kind))?,
+	};
 	let root = app.stage.pane_root(pane.id)?;
-	if app.ui.closest(app.ui.focused()?, ".tn-pane") != Some(root)
+	let focus = app.ui.focused()?;
+	if app.ui.closest(focus, ".tn-pane") != Some(root)
+		|| crate::view::keys::is_field(app, focus)
 		|| crate::view::files::has_focus(app)
 		|| app
 			.stage
@@ -2040,7 +2049,7 @@ pub fn focused_block(app: &Tern) -> Option<&str> {
 	{
 		return None;
 	}
-	Some(&block.kind)
+	Some(kind)
 }
 
 /// Runs a plugin command or function bind. False when missing or out of scope.

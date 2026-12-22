@@ -918,6 +918,56 @@ fn a_scoped_command_is_available_and_runs_only_in_its_block() {
 }
 
 #[test]
+fn a_command_scoped_to_a_built_in_block_runs_only_there() {
+	use stencil_git::repos::Place;
+	use stencil_ui::Tag;
+
+	use crate::session::file::Where;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_path_buf(), true));
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		for _, block in {"git", "file"} do
+			tern.command({id = block, title = block, block = block, run = function() end})
+		end
+	"#,
+	);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let runs = |app: &mut Tern| {
+		["git", "file"].map(|id| {
+			let block = focused_block(app).map(str::to_owned);
+			let listed = palette_commands(app, block.as_deref())
+				.iter()
+				.any(|c| c.action == format!("plugin.probe.{id}"));
+			let ran = run_action(app, &format!("plugin.probe.{id}"));
+			assert_eq!(listed, ran, "{id}: the palette lists what runs");
+			ran
+		})
+	};
+	app.render();
+	assert_eq!(runs(&mut app), [false, false], "a terminal");
+
+	let git = app
+		.session
+		.new_git(Place::local(dir.path().to_path_buf()), Where::Beside);
+	app.session.focus(git);
+	app.render();
+	crate::view::stage::focus_grid(&mut app);
+	assert_eq!(runs(&mut app), [true, false], "a git block");
+
+	let root = app.stage.pane_root(git).expect("git root");
+	let field = app.ui.create(Tag::Input);
+	app.ui.append(root, field);
+	app.ui.focus(field);
+	assert_eq!(runs(&mut app), [false, false], "a text field in it");
+}
+
+#[test]
 fn a_handler_cannot_queue_a_scoped_command_outside_its_block() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));

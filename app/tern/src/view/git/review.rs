@@ -1951,6 +1951,51 @@ mod tests {
 	}
 
 	#[test]
+	fn a_key_the_user_gives_a_plugin_command_comes_before_the_file_list() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		settle(&mut app, |app| shown(app, id).is_some());
+		let plugin = tempfile::tempdir().expect("a directory");
+		crate::plugins::load_entry(
+			&mut app,
+			plugin.path(),
+			"probe",
+			r#"
+			local tern = require("tern")
+			tern.command({id = "mark", title = "Mark", block = "git",
+				run = function(cx) cx:toast("info", "marked") end})
+		"#,
+		);
+		assert!(crate::view::git::inspector::focus(&mut app, id));
+		let list = app.ui.focused().expect("the file list");
+		assert!(app.ui.has_class(list, "ki-list"));
+		let press = |app: &mut Tern| {
+			crate::view::keys::apply(app);
+			app.render();
+			crate::view::keys::publish(app);
+			app.ui.handle_input(stencil_ui::InputEvent::KeyDown {
+				key:      stencil_ui::Key::Char('j'),
+				mods:     stencil_ui::Modifiers::default(),
+				repeat:   false,
+				physical: Default::default(),
+			});
+			app.drain_deferred();
+			app.render();
+			let ui = &app.ui;
+			ui.children(ui.body())
+				.iter()
+				.any(|&node| ui.has_class(node, "toast") && ui.text_content(node) == "marked")
+		};
+		assert!(!press(&mut app), "J is the list's");
+		app.session
+			.settings
+			.keybinds
+			.insert("j".into(), crate::settings::Binding::One("plugin.probe.mark".into()));
+		app.ui.focus(list);
+		assert!(press(&mut app), "the user's choice comes first");
+	}
+
+	#[test]
 	fn a_branch_review_reads_its_files_since_its_base() {
 		let dir = tempfile::tempdir().expect("a directory");
 		let (mut app, id) = reviewing(dir.path());

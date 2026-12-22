@@ -906,6 +906,32 @@ fn text_of(app: &Tern, h: DocHandle) -> Option<String> {
 }
 
 #[test]
+fn plugin_commands_scoped_to_files_apply_in_the_editor_but_not_its_fields() {
+	use stencil_ui::Tag;
+
+	use crate::plugins::focused_block;
+
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, block) = window_on(&hub(), dir.path());
+	until(&mut app, "loaded document", |app| {
+		app.files
+			.doc_of_block(block)
+			.is_some_and(|doc| doc.load == Load::Ready)
+	});
+	for mode in [Mode::Source, Mode::Rendered] {
+		app.session.set_file_mode(block, mode);
+		app.render();
+		crate::view::stage::focus_grid(&mut app);
+		assert_eq!(focused_block(&app), Some("file"), "{mode:?}");
+	}
+	let root = app.stage.pane_root(block).unwrap();
+	let field = app.ui.create(Tag::Input);
+	app.ui.append(root, field);
+	app.ui.focus(field);
+	assert_eq!(focused_block(&app), None, "a text field in the block");
+}
+
+#[test]
 fn language_server_follows_the_focused_source_not_its_neighbours() {
 	use lsp::{Status, focused_server};
 	use stencil_lsp::ServerStatus;

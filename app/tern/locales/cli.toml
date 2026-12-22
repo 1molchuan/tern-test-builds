@@ -15106,7 +15106,7 @@ zh-Hans = "绑定 {n}"
 zh-Hant = "繫結 {n}"
 
 [cli.plugins_window.command_block]
-en = "block must name one of this plugin's blocks as \"{plugin}.<block>\", not {value}"
+en = "block must be \"git\", \"file\" or one of this plugin's blocks as \"{plugin}.<block>\", not {value}"
 zh-Hans = "block 必须以 \"{plugin}.<block>\" 格式指定此插件的某个块，而不是 {value}"
 zh-Hant = "block 必須是此外掛某個區塊的名稱，格式為 \"{plugin}.<block>\"，而非 {value}"
 
