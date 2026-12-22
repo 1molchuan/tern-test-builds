@@ -11,7 +11,7 @@
 //! under their parent's marker. An element covered whole copies its
 //! [`Document::set_copy_text`] in place of its content; an element with a
 //! [`Document::set_copy_source`] copies the source of what is selected in
-//! it.
+//! it; one with [`Document::set_copy_marks`] copies its text between them.
 //!
 //! An element painting its own text ([`Document::set_painted_text`], a
 //! terminal's cells) takes part as laid-out text does: positions inside it
@@ -24,7 +24,9 @@ use smallvec::SmallVec;
 use stencil_hash::HashMap;
 use stencil_textbuf::segment;
 
-use super::{Drag, PaintedText, Selection, SelectionSerializer, SourceCopy, TextPos, Unit};
+use super::{
+	CopyMarks, Drag, PaintedText, Selection, SelectionSerializer, SourceCopy, TextPos, Unit,
+};
 use crate::{
 	Document, NodeId, NodeKind, Tag,
 	css::{Keyword, Property, PseudoElement},
@@ -1035,48 +1037,11 @@ fn source_piece(doc: &Document, bounds: &Bounds, element: NodeId) -> Option<Stri
 	source.copy(doc, from, to).filter(|text| !text.is_empty())
 }
 
-/// The copy text ([`Document::set_copy_text`]) of a shown, selectable element
-/// the selection covers whole and runs out of: an end of the selection lies
-/// outside it, and the other too or at that edge of its content. A selection
-/// within the element copies the text it selects.
-fn whole_copy_text<'a>(doc: &'a Document, bounds: &Bounds, element: NodeId) -> Option<&'a str> {
-	let copy = doc.node(element).input.copy_text.as_deref()?;
-	// Whether `pos` sits at the start (or `last`, the end) of `element`.
-	let at_edge = |pos: TextPos, last: bool| {
-		pos.offset
-			== if last {
-				text_of(doc, pos.node).map_or(0, str::len)
-			} else {
-				0
-			}
-			&& std::iter::successors(Some(pos.node), |&n| doc.parent(n))
-				.take_while(|&n| n != element)
-				.all(|n| {
-					doc.parent(n).is_some_and(|p| {
-						let children = doc.children(p);
-						let edge = if last {
-							children.last()
-						} else {
-							children.first()
-						};
-						edge == Some(&n)
-					})
-				})
-	};
-	let starts_inside = bounds.start_chain.contains(element);
-	let ends_inside = bounds.end_chain.contains(element);
-	(shown(doc, element)
-		&& selectable(doc, element)
-		&& !(starts_inside && ends_inside)
-		&& (!starts_inside || at_edge(bounds.start, false))
-		&& (!ends_inside || at_edge(bounds.end, true)))
-	.then_some(copy)
-}
-
 /// What selected node `node` contributes to the copied text: the selected
-/// part of a shown text node, or the copy text of an element it covers whole
-/// ([`whole_copy_text`]; the walk only visits elements after its start, a text
-/// node).
+/// part of a shown text node, or the copy text
+/// ([`Document::set_copy_text`]) of a shown, selectable element the
+/// selection covers whole (the walk only visits elements after its start,
+/// a text node; one holding its end is covered in part).
 fn copied_piece<'a>(doc: &'a Document, bounds: &Bounds, node: NodeId) -> Option<Cow<'a, str>> {
 	let Some(text) = text_of(doc, node) else {
 		if let Some(painted) = painted_text(doc, node) {
@@ -1084,13 +1049,35 @@ fn copied_piece<'a>(doc: &'a Document, bounds: &Bounds, node: NodeId) -> Option<
 			let text = painted.text(from, to);
 			return (shown(doc, node) && !text.is_empty()).then_some(Cow::Owned(text));
 		}
-		return whole_copy_text(doc, bounds, node).map(Cow::Borrowed);
+		let copy = doc.node(node).input.copy_text.as_deref()?;
+		if !shown(doc, node) || !selectable(doc, node) || bounds.end_chain.contains(node) {
+			return None;
+		}
+		return Some(Cow::Borrowed(copy));
 	};
-	if !shown(doc, doc.parent(node)?) {
+	let parent = doc.parent(node)?;
+	if !shown(doc, parent) {
 		return None;
 	}
 	let (from, to) = bounds.range_in(doc, node)?;
-	Some(Cow::Borrowed(&text[from..to]))
+	let piece = &text[from..to];
+	if let Some(marks) = doc.node(parent).input.copy_marks.as_deref() {
+		// The mark on each side the selection runs out of, and both around
+		// the whole text; a part selected within it is that part alone.
+		let whole = piece.len() == text.len();
+		let open = if whole || bounds.start.node != node {
+			&*marks.open
+		} else {
+			""
+		};
+		let close = if whole || bounds.end.node != node {
+			&*marks.close
+		} else {
+			""
+		};
+		return Some(Cow::Owned([open, piece, close].concat()));
+	}
+	Some(Cow::Borrowed(piece))
 }
 
 /// The table cell (`display: table-cell`) holding `node`, with its row and
@@ -1262,8 +1249,8 @@ pub(super) fn text(doc: &Document, source: bool) -> String {
 	let mut after_marker = false;
 	// The element whose copy text or source stands in for its content.
 	let mut replaced: Option<NodeId> = None;
-	// The walk starts at a text node, maybe inside an element whose copy text
-	// or source stands in for it: that element is entered there.
+	// The walk starts at a text node, maybe inside an element copying its
+	// source: it is entered there.
 	let mut first = true;
 	// Copied containers whose unmounted covered items the walk still owes
 	// text: the container, its covered range and the next covered item to
@@ -1336,29 +1323,17 @@ pub(super) fn text(doc: &Document, source: bool) -> String {
 			}
 			replaced = None;
 		}
-		let entered = std::mem::take(&mut first);
 		let region = if !source {
 			None
-		} else if entered {
+		} else if std::mem::take(&mut first) {
 			bounds.start_chain.iter().find(|&n| copies_source(doc, n))
 		} else {
 			Some(node).filter(|&n| copies_source(doc, n))
 		};
 		let source = region.and_then(|r| Some((r, source_piece(doc, &bounds, r)?)));
-		// An element the walk starts inside, covered whole: its copy text sits
-		// where its first text does.
-		let started = entered.then(|| {
-			bounds
-				.start_chain
-				.iter()
-				.find_map(|n| Some((n, whole_copy_text(doc, &bounds, n)?)))
-		});
 		let (node, piece) = if let Some((region, source)) = source {
 			replaced = Some(region);
 			(region, Cow::Owned(source))
-		} else if let Some((element, copy)) = started.flatten() {
-			replaced = Some(element);
-			(node, Cow::Borrowed(copy))
 		} else if crossed_row(doc, &bounds, node) {
 			// Its line starts here, so a row without text of its own (a
 			// blank diff line) still copies as a line.
@@ -1503,6 +1478,13 @@ impl Document {
 	/// or its content again (`None`).
 	pub fn set_copy_text(&mut self, node: NodeId, text: Option<Box<str>>) {
 		self.node_mut(node).input.copy_text = text;
+	}
+
+	/// Makes the text of element `node`, one text node, copy with `marks`
+	/// around it: both when all of it is selected, else the one on a side the
+	/// selection runs out of; or as drawn again (`None`).
+	pub fn set_copy_marks(&mut self, node: NodeId, marks: Option<CopyMarks>) {
+		self.node_mut(node).input.copy_marks = marks.map(Box::new);
 	}
 
 	/// Makes a selection inside element `node` copy the source `source`

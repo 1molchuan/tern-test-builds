@@ -680,7 +680,7 @@ fn mount_phone_meta(app: &mut Tern, id: u64, sec: NodeId, d: &CommitDetail, stas
 				<button class="gp-kvr tp-press" title={tr!("git.inspector_detail.open_p", p = p)}
 					on:click={DetailAction::PushCommit(id, p.clone())}>
 					<span class="k">{key.as_ref()}</span>
-					<span class="v"><b>{short(p)}</b>{subject}</span>
+					<span class="v"><b>{short(p)}</b><code::Subject props={("s", subject)}/></span>
 					<span class="gp-kvi"><i:chev-r/></span>
 				</button>
 			}
@@ -1147,7 +1147,7 @@ pub fn mount_range(app: &mut Tern, id: u64, f: &RangeFrame) {
 					<button class="ki-crow" title={c.subject.as_str()}
 						on:click={DetailAction::RangeCommitClick(id, c.id.clone())}>
 						<AuthorAvatar name={c.author.as_str()} email={c.email.as_str()} class="sm" images={images.clone()}/>
-						<span class="s">{&c.subject}</span>
+						<code::Subject props={("s", c.subject.as_str())}/>
 						<span class="h">{short(&c.id)}</span>
 					</button>
 				}

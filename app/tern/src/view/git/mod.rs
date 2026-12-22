@@ -1771,11 +1771,10 @@ mod tests {
 		let title = shown(&mut app, ".ki-subject", 0);
 		assert_eq!(drawn(&app, title), "fix: handle [None]");
 		app.ui.update(app.ui.now + 1000.0);
-		// A selection running out of a chip keeps its backticks; one within it
-		// is the bare word.
+		// A chip copies with its backticks, by itself too.
 		assert_eq!(copied(&mut app, title, 3), "fix: handle `None`");
 		let chip = app.ui.children(title)[1];
-		assert_eq!(copied(&mut app, chip, 2), "None");
+		assert_eq!(copied(&mut app, chip, 2), "`None`");
 
 		let id = block_for(&app, &root).expect("its block");
 		let row = shown(&mut app, ".kg-row", 0);
@@ -1815,6 +1814,13 @@ mod tests {
 		assert_eq!(drawn(&app, title), "[init] the repository");
 		app.ui.update(app.ui.now + 1000.0);
 		assert_eq!(copied(&mut app, title, 3), "`init` the repository");
-		assert_eq!(copied(&mut app, title, 2), "init");
+		assert_eq!(copied(&mut app, title, 2), "`init`");
+
+		// The range list draws them too.
+		app.session
+			.repos
+			.with(&root, |repo, _| repo.select_commit(&newest, true, false));
+		let row = shown(&mut app, ".ki-crow .s", 1);
+		assert_eq!(drawn(&app, row), "[init] the repository");
 	}
 }

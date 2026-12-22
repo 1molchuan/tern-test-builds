@@ -4038,8 +4038,7 @@ fn an_element_copying_its_source_copies_it_as_a_block() {
 /// A selection covering a typeset formula (an `svg` with no text) copies
 /// its copy text in place: inline within its line, a block formula on a
 /// line of its own; one covering an element with text copies its copy text
-/// for all of it (running out of it from either edge too), one within it, or
-/// starting or ending part way through it, its text.
+/// for all of it, one ending inside it its text.
 #[test]
 fn a_copied_formula_is_its_source() {
 	let mut app = app();
@@ -4064,20 +4063,50 @@ fn a_copied_formula_is_its_source() {
 	assert_eq!(selection_text(&app.ui), "area $\\pi r^2$ here\n$$e^{i\\pi}$$\ndone");
 	app.ui.set_copy_text(after, Some("[done]".into()));
 	select_between(&mut app, p, after);
-	assert_eq!(selection_text(&app.ui), "area $\\pi r^2$ here\n$$e^{i\\pi}$$\n[done]");
-	let done = app.ui.children(after)[0];
-	for (from, to, copied) in [(0, 4, "done"), (0, 3, "don"), (1, 4, "one")] {
+	assert_eq!(
+		selection_text(&app.ui),
+		"area $\\pi r^2$ here\n$$e^{i\\pi}$$\ndone",
+		"the selection ends inside it"
+	);
+	app.ui.set_copy_text(display, Some("[formula]".into()));
+	assert_eq!(selection_text(&app.ui), "area $\\pi r^2$ here\n[formula]\ndone");
+}
+
+/// An element's marks copy around all of its text, wherever the selection
+/// ends, and on a side the selection runs out of; a part selected within it
+/// copies without them.
+#[test]
+fn a_marked_element_copies_the_marks_the_selection_reaches() {
+	let mut app = app();
+	let body = app.ui.body();
+	let p = el(&mut app, body, Tag::P);
+	app.ui.append_text(p, "run ");
+	let code = el(&mut app, p, Tag::Code);
+	app.ui.append_text(code, "fmt");
+	app.ui
+		.set_copy_marks(code, Some(CopyMarks { open: "`` ".into(), close: " ``".into() }));
+	app.ui.append_text(p, " now");
+	app.ui.update(0.0);
+	let before = app.ui.children(p)[0];
+	let text = app.ui.children(code)[0];
+	let after = app.ui.children(p)[2];
+	for (from, to, copied) in [
+		((text, 0), (text, 3), "`` fmt ``"),
+		((text, 0), (text, 2), "fm"),
+		((text, 1), (text, 3), "mt"),
+		((before, 0), (after, 4), "run `` fmt `` now"),
+		((before, 0), (text, 3), "run `` fmt ``"),
+		((before, 0), (text, 2), "run `` fm"),
+		((text, 0), (after, 4), "`` fmt `` now"),
+		((text, 1), (after, 4), "mt `` now"),
+	] {
 		let selection = Selection {
-			anchor: TextPos::new(&app.ui, done, from),
-			focus:  TextPos::new(&app.ui, done, to),
+			anchor: TextPos::new(&app.ui, from.0, from.1),
+			focus:  TextPos::new(&app.ui, to.0, to.1),
 		};
 		super::select::set_selection(&mut app.ui, Some(selection));
-		assert_eq!(selection_text(&app.ui), copied, "{from}..{to}");
+		assert_eq!(selection_text(&app.ui), copied);
 	}
-	app.ui.set_copy_text(display, Some("[formula]".into()));
-	select_between(&mut app, p, after);
-	app.ui.set_copy_text(after, None);
-	assert_eq!(selection_text(&app.ui), "area $\\pi r^2$ here\n[formula]\ndone");
 }
 
 /// Text an element paints itself takes part in the document selection: a
