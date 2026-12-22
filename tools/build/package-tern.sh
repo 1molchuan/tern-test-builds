@@ -215,7 +215,8 @@ esac
 
 cd "$root"
 target_dir=${CARGO_TARGET_DIR:-target}
-tools=$root/target/cross
+# A runner image may carry them already (tools/ci/namespace/Dockerfile).
+tools=${TERN_CROSS_DIR:-$root/target/cross}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 command -v llvm-config >/dev/null && PATH=$PATH:$(llvm-config --bindir)
@@ -314,9 +315,8 @@ case $target in
 macos-*)
 	products+=(-p tern-tray --bin tern-tray)
 	# Xcode 16.4's SDK, what the macOS runners linked against before.
-	# A runner image may carry it unpacked as $TERN_MACOS_SDK (the vmon
-	# `stencil-ci` template, tools/ci/vmon/stencil_ci_template.py), taken
-	# only when it is this version.
+	# A runner image may carry it unpacked as $TERN_MACOS_SDK
+	# (tools/ci/namespace/Dockerfile), taken only when it is this version.
 	sdk_version=15.5
 	sdk=$stage/MacOSX$sdk_version.sdk
 	if [[ ${TERN_MACOS_SDK:-} == */MacOSX$sdk_version.sdk && -d $TERN_MACOS_SDK ]]; then

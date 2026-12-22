@@ -11,7 +11,7 @@
 # rustc runs its LTO here and hands the machine code to capture-link.sh in
 # place of a linker. The C and C++ the build scripts hold (ring, zstd-sys,
 # Luau, ...) compile with clang for iOS against the macOS SDK's headers:
-# $SDKROOT, else $TERN_MACOS_SDK (the vmon `stencil-ci` template's, what
+# $SDKROOT, else $TERN_MACOS_SDK (the CI runner image's, what
 # package-tern.sh's macOS legs take). Both SDKs ship the same C and C++
 # library headers, which tell the platforms apart by the compiler's target;
 # the symbols are resolved by the Mac's link, against the iOS SDK.
