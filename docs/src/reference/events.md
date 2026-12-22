@@ -308,6 +308,7 @@ ends that happened meanwhile (at most 64 per plugin). The payload:
 | `cwd` | `(ev, cx)` | `{pane: number, path: string}` |
 | `title` | `(ev, cx)` | `{pane: number, title: string}` |
 | `agent_state` | `(ev, cx)` | `{pane: number, old: string?, new: string}` |
+| `git_changed` | `(ev, cx)` | `{root: string}` |
 | `agent_finished` | `(ev, cx)` | `{pane: number, result: "done" \| "failed" \| "exited" \| "closed"}` |
 | `float_moved` | `(ev, cx)` | `{pane: number, tab: number, over: number, corner: string?, stashed: string?, docked: string?}` |
 | `split_resized` | `(ev, cx)` | `{tab: number, split: number, ratio: number}` |
@@ -407,6 +408,35 @@ since the last look fires with `old` nil. A closed agent fires
 | `pane` | The agent's pane |
 | `old` | Its state at the last look (`nil`: new since) |
 | `new` | Its state now |
+
+### `git_changed`
+
+Something in a repository changed, whoever changed it: a file, the index, a
+branch, tag, stash or other ref, `HEAD`, a branch's upstream, or a merge,
+rebase, cherry-pick or revert that began or ended. A linked worktree that
+was added, removed or moved to another commit counts too. Read the new state
+through `cx.git`:
+
+```lua
+tern.on("git_changed", function(ev, cx)
+	cx.git:status(ev.root):next(function(status, err)
+		if status then
+			tern.log.info(ev.root, #status.unstaged)
+		end
+	end)
+end)
+```
+
+It covers the local repositories Tern already follows for a git view, and
+starts following none: it fires when Tern next reads the repository, once
+however much changed since. A repository's first read fires nothing, also
+when it was closed and opens again. Neither does a read that finds nothing
+new, nor loading more history, selecting a commit or opening a diff. The
+window compares repositories only while some plugin listens.
+
+| Field | Meaning |
+| --- | --- |
+| `root` | The repository's root, as `cx.git:repo` gives it |
 
 ### `agent_finished`
 

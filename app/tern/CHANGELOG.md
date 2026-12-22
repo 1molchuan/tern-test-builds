@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- The `git_changed` event tells plugins when files, branches, commits or a merge change in a repository a git block or the Files pane shows
+
 ### Fixed
 
 - Git blocks kept a branch's old upstream after you set or removed it in a terminal, until a commit or another branch moved

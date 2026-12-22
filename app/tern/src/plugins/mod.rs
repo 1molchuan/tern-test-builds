@@ -494,6 +494,12 @@ pub enum Event {
 		/// The state now.
 		new:  &'static str,
 	},
+	/// A repository's refs, working tree or running operation changed
+	/// (`git_changed`).
+	GitChanged {
+		/// Its worktree root.
+		root: String,
+	},
 	/// A drag (or throw) let a floating block go (`float_moved`).
 	FloatMoved {
 		/// The block.
@@ -579,6 +585,7 @@ impl Event {
 			Self::Title { .. } => "title",
 			Self::AgentFinished { .. } => "agent_finished",
 			Self::AgentState { .. } => "agent_state",
+			Self::GitChanged { .. } => "git_changed",
 			Self::FloatMoved { .. } => "float_moved",
 			Self::SplitResized { .. } => "split_resized",
 			Self::ZoomChanged { .. } => "zoom_changed",
