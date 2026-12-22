@@ -4861,6 +4861,7 @@ pub fn fit(app: &mut Tern) {
 		let wrote = ui.generation() != gen_before;
 		// Even a capped pane must take the final grid size on landing.
 		let settled = laid_out
+			&& !view.surfaces.folding()
 			&& !(wrote && ui.needs_flush())
 			&& !traveling(view.id)
 			&& !postponed.contains(&view.id);

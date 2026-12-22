@@ -1272,6 +1272,7 @@ impl Views {
 			m.view
 				.compose(ui, preedit.as_ref().filter(|_| Some(m.key) == edited));
 		}
+		self.hold_folds(ui, grid);
 		// Another chat shows in the pane (a subagent's in place of the
 		// session's, or the session's back): it opens at its end.
 		if switching {
@@ -1279,6 +1280,19 @@ impl Views {
 			grid.scroll_to_end(ui, term);
 		}
 		changed
+	}
+
+	/// Lets the grid go of the content's end where the user opened a fold
+	/// ([`View::hold_fold`]). A cover scrolls itself.
+	fn hold_folds(&self, ui: &mut Document, grid: &mut Grid) {
+		for m in self.mounted.iter().filter(|m| !m.cover) {
+			m.view.hold_fold(ui, grid);
+		}
+	}
+
+	/// Whether a fold the user flipped still settles in a view shown.
+	pub(super) fn folding(&self) -> bool {
+		self.mounted.iter().any(|m| !m.under && m.view.folding())
 	}
 
 	/// Fits the views to the laid-out frame ([`View::fit`]): every view,
@@ -2629,6 +2643,8 @@ pub(super) fn finish(
 ) -> bool {
 	let _span = tracing::trace_span!("pane_fit", id = pane.id).entered();
 	let resized = planned.size != (term.screen().cols(), term.screen().rows());
+	// A fold flipped since the last sync may be in this layout already.
+	views.hold_folds(ui, grid);
 	// Draw against the frame's committed block heights. A fit that writes
 	// new layout yields to the document driver before it measures again.
 	if !grid.laid_out(ui) || planned.fit.draw {
@@ -2661,6 +2677,13 @@ pub(super) fn finish(
 		grid.draw(ui, term);
 		draw = views.fit(ui, grid, term, cx, pane, true);
 	};
+	if settled {
+		for m in views.mounted.iter().filter(|m| !m.under) {
+			if m.view.take_fold_settled() && !m.cover {
+				grid.follow_at_end(ui, term);
+			}
+		}
+	}
 	let generation = ui.generation();
 	views.after_draw(ui, grid, term, pane, cx, asks);
 	// A dirty fit yields to finish_layout_with and tries again after commit.
