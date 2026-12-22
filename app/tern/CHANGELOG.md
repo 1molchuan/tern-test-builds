@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - In Nix code, an escape in a string, such as `\"` or `''$`, or braces inside `${…}` could leave the code after it in the wrong colours
+- The rendered Markdown view left change marks, the caret and the selection where they were when an image loading above them moved the text
 
 ## 1.0.2
 
