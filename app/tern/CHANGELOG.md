@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- With Side tabs, switch between Files, Changes and Branches & tags in one click when the Files pane header has room.
+
 ## 1.0.2
 
 ### Breaking Changes
