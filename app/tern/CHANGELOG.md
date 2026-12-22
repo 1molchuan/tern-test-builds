@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Usage pace**: an AI usage widget's card shows when an account over pace runs out of a limit; with a single account it also says on or under pace
+
 ## 1.0.2
 
 ### Breaking Changes

@@ -7,14 +7,18 @@
    .wgc-usage-pool > .wgc-usage-win  a pooled window: name · reset · share,
      .wgc-usage-track > .wgc-usage-fill + .wgc-usage-tick (pooled: the share of the account
        that resets first)
-   .wgc-usage-accts > .wgc-usage-acct  an account: .wgc-usage-who, then a
-     .wgc-usage-cell per window (`.bind`: the one that stops it first; `.none`:
-     no limit there, its column's label line kept unseen to size it)
+   .wgc-usage-accts > .wgc-usage-acct  an account: a line (.wgc-usage-al) of
+     .wgc-usage-who and a .wgc-usage-cell per window (`.bind`: the one that
+     stops it first; `.none`: no limit there, its column's label line kept
+     unseen to size it), then .wgc-usage-paces, its windows over pace, if any
+   .wgc-usage-pace(data-tone=warn)  a window's pace, warn when it runs out
    .wgc-usage-others > .wgc-usage-other  an account without a window
    `data-level` ok/warn/bad on windows and cells sets `--u`. */
 
 .wgc[data-widget^='usage:'] {
 	width: 352px;
+	/* in a short window the accounts give way first, then the sections scroll */
+	max-height: calc(100vh / var(--tn-zoom, 1) - 56px);
 	/* --u tints fills and cells; --u-ink is the same tone as readable text */
 	--u: var(--t2);
 	--u-ink: var(--t1);
@@ -52,9 +56,12 @@
 	}
 
 	.wgc-usage-main {
-		flex: none;
+		flex: 0 1 auto;
 		display: flex;
 		flex-direction: column;
+		min-height: 0;
+		overflow-y: auto;
+		scrollbar-width: none;
 	}
 
 	/* ---------- pooled windows */
@@ -88,6 +95,16 @@
 	.wgc-usage-wa {
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+	.wgc-usage-pace {
+		font-family: var(--sans);
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+		color: var(--t3);
+		&[data-tone='warn'] {
+			color: var(--warn-ink);
+		}
 	}
 	.wgc-usage-wp {
 		min-width: 34px;
@@ -146,18 +163,29 @@
 
 	/* ---------- accounts */
 	.wgc-usage-accts {
-		max-height: 336px;
+		/* six accounts, each with a pace line; never less than two */
+		flex: 0 1 auto;
+		min-height: 80px;
+		max-height: 392px;
 		overflow-y: auto;
 		scrollbar-width: none;
 	}
-	.wgc-usage-acct {
+	.wgc-usage-acct + .wgc-usage-acct {
+		border-top: 1px solid var(--l1);
+	}
+	.wgc-usage-al {
 		display: flex;
 		align-items: center;
 		gap: 4px;
 		min-height: 40px;
-		& + .wgc-usage-acct {
-			border-top: 1px solid var(--l1);
-		}
+	}
+	.wgc-usage-paces {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		column-gap: 8px;
+		padding: 0 6px 3px;
+		line-height: 14px;
 	}
 	.wgc-usage-who {
 		flex: 1;
