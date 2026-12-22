@@ -45,7 +45,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `switch_session` | Switch session… | ⌃⌘K | Ctrl+Shift+Space | Pressed again while the switcher has focus, closes it |
 | `find_pane` | Find pane in all sessions… | ⌃⌥⌘K | Ctrl+Alt+Shift+Space | The palette's Panes scope: every session's panes under their session's name; ↵ switches to the pane's session and focuses it. Pressed again while it has focus, closes it |
 | `show_running` | Show running tabs… | ⌃⌥⌘R | Ctrl+Alt+Shift+D | The palette's Panes scope with Running only on: every session's panes where a command or an agent works, or a program waits on you. Pressed again while it has focus, closes it |
-| `new_session` | New session | ⇧⌘N | Ctrl+Alt+N | In Files, ⇧⌘N still creates a folder |
+| `new_session` | New session | ⇧⌘N | Ctrl+Shift+F9 | In Files, ⇧⌘N still creates a folder |
 | `rename_session` | Rename session… | | | |
 | `lock_session` | Lock session | | | Shows as current while the session is locked |
 | `close_session` | Close session | | | Destructive |

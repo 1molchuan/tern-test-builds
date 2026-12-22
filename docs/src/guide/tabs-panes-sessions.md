@@ -123,7 +123,7 @@ unfocused ones dim.
 
 A session is a set of tabs with a name, like a tmux session.
 **Switch session…** ⌃⌘K (Ctrl+Shift+Space) lists them; **New session** ⇧⌘N
-(Ctrl+Alt+N), **Rename session…** and **Close session** do what
+(Ctrl+Shift+F9), **Rename session…** and **Close session** do what
 they say. While Files has focus, ⇧⌘N makes a new folder there instead.
 **Lock session** keeps a session from being closed. With tabs down the side,
 drag a tab onto another session on the same computer to move it there.

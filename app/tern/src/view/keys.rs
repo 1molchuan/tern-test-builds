@@ -56,7 +56,7 @@
 //! | With a board block focused (outside its fields): ↑↓←→ / K J H L, ⌥ or ⇧ with them, Space X, ↵ F2, N O ⇧N ⇧O, ⌫, ⌘Z ⇧⌘Z, ⌘I I, /, V, ⇧X, Esc | select, move, mark done, edit, new, delete, undo, details, filter, view, hide done (`keymap::board`; `view::board`) |
 //! | With a screen block focused (Control on): every key Tern doesn't bind, ⌃ and ⌥ chords and unbound ⌘ ones too; ⌘C / ⌘V; ⌃⌥⎋ (PCs: Ctrl+Alt+Esc) | goes to its host by position (`view::screen`); copy / paste on the host with its chord (⌘ on a Mac, else Ctrl), this clipboard's text going first; view only (the pointer and keys stay here), pressed twice it goes to the host |
 //! | ⌃⌘K | switch session (the palette's Sessions scope; F2 / ⇧⌘⌫ rename / close the selected session) |
-//! | ⇧⌘N (PCs: Ctrl+Alt+N) | new session (focused Files keep ⇧⌘N for a new folder) |
+//! | ⇧⌘N (PCs: Ctrl+Shift+F9) | new session (focused Files keep ⇧⌘N for a new folder) |
 //! | ⌃⌘H / ⌃⌘N | switch host (the palette's Hosts scope) / add a remote host |
 //! | ⌘D / ⇧⌘D | split right / split down |
 //! | ⌘W / ⌥⌘W | close pane / close tab |
@@ -2634,8 +2634,8 @@ mod tests {
 		assert!(settings.keybinds.is_empty(), "{:?}", settings.keybinds);
 	}
 
-	/// New session's ⇧⌘N (PCs: Ctrl+Alt+N) starts a session; on a
-	/// Mac a focused Files pane keeps ⇧⌘N for its New Folder.
+	/// New session's ⇧⌘N (PCs: Ctrl+Shift+F9) starts a session; a focused
+	/// Files pane keeps ⇧⌘N for its New Folder, and leaves the PC key alone.
 	#[test]
 	fn the_new_session_key_starts_one_but_files_keeps_new_folder() {
 		let dir = tempfile::tempdir().expect("tmp");
@@ -2647,7 +2647,8 @@ mod tests {
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		apply(&mut app);
 		let press = if keyboard.is_pc() {
-			letter('n', Held { ctrl: true, alt: true, ..Held::default() }.modifiers(keyboard.keymap()))
+			let held = Held { shift: true, ctrl: true, ..Held::default() };
+			KeyPress::new(Key::F(9), held.modifiers(keyboard.keymap()))
 		} else {
 			letter('n', mods(true, false, false, true))
 		};
@@ -2656,13 +2657,14 @@ mod tests {
 		type_key(&mut app, &press);
 		assert_eq!(app.session.spaces.len(), before + 1);
 		let started = app.session.space;
-		if keyboard.is_pc() {
-			return;
-		}
 		crate::view::files::focus(&mut app);
 		app.render();
 		assert!(crate::view::files::has_focus(&app));
 		type_key(&mut app, &press);
+		if keyboard.is_pc() {
+			assert_eq!(app.session.spaces.len(), before + 2, "Files has no use for the PC key");
+			return;
+		}
 		assert_eq!(app.session.spaces.len(), before + 1, "Files keeps ⇧⌘N for New Folder");
 		assert_eq!(app.session.space, started);
 	}

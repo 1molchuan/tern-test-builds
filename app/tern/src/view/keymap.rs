@@ -570,9 +570,10 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("apple:ctrl+cmd+k", Action::Run(Command::SwitchSession)),
 	("pc:ctrl+shift+space", Action::Run(Command::SwitchSession)),
 	// Files keeps ⇧⌘N for New Folder when focused. On PCs Ctrl+Shift+N
-	// opens a window; Ctrl+Alt+Shift+N opens a note.
+	// opens a window and Ctrl+Alt+Shift+N a note, and Ctrl+Alt+N is AltGr+N,
+	// which types ń or ñ: a function key, beside kitty's Ctrl+Shift+F2 and F5.
 	("apple:shift+cmd+n", Action::Run(Command::NewSession)),
-	("pc:ctrl+alt+n", Action::Run(Command::NewSession)),
+	("pc:ctrl+shift+f9", Action::Run(Command::NewSession)),
 	("apple:ctrl+alt+cmd+k", Action::Run(Command::FindPane)),
 	("pc:ctrl+alt+shift+space", Action::Run(Command::FindPane)),
 	("apple:ctrl+alt+cmd+r", Action::Run(Command::ShowRunning)),
@@ -3216,6 +3217,25 @@ mod tests {
 		assert!(wrong.is_empty(), "{wrong:#?}");
 	}
 
+	/// New session's PC key runs nothing else in any preset, and leaves
+	/// Ctrl+Alt+N, as Windows reports AltGr+N (ń, ñ), to typing.
+	#[test]
+	fn new_sessions_pc_key_is_its_own_and_leaves_altgr_n_to_typing() {
+		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
+			let chord = |spelled: &str| keybind_keys(keyboard, spelled).expect(spelled);
+			for p in KeymapPreset::ALL {
+				let (map, _) =
+					Keymap::on(keyboard, &preset(p, DEFAULT_PREFIX), &PluginKeys::default());
+				assert_eq!(
+					map.get(&chord("ctrl+shift+f9")),
+					[Action::Run(Command::NewSession)],
+					"{p:?} on {keyboard:?}"
+				);
+				assert!(map.get(&chord("ctrl+alt+n")).is_empty(), "{p:?} on {keyboard:?}");
+			}
+		}
+	}
+
 	#[test]
 	fn pc_chords_of_their_own_follow_windows_terminal_vs_code_and_kitty() {
 		let (map, _) = Keymap::on(Keyboard::Windows, &Settings::default(), &PluginKeys::default());
@@ -3235,8 +3255,8 @@ mod tests {
 		assert_eq!(ctrl_shift(Key::Char('~')), run(Command::NewShellBlock));
 		assert_eq!(ctrl(f("f12")), run(Command::OpenFile));
 		assert_eq!(ctrl_shift(Key::Space), run(Command::SwitchSession));
-		// ⇧⌘N lands on New window's Ctrl+Shift+N, ⌥⌘N's on New note.
-		assert_eq!(get("ctrl+alt+n"), [Action::Run(Command::NewSession)]);
+		// ⇧⌘N would land on New window's Ctrl+Shift+N.
+		assert_eq!(get("ctrl+shift+f9"), [Action::Run(Command::NewSession)]);
 		assert_eq!(get("ctrl+shift+n"), [Action::Run(Command::NewWindow)]);
 		assert_eq!(ctrl_shift(Key::Char('J')), run(Command::SwitchHost));
 		assert_eq!(ctrl_shift(Key::Char('Y')), run(Command::AddRemoteHost));

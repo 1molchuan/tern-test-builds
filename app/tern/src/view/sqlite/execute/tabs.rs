@@ -2094,6 +2094,58 @@ mod tests {
 		assert!(ui.text_content(grid.root()).contains("right_query"));
 	}
 
+	/// ⌃Tab recorded for Next tab (Settings › Keyboard) still steps through a
+	/// block's SQL tabs; with one SQL tab it is Next tab's.
+	#[test]
+	fn recorded_ctrl_tab_steps_through_sql_tabs_first() {
+		use stencil_ui::{Held, Key, KeyPress};
+
+		use crate::{
+			session::{
+				Session,
+				file::Where,
+				sqlite::{Start, Target},
+			},
+			settings::Settings,
+			view::{
+				Tern,
+				commands::Command,
+				keymap::{self, Action, SqliteChord, sqlite::execute::Key as Chord},
+				keys::{self, Resolved},
+				sqlite::{Phase, SqliteView},
+			},
+		};
+
+		let dir = tempfile::tempdir().unwrap();
+		let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_path_buf(), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		let next_tab = Action::Run(Command::NextTab);
+		let ctrl_tab = keymap::extra_key(&app.session.settings, "ctrl+tab").unwrap();
+		assert!(keymap::bind(&mut app.session.settings, &ctrl_tab, &next_tab).is_empty());
+		keys::apply(&mut app);
+		let id = app
+			.session
+			.new_sqlite(Target::Memory, Start::Open, Where::Beside);
+		app.render();
+		super::make(&mut app, id, String::from("a"), "", 0).unwrap();
+		super::make(&mut app, id, String::from("b"), "", 0).unwrap();
+		app.stage
+			.registered_mut::<SqliteView>(id)
+			.unwrap()
+			.set_phase(Phase::Open);
+
+		let held = Held { ctrl: true, ..Held::default() };
+		let press =
+			KeyPress::new(Key::Tab, held.modifiers(app.session.settings.keyboard().keymap()));
+		let next_sql_tab = Action::Sqlite(SqliteChord::Execute(Chord::NextTab));
+		assert_eq!(keys::resolve(&app, &press), Some(Resolved::Run(next_sql_tab)));
+
+		let view = app.stage.registered_mut::<SqliteView>(id).unwrap();
+		view.execute.tabs.truncate(1);
+		view.execute.current = 0;
+		assert_eq!(keys::resolve(&app, &press), Some(Resolved::Run(next_tab)));
+	}
+
 	#[test]
 	fn duplicates_take_the_lowest_free_number_on_the_bare_base() {
 		assert_eq!(duplicate_title("SQL 1", &["SQL 1"]), "SQL 1 (1)");
