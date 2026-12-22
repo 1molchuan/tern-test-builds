@@ -42,6 +42,8 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - OpenCode chats now reopen in the saved session's directory when the pane opens in a different folder
+- Programs using the Python SDK now receive Ctrl, Alt and Shift key sequences sent as modifyOtherKeys sequences
+- Programs using the Python SDK no longer merge Alt+Escape into the next key, and no longer report cursor position replies as F3
 
 ## 1.0.2
 

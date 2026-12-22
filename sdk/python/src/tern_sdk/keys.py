@@ -101,10 +101,32 @@ def _with_alt(key: Key) -> Key:
     return Key(key.name, None, key.ctrl, True, key.shift, key.meta)
 
 
+def _other_key(code: int, mods: tuple[bool, bool, bool, bool]) -> Key | None:
+    """The key of a `modifyOtherKeys` sequence (`CSI 27;mods;code ~`)."""
+    shift, alt, ctrl, meta = mods
+    named = {27: "escape", 13: "enter", 9: "tab", 8: "backspace", 127: "backspace"}.get(code)
+    if named is not None:
+        return Key(named, ctrl=ctrl, alt=alt, shift=shift, meta=meta)
+    if code == 32:
+        text = None if (ctrl or alt or meta) else " "
+        return Key("space", text, ctrl=ctrl, alt=alt, shift=shift, meta=meta)
+    if code < 32 or 0x7F <= code < 0xA0 or code > 0x10FFFF:
+        return None
+    if 0xD800 <= code <= 0xDFFF or 57344 <= code <= 63743:
+        return None
+    ch = chr(code)
+    lower = ch.lower()
+    shift = shift or ch != lower
+    if ctrl or alt or meta:
+        return Key(lower, ctrl=ctrl, alt=alt, shift=shift, meta=meta)
+    text = ch.upper() if shift else ch
+    return Key(lower, text, shift=shift)
+
+
 def _csi(seq: str) -> Key | None:
     """Decodes the body of a CSI sequence (between `ESC [` and its end)."""
     final, body = seq[-1], seq[:-1]
-    if body[:1] in ("?", "<", ">", "="):
+    if body[:1] in ("?", "<", ">", "=") or final == "R":
         return None
     params = body.split(";") if body else []
     if final in _CSI_LETTER or final == "Z":
@@ -118,9 +140,15 @@ def _csi(seq: str) -> Key | None:
     if final == "~":
         if not params or not params[0].isdigit():
             return None
-        name = _TILDE.get(int(params[0]))
         mods = _mods(params[1]) if len(params) > 1 else _mods("")
-        if name is None or mods is None:
+        if mods is None:
+            return None
+        if params[0] == "27":
+            if len(params) < 3 or not params[2].isdigit():
+                return None
+            return _other_key(int(params[2]), mods)
+        name = _TILDE.get(int(params[0]))
+        if name is None:
             return None
         shift, alt, ctrl, meta = mods
         return Key(name, ctrl=ctrl, alt=alt, shift=shift, meta=meta)
@@ -244,9 +272,16 @@ class KeyDecoder:
                 return (None, n - i) if final else (None, 0)
             name = _CSI_LETTER.get(chr(buf[i + 2]))
             return (Key(name) if name else None), 3
-        if nxt == 0x1B and i + 2 >= n and not final:
-            return None, 0
-        key, used = self._one(buf, i + 1, final) if nxt == 0x1B else _plain(buf, i + 1, final)
+        if nxt == 0x1B:
+            if i + 2 >= n:
+                return (Key("escape", alt=True), 2) if final else (None, 0)
+            if buf[i + 2] in (0x5B, 0x4F):
+                key, used = self._one(buf, i + 1, final)
+                if used == 0:
+                    return None, 0
+                return (_with_alt(key) if key is not None else None), used + 1
+            return Key("escape", alt=True), 2
+        key, used = _plain(buf, i + 1, final)
         if used == 0:
             return None, 0
         return (_with_alt(key) if key is not None else None), used + 1
