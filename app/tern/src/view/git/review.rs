@@ -70,7 +70,7 @@ use std::{fmt::Write as _, path::Path, rc::Rc};
 
 use stencil_git::{
 	model::{DiffRequest, ReviewDetail, ReviewSource, Scope, WorkingFile, short},
-	repo::{OpenMode, RepoSession, adjacent},
+	repo::{Open, OpenMode, RepoSession, adjacent},
 	repos::Place,
 };
 use stencil_hash::HashSet;
@@ -251,6 +251,43 @@ pub fn is(app: &Tern, id: u64) -> bool {
 		.pane(id)
 		.and_then(Pane::git)
 		.is_some_and(|g| g.review)
+}
+
+/// What a review shows, for plugins (`cx.git:review`).
+pub struct Showing {
+	/// Its repository.
+	pub root:   Place,
+	/// What it reads (`None`: the working tree).
+	pub source: Option<ReviewSource>,
+	/// The side of the working tree its files are from.
+	pub side:   &'static str,
+	/// The open file, once the source is read.
+	pub path:   Option<String>,
+	/// The picked lines, else the line cursor's.
+	pub lines:  Option<reviews::Lines>,
+	/// Its files marked reviewed.
+	pub viewed: Vec<String>,
+}
+
+/// What git block `id` shows, when it is a review.
+pub fn showing(app: &Tern, id: u64) -> Option<Showing> {
+	if !is(app, id) {
+		return None;
+	}
+	let scope = scope_of(app, id);
+	// A source just switched to is still being read: the file open until
+	// then is the last one's.
+	let open = git::repo(app, id)
+		.and_then(|r| r.open.as_ref())
+		.filter(|o| scope.as_ref() == Some(home(o)));
+	Some(Showing {
+		root:   git::root(app, id)?,
+		source: source_of(app, id),
+		side:   side(app, id).value(),
+		path:   open.map(|o| o.request.path.clone()),
+		lines:  open.and_then(|_| diff::target(app, id)),
+		viewed: scope.map_or_default(|scope| reviewed(app, id, &scope)),
+	})
 }
 
 /// Opens a review of the focused pane's checkout over the tab, or closes
@@ -486,6 +523,15 @@ fn files_of(app: &Tern, id: u64) -> Vec<DiffRequest> {
 	files
 }
 
+/// The trees file `open` was opened in, whichever commit its history shows.
+fn home(open: &Open) -> &Scope {
+	if open.mode == OpenMode::History {
+		&open.home
+	} else {
+		&open.request.scope
+	}
+}
+
 /// Keeps one of review `id`'s files open: the open one while it is among
 /// them (or shows its history), else the one at its place (the first
 /// when the review opens or what it reads switches), none without files;
@@ -501,15 +547,10 @@ fn follow(app: &mut Tern, id: u64) {
 		return;
 	};
 	let shown = repo.open.as_ref().and_then(|o| {
-		let at = if o.mode == OpenMode::History {
-			&o.home
-		} else {
-			&o.request.scope
-		};
 		files
 			.iter()
 			.position(|f| f.path == o.request.path)
-			.filter(|_| *at == scope)
+			.filter(|_| *home(o) == scope)
 	});
 	let open = repo.open.is_some();
 	let at = git::view(app, id).map_or(0, |v| v.review.at);
@@ -1427,6 +1468,197 @@ mod tests {
 		assert_eq!(shown(&app, id), unstaged("c.txt"));
 		step_file(&mut app, id, -1);
 		assert_eq!(shown(&app, id), unstaged("a.txt"));
+	}
+
+	/// Runs `code` with `cx` over `app` and `pane` set to `id`.
+	fn lua(app: &mut Tern, id: u64, code: &str) {
+		use crate::plugins::{cx::scoped, ops::Caller};
+
+		let lua = mlua::Lua::new();
+		scoped(&lua, app, &Caller::Plugin("probe".into()), |cx| {
+			lua.globals().set("cx", cx)?;
+			lua.globals().set("pane", id)?;
+			lua.load(code).exec()
+		})
+		.unwrap_or_else(|error| panic!("{error}"));
+	}
+
+	#[test]
+	fn plugins_read_the_open_file_picked_lines_and_viewed_files() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		let root = git::root(&app, id).expect("a repository");
+		std::fs::write(dir.path().join("a.txt"), "two\nthree\n").expect("write");
+		app.session.repos.refresh(&root);
+		settle(&mut app, |app| {
+			git::repo(app, id)
+				.and_then(|r| r.open.as_ref()?.doc.as_ref())
+				.is_some_and(|d| {
+					d.request.path == "a.txt"
+						&& d
+							.rows
+							.iter()
+							.any(|r| r.new.as_ref().is_some_and(|l| l.no == 2))
+				})
+		});
+		toggle_read(&mut app, id, &["b.txt".to_owned()]);
+		let rows = git::repo(&app, id)
+			.and_then(|r| r.open.as_ref()?.doc.as_ref())
+			.expect("a diff")
+			.rows
+			.len();
+		let repo = app.session.repos.get_mut(&root).expect("a repository");
+		repo.pick_row(0, false, false);
+		repo.pick_row(rows - 1, true, false);
+		app.render();
+		lua(
+			&mut app,
+			id,
+			r#"
+			local r = cx.git:review(pane)
+			assert(r.repo ~= "")
+			assert(r.source.kind == "worktree" and r.source.side == "unstaged")
+			assert(r.path == "a.txt")
+			assert(r.lines.side == "new" and r.lines.from == 1 and r.lines.to == 2)
+			assert(r.lines.quote == "three")
+			assert(#r.viewed == 1 and r.viewed[1] == "b.txt")
+		"#,
+		);
+
+		// The next file has no picked lines of its own: the cursor's.
+		step_file(&mut app, id, 1);
+		settle(&mut app, |app| reads(app, id, "b.txt", &Scope::Unstaged));
+		lua(
+			&mut app,
+			id,
+			r#"
+			local r = cx.git:review(pane)
+			assert(r.path == "b.txt")
+			assert(r.lines.from == 1 and r.lines.to == 1, "the cursor's line")
+			assert(r.lines.quote == (if r.lines.side == "old" then "one" else "two"))
+		"#,
+		);
+	}
+
+	/// Whether review `id` shows the loaded diff of `path` in `scope`.
+	fn reads(app: &Tern, id: u64, path: &str, scope: &Scope) -> bool {
+		git::repo(app, id)
+			.and_then(|r| r.open.as_ref()?.doc.as_ref())
+			.is_some_and(|d| d.request.path == path && d.request.scope == *scope)
+			&& !diff::landing(app, id)
+	}
+
+	#[test]
+	fn plugins_read_no_lines_from_a_file_without_a_text_diff() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		std::fs::write(dir.path().join("a.txt"), b"\0\x01\x02").expect("write");
+		let root = git::root(&app, id).expect("a repository");
+		app.session.repos.refresh(&root);
+		settle(&mut app, |app| {
+			git::repo(app, id)
+				.and_then(|r| r.open.as_ref()?.doc.as_ref())
+				.is_some_and(|d| d.request.path == "a.txt" && d.binary)
+		});
+		lua(
+			&mut app,
+			id,
+			r#"
+			local r = cx.git:review(pane)
+			assert(r.path == "a.txt" and r.lines == nil)
+		"#,
+		);
+	}
+
+	#[test]
+	fn plugins_read_no_lines_from_a_files_history() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		settle(&mut app, |app| reads(app, id, "a.txt", &Scope::Unstaged));
+		let root = git::root(&app, id).expect("a repository");
+		let repo = app.session.repos.get_mut(&root).expect("a repository");
+		repo.set_mode(OpenMode::History);
+		let commits = |app: &Tern| {
+			let open = git::repo(app, id)?.open.as_ref()?;
+			open.history.as_ref()?.first().map(|c| c.id.clone())
+		};
+		settle(&mut app, |app| commits(app).is_some());
+		let commit = commits(&app).expect("a commit");
+		let repo = app.session.repos.get_mut(&root).expect("a repository");
+		repo.pick_history(&commit);
+		settle(&mut app, |app| reads(app, id, "a.txt", &Scope::Commit(commit.clone())));
+		let repo = app.session.repos.get_mut(&root).expect("a repository");
+		let rows = repo
+			.open
+			.as_ref()
+			.and_then(|o| o.doc.as_ref())
+			.expect("a diff")
+			.rows
+			.len();
+		repo.pick_row(0, false, false);
+		repo.pick_row(rows - 1, true, false);
+		app.render();
+		lua(
+			&mut app,
+			id,
+			r#"
+			local r = cx.git:review(pane)
+			assert(r.source.kind == "worktree" and r.path == "a.txt")
+			assert(r.lines == nil, "a commit's lines are not the review's")
+		"#,
+		);
+	}
+
+	#[test]
+	fn plugins_read_the_file_and_lines_of_the_source_they_are_told() {
+		let dir = tempfile::tempdir().expect("a directory");
+		let (mut app, id) = reviewing(dir.path());
+		let root = git::root(&app, id).expect("a repository");
+		git(dir.path(), &["checkout", "-q", "-b", "feature"]);
+		git(dir.path(), &["commit", "-q", "-am", "edit"]);
+		std::fs::write(dir.path().join("a.txt"), "three\n").expect("write");
+		app.session.repos.refresh(&root);
+		settle(&mut app, |app| {
+			reads(app, id, "a.txt", &Scope::Unstaged)
+				&& diff::target(app, id).is_some()
+				&& files_of(app, id).len() == 1
+		});
+
+		let branch =
+			ReviewSource::Branch { tip: String::from("feature"), base: Some(String::from("main")) };
+		set_source(&mut app, id, Some(branch));
+		lua(
+			&mut app,
+			id,
+			r#"
+			local r = cx.git:review(pane)
+			local s = r.source
+			assert(s.kind == "branch" and s.tip == "feature" and s.base == "main" and s.side == nil)
+			assert(r.path == nil and r.lines == nil, "the branch is not read yet")
+			assert(cx.git:review(999999) == nil, "no such pane")
+		"#,
+		);
+		settle(&mut app, |app| {
+			let scope = shown(app, id).map(|(_, scope)| scope);
+			scope.is_some_and(|scope| {
+				matches!(scope, Scope::Compare { .. }) && reads(app, id, "a.txt", &scope)
+			})
+		});
+		lua(
+			&mut app,
+			id,
+			r#"
+			local r = cx.git:review(pane)
+			assert(r.source.kind == "branch" and r.path == "a.txt")
+			assert(r.lines.from == 1 and r.lines.to == 1)
+			assert(r.lines.quote == (if r.lines.side == "old" then "one" else "two"))
+		"#,
+		);
+
+		let plain = app
+			.session
+			.new_git(root, crate::session::file::Where::Beside);
+		lua(&mut app, plain, r#"assert(cx.git:review(pane) == nil, "not a review")"#);
 	}
 
 	#[test]
