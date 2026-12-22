@@ -1436,12 +1436,21 @@ export type GitNoteSpec = {
 	path: string,
 	id: string,
 	side: "old" | "new",
+	from: number?,
 	line: number,
+	title: string?,
 	text: string,
 	tone: ("info" | "warning" | "error")?,
 }
+--- Match a selected changes source; use full commit ids and exact ref names.
+export type GitAnnotationSource =
+	{ kind: "worktree", side: ("staged" | "unstaged")? }
+	| { kind: "commit", commit: string }
+	| { kind: "range", oldest: string, newest: string }
+	| { kind: "branch", tip: string, base: string? }
 --- A plugin's replacement set on one Git or Review pane.
 export type GitAnnotationSet = {
+	source: GitAnnotationSource?,
 	notes: { GitNoteSpec }?,
 	files: { [string]: { badge: string } }?,
 }
@@ -1476,7 +1485,7 @@ declare extern type GitCx with
 	--- All mutations use the block's shared worker, undo journal and refresh; failures reject awaitables.
 	function open(self, repo: GitTarget, opts: { how: How? }?): Awaitable<number>
 	--- Plugins only: synchronously replaces this plugin's diff notes and file badges; {} clears.
-	--- False for a missing, non-Git or remote pane. A click on a diff note emits annotation.
+	--- False for a missing, non-Git or remote pane or a source mismatch. A diff note click emits annotation.
 	function annotate(self, pane: number | string, spec: GitAnnotationSet): boolean
 end
 

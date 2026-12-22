@@ -17,6 +17,20 @@ tern.command({
 	end,
 })
 
+tern.command({
+	id = "show-thread",
+	title = "Show review thread",
+	run = function(cx)
+		assert(cx.git:annotate("@focused", {
+			source = { kind = "worktree", side = "unstaged" },
+			notes = {
+				{ id = "layout", path = "src/graph.rs", side = "new", from = 1, line = 6,
+					title = "omp - open", text = "Does this still hold for a merge?", tone = "warning" },
+			},
+		}))
+	end,
+})
+
 tern.on("annotation", function(ev, cx)
 	if ev.act == "click" and ev.id == "layout" and ev.path == "src/graph.rs" then
 		assert(cx.git:annotate(ev.pane, {}))

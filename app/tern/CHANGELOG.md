@@ -45,7 +45,7 @@ versions (`src/changelog.rs`).
 
 - **Plugin tests**: `tern plugin test DIR` runs the scenarios in a package's `tests` folder in a headless Tern, apart from your installed plugins and their data
 - **Floating panels and host tools for plugins**: window plugins can float a persistent panel over panes (`overlay.panel`) and call Carly's host tools (`tern.tools`) once approved in Settings › Plugins
-- **Review notes from plugins**: plugins can show clickable notes under diff lines, and badges on changed files, in git blocks and Review changes (`cx.git:annotate`)
+- **Review notes from plugins**: plugins can show clickable notes with optional titles and line ranges, and badges on changed files, in Git blocks and Review changes. `cx.git:annotate` can require a matching source so results don't appear on unrelated diffs.
 - `cx.session:layout` leaves and floats name each pane's `kind`, so a plugin walking a tab needs no `cx.session:pane` call per pane
 - Plugins can set a split's exact share in any tab with `cx.layout:set_ratio`, using the split ids `cx.session:layout` now reports
 - The `split_resized` event tells plugins when the user moves a tab's splits (dragging a divider, a resize chord or Even out splits), and `zoom_changed` when a tab's zoom turns on or off

@@ -12,3 +12,7 @@ shot git-plugin-annotations
 click ".kd-ap-text.cont"
 wait 200
 shot git-plugin-annotations-clicked
+plugins run plugin.git-annotations.show-thread
+expect-node ".kd-ap-title"
+expect-node ".kd-ap-lines"
+shot git-plugin-annotations-thread

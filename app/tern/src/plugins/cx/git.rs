@@ -23,10 +23,10 @@ use crate::{
 	plugins::pending,
 	reviews::Side,
 	session::{
-		git::annotations::{Note, Set, Tone},
+		git::annotations::{Note, Set, Source, Tone, WorktreeSide},
 		hosts,
 	},
-	view::Tern,
+	view::{Tern, git},
 };
 
 /// The scoped repository API shared by plugins and Carly.
@@ -50,6 +50,11 @@ impl UserData for GitCx<'_> {
 			else {
 				return Ok(false);
 			};
+			if let Some(guard) = &set.source
+				&& !guard.matches(git::annotation_selection(&app, id))
+			{
+				return Ok(false);
+			}
 			let Some(pane) = app.session.pane_mut(id).filter(|pane| pane.git().is_some()) else {
 				return Ok(false);
 			};
@@ -197,11 +202,77 @@ fn table(value: Value, field: &str) -> mlua::Result<Option<Table>> {
 	}
 }
 
+fn annotation_source(spec: &Table) -> mlua::Result<Source> {
+	let name = |field: &str| {
+		let value = text(spec.raw_get(field)?, field, 4096)?;
+		let name = value.to_str()?;
+		if name.trim().is_empty() || !single_line(&name) {
+			return Err(annotation_error(&format!("`{field}` must be a nonblank single line")));
+		}
+		Ok(name.to_owned())
+	};
+	let kind = text(spec.raw_get("kind")?, "kind", 8)?;
+	match kind.to_str()?.as_ref() {
+		"worktree" => {
+			fields(spec, &["kind", "side"])?;
+			let side = match spec.raw_get::<Value>("side")? {
+				Value::Nil => None,
+				value => Some(match text(value, "side", 8)?.to_str()?.as_ref() {
+					"staged" => WorktreeSide::Staged,
+					"unstaged" => WorktreeSide::Unstaged,
+					_ => return Err(annotation_error("worktree `side` must be `staged` or `unstaged`")),
+				}),
+			};
+			Ok(Source::Worktree(side))
+		},
+		"commit" => {
+			fields(spec, &["kind", "commit"])?;
+			Ok(Source::Commit(name("commit")?))
+		},
+		"range" => {
+			fields(spec, &["kind", "oldest", "newest"])?;
+			Ok(Source::Range { oldest: name("oldest")?, newest: name("newest")? })
+		},
+		"branch" => {
+			fields(spec, &["kind", "tip", "base"])?;
+			let base = match spec.raw_get::<Value>("base")? {
+				Value::Nil => None,
+				_ => Some(name("base")?),
+			};
+			Ok(Source::Branch { tip: name("tip")?, base })
+		},
+		_ => Err(annotation_error("source `kind` must be `worktree`, `commit`, `range` or `branch`")),
+	}
+}
+
+fn line(value: Value, field: &str) -> mlua::Result<u32> {
+	match value {
+		Value::Integer(n) => u32::try_from(n).ok().filter(|&n| n != 0),
+		Value::Number(n) if (1.0..=f64::from(u32::MAX)).contains(&n) && n.fract() == 0.0 => {
+			Some(n as u32)
+		},
+		_ => None,
+	}
+	.ok_or_else(|| {
+		annotation_error(&format!("`{field}` must be a positive whole number up to 4294967295"))
+	})
+}
+
+fn single_line(text: &str) -> bool {
+	!text
+		.chars()
+		.any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+}
+
 /// Decode a whole replacement before touching the pane. Read raw table
 /// entries so metatables cannot add fields or disguise a sparse array.
 fn annotations(spec: &Table) -> mlua::Result<Set> {
-	fields(spec, &["notes", "files"])?;
-	let mut set = Set::default();
+	fields(spec, &["source", "notes", "files"])?;
+	let source = table(spec.raw_get("source")?, "source")?
+		.as_ref()
+		.map(annotation_source)
+		.transpose()?;
+	let mut set = Set { source, ..Set::default() };
 	if let Some(notes) = table(spec.raw_get("notes")?, "notes")? {
 		let (mut count, mut last) = (0, 0);
 		for entry in notes.pairs::<Value, Value>() {
@@ -222,7 +293,7 @@ fn annotations(spec: &Table) -> mlua::Result<Set> {
 			let Some(note) = table(notes.raw_get(index)?, "note")? else {
 				return Err(annotation_error("`notes` must be a dense array"));
 			};
-			fields(&note, &["path", "id", "side", "line", "text", "tone"])?;
+			fields(&note, &["path", "id", "side", "from", "line", "title", "text", "tone"])?;
 			let path = path(note.raw_get("path")?)?;
 			let id = text(note.raw_get("id")?, "id", 128)?;
 			let id = id.to_str()?.to_owned();
@@ -235,16 +306,27 @@ fn annotations(spec: &Table) -> mlua::Result<Set> {
 				"new" => Side::New,
 				_ => return Err(annotation_error("`side` must be `old` or `new`")),
 			};
-			let line = match note.raw_get::<Value>("line")? {
-				Value::Integer(n) => u32::try_from(n).ok().filter(|&n| n != 0),
-				Value::Number(n) if (1.0..=f64::from(u32::MAX)).contains(&n) && n.fract() == 0.0 => {
-					Some(n as u32)
-				},
-				_ => None,
+			let from = match note.raw_get::<Value>("from")? {
+				Value::Nil => None,
+				value => Some(line(value, "from")?),
+			};
+			let line = line(note.raw_get("line")?, "line")?;
+			if from.is_some_and(|from| from > line) {
+				return Err(annotation_error("`from` must not be after `line`"));
 			}
-			.ok_or_else(|| {
-				annotation_error("`line` must be a positive whole number up to 4294967295")
-			})?;
+			let title = match note.raw_get::<Value>("title")? {
+				Value::Nil => None,
+				value => {
+					let title = text(value, "title", 200)?;
+					let title = title.to_str()?;
+					if !single_line(&title) {
+						return Err(annotation_error(
+							"`title` must be a single line without control characters",
+						));
+					}
+					Some(title.to_owned())
+				},
+			};
 			let tone = match note.raw_get::<Value>("tone")? {
 				Value::Nil => Tone::Info,
 				value => match text(value, "tone", 7)?.to_str()?.as_ref() {
@@ -263,6 +345,8 @@ fn annotations(spec: &Table) -> mlua::Result<Set> {
 				id,
 				side,
 				line,
+				from,
+				title,
 				text: text.to_owned(),
 				tone,
 			});
@@ -290,12 +374,7 @@ fn annotations(spec: &Table) -> mlua::Result<Set> {
 			fields(&file, &["badge"])?;
 			let badge = text(file.raw_get("badge")?, "badge", 8 * 4)?;
 			let badge = badge.to_str()?;
-			if badge.is_empty()
-				|| badge.chars().count() > 8
-				|| badge
-					.chars()
-					.any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
-			{
+			if badge.is_empty() || badge.chars().count() > 8 || !single_line(&badge) {
 				return Err(annotation_error(
 					"badges must have 1–8 characters and no control characters",
 				));
@@ -682,6 +761,22 @@ mod tests {
 			reject({notes = {note, extra = note}})
 			reject({notes = {note, {path = "src/file", id = "bad", side = "new", line = 0, text = "x"}}})
 			reject({notes = {{path = "src/file", id = "blank", side = "new", line = 1, text = "\n "}}})
+			local function bad_note(from, title)
+				reject({notes = {{path = path, id = "bad", side = "new", line = 42,
+					from = from, title = title, text = "check"}}})
+			end
+			bad_note(43, nil)
+			bad_note(0, nil)
+			bad_note(1.5, nil)
+			bad_note("1", nil)
+			bad_note(nil, "two\nlines")
+			bad_note(nil, "separator" .. utf8.char(0x2028))
+			bad_note(nil, string.rep("é", 101))
+			bad_note(nil, false)
+			reject({source = {kind = "worktree", side = "both"}})
+			reject({source = {kind = "commit"}})
+			reject({source = {kind = "range", newest = "b", oldest = ""}})
+			reject({source = {kind = "branch", tip = "feature", base = true}})
 			reject({notes = {note}, files = {[path] = {badge = "changed"}, ["../bad"] = {badge = "x"}}})
 			reject({files = {[path] = {badge = "a\nb"}}})
 			reject({files = {[path] = "x"}})
@@ -700,13 +795,15 @@ mod tests {
 				.git_annotations
 				.same(&snapshot)
 		);
-		assert_eq!(snapshot.badges("src/[odd]\nfile.rs").collect::<Vec<_>>(), [
-			("alpha", "α"),
-			("beta", "β"),
-		]);
+		assert_eq!(
+			snapshot
+				.badges("src/[odd]\nfile.rs", None)
+				.collect::<Vec<_>>(),
+			[("alpha", "α"), ("beta", "β"),]
+		);
 		let path = "src/[odd]\nfile.rs";
 		let notes: Vec<_> = snapshot
-			.notes(path)
+			.notes(path, None)
 			.map(|(owner, n)| (owner.as_ref(), n.id.as_str(), n.side, n.line, n.text.as_str(), n.tone))
 			.collect();
 		assert_eq!(notes, [
@@ -722,11 +819,16 @@ mod tests {
 		"#,
 		);
 		let badges = &app.session.pane(git).unwrap().git_annotations;
-		assert_eq!(badges.badges("src/[odd]\nfile.rs").collect::<Vec<_>>(), [("beta", "β")]);
-		assert_eq!(badges.badges("new.rs").collect::<Vec<_>>(), [("alpha", "new")]);
 		assert_eq!(
 			badges
-				.notes(path)
+				.badges("src/[odd]\nfile.rs", None)
+				.collect::<Vec<_>>(),
+			[("beta", "β")]
+		);
+		assert_eq!(badges.badges("new.rs", None).collect::<Vec<_>>(), [("alpha", "new")]);
+		assert_eq!(
+			badges
+				.notes(path, None)
 				.map(|(owner, _)| owner.as_ref())
 				.collect::<Vec<_>>(),
 			["beta"]
@@ -737,7 +839,7 @@ mod tests {
 				.pane(git)
 				.unwrap()
 				.git_annotations
-				.badges("new.rs")
+				.badges("new.rs", None)
 				.next()
 				.is_none()
 		);
@@ -746,7 +848,7 @@ mod tests {
 				.pane(review)
 				.unwrap()
 				.git_annotations
-				.badges("src/[odd]\nfile.rs")
+				.badges("src/[odd]\nfile.rs", None)
 				.collect::<Vec<_>>(),
 			[("alpha", "review")]
 		);
@@ -757,10 +859,34 @@ mod tests {
 				.pane(git)
 				.unwrap()
 				.git_annotations
-				.badges("src/[odd]\nfile.rs")
+				.badges("src/[odd]\nfile.rs", None)
 				.collect::<Vec<_>>(),
 			[("beta", "β")]
 		);
+	}
+
+	#[test]
+	fn named_guards_compare_range_endpoints_and_an_explicit_branch_base() {
+		let lua = Lua::new();
+		let parse = |src: &str| {
+			let spec = lua.load(src).eval::<Table>().unwrap();
+			annotations(&spec).unwrap().source.unwrap()
+		};
+		let branch = Some(Source::Branch { tip: "feature", base: Some("main") });
+		let other_base = Some(Source::Branch { tip: "feature", base: Some("release") });
+		let any_base = parse(r#"return {source = {kind = "branch", tip = "feature"}}"#);
+		let main = parse(r#"return {source = {kind = "branch", tip = "feature", base = "main"}}"#);
+		assert!(main.matches(branch));
+		assert!(!main.matches(other_base));
+		assert!(any_base.matches(other_base));
+		assert!(any_base.matches(Some(Source::Branch { tip: "feature", base: None })));
+		assert!(!any_base.matches(Some(Source::Branch { tip: "unrelated", base: Some("main") })));
+
+		let range = parse(r#"return {source = {kind = "range", oldest = "a", newest = "b"}}"#);
+		assert!(range.matches(Some(Source::Range { oldest: "a", newest: "b" })));
+		assert!(!range.matches(Some(Source::Range { oldest: "a", newest: "c" })));
+		assert!(!range.matches(Some(Source::Range { oldest: "b", newest: "a" })));
+		assert!(!range.matches(Some(Source::Commit("b"))));
 	}
 
 	#[test]

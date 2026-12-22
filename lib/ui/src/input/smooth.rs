@@ -92,13 +92,34 @@ pub(super) fn target(doc: &Document, node: NodeId) -> Option<gfx::Vec2> {
 		.map(|a| a.to)
 }
 
-/// Moves `node`'s running smooth scroll by `delta` (its start and target),
-/// as its content moved.
-pub(super) fn shift(doc: &mut Document, node: NodeId, delta: gfx::Vec2) {
+/// Follows moved content without canceling the running scroll.
+pub(super) fn shift_ends(
+	doc: &mut Document,
+	node: NodeId,
+	delta: gfx::Vec2,
+	target_delta: gfx::Vec2,
+) {
+	let current = doc.node(node).scroll;
+	let now = doc.now;
 	for anim in doc.input.smooth.iter_mut().filter(|a| a.node == node) {
-		anim.to += delta;
-		if let Some((_, from, _)) = &mut anim.run {
-			*from += delta;
+		let mut to = anim.to + target_delta;
+		for axis in 0..2 {
+			if !to[axis].is_finite() {
+				to[axis] = anim.to[axis];
+			}
+		}
+		let moved = to - anim.to;
+		anim.to = to;
+		if let Some((start, from, duration)) = &mut anim.run {
+			if delta == moved {
+				*from += delta;
+			} else {
+				// The endpoints moved independently: continue from what's
+				// visible now, with the time left on the original scroll.
+				*from = current;
+				*duration = (*start + *duration - now).max(0.0);
+				*start = now;
+			}
 		}
 	}
 }
@@ -114,6 +135,11 @@ pub(super) fn cancel(doc: &mut Document, node: NodeId) {
 pub(super) fn tick(doc: &mut Document) -> bool {
 	if doc.input.smooth.is_empty() {
 		return false;
+	}
+	// A virtual model may have just changed along with the animation's
+	// endpoints. Limit the sample against the new extent, not the old one.
+	if doc.needs_flush() {
+		doc.flush();
 	}
 	let now = doc.now;
 	let mut running = std::mem::take(&mut doc.input.smooth);
@@ -137,6 +163,7 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 			let p = anim.curve.easing().evaluate(t.max(0.0) as f32);
 			(from.lerp(to, p), false)
 		};
+		let next = next.clamp(gfx::Vec2::ZERO, doc.max_scroll(anim.node));
 		if next != current {
 			doc.set_scroll(anim.node, next.x, next.y);
 			queue(doc, EventKind::Scroll, anim.node);

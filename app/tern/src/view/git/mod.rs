@@ -99,7 +99,7 @@ use super::{
 	reactive::{self, Change, Phase, Reaction},
 	services::Capability,
 };
-use crate::session::{Pane, Toast};
+use crate::session::{Pane, Toast, git::annotations::Source};
 
 const PANE: Sheet = sheet!("../../../styles/git.css");
 const GRAPH: Sheet = sheet!("../../../styles/git-graph.css");
@@ -1158,6 +1158,46 @@ pub fn root(app: &Tern, id: u64) -> Option<Place> {
 /// The repository git block `id` shows, once open.
 pub fn repo(app: &Tern, id: u64) -> Option<&RepoSession> {
 	app.session.repos.get(&root(app, id)?)
+}
+
+/// The source against which a plugin submission is checked. A review's
+/// selection wins even while the old file remains open. Ordinary Git blocks
+/// use the open file's home diff, then the inspector's selection.
+pub(crate) fn annotation_selection(app: &Tern, id: u64) -> Option<Source<&str>> {
+	let block = app.session.pane(id)?.git()?;
+	if block.review {
+		return Some(review::annotation_selection(app, id, block.source.as_ref()));
+	}
+	let repo = repo(app, id)?;
+	if let Some(open) = &repo.open {
+		return Source::from_scope(&open.home);
+	}
+	match &repo.sel {
+		Selection::Wip => Some(Source::Worktree(None)),
+		Selection::Commits { ids, .. } => match ids.as_slice() {
+			[] => None,
+			[commit] => Some(Source::Commit(commit)),
+			[newest, .., oldest] => Some(Source::Range { oldest, newest }),
+		},
+		Selection::None | Selection::Worktree(_) => None,
+	}
+}
+
+/// The source actually shown by an ordinary diff or file list with `scope`.
+/// During a review switch an old scope may still be on screen; it must not
+/// inherit guarded annotations from either selection. History diffs should
+/// pass `None` to the annotation store instead of calling this helper.
+pub(crate) fn annotation_scope<'a>(
+	app: &'a Tern,
+	id: u64,
+	scope: &'a Scope,
+) -> Option<Source<&'a str>> {
+	let block = app.session.pane(id)?.git()?;
+	if block.review {
+		review::annotation_scope(app, id, block.source.as_ref(), scope)
+	} else {
+		Source::from_scope(scope)
+	}
 }
 
 /// The repository git block `id` shows, mutably.

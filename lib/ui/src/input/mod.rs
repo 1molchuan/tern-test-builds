@@ -1732,7 +1732,14 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 /// they land on the content they were heading for, and an anchored Scroll
 /// event is queued.
 pub(crate) fn anchored(doc: &mut Document, node: NodeId, delta: gfx::Vec2) {
-	smooth::shift(doc, node, delta);
+	anchored_ends(doc, node, delta, delta);
+}
+
+fn anchored_ends(doc: &mut Document, node: NodeId, delta: gfx::Vec2, target_delta: gfx::Vec2) {
+	smooth::shift_ends(doc, node, delta, target_delta);
+	if delta == gfx::Vec2::ZERO {
+		return;
+	}
 	wheel_smooth::shift(doc, node, delta);
 	snap::shift(doc, node, delta);
 	let mut event = Event::new(EventKind::Scroll, node);

@@ -47,7 +47,7 @@ use tern_icons::Icon;
 
 use super::Panel;
 use crate::{
-	session::git::annotations::Annotations,
+	session::git::annotations::{Annotations, Source},
 	view::{
 		Tern,
 		git::{
@@ -604,14 +604,15 @@ struct ListSource {
 /// and key handlers can read list metadata on `&mut Document`.
 #[derive(Clone)]
 struct SlotData {
-	source:      Rc<ListSource>,
-	entries:     Rc<Vec<Entry>>,
-	items:       Rc<Vec<Item>>,
-	marks:       Rc<Marks>,
-	annotations: Option<Annotations>,
-	tree:        bool,
-	phone:       bool,
-	review_id:   Option<u64>,
+	source:       Rc<ListSource>,
+	entries:      Rc<Vec<Entry>>,
+	items:        Rc<Vec<Item>>,
+	marks:        Rc<Marks>,
+	annotations:  Option<Annotations>,
+	badge_source: Option<Rc<Source>>,
+	tree:         bool,
+	phone:        bool,
+	review_id:    Option<u64>,
 }
 
 impl SlotData {
@@ -620,7 +621,9 @@ impl SlotData {
 			.change
 			.and(self.annotations.as_ref())
 			.into_iter()
-			.flat_map(move |annotations| annotations.badges(&entry.path))
+			.flat_map(move |annotations| {
+				annotations.badges(&entry.path, self.badge_source.as_deref().map(Source::borrowed))
+			})
 	}
 }
 
@@ -636,6 +639,13 @@ fn annotations(app: &Tern, sheet: Sheet) -> Option<Annotations> {
 		&& root.root == block.root
 		&& !pane.git_annotations.is_empty())
 	.then(|| pane.git_annotations.clone())
+}
+
+fn badge_source<'a>(app: &'a Tern, sheet: Sheet, scope: &'a Scope) -> Option<Source<&'a str>> {
+	let Sheet::Block(id) = sheet else {
+		return None;
+	};
+	git::annotation_scope(app, id, scope)
 }
 
 fn review_id(app: &Tern, sheet: Sheet) -> Option<u64> {
@@ -654,6 +664,9 @@ pub fn mount(app: &mut Tern, sheet: Sheet, host: NodeId, kind: ListKind, entries
 	let phone = crate::view::phone::on(app);
 	let rev = review_id(app, sheet);
 	let annotations = annotations(app, sheet);
+	let badge_source = annotations.as_ref().and_then(|_| {
+		badge_source(app, sheet, &kind.scope()).map(|source| Rc::new(source.map(str::to_owned)))
+	});
 	let Some(lists) = sheet.lists(app) else {
 		return;
 	};
@@ -732,6 +745,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, host: NodeId, kind: ListKind, entries
 			items: items_rc,
 			marks,
 			annotations,
+			badge_source,
 			tree,
 			phone,
 			review_id: rev,
@@ -1318,6 +1332,11 @@ pub fn refill(app: &mut Tern, sheet: Sheet) {
 			continue;
 		};
 		let tree = app.session.settings.git.path_tree;
+		let scope = annotations.as_ref().map(|_| kind.scope());
+		let source = scope
+			.as_ref()
+			.and_then(|scope| badge_source(app, sheet, scope));
+		let same_source = old.badge_source.as_deref().map(Source::borrowed) == source;
 		let badges_only = list.marks.as_deref() == Some(&marks)
 			&& old.tree == tree
 			&& old.phone == phone
@@ -1328,7 +1347,7 @@ pub fn refill(app: &mut Tern, sheet: Sheet) {
 				(None, None) => true,
 				_ => false,
 			};
-			if same {
+			if same && same_source {
 				continue;
 			}
 			Some(old.clone())
@@ -1346,6 +1365,11 @@ pub fn refill(app: &mut Tern, sheet: Sheet) {
 			items: Rc::clone(&list.items),
 			marks: Rc::clone(&marks),
 			annotations: annotations.clone(),
+			badge_source: if same_source {
+				old.badge_source.clone()
+			} else {
+				source.map(|source| Rc::new(source.map(str::to_owned)))
+			},
 			tree,
 			phone,
 			review_id: rev,
@@ -2128,22 +2152,30 @@ mod tests {
 				..Set::default()
 			});
 		}
+		annotations.set("staged", Set {
+			source: Some(Source::Worktree(Some(
+				crate::session::git::annotations::WorktreeSide::Staged,
+			))),
+			files: BTreeMap::from([(String::from("new.rs"), String::from("Index"))]),
+			..Set::default()
+		});
 		let mut changed = entry("new.rs");
 		changed.change = Some(Change::Renamed);
 		changed.old_path = Some(String::from("old.rs"));
 		let mut data = SlotData {
-			source:      Rc::new(ListSource {
+			source:       Rc::new(ListSource {
 				sheet: Sheet::Block(1),
 				kind:  ListKind::Staged,
 				root:  None,
 			}),
-			entries:     Rc::new(vec![changed, entry("same.rs")]),
-			items:       Rc::new(vec![Item::File { entry: 0, depth: 0 }]),
-			marks:       Rc::new(Marks::default()),
-			annotations: Some(annotations),
-			tree:        false,
-			phone:       false,
-			review_id:   None,
+			entries:      Rc::new(vec![changed, entry("same.rs")]),
+			items:        Rc::new(vec![Item::File { entry: 0, depth: 0 }]),
+			marks:        Rc::new(Marks::default()),
+			annotations:  Some(annotations),
+			badge_source: None,
+			tree:         false,
+			phone:        false,
+			review_id:    None,
 		};
 		let mut doc = Document::new();
 		let host = doc.create(Tag::Div);
@@ -2161,6 +2193,13 @@ mod tests {
 		mount_row(&mut doc, &data, host, slot, Some(0));
 		assert_eq!(labels(&doc), ["Generated", "Checked"]);
 
+		data.badge_source = Some(Rc::new(Source::Worktree(Some(
+			crate::session::git::annotations::WorktreeSide::Staged,
+		))));
+		mount_row(&mut doc, &data, host, slot, Some(0));
+		assert_eq!(labels(&doc), ["Generated", "Index", "Checked"]);
+
+		data.badge_source = None;
 		data.annotations.as_mut().unwrap().remove("a");
 		mount_row(&mut doc, &data, host, slot, Some(0));
 		assert_eq!(labels(&doc), ["Checked"]);

@@ -1374,6 +1374,14 @@
 				white-space: pre;
 			}
 		}
+		.kd-ap-title {
+			font-weight: 600;
+		}
+		.kd-ap-lines {
+			flex: none;
+			color: var(--t2);
+			font-variant-numeric: tabular-nums;
+		}
 		.kd-nt {
 			display: block;
 			min-width: 0;
