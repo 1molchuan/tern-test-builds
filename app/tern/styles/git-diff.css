@@ -512,7 +512,7 @@
 		}
 	}
 
-	/* a review's line cursor (diff/body.rs .kc): a ring around the row, the line number lit */
+	/* The cursor ring paints above the row; leave its interior clear for code and diff tints. */
 	.gb-surface {
 		.kd-r.kc {
 			&::after {
@@ -521,7 +521,6 @@
 				inset: 0;
 				z-index: 1;
 				pointer-events: none;
-				background: var(--row-cur);
 				box-shadow: var(--row-focus);
 			}
 			.kd-g {

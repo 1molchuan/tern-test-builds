@@ -250,6 +250,7 @@ versions (`src/changelog.rs`).
 - omp and other programs resumed after a restart were lost when their folder, such as a network drive, mounted after Tern started; they now wait for it
 - Reconnecting to a workspace with many images could disconnect over and over on a slow link
 - Diffs in pull requests, chats and Markdown now color code by language and number their lines correctly side by side
+- Moving the line cursor in a git review could hide the line’s code, line numbers and + or − sign
 - Copying lines from a diff in a chat or Markdown also copied line numbers and + and − signs
 - Long file names could cover the review controls of a pull request, and code could show through its headers in translucent windows
 - Clicking a quoted file path with spaces in a terminal could fail to open the file

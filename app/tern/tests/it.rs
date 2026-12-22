@@ -17,6 +17,7 @@ mod daemon;
 mod dock_ask;
 mod draft;
 mod files_width;
+mod git_review_cursor;
 mod lightbox_phone;
 mod math_input;
 mod mission_blocks;
