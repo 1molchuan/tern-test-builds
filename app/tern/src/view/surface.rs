@@ -1281,8 +1281,15 @@ impl Views {
 			self.stand_in = stand_in;
 			grid.scroll_to_end(ui, term);
 		}
-		// The chat standing in takes them in its own cards, else its composer.
-		if carry {
+		// The chat standing in takes them in its own cards, else its composer,
+		// unless it already focused a field of its own as it synced.
+		let stranded = |ui: &Document| {
+			ui.focused().is_none_or(|f| {
+				ui.inclusive_ancestors(f)
+					.any(|a| ui.has_class(a, "sf-hidden"))
+			})
+		};
+		if carry && stranded(ui) {
 			ui.blur();
 			let entered = stand_in
 				.and_then(|s| self.mounted.iter_mut().find(|m| m.key == s.screen))
