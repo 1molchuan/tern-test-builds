@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Linux: Move to Trash in a Btrfs subvolume inside your home folder uses your usual Trash, not a `.Trash-1000` folder in the subvolume
+
 ## 1.0.2
 
 ### Breaking Changes

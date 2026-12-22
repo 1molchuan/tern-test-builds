@@ -92,3 +92,191 @@ fn untrash_refuses_to_replace_a_new_item() {
 	untrash(&trashed).unwrap();
 	assert_eq!(fs::read_to_string(&file).unwrap(), "old");
 }
+
+/// The parts of the move across Btrfs subvolumes, on any file system.
+#[cfg(target_os = "linux")]
+mod relocated {
+	use std::{
+		ffi::CString,
+		fs, io,
+		os::unix::{
+			ffi::OsStrExt,
+			fs::{FileTypeExt, MetadataExt, PermissionsExt, symlink},
+			net::UnixListener,
+		},
+		path::Path,
+		time::{Duration, SystemTime},
+	};
+
+	use super::{
+		super::linux::relocate::{MoveError, relocate, remove_copied},
+		Scratch, trash, untrash,
+	};
+
+	fn c(path: &Path) -> CString {
+		CString::new(path.as_os_str().as_bytes()).unwrap()
+	}
+
+	fn set_note(path: &Path) {
+		let (path, value) = (c(path), b"kept");
+		// SAFETY: NUL-terminated strings and `value.len()` readable bytes.
+		let done = unsafe {
+			libc::setxattr(path.as_ptr(), c"user.note".as_ptr(), value.as_ptr().cast(), value.len(), 0)
+		};
+		assert_eq!(done, 0, "{}", io::Error::last_os_error());
+	}
+
+	fn note(path: &Path) -> Vec<u8> {
+		let path = c(path);
+		let mut value = [0u8; 16];
+		// SAFETY: NUL-terminated strings; `value` has room for its length.
+		let read = unsafe {
+			libc::getxattr(
+				path.as_ptr(),
+				c"user.note".as_ptr(),
+				value.as_mut_ptr().cast(),
+				value.len(),
+			)
+		};
+		value[..usize::try_from(read).unwrap()].to_vec()
+	}
+
+	#[test]
+	fn a_copied_folder_keeps_contents_and_metadata() {
+		let scratch = Scratch::new();
+		let (from, to) = (scratch.0.join("from"), scratch.0.join("to"));
+		let old = SystemTime::UNIX_EPOCH + Duration::new(981_173_106, 123_456_789);
+		fs::create_dir_all(from.join("locked")).unwrap();
+		fs::write(from.join("locked/run"), "#!/bin/sh").unwrap();
+		fs::set_permissions(from.join("locked/run"), fs::Permissions::from_mode(0o751)).unwrap();
+		set_note(&from.join("locked/run"));
+		set_note(&from.join("locked"));
+		symlink("/nowhere", from.join("dangling")).unwrap();
+		drop(UnixListener::bind(from.join("socket")).unwrap());
+		// SAFETY: a NUL-terminated path.
+		assert_eq!(unsafe { libc::mkfifo(c(&from.join("fifo")).as_ptr(), 0o640) }, 0);
+		for path in ["locked/run", "locked"] {
+			fs::File::open(from.join(path))
+				.unwrap()
+				.set_modified(old)
+				.unwrap();
+		}
+		fs::set_permissions(from.join("locked"), fs::Permissions::from_mode(0o500)).unwrap();
+
+		relocate(&from, &to).map_err(MoveError::into_error).unwrap();
+
+		assert!(fs::symlink_metadata(&from).is_err(), "the original is left");
+		let run = to.join("locked/run");
+		assert_eq!(fs::read_to_string(&run).unwrap(), "#!/bin/sh");
+		for (path, mode) in [(&run, 0o751), (&to.join("locked"), 0o500)] {
+			let meta = fs::metadata(path).unwrap();
+			assert_eq!(meta.mode() & 0o7777, mode);
+			assert_eq!(meta.modified().unwrap(), old);
+			assert_eq!(note(path), b"kept");
+		}
+		assert_eq!(fs::read_link(to.join("dangling")).unwrap(), Path::new("/nowhere"));
+		let kind = |name: &str| fs::symlink_metadata(to.join(name)).unwrap().file_type();
+		assert!(kind("socket").is_socket());
+		assert!(kind("fifo").is_fifo());
+		fs::set_permissions(to.join("locked"), fs::Permissions::from_mode(0o700)).unwrap();
+	}
+
+	#[test]
+	fn a_failed_copy_leaves_only_the_original() {
+		let scratch = Scratch::new();
+		let from = scratch.0.join("from");
+		// Read-only, so removing the partial copy has to open it up.
+		fs::create_dir_all(from.join("locked")).unwrap();
+		fs::write(from.join("locked/short"), "a").unwrap();
+		fs::set_permissions(from.join("locked"), fs::Permissions::from_mode(0o500)).unwrap();
+		let long = "n".repeat(250);
+		fs::write(from.join(&long), "b").unwrap();
+		// Deep enough that the long name no longer fits in a path.
+		let mut deep = scratch.0.clone();
+		while deep.as_os_str().len() < 3700 {
+			deep.push("d".repeat(200));
+		}
+		deep.push("d".repeat(3900 - deep.as_os_str().len()));
+		fs::create_dir_all(&deep).unwrap();
+		let to = deep.join("to");
+
+		let failed = relocate(&from, &to).unwrap_err();
+
+		assert!(matches!(failed, MoveError::Unmoved(_)), "{failed:?}");
+		assert_eq!(failed.into_error().raw_os_error(), Some(libc::ENAMETOOLONG));
+		assert!(fs::symlink_metadata(&to).is_err(), "a partial copy is left");
+		assert_eq!(fs::read_to_string(from.join("locked/short")).unwrap(), "a");
+		assert_eq!(fs::read_to_string(from.join(&long)).unwrap(), "b");
+		fs::set_permissions(from.join("locked"), fs::Permissions::from_mode(0o700)).unwrap();
+	}
+
+	#[test]
+	fn a_copy_never_replaces_the_destination() {
+		let scratch = Scratch::new();
+		let (from, to) = (scratch.0.join("from"), scratch.0.join("to"));
+		fs::write(&from, "mine").unwrap();
+		fs::write(&to, "theirs").unwrap();
+		let failed = relocate(&from, &to).unwrap_err().into_error();
+		assert_eq!(failed.kind(), io::ErrorKind::AlreadyExists);
+		assert_eq!(fs::read_to_string(&from).unwrap(), "mine");
+		assert_eq!(fs::read_to_string(&to).unwrap(), "theirs");
+	}
+
+	#[test]
+	fn removing_the_original_keeps_what_the_copy_lacks() {
+		let scratch = Scratch::new();
+		let (from, copy) = (scratch.0.join("from"), scratch.0.join("copy"));
+		fs::create_dir(&from).unwrap();
+		fs::write(from.join("held"), "held").unwrap();
+		fs::write(from.join("edited"), "before").unwrap();
+		relocate(&from, &copy)
+			.map_err(MoveError::into_error)
+			.unwrap();
+		fs::create_dir(&from).unwrap();
+		fs::write(from.join("added"), "new").unwrap();
+		fs::write(from.join("edited"), "after, and longer").unwrap();
+
+		let mount = super::super::linux::mount_id(&from, false).unwrap();
+		let mut removed = false;
+		assert!(remove_copied(&from, &copy, mount, &mut removed).is_err());
+
+		assert_eq!(fs::read_to_string(from.join("added")).unwrap(), "new");
+		assert_eq!(fs::read_to_string(from.join("edited")).unwrap(), "after, and longer");
+	}
+
+	/// The regression test for Btrfs: `TMPDIR` and `XDG_DATA_HOME` must be
+	/// on one Btrfs mount.
+	#[test]
+	#[ignore = "needs TMPDIR and XDG_DATA_HOME on one Btrfs mount"]
+	fn a_subvolume_uses_the_home_trash() {
+		let scratch = Scratch::new();
+		let volume = scratch.0.join("vol");
+		let made = std::process::Command::new("btrfs")
+			.args(["subvolume", "create"])
+			.arg(&volume)
+			.status()
+			.unwrap();
+		assert!(made.success());
+		let file = volume.join("doomed.txt");
+		let folder = volume.join("doomed");
+		fs::write(&file, "text").unwrap();
+		fs::create_dir(&folder).unwrap();
+		fs::write(folder.join("deep"), "deep").unwrap();
+		let home = crate::user::Env::current()
+			.data_home()
+			.unwrap()
+			.join("Trash");
+
+		for result in trash(&[file.clone(), folder.clone()]) {
+			let trashed = result.unwrap();
+			assert!(trashed.to.starts_with(&home), "trashed to {}", trashed.to.display());
+			assert!(fs::symlink_metadata(&trashed.from).is_err());
+			untrash(&trashed).unwrap();
+			assert!(fs::symlink_metadata(&trashed.to).is_err());
+		}
+		assert_eq!(fs::read_to_string(&file).unwrap(), "text");
+		assert_eq!(fs::read_to_string(folder.join("deep")).unwrap(), "deep");
+		assert_eq!(fs::read_dir(&volume).unwrap().count(), 2, "a volume trash was made");
+		fs::remove_dir_all(&volume).unwrap();
+	}
+}
