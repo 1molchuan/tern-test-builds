@@ -142,6 +142,7 @@ versions (`src/changelog.rs`).
 - Thicken text skipped code and diffs in GitHub conversations, Actions logs, agent chats and notebooks
 - Code blocks in rendered Markdown files ignored Settings › Files & Editor › Editor text thickness
 - Updating Tern could list a second, older Tern in Open With and app pickers
+- Clicking the Tern icon could fail to open a window after starting or restarting Tern from the command line
 
 #### Windows
 
