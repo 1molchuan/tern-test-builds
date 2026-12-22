@@ -38,6 +38,8 @@ use crate::{
 	view::dock::{self, Delivery, Dock},
 };
 
+mod news;
+
 /// `name` with modifiers (`"ctrl+r"`, `"shift+tab"`, a typed `"?"`).
 fn chord(chord: &str) -> tern_sdk::Key {
 	let mut key = tern_sdk::Key::default();
@@ -722,6 +724,7 @@ impl Chat {
 			mcp_servers: Vec::new(),
 			add_dirs: Vec::new(),
 			show_thinking: false,
+			whats_new: false,
 			host_tools: false,
 			state_dir: dir.join("state"),
 			forward: crate::Forward::default(),

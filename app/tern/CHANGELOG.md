@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### omp & agent chats
+
+- **What's New for agents**: after Claude Code, Codex, Copilot, Antigravity or Mistral Vibe updates, a new ACP chat shows its release notes once; `/changelog` shows them any time (Settings › Agents › ACP chats)
+
 ## 1.0.2
 
 ### Breaking Changes

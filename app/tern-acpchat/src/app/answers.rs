@@ -108,6 +108,7 @@ impl App {
 					} else {
 						self.session.index = None;
 					}
+					self.check_news();
 					self.open_start();
 				},
 				Err(err) => self.malformed("initialize", &err),
@@ -129,6 +130,7 @@ impl App {
 							// session.
 							self.sign_in.owed = false;
 							self.sign_in.offer = None;
+							self.news.forget();
 							self.transcript.start_session(keep);
 							ui.raw(&osc::title(self.name()));
 						}

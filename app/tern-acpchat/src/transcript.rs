@@ -550,6 +550,37 @@ impl Transcript {
 		self.items.len() - 1
 	}
 
+	/// Places `entry` after the welcome card (first without one), unless the
+	/// conversation has begun (nothing in it may move) or release notes show
+	/// already. Whether it did.
+	pub fn introduce(&mut self, entry: Entry) -> bool {
+		if self
+			.items
+			.iter()
+			.any(|item| matches!(item.entry, Entry::User(_) | Entry::Turn(_) | Entry::News(Some(_))))
+		{
+			return false;
+		}
+		let index = self
+			.items
+			.iter()
+			.position(|item| matches!(item.entry, Entry::Welcome))
+			.map_or(0, |welcome| welcome + 1);
+		self.insert(index, entry);
+		true
+	}
+
+	/// Appends the card of `notes`, in place of the one shown before.
+	pub fn show_news(&mut self, notes: stencil_acp::news::Notes) {
+		for item in &mut self.items {
+			if let Entry::News(shown @ Some(_)) = &mut item.entry {
+				*shown = None;
+				item.rev += 1;
+			}
+		}
+		self.push(Entry::News(Some(notes)));
+	}
+
 	/// Changes entry `index` in place (a setup card's progress).
 	pub fn update(&mut self, index: usize, f: impl FnOnce(&mut Entry)) {
 		if let Some(item) = self.items.get_mut(index) {
@@ -1334,6 +1365,7 @@ impl Transcript {
 			});
 		let index = call.map(|loc| loc.entry).or_else(|| {
 			key.strip_prefix("plan-")
+				.or_else(|| Some(key.strip_prefix("news-")?.split_once('/')?.0))
 				.and_then(|i| i.parse::<u64>().ok())
 				.and_then(|id| self.items.iter().position(|item| item.id == id))
 		});
