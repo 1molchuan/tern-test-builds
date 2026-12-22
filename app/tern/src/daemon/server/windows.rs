@@ -7,10 +7,11 @@ use super::*;
 pub(super) struct Windows {
 	/// The structure the last window of each key sent, by window key.
 	pub(super) layouts:    BTreeMap<String, String>,
-	/// The revision of each structure in `layouts`, by window key: what
-	/// `revision` was when it changed last ([`Windows::revise`]); a key
-	/// without one has none (0). A script's edit goes in only over the
-	/// revision it edited ([`Request::SwapLayout`]).
+	/// The revision of each window key's structure, by window key: what
+	/// `revision` was when it changed last ([`Windows::revise`]), also when
+	/// that left nothing to keep in `layouts`; a key without one has none
+	/// (0). A script's edit goes in only over the revision it edited
+	/// ([`Request::SwapLayout`]).
 	pub(super) revisions:  HashMap<String, u64>,
 	/// The last revision a structure got.
 	pub(super) revision:   u64,
@@ -44,7 +45,7 @@ pub(super) struct Windows {
 }
 
 impl Windows {
-	/// The revision of window key `window`'s structure (0: none kept).
+	/// The revision of window key `window`'s structure (0: it has none).
 	pub(super) fn revision_of(&self, window: &str) -> u64 {
 		self.revisions.get(window).copied().unwrap_or(0)
 	}
@@ -922,12 +923,10 @@ impl Daemon {
 		// kept empty (tern-sdk#656): only closing them ends them.
 		let kept =
 			!named.is_empty() || window.is_empty() || shows_remote(&json) || keeps_sessions(&json);
-		let revision = if kept {
-			self.windows.revise(&window)
-		} else {
-			self.windows.unrevise(&window);
-			0
-		};
+		// A structure that goes moves the revision on as well: the key's
+		// windows hear it and edit over it next, while an edit they made
+		// over the one before, still on its way, is refused.
+		let revision = self.windows.revise(&window);
 		if let Some(frame) = framed(&Reply::Layout { json: json.clone(), revision }) {
 			for (_, client) in self.clients.iter().filter(|&(&id, c)| {
 				id != by
@@ -1007,7 +1006,7 @@ impl Daemon {
 		self.send(by, &Reply::LayoutSwapped { id, swapped, revision });
 	}
 
-	/// The revision of window key `window`'s structure (0: none kept):
+	/// The revision of window key `window`'s structure (0: it has none):
 	/// [`Windows::revision_of`].
 	pub(super) fn revision_of(&self, window: &str) -> u64 {
 		self.windows.revision_of(window)

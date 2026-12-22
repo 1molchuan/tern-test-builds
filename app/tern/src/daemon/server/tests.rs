@@ -1477,6 +1477,52 @@ fn a_window_edit_goes_in_over_its_own_last_and_not_over_one_it_has_not_heard() {
 	assert_eq!(daemon.windows.layouts.get("").map(String::as_str), Some(four));
 }
 
+/// A script closing the last block of a window other than the first leaves
+/// it no structure to keep. The window is still open: what it opens next is
+/// kept, and an edit it sent before it heard brings nothing back.
+#[test]
+fn a_window_whose_last_block_a_script_closed_keeps_what_it_opens_next() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let hello = |kind| Request::Hello {
+		version: wire::VERSION,
+		identity: None,
+		kind,
+		window: String::from("2"),
+		fresh: false,
+		every: false,
+	};
+	let swap = |id, base, json: &str| Request::SwapLayout { id, base, json: json.to_owned() };
+	let script = join(&mut daemon, 1);
+	daemon.note(Note::Request(1, hello(ClientKind::Cli)));
+	let one = r#"{"panes":[{"id":7}],"spaces":[1]}"#;
+	daemon.note(Note::Request(1, swap(1, 0, one)));
+	let window = join(&mut daemon, 2);
+	daemon.note(Note::Request(2, hello(ClientKind::Window)));
+	heard(&script);
+	heard(&window);
+	let emptied = r#"{"panes":[],"spaces":[1]}"#;
+	daemon.note(Note::Request(1, swap(2, 1, emptied)));
+	let [Reply::LayoutSwapped { id: 2, swapped: true, revision }] = heard(&script)[..] else {
+		panic!("the script's close did not go in");
+	};
+	assert!(!daemon.windows.layouts.contains_key("2"), "nothing is left to reopen");
+	assert_eq!(heard(&window), [Reply::Layout { json: emptied.to_owned(), revision }]);
+	// Sent before the window heard. Its first edits say base 0, for the
+	// structure its welcome carried: block 7 stays closed.
+	daemon.note(Note::Request(2, swap(1, 0, one)));
+	assert_eq!(heard(&window), [Reply::LayoutSwapped { id: 1, swapped: false, revision }]);
+	assert!(!daemon.windows.layouts.contains_key("2"));
+	// The session it opens next, over what it heard, is kept.
+	let next = r#"{"panes":[{"id":9}],"spaces":[2]}"#;
+	daemon.note(Note::Request(2, swap(2, revision, next)));
+	assert!(
+		matches!(&heard(&window)[..], [Reply::LayoutSwapped { id: 2, swapped: true, .. }]),
+		"the window's new session was refused"
+	);
+	assert_eq!(daemon.windows.layouts.get("2").map(String::as_str), Some(next));
+}
+
 #[test]
 fn another_machines_window_takes_the_sessions_no_window_shows() {
 	let (_wakeup, notes) = channel().expect("channel");

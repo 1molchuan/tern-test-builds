@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- New sessions in a remote host's window no longer vanish on reconnect after a script on the host closed the window's last tab
+
 ## 1.0.2
 
 ### Breaking Changes

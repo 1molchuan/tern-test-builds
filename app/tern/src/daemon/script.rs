@@ -504,7 +504,8 @@ pub struct Script {
 	panes:            Vec<PaneInfo>,
 	/// Every client that said hello.
 	clients:          Vec<ClientInfo>,
-	/// The daemon keeps a structure for this script's window key.
+	/// The daemon kept a structure for this script's window key as last
+	/// loaded.
 	held:             bool,
 	/// The daemon's plugin catalog (JSON) as it said hello; `None` from a
 	/// daemon without plugins.
@@ -1164,9 +1165,6 @@ impl Script {
 				Some(revision) => self.revision = revision,
 				None => return Ok(false),
 			}
-			// Another window's structure that names no block is not kept
-			// (revision 0).
-			self.held = self.revision != 0;
 		} else {
 			self.client.publish(json.clone());
 			// Fence the published layout on the daemon and refresh the pane
