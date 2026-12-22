@@ -37,6 +37,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Reloading or turning off a plugin while another or Carly had a pending operation, or two plugins subscribing to updates at once, could crash Tern
+- Programs using the Rust SDK no longer lose an Escape pressed just before an OSC 5522 packet and merge it into the next key
 
 ## 1.0.2
 
