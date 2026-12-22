@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- `luau-lsp` no longer rejects the definitions from `tern plugin types` and reports `tern` as an unknown global
+
 ## 1.0.2
 
 ### Breaking Changes
