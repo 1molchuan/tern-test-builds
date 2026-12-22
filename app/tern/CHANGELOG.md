@@ -18,6 +18,8 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - **Floating console**: omp's interactive commands open in a black terminal over the top of the chat, which stays visible and scrolls behind it
+- **Recorded changes** stacks every file's diff in one scroll, and its file list is now a drawer over the diff, for an overview and to jump by
+- Marking a file reviewed in Recorded changes folds it to its header, and `V` moves on to the next one
 
 ### Fixed
 

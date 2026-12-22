@@ -356,7 +356,7 @@ impl State {
 				.chrome
 				.work_review
 				.as_ref()
-				.is_some_and(crate::work_review::Review::highlight_pending)
+				.is_some_and(|review| review.fit_due(ui))
 			&& self.scrolling.pin.is_none()
 			&& self.scrolling.hit.is_none()
 			&& self.scrolling.scrolled.is_some()
