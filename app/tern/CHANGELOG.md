@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Programs using the Rust SDK no longer lose an Escape pressed just before an OSC 5522 packet and merge it into the next key
+
 ## 1.0.2
 
 ### Breaking Changes

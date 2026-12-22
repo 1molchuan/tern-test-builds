@@ -1093,7 +1093,12 @@ impl<M> Session<M> {
 				self.event(event)?;
 			},
 			Item::Da1 => {},
-			Item::Osc5522(payload) => self.inbox.push_back(Input::Clipboard(payload)),
+			Item::Osc5522(payload) => {
+				for key in self.keys.flush() {
+					self.inbox.push_back(Input::Key(key));
+				}
+				self.inbox.push_back(Input::Clipboard(payload));
+			},
 		}
 		Ok(())
 	}
