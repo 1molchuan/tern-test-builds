@@ -44,8 +44,10 @@ pub struct Trashed {
 /// macOS `NSFileManager trashItemAtURL:resultingItemURL:`, Linux XDG trash
 /// spec (`$XDG_DATA_HOME/Trash` or `$topdir/.Trash-$uid` with
 /// `.trashinfo`), Windows `IFileOperation` with a progress sink for the
-/// recycled item's location. Relative paths are resolved against the
-/// current directory.
+/// recycled item's location. On Linux an item in another Btrfs subvolume of
+/// the home mount is copied to the home trash; what cannot be copied exactly
+/// goes to the subvolume's own trash. Relative paths are resolved against
+/// the current directory.
 #[cfg(native)]
 #[must_use]
 pub fn trash(paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {

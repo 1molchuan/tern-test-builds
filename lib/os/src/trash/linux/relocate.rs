@@ -1,9 +1,10 @@
 //! Moving an item to another Btrfs subvolume of the same mount, where the
 //! kernel refuses a rename: copy it, then remove the original.
 //!
-//! The copy keeps contents (reflinked by the kernel where it can),
-//! permissions, times and extended attributes; symbolic links, FIFOs and
-//! sockets are made anew. It never enters another mount.
+//! The copy keeps contents (reflinked by the kernel where it can), owner,
+//! permissions, times and extended attributes. What it could not keep, or
+//! could not remove afterwards, is refused before anything is copied, and a
+//! later failure puts the original back together.
 
 use std::{
 	ffi::{CStr, CString},
@@ -12,7 +13,7 @@ use std::{
 	path::Path,
 };
 
-use super::{c_path, mount_id, rename_new};
+use super::{c_path, mount_id, mount_of, rename_new, statx};
 use crate::{
 	fs::{open_no_follow, private_dirs, private_files},
 	trash::occupied,
@@ -37,6 +38,13 @@ impl MoveError {
 	}
 }
 
+/// An error before anything moved.
+impl From<io::Error> for MoveError {
+	fn from(error: io::Error) -> Self {
+		Self::Unmoved(error)
+	}
+}
+
 /// Moves `from` to `to` without replacing anything: a rename, or
 /// [`relocate`] when the file system refuses it with `EXDEV`.
 pub fn move_new(from: &Path, to: &Path) -> Result<(), MoveError> {
@@ -50,89 +58,121 @@ pub fn move_new(from: &Path, to: &Path) -> Result<(), MoveError> {
 ///
 /// Refused with `EXDEV` for a mount point, and where the kernel reports no
 /// mount IDs, as a mount inside `from` could not be told apart. Nothing moves
-/// when permissions or a read-only subvolume would keep part of the original
-/// from being removed.
+/// when [`check_movable`] refuses any part of it.
 pub fn relocate(from: &Path, to: &Path) -> Result<(), MoveError> {
-	let unmoved = |errno| MoveError::Unmoved(io::Error::from_raw_os_error(errno));
-	let Some(parent) = from.parent() else {
-		return Err(unmoved(libc::EXDEV));
-	};
-	let Some(mount) = mount_id(from, false).filter(|&mount| mount_id(parent, true) == Some(mount))
-	else {
-		return Err(unmoved(libc::EXDEV));
-	};
-	fs::metadata(parent)
-		.and_then(|folder| check_removable(parent, &folder, &fs::symlink_metadata(from)?, false))
-		.map_err(MoveError::Unmoved)?;
+	let refused = |errno| MoveError::Unmoved(io::Error::from_raw_os_error(errno));
+	let parent = from.parent().ok_or_else(|| refused(libc::EXDEV))?;
+	let folder = statx(parent, true)?;
+	let mount = mount_id(from, false)
+		.filter(|&mount| mount_of(&folder) == Some(mount))
+		.ok_or_else(|| refused(libc::EXDEV))?;
+	access(parent, libc::W_OK | libc::X_OK)?;
+	if is_fixed(&folder) {
+		return Err(refused(libc::EPERM));
+	}
+	let device = fs::metadata(parent)?.dev();
+	check_movable(from, &fs::symlink_metadata(from)?, mount, device)?;
 	let mut made = false;
-	if let Err(error) = copy(from, to, mount, &mut made) {
+	if let Err(error) = copy(from, to, &mut made) {
 		if made {
 			discard(to);
-			return Err(MoveError::Unmoved(error));
+		} else if error.kind() == io::ErrorKind::AlreadyExists {
+			return Err(occupied(to).into());
 		}
-		return Err(MoveError::Unmoved(if error.kind() == io::ErrorKind::AlreadyExists {
-			occupied(to)
-		} else {
-			error
-		}));
+		return Err(error.into());
 	}
-	let mut removed = false;
-	remove_copied(from, to, mount, &mut removed).map_err(|error| {
-		if removed {
-			MoveError::Copied(io::Error::other(stencil_i18n::tr!(
-				"trash.partly_removed",
-				from = from.display().to_string(),
-				to = to.display().to_string(),
-				error = error.to_string(),
-			)))
-		} else {
-			discard(to);
-			MoveError::Unmoved(error)
-		}
-	})
+	remove_original(from, to, mount)
 }
 
-/// Fails unless `path` itself is on `mount`.
-fn same_mount(path: &Path, mount: u64) -> io::Result<()> {
-	if mount_id(path, false) == Some(mount) {
+/// Removes `from`, on `mount`, of which `to` is a complete copy. When part
+/// of it cannot be removed, puts the rest back and removes the copy.
+pub fn remove_original(from: &Path, to: &Path, mount: u64) -> Result<(), MoveError> {
+	let Err(error) = remove_copied(from, to, mount) else {
+		return Ok(());
+	};
+	if let Err(cause) = put_back(to, from) {
+		tracing::warn!(
+			path = %from.display(),
+			error = %cause,
+			"cannot put the original back together",
+		);
+		return Err(MoveError::Copied(io::Error::other(stencil_i18n::tr!(
+			"trash.partly_removed",
+			from = from.display().to_string(),
+			to = to.display().to_string(),
+			error = error.to_string(),
+		))));
+	}
+	discard(to);
+	Err(error.into())
+}
+
+/// The error for `path` being on another mount than its folder.
+fn other_mount(path: &Path) -> io::Error {
+	io::Error::new(
+		io::ErrorKind::CrossesDevices,
+		stencil_i18n::tr!("trash.mount_inside", path = path.display().to_string()),
+	)
+}
+
+/// Fails unless this process may use `path` as `mode` says.
+fn access(path: &Path, mode: libc::c_int) -> io::Result<()> {
+	let path = c_path(path)?;
+	// SAFETY: a NUL-terminated path that outlives the call.
+	if unsafe { libc::access(path.as_ptr(), mode) } == 0 {
 		Ok(())
 	} else {
-		Err(io::Error::new(
-			io::ErrorKind::CrossesDevices,
-			stencil_i18n::tr!("trash.mount_inside", path = path.display().to_string()),
-		))
+		Err(io::Error::last_os_error())
 	}
 }
 
-/// Fails where `entry` could not be removed from the folder `dir`, described
-/// by `folder`. With `unlock`, the removal first makes a folder of this user
-/// writable.
-fn check_removable(
-	dir: &Path,
-	folder: &fs::Metadata,
-	entry: &fs::Metadata,
-	unlock: bool,
-) -> io::Result<()> {
+/// Whether `chattr` made an item immutable or append-only, which keeps it,
+/// or what a folder holds, from being removed.
+fn is_fixed(stat: &libc::statx) -> bool {
+	let fixed = libc::STATX_ATTR_IMMUTABLE | libc::STATX_ATTR_APPEND;
+	stat.stx_attributes & u64::from(fixed.cast_unsigned()) != 0
+}
+
+/// Fails unless `from`, described by `meta`, and all it holds can be copied
+/// exactly and then removed. Its folder is on `mount` and `device`.
+fn check_movable(from: &Path, meta: &fs::Metadata, mount: u64, device: u64) -> io::Result<()> {
+	let refused = |errno| Err(io::Error::from_raw_os_error(errno));
+	let stat = statx(from, false)?;
+	if mount_of(&stat) != Some(mount) {
+		return Err(other_mount(from));
+	}
+	// Only root may give a copy another owner.
 	let uid = crate::user::uid();
-	let path = c_path(dir)?;
-	// SAFETY: a NUL-terminated path that outlives the call.
-	if unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) } != 0 {
-		let error = io::Error::last_os_error();
-		if !unlock || folder.uid() != uid || error.raw_os_error() == Some(libc::EROFS) {
-			return Err(error);
+	if is_fixed(&stat) || (uid != 0 && meta.uid() != uid) {
+		return refused(libc::EPERM);
+	}
+	let kind = meta.file_type();
+	if kind.is_dir() {
+		// A subvolume inside would become a plain folder.
+		if meta.dev() != device {
+			return refused(libc::EXDEV);
 		}
+		// Not for writing: the removal opens up a folder of this user.
+		access(from, libc::R_OK | libc::X_OK)?;
+		for entry in fs::read_dir(from)? {
+			let entry = entry?;
+			check_movable(&entry.path(), &entry.metadata()?, mount, device)?;
+		}
+		Ok(())
+	} else if meta.nlink() > 1 {
+		// The copy would no longer share its contents with the other names.
+		refused(libc::EMLINK)
+	} else if kind.is_file() {
+		access(from, libc::R_OK)
+	} else if kind.is_symlink() {
+		Ok(())
+	} else {
+		refused(libc::EOPNOTSUPP)
 	}
-	// A sticky folder lets only root and the owners remove an entry.
-	if folder.mode() & libc::S_ISVTX != 0 && ![0, folder.uid(), entry.uid()].contains(&uid) {
-		return Err(io::Error::from_raw_os_error(libc::EPERM));
-	}
-	Ok(())
 }
 
-/// Copies `from`, which is on `mount`, to the new path `to`. Sets `made`
-/// once `to` is ours.
-fn copy(from: &Path, to: &Path, mount: u64, made: &mut bool) -> io::Result<()> {
-	same_mount(from, mount)?;
+/// Copies `from` to the new path `to`. Sets `made` once `to` is ours.
+pub fn copy(from: &Path, to: &Path, made: &mut bool) -> io::Result<()> {
 	let meta = fs::symlink_metadata(from)?;
 	let kind = meta.file_type();
 	if kind.is_symlink() {
@@ -142,10 +182,8 @@ fn copy(from: &Path, to: &Path, mount: u64, made: &mut bool) -> io::Result<()> {
 		private_dirs().create(to)?;
 		*made = true;
 		for entry in fs::read_dir(from)? {
-			let entry = entry?;
-			check_removable(from, &meta, &entry.metadata()?, true)?;
-			let name = entry.file_name();
-			copy(&from.join(&name), &to.join(&name), mount, &mut false)?;
+			let name = entry?.file_name();
+			copy(&from.join(&name), &to.join(&name), &mut false)?;
 		}
 	} else if kind.is_file() {
 		let mut source = open_no_follow(from, fs::OpenOptions::new().read(true))?;
@@ -153,12 +191,7 @@ fn copy(from: &Path, to: &Path, mount: u64, made: &mut bool) -> io::Result<()> {
 		*made = true;
 		io::copy(&mut source, &mut target)?;
 	} else {
-		let path = c_path(to)?;
-		// SAFETY: a NUL-terminated path that outlives the call.
-		if unsafe { libc::mknod(path.as_ptr(), meta.mode(), meta.rdev()) } != 0 {
-			return Err(io::Error::last_os_error());
-		}
-		*made = true;
+		return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP));
 	}
 	// After a folder's entries, which change its times and need it writable.
 	keep_metadata(from, to, &meta)
@@ -167,24 +200,17 @@ fn copy(from: &Path, to: &Path, mount: u64, made: &mut bool) -> io::Result<()> {
 /// Gives `to` the owner, group, extended attributes, permissions and times of
 /// `from`, described by `meta`.
 fn keep_metadata(from: &Path, to: &Path, meta: &fs::Metadata) -> io::Result<()> {
-	// Best effort: only root may give the owner, only a member the group.
-	if lchown(to, Some(meta.uid()), Some(meta.gid())).is_err() {
-		let _ = lchown(to, None, Some(meta.gid()));
-	}
-	let (source, target) = (c_path(from)?, c_path(to)?);
-	copy_xattrs(&source, &target)?;
+	lchown(to, Some(meta.uid()), Some(meta.gid()))?;
+	copy_xattrs(&c_path(from)?, &c_path(to)?)?;
+	// After the owner, whose change clears the set-ID bits.
 	if !meta.is_symlink() {
-		let copied = fs::symlink_metadata(to)?;
-		let mut mode = meta.mode() & 0o7777;
-		// A copy that changed hands must not run as, or for, its new owner.
-		if copied.uid() != meta.uid() {
-			mode &= !libc::S_ISUID;
-		}
-		if copied.gid() != meta.gid() {
-			mode &= !libc::S_ISGID;
-		}
-		fs::set_permissions(to, fs::Permissions::from_mode(mode))?;
+		fs::set_permissions(to, fs::Permissions::from_mode(meta.mode() & 0o7777))?;
 	}
+	keep_times(to, meta)
+}
+
+/// Gives `to` the times of `meta`.
+fn keep_times(to: &Path, meta: &fs::Metadata) -> io::Result<()> {
 	let times = fs::FileTimes::new()
 		.set_accessed(meta.accessed()?)
 		.set_modified(meta.modified()?);
@@ -213,13 +239,13 @@ fn copy_xattrs(from: &CStr, to: &CStr) -> io::Result<()> {
 		};
 		if done != 0 {
 			let error = io::Error::last_os_error();
-			// Security labels are the system's to assign.
-			if !(name.to_bytes().starts_with(b"security.")
+			// The label is the system's to assign.
+			if !(name.as_c_str() == c"security.selinux"
 				&& error.kind() == io::ErrorKind::PermissionDenied)
 			{
 				return Err(error);
 			}
-			tracing::warn!(name = ?name, error = %error, "cannot keep a security attribute");
+			tracing::warn!(name = ?name, error = %error, "cannot keep the security label");
 		}
 	}
 	Ok(())
@@ -238,10 +264,11 @@ fn read_xattr(call: impl Fn(*mut u8, usize) -> libc::ssize_t) -> io::Result<Vec<
 }
 
 /// Removes `from`, on `mount`, as far as `copy` holds it: an entry added or
-/// changed since it was copied stays, and fails the removal. Sets `removed`
-/// once anything is gone.
-pub fn remove_copied(from: &Path, copy: &Path, mount: u64, removed: &mut bool) -> io::Result<()> {
-	same_mount(from, mount)?;
+/// changed since it was copied stays, and fails the removal.
+fn remove_copied(from: &Path, copy: &Path, mount: u64) -> io::Result<()> {
+	if mount_id(from, false) != Some(mount) {
+		return Err(other_mount(from));
+	}
 	let meta = fs::symlink_metadata(from)?;
 	if !meta.is_dir() {
 		let copied = fs::symlink_metadata(copy)?;
@@ -253,9 +280,7 @@ pub fn remove_copied(from: &Path, copy: &Path, mount: u64, removed: &mut bool) -
 				path = from.display().to_string(),
 			)));
 		}
-		fs::remove_file(from)?;
-		*removed = true;
-		return Ok(());
+		return fs::remove_file(from);
 	}
 	// A read-only folder is opened up to be emptied.
 	let unlocked = meta.mode() & 0o700 != 0o700
@@ -265,28 +290,55 @@ pub fn remove_copied(from: &Path, copy: &Path, mount: u64, removed: &mut bool) -
 			let name = entry?.file_name();
 			let copied = copy.join(&name);
 			if fs::symlink_metadata(&copied).is_ok() {
-				remove_copied(&from.join(&name), &copied, mount, removed)?;
+				remove_copied(&from.join(&name), &copied, mount)?;
 			}
 		}
 		fs::remove_dir(from)
 	});
-	match emptied {
-		Ok(()) => *removed = true,
-		Err(_) if unlocked => {
-			if let Err(error) = fs::set_permissions(from, meta.permissions()) {
-				tracing::warn!(path = %from.display(), error = %error, "cannot restore permissions");
-			}
-		},
-		Err(_) => {},
+	if emptied.is_err()
+		&& unlocked
+		&& let Err(error) = fs::set_permissions(from, meta.permissions())
+	{
+		tracing::warn!(path = %from.display(), error = %error, "cannot restore permissions");
 	}
 	emptied
+}
+
+/// Copies back into `from` what [`remove_copied`] took from it, out of its
+/// complete copy.
+fn put_back(copied: &Path, from: &Path) -> io::Result<()> {
+	let (whole, left) = (fs::symlink_metadata(copied)?, fs::symlink_metadata(from)?);
+	if !whole.is_dir() || !left.is_dir() {
+		return Ok(());
+	}
+	let mut opened = false;
+	for entry in fs::read_dir(copied)? {
+		let name = entry?.file_name();
+		let (source, target) = (copied.join(&name), from.join(&name));
+		match fs::symlink_metadata(&target) {
+			Ok(_) => put_back(&source, &target)?,
+			Err(error) if error.kind() == io::ErrorKind::NotFound => {
+				if !opened {
+					fs::set_permissions(from, fs::Permissions::from_mode(left.mode() | 0o700))?;
+					opened = true;
+				}
+				copy(&source, &target, &mut false)?;
+			},
+			Err(error) => return Err(error),
+		}
+	}
+	if opened {
+		fs::set_permissions(from, left.permissions())?;
+		keep_times(from, &whole)?;
+	}
+	Ok(())
 }
 
 /// Removes a copy this process made.
 fn discard(copy: &Path) {
 	let done = mount_id(copy, false)
 		.ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))
-		.and_then(|mount| remove_copied(copy, copy, mount, &mut false));
+		.and_then(|mount| remove_copied(copy, copy, mount));
 	if let Err(error) = done {
 		tracing::warn!(path = %copy.display(), error = %error, "cannot remove the partial copy");
 	}

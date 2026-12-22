@@ -101,15 +101,14 @@ mod relocated {
 		fs, io,
 		os::unix::{
 			ffi::OsStrExt,
-			fs::{FileTypeExt, MetadataExt, PermissionsExt, symlink},
-			net::UnixListener,
+			fs::{MetadataExt, PermissionsExt, symlink},
 		},
 		path::Path,
 		time::{Duration, SystemTime},
 	};
 
 	use super::{
-		super::linux::relocate::{MoveError, relocate, remove_copied},
+		super::linux::relocate::{MoveError, copy, relocate, remove_original},
 		Scratch, trash, untrash,
 	};
 
@@ -152,9 +151,6 @@ mod relocated {
 		set_note(&from.join("locked/run"));
 		set_note(&from.join("locked"));
 		symlink("/nowhere", from.join("dangling")).unwrap();
-		drop(UnixListener::bind(from.join("socket")).unwrap());
-		// SAFETY: a NUL-terminated path.
-		assert_eq!(unsafe { libc::mkfifo(c(&from.join("fifo")).as_ptr(), 0o640) }, 0);
 		for path in ["locked/run", "locked"] {
 			fs::File::open(from.join(path))
 				.unwrap()
@@ -175,9 +171,6 @@ mod relocated {
 			assert_eq!(note(path), b"kept");
 		}
 		assert_eq!(fs::read_link(to.join("dangling")).unwrap(), Path::new("/nowhere"));
-		let kind = |name: &str| fs::symlink_metadata(to.join(name)).unwrap().file_type();
-		assert!(kind("socket").is_socket());
-		assert!(kind("fifo").is_fifo());
 		fs::set_permissions(to.join("locked"), fs::Permissions::from_mode(0o700)).unwrap();
 	}
 
@@ -246,26 +239,77 @@ mod relocated {
 		assert_eq!(fs::read_to_string(&to).unwrap(), "theirs");
 	}
 
+	/// Each of these is trashed by a rename instead, which takes it whole.
 	#[test]
-	fn removing_the_original_keeps_what_the_copy_lacks() {
+	fn what_a_copy_cannot_keep_is_refused_whole() {
 		let scratch = Scratch::new();
-		let (from, copy) = (scratch.0.join("from"), scratch.0.join("copy"));
-		fs::create_dir(&from).unwrap();
+		let (from, to) = (scratch.0.join("from"), scratch.0.join("to"));
+		let entry = from.join("inner/entry");
+		fs::create_dir_all(from.join("inner")).unwrap();
+		fs::write(from.join("first"), "first").unwrap();
+		let refused = |what: &str, errno| {
+			let failed = relocate(&from, &to).unwrap_err();
+			assert!(matches!(failed, MoveError::Unmoved(_)), "{what}: {failed:?}");
+			assert_eq!(failed.into_error().raw_os_error(), Some(errno), "{what}");
+			assert!(fs::symlink_metadata(&to).is_err(), "{what}: a copy is left");
+			assert_eq!(fs::read_to_string(from.join("first")).unwrap(), "first");
+			assert!(fs::symlink_metadata(&entry).is_ok(), "{what}: the original lost it");
+		};
+
+		fs::write(&entry, "shared").unwrap();
+		fs::hard_link(&entry, scratch.0.join("other name")).unwrap();
+		refused("a hard link", libc::EMLINK);
+		fs::remove_file(&entry).unwrap();
+
+		// SAFETY: a NUL-terminated path.
+		assert_eq!(unsafe { libc::mkfifo(c(&entry).as_ptr(), 0o640) }, 0);
+		refused("a FIFO", libc::EOPNOTSUPP);
+		fs::remove_file(&entry).unwrap();
+
+		// Root reads it all the same.
+		if crate::user::uid() != 0 {
+			fs::write(&entry, "secret").unwrap();
+			fs::set_permissions(&entry, fs::Permissions::from_mode(0o000)).unwrap();
+			refused("an unreadable file", libc::EACCES);
+		}
+	}
+
+	#[test]
+	fn a_failed_removal_puts_the_original_back() {
+		let scratch = Scratch::new();
+		let (from, to) = (scratch.0.join("from"), scratch.0.join("to"));
+		let old = SystemTime::UNIX_EPOCH + Duration::new(981_173_106, 123_456_789);
+		fs::create_dir_all(from.join("locked")).unwrap();
 		fs::write(from.join("held"), "held").unwrap();
+		fs::write(from.join("locked/deep"), "deep").unwrap();
 		fs::write(from.join("edited"), "before").unwrap();
-		relocate(&from, &copy)
-			.map_err(MoveError::into_error)
+		fs::File::open(from.join("locked"))
+			.unwrap()
+			.set_modified(old)
 			.unwrap();
-		fs::create_dir(&from).unwrap();
+		fs::set_permissions(from.join("locked"), fs::Permissions::from_mode(0o500)).unwrap();
+		copy(&from, &to, &mut false).unwrap();
+		// Written since: neither may be lost, and both keep the folder.
 		fs::write(from.join("added"), "new").unwrap();
 		fs::write(from.join("edited"), "after, and longer").unwrap();
 
 		let mount = super::super::linux::mount_id(&from, false).unwrap();
-		let mut removed = false;
-		assert!(remove_copied(&from, &copy, mount, &mut removed).is_err());
+		let failed = remove_original(&from, &to, mount).unwrap_err();
 
-		assert_eq!(fs::read_to_string(from.join("added")).unwrap(), "new");
-		assert_eq!(fs::read_to_string(from.join("edited")).unwrap(), "after, and longer");
+		assert!(matches!(failed, MoveError::Unmoved(_)), "{failed:?}");
+		assert!(fs::symlink_metadata(&to).is_err(), "the copy is left");
+		for (name, text) in [
+			("held", "held"),
+			("locked/deep", "deep"),
+			("added", "new"),
+			("edited", "after, and longer"),
+		] {
+			assert_eq!(fs::read_to_string(from.join(name)).unwrap(), text);
+		}
+		let locked = fs::metadata(from.join("locked")).unwrap();
+		assert_eq!(locked.mode() & 0o7777, 0o500);
+		assert_eq!(locked.modified().unwrap(), old);
+		fs::set_permissions(from.join("locked"), fs::Permissions::from_mode(0o700)).unwrap();
 	}
 
 	/// The regression test for Btrfs: `TMPDIR` and `XDG_DATA_HOME` must be
@@ -302,7 +346,8 @@ mod relocated {
 		assert_eq!(fs::read_to_string(folder.join("deep")).unwrap(), "deep");
 		assert_eq!(fs::read_dir(&volume).unwrap().count(), 2, "a volume trash was made");
 
-		// A read-only snapshot inside cannot be emptied, so nothing moves.
+		// A read-only snapshot inside cannot be copied exactly nor emptied, so
+		// the folder is renamed into the volume's own trash.
 		// A name no other test trashes into the shared home trash.
 		let held = volume.join("holds-snapshot");
 		fs::rename(&folder, &held).unwrap();
@@ -316,9 +361,11 @@ mod relocated {
 		};
 		let (source, target) = (volume.to_str().unwrap(), snapshot.to_str().unwrap());
 		btrfs(&["subvolume", "snapshot", "-r", source, target]);
-		let result = trash(std::slice::from_ref(&held)).pop().unwrap();
+		let trashed = trash(std::slice::from_ref(&held)).pop().unwrap().unwrap();
+		assert!(trashed.to.starts_with(&volume), "trashed to {}", trashed.to.display());
+		assert!(fs::symlink_metadata(&held).is_err());
+		untrash(&trashed).unwrap();
 		btrfs(&["property", "set", "-f", target, "ro", "false"]);
-		assert_eq!(result.unwrap_err().kind(), io::ErrorKind::ReadOnlyFilesystem);
 		assert_eq!(fs::read_to_string(held.join("deep")).unwrap(), "deep");
 		assert_eq!(fs::read_to_string(snapshot.join("doomed.txt")).unwrap(), "text");
 		assert!(fs::symlink_metadata(home.join("files/holds-snapshot")).is_err());

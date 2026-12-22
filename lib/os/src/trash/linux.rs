@@ -6,7 +6,8 @@
 //! created first (exclusively) so concurrent trashers never share a name.
 //!
 //! A volume is a mount ([`Volume`]): Btrfs subvolumes of one mount share a
-//! trash, and [`relocate`] copies where a rename cannot cross them.
+//! trash, and [`relocate`] copies where a rename cannot cross them. An item
+//! it cannot copy exactly goes to its subvolume's own trash, by a rename.
 
 use std::{
 	ffi::{CString, OsStr, OsString},
@@ -34,12 +35,22 @@ struct Place {
 }
 
 /// What tells volumes apart.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 enum Volume {
 	/// The mount, by the ID `statx` reports.
 	Mount(u64),
-	/// The device, where the kernel reports no mount ID (before 5.8).
+	/// The device, of which each Btrfs subvolume has its own.
 	Device(u64),
+}
+
+impl Volume {
+	/// Whether what `path` links to is on this volume.
+	fn holds(self, path: &Path) -> bool {
+		match self {
+			Self::Mount(mount) => mount_id(path, true) == Some(mount),
+			Self::Device(device) => fs::metadata(path).is_ok_and(|meta| meta.dev() == device),
+		}
+	}
 }
 
 /// Moves each path into its volume's trash.
@@ -47,7 +58,8 @@ pub fn trash(paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
 	super::traced(paths, || paths.iter().map(|path| trash_one(path)).collect())
 }
 
-/// Moves one item into its trash.
+/// Moves one item into its trash: its mount's, else its device's, so what
+/// cannot be copied out of a Btrfs subvolume stays in it.
 fn trash_one(path: &Path) -> io::Result<Trashed> {
 	let from = existing(path)?;
 	let name = from.file_name().ok_or_else(|| {
@@ -56,23 +68,49 @@ fn trash_one(path: &Path) -> io::Result<Trashed> {
 			stencil_i18n::tr!("trash.cannot_trash", path = from.display().to_string()),
 		)
 	})?;
-	let place = locate(&from, volume(&from, false)?, true)?.ok_or_else(|| {
+	let mut tried: Option<PathBuf> = None;
+	let mut failed = None;
+	for volume in volumes(&from, false)?.into_iter().flatten() {
+		let error = match locate(&from, volume, true) {
+			Ok(Some(place)) if tried.as_ref() == Some(&place.dir) => break,
+			Ok(Some(place)) => match store(&from, name, &place, volume) {
+				Ok(to) => return Ok(Trashed { from, to }),
+				// Part of the original is gone: the copy and its record stay.
+				Err(MoveError::Copied(error)) => return Err(error),
+				Err(MoveError::Unmoved(error)) => {
+					tried = Some(place.dir);
+					error
+				},
+			},
+			Ok(None) => continue,
+			Err(error) => error,
+		};
+		tracing::debug!(path = %from.display(), ?volume, error = %error, "cannot use this trash");
+		failed = Some(error);
+	}
+	Err(failed.unwrap_or_else(|| {
 		io::Error::new(
 			io::ErrorKind::Unsupported,
 			stencil_i18n::tr!("trash.no_trash", path = from.display().to_string()),
 		)
-	})?;
+	}))
+}
+
+/// Moves `from`, called `name` and on `volume`, into the trash `place` and
+/// returns where it is now. A failure leaves no record, unless the copy
+/// stays too.
+fn store(from: &Path, name: &OsStr, place: &Place, volume: Volume) -> Result<PathBuf, MoveError> {
 	let (files, info) = (place.dir.join("files"), place.dir.join("info"));
 	private_dirs().recursive(true).create(&files)?;
 	private_dirs().recursive(true).create(&info)?;
 	let recorded = match &place.top {
 		Some(top) => {
-			let real = fs::canonicalize(from.parent().unwrap_or(&from))?.join(name);
+			let real = fs::canonicalize(from.parent().unwrap_or(from))?.join(name);
 			real
 				.strip_prefix(top)
 				.map_or_else(|_| real.clone(), Path::to_path_buf)
 		},
-		None => from.clone(),
+		None => from.to_path_buf(),
 	};
 	let record = record(&recorded);
 	let mut candidate = OsString::with_capacity(name.len() + 8);
@@ -87,38 +125,49 @@ fn trash_one(path: &Path) -> io::Result<Trashed> {
 		{
 			Ok(file) => file,
 			Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-			Err(error) => return Err(error),
+			Err(error) => return Err(error.into()),
 		};
 		if let Err(error) = file.write_all(record.as_bytes()) {
 			drop(file);
 			remove_record(&info_path);
-			return Err(error);
+			return Err(error.into());
 		}
 		drop(file);
 		let to = files.join(&candidate);
-		match move_new(&from, &to) {
-			Ok(()) => return Ok(Trashed { from, to }),
-			// Part of the original is gone: the copy and its record stay.
-			Err(MoveError::Copied(error)) => return Err(error),
+		let moved = match volume {
+			Volume::Mount(_) => move_new(from, &to),
+			// Never a copy: only a rename takes any item whole.
+			Volume::Device(_) => rename_new(from, &to).map_err(MoveError::Unmoved),
+		};
+		match moved {
 			Err(MoveError::Unmoved(error)) => {
 				remove_record(&info_path);
 				if error.kind() != io::ErrorKind::AlreadyExists {
-					return Err(error);
+					return Err(error.into());
 				}
 			},
+			done => return done.map(|()| to),
 		}
 	}
 	Err(io::Error::other(stencil_i18n::tr!(
 		"trash.name_exhausted",
 		path = files.display().to_string(),
-	)))
+	))
+	.into())
 }
 
-/// Whether `path` (absolute) has a usable trash: the home trash's mount,
-/// or a per-volume trash that exists or can be made.
+/// Whether `path` (absolute) has a usable trash: the home trash's mount or
+/// device, or a per-volume trash that exists or can be made.
 pub fn has_trash(path: &Path) -> bool {
-	let volume = volume(path, false).ok().or_else(|| nearest_volume(path));
-	volume.is_some_and(|volume| matches!(locate(path, volume, false), Ok(Some(_))))
+	volumes(path, false)
+		.ok()
+		.or_else(|| path.ancestors().find_map(|dir| volumes(dir, true).ok()))
+		.is_some_and(|volumes| {
+			volumes
+				.into_iter()
+				.flatten()
+				.any(|volume| matches!(locate(path, volume, false), Ok(Some(_))))
+		})
 }
 
 /// Renames `from` to `to` without replacing an existing `to`
@@ -185,7 +234,10 @@ fn remove_record(info: &Path) {
 /// made; without, only whether one is usable is checked.
 fn locate(path: &Path, volume: Volume, create: bool) -> io::Result<Option<Place>> {
 	if let Some(home) = crate::user::Env::current().data_home()
-		&& nearest_volume(&home) == Some(volume)
+		&& home
+			.ancestors()
+			.find(|dir| fs::metadata(dir).is_ok())
+			.is_some_and(|dir| volume.holds(dir))
 	{
 		let dir = home.join("Trash");
 		if create {
@@ -220,23 +272,33 @@ fn locate(path: &Path, volume: Volume, create: bool) -> io::Result<Option<Place>
 	Ok(Some(Place { dir, top: Some(top) }))
 }
 
-/// The volume of `path`, or with `follow` of what it links to.
-fn volume(path: &Path, follow: bool) -> io::Result<Volume> {
-	if let Some(mount) = mount_id(path, follow) {
-		return Ok(Volume::Mount(mount));
-	}
+/// The volumes `path`, or with `follow` what it links to, is on, in the
+/// order to try their trashes: its mount, where the kernel reports one
+/// (since 5.8), then its device.
+fn volumes(path: &Path, follow: bool) -> io::Result<[Option<Volume>; 2]> {
 	let meta = if follow {
 		fs::metadata(path)
 	} else {
 		fs::symlink_metadata(path)
-	};
-	Ok(Volume::Device(meta?.dev()))
+	}?;
+	Ok([mount_id(path, follow).map(Volume::Mount), Some(Volume::Device(meta.dev()))])
 }
 
 /// The ID of the mount holding `path`, or with `follow` what it links to;
 /// none when it cannot be asked or the kernel does not report one.
 pub(super) fn mount_id(path: &Path, follow: bool) -> Option<u64> {
-	let path = c_path(path).ok()?;
+	statx(path, follow).ok().as_ref().and_then(mount_of)
+}
+
+/// The mount ID in `stat`, unless the kernel reports none.
+fn mount_of(stat: &libc::statx) -> Option<u64> {
+	(stat.stx_mask & libc::STATX_MNT_ID != 0).then_some(stat.stx_mnt_id)
+}
+
+/// The mount ID and attributes of `path`, or with `follow` of what it links
+/// to.
+fn statx(path: &Path, follow: bool) -> io::Result<libc::statx> {
+	let path = c_path(path)?;
 	let flags = libc::AT_NO_AUTOMOUNT | if follow { 0 } else { libc::AT_SYMLINK_NOFOLLOW };
 	let mut stat = mem::MaybeUninit::<libc::statx>::zeroed();
 	// SAFETY: a NUL-terminated path and room for the `statx` the call fills.
@@ -251,23 +313,18 @@ pub(super) fn mount_id(path: &Path, follow: bool) -> Option<u64> {
 		)
 	};
 	if done != 0 {
-		return None;
+		return Err(io::Error::last_os_error());
 	}
 	// SAFETY: plain data, zeroed and then filled by the successful call.
-	let stat = unsafe { stat.assume_init() };
-	(stat.stx_mask & libc::STATX_MNT_ID != 0).then_some(stat.stx_mnt_id)
+	Ok(unsafe { stat.assume_init() })
 }
 
-/// The volume of `path` or of its nearest existing ancestor.
-fn nearest_volume(path: &Path) -> Option<Volume> {
-	path.ancestors().find_map(|dir| volume(dir, true).ok())
-}
-
-/// The topmost directory above `path` still on `volume` (its mount point).
+/// The topmost directory above `path` still on the volume `on`: the mount
+/// point, or the root of a Btrfs subvolume.
 fn volume_top(path: &Path, on: Volume) -> io::Result<PathBuf> {
 	let mut top = fs::canonicalize(path.parent().unwrap_or(path))?;
 	while let Some(up) = top.parent() {
-		if volume(up, true).is_ok_and(|volume| volume == on) {
+		if on.holds(up) {
 			top = up.to_path_buf();
 		} else {
 			break;
