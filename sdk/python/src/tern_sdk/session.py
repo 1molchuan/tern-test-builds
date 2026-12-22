@@ -21,7 +21,7 @@ from types import FrameType, TracebackType
 from typing import IO, Any, Final, TypeAlias
 
 from . import wire
-from .input import Da1, InputParser
+from .input import Clipboard, Da1, InputParser
 from .keys import Key, KeyDecoder
 from .reconcile import AnyView, Region, Tree, View, ViewLike, as_view
 from .ui._node import route
@@ -46,8 +46,8 @@ from .wire import (
     ThemeEvent,
 )
 
-InputItem: TypeAlias = Key | Event
-"""What the program reads from a session: a key or an unhandled event."""
+InputItem: TypeAlias = Key | Event | Clipboard
+"""What the program reads from a session: a key, an unhandled event or an OSC 5522 clipboard packet."""
 Stream: TypeAlias = int | IO[bytes]
 """A file descriptor or a binary stream."""
 
@@ -811,8 +811,8 @@ class Session:
     # -- input
 
     def poll(self, timeout: float | None = None) -> InputItem | None:
-        """The next key or unhandled event, waiting up to `timeout` seconds
-        (`None` waits indefinitely); `None` on timeout or end of input.
+        """The next key, unhandled event or clipboard packet, waiting up to
+        `timeout` seconds (`None` waits indefinitely); `None` on timeout or end of input.
         Handlers on rendered nodes run here and consume their events."""
         deadline = None if timeout is None else time.monotonic() + timeout
         if self._queue and not self._eof and not self._closed:
@@ -830,8 +830,8 @@ class Session:
         return self._queue.popleft()
 
     def input(self, timeout: float | None = None) -> Iterator[InputItem]:
-        """Keys and unhandled events as they arrive; ends at end of input,
-        on close, or after `timeout` seconds without any."""
+        """Keys, unhandled events and clipboard packets as they arrive; ends
+        at end of input, on close, or after `timeout` seconds without any."""
         while (item := self.poll(timeout)) is not None:
             yield item
 
@@ -875,6 +875,9 @@ class Session:
             item = self._parsed.popleft()
             if isinstance(item, bytes):
                 self._queue.extend(self._keys.feed(item))
+            elif isinstance(item, Clipboard):
+                self._queue.extend(self._keys.flush())
+                self._queue.append(item)
             elif isinstance(item, Reply):
                 self._record_in("r", item.raw)
                 if isinstance(item, HelloReply):

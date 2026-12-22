@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Programs using the Python SDK received OSC 5522 clipboard packets as raw key input instead of clipboard data
+
 ## 1.0.2
 
 ### Breaking Changes

@@ -95,7 +95,7 @@ Each layer is usable without the ones above it.
 | Module | What it provides |
 | --- | --- |
 | `tern_sdk.wire` | Constants (`VERSION`, `APC_LIMIT`, `CREDITS`, `KINDS`, `TEXT_KINDS`, features), program -> terminal messages (`hello`, `blobs_query`, `open_surface`, `frame`, `blob`, `stylesheet`, `close_surface`, `Ops.*` for the twelve frame ops), the encoder (`encode`, `chunks`, `ChunkIds`) and typed replies and events (`decode_reply`, `decode_event`; every one keeps its `raw` object) |
-| `tern_sdk.input` | `InputParser`: feed pty input, get key bytes, `Reply`, `Event` and `DA1` items; `flush()` releases undecided prefixes |
+| `tern_sdk.input` | `InputParser`: feed pty input, get key bytes, `Reply`, `Event`, `Clipboard` and `DA1` items; `flush()` releases undecided prefixes |
 | `tern_sdk.keys` | `KeyDecoder`: key bytes to `Key(name, text, ctrl, alt, shift, meta)`, legacy xterm, kitty `CSI u` and bracketed paste |
 | `tern_sdk.ui` | Builders for every kind but `block`, `span`, `el` builders per tag under `ui.html`, and `node(kind, props, children)` |
 | `tern_sdk.reconcile` | `View.build(view)` and `View.ops(next, surface)`: Tern's own diff with derived ids |
@@ -255,9 +255,11 @@ arrives as `item="3"`.
 - `adopt=True` reuses a closed surface's last-sent `main` and frame sequence
   in this session (not its former `dock`/`layer`). An unknown adopted id
   starts empty and deletes `main` before its first frame's additions.
-- Input: `for item in session.input(timeout=None):` yields `Key`s and
-  unhandled `Event`s and ends at end of input, on close or after `timeout`
-  seconds idle; `session.poll(timeout)` returns one item or `None`.
+- Input: `for item in session.input(timeout=None):` yields `Key`s,
+  `Clipboard` clipboard packets (`data` is the bytes after `5522;`; inside a
+  bracketed paste a packet stays key bytes) and unhandled `Event`s and ends
+  at end of input, on close or after `timeout` seconds idle;
+  `session.poll(timeout)` returns one item or `None`.
   Even `poll(0)` reads available input, including acks. Iterating buffered
   keys also dispatches available input, so acks promptly flush pending frames
   rather than waiting for the key queue to empty. Held prefixes flush
