@@ -971,7 +971,7 @@ mod tests {
 
 	use stencil_ui::{Document, InputEvent, Key, Modifiers, NodeId, text::FamilyInfo};
 
-	use super::{FontAction, FontField, FontFieldHandle, FontKind, entry, ordered, rank, rows};
+	use super::{FontAction, FontField, FontFieldHandle, FontKind, entry, named, ordered, rank, rows};
 
 	/// A font field holding `value`, focused with the caret at its end.
 	fn field(value: &str, list: bool) -> (Document, FontFieldHandle, Rc<RefCell<Vec<String>>>) {
