@@ -518,6 +518,9 @@ pub struct TermBuf {
 	pub output: String,
 	/// Its exit code, once it exited.
 	pub exit:   Option<i32>,
+	/// Whether it exited, also when no exit code came (Claude reports none
+	/// for a command that went to the background).
+	pub ended:  bool,
 }
 
 /// One tool call, merged from `tool_call` and its `tool_call_update`s.
@@ -610,6 +613,15 @@ impl Tool {
 			.iter()
 			.find(|(i, _)| *i == index)
 			.map(|(_, blob)| blob.as_str())
+	}
+
+	/// Whether this Bash or Monitor call settled while its process runs on: the
+	/// agent left its terminal open (a foreground command's result carries its
+	/// `terminal_exit`), and closes it when the process ends.
+	pub fn detached(&self) -> bool {
+		(self.name == "bash" || self.given.as_deref() == Some("Monitor"))
+			&& self.status == ToolStatus::Done
+			&& self.term.as_ref().is_some_and(|t| !t.ended)
 	}
 
 	/// Re-derives [`Tool::name`] (see [`tool_name`]).

@@ -161,8 +161,11 @@ pub fn nodes(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Vec<Node<Msg>> {
 	let second = jobs.next();
 	let count = usize::from(first.is_some()) + usize::from(second.is_some()) + jobs.count();
 	let show_agents = !tray && (running > 0 || observed);
-	if show_agents || first.is_some() {
-		nodes.push(counters(show_agents.then_some(running), first, count));
+	let mut pill = (show_agents || first.is_some())
+		.then(|| counters(show_agents.then_some(running), first, count));
+	let working_row = cx.child.is_none() && cx.busy.is_some();
+	if !working_row && let Some(pill) = pill.take() {
+		nodes.push(pill);
 	}
 	if cx.child.is_none() && (!cx.queued.is_empty() || cx.steering.is_some()) {
 		nodes.push(queue(cx.steering, cx.queued));
@@ -174,15 +177,16 @@ pub fn nodes(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Vec<Node<Msg>> {
 		{
 			status = status.child(working(busy));
 		}
-		if tray || first.is_some() {
-			nodes.push(
-				ui::row()
-					.key("activity")
-					.role("omp.hud.activity")
-					.align("center")
-					.child(status)
-					.into(),
-			);
+		if tray || pill.is_some() || first.is_some() {
+			let mut activity = ui::row()
+				.key("activity")
+				.role("omp.hud.activity")
+				.align("center")
+				.child(status);
+			if let Some(pill) = pill {
+				activity = activity.child(pill);
+			}
+			nodes.push(activity.into());
 		} else {
 			nodes.push(status.into());
 		}
@@ -962,6 +966,64 @@ mod tests {
 		let sent = view::attachment(&prompt.media[0], "sent".into());
 		assert_eq!(sent.props()["name"], "voice note.mp3");
 		assert_eq!(sent.props()["mime"], "audio/mpeg");
+	}
+
+	#[test]
+	fn a_command_whose_terminal_stays_open_outlives_its_turn_until_the_terminal_exits() {
+		let mut t = Transcript::new();
+		t.submit("serve it", 0, 1_000);
+		let mut call = bash("s", "bun dev", false);
+		call["_meta"]["terminal_info"] = serde_json::json!({"terminal_id": "s"});
+		apply(&mut t, call, 2_000);
+		apply(
+			&mut t,
+			serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": "s", "status": "completed",
+				"_meta": {"terminal_output": {"terminal_id": "s", "data": "Command running in background with ID: b1"}}}),
+			2_500,
+		);
+		t.end_turn(
+			crate::transcript::End::Response(serde_json::json!({"stopReason": "end_turn"})),
+			3_000,
+		);
+		assert_eq!(t.jobs().map(|j| j.id.as_str()).collect::<Vec<_>>(), ["s"]);
+
+		apply(
+			&mut t,
+			serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": "s",
+				"_meta": {"terminal_exit": {"terminal_id": "s", "exit_code": null, "signal": null}}}),
+			9_000,
+		);
+		assert_eq!(t.jobs().count(), 0, "an exit without a code still ends it");
+	}
+
+	#[test]
+	fn a_monitor_watch_outlives_its_turn_until_the_agent_goes_away() {
+		let mut t = Transcript::new();
+		t.submit("watch the build", 0, 1_000);
+		apply(
+			&mut t,
+			serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "m", "title": "Monitor",
+				"kind": "other", "status": "in_progress",
+				"rawInput": {"command": "tail -f build.log", "description": "build progress"},
+				"_meta": {"claudeCode": {"toolName": "Monitor"}}}),
+			2_000,
+		);
+		assert_eq!(t.jobs().count(), 0);
+		apply(
+			&mut t,
+			serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": "m", "status": "completed",
+				"_meta": {"claudeCode": {"toolName": "Monitor"}, "terminal_info": {"terminal_id": "m"}}}),
+			2_100,
+		);
+		t.end_turn(
+			crate::transcript::End::Response(serde_json::json!({"stopReason": "end_turn"})),
+			3_000,
+		);
+		assert_eq!(t.jobs().map(|j| j.id.as_str()).collect::<Vec<_>>(), ["m"]);
+
+		t.agent_gone(9_000);
+		assert_eq!(t.jobs().count(), 0);
+		assert!(!t.tool("m").is_some_and(crate::model::Tool::detached));
 	}
 
 	#[test]

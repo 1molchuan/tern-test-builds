@@ -2213,6 +2213,14 @@
 		gap: 6px;
 		margin: 0 12px 6px;
 	}
+	/* on the working row's line, at its right end, in every chat layout */
+	.sf-row[data-role='omp.hud.activity'] > .sf-row[data-role='omp.hud'] {
+		flex: none;
+		width: auto;
+		max-width: none;
+		margin: 0 0 0 auto;
+		padding-left: 0;
+	}
 	.sf-row[data-role='omp.hud.pill'] {
 		flex: none;
 		height: 24px;

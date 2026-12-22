@@ -355,6 +355,9 @@ versions (`src/changelog.rs`).
 #### Updates
 
 - Tern keeps checking for updates after you close its first window if another window stays open.
+#### omp & agent chats
+
+- Claude's background commands stay in the running-jobs pill after the turn ends, until they finish; while Claude works, the pill sits on the Working line
 
 ## 1.0.1
 

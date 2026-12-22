@@ -995,9 +995,10 @@ impl Transcript {
 
 	fn track_job(&mut self, id: &str) {
 		let running = self.tool(id).is_some_and(|t| {
-			t.name == "bash"
-				&& t.status == ToolStatus::Running
-				&& t.term.as_ref().is_none_or(|b| b.exit.is_none())
+			t.detached()
+				|| (t.name == "bash"
+					&& t.status == ToolStatus::Running
+					&& t.term.as_ref().is_none_or(|b| !b.ended))
 		});
 		match self.jobs.iter().position(|key| key == id) {
 			None if running && self.live.is_some() => self.jobs.push(id.to_owned()),
@@ -1220,12 +1221,13 @@ impl Transcript {
 		// after the reply. Ordinary calls must still settle with their turn.
 		if !cancelled && finished {
 			for job in self.jobs() {
-				if job
-					.raw_input
-					.as_ref()
-					.and_then(|i| i.get("run_in_background"))
-					.and_then(Value::as_bool)
-					== Some(true)
+				if job.detached()
+					|| job
+						.raw_input
+						.as_ref()
+						.and_then(|i| i.get("run_in_background"))
+						.and_then(Value::as_bool)
+						== Some(true)
 				{
 					spared.insert(job.id.clone());
 				}
@@ -1266,10 +1268,16 @@ impl Transcript {
 				})
 				.chain(turn.nested.iter_mut());
 			let mut changed = false;
-			for tool in tools.filter(|tool| calls.contains(&tool.id) && !tool.status.settled()) {
-				tool.status = ToolStatus::Cancelled;
-				tool.took = Some(now.saturating_sub(tool.started));
-				changed = true;
+			for tool in tools.filter(|tool| calls.contains(&tool.id)) {
+				if let Some(term) = tool.term.as_mut().filter(|term| !term.ended) {
+					term.ended = true;
+					changed = true;
+				}
+				if !tool.status.settled() {
+					tool.status = ToolStatus::Cancelled;
+					tool.took = Some(now.saturating_sub(tool.started));
+					changed = true;
+				}
 			}
 			if changed {
 				item.rev += 1;
@@ -2260,6 +2268,7 @@ fn terminal_meta(tool: &mut Tool, meta: &acp::Meta) {
 	}
 	if let Some(exit) = meta.get("terminal_exit") {
 		let buf = tool.term.get_or_insert_default();
+		buf.ended = true;
 		buf.exit = exit
 			.get("exit_code")
 			.and_then(Value::as_i64)
