@@ -79,7 +79,7 @@ pub enum Reply {
 		/// [`Request::HistoryPage`] (0 from a daemon before [`PULL_LEVEL`]).
 		generation: u64,
 		/// The [`Request::HistoryPage`]'s `request` this answers (0 from a
-		/// daemon before level 93 and for scrollback nothing asked for).
+		/// daemon before level 97 and for scrollback nothing asked for).
 		request:    u64,
 	},
 	/// Program output of pane `pane`: raw as the program wrote it for a
@@ -698,6 +698,10 @@ pub enum Reply {
 		/// Why there is no clip.
 		error: Option<String>,
 	},
+	/// Who else views the window's sessions, for one that said
+	/// [`Request::FollowViewers`] ([`VIEWERS_LEVEL`]): once someone does,
+	/// then at each change.
+	Viewers(Viewers),
 	/// Pane `pane`'s program asks this viewer, which hosts its call `call`,
 	/// to act on the call's media ([`LIVE_AUDIO_LEVEL`]; only to a client
 	/// that said [`Request::LiveAudio`]): answer with
