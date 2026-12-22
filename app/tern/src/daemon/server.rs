@@ -2313,11 +2313,11 @@ impl Daemon {
 				if let Some(hub) = &self.hubs.canvases {
 					hub.leave(id);
 				}
+				let mut window_left = false;
 				let mut legacy_left = false;
 				if let Some(mut client) = self.clients.remove(&id) {
-					legacy_left = client.conn.ready
-						&& client.conn.kind.is_window()
-						&& client.conn.version < wire::HIBERNATE_LEVEL;
+					window_left = client.conn.ready && client.conn.kind.is_window();
+					legacy_left = window_left && client.conn.version < wire::HIBERNATE_LEVEL;
 					#[cfg(hosts)]
 					if let Some(rt) = &self.hubs.plugins {
 						rt.ui_disconnect(id);
@@ -2384,6 +2384,9 @@ impl Daemon {
 				}
 				self.live_left(id);
 				self.sizes_left(id);
+				if window_left {
+					self.refresh_terminal_themes();
+				}
 				for (to, reply) in self.hubs.relay.left(id) {
 					self.send(to, &reply);
 				}
@@ -2624,8 +2627,7 @@ impl Daemon {
 			},
 			// A phone or another computer showing this machine's panes
 			// leaves them looking as this machine's own windows say.
-			Request::Theme(_)
-			| Request::Scrollback { .. }
+			Request::Scrollback { .. }
 			| Request::Lenses { .. }
 			| Request::NativePrompt(_)
 			| Request::Surfaces { .. }
@@ -2636,12 +2638,17 @@ impl Daemon {
 				tracing::debug!(client = from, "network window's look ignored");
 			},
 			Request::Theme(theme) => {
-				self.defaults.looks.theme = *theme;
-				self.saves.dirty = true;
-				for pane in self.panes.values_mut() {
-					pane
-						.term
-						.respond(|s| s.set_theme(self.defaults.looks.theme));
+				let owns_defaults = self.sets_looks(from);
+				if let Some(client) = self.clients.get_mut(&from)
+					&& client.conn.kind.is_window()
+					&& !client.key.closed
+				{
+					if owns_defaults && self.defaults.looks.theme != *theme {
+						self.defaults.looks.theme = *theme;
+						self.saves.dirty = true;
+					}
+					client.theme = Some(theme);
+					self.refresh_terminal_themes();
 				}
 			},
 			Request::Scrollback { lines } => {
@@ -2698,13 +2705,17 @@ impl Daemon {
 			},
 			Request::CloseWindow => self.close_window(from),
 			Request::Focus => {
-				self.windows.focused = Some(from);
+				let changed = self.windows.focused.replace(from) != Some(from);
 				let Some(client) = self.clients.get(&from) else {
 					return;
 				};
+				let window = client.conn.kind.is_window();
 				// One showing every window may not hold every key it sized.
 				if client.key.every || self.windows.sizing.get(&client.key.window) != Some(&from) {
 					self.take_sizes(from);
+				}
+				if changed && window {
+					self.refresh_terminal_themes();
 				}
 			},
 			Request::Stop => {
@@ -2773,6 +2784,7 @@ impl Daemon {
 						}
 					}
 				}
+				self.refresh_terminal_themes();
 				self.tell_sight();
 				self.live_shown();
 				for pane in wake {
@@ -4219,9 +4231,9 @@ impl Daemon {
 			cols:              spawn.cols,
 			rows:              spawn.rows,
 			config:            profile::daemon_config(
-				spawn
-					.theme
-					.as_deref()
+				self
+					.terminal_theme(spawn.pane, window)
+					.or(spawn.theme.as_deref())
 					.copied()
 					.unwrap_or(self.defaults.looks.theme),
 				self.defaults.looks.scrollback,

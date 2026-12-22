@@ -146,6 +146,7 @@ versions (`src/changelog.rs`).
 - Static wallpapers set by plugins no longer flash when panes repaint.
 - Tern could crash while quitting on Linux
 - Updating Tern on macOS could list a second, older Tern in Open With and app pickers
+- Terminal apps using automatic themes could stay unreadable after switching between light and dark windows or closing the active window.
 
 ## 1.0.2
 
