@@ -72,6 +72,9 @@ pub(super) struct Animation {
 	curve: Curve,
 	/// Start time, start offset and duration (ms), fixed on the first tick.
 	run:   Option<(f64, gfx::Vec2, f64)>,
+	/// Its ends followed a changed item model and may lie past the limit of
+	/// the layout to come ([`relimit`]).
+	loose: bool,
 }
 
 /// Starts animating `node`'s scroll offset to `to` from wherever it is at the
@@ -80,7 +83,7 @@ pub(super) fn start(doc: &mut Document, node: NodeId, to: gfx::Vec2, curve: Curv
 	cancel(doc, node);
 	doc.input
 		.smooth
-		.push(Animation { node, to, curve, run: None });
+		.push(Animation { node, to, curve, run: None, loose: false });
 }
 
 /// The target offset of `node`'s running smooth scroll, if any.
@@ -124,6 +127,14 @@ pub(super) fn shift_ends(
 	}
 }
 
+/// Has the next tick bring the ends of `node`'s running smooth scroll within
+/// its limit, after its item model changed along with them.
+pub(super) fn relimit(doc: &mut Document, node: NodeId) {
+	for anim in doc.input.smooth.iter_mut().filter(|a| a.node == node) {
+		anim.loose = true;
+	}
+}
+
 /// Stops `node`'s running smooth scroll (if any) where it is.
 pub(super) fn cancel(doc: &mut Document, node: NodeId) {
 	doc.input.smooth.retain(|a| a.node != node);
@@ -136,9 +147,9 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 	if doc.input.smooth.is_empty() {
 		return false;
 	}
-	// A virtual model may have just changed along with the animation's
-	// endpoints. Limit the sample against the new extent, not the old one.
-	if doc.needs_flush() {
+	// Ends that followed a changed item model are limited by its new extent,
+	// not the one last laid out. No other scroll needs a layout here.
+	if doc.needs_flush() && doc.input.smooth.iter().any(|a| a.loose) {
 		doc.flush();
 	}
 	let now = doc.now;
@@ -146,6 +157,13 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 	running.retain(|anim| {
 		if !doc.contains(anim.node) {
 			return false;
+		}
+		if std::mem::take(&mut anim.loose) {
+			let max = doc.max_scroll(anim.node);
+			anim.to = anim.to.clamp(gfx::Vec2::ZERO, max);
+			if let Some((_, from, _)) = &mut anim.run {
+				*from = from.clamp(gfx::Vec2::ZERO, max);
+			}
 		}
 		let current = doc.node(anim.node).scroll;
 		let to = anim.to;
@@ -163,7 +181,6 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 			let p = anim.curve.easing().evaluate(t.max(0.0) as f32);
 			(from.lerp(to, p), false)
 		};
-		let next = next.clamp(gfx::Vec2::ZERO, doc.max_scroll(anim.node));
 		if next != current {
 			doc.set_scroll(anim.node, next.x, next.y);
 			queue(doc, EventKind::Scroll, anim.node);

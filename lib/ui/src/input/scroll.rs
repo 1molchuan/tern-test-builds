@@ -153,6 +153,7 @@ impl Document {
 		}
 		self.set_scroll_offset(node, next.x, next.y);
 		super::anchored_ends(self, node, next - current, target_delta);
+		smooth::relimit(self, node);
 	}
 
 	/// Scrolls scroll container `node` to `[left, top]` (DOM

@@ -74,6 +74,24 @@ fn virtual_scroll_shift_follows_the_viewport_and_the_smooth_destination_independ
 }
 
 #[test]
+fn a_smooth_scroll_leaves_pending_layout_to_the_frame() {
+	let (mut d, scroll, rows) = scroller("");
+	d.set_uniform_items(rows, ItemSelection::Widget, 12, 100.0);
+	d.update(0.0);
+	d.scroll_to(scroll, 0.0, 900.0, ScrollBehavior::Smooth);
+	d.update(16.0);
+	let before = d.node(scroll).scroll.y;
+
+	let added = d.create(Tag::Div);
+	d.append(scroll, added);
+	let frame = d.begin_frame(48.0);
+	let scrolling = d.advance_frame(frame);
+	assert!(d.node(scroll).scroll.y > before, "the scroll goes on");
+	assert!(d.needs_flush(), "its tick laid the document out");
+	d.finish_frame_time(scrolling);
+}
+
+#[test]
 fn projected_prefix_follows_reordered_owner_and_detaches_on_release() {
 	let (mut d, _, c) = scroller("");
 	let a = d.create(Tag::Div);
