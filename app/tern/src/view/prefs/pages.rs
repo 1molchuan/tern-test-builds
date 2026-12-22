@@ -816,6 +816,16 @@ pub fn terminal(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		|s| s.command_lenses,
 		|s, v| s.command_lenses = v,
 	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.command_blocks"),
+		&stencil_i18n::tr!("prefs.pages.divide_every_shell_command"),
+		|s| s.command_blocks,
+		|s, v| s.command_blocks = v,
+	);
 	stepper(
 		doc,
 		prefs,

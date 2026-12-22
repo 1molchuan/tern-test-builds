@@ -361,6 +361,7 @@ pub const GRID: Options = Options {
 	pointer:        Pointer::Text,
 	scrollbar:      Scrollbar::Auto,
 	right_click:    RightClick::Paste,
+	command_blocks: false,
 };
 
 /// Scrollback kept per pane by default, the `scrollback_lines` setting's

@@ -812,6 +812,10 @@ pub struct Settings {
 	/// Built-in lens ids (`git.log`, `tern_lens::FAMILIES`) that stay off
 	/// while [`Self::command_lenses`] is on: their commands print cells.
 	pub lenses_disabled:         Vec<String>,
+	/// Every shell command and its output reads as one block: a line divides
+	/// it from the next, and under the pointer it shows how it ended and
+	/// copies or folds. Lens blocks keep their own toolbar. Off by default.
+	pub command_blocks:          bool,
 	/// A finished shell command's output longer than this many lines folds
 	/// to its first and last lines, and one command keeps this many lines
 	/// or an eighth of the scrollback, whichever is more (default

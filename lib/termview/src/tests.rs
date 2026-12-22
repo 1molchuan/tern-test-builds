@@ -2141,3 +2141,86 @@ fn the_current_match_darkens_a_word_on_its_plate_only() {
 		strip.find(0..0);
 	}
 }
+
+/// Command blocks: a line above every prompt after the first, and a toolbar
+/// on each command that says how it ended and copies it, none on an empty
+/// prompt; blocks follow their commands as output arrives, and a full-screen
+/// program or the option going off takes them away.
+#[test]
+fn command_blocks_divide_the_commands_and_copy_the_one_pressed() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut doc = Document::new();
+	doc.add_compiled(&SHEET);
+	doc.set_viewport(800.0, 600.0, 1.0);
+	let body = doc.body();
+	let term = Rc::new(RefCell::new(Terminal::remote(
+		stencil_term::Screen::new(80, 24),
+		Silent,
+		&stencil_term::Inbox::new(),
+	)));
+	let handle = GridHandle::mount(&mut doc, body, term.clone());
+	doc.set_style(handle.root(), "width:800px;height:600px");
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.set_options(doc, Options { command_blocks: true, ..Options::default() });
+		grid.adopt_cell(doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+	});
+	// Each shown block: its prompt's status text and shown buttons' names,
+	// `first` for one no line divides from what is above.
+	let shown = |doc: &mut Document, output: &str| -> Vec<(String, usize, bool)> {
+		term.borrow_mut().screen_mut().feed(output.as_bytes());
+		for _ in 0..2 {
+			handle.with(doc, |grid, doc, term| grid.draw(doc, term.expect("a terminal")));
+			doc.update(0.0);
+		}
+		let mut blocks = doc.query_all(".tv-cmd:not(.gone)").expect("selector");
+		blocks.sort_by(|&a, &b| doc.rect(a).raw().y.total_cmp(&doc.rect(b).raw().y));
+		blocks
+			.into_iter()
+			.map(|el| {
+				let within = |class: &str| -> Vec<NodeId> {
+					doc.query_all(class)
+						.expect("selector")
+						.into_iter()
+						.filter(|&n| doc.ancestors(n).any(|a| a == el))
+						.collect()
+				};
+				let meta: String = within(".tv-cmd-meta:not(.gone)")
+					.into_iter()
+					.map(|n| doc.text_content(n))
+					.collect();
+				(meta, within(".tv-cmd-btn:not(.gone)").len(), doc.has_class(el, "first"))
+			})
+			.collect()
+	};
+	let prompt =
+		|ms: &str| format!("\x1b_npp;s;{{\"status\":0{ms}}}\x1b\\\x1b]133;A\x07  \x1b]133;B\x07");
+	let one = format!(
+		"{}make\r\n\x1b]133;C;cmdline=make\x07oops\r\n\x1b]133;D;2\x07{}",
+		prompt(""),
+		prompt(r#","duration_ms":1400"#)
+	);
+	let failed = ("✕ 2 · 1.4s".to_owned(), 2, true);
+	let empty = (String::new(), 0, false);
+	assert_eq!(shown(&mut doc, &one), [failed.clone(), empty.clone()]);
+	let running = "ls\r\n\x1b]133;C;cmdline=ls\x07file\r\n";
+	assert_eq!(shown(&mut doc, running), [failed.clone(), (String::new(), 2, false)]);
+	let blocks = shown(&mut doc, &format!("\x1b]133;D;0\x07{}", prompt("")));
+	assert_eq!(blocks, [failed, (String::new(), 2, false), empty]);
+
+	let press = |doc: &mut Document, name: &str, nth: usize| {
+		let mut buttons = doc
+			.query_all(&format!(".tv-cmd:not(.gone) .tv-cmd-btn[title='{name}']:not(.gone)"))
+			.expect("selector");
+		buttons.sort_by(|&a, &b| doc.rect(a).raw().y.total_cmp(&doc.rect(b).raw().y));
+		doc.click(buttons[nth]);
+		doc.copied().map(str::to_owned)
+	};
+	assert_eq!(press(&mut doc, "Copy command", 0).as_deref(), Some("make"));
+	assert_eq!(press(&mut doc, "Copy output", 1).as_deref(), Some("file\n"));
+
+	assert!(shown(&mut doc, "\x1b[?1049h").is_empty(), "a full-screen program");
+	assert_eq!(shown(&mut doc, "\x1b[?1049l").len(), 3);
+	handle.with_grid(&mut doc, |grid, doc| grid.set_options(doc, Options::default()));
+	assert!(shown(&mut doc, "").is_empty(), "off");
+}

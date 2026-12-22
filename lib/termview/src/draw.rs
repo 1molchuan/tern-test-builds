@@ -92,6 +92,9 @@ impl Grid {
 		if let Some(inline) = &mut self.fingers.inline {
 			inline.hide(ui);
 		}
+		if let Some(commands) = &mut self.commands {
+			commands.hide(ui);
+		}
 		ui.add_class(self.cursor.el, "gone");
 		self.state_class(ui, "scrolled", false);
 		ui.remove_class(self.track.bar, "has");
@@ -598,6 +601,7 @@ impl Grid {
 		if self.fingers.inline.is_some() {
 			inline::sync(self, ui, term.screen(), m);
 		}
+		commands::sync(self, ui, term.screen());
 	}
 
 	/// Whether range row `range`, drawn `top` px down, shows as cells:
