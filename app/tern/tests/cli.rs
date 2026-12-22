@@ -1134,7 +1134,10 @@ fn agents_wait_returns_when_the_agent_needs_input_only_if_asked() {
 	let wait = |until: &[&str], states: &[&str]| {
 		let mut polls = 0;
 		let args = [&["agents", "wait", "7", "--timeout", "4"], until].concat();
-		tern_answered(&d.socket, &[&window], &args, |_, _| {
+		tern_answered(&d.socket, &[&window], &args, |_, line| {
+			if line.starts_with("agents settled ") {
+				return Some(json!({ "ok": true, "settled": false }));
+			}
 			let state = states.get(polls).or(states.last())?;
 			polls += 1;
 			let row = agent_row(7, state, Some("which one?"));
@@ -1212,7 +1215,12 @@ fn agents_wait_returns_an_open_question_but_not_one_just_answered() {
 	// The window shows the agent waiting all along.
 	let wait = |timeout: &str| {
 		let args = ["agents", "wait", &block, "--until", "idle,waiting_input", "--timeout", timeout];
-		tern_answered(&d.socket, &[&window], &args, |_, _| {
+		tern_answered(&d.socket, &[&window], &args, |_, line| {
+			if line.starts_with("agents settled ") {
+				let inspect = window.inspect().expect("the daemon answers");
+				let info = inspect.panes.iter().find(|info| info.pane == agent)?;
+				return Some(json!({ "ok": true, "settled": info.settled }));
+			}
 			Some(agent_answer(agent_row(agent, "waiting_input", None), false, None))
 		})
 		.0

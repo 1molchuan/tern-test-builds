@@ -10,7 +10,7 @@
 
 use std::{
 	fmt::{self, Write as _},
-	io,
+	io, process,
 	time::{Duration, Instant},
 };
 
@@ -143,7 +143,8 @@ pub struct Until {
 /// If its prompt was queued, an idle snapshot of the previous reply does
 /// not end the wait; a question does, as the prompt waits behind it. One
 /// already open counts too, unless its user just answered it and its
-/// program still shows it: the daemon, which sees every answer, tells.
+/// program still shows it: the daemon of the agent's host, which sees every
+/// answer, tells the window.
 ///
 /// # Errors
 /// When `agent` names no agent, it exits or could not take its prompt, the
@@ -157,7 +158,7 @@ pub fn wait(script: &Script, agent: &str, until: Until, timeout: Duration) -> io
 		)
 	};
 	let remaining = || timeout.saturating_sub(start.elapsed());
-	let get = |line: &str| {
+	let reply = |line: &str| {
 		let budget = remaining();
 		if budget.is_zero() {
 			return Err(timed_out());
@@ -168,8 +169,9 @@ pub fn wait(script: &Script, agent: &str, until: Until, timeout: Duration) -> io
 		{
 			return Err(timed_out());
 		}
-		wait_reply(reply?)
+		reply
 	};
+	let get = |line: &str| wait_reply(reply(line)?);
 	let line = format!("agents get {}", fmt::from_fn(|f| quoted(f, agent)));
 	let (pane, mut row, mut facts) = get(&line)?;
 	let baseline = facts.baseline();
@@ -177,6 +179,9 @@ pub fn wait(script: &Script, agent: &str, until: Until, timeout: Duration) -> io
 	// The question was open when last looked: the row asked for after that
 	// shows it, not the one before it.
 	let mut open = false;
+	// Every question to the window has a number of its own, so that none
+	// gets the answer to an earlier one, of another `tern` either.
+	let mut asks = u64::from(process::id()) << 32;
 	loop {
 		if remaining().is_zero() {
 			return Err(timed_out());
@@ -194,11 +199,10 @@ pub fn wait(script: &Script, agent: &str, until: Until, timeout: Duration) -> io
 				if open {
 					return Ok(keyed(script, row));
 				}
-				let settled = script.settled(pane.cast_unsigned(), remaining());
-				if remaining().is_zero() {
-					return Err(timed_out());
-				}
-				open = !settled?;
+				asks += 1;
+				let line = format!("agents settled {} {asks}", pane.cast_unsigned());
+				// Null while its host is out of reach: asked again.
+				open = reply(&line)?["settled"] == false;
 			},
 			Some("exited") => {
 				return Err(io::Error::other(tr!("daemon.cli.agents_wait_exited")));

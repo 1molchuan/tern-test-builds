@@ -401,6 +401,9 @@ pub struct Tern {
 	pub regions:              Regions,
 	#[cfg(native)]
 	pub(crate) subscriptions: crate::plugins::cx::cap::Subscriptions,
+	/// What `agents settled` asked the hosts of agents.
+	#[cfg(native)]
+	settled:                  sessworld::Settled,
 	/// Native capabilities feature providers register (`procs`, `board`…),
 	/// reached by plugins only through their declared names.
 	pub(crate) capabilities:  tern_plugins::replica::cap::Caps,
@@ -850,6 +853,8 @@ impl Tern {
 			regions: Regions::default(),
 			#[cfg(native)]
 			subscriptions: Default::default(),
+			#[cfg(native)]
+			settled: Default::default(),
 			capabilities: Default::default(),
 			#[cfg(native)]
 			cap_backend: Default::default(),

@@ -1726,20 +1726,6 @@ impl Script {
 			.map(drop)
 	}
 
-	/// Whether the daemon knows that no question block `pane` asked waits
-	/// for an answer ([`PaneInfo::settled`](wire::PaneInfo::settled)):
-	/// `false` for a block of another host, whose daemon would know.
-	///
-	/// # Errors
-	/// When the daemon does not answer within `timeout`.
-	pub(super) fn settled(&self, pane: u64, timeout: Duration) -> io::Result<bool> {
-		let inspect = self.client.inspect_within(timeout)?;
-		Ok(inspect
-			.panes
-			.iter()
-			.any(|info| info.pane == pane && info.settled))
-	}
-
 	/// Follows `events` as they happen.
 	pub fn events(&self, events: Events) -> EventFeed {
 		self.client.subscribe(events)

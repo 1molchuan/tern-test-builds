@@ -2164,7 +2164,7 @@ impl Client {
 	}
 
 	/// Asks for the current state with the deadline of the calling operation.
-	pub(super) fn inspect_within(&self, timeout: Duration) -> io::Result<Inspect> {
+	fn inspect_within(&self, timeout: Duration) -> io::Result<Inspect> {
 		match self.ask(|id| Request::Inspect { id }, Some(timeout))? {
 			Reply::Inspect { inspect, .. } => Ok(inspect),
 			_ => Err(unexpected()),

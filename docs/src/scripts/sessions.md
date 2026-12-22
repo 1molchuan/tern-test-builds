@@ -110,6 +110,7 @@ command nor the new-block kind is exposed directly in `tern ctl state`.
 | --- | --- |
 | `agents list` | Answers the window's agents as `agents`: the rows `cx.agents:list()` gives a plugin, whatever their session. |
 | `agents get <agent>` | Answers one agent's row as `agent`, along with `wait` facts about its queued prompt and last reply. |
+| `agents settled <pane> <ask>` | Answers as `settled` whether no question in the block waits for an answer: `false` while one does, `null` when its host is out of reach. `ask` is a number you use once. |
 | `agents transcript <agent> [<last>]` | Answers the last messages of the agent's conversation as `messages`: 50 unless a count is given, at most 1000. |
 
 An agent is named by its block id as `tern ls` shows it, `@focused`, a title
@@ -149,7 +150,7 @@ just answered does not, even while the agent still shows it: after `tern send`
 answers a question, the next wait returns for the agent's next question or once
 it is idle. A key, paste, click or button press in the block is an answer; if
 the same question is still open 10 seconds after the last one, it counts again.
-In a block on another host, any question shown counts, answered or not.
+On a host with an older Tern, any question shown counts, answered or not.
 
 If Tern reports an old daemon, run **Restart session daemon** from the command
 palette.
