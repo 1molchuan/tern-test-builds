@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Terminal backgrounds**: set an image, GIF, muted video or slideshow for shells and agent chats (Settings › Appearance › Background)
+
 ## 1.0.2
 
 ### Breaking Changes
