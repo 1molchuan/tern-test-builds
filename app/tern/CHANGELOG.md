@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 1.0.2
+
 ### Breaking Changes
 
 - `tern ls` lists parked blocks under their session (`parked` in `--json`) instead of in no tab (`detached`)
