@@ -141,7 +141,7 @@ func TestParserClipboardPackets(t *testing.T) {
 		{"ST utf8", "\x1b]5522;界😀\x1b\\", "界😀"},
 		{"empty BEL", "\x1b]5522;\x07", ""},
 		{"empty ST", "\x1b]5522;\x1b\\", ""},
-		{"binary bytes", "\x1b]5522;\x00\xff;\x01\x07", "\x00\xff;\x01"},
+		{"high bytes", "\x1b]5522;\xff;\x80\x07", "\xff;\x80"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -217,6 +217,27 @@ func TestParserClipboardFlushBoundaries(t *testing.T) {
 	}
 }
 
+func TestParserKeyBreaksOffUnterminatedClipboardPacket(t *testing.T) {
+	const packet = "\x1b]5522;type=read;Zm9v"
+	for _, key := range []string{"\x03", "\r", "\x7f", "\x1b[99;5u", "\x1bx"} {
+		stream := packet + key + "q\x1b]5522;ok\x07"
+		for split := len(oscClipboard); split <= len(stream); split++ {
+			var p Parser
+			items := p.Feed([]byte(stream[:split]))
+			if split <= len(packet)+1 {
+				if got := p.Flush(); len(got) != 0 {
+					t.Fatalf("%q split %d: Flush released %+v", key, split, got)
+				}
+			}
+			items = append(items, p.Feed([]byte(stream[split:]))...)
+			keys, clips := clipboardSummary(t, items)
+			if string(keys) != key+"q" || len(clips) != 1 || string(clips[0]) != "ok" {
+				t.Fatalf("%q split %d: keys %q, clips %q", key, split, keys, clips)
+			}
+		}
+	}
+}
+
 func TestParserClipboardInPasteAndOSC52(t *testing.T) {
 	for _, input := range []string{
 		"\x1b[200~\x1b]5522;raw\x07\x1b[201~",
@@ -275,6 +296,18 @@ func TestParserDropsOversizedClipboardPacket(t *testing.T) {
 		}
 		items = append(items, p.Feed(tail)...)
 		check("streamed past limit", items)
+	})
+
+	t.Run("broken off past limit", func(t *testing.T) {
+		var p Parser
+		items := p.Feed([]byte("\x1b]5522;"))
+		items = append(items, p.Feed(payload)...)
+		items = append(items, p.Feed([]byte("\x1b"))...)
+		items = append(items, p.Flush()...)
+		items = append(items, p.Feed([]byte("[99;5u"))...)
+		if keys, clips := clipboardSummary(t, items); string(keys) != "\x1b[99;5u" || len(clips) != 0 {
+			t.Fatalf("got %d key bytes, %d clips", len(keys), len(clips))
+		}
 	})
 
 	t.Run("complete packet in one feed", func(t *testing.T) {

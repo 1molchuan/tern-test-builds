@@ -34,6 +34,9 @@ const (
 	DefaultTimeout = time.Second
 	// FlushDelay is the pause in input after which undecided bytes are keys.
 	FlushDelay = 30 * time.Millisecond
+	// packetDelay is the pause in input after which an unterminated
+	// clipboard packet is dropped.
+	packetDelay = 2 * time.Second
 	// DrainDelay is how long Close keeps reading input so late replies
 	// never reach the shell.
 	DrainDelay = 50 * time.Millisecond
@@ -401,8 +404,17 @@ func (s *Session) process(chunks <-chan readResult) {
 	flush := time.NewTimer(time.Hour)
 	flush.Stop()
 	defer flush.Stop()
+	releaseKeys := func() {
+		for _, k := range keys.Flush() {
+			s.push(k)
+		}
+	}
 	handle := func(items []Item, flushKeys bool) {
 		for _, it := range items {
+			// A message after a held ESC proves the ESC starts no sequence.
+			if it.Keys == nil {
+				releaseKeys()
+			}
 			switch {
 			case it.Keys != nil:
 				for _, k := range keys.Feed(it.Keys) {
@@ -425,18 +437,15 @@ func (s *Session) process(chunks <-chan readResult) {
 				handshakeDone = true
 				s.handshake <- nil
 			case it.Clipboard != nil:
-				for _, k := range keys.Flush() {
-					s.push(k)
-				}
 				s.push(Clipboard(it.Clipboard))
 			}
 		}
 		if flushKeys {
-			for _, k := range keys.Flush() {
-				s.push(k)
-			}
+			releaseKeys()
 		}
 	}
+	// flushed: the timer now waits out an unterminated clipboard packet.
+	flushed := false
 	for {
 		select {
 		case <-s.done:
@@ -448,9 +457,18 @@ func (s *Session) process(chunks <-chan readResult) {
 				s.failInput(result.err)
 				return
 			}
+			flushed = false
 			flush.Reset(FlushDelay)
 		case <-flush.C:
+			if flushed {
+				handle(parser.abandon(), true)
+				continue
+			}
 			handle(parser.Flush(), true)
+			if parser.inPacket() {
+				flushed = true
+				flush.Reset(packetDelay - FlushDelay)
+			}
 		}
 	}
 }

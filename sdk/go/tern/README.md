@@ -285,6 +285,8 @@ err = s.Run(ctx, func(in tern.Input) error {
   session may own the process tty. Setup failures and write failures still
   reset modes and restore the tty.
 - Input flushes after 30 ms of inactivity independently of `Next` deadlines.
+  A clipboard packet that never ends is dropped at the next control byte
+  (Ctrl+C, the ESC of a key), which is read as a key, or after 2 s without input.
   Incomplete key sequences are dropped; pastes wait for their closing marker.
 
 ## Helpers

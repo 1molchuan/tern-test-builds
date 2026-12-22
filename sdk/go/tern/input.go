@@ -34,12 +34,17 @@ const (
 	statePaste
 	// stateClipboard: inside an OSC 5522 packet, waiting for its terminator.
 	stateClipboard
+	// stateDropClipboard: inside an oversized OSC 5522 packet, discarding to
+	// its end.
+	stateDropClipboard
 )
 
 // Parser splits TSP replies and events, DA1 answers and OSC 5522 clipboard
 // packets out of a pty's input and passes every other byte through as keys.
 // Feed it bytes as they arrive; call Flush after a pause to release undecided
-// prefixes. It is not safe for concurrent use.
+// prefixes. A clipboard packet holds no control bytes, so one before BEL or ST
+// (Ctrl+C, the ESC of a key) breaks it off: the packet is dropped and that
+// byte starts what follows. It is not safe for concurrent use.
 type Parser struct {
 	buf   []byte
 	state parserState
@@ -71,6 +76,32 @@ func (p *Parser) Feed(data []byte) []Item {
 func (p *Parser) Flush() []Item {
 	p.run(true)
 	return p.take()
+}
+
+// inPacket reports whether a clipboard packet waits for its terminator.
+func (p *Parser) inPacket() bool {
+	return p.state == stateClipboard || p.state == stateDropClipboard
+}
+
+// abandon drops a clipboard packet whose end never came, then flushes: an ESC
+// it ended with is a key.
+func (p *Parser) abandon() []Item {
+	if p.inPacket() {
+		p.dropHeld()
+		p.state = stateGround
+	}
+	return p.Flush()
+}
+
+// dropHeld discards the message in buf but a trailing ESC, which may start
+// an ST.
+func (p *Parser) dropHeld() {
+	keep := 0
+	if bytes.HasSuffix(p.buf, []byte{0x1b}) {
+		keep = 1
+	}
+	p.buf = append(p.buf[:0], p.buf[len(p.buf)-keep:]...)
+	p.open, p.scanned = 0, 0
 }
 
 // take returns and clears the completed items.
@@ -108,7 +139,7 @@ func (p *Parser) run(flush bool) {
 			if !p.paste() {
 				return
 			}
-		case stateTSP, stateDrop, stateClipboard:
+		case stateTSP, stateDrop, stateClipboard, stateDropClipboard:
 			if !p.message() {
 				return
 			}
@@ -147,8 +178,10 @@ func partialSuffix(b, marker []byte) int {
 }
 
 // message looks for the end of the TSP or clipboard message at the start of
-// buf; false when it needs more input.
+// buf, or the control byte that breaks a clipboard packet off (term 0); false
+// when it needs more input.
 func (p *Parser) message() bool {
+	packet := p.inPacket()
 	end, term := -1, 0
 	for i := max(p.scanned, p.open); i < len(p.buf); i++ {
 		if p.buf[i] == 0x07 {
@@ -159,23 +192,27 @@ func (p *Parser) message() bool {
 			end, term = i, 2
 			break
 		}
+		if packet && (p.buf[i] < 0x20 || p.buf[i] == 0x7f) && (p.buf[i] != 0x1b || i+1 < len(p.buf)) {
+			end = i
+			break
+		}
 	}
 	if end < 0 {
 		p.scanned = max(len(p.buf)-1, p.open)
-		if (p.state == stateTSP || p.state == stateClipboard) && len(p.buf) > MaxInputMessage {
-			p.state = stateDrop
-		}
-		if p.state == stateDrop {
-			keep := 0
-			if p.buf[len(p.buf)-1] == 0x1b {
-				keep = 1
+		if len(p.buf) > MaxInputMessage {
+			switch p.state {
+			case stateTSP:
+				p.state = stateDrop
+			case stateClipboard:
+				p.state = stateDropClipboard
 			}
-			p.buf = append(p.buf[:0], p.buf[len(p.buf)-keep:]...)
-			p.open, p.scanned = 0, 0
+		}
+		if p.state == stateDrop || p.state == stateDropClipboard {
+			p.dropHeld()
 		}
 		return false
 	}
-	if (p.state == stateTSP || p.state == stateClipboard) && end+term <= MaxInputMessage {
+	if (p.state == stateTSP || p.state == stateClipboard) && term > 0 && end+term <= MaxInputMessage {
 		if p.state == stateClipboard {
 			p.items = append(p.items, Item{Clipboard: append([]byte{}, p.buf[p.open:end]...)})
 		} else {

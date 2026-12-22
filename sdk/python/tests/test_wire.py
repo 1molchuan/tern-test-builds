@@ -191,42 +191,30 @@ def test_oversized_clipboard_packet_is_dropped_and_stream_recovers(monkeypatch: 
     assert items == [b"ok", Clipboard(b"type=read;Zm9v")]
 
 
-def test_clipboard_packet_keeps_stray_escape_bytes() -> None:
-    body = b"type=read:status=DATA:pw=AAAA;a\x1bb"
-    expected = [b"k", Clipboard(body), b"z"]
-    for packet in (b"\x1b]5522;" + body + b"\x07", b"\x1b]5522;" + body + b"\x1b\\"):
-        for cut in range(len(packet) + 1):
-            parser = InputParser()
-            items = parser.feed(b"k" + packet[:cut]) + parser.feed(packet[cut:] + b"z")
-            assert items == expected
-
-    parser = InputParser()
-    drip: list[object] = []
-    for byte in b"\x1b]5522;\x1b\x07":
-        drip += parser.feed(bytes([byte]))
-    assert drip == [Clipboard(b"\x1b")]
-
-
-def test_oversized_unterminated_clipboard_with_stray_escape_drops_without_leaking_tail(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("size", [4, 100])
+@pytest.mark.parametrize("key", [b"\x03", b"\r", b"\x7f", b"\x1b[99;5u", b"\x1bx"])
+def test_a_key_breaks_off_an_unterminated_clipboard_packet(
+    key: bytes, size: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import tern_sdk.input as input_mod
 
     monkeypatch.setattr(input_mod, "MAX_MESSAGE", 64)
-    packet = b"\x1b]5522;" + b"x" * 40 + b"z" * 200 + b"\x1bY" + b"w" * 200 + b"\x07"
-    for chunk_size in (1, 7, 64, 100):
+    packet = b"\x1b]5522;" + b"x" * size
+    stream = packet + key + b"q\x1b]5522;ok\x07"
+    for cut in range(7, len(stream) + 1):
         parser = InputParser()
-        got: list[object] = []
-        for pos in range(0, len(packet), chunk_size):
-            got += parser.feed(packet[pos : pos + chunk_size])
-        got += parser.feed(b"ok\x1b]5522;Zm9v\x07")
-        assert got == [b"ok", Clipboard(b"Zm9v")]
+        items = parser.feed(stream[:cut])
+        if cut <= len(packet) + 1:
+            assert parser.flush() == []
+        items += parser.feed(stream[cut:])
+        assert b"".join(i for i in items if isinstance(i, bytes)) == key + b"q"
+        assert [i for i in items if not isinstance(i, bytes)] == [Clipboard(b"ok")]
 
 
 def test_complete_oversized_clipboard_packet_in_one_feed_matches_tsp_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
     import tern_sdk.input as input_mod
 
     monkeypatch.setattr(input_mod, "MAX_MESSAGE", 64)
-    body = b"x" * 200 + b"\x1bY"
+    body = b"x" * 200
     parser = InputParser()
     assert parser.feed(b"\x1b]5522;" + body + b"\x1b\\ok") == [Clipboard(body), b"ok"]

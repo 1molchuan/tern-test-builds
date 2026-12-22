@@ -1,5 +1,8 @@
 """Streaming input parser: splits TSP replies, events, OSC 5522 clipboard packets
-and DA1 answers out of the pty's input and passes every other byte through as keys."""
+and DA1 answers out of the pty's input and passes every other byte through as keys.
+
+A clipboard packet holds no control bytes, so one before BEL or ST (Ctrl+C, the
+ESC of a key) breaks it off: the packet is dropped and that byte starts what follows."""
 
 from __future__ import annotations
 
@@ -13,7 +16,7 @@ from .wire import Event, Reply, decode_event, decode_reply, split
 MAX_MESSAGE: Final = 32 << 20
 """A TSP message or clipboard packet growing past this many bytes unterminated is dropped."""
 
-_TERMINATOR: Final = re.compile(rb"\x07|\x1b\\")
+_CONTROL: Final = re.compile(rb"[\x00-\x1f\x7f]")
 _ESC: Final = 0x1B
 _BEL: Final = 0x07
 _APC_PREFIX: Final = b"tsp;"
@@ -45,12 +48,22 @@ InputItem: TypeAlias = bytes | Reply | Event | Da1 | Clipboard
 _HOLD: Final = -1
 
 
-def _term_end(buf: bytearray, start: int) -> tuple[int, int]:
-    """Offset after BEL or ST from `start` (`-1` if unterminated) and resume offset."""
-    found = _TERMINATOR.search(buf, start)
-    if found is not None:
-        return found.end(), found.end()
-    return -1, max(len(buf) - 1, start)
+def _packet_end(buf: bytearray, start: int) -> tuple[str, int]:
+    """How a clipboard packet goes on from `start`: `clipboard` and the offset after
+    its BEL or ST, `drop` and the control byte that breaks it off, or `hold` and
+    where to resume (a trailing ESC is undecided)."""
+    found = _CONTROL.search(buf, start)
+    if found is None:
+        return "hold", len(buf)
+    at = found.start()
+    if buf[at] == _BEL:
+        return "clipboard", at + 1
+    if buf[at] == _ESC:
+        if at + 1 == len(buf):
+            return "hold", at
+        if buf[at + 1] == 0x5C:
+            return "clipboard", at + 2
+    return "drop", at
 
 
 class InputParser:
@@ -80,6 +93,15 @@ class InputParser:
     def flush(self) -> list[InputItem]:
         """Releases undecided prefixes as keys (not a TSP message or clipboard packet in progress)."""
         return self._run(final=True)
+
+    def _abandon(self) -> list[InputItem]:
+        """Drops a clipboard packet whose end never came, then flushes: an ESC it ended with is a key."""
+        if self._discard == "clipboard":
+            self._discard = None
+        elif self._buf.startswith(b"\x1b]" + _OSC_CLIPBOARD_PREFIX):
+            del self._buf[: len(self._buf) - self._buf.endswith(b"\x1b")]
+            self._resume = 0
+        return self.flush()
 
     def _run(self, *, final: bool) -> list[InputItem]:
         buf = self._buf
@@ -143,11 +165,10 @@ class InputParser:
     def _skip_from(self, buf: bytearray, start: int, final: bool) -> int:
         """Skips an oversized message up to its terminator."""
         if self._discard == "clipboard":
-            end, resume = _term_end(buf, start)
-            if end >= 0:
+            kind, end = _packet_end(buf, start)
+            if kind != "hold":
                 self._discard = None
-                return end
-            return resume
+            return end
         n = len(buf)
         i = start
         while i < n:
@@ -193,13 +214,13 @@ class InputParser:
                 j = max(j, self._resume)
             self._resume = 0
             if kind == "clipboard":
-                end, resume = _term_end(buf, j)
-                if end >= 0:
+                kind, end = _packet_end(buf, j)
+                if kind != "hold":
                     return kind, end
                 if n - i > MAX_MESSAGE:
                     return "discard_clipboard", j
                 if i == 0:
-                    self._resume = resume
+                    self._resume = end
                 return "hold", i
             bel, esc = buf.find(b"\x07", j), buf.find(b"\x1b", j)
             if bel >= 0 and (esc < 0 or bel < esc):

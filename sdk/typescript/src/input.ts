@@ -2,6 +2,10 @@
  * The input layer's stream parser: splits TSP replies, events, DA1 answers
  * and OSC 5522 clipboard packets out of the pty's input and passes every
  * other byte through as key bytes.
+ *
+ * A clipboard packet holds no control bytes, so one before BEL or ST (Ctrl+C,
+ * the ESC of a key) breaks it off: the packet is dropped and that byte starts
+ * what follows.
  */
 import {
    concatBytes,
@@ -18,6 +22,7 @@ export type InputItem =
    | { readonly type: 'keys'; readonly bytes: Uint8Array }
    | { readonly type: 'reply'; readonly reply: Reply }
    | { readonly type: 'event'; readonly event: TspEvent }
+   /** An OSC 5522 clipboard packet: the bytes after `5522;` and before the terminator. */
    | { readonly type: 'clipboard'; readonly bytes: Uint8Array }
    | { readonly type: 'da1' };
 
@@ -32,14 +37,13 @@ const OSC_CLIPBOARD = [0x35, 0x35, 0x32, 0x32, 0x3b];
 const PASTE_START = [ESC, 0x5b, 0x32, 0x30, 0x30, 0x7e];
 const PASTE_END = [ESC, 0x5b, 0x32, 0x30, 0x31, 0x7e];
 const EMPTY = new Uint8Array();
-const ESC_BYTE = Uint8Array.of(ESC);
 const decoder = new TextDecoder();
 
 /** A TSP or OSC 5522 message being collected up to its terminator. */
 interface Collecting {
    parts: Uint8Array[];
    size: number;
-   /** The last byte seen was an ESC that may start ST. */
+   /** The last byte seen of a TSP message was an ESC that may start ST. */
    esc: boolean;
    /** An OSC 5522 clipboard packet rather than a TSP message. */
    clipboard: boolean;
@@ -165,7 +169,9 @@ export class InputParser {
       };
       while (i < bytes.length) {
          if (this.#message) {
-            const end = this.#collect(bytes, i, out);
+            const end = this.#message.clipboard
+               ? this.#collectPacket(bytes, i, out)
+               : this.#collect(bytes, i, out);
             i = end;
             keys = end;
             continue;
@@ -223,13 +229,51 @@ export class InputParser {
 
    /** Releases held undecided bytes as keys; a message already recognized stays. */
    flush(): InputItem[] {
-      if (this.#paste || this.#held.length === 0) return [];
+      if (this.#paste || this.#message || this.#held.length === 0) return [];
       const bytes = this.#held;
       this.#held = EMPTY;
       return [{ type: 'keys', bytes }];
    }
 
-   /** Collects message bytes from `i`; returns where scanning resumes. */
+   /**
+    * Drops a clipboard packet whose end never came, then flushes: an ESC it
+    * ended with is a key.
+    * @internal
+    */
+   abandon(): InputItem[] {
+      if (this.#message?.clipboard) this.#message = null;
+      return this.flush();
+   }
+
+   /**
+    * Collects clipboard packet bytes from `i` up to BEL, ST or the control
+    * byte that breaks it off; returns where scanning resumes. A trailing ESC
+    * is held until the next byte decides it.
+    */
+   #collectPacket(bytes: Uint8Array, i: number, out: InputItem[]): number {
+      let j = i;
+      while (j < bytes.length && (bytes[j] ?? 0) >= 0x20 && bytes[j] !== 0x7f) j++;
+      this.#append(bytes.subarray(i, j));
+      if (j === bytes.length) return j;
+      if (bytes[j] === BEL) {
+         this.#finish(out);
+         return j + 1;
+      }
+      if (bytes[j] === ESC) {
+         if (j + 1 === bytes.length) {
+            this.#held = bytes.slice(j);
+            return j + 1;
+         }
+         if (bytes[j + 1] === 0x5c) {
+            this.#finish(out);
+            return j + 2;
+         }
+      }
+      this.#message = null;
+      return j;
+   }
+
+   /** Collects TSP message bytes from `i`; returns where scanning resumes. */
    #collect(bytes: Uint8Array, i: number, out: InputItem[]): number {
       const msg = this.#message;
       if (!msg) return i;
@@ -239,20 +283,14 @@ export class InputParser {
             this.#finish(out);
             return i + 1;
          }
-         if (!msg.clipboard) {
-            this.#message = null;
-            return i;
-         }
-         // A lone ESC inside an OSC 5522 body stays in the packet until BEL or ST
-         // (only `ESC \` terminates), matching the Rust, Python and Go SDKs.
-         this.#append(ESC_BYTE);
+         this.#message = null;
+         return i;
       }
       let start = i;
       for (let j = i; j < bytes.length; j++) {
          const b = bytes[j];
          if (b !== BEL && b !== ESC) continue;
          if (b === ESC && bytes[j + 1] !== undefined && bytes[j + 1] !== 0x5c) {
-            if (msg.clipboard) continue;
             this.#append(bytes.subarray(start, j));
             this.#message = null;
             return j;

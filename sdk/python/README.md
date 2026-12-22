@@ -263,7 +263,9 @@ arrives as `item="3"`.
   Even `poll(0)` reads available input, including acks. Iterating buffered
   keys also dispatches available input, so acks promptly flush pending frames
   rather than waiting for the key queue to empty. Held prefixes flush
-  only after 30 ms without input, not when a shorter poll expires. Key
+  only after 30 ms without input, not when a shorter poll expires. A clipboard
+  packet that never ends is dropped at the next control byte (Ctrl+C, the ESC
+  of a key), which is read as a key, or after 2 s without input. Key
   decoder flush drops incomplete sequences except a lone Escape; neither
   parser flushes a paste in progress.
 - `session.blob(data, mime)` sends a blob once and returns its id;

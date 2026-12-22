@@ -227,8 +227,8 @@ rendered (a list's `select`/`activate` go to the list). Handlers run before
 anything is yielded; a handled event is consumed, everything else reaches
 `for await (const input of session)` as `{ type: 'event', event }`, keys as
 `{ type: 'key', key }`, and OSC 5522 clipboard packets as
-`{ type: 'clipboard', bytes }` (`bytes` is the raw body after `5522;` and
-before BEL or ST; a packet inside a bracketed paste stays part of the paste
+`{ type: 'clipboard', bytes }` (the bytes after `5522;` and before the
+terminator; a packet inside a bracketed paste stays part of the paste
 `key` input). A handler that throws rejects the next read.
 
 Named click/double-click actions such as `sort=name` match both the event's
@@ -237,7 +237,9 @@ actions after their node handlers run; `ask` uses this so a handled submit
 still answers the question.
 
 Input is asynchronous (no caller poll timeout). Undecided prefixes flush
-after 30 ms without input. Incomplete key sequences are dropped, but a
+after 30 ms without input. A clipboard packet that never ends is dropped at
+the next control byte (Ctrl+C, the ESC of a key), which is read as a key, or
+after 2 s without input. Incomplete key sequences are dropped, but a
 bracketed paste waits for its terminator across idle flushes. Printable
 Unicode is preserved; unmapped kitty functional codes are dropped.
 
