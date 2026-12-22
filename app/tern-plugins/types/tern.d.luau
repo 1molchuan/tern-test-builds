@@ -851,7 +851,8 @@ export type BlockDef<S> = {
 	init: (cx: BlockCx, args: { string }, saved: any) -> S,
 	--- The view of `state`; Tern diffs it against the last one and sends the changes.
 	view: ((state: S, cx: BlockCx) -> BlockView)?,
-	--- Service model consumed by the restricted pane UI (required instead of `view` with manifest `ui`).
+	--- Service model consumed by the restricted pane UI (required instead of `view` when the block's manifest `ui`,
+	--- or else `[ui.main]`, gives it a UI entry).
 	model: ((state: S, cx: BlockCx) -> any)?,
 	--- Stop pane-owned work before close, exit or package reload.
 	unmount: ((state: S, cx: BlockCx) -> ())?,

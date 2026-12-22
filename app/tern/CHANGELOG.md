@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### Plugins
+
+- A package with `[ui.<name>]` entries can also draw blocks with `view`: those that name no `ui`, when it has no `[ui.main]`
+
 ## 1.0.2
 
 ### Breaking Changes

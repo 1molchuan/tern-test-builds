@@ -1228,12 +1228,15 @@ impl Runtime {
 
 	/// Starts every running block (of plugin `only`, when given) on its
 	/// plugin's new worker; ends those whose plugin or block type is gone.
+	/// Drops what a block showed as the other kind: its UI image once `view`
+	/// draws it, its surface once a UI entry does.
 	fn restart_blocks(&self, only: Option<&str>) {
 		let router = &self.shared.router;
 		let mut gone = Vec::new();
+		let mut outs = Vec::new();
 		{
-			let blocks = router.0.blocks.lock();
-			for (&pane, record) in blocks.iter() {
+			let mut blocks = router.0.blocks.lock();
+			for (&pane, record) in blocks.iter_mut() {
 				if only.is_some_and(|id| record.plugin != id) {
 					continue;
 				}
@@ -1246,14 +1249,22 @@ impl Runtime {
 					cols: record.cols,
 					rows: record.rows,
 				};
-				if self.catalog.block(&record.launch.kind).is_none()
-					|| !router.send(&record.plugin, start)
-				{
+				let Some((entry, ty)) = self.catalog.block(&record.launch.kind) else {
+					gone.push((pane, record.launch.kind.clone()));
+					continue;
+				};
+				if entry.block_ui(ty).is_none() {
+					record.checkpoint = None;
+				} else if record.checkpoint.is_none() {
+					let mut bytes = Vec::new();
+					crate::block::close(&mut bytes, None, false);
+					outs.push(Out::PaneBytes { pane, bytes });
+				}
+				if !router.send(&record.plugin, start) {
 					gone.push((pane, record.launch.kind.clone()));
 				}
 			}
 		}
-		let mut outs = Vec::new();
 		for (pane, kind) in gone {
 			let mut bytes = Vec::new();
 			let error = tr!("host.no_block", kind = kind.as_str());
