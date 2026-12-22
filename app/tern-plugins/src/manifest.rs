@@ -164,7 +164,8 @@ pub struct BlockDecl {
 	/// Whether the block has its tab to itself.
 	#[serde(default)]
 	pub fullscreen: bool,
-	/// The `[ui.<name>]` its panes mount (`main` when absent).
+	/// The `[ui.<name>]` its panes mount; when absent, `main` if the package
+	/// has one, else its host entry draws it with `view`.
 	#[serde(default)]
 	pub ui:         Option<String>,
 }
@@ -516,11 +517,11 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
 	if m.host.is_none() && m.ui.is_empty() && !m.blocks.is_empty() {
 		return Err(tr!("manifest.blocks_need_entry").into_owned());
 	}
-	// A UI package's blocks publish models, so each names an entry to draw.
 	if !m.ui.is_empty() {
 		for block in &m.blocks {
 			let name = block.ui.as_deref().unwrap_or(crate::catalog::MAIN_UI);
-			if !m.ui.contains_key(name) {
+			// Without an entry of its own, a block is its host entry's to draw.
+			if !m.ui.contains_key(name) && (block.ui.is_some() || m.host.is_none()) {
 				return Err(format!("block {:?} names no UI entry {name:?}", block.id));
 			}
 		}
@@ -1103,10 +1104,14 @@ description = "Une grappe"
 			&format!("{base}[ui.side]\nentry = \"u.luau\"\nslot = \"sidebar.panel\"\n"),
 			"not a pane's",
 		);
+		let side = "[ui.side]\nentry = \"u.luau\"\n[[blocks]]\nid = \"b\"\ntitle = \"B\"\n";
+		rejects(&format!("{base}{side}ui = \"x\"\n"), "block \"b\" names no UI entry \"x\"");
 		rejects(
-			&format!("{base}[ui.side]\nentry = \"u.luau\"\n[[blocks]]\nid = \"b\"\ntitle = \"B\"\n"),
-			"names no UI entry \"main\"",
+			&format!("{}{side}", base.replace("host = \"h.luau\"\n", "")),
+			"block \"b\" names no UI entry \"main\"",
 		);
+		let beside = parse(&format!("{base}{side}")).expect("the host entry draws the block");
+		assert_eq!(beside.blocks[0].ui, None);
 		rejects(
 			&format!("{base}[[blocks]]\nid = \"b\"\ntitle = \"B\"\nui = \"side\"\n"),
 			"the package has none",
