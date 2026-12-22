@@ -176,6 +176,14 @@
 		transform: translateY(4px);
 	}
 }
+@keyframes mdThinking {
+	from {
+		object-position: 0 0;
+	}
+	to {
+		object-position: 100% 0;
+	}
+}
 @keyframes mdImgWait {
 	50% {
 		opacity: 0.55;
@@ -344,11 +352,10 @@
 			}
 		}
 	}
-	/* `[INFERENCE]`: a severity pill (its dot and word) on a tint of its tone; `.noted`
-	   (`[INFERENCE: note]`) runs on with the note and wraps with the prose around it */
+	/* `[INFERENCE]`: a thinking face and the label on a tint of the tag's tone, then the note of
+	   `[INFERENCE: note]`, which wraps with the prose around it */
 	.md-pill {
-		gap: 5px;
-		padding: 0 7px;
+		padding: 2px 7px;
 		/* controls-lint: allow severity data pill, not a control */
 		border-radius: 999px;
 		font-size: 0.86em;
@@ -356,23 +363,20 @@
 			color: var(--warn-ink);
 			background: var(--warn-tint);
 		}
-		&.warning i {
-			background: var(--warn);
-		}
-		/* as tall as a bare one */
-		&.noted {
-			padding: 2px 7px;
-		}
-		&.noted i {
-			display: inline-block;
-			width: 7px;
-			height: 7px;
-			margin-right: 5px;
-			border-radius: 50%;
-			vertical-align: middle;
-		}
 		b {
 			font-weight: 600;
+			white-space: nowrap;
+		}
+		/* the face, turning: `object-position` picks one of the frames `thinking.rs` draws side by side */
+		i {
+			display: inline-block;
+			width: 14px;
+			height: 14px;
+			margin-right: 5px;
+			vertical-align: middle;
+			object-fit: cover;
+			object-position: 0 0;
+			animation: mdThinking 1s steps(15, jump-none) infinite;
 		}
 	}
 	/* tab groups (`:::tabs`): kit's underlined tab strip over the chosen panel */

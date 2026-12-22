@@ -94,9 +94,9 @@
 //!   `div.md-columns > div.md-column`, side by side until the column is too
 //!   narrow. What the reader chose in a [`MarkdownView`]'s tab groups and folds
 //!   survives its renders (a streamed source re-rendering). `[INFERENCE]` is a
-//!   `span.sev.md-pill.warning` pill and `[INFERENCE: note]` a
-//!   `span.md-pill.noted.warning` that wraps, the note after the label; each
-//!   has its label in a `b`, in prose or as a whole code span.
+//!   `span.md-pill.warning` pill, its face (`i`) and label in a `b`, and
+//!   `[INFERENCE: note]` one that goes on with the note and wraps; each in
+//!   prose or as a whole code span.
 //! - Other raw HTML stays literal source text, its markup colored by the
 //!   `.tk-*` classes ([`stencil_markdown::html_tokens`]): blocks are
 //!   `div.md-html`, inline tags and comments `span.md-ihtml`.
@@ -158,6 +158,7 @@ mod drawing;
 mod embed;
 mod estimate;
 mod figure;
+mod thinking;
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_diagram_view::attach_fence;
@@ -4116,13 +4117,14 @@ impl<'b> Builder<'b> {
 		}
 	}
 
-	/// A pill of `kind` for the tag `pill`: a severity pill's dot and the
-	/// label, tinted in its tone. Returns the pill and its label.
-	fn pill(&mut self, parent: NodeId, pill: Pill, kind: &str) -> (NodeId, NodeId) {
-		let span = self.el(parent, Tag::Span, &[kind, "md-pill", pill.tone().class()]);
-		let dot = self.el(span, Tag::I, &[]);
-		self.doc.set_attr(dot, "aria-hidden", "true");
+	/// A pill for the tag `pill`: a thinking face and the label, tinted in its
+	/// tone. Returns the pill and its label.
+	fn pill(&mut self, parent: NodeId, pill: Pill) -> (NodeId, NodeId) {
+		let span = self.el(parent, Tag::Span, &["md-pill", pill.tone().class()]);
 		let label = self.el(span, Tag::B, &[]);
+		let face = self.el(label, Tag::I, &[]);
+		self.doc.set_attr(face, "aria-hidden", "true");
+		thinking::attach(self.doc, face);
 		self.text(label, pill.label());
 		(span, label)
 	}
@@ -4223,7 +4225,7 @@ impl<'b> Builder<'b> {
 					self.origin(&[swatch], src, true);
 				},
 				Inline::Pill { pill, text } => {
-					let (span, _) = self.pill(parent, *pill, "sev");
+					let (span, _) = self.pill(parent, *pill);
 					self.unit(span);
 					let src = self.source_of(text);
 					self.origin(&[span], src, false);
@@ -4237,7 +4239,7 @@ impl<'b> Builder<'b> {
 					}
 				},
 				Inline::Note { pill, tag, content, .. } => {
-					let (span, label) = self.pill(parent, *pill, "noted");
+					let (span, label) = self.pill(parent, *pill);
 					let src = self.source_of(tag);
 					self.origin(&[label], src, false);
 					self.inlines(span, &join_lines(content));
