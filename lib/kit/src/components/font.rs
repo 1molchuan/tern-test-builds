@@ -414,16 +414,20 @@ fn match_text(text: &str, query: &str, needle: &[char]) -> Option<(u8, Match)> {
 /// those holding its letters in order, best first. Matches via the secondary
 /// canonical alias keep empty highlight indices so `label` is never mismarked.
 fn rank(query: &str, rows: &[ListboxRow]) -> Vec<(usize, Match)> {
-	let needle = family_key(query);
+	let key = family_key(query);
 	let built_in_key = family_key(&tr!("font.built_in"));
-	if needle.is_empty()
+	if key.is_empty()
 		|| rows.iter().any(|row| {
-			family_key(&row.label) == needle
-				|| detail_alias(row, &built_in_key).is_some_and(|alias| family_key(alias) == needle)
+			family_key(&row.label) == key
+				|| detail_alias(row, &built_in_key).is_some_and(|alias| family_key(alias) == key)
 		}) {
 		return (0..rows.len()).map(|i| (i, Match::default())).collect();
 	}
-	let needle: Vec<char> = needle.chars().collect();
+	let folded: String = query
+		.chars()
+		.flat_map(stencil_i18n::search_lowercase)
+		.collect();
+	let needle: Vec<char> = family_key(&folded).chars().collect();
 	let mut group = 0;
 	let mut found = Vec::new();
 	for (i, row) in rows.iter().enumerate() {
@@ -451,9 +455,9 @@ fn rank(query: &str, rows: &[ListboxRow]) -> Vec<(usize, Match)> {
 	found.into_iter().map(|(_, _, i, m)| (i, m)).collect()
 }
 
-/// Where `needle` (a [`family_key`]) occurs in `name`, spaces, `-`, `_` and
-/// case ignored: its tier (0 at the start, 1 at a word's, 2 elsewhere) and
-/// the characters of `name` it covers.
+/// Where `needle` (a [`family_key`] folded for search) occurs in `name`,
+/// spaces, `-`, `_` and case ignored: its tier (0 at the start, 1 at a
+/// word's, 2 elsewhere) and the characters of `name` it covers.
 fn contains(name: &str, needle: &[char]) -> Option<(u8, Vec<usize>)> {
 	let chars: Vec<char> = name.chars().collect();
 	let separator = |c: char| c.is_whitespace() || matches!(c, '-' | '_');
@@ -461,7 +465,7 @@ fn contains(name: &str, needle: &[char]) -> Option<(u8, Vec<usize>)> {
 		.iter()
 		.enumerate()
 		.filter(|&(_, &c)| !separator(c))
-		.flat_map(|(i, c)| c.to_lowercase().map(move |l| (l, i)))
+		.flat_map(|(i, &c)| stencil_i18n::search_lowercase(c).map(move |l| (l, i)))
 		.unzip();
 	let start = key.windows(needle.len()).position(|w| w == needle)?;
 	let first = at[start];
@@ -1219,5 +1223,23 @@ mod tests {
 		}];
 		let badge_rows = rows(&badge_only, FontKind::Text, "");
 		assert!(rank(&built_in_label, &badge_rows).is_empty());
+	}
+
+	#[test]
+	fn turkish_font_search_ranks_a_name_s_start_first_in_any_case() {
+		stencil_i18n::with_locale(stencil_i18n::Locale::parse("tr").unwrap(), || {
+			let families = ["Kaışık", "Işık Sans"].map(|name| FamilyInfo {
+				name:         name.to_owned(),
+				display_name: None,
+				mono:         false,
+				symbol:       false,
+				registered:   false,
+			});
+			let rows = rows(&families, FontKind::Text, "");
+			for query in ["ışık", "IŞIK", "işik"] {
+				let hits = rank(query, &rows);
+				assert_eq!(rows[hits[0].0].label, "Işık Sans", "{query}");
+			}
+		});
 	}
 }

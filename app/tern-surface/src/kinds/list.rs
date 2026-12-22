@@ -167,9 +167,9 @@ pub fn reveal_offset(top: f32, h: f32, view_top: f32, view_h: f32, at: RevealAt)
 	}
 }
 
-/// `c` lowercased to one char, keeping char indices aligned.
+/// `c` folded for search to one char, keeping char indices aligned.
 fn lower(c: char) -> char {
-	c.to_lowercase().next().unwrap_or(c)
+	stencil_i18n::search_lowercase(c).next().unwrap_or(c)
 }
 
 /// The char ranges of `label` to mark for `filter`: the first
@@ -1340,6 +1340,13 @@ mod tests {
 			.into_iter()
 			.map(|r| (r.start, r.end))
 			.collect()
+	}
+
+	#[test]
+	fn turkish_marks_take_the_first_occurrence_in_any_case() {
+		stencil_i18n::with_locale(stencil_i18n::Locale::parse("tr").unwrap(), || {
+			assert_eq!(runs("aışık ışık", "IŞIK"), [(1, 5)]);
+		});
 	}
 
 	#[test]

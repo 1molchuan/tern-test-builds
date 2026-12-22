@@ -324,7 +324,7 @@ fn preview_bar(config: &PromptConfig, layout: Layout, dark: prompt::Look) -> Pro
 	prompt::render(&config, &state, &values, dark)
 }
 
-/// Whether `entry` matches the search `query` (lowercase words, each in its
+/// Whether `entry` matches the search `query` (folded words, each in its
 /// name, title, what it shows or its family).
 fn matches(query: &str, name: &str, title: &str, about: &str, family: &str) -> bool {
 	let hay = stencil_i18n::search_key(&format!("{name} {title} {about} {family}"));
@@ -672,8 +672,10 @@ fn row_action(doc: &mut Document, prefs: kit::Prefs, act: &SegRowAction) {
 	}
 }
 
-/// Shows matching catalog entries and the families with any.
+/// Shows the catalog entries matching `query`, as typed, and the families
+/// with any.
 fn filter(doc: &mut Document, catalog: NodeId, query: &str) {
+	let query = stencil_i18n::search_key(query);
 	let groups: Vec<NodeId> = doc
 		.children(catalog)
 		.iter()
@@ -688,7 +690,7 @@ fn filter(doc: &mut Document, catalog: NodeId, query: &str) {
 				continue;
 			};
 			let (title, about, _) = describe(&name);
-			let hit = matches(query, &name, &title, &about, &family);
+			let hit = matches(&query, &name, &title, &about, &family);
 			doc.toggle_class(row, "gone", !hit);
 			any |= hit;
 		}
@@ -1201,13 +1203,12 @@ fn find_key(doc: &mut Document, prefs: kit::Prefs, ev: &mut Event) {
 
 /// The search changed: the catalog shows what matches.
 fn find_input(doc: &mut Document, prefs: kit::Prefs, text: &str) {
-	let query = stencil_i18n::search_key(text.trim());
 	if let Some(catalog) =
 		designer(doc, prefs).and_then(|root| descendant(doc, root, "tn-sd-catlist"))
 	{
-		filter(doc, catalog, &query);
+		filter(doc, catalog, text);
 	}
-	super::with_model(doc, prefs, |m| m.segments.query = query);
+	super::with_model(doc, prefs, |m| text.clone_into(&mut m.segments.query));
 }
 
 /// Focuses catalog row `row` and makes it the catalog's Tab stop.
