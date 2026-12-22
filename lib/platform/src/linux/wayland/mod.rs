@@ -221,6 +221,15 @@ pub struct Ime {
 	pub delete:  Option<(u32, u32)>,
 }
 
+/// The native input last committed while `zwp_text_input_v3` is enabled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeInput {
+	/// Focused input element id (`TextInput::element`).
+	pub element: u64,
+	/// Caret rectangle `[x, y, w, h]` in whole surface pixels.
+	pub rect:    [i32; 4],
+}
+
 /// The seat's devices and the state of their protocols.
 #[derive(Default)]
 pub struct Seat {
@@ -236,6 +245,11 @@ pub struct Seat {
 	pub text:         RefCell<Option<ZwpTextInputV3>>,
 	/// The input method's pending changes.
 	pub ime:          RefCell<Ime>,
+	/// The native input last committed while `text` is enabled (`None`:
+	/// disabled, or a web view owns it). Enabling again on the same field
+	/// makes compositors reactivate the input method, which regrabs the
+	/// keyboard and can drop a key release in flight.
+	pub native_input: Cell<Option<NativeInput>>,
 	/// The web field currently enabled on this text input, if any.
 	#[cfg(feature = "webview")]
 	pub web_input:    Cell<Option<crate::WebViewId>>,

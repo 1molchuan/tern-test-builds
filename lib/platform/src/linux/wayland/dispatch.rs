@@ -643,6 +643,7 @@ impl Dispatch<WlSeat, ()> for State {
 				if let Some(text) = seat.text.borrow_mut().take() {
 					text.destroy();
 					seat.ime.take();
+					seat.native_input.set(None);
 					#[cfg(feature = "webview")]
 					seat.web_input.set(None);
 				}
@@ -650,6 +651,7 @@ impl Dispatch<WlSeat, ()> for State {
 					keyboard.release();
 				}
 				state.shared.seat.keyboard_focus.set(None);
+				state.shared.seat.text_focus.set(None);
 				state.shared.seat.repeat.set(None);
 			}
 		}
@@ -1014,6 +1016,11 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
 		let seat = &state.shared.seat;
 		match event {
 			zwp_text_input_v3::Event::Enter { surface } => {
+				// A new focus starts disabled: its first sync enables.
+				seat.text_focus.set(None);
+				state.wl.seat.native_input.set(None);
+				#[cfg(feature = "webview")]
+				state.wl.seat.web_input.set(None);
 				if let Some(win) = state.window_of(&surface) {
 					seat.text_focus.set(Some(win.id));
 					win.sync_text_input();
@@ -1022,6 +1029,7 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
 			zwp_text_input_v3::Event::Leave { .. } => {
 				seat.text_focus.set(None);
 				state.wl.seat.ime.take();
+				state.wl.seat.native_input.set(None);
 				#[cfg(feature = "webview")]
 				state.wl.seat.web_input.set(None);
 				// The protocol asks for disable once the surface has no input

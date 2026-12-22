@@ -54,7 +54,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 };
 
 use super::{
-	Conn,
+	Conn, NativeInput,
 	frame::{self, Frame, Look},
 };
 use crate::{
@@ -1404,19 +1404,32 @@ impl Toplevel {
 		}
 		#[cfg(feature = "webview")]
 		if win.webviews.sync_ime(text, &seat.web_input) {
+			// A page owns the text input now: a native field enables it again.
+			seat.native_input.set(None);
 			return;
 		}
-		match win.caret.get().filter(|_| win.ime.get()) {
-			Some(caret) => {
+		let next = win
+			.caret
+			.get()
+			.filter(|_| win.ime.get())
+			.map(|caret| NativeInput { element: win.input_element.get(), rect: caret_rect(caret) });
+		let update = plan_text_input(seat.native_input.get(), next);
+		seat.native_input.set(next);
+		match update {
+			TextInputUpdate::Keep => return,
+			TextInputUpdate::Enable([x, y, w, h]) => {
 				text.enable();
-				text.set_cursor_rectangle(
-					caret.x.round() as i32,
-					caret.y.round() as i32,
-					caret.w.round().max(1.0) as i32,
-					caret.h.round().max(1.0) as i32,
-				);
+				text.set_cursor_rectangle(x, y, w, h);
 			},
-			None => text.disable(),
+			TextInputUpdate::Move([x, y, w, h]) => text.set_cursor_rectangle(x, y, w, h),
+			TextInputUpdate::Switch([x, y, w, h]) => {
+				// Switching inputs on the same surface restarts the IME session.
+				text.disable();
+				text.commit();
+				text.enable();
+				text.set_cursor_rectangle(x, y, w, h);
+			},
+			TextInputUpdate::Disable => text.disable(),
 		}
 		text.commit();
 	}
@@ -1462,9 +1475,79 @@ fn on_grid(size: DSize, scale: f64, min: DSize) -> DSize {
 	DSize { w: snap(size.w, min.w), h: snap(size.h, min.h) }
 }
 
+/// What a sync sends `zwp_text_input_v3`, from the native input last committed
+/// while enabled (`None`: disabled) to the next one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextInputUpdate {
+	/// Unchanged: no commit.
+	Keep,
+	/// Disabled to enabled: `enable`, the caret, `commit`.
+	Enable([i32; 4]),
+	/// Enabled on the same input and the caret moved: the caret and `commit`,
+	/// without `enable`, which would make the compositor reactivate the input
+	/// method.
+	Move([i32; 4]),
+	/// Enabled, and focus moved to another input: `disable`, `commit`, then
+	/// `enable`, the caret, `commit`.
+	Switch([i32; 4]),
+	/// Enabled to disabled: `disable`, `commit`.
+	Disable,
+}
+
+/// `caret` in whole surface pixels, at least one wide and tall.
+const fn caret_rect(caret: DRect) -> [i32; 4] {
+	[
+		caret.x.round() as i32,
+		caret.y.round() as i32,
+		caret.w.round().max(1.0) as i32,
+		caret.h.round().max(1.0) as i32,
+	]
+}
+
+/// See [`TextInputUpdate`].
+fn plan_text_input(was: Option<NativeInput>, next: Option<NativeInput>) -> TextInputUpdate {
+	match (was, next) {
+		(None, None) => TextInputUpdate::Keep,
+		(None, Some(next)) => TextInputUpdate::Enable(next.rect),
+		(Some(was), Some(next)) if was == next => TextInputUpdate::Keep,
+		(Some(was), Some(next)) if was.element == next.element => TextInputUpdate::Move(next.rect),
+		(Some(_), Some(next)) => TextInputUpdate::Switch(next.rect),
+		(Some(_), None) => TextInputUpdate::Disable,
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn text_input_enables_once_moves_within_an_input_and_restarts_on_switch() {
+		let input = |element, rect| NativeInput { element, rect };
+		let a = [10, 20, 1, 16];
+		let b = [19, 20, 1, 16];
+		// Focusing an input enables once; typing then only moves the caret.
+		assert_eq!(plan_text_input(None, Some(input(1, a))), TextInputUpdate::Enable(a));
+		assert_eq!(plan_text_input(Some(input(1, a)), Some(input(1, b))), TextInputUpdate::Move(b));
+		assert_eq!(plan_text_input(Some(input(1, b)), Some(input(1, b))), TextInputUpdate::Keep);
+		// Switching to another input restarts the session even at the same rect.
+		assert_eq!(plan_text_input(Some(input(1, b)), Some(input(2, a))), TextInputUpdate::Switch(a));
+		assert_eq!(plan_text_input(Some(input(2, a)), Some(input(3, a))), TextInputUpdate::Switch(a));
+		// Blurring disables once; a later focus enables again.
+		assert_eq!(plan_text_input(Some(input(3, a)), None), TextInputUpdate::Disable);
+		assert_eq!(plan_text_input(None, None), TextInputUpdate::Keep);
+		assert_eq!(plan_text_input(None, Some(input(3, a))), TextInputUpdate::Enable(a));
+	}
+
+	#[test]
+	fn caret_rects_round_to_whole_pixels_at_least_one_pixel() {
+		let rect = |x, y, w, h| DRect { x, y, w, h };
+		assert_eq!(caret_rect(rect(10.4, 20.6, 0.0, 15.7)), [10, 21, 1, 16]);
+		assert_eq!(caret_rect(rect(-3.6, 0.2, 0.4, 0.0)), [-4, 0, 1, 1]);
+		// Sub-pixel jitter on the same input commits nothing.
+		let at = NativeInput { element: 1, rect: caret_rect(rect(10.2, 20.0, 1.0, 16.0)) };
+		let jittered = NativeInput { element: 1, rect: caret_rect(rect(10.3, 20.1, 1.0, 16.2)) };
+		assert_eq!(plan_text_input(Some(at), Some(jittered)), TextInputUpdate::Keep);
+	}
 
 	#[test]
 	fn floating_sizes_cover_whole_device_pixels() {

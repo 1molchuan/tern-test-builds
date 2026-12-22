@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- On Linux (Wayland), keys could get stuck repeating when typing with an input method such as fcitx5
+
 ## 1.0.2
 
 ### Breaking Changes
