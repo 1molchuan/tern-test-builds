@@ -1,80 +1,106 @@
 [film.extension]
 en = "Choose a file name ending in .mp4."
+zh-Hant = "請選擇以 .mp4 結尾的檔案名稱。"
 
 [film.preview]
 en = "Preview"
+zh-Hant = "預覽"
 
 [film.export]
 en = "Export MP4"
+zh-Hant = "匯出 MP4"
 
 [film.copy]
 en = "Copy Lua"
+zh-Hant = "複製 Lua"
 
 [film.copied]
 en = "Lua copied. Redaction hides pixels in the film, not the text in the script."
+zh-Hant = "已複製 Lua。遮蓋只會隱藏影片中的像素，不會隱藏指令碼中的文字。"
 
 [film.reset]
 en = "Reset from steps"
+zh-Hant = "從步驟重置"
 
 [film.lua]
 en = "Film script"
+zh-Hant = "影片指令碼"
 
 [film.trust]
 en = "Preview and export run Lua and app commands. Only run trusted recordings."
+zh-Hant = "預覽和匯出會執行 Lua 和應用程式命令。只執行可信的錄製內容。"
 
 [film.rendering]
 en = "Rendering preview…"
+zh-Hant = "正在渲染預覽…"
 
 [film.exporting]
 en = "Exporting MP4…"
+zh-Hant = "正在匯出 MP4…"
 
 [film.exported]
 en = "Exported {path}"
+zh-Hant = "已匯出 {path}"
 
 [film.preset]
 en = "Film preset"
+zh-Hant = "影片預設"
 
 [film.studio]
 en = "Studio"
+zh-Hant = "攝影棚"
 
 [film.close]
 en = "Close"
+zh-Hant = "特寫"
 
 [film.flat]
 en = "Flat"
+zh-Hant = "平面"
 
 [film.beat]
 en = "Beat"
+zh-Hant = "節拍"
 
 [film.direction]
 en = "Direction"
+zh-Hant = "方向"
 
 [film.target]
 en = "CSS selector"
+zh-Hant = "CSS 選擇器"
 
 [film.auto]
 en = "Auto"
+zh-Hant = "自動"
 
 [film.frame]
 en = "Frame"
+zh-Hant = "取景"
 
 [film.follow]
 en = "Follow"
+zh-Hant = "跟隨"
 
 [film.lift]
 en = "Lift"
+zh-Hant = "抬升"
 
 [film.cut]
 en = "Cut"
+zh-Hant = "切鏡"
 
 [film.redact]
 en = "Redact"
+zh-Hant = "遮蓋"
 
 [film.invalid_bpm]
 en = "Enter a tempo greater than zero."
+zh-Hant = "請輸入大於零的拍速。"
 
 [film.redact_target]
 en = "Enter a CSS selector to redact on step {index}."
+zh-Hant = "請輸入要在步驟 {index} 遮蓋的 CSS 選擇器。"
 
 [recorder.add]
 en = "Add a step"

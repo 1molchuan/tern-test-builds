@@ -15572,15 +15572,19 @@ zh-Hant = "評論所選行  C"
 
 [git.fast_forward.moved]
 en = "Fast-forwarded {branch} by {count, plural, one {{count} commit} other {{count} commits}}"
+zh-Hant = "已將 {branch} 快進 {count, plural, other {{count} 個提交}}"
 
 [git.fast_forward.diverged]
 en = "{branch} has diverged from its upstream"
+zh-Hant = "{branch} 與上游分支已分歧"
 
 [git.fast_forward.diverged_sub]
 en = "{name}: not fast-forwarded, merge or rebase it yourself"
+zh-Hant = "{name}：未快進，請自行合併或變基"
 
 [git.diff_head.comment_file]
 en = "Comment on the whole file"
+zh-Hant = "對整個檔案留言"
 
 [git.diff_head.comment]
 en = "Comment"

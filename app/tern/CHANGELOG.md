@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Traditional Chinese showed English text in newer Settings, recovery, feedback, Git fast-forward, agent chat, DevTools Recorder and CLI messages
+
 ## 1.0.2
 
 ### Breaking Changes

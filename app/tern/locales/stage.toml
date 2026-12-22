@@ -24437,6 +24437,7 @@ zh-Hant = "`keymap_prefix`：`{spelled}` 是一個按鍵序列"
 
 [stage.keymap.scoped_needs_one_chord]
 en = "`{spelled}`: `{name}` runs in a block, so it takes one key that starts no sequence"
+zh-Hant = "`{spelled}`：`{name}` 在區塊中執行，因此只能使用一個快速鍵（可含修飾鍵），且不能是任何按鍵序列的起始鍵"
 
 [stage.keymap.runs_on_one_chord_not_a_sequence]
 en = "`{spelled}`: `{name}` runs on one chord, not a sequence"
@@ -41045,18 +41046,23 @@ zh-Hant = "frames.bin: 不是錄製檔案"
 
 [stage.report.choose_image]
 en = "Choose image…"
+zh-Hant = "選擇圖片…"
 
 [stage.report.drag_to_redact]
 en = "Drag to black out private details"
+zh-Hant = "拖曳以遮蓋私密細節"
 
 [stage.report.undo]
 en = "Undo"
+zh-Hant = "復原"
 
 [stage.report.performance]
 en = "Performance"
+zh-Hant = "效能"
 
 [stage.report.image_failed]
 en = "Couldn’t load the screenshot"
+zh-Hant = "無法載入截圖"
 
 [stage.report.can_t_profile_tern]
 en = "Can't profile Tern"
@@ -44435,6 +44441,7 @@ zh-Hant = "找不到工作階段"
 
 [stage.session_link.couldn_t_reach]
 en = "Couldn't reach {name}"
+zh-Hant = "無法連線到 {name}"
 
 [stage.session_link.couldn_t_resume_the_session]
 en = "Couldn't resume the session"

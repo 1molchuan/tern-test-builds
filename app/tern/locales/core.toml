@@ -7787,6 +7787,7 @@ zh-Hant = "複製聊天連結"
 
 [core.commands.copy_pane_id]
 en = "Copy pane ID"
+zh-Hant = "複製窗格 ID"
 
 [core.commands.record_pane]
 en = "Record pane"
@@ -14675,39 +14676,51 @@ zh-Hant = "隱私|安全性|完全磁碟存取權限|本地網路|開發者工�
 
 [core.command_keywords.toggle_lsp]
 en = "lsp|language server|intellisense|code intelligence"
+zh-Hant = "lsp|語言伺服器|intellisense|程式碼智慧"
 
 [core.command_keywords.restart_lsp]
 en = "lsp|language server|reload"
+zh-Hant = "lsp|語言伺服器|重新載入"
 
 [core.command_keywords.lsp_go_to_definition]
 en = "lsp|definition|jump|symbol"
+zh-Hant = "lsp|定義|跳至|符號"
 
 [core.command_keywords.lsp_go_to_type_definition]
 en = "lsp|type|definition"
+zh-Hant = "lsp|型別|定義"
 
 [core.command_keywords.lsp_go_to_implementation]
 en = "lsp|implementation|trait|interface"
+zh-Hant = "lsp|實作|特質|介面"
 
 [core.command_keywords.lsp_find_references]
 en = "lsp|references|usages"
+zh-Hant = "lsp|參照|使用"
 
 [core.command_keywords.lsp_rename_symbol]
 en = "lsp|rename|refactor"
+zh-Hant = "lsp|重新命名|重構"
 
 [core.command_keywords.lsp_code_actions]
 en = "lsp|quick fix|refactor|actions"
+zh-Hant = "lsp|快速修正|重構|操作"
 
 [core.command_keywords.lsp_hover]
 en = "lsp|hover|documentation|type"
+zh-Hant = "lsp|懸停|文件|型別"
 
 [core.command_keywords.lsp_next_diagnostic]
 en = "lsp|error|warning|diagnostic|problem"
+zh-Hant = "lsp|錯誤|警告|診斷|問題"
 
 [core.command_keywords.lsp_prev_diagnostic]
 en = "lsp|error|warning|diagnostic|problem"
+zh-Hant = "lsp|錯誤|警告|診斷|問題"
 
 [core.command_keywords.lsp_trigger_completion]
 en = "lsp|complete|autocomplete|suggest"
+zh-Hant = "lsp|補全|自動補全|建議"
 
 [core.help.about]
 en = "a multiplexing terminal"
@@ -26861,18 +26874,23 @@ zh-Hant = "安裝更新失敗"
 
 [core.update_view.stay_in_recovery_mode]
 en = "Stay in recovery mode"
+zh-Hant = "留在復原模式"
 
 [core.update_view.restore_sessions]
 en = "Restore sessions"
+zh-Hant = "恢復工作階段"
 
 [core.update_view.tern_started_in_recovery_mode]
 en = "Tern started in recovery mode"
+zh-Hant = "Tern 已在復原模式中啟動"
 
 [core.update_view.your_sessions_were_kept_but_not_reopened]
 en = "Your sessions were kept but not reopened. You can restore them now or in Settings › General › Updates."
+zh-Hant = "你的工作階段已保留，但未重新開啟。你可以現在恢復，或在「設定 › 通用 › 更新」中恢復。"
 
 [core.update_view.saved_sessions_weren_t_reopened]
 en = "Saved sessions weren’t reopened"
+zh-Hant = "已儲存的工作階段未重新開啟"
 
 [core.update_view.go_back_to_value1]
 en = "Go back to {value1}"
@@ -38126,6 +38144,7 @@ zh-Hant = "設定時間的顯示格式。"
 
 [core.command_feedback.copied_pane_id]
 en = "Copied pane ID"
+zh-Hant = "已複製窗格 ID"
 
 [core.command_feedback.reloaded_settings]
 en = "Reloaded settings"
@@ -39344,15 +39363,19 @@ zh-Hant = "plugins fixtures: 本機的窗格由背景服務管理，該程序使
 
 [core.world_scenario.plugins_load_a_daemon_runs_this_machine_s_panes]
 en = "plugins load: a daemon runs this machine's panes, with its own plugins"
+zh-Hant = "plugins load: 此機器的窗格由背景服務執行，並使用其自有的外掛"
 
 [core.world_scenario.plugins_load_not_a_directory]
 en = "plugins load: {path} is not a directory"
+zh-Hant = "plugins load: {path} 不是目錄"
 
 [core.world_scenario.plugins_load_no_package]
 en = "plugins load: {path} holds no plugin package"
+zh-Hant = "plugins load: {path} 中沒有外掛套件"
 
 [core.world_scenario.plugins_load_failed]
 en = "plugins load: {path}: {error}"
+zh-Hant = "plugins load: {path}: {error}"
 
 [core.world_scenario.link_hold_no_match]
 en = "link-hold: no marked link holds {text}"
@@ -40796,6 +40819,7 @@ zh-Hant = "聚焦檔案樹"
 
 [core.help.report]
 en = "send feedback from a message or standard input (`tern report --help`)"
+zh-Hant = "從訊息或標準輸入傳送意見回饋（`tern report --help`）"
 
 [core.help.perf]
 en = "where Tern's time went, from background profiling (`tern perf --help`)"
