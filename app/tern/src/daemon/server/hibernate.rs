@@ -1683,6 +1683,8 @@ impl Daemon {
 		self.retire_snapshot(cold.snapshot_path);
 		self.saves.dirty = true;
 		self.saves.resume_dirty = true;
+		// Theme changes passed it by while it was not awake.
+		self.refresh_terminal_themes();
 		self.answered(pane);
 		self.publish_live(pane);
 		self.update_sleep_state(pane);

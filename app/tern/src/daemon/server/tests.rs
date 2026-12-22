@@ -4206,8 +4206,16 @@ fn terminal_color_replies_follow_the_active_viewer_and_survive_its_departure() {
 	daemon.request(3, Request::CloseWindow);
 	query(&mut daemon);
 
+	// The viewer's own appearance change drops the program's colors, as its
+	// screen does.
+	daemon
+		.panes
+		.get_mut(&pane)
+		.unwrap()
+		.term
+		.respond(|s| s.feed(b"\x1b]11;#101010\x07"));
 	daemon.request(1, Request::Theme(Box::new(light)));
-	query(&mut daemon); // Appearance still updates with only one viewer.
+	query(&mut daemon);
 
 	let mut received = String::new();
 	run_until(&mut daemon, &wakeup, &[], |_, _| {

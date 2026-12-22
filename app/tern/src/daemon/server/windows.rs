@@ -824,9 +824,18 @@ impl Daemon {
 		viewer_theme(&self.clients, &self.windows, self.has_local_window(), pane, window)
 	}
 
-	/// Apply each pane's current viewer theme; an unattended pane keeps its
-	/// colors.
+	/// Apply each pane's current viewer theme, keeping the colors its program
+	/// set; an unattended pane keeps its colors.
 	pub(super) fn refresh_terminal_themes(&mut self) {
+		self.apply_terminal_themes(stencil_term::Screen::rebase_theme);
+	}
+
+	/// Gives each pane whose viewer theme is not the one it has that theme
+	/// through `apply`.
+	pub(super) fn apply_terminal_themes(
+		&mut self,
+		apply: fn(&mut stencil_term::Screen, stencil_term::Theme),
+	) {
 		let local = self.has_local_window();
 		for (&id, pane) in &mut self.panes {
 			if pane.open
@@ -834,7 +843,7 @@ impl Daemon {
 				&& let Some(theme) = viewer_theme(&self.clients, &self.windows, local, id, &pane.window)
 				&& pane.term.screen().palette().theme() != theme
 			{
-				pane.term.respond(|s| s.rebase_theme(*theme));
+				pane.term.respond(|s| apply(s, *theme));
 			}
 		}
 	}

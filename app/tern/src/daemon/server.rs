@@ -2647,8 +2647,15 @@ impl Daemon {
 						self.defaults.looks.theme = *theme;
 						self.saves.dirty = true;
 					}
+					// A window whose own colors changed dropped its screens' program
+					// overrides (`Session::set_colors`); one attaching did not.
+					let recolored = client.theme.as_ref().is_some_and(|old| *old != theme);
 					client.theme = Some(theme);
-					self.refresh_terminal_themes();
+					if recolored {
+						self.apply_terminal_themes(stencil_term::Screen::set_theme);
+					} else {
+						self.refresh_terminal_themes();
+					}
 				}
 			},
 			Request::Scrollback { lines } => {
