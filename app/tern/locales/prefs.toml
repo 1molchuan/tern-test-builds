@@ -3917,9 +3917,11 @@ zh-Hant = "設定嘗試將焦點移出分頁邊緣時的行為。"
 
 [prefs.pages.focus_follows_mouse]
 en = "Focus follows mouse"
+zh-Hans = "焦点跟随鼠标"
 
 [prefs.pages.moving_the_mouse_over_a_pane_focuses]
 en = "Moving the mouse over a pane focuses the pane, without a click."
+zh-Hans = "将鼠标移到窗格上即可聚焦该窗格，无需点击。"
 
 [prefs.pages.stay]
 en = "Stay"
@@ -23768,9 +23770,11 @@ zh-Hant = "休眠"
 
 [prefs.agents.hibernate_enabled]
 en = "Hibernate idle panes"
+zh-Hans = "休眠空闲窗格"
 
 [prefs.agents.hibernate_enabled_detail]
 en = "Experimental. Panes whose programs can resume, such as omp and ACP chats, stop their programs after idling to free memory and start them again when you return. Off, no pane sleeps."
+zh-Hans = "实验性功能。运行可恢复程序（如 omp 和 ACP 聊天）的窗格空闲一段时间后会停止程序以释放内存，切回该窗格时再自动重新启动。关闭后，所有窗格都不会休眠。"
 
 [prefs.agents.hibernate_hidden]
 en = "Hibernate hidden panes after"
@@ -43123,6 +43127,7 @@ zh-Hant = "在畫布區塊中。"
 
 [prefs.keyboard.context_plugin_block]
 en = "In {block} blocks."
+zh-Hans = "在 {block} 块中。"
 
 [prefs.keyboard.context_plugin]
 en = "A plugin's action."
@@ -45241,6 +45246,7 @@ zh-Hant = "按編號切換分頁"
 
 [prefs.keyboard.scoped_needs_one_chord]
 en = "Commands for a block take one key that does not start a sequence."
+zh-Hans = "块内命令只能绑定单个快捷键（可带修饰键），且不能使用按键序列的起始键。"
 
 [prefs.keyboard.a_modifier_tapped_alone_goes_only_with]
 en = "A modifier tapped alone goes only with more taps"
@@ -48844,9 +48850,11 @@ zh-Hant = "擷取"
 
 [prefs.git.fast_forward_the_default_branch]
 en = "Fast-forward the default branch"
+zh-Hans = "快进默认分支"
 
 [prefs.git.after_each_auto_fetch_move_the_default]
 en = "After each auto-fetch, move a checkout's default branch to the remote's when it has no commits of its own. Never merges, and leaves uncommitted changes and busy checkouts alone."
+zh-Hans = "每次自动获取后，若检出目录的默认分支没有上游分支尚未包含的提交，则将其快进到远程分支。不会执行合并，也不会改动有未提交更改或处于忙碌状态的检出目录。"
 
 [prefs.git.auto_fetch]
 en = "Auto-fetch"
@@ -54970,39 +54978,51 @@ zh-Hant = "新的 Markdown 區塊以渲染檢視或原始碼開啟；{shortcut} 
 
 [prefs.files.math_input]
 en = "Automatic math conversion"
+zh-Hans = "自动转换数学公式"
 
 [prefs.files.math_input_hint]
 en = "While typing, closing a chosen math delimiter typesets the formula as math. Existing Markdown rendering is unchanged."
+zh-Hans = "输入时，闭合所选公式界定符后会自动将其排版为数学公式。现有 Markdown 渲染不受影响。"
 
 [prefs.files.math_single_dollar]
 en = "Single dollar math"
+zh-Hans = "单美元符公式"
 
 [prefs.files.math_single_dollar_hint]
 en = "Typing `$formula$` converts the closed span to inline math."
+zh-Hans = "输入 `$formula$` 闭合后，会将其转为行内数学公式。"
 
 [prefs.files.math_double_dollar]
 en = "Double dollar math"
+zh-Hans = "双美元符公式"
 
 [prefs.files.math_double_dollar_hint]
 en = "Typing `$$formula$$` converts the closed span to math."
+zh-Hans = "输入 `$$formula$$` 闭合后，会将其转为数学公式。"
 
 [prefs.files.math_backslash_parens]
 en = "Parenthesis math"
+zh-Hans = "圆括号公式"
 
 [prefs.files.math_backslash_parens_hint]
 en = "Typing `\\(formula\\)` converts the closed span to inline math."
+zh-Hans = "输入 `\\(formula\\)` 闭合后，会将其转为行内数学公式。"
 
 [prefs.files.math_backslash_brackets]
 en = "Bracket math"
+zh-Hans = "方括号公式"
 
 [prefs.files.math_backslash_brackets_hint]
 en = "Typing `\\[formula\\]` converts the closed span to math."
+zh-Hans = "输入 `\\[formula\\]` 闭合后，会将其转为数学公式。"
 
 [prefs.files.math_standalone_display]
 en = "Standalone display math"
+zh-Hans = "独立块级公式"
 
 [prefs.files.math_standalone_display_hint]
 en = "Render a standalone `$$…$$` or `\\[…\\]` formula as a block when typing."
+zh-Hans = "输入独占一行的 `$$…$$` 或 `\\[…\\]` 公式时，自动渲染为公式块。"
 
 [prefs.files.rendered]
 en = "Rendered"
@@ -55546,9 +55566,11 @@ zh-Hant = "將 omp 的工具呼叫與思考歸入一列「工作了 1m 20s」，
 
 [prefs.agents.fold_finished]
 en = "Fold finished work"
+zh-Hans = "折叠已完成的工作过程"
 
 [prefs.agents.fold_finished_detail]
 en = "Finished work shows only its heading and tool icons; click it to list the steps."
+zh-Hans = "已完成的工作过程仅显示标题和工具图标；点击可展开步骤列表。"
 
 [prefs.agents.fold_thinking]
 en = "Fold thinking"
@@ -58027,9 +58049,11 @@ zh-Hant = "以波浪線、行號欄標記和捲軸刻度顯示語言伺服器的
 
 [prefs.files.lsp_idle_timeout]
 en = "Idle timeout"
+zh-Hans = "空闲超时"
 
 [prefs.files.lsp_idle_timeout_hint]
 en = "How long to keep a server running after its last file or plugin query closes. Off stops it immediately."
+zh-Hans = "最后一个文件关闭或插件查询结束后，语言服务器继续运行的时长。设为“关闭”则会立即停止服务器。"
 
 [prefs.files.lsp_custom_commands]
 en = "Custom server commands"
@@ -58618,6 +58642,7 @@ zh-Hant = "儲存檔案前執行該語言的外部格式化工具。"
 
 [prefs.plugins.grant_lsp]
 en = "Read-only code queries. A query may start the file's language server and send it the file's text."
+zh-Hans = "只读代码查询。查询可能会启动目标文件的语言服务器并向其发送文件内容。"
 
 [prefs.plugins.grant_read]
 en = "Let {part} read this. Nothing is granted until you turn it on."
@@ -60061,39 +60086,51 @@ zh-Hant = "使用 Tern 時，不定時進行數秒的效能分析，並將摘要
 
 [prefs.agents.live_voice]
 en = "Live voice"
+zh-Hans = "实时语音"
 
 [prefs.agents.live_microphone]
 en = "Microphone"
+zh-Hans = "麦克风"
 
 [prefs.agents.live_microphone_detail]
 en = "What omp's /live listens through when this window hosts the voice of an omp on another machine."
+zh-Hans = "当另一台机器上的 omp 通过此窗口进行语音通话时，omp 的 /live 通过此设备收音。"
 
 [prefs.agents.live_speaker]
 en = "Speaker"
+zh-Hans = "扬声器"
 
 [prefs.agents.live_speaker_detail]
 en = "Where that voice plays."
+zh-Hans = "用于播放该语音的输出设备。"
 
 [prefs.agents.live_system_default]
 en = "System default"
+zh-Hans = "系统默认"
 
 [prefs.agents.live_echo_cancellation]
 en = "Echo cancellation"
+zh-Hans = "回声消除"
 
 [prefs.agents.live_echo_cancellation_detail]
 en = "Keeps omp from hearing its own voice from your speakers, so you can talk over it without headphones."
+zh-Hans = "防止 omp 从扬声器中听到自己的声音，不戴耳机也能随时插话。"
 
 [prefs.agents.live_noise_suppression]
 en = "Noise suppression"
+zh-Hans = "降噪"
 
 [prefs.agents.live_noise_suppression_detail]
 en = "Takes steady background noise out of your microphone."
+zh-Hans = "滤除麦克风中的持续背景噪音。"
 
 [prefs.agents.live_auto_gain]
 en = "Auto gain"
+zh-Hans = "自动增益"
 
 [prefs.agents.live_auto_gain_detail]
 en = "Evens out how loud your microphone sounds."
+zh-Hans = "自动平衡麦克风的收音音量。"
 
 [prefs.pages.open_github_pages_in_tern]
 en = "Open GitHub pages in Tern"
