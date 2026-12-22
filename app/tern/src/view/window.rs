@@ -1831,6 +1831,8 @@ impl Doc for Tern {
 		super::inbox::sync_sight(self);
 		super::canvas::tick(self);
 		super::annotate::follow(self);
+		#[cfg(desktop)]
+		super::background::tick(self);
 		// An occlusion change is an app-frame cause even if no DOM changed.
 		super::procs::tick(self);
 		#[cfg(native)]

@@ -88,6 +88,54 @@ fn saves_only_values_off_their_defaults() {
 }
 
 #[test]
+fn background_round_trips_locally_and_rejects_a_bad_source_in_isolation() {
+	let mut settings = Settings::parse(
+		br#"{"background":{"source":{"folder":"Pictures/sky"},"interval":0,"opacity":180,
+			"crossfade":false,"fade_ms":0}}"#,
+	);
+	let changes = settings.changes().expect("settings diff");
+	assert_eq!(
+		changes,
+		serde_json::json!({"background": {
+			"source": {"folder": "Pictures/sky"},
+			"interval": 1, "opacity": 100, "crossfade": false, "fade_ms": 100
+		}})
+	);
+	assert_eq!(Settings::parse(changes.to_string().as_bytes()), settings);
+	assert!(!side::host_part(&settings).contains_key("background"));
+	settings = Settings::parse(
+		br#"{"background":{"source":{"unknown":"x"},"shuffle":false,"interval":999999,
+			"fade_ms":999999}}"#,
+	);
+	assert_eq!(settings.background.source, None);
+	assert!(!settings.background.shuffle);
+	assert_eq!(settings.background.interval, BACKGROUND_INTERVAL_RANGE.1);
+	assert_eq!(settings.background.fade_ms, BACKGROUND_FADE_MS_RANGE.1);
+}
+
+#[test]
+fn a_background_file_survives_a_bad_sibling() {
+	let input = br#"{"background":{"source":{"file":"~/Pictures/sky.gif"},"fade_ms":"slow"}}"#;
+	let settings = Settings::parse(input);
+	assert_eq!(
+		settings.background.source,
+		Some(BackgroundSource::File("~/Pictures/sky.gif".into()))
+	);
+	let mut changes = settings.changes().expect("settings diff");
+	keep_unread(
+		changes.as_object_mut().expect("settings"),
+		Settings::values(input),
+		&[],
+		&Settings::default(),
+	);
+	assert_eq!(
+		changes,
+		serde_json::json!({"background":{"source":{"file":"~/Pictures/sky.gif"},"fade_ms":"slow"}})
+	);
+	assert_eq!(Settings::parse(changes.to_string().as_bytes()), settings);
+}
+
+#[test]
 fn color_adjustments_bound_extremes_and_omit_neutral_values() {
 	let mut settings = Settings::parse(
 		br#"{"color_adjustments":{"brightness":-150,"luminance":25,"gamma":0,"vibrance":140}}"#,

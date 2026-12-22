@@ -9,7 +9,7 @@ Every change applies at once.
 | --- | --- |
 | General | Your shell; what new tabs and splits start; copy on select; links; browser data; the Files pane; auto-save; macOS permissions, Windows Explorer integration and other system integration; updates; the tools Tern manages (omp, ovnfs, ABKit) |
 | Agents | The agent new agent blocks run, agent notifications, ACP chats, custom agents and MCP servers |
-| Appearance | Theme, light or dark, interface style (layout, tabs on top or side), panes, fonts, chat style, the cursor |
+| Appearance | Theme, light or dark, terminal backgrounds, interface style (layout, tabs on top or side), panes, fonts, chat style, the cursor |
 | Terminal | Scrolling and scrollback, native program surfaces and command output, folding, the native prompt, security (clipboard, links, notifications from programs) and pasting |
 | Lenses | Each built-in command lens, on or off |
 | Databases | SQLite blocks |
@@ -44,6 +44,26 @@ The palette also changes the look directly: **Change theme…** ⌃⌘T
 (Ctrl+Shift+M), **Next layout**, **Increase font size** ⌘= (Ctrl+Shift+=),
 **Decrease font size** ⌘- (Ctrl+Shift+-) and **Reset font size** ⌘0
 (Ctrl+Shift+Backspace).
+
+## Terminal backgrounds
+
+On desktop, open **Settings › Appearance › Background**. In **Source**,
+type or browse to a local image, animated GIF, video or folder, then press
+Enter or click **Apply**. Paths can start with `~/` for your home folder.
+The background appears in every shell and agent chat. **Opacity** starts
+at 30% and affects only the background. **Clear** removes it.
+
+GIFs and videos loop without sound. Video support depends on the codecs
+available to Tern. A folder can mix stills, animations and videos. Tern
+skips unsupported files and subfolders. **Reload settings** picks up changes
+to the files.
+
+Slides change every 15 seconds by default, even if a video is still playing.
+Set **Change every** to any interval from 1 second to 24 hours. Turn off
+**Shuffle** for file name order. **Crossfade** blends slides for 1,400 ms
+by default. Adjust **Fade duration** or turn off **Crossfade** for instant
+cuts. A fade never lasts longer than half the slide interval. **Reduce
+motion** pauses animations and videos and switches slides without fading.
 
 ## Mobile key row
 

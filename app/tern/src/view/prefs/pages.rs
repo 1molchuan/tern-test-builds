@@ -421,15 +421,11 @@ fn start_folder(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		);
 		return;
 	}
-	let ctl = row(doc, prefs, sec, &stencil_i18n::tr!("prefs.pages.start_folder"), &hint);
+	let ctl =
+		super::path_row(doc, prefs, sec, &stencil_i18n::tr!("prefs.pages.start_folder"), &hint);
 	let at = super::remote::place_key(doc, prefs, model, ctl, "start_folder");
 	let value = super::remote::settings(model, at).start_folder.clone();
 	let remote_host = model.remote_host;
-	// The strip's narrow sheet has no room beside the label.
-	if !prefs.wide(doc) {
-		stack(doc, ctl);
-	}
-	doc.add_class(ctl, "wide");
 	crate::view::defer(doc, move |app| {
 		if !app.ui.contains(ctl) {
 			return;
@@ -455,8 +451,7 @@ fn start_folder(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 				stencil_kit::prefs::save_soon::<TernPrefsModel>(&mut app.ui, app.prefs.kit, at);
 			}),
 		};
-		let picker = pathpick::mount(app, ctl, &opts);
-		app.prefs.git.pickers.push(picker);
+		super::mount_path(app, ctl, &opts);
 	});
 }
 
@@ -1294,11 +1289,7 @@ fn omp_folder(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec
 		"Where Tern reads omp's theme choice (config.yml) and your themes in themes/, following \
 		 them as they change. Empty uses the folder omp itself would{profile}.{android}"
 	);
-	let ctl = row(doc, prefs, sec, &stencil_i18n::tr!("prefs.pages.omp_folder"), &hint);
-	if !prefs.wide(doc) {
-		stack(doc, ctl);
-	}
-	doc.add_class(ctl, "wide");
+	let ctl = super::path_row(doc, prefs, sec, &stencil_i18n::tr!("prefs.pages.omp_folder"), &hint);
 	crate::view::defer(doc, move |app| {
 		if !app.ui.contains(ctl) {
 			return;
@@ -1316,8 +1307,7 @@ fn omp_folder(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec
 				stencil_kit::prefs::save_soon::<TernPrefsModel>(&mut app.ui, app.prefs.kit, At::Client);
 			}),
 		};
-		let picker = pathpick::mount(app, ctl, &opts);
-		app.prefs.git.pickers.push(picker);
+		super::mount_path(app, ctl, &opts);
 	});
 
 	#[cfg(target_os = "android")]

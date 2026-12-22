@@ -18,11 +18,13 @@
 //! field has focus. Hosts register the inputs for polling; each input owns
 //! its listing, navigation and [`Opts::on_change`] callback.
 //!
-//! A picker lists where its [`Source`] is: this machine's folders at once,
-//! a remote host's through its daemon ([`poll`] shows them as they
-//! arrive; `~` is that host's home, and repositories are not marked
-//! there).
+//! A picker lists where its [`Source`] is: this machine's folders on a
+//! blocking worker, a remote host's through its daemon ([`poll`] shows
+//! them as they arrive; `~` is that host's home, and repositories are
+//! not marked there).
 
+#[cfg(native)]
+use std::sync::{Arc, Weak};
 use std::{
 	path::{Path, PathBuf},
 	rc::Rc,
@@ -276,17 +278,57 @@ fn empty_note(kind: Kind, prefix: &str, missing: Option<String>) -> String {
 	}
 }
 
-/// Re-lists `picker`'s completions from its text: at once on this
-/// machine, as they arrive from a remote host ([`poll`]).
+/// The node owns the only strong reference. Replacing or dropping it
+/// retires a queued read as well as a result already on its way to the UI.
+#[cfg(native)]
+struct LocalRead(Arc<()>);
+
+/// Discard a local path answer when the user edits or clears its field.
+#[cfg(native)]
+pub(in crate::view) fn cancel_local(doc: &mut Document, owner: NodeId) {
+	doc.take_state::<LocalRead>(owner);
+}
+
+/// Only the latest filesystem read for `owner` may answer, even if the
+/// user edits a path and changes it back before the first read finishes.
+#[cfg(native)]
+pub(in crate::view) fn read_local<T: Send + 'static>(
+	doc: &mut Document,
+	owner: NodeId,
+	read: impl FnOnce() -> T + Send + 'static,
+	ready: fn(&mut Tern, NodeId, T),
+) -> std::io::Result<()> {
+	let request = LocalRead(Arc::new(()));
+	let live = Arc::downgrade(&request.0);
+	doc.set_state(owner, request);
+	let (tx, rx) = flume::bounded::<(Weak<()>, T)>(1);
+	let wake = doc.receive(owner, rx, move |doc, (live, value)| {
+		crate::view::defer_tracked(doc, move |app| {
+			if live.strong_count() != 0 {
+				cancel_local(&mut app.ui, owner);
+				ready(app, owner, value);
+			}
+		});
+	});
+	stencil_thread::blocking::run(stencil_thread::Qos::User, move || {
+		if live.strong_count() != 0 && tx.send((live, read())).is_ok() {
+			wake.wake();
+		}
+	})
+	.inspect_err(|_| cancel_local(doc, owner))
+}
+
+/// Re-lists `picker`'s completions from its text. No row from the old
+/// listing is selectable while the new one is pending.
 fn fill(doc: &mut Document, input: NodeId, picker: &mut Listing) {
 	let text = doc.input_value(input);
 	picker.navigated = false;
+	picker.entries.clear();
 	let (dir, prefix) = split(text);
 	if let Source::Remote(client) = &picker.source {
 		let dir_path = expand(&dir, Some(Path::new("~")));
 		let depth = Depth::Children { hidden: prefix.starts_with('.') };
 		let listing = client.list_dir(&dir_path.to_string_lossy(), depth, picker.kind == Kind::Dir);
-		picker.entries.clear();
 		picker.pending = Some(Pending { listing, prefix, listed: Vec::new() });
 		render(doc, input, picker, &dir_path.to_string_lossy(), false, "", || {
 			tr!("git.pathpick.listing").into_owned()
@@ -295,17 +337,41 @@ fn fill(doc: &mut Document, input: NodeId, picker: &mut Listing) {
 	}
 	let home = crate::session::home_dir();
 	let dir_path = expand(&dir, Some(&home));
-	let target = expand(text, Some(&home));
-	let repo = target.is_dir() && is_repo(&target);
 	let here = tilde(&dir_path, Some(&home));
-	let kind = picker.kind;
-	picker.entries = list(&dir_path, &prefix, kind);
-	picker.pending = None;
-	render(doc, input, picker, &here, repo, &prefix, || {
-		let missing =
-			(!dir_path.is_dir()).then(|| tr!("git.pathpick.value_does_not_exist", value = &here));
-		empty_note(kind, &prefix, missing)
+	#[cfg(wasm)]
+	render(doc, input, picker, &here, false, &prefix, || {
+		tr!("git.pathpick.value_does_not_exist", value = &here)
 	});
+	#[cfg(native)]
+	{
+		let target = expand(text, Some(&home));
+		let kind = picker.kind;
+		render(doc, input, picker, &here, false, "", || tr!("git.pathpick.listing").into_owned());
+		let started = read_local(
+			doc,
+			input,
+			move || {
+				let entries = list(&dir_path, &prefix, kind);
+				let missing = entries.is_empty() && !dir_path.is_dir();
+				let repo = target.is_dir() && is_repo(&target);
+				(here, prefix, entries, missing, repo)
+			},
+			|app, input, (here, prefix, entries, missing, repo)| {
+				app.ui.with_node_state(input, |doc, picker: &mut Listing| {
+					picker.entries = entries;
+					let kind = picker.kind;
+					render(doc, input, picker, &here, repo, &prefix, || {
+						let missing =
+							missing.then(|| tr!("git.pathpick.value_does_not_exist", value = &here));
+						empty_note(kind, &prefix, missing)
+					});
+				});
+			},
+		);
+		if let Err(error) = started {
+			render(doc, input, picker, "", false, "", || error.to_string());
+		}
+	}
 }
 
 /// Shows remote listings that finished in the pickers waiting for them.
@@ -633,6 +699,44 @@ mod tests {
 		);
 		assert_eq!(names(&list(&tree.0, ".h", Kind::Dir)), [".hidden"], "shown when asked for");
 		assert!(list(&tree.0.join("missing"), "", Kind::Dir).is_empty());
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn a_local_picker_completes_only_the_latest_directory() {
+		use std::{cell::RefCell, rc::Rc, time::Duration};
+
+		use super::{Listing, LocalRead, Opts, Source, Tern, apply, input, mount};
+		use crate::{session::Session, settings::Settings};
+
+		let tree = Tree::new("picker", &["old/other", "new/current"], &[], &[]);
+		let mut app = Tern::new(Session::new(Settings::default(), tree.0.clone(), true));
+		let (tx, rx) = flume::bounded(1);
+		app.ui.set_work_wake(stencil_thread::Wake::Channel(tx));
+		let changed = Rc::new(RefCell::new(String::new()));
+		let observed = Rc::clone(&changed);
+		let root = tree.0.display();
+		let parent = app.ui.body();
+		let picker = mount(&mut app, parent, &Opts {
+			value:       &format!("{root}/old/"),
+			placeholder: "",
+			kind:        Kind::Dir,
+			inline:      true,
+			source:      Source::Local,
+			on_change:   Rc::new(move |_, text| text.clone_into(&mut observed.borrow_mut())),
+		});
+		let field = picker.input;
+		app.ui.set_input_value(field, &format!("{root}/new/c"));
+		input(&mut app, field);
+		let deadline = std::time::Instant::now() + Duration::from_secs(5);
+		while app.ui.state::<LocalRead>(field).is_some() {
+			rx.recv_deadline(deadline).expect("local listing");
+			app.poll();
+		}
+		let listing = app.ui.state::<Listing>(field).unwrap();
+		assert_eq!(names(&listing.entries), ["current"]);
+		apply(&mut app, field, 0);
+		assert_eq!(*changed.borrow(), format!("{root}/new/current/"));
 	}
 
 	#[test]

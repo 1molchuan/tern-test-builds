@@ -2492,6 +2492,8 @@ impl Command {
 			Self::OpenConfig => open_config(app),
 			Self::ReloadConfig => {
 				s.reload_settings();
+				#[cfg(desktop)]
+				super::background::reload(app);
 				super::keys::apply(app);
 				stencil_kit::toast(
 					&mut app.ui,

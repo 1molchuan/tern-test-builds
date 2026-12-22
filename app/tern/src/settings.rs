@@ -44,8 +44,8 @@ use stencil_window::{RenderOptions, grammar::Grammar};
 use tern_surface::{Chat, ChatWidth, view::TAB_WIDTH};
 pub(crate) use theme::Adjustment;
 pub use theme::{
-	ColorAdjustments, ComposerText, CursorSettings, Density, DiffLayout, Headings, MarkdownColors,
-	Material, ReduceMotion, Ripples, ThemePref,
+	BackgroundSettings, BackgroundSource, ColorAdjustments, ComposerText, CursorSettings, Density,
+	DiffLayout, Headings, MarkdownColors, Material, ReduceMotion, Ripples, ThemePref,
 };
 
 /// The settings file name inside [`config_dir`].
@@ -72,6 +72,12 @@ pub const WEIGHT_RANGE: (u16, u16) = (100, 900);
 
 /// What agent blocks run by default.
 pub const DEFAULT_AGENT: &str = "omp";
+
+/// Smallest and largest slideshow intervals in seconds.
+pub const BACKGROUND_INTERVAL_RANGE: (u32, u32) = (1, 86_400);
+
+/// Smallest and largest slideshow crossfade durations in milliseconds.
+pub const BACKGROUND_FADE_MS_RANGE: (u32, u32) = (100, 10_000);
 
 /// The default background opacity (%): the baked profile's
 /// `background-opacity = 0.6` ([`crate::profile`]).
@@ -487,6 +493,9 @@ pub struct Settings {
 	/// Color adjustments applied to the window after drawing its contents.
 	#[section]
 	pub color_adjustments:       ColorAdjustments,
+	/// An image, GIF, video or slideshow behind terminal text on desktop.
+	#[section]
+	pub background:              BackgroundSettings,
 	/// Finishing a selection copies it.
 	pub copy_on_select:          bool,
 	/// Whether a middle click pastes the primary selection (Linux).
@@ -1732,6 +1741,15 @@ impl Settings {
 			let value = adjustment.field(&mut settings.color_adjustments);
 			*value = (*value).clamp(min, max);
 		}
+		settings.background.opacity = settings.background.opacity.min(100);
+		settings.background.interval = settings
+			.background
+			.interval
+			.clamp(BACKGROUND_INTERVAL_RANGE.0, BACKGROUND_INTERVAL_RANGE.1);
+		settings.background.fade_ms = settings
+			.background
+			.fade_ms
+			.clamp(BACKGROUND_FADE_MS_RANGE.0, BACKGROUND_FADE_MS_RANGE.1);
 		settings.opacity = settings.opacity.min(100);
 		settings.pane_opacity = settings.pane_opacity.map(|o| o.min(100));
 		settings.blur = settings.blur.min(MAX_BLUR);

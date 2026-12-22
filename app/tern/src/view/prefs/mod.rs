@@ -733,6 +733,45 @@ fn discrete(settings: &Settings) -> Settings {
 	}
 }
 
+/// A whole number field within `min..=max`: saved as typed while it
+/// holds one, marked while it doesn't, put back on blur.
+fn number(
+	doc: &mut Document,
+	prefs: kit::Prefs,
+	model: &TernPrefsModel,
+	sec: NodeId,
+	label: &str,
+	hint: &str,
+	get: kit::Get<Settings, u32>,
+	set: kit::Set<Settings, u32>,
+	min: u32,
+	max: u32,
+) {
+	let v = get(&model.settings);
+	let ctl = kit::row(doc, prefs, sec, label, hint);
+	let input = doc.create(Tag::Input);
+	doc.append(ctl, input);
+	ui!(patch doc, input =>
+		<input class="pf-in pf-db-num" autocomplete="off" spellcheck="false"
+			aria-label={label.to_owned()} title={format!("{min}–{max}")}
+			on:input={move |doc: &mut Document, ev: &mut Event| {
+				let typed = doc.input_value(ev.current).trim().replace([' ', '_', ','], "");
+				let n = typed.parse::<u32>().ok().filter(|n| (min..=max).contains(n));
+				doc.toggle_class(ev.current, "pf-db-bad", n.is_none());
+				if let Some(n) = n {
+					with_model(doc, prefs, |m| set(&mut m.settings, n));
+					kit::save_soon::<TernPrefsModel>(doc, prefs, At::Client);
+				}
+			}}
+			on:blur={move |doc: &mut Document, ev: &mut Event| {
+				let n = with_model(doc, prefs, |m| get(&m.settings));
+				doc.set_input_value(ev.current, &n.to_string());
+				doc.remove_class(ev.current, "pf-db-bad");
+			}}/>
+	);
+	doc.set_input_value(input, &v.to_string());
+}
+
 /// A switch in row slot `ctl`, named `label`, that is on while the id list
 /// `off` picks out of the settings (`plugins_disabled`, `lenses_disabled`)
 /// leaves `id` out: a click takes `id` out of the list or puts it in, and
@@ -879,6 +918,7 @@ impl PrefsModel for TernPrefsModel {
 				|| plugins
 				|| cloud
 				|| delay(old) != delay(&next)
+				|| old.background.crossfade != next.background.crossfade
 				|| old.lsp.enabled != next.lsp.enabled
 				|| old.files.math_input != next.files.math_input
 				|| old.hibernate.enabled != next.hibernate.enabled
@@ -1617,6 +1657,23 @@ pub fn stage_resized(app: &mut Tern) {
 		});
 		app.render();
 	}
+}
+
+#[cfg(native)]
+fn path_row(doc: &mut Document, prefs: kit::Prefs, sec: NodeId, label: &str, hint: &str) -> NodeId {
+	let ctl = kit::row(doc, prefs, sec, label, hint);
+	if !prefs.wide(doc) {
+		kit::stack(doc, ctl);
+	}
+	doc.add_class(ctl, "wide");
+	ctl
+}
+
+#[cfg(native)]
+fn mount_path(app: &mut Tern, ctl: NodeId, opts: &super::git::pathpick::Opts<'_>) -> NodeId {
+	let picker = super::git::pathpick::mount(app, ctl, opts);
+	app.prefs.git.pickers.push(picker);
+	picker.input
 }
 
 /// Rebuilds the mounted settings with the latest translations.

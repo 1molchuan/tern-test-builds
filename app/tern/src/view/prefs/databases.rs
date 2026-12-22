@@ -22,7 +22,7 @@ use stencil_ui::{Document, Event, EventKind, InlineStyle, NodeId, Tag, css::Prop
 use stencil_window::system::{DialogResult, FileFilter, OpenDialog, Pick};
 use tern_icons::Icon;
 
-use super::{At, TernPrefsModel};
+use super::{At, TernPrefsModel, number};
 use crate::{
 	settings::{
 		Settings,
@@ -1097,45 +1097,6 @@ pub(super) fn select<T: Clone + PartialEq + 'static>(
 			menus::toggle_below(app, anchor, items);
 		});
 	});
-}
-
-/// A whole number field within `min..=max`: saved as typed while it
-/// holds one, marked while it doesn't, put back on blur.
-fn number(
-	doc: &mut Document,
-	prefs: kit::Prefs,
-	model: &TernPrefsModel,
-	sec: NodeId,
-	label: &str,
-	hint: &str,
-	get: Get<Settings, u32>,
-	set: Set<Settings, u32>,
-	min: u32,
-	max: u32,
-) {
-	let v = get(&model.settings);
-	let ctl = row(doc, prefs, sec, label, hint);
-	let input = doc.create(Tag::Input);
-	doc.append(ctl, input);
-	ui!(patch doc, input =>
-		<input class="pf-in pf-db-num" autocomplete="off" spellcheck="false"
-			aria-label={label.to_owned()} title={format!("{min}–{max}")}
-			on:input={move |doc: &mut Document, ev: &mut Event| {
-				let typed = doc.input_value(ev.current).trim().replace([' ', '_', ','], "");
-				let n = typed.parse::<u32>().ok().filter(|n| (min..=max).contains(n));
-				doc.toggle_class(ev.current, "pf-db-bad", n.is_none());
-				if let Some(n) = n {
-					super::with_model(doc, prefs, |m| set(&mut m.settings, n));
-					kit::save_soon::<TernPrefsModel>(doc, prefs, At::Client);
-				}
-			}}
-			on:blur={move |doc: &mut Document, ev: &mut Event| {
-				let n = super::with_model(doc, prefs, |m| get(&m.settings));
-				doc.set_input_value(ev.current, &n.to_string());
-				doc.remove_class(ev.current, "pf-db-bad");
-			}}/>
-	);
-	doc.set_input_value(input, &v.to_string());
 }
 
 /// A color setting's getter and setter.
