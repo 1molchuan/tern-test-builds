@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Programs using the TypeScript SDK no longer receive replacement characters or stray keys from malformed UTF-8 input
+
 ## 1.0.2
 
 ### Breaking Changes
