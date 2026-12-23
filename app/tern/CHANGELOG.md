@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- M4A audio could not replay or loop after reaching the end
+
 ## 1.0.3
 
 ### Added
