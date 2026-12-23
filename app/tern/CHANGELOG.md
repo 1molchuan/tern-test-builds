@@ -13,6 +13,13 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- With omp's Tool Activity on Concise, calls made at once stayed out of the "Worked for" fold and split it in two
+- With omp's Tool Activity on Concise, a folded call never opened to its output
+
 ## 1.0.3
 
 ### Added
