@@ -107,8 +107,6 @@ pub struct Dock<'a> {
 	/// Why it can take none until the user does something
 	/// (`startError` on the editor).
 	pub failure:     Option<&'a str>,
-	/// Whether the composer is read-only (no session, signed out, exited).
-	pub readonly:    bool,
 	/// The working row, while a turn runs.
 	pub busy:        Option<Busy<'a>>,
 	/// Prompts waiting for the turn to end.
@@ -483,7 +481,6 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 		.cursor(cx.composer.cursor)
 		.placeholder(cx.placeholder.clone())
 		.sendable(cx.sendable)
-		.readonly(cx.readonly)
 		.prop("maxLines", 18)
 		.on_edit(|e| msg(Action::Edit(e.clone())))
 		.on_undo(msg(Action::Undo))
@@ -836,7 +833,6 @@ mod tests {
 			placeholder: "".into(),
 			sendable: true,
 			failure: None,
-			readonly: false,
 			busy: None,
 			queued: &[],
 			steering: None,

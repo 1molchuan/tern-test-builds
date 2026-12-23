@@ -127,8 +127,13 @@ impl App {
 			std::borrow::Cow::Borrowed,
 		);
 		let usage = self.transcript.session.usage.as_ref();
-		let readonly =
-			self.agent.client.is_none() || self.sign_in.signed_out || self.agent.install.is_some();
+		// Whatever is written before a session opens waits in the queue, so the
+		// composer takes edits all along: Tern reads and changes the draft of
+		// one that does, and must before it is sent.
+		let sendable = self.session.id.is_some()
+			&& self.agent.client.is_some()
+			&& !self.sign_in.signed_out
+			&& self.agent.install.is_none();
 		let placeholder =
 			placeholder(self.transcript.session.title.as_deref(), self.launch.agent.name.as_str());
 		let ghost = if modal {
@@ -140,8 +145,7 @@ impl App {
 			&dock::Dock {
 				composer: &self.draft.composer,
 				placeholder,
-				sendable: self.session.id.is_some() && !readonly,
-				readonly,
+				sendable,
 				failure: self.agent.failure.as_deref(),
 				busy: age.map(|age| dock::Busy { label: &label, age }),
 				queued: &self.prompts.queue,

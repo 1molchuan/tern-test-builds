@@ -9,8 +9,11 @@
 //! that answers it from outside its own buttons ([`Approval::event`]): a
 //! notification's, or a phone's Lock Screen through the daemon.
 
+use std::fmt::Write as _;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use stencil_hash::stable_hash;
 use stencil_term::{
 	Notification, Screen,
 	status::{Record, State},
@@ -459,7 +462,7 @@ impl Prompt {
 /// them; [`prompt_all`] reads every one.
 #[must_use]
 pub fn prompt(screen: &Screen, fallback_msg: &str) -> Option<Prompt> {
-	read_prompt(screen, fallback_msg, MAX_OPTIONS)
+	read_prompt(screen, fallback_msg, MAX_OPTIONS).map(|(prompt, _)| prompt)
 }
 
 /// The structured prompt the program of `screen` waits on, with every option.
@@ -468,11 +471,187 @@ pub fn prompt(screen: &Screen, fallback_msg: &str) -> Option<Prompt> {
 /// a Lock Screen offers the first [`MAX_OPTIONS`] ([`prompt`]).
 #[must_use]
 pub fn prompt_all(screen: &Screen, fallback_msg: &str) -> Option<Prompt> {
-	read_prompt(screen, fallback_msg, usize::MAX)
+	read_prompt(screen, fallback_msg, usize::MAX).map(|(prompt, _)| prompt)
 }
 
-/// [`prompt`] offering at most `cap` options.
-fn read_prompt(screen: &Screen, fallback_msg: &str, cap: usize) -> Option<Prompt> {
+/// The most bytes [`request`] reads of what is asked.
+const REQUEST_MAX: usize = 64 << 10;
+
+/// What a [`Prompt`] asks in full, where the prompt itself has the few words
+/// that fit a notification: for whoever answers without its chat in view.
+///
+/// Its texts show every character: those that draw nothing or turn the text
+/// around them are spelled out ([`visible`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+	/// Which request this is: another has another, and so does one whose words
+	/// changed.
+	pub id:       String,
+	/// The question, or what is to be allowed.
+	pub text:     String,
+	/// The command, the changes and whatever else comes with it.
+	pub detail:   Option<String>,
+	/// The labels of [`Prompt::options`].
+	pub options:  Vec<String>,
+	/// Whether this is all of it. Only a program that says so itself is taken
+	/// to have told all that a permission or plan covers.
+	pub complete: bool,
+}
+
+/// The prompt of [`prompt_all`] with all that it asks.
+#[must_use]
+pub fn request(screen: &Screen) -> Option<(Prompt, Request)> {
+	let doc = screen.surfaces().live()?.doc();
+	let (prompt, node) = read_prompt(screen, "", usize::MAX)?;
+	let told = node.prop("request");
+	let said = |key: &str| told?.get(key)?.as_str();
+	let (text, detail, whole) = if let (Some(title), Some(text)) = (said("title"), said("text")) {
+		let whole = told.and_then(|told| told.get("complete")) == Some(&Value::Bool(true));
+		(title.to_owned(), text.to_owned(), whole)
+	} else {
+		let (text, detail) = shown(doc, node, &prompt);
+		(text, detail, prompt.kind == AskKind::Question)
+	};
+	let mut request = Request {
+		id:       String::new(),
+		text:     visible(&text),
+		detail:   Some(visible(&detail)).filter(|detail| !detail.trim().is_empty()),
+		options:  labels(doc, node, &prompt.action)
+			.iter()
+			.map(|label| visible(label))
+			.collect(),
+		complete: whole,
+	};
+	let mut left = REQUEST_MAX;
+	let texts = [&mut request.text]
+		.into_iter()
+		.chain(&mut request.options)
+		.chain(&mut request.detail);
+	for text in texts {
+		if text.len() > left {
+			text.truncate(text.floor_char_boundary(left));
+			request.complete = false;
+		}
+		left -= text.len();
+	}
+	let own = (node.id(), said("id"), &request.text, &request.detail, &request.options);
+	let own = json!([prompt.events(Answer::Deny), own]).to_string();
+	request.id = format!("{:016x}", stable_hash(own.as_bytes()));
+	Some((prompt, request))
+}
+
+/// What the asking `node` itself shows of `prompt`: its question, and what
+/// stands with it.
+fn shown(doc: &Document, node: &Node, prompt: &Prompt) -> (String, String) {
+	if node.kind() == Kind::Questions {
+		let field = |key: &str| {
+			step(node)
+				.and_then(|item| item.get(key)?.as_str())
+				.unwrap_or_default()
+				.to_owned()
+		};
+		return (field("prompt"), field("description"));
+	}
+	let mut detail = Vec::new();
+	let text = if matches!(prompt.action, PromptAction::ToolApproval { .. }) {
+		detail.extend(doc.children(node).map(|child| node_text(doc, child)));
+		let words = ["title", "target"].map(|key| node.prop(key).and_then(Value::as_str));
+		words.into_iter().flatten().collect::<Vec<_>>().join(" ")
+	} else {
+		beside(doc, node, &mut detail);
+		find_node(doc, node, &|n| role(n) == "omp.ask.question")
+			.map(|n| node_text(doc, n))
+			.unwrap_or_default()
+	};
+	if let PromptAction::AskOverlay { option_ids, .. } = &prompt.action {
+		for option in option_ids.iter().filter_map(|id| doc.get(id)) {
+			let more = option.prop("detail");
+			if let Some(more) = more.and_then(|d| d.as_str().or_else(|| d.get("t")?.as_str())) {
+				detail.push(format!("{}: {more}", node_text(doc, option)));
+			}
+		}
+	}
+	detail.retain(|part| !part.is_empty());
+	(
+		if text.is_empty() {
+			prompt.text.clone()
+		} else {
+			text
+		},
+		detail.join("\n"),
+	)
+}
+
+/// Adds to `out` what `node` of a sheet says apart from its question, its
+/// buttons and the options they choose from.
+fn beside(doc: &Document, node: &Node, out: &mut Vec<String>) {
+	let own = |n: &Node| {
+		matches!(role(n), "omp.ask.question" | "omp.actions")
+			|| role(n) == "omp.ask.options" && doc.children(n).all(|c| role(c) == "omp.ask.option")
+	};
+	for child in doc.children(node).filter(|child| !own(child)) {
+		if find_node(doc, child, &own).is_some() {
+			beside(doc, child, out);
+		} else {
+			out.push(node_text(doc, child));
+		}
+	}
+}
+
+/// The whole labels of the options `action` picks from, in their order.
+fn labels(doc: &Document, node: &Node, action: &PromptAction) -> Vec<String> {
+	match action {
+		PromptAction::PermissionOverlay { option_ids, .. }
+		| PromptAction::AskOverlay { option_ids, .. } => option_ids
+			.iter()
+			.map(|id| doc.get(id).map_or_default(|option| node_text(doc, option)))
+			.collect(),
+		PromptAction::Questions { choice_values, .. } => {
+			let choices = step(node)
+				.and_then(|item| item.get("choices")?.as_array())
+				.map_or(&[][..], Vec::as_slice);
+			let label = |value: &String| {
+				let choice = choices
+					.iter()
+					.find(|c| c.get("value").and_then(Value::as_str) == Some(value));
+				let label = choice.and_then(|c| c.get("label")?.as_str());
+				label.unwrap_or(value).to_owned()
+			};
+			choice_values.iter().map(label).collect()
+		},
+		_ => Vec::new(),
+	}
+}
+
+/// `text` with every character that shows as nothing, or changes how those
+/// around it show, spelled out as `⟨U+202E⟩`. Line breaks and tabs stay.
+fn visible(text: &str) -> String {
+	let hidden = |c: char| {
+		(c.is_control() && !matches!(c, '\n' | '\t'))
+			|| matches!(c,
+				'\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+				| '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+				| '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
+				| '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1d173}'..='\u{1d17a}'
+				| '\u{e0000}'..='\u{e0fff}')
+	};
+	let mut out = String::with_capacity(text.len());
+	for c in text.chars() {
+		if hidden(c) {
+			let _ = write!(out, "⟨U+{:04X}⟩", u32::from(c));
+		} else {
+			out.push(c);
+		}
+	}
+	out
+}
+
+/// [`prompt`] offering at most `cap` options, with the node that asks.
+fn read_prompt<'s>(
+	screen: &'s Screen,
+	fallback_msg: &str,
+	cap: usize,
+) -> Option<(Prompt, &'s Node)> {
 	let surface = screen.surfaces().live()?;
 	let doc = surface.doc();
 	let sf = surface.id();
@@ -501,7 +680,11 @@ fn read_prompt(screen: &Screen, fallback_msg: &str, cap: usize) -> Option<Prompt
 	find_questions_prompt(doc, doc.root(), sf, cap)
 }
 
-fn find_tool_approval(doc: &Document, sf: &str, fallback_msg: &str) -> Option<Prompt> {
+fn find_tool_approval<'d>(
+	doc: &'d Document,
+	sf: &str,
+	fallback_msg: &str,
+) -> Option<(Prompt, &'d Node)> {
 	let mut stack = vec![doc.root()];
 	while let Some(node) = stack.pop() {
 		if node.prop("status").and_then(Value::as_str) == Some("ask") {
@@ -529,32 +712,27 @@ fn find_tool_approval(doc: &Document, sf: &str, fallback_msg: &str) -> Option<Pr
 					})
 				});
 			let short = short_question(AskKind::Permission.as_str(), &text);
-			return Some(Prompt {
-				kind: AskKind::Permission,
-				text,
-				short,
-				detail,
-				options: Vec::new(),
+			let action = PromptAction::ToolApproval {
+				surface: sf.to_owned(),
+				node: node.id().to_owned(),
 				scopes,
-				action: PromptAction::ToolApproval {
-					surface: sf.to_owned(),
-					node: node.id().to_owned(),
-					scopes,
-				},
-			});
+			};
+			let kind = AskKind::Permission;
+			let options = Vec::new();
+			return Some((Prompt { kind, text, short, detail, options, scopes, action }, node));
 		}
 		stack.extend(doc.children(node));
 	}
 	None
 }
 
-fn find_overlay_prompt(
-	doc: &Document,
-	scope: &Node,
+fn find_overlay_prompt<'d>(
+	doc: &'d Document,
+	scope: &'d Node,
 	sf: &str,
 	fallback_msg: &str,
 	cap: usize,
-) -> Option<Prompt> {
+) -> Option<(Prompt, &'d Node)> {
 	// Permission overlay (`omp.overlay.permission`).
 	if let Some(overlay) = find_node(doc, scope, &|n| role(n).starts_with("omp.overlay.permission"))
 	{
@@ -590,7 +768,7 @@ fn find_overlay_prompt(
 				deny_btn_id,
 			}
 		};
-		return Some(Prompt {
+		let prompt = Prompt {
 			kind: AskKind::Permission,
 			text,
 			short,
@@ -598,7 +776,8 @@ fn find_overlay_prompt(
 			options: labels,
 			scopes: false,
 			action,
-		});
+		};
+		return Some((prompt, overlay));
 	}
 
 	// Ask overlay (`omp.overlay.ask`).
@@ -632,7 +811,7 @@ fn find_overlay_prompt(
 			},
 			_ => PromptAction::DisplayOnly,
 		};
-		return Some(Prompt {
+		let prompt = Prompt {
 			kind: AskKind::Question,
 			text,
 			short,
@@ -640,7 +819,8 @@ fn find_overlay_prompt(
 			options: labels,
 			scopes: false,
 			action,
-		});
+		};
+		return Some((prompt, overlay));
 	}
 
 	// Plan review overlay (`omp.overlay.planReview`).
@@ -659,7 +839,7 @@ fn find_overlay_prompt(
 		} else {
 			PromptAction::DisplayOnly
 		};
-		return Some(Prompt {
+		let prompt = Prompt {
 			kind: AskKind::Plan,
 			text,
 			short: String::from("Plan?"),
@@ -667,13 +847,27 @@ fn find_overlay_prompt(
 			options: Vec::new(),
 			scopes: false,
 			action,
-		});
+		};
+		return Some((prompt, overlay));
 	}
 
 	None
 }
 
-fn find_questions_prompt(doc: &Document, scope: &Node, sf: &str, cap: usize) -> Option<Prompt> {
+/// The item a `Kind::Questions` node shows.
+fn step(node: &Node) -> Option<&Value> {
+	let items = node.prop("items")?.as_array()?;
+	let step = node.prop("step").and_then(Value::as_u64);
+	let step = step.and_then(|s| usize::try_from(s).ok()).unwrap_or(0);
+	items.get(step.min(items.len().checked_sub(1)?))
+}
+
+fn find_questions_prompt<'d>(
+	doc: &'d Document,
+	scope: &'d Node,
+	sf: &str,
+	cap: usize,
+) -> Option<(Prompt, &'d Node)> {
 	let node = find_node(doc, scope, &|n| n.kind() == Kind::Questions)?;
 	let props = node.props();
 	let items = props.get("items")?.as_array()?;
@@ -726,7 +920,7 @@ fn find_questions_prompt(doc: &Document, scope: &Node, sf: &str, cap: usize) -> 
 	} else {
 		PromptAction::DisplayOnly
 	};
-	Some(Prompt {
+	let prompt = Prompt {
 		kind: AskKind::Question,
 		text,
 		short,
@@ -734,7 +928,8 @@ fn find_questions_prompt(doc: &Document, scope: &Node, sf: &str, cap: usize) -> 
 		options: labels,
 		scopes: false,
 		action,
-	})
+	};
+	Some((prompt, node))
 }
 
 /// An ask sheet's radio list: its id, then up to `cap` option labels and row
@@ -1012,5 +1207,87 @@ mod tests {
 		assert_eq!(p.events(Answer::Once), click("perm.actions.0"));
 		assert_eq!(p.events(Answer::Session), click("perm.actions.0"));
 		assert_eq!(p.events(Answer::Deny), click("perm.actions.deny"));
+	}
+
+	/// A screen whose chat shows `node` in its dock.
+	fn asking(node: Value) -> Screen {
+		let mut screen = Screen::with_config(80, 24, stencil_term::Config {
+			surfaces: true,
+			..stencil_term::Config::default()
+		});
+		let open = json!({"id": "s1", "mode": "inline", "role": "omp.session"});
+		let dock = json!({"id": "dock", "k": "col", "c": [node]});
+		let frame = json!({"sf": "s1", "s": 1, "ops": [["add", "dock", "s1", null, dock]]});
+		screen.feed(format!("\x1b_tsp;o;{open}\x1b\\\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		screen
+	}
+
+	#[test]
+	fn a_question_is_read_whole_where_a_notification_shortens_it() {
+		let question = format!("Which one? {}", "It matters for the plan. ".repeat(20));
+		let label = "The first one, which keeps every session where it is";
+		let option = |id: &str, label: &str, detail: Option<&str>| {
+			let detail = detail.map(|d| json!({"t": d}));
+			json!({"id": id, "k": "item", "p": {
+				"role": "omp.ask.option", "spans": [{"t": label}], "detail": detail}})
+		};
+		let sheet = |question: &str| {
+			asking(json!({"id": "ask", "k": "col", "p": {"role": "omp.overlay.ask"}, "c": [
+				{"id": "body", "k": "col", "c": [
+					{"id": "q", "k": "md", "p": {"role": "omp.ask.question", "md": question}},
+					{"id": "f0", "k": "col", "c": [
+						{"id": "f0.label", "k": "text", "p": {"text": "Storage"}},
+						{"id": "f0.options", "k": "list", "p": {"role": "omp.ask.options"}, "c": [
+							option("f0.options.0", label, Some("Nothing moves")),
+							option("f0.options.1", "Other", None)
+						]}
+					]}
+				]},
+				{"id": "actions", "k": "row", "p": {"role": "omp.actions"}, "c": [
+					{"id": "actions.submit", "k": "row", "p": {"role": "omp.btn"}}
+				]}
+			]}))
+		};
+		let screen = sheet(&question);
+		let (prompt, asked) = request(&screen).expect("a question");
+		assert_eq!(asked.text, question.trim());
+		assert_eq!(asked.detail.as_deref(), Some(&*format!("Storage\n{label}: Nothing moves")));
+		assert_eq!(asked.options, [label, "Other"]);
+		assert!(asked.complete);
+		assert!(prompt.text.len() < 100 && prompt.options[0].len() < 32, "a notification's stay");
+		// The same one again is itself, and another is not.
+		assert_eq!(request(&sheet(&question)).unwrap().1.id, asked.id);
+		assert_ne!(request(&sheet("Which two?")).unwrap().1.id, asked.id);
+		// More than is read: it can only be declined.
+		assert!(!request(&sheet(&"long ".repeat(20_000))).unwrap().1.complete);
+	}
+
+	#[test]
+	fn a_permission_is_complete_only_where_its_program_says_so() {
+		let sheet = |told: Value| {
+			let button = |key: &str| {
+				json!({"id": format!("p.actions.{key}"), "k": "row", "p": {"role": "omp.btn"},
+					"c": [{"id": format!("p.{key}.label"), "k": "text", "p": {"text": key}}]})
+			};
+			let screen = asking(json!({"id": "p", "k": "col",
+				"p": {"role": "omp.overlay.permission", "request": told}, "c": [
+				{"id": "p.q", "k": "md", "p": {"role": "omp.ask.question", "md": "`make …`"}},
+				{"id": "p.detail", "k": "code", "p": {"text": "make all"}},
+				{"id": "p.actions", "k": "row", "p": {"role": "omp.actions"},
+					"c": [button("deny"), button("0")]}
+			]}));
+			request(&screen).expect("a permission").1
+		};
+		let whole = sheet(json!({"id": "1", "title": "Run", "text": "make\tall", "complete": true}));
+		assert_eq!((whole.text.as_str(), whole.detail.as_deref()), ("Run", Some("make\tall")));
+		assert!(whole.complete);
+		// An older chat shows as much, but cannot say that it is all.
+		let shown = sheet(Value::Null);
+		assert_eq!((shown.text.as_str(), shown.detail.as_deref()), ("`make …`", Some("make all")));
+		assert!(!shown.complete);
+		for other in [json!("true"), json!(1), Value::Null] {
+			let told = json!({"id": "1", "title": "Run", "text": "make", "complete": other});
+			assert!(!sheet(told).complete);
+		}
 	}
 }

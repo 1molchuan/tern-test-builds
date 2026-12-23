@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Agents sidebar**: jump to agents and their subtasks on every connected machine, read results, answer approvals, send follow-ups or cancel.
+- **Agents sidebar**: jump to agents and their subtasks on every connected machine, read results, review each approval in full before you answer, send follow-ups or cancel.
 - **Delegate with `#`**: name local or remote agents in a chat and its agent calls them, then is woken when they finish, even after you reopen the window.
 - `tern agents` can start agents, send them follow-ups, answer their approvals, read their replies and cancel their tasks (`tern agents guide`).
 - **MCP tools for delegation**: `tern agents mcp` gives an agent the same commands as MCP tools; add it to the agent's own MCP settings.

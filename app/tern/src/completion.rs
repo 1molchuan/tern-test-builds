@@ -443,6 +443,7 @@ const COMMANDS: &[Cmd] = &[
 			},
 			Cmd {
 				flags: &[
+					valued("--request", "ID of the request answered", Arg::Text),
 					valued("--option", "option ID", Arg::Text),
 					valued("--text", "answer text", Arg::Text),
 				],

@@ -130,10 +130,40 @@ impl reactive::Reaction for PickerSync {
 #[derive(Clone, Copy)]
 struct Showing(bool);
 
-/// What names each agent a draft may mean, those its chat may not call too
-/// ([`Session::mentions`]), for the keys to look up.
-#[derive(Clone, Debug, Default)]
-struct AvailableMentions(Vec<String>);
+/// What the keys look up to tell whether a draft mentions an agent.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Lookup {
+	/// What names each agent a draft may mean, those its chat may not call too
+	/// ([`Session::mentions`]).
+	tokens:  Vec<String>,
+	/// Whether agents of the chat's own machine, and of others, may still be
+	/// missing from [`Self::tokens`] ([`Session::finding_agents`]).
+	finding: [bool; 2],
+	/// The draft of a chat that is not ready to have it edited here, as it
+	/// shows it: the keys go to the chat itself meanwhile.
+	unread:  Option<String>,
+}
+
+impl Lookup {
+	/// Whether `text` names an agent not found yet, for all this knows.
+	fn unsure(&self, text: &str) -> bool {
+		self.finding.contains(&true)
+			&& names(text).any(|name| self.finding[usize::from(name.contains('/'))])
+	}
+}
+
+/// A draft sent before it could go with what its agent needs for the mentions
+/// in it: it stays in the composer, and goes by itself once it can, unless it
+/// is edited first.
+struct Held {
+	text:  String,
+	via:   Via,
+	/// When it stops waiting for agents to be found, and goes by those known.
+	until: f64,
+}
+
+/// How long a draft waits for a machine to say which agents it has (ms).
+const FINDING_MS: f64 = 5_000.0;
 
 /// How the user sent a draft.
 #[derive(Clone, Copy)]
@@ -246,20 +276,39 @@ fn choices(s: &Session, origin: u64, query: &str) -> Vec<Choice> {
 	rows
 }
 
+/// Every word of `text` after a `#` that may be an agent's name, known or not.
+fn names(text: &str) -> impl Iterator<Item = &str> {
+	text.match_indices(['#', '＃']).filter_map(|(at, mark)| {
+		let name = &text[at + mark.len()..];
+		let end = name.find(|c: char| !c.is_ascii_alphanumeric() && !"_-/.".contains(c));
+		let name = &name[..end.unwrap_or(name.len())];
+		(text[..at].chars().next_back().is_none_or(boundary)
+			&& name.bytes().any(|b| b.is_ascii_alphabetic()))
+		.then_some(name)
+	})
+}
+
+/// The draft in `grid`'s composer.
+fn draft(doc: &Document, grid: GridHandle) -> Option<&str> {
+	let read = grid.get(doc).and_then(|g| doc.host_text(g.input()));
+	read.map(|field| field.text.as_str()).or_else(|| {
+		doc.state::<Lookup>(grid.root())
+			.and_then(|lookup| lookup.unread.as_deref())
+	})
+}
+
 fn has_mentions(doc: &Document, grid: GridHandle) -> bool {
-	let Some(input) = grid.get(doc).and_then(|g| doc.host_text(g.input())) else {
+	let Some(text) = draft(doc, grid) else {
 		return false;
 	};
-	if doc.state::<Mentions>(grid.root()).is_some_and(|mentions| {
-		mentions
-			.items
-			.iter()
-			.any(|m| m.spans(&input.text).next().is_some())
-	}) {
-		return true;
-	}
-	doc.state::<AvailableMentions>(grid.root())
-		.is_some_and(|available| !exact_mentions(&input.text, &available.0).is_empty())
+	let picked = doc.state::<Mentions>(grid.root()).is_some_and(|mentions| {
+		let mut items = mentions.items.iter();
+		items.any(|m| m.spans(text).next().is_some())
+	});
+	picked
+		|| doc.state::<Lookup>(grid.root()).is_some_and(|lookup| {
+			!exact_mentions(text, &lookup.tokens).is_empty() || lookup.unsure(text)
+		})
 }
 
 fn other_overlay_open(doc: &Document, grid: GridHandle) -> bool {
@@ -279,21 +328,20 @@ fn other_overlay_open(doc: &Document, grid: GridHandle) -> bool {
 }
 
 fn layer_overlay_open(doc: &stencil_term::surface::Document) -> bool {
-	doc.has_blocking_overlay()
-		|| doc.get("layer").is_some_and(|layer| {
-			doc.children(layer).any(|n| {
-				n.kind() != stencil_term::surface::Kind::Toast
-					&& n.prop("hidden").and_then(serde_json::Value::as_bool) != Some(true)
-			})
+	doc.get("layer").is_some_and(|layer| {
+		doc.children(layer).any(|n| {
+			n.kind() != stencil_term::surface::Kind::Toast
+				&& n.prop("hidden").and_then(serde_json::Value::as_bool) != Some(true)
 		})
+	})
 }
 
-fn blocked(app: &Tern, grid: GridHandle, surface: &stencil_term::Surface) -> bool {
+/// Whether something of the window's own is open over `grid`'s composer.
+fn covered(app: &Tern, grid: GridHandle) -> bool {
 	super::complete::is_open(app)
 		|| stage::overlay_holds_keys(app)
 		|| super::surface::popover_open(app)
 		|| other_overlay_open(&app.ui, grid)
-		|| layer_overlay_open(surface.doc())
 }
 
 fn composer_ready(app: &Tern, id: u64, grid: GridHandle) -> Option<Chat> {
@@ -306,7 +354,9 @@ fn composer_ready(app: &Tern, id: u64, grid: GridHandle) -> Option<Chat> {
 	if !surfaces.features().edit
 		|| !surfaces.features().send
 		|| !surface.listens()
-		|| blocked(app, grid, surface)
+		|| covered(app, grid)
+		|| doc.has_blocking_overlay()
+		|| layer_overlay_open(doc)
 		|| tern_surface::View::viewing(surface).is_some()
 		|| !doc
 			.focus()
@@ -465,17 +515,23 @@ pub(super) fn sync(app: &mut Tern) {
 	{
 		// Every keystroke comes by here, and the agents hardly ever change.
 		let agents = app.session.mentions(id);
-		let same =
-			app.ui
-				.state::<AvailableMentions>(grid.root())
-				.is_some_and(|AvailableMentions(held)| {
-					held.len() == agents.len()
-						&& agents.iter().zip(held).all(|(m, held)| m.is_token(held))
-				});
+		let finding = [false, true].map(|away| app.session.finding_agents(id, away));
+		let unread = unread(&app.session, id);
+		let same = app.ui.state::<Lookup>(grid.root()).is_some_and(|held| {
+			held.finding == finding
+				&& held.unread == unread
+				&& held.tokens.len() == agents.len()
+				&& agents
+					.iter()
+					.zip(&held.tokens)
+					.all(|(m, held)| m.is_token(held))
+		});
 		if !same {
 			let tokens = agents.iter().map(Mentionable::token).collect();
-			app.ui.set_state(grid.root(), AvailableMentions(tokens));
+			app.ui
+				.set_state(grid.root(), Lookup { tokens, finding, unread });
 		}
+		release(app, id, grid);
 	}
 	let Some(id) = app.delegate.as_ref().map(|menu| menu.origin.pane) else {
 		return;
@@ -732,30 +788,67 @@ fn act(app: &mut Tern, id: u64, action: Action) {
 	app.render();
 }
 
-/// Sends pane `id`'s draft with what its agent needs for the mentions in it.
-/// A draft that turns out to mention nothing goes the way it always did, and
-/// one that cannot go stays, saying why.
-fn submit(app: &mut Tern, id: u64, via: Via) {
-	close(app);
-	let Some(grid) = app.stage.grid_handle(id) else {
-		return;
+/// The draft of pane `id`'s chat while the chat takes no edits
+/// ([`Lookup::unread`]).
+fn unread(session: &Session, id: u64) -> Option<String> {
+	let surface = session
+		.pane(id)?
+		.term
+		.as_ref()?
+		.screen()
+		.surfaces()
+		.live()?;
+	let doc = surface.doc();
+	let field = doc.focus().and_then(|n| doc.get(n))?;
+	(surface.chat()
+		&& field.prop("readonly").and_then(serde_json::Value::as_bool) == Some(true)
+		&& part::in_prompt_composer(doc, field))
+	.then(|| field.text().to_owned())
+}
+
+/// Whether sending the way of `via` reaches the prompt composer of pane
+/// `id`'s chat, rather than what is open over it.
+fn reaches_composer(app: &Tern, id: u64, grid: GridHandle, via: Via) -> bool {
+	let term = app.session.pane(id).and_then(|p| p.term.as_ref());
+	let Some(surface) = term.and_then(|term| term.screen().surfaces().live()) else {
+		return false;
 	};
-	let Some(origin) = composer_ready(app, id, grid).filter(|_| app.session.focus_id() == Some(id))
-	else {
-		return hand_back(app, id, grid, via);
-	};
-	// Picked in another conversation: its names count as typed.
-	if app
-		.ui
-		.state::<Mentions>(grid.root())
-		.is_some_and(|m| !m.origin.is(&origin))
-	{
-		app.ui.take_state::<Mentions>(grid.root());
+	let doc = surface.doc();
+	if !surface.chat() {
+		return false;
 	}
-	let Some(input) = grid.get(&app.ui).and_then(|g| app.ui.host_text(g.input())) else {
-		return hand_back(app, id, grid, via);
-	};
-	let text = &input.text;
+	match via {
+		Via::Click(_) => true,
+		// A question docked over the composer may have lent it the keys.
+		Via::Enter => {
+			app.session.focus_id() == Some(id)
+				&& !covered(app, grid)
+				&& !layer_overlay_open(doc)
+				&& doc
+					.focus()
+					.and_then(|n| doc.get(n))
+					.is_some_and(|n| part::in_prompt_composer(doc, n))
+		},
+	}
+}
+
+/// What a draft becomes for the agent it goes to.
+enum Told {
+	/// It mentions nobody: it goes as it is.
+	Plain,
+	/// The draft with what the agent needs.
+	Prompt(String),
+	/// It cannot go, and why.
+	Kept(Cow<'static, str>),
+}
+
+/// What the agent of pane `id`'s chat is to be told for draft `text`.
+fn told(app: &mut Tern, id: u64, grid: GridHandle, text: &str) -> Told {
+	// Back from the queue of a chat that was not ready, it has it all already.
+	let own = text.split_once("\n\n[tern orchestration]");
+	if own.is_some_and(|(own, _)| matches!(told(app, id, grid, own), Told::Prompt(p) if p == text)) {
+		return Told::Plain;
+	}
 	let withheld = app
 		.session
 		.mentions(id)
@@ -770,7 +863,7 @@ fn submit(app: &mut Tern, id: u64, via: Via) {
 		} else {
 			tr!("stage.delegate.withheld", machine = Arg::display(&home_name(app, id)))
 		};
-		return keep(app, id, why.into());
+		return Told::Kept(why.into());
 	}
 	let selected = app
 		.ui
@@ -783,10 +876,10 @@ fn submit(app: &mut Tern, id: u64, via: Via) {
 				.map(move |span| (span, &item.choice.target, item.reference))
 		});
 	let Some(prompt) = app.session.annotate_mentions(id, text, selected) else {
-		return keep(app, id, tr!("stage.delegate.changed"));
+		return Told::Kept(tr!("stage.delegate.changed"));
 	};
-	if prompt == *text {
-		return hand_back(app, id, grid, via);
+	if prompt == text {
+		return Told::Plain;
 	}
 	// Its agent asks this window over its daemon, which must know how.
 	let relays = app
@@ -796,19 +889,152 @@ fn submit(app: &mut Tern, id: u64, via: Via) {
 		.is_some_and(Client::relays_delegates);
 	if host_of(id) != LOCAL && !relays {
 		let why = tr!("stage.delegate.remote_old", machine = Arg::display(&home_name(app, id)));
-		return keep(app, id, why.into());
+		return Told::Kept(why.into());
 	}
+	Told::Prompt(prompt)
+}
+
+/// What sleeping pane `id` is to be sent once it wakes for its draft `text`:
+/// `Some(None)` for just that, and `None` when it stays, the user told why.
+pub(super) fn sending_asleep(app: &mut Tern, id: u64, text: &str) -> Option<Option<String>> {
+	let Some(grid) = app.stage.grid_handle(id) else {
+		return Some(None);
+	};
+	if hold(app, id, grid, text, Via::Enter) {
+		return None;
+	}
+	match told(app, id, grid, text) {
+		Told::Plain => Some(None),
+		Told::Prompt(prompt) => {
+			app.ui.take_state::<Mentions>(grid.root());
+			Some(Some(prompt))
+		},
+		Told::Kept(why) => {
+			keep(app, id, why);
+			None
+		},
+	}
+}
+
+/// Keeps draft `text` for later when it may call agents and cannot go with
+/// what that takes yet ([`Held`]); whether it did.
+fn hold(app: &mut Tern, id: u64, grid: GridHandle, text: &str, via: Via) -> bool {
+	let root = grid.root();
+	let now = app.ui.now;
+	let Some(lookup) = app.ui.state::<Lookup>(root) else {
+		return false;
+	};
+	let held = app.ui.state::<Held>(root).filter(|held| held.text == text);
+	let again = held.is_some();
+	let until = held.map_or(now + FINDING_MS, |held| held.until);
+	let finding = lookup.unsure(text) && now < until;
+	if !finding && lookup.unread.is_none() {
+		app.ui.take_state::<Held>(root);
+		return false;
+	}
+	app.ui
+		.set_state(root, Held { text: text.to_owned(), via, until });
+	if !again {
+		keep(app, id, tr!("stage.delegate.held"));
+	}
+	true
+}
+
+/// Sends pane `id`'s held draft once nothing keeps it any more; one edited
+/// since is the user's to send again.
+fn release(app: &mut Tern, id: u64, grid: GridHandle) {
+	let root = grid.root();
+	let Some(held) = app.ui.state::<Held>(root) else {
+		return;
+	};
+	// Its field may show only in the next frame.
+	let Some(text) = draft(&app.ui, grid) else {
+		return;
+	};
+	if text != held.text {
+		app.ui.take_state::<Held>(root);
+		return;
+	}
+	let waits = app.ui.state::<Lookup>(root).is_some_and(|lookup| {
+		lookup.unread.is_some() || lookup.unsure(text) && app.ui.now < held.until
+	});
+	let via = held.via;
+	if !waits {
+		defer(&mut app.ui, move |app| {
+			// Once, however many frames asked.
+			if app.ui.state::<Held>(root).is_some() {
+				submit(app, id, via);
+			}
+		});
+	}
+}
+
+/// Sends pane `id`'s draft with what its agent needs for the mentions in it.
+/// A draft that turns out to mention nothing goes the way it always did, and
+/// one that cannot go stays, saying why.
+fn submit(app: &mut Tern, id: u64, via: Via) {
+	close(app);
+	let Some(grid) = app.stage.grid_handle(id) else {
+		return;
+	};
+	if app.session.pane(id).is_some_and(|p| p.hibernated) {
+		if composer::send_asleep(app, id).is_none() {
+			hand_back(app, id, grid, via);
+		}
+		return;
+	}
+	if !reaches_composer(app, id, grid, via) {
+		return hand_back(app, id, grid, via);
+	}
+	let origin = app
+		.session
+		.pane(id)
+		.and_then(|pane| Chat::of(&app.session, pane));
+	// Picked in another conversation: its names count as typed.
+	if let Some(origin) = &origin
+		&& app
+			.ui
+			.state::<Mentions>(grid.root())
+			.is_some_and(|m| !m.origin.is(origin))
+	{
+		app.ui.take_state::<Mentions>(grid.root());
+	}
+	let Some(text) = draft(&app.ui, grid).map(str::to_owned) else {
+		return hand_back(app, id, grid, via);
+	};
+	if hold(app, id, grid, &text, via) {
+		return;
+	}
+	// From here on it goes with what its mentions need, or not at all.
+	let prompt = match told(app, id, grid, &text) {
+		Told::Plain => return hand_back(app, id, grid, via),
+		Told::Kept(why) => return keep(app, id, why),
+		Told::Prompt(prompt) => prompt,
+	};
 	let pane = app.session.pane_mut(id).expect("origin");
-	if pane.working() || pane.agent.pending {
+	let surfaces = pane.term.as_ref().map(|term| term.screen().surfaces());
+	let Some((surfaces, surface)) = surfaces.and_then(|s| Some((s, s.live()?))) else {
+		return keep(app, id, tr!("stage.delegate.changed"));
+	};
+	if pane.working() || pane.agent.pending || surface.doc().has_blocking_overlay() {
 		return keep(app, id, tr!("stage.delegate.busy"));
 	}
-	let attached = pane
-		.term
-		.as_ref()
-		.and_then(|term| term.screen().surfaces().live())
-		.and_then(|surface| surface.composer_draft())
-		.is_some_and(|draft| draft.has_attachments);
-	if attached {
+	if origin.is_none() || !surface.listens() || tern_surface::View::viewing(surface).is_some() {
+		return keep(app, id, tr!("stage.delegate.changed"));
+	}
+	// Its session is still opening, or never does: the chat keeps what is sent
+	// until then in its own queue, as it does any message.
+	if surfaces.composer_unready() || !surfaces.features().send {
+		if !there(app, id, via) || !replace(app, id, &prompt, prompt.len()) {
+			return keep(app, id, tr!("stage.delegate.changed"));
+		}
+		app.ui.take_state::<Mentions>(grid.root());
+		return hand_back(app, id, grid, via);
+	}
+	if surface
+		.composer_draft()
+		.is_some_and(|draft| draft.has_attachments)
+	{
 		return keep(app, id, tr!("stage.delegate.attachments"));
 	}
 	let Some(event) = agents::chat_send(pane, &prompt) else {
@@ -828,14 +1054,18 @@ fn home_name(app: &Tern, id: u64) -> String {
 		.map_or_default(|h| h.name.clone())
 }
 
+/// Whether pane `id`'s composer can still be given the Enter or click.
+fn there(app: &Tern, id: u64, via: Via) -> bool {
+	match via {
+		Via::Enter => composer::focused_grid(app) == Some(id),
+		Via::Click(button) => app.ui.contains(button),
+	}
+}
+
 /// Gives the Enter or click [`bind`] held back to the composer, which takes
 /// it as though it had never been looked at.
 fn hand_back(app: &mut Tern, id: u64, grid: GridHandle, via: Via) {
-	let there = match via {
-		Via::Enter => composer::focused_grid(app) == Some(id),
-		Via::Click(button) => app.ui.contains(button),
-	};
-	if !there {
+	if !there(app, id, via) {
 		return;
 	}
 	app.ui.set_state(grid.root(), HandedBack);
@@ -1187,6 +1417,207 @@ mod tests {
 			.test_attach_recording_client(host_of(id), crate::daemon::wire::DELEGATE_LEVEL - 1);
 		settle(&mut app);
 		kept(&mut app, &log, &old);
+	}
+
+	/// Sets `props` on the composer's editor, as its program does.
+	fn set_editor(app: &mut Tern, id: u64, props: &serde_json::Value) {
+		let surface = agents::chat(app.session.pane(id).unwrap()).unwrap();
+		let frame = json!({"sf": surface.id(), "s": surface.seq() + 1,
+			"ops": [["set", "k.line/input", props]]});
+		output(&mut app.session, id, format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		settle(app);
+	}
+
+	/// The one message `log` holds, split where what Tern adds begins.
+	fn one_sent(log: &Log) -> (String, String) {
+		let sent = heard(log, "send");
+		assert_eq!(sent.len(), 1, "{sent:?}");
+		let text = sent[0]["text"].as_str().unwrap();
+		let (own, added) = text.split_once("\n\n[tern orchestration]").expect(text);
+		(own.to_owned(), added.to_owned())
+	}
+
+	#[test]
+	fn a_call_sent_before_the_session_opens_waits_in_the_chat_with_its_instructions() {
+		let text = "让 #claude 检查";
+		for click in [false, true] {
+			let (mut app, id, log) = main_chat(&["claude"], false);
+			set_editor(&mut app, id, &json!({"sendable": false}));
+			type_text(&mut app, text);
+			let written = sending(&mut app, &log, click);
+			// The chat takes the draft with all of it, then the Enter or click
+			// that has it queue what it holds: once, and nothing else is sent.
+			let edits = heard_in(&written, "edit");
+			assert_eq!(edits.len(), 1, "{written:?}");
+			let told = edits[0]["text"].as_str().unwrap();
+			let (own, added) = told.split_once("\n\n[tern orchestration]").expect(told);
+			assert_eq!(own, text);
+			assert_eq!(added.matches("agent=claude").count(), 1);
+			assert!(heard_in(&written, "send").is_empty());
+			let submits = if click {
+				heard_in(&written, "action").len()
+			} else {
+				let (_, after) = written.rsplit_once("\x1b\\").unwrap();
+				assert!(!after.is_empty(), "the Enter comes after the draft");
+				after
+					.matches('\r')
+					.count()
+					.max(after.matches("\x1b[13").count())
+			};
+			assert_eq!(submits, 1, "{written:?}");
+			let kept = [tr!("stage.delegate.held"), tr!("stage.delegate.busy")];
+			let shown = toasts(&app);
+			assert!(!shown.iter().any(|t| kept.iter().any(|k| t.contains(&**k))), "{shown:?}");
+		}
+
+		// An ordinary one is left to the chat as it is.
+		sent_as_ever("before the session", false, |app, id| {
+			set_editor(app, id, &json!({"sendable": false}));
+			type_text(app, "修一下 #42");
+		});
+
+		// Taken back from the queue, it says so only once.
+		let (mut app, id, log) = main_chat(&["claude"], false);
+		let grid = app.stage.grid_handle(id).unwrap();
+		let Told::Prompt(prompt) = told(&mut app, id, grid, text) else {
+			panic!("it calls Claude");
+		};
+		assert!(matches!(told(&mut app, id, grid, &prompt), Told::Plain));
+		set_editor(&mut app, id, &json!({"sendable": false}));
+		type_text(&mut app, "x");
+		assert!(replace(&mut app, id, &prompt, prompt.len()));
+		let written = sending(&mut app, &log, false);
+		assert!(heard_in(&written, "edit").is_empty() && !written.is_empty(), "{written:?}");
+	}
+
+	/// The events of kind `kind` in `written`.
+	fn heard_in(written: &str, kind: &str) -> Vec<serde_json::Value> {
+		let log = Log::default();
+		log.lock().extend_from_slice(written.as_bytes());
+		heard(&log, kind)
+	}
+
+	#[test]
+	fn a_call_sent_before_the_agents_are_found_goes_by_itself_once_they_are() {
+		let text = "让 #claude 检查";
+		for click in [false, true] {
+			let (mut app, _, log) = main_chat(&[], false);
+			app.session.agents.look();
+			settle(&mut app);
+			type_text(&mut app, text);
+			for _ in 0..2 {
+				assert!(sending(&mut app, &log, click).is_empty(), "nothing goes without");
+				assert_eq!(draft(&app), text);
+			}
+			let held = tr!("stage.delegate.held");
+			assert!(toasts(&app).iter().any(|t| t.contains(&*held)), "{:?}", toasts(&app));
+			app.session.agents.offer(&["claude"]);
+			for _ in 0..3 {
+				settle(&mut app);
+				app.drain_deferred();
+			}
+			let (own, added) = one_sent(&log);
+			assert_eq!(own, text);
+			assert!(added.contains("agent=claude"));
+			assert_eq!(draft(&app), "");
+		}
+
+		// One edited since is the user's to send.
+		let (mut app, _, log) = main_chat(&[], false);
+		app.session.agents.look();
+		settle(&mut app);
+		type_text(&mut app, text);
+		assert!(sending(&mut app, &log, false).is_empty());
+		type_text(&mut app, "!");
+		app.session.agents.offer(&["claude"]);
+		settle(&mut app);
+		app.drain_deferred();
+		assert!(heard(&log, "send").is_empty());
+		assert_eq!(draft(&app), format!("{text}!"));
+
+		// What is no agent's name is not held up, nor for ever.
+		let (mut app, _, log) = main_chat(&[], false);
+		app.session.agents.look();
+		settle(&mut app);
+		type_text(&mut app, "看 #42 和 #标题");
+		assert!(!sending(&mut app, &log, false).is_empty());
+		let (mut app, _, log) = main_chat(&[], false);
+		app.session.agents.look();
+		settle(&mut app);
+		type_text(&mut app, "#fix");
+		assert!(sending(&mut app, &log, false).is_empty());
+		app.ui.now += FINDING_MS;
+		assert!(!sending(&mut app, &log, false).is_empty());
+	}
+
+	#[test]
+	fn a_chat_that_takes_no_edits_yet_is_sent_the_call_once_it_does() {
+		// As the chat of an older Tern on another machine starts.
+		let text = "让 #claude 检查";
+		let (mut app, id, log) = main_chat(&["claude"], false);
+		set_editor(&mut app, id, &json!({"sendable": false, "readonly": true, "text": text}));
+		assert!(sending(&mut app, &log, false).is_empty(), "not without what it needs");
+		// Its agent never starts: the draft stays with it.
+		set_editor(&mut app, id, &json!({"startError": "no such program"}));
+		app.drain_deferred();
+		assert!(heard(&log, "send").is_empty());
+		assert_eq!(
+			app.ui
+				.state::<Lookup>(app.stage.grid_handle(id).unwrap().root())
+				.unwrap()
+				.unread
+				.as_deref(),
+			Some(text)
+		);
+		// It does after all.
+		set_editor(&mut app, id, &json!({"startError": null, "sendable": true, "readonly": false}));
+		for _ in 0..3 {
+			settle(&mut app);
+			app.drain_deferred();
+		}
+		let (own, added) = one_sent(&log);
+		assert_eq!(own, text);
+		assert!(added.contains("agent=claude"));
+	}
+
+	#[test]
+	fn no_way_past_the_composer_sends_a_call_without_its_instructions() {
+		let text = "#claude 检查";
+		let overlay = |app: &mut Tern, id: u64, region: &str, node: serde_json::Value| {
+			let surface = agents::chat(app.session.pane(id).unwrap()).unwrap();
+			let frame = json!({"sf": surface.id(), "s": surface.seq() + 1,
+				"ops": [["add", node["id"], region, null, node]]});
+			output(&mut app.session, id, format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+			settle(app);
+		};
+		// A question over the composer that lent it the keys.
+		for click in [false, true] {
+			let (mut app, id, log) = main_chat(&["claude"], false);
+			type_text(&mut app, text);
+			let sheet = json!({"id": "perm", "k": "col", "p": {"role": "omp.overlay.permission"}});
+			overlay(&mut app, id, "dock", sheet);
+			let sent = sending(&mut app, &log, click);
+			assert!(heard_in(&sent, "action").is_empty() && !sent.contains('\r'), "{sent:?}");
+			assert_eq!(draft(&app), text);
+			let busy = tr!("stage.delegate.busy");
+			assert!(toasts(&app).iter().any(|t| t.contains(&*busy)), "{:?}", toasts(&app));
+		}
+		// The Send button beside a list the chat has open.
+		let (mut app, id, log) = main_chat(&["claude"], false);
+		type_text(&mut app, text);
+		let list = json!({"id": "menu", "k": "list", "p": {}});
+		overlay(&mut app, id, "layer", list);
+		sending(&mut app, &log, true);
+		assert_eq!(one_sent(&log).0, text);
+
+		// Asleep, it is told before it is queued for the wake.
+		let (mut app, id, _) = main_chat(&["claude"], false);
+		let asleep = sending_asleep(&mut app, id, text).unwrap().unwrap();
+		assert!(asleep.starts_with(text) && asleep.contains("agent=claude"));
+		assert_eq!(sending_asleep(&mut app, id, "#fix"), Some(None));
+		app.session.agents.look();
+		settle(&mut app);
+		assert_eq!(sending_asleep(&mut app, id, text), None, "it waits for them to be found");
 	}
 
 	/// A chat on devbox, whose Tern passes on what its agents ask, beside a

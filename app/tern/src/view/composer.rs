@@ -447,10 +447,22 @@ fn sleeping_return(app: &mut Tern, press: &KeyPress) -> Option<bool> {
 	if press.mods.shift || press.mods.alt {
 		return Some(apply(app, EditOp::Insert("\n")));
 	}
+	send_asleep(app, id)
+}
+
+/// Queues sleeping pane `id`'s draft to be sent once it runs, and wakes it;
+/// `None` without a composer. A draft that calls an agent goes with what that
+/// takes, or stays, as [`super::delegate::sending_asleep`] says.
+pub(super) fn send_asleep(app: &mut Tern, id: u64) -> Option<bool> {
+	let term = app.session.pane_mut(id)?.term.as_mut()?;
+	let mut draft = app.stage.surfaces(id)?.keep_draft(&app.ui, term)?;
+	draft.text = match super::delegate::sending_asleep(app, id, &draft.text) {
+		Some(prompt) => prompt.unwrap_or(draft.text),
+		None => return Some(true),
+	};
 	let pane = app.session.pane_mut(id)?;
 	let term = pane.term.as_mut()?;
 	let views = app.stage.surfaces_only_mut(id)?;
-	let draft = views.keep_draft(&app.ui, term)?;
 	// The next key edits a fresh draft, even in the same dispatch turn.
 	if !views.redraft(&mut app.ui, term, &draft.node, "", 0) {
 		return None;

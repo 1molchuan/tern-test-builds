@@ -47,8 +47,12 @@ pub(crate) enum Operation {
 		watch:     bool,
 	},
 	Answer {
-		spec:  String,
-		reply: Answer,
+		spec:    String,
+		/// The request it is for, as [`Self::Read`] names it. An older command
+		/// names none, which answers nothing.
+		#[serde(default)]
+		request: String,
+		reply:   Answer,
 	},
 	Watch {
 		spec: String,
@@ -80,7 +84,7 @@ impl Operation {
 			},
 			Self::Tasks { parent } => parent.as_deref().map_or(Ok(()), reference),
 			Self::Send { spec, prompt, .. } => reference(spec).and_then(|()| prompted(prompt)),
-			Self::Answer { spec, reply: Answer::Option(reply) | Answer::Text(reply) } => {
+			Self::Answer { spec, reply: Answer::Option(reply) | Answer::Text(reply), .. } => {
 				reference(spec).and_then(|()| filled(reply, "an answer"))
 			},
 			Self::Read(spec) | Self::Watch { spec, .. } | Self::Cancel(spec) => reference(spec),
@@ -114,12 +118,14 @@ Append --json for structured output.
   tasks [--parent REF]
   read REF
   send REF [--interrupt] [--watch] TEXT
-  answer REF (--option ID | --text T)
+  answer REF --request ID (--option ID | --text T)
   watch REF | unwatch REF | cancel REF
   mcp (serves these commands as MCP tools over stdio)
 Use - for PROMPT or TEXT to read stdin. Use a task ID or chat reference as REF.
 Send queues by default. After dispatching with --watch, end your turn and do not poll.
 You will be woken when the task finishes. Read the result with "$TERN_EXE" agents read REF.
+Before you answer, read all of the request: answer takes the request ID read shows, and
+only for that request. One marked [incomplete] can only be denied here.
 Use hosts to check availability and persistence. Its first column is what --host takes."#;
 
 /// How to use `tern agents`, for an agent on this machine: a `windows` one
@@ -240,10 +246,16 @@ pub(crate) fn operation_text(op: &Operation, result: &Value) -> String {
 				out.push_str("[truncated]\n");
 			}
 			let question = &result["question"];
+			if let Some(id) = question["request"].as_str() {
+				let _ = writeln!(out, "request\t{id}");
+			}
 			for field in ["text", "detail"] {
 				if let Some(text) = question[field].as_str() {
 					let _ = writeln!(out, "{text}");
 				}
+			}
+			if question["complete"] == false {
+				out.push_str("[incomplete]\n");
 			}
 			for choice in question["options"].as_array().into_iter().flatten() {
 				let _ = writeln!(

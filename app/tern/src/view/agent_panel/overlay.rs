@@ -55,6 +55,18 @@ pub(super) struct Overlay {
 	interrupt:  bool,
 	#[cfg(native)]
 	snapshot:   Option<Snapshot>,
+	/// The request an approval popover shows ([`api::Question::request`]).
+	#[cfg(native)]
+	asked:      Option<String>,
+	/// Another request took its place since: its answers are not offered
+	/// where the old one's were until the user asks to see it.
+	#[cfg(native)]
+	replaced:   bool,
+	/// Whether the keys were in the sidebar's list when it opened, which gets
+	/// them back. Otherwise the pane does: what is typed to it next must not
+	/// run a row's shortcuts.
+	#[cfg(native)]
+	from_list:  bool,
 }
 
 #[cfg(native)]
@@ -74,7 +86,8 @@ enum PopAction {
 	OpenPane(u64),
 	Copy(String),
 	SwitchTo(PopoverKind),
-	Answer(String),
+	Answer { request: String, option: String },
+	Renew,
 	ToggleInterrupt,
 	SubmitFollowUp,
 }
@@ -118,10 +131,13 @@ pub(super) fn close(app: &mut Tern, restore_focus: bool) {
 	};
 	let anchor_key = app.agent_panel.overlay.anchor_key.take();
 	let task_id = app.agent_panel.overlay.task_id.take();
+	let from_list = app.agent_panel.overlay.from_list;
 	app.agent_panel.overlay.kind = None;
 	app.agent_panel.overlay.field = None;
 	app.agent_panel.overlay.interrupt = false;
 	app.agent_panel.overlay.snapshot = None;
+	app.agent_panel.overlay.asked = None;
+	app.agent_panel.overlay.replaced = false;
 	if app.ui.contains(root) {
 		// Drop the singleton id before retiring so any immediately opened popover
 		// owns `#tn-ap-pop` while the old card plays its `.pop.closing` glass
@@ -137,7 +153,12 @@ pub(super) fn close(app: &mut Tern, restore_focus: bool) {
 	}
 	app.render();
 	if restore_focus && app.agent_panel.open && !phone::on(app) {
-		super::focus_row_after_overlay(app, anchor_key.as_ref(), task_id.as_deref());
+		if from_list {
+			super::focus_row_after_overlay(app, anchor_key.as_ref(), task_id.as_deref());
+		} else {
+			app.ui.blur();
+			crate::view::stage::focus_grid(app);
+		}
 	}
 }
 
@@ -182,6 +203,11 @@ pub(super) fn sync(app: &mut Tern) {
 	let pane_id = pane_for_task(app, &reading.task);
 	let snap = snapshot_of(&reading, pane_id.is_some());
 	if app.agent_panel.overlay.snapshot.as_ref() != Some(&snap) {
+		let now = request_of(&reading);
+		let replaced = now.is_some() && now != app.agent_panel.overlay.asked;
+		if kind == PopoverKind::Approval && replaced {
+			app.agent_panel.overlay.replaced = true;
+		}
 		app.agent_panel.overlay.snapshot = Some(snap);
 		paint_popover(app, root, kind, &reading, pane_id);
 	}
@@ -213,6 +239,11 @@ pub(super) fn open_desktop(
 			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &err.to_string(), "");
 			return;
 		},
+	};
+	let from_list = if app.agent_panel.overlay.is_open() {
+		app.agent_panel.overlay.from_list
+	} else {
+		super::list_has_focus(app)
 	};
 	close(app, false);
 	let anchor_node = super::subline_node_for(app, anchor_key.as_ref(), &task_id);
@@ -292,6 +323,9 @@ pub(super) fn open_desktop(
 		field: None,
 		interrupt: false,
 		snapshot: Some(snap),
+		asked: request_of(&reading),
+		replaced: false,
+		from_list,
 	};
 	paint_popover(app, root, kind, &reading, pane_id);
 	focus_popover(app, root, kind);
@@ -428,9 +462,14 @@ fn push_phone_approval(app: &mut Tern, task_id: &str) {
 		if let Some(q) = &reading.question {
 			let _ = ui!(retain doc, page =>
 				<div class="ap-ps-card">
-					<div class="ap-pop-qtext">{q.text.as_str()}</div>
-					if let Some(detail) = q.detail.as_deref().filter(|d| !d.is_empty()) {
-						<pre class="ap-pop-detail">{detail}</pre>
+					if let Some(text) = headline(q) {
+						<div class="ap-pop-qtext">{broken(text)}</div>
+					}
+					if let Some(detail) = q.detail.as_deref() {
+						<pre class="ap-pop-detail">{broken(detail)}</pre>
+					}
+					if !q.complete {
+						<div class="ap-pop-hint warn">{tr!("stage.tasks.approval_incomplete")}</div>
 					}
 				</div>
 			);
@@ -439,8 +478,9 @@ fn push_phone_approval(app: &mut Tern, task_id: &str) {
 				for opt in &q.options {
 					let tid = tid.clone();
 					let opt_id = opt.id.clone();
+					let request = q.request.clone();
 					let deny = is_deny_option(&opt.id, &opt.label);
-					let mut row = phone_sheet::Row::new(opt.label.clone()).key(if deny {
+					let mut row = phone_sheet::Row::new(broken(&opt.label)).key(if deny {
 						"ap-ps-opt-deny"
 					} else {
 						"ap-ps-opt"
@@ -451,11 +491,13 @@ fn push_phone_approval(app: &mut Tern, task_id: &str) {
 					row.on_click(move |doc| {
 						let tid = tid.clone();
 						let opt_id = opt_id.clone();
+						let request = request.clone();
 						super::super::defer(doc, move |app| {
 							match api::answer(
 								&mut app.session,
 								&Caller::User,
 								&tid,
+								&request,
 								&Reply::Option(opt_id),
 							) {
 								Ok(_) => {
@@ -463,6 +505,9 @@ fn push_phone_approval(app: &mut Tern, task_id: &str) {
 									app.render();
 								},
 								Err(err) => {
+									if err == api::Error::Replaced {
+										phone_sheet::close(app);
+									}
 									stencil_kit::toast_level(
 										&mut app.ui,
 										ToastLevel::Error,
@@ -690,17 +735,24 @@ fn handle_pop_action(app: &mut Tern, action: PopAction) {
 			app.agent_panel.overlay.field = None;
 			app.agent_panel.overlay.interrupt = false;
 			app.agent_panel.overlay.snapshot = Some(snapshot_of(&reading, pane_id.is_some()));
+			app.agent_panel.overlay.asked = request_of(&reading);
+			app.agent_panel.overlay.replaced = false;
 			paint_popover(app, root, kind, &reading, pane_id);
 			focus_popover(app, root, kind);
 			app.render();
 		},
-		PopAction::Answer(option_id) => {
-			match api::answer(&mut app.session, &Caller::User, &task_id, &Reply::Option(option_id)) {
+		PopAction::Renew => {
+			handle_pop_action(app, PopAction::SwitchTo(PopoverKind::Approval));
+		},
+		PopAction::Answer { request, option } => {
+			let reply = Reply::Option(option);
+			match api::answer(&mut app.session, &Caller::User, &task_id, &request, &reply) {
 				Ok(_) => {
 					close(app, true);
 				},
 				Err(err) => {
 					stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &err.to_string(), "");
+					sync(app);
 				},
 			}
 		},
@@ -839,7 +891,8 @@ fn paint_popover(
 			}
 		},
 		PopoverKind::Approval => {
-			let question = reading.question.as_ref();
+			let replaced = app.agent_panel.overlay.replaced;
+			let question = reading.question.as_ref().filter(|_| !replaced);
 			let has_opts = question.is_some_and(|q| !q.options.is_empty());
 			ui!(patch doc, root =>
 				<div id="tn-ap-pop" class="pop ap-pop ap-pop-approval" role="dialog" aria-modal="false"
@@ -850,10 +903,14 @@ fn paint_popover(
 						<span class="ap-pop-status" data-task-state={state.key()}>{status.as_str()}</span>
 					</div>
 					<div class="ap-pop-body">
-						if let Some(q) = question {
-							<div class="ap-pop-qtext">{q.text.as_str()}</div>
-							if let Some(detail) = q.detail.as_deref().filter(|d| !d.is_empty()) {
-								<pre class="ap-pop-detail">{detail}</pre>
+						if replaced {
+							<div class="ap-pop-note">{tr!("stage.tasks.approval_replaced")}</div>
+						} else if let Some(q) = question {
+							if let Some(text) = headline(q) {
+								<div class="ap-pop-qtext">{broken(text)}</div>
+							}
+							if let Some(detail) = q.detail.as_deref() {
+								<pre class="ap-pop-detail">{broken(detail)}</pre>
 							}
 							if q.options.is_empty() {
 								<div class="ap-pop-note">{tr!("stage.tasks.approval_open_pane")}</div>
@@ -862,20 +919,32 @@ fn paint_popover(
 							<div class="ap-pop-note">{tr!("stage.tasks.approval_open_pane")}</div>
 						}
 					</div>
-					if has_opts || pane_id.is_some() {
+					<div class="ap-pop-hint scroll">{tr!("stage.tasks.approval_scroll")}</div>
+					if question.is_some_and(|q| !q.complete) {
+						<div class="ap-pop-hint warn">{tr!("stage.tasks.approval_incomplete")}</div>
+					}
+					if replaced || has_opts || pane_id.is_some() {
 						<div class="ap-pop-menu">
+							if replaced {
+								<button class="ap-pop-row" data-ap-pop-act="renew" on:click={PopAction::Renew}>
+									<span class="lbl">{tr!("stage.tasks.approval_renew")}</span>
+								</button>
+							}
 							if let Some(q) = question {
 								for opt in &q.options, key = opt.id.clone() {
 									<button class="ap-pop-row"
 										class:allow={is_allow_once_option(&opt.id, &opt.label)}
 										class:danger={is_deny_option(&opt.id, &opt.label)}
 										data-ap-option={opt.id.as_str()}
-										on:click={PopAction::Answer(opt.id.clone())}>
-										<span class="lbl">{opt.label.as_str()}</span>
+										on:click={PopAction::Answer {
+											request: q.request.clone(),
+											option:  opt.id.clone(),
+										}}>
+										<span class="lbl">{broken(&opt.label)}</span>
 									</button>
 								}
 							}
-							if has_opts && pane_id.is_some() {
+							if (replaced || has_opts) && pane_id.is_some() {
 								<div class="sep"/>
 							}
 							if let Some(pid) = pane_id {
@@ -889,6 +958,7 @@ fn paint_popover(
 					}
 				</div>
 			);
+			mark_overflow(doc, root);
 		},
 		PopoverKind::FollowUp => {
 			let active = !reading.task.state.ended();
@@ -950,6 +1020,12 @@ fn focus_popover(app: &mut Tern, root: NodeId, kind: PopoverKind) {
 		app.ui.focus(field.input);
 		return;
 	}
+	// An approval is given by choosing it, never by the key that happens to
+	// come next: the keys start on none of its answers.
+	if kind == PopoverKind::Approval {
+		app.ui.focus(root);
+		return;
+	}
 	if let Ok(buttons) = app.ui.query_all_in(root, ".ap-pop-row, .btn")
 		&& let Some(&first) = buttons.first()
 	{
@@ -969,13 +1045,13 @@ fn cycle_pop_focus(doc: &mut Document, root: NodeId, delta: isize) {
 	}
 	let cur = doc
 		.focused()
-		.and_then(|f| buttons.iter().position(|&b| b == f))
-		.unwrap_or(0);
+		.and_then(|f| buttons.iter().position(|&b| b == f));
 	let len = buttons.len();
-	let next = if delta < 0 {
-		(cur + len - 1) % len
-	} else {
-		(cur + 1) % len
+	let next = match cur {
+		Some(cur) if delta < 0 => (cur + len - 1) % len,
+		Some(cur) => (cur + 1) % len,
+		None if delta < 0 => len - 1,
+		None => 0,
 	};
 	doc.focus(buttons[next]);
 }
@@ -1003,6 +1079,42 @@ fn snapshot_of(reading: &Reading, has_pane: bool) -> Snapshot {
 		truncated: reading.truncated,
 		question: reading.question.clone(),
 		has_pane,
+	}
+}
+
+/// The request `reading`'s chat waits on.
+#[cfg(native)]
+fn request_of(reading: &Reading) -> Option<String> {
+	reading.question.as_ref().map(|q| q.request.clone())
+}
+
+/// What `question` asks, unless its detail opens with the same words: many
+/// agents call a command by the command.
+#[cfg(native)]
+fn headline(question: &api::Question) -> Option<&str> {
+	let text = question.text.trim();
+	let bare = text.trim_matches('`').trim();
+	let detail = question.detail.as_deref().unwrap_or_default();
+	(!detail.trim_start().starts_with(bare)).then_some(text)
+}
+
+/// `text` with each line break marked: a line that only wraps, or one that
+/// ends in blanks, looks no different otherwise.
+#[cfg(native)]
+fn broken(text: &str) -> String {
+	text.trim_end_matches('\n').replace('\n', "↵\n")
+}
+
+/// Marks the body of the approval popover `root` while some of it is out of
+/// view, which shows the hint under it that says so.
+#[cfg(native)]
+fn mark_overflow(doc: &mut Document, root: NodeId) {
+	let bodies = doc.query_all_in(root, ".ap-pop-body").unwrap_or_default();
+	if let Some(&body) = bodies.first() {
+		doc.observe_size(body, |doc, body, _| {
+			let more = doc.max_scroll(body)[1] > 0.5;
+			doc.toggle_class(body, "more", more);
+		});
 	}
 }
 

@@ -28,13 +28,13 @@ use crate::{
 	history::History,
 	msg::Msg,
 	overlay::{
-		Action, Button, Choice, Effect, Overlay, Step, actions_row, digit, item_key, moved, msg,
-		option_list,
+		Action, Button, Choice, Effect, Overlay, Step, actions_row, digit, item_key, key_once, moved,
+		msg, option_list,
 	},
 };
 
-/// The question sheet's key.
-pub const KEY: &str = "ask";
+/// What a question sheet's key starts with ([`key_once`]).
+const KEY: &str = "ask";
 
 /// Suffix of omp's free-text "Other" property: `<key>__other` answers choice
 /// `<key>` in the user's own words.
@@ -636,6 +636,8 @@ enum Reply {
 
 /// One question request on screen.
 pub struct Ask {
+	/// Its overlay key.
+	key:       String,
 	/// The JSON-RPC id to answer.
 	id:        Value,
 	/// Who asked.
@@ -705,7 +707,15 @@ impl Ask {
 		} else {
 			message
 		};
-		Self { id, reply: Reply::Elicitation, message, fields, at: 0, submitted: false }
+		Self {
+			key: key_once(KEY),
+			id,
+			reply: Reply::Elicitation,
+			message,
+			fields,
+			at: 0,
+			submitted: false,
+		}
 	}
 
 	/// The sheet for Cursor's `cursor/ask_question` `id`: one choice block
@@ -735,7 +745,15 @@ impl Ask {
 			.unwrap_or_else(|| {
 				stencil_i18n::tr!("overlays_ask.the_agent_has_a_question").into_owned()
 			});
-		Self { id, reply: Reply::Cursor, message, fields, at: 0, submitted: false }
+		Self {
+			key: key_once(KEY),
+			id,
+			reply: Reply::Cursor,
+			message,
+			fields,
+			at: 0,
+			submitted: false,
+		}
 	}
 
 	/// The answer when the user turns the question down (Decline, Skip).
@@ -854,6 +872,7 @@ impl Ask {
 			);
 		}
 		col = if field.typed() {
+			let sheet = self.key.clone();
 			let input = ui::input()
 				.key("input")
 				.role("omp.ask.input")
@@ -861,9 +880,9 @@ impl Ask {
 				.text(field.shown())
 				.cursor(field.text.cursor)
 				.placeholder(field.placeholder())
-				.on_edit(|e| msg(KEY, Action::Edit(e.clone())))
-				.on_undo(msg(KEY, Action::Undo))
-				.on_focus(msg(KEY, Action::Focus(key)));
+				.on_edit(move |e| msg(&sheet, Action::Edit(e.clone())))
+				.on_undo(msg(&self.key, Action::Undo))
+				.on_focus(msg(&self.key, Action::Focus(key)));
 			col.child(input)
 		} else {
 			let many = matches!(field.kind, Kind::Many { .. });
@@ -888,7 +907,7 @@ impl Ask {
 				})
 				.collect();
 			let selected = if i == self.at { self.focus(id) } else { None };
-			col.child(option_list(KEY, &choices, selected))
+			col.child(option_list(&self.key, &choices, selected))
 		};
 		if (self.submitted || field.touched)
 			&& let Some(problem) = field.problem()
@@ -918,7 +937,7 @@ impl Ask {
 
 impl Overlay for Ask {
 	fn key(&self) -> &str {
-		KEY
+		&self.key
 	}
 
 	fn docked(&self) -> bool {
@@ -964,10 +983,10 @@ impl Overlay for Ask {
 			Reply::Cursor => ("skip", stencil_i18n::tr!("overlays_ask.skip").into_owned()),
 		};
 		ui::col()
-			.key(KEY)
+			.key(self.key.as_str())
 			.role("omp.overlay.ask")
 			.child(body)
-			.child(actions_row(KEY, &[
+			.child(actions_row(&self.key, &[
 				Button {
 					act:     decline,
 					label:   &decline_label,

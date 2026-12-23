@@ -155,13 +155,13 @@ pub(crate) fn operate(
 			};
 			api::send(session, &caller, &spec, prompt, delivery, watch)?
 		},
-		Operation::Answer { spec, reply } => {
+		Operation::Answer { spec, request, reply } => {
 			let caller = Caller::Agent(caller(session)?);
 			let reply = match reply {
 				Answer::Option(id) => Reply::Option(id),
 				Answer::Text(text) => Reply::Text(text),
 			};
-			api::answer(session, &caller, &spec, &reply)?
+			api::answer(session, &caller, &spec, &request, &reply)?
 		},
 		Operation::Watch { spec, on } => {
 			let caller = Caller::Agent(caller(session)?);

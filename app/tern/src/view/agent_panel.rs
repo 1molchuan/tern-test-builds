@@ -7,7 +7,7 @@ mod state;
 #[cfg(all(test, desktop))]
 mod tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::{Arg, tr};
@@ -222,6 +222,13 @@ pub(super) fn install(app: &mut Tern) {
 					app.agent_panel.active = Some(item.key.clone());
 				}
 			});
+		}
+	});
+	// Pressing a task's button leaves the keys where they are, in the chat
+	// being written to: from here they would run the row's shortcuts.
+	doc.on_event(root, EventKind::PointerDown, |doc, ev| {
+		if doc.closest(ev.target, ".ap-act").is_some() && !doc.direct(ev.pointer) {
+			ev.prevent();
 		}
 	});
 	doc.on_event(root, EventKind::KeyDown, move |doc, ev| {
@@ -721,6 +728,13 @@ fn focus_row_after_overlay(app: &mut Tern, anchor_key: Option<&ItemKey>, task_id
 	}
 }
 
+/// Whether the keys are in the list of agents.
+#[cfg(native)]
+fn list_has_focus(app: &Tern) -> bool {
+	let held = app.agent_panel.list.zip(app.ui.focused());
+	held.is_some_and(|(list, node)| is_descendant(&app.ui, node, list))
+}
+
 fn is_descendant(doc: &Document, mut node: NodeId, ancestor: NodeId) -> bool {
 	loop {
 		if node == ancestor {
@@ -1190,6 +1204,17 @@ fn short_host_name(session: &Session, full: &str, host_id: Option<HostId>) -> St
 	}
 }
 
+/// The last folder of `path`, by Windows' rules when it is a Windows host's:
+/// [`Path`] elsewhere reads `C:\work\app` as one name. A root reads whole.
+fn folder_name(path: &Path) -> String {
+	if let Some((_, name)) = path.to_str().and_then(crate::pathlink::windows_split) {
+		return name.to_owned();
+	}
+	path
+		.file_name()
+		.map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
+}
+
 fn is_open(panel: &Panel, query: &str, key: &Folder) -> bool {
 	if query.is_empty() {
 		!panel.folded.contains(key)
@@ -1545,9 +1570,7 @@ fn machines(session: &Session, panel: &mut Panel, query: &str, is_phone: bool) -
 			};
 			let path = &pane.dir.path;
 			let index = *indices.entry(path).or_insert_with(|| {
-				let name = path
-					.file_name()
-					.map_or_else(|| path.display().to_string(), |s| s.to_string_lossy().into_owned());
+				let name = folder_name(path);
 				folders.push(Workspace {
 					path:   path.clone(),
 					name:   if name.is_empty() {

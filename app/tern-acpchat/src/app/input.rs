@@ -18,14 +18,9 @@ use crate::{
 	model::{CardAction, Tone},
 	msg::Msg,
 	osc,
-	overlay::{Effect, Outcome},
+	overlay::{Effect, Outcome, Overlay},
 	overlays::{
-		ask::{self, Ask},
-		auth::Method,
-		completion,
-		link::Link,
-		permission::{self, Permission},
-		picker,
+		ask::Ask, auth::Method, completion, link::Link, permission::Permission, picker,
 		plan::PlanSheet,
 	},
 	paste::PasteStep,
@@ -597,22 +592,25 @@ impl App {
 		let question = |msg: String| (osc::Kind::Question, msg);
 		let (id, key, blocker) = match next {
 			Waiting::Permission(id, request) => {
-				let known = self
+				let tool = &request.tool_call.tool_call_id.0;
+				let title = self
 					.transcript
-					.tool_title(&request.tool_call.tool_call_id.0)
-					.map(str::to_owned);
-				let title = known
-					.clone()
+					.tool_title(tool)
+					.map(str::to_owned)
 					.or_else(|| request.tool_call.fields.title.clone())
 					.unwrap_or_else(|| stencil_i18n::tr!("app_input.permission").into_owned());
-				let sheet = Permission::new(id.clone(), *request, known.as_deref());
+				let known = self.transcript.tool(tool);
+				let sheet = Permission::new(id.clone(), *request, known);
+				let key = sheet.key().to_owned();
 				self.overlays.open(sheet);
-				(id, permission::KEY.to_owned(), (osc::Kind::Permission, title))
+				(id, key, (osc::Kind::Permission, title))
 			},
 			Waiting::Ask(id, message, form) => {
 				let blocker = question(message.clone());
-				self.overlays.open(Ask::new(id.clone(), message, &form));
-				(id, ask::KEY.to_owned(), blocker)
+				let sheet = Ask::new(id.clone(), message, &form);
+				let key = sheet.key().to_owned();
+				self.overlays.open(sheet);
+				(id, key, blocker)
 			},
 			Waiting::Link(id, message, url) => {
 				let key = Link::key_for(&url.elicitation_id.0);
@@ -627,8 +625,10 @@ impl App {
 					.clone()
 					.or_else(|| asked.questions.first().map(|q| q.prompt.clone()))
 					.unwrap_or_else(|| stencil_i18n::tr!("app_input.question").into_owned());
-				self.overlays.open(Ask::cursor(id.clone(), *asked));
-				(id, ask::KEY.to_owned(), question(msg))
+				let sheet = Ask::cursor(id.clone(), *asked);
+				let key = sheet.key().to_owned();
+				self.overlays.open(sheet);
+				(id, key, question(msg))
 			},
 			Waiting::CursorPlan(id, plan) => {
 				let msg = plan

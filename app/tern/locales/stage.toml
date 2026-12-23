@@ -30,6 +30,11 @@ en = "The main Agent is still working. Your draft was kept."
 zh-Hans = "主智能体仍在工作，草稿已保留。"
 zh-Hant = "主智慧代理仍在工作，草稿已保留。"
 
+[stage.delegate.held]
+en = "Not ready to delegate yet. Your draft is sent once it is."
+zh-Hans = "现在还不能委派，准备好后会自动发送草稿。"
+zh-Hant = "現在還不能委派，準備好後會自動傳送草稿。"
+
 [stage.delegate.attachments]
 en = "This draft has attachments that cannot be forwarded with orchestration. Your draft was kept."
 zh-Hans = "此草稿包含无法随编排转发的附件，草稿已保留。"
@@ -57540,3 +57545,33 @@ zh-Hant = "使用者取消了這個任務。"
 en = "Do not run it again on your own; ask the user first."
 zh-Hans = "不要自行重跑，需要时先问用户。"
 zh-Hant = "不要自行重跑，需要時先詢問使用者。"
+
+[stage.tasks.replaced]
+en = "The agent now asks for something else, so this answer was not given. Read the task again, and answer with the request it shows."
+zh-Hans = "该智能体的请求已经更换，这次回答没有送出。请重新读取任务，并按其中的请求标识回答。"
+zh-Hant = "該智慧代理的請求已經更換，這次回答沒有送出。請重新讀取任務，並依其中的請求識別碼回答。"
+
+[stage.tasks.incomplete]
+en = "Not all of this request is known, so here it can only be denied. Allow it in the agent's own chat."
+zh-Hans = "这个请求的内容不完整，在这里只能拒绝。要允许，请到该智能体的会话里操作。"
+zh-Hant = "這個請求的內容不完整，在這裡只能拒絕。要允許，請到該智慧代理的對話裡操作。"
+
+[stage.tasks.approval_incomplete]
+en = "Part of this request is missing. Allow it only in its chat."
+zh-Hans = "内容不完整，只能在会话里允许。"
+zh-Hant = "內容不完整，只能在對話裡允許。"
+
+[stage.tasks.approval_scroll]
+en = "Scroll to read all of it."
+zh-Hans = "内容较长，滚动查看全部。"
+zh-Hant = "內容較長，捲動查看全部。"
+
+[stage.tasks.approval_replaced]
+en = "The agent now asks for something else."
+zh-Hans = "该智能体的请求已更换。"
+zh-Hant = "該智慧代理的請求已更換。"
+
+[stage.tasks.approval_renew]
+en = "Show the new request"
+zh-Hans = "查看新请求"
+zh-Hant = "查看新請求"

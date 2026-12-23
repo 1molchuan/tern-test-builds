@@ -291,6 +291,29 @@ impl Session {
 		found
 	}
 
+	/// Whether the window still finds out which agents run where a mention in
+	/// pane `origin`'s chat looks for them: on its own machine, or `away` from
+	/// it. Until it knows, a name that means one may look like none.
+	pub(crate) fn finding_agents(&self, origin: u64, away: bool) -> bool {
+		let home = hosts::host_of(origin);
+		self
+			.hosts()
+			.iter()
+			.filter(|h| h.link.state == hosts::HostState::Connected && (h.id != home) == away)
+			.any(|h| {
+				#[cfg(desktop)]
+				if h.is_local() {
+					return self.agents.detecting();
+				}
+				// One too old to tell is not waited for.
+				h.prefs.is_none()
+					&& h
+						.link
+						.client()
+						.is_some_and(|c| c.level() >= crate::daemon::wire::HOST_SETTINGS_LEVEL)
+			})
+	}
+
 	/// Whether the agent of pane `origin`'s chat may read and write to the
 	/// chat in pane `pane`: any of them on this machine; on another only
 	/// those at work for it.

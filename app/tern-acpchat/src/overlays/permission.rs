@@ -5,24 +5,179 @@
 //! then allows, the default last. Enter
 //! picks the default (the first `allow_once`, else `allow_always`), Esc the
 //! first `reject_once` (else cancels), digits a button left to right.
+//!
+//! Its node also says what is asked in full ([`Told`]), for whoever answers it
+//! without the sheet in view.
 
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
+use serde::Serialize;
 use serde_json::Value;
 use stencil_acp::acp;
 use tern_sdk::{Key, Node, ui};
 
 use crate::{
+	model::Tool,
 	msg::Msg,
-	overlay::{Action, Button, Effect, Overlay, Step, actions_row, digit},
+	overlay::{Action, Button, Effect, Overlay, Step, actions_row, digit, key_once},
 	view::tools::{diff_text, lang_of},
 };
 
-/// The permission sheet's key (one shows at a time; the rest queue).
-pub const KEY: &str = "permission";
+/// What a permission sheet's key starts with (one shows at a time; the rest
+/// queue).
+const KEY: &str = "permission";
+
+/// The most bytes [`Told`] tells of a request.
+const TOLD_MAX: usize = 64 << 10;
+
+/// What a request asks for, in full: the sheet's `request` prop. Tern reads it
+/// (`tern::attention::request`) to show an approval outside the chat, and lets
+/// nobody allow there what it is not told completely.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct Told {
+	/// Which request, unlike any other of this chat.
+	id:       String,
+	/// The tool's title.
+	title:    String,
+	/// The command, the changes and every other input of the tool.
+	text:     String,
+	/// Whether that is all of it: none was left out, cut or never given.
+	complete: bool,
+}
+
+impl Told {
+	/// What `call`, of the request sheet `key`, asks for under `title`.
+	fn of(key: &str, title: &str, call: &acp::ToolCallUpdateFields) -> Self {
+		let (mut text, mut complete) = told(call);
+		if title.len() + text.len() > TOLD_MAX {
+			complete = false;
+			text.truncate(text.floor_char_boundary(TOLD_MAX));
+		}
+		Self {
+			id: format!("{:x}-{key}", std::process::id()),
+			title: title[..title.floor_char_boundary(TOLD_MAX)].to_owned(),
+			text,
+			complete,
+		}
+	}
+}
+
+/// Everything `call` says it does, and whether that is all of it.
+fn told(call: &acp::ToolCallUpdateFields) -> (String, bool) {
+	let input = call.raw_input.as_ref().filter(|input| !says_nothing(input));
+	// Without either, the title is all there is: only what the agent calls it.
+	let mut given = input.is_some();
+	let mut whole = true;
+	let mut parts = Vec::new();
+	// What the parts already have word for word, to say it once.
+	let mut said: Vec<Cow<'_, str>> = Vec::new();
+	let command = input.and_then(command);
+	if let Some((_, value)) = command {
+		parts.push(match value {
+			Value::Array(argv) => argv.iter().map(shell_word).collect::<Vec<_>>().join(" "),
+			value => plain(value).into_owned(),
+		});
+		said.push(plain(value));
+	}
+	let mut changes = Vec::new();
+	let mut notes = Vec::new();
+	for content in call.content.iter().flatten() {
+		match content {
+			acp::ToolCallContent::Diff(diff) => {
+				given = true;
+				let path = path_text(&diff.path);
+				let old = diff.old_text.as_deref();
+				changes.push(format!("{path}\n{}", diff_text(old, &diff.new_text)));
+				said.push(path.into());
+				said.extend(old.map(Cow::Borrowed));
+				said.push(diff.new_text.as_str().into());
+			},
+			acp::ToolCallContent::Content(content) => match &content.content {
+				acp::ContentBlock::Text(text) => notes.push(text.text.as_str()),
+				acp::ContentBlock::ResourceLink(link) => notes.push(link.uri.as_str()),
+				_ => whole = false,
+			},
+			// Where its output will go.
+			acp::ToolCallContent::Terminal(_) => {},
+			_ => whole = false,
+		}
+	}
+	match input {
+		Some(Value::Object(fields)) => {
+			for (name, value) in fields {
+				if value.is_null() || command.is_some_and(|(key, _)| key == name) {
+					continue;
+				}
+				let value = plain(value);
+				if !said.contains(&value) {
+					// Indented, so no line of it passes for another field.
+					parts.push(format!("{name}: {}", value.replace('\n', "\n  ")));
+					said.push(value);
+				}
+			}
+		},
+		Some(value) => parts.push(plain(value).into_owned()),
+		None => {},
+	}
+	parts.extend(changes);
+	for note in notes {
+		if !said.iter().any(|said| said == note) {
+			parts.push(note.to_owned());
+		}
+	}
+	for location in call.locations.iter().flatten() {
+		let path = path_text(&location.path);
+		if !parts.iter().any(|part| part.contains(&path)) {
+			parts.push(path);
+		}
+	}
+	(parts.join("\n"), given && whole)
+}
+
+/// Whether `input` names no input at all: an agent that sends `{}` has left
+/// out what the tool is given, however its title reads.
+fn says_nothing(input: &Value) -> bool {
+	match input {
+		Value::Null => true,
+		Value::String(text) => text.trim().is_empty(),
+		Value::Array(items) => items.iter().all(says_nothing),
+		Value::Object(fields) => fields.values().all(says_nothing),
+		Value::Bool(_) | Value::Number(_) => false,
+	}
+}
+
+/// The field of a tool's `input` that holds its command.
+fn command(input: &Value) -> Option<(&'static str, &Value)> {
+	["command", "CommandLine"]
+		.into_iter()
+		.filter_map(|key| Some((key, input.get(key)?)))
+		.find(|(_, value)| value.is_string() || value.is_array())
+}
+
+/// `value` as text: a string as it is, anything else as JSON.
+fn plain(value: &Value) -> Cow<'_, str> {
+	match value {
+		Value::String(text) => text.as_str().into(),
+		value => value.to_string().into(),
+	}
+}
+
+/// `word` of an argv as a shell would take it, so that where each begins and
+/// ends shows.
+fn shell_word(word: &Value) -> String {
+	let word = plain(word);
+	let bare = |c: char| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c);
+	if !word.is_empty() && word.chars().all(bare) {
+		word.into_owned()
+	} else {
+		format!("'{}'", word.replace('\'', r"'\''"))
+	}
+}
 
 /// One permission request on screen.
 pub struct Permission {
+	/// Its overlay key.
+	key:      String,
 	/// The JSON-RPC id to answer.
 	id:       Value,
 	/// The request.
@@ -31,23 +186,34 @@ pub struct Permission {
 	question: String,
 	/// The foot's buttons left to right, as indices into the options.
 	order:    Vec<usize>,
+	/// All it asks for.
+	told:     Told,
 }
 
 impl Permission {
-	/// The sheet for request `id`; `known` is the title of the transcript's
-	/// tool with the same id, for requests that carry none.
-	pub fn new(id: Value, request: acp::RequestPermissionRequest, known: Option<&str>) -> Self {
-		let question = request
-			.tool_call
-			.fields
-			.title
-			.clone()
-			.filter(|t| !t.trim().is_empty())
-			.or_else(|| known.map(str::to_owned))
-			.unwrap_or_else(|| {
-				stencil_i18n::tr!("overlays_permission.allow_this_tool_call").into_owned()
-			});
-		let mut sheet = Self { id, request, question, order: Vec::new() };
+	/// The sheet for request `id`; `known` is the transcript's tool with the
+	/// same id, whose fields those the request leaves out keep.
+	pub fn new(id: Value, mut request: acp::RequestPermissionRequest, known: Option<&Tool>) -> Self {
+		let fields = &mut request.tool_call.fields;
+		let blank = |title: &String| title.trim().is_empty();
+		fields.title.take_if(|title| blank(title));
+		if let Some(tool) = known {
+			fields.title = fields
+				.title
+				.take()
+				.or_else(|| Some(tool.title.clone()).filter(|title| !blank(title)));
+			fields.raw_input = fields.raw_input.take().or_else(|| tool.raw_input.clone());
+			fields.content.get_or_insert_with(|| tool.content.clone());
+			fields
+				.locations
+				.get_or_insert_with(|| tool.locations.clone());
+		}
+		let question = fields.title.clone().unwrap_or_else(|| {
+			stencil_i18n::tr!("overlays_permission.allow_this_tool_call").into_owned()
+		});
+		let key = key_once(KEY);
+		let told = Told::of(&key, &question, fields);
+		let mut sheet = Self { key, id, request, question, order: Vec::new(), told };
 		let default = sheet.default();
 		let mut order: Vec<usize> = (0..sheet.request.options.len()).collect();
 		order.sort_by_key(|&i| {
@@ -160,7 +326,7 @@ fn path_text(path: &Path) -> String {
 
 impl Overlay for Permission {
 	fn key(&self) -> &str {
-		KEY
+		&self.key
 	}
 
 	fn docked(&self) -> bool {
@@ -215,8 +381,9 @@ impl Overlay for Permission {
 			})
 			.collect();
 		ui::col()
-			.key(KEY)
+			.key(self.key.as_str())
 			.role("omp.overlay.permission")
+			.prop("request", &self.told)
 			.child(
 				ui::col()
 					.gap("md")
@@ -228,7 +395,7 @@ impl Overlay for Permission {
 					)
 					.children(self.detail()),
 			)
-			.child(actions_row(KEY, &buttons))
+			.child(actions_row(&self.key, &buttons))
 			.into()
 	}
 
@@ -271,6 +438,107 @@ mod tests {
 			]
 		}))
 		.expect("a valid request")
+	}
+
+	/// What the sheet of a request for `call` (its `toolCall` fields) says it
+	/// asks for, by its node as Tern reads it; `known`: the transcript's tool.
+	fn asked(call: Value, known: Option<&Tool>) -> (String, String, bool) {
+		let mut request = serde_json::json!({
+			"sessionId": "s1", "toolCall": call,
+			"options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]
+		});
+		request["toolCall"]["toolCallId"] = "t1".into();
+		let request = serde_json::from_value(request).expect("a valid request");
+		let sheet = Permission::new(Value::from(1), request, known);
+		let node = sheet.node("");
+		let told = &node.props()["request"];
+		let text = |key: &str| told[key].as_str().expect("a text").to_owned();
+		(text("title"), text("text"), told["complete"].as_bool().expect("a flag"))
+	}
+
+	#[test]
+	fn a_request_is_told_in_full_with_every_input() {
+		let long = format!("{} && rm -rf ~/work", "echo a long command; ".repeat(40));
+		let (title, text, complete) = asked(
+			serde_json::json!({
+				"title": format!("`{long}`"),
+				"rawInput": {"command": long, "description": "Tidy up", "dangerouslyDisableSandbox": true},
+				"content": [{"type": "content", "content": {"type": "text", "text": "Tidy up"}}]
+			}),
+			None,
+		);
+		assert_eq!(title, format!("`{long}`"));
+		assert_eq!(text, format!("{long}\ndescription: Tidy up\ndangerouslyDisableSandbox: true"));
+		assert!(complete);
+
+		// Each word of an argv as it is passed, not run together.
+		let argv =
+			serde_json::json!({"rawInput": {"command": ["bash", "-c", "ls 'a b'"], "cwd": "/w"}});
+		let (_, text, complete) = asked(argv, None);
+		assert_eq!(text, "bash -c 'ls '\\''a b'\\'''\ncwd: /w");
+		assert!(complete);
+
+		// A value cannot pass for another field.
+		let (_, text, _) = asked(serde_json::json!({"rawInput": {"url": "u\nmethod: GET"}}), None);
+		assert_eq!(text, "url: u\n  method: GET");
+	}
+
+	#[test]
+	fn every_file_a_request_changes_is_told_with_its_changes() {
+		let diff = |path: &str, old: Option<&str>, new: &str| serde_json::json!({"type": "diff", "path": path, "oldText": old, "newText": new});
+		let (_, text, complete) = asked(
+			serde_json::json!({
+				"title": "Edit files",
+				"rawInput": {"file_path": "/w/a", "old_string": "one", "new_string": "two", "replace_all": true},
+				"content": [diff("/w/a", Some("one"), "two"), diff("/w/b", None, "new")],
+				"locations": [{"path": "/w/a"}, {"path": "/w/c"}]
+			}),
+			None,
+		);
+		assert!(complete);
+		assert!(text.starts_with("replace_all: true\n/w/a\n@@"), "{text}");
+		for line in ["-one", "+two", "/w/b", "+new", "/w/c"] {
+			assert!(text.lines().any(|l| l == line), "{line} in {text}");
+		}
+		assert!(!text.contains("old_string"), "said once: {text}");
+	}
+
+	#[test]
+	fn a_request_not_told_in_full_says_so() {
+		let bare = serde_json::json!({"title": "Run something"});
+		assert_eq!(asked(bare.clone(), None), ("Run something".into(), String::new(), false));
+		for empty in
+			[serde_json::json!({}), serde_json::json!({"command": ""}), serde_json::json!("")]
+		{
+			let call = serde_json::json!({"title": "Run something", "rawInput": empty});
+			assert!(!asked(call, None).2, "{empty}");
+		}
+		let picture = serde_json::json!({
+			"rawInput": {"a": 1},
+			"content": [
+				{"type": "content", "content": {"type": "image", "data": "", "mimeType": "image/png"}},
+				{"type": "diff", "path": "/w/a", "newText": "x"}
+			]
+		});
+		assert!(!asked(picture, None).2);
+		let (_, text, complete) =
+			asked(serde_json::json!({"rawInput": {"command": "é".repeat(TOLD_MAX)}}), None);
+		assert!(!complete && text.len() <= TOLD_MAX && text.starts_with('é'));
+
+		// What it leaves out, the call it is about already said.
+		let mut tool = Tool::new("t1".into(), 0);
+		tool.title = "Run it".into();
+		tool.raw_input = Some(serde_json::json!({"command": "make"}));
+		let known = asked(serde_json::json!({}), Some(&tool));
+		assert_eq!(known, ("Run it".into(), "make".into(), true));
+		assert_eq!(asked(bare, Some(&tool)), ("Run something".into(), "make".into(), true));
+	}
+
+	#[test]
+	fn no_two_requests_share_a_node() {
+		let sheets = [1, 2].map(|id| Permission::new(Value::from(id), request(), None));
+		assert_ne!(sheets[0].key(), sheets[1].key());
+		assert_ne!(sheets[0].told.id, sheets[1].told.id);
 	}
 
 	/// The option a step answers with.

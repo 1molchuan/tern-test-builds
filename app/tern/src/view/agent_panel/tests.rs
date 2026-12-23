@@ -128,6 +128,18 @@ fn feed_permission(
 	question: &str,
 	buttons: &[(&str, &str)],
 ) {
+	feed_request(s, pane, node, (question, "", true), buttons);
+}
+
+/// Has `pane`'s agent ask to be allowed `detail` under the title `question`,
+/// `complete` or not.
+fn feed_request(
+	s: &mut Session,
+	pane: u64,
+	node: &str,
+	(question, detail, complete): (&str, &str, bool),
+	buttons: &[(&str, &str)],
+) {
 	let buttons: Vec<_> = buttons
 		.iter()
 		.map(|(key, label)| {
@@ -141,7 +153,10 @@ fn feed_permission(
 		s,
 		pane,
 		json!([["add", node, "dock", null, {
-			"id": node, "k": "col", "p": {"role": "omp.overlay.permission"}, "c": [
+			"id": node, "k": "col", "p": {
+				"role": "omp.overlay.permission",
+				"request": {"id": node, "title": question, "text": detail, "complete": complete}
+			}, "c": [
 				{"id": format!("{node}.q"), "k": "md", "p": {"role": "omp.ask.question", "md": question}},
 				{"id": format!("{node}.actions"), "k": "row", "p": {"role": "omp.actions"}, "c": buttons}
 			]
@@ -801,6 +816,167 @@ fn approval_action_opens_review_popover_showing_full_request_before_answering() 
 	assert_eq!(attr_str(&r.app, focused, "data-ap-task").as_deref(), Some(task.id.as_str()));
 }
 
+/// A task whose agent asks to run `command`, its approval popover open.
+fn reviewing(command: &str, complete: bool) -> (TaskRig, api::Task, u64, Log) {
+	let mut r = task_rig();
+	let (task, pane, worker) = r.make_running("Tidy up", "tidy up");
+	let title = format!("`{command}`");
+	feed_request(&mut r.app.session, pane, "perm1", (&title, command, complete), &ALLOW_OR_DENY);
+	r.app.session.poll();
+	Command::Agents.run(&mut r.app);
+	let approve =
+		format!("#tn-agents .ap-subline[data-ap-task='{}'] .ap-act[data-ap-act='approve']", task.id);
+	click(&mut r.app, &approve);
+	(r, task, pane, worker)
+}
+
+const ALLOW_OR_DENY: [(&str, &str); 2] = [("deny", "Deny"), ("0", "Allow once")];
+
+/// The labels of the answers the approval popover offers.
+fn offered(app: &Tern) -> Vec<String> {
+	let options = app.ui.query_all("#tn-ap-pop [data-ap-option]").unwrap();
+	options.into_iter().map(|n| text_of(app, n)).collect()
+}
+
+/// Whether the approval popover, laid out, shows that more of it is below.
+fn says_it_scrolls(app: &mut Tern) -> bool {
+	app.render();
+	let now = app.ui.now + 16.0;
+	stencil_window::update(app, now);
+	let hint = app.ui.query_all("#tn-ap-pop .ap-pop-hint.scroll").unwrap()[0];
+	app.ui.rect(hint).raw().h > 0.0
+}
+
+#[test]
+fn a_long_command_is_reviewed_whole_and_says_that_it_scrolls() {
+	let command = format!("{}&& \u{202e}rm -rf ~/work\nexit", "echo a long command; ".repeat(60));
+	let (mut r, ..) = reviewing(&command, true);
+	let pop = r.app.ui.get_element_by_id("tn-ap-pop").unwrap();
+	let shown = command.replace('\u{202e}', "⟨U+202E⟩").replace('\n', "↵\n");
+	let text = text_of(&r.app, pop);
+	assert_eq!(text.matches(&shown).count(), 1, "all of it, once: {text}");
+	assert!(says_it_scrolls(&mut r.app));
+	assert_eq!(offered(&r.app), ["Allow once", "Deny"]);
+
+	let (mut r, ..) = reviewing("make", true);
+	assert!(!says_it_scrolls(&mut r.app));
+}
+
+#[test]
+fn a_request_not_known_in_full_offers_only_deny_and_its_chat() {
+	let (mut r, _, _, worker) = reviewing("make all && …", false);
+	let pop = r.app.ui.get_element_by_id("tn-ap-pop").unwrap();
+	assert!(text_of(&r.app, pop).contains(tr!("stage.tasks.approval_incomplete").as_ref()));
+	assert_eq!(offered(&r.app), ["Deny"]);
+	assert_eq!(
+		r.app
+			.ui
+			.query_all("#tn-ap-pop [data-ap-pop-act='open']")
+			.unwrap()
+			.len(),
+		1
+	);
+	click(&mut r.app, "#tn-ap-pop [data-ap-option]");
+	assert_eq!(heard(&worker, "action")[0]["id"], "perm1.actions.deny");
+}
+
+#[test]
+fn a_click_meant_for_a_request_that_was_replaced_answers_nothing() {
+	let (mut r, _, pane, worker) = reviewing("ls", true);
+	let replace = |app: &mut Tern, old: &str, new: &str| {
+		feed_frame(&mut app.session, pane, json!([["del", old]]));
+		feed_request(&mut app.session, pane, new, ("Run", "rm -rf ~", true), &ALLOW_OR_DENY);
+	};
+	// The click comes before the window has seen the new one.
+	replace(&mut r.app, "perm1", "perm2");
+	click(&mut r.app, "#tn-ap-pop [data-ap-option='opt:0']");
+	assert!(heard(&worker, "action").is_empty());
+	// Nor does the new one's button stand where the old one's was.
+	assert!(offered(&r.app).is_empty());
+	let pop = r.app.ui.get_element_by_id("tn-ap-pop").unwrap();
+	assert!(text_of(&r.app, pop).contains(tr!("stage.tasks.approval_replaced").as_ref()));
+	click(&mut r.app, "#tn-ap-pop [data-ap-pop-act='renew']");
+	assert_eq!(offered(&r.app), ["Allow once", "Deny"]);
+
+	// The window sees it before the click.
+	replace(&mut r.app, "perm2", "perm3");
+	r.app.session.poll();
+	r.app.render();
+	assert!(offered(&r.app).is_empty());
+	click(&mut r.app, "#tn-ap-pop [data-ap-pop-act='renew']");
+	click(&mut r.app, "#tn-ap-pop [data-ap-option='opt:0']");
+	let sent = heard(&worker, "action");
+	assert_eq!((sent.len(), &sent[0]["id"]), (1, &json!("perm3.actions.0")));
+}
+
+#[test]
+fn the_key_pressed_next_answers_no_request() {
+	let (mut r, task, _, worker) = reviewing("rm -rf ~/work", true);
+	for key in [Key::Enter, Key::Space, Key::Enter] {
+		press(&mut r.app, key);
+	}
+	assert!(heard(&worker, "action").is_empty(), "nothing was chosen yet");
+	assert!(r.app.ui.get_element_by_id("tn-ap-pop").is_some());
+	// Choosing takes a step to the answer.
+	press(&mut r.app, Key::Down);
+	press(&mut r.app, Key::Enter);
+	assert_eq!(heard(&worker, "action")[0]["id"], "perm1.actions.0");
+	assert!(r.app.ui.get_element_by_id("tn-ap-pop").is_none());
+	let row = assert_roving_aria(&r.app);
+	assert_eq!(attr_str(&r.app, row, "data-ap-task").as_deref(), Some(task.id.as_str()));
+}
+
+#[test]
+fn a_popover_opened_by_mouse_gives_the_keys_back_to_the_chat() {
+	use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
+
+	let mut r = task_rig();
+	let (task, pane, worker) = r.make_running("Tidy up", "tidy up");
+	feed_request(&mut r.app.session, pane, "perm1", ("Run", "make", true), &ALLOW_OR_DENY);
+	r.app.session.poll();
+	click(&mut r.app, "#tn-agents-toggle");
+	let list = r.app.agent_panel.list.unwrap();
+	let in_list = |app: &Tern| {
+		let focused = app.ui.focused();
+		focused.is_some_and(|n| is_descendant(&app.ui, n, list))
+	};
+	assert!(!in_list(&r.app));
+
+	let row = format!("#tn-agents .ap-subline[data-ap-task='{}']", task.id);
+	let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+	for selector in [row.clone(), format!("{row} .ap-act[data-ap-act='approve']")] {
+		let now = r.app.ui.now + 200.0;
+		r.app.ui.update(now);
+		let node = r.app.ui.query_all(&selector).unwrap()[0];
+		let c = r.app.ui.rect(node).raw().center();
+		r.app
+			.ui
+			.handle_input(InputEvent::PointerMove { x: c.x, y: c.y, pointer, mods });
+		if selector != row {
+			let (x, y) = (c.x, c.y);
+			r.app
+				.ui
+				.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+			assert!(!in_list(&r.app), "the press leaves the keys where they are");
+			r.app
+				.ui
+				.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
+		}
+		r.app.drain_deferred();
+	}
+	assert!(r.app.ui.get_element_by_id("tn-ap-pop").is_some(), "the mouse opened it");
+	press(&mut r.app, Key::Escape);
+	assert!(r.app.ui.get_element_by_id("tn-ap-pop").is_none());
+	assert!(!in_list(&r.app), "what is typed next goes to the chat");
+	for key in ["a", "x"] {
+		press(&mut r.app, Key::Char(key.chars().next().unwrap()));
+	}
+	press(&mut r.app, Key::Enter);
+	assert!(r.app.ui.get_element_by_id("tn-ap-pop").is_none());
+	assert!(heard(&worker, "action").is_empty());
+	assert_eq!(api::read(&r.app.session, &task.id).unwrap().task.state, State::AwaitingApproval);
+}
+
 #[test]
 fn result_popover_truncation_copy_followup_cancel_and_escape_restore_focus() {
 	let mut r = task_rig();
@@ -1308,6 +1484,20 @@ fn ambiguous_user_at_host_names_keep_full_name_while_unique_host_omits_user() {
 			.contains("ubuntu@gpu-box"),
 		"tooltip preserves full user@host even when label omits user@"
 	);
+}
+
+#[test]
+fn folders_go_by_their_last_name_whichever_system_the_host_runs() {
+	for (path, name) in [
+		("/srv/work/app", "app"),
+		("/", "/"),
+		(r"C:\work\app", "app"),
+		("C:/work/app/", "app"),
+		(r"\\server\share\app", "app"),
+		(r"C:\", r"C:\"),
+	] {
+		assert_eq!(folder_name(Path::new(path)), name, "{path}");
+	}
 }
 
 #[test]

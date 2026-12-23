@@ -855,7 +855,6 @@ impl Chat {
 			placeholder: "".into(),
 			sendable:    true,
 			failure:     self.app.agent.failure.as_deref(),
-			readonly:    false,
 			busy:        None,
 			queued:      &[],
 			steering:    None,
@@ -1758,6 +1757,46 @@ fn an_agent_that_opens_no_session_says_so_until_one_opens() {
 		.app
 		.event(&mut chat.ui, Event::Closed { status: None, stderr: vec!["boom".into()] });
 	assert!(chat.start_error().is_some_and(|e| e.ends_with("boom")));
+}
+
+#[test]
+fn a_draft_edited_and_sent_before_the_session_opens_goes_once_when_it_does() {
+	let refused = || Err(RpcError::new(-32603, "no such folder"));
+	let text = "ask #codex\n\n[tern orchestration]\nhow to";
+	let mut chat = Chat::opening();
+	// Nothing runs yet, and Tern can already change the draft.
+	let client = chat.app.agent.client.take();
+	chat.app.render(&mut chat.ui);
+	let edit = json!({"ev": "edit", "sf": SURFACE, "id": INPUT_ID, "len": 0, "from": 0, "to": 0,
+		"text": text, "cursor": text.len()});
+	chat
+		.input
+		.send(format!("\x1b_tsp;e;{edit}\x1b\\").into_bytes())
+		.expect("the terminal");
+	let input = chat.ui.tern.next(Some(Duration::ZERO));
+	let input = input.expect("reading the terminal").expect("the edit");
+	chat.app.input(&mut chat.ui, input);
+	assert_eq!(chat.app.draft.composer.text, text);
+	chat
+		.app
+		.input(&mut chat.ui, tern_sdk::Input::Key(tern_sdk::Key::named("enter")));
+	assert_eq!(chat.app.draft.composer.text, "");
+	assert_eq!(texts(&chat.app.prompts.queue), [text]);
+
+	// No session opens: it stays, however often that is tried.
+	chat.app.agent.client = client;
+	for _ in 0..2 {
+		chat.app.new_session();
+		chat.reply(|p| matches!(p, Pending::New(..)), refused());
+		assert!(chat.start_error().is_some());
+		assert_eq!(texts(&chat.app.prompts.queue), [text]);
+	}
+	chat.app.new_session();
+	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s1"})));
+	assert_eq!(chat.prompted(1), [text]);
+	assert!(chat.app.prompts.queue.is_empty());
+	chat.answer(Some(text), Ok(json!({"stopReason": "end_turn"})));
+	assert_eq!(chat.prompted(1), [text], "just once");
 }
 
 #[test]

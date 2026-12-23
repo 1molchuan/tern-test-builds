@@ -15,7 +15,7 @@ use super::{
 	ChatRef, Reason, State,
 };
 use crate::{
-	attention::{self, Answer, Prompt, PromptAction},
+	attention::{self, Answer, Prompt, PromptAction, Request},
 	needs,
 	plugins::ops::agents,
 	session::{
@@ -166,12 +166,18 @@ pub(crate) const REPLY_LIMIT: usize = 64 << 10;
 /// An approval or question an agent waits on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Question {
-	/// What it asks.
-	pub text:    String,
-	/// More about it.
-	pub detail:  Option<String>,
+	/// Which request it is ([`attention::Request::id`]): [`answer`] takes an
+	/// answer only for the one it was given to.
+	pub request:  String,
+	/// What it asks, in full.
+	pub text:     String,
+	/// The command, the changes and whatever else comes with it, in full.
+	pub detail:   Option<String>,
+	/// Whether text and detail are all of it. When not, it can be allowed
+	/// only in its own chat.
+	pub complete: bool,
 	/// The answers it takes; empty when only its own chat can answer.
-	pub options: Vec<Choice>,
+	pub options:  Vec<Choice>,
 }
 
 /// One answer a [`Question`] takes.
@@ -234,6 +240,12 @@ pub(crate) enum Error {
 	/// The question takes no such answer.
 	#[error("{}", tr!("stage.tasks.bad_answer", answer = Arg::display(.0)))]
 	BadAnswer(String),
+	/// What is asked is not the request that was answered.
+	#[error("{}", tr!("stage.tasks.replaced"))]
+	Replaced,
+	/// Not all of what is asked is known, so it can only be refused.
+	#[error("{}", tr!("stage.tasks.incomplete"))]
+	Incomplete,
 	/// Agents of this machine may only call each other
 	/// ([`Session::may_reach`]).
 	#[error("{}", tr!("stage.tasks.withheld", machine = Arg::display(.0)))]
@@ -577,7 +589,7 @@ fn reading(session: &Session, host: HostId, task: &Record) -> Reading {
 		question: pane
 			.filter(|pane| task.state == State::AwaitingApproval && tasks::asks_for(task, pane))
 			.and_then(asked)
-			.map(|prompt| question(&prompt)),
+			.map(question),
 		task: view,
 	}
 }
@@ -723,13 +735,14 @@ fn ask_chat(
 	add(session, home, task)
 }
 
-/// The prompt `pane`'s agent waits on.
-fn asked(pane: &Pane) -> Option<Prompt> {
-	attention::prompt_all(pane.term.as_ref()?.screen(), "")
+/// What `pane`'s agent waits on.
+fn asked(pane: &Pane) -> Option<(Prompt, Request)> {
+	attention::request(pane.term.as_ref()?.screen())
 }
 
-/// The answers `prompt` takes, each by its id and label.
-fn choices(prompt: &Prompt) -> Vec<(Answer, Choice)> {
+/// The answers `prompt` takes, each by its id and label, `labels` being its
+/// options'.
+fn choices(prompt: &Prompt, labels: &[String]) -> Vec<(Answer, Choice)> {
 	let named = |answer: Answer, label: String| {
 		let id = match answer {
 			// `Answer::as_str` stops at what a notification offers.
@@ -739,7 +752,7 @@ fn choices(prompt: &Prompt) -> Vec<(Answer, Choice)> {
 		(answer, Choice { id, label })
 	};
 	let mut all: Vec<_> = (0..=u8::MAX)
-		.zip(&prompt.options)
+		.zip(labels)
 		.map(|(at, label)| named(Answer::Option(at), label.clone()))
 		.collect();
 	if all.is_empty() {
@@ -756,14 +769,25 @@ fn choices(prompt: &Prompt) -> Vec<(Answer, Choice)> {
 	all
 }
 
-fn question(prompt: &Prompt) -> Question {
-	Question {
-		text:    prompt.text.clone(),
-		detail:  prompt.detail.clone(),
-		options: choices(prompt)
-			.into_iter()
-			.map(|(_, choice)| choice)
-			.collect(),
+fn question((prompt, request): (Prompt, Request)) -> Question {
+	let options = choices(&prompt, &request.options)
+		.into_iter()
+		.filter(|(answer, _)| request.complete || refuses(&prompt, *answer))
+		.map(|(_, choice)| choice)
+		.collect();
+	let Request { id, text, detail, complete, .. } = request;
+	Question { request: id, text, detail, complete, options }
+}
+
+/// Whether `answer` turns down what `prompt` asks.
+fn refuses(prompt: &Prompt, answer: Answer) -> bool {
+	match (&prompt.action, answer) {
+		(_, Answer::Deny) => true,
+		(PromptAction::PermissionOverlay { option_ids, deny_btn_id, .. }, Answer::Option(at)) => {
+			let button = option_ids.get(usize::from(at));
+			button.is_some() && button == deny_btn_id.as_ref()
+		},
+		_ => false,
 	}
 }
 
@@ -774,12 +798,10 @@ fn question(prompt: &Prompt) -> Question {
 /// many words. The rest is the user's to answer.
 fn agent_may(prompt: &Prompt, answer: Answer, label: &str) -> bool {
 	match (&prompt.action, answer) {
-		(_, Answer::Deny) => true,
+		_ if refuses(prompt, answer) => true,
 		(PromptAction::ToolApproval { .. }, answer) => answer == Answer::Once,
-		(PromptAction::PermissionOverlay { option_ids, deny_btn_id, .. }, Answer::Option(at)) => {
-			let button = option_ids.get(usize::from(at));
-			(button.is_some() && button == deny_btn_id.as_ref())
-				|| label.trim().eq_ignore_ascii_case("allow once")
+		(PromptAction::PermissionOverlay { .. }, Answer::Option(_)) => {
+			label.trim().eq_ignore_ascii_case("allow once")
 		},
 		_ => prompt.kind != attention::AskKind::Permission,
 	}
@@ -789,24 +811,33 @@ fn agent_may(prompt: &Prompt, answer: Answer, label: &str) -> bool {
 /// another turn is none of the task's. An agent may grant a permission only
 /// once: lasting ones, and those that may be, stay the user's to give.
 ///
+/// `request` is the one the answer is for ([`Question::request`]), as whoever
+/// answers read it: nothing is said to another that took its place. One not
+/// known in full nobody, the user included, can allow from here.
+///
 /// # Errors
-/// [`Error::NotYours`], [`Error::NoQuestion`] or [`Error::BadAnswer`].
+/// [`Error::NotYours`], [`Error::NoQuestion`], [`Error::Replaced`],
+/// [`Error::Incomplete`] or [`Error::BadAnswer`].
 pub(crate) fn answer(
 	session: &mut Session,
 	caller: &Caller,
 	spec: &str,
+	request: &str,
 	reply: &Reply,
 ) -> Result<Task, Error> {
 	let (host, task) = owned(session, caller, spec)?;
 	let pane = session.task_pane(host, &task).ok_or(Error::Unreachable)?;
 	let id = pane.id;
-	let prompt = asked(pane)
+	let (prompt, asked) = asked(pane)
 		.filter(|_| !task.state.ended() && tasks::asks_for(&task, pane))
 		.ok_or(Error::NoQuestion)?;
+	if asked.id != request.trim() {
+		return Err(Error::Replaced);
+	}
 	let wanted = match reply {
 		Reply::Option(wanted) | Reply::Text(wanted) => wanted.trim(),
 	};
-	let choice = choices(&prompt)
+	let choice = choices(&prompt, &asked.options)
 		.into_iter()
 		.find(|(_, choice)| match reply {
 			Reply::Option(_) => choice.id == wanted,
@@ -817,6 +848,9 @@ pub(crate) fn answer(
 	let Some((answer, _)) = choice else {
 		return Err(Error::BadAnswer(wanted.to_owned()));
 	};
+	if !asked.complete && !refuses(&prompt, answer) {
+		return Err(Error::Incomplete);
+	}
 	if !needs::deliver(session, id, &prompt, answer) {
 		return Err(Error::Unreachable);
 	}

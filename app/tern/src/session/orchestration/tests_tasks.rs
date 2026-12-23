@@ -17,6 +17,7 @@ use super::{
 };
 use crate::{
 	daemon::{
+		agents::Operation,
 		client::{self, Client, Welcome},
 		identity::Identity,
 		wire::{self, ClientKind},
@@ -28,6 +29,7 @@ use crate::{
 		tests::{Heard, heard},
 	},
 	settings::Settings,
+	view::sessworld::operate,
 };
 
 pub(super) type Log = Arc<Mutex<Vec<u8>>>;
@@ -373,7 +375,7 @@ fn an_agent_only_controls_tasks_it_started() {
 	assert_eq!(api::cancel(s, &stranger, &task.id), Err(refused.clone()));
 	assert_eq!(api::watch(s, &stranger, &task.id, true), Err(refused.clone()));
 	let yes = Reply::Option("allow-once".into());
-	assert_eq!(api::answer(s, &stranger, &task.id, &yes), Err(refused.clone()));
+	assert_eq!(api::answer(s, &stranger, &task.id, "", &yes), Err(refused.clone()));
 	let sent = api::send(s, &stranger, &task.id, "x".into(), Delivery::Queue, false);
 	assert_eq!(sent, Err(refused));
 	// Nor may the called agent write to the chat it works for.
@@ -484,7 +486,8 @@ fn a_question_shows_as_one_and_an_agent_grants_it_only_once() {
 		pane,
 		json!([["add", "ask1", "main", null, {
 			"id": "ask1", "k": "tool",
-			"p": {"name": "bash", "status": "ask", "confirm": "scopes", "title": "Run tests"}
+			"p": {"name": "bash", "status": "ask", "confirm": "scopes", "title": "Run tests",
+				"request": {"id": "1", "title": "Run tests", "text": "make test", "complete": true}}
 		}]]),
 	);
 	status(&mut r.s, pane, "blocked");
@@ -503,11 +506,11 @@ fn a_question_shows_as_one_and_an_agent_grants_it_only_once() {
 	let me = r.agent();
 	let lasting = Reply::Option("allow-session".into());
 	assert_eq!(
-		api::answer(&mut r.s, &me, &task.id, &lasting),
+		answer(&mut r.s, &me, &task.id, &lasting),
 		Err(Error::BadAnswer("allow-session".into()))
 	);
 	assert!(heard(&worker, "action").is_empty());
-	api::answer(&mut r.s, &me, &task.id, &Reply::Option("allow-once".into())).unwrap();
+	answer(&mut r.s, &me, &task.id, &Reply::Option("allow-once".into())).unwrap();
 	let sent = heard(&worker, "action");
 	assert_eq!((&sent[0]["act"], &sent[0]["value"]), (&json!("allow"), &json!("once")));
 	frame(&mut r.s, pane, json!([["set", "ask1", {"status": "ok"}]]));
@@ -517,13 +520,32 @@ fn a_question_shows_as_one_and_an_agent_grants_it_only_once() {
 	r.s.poll();
 	assert_eq!(r.at(&task).state, State::Running);
 	assert_eq!(
-		api::answer(&mut r.s, &me, &task.id, &Reply::Option("deny".into())),
+		answer(&mut r.s, &me, &task.id, &Reply::Option("deny".into())),
 		Err(Error::NoQuestion)
 	);
 }
 
+/// Answers what `spec`'s agent asks now, as one who has just read it.
+fn answer(s: &mut Session, caller: &Caller, spec: &str, reply: &Reply) -> Result<Task, Error> {
+	let asked = api::read(s, spec)?.question;
+	let request = asked.map_or_default(|question| question.request);
+	api::answer(s, caller, spec, &request, reply)
+}
+
 /// Has `pane`'s agent ask for a permission with `buttons` (key and label).
 pub(super) fn permission(s: &mut Session, pane: u64, node: &str, buttons: &[(&str, &str)]) {
+	let request = json!({"id": node, "title": "Run it?", "text": "make all", "complete": true});
+	permission_for(s, pane, node, &request, buttons);
+}
+
+/// The same for what `request` says (`tern-acpchat`'s `Told`).
+fn permission_for(
+	s: &mut Session,
+	pane: u64,
+	node: &str,
+	request: &serde_json::Value,
+	buttons: &[(&str, &str)],
+) {
 	let buttons: Vec<_> = buttons
 		.iter()
 		.map(|(key, label)| {
@@ -537,7 +559,7 @@ pub(super) fn permission(s: &mut Session, pane: u64, node: &str, buttons: &[(&st
 		s,
 		pane,
 		json!([["add", node, "dock", null, {
-			"id": node, "k": "col", "p": {"role": "omp.overlay.permission"}, "c": [
+			"id": node, "k": "col", "p": {"role": "omp.overlay.permission", "request": request}, "c": [
 				{"id": format!("{node}.q"), "k": "md", "p": {"role": "omp.ask.question", "md": "Run it?"}},
 				{"id": format!("{node}.actions"), "k": "row", "p": {"role": "omp.actions"}, "c": buttons}
 			]
@@ -566,7 +588,7 @@ fn a_permission_the_users_own_turn_asks_for_is_none_of_a_waiting_tasks() {
 	assert_eq!((read.task.state, read.question), (State::Queued, None));
 	assert!(texts(&r.log).is_empty(), "nobody is woken for it");
 	let yes = Reply::Text("Allow once".into());
-	assert_eq!(api::answer(&mut r.s, &me, &task.id, &yes), Err(Error::NoQuestion));
+	assert_eq!(answer(&mut r.s, &me, &task.id, &yes), Err(Error::NoQuestion));
 	assert!(heard(&theirs, "action").is_empty());
 
 	// Its own turn's is its own.
@@ -581,7 +603,7 @@ fn a_permission_the_users_own_turn_asks_for_is_none_of_a_waiting_tasks() {
 	assert_eq!(read.task.state, State::AwaitingApproval);
 	assert!(read.question.is_some());
 	assert_eq!(texts(&r.log).len(), 1);
-	api::answer(&mut r.s, &me, &task.id, &yes).unwrap();
+	answer(&mut r.s, &me, &task.id, &yes).unwrap();
 	assert_eq!(heard(&theirs, "action")[0]["id"], "perm2.actions.0");
 
 	// Once the user wrote again, what it asks is theirs again.
@@ -590,8 +612,135 @@ fn a_permission_the_users_own_turn_asks_for_is_none_of_a_waiting_tasks() {
 	permission(&mut r.s, chat, "perm3", &SHEET);
 	r.s.poll();
 	assert_eq!(api::read(&r.s, &task.id).unwrap().question, None);
-	assert_eq!(api::answer(&mut r.s, &me, &task.id, &yes), Err(Error::NoQuestion));
+	assert_eq!(answer(&mut r.s, &me, &task.id, &yes), Err(Error::NoQuestion));
 	assert!(texts(&r.log).is_empty() && heard(&theirs, "action").is_empty());
+}
+
+#[test]
+fn a_long_request_reaches_every_reader_whole_with_what_it_hides() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("tidy up");
+	let mut command = format!("{} && rm -rf ~/work", "echo a long command; ".repeat(60));
+	let told = |command: &str, complete: bool| json!({"id": "1", "title": format!("`{command}`"), "text": command, "complete": complete});
+	permission_for(&mut r.s, pane, "perm", &told(&command, true), &SHEET);
+	r.s.poll();
+	let question = api::read(&r.s, &task.id).unwrap().question.unwrap();
+	assert_eq!(question.text, format!("`{command}`"));
+	assert_eq!(question.detail.as_ref(), Some(&command));
+	assert!(question.complete && question.options.len() == SHEET.len());
+	let read = Operation::Read(task.id.clone());
+	let result = operate(&mut r.s, Some(r.main), read).unwrap();
+	assert_eq!(result["question"]["detail"], *command);
+	assert_eq!(result["question"]["complete"], true);
+
+	// A line of its own, and what would turn or erase what is shown.
+	command.push_str("\n\u{202e}txt.exe\u{1b}[2K\r\u{200b}");
+	frame(&mut r.s, pane, json!([["set", "perm", {"request": told(&command, true)}]]));
+	let detail = api::read(&r.s, &task.id)
+		.unwrap()
+		.question
+		.unwrap()
+		.detail
+		.unwrap();
+	assert!(detail.ends_with("~/work\n⟨U+202E⟩txt.exe⟨U+001B⟩[2K⟨U+000D⟩⟨U+200B⟩"), "{detail}");
+}
+
+#[test]
+fn what_is_not_known_in_full_nobody_can_allow() {
+	let mut r = rig();
+	let (task, pane, worker) = r.running("tidy up");
+	let huge = "x".repeat(70 << 10);
+	let requests = [
+		// Only a title, as every program before this said.
+		json!(null),
+		json!({"id": "1", "title": "Run it…", "text": "", "complete": false}),
+		json!({"id": "1", "title": "Run it", "text": "make"}),
+		json!({"id": "1", "title": "Run it", "text": huge, "complete": true}),
+	];
+	let (me, main) = (r.agent(), Some(r.main));
+	for (at, request) in requests.iter().enumerate() {
+		let node = format!("perm{at}");
+		permission_for(&mut r.s, pane, &node, request, &SHEET);
+		r.s.poll();
+		let question = api::read(&r.s, &task.id).unwrap().question.unwrap();
+		assert!(!question.complete, "{at}");
+		let labels: Vec<_> = question.options.iter().map(|o| o.label.as_str()).collect();
+		assert_eq!(labels, ["Reject"], "{at}");
+		// Its ID is known all the same: from the sidebar, the command and MCP.
+		for reply in [Reply::Option("opt:0".into()), Reply::Text("Allow once".into())] {
+			for caller in [&me, &Caller::User] {
+				let allowed = api::answer(&mut r.s, caller, &task.id, &question.request, &reply);
+				assert_eq!(allowed, Err(Error::Incomplete), "{at}");
+			}
+		}
+		let refused = Err(Error::Incomplete.to_string());
+		let allow = json!({"ref": task.id, "request": question.request, "option": "opt:0"});
+		assert_eq!(tool(&mut r.s, main, "answer", allow), refused);
+		let command = Operation::Answer {
+			spec:    task.id.clone(),
+			request: question.request.clone(),
+			reply:   crate::daemon::agents::Answer::Option("opt:0".into()),
+		};
+		let answered = operate(&mut r.s, main, command).map_err(|error| error.to_string());
+		assert_eq!(answered, refused);
+		assert!(heard(&worker, "action").is_empty());
+		let deny = Reply::Option(question.options[0].id.clone());
+		api::answer(&mut r.s, &Caller::User, &task.id, &question.request, &deny).unwrap();
+		assert_eq!(heard(&worker, "action")[0]["id"], format!("{node}.actions.deny"));
+		frame(&mut r.s, pane, json!([["del", node]]));
+	}
+
+	// omp's own approvals say no more than their title.
+	frame(
+		&mut r.s,
+		pane,
+		json!([["add", "ask1", "main", null, {
+			"id": "ask1", "k": "tool", "p": {"status": "ask", "title": "bash", "target": "make"}
+		}]]),
+	);
+	let question = api::read(&r.s, &task.id).unwrap().question.unwrap();
+	assert_eq!((question.text.as_str(), question.complete), ("bash make", false));
+	let once = Reply::Option("allow-once".into());
+	let allowed = api::answer(&mut r.s, &Caller::User, &task.id, &question.request, &once);
+	assert_eq!(allowed, Err(Error::Incomplete));
+	assert!(heard(&worker, "action").is_empty());
+}
+
+#[test]
+fn an_answer_never_goes_to_the_request_that_took_its_ones_place() {
+	let mut r = rig();
+	let (task, pane, worker) = r.running("tidy up");
+	let ask = |s: &mut Session, id: &str, text: &str| {
+		let request = json!({"id": id, "title": "Run", "text": text, "complete": true});
+		permission_for(s, pane, "perm", &request, &SHEET);
+		s.poll();
+	};
+	ask(&mut r.s, "1", "ls");
+	let read = api::read(&r.s, &task.id).unwrap().question.unwrap();
+	assert_eq!(api::read(&r.s, &task.id).unwrap().question.as_ref(), Some(&read));
+	let (me, main) = (r.agent(), Some(r.main));
+	// Another command, then the same one asked for again: on the same nodes.
+	for (id, text) in [("2", "rm -rf ~"), ("3", "ls")] {
+		frame(&mut r.s, pane, json!([["del", "perm"]]));
+		ask(&mut r.s, id, text);
+		for option in ["opt:0", "opt:1"] {
+			let reply = Reply::Option(option.into());
+			for caller in [&me, &Caller::User] {
+				let late = api::answer(&mut r.s, caller, &task.id, &read.request, &reply);
+				assert_eq!(late, Err(Error::Replaced));
+			}
+			let late = json!({"ref": task.id, "request": read.request, "option": option});
+			let late = tool(&mut r.s, main, "answer", late);
+			assert_eq!(late, Err(Error::Replaced.to_string()));
+		}
+		// As an older command asks, which names no request.
+		let old = json!({"answer": {"spec": task.id, "reply": {"option": "opt:0"}}});
+		let old = serde_json::from_value(old).unwrap();
+		assert_eq!(operate(&mut r.s, main, old), Err(Error::Replaced));
+	}
+	assert!(heard(&worker, "action").is_empty());
+	answer(&mut r.s, &me, &task.id, &Reply::Option("opt:0".into())).unwrap();
+	assert_eq!(heard(&worker, "action").len(), 1);
 }
 
 #[test]
@@ -625,7 +774,7 @@ fn an_agent_grants_a_permission_only_where_it_surely_lasts_once() {
 	for option in &options {
 		let certain = ["Allow once", "拒绝"].contains(&option.label.as_str());
 		for reply in [Reply::Option(option.id.clone()), Reply::Text(option.label.clone())] {
-			let answered = api::answer(&mut r.s, &me, &task.id, &reply);
+			let answered = answer(&mut r.s, &me, &task.id, &reply);
 			assert_eq!(answered.is_ok(), certain, "{}", option.label);
 			if !certain {
 				assert!(matches!(answered, Err(Error::BadAnswer(_))));
@@ -635,7 +784,7 @@ fn an_agent_grants_a_permission_only_where_it_surely_lasts_once() {
 	}
 	// The user may choose any.
 	let lasting = Reply::Text("始终允许".into());
-	api::answer(&mut r.s, &Caller::User, &task.id, &lasting).unwrap();
+	answer(&mut r.s, &Caller::User, &task.id, &lasting).unwrap();
 	assert_eq!(heard(&worker, "action")[0]["id"], "perm.actions.3");
 }
 
@@ -1216,7 +1365,7 @@ fn tool(
 	crate::daemon::agents::mcp::serve(request.to_string().as_bytes(), &mut output, |op| {
 		// As the relay carries it.
 		let op = serde_json::from_value(json!(op)).unwrap();
-		crate::view::sessworld::operate(s, pane, op).map_err(|error| error.to_string())
+		operate(s, pane, op).map_err(|error| error.to_string())
 	})
 	.unwrap();
 	let reply: serde_json::Value = serde_json::from_slice(&output).unwrap();
@@ -1270,7 +1419,9 @@ fn every_mcp_tool_does_what_its_command_does() {
 	assert_eq!(read["task"]["state"], "awaiting_approval");
 	let options = read["question"]["options"].as_array().unwrap();
 	let once = options.iter().find(|o| o["label"] == "Allow once").unwrap();
-	tool(&mut r.s, me, "answer", json!({"ref": id, "option": once["id"]})).unwrap();
+	let request = &read["question"]["request"];
+	let allow = json!({"ref": id, "request": request, "option": once["id"]});
+	tool(&mut r.s, me, "answer", allow).unwrap();
 	assert_eq!(heard(&worker, "action")[0]["id"], "perm.actions.0");
 	frame(&mut r.s, pane, json!([["del", "perm"]]));
 	status(&mut r.s, pane, "working");
@@ -1305,7 +1456,7 @@ fn every_mcp_tool_is_refused_what_its_command_is() {
 	let start = json!({"agent": "codex", "host": "me@devbox", "prompt": "go"});
 	let acts = [
 		("send", json!({"ref": id, "prompt": "go"})),
-		("answer", json!({"ref": id, "text": "yes"})),
+		("answer", json!({"ref": id, "request": "r", "text": "yes"})),
 		("watch", json!({"ref": id})),
 		("unwatch", json!({"ref": id})),
 		("cancel", json!({"ref": id})),
@@ -1325,7 +1476,7 @@ fn every_mcp_tool_is_refused_what_its_command_is() {
 		}
 	}
 	let me = Some(r.main);
-	let unanswered = tool(&mut r.s, me, "answer", json!({"ref": id, "text": "yes"}));
+	let unanswered = tool(&mut r.s, me, "answer", json!({"ref": id, "request": "r", "text": "yes"}));
 	assert_eq!(unanswered, Err(Error::NoQuestion.to_string()));
 	for name in ["read", "watch", "unwatch", "cancel"] {
 		let unknown = tool(&mut r.s, me, name, json!({"ref": "zzzz"}));
@@ -1372,7 +1523,7 @@ fn a_chat_whose_agent_cannot_start_fails_its_task_at_once_and_says_why() {
 	let read = api::read(&r.s, &task.id).unwrap();
 	assert_eq!((read.task.state, read.task.reason), (State::Failed, Some(Reason::NotStarted)));
 	assert_eq!(read.error.as_deref(), Some(NO_NPM));
-	let op = crate::daemon::agents::Operation::Read(String::new());
+	let op = Operation::Read(String::new());
 	let shown = crate::daemon::agents::operation_text(&op, &json!(read));
 	assert!(shown.contains(NO_NPM), "{shown}");
 	let told = texts(&r.log);
@@ -1509,7 +1660,7 @@ fn a_prompt_left_waiting_in_a_chat_that_opens_no_session_fails_its_task() {
 // ------------------------------------------------------ who cut a turn off
 
 fn note(s: &Session, task: &Task) -> String {
-	let op = crate::daemon::agents::Operation::Read(String::new());
+	let op = Operation::Read(String::new());
 	crate::daemon::agents::operation_text(&op, &json!(api::read(s, &task.id).unwrap()))
 }
 

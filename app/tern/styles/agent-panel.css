@@ -813,6 +813,42 @@
 		line-height: 1.45;
 		color: var(--t3);
 	}
+	/* What a request's text cannot say for itself: that more of it is below, or
+	   that some of it is missing. It stays put while the body scrolls. */
+	.ap-pop-hint {
+		padding: 8px 14px 12px;
+		font-size: 12px;
+		line-height: 1.45;
+		color: var(--t3);
+		&.warn {
+			color: var(--warn-ink);
+		}
+		&.scroll {
+			display: none;
+		}
+	}
+	.ap-pop-body.more + .ap-pop-hint.scroll {
+		display: block;
+	}
+	/* A request is read whole before it is allowed: wider, its scrollbar shown,
+	   and no answer's label cut short. */
+	:scope.ap-pop-approval {
+		width: min(440px, calc(100vw - 24px));
+		.ap-pop-body {
+			scrollbar-width: thin;
+		}
+		.ap-pop-row[data-ap-option] {
+			height: auto;
+			min-height: 28px;
+			padding-block: 6px;
+			.lbl {
+				overflow: visible;
+				white-space: pre-wrap;
+				overflow-wrap: anywhere;
+				line-height: 1.35;
+			}
+		}
+	}
 	.ap-pop-field {
 		user-select: auto;
 		.fld {
@@ -974,6 +1010,13 @@
 	.ps-row:not(:has(> .ico)) + .ps-row:not(:has(> .ico))::before {
 		left: calc(var(--ps-card-in) + 16px);
 	}
+	/* No answer's label is cut short. */
+	.ps-row[data-key^='ap-ps-opt'] .ps-lbl {
+		padding-block: 10px;
+		overflow: visible;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
 	.ap-ps-card {
 		display: flex;
 		flex-direction: column;
@@ -1053,10 +1096,14 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
-	.ap-pop-note {
+	.ap-pop-note,
+	.ap-pop-hint {
 		font-size: 13px;
 		line-height: 1.45;
 		color: var(--t3);
+	}
+	.ap-pop-hint.warn {
+		color: var(--warn-ink);
 	}
 	.ap-pop-field {
 		user-select: auto;

@@ -204,9 +204,10 @@ struct Send {
 #[serde(deny_unknown_fields)]
 struct Reply {
 	#[serde(rename = "ref")]
-	spec:   String,
-	option: Option<String>,
-	text:   Option<String>,
+	spec:    String,
+	request: String,
+	option:  Option<String>,
+	text:    Option<String>,
 }
 
 /// The operation tool `name` stands for, or what is wrong with its
@@ -233,10 +234,10 @@ fn operation(name: &str, arguments: Value) -> Option<Result<Operation, String>> 
 			interrupt,
 			watch,
 		}),
-		"answer" => read(arguments).and_then(|Reply { spec, option, text }| {
+		"answer" => read(arguments).and_then(|Reply { spec, request, option, text }| {
 			let reply = Answer::one_of(option, text)
 				.ok_or("Invalid arguments: expected exactly one of option and text")?;
-			Ok(Operation::Answer { spec, reply })
+			Ok(Operation::Answer { spec, request, reply })
 		}),
 		"watch" => named(arguments).map(|spec| Operation::Watch { spec, on: true }),
 		"unwatch" => named(arguments).map(|spec| Operation::Watch { spec, on: false }),
@@ -310,13 +311,15 @@ fn tools() -> Value {
 		),
 		tool(
 			"answer",
-			"Answer the approval or question a task waits for, with either option or text",
+			"Answer the approval or question a task waits for, with either option or text. Read all \
+			 of the request first; one whose `complete` is false can only be denied",
 			json!({
 				"ref": task(),
+				"request": text("The question's `request`, as read shows it; the answer goes to no other"),
 				"option": text("ID of one of the options read shows"),
 				"text": text("Answer in your own words"),
 			}),
-			&["ref"],
+			&["ref", "request"],
 		),
 		tool("watch", "Be woken when the task's turn ends", json!({ "ref": task() }), &["ref"]),
 		tool("unwatch", "Stop watching a task", json!({ "ref": task() }), &["ref"]),
@@ -455,8 +458,8 @@ mod tests {
 			("send", json!({"ref": "t", "prompt": "\n"})),
 			("start", json!({"agent": "", "prompt": "go"})),
 			("start", json!({"agent": "a", "host": "", "prompt": "go"})),
-			("answer", json!({"ref": "t"})),
-			("answer", json!({"ref": "t", "option": "a", "text": "b"})),
+			("answer", json!({"ref": "t", "request": "r"})),
+			("answer", json!({"ref": "t", "request": "r", "option": "a", "text": "b"})),
 			("watch", json!({"ref": 7})),
 			("hosts", json!([])),
 			("read", json!(["t"])),

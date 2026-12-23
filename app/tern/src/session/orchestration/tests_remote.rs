@@ -491,7 +491,8 @@ fn only_an_operation_on_its_own_tasks_is_carried_out() {
 	let read = r.ask(json!({"read": id})).unwrap();
 	assert_eq!(read["task"]["state"], "awaiting_approval");
 	for reply in [json!({"option": "opt:0"}), json!({"option": "deny"}), json!({"text": "Reject"})] {
-		let answered = r.ask(json!({"answer": {"spec": id, "reply": reply}}));
+		let request = &read["question"]["request"];
+		let answered = r.ask(json!({"answer": {"spec": id, "request": request, "reply": reply}}));
 		assert_eq!(answered, Err(Error::UsersToAnswer.to_string()));
 	}
 	assert!(heard(&worker, "action").is_empty());

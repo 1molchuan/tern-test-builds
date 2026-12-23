@@ -134,6 +134,10 @@ agents hosts`).
   at once.
 - An agent can refuse a task's permission request or allow it once. Lasting
   permissions stay yours to give, in the task's own chat.
+- The Agents sidebar shows all of a request before you answer it: the whole
+  command, every other input and the changes to each file. When Tern isn't
+  told all of it, you and the agent that asked can only deny it there. To
+  allow it, open the task's own chat.
 - An agent on a remote host can start agents on that same host. To let it use
   your other machines, this one included, turn on the switch for that host in
   Settings › Hosts. Turn it on only for hosts you trust: their agents can then

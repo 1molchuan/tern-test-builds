@@ -288,11 +288,12 @@ fn usage(name: &str) -> String {
 }
 
 /// Flags that take a value.
-const VALUED: [&str; 22] = [
+const VALUED: [&str; 23] = [
 	"--agent",
 	"--host",
 	"--title",
 	"--parent",
+	"--request",
 	"--option",
 	"--text",
 	"--window",
@@ -611,11 +612,14 @@ fn agent_operation(args: &Args, stdin: impl io::Read) -> Result<Option<agents::O
 			}
 		},
 		["answer", spec] => {
-			args.allow(&["--option", "--text"])?;
+			args.allow(&["--request", "--option", "--text"])?;
+			let request = value("--request").ok_or_else(|| {
+				Fail::Usage("answer requires --request ID, as agents read shows it".into())
+			})?;
 			let reply = Answer::one_of(value("--option"), value("--text")).ok_or_else(|| {
 				Fail::Usage("answer requires exactly one of --option ID or --text T".into())
 			})?;
-			Operation::Answer { spec: (*spec).to_owned(), reply }
+			Operation::Answer { spec: (*spec).to_owned(), request, reply }
 		},
 		[verb @ ("watch" | "unwatch"), spec] => {
 			args.allow(&[])?;
@@ -2309,12 +2313,20 @@ mod tests {
 				}),
 			),
 			(
-				&["answer", "t", "--option", "ok"],
-				Some(Answer { spec: "t".into(), reply: agents::Answer::Option("ok".into()) }),
+				&["answer", "t", "--request", "r", "--option", "ok"],
+				Some(Answer {
+					spec:    "t".into(),
+					request: "r".into(),
+					reply:   agents::Answer::Option("ok".into()),
+				}),
 			),
 			(
-				&["answer", "t", "--text", "no"],
-				Some(Answer { spec: "t".into(), reply: agents::Answer::Text("no".into()) }),
+				&["answer", "t", "--request", "r", "--text", "no"],
+				Some(Answer {
+					spec:    "t".into(),
+					request: "r".into(),
+					reply:   agents::Answer::Text("no".into()),
+				}),
 			),
 			(&["watch", "t"], Some(Watch { spec: "t".into(), on: true })),
 			(&["unwatch", "t"], Some(Watch { spec: "t".into(), on: false })),
@@ -2339,8 +2351,9 @@ mod tests {
 			&["read"],
 			&["send", "t"],
 			&["send", "t", "--watch=no", "hi"],
-			&["answer", "t"],
-			&["answer", "t", "--option", "ok", "--text", "no"],
+			&["answer", "t", "--request", "r"],
+			&["answer", "t", "--option", "ok"],
+			&["answer", "t", "--request", "r", "--option", "ok", "--text", "no"],
 			&["watch", " "],
 			&["mcp", "more"],
 			&["unwatch", "t", "--interrupt"],

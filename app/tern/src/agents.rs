@@ -129,6 +129,8 @@ pub struct Agents {
 	list:       Vec<Agent>,
 	/// Whether omp is installed.
 	omp:        bool,
+	/// Whether a detection ended, so that [`Self::list`] says what there is.
+	known:      bool,
 	/// The `PATH` agents were detected under, once known.
 	path:       Option<OsString>,
 	/// Installs and removals, running or failed.
@@ -148,6 +150,7 @@ impl Default for Agents {
 			generation: 0,
 			list: Vec::new(),
 			omp: false,
+			known: false,
 			path: None,
 			jobs: Vec::new(),
 			rev: 0,
@@ -207,7 +210,8 @@ impl Agents {
 				Msg::Detected { generation, agents, omp, path } => {
 					self.path = Some(path);
 					if generation == self.generation {
-						changed |= self.list != agents || self.omp != omp;
+						changed |= !self.known || self.list != agents || self.omp != omp;
+						self.known = true;
 						self.list = agents;
 						self.omp = omp;
 					}
@@ -242,11 +246,19 @@ impl Agents {
 		changed
 	}
 
+	/// The first detection under way, for as long as nothing is offered.
+	#[cfg(test)]
+	pub(crate) fn look(&mut self) {
+		self.offer(&[]);
+		self.known = false;
+	}
+
 	/// Offers just the agents `ids`, whatever is installed here, and drops
 	/// what a detection under way finds.
 	#[cfg(test)]
 	pub(crate) fn offer(&mut self, ids: &[&str]) {
 		self.generation += 1;
+		self.known = true;
 		self.omp = false;
 		self.list = ids
 			.iter()
@@ -274,6 +286,12 @@ impl Agents {
 	/// Whether omp is installed.
 	pub const fn omp(&self) -> bool {
 		self.omp
+	}
+
+	/// Whether the first detection is still under way: until it ends an
+	/// agent that is installed may be missing from [`Self::list`].
+	pub const fn detecting(&self) -> bool {
+		self.generation > 0 && !self.known
 	}
 
 	/// Bumped whenever what [`Self::list`] or [`Self::job`] answer changes.

@@ -9,7 +9,10 @@
 //! [`Step`], and the [`Effect`] a step carries is what the app does (answer
 //! the agent, switch a setting, open a session, open another overlay).
 
-use std::path::PathBuf;
+use std::{
+	path::PathBuf,
+	sync::atomic::{AtomicU64, Ordering},
+};
 
 use serde_json::Value;
 use stencil_acp::{acp, traffic};
@@ -395,6 +398,14 @@ impl Stack {
 			},
 		}
 	}
+}
+
+/// A key for the sheet of one request, never given again: what is clicked on
+/// a sheet that closed meanwhile names no node of the one after it, so it
+/// cannot answer that one.
+pub fn key_once(kind: &str) -> String {
+	static NEXT: AtomicU64 = AtomicU64::new(0);
+	format!("{kind}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
 /// The message overlay `key`'s node sends for `action`.
