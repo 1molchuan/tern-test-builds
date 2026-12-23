@@ -722,6 +722,37 @@ pub(crate) fn looks_compressible(data: &[u8]) -> bool {
 	if data.len() < 256 {
 		return false;
 	}
+	// Large pages (> 32 KiB, e.g. dense multi-byte Unicode / combining marks)
+	// straddle macOS xzone allocator buckets (32 KiB -> 48 KiB), so even modest
+	// 15-20% LZ4 savings cut RSS dramatically; probe every byte for them.
+	if data.len() > 32 * 1024 {
+		let mut occ = [0u64; 4];
+		let mut tags = [0u32; 256];
+		let mut hits = 0usize;
+		let ptr = data.as_ptr();
+		let mut probe = |start: usize, end: usize| -> bool {
+			let mut pos = start;
+			while pos <= end {
+				// SAFETY: `pos <= end <= data.len() - 4`.
+				let word = unsafe { ptr.add(pos).cast::<u32>().read_unaligned() };
+				let h = (word.wrapping_mul(2_654_435_761) >> 24) as usize;
+				let mask = 1u64 << (h & 63);
+				if occ[h >> 6] & mask != 0 && tags[h] == word {
+					hits += 1;
+					if hits >= 8 {
+						return true;
+					}
+				} else {
+					occ[h >> 6] |= mask;
+					tags[h] = word;
+				}
+				pos += 1;
+			}
+			false
+		};
+		let last = data.len() - 4;
+		return probe(0, last.min(160)) || probe(data.len() / 2, (data.len() / 2 + 160).min(last));
+	}
 	let mut occ = 0u64;
 	let mut tags = [0u32; 64];
 	let mut hits = 0usize;
@@ -764,22 +795,18 @@ pub(crate) fn looks_compressible(data: &[u8]) -> bool {
 /// incompressible regions rapidly (identical wire format to `lz4_flex`,
 /// decoded by `lz4_flex::block::decompress_into`).
 ///
-/// Uses a fixed 2048-entry `u16` hash table (4 KiB, fits cleanly in L1 cache)
-/// when `raw.len() <= u16::MAX`, falling back to `lz4_flex` for larger pages.
+/// Uses a fixed 4096-entry `u16` hash table (8 KiB, fits in L1 cache) when
+/// `raw.len() <= u16::MAX`, falling back to `lz4_flex` for larger pages.
 #[cfg(native)]
 pub(crate) fn compress_fast_lz4_into<'a>(
 	raw: &[u8],
 	out: &'a mut Vec<u8>,
-	table: &mut [u16; 2048],
+	table: &mut [u16; 4096],
 	large: &mut Option<lz4_flex::block::CompressTable>,
 ) -> Option<&'a [u8]> {
 	const MIN_MATCH: usize = 4;
 	const MFLIMIT: usize = 12;
 	const LAST_LITERALS: usize = 5;
-	// Acceleration factor: start at step 4 and increase stride on misses
-	// (`1 << 3`), cutting CPU ~2x on gitlog/logseq while keeping nearly
-	// identical compression ratios on repetitive scrollback pages.
-	const SKIP_TRIGGER: usize = 32; // starts at step = 32 >> 3 = 4
 
 	let len = raw.len();
 	let raw_len = u32::try_from(len).ok()?;
@@ -795,8 +822,18 @@ pub(crate) fn compress_fast_lz4_into<'a>(
 		return Some(&out[..4 + n]);
 	}
 
-	// Zero the 4 KiB L1-resident hash table (single vectorized memset).
+	// Zero the 8 KiB L1-resident hash table (single vectorized memset).
 	table.fill(0);
+
+	// For > 32 KiB pages (e.g. dense Unicode/grapheme pages that cross 32 KiB
+	// allocator size classes), use step=1 / shift=5 to keep compression tight;
+	// for <= 32 KiB pages, start at step=3 / shift=3 for ~2x faster CPU on
+	// gitlog/logseq/repeat while preserving high compression ratios.
+	let (init_step, skip_trigger, shift) = if len > 32 * 1024 {
+		(1usize, 32usize, 5u32)
+	} else {
+		(3usize, 24usize, 3u32)
+	};
 
 	// SAFETY: `out` has length `>= 4 + get_maximum_output_size(len)`, so every
 	// valid LZ4 emission stays strictly inside `out[4..]`; `src` reads stay
@@ -813,7 +850,7 @@ pub(crate) fn compress_fast_lz4_into<'a>(
 
 		#[inline(always)]
 		const fn hash4(v: u32) -> usize {
-			(v.wrapping_mul(2_654_435_761) >> 21) as usize
+			(v.wrapping_mul(2_654_435_761) >> 20) as usize
 		}
 
 		#[inline(always)]
@@ -847,17 +884,30 @@ pub(crate) fn compress_fast_lz4_into<'a>(
 		table[hash4(read_u32(src))] = 0;
 		let mut ip = 1usize;
 
+		// Early bailout: after compressing the first quarter of a >= 8 KiB
+		// page, if output is already >= 92% of input consumed, the page is
+		// unlikely to clear the 7/8 live-storage threshold.
+		let bail_ip = if len >= 8192 { len / 4 } else { usize::MAX };
+		let mut checked_bail = false;
+
 		'main: loop {
+			if !checked_bail && anchor >= bail_ip {
+				checked_bail = true;
+				let produced = dst.offset_from(dst_base) as usize;
+				if produced * 25 > anchor * 23 {
+					return None;
+				}
+			}
 			let mut forward_ip = ip;
-			let mut step = 4usize;
-			let mut search_match_nb = SKIP_TRIGGER;
+			let mut step = init_step;
+			let mut search_match_nb = skip_trigger;
 			let mut ref_pos: usize;
 
 			// Find a 4-byte match.
 			loop {
 				ip = forward_ip;
 				forward_ip += step;
-				step = search_match_nb >> 3;
+				step = search_match_nb >> shift;
 				search_match_nb += 1;
 				if forward_ip > mflimit {
 					break 'main;
@@ -914,6 +964,7 @@ pub(crate) fn compress_fast_lz4_into<'a>(
 				ip += MIN_MATCH;
 				ref_pos += MIN_MATCH;
 				let match_start = ip;
+				let mut matched_to_end = true;
 				while ip + 8 <= match_limit {
 					let diff = read_u64(src.add(ip)) ^ read_u64(src.add(ref_pos));
 					if diff == 0 {
@@ -921,10 +972,11 @@ pub(crate) fn compress_fast_lz4_into<'a>(
 						ref_pos += 8;
 					} else {
 						ip += (diff.to_le().trailing_zeros() >> 3) as usize;
+						matched_to_end = false;
 						break;
 					}
 				}
-				if ip + 8 > match_limit {
+				if matched_to_end {
 					while ip < match_limit && *src.add(ip) == *src.add(ref_pos) {
 						ip += 1;
 						ref_pos += 1;
@@ -961,7 +1013,7 @@ pub(crate) fn compress_fast_lz4_into<'a>(
 					*token_ptr = 0;
 					continue;
 				}
-				ip += 2;
+				ip += 1;
 				break;
 			}
 		}
@@ -1518,7 +1570,7 @@ mod tests {
 	#[test]
 	fn compress_fast_lz4_round_trips_edge_sizes_and_repetitive_data() {
 		let mut out = Vec::new();
-		let mut table = [0u16; 2048];
+		let mut table = [0u16; 4096];
 		let mut large = None;
 		let mut decoded = Vec::new();
 
@@ -1528,9 +1580,6 @@ mod tests {
 			b"short input!".to_vec(),
 			vec![b'x'; 256],
 			b"2026-12-23T08:00:00Z INFO worker::pipeline status=ok\n".repeat(300),
-			(0..=u16::MAX)
-				.map(|i| (i.wrapping_mul(31) ^ (i >> 5)) as u8)
-				.collect(),
 			b"prefix-pattern-repeat-0123456789\n".repeat(2500),
 		];
 		for raw in cases {
@@ -1538,6 +1587,59 @@ mod tests {
 				.expect("fast lz4 compresses");
 			decompress_live_lz4_into(compressed, &mut decoded).expect("lz4_flex decodes");
 			assert_eq!(decoded, raw);
+		}
+		// Regression: a match whose first 8-byte diff lands within 8 bytes of
+		// `match_limit` (where `ip + 8 > match_limit` after advancing `ip` but
+		// not `ref_pos`) must NOT fall through to the byte-tail loop.
+		let mut tail_match = b"0123456789abcdef_match_prefix_".to_vec();
+		tail_match.extend_from_slice(b"UNIQUE_DIFF_XXXX");
+		tail_match.extend_from_slice(b"0123456789abcdef_match_prefix_");
+		tail_match.extend_from_slice(b"YYYYZZZZ!"); // mismatch within 8 B of match_limit
+		let compressed = compress_fast_lz4_into(&tail_match, &mut out, &mut table, &mut large)
+			.expect("tail_match compresses");
+		decompress_live_lz4_into(compressed, &mut decoded).expect("tail_match decodes");
+		assert_eq!(decoded, tail_match);
+
+		// Deterministic pseudo-random fuzz across sizes/patterns (including
+		// near-tail matches at every alignment mod 8) verifying exact round-trip.
+		let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+		let mut next = || {
+			seed ^= seed << 13;
+			seed ^= seed >> 7;
+			seed ^= seed << 17;
+			seed
+		};
+		for case in 0..200 {
+			let n = (next() as usize) % 5000 + 16;
+			let mut raw = Vec::with_capacity(n);
+			let motif_len = (next() as usize % 24) + 4;
+			let motif: Vec<u8> = (0..motif_len).map(|_| (next() & 0xff) as u8).collect();
+			while raw.len() < n {
+				if (next() & 3) == 0 {
+					let take = motif_len.min(n - raw.len());
+					raw.extend_from_slice(&motif[..take]);
+				} else {
+					raw.push((next() & 0xff) as u8);
+				}
+			}
+			// Mutate a byte near the end to exercise tail match mismatches at
+			// every offset relative to `match_limit`.
+			let tail_off = n.saturating_sub(6 + (case % 16));
+			raw[tail_off] ^= 0x55;
+			if let Some(compressed) = compress_fast_lz4_into(&raw, &mut out, &mut table, &mut large) {
+				decompress_live_lz4_into(compressed, &mut decoded).expect("fuzz block decodes");
+				assert_eq!(decoded, raw);
+			}
+		}
+
+		// High-entropy >= 8 KiB input may either bail out early (`None`) or
+		// produce a valid decodable LZ4 block.
+		let noisy: Vec<u8> = (0..=u16::MAX)
+			.map(|i| (i.wrapping_mul(31) ^ (i >> 5)) as u8)
+			.collect();
+		if let Some(compressed) = compress_fast_lz4_into(&noisy, &mut out, &mut table, &mut large) {
+			decompress_live_lz4_into(compressed, &mut decoded).expect("lz4_flex decodes");
+			assert_eq!(decoded, noisy);
 		}
 	}
 

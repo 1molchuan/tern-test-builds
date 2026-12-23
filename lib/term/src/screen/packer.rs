@@ -647,8 +647,8 @@ struct Scratch {
 	raw:        Writer,
 	/// Reusable LZ4 output buffer (4-byte LE size prefix + block).
 	lz4_out:    Vec<u8>,
-	/// Reusable 4 KiB L1-resident hash table for fast live LZ4 compression.
-	fast_table: Box<[u16; 2048]>,
+	/// Reusable 8 KiB L1-resident hash table for fast live LZ4 compression.
+	fast_table: Box<[u16; 4096]>,
 	/// Reusable 8 KiB LZ4 hash table for full-effort overflow compression.
 	lz4_small:  lz4_flex::block::CompressTable,
 	/// Lazily allocated 16 KiB LZ4 hash table for pages at or over 64 KiB.
@@ -665,7 +665,7 @@ impl Default for Scratch {
 		Self {
 			raw:        Writer::default(),
 			lz4_out:    Vec::new(),
-			fast_table: Box::new([0; 2048]),
+			fast_table: Box::new([0; 4096]),
 			lz4_small:  lz4_flex::block::CompressTable::small(),
 			lz4_large:  None,
 			wire:       Vec::new(),
