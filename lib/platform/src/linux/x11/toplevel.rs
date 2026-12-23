@@ -854,12 +854,6 @@ impl Toplevel {
 			]);
 	}
 
-	/// Shows and activates the window; `token` is a Wayland notion.
-	pub fn activate_with_token(&self, win: &Win, token: String) {
-		drop(token);
-		self.show(win, true);
-	}
-
 	/// Gives the window the keyboard: a `non_activating` window (which the
 	/// window manager never focuses) maps and sets the input focus on itself,
 	/// remembering where it was; others are activated through the window

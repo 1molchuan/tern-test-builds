@@ -271,7 +271,8 @@ impl Host {
 	/// `xdg_activation` token: a Wayland compositor that accepts it raises the
 	/// window though the user's focus is elsewhere. X11 activates as usual.
 	pub fn activate_app_with_token(&mut self, token: String) {
-		self.window().submit(Mutation::Activate(token));
+		self.win.shared.activation_token.replace(Some(token));
+		self.window().show(true);
 	}
 
 	/// Gives the front back: minimizes the window (the server may ignore it).
@@ -1168,7 +1169,6 @@ enum Mutation {
 	Frame(Rect),
 	Position(Vec2),
 	Show(bool),
-	Activate(String),
 	Decorations(Decorations),
 }
 
@@ -1186,7 +1186,6 @@ impl QueuedCommand {
 			Mutation::Frame(frame) => win.set_frame(frame.as_drect()),
 			Mutation::Position(at) => win.set_position(at.as_dvec2()),
 			Mutation::Show(activate) => win.show(activate),
-			Mutation::Activate(token) => win.activate_with_token(token),
 			Mutation::Decorations(decorations) => win.request_decorations(decorations),
 		}
 	}

@@ -103,7 +103,9 @@ fn answer(app: &mut Tern, host: HostId, Incoming { request, mut reply }: Incomin
 		},
 	};
 	// A preview leaves the focus where it is, and another machine's token
-	// means nothing to this one's compositor.
+	// means nothing to this one's compositor. With no block shown, a route
+	// took the files: whether a URL it chose opened in this window or in the
+	// browser is not known here, so the window stays where it is.
 	if let Some(token) = request.activation_token
 		&& request.place != Place::Preview
 		&& !watches.is_empty()

@@ -847,12 +847,6 @@ impl Win {
 		native!(&self.native, part => part.activate(self));
 	}
 
-	/// Shows the window and raises it with `token`, an `xdg_activation`
-	/// token another program handed over; X11 has no use for it.
-	pub fn activate_with_token(&self, token: String) {
-		native!(&self.native, part => part.activate_with_token(self, token));
-	}
-
 	/// Opens the server's window menu at `at` for the press being handled.
 	pub fn show_window_menu(&self, at: DVec2) {
 		if self.pressing.get() {
