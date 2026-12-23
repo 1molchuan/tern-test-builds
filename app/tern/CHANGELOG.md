@@ -148,6 +148,7 @@ versions (`src/changelog.rs`).
 - Git folder and file pickers listed nothing in the home folder of a Linux or macOS host, and review comments sent to agents could name files with `\`
 - Agent chats restored in a Command Prompt pane, and `tern` as a terminal's only command, exited with no output
 - Processes, tab titles and restored sessions could miss programs started as `name.exe` or by a drive path
+- Settings › Agents no longer offers Hibernate idle panes for tabs running on Windows, where panes cannot hibernate
 
 #### Linux
 

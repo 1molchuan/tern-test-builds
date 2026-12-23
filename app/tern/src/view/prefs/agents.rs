@@ -38,8 +38,8 @@ use super::{At, TernPrefsModel};
 use crate::settings::agents::{CustomAgent, McpServer};
 use crate::{
 	settings::{
-		AgentPlacement, DEFAULT_AGENT, MAX_HIBERNATE_IDLE_MINUTES, MAX_HIBERNATE_RSS_MB,
-		THOUGHT_LINES_RANGE,
+		AgentPlacement, DEFAULT_AGENT, HibernateSettings, MAX_HIBERNATE_IDLE_MINUTES,
+		MAX_HIBERNATE_RSS_MB, THOUGHT_LINES_RANGE,
 		agents::{AgentSettings, McpTransport},
 	},
 	view::{commands::Command, keymap::command_label as key, menus},
@@ -414,6 +414,19 @@ fn chat(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 /// its agent, and whether a daemon restart leaves inactive tabs' panes
 /// asleep ([`crate::settings::HibernateSettings`]).
 fn hibernation(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let supported = match model.remote_host {
+		None => HibernateSettings::supported_on(std::env::consts::OS),
+		Some(id) => model
+			.hosts
+			.iter()
+			.find(|h| h.id == id)
+			.and_then(|h| h.service.as_ref())
+			.and_then(|s| s.target.split_once('-'))
+			.is_some_and(|(os, _)| HibernateSettings::supported_on(os)),
+	};
+	if !supported {
+		return;
+	}
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.hibernation"));
 	switch(
 		doc,
@@ -1440,6 +1453,46 @@ fn join_args(args: &[String]) -> String {
 #[cfg(all(test, desktop))]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn hibernation_follows_the_focused_tabs_host() {
+		use crate::{
+			daemon::remote::Service,
+			session::Session,
+			settings::Settings,
+			view::{Tern, prefs},
+		};
+
+		#[cfg(windows)]
+		stencil_platform::set_app_identity(<Tern as stencil_window::App>::identity());
+		let mut settings = Settings::default();
+		settings.hibernate.enabled = true;
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		prefs::open(&mut app, Some(prefs::Page::Agents));
+		let shown = |app: &Tern, expected: bool| {
+			let text = app.ui.text_content(app.prefs.kit.target(&app.ui));
+			assert!(text.contains(stencil_i18n::tr!("prefs.agents.notifications").as_ref()));
+			for label in [
+				stencil_i18n::tr!("prefs.agents.hibernation"),
+				stencil_i18n::tr!("prefs.agents.hibernate_enabled"),
+			] {
+				assert_eq!(text.contains(label.as_ref()), expected, "{label}");
+			}
+		};
+		let local = cfg!(any(target_os = "macos", target_os = "linux"));
+		shown(&app, local);
+
+		let host = app.session.stage_host("me@devbox").unwrap();
+		app.session.new_space_on(host, None);
+		for (target, expected) in
+			[("linux-musl-x86_64", true), ("windows-arm64", false), ("macos-arm64", true), ("", false)]
+		{
+			app.session
+				.set_host_service(host, Service { target: target.into(), ..Service::default() });
+			app.render();
+			shown(&app, expected);
+		}
+	}
 
 	#[test]
 	fn arguments_split_on_whitespace_keeping_quoted_runs() {
