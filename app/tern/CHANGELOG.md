@@ -154,6 +154,7 @@ versions (`src/changelog.rs`).
 - One program killed for running out of memory closed every tab (needs systemd 253 or later)
 - Tern could crash while quitting
 - On Wayland, keys could get stuck repeating when typing with an input method such as fcitx5
+- On Wayland, a screen block could ask for permission to share the screen again after every update
 - Git marks in Files could stay out of date after edits in collapsed folders, staging or commits outside Tern
 - Desktop notifications could show a generic icon instead of Tern's
 - The GPU widget could show 0% or no reading while an NVIDIA GPU was busy
