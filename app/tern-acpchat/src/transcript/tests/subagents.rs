@@ -1183,6 +1183,56 @@ fn native_children_share_neither_tool_ids_nor_folds_and_keep_their_own_message_o
 }
 
 #[test]
+fn a_childs_thoughts_are_sections_like_the_main_chats() {
+	let mut t = Transcript::new();
+	t.submit("Investigate", 0, 1000);
+	apply(&mut t, subagent_update("A", json!({"title":"Worker"})), 1100);
+	let cx = Context {
+		cwd:      Path::new("/w"),
+		now:      9000,
+		terminal: &|_| None,
+		name:     "Agent",
+		version:  "",
+		logo:     None,
+	};
+	let mut main = Main::child(t.observed().next().unwrap());
+	let mut parts = |t: &Transcript| -> Vec<Value> {
+		let root = main.child_nodes(t.observed().next().unwrap(), &cx);
+		let parts = root.child_nodes().iter().map(|part| {
+			let Some(section) = find(part, "section") else {
+				return json!(part.props()["role"]);
+			};
+			let p = section.props();
+			let text = &find(section, "md").unwrap().props()["text"];
+			let answer = part.child_nodes().get(1).map(|md| &md.props()["text"]);
+			json!([part.props()["at"], p["role"], p["collapsed"], p.get("took"), text, answer])
+		});
+		parts.collect()
+	};
+	let thought = |text| chunk("agent_thought_chunk", text, None);
+	thread(&mut t, "A", thought("Look at "), 2000);
+	thread(&mut t, "A", thought("the parser."), 3000);
+	let live = json!([2000, "omp.thinking.live", false, null, "Look at the parser.", null]);
+	assert_eq!(parts(&t), [live]);
+
+	let read = json!({"sessionUpdate":"tool_call","toolCallId":"read","kind":"read",
+		"title":"parser.rs","status":"completed"});
+	thread(&mut t, "A", read, 6000);
+	thread(&mut t, "A", thought("It is fine."), 7000);
+	thread(&mut t, "A", said("Done."), 7500);
+	thread(&mut t, "A", thought("Anything else?"), 8000);
+	let idle = json!({"state":{"state":"idle","stopReason":"end_turn"}});
+	apply(&mut t, subagent_update("A", idle), 8500);
+	assert_eq!(parts(&t), [
+		json!([2000, "omp.thinking", true, 4000, "Look at the parser.", null]),
+		json!("omp.tool.read"),
+		json!([7000, "omp.thinking", true, 500, "It is fine.", "Done."]),
+		// No part followed to tell when it ended.
+		json!([8000, "omp.thinking", true, null, "Anything else?", null]),
+	]);
+}
+
+#[test]
 fn cancellation_stops_the_childs_command_but_not_its_independent_subagent() {
 	let mut t = Transcript::new();
 	t.submit("Review", 0, 1000);

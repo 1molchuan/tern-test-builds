@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Opening a subagent of an ACP agent showed its thoughts as replies, and they split its "Worked for" fold
+
 ## 1.0.3
 
 ### Added

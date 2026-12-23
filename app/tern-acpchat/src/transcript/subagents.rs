@@ -56,24 +56,44 @@ pub struct Stream {
 enum Part {
 	Call(usize),
 	Said(Range<usize>),
-	Thought(Range<usize>),
+	Thought {
+		text:    Range<usize>,
+		started: u64,
+		/// How long it lasted, once a call or a reply followed (ms).
+		took:    Option<u64>,
+	},
 	Relay((String, String)),
 }
 
 impl Stream {
-	pub(super) fn call(&mut self, index: usize) {
+	pub(super) fn call(&mut self, index: usize, now: u64) {
+		self.end_thought(now);
 		self.parts.push(Part::Call(index));
 	}
 
-	pub(super) fn chunk(&mut self, range: Range<usize>, thought: bool) {
+	pub(super) fn chunk(&mut self, range: Range<usize>, thought: bool, now: u64) {
 		match (self.parts.last_mut(), thought) {
-			(Some(Part::Thought(last)), true) | (Some(Part::Said(last)), false)
+			(Some(Part::Thought { text: last, .. }), true) | (Some(Part::Said(last)), false)
 				if last.end == range.start =>
 			{
 				last.end = range.end;
 			},
-			(_, true) => self.parts.push(Part::Thought(range)),
-			(_, false) => self.parts.push(Part::Said(range)),
+			(_, true) => {
+				self
+					.parts
+					.push(Part::Thought { text: range, started: now, took: None });
+			},
+			(_, false) => {
+				self.end_thought(now);
+				self.parts.push(Part::Said(range));
+			},
+		}
+	}
+
+	/// Ends the thought the child was at, if any, at `now`.
+	fn end_thought(&mut self, now: u64) {
+		if let Some(Part::Thought { started, took, .. }) = self.parts.last_mut() {
+			*took = Some(now.saturating_sub(*started));
 		}
 	}
 
@@ -95,7 +115,14 @@ pub enum ChildPart<'a> {
 	/// A visible assistant reply or handback.
 	Reply(&'a str),
 	/// A public ACP thought summary.
-	Thought(&'a str),
+	Thought {
+		/// Its text.
+		text:    &'a str,
+		/// When it started (wall-clock ms).
+		started: u64,
+		/// How long it lasted, once a call or a reply followed (ms).
+		took:    Option<u64>,
+	},
 	/// A call, including any nested subagent task.
 	Call(&'a Tool),
 }
@@ -137,7 +164,11 @@ impl<'a> Observed<'a> {
 			Some(match part {
 				Part::Call(i) => ChildPart::Call(self.parent.tool(&self.tool.children[*i])?),
 				Part::Said(range) => ChildPart::Reply(self.tool.said.get(range.clone())?),
-				Part::Thought(range) => ChildPart::Thought(self.tool.thought.get(range.clone())?),
+				Part::Thought { text, started, took } => ChildPart::Thought {
+					text:    self.tool.thought.get(text.clone())?,
+					started: *started,
+					took:    *took,
+				},
 				Part::Relay(key) => {
 					let relay = self.parent.relays.get(key)?;
 					if relay.text.is_empty() {
@@ -159,9 +190,9 @@ impl<'a> Observed<'a> {
 		let Log::Local(log) = self.log else {
 			return match self.parts().next_back() {
 				Some(ChildPart::Call(tool)) => tool.title.as_str(),
-				Some(ChildPart::Reply(text) | ChildPart::Prompt(text) | ChildPart::Thought(text)) => {
-					text
-				},
+				Some(
+					ChildPart::Reply(text) | ChildPart::Prompt(text) | ChildPart::Thought { text, .. },
+				) => text,
 				None => self.prompt,
 			};
 		};
