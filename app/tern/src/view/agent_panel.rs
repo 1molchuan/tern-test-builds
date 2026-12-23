@@ -1370,7 +1370,7 @@ fn build_row(
 	let host_id = host_of(pane_id);
 	let node = ctx.session.host(host_id)?;
 	let card = deck::Card::of(ctx.session, pane);
-	let group = Group::of(pane);
+	let group = state::group_of(pane);
 	#[cfg(native)]
 	let thread_id = pane.agent.thread.as_ref().map(|t| t.id.as_str());
 	#[cfg(native)]

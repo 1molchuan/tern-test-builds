@@ -184,9 +184,26 @@ pub(crate) struct Question {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Choice {
 	/// Its id, which [`Reply::Option`] takes (`allow-once`, `deny`, `opt:0`).
-	pub id:    String,
+	pub id:     String,
 	/// Its label.
-	pub label: String,
+	pub label:  String,
+	/// What giving it does.
+	pub effect: Effect,
+}
+
+/// What a [`Choice`] does to what is asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Effect {
+	/// Turns it down.
+	Deny,
+	/// Allows this one request.
+	Once,
+	/// Allows more than this one, or nobody says for how long: the user's to
+	/// give.
+	Lasting,
+	/// Answers a question.
+	Reply,
 }
 
 /// An answer to a [`Question`].
@@ -740,19 +757,19 @@ fn asked(pane: &Pane) -> Option<(Prompt, Request)> {
 	attention::request(pane.term.as_ref()?.screen())
 }
 
-/// The answers `prompt` takes, each by its id and label, `labels` being its
-/// options'.
-fn choices(prompt: &Prompt, labels: &[String]) -> Vec<(Answer, Choice)> {
+/// The answers `prompt` takes, as `request` tells them.
+fn choices(prompt: &Prompt, request: &Request) -> Vec<(Answer, Choice)> {
 	let named = |answer: Answer, label: String| {
 		let id = match answer {
 			// `Answer::as_str` stops at what a notification offers.
 			Answer::Option(at) => format!("opt:{at}"),
 			answer => answer.as_str().to_owned(),
 		};
-		(answer, Choice { id, label })
+		let effect = effect(prompt, request, answer);
+		(answer, Choice { id, label, effect })
 	};
 	let mut all: Vec<_> = (0..=u8::MAX)
-		.zip(labels)
+		.zip(&request.options)
 		.map(|(at, label)| named(Answer::Option(at), label.clone()))
 		.collect();
 	if all.is_empty() {
@@ -770,40 +787,34 @@ fn choices(prompt: &Prompt, labels: &[String]) -> Vec<(Answer, Choice)> {
 }
 
 fn question((prompt, request): (Prompt, Request)) -> Question {
-	let options = choices(&prompt, &request.options)
+	let options = choices(&prompt, &request)
 		.into_iter()
-		.filter(|(answer, _)| request.complete || refuses(&prompt, *answer))
 		.map(|(_, choice)| choice)
+		.filter(|choice| request.complete || choice.effect == Effect::Deny)
 		.collect();
 	let Request { id, text, detail, complete, .. } = request;
 	Question { request: id, text, detail, complete, options }
 }
 
-/// Whether `answer` turns down what `prompt` asks.
-fn refuses(prompt: &Prompt, answer: Answer) -> bool {
+/// What `answer` does to what `prompt` asks. A sheet's buttons do not show how
+/// long they last (its default may well be a lasting one), so one allows just
+/// once only where its chat says so ([`Request::once`]).
+fn effect(prompt: &Prompt, request: &Request, answer: Answer) -> Effect {
 	match (&prompt.action, answer) {
-		(_, Answer::Deny) => true,
+		(_, Answer::Deny) => Effect::Deny,
+		(PromptAction::ToolApproval { .. }, Answer::Once) => Effect::Once,
 		(PromptAction::PermissionOverlay { option_ids, deny_btn_id, .. }, Answer::Option(at)) => {
-			let button = option_ids.get(usize::from(at));
-			button.is_some() && button == deny_btn_id.as_ref()
+			let at = usize::from(at);
+			if deny_btn_id.is_some() && option_ids.get(at) == deny_btn_id.as_ref() {
+				Effect::Deny
+			} else if request.once.get(at) == Some(&true) {
+				Effect::Once
+			} else {
+				Effect::Lasting
+			}
 		},
-		_ => false,
-	}
-}
-
-/// Whether an agent may give `answer`, labelled `label`, to `prompt`. Of a
-/// permission it may only refuse or grant this one request, and only where
-/// that is certain: a sheet's buttons do not say how long they last (its
-/// default may well be a lasting one), so there the label must say so in so
-/// many words. The rest is the user's to answer.
-fn agent_may(prompt: &Prompt, answer: Answer, label: &str) -> bool {
-	match (&prompt.action, answer) {
-		_ if refuses(prompt, answer) => true,
-		(PromptAction::ToolApproval { .. }, answer) => answer == Answer::Once,
-		(PromptAction::PermissionOverlay { .. }, Answer::Option(_)) => {
-			label.trim().eq_ignore_ascii_case("allow once")
-		},
-		_ => prompt.kind != attention::AskKind::Permission,
+		_ if prompt.kind == attention::AskKind::Permission => Effect::Lasting,
+		_ => Effect::Reply,
 	}
 }
 
@@ -837,19 +848,21 @@ pub(crate) fn answer(
 	let wanted = match reply {
 		Reply::Option(wanted) | Reply::Text(wanted) => wanted.trim(),
 	};
-	let choice = choices(&prompt, &asked.options)
+	let choice = choices(&prompt, &asked)
 		.into_iter()
 		.find(|(_, choice)| match reply {
 			Reply::Option(_) => choice.id == wanted,
 			Reply::Text(_) => choice.label.to_lowercase() == wanted.to_lowercase(),
 		})
-		.map(|(answer, choice)| (answer, choice.label))
-		.filter(|(answer, label)| *caller == Caller::User || agent_may(&prompt, *answer, label));
-	let Some((answer, _)) = choice else {
+		.map(|(answer, choice)| (answer, choice.effect));
+	let Some((answer, effect)) = choice else {
 		return Err(Error::BadAnswer(wanted.to_owned()));
 	};
-	if !asked.complete && !refuses(&prompt, answer) {
+	if !asked.complete && effect != Effect::Deny {
 		return Err(Error::Incomplete);
+	}
+	if effect == Effect::Lasting && *caller != Caller::User {
+		return Err(Error::BadAnswer(wanted.to_owned()));
 	}
 	if !needs::deliver(session, id, &prompt, answer) {
 		return Err(Error::Unreachable);

@@ -534,7 +534,8 @@ fn answer(s: &mut Session, caller: &Caller, spec: &str, reply: &Reply) -> Result
 
 /// Has `pane`'s agent ask for a permission with `buttons` (key and label).
 pub(super) fn permission(s: &mut Session, pane: u64, node: &str, buttons: &[(&str, &str)]) {
-	let request = json!({"id": node, "title": "Run it?", "text": "make all", "complete": true});
+	let request = json!({"id": node, "title": "Run it?", "text": "make all", "complete": true,
+		"once": ["0"]});
 	permission_for(s, pane, node, &request, buttons);
 }
 
@@ -711,7 +712,8 @@ fn an_answer_never_goes_to_the_request_that_took_its_ones_place() {
 	let mut r = rig();
 	let (task, pane, worker) = r.running("tidy up");
 	let ask = |s: &mut Session, id: &str, text: &str| {
-		let request = json!({"id": id, "title": "Run", "text": text, "complete": true});
+		let request =
+			json!({"id": id, "title": "Run", "text": text, "complete": true, "once": ["0"]});
 		permission_for(s, pane, "perm", &request, &SHEET);
 		s.poll();
 	};
@@ -763,8 +765,8 @@ fn an_agent_grants_a_permission_only_where_it_surely_lasts_once() {
 		("deny", "拒绝"),
 		("3", "始终允许"),
 		("2", "Toujours autoriser"),
-		("1", "Allow"),
-		("0", "Allow once"),
+		("1", "Allow once"),
+		("0", "Yes"),
 	];
 	permission(&mut r.s, pane, "perm", &sheet);
 	r.s.poll();
@@ -772,7 +774,9 @@ fn an_agent_grants_a_permission_only_where_it_surely_lasts_once() {
 	assert_eq!(options.len(), sheet.len(), "the parent sees them all");
 	let me = r.agent();
 	for option in &options {
-		let certain = ["Allow once", "拒绝"].contains(&option.label.as_str());
+		// Its chat says which allows once, whatever the label claims.
+		let certain = ["Yes", "拒绝"].contains(&option.label.as_str());
+		assert_eq!(certain, matches!(option.effect, api::Effect::Once | api::Effect::Deny));
 		for reply in [Reply::Option(option.id.clone()), Reply::Text(option.label.clone())] {
 			let answered = answer(&mut r.s, &me, &task.id, &reply);
 			assert_eq!(answered.is_ok(), certain, "{}", option.label);

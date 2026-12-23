@@ -493,6 +493,9 @@ pub struct Request {
 	pub detail:   Option<String>,
 	/// The labels of [`Prompt::options`].
 	pub options:  Vec<String>,
+	/// Which of them allow a permission this once and no longer. Only the
+	/// chat knows: a label is its agent's own words.
+	pub once:     Vec<bool>,
 	/// Whether this is all of it. Only a program that says so itself is taken
 	/// to have told all that a permission or plan covers.
 	pub complete: bool,
@@ -520,6 +523,7 @@ pub fn request(screen: &Screen) -> Option<(Prompt, Request)> {
 			.iter()
 			.map(|label| visible(label))
 			.collect(),
+		once:     once(told, &prompt.action),
 		complete: whole,
 	};
 	let mut left = REQUEST_MAX;
@@ -621,6 +625,21 @@ fn labels(doc: &Document, node: &Node, action: &PromptAction) -> Vec<String> {
 		},
 		_ => Vec::new(),
 	}
+}
+
+/// Which of the options of `action` allow just this once, as the sheet's
+/// `request` prop `told` names its buttons.
+fn once(told: Option<&Value>, action: &PromptAction) -> Vec<bool> {
+	let PromptAction::PermissionOverlay { option_ids, .. } = action else {
+		return Vec::new();
+	};
+	let named = told.and_then(|told| told.get("once")?.as_array());
+	let named = named.map_or(&[][..], Vec::as_slice);
+	let is_named = |id: &String| {
+		let key = id.rsplit('.').next();
+		named.iter().any(|name| name.as_str() == key)
+	};
+	option_ids.iter().map(is_named).collect()
 }
 
 /// `text` with every character that shows as nothing, or changes how those

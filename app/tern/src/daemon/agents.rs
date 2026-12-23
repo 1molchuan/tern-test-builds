@@ -125,7 +125,8 @@ Use - for PROMPT or TEXT to read stdin. Use a task ID or chat reference as REF.
 Send queues by default. After dispatching with --watch, end your turn and do not poll.
 You will be woken when the task finishes. Read the result with "$TERN_EXE" agents read REF.
 Before you answer, read all of the request: answer takes the request ID read shows, and
-only for that request. One marked [incomplete] can only be denied here.
+only for that request. One marked [incomplete] can only be denied here. An option marked
+[only the user] is not yours to give.
 Use hosts to check availability and persistence. Its first column is what --host takes."#;
 
 /// How to use `tern agents`, for an agent on this machine: a `windows` one
@@ -258,9 +259,15 @@ pub(crate) fn operation_text(op: &Operation, result: &Value) -> String {
 				out.push_str("[incomplete]\n");
 			}
 			for choice in question["options"].as_array().into_iter().flatten() {
+				let effect = match choice["effect"].as_str() {
+					Some("once") => "\t[allows once]",
+					Some("deny") => "\t[denies]",
+					Some("lasting") => "\t[only the user]",
+					_ => "",
+				};
 				let _ = writeln!(
 					out,
-					"{}\t{}",
+					"{}\t{}{effect}",
 					choice["id"].as_str().unwrap_or_default(),
 					choice["label"].as_str().unwrap_or_default()
 				);

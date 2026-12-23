@@ -22,6 +22,18 @@ pub(super) enum SubtaskState {
 	Idle,
 }
 
+/// What `pane` is doing, for its row. A chat says itself when it works: one
+/// that has not yet, opened again and waiting for the user, does not, where
+/// [`Group::of`] goes by its command still running.
+pub(super) fn group_of(pane: &Pane) -> Group {
+	match Group::of(pane) {
+		Group::Working if pane.chat_surface() && !pane.working() && !pane.agent.pending => {
+			Group::Idle
+		},
+		group => group,
+	}
+}
+
 impl SubtaskState {
 	/// Stable `data-task-state` attribute value for CSS and tests.
 	pub(super) const fn key(self) -> &'static str {
@@ -49,7 +61,7 @@ impl SubtaskState {
 		if !connected {
 			return Self::Task(State::Offline);
 		}
-		match Group::of(pane) {
+		match group_of(pane) {
 			Group::Waiting => Self::Task(State::AwaitingApproval),
 			Group::Failed => Self::Task(State::Failed),
 			Group::Working => Self::Task(State::Running),

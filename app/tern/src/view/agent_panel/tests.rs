@@ -155,7 +155,8 @@ fn feed_request(
 		json!([["add", node, "dock", null, {
 			"id": node, "k": "col", "p": {
 				"role": "omp.overlay.permission",
-				"request": {"id": node, "title": question, "text": detail, "complete": complete}
+				"request": {"id": node, "title": question, "text": detail, "complete": complete,
+					"once": ["0"]}
 			}, "c": [
 				{"id": format!("{node}.q"), "k": "md", "p": {"role": "omp.ask.question", "md": question}},
 				{"id": format!("{node}.actions"), "k": "row", "p": {"role": "omp.actions"}, "c": buttons}
@@ -1484,6 +1485,23 @@ fn ambiguous_user_at_host_names_keep_full_name_while_unique_host_omits_user() {
 			.contains("ubuntu@gpu-box"),
 		"tooltip preserves full user@host even when label omits user@"
 	);
+}
+
+#[test]
+fn a_chat_opened_again_is_not_shown_at_work_until_it_says_so() {
+	let mut s = Session::new(Settings::default(), PathBuf::from("/tmp/project"), true);
+	s.new_tab();
+	let id = s.focus_id().unwrap();
+	// `tern acp --resume …` runs in the shell, and has reported nothing.
+	let line = "tern acp --resume claude:1".to_owned();
+	let started = std::time::Instant::now();
+	s.pane_mut(id).unwrap().commands.running = Some(crate::session::Running { line, started });
+	assert_eq!(state::group_of(s.pane(id).unwrap()), Group::Working, "a command, for all it knows");
+	add_chat(&mut s, id, true);
+	assert!(s.pane(id).unwrap().busy());
+	assert_eq!(state::group_of(s.pane(id).unwrap()), Group::Idle);
+	feed_status(&mut s, id, "working");
+	assert_eq!(state::group_of(s.pane(id).unwrap()), Group::Working);
 }
 
 #[test]

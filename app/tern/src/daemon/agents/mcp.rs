@@ -312,7 +312,8 @@ fn tools() -> Value {
 		tool(
 			"answer",
 			"Answer the approval or question a task waits for, with either option or text. Read all \
-			 of the request first; one whose `complete` is false can only be denied",
+			 of the request first; one whose `complete` is false can only be denied, and an option \
+			 whose `effect` is lasting is only the user's to give",
 			json!({
 				"ref": task(),
 				"request": text("The question's `request`, as read shows it; the answer goes to no other"),

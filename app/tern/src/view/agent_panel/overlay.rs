@@ -479,7 +479,7 @@ fn push_phone_approval(app: &mut Tern, task_id: &str) {
 					let tid = tid.clone();
 					let opt_id = opt.id.clone();
 					let request = q.request.clone();
-					let deny = is_deny_option(&opt.id, &opt.label);
+					let deny = opt.effect == api::Effect::Deny;
 					let mut row = phone_sheet::Row::new(broken(&opt.label)).key(if deny {
 						"ap-ps-opt-deny"
 					} else {
@@ -933,8 +933,8 @@ fn paint_popover(
 							if let Some(q) = question {
 								for opt in &q.options, key = opt.id.clone() {
 									<button class="ap-pop-row"
-										class:allow={is_allow_once_option(&opt.id, &opt.label)}
-										class:danger={is_deny_option(&opt.id, &opt.label)}
+										class:allow={opt.effect == api::Effect::Once}
+										class:danger={opt.effect == api::Effect::Deny}
 										data-ap-option={opt.id.as_str()}
 										on:click={PopAction::Answer {
 											request: q.request.clone(),
@@ -1128,32 +1128,6 @@ fn empty_result_note(reading: &Reading) -> String {
 		),
 		_ => tr!("stage.tasks.result_empty").into_owned(),
 	}
-}
-
-#[cfg(native)]
-fn is_deny_option(id: &str, label: &str) -> bool {
-	if id.eq_ignore_ascii_case("deny") || id.eq_ignore_ascii_case("reject") {
-		return true;
-	}
-	let lower = label.trim().to_ascii_lowercase();
-	lower == "deny"
-		|| lower.starts_with("deny ")
-		|| lower == "reject"
-		|| lower.starts_with("reject ")
-		|| label.contains("拒绝")
-		|| label.contains("拒絕")
-}
-
-#[cfg(native)]
-fn is_allow_once_option(id: &str, label: &str) -> bool {
-	if id.eq_ignore_ascii_case("allow-once") || id.eq_ignore_ascii_case("allow") {
-		return true;
-	}
-	let lower = label.trim().to_ascii_lowercase();
-	lower == "allow once"
-		|| lower == "allow"
-		|| label.contains("允许一次")
-		|| label.contains("允許一次")
 }
 
 #[cfg(native)]

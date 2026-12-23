@@ -43,12 +43,15 @@ struct Told {
 	text:     String,
 	/// Whether that is all of it: none was left out, cut or never given.
 	complete: bool,
+	/// Which of the sheet's buttons allow this one request and no more, by the
+	/// last part of their ids: their labels are the agent's own words.
+	once:     Vec<String>,
 }
 
 impl Told {
-	/// What `call`, of the request sheet `key`, asks for under `title`.
-	fn of(key: &str, title: &str, call: &acp::ToolCallUpdateFields) -> Self {
-		let (mut text, mut complete) = told(call);
+	/// What `request`, of the sheet `key`, asks for under `title`.
+	fn of(key: &str, title: &str, request: &acp::RequestPermissionRequest) -> Self {
+		let (mut text, mut complete) = told(&request.tool_call.fields);
 		if title.len() + text.len() > TOLD_MAX {
 			complete = false;
 			text.truncate(text.floor_char_boundary(TOLD_MAX));
@@ -58,6 +61,11 @@ impl Told {
 			title: title[..title.floor_char_boundary(TOLD_MAX)].to_owned(),
 			text,
 			complete,
+			once: (0..)
+				.zip(&request.options)
+				.filter(|(_, option)| option.kind == acp::PermissionOptionKind::AllowOnce)
+				.map(|(at, _): (usize, _)| at.to_string())
+				.collect(),
 		}
 	}
 }
@@ -212,7 +220,7 @@ impl Permission {
 			stencil_i18n::tr!("overlays_permission.allow_this_tool_call").into_owned()
 		});
 		let key = key_once(KEY);
-		let told = Told::of(&key, &question, fields);
+		let told = Told::of(&key, &question, &request);
 		let mut sheet = Self { key, id, request, question, order: Vec::new(), told };
 		let default = sheet.default();
 		let mut order: Vec<usize> = (0..sheet.request.options.len()).collect();
@@ -532,6 +540,22 @@ mod tests {
 		let known = asked(serde_json::json!({}), Some(&tool));
 		assert_eq!(known, ("Run it".into(), "make".into(), true));
 		assert_eq!(asked(bare, Some(&tool)), ("Run something".into(), "make".into(), true));
+	}
+
+	#[test]
+	fn the_buttons_that_allow_once_are_told_by_kind_not_by_label() {
+		let request = serde_json::from_value(serde_json::json!({
+			"sessionId": "s1",
+			"toolCall": {"toolCallId": "t1", "rawInput": {"command": "ls"}},
+			"options": [
+				{"optionId": "a", "name": "Allow once", "kind": "allow_always"},
+				{"optionId": "b", "name": "Yes", "kind": "allow_once"},
+				{"optionId": "c", "name": "No", "kind": "reject_once"}
+			]
+		}))
+		.expect("a valid request");
+		let sheet = Permission::new(Value::from(1), request, None);
+		assert_eq!(sheet.node("").props()["request"]["once"], serde_json::json!(["1"]));
 	}
 
 	#[test]
