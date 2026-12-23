@@ -58,10 +58,11 @@ pub(super) fn discrete(cloud: &CloudSettings) -> CloudSettings {
 	}
 }
 
-/// Builds the page: the machine subpage when `model.host` is open, else the
-/// host list.
+/// Builds the page: the machine subpage when `model.host` is open (and no
+/// search is active), else the host list.
 pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
-	if let Some(id) = model.host
+	if prefs.query(doc).is_empty()
+		&& let Some(id) = model.host
 		&& let Some(pos) = model.hosts.iter().position(|h| h.id == id)
 	{
 		let hosts = std::rc::Rc::clone(&model.hosts);
@@ -195,10 +196,10 @@ fn host(
 				<div class="t"><span class="nm">{name.clone()}</span><span class="dim">{where_}</span></div>
 				<div ref={&mut sub} class="s"/>
 			</div>
+			<div ref={&mut acts} class="tn-ph-acts"/>
 			if let Some(summary) = summary {
 				<span class="tn-ph-sum">{summary}</span>
 			}
-			<div ref={&mut acts} class="tn-ph-acts"/>
 			<span class="tn-ph-chev" aria-hidden="true"><i:chev-r/></span>
 		</div>
 	);

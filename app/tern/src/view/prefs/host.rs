@@ -129,10 +129,12 @@ fn sentence(text: &str) -> String {
 		.map_or_default(|c| c.to_uppercase().chain(chars).collect())
 }
 
-/// Builds the page: the list, or the host `model.host` names.
+/// Builds the page: the list (always while searching), or the host
+/// `model.host` names.
 pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	stop_countdown(doc, prefs.root());
-	if let Some(id) = model.host
+	if prefs.query(doc).is_empty()
+		&& let Some(id) = model.host
 		&& let Some(pos) = model.hosts.iter().position(|h| h.id == id)
 	{
 		let hosts = Rc::clone(&model.hosts);

@@ -41123,8 +41123,8 @@ zh-Hant = "隱藏智慧代理側欄"
 
 [core.delegate.invalid_agent]
 en = "Invalid delegation agent id"
-zh-Hans = "委派 Agent 标识无效"
-zh-Hant = "委派 Agent 識別碼無效"
+zh-Hans = "委派智能体标识无效"
+zh-Hant = "委派智慧代理識別碼無效"
 
 [core.delegate.invalid_value]
 en = "Choose a nonempty value without control characters, up to 4096 bytes."

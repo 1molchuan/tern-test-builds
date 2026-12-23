@@ -27,8 +27,8 @@ zh-Hant = "對話已中斷或忙碌中，請確認選取的智慧代理"
 
 [stage.delegate.busy]
 en = "The main Agent is still working. Your draft was kept."
-zh-Hans = "主 Agent 仍在工作，草稿已保留。"
-zh-Hant = "主 Agent 仍在工作，草稿已保留。"
+zh-Hans = "主智能体仍在工作，草稿已保留。"
+zh-Hant = "主智慧代理仍在工作，草稿已保留。"
 
 [stage.delegate.attachments]
 en = "This draft has attachments that cannot be forwarded with orchestration. Your draft was kept."
@@ -37,8 +37,8 @@ zh-Hant = "此草稿包含無法隨編排轉送的附件，草稿已保留。"
 
 [stage.delegate.remote_old]
 en = "Tern on {machine} is too old for its Agents to delegate. Update it there. Your draft was kept."
-zh-Hans = "{machine} 上的 Tern 版本太旧，那里的 Agent 无法委派。请先更新，草稿已保留。"
-zh-Hant = "{machine} 上的 Tern 版本太舊，那裡的 Agent 無法委派。請先更新，草稿已保留。"
+zh-Hans = "{machine} 上的 Tern 版本太旧，那里的智能体无法委派。请先更新，草稿已保留。"
+zh-Hant = "{machine} 上的 Tern 版本太舊，那裡的智慧代理無法委派。請先更新，草稿已保留。"
 
 [stage.tasks.no_chat]
 en = "This pane runs no agent."
@@ -57453,18 +57453,18 @@ zh-Hant = "{count} 個已完成"
 
 [stage.delegate.withheld]
 en = "Agents on {machine} may not use Agents on other machines. You can allow it in Settings › Hosts › {machine}. Your draft was kept."
-zh-Hans = "{machine} 上的 Agent 不能调用其他机器上的 Agent。可在“设置 › 主机 › {machine}”中打开，草稿已保留。"
-zh-Hant = "{machine} 上的 Agent 不能呼叫其他機器上的 Agent。可在「設定 › 主機 › {machine}」中開啟，草稿已保留。"
+zh-Hans = "{machine} 上的智能体不能调用其他机器上的智能体。可在“设置 › 主机 › {machine}”中打开，草稿已保留。"
+zh-Hant = "{machine} 上的智慧代理不能呼叫其他機器上的智慧代理。可在「設定 › 主機 › {machine}」中開啟，草稿已保留。"
 
 [stage.tasks.withheld]
 en = "Agents on {machine} may only use Agents on {machine}. The user can allow others in Settings › Hosts › {machine}."
-zh-Hans = "{machine} 上的 Agent 只能调用这台机器上的 Agent。用户可在“设置 › 主机 › {machine}”中允许调用其他机器。"
-zh-Hant = "{machine} 上的 Agent 只能呼叫這台機器上的 Agent。使用者可在「設定 › 主機 › {machine}」中允許呼叫其他機器。"
+zh-Hans = "{machine} 上的智能体只能调用这台机器上的智能体。用户可在“设置 › 主机 › {machine}”中允许调用其他机器。"
+zh-Hant = "{machine} 上的智慧代理只能呼叫這台機器上的智慧代理。使用者可在「設定 › 主機 › {machine}」中允許呼叫其他機器。"
 
 [stage.tasks.user_answers]
 en = "Only the user can answer this. Tell them that the Agent is waiting."
-zh-Hans = "只有用户能回答这个请求，请告诉用户该 Agent 正在等待。"
-zh-Hant = "只有使用者能回答這個請求，請告訴使用者該 Agent 正在等待。"
+zh-Hans = "只有用户能回答这个请求，请告诉用户该智能体正在等待。"
+zh-Hant = "只有使用者能回答這個請求，請告訴使用者該智慧代理正在等待。"
 
 [stage.tasks.sheet_approval]
 en = "Approval"
@@ -57478,8 +57478,8 @@ zh-Hant = "結果"
 
 [stage.tasks.private]
 en = "{machine} is not shared with other devices, so Agents on other machines may not use it."
-zh-Hans = "{machine} 已设为不共享给其他设备，其他机器上的 Agent 不能使用它。"
-zh-Hant = "{machine} 已設為不共享給其他裝置，其他機器上的 Agent 不能使用它。"
+zh-Hans = "{machine} 已设为不共享给其他设备，其他机器上的智能体不能使用它。"
+zh-Hant = "{machine} 已設為不共享給其他裝置，其他機器上的智慧代理不能使用它。"
 
 [stage.tasks.wake_not_allowed]
 en = "stopped, not allowed to use that machine"
@@ -57493,8 +57493,8 @@ zh-Hant = "沒有權限"
 
 [stage.tasks.reason_not_allowed]
 en = "The main Agent is not allowed to use that machine. The user decides this in Settings › Hosts."
-zh-Hans = "主 Agent 没有权限使用目标机器。由用户在“设置 › 主机”中决定。"
-zh-Hant = "主 Agent 沒有權限使用目標機器。由使用者在「設定 › 主機」中決定。"
+zh-Hans = "主智能体没有权限使用目标机器。由用户在“设置 › 主机”中决定。"
+zh-Hant = "主智慧代理沒有權限使用目標機器。由使用者在「設定 › 主機」中決定。"
 
 [stage.tasks.hide_completed_count]
 en = "Hide {count} completed"

@@ -756,6 +756,22 @@ fn paint_popover(
 	);
 	let ops = TaskOps::compute(state, reading.task.reason, true, pane_id.is_some());
 	let doc = &mut app.ui;
+	let want_kind = match kind {
+		PopoverKind::Result => "result",
+		PopoverKind::Approval => "approval",
+		PopoverKind::FollowUp => "followup",
+	};
+	if doc
+		.attr(root, "data-pop-kind")
+		.and_then(|v| v.text())
+		.as_deref()
+		!= Some(want_kind)
+	{
+		let old_children: Vec<NodeId> = doc.children(root).to_vec();
+		for child in old_children {
+			doc.remove(child);
+		}
+	}
 	match kind {
 		PopoverKind::Result => {
 			let full_reply = reading.reply.clone().filter(|s| !s.trim().is_empty());

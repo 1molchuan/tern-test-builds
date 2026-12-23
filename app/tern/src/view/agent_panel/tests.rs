@@ -844,6 +844,32 @@ fn result_popover_truncation_copy_followup_cancel_and_escape_restore_focus() {
 	click(&mut r.app, "#tn-ap-pop [data-ap-pop-act='copy']");
 	assert_eq!(r.app.ui.copied(), Some(long_reply.as_str()));
 
+	// Switching from Result -> Follow-up via the footer button clears the old
+	// Result DOM instead of stacking both popovers inside `#tn-ap-pop`.
+	click(&mut r.app, "#tn-ap-pop [data-ap-pop-act='followup']");
+	let switched_fu = r
+		.app
+		.ui
+		.get_element_by_id("tn-ap-pop")
+		.expect("follow-up popover open after switch");
+	assert_eq!(attr_str(&r.app, switched_fu, "data-pop-kind").as_deref(), Some("followup"));
+	assert!(
+		r.app
+			.ui
+			.query_all_in(switched_fu, ".ap-pop-md")
+			.unwrap()
+			.is_empty(),
+		"switching Result -> Follow-up removes old Result Markdown body"
+	);
+	assert!(
+		r.app
+			.ui
+			.query_all_in(switched_fu, "[data-ap-pop-act='copy']")
+			.unwrap()
+			.is_empty(),
+		"switching Result -> Follow-up removes old Result footer"
+	);
+
 	// Switching directly to another row's popover while one is open keeps the
 	// newly opened popover alive (stale light-dismiss must not close it).
 	let res_run_sel =

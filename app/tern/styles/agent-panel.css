@@ -745,12 +745,15 @@
 				padding: 8px 10px;
 				border-radius: 7px;
 				background: var(--fill-2);
+				white-space: pre-wrap;
+				overflow-wrap: anywhere;
 				overflow-x: auto;
 				scrollbar-width: none;
 				code {
 					background: transparent;
 					padding: 0;
 					border-radius: 0;
+					white-space: inherit;
 				}
 			}
 		}
@@ -987,12 +990,15 @@
 				padding: 10px 12px;
 				border-radius: var(--ctl-r-touch);
 				background: var(--fill-2);
+				white-space: pre-wrap;
+				overflow-wrap: anywhere;
 				overflow-x: auto;
 				scrollbar-width: none;
 				code {
 					background: transparent;
 					padding: 0;
 					border-radius: 0;
+					white-space: inherit;
 				}
 			}
 		}

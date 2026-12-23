@@ -168,7 +168,21 @@ impl Session {
 				agent: defaults.get(agent)
 			}}})
 			.to_string();
-			return self.request_host_prefs(host, Some(patch)).map(Some);
+			let ticket = self.request_host_prefs(host, Some(patch))?;
+			if let Some(prefs) = self.host_mut(host).and_then(|h| h.prefs.as_mut()) {
+				match defaults.get(agent) {
+					Some(val) => {
+						prefs
+							.delegate_defaults
+							.insert(agent.to_owned(), val.clone());
+					},
+					None => {
+						prefs.delegate_defaults.remove(agent);
+					},
+				}
+				self.touch();
+			}
+			return Ok(Some(ticket));
 		}
 		let mut settings = self.settings.clone();
 		settings.agents.delegate_defaults = defaults;

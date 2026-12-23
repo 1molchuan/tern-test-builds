@@ -440,8 +440,6 @@ pub struct TernPrefsModel {
 	/// Pending remote save `(host, agent, rev_ticket)` to correlate with
 	/// `HostPrefs.error`.
 	pub(super) delegate_save_ticket: Option<(crate::session::hosts::HostId, String, u64)>,
-	/// Remote hosts whose prefs have already been requested from the host page.
-	pub(super) delegate_asked: std::collections::HashSet<crate::session::hosts::HostId>,
 	/// Snapshotted session hosts.
 	pub(super) hosts: Rc<[HostSnapshot]>,
 	/// Host alias suggestions from `~/.ssh/config`.
@@ -1013,7 +1011,6 @@ impl PrefsModel for TernPrefsModel {
 		self.expanded_agent = None;
 		self.delegate_save_error = None;
 		self.delegate_save_ticket = None;
-		self.delegate_asked.clear();
 		if page == Page::Appearance {
 			// Each visit starts on the wanted appearance's looks.
 			self.theme_slot = None;
@@ -1068,7 +1065,6 @@ impl PrefsModel for TernPrefsModel {
 		self.expanded_agent = None;
 		self.delegate_save_error = None;
 		self.delegate_save_ticket = None;
-		self.delegate_asked.clear();
 		let was_preview = self.preview.take().is_some();
 		defer(doc, move |app| {
 			prompt::end_preview(app);
@@ -1384,31 +1380,28 @@ pub fn open_host(app: &mut Tern, id: crate::session::hosts::HostId) {
 		m.delegate_save_error = None;
 		m.delegate_save_ticket = None;
 		drop(m);
-		if app.session.host(id).is_some_and(|h| {
-			!h.is_local() && h.link.state == crate::session::hosts::HostState::Connected
-		}) {
-			app.session.ask_host_prefs(id);
-		}
+		app.session.refresh_remote_agents(id);
 		app.render();
 	}
 }
 
 /// Shows host `id`'s page over Hosts (desktop and phone host rows push it).
+/// When invoked from a Settings search result, clears the search and switches
+/// to `Page::Hosts` on that host (reusing [`open_host`]).
 pub(super) fn push_host(doc: &mut Document, prefs: kit::Prefs, id: crate::session::hosts::HostId) {
+	if !prefs.query(doc).is_empty() {
+		defer(doc, move |app| open_host(app, id));
+		return;
+	}
 	with_model(doc, prefs, |m| {
 		m.host = Some(id);
 		m.expanded_agent = None;
 		m.delegate_save_error = None;
 		m.delegate_save_ticket = None;
-		m.delegate_asked.remove(&id);
 	});
 	kit::refresh(doc, prefs);
 	defer(doc, move |app| {
-		if app.session.host(id).is_some_and(|h| {
-			!h.is_local() && h.link.state == crate::session::hosts::HostState::Connected
-		}) {
-			app.session.ask_host_prefs(id);
-		}
+		app.session.refresh_remote_agents(id);
 		app.render();
 	});
 }

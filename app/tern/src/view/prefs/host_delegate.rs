@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use stencil_i18n::{Arg, tr};
+use stencil_i18n::tr;
 use stencil_kit::{
 	MenuItem, Switch, SwitchAction,
 	prefs::{self as kit, row, section},
@@ -22,7 +22,7 @@ use crate::{
 		hosts::{Host, HostId, HostState},
 		orchestration::defaults::{DelegateDefaults, DelegateOptions, DelegateSupport},
 	},
-	view::{Tern, hosts::set_dot, menus, phone_sheet::Row as PhoneRow},
+	view::{Tern, hosts::set_dot, menus},
 };
 
 /// Which of the three per-agent delegation fields a dropdown edits.
@@ -168,7 +168,7 @@ fn agent_display_name(session: &Session, id: &str) -> String {
 
 /// Short host-row summary shown in Settings › Hosts when `count > 0`.
 pub(super) fn host_summary(count: usize) -> Option<String> {
-	(count > 0).then(|| tr!("prefs.hosts.delegate_host_summary", count = Arg::display(&count)))
+	(count > 0).then(|| tr!("prefs.hosts.delegate_host_summary", count = count))
 }
 
 /// Resolves `value` to its human display name from `choices`, falling back to
@@ -250,7 +250,7 @@ fn active_error(model: &TernPrefsModel, snap: &HostSnapshot, agent_id: &str) -> 
 pub(super) fn build_desktop_page(
 	doc: &mut Document,
 	prefs: kit::Prefs,
-	model: &mut TernPrefsModel,
+	model: &TernPrefsModel,
 	snap: &HostSnapshot,
 ) {
 	let target = prefs.target(doc);
@@ -285,26 +285,7 @@ pub(super) fn build_desktop_page(
 
 	// Top section: remote-only outbound delegation switch (Section 7.3 & 8.2.2).
 	if !snap.local {
-		let sec = section(doc, prefs, &tr!("prefs.hosts.delegate_section"));
-		let help = tr!("prefs.hosts.delegate_allow_help", name = snap.name.as_str());
-		let ctl = row(doc, prefs, sec, &tr!("prefs.hosts.delegate_allow_title"), &help);
-		super::remote::host_status(doc, ctl);
-		let on = model.host_delegates(&snap.address);
-		let addr = snap.address.clone();
-		let title = tr!("prefs.hosts.delegate_allow_title").into_owned();
-		let sw = doc.mount_component::<Switch>(ctl, Switch::default().checked(on).aria_label(title));
-		doc.on_action::<SwitchAction>(sw, move |doc, SwitchAction::Changed(next)| {
-			let addr = addr.clone();
-			super::with_model(doc, prefs, |m| m.set_host_delegates(&addr, *next));
-			let addr_sess = addr.clone();
-			let next = *next;
-			crate::view::defer(doc, move |app| {
-				app.session.set_host_delegates(&addr_sess, next);
-				super::refresh(app);
-				app.render();
-			});
-			true
-		});
+		build_delegation_switch(doc, prefs, model, snap);
 	}
 
 	// Bottom section: per-agent delegation defaults.
@@ -317,42 +298,49 @@ pub(super) fn build_desktop_page(
 pub(super) fn build_phone_sections(
 	doc: &mut Document,
 	prefs: kit::Prefs,
-	model: &mut TernPrefsModel,
+	model: &TernPrefsModel,
 	snap: &HostSnapshot,
 ) {
 	if !snap.local {
-		let rows = section(doc, prefs, &tr!("prefs.hosts.delegate_section"));
-		let help = tr!("prefs.hosts.delegate_allow_help", name = snap.name.as_str());
-		let on = model.host_delegates(&snap.address);
-		let addr = snap.address.clone();
-		PhoneRow::new(tr!("prefs.hosts.delegate_allow_title"))
-			.icon(Icon::Server)
-			.title(help.clone())
-			.key("delegate-allow")
-			.switch(on, move |doc, next| {
-				let addr = addr.clone();
-				super::with_model(doc, prefs, |m| m.set_host_delegates(&addr, next));
-				let addr_sess = addr.clone();
-				crate::view::defer(doc, move |app| {
-					app.session.set_host_delegates(&addr_sess, next);
-					super::refresh(app);
-					app.render();
-				});
-			})
-			.mount(doc, rows);
-		let note = doc.create(Tag::Div);
-		doc.append(rows, note);
-		ui!(patch doc, note => <div class="pf-row tn-hdg-note">{help}</div>);
+		build_delegation_switch(doc, prefs, model, snap);
 	}
 
 	let rows = section(doc, prefs, &tr!("prefs.hosts.delegate_defaults_section"));
 	build_agents_list(doc, prefs, model, rows, snap, true);
 }
 
+fn build_delegation_switch(
+	doc: &mut Document,
+	prefs: kit::Prefs,
+	model: &TernPrefsModel,
+	snap: &HostSnapshot,
+) {
+	let sec = section(doc, prefs, &tr!("prefs.hosts.delegate_section"));
+	let help = tr!("prefs.hosts.delegate_allow_help", name = snap.name.as_str());
+	let ctl = row(doc, prefs, sec, &tr!("prefs.hosts.delegate_allow_title"), &help);
+	super::remote::host_status(doc, ctl);
+	let on = model.host_delegates(&snap.address);
+	let addr = snap.address.clone();
+	let title = tr!("prefs.hosts.delegate_allow_title").into_owned();
+	let sw = doc.mount_component::<Switch>(ctl, Switch::default().checked(on).aria_label(title));
+	doc.on_action::<SwitchAction>(sw, move |doc, SwitchAction::Changed(next)| {
+		let addr = addr.clone();
+		super::with_model(doc, prefs, |m| m.set_host_delegates(&addr, *next));
+		let addr_sess = addr.clone();
+		let next = *next;
+		crate::view::defer(doc, move |app| {
+			app.session.set_host_delegates(&addr_sess, next);
+			super::refresh(app);
+			app.render();
+		});
+		true
+	});
+}
+
 fn build_agents_list(
 	doc: &mut Document,
 	prefs: kit::Prefs,
-	model: &mut TernPrefsModel,
+	model: &TernPrefsModel,
 	sec: NodeId,
 	snap: &HostSnapshot,
 	phone: bool,
@@ -364,10 +352,10 @@ fn build_agents_list(
 	}
 	match snap.delegate.support {
 		DelegateSupport::Pending => {
-			if !snap.local && model.delegate_asked.insert(snap.id) {
+			if !snap.local {
 				let host_id = snap.id;
 				crate::view::defer(doc, move |app| {
-					if app.session.ask_host_prefs(host_id) {
+					if app.session.refresh_remote_agents(host_id) {
 						app.render();
 					}
 				});
@@ -422,11 +410,10 @@ fn agent_disclosure(
 
 	let item = doc.create(Tag::Div);
 	doc.append(sec, item);
-	let mut head = NodeId::default();
 	let mut body = NodeId::default();
 	ui!(patch doc, item =>
 		<div class="tn-hdg-item" class:open={expanded} data-delegate-agent={agent.id.as_str()}>
-			<button ref={&mut head} class="tn-hdg-head" type="button"
+			<button class="tn-hdg-head" type="button"
 				aria-expanded={if expanded { "true" } else { "false" }}
 				on:click={move |doc: &mut Document, _| {
 					let aid = agent_id.clone();
@@ -451,7 +438,6 @@ fn agent_disclosure(
 			}
 		</div>
 	);
-	let _ = head;
 	if !expanded {
 		return;
 	}
@@ -550,12 +536,10 @@ fn dropdown_field(
 	if disabled {
 		return;
 	}
-	let defaults = agent.defaults.clone();
 	let agent_id = agent.id.clone();
 	doc.on(btn, EventKind::Click, move |doc: &mut Document, ev: &mut Event| {
 		let anchor = ev.current;
 		let mut items = Vec::new();
-		let def_defaults = field.apply(&defaults, None);
 		let def_aid = agent_id.clone();
 		let def_item = MenuItem::new(tr!("prefs.hosts.delegate_default"));
 		let def_item = if current.is_none() {
@@ -564,7 +548,7 @@ fn dropdown_field(
 			def_item
 		};
 		items.push(def_item.on_click(move |doc: &mut Document| {
-			save_value(doc, prefs, host_id, def_aid.clone(), def_defaults.clone());
+			save_field(doc, prefs, host_id, def_aid.clone(), field, None);
 		}));
 		if !choices.is_empty() {
 			items.push(MenuItem::separator());
@@ -581,10 +565,10 @@ fn dropdown_field(
 			} else {
 				item
 			};
-			let next = field.apply(&defaults, Some(cid.clone()));
+			let picked = cid.clone();
 			let aid = agent_id.clone();
 			items.push(item.on_click(move |doc: &mut Document| {
-				save_value(doc, prefs, host_id, aid.clone(), next.clone());
+				save_field(doc, prefs, host_id, aid.clone(), field, Some(picked.clone()));
 			}));
 		}
 		crate::view::defer(doc, move |app| {
@@ -614,18 +598,21 @@ fn reset_footer(
 	);
 }
 
-fn save_value(
+fn save_field(
 	doc: &mut Document,
 	prefs: kit::Prefs,
 	host_id: HostId,
 	agent_id: String,
-	values: DelegateDefaults,
+	field: Field,
+	value: Option<String>,
 ) {
 	super::with_model(doc, prefs, |m| {
 		m.delegate_save_error = None;
 		m.delegate_save_ticket = None;
 	});
 	crate::view::defer(doc, move |app| {
+		let current = app.session.delegate_defaults(host_id, &agent_id);
+		let values = field.apply(&current, value);
 		let res = app
 			.session
 			.save_delegate_defaults(host_id, &agent_id, values);
@@ -673,13 +660,14 @@ fn apply_save_result(
 
 #[cfg(all(test, desktop))]
 mod tests {
-	use std::path::PathBuf;
+	use std::{path::PathBuf, sync::Arc};
 
-	use serde_json::json;
+	use parking_lot::Mutex;
+	use serde_json::{Value, json};
 
 	use super::*;
 	use crate::{
-		daemon::wire::{HOST_SETTINGS_LEVEL, VERSION},
+		daemon::wire::{HOST_SETTINGS_LEVEL, Request, VERSION},
 		session::hosts::LOCAL,
 		settings::Settings,
 		view::{phone, prefs},
@@ -706,6 +694,20 @@ mod tests {
 		app.render();
 	}
 
+	fn click_menu_item(app: &mut Tern, label: &str) {
+		app.ui.update(app.ui.now + 16.0);
+		let node = app
+			.ui
+			.query_all("[role='menuitem']")
+			.unwrap()
+			.into_iter()
+			.find(|&n| app.ui.text_content(n).contains(label))
+			.unwrap_or_else(|| panic!("no menuitem containing {label:?}"));
+		assert!(app.ui.click(node), "click failed on menuitem {label:?}");
+		app.drain_deferred();
+		app.render();
+	}
+
 	fn text(app: &Tern, selector: &str) -> String {
 		app.ui
 			.query_all(selector)
@@ -716,16 +718,8 @@ mod tests {
 			.join("\n")
 	}
 
-	#[test]
-	fn host_list_navigation_delegation_switch_accordion_display_names_and_all_states() {
-		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp/prefs-test"), true);
-
-		// 1. Connected modern host with 4 agents (customized, default,
-		//    never-started, omp)
-		let devbox = s.stage_host("me@devbox").unwrap();
-		let _sent_devbox = s.test_attach_recording_client(devbox, VERSION);
-		s.set_host_state(devbox, HostState::Connected);
-		let devbox_payload = json!({
+	fn devbox_payload() -> Value {
+		json!({
 			"available_agents": [
 				["claude", "Claude Code"],
 				["codex", "Codex"],
@@ -757,37 +751,213 @@ mod tests {
 					"effort": []
 				}
 			}
-		});
-		s.test_hear_host_prefs(devbox, &devbox_payload.to_string(), String::new());
+		})
+	}
 
-		// 2. Loading (Pending) connected host
+	fn session_with_devbox() -> (Session, HostId, Arc<Mutex<Vec<Request>>>) {
+		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp/prefs-test"), true);
+		let devbox = s.stage_host("me@devbox").unwrap();
+		let sent = s.test_attach_recording_client(devbox, VERSION);
+		s.set_host_state(devbox, HostState::Connected);
+		s.test_hear_host_prefs(devbox, &devbox_payload().to_string(), String::new());
+		(s, devbox, sent)
+	}
+
+	fn host_settings_requests(sent: &Arc<Mutex<Vec<Request>>>) -> Vec<Option<String>> {
+		sent
+			.lock()
+			.iter()
+			.filter_map(|req| match req {
+				Request::HostSettings { patch } => Some(patch.clone()),
+				_ => None,
+			})
+			.collect()
+	}
+
+	#[test]
+	fn navigation_back_and_escape() {
+		let (mut s, devbox, _sent) = session_with_devbox();
+		let other = s.stage_host("me@idle-box").unwrap();
+		let _sent_other = s.test_attach_recording_client(other, VERSION);
+		s.set_host_state(other, HostState::Connected);
+
+		let mut app = app_with_session(s);
+		prefs::open(&mut app, Some(prefs::Page::Hosts));
+		app.render();
+
+		// Host list shows concise summary only for hosts with customized
+		// defaults.
+		let devbox_sel = format!(".tn-ph[data-host-id='{devbox}']");
+		assert!(text(&app, &devbox_sel).contains("1 agent customized"));
+		assert!(!text(&app, &format!(".tn-ph[data-host-id='{other}']")).contains("customized"));
+
+		// Enter local host and return via Escape.
+		click_node(&mut app, &format!(".tn-ph[data-host-id='{LOCAL}']"));
+		assert_eq!(app.ui.query_all(".tn-phd-back").unwrap().len(), 1);
+		assert!(prefs::escape(&mut app));
+		assert!(app.ui.query_all(".tn-phd-back").unwrap().is_empty());
+
+		// Enter remote host and return via quiet Back button.
+		click_node(&mut app, &devbox_sel);
+		assert_eq!(app.ui.query_all(".tn-phd-back").unwrap().len(), 1);
+		click_node(&mut app, ".tn-phd-back");
+		assert!(app.ui.query_all(".tn-phd-back").unwrap().is_empty());
+	}
+
+	#[test]
+	fn searching_from_host_page_shows_list_and_clicking_host_clears_search() {
+		let (s, devbox, _sent) = session_with_devbox();
+		let mut app = app_with_session(s);
+		prefs::open_host(&mut app, devbox);
+		app.render();
+		assert_eq!(app.ui.query_all(".tn-phd-back").unwrap().len(), 1);
+
+		// Typing a search query while inside a machine subpage must show the
+		// visible host list / Add a host in results, never embed the machine
+		// subpage.
+		kit::set_query(&mut app.ui, app.prefs.kit, "Connected");
+		app.drain_deferred();
+		app.render();
+		assert!(
+			app.ui.query_all(".tn-phd-back").unwrap().is_empty(),
+			"search results must not embed the machine subpage"
+		);
+		let devbox_sel = format!(".tn-ph[data-host-id='{devbox}']");
+		let row = app
+			.ui
+			.query_all(&devbox_sel)
+			.unwrap()
+			.into_iter()
+			.next()
+			.expect("host list row is searchable while model.host is set");
+		assert!(
+			app.ui.closest(row, "[hidden]").is_none(),
+			"matched host row is visible in search results"
+		);
+
+		// Clicking a machine row from search clears the search and opens that
+		// machine's subpage inside Hosts.
+		click_node(&mut app, &devbox_sel);
+		assert_eq!(app.prefs.kit.query(&app.ui), "");
+		assert_eq!(app.prefs.kit.page::<prefs::Page>(&app.ui), Some(prefs::Page::Hosts));
+		assert_eq!(app.ui.query_all(".tn-phd-back").unwrap().len(), 1);
+
+		// Add a host is also searchable when model.host is set.
+		kit::set_query(&mut app.ui, app.prefs.kit, "Add a host");
+		app.drain_deferred();
+		app.render();
+		assert!(app.ui.query_all(".tn-phd-back").unwrap().is_empty());
+		assert!(text(&app, ".pf-doc").contains(tr!("prefs.hosts.add_a_host").as_ref()));
+
+		// Phone: searching from a host detail page also renders the host list
+		// instead of embedding the host detail page.
+		app.ui.set_viewport(390.0, 844.0, 2.0);
+		let _ = phone::Script::Phone(None).run(&mut app).unwrap();
+		prefs::open_host(&mut app, devbox);
+		app.render();
+		assert!(!app.ui.query_all(".tn-hdg-item").unwrap().is_empty());
+		kit::set_query(&mut app.ui, app.prefs.kit, "Remote hosts");
+		app.drain_deferred();
+		app.render();
+		assert!(
+			app.ui.query_all(".tn-hdg-item").unwrap().is_empty(),
+			"phone search results must not embed the host detail page"
+		);
+		let phone_row = format!(".tn-hr[data-host-id='{devbox}']");
+		let prow = app
+			.ui
+			.query_all(&phone_row)
+			.unwrap()
+			.into_iter()
+			.next()
+			.expect("phone host row present in search results");
+		assert!(app.ui.closest(prow, "[hidden]").is_none());
+		click_node(&mut app, &phone_row);
+		assert_eq!(app.prefs.kit.query(&app.ui), "");
+		assert!(!app.ui.query_all(".tn-hdg-item").unwrap().is_empty());
+	}
+
+	#[test]
+	fn remote_delegation_switch_omitted_on_local_and_toggles_on_remote() {
+		let (s, devbox, _sent) = session_with_devbox();
+		let mut app = app_with_session(s);
+		prefs::open_host(&mut app, LOCAL);
+		app.render();
+		assert!(
+			!text(&app, ".pf-doc").contains(tr!("prefs.hosts.delegate_allow_title").as_ref()),
+			"local machine omits outbound delegation switch"
+		);
+
+		prefs::open_host(&mut app, devbox);
+		app.render();
+		let doc_text = text(&app, ".pf-doc");
+		assert!(doc_text.contains(tr!("prefs.hosts.delegate_allow_title").as_ref()));
+		assert!(doc_text.contains("devbox"));
+		assert!(!app.session.host_delegates("me@devbox"));
+		click_node(&mut app, ".pf-doc [role='switch']");
+		assert!(app.session.host_delegates("me@devbox"));
+	}
+
+	#[test]
+	fn accordion_single_expansion_and_display_name_summaries() {
+		let (s, devbox, _sent) = session_with_devbox();
+		let mut app = app_with_session(s);
+		prefs::open_host(&mut app, devbox);
+		app.render();
+
+		// Customized agent displays human names (never raw IDs); untouched
+		// agent displays Default.
+		let claude_sum = text(&app, ".tn-hdg-item[data-delegate-agent='claude'] .tn-hdg-sum");
+		assert!(claude_sum.contains("Claude Sonnet 4"));
+		assert!(claude_sum.contains("Ask before edits"));
+		assert!(claude_sum.contains("High"));
+		assert!(!claude_sum.contains("claude-sonnet-4"));
+		assert_eq!(
+			text(&app, ".tn-hdg-item[data-delegate-agent='codex'] .tn-hdg-sum"),
+			tr!("prefs.hosts.delegate_default")
+		);
+
+		// Expanding a second agent collapses the first.
+		click_node(&mut app, ".tn-hdg-item[data-delegate-agent='claude'] .tn-hdg-head");
+		assert_eq!(app.ui.query_all(".tn-hdg-item.open").unwrap().len(), 1);
+		assert!(
+			text(&app, ".tn-hdg-item[data-delegate-agent='claude'] .tn-hdg-body")
+				.contains("Claude Sonnet 4")
+		);
+		click_node(&mut app, ".tn-hdg-item[data-delegate-agent='codex'] .tn-hdg-head");
+		assert_eq!(app.ui.query_all(".tn-hdg-item.open").unwrap().len(), 1);
+		assert!(
+			app.ui
+				.query_all(".tn-hdg-item[data-delegate-agent='claude'].open")
+				.unwrap()
+				.is_empty()
+		);
+	}
+
+	#[test]
+	fn unavailable_states_cover_loading_offline_too_old_unknown_omp_and_stale() {
+		let (mut s, devbox, _sent) = session_with_devbox();
+
 		let loading_host = s.stage_host("me@loading-box").unwrap();
 		let _sent_load = s.test_attach_recording_client(loading_host, VERSION);
 		s.set_host_state(loading_host, HostState::Connected);
 
-		// 3. Offline host
 		let offline_host = s.stage_host("me@offline-box").unwrap();
 		s.set_host_state(offline_host, HostState::Reconnecting {
 			attempt: 2,
 			error:   "timed out".into(),
 		});
 
-		// 4. Too-old host
 		let old_host = s.stage_host("me@old-box").unwrap();
 		let _sent_old = s.test_attach_recording_client(old_host, HOST_SETTINGS_LEVEL - 1);
 		s.set_host_state(old_host, HostState::Connected);
 
-		// 5. Stale/unavailable saved value host
 		let stale_host = s.stage_host("me@stale-box").unwrap();
 		let _sent_stale = s.test_attach_recording_client(stale_host, VERSION);
 		s.set_host_state(stale_host, HostState::Connected);
 		let stale_payload = json!({
 			"available_agents": [["codex", "Codex"]],
-			"agents": {
-				"delegate_defaults": {
-					"codex": {"model": "retired-model-id"}
-				}
-			},
+			"agents": { "delegate_defaults": { "codex": {"model": "retired-model-id"} } },
 			"delegate_options": {
 				"codex": {
 					"known": true,
@@ -800,63 +970,11 @@ mod tests {
 		s.test_hear_host_prefs(stale_host, &stale_payload.to_string(), String::new());
 
 		let mut app = app_with_session(s);
-		prefs::open(&mut app, Some(prefs::Page::Hosts));
+
+		// Unknown options (!known) & omp not configurable on devbox.
+		prefs::open_host(&mut app, devbox);
 		app.render();
-
-		// Host list shows concise summary only for hosts with customized
-		// defaults.
-		let devbox_row_sel = format!(".tn-ph[data-host-id='{devbox}']");
-		assert!(text(&app, &devbox_row_sel).contains("1 customized"));
-		let loading_row_sel = format!(".tn-ph[data-host-id='{loading_host}']");
-		assert!(!text(&app, &loading_row_sel).contains("customized"));
-
-		// Enter local host: no outbound delegation switch on local machine!
-		let local_row_sel = format!(".tn-ph[data-host-id='{LOCAL}']");
-		click_node(&mut app, &local_row_sel);
-		assert!(app.ui.query_all(".tn-phd-back").unwrap().len() == 1);
-		assert!(
-			!text(&app, ".pf-doc").contains(tr!("prefs.hosts.delegate_allow_title").as_ref()),
-			"local machine omits outbound delegation switch"
-		);
-
-		// Escape returns to Hosts list.
-		assert!(prefs::escape(&mut app));
-		assert!(app.ui.query_all(".tn-phd-back").unwrap().is_empty());
-
-		// Enter devbox: remote delegation switch present with machine name in
-		// description.
-		click_node(&mut app, &devbox_row_sel);
-		let doc_text = text(&app, ".pf-doc");
-		assert!(doc_text.contains(tr!("prefs.hosts.delegate_allow_title").as_ref()));
-		assert!(doc_text.contains("devbox"));
-		assert!(!app.session.host_delegates("me@devbox"));
-		click_node(&mut app, ".pf-doc [role='switch']");
-		assert!(app.session.host_delegates("me@devbox"));
-
-		// Agent summaries show display names (never raw ids) only when
-		// customized; untouched shows Default.
-		let claude_sum = text(&app, ".tn-hdg-item[data-delegate-agent='claude'] .tn-hdg-sum");
-		assert!(claude_sum.contains("Claude Sonnet 4"));
-		assert!(claude_sum.contains("Ask before edits"));
-		assert!(claude_sum.contains("High"));
-		assert!(!claude_sum.contains("claude-sonnet-4"));
-		assert_eq!(
-			text(&app, ".tn-hdg-item[data-delegate-agent='codex'] .tn-hdg-sum"),
-			tr!("prefs.hosts.delegate_default")
-		);
-
-		// Single-expanded accordion: expand claude, then expand gemini -> claude
-		// collapses.
-		click_node(&mut app, ".tn-hdg-item[data-delegate-agent='claude'] .tn-hdg-head");
-		assert_eq!(app.ui.query_all(".tn-hdg-item.open").unwrap().len(), 1);
-		assert!(
-			text(&app, ".tn-hdg-item[data-delegate-agent='claude'] .tn-hdg-body")
-				.contains("Claude Sonnet 4")
-		);
-
-		// Never-started agent shows concise unknown-options note.
 		click_node(&mut app, ".tn-hdg-item[data-delegate-agent='gemini'] .tn-hdg-head");
-		assert_eq!(app.ui.query_all(".tn-hdg-item.open").unwrap().len(), 1);
 		assert!(
 			!app
 				.ui
@@ -864,10 +982,7 @@ mod tests {
 				.unwrap()
 				.is_empty()
 		);
-
-		// omp shows not-configurable note, no dropdowns.
 		click_node(&mut app, ".tn-hdg-item[data-delegate-agent='omp'] .tn-hdg-head");
-		assert_eq!(app.ui.query_all(".tn-hdg-item.open").unwrap().len(), 1);
 		assert!(
 			!app
 				.ui
@@ -882,23 +997,9 @@ mod tests {
 				.is_empty()
 		);
 
-		// Remote save failure via ticket + HostPrefs.error renders concisely.
-		click_node(&mut app, ".tn-hdg-item[data-delegate-agent='claude'] .tn-hdg-head");
-		click_node(&mut app, "[data-delegate-reset='true']");
-		app.session.test_hear_host_prefs(
-			devbox,
-			&devbox_payload.to_string(),
-			"Read-only settings file".into(),
-		);
+		// Loading (Pending).
+		prefs::open_host(&mut app, loading_host);
 		app.render();
-		assert!(text(&app, "[data-delegate-error='true']").contains("Read-only settings file"));
-
-		// Back button returns to Hosts list.
-		click_node(&mut app, ".tn-phd-back");
-		assert!(app.ui.query_all(".tn-phd-back").unwrap().is_empty());
-
-		// Loading (Pending) host state.
-		click_node(&mut app, &loading_row_sel);
 		assert!(
 			!app
 				.ui
@@ -906,10 +1007,10 @@ mod tests {
 				.unwrap()
 				.is_empty()
 		);
-		click_node(&mut app, ".tn-phd-back");
 
-		// Offline host state.
-		click_node(&mut app, &format!(".tn-ph[data-host-id='{offline_host}']"));
+		// Offline.
+		prefs::open_host(&mut app, offline_host);
+		app.render();
 		assert!(
 			!app
 				.ui
@@ -917,10 +1018,10 @@ mod tests {
 				.unwrap()
 				.is_empty()
 		);
-		click_node(&mut app, ".tn-phd-back");
 
-		// Too-old host state.
-		click_node(&mut app, &format!(".tn-ph[data-host-id='{old_host}']"));
+		// Too old.
+		prefs::open_host(&mut app, old_host);
+		app.render();
 		assert!(
 			!app
 				.ui
@@ -928,10 +1029,10 @@ mod tests {
 				.unwrap()
 				.is_empty()
 		);
-		click_node(&mut app, ".tn-phd-back");
 
-		// Unavailable/stale saved value state + Reset button present.
-		click_node(&mut app, &format!(".tn-ph[data-host-id='{stale_host}']"));
+		// Stale / unavailable saved value + Reset button.
+		prefs::open_host(&mut app, stale_host);
+		app.render();
 		click_node(&mut app, ".tn-hdg-item[data-delegate-agent='codex'] .tn-hdg-head");
 		assert!(
 			!app
@@ -951,12 +1052,160 @@ mod tests {
 				.unwrap()
 				.is_empty()
 		);
+	}
 
-		// Phone shell also pushes into host detail page with delegation controls.
+	#[test]
+	fn reentering_host_refreshes_remote_agents_and_shows_dropdowns_once_known() {
+		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp/prefs-test"), true);
+		let host = s.stage_host("me@devbox").unwrap();
+		let sent = s.test_attach_recording_client(host, VERSION);
+		s.set_host_state(host, HostState::Connected);
+
+		let unknown_payload = json!({
+			"available_agents": [["gemini", "Gemini CLI"]],
+			"agents": { "delegate_defaults": {} },
+			"delegate_options": {
+				"gemini": { "known": false, "model": [], "mode": [], "effort": [] }
+			}
+		});
+		let known_payload = json!({
+			"available_agents": [["gemini", "Gemini CLI"]],
+			"agents": { "delegate_defaults": {} },
+			"delegate_options": {
+				"gemini": {
+					"known": true,
+					"model": [["gemini-2.5-pro", "Gemini 2.5 Pro"]],
+					"mode": [["plan", "Plan"]],
+					"effort": []
+				}
+			}
+		});
+
+		let mut app = app_with_session(s);
+		prefs::open(&mut app, Some(prefs::Page::Hosts));
+		app.render();
+
+		// First entry sends initial host-settings request; daemon replies
+		// known=false.
+		let row_sel = format!(".tn-ph[data-host-id='{host}']");
+		click_node(&mut app, &row_sel);
+		assert_eq!(host_settings_requests(&sent).len(), 1);
+		app.session
+			.test_hear_host_prefs(host, &unknown_payload.to_string(), String::new());
+		app.render();
+
+		click_node(&mut app, ".tn-hdg-item[data-delegate-agent='gemini'] .tn-hdg-head");
+		assert!(
+			!app
+				.ui
+				.query_all("[data-delegate-agent-state='unknown']")
+				.unwrap()
+				.is_empty()
+		);
+
+		// Leave and re-enter: refresh_remote_agents sends a second request!
+		click_node(&mut app, ".tn-phd-back");
+		click_node(&mut app, &row_sel);
+		assert_eq!(
+			host_settings_requests(&sent).len(),
+			2,
+			"re-entering host refreshes remote agents/options"
+		);
+
+		// Once daemon replies with known=true, expanding gemini renders
+		// dropdown pickers instead of the unknown-options note.
+		app.session
+			.test_hear_host_prefs(host, &known_payload.to_string(), String::new());
+		app.render();
+		click_node(&mut app, ".tn-hdg-item[data-delegate-agent='gemini'] .tn-hdg-head");
+		assert!(
+			app.ui
+				.query_all("[data-delegate-agent-state='unknown']")
+				.unwrap()
+				.is_empty()
+		);
+		assert_eq!(
+			app.ui
+				.query_all(".tn-hdg-item.open .tn-hdg-pick")
+				.unwrap()
+				.len(),
+			3
+		);
+	}
+
+	#[test]
+	fn rapid_remote_edits_before_reply_keep_both_fields_and_error_reverts_ui() {
+		let (s, devbox, sent) = session_with_devbox();
+		let mut app = app_with_session(s);
+		prefs::open_host(&mut app, devbox);
+		app.render();
+		// Clear the refresh request sent by open_host (reply to it so no
+		// AgentsOnly request is sitting ahead of our save replies).
+		app.session
+			.test_hear_host_prefs(devbox, &devbox_payload().to_string(), String::new());
+		sent.lock().clear();
+		app.render();
+
+		click_node(&mut app, ".tn-hdg-item[data-delegate-agent='claude'] .tn-hdg-head");
+
+		// 1st edit: change Model to "Claude Opus 4" (no daemon reply yet).
+		click_node(&mut app, ".tn-hdg-field[data-delegate-field='model'] .tn-hdg-pick");
+		click_menu_item(&mut app, "Claude Opus 4");
+
+		// 2nd edit before reply arrives: change Permission mode to
+		// "Auto-approve".
+		click_node(&mut app, ".tn-hdg-field[data-delegate-field='mode'] .tn-hdg-pick");
+		click_menu_item(&mut app, "Auto-approve");
+
+		let patches: Vec<Value> = host_settings_requests(&sent)
+			.into_iter()
+			.flatten()
+			.map(|p| serde_json::from_str(&p).unwrap())
+			.collect();
+		assert_eq!(patches.len(), 2, "two save patches sent while awaiting replies");
+		let second = &patches[1]["agents"]["delegate_defaults"]["claude"];
+		assert_eq!(second["model"], "claude-opus-4", "second patch keeps first edit's model");
+		assert_eq!(second["mode"], "auto", "second patch includes second edit's mode");
+		assert_eq!(second["effort"], "high");
+
+		// Daemon replies to first patch (ok) and fails second patch with the
+		// real persisted settings -> UI restores daemon's values & shows error.
+		let orig = devbox_payload().to_string();
+		app.session
+			.test_hear_host_prefs(devbox, &orig, String::new());
+		app.session
+			.test_hear_host_prefs(devbox, &orig, "Read-only settings file".into());
+		app.render();
+
+		assert!(text(&app, "[data-delegate-error='true']").contains("Read-only settings file"));
+		assert!(
+			text(&app, ".tn-hdg-field[data-delegate-field='model'] .tn-hdg-pick")
+				.contains("Claude Sonnet 4"),
+			"UI reverts model to daemon's real value"
+		);
+		assert!(
+			text(&app, ".tn-hdg-field[data-delegate-field='mode'] .tn-hdg-pick")
+				.contains("Ask before edits"),
+			"UI reverts mode to daemon's real value"
+		);
+	}
+
+	#[test]
+	fn phone_host_detail_page_renders_switch_and_delegation_defaults() {
+		let (s, devbox, _sent) = session_with_devbox();
+		let mut app = app_with_session(s);
 		app.ui.set_viewport(390.0, 844.0, 2.0);
 		let _ = phone::Script::Phone(None).run(&mut app).unwrap();
 		prefs::open_host(&mut app, devbox);
 		app.render();
+		assert!(
+			!app
+				.ui
+				.query_all(".pf-doc [role='switch']")
+				.unwrap()
+				.is_empty(),
+			"phone host page renders native delegation switch"
+		);
 		assert!(
 			!app
 				.ui

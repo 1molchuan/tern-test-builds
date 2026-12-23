@@ -1397,6 +1397,15 @@
 			height: 13px;
 		}
 	}
+	/* the card doesn't clip: its end rows round their own plates */
+	.pf-rows > .tn-hdg-item:first-child > .tn-hdg-head {
+		border-top-left-radius: 12px;
+		border-top-right-radius: 12px;
+	}
+	.pf-rows > .tn-hdg-item:last-child:not(.open) > .tn-hdg-head {
+		border-bottom-left-radius: 12px;
+		border-bottom-right-radius: 12px;
+	}
 	.tn-hdg-head:hover .tn-hdg-chev,
 	.tn-hdg-item.open .tn-hdg-chev {
 		color: var(--t2);

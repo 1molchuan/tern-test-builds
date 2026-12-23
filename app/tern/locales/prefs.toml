@@ -60186,9 +60186,9 @@ zh-Hans = "拉取请求、议题和 Actions 运行会在 GitHub 块中打开。�
 zh-Hant = "合併請求、議題和 Actions 執行會在 GitHub 區塊中開啟。點選時按住 {modifier} 則會開啟網頁。"
 
 [prefs.hosts.delegate_host_summary]
-en = "{count} customized"
-zh-Hans = "{count} 个 Agent 改过默认值"
-zh-Hant = "{count} 個 Agent 改過預設值"
+en = "{count, plural, one {# agent customized} other {# agents customized}}"
+zh-Hans = "{count} 个智能体改过默认值"
+zh-Hant = "{count} 個智慧代理改過預設值"
 
 [prefs.hosts.delegate_section]
 en = "Agent delegation"
@@ -60197,13 +60197,13 @@ zh-Hant = "智慧代理委派"
 
 [prefs.hosts.delegate_allow_title]
 en = "Can start agents on other machines"
-zh-Hans = "可以调用其他机器上的 Agent"
-zh-Hant = "可以呼叫其他機器上的 Agent"
+zh-Hans = "可以调用其他机器上的智能体"
+zh-Hant = "可以呼叫其他機器上的智慧代理"
 
 [prefs.hosts.delegate_allow_help]
 en = "Trusts {name} to start agents on your other connected machines. Hosts kept private stay off-limits."
-zh-Hans = "打开后即信任 {name}，{name} 上的 Agent 能在你的其他机器上启动 Agent（不共享给其他设备的机器除外）。"
-zh-Hant = "開啟後即信任 {name}，{name} 上的 Agent 能在你的其他機器上啟動 Agent（不共享給其他裝置的機器除外）。"
+zh-Hans = "打开后即信任 {name}，{name} 上的智能体能在你的其他机器上启动智能体（不共享给其他设备的机器除外）。"
+zh-Hant = "開啟後即信任 {name}，{name} 上的智慧代理能在你的其他機器上啟動智慧代理（不共享給其他裝置的機器除外）。"
 
 [prefs.hosts.delegate_defaults_section]
 en = "Delegation defaults"
@@ -60252,8 +60252,8 @@ zh-Hant = "{name} 上的 Tern 版本過舊，更新後可設定。"
 
 [prefs.hosts.delegate_no_agents]
 en = "No agents found on {name}."
-zh-Hans = "{name} 上没有可用 Agent。"
-zh-Hant = "{name} 上沒有可用 Agent。"
+zh-Hans = "{name} 上没有可用智能体。"
+zh-Hant = "{name} 上沒有可用智慧代理。"
 
 [prefs.hosts.delegate_not_started]
 en = "Start {agent} once on {host} to load options."
