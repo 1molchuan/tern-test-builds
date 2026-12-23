@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- In Add host, the device’s SSH public key could run off the right edge of the screen
+
 ## 1.0.3
 
 ### Added
