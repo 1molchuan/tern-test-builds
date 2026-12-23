@@ -42,7 +42,8 @@ pub(super) enum Seg {
 }
 
 /// Appends draw `range` to `draws`, extending the last draw when compatible;
-/// `bounds` (its instances' extent) widens the draw's.
+/// `bounds` (its instances' extent) widens the draw's. Unknown bounds
+/// ([`measured`]) stay so: a union would drop their NaNs.
 pub(super) fn append_draw(
 	draws: &mut Vec<Draw>,
 	pipe: Pipe,
@@ -60,7 +61,13 @@ pub(super) fn append_draw(
 		&& (last.tex == tex || tex == Tex::Dummy || last.tex == Tex::Dummy)
 	{
 		last.range.end = range.end;
-		last.bounds = last.bounds.union(&bounds);
+		if measured(&last.bounds) {
+			last.bounds = if measured(&bounds) {
+				last.bounds.union(&bounds)
+			} else {
+				bounds
+			};
+		}
 		if last.tex == Tex::Dummy {
 			last.tex = tex;
 		}
@@ -477,9 +484,9 @@ pub(super) struct BackdropJob {
 	pub(super) space:        DispSpace,
 	/// The region's geometry when its filters hold glass.
 	pub(super) glass:        Option<GlassShape>,
-	/// How far past `region` (texels per axis) a glass pass that comes last
-	/// draws ([`super::effects::glass_reach`]); `None`: its whole slot.
-	pub(super) glass_reach:  Option<[u32; 2]>,
+	/// How far past `region` (texels per axis) the result is sampled;
+	/// `None`: anywhere in its slot.
+	pub(super) reach:        Option<[u32; 2]>,
 	/// The layer's backdrop sense request, reduced where the batch runs.
 	pub(super) sense:        Option<Ticket>,
 	/// Unfiltered sense request in parent texels `[x0, y0, x1, y1]`.
@@ -489,6 +496,30 @@ pub(super) struct BackdropJob {
 	/// (`v2`, `v3`) is filled in once the batch is packed; the pass runs
 	/// right after the batch's.
 	pub(super) vibrant:      Option<(usize, Op)>,
+}
+
+impl BackdropJob {
+	/// The texels of its filtered extent that are sampled, `[x, y, w, h]`:
+	/// the region and `reach` around it. All of it where the extent was cut
+	/// to fit a texture and holds none of those.
+	pub(super) fn sampled(&self) -> [u32; 4] {
+		let whole = [0, 0, self.ext[0], self.ext[1]];
+		let Some(reach) = self.reach else {
+			return whole;
+		};
+		let [(x, w), (y, h)] = [0, 1].map(|i| {
+			let lo = self.margin.saturating_sub(reach[i]).min(self.ext[i]);
+			let hi = (self.margin + self.region[i + 2])
+				.saturating_add(reach[i])
+				.min(self.ext[i]);
+			(lo, hi - lo)
+		});
+		if w == 0 || h == 0 {
+			whole
+		} else {
+			[x, y, w, h]
+		}
+	}
 }
 
 /// Backdrop jobs sharing one filter chain, filtered together in one atlas.

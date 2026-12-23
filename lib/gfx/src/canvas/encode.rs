@@ -520,7 +520,7 @@ impl Canvas {
 						debug_assert!(false, "planned extract renders into unresolved target {target:?}");
 						continue;
 					}
-					let extract_1x = slots.iter().all(|&(p, _)| {
+					let plain = slots.iter().all(|&(p, _)| {
 						self
 							.bufs
 							.fparams
@@ -541,8 +541,8 @@ impl Canvas {
 						self.begin_cleared(env, commands, *target, Some(*extent))
 					};
 					backdrop_passes += 1;
-					pass.pipeline(if extract_1x {
-						&base.extract_1x
+					pass.pipeline(if plain {
+						&env.sh.pipes.extract_1x
 					} else {
 						&base.filter
 					});
@@ -702,9 +702,13 @@ impl Canvas {
 	/// The texels of a target `extent` large that `draws` can change
 	/// ([`reaches`]); `None` when unknown. Bounds the planner could not measure
 	/// reach everything, and a union would drop their NaNs.
-	fn drawn_area(&self, draws: &[Draw], globals: u32, extent: [u32; 2]) -> Option<[u32; 4]> {
+	pub(crate) fn drawn_area(
+		&self,
+		draws: &[Draw],
+		globals: u32,
+		extent: [u32; 2],
+	) -> Option<[u32; 4]> {
 		let g = &self.bufs.globals[globals as usize / SLOT as usize];
-		let measured = |b: &Rect| [b.x, b.y, b.w, b.h].iter().all(|v| v.is_finite());
 		if !draws.iter().all(|d| measured(&d.bounds)) {
 			return None;
 		}

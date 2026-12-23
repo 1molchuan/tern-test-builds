@@ -43,34 +43,25 @@ fn vs_comp_flat(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) 
 	return comp_vertex(comps[i], v, i);
 }
 
-fn mask_alpha(c: Comp, lp: vec2f) -> f32 {
-	let kind = c.params.w;
-	if kind < 0.5 {
-		return 1.0;
+// Where `lp` lies along a linear mask's axis: 0 at its start, 1 at its end.
+fn mask_linear_offset(mask: vec4f, lp: vec2f) -> f32 {
+	let d = mask.zw - mask.xy;
+	let l2 = dot(d, d);
+	return select(0.0, dot(lp - mask.xy, d) / l2, l2 > 0.0);
+}
+
+// `t` within the stops of a mask starting over every `span` past its first
+// offset; 0 or less: it does not repeat.
+fn mask_wrap(t: f32, first: f32, span: f32) -> f32 {
+	if span > 0.0 {
+		return first + fract((t - first) / span) * span;
 	}
-	var t: f32;
-	if kind < 1.5 {
-		let d = c.mask.zw - c.mask.xy;
-		let l2 = dot(d, d);
-		t = select(0.0, dot(lp - c.mask.xy, d) / l2, l2 > 0.0);
-	} else if kind < 2.5 {
-		t = length((lp - c.mask.xy) / max(c.mask.zw, vec2f(1e-6)));
-	} else {
-		t = conic_offset(lp, c.mask.xy, c.mask.z);
-	}
-	// Stop rows: offset, alpha, repeating flag.
-	let base = u32(c.extra.z);
-	let n = u32(c.extra.w);
-	if n == 0u {
-		return 1.0;
-	}
-	let head = data[base];
-	if head.z > 0.5 {
-		let span = data[base + n - 1u].x - head.x;
-		if span > 0.0 {
-			t = head.x + fract((t - head.x) / span) * span;
-		}
-	}
+	return t;
+}
+
+// Alpha at `t` of a mask with `n` stop rows from `base`, the first one's
+// offset and alpha in `head`.
+fn mask_stops(base: u32, n: u32, head: vec2f, t: f32) -> f32 {
 	if t <= head.x {
 		return head.y;
 	}
@@ -78,7 +69,7 @@ fn mask_alpha(c: Comp, lp: vec2f) -> f32 {
 	// as a rule: up to four, a scan reads fewer rows than a binary search
 	// followed by the segment's ends.
 	if n <= 4u {
-		var s0 = head;
+		var s0 = vec4f(head, 0.0, 0.0);
 		var i = 1u;
 		while (i < n) {
 			let s1 = data[base + i];
@@ -95,6 +86,38 @@ fn mask_alpha(c: Comp, lp: vec2f) -> f32 {
 		return data[base + n - 1u].y;
 	}
 	return stop_mix(data[base + i - 1u], data[base + i], t);
+}
+
+fn mask_alpha(c: Comp, lp: vec2f) -> f32 {
+	let kind = c.params.w;
+	if kind < 0.5 {
+		return 1.0;
+	}
+	var t: f32;
+	if kind < 1.5 {
+		t = mask_linear_offset(c.mask, lp);
+	} else if kind < 2.5 {
+		t = length((lp - c.mask.xy) / max(c.mask.zw, vec2f(1e-6)));
+	} else {
+		t = conic_offset(lp, c.mask.xy, c.mask.z);
+	}
+	// Stop rows: offset, alpha, repeating flag.
+	let base = u32(c.extra.z);
+	let n = u32(c.extra.w);
+	if n == 0u {
+		return 1.0;
+	}
+	let head = data[base];
+	if head.z > 0.5 {
+		t = mask_wrap(t, head.x, data[base + n - 1u].x - head.x);
+	}
+	return mask_stops(base, n, head.xy, t);
+}
+
+// Device px per local px along each axis of an upright `c`, limited as
+// `shade_comp` limits the reciprocal.
+fn upright_scale(c: Comp, inv_w: f32) -> vec2f {
+	return min(vec2f(abs(c.m[0].x), abs(c.m[1].y)) * (inv_w * g.scale), vec2f(1e6));
 }
 
 // A backdrop can have a ShapeSet of its own even when all its clips are
@@ -294,7 +317,8 @@ fn vs_comp_backdrop(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u
 	o.pos = vec4f(d.x / g.size.x * 2.0 - h.w, h.w - d.y / g.size.y * 2.0, 0.0, h.w);
 	o.uv = (d * inv_w - c.src.xy) * (c.extra.xy / c.src.zw);
 	o.local = lp;
-	let inv_px = max(min(abs(c.m[0].x), abs(c.m[1].y)) * inv_w * g.scale, 1e-6);
+	let scale = upright_scale(c, inv_w);
+	let inv_px = min(scale.x, scale.y);
 	if c.shape.z < 0.0 {
 		let sidx = bitcast<u32>(c.sr0.x);
 		o.shape = data[sidx + 1u];
@@ -361,7 +385,7 @@ fn vs_comp_edge_blit(@builtin(vertex_index) v: u32, @builtin(instance_index) i: 
 	o.local = lp;
 	let half = c.src.zw * 0.5;
 	o.src_ch = vec4f(c.src.xy + half, half);
-	o.inv_px_op = vec3f(abs(c.m[0].x) * inv_w * g.scale, abs(c.m[1].y) * inv_w * g.scale, c.params.x);
+	o.inv_px_op = vec3f(upright_scale(c, inv_w), c.params.x);
 	return o;
 }
 
@@ -399,7 +423,7 @@ fn vs_comp_rrect(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32)
 	o.local = lp;
 	let half = c.src.zw * 0.5;
 	o.src_ch = vec4f(c.src.xy + half, half);
-	o.src_scale = vec2f(abs(c.m[0].x) * inv_w * g.scale, abs(c.m[1].y) * inv_w * g.scale);
+	o.src_scale = upright_scale(c, inv_w);
 	let clip = bitcast<u32>(c.params.z);
 	if clip != NONE {
 		o.clip_p = h.xy * inv_w;
@@ -409,7 +433,7 @@ fn vs_comp_rrect(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32)
 		o.params = vec4f(c.params.x, data[clip + 3u].w, g.scale, 0.0);
 	} else {
 		o.clip_p = lp;
-		let inv_px = max(min(abs(c.m[0].x), abs(c.m[1].y)) * inv_w * g.scale, 1e-6);
+		let inv_px = min(o.src_scale.x, o.src_scale.y);
 		if c.shape.z < 0.0 {
 			let sidx = bitcast<u32>(c.sr0.x);
 			o.shape = data[sidx + 1u];
@@ -505,46 +529,9 @@ fn vs_comp_linear_mask(@builtin(vertex_index) v: u32, @builtin(instance_index) i
 @fragment
 fn fs_comp_linear_mask(in: LinearMaskOut) -> @location(0) vec4f {
 	let color = textureSampleLevel(tex, lin, in.uv, 0.0);
-	let d = in.mask.zw - in.mask.xy;
-	let l2 = dot(d, d);
-	var t = select(0.0, dot(in.lp - in.mask.xy, d) / l2, l2 > 0.0);
-	if in.head.z > 0.0 {
-		t = in.head.x + fract((t - in.head.x) / in.head.z) * in.head.z;
-	}
+	let t = mask_wrap(mask_linear_offset(in.mask, in.lp), in.head.x, in.head.z);
 	if t > in.solid.x && t < in.solid.y {
 		return color * in.opacity;
 	}
-	if t <= in.head.x {
-		return color * (in.opacity * in.head.y);
-	}
-	let base = in.stops.x;
-	let n = in.stops.y;
-	var mask: f32;
-	if n <= 4u {
-		var s0 = vec4f(in.head.x, in.head.y, 0.0, 0.0);
-		var i = 1u;
-		var found = false;
-		mask = s0.y;
-		while (i < n) {
-			let s1 = data[base + i];
-			if s1.x >= t {
-				mask = stop_mix(s0, s1, t);
-				found = true;
-				break;
-			}
-			s0 = s1;
-			i += 1u;
-		}
-		if !found {
-			mask = s0.y;
-		}
-	} else {
-		let i = stop_search(base, 1u, n, t, false);
-		if i >= n {
-			mask = data[base + n - 1u].y;
-		} else {
-			mask = stop_mix(data[base + i - 1u], data[base + i], t);
-		}
-	}
-	return color * (in.opacity * mask);
+	return color * (in.opacity * mask_stops(in.stops.x, in.stops.y, in.head.xy, t));
 }

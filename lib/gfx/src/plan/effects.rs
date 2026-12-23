@@ -9,9 +9,10 @@ pub(super) enum Read {
 	/// Its backdrop filters' result, composited under its content (and its
 	/// sense request).
 	Composite,
-	/// The same, for glass seeding its raster with that result
-	/// ([`Canvas::plan_seed`]): only the punch lands in the parent.
-	Seed,
+	/// The same, for glass seeding its raster (this many texels per local px)
+	/// with that result ([`Canvas::plan_seed`]): only the punch lands in the
+	/// parent.
+	Seed(f32),
 	/// Vibrant ink ([`Layer::vibrancy`]): the region kept for the ink's
 	/// `fmode::VIBRANT` pass (its parameters' index in `bufs.fparams` and the
 	/// pass, whose `aux` becomes the result's atlas). Nothing composites.
@@ -38,33 +39,53 @@ pub(super) struct Seed {
 	pub(super) complete: bool,
 }
 
+/// Texels past a slot's margin that stay filled behind everything a blur
+/// reads for the region itself: the guard ([`SLOT_GUARD`]) is one texel of
+/// the blur's deepest level wider than its taps reach, and three texels
+/// where nothing is downsampled.
+const GUARD_SLACK: u32 = 2;
+
 /// Whether a backdrop of `parent` filtered by `filters` is opaque wherever its
-/// composite samples it: every texel read is, and no filter reads past the
-/// `margin` texels the extraction fills or past what a glass pass drew.
-fn opaque_backdrop(parent: &Surf, filters: &[Filter], margin: u32) -> bool {
-	let mut glass = false;
-	!parent.through
-		&& parent.opaque_pixels
-		&& filters.iter().all(|f| match f {
-			Filter::Glass(_) => {
+/// composite samples it, up to `reach` texels past its region
+/// ([`sampled_past`]): every texel read is, and no filter reads past the
+/// `margin` texels (and the guard) the extraction fills or past what a glass
+/// pass drew, its slot.
+fn opaque_backdrop(
+	parent: &Surf,
+	filters: &[Filter],
+	margin: u32,
+	reach: Option<[u32; 2]>,
+) -> bool {
+	let Some(reach) = reach.map(|[x, y]| x.max(y)) else {
+		return false;
+	};
+	if parent.through || !parent.opaque_pixels {
+		return false;
+	}
+	let (mut glass, mut read) = (false, 0.0);
+	for f in filters {
+		match f {
+			Filter::Glass(_) | Filter::Blur(_) if glass => return false,
+			Filter::Glass(g) => {
 				glass = true;
-				true
+				read += g.margin();
 			},
-			Filter::Blur(r) => !glass && (3.0 * r * parent.scale).ceil() as u32 <= margin,
-			Filter::Saturate(_) | Filter::Brightness(_) => true,
-			_ => false,
-		})
+			Filter::Blur(r) => read += 3.0 * r.max(0.0),
+			Filter::Saturate(_) | Filter::Brightness(_) => {},
+			_ => return false,
+		}
+	}
+	let read = (read * parent.scale).ceil() as u32;
+	read.saturating_add(reach) <= margin + GUARD_SLACK && (!glass || reach <= margin)
 }
 
-/// How far past its region (texels per axis) a glass result is sampled when
-/// composited under `m`: the edge's coverage ramp and a bilinear tap. `None`
-/// when `m` is not upright.
-pub(super) fn glass_reach(m: &Mat4) -> Option<[u32; 2]> {
+/// How far past its region (texels per axis) a backdrop's result is sampled
+/// when composited under `m`: its quad's 1.5 px and a bilinear tap. `pitch`
+/// is the size of the px drawn, in the parent's: 1 on its own grid, more in a
+/// raster coarser than it. `None` when `m` is not upright.
+fn sampled_past(m: &Mat4, pitch: f32) -> Option<[u32; 2]> {
 	let (sx, sy, ..) = upright(m)?;
-	// The ramp ends half a px of the denser axis out in local px, the quad
-	// 1.5 px of the parent's.
-	let ramp = 0.5 / sx.min(sy);
-	Some([sx, sy].map(|s| (s * ramp.max(1.5)).ceil() as u32 + 2))
+	Some([sx, sy].map(|s| (1.5 * s * pitch + 0.5).ceil() as u32))
 }
 
 impl Canvas {
@@ -87,10 +108,10 @@ impl Canvas {
 		if shape.is_empty() {
 			return None;
 		}
-		let (seed, mut ink) = match purpose {
-			Read::Composite => (false, None),
-			Read::Seed => (true, None),
-			Read::Vibrant(params, pass) => (false, Some((params, pass))),
+		let (seed, mut ink, density) = match purpose {
+			Read::Composite => (false, None, scale),
+			Read::Seed(density) => (true, None, density),
+			Read::Vibrant(params, pass) => (false, Some((params, pass)), scale),
 		};
 		let vibrant = ink.is_some();
 		// Sensing still uses the unfiltered shape. A clip that covers nothing
@@ -182,6 +203,10 @@ impl Canvas {
 		layer.shape.feed(&mut h);
 		(m, layer.clip).feed(&mut h);
 		(parent.origin, parent.scale).feed(&mut h);
+		// What a glass pass draws of its slot: the punch samples it on the
+		// parent's grid, a seed on its raster's.
+		let drawn = sampled_past(&m, (scale / density).max(1.0));
+		drawn.map(|r| r.map(u64::from)).feed(&mut h);
 		[rx0, ry0, rx1, ry1].feed(&mut h);
 		parent.clear.0.feed(&mut h);
 		let mut root_read = None;
@@ -200,7 +225,8 @@ impl Canvas {
 		}
 		let key = h.finish();
 		let frame = sh.frame;
-		let opaque = opaque_backdrop(parent, filters, margin);
+		let opaque = [tw, th] == [rw + 2 * margin, rh + 2 * margin]
+			&& opaque_backdrop(parent, filters, margin, sampled_past(&m, 1.0));
 		let space = DispSpace::from_transform(&m, shape, parent.origin, Vec2::from(tex_origin));
 		let reused = self
 			.caches
@@ -302,7 +328,7 @@ impl Canvas {
 				draws,
 				space,
 				glass,
-				glass_reach: glass_reach(&m),
+				reach: drawn,
 				sense: sense.map(Ticket::new),
 				sense_region,
 				vibrant: ink.take(),
@@ -451,7 +477,7 @@ impl Canvas {
 	) -> Option<Seed> {
 		let (sx, sy, tx, ty) = upright(m)?;
 		let planned =
-			self.plan_backdrop(cx, sh, parent, layer, m, shape, radii, opacity, Read::Seed)?;
+			self.plan_backdrop(cx, sh, parent, layer, m, shape, radii, opacity, Read::Seed(scale))?;
 		self.flush_backdrops(cx, sh, parent);
 		let entry = self.caches.backdrops.get(&planned.key)?;
 		let complete = entry.complete;
@@ -690,19 +716,13 @@ impl Canvas {
 				.iter()
 				.zip(&slots)
 				.filter_map(|(j, slot)| {
-					let scissor = match j.glass_reach {
-						Some(reach) => {
-							let lo = [0, 1].map(|i| j.margin.saturating_sub(reach[i]));
-							let hi = [0, 1].map(|i| (j.margin + j.region[i + 2] + reach[i]).min(j.ext[i]));
-							[slot[0] + lo[0], slot[1] + lo[1], hi[0] - lo[0], hi[1] - lo[1]]
-						},
-						None => [slot[0], slot[1], j.ext[0], j.ext[1]],
-					};
+					let shape = j.glass?;
+					let [x, y, w, h] = j.sampled();
 					Some(GlassSlot {
 						space: at_slot(j, slot),
 						rect: [slot[0], slot[1], j.ext[0], j.ext[1]],
-						scissor,
-						shape: j.glass?,
+						scissor: [slot[0] + x, slot[1] + y, w, h],
+						shape,
 					})
 				})
 				.collect();

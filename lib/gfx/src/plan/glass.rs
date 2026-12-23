@@ -23,8 +23,8 @@ pub(super) struct GlassSlot {
 	pub(super) space:   DispSpace,
 	/// Its texels in the atlas, `[x, y, w, h]`.
 	pub(super) rect:    [u32; 4],
-	/// The texels the composite can sample ([`BackdropJob::glass_reach`]), all
-	/// a glass pass that comes last draws.
+	/// The texels the composite can sample ([`BackdropJob::sampled`]), all a
+	/// glass pass that comes last draws.
 	pub(super) scissor: [u32; 4],
 	pub(super) shape:   GlassShape,
 }

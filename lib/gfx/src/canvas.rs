@@ -133,7 +133,7 @@ mod tests;
 #[cfg(native)]
 pub use fragments::Showing;
 use fragments::*;
-pub use fragments::{Encoding, Fragments, Recorded, Rendered, bounds_reach};
+pub use fragments::{Encoding, Fragments, Recorded, Rendered, bounds_reach, measured};
 
 /// Most fragment levels below a scene that are planned (deeper references
 /// draw nothing).
@@ -694,6 +694,17 @@ pub struct SurfaceChain {
 	pub(crate) hold:          u32,
 }
 
+/// A layer looked up in the raster cache (`Canvas::plan_layer`).
+#[derive(Clone, Copy, Debug)]
+pub struct LayerLookup {
+	/// Its content, wherever it lies.
+	pub(crate) content: u64,
+	/// The raster looked up: that content on its texel grid.
+	pub(crate) key:     u64,
+	/// Whether no such raster was there.
+	pub(crate) missed:  bool,
+}
+
 /// The plan's instance, composite, uniform and op streams, with the previous
 /// plan's for reuse.
 #[derive(Debug)]
@@ -704,12 +715,11 @@ pub struct PlanBuffers {
 	pub(crate) prim_count:        usize,
 	pub(crate) runs:              crate::plan::GlyphRuns,
 	/// The layers this plan looked up in the raster cache, by the index of
-	/// their command: their content and whether no raster of it was there
-	/// (`Canvas::plan_layer`).
-	pub(crate) layers:            HashMap<usize, (u64, bool)>,
+	/// their command (`Canvas::plan_layer`).
+	pub(crate) layers:            HashMap<usize, LayerLookup>,
 	/// The previous plan's `layers`: one that found no raster then and holds
 	/// other content now draws without a raster.
-	pub(crate) prev_layers:       HashMap<usize, (u64, bool)>,
+	pub(crate) prev_layers:       HashMap<usize, LayerLookup>,
 	pub(crate) comps:             Vec<Comp>,
 	pub(crate) data:              Vec<[f32; 4]>,
 	pub(crate) globals:           Vec<Globals>,

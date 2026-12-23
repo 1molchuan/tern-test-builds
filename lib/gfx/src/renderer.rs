@@ -533,45 +533,40 @@ impl FreeImages {
 /// sample count.
 #[derive(Clone, Debug)]
 pub struct Raster {
-	format:                Format,
-	pub(crate) samples:    u32,
-	prim:                  gpu::Pipeline,
-	prim_pathless:         gpu::Pipeline,
-	compact:               Option<Box<CompactRaster>>,
-	comp_pathless:         gpu::Pipeline,
-	comp_blit:             gpu::Pipeline,
-	comp_edge_blit:        gpu::Pipeline,
-	comp_linear_mask:      gpu::Pipeline,
-	comp_rrect:            gpu::Pipeline,
-	comp_backdrop:         gpu::Pipeline,
-	comp_backdrop_punch:   gpu::Pipeline,
-	text:                  gpu::Pipeline,
+	format:             Format,
+	pub(crate) samples: u32,
+	prim:               gpu::Pipeline,
+	prim_pathless:      gpu::Pipeline,
+	compact:            Option<Box<CompactRaster>>,
+	comp_pathless:      gpu::Pipeline,
+	/// `None` with MSAA, which draws none of them.
+	narrow:             Option<Box<NarrowRaster>>,
+	text:               gpu::Pipeline,
 	/// [`Pipe::TextLcd`]'s two passes, in order.
 	#[cfg(windows)]
-	text_lcd:              [gpu::Pipeline; 2],
-	rect:                  gpu::Pipeline,
-	fill:                  gpu::Pipeline,
-	solid:                 gpu::Pipeline,
-	image:                 gpu::Pipeline,
-	shadow:                gpu::Pipeline,
-	shadow_sharp:          gpu::Pipeline,
-	shadow_simple:         gpu::Pipeline,
-	comp_normal:           gpu::Pipeline,
-	comp_blend:            gpu::Pipeline,
-	comp_source_out:       gpu::Pipeline,
-	comp_screen:           gpu::Pipeline,
-	comp_exclusion:        gpu::Pipeline,
-	comp_xor:              gpu::Pipeline,
-	comp_knockout:         gpu::Pipeline,
-	comp_mask:             gpu::Pipeline,
-	comp_plus:             gpu::Pipeline,
-	pub(crate) filter:     gpu::Pipeline,
-	pub(crate) extract_1x: gpu::Pipeline,
+	text_lcd:           [gpu::Pipeline; 2],
+	rect:               gpu::Pipeline,
+	fill:               gpu::Pipeline,
+	solid:              gpu::Pipeline,
+	image:              gpu::Pipeline,
+	shadow:             gpu::Pipeline,
+	shadow_sharp:       gpu::Pipeline,
+	shadow_simple:      gpu::Pipeline,
+	comp_normal:        gpu::Pipeline,
+	comp_blend:         gpu::Pipeline,
+	comp_source_out:    gpu::Pipeline,
+	comp_screen:        gpu::Pipeline,
+	comp_exclusion:     gpu::Pipeline,
+	comp_xor:           gpu::Pipeline,
+	comp_knockout:      gpu::Pipeline,
+	comp_mask:          gpu::Pipeline,
+	comp_plus:          gpu::Pipeline,
+	pub(crate) filter:  gpu::Pipeline,
 	/// The primitive pipelines of the registered paint kinds, by
 	/// [`PaintKind::slot`]. Each slot is `None` only while Direct3D 11
 	/// phase-2 background warming is still compiling it (the pipeline lives
 	/// in [`Warm::paints`]).
-	paints:                Vec<Option<gpu::Pipeline>>,
+	paints:             Vec<Option<gpu::Pipeline>>,
 }
 
 /// Pipelines, layouts and fixed resources. Cloning shares the handles: every
@@ -593,6 +588,8 @@ pub struct Pipelines {
 	filter_module:            gpu::Shader,
 	/// Single-sample pipelines: every pass without MSAA.
 	pub(crate) base:          Raster,
+	/// [`Raster::filter`] of `base` narrowed to 1:1 backdrop extraction.
+	pub(crate) extract_1x:    gpu::Pipeline,
 	/// Multisampled pipelines for [`Op::Pass`]es while MSAA is on.
 	msaa:                     Option<Raster>,
 	/// Pipelines drawing a window frame's root canvas straight into a
@@ -1374,6 +1371,21 @@ impl Pipelines {
 			1,
 			build_paints,
 		);
+		let extract_1x = device.pipeline(
+			&Spec {
+				label:    "stencil extract 1x",
+				layout:   &filter_layout,
+				module:   &filter_module,
+				vs:       "vs_full",
+				fs:       "fs_extract_1x",
+				format:   TARGET_FORMAT,
+				blend:    None,
+				topology: Topology::Triangles,
+				samples:  1,
+				pathless: false,
+			}
+			.desc(),
+		);
 		#[cfg_attr(not(target_os = "ios"), expect(unused_mut, reason = "iOS adds its drawables"))]
 		let mut pipes = Self {
 			main_layout,
@@ -1381,6 +1393,7 @@ impl Pipelines {
 			filter_layout,
 			filter_module,
 			base,
+			extract_1x,
 			msaa: None,
 			drawables: Vec::new(),
 			blit: HashMap::default(),
@@ -2290,6 +2303,18 @@ impl CompactRaster {
 	}
 }
 
+/// The composites the planner narrows (`Canvas::narrow_comp`) where a pixel
+/// inside an edge is covered in full: on single-sample surfaces only.
+#[derive(Clone, Debug)]
+struct NarrowRaster {
+	blit:           gpu::Pipeline,
+	edge_blit:      gpu::Pipeline,
+	linear_mask:    gpu::Pipeline,
+	rrect:          gpu::Pipeline,
+	backdrop:       gpu::Pipeline,
+	backdrop_punch: gpu::Pipeline,
+}
+
 impl Raster {
 	/// Reuse the compiled shader objects and fixed-function state, including
 	/// any void pipelines, without translating or compiling on a frame.
@@ -2303,12 +2328,16 @@ impl Raster {
 			prim_pathless: target(&self.prim_pathless),
 			compact: None,
 			comp_pathless: target(&self.comp_pathless),
-			comp_blit: target(&self.comp_blit),
-			comp_edge_blit: target(&self.comp_edge_blit),
-			comp_linear_mask: target(&self.comp_linear_mask),
-			comp_rrect: target(&self.comp_rrect),
-			comp_backdrop: target(&self.comp_backdrop),
-			comp_backdrop_punch: target(&self.comp_backdrop_punch),
+			narrow: self.narrow.as_ref().map(|narrow| {
+				Box::new(NarrowRaster {
+					blit:           target(&narrow.blit),
+					edge_blit:      target(&narrow.edge_blit),
+					linear_mask:    target(&narrow.linear_mask),
+					rrect:          target(&narrow.rrect),
+					backdrop:       target(&narrow.backdrop),
+					backdrop_punch: target(&narrow.backdrop_punch),
+				})
+			}),
 			text: target(&self.text),
 			text_lcd: self.text_lcd.each_ref().map(target),
 			rect: target(&self.rect),
@@ -2328,7 +2357,6 @@ impl Raster {
 			comp_mask: target(&self.comp_mask),
 			comp_plus: target(&self.comp_plus),
 			filter: target(&self.filter),
-			extract_1x: target(&self.extract_1x),
 			paints: self.paints.iter().map(|p| p.as_ref().map(target)).collect(),
 		}
 	}
@@ -2595,7 +2623,6 @@ impl Raster {
 			samples,
 			pathless: false,
 		};
-		let extract_1x = Spec { label: "stencil extract 1x", fs: "fs_extract_1x", ..filter };
 		let compact = device.info().uses_compact_pipelines().then(|| {
 			Box::new(CompactRaster::new(
 				device,
@@ -2616,16 +2643,12 @@ impl Raster {
 		// Built at once where the API compiles them on the CPU: Direct3D
 		// takes seconds for these large shaders, and one after another on the
 		// main thread they held back a window's first frame by their sum.
-		let specs = [
+		const SHARED: usize = 21;
+		const NARROW: usize = 6;
+		let shared: [Spec<'_>; SHARED] = [
 			prim,
 			prim_pathless,
 			comp_pathless,
-			comp_blit,
-			comp_edge_blit,
-			comp_linear_mask,
-			comp_rrect,
-			comp_backdrop,
-			comp_backdrop_punch,
 			text,
 			rect,
 			fill,
@@ -2644,18 +2667,38 @@ impl Raster {
 			comp_mask,
 			comp_plus,
 			filter,
-			extract_1x,
 		];
+		let (built, narrow) = if samples == 1 {
+			let narrow: [Spec<'_>; NARROW] = [
+				comp_blit,
+				comp_edge_blit,
+				comp_linear_mask,
+				comp_rrect,
+				comp_backdrop,
+				comp_backdrop_punch,
+			];
+			let specs: [&Spec<'_>; SHARED + NARROW] = std::array::from_fn(|i| {
+				if i < SHARED {
+					&shared[i]
+				} else {
+					&narrow[i - SHARED]
+				}
+			});
+			let mut built = device.pipelines(specs.map(Spec::desc)).into_iter();
+			let mut next = |_| built.next().expect("one pipeline per spec");
+			let shared: [_; SHARED] = std::array::from_fn(&mut next);
+			let [blit, edge_blit, linear_mask, rrect, backdrop, backdrop_punch] =
+				std::array::from_fn(&mut next);
+			let narrow =
+				NarrowRaster { blit, edge_blit, linear_mask, rrect, backdrop, backdrop_punch };
+			(shared, Some(Box::new(narrow)))
+		} else {
+			(device.pipelines(shared.each_ref().map(Spec::desc)), None)
+		};
 		let [
 			prim,
 			prim_pathless,
 			comp_pathless,
-			comp_blit,
-			comp_edge_blit,
-			comp_linear_mask,
-			comp_rrect,
-			comp_backdrop,
-			comp_backdrop_punch,
 			text,
 			rect,
 			fill,
@@ -2674,8 +2717,7 @@ impl Raster {
 			comp_mask,
 			comp_plus,
 			filter,
-			extract_1x,
-		] = device.pipelines(specs.each_ref().map(Spec::desc));
+		] = built;
 		let mut raster = Self {
 			format,
 			samples,
@@ -2683,12 +2725,7 @@ impl Raster {
 			prim,
 			prim_pathless,
 			comp_pathless,
-			comp_blit,
-			comp_edge_blit,
-			comp_linear_mask,
-			comp_rrect,
-			comp_backdrop,
-			comp_backdrop_punch,
+			narrow,
 			text,
 			#[cfg(windows)]
 			text_lcd: device.pipelines(text_lcd.each_ref().map(Spec::desc)),
@@ -2709,7 +2746,6 @@ impl Raster {
 			comp_mask,
 			comp_plus,
 			filter,
-			extract_1x,
 			paints: Vec::new(),
 		};
 		if build_paints {
@@ -2805,6 +2841,13 @@ impl Raster {
 		(self.pipeline(p), rest)
 	}
 
+	fn narrow(&self) -> &NarrowRaster {
+		self
+			.narrow
+			.as_ref()
+			.expect("only single-sample surfaces plan narrow composites")
+	}
+
 	/// First (usually only) pipeline of a draw with `p`.
 	pub(crate) fn pipeline(&self, p: Pipe) -> &gpu::Pipeline {
 		match p {
@@ -2819,12 +2862,12 @@ impl Raster {
 				.expect("registered compact paint"),
 			Pipe::CompactComp(mode) => self.compact.as_ref().unwrap().composite(mode),
 			Pipe::CompPathless => &self.comp_pathless,
-			Pipe::CompBlit => &self.comp_blit,
-			Pipe::CompEdgeBlit => &self.comp_edge_blit,
-			Pipe::CompLinearMask => &self.comp_linear_mask,
-			Pipe::CompRRect => &self.comp_rrect,
-			Pipe::CompBackdrop => &self.comp_backdrop,
-			Pipe::CompBackdropPunch => &self.comp_backdrop_punch,
+			Pipe::CompBlit => &self.narrow().blit,
+			Pipe::CompEdgeBlit => &self.narrow().edge_blit,
+			Pipe::CompLinearMask => &self.narrow().linear_mask,
+			Pipe::CompRRect => &self.narrow().rrect,
+			Pipe::CompBackdrop => &self.narrow().backdrop,
+			Pipe::CompBackdropPunch => &self.narrow().backdrop_punch,
 			Pipe::Text => &self.text,
 			#[cfg(windows)]
 			Pipe::TextLcd => &self.text_lcd[0],

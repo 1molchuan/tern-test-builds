@@ -425,9 +425,10 @@ impl Canvas {
 	}
 
 	/// Whether [`Pipe::CompBackdrop`] and its punch draw the backdrop
-	/// composite `comp`, its square clips then trimmed into its quad.
+	/// composite `comp`, its square clips then trimmed into its quad. Not
+	/// under MSAA, where the general path reads the backdrop at each sample.
 	fn narrow_backdrop(&self, surf: &Surf, comp: &mut Comp) -> bool {
-		if comp.params[3] != 0.0 || !self.lone_rrect(comp) {
+		if !self.whole_pixels(surf) || comp.params[3] != 0.0 || !self.lone_rrect(comp) {
 			return false;
 		}
 		let Some((sx, sy, tx, ty)) = upright(&comp.m) else {
@@ -436,9 +437,6 @@ impl Canvas {
 		let clip = comp.params[2].to_bits();
 		if clip == NONE {
 			return true;
-		}
-		if !self.whole_pixels(surf) {
-			return false;
 		}
 		let Some((NONE, trimmed)) = project_bounds(&comp.m, &comp.quad)
 			.and_then(|bounds| self.trim_to_clips(surf, clip, bounds))

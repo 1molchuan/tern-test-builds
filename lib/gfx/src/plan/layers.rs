@@ -209,9 +209,10 @@ impl Canvas {
 				.bufs
 				.prev_layers
 				.get(&at)
-				.is_some_and(|&(was, missed)| missed && was != content);
-		// Glass over content that moves gets a new face every plan: only one
-		// planned alike the time before is worth keeping.
+				.is_some_and(|was| was.missed && was.content != content);
+		// Glass over content that moves gets a new face every plan, under a
+		// clip that moves another window onto it: only a raster the plan
+		// before looked up too is worth keeping.
 		let settled = seed.as_ref().is_none_or(|s| {
 			s.complete
 				&& unfiltered
@@ -220,9 +221,12 @@ impl Canvas {
 					.bufs
 					.prev_layers
 					.get(&at)
-					.is_some_and(|&(was, _)| was == content)
+					.is_some_and(|was| was.key == key)
 		});
-		self.bufs.layers.insert(at, (content, !hit));
+		self
+			.bufs
+			.layers
+			.insert(at, LayerLookup { content, key, missed: !hit });
 		if restless
 			&& foldable_filters
 			&& let Some(shift) = self.folded(cx, sh, parent, layer, &m, fold, at, usize::MAX)

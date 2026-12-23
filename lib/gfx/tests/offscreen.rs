@@ -469,6 +469,10 @@ test_gpu::batch!(shared_device_pixel_regressions:
 	backdrop_glass_then_blur_keeps_punch_over_opaque_parent,
 	backdrop_glass_magnified_scale_keeps_outer_coverage,
 	seeded_glass_warm_cache_after_ancestor_clip_change_matches_fresh,
+	magnified_backdrops_remove_what_lies_under_their_whole_edge,
+	glass_seeding_a_coarse_raster_fills_its_outer_texels,
+	a_vastly_minified_backdrop_keeps_its_antialiased_edge,
+	msaa_backdrops_read_alike_clipped_and_unclipped,
 );
 
 const RED: Rgba = Rgba::new(1.0, 0.0, 0.0, 1.0);
@@ -3151,15 +3155,14 @@ fn backdrop_glass_magnified_scale_keeps_outer_coverage() {
 
 #[cfg_attr(not(target_os = "macos"), test)]
 fn seeded_glass_warm_cache_after_ancestor_clip_change_matches_fresh() {
-	let make = |clip_w: f32| {
+	let make = |clip_w: f32, elsewhere: Rgba| {
 		let mut scene = Scene::new(Rgba8::TRANSPARENT);
 		scene.fill(Rect::new(0.0, 0.0, 128.0, 64.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
+		scene.fill(Rect::new(110.0, 0.0, 10.0, 64.0), Radii::ZERO, &Paint::Solid(elsewhere));
 		// Bright stripe just past clip_w=48 that a wider cached seeded raster
 		// could leak.
 		scene.fill(Rect::new(50.0, 0.0, 20.0, 64.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
-		let mut outer = Layer::new(Rect::new(0.0, 0.0, 128.0, 64.0));
-		outer.clip = Some((Rect::new(0.0, 0.0, clip_w, 64.0), Radii::ZERO));
-		scene.push_layer(outer);
+		scene.push_clip(Rect::new(0.0, 0.0, clip_w, 64.0), Radii::ZERO);
 		let mut glass = Layer::new(Rect::new(0.0, 0.0, 80.0, 64.0));
 		glass.backdrop = vec![Filter::Glass(Glass::new(0.5, true))];
 		glass.backdrop_shape = Some((Rect::new(0.0, 0.0, 80.0, 64.0), Radii::ZERO));
@@ -3169,16 +3172,127 @@ fn seeded_glass_warm_cache_after_ancestor_clip_change_matches_fresh() {
 		scene.push_layer(ink);
 		scene.fill(Rect::new(36.0, 16.0, 12.0, 32.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 		scene.pop_layer();
+		// Blurs the glass's raster, up to its edges.
+		let within = Rect::new(20.0, 16.0, 40.0, 32.0);
+		let mut blur = Layer::new(within);
+		blur.backdrop = vec![Filter::Blur(4.0)];
+		blur.backdrop_shape = Some((within, Radii::ZERO));
+		scene.push_layer(blur);
 		scene.pop_layer();
 		scene.pop_layer();
+		scene.pop_clip();
 		scene
 	};
 	let gpu = test_gpu::device().expect("GPU device");
+	let draw = |renderer: &mut Renderer, clip_w, elsewhere| {
+		let scene = make(clip_w, elsewhere);
+		renderer.render_to_image(&gpu, &scene, &mut Blocks, 128, 64, 1.0, Rgba::BLACK)
+	};
 	let mut warm = Renderer::new(&gpu);
-	let _ = warm.render_to_image(&gpu, &make(80.0), &mut Blocks, 128, 64, 1.0, Rgba::BLACK);
-	let after_warm = warm.render_to_image(&gpu, &make(48.0), &mut Blocks, 128, 64, 1.0, Rgba::BLACK);
-	let mut fresh = Renderer::new(&gpu);
-	let after_fresh =
-		fresh.render_to_image(&gpu, &make(48.0), &mut Blocks, 128, 64, 1.0, Rgba::BLACK);
+	// The second plan finds the glass as the first did, and keeps its raster.
+	draw(&mut warm, 80.0, RED);
+	draw(&mut warm, 80.0, Rgba::WHITE);
+	let after_warm = draw(&mut warm, 48.0, Rgba::WHITE);
+	let after_fresh = draw(&mut Renderer::new(&gpu), 48.0, Rgba::WHITE);
 	assert_eq!(after_warm, after_fresh);
+}
+
+/// Glass reading a margin narrower than its magnified edge ramp leaves the
+/// ramp's outer pixels transparent: the content under them is still removed.
+#[cfg_attr(not(target_os = "macos"), test)]
+fn magnified_backdrops_remove_what_lies_under_their_whole_edge() {
+	let gpu = test_gpu::device().expect("GPU device");
+	let faint = Glass { amount: 0.002, ..Glass::new(0.8, true) };
+	for filter in [Filter::Glass(faint), Filter::Brightness(0.5)] {
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		scene.fill(Rect::new(0.0, 0.0, 80.0, 32.0), Radii::ZERO, &Paint::Solid(RED));
+		let shape = Rect::new(0.0, 0.0, 2.0, 32.0);
+		let mut layer = Layer::new(shape);
+		layer.transform = Mat4::from_translation(Vec3::new(10.0, 0.0, 0.0))
+			* Mat4::from_scale(Vec3::new(16.0, 1.0, 1.0));
+		layer.backdrop = vec![filter.clone()];
+		layer.backdrop_shape = Some((shape, Radii::ZERO));
+		scene.push_layer(layer);
+		scene.pop_layer();
+		let pixels = Renderer::new(&gpu)
+			.render_to_premul_rgba(&gpu, &scene, &mut Blocks, [80, 32], 1.0, RED)
+			.unwrap();
+		// The right edge is at x = 42; at 47.5 the shape still covers 16%.
+		let px = pixels[16 * 80 + 47].0;
+		assert!(px[3] < 230, "{filter:?} kept the unfiltered backdrop at its edge: {px:?}");
+	}
+}
+
+/// Glass seeding a raster coarser than its parent is read as far past its
+/// shape as that raster's texels reach.
+#[cfg_attr(not(target_os = "macos"), test)]
+fn glass_seeding_a_coarse_raster_fills_its_outer_texels() {
+	let mut scene = Scene::new(Rgba8::TRANSPARENT);
+	let bounds = Rect::new(0.0, 0.0, 128.0, 64.0);
+	scene.fill(bounds, Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+	let mut glass = Layer::new(bounds);
+	glass.raster_scale = Some(1.0 / 16.0);
+	glass.raster_hold = true;
+	glass.backdrop = vec![Filter::Glass(Glass::new(0.8, true))];
+	glass.backdrop_shape = Some((Rect::new(14.0, 0.0, 100.0, 64.0), Radii::ZERO));
+	scene.push_layer(glass);
+	let mut ink = Layer::new(bounds);
+	ink.vibrancy = Some(Vibrancy { level: VibrancyLevel::Primary, dark: true });
+	scene.push_layer(ink);
+	scene.fill(Rect::new(60.0, 16.0, 12.0, 32.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+	scene.pop_layer();
+	scene.pop_layer();
+	let img = render(&scene, 128, 64, Rgba::WHITE);
+	// The raster's first texel, centered at x = 8, is covered by an eighth.
+	let px = img.pixels[32 * 128 + 8].0;
+	assert!(px[0] < 250, "the raster's outer texel holds no glass: {px:?}");
+}
+
+/// Minified far below a pixel, an edge still covers the pixels it crosses in
+/// part.
+#[cfg_attr(not(target_os = "macos"), test)]
+fn a_vastly_minified_backdrop_keeps_its_antialiased_edge() {
+	let mut scene = Scene::new(Rgba8::TRANSPARENT);
+	scene.fill(Rect::new(0.0, 0.0, 64.0, 64.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+	let shape = Rect::new(10.25e7, 0.0, 40.0e7, 64.0e7);
+	let mut layer = Layer::new(shape);
+	layer.transform = Mat4::from_scale(Vec3::new(1e-7, 1e-7, 1.0));
+	layer.backdrop = vec![Filter::Brightness(0.0)];
+	layer.backdrop_shape = Some((shape, Radii::ZERO));
+	scene.push_layer(layer);
+	scene.pop_layer();
+	let px = render(&scene, 64, 64, Rgba::WHITE).pixels[32 * 64 + 10].0;
+	assert!((60..=68).contains(&px[0]), "three quarters covered: {px:?}");
+}
+
+/// With MSAA a backdrop is read per sample whether or not a clip cuts it.
+#[cfg_attr(not(target_os = "macos"), test)]
+fn msaa_backdrops_read_alike_clipped_and_unclipped() {
+	let gpu = test_gpu::device().expect("GPU device");
+	let draw = |clipped: bool| {
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		scene.fill(Rect::new(0.0, 0.0, 32.0, 64.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
+		scene.fill(Rect::new(32.0, 0.0, 32.0, 64.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+		if clipped {
+			scene.push_clip(Rect::new(0.0, 0.0, 64.0, 40.0), Radii::ZERO);
+		}
+		let shape = Rect::new(8.0, 8.0, 48.0, 48.0);
+		let mut layer = Layer::new(shape);
+		layer.backdrop = vec![Filter::Brightness(0.5)];
+		layer.backdrop_shape = Some((shape, Radii::ZERO));
+		scene.push_layer(layer);
+		scene.pop_layer();
+		if clipped {
+			scene.pop_clip();
+		}
+		renderer_with(&gpu, true, 4)
+			.render_to_image(&gpu, &scene, &mut Blocks, 64, 64, 1.0, Rgba::WHITE)
+			.pixels
+	};
+	let (whole, clipped) = (draw(false), draw(true));
+	for x in 12..52 {
+		let at = 24 * 64 + x;
+		let (a, b) = (whole[at].0[0], clipped[at].0[0]);
+		assert!(a.abs_diff(b) <= 1, "column {x}: {a} against {b} clipped");
+	}
 }
