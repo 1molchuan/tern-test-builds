@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- System notifications could stay on screen after a program stopped waiting for you or you had seen its pane
+
 ## 1.0.3
 
 ### Added
