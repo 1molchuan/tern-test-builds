@@ -6,7 +6,7 @@
 //! only grows, and when it reaches kitty's ceiling the whole pool is compacted
 //! and every surviving cell is renumbered.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use super::Screen;
 use crate::cell::Line;
@@ -21,18 +21,26 @@ const MAX_KEY_LEN: usize = 2046;
 /// The pool never holds more ids than fit in a `u16`.
 const MAX_HYPERLINKS: usize = u16::MAX as usize;
 
-/// How many ids may be added before a compaction is forced.
-const ADDS_BEFORE_GC: u32 = 8192;
+/// Minimum growth between automatic compactions (kitty collects every 8192
+/// additions when the screen has no large linked scrollback).
+const ADDS_BEFORE_GC: usize = 8192;
 
 /// One pooled hyperlink: the deduplication key (`<id>:<url>`, truncated) and
 /// the URL cells report.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
-	/// `<id>:<url>`, both truncated to the limits above; the lookup key.
-	key: Vec<u8>,
+	/// `<id>:<url>`, both truncated to the limits above; shared with the
+	/// lookup map so compactions neither clone nor reallocate keys.
+	key: Arc<[u8]>,
 	/// The URL part of `key`, decoded as UTF-8 (lossily, as the key is
 	/// truncated by bytes).
 	url: String,
+}
+
+impl Default for Entry {
+	fn default() -> Self {
+		Self { key: Arc::from(&[][..]), url: String::new() }
+	}
 }
 
 /// The hyperlinks printed on a screen, indexed by id.
@@ -42,37 +50,37 @@ struct Entry {
 #[derive(Clone, Debug)]
 pub(crate) struct HyperlinkPool {
 	/// Entries by id; index 0 is the "no hyperlink" placeholder.
-	entries:       Vec<Entry>,
+	entries: Vec<Entry>,
 	/// Truncated key → id.
-	map:           HashMap<Vec<u8>, u32>,
-	/// Ids added since the last compaction.
-	adds_since_gc: u32,
+	map:     HashMap<Arc<[u8]>, u32>,
+	/// Entry count (`entries.len()`) at which automatic compaction triggers.
+	next_gc: usize,
 }
 
 impl HyperlinkPool {
 	/// An empty pool (`id 0` is already taken).
 	pub(super) fn new() -> Self {
-		Self {
-			entries:       vec![Entry::default()],
-			map:           HashMap::new(),
-			adds_since_gc: 0,
-		}
+		Self { entries: vec![Entry::default()], map: HashMap::new(), next_gc: ADDS_BEFORE_GC + 1 }
 	}
 
 	/// Every pooled key, in id order from id 1 (snapshots).
 	pub(super) fn keys(&self) -> impl Iterator<Item = &[u8]> {
-		self.entries.iter().skip(1).map(|e| e.key.as_slice())
+		self.entries.iter().skip(1).map(|e| &*e.key)
 	}
 
 	/// A pool holding `keys` as ids 1, 2, … (from [`HyperlinkPool::keys`]).
 	pub(super) fn from_keys(keys: Vec<Vec<u8>>) -> Self {
 		let mut pool = Self::new();
+		pool.entries.reserve(keys.len());
+		pool.map.reserve(keys.len());
 		for key in keys {
 			let id = u32::try_from(pool.entries.len()).unwrap_or(u32::MAX);
 			let url = String::from_utf8_lossy(url_part(&key)).into_owned();
-			pool.map.insert(key.clone(), id);
+			let key: Arc<[u8]> = Arc::from(key);
+			pool.map.insert(Arc::clone(&key), id);
 			pool.entries.push(Entry { key, url });
 		}
+		pool.next_gc = (pool.entries.len() + ADDS_BEFORE_GC).min(MAX_HYPERLINKS - 1);
 		pool
 	}
 
@@ -86,57 +94,68 @@ impl HyperlinkPool {
 		self.entries.get(id as usize).map(|e| e.url.as_str())
 	}
 
-	/// The URL of `id`, or the empty string when it is gone.
-	fn raw_url(&self, id: u32) -> &str {
-		self
-			.entries
-			.get(id as usize)
-			.map_or_default(|e| e.url.as_str())
-	}
-
 	/// The id for (`id`, `url`), adding it to the pool if new. `None` when
 	/// the pool is full even after discarding scrollback hyperlinks.
 	fn id_for(&mut self, id: &[u8], url: &[u8]) -> Option<u32> {
-		let key = pool_key(id, url);
-		if let Some(&found) = self.map.get(&key) {
+		let mut buf = [0u8; MAX_KEY_LEN];
+		let key = write_pool_key(id, url, &mut buf);
+		if let Some(&found) = self.map.get(key) {
 			return Some(found);
 		}
 		if self.entries.len() >= MAX_HYPERLINKS {
 			return None;
 		}
 		let new_id = self.entries.len() as u32;
-		let decoded = String::from_utf8_lossy(url_part(&key)).into_owned();
-		self.entries.push(Entry { key: key.clone(), url: decoded });
-		self.map.insert(key, new_id);
-		self.adds_since_gc += 1;
+		let decoded = String::from_utf8_lossy(url_part(key)).into_owned();
+		let shared: Arc<[u8]> = Arc::from(key);
+		self
+			.entries
+			.push(Entry { key: Arc::clone(&shared), url: decoded });
+		self.map.insert(shared, new_id);
 		Some(new_id)
 	}
 
-	/// Whether the pool is close to full, or enough hyperlinks were added
-	/// that a compaction is worth doing (kitty collects every 8192
-	/// additions).
+	/// Whether the pool is close to full, or has grown past the adaptive
+	/// compaction threshold.
 	const fn needs_collection(&self) -> bool {
-		self.entries.len() >= MAX_HYPERLINKS - 1 || self.adds_since_gc > ADDS_BEFORE_GC
+		self.entries.len() >= MAX_HYPERLINKS - 1 || self.entries.len() >= self.next_gc
 	}
 
-	/// Replaces the pool with the compacted one built by the caller.
-	fn replace(&mut self, entries: Vec<Entry>, map: HashMap<Vec<u8>, u32>) {
+	/// Defers soft automatic collection until the pool nears capacity (used
+	/// when cold scrollback pages carry links and unpacking them prematurely
+	/// would scan hundreds of pages for little or no reclamation).
+	const fn defer_to_ceiling(&mut self) {
+		self.next_gc = MAX_HYPERLINKS - 1;
+	}
+
+	/// Replaces the pool with the compacted one built by the caller and sets
+	/// the next compaction threshold.
+	fn replace(&mut self, entries: Vec<Entry>, map: HashMap<Arc<[u8]>, u32>, has_cold_links: bool) {
+		let surviving = entries.len();
 		self.entries = entries;
 		self.map = map;
-		self.adds_since_gc = 0;
+		self.next_gc = if has_cold_links {
+			surviving
+				.saturating_mul(2)
+				.max(surviving + ADDS_BEFORE_GC)
+				.min(MAX_HYPERLINKS - 1)
+		} else {
+			(surviving + ADDS_BEFORE_GC).min(MAX_HYPERLINKS - 1)
+		};
 	}
 }
 
-/// The pool key: the identifier truncated to [`MAX_ID_LEN`] bytes, a
-/// colon, the URL, the whole thing truncated to [`MAX_KEY_LEN`] bytes.
-fn pool_key(id: &[u8], url: &[u8]) -> Vec<u8> {
+/// Formats the pool key into `out`: the identifier truncated to
+/// [`MAX_ID_LEN`] bytes, a colon, the URL, truncated to [`MAX_KEY_LEN`] bytes.
+fn write_pool_key<'a>(id: &[u8], url: &[u8], out: &'a mut [u8; MAX_KEY_LEN]) -> &'a [u8] {
 	let id = &id[..id.len().min(MAX_ID_LEN)];
-	let mut key = Vec::with_capacity(id.len() + 1 + url.len());
-	key.extend_from_slice(id);
-	key.push(b':');
-	key.extend_from_slice(url);
-	key.truncate(MAX_KEY_LEN);
-	key
+	let id_len = id.len();
+	out[..id_len].copy_from_slice(id);
+	out[id_len] = b':';
+	let rest = MAX_KEY_LEN - id_len - 1;
+	let url_len = url.len().min(rest);
+	out[id_len + 1..id_len + 1 + url_len].copy_from_slice(&url[..url_len]);
+	&out[..id_len + 1 + url_len]
 }
 
 /// The URL part of a pool key (everything after the first colon).
@@ -172,7 +191,18 @@ impl Screen {
 		}
 		let id = id.unwrap_or_default();
 		if self.vt.links.needs_collection() {
-			self.compact_hyperlinks(true, true);
+			let at_ceiling = self.vt.links.entries.len() >= MAX_HYPERLINKS - 1;
+			if at_ceiling || !self.scroll.history.has_linked_cold_pages() {
+				self.compact_hyperlinks(true, true);
+				// If the 16-bit id space is still almost completely full after
+				// preserving scrollback, drop scrollback links now rather than
+				// rescanning the entire scrollback every few new links.
+				if at_ceiling && self.vt.links.entries.len() > MAX_HYPERLINKS - ADDS_BEFORE_GC / 2 {
+					self.compact_hyperlinks(false, true);
+				}
+			} else {
+				self.vt.links.defer_to_ceiling();
+			}
 		}
 		self.vt.active_link = if let Some(new_id) = self.vt.links.id_for(id, url) {
 			new_id
@@ -198,73 +228,102 @@ impl Screen {
 	/// to set it, and a compaction cannot know it yet).
 	fn compact_hyperlinks(&mut self, preserve_history: bool, clear_active: bool) {
 		if self.vt.links.is_empty() {
-			self.vt.links.adds_since_gc = 0;
+			self.vt.links.next_gc = ADDS_BEFORE_GC + 1;
 			return;
 		}
 		if clear_active {
 			self.vt.active_link = 0;
 		}
-		let mut map: HashMap<u32, u32> = HashMap::new();
+		let mut old_entries = std::mem::take(&mut self.vt.links.entries);
+		let mut remap = vec![u32::MAX; old_entries.len()];
 		let mut entries = vec![Entry::default()];
-		let mut keys: HashMap<Vec<u8>, u32> = HashMap::new();
 		// A hyperlink set but not yet printed is not referenced by any cell,
 		// so it would be dropped and `active_link` left dangling; keep it.
 		if self.vt.active_link != 0 {
-			let old = self.vt.active_link;
-			let key = self
-				.vt
-				.links
-				.entries
-				.get(old as usize)
-				.map(|entry| entry.key.clone());
-			match key {
-				Some(key) => {
-					let url = self.vt.links.raw_url(old).to_owned();
-					let new = entries.len() as u32;
-					keys.insert(key.clone(), new);
-					entries.push(Entry { key, url });
-					map.insert(old, new);
-					self.vt.active_link = new;
-				},
-				None => self.vt.active_link = 0,
+			let old = self.vt.active_link as usize;
+			if let Some(slot) = old_entries.get_mut(old) {
+				let entry = std::mem::take(slot);
+				let new = entries.len() as u32;
+				entries.push(entry);
+				remap[old] = new;
+				self.vt.active_link = new;
+			} else {
+				self.vt.active_link = 0;
 			}
 		}
 		if preserve_history {
-			let links = &self.vt.links;
 			self
 				.scroll
 				.history
-				.for_each_mut(|line| remap_line(line, links, &mut map, &mut entries, &mut keys));
+				.remap_links(|old| map_link_id(old, &mut old_entries, &mut remap, &mut entries));
 			// Folded and over-budget lines come back into the scrollback.
 			self
 				.shell
 				.elided
-				.for_each_mut(&mut |line| remap_line(line, links, &mut map, &mut entries, &mut keys));
+				.for_each_mut(&mut |line| remap_line(line, &mut old_entries, &mut remap, &mut entries));
 		} else {
 			// Not preserving them would otherwise leave the scrollback's ids
 			// pointing at unrelated hyperlinks of the new pool; kitty leaves
 			// them dangling, we clear them.
 			let mut clear = |line: &mut Line| {
+				if !line.has_links() {
+					return false;
+				}
 				let mut had = false;
 				for cell in line.cells_mut() {
-					had |= cell.link() != 0;
-					cell.set_link(0);
+					if cell.link() != 0 {
+						had = true;
+						cell.set_link(0);
+					}
 				}
+				line.set_has_links(false);
 				had
 			};
-			self.scroll.history.for_each_mut(&mut clear);
+			self.scroll.history.remap_links(|_| 0);
 			self.shell.elided.for_each_mut(&mut clear);
 		}
 		if let Some(main) = &mut self.scroll.main_stash {
 			for line in main.iter_mut() {
-				remap_line(line, &self.vt.links, &mut map, &mut entries, &mut keys);
+				remap_line(line, &mut old_entries, &mut remap, &mut entries);
 			}
 		}
 		for line in &mut self.grid {
-			remap_line(line, &self.vt.links, &mut map, &mut entries, &mut keys);
+			remap_line(line, &mut old_entries, &mut remap, &mut entries);
 		}
-		self.vt.links.replace(entries, keys);
+		let mut keys: HashMap<Arc<[u8]>, u32> = HashMap::with_capacity(entries.len());
+		for (id, entry) in entries.iter().enumerate().skip(1) {
+			keys.insert(Arc::clone(&entry.key), id as u32);
+		}
+		let has_cold_links = preserve_history && self.scroll.history.has_linked_cold_pages();
+		self.vt.links.replace(entries, keys, has_cold_links);
 	}
+}
+
+/// Maps one non-zero hyperlink id `old` into the compacted pool, assigning a
+/// fresh sequential id on first sight.
+#[inline]
+fn map_link_id(
+	old: u32,
+	old_entries: &mut [Entry],
+	remap: &mut [u32],
+	entries: &mut Vec<Entry>,
+) -> u32 {
+	let idx = old as usize;
+	let Some(&mapped) = remap.get(idx) else {
+		return 0;
+	};
+	if mapped != u32::MAX {
+		return mapped;
+	}
+	if entries.len() >= MAX_HYPERLINKS {
+		remap[idx] = 0;
+		return 0;
+	}
+	let entry = std::mem::take(&mut old_entries[idx]);
+	let next = entries.len() as u32;
+	entries.push(entry);
+	remap[idx] = next;
+	next
 }
 
 /// Renumbers the hyperlink of every cell of `line`, adding the old ids it
@@ -272,39 +331,26 @@ impl Screen {
 /// when an id changed.
 fn remap_line(
 	line: &mut Line,
-	pool: &HyperlinkPool,
-	map: &mut HashMap<u32, u32>,
+	old_entries: &mut [Entry],
+	remap: &mut [u32],
 	entries: &mut Vec<Entry>,
-	keys: &mut HashMap<Vec<u8>, u32>,
 ) -> bool {
+	if !line.has_links() {
+		return false;
+	}
 	let mut changed = false;
+	let mut any_link = false;
 	for cell in line.cells_mut() {
 		let old = cell.link();
 		if old == 0 {
 			continue;
 		}
-		if let Some(&new) = map.get(&old) {
-			changed |= new != old;
-			cell.set_link(new);
-			continue;
-		}
-		changed = true;
-		if entries.len() >= MAX_HYPERLINKS {
-			cell.set_link(0);
-			map.insert(old, 0);
-			continue;
-		}
-		let key = pool
-			.entries
-			.get(old as usize)
-			.map_or_default(|e| e.key.clone());
-		let url = pool.raw_url(old).to_owned();
-		let new = entries.len() as u32;
-		keys.insert(key.clone(), new);
-		entries.push(Entry { key, url });
-		map.insert(old, new);
+		let new = map_link_id(old, old_entries, remap, entries);
+		changed |= new != old;
+		any_link |= new != 0;
 		cell.set_link(new);
 	}
+	line.set_has_links(any_link);
 	changed
 }
 
@@ -455,5 +501,50 @@ mod tests {
 		assert_eq!(screen.active_hyperlink(), 1);
 		assert_eq!(screen.hyperlink(1), Some("kept"));
 		assert_eq!(ids(&screen, 2), [1, 0, 0, 0, 0]);
+	}
+
+	#[test]
+	fn garbage_collection_remaps_cold_scrollback_pages_preserving_urls() {
+		let config = Config { scrollback_lines: 600, ..Config::default() };
+		let mut screen = Screen::with_config(20, 4, config);
+		// Push a dead link that scrolls out past `scrollback_lines`, then
+		// several cold pages with links and link-free pages in between.
+		set_link(&mut screen, "evicted", None);
+		screen.feed(b"evict\r\n");
+		set_link(&mut screen, "", None);
+		for i in 0..700 {
+			if i == 150 {
+				set_link(&mut screen, "https://cold-one.example", None);
+				screen.feed(b"one\r\n");
+				set_link(&mut screen, "", None);
+			} else if i == 450 {
+				set_link(&mut screen, "https://cold-two.example", None);
+				screen.feed("漢\r\n".as_bytes());
+				set_link(&mut screen, "", None);
+			} else {
+				screen.feed(b"plain\r\n");
+			}
+		}
+		set_link(&mut screen, "https://live.example", None);
+		screen.feed(b"live");
+		set_link(&mut screen, "", None);
+		screen.garbage_collect_hyperlinks();
+		// Evicted link is dropped; surviving cold and grid links are renumbered
+		// 1..=3 in oldest-first visit order.
+		assert_eq!(screen.hyperlink(1), Some("https://cold-one.example"));
+		assert_eq!(screen.hyperlink(2), Some("https://cold-two.example"));
+		assert_eq!(screen.hyperlink(3), Some("https://live.example"));
+		assert_eq!(screen.hyperlink(4), None);
+		let grid_link = screen.grid[3].cells()[0].link();
+		assert_eq!(grid_link, 3);
+		let mut cold_links = Vec::new();
+		screen.scroll.history.visit(|line| {
+			for cell in line.cells() {
+				if cell.link() != 0 && cold_links.last() != Some(&cell.link()) {
+					cold_links.push(cell.link());
+				}
+			}
+		});
+		assert_eq!(cold_links, vec![1, 2]);
 	}
 }

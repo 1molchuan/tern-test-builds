@@ -28,7 +28,7 @@ use stencil_color::Rgb8;
 use crate::{
 	cell::{
 		Attrs, Cell, Color, Line, Multicell, OutputTab, Pen, Prompt, Style, Underline, Width,
-		ascii_segment, push_utf8, segment_len, utf8_len,
+		is_wide_pair, push_plain_segment, push_wide_segment, segment_len,
 	},
 	pb::term as pb,
 	prompt_bar::{BarState, PromptBar, RowBar},
@@ -55,6 +55,10 @@ const SEG_PEN: u8 = 1 << 1;
 const SEG_LINK: u8 = 1 << 2;
 /// Segment flag: a mark group follows.
 const SEG_MARK: u8 = 1 << 3;
+/// Live-only segment flag: a run of default blank cells (`Cell::BLANK`).
+const SEG_BLANK: u8 = 1 << 4;
+/// Live-only segment flag: a run of plain `(Wide, Spacer)` pairs as UTF-8.
+const SEG_WIDE_UTF8: u8 = 1 << 5;
 /// Line flag: the line anchors a surface, whose handle follows.
 const LINE_SURFACE: u8 = 1 << 3;
 /// Line flag: a prompt bar is drawn above the line, whose JSON follows.
@@ -103,31 +107,66 @@ impl Writer {
 		self.bytes(v.as_bytes());
 	}
 
-	/// A color: a kind byte and its value.
-	fn color(&mut self, c: Color) {
-		match c {
-			Color::Default => self.u8(0),
-			Color::Indexed(i) => {
-				self.u8(1);
-				self.u8(i);
-			},
-			Color::Rgb(Rgb8([r, g, b])) => {
-				self.0.extend_from_slice(&[2, r, g, b]);
-			},
+	/// Encodes a packed [`Style`] as a pen in one contiguous slice write.
+	fn pen_style(&mut self, style: Style) {
+		let pen = style.pen();
+		let mut buf = [0u8; 14];
+		buf[0] = pen.attrs.bits();
+		buf[1] = pen.underline.code();
+		let mut n = 2;
+		for c in [pen.fg, pen.bg, pen.underline_color] {
+			match c {
+				Color::Default => {
+					buf[n] = 0;
+					n += 1;
+				},
+				Color::Indexed(i) => {
+					buf[n] = 1;
+					buf[n + 1] = i;
+					n += 2;
+				},
+				Color::Rgb(Rgb8([r, g, b])) => {
+					buf[n] = 2;
+					buf[n + 1] = r;
+					buf[n + 2] = g;
+					buf[n + 3] = b;
+					n += 4;
+				},
+			}
 		}
+		self.0.extend_from_slice(&buf[..n]);
 	}
 
-	/// A pen.
-	fn pen(&mut self, pen: &Pen) {
-		self.u8(pen.attrs.bits());
-		self.u8(pen.underline.code());
-		self.color(pen.fg);
-		self.color(pen.bg);
-		self.color(pen.underline_color);
+	/// Patches the two-byte placeholder varint header at `header` for a segment
+	/// of `seg_cells` cells and `utf8_bytes` UTF-8 bytes.
+	#[inline(always)]
+	fn patch_pair_header(&mut self, header: usize, seg_cells: usize, utf8_bytes: usize) {
+		if seg_cells < 128 && utf8_bytes < 128 {
+			self.0[header] = seg_cells as u8;
+			self.0[header + 1] = utf8_bytes as u8;
+			return;
+		}
+		self.patch_pair_header_slow(header, seg_cells, utf8_bytes);
 	}
 
-	/// A line (see the module docs).
-	fn line(&mut self, line: &Line) {
+	/// Cold fallback for [`Self::patch_pair_header`] when either varint needs
+	/// more than one byte.
+	#[cold]
+	fn patch_pair_header_slow(&mut self, header: usize, seg_cells: usize, utf8_bytes: usize) {
+		let mut hdr = [0u8; 20];
+		let mut hlen = write_varint(seg_cells as u64, &mut hdr);
+		hlen += write_varint(utf8_bytes as u64, &mut hdr[hlen..]);
+		let extra = hlen - 2;
+		let old_end = self.0.len();
+		self.0.resize(old_end + extra, 0);
+		self.0.copy_within(header + 2..old_end, header + hlen);
+		self.0[header..header + hlen].copy_from_slice(&hdr[..hlen]);
+	}
+
+	/// A line (see the module docs). With `live`, encodes leading/trailing
+	/// default blanks as `SEG_BLANK` (avoiding stale-cell `memset` and zero
+	/// runs) and plain `(Wide, Spacer)` pairs as `SEG_WIDE_UTF8`.
+	fn line(&mut self, line: &Line, live: bool) {
 		let prompt = match line.prompt {
 			Prompt::None => 0,
 			Prompt::Start => 1,
@@ -152,47 +191,96 @@ impl Writer {
 		if let Some(bar) = &line.bar {
 			self.str(bar.bar.json());
 		}
-		self.size(line.cells().len());
+		let (leading, mut rest, trailing) = if live {
+			line.packed_parts()
+		} else {
+			(0, line.cells(), 0)
+		};
+		self.size(leading + rest.len() + trailing);
+		if leading > 0 {
+			self.u8(SEG_BLANK);
+			self.size(leading);
+		}
 		let mut style = Style::DEFAULT;
-		let mut rest = line.cells();
 		while let Some(&first) = rest.first() {
-			let ascii = ascii_segment(rest);
-			let (segment, tail) = rest.split_at(ascii.unwrap_or_else(|| segment_len(rest)));
-			rest = tail;
 			let plain = first.is_plain();
-			let mut flags = if plain { SEG_PLAIN } else { 0 };
-			if first.style() != style {
+			let wide = !plain && live && is_wide_pair(rest);
+			let mut flags = if plain {
+				SEG_PLAIN
+			} else if wide {
+				SEG_WIDE_UTF8
+			} else {
+				0
+			};
+			let style_changed = first.style() != style;
+			if style_changed {
 				flags |= SEG_PEN;
 			}
-			if first.link() != 0 {
+			let link = first.link();
+			if link != 0 {
 				flags |= SEG_LINK;
 			}
-			if first.mark() != 0 {
+			let mark = first.mark();
+			if mark != 0 {
 				flags |= SEG_MARK;
 			}
 			self.u8(flags);
-			if first.style() != style {
+			if style_changed {
 				style = first.style();
-				self.pen(&style.pen());
+				self.pen_style(style);
 			}
-			if first.link() != 0 {
-				self.uint(u64::from(first.link()));
+			if link != 0 {
+				self.uint(u64::from(link));
 			}
-			if first.mark() != 0 {
-				self.u8(first.mark());
+			if mark != 0 {
+				self.u8(mark);
 			}
-			self.size(segment.len());
 			if plain {
-				let len = if ascii.is_some() {
-					segment.len()
-				} else {
-					utf8_len(segment)
-				};
-				self.size(len);
-				push_utf8(segment, len, &mut self.0);
+				// Reserve two bytes for the common `< 128` cell/byte length
+				// varints so text encodes in one pass without a pre-scan.
+				let header = self.0.len();
+				self.0.extend_from_slice(&[0, 0]);
+				let (seg_cells, utf8_bytes) = push_plain_segment(rest, &mut self.0);
+				self.patch_pair_header(header, seg_cells, utf8_bytes);
+				rest = &rest[seg_cells..];
 				continue;
 			}
+			if wide {
+				let header = self.0.len();
+				self.0.extend_from_slice(&[0, 0]);
+				let (seg_cells, utf8_bytes) = push_wide_segment(rest, &mut self.0);
+				self.patch_pair_header(header, seg_cells, utf8_bytes);
+				rest = &rest[seg_cells..];
+				continue;
+			}
+			let (segment, tail) = rest.split_at(segment_len(rest));
+			rest = tail;
+			self.size(segment.len());
+			self.0.reserve(segment.len() * 4);
 			for &cell in segment {
+				if !cell.has_extra() && cell.multicell().is_none() && cell.output_tab().is_none() {
+					let width = match cell.width() {
+						Width::Narrow => 0,
+						Width::Wide => 1,
+						Width::Spacer => 2,
+					};
+					let cp = u32::from(cell.ch());
+					if cp < 0x80 {
+						self.0.extend_from_slice(&[width, cp as u8]);
+					} else if cp < 0x4000 {
+						self
+							.0
+							.extend_from_slice(&[width, (cp as u8 & 0x7f) | 0x80, (cp >> 7) as u8]);
+					} else {
+						self.0.extend_from_slice(&[
+							width,
+							(cp as u8 & 0x7f) | 0x80,
+							((cp >> 7) as u8 & 0x7f) | 0x80,
+							(cp >> 14) as u8,
+						]);
+					}
+					continue;
+				}
 				if let Some(tab) = cell.output_tab() {
 					self.u8(3);
 					self.uint(u64::from(tab.code()));
@@ -215,6 +303,26 @@ impl Writer {
 				}
 			}
 		}
+		if trailing > 0 {
+			self.u8(SEG_BLANK);
+			self.size(trailing);
+		}
+	}
+}
+
+/// Writes `v` as unsigned LEB128 into `out`, returning how many bytes were
+/// written.
+const fn write_varint(mut v: u64, out: &mut [u8]) -> usize {
+	let mut n = 0;
+	loop {
+		let low = (v & 0x7f) as u8;
+		v >>= 7;
+		if v == 0 {
+			out[n] = low;
+			return n + 1;
+		}
+		out[n] = low | 0x80;
+		n += 1;
 	}
 }
 
@@ -334,8 +442,14 @@ impl<'a> Reader<'a> {
 		})
 	}
 
-	/// A line.
+	/// A line (snapshot wire format).
 	pub(crate) fn line(&mut self) -> Result<Line, Corrupt> {
+		self.line_with(false)
+	}
+
+	/// A line, allowing live-only `SEG_BLANK` and `SEG_WIDE_UTF8` segments when
+	/// `live` is set.
+	fn line_with(&mut self, live: bool) -> Result<Line, Corrupt> {
 		let flags = self.u8()?;
 		let prompt = match (flags >> 1) & 0b11 {
 			0 => Prompt::None,
@@ -361,15 +475,28 @@ impl<'a> Reader<'a> {
 			Some(RowBar::new(Arc::new(PromptBar::restore(self.str()?).ok_or(Corrupt)?), state))
 		};
 		let count = self.size()?;
-		let mut line = Line::from_cells(Vec::with_capacity(count.min(self.buf.len())));
+		let mut line =
+			Line::from_cells(Vec::with_capacity(count.min(self.buf.len().saturating_mul(2))));
 		let mut has_tabs = false;
+		let mut has_links = false;
 		let mut style = Style::DEFAULT;
 		while line.cells().len() < count {
 			let seg = self.u8()?;
+			if live && seg == SEG_BLANK {
+				let len = self.size()?;
+				if len == 0 || line.cells().len() + len > count {
+					return Err(Corrupt);
+				}
+				let cells = line.cells_mut();
+				let new_len = cells.len() + len;
+				cells.resize(new_len, Cell::BLANK);
+				continue;
+			}
 			if seg & SEG_PEN != 0 {
 				style = Style::new(&self.pen()?);
 			}
 			let link = if seg & SEG_LINK != 0 { self.u32()? } else { 0 };
+			has_links |= link != 0;
 			let mark = if seg & SEG_MARK != 0 { self.u8()? } else { 0 };
 			let len = self.size()?;
 			if len == 0 || line.cells().len() + len > count {
@@ -393,6 +520,26 @@ impl<'a> Reader<'a> {
 				} else {
 					let text = std::str::from_utf8(bytes).map_err(|_| Corrupt)?;
 					cells.extend(text.chars().map(cell));
+				}
+				if cells.len() - before != len {
+					return Err(Corrupt);
+				}
+				continue;
+			}
+			if live && seg & SEG_WIDE_UTF8 != 0 {
+				let bytes = self.bytes()?;
+				let text = std::str::from_utf8(bytes).map_err(|_| Corrupt)?;
+				let cells = line.cells_mut();
+				let before = cells.len();
+				let mut wide = base;
+				wide.set_width(Width::Wide);
+				let mut spacer = base;
+				spacer.set_width(Width::Spacer);
+				for ch in text.chars() {
+					let mut cell = wide;
+					cell.set_ch(ch);
+					cells.push(cell);
+					cells.push(spacer);
 				}
 				if cells.len() - before != len {
 					return Err(Corrupt);
@@ -452,6 +599,7 @@ impl<'a> Reader<'a> {
 				}
 			}
 		}
+		line.set_has_links(has_links);
 		line.wrapped = flags & 1 != 0;
 		line.prompt = prompt;
 		line.surface = surface;
@@ -460,12 +608,13 @@ impl<'a> Reader<'a> {
 	}
 }
 
-/// How a page's packed lines are compressed.
+/// How a page's packed lines are stored in memory or snapshots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Codec {
-	/// LZ4 block with the raw length in front: live scrollback pages.
-	Lz4,
-	/// zlib deflate: snapshots, and the pages restored from them.
+	/// Compact live in-memory format ([`encode_live`]): blank-run and wide-UTF-8
+	/// segments with zero-copy decode on read.
+	Live,
+	/// zlib deflate over standard wire bytes: snapshots and restored pages.
 	Deflate,
 }
 
@@ -473,7 +622,7 @@ impl Codec {
 	/// `raw` compressed.
 	pub(crate) fn compress(self, raw: &[u8]) -> Box<[u8]> {
 		match self {
-			Self::Lz4 => lz4_flex::compress_prepend_size(raw).into_boxed_slice(),
+			Self::Live => Box::from(raw),
 			Self::Deflate => miniz_oxide::deflate::compress_to_vec(raw, 1).into_boxed_slice(),
 		}
 	}
@@ -481,16 +630,31 @@ impl Codec {
 	/// The raw bytes [`Codec::compress`] compressed.
 	pub(crate) fn decompress(self, packed: &[u8]) -> Result<Vec<u8>, Corrupt> {
 		match self {
-			Self::Lz4 => lz4_flex::decompress_size_prepended(packed).map_err(|_| Corrupt),
+			Self::Live => Ok(packed.to_vec()),
 			Self::Deflate => miniz_oxide::inflate::decompress_to_vec(packed).map_err(|_| Corrupt),
 		}
 	}
 }
 
-/// Packs `lines` into `w` (raw, uncompressed).
+/// Decodes `packed` bytes stored with `codec` without copying when `Live`.
+pub(crate) fn decode_packed(codec: Codec, packed: &[u8]) -> Result<Vec<Line>, Corrupt> {
+	match codec {
+		Codec::Live => decode_live(packed),
+		Codec::Deflate => decode_lines(&codec.decompress(packed)?),
+	}
+}
+
+/// Packs `lines` into `w` in the standard snapshot wire format (uncompressed).
 pub(crate) fn encode_lines<'a>(w: &mut Writer, lines: impl IntoIterator<Item = &'a Line>) {
 	for line in lines {
-		w.line(line);
+		w.line(line, false);
+	}
+}
+
+/// Packs `lines` into `w` in the compact in-memory live format.
+pub(crate) fn encode_live<'a>(w: &mut Writer, lines: impl IntoIterator<Item = &'a Line>) {
+	for line in lines {
+		w.line(line, true);
 	}
 }
 
@@ -499,9 +663,130 @@ pub(crate) fn decode_lines(raw: &[u8]) -> Result<Vec<Line>, Corrupt> {
 	let mut r = Reader::new(raw);
 	let mut lines = Vec::new();
 	while !r.done() {
-		lines.push(r.line()?);
+		lines.push(r.line_with(false)?);
 	}
 	Ok(lines)
+}
+
+/// The lines [`encode_live`] packed.
+pub(crate) fn decode_live(raw: &[u8]) -> Result<Vec<Line>, Corrupt> {
+	let mut r = Reader::new(raw);
+	let mut lines = Vec::new();
+	while !r.done() {
+		lines.push(r.line_with(true)?);
+	}
+	Ok(lines)
+}
+
+/// Outcome of [`remap_live_links`].
+pub(crate) struct RemappedLinks {
+	/// Rewritten live-format bytes, or `None` when no link id changed.
+	pub(crate) bytes:     Option<Box<[u8]>>,
+	/// Whether any segment in the page still carries a non-zero link id.
+	pub(crate) has_links: bool,
+}
+
+/// Remaps OSC 8 hyperlink ids inside a [`Codec::Live`] packed page without
+/// decoding its lines into `Vec<Cell>`.
+///
+/// Calls `remap(old_id)` for each non-zero segment hyperlink id in visit order
+/// (oldest line first, left to right).
+pub(crate) fn remap_live_links(
+	packed: &[u8],
+	remap: &mut impl FnMut(u32) -> u32,
+) -> Result<RemappedLinks, Corrupt> {
+	let mut r = Reader::new(packed);
+	let mut out: Option<Writer> = None;
+	let mut copied_up_to = 0usize;
+	let mut any_link = false;
+
+	while !r.done() {
+		let flags = r.u8()?;
+		if flags & LINE_SURFACE != 0 {
+			let _ = r.u32()?;
+		}
+		if flags & LINE_BAR != 0 {
+			let _ = r.bytes()?;
+		}
+		let count = r.size()?;
+		let mut cells = 0usize;
+		while cells < count {
+			let seg_pos = r.at;
+			let seg = r.u8()?;
+			if seg == SEG_BLANK {
+				let len = r.size()?;
+				if len == 0 || cells + len > count {
+					return Err(Corrupt);
+				}
+				cells += len;
+				continue;
+			}
+			let pen_start = r.at;
+			if seg & SEG_PEN != 0 {
+				let _ = r.take(2)?;
+				for _ in 0..3 {
+					match r.u8()? {
+						0 => {},
+						1 => {
+							let _ = r.u8()?;
+						},
+						2 => {
+							let _ = r.take(3)?;
+						},
+						_ => return Err(Corrupt),
+					}
+				}
+			}
+			let pen_end = r.at;
+			if seg & SEG_LINK != 0 {
+				let old = r.u32()?;
+				let link_end = r.at;
+				let new = if old != 0 { remap(old) } else { 0 };
+				any_link |= new != 0;
+				if new != old {
+					let w = out.get_or_insert_with(|| Writer(Vec::with_capacity(packed.len())));
+					w.0.extend_from_slice(&packed[copied_up_to..seg_pos]);
+					let new_seg = if new == 0 { seg & !SEG_LINK } else { seg };
+					w.u8(new_seg);
+					w.0.extend_from_slice(&packed[pen_start..pen_end]);
+					if new != 0 {
+						w.uint(u64::from(new));
+					}
+					copied_up_to = link_end;
+				}
+			}
+			if seg & SEG_MARK != 0 {
+				let _ = r.u8()?;
+			}
+			let len = r.size()?;
+			if len == 0 || cells + len > count {
+				return Err(Corrupt);
+			}
+			cells += len;
+			if seg & (SEG_PLAIN | SEG_WIDE_UTF8) != 0 {
+				let _ = r.bytes()?;
+			} else {
+				for _ in 0..len {
+					let tag = r.u8()?;
+					let _ = r.u32()?;
+					if tag != 3 {
+						if tag & 0b100 != 0 {
+							let _ = r.bytes()?;
+						}
+						if tag & 0b1000 != 0 {
+							let _ = r.u32()?;
+						}
+					}
+				}
+			}
+		}
+	}
+
+	let bytes = out.map(|mut w| {
+		w.0.extend_from_slice(&packed[copied_up_to..]);
+		w.0.into_boxed_slice()
+	});
+	Ok(RemappedLinks { bytes, has_links: any_link })
 }
 
 /// Packs `lines` and deflates them (a snapshot page).
@@ -569,9 +854,59 @@ mod tests {
 		let packed = pack_lines(&lines);
 		assert_eq!(unpack_lines(&packed), Ok(lines.clone()));
 		let mut w = Writer::default();
-		encode_lines(&mut w, &lines);
-		let live = Codec::Lz4.compress(&w.0);
-		assert_eq!(decode_lines(&Codec::Lz4.decompress(&live).expect("lz4")), Ok(lines));
+		encode_live(&mut w, &lines);
+		assert_eq!(decode_live(&w.0), Ok(lines));
+	}
+
+	#[test]
+	fn live_encoding_round_trips_long_runs_blanks_wide_pairs_and_link_remaps() {
+		let mut s = Screen::new(150, 4);
+		// A >128-cell plain run exercises multi-byte segment header patching,
+		// while bare `\n` produces leading blanks (`SEG_BLANK`) and CJK/emoji
+		// produce `SEG_WIDE_UTF8`.
+		let long_ascii = "a".repeat(140);
+		s.feed(long_ascii.as_bytes());
+		s.feed(b"\r\n");
+		s.feed(
+			"prefix\n\x1b]8;;https://one.test\x1b\\\x1b[32m漢字🦀\x1b]8;;https://two.test\x1b\\ok\x1b]8;;\x1b\\ e\u{301}"
+				.as_bytes(),
+		);
+		let lines: Vec<Line> = s.grid.iter().cloned().collect();
+		let mut w = Writer::default();
+		encode_live(&mut w, &lines);
+		assert_eq!(decode_live(&w.0), Ok(lines.clone()));
+
+		// Identity remap returns None (no reallocation) and preserves has_links.
+		let identity = remap_live_links(&w.0, &mut |id| id).expect("valid");
+		assert!(identity.bytes.is_none());
+		assert!(identity.has_links);
+
+		// Remapping link 1 -> 5 and clearing link 2 -> 0 matches cell-level
+		// edits.
+		let changed = remap_live_links(&w.0, &mut |id| if id == 1 { 5 } else { 0 }).expect("valid");
+		assert!(changed.has_links);
+		let remapped = decode_live(&changed.bytes.expect("changed")).expect("valid");
+		let mut expected = lines;
+		for line in &mut expected {
+			for cell in line.cells_mut() {
+				let next = match cell.link() {
+					1 => 5,
+					_ => 0,
+				};
+				cell.set_link(next);
+			}
+		}
+		assert_eq!(remapped, expected);
+
+		// Clearing every link reports has_links == false.
+		let cleared = remap_live_links(&w.0, &mut |_| 0).expect("valid");
+		assert!(!cleared.has_links);
+		let cleared_lines = decode_live(&cleared.bytes.expect("changed")).expect("valid");
+		assert!(
+			cleared_lines
+				.iter()
+				.all(|l| !l.has_links() && l.cells().iter().all(|c| c.link() == 0))
+		);
 	}
 
 	#[test]

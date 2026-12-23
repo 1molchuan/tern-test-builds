@@ -1055,56 +1055,197 @@ pub(crate) fn segment_len(cells: &[Cell]) -> usize {
 		.unwrap_or(words.len())
 }
 
-/// The leading segment of `cells` ([`segment_len`]) when it is plain
-/// ASCII (erased cells included), so its text is its cells' low bytes; `None`
-/// for any other segment. One comparison of three words per cell: a
-/// character outside ASCII, a wide role or a block fails the first-word or
-/// last-word match.
-pub(crate) fn ascii_segment(cells: &[Cell]) -> Option<usize> {
+/// Appends the UTF-8 characters of the leading plain segment of `cells`
+/// (all consecutive plain cells sharing the first cell's style, hyperlink
+/// and mark) to `out`, returning `(cell_count, byte_len)`.
+///
+/// The caller guarantees `cells` is non-empty and `cells[0].is_plain()`.
+pub(crate) fn push_plain_segment(cells: &[Cell], out: &mut Vec<u8>) -> (usize, usize) {
 	let words: &[[u64; 3]] = bytemuck::cast_slice(cells);
-	let first = words.first()?;
-	// The first word without the character's seven ASCII bits.
-	let low: [u64; 3] = bytemuck::cast(Cell { bits: 0x7f, ..Cell::BLANK });
-	let complex: [u64; 3] = bytemuck::cast(Cell {
-		bits: CHAR_MASK & !0x7f | WIDTH_MASK,
-		extra: u16::MAX,
-		block: u32::MAX,
-		..Cell::BLANK
-	});
-	if (first[0] & complex[0]) | (first[2] & complex[2]) != 0 {
-		return None;
-	}
-	let key = first[0] & !low[0];
-	let run = words
-		.iter()
-		.position(|w| w[0] & !low[0] != key || w[1] != first[1] || w[2] != first[2])
-		.unwrap_or(words.len());
-	// The segment must end where the ASCII run does.
-	(run == words.len() || segment_len(&cells[run - 1..]) == 1).then_some(run)
-}
+	let first = words[0];
+	let low_mask: [u64; 3] = bytemuck::cast(Cell { bits: 0x7f, ..Cell::BLANK });
+	let char_mask: [u64; 3] = bytemuck::cast(Cell { bits: CHAR_MASK, ..Cell::BLANK });
+	let plain_mask = !char_mask[0];
+	let plain_key = first[0] & plain_mask;
+	let k1 = first[1];
+	let k2 = first[2];
+	let start_len = out.len();
+	let mut i = 0;
 
-/// The UTF-8 length of the characters of `cells`.
-pub(crate) fn utf8_len(cells: &[Cell]) -> usize {
-	let widest = cells
-		.iter()
-		.fold(0, |widest, cell| widest | (cell.bits & CHAR_MASK));
-	if widest < 0x80 {
-		return cells.len();
-	}
-	cells.iter().map(|cell| cell.ch().len_utf8()).sum()
-}
+	if first[0] & (char_mask[0] & !low_mask[0]) == 0 {
+		let ascii_mask = !low_mask[0];
+		let ascii_key = first[0] & ascii_mask;
+		out.reserve(words.len());
+		let dst = out.as_mut_ptr().wrapping_add(start_len);
+		// Cell 0 already matches; emit it immediately and check cell 1 before
+		// paying NEON vector setup on 1-cell styled segments.
+		// SAFETY: `out` has reserved at least `words.len() >= 1` bytes.
+		unsafe {
+			*dst = cells[0].bits as u8;
+		}
+		i = 1;
+		if words.len() >= 5
+			&& (words[1][0] & ascii_mask) == ascii_key
+			&& words[1][1] == k1
+			&& words[1][2] == k2
+		{
+			#[cfg(all(target_arch = "aarch64", target_feature = "neon", target_endian = "little"))]
+			// SAFETY: NEON is enabled; `words` has `words.len()` cells of 3
+			// `u64`s each and `out` has reserved at least `words.len()` bytes
+			// past `start_len`.
+			unsafe {
+				use std::arch::aarch64::*;
 
-/// Appends the characters of `cells`, `len` bytes of UTF-8 ([`utf8_len`]), to
-/// `out` (ASCII byte by byte).
-pub(crate) fn push_utf8(cells: &[Cell], len: usize, out: &mut Vec<u8>) {
-	if len == cells.len() {
-		out.extend(cells.iter().map(|cell| cell.bits as u8));
-		return;
+				let ptr = words.as_ptr().cast::<u64>();
+				// Two 24-byte cells span three contiguous 128-bit vectors:
+				//   a = [c0.w0, c0.w1], b = [c0.w2, c1.w0], c = [c1.w1, c1.w2].
+				// Checking `(v ^ key) & mask == 0` avoids `ld3` de-interleaving
+				// and stays within caller-saved vector registers.
+				let vk0 = vcombine_u64(vdup_n_u64(ascii_key), vdup_n_u64(k1));
+				let vk1 = vcombine_u64(vdup_n_u64(k2), vdup_n_u64(ascii_key));
+				let vk2 = vcombine_u64(vdup_n_u64(k1), vdup_n_u64(k2));
+				let vm0 = vcombine_u64(vdup_n_u64(ascii_mask), vdup_n_u64(u64::MAX));
+				let vm1 = vcombine_u64(vdup_n_u64(u64::MAX), vdup_n_u64(ascii_mask));
+
+				while i + 4 <= words.len() {
+					let p = ptr.add(i * 3);
+					let a0 = vld1q_u64(p);
+					let b0 = vld1q_u64(p.add(2));
+					let c0 = vld1q_u64(p.add(4));
+					let a1 = vld1q_u64(p.add(6));
+					let b1 = vld1q_u64(p.add(8));
+					let c1 = vld1q_u64(p.add(10));
+					let d0 = vorrq_u64(
+						vandq_u64(veorq_u64(a0, vk0), vm0),
+						vorrq_u64(vandq_u64(veorq_u64(b0, vk1), vm1), veorq_u64(c0, vk2)),
+					);
+					let d1 = vorrq_u64(
+						vandq_u64(veorq_u64(a1, vk0), vm0),
+						vorrq_u64(vandq_u64(veorq_u64(b1, vk1), vm1), veorq_u64(c1, vk2)),
+					);
+					let diff = vorrq_u64(d0, d1);
+					if vget_lane_u64::<0>(vorr_u64(vget_low_u64(diff), vget_high_u64(diff))) != 0 {
+						break;
+					}
+					let w01 = vcombine_u64(vget_low_u64(a0), vget_high_u64(b0));
+					let w23 = vcombine_u64(vget_low_u64(a1), vget_high_u64(b1));
+					let u32s = vuzp1q_u32(vreinterpretq_u32_u64(w01), vreinterpretq_u32_u64(w23));
+					let u16s = vmovn_u32(u32s);
+					let bytes = vmovn_u16(vcombine_u16(u16s, u16s));
+					let packed = vget_lane_u32::<0>(vreinterpret_u32_u8(bytes));
+					dst.add(i).cast::<u32>().write_unaligned(packed);
+					i += 4;
+				}
+			}
+		}
+
+		while i < words.len() {
+			let w = words[i];
+			if (w[0] & ascii_mask) != ascii_key || w[1] != k1 || w[2] != k2 {
+				break;
+			}
+			// SAFETY: `out` has reserved `words.len()` bytes past `start_len`
+			// and `i < words.len()`.
+			unsafe {
+				*dst.add(i) = cells[i].bits as u8;
+			}
+			i += 1;
+		}
+		// SAFETY: every byte in `start_len..start_len + i` was written above.
+		unsafe {
+			out.set_len(start_len + i);
+		}
+		if i == words.len()
+			|| (words[i][0] & plain_mask) != plain_key
+			|| words[i][1] != k1
+			|| words[i][2] != k2
+		{
+			return (i, i);
+		}
 	}
+
 	let mut buf = [0; char::MAX_LEN_UTF8];
-	for cell in cells {
-		out.extend_from_slice(cell.ch().encode_utf8(&mut buf).as_bytes());
+	while i < words.len() {
+		let w = words[i];
+		if (w[0] & plain_mask) != plain_key || w[1] != k1 || w[2] != k2 {
+			break;
+		}
+		let bits = cells[i].bits & CHAR_MASK;
+		if bits < 0x80 {
+			out.push(bits as u8);
+		} else {
+			let ch = char::from_u32(bits).unwrap_or(' ');
+			out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+		}
+		i += 1;
 	}
+	(i, out.len() - start_len)
+}
+
+/// Whether `cells` begins with a plain `(Wide, Spacer)` pair sharing style,
+/// hyperlink and mark (no combining marks, multicell block, or non-zero spacer
+/// character).
+pub(crate) fn is_wide_pair(cells: &[Cell]) -> bool {
+	let [wide, _, ..] = cells else {
+		return false;
+	};
+	let words: &[[u64; 3]] = bytemuck::cast_slice(&cells[..2]);
+	let char_width: [u64; 3] = bytemuck::cast(Cell { bits: CHAR_MASK | WIDTH_MASK, ..Cell::BLANK });
+	let spacer_bits: [u64; 3] = bytemuck::cast(Cell { bits: 2 << WIDTH_SHIFT, ..Cell::BLANK });
+	let complex: [u64; 3] = bytemuck::cast(Cell { extra: u16::MAX, block: u32::MAX, ..Cell::BLANK });
+	wide.width() == Width::Wide
+		&& (words[0][2] & complex[2]) == 0
+		&& words[1][0] == ((words[0][0] & !char_width[0]) | spacer_bits[0])
+		&& words[1][1] == words[0][1]
+		&& words[1][2] == words[0][2]
+}
+
+/// Appends the UTF-8 characters of the leading run of plain `(Wide, Spacer)`
+/// pairs sharing the first pair's style, hyperlink and mark to `out`, returning
+/// `(cell_count, byte_len)`.
+///
+/// The caller guarantees [`is_wide_pair`] holds for `cells`.
+pub(crate) fn push_wide_segment(cells: &[Cell], out: &mut Vec<u8>) -> (usize, usize) {
+	let words: &[[u64; 3]] = bytemuck::cast_slice(cells);
+	let first = words[0];
+	let char_mask: [u64; 3] = bytemuck::cast(Cell { bits: CHAR_MASK, ..Cell::BLANK });
+	let char_width: [u64; 3] = bytemuck::cast(Cell { bits: CHAR_MASK | WIDTH_MASK, ..Cell::BLANK });
+	let spacer_bits: [u64; 3] = bytemuck::cast(Cell { bits: 2 << WIDTH_SHIFT, ..Cell::BLANK });
+	let wide_mask = !char_mask[0];
+	let wide_key = first[0] & wide_mask;
+	let spacer_w0 = (first[0] & !char_width[0]) | spacer_bits[0];
+	let k1 = first[1];
+	let k2 = first[2];
+	let start_len = out.len();
+	out.reserve((words.len() / 2) * 3);
+	let mut buf = [0u8; char::MAX_LEN_UTF8];
+	let mut i = 0;
+	while i + 1 < words.len() {
+		let w = words[i];
+		let s = words[i + 1];
+		if (w[0] & wide_mask) != wide_key
+			|| w[1] != k1
+			|| w[2] != k2
+			|| s[0] != spacer_w0
+			|| s[1] != k1
+			|| s[2] != k2
+		{
+			break;
+		}
+		let cp = cells[i].bits & CHAR_MASK;
+		if (0x800..0xd800).contains(&cp) || (0xe000..=0xffff).contains(&cp) {
+			out.extend_from_slice(&[
+				0xe0 | (cp >> 12) as u8,
+				0x80 | ((cp >> 6) & 0x3f) as u8,
+				0x80 | (cp & 0x3f) as u8,
+			]);
+		} else {
+			let ch = char::from_u32(cp).unwrap_or(' ');
+			out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+		}
+		i += 2;
+	}
+	(i, out.len() - start_len)
 }
 
 /// The continuation text of a row's clusters ([`Line::extra`]) shares a
@@ -1203,6 +1344,13 @@ fn next_line_stamp() -> u32 {
 	}
 }
 
+/// Bit mask for the cell length inside [`Line::len`]; all ones means the full
+/// buffer.
+const LINE_LEN_MASK: u32 = (1 << 31) - 1;
+/// Flag bit in [`Line::len`]: some cell of the row may carry a non-zero
+/// hyperlink id.
+const LINE_HAS_LINKS: u32 = 1 << 31;
+
 /// One grid row.
 pub struct Line {
 	/// The row's cells (as many as the grid had columns when last touched),
@@ -1213,14 +1361,17 @@ pub struct Line {
 	cells:       UnsafeCell<Vec<Cell>>,
 	/// Cells `stale.0..stale.1` outside the row's written window
 	/// ([`Line::window`]) read as [`Cell::BLANK`] but still hold what the row
-	/// had before [`Line::reset`] blanked it without rewriting them, so a row
-	/// output scrolls through between two reads is written once, not twice.
-	/// The first read of the row's cells ([`Line::cells`]) blanks them;
-	/// writes grow the window over them instead, blanking only the stale
-	/// cells a window grown past a gap would take in ([`Line::settle`]).
-	/// Empty when every cell holds what it reads as.
+	/// had before [`Line::reset`] or [`Line::from_buffer`] blanked it without
+	/// rewriting them, so a row output scrolls through between two reads is
+	/// written once, not twice. The first read of the row's cells
+	/// ([`Line::cells`]) blanks the visible ones; writes grow the window over
+	/// them instead, blanking only the stale cells a window grown past a gap
+	/// would take in ([`Line::settle`]). Empty when every cell holds what it
+	/// reads as.
 	stale:       Slot<(u16, u16)>,
-	/// How many of `cells` the row has; `u32::MAX` for all of them.
+	/// Low 31 bits: how many of `cells` the row has (`LINE_LEN_MASK` for all
+	/// of them). Top bit ([`LINE_HAS_LINKS`]): whether a cell may carry a
+	/// hyperlink id.
 	len:         u32,
 	/// Every cell from this index on reads as [`Cell::BLANK`]: a bound the
 	/// writes that know what they write keep ([`Line::set`],
@@ -1310,7 +1461,7 @@ impl Default for Line {
 		Self {
 			cells:      UnsafeCell::default(),
 			stale:      Slot::default(),
-			len:        u32::MAX,
+			len:        LINE_LEN_MASK,
 			blank_from: 0,
 			stamp:      Slot::new(0),
 			blank_to:   u16::MAX,
@@ -1341,7 +1492,10 @@ impl Line {
 
 	/// A row of `cells` (holding no continuation text).
 	pub(crate) fn from_cells(cells: Vec<Cell>) -> Self {
+		let has_links = cells.iter().any(|cell| cell.link() != 0);
+		let len = LINE_LEN_MASK | if has_links { LINE_HAS_LINKS } else { 0 };
 		Self {
+			len,
 			blank_from: u32::try_from(cells.len()).unwrap_or(u32::MAX),
 			blank_to: 0,
 			cells: UnsafeCell::new(cells),
@@ -1350,11 +1504,21 @@ impl Line {
 	}
 
 	/// A row of `cells` whose first `dirty` may not be [`Cell::BLANK`]
-	/// (a buffer [`Line::into_buffer`] gave up), blanked.
+	/// (a buffer [`Line::into_buffer`] gave up), lazily blanked via
+	/// [`Line::stale`] so streaming writes overwrite it without a prior zero
+	/// fill.
 	pub(crate) fn from_buffer(mut cells: Vec<Cell>, dirty: usize) -> Self {
 		let dirty = dirty.min(cells.len());
-		cells[..dirty].fill(Cell::BLANK);
-		Self { cells: UnsafeCell::new(cells), ..Self::default() }
+		let stale = match u16::try_from(dirty) {
+			Ok(to) if to > 0 => Slot::new((0, to)),
+			_ => {
+				if dirty > 0 {
+					bytemuck::fill_zeroes(&mut cells[..dirty]);
+				}
+				Slot::default()
+			},
+		};
+		Self { cells: UnsafeCell::new(cells), stale, ..Self::default() }
 	}
 
 	/// The row's cell buffer, every one of its cells (whatever the row's
@@ -1367,13 +1531,24 @@ impl Line {
 		(cells, dirty)
 	}
 
-	/// [`Line::into_buffer`] with the buffer blanked already (so no cell may
-	/// be dirty): what the scrollback packer hands back.
-	#[cfg(native)]
-	pub(crate) fn into_blank_buffer(self) -> (Vec<Cell>, usize) {
-		let (mut cells, dirty) = self.into_buffer();
-		cells[..dirty].fill(Cell::BLANK);
-		(cells, 0)
+	/// Whether any cell of the row may carry a non-zero hyperlink id.
+	pub(crate) const fn has_links(&self) -> bool {
+		self.len & LINE_HAS_LINKS != 0
+	}
+
+	/// Records whether the row may carry any non-zero hyperlink id.
+	pub(crate) const fn set_has_links(&mut self, has_links: bool) {
+		if has_links {
+			self.len |= LINE_HAS_LINKS;
+		} else {
+			self.len &= !LINE_HAS_LINKS;
+		}
+	}
+
+	/// Sets the row's length bound while preserving [`LINE_HAS_LINKS`].
+	fn set_len(&mut self, len: usize) {
+		let clamped = u32::try_from(len).map_or(LINE_LEN_MASK, |v| v.min(LINE_LEN_MASK));
+		self.len = (self.len & LINE_HAS_LINKS) | clamped;
 	}
 
 	/// The cells written since the row was last blank, as its blank bounds
@@ -1413,7 +1588,7 @@ impl Line {
 		let cells = self.cells.get_mut();
 		cells.clear();
 		cells.extend_from_slice(source.cells());
-		self.len = u32::MAX;
+		self.len = LINE_LEN_MASK | (source.len & LINE_HAS_LINKS);
 		self.stale.set((0, 0));
 		self.blank_to = source.blank_to;
 		self.blank_from = source.blank_from;
@@ -1506,14 +1681,35 @@ impl Line {
 	/// that will take it into the window: the stale cells between the window
 	/// and it, which the grown window takes in, are blanked, and so are its
 	/// own when the change reads them (`read`) rather than overwrites them.
+	#[inline(always)]
 	fn settle(&mut self, from: usize, to: usize, read: bool) {
-		let stale = self.stale_span();
-		let window = self.window();
-		// A fresh row, or a change within the window (such as to the cell
-		// just written).
-		if stale.is_empty() || from >= to || window.start <= from && to <= window.end {
+		let (s_from, s_to) = self.stale.get();
+		if s_from >= s_to || from >= to {
 			return;
 		}
+		let bf = self.blank_from();
+		let bt = usize::from(self.blank_to);
+		if !read && (bt >= bf || (from <= bf && to >= bt)) {
+			return;
+		}
+		if bt <= from && to <= bf {
+			return;
+		}
+		self.settle_slow(usize::from(s_from)..usize::from(s_to), bt..bf, from, to, read);
+	}
+
+	/// Cold out-of-line path for [`Self::settle`] when stale cells outside
+	/// `window` must be blanked before a read or non-contiguous write.
+	#[cold]
+	#[inline(never)]
+	fn settle_slow(
+		&mut self,
+		stale: Range<usize>,
+		window: Range<usize>,
+		from: usize,
+		to: usize,
+		read: bool,
+	) {
 		let cells = self.cells.get_mut();
 		if window.is_empty() {
 			if read {
@@ -1539,10 +1735,11 @@ impl Line {
 	/// The row's length as a cell count bound: `usize::MAX` for all of the
 	/// buffer.
 	const fn len_bound(&self) -> usize {
-		if self.len == u32::MAX {
+		let len = self.len & LINE_LEN_MASK;
+		if len == LINE_LEN_MASK {
 			usize::MAX
 		} else {
-			self.len as usize
+			len as usize
 		}
 	}
 
@@ -1563,10 +1760,49 @@ impl Line {
 		capacity * size_of::<Cell>()
 	}
 
-	/// The row's cells.
+	/// Decomposes the row into `(leading_blanks, window_cells, trailing_blanks)`
+	/// without settling stale cells outside `window()`. Every cell in
+	/// `0..leading_blanks` and after `window_cells` reads as [`Cell::BLANK`].
+	pub(crate) fn packed_parts(&self) -> (usize, &[Cell], usize) {
+		let width = self.width();
+		let end = self.blank_from().min(width);
+		let start = usize::from(self.blank_to).min(end);
+		if start >= end {
+			return (width, &[], 0);
+		}
+		// SAFETY: as in `Line::buffer`: no mutable borrow of the buffer is
+		// alive, and `start..end` lies inside `self.window()`, where every
+		// cell already holds what it reads as (never stale).
+		let cells = &unsafe { &*self.cells.get() }[start..end];
+		(start, cells, width - end)
+	}
+
+	/// The row's cells, settling only stale cells within the visible length
+	/// so a truncated tail stays unblanked for buffer reuse.
 	pub(crate) fn cells(&self) -> &[Cell] {
-		let cells = self.buffer();
-		&cells[..self.len_bound().min(cells.len())]
+		let width = self.width();
+		let stale = self.stale_span();
+		if !stale.is_empty() && stale.start < width {
+			let visible = stale.start..stale.end.min(width);
+			let window = self.window();
+			if window.is_empty() || visible.start < window.start || visible.end > window.end {
+				// SAFETY: as in `Line::buffer`: no other borrow of the buffer is
+				// alive, and `Line` is not `Sync`.
+				let cells = unsafe { &mut *self.cells.get() };
+				Self::blank_all_stale(cells, visible, window);
+			}
+			if stale.end > width {
+				// `stale.end` comes from `u16`, so `width < stale.end <= u16::MAX`.
+				self.stale.set((width as u16, stale.end as u16));
+			} else {
+				self.stale.set((0, 0));
+			}
+		}
+		// SAFETY: mutable borrows of the buffer are taken through `&mut self`,
+		// or above while visible cells are stale, neither of which can happen
+		// while this shared one lives.
+		let cells = unsafe { &*self.cells.get() };
+		&cells[..width]
 	}
 
 	/// Cell `col` as it reads, leaving the row's stale cells
@@ -1574,14 +1810,17 @@ impl Line {
 	/// or two of rows output may scroll through unread. `None` past the row's
 	/// end.
 	pub(crate) fn get_cell(&self, col: usize) -> Option<Cell> {
+		let width = self.width();
+		if col >= width {
+			return None;
+		}
 		if self.is_stale(col) {
-			// A stale row is never truncated, so the cell is within it.
 			return Some(Cell::BLANK);
 		}
 		// SAFETY: as in `Line::buffer`: no mutable borrow of the buffer is
 		// alive, and this shared one ends here.
 		let cells = unsafe { &*self.cells.get() };
-		cells[..self.len_bound().min(cells.len())].get(col).copied()
+		cells.get(col).copied()
 	}
 
 	/// [`Line::get_cell`] within the row.
@@ -1610,6 +1849,7 @@ impl Line {
 	pub(crate) fn cells_mut(&mut self) -> &mut Vec<Cell> {
 		self.invalidate();
 		self.own_len();
+		self.set_has_links(true);
 		self.blank_from = u32::MAX;
 		self.blank_to = 0;
 		self.cells.get_mut()
@@ -1624,12 +1864,26 @@ impl Line {
 	/// Drops the cells past the row's length and blanks the stale ones, for
 	/// changes to it.
 	fn own_len(&mut self) {
-		self.unstale();
-		if self.len != u32::MAX {
-			let len = self.len_bound();
-			self.cells.get_mut().truncate(len);
-			self.len = u32::MAX;
+		let len = self.len_bound();
+		if len != usize::MAX {
+			let new_len = {
+				let cells = self.cells.get_mut();
+				cells.truncate(len);
+				cells.len()
+			};
+			let (from, to) = self.stale.get();
+			let to = usize::from(to).min(new_len);
+			if usize::from(from) < to {
+				self.stale.set((from, to as u16));
+			} else {
+				self.stale.set((0, 0));
+			}
+			self.set_len(usize::MAX);
+			if self.blank_from != u32::MAX {
+				self.set_blank_from(self.blank_from().min(new_len));
+			}
 		}
+		self.unstale();
 	}
 
 	/// Writes `cell` at `col`.
@@ -1638,6 +1892,9 @@ impl Line {
 		self.invalidate();
 		self.settle(col, col + 1, false);
 		self.cells.get_mut()[col] = cell;
+		if cell.link() != 0 {
+			self.set_has_links(true);
+		}
 		self.written(col, cell);
 	}
 
@@ -1648,8 +1905,14 @@ impl Line {
 	pub(crate) fn erase(&mut self, from: usize, to: usize, blank: Cell) {
 		self.invalidate();
 		if blank != Cell::BLANK {
+			if from >= to {
+				return;
+			}
 			self.settle(from, to, false);
 			self.cells.get_mut()[from..to].fill(blank);
+			if blank.link() != 0 {
+				self.set_has_links(true);
+			}
 			self.grow_blank_from(to);
 			self.touched(from);
 			return;
@@ -1686,8 +1949,14 @@ impl Line {
 	/// [`overwrite_ascii`] at `col`.
 	pub(crate) fn write_ascii(&mut self, col: usize, bytes: &[u8], style: Style, link: u32) {
 		self.invalidate();
+		if bytes.is_empty() {
+			return;
+		}
 		self.settle(col, col + bytes.len(), false);
 		overwrite_ascii(&mut self.cells.get_mut()[col..], bytes, style, link);
+		if link != 0 {
+			self.set_has_links(true);
+		}
 		self.grow_blank_from(col + bytes.len());
 		self.touched(col);
 	}
@@ -1696,6 +1965,9 @@ impl Line {
 	/// old contents do not need settling: REP overwrites them whole.
 	pub(crate) fn repeat_cell(&mut self, from: usize, to: usize, cell: Cell) {
 		self.invalidate();
+		if from >= to {
+			return;
+		}
 		self.settle(from, to, false);
 		let cells = &mut self.cells.get_mut()[from..to];
 		if cells.len() < 32 {
@@ -1724,6 +1996,9 @@ impl Line {
 			#[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
 			pairs.fill([cell; 2]);
 			tail.fill(cell);
+		}
+		if cell.link() != 0 {
+			self.set_has_links(true);
 		}
 		self.grow_blank_from(to);
 		self.touched(from);
@@ -1887,6 +2162,9 @@ impl Line {
 		extras.owner = filled.last_col;
 		self.invalidate();
 		self.settle(start, filled.end, false);
+		if cell.link() != 0 {
+			self.set_has_links(true);
+		}
 		self.grow_blank_from(filled.end);
 		self.touched(start);
 		Some(filled)
@@ -1908,9 +2186,14 @@ impl Line {
 			self.settle(col, cols, true);
 		}
 		let filled = fill_text(&mut self.cells.get_mut()[..cols], col, bytes, style, link, blank);
-		self.settle(col, filled.end, false);
-		self.grow_blank_from(filled.end);
-		self.touched(col);
+		if filled.end > col {
+			self.settle(col, filled.end, false);
+			if link != 0 {
+				self.set_has_links(true);
+			}
+			self.grow_blank_from(filled.end);
+			self.touched(col);
+		}
 		filled
 	}
 
@@ -1920,8 +2203,13 @@ impl Line {
 		// The occupancy checks read the cells.
 		self.settle(col, col + bytes.len(), true);
 		let written = fill_ascii(&mut self.cells.get_mut()[col..], bytes, style, link);
-		self.grow_blank_from(col + written);
-		self.touched(col);
+		if written > 0 {
+			if link != 0 {
+				self.set_has_links(true);
+			}
+			self.grow_blank_from(col + written);
+			self.touched(col);
+		}
 		written
 	}
 
@@ -2050,6 +2338,9 @@ impl Line {
 		let buffer = self.cells.get_mut();
 		let start = buffer.len();
 		buffer.extend(cells.iter().map(|&cell| Cell { extra: 0, ..cell }));
+		if from.has_links() {
+			self.set_has_links(true);
+		}
 		// The blank bounds move as far as the outermost written cells.
 		if let Some(first) = cells.iter().position(|cell| *cell != Cell::BLANK) {
 			let last = cells
@@ -2102,7 +2393,7 @@ impl Line {
 		};
 		// The cells past the length are blank already, and those past
 		// `cols` go.
-		self.len = u32::MAX;
+		self.len = LINE_LEN_MASK;
 		cells.resize(cols, Cell::BLANK);
 		let to = to.min(cols);
 		match (u16::try_from(from), u16::try_from(to)) {
@@ -2134,48 +2425,61 @@ impl Line {
 	/// mark), a spacer counting as content: what the scrollback keeps of a
 	/// row, never half a wide character.
 	pub(crate) fn content_len(&self) -> usize {
-		let words: &[[u64; 3]] =
-			bytemuck::cast_slice(&self.cells()[..self.blank_from().min(self.cells().len())]);
+		let width = self.width();
+		let end = self.blank_from().min(width);
+		let start = usize::from(self.blank_to).min(end);
+		if start >= end {
+			return 0;
+		}
+		// SAFETY: as in `Line::buffer`: no mutable borrow of the buffer is
+		// alive, and `start..end` lies inside `self.window()`, where every
+		// cell already holds what it reads as (never stale).
+		let cells = &unsafe { &*self.cells.get() }[start..end];
+		let words: &[[u64; 3]] = bytemuck::cast_slice(cells);
 		let mark: [u64; 3] = bytemuck::cast(Cell { bits: MARK_MASK, ..Cell::BLANK });
 		let ignored: [u64; 3] = bytemuck::cast(Cell { bits: WIDTH_MASK | MARK_MASK, ..Cell::BLANK });
 		let spacer: [u64; 3] = bytemuck::cast(Cell { bits: 2 << WIDTH_SHIFT, ..Cell::BLANK });
-		let width: [u64; 3] = bytemuck::cast(Cell { bits: WIDTH_MASK, ..Cell::BLANK });
-		let content =
-			|w: &[u64; 3]| (w[0] & !ignored[0]) | w[1] | w[2] != 0 || w[0] & width[0] == spacer[0];
+		let width_bits: [u64; 3] = bytemuck::cast(Cell { bits: WIDTH_MASK, ..Cell::BLANK });
+		let content = |w: &[u64; 3]| {
+			(w[0] & !ignored[0]) | w[1] | w[2] != 0 || w[0] & width_bits[0] == spacer[0]
+		};
 		// Rows end in long runs of blanks: skip them four cells at a time,
 		// any set bit but a mark's sending the block to the exact test.
-		let mut end = words.len();
-		while end >= 4 {
-			let block = &words[end - 4..end];
+		let mut at = words.len();
+		while at >= 4 {
+			let block = &words[at - 4..at];
 			let bits = block
 				.iter()
 				.fold(0, |bits, w| bits | (w[0] & !mark[0]) | w[1] | w[2]);
 			if bits != 0 {
 				break;
 			}
-			end -= 4;
+			at -= 4;
 		}
-		words[..end]
+		words[..at]
 			.iter()
 			.rposition(content)
-			.map_or_default(|last| last + 1)
+			.map_or_default(|last| start + last + 1)
 	}
 
 	/// Truncates to `len` cells (dropping extras nothing refers to any more
-	/// when the row loses all of them).
+	/// when the row loses all of them), leaving stale cells past `len`
+	/// unblanked until the backing buffer is reused.
 	pub(crate) fn truncate(&mut self, len: usize) {
 		self.invalidate();
-		self.unstale();
-		// The cells past it stay in the buffer, `blank_from` bounding them too
-		// (a row too long to count is all of it).
-		let len = len.min(self.cells().len());
-		self.len = u32::try_from(len).unwrap_or(u32::MAX);
-		let cells = self.cells.get_mut();
-		if let Some(extras) = &mut self.extras
+		let len = len.min(self.width());
+		self.set_len(len);
+		if let Some(extras) = &self.extras
 			&& !extras.is_empty()
-			&& cells[..len].iter().all(|cell| cell.extra == 0)
 		{
-			extras.clear();
+			// Ensure visible cells `0..len` are settled before checking `extra`.
+			let _ = self.cells();
+			let clear = self.cells.get_mut()[..len]
+				.iter()
+				.all(|cell| cell.extra == 0);
+			if clear && let Some(extras) = &mut self.extras {
+				extras.clear();
+			}
 		}
 	}
 
@@ -2441,5 +2745,105 @@ mod tests {
 		line.push_text(0, &mut out);
 		line.push_text(1, &mut out);
 		assert_eq!(out, "XY");
+	}
+
+	#[test]
+	fn recycled_buffer_lazily_settles_stale_cells_across_truncate_and_reads() {
+		let style = Style::new(&Pen { fg: Color::Indexed(3), ..Pen::default() });
+		let mut first = Line::blank(12, Color::Default);
+		first.write_ascii(0, b"ABCDEFGHIJKL", style, 7);
+		let (buf, dirty) = first.into_buffer();
+		assert_eq!(dirty, 12);
+
+		// Reusing the buffer starts blank without clearing the backing cells,
+		// and writing mid-row keeps leading/trailing stale cells invisible.
+		let mut reused = Line::from_buffer(buf, dirty);
+		assert_eq!(reused.content_len(), 0);
+		assert_eq!(reused.get_cell(0), Some(Cell::BLANK));
+		assert!(!reused.has_links());
+		reused.write_ascii(4, b"xy", style, 0);
+		assert_eq!(reused.content_len(), 6);
+		assert_eq!(reused.get_cell(3), Some(Cell::BLANK));
+		assert_eq!(reused.get_cell(4).map(Cell::ch), Some('x'));
+		assert_eq!(reused.get_cell(6), Some(Cell::BLANK));
+		let (leading, mid, trailing) = reused.packed_parts();
+		assert_eq!((leading, mid.len(), trailing), (4, 2, 6));
+
+		// Truncating preserves the full dirty span for later buffer reuse
+		// while exposing only the truncated visible prefix.
+		reused.truncate(6);
+		assert_eq!(reused.get_cell(6), None);
+		assert_eq!(reused.cells().len(), 6);
+		assert!(reused.cells()[..4].iter().all(|c| *c == Cell::BLANK));
+		assert_eq!(reused.cells()[4].ch(), 'x');
+		assert_eq!(reused.cells()[5].ch(), 'y');
+		let (_, next_dirty) = reused.into_buffer();
+		assert_eq!(next_dirty, 12);
+
+		// Cloning settles the stale tail, leaving only the written prefix dirty.
+		let mut second = Line::from_buffer(vec![Cell::text('Z', style, 0); 12], 12);
+		second.write_ascii(4, b"xy", style, 0);
+		second.truncate(6);
+		let cloned = second.clone();
+		assert_eq!(cloned, second);
+		let (_, settled_dirty) = second.into_buffer();
+		assert_eq!(settled_dirty, 6);
+	}
+
+	#[test]
+	fn push_plain_and_wide_segments_match_cell_boundaries() {
+		let s1 = Style::new(&Pen { fg: Color::Indexed(2), ..Pen::default() });
+		let s2 = Style::new(&Pen { bg: Color::Indexed(5), ..Pen::default() });
+		// Test lengths 1..=20 so the 1-cell fast exit, 4-cell NEON chunks and
+		// scalar tail are all exercised.
+		for len in 1..=20 {
+			let mut cells: Vec<Cell> = (0..len)
+				.map(|i| Cell::text(char::from(b'a' + (i % 26) as u8), s1, 1))
+				.collect();
+			cells.push(Cell::text('Z', s2, 1));
+			let mut out = Vec::new();
+			let (count, bytes) = push_plain_segment(&cells, &mut out);
+			assert_eq!((count, bytes), (len, len));
+			assert_eq!(out.len(), len);
+			for (i, &b) in out.iter().enumerate() {
+				assert_eq!(b, b'a' + (i % 26) as u8);
+			}
+		}
+		// Mixed ASCII + non-ASCII plain cells stay in one segment.
+		let mixed = [
+			Cell::text('c', s1, 0),
+			Cell::text('a', s1, 0),
+			Cell::text('f', s1, 0),
+			Cell::text('é', s1, 0),
+			Cell::text('!', s1, 0),
+			Cell::text('x', s2, 0),
+		];
+		let mut out = Vec::new();
+		let (count, bytes) = push_plain_segment(&mixed, &mut out);
+		assert_eq!((count, bytes), (5, "café!".len()));
+		assert_eq!(out, b"caf\xc3\xa9!");
+
+		// Plain (Wide, Spacer) pairs encode as UTF-8 and stop at style or spacer
+		// mismatches.
+		let wide_pair = |ch: char, style: Style| {
+			let mut w = Cell::text(ch, style, 2);
+			w.set_width(Width::Wide);
+			let mut sp = Cell::text('\0', style, 2);
+			sp.set_width(Width::Spacer);
+			[w, sp]
+		};
+		let mut wide_cells = Vec::new();
+		wide_cells.extend(wide_pair('漢', s1));
+		wide_cells.extend(wide_pair('🦀', s1));
+		wide_cells.extend(wide_pair('字', s2));
+		assert!(is_wide_pair(&wide_cells));
+		let mut wout = Vec::new();
+		let (wcount, wbytes) = push_wide_segment(&wide_cells, &mut wout);
+		assert_eq!((wcount, wbytes), (4, "漢🦀".len()));
+		assert_eq!(wout, "漢🦀".as_bytes());
+		// A spacer with a different style must not match as a plain wide pair.
+		let mut mismatched = wide_pair('漢', s1);
+		mismatched[1].set_pen(&s2.pen());
+		assert!(!is_wide_pair(&mismatched));
 	}
 }

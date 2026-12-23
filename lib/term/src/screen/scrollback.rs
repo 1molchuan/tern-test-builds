@@ -51,8 +51,15 @@ use crate::{
 
 /// Lines per cold page.
 pub(crate) const PAGE: usize = 128;
-/// Recent lines kept unpacked (the tail holds up to `HOT + PAGE`).
+/// Recent lines kept unpacked (the tail holds up to `HOT + PAGE`, or
+/// `HOT + BURST_PAGES * PAGE` once streaming past `BURST_PAGES` cold pages).
 const HOT: usize = 128;
+/// Cold pages sealed together once a scrollback is in a streaming burst,
+/// amortizing packer wakeups without enlarging small scrollbacks.
+const BURST_PAGES: usize = 4;
+/// Cold pages already present before switching from 1-page to [`BURST_PAGES`]
+/// sealing (keeps small scrollbacks under ~1,000 lines tightly paged).
+const BURST_THRESHOLD: usize = 8;
 /// Pages' worth of returned cell buffers kept for rows scrolling in at most
 /// (see [`Scrollback::push_back`]).
 const SPARE_PAGES: usize = 8;
@@ -63,34 +70,46 @@ const SPARE_PAGES: usize = 8;
 const OPEN_PAGES: usize = 16;
 
 /// The lines of a page that the screen indexes on the side (surface
-/// anchors, prompt bars), by index within the page, ascending: what a page
-/// tells without being unpacked.
+/// anchors, prompt bars) and whether any line may carry an OSC 8 hyperlink,
+/// by index within the page, ascending: what a page tells without being
+/// unpacked.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Landmarks {
 	/// Lines anchoring a surface, with it.
-	anchors:  Box<[(u8, SurfaceId)]>,
+	anchors:   Box<[(u8, SurfaceId)]>,
 	/// Lines with a prompt bar above them.
-	bars:     Box<[u8]>,
+	bars:      Box<[u8]>,
 	/// Those of them whose command finished, with its exit status.
-	statuses: Box<[(u8, i32)]>,
+	statuses:  Box<[(u8, i32)]>,
+	/// Whether any line of the page may contain a non-zero hyperlink id
+	/// (in-memory only; restored snapshots default conservatively to `true`).
+	has_links: bool,
 }
 
 impl Landmarks {
-	/// The landmarks among `lines`.
+	/// The landmarks among `lines`, gathered in a single pass.
 	fn of(lines: &[Line]) -> Self {
-		let at = (0u8..).zip(lines);
+		let mut anchors = Vec::new();
+		let mut bars = Vec::new();
+		let mut statuses = Vec::new();
+		let mut has_links = false;
+		for (at, line) in (0u8..).zip(lines) {
+			has_links |= line.has_links();
+			if let Some(surface) = line.surface {
+				anchors.push((at, surface));
+			}
+			if let Some(bar) = &line.bar {
+				bars.push(at);
+				if let Some(status) = bar.status() {
+					statuses.push((at, status));
+				}
+			}
+		}
 		Self {
-			anchors:  at
-				.clone()
-				.filter_map(|(at, line)| Some((at, line.surface?)))
-				.collect(),
-			bars:     at
-				.clone()
-				.filter_map(|(at, line)| line.bar.as_ref().map(|_| at))
-				.collect(),
-			statuses: at
-				.filter_map(|(at, line)| Some((at, line.bar.as_ref()?.status()?)))
-				.collect(),
+			anchors: anchors.into_boxed_slice(),
+			bars: bars.into_boxed_slice(),
+			statuses: statuses.into_boxed_slice(),
+			has_links,
 		}
 	}
 }
@@ -146,7 +165,7 @@ impl TryFrom<pb::Landmarks> for Landmarks {
 		{
 			return Err(Corrupt);
 		}
-		Ok(Self { anchors, bars, statuses })
+		Ok(Self { anchors, bars, statuses, has_links: true })
 	}
 }
 
@@ -205,13 +224,8 @@ impl Page {
 			.packed
 			.as_ref()
 			.and_then(|p| {
-				let raw = p
-					.raw()
-					.inspect_err(|e| {
-						tracing::warn!(error = %e, "cannot decompress scrollback page");
-					})
-					.ok()?;
-				let mut lines = pack::decode_lines(&raw)
+				let mut lines = p
+					.decode_lines()
 					.inspect_err(|e| {
 						tracing::warn!(error = %e, "cannot decode scrollback page");
 					})
@@ -487,34 +501,61 @@ impl Scrollback {
 		self.hot.get_mut(index - cold)
 	}
 
-	/// Appends the newest line, sealing a page once the tail is long.
+	/// Appends the newest line, sealing one or [`BURST_PAGES`] cold pages once
+	/// the hot tail reaches its threshold.
 	pub(crate) fn push_back(&mut self, line: Line) {
 		self.hot.push_back(line);
-		if self.hot.len() >= HOT + PAGE {
+		let batch = if self.pages.len() >= BURST_THRESHOLD {
+			BURST_PAGES
+		} else {
+			1
+		};
+		if self.hot.len() >= HOT + batch * PAGE {
+			self.seal_hot(batch);
+		}
+	}
+
+	/// Seals `count` pages from the front of `hot` and submits them together to
+	/// the packer thread.
+	fn seal_hot(&mut self, count: usize) {
+		self.trim_open();
+		let in_flight = self.pending.len();
+		let (pages, spares) = (&mut self.pages, &mut self.spares);
+		self.pending.retain(|&name| {
+			let Some(packed) = page_mut(pages, self.base, name).and_then(|p| p.packed.as_mut()) else {
+				return false;
+			};
+			let Some(returned) = packed.poll() else {
+				return true;
+			};
+			spares.extend(returned);
+			false
+		});
+		// Keep enough spare buffers for the next batch plus in-flight pages so
+		// streaming output recycles without fresh `Line::blank` allocations.
+		self
+			.spares
+			.truncate((in_flight + count + 1).min(SPARE_PAGES) * PAGE);
+		if count == 1 {
 			let page: Vec<Line> = self.hot.drain(..PAGE).collect();
-			self.trim_open();
-			let in_flight = self.pending.len();
-			let (pages, spares) = (&mut self.pages, &mut self.spares);
-			self.pending.retain(|&name| {
-				let Some(packed) = page_mut(pages, self.base, name).and_then(|p| p.packed.as_mut())
-				else {
-					return false;
-				};
-				let Some(returned) = packed.poll() else {
-					return true;
-				};
-				spares.extend(returned);
-				false
-			});
-			// The pages in flight return a page's worth each: keep two more
-			// than were in flight, so streaming output that keeps the
-			// packers behind still finds buffers while the next pages pack,
-			// and slower output gives the extra ones up.
-			self
-				.spares
-				.truncate((in_flight + 2).min(SPARE_PAGES) * PAGE);
 			self.pending.push_back(self.base + self.pages.len() as u64);
 			self.pages.push_back(Page::new(page));
+			return;
+		}
+		let mut raw_pages = Vec::with_capacity(count);
+		let mut landmarks = Vec::with_capacity(count);
+		for _ in 0..count {
+			let page: Vec<Line> = self.hot.drain(..PAGE).collect();
+			landmarks.push(Some(Landmarks::of(&page)));
+			raw_pages.push(page);
+		}
+		for (packed, marks) in Packed::batch(raw_pages).into_iter().zip(landmarks) {
+			self.pending.push_back(self.base + self.pages.len() as u64);
+			self.pages.push_back(Page {
+				packed:    Some(packed),
+				lines:     OnceCell::new(),
+				landmarks: marks,
+			});
 		}
 	}
 
@@ -740,8 +781,96 @@ impl Scrollback {
 	/// line of it changed, packed again on this thread before the next, so
 	/// changing a long scrollback through (marking, renumbering hyperlinks)
 	/// holds one page of lines at a time.
+	#[cfg(test)]
 	pub(crate) fn for_each_mut(&mut self, f: impl FnMut(&mut Line) -> bool) {
 		self.change(|_| true, f);
+	}
+
+	/// Remaps or clears OSC 8 hyperlink ids across the scrollback, oldest
+	/// first. Cold [`Codec::Live`] pages whose full line range is live are
+	/// rewritten directly in their packed bytes without decoding into
+	/// `Vec<Cell>`; link-free cold pages are skipped altogether.
+	pub(crate) fn remap_links(&mut self, mut remap_id: impl FnMut(u32) -> u32) {
+		fn apply_lines(lines: &mut [Line], remap_id: &mut impl FnMut(u32) -> u32) -> bool {
+			let mut any_changed = false;
+			for line in lines {
+				if !line.has_links() {
+					continue;
+				}
+				let mut any_link = false;
+				for cell in line.cells_mut() {
+					let old = cell.link();
+					if old == 0 {
+						continue;
+					}
+					let new = remap_id(old);
+					any_changed |= new != old;
+					any_link |= new != 0;
+					cell.set_link(new);
+				}
+				line.set_has_links(any_link);
+			}
+			any_changed
+		}
+		let skip = self.skip;
+		for (i, page) in self.pages.iter_mut().enumerate() {
+			let from = if i == 0 { skip } else { 0 };
+			if let Some(lines) = page.lines.get_mut() {
+				if apply_lines(&mut lines[from..], &mut remap_id) {
+					page.packed = None;
+				}
+				continue;
+			}
+			if page
+				.landmarks
+				.as_ref()
+				.is_some_and(|known| !known.has_links)
+			{
+				continue;
+			}
+			if from == 0
+				&& let Some(packed) = &page.packed
+			{
+				let (bytes, codec) = packed.shared();
+				if codec == Codec::Live
+					&& let Ok(remapped) = pack::remap_live_links(&bytes, &mut remap_id)
+				{
+					if let Some(new_bytes) = remapped.bytes {
+						page.packed = Some(Packed::new(new_bytes, Codec::Live));
+					}
+					if let Some(known) = &mut page.landmarks {
+						known.has_links = remapped.has_links;
+					}
+					continue;
+				}
+			}
+			let mut lines = page.unpack();
+			if !apply_lines(&mut lines[from..], &mut remap_id) {
+				if let Some(known) = &mut page.landmarks {
+					known.has_links = lines[from..].iter().any(Line::has_links);
+				}
+				continue;
+			}
+			let landmarks = Some(Landmarks::of(&lines));
+			let mut packed = Packed::here(lines);
+			let room = (2 * PAGE).saturating_sub(self.spares.len());
+			self
+				.spares
+				.extend(packed.poll().unwrap_or_default().into_iter().take(room));
+			*page = Page { packed: Some(packed), lines: OnceCell::new(), landmarks };
+		}
+		apply_lines(self.hot.make_contiguous(), &mut remap_id);
+	}
+
+	/// Whether any cold page may currently carry OSC 8 hyperlinks.
+	pub(crate) fn has_linked_cold_pages(&self) -> bool {
+		self.pages.iter().any(|page| {
+			if let Some(lines) = page.lines.get() {
+				lines.iter().any(Line::has_links)
+			} else {
+				page.landmarks.as_ref().is_none_or(|known| known.has_links)
+			}
+		})
 	}
 
 	/// Removes the surface anchors `stray` picks, unpacking only the cold
