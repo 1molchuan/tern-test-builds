@@ -16,7 +16,8 @@ pub(super) enum Read {
 	/// Vibrant ink ([`Layer::vibrancy`]): the region kept for the ink's
 	/// `fmode::VIBRANT` pass (its parameters' index in `bufs.fparams` and the
 	/// pass, whose `aux` becomes the result's atlas). Nothing composites.
-	Vibrant(usize, Op),
+	/// `late` when the ink's raster is drawn among the parent's segments.
+	Vibrant { params: usize, pass: Op, late: bool },
 }
 
 /// A backdrop read planned: its result key and where the result lies.
@@ -108,10 +109,11 @@ impl Canvas {
 		if shape.is_empty() {
 			return None;
 		}
+		let late = matches!(purpose, Read::Vibrant { late: true, .. });
 		let (seed, mut ink, density) = match purpose {
 			Read::Composite => (false, None, scale),
 			Read::Seed(density) => (true, None, density),
-			Read::Vibrant(params, pass) => (false, Some((params, pass)), scale),
+			Read::Vibrant { params, pass, .. } => (false, Some((params, pass)), scale),
 		};
 		let vibrant = ink.is_some();
 		// Sensing still uses the unfiltered shape. A clip that covers nothing
@@ -351,7 +353,11 @@ impl Canvas {
 					*aux = Tex::Backdrop(job.0);
 				}
 				self.place_vibrant(params, origin, planned.tex_origin, margin, [rw, rh]);
-				self.bufs.ops.push(pass);
+				if late {
+					parent.segs.push(Seg::Ops(vec![pass]));
+				} else {
+					self.bufs.ops.push(pass);
+				}
 			}
 			return Some(planned);
 		}

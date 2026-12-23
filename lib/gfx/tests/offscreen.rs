@@ -469,6 +469,7 @@ test_gpu::batch!(shared_device_pixel_regressions:
 	backdrop_glass_then_blur_keeps_punch_over_opaque_parent,
 	backdrop_glass_magnified_scale_keeps_outer_coverage,
 	seeded_glass_warm_cache_after_ancestor_clip_change_matches_fresh,
+	ink_holding_ink_matches_fresh_renders_when_its_raster_is_kept,
 	magnified_backdrops_remove_what_lies_under_their_whole_edge,
 	glass_seeding_a_coarse_raster_fills_its_outer_texels,
 	a_vastly_minified_backdrop_keeps_its_antialiased_edge,
@@ -3195,6 +3196,54 @@ fn seeded_glass_warm_cache_after_ancestor_clip_change_matches_fresh() {
 	let after_warm = draw(&mut warm, 48.0, Rgba::WHITE);
 	let after_fresh = draw(&mut Renderer::new(&gpu), 48.0, Rgba::WHITE);
 	assert_eq!(after_warm, after_fresh);
+}
+
+/// Ink whose raster starts with its own backdrop reads that raster only once
+/// it is drawn, also in the frame that first keeps it.
+#[cfg_attr(not(target_os = "macos"), test)]
+fn ink_holding_ink_matches_fresh_renders_when_its_raster_is_kept() {
+	let bounds = Rect::new(16.0, 8.0, 96.0, 48.0);
+	let make = |over: Rgba, groups: u8| {
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		let page = Paint::Solid(Rgba::new(0.3, 0.32, 0.4, 1.0));
+		scene.fill(Rect::new(0.0, 0.0, 128.0, 256.0), Radii::ZERO, &page);
+		// Each takes a target of the ink's size, so the ink's raster cannot
+		// land in the one that holds its pixels from the frame before.
+		for i in 0..groups {
+			let at = bounds + Vec2::new(0.0, 64.0 * f32::from(i + 1));
+			let mut group = Layer::new(at);
+			group.filters = vec![Filter::Blur(2.0)];
+			scene.push_layer(group);
+			scene.fill(at, Radii::ZERO, &Paint::Solid(RED));
+			scene.pop_layer();
+		}
+		let mut outer = Layer::new(bounds);
+		outer.backdrop = vec![Filter::Brightness(0.3)];
+		outer.backdrop_shape = Some((bounds, Radii::all(12.0)));
+		outer.vibrancy = Some(Vibrancy { level: VibrancyLevel::Primary, dark: true });
+		scene.push_layer(outer);
+		let mut ink = Layer::new(bounds);
+		ink.vibrancy = Some(Vibrancy { level: VibrancyLevel::Primary, dark: true });
+		scene.push_layer(ink);
+		scene.fill(Rect::new(40.0, 20.0, 48.0, 20.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+		scene.pop_layer();
+		scene.pop_layer();
+		scene.fill(Rect::new(48.0, 24.0, 8.0, 8.0), Radii::ZERO, &Paint::Solid(over));
+		scene
+	};
+	let gpu = test_gpu::device().expect("GPU device");
+	let draw = |renderer: &mut Renderer, (over, groups)| {
+		let scene = make(over, groups);
+		renderer.render_to_image(&gpu, &scene, &mut Blocks, 128, 256, 1.0, Rgba::WHITE)
+	};
+	let mut kept = Renderer::new(&gpu);
+	for (step, look) in [(RED, 0), (Rgba::BLACK, 3), (RED, 3), (Rgba::WHITE, 1)]
+		.into_iter()
+		.enumerate()
+	{
+		let (a, b) = (draw(&mut kept, look), draw(&mut Renderer::new(&gpu), look));
+		assert_eq!(max_diff_in(&a, &b, Rect::new(0.0, 0.0, 128.0, 64.0)), 0, "step {step}");
+	}
 }
 
 /// Glass reading a margin narrower than its magnified edge ramp leaves the

@@ -447,7 +447,8 @@ impl Canvas {
 				let raster = (out, [uw, uh]);
 				let (params, target, pass) =
 					self.vibrant_pass(sh, cx.device, parent, &m, raster, origin, step, vibrancy);
-				let read = Read::Vibrant(params, pass);
+				let late = inline && !hit;
+				let read = Read::Vibrant { params, pass, late };
 				if let Some(planned) =
 					self.plan_backdrop(cx, sh, parent, layer, &m, shape, radii, opacity, read)
 				{
