@@ -387,7 +387,8 @@ impl RelayText {
 /// fingerprint of the message group's text and its occurrence; Codex resolves
 /// it against the item ids of its turns (its agent message chunks carry the
 /// item id) and forks after the turn holding it, falling back to the
-/// fingerprint of an agent message's text. Both read the same id: the
+/// fingerprint of an agent message's text. Antigravity resolves only the id
+/// (`step-<n>`) and forks after the turn holding it. All read the same id: the
 /// `messageId` of the turn's last text block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForkPoint {

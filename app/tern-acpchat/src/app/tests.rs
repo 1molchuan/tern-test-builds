@@ -1046,6 +1046,87 @@ fn a_saved_antigravity_model_lands_before_the_launch_prompt() {
 }
 
 #[test]
+fn rewinding_an_antigravity_chat_forks_it_after_the_answer_before_the_prompt() {
+	// What agy 1.6.3 answers `initialize` with, trimmed. Its messages carry
+	// their step as an id since 1.5.29, which also learned to cut there.
+	let init = json!({
+		"protocolVersion": 1,
+		"agentInfo": {"name": "Antigravity ACP Server", "version": "1.6.3"},
+		"agentCapabilities": {"loadSession": true, "sessionCapabilities": {"fork": {}, "resume": {}}},
+	});
+	let rewound = |ids: bool| {
+		let mut chat = Chat::with(init.clone());
+		for (prompt, answer, step) in [("first", "ONE", "step-2"), ("second", "TWO", "step-4")] {
+			chat.submit(prompt, Delivery::Interrupt);
+			let mut chunk = json!({"sessionUpdate": "agent_message_chunk",
+				"content": {"type": "text", "text": answer}});
+			if ids {
+				chunk["messageId"] = json!(step);
+			}
+			let update = serde_json::from_value(chunk).expect("a reply chunk");
+			let note = acp::SessionNotification::new(acp::SessionId::new("s1"), update);
+			chat.app.event(&mut chat.ui, Event::Update(note));
+			chat.answer(Some(prompt), Ok(json!({"stopReason": "end_turn"})));
+		}
+		let second = (0..chat.app.transcript.items().len())
+			.find(|&i| chat.app.transcript.user_text(i) == Some("second"))
+			.expect("the second prompt");
+		chat.app.rewind(second);
+		assert_eq!(chat.app.draft.composer.text, "second");
+		chat
+	};
+
+	let mut chat = rewound(true);
+	let fork = &chat.wire(3)[2];
+	assert_eq!(
+		(&fork["method"], &fork["params"]["sessionId"]),
+		(&json!("session/fork"), &json!("s1"))
+	);
+	assert_eq!(
+		fork["params"]["_meta"]["jetbrains"]["air"]["fork"],
+		json!({"version": 1, "messageId": "step-2", "messageFingerprint": ext::fingerprint("ONE"),
+			"messageOccurrence": 1})
+	);
+	chat.reply(|p| matches!(p, Pending::Fork(_)), Ok(json!({"sessionId": "s2"})));
+	let load = &chat.wire(4)[3];
+	assert_eq!(
+		(&load["method"], &load["params"]["sessionId"]),
+		(&json!("session/load"), &json!("s2"))
+	);
+
+	// agy won't fork a conversation that has run subagents: the messages
+	// before the prompt go along as text.
+	let mut chat = rewound(true);
+	let error = RpcError {
+		code:    -32603,
+		message: "Failed to fork session s1: failed to fork conversation s1: forking is not \
+		          supported for conversations that have invoked subagents"
+			.to_owned(),
+		data:    None,
+	};
+	chat.reply(|p| matches!(p, Pending::Fork(_)), Err(error));
+	assert_eq!(chat.wire(4)[3]["method"], "session/new");
+	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s3"})));
+	assert_eq!(chat.app.draft.composer.text, "second");
+	let texts: Vec<&str> = (0..chat.app.transcript.items().len())
+		.filter_map(|i| chat.app.transcript.user_text(i))
+		.collect();
+	assert_eq!(texts, ["first"]);
+	assert!(chat.app.transcript.rewind_context().is_some());
+	assert!(
+		!chat
+			.app
+			.transcript
+			.items()
+			.iter()
+			.any(|item| matches!(item.entry, Entry::Error { .. }))
+	);
+
+	// An older agy sends no ids to cut at.
+	assert_eq!(rewound(false).wire(3)[2]["method"], "session/new");
+}
+
+#[test]
 fn only_antigravity_takes_a_model_name_for_the_id_it_spells() {
 	let mut agy = Chat::agy();
 	agy.app.session.legacy = legacy::Models::from_response(&agy_session());

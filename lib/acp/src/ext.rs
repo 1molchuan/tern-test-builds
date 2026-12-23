@@ -36,8 +36,9 @@
 //!   `_meta["openhands.dev/metrics"].status_line` ([`status_line`]).
 //! - Kimi, Qwen: auth methods in an error's `data.authMethods`
 //!   ([`error_auth_methods`]).
-//! - Antigravity: its step list as `update_steps` tool calls ([`steps`]), and
-//!   steering by another `session/prompt` ([`prompt_steering`]).
+//! - Antigravity: its step list as `update_steps` tool calls ([`steps`]),
+//!   steering by another `session/prompt` ([`prompt_steering`]), and AIR's fork
+//!   points by `messageId` alone.
 //!
 //! Parsing is lenient: unknown strings and missing optional fields degrade
 //! to `None` (or [`AuthKind::Other`]) instead of failing.
@@ -778,8 +779,9 @@ pub fn fingerprint(text: &str) -> String {
 /// Its shape is `{jetbrains: {air: {fork: {version: 1, messageId,
 /// messageFingerprint?, messageOccurrence?}}}}`. The adapters fork up to and
 /// including message `message_id` (Claude's API message id or uuid, Codex's
-/// item id); `fingerprint` ([`fingerprint`]) and the 1-based `occurrence` among
-/// the messages with that fingerprint find it when the id is not known.
+/// item id, Antigravity's `step-<n>`); `fingerprint` ([`fingerprint`]) and the
+/// 1-based `occurrence` among the messages with that fingerprint find it when
+/// Claude's or Codex's adapter doesn't know the id.
 pub fn fork_meta(
 	message_id: &str,
 	fingerprint: Option<&str>,

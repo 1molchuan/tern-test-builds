@@ -22,8 +22,9 @@ pub(super) enum Pending {
 	Load(acp::SessionId),
 	/// `session/resume` of this session.
 	Resume(acp::SessionId),
-	/// `session/fork`.
-	Fork,
+	/// `session/fork`; a rewind's keeps this many transcript entries should
+	/// the agent refuse to cut the session.
+	Fork(Option<usize>),
 	/// `session/list`, to continue the newest session.
 	Newest,
 	/// `session/list`, for the sessions picker.

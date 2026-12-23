@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Idle omp and agent chats could end at a bare shell prompt instead of going to sleep (Settings › Agents › Hibernate idle panes)
 
+#### omp & agent chats
+
+- Editing an earlier prompt in an Antigravity chat made it forget the files it had read and commands it had run (chats that used subagents still do)
+
 ## 1.0.3
 
 ### Added
