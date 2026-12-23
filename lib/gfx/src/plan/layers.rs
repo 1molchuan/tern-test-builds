@@ -302,6 +302,7 @@ impl Canvas {
 					params: [1.0, 0.0, surf.packed_clip(), seed.comp.params[3]],
 					..seed.comp
 				};
+				Self::place_seed(parent, seed, self.bufs.comps.len());
 				self.push_comp(&mut surf, comp, Pipe::Comp(BlendMode::Normal), seed.tex);
 				self.finish_item(sh, &mut surf, mix(seed.key, SEED_ITEM));
 			}

@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- Scrolling a chat takes the GPU far less work under the composer and the Latest button, most of all in light themes
+
 ## 1.0.3
 
 ### Added
