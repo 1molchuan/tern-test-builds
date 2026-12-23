@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- While you drag a side tab, the long titles of the others no longer spill over the terminal
+
 ## 1.0.3
 
 ### Added
