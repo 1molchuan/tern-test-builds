@@ -4792,13 +4792,14 @@ mod tests {
 
 	/// A gradient mask over a filtered box is applied by the layer's own
 	/// composite wherever the box lies on the texel grid; only ink past the
-	/// box needs the mask drawn as a group.
+	/// box needs the mask drawn as a group. A fragment root, whose ink comes
+	/// from its recording, follows the same rule.
 	#[test]
 	fn a_filtered_box_off_the_texel_grid_keeps_its_mask_on_the_layer() {
 		let Ok(gpu) = gfx::Gpu::new() else {
 			return;
 		};
-		let on_layer = |size: &str, extra: &str, scale: f32| {
+		let on_layer = |retention: Retention, size: &str, extra: &str, scale: f32| {
 			let mut renderer = gfx::Renderer::new(&gpu);
 			let mut doc = Document::new();
 			let errors = doc.add_sheet(
@@ -4810,7 +4811,8 @@ mod tests {
 			);
 			assert!(errors.is_empty(), "{errors:?}");
 			let body = doc.body();
-			div(&mut doc, body, "veil");
+			let veil = div(&mut doc, body, "veil");
+			doc.set_retention(veil, retention);
 			doc.set_viewport(120.0, 120.0, scale);
 			doc.update(0.0);
 			let scene = doc.scene(&gpu, &mut renderer);
@@ -4818,14 +4820,17 @@ mod tests {
 				.layers()
 				.any(|(_, layer)| !layer.filters.is_empty() && layer.mask.is_some())
 		};
-		for (size, scale) in [
-			("width:80px;height:60px", 1.0),
-			("width:80px;height:60.4px", 2.0),
-			("width:80px;height:61px", 2.625),
-		] {
-			assert!(on_layer(size, "", scale), "{size} at {scale}x");
-			let spill = "box-shadow:0 0 0 8px #f00";
-			assert!(!on_layer(size, spill, scale), "{size} at {scale}x with a shadow past it");
+		for retention in [Retention::NONE, Retention::FRAGMENT] {
+			for (size, scale) in [
+				("width:80px;height:60px", 1.0),
+				("width:80px;height:60.4px", 2.0),
+				("width:80px;height:61px", 2.625),
+			] {
+				let case = format!("{size} at {scale}x, {retention:?}");
+				assert!(on_layer(retention, size, "", scale), "{case}");
+				let spill = "box-shadow:0 0 0 8px #f00";
+				assert!(!on_layer(retention, size, spill, scale), "{case} with a shadow past it");
+			}
 		}
 	}
 
