@@ -17,7 +17,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- Opening a subagent of an ACP agent showed its thoughts as replies, and they split its "Worked for" fold
+- An ACP agent's subagents showed their thoughts as replies, which split the "Worked for" fold on a subagent's page
 
 ## 1.0.3
 
