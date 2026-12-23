@@ -1061,6 +1061,11 @@ struct Row {
 	pane_id:          Option<u64>,
 	task_id:          Option<String>,
 	title:            String,
+	/// Short remote machine label displayed after the title (omitted for
+	/// same-host subtasks and top-level sessions).
+	host_short:       Option<String>,
+	/// Full remote machine name preserved in hover tooltip, ARIA, and search.
+	host_full:        Option<String>,
 	dir:              String,
 	card:             Option<deck::Card>,
 	detail:           String,
@@ -1107,22 +1112,82 @@ impl TaskIndex {
 	}
 }
 
+fn first_prompt(p: &Pane) -> Option<String> {
+	use stencil_term::surface::part::{self, Chat};
+
+	use crate::plugins::ops::agents;
+	let doc = agents::chat(p)?.doc();
+	let node = agents::find(doc, doc.get("main")?, &|n| part::chat(n) == Some(Chat::Prompt))?;
+	let text = agents::content(doc, node);
+	Some(text.trim().lines().next()?.chars().take(160).collect())
+}
+
+/// Tab title source shared with the tab strip: an explicit tab name (when this
+/// pane names its tab), else `Pane::title()` (OSC/surface title). Returns
+/// `None` while the tab has no title yet.
+fn tab_title_of(session: &Session, p: &Pane) -> Option<String> {
+	let tab_name = session
+		.tab_of(p.id)
+		.and_then(|i| session.tabs.get(i))
+		.filter(|t| t.root.leaves().len() == 1 || t.focused_leaf() == p.id)
+		.and_then(|t| t.name.as_deref())
+		.map(str::trim)
+		.filter(|s| !s.is_empty())
+		.map(str::to_owned);
+	tab_name.or_else(|| {
+		p.title()
+			.map(str::trim)
+			.filter(|s| !s.is_empty())
+			.map(str::to_owned)
+	})
+}
+
+/// Main session title: shares the tab's title source, falling back to the
+/// first prompt only while the tab has no title yet.
+fn session_title(session: &Session, p: &Pane) -> String {
+	tab_title_of(session, p).unwrap_or_else(|| title(p))
+}
+
 pub(super) fn title(p: &Pane) -> String {
 	p.agent
 		.thread
 		.as_ref()
 		.and_then(|t| t.title.clone())
-		.or_else(|| p.status()?.title.clone().filter(|s| !s.is_empty()))
+		.filter(|s| !s.is_empty())
 		.or_else(|| {
-			use stencil_term::surface::part::{self, Chat};
-
-			use crate::plugins::ops::agents;
-			let doc = agents::chat(p)?.doc();
-			let node = agents::find(doc, doc.get("main")?, &|n| part::chat(n) == Some(Chat::Prompt))?;
-			let text = agents::content(doc, node);
-			Some(text.trim().lines().next()?.chars().take(160).collect())
+			p.title()
+				.map(str::trim)
+				.filter(|s| !s.is_empty())
+				.map(str::to_owned)
 		})
+		.or_else(|| p.status()?.title.clone().filter(|s| !s.is_empty()))
+		.or_else(|| first_prompt(p))
 		.unwrap_or_else(|| p.label())
+}
+
+fn strip_user(name: &str) -> &str {
+	match name.split_once('@') {
+		Some((user, host)) if !user.is_empty() && !host.is_empty() => host,
+		_ => name,
+	}
+}
+
+/// Omits a leading `user@` from a remote machine name unless another known
+/// host collapses to the same host part.
+fn short_host_name(session: &Session, full: &str, host_id: Option<HostId>) -> String {
+	let short = strip_user(full);
+	if short == full {
+		return full.to_owned();
+	}
+	let ambiguous = session
+		.hosts()
+		.iter()
+		.any(|h| Some(h.id) != host_id && strip_user(&h.name).eq_ignore_ascii_case(short));
+	if ambiguous {
+		full.to_owned()
+	} else {
+		short.to_owned()
+	}
 }
 
 fn is_open(panel: &Panel, query: &str, key: &Folder) -> bool {
@@ -1225,19 +1290,23 @@ fn build_task_only_row(
 		.map(|p| p.id);
 	let state = SubtaskState::Task(task.state);
 	let ops = TaskOps::compute(state, task.reason, true, pane_id.is_some());
-	let same_host = parent_host.is_some() && task_host_id(session, &task.node) == parent_host;
+	let target_host = task_host_id(session, &task.node);
+	let same_host = parent_host.is_some() && target_host == parent_host;
 	let node_name = node_display_name(session, &task.node);
-	let row_title = if same_host || node_name.is_empty() {
-		task.title.clone()
+	let (host_short, host_full) = if same_host || node_name.is_empty() {
+		(None, None)
 	} else {
-		format!("{node_name} · {}", task.title)
+		let short = short_host_name(session, &node_name, target_host);
+		(Some(short), Some(node_name))
 	};
 	let detail = state.row_meta(task.reason, Some(task.updated_ms), task.ended_ms, now_ms, is_phone);
 	Row {
 		dom_key: format!("task:{}", task.id),
 		pane_id,
 		task_id: Some(task.id.clone()),
-		title: row_title,
+		title: task.title.clone(),
+		host_short,
+		host_full,
 		dir: task.cwd.to_string_lossy().into_owned(),
 		card: None,
 		detail,
@@ -1383,20 +1452,24 @@ fn build_row(
 	if completed_folded {
 		links.retain(|link| !link.state.is_completed());
 	}
-	let row_title = if is_link {
-		if parent_host == Some(host_id) {
-			title(pane)
+	let (row_title, host_short, host_full) = if is_link {
+		let t = title(pane);
+		if parent_host == Some(host_id) || node.name.is_empty() {
+			(t, None, None)
 		} else {
-			format!("{} · {}", node.name, title(pane))
+			let short = short_host_name(ctx.session, &node.name, Some(host_id));
+			(t, Some(short), Some(node.name.clone()))
 		}
 	} else {
-		card.beside(title(pane))
+		(card.beside(session_title(ctx.session, pane)), None, None)
 	};
 	Some(Row {
 		dom_key: format!("pane:{}", pane.id),
 		pane_id: Some(pane.id),
 		task_id,
 		title: row_title,
+		host_short,
+		host_full,
 		dir: pane.dir.path.to_string_lossy().into_owned(),
 		card: Some(card),
 		detail,
@@ -1414,7 +1487,11 @@ fn build_row(
 
 fn filter_row(row: &mut Row, query: &str, ancestor_matched: bool) -> bool {
 	let matches = |text: &str| query.is_empty() || text.to_lowercase().contains(query);
-	if ancestor_matched || matches(&row.title) || matches(&row.dir) {
+	if ancestor_matched
+		|| matches(&row.title)
+		|| row.host_full.as_deref().is_some_and(matches)
+		|| matches(&row.dir)
+	{
 		return true;
 	}
 	row.children.retain(|c| matches(&c.label));
@@ -1870,11 +1947,16 @@ fn paint_link(
 		.is_some_and(|tid| overlay.is_open_for(tid));
 	let state_key = row.state.key();
 	let status_aria = row.state.label(row.reason);
-	let row_aria = if status_aria.is_empty() {
-		None
-	} else {
-		Some(format!("{} — {}", row.title, status_aria))
+	let full_title = match row.host_full.as_deref() {
+		Some(host) => format!("{} · {host}", row.title),
+		None => row.title.clone(),
 	};
+	let row_aria = if status_aria.is_empty() {
+		row.host_full.as_ref().map(|_| full_title.clone())
+	} else {
+		Some(format!("{full_title} — {status_aria}"))
+	};
+	let has_tail = row.host_short.is_some() || (count > 0 && !row.open) || !row.detail.is_empty();
 	ui!(retain doc, parent =>
 		<div class="ap-sub">
 			<div class="ap-line ap-subline"
@@ -1897,17 +1979,25 @@ fn paint_link(
 					aria-expanded={(count > 0 && row.pane_id.is_some()).then_some(if row.open { "true" } else { "false" })}
 					aria-selected={if selected { "true" } else { "false" }}
 					aria-label={row_aria.as_deref()}
+					title={full_title.as_str()}
 					tabindex={if selected { "0" } else { "-1" }}
 					data-task-state={state_key}
 					data-ap-task={row.task_id.as_deref()}
 					data-ap-idx={index_map.get(&key).map(usize::to_string)}
 					on:click={row_activate(row)}>
 					{|doc, parent| paint_status_mark(doc, parent, row.state)}
-					<span class="ap-sub-text">
+					<span class="ap-sub-text" class:has-host={row.host_short.is_some()}>
 						<span class="ap-name">{row.title.as_str()}</span>
-						if count > 0 && !row.open { <span class="ap-meta">{count}</span> }
-						if !row.detail.is_empty() {
-							<span class="ap-meta" data-task-state={state_key}>{row.detail.as_str()}</span>
+						if has_tail {
+							<span class="ap-sub-tail">
+								if let Some(host) = row.host_short.as_deref() {
+									<span class="ap-sub-host">{host}</span>
+								}
+								if count > 0 && !row.open { <span class="ap-meta">{count}</span> }
+								if !row.detail.is_empty() {
+									<span class="ap-meta" data-task-state={state_key}>{row.detail.as_str()}</span>
+								}
+							</span>
 						}
 					</span>
 				</button>

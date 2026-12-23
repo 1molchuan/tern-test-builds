@@ -278,7 +278,7 @@ fn tools() -> Value {
 			json!({
 				"agent": text("Agent ID, as hosts lists it"),
 				"prompt": text("What the agent is to do; it sees nothing of your conversation"),
-				"host": text("Machine to run on, by name or address; yours unless given"),
+				"host": text("Machine to run on, as `host` in what hosts lists; yours unless given"),
 				"cwd": text("Working directory on that machine"),
 				"title": text("Short name of the task"),
 				"watch": watch(),

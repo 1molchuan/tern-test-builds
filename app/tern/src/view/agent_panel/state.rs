@@ -71,6 +71,9 @@ impl SubtaskState {
 			Self::Task(State::Failed) if reason == Some(Reason::Interrupted) => {
 				tr!("stage.tasks.state_interrupted")
 			},
+			Self::Task(State::Failed) if reason == Some(Reason::UserStopped) => {
+				tr!("stage.tasks.state_user_stopped")
+			},
 			Self::Task(State::Failed) if reason == Some(Reason::NotAllowed) => {
 				tr!("stage.tasks.state_not_allowed")
 			},
@@ -235,6 +238,8 @@ pub(super) fn reason_note(reason: Reason) -> Cow<'static, str> {
 		Reason::Interrupted => tr!("stage.tasks.reason_interrupted"),
 		Reason::AgentError => tr!("stage.tasks.reason_error"),
 		Reason::NotAllowed => tr!("stage.tasks.reason_not_allowed"),
+		Reason::NotStarted => tr!("stage.tasks.reason_not_started"),
+		Reason::UserStopped => tr!("stage.tasks.reason_user_stopped"),
 	}
 }
 

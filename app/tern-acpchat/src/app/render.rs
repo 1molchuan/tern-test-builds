@@ -142,6 +142,7 @@ impl App {
 				placeholder,
 				sendable: self.session.id.is_some() && !readonly,
 				readonly,
+				failure: self.agent.failure.as_deref(),
 				busy: age.map(|age| dock::Busy { label: &label, age }),
 				queued: &self.prompts.queue,
 				steering: self

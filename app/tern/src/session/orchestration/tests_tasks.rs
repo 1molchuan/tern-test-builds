@@ -146,6 +146,14 @@ impl Rig {
 		(task, pane, log)
 	}
 
+	/// The parent took up what it was woken for, and is done with it.
+	fn parent_rests(&mut self) {
+		for state in ["working", "done"] {
+			status(&mut self.s, self.main, state);
+			self.s.poll();
+		}
+	}
+
 	fn finish(&mut self, pane: u64, node: &str, text: &str) {
 		reply(&mut self.s, pane, node, text);
 		status(&mut self.s, pane, "done");
@@ -291,11 +299,11 @@ fn a_turn_its_user_stopped_is_interrupted_and_keeps_what_was_said() {
 	reply(&mut r.s, pane, "part", "half of it");
 	abort(&mut r.s, pane, "part");
 	let read = api::read(&r.s, &task.id).unwrap();
-	assert_eq!((read.task.state, read.task.reason), (State::Failed, Some(Reason::Interrupted)));
+	assert_eq!((read.task.state, read.task.reason), (State::Failed, Some(Reason::UserStopped)));
 	assert_eq!(read.reply.as_deref(), Some("half of it"));
 	let sent = texts(&r.log);
 	assert_eq!(sent.len(), 1);
-	assert!(sent[0].contains(stencil_i18n::tr!("stage.tasks.wake_interrupted").as_ref()));
+	assert!(sent[0].contains(stencil_i18n::tr!("stage.tasks.wake_user_stopped").as_ref()));
 	assert!(!sent[0].contains(stencil_i18n::tr!("stage.tasks.wake_completed").as_ref()));
 
 	// Stopped before it said anything: there is no reply.
@@ -303,7 +311,7 @@ fn a_turn_its_user_stopped_is_interrupted_and_keeps_what_was_said() {
 	reply(&mut r.s, pane, "nothing", "");
 	abort(&mut r.s, pane, "nothing");
 	let read = api::read(&r.s, &task.id).unwrap();
-	assert_eq!((read.task.reason, read.reply), (Some(Reason::Interrupted), None));
+	assert_eq!((read.task.reason, read.reply), (Some(Reason::UserStopped), None));
 }
 
 #[test]
@@ -779,7 +787,7 @@ fn a_user_who_takes_the_chat_over_ends_the_task_without_a_reply() {
 	prompt(&mut r.s, pane, "user1", "different question");
 	r.finish(pane, "user1-answer", "for the user");
 	let read = api::read(&r.s, &taken.id).unwrap();
-	assert_eq!((read.task.state, read.task.reason), (State::Failed, Some(Reason::Interrupted)));
+	assert_eq!((read.task.state, read.task.reason), (State::Failed, Some(Reason::UserStopped)));
 	assert_eq!(read.reply, None);
 	// What the user asks after the reply takes nothing from it.
 	let (answered, pane, _) = r.running("review again");
@@ -1337,4 +1345,251 @@ fn every_mcp_tool_is_refused_what_its_command_is() {
 		}
 	};
 	assert_eq!(refused, Error::TooMany(ledger::MAX_RUNNING).to_string());
+}
+
+// ------------------------------------------------ agents that do not start
+
+const NO_NPM: &str = "Couldn't set up Codex\nNode.js (npm) or Bun is needed to install it";
+
+/// Has the chat in `pane` say why it takes no prompt, or no longer say so.
+fn cannot_start(s: &mut Session, pane: u64, error: Option<&str>) {
+	frame(s, pane, json!([["set", "k.line/input", {"startError": error}]]));
+}
+
+#[test]
+fn a_chat_whose_agent_cannot_start_fails_its_task_at_once_and_says_why() {
+	let mut r = rig();
+	let task = r.start("review").unwrap();
+	let pane = r.pane(&task);
+	let worker = add_chat(&mut r.s, pane, false);
+	// Installing takes its time.
+	for _ in 0..3 {
+		tick(&mut r.s, 4 * 60_000);
+		assert_eq!(r.at(&task).state, State::Starting);
+	}
+	cannot_start(&mut r.s, pane, Some(NO_NPM));
+	gather(&mut r.s);
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.task.reason), (State::Failed, Some(Reason::NotStarted)));
+	assert_eq!(read.error.as_deref(), Some(NO_NPM));
+	let op = crate::daemon::agents::Operation::Read(String::new());
+	let shown = crate::daemon::agents::operation_text(&op, &json!(read));
+	assert!(shown.contains(NO_NPM), "{shown}");
+	let told = texts(&r.log);
+	assert_eq!(told.len(), 1);
+	assert!(told[0].contains(stencil_i18n::tr!("stage.tasks.wake_not_started").as_ref()));
+
+	// The user retries: it installs, and is ready.
+	cannot_start(&mut r.s, pane, None);
+	gather(&mut r.s);
+	frame(&mut r.s, pane, json!([["set", "k.line/input", {"sendable": true}]]));
+	for _ in 0..3 {
+		tick(&mut r.s, 60_000);
+	}
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.task.reason), (State::Failed, Some(Reason::NotStarted)));
+	assert_eq!(read.error.as_deref(), Some(NO_NPM), "what it failed of stays to be read");
+	assert!(texts(&worker).is_empty(), "nothing goes in by itself");
+	assert!(texts(&r.log).is_empty(), "nor is its parent told again");
+	// Asked again, it does what it is asked now, once.
+	let me = r.agent();
+	api::send(&mut r.s, &me, &task.id, "try now".into(), Delivery::Queue, true).unwrap();
+	assert_eq!(texts(&worker), ["try now"]);
+	prompt(&mut r.s, pane, "p2", "try now");
+	r.finish(pane, "r2", "fine");
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.task.reason), (State::Done, None));
+	assert_eq!((read.reply.as_deref(), read.error), (Some("fine"), None));
+	assert!(texts(&worker).is_empty());
+}
+
+#[test]
+fn another_prompt_for_a_chat_that_still_cannot_start_fails_at_once_too() {
+	let mut r = rig();
+	let task = r.start("review").unwrap();
+	let pane = r.pane(&task);
+	let worker = add_chat(&mut r.s, pane, false);
+	cannot_start(&mut r.s, pane, Some(NO_NPM));
+	gather(&mut r.s);
+	texts(&r.log);
+	let me = r.agent();
+	api::send(&mut r.s, &me, &task.id, "again".into(), Delivery::Queue, true).unwrap();
+	gather(&mut r.s);
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.turn, read.task.reason), (2, Some(Reason::NotStarted)));
+	assert!(texts(&worker).is_empty());
+}
+
+#[test]
+fn a_program_that_ends_before_its_chat_opens_says_what_it_last_wrote() {
+	use stencil_term::{Config, Inbox, Screen, Terminal};
+
+	let mut r = rig();
+	let task = r.start("review").unwrap();
+	let pane = r.pane(&task);
+	let mut screen = Screen::with_config(80, 24, Config::default());
+	screen.feed(b"$ tern acp codex\r\nsh: tern: command not found\r\n");
+	let died = r.s.pane_mut(pane).unwrap();
+	died.term = Some(Terminal::remote(screen, Heard(Log::default()), &Inbox::new()));
+	died.exited = Some(127);
+	gather(&mut r.s);
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.task.reason), (State::Failed, Some(Reason::NotStarted)));
+	let error = read.error.unwrap();
+	assert!(error.ends_with("sh: tern: command not found\nexit status 127"), "{error}");
+
+	// The machine could not even run it.
+	let task = r.start("again").unwrap();
+	let pane = r.pane(&task);
+	let gone = r.s.pane_mut(pane).unwrap();
+	(gone.term, gone.error) = (None, Some("No such file or directory".into()));
+	gather(&mut r.s);
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!(read.task.reason, Some(Reason::NotStarted));
+	assert_eq!(read.error.as_deref(), Some("No such file or directory"));
+
+	// One the user left is gone, and did not fail to start.
+	let task = r.start("third").unwrap();
+	let pane = r.pane(&task);
+	r.s.pane_mut(pane).unwrap().exited = Some(0);
+	gather(&mut r.s);
+	assert_eq!(r.at(&task).reason, Some(Reason::Gone));
+}
+
+#[test]
+fn a_daemon_that_keeps_no_errors_still_has_a_reason_it_knows() {
+	let mut r = rig();
+	let task = r.start("review").unwrap();
+	let pane = r.pane(&task);
+	add_chat(&mut r.s, pane, false);
+	cannot_start(&mut r.s, pane, Some(NO_NPM));
+	let op = |error: Option<String>| Op::Step {
+		task: task.id.clone(),
+		turn: 1,
+		to: State::Failed,
+		reason: Some(Reason::LaunchTimeout),
+		error,
+		by_user: false,
+	};
+	// Old and new spell the step alike but for a field the old one skips.
+	let mut sent = json!(op(Some(NO_NPM.into())));
+	assert_eq!(sent["error"], NO_NPM);
+	sent.as_object_mut().unwrap().remove("error");
+	assert_eq!(sent, json!(op(None)));
+	let dropped: Op = serde_json::from_value(sent).unwrap();
+	// Its record has no error then: the chat still shows it.
+	r.s.change_task(hosts::LOCAL, dropped).unwrap();
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!(read.task.reason, Some(Reason::NotStarted));
+	assert_eq!(read.error.as_deref(), Some(NO_NPM));
+	cannot_start(&mut r.s, pane, None);
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.reason, read.error), (Some(Reason::LaunchTimeout), None));
+}
+
+#[test]
+fn a_prompt_left_waiting_in_a_chat_that_opens_no_session_fails_its_task() {
+	let mut r = rig();
+	let task = r.start("review").unwrap();
+	let pane = r.pane(&task);
+	let worker = add_chat(&mut r.s, pane, true);
+	r.s.poll();
+	assert_eq!(texts(&worker), ["review"]);
+	r.s.poll();
+	// It holds the prompt back while its session opens, and none does.
+	let error = "Claude Code couldn't open a session (-32603)\nToo old. Update it to 2.1.327";
+	cannot_start(&mut r.s, pane, Some(error));
+	gather(&mut r.s);
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.task.reason), (State::Failed, Some(Reason::NotStarted)));
+	assert_eq!(read.error.as_deref(), Some(error));
+	assert_eq!(texts(&r.log).len(), 1);
+}
+
+// ------------------------------------------------------ who cut a turn off
+
+fn note(s: &Session, task: &Task) -> String {
+	let op = crate::daemon::agents::Operation::Read(String::new());
+	crate::daemon::agents::operation_text(&op, &json!(api::read(s, &task.id).unwrap()))
+}
+
+#[test]
+fn a_parent_is_told_not_to_run_again_what_the_user_stopped() {
+	let advice = stencil_i18n::tr!("stage.tasks.no_rerun");
+	let mut r = rig();
+	let (stopped, pane, _) = r.running("long work");
+	reply(&mut r.s, pane, "part", "half of it");
+	abort(&mut r.s, pane, "part");
+	let shown = note(&r.s, &stopped);
+	assert!(shown.contains(stencil_i18n::tr!("stage.tasks.reason_user_stopped").as_ref()));
+	assert!(shown.contains(advice.as_ref()) && shown.contains("half of it"), "{shown}");
+	assert_eq!(texts(&r.log).len(), 1);
+	r.parent_rests();
+
+	let (cancelled, ..) = r.running("more work");
+	api::cancel(&mut r.s, &Caller::User, &cancelled.id).unwrap();
+	gather(&mut r.s);
+	let told = texts(&r.log);
+	assert!(told[0].contains(stencil_i18n::tr!("stage.tasks.wake_cancelled").as_ref()), "{told:?}");
+	assert!(note(&r.s, &cancelled).contains(advice.as_ref()));
+	// What the parent cancelled itself needs no such word.
+	let (own, ..) = r.running("not that");
+	let me = r.agent();
+	api::cancel(&mut r.s, &me, &own.id).unwrap();
+	assert!(!note(&r.s, &own).contains(advice.as_ref()));
+}
+
+#[test]
+fn a_turn_cut_off_by_a_restart_or_a_crash_is_not_laid_on_the_user() {
+	let advice = stencil_i18n::tr!("stage.tasks.no_rerun");
+	let mut r = rig();
+	// The program restarts, and its chat shows the turn as cut off.
+	let (task, pane, _) = r.running("long work");
+	r.s.pane_mut(pane).unwrap().term = None;
+	tick(&mut r.s, 1_000);
+	add_chat(&mut r.s, pane, true);
+	prompt(&mut r.s, pane, "again-p", "long work");
+	reply(&mut r.s, pane, "again-r", "half");
+	abort(&mut r.s, pane, "again-r");
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.task.reason), (State::Failed, Some(Reason::Interrupted)));
+	assert!(!note(&r.s, &task).contains(advice.as_ref()));
+	let told = texts(&r.log);
+	assert!(told[0].contains(stencil_i18n::tr!("stage.tasks.wake_interrupted").as_ref()));
+	r.parent_rests();
+
+	// The agent dies in the middle of the turn: the chat marks it the same.
+	let (task, pane, _) = r.running("other work");
+	reply(&mut r.s, pane, "dying", "ha");
+	cannot_start(&mut r.s, pane, Some("Codex exited (signal: 9)\nboom"));
+	abort(&mut r.s, pane, "dying");
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.task.reason), (State::Failed, Some(Reason::AgentError)));
+	assert_eq!(read.error.as_deref(), Some("Codex exited (signal: 9)\nboom"));
+	assert_eq!(read.reply.as_deref(), Some("ha"));
+
+	// News of its own tasks is no word of the user's.
+	let (task, pane, _) = r.running("delegate it");
+	prompt(&mut r.s, pane, "news", &stencil_i18n::tr!("stage.tasks.wake", id = "abc"));
+	status(&mut r.s, pane, "done");
+	gather(&mut r.s);
+	assert_eq!(r.at(&task).reason, Some(Reason::Interrupted));
+}
+
+#[test]
+fn a_daemon_that_does_not_tell_who_stopped_a_turn_still_reads_the_step() {
+	let step = |by_user| Op::Step {
+		task: "a".into(),
+		turn: 1,
+		to: State::Failed,
+		reason: Some(Reason::Interrupted),
+		error: None,
+		by_user,
+	};
+	let (mut users, other) = (json!(step(true)), json!(step(false)));
+	assert_eq!(users["reason"], "interrupted");
+	assert!(other.get("by_user").is_none());
+	assert_eq!(users.as_object_mut().unwrap().remove("by_user"), Some(json!(true)));
+	assert_eq!(users, other);
+	assert_eq!(serde_json::from_value::<Op>(other).unwrap(), step(false));
 }

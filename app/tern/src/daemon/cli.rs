@@ -259,7 +259,7 @@ fn usage(name: &str) -> String {
 	};
 	if name == "agents" {
 		text.push_str("\ntern agents guide [--json]\ntern agents mcp [--window KEY]\n\n");
-		text.push_str(agents::GUIDE);
+		text.push_str(&agents::guide(cfg!(windows)));
 	}
 	if lines.iter().any(|l| l.contains("LAUNCH")) {
 		text.push_str("\n\n");
@@ -566,7 +566,7 @@ fn agent_operation(args: &Args, stdin: impl io::Read) -> Result<Option<agents::O
 	let value = |name| args.value(name).map(str::to_owned);
 	let prompt = |word: &str| {
 		if word == "-" {
-			io::read_to_string(stdin)
+			super::stdin::read_text(stdin)
 		} else {
 			Ok(word.to_owned())
 		}
@@ -1278,9 +1278,9 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 					out(&agents::operation_text(&op, &result));
 				}
 			} else if json {
-				print_json(&serde_json::json!({"guide": agents::GUIDE}))?;
+				print_json(&serde_json::json!({"guide": agents::guide(cfg!(windows))}))?;
 			} else {
-				out(agents::GUIDE);
+				out(&agents::guide(cfg!(windows)));
 			}
 			Ok(ExitCode::SUCCESS)
 		},

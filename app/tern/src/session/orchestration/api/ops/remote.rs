@@ -165,32 +165,17 @@ fn own(session: &Session, home: HostId, me: &ChatRef, spec: &str) -> Result<Reco
 		.ok_or_else(|| Error::Unknown(spec.to_owned()))
 }
 
-/// What `home`'s agents call `host`: `local` is where they are.
-pub(in crate::session::orchestration) fn called_from(
-	session: &Session,
-	home: HostId,
-	host: HostId,
-) -> String {
-	if host == home {
-		return String::from("local");
-	}
-	let Some(at) = session.host(host) else {
-		return String::new();
-	};
-	if !at.is_local() {
-		return at.address().to_owned();
-	}
-	Some(session.own_name())
-		.filter(|name| name != "local")
-		.unwrap_or_else(|| at.name.clone())
-}
-
 /// `task`, shown to the user as `view`, as its parent on `home` sees it.
 fn seen_from(session: &Session, home: HostId, task: &Record, view: Task) -> Task {
-	let node = session
-		.node_host(home, &task.node)
-		.map_or_else(|| task.node.clone(), |at| called_from(session, home, at));
-	Task { node, ..view }
+	let Some(at) = session.node_host(home, &task.node) else {
+		return Task { host: task.node.clone(), node: task.node.clone(), ..view };
+	};
+	let node = if at == home {
+		String::from("local")
+	} else {
+		session.address_from(home, at)
+	};
+	Task { host: session.called_from(home, at), node, ..view }
 }
 
 /// The machines agents of `home` may start agents on, their own first.
@@ -201,7 +186,12 @@ fn nodes_for(session: &Session, home: HostId) -> Vec<Node> {
 	hosts
 		.into_iter()
 		.map(|h| Node {
-			address: called_from(session, home, h.id),
+			host: session.called_from(home, h.id),
+			address: if h.id == home {
+				String::from("local")
+			} else {
+				session.address_from(home, h.id)
+			},
 			local: h.id == home,
 			..node(session, h)
 		})
@@ -224,10 +214,7 @@ fn node_from(session: &Session, home: HostId, spec: Option<&str>) -> Result<Host
 		return Ok(home);
 	}
 	leaves(session, home)?;
-	let there = || hosts.iter().filter(|h| session.may_reach(home, h.id));
-	there()
-		.find(|h| called_from(session, home, h.id) == spec)
-		.or_else(|| there().find(|h| h.name.eq_ignore_ascii_case(spec)))
-		.map(|h| h.id)
+	session
+		.host_called(home, spec)
 		.ok_or_else(|| Error::UnknownNode(spec.to_owned()))
 }

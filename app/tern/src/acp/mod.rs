@@ -22,6 +22,7 @@
 
 mod args;
 mod fork;
+mod pane;
 mod typed;
 
 use std::{
@@ -212,7 +213,10 @@ fn detect(settings: &Settings, dirs: &Dirs, path: &OsStr) -> Vec<Agent> {
 /// The MCP servers `settings` give agent `id`, `${VAR}`s read from the
 /// process's environment, as ACP sends them.
 fn mcp_servers(settings: &AgentSettings, id: &str) -> Vec<acp::McpServer> {
-	expanded_mcp_servers(settings, id, &|key: &str| std::env::var(key).ok())
+	let var = |key: &str| std::env::var(key).ok();
+	let mut servers = expanded_mcp_servers(settings, id, &var);
+	pane::lend_servers(&mut servers, &pane::vars(&var));
+	servers
 }
 
 /// [`mcp_servers`] with `${VAR}`s read by `var`; one that expansion leaves
@@ -322,6 +326,10 @@ fn run_chat(
 		Box::new(move |request: &ForkRequest<'_>| fork::fork_pane(&cache, request)) as _
 	});
 	let mcp_servers = mcp_servers(settings, &agent.id);
+	// Codex may keep the pane's variables from the commands it runs.
+	if agent.id == "codex" && agent.source == catalog::Source::BuiltIn {
+		pane::lend_codex(&mut chat.forward, &cwd);
+	}
 	let host_tools = host_tools(settings, &agent.id);
 	// The chat creates it when it first writes there.
 	let state_dir =

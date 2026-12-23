@@ -60187,8 +60187,8 @@ zh-Hant = "合併請求、議題和 Actions 執行會在 GitHub 區塊中開啟�
 
 [prefs.hosts.delegate_host_summary]
 en = "{count, plural, one {# agent customized} other {# agents customized}}"
-zh-Hans = "{count} 个智能体改过默认值"
-zh-Hant = "{count} 個智慧代理改過預設值"
+zh-Hans = "{count, plural, other {# 个智能体改过默认值}}"
+zh-Hant = "{count, plural, other {# 個智慧代理改過預設值}}"
 
 [prefs.hosts.delegate_section]
 en = "Agent delegation"

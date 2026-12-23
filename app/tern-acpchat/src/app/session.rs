@@ -652,6 +652,7 @@ impl App {
 		}
 		self.session.id = Some(id);
 		self.sign_in.signed_out = false;
+		self.agent.failure = None;
 		self.index_session(None);
 		// The agent reads the account's usage through a live session, so it
 		// has a full snapshot only once one exists.

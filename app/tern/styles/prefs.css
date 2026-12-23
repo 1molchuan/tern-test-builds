@@ -1314,15 +1314,26 @@
 		align-items: center;
 		gap: 10px;
 		min-width: 0;
+		max-width: 100%;
 	}
 	.tn-phd-name {
+		min-width: 0;
 		font-size: 22px;
 		line-height: 1.2;
 		font-weight: 600;
 		letter-spacing: -0.02em;
 		color: var(--t1);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
+	/* an endpoint id is 66 digits long: it gives way to the name */
 	.tn-phd-addr {
+		flex: 0 9999 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 		font-size: 13px;
 		color: var(--t3);
 	}

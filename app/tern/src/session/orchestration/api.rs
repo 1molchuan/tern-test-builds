@@ -73,10 +73,19 @@ pub(crate) enum Reason {
 	LaunchTimeout,
 	/// The chat takes no prompts from Tern (its agent needs an update).
 	Unsupported,
-	/// The turn stopped before a reply, or the user took the chat over.
+	/// The turn was cut off, as by a restart or a lost connection.
 	Interrupted,
+	/// The user stopped the turn in its chat, or took the chat over. A
+	/// ledger has it as an [`Self::Interrupted`] with a mark
+	/// ([`super::ledger::Record::by_user`]), which older Terns read too.
+	UserStopped,
 	/// The agent reported an error.
 	AgentError,
+	/// The agent could not be installed or started, or it opened no session:
+	/// [`Reading::error`] says why. A ledger has it as a
+	/// [`Self::LaunchTimeout`] with an error, which older Terns read too
+	/// ([`super::ledger::Record::why`]).
+	NotStarted,
 	/// The parent's machine may not use the one it was to run on
 	/// ([`crate::session::Session::may_reach`]), or not any more.
 	NotAllowed,

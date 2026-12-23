@@ -33,6 +33,9 @@ pub(crate) const MAX_TASKS: usize = 200;
 /// The most bytes of one prompt.
 pub(crate) const PROMPT_LIMIT: usize = 256 << 10;
 
+/// The most bytes of why an agent did not start.
+pub(crate) const ERROR_LIMIT: usize = 2 << 10;
+
 /// How many prompts wait behind a turn.
 pub(crate) const MAX_QUEUED: usize = 16;
 
@@ -92,9 +95,16 @@ pub(crate) struct Record {
 	pub launch:     bool,
 	/// Where its turn stands.
 	pub state:      State,
-	/// Why it failed.
+	/// Why it failed, as every Tern that keeps tasks knows it
+	/// ([`Self::why`]).
 	#[serde(default)]
 	pub reason:     Option<Reason>,
+	/// Why its agent did not start, or went away, as its chat or program said.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub error:      Option<String>,
+	/// The user themselves stopped its turn, or cancelled it.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub by_user:    bool,
 	/// The turn, from 1.
 	pub turn:       u32,
 	/// Prompts not in the chat yet, the current turn's first until
@@ -129,6 +139,15 @@ pub(crate) struct Record {
 }
 
 impl Record {
+	/// Why it failed.
+	pub(crate) fn why(&self) -> Option<Reason> {
+		match self.reason {
+			Some(Reason::LaunchTimeout) if self.error.is_some() => Some(Reason::NotStarted),
+			Some(Reason::Interrupted) if self.by_user => Some(Reason::UserStopped),
+			reason => reason,
+		}
+	}
+
 	/// What its parent would be told of it now.
 	fn notice(&self) -> Option<Notice> {
 		match self.state {
@@ -164,6 +183,8 @@ impl Record {
 		self.turn += 1;
 		self.state = State::Queued;
 		self.reason = None;
+		self.error = None;
+		self.by_user = false;
 		self.interrupt = false;
 		self.mark = None;
 		self.delivered = false;
@@ -249,13 +270,19 @@ pub(crate) enum Op {
 	/// The turn moved on.
 	Step {
 		/// The task.
-		task:   String,
+		task:    String,
 		/// Its turn.
-		turn:   u32,
+		turn:    u32,
 		/// To where.
-		to:     State,
+		to:      State,
 		/// Why it failed.
-		reason: Option<Reason>,
+		reason:  Option<Reason>,
+		/// [`Record::error`].
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		error:   Option<String>,
+		/// [`Record::by_user`].
+		#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+		by_user: bool,
 	},
 	/// Nothing moved for a long time, or something did again.
 	Stall {
@@ -469,6 +496,7 @@ impl Ledger {
 					return Err(Refused::Illegal);
 				}
 				at.state = State::Cancelled;
+				at.by_user = !known;
 				at.prompts.clear();
 				at.watched &= !known;
 				at.updated_ms = now;
@@ -498,13 +526,18 @@ impl Ledger {
 				at.updated_ms = now;
 				changed.push(task);
 			},
-			Op::Step { task, turn, to, reason } => {
+			Op::Step { task, turn, to, reason, error, by_user } => {
 				let at = self.turn(&task, turn)?;
 				if !at.state.leads_to(to) || (to == State::Failed) != reason.is_some() {
 					return Err(Refused::Illegal);
 				}
 				at.state = to;
 				at.reason = reason;
+				at.error = error.filter(|_| to == State::Failed).map(|mut error| {
+					error.truncate(error.floor_char_boundary(ERROR_LIMIT));
+					error
+				});
+				at.by_user = by_user;
 				at.stalled = false;
 				at.updated_ms = now;
 				if to == State::Running && at.told == Some(Notice::Approval) {
@@ -518,6 +551,7 @@ impl Ledger {
 						Some(
 							Reason::Gone
 								| Reason::LaunchTimeout
+								| Reason::NotStarted
 								| Reason::Unsupported
 								| Reason::NotAllowed
 						)
@@ -711,6 +745,8 @@ mod tests {
 			launch:     true,
 			state:      State::Queued,
 			reason:     None,
+			error:      None,
+			by_user:    false,
 			turn:       1,
 			prompts:    vec!["go".into()],
 			interrupt:  false,
@@ -731,7 +767,7 @@ mod tests {
 
 	fn step(ledger: &mut Ledger, turn: u32, to: State) -> Result<Change, Refused> {
 		let reason = (to == State::Failed).then_some(Reason::AgentError);
-		ledger.apply(Op::Step { task: "a".into(), turn, to, reason }, 2)
+		ledger.apply(Op::Step { task: "a".into(), turn, to, reason, error: None, by_user: false }, 2)
 	}
 
 	fn running(ledger: &mut Ledger) {

@@ -523,7 +523,7 @@ impl App {
 				{
 					self.draft.composer.set(text, None);
 				}
-				self.transcript.error(
+				self.cannot_start(
 					stencil_i18n::tr!("app_input.not_signed_in").into_owned(),
 					None,
 					stencil_i18n::tr!(

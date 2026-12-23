@@ -149,10 +149,19 @@ that machine, so one never used there has none yet.
 `tern agents guide` lists the commands. `tern agents tasks` shows every task
 from any shell.
 
-Agents that prefer tools can run `tern agents mcp`, an MCP server over stdio
-with the same operations and the same limits. Tern does not add it to any
-agent's settings. It has to run inside the agent's own pane, with the
-`TERN_*` environment variables found there.
+For agents that prefer tools, `tern agents mcp` is an MCP server over stdio
+with the same operations and the same limits. Add it under Settings › Agents ›
+MCP servers with the command `tern` and the arguments `agents mcp`, and Tern
+tells it which chat it serves. If you add it to `~/.codex/config.toml`
+yourself instead, list `TERN_EXE`, `TERN_PANE`, `TERN_PANE_SOCKET`,
+`TERN_WINDOW_KEY`, `TERN_DAEMON_SOCKET` and `TERN_CONFIG_DIR` in the server's
+`env_vars`, as Codex passes on nothing else.
+
+When a delegated agent can't start, its task fails at once and the agent that
+asked learns why. The first start of Claude Code or Codex as a chat on a
+machine needs npm or Bun there. If your Codex configuration sets
+`shell_environment_policy.include_only`, add `TERN_*` to it, or Codex can't
+call other agents.
 
 ## Workplane
 

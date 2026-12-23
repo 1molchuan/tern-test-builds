@@ -175,12 +175,33 @@
 			}
 			.ap-subline .ap-sub-text {
 				flex-direction: column;
-				align-items: flex-start;
+				align-items: stretch;
 				justify-content: center;
 				gap: 4px;
+				&.has-host > .ap-name {
+					flex: none;
+				}
+			}
+			.ap-subline .ap-name {
+				flex: none;
+				width: 100%;
+			}
+			.ap-subline .ap-sub-tail {
+				display: flex;
+				align-items: center;
+				gap: 6px;
+				min-width: 0;
+				width: 100%;
+			}
+			.ap-subline .ap-sub-host {
+				flex: 0 1 auto;
+				min-width: 0;
+				font-size: 12px;
+				color: var(--t3);
 			}
 			.ap-subline .ap-meta {
 				display: block;
+				order: -1;
 				max-width: 100%;
 				font-size: 12px;
 			}
@@ -478,6 +499,25 @@
 		gap: 6px;
 		flex: 1;
 		min-width: 0;
+		&.has-host > .ap-name {
+			flex: 0 1 auto;
+			min-width: 0;
+		}
+	}
+	.ap-sub-tail {
+		display: contents;
+	}
+	.ap-sub-host {
+		flex: 1 100 0px;
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		text-align: left;
+		font-size: 11px;
+		font-weight: 400;
+		color: var(--t3);
+		text-box: trim-both cap alphabetic;
 	}
 	.ap-subline {
 		height: 30px;

@@ -179,7 +179,8 @@ fn a_remote_main_agent_calls_its_own_machines_agents_and_no_others_by_default() 
 	// Any other name gets one answer, there or not.
 	let own = r.s.host(LOCAL).unwrap().name.clone();
 	let known = r.s.called_from(r.home, LOCAL);
-	for host in [OTHER, "server", own.as_str(), known.as_str(), "nowhere", ""] {
+	let address = r.s.address_from(r.home, LOCAL);
+	for host in [OTHER, "server", own.as_str(), known.as_str(), address.as_str(), "nowhere", ""] {
 		let refused = r.start(Some(host), "codex");
 		if host.is_empty() {
 			assert!(refused.is_err());
@@ -202,7 +203,7 @@ fn the_switch_opens_every_machine_to_one_host_and_closes_them_again() {
 		.iter()
 		.map(|h| (h["address"].as_str().unwrap().to_owned(), h["local"] == true))
 		.collect();
-	let own = r.s.called_from(r.home, LOCAL);
+	let own = r.s.address_from(r.home, LOCAL);
 	assert_ne!(own, "local");
 	assert_eq!(names, [("local".into(), true), (own.clone(), false), (OTHER.into(), false)]);
 
@@ -604,7 +605,7 @@ fn the_limits_on_depth_and_number_hold_for_remote_agents() {
 fn a_forged_task_starts_nothing_on_another_machine_unless_allowed() {
 	let mut r = rig();
 	let before = r.elsewhere();
-	let own = r.s.called_from(r.home, LOCAL);
+	let own = r.s.address_from(r.home, LOCAL);
 	for (n, node) in [OTHER, "local", own.as_str()].into_iter().enumerate() {
 		let id = r.written(json!({
 			"id": format!("f{n}"), "chat": format!("c{n}"), "node": node
@@ -651,7 +652,7 @@ fn a_forged_task_starts_nothing_on_another_machine_unless_allowed() {
 fn a_forged_task_reaches_no_chat_it_did_not_open() {
 	let mut r = rig();
 	r.allow(true);
-	let own = r.s.called_from(r.home, LOCAL);
+	let own = r.s.address_from(r.home, LOCAL);
 	let mine = r.chat(r.mine);
 	// The machine knows this reference: it is the parent of a task it runs.
 	for (n, lie) in [
@@ -818,4 +819,101 @@ fn a_machines_shells_are_as_its_daemon_says() {
 	r.s.hear_tasks(r.home, 0, &before);
 	assert_eq!(r.s.shells(r.home), Shells::Unknown);
 	assert_eq!(r.s.shells(r.other), Shells::Unknown);
+}
+
+// ------------------------------------------------- what machines are called
+
+/// `r` with a machine reached through the relay, whose address is its key.
+fn relayed(r: &mut Rig) -> (HostId, String) {
+	let id = stencil_net::NodeId::from_seed(&[7; 32]);
+	let address = format!("ubuntu@{id}");
+	let host = r.s.stage_host(&address).unwrap();
+	r.s.set_host_state(host, HostState::Connected);
+	r.s.new_space_on(host, None);
+	r.s.rename_host(host, "ubuntu@arm-box-4c24g");
+	r.s.hear_host_prefs(host, r#"{"available_agents":[["codex","Codex"]]}"#, String::new());
+	r.s.focus(r.mine);
+	(host, address)
+}
+
+#[test]
+fn a_machine_goes_by_its_name_wherever_an_agent_reads_or_writes_one() {
+	let mut r = rig();
+	let (host, address) = relayed(&mut r);
+	r.allow(true);
+	let short = "ubuntu@arm-box-4c24g";
+	assert_eq!(r.s.called_from(LOCAL, host), short);
+	let mine = r.chat(r.mine);
+	let node = api::nodes(&r.s)
+		.into_iter()
+		.find(|n| n.address == address)
+		.unwrap();
+	assert_eq!((node.host.as_str(), node.name.as_str()), (short, short));
+	let shown = crate::daemon::agents::operation_text(
+		&crate::daemon::agents::Operation::Hosts,
+		&json!(api::nodes(&r.s)),
+	);
+	assert!(
+		shown
+			.lines()
+			.any(|l| l.starts_with(&format!("{short}\t{address}\t"))),
+		"{shown}"
+	);
+	assert!(shown.starts_with("local\t"), "{shown}");
+	// The note under the user's message is as short.
+	let sent =
+		r.s.annotate_mentions(r.mine, "go #ubuntu@arm-box-4c24g/codex", std::iter::empty())
+			.unwrap();
+	assert!(sent.contains(&format!("agent=codex --host {short} ")), "{sent}");
+	assert!(!sent.contains(&address), "{sent}");
+	// Either starts it there, from here and from another machine.
+	for spec in [short, address.as_str()] {
+		let task = api::start(&mut r.s, &mine, api::Start {
+			node:   Some(spec.into()),
+			cwd:    None,
+			agent:  "codex".into(),
+			title:  None,
+			prompt: "go".into(),
+			watch:  false,
+		})
+		.unwrap();
+		assert_eq!((task.host.as_str(), task.node.as_str()), (short, address.as_str()));
+		let line = crate::daemon::agents::operation_text(
+			&crate::daemon::agents::Operation::Tasks { parent: None },
+			&json!([task]),
+		);
+		assert!(line.contains(short) && !line.contains(&address), "{line}");
+		let task = r.start(Some(spec), "codex").unwrap();
+		assert_eq!((&task["host"], &task["node"]), (&json!(short), &json!(address)));
+	}
+}
+
+#[test]
+fn a_name_two_connected_machines_share_gives_way_to_their_addresses() {
+	let mut r = rig();
+	let (host, address) = relayed(&mut r);
+	r.s.rename_host(r.other, "ubuntu@ARM-box-4c24g");
+	assert_eq!(r.s.called_from(LOCAL, host), address);
+	assert_eq!(r.s.called_from(LOCAL, r.other), OTHER);
+	// Nobody guesses which one is meant.
+	assert_eq!(r.s.host_called(LOCAL, "ubuntu@arm-box-4c24g"), None);
+	assert_eq!(r.s.host_called(LOCAL, &address), Some(host));
+	// Out of reach, the other's name is in nobody's way, and means the one
+	// that is connected.
+	r.s.set_host_state(r.other, HostState::Reconnecting { attempt: 1, error: String::new() });
+	assert_eq!(r.s.called_from(LOCAL, host), "ubuntu@arm-box-4c24g");
+	assert_eq!(r.s.host_called(LOCAL, "ubuntu@arm-box-4c24g"), Some(host));
+	assert_eq!(r.s.called_from(LOCAL, r.other), OTHER);
+	// To another machine's agent a hidden one is not there to be confused with.
+	r.s.set_host_state(r.other, HostState::Connected);
+	r.allow(true);
+	assert_eq!(r.s.called_from(r.home, host), address);
+	r.s.set_host_private(OTHER, true);
+	assert_eq!(r.s.called_from(r.home, host), "ubuntu@arm-box-4c24g");
+	assert_eq!(r.s.host_called(r.home, OTHER), None);
+	// What a command line, or `local`, would read otherwise is no name.
+	for name in ["local", "a\"; rm -rf ~", "$(id)", "--watch", "two\nlines"] {
+		r.s.rename_host(host, name);
+		assert_eq!(r.s.called_from(LOCAL, host), address, "{name:?}");
+	}
 }

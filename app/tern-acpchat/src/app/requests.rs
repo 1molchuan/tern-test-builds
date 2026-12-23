@@ -62,6 +62,21 @@ pub(super) enum Pending {
 	},
 }
 
+impl Pending {
+	/// Whether its answer may open a session: the chat is on its way again.
+	pub(super) const fn opens(&self) -> bool {
+		matches!(
+			self,
+			Self::Initialize
+				| Self::New(..)
+				| Self::Load(_)
+				| Self::Resume(_)
+				| Self::Fork
+				| Self::Newest
+		)
+	}
+}
+
 /// An outstanding request, kept whole so a sign-in can send it again.
 #[derive(Clone, Debug)]
 pub(super) struct Request {

@@ -4,7 +4,6 @@ mod remote;
 use std::path::PathBuf;
 
 pub(in crate::session) use remote::Inquiry;
-pub(in crate::session::orchestration) use remote::called_from;
 use serde::Serialize;
 use stencil_i18n::{Arg, tr};
 
@@ -48,7 +47,10 @@ pub(crate) enum Caller {
 pub(crate) struct Node {
 	/// What the window calls it.
 	pub name:      String,
-	/// Its stable address, which [`Start::node`] takes (`local` for the
+	/// What [`Start::node`] takes for it: the name while only it has that
+	/// one, else the address.
+	pub host:      String,
+	/// Its stable address, which [`Start::node`] takes too (`local` for the
 	/// window's own machine).
 	pub address:   String,
 	/// Whether it is the window's own machine.
@@ -80,7 +82,9 @@ pub(crate) struct Task {
 	pub chat:       ChatRef,
 	/// The chat that asked for it.
 	pub parent:     ChatRef,
-	/// The address of the machine it runs on ([`Node::address`]).
+	/// The machine it runs on, as [`Start::node`] takes it ([`Node::host`]).
+	pub host:       String,
+	/// That machine's address ([`Node::address`]).
 	pub node:       String,
 	/// Its working directory.
 	pub cwd:        PathBuf,
@@ -149,6 +153,11 @@ pub(crate) struct Reading {
 	pub truncated: bool,
 	/// What the agent waits for the answer to.
 	pub question:  Option<Question>,
+	/// Why the agent did not start ([`Reason::NotStarted`]) or went away, as
+	/// its chat or program said.
+	pub error:     Option<String>,
+	/// What the task's reason means for its parent, where that needs saying.
+	pub note:      Option<String>,
 }
 
 /// The most bytes of a reply [`read`] returns.
@@ -276,6 +285,7 @@ pub(crate) fn nodes(session: &Session) -> Vec<Node> {
 fn node(session: &Session, host: &hosts::Host) -> Node {
 	Node {
 		name:      host.name.clone(),
+		host:      session.called_from(LOCAL, host.id),
 		address:   if host.is_local() {
 			String::from("local")
 		} else {
@@ -401,6 +411,8 @@ fn record(
 		launch: false,
 		state: State::Queued,
 		reason: None,
+		error: None,
+		by_user: false,
 		turn: 1,
 		prompts: vec![prompt],
 		interrupt: false,
@@ -438,12 +450,8 @@ fn node_named(session: &Session, spec: &str) -> Result<HostId, Error> {
 	if spec.is_empty() || spec == "local" {
 		return Ok(LOCAL);
 	}
-	let hosts = session.hosts();
-	hosts
-		.iter()
-		.find(|h| !h.is_local() && h.address() == spec)
-		.or_else(|| hosts.iter().find(|h| h.name.eq_ignore_ascii_case(spec)))
-		.map(|h| h.id)
+	session
+		.host_called(LOCAL, spec)
 		.ok_or_else(|| Error::UnknownNode(spec.to_owned()))
 }
 
@@ -550,14 +558,42 @@ fn reading(session: &Session, host: HostId, task: &Record) -> Reading {
 		.zip(task.mark.as_ref())
 		.and_then(|(pane, mark)| tasks::turn_view(&agents::transcript(pane), mark).reply);
 	let truncated = reply.as_mut().is_some_and(|text| cut(text, REPLY_LIMIT));
+	let mut view = session.task_view(host, task);
+	// A daemon that keeps no such error dropped it; the chat may still show
+	// it.
+	let error = task.error.clone().or_else(|| {
+		pane
+			.filter(|_| task.state == State::Failed && task.reason == Some(Reason::LaunchTimeout))
+			.and_then(agents::start_error)
+	});
+	if error.is_some() && view.reason == Some(Reason::LaunchTimeout) {
+		view.reason = Some(Reason::NotStarted);
+	}
 	Reading {
+		error,
+		note: note(task, view.reason),
 		reply,
 		truncated,
 		question: pane
 			.filter(|pane| task.state == State::AwaitingApproval && tasks::asks_for(task, pane))
 			.and_then(asked)
 			.map(|prompt| question(&prompt)),
-		task: session.task_view(host, task),
+		task: view,
+	}
+}
+
+/// What `reason` means for the parent of `task`.
+fn note(task: &Record, reason: Option<Reason>) -> Option<String> {
+	let users = |what: &str| format!("{what} {}", tr!("stage.tasks.no_rerun"));
+	match reason {
+		Some(Reason::NotStarted) => Some(tr!("stage.tasks.reason_not_started").into_owned()),
+		Some(Reason::NotAllowed) => Some(tr!("stage.tasks.reason_not_allowed").into_owned()),
+		Some(Reason::Interrupted) => Some(tr!("stage.tasks.reason_interrupted").into_owned()),
+		Some(Reason::UserStopped) => Some(users(&tr!("stage.tasks.reason_user_stopped"))),
+		_ if task.state == State::Cancelled && task.by_user => {
+			Some(users(&tr!("stage.tasks.reason_user_cancelled")))
+		},
+		_ => None,
 	}
 }
 

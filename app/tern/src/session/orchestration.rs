@@ -20,6 +20,11 @@ use stencil_term::surface::SurfaceId;
 
 use super::{Pane, Session, hosts, webdata};
 
+/// What keeps text whole on its way from Windows PowerShell 5 into a command:
+/// its pipes carry ASCII unless told otherwise.
+pub(crate) const PS5_PIPE: &str = "In Windows PowerShell 5, run $OutputEncoding = \
+                                   [Text.Encoding]::UTF8 before piping non-English text.";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Thread {
 	pub id:     String,
@@ -284,22 +289,6 @@ impl Session {
 			}
 		}
 		found
-	}
-
-	/// What an agent of `home` calls machine `host` in a command.
-	fn called_from(&self, home: hosts::HostId, host: hosts::HostId) -> String {
-		#[cfg(native)]
-		return api::called_from(self, home, host);
-		#[cfg(not(native))]
-		if host == home {
-			String::from("local")
-		} else {
-			self
-				.host(host)
-				.map(|h| h.address())
-				.filter(|a| !a.is_empty())
-				.map_or_else(|| self.own_name(), str::to_owned)
-		}
 	}
 
 	/// Whether the agent of pane `origin`'s chat may read and write to the

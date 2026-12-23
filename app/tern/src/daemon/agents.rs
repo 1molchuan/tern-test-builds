@@ -21,7 +21,7 @@ use stencil_i18n::{Arg, tr};
 use stencil_window::grammar::quoted;
 
 use super::script::{Script, spell_window};
-use crate::plugins::cx::agents::WaitFacts;
+use crate::{plugins::cx::agents::WaitFacts, session::orchestration::PS5_PIPE};
 
 /// One operation per relay line. The pane is resolved by the receiving window.
 #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -106,7 +106,7 @@ impl Answer {
 	}
 }
 
-pub(crate) const GUIDE: &str = r#"Run "$TERN_EXE" agents from your own agent pane.
+const GUIDE: &str = r#"Run "$TERN_EXE" agents from your own agent pane.
 In PowerShell use & "$env:TERN_EXE" agents, in cmd use "%TERN_EXE%" agents.
 Append --json for structured output.
   hosts
@@ -120,7 +120,17 @@ Append --json for structured output.
 Use - for PROMPT or TEXT to read stdin. Use a task ID or chat reference as REF.
 Send queues by default. After dispatching with --watch, end your turn and do not poll.
 You will be woken when the task finishes. Read the result with "$TERN_EXE" agents read REF.
-Use hosts to check availability and persistence."#;
+Use hosts to check availability and persistence. Its first column is what --host takes."#;
+
+/// How to use `tern agents`, for an agent on this machine: a `windows` one
+/// or not.
+pub(crate) fn guide(windows: bool) -> String {
+	let mut guide = String::from(GUIDE);
+	if windows {
+		let _ = write!(guide, "\n{PS5_PIPE}");
+	}
+	guide
+}
 
 fn operation_line(pane: Option<u64>, op: &Operation) -> io::Result<String> {
 	let request = serde_json::to_string(&(pane, op))?;
@@ -162,7 +172,7 @@ fn task_line(out: &mut String, task: &Value) {
 		"{}\t{}\t{}\t{}\t{}\tchat={} parent={}",
 		field("id"),
 		field("state"),
-		field("node"),
+		field("host"),
 		field("agent"),
 		field("title"),
 		field("chat"),
@@ -185,8 +195,13 @@ pub(crate) fn operation_text(op: &Operation, result: &Value) -> String {
 	match op {
 		Operation::Hosts => {
 			for host in result.as_array().into_iter().flatten() {
-				let name = host["name"].as_str().unwrap_or_default();
-				let address = host["address"].as_str().unwrap_or_default();
+				// First what `--host` takes, then what else it goes by.
+				let host_arg = host["host"].as_str().unwrap_or_default();
+				let other = ["address", "name"]
+					.into_iter()
+					.filter_map(|key| host[key].as_str())
+					.find(|other| *other != host_arg)
+					.unwrap_or(host_arg);
 				let status = if host["connected"] == true {
 					"connected"
 				} else {
@@ -197,7 +212,7 @@ pub(crate) fn operation_text(op: &Operation, result: &Value) -> String {
 				} else {
 					"window only"
 				};
-				let _ = write!(out, "{name}\t{address}\t{status}\t{persistence}");
+				let _ = write!(out, "{host_arg}\t{other}\t{status}\t{persistence}");
 				for agent in host["agents"].as_array().into_iter().flatten() {
 					let _ = write!(out, "\t{}", agent["id"].as_str().unwrap_or_default());
 				}
@@ -213,8 +228,10 @@ pub(crate) fn operation_text(op: &Operation, result: &Value) -> String {
 			if result["task"].is_object() {
 				task_line(&mut out, &result["task"]);
 			}
-			if result["task"]["reason"] == "not_allowed" {
-				let _ = writeln!(out, "{}", tr!("stage.tasks.reason_not_allowed"));
+			for field in ["note", "error"] {
+				if let Some(text) = result[field].as_str() {
+					let _ = writeln!(out, "{text}");
+				}
 			}
 			if let Some(reply) = result["reply"].as_str() {
 				let _ = writeln!(out, "{reply}");
@@ -474,6 +491,13 @@ mod tests {
 		};
 		let received: (Option<u64>, Operation) = serde_json::from_str(&request).unwrap();
 		assert_eq!(received, (Some(12), op));
+	}
+
+	#[test]
+	fn the_guide_tells_of_powershells_pipes_on_windows_alone() {
+		assert_eq!(guide(false), GUIDE);
+		assert_eq!(guide(true), format!("{GUIDE}\n{PS5_PIPE}"));
+		assert!(PS5_PIPE.contains("$OutputEncoding = [Text.Encoding]::UTF8"));
 	}
 
 	#[test]

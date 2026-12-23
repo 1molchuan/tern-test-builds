@@ -769,6 +769,8 @@ pub mod sqlite;
 mod state;
 #[cfg(desktop)]
 pub(crate) use state::{session_file, typed_resume};
+#[cfg(native)]
+mod stdin;
 pub mod sync;
 #[cfg(native)]
 mod tmux;

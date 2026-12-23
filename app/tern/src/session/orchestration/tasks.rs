@@ -45,6 +45,9 @@ use crate::{
 	settings::AgentPlacement,
 };
 
+/// What a wake starts with, in every language (`stage.tasks.wake`).
+const WAKE: &str = "[tern wake ";
+
 /// How long a launched program may take to open its chat.
 const OPEN_MS: u64 = 60_000;
 /// How long an open chat may take to accept its first prompt, not counting
@@ -223,6 +226,9 @@ struct Run {
 	sent:    bool,
 	/// The window stopped the turn.
 	stopped: bool,
+	/// The window has had the turn before its eyes since it saw it at work:
+	/// what ends it now ends it there, not a restart.
+	live:    bool,
 	/// The window saw its chat, which is the task's own
 	/// ([`Session::task_pane`]).
 	seen:    bool,
@@ -267,6 +273,10 @@ enum Act {
 	Deliver(Json),
 	/// The turn ended.
 	End(State, Option<Reason>),
+	/// Its agent cannot start, and this is why.
+	Unstarted(String),
+	/// Its agent went away in the middle of the turn, and this is why.
+	Crashed(String),
 	/// Open its chat.
 	Launch(HostId),
 	/// Stop the turn under way.
@@ -284,6 +294,9 @@ pub(super) struct TurnView {
 	pub(super) reply: Option<String>,
 	/// Another prompt came before a reply did.
 	taken:            bool,
+	/// The user wrote that one: it is no news of tasks the chat started
+	/// itself.
+	by_user:          bool,
 	/// Its user stopped it: its last reply was cut off, though it may have
 	/// said something.
 	aborted:          bool,
@@ -348,8 +361,9 @@ pub(super) fn turn_view(turns: &[Turn], mark: &Mark) -> TurnView {
 					view.reply = Some(text.clone());
 				}
 			},
-			Turn::Prompt { .. } => {
+			Turn::Prompt { text, .. } => {
 				view.taken = view.reply.is_none();
+				view.by_user = view.taken && !text.trim_start().starts_with(WAKE);
 				view.over = true;
 				break;
 			},
@@ -386,6 +400,41 @@ pub(super) fn asks_for(task: &Record, pane: &Pane) -> bool {
 		.mark
 		.as_ref()
 		.is_some_and(|mark| !turn_view(&agents::transcript(pane), mark).over)
+}
+
+/// Why `task`'s program never got to open its chat in `pane`, if it did
+/// not: it ended with a failure, or its machine could not run it; `linked`:
+/// over the link the window saw the pane on, so its error is not the link's.
+fn unstarted(task: &Record, pane: &Pane, linked: bool) -> Option<String> {
+	if !task.launch || task.turn != 1 {
+		return None;
+	}
+	if let Some(status) = pane.exited.filter(|&status| status != 0) {
+		let said = pane.term.as_ref().or(pane.ended.as_ref()).map(last_lines);
+		return Some(format!("{}exit status {status}", said.unwrap_or_default()));
+	}
+	pane
+		.error
+		.as_ref()
+		.filter(|_| linked && pane.term.is_none())
+		.cloned()
+}
+
+/// The last lines `term` shows, a line break after each.
+fn last_lines(term: &stencil_term::Terminal) -> String {
+	const LINES: usize = 4;
+	let screen = term.screen();
+	let mut lines: Vec<String> = (0..screen.rows())
+		.rev()
+		.map(|row| {
+			let line: String = screen.runs(row).into_iter().map(|run| run.text).collect();
+			line.trim_end().to_owned() + "\n"
+		})
+		.filter(|line| line != "\n")
+		.take(LINES)
+		.collect();
+	lines.reverse();
+	lines.concat()
 }
 
 /// The first line of `text`, short enough to name a task by.
@@ -568,6 +617,74 @@ impl Session {
 		self
 			.host(host)
 			.is_some_and(|h| h.link.state == HostState::Connected)
+	}
+
+	/// The address of `host` as agents of `home` may write it: this machine
+	/// has none of its own.
+	pub(super) fn address_from(&self, home: HostId, host: HostId) -> String {
+		let Some(at) = self.host(host) else {
+			return String::new();
+		};
+		if !at.is_local() {
+			return at.address().to_owned();
+		}
+		if home == LOCAL {
+			return String::from("local");
+		}
+		Some(self.own_name())
+			.filter(|name| name != "local")
+			.unwrap_or_else(|| at.name.clone())
+	}
+
+	/// The machine agents of `home` mean by `spec`, among those they may
+	/// reach: its address, or its name, a connected one first. A name two
+	/// connected machines share means neither: a machine names itself, and the
+	/// work must not go to one that took another's.
+	pub(super) fn host_called(&self, home: HostId, spec: &str) -> Option<HostId> {
+		let there = || self.hosts().iter().filter(|h| self.may_reach(home, h.id));
+		let named = || there().filter(|h| h.name.eq_ignore_ascii_case(spec));
+		if let Some(at) = there().find(|h| self.address_from(home, h.id) == spec) {
+			return Some(at.id);
+		}
+		let mut connected = named().filter(|h| h.link.state == HostState::Connected);
+		match (connected.next(), connected.next()) {
+			(Some(at), None) => Some(at.id),
+			(Some(_), Some(_)) => None,
+			(None, _) => named().next().map(|h| h.id),
+		}
+	}
+
+	/// What agents of `home` call `host` in a command: `local` where they
+	/// are, else its name, which is short and the user's own, while no other
+	/// connected machine they may reach has it too; else its address.
+	pub(super) fn called_from(&self, home: HostId, host: HostId) -> String {
+		if host == home {
+			return String::from("local");
+		}
+		let Some(at) = self.host(host) else {
+			return String::new();
+		};
+		let name = at.name.as_str();
+		// It goes into a command line, whatever the machine calls itself.
+		let plain = name.starts_with(char::is_alphanumeric)
+			&& !name.ends_with(' ')
+			&& name
+				.chars()
+				.all(|c| c.is_alphanumeric() || "@._:-[] ".contains(c));
+		let only = self
+			.hosts()
+			.iter()
+			.filter(|h| self.may_reach(home, h.id) && h.link.state == HostState::Connected)
+			.all(|h| h.id == host || !h.name.eq_ignore_ascii_case(name));
+		if plain
+			&& only
+			&& !name.eq_ignore_ascii_case("local")
+			&& self.host_called(home, name) == Some(host)
+		{
+			name.to_owned()
+		} else {
+			self.address_from(home, host)
+		}
 	}
 
 	/// What other machines' windows would know this machine by.
@@ -876,7 +993,7 @@ impl Session {
 					return false;
 				};
 				agents::deliver_chat(pane, event);
-				run.sent = true;
+				(run.sent, run.live) = (true, true);
 				Op::Delivered { task: id, turn }
 			},
 			Act::End(to, reason) => {
@@ -887,11 +1004,42 @@ impl Session {
 				{
 					pane.agent.pending = false;
 				}
-				Op::Step { task: id, turn, to, reason }
+				// Under a reason older Terns know ([`Record::why`]).
+				let by_user = reason == Some(Reason::UserStopped);
+				let reason = if by_user {
+					Some(Reason::Interrupted)
+				} else {
+					reason
+				};
+				Op::Step { task: id, turn, to, reason, error: None, by_user }
+			},
+			// The same.
+			Act::Unstarted(error) => Op::Step {
+				task: id,
+				turn,
+				to: State::Failed,
+				reason: Some(Reason::LaunchTimeout),
+				error: Some(error),
+				by_user: false,
+			},
+			Act::Crashed(error) => Op::Step {
+				task: id,
+				turn,
+				to: State::Failed,
+				reason: Some(Reason::AgentError),
+				error: Some(error),
+				by_user: false,
 			},
 			Act::Launch(at) => {
 				self.launch_task(host, at, task);
-				Op::Step { task: id, turn, to: State::Starting, reason: None }
+				Op::Step {
+					task: id,
+					turn,
+					to: State::Starting,
+					reason: None,
+					error: None,
+					by_user: false,
+				}
 			},
 			Act::Stop => {
 				run.stopped = true;
@@ -944,7 +1092,7 @@ impl Session {
 		let step = |to: State| {
 			if task.state.leads_to(to) {
 				let (task, turn) = (task.id.clone(), task.turn);
-				Act::Note(Op::Step { task, turn, to, reason: None })
+				Act::Note(Op::Step { task, turn, to, reason: None, error: None, by_user: false })
 			} else {
 				Act::Nothing
 			}
@@ -1024,6 +1172,13 @@ impl Session {
 		if !task.delivered && !may {
 			return fail(Reason::NotAllowed);
 		}
+		let link = self.host(at).map(|h| h.link.incarnation);
+		if !task.delivered
+			&& self.connected(at)
+			&& let Some(error) = unstarted(task, pane, run.link.is_some() && run.link == link)
+		{
+			return Act::Unstarted(error);
+		}
 		if !self.connected(at) || (pane.error.is_some() && pane.term.is_none()) {
 			// Its machine is gone, or just back and its screen on the way.
 			let act = away(run);
@@ -1031,15 +1186,17 @@ impl Session {
 			return act;
 		}
 		run.missing = None;
-		run.link = self.host(at).map(|h| h.link.incarnation);
+		run.link = link;
 		if agents::exited(pane) {
 			return fail(Reason::Gone);
 		}
-		if pane.hibernated {
-			return Act::Rouse;
-		}
-		if pane.waking {
-			return Act::Nothing;
+		if pane.hibernated || pane.waking {
+			run.live = false;
+			return if pane.hibernated {
+				Act::Rouse
+			} else {
+				Act::Nothing
+			};
 		}
 		if awaits_user(pane) {
 			// The time its user takes counts against nothing.
@@ -1061,7 +1218,7 @@ impl Session {
 			.and_then(|t| t.screen().surfaces().live())
 			.filter(|live| live.chat());
 		let Some(chat) = chat else {
-			run.open = None;
+			(run.open, run.live) = (None, false);
 			// One that was at work may be back in a moment; a program just
 			// starting takes its time.
 			run.sure = !task.delivered;
@@ -1100,7 +1257,16 @@ impl Session {
 		// A prompt nobody took up yet: unless it shows in the transcript,
 		// where a turn may end without ever reporting work.
 		let pending = pane.agent.pending && !view.started && view.reply.is_none();
-		if working || pending {
+		if let Some(error) = agents::start_error(pane).filter(|_| !working) {
+			if !view.started && view.reply.is_none() {
+				// It waits in a chat that sends it nowhere.
+				return Act::Unstarted(error);
+			}
+			if view.aborted {
+				return Act::Crashed(error);
+			}
+		} else if working || pending {
+			run.live |= working;
 			run.rest = None;
 			run.sure = true;
 			if task.state != State::Running {
@@ -1130,7 +1296,15 @@ impl Session {
 			return fail(Reason::AgentError);
 		}
 		if run.stopped || view.taken || view.aborted {
-			return fail(Reason::Interrupted);
+			// Its parent may have asked for that itself, and a chat read again
+			// after a restart shows a turn cut off as one stopped.
+			let parents = run.stopped || task.interrupt;
+			let users = view.by_user || (view.aborted && run.live);
+			return fail(if users && !parents {
+				Reason::UserStopped
+			} else {
+				Reason::Interrupted
+			});
 		}
 		// Whether the turn is known to be over, not cut off by a restart.
 		let over = run.sent || pane.state() == Some(Status::Done);
@@ -1166,6 +1340,11 @@ impl Session {
 		{
 			// Whoever wrote the mark down got as far as sending it.
 			return Act::Note(Op::Delivered { task: task.id.clone(), turn: task.turn });
+		}
+		// It takes no prompt until its user does something about it. Still
+		// installing, or signing in, it says nothing of the kind.
+		if let Some(error) = agents::start_error(pane) {
+			return Act::Unstarted(error);
 		}
 		match agents::chat_send_state(pane, prompt) {
 			SendState::Unsupported => Act::End(State::Failed, Some(Reason::Unsupported)),
@@ -1321,12 +1500,21 @@ impl Session {
 		let mut text = tr!("stage.tasks.wake", id = Arg::display(&wake.id));
 		let ledger = self.tasks.books.get(&host).map(|b| &b.ledger);
 		for item in &wake.items {
-			let title = ledger
-				.and_then(|l| l.task(&item.task))
-				.map_or("", |t| t.title.as_str());
+			let task = ledger.and_then(|l| l.task(&item.task));
+			let title = task.map_or("", |t| t.title.as_str());
 			let what = match item.notice {
 				Notice::Completed => tr!("stage.tasks.wake_completed"),
+				Notice::Failed if task.and_then(Record::why) == Some(Reason::NotStarted) => {
+					tr!("stage.tasks.wake_not_started")
+				},
 				Notice::Failed => tr!("stage.tasks.wake_failed"),
+				// Its parent hears of a task cancelled only when the user did it.
+				Notice::Interrupted if task.is_some_and(|t| t.state == State::Cancelled) => {
+					tr!("stage.tasks.wake_cancelled")
+				},
+				Notice::Interrupted if task.and_then(Record::why) == Some(Reason::UserStopped) => {
+					tr!("stage.tasks.wake_user_stopped")
+				},
 				Notice::Interrupted => tr!("stage.tasks.wake_interrupted"),
 				Notice::NotAllowed => tr!("stage.tasks.wake_not_allowed"),
 				Notice::Approval => tr!("stage.tasks.wake_approval"),
@@ -1405,12 +1593,15 @@ impl Session {
 			id: record.id.clone(),
 			chat: record.chat.clone(),
 			parent: record.parent.clone(),
+			host: self
+				.node_host(host, &record.node)
+				.map_or_else(|| record.node.clone(), |at| self.called_from(LOCAL, at)),
 			node,
 			cwd: record.cwd.clone(),
 			agent: record.agent.clone(),
 			title: record.title.clone(),
 			state: record.state,
-			reason: record.reason,
+			reason: record.why(),
 			turn: record.turn,
 			queued: record.queued(),
 			watched: record.watched,

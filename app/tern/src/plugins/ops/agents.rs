@@ -348,6 +348,27 @@ enum Delivery {
 	Pty,
 }
 
+/// Why `pane`'s chat can take no prompt until its user does something about
+/// it: the agent couldn't be installed or started, exited or opened no
+/// session. `tern acp` says so on its composer (`startError`); while it
+/// installs, starts or signs in it says nothing.
+pub(crate) fn start_error(pane: &Pane) -> Option<String> {
+	let doc = chat(pane)?.doc();
+	let mut stack = vec![doc.get("dock")?];
+	while let Some(node) = stack.pop() {
+		if let Some(error) = node.prop("startError").and_then(Json::as_str) {
+			let error: String = error
+				.trim()
+				.chars()
+				.filter(|&c| c == '\n' || !c.is_control())
+				.collect();
+			return Some(error);
+		}
+		stack.extend(doc.children(node));
+	}
+	None
+}
+
 /// Whether a chat can take a delegated prompt now.
 pub(crate) enum SendState {
 	/// The send event is ready to deliver.

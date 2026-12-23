@@ -514,7 +514,7 @@ impl App {
 		self.status.clear(ui);
 		let status = status.map_or_else(|| "killed".to_owned(), |s| s.to_string());
 		let tail = stderr[stderr.len().saturating_sub(STDERR_LINES)..].join("\n");
-		self.transcript.error(
+		self.cannot_start(
 			stencil_i18n::tr!("app_events.agent_exited", agent = self.name(), status = status),
 			None,
 			tail,

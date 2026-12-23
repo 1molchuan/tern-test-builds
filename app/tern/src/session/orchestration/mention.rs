@@ -2,7 +2,7 @@
 //! draft.
 use std::{fmt::Write as _, ops::Range};
 
-use super::{Session, Target, hosts, tasks::Shells};
+use super::{PS5_PIPE, Session, Target, hosts, tasks::Shells};
 
 #[derive(PartialEq)]
 struct Launch {
@@ -214,6 +214,9 @@ fn rewrite<'a>(
 	}
 	// As the shells of the agent's machine spell it, wherever the window is.
 	out.push_str(shells.others());
+	if shells == Shells::Windows {
+		let _ = write!(out, " {PS5_PIPE}");
+	}
 	out
 }
 
@@ -251,6 +254,7 @@ mod tests {
 			assert!(sent.contains(r#""$TERN_EXE" agents"#), "{shells:?}");
 			assert_eq!(sent.contains(r#"& "$env:TERN_EXE" agents"#), powershell, "{shells:?}");
 			assert_eq!(sent.contains(r#""%TERN_EXE%" agents"#), cmd, "{shells:?}");
+			assert_eq!(sent.contains(PS5_PIPE), shells == Shells::Windows, "{shells:?}");
 		}
 		assert!(instructions.contains("agent=codex --host devbox"));
 		for literal in [

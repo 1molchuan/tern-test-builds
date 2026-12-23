@@ -717,19 +717,14 @@ fn subtasks_display_all_eight_real_task_states_and_only_valid_actions_per_state(
 	assert_eq!(r.acts_for(&t_failed.id), ["result"]);
 	assert_eq!(r.acts_for(&t_cancelled.id), ["result"]);
 
-	// Same-host subtask omits machine prefix; remote-host subtask keeps it.
-	let queued_name = text_of(
-		&r.app,
-		r.app
-			.ui
-			.query_all(&format!("#tn-agents .ap-subline[data-ap-task='{}'] .ap-name", t_queued.id))
-			.unwrap()[0],
-	);
-	let local_name = r.app.session.hosts()[0].name.clone();
-	assert!(
-		!queued_name.starts_with(&format!("{local_name} · ")),
-		"same-host subtask must omit machine prefix, got: {queued_name}"
-	);
+	// Same-host subtask omits machine label; cross-host subtask puts title first
+	// and places the lighter machine label after the title.
+	let queued_host = r
+		.app
+		.ui
+		.query_all(&format!("#tn-agents .ap-subline[data-ap-task='{}'] .ap-sub-host", t_queued.id))
+		.unwrap();
+	assert!(queued_host.is_empty(), "same-host subtask must omit machine label");
 	let remote_name = text_of(
 		&r.app,
 		r.app
@@ -737,10 +732,18 @@ fn subtasks_display_all_eight_real_task_states_and_only_valid_actions_per_state(
 			.query_all(&format!("#tn-agents .ap-subline[data-ap-task='{}'] .ap-name", t_running.id))
 			.unwrap()[0],
 	);
-	assert!(
-		remote_name.starts_with("devbox · "),
-		"cross-host subtask must show machine prefix, got: {remote_name}"
+	assert_eq!(remote_name, "Run task", "cross-host subtask keeps pure title in .ap-name");
+	let remote_host = text_of(
+		&r.app,
+		r.app
+			.ui
+			.query_all(&format!(
+				"#tn-agents .ap-subline[data-ap-task='{}'] .ap-sub-host",
+				t_running.id
+			))
+			.unwrap()[0],
 	);
+	assert_eq!(remote_host, "devbox", "cross-host subtask renders machine label after title");
 }
 
 #[test]
@@ -1094,4 +1097,279 @@ fn completed_subtasks_show_by_default_collapse_cleanly_and_offline_stays_visible
 	let fold_rows = r.app.ui.query_all("#tn-agents .ap-done-fold").unwrap();
 	assert_eq!(fold_rows.len(), 1);
 	assert_eq!(attr_str(&r.app, fold_rows[0], "aria-expanded").as_deref(), Some("true"));
+}
+
+#[test]
+fn long_remote_host_truncates_before_title_preserves_full_tooltip_and_stacks_on_phone() {
+	let mut r = task_rig();
+	let long_host = r
+		.app
+		.session
+		.stage_host("ubuntu@arm-box-4c24g-production-builder")
+		.unwrap();
+	r.app
+		.session
+		.set_host_state(long_host, HostState::Connected);
+	r.app
+		.session
+		.rename_host(long_host, "ubuntu@arm-box-4c24g-production-builder");
+	r.app.session.new_space_on(long_host, None);
+	r.app.session.test_hear_host_prefs(
+		long_host,
+		r#"{"available_agents":[["codex","Codex"]]}"#,
+		String::new(),
+	);
+
+	// Two subtasks with the exact same title: one on short `devbox`, one on
+	// `ubuntu@arm-box-4c24g-production-builder`.
+	let (t_short, ..) = r.make_running("Read notes.md", "read notes");
+	let t_long = api::start(&mut r.app.session, &r.parent, Start {
+		agent:  "codex".into(),
+		node:   Some("ubuntu@arm-box-4c24g-production-builder".into()),
+		cwd:    None,
+		title:  Some("Read notes.md".into()),
+		prompt: "read notes".into(),
+		watch:  false,
+	})
+	.expect("start long-host task");
+	let long_pane = task_pane(&r.app.session, &t_long.chat);
+	let _ = add_chat(&mut r.app.session, long_pane, true);
+	r.app.session.poll();
+	feed_status(&mut r.app.session, long_pane, "working");
+	r.app.session.poll();
+
+	Command::Agents.run(&mut r.app);
+	r.app.render();
+
+	let long_row_sel = format!("#tn-agents .ap-subline[data-ap-task='{}']", t_long.id);
+	let short_row_sel = format!("#tn-agents .ap-subline[data-ap-task='{}']", t_short.id);
+	let long_child = r
+		.app
+		.ui
+		.query_all(&format!("{long_row_sel} .ap-child"))
+		.unwrap()[0];
+	let long_text = r
+		.app
+		.ui
+		.query_all(&format!("{long_row_sel} .ap-sub-text"))
+		.unwrap()[0];
+	let long_name = r
+		.app
+		.ui
+		.query_all(&format!("{long_row_sel} .ap-name"))
+		.unwrap()[0];
+	let long_host_node = r
+		.app
+		.ui
+		.query_all(&format!("{long_row_sel} .ap-sub-host"))
+		.unwrap()[0];
+	let short_name = r
+		.app
+		.ui
+		.query_all(&format!("{short_row_sel} .ap-name"))
+		.unwrap()[0];
+
+	// Title comes first and omits `ubuntu@` when unambiguous; tooltip & ARIA
+	// preserve the full machine name and title.
+	assert_eq!(text_of(&r.app, long_name), "Read notes.md");
+	assert_eq!(text_of(&r.app, long_host_node), "arm-box-4c24g-production-builder");
+	let children = r.app.ui.children(long_text);
+	assert_eq!(children[0], long_name, "title precedes host tail in DOM order");
+	let tip = attr_str(&r.app, long_child, "title").expect("hover tooltip");
+	assert!(
+		tip.contains("Read notes.md") && tip.contains("ubuntu@arm-box-4c24g-production-builder")
+	);
+	let aria = attr_str(&r.app, long_child, "aria-label").expect("aria-label");
+	assert!(
+		aria.contains("Read notes.md") && aria.contains("ubuntu@arm-box-4c24g-production-builder")
+	);
+
+	// Title sits to the left of the host and is NOT squeezed by the long host
+	// name (host shrinks first, preserving the same title width as the short
+	// host row).
+	let long_name_rect = r.app.ui.rect(long_name).raw();
+	let long_host_rect = r.app.ui.rect(long_host_node).raw();
+	let short_name_rect = r.app.ui.rect(short_name).raw();
+	assert!(long_name_rect.w > 0.0, "title remains visible beside long host name");
+	assert!(long_name_rect.x < long_host_rect.x, "title sits before machine name");
+	assert!(
+		(long_name_rect.w - short_name_rect.w).abs() < 1.0,
+		"long machine name shrinks first without squeezing title ({} vs {})",
+		long_name_rect.w,
+		short_name_rect.w
+	);
+
+	// Narrowing the viewport shrinks the machine name before the title.
+	r.app.ui.set_viewport(640.0, 800.0, 1.0);
+	r.app.render();
+	let narrow_name_rect = r.app.ui.rect(long_name).raw();
+	let narrow_host_rect = r.app.ui.rect(long_host_node).raw();
+	assert!(narrow_name_rect.w > 0.0, "title stays visible on narrow sidebar");
+	assert!(
+		narrow_host_rect.w < long_host_rect.w,
+		"machine name shrinks first when sidebar narrows"
+	);
+	assert!(
+		(narrow_name_rect.w - long_name_rect.w).abs() < 1.0,
+		"title keeps its width while machine name still absorbs shrinkage"
+	);
+
+	// On phone, machine name moves onto the second line beside the status meta.
+	r.app.ui.set_viewport(390.0, 844.0, 2.0);
+	let _ = phone::Script::Phone(None).run(&mut r.app).unwrap();
+	if !r.app.agent_panel.open {
+		toggle(&mut r.app);
+	}
+	r.app.render();
+	let ph_name = r
+		.app
+		.ui
+		.query_all(&format!("{long_row_sel} .ap-name"))
+		.unwrap()[0];
+	let ph_host = r
+		.app
+		.ui
+		.query_all(&format!("{long_row_sel} .ap-sub-host"))
+		.unwrap()[0];
+	let ph_meta = r
+		.app
+		.ui
+		.query_all(&format!("{long_row_sel} .ap-meta"))
+		.unwrap()[0];
+	let ph_name_rect = r.app.ui.rect(ph_name).raw();
+	let ph_host_rect = r.app.ui.rect(ph_host).raw();
+	let ph_meta_rect = r.app.ui.rect(ph_meta).raw();
+	assert!(ph_host_rect.y > ph_name_rect.y, "phone places machine name on second line");
+	assert!(
+		(ph_host_rect.y - ph_meta_rect.y).abs() < 4.0,
+		"phone places machine name beside status on second line"
+	);
+}
+
+#[test]
+fn ambiguous_user_at_host_names_keep_full_name_while_unique_host_omits_user() {
+	let mut r = task_rig();
+	for addr in ["alice@arm-box-4c24g", "bob@arm-box-4c24g", "ubuntu@gpu-box"] {
+		let hid = r.app.session.stage_host(addr).unwrap();
+		r.app.session.set_host_state(hid, HostState::Connected);
+		r.app.session.rename_host(hid, addr);
+		r.app.session.new_space_on(hid, None);
+		r.app.session.test_hear_host_prefs(
+			hid,
+			r#"{"available_agents":[["codex","Codex"]]}"#,
+			String::new(),
+		);
+	}
+	let start_on = |app: &mut Tern, parent: &ChatRef, node: &str, title: &str| {
+		api::start(&mut app.session, parent, Start {
+			agent:  "codex".into(),
+			node:   Some(node.into()),
+			cwd:    None,
+			title:  Some(title.into()),
+			prompt: "work".into(),
+			watch:  false,
+		})
+		.expect("start task")
+	};
+	let t_alice = start_on(&mut r.app, &r.parent, "alice@arm-box-4c24g", "Audit A");
+	let t_bob = start_on(&mut r.app, &r.parent, "bob@arm-box-4c24g", "Audit B");
+	let t_gpu = start_on(&mut r.app, &r.parent, "ubuntu@gpu-box", "Train model");
+
+	Command::Agents.run(&mut r.app);
+	r.app.render();
+
+	let host_text = |app: &Tern, id: &str| {
+		text_of(
+			app,
+			app.ui
+				.query_all(&format!("#tn-agents .ap-subline[data-ap-task='{id}'] .ap-sub-host"))
+				.unwrap()[0],
+		)
+	};
+	assert_eq!(
+		host_text(&r.app, &t_alice.id),
+		"alice@arm-box-4c24g",
+		"ambiguous host keeps user@ prefix"
+	);
+	assert_eq!(
+		host_text(&r.app, &t_bob.id),
+		"bob@arm-box-4c24g",
+		"ambiguous host keeps user@ prefix"
+	);
+	assert_eq!(host_text(&r.app, &t_gpu.id), "gpu-box", "unique host omits user@ prefix");
+	let gpu_child = r
+		.app
+		.ui
+		.query_all(&format!("#tn-agents .ap-subline[data-ap-task='{}'] .ap-child", t_gpu.id))
+		.unwrap()[0];
+	assert!(
+		attr_str(&r.app, gpu_child, "title")
+			.unwrap()
+			.contains("ubuntu@gpu-box"),
+		"tooltip preserves full user@host even when label omits user@"
+	);
+}
+
+#[test]
+fn main_session_title_matches_tab_title_and_falls_back_to_first_prompt_only_when_untitled() {
+	let cwd = PathBuf::from("/tmp/project");
+	let mut s = Session::new(Settings::default(), cwd.clone(), true);
+	let main = s.new_agent(cwd, "claude".into(), Some(AgentPlacement::NewTab));
+	let _ = add_chat(&mut s, main, true);
+	feed_prompt(&mut s, main, "u1", "让 #ubuntu@arm-box-4c24g 帮我读 notes.md");
+	// Simulate Claude Code setting the session / tab title via OSC 0/2.
+	s.pane_mut(main).unwrap().title = String::from("Ubuntu codex 读取 notes.md 暗号");
+	s.focus(main);
+
+	let mut app = Tern::new(s);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	Command::Agents.run(&mut app);
+	app.render();
+
+	let tab_title = app
+		.session
+		.tab_of(main)
+		.map(|i| app.session.tab_title(&app.session.tabs[i]))
+		.unwrap();
+	let row_title = text_of(&app, app.ui.query_all("#tn-agents .ap-agent .ap-name").unwrap()[0]);
+	assert_eq!(tab_title, "Ubuntu codex 读取 notes.md 暗号");
+	assert_eq!(
+		row_title, tab_title,
+		"main session title must match the tab title instead of showing the first prompt"
+	);
+
+	// Explicit tab rename also keeps sidebar and tab title identical.
+	app.session.rename_tab(Some("暗号联调"));
+	app.render();
+	let renamed_tab = app
+		.session
+		.tab_of(main)
+		.map(|i| app.session.tab_title(&app.session.tabs[i]))
+		.unwrap();
+	let renamed_row = text_of(&app, app.ui.query_all("#tn-agents .ap-agent .ap-name").unwrap()[0]);
+	assert_eq!(renamed_tab, "暗号联调");
+	assert_eq!(renamed_row, renamed_tab);
+
+	// When the tab has no title yet (no tab.name and no pane/surface title),
+	// fall back to the first user prompt.
+	app.session.rename_tab(None);
+	let buf = Arc::new(Mutex::new(Vec::new()));
+	let mut screen = stencil_term::Screen::with_config(160, 48, stencil_term::Config {
+		surfaces: true,
+		..stencil_term::Config::default()
+	});
+	screen.feed(
+		b"\x1b_tsp;q;{\"q\":\"hello\",\"v\":[1],\"app\":\"omp\",\"features\":[\"send\"]}\x1b\\\
+		  \x1b_tsp;o;{\"id\":\"s:1\",\"mode\":\"inline\",\"role\":\"omp.session\"}\x1b\\\
+		  \x1b_tsp;f;{\"sf\":\"s:1\",\"s\":1,\"ops\":[[\"add\",\"main\",\"s:1\",null,{\"id\":\"main\",\"k\":\"col\"}]]}\x1b\\",
+	);
+	let p = app.session.pane_mut(main).unwrap();
+	p.title.clear();
+	p.term = Some(stencil_term::Terminal::remote(screen, Heard(buf), &stencil_term::Inbox::new()));
+	feed_prompt(&mut app.session, main, "u1", "Read notes.md first prompt");
+	assert!(app.session.pane(main).unwrap().title().is_none());
+	app.render();
+	let fallback_row = text_of(&app, app.ui.query_all("#tn-agents .ap-agent .ap-name").unwrap()[0]);
+	assert_eq!(fallback_row, "Read notes.md first prompt");
 }

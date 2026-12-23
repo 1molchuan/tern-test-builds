@@ -61,9 +61,9 @@ zh-Hans = "{reference} 由其他智能体发起，只能操作自己发起的任
 zh-Hant = "{reference} 由其他智慧代理發起，只能操作自己發起的任務。"
 
 [stage.tasks.unknown_node]
-en = "No machine is called {node}."
-zh-Hans = "找不到节点 {node}。"
-zh-Hant = "找不到節點 {node}。"
+en = "No machine is called {node}, or more than one is. Use the first column of `tern agents hosts`."
+zh-Hans = "找不到名为 {node} 的机器，或有多台同名。请使用 `tern agents hosts` 第一列的写法。"
+zh-Hant = "找不到名為 {node} 的機器，或有多台同名。請使用 `tern agents hosts` 第一欄的寫法。"
 
 [stage.tasks.disconnected]
 en = "{node} is not connected."
@@ -141,9 +141,9 @@ zh-Hans = "失败"
 zh-Hant = "失敗"
 
 [stage.tasks.wake_interrupted]
-en = "interrupted"
-zh-Hans = "已中断"
-zh-Hant = "已中斷"
+en = "cut off before it replied, by a restart or a lost connection, say"
+zh-Hans = "在回复前中断，例如重启或断线"
+zh-Hant = "在回覆前中斷，例如重新啟動或斷線"
 
 [stage.tasks.wake_approval]
 en = "waiting for an approval or an answer"
@@ -57422,9 +57422,9 @@ zh-Hans = "此智能体不支持从 Tern 发送指令。"
 zh-Hant = "此智慧代理不支援從 Tern 傳送指令。"
 
 [stage.tasks.reason_interrupted]
-en = "The turn was interrupted."
-zh-Hans = "当前轮次已中断。"
-zh-Hant = "目前輪次已中斷。"
+en = "The turn was cut off before a reply, by a restart or a lost connection, say."
+zh-Hans = "这一轮在回复前中断，例如重启或断线。"
+zh-Hant = "這一輪在回覆前中斷，例如重新啟動或斷線。"
 
 [stage.tasks.reason_error]
 en = "The agent reported an error."
@@ -57500,3 +57500,43 @@ zh-Hant = "主智慧代理沒有權限使用目標機器。由使用者在「設
 en = "Hide {count} completed"
 zh-Hans = "隐藏 {count} 个已完成"
 zh-Hant = "隱藏 {count} 個已完成"
+
+[stage.tasks.wake_not_started]
+en = "couldn't start, read it for the reason"
+zh-Hans = "没能启动，读取它可查看原因"
+zh-Hant = "未能啟動，讀取它可查看原因"
+
+[stage.tasks.reason_not_started]
+en = "The Agent couldn't start. Its chat says why."
+zh-Hans = "智能体没能启动，原因见它的聊天。"
+zh-Hant = "智慧代理未能啟動，原因見它的聊天。"
+
+[stage.tasks.wake_user_stopped]
+en = "the user stopped this turn in its chat, do not run it again on your own"
+zh-Hans = "用户在它的聊天里停止了这一轮，不要自行重跑"
+zh-Hant = "使用者在它的聊天裡停止了這一輪，不要自行重跑"
+
+[stage.tasks.wake_cancelled]
+en = "the user cancelled it, do not run it again on your own"
+zh-Hans = "用户取消了它，不要自行重跑"
+zh-Hant = "使用者取消了它，不要自行重跑"
+
+[stage.tasks.state_user_stopped]
+en = "Stopped"
+zh-Hans = "已停止"
+zh-Hant = "已停止"
+
+[stage.tasks.reason_user_stopped]
+en = "The user stopped this turn in its chat."
+zh-Hans = "用户在它的聊天里停止了这一轮。"
+zh-Hant = "使用者在它的聊天裡停止了這一輪。"
+
+[stage.tasks.reason_user_cancelled]
+en = "The user cancelled this task."
+zh-Hans = "用户取消了这个任务。"
+zh-Hant = "使用者取消了這個任務。"
+
+[stage.tasks.no_rerun]
+en = "Do not run it again on your own; ask the user first."
+zh-Hans = "不要自行重跑，需要时先问用户。"
+zh-Hant = "不要自行重跑，需要時先詢問使用者。"

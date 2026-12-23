@@ -104,6 +104,9 @@ pub struct Dock<'a> {
 	pub placeholder: ui::Text,
 	/// Whether Tern may submit through the composer.
 	pub sendable:    bool,
+	/// Why it can take none until the user does something
+	/// (`startError` on the editor).
+	pub failure:     Option<&'a str>,
 	/// Whether the composer is read-only (no session, signed out, exited).
 	pub readonly:    bool,
 	/// The working row, while a turn runs.
@@ -488,6 +491,9 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 	if !cx.ghost.is_empty() {
 		editor = editor.ghost(cx.ghost);
 	}
+	if let Some(failure) = cx.failure {
+		editor = editor.prop("startError", failure);
+	}
 	col = col.child(
 		ui::row()
 			.align("start")
@@ -829,6 +835,7 @@ mod tests {
 			composer,
 			placeholder: "".into(),
 			sendable: true,
+			failure: None,
 			readonly: false,
 			busy: None,
 			queued: &[],
