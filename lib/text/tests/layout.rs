@@ -7,10 +7,10 @@ use stencil_css::{Property, parse_value, values::Ligatures};
 use stencil_math::{Affine2, Rect, Vec2};
 use stencil_path::{PathBuilder, Seg};
 use stencil_text::{
-	BoxAlign, Direction, EllipsisAt, Family, Fit, FitLines, FitMode, FontSmoothing, FontSystem,
-	GlyphMask, InlineItem, Kerning, LineHeight, OverEdge, OverflowWrap, Paragraph, ParagraphStyle,
-	TextBoxTrim, TextSnap, TextStyle, TextTransform, UnderEdge, WhiteSpace, Wrap, layout,
-	layout_shaped, relayout_shaped, shape,
+	Align, BoxAlign, Direction, EllipsisAt, Family, Fit, FitLines, FitMode, FontSmoothing,
+	FontSystem, GlyphMask, InlineItem, Kerning, LineHeight, OverEdge, OverflowWrap, Paragraph,
+	ParagraphStyle, PlacedGlyph, TextBoxTrim, TextSnap, TextStyle, TextTransform, UnderEdge,
+	WhiteSpace, Wrap, layout, layout_shaped, relayout_shaped, shape,
 };
 
 const FONTS: &str = "tests/fixtures";
@@ -2283,6 +2283,87 @@ fn span_boxes_unite_the_stops_of_each_run() {
 		}
 	}
 	assert!(lines > 4, "forced breaks made lines");
+}
+
+/// The bytes `paragraph`'s glyphs lie in, which hold nothing else: its runs
+/// share one buffer.
+fn glyph_bytes(paragraph: &Paragraph) -> std::ops::Range<usize> {
+	let slices = || {
+		let runs = paragraph.lines.iter().flat_map(|line| &line.runs);
+		runs
+			.filter(|run| !run.glyphs.is_empty())
+			.map(|run| run.glyphs.as_ptr_range())
+	};
+	let start = slices().map(|s| s.start as usize).min().unwrap();
+	let end = slices().map(|s| s.end as usize).max().unwrap();
+	let held: usize = slices().map(|s| s.end as usize - s.start as usize).sum();
+	assert_eq!(end - start, held, "the runs' glyphs lie apart");
+	start..end
+}
+
+/// An ellipsis lies in the paragraph's glyph buffer and moves with its run,
+/// aligned or reordered.
+#[test]
+fn ellipses_share_the_glyph_buffer_and_stand_in_their_run() {
+	let mut fonts = fonts();
+	for (source, direction) in [
+		("some words too long to fit", Direction::Ltr),
+		("some words שלום too long to fit", Direction::Ltr),
+		("some words שלום too long to fit", Direction::Rtl),
+	] {
+		for at in [EllipsisAt::End, EllipsisAt::Middle] {
+			for align in [Align::Left, Align::Center, Align::Right] {
+				let para = ParagraphStyle {
+					white_space: WhiteSpace::NoWrap,
+					ellipsis: true,
+					ellipsis_at: at,
+					align,
+					..pre(direction)
+				};
+				let cut = layout(&mut fonts, &[run(source, 0)], Some(100.5), &para);
+				glyph_bytes(&cut);
+				let mut runs = cut.lines[0].runs.iter();
+				let mark = runs.find(|run| run.text_range.is_empty()).unwrap();
+				assert_eq!(mark.glyphs.len(), 1);
+				let off = mark.glyphs[0].x - mark.x;
+				assert!(off.abs() < 1e-3, "{source} {direction:?} {at:?} {align:?}: off by {off}");
+			}
+		}
+	}
+}
+
+/// Mapped offsets change in the one buffer the runs share, and only those of
+/// the span.
+#[test]
+fn mapped_offsets_change_only_their_span_in_the_shared_buffer() {
+	let mut fonts = fonts();
+	let items = [run("one two three four ", 0), run("five six seven", 1)];
+	let wrap = ParagraphStyle { white_space: WhiteSpace::PreWrap, ..pre(Direction::Ltr) };
+	let plain = layout(&mut fonts, &items, Some(60.0), &wrap);
+	assert!(plain.lines.len() > 2);
+	let mut mapped = layout(&mut fonts, &items, Some(60.0), &wrap);
+	let held = glyph_bytes(&mapped);
+	mapped.map_offsets(0, |at| at * 3);
+	assert_eq!(glyph_bytes(&mapped), held, "changed in place");
+	let kept = mapped.clone();
+	mapped.map_offsets(1, |at| at + 100);
+	glyph_bytes(&mapped);
+	for (line, (old, new)) in plain.lines.iter().zip(kept.lines.iter().zip(&mapped.lines)) {
+		for (run, (old, new)) in line.runs.iter().zip(old.runs.iter().zip(&new.runs)) {
+			let map = |at: usize, span| match span {
+				0 => at * 3,
+				_ => at + 100,
+			};
+			assert_eq!(new.text_range.start, map(run.text_range.start, run.span));
+			for (glyph, (old, new)) in run.glyphs.iter().zip(old.glyphs.iter().zip(&new.glyphs)) {
+				let cluster = map(glyph.cluster as usize, run.span) as u32;
+				assert_eq!(*new, PlacedGlyph { cluster, ..*glyph });
+				if run.span == 1 {
+					assert_eq!(old, glyph, "a clone keeps its offsets");
+				}
+			}
+		}
+	}
 }
 
 /// Under a device scale text lays out as Blink does under zoom-for-DSF:

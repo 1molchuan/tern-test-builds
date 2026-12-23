@@ -582,15 +582,6 @@ impl Glyphs {
 			self.buffer = Some(Arc::clone(buffer));
 		}
 	}
-
-	/// The glyphs to change; copies the buffer when other runs share it.
-	fn make_mut(&mut self) -> &mut [PlacedGlyph] {
-		let range = self.range();
-		match &mut self.buffer {
-			Some(buffer) => &mut Arc::make_mut(buffer)[range],
-			None => &mut [],
-		}
-	}
 }
 
 impl From<Vec<PlacedGlyph>> for Glyphs {
@@ -2939,10 +2930,12 @@ impl Prepared {
 	}
 
 	/// Truncates a line of clusters `range` (positions `xs`) to fit `limit`
-	/// with an ellipsis; returns the new drawn end and the ellipsis.
+	/// with an ellipsis, its glyphs added to `flat`; returns the new drawn end
+	/// and the ellipsis.
 	fn truncate(
 		&self,
 		fonts: &mut FontSystem,
+		flat: &mut Vec<PlacedGlyph>,
 		items: &[InlineItem],
 		range: &Range<usize>,
 		drawn_end: usize,
@@ -2956,7 +2949,7 @@ impl Prepared {
 		}
 		let x = xs[cut - range.start];
 		let cluster = self.clusters.get(cut).map_or_default(|c| c.orig.0);
-		Some((cut, mark.place(x, cluster)))
+		Some((cut, mark.place(flat, x, cluster)))
 	}
 
 	/// The ellipsis a line of clusters `range` ends or is cut with: U+2026
@@ -3006,11 +2999,13 @@ impl Prepared {
 	/// `drawn_end`, positions `xs`) so it fits `limit` with an ellipsis in the
 	/// gap ([`EllipsisAt::Middle`] and [`EllipsisAt::Path`]). Returns the end
 	/// of the kept head, the start of the kept tail and the ellipsis placed
-	/// after the head; the tail moves left to follow it. `None` when not even
-	/// the ellipsis fits, or the line has no text to take its style from.
+	/// after the head, its glyphs added to `flat`; the tail moves left to
+	/// follow it. `None` when not even the ellipsis fits, nothing is cut, or
+	/// the line has no text to take its style from.
 	fn cut_middle(
 		&self,
 		fonts: &mut FontSystem,
+		flat: &mut Vec<PlacedGlyph>,
 		items: &[InlineItem],
 		range: &Range<usize>,
 		drawn_end: usize,
@@ -3046,9 +3041,12 @@ impl Prepared {
 				}
 				(head, tail)
 			});
+		if head >= tail {
+			return None;
+		}
 		let x = xs[head - lo];
 		let cluster = self.clusters.get(head).map_or_default(|c| c.orig.0);
-		Some((head, tail, mark.place(x, cluster)))
+		Some((head, tail, mark.place(flat, x, cluster)))
 	}
 
 	/// [`EllipsisAt::Path`]'s cut of clusters `lo..hi` into `room` (widths
@@ -3225,23 +3223,28 @@ impl Prepared {
 				&& self.level.is_none()
 				&& let Some((head, tail, found)) = self.cut_middle(
 					fonts,
+					&mut flat,
 					items,
 					range,
 					drawn_end,
 					xs,
 					limit.unwrap_or(f32::INFINITY),
 					para.ellipsis_at,
-				)
-				&& head < tail
-			{
+				) {
 				let shift = found.run.x + found.run.width - xs[tail - range.start];
 				width = xs[drawn_end - range.start] + shift;
 				gap = Some((head, tail, shift));
 				Some(found)
 			} else if (overflows || clamp_end)
-				&& let Some((cut, found)) =
-					self.truncate(fonts, items, range, drawn_end, xs, limit.unwrap_or(f32::INFINITY))
-			{
+				&& let Some((cut, found)) = self.truncate(
+					fonts,
+					&mut flat,
+					items,
+					range,
+					drawn_end,
+					xs,
+					limit.unwrap_or(f32::INFINITY),
+				) {
 				drawn_end = cut;
 				width = found.run.x + found.run.width;
 				Some(found)
@@ -3507,12 +3510,7 @@ impl Prepared {
 			}
 			for run in &mut line.runs {
 				run.x += offset;
-				let glyphs = if run.glyphs.buffer.is_some() {
-					run.glyphs.make_mut()
-				} else {
-					&mut flat[run.glyphs.range()]
-				};
-				for glyph in glyphs {
+				for glyph in &mut flat[run.glyphs.range()] {
 					glyph.x += offset;
 				}
 			}
@@ -3748,7 +3746,7 @@ impl Prepared {
 			let x = if rtl { first - run.width } else { pen };
 			let shift = x - run.x;
 			run.x = x;
-			for glyph in run.glyphs.make_mut() {
+			for glyph in &mut flat[run.glyphs.range()] {
 				glyph.x += shift;
 			}
 			line.runs.push(run);
@@ -3811,13 +3809,24 @@ struct Mark {
 }
 
 impl Mark {
-	/// The ellipsis run placed at `x`, standing at source offset `cluster`.
-	fn place(self, x: f32, cluster: u32) -> Ellipsis {
-		let mut pen = x;
-		let glyphs = self
-			.glyphs
-			.iter()
-			.map(|g| {
+	/// The ellipsis run placed at `x`, standing at source offset `cluster`,
+	/// its glyphs added to `flat`.
+	fn place(self, flat: &mut Vec<PlacedGlyph>, x: f32, cluster: u32) -> Ellipsis {
+		let mut run = GlyphRun {
+			span: self.span,
+			font: self.font,
+			size: self.size,
+			glyphs: Glyphs::default(),
+			x,
+			width: self.width,
+			upright: self.upright,
+			baseline_shift: self.baseline_shift,
+			text_range: cluster as usize..cluster as usize,
+		};
+		if !run.invisible() {
+			let start = flat.len();
+			let mut pen = x;
+			flat.extend(self.glyphs.iter().map(|g| {
 				let placed = PlacedGlyph {
 					glyph: g.glyph,
 					x: pen + g.x_offset,
@@ -3827,21 +3836,8 @@ impl Mark {
 				};
 				pen += g.advance;
 				placed
-			})
-			.collect::<Vec<_>>();
-		let mut run = GlyphRun {
-			span: self.span,
-			font: self.font,
-			size: self.size,
-			glyphs: glyphs.into(),
-			x,
-			width: self.width,
-			upright: self.upright,
-			baseline_shift: self.baseline_shift,
-			text_range: cluster as usize..cluster as usize,
-		};
-		if run.invisible() {
-			run.glyphs = Glyphs::default();
+			}));
+			run.glyphs = Glyphs::pending(start..flat.len());
 		}
 		Ellipsis { run, item: self.item }
 	}
@@ -3941,6 +3937,16 @@ impl Paragraph {
 			stop.start = map32(stop.start);
 			stop.end = map32(stop.end);
 		}
+		// A layout's runs share one buffer: taken from all of them, it changes
+		// in place. Runs given glyphs of their own keep those.
+		let mut runs = self.lines.iter().flat_map(|line| &line.runs);
+		let mut shared = runs.find_map(|run| run.glyphs.buffer.clone());
+		if let Some(shared) = &shared {
+			for run in self.lines.iter_mut().flat_map(|line| &mut line.runs) {
+				run.glyphs.buffer.take_if(|own| Arc::ptr_eq(own, shared));
+			}
+		}
+		let flat: &mut [PlacedGlyph] = shared.as_mut().map_or(&mut [], Arc::make_mut);
 		for run in self
 			.lines
 			.iter_mut()
@@ -3948,8 +3954,19 @@ impl Paragraph {
 			.filter(|run| run.span == span)
 		{
 			run.text_range = map(run.text_range.start)..map(run.text_range.end);
-			let mapped = |glyph: &PlacedGlyph| PlacedGlyph { cluster: map32(glyph.cluster), ..*glyph };
-			run.glyphs = run.glyphs.iter().map(mapped).collect::<Vec<_>>().into();
+			let range = run.glyphs.range();
+			let glyphs = match &mut run.glyphs.buffer {
+				Some(own) => &mut Arc::make_mut(own)[range],
+				None => &mut flat[range],
+			};
+			for glyph in glyphs {
+				glyph.cluster = map32(glyph.cluster);
+			}
+		}
+		if let Some(shared) = &shared {
+			for run in self.lines.iter_mut().flat_map(|line| &mut line.runs) {
+				run.glyphs.seal(shared);
+			}
 		}
 	}
 

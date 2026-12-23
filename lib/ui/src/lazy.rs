@@ -31,19 +31,23 @@ impl<T: Vacant> Lazy<T> {
 		self.0.as_deref_mut()
 	}
 
-	/// The state itself, the default when the node holds none.
-	pub fn into_inner(self) -> T {
-		self.0.map_or_else(T::default, |state| *state)
+	/// Takes the state out, leaving the default in the box the node holds, if
+	/// any.
+	pub fn take(&mut self) -> T {
+		self.held_mut().map_or_default(std::mem::take)
 	}
 }
 
-/// A list most nodes leave empty: an empty one holds no box.
-impl<E> From<Vec<E>> for Lazy<Vec<E>>
+impl<E> Lazy<Vec<E>>
 where
 	Vec<E>: Vacant,
 {
-	fn from(list: Vec<E>) -> Self {
-		Self((!list.is_empty()).then(|| Box::new(list)))
+	/// Holds `list`, in the box the node has, if any: a node whose list was
+	/// always empty gets none.
+	pub fn put(&mut self, list: Vec<E>) {
+		if self.0.is_some() || !list.is_empty() {
+			**self = list;
+		}
 	}
 }
 

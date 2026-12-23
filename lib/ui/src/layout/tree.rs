@@ -2620,7 +2620,7 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 		_ => BoxKind::Plain,
 	};
 	let flags = BoxFlags { display, absolute, kind: kind_of_box };
-	let old = std::mem::take(&mut doc.nodes[n].layout.data.calcs);
+	let old = doc.nodes[n].layout.data.calcs.take();
 	let (style, calcs) = if matches!(kind, Kind::Text | Kind::Inline | Kind::Contents | Kind::Marker)
 	{
 		doc.layout.calcs.release(&old);
@@ -2668,7 +2668,7 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 	}
 	let data = &mut doc.nodes[n].layout.data;
 	data.style = style;
-	data.calcs = calcs.into();
+	data.calcs.put(calcs);
 	data.kind = kind;
 	data.atomic = atomic;
 	data.absolute = absolute;
@@ -2782,7 +2782,7 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 	let mut old_anons = std::mem::take(&mut doc.nodes[n].layout.data.anons);
 	let mut kept = 0;
 	let mut children = std::mem::take(&mut doc.nodes[n].layout.data.children);
-	let mut out_of_flow = std::mem::take(&mut doc.nodes[n].layout.data.out_of_flow).into_inner();
+	let mut out_of_flow = doc.nodes[n].layout.data.out_of_flow.take();
 	let old_count = children.len() + out_of_flow.len();
 	children.clear();
 	out_of_flow.clear();
@@ -2953,7 +2953,7 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 	let data = &mut doc.nodes[n].layout.data;
 	data.children = children;
 	data.anons = anons;
-	data.out_of_flow = out_of_flow.into();
+	data.out_of_flow.put(out_of_flow);
 	data.lists = lists;
 	data.built = pass;
 }
