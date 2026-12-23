@@ -1074,20 +1074,23 @@ pub fn fixture(now: Timestamp) -> Report {
 	parse(doc.to_string().as_bytes()).unwrap_or_default()
 }
 
-/// What the widget says when there is no omp to run.
-const NOT_INSTALLED: &str = "omp isn't installed";
-
 /// What the widget says of a run that brought no report, in this window's
 /// language wherever omp ran.
 pub fn why(failure: &OmpFailure) -> String {
 	match failure {
-		OmpFailure::Missing => String::from(NOT_INSTALLED),
+		OmpFailure::Missing => stencil_i18n::tr!("cli.usage.omp_isn_t_installed").into_owned(),
 		OmpFailure::Start(error) => {
 			stencil_i18n::tr!("cli.usage.can_t_run_omp_2", error = stencil_i18n::Arg::display(error))
 		},
 		OmpFailure::Timeout { .. } => stencil_i18n::tr!("cli.usage.omp_didn_t_answer").into_owned(),
 		other => other.to_string(),
 	}
+}
+
+/// omp's usage report does not read, for `error`.
+pub fn unread(error: &dyn std::error::Error) -> OmpFailure {
+	tracing::warn!(%error, "omp's usage report does not read");
+	OmpFailure::Unread
 }
 
 #[cfg(desktop)]
@@ -1108,8 +1111,9 @@ mod fetcher {
 	const LIMIT: Duration = Duration::from_secs(60);
 	/// How often a run is checked for having ended.
 	const POLL: Duration = Duration::from_millis(50);
-	/// A run's outcome: the report, or what the widget says instead.
-	type Outcome = Result<Report, String>;
+	/// A run's outcome: the report, or why there is none ([`super::why`]
+	/// words it).
+	type Outcome = Result<Report, OmpFailure>;
 
 	/// Runs `omp usage --json` off the window's thread, one run at a time.
 	pub struct Fetcher {
@@ -1140,7 +1144,7 @@ mod fetcher {
 			});
 			if let Err(error) = started {
 				tracing::warn!(%error, "cannot start a thread for omp usage");
-				let _ = failed.send(Err(stencil_i18n::tr!("cli.usage.can_t_run_omp").into_owned()));
+				let _ = failed.send(Err(OmpFailure::Start(error.to_string())));
 				self.wake.wake();
 			}
 			self.run = Some(rx);
@@ -1152,14 +1156,14 @@ mod fetcher {
 			self.run.is_some()
 		}
 
-		/// The last finished run's outcome, once (`Err`: what the widget
-		/// says, e.g. "omp isn't installed", omp's first stderr line).
-		pub fn take(&mut self) -> Option<Result<Report, String>> {
+		/// The last finished run's outcome, once.
+		pub fn take(&mut self) -> Option<Outcome> {
 			let outcome = match self.run.as_ref()?.try_recv() {
 				Ok(outcome) => outcome,
 				Err(TryRecvError::Empty) => return None,
 				Err(TryRecvError::Disconnected) => {
-					Err(stencil_i18n::tr!("cli.usage.omp_usage_stopped").into_owned())
+					let why = stencil_i18n::tr!("cli.usage.omp_usage_stopped").into_owned();
+					Err(OmpFailure::Exited(why))
 				},
 			};
 			self.run = None;
@@ -1169,14 +1173,7 @@ mod fetcher {
 
 	/// One run of this machine's omp, read.
 	fn run(fresh: bool) -> Outcome {
-		let report = report(crate::omp::command, fresh).map_err(|failure| super::why(&failure))?;
-		super::read(&report).map_err(|error| unread(&error))
-	}
-
-	/// Says that omp's report does not read.
-	fn unread(error: &dyn std::error::Error) -> String {
-		tracing::warn!(%error, "omp's usage report does not read");
-		stencil_i18n::tr!("cli.usage.omp_s_usage_report_didn_t_read").into_owned()
+		super::read(&report(crate::omp::command, fresh)?).map_err(|error| super::unread(&error))
 	}
 
 	/// What `omp usage --json` prints, `omp usage invalidate` run first when
@@ -1190,7 +1187,7 @@ mod fetcher {
 			let _ = output(omp, &["usage", "invalidate"]);
 		}
 		serde_json::from_slice(&output(omp, &["usage", "--json"])?)
-			.map_err(|error| OmpFailure::Exited(unread(&error)))
+			.map_err(|error| super::unread(&error))
 	}
 
 	/// What omp run with `args` prints, within [`LIMIT`].
@@ -1239,19 +1236,10 @@ mod fetcher {
 		if !status.success() {
 			tracing::warn!(%status, ?args, "omp failed");
 			let err = String::from_utf8_lossy(&err);
-			return Err(OmpFailure::Exited(
-				err.lines()
-					.map(str::trim)
-					.find(|line| !line.is_empty())
-					.map_or_else(
-						|| {
-							stencil_i18n::tr!(
-								"cli.usage.omp_failed",
-								status = stencil_i18n::Arg::display(&status),
-							)
-						},
-						str::to_owned,
-					),
+			let why = err.lines().map(str::trim).find(|line| !line.is_empty());
+			return Err(why.map_or_else(
+				|| OmpFailure::Failed { status: status.to_string() },
+				|why| OmpFailure::Exited(why.to_owned()),
 			));
 		}
 		Ok(out)

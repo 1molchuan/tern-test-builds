@@ -18,7 +18,7 @@
 //! `widgets fixture` ([`Feeds::fixture`]) stops them and lays out fixed
 //! data instead, so scenarios shoot the same pixels every run.
 
-use std::{borrow::Cow, collections::VecDeque, time::Duration};
+use std::{collections::VecDeque, time::Duration};
 
 use jiff::Timestamp;
 #[cfg(desktop)]
@@ -28,7 +28,10 @@ use stencil_ui::{Document, NodeId, TimerId};
 
 use super::{Tern, draw::SPAN};
 use crate::{
-	daemon::client::{Client, VitalsSession},
+	daemon::{
+		client::{Client, VitalsSession},
+		omp::OmpFailure,
+	},
 	session::hosts::{self, HostId},
 	usage::Report,
 	widgets::{Builtin, Kind},
@@ -70,7 +73,7 @@ pub struct Feeds {
 	/// The last usage report.
 	pub usage:  Option<Report>,
 	/// Why the last usage run brought no report.
-	pub failed: Option<String>,
+	pub failed: Option<OmpFailure>,
 	/// When the last usage run ended.
 	#[cfg(desktop)]
 	fetched:    Option<web_time::Instant>,
@@ -188,29 +191,47 @@ impl Feeds {
 	/// Why the last run behind `source` brought no report. Without a reading
 	/// to show (`None`): why each omp asked gave none, a line each, the
 	/// focused host's first and the other machines' by name.
-	pub(super) fn failure<'a>(&'a self, source: Option<Source<'a>>) -> Option<Cow<'a, str>> {
+	pub(super) fn failure(&self, source: Option<Source<'_>>) -> Option<String> {
 		match source {
-			Some(Source::Host(usage)) => usage.failed.as_deref().map(Cow::Borrowed),
+			Some(Source::Host(usage)) => usage.failed.as_ref().map(crate::usage::why),
 			Some(Source::Chat) => None,
-			Some(Source::Here) => self.failed.as_deref().map(Cow::Borrowed),
+			Some(Source::Here) => self.failed.as_ref().map(crate::usage::why),
 			None => {
-				let hosts = |focused: bool| {
-					self
-						.hosts
-						.iter()
-						.filter(move |usage| (usage.host == self.host) == focused)
-						.filter_map(|usage| {
-							let why = usage.failed.as_ref()?;
-							Some(format!("{}: {why}", usage.name))
-						})
-				};
-				let lines: Vec<String> = hosts(true)
-					.chain(self.failed.clone())
-					.chain(hosts(false))
+				let lines: Vec<String> = self
+					.failures()
+					.map(|(host, failure)| {
+						let why = crate::usage::why(failure);
+						match host {
+							Some(host) => format!("{host}: {why}"),
+							None => why,
+						}
+					})
 					.collect();
-				(!lines.is_empty()).then(|| Cow::Owned(lines.join("\n")))
+				(!lines.is_empty()).then(|| lines.join("\n"))
 			},
 		}
+	}
+
+	/// Whether each omp that gave no report is one that isn't installed.
+	pub(super) fn missing(&self) -> bool {
+		self
+			.failures()
+			.all(|(_, failure)| *failure == OmpFailure::Missing)
+	}
+
+	/// The last runs that brought no report, the focused host's first, the
+	/// other machines' with their names.
+	fn failures(&self) -> impl Iterator<Item = (Option<&str>, &OmpFailure)> {
+		let hosts = |focused: bool| {
+			self
+				.hosts
+				.iter()
+				.filter(move |usage| (usage.host == self.host) == focused)
+				.filter_map(|usage| Some((Some(usage.name.as_str()), usage.failed.as_ref()?)))
+		};
+		hosts(true)
+			.chain(self.failed.iter().map(|failure| (None, failure)))
+			.chain(hosts(false))
 	}
 
 	/// Whether any omp has reported yet, whatever it told.
@@ -576,9 +597,9 @@ pub fn fetch(app: &mut Tern, fresh: bool) {
 		return;
 	}
 	if ephemeral {
-		feeds
-			.failed
-			.get_or_insert_with(|| tr!("widgets.feeds.headless_sessions_don_t_run_omp").into_owned());
+		feeds.failed.get_or_insert_with(|| {
+			OmpFailure::Refused(tr!("widgets.feeds.headless_sessions_don_t_run_omp").into_owned())
+		});
 		return;
 	}
 	host_usage::ask(app, fresh);

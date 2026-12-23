@@ -111,6 +111,7 @@ versions (`src/changelog.rs`).
 - TypeScript SDK: a malformed byte could swallow the next key or arrive as `�`
 - Rust SDK: programs could get Escape late, or the next key as Alt+key, when Tern sent them a message right after it
 - Usage widgets had no provider logo in Chinese, Spanish, Portuguese and many other languages
+- Usage widgets said that omp isn't installed in English whatever Tern's language
 
 #### omp & agent chats
 

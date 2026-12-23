@@ -1602,14 +1602,20 @@ fn quota_switch_discards_the_pending_answer_and_never_renames_a_reading() {
 			.as_deref(),
 		Some("sun@example.org")
 	);
+	let asked = |chat: &Chat| chat.app.requests.ids(|p| matches!(p, Pending::QuotaStatus));
+	let old = asked(&chat);
+	assert_eq!(old.len(), 1);
 	chat.app.event(&mut chat.ui, auth("moon@example.org"));
 	assert!(chat.app.agent.quota.snapshot.is_none());
-	assert!(
-		!chat
-			.app
-			.requests
-			.in_flight(|p| matches!(p, Pending::QuotaStatus))
-	);
+	let new = asked(&chat);
+	assert_eq!(new.len(), 1, "asked once for the new account");
+	assert_ne!(new, old);
+	let answer = Event::Answer { id: old[0], result: Ok(quota_snapshot(10, 20)) };
+	chat.app.event(&mut chat.ui, answer);
+	assert!(chat.app.agent.quota.snapshot.is_none(), "the old account's answer");
+	// The same account told again changes nothing.
+	chat.app.event(&mut chat.ui, auth("moon@example.org"));
+	assert_eq!(asked(&chat), new);
 	chat.app.event(&mut chat.ui, pushed());
 	assert_eq!(
 		chat
@@ -1683,6 +1689,41 @@ fn signing_in_asks_for_the_limits_again() {
 			.count()
 	};
 	chat.wire_until(|sent| asked(sent) == 2);
+}
+
+/// The agent may tell the new account only after the sign-in ended, with the
+/// limits asked for already.
+#[test]
+fn an_account_told_after_signing_in_still_gets_its_limits() {
+	let mut chat = Chat::opened(json!({"protocolVersion":1,"agentCapabilities":{"quota":{}}}));
+	let auth = |status: Value| Event::AuthStatus(serde_json::from_value(status).unwrap());
+	let account = |email: &str| json!({"kind":"account","label":"Plan","account":{"email":email}});
+	chat
+		.app
+		.event(&mut chat.ui, auth(account("sun@example.org")));
+	let request = Request {
+		what:   Pending::Authenticate,
+		method: acp::AGENT_METHOD_NAMES.authenticate,
+		params: Value::Null,
+	};
+	chat.app.answer(&mut chat.ui, request, Ok(json!({})));
+	chat
+		.app
+		.event(&mut chat.ui, auth(account("moon@example.org")));
+	chat.reply(|p| matches!(p, Pending::QuotaStatus), Ok(quota_snapshot(10, 20)));
+	let snapshot = chat.app.agent.quota.snapshot.as_ref().expect("the limits");
+	assert_eq!(snapshot.account.as_deref(), Some("moon@example.org"));
+
+	// Signed out, there are none to ask for.
+	chat
+		.app
+		.event(&mut chat.ui, auth(json!({"kind":"none","label":"Not logged in"})));
+	assert!(
+		!chat
+			.app
+			.requests
+			.in_flight(|p| matches!(p, Pending::QuotaStatus))
+	);
 }
 
 #[test]

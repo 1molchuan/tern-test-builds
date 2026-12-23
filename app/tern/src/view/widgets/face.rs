@@ -399,7 +399,7 @@ pub(super) fn usage(cx: &Cx<'_>, id: &str, style: Style) -> Face {
 	let icon = Some(Glyph::Icon(logo(id)));
 	let Some((p, source)) = feeds.provider(id) else {
 		let (text, title) = match feeds.failure(None) {
-			Some(why) => (String::from("—"), why.into_owned()),
+			Some(why) => (String::from("—"), why),
 			None if feeds.reported() => {
 				return Face::Blank(tr!("widgets.face.usage", id = stencil_i18n::Arg::display(&id)));
 			},

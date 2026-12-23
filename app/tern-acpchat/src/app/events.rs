@@ -7,7 +7,7 @@ use serde_json::Value;
 use stencil_acp::{
 	Event, RpcError, acp,
 	catalog::Source,
-	ext::{self, cursor},
+	ext::{self, AuthKind, cursor},
 };
 
 use super::{
@@ -202,15 +202,15 @@ impl App {
 			Event::Request { id, method, params } => self.agent_request(ui, id, &method, &params),
 			Event::Notification { method, params } => self.agent_notification(ui, &method, &params),
 			Event::AuthStatus(status) => {
-				if self
-					.sign_in
-					.account
-					.as_ref()
-					.is_some_and(|old| *old != status)
-				{
+				let signed_in = status.kind != AuthKind::None;
+				let old = self.sign_in.account.replace(status);
+				if old.is_some() && old != self.sign_in.account {
+					// Also withdraws what a sign-in just asked for, so ask again.
 					self.drop_quota();
+					if signed_in && self.session.id.is_some() {
+						self.ask_quota();
+					}
 				}
-				self.sign_in.account = Some(status);
 			},
 			Event::QuotaStatus(status) => {
 				if self.agent.quota.supported {

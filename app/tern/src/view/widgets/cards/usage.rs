@@ -57,6 +57,8 @@ struct UsageCard {
 	generated: Option<Timestamp>,
 	busy:      bool,
 	failed:    Option<String>,
+	/// No omp is installed: nothing failed.
+	missing:   bool,
 	now:       Option<Timestamp>,
 }
 
@@ -227,22 +229,25 @@ impl Card for UsageCard {
 		};
 		let busy = feeds.busy(source);
 		let failed = feeds.failure(source);
+		let missing = feeds.missing();
 		let mut changed = self.chat != chat
 			|| self.busy != busy
 			|| self.report != report
+			|| self.missing != missing
 			|| self.generated != generated;
 		if self.provider.as_ref() != provider {
 			self.provider = provider.cloned();
 			changed = true;
 		}
-		if self.failed.as_deref() != failed.as_deref() {
-			self.failed = failed.map(std::borrow::Cow::into_owned);
+		if self.failed != failed {
+			self.failed = failed;
 			changed = true;
 		}
 		if !changed && self.now.is_some_and(|was| !self.time_changed(was, cx.now)) {
 			return false;
 		}
 		self.report = report;
+		self.missing = missing;
 		self.chat = chat;
 		self.generated = generated;
 		self.busy = busy;
@@ -268,7 +273,7 @@ impl Card for UsageCard {
 		};
 		let (content, sub) = match (self.report, self.provider.as_ref()) {
 			(false, _) => match self.failed.as_deref() {
-				Some(why) if why.lines().all(|line| line.contains("isn't installed")) => {
+				Some(_) if self.missing => {
 					let say = tr!("widgets.cards_usage.no_usage").into_owned();
 					(Body::Empty(say, None), String::new())
 				},
