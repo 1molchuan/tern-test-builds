@@ -21,6 +21,7 @@ use serde::Serialize;
 use serde_json::Value;
 use stencil_acp::{
 	Client, RpcError, acp,
+	catalog::Source,
 	ext::{self, legacy},
 	launch, traffic,
 };
@@ -540,6 +541,11 @@ impl App {
 	/// The agent's name.
 	fn name(&self) -> &str {
 		&self.launch.agent.name
+	}
+
+	/// Whether the agent is Tern's own Antigravity entry.
+	fn agy(&self) -> bool {
+		self.launch.agent.id == "agy" && self.launch.agent.source == Source::BuiltIn
 	}
 
 	/// The limits the dock shows: the connection's quota snapshot, else the

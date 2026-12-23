@@ -2416,6 +2416,15 @@
 		> .sf-text[data-role='omp.sheet.head'] + .sf-col {
 			padding-top: 10px;
 		}
+		/* the subagent that asks, quiet over the question */
+		> .sf-text[data-role='omp.ask.from'] {
+			padding: 14px var(--aq-x) 0;
+			font: 13px/1.4 var(--sans);
+			color: var(--t3);
+			+ .sf-col {
+				padding-top: 4px;
+			}
+		}
 		> .sf-col > .sf-md[data-role='omp.ask.question'] {
 			font: 550 14px/1.4 var(--sans);
 			letter-spacing: -0.012em;

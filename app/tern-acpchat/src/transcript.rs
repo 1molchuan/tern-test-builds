@@ -1097,7 +1097,8 @@ impl Transcript {
 				if let Some(entries) = ext::steps(call.name.as_deref(), call.raw_input.as_ref()) {
 					self.plan(entries, now);
 				} else {
-					let parent = meta_parent(call.meta.as_ref());
+					let parent =
+						meta_parent(call.meta.as_ref()).or_else(|| self.agy_caller(&call.tool_call_id.0));
 					self.tool_call(call, parent, now, blob);
 				}
 			},
@@ -1106,7 +1107,8 @@ impl Transcript {
 				if let Some(entries) = ext::steps(fields.name.as_deref(), fields.raw_input.as_ref()) {
 					self.plan(entries, now);
 				} else {
-					let parent = meta_parent(update.meta.as_ref());
+					let parent = meta_parent(update.meta.as_ref())
+						.or_else(|| self.agy_caller(&update.tool_call_id.0));
 					self.tool_update(update, parent, now, blob);
 				}
 			},
