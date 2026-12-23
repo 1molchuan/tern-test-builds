@@ -17,6 +17,11 @@ versions (`src/changelog.rs`).
 
 - Idle omp and agent chats could end at a bare shell prompt instead of going to sleep (Settings › Agents › Hibernate idle panes)
 
+#### omp & agent chats
+
+- Antigravity subagents' chats showed failed commands as successful, agy's log notes as output, cut-off arguments and times of 0.0s
+- Antigravity file reads counted agy's own first line as line 1, so line numbers were off, and showed its words for an image or empty file as code
+
 ## 1.0.3
 
 ### Added
