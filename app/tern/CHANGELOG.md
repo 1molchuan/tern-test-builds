@@ -135,6 +135,7 @@ versions (`src/changelog.rs`).
 - Tapping Send in a remote chat while Tern was reconnecting did nothing; the message now goes once the host is back
 - New sessions in a remote host's window could vanish on reconnect after a script on the host closed the window's last tab
 - Updating a host from another machine downloaded and installed a build the host's own Tern had already installed
+- Linux hosts: one program killed for running out of memory dropped every remote connection (hosts already set up need `OOMPolicy=continue` in `tern-remote.service`)
 
 #### macOS
 
