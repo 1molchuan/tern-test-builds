@@ -557,7 +557,7 @@ impl View {
 	pub(crate) fn frame_dims(self, sh: &Shared) -> [u32; 2] {
 		let [w, h] = self.px;
 		let [cw, ch] = self.window.map_or(self.px, |v| v.cap);
-		sh.bucket([w.max(cw), h.max(ch)])
+		sh.frame_bucket([w.max(cw), h.max(ch)])
 	}
 }
 
@@ -929,12 +929,25 @@ fn place_glyphs(
 impl Shared {
 	/// Pooled texture size for a logical extent: 64 px steps up to 512 px,
 	/// then deterministic 1/8-octave steps, at most the device limit.
-	/// Coarser ones leave up to half of a window's frame unused, finer ones
-	/// make a changing size allocate more often.
 	fn bucket(&self, extent: [u32; 2]) -> [u32; 2] {
+		self.size_class(extent, 8)
+	}
+
+	/// [`Self::bucket`] of a persistent frame target, in 1/4-octave steps
+	/// past 256 px. A resize replaces the frame at every step it crosses, and
+	/// the [`Recycler`] keeps the old ones for a while: finer steps would hold
+	/// more memory meanwhile than they save. Each is a `bucket` size too, so
+	/// a frame let go still serves other targets.
+	fn frame_bucket(&self, extent: [u32; 2]) -> [u32; 2] {
+		self.size_class(extent, 4)
+	}
+
+	/// `extent` rounded up to `1/steps` of its next power of two, at least
+	/// 64 px.
+	fn size_class(&self, extent: [u32; 2], steps: u32) -> [u32; 2] {
 		extent.map(|v| {
 			let v = v.max(1);
-			let step = (v.next_power_of_two() >> 3).max(64);
+			let step = (v.next_power_of_two() / steps).max(64);
 			let size = v.next_multiple_of(step);
 			// llvmpipe bakes pot_width and pot_height into native sampling
 			// code (lp_static_texture_state). Crossing either boundary can

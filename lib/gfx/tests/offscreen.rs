@@ -1734,9 +1734,15 @@ fn damage_reuses_backdrops_away_from_changes_and_recomputes_under_them() {
 
 /// A backdrop chain ending in a blur is kept at the blur's resolution and
 /// interpolated by the composite; one more filter after it needs the full
-/// size. Both must show the same pixels.
+/// size. Both must show the same pixels, the first from less memory.
 #[test]
 fn a_backdrop_kept_at_blur_resolution_matches_the_full_size_one() {
+	let gpu = test_gpu::device().expect("GPU device");
+	let draw = |scene: &Scene| {
+		let mut renderer = Renderer::new(&gpu);
+		let image = renderer.render_to_image(&gpu, scene, &mut Blocks, 240, 160, 1.0, Rgba::WHITE);
+		(image, renderer.memory(0).scratch.backdrops)
+	};
 	let saturate = Filter::ColorMatrix([
 		[1.6, -0.5, -0.1, 0.0, 0.0],
 		[-0.2, 1.3, -0.1, 0.0, 0.0],
@@ -1778,12 +1784,17 @@ fn a_backdrop_kept_at_blur_resolution_matches_the_full_size_one() {
 				scene
 			};
 			let full: Vec<_> = chain.iter().cloned().chain([barely.clone()]).collect();
-			let kept = render(&scene(&chain), 240, 160, Rgba::WHITE);
-			let reference = render(&scene(&full), 240, 160, Rgba::WHITE);
-			let unfiltered = render(&scene(&[]), 240, 160, Rgba::WHITE);
+			let (kept, kept_bytes) = draw(&scene(&chain));
+			let (reference, full_bytes) = draw(&scene(&full));
+			let (unfiltered, _) = draw(&scene(&[]));
 			assert!(max_diff(&unfiltered, &reference, 0, 240, 0, 160) > 40, "{name}: nothing blurred");
 			let diff = max_diff(&kept, &reference, 0, 240, 0, 160);
 			assert!(diff <= 1, "{name}, {} filters: differ by {diff}", chain.len());
+			assert!(
+				0 < kept_bytes && kept_bytes < full_bytes,
+				"{name}, {} filters: keeps {kept_bytes} of {full_bytes} bytes",
+				chain.len()
+			);
 		}
 	}
 }
