@@ -159,6 +159,7 @@ versions (`src/changelog.rs`).
 - The GPU widget could show 0% or no reading while an NVIDIA GPU was busy
 - Files deleted from a Btrfs subvolume inside your home folder go to the home Trash, or to the subvolume's own when they can't be copied exactly
 - With `zenity`, a question naming a file with `&` or `<` in its name showed generic text instead of the question
+- On Wayland, a file opened with `tern open` from a file manager or another program left the Tern window behind it
 
 #### iOS & Android
 

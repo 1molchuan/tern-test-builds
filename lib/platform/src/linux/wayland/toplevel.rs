@@ -1264,6 +1264,18 @@ impl Toplevel {
 		token.commit();
 	}
 
+	/// Shows the window and asks the compositor to raise it with `token`,
+	/// which is spent here: a later [`activate`](Self::activate) asks for its
+	/// own.
+	pub fn activate_with_token(&self, win: &Win, token: String) {
+		self.show(win, false);
+		if matches!(self.role, Role::Xdg(_))
+			&& let Some(activation) = &self.wl.globals.activation
+		{
+			activation.activate(token, &self.surface);
+		}
+	}
+
 	/// Opens the compositor's window menu at `at` for the press being
 	/// handled (`xdg_toplevel.show_window_menu`; layer surfaces have none).
 	pub fn show_window_menu(&self, _win: &Win, at: DVec2) {
