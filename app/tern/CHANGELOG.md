@@ -113,6 +113,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- The scrollbar covered the tabs in Background jobs. Scroll across them with the mouse wheel, trackpad or a swipe
 - Opening a section, tool or other fold at the end of a chat pushed its heading out of view
 - Clicking a "Worked for …" line right under your message could hit the message's Edit button and rewind the chat
 - Opening a subagent from the agent cards with ⏎ left the keyboard nowhere: ←← and typing did nothing until a click
@@ -127,6 +128,7 @@ versions (`src/changelog.rs`).
 
 - Changing a tab's vCPU or RAM limit started its omp or agent chat over instead of going on with the open session
 - Moving a tab into the empty session you were in left the window blank until you clicked the tab
+- Swiping diagonally over the tab strip on a trackpad could leave it still or scroll it the wrong way
 - With side tabs and remote hosts attached, Next tab across sessions and Previous tab across sessions could jump out of the sidebar's order
 
 #### Remote
