@@ -75,6 +75,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Files pane: confirming a delete after the pane moved to another host deleted the files at those paths on the new host
+- In a browser, Settings › Agents lets you change Wake on typing without offering hibernation controls only the host can change
 - Parts of the window could stay blank or garbled after the computer or its display woke from sleep
 - Programs that show large text (kitty's text sizing) could freeze Tern when they wrote over it
 - Tern could crash when filtering Processes hid the selected process in a scrolled list
