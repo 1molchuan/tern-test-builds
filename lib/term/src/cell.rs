@@ -1645,24 +1645,68 @@ impl Line {
 		}
 	}
 
+	/// Blanks the stale cells in `range` (`range` lying outside `window`)
+	/// directly through the cell buffer's raw pointer so no `&mut [Cell]`
+	/// overlaps cells already borrowed from `window` or `0..width`.
+	///
+	/// # Safety
+	/// No reference to any cell in `stale ∩ range` may be alive, and no
+	/// `&Vec<Cell>` to `self.cells` may be alive.
+	unsafe fn blank_stale_raw(&self, stale: Range<usize>, range: Range<usize>) {
+		// SAFETY: caller guarantees no `&Vec<Cell>` is alive; we borrow the
+		// `Vec` header only long enough to read its heap pointer and length.
+		let (ptr, len) = unsafe {
+			let cells = &mut *self.cells.get();
+			(cells.as_mut_ptr(), cells.len())
+		};
+		let start = range.start.max(stale.start).min(len);
+		let end = range.end.min(stale.end).min(len);
+		if start < end {
+			// SAFETY: `start..end` is in bounds of the allocation, disjoint
+			// from every live `&[Cell]` borrow (outside `window` and inside
+			// `stale`), and `Cell::BLANK` is all zeros.
+			let slice = unsafe { std::slice::from_raw_parts_mut(ptr.add(start), end - start) };
+			bytemuck::fill_zeroes(slice);
+		}
+	}
+
+	/// Blanks every stale cell in `stale` outside `window` without creating a
+	/// mutable reference over non-stale cells.
+	///
+	/// # Safety
+	/// No reference to any cell in `stale \ window` may be alive, and no
+	/// `&Vec<Cell>` to `self.cells` may be alive.
+	unsafe fn blank_all_stale_raw(&self, stale: Range<usize>, window: Range<usize>) {
+		if window.is_empty() {
+			// SAFETY: forwarded from caller.
+			unsafe { self.blank_stale_raw(stale.clone(), stale) };
+		} else {
+			// SAFETY: forwarded from caller (`stale.start..window.start` and
+			// `window.end..stale.end` are both outside `window`).
+			unsafe {
+				let end = stale.end;
+				self.blank_stale_raw(stale.clone(), stale.start..window.start);
+				self.blank_stale_raw(stale, window.end..end);
+			}
+		}
+	}
+
 	/// The cell buffer with every cell holding what it reads as: the stale
 	/// ones ([`Line::stale`]) are blanked first.
 	fn buffer(&self) -> &Vec<Cell> {
 		let stale = self.stale_span();
 		if !stale.is_empty() {
-			// SAFETY: no other borrow of the buffer is alive. `Line` is not
-			// `Sync`, so this thread alone has the row. It went stale through
-			// `&mut self` (`Line::reset_cells`), which ended every borrow taken
-			// before, and every one taken since came from here, which would
-			// have found it fresh, or from `Line::get_cell` and
-			// `Line::width`, which keep none past their return.
-			let cells = unsafe { &mut *self.cells.get() };
-			Self::blank_all_stale(cells, stale, self.window());
+			// SAFETY: `Line` is not `Sync`. No `&Vec<Cell>` is alive because
+			// only `buffer()` creates one, and it clears `stale` first. Every
+			// live `&[Cell]` came from `packed_parts()` (inside `window`,
+			// disjoint from `stale \ window`) or `cells()` (which already
+			// settled `0..width` and advanced `stale.start >= width`, disjoint
+			// from `stale`).
+			unsafe { self.blank_all_stale_raw(stale, self.window()) };
 			self.stale.set((0, 0));
 		}
-		// SAFETY: mutable borrows of the buffer are taken through `&mut self`,
-		// or above while the row is stale, neither of which can happen while
-		// this shared one lives.
+		// SAFETY: `stale` is now empty, so no subsequent `&self` call mutates
+		// `self.cells`; `&mut self` cannot run while this shared borrow lives.
 		unsafe { &*self.cells.get() }
 	}
 
@@ -1770,10 +1814,14 @@ impl Line {
 		if start >= end {
 			return (width, &[], 0);
 		}
-		// SAFETY: as in `Line::buffer`: no mutable borrow of the buffer is
-		// alive, and `start..end` lies inside `self.window()`, where every
-		// cell already holds what it reads as (never stale).
-		let cells = &unsafe { &*self.cells.get() }[start..end];
+		// SAFETY: `Line` is not `Sync`, `start..end` lies inside `self.window()`
+		// and `0..width <= vec.len()`, and no `&self` call writes to cells
+		// inside `self.window()`. Creating the slice from `as_ptr()` avoids
+		// borrowing stale cells outside `start..end`.
+		let cells = unsafe {
+			let ptr = (*self.cells.get()).as_ptr();
+			std::slice::from_raw_parts(ptr.add(start), end - start)
+		};
 		(start, cells, width - end)
 	}
 
@@ -1786,10 +1834,11 @@ impl Line {
 			let visible = stale.start..stale.end.min(width);
 			let window = self.window();
 			if window.is_empty() || visible.start < window.start || visible.end > window.end {
-				// SAFETY: as in `Line::buffer`: no other borrow of the buffer is
-				// alive, and `Line` is not `Sync`.
-				let cells = unsafe { &mut *self.cells.get() };
-				Self::blank_all_stale(cells, visible, window);
+				// SAFETY: `Line` is not `Sync`. No `&Vec<Cell>` is alive while
+				// `stale` is non-empty. Any live `&[Cell]` from `packed_parts()`
+				// lies inside `window`, disjoint from `visible \ window`; any
+				// earlier `cells()` call already advanced `stale.start >= width`.
+				unsafe { self.blank_all_stale_raw(visible, window) };
 			}
 			if stale.end > width {
 				// `stale.end` comes from `u16`, so `width < stale.end <= u16::MAX`.
@@ -1798,11 +1847,13 @@ impl Line {
 				self.stale.set((0, 0));
 			}
 		}
-		// SAFETY: mutable borrows of the buffer are taken through `&mut self`,
-		// or above while visible cells are stale, neither of which can happen
-		// while this shared one lives.
-		let cells = unsafe { &*self.cells.get() };
-		&cells[..width]
+		// SAFETY: `0..width` is in bounds of `self.cells` and contains no stale
+		// cells (`stale.start >= width` or `stale` is empty), so no subsequent
+		// `&self` call writes to `0..width` while this slice lives.
+		unsafe {
+			let ptr = (*self.cells.get()).as_ptr();
+			std::slice::from_raw_parts(ptr, width)
+		}
 	}
 
 	/// Cell `col` as it reads, leaving the row's stale cells
@@ -1817,10 +1868,9 @@ impl Line {
 		if self.is_stale(col) {
 			return Some(Cell::BLANK);
 		}
-		// SAFETY: as in `Line::buffer`: no mutable borrow of the buffer is
-		// alive, and this shared one ends here.
-		let cells = unsafe { &*self.cells.get() };
-		cells.get(col).copied()
+		// SAFETY: `col < width <= vec.len()` and `col` is not stale, so it holds
+		// its settled value and no `&self` call writes to it.
+		Some(unsafe { *(*self.cells.get()).as_ptr().add(col) })
 	}
 
 	/// [`Line::get_cell`] within the row.
@@ -2431,10 +2481,13 @@ impl Line {
 		if start >= end {
 			return 0;
 		}
-		// SAFETY: as in `Line::buffer`: no mutable borrow of the buffer is
-		// alive, and `start..end` lies inside `self.window()`, where every
-		// cell already holds what it reads as (never stale).
-		let cells = &unsafe { &*self.cells.get() }[start..end];
+		// SAFETY: `Line` is not `Sync`, `start..end` lies inside `self.window()`
+		// and `0..width <= vec.len()`, and no `&self` call writes to cells
+		// inside `self.window()`.
+		let cells = unsafe {
+			let ptr = (*self.cells.get()).as_ptr();
+			std::slice::from_raw_parts(ptr.add(start), end - start)
+		};
 		let words: &[[u64; 3]] = bytemuck::cast_slice(cells);
 		let mark: [u64; 3] = bytemuck::cast(Cell { bits: MARK_MASK, ..Cell::BLANK });
 		let ignored: [u64; 3] = bytemuck::cast(Cell { bits: WIDTH_MASK | MARK_MASK, ..Cell::BLANK });
@@ -2845,5 +2898,46 @@ mod tests {
 		let mut mismatched = wide_pair('漢', s1);
 		mismatched[1].set_pen(&s2.pen());
 		assert!(!is_wide_pair(&mismatched));
+	}
+
+	#[test]
+	fn shared_row_reads_compose_without_invalidating_borrowed_slices() {
+		let style = Style::new(&Pen { fg: Color::Indexed(3), ..Pen::default() });
+		// Order 1: borrow `packed_parts()`, then settle visible prefix via
+		// `cells()`, then settle truncated tail via `clone()`/`Debug` while
+		// holding both earlier slices live.
+		let mut line = Line::from_buffer(vec![Cell::text('Z', style, 0); 16], 16);
+		line.write_ascii(4, b"hi", style, 0);
+		line.truncate(10);
+		let (leading, win, trailing) = line.packed_parts();
+		assert_eq!((leading, win.len(), trailing), (4, 2, 4));
+		let all = line.cells();
+		let cloned = line.clone();
+		let debug = format!("{line:?}");
+		assert!(!debug.is_empty());
+		assert_eq!(win[0].ch(), 'h');
+		assert_eq!(win[1].ch(), 'i');
+		assert_eq!(all.len(), 10);
+		assert!(all[..4].iter().all(|c| *c == Cell::BLANK));
+		assert_eq!(all[4].ch(), 'h');
+		assert_eq!(all[5].ch(), 'i');
+		assert!(all[6..10].iter().all(|c| *c == Cell::BLANK));
+		assert_eq!(cloned.cells(), all);
+		assert_eq!(line.content_len(), 6);
+		assert_eq!(line.get_cell(4).map(Cell::ch), Some('h'));
+
+		// Order 2: borrow `packed_parts()`, then call `clone()` directly while
+		// `win` is live, then call `cells()`.
+		let mut second = Line::from_buffer(vec![Cell::text('Q', style, 0); 16], 16);
+		second.write_ascii(3, b"ab", style, 0);
+		second.truncate(9);
+		let (_, win2, _) = second.packed_parts();
+		let cloned2 = second.clone();
+		let all2 = second.cells();
+		assert_eq!(win2[0].ch(), 'a');
+		assert_eq!(win2[1].ch(), 'b');
+		assert_eq!(all2[3].ch(), 'a');
+		assert_eq!(all2[4].ch(), 'b');
+		assert_eq!(cloned2.cells(), all2);
 	}
 }

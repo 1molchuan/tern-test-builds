@@ -165,8 +165,10 @@ impl Writer {
 
 	/// A line (see the module docs). With `live`, encodes leading/trailing
 	/// default blanks as `SEG_BLANK` (avoiding stale-cell `memset` and zero
-	/// runs) and plain `(Wide, Spacer)` pairs as `SEG_WIDE_UTF8`.
-	fn line(&mut self, line: &Line, live: bool) {
+	/// runs) and plain `(Wide, Spacer)` pairs as `SEG_WIDE_UTF8`, returning
+	/// whether any live-only segment was emitted.
+	fn line(&mut self, line: &Line, live: bool) -> bool {
+		let mut used_live = false;
 		let prompt = match line.prompt {
 			Prompt::None => 0,
 			Prompt::Start => 1,
@@ -198,6 +200,7 @@ impl Writer {
 		};
 		self.size(leading + rest.len() + trailing);
 		if leading > 0 {
+			used_live = true;
 			self.u8(SEG_BLANK);
 			self.size(leading);
 		}
@@ -208,6 +211,7 @@ impl Writer {
 			let mut flags = if plain {
 				SEG_PLAIN
 			} else if wide {
+				used_live = true;
 				SEG_WIDE_UTF8
 			} else {
 				0
@@ -304,9 +308,11 @@ impl Writer {
 			}
 		}
 		if trailing > 0 {
+			used_live = true;
 			self.u8(SEG_BLANK);
 			self.size(trailing);
 		}
+		used_live
 	}
 }
 
@@ -380,12 +386,19 @@ impl<'a> Reader<'a> {
 	}
 
 	/// An unsigned LEB128 varint.
+	#[inline]
 	pub(crate) fn uint(&mut self) -> Result<u64, Corrupt> {
-		let mut value = 0u64;
-		for shift in (0..64).step_by(7) {
-			let byte = self.u8()?;
+		let first = *self.buf.get(self.at).ok_or(Corrupt)?;
+		self.at += 1;
+		if first < 0x80 {
+			return Ok(u64::from(first));
+		}
+		let mut value = u64::from(first & 0x7f);
+		for shift in (7..64).step_by(7) {
+			let byte = *self.buf.get(self.at).ok_or(Corrupt)?;
+			self.at += 1;
 			value |= u64::from(byte & 0x7f) << shift;
-			if byte & 0x80 == 0 {
+			if byte < 0x80 {
 				return Ok(value);
 			}
 		}
@@ -608,12 +621,24 @@ impl<'a> Reader<'a> {
 	}
 }
 
+/// Default pen wire bytes: empty attrs, no underline, three `Color::Default`
+/// tags.
+const DEFAULT_PEN_BYTES: [u8; 5] = [0; 5];
+
 /// How a page's packed lines are stored in memory or snapshots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Codec {
-	/// Compact live in-memory format ([`encode_live`]): blank-run and wide-UTF-8
-	/// segments with zero-copy decode on read.
+	/// Standard snapshot wire bytes ([`encode_lines`]), uncompressed.
+	Wire,
+	/// LZ4-compressed standard wire bytes (4-byte LE uncompressed length
+	/// followed by an LZ4 block).
+	WireLz4,
+	/// Live-extended in-memory format ([`encode_live`]) containing `SEG_BLANK`
+	/// or `SEG_WIDE_UTF8` segments, uncompressed.
 	Live,
+	/// LZ4-compressed [`Codec::Live`] bytes (4-byte LE uncompressed length
+	/// followed by an LZ4 block).
+	LiveLz4,
 	/// zlib deflate over standard wire bytes: snapshots and restored pages.
 	Deflate,
 }
@@ -622,7 +647,10 @@ impl Codec {
 	/// `raw` compressed.
 	pub(crate) fn compress(self, raw: &[u8]) -> Box<[u8]> {
 		match self {
-			Self::Live => Box::from(raw),
+			Self::Wire | Self::Live => Box::from(raw),
+			Self::WireLz4 | Self::LiveLz4 => {
+				lz4_flex::block::compress_prepend_size(raw).into_boxed_slice()
+			},
 			Self::Deflate => miniz_oxide::deflate::compress_to_vec(raw, 1).into_boxed_slice(),
 		}
 	}
@@ -630,32 +658,353 @@ impl Codec {
 	/// The raw bytes [`Codec::compress`] compressed.
 	pub(crate) fn decompress(self, packed: &[u8]) -> Result<Vec<u8>, Corrupt> {
 		match self {
-			Self::Live => Ok(packed.to_vec()),
+			Self::Wire | Self::Live => Ok(packed.to_vec()),
+			Self::WireLz4 | Self::LiveLz4 => {
+				lz4_flex::block::decompress_size_prepended(packed).map_err(|_| Corrupt)
+			},
 			Self::Deflate => miniz_oxide::inflate::decompress_to_vec(packed).map_err(|_| Corrupt),
+		}
+	}
+
+	/// Whether this codec wraps its bytes in an LZ4 block.
+	pub(crate) const fn is_lz4(self) -> bool {
+		matches!(self, Self::WireLz4 | Self::LiveLz4)
+	}
+
+	/// Whether this codec already holds standard snapshot wire bytes (no
+	/// `SEG_BLANK` or `SEG_WIDE_UTF8` segments).
+	pub(crate) const fn is_wire(self) -> bool {
+		matches!(self, Self::Wire | Self::WireLz4 | Self::Deflate)
+	}
+
+	/// Returns the LZ4-compressed counterpart for an uncompressed live/wire
+	/// codec.
+	pub(crate) const fn as_lz4(self) -> Self {
+		match self {
+			Self::Wire | Self::WireLz4 => Self::WireLz4,
+			Self::Live | Self::LiveLz4 => Self::LiveLz4,
+			Self::Deflate => Self::Deflate,
+		}
+	}
+
+	/// Returns the uncompressed counterpart for an LZ4 live/wire codec.
+	pub(crate) const fn as_raw(self) -> Self {
+		match self {
+			Self::Wire | Self::WireLz4 => Self::Wire,
+			Self::Live | Self::LiveLz4 => Self::Live,
+			Self::Deflate => Self::Deflate,
 		}
 	}
 }
 
-/// Decodes `packed` bytes stored with `codec` without copying when `Live`.
+/// Fast O(1) compressibility probe over [`Codec::Live`] bytes: samples 4-byte
+/// windows from two strips of the page into a small direct-mapped table and
+/// returns `true` as soon as enough exact repeats appear for LZ4 to pay off.
+#[cfg(native)]
+pub(crate) fn looks_compressible(data: &[u8]) -> bool {
+	if data.len() < 128 {
+		return false;
+	}
+	let mut occ = [0u64; 4];
+	let mut tags = [0u32; 256];
+	let mut hits = 0usize;
+	let mut probe = |start: usize, end: usize| -> bool {
+		let mut pos = start;
+		while pos <= end {
+			let word = u32::from_ne_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]);
+			let h = (word.wrapping_mul(2_654_435_761) >> 24) as usize;
+			let mask = 1u64 << (h & 63);
+			if occ[h >> 6] & mask != 0 && tags[h] == word {
+				hits += 1;
+				if hits >= 8 {
+					return true;
+				}
+			} else {
+				occ[h >> 6] |= mask;
+				tags[h] = word;
+			}
+			pos += 1;
+		}
+		false
+	};
+	let last = data.len() - 4;
+	if probe(0, last.min(160)) {
+		return true;
+	}
+	if last > 320 {
+		let mid = data.len() / 2;
+		if probe(mid, (mid + 160).min(last)) {
+			return true;
+		}
+	}
+	false
+}
+
+/// Compresses `raw` as [`Codec::LiveLz4`] (4-byte LE uncompressed length +
+/// LZ4 block) into `out` reusing `small`/`large` hash tables to avoid per-page
+/// heap allocations.
+#[cfg(native)]
+pub(crate) fn compress_live_lz4_into<'a>(
+	raw: &[u8],
+	out: &'a mut Vec<u8>,
+	small: &mut lz4_flex::block::CompressTable,
+	large: &mut Option<lz4_flex::block::CompressTable>,
+) -> Option<&'a [u8]> {
+	let raw_len = u32::try_from(raw.len()).ok()?;
+	let max = 4 + lz4_flex::block::get_maximum_output_size(raw.len());
+	if out.len() < max {
+		out.resize(max, 0);
+	}
+	out[..4].copy_from_slice(&raw_len.to_le_bytes());
+	let table = if raw.len() < usize::from(u16::MAX) {
+		small
+	} else {
+		large.get_or_insert_with(lz4_flex::block::CompressTable::large)
+	};
+	let n = lz4_flex::block::compress_into_with_table(raw, &mut out[4..], table).ok()?;
+	Some(&out[..4 + n])
+}
+
+/// Decompresses [`Codec::LiveLz4`] `packed` bytes into `out`, reusing its
+/// capacity across pages.
+pub(crate) fn decompress_live_lz4_into(packed: &[u8], out: &mut Vec<u8>) -> Result<(), Corrupt> {
+	let header: [u8; 4] = packed
+		.get(..4)
+		.and_then(|s| s.try_into().ok())
+		.ok_or(Corrupt)?;
+	let len = u32::from_le_bytes(header) as usize;
+	if out.len() < len {
+		out.resize(len, 0);
+	}
+	let n = lz4_flex::block::decompress_into(&packed[4..], &mut out[..len]).map_err(|_| Corrupt)?;
+	if n != len {
+		return Err(Corrupt);
+	}
+	out.truncate(len);
+	Ok(())
+}
+
+/// Decodes `packed` bytes stored with `codec` without copying when
+/// uncompressed.
 pub(crate) fn decode_packed(codec: Codec, packed: &[u8]) -> Result<Vec<Line>, Corrupt> {
 	match codec {
+		Codec::Wire => decode_lines(packed),
+		Codec::WireLz4 => decode_lines(&codec.decompress(packed)?),
 		Codec::Live => decode_live(packed),
+		Codec::LiveLz4 => decode_live(&codec.decompress(packed)?),
 		Codec::Deflate => decode_lines(&codec.decompress(packed)?),
 	}
+}
+
+/// Transcodes [`Codec::Live`] bytes directly into standard snapshot wire bytes
+/// ([`encode_lines`]) without materializing [`Line`] or `Vec<Cell>`
+/// allocations.
+pub(crate) fn live_to_wire(live: &[u8], out: &mut Vec<u8>) -> Result<(), Corrupt> {
+	let mut r = Reader::new(live);
+	let mut copied_up_to = 0usize;
+
+	let flush = |out: &mut Vec<u8>, copied_up_to: &mut usize, to: usize| {
+		if *copied_up_to < to {
+			out.extend_from_slice(&live[*copied_up_to..to]);
+			*copied_up_to = to;
+		}
+	};
+
+	while !r.done() {
+		let flags = r.u8()?;
+		if flags & LINE_SURFACE != 0 {
+			let _ = r.u32()?;
+		}
+		if flags & LINE_BAR != 0 {
+			let _ = r.bytes()?;
+		}
+		let count = r.size()?;
+		let mut cells = 0usize;
+		let mut live_pen: &[u8] = &DEFAULT_PEN_BYTES;
+		let mut wire_pen_is_default = true;
+		let mut wire_matches_live = true;
+
+		while cells < count {
+			let seg_pos = r.at;
+			let seg = r.u8()?;
+			if seg == SEG_BLANK {
+				let len = r.size()?;
+				if len == 0 || cells + len > count {
+					return Err(Corrupt);
+				}
+				cells += len;
+				flush(out, &mut copied_up_to, seg_pos);
+				if wire_pen_is_default {
+					out.push(SEG_PLAIN);
+				} else {
+					out.push(SEG_PLAIN | SEG_PEN);
+					out.extend_from_slice(&DEFAULT_PEN_BYTES);
+				}
+				let mut hdr = [0u8; 20];
+				let n1 = write_varint(len as u64, &mut hdr);
+				let n2 = write_varint(len as u64, &mut hdr[n1..]);
+				out.extend_from_slice(&hdr[..n1 + n2]);
+				out.resize(out.len() + len, 0);
+				copied_up_to = r.at;
+				wire_pen_is_default = true;
+				wire_matches_live = live_pen == DEFAULT_PEN_BYTES;
+				continue;
+			}
+
+			let after_seg = r.at;
+			if seg & SEG_PEN != 0 {
+				let pen_start = r.at;
+				let _ = r.u8()?;
+				let _ = Underline::from_code(r.u8()?).ok_or(Corrupt)?;
+				for _ in 0..3 {
+					match r.u8()? {
+						0 => {},
+						1 => {
+							let _ = r.u8()?;
+						},
+						2 => {
+							let _ = r.take(3)?;
+						},
+						_ => return Err(Corrupt),
+					}
+				}
+				live_pen = &live[pen_start..r.at];
+			}
+			let need_pen = seg & SEG_PEN != 0 || !wire_matches_live;
+			let link_mark_start = r.at;
+			if seg & SEG_LINK != 0 {
+				let _ = r.u32()?;
+			}
+			if seg & SEG_MARK != 0 {
+				let _ = r.u8()?;
+			}
+			let link_mark_end = r.at;
+			let len = r.size()?;
+			if len == 0 || cells + len > count {
+				return Err(Corrupt);
+			}
+			cells += len;
+
+			if seg & SEG_WIDE_UTF8 != 0 {
+				let utf8 = r.bytes()?;
+				let text = std::str::from_utf8(utf8).map_err(|_| Corrupt)?;
+				flush(out, &mut copied_up_to, seg_pos);
+				let wire_flags =
+					(seg & !(SEG_WIDE_UTF8 | SEG_PEN)) | if need_pen { SEG_PEN } else { 0 };
+				out.push(wire_flags);
+				if need_pen {
+					out.extend_from_slice(live_pen);
+				}
+				out.extend_from_slice(&live[link_mark_start..link_mark_end]);
+				if len < 128 {
+					out.push(len as u8);
+				} else {
+					let mut len_buf = [0u8; 10];
+					let n = write_varint(len as u64, &mut len_buf);
+					out.extend_from_slice(&len_buf[..n]);
+				}
+				let mut emitted = 0usize;
+				// At most 6 bytes per wide pair (`[1, 3-byte varint, 2, 0]`).
+				let base = out.len();
+				out.reserve(len * 3);
+				let mut cur = base;
+				// Fast append using a small stack buffer batched every 48 bytes
+				// so the inner char loop avoids per-character `Vec` growth checks.
+				let mut chunk = [0u8; 64];
+				let mut ci = 0usize;
+				for ch in text.chars() {
+					let cp = u32::from(ch);
+					if cp < 0x80 {
+						chunk[ci..ci + 4].copy_from_slice(&[1, cp as u8, 2, 0]);
+						ci += 4;
+					} else if cp < 0x4000 {
+						chunk[ci..ci + 5].copy_from_slice(&[
+							1,
+							(cp as u8 & 0x7f) | 0x80,
+							(cp >> 7) as u8,
+							2,
+							0,
+						]);
+						ci += 5;
+					} else {
+						chunk[ci..ci + 6].copy_from_slice(&[
+							1,
+							(cp as u8 & 0x7f) | 0x80,
+							((cp >> 7) as u8 & 0x7f) | 0x80,
+							(cp >> 14) as u8,
+							2,
+							0,
+						]);
+						ci += 6;
+					}
+					emitted += 2;
+					if ci >= 56 {
+						out.extend_from_slice(&chunk[..ci]);
+						cur += ci;
+						ci = 0;
+					}
+				}
+				if ci > 0 {
+					out.extend_from_slice(&chunk[..ci]);
+					cur += ci;
+				}
+				let _ = cur;
+				if emitted != len {
+					return Err(Corrupt);
+				}
+				copied_up_to = r.at;
+				wire_matches_live = true;
+				wire_pen_is_default = live_pen == DEFAULT_PEN_BYTES;
+				continue;
+			}
+
+			if seg & SEG_PLAIN != 0 {
+				let _ = r.bytes()?;
+			} else {
+				for _ in 0..len {
+					let tag = r.u8()?;
+					let _ = r.u32()?;
+					if tag != 3 {
+						if tag & 0b100 != 0 {
+							let _ = r.bytes()?;
+						}
+						if tag & 0b1000 != 0 {
+							let _ = r.u32()?;
+						}
+					}
+				}
+			}
+
+			if need_pen && seg & SEG_PEN == 0 {
+				flush(out, &mut copied_up_to, seg_pos);
+				out.push(seg | SEG_PEN);
+				out.extend_from_slice(live_pen);
+				copied_up_to = after_seg;
+			}
+			wire_matches_live = true;
+			wire_pen_is_default = live_pen == DEFAULT_PEN_BYTES;
+		}
+	}
+	flush(out, &mut copied_up_to, live.len());
+	Ok(())
 }
 
 /// Packs `lines` into `w` in the standard snapshot wire format (uncompressed).
 pub(crate) fn encode_lines<'a>(w: &mut Writer, lines: impl IntoIterator<Item = &'a Line>) {
 	for line in lines {
-		w.line(line, false);
+		let _ = w.line(line, false);
 	}
 }
 
-/// Packs `lines` into `w` in the compact in-memory live format.
-pub(crate) fn encode_live<'a>(w: &mut Writer, lines: impl IntoIterator<Item = &'a Line>) {
+/// Packs `lines` into `w` in the compact in-memory live format, returning
+/// `true` when any line emitted live-only `SEG_BLANK` or `SEG_WIDE_UTF8`
+/// segments (`false` means the bytes are already standard snapshot wire bytes).
+pub(crate) fn encode_live<'a>(w: &mut Writer, lines: impl IntoIterator<Item = &'a Line>) -> bool {
+	let mut used_live = false;
 	for line in lines {
-		w.line(line, true);
+		used_live |= w.line(line, true);
 	}
+	used_live
 }
 
 /// The lines [`encode_lines`] packed.
@@ -907,6 +1256,55 @@ mod tests {
 				.iter()
 				.all(|l| !l.has_links() && l.cells().iter().all(|c| c.link() == 0))
 		);
+	}
+
+	#[test]
+	fn live_to_wire_and_live_lz4_round_trip_without_materializing_lines() {
+		let mut s = Screen::new(150, 5);
+		let long_ascii = "x".repeat(135);
+		s.feed(long_ascii.as_bytes());
+		s.feed(b"\r\n");
+		s.feed(
+			"pre\n\x1b]8;;https://wide.test\x1b\\\x1b[1;38;2;9;8;7m漢字🦀\x1b[m plain e\u{301}\r\n"
+				.as_bytes(),
+		);
+		s.feed(b"\x1b[44mstyled\x1b[m");
+		let lines: Vec<Line> = s.grid.iter().cloned().collect();
+		let mut w = Writer::default();
+		encode_live(&mut w, &lines);
+
+		let mut wire = Vec::new();
+		live_to_wire(&w.0, &mut wire).expect("transcodes");
+		assert_eq!(decode_lines(&wire), Ok(lines.clone()));
+
+		// Also cover a synthetic mid-line `SEG_BLANK` between two styled
+		// segments where the second inherits its pen from the first.
+		let mut synthetic = Writer::default();
+		synthetic.u8(0); // flags
+		synthetic.size(4); // 4 cells
+		// Cell 0: styled 'A'
+		synthetic.u8(SEG_PLAIN | SEG_PEN);
+		synthetic.pen_style(Style::new(&Pen { fg: Color::Indexed(1), ..Pen::default() }));
+		synthetic.size(1);
+		synthetic.bytes(b"A");
+		// Cells 1..3: mid-line default blanks
+		synthetic.u8(SEG_BLANK);
+		synthetic.size(2);
+		// Cell 3: inherits pen from cell 0
+		synthetic.u8(SEG_PLAIN);
+		synthetic.size(1);
+		synthetic.bytes(b"B");
+		let mut synthetic_wire = Vec::new();
+		live_to_wire(&synthetic.0, &mut synthetic_wire).expect("mid-line blank transcodes");
+		assert_eq!(decode_lines(&synthetic_wire), decode_live(&synthetic.0));
+
+		// Codec::LiveLz4 round-trips via both `decode_packed` and scratch
+		// decompression.
+		let lz4 = Codec::LiveLz4.compress(&w.0);
+		assert_eq!(decode_packed(Codec::LiveLz4, &lz4), Ok(lines.clone()));
+		let mut scratch = Vec::new();
+		decompress_live_lz4_into(&lz4, &mut scratch).expect("decompresses");
+		assert_eq!(scratch, w.0);
 	}
 
 	#[test]

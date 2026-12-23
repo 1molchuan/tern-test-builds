@@ -56,7 +56,7 @@ pub(crate) const PAGE: usize = 128;
 const HOT: usize = 128;
 /// Cold pages sealed together once a scrollback is in a streaming burst,
 /// amortizing packer wakeups without enlarging small scrollbacks.
-const BURST_PAGES: usize = 4;
+const BURST_PAGES: usize = 2;
 /// Cold pages already present before switching from 1-page to [`BURST_PAGES`]
 /// sealing (keeps small scrollbacks under ~1,000 lines tightly paged).
 const BURST_THRESHOLD: usize = 8;
@@ -531,15 +531,20 @@ impl Scrollback {
 			spares.extend(returned);
 			false
 		});
-		// Keep enough spare buffers for the next batch plus in-flight pages so
-		// streaming output recycles without fresh `Line::blank` allocations.
-		self
-			.spares
-			.truncate((in_flight + count + 1).min(SPARE_PAGES) * PAGE);
+		// Keep enough spare buffers to cover the next burst without hoarding
+		// unused cell allocations across the scrollback.
+		let spare_cap = (in_flight.min(2) + count + 1).min(SPARE_PAGES) * PAGE;
+		self.spares.truncate(spare_cap);
 		if count == 1 {
 			let page: Vec<Line> = self.hot.drain(..PAGE).collect();
-			self.pending.push_back(self.base + self.pages.len() as u64);
-			self.pages.push_back(Page::new(page));
+			let mut page = Page::new(page);
+			if let Some(returned) = page.packed.as_mut().and_then(Packed::poll) {
+				self.spares.extend(returned);
+				self.spares.truncate(spare_cap);
+			} else {
+				self.pending.push_back(self.base + self.pages.len() as u64);
+			}
+			self.pages.push_back(page);
 			return;
 		}
 		let mut raw_pages = Vec::with_capacity(count);
@@ -549,14 +554,19 @@ impl Scrollback {
 			landmarks.push(Some(Landmarks::of(&page)));
 			raw_pages.push(page);
 		}
-		for (packed, marks) in Packed::batch(raw_pages).into_iter().zip(landmarks) {
-			self.pending.push_back(self.base + self.pages.len() as u64);
+		for (mut packed, marks) in Packed::batch(raw_pages).into_iter().zip(landmarks) {
+			if let Some(returned) = packed.poll() {
+				self.spares.extend(returned);
+			} else {
+				self.pending.push_back(self.base + self.pages.len() as u64);
+			}
 			self.pages.push_back(Page {
 				packed:    Some(packed),
 				lines:     OnceCell::new(),
 				landmarks: marks,
 			});
 		}
+		self.spares.truncate(spare_cap);
 	}
 
 	/// Removes the oldest line.
@@ -787,9 +797,9 @@ impl Scrollback {
 	}
 
 	/// Remaps or clears OSC 8 hyperlink ids across the scrollback, oldest
-	/// first. Cold [`Codec::Live`] pages whose full line range is live are
-	/// rewritten directly in their packed bytes without decoding into
-	/// `Vec<Cell>`; link-free cold pages are skipped altogether.
+	/// first. Cold [`Codec::Live`] and [`Codec::LiveLz4`] pages whose full line
+	/// range is live are rewritten directly in their packed bytes without
+	/// decoding into `Vec<Cell>`; link-free cold pages are skipped altogether.
 	pub(crate) fn remap_links(&mut self, mut remap_id: impl FnMut(u32) -> u32) {
 		fn apply_lines(lines: &mut [Line], remap_id: &mut impl FnMut(u32) -> u32) -> bool {
 			let mut any_changed = false;
@@ -813,6 +823,7 @@ impl Scrollback {
 			any_changed
 		}
 		let skip = self.skip;
+		let mut decode_buf = Vec::new();
 		for (i, page) in self.pages.iter_mut().enumerate() {
 			let from = if i == 0 { skip } else { 0 };
 			if let Some(lines) = page.lines.get_mut() {
@@ -832,11 +843,28 @@ impl Scrollback {
 				&& let Some(packed) = &page.packed
 			{
 				let (bytes, codec) = packed.shared();
-				if codec == Codec::Live
-					&& let Ok(remapped) = pack::remap_live_links(&bytes, &mut remap_id)
-				{
+				let remapped = match codec {
+					Codec::Wire | Codec::Live => pack::remap_live_links(&bytes, &mut remap_id).ok(),
+					Codec::WireLz4 | Codec::LiveLz4 => {
+						pack::decompress_live_lz4_into(&bytes, &mut decode_buf)
+							.and_then(|()| pack::remap_live_links(&decode_buf, &mut remap_id))
+							.ok()
+					},
+					Codec::Deflate => None,
+				};
+				if let Some(remapped) = remapped {
 					if let Some(new_bytes) = remapped.bytes {
-						page.packed = Some(Packed::new(new_bytes, Codec::Live));
+						let (stored, stored_codec) = if codec.is_lz4() {
+							let lz4 = codec.compress(&new_bytes);
+							if lz4.len() < new_bytes.len() {
+								(lz4, codec)
+							} else {
+								(new_bytes, codec.as_raw())
+							}
+						} else {
+							(new_bytes, codec)
+						};
+						page.packed = Some(Packed::new(stored, stored_codec));
 					}
 					if let Some(known) = &mut page.landmarks {
 						known.has_links = remapped.has_links;
