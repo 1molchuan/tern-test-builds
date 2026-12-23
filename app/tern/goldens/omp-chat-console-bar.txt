@@ -1,0 +1,11 @@
+# Chat style Console over omp's composer bar (model · effort · facts · usage · send): the prompt box's footer becomes a flat segmented strip; then a turn running (live hairline, esc stop).
+ready
+layout studio
+palette "Chat style: Console"
+key Enter
+surface-play "goldens/fixtures/omp-dissolve.jsonl" until 1
+wait 700
+shot omp-chat-console-bar
+surface-play "goldens/fixtures/omp-dissolve.jsonl" from 1 until 3
+wait 700
+shot omp-chat-console-bar-working

@@ -1,0 +1,23 @@
+# One direct grouping call plus a composed Lua edit; one Undo restores all.
+ready
+split right
+tab new
+tab new
+carly tool lua {"code":"original_tabs = cx.session:tabs(); original_focus = cx.session:focused(); return 'saved arrangement'"}
+carly ok
+carly close
+shot carly-arrange-before
+carly open
+carly tool arrange {"tabs":[{"tab":"1","name":"Build","color":"teal","blocks":["@focused"],"split":"rows"},{"tab":"2","name":"Logs","blocks":[]}],"rest":"keep"}
+carly last "Build"
+carly lua "local tabs = cx.session:tabs(); local panes = cx.session:panes(); local focused = cx.session:focused(); assert(cx.layout:move_to_tab(panes[1].pane, tabs[2].id, {focus=false})); cx.layout:name_tab(tabs[2].id, 'Editor'); cx.layout:color_tab(tabs[2].id, 'purple'); cx.layout:order_tab(tabs[2].id, 1); assert(cx.session:focused() == focused); return cx.session:layout(tabs[2].id)"
+carly ok
+carly close
+shot carly-arrange-after
+click .toast-act
+shot carly-arrange-undo
+# These assertions run after the immediate Undo shot, without a settling wait.
+carly lua "local tabs = cx.session:tabs(); assert(#tabs == #original_tabs); assert(cx.session:focused() == original_focus); for i, old in original_tabs do local tab = tabs[i]; for _, key in {'id', 'session', 'name', 'title', 'cwd', 'program', 'pane', 'panes', 'color', 'position'} do assert(tab[key] == old[key], 'restore differs at tab '..i..' field '..key) end end; return 'restored arrangement'"
+carly last "restored arrangement"
+carly context
+carly last "tab 3 of 3 \""

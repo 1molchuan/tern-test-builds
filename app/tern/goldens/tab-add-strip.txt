@@ -1,0 +1,45 @@
+# The New tab button's block strip: a right-click on + stretches the
+# blocks a new tab can hold out of it as icons (no agents);
+# resting on Database shows its tooltip; choosing Browser opens a browser
+# block in a tab of its own, the strip folded back into +. Terminal dragged
+# onto that browser's left edge shows the half it takes, and dropped there
+# splits the browser's tab instead of opening one. In every layout that
+# shows +.
+ready
+layout tiles
+click ".tb-add" right
+wait 500
+hover ".tb-blk[aria-label=Database]"
+wait 700
+shot tab-add-strip
+click ".tb-blk[aria-label=Browser]"
+wait 500
+shot tab-add-strip-browser
+click ".tb-add" right
+wait 500
+hover ".tb-add"
+down
+move 640 400
+drop 100 400 text "tern-block:new_shell_block" copy hold
+wait 300
+shot tab-add-strip-drag
+drop 100 400 text "tern-block:new_shell_block" copy
+drag-end copy
+up
+ready
+wait 500
+shot tab-add-strip-dropped
+layout float
+click ".tb-add" right
+wait 500
+shot tab-add-strip-float
+key Escape
+layout studio
+click ".tb-add" right
+wait 500
+shot tab-add-strip-studio
+key Escape
+layout rail
+click ".tb-add" right
+wait 500
+shot tab-add-strip-rail

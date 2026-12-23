@@ -1,0 +1,8 @@
+# A 4 GiB sparse binary pages from disk as hex (never read whole): deep offset, find counted over the pages.
+ready
+file fixture bin4g split
+zoom
+file offset 0xf0000000
+file find "STENCIL-MARK"
+file wait
+shot file-hex-paged

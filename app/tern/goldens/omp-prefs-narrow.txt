@@ -1,0 +1,6 @@
+# Appearance at 700px: the nav collapses to the icon rail (.pf.rail), counts as corner badges.
+size 700 820
+ready
+surface-play "goldens/fixtures/omp-prefs-narrow.jsonl" until s:2#1
+wait 500
+shot omp-prefs-narrow

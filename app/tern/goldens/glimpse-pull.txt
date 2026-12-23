@@ -1,0 +1,18 @@
+# Dragging a glimpse by its header (the grip at its start): the card turns see-through over the
+# blocks under it, a little smaller, and leans after the pointer on a rubber band, here toward the
+# first pane's right edge, whose half the drop overlay fills.
+ready
+files fixture git
+ready
+split right
+ready
+files expand src
+files wait
+click ".ft-row[data-name='lib.rs']"
+wait 400
+shot glimpse-handle
+drag-glimpse 1 right
+drop 760 420 text "tern-pane:0" move hold
+drop 420 420 text "tern-pane:0" move hold
+wait 400
+shot glimpse-pull

@@ -1,0 +1,24 @@
+# Widget cards: the Directory card pinned above its widget (`widgets card cwd`) in the git fixture
+# repository: the folder's icon and name over what it holds (Rust, from its Cargo.toml) and Copy
+# path; the whole path as a breadcrumb (dim parents, strong leaf, each a click from Files); the
+# repository, where in it the folder is and the branch's git part; its contents counted, with the
+# five entries changed last and their ages (fixed under `widgets fixture`); Show in Files and Open
+# in Finder. The shell works in the git fixture (`files fixture git`: rebuilt fresh each run at
+# `tern-files/<k>/tern-files-git` in the temp directory, its files, commits and status fixed), never
+# in a directory of the machine running the shot.
+size 1280 800
+ready
+files fixture git
+git-read
+files hide
+widgets fixture
+widgets set cwd git spacer cpu memory clock
+widgets card cwd
+wait 400
+shot widgets-card-cwd
+# The shell cds into the fixture's `src/view`: where in the repository it is, and a folder holding
+# only files.
+run "cd src/view"
+git-read
+wait 400
+shot widgets-card-cwd-sub

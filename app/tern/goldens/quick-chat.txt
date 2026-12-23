@@ -1,0 +1,31 @@
+# omp in the quick terminal's Summon card (quick.rs, omp-compact.css), the card as its window
+# would be (the document clips itself to it): an empty chat is its composer alone, omp's mark
+# leading the editor row, the version ending it, the context line along the card's top edge and
+# omp's two notices in a chip in the bar, which opens them under the composer. The first prompt
+# grows the card to the exchange. Three prompts in, the card
+# shows the latest exchange under the "2 earlier" pill; a click on it shows the whole chat, the
+# lockup a rail at its head. A picker over the chat asks for the height of its controls.
+size 760 820
+ready
+style islands
+quick summon
+surface-play "goldens/fixtures/omp-fresh.jsonl" until 2 paced
+wait 2600
+shot quick-chat-empty
+click .sf-notes
+wait 400
+shot quick-chat-notes
+move 380 800
+surface-play "goldens/fixtures/omp-fresh.jsonl" from 2 until 3
+wait 800
+shot quick-chat-first
+surface-play "goldens/fixtures/omp-picker-history.jsonl" until s:1#99
+wait 800
+shot quick-chat-latest
+click "#tn-quick-earlier"
+move 380 800
+wait 800
+shot quick-chat-unfolded
+surface-play "goldens/fixtures/omp-picker-history.jsonl" from s:1#99 until s:1#104
+wait 800
+shot quick-chat-picker

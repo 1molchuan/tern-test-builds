@@ -1,0 +1,9 @@
+# Bash expanded (Ctrl+O): the run box gives way to the whole output; the command shows once, in the box.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-bash-expanded.jsonl" until 7
+shot omp-tool-bash-done-collapsed
+surface-play "goldens/fixtures/omp-tool-bash-expanded.jsonl" from 7 until 8
+shot omp-tool-bash-expanded

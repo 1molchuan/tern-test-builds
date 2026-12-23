@@ -1,0 +1,14 @@
+# The image's ⓘ: a sheet at its Medium detent naming the file (`640 × 427 · 12 KB` under it)
+# with its facts as rows: size, kind, file size, color and depth.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open photo.jpg
+file wait
+wait 300
+click ".tn-pane.on .ed-img-info"
+wait 600
+shot phone-files-open-media-image-info

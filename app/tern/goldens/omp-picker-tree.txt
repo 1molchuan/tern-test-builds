@@ -1,0 +1,4 @@
+# /tree as a `picker lg` tree sheet on a branched session (rewound past "Run it", continued with "Explain it instead"): the active path dotted and tinted, the abandoned branch at depth 1 below the fork, the leaf labeled "explained" (warning badge), the fork answer selected with its markdown in the preview.
+ready
+surface-play "goldens/fixtures/omp-picker-tree.jsonl" until s:1#123
+shot omp-picker-tree

@@ -1,0 +1,326 @@
+/* The same compact header vocabulary as Tern's git-diff.css. The surface
+   also runs without the Git block's sheets, so its chrome stands on its own. */
+@scope (.sf-region, .sf-wr-surface) {
+	.sf-wr-surface {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		flex-direction: column;
+		background: var(--bg-3);
+		.kd {
+			display: flex;
+			flex-direction: column;
+			flex: 1;
+			min-height: 0;
+			min-width: 0;
+		}
+		.kd-head {
+			display: flex;
+			flex: none;
+			flex-direction: column;
+			box-shadow: inset 0 -1px 0 var(--l1);
+		}
+		.kd-h1,
+		.kd-id,
+		.kd-grp {
+			display: flex;
+			align-items: center;
+			min-width: 0;
+		}
+		/* One row: the file, then its layout and change controls. As tall as the file list's header, so their
+		   hairlines meet. */
+		.kd-head > .kd-h1 {
+			height: 36px;
+			gap: 8px;
+			padding: 0 6px 0 12px;
+		}
+		.kd-id {
+			flex: 1;
+			gap: 8px;
+			overflow: hidden;
+		}
+		.kd-fic {
+			display: grid;
+			place-items: center;
+			flex: none;
+			width: 22px;
+			height: 22px;
+			border-radius: 6px;
+			background: var(--fill-2);
+			color: var(--t2);
+			.ico {
+				width: 13px;
+				height: 13px;
+			}
+		}
+		.kd-path {
+			min-width: 0;
+			padding: 0;
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			-stencil-ellipsis-at: path;
+			font: 13px/18px var(--sans);
+			.dir {
+				color: var(--t3);
+			}
+			.nm {
+				font-weight: 550;
+				color: var(--t1);
+			}
+		}
+		.kd-stat {
+			display: inline-flex;
+			flex: none;
+			gap: 6px;
+			padding: 3px 6px;
+			background: var(--fill-2);
+			border-radius: 5px;
+			font: 500 11px/1 var(--sans);
+			font-variant-numeric: tabular-nums;
+			.a {
+				color: var(--ok-ink);
+			}
+			.d {
+				color: var(--bad-ink);
+			}
+		}
+		.kd-grp {
+			flex: none;
+		}
+		.kd-hn {
+			min-width: 28px;
+			text-align: center;
+			color: var(--t2);
+			font: 500 11px/1 var(--sans);
+			font-variant-numeric: tabular-nums;
+		}
+		.kd-grp .icon-btn {
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			width: 24px;
+			height: 24px;
+			border-radius: 7px;
+			color: var(--t3);
+			.ico {
+				width: 13px;
+				height: 13px;
+			}
+			&:hover {
+				background: var(--fill-2);
+				color: var(--t1);
+			}
+			&:active {
+				background: var(--row-press);
+			}
+			&[disabled] {
+				opacity: 0.35;
+				pointer-events: none;
+			}
+			&.kd-lay-u,
+			&.kd-lay-s {
+				width: 26px;
+			}
+			&.on {
+				color: var(--t1);
+				background: var(--fill-2);
+			}
+			&.kd-lay-u {
+				border-radius: var(--ctl-r-sm, 4px) 0 0 var(--ctl-r-sm, 4px);
+				box-shadow:
+					inset 1px 0 0 var(--l2),
+					inset 0 1px 0 var(--l2),
+					inset 0 -1px 0 var(--l2);
+			}
+			&.kd-lay-s {
+				border-radius: 0 var(--ctl-r-sm, 4px) var(--ctl-r-sm, 4px) 0;
+				box-shadow: inset 0 0 0 1px var(--l2);
+			}
+			&:focus-visible {
+				box-shadow: var(--row-focus);
+			}
+		}
+		.kd-cols {
+			display: flex;
+			height: 26px;
+			flex: none;
+			color: var(--t3);
+			box-shadow: inset 0 -1px 0 var(--l1);
+			font: 11px var(--sans);
+		}
+		.kd-col {
+			display: flex;
+			align-items: center;
+			flex: 1;
+			min-width: 0;
+			overflow: hidden;
+			white-space: nowrap;
+			gap: 7px;
+			padding: 0 12px;
+			.lb {
+				font-weight: 500;
+				color: var(--t2);
+			}
+			.lb.o {
+				color: var(--t3);
+			}
+			.ct {
+				font-variant-numeric: tabular-nums;
+				min-width: 0;
+				overflow: hidden;
+				text-overflow: ellipsis;
+			}
+			&.u .ct {
+				margin-left: auto;
+			}
+			&.u .ico {
+				width: 11px;
+				height: 11px;
+				color: var(--t4);
+			}
+			.pm {
+				font: 600 12px/1 var(--sans);
+			}
+			&.o {
+				box-shadow: inset -1px 0 0 var(--l1);
+				.pm {
+					color: var(--bad-ink);
+				}
+			}
+			&.n .pm {
+				color: var(--ok-ink);
+			}
+		}
+		.kd:not(.sf-wr-split) .kd-col:not(.u),
+		.kd.sf-wr-split .kd-col.u {
+			display: none;
+		}
+		.sf-wr-viewport {
+			min-width: 0;
+			min-height: 0;
+			flex: 1;
+			overflow-x: hidden;
+			overflow-y: auto;
+			overscroll-behavior: contain;
+			scrollbar-width: thin;
+			background: var(--bg-3);
+			&:focus-visible {
+				box-shadow: var(--row-focus);
+			}
+		}
+		.sf-wr-diff {
+			overflow: visible;
+			border-radius: 0;
+			box-shadow: none;
+			background: transparent;
+			font: var(--sf-fs, 13px)/var(--sf-lh, 20px) var(--tv-font, var(--mono));
+			color: var(--t1);
+		}
+		.sf-diff-body {
+			padding: 0;
+			--wr-gw: max(34px, calc(var(--sf-gw) + 16px));
+		}
+		.sf-dl {
+			letter-spacing: 0;
+		}
+		.sf-dg {
+			width: var(--wr-gw);
+			padding: 0 8px 0 0;
+			font-size: calc(var(--sf-fs, 13px) - 1px);
+		}
+		.sf-dm {
+			width: 20px;
+		}
+		.sf-dt {
+			padding-right: 14px;
+		}
+		.sf-dt.ind {
+			background-image: none;
+		}
+		.sf-dl.add {
+			background: var(--ok-tint);
+			.sf-dg {
+				box-shadow: none;
+				background: var(--ok-tint);
+			}
+			.sf-dg,
+			.sf-dm {
+				color: var(--ok-ink);
+			}
+			.sf-em {
+				background: var(--ok-tint-strong);
+			}
+		}
+		.sf-dl.del {
+			background: var(--bad-tint);
+			.sf-dg {
+				box-shadow: none;
+				background: var(--bad-tint);
+			}
+			.sf-dg,
+			.sf-dm {
+				color: var(--bad-ink);
+			}
+			.sf-em {
+				background: var(--bad-tint-strong);
+			}
+		}
+		.sf-dl.nil {
+			background: repeating-linear-gradient(
+				135deg,
+				var(--l2) 0px,
+				var(--l2) 1px,
+				transparent 1px,
+				transparent 7px
+			);
+		}
+		.sf-wr-hunk,
+		.sf-wr-gap {
+			display: flex;
+			align-items: center;
+			height: var(--sf-lh, 20px);
+			overflow: hidden;
+			white-space: nowrap;
+			font-size: calc(var(--sf-fs, 13px) - 1px);
+			color: var(--t3);
+		}
+		.sf-wr-hunk {
+			padding: 0 10px 0 12px;
+			gap: 10px;
+			background: var(--accent-tint);
+			box-shadow:
+				inset 0 1px 0 var(--l1),
+				inset 0 -1px 0 var(--l1);
+			&.cur {
+				background: var(--row-cur);
+			}
+			.kd-hh {
+				flex: none;
+				color: var(--accent-ink);
+			}
+			.kd-hx {
+				min-width: 0;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				color: var(--t2);
+			}
+		}
+		.sf-wr-gap {
+			padding-left: calc(2 * var(--wr-gw) + 20px);
+			background: var(--fill-1);
+		}
+		.sf-wr-split .sf-wr-gap {
+			padding-left: calc(var(--wr-gw) + 20px);
+		}
+		.sf-wr-empty {
+			padding: 20px 14px;
+			color: var(--t3);
+			font: 13px/18px var(--sans);
+		}
+	}
+	.sf-work-review.touch .sf-wr-surface .kd-grp .icon-btn {
+		width: 44px;
+		height: 44px;
+	}
+}

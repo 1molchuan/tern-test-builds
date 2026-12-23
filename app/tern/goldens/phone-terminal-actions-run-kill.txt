@@ -1,0 +1,15 @@
+# Kill in the signal menu asks first: an action sheet naming the process and its pid, the red Kill
+# over Cancel. Confirmed, the foreground process group gets SIGKILL and the pill leaves.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "sleep 30"
+wait 600
+touch down 1 330 776
+wait 650
+touch up 1 330 776
+wait 400
+click .ta-sig-row.bad
+wait 700
+shot phone-terminal-actions-run-kill

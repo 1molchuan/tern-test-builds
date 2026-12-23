@@ -1,0 +1,10 @@
+# Vertical tabs: a right click on a session's head opens its menu (rename, new tab, lock, close).
+ready
+session rename "a-session-with-a-very-long-name-that-runs-past-the-column"
+tab new
+session new "website"
+ready
+tabs vertical
+click ".tn-vt .nav-head" right
+wait 300
+shot vtabs-session-menu

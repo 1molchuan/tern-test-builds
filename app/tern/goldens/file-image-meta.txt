@@ -1,0 +1,7 @@
+# The image facts: format, depth, color type, size and zoom in the block's status.
+ready
+file open photo.jpg split
+file zoom 100
+hover ".tn-pane.on .ed-body"
+wait 700
+shot file-image-meta

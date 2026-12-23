@@ -1,0 +1,14 @@
+# A CSV file on an iPhone opens as a file page showing its table, not the desktop's SQLite
+# block: a sticky header row (the `#` corner, then the column names), rows a finger's height led
+# by a sticky row number, values cut with an ellipsis at their column's edge, and a value of
+# two lines (Ada's note) in a taller row. The pill at the foot holds Find, the Table | Text
+# switch and `+`, which adds a row.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open goldens/fixtures/sqlite/people.csv
+wait 300
+shot phone-files-open-table

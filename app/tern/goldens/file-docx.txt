@@ -1,0 +1,13 @@
+# A Word document opens in Document mode, read-only: the title and headings, bold, italic and struck
+# text, a link, bulleted (nested) and numbered lists, a table, a picture from the package and a quote.
+size 1100 1000
+ready
+file open report.docx
+file wait
+wait 300
+shot file-docx
+# Further down: the picture read out of the package, then the quote.
+move 850 600
+wheel 0 900
+wait 300
+shot file-docx-end

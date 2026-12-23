@@ -1,0 +1,5 @@
+# A turn running: the working row (starburst, elapsed, shimmering intent) on the activity line above the bar; the send keycap is now Stop, the turn's one stop control.
+ready
+surface-play "goldens/fixtures/omp-composer-working.jsonl" until 1
+wait 700
+shot omp-composer-working

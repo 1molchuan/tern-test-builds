@@ -1,0 +1,11 @@
+# The filter: results as a tree in tree order, hits tinted, the best match under the cursor, the
+# count in the field.
+ready
+files fixture small
+ready
+files filter "vfr"
+files wait
+shot files-filter
+files filter "zzqx"
+files wait
+shot files-filter-none

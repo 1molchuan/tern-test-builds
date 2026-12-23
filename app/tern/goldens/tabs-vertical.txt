@@ -1,0 +1,24 @@
+# Vertical tabs: every session's tabs down the left edge, grouped by session (the current one
+# first), each row with its Deck icon and alert or live dot; the filter at the foot marks its
+# fuzzy hits with a tint that keeps the text's width.
+ready
+run "ls -G"
+tab new
+rename "build"
+running "cargo watch -x test"
+tab new
+split right
+running "nvim src/main.rs"
+session new "website"
+ready
+tab new
+rename "dev server"
+running "npm run dev"
+session switch "Default"
+tabs vertical
+shot tabs-vertical
+filter "bd"
+shot tabs-vertical-filter
+filter ""
+palette "tabs"
+shot tabs-vertical-palette

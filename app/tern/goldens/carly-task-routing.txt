@@ -1,0 +1,13 @@
+# A queued question must not take a running task's Reply or Tool events.
+ready
+carly task add {"title":"Release build","when":"every 30m","prompt":"Check the build."}
+carly task fire 1
+carly open
+carly ask "Which failure should I fix?"
+carly stream "The task's build result."
+carly step ok "Read the release build"
+shot carly-task-routing-queued
+carly task run 1 "The build failed in parser::tests."
+shot carly-task-routing-settled
+carly reply "Start with the parser failure at src/parser.rs:42."
+shot carly-task-routing

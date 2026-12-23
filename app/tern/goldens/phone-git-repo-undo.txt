@@ -1,0 +1,40 @@
+# Undo after a branch's reversible actions on the phone (git-repo-12): Delete in its page's
+# ⋯ lands as an Undo toast; Undo recreates the branch at its tip, back in Refs and tracking its
+# upstream again. With the changes stashed, Merge into main from fix/long-subjects's pill lands the
+# same way; Undo resets main to the commit before the merge, and the branch's page shows its commit
+# only on it again.
+size 390 844 3
+phone
+home-indicator 34
+ready
+git open fixture
+wait 400
+click .gp-tab[data-tab=refs]
+wait 500
+click .gp-brow.nested
+wait 600
+click .gp-pill .gp-dots
+wait 500
+click .gp-mi.bad
+git wait
+wait 500
+shot phone-git-repo-deleted
+click .toast-act
+git wait
+wait 600
+shot phone-git-repo-delete-undone
+git dialog stash
+wait 400
+click .dlg-go
+git wait
+wait 400
+click ".gp-card > .gp-brow:nth-of-type(5)"
+wait 600
+click ".gp-bpill .gp-b:nth-child(2)"
+git wait
+wait 500
+shot phone-git-repo-merged
+click .toast-act
+git wait
+wait 600
+shot phone-git-repo-merge-undone

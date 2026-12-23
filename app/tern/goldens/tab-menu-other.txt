@@ -1,0 +1,11 @@
+# A right click on a tab that isn't open: its menu (Move listing the other session) opens and the open tab stays open.
+ready
+session rename "design"
+tab new
+session new "website"
+ready
+session switch "design"
+tab 2
+click ".tt:not(.on)" right
+wait 300
+shot tab-menu-other

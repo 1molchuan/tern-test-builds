@@ -1,0 +1,12 @@
+# omp's /settings on an iPhone: not docked beside a two-word sliver of chat but a full-width sheet at
+# the large detent (the host reserves no aside): grabber, a 54px head with the title and Done, the pages
+# as labelled chips that scroll sideways (Appearance current, changed counts), touch rows with the
+# controls at touch size.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-prefs-sheet.jsonl" until s:1#2
+wait 500
+freeze-anims
+shot phone-omp-sheets-settings

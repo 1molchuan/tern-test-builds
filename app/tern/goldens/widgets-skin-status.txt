@@ -1,0 +1,22 @@
+# Widget bar: the Plugin segments widget in each style, showing the hello fixture's segments after
+# `echo hello-status` (every tone, with and without an icon or a command): chips (the default:
+# tinted capsules, the error one ringed, hello's in the plugin's own yellow), text (each segment as
+# the plugin gave it), divided (quiet words, toned marks, hairlines between) and icons (each mark
+# alone on a tinted square); then chips in the pills look.
+size 1280 800
+ready
+plugins fixtures
+widgets fixture
+run "echo hello-status"
+wait 300
+widgets set cwd spacer status@chips clock
+shot widgets-skin-status-chips
+widgets set cwd spacer status@text clock
+shot widgets-skin-status-text
+widgets set cwd spacer status@divided clock
+shot widgets-skin-status-divided
+widgets set cwd spacer status@icons clock
+shot widgets-skin-status-icons
+widgets look pills
+widgets set cwd spacer status@chips clock
+shot widgets-skin-status-pills

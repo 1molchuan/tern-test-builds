@@ -1,0 +1,23 @@
+#!/bin/sh
+# A stand-in for omp on a Workplane: it titles itself, reports a session
+# file as omp does (the `omp_session_file` user variable), writes every
+# prompt it reads to `plan.md` in that session's `local/` directory, answers
+# and prompts again.
+#
+# Sessions are numbered as they start, so the paths a shot shows are the
+# same every run; each takes its directory away as it ends.
+base="${TMPDIR:-/tmp}/tern-workplane"
+mkdir -p "$base"
+n=1
+until mkdir "$base/$n" 2>/dev/null; do n=$((n + 1)); done
+d="$base/$n"
+mkdir "$d/local"
+trap 'rm -rf "$d"' EXIT
+trap 'exit 1' HUP INT TERM
+printf '\033]0;agent\007'
+printf '\033]1337;SetUserVar=omp_session_file=%s\007' "$(printf %s "$d.jsonl" | base64 | tr -d '\n')"
+printf '\033[1m✻ Agent\033[0m ready\n\n> '
+while read -r line; do
+	printf '# Plan\n\n1. %s\n2. Report back\n' "$line" > "$d/local/plan.md"
+	printf '\n  ✓ on it: %s\n\n> ' "$line"
+done

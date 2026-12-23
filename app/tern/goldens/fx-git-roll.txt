@@ -1,0 +1,15 @@
+# Git count roll: staging a file in a checkout turns the pane header's and widget bar's `+2` into `+3`,
+# rolling the digit up as `?1` goes (frozen ~100 ms in), then at rest.
+ready
+pane-headers always
+widgets classic
+run "mkdir -p \"$TMPDIR/tern-fx-git\" && cd \"$TMPDIR/tern-fx-git\" && git init -q -b main && touch a b c && git add a b && clear"
+git-read
+freeze-anims
+run "git add c"
+git-read
+wait 1200
+motion-at 100
+shot fx-git-roll
+motion-at 600
+shot fx-git-roll-rest

@@ -1,0 +1,9 @@
+# A file dropped on a terminal's right edge opens in a split beside it. Over the edge, the accent
+# overlay fills the half the file block will take.
+ready
+drop 1230 450 file app/tern/goldens/fixtures/files/sample.rs hold
+wait 300
+shot file-drop-split-over
+drop 1230 450 file app/tern/goldens/fixtures/files/sample.rs
+file wait
+shot file-drop-split

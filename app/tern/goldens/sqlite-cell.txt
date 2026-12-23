@@ -1,0 +1,24 @@
+# SQLite Edit Cell sheet on the sample fixture: an album's liner notes as
+# text; its JSON metadata pretty-printed, then edited into invalid JSON and
+# applied (the error is underlined and named in the foot; the "apply
+# anyway?" box is answered Cancel, which keeps the edit, so it is discarded
+# before moving on); its cover PNG in Image mode; and the same bytes in the
+# hex editor (inserting, the default) with the caret on the second row.
+ready
+sqlite fixture sample
+zoom
+sqlite area browse
+sqlite cell load "albums" 3 "notes"
+shot sqlite-cell-text
+sqlite cell load "albums" 1 "meta"
+shot sqlite-cell-json
+sqlite cell type "{\"label\": \"Driftwood\",\n  \"formats\": [\"vinyl\" \"cd\"]\n}"
+sqlite cell apply
+dialog button 1
+shot sqlite-cell-json-error
+sqlite cell discard
+sqlite cell load "albums" 1 "cover"
+shot sqlite-cell-image
+sqlite cell mode binary
+sqlite cell hex-goto 0x13
+shot sqlite-cell-hex

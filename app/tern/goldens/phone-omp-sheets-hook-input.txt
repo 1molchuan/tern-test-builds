@@ -1,0 +1,28 @@
+# An extension's one-line prompt on an iPhone, docked on the keyboard in the composer's place (the
+# window short of its height, the home indicator out of it, stands in for the keyboard): the title
+# 'Search open pull requests' with its countdown in an accent pill and Cancel at the head's end, the
+# detail under it, the field full width at 52pt, and Submit as the one white pill. Then 'credit stall'
+# typed: the field's clear button shows. Then '#4a2' refused: the field ringed red and the whole
+# reason wrapping under it, nothing over it (omp sends no suggestions, so no chips).
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-panel-hook-input.jsonl" until 1
+wait 300
+click [data-role='omp.overlay.hook-input'] .sf-input
+home-indicator 0
+size 390 470 3
+wait 500
+freeze-anims
+shot phone-omp-sheets-hook-input
+thaw
+surface-play "goldens/fixtures/omp-panel-hook-input.jsonl" from 1 until 2
+wait 300
+freeze-anims
+shot phone-omp-sheets-hook-input-typed
+thaw
+surface-play "goldens/fixtures/omp-panel-hook-input.jsonl" from 2 until 3
+wait 500
+freeze-anims
+shot phone-omp-sheets-hook-input-error

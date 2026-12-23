@@ -1,0 +1,24 @@
+# Files in a git checkout with View tabs on (the default): Files, Changes and Branches & Tags as one-click glyph
+# tabs in the title bar over the pane (files-view-tabs), then the Changes tab picked
+# with one click, the Changes sheet's ± gone (files-view-tabs-changes), and Focus File Tree from the palette back on the tree
+# (files-view-tabs-tree). Dark: files-view-tabs-dark.
+ready
+git open fixture
+git wait
+palette "Focus File Tree"
+key Enter
+wait 300
+shot files-view-tabs
+click ".tb-fv .fv-b:nth-child(2)"
+wait 300
+shot files-view-tabs-changes
+palette "Focus Branches"
+key Enter
+wait 300
+palette "Focus File Tree"
+key Enter
+wait 300
+shot files-view-tabs-tree
+theme dark "nord"
+wait 300
+shot files-view-tabs-dark

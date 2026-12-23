@@ -1,0 +1,7 @@
+# The whole file with its find bar open and "layout" found.
+ready
+git open fixture
+zoom
+git diff "src/graph.rs" file
+git find "layout"
+shot git-file-find

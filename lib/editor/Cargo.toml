@@ -1,0 +1,84 @@
+[package]
+name = "stencil-editor"
+description = "File views on stencil-ui around stencil-code's code view: the hex view, image and 3D model views, editorial Markdown editor, Word document view, compare view and the file view that hosts them."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-hash.workspace = true
+brotli.workspace = true
+bytemuck.workspace = true
+# The data views' background results (lockfile reads, registry answers).
+flume.workspace = true
+# A workflow's cron picker shows the next runs in local time.
+jiff.workspace = true
+memchr.workspace = true
+miniz_oxide.workspace = true
+plist.workspace = true
+# The document view reads `.docx` parts (XML in a ZIP package via
+# `stencil-archive`).
+quick-xml.workspace = true
+skrifa.workspace = true
+# The outline copies and pastes values as JSON (schema instances too).
+serde_json.workspace = true
+smallvec.workspace = true
+stencil-archive.workspace = true
+stencil-ast.workspace = true
+stencil-av.workspace = true
+stencil-cache.workspace = true
+stencil-code.workspace = true
+stencil-color.workspace = true
+stencil-data.workspace = true
+stencil-deps.workspace = true
+stencil-diff.workspace = true
+stencil-encoding.workspace = true
+stencil-filetype.workspace = true
+stencil-gfx.workspace = true
+stencil-icons.workspace = true
+stencil-image.workspace = true
+# The clipboard image a still copies (`ClipboardData.image`).
+stencil-input.workspace = true
+stencil-diagram.workspace = true
+stencil-diagram-view.workspace = true
+stencil-highlight.workspace = true
+stencil-i18n.workspace = true
+stencil-kit.workspace = true
+stencil-macros.workspace = true
+stencil-math.workspace = true
+stencil-markdown-view.workspace = true
+stencil-markdown = { workspace = true, features = ["editor"] }
+stencil-media.workspace = true
+stencil-mesh.workspace = true
+stencil-model.workspace = true
+stencil-pdf.workspace = true
+stencil-pdf-gfx.workspace = true
+# `Keymap`: the host's keyboard conventions (shortcut labels, ⌃-click, drop
+# copy) and the file manager's label (`reveal_label`); `path::file_url` for the
+# external view's page.
+stencil-platform.workspace = true
+stencil-os.workspace = true
+stencil-sshkey.workspace = true
+stencil-tex.workspace = true
+stencil-text.workspace = true
+stencil-textbuf.workspace = true
+stencil-thread.workspace = true
+stencil-ui.workspace = true
+stencil-webview.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+web-time.workspace = true
+x509-parser.workspace = true
+xutf.workspace = true
+
+[build-dependencies]
+stencil-cfg.workspace = true
+
+[dev-dependencies]
+gif.workspace = true
+stencil-theme-geist.workspace = true
+
+[lints]
+workspace = true

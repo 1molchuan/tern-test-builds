@@ -1,0 +1,9 @@
+# omp's /settings sheet (omp settings: Beside the chat) docks as wide as the prefs_width setting says: set far past what fits (through the settings a
+# plugin or Carly writes), omp docks its sheet at most 60 % of the pane wide, the transcript and editor narrowed
+# beside it.
+ready
+carly tool lua {"code":"cx.settings:set_many({prefs_width = 768, program_settings = 'Sheet'}); return cx.settings:get('prefs_width')"}
+carly ok
+surface-play "goldens/fixtures/omp-prefs-sheet.jsonl" until s:1#2
+wait 500
+shot omp-prefs-sheet-wide

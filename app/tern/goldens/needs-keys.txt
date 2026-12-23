@@ -1,0 +1,56 @@
+# The needs-you stacks from the keyboard. ⇧⌘I puts the keys in the
+# stage's stacks: the selection ring on folded Approvals, its tab and pane
+# located. Space unfolds it, ↓ walks its two cards, then on to the
+# question; Enter expands it with its reply field focused, "r" is typed and
+# Enter sends it: the card says Answered, then leaves. End selects the failed
+# build, Backspace puts it away. Esc folds Approvals, Esc again gives the keys
+# back to the pane.
+ready
+rename "OMP"
+surface-play "goldens/fixtures/park-omp2.jsonl"
+tab new
+ready
+rename "ACP"
+feed "goldens/fixtures/status-blocked.txt"
+needs age 70
+tab new
+ready
+rename "REAS"
+feed "goldens/fixtures/status-question.txt"
+needs age 10
+tab new
+ready
+rename "IMPORT"
+running "cargo build --release"
+alert failed "cargo build --release failed"
+tab new
+ready
+wait 500
+key Shift+Meta+i
+wait 900
+shot needs-keys-focus
+key Space
+wait 900
+key Down
+wait 900
+shot needs-keys-unfolded
+key Down
+key Enter
+wait 500
+type "r"
+shot needs-keys-reply
+key Enter
+wait 500
+shot needs-keys-answered
+wait 1200
+key End
+wait 900
+key Backspace
+wait 900
+shot needs-keys-later
+key Escape
+wait 900
+shot needs-keys-folded
+key Escape
+wait 900
+shot needs-keys-out

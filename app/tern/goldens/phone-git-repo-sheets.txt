@@ -1,0 +1,18 @@
+# The sync bar's ⋯: Repository actions (Fetch all, New branch, Stash, a named Undo; the pull
+# strategy; tag, remote, LFS, a terminal, clone, Force push in red), then the branch switcher.
+size 390 844 3
+phone
+home-indicator 34
+ready
+git open fixture
+wait 400
+click .gp-more
+wait 700
+shot phone-git-repo-actions
+key Escape
+wait 500
+click .gp-branch
+wait 700
+click .gp-bsrow:not(.cur)
+wait 300
+shot phone-git-repo-branches

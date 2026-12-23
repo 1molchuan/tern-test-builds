@@ -1,0 +1,16 @@
+# omp's rewind page (Esc Esc) on an iPhone: the replayed transcript fills the pane, the answer to
+# continue from marked by its accent bar under omp's "Continue from here" caption and the turns below
+# it dimmed as dropped. The bar docked under it is a panel for the thumb, no key hints: ⌃ ⌄ steppers,
+# the position in tabular figures ("turn 4/10") and a Prompts | Every step control, Prompts (the default)
+# chosen; under a hairline, Cancel as quiet text and the one white "↺ Rewind here" pill. Then a tap
+# on Every step slides the control's thumb to it: the steppers now step every target, not prompts.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-rewind.jsonl" until s:2#8
+wait 300
+shot phone-chat-actions-rewind
+click .sf-rw-opt:last-child
+wait 600
+shot phone-chat-actions-rewind-every

@@ -1,0 +1,5 @@
+# Native prompt, styled look, narrow: whole right segments go from the first, the frame stays.
+size 1060 720
+ready
+feed "goldens/fixtures/prompt-styled.txt"
+shot prompt-styled-narrow

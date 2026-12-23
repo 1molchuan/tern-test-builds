@@ -1,0 +1,11 @@
+{
+  "seed": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "builds": {
+    "linux-x86_64": {"url": "https://build.stencil.so/tern/tern-linux-x86_64.tar.gz", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    "linux-arm64": {"url": "https://build.stencil.so/tern/tern-linux-arm64.tar.gz", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+  },
+  "mode": {"send": {
+    "authorized_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKMUNxbHgdpCQqBw+zjkG/hBNRvV5naYOZHwyfrfrwpY tern@laptop",
+    "keepalive": {"api": "https://cloud.stencil.so/api/e2b", "sandbox": "mch_example", "token": "example-sandbox-access-token"}
+  }}
+}

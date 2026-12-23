@@ -1,0 +1,6 @@
+# Git form dialog: Initialize a repository.
+ready
+git open fixture
+zoom
+git dialog init
+shot git-dialog-init

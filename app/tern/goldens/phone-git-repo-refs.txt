@@ -1,0 +1,11 @@
+# The Refs segment: one filter over branches (folders fold, the checked-out one marked), stashes
+# with Pop, tags (the newest tinted) and remotes, each a touch row with + to add one.
+size 390 844 3
+phone
+home-indicator 34
+ready
+git open fixture
+wait 400
+click .gp-tab[data-tab=refs]
+wait 600
+shot phone-git-repo-refs

@@ -1,0 +1,27 @@
+# Shared notebook API: real cells, outputs, undoable edits and asynchronous kernels.
+ready
+notebook fixture run
+carly lua "nb = cx.notebook:open(cx.session:pane(cx.session:focused()).path); local cells = cx.notebook:cells(nb); assert(#cells == 6); for _, cell in cells do if cell.kind == 'code' then cx.notebook:edit(nb, cell.id, '') end end; return 'opened notebook'"
+carly last "opened notebook"
+carly lua "first = cx.notebook:add(nb, {kind = 'markdown', source = '# API', after = 0}); code = cx.notebook:add(nb, {kind = 'code', source = 'print(1)', after = first}); cx.notebook:edit(nb, code, 'print(42)'); local cells = cx.notebook:cells(nb); assert(cells[1].id == first and cells[2].id == code); assert(cells[2].source == 'print(42)'); return 'cells edited'"
+carly last "cells edited"
+carly lua "local cells = await(cx.notebook:run(nb, {cell = code})); assert(#cells == 1 and cells[1].id == code); assert(cells[1].outputs[1].type == 'stream'); return cells[1].outputs[1].text"
+carly last "42"
+shot carly-notebook-run
+carly lua "cx.notebook:edit(nb, code, [[raise ValueError('notebook error')]]); local cells = await(cx.notebook:run(nb, {cell = code})); local output = cells[1].outputs[1]; assert(output.type == 'error' and #output.traceback > 0); return output.ename .. ': ' .. output.evalue"
+carly last "ValueError: notebook error"
+carly lua "cx.notebook:edit(nb, code, 'print(7)'); local cells = await(cx.notebook:run(nb, {all = true})); assert(#cells == 8 and cells[2].id == code); return cells[2].outputs[1].text"
+carly last "7"
+carly lua "return cx.notebook:run(nb, {cell = code, all = true})"
+carly last "exactly one of cell or all=true"
+carly lua "return cx.notebook:add(nb, {kind = 'code', source = '', after = 999999})"
+carly last "no cell with that id"
+carly lua "return cx.notebook:run(nb, {cell = 999999})"
+carly last "no cell with that id"
+carly lua "cx.notebook:edit(nb, code, 'import time; time.sleep(1)'); old_run = cx.notebook:run(nb, {cell = code}); local ok, err = pcall(function() cx.notebook:edit(nb, code, '') end); assert(not ok); restart = cx.notebook:kernel_restart(nb); return tostring(err)"
+carly last "cannot replace a queued or running cell"
+carly lua "return await(old_run)"
+carly last "kernel stopped or restarted during execution"
+carly lua "local kernel = await(restart); assert(kernel.status == 'idle'); assert(cx.notebook:kernel_status(nb).status == 'idle'); cx.notebook:edit(nb, code, 'print(42)'); return 'kernel restarted'"
+carly last "kernel restarted"
+shot carly-notebook-restart

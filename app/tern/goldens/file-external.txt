@@ -1,0 +1,7 @@
+# An external media file opens in External mode; when its page cannot load, the External card says why.
+ready
+file fixture external split
+file wait
+webview ".ed-ext-page" failed "The file couldn't be opened here."
+wait 200
+shot file-external

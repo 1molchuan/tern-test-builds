@@ -1,0 +1,4 @@
+# /login as a `picker md` card sheet: 78 providers with initials marks and auth-state dots (env keys seeded for Anthropic, OpenRouter, Copilot), selection on Anthropic.
+ready
+surface-play "goldens/fixtures/omp-picker-login.jsonl" until s:1#12
+shot omp-picker-login

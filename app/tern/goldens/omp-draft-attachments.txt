@@ -1,0 +1,13 @@
+# The draft editor over a composer holding a picture and pasted text: the paste opens as its text, the picture's label is a pill and the foot holds its card (its thumbnail); the pointer resting on the picture's pill peeks at it. The draft opens at omp's caret, after the paste: a click on the picture's card selects its pill, scrolled to.
+ready
+surface-play "goldens/fixtures/omp-draft-attachments.jsonl" until 1
+wait 700
+key Control+g
+wait 400
+click .tn-draft-att-main
+wait 200
+shot omp-draft-attachments
+# The pointer rests on the picture's pill: its peek shows above or below it.
+move 160 145
+wait 600
+shot omp-draft-attachments-peek

@@ -1,0 +1,5 @@
+# The markdown answer in a 60-column pane: headings, table (scrolls sideways), fence and lists hold their rhythm.
+size 700 820
+ready
+surface-play "goldens/fixtures/omp-transcript-narrow.jsonl" until 48
+shot omp-transcript-narrow

@@ -1,0 +1,19 @@
+# Editing a file page on an iPhone: Edit puts the caret on the top line and raises the keyboard
+# (the window short of its height, the home indicator out of it); Undo, Redo and Done take the top
+# bar's tools, the pill gives way to the key row, and the title's line says the edit is unsaved
+# (auto-save waits a second after typing stops).
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file autosave 1000
+file open sample.rs
+wait 300
+click .ed-ph-edit
+home-indicator 0
+size 390 470 3
+type "// phone\n"
+wait 300
+shot phone-files-open-editing

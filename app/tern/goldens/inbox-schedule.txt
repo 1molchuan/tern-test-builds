@@ -1,0 +1,30 @@
+# Carly’s agenda sits below notifications, soonest first, with paused tasks last.
+ready
+rename "Release"
+carly task add {"title":"Scan the release checklist","when":"every 2h","prompt":"Check the checklist."}
+carly task add {"title":"Stand-up reminder","when":"in 20m","prompt":"Remind me about stand-up."}
+carly task add {"title":"Summarize the build","on":"command_finished","pane":0,"prompt":"Summarize the build."}
+carly task add {"title":"Review yesterday’s notes","when":"every 30m","paused":true,"prompt":"Review my notes."}
+alert finished "Drafted the release notes"
+inbox
+wait 700
+shot inbox-schedule
+key End
+key Backspace
+key Enter
+wait 700
+shot inbox-schedule-history
+key Escape
+size 390 844 3
+phone
+home-indicator 34
+click .tn-ib-badge
+wait 700
+shot inbox-schedule-phone
+move 200 636
+wheel 0 360
+wait 500
+shot inbox-schedule-phone-scrolled
+click ".at-task:last-child .at-task-link"
+wait 500
+shot inbox-schedule-phone-history

@@ -1,0 +1,6 @@
+# The glance on one line, the urgency bar, in a pane with room for no more: the most urgent card (UxCharts: ▲, its name, "failed", why it failed and Retry), then the counts per state (▲1 ●3 ✓1) and the Tape button; no MAIN chip on the main session; the composer under it as with the full tray.
+size 1280 470
+ready
+surface-play "goldens/fixtures/fleet-glance.jsonl" until 1
+wait 700
+shot fleet-glance-row

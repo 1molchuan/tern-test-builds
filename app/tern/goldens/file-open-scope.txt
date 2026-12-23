@@ -1,0 +1,7 @@
+# ⌘O: the palette's Files scope, filtered to the fixtures.
+ready
+key Meta+o
+wait 300
+type "fixtures/files/sa"
+wait 600
+shot file-open-scope

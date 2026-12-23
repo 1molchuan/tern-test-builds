@@ -1,0 +1,21 @@
+[package]
+name = "tern-ask"
+description = "`tern ask`: a `?` line at the shell prompt answered by omp through one host tool, `drive` (a question back, a reply, or a command for the next prompt), drawn over the Tern Surface Protocol or as plain text."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+flume.workspace = true
+serde_json.workspace = true
+tern-docs.workspace = true
+stencil-i18n.workspace = true
+stencil-thread.workspace = true
+tern-sdk.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

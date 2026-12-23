@@ -1,0 +1,4 @@
+# A request that failed after its retries: the spent attempts as request notes, one error frame (a plain card, its x-circle a filled symbol, "Request failed" with a 500 chip), the message once, then Retry F5 · Copy error · Switch model ⌥P. No banner or notice repeats it.
+ready
+surface-play "goldens/fixtures/omp-transcript-error.jsonl" until s:1#77
+shot omp-transcript-error

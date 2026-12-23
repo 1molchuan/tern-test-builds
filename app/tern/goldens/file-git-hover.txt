@@ -1,0 +1,7 @@
+# The pointer over a change: its hover bar at the right of the change's first
+# row (Show old, Stage, Revert).
+ready
+file fixture git split
+file goto 34
+file change 0 hover
+shot file-git-hover

@@ -1,0 +1,47 @@
+# The Stencil account (headless runs never sign in; `account` puts the window in a state):
+# the first start's sign-in card and its × closing it, the palette's Sign in to Stencil while signed
+# out, waiting for the browser and Esc going back to the card, failed and Esc closing it,
+# then signed in with Sign out in the palette, and signed out by it; signed in again, the tab bar's
+# avatar opens the account (Go to Stencil, Settings…, Sign out) and its Sign out leaves the window
+# signed out; signed in with a
+# profile picture, the avatar shows it in the tab bar and in the popover.
+ready
+account welcome
+shot account-welcome
+click ".tn-signin-card .mdl-x"
+wait 450
+shot account-welcome-closed
+account signed-out
+palette "sign in"
+shot account-sign-in
+key Escape
+account waiting
+shot account-waiting
+key Escape
+wait 450
+shot account-waiting-canceled
+account failed "The sign-in server answered 500 (server_error)"
+shot account-failed
+key Escape
+wait 450
+shot account-failed-closed
+account signed-in "ada"
+palette "sign out"
+shot account-sign-out
+key Enter
+wait 450
+shot account-signed-out
+account signed-in "ada"
+shot account-avatar
+click .tn-peers
+wait 300
+shot account-popover
+click ".tn-hp-me .tn-hp-act.danger"
+wait 450
+shot account-avatar-signed-out
+account signed-in "ada" picture "goldens/fixtures/account-picture.png"
+wait 300
+shot account-picture
+click .tn-peers
+wait 300
+shot account-picture-popover

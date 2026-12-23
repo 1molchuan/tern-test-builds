@@ -1,0 +1,10 @@
+# Opening a repository (Tern has no Open repository form): from a shell in a folder inside a
+# worktree, the palette's New git block opens a git block on the worktree's root beside the shell,
+# its one commit in the graph.
+ready
+run "mkdir -p \"$TMPDIR/tern-open/notes/drafts\" && cd \"$TMPDIR/tern-open/notes\" && (export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_DATE=2026-01-05T10:00:00Z GIT_COMMITTER_DATE=2026-01-05T10:00:00Z && git init -q -b main && echo '# Notes' > README.md && git add README.md && git -c user.name='Ada Lovelace' -c user.email=ada@example.com commit -q -m 'Start the notes') && cd drafts && clear"
+git-read
+palette New git block
+key Enter
+git wait
+shot git-dialog-open

@@ -1,0 +1,14 @@
+# Long command output folds once the command finishes: scrolled back, its first and last lines
+# show around a "more lines" marker in place of the rest, and the earlier prompt stays above.
+# Output folds past the fold length (Settings › Terminal, 100,000 lines by default), so the command
+# prints more than that.
+# Fold or unfold long output (palette) brings the lines back, the marker turned to fold them again.
+ready
+run "echo before"
+run "seq 1 120000"
+ready
+scroll 40
+shot output-folded
+palette "Fold or unfold long output"
+key Enter
+shot output-unfolded

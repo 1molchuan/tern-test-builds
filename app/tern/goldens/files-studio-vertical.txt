@@ -1,0 +1,12 @@
+# Files in studio with vertical tabs: the tab column at the window edge, the tree between it and
+# the terminals.
+ready
+layout studio
+tabs vertical
+ready
+files fixture git
+ready
+files expand src src/view
+files select src/view/rows.rs
+files wait
+shot files-studio-vertical

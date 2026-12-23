@@ -1,0 +1,16 @@
+# A branch's page pushed from Refs: what is only on it and only on main, Show in History, and the
+# pill: the white Checkout, Merge into main and ⋯ (its actions menu, open here).
+size 390 844 3
+phone
+home-indicator 34
+ready
+git open fixture
+wait 400
+click .gp-tab[data-tab=refs]
+wait 500
+click .gp-brow.nested
+wait 600
+shot phone-git-repo-branch
+click .gp-pill .gp-dots
+wait 500
+shot phone-git-repo-branch-menu

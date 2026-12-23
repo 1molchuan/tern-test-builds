@@ -1,0 +1,25 @@
+# Banners on the phone borrow the top bar: one face up (an agent waiting on you, then a failed
+# build), the older one an edge under it that opens the Attention sheet; no close button. A finger
+# swiping it up stows it into the bell.
+size 390 844 3
+phone
+home-indicator 34
+ready
+rename "build"
+tab new
+ready
+rename "claude"
+tab 1
+alert done 101 "cargo build --release" 41
+tab 2
+alert waiting "Needs your permission to use Bash: rm -rf target/debug/incremental"
+session new "api"
+ready
+wait 600
+shot phone-attention-banner
+touch down 1 200 60
+touch move 1 200 10 steps 4
+wait 50
+touch up 1 200 10
+wait 900
+shot phone-attention-banner-stowed

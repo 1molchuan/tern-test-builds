@@ -1,0 +1,251 @@
+/* Pattern editor window: a drag header over the page, then one panel with
+   the presets column on the left and the painting tools on the right. */
+html,
+body {
+	height: 100%;
+	margin: 0;
+}
+body {
+	background: var(--bg-2);
+	color: var(--t1);
+	font: 13px/16px var(--sans);
+	letter-spacing: -0.003em;
+}
+.ed {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	[hidden] {
+		display: none !important;
+	}
+	.ed-top {
+		flex: none;
+		height: 40px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		app-region: drag;
+	}
+	.ed-title {
+		font-size: 13px;
+		font-weight: 550;
+		color: var(--t2);
+	}
+	.ed-panel {
+		flex: 1;
+		min-height: 0;
+		margin: 0 8px 8px;
+		padding: 16px;
+		display: flex;
+		gap: 16px;
+		background: var(--bg-3);
+		border-radius: var(--r-panel);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 1px 3px rgba(0, 0, 0, 0.04);
+	}
+	.ed-div {
+		flex: none;
+		width: 1px;
+		background: var(--l2);
+	}
+
+	/* presets */
+	.ed-side {
+		flex: none;
+		width: 230px;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+	.ed-h {
+		margin: 0;
+		font-size: 15px;
+		line-height: 20px;
+		font-weight: 550;
+		letter-spacing: -0.014em;
+	}
+	.ed-list {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding: 1px;
+	}
+	/* a sidebar list, not a stack of cards: 56px rows, a 44px thumb, the
+	   shared selection plate */
+	.ed-pre.btn {
+		flex: none;
+		display: flex;
+		align-items: center;
+		justify-content: flex-start;
+		gap: 10px;
+		height: 56px;
+		min-height: 56px;
+		padding: 6px 10px 6px 6px;
+		border-radius: var(--row-r, 6px);
+		text-align: left;
+		font-weight: 400;
+		color: var(--t1);
+		background: none;
+		box-shadow: none;
+		transition: background-color 0.15s var(--ease);
+		&:hover {
+			background: var(--fill-2, var(--fill-2));
+			box-shadow: none;
+		}
+		&:active {
+			transform: none;
+		}
+		&.on {
+			background: var(--row-cur, var(--accent-tint));
+			box-shadow: none;
+		}
+	}
+	.ed-thumb {
+		flex: none;
+		width: 44px;
+		height: 44px;
+		border-radius: 6px;
+		background: var(--fill-2);
+	}
+	.ed-pre-t {
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		.nm {
+			font-weight: 500;
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		.cap {
+			font-size: 12px;
+			color: var(--t3);
+		}
+	}
+	.ed-acts {
+		flex: none;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+	.ed-act-row {
+		display: flex;
+		gap: 6px;
+	}
+	.btn.dis {
+		opacity: 0.4;
+		pointer-events: none;
+	}
+	.ed-name {
+		flex: none;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding: 10px;
+		border-radius: var(--r-card);
+		background: var(--bg-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
+	}
+	.ed-name-t {
+		font-size: 12px;
+		font-weight: 550;
+		color: var(--t2);
+	}
+	.ed-status {
+		flex: none;
+		font-size: 12px;
+		color: var(--t3);
+	}
+
+	/* editor */
+	.ed-main {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+	.seg.ed-parts {
+		margin-right: 0;
+		align-self: stretch;
+		button {
+			padding: 0 4px;
+			font-size: 12px;
+			white-space: nowrap;
+		}
+	}
+	.seg.ed-sizes {
+		margin-right: 0;
+		width: 128px;
+		button {
+			padding: 0;
+			font: 500 12px var(--sans);
+		}
+	}
+	.ed-row {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 8px 14px;
+	}
+	.ed-color {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.ed-lbl {
+		color: var(--t2);
+		white-space: nowrap;
+	}
+	/* SwiftUI-sized wells: the swatch and the chevron; the hex shows in the
+	   picker and the tooltip names the color. */
+	.cw {
+		height: 28px;
+		gap: 6px;
+		.v {
+			display: none;
+		}
+	}
+	.ed-grid-wrap {
+		flex: 0 1 auto;
+		min-height: 0;
+		align-self: stretch;
+		max-height: 390px;
+		overflow: auto;
+		border-radius: 6px;
+		background: var(--fill-1);
+	}
+	.ed-grid {
+		cursor: crosshair;
+	}
+	.ed-palette {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+	.ed-swatches {
+		display: grid;
+		grid-template-columns: repeat(5, 28px);
+		gap: 6px;
+	}
+	.ed-sw {
+		width: 26px;
+		height: 26px;
+		background: var(--c);
+		box-shadow: inset 0 0 0 1px rgb(128 128 128/50%);
+		transition: box-shadow 0.15s;
+		&.on {
+			box-shadow:
+				inset 0 0 0 1px rgb(128 128 128/50%),
+				0 0 0 2px var(--bg-3),
+				0 0 0 3.5px var(--accent);
+		}
+	}
+}

@@ -1,0 +1,36 @@
+# Vertical tabs in rail: the bar becomes the column's head under the traffic lights (account,
+# session button, +, Files, bell). Hide side tabs tucks the column into a strip at the left edge
+# (rail and studio keep a drag band at the top); resting the pointer on the strip slides it out as
+# a glass drawer, moving away slides it back. Then tiles and studio, hidden and out.
+ready
+account signed-in "ada"
+run "ls -G"
+tab new
+session new "website"
+ready
+session switch "Default"
+layout rail
+tabs vertical
+shot tabs-rail-vertical
+tabs autohide on
+wait 400
+shot tabs-autohide-rail
+move 3 400
+wait 600
+shot tabs-autohide-rail-out
+move 900 400
+wait 800
+layout tiles
+wait 400
+shot tabs-autohide-tiles
+move 3 400
+wait 600
+shot tabs-autohide-tiles-out
+move 900 400
+wait 800
+layout studio
+wait 400
+shot tabs-autohide-studio
+move 3 400
+wait 600
+shot tabs-autohide-studio-out

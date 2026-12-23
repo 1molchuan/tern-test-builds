@@ -1,0 +1,7 @@
+# A JSON file that doesn't parse opens in its outline with the error, its line
+# and the entries read before it.
+size 1280 800
+ready
+file open data/broken.json tab
+file mode outline
+shot file-data-broken

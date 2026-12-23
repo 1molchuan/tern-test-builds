@@ -1,0 +1,7 @@
+# Task done, first agent expanded: summary meta in head, agent output md and branch/patch kv, second agent collapsed row.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-task-done-expanded.jsonl" until 5
+shot omp-tool-task-done-expanded

@@ -1,0 +1,7 @@
+# With Settings › Files & Editor › Open data files in structured views off, a
+# JSON file opens as plain text in the code view: no outline, no schema chip.
+size 1280 800
+ready
+file structured off
+file open data/web/tsconfig.json tab
+shot file-data-plain

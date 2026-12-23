@@ -1,0 +1,25 @@
+# A custom preset: paint, Save custom, name it, ⏎. It joins the list
+# selected (Rename and Delete enabled) and the status says so. Then rename
+# it inline and delete it (OK in the confirmation).
+target editor
+wait 200
+click "button[aria-label='Brush color #FFFFFF']"
+click 484 331
+click 507 331
+click 530 331
+click "#ed-save"
+wait 100
+shot editor-custom-name
+type "Speckled"
+key Enter
+wait 300
+shot editor-custom
+click "#ed-rename"
+type "Speckled tabby"
+click "#ed-name-ok"
+wait 300
+shot editor-custom-renamed
+click "#ed-delete"
+dialog button 0
+wait 300
+shot editor-custom-deleted

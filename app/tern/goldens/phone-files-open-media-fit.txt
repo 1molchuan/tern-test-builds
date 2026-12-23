@@ -1,0 +1,13 @@
+# A photo on an iPhone, at Fit: the picture contained in the page, the pill holding ⓘ, the
+# zoom chip (`Fit`: where the zoom is; a tap goes to 100%) and Share at its end. The desktop's
+# `31% ⌄` zoom menu and ⓘ icon stay off the phone.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open photo.jpg
+file wait
+wait 300
+shot phone-files-open-media-fit

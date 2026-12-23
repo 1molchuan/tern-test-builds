@@ -1,0 +1,13 @@
+# Files on the phone, the Changed scope (files-browse-04 A): All | Changed turns the folder into its
+# changed files grouped Conflicted · Unstaged · Staged, each section with Stage All / Unstage All, each
+# row its folder and `+1 −1`. While anything is staged, the thumb zone's white pill is Commit 1 file….
+size 390 844 3
+phone
+home-indicator 34
+ready
+files fixture git
+ready
+files page
+click .fb-seg button[data-m=changed]
+wait 500
+shot phone-files-browse-changed

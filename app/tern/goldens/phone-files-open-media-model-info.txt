@@ -1,0 +1,15 @@
+# The model's ⓘ: a sheet at its Medium detent (`OBJ · 2.6 KB`) with stat tiles (vertices,
+# faces, triangles, size) over its materials, each with its color swatch and its texture's name
+# (brick.png) or its color.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open models/house.obj
+file wait
+wait 300
+click ".tn-pane.on .ed-ph-info"
+wait 600
+shot phone-files-open-media-model-info

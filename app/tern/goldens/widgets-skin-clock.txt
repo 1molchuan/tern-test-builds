@@ -1,0 +1,21 @@
+# Widget bar: the Clock widget in each style, the harness's pinned noon in
+# UTC: date (the default, `Sun 27  12:00`), time (`12:00`, dimmer colon),
+# 12-hour (`12:00 PM`), analog (a 14px dial; at noon both hands point up),
+# day progress (the time over a track half filled), then the date and the
+# dial in the pills look.
+size 1280 800
+ready
+widgets fixture
+widgets set cwd spacer clock@date
+shot widgets-skin-clock-date
+widgets set cwd spacer clock@text clock
+shot widgets-skin-clock-text
+widgets set cwd spacer clock@twelve clock
+shot widgets-skin-clock-twelve
+widgets set cwd spacer clock@analog clock
+shot widgets-skin-clock-analog
+widgets set cwd spacer clock@day clock
+shot widgets-skin-clock-day
+widgets look pills
+widgets set cwd spacer clock@analog clock@day clock
+shot widgets-skin-clock-pills

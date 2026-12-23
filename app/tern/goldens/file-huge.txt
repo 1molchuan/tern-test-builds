@@ -1,0 +1,8 @@
+# A 600 MiB log opens read-only: the lock and large-file chips, scrolled deep, a find running.
+ready
+file fixture huge split
+zoom
+file goto 4000000
+file find "worker-7 "
+file wait
+shot file-huge

@@ -1,0 +1,15 @@
+# The report's case: side tabs in the rail layout, where + shows no hover strip. With new tabs
+# asking, a click on + opens the block chooser in a tab of its own; ↓ moves the selection to the
+# agent. Esc closes the chooser as any block closes, and its tab with it.
+layout rail
+ready
+new-blocks ask
+click ".tb-add"
+move 700 450
+wait 400
+key Down
+wait 200
+shot chooser-rail
+key Escape
+wait 400
+shot chooser-rail-closed

@@ -1,0 +1,9 @@
+# Board block details for a card with a long title and long notes (fixture
+# `notes`): the title wraps beside its checkbox, and the notes show every line
+# as the card's text, unboxed and growing with it; the sheet scrolls as a whole.
+ready
+board fixture notes
+zoom
+board select "Migrate"
+board key details
+shot board-notes

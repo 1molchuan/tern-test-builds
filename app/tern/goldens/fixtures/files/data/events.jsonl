@@ -1,0 +1,9 @@
+{"level":"info","event":"listen","address":"localhost:8080"}
+{"level":"info","event":"request","request":{"method":"GET","path":"/health","status":200}}
+{"level":"warn","event":"cache miss","key":"release-notes"}
+{"level":"info","event":"request","request":{"method":"GET","path":"/notes","status":200}}
+{"level":"error","event":"request failed","request":{"method":"POST","path":"/notes","status":503},"retry":true}
+{"level":"info","event":"retry scheduled","delay_ms":250}
+{"level":"error","event":"connection closed","peer":"localhost:8081"}
+["checkpoint",7]
+"worker stopped"

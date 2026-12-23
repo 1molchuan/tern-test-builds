@@ -1,0 +1,22 @@
+# Tab orientation applies in every layout: vertical gives the layouts a tab column at the left edge
+# (rail swaps its own column for it). Shot in tiles first, then the other layouts.
+ready
+run "ls -G"
+tab new
+split right
+running "btop"
+session new "website"
+ready
+session switch "Default"
+shot tabs-horizontal-tiles
+tabs vertical
+shot tabs-vertical-tiles
+layout rail
+shot tabs-vertical-rail
+layout float
+shot tabs-vertical-float
+layout studio
+shot tabs-vertical-studio
+tabs horizontal
+layout rail
+shot tabs-horizontal-rail

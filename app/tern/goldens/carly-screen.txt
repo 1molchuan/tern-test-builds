@@ -1,0 +1,11 @@
+# Carly shares the primary screen, reads status, and closes it through cx.
+ready
+carly tool lua {"code":"displays = await(cx.screen:displays()); assert(#displays > 0); screen = cx.screen:share(displays[1].id, {how = 'view'}); return screen"}
+carly ok
+screen wait
+carly tool lua {"code":"local status = cx.screen:status(screen); assert(status.control == false); assert(status.phase == 'live'); return status"}
+carly ok
+shot carly-screen
+carly tool lua {"code":"cx.screen:stop(screen); return 'stopped'"}
+carly ok
+shot carly-screen-stopped

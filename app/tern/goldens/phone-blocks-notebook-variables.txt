@@ -1,0 +1,14 @@
+# A notebook on an iPhone with the Variables chip's sheet open after the pandas cell ran: Outline ·
+# Variables · Cell in one segmented sheet (refresh beside it), the kernel's variables as rows with
+# their type and size, each pushing its value.
+size 390 844 3
+phone
+home-indicator 34
+ready
+notebook fixture tour
+notebook select 1
+notebook run 4
+notebook wait
+click .nb-pc-v
+wait 1500
+shot phone-blocks-notebook-variables

@@ -1,0 +1,5 @@
+# omp at rest in a native surface: the welcome splash settled, the editor waiting under it in the pane's middle, on the horizon of an empty chat.
+ready
+surface-play "goldens/fixtures/omp-idle.jsonl" until s:1#3
+motion-at 3000
+shot omp-idle

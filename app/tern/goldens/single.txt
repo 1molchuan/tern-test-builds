@@ -1,0 +1,5 @@
+# One pane after a couple of commands.
+ready
+run "git log --oneline --decorate --graph -12 --color=always"
+run "printf '\\e[1mtern\\e[0m  \\e[32mok\\e[0m  \\e[33mwarn\\e[0m  \\e[31mfail\\e[0m  \\e[4:3;58:5:4mcurly\\e[0m  \\e[7m inverse \\e[0m\\n'"
+shot single

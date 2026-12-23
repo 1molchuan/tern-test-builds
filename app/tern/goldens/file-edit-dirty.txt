@@ -1,0 +1,6 @@
+# Typing into a file makes it dirty: the dot on the block and the window's edited state.
+ready
+file scratch sample.rs split
+file select 0 0
+type "// edited\n"
+shot file-edit-dirty

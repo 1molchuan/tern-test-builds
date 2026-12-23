@@ -1,0 +1,8 @@
+# The inline git diff against the index: a modified line tinted with its
+# changed words marked, two added lines tinted, three deleted lines shown as
+# dim phantom rows above their place (outside the text, no line numbers),
+# the gutter lane beside each, and the toolbar's "3 · vs index" chip.
+ready
+file fixture git split
+file goto 34
+shot file-git-markers

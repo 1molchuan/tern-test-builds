@@ -1,0 +1,10 @@
+# The pointer rests on a closed folder and the root changes before its
+# 250 ms prefetch fires: the prefetch is dropped, not run against the new
+# root's tree (the error card shows, no crash).
+ready
+files fixture small
+ready
+hover .ft-row.dir
+files root /tmp/tern-files-missing-root/gone
+wait 600
+shot files-hover-switch

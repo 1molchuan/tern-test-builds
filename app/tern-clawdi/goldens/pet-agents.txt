@@ -1,0 +1,25 @@
+# omp sessions in Tern's panes: thinking dots with both provider badges, a
+# titled completion's jump mid-air with sparkles, the question and plan
+# badges, and an edit volley's pills in flight.
+size 500 557
+pet-size 40
+shape cat
+working openai/gpt-5.3-codex anthropic/claude-opus-4-5 google/gemini-3-pro z-ai/glm-5 moonshot/kimi-k2 -
+wait 600
+shot pet-thinking
+working openai/gpt-5.3-codex -
+finished Ship the release
+wait 620
+shot pet-complete
+wait 4500
+waiting question
+wait 320
+shot pet-ask
+wait 4500
+waiting plan
+wait 320
+shot pet-plan
+wait 4500
+edited Sources/Clawdi/PetWindow/PetPanel.swift:+12:-12;Sources/Shared/HookMapping.swift:+34:-0;Tests/ClawdiTests/ClawdiTests.swift:+0:-7
+wait 640
+shot pet-edit-pops

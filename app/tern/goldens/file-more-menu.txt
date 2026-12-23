@@ -1,0 +1,10 @@
+# The ⋯ menu of a code block, then choosing Wrap from it wraps the lines.
+ready
+file open sample.rs split
+file menu more
+wait 300
+shot file-more-menu
+key Escape
+file choose wrap
+wait 300
+shot file-more-menu-wrapped

@@ -1,0 +1,12 @@
+# A browser block on the phone: the page runs full-bleed and the toolbar is Safari's compact layout
+# (iOS 27) at the foot, in the thumb's reach: three pieces of glass, back (clear of the left-edge
+# strip that pulls the drawer), the address capsule (page menu, the site, reload) and Tabs.
+size 390 844 3
+phone
+home-indicator 34
+ready
+browser open "example.com"
+webview ".tn-pane.on .kit-web-page" url "https://example.com/"
+webview ".tn-pane.on .kit-web-page" title "Example Domain"
+webview ".tn-pane.on .kit-web-page" history true false
+shot phone-blocks-browser-pill

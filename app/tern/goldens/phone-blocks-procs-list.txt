@@ -1,0 +1,19 @@
+# Process monitor on an iPhone: CPU, Memory and GPU as cards with their last minute traced (a tap
+# sorts by that column), the Filter, sort and Tree / List chips over 50px rows (a parent's 44px
+# disclosure, its app icon, the name over its folded helpers; CPU and memory at the end), and the
+# action pill: Pause, the update interval, "Updated live". The processes are the synthetic
+# table's, sampled five times.
+size 390 844 3
+phone
+home-indicator 34
+ready
+procs open
+procs interval 1000
+procs tree on
+procs sort memory
+procs sample
+procs sample
+procs sample
+procs sample
+wait 3000
+shot phone-blocks-procs-list

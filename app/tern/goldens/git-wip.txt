@@ -1,0 +1,7 @@
+# The working tree's row selected in the graph: its inspector shows line totals in the Unstaged
+# header above the changed files, followed by the Staged list and the commit composer.
+ready
+git open fixture
+zoom
+git select wip
+shot git-wip

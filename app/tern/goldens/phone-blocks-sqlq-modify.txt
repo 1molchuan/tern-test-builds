@@ -1,0 +1,10 @@
+# SQLite Modify table page on an iPhone (blocks-09): Columns · Keys · Options, each column a
+# row with its flags as chips, Add column, and SQL / Save in the pill.
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+sqlite dialogs edit-table albums
+wait 900
+shot phone-blocks-sqlq-modify

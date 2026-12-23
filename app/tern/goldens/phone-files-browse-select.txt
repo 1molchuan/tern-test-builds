@@ -1,0 +1,18 @@
+# Files on the phone, select mode (files-browse-11): ⋯ › Select puts checks on the rows, the count in
+# the title with Select All and Done, and turns the thumb zone into Insert · Copy paths · Share · Move ·
+# Delete.
+size 390 844 3
+phone
+home-indicator 34
+ready
+files fixture git
+ready
+files page src
+click .fb-ib
+wait 300
+click 270 288
+wait 300
+click 200 228
+click 200 284
+wait 400
+shot phone-files-browse-select

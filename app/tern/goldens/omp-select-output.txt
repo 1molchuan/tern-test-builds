@@ -1,0 +1,17 @@
+# One selection across a chat's prose and a tool's output: a drag from the user's message down into the expanded Bash output highlights the message, the command and the output lines up to the pointer; Copy takes them as one text and its "Copied" chip rises from the selection.
+size 1315 912
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-bash-expanded.jsonl" until 8
+wait 300
+move 240 150
+down
+move 520 520
+freeze-anims
+shot omp-select-output
+up
+copy
+motion-at 120
+shot omp-select-output-copied

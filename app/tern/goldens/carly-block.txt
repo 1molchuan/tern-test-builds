@@ -1,0 +1,34 @@
+# A Carly block: the conversation with Carly in Messages' shape. What omp
+# kept from before (`carly history`) comes first: questions on the right,
+# her answers on the left, tails only at the end of a run from one side,
+# times between stretches, the two quiet heartbeats as one line, a failure
+# under its question. Then a question asked now: the typing bubble and her
+# steps over it while she works, the answer once she is done; the ⓘ beside
+# it shows what Tern sent along. With her voice on, the field's waveform
+# turns into a bright capsule whose bars follow the sound. The header,
+# status line and composer name no directory and no model.
+size 1100 780
+ready
+palette "New Carly block"
+key Enter
+wait 300
+carly history "goldens/fixtures/carly-history.json"
+wait 300
+shot carly-block-history
+carly ask "can you put the agent and its board side by side?"
+carly step ok "List the open blocks"
+carly step run "Arrange the tab"
+wait 300
+shot carly-block-working
+carly reply "Done: the **agent** is on the left and the **board** on the right."
+wait 300
+shot carly-block
+click .cb-quiet
+wait 300
+shot carly-block-runs
+click .cb-list > .cb-turn:last-child .cb-info
+wait 300
+shot carly-block-context
+carly voice listening 0.6
+wait 300
+shot carly-block-voice

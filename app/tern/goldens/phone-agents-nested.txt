@@ -1,0 +1,15 @@
+# A nested subagent on an iPhone (LedgerScan, which CreditAudit spawned, done): Back names the parent
+# in Geist (`‹ CreditAudit`), the title pill says `idle` and its model, and the folded composer says who
+# a message goes to (`Message LedgerScan`), nothing over it. Two levels down, holding the composer
+# lists Main first, one tap back to the main session, then the agents to jump to.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/phone-agents-nested.jsonl" until 1
+wait 400
+shot phone-agents-nested
+touch down 1 150 782
+wait 1100
+shot phone-agents-nested-jump
+touch up 1 150 782

@@ -1,0 +1,42 @@
+[package]
+name = "stencil-code"
+description = "The painted code view on stencil-ui (text, code, find bar, folding, git changes) with the document model, keys and background work it runs on."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-i18n.workspace = true
+stencil-hash.workspace = true
+flume.workspace = true
+jiff.workspace = true
+parking_lot.workspace = true
+serde_json.workspace = true
+smallvec.workspace = true
+stencil-ast.workspace = true
+stencil-diff.workspace = true
+stencil-filetype.workspace = true
+stencil-icons.workspace = true
+stencil-highlight.workspace = true
+stencil-image.workspace = true
+stencil-kit.workspace = true
+stencil-macros.workspace = true
+stencil-math.workspace = true
+stencil-textbuf.workspace = true
+stencil-thread.workspace = true
+stencil-ui.workspace = true
+stencil-vim.workspace = true
+tracing.workspace = true
+web-time.workspace = true
+xutf.workspace = true
+
+[build-dependencies]
+stencil-cfg.workspace = true
+
+[dev-dependencies]
+stencil-theme-geist.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,32 @@
+# Checks the task and running bash tabs, cancellation tooltip, a pinned output source,
+# a failed job with no cancel button, and the empty state.
+ready
+surface-play "goldens/fixtures/omp-panel-jobs.jsonl" until 1
+wait 400
+freeze-anims
+shot omp-panel-jobs
+surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 1 until 2
+thaw
+wait 400
+freeze-anims
+shot omp-panel-jobs-bash
+hover [data-tab='bg_13'] + .kit-tab-close
+thaw
+wait 700
+freeze-anims
+shot omp-panel-jobs-tooltip
+surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 2 until 3
+thaw
+wait 400
+freeze-anims
+shot omp-panel-jobs-pinned
+surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 3 until 4
+thaw
+wait 400
+freeze-anims
+shot omp-panel-jobs-failed
+surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 4 until 5
+thaw
+wait 400
+freeze-anims
+shot omp-panel-jobs-empty

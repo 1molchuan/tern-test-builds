@@ -1,0 +1,16 @@
+# Named sessions: three of them, the tab bar scoped to the current one, and
+# the session switcher (⌃⌘K, the palette's Sessions scope) filtering them.
+ready
+session rename "tern"
+tab new
+session new "website"
+tab new
+tab new
+session new
+run "printf 'deploying…\\n'"
+session switch "website"
+shot sessions-tabs
+sessions
+shot sessions
+sessions "web"
+shot sessions-filter

@@ -1,0 +1,30 @@
+# Widget bar: the Scrollback widget in each style, over a scrollback of four commands (the second
+# failed): the rail (default: the whole scrollback with a tick per command, the failed one red, and
+# the view's window, then the compact count), the count (list icon and compact count), the commands
+# (the last eight as dots, then how many) and the plain text. Then scrolled back 200 lines: the
+# rail's window moves left and turns accent, the count grows an `↑ 200` chip. Last, the rail in the
+# pills look's capsule.
+size 1280 800
+ready
+widgets fixture
+run "seq 1 500"
+run "ls /nonexistent-tern-dir"
+run "seq 1 180"
+run "echo done"
+widgets set cwd spacer lines@rail clock
+shot widgets-skin-lines-rail
+widgets set cwd spacer lines@count clock
+shot widgets-skin-lines-count
+widgets set cwd spacer lines@commands clock
+shot widgets-skin-lines-commands
+widgets set cwd spacer lines@text clock
+shot widgets-skin-lines-text
+scroll 200
+wait 400
+widgets set cwd spacer lines@rail clock
+shot widgets-skin-lines-rail-back
+widgets set cwd spacer lines@count clock
+shot widgets-skin-lines-count-back
+widgets look pills
+widgets set cwd spacer lines@rail clock
+shot widgets-skin-lines-pills

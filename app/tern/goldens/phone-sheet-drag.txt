@@ -1,0 +1,15 @@
+# The pane & tab sheet on an iPhone mid-drag: a finger holding its grabber has pulled it from
+# Medium up toward Large, the sheet following 1:1 and growing from its floating inset toward edge
+# to edge, its rows and tiles carried along.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+click .ph-more
+wait 900
+touch down 1 195 389
+touch move 1 195 220 steps 8
+wait 100
+shot phone-sheet-drag
+touch up 1 195 220

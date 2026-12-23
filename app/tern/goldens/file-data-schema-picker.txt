@@ -1,0 +1,11 @@
+# Enter on a schema enum opens its picker: the allowed values, the current one
+# checked, and the option's description from the schema.
+size 1280 800
+ready
+file open data/web/tsconfig.json tab
+file mode outline
+key Down
+key Down
+key Down
+key Enter
+shot file-data-schema-picker

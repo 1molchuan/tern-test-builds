@@ -1,0 +1,17 @@
+# A file Tern can't draw on an iPhone (files-open-15): here an icon bundle, a page whose card names
+# its kind, size and age and says so in words. Open in… hands it to the share sheet (Quick Look
+# and the apps that read it); View as hex shows its bytes.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open assets/icon/tern.icns
+file wait
+wait 400
+shot phone-files-open-unsupported
+click .ed-meta .btn.quiet
+file wait
+wait 400
+shot phone-files-open-unsupported-hex

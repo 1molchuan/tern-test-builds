@@ -1,0 +1,12 @@
+# Settings › Keyboard: the page's top (prefs-keyboard-table), then scrolled to the Preset card, whose last line
+# says how the command rows under it take a shortcut (prefs-keyboard-hint). With the search active, "split" finds
+# the shortcut rows (the ⌃⇧ chord first, then the macOS one) and the General row whose hint mentions splits, each
+# under its page (prefs-keyboard).
+ready
+prefs keyboard
+shot prefs-keyboard-table
+a11y scroll-into-view ".tn-pf-hint"
+wait 200
+shot prefs-keyboard-hint
+prefs search "split"
+shot prefs-keyboard

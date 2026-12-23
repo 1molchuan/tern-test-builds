@@ -1,0 +1,4 @@
+# Pattern editor as it opens: the brown tabby selected, Head on the grid.
+target editor
+wait 200
+shot editor

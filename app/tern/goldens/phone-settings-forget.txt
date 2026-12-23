@@ -1,0 +1,26 @@
+# Forgetting a host on an iPhone (settings-14): Forget… on a host's page asks first in a small
+# sheet saying exactly what goes (the host and its pinned key leave this phone; its sessions keep
+# running there), Cancel in bold. Forgetting goes back to Hosts without the row and leaves an Undo
+# toast; Undo pins the key again and brings the host back. The pinned keys are a copy of a fixture.
+size 390 844 3
+phone
+home-indicator 34
+ready
+prefs known-hosts "goldens/fixtures/known_hosts"
+remote loopback can@devbox
+remote loopback can@gpu-box
+remote state gpu-box failed Timed out after 30 s: no reply on UDP 8376 from 100.88.3.14
+prefs hosts
+wait 500
+click ".tn-hr:nth-child(2)"
+wait 600
+click "[data-key=forget]"
+wait 600
+shot phone-settings-forget
+click ".tn-hc [data-key=confirm]"
+wait 700
+shot phone-settings-forget-undo
+click ".ps-undo button"
+remote wait
+wait 700
+shot phone-settings-forget-restored

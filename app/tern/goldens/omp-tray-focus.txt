@@ -1,0 +1,11 @@
+# Looking closer and the keyboard: the closer look at AppleMetal (its panel over the cards, the box starting at it, sharing the selected card's tint: model and stats, Open ⏎, Stop, close; its task; its last five operations, the failed check in red, the running call with its time); then omp asks for the keyboard (its focus bumped, the look closed) and → moves the selection to IntentReview, the row ringed for the keyboard.
+size 1280 800
+ready
+surface-play "goldens/fixtures/omp-tray.jsonl" until 3
+wait 700
+shot omp-tray-peek
+surface-play "goldens/fixtures/omp-tray.jsonl" from 3 until 4
+wait 400
+key Right
+wait 300
+shot omp-tray-focus

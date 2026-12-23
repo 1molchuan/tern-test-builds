@@ -1,0 +1,6 @@
+# Slash-command autocomplete: an overlay anchored to the editor's caret listing the filtered commands, then the @-file overlay.
+ready
+surface-play "goldens/fixtures/omp-autocomplete.jsonl" until s:1#6
+shot omp-autocomplete
+surface-play "goldens/fixtures/omp-autocomplete.jsonl" from s:1#6 until s:1#13
+shot omp-autocomplete-file

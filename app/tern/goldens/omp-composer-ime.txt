@@ -1,0 +1,14 @@
+# IME composition in omp's composer: the marked text drawn underlined at the caret (after the draft, the caret
+# after it), then a longer one, then cancelled (the draft alone again).
+ready
+surface-play "goldens/fixtures/omp-composer-attachments.jsonl" until 1
+wait 700
+preedit "가"
+wait 100
+shot omp-composer-ime
+preedit "にほん"
+wait 100
+shot omp-composer-ime-kana
+preedit ""
+wait 100
+shot omp-composer-ime-cancel

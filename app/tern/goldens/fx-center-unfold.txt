@@ -1,0 +1,39 @@
+# A history stack unfolding and folding, from the keyboard. "notes" holds
+# three cards (a stack with two edges) over "web"'s one. ⇧⌘I opens the
+# column with the first row selected; ↓ moves the selection's hairline to the
+# stack; Space unfolds it: 70 ms in the cards are leaving their edges front
+# to back while the header's room opens and "web" starts down; 200 ms in they
+# near their rows, the faces and the header's parts fading in; then at rest,
+# the hairline on the front card all along. ← folds it back: the cards return
+# under the front back to front, the header fading where it stood.
+ready
+size 1440 900
+rename "web"
+alert done 0 "npm run build" 12
+tab new
+ready
+rename "notes"
+alert bell "vim notes.md"
+alert done 0 "cargo build" 72
+alert finished "Wrote the release notes"
+tab new
+ready
+key Shift+Meta+i
+wait 700
+key Down
+wait 700
+freeze-anims
+key Space
+motion-at 70
+shot fx-center-unfold-70
+motion-at 200
+shot fx-center-unfold-200
+motion-at 900
+shot fx-center-unfold-rest
+key Left
+motion-at 70
+shot fx-center-fold-70
+motion-at 200
+shot fx-center-fold-200
+motion-at 900
+shot fx-center-fold-rest

@@ -1,0 +1,7 @@
+# Loading: listings held back, the root shows skeleton rows (after 120 ms, no flash).
+ready
+files hold
+files fixture small
+wait 400
+shot files-loading
+files release

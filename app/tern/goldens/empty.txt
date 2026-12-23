@@ -1,0 +1,4 @@
+# Every tab closed: the empty state.
+ready
+close
+shot empty

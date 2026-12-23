@@ -1,0 +1,17 @@
+# Closing a note with text hides it behind a "Note closed" toast whose
+# Undo (⌘Z) brings it back beside the focused block, with every keystroke
+# typed right before the close.
+ready
+key Alt+Meta+n
+file wait loaded
+wait 300
+type "# Groceries"
+key Enter
+type "Oat milk"
+key Meta+w
+wait 300
+shot note-close-undo-toast
+key Meta+z
+file wait loaded
+wait 300
+shot note-close-undo

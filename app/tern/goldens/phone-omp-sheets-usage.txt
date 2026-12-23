@@ -1,0 +1,28 @@
+# Usage on an iPhone (omp-sheets-10): a large sheet, "Usage" over the "updated 25s ago"
+# (moved out of the toolbar, so nothing overlaps Refresh), the 40pt Overview | Details segmented
+# control with a quiet Refresh, four figures as 2×2 tiles that wrap instead of cutting ("$71.29",
+# no spark), then Quotas: each provider's name, accounts and banked resets on one line with a
+# chevron (it opens Details), each window's label and "% left" over a full-width bar (filling
+# from empty on first show) and its reset time. Then Details, as a provider tap opens it. Then a
+# pull down from the content's top, Refresh's twin: "Release to refresh" once it would refresh.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-panel-usage.jsonl" until 2
+wait 900
+freeze-anims
+shot phone-omp-sheets-usage
+thaw
+surface-play "goldens/fixtures/omp-panel-usage.jsonl" from 2 until 3
+wait 900
+freeze-anims
+shot phone-omp-sheets-usage-details
+thaw
+touch down 1 195 520
+touch move 1 195 680 steps 4
+wait 200
+freeze-anims
+shot phone-omp-sheets-usage-pull
+thaw
+touch up 1 195 680

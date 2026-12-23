@@ -1,0 +1,22 @@
+# The Settings gear, last of the tab bar's tools before the bell: hovered, its tooltip names it
+# and its shortcut (prefs-gear); a click opens the settings window and keeps the gear pressed
+# while it shows (prefs-gear-open). Scrolled down the Appearance page, the page's name stays
+# pinned at the top, frosting the rows that pass under it, and four themes sit in a row
+# (prefs-gear-scrolled); a second click on the gear closes the window.
+size 1440 900
+ready
+hover .tb-prefs
+wait 700
+shot prefs-gear
+click .tb-prefs
+wait 400
+shot prefs-gear-open
+click ".pf-nav .nav-row[aria-label=Appearance]"
+wait 300
+hover ".pf-doc .pf-title"
+wheel 0 520
+wait 400
+shot prefs-gear-scrolled
+click .tb-prefs
+wait 300
+shot prefs-gear-closed

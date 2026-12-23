@@ -1,0 +1,8 @@
+# Git decorations: ● modified in --warn, + staged in --ok, ? untracked, ! conflicted, folders a dot in
+# their strongest descendant's tone; ignored target/ and build.log dimmed.
+ready
+files fixture git
+ready
+files expand src src/view notes target
+files wait
+shot files-git

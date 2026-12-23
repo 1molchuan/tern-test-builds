@@ -1,0 +1,20 @@
+# JSON Lines opens directly in the outline. A nested field filter keeps
+# the original record index and leaves its other fields available to inspect.
+ready
+size 1440 900
+file open data/events.jsonl tab
+shot file-data-outline-jsonl
+size 1280 800
+click .ed-dt-find-in
+type ".request.status=503"
+key Enter
+key Right
+shot file-data-outline-jsonl-filtered
+key Escape
+click .ed-dt-find-in
+type "select(.request.status >= 400) | .request.path"
+shot file-data-outline-jsonl-jq
+key Meta+a
+type "jq: select("
+shot file-data-outline-jsonl-jq-error
+key Escape

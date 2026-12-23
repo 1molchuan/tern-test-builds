@@ -1,0 +1,9 @@
+# Powerline separators between colored prompt segments: solid and thin
+# arrows, half circles and slants. They are painted on the cell grid, so a
+# separator meets the segment backgrounds on both sides exactly: no seam,
+# no fringe and no step where the face's glyph is shorter than the row.
+ready
+run "printf '\\e[30;44m ~/src \\e[34;42m\\ue0b0\\e[30;42m main \\e[32;49m\\ue0b0\\e[0m \\e[30;43m a \\ue0b1 b \\e[33;49m\\ue0b0\\e[0m\\n\\e[31m\\ue0b2\\e[30;41m err \\e[35;41m\\ue0b2\\e[30;45m 12:00 \\ue0b3 x \\e[0m\\n\\e[36m\\ue0b6\\e[30;46m round \\e[36;49m\\ue0b4\\e[0m \\e[32m\\ue0b5\\ue0b7\\e[0m\\n\\e[30;44m s \\e[34;42m\\ue0b8\\e[30;42m t \\e[32;45m\\ue0bc\\e[30;45m u \\e[35;49m\\ue0b8\\ue0ba\\ue0bc\\ue0be\\ue0b9\\ue0bb\\ue0bd\\ue0bf\\e[0m\\n\\e[44m \\e[34;41m\\ue0b0\\e[0;41m \\e[0m\\n\\e[44m \\e[34;41m\\ue0b0\\e[0;41m \\e[0m\\n'"
+shot powerline
+font 32
+shot powerline-large

@@ -1,0 +1,5 @@
+# Vim NORMAL: accent mode chip inside the bar, block caret.
+ready
+surface-play "goldens/fixtures/omp-composer-vim-normal.jsonl" until 1
+wait 700
+shot omp-composer-vim-normal

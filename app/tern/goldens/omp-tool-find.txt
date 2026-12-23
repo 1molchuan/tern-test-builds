@@ -1,0 +1,7 @@
+# Semantic find: inline, query head, '2 hits · 8 files'; per hit a score meter, path, '12 lines judged', snippet code.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-find.jsonl" until 4
+shot omp-tool-find

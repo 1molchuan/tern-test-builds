@@ -1,0 +1,14 @@
+# Ask in the composer's place (omp's `omp.editor.ask` on the composer's glass), under the turn that asks it:
+# the question as the title, three radio answers with descriptions (the highlighted one, Recommended, on the
+# palette's fill with the gradient edge and its radio still empty), Other… with its hint, and the footer
+# under a hairline: Hide apart, then Note, Skip and the primary Submit, labels only (keys in the tooltips).
+# Then hidden (⌥H): one glass line with the question, Skip and Show.
+ready
+surface-play "goldens/fixtures/omp-panel-ask.jsonl" until 1
+freeze-anims
+shot omp-panel-ask
+thaw
+surface-play "goldens/fixtures/omp-panel-ask.jsonl" until 2
+wait 400
+freeze-anims
+shot omp-panel-ask-hidden

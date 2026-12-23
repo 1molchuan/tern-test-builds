@@ -1,0 +1,28 @@
+# An extension's multi-line editor (the commit hook) on an iPhone, full height on the keyboard in the
+# composer's place: Cancel · Commit message · Submit (the white
+# pill) in the head, the staged files as a bar ('3 staged · replay.rs, session.rs, omp.rs', Files ▾),
+# the subject's 'Subject 41/72' counter, the message in a native editor at 17pt, and chips inserting
+# the files' names above the keyboard; no Open in editor. Then the files bar opened to the full paths.
+# Then the ask's custom answer in the same sheet: the eyebrow as the head's title over the question.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-panel-hook-editor.jsonl" until 1
+wait 300
+click [data-role='omp.overlay.hook-editor'] .sf-editor
+home-indicator 0
+size 390 470 3
+wait 500
+freeze-anims
+shot phone-omp-sheets-hook-editor
+thaw
+click .ph-staged-tg
+wait 400
+freeze-anims
+shot phone-omp-sheets-hook-editor-files
+thaw
+surface-play "goldens/fixtures/omp-panel-hook-editor.jsonl" from 1 until 2
+wait 500
+freeze-anims
+shot phone-omp-sheets-hook-editor-answer

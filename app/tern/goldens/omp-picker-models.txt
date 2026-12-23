@@ -1,0 +1,4 @@
+# The /model hub as a native picker sheet: All models, the Recent group then one group per provider, demo/demo current, the preview pane beside the list.
+ready
+surface-play "goldens/fixtures/omp-picker-models.jsonl" until s:1#10
+shot omp-picker-models

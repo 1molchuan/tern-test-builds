@@ -1,0 +1,7 @@
+# A script without an extension reads as the language its `#!` line names: `deploy` opens with Bash
+# highlighting, and its status names Bash.
+ready
+file open goldens/fixtures/editor/deploy split
+shot file-shebang
+appearance dark
+shot file-shebang-dark

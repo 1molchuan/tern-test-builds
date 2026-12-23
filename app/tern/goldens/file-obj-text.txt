@@ -1,0 +1,5 @@
+# A text model offers its source: Text mode shows the OBJ in the code view.
+ready
+file open models/house.obj split
+file mode text
+shot file-obj-text

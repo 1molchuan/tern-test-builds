@@ -1,0 +1,8 @@
+# A commit row's context menu (right click or a touch long-press), on HEAD: Review, Explain with
+# AI; branch and tag here; Edit message…, Revert, Reset main here ›; Copy ›, Save as patch….
+ready
+git open fixture
+zoom
+git select 0
+git menu commit
+shot git-menu-commit

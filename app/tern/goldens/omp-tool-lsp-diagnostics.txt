@@ -1,0 +1,7 @@
+# LSP diagnostics: card (has diagnostics), count chips in tones, rows of icon · file:line:col · source chip · wrapped message.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-lsp-diagnostics.jsonl" until 4
+shot omp-tool-lsp-diagnostics

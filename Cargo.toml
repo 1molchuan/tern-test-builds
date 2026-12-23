@@ -1,0 +1,1383 @@
+[workspace]
+members = ["lib/*", "app/*", "sdk/rust"]
+# Patched third-party sources (see `[patch.crates-io]`) are not members.
+exclude = ["vendor/*"]
+resolver = "3"
+
+# Members inherit every key here (`version.workspace = true`, …) and opt into
+# the lint policy below with `[lints] workspace = true`.
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+authors = ["Stencil Labs, Inc."]
+license = "MIT"
+
+# All dependency versions and feature unions live here; member crates use
+# `dep.workspace = true` and never select dependency features locally. The
+# one exception: tern-plugins' `luau-jit` feature adds mlua's (see `mlua`
+# below).
+#
+# Cargo resolves the features of build scripts' and proc-macros' dependencies
+# apart from runtime ones, and compiles a crate twice when the two sets differ
+# (`feature-unification = "workspace"` does not merge them). Entries marked
+# "One build" exist to close such gaps: a member lists them, unused, on the
+# side that lacks features the other side enables. Drop one once its crate
+# leaves that other side, or it compiles a copy nothing else needs.
+[workspace.dependencies]
+# Workspace crates.
+stencil-acp = { path = "lib/acp" }
+stencil-archive = { path = "lib/archive" }
+stencil-ast = { path = "lib/ast" }
+stencil-av = { path = "lib/av" }
+stencil-board = { path = "lib/board" }
+stencil-cache = { path = "lib/cache" }
+stencil-hash = { path = "lib/hash" }
+stencil-canvas = { path = "lib/canvas" }
+stencil-cfg = { path = "lib/cfg" }
+stencil-checkout = { path = "lib/checkout" }
+stencil-code = { path = "lib/code" }
+stencil-color = { path = "lib/color" }
+stencil-css = { path = "lib/css" }
+stencil-data = { path = "lib/data" }
+stencil-db = { path = "lib/db" }
+stencil-deps = { path = "lib/deps" }
+stencil-devtools = { path = "lib/devtools" }
+stencil-diagram = { path = "lib/diagram" }
+stencil-diagram-view = { path = "lib/diagram-view" }
+stencil-diff = { path = "lib/diff" }
+stencil-disasm = { path = "lib/disasm" }
+stencil-e2b = { path = "lib/e2b" }
+stencil-editor = { path = "lib/editor" }
+stencil-effects = { path = "lib/effects" }
+stencil-encoding = { path = "lib/encoding" }
+stencil-files = { path = "lib/files" }
+stencil-filetype = { path = "lib/filetype" }
+stencil-film = { path = "lib/film" }
+stencil-fonts-symbols = { path = "lib/fonts-symbols" }
+stencil-gfx = { path = "lib/gfx" }
+stencil-git = { path = "lib/git" }
+stencil-harness = { path = "lib/harness" }
+stencil-highlight = { path = "lib/highlight" }
+stencil-hpatch = { path = "lib/hpatch" }
+stencil-i18n = { path = "lib/i18n" }
+stencil-i18n-macros = { path = "lib/i18n-macros" }
+stencil-icons = { path = "lib/icons" }
+stencil-input = { path = "lib/input" }
+stencil-icons-build = { path = "lib/icons-build" }
+stencil-image = { path = "lib/image" }
+stencil-kit = { path = "lib/kit" }
+stencil-layout = { path = "lib/layout" }
+stencil-login = { path = "lib/login" }
+stencil-lsp = { path = "lib/lsp" }
+stencil-macros = { path = "lib/macros" }
+stencil-markdown = { path = "lib/markdown" }
+stencil-markdown-view = { path = "lib/markdown-view" }
+stencil-math = { path = "lib/math" }
+stencil-media = { path = "lib/media" }
+stencil-mesh = { path = "lib/mesh" }
+stencil-model = { path = "lib/model" }
+stencil-net = { path = "lib/net" }
+stencil-notebook = { path = "lib/notebook" }
+stencil-os = { path = "lib/os" }
+stencil-path = { path = "lib/path" }
+stencil-pdf = { path = "lib/pdf" }
+stencil-pdf-gfx = { path = "lib/pdf-gfx" }
+stencil-platform = { path = "lib/platform" }
+stencil-procs = { path = "lib/procs" }
+stencil-screen = { path = "lib/screen" }
+stencil-secrets = { path = "lib/secrets" }
+stencil-settings = { path = "lib/settings" }
+stencil-spelling = { path = "lib/spelling" }
+stencil-sshkey = { path = "lib/sshkey" }
+tern-surface = { path = "app/tern-surface" }
+stencil-svg = { path = "lib/svg" }
+stencil-svg-gfx = { path = "lib/svg-gfx" }
+stencil-xml = { path = "lib/xml" }
+stencil-term = { path = "lib/term" }
+stencil-termview = { path = "lib/termview" }
+tern-icons = { path = "app/tern-icons" }
+stencil-tex = { path = "lib/tex" }
+stencil-text = { path = "lib/text" }
+stencil-textbuf = { path = "lib/textbuf" }
+stencil-theme-geist = { path = "lib/theme-geist" }
+stencil-thread = { path = "lib/thread" }
+stencil-tikz = { path = "lib/tikz" }
+stencil-time = { path = "lib/time" }
+stencil-trace = { path = "lib/trace" }
+stencil-ui = { path = "lib/ui" }
+stencil-ui-loaders = { path = "lib/ui-loaders" }
+stencil-vcs = { path = "lib/vcs" }
+stencil-vim = { path = "lib/vim" }
+stencil-webview = { path = "lib/webview" }
+stencil-window = { path = "lib/window" }
+# Without Tern's default features: under workspace feature unification
+# (.cargo/config.toml) a dependent asking for them (tern-tray) turned them
+# on in every build, CI's `--no-default-features` ones too, shipping the
+# dev-only `cloud` and `workplane` (app/tern/Cargo.toml). The devtools
+# stay, which every build CI ships has.
+tern = { path = "app/tern", default-features = false, features = ["devtools"] }
+tern-acpchat = { path = "app/tern-acpchat" }
+tern-ask = { path = "app/tern-ask" }
+tern-carly = { path = "app/tern-carly" }
+tern-clawdi = { path = "app/tern-clawdi" }
+tern-docs = { path = "app/tern-docs" }
+tern-lens = { path = "app/tern-lens" }
+tern-plugins = { path = "app/tern-plugins" }
+tern-prompt = { path = "app/tern-prompt" }
+tern-sdk = { path = "sdk/rust" }
+# omp's voice engine (microphone, speaker, the WebRTC live peer), from
+# oh-my-pi's crates/voice: a Tern viewing a pane on another machine hosts its
+# omp's `/live` audio (app/tern/src/live_audio.rs).
+omp-voice = { git = "https://github.com/can1357/oh-my-pi" }
+# omp-voice's libopus; Tern builds it without SIMD (app/tern/Cargo.toml).
+opusic-sys = "0.7.9"
+
+# stencil-ui's incremental accessibility updates feed a native AppKit bridge
+# and the Windows UI Automation adapter. UI tests use the reference consumer.
+accesskit = "0.25.2"
+accesskit_consumer = "0.39.2"
+accesskit_windows = "0.35.2"
+# stencil-acp: the Agent Client Protocol's message types (serde only, no
+# JSON schema); `unstable_session_fork` for `session/fork`,
+# `unstable_plan_operations` for `plan_update` / `plan_removed` and the `plan`
+# capability, `unstable_subagents` for `subagent_update`, `session_message(_chunk)`
+# and the `subagents` capability (the `notice` and `compaction_update` updates
+# are stable since 1.13).
+agent-client-protocol-schema = { version = "=1.13.0", default-features = false, features = ["unstable_session_fork", "unstable_plan_operations", "unstable_subagents"] }
+# stencil-platform (Android): the NativeActivity glue (lifecycle, input,
+# the native window, and the NDK bindings it re-exports).
+android-activity = { version = "0.6.1", features = ["native-activity"] }
+# stencil-db: the Arrow arrays Parquet decodes into and the kernels that sort
+# and gather them (the `parquet` reader's version).
+arrow-array = "60.1.0"
+arrow-buffer = "60.1.0"
+arrow-ipc = "60.1.0"
+arrow-ord = "60.1.0"
+arrow-schema = "60.1.0"
+arrow-select = "60.1.0"
+# stencil-archive: AES block cipher for WinZip AES and RAR5 encrypted entries (already in Cargo.lock).
+aes = { version = "0.9.3", default-features = false }
+# stencil-platform (macOS, Linux): `safeStorage` encryption with a key the
+# keychain (Secret Service on Linux) holds; stencil-net: `punch::seal`'s
+# sealed offers.
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
+# stencil-gfx (Linux, Android, Windows): the Vulkan backend (`gpu::vulkan`),
+# with the loader opened at run time (`loaded`) so a system without a Vulkan
+# driver still starts and draws with another API.
+ash = "0.38.0"
+# stencil-encoding (its SIMD engines; every other member goes through it) and
+# tern-sdk, which stays standalone.
+base64 = "0.23.1"
+# stencil-encoding: uninitialized append destination for streaming kitty image payloads.
+base64-simd = "0.8.0"
+# stencil-model: MikkTSpace tangents of normal-mapped models that lack them
+# (byte-identical to the reference implementation glTF names).
+bevy_mikktspace = "1.0.0"
+# stencil-platform (macOS): completion handlers of sheets, notifications.
+block2 = "0.6.2"
+# stencil-editor: WOFF2 font decompression (already in Cargo.lock).
+brotli = { version = "9.1.1", default-features = false, features = ["std"] }
+# stencil-archive: pure-Rust bzip2 decompression.
+bzip2-rs = "0.1.2"
+bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
+# tern: the daemon protocol's payloads (output, screens, scrollback)
+# as reference-counted slices of the frame they arrived in (already in the
+# tree through tokio and quinn).
+bytes = "1.12.1"
+# stencil-archive: pure-Rust Microsoft Cabinet (CAB) archive reader.
+cab = "0.6.0"
+console_error_panic_hook = "0.1.7"
+# One build: runtime enables the defaults of flate2's checksums; syntect's
+# (stencil-kit build script) leaves them off.
+crc32fast = "1.5.3"
+criterion = { version = "0.8.2", default-features = false, features = ["async_tokio", "cargo_bench_support"] }
+cssparser = "0.38.0"
+# stencil-archive: AES-CTR stream mode for WinZip AES decryption (already in Cargo.lock).
+ctr = { version = "0.10.1", default-features = false }
+# stencil-net: `punch::seal`'s Ed25519→X25519 offer sealing (already in the
+# tree at this version through ed25519-dalek).
+curve25519-dalek = { version = "5.0.0", default-features = false }
+dispatch2 = "0.3.1"
+# stencil-mesh: glTF `KHR_draco_mesh_compression` geometry (pure-Rust decoder).
+draco-core = { version = "2.3.2", default-features = false, features = ["decoder", "point_cloud_decode", "edgebreaker_valence_decode", "legacy_bitstream_decode"] }
+# tern: canonical paths without Windows' verbatim `\\?\` prefix,
+# which shells, prompts and titles show as is (already in the tree).
+dunce = "1.0.5"
+# Channels between threads and tasks (clippy.toml bans `std::sync::mpsc` and
+# `crossbeam_channel`): one type for blocking and `async` ends. No
+# `eventual-fairness`: `Selector` stays biased to its first ready arm.
+flume = { version = "0.12.0", default-features = false, features = ["select", "async"] }
+# Tern remoting: `ssh-ed25519` keys (the device key; key files sign, hosts
+# verify); stencil-net: node ids' key check and the relay's proofs.
+ed25519-dalek = "3.0.0"
+# stencil-net: the Ed448 half of hybrid node keys (handshake signatures, the
+# certificate's own signature).
+ed448-goldilocks = { version = "=0.14.0-pre.15", default-features = false, features = ["signing"] }
+# stencil-db: the value lists SQLite hands a virtual table for `IN` (rusqlite's
+# version).
+fallible-iterator = "0.3.0"
+# One build: runtime (mlua) takes the defaults, prost-build's itertools
+# `use_std`; both sides get both.
+either = { version = "1.19.0", features = ["use_std"] }
+# tern's build script: the Windows executable's icon resource
+# (`rc.exe`, or `llvm-rc` when cross-compiling).
+embed-resource = "3.0.12"
+# stencil-textbuf: file encodings (BOM, UTF-16, the Windows-1252 fallback and
+# every WHATWG label a reopen can pick; already in the tree).
+encoding_rs = "0.8.42"
+# One build: runtime enables the defaults; rustix under prost-build's tempfile
+# leaves them off.
+errno = "0.3.14"
+# stencil-encoding (its SIMD hex; every other member goes through it). The
+# version and features gix-hash builds it with, so it stays one build (1.0 is
+# out).
+faster-hex = { version = "0.10.1", default-features = false, features = ["std"] }
+# tern: crash reports sent gzipped (`crash`); the version and default
+# features png and parquet already build it with.
+flate2 = "1.1.10"
+# stencil-text and stencil-svg: installed font discovery and a family index
+# over memory-mapped font file headers.
+fontdb = { version = "0.24.0", default-features = false, features = ["fs", "memmap"] }
+# stencil-text (portable backend, Linux/BSD): the font directories fontconfig's
+# `fonts.conf` configures, shared with fontdb.
+fontconfig-parser = { version = "0.5.8", default-features = false }
+# One build: hashbrown's default hasher; runtime enables it, prost-build's
+# indexmap (petgraph) leaves it off (see `hashbrown`).
+foldhash = "0.2.0"
+# stencil-platform, stencil-screen (Linux): the `Stream` trait, to take the
+# next message of a zbus `MessageStream` (already in the tree through zbus).
+futures-core = "0.3.34"
+# stencil-net's relay link: the `Sink` side of its WebSocket (already in the
+# tree through tokio-websockets).
+futures-sink = "0.3.34"
+# stencil-image: first-frame GIF decoding.
+gif = "0.14.2"
+# stencil-vcs: in-process git reads, diffs and patch application. No
+# transport/credential features: stencil-git runs every network op through the
+# git CLI.
+gix = { version = "0.90", default-features = false, features = [
+	"attributes",
+	"blob-diff",
+	"index",
+	"max-performance",
+	"merge",
+	"revision",
+	"sha1",
+	"sha256",
+	"status",
+	"tracing",
+] }
+# Tern remoting: nonces and host-key material from the OS; stencil-platform
+# (Linux): the `safeStorage` key and nonces.
+# `std` and `sys_rng`, one build: runtime (rand) enables them; tempfile under
+# prost-build leaves them off.
+getrandom = { version = "0.4.3", features = ["std", "sys_rng"] }
+# stencil-math's tests check every operation against glam, the library it
+# replaced.
+glam = { version = "0.34.1", features = ["serde"] }
+# stencil-gfx's OpenGL backend (Linux, Android): GL's entry points, loaded
+# through EGL.
+glow = "0.17.0"
+# stencil-text and stencil-svg: match skrifa's read-fonts version so it
+# compiles once.
+harfrust = "0.12.0"
+# One build: runtime enables the defaults; prost-build's indexmap (petgraph)
+# and proc-macro-crate's (toml_edit) leave them off.
+hashbrown = "0.17.1"
+# stencil-image: pure-Rust JPEG 2000 decoder (still images and PDF JPXDecode).
+hayro-jpeg2000 = { version = "0.6.0", default-features = false, features = ["std"] }
+# stencil-archive: HMAC for PBKDF2-HMAC-SHA1/SHA256 password derivation (already in Cargo.lock).
+hmac = { version = "0.13.0", default-features = false }
+# stencil-net's relay: the WebSocket upgrade's request and headers (already in
+# the tree through tokio-websockets).
+http = { version = "1.5.0", default-features = false, features = ["std"] }
+# Loopback fixture requests for trusted film production scripts.
+httparse = "1.10.1"
+# stencil-image: WebP decoding.
+image-webp = "0.2.4"
+# One build: runtime enables `serde`; prost-build (petgraph) and
+# proc-macro-crate (toml_edit) leave it off.
+indexmap = { version = "2.14.2", features = ["serde"] }
+# `js`: `Timestamp::now` and the system time zone through the JS runtime on
+# wasm32-unknown-unknown (inert on other targets).
+jiff = { version = "0.2.38", features = ["js"] }
+# stencil-platform (Android): the camera permission through the activity and
+# the certificate verifier's context (android-activity's and
+# rustls-platform-verifier's version).
+jni = "0.22.4"
+js-sys = "0.3"
+# stencil-image: pure-Rust JPEG XL still and animation decoder.
+jxl-oxide = { version = "0.12.6", default-features = false }
+# stencil-gfx's OpenGL backend (Linux, Android): EGL, libEGL opened at run
+# time so machines without it still start (`dynamic`). Patched under
+# vendor/khronos-egl ([patch.crates-io]).
+khronos-egl = { version = "6.0.0", features = ["dynamic"] }
+# stencil-term: POSIX shared memory for kitty graphics (`t=s`).
+# `extra_traits`, one build: runtime enables it; cc, jobserver and rustix
+# (build scripts) leave it off.
+libc = { version = "0.2.189", features = ["extra_traits"] }
+# stencil-canvas: Apple Freeform pasteboard flavors decoded for paste.
+libfreeform = "2.1.0"
+# stencil-screen (Linux): libpipewire for Wayland screen capture, loaded at
+# run time so hosts without PipeWire still start. 0.8, the version ash and
+# khronos-egl build on, so it compiles once (0.9 is out).
+libloading = "0.8.9"
+# tern (Apple): `mi_option_set` to retag mimalloc's OS memory; same version
+# `mimalloc` builds on, so the C library compiles once.
+libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
+# stencil-trace: what dependencies log through the `log` facade (naga, ureq,
+# rustls) arrives as tracing events; its max level gates their callsites.
+# `std`, one build: runtime enables it; prost-build leaves it off.
+log = { version = "0.4.34", features = ["std"] }
+# stencil-term: scrollback pages compressed as fast as the screen fills
+# them (unsafe codecs; decoding stays bounds-checked).
+lz4_flex = { version = "0.14.0", default-features = false, features = ["std", "checked-decode"] }
+# stencil-archive: pure-Rust XZ and LZMA decompression.
+lzma-rust2 = { version = "0.26.0", default-features = false, features = ["std", "xz"] }
+# stencil-textbuf: SIMD line-break counting and literal search over rope leaves
+# (already in the tree).
+memchr = "2.8.3"
+# stencil-diagram: merman gates each diagram type behind a feature (since
+# 0.8.0); the page renders any of them, as before the gating.
+merman = { version = "0.9.2", default-features = false, features = ["svg", "all-diagrams"] }
+# The global allocator of the app binaries (tern) on every
+# native target; Rust allocations only, system code keeps the system malloc.
+# Not on wasm32 (its C doesn't build there).
+mimalloc = "0.1.52"
+# stencil-net: the ML-DSA-44 half of hybrid node keys.
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc"] }
+# tern-plugins: the Luau VM Tern plugins run in. Its `luau-jit` feature
+# adds the native code generator in release builds of desktop Tern (iOS
+# forbids JIT; no VM on wasm32); dev builds interpret.
+mlua = { version = "0.12", default-features = false, features = ["luau", "serde"] }
+# stencil-term: zlib payloads of the kitty graphics and file transfer
+# protocols; stencil-image: Deflate-compressed TIFF strips.
+miniz_oxide = "0.9.1"
+# stencil-gfx: its WGSL shaders, translated for each system's graphics API
+# (the crate adds that API's writer per target).
+naga = { version = "30.0.1", default-features = false, features = ["wgsl-in"] }
+# stencil-platform (Android): the camera's frames through an `AImageReader`
+# (`media`), and the camera2 NDK bindings (android-activity's versions).
+ndk = { version = "0.9.0", default-features = false, features = ["media", "api-level-28"] }
+ndk-sys = "0.6.0"
+objc2 = "0.6.5"
+objc2-app-kit = "0.3.2"
+# stencil-platform (iOS): the back camera's frames (`AVCaptureSession` into an
+# `AVCaptureVideoDataOutput`) and the camera permission.
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"block2",
+	"dispatch2",
+	"objc2-core-media",
+	"AVCaptureDevice",
+	"AVCaptureInput",
+	"AVCaptureOutputBase",
+	"AVCaptureSession",
+	"AVCaptureSessionPreset",
+	"AVCaptureVideoDataOutput",
+	"AVMediaFormat",
+] }
+# stencil-platform (macOS): the sample buffers ScreenCaptureKit records the
+# computer's sound into (`audio`).
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["CoreAudioBaseTypes"] }
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+# stencil-screen (macOS), stencil-platform (iOS): the sample buffers
+# ScreenCaptureKit and the camera deliver frames in.
+objc2-core-media = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"CMSampleBuffer",
+	"CMTime",
+	"objc2",
+	"objc2-core-video",
+] }
+objc2-core-text = "0.3.2"
+# stencil-screen (macOS), stencil-platform (iOS): the pixel buffers of
+# captured frames.
+objc2-core-video = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"CVBase",
+	"CVBuffer",
+	"CVImageBuffer",
+	"CVPixelBuffer",
+	"CVReturn",
+] }
+objc2-foundation = "0.3.2"
+# stencil-image (Apple): reduced JPEG decodes on the hardware decoder.
+objc2-image-io = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"CGImageSource",
+	"objc2-core-graphics",
+] }
+# stencil-procs (macOS): per-process GPU time and device utilization from the
+# IOAccelerator registry entries.
+objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "libc"] }
+# stencil-platform (macOS): the GPU buffers WPE WebKit draws pages into
+# (already in the tree).
+objc2-io-surface = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"IOSurfaceRef",
+	"IOSurfaceTypes",
+	"libc",
+	"objc2",
+	"objc2-core-foundation",
+] }
+# stencil-gfx (macOS, iOS): its Metal backend (`gpu::metal`): devices,
+# resources, command buffers and their completion handlers, shader libraries,
+# render pipelines, the binary archive that keeps them between launches, and
+# pass timestamps.
+objc2-metal = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"block2",
+	"MTLAllocation",
+	"MTLArgument",
+	"MTLBinaryArchive",
+	"MTLBlitCommandEncoder",
+	"MTLBuffer",
+	"MTLCommandBuffer",
+	"MTLCommandEncoder",
+	"MTLCommandQueue",
+	"MTLCounters",
+	"MTLDepthStencil",
+	"MTLDevice",
+	"MTLDrawable",
+	"MTLLibrary",
+	"MTLPipeline",
+	"MTLPixelFormat",
+	"MTLRenderCommandEncoder",
+	"MTLRenderPass",
+	"MTLRenderPipeline",
+	"MTLResource",
+	"MTLSampler",
+	"MTLTexture",
+	"MTLTypes",
+	"MTLVertexDescriptor",
+] }
+objc2-quartz-core = "0.3.2"
+# stencil-screen (macOS): display capture (ScreenCaptureKit).
+objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"SCError",
+	"SCShareableContent",
+	"SCStream",
+	"block2",
+	"dispatch2",
+	"objc2-core-foundation",
+	"objc2-core-graphics",
+	"objc2-core-media",
+] }
+# stencil-platform (macOS): keychain items, random bytes and the executable's
+# own code signature.
+objc2-security = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"CSCommon",
+	"SecCode",
+	"SecBase",
+	"SecItem",
+	"SecRandom",
+] }
+# stencil-platform (macOS): registering the app's bundled launch agents
+# (`SMAppService`).
+objc2-service-management = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"SMAppService",
+	"objc2",
+	"objc2-foundation",
+] }
+# stencil-platform (macOS): the Bonjour local host name, standing in for a
+# kernel host name that is not a valid DNS name, and the network settings'
+# HTTPS proxy.
+objc2-system-configuration = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"SCDynamicStore",
+	"SCDynamicStoreCopySpecific",
+] }
+objc2-uniform-type-identifiers = "0.3.2"
+objc2-user-notifications = "0.3.2"
+# stencil-platform (macOS): web views (`WKWebView`).
+objc2-web-kit = "0.3.2"
+# stencil-db: the `REGEXP` function and the SQLite block's find/replace and
+# conditional formats, in a PCRE dialect (lookaround, backreferences)
+# through Oniguruma's Perl syntax; already in the tree through
+# syntect's `regex-onig`.
+onig = { version = "6.5.3", default-features = false }
+# stencil-screen: pure-Rust Opus for a shared screen's sound (hosts encode,
+# viewers decode on every target, the browser's included).
+opus-rs = "0.1.42"
+# Tern remoting: `ecdsa-sha2-nistp256/384/521` SSH keys (and security keys'
+# `sk-ecdsa-sha2-nistp256`): key files sign, hosts verify.
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
+p384 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
+p521 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
+# 0.12, the version gix, mlua, rav1d and tracing-subscriber build on, so it
+# compiles once (0.13 is out).
+parking_lot = "0.12.5"
+# stencil-db: Parquet files read into Arrow arrays (footer, page index,
+# statistics), with the codecs writers use: Snappy, Zstandard, gzip, LZ4 and
+# Brotli; no `async` reader, no object store.
+parquet = { version = "60.1.0", default-features = false, features = [
+	"arrow",
+	"brotli",
+	"flate2-zlib-rs",
+	"lz4",
+	"simdutf8",
+	"snap",
+	"zstd",
+] }
+# One build: runtime (cssparser 0.36 and selectors, merman-core's lol_html)
+# enables `macros`; htmlize's build script (merman-core) leaves it off. Stays
+# 0.13 while lol_html and htmlize do: cssparser 0.38's phf 0.14 builds only
+# for runtime.
+phf = { version = "0.13.1", features = ["macros"] }
+# One build: runtime enables `std` (only); phf_macros 0.14 (cssparser's,
+# stencil-css) leaves it off.
+phf_shared = { version = "0.14.0", default-features = false, features = ["std"] }
+# One build: phf_macros 0.13 (cssparser 0.36, merman-core's lol_html) takes
+# the defaults; runtime phf leaves them off.
+phf_shared_0_13 = { package = "phf_shared", version = "0.13.1" }
+# stencil-editor: binary/XML Apple plist decoding (already in Cargo.lock).
+plist = "1.10.3"
+png = "0.18.1"
+# stencil-gfx: waits on the adapter and device requests the browser alone
+# answers later; stencil-platform, stencil-screen (Linux): blocking threads
+# wait on their zbus calls.
+pollster = "1.0.1"
+# stencil-net: node ID serialization tests.
+postcard = { version = "1.1.3", default-features = false, features = ["alloc", "use-std", "experimental-derive"] }
+proc-macro2 = "1.0.107"
+# tern: the daemon protocol (`app/tern/proto/*.proto`) as
+# protobuf messages; `prost-build` generates them in the build script from
+# the descriptors `protox` compiles, so no `protoc` is needed.
+prost = "0.14.4"
+prost-build = "0.14.4"
+protox = "0.10.0"
+# tern: "Connect from mobile" draws its pairing link as a QR code
+# (pure Rust, no dependencies).
+qrcodegen = "1.8.0"
+quote = "1.0.47"
+# stencil-sqlite: Tern's database block (`.sqbpro` project files, XML cell
+# validation and formatting).
+quick-xml = "0.42.0"
+# Tern remoting: QUIC transport (TLS 1.3 on ring, tokio runtime), no platform
+# verifier: hosts are pinned trust-on-first-use. noq is n0's quinn fork.
+noq = { version = "1.4.0", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+# stencil-image: AV1 still decoding for AVIF. rav1d (dav1d's Rust port) as of
+# upstream main, which adds the Rust API (panics unwind to the caller instead of
+# aborting at the C API) and wasm32 builds; 1.1.0 on crates.io has neither. No
+# assembly.
+rav1d = { package = "sqzer-rav1d", version = "0.1.0", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+# stencil-thread: the shared per-QoS pools short jobs run on (`stencil_thread::pool`).
+rayon = "1.12.0"
+# Tern remoting: self-signed host certificates from the pinned host key.
+rcgen = { version = "0.14.10", default-features = false, features = ["ring"] }
+# tern (iOS, Android): the in-app scanner reads "Connect from mobile"
+# codes off the camera's frames (pure Rust; no `image` integration).
+rqrr = { version = "0.11.0", default-features = false }
+# Tern remoting: `rsa-sha2-512` SSH signatures (key files sign, hosts verify).
+# `getrandom`: the private-key operation's blinding takes the OS's randomness.
+rsa = { version = "0.9.10", default-features = false, features = ["getrandom", "std", "sha2"] }
+regex = "1.13.1"
+# One build: logos-codegen (prost-reflect's lexer, under protox) takes the
+# defaults; runtime regex enables the same engines one by one.
+regex-automata = "0.4.18"
+# stencil-platform: Rust symbol names in process profiles (legacy and v0
+# mangling).
+rustc-demangle = "0.1.28"
+# stencil-image and stencil-hpatch: pure-Rust Zstandard codecs.
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
+# stencil-db: the engine behind Tern's database block, SQLite compiled in
+# (`bundled`, no system library); `vtab` and `modern_sqlite` (SQLite 3.38's
+# index-info calls) for its Parquet tables. No default features: those pull
+# in the wasm32 FFI shim, and the block runs only where files are local.
+rusqlite = { version = "0.41.1", default-features = false, features = [
+	"backup",
+	"bundled",
+	"cache",
+	"collation",
+	"column_decltype",
+	"functions",
+	"hooks",
+	"load_extension",
+	"modern_sqlite",
+	"trace",
+	"vtab",
+] }
+# Film score convolution and spectrum analysis.
+rustfft = "6.4.1"
+# Tern remoting: TLS 1.3 for QUIC on ring.
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
+# stencil-platform (Android): hands the platform certificate verifier the
+# activity before the relay link or any other HTTPS client uses Android's
+# JVM-backed trust manager (ureq's version); stencil-net: the relay's
+# certificate checked against the OS trust store.
+rustls-platform-verifier = "0.7.1"
+# `alloc` and `rc` (and serde_json's features), one build: runtime enables
+# them; syntect's dump (stencil-kit build script) and htmlize's entity table
+# (merman's build script) leave them off.
+serde = { version = "1.0.229", features = ["alloc", "derive", "rc"] }
+serde_json = { version = "1.0.154", features = ["float_roundtrip", "preserve_order", "raw_value"] }
+# stencil-archive: pure-Rust 7z archive reader (with AES-256 password support).
+sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes256", "ppmd", "deflate", "lz4", "brotli"] }
+# `tern web serve`: the WebSocket handshake's accept key.
+sha1 = "0.11.0"
+sha2 = "0.11.1"
+# stencil-net: SHAKE256, which derives a hybrid node key's parts from its
+# master seed (ml-dsa's version).
+shake = { version = "0.1.0", default-features = false }
+# stencil-db: Snappy codec for Avro object container files (already in Cargo.lock).
+snap = "1.1.2"
+# stencil-av: pure-Rust audio/media container demuxing and audio decoding
+# (MP3, AAC, FLAC, Vorbis, ALAC, PCM, ADPCM, WAV, AIFF, Ogg, MP4, MKV/WebM).
+symphonia = { version = "0.6.1", default-features = false, features = ["opt-simd", "all-meta", "all-codecs", "all-formats", "exp-video-codecs"] }
+# stencil-av: pure-Rust Opus audio decoder plugin for Symphonia.
+symphonia-opus = "0.1.3"
+# stencil-highlight selects Oniguruma on native (faster and much smaller
+# compiled regexes) and fancy-regex on wasm. Native and the grammar compiler
+# share features so they use the same syntect build.
+syntect = { version = "5.3", default-features = false, features = ["parsing"] }
+# Match harfrust's read-fonts version so read-fonts compiles once.
+skrifa = "0.44.0"
+# stencil-procs: processes, CPU and memory totals and per-process disk I/O; no
+# components, disks, networks or user lists.
+sysinfo = { version = "0.40.0", default-features = false, features = ["system", "disk", "network"] }
+# One build: runtime enables the defaults; miniz_oxide (syntect's flate2 in
+# stencil-kit's build script) leaves them off.
+simd-adler32 = "0.3.10"
+servo_arc = "0.4.3"
+slotmap = "1.1.1"
+smallvec = { version = "1.16", features = ["union", "const_generics"] }
+# stencil-net: UDP socket buffer sizing and enum names.
+socket2 = "0.6.5"
+strum = { version = "0.28.0", features = ["derive"] }
+syn = { version = "3", features = ["full"] }
+# tern: ABKit's builds (`managed::unpack`), read entry by entry (Tern
+# writes every file itself). No xattr: nothing reads extended attributes.
+tar = { version = "0.4.46", default-features = false }
+# Test-only scratch directories (stencil-vcs tests). Defaults, one build:
+# runtime enables them; prost-build leaves them off.
+tempfile = "3"
+thiserror = "2.0.21"
+tiny-skia = "0.12.0"
+tiny-skia-path = "0.12.0"
+# stencil-highlight: bat's curated grammar set, with dumps validated for each
+# of syntect's regex backends.
+two-face = { version = "0.5.2", default-features = false }
+# stencil-ast: tree-sitter structural parsing and the 17 core linked grammars;
+# less common languages load on demand as WebAssembly modules from
+# stencil-hq/wasm-grammars (desktop only).
+tree-sitter = "0.26"
+tree-sitter-bash = "0.25"
+tree-sitter-c = "0.24"
+tree-sitter-cpp = "0.23"
+tree-sitter-css = "0.25"
+tree-sitter-diff = "0.1"
+tree-sitter-go = "0.25"
+tree-sitter-html = "0.23"
+tree-sitter-java = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-json = "0.24"
+tree-sitter-md = "0.5"
+tree-sitter-python = "0.25"
+tree-sitter-regex = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-toml-ng = "0.7"
+tree-sitter-typescript = "0.23"
+tree-sitter-yaml = "0.7"
+# Diagnostics: every crate logs and marks profiling spans through this facade
+# (conventions in `stencil-trace`'s crate docs); no compile-time level caps,
+# so a release build can still record a profile. A disabled callsite costs one
+# relaxed load.
+tracing = { version = "0.1.44", default-features = false, features = ["std", "attributes"] }
+# stencil-trace: `log` records as tracing events.
+tracing-log = { version = "0.2.0", default-features = false, features = ["log-tracer", "std"] }
+# stencil-trace: the subscriber: line formatting, per-layer target filters,
+# `log` records shown under their own target (`tracing-log`).
+tracing-subscriber = { version = "0.3.23", default-features = false, features = [
+	"ansi",
+	"fmt",
+	"parking_lot",
+	"registry",
+	"smallvec",
+	"std",
+	"tracing-log",
+] }
+# Async I/O: `stencil_io::io`'s runtimes (sockets, child processes'
+# pipes and exits: `process`) and Tern remoting's QUIC service and client
+# tasks (`signal`: the service closes its connections on SIGTERM).
+tokio = { version = "1.54.1", features = ["rt", "net", "io-util", "time", "sync", "macros", "signal", "process"] }
+# stencil-net's relay link: TLS on the relay's TCP stream.
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+# stencil-net's relay link: the WebSocket the relay protocol rides on (SHA-1
+# for the upgrade from ring, the client's mask from getrandom), over TLS or
+# plain (`MaybeTlsStream`, from `rustls-bring-your-own-connector`: no crates
+# beyond tokio-rustls); `server` for `testing::relay`, the loopback stand-in
+# for the relay service (no crates beyond `client`'s).
+tokio-websockets = { version = "0.13.3", default-features = false, features = ["client", "getrandom", "ring", "rustls-bring-your-own-connector", "server"] }
+# Tern remoting: the access policy file. Defaults (`display` on top of what
+# Tern reads with), one build: embed-resource (tern build script)
+# takes them.
+toml = "1.1.8"
+# One build: proc-macro-crate's toml_edit (num_enum_derive) takes the
+# defaults of toml's parsing crates; runtime toml leaves them off.
+toml_datetime = "1.1.2"
+toml_parser = "1.1.5"
+winnow = "1.0.4"
+# stencil-text and stencil-svg: UAX #9 bidirectional levels for right-to-left
+# and mixed paragraphs.
+unicode-bidi = "0.3.18"
+unicode-linebreak = "0.1.5"
+# stencil-svg and stencil-text: UAX #50 Vertical_Orientation, which clusters
+# stay upright in vertical text.
+unicode-vo = "0.1.0"
+# Unicode text: grapheme clusters, kitty's terminal cell widths, normalization,
+# general categories and char / UTF-16 index lookups (`unicode-linebreak` stays
+# for UAX #14, `encoding_rs` for legacy encodings).
+xutf = "2.4.1"
+# stencil-editor: X.509 certificate, DER/PEM and CSR facts (already in Cargo.lock).
+x509-parser = "0.18.1"
+# Tern: the theme omp's `config.yml` chooses (already in the tree through syntect).
+yaml-rust = "0.4.5"
+# Tern remoting: Zstandard on what a host sends a client (handshake 6). The C
+# library (already built for Parquet; compiled by `cc` for every target ring
+# is): ruzstd's encoder makes whole frames only, no streaming flush per
+# message, and compresses less.
+zstd = { version = "0.14.3", default-features = false }
+# Blocking HTTP/1.1 client: agent and sandbox APIs, plugins and stencil-git's
+# avatars. TLS through rustls on ring (no OpenSSL, so Linux builds link no
+# libssl/libcrypto) with the system trust store (agents select
+# `RootCerts::PlatformVerifier`); no compression. The `rustls` feature is what
+# selects the ring provider in 3.4 (its bundled webpki roots stay unused).
+ureq = { version = "3.5.0", default-features = false, features = ["rustls", "platform-verifier"] }
+# Tern remoting and stencil-net: the relay's URL and the HTTP(S) proxy it is
+# reached through.
+url = "2.5.8"
+# `just web` builds through wasm-pack, which fetches the bindgen CLI matching
+# the locked version.
+wasm-bindgen = "0.2.129"
+wasm-bindgen-futures = "0.4"
+wasm-bindgen-test = "0.3.79"
+# stencil-platform (Linux): the Wayland client on the system libwayland,
+# loaded at run time (`dlopen`: no pkg-config or link-time library), so
+# Vulkan and EGL present through its `wl_display`; the cursor theme loader;
+# the protocols the host speaks (xdg-shell and decorations, fractional scale,
+# viewporter, cursor shape, text input v3, idle inhibit, activation, pointer
+# gestures, system bell).
+wayland-client = { version = "0.31.15", features = ["system", "dlopen"] }
+# Its `log` feature: wayland-backend reports a broken connection through `log`
+# (our trace subscriber) instead of `eprintln!`, which panicked when standard
+# error was gone (a closed terminal) as the compositor connection dropped.
+wayland-backend = { version = "0.3.17", features = ["log"] }
+wayland-cursor = "0.31.14"
+wayland-protocols = { version = "0.32.13", features = ["client", "staging", "unstable"] }
+# stencil-platform (Linux): wlroots' layer shell, which puts desktop accessories
+# (`Level::Status` windows) on the overlay layer of KDE, wlroots compositors,
+# Hyprland and COSMIC.
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+web-sys = { version = "0.3", features = [
+	"AddEventListenerOptions",
+	"BinaryType",
+	"Blob",
+	"BlobPropertyBag",
+	"Cache",
+	"CacheStorage",
+	"CanvasRenderingContext2d",
+	"Clipboard",
+	"ClipboardEvent",
+	"ClipboardItem",
+	"CompositionEvent",
+	"Crypto",
+	"CssStyleDeclaration",
+	"CustomEvent",
+	"CustomEventInit",
+	"DataTransfer",
+	"DataTransferItem",
+	"DataTransferItemList",
+	"Document",
+	"DomRect",
+	"DomRectReadOnly",
+	"DragEvent",
+	"Element",
+	"Event",
+	"EventTarget",
+	"File",
+	"FileList",
+	"FocusEvent",
+	"FocusOptions",
+	"History",
+	"HtmlAnchorElement",
+	"HtmlCanvasElement",
+	"HtmlElement",
+	"HtmlIFrameElement",
+	"HtmlInputElement",
+	"HtmlTextAreaElement",
+	"ImageBitmap",
+	"ImageData",
+	"InputEvent",
+	"KeyboardEvent",
+	"Location",
+	"MediaQueryList",
+	"MessageEvent",
+	"MouseEvent",
+	"Navigator",
+	"Node",
+	"Notification",
+	"NotificationOptions",
+	"NotificationPermission",
+	"Performance",
+	"PointerEvent",
+	"ResizeObserver",
+	"ResizeObserverEntry",
+	"Response",
+	"Storage",
+	"Text",
+	"UiEvent",
+	"Url",
+	"UrlSearchParams",
+	"WebSocket",
+	"WheelEvent",
+	"Window",
+	"console",
+] }
+# `std::time::Instant` on native; `performance.now()` on wasm32-unknown-unknown.
+web-time = "1.1.0"
+# stencil-platform (Windows): web views (WebView2), on the same `windows`
+# version.
+webview2-com = "0.39.1"
+# The Win32 host's OLE drag and drop (COM objects via `#[implement]`, whose
+# expansion names `windows_core`), file dialogs, spell checking (`ISpellChecker`),
+# toast notifications and the share sheet (WinRT); stencil-screen's Windows
+# host (DXGI desktop duplication on Direct3D 11, SendInput, the clipboard);
+# stencil-gfx's Direct3D 11 backend (DXGI, DirectComposition swapchains, FXC
+# loaded from the system folder) and OpenGL backend's WGL layer (pixel formats,
+# contexts, `opengl32.dll`); the version accesskit_windows already uses.
+windows = { version = "0.62.2", default-features = false, features = [
+	"ApplicationModel_DataTransfer",
+	"Data_Xml_Dom",
+	"Foundation",
+	"Storage",
+	"Storage_Streams",
+	"UI_Notifications",
+	"Win32_Devices_Display",
+	"Win32_Foundation",
+	"Win32_Globalization",
+	"Win32_Graphics_Direct3D",
+	"Win32_Graphics_Direct3D_Fxc",
+	"Win32_Graphics_Direct3D11",
+	"Win32_Graphics_DirectComposition",
+	"Win32_Graphics_Dxgi",
+	"Win32_Graphics_Dxgi_Common",
+	"Win32_Graphics_Gdi",
+	"Win32_Graphics_OpenGL",
+	"Win32_System_Com",
+	"Win32_System_Com_StructuredStorage",
+	"Win32_System_DataExchange",
+	"Win32_System_LibraryLoader",
+	"Win32_System_Memory",
+	"Win32_System_Ole",
+	"Win32_System_StationsAndDesktops",
+	"Win32_System_SystemServices",
+	"Win32_System_Threading",
+	"Win32_UI_HiDpi",
+	"Win32_UI_Input_KeyboardAndMouse",
+	"Win32_UI_Shell",
+	"Win32_UI_Shell_Common",
+	"Win32_UI_WindowsAndMessaging",
+] }
+# The share sheet's file list (`IIterable` from a `Vec`, which needs `std`).
+# This and `windows-core` stay on `windows`' release (their 0.100 has no
+# `windows` to go with it).
+windows-collections = "0.3.2"
+windows-core = { version = "0.62.2", default-features = false }
+# The Win32 host (stencil-platform on Windows); Tern's session daemon on
+# Windows (named pipes, their DACL and the server's user, the pane's process
+# tree), stencil-term's ConPTY panes (exit and foreground process), the
+# console a command-line `tern.exe` borrows (stencil-platform),
+# tern-console, the `tern.com` launcher (a job object), and
+# stencil-gfx's interactive-desktop check (window stations), and Tern's
+# file and SQLite capabilities (`NtCreateFile` relative to a folder handle).
+windows-sys = { version = "0.61.2", features = [
+	"Wdk_Foundation",
+	"Wdk_Storage_FileSystem",
+	"Win32_Foundation",
+	"Win32_Globalization",
+	"Win32_Graphics_Dwm",
+	"Win32_Graphics_Gdi",
+	"Win32_Security",
+	"Win32_Security_Authorization",
+	"Win32_Security_Credentials",
+	"Win32_Security_Cryptography",
+	"Win32_Storage_FileSystem",
+	"Win32_System_ApplicationInstallationAndServicing",
+	"Win32_System_Com",
+	"Win32_System_Console",
+	"Win32_System_DataExchange",
+	"Win32_System_Diagnostics_Debug",
+	"Win32_System_Diagnostics_ToolHelp",
+	"Win32_System_IO",
+	"Win32_System_JobObjects",
+	"Win32_System_Kernel",
+	"Win32_System_LibraryLoader",
+	"Win32_System_Memory",
+	"Win32_System_Ole",
+	"Win32_System_Performance",
+	"Win32_System_Pipes",
+	"Win32_System_Power",
+	"Win32_System_Registry",
+	"Win32_System_RemoteDesktop",
+	"Win32_System_StationsAndDesktops",
+	"Win32_System_SystemInformation",
+	"Win32_System_SystemServices",
+	"Win32_System_Threading",
+	"Win32_System_WindowsProgramming",
+	"Win32_UI_Controls",
+	"Win32_UI_HiDpi",
+	"Win32_UI_Input_Ime",
+	"Win32_UI_Input_KeyboardAndMouse",
+	"Win32_UI_Input_Pointer",
+	"Win32_UI_Shell",
+	"Win32_UI_WindowsAndMessaging",
+] }
+# stencil-screen (Linux): X11 screen sharing (SHM capture, damage, cursors,
+# monitors, XTEST input) over the pure-Rust connection: no libxcb to link.
+# stencil-platform (Linux): the X11 host on libxcb loaded at run time
+# (`dl-libxcb`: the GPU and libxkbcommon-x11 share its `xcb_connection_t`),
+# with XInput 2 pointers, touch and gestures, XKB keyboards, theme cursors,
+# SYNC resize counters, screen saver suspension and shaped child windows.
+x11rb = { version = "0.14.0", features = [
+	"allow-unsafe-code",
+	"cursor",
+	"damage",
+	"dl-libxcb",
+	"randr",
+	"resource_manager",
+	"screensaver",
+	"shape",
+	"shm",
+	"sync",
+	"xfixes",
+	"xinput",
+	"xkb",
+	"xtest",
+] }
+# stencil-net: the X448 key of a hybrid node key (`punch::seal` v2).
+x448 = { version = "=0.14.0-pre.12", default-features = false }
+# stencil-platform (Linux): keymaps, key symbols and compose sequences from the
+# system libxkbcommon, loaded at run time (and libxkbcommon-x11 for X keymaps).
+xkbcommon-dl = { version = "0.4.2", features = ["x11"] }
+# stencil-term: XXH3 hashes (strong block hash and file checksum) for the
+# rsync delta mode of the kitty file transfer protocol.
+xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
+# stencil-net: hybrid node certificates (built) and their alias extension
+# (parsed, client builds too); rcgen's version.
+yasna = "0.6.0"
+# stencil-screen (Linux): the desktop portal's ScreenCast, RemoteDesktop and
+# Clipboard sessions over the D-Bus session bus (pure Rust); stencil-platform
+# (Linux): the Secret Service (GNOME Keyring, KWallet). zbus 6 has no blocking
+# API: connections run on `stencil_io::io`'s tokio runtime and blocking
+# threads wait on their calls through `pollster`. `tokio` instead of
+# `default-rt`, which would add a second runtime (zruntime's executor and
+# reactor; zruntime's locks and channels come with any build). No `proxy`,
+# `service` or `object-manager`: the calls are made by hand. `tracing`: zbus's
+# logs, as before it became optional.
+zbus = { version = "6.1.0", default-features = false, features = ["tokio", "tracing"] }
+# stencil-image: JPEG decoding.
+zune-jpeg = "0.5.15"
+
+[workspace.lints.rust]
+# ──────────────────────────────────────────────────────────────────────────────
+# Rust Lint Levels
+# ──────────────────────────────────────────────────────────────────────────────
+mismatched_lifetime_syntaxes = "allow"
+missing_docs = "warn"                  # Every public symbol documented
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(stencil_shipping)"] }
+
+[workspace.lints.clippy]
+# ──────────────────────────────────────────────────────────────────────────────
+# Base Lint Levels
+# ──────────────────────────────────────────────────────────────────────────────
+all = { level = "warn", priority = -1 }
+correctness = { level = "deny", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Synchronization Policy
+# ──────────────────────────────────────────────────────────────────────────────
+disallowed_macros = "deny"
+disallowed_methods = "deny"
+disallowed_types = "deny"
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Meta: Lint Attributes
+# ──────────────────────────────────────────────────────────────────────────────
+allow_attributes_without_reason = "warn" # Enforce reason for all #[allow]
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Safety & Unsafe Code
+# ──────────────────────────────────────────────────────────────────────────────
+borrow_as_ptr = "allow"
+cast_ptr_alignment = "allow"
+ptr_as_ptr = "allow"
+ref_as_ptr = "allow"
+undocumented_unsafe_blocks = "warn"
+unsafe_derive_deserialize = "allow"
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Numeric Casts & Conversions
+# ──────────────────────────────────────────────────────────────────────────────
+cast_lossless = "allow"            # u32 as u64 - 'as' is cleaner than From
+cast_possible_truncation = "allow" # u64 as u32 - often intentional
+cast_possible_wrap = "allow"       # u32 as i32 - can be intentional
+cast_precision_loss = "allow"      # f64 as f32 - sometimes acceptable
+cast_sign_loss = "allow"           # i32 as u32 - sometimes needed
+tuple_array_conversions = "allow"  # Non-Into conversion is more clear
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Floating Point
+# ──────────────────────────────────────────────────────────────────────────────
+float_cmp = "allow"        # Tests mostly do this + we know what we're doing
+imprecise_flops = "allow"  # hypot/ln_1p trade speed for range geometry never needs
+suboptimal_flops = "allow" # a * b + c stays as written; mul_add changes rounding
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Functions & Closures
+# ──────────────────────────────────────────────────────────────────────────────
+inline_always = "allow"                      # Needed for performance-critical code
+must_use_candidate = "allow"                 # Only lifecycle guards opt into #[must_use]
+needless_pass_by_value = "allow"
+redundant_closure_for_method_calls = "allow" # .map(ToString::to_string) can be clearer
+return_self_not_must_use = "allow"           # Builder chains do not require #[must_use]
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Structs & Types
+# ──────────────────────────────────────────────────────────────────────────────
+inconsistent_struct_constructor = "allow"
+missing_fields_in_debug = "allow"         # Not every field needs to be in Debug output
+struct_excessive_bools = "allow"          # Usually with builders
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Pattern Matching
+# ──────────────────────────────────────────────────────────────────────────────
+match_same_arms = "allow"                    # Can be intentional for clarity
+match_wildcard_for_single_variants = "allow" # _ can be clearer than listing variants
+option_if_let_else = "allow"                 # match/if-let-else often clearer
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Imports & Module Organization
+# ──────────────────────────────────────────────────────────────────────────────
+enum_glob_use = "allow"
+items_after_statements = "allow" # Sometimes more readable
+wildcard_imports = "allow"       # Cleaner for preludes and test modules
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Variables & Type Inference
+# ──────────────────────────────────────────────────────────────────────────────
+let_underscore_untyped = "allow" # Type obvious from context
+many_single_char_names = "allow" # x, y, w, h, r, g, b, a are the geometry/color vocabulary
+similar_names = "allow"          # 'req' and 'res' together are fine
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Literals & Formatting
+# ──────────────────────────────────────────────────────────────────────────────
+tabs_in_doc_comments = "allow" # rustfmt (hard_tabs + format_code_in_doc_comments) emits them
+unreadable_literal = "allow"   # 10_000_000 vs 0xDEADBEEF is context dependent
+verbose_bit_mask = "allow"     # Explicit bit patterns can be clearer than hex
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Code Style
+# ──────────────────────────────────────────────────────────────────────────────
+assert_is_empty = "allow"             # assert!(x.is_empty()) is fine
+default_trait_access = "allow"        # Default::default() sometimes clearer
+significant_drop_tightening = "allow" # We pay attention to this already
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Documentation
+# ──────────────────────────────────────────────────────────────────────────────
+missing_errors_doc = "allow" # Documenting every error return is often redundant
+missing_panics_doc = "allow" # Not every panic needs docs, especially assert!
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Complexity
+# ──────────────────────────────────────────────────────────────────────────────
+too_many_arguments = "allow" # Argument count is rarely the real complexity signal
+too_many_lines = "allow"     # Arbitrary limits don't account for necessary complexity
+
+# Workspace members get light optimization and no debuginfo: opt-level 1 keeps
+# incremental rebuilds fast while cutting most of the opt-level 0 overhead, and
+# skipping DWARF shrinks objects and link time. Panic messages keep file:line
+# (those come from `Location`, not DWARF); backtraces show symbols only. Use
+# `release-profiling` when you need line info in a profiler. Disable LTO for
+# the whole dev graph: rustc otherwise runs crate-local ThinLTO at opt-level
+# above 0, even across unchanged codegen units in an incremental rebuild.
+# Mirrored in .cargo/config.toml so user-global config cannot override it.
+[profile.dev]
+opt-level = 1
+debug = false
+lto = "off"
+
+# Dependencies build at opt-level 1 in dev: avoids opt-level 0 slowdowns without
+# paying opt-level 3 LLVM time on 600+ cold crates; hot render/text/codec crates
+# below stay at opt-level 3. Pinning it on `package."*"` also covers build
+# scripts, proc-macros and their deps, which `build-override` would otherwise
+# compile at opt-level 0. Custom profiles inherit opt-level 3 from `release`.
+# Mirrored in .cargo/config.toml.
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+# Broad framework bindings: defer codegen to the few items we actually call.
+[profile.dev.package.objc2-app-kit]
+hint-mostly-unused = true
+[profile.dev.package.objc2-foundation]
+hint-mostly-unused = true
+[profile.dev.package.objc2-core-graphics]
+hint-mostly-unused = true
+[profile.dev.package.objc2-core-text]
+hint-mostly-unused = true
+[profile.dev.package.objc2-quartz-core]
+hint-mostly-unused = true
+
+# Hot render, text-shaping, and image/compression loops stay at opt-level 3.
+[profile.dev.package.naga]
+opt-level = 3
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+[profile.dev.package.skrifa]
+opt-level = 3
+[profile.dev.package.read-fonts]
+opt-level = 3
+[profile.dev.package.harfrust]
+opt-level = 3
+[profile.dev.package.sqzer-rav1d]
+opt-level = 3
+[profile.dev.package.jxl-render]
+opt-level = 3
+[profile.dev.package.jxl-vardct]
+opt-level = 3
+[profile.dev.package.jxl-modular]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.hayro-jpeg2000]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.zlib-rs]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.memchr]
+opt-level = 3
+
+# stencil-macros builds as a member (opt-level 1) and as stencil-ui's and
+# stencil-window's proc-macro (build-override, opt-level 0); naming it gives
+# both one build, the one `cargo build -p` already makes.
+[profile.dev.package.stencil-macros]
+opt-level = 0
+
+# stencil-i18n-macros reads a crate's locale files (21 MB for tern)
+# whenever that crate compiles: at build-override's opt-level 0 that takes a
+# second per tern rebuild, at 3 under 0.1 s.
+[profile.dev.package.stencil-i18n-macros]
+opt-level = 3
+
+# tern (~640k lines) is the last unit of every build and test run, and
+# the lib and its unit tests compile on one frontend thread each. The parallel
+# frontend checks it 2-2.5x faster (48 s -> 21 s with 8 threads under load).
+# It makes the .rmeta nondeterministic, which costs cache hits only for the
+# binaries and tests above it, and those rebuild whenever it changes anyway.
+# Its code is glue over the framework crates, where the hot loops live, so it
+# builds at opt-level 0: LLVM's passes over its unit tests drop from 131 s to
+# 12 s (the whole unit 158 s -> 62 s) and those tests run no slower.
+[profile.dev.package.tern]
+opt-level = 0
+rustflags = ["-Zthreads=8"]
+
+# Keep codegen cheap in the app and plugin consumers while optimizing the
+# engines they call. Canvas recognition and Lens output parsing also benefit
+# from optimization in dev builds.
+[profile.dev.package.tern-acpchat]
+opt-level = 0
+[profile.dev.package.stencil-devtools]
+opt-level = 0
+[profile.dev.package.stencil-editor]
+opt-level = 0
+[profile.dev.package.tern-plugins]
+opt-level = 0
+[profile.dev.package.tern-surface]
+opt-level = 0
+
+# Thin LTO over 16 codegen units: LLVM optimizes the units in parallel and
+# ThinLTO still inlines across them and across crates. One unit would leave
+# ThinLTO only crate boundaries to work on and serialize the largest crate
+# (tern) on one core.
+[profile.release]
+opt-level = 3
+debug = false
+lto = "thin"
+codegen-units = 16
+strip = "debuginfo"
+# `codegen-units` repeated here: on `package."*"` it outranks build-override's
+# built-in 256, so build scripts' and proc-macros' dependencies share the
+# runtime's build instead of compiling a second copy. Mirrored in
+# .cargo/config.toml.
+[profile.release.package."*"]
+opt-level = 3
+codegen-units = 16
+# Like `[profile.dev.package.stencil-macros]`: one build for the member and
+# the proc-macro (`cargo build --workspace --release`), which differ in
+# codegen-units too (`package."*"`'s 16 does not reach members).
+[profile.release.package.stencil-macros]
+opt-level = 0
+codegen-units = 16
+# Like `[profile.dev.package.stencil-i18n-macros]`.
+[profile.release.package.stencil-i18n-macros]
+opt-level = 3
+codegen-units = 16
+
+# The parallel frontend for tern, as in dev. A package's rustflags
+# replace its profile's, so `ci` and `wasm-player`, which set their own, repeat
+# them in tern entries of their own.
+[profile.release.package.tern]
+rustflags = ["-Zthreads=8"]
+
+# What CI ships (tools/build/package-tern.sh): `release` with panic and
+# #[track_caller] locations redacted by -Zlocation-detail=none. stencil_shipping
+# removes automatic tracing source metadata, the developer fixture-root lookup and
+# comments from embedded stylesheets (`sheet!`); named fixtures instead use
+# STENCIL_FIXTURE_ROOT at runtime. trim-paths
+# normalizes compiler-generated paths, not arbitrary application strings.
+# package-tern.sh also turns incremental off.
+#
+# Line tables (function names, inlined frames, file:line) are built for the
+# symbols CI keeps beside each package, never in it: package-tern.sh moves
+# them out and strips the symbol table per target (macOS a .dSYM, Linux a
+# .debug, Windows the .pdb lld-link writes, which `strip` would turn off).
+[profile.ci]
+inherits = "release"
+debug = "line-tables-only"
+strip = "none"
+trim-paths = "all"
+rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping"]
+
+# `ci`'s rustflags plus the parallel frontend: the tern entry `ci`
+# inherits from `release` would otherwise replace them.
+[profile.ci.package.tern]
+rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping", "-Zthreads=8"]
+
+# `release` with symbols kept for `samply`/Instruments.
+# `cargo build --profile release-profiling`.
+[profile.release-profiling]
+inherits = "release"
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+strip = "none"
+
+# Tern's browser WebAssembly (`just tern-web` and `just tern-player`):
+# one fat-LTO unit optimized for download size, with panic location
+# and shipping trims as in `ci`.
+[profile.wasm-player]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping"]
+
+[profile.wasm-player.package."*"]
+opt-level = "s"
+codegen-units = 1
+
+# As `[profile.ci.package.tern]`: tern-web links tern.
+[profile.wasm-player.package.tern]
+rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping", "-Zthreads=8"]
+
+# merman-render 0.9.2 with `// stencil patch:` fixes that match the web
+# prototype's mermaid 11.16 (PLAN.md, diagram section) and omit invalid
+# `transform: none` from plain-SVG fallback labels, and that parse XML and
+# `data:` URLs with stencil-xml and stencil-encoding. Drop the fixes once
+# upstream ships them. The changes are also kept as
+# vendor/merman-render.patch, to reapply on an upgrade.
+# tracing-core 0.1.36 removes automatic source metadata only under
+# stencil_shipping; normal builds keep upstream diagnostics. See its CHANGELOG.
+# The changes are also kept as vendor/tracing-core.patch, to reapply on an
+# upgrade.
+# android-activity 0.6.1's NativeActivity looper logs an error for every
+# ALOOPER_POLL_CALLBACK, which Choreographer's frame callback returns every
+# requested display frame; the patch reports it as PollEvent::Wake, which the
+# platform looper ignores, so it only silences that per-frame error. It also
+# resolves AMotionEvent_getActionButton (API 33) at runtime, which linked
+# directly kept Tern from loading on Android 12 and older. The changes are also
+# kept as vendor/android-activity.patch, to reapply on an upgrade; drop them
+# once upstream stops treating callback results as errors and linking API 33
+# symbols.
+# khronos-egl 6.0.0 with a `// stencil patch:` fix: a failed EGL call whose
+# driver set no error (Mesa's Intel driver under Wayland, presenting through
+# stencil-gfx's GL backend) panicked unwrapping `eglGetError`'s `SUCCESS`; it
+# reports `BadAccess`, which that backend turns into a lost surface. The change is also
+# kept as vendor/khronos-egl.patch, to reapply on an upgrade; drop it once
+# upstream stops unwrapping.
+# x11rb 0.14.0 with a `// stencil patch:` fix: a reply libxcb returned
+# neither as a reply nor as an error on a healthy connection (gone, consumed
+# or discarded elsewhere on the connection the GPU shares) failed an
+# `assert_ne!` and crashed Tern on X11; it is `ConnectionError::UnknownError`.
+# The change is also kept as vendor/x11rb.patch, to reapply on an upgrade.
+# noq-proto 1.4.0 with a `// stencil patch:` fix to BBRv3 (Tern's remote
+# sessions' controller): a connection that trickled (keep-alives, keystrokes)
+# took its own app-limited samples for the path's bandwidth, left Startup and
+# sank to a four-packet window, so the next paste or screen crawled at a
+# fraction of a megabit. Upstream (main) still has it. Path data restored
+# after a migration failed validation kept an MTU probe in flight that had
+# been acknowledged or lost meanwhile, and draining the path then unwrapped
+# it from the sent packets, crashing `tern-remote`: the restored data counts
+# it lost. The changes are also kept as vendor/noq-proto.patch, to reapply on
+# an upgrade; drop it once upstream marks an idle sender app-limited on every
+# ACK and reconciles restored path data.
+# mio 1.2.4 with `// stencil patch:` fixes on Windows: a socket whose
+# `IOCTL_AFD_POLL` the kernel had no resources to start
+# (ERROR_NO_SYSTEM_RESOURCES under nonpaged pool pressure) failed the whole
+# poll, and Tokio panics on any poll error, crashing Tern and `tern-remote`.
+# The socket stays queued and the poll retries it within 50 ms instead. The
+# waker posted a completion packet on every wake, and one refused under the
+# same pressure crashed them as well ("failed to wake I/O driver"): a wake is
+# left pending for the next poll and posted only while a thread may wait on
+# the port, again until it goes through. A named pipe read started before a
+# client connected that completes later with ERROR_PIPE_LISTENING (536) was
+# kept as the connected client's first read, so the session daemon dropped
+# every client on machines that pend such reads; it is now read again. The
+# changes are also kept as vendor/mio.patch, to reapply on an upgrade; drop it
+# once upstream retries such sockets, posts no needless wakes and reads past
+# a stale ERROR_PIPE_LISTENING.
+# Syntect 5.3.0 propagates lazy regex compilation failures (including
+# Oniguruma running out of memory) through parsing errors instead of
+# panicking. Reapply vendor/syntect.patch until upstream does the same.
+# tree-sitter 0.26.13 with a `// stencil patch:` fix to its C build: it
+# defines `LIBWASM_STATIC`, so wasm_store.c calls the statically linked
+# wasmtime C API directly instead of through `__declspec(dllimport)` stubs,
+# which lld-link left pointing at the image base, crashing Tern on Windows
+# as soon as a downloaded grammar loaded. The change is also kept as
+# vendor/tree-sitter.patch; drop it once a release defines the macro itself.
+# sysinfo 0.40.0 with a `// stencil patch:` fix on macOS: listing disks read
+# the properties of every mount, network ones included, before dropping those
+# that are not local, so every vitals sample and Disk card turn made macOS ask
+# to let Tern access files on a network volume. Non-local mounts are skipped
+# before any read, as upstream's main branch does. The change is also kept as
+# vendor/sysinfo.patch; drop it once a release skips them itself.
+[patch.crates-io]
+android-activity = { path = "vendor/android-activity" }
+khronos-egl = { path = "vendor/khronos-egl" }
+merman-render = { path = "vendor/merman-render" }
+mio = { path = "vendor/mio" }
+noq-proto = { path = "vendor/noq-proto" }
+syntect = { path = "vendor/syntect" }
+sysinfo = { path = "vendor/sysinfo" }
+tracing-core = { path = "vendor/tracing-core" }
+tree-sitter = { path = "vendor/tree-sitter" }
+x11rb = { path = "vendor/x11rb" }

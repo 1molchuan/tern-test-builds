@@ -1,0 +1,12 @@
+# Three tabs: a renamed one that rings the bell out of sight, a split one.
+ready
+tab new
+rename "build"
+run "sleep 1.5; printf '\\a'"
+tab new
+split down
+tab 1
+run "true"
+# The bell rings on the background tab as its command ends.
+finished
+shot tabs

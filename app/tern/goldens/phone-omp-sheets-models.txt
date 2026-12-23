@@ -1,0 +1,14 @@
+# omp's /model hub on an iPhone (omp-sheets-01/03): a large phone sheet with the grabber, the 54pt
+# head (title, Done), Models | Roles as a segmented control instead of the scope column, the search
+# as a 40pt pill, the kind tabs as a chip row that scrolls and fades, Recent then per-provider rows
+# at 64pt with the id (dim provider, strong leaf) over its tags and facts (speed in t/s,
+# context, price), demo/demo current as a tinted pill with a green check, and the footer as the
+# session's thinking level for the current model: seven stops, `high` lit from the composer's chip.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-picker-models.jsonl" until s:1#10
+wait 500
+freeze-anims
+shot phone-omp-sheets-models

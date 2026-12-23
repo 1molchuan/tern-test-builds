@@ -1,0 +1,12 @@
+# Widget cards: the CPU card pinned above its widget (`widgets card cpu`), from fixed data: the chip
+# (Apple M3 Pro) in the head, the use now with the load averages beside it, the last 80 s as a graph
+# with a dashed line at its average and the average and peak under it, 12 cores as columns
+# (6 performance · 6 efficiency) filled as busy, the five busiest processes with their app icons,
+# what they run and their share of one core, and the foot's uptime beside the Task manager button.
+size 1280 800
+ready
+widgets fixture
+widgets set cwd git spacer cpu memory clock
+widgets card cpu
+wait 400
+shot widgets-card-cpu

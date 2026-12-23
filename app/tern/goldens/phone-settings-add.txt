@@ -1,0 +1,31 @@
+# Adding a host on an iPhone (settings-07): Add host opens a keyboard-safe sheet, its field on top
+# and under it the hosts in your SSH config and on your tailnet; typing narrows them, and a name
+# that is an SSH host ticks its row and makes the white pill say how it connects ("Set up spark
+# over SSH"). Setting up shows the same sheet's five steps with the engine's note under the active
+# one; a failure shows ssh's own words with Open in terminal and Retry in the foot. No ssh in
+# goldens: the setup's steps are staged.
+size 390 844 3
+phone
+home-indicator 34
+ready
+remote loopback can@devbox
+remote peers devbox build-01 gpu-box
+remote ssh-hosts spark pi-garage
+prefs hosts
+wait 500
+click ".tn-hl-bar .ps-primary"
+wait 600
+shot phone-settings-add
+type "spark"
+wait 400
+shot phone-settings-add-typed
+remote setup spark
+remote setup-step login
+remote setup-step inspect
+remote setup-step install Downloading Tern 0.5.1 for linux-arm64 on spark…
+wait 400
+shot phone-settings-add-install
+remote setup spark
+remote setup-fail login can@spark: Permission denied (publickey,password): ssh needs a password or a passphrase, which only a terminal can ask for terminal
+wait 400
+shot phone-settings-add-fail

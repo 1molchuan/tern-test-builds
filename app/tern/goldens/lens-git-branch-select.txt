@@ -1,0 +1,19 @@
+# A command lens's list selects as text: `git branch` in a scratch checkout shows its native branch list; a drag across a branch name selects it and Copy flashes it with the "Copied" chip, then a double-click picks the word under the pointer.
+ready
+run "mkdir -p \"$TMPDIR/tern-lens-branch\" && cd \"$TMPDIR/tern-lens-branch\" && git init -q -b main && git -c user.name=tern -c user.email=tern@example.com commit -q --allow-empty -m init && git branch carlo/nav-parent-page-preload && git branch jcfrancisco--perf-toolbar && clear"
+ready
+run "git branch"
+wait 400
+move 1 1
+move 60 83
+down
+move 292 83
+up
+freeze-anims
+copy
+motion-at 150
+shot lens-git-branch-select
+thaw
+wait 1500
+dblclick 80 98
+shot lens-git-branch-select-word

@@ -1,0 +1,4 @@
+# /resume after Tab: all projects ("Search all sessions…"), five sessions grouped Today / This week / Earlier, each card's detail the project folder (dim prefix, strong tail), and the action flipped to "This folder ⇥".
+ready
+surface-play "goldens/fixtures/omp-picker-sessions-all.jsonl" until s:1#14
+shot omp-picker-sessions-all

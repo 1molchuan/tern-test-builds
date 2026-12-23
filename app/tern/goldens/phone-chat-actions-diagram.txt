@@ -1,0 +1,18 @@
+# Chat actions on an iPhone, the diagram viewer: a tap on a mermaid figure (the sequence diagram) in omp's answer opens it full screen on the always-dark page: ‹ Chat, the diagram's kind as the title over a `mermaid · vector`, a 44pt Diagram | Source switch, the drawing fitted between them and a glass bar of Fit (pressed: it opens fitted), 100%, Copy and the white Share… pill over the home indicator. Then 100% shows it at its size (100% pressed, Fit not); then ‹ Chat returns to the transcript where it was.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-mermaid.jsonl" until 1
+wait 300
+touch down 1 195 120
+touch up 1 195 120
+media wait
+wait 300
+shot phone-chat-actions-diagram
+click ".tn-lb-foot .tn-lb-fb:nth-child(2)"
+wait 500
+shot phone-chat-actions-diagram-100
+click .tn-lb-back
+wait 400
+shot phone-chat-actions-diagram-back

@@ -1,0 +1,23 @@
+[package]
+name = "stencil-e2b"
+description = "Blocking E2B sandbox lifecycle and streaming envd file client for Tern."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+name = "stencil_e2b"
+
+[dependencies]
+stencil-filetype.workspace = true
+ureq.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+stencil-i18n.workspace = true
+stencil-thread = { workspace = true, features = ["ureq"] }
+tracing.workspace = true
+
+[lints]
+workspace = true

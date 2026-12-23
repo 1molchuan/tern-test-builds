@@ -1,0 +1,18 @@
+# Session and host namespaces drive real local and loopback session models.
+ready
+carly open
+carly lua "local old = cx.sessions:current().id; local s = cx.sessions:create({name='API Build', cwd='/tmp'}); cx.sessions:rename(s.id, 'API Ship'); cx.sessions:lock(s.id); local locked = cx.sessions:current().locked; cx.sessions:unlock(s.id); return {name=cx.sessions:current().name, locked=locked, cwd=cx.session:pane('@focused').cwd}"
+carly last "API Ship"
+shot carly-places-session
+remote loopback tester@places
+remote rtt places 47
+ready
+carly lua "local h = cx.hosts:current(); local s = cx.sessions:current().id; cx.hosts:switch('local'); cx.sessions:switch(s); local p = cx.hosts:terminal(h.id, {cwd='/tmp', command='printf places-shell; exec cat'}); return {host=cx.hosts:current().name, rtt=h.rtt_ms, sessions=#h.sessions, panes=#h.panes, cwd=cx.session:pane(p).cwd}"
+# A program that ends with status 0 closes its tab (on any host): `cat` keeps this one open,
+# so the shot shows what it printed.
+expect "places-shell"
+carly last "places"
+shot carly-places-host
+carly lua "cx.hosts:disconnect('places'); return {host=cx.hosts:current().kind, hosts=#cx.hosts:list()}"
+carly last "local"
+shot carly-places-disconnect

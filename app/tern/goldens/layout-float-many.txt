@@ -1,0 +1,41 @@
+# The float layout under many tabs (⌘T a bunch): the glass pill stays inside the window, centered
+# clear of the traffic lights, with the session button, `+`, the block tools and the bell in place;
+# the tabs scroll inside it, its far edge fading while they overflow, the one just opened (the
+# last) scrolled into view. Picking the first scrolls back to it. The terminal keeps the window
+# under the bar throughout.
+ready
+layout float
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+wait 500
+shot layout-float-many
+tab 1
+wait 500
+shot layout-float-many-first

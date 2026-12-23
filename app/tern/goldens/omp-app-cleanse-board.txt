@@ -1,0 +1,4 @@
+# /cleanse mid-repair: checker verdicts, the Repairing head with a lane meter, and the running repair lanes as agent rows in a grid.
+ready
+surface-play "goldens/fixtures/omp-app-cleanse-board.jsonl" until s:1#3
+shot omp-app-cleanse-board

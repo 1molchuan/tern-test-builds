@@ -1,0 +1,22 @@
+# A Carly canvas click falls back to a quoted Action request carrying durable about.
+ready
+carly tool lua {"code":"canvas = cx.canvas:open({title = 'CI', about = 'Retry checks CI status; do not rerun a job.', view = tern.ui.col({tern.ui.node('text', {key = 'status', text = 'failing'}), tern.ui.node('badge', {key = 'retry', text = 'Retry', actions = {click = 'retry'}})}), focus = false}); return canvas"}
+carly ok
+focus right
+plugins expect "failing"
+shot carly-canvas
+click "[data-surface='plugin.tern.canvas'] .sf-badge"
+carly last "Retry checks CI status; do not rerun a job."
+shot carly-canvas-action
+carly close
+# A cheap VM handler consumes the next click without an agent request.
+carly tool lua {"code":"tern.carly.on_canvas(function(ev, cx) if ev.act ~= 'retry' then return false end; cx.canvas:set(ev.pane, {set = {status = tern.ui.node('text', {key = 'status', text = 'passing'})}}); return true end)"}
+carly ok
+click "[data-surface='plugin.tern.canvas'] .sf-badge"
+plugins expect "passing"
+shot carly-canvas-handled
+# Conversation reset drops handlers, not the durable canvas or its about.
+carly new
+click "[data-surface='plugin.tern.canvas'] .sf-badge"
+carly last "Retry checks CI status; do not rerun a job."
+shot carly-canvas-after-reset

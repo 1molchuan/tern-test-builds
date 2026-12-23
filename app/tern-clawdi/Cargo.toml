@@ -1,0 +1,67 @@
+[package]
+name = "tern-clawdi"
+description = "Clawdi: Tern's desktop pet that keeps track of your coding agents."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+flume.workspace = true
+getrandom.workspace = true
+jiff.workspace = true
+prost.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+stencil-color.workspace = true
+# The devtools extension (`devtools` feature).
+stencil-devtools = { workspace = true, optional = true }
+stencil-harness.workspace = true
+stencil-i18n.workspace = true
+stencil-kit.workspace = true
+stencil-math.workspace = true
+stencil-path.workspace = true
+stencil-platform.workspace = true
+stencil-spelling.workspace = true
+tern-icons.workspace = true
+stencil-theme-geist.workspace = true
+stencil-ui.workspace = true
+stencil-window = { workspace = true, features = ["system"] }
+thiserror.workspace = true
+tiny-skia.workspace = true
+tracing.workspace = true
+
+# `proto/assets.proto` → the bundled pose-library, cell-mapping and preset
+# messages (`src/assets.rs`), without `protoc`.
+[build-dependencies]
+prost-build.workspace = true
+protox.workspace = true
+# Unused: the runtime features of prost-build's and protox's dependencies, so
+# the script and the runtime share one build of each ("One build", workspace
+# manifest).
+either.workspace = true
+errno.workspace = true
+foldhash.workspace = true
+getrandom.workspace = true
+hashbrown.workspace = true
+indexmap.workspace = true
+libc.workspace = true
+log.workspace = true
+regex.workspace = true
+tempfile.workspace = true
+
+[features]
+default = ["devtools"]
+# The developer tools (⌥⌘I / F12, `devtools`) and the FPS meter (`fps`) of the
+# standalone app; a shipping build can leave them out with
+# `--no-default-features` (Tern's `devtools` feature forwards here).
+devtools = ["dep:stencil-devtools"]
+
+[dev-dependencies]
+stencil-checkout.workspace = true
+indexmap.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

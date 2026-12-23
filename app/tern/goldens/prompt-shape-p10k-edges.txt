@@ -1,0 +1,4 @@
+# Shaped bars in the edges an imported powerlevel10k configuration names (`"edges"`), no shape of their own: classic and rainbow past with round separators, heads and tails (◖ start, ◗ between blocks of different colors, thin arcs between blocks of one color, ◗ end); agnoster live with blurred tails and heads and slanted separators (stripes fading in at the start and out at the end).
+ready
+feed "goldens/fixtures/prompt-shape-p10k-edges.txt"
+shot prompt-shape-p10k-edges

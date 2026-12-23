@@ -1,0 +1,63 @@
+# Needs-you stacks, one take of their motion in slow motion (a quarter
+# speed, 60 fps): Approvals unfolds and its front card opens (›) and closes;
+# Show less folds it; the failed build's × slides it off to the right while
+# nothing is left under it; ⇧⌘I puts the keys in the stacks, ↓ and ↑ glide
+# the selection's hairline between the stacks' fronts, Enter allows the git
+# push once (the answered line opens with its ✓, the card sinks away 700 ms
+# later and its stack's next card comes up as the front); last a program
+# waiting on its notification arrives as a new stack from the right.
+ready
+rename "OMP"
+surface-play "goldens/fixtures/park-omp2.jsonl"
+split right
+ready
+feed "goldens/fixtures/status-blocked.txt"
+tab new
+ready
+rename "ACP"
+feed "goldens/fixtures/status-blocked.txt"
+needs age 125
+tab new
+ready
+rename "REAS"
+feed "goldens/fixtures/status-question.txt"
+needs age 40
+tab new
+ready
+rename "IMPORT"
+running "cargo build --release"
+alert failed "cargo build --release failed"
+tab new
+ready
+wait 500
+record start fx-needs-take fps 60 speed 0.25
+click "#needs .g-approvals .tn-nd-face"
+wait 900
+hover "#needs .g-approvals .tn-nd-card"
+wait 300
+click "#needs .g-approvals .tn-nd-more"
+wait 700
+click "#needs .g-approvals .tn-nd-more"
+wait 700
+click "#needs .g-approvals .tn-nd-less"
+wait 900
+hover "#needs .g-failed .tn-nd-card"
+wait 300
+click "#needs .g-failed .tn-nd-x"
+wait 900
+key Shift+Meta+i
+wait 300
+key Down
+wait 500
+key Up
+wait 500
+key Enter
+wait 1800
+key Escape
+running "claude"
+alert waiting "Claude is waiting for your input"
+tab new
+ready
+wait 1200
+record stop
+shot fx-needs-take-rest

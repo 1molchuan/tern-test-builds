@@ -1,0 +1,10 @@
+# Comparing a changed image under the before/after slider: one stage, the old badge left of the
+# divider and the new one right of it, the divider moved off center with ⇧←.
+ready
+git open media
+zoom
+git diff "assets/badge.png"
+click ".kd-swipe-h"
+key Shift+ArrowLeft
+key Shift+ArrowLeft
+shot git-image-slider

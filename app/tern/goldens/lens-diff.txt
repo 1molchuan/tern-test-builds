@@ -1,0 +1,10 @@
+# Command lenses: `git diff --stat` as one table (path, `+N −M`, change meter), and `git show --stat` as a commit card with its stat table.
+ready
+run "git diff --stat HEAD~3 HEAD"
+wait 400
+shot lens-diff-stat
+run "clear"
+wait 200
+run "git show --stat HEAD"
+wait 400
+shot lens-show-stat

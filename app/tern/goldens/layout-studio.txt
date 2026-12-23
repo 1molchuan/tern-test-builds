@@ -1,0 +1,26 @@
+# The studio layout: tabs as pills in a 38px titlebar after the session button,
+# the active one filled, the others plain text between hairlines, `+` at the far right; panes
+# headed (Pane headers: Always) by a terminal glyph, their place and split buttons; the window
+# one tinted surface.
+ready
+layout studio
+pane-headers always
+ready
+running "btop"
+tab new
+run "git log --oneline -6 --color=always"
+tab new
+run "ls -G" done
+wait 700
+shot layout-studio
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+tab new
+ready
+wait 700
+shot layout-studio-many

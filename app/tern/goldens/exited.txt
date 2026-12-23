@@ -1,0 +1,5 @@
+# A shell that exited with a failure keeps its pane with the exit card.
+ready
+split right
+run "exit 3"
+shot exited

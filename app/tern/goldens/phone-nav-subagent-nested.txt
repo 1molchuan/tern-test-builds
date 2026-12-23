@@ -1,0 +1,15 @@
+# The one back rule on an iPhone, two subagents deep (Scout, spawned by AckAudit under the main
+# session): Back names the parent, `‹ AckAudit`; holding it lists AckAudit, then Main, then
+# Workspace (the drawer), each a jump up as many levels.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-composer-subagent.jsonl" until 1
+wait 700
+shot phone-nav-subagent-nested
+touch down 1 50 26
+wait 600
+touch up 1 50 26
+wait 400
+shot phone-nav-subagent-hold

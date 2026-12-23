@@ -1,0 +1,4 @@
+# /copy as a `picker lg` timeline sheet: the answer with a code block selected and descended into its blocks (focus on the preview), the preview stacking "Whole message", "python · 2 lines", "quote" (focused, accent) and "link" sections.
+ready
+surface-play "goldens/fixtures/omp-picker-copy.jsonl" until s:1#77
+shot omp-picker-copy

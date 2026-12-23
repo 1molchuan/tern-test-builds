@@ -1,0 +1,16 @@
+# Go to directory (⇧⌘G) and Insert path (⌥⌘P) in a pane on a remote host: the browser lists and
+# walks that host's files through its daemon (`ListDir`), and names the host in the field and
+# the path line. The host is an in-process daemon (see remote-hosts).
+ready
+remote loopback can@devbox
+# A tree of its own on the host, so the browser lists the same entries in every run.
+run "mkdir -p \"$TMPDIR/tern-goto-remote/crates/tern/src/view\" \"$TMPDIR/tern-goto-remote/crates/tern/goldens\" \"$TMPDIR/tern-goto-remote/crates/term/src\" && cd \"$TMPDIR/tern-goto-remote\" && touch Cargo.toml README.md crates/tern/Cargo.toml crates/tern/src/main.rs crates/tern/src/session.rs crates/tern/src/browse.rs crates/tern/src/view/mod.rs crates/tern/src/view/picker.rs crates/term/src/lib.rs && clear" done
+goto ""
+shot goto-remote
+goto "crates/tern/"
+shot goto-remote-descend
+goto "crates/tern/srcview"
+shot goto-remote-fuzzy
+picker esc
+insert-path "crates/tern/sessrs"
+shot insert-path-remote

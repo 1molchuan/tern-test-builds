@@ -1,0 +1,7 @@
+# Revert on the modified line: one undoable edit back to the index's text;
+# its tint and marker go, the chip counts two changes, the block is dirty.
+ready
+file fixture git split
+file goto 34
+file change 0 revert
+shot file-git-revert

@@ -1,0 +1,33 @@
+# Touch on the phone, on the drawer. A finger pulls the drawer out from the left edge and lets go
+# past halfway: it settles open with a light impact (`haptic-reply` answers the request the settle
+# made, and fails when it made none). A finger held on a tab row tints it the frame it lands
+# (`phone-touch-drawer-press`); taken away, the tint fades out over .3s
+# (`phone-touch-drawer-release`, 100ms into the fade). The tint lies over the active tab's accent
+# rather than replacing it (`phone-touch-drawer-press-on`).
+size 390 844 3
+phone
+home-indicator 34
+ready
+tab new
+ready
+split right
+ready
+touch down 1 6 420
+touch move 1 300 420 steps 6
+touch up 1 300 420
+wait 600
+system
+haptic-reply submitted
+touch down 2 160 251
+motion-at 0
+shot phone-touch-drawer-press
+touch cancel 2
+motion-at 100
+shot phone-touch-drawer-release
+thaw
+wait 400
+touch down 3 160 307
+motion-at 0
+shot phone-touch-drawer-press-on
+touch cancel 3
+thaw

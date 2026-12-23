@@ -1,0 +1,9 @@
+# Settled cards beside live ones. omp's main agent works with one failed job, two running agents and three settled ones (CapabilityReview and LedgerScan done, SeqAudit stopped): the cards show (the failed job ▲, the running ● breathing, the settled ✓ and ■ with their words), never dots while anything is live. Then a quiet tray of 37 settled agents with nothing to say: the status row empty but for eight faint glyphs and a `+29` pill at its start, the composer as with no tray.
+size 1280 800
+ready
+surface-play "goldens/fixtures/omp-tray-settled.jsonl" until 1
+wait 700
+shot omp-tray-settled-working
+surface-play "goldens/fixtures/omp-tray-settled.jsonl" from 1 until 2
+wait 700
+shot omp-tray-settled-many

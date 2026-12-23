@@ -1,0 +1,9 @@
+# Add remote host (⌃⌘N): an address or a peer found on the tailnet, the user to act as, then on
+# first contact the host key's fingerprint to compare before trusting it. The host is staged
+# (no network in goldens): the dialog follows its states.
+ready
+remote add
+remote peers devbox build-01 gpu-box
+shot remote-add
+remote stage can@devbox SHA256:q3Yk7Jz0p8vXw2mB5nL4cR9tE1uH6aS0dF3gK7jQ2wM
+shot remote-add-verify

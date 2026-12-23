@@ -1,0 +1,14 @@
+# One file block showing an image, then Markdown, then an SVG, then a
+# binary: each file's toolbar is its own — location, mode control (pressed
+# segment) or zoom tools — with nothing of the previous file's controls
+# left, and the tab wears the file's icon.
+ready
+file open wide.png split
+file zoom fit
+shot file-chrome-switch-image
+file open notes.md
+shot file-chrome-switch-md
+file open icon.svg
+shot file-chrome-switch-svg
+file open blob.bin
+shot file-chrome-switch-hex

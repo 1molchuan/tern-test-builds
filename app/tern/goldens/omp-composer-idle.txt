@@ -1,0 +1,5 @@
+# Idle dock: the glass composer with its placeholder over the bar (the model chip led by the effort glyph, the folder, the git fact, the send keycap), the context meter on its top edge.
+ready
+surface-play "goldens/fixtures/omp-composer-idle.jsonl" until 1
+wait 700
+shot omp-composer-idle

@@ -1,0 +1,8 @@
+# Settings › Appearance mid-preview: the pointer rests on Nord in the theme gallery, and the
+# whole window (tab bar, the terminal behind the settings window, the window itself) wears it
+# until the pointer leaves; the dim is lifted meanwhile, so the terminal shows in the theme's
+# true colors. A click keeps it.
+ready
+prefs appearance
+prefs preview "nord"
+shot prefs-appearance

@@ -1,0 +1,7 @@
+# Box-drawing borders: a TUI frame of line-drawing characters and a
+# two-line prompt's rounded elbows. The strokes are painted on the cell
+# grid, so a border is one continuous line rather than the beaded dashes a
+# font glyph's overshoot leaves, and an elbow bends without stubs.
+ready
+run "printf '\\u250c\\u2500\\u2500\\u2500\\u2500\\u2500\\u2500\\u2500\\u2500\\u2500\\u2500\\u2510\\n\\u2502 tern     \\u2502\\n\\u251c\\u2500\\u2500\\u2500\\u2500\\u2500\\u2500\\u2500\\u2500\\u2500\\u2500\\u2524\\n\\u2502 \\u2554\\u2550\\u2550\\u2550\\u2550\\u2550\\u2550\\u2557 \\u2502\\n\\u2502 \\u255a\\u2550\\u2550\\u2550\\u2550\\u2550\\u2550\\u255d \\u2502\\n\\u2514\\u2500\\u2500\\u2500\\u2500\\u2500\\u2500\\u2500\\u2500\\u2500\\u2500\\u2518\\n\\u256d\\u2500 ~/work\\n\\u2570\\u2500 $\\n'"
+shot box-border

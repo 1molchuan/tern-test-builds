@@ -1,0 +1,28 @@
+# Settings › Computers and hosts on an iPhone (settings-05, settings-09, settings-14): your computer,
+# remote hosts each with a status dot and who you are there or why it failed (a host whose key waits
+# shows Verify), the hosts in your SSH config to set up, and Scan code beside the white Add host pill
+# at the foot. Then a failed host's page: its status card with the whole error, Retry now, its
+# actions, Move up and Move down (Move up dimmed for the first host), and Disconnect… and Forget…
+# set apart; Forget asks first, saying exactly what goes.
+# Last, the page follows the host as its link changes: reconnecting, it counts down to the next try
+# ("Retrying in 12s") and on, Retry now at the foot.
+size 390 844 3
+phone
+home-indicator 34
+ready
+remote loopback can@devbox
+remote identity devbox can@github tailscale laptop can
+remote loopback can@gpu-box
+remote state gpu-box failed Timed out after 30 s: no reply on UDP 8376 from 100.88.3.14
+remote ssh-hosts spark pi-garage
+prefs hosts
+wait 600
+shot phone-settings-hosts
+click ".tn-hr:nth-child(2)"
+wait 600
+shot phone-settings-host
+remote state gpu-box reconnecting in 12 Timed out after 30 s: no reply on UDP 8376 from 100.88.3.14
+wait 400
+shot phone-settings-host-retry
+wait 3000
+shot phone-settings-host-retry-later

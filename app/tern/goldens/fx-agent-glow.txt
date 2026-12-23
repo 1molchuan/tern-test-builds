@@ -1,0 +1,23 @@
+# Agent glow: an agent block reporting OSC 9;4 progress on its own turn stays plain; once Carly
+# prompts it (cx.agents), it wears light running round its body's edge, a crisp ring over an
+# inward bloom, beside a resting shell; later the phase has turned; more contrast
+# drops the bloom.
+ready
+split right
+feed "goldens/fixtures/prompt-native.txt"
+focus left
+freeze-anims
+feed "goldens/fixtures/agent-progress.txt"
+motion-at 600
+shot fx-agent-glow-own
+carly open
+carly lua "cx.agents:ask('@focused', 'Fix the build'); return 'asked'"
+carly ok
+carly close
+motion-at 600
+shot fx-agent-glow
+motion-at 2400
+shot fx-agent-glow-later
+increase-contrast on
+motion-at 2400
+shot fx-agent-glow-contrast

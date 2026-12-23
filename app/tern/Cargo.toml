@@ -1,0 +1,283 @@
+[package]
+name = "tern"
+description = "Tern: a native multiplexing terminal on the Stencil engine and design system: tabs of split panes over stencil-term, with shell integration, search and a command palette."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+autotests = false
+
+[[bin]]
+name = "tern"
+path = "src/main.rs"
+
+[dependencies]
+stencil-xml.workspace = true
+stencil-hash.workspace = true
+stencil-av.workspace = true
+flume.workspace = true
+# The devtools (`devtools` in the keymap) and the FPS meter (`devtools`
+# feature); on the web the crate is the FPS meter alone.
+stencil-devtools = { workspace = true, optional = true }
+# The daemon protocol: its messages (`src/pb.rs`, generated from
+# `proto/*.proto`) and their payloads as slices of the frame they came in.
+bytes.workspace = true
+prost.workspace = true
+dunce.workspace = true
+# Canvas blocks: the canvas editor's view and page points.
+jiff.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2.workspace = true
+# The power-off's filter params (`stencil_effects::screen::FilterTransition`).
+smallvec.workspace = true
+stencil-archive.workspace = true
+stencil-ast.workspace = true
+stencil-board.workspace = true
+# Canvas blocks: the document records the host's canvas hub sequences and
+# stores.
+stencil-canvas.workspace = true
+stencil-code.workspace = true
+stencil-vim.workspace = true
+stencil-color.workspace = true
+# Structured data files: the key paths a block opened beside is revealed at.
+stencil-data.workspace = true
+stencil-diff.workspace = true
+stencil-disasm.workspace = true
+stencil-editor.workspace = true
+# Native effects in its sheets and views (the `stencil_effects::Effects` plugin).
+stencil-effects.workspace = true
+# SQLite blocks: table encodings and Browse Data's clipboard parsing.
+encoding_rs.workspace = true
+regex.workspace = true
+# The in-app scanner: "Connect from mobile" codes in the camera's frames.
+rqrr.workspace = true
+stencil-encoding.workspace = true
+stencil-files.workspace = true
+stencil-filetype.workspace = true
+# Git blocks: the repository model, views' state and AI help on every target;
+# the engine (it runs the `git` executable) on process targets.
+stencil-git.workspace = true
+stencil-icons.workspace = true
+stencil-image.workspace = true
+stencil-diagram-view.workspace = true
+stencil-highlight.workspace = true
+stencil-i18n = { workspace = true, features = ["serde"] }
+stencil-kit = { workspace = true, features = ["serde"] }
+stencil-markdown-view.workspace = true
+stencil-math = { workspace = true, features = ["serde"] }
+stencil-media.workspace = true
+stencil-path.workspace = true
+stencil-platform = { workspace = true, features = ["associations", "audio", "camera", "locale", "tray"] }
+tern-lens.workspace = true
+stencil-lsp.workspace = true
+stencil-markdown.workspace = true
+stencil-macros.workspace = true
+# Model fences in markdown views (the `stencil_model::Models` plugin).
+stencil-model.workspace = true
+# Notebook blocks: the nbformat model, outputs and kernel requests on every
+# target; the Python kernel (it runs a `python` executable) on process
+# targets.
+stencil-notebook.workspace = true
+tern-plugins.workspace = true
+stencil-procs.workspace = true
+# The prompt bar's segments (the catalog everywhere; the engine runs next to
+# the pseudoterminals).
+tern-prompt.workspace = true
+# Screen blocks: the screen sharing protocol and the viewer's mirror (every
+# target); the daemon hosts sessions where the platform can capture.
+stencil-screen.workspace = true
+# SQLite blocks: the engine's data types and settings on every target; the
+# engine itself (bundled SQLite on a worker thread, data files as tables) on
+# process targets.
+stencil-db.workspace = true
+# Carly, the assistant: her window types everywhere; her omp agent, memory and
+# heartbeat engine where processes run.
+tern-carly.workspace = true
+tern-surface.workspace = true
+stencil-os.workspace = true
+stencil-term.workspace = true
+stencil-termview.workspace = true
+tern-icons.workspace = true
+stencil-textbuf.workspace = true
+stencil-thread.workspace = true
+stencil-time.workspace = true
+stencil-trace.workspace = true
+stencil-secrets.workspace = true
+stencil-settings.workspace = true
+stencil-spelling.workspace = true
+stencil-theme-geist.workspace = true
+# Screenshots (`stencil_ui::screenshot`): the window's and plot exports.
+stencil-ui = { workspace = true, features = ["capture"] }
+stencil-ui-loaders.workspace = true
+stencil-vcs.workspace = true
+stencil-webview.workspace = true
+stencil-window = { workspace = true, features = ["associations", "system", "webview"] }
+thiserror.workspace = true
+tracing.workspace = true
+url.workspace = true
+# The process profiler (`profiling`): Rust symbols in sampled stacks.
+rustc-demangle.workspace = true
+web-time.workspace = true
+yaml-rust.workspace = true
+xutf.workspace = true
+
+# Programs, sockets and the network: a browser tab has none of them (its
+# panes live in the daemon `tern web serve` fronts).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+getrandom.workspace = true
+# Sealed push and activity text (`sealed`): hosts seal for phones, phones
+# seal their answers.
+aes-gcm.workspace = true
+libc.workspace = true
+# The environment panes start from (a fresh login's) and the user's omp
+# (Carly, git AI help).
+stencil-login.workspace = true
+# Plugins' window half: Luau handlers on the UI thread (`plugins::window`).
+mlua.workspace = true
+# The `db` capability: read-only, bounded reads of a pane's SQLite files
+# (`caps::io`), the same build stencil-db links.
+rusqlite.workspace = true
+# World commands, shots, `tern ctl` and the control endpoint (`view::world`).
+stencil-harness.workspace = true
+# The file hub: hot-exit journals (deflate).
+miniz_oxide.workspace = true
+# Pane recordings (the daemon's `server::cast`), crash reports (`crash`):
+# gzipped; ABKit's `.tar.gz` builds (`managed::unpack`) too.
+flate2.workspace = true
+# The global allocator (`main.rs`; `lib.rs` on Android).
+mimalloc.workspace = true
+noq.workspace = true
+rustls.workspace = true
+stencil-net.workspace = true
+stencil-sshkey.workspace = true
+tokio.workspace = true
+# Remote links: what a host sends a client, compressed (`remote::proto`).
+zstd.workspace = true
+# The daemon's state file: its chunks' identity and its saves' checksums.
+xxhash-rust.workspace = true
+# Signing in to the Stencil account (`account`),
+# and notebook outputs' `http(s)` images (a browser tab fetches its own).
+ureq.workspace = true
+# ureq agents whose name lookups start their threads there (`stencil_thread::ureq`).
+stencil-thread = { workspace = true, features = ["ureq"] }
+
+# Desktop windows only.
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
+# The live audio a viewer hosts for an omp on another machine (`live_audio`).
+omp-voice.workspace = true
+# omp-voice's libopus, built without SIMD: its NEON paths fail under clang-cl
+# (Windows Arm64: MSVC's `__emit`, an undeclared `celt_inner_prod_neon`) and
+# its AVX2 paths under the Linux builds' GCC 8 (no `_mm_loadu_si64`). Plain C
+# is ample for one voice call.
+opusic-sys = { workspace = true, features = ["no-simd"] }
+# The serving side of the transport: host key files, policies, publishing.
+stencil-net = { workspace = true, features = ["server"] }
+toml.workspace = true
+# "Connect from mobile": the pairing link as a QR code.
+qrcodegen.workspace = true
+# Updates made from the build installed and a patch (`update::tree`).
+stencil-hpatch.workspace = true
+# Signed build manifests (`signed`): RSA signatures by Stencil's release key.
+rsa.workspace = true
+stencil-acp.workspace = true
+tern-acpchat.workspace = true
+# `tern ask`: a `?` line at the prompt, answered by omp in the pane.
+tern-ask.workspace = true
+# `tern docs`: the book, built in.
+tern-docs.workspace = true
+# Send to cloud's machines: the E2B API client (`cloud::provider`).
+stencil-e2b.workspace = true
+# ABKit's builds: `.tar.gz` entries, and `.zip` (Windows) through
+# `stencil-archive`.
+tar.workspace = true
+sysinfo.workspace = true
+# The browser bridge's WebSocket handshake (`daemon::web::ws`).
+sha1.workspace = true
+
+# The desktop pet (Clawdi) the palette turns on (`view::clawdi`): its window,
+# agent hooks and usage limits, on the hosts that open its window. tempfile:
+# the launch record's atomic rewrite (`launch_guard`), and on macOS a private,
+# short-lived editor for `crontab -e` when the user opts into a boot-time host.
+[target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
+tempfile.workspace = true
+tern-clawdi = { workspace = true, default-features = false }
+
+# mimalloc's options: its heap tagged as app memory, not IOAccelerator (`main.rs`).
+[target.'cfg(target_vendor = "apple")'.dependencies]
+libmimalloc-sys.workspace = true
+
+# The session daemon's named pipe, its DACL and user checks on Windows;
+# `remote doctor --host`'s UDP table.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+	"Win32_NetworkManagement_IpHelper",
+	"Win32_Networking_WinSock",
+] }
+
+# The web client: the daemon's WebSocket and the page's timers.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = [
+	"ReferrerPolicy",
+	"Request",
+	"RequestCredentials",
+	"RequestInit",
+	"RequestRedirect",
+] }
+
+# The Windows executable's icon resource. A host-side dependency: Cargo
+# matches build dependencies' `cfg` against the host, so it can't be limited
+# to Windows targets without losing cross-compiled (cargo-xwin) builds;
+# `build.rs` does nothing for other targets.
+[build-dependencies]
+embed-resource.workspace = true
+# The daemon protocol's messages from `proto/*.proto`: protox compiles the
+# schema in pure Rust (no `protoc`), prost-build writes the Rust.
+prost-build.workspace = true
+protox.workspace = true
+# The target-class aliases (`wasm`, `native`, `hosts`, `desktop`).
+stencil-cfg.workspace = true
+
+[features]
+default = ["cloud", "devtools", "workplane"]
+# The developer tools (⌥⌘I, palette: Toggle developer tools) and the FPS meter
+# (palette: Debug: Show FPS). On in dev builds and in what CI ships
+# (tools/build/package-tern.sh and tools/ios/testflight.sh name it beside
+# `--no-default-features`); a shipping build leaves it out to drop them.
+devtools = ["dep:stencil-devtools", "tern-clawdi/devtools"]
+# Send to cloud, Bring back from cloud and cloud environments in the palette,
+# tab menu and Settings › Hosts › Cloud (`cfg(cloud)`, build.rs). On in dev
+# builds, off in what CI ships: tools/build/package-tern.sh builds the `ci`
+# profile with `--no-default-features`, hiding them until they're released.
+cloud = []
+# The Workplane, a plane of agents: New Workplane in the palette and its row
+# in Settings › Keyboard (`cfg(workplane)`, build.rs). On in dev builds, off
+# in what CI ships, as `cloud` is, until it's released. The web client never
+# offers it: its build turns every default feature on (build.rs).
+workplane = []
+# Luau's native code generator for plugins: release builds turn it on
+# (tools/build/package-tern.sh, the justfile's `tern_release`); dev builds
+# interpret plugins and skip compiling it.
+luau-jit = ["tern-plugins/luau-jit"]
+
+[dev-dependencies]
+stencil-checkout.workspace = true
+tempfile.workspace = true
+
+# A Stencil relay on loopback for the remoting tests
+# (`stencil_net::testing::relay::LoopbackRelay`).
+[target.'cfg(unix)'.dev-dependencies]
+stencil-net = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true
+
+# One test binary for every file in tests/ (it.rs): see its docs.
+[[test]]
+name = "it"
+path = "tests/it.rs"

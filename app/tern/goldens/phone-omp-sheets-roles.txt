@@ -1,0 +1,12 @@
+# The Roles side of omp's /model hub on an iPhone (omp-sheets-02): one 64pt row per role in sentence
+# case with its cycle tag, its description (or "+2 fallbacks" when it has a chain) under it, and its
+# model's leaf on the right before a chevron; the fallback rows fold into their role's page, and the
+# roles footer's buttons leave for that page.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-picker-models-roles.jsonl" until s:1#12
+wait 500
+freeze-anims
+shot phone-omp-sheets-roles

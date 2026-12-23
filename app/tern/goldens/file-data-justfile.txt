@@ -1,0 +1,7 @@
+# A justfile opens as its recipe list: each recipe with its doc comment,
+# parameters and dependencies, grouped, ready to run.
+size 1280 800
+ready
+file open data/justfile tab
+file mode form
+shot file-data-justfile

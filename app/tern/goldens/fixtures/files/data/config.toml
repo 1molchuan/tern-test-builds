@@ -1,0 +1,26 @@
+# Server settings. Restart required.
+[server]
+host    = "0.0.0.0"
+port    = 9090     # behind nginx
+workers = 4
+tls     = false
+
+[database]
+url  = "postgres://app@localhost/app"
+pool = { min = 2, max = 16 }
+
+# Feature flags
+[features]
+beta      = ["search", "export"]
+telemetry = true
+
+# Scheduled jobs, run by the worker pool.
+[[jobs]]
+name    = "cleanup"
+every   = "1h"
+enabled = true
+
+[[jobs]]
+name    = "digest"
+every   = "24h"
+enabled = false

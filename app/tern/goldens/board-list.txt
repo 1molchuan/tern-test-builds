@@ -1,0 +1,12 @@
+# Board block as a list: the same launch TODO.md as sections of rows (tags
+# and dates at the end, done ones struck through), Backlog folded and the
+# notarize card selected; then with done cards hidden.
+ready
+board fixture launch
+zoom
+board view list
+board fold 0
+board select "Notarize"
+shot board-list
+board hide-done on
+shot board-list-hide

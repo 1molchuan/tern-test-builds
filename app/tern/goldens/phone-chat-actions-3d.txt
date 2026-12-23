@@ -1,0 +1,27 @@
+# Chat actions on an iPhone, the 3D viewer: in the transcript a model figure takes no finger (a drag over it scrolls the chat; its Reset glyph goes); a tap on the PLY octahedron opens it full screen: ‹ Chat, `ply · <its first comment>` centered over a `N triangles · N vertices`, the hint chip `Drag to turn · pinch to zoom` (the first two times), and a glass bar of Reset, Spin, Source and Copy. A drag turns the model; Spin starts the turntable (pressed); Reset flies the camera home and stops it; Source shows the fence's highlighted source.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-obj.jsonl" until 2
+wait 500
+shot phone-chat-actions-3d-chat
+touch down 1 195 430
+touch up 1 195 430
+media wait
+wait 300
+shot phone-chat-actions-3d
+touch down 1 120 420
+touch move 1 260 470 steps 8
+touch up 1 260 470
+wait 800
+shot phone-chat-actions-3d-turned
+click ".tn-lb-foot .tn-lb-fb:nth-child(2)"
+wait 600
+shot phone-chat-actions-3d-spin
+click ".tn-lb-foot .tn-lb-fb:nth-child(1)"
+wait 1200
+shot phone-chat-actions-3d-reset
+click ".tn-lb-foot .tn-lb-fb:nth-child(3)"
+wait 600
+shot phone-chat-actions-3d-source

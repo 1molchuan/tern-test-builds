@@ -1,0 +1,8 @@
+# Dismiss All Finished: omp's tray with one failed job, two running agents and three settled ones (CapabilityReview and LedgerScan done, SeqAudit stopped). A secondary press on a settled card opens its menu: Open Chat, Dismiss, then "Dismiss All Finished", which clears every settled card at once and leaves the running ones.
+size 1280 800
+ready
+surface-play "goldens/fixtures/omp-tray-settled.jsonl" until 1
+wait 700
+click ".sf-tray-card:nth-child(4)" right
+wait 300
+shot omp-tray-dismiss-all

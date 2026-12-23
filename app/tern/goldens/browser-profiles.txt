@@ -1,0 +1,50 @@
+# Browser profiles: a profile made with New profile… in a browser block's profile chip, whose menu
+# also lists Agents (the store agents' pages keep their data in); Settings › General › Browser making
+# that profile the store for new browser blocks and for agents' pages, and turning on Close after
+# opening in default browser; a new block then starting in the profile, and its Open in the default
+# browser closing it. Light, then dark.
+ready
+browser open "example.com"
+wait 300
+click ".tn-pane.on .kit-web-chip"
+wait 200
+click ".pop button.mi:nth-last-of-type(2)"
+wait 200
+type "Work"
+key Enter
+wait 300
+click ".tn-pane.on .kit-web-chip"
+wait 300
+shot browser-profiles-chip-menu
+key Escape
+wait 200
+prefs general
+prefs search "website data"
+wait 300
+click ".pf-pick[aria-label^='Website data for new']"
+wait 300
+shot browser-profiles-new-blocks-menu
+click ".pf-menu .mi:last-child"
+wait 200
+click ".pf-pick[aria-label^='Website data for agents']"
+wait 200
+click ".pf-menu .mi:last-child"
+wait 300
+shot browser-profiles-prefs
+prefs search "close after opening"
+wait 200
+click "[aria-label='Close after opening in default browser']"
+wait 300
+shot browser-profiles-close-pref
+appearance dark
+prefs search "browser"
+wait 300
+shot browser-profiles-prefs-dark
+appearance light
+prefs close
+browser open "example.org"
+wait 300
+shot browser-profiles-new-block
+click ".tn-pane.on [aria-label='Open in the default browser']"
+wait 450
+shot browser-profiles-closed

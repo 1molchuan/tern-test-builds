@@ -1,0 +1,7 @@
+# Bash done: intent and the frozen time in the head; one run box with the command and a 10-line output tail under "N earlier lines", its line settled green.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-bash-done.jsonl" until 7
+shot omp-tool-bash-done

@@ -1,0 +1,14 @@
+# Command lenses: `ps` as a process table; PID and the numeric columns keep their full width beside a long command, which cuts first in a narrow window.
+# The processes are a fixture's (fixtures/procs/ps-o.txt, ps-p.txt behind a shell function), never
+# the machine's.
+ready
+run "ps() { cat {fixtures}/../procs/ps$1.txt; }; clear"
+run "ps -o pid,ppid,%cpu,%mem,command -p $$,$PPID"
+wait 400
+shot lens-ps
+run "ps -p $$,$PPID"
+wait 400
+shot lens-ps-default
+size 640 700
+wait 400
+shot lens-ps-narrow

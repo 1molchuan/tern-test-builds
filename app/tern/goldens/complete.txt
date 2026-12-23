@@ -1,0 +1,8 @@
+# Native completion: the shell's Tab candidates for `git checkout fe` (local and remote branches, files) in the glass popover under the cursor, words lined up with `fe`; then the filter `p` narrows them across groups (the remote group, whose `prompt-bar` starts with it, leads) and ↓ moves the selection.
+ready
+feed "goldens/fixtures/complete.txt"
+shot complete
+type "p"
+key Down
+wait 300
+shot complete-filtered

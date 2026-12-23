@@ -1,0 +1,21 @@
+[package]
+name = "tern-tray"
+description = "Tern's menu bar icon as an app of its own: `tern-tray`, the executable of Tern.app's helper app Tern Tray. A package of its own so building tern links only `tern`; the helper links tern again (ThinLTO in release)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tern-tray"
+path = "src/main.rs"
+
+[dependencies]
+stencil-platform.workspace = true
+tern.workspace = true
+stencil-trace.workspace = true
+stencil-window.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,18 @@
+# Files on the phone, rename in the row (files-browse-10 A): the name becomes the field at row height
+# with its stem selected; a taken name is said under the row and Done dims until it is free.
+size 390 844 3
+phone
+home-indicator 34
+ready
+files fixture git
+ready
+files page
+touch down 1 200 564
+wait 800
+touch cancel 1
+click .fb-mi:nth-child(8)
+wait 300
+key Meta+a
+type "Cargo.toml"
+wait 300
+shot phone-files-browse-rename

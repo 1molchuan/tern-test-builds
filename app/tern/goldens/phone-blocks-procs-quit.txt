@@ -1,0 +1,16 @@
+# Process monitor on an iPhone, Quit… on a process's page: a sheet names the process, its pid and
+# how many helpers go with it, with Quit and a red Force Quit (SIGKILL); Cancel leads. The
+# processes are the synthetic table's.
+size 390 844 3
+phone
+home-indicator 34
+ready
+procs open
+procs interval 1000
+wait 2500
+procs select "tern"
+procs page
+wait 800
+procs quit
+wait 700
+shot phone-blocks-procs-quit

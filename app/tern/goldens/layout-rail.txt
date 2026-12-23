@@ -1,0 +1,9 @@
+# The rail layout: two-line tabs down the left edge, the terminal full height.
+ready
+layout rail
+run "ls -G"
+tab new
+run "git log --oneline -6 --color=always"
+split right
+run "git status -sb"
+shot layout-rail

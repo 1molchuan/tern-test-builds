@@ -1,0 +1,12 @@
+# A pnpm workspace member's package.json opens as its form: every dependency
+# syntax (workspace:, catalog: and catalog:<name>, an npm: alias, a dist-tag,
+# GitHub and git refs, file: and link:, a tarball URL, jsr:) with its locked
+# version from the root's pnpm-lock.yaml; non-registry values are chips, and
+# a head chip reaches the workspace root. At 780px the table no longer fits
+# beside the scripts: it takes the whole width and the scripts go below.
+size 1280 800
+ready
+file open data/pnpm/apps/web/package.json tab
+shot file-data-pnpm-member
+size 780 800
+shot file-data-pnpm-member-wrapped

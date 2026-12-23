@@ -1,0 +1,25 @@
+# Run finishes in place while Done is visible. Run it again near the bottom: the
+# composer now covers the footer, so Peek offers to bring the output into view.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-run.jsonl" until 3
+wait 300
+scroll 10
+wait 300
+click .code-run
+wait 1000
+wait 1000
+shot phone-chat-actions-run-done
+scroll 23
+wait 300
+click .code-run
+wait 1000
+wait 1000
+# Peek enters after the last output frame places the footer.
+wait 500
+shot phone-chat-actions-run-away
+click .toast-act
+wait 600
+shot phone-chat-actions-run-peek

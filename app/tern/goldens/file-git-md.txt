@@ -1,0 +1,6 @@
+# Rendered Markdown in a repository: change marks in the left margin, a bar
+# beside the changed paragraph, table and the added task, a wedge where a
+# list item was deleted.
+ready
+file fixture gitmd split
+shot file-git-md

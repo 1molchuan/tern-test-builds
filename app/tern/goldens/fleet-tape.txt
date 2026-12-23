@@ -1,0 +1,39 @@
+# The Work Tape over omp's chat (a full sheet, omp's generated fleet fixture): the head (Work Tape, LIVE while the cursor follows, Back to Glance; 8 lanes, the elapsed time, how many failed, the zoom showing All, Follow live on), the overview (a density strip per kind of work over the whole axis, failures marked red under them) with its legend, the ruler (round steps with minor marks between them, 12:00 now), the lanes in the glance's order (UxCharts and CI · pr 2817 failed, UxPhone, UxMenus, UxDialogs, verb-bench and cargo build --release running, UxSettings done), each a glyph, name and omp's facts beside its spans (colored by kind: reads cyan, edits amber, commands and jobs violet; failures red, running ones striped and breathing at the live edge, narrow spans their shape or color alone), the first lane selected; below them UxCharts' steps (its failure marked; its `Bash rg · cargo` call followed by the two programs it ran, each with its source, a bar where in the call it ran and how long it took, cargo's failure red) and the moment inspector (the failure, its kind and times, no door since it is about the lane itself, UxCharts' steps and where its time went, Retry UxCharts, Open agent thread ↵); the foot (Time cursor, Following live edge, the keys). Then ← thirteen times: the cursor line over the lanes and its time on the ruler, Scrubbed into history, LIVE gone, the moment under it ringed, marked in the steps and in the inspector; then W four times: the window zoomed about the cursor, framed on the overview with the rest dimmed, finer steps on the ruler, labels back in the wider spans; then 0 and the whole tape in light.
+size 1440 900
+ready
+appearance dark
+surface-play "goldens/fixtures/fleet-tape.jsonl" until 2
+wait 500
+freeze-anims
+shot fleet-tape
+thaw
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+key Left
+wait 400
+freeze-anims
+shot fleet-tape-scrub
+thaw
+key w
+key w
+key w
+key w
+wait 200
+freeze-anims
+shot fleet-tape-zoom
+thaw
+key 0
+appearance light
+wait 500
+freeze-anims
+shot fleet-tape-light

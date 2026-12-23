@@ -1,0 +1,25 @@
+# Tab in the completion popover picks, as ↵ does, and closes it, from a live zsh (compsys plus this checkout's tern-complete, none of the user's startup files) in the file fixtures: Tab on `cat l` opens the popover with latin1.txt and links.txt; Tab puts the selected latin1.txt in the line and closes the popover, so `x` types on after it. Again with the filter `k`: Tab picks links.txt and one ↵ runs the line.
+ready
+run "cd {fixtures} && clear && exec env ZDOTDIR={fixtures}/../complete-zsh zsh -i"
+expect "files %"
+type "cat l"
+expect "cat l"
+key Tab
+completing
+key Tab
+expect "cat latin1.txt"
+shot complete-tab
+type "x"
+expect "cat latin1.txt x"
+key Ctrl+u
+type "cat l"
+expect "cat l"
+key Tab
+completing
+type "k"
+key Tab
+expect "cat links.txt"
+key Enter
+expect "Quick Look: force-click a path or a link."
+ready
+shot complete-tab-ran

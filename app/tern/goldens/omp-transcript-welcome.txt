@@ -1,0 +1,6 @@
+# The welcome splash 3 s in: omp's mark (settled in the ink) beside the wordmark with the version under it, and the passing tip while it shows.
+ready
+freeze-anims
+surface-play "goldens/fixtures/omp-transcript-welcome.jsonl" until 2
+motion-at 3000
+shot omp-transcript-welcome

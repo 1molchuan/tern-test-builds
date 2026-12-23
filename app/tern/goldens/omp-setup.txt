@@ -1,0 +1,24 @@
+# `omp setup` as a native page: the splash (omp's lockup as the welcome draws it, the Enter hint); the Sign in step (setup header with the stepper on Sign in, the provider sheet seated under it, the selection two rows down, Skip and Sign in); the Model step (Sign in checked, the model sheet with the demo model current, its preview, Skip and Set as default); the outro after saving (You're all set, the default model, Starting omp… with an indeterminate bar).
+ready
+surface-play "goldens/fixtures/omp-setup.jsonl" until s:2#1
+motion-at 3000
+shot omp-setup-splash
+
+surface-play "goldens/fixtures/omp-setup.jsonl" from s:2#1 until s:2#4
+motion-at 3000
+shot omp-setup-sign-in
+
+surface-play "goldens/fixtures/omp-setup.jsonl" from s:2#4 until s:2#5
+motion-at 3000
+shot omp-setup-model
+
+surface-play "goldens/fixtures/omp-setup.jsonl" from s:2#5 until s:2#7
+motion-at 600
+shot omp-setup-outro
+
+# A short, narrow window: the model sheet fills the width under the header and drops its preview.
+size 900 600
+motion-at 3000
+surface-play "goldens/fixtures/omp-setup.jsonl" until s:2#5
+motion-at 3000
+shot omp-setup-model-narrow

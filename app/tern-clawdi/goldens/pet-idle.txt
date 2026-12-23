@@ -1,0 +1,9 @@
+# The pet at rest: both characters. Pet size 40 keeps the window compact
+# (500 × 557).
+size 500 557
+pet-size 40
+wait 400
+shot pet-idle-flower
+shape cat
+wait 400
+shot pet-idle-cat

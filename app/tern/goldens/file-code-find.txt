@@ -1,0 +1,6 @@
+# The find bar in a code block searching a regular expression: every match marked, the
+# current one selected, the count in the bar.
+ready
+file open sample.rs split
+file find "Task::\\w+" regex
+shot file-code-find

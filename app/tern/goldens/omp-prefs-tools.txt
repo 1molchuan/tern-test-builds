@@ -1,0 +1,5 @@
+# Tools page, a long page scrolled by the section rail to GitHub (its card lit as a focused row, focus from omp's Tab + arrows).
+ready
+surface-play "goldens/fixtures/omp-prefs-tools.jsonl" until s:2#1
+wait 500
+shot omp-prefs-tools

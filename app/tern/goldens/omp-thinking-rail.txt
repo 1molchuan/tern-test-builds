@@ -1,0 +1,28 @@
+# A thought's rail: every step is whole while the thought streams, only the newest stays open after it ends, and all fold after a tool call or reply. A line said again in a row is drawn once with its count. Anthropic's "Still …" runs (read without "Still"), OpenAI's bare titles, Gemini's titled paragraphs; a click opens a folded step; Spine and Console; then a thought streaming, whose repeat typing out stays hidden until it is said whole.
+size 1100 1500
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-thinking-rail.jsonl" until 1
+wait 300
+shot omp-thinking-rail
+click "[data-id='a1.k0/body'] .sf-step:nth-child(1) .sf-step-head"
+wait 300
+shot omp-thinking-rail-open
+palette "Chat style: Spine"
+key Enter
+wait 300
+shot omp-thinking-rail-spine
+palette "Chat style: Console"
+key Enter
+wait 300
+shot omp-thinking-rail-console
+palette "Chat style: Reader"
+key Enter
+surface-play "goldens/fixtures/omp-thinking-rail.jsonl" from 1 until 2
+wait 2000
+shot omp-thinking-rail-live
+surface-play "goldens/fixtures/omp-thinking-rail.jsonl" from 2 until 3
+wait 2000
+shot omp-thinking-rail-live-more

@@ -1,0 +1,17 @@
+# A browser PiP thrown toward the top left (pip fling: released from rest at -800,-1800 px/s; a
+# mostly sideways throw past the frame's edge would stash it), held 120 ms into its landing spring:
+# mid-flight, its tilt turning with it.
+ready
+run "ls -G"
+split right
+run "git log --oneline -12 --color=always"
+pip new br "example.com"
+webview ".tn-pane.pip .kit-web-page" url "https://example.com/"
+webview ".tn-pane.pip .kit-web-page" title "Example Domain"
+webview ".tn-pane.pip .kit-web-page" loading 1
+focus left
+wait 700
+freeze-anims
+pip fling -800 -1800
+motion-at 120
+shot pip-browser-fling-50

@@ -1,0 +1,10 @@
+# The pane sliding in over the stage, held mid-way.
+ready
+files fixture small
+ready
+files hide
+wait 400
+freeze-anims
+files show
+motion-at 140
+shot files-anim-open

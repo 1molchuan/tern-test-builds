@@ -1,0 +1,15 @@
+# A tap on a lens row opens the file it names (terminal-actions-01): `git status -sb` lists the
+# changed files in 32px rows, and a finger's tap on `src/lib.rs`'s row (beside its name, not on the
+# link) opens the file's page over the terminal, its Back naming the terminal, as tapping the path
+# in the grid does.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "rm -rf /tmp/tern-ta-open && mkdir -p /tmp/tern-ta-open && cd /tmp/tern-ta-open && git init -q -b main && export GIT_AUTHOR_NAME=tern GIT_AUTHOR_EMAIL=tern@example.com GIT_COMMITTER_NAME=tern GIT_COMMITTER_EMAIL=tern@example.com GIT_AUTHOR_DATE='2026-01-02T10:00:00Z' GIT_COMMITTER_DATE='2026-01-02T10:00:00Z' && mkdir -p src && echo a > src/lib.rs && echo b > src/prompt.rs && git add . && git commit -qm init && echo c >> src/lib.rs && echo d >> src/prompt.rs && echo e > mobile.txt"
+run "git status -sb"
+wait 600
+shot phone-terminal-actions-blocks-open-before
+touch tap 1 230 312
+wait 800
+shot phone-terminal-actions-blocks-open

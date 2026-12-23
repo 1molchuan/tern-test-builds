@@ -1,0 +1,20 @@
+# Range mode: Select, then the first and the last commit; the checks take the left edge, the
+# lanes stay, the span tints, and the bar copies the range or opens its page.
+size 390 844 3
+phone
+home-indicator 34
+ready
+git open fixture
+wait 400
+click .gp-select
+wait 400
+touch down 1 220 206
+touch up 1 220 206
+wait 100
+touch down 1 220 330
+touch up 1 220 330
+wait 500
+shot phone-git-repo-range
+click .gp-view
+wait 600
+shot phone-git-repo-range-page

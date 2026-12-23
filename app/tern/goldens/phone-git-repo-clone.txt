@@ -1,0 +1,33 @@
+# Git where there is no repository, on an iPhone (git-repo-11): New git block in a folder git
+# doesn't track opens the No repository here sheet, the white Create repository over a quiet
+# Clone repository…. Clone is a form sheet (Cancel · Clone repository · Clone): URL | GitHub | Gitea,
+# here GitHub with owner/repo typed and the URL it resolves to under it, then Clone into naming the
+# folder; Change opens the folder picker sheet over the form: the folder's path over Enclosing
+# folder and its folders, Clone here at its foot. Into drafts, then Clone here: the form clones
+# into drafts/rust.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "mkdir -p \"$TMPDIR/tern-notes/drafts\" \"$TMPDIR/tern-notes/site\" && cd \"$TMPDIR/tern-notes\""
+git-read
+palette New git block
+key Enter
+wait 700
+shot phone-git-repo-norepo
+click .gp-bsnew
+wait 600
+click ".dlg-seg button:nth-child(2)"
+wait 300
+click ".dlg-in input"
+type "rust-lang/rust"
+wait 300
+shot phone-git-repo-clone
+click .gp-into
+wait 700
+shot phone-git-repo-folders
+click ".gp-folders .ps-row:nth-child(2)"
+wait 400
+click ".gp-folders .ps-primary"
+wait 700
+shot phone-git-repo-clone-into

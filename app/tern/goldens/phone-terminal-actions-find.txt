@@ -1,0 +1,22 @@
+# Find on an iPhone, the keyboard up (the window short of its height, the home indicator out of it):
+# Find (the ⋯ sheet's tile, or the Terminal Actions sheet's) docks a 56pt bar right above the keyboard, where
+# the key row was: the field a pill with `fix` and the tabular `N of M` inside it, 44pt ↑ and ↓,
+# and Done. ↵ steps to older matches (a selection tick each); the current one sits a third down
+# the pane, which stops above the bar, so no match is ever under it.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "git log --oneline -60"
+click .ph-more
+wait 600
+click ".ps-tile[data-key=find]"
+wait 300
+home-indicator 0
+size 390 470 3
+wait 400
+type "fix"
+key Enter
+key Enter
+wait 600
+shot phone-terminal-actions-find

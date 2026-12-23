@@ -1,0 +1,19 @@
+# Task-manager meters roll: a new sample lands and the CPU and GPU shares roll only their changed
+# digits (frozen ~80 ms in), memory and the load summary snap; the filter's match count rolls as the filter
+# narrows. The processes are the synthetic table's (headless runs never show the machine's);
+# `procs sample` lands the new sample.
+size 1600 900
+ready
+procs open
+wait 2500
+freeze-anims
+procs sample
+motion-at 80
+shot fx-procs-roll
+thaw
+procs filter "t"
+wait 600
+freeze-anims
+procs filter "te"
+motion-at 80
+shot fx-procs-roll-filter

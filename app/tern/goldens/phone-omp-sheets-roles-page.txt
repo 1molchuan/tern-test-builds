@@ -1,0 +1,25 @@
+# A role's page inside the /model sheet on an iPhone (omp-sheets-02): a tap on Default pushes it,
+# headed `‹ Roles` · Default · Done. Its model, then the fallbacks with their drag handles, Add
+# fallback, then Thinking level and the In the model cycle switch (on: cycle 2). Then a long press
+# on the second fallback lifts its menu (Move up, Replace, Remove), and Remove takes the row out
+# with an undo toast: omp has no undo, so `roles:clear` goes only when the toast leaves.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-picker-models-roles.jsonl" until s:1#12
+wait 300
+click ".pk-row[data-v='role:default']"
+wait 600
+freeze-anims
+shot phone-omp-sheets-roles-page
+thaw
+click ".pg-fb[data-v='1']" right
+wait 500
+freeze-anims
+shot phone-omp-sheets-roles-menu
+thaw
+click ".pm-i[data-v='remove']"
+wait 500
+freeze-anims
+shot phone-omp-sheets-roles-undo

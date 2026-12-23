@@ -1,0 +1,52 @@
+# Overview colors and tab actions stay in Mission Control, even on another session's tab.
+ready
+layout studio
+tabs vertical
+ready
+session rename "Development"
+rename "Editor"
+context tab
+click ".tn-tc-sw[data-tc=blue]"
+tab new
+ready
+rename "Server"
+split right
+ready
+context tab
+click ".tn-tc-sw[data-tc=teal]"
+session new "Website"
+ready
+rename "Preview"
+context tab
+click ".tn-tc-sw[data-tc=orange]"
+cross-session-click stay
+peek mission
+wait 300
+shot mission-control-colors
+click ".tp-mc .tp-tab[aria-label=Server] .tp-blk" right
+wait 300
+shot mission-control-menu
+click ".pop > .mi"
+key Meta+a
+type "API server"
+key Enter
+wait 300
+shot mission-control-renamed
+key Shift+F10
+click ".pop > .has-sub"
+wait 300
+shot mission-control-move-menu
+click ".mi-subpop > .mi"
+wait 300
+shot mission-control-moved
+# Canceling Close tab keeps it; accepting closes that card, not the active Preview tab.
+confirm-close always
+click ".tp-mc .tp-tab[aria-label='API server'] .tp-blk" right
+click ".pop > .mi:last-child"
+click ".mdl-cancel"
+wait 200
+click ".tp-mc .tp-tab[aria-label='API server'] .tp-blk" right
+click ".pop > .mi:last-child"
+click ".mdl-go"
+wait 300
+shot mission-control-closed

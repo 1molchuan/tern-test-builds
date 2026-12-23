@@ -1,0 +1,29 @@
+[package]
+name = "stencil-mesh"
+description = "UI-free 3D models: lenient, streaming-friendly OBJ/MTL, PLY, VRML97/X3D Classic, STL, glTF 2.0/GLB, FBX, USD/USDZ and 3DS parsing (gzip-wrapped files too) into triangles, lines and points with their materials, plus the orbit camera maths that frames them."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-filetype.workspace = true
+stencil-i18n.workspace = true
+stencil-hash.workspace = true
+draco-core.workspace = true
+lz4_flex.workspace = true
+miniz_oxide.workspace = true
+stencil-xml.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+skrifa.workspace = true
+stencil-archive.workspace = true
+stencil-color.workspace = true
+stencil-encoding.workspace = true
+stencil-math = { workspace = true, features = ["serde"] }
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

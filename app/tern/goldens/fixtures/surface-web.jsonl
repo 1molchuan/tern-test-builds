@@ -1,0 +1,4 @@
+{"t":0,"dir":"out","verb":"pty","body":"A page the agent showed:\r\n"}
+{"t":10,"dir":"out","verb":"o","body":{"id":"page","mode":"flow","title":"web"}}
+{"t":20,"dir":"out","verb":"f","body":{"sf":"page","s":1,"ops":[["add","main","page",null,{"id":"main","k":"col","c":[{"id":"intro","k":"text","p":{"text":"The docs, live:"}},{"id":"docs","k":"web","p":{"url":"https://example.com/docs","title":"Example docs","h":"320px"}}]}]]}}
+{"t":30,"dir":"out","verb":"pty","body":"Done.\r\n"}

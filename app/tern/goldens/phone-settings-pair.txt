@@ -1,0 +1,16 @@
+# Pairing from the phone (settings-06): "Pair a computer" opens the scanner as a phone sheet, the
+# camera's frame under corner brackets (headless has no camera: the frame says so), the two steps
+# to show the code on the computer and "Add a host by address" in the foot. Then a code is read:
+# the brackets turn green and close in, the pill names the computer and the confirm card names the
+# account, a shortened host key and the code's time left over Cancel and Pair. Last, a code that
+# does not say when it expires: no Code row.
+size 390 844 3
+phone
+home-indicator 34
+ready
+remote scan
+shot phone-settings-pair-scan
+remote scan-code can@studio 581
+shot phone-settings-pair-found
+remote scan-code you@build-01 0
+shot phone-settings-pair-found-noexp

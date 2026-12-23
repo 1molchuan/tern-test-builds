@@ -1,0 +1,21 @@
+# Settings › Carly › Scheduled tasks on the phone: one card per job with its Active switch (51×31),
+# schedule line, last run, ▷ Run now, Edit › and ⋯; the paused Release build's switch is off and the
+# failing Dev server alive carries a Failing badge. Then the ⋯ menu of Dev server alive open
+# (`phone-settings-cards-carly-menu`).
+size 390 844 3
+phone
+home-indicator 34
+ready
+carly task add {"title":"Morning briefing","when":"daily 09:00","prompt":"Summarize today's priorities."}
+carly task add {"title":"Release build","on":"command_finished","check":"return function() return nil end","paused":true}
+carly task add {"title":"Dev server alive","when":"every 5m","check":"return function() return nil end"}
+carly task run 1 "Your release review starts at 09:30."
+carly task run 1 "HEARTBEAT_OK"
+carly task fail 3 "check exceeded 50 ms"
+prefs carly
+carly lua "cx:action('carly_tasks'); return 'Opened Scheduled tasks'"
+wait 500
+shot phone-settings-cards-carly
+click ".tn-ct[data-task='3'] .tn-ct-more"
+wait 400
+shot phone-settings-cards-carly-menu

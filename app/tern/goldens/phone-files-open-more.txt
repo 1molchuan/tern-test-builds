@@ -1,0 +1,14 @@
+# ⋯ on a file page: the pane & tab sheet headed by the file (its folder and size) starts with the
+# file's own groups: Keep as tab (the page as a tab of its own), Share…, Copy path, Show in Files;
+# View: Wrap lines, View as hex; File: Line endings, Encoding, Auto-save, Revert to saved.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open sample.rs
+wait 300
+click .ph-more
+wait 900
+shot phone-files-open-more

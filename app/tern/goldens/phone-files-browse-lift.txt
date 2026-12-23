@@ -1,0 +1,19 @@
+# Files on the phone, a long press (files-browse-08 A): the row lifts into a live preview (the file's head,
+# its changes marked) over the dimmed, blurred page, with the whole menu under it: Open · Open in New
+# Tab · Insert Path at Prompt · Copy Path · Share… · Rename · Duplicate · Move… · Select · Move to
+# Trash.
+size 390 844 3
+phone
+home-indicator 34
+ready
+files fixture git
+ready
+files page src
+touch down 1 200 228
+# The finger lifts the row at 500 ms; its preview reads the file, its git versions and their diff
+# in real time before the clock runs on.
+wait 500
+file wait peek
+wait 800
+shot phone-files-browse-lift
+touch cancel 1

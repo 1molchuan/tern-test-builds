@@ -1,0 +1,7 @@
+# Python notebook cell: a language icon beside the title; the code and its output in one run box, its line settled green.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-eval-py.jsonl" until 4
+shot omp-tool-eval-py

@@ -1,0 +1,5 @@
+# Agents config hub as a picker: source scopes with counts, override columns, a disabled agent dimmed, reviewer previewed with its system prompt.
+ready
+surface-play "goldens/fixtures/omp-panel-agents-config.jsonl" until 3
+freeze-anims
+shot omp-panel-agents-config

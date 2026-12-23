@@ -1,0 +1,10 @@
+# A useful background result stays as an alert, with its task title and steps.
+ready
+carly task add {"title":"Release build","when":"every 30m","prompt":"Check the build."}
+carly task fire 1
+carly step ok "Read the release build"
+carly task run 1 "The `cargo test` run finished with 3 failures in `parser::tests`."
+shot carly-task-said
+carly task fire 1
+carly task fail 1 "Task took too long"
+shot carly-task-failed

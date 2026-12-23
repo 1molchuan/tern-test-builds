@@ -1,0 +1,28 @@
+# Sign in on an iPhone (omp-sheets-12): first GitHub Enterprise's question, Cancel leading the
+# head, "Sign in" over "GitHub Copilot", the field and Continue as the one pill. Then the device
+# flow: the code 3F9C-7Q2K as the hero well (no copy glyph), the link as a pill with Copy, the
+# waiting row, and one white "Copy code & open GitHub"; then the code tapped: "✓ Copied" under it.
+# Then "Enabling models…".
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-panel-login.jsonl" until 2
+wait 600
+freeze-anims
+shot phone-omp-sheets-login-prompt
+thaw
+surface-play "goldens/fixtures/omp-panel-login.jsonl" from 2 until 3
+wait 600
+freeze-anims
+shot phone-omp-sheets-login
+thaw
+click [data-role='omp.login.code']
+wait 300
+freeze-anims
+shot phone-omp-sheets-login-copied
+thaw
+surface-play "goldens/fixtures/omp-panel-login.jsonl" from 3 until 4
+wait 600
+freeze-anims
+shot phone-omp-sheets-login-models

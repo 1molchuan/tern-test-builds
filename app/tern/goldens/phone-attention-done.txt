@@ -1,0 +1,17 @@
+# Done in sight (attention-13): an agent finishing its turn (OSC 7501) in the pane you are looking at
+# gets no banner and no entry. The top bar's tab icon draws a check, its ring filling and then the
+# tick drawing on, while one glint runs along the bar's hairline (and a success haptic plays); the
+# check holds a moment, then goes, and the bell stays quiet.
+size 390 844 3
+phone
+home-indicator 34
+ready
+freeze-anims
+feed "goldens/fixtures/status-done.txt"
+motion-at 100
+shot phone-attention-done-glint
+motion-at 600
+shot phone-attention-done-check
+thaw
+wait 2000
+shot phone-attention-done-rest

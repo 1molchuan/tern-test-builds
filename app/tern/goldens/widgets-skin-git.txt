@@ -1,0 +1,36 @@
+# Widget bar: the Branch widget in each style, in a checkout on feat/widget-cards with a conflict,
+# 3 modified, 2 staged and 1 untracked paths, 2 commits to push and 1 to pull. Branch (the default):
+# the branch icon, `feat/` dim and `widget-cards` strong, the counts in the house git colors and
+# ↑2 ↓1. Pill: a capsule led by a red state dot, the name, and past a hairline ↑2 ↓1. Change bar:
+# the icon, one small bar split by kind, the total 7 and ↑2 ↓1. Counts: the counts and arrows alone.
+# Then the pill and the branch in the pills look (the widget is the capsule), and a clean checkout in
+# step with its upstream: the branch alone, the pill's hollow dot and check, the change bar's green
+# track, the counts' check.
+size 1280 800
+ready
+run "mkdir -p \"$TMPDIR/tern-wg-git\" && cd \"$TMPDIR/tern-wg-git\" && export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=tern GIT_AUTHOR_EMAIL=tern@example.com GIT_COMMITTER_NAME=tern GIT_COMMITTER_EMAIL=tern@example.com GIT_AUTHOR_DATE='2026-09-01T10:00:00Z' GIT_COMMITTER_DATE='2026-09-01T10:00:00Z' && git init -q --bare origin.git && git init -q -b feat/widget-cards repo && cd repo && echo a > log.txt && touch bar.rs feeds.rs face.rs && git add . && git commit -q -m one && git remote add origin ../origin.git && git push -q -u origin feat/widget-cards && git clone -q -b feat/widget-cards ../origin.git ../other && (cd ../other && echo b >> log.txt && git commit -qam two && git push -q) && git fetch -q && echo c >> log.txt && git commit -qam three && git commit -q --allow-empty -m four && git clone -q -b feat/widget-cards ../origin.git ../clean && clear"
+run "git merge -q --no-edit origin/feat/widget-cards; echo x >> bar.rs && echo x >> feeds.rs && echo x >> face.rs && printf x > card.rs && printf x > card.css && git add card.rs card.css && touch notes.md && clear"
+git-read
+widgets fixture
+widgets set cwd spacer git@branch clock
+wait 300
+shot widgets-skin-git-branch
+widgets set cwd spacer git@pill clock
+wait 300
+shot widgets-skin-git-pill
+widgets set cwd spacer git@changes clock
+wait 300
+shot widgets-skin-git-changes
+widgets set cwd spacer git@counts clock
+wait 300
+shot widgets-skin-git-counts
+widgets look pills
+widgets set cwd spacer git@pill git@branch clock
+wait 300
+shot widgets-skin-git-pills-look
+widgets look plain
+run "cd ../clean && clear"
+git-read
+widgets set cwd spacer git@branch git@pill git@changes git@counts clock
+wait 300
+shot widgets-skin-git-clean

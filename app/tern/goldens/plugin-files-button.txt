@@ -1,0 +1,15 @@
+# Plugin Files button: the hello fixture's `tern.files.button` adds a sparkle button to the Files header, before
+# More, shown on hover with the other tools. Clicking it runs the plugin's handler with the pane, which toasts
+# "Hello <folder>" over the selected row's path.
+ready
+plugins fixtures
+files fixture small
+ready
+files wait
+files select docs
+hover .ft-head
+wait 300
+shot plugin-files-button-header
+click .ft-plugin[data-id=greet]
+wait 300
+shot plugin-files-button

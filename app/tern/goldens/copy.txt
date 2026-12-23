@@ -1,0 +1,10 @@
+# Copying a selection: the cells flash and a "Copied" chip rises from them in the same frame.
+ready
+run "git log --oneline -16 --color=always"
+move 330 160
+down
+move 700 220
+up
+copy
+wait 120
+shot copy

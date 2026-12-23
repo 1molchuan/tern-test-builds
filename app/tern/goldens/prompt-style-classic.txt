@@ -1,0 +1,4 @@
+# Prompt style classic: powerlevel10k's classic, full frame; the bar and prompt Tern draws for the preset's sample (model::sample, dark background, the dark theme's colors), sent as an explicit payload, after a failed npm test.
+ready
+feed "goldens/fixtures/prompt-style-classic.txt"
+shot prompt-style-classic

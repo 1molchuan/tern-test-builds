@@ -1,0 +1,15 @@
+# Usage sheet, overview: toolbar (Overview/Details segmented control, 'Updated 25s ago', Refresh), a well of four headline figures (Tightest quota '0% left' in the error tone for Chat Requests · Github Copilot; Past year; Last 30 days with a 30-bar spend spark; Busiest day), then Quotas: one row per provider (status dot, name, '4 accounts', 'N resets banked' in the provider column; each window label · meter · '% left' · reset time on aligned tracks, healthy meters in quiet ink, the 7 Day one warning, Copilot's 'No data' window as an amount) and footnote rows for Untouched, No usage data and No quotas reported. Scrolled: the Activity calendar (53 weeks, month labels, M/W/F gutter) over '245 active days · longest streak 12 days' and a Less–More legend. Then Details: per-provider head and limit tables with one row per account.
+ready
+surface-play "goldens/fixtures/omp-panel-usage.jsonl" until 2
+wait 900
+freeze-anims
+shot omp-panel-usage
+move 640 600
+wheel 0 800
+shot omp-panel-usage-activity
+thaw
+surface-play "goldens/fixtures/omp-panel-usage.jsonl" from 2 until 3
+wheel 0 -2000
+wait 900
+freeze-anims
+shot omp-panel-usage-details

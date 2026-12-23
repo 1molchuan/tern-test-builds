@@ -1,0 +1,9 @@
+# Carly discovers palette actions and runs both labels and ids.
+ready
+carly tool lua {"code":"local rows = cx.actions:list('new tab'); assert(#rows > 0); local row = cx.actions:describe('new_tab'); assert(row.id == 'new_tab' and row.group == 'Tern'); assert(type(row.keys) == 'table' and type(row.available) == 'boolean'); local keys = cx.actions:keys(); assert(type(keys) == 'table'); return rows"}
+carly ok
+carly lua "local row = cx.actions:describe('new_tab'); cx.actions:run(row.label); cx:action('new_tab'); return #cx.session:tabs()"
+carly ok
+shot carly-actions
+carly tool lua {"code":"local ok, err = pcall(function() cx.actions:run('not_a_registered_action') end); assert(not ok); return tostring(err)"}
+carly ok

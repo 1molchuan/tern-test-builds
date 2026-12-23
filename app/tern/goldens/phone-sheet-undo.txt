@@ -1,0 +1,15 @@
+# Park pane from the pane & tab sheet on an iPhone: the sheet drops, the pane goes to the parked
+# panes, and an Undo toast rises at the bottom of the screen, in thumb reach above the home
+# indicator, one row with a real Undo button.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+split right
+ready
+click .ph-more
+wait 900
+click [data-key='park']
+wait 700
+shot phone-sheet-undo

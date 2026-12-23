@@ -1,0 +1,29 @@
+# Web search: pending inline with spinner, then a card: answer md with citations over its 5 sources as a grid of cards (mark · domain · age, title). Then a search with no answer: folded, its 10 sources as cards without excerpts; unfolded, each card shows its page excerpt. The same open card in Spine and Console, then Reader in a narrow pane (one column).
+size 1100 1900
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-web-search.jsonl" until 4
+shot omp-tool-web-search-pending
+surface-play "goldens/fixtures/omp-tool-web-search.jsonl" from 4 until 5
+shot omp-tool-web-search
+surface-play "goldens/fixtures/omp-tool-web-search.jsonl" from 5 until 7
+wait 300
+shot omp-tool-web-search-answerless
+click "[data-role='omp.tool.web_search'] > .sf-tool-head"
+wait 300
+shot omp-tool-web-search-answerless-open
+palette "Chat style: Spine"
+key Enter
+wait 300
+shot omp-tool-web-search-spine
+palette "Chat style: Console"
+key Enter
+wait 300
+shot omp-tool-web-search-console
+palette "Chat style: Reader"
+key Enter
+size 560 1900
+wait 300
+shot omp-tool-web-search-narrow

@@ -1,0 +1,12 @@
+# Autoresearch dashboard sheet (lg, centered) titled 'Speed up the markdown parser · Autoresearch': the goal and a setup line (mode on, p50_ms lower is better, segment 2, 24 runs per segment, branch); the stats strip (best 17.62ms −26.7% vs baseline, baseline 24.05ms run #1 a3f9c2e, confidence 3.4×, 14 / 24 runs with a kept/discarded/failed meter); alloc and peak RSS at the best run; a live 'Running' strip with elapsed time and the benchmark command; p50_ms per run as bars; the 14 runs newest first (outcome dot, metric, change vs baseline, alloc, RSS, commit, change made) with the best run marked; '5 runs archived from earlier segments'; Close in the footer. Then the run finished and waits to be logged (warning strip); then Close hovered (its tooltip names the key); then a fresh segment measuring its baseline (empty state under the running strip).
+ready
+surface-play "goldens/fixtures/omp-panel-autoresearch.jsonl" until 1
+freeze-anims
+shot omp-panel-autoresearch
+surface-play "goldens/fixtures/omp-panel-autoresearch.jsonl" from 1 until 2
+shot omp-panel-autoresearch-pending
+hover [data-role='omp.overlay.autoresearch'] [data-role='omp.btn']
+wait 700
+shot omp-panel-autoresearch-tooltip
+surface-play "goldens/fixtures/omp-panel-autoresearch.jsonl" from 2 until 3
+shot omp-panel-autoresearch-empty

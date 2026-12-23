@@ -1,0 +1,7 @@
+# Thinking while it streams: one quiet head line (starburst in the thinking color, "Thinking…", a ticking timer), the thought below in italic thinkingText, whole. No card, ring or rule.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-transcript-thinking.jsonl" until 110
+shot omp-transcript-thinking-live

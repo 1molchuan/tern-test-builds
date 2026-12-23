@@ -1,0 +1,10 @@
+# Scroll anchoring: scrolled up into a long transcript, then Ctrl+O expands every tool card (17 lines of output each, 10 shown collapsed), the first ones far above the viewport. What the viewport shows at its top stays put (compare omp-scrollback-before with omp-scrollback).
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-scrollback.jsonl" until s:1#141
+scroll 30
+shot omp-scrollback-before
+surface-play "goldens/fixtures/omp-scrollback.jsonl" from s:1#141 until s:1#142
+shot omp-scrollback

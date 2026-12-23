@@ -1,0 +1,5 @@
+# Retry hint: after a turn dies on a tool call, a quiet loop icon · F5 keycap · "to retry" takes the working row's place on the activity line above the composer.
+ready
+surface-play "goldens/fixtures/omp-composer-retry-hint.jsonl" until 2
+wait 700
+shot omp-composer-retry-hint

@@ -1,0 +1,10 @@
+# Settings › Appearance › Theme, searched for "import": the Import theme row, a terminalcolors.com
+# theme page typed into its field beside the Import button.
+ready
+prefs appearance
+prefs search "import theme"
+wait 300
+click "input[aria-label='Import theme']"
+type "https://terminalcolors.com/themes/tomorrow/night-eighties/"
+wait 100
+shot prefs-theme-import

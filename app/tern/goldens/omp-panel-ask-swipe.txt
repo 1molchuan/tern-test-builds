@@ -1,0 +1,28 @@
+# The ask tool's swipe deck (omp's `<booldeck>`) inline at the end of the chat, hand-built after omp's tree: the ask
+# card with its intro over a stack of rounded cards, the top one a photo edge to edge with its question under
+# it, the next one (a diagram) peeking under it smaller; a dot per card (two decided, the current one in the
+# accent) and the round buttons (↺ small, ✕ big, ↑ small, ♥ big) under the stack.
+# Then the top card dragged right past the threshold (tilted, KEEP in its corner, a green ring), and left
+# (DROP); released where it started, it springs home. Then → keeps it: the card flies off right with KEEP
+# stamped on it while the diagram grows into its place. Then every card decided: the done panel.
+size 1100 1000
+ready
+surface-play "goldens/fixtures/omp-panel-ask-swipe.jsonl" until 5
+wait 400
+shot omp-panel-ask-swipe
+down 550 520
+move 600 524
+move 720 536
+shot omp-panel-ask-swipe-keep
+move 380 530
+shot omp-panel-ask-swipe-drop
+up 550 520
+wait 600
+freeze-anims
+surface-play "goldens/fixtures/omp-panel-ask-swipe.jsonl" from 5 until 6
+motion-at 150
+shot omp-panel-ask-swipe-kept
+thaw
+surface-play "goldens/fixtures/omp-panel-ask-swipe.jsonl" from 6
+wait 600
+shot omp-panel-ask-swipe-done

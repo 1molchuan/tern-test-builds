@@ -1,0 +1,82 @@
+# Back from a settings page on an iPhone by the left edge (settings-01): a finger from the edge
+# drags the page with it 1:1; let go short of halfway and it springs home, past halfway it goes back
+# to where Back goes (a light tap as it crosses): the list from General, Hosts from a host's page.
+size 390 844 3
+phone
+home-indicator 34
+ready
+remote loopback can@devbox
+prefs general
+wait 500
+touch down 1 4 420
+touch move 1 15 420
+wait 80
+touch move 1 26 420
+wait 80
+touch move 1 38 420
+wait 80
+touch move 1 49 420
+wait 80
+touch move 1 60 420
+wait 80
+touch move 1 72 420
+wait 80
+touch move 1 83 420
+wait 80
+touch move 1 94 420
+wait 80
+touch move 1 106 420
+wait 80
+touch move 1 117 420
+wait 80
+touch move 1 128 420
+wait 80
+touch move 1 140 420
+wait 80
+touch up 1 140 420
+wait 700
+shot phone-settings-back-home
+touch down 1 4 420
+touch move 1 38 420
+wait 40
+touch move 1 73 420
+wait 40
+touch move 1 107 420
+wait 40
+touch move 1 142 420
+wait 40
+touch move 1 176 420
+wait 40
+touch move 1 211 420
+wait 40
+touch move 1 245 420
+wait 40
+touch move 1 280 420
+wait 40
+touch up 1 280 420
+wait 700
+shot phone-settings-back-list
+prefs hosts
+wait 500
+click ".tn-hr:nth-child(1)"
+wait 600
+touch down 1 4 420
+touch move 1 38 420
+wait 40
+touch move 1 73 420
+wait 40
+touch move 1 107 420
+wait 40
+touch move 1 142 420
+wait 40
+touch move 1 176 420
+wait 40
+touch move 1 211 420
+wait 40
+touch move 1 245 420
+wait 40
+touch move 1 280 420
+wait 40
+touch up 1 280 420
+wait 700
+shot phone-settings-back-hosts

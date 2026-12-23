@@ -1,0 +1,83 @@
+[package]
+name = "stencil-text"
+description = "Text stack: font matching and fallback, HarfBuzz-compatible shaping, line breaking and paragraph layout, and glyph rasterization with native and portable backends."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+# Pure-Rust font backend (installed fonts from the font directories, skrifa +
+# tiny-skia) on macOS, iOS and Windows too, instead of CoreText or DirectWrite.
+portable = ["dep:fontdb", "dep:web-time"]
+# `impl stencil_gfx::GlyphSource for FontSystem`: the renderer rasterizes
+# atlas misses straight from the registry, and draws OpenType SVG glyphs on
+# the GPU from the scenes svg-gfx lowers their documents to.
+gfx = ["dep:stencil-gfx", "dep:stencil-svg-gfx"]
+
+[dependencies]
+stencil-css.workspace = true
+stencil-i18n.workspace = true
+stencil-hash.workspace = true
+fontdb = { workspace = true, optional = true }
+harfrust.workspace = true
+# Process-wide caches: face bytes shared by font systems, DirectWrite's
+# registered faces.
+parking_lot.workspace = true
+skrifa.workspace = true
+smallvec.workspace = true
+stencil-color.workspace = true
+stencil-gfx = { workspace = true, optional = true }
+stencil-image.workspace = true
+stencil-math.workspace = true
+stencil-path.workspace = true
+# OpenType SVG glyphs and portable color-glyph painting for SVG output.
+stencil-svg.workspace = true
+stencil-svg-gfx = { workspace = true, optional = true }
+stencil-thread.workspace = true
+stencil-xml.workspace = true
+thiserror.workspace = true
+tiny-skia.workspace = true
+tracing.workspace = true
+unicode-bidi.workspace = true
+unicode-linebreak.workspace = true
+unicode-vo.workspace = true
+# The portable backend's font indexing time (`Instant` on the web too).
+web-time = { workspace = true, optional = true }
+xutf.workspace = true
+
+# The portable backend's index of the font directories.
+[target.'cfg(not(any(target_os = "macos", target_os = "ios", windows)))'.dependencies]
+fontdb.workspace = true
+web-time.workspace = true
+
+# DirectWrite: the system's faces, fallback and glyph rasterization; the
+# ClearType tuner's text settings (registry, primary display); whether the
+# system smooths text with ClearType (`SystemParametersInfoW`). `implement`
+# expands to `windows_core` paths.
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+	"Win32_Graphics_DirectWrite",
+	"Win32_System_Registry",
+	"Win32_UI_WindowsAndMessaging",
+] }
+windows-core.workspace = true
+
+# The font directories fontconfig configures (NixOS lists its font packages
+# only there).
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
+fontconfig-parser.workspace = true
+
+# CoreText: the system's faces and fallback cascade (the emoji, symbol and
+# CJK fonts pages do not bundle).
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+block2.workspace = true
+objc2.workspace = true
+objc2-core-foundation.workspace = true
+objc2-core-graphics.workspace = true
+objc2-core-text.workspace = true
+objc2-foundation = { workspace = true, features = ["NSData", "block2", "objc2-core-foundation"] }
+
+[lints]
+workspace = true

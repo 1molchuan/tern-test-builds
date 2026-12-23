@@ -1,0 +1,23 @@
+# Agent conversations use the same namespace for Carly and plugins.
+size 1280 800
+ready
+surface-play "goldens/fixtures/omp-chat.jsonl" until 3
+wait 200
+carly open
+carly lua "local a = cx.agents:list(); assert(#a == 1); agent = a[1].pane; assert(a[1].model == 'Opus 5.5'); local m = cx.agents:transcript(agent, {last=4}); assert(#m == 4 and m[1].role == 'user' and #m[2].tools == 3); assert(string.find(m[4].text, 'Official: X MCP', 1, true)); return {state=a[1].state, model=a[1].model, messages=#m, answer=await(cx.agents:wait(agent))}"
+carly last "Official: X MCP"
+shot carly-agents-transcript
+carly lua "cx.agents:ask(agent, 'One more question'); return 'Submitted one agent prompt'"
+carly last "Submitted one agent prompt"
+carly lua "return await(cx.agents:wait(agent, {timeout=1}))"
+carly last "agent_wait timed out"
+carly lua "cx.agents:interrupt(agent); local ok = pcall(function() cx.agents:transcript('missing') end); assert(not ok); return 'Interrupted agent; missing targets fail'"
+carly last "Interrupted agent"
+# The interrupt is omp's composer action, no ^C: the recording's stand-in runs on.
+shot carly-agents-interrupt
+carly lua "fresh = cx.agents:start({prompt='queued prompt', cwd='/tmp', command='printf ready-agent; exec cat >/dev/null', how='tab'}); return fresh"
+carly ok
+wait 300
+carly lua "assert(cx.session:pane(fresh).cwd == '/tmp'); assert(#cx.agents:transcript(fresh) == 0); cx.agents:stop(fresh); assert(cx.session:pane(fresh) == nil); return 'Started and stopped agent block'"
+carly last "Started and stopped agent block"
+shot carly-agents-start-stop

@@ -1,0 +1,6 @@
+# The welcome splash arriving, 0.9 s in: the mark filled and sweeping omp's colors, the wordmark slid in, the tip not yet shown.
+ready
+freeze-anims
+surface-play "goldens/fixtures/omp-transcript-welcome.jsonl" until 2
+motion-at 900
+shot omp-welcome-anim

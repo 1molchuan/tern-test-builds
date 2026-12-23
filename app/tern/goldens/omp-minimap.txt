@@ -1,0 +1,8 @@
+# Chat minimap: scrolled up into a long transcript, its prompts are dashes on the scrollbar's rail (the one being read lit in the accent) under the viewport's lens; hovering a dash names its prompt in a tooltip.
+ready
+surface-play "goldens/fixtures/omp-scrollback.jsonl" until s:1#141
+scroll 30
+# The first prompt's dash: the rail runs x 1260–1274 from y 42, its first tick 30.8 px down.
+move 1267 73
+wait 700
+shot omp-minimap

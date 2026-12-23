@@ -1,0 +1,30 @@
+[package]
+name = "stencil-ui-loaders"
+description = "Asynchronous host resource loaders for stencil-ui documents: local and data URL raster images and SVG drawings with host fonts."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-math.workspace = true
+stencil-hash.workspace = true
+bytemuck.workspace = true
+flume.workspace = true
+stencil-encoding.workspace = true
+stencil-image.workspace = true
+stencil-media.workspace = true
+stencil-thread.workspace = true
+stencil-ui.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+stencil-cfg.workspace = true
+
+[dev-dependencies]
+stencil-svg.workspace = true
+stencil-color.workspace = true
+
+[lints]
+workspace = true

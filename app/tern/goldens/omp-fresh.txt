@@ -1,0 +1,14 @@
+# An empty chat in the default style (Reader): omp's lockup over the composer seated in the pane's middle on the horizon (a lit hairline across the pane over a glow, glyph clouds over it), the composer taller than docked over a glow in omp's colors, a startup warning and the update notice under it on the composer's width. First 0.9 s in: the line drawn out from the middle, a light running across it, the shockwave intro (headless Random's pick) settling into glyph clouds, omp's mark in scanning glyph rows. Then at rest. Then the first prompt goes: mid-glide (the composer sinking and shrinking, the lockup rising, the line sliding into the composer's top edge) and settled, the composer at the bottom and the notices the transcript's first rows.
+size 1280 800
+ready
+freeze-anims
+surface-play "goldens/fixtures/omp-fresh.jsonl" until 2
+motion-at 900
+shot omp-fresh-arriving
+motion-at 3000
+shot omp-fresh
+surface-play "goldens/fixtures/omp-fresh.jsonl" from 2 until 3
+motion-at 200
+shot omp-fresh-sending
+motion-at 3000
+shot omp-fresh-sent

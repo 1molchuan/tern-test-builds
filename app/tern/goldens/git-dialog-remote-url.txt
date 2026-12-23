@@ -1,0 +1,6 @@
+# Git form dialog: Add remote by URL.
+ready
+git open fixture
+zoom
+git dialog remote-url
+shot git-dialog-remote-url

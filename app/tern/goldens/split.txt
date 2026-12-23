@@ -1,0 +1,8 @@
+# Three panes: the focused one carries the brand bar, the others recede.
+ready
+run "ls -G"
+split right
+run "git status -sb"
+split down
+run "git log --oneline -6 --color=always"
+shot split

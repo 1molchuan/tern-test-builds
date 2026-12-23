@@ -1,0 +1,7 @@
+# Command lenses: `df -h` as a filesystem table with usage meters. The filesystems are a
+# fixture's (fixtures/procs/df.txt behind a shell function), never the machine's.
+ready
+run "df() { cat {fixtures}/../procs/df.txt; }; clear"
+run "df -h"
+wait 400
+shot lens-df

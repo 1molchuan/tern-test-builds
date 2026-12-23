@@ -1,0 +1,21 @@
+# Find on an iPhone with the keyboard down: the docked find bar rests over the home indicator, the
+# pane stopping above it; ↑ steps up the scrollback to an older match.
+# A query matching nothing turns the count red (`No matches`, a warning haptic).
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "git log --oneline -60"
+click .ph-more
+wait 600
+click ".ps-tile[data-key=find]"
+wait 300
+wait 400
+type "fix"
+click ".tn-find-step"
+wait 600
+shot phone-terminal-actions-find-down
+click ".tn-find .find-in"
+type "zzqx"
+wait 400
+shot phone-terminal-actions-find-none

@@ -1,0 +1,8 @@
+# Settings (⌘,): the settings window centered over the stage on the modals' glass and dim, the
+# terminal live behind it; the General page: the shell, what new tabs and splits open (shell or
+# agent) and where new tabs start, copy on select. The pages are a labeled column under the
+# search (focused on open), the page's name heads the document, and the eye and ✕ sit at its
+# top corner.
+ready
+prefs general
+shot prefs-general

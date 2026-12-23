@@ -1,0 +1,9 @@
+# The path line three folders deep (a compact chain, src, block) with rows scrolled under it: the rows fade out under the line, the innermost folder whole.
+ready
+files fixture deep
+ready
+files expand vendor/merman-render vendor/merman-render/src vendor/merman-render/src/block
+files wait
+files select vendor/merman-render/src/block/block30.rs
+files wait
+shot files-path-deep

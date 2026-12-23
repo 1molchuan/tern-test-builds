@@ -1,0 +1,7 @@
+# Ask at a narrow pane (600×800): the composer's glass across the pane, the descriptions wrapping under
+# their labels, the Recommended tag on the highlighted row's first line, the footer's buttons end-aligned.
+size 600 800
+ready
+surface-play "goldens/fixtures/omp-panel-ask-narrow.jsonl" until 1
+freeze-anims
+shot omp-panel-ask-narrow

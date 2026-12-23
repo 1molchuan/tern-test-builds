@@ -1,0 +1,43 @@
+# The phone's Attention sheet (the bell): what waits on you, what failed, what finished and bells,
+# most urgent first, each row the pane's icon wearing the alert's badge; Clear leads the header and
+# Carly's pill is the sheet's only footer. A row pushes its page inside the sheet (chips, the command
+# with Run again and Copy, other actions in ⋯); Back returns. Then a row swiped left shows
+# Open and Dismiss, and Clear empties the list with an Undo toast at the bottom.
+size 390 844 3
+phone
+home-indicator 34
+ready
+rename "build"
+alert done 101 "cargo build --release" 41
+tab new
+ready
+rename "claude"
+alert waiting "Needs your permission to use Bash: rm -rf target/debug/incremental"
+tab new
+ready
+rename "web"
+alert done 0 "npm run build" 12
+alert bell
+wait 16000
+click .tn-ib-badge
+wait 700
+shot phone-attention-sheet
+click .at-face
+wait 700
+shot phone-attention-entry
+click .at-more
+wait 500
+shot phone-attention-entry-menu
+key Escape
+click .ps-back
+wait 600
+down 300 202
+move 280 202
+move 200 202
+move 130 202
+up 130 202
+wait 600
+shot phone-attention-swiped
+click .at-clear
+wait 700
+shot phone-attention-cleared

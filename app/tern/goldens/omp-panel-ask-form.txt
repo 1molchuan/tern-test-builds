@@ -1,0 +1,25 @@
+# Ask as an agent-written HTML form (omp's `omp.ask.form` in the ask shell), a question tab per fieldset: the
+# tabs as the pickers' chip row (more than fit, the far end fading), the legend as the title, the context as
+# prose (a heading, bullets hanging from their markers, inline code), a required text field being typed in.
+# Then a later tab: checks, two chosen. Then the last question: the strip scrolled so the active tab shows
+# whole between its fades, radio answers and Other…, Next beside Submit. Then Review: the strip scrolled to
+# its end, every answer under its question.
+ready
+surface-play "goldens/fixtures/omp-panel-ask-form.jsonl" until 2
+freeze-anims
+shot omp-panel-ask-form
+thaw
+surface-play "goldens/fixtures/omp-panel-ask-form.jsonl" until 4
+wait 400
+freeze-anims
+shot omp-panel-ask-form-checks
+thaw
+surface-play "goldens/fixtures/omp-panel-ask-form.jsonl" until 9
+wait 400
+freeze-anims
+shot omp-panel-ask-form-radios
+thaw
+surface-play "goldens/fixtures/omp-panel-ask-form.jsonl" until 10
+wait 400
+freeze-anims
+shot omp-panel-ask-form-review

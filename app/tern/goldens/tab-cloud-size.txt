@@ -1,0 +1,21 @@
+# Send to cloud's size tiles in the tab menu, under the vCPU and RAM sliders: unlabeled, no wider
+# than the other rows. Small, Default and Large, each a rack of one, two or four server units
+# over its vCPUs and memory; the size Send would pick is ringed in the accent
+# (no limits: the Machine size setting, Default). Signed in, the tiles are live; signed out they are
+# disabled with why as their tooltip. Moving the vCPU slider to its end (8) moves the ring to
+# Large; it goes back to Off before the menu closes, so no limit applies.
+ready
+layout tiles
+account signed-in "ada"
+tab new
+ready
+click ".tt" right
+wait 400
+shot tab-cloud-size
+click ".sld-track"
+key End
+wait 200
+shot tab-cloud-size-large
+key Home
+key Escape
+wait 400

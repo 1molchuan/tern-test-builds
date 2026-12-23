@@ -1,0 +1,21 @@
+# Liquid glass over dense output: Carly's pill and the find bar bend the git log behind their rims (analytic lens), text inside stays legible; then increased contrast turns both opaque with a solid ring.
+ready
+run "for i in $(seq 60); do printf 'row %02d  ' $i; printf 'refraction bends the terminal text %.0s' 1 2 3 4; echo; done"
+find "bends"
+key enter
+wait 500
+shot fx-glass-lens-find
+key Escape
+keydown Meta
+keyup Meta
+keydown Meta
+keyup Meta
+wait 700
+shot fx-glass-lens-carly
+increase-contrast on
+wait 300
+shot fx-glass-lens-carly-opaque
+key Escape
+find "bends"
+wait 500
+shot fx-glass-lens-find-opaque

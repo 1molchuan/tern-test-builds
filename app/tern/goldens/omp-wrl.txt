@@ -1,0 +1,18 @@
+# A VRML 97 fence in omp's answer drawn as an orbitable 3D figure: a rocket built from Transforms, Cylinder/Cone/Sphere/Box primitives with Material colors, a DEF/USE fin reused three times and an IndexedFaceSet launch pad colored per face (colorPerVertex FALSE). Cut off mid-stream (the rocket and the pad's first two faces arrived; the pad's other faces are still being written) in the figure's final-size box, Reader then Console; then the stream finishes; then a narrow pane.
+size 1315 1240
+ready
+surface-play "goldens/fixtures/omp-wrl.jsonl" until 1
+wait 300
+shot omp-wrl
+palette "Chat style: Console"
+key Enter
+wait 300
+shot omp-wrl-console
+palette "Chat style: Reader"
+key Enter
+surface-play "goldens/fixtures/omp-wrl.jsonl" from 1 until 2
+wait 300
+shot omp-wrl-done
+size 520 820
+wait 300
+shot omp-wrl-narrow

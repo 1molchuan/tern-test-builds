@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Ships the current build to a host: deploy <host> [--dry-run]
+set -euo pipefail
+
+host="${1:?usage: deploy <host> [--dry-run]}"
+dry_run=false
+[[ "${2:-}" == "--dry-run" ]] && dry_run=true
+
+build_dir="$(dirname "$0")/../dist"
+for file in "$build_dir"/*; do
+	if $dry_run; then
+		echo "would copy $(basename "$file") to $host"
+	else
+		scp "$file" "$host:/srv/app/" || exit 1
+	fi
+done
+echo "deployed to $host at $(date +%H:%M)"

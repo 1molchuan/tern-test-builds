@@ -1,0 +1,11 @@
+# Settings › Appearance with the font settings changed: the interface in Georgia (UI font),
+# monospace chrome in the Code font, the terminal's Font (both Courier New) at weight 600 with
+# bold drawn at 900.
+ready
+font-family "Courier New"
+code-font "Courier New"
+font-weight 600
+ui-font "Georgia"
+run "echo regular $(tput bold)bold$(tput sgr0) text"
+prefs appearance
+shot fonts

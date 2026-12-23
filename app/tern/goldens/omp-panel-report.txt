@@ -1,0 +1,25 @@
+# Report sheet (720px, centered). /context: head 'Context · Claude Opus 4.5'; '96K of 200K tokens · 48%' as the figure that leads, '74K left before auto-compaction at 85%' beside it; one stacked lg bar (categories, empty free space, hatched autocompact buffer) ticked at the threshold; the breakdown in the bar's order as 28px rows (swatch · name · tokens · share), free space and the buffer under a hairline; 'Snapcompact · estimated savings on the wire' with the system prompt and tool results savings and the next request's tokens; Close alone in the footer. Then the Messages row hovered (its tooltip gives the exact count), the narrow pane (680×520, the body scrolling under the footer), a markdown report (Last 2 Releases, /changelog) on the reading measure, and a plain-text report (Configured MCP Servers).
+ready
+surface-play "goldens/fixtures/omp-panel-report.jsonl" until 1
+freeze-anims
+shot omp-panel-report
+thaw
+hover [data-role='omp.context.cats'] > :nth-child(5)
+wait 700
+shot omp-panel-report-tooltip
+move 0 0
+wait 400
+freeze-anims
+size 680 520
+shot omp-panel-report-narrow
+thaw
+size 1280 800
+surface-play "goldens/fixtures/omp-panel-report.jsonl" from 1 until 2
+wait 600
+freeze-anims
+shot omp-panel-report-markdown
+thaw
+surface-play "goldens/fixtures/omp-panel-report.jsonl" from 2 until 3
+wait 600
+freeze-anims
+shot omp-panel-report-text

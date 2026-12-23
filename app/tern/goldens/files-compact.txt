@@ -1,0 +1,7 @@
+# Compact folders: crates / tern / src as one row with dim separators, each segment its own target.
+ready
+files fixture small
+ready
+files expand app/tern/src
+files wait
+shot files-compact

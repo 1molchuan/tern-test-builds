@@ -1,0 +1,8 @@
+# The activity line over the composer: the working row (spinner · elapsed │ intent) at its left, the plain todo (ring, active item, 2/5) at its right; the agents pill (2 running) in the HUD row above; the todo popover opened by a click.
+ready
+surface-play "goldens/fixtures/omp-composer-hud.jsonl" until 1
+wait 700
+shot omp-composer-hud
+click .sf-checklist
+wait 400
+shot omp-composer-hud-open

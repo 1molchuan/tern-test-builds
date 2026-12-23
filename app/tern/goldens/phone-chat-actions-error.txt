@@ -1,0 +1,9 @@
+# A failed request in an omp chat on an iPhone: the error card's Retry, Copy error and Switch
+# model are 44pt pills a thumb can hit, with no keycaps.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-transcript-error.jsonl" until s:1#77
+wait 300
+shot phone-chat-actions-error

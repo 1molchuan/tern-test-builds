@@ -1,0 +1,5 @@
+# Retry countdown in the working row: a ring counting down in the spinner's place, the elapsed, `Retrying · attempt 1 of 3`, esc Cancel.
+ready
+surface-play "goldens/fixtures/omp-composer-retry.jsonl" until 1
+wait 700
+shot omp-composer-retry

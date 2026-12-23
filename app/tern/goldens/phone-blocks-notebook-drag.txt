@@ -1,0 +1,26 @@
+# A notebook on an iPhone mid-reorder: the second code card, picked up by the ≡ handle in its
+# header, rides the finger lifted (1.03, a shadow) over the first card, which slides down out of
+# its way on a snappy spring.
+size 390 844 3
+phone
+home-indicator 34
+ready
+notebook fixture tour
+notebook select 1
+wait 800
+touch down 1 231 631
+touch move 1 231 500 steps 6
+wait 60
+motion-at 120
+shot phone-blocks-notebook-drag
+thaw
+touch up 1 231 500
+wait 800
+# The markdown cell, selected, picked up by the ≡ on its ring's corner: prose drags like a card.
+notebook select 0
+wait 300
+touch down 2 366 122
+touch move 2 366 300 steps 6
+wait 60
+motion-at 120
+shot phone-blocks-notebook-drag-prose

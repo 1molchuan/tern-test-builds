@@ -1,0 +1,15 @@
+# Picture in picture: a terminal split with a browser PiP (⌥⇧⌘B) in the right pane's bottom-right
+# corner, glancing: head strip, hairline ring and rim, soft shadow, a slight turn to face the
+# owner's center (outer edges nearer, like a wraparound side monitor). Headless has no web view:
+# the page area shows its card.
+ready
+run "ls -G"
+split right
+run "git log --oneline -12 --color=always"
+pip new br "example.com"
+webview ".tn-pane.pip .kit-web-page" url "https://example.com/"
+webview ".tn-pane.pip .kit-web-page" title "Example Domain"
+webview ".tn-pane.pip .kit-web-page" loading 1
+focus left
+wait 700
+shot pip-browser

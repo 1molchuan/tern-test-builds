@@ -1,0 +1,10 @@
+# Running on the phone: while a program runs in the shell (`OSC 133;C`) a glass Stop pill floats at
+# the pane's foot on the right, over the home indicator; the pane wears `ta-running`, which moves
+# the back-to-live capsule to the left. A tap sends ^C.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "sleep 30"
+wait 600
+shot phone-terminal-actions-run-stop

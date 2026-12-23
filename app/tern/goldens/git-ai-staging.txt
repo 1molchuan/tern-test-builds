@@ -1,0 +1,6 @@
+# The working tree's AI staging banner in the block's inspector while a run judges the changes.
+ready
+git open fixture
+zoom
+git ai staging
+shot git-ai-staging

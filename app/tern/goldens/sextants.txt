@@ -1,0 +1,8 @@
+# Sextants (U+1FB00–U+1FB3B): a QR code as Expo CLI prints it in a
+# terminal it trusts with them, sextants beside the block elements (▌ █)
+# and blanks they share a 2×3 grid with, then all 60 sextants. The
+# sextants are painted on the cell grid, so their sixths tile flush with
+# each other and with the block elements and the code scans.
+ready
+feed "goldens/fixtures/expo-qr.txt"
+shot sextants

@@ -1,0 +1,10 @@
+# A terminal PiP over a browser block: it cuts a hole in the native page (stats webviews[].holes);
+# headless draws the page's card under it.
+ready
+run "git log --oneline -12 --color=always"
+browser open "example.com"
+webview ".tn-pane.on .kit-web-page" title "Example Domain"
+focus left
+pip float
+wait 700
+shot pip-terminal-over-browser

@@ -1,0 +1,14 @@
+# Ask every time on the phone: a new tab's block chooser fills the screen, two tiles to a row and
+# no number keys; a tap on Terminal opens a shell in its place.
+size 390 844 3
+phone
+home-indicator 34
+ready
+new-blocks ask
+tab new
+wait 600
+shot phone-chooser
+click ".ch-item"
+ready
+wait 400
+shot phone-chooser-terminal

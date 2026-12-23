@@ -1,0 +1,32 @@
+# Review changes: a click on the Branch widget reviews the checkout over the tab as a glimpse, the
+# blocks under it dimmed. The first unstaged file's diff (src/graph.rs) beside the sheet: the
+# Unstaged | Staged switch with its counts at the top and the side's files (no checkboxes, no
+# composer); the line cursor on the first change. ↓ ↓ ↓ move the cursor a line each;
+# ⌃↓ jumps to the next change; ] steps to the next file (src/palette.rs, untracked); the switch's
+# Staged shows src/lib.rs. Another click on the widget closes the review.
+size 1280 800
+ready
+git open fixture
+widgets fixture
+widgets set cwd git spacer clock
+wait 300
+click ".wg[data-widget=git]"
+git wait
+shot git-review
+key ArrowDown
+key ArrowDown
+key ArrowDown
+wait 100
+shot git-review-line
+key Control+ArrowDown
+git wait
+shot git-review-change
+key ]
+git wait
+shot git-review-file
+click ".gr-side button[data-m=staged]"
+git wait
+shot git-review-staged
+click ".wg[data-widget=git]"
+wait 400
+shot git-review-closed

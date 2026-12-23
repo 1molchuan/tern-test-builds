@@ -1,0 +1,2 @@
+{"t": 0, "dir": "out", "verb": "pty", "body": "\u001b]2;omp \u00b7 fix the build\u0007\u001b[1mFix the build\u001b[0m\r\n\r\n  \u001b[2mRead\u001b[0m crates/termview/src/prompt.rs\r\n  \u001b[2mEdit\u001b[0m crates/termview/src/prompt.rs \u001b[32m+4\u001b[0m \u001b[31m-2\u001b[0m\r\n  \u001b[2mBash\u001b[0m cargo test --quiet\r\n\u001b]133;A\u0007\u001b]133;B\u0007\u001b]9;4;3\u0007\u001b]7501;state=working:app=omp\u0007"}
+{"t": 600, "dir": "out", "verb": "pty", "body": "\u001b]9;4;0\u0007\u001b]7501;state=done:app=omp\u0007"}

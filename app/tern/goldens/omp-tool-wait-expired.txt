@@ -1,0 +1,21 @@
+# Wait states: a running wait's stopwatch shimmers instead of a spinner beside its clock; one that ran out strikes it through, and its row and work line open nothing.
+size 1440 900
+ready
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-wait-expired.jsonl" until 1
+wait 300
+motion-at 1000
+shot omp-tool-wait-running
+thaw
+surface-play "goldens/fixtures/omp-tool-wait-expired.jsonl" from 1 until 2
+wait 300
+shot omp-tool-wait-expired
+palette "Fold work"
+key Enter
+wait 300
+click ".sf-work-head"
+wait 300
+click ".sf-work-line.expired"
+wait 300
+shot omp-tool-wait-expired-line

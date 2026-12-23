@@ -1,0 +1,4 @@
+# Markdown opens rendered: headings, lists, tasks, table, callouts, code, math, mermaid, image.
+ready
+file open notes.md split
+shot file-md-rendered

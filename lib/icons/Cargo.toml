@@ -1,0 +1,27 @@
+[package]
+name = "stencil-icons"
+description = "Stencil's generic icon set (16px stroke icons, most of them Lucide's, a few fill marks and Material Icon Theme's file and folder glyphs, picked by name), the `IconSet` trait apps generate their own sets against, and the icon stencil-ui component painted from the element's computed stroke or color."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+# Names `svg/` to dependents' build scripts (`DEP_STENCIL_ICONS_SVG`, see build.rs).
+links = "stencil-icons"
+
+[dependencies]
+parking_lot.workspace = true
+stencil-icons-build.workspace = true
+stencil-cache.workspace = true
+stencil-color.workspace = true
+stencil-hash.workspace = true
+stencil-math.workspace = true
+stencil-media.workspace = true
+stencil-svg.workspace = true
+stencil-ui.workspace = true
+
+[build-dependencies]
+stencil-icons-build.workspace = true
+
+[lints]
+workspace = true

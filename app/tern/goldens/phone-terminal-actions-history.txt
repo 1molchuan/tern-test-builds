@@ -1,0 +1,25 @@
+# The History sheet on the phone: Tern's own block log, this folder's commands first, newest first,
+# each with its exit mark (a check, or a red chip with the status) and age, under a search field
+# and a This folder | Everywhere switch. Pushed from the Terminal Actions sheet (holding ↑ on the
+# key row opens it on its own). A row swiped left shows Insert and Run; past 60% it inserts.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "echo one"
+run "sh -c 'exit 101'"
+run "echo three"
+touch down 1 200 720
+wait 600
+touch up 1 200 720
+wait 600
+click ".ps-row[data-key=history]"
+wait 600
+shot phone-terminal-actions-history
+touch down 2 300 300
+touch move 2 160 300 steps 6
+wait 300
+shot phone-terminal-actions-history-swipe
+touch up 2 160 300
+wait 400
+shot phone-terminal-actions-history-open

@@ -1,0 +1,19 @@
+# The quick terminal (quick.rs), as each style shows on a display of the
+# viewport's size: Drop, the float layout's card with the tabs in its pill;
+# then Summon, whose terminal keeps the rows of its tallest card, the document
+# clipped to the card its window would be: the state's `quick.height` is one
+# line at the fresh prompt, then down to the cursor once a command printed,
+# the foot naming Keep as a tab and Clear.
+size 1200 480
+ready
+quick drop
+wait 300
+shot quick-drop
+size 720 420
+quick summon
+wait 300
+shot quick-summon
+run "echo one; echo two; echo three"
+expect "three"
+wait 300
+shot quick-summon-output

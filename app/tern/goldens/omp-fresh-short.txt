@@ -1,0 +1,11 @@
+# An empty chat in short panes (Reader): at 380px the lockup and tip still sit whole over the composer on the horizon, the room around the welcome card given to the composer's lift. At 340px the lockup would show cut: it fades out and the composer stays alone on the horizon.
+size 1280 380
+ready
+freeze-anims
+surface-play "goldens/fixtures/omp-transcript-welcome.jsonl" until 2
+motion-at 3000
+shot omp-fresh-short
+size 1280 340
+wait 100
+motion-at 3000
+shot omp-fresh-short-cramped

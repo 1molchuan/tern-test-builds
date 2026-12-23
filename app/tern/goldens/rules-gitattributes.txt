@@ -1,0 +1,9 @@
+# A .gitattributes in its rules view: line endings, the Git LFS patterns as one
+# chip, a misspelt attribute with its fix, eol without text marked as having no
+# effect, and large files outside Git LFS.
+size 1280 800
+ready
+file fixture gitattributes tab
+file wait
+wait 300
+shot rules-gitattributes

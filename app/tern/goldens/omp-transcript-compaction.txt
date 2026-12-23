@@ -1,0 +1,5 @@
+# Compaction points: a collapsed centered divider chip 'Soft-compacted · 19K → 6.9K tokens', then an expanded 'Remote-compacted' one with a warning glyph, its caption, the warning line and the summary.
+ready
+surface-play "goldens/fixtures/omp-transcript-compaction.jsonl" until 7
+wait 200
+shot omp-transcript-compaction

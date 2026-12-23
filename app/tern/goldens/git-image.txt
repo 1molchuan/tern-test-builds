@@ -1,0 +1,8 @@
+# Comparing a changed image: the old and new badge in two linked image views, fitted, each with its
+# zoom menu and facts.
+ready
+git open media
+zoom
+git set image-split on
+git diff "assets/badge.png"
+shot git-image

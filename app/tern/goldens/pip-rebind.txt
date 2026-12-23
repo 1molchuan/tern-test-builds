@@ -1,0 +1,15 @@
+# A three-pane tab: a PiP of the left pane dragged over the top-right pane and let go there rebinds
+# to it (its corner picked in the new owner's frame).
+ready
+run "ls -G"
+split right
+run "git log --oneline -12 --color=always"
+split down
+focus left
+pip new br "example.com"
+focus left
+pip drag 640 -380 steps 12
+wait 60
+pip release 0 0
+wait 700
+shot pip-rebind

@@ -1,0 +1,31 @@
+# Chat actions on an iPhone, the image viewer: a tap on the first of the two screenshots a read tool returned opens it full screen: ‹ Chat, its name over a `1 of 2 · PNG · 1170 × 2532`, round ‹ › at the sides and the glass bar of Fit (pressed), 100%, Copy and Share… (no Diagram | Source: a picture has no source). › steps to the second (`2 of 2`); a finger pulling the fitted picture down moves it 1:1 as the page fades and the chrome steps aside; let go there, it settles back; pulled further and let go, the viewer closes onto the chat.
+size 390 844 3
+phone
+home-indicator 34
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-images-gallery.jsonl" until 4
+wait 300
+shot phone-chat-actions-image-chat
+click "[data-id='rd.img0']"
+media wait
+wait 300
+shot phone-chat-actions-image
+click ".tn-lb-nav.next"
+media wait
+wait 300
+shot phone-chat-actions-image-next
+touch down 1 195 360
+touch move 1 195 470 steps 8
+wait 100
+shot phone-chat-actions-image-pull
+touch up 1 195 470
+wait 500
+shot phone-chat-actions-image-settled
+touch down 2 195 360
+touch move 2 195 600 steps 8
+touch up 2 195 600
+wait 500
+shot phone-chat-actions-image-closed

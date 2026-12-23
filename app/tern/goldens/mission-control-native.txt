@@ -1,0 +1,27 @@
+# Mission Control over blocks that draw no terminal rows: a git block, omp's git as a native screen
+# app (a cover over its pane) and omp's inline transcript, each in a tab out of sight, show their
+# content in their thumbnails beside a plain terminal's.
+ready
+run "ls -G"
+tab new
+git open fixture
+tab new
+surface-play "goldens/fixtures/omp-app-git.jsonl" until s:2#4
+tab new
+surface-play "goldens/fixtures/omp-tools.jsonl" until 39
+surface-highlighted
+tab 1
+peek mission
+wait 300
+shot mission-control-native
+# The peek's strip shows them too.
+peek strip
+wait 300
+shot mission-control-native-strip
+# A program opening a screen app while Mission Control shows its pane invalidates the
+# cached thumbnail: the next capture contains its cover rather than the old terminal.
+peek mission
+wait 300
+surface-play "goldens/fixtures/omp-app-ps.jsonl" until s:2#3
+wait 300
+shot mission-control-native-opened

@@ -1,0 +1,27 @@
+# Later from a card's ×. The failed build's × dismisses it; the approval's ×
+# takes it off the stage, which is empty then, but it stays in the
+# Notification Center's Needs you: ⇧⌘I opens the Center on it.
+ready
+rename "ACP"
+feed "goldens/fixtures/status-blocked.txt"
+tab new
+ready
+rename "IMPORT"
+running "cargo build --release"
+alert failed "cargo build --release failed"
+tab new
+ready
+wait 500
+hover "#needs .g-failed .tn-nd-card"
+wait 900
+shot needs-later-hover
+click "#needs .g-failed .tn-nd-x"
+wait 900
+hover "#needs .g-approvals .tn-nd-card"
+wait 900
+click "#needs .g-approvals .tn-nd-x"
+wait 900
+shot needs-later
+key Shift+Meta+i
+wait 900
+shot needs-later-center

@@ -1,0 +1,10 @@
+# A GitHub Actions workflow opens as its form: triggers (with the schedule in
+# words), the last runs, the job graph by needs with the matrix legs, and the
+# selected job's steps with their last run, the failed leg's log, deprecated
+# and branch-pinned actions flagged.
+size 1280 800
+ready
+data workflow-runs data/gh/.github/workflows/ci.yml data/gh/runs.json
+file open data/gh/.github/workflows/ci.yml tab
+file wait
+shot workflow-form

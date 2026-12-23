@@ -1,0 +1,44 @@
+# Background jobs on an iPhone: a "Background jobs" head with Done over sideways-scrolling tabs,
+# floating at the medium detent on glass at one height for every job; pulled up by the head it
+# fills the pane and turns solid, pulled down a little it floats again.
+# The running command keeps its output source controls above the tail; the failed tab has no ×.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-panel-jobs.jsonl" until 1
+wait 600
+freeze-anims
+shot phone-omp-sheets-jobs
+thaw
+surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 1 until 2
+click [data-tab='bg_13']
+wait 600
+freeze-anims
+shot phone-omp-sheets-jobs-bash
+thaw
+touch down 1 195 370
+touch move 1 195 250 steps 6
+touch up 1 195 250
+wait 700
+freeze-anims
+shot phone-omp-sheets-jobs-bash-up
+thaw
+touch down 1 195 112
+touch move 1 195 124
+wait 100
+touch move 1 195 136
+wait 100
+touch move 1 195 148
+wait 100
+touch up 1 195 148
+wait 700
+surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 2 until 4
+wait 600
+freeze-anims
+shot phone-omp-sheets-jobs-failed
+thaw
+surface-play "goldens/fixtures/omp-panel-jobs.jsonl" from 4 until 5
+wait 600
+freeze-anims
+shot phone-omp-sheets-jobs-empty

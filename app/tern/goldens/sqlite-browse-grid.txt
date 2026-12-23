@@ -1,0 +1,15 @@
+# SQLite block, Browse Data: the sample fixture's tracks table in the grid
+# (record label, page buttons, go to row), a range selected with its
+# statistics in the foot; then a second Data Browser tab on albums (the
+# tab strip, BLOB cells, NULLs, the long notes cut short).
+ready
+sqlite fixture sample
+zoom
+sqlite area browse
+sqlite browse table "tracks"
+sqlite browse select 2:milliseconds 6:price
+shot sqlite-browse-grid
+sqlite browse tab new
+sqlite browse table "albums"
+sqlite browse select 3:title
+shot sqlite-browse-tabs

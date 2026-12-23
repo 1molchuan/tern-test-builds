@@ -1,0 +1,40 @@
+# Working rows and the waiting pane's ring. One agent reports 45% and one no
+# percentage: folded into one stack, the first tab's (no percentage) in front
+# with a count of 2 and the other an edge behind it; unfolded (Space), the
+# 45% row's bar is filled to 45%, the other's carries a soft light across its
+# track (600 ms and 1800 ms into its 2.4 s lap). Last,
+# a pane that has waited 40 s while it shows unfocused wears a thin warning
+# ring, no band or bloom, that breathes out to half by 2 s and is back by 4 s.
+ready
+size 1440 900
+feed "goldens/fixtures/status-working.txt"
+tab new
+ready
+feed "goldens/fixtures/status-progress.txt"
+inbox
+wait 700
+shot fx-center-working-stack
+key Space
+wait 700
+motion-at 600
+shot fx-center-working-600
+motion-at 1800
+shot fx-center-working-1800
+inbox close
+thaw
+wait 400
+tab new
+ready
+rename "claude"
+split right
+ready
+alert waiting "Claude needs your permission to use Bash: cargo test"
+focus left
+needs age 40
+wait 100
+freeze-anims
+shot fx-center-attn
+motion-at 2000
+shot fx-center-attn-out
+motion-at 4000
+shot fx-center-attn-back

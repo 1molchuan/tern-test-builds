@@ -1,0 +1,9 @@
+# Nord's dark look: ported from Nord (its `terminal` section), its background, chrome tint and terminal palette.
+# The dark shot shows it; the light shot keeps omp's default light theme (a dark choice never leaks into light).
+theme dark "nord"
+ready
+run "ls -G"
+run "printf '\\e[31mred \\e[32mgreen \\e[33myellow \\e[34mblue \\e[35mmagenta \\e[36mcyan\\n\\e[91mred \\e[92mgreen \\e[93myellow \\e[94mblue \\e[95mmagenta \\e[96mcyan \\e[90mdim\\e[0m\\n'"
+split right
+run "git log --oneline -12 --color=always"
+shot theme-dark-nord

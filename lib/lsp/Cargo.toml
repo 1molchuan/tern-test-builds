@@ -1,0 +1,36 @@
+[package]
+name = "stencil-lsp"
+description = "Language Server Protocol (LSP 3.17) client, JSON-RPC 2.0 stdio transport, UTF-16 position conversion, server registry, and multi-workspace manager."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-filetype.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+stencil-textbuf.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+flume.workspace = true
+parking_lot.workspace = true
+stencil-hash.workspace = true
+stencil-os.workspace = true
+stencil-thread.workspace = true
+tracing.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tempfile.workspace = true
+
+[build-dependencies]
+stencil-cfg.workspace = true
+
+[[test]]
+name = "integration"
+harness = false
+
+[lints]
+workspace = true

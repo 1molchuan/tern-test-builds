@@ -1,0 +1,13 @@
+# A long press on a commit lifts its peek (author, subject, refs, Not pushed, full SHA) over its
+# grouped actions; Reset main here unfolds into its modes (no soft reset on HEAD itself).
+size 390 844 3
+phone
+home-indicator 34
+ready
+git open fixture
+wait 400
+touch down 1 220 206
+wait 700
+touch up 1 220 206
+wait 500
+shot phone-git-repo-peek

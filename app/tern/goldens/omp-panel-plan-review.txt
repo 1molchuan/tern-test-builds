@@ -1,0 +1,5 @@
+# Plan review: an lg sheet titled by the plan's own heading, Contents with ink-pen note counts, two margin notes (Changes, Risks), head tools Copy c / Edit in $EDITOR ⌃G, and the decision bar with Approve and execute as the hero.
+ready
+surface-play "goldens/fixtures/omp-panel-plan-review.jsonl" until 4
+freeze-anims
+shot omp-panel-plan-review

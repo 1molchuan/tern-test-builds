@@ -1,0 +1,6 @@
+# Esc-esc rewind as a page, not a sheet: the replayed transcript fills the pane in the chat style's own measure, the answer "Continue from here" three turns up on the selection plate under its caption, the six turns below it (their individual work steps too) dimmed as dropped, the bar (position, key hints, Cancel, Rewind here) docked under it.
+size 1315 912
+ready
+surface-play "goldens/fixtures/omp-rewind.jsonl" until s:2#8
+wait 300
+shot omp-rewind

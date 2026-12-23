@@ -1,0 +1,24 @@
+# Send to cloud arrives: the progress pill's field drifts and settles while its words resolve
+# (frozen ~250, ~600 and ~1100 ms in), then drifts slowly at 10 fps while the job works; the next step's
+# words replace them; more contrast drops the field (at rest).
+ready
+freeze-anims
+cloud packing
+motion-at 250
+shot fx-cloud-arrive-250
+motion-at 600
+shot fx-cloud-arrive-600
+motion-at 1100
+shot fx-cloud-arrive-1100
+motion-at 2000
+shot fx-cloud-arrive-rest
+thaw
+cloud uploading 12 48
+wait 3000
+shot fx-cloud-working
+cloud off
+freeze-anims
+cloud starting
+increase-contrast on
+motion-at 2000
+shot fx-cloud-contrast

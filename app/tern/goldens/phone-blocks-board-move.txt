@@ -1,0 +1,10 @@
+# Phone task board: the Move sheet from a card page (lanes with counts, To the top / To the bottom).
+size 390 844 3
+phone
+home-indicator 34
+ready
+board fixture launch
+board page "Notarize"
+board move-sheet
+board wait
+shot phone-blocks-board-move

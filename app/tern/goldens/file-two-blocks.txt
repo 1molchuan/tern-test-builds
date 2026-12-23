@@ -1,0 +1,8 @@
+# One file in two blocks: both views show one buffer; typing in one shows in the other.
+ready
+file scratch sample.rs split
+split down
+file open sample.rs
+file select 0 0
+type "// both\n"
+shot file-two-blocks

@@ -1,0 +1,15 @@
+[package]
+name = "stencil-icons-build"
+description = "Build-script helper generating icon set enums (`stencil_icons::IconSet`) from directories of SVG files, for stencil-icons and apps owning their glyphs."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-math.workspace = true
+stencil-xml.workspace = true
+
+[lints]
+workspace = true

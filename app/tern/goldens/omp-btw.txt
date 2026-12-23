@@ -1,0 +1,37 @@
+# /btw answered in a note where it was asked (Reader): an accent-washed card under the turn, `btw` and the question over the answer; hovered, copy and × in its corner; clicked, the note rings and the composer glows with its `btw` chip budding from its top-left rim (drafts go to the note); a follow-up answered in the note under a hairline; Esc back to the chat; × folds it to one line. Then Spine and Console, pointed at the note and folded.
+size 1315 912
+ready
+surface-play "goldens/fixtures/omp-btw.jsonl" until s:1#161
+wait 300
+shot omp-btw
+hover [data-role='omp.btw.note.head']
+wait 700
+shot omp-btw-hover
+move 10 10
+surface-play "goldens/fixtures/omp-btw.jsonl" from s:1#161 until s:1#162
+wait 300
+shot omp-btw-focused
+surface-play "goldens/fixtures/omp-btw.jsonl" from s:1#162 until s:1#221
+wait 300
+shot omp-btw-followup
+surface-play "goldens/fixtures/omp-btw.jsonl" from s:1#221 until s:1#223
+wait 300
+shot omp-btw-folded
+
+palette "Chat style: Spine"
+key Enter
+surface-play "goldens/fixtures/omp-btw.jsonl" until s:1#162
+wait 300
+shot omp-btw-spine-focused
+surface-play "goldens/fixtures/omp-btw.jsonl" from s:1#162 until s:1#223
+wait 300
+shot omp-btw-spine-folded
+
+palette "Chat style: Console"
+key Enter
+surface-play "goldens/fixtures/omp-btw.jsonl" until s:1#162
+wait 300
+shot omp-btw-console-focused
+surface-play "goldens/fixtures/omp-btw.jsonl" from s:1#162 until s:1#223
+wait 300
+shot omp-btw-console-folded

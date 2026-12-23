@@ -1,0 +1,31 @@
+# Viewing a subagent (omp focused on Scout, which AckAudit spawned): the composer's glass carries a
+# header over the draft — an eye, `Viewing`, the ancestor as a quiet link, `›`, the agent as
+# a warm pill — with `esc main` at its far end, the placeholder says `Message Scout` and the bar's
+# facts come dimmed. Then Scout's turn running (working row, the ring brightens, Stop), `esc main`
+# hovered (its tooltip), the same header in Spine and Console (a line over the prompt box),
+# and folded in a split (the header closes with the text line).
+ready
+layout studio
+surface-play "goldens/fixtures/omp-composer-subagent.jsonl" until 1
+wait 700
+shot omp-composer-subagent
+surface-play "goldens/fixtures/omp-composer-subagent.jsonl" from 1 until 2
+wait 700
+shot omp-composer-subagent-working
+hover "[data-role=\"omp.composer.exit\"]"
+wait 700
+shot omp-composer-subagent-exit
+hover "[data-role=\"omp.assistant\"]"
+palette "Chat style: Spine"
+key Enter
+wait 700
+shot omp-composer-subagent-spine
+palette "Chat style: Console"
+key Enter
+wait 700
+shot omp-composer-subagent-console
+palette "Chat style: Reader"
+key Enter
+split right
+wait 700
+shot omp-composer-subagent-folded

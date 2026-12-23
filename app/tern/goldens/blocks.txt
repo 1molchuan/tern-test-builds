@@ -1,0 +1,8 @@
+# Blocks: a shell block (⇧⌘T) and an agent block (⇧⌘A) beside the first
+# shell. The agent command is pinned to something deterministic.
+ready
+agent-command "printf '\\033[1m✻ Agent\\033[0m ready in %s\\n\\n> ' \"$PWD\"; sleep 600"
+block shell
+block agent
+ready
+shot blocks

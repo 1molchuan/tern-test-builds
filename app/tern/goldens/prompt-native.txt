@@ -1,0 +1,4 @@
+# Native prompt, native look: two past prompts (quiet dividers) with their output, then the live bar above the input line — directory, dirty git, failed status, took, time.
+ready
+feed "goldens/fixtures/prompt-native.txt"
+shot prompt-native

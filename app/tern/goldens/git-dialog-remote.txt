@@ -1,0 +1,6 @@
+# Git form dialog: Add remote, GitHub provider, owner/repository typed.
+ready
+git open fixture
+zoom
+git dialog remote
+shot git-dialog-remote

@@ -1,0 +1,32 @@
+# Deterministic terminal bytes behind readable chrome, with large text.
+# Run in both appearances at 1440x900 and 1280x800. Layout switching must
+# retain the split, font size, pane-header preference and widget bar.
+ready
+theme dark "nord"
+theme light "catppuccin"
+feed "goldens/fixtures/prompt-native.txt"
+split right
+feed "goldens/fixtures/prompt-native.txt"
+font 18
+pane-headers split
+widgets classic
+layout rail
+shot chrome-hierarchy-rail
+layout float
+shot chrome-hierarchy-float
+layout tiles
+shot chrome-hierarchy-tiles
+layout studio
+shot chrome-hierarchy-studio
+palette "Settings"
+shot chrome-hierarchy-palette
+key Escape
+prefs appearance
+shot chrome-hierarchy-preferences
+prefs close
+themes
+# The picker lists the shown appearance's themes, its Dark | Light switch beside the filter.
+shot chrome-hierarchy-themes
+key Escape
+# Closing the topmost surface restores the split terminal.
+shot chrome-hierarchy-restored

@@ -1,0 +1,13 @@
+# Files on the phone, Branches (files-browse-05 A): the branch pill pushes the Branches page: each branch
+# a row with its upstream, the current one bold with a check; remotes, tags and stashes below. The
+# refs filter and New Branch sit in the thumb zone.
+size 390 844 3
+phone
+home-indicator 34
+ready
+files fixture git
+ready
+files page
+click .fb-bpill
+wait 600
+shot phone-files-browse-branches

@@ -1,0 +1,7 @@
+# Read: inline, frameless one-line head (Read · path · :90-140 in t3), no body.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-read.jsonl" until 5
+shot omp-tool-read

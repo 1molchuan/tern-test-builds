@@ -1,0 +1,4 @@
+# The /model hub after Enter on a model: the role-assignment strip focused above the action bar.
+ready
+surface-play "goldens/fixtures/omp-picker-models-assign.jsonl" until s:1#13
+shot omp-picker-models-assign

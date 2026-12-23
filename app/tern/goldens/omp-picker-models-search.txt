@@ -1,0 +1,4 @@
+# The /model hub searching `sonnet`: marked hits, per-provider counts updated (zero-match providers below), head count N of the full catalog.
+ready
+surface-play "goldens/fixtures/omp-picker-models-search.jsonl" until s:1#16
+shot omp-picker-models-search

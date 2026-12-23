@@ -1,0 +1,12 @@
+# The composer's effort glyph at every level: an empty ring (off), the ring filling one sixth per rung in
+# the level's thinking color (minimal … xhigh), a fireball at max (the ring blazes, a crown of flames and an
+# ember) and a dashed ring for an unresolved auto. Then minimal → high sweeps the arc and xhigh → max ignites.
+ready
+surface-play "goldens/fixtures/omp-effort.jsonl" until 1
+wait 900
+shot omp-effort
+surface-play "goldens/fixtures/omp-effort.jsonl" from 1 until 2
+wait 150
+shot omp-effort-igniting
+wait 900
+shot omp-effort-changed

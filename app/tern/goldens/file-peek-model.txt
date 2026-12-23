@@ -1,0 +1,5 @@
+# Force click on a model's path: the peek shows the model, its materials loaded beside it.
+ready
+file open models/notes.txt split
+file peek 1:22
+shot file-peek-model

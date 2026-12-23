@@ -1,0 +1,17 @@
+# Terminal actions on the phone, the prompt stepper (terminal-actions-01 B). Scrolled back from the live
+# end, a glass capsule floats bottom right in place of the back pill: previous prompt, next prompt and
+# back to live. Output arriving below meanwhile counts on its live segment (`⤓ 38 new` and the new
+# prompt's rows); at the live end the capsule is gone (`-live`).
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "seq 1 80"
+run "sh -c 'exit 101'"
+run "sleep 2; seq 1 38"
+scroll 12
+wait 2200
+shot phone-terminal-actions-blocks-stepper
+click ".tv-step-btn.live"
+wait 600
+shot phone-terminal-actions-blocks-stepper-live

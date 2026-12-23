@@ -1,0 +1,7 @@
+# User !command: a bash tool with a 'you' badge (user tone), its run box (command, git status output), no user message card.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-user-bang.jsonl" until 3
+shot omp-tool-user-bang

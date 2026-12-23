@@ -1,0 +1,9 @@
+# Dozing off after the idle timeout: the curl with drifting z's.
+size 500 557
+pet-size 40
+shape cat
+cursor 20 20
+wait 100
+sleep
+wait 1700
+shot pet-sleep

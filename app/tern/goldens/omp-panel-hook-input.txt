@@ -1,0 +1,19 @@
+# Extension input prompt (Reader) in the composer's place under a user bubble and an assistant reply: the sheet's head 'Search open pull requests' with its 1m 30s countdown in quiet at the line's end over the detail 'Match a title or an author, or jump straight to a number.', a hairline, the focused empty answer line written on the sheet showing its placeholder 'credit stall, @hjanuschka or #482', and under a hairline Cancel and an accent Submit (no keycaps). Then 'credit stall' typed. Then '#4a2' submitted and refused: the field's band tinted with an error edge and the reason under the text. Then Submit hovered: its tooltip names the key. Then the refused prompt in a 680×520 pane.
+ready
+surface-play "goldens/fixtures/omp-panel-hook-input.jsonl" until 1
+freeze-anims
+shot omp-panel-hook-input
+surface-play "goldens/fixtures/omp-panel-hook-input.jsonl" from 1 until 2
+shot omp-panel-hook-input-typed
+surface-play "goldens/fixtures/omp-panel-hook-input.jsonl" from 2 until 3
+thaw
+wait 400
+freeze-anims
+shot omp-panel-hook-input-error
+thaw
+hover [data-role='omp.overlay.hook-input'] [data-role='omp.btn']:last-child
+wait 700
+shot omp-panel-hook-input-tooltip
+size 680 520
+wait 100
+shot omp-panel-hook-input-narrow

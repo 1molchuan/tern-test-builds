@@ -1,0 +1,20 @@
+# A Hangul input method ending its composition on a key commits the syllable, then passes the key on
+# (`moveRight:`, `insertNewline:`): the program gets the syllable, then the key as pressed. `cat -v` on a
+# raw tty shows 안 (M-lM-^UM-^H), Right (^[[C), 녀 (M-kM-^EM-^@) and Return as ^M, not a line feed
+# (Ctrl+J, Shift+Enter to kitty-protocol TUIs). Under the kitty keyboard protocol's report-all-keys
+# flag that Return is ESC[13u after 요 (M-lM-^ZM-^T).
+ready
+run "stty raw -echo; export LC_ALL=C; echo re''ady; dd bs=1 count=10 2>/dev/null | /bin/cat -v; printf '\\033[>8u'; echo; echo kitty-re''ady; dd bs=1 count=8 2>/dev/null | /bin/cat -v; printf '\\033[<u'; stty sane; echo; echo do''ne"
+expect "ready"
+preedit "안"
+commit "안" Right
+preedit "녀"
+commit "녀" Enter
+expect "M-lM-^UM-^H^[[CM-kM-^EM-^@^M"
+expect "kitty-ready"
+preedit "요"
+commit "요" Enter
+expect "M-lM-^ZM-^T^[[13u"
+expect "done"
+finished
+shot ime-commit-enter

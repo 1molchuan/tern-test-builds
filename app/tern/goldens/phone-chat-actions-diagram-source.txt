@@ -1,0 +1,27 @@
+# Chat actions on an iPhone, the diagram viewer's Source: Source in the top switch cross-fades the drawing to the fence's mermaid source, highlighted and selectable, the thumb under Source; Copy then takes the source (its glyph turns to a check a moment). Diagram brings the drawing back. Then the Open of a figure mermaid rejects (`flowchrt`) opens the viewer on its Source, the Diagram segment saying Mermaid can’t draw it.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-mermaid.jsonl" until 1
+wait 300
+touch down 1 195 120
+touch up 1 195 120
+media wait
+wait 300
+click ".tn-lb-seg button[data-m='source']"
+wait 600
+shot phone-chat-actions-diagram-source
+click ".tn-lb-foot .tn-lb-fb:nth-child(4)"
+wait 200
+shot phone-chat-actions-diagram-source-copied
+click ".tn-lb-seg button[data-m='diagram']"
+wait 600
+shot phone-chat-actions-diagram-source-back
+click .tn-lb-back
+wait 400
+touch down 2 328 327
+touch up 2 328 327
+media wait
+wait 600
+shot phone-chat-actions-diagram-source-rejected

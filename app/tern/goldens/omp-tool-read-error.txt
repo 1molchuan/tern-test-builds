@@ -1,0 +1,7 @@
+# Read error: inline, error glyph, path, and the message after — in t3.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-read-error.jsonl" until 4
+shot omp-tool-read-error

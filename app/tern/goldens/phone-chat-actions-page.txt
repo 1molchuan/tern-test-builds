@@ -1,0 +1,34 @@
+# An edit's diff full screen on an iPhone (chat-actions-07): between its hunks the unchanged
+# lines are a 44pt bar, "⋯ 7 unchanged lines" with Expand at its end, and the thumb zone offers
+# Find, Copy and Open file (`phone-chat-actions-page-gap`). A tap on the bar has the host read the
+# file the tool card names (it still holds the diff's lines where the diff puts them) and the
+# seven lines take its place, numbered on (`phone-chat-actions-page-expand`). Find swaps the bar
+# for a field over the keyboard: typing "message" tints the three lines holding it, the first
+# current and scrolled to, "1 of 3" beside ∧ ∨ and Done (`phone-chat-actions-page-find`).
+size 390 844 3
+phone
+home-indicator 34
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+run "cd {fixtures}/.. && clear"
+surface-play "goldens/fixtures/omp-edit-expand.jsonl" until 39
+wait 300
+touch down 1 200 420
+wait 700
+touch up 1 200 420
+wait 400
+click ".sf-hold-row:nth-child(2)"
+wait 600
+shot phone-chat-actions-page-gap
+click ".sf-pl.gap"
+wait 300
+media wait
+wait 500
+shot phone-chat-actions-page-expand
+click ".sf-page-btn"
+wait 300
+type "message"
+wait 500
+shot phone-chat-actions-page-find

@@ -1,0 +1,10 @@
+# Auto-save after a delay: typing marks the block edited, and 600 ms after typing stops it saves
+# by itself (the dot goes, the file on disk has the text).
+ready
+file autosave 600
+file scratch sample.rs split
+file select 0 0
+type "// saved by itself\n"
+shot file-autosave-typing
+file wait saved
+shot file-autosave

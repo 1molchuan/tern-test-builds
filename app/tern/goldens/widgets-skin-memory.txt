@@ -1,0 +1,22 @@
+# Widget bar: the Memory widget in each style. Breakdown (the default): the
+# icon, a bar split into app, wired and compressed memory with cached files
+# as a faint tail, 72%. Chip: the icon, a 2 × 10 grid of 5% cells filled by
+# the same parts, 72%. Pressure: the pressure dot (normal: green) and
+# 25.9/36G. Ring and Text: the generic faces. Last, Breakdown in the pills
+# look. Fixed data (`widgets fixture`).
+size 1280 800
+ready
+widgets fixture
+widgets set cwd spacer memory@parts clock
+shot widgets-skin-memory-parts
+widgets set cwd spacer memory@chip clock
+shot widgets-skin-memory-chip
+widgets set cwd spacer memory@pressure clock
+shot widgets-skin-memory-pressure
+widgets set cwd spacer memory@ring clock
+shot widgets-skin-memory-ring
+widgets set cwd spacer memory@text clock
+shot widgets-skin-memory-text
+widgets look pills
+widgets set cwd spacer cpu memory clock
+shot widgets-skin-memory-pills

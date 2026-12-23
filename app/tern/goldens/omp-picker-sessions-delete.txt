@@ -1,0 +1,4 @@
+# /resume after ↓ and Delete: the confirm strip over "Frame ack sequencing" ("Delete “Frame ack sequencing”? This removes the session file." with Delete ⏎ / Keep esc), the rest of the list dimmed, the preview on that session.
+ready
+surface-play "goldens/fixtures/omp-picker-sessions-delete.jsonl" until s:1#15
+shot omp-picker-sessions-delete

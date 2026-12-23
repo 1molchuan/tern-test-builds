@@ -1,0 +1,8 @@
+# The alt+p model switcher with its frontier card (`preview: "aside"`): beside the md sheet rising from the composer, a scatter of the models reached (log price across, intelligence up, dot size speed), the frontier line through the ones nothing beats, the rest dimmed, smartest / cheapest / fastest tagged, the highlighted row ringed; at a narrow window the card hides.
+size 1440 900
+ready
+surface-play "goldens/fixtures/omp-picker-frontier.jsonl" until s:1#4
+shot omp-picker-frontier
+size 820 800
+wait 200
+shot omp-picker-frontier-narrow

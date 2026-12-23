@@ -1,0 +1,21 @@
+# The drawer as Home (shell-01 B, attention-12 A): one header line (the host card, which opens Hosts, no counts; search and the cards toggle), the sessions with their ⋯ and +, tabs with a chip only for what needs you, else while they run how long (a long-titled running tab's title runs to its small --live clock), a split tab's other panes on a tree guide under the row standing for its focused one, then Carly, Files and Settings, the list running under the home indicator. The cards toggle shows the tabs as pictures (shell-07 A).
+size 390 844 3
+phone
+home-indicator 34
+ready
+rename "STNC: Unify stencil code and canvas engines"
+run "sleep 30"
+tab new
+ready
+split right
+ready
+session new work
+ready
+session switch default
+ready
+click .ph-menu
+wait 600
+shot phone-shell-drawer
+click .dw-look
+wait 600
+shot phone-shell-cards

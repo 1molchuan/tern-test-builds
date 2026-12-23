@@ -1,0 +1,13 @@
+# Studio motion, closing a pane held half-way: the closed pane's last frame slides out toward
+# the right edge as its neighbor takes the space over (laid out at its new size at once and
+# uncovered as the space frees up). `motion-at 60`: half-way along the close's critically
+# damped spring (all but there by 180 ms).
+ready
+layout studio
+run "git log --oneline -12 --color=always"
+split right
+run "ls -G"
+freeze-anims
+close
+motion-at 60
+shot studio-anim-closepane-50

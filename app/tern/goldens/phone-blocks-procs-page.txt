@@ -1,0 +1,15 @@
+# Process monitor on an iPhone, a process's page pushed from its row (Back says Processes): its
+# CPU over the last minute, its facts (memory with its helpers', helpers, user, state, start,
+# threads) and its command line with Copy; the pill offers Profile, Stop and the white Quit….
+# The processes are the synthetic table's.
+size 390 844 3
+phone
+home-indicator 34
+ready
+procs open
+procs interval 500
+wait 1500
+procs select "tern"
+procs page
+wait 4000
+shot phone-blocks-procs-page

@@ -1,0 +1,15 @@
+# Links on the phone (terminal-actions-09): with no ⌘ to hold, the paths that exist and the URLs in a
+# terminal's visible rows carry a dotted accent underline. `sample.rs:120:4` (with its position), the
+# fixtures' `models/` folder and the URL are marked; `gone.rs:3` names no file and stays plain. A tap
+# on a mark opens it as ⌘-click does; holding one previews it
+# (`phone-terminal-actions-links-path`, `phone-terminal-actions-links-url`).
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "cd \"{fixtures}\" && clear && printf \"  --> sample.rs:120:4\\nsee gone.rs:3 (no such file: plain)\\nmodels/ holds the meshes\\ndocs: https://example.com/guide\\n\""
+ready
+expect "example.com"
+wait 300
+link-read
+shot phone-terminal-actions-links

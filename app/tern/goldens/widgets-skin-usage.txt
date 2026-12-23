@@ -1,0 +1,22 @@
+# Widget bar: the AI usage widget in each style, from fixed data (Claude's six accounts: 5h 14%,
+# 7d 81% resetting in 1h21m, Fable 69%). Windows (the default): each window's label and share over
+# its own hairline meter, the fullest with its reset. Accounts: the fullest window's pooled bar with
+# a tick per account (the spent ones red at its end), then its share, label and reset. Rings: a ring
+# per window, the shortest outside, then the fullest share. Text: the generic text. Then Codex and
+# Copilot (one window each) in the default, and the default in a capsule (`widgets look pills`).
+size 1280 800
+ready
+widgets fixture
+widgets set cwd spacer usage:anthropic@stack clock
+shot widgets-skin-usage-stack
+widgets set cwd spacer usage:anthropic@bar clock
+shot widgets-skin-usage-bar
+widgets set cwd spacer usage:anthropic@ring clock
+shot widgets-skin-usage-ring
+widgets set cwd spacer usage:anthropic@text clock
+shot widgets-skin-usage-text
+widgets set cwd spacer usage:openai-codex usage:github-copilot usage:openai-codex@bar usage:openai-codex@ring clock
+shot widgets-skin-usage-single
+widgets look pills
+widgets set cwd spacer usage:anthropic usage:anthropic@bar usage:anthropic@ring clock
+shot widgets-skin-usage-pills

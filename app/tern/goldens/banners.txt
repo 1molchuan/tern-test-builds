@@ -1,0 +1,36 @@
+# Notification banners on the desktop announce completed work and failed
+# commands: three panes out of sight, stacked at the window's top right under
+# the bar, newest on top: an agent in another session that finished, Claude
+# done with its turn and a long clippy run that failed after its test run
+# passed (one card, showing the newer), each on its pane's app icon with the
+# alert's badge; the bell counts none of them yet. A pane that waits on you
+# gets no banner (it becomes a needs-you card). Then a press drags the top
+# card partway off to the right, and two fingers swiping right over the next
+# one dismiss it (its tab's mark goes too).
+ready
+rename "build"
+tab new
+ready
+rename "claude"
+tab 1
+alert done 0 "cargo test --workspace" 84
+alert done 1 "cargo clippy --workspace" 31
+tab 2
+alert finished "Removed the stale incremental caches in target/debug/incremental"
+alert waiting "Claude needs your permission to use Bash: cargo test"
+session new "api"
+ready
+alert finished
+tab new
+ready
+wait 300
+shot banners
+down 1000 80
+move 1040 81
+move 1090 82
+shot banners-drag
+up 1090 82
+wait 500
+swipe right 1000 152
+wait 700
+shot banners-swiped

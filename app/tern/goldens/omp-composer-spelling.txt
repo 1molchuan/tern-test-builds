@@ -1,0 +1,8 @@
+# A misspelled word in omp's composer (a `typo` decoration): a secondary press on it opens the pane menu led by the spell checker's guesses; a pick goes to omp as an `edit` replacing the word.
+ready
+spelling consequtive=consecutive,consequent
+surface-play "goldens/fixtures/omp-composer-typo.jsonl" until 1
+wait 700
+click .sf-t-typo right
+wait 300
+shot omp-composer-spelling

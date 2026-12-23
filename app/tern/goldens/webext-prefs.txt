@@ -1,0 +1,7 @@
+# Settings › General › Browser extensions (macOS): the WebExtensions added to
+# browser blocks, each with what it may do and Remove, and Add… for an
+# unpacked extension's folder or a .zip of one. The hint says when this Mac
+# cannot run them (older than macOS 15.4, or pages drawn with ABKit).
+ready
+prefs search "browser extensions"
+shot webext-prefs

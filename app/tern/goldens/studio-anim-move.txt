@@ -1,0 +1,18 @@
+# Studio motion, a pane move held half-way: the right pane moves past its neighbor to the
+# left and both travel to their new slots: the one that grows is laid out at its new size and
+# uncovered, the one that shrinks carries its box along (its grid reflows on the way); the moved
+# pane rides over the other on an opaque face, lifted. `motion-at 80`: half-way along the move's
+# critically damped spring (all but there by 250 ms); `wait 8` ticks one frame on the frozen
+# timeline so the grid fits the shrunk box.
+ready
+layout studio
+run "git log --oneline -12 --color=always"
+split right
+run "ls -G"
+split down
+run "git status -sb"
+freeze-anims
+move-pane left
+motion-at 80
+wait 8
+shot studio-anim-move-50

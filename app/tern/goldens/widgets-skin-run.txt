@@ -1,0 +1,40 @@
+# Widget bar: the Last command widget in each style, after the shell ran `git status -sb`, a
+# `sleep 1.2`, a `sleep 9` that ^C stopped (130), `ls -G` and a failing `make test` (no Makefile:
+# exit 2). Command (the default): the status mark (a red cross), the command line, the exit code
+# chip and the duration. History: the last commands as bars, oldest left, each as tall as it took
+# (log scale), successes in quiet ink, the stopped one warn, the failure red. Status: the mark and
+# the exit code alone. Then while `sleep 30` runs: Command with the pulsing live dot and the
+# command line, History with the live bar at the right end. Last, after a success, Command in a
+# capsule (`widgets look pills`): a green check, `printf 'ok\n'` and its duration.
+size 1280 800
+ready
+widgets fixture
+run "git status -sb"
+run "sleep 1.2" done
+wait 1400
+run "sleep 9"
+wait 300
+key Control+c
+finished
+run "ls -G"
+run "make test"
+wait 600
+widgets set cwd spacer run@command clock
+shot widgets-skin-run-command
+widgets set cwd spacer run@history clock
+shot widgets-skin-run-history
+widgets set cwd spacer run@status clock
+shot widgets-skin-run-status
+run "sleep 30"
+wait 600
+widgets set cwd spacer run@command clock
+shot widgets-skin-run-command-running
+widgets set cwd spacer run@history clock
+shot widgets-skin-run-history-running
+key Control+c
+finished
+run "printf 'ok\n'"
+wait 600
+widgets look pills
+widgets set cwd spacer run@command clock
+shot widgets-skin-run-pills

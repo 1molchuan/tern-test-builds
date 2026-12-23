@@ -1,0 +1,14 @@
+# Keyboard: the cursor row with the focus ring, a multi-selection (header "3 selected"), then
+# type-ahead's chip.
+ready
+files fixture small
+ready
+files focus
+key Down
+key Down
+key Shift+Down
+key Shift+Down
+shot files-keys
+key Escape
+type "do"
+shot files-keys-typeahead

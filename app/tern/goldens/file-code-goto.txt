@@ -1,0 +1,4 @@
+# Opening at a line and column (`path:line:col`): the line is centered with the caret on it.
+ready
+file open sample.rs split 212:9
+shot file-code-goto

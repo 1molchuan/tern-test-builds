@@ -1,0 +1,10 @@
+# The float layout: a glass pill of tabs over a full-window terminal; split panes follow
+# Preferences › Panes as in every layout (no headers by default), the veil marks the unfocused one.
+ready
+layout float
+run "ls -G"
+tab new
+run "git log --oneline -6 --color=always"
+split right
+run "git status -sb"
+shot layout-float

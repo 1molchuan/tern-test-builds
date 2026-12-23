@@ -1,0 +1,8 @@
+{"dir":"out","verb":"pty","t":0,"body":"% build\r\n"}
+{"dir":"out","verb":"osc","t":0,"body":"133;C;cmdline_url=build"}
+{"dir":"out","verb":"osc","t":2000,"body":"133;D;0"}
+{"dir":"out","verb":"pty","t":2000,"body":"% "}
+{"dir":"out","verb":"pty","t":3000,"body":"check\r\n"}
+{"dir":"out","verb":"osc","t":3000,"body":"133;C;cmdline_url=check"}
+{"dir":"out","verb":"osc","t":5000,"body":"133;D;1"}
+{"dir":"out","verb":"pty","t":5000,"body":"% "}

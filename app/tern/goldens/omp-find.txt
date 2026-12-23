@@ -1,0 +1,5 @@
+# Find over a native surface: matches inside omp's transcript count with the cells', and the current one is ringed and scrolled into view.
+ready
+surface-play "goldens/fixtures/omp-tools.jsonl" until 39
+find "hello"
+shot omp-find

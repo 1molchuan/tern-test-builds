@@ -1,0 +1,8 @@
+# Git block (palette: New git block) on the orbit fixture repository, zoomed to the whole tab: the
+# commit graph with its WIP row, and the toolbar in the pane header (branch, fetch, pull, push,
+# stash, undo).
+ready
+git open fixture
+zoom
+git wait
+shot git-toolbar

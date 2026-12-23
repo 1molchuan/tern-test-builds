@@ -1,0 +1,6 @@
+# Git form dialog: Stash the working tree's changes.
+ready
+git open fixture
+zoom
+git dialog stash
+shot git-dialog-stash

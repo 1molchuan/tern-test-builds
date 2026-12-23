@@ -1,0 +1,16 @@
+# A notebook on an iPhone while a cell runs: the white Run in the action pill ran the selection
+# and selected the next cell, and is Interrupt (with a live dot) in the same slot while the kernel
+# works; the running card counts [*] and its Run is Stop.
+size 390 844 3
+phone
+home-indicator 34
+ready
+notebook fixture tour
+notebook select 1
+notebook insert below code
+notebook edit
+notebook type "import time\ntime.sleep(60)"
+notebook command
+click .bp-go
+wait 1500
+shot phone-blocks-notebook-running

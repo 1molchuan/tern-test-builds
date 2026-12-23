@@ -1,0 +1,9 @@
+# A 720×440 window: the owner is too small for a PiP, so it floats in the whole stage's corner.
+size 720 440
+ready
+split right
+split down
+pip new br "example.com"
+focus left
+wait 700
+shot pip-narrow

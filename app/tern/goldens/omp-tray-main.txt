@@ -1,0 +1,15 @@
+# The tray in a tall pane follows what is live, not what omp's main agent does: while it works, waits on its agents, works again, the cards stay joined to the composer, the context line on their top, the lane under them (the segmented bar, the counts per state, the Tape button), never folding to dots; ←← (omp's focus bump) brings the keyboard in on the selected card.
+size 1280 800
+ready
+surface-play "goldens/fixtures/omp-tray-main.jsonl" until 1
+wait 700
+shot omp-tray-main-working
+surface-play "goldens/fixtures/omp-tray-main.jsonl" from 1 until 2
+wait 500
+shot omp-tray-main-waiting
+surface-play "goldens/fixtures/omp-tray-main.jsonl" from 2 until 3
+wait 1200
+shot omp-tray-main-resumed
+surface-play "goldens/fixtures/omp-tray-main.jsonl" from 3 until 4
+wait 400
+shot omp-tray-main-opened

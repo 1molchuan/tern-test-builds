@@ -1,0 +1,18 @@
+[package]
+name = "stencil-theme-geist"
+description = "Geist Glass, the Stencil theme: design tokens, the shell's and documents' skins and the Geist, Ioskeley Mono Term and Excalifont fonts as a `stencil_kit::ThemePack`, plus the apps' product overlay (the review pen's ink)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-kit.workspace = true
+stencil-ui.workspace = true
+
+[build-dependencies]
+stencil-cfg.workspace = true
+
+[lints]
+workspace = true

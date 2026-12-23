@@ -1,0 +1,23 @@
+# Settings › Appearance, a mouse press held on Synthwave while Nord is kept: the
+# settings window goes see-through and the panes behind it show whole in Synthwave
+# (prefs-peek). Letting go brings the window back and keeps nothing (prefs-peek-released: the
+# pointer still on the tile, so it still previews; Nord stays checked). Holding the eye at
+# the window's corner does the same for the window as it is (prefs-peek-eye).
+theme dark nord
+ready
+run "git log --oneline -6 --color=always"
+split right
+run "git status -sb"
+prefs appearance
+hover ".tn-pg-t[aria-label='Synthwave']"
+down
+wait 500
+shot prefs-peek
+up
+wait 400
+shot prefs-peek-released
+hover .tn-pf-eye
+down
+wait 300
+shot prefs-peek-eye
+up

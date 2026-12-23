@@ -1,0 +1,5 @@
+# The /model hub in a narrow (60-column) pane: preview below the list or hidden, scopes collapsed into a scope menu.
+size 700 820
+ready
+surface-play "goldens/fixtures/omp-picker-narrow.jsonl" until s:1#10
+shot omp-picker-narrow

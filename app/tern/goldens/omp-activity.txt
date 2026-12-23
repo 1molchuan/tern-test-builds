@@ -1,0 +1,38 @@
+# The activity line over the composer (Reader): spinner · elapsed │ intent at its left, the plain todo (ring · text · 2/4) at its right, the timer on the intent's baseline; tok/s in the bar after the effort chip, on the chips' baseline. Then the turn over: the working row leaves, the todo stays where it was, the last tok/s stays in the bar. Then omp's compact thinking level: the effort glyph leads the model chip in place of its icon and the effort chip goes, the glyph hovered (its own tooltip). Then Spine (the spinner a node on the rail) and Console, running and then idle with the glyph; then Reader in a 480px pane (intent and todo ellipsize, the todo at most half the line), running and idle.
+ready
+surface-play "goldens/fixtures/omp-activity.jsonl" until 1
+wait 700
+shot omp-activity
+surface-play "goldens/fixtures/omp-activity.jsonl" from 1 until 2
+wait 700
+shot omp-activity-idle
+surface-play "goldens/fixtures/omp-activity.jsonl" from 2 until 3
+wait 700
+hover [data-role='omp.composer.model.effort']
+wait 700
+shot omp-activity-effort
+palette "Chat style: Spine"
+key Enter
+surface-play "goldens/fixtures/omp-activity.jsonl" until 1
+wait 700
+shot omp-activity-spine
+surface-play "goldens/fixtures/omp-activity.jsonl" from 1 until 3
+wait 700
+shot omp-activity-spine-idle
+palette "Chat style: Console"
+key Enter
+surface-play "goldens/fixtures/omp-activity.jsonl" until 1
+wait 700
+shot omp-activity-console
+surface-play "goldens/fixtures/omp-activity.jsonl" from 1 until 3
+wait 700
+shot omp-activity-console-idle
+palette "Chat style: Reader"
+key Enter
+size 480 520
+surface-play "goldens/fixtures/omp-activity.jsonl" until 1
+wait 700
+shot omp-activity-narrow
+surface-play "goldens/fixtures/omp-activity.jsonl" from 1 until 2
+wait 700
+shot omp-activity-narrow-idle

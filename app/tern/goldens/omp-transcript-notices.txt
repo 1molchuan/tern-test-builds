@@ -1,0 +1,5 @@
+# A status notice (Ctrl+T: "Thinking blocks: hidden") shows as a kit toast at the bottom of the pane instead of a transcript line.
+ready
+surface-play "goldens/fixtures/omp-transcript-notices.jsonl" until 3
+wait 200
+shot omp-transcript-notices

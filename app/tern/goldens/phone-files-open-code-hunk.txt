@@ -1,0 +1,15 @@
+# A change's hunk bar on an iPhone: a tap on a coloured gutter bar unfolds a 44pt bar under the
+# hunk's first line, in flow (the lines after it move down to make its room): `Hunk 1/3` in the
+# change's tone, Show Old, + Stage, Revert. The pill's chip reads `● 3 changes` in the warn tone
+# with ‹ › stepping the hunks.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file fixture git
+file goto 22
+file change 0 bar
+wait 300
+shot phone-files-open-code-hunk

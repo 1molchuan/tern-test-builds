@@ -1,0 +1,5 @@
+# Transparent parts of an image show the checkerboard (the hole and faded edges of wide.png).
+ready
+file open wide.png tab
+file zoom fit
+shot file-image-alpha

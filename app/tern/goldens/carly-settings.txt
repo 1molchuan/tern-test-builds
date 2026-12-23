@@ -1,0 +1,9 @@
+# Carly and plugins share whole-tree preferences and their normal validation.
+ready
+carly lua "local all = cx.settings:list(); assert(all['carly.model'] ~= nil and all['notebook.figure_format'] ~= nil and all['sqlite.editor_font_size'] ~= nil); local d = cx.settings:describe('terminal.font_size'); assert(d.type == 'integer' and d.range.min > 0 and #d.doc > 0); local e = cx.settings:describe('notebook.figure_format'); assert(e.enum[1] == 'png'); return {font = d, notebook = e}"
+carly ok
+carly tool lua {"code":"cx.settings:set_many({['carly.model'] = '@smol', notebook = {start_on_open = true}, ['terminal.font_size'] = 16}); assert(cx.settings:get('font_size') == 16 and cx.settings:get('notebook.start_on_open') == true); cx.settings:bind('cmd+shift+h', 'new_tab'); assert(cx.settings:keybinds()['cmd+shift+h'] == 'new_tab'); cx.settings:unbind('cmd+shift+h'); assert(#cx.settings:keybinds()['cmd+shift+h'] == 0); return cx.settings:list('carly.')"}
+carly ok
+carly tool lua {"code":"local before = cx.settings:get('font_size'); local ok = pcall(function() cx.settings:set_many({font_size = 17, ['notebook.no_such_key'] = true}) end); assert(not ok and cx.settings:get('font_size') == before); return cx.settings:themes()"}
+carly ok
+shot carly-settings

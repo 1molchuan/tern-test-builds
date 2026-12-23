@@ -1,0 +1,9 @@
+# A flow surface (a CLI asking one question): shell output stays above and below it, the
+# program's stylesheet styles its `el` form, and a click on a label flips its radio locally.
+ready
+surface-play "goldens/fixtures/tsp-flow-form.jsonl"
+wait 300
+shot tsp-flow-form
+click "[data-id='t3']"
+wait 300
+shot tsp-flow-form-picked

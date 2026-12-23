@@ -1,0 +1,7 @@
+# Plugin commands in the palette: with the repository's fixtures loaded (no daemon), ⌘K lists
+# the hello plugin's "Say hi" (`tern.command`) under its group "Hello", with the chord its
+# `tern.bind` gave it.
+ready
+plugins fixtures
+palette "say hi"
+shot plugin-palette

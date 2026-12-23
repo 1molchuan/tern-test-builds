@@ -1,0 +1,14 @@
+# omp's agent hub on an iPhone (its picker as the phone's sheet): the session's agents, By parent,
+# Filter and Open dropped from its bar (a tap on a row enters the agent). Holding a row selects it and
+# offers Open chat, Revive (disabled, with omp's reason, for an agent that isn't parked or killed) and
+# Kill…, which confirms first: what stops, what stays.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-panel-agent-hub.jsonl" until 1
+wait 400
+shot phone-agents-hub
+click "[data-pk='row'][data-v='SeqAudit']" right
+wait 400
+shot phone-agents-hub-hold

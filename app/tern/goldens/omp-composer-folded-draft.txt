@@ -1,0 +1,19 @@
+# A folded composer holding an unsent draft (tiles layout, two panes; the omp pane on the left
+# loses focus to the split): the bar keeps its one row, and after the session's name a pen and
+# the draft on one dim line say what still waits to be sent. Then the same fold in Spine and
+# Console (the name keeps its lead segment, the draft follows it).
+ready
+layout tiles
+surface-play "goldens/fixtures/omp-composer-folded-draft.jsonl"
+wait 700
+split right
+wait 700
+shot omp-composer-folded-draft
+palette "Chat style: Spine"
+key Enter
+wait 700
+shot omp-composer-folded-draft-spine
+palette "Chat style: Console"
+key Enter
+wait 700
+shot omp-composer-folded-draft-console

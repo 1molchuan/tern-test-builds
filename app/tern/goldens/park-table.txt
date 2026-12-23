@@ -1,0 +1,53 @@
+# The parked panes' hand in standing columns. Expanded agent cards show
+# their plan, current work, tool calls, context and a receipt for their
+# two most changed folders. Shells without edits have no receipt. Then
+# → → → ↓ selects EXT and hovering previews its pane. A shorter window
+# folds cards that do not fit. Finally the cards fly up from the pile.
+size 1440 900
+ready
+split right
+surface-play "goldens/fixtures/park-omp2.jsonl"
+park
+split right
+surface-play "goldens/fixtures/park-hacky.jsonl"
+park
+split right
+running "bun run dev:web"
+park
+split right
+surface-play "goldens/fixtures/park-ext.jsonl"
+park
+split right
+surface-play "goldens/fixtures/park-bench.jsonl"
+park
+split right
+surface-play "goldens/fixtures/park-perm.jsonl"
+park
+split right
+surface-play "goldens/fixtures/park-docs.jsonl"
+park
+feed "goldens/fixtures/park-rust.txt"
+wait 450
+park hand
+wait 100
+shot park-table
+key Right
+key Right
+key Right
+key Down
+hover .pk-hc.sel
+wait 500
+shot park-table-preview
+move 4 4
+wait 300
+size 1440 640
+wait 400
+shot park-table-short
+size 1440 900
+park close
+wait 300
+key Ctrl+Shift+Up
+wait 200
+shot park-table-dealing
+wait 800
+shot park-table-dealt

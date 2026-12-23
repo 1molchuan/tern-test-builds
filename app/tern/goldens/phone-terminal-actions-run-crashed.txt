@@ -1,0 +1,10 @@
+# A crashed pane on the phone keeps its page and its game with touch hints (tap the track to run,
+# tap to jump, hold to duck), says Reload keeps the shell's session and scrollback, and puts Report,
+# Close and the white Reload in a bar at its foot.
+size 390 844 3
+phone
+home-indicator 34
+ready
+crash-pane
+wait 300
+shot phone-terminal-actions-run-crashed

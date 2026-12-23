@@ -1,0 +1,11 @@
+# Tool cards: bash running with streamed output, then the finished turn (bash's run box clamped to its output tail, an edit's diff, a read), then Ctrl+O expanding the bash output.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tools.jsonl" until 24
+shot omp-tools-running
+surface-play "goldens/fixtures/omp-tools.jsonl" from 24 until 39
+shot omp-tools
+surface-play "goldens/fixtures/omp-tools.jsonl" from 39 until 40
+shot omp-tools-expanded

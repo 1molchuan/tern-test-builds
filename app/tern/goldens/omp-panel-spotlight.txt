@@ -1,0 +1,24 @@
+# Spotlight sheet (lg, centered, nine tenths of the pane) over seedawow's cut of a 280-line bash `sed -n` of record-omp.ts: the request collapsed to its intent with the toggle naming the other parameters, the summary legend (kept by attention in blue, kept as structure in violet, cut though hot in red, cut in grey, each a swatch with its count) and the cutoff, then one code column of the original in the terminal's mono face filling the sheet: the overview strip above the lines (a thin bar per line in its reason's hue, the band under the lines the model saw, a soft lens over the lines in view), each row washed by its rank score on the heat ramp, muted numbers beside each line's reason edge, folds over every run the model did not see (the marker it read, a sparkline, a note), the notes the model saw, and the footer's key to the wash (the ramp and what it scores) beside Close. Then scrolled to the first fold hiding a hot line (tinted error) and hovered, its card showing the line, its score against the cutoff and why it was cut; that fold clicked open (its head naming the lines, then the marker; the hidden lines dimmed under their wash); and the parameters expanded.
+ready
+surface-play "goldens/fixtures/omp-panel-spotlight.jsonl" until 1
+wait 400
+freeze-anims
+shot omp-panel-spotlight
+thaw
+move 640 500
+wheel 0 1000
+wait 300
+hover .sf-fold[data-tone='error']
+wait 700
+freeze-anims
+shot omp-panel-spotlight-hover
+click .sf-fold[data-tone='error']
+thaw
+wait 400
+freeze-anims
+shot omp-panel-spotlight-open
+surface-play "goldens/fixtures/omp-panel-spotlight.jsonl" from 1 until 2
+thaw
+wait 400
+freeze-anims
+shot omp-panel-spotlight-params

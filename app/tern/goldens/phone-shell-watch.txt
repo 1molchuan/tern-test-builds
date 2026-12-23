@@ -1,0 +1,22 @@
+# Watch (shell-06 A): ⋯ › Watch in corner keeps the pane live in a small card over another tab's
+# page: its icon, name and live dot over a picture of the pane (its cells, enlarged as the drawer's
+# cards are, its latest line at the card's foot). Out of sight it is drawn again as it prints: the
+# build it watches goes on to Finished, and the live dot goes out.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "w=/tmp/tern-watch.$PPID; rm -f $w.*; clear; printf '\\033]2;cargo build\\007'; echo '   Compiling stencil-term v0.9.13'; until [ -e $w.go ]; do sleep 0.05; done; echo '   Compiling stencil-tern v0.9.13'; echo '    Finished release profile in 41.2s'; touch $w.done"
+click .ph-more
+wait 600
+click [data-key=watch]
+wait 400
+tab new
+ready
+wait 600
+shot phone-shell-watch
+run "w=/tmp/tern-watch.$PPID; touch $w.go; until [ -e $w.done ]; do sleep 0.05; done; rm -f $w.*; echo synced"
+expect synced
+run "clear"
+wait 1100
+shot phone-shell-watch-live

@@ -1,0 +1,9 @@
+# Background escalation shows spinner and steps without taking the terminal's keys.
+ready
+carly task add {"title":"Release build","when":"in 20m","prompt":"Check the release build."}
+carly task fire 1
+carly step run "Read the release build"
+shot carly-task-peek
+# Outside presses dismiss an active peek without stopping its run.
+click .tv-input
+shot carly-task-peek-dismissed

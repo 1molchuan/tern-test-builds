@@ -1,0 +1,16 @@
+# The real Carly Lua VM uses the same document namespace as window plugins.
+ready
+file scratch notes.md tab
+carly open
+carly lua "docpane = cx.session:focused(); docpath = cx.session:pane(docpane).path; cx.layout:close(docpane); await(cx.docs:write(docpath, '# Plan\\n\\n## Next\\n- First\\n\\n## Done\\n- Old\\n')); assert(await(cx.docs:read(docpath, {from=3, lines=2})) == '## Next\\n- First\\n'); docpane = cx.docs:open(docpath, {how='tab', line=3}); return await(cx.docs:outline(docpath))"
+carly ok
+shot carly-docs-outline
+carly lua "local range = await(cx.docs:edit(docpath, {heading='Next', append='- Ship'})); await(cx.docs:edit(docpath, {find='First', replace='Build'})); assert(string.find(await(cx.docs:read(docpath)), 'Build', 1, true)); return {changed=range, dirty=cx.session:read(docpane).dirty, matches=await(cx.docs:search(docpath, 'Ship'))}"
+carly ok
+shot carly-docs-live-edit
+carly lua "await(cx.docs:edit(docpath, {line=2, insert='Status: ready\\n'})); await(cx.docs:append(docpath, '\\nAll reviewed.\\n')); assert(await(cx.docs:save(docpath))); cx.layout:close(docpane); return {text=await(cx.docs:read(docpath)), saved=await(cx.docs:save(docpath))}"
+carly ok
+shot carly-docs-saved
+carly lua "notepane = cx.docs:new_note('Release', '## Next\\n- Publish\\n'); notepath = cx.session:pane(notepane).path; return await(cx.docs:read(notepath))"
+carly ok
+shot carly-docs-note

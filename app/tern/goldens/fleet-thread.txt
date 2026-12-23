@@ -1,0 +1,25 @@
+# Fleet's thread (the second zoom): an omp turn whose prose names its agents and jobs as live chips (▲ failed, ● running, ✓ done), a Task card's rows in the fleet grammar, the wait card's job tiles opening their thread (one hovered), a receipt for a finished agent; then UxDialogs unfolded at its row (its reveal scrolled it in and took the keyboard): the state pill, its last steps, the message sent to it, View / Stop turn / Kill and Fold in the head; Kill asking for a second press; the composer addressing UxDialogs after Steer… in its card's menu. The runner shoots each in dark too.
+size 1280 1000
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/fleet-thread.jsonl" until 3
+wait 500
+shot fleet-thread-folded
+hover ".sf-fleet[data-fleet='UxDialogs']"
+wait 700
+shot fleet-thread-chip-hover
+hover "[data-role='omp.job.tile']"
+wait 300
+shot fleet-thread-tile-hover
+move 1270 620
+surface-play "goldens/fixtures/fleet-thread.jsonl" from 3 until 4
+wait 500
+shot fleet-thread
+click "[data-click='tray.kill']"
+wait 300
+shot fleet-thread-kill
+surface-play "goldens/fixtures/fleet-thread.jsonl" from 4 until 5
+wait 500
+shot fleet-thread-to

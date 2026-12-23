@@ -1,0 +1,24 @@
+[package]
+name = "stencil-media"
+description = "App-facing SVG loading, fonts, and a lazily prepared GPU drawing."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+parking_lot.workspace = true
+stencil-color.workspace = true
+stencil-css.workspace = true
+stencil-gfx.workspace = true
+stencil-image.workspace = true
+stencil-math.workspace = true
+stencil-path.workspace = true
+stencil-svg.workspace = true
+stencil-svg-gfx.workspace = true
+stencil-text.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

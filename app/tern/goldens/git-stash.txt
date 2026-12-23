@@ -1,0 +1,6 @@
+# The newest stash inspected (from the Refs tab): its detail in the inspector.
+ready
+git open fixture
+zoom
+git select "stash@{0}"
+shot git-stash

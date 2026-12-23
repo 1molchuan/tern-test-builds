@@ -1,0 +1,8 @@
+# A finished answer: its usage line is hidden until the answer is hovered, then fades in under its bottom-left corner, over the gap to what follows, without moving the transcript.
+ready
+surface-play "goldens/fixtures/omp-dissolve.jsonl" until 1
+wait 700
+shot omp-turn-usage-idle
+move 400 200
+wait 250
+shot omp-turn-usage-hover

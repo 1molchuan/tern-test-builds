@@ -1,0 +1,8 @@
+# /resume as a `picker lg` cards sheet: no title or scope tabs (the head is the history icon and "Search sessions in omp-demo…"), four sessions grouped Today (2) / Earlier (2) as two-line cards (title over first prompt) with status dots, ages and sizes, a fork badge, and the selected session's preview (title, facts, Conversation with the first prompt and the latest answer).
+# Narrow (a small window): the preview hides, the folder scope's footer folds Close into the head's esc keycap and keeps Delete ⌫ / All projects ⇥ / Resume ⏎ whole.
+ready
+surface-play "goldens/fixtures/omp-picker-sessions.jsonl" until s:1#12
+shot omp-picker-sessions
+size 460 520
+wait 300
+shot omp-picker-sessions-narrow

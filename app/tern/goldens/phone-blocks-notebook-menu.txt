@@ -1,0 +1,14 @@
+# A notebook on an iPhone after a long press on a code card: the card lifts over the dimmed page
+# and its menu opens beside it: Run / Run above / Run below as tiles, then Insert below ›,
+# Turn into Markdown, Move ›, Copy, Clear output (when it has output), Tags… and, last, Delete.
+size 390 844 3
+phone
+home-indicator 34
+ready
+notebook fixture tour
+notebook select 1
+touch down 1 200 525
+wait 600
+touch up 1 200 525
+wait 500
+shot phone-blocks-notebook-menu

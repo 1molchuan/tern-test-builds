@@ -1,0 +1,6 @@
+# Async task: agent row updated in place (done, stats) above later tools, plus a toast in the layer.
+ready
+surface-play "goldens/fixtures/omp-tool-task-async-finished.jsonl" until 6
+shot omp-tool-task-async-running
+surface-play "goldens/fixtures/omp-tool-task-async-finished.jsonl" from 6 until 7
+shot omp-tool-task-async-finished

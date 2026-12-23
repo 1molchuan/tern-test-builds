@@ -1,0 +1,28 @@
+# ⌘ over a path the terminal autowrapped across two rows: it links whole whichever row the pointer is
+# on, and the accent underline runs along both rows (`sample` at the right edge, `.rs:120:4` below)
+# with the pointer on either. ⌘-click on the second row opens the file at 120:4 beside; the narrower
+# pane rewraps the line (`sam` / `ple.rs:120:4`) and the pointer, ⌘ still held, is left over blank
+# cells: no underline is left where the link was. Moving onto the rewrapped path underlines it on both
+# rows again; releasing ⌘ clears it.
+ready
+run "cd \"{fixtures}\" && clear && printf '%*s%s\\n' $((COLUMNS-6)) '' 'sample.rs:120:4'"
+ready
+expect ".rs:120:4"
+move 1230 58
+keydown Meta
+link-read
+shot term-path-wrap
+move 50 74
+link-read
+shot term-path-wrap-lower
+click 50 74
+link-read
+file wait loaded
+wait 300
+link-read
+shot term-path-wrap-open
+move 60 88
+link-read
+shot term-path-wrap-open-over
+keyup Meta
+shot term-path-wrap-open-up

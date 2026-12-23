@@ -1,0 +1,12 @@
+# Off the tip of the session tree (omp's `tree` fact, after a rewind on a forked session): the
+# composer bar's facts lead with a tree and `2/3 · 3 ahead` in the accent, before the git branch.
+# Hovered, its tooltip says where the session sits and that /tree moves between branches; a click
+# sends `status.tree`, which opens /tree.
+ready
+layout studio
+surface-play "goldens/fixtures/omp-composer-tree.jsonl" until 1
+wait 700
+shot omp-composer-tree
+hover "[data-role='omp.composer.extras'] .sf-seg"
+wait 700
+shot omp-composer-tree-hover

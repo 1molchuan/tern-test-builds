@@ -1,0 +1,10 @@
+# Completion count roll: the filter `p` narrows the candidates and the count rolls down from the total to
+# `3 of 8` (frozen ~90 ms in), then at rest.
+ready
+feed "goldens/fixtures/complete.txt"
+freeze-anims
+type "p"
+motion-at 90
+shot fx-complete-roll
+motion-at 400
+shot fx-complete-roll-rest

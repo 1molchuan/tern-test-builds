@@ -1,0 +1,24 @@
+# Command lenses: `git log` in a scratch checkout (thirty filler commits under three with tags, a local and a remote `feature/pager`, `origin/main` and multi-paragraph messages). The default format is a card per commit: yellow sha, the subject, ref chips in git's colors (HEAD cyan, branches green, remotes red, tags yellow; `fork/feature/pager` red by git's own paint, `feature/pager` green), author · date on one line, the whole message below. At the prompt PageUp pages the scrollback back through the block and PageDown forward again. `--oneline` keeps the commit table with the same colors.
+ready
+run "mkdir -p \"$TMPDIR/tern-lens-git-log\" && cd \"$TMPDIR/tern-lens-git-log\" && git init -q -b main && export GIT_AUTHOR_NAME=tern GIT_AUTHOR_EMAIL=tern@example.com GIT_COMMITTER_NAME=tern GIT_COMMITTER_EMAIL=tern@example.com GIT_AUTHOR_DATE=2026-09-25T10:00:00+0000 GIT_COMMITTER_DATE=2026-09-25T10:00:00+0000 && for i in $(seq 1 30); do echo $i >> log.txt && git add log.txt && git commit -qm \"chore: step $i\"; done && git commit -q --allow-empty -m 'feat(term): page the scrollback at a prompt' -m 'PageUp and PageDown page the scrollback while the shell waits for a command, as in Terminal.app.' -m '- a running program still gets them' -m '- Shift+PageUp pages anywhere' && git tag -a v0.5.0 -m 0.5.0 && git branch feature/pager && git update-ref refs/remotes/fork/feature/pager HEAD && git commit -q --allow-empty -m 'fix(lens): color git log decorations' -m 'HEAD cyan, branches green, remotes red and tags yellow, as git paints them.' && git update-ref refs/remotes/origin/main HEAD && git commit -q --allow-empty -m 'docs: explain paging' && git tag v0.5.1 && clear"
+ready
+run "git log --decorate"
+wait 800
+shot lens-git-log-end
+key PageUp
+wait 300
+shot lens-git-log-page-up
+key PageUp
+key PageUp
+key PageUp
+key PageUp
+wait 300
+shot lens-git-log-top
+key PageDown
+wait 300
+shot lens-git-log-page-down
+run "clear"
+wait 200
+run "git log --oneline --decorate -6"
+wait 600
+shot lens-git-log-oneline

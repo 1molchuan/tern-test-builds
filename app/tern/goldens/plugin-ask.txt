@@ -1,0 +1,18 @@
+# A plugin's questions on the picker glass over the focused pane of a split, the window undimmed:
+# `cx:prompt` starting at "feature/" (selected, so typing replaces it), answered with ↵; then
+# `cx:pick`'s grouped rows with the current remote checked, filtered and chosen. Each answer
+# reaches the plugin, which toasts it.
+ready
+split right
+plugins fixtures
+plugins run plugin.hello.branch
+shot plugin-ask-prompt
+type "feature/ask"
+picker enter
+shot plugin-ask-prompt-answered
+plugins run plugin.hello.remote
+shot plugin-ask-pick
+type "up"
+shot plugin-ask-pick-filtered
+picker enter
+shot plugin-ask-pick-answered

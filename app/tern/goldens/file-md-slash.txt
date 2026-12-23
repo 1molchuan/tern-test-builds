@@ -1,0 +1,8 @@
+# Markdown rendered: `/` on an empty line opens the block menu on glass, a calm macOS menu: blocks grouped under quiet section titles, bare line icons, the Markdown each block is written with on the right in Geist, the highlight one solid accent row with white ink.
+ready
+file scratch notes.md split
+file goto 11:33
+key Enter
+type /
+wait 300
+shot file-md-slash

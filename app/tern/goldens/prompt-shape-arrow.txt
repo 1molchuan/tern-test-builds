@@ -1,0 +1,4 @@
+# Prompt shape arrow: shaped bars (classic and rainbow past, agnoster live) drawn as vector shapes, powerline arrows (filled where the background changes, a thin chevron where it does not), a flat start; no powerline glyphs. The payloads carry the shape (`"shape":"arrow"`).
+ready
+feed "goldens/fixtures/prompt-shape-arrow.txt"
+shot prompt-shape-arrow

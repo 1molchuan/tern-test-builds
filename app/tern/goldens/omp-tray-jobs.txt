@@ -1,0 +1,9 @@
+# The tray with jobs that have live widgets: four agents in every state (running, one with an unread message, failed, queued), three jobs showing their glance (figure and mini spark, or a count) over their stage, then the done card; eight cards overflow the row, four a page, the scrubber under them. Then the closer look at the req/s bench: its panel opens over the cards, its head with Open, Cancel and close, its full widget beside its last output lines.
+size 1280 800
+ready
+surface-play "goldens/fixtures/omp-tray-jobs.jsonl" until 1
+wait 700
+shot omp-tray-jobs
+surface-play "goldens/fixtures/omp-tray-jobs.jsonl" from 1 until 2
+wait 700
+shot omp-tray-jobs-peek

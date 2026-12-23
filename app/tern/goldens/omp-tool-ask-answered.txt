@@ -1,0 +1,7 @@
+# Ask answered: card with the question, the chosen option checked in success, others in t4, note in t3.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-ask-answered.jsonl" until 4
+shot omp-tool-ask-answered

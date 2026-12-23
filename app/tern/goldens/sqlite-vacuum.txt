@@ -1,0 +1,17 @@
+# SQLite block: an in-memory database attached as "scratch" (the Attach
+# dialog's name), a table created in it, so the structure lists the
+# scratch node after main; then Compact database with main and scratch
+# chosen and the warning that pending changes get written first.
+ready
+sqlite fixture sample
+zoom
+sqlite tools attach ":memory:"
+sqlite tools alias "scratch"
+shot sqlite-attach
+sqlite tools ok
+sqlite exec "CREATE TABLE scratch.notes(id INTEGER PRIMARY KEY, body TEXT NOT NULL)"
+sqlite structure open "notes"
+shot sqlite-structure-attached
+sqlite tools compact
+sqlite tools pick scratch on
+shot sqlite-vacuum

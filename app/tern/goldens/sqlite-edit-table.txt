@@ -1,0 +1,42 @@
+# SQLite block: Edit Table on the sample fixture's albums table (DB4S's
+# Modify Table): the Fields tab with a field selected, then the
+# Constraints tab (its primary key and foreign key, a unique key added over
+# two columns, a check), the column picker over the unique key, and the
+# foreign key editor of a field. Then the edit is saved (a renamed column
+# keeps its data) and a new table is created; the Structure area shows
+# both.
+ready
+sqlite fixture sample
+zoom
+sqlite dialogs edit-table albums
+sqlite dialogs select 3
+shot sqlite-edit-table
+sqlite dialogs add-unique
+sqlite dialogs key 2 columns artist_id,title
+sqlite dialogs add-check
+sqlite dialogs check 1 expr "length(title) > 0"
+sqlite dialogs tab constraints
+shot sqlite-edit-table-constraints
+sqlite dialogs popover key 2
+shot sqlite-edit-table-columns
+sqlite dialogs tab fields
+sqlite dialogs popover field-fk 2
+shot sqlite-edit-table-fk
+sqlite dialogs tab fields
+sqlite dialogs field 4 name release_date
+sqlite dialogs accept
+sqlite dialogs create-table
+sqlite dialogs name labels
+sqlite dialogs add-field
+sqlite dialogs field 1 name id
+sqlite dialogs field 1 ai on
+sqlite dialogs add-field
+sqlite dialogs field 2 name title
+sqlite dialogs field 2 type TEXT
+sqlite dialogs field 2 nn on
+sqlite dialogs field 2 default untitled
+shot sqlite-create-table
+sqlite dialogs accept
+sqlite structure open "albums"
+sqlite structure select "labels"
+shot sqlite-edit-table-saved

@@ -1,0 +1,13 @@
+# New note (⌥⌘N): an empty Markdown block beside the shell, rendered, its
+# caret ready; the first heading names it in the header and the tab. The
+# hub saves it by itself (no dirty dot).
+ready
+key Alt+Meta+n
+file wait loaded
+wait 300
+shot note-new-empty
+type "# Groceries"
+key Enter
+type "Oat milk"
+wait 1500
+shot note-new

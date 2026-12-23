@@ -1,0 +1,3 @@
+  PID TTY           TIME CMD
+ 1102 ??         2:14.37 /Applications/Tern.app/Contents/MacOS/tern shot crates/tern/goldens/lens-ps.txt --dir /Users/ada/stencil --out target/shots/tern
+ 1118 ttys004    0:00.21 /bin/zsh -l

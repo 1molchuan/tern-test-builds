@@ -1,0 +1,16 @@
+# Reader's column at each Chat width (Settings › Appearance › Programs) in a wide window, on the answer with every
+# markdown block: Standard keeps prose, code and the table on 880px and the composer on 736px, Wide moves those
+# to 1000px and 856px, Full width runs them across the pane.
+size 1920 1000
+ready
+surface-play "goldens/fixtures/omp-transcript-markdown.jsonl" until 46
+wait 300
+shot omp-chat-reader-width-standard
+carly tool lua {"code":"cx.settings:set_many({chat_width = 'Wide'}); return cx.settings:get('chat_width')"}
+carly ok
+wait 300
+shot omp-chat-reader-width-wide
+carly tool lua {"code":"cx.settings:set_many({chat_width = 'Full'}); return cx.settings:get('chat_width')"}
+carly ok
+wait 300
+shot omp-chat-reader-width-full

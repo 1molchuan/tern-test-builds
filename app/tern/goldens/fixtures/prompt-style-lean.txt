@@ -1,0 +1,10 @@
+\e]133;C\a> termview@0.1.0 test
+> vitest run
+
+ \e[31m\e[1mFAIL\e[22m\e[39m src/prompt.test.ts\e[2m > \e[22mbar\e[2m > \e[22mkeeps the frame aligned
+\e[31mAssertionError: expected 79 to be 78\e[39m
+ \e[36m❯\e[39m src/prompt.test.ts:\e[33m42:24\e[39m
+
+\e[2m Test Files \e[22m \e[1m\e[31m1 failed\e[39m\e[22m\e[90m (1)\e[39m
+\e[2m      Tests \e[22m \e[1m\e[31m1 failed\e[39m\e[22m\e[2m | \e[22m\e[1m\e[32m11 passed\e[39m\e[22m\e[90m (12)\e[39m
+\e]133;D;1\a\e_npp;p;{"v":1,"ephemeral":true,"newline":true,"styled":{"prefix":"","suffix":"","gap":"","end":"","indent":0,"input":"\u001b[0;38;5;196;1m❯\u001b[0m \u001b[0m","left":["\u001b[0;38;5;255m\u001b[0m","\u001b[0m \u001b[0;38;5;31m ~/work/\u001b[0;38;5;39;1mstencil\u001b[0;38;5;31m/crates/\u001b[0;38;5;39;1mtermview\u001b[0m","\u001b[0m \u001b[0;38;5;178m main \u001b[0;38;5;76m⇡2\u001b[0;38;5;178m !2 ?1\u001b[0m"],"right":["\u001b[0;38;5;160m 1\u001b[0m","\u001b[0m \u001b[0;38;5;101m 2s\u001b[0m","\u001b[0m \u001b[0;38;5;70m\u001b[0m","\u001b[0m \u001b[0;38;5;37m 22.11.0\u001b[0m","\u001b[0m \u001b[0;38;5;66m 10:42:31\u001b[0m"],"transient":"\u001b[0;38;5;196;1m❯\u001b[0m \u001b[0m"}}\e\\e]133;A\a  \e]133;B\a

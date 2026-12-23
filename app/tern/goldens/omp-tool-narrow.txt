@@ -1,0 +1,8 @@
+# Narrow pane (700px): inline read, edit card with long path truncating, auto diff stays unified, bash run box wraps its command.
+size 700 820
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-narrow.jsonl" until 6
+shot omp-tool-narrow

@@ -1,0 +1,4 @@
+# Settings › Appearance › Dark Theme with its themes open over the settings page, the selection moved down two to amethyst.
+ready
+surface-play "goldens/fixtures/omp-picker-theme.jsonl" until s:1#16
+shot omp-picker-theme

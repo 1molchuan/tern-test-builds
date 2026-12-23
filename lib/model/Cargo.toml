@@ -1,0 +1,46 @@
+[package]
+name = "stencil-model"
+description = "3D models as Stencil elements: a gfx render node drawing meshes offscreen, the orbiting/VRML stage, mesh-to-GPU builds and kit markdown's model fences."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-filetype.workspace = true
+stencil-hash.workspace = true
+bevy_mikktspace.workspace = true
+bytemuck.workspace = true
+flume.workspace = true
+parking_lot.workspace = true
+stencil-color.workspace = true
+# Render nodes (`RenderNode`, `Scene::node`) draw the models.
+stencil-gfx = { workspace = true, features = ["custom-gpu"] }
+stencil-icons.workspace = true
+stencil-i18n.workspace = true
+stencil-image.workspace = true
+stencil-diagram-view.workspace = true
+stencil-kit.workspace = true
+stencil-markdown-view.workspace = true
+stencil-math.workspace = true
+stencil-mesh.workspace = true
+stencil-thread.workspace = true
+stencil-time.workspace = true
+stencil-ui.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+stencil-cfg.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+# `tests/gles.rs` translates the model shaders to GLSL on any host.
+naga = { workspace = true, features = ["glsl-out"] }
+png.workspace = true
+stencil-markdown.workspace = true
+stencil-fonts-symbols.workspace = true
+stencil-theme-geist.workspace = true
+
+[lints]
+workspace = true

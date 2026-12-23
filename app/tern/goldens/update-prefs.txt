@@ -1,0 +1,16 @@
+# Settings › General › Updates: this build, where the update stands (up to date, failed, waiting for
+# its patch, downloading, ready) with Check for Updates or Restart to Update, and Update automatically.
+ready
+update idle
+prefs general
+prefs search "update"
+shot update-prefs-idle
+update failed "Could not reach https://build.stencil.so: connection refused"
+shot update-prefs-failed
+update waiting
+shot update-prefs-waiting
+update downloading 42
+shot update-prefs-downloading
+update ready
+wait 7000
+shot update-prefs-ready

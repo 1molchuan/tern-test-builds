@@ -1,0 +1,9 @@
+# A note's header: the note glyph and its title in the UI font (no path),
+# the mode control with Rendered pressed; the tab wears the note icon.
+ready
+key Alt+Meta+n
+file wait loaded
+wait 300
+type "# Groceries\nOat milk\n"
+wait 1500
+shot note-head

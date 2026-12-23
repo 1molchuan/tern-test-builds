@@ -1,0 +1,4 @@
+# Settings search finds the Pinch to zoom text switch beside the trackpad rows.
+ready
+prefs search "pinch"
+shot prefs-pinch-zoom

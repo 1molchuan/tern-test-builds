@@ -1,0 +1,24 @@
+# Predictive echo at the account's own login shell (see remote-echo for a plain one): a zsh
+# with suggestions from history, syntax highlighting and a right prompt draws its own text after
+# the cursor. The guesses cover only the typed characters, drawn over whatever follows (a
+# suggestion showing the very characters is not their echo), so that text is never taken for a
+# misprediction: the typed text shows underlined while the link is stalled, and once the echo
+# lands nothing of the guesses is left over.
+ready
+remote loopback can@devbox
+# Let the shell settle before the first keystroke: its `cd` to this directory, and the prompt's
+# own background refresh (a git segment), finish while `run` waits.
+run "clear"
+ready
+remote rtt devbox 400
+# Guesses show only once an echo confirmed guessing works here: the first word's echo lands
+# before the link stalls.
+type "echo"
+expect "echo"
+remote hold devbox
+# Text no history holds, so whatever the shell suggests differs from it.
+type " tern-echo-7f3a"
+shot remote-echo-zsh
+remote release devbox
+expect "echo tern-echo-7f3a"
+shot remote-echo-zsh-landed

@@ -1,0 +1,11 @@
+# A drag selection across wrapped lines, tinted from the theme's wash at its height; then a double-click word selection extended with shift.
+ready
+run "git log --oneline -24 --color=always"
+move 330 100
+down
+move 760 300
+up
+shot selection
+dblclick 330 420
+click 520 460 shift
+shot selection-word

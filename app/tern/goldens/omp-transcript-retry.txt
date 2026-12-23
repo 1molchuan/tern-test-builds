@@ -1,0 +1,5 @@
+# An automatic retry counting down in the dock working row: a ring meter, the elapsed time, "Retrying · attempt 1 of 2" with the error; the failed attempt's card above it.
+ready
+surface-play "goldens/fixtures/omp-transcript-error.jsonl" until s:1#61
+freeze-anims
+shot omp-transcript-retry

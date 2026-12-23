@@ -1,0 +1,6 @@
+# The Notification Center with nothing in it: with no needs-you stack on the
+# stage, ⇧⌘I opens the Center straight away, on the calm empty state.
+ready
+key Shift+Meta+i
+wait 300
+shot inbox-empty

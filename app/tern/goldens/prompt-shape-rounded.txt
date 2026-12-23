@@ -1,0 +1,4 @@
+# Prompt shape rounded: shaped bars (classic and rainbow past, agnoster live) drawn as vector shapes, a rounded start, thin chevrons a shade off the background between blocks of one color, filled arrows where it changes, a pointed end; no powerline glyphs. The payloads carry the shape (`"shape":"rounded"`).
+ready
+feed "goldens/fixtures/prompt-shape-rounded.txt"
+shot prompt-shape-rounded

@@ -1,0 +1,31 @@
+# SQLite Plot sheet on the sample fixture: every track's length (Y1) and
+# price (Y2) by row number with circle points, the legend and a hover
+# readout; album lengths as grouped and stacked bars (X of labels); and
+# invoice totals over their ISO dates.
+ready
+sqlite fixture sample
+zoom
+sqlite area browse
+sqlite browse table tracks
+sqlite sheet plot
+sqlite plot load-all
+sqlite plot x "Row #"
+sqlite plot y1 "milliseconds"
+sqlite plot y2 "price"
+sqlite plot point Circle
+sqlite plot legend on
+sqlite plot hover 40
+shot sqlite-plot-line
+sqlite browse table album_lengths
+sqlite plot x "album"
+sqlite plot y1 "minutes"
+sqlite plot y1 "tracks"
+shot sqlite-plot-bars
+sqlite plot stacked on
+shot sqlite-plot-stacked
+sqlite browse table invoices
+sqlite plot load-all
+sqlite plot x "issued"
+sqlite plot y1 "total"
+sqlite plot line StepLeft
+shot sqlite-plot-dates

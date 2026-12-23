@@ -1,0 +1,35 @@
+# The Notification Center coming in and going out. Opened, the column slides
+# in from the window's right edge on the stacks' spring, its sections setting
+# off 30 ms after one another (60 ms and 180 ms in, then at rest); no panel
+# shows behind the platters at any frame and none of them fades. Closed, it
+# slides back out in 200 ms (80 ms in), still showing its Needs you cards.
+ready
+size 1440 900
+rename "claude"
+alert waiting "Claude needs your permission to use Bash: git push"
+tab new
+ready
+rename "notes"
+alert bell "vim notes.md"
+alert done 0 "cargo build" 72
+alert finished "Wrote the release notes"
+tab new
+ready
+feed "goldens/fixtures/status-progress.txt"
+tab new
+ready
+rename "web"
+alert done 0 "npm run build" 12
+tab new
+ready
+freeze-anims
+inbox
+motion-at 60
+shot fx-center-open-60
+motion-at 180
+shot fx-center-open-180
+motion-at 700
+shot fx-center-open-rest
+inbox close
+motion-at 80
+shot fx-center-close-80

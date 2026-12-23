@@ -1,0 +1,18 @@
+# Tern on an iPhone (the iOS client's viewport: 390×844 points at 3×, in its phone shell), then two
+# fingers spreading over the terminal: the font grows with the pinch, in whole pixels, and stays at
+# the new size once the fingers lift; the phone's bars keep their size, and so does the tab menu
+# under the title, whole on the screen.
+size 390 844 3
+phone
+ready
+run "ls -G"
+# The Stop pill shows for the command when its start and end reach the view in
+# different frames, then fades (200 ms): past the fade the shot is the same either way.
+wait 300
+shot phone
+pinch 195 420 1.5
+wait 300
+shot phone-pinched
+click .ph-head
+wait 400
+shot phone-pinched-tab-menu

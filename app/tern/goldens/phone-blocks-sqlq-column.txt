@@ -1,0 +1,12 @@
+# SQLite column page on an iPhone: the first column of albums in plain words: name, the five
+# type chips, constraints as switches, default, check and the foreign key row.
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+sqlite dialogs edit-table albums
+wait 900
+click .sqq-col
+wait 900
+shot phone-blocks-sqlq-column

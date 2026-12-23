@@ -1,0 +1,4 @@
+# A compiler's `.obj` (a COFF object, NULs in its first bytes) is no model: it opens as hex.
+ready
+file open models/main.obj split
+shot file-obj-coff

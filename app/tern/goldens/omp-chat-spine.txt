@@ -1,0 +1,8 @@
+# The omp-chat turn in chat style Spine: the timeline: every block a node on one rail, sources as a host | title table, the composer docked flush with the status line as its toolbar.
+size 1315 912
+ready
+palette "Chat style: Spine"
+key Enter
+surface-play "goldens/fixtures/omp-chat.jsonl" until 3
+wait 300
+shot omp-chat-spine

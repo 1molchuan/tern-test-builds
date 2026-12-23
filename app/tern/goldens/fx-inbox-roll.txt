@@ -1,0 +1,24 @@
+# Inbox count roll: a command finishes while the Notification Center is open;
+# the bell's pip rolls up one digit (frozen ~110 ms in) as the history takes
+# the new card, then at rest.
+ready
+rename "build"
+alert done 0 "cargo test --workspace" 84
+tab new
+rename "notes"
+alert bell "vim notes.md"
+tab new
+ready
+rename "claude"
+alert finished "Answered the review"
+tab new
+ready
+rename "web"
+inbox
+wait 500
+freeze-anims
+alert done 0 "npm run build" 12
+motion-at 110
+shot fx-inbox-roll
+motion-at 600
+shot fx-inbox-roll-rest

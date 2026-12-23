@@ -1,0 +1,11 @@
+# omp's interactive Console sheet running `bun run dev` (Vite ready on localhost:5173), its footer 'Keys go to the program' with Minimize and Force kill (esc); minimized, the sheet is gone and the console is the first of the turn's background job lines hanging off the working row: a terminal icon in the dot's column, 'bun run dev', a dim 'running' and its clock, above a regular job line ('Lint the stylesheets'). A secondary press on it opens its menu: Show console, then Force kill.
+ready
+surface-play "goldens/fixtures/omp-console-minimized.jsonl" until 1
+wait 700
+shot omp-console-minimized-sheet
+surface-play "goldens/fixtures/omp-console-minimized.jsonl" from 1 until 2
+wait 700
+shot omp-console-minimized
+click ".sf-row[data-role='omp.hud.job']:first-child" right
+wait 300
+shot omp-console-minimized-menu

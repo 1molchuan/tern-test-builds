@@ -1,0 +1,12 @@
+# The search pill (shell-09 A): in the drawer the pill turns into a field and the list gives way to results over five scopes; desktop names still match ("split" finds Add pane to this tab, was Split).
+size 390 844 3
+phone
+home-indicator 34
+ready
+click .ph-menu
+wait 600
+click .dw-search
+wait 300
+type split
+wait 300
+shot phone-shell-search

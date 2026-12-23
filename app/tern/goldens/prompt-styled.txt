@@ -1,0 +1,4 @@
+# Native prompt, styled look: powerlevel10k's classic frame, segments on 236 and gap drawn by the terminal in the row-high gap above the input line (no grid row, corners over the input line's); past prompts are transient lines.
+ready
+feed "goldens/fixtures/prompt-styled.txt"
+shot prompt-styled

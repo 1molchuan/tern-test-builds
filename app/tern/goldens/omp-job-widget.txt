@@ -1,0 +1,19 @@
+# omp's wait card as a strip of job tiles (status, title, id and clock over a big figure and the job's live widget): CI checks as status dots, tests passed per model as meters, a req/s column chart under its dashed 1.2k target (a mark's tooltip on hover); then the HUD's jobs pill hovered, its hover card showing the running jobs as tiles two to a row, in light and dark.
+size 1280 900
+ready
+appearance light
+surface-play "goldens/fixtures/omp-job-widget.jsonl" until 1
+wait 700
+shot omp-job-widget
+hover .sf-chart .mk
+wait 700
+shot omp-job-widget-target
+hover [data-role='omp.hud.seg']
+wait 1300
+shot omp-job-widget-hovercard
+appearance dark
+wait 400
+shot omp-job-widget-hovercard-dark
+move 640 120
+wait 400
+shot omp-job-widget-dark

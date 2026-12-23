@@ -1,0 +1,13 @@
+# SQLite Pragmas page on an iPhone (blocks-09): the settings stack (label, pragma in Geist,
+# value trailing, explanation full width), two changes waiting in the change capsule with
+# Reset and Save.
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+sqlite area pragmas
+sqlite pragmas set journal_mode WAL
+sqlite pragmas set foreign_keys off
+wait 900
+shot phone-blocks-sqlq-pragmas

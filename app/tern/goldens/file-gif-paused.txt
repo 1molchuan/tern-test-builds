@@ -1,0 +1,7 @@
+# An animated GIF held on a frame with frozen animations.
+ready
+file open anim.gif split
+# The split settles before the timeline freezes.
+wait 600
+freeze-anims
+shot file-gif-paused

@@ -1,0 +1,1 @@
+\e]2;🎨 CARDS: Widget cards for the bar\a\e]7501;state=working:progress=45:app=omp:msg=RWRpdGluZyBjcmF0ZXMvdGVybi9zdHlsZXMvY2FyZHMvYWdlbnRzLmNzcw==\a\e[2mEditing\e[0m crates/tern/styles/cards/agents.css\e[?25h

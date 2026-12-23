@@ -1,0 +1,9 @@
+# The tray as omp describes it (the shape a real describe call sent), the main agent idle: the status row's caption ("1 agent, 2 jobs in the background") in place of the turn's status, over a running agent, a finished one with no progress yet, a job's glance (figure, mini spark, stage), a job's last two output lines and the done card naming the one already delivered; the composer idle. Then the closer look at TrayScan: its panel over the cards (model and stats, Open ⏎, Stop, close; its task; the call it is inside with its time).
+size 1280 800
+ready
+surface-play "goldens/fixtures/omp-tray-idle.jsonl" until 1
+wait 700
+shot omp-tray-idle
+surface-play "goldens/fixtures/omp-tray-idle.jsonl" from 1 until 2
+wait 700
+shot omp-tray-idle-peek

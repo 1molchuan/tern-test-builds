@@ -1,0 +1,9 @@
+# The tiles layout: every pane its own card on the glass.
+ready
+layout tiles
+run "ls -G"
+tab new
+run "git log --oneline -6 --color=always"
+split right
+run "git status -sb"
+shot layout-tiles

@@ -1,0 +1,5 @@
+# An OBJ opens as a 3D model: framed in a three-quarter view, lit, its parts colored by
+# house.mtl (Kd) and the walls textured with brick.png (map_Kd).
+ready
+file open models/house.obj split
+shot file-obj

@@ -1,0 +1,10 @@
+# A git block on an iPhone: the History | Refs switch over the graph as two-line rows (subject and
+# date over refs, SHA and author) with the lanes as a gutter, the working tree first, and the sync
+# bar floating at the foot (branch, Pull, the white Push 2, ⋯).
+size 390 844 3
+phone
+home-indicator 34
+ready
+git open fixture
+wait 400
+shot phone-git-repo-history

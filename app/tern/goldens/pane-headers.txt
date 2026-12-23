@@ -1,0 +1,29 @@
+# Preferences › Panes, the same in every layout. Pane headers (title, split, float, zoom and
+# close buttons) never (the default), once a tab is split or on every pane; the widget bar under
+# the stage. The directory and branch have one home: the widget bar while it holds the Directory
+# widget, else the headers. Tiles with a split: headers once split (directory › branch in them),
+# then the classic widgets (headers keep to the title), then headers on every pane in Studio with
+# the widget bar empty (a lone pane's header leads with the place), then never in Float (the veil marks the
+# unfocused pane, nothing else).
+pane-headers split
+ready
+run "ls -G"
+split right
+run "git status -sb"
+wait 400
+shot pane-headers-split
+widgets classic
+wait 300
+shot pane-headers-split-status
+widgets set
+layout studio
+pane-headers always
+tab new
+run "git log --oneline -4"
+wait 400
+shot pane-headers-always-studio
+layout float
+pane-headers never
+tab 1
+wait 400
+shot pane-headers-never-float

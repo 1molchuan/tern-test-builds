@@ -1,0 +1,5 @@
+# Markdown rendered: fenced code is a padded card drawn by an inline code view in the mono face (even glyph cells, the fence's language highlighted), with no caret while the document has it.
+ready
+file open notes.md split
+file goto 54
+shot file-md-code

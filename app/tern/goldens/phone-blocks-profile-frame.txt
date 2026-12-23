@@ -1,0 +1,14 @@
+# Profile on an iPhone with a frame tapped: its box outlined, and the readout pinned at the foot
+# with the full, untruncated symbol, its share of the total and samples, its binary, and Zoom
+# Subtree and Copy Symbol.
+size 390 844 3
+phone
+home-indicator 34
+ready
+procs open
+wait 1500
+profile fixture tern
+wait 600
+profile select "stencil_window::cli::shot"
+wait 400
+shot phone-blocks-profile-frame

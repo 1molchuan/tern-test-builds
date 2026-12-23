@@ -1,0 +1,9 @@
+{
+  "note": "First line\r\nSecond line",
+  "records": [
+    {
+      "type": "note",
+      "text": "\"First line\"\n\nSecond line.\n\tIndented line.\nThe preview stops here instead of covering the rest of the table.\n"
+    }
+  ]
+}

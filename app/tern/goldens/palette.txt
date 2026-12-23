@@ -1,0 +1,7 @@
+# The ⌘K palette: everything, then a query.
+ready
+split right
+palette
+shot palette
+palette "spl"
+shot palette-query

@@ -1,0 +1,13 @@
+# Carly and plugins share repository reads, literal staging and the git block worker.
+ready
+git open fixture
+carly open
+carly lua "repo = await(cx.git:repo('@focused')); local s = await(cx.git:status(repo)); local log = await(cx.git:log(repo, {limit = 3})); assert(repo.branch == 'main' and repo.ahead == 2); assert(#s.staged == 1 and #s.unstaged == 2 and #s.conflicts == 0); return {branch = repo.branch, ahead = repo.ahead, staged = #s.staged, unstaged = #s.unstaged, commits = #log}"
+carly ok
+shot carly-git-status
+carly lua "await(cx.git:stage(repo, {'src/palette.rs'})); local s = await(cx.git:status(repo)); local patch = await(cx.git:diff(repo, {path = 'src/palette.rs', staged = true})); assert(#s.staged == 2 and string.find(patch, 'diff --git', 1, true)); await(cx.git:unstage(repo, {'src/palette.rs'})); return {staged = #s.staged, patch = string.sub(patch, 1, 240), restored = #(await(cx.git:status(repo))).staged}"
+carly ok
+shot carly-git-stage
+carly lua "local branches = await(cx.git:branches(repo)); local same = await(cx.git:open(repo)); assert(cx.session:focused() == same); return {branches = #branches, git_block = same, branch = (await(cx.git:repo(same))).branch}"
+carly ok
+shot carly-git-open

@@ -1,0 +1,39 @@
+# SQLite block, Execute SQL area on the sample fixture (a record shop):
+# a join run in the first SQL tab (the results grid, its row count, DB4S's
+# message text), then a second tab whose statement fails (an error
+# squiggle under it with SQLite's message, the message pane tinted), then
+# completion of an alias's columns, then the results tiled beside the
+# editor with the SQL Log open, the log's find bar on the user's runs and
+# the application's statements, and an INSERT … RETURNING whose returned
+# rows open the CSV export (written as captured, never run again).
+ready
+sqlite fixture sample
+zoom
+sqlite area execute
+sqlite execute text SELECT a.title, ar.name AS artist, a.released\nFROM albums a\nJOIN artists ar ON ar.id = a.artist_id\nORDER BY a.released;
+sqlite execute run
+sqlite execute cell 0 0
+shot sqlite-execute
+sqlite execute new
+sqlite execute text -- Mistyped table\nSELECT name FROM artist WHERE formed > 1990;
+sqlite execute run
+shot sqlite-execute-error
+sqlite execute new Columns
+sqlite execute text SELECT t. FROM tracks t
+sqlite execute caret 9
+sqlite execute complete
+shot sqlite-execute-complete
+sqlite execute tab 0
+sqlite execute tiling on
+sqlite log on
+shot sqlite-execute-tiled
+sqlite execute tiling off
+sqlite execute log-find albums
+shot sqlite-execute-log-find
+sqlite execute log-source app
+shot sqlite-execute-log-app
+sqlite execute new Returning
+sqlite execute text INSERT INTO artists (name, country) VALUES ('Nova Lane', 'NZ') RETURNING id, name;
+sqlite execute run
+sqlite execute chord export_csv
+shot sqlite-execute-returning-export

@@ -1,0 +1,82 @@
+[package]
+name = "tern-plugins"
+description = "Tern plugins: plugin.toml packages, the catalog every replica shares, Luau VMs with the tern API, and the host runtime that runs plugin blocks and command lenses on worker threads."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-hash.workspace = true
+stencil-i18n.workspace = true
+stencil-time.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tern-lens.workspace = true
+stencil-term.workspace = true
+stencil-ui.workspace = true
+# Verify UI bundle identities on every receiving platform.
+sha2.workspace = true
+stencil-encoding.workspace = true
+stencil-kit.workspace = true
+stencil-icons.workspace = true
+stencil-math.workspace = true
+stencil-path.workspace = true
+stencil-diagram-view.workspace = true
+stencil-markdown-view.workspace = true
+stencil-tex.workspace = true
+stencil-xml.workspace = true
+postcard.workspace = true
+tern-sdk.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+# The VM and the shared `tern` API: desktop and iOS (mlua has no
+# wasm32-unknown-unknown backend).
+[build-dependencies]
+stencil-cfg.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# `os.time` reads a date table in the system time zone.
+jiff.workspace = true
+mlua.workspace = true
+parking_lot.workspace = true
+tern-surface.workspace = true
+stencil-os.workspace = true
+stencil-thread = { workspace = true, features = ["ureq"] }
+tokio.workspace = true
+toml.workspace = true
+# Unused: the features build-time code enables on toml's parsing crates and
+# on mlua's either, so they build once ("One build", workspace manifest).
+either.workspace = true
+toml_datetime.workspace = true
+toml_parser.workspace = true
+winnow.workspace = true
+# `tern.fetch`: blocking HTTP/1.1, one thread per request.
+ureq.workspace = true
+
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
+flume.workspace = true
+
+# Watching the children of `tern.process.run` a daemon handover passed on:
+# reaping and killing them by pid.
+[target.'cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))'.dependencies]
+libc.workspace = true
+
+[features]
+# Luau's native code generator, the workspace's one member-selected dependency
+# feature: release builds of Tern turn it on (`tern/luau-jit`); dev
+# builds interpret and skip compiling its C++. Desktop targets only: iOS
+# forbids executable memory and runs the interpreter.
+luau-jit = ["mlua/luau-jit"]
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# The bounded-read tests make FIFOs.
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,22 @@
+# Line breaks and hidden bytes are visible in the grid preview.
+# The hidden-size button opens the Ctrl+G file editor with the value's path.
+# The file editor can undo within the draft; clicking below applies the final string.
+size 1280 800
+ready
+file open data/multiline.json tab
+file mode outline
+shot file-data-outline-multiline-preview
+click .dt-gr .ed-dt-reveal
+wait 260
+shot file-data-outline-multiline
+key Meta+a
+type "\"First line\""
+key Enter
+clipboard text "Undo this"
+key Meta+v
+key Meta+z
+type "Second line."
+click 640 780
+wait 260
+file mode source
+shot file-data-outline-multiline-source

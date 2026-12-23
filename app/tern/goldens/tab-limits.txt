@@ -1,0 +1,25 @@
+# A tab's resource limits: the tab menu's vCPU and RAM sliders under its color row, Off at first
+# (a headless session offers 8 vCPUs and 32 GB on every machine). A press on a track picks the
+# step under it, ←/→ and Home/End step the focused one and Tab goes to the next; the menu stays
+# open while they move. Both go back to Off before the menu closes, so nothing applies: applying
+# restarts the tab's blocks in a sandbox (a VM on macOS), which a scenario must not start.
+ready
+layout tiles
+tab new
+ready
+click ".tt" right
+wait 400
+shot tab-limits-menu
+click ".sld-track"
+key Right
+key Tab
+key End
+key Left
+wait 200
+shot tab-limits-moved
+key Home
+key Shift+Tab
+key Home
+key Escape
+wait 400
+shot tab-limits-unchanged

@@ -1,0 +1,19 @@
+[package]
+name = "stencil-tikz"
+description = "TikZ pictures drawn natively: a TikZ subset (paths, nodes, styles, foreach, calc) interpreted into SVG, labels typeset by stencil-tex."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-color.workspace = true
+stencil-hash.workspace = true
+stencil-math.workspace = true
+stencil-tex.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,12 @@
+# SQLite on an iPhone, the row page of tracks' first record: label/value pairs with the PK and
+# FK marks and links, ⌃ ⌄ in the header, Duplicate · Filter like this · Delete in the pill.
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+wait 300
+sqlite phone table tracks
+sqlite phone row 1
+wait 600
+shot phone-blocks-sqlite-row

@@ -1,0 +1,8 @@
+# Studio overlays: omp's ask in the studio layout, in the composer's place on the theme's glass: the question,
+# radio answers (the highlighted one on the neutral fill with the gradient edge), and the footer with Submit
+# as the studio's tinted primary pill.
+ready
+layout studio
+surface-play "goldens/fixtures/omp-panel-ask.jsonl" until 1
+freeze-anims
+shot layout-studio-ask

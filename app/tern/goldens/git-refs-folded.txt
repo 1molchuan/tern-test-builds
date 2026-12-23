@@ -1,0 +1,8 @@
+# The Refs tab with its remotes and tags sections folded by their titles.
+ready
+git open fixture
+zoom
+git tab refs
+git refs fold remotes
+git refs fold tags
+shot git-refs-folded

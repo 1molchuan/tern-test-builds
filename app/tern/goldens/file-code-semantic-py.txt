@@ -1,0 +1,12 @@
+# A Python file colored by its language server's semantic tokens over the
+# grammar's: the imported classes where they are used (Path), `cls`, method
+# calls (os.environ.get, root.resolve) and fields. Needs a Python server that
+# offers semantic tokens (basedpyright or ty) on PATH.
+size 1280 800
+ready
+palette "Toggle Language Server"
+key Enter
+file open goldens/fixtures/semantic/settings.py split
+file wait semantic
+wait 5000
+shot file-code-semantic-py

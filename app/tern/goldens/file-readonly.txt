@@ -1,0 +1,6 @@
+# A file without write permission: the lock, and typing is refused with a flash.
+ready
+file fixture readonly split
+file select 0 0
+type "x"
+shot file-readonly

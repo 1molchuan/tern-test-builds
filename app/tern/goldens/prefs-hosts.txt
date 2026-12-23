@@ -1,0 +1,9 @@
+# Settings › Hosts: this Mac and a connected remote host with who acts there, a host waiting for its
+# key to be trusted, and the pinned host keys (read from a fixture, never the user's known_hosts).
+ready
+remote loopback can@devbox
+remote identity devbox can@github tailscale laptop can
+remote stage can@build-01 SHA256:Vn8Rt2Lw5Kq1Xz7Mp3Hs9Bd4Fj6Gc0Ya2Ue8Ti1Ro5
+prefs known-hosts "goldens/fixtures/known_hosts"
+prefs hosts
+shot prefs-hosts

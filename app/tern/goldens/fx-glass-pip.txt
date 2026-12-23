@@ -1,0 +1,13 @@
+# PiP glass over dense output: a deck's +N chip and stashed PiPs' edge tabs bend the text behind their rims (analytic lens) while their glyphs stay legible.
+ready
+run "for i in $(seq 60); do printf 'row %02d  ' $i; printf 'refraction bends the terminal text %.0s' 1 2 3 4 5; echo; done"
+pip new br "example.com"
+pip new br "stencil.so"
+pip new br "omp.sh"
+pip new br "example.org"
+pip new br "example.net"
+wait 700
+shot fx-glass-pip-chip
+pip stash-all
+wait 800
+shot fx-glass-pip-tab

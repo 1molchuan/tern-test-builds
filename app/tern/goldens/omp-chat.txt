@@ -1,0 +1,6 @@
+# A finished research turn in the default chat style (Reader) with Fold work on: the searches, thoughts and read folded under "Worked", then the long answer above the idle composer (model and thinking pills, session cost).
+size 1315 912
+ready
+surface-play "goldens/fixtures/omp-chat.jsonl" until 3
+wait 300
+shot omp-chat

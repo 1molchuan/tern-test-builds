@@ -1,0 +1,11 @@
+# Reduce motion left at System follows the system's Reduce Motion: with it on, the tray's running agents'
+# dots and the composer's spinner hold still, so frames 1.2 s apart are the same.
+size 1280 400
+ready
+reduce-motion on
+surface-play "goldens/fixtures/omp-tray-dots.jsonl" until 1
+freeze-anims
+motion-at 300
+shot reduce-motion-system-300
+motion-at 1500
+shot reduce-motion-system-1500

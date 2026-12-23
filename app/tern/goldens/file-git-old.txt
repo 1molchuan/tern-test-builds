@@ -1,0 +1,7 @@
+# A modified line's old text shown inline above it (its marker, or Show old):
+# a dim phantom row with the replaced words marked.
+ready
+file fixture git split
+file goto 34
+file change 0 toggle
+shot file-git-old

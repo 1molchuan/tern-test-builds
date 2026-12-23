@@ -1,0 +1,5 @@
+# `$$` python mode: the python chip in pythonMode with eye-off (not sent to the model), budding from the composer's top-left rim, the draft flush at its edge.
+ready
+surface-play "goldens/fixtures/omp-composer-python-mode.jsonl" until 1
+wait 700
+shot omp-composer-python-mode

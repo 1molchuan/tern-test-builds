@@ -1,0 +1,21 @@
+# SQLite Modify table page on an iPhone (blocks-09), Edit order: albums' title column held by its
+# ≡ handle and dragged two rows down — it floats under the finger while released and cover slide
+# up out of its way (`phone-blocks-sqlq-reorder`); let go, it lands after cover
+# (`phone-blocks-sqlq-reorder-dropped`). ↑ ↓ and the long-press menu stay its twins.
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+sqlite dialogs edit-table albums
+wait 900
+click "[data-key=edit-order]"
+wait 600
+touch down 1 38 362
+wait 100
+touch move 1 38 478 steps 8
+wait 400
+shot phone-blocks-sqlq-reorder
+touch up 1 38 478
+wait 600
+shot phone-blocks-sqlq-reorder-dropped

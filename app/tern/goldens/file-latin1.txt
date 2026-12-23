@@ -1,0 +1,4 @@
+# A Windows-1252 file decodes (curly quotes, euro, accents); the status shows the encoding.
+ready
+file open latin1.txt split
+shot file-latin1

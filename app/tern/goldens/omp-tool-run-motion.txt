@@ -1,0 +1,24 @@
+# Run motion (Reader): a bash run starting, held 150 and 450 ms in (its line drawing down from the node, the box resolving from blur, the dot landing at the newest output); then finishing, held 150 and 450 ms in (green washing down the line as the dot blooms away), and settled.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-bash-done.jsonl" until 3
+wait 400
+freeze-anims
+surface-play "goldens/fixtures/omp-tool-bash-done.jsonl" from 3 until 4
+motion-at 150
+shot omp-tool-run-motion-start-150
+motion-at 450
+shot omp-tool-run-motion-start-450
+thaw
+wait 1000
+freeze-anims
+surface-play "goldens/fixtures/omp-tool-bash-done.jsonl" from 4 until 6
+motion-at 150
+shot omp-tool-run-motion-done-150
+motion-at 450
+shot omp-tool-run-motion-done-450
+thaw
+wait 1000
+shot omp-tool-run-motion-done

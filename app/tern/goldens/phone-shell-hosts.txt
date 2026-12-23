@@ -1,0 +1,10 @@
+# Hosts, the root page (shell-11 A): each computer with its status, Add a computer or an address, New session and Settings. Opened from the drawer's host card.
+size 390 844 3
+phone
+home-indicator 34
+ready
+click .ph-menu
+wait 600
+click .dw-card
+wait 600
+shot phone-shell-hosts

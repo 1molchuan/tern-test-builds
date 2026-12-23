@@ -1,0 +1,17 @@
+# Terminal actions on the phone, a commit in the git lens (git-repo-13 A). A long press on a commit's
+# SHA in `git log --oneline` opens its menu, Open in Git and Copy SHA, with a medium impact
+# (`haptic-reply` answers the request it made). The press is the secondary click a long press on
+# surface content becomes (the SHA takes no word selection on the phone).
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "mkdir -p \"$TMPDIR/tern-ta-sha\" && cd \"$TMPDIR/tern-ta-sha\" && export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=tern GIT_AUTHOR_EMAIL=tern@example.com GIT_COMMITTER_NAME=tern GIT_COMMITTER_EMAIL=tern@example.com GIT_AUTHOR_DATE='2026-01-02T10:00:00Z' GIT_COMMITTER_DATE='2026-01-02T10:00:00Z' && git init -q -b main && for s in 'fix wrap at the last column' 'add ring buffer for scrollback' 'teach lenses to read git log' 'tidy the prompt bar'; do git commit -q --allow-empty -m \"$s\"; done && git tag v0.1.0 HEAD~2 && clear"
+run "git log --oneline -5"
+wait 600
+touch down 1 48 140
+wait 600
+touch up 1 48 140
+wait 300
+haptic-reply submitted
+shot phone-terminal-actions-blocks-sha

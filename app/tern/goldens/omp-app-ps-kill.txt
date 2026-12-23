@@ -1,0 +1,4 @@
+# omp ps after a pointer Kill: the danger confirmation replaces the action bar.
+ready
+surface-play "goldens/fixtures/omp-app-ps.jsonl" until s:2#3
+shot omp-app-ps-kill

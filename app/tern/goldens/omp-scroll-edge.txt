@@ -1,0 +1,6 @@
+# Scrolled back while omp works: the transcript blurs and fades behind the working row. Drawn from the transcript's own canvas, it must match the edge drawn as a layer pixel for pixel.
+ready
+surface-play "goldens/fixtures/omp-scrollback.jsonl" until s:1#138
+scroll 10
+wait 400
+shot omp-scroll-edge

@@ -1,0 +1,26 @@
+# Terminal actions on the phone: a selection longer than the screen. A number held in output that
+# ran past the top is selected (the long press's lift leaves the keyboard down, so the grid keeps
+# its size and the selection); its start handle, dragged
+# up to the rows' top edge and held there, scrolls the scrollback up a few lines a step, the
+# selection following into the rows scrolled in under the loupe. Brought back down and let go, the
+# handle stands on a row that was off screen, and the edit menu (Copy, Paste, Select Line, Select
+# Block, ▸) hangs above it.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "seq 1 400"
+wait 300
+touch down 2 14 420
+wait 600
+touch up 2 14 420
+wait 300
+touch down 3 12 400
+touch move 3 40 75 steps 8
+wait 1000
+shot phone-terminal-actions-select-autoscroll
+touch move 3 40 300 steps 8
+wait 200
+touch up 3 40 300
+wait 400
+shot phone-terminal-actions-select-autoscroll-menu

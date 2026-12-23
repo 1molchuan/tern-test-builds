@@ -1,0 +1,10 @@
+# Board block on a launch TODO.md (fixture `launch`): lanes Backlog, Todo,
+# Doing and Done (the done lane, by its name), cards with #tags, due dates
+# (one late), subtask progress and notes. Beside the shell first, then
+# zoomed with the changelog card selected.
+ready
+board fixture launch
+board select "changelog"
+shot board-split
+zoom
+shot board

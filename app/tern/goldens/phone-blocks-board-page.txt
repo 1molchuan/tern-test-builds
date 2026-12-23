@@ -1,0 +1,22 @@
+# Phone task board: a card page (title, tag/due chips, the due date field and presets, subtasks with grips, notes; pill Move, Delete, Mark done).
+# The title shows the card's text alone, wrapping: its tags and due date are the chips under it,
+# and inline Markdown shows as plain text ("v1.0", not "`v1.0`"). A tap on the title edits its
+# Markdown (still without the tags); ⏎ keeps the edit, and the card keeps its #docs tag.
+size 390 844 3
+phone
+home-indicator 34
+ready
+board fixture launch
+board page "Notarize"
+board wait
+shot phone-blocks-board-page
+board page "Write the changelog"
+wait 600
+shot phone-blocks-board-page-long
+click .bd-sh-title
+wait 300
+shot phone-blocks-board-page-title
+type " notes"
+key Enter
+wait 300
+shot phone-blocks-board-page-renamed

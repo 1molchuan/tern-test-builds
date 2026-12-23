@@ -1,0 +1,32 @@
+# Holding ⌥ alone for half a second numbers the current session's first nine tabs (⌥1…⌥9 jump there) in every tab
+# list, a keycap in place of the alert, dot or shortcut: the tab bar, the vertical list (the
+# other session's rows stay plain) and the rail layout's column. ⌥1 picks the first tab and the
+# numbers stay while ⌥ is held; releasing it hides them.
+ready
+run "ls -G"
+tab new
+rename "build"
+running "cargo watch -x test"
+tab new
+split right
+running "nvim src/main.rs"
+session new "website"
+ready
+session switch "Default"
+keydown Alt
+wait 500
+shot tab-badges
+key Alt+1
+shot tab-badges-picked
+keyup Alt
+tabs vertical
+keydown Alt
+wait 500
+shot tab-badges-vertical
+keyup Alt
+tabs horizontal
+layout rail
+keydown Alt
+wait 500
+shot tab-badges-rail
+keyup Alt

@@ -1,0 +1,15 @@
+# Editing a value in the outline writes it into the text in place: Source shows
+# the new port with its comment, the `=` alignment and every other byte kept.
+size 1280 800
+ready
+file open data/config.toml tab
+file mode outline
+key Down
+key Down
+key Enter
+key Meta+a
+type "8080"
+key Enter
+wait 200
+file mode source
+shot file-data-outline-edit

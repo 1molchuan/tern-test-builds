@@ -1,0 +1,6 @@
+# tmux -CC: a stand-in tmux in control mode (fixtures/tmux-cc/tmux) runs in a pane of a session daemon (an in-process one: control mode is the daemon's), which shows the tmux session as tabs named after its windows: "api", its two panes side by side as tmux lays them out, and "logs".
+ready
+remote loopback can@devbox
+run "sh {fixtures}/../tmux-cc/tmux"
+wait 1500
+shot tmux-cc

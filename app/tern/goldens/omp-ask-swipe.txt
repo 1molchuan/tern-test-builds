@@ -1,0 +1,36 @@
+# The ask tool's swipe deck as omp draws it (`<booldeck>` in its form): four review findings on a stack of rounded
+# cards under the ask card's intro, the first a Mermaid diagram over its question, the next peeking under it;
+# a dot per card and the round buttons under the stack. Then → fixes it: it flies off right stamped FIX while
+# the next (an inline SVG) grows into its place; ← ignores that one (IGNORE, flying left). Then the pointer
+# drags the third card right past the threshold (tilted, FIX in its corner, a green ring) and lets it spring
+# home; the recording's own pointer throw removes it; ↑ skips the last; the done panel tallies the answers.
+size 1315 912
+ready
+surface-play "goldens/fixtures/omp-ask-swipe.jsonl" until s:1#48
+wait 400
+shot omp-ask-swipe
+freeze-anims
+surface-play "goldens/fixtures/omp-ask-swipe.jsonl" from s:1#48 until s:1#49
+motion-at 150
+shot omp-ask-swipe-fixed
+thaw
+freeze-anims
+surface-play "goldens/fixtures/omp-ask-swipe.jsonl" from s:1#49 until s:1#50
+motion-at 150
+shot omp-ask-swipe-ignored
+thaw
+wait 600
+shot omp-ask-swipe-third
+down 658 420
+move 700 424
+move 830 440
+shot omp-ask-swipe-dragging
+move 658 420
+up 658 420
+wait 600
+surface-play "goldens/fixtures/omp-ask-swipe.jsonl" from s:1#50 until s:1#51
+wait 600
+shot omp-ask-swipe-thrown
+surface-play "goldens/fixtures/omp-ask-swipe.jsonl" from s:1#51 until s:1#52
+wait 600
+shot omp-ask-swipe-done

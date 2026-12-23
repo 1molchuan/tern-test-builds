@@ -1,0 +1,15 @@
+# Studio motion, closing a tab held half-way: its button fades out where it was while the
+# tabs after it slide left into the gap under the active pill. `motion-at 80`: the fade over,
+# the neighbors (a critically damped spring) about 55 % of the way there.
+ready
+layout studio
+run "ls -G"
+tab new
+run "git status -sb"
+tab new
+run "git log --oneline -6 --color=always"
+tab 2
+freeze-anims
+tab close
+motion-at 80
+shot studio-anim-closetab-50

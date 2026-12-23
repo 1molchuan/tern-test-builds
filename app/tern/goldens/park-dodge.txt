@@ -1,0 +1,22 @@
+# The parked panes' pile keeps out of the caret's way: typing along the
+# last row until the line runs under the pile, which rests in the middle of
+# the bottom edge, turns it see-through; the pointer over a card brings it
+# back, raised out of the fan and turned over to its title; clearing the
+# line takes the caret back left of it and the pile is solid again.
+size 1280 800
+ready
+split right
+park
+run "seq 1 80"
+type "echo the caret walks along the last row until it runs under the parked panes resting in the middle"
+expect "in the middle"
+wait 600
+shot park-dodge
+move 640 770
+wait 500
+shot park-dodge-raised
+key Ctrl+u
+expect-gone "the caret walks"
+move 640 300
+wait 600
+shot park-dodge-back

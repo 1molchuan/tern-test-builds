@@ -1,0 +1,12 @@
+# A fold opening mid-motion: the rows below slide down, the new rows fade in staggered.
+ready
+files fixture small
+ready
+files expand docs
+files wait
+files collapse docs
+wait 400
+freeze-anims
+files expand docs
+motion-at 60
+shot files-anim-expand

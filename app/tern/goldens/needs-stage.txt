@@ -1,0 +1,46 @@
+# Needs-you stacks on the stage (design frames 1–3), under the bar at the top
+# right. At rest: Approvals folded, its front card the git push approval
+# waiting 2 min (error clock, the "Waiting 2 min" eyebrow, count 3 on its icon)
+# with the same "Allow edit?" from two panes (one card, ×2) as the edge behind
+# it; Questions with a prompt asked 40 s ago (warning clock); the failed build
+# last. Hovering the front card shows ×, › and Options and locates its tab and
+# pane; a click on it unfolds Approvals under its header (Approvals, Show
+# less, ×), oldest first; Show less folds it back. Then everything ages a
+# minute: the question turns late too.
+ready
+rename "OMP"
+surface-play "goldens/fixtures/park-omp2.jsonl"
+split right
+ready
+feed "goldens/fixtures/status-blocked.txt"
+tab new
+ready
+rename "ACP"
+feed "goldens/fixtures/status-blocked.txt"
+needs age 125
+tab new
+ready
+rename "REAS"
+feed "goldens/fixtures/status-question.txt"
+needs age 40
+tab new
+ready
+rename "IMPORT"
+running "cargo build --release"
+alert failed "cargo build --release failed"
+tab new
+ready
+wait 500
+shot needs-stage
+hover "#needs .g-approvals .tn-nd-card"
+wait 900
+shot needs-stage-hover
+click "#needs .g-approvals .tn-nd-face"
+wait 900
+shot needs-stage-unfold
+click "#needs .g-approvals .tn-nd-less"
+wait 900
+move 40 400
+needs age 60
+wait 500
+shot needs-stage-late

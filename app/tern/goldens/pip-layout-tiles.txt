@@ -1,0 +1,14 @@
+# Picture in picture in the tiles layout: the same scene as pip-browser (frame, inset, radius and head
+# strip follow the layout's --pip-* lengths).
+ready
+layout tiles
+run "ls -G"
+split right
+run "git log --oneline -12 --color=always"
+pip new br "example.com"
+webview ".tn-pane.pip .kit-web-page" url "https://example.com/"
+webview ".tn-pane.pip .kit-web-page" title "Example Domain"
+webview ".tn-pane.pip .kit-web-page" loading 1
+focus left
+wait 700
+shot pip-layout-tiles

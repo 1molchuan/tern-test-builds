@@ -1,0 +1,9 @@
+# Media nodes naming files by path, which Tern reads from the pane's directory and shows in its media
+# viewer: a 1200×400 PNG and an SVG side by side (zoom menu and ⓘ in each bar), a 3D model whose
+# material and texture (house.mtl, brick.png) load from its directory, and a JPEG as git stores it at
+# HEAD beside the file on disk, linked so they pan and zoom together.
+size 1200 1100
+ready
+surface-play "goldens/fixtures/surface-media.jsonl"
+media wait
+shot surface-media

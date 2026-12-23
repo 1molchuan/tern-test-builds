@@ -1,0 +1,22 @@
+# Settings › Appearance on an iPhone, a long press on Synthwave while Nord is kept (a
+# long press arrives as the secondary press `click … right` sends): the sheet fades away and the
+# window itself, here an omp chat, wears Synthwave, shrunk to a card on a snappy spring, with
+# Use Synthwave and Copy name under it. Use keeps it (the page back, its row checked); a
+# press anywhere else would end the peek and leave Nord kept. Dark in both passes: the themes
+# it names are dark ones, which a light appearance does not list.
+size 390 844 3
+phone
+home-indicator 34
+appearance dark
+ready
+theme dark nord
+surface-play "goldens/fixtures/omp-chat.jsonl" until 3
+wait 300
+prefs appearance
+wait 500
+click ".ph-ap-r[aria-label='Synthwave']" right
+wait 700
+shot phone-settings-appearance-peek
+click ".ph-ap-menu .mi"
+wait 600
+shot phone-settings-appearance-peek-use

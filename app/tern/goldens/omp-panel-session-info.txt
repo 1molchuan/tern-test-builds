@@ -1,0 +1,9 @@
+# Session info sheet (md, centered), Reader style. First shot: a soft well holding the session ID and the file path in Geist (the path's directory dim and cut first, the file name strong), each with a copy glyph (a click on the value copies it); the context window as a quiet label with "41K / 200K 21%" over a full-width meter; Provider as hairline key/value rows with values (append-only mode joined in); Messages | Tokens side by side with right-aligned tabular figures and a bold Total over a stronger hairline, Cost ($0.4127) under Tokens; LSP and MCP servers with names; a sticky Close footer. Second shot: a fresh in-memory session (no copy glyph on the file, no model selected, 93% context in the bad tone, no cost, MCP "None connected").
+ready
+surface-play "goldens/fixtures/omp-panel-session-info.jsonl" until 1
+freeze-anims
+shot omp-panel-session-info
+thaw
+surface-play "goldens/fixtures/omp-panel-session-info.jsonl" until 2
+freeze-anims
+shot omp-panel-session-info-fresh

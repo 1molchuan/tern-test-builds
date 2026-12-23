@@ -1,0 +1,16 @@
+# The phone's completion sheet with the command line at the foot of the pane: the sheet would cover
+# the cursor's row, so the pane's body lifts until `git checkout fe` sits just above the sheet.
+size 390 844 3
+phone
+home-indicator 34
+ready
+touch down 1 200 400
+touch up 1 200 400
+home-indicator 0
+size 390 470 3
+wait 500
+run "seq 60"
+wait 800
+feed "goldens/fixtures/complete.txt"
+wait 800
+shot phone-terminal-actions-complete-low

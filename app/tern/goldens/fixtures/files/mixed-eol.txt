@@ -1,0 +1,5 @@
+first line ends in LF
+second in CR LF
+third in LF
+fourth in CR LF
+fifth in a lone CRsixth in LF

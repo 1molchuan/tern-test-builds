@@ -1,0 +1,14 @@
+# SQLite on an iPhone: the invoices row swiped left (Export, Drop), then the albums table's
+# long-press menu, the swipe's twins among its items.
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+wait 300
+sqlite phone swipe invoices
+wait 400
+shot phone-blocks-sqlite-swipe
+sqlite phone menu albums
+wait 400
+shot phone-blocks-sqlite-menu

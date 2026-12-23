@@ -1,0 +1,32 @@
+[package]
+name = "stencil-termview"
+description = "Terminal grids on stencil-ui: draws a stencil-term screen as retained DOM rows and routes keys, text, selection, mouse reports and the wheel back to the program."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-hash.workspace = true
+bytemuck.workspace = true
+stencil-fonts-symbols.workspace = true
+stencil-icons.workspace = true
+stencil-i18n.workspace = true
+stencil-kit.workspace = true
+stencil-math.workspace = true
+stencil-term.workspace = true
+stencil-ui.workspace = true
+tiny-skia.workspace = true
+tracing.workspace = true
+xutf.workspace = true
+
+[build-dependencies]
+stencil-cfg.workspace = true
+
+[dev-dependencies]
+parking_lot.workspace = true
+stencil-effects.workspace = true
+
+[lints]
+workspace = true

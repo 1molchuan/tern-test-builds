@@ -1,0 +1,11 @@
+# Local process inventory and a sampled profile through Carly's shared cx (headless: the synthetic
+# process table and the synthetic recorder's profile).
+ready
+carly lua "local rows = await(cx.procs:list({sort='pid', limit=5})); assert(rows['local'] and #rows.processes <= 5 and rows.total >= #rows.processes); assert(rows.processes[1].pid > 0); local p = await(cx.procs:find(rows.processes[1].pid)); assert(p and p.pid == rows.processes[1].pid); local children = await(cx.procs:children(p.pid)); for _, child in ipairs(children.processes) do assert(child.parent == p.pid) end; local missing = await(cx.procs:find(4294967295)); assert(missing == nil); return {sample=rows.sample, count=#rows.processes, children=#children.processes}"
+carly ok
+carly lua "local ok, err = pcall(function() cx.procs:signal(0, 'kill') end); assert(not ok and string.find(tostring(err), 'invalid_input')); local rows = await(cx.procs:list({name='tern', sort='memory', tree=true, limit=100})); assert(rows.total >= #rows.processes); return cx.procs:open()"
+carly ok
+shot carly-procs
+carly tool lua {"code":"local p = await(cx.procs:find('tern')); assert(p); local ok, result = pcall(function() return await(cx.procs:profile(p.pid, {seconds=1})) end); if ok then assert(result.pane and result.show == 'ready' and type(result.functions) == 'table'); return {pane=result.pane, samples=result.samples, functions=#result.functions} end; assert(string.find(tostring(result), 'profil') or string.find(tostring(result), 'sample') or string.find(tostring(result), 'permission')); return {os_profile_error=tostring(result)}"}
+carly ok
+shot carly-procs-profile

@@ -1,0 +1,44 @@
+# Parked panes: the pile in the middle of the stage's bottom edge (an idle
+# card dim, a working one in the accent's hue, stack 2's card that needs
+# you standing taller in red; card-form titles put an emoji or a Nerd Fonts
+# glyph and a code in each index), the pile slid toward the left, the hand
+# dealt out over the dimmed stage (a shell's card in each of the needs-you,
+# working and idle columns, the first selected), the hand on its way out of
+# the pile, the second card picked, and that card dealt back beside the
+# focused pane. `park-table` deals agents' cards with folder receipts.
+size 1280 800
+ready
+run "ls -G"
+split right
+split down
+feed "goldens/fixtures/park-rust.txt"
+focus up
+feed "goldens/fixtures/park-flaky.txt"
+focus down
+park
+alert waiting "Approve the edit to src/main.rs?"
+park
+split down
+running "cargo build --release"
+park
+wait 450
+shot park-pile
+park at 20
+wait 300
+shot park-pile-moved
+park at 50
+park hand
+wait 300
+shot park-hand
+park close
+wait 300
+key Ctrl+Shift+Up
+wait 60
+shot park-hand-rising
+wait 600
+park pick 2
+wait 300
+shot park-hand-pick
+park deal
+wait 450
+shot park-dealt

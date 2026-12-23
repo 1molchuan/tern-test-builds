@@ -1,0 +1,23 @@
+# A file block's breadcrumbs and their picker. A file deep in a git
+# checkout: the toolbar's crumbs start below the checkout's root
+# (`crates › editor › src › file.rs`). A click on the `src` crumb opens a
+# glass card under it listing `crates/editor` (the folder holding `src`),
+# `src` selected; → expands it inline (its files and folders listed,
+# the twisty turned); typing narrows the rows listed so far, the folders
+# holding a match kept, the hits tinted, the selection on the first
+# match. Esc clears the filter, a second Esc closes the card.
+ready
+size 1280 800
+crumbs fixture
+crumbs open 2
+shot file-crumbs-open
+key ArrowRight
+wait 200
+shot file-crumbs-expanded
+type "ho"
+wait 200
+shot file-crumbs-filtered
+key Escape
+key Escape
+wait 200
+shot file-crumbs-closed

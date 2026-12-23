@@ -1,0 +1,5 @@
+# Shell page: the Python interpreter row editing, omp's draft `/opt/homebrew/bin/python3.13` with the caret four characters from the end and an accent focus ring.
+ready
+surface-play "goldens/fixtures/omp-prefs-text.jsonl" until s:2#1
+wait 500
+shot omp-prefs-text

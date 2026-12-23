@@ -1,0 +1,8 @@
+# Dragging a pane over another pane's corner square offers to float it there as a picture in picture.
+ready
+run "ls -G"
+split right
+run "git log --oneline -12 --color=always"
+drag-pane 1 2 br
+wait 300
+shot pip-panedrag-corner

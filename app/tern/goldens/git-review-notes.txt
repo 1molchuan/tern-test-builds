@@ -1,0 +1,62 @@
+# Review comments, reviewed files, sources and asking an agent (view/git/review.rs,
+# view/git/diff/comments.rs). Over the fixture's working tree: the first three changed lines
+# of src/graph.rs picked, C opens the composer under the rows, ⌘↩ saves the comment, which shows
+# under its last line as a card with an actions menu; V marks the file reviewed, its check in
+# the list and "1 of 2 reviewed" in the sheet. Graph rows 1..3 reviewed as one range: the switcher
+# names the commits, the list their files. The review closed and opened again still shows the comment
+# and the mark.
+# Asking about two picked lines sends the question with the file, the lines and their hunk to the
+# agent block working in the repository, which takes focus.
+size 1280 800
+confirm-close never
+ready
+# A stand-in agent at a marked prompt: what reaches it is typed there.
+agent-command "printf '\\033[1m✻ Agent\\033[0m ready\\n\\n\\033]133;A\\007> \\033]133;B\\007'; stty -icanon; exec cat >/dev/null"
+git open fixture
+block agent
+wait 300
+git open fixture
+widgets fixture
+widgets set cwd git spacer clock
+wait 300
+click ".wg[data-widget=git]"
+git wait
+git pick 3
+wait 100
+key c
+wait 100
+type "This loop never ends when the graph is empty."
+shot git-review-notes-composer
+key Meta+Enter
+git wait
+shot git-review-notes-comment
+click .kd-nb
+shot git-review-notes-actions
+key Escape
+key v
+wait 200
+shot git-review-notes-reviewed
+git review 1..3
+git wait
+shot git-review-notes-range
+click ".gr-src"
+wait 300
+shot git-review-notes-sources
+key Escape
+wait 200
+git review wip
+git wait
+# Closed and opened again: the comment and the mark are still there.
+click ".wg[data-widget=git]"
+wait 400
+click ".wg[data-widget=git]"
+git wait
+shot git-review-notes-reopened
+git pick 2
+wait 100
+key c
+wait 100
+type "Why does this change?"
+click ".kd-ask"
+wait 600
+shot git-review-notes-ask

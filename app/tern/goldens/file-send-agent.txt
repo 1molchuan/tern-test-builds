@@ -1,0 +1,39 @@
+# Send selection to agent: the code view's context menu offers it for a selection; with two agent
+# blocks a picker lists them, the one used last first, and ↵ pastes the file's path, line range and
+# the selected text (an unsaved edit included) into that agent's prompt, unsent.
+size 1280 800
+confirm-close never
+ready
+# The agents work in the session's scratch folder, where `file open` puts its copy: they read the
+# path below it.
+run "cd ~/tmp && clear"
+# Stand-in agents: their prompt shows what is pasted into it, and nothing reads it as sent.
+agent-command "printf '\\033[1m✻ Agent\\033[0m ready\\n\\n> '; stty -icanon; exec cat >/dev/null"
+block agent
+block agent
+ready
+click 150 400
+key Meta+w
+wait 200
+# The first agent is the one used last.
+click 300 400
+file open sample.rs beside
+file wait
+file goto 24
+type "// edited\n"
+file select 619 762
+wait 200
+shot file-send-agent-select
+# Right-click inside the selection (line 25 of the file block, top right): the code view's menu
+# offers the command; its shortcut opens the picker, so no menu row is clicked by position.
+click 730 259 right
+wait 300
+shot file-send-agent-menu
+key Escape
+wait 200
+key Meta+Alt+l
+wait 300
+shot file-send-agent-picker
+key Enter
+wait 300
+shot file-send-agent-draft

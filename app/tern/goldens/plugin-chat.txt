@@ -1,0 +1,17 @@
+# A plugin block as a chat, with no omp role in its document: the hello fixture's Echo block opens inline in the user's chat style, Carly lists it as an agent and prompts it through `send`, reads its turns back, and its tool calls and thoughts fold under one "Worked" head (Fold work on).
+size 1100 800
+ready
+plugins fixtures
+palette "New Echo"
+key Enter
+plugins expect "Send a prompt"
+shot plugin-chat-empty
+carly open
+carly lua "local a = cx.agents:list(); assert(#a == 1 and a[1].model == 'echo-1' and a[1].state == 'idle'); agent = a[1].pane; assert(cx.session:pane(agent).kind == 'plugin'); cx.agents:ask(agent, 'hello echo'); return 'Asked the echo block'"
+carly last "Asked the echo block"
+plugins expect "You said: hello echo"
+carly lua "local m = cx.agents:transcript(agent); assert(#m == 3 and m[1].role == 'user' and m[1].text == 'hello echo' and #m[2].tools == 2 and m[3].text == 'You said: hello echo'); return 'Read ' .. #m .. ' turns'"
+carly last "Read 3 turns"
+carly close
+wait 300
+shot plugin-chat

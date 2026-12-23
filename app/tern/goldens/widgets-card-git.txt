@@ -1,0 +1,31 @@
+# Widget cards: the Branch card pinned above its widget (`widgets card git`). A checkout on
+# feat/widget-cards tracking origin/feat/widget-cards, 2 commits to push and 1 to pull: the branch,
+# repository › upstream and a copy button, the sync line, the changes as one bar split by kind with
+# its legend (+2 staged, ●3 modified, ?1 untracked), the newest commit with its author and age then
+# the three before it (the two unpushed with a filled dot), and a footer with 2 stashes, the last
+# fetch and Open in git. Then a rebase of an unpublished branch stopped on a conflict (the callout:
+# step 1 of 2, the command that goes on; the title keeps the branch being rebased), and a clean clone
+# up to date. Every repository is made up front with pinned dates, so ages read the same against the
+# harness's clock.
+size 1280 800
+ready
+run "mkdir -p \"$TMPDIR/tern-wgc-git\" && cd \"$TMPDIR/tern-wgc-git\" && export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_EMAIL=ana@example.com GIT_COMMITTER_EMAIL=ana@example.com GIT_AUTHOR_NAME='Ana Lopez' GIT_COMMITTER_NAME='Ana Lopez' && c() { d=\"@$((1790510400 - $1)) +0000\"; echo \"$2\" >> log.txt; git add log.txt; GIT_AUTHOR_DATE=$d GIT_COMMITTER_DATE=$d git commit -q -m \"$2\"; } && git init -q --bare origin.git && git init -q -b feat/widget-cards stencil && cd stencil && touch bar.rs feeds.rs face.rs && git add . && c 777600 'Widgets: the bar under the stage' && c 172800 'Feeds: fixed data for scenarios' && c 18000 'Bar: hover timing for cards' && git remote add origin ../origin.git && git push -q -u origin feat/widget-cards && clear"
+run "git clone -q -b feat/widget-cards ../origin.git ../other && (cd ../other && export GIT_AUTHOR_NAME='Mika Saarinen' GIT_COMMITTER_NAME='Mika Saarinen' && c 10800 'Usage: refresh the report on wake' && git push -q) && git fetch -q && TZ=UTC touch -t 202609270900 .git/FETCH_HEAD && c 7200 'Cards: glass frame and shared parts' && c 2400 'Cards: the Branch card tells the whole checkout' && clear"
+run "echo a > s1 && git add s1 && git stash -q && echo b > s2 && git add s2 && git stash -q && echo x >> bar.rs && echo x >> feeds.rs && echo x >> face.rs && printf x > card.rs && printf x > card.css && git add card.rs card.css && touch notes.md && clear"
+run "git clone -q -b feat/widget-cards ../origin.git ../rebase && (cd ../rebase && git checkout -q -b feat/hover-cards HEAD~1 && c 3600 'Cards: rest before showing' && c 1800 'Cards: pin on click' && git rebase -q origin/feat/widget-cards); git clone -q -b feat/widget-cards ../origin.git ../clean; clear"
+git-read
+widgets fixture
+widgets set cwd git spacer cpu memory clock
+widgets card git
+wait 1500
+shot widgets-card-git
+run "cd ../rebase && clear"
+git-read
+widgets card git
+wait 1500
+shot widgets-card-git-rebase
+run "cd ../clean && clear"
+git-read
+widgets card git
+wait 1500
+shot widgets-card-git-clean

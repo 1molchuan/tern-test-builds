@@ -1,0 +1,6 @@
+# Git form dialog: Create branch, with a malformed name typed: the error under the field.
+ready
+git open fixture
+zoom
+git dialog branch
+shot git-dialog-branch

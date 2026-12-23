@@ -1,0 +1,31 @@
+# Mission Control: every tab of every session laid out as its blocks pulled apart,
+# grouped by session (the current one first), all live; the selection moves from
+# block to block with the arrows.
+ready
+# A project and a site of their own, committed at a fixed date (so with fixed hashes) and
+# stamped with it: every thumbnail shows the same listing and log in every run.
+run "mkdir -p \"$TMPDIR/tern-mission/tern/src\" \"$TMPDIR/tern-mission/website/pages\" && export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=tern GIT_AUTHOR_EMAIL=tern@example.com GIT_COMMITTER_NAME=tern GIT_COMMITTER_EMAIL=tern@example.com GIT_AUTHOR_DATE=2026-09-25T10:00:00+0000 GIT_COMMITTER_DATE=2026-09-25T10:00:00+0000 && cd \"$TMPDIR/tern-mission/website\" && git init -q -b main && touch index.html style.css pages/about.html && git add -A && git commit -qm 'first page' && for s in 'dark theme' 'add the pricing page' 'fix the footer links' 'compress the hero image' 'launch the blog'; do git commit -q --allow-empty -m \"$s\"; done && touch -t 202609251000 . .. .git index.html style.css pages && cd ../tern && git init -q -b main && touch Cargo.toml README.md build.rs src/main.rs src/lib.rs && git add -A && git commit -qm 'init workspace' && for s in 'add a ring buffer for scrollback' 'fix wrap at the last column' 'draw the cursor hollow when unfocused' 'parse OSC 133 prompt marks' 'keep the selection across resizes' 'page the scrollback at a prompt' 'color git log decorations' 'open links with a click' 'trim trailing blanks on copy' 'explain paging' 'release 0.5.1'; do echo \"$s\" >> src/lib.rs && git commit -qam \"$s\"; done && echo wip >> src/lib.rs && touch notes.md && clear" done
+run "ls -G"
+tab new
+run "git log --oneline -12 --color=always"
+split right
+run "git status -sb"
+tab new
+rename "logs"
+run "printf 'GET /api/health 200 1ms\\nGET /api/users 200 12ms\\n'"
+session new "website"
+ready
+run "cd \"$TMPDIR/tern-mission/website\" && clear"
+run "ls -la"
+tab new
+split down
+run "git log --oneline -6"
+peek mission
+shot mission-control
+key ArrowDown
+wait 300
+shot mission-control-select
+# Three fingers moving up go back to the peek.
+swipe up 640 400 to 0.3
+wait 700
+shot mission-control-back

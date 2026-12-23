@@ -1,0 +1,9 @@
+# Fleet mentions from omp's real emitters: an assistant reply naming agents and jobs, each a live chip with its state's glyph and color (▲ failed, ● running, ✓ done); one hovered for its tooltip.
+size 1280 800
+ready
+surface-play "goldens/fixtures/fleet-mention.jsonl"
+wait 500
+shot fleet-thread-mention
+hover ".sf-fleet"
+wait 700
+shot fleet-thread-mention-hover

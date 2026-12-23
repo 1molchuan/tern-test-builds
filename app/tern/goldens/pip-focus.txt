@@ -1,0 +1,16 @@
+# A double-clicked PiP takes focus: it grows to its focus size (×1.5) from its corner, flattens,
+# shows its toolbar and the brand bar on its strip; the blocks under it dim.
+ready
+run "git log --oneline -30 --color=always"
+split right
+run "ls -G"
+pip new br "example.com"
+webview ".tn-pane.pip .kit-web-page" title "Example Domain"
+focus left
+wait 500
+pip focus
+wait 700
+shot pip-focus
+pip expand
+wait 700
+shot pip-expanded

@@ -1,0 +1,19 @@
+# An ask form's checkboxes and notes: the Tests question with three answers checked, their labels in full ink
+# like the unchecked Fuzz row. Then a note being written on that unchecked row: the editor opens right under
+# its option (the rest of the list after it), two lines typed.
+# Then the note saved: a ✎ line under the unchecked option, the footer back to Hide, Cancel and Next.
+ready
+surface-play "goldens/fixtures/omp-panel-ask-form-notes.jsonl" until 2
+wait 400
+freeze-anims
+shot omp-panel-ask-form-checked
+thaw
+surface-play "goldens/fixtures/omp-panel-ask-form-notes.jsonl" until 3
+wait 400
+freeze-anims
+shot omp-panel-ask-form-note-inline
+thaw
+surface-play "goldens/fixtures/omp-panel-ask-form-notes.jsonl" until 4
+wait 400
+freeze-anims
+shot omp-panel-ask-form-note-saved

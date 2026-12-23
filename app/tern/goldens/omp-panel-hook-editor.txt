@@ -1,0 +1,10 @@
+# Extension editor in the composer's place under a two-block transcript: the head 'Commit message' over its detail line 'Staged: crates/surface/src/replay.rs, …' and a hairline; the focused field holding a three-paragraph commit message in Geist; the footer under a hairline with Open in editor at the left and Cancel and an accent Submit at the right (labels only). Then Submit hovered: its tooltip carries the keys (Submit ⌃Q · New line ⏎). Then the ask's custom answer in the same sheet: the eyebrow 'Custom answer' over the question as markdown, the empty one-line field showing 'Type your answer', and the same footer.
+ready
+surface-play "goldens/fixtures/omp-panel-hook-editor.jsonl" until 1
+freeze-anims
+shot omp-panel-hook-editor
+hover [data-id$='actions/submit']
+wait 700
+shot omp-panel-hook-editor-tooltip
+surface-play "goldens/fixtures/omp-panel-hook-editor.jsonl" from 1 until 2
+shot omp-panel-hook-editor-answer

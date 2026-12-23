@@ -1,0 +1,32 @@
+# Each welcome intro (Settings › Appearance › Programs › Welcome intro) as an empty Reader chat opens, each in a new
+# tab, the composer taking keys from the start: Shockwave 0.3 s in (a ring of ASCII glyphs crossing the pane, omp's
+# mark large in # cells over the composer), mid-landing, then at rest (glyph clouds over the horizon, the mark in scanning
+# glyph rows); Dot-matrix 0.15 s in (the printhead halfway down the pane printing hills and a braille mark), then at
+# rest (braille hills, the mark in braille dots). Then the first prompt goes: the mark settles in the ink as the
+# composer glides down.
+size 1280 800
+ready
+carly tool lua {"code":"cx.settings:set_many({welcome_intro = 'Shockwave'}); return cx.settings:get('welcome_intro')"}
+carly ok
+surface-play "goldens/fixtures/omp-fresh.jsonl" until 2 paced
+wait 330
+freeze-anims
+shot omp-fresh-intro-shockwave-burst
+motion-at 565
+shot omp-fresh-intro-shockwave-landing
+thaw
+wait 1500
+shot omp-fresh-intro-shockwave
+carly tool lua {"code":"cx.settings:set_many({welcome_intro = 'DotMatrix'}); return cx.settings:get('welcome_intro')"}
+carly ok
+carly lua "cx:action('new_tab')"
+surface-play "goldens/fixtures/omp-fresh.jsonl" until 2 paced
+wait 120
+freeze-anims
+shot omp-fresh-intro-dot-matrix-burst
+thaw
+wait 1500
+shot omp-fresh-intro-dot-matrix
+surface-play "goldens/fixtures/omp-fresh.jsonl" from 2 until 3
+wait 800
+shot omp-fresh-intro-sent

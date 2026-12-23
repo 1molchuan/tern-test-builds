@@ -1,0 +1,6 @@
+# HEAD with a canned AI explanation in the inspector (Explain commit): rendered Markdown prose.
+ready
+git open fixture
+zoom
+git ai explain
+shot git-ai

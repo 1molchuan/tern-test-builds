@@ -1,0 +1,14 @@
+# A long press on a row of omp's /model hub on an iPhone (omp-sheets-01): the sheet blurs, the row
+# lifts as a preview card (its id, role chips and the facts the desktop puts in columns: speed,
+# context, price, intelligence) over a menu of what omp offers for it (Assign role, which opens its
+# role strip, and Copy id). The long press arrives as a secondary press.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-picker-models.jsonl" until s:1#10
+wait 300
+click ".pk-row[data-v='anthropic/claude-opus-4-8']" right
+wait 500
+freeze-anims
+shot phone-omp-sheets-models-peek

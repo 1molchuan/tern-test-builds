@@ -1,0 +1,10 @@
+# omp's settings sheet on an iPhone at its Tools page, scrolled by omp to GitHub: full-width touch rows,
+# the steppers at 44pt beside labels that wrap at the row's width instead of a letter per line.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-prefs-tools.jsonl" until s:2#1
+wait 500
+freeze-anims
+shot phone-omp-sheets-settings-tools

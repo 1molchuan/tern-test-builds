@@ -1,0 +1,19 @@
+# Last-command widget: play command starts and exits on the document clock,
+# so the live and mid-transition frames show the same phases under load.
+widgets classic
+surface-play "goldens/fixtures/status-morph.jsonl" paced
+wait 400
+shot fx-status-morph-running
+wait 1600
+motion-at 60
+shot fx-status-morph-60
+motion-at 120
+shot fx-status-morph-120
+motion-at 180
+shot fx-status-morph-180
+motion-at 600
+shot fx-status-morph-rest
+thaw
+wait 3000
+motion-at 600
+shot fx-status-morph-failed

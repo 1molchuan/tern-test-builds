@@ -1,0 +1,6 @@
+# The same answer as omp-transcript-markdown with the default heading style, Sized in Reader: 20/17px Geist titles instead of annotated markers.
+ready
+surface-play "goldens/fixtures/omp-transcript-markdown.jsonl" until 46
+shot omp-transcript-markdown-sized
+scroll 1000
+shot omp-transcript-markdown-sized-top

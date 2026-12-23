@@ -1,0 +1,30 @@
+# Options on a needs-you card (design frame 4). Two panes ask the same git
+# push approval: one card, ×2, at the front of Approvals. Its menu offers the
+# ask's own answers first (Allow once with its key, Deny, Allow all 2), then
+# Peek and Go to tab, then Snooze 10 min and Mute this tab. Esc closes it; then the
+# keys open it again (needs focus, O) on the selected card.
+ready
+rename "OMP"
+surface-play "goldens/fixtures/park-omp2.jsonl"
+split right
+ready
+surface-play "goldens/fixtures/park-omp2.jsonl"
+needs age 130
+tab new
+ready
+rename "ACP"
+feed "goldens/fixtures/status-blocked.txt"
+tab new
+ready
+wait 500
+hover "#needs .g-approvals .tn-nd-card"
+wait 900
+click "#needs .g-approvals .tn-nd-opt"
+wait 900
+shot needs-options
+key Escape
+wait 900
+needs focus
+key o
+wait 900
+shot needs-options-keys

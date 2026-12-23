@@ -1,0 +1,13 @@
+# Float, islands with Settings (⌘,) open: the settings window centered over the stage, which
+# runs up under the tab pill; a click on the ✕ closes it (prefs-float-islands-closed: the panes
+# undimmed again).
+ready
+layout float
+style islands
+ready
+run "ls -G"
+prefs general
+shot prefs-float-islands
+click ".pf.sheet.on .pf-close"
+wait 400
+shot prefs-float-islands-closed

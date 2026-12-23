@@ -1,0 +1,54 @@
+# The folded caption names the same session through its turn states. The status
+# belongs to that pane, even when the keys are in the other split.
+ready
+layout tiles
+surface-play "goldens/fixtures/omp-dissolve.jsonl" until 1
+split down
+wait 700
+shot omp-composer-turn-idle
+focus up
+alert finished
+focus down
+wait 700
+shot omp-composer-turn-check
+focus up
+alert failed
+focus down
+wait 700
+shot omp-composer-turn-cross
+focus up
+feed "goldens/fixtures/status-working.txt"
+focus down
+wait 700
+shot omp-composer-turn-working
+wait 400
+shot omp-composer-turn-working-glint
+# These two recordings restore the terminal cursor, so play each on a fresh stand-in.
+tab new
+ready
+surface-play "goldens/fixtures/omp-dissolve.jsonl" until 1
+split down
+focus up
+feed "goldens/fixtures/status-done.txt"
+focus down
+wait 700
+shot omp-composer-turn-finished
+focus up
+wait 700
+focus down
+wait 700
+shot omp-composer-turn-finished-seen
+tab new
+ready
+surface-play "goldens/fixtures/omp-dissolve.jsonl" until 1
+split down
+focus up
+feed "goldens/fixtures/status-error.txt"
+focus down
+wait 700
+shot omp-composer-turn-failed
+focus up
+wait 700
+focus down
+wait 700
+shot omp-composer-turn-failed-seen

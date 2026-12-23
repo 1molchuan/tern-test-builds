@@ -1,0 +1,13 @@
+# A binary on an iPhone: the hex view at a thumb's size, eight bytes a row with their ASCII and a
+# six-digit offset, and the seven all-zero rows after the header folded into one tappable row
+# (`› 0x10–0x47 · 7 rows of 00`). The pill holds Find.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open blob.bin
+file wait
+wait 300
+shot phone-files-open-hex-rest

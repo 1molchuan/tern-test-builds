@@ -1,0 +1,20 @@
+# Right-clicking a tab opens its menu (rename, color swatches, vCPU and RAM limits, new, Move, close;
+# the limits: tab-limits.txt); a swatch
+# labels the tab: a dot ending its row, and the active tab's fill takes the color.
+ready
+layout tiles
+tab new
+ready
+tab new
+ready
+click ".tt" right
+wait 400
+shot tab-menu
+click ".tn-tc-sw[data-tc=teal]"
+wait 200
+tab 2
+context tab
+wait 300
+click ".tn-tc-sw[data-tc=orange]"
+wait 400
+shot tab-colors

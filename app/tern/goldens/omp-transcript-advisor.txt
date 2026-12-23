@@ -1,0 +1,16 @@
+# Advisor notes as callouts tinted by their worst note: one concern from the default advisor (warn icon, "Concern", "Advisor" at the end of the head); a blocker, a concern and a nit from two named advisors (red, the tally "1 blocker · 1 concern · 1 nit", each note led by its severity icon and its advisor); one nit from a named advisor (neutral, its name in the head). Reader, then Spine and Console.
+size 1100 760
+ready
+surface-play "goldens/fixtures/omp-transcript-advisor.jsonl" until 1
+wait 300
+shot omp-transcript-advisor
+palette "Chat style: Spine"
+key Enter
+wait 300
+shot omp-transcript-advisor-spine
+palette "Chat style: Console"
+key Enter
+wait 300
+shot omp-transcript-advisor-console
+palette "Chat style: Reader"
+key Enter

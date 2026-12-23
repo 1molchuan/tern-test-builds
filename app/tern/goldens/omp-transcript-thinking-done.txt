@@ -1,0 +1,9 @@
+# Thinking finished: collapsed to "Thought for 7s ›" above the answer, then expanded (a toggle) with the full thought behind a 1px guide.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-transcript-thinking.jsonl" until 169
+shot omp-transcript-thinking-done
+surface-play "goldens/fixtures/omp-transcript-thinking.jsonl" from 169 until 170
+shot omp-transcript-thinking-expanded

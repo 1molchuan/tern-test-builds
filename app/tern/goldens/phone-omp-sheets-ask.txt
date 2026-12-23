@@ -1,0 +1,17 @@
+# omp-sheets-07/08 and attention-14 on an iPhone: omp's question is a sheet in place of the composer:
+# a grabber, the question as its title, Later (omp's Hide) at the head's end, answers as whole-row
+# targets whose descriptions wrap in full, Add note inside the chosen answer, Skip and a white Submit.
+# Then parked: the peek bar above the composer with the question and Show.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-panel-ask.jsonl" until 1
+wait 500
+freeze-anims
+shot phone-omp-sheets-ask
+thaw
+surface-play "goldens/fixtures/omp-panel-ask.jsonl" until 2
+wait 500
+freeze-anims
+shot phone-omp-sheets-ask-parked

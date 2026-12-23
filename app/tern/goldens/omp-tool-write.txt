@@ -1,0 +1,7 @@
+# Write: path head, new-file badge, line count meta, code body clamped to 8 lines.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-write.jsonl" until 4
+shot omp-tool-write

@@ -1,0 +1,24 @@
+# Settings › Databases: the SQLite block's preferences. The page top (General:
+# default location as a menu button, the folder with Choose…, recent files) with the location menu
+# open, then searches: the database file types list after Add (DB4S's "Description (*.extension)"),
+# the first row hovered for its move and remove buttons, the cell colors (a typed #rrggbb fills its
+# swatch; empty fields keep the theme's), the SQL editor's choices.
+ready
+prefs databases
+shot prefs-databases
+click ".pf-pick"
+wait 300
+shot prefs-databases-location
+key Escape
+prefs search "file types"
+click ".pf-ctl.acts .btn"
+hover ".pf-db-ft"
+wait 300
+shot prefs-databases-types
+prefs search "colors"
+click ".pf-db-color input"
+type "#E5484D"
+wait 600
+shot prefs-databases-colors
+prefs search "sql editor"
+shot prefs-databases-sql

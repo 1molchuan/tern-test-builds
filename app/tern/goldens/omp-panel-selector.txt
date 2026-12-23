@@ -1,0 +1,36 @@
+# omp's small selectors as docked md pickers (recorded from their describe()): Thinking level (7 levels, medium current and selected, a depth meter per level, auto without one); Theme (search field, swatch marks, dark checked, dracula selected); Plugins (version/installed/scope badges, marketplace column, Install); Anthropic account for /session pin (initial marks, org detail, active account checked, Pin); Rate-limit resets (Claude Max account checked with "expires in 9d1h" and "2 usable", a ChatGPT Pro account disabled with its reason, an expired-token account disabled in error); then the same sheet confirming: the selected row is the Spend/Keep strip and the subtitle says what the reset covers. Buttons carry labels only; the last shot hovers Spend reset, whose tooltip names the key.
+ready
+surface-play "goldens/fixtures/omp-panel-selector.jsonl" until 1
+wait 500
+freeze-anims
+shot omp-panel-selector-thinking
+thaw
+surface-play "goldens/fixtures/omp-panel-selector.jsonl" from 1 until 3
+wait 500
+freeze-anims
+shot omp-panel-selector-theme
+thaw
+surface-play "goldens/fixtures/omp-panel-selector.jsonl" from 3 until 6
+wait 500
+freeze-anims
+shot omp-panel-selector-plugins
+thaw
+surface-play "goldens/fixtures/omp-panel-selector.jsonl" from 6 until 7
+wait 500
+freeze-anims
+shot omp-panel-selector-account
+thaw
+surface-play "goldens/fixtures/omp-panel-selector.jsonl" from 7 until 9
+wait 500
+freeze-anims
+shot omp-panel-selector-reset
+thaw
+surface-play "goldens/fixtures/omp-panel-selector.jsonl" from 9 until 10
+wait 500
+freeze-anims
+shot omp-panel-selector-reset-confirm
+thaw
+hover .pk-btn.primary
+wait 700
+freeze-anims
+shot omp-panel-selector-tooltip

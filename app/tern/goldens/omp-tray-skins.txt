@@ -1,0 +1,20 @@
+# The tray in the Spine and Console chat styles: the three agents and the failing job as in the Reader, the style's own activity line floating above it as without a tray (Spine's spinner on the rail, Console's line in the terminal face), the cards standing on Spine's paper, which shows none of them through it, closed on their own over Console's prompt box; then the closer look at AppleMetal in each.
+size 1280 800
+ready
+surface-play "goldens/fixtures/omp-tray.jsonl" until 1
+palette "Chat style: Spine"
+key Enter
+wait 700
+shot omp-tray-spine
+surface-play "goldens/fixtures/omp-tray.jsonl" from 1 until 3
+wait 700
+shot omp-tray-spine-peek
+palette "Chat style: Console"
+key Enter
+wait 700
+shot omp-tray-console-peek
+surface-play "goldens/fixtures/omp-tray.jsonl" from 3 until 4
+wait 700
+shot omp-tray-console
+palette "Chat style: Reader"
+key Enter

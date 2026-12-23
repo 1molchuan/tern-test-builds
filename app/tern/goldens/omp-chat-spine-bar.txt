@@ -1,0 +1,10 @@
+# Chat style Spine over omp's composer bar (omp-dissolve.jsonl, no status strip): the bar (model, effort, facts, usage, send) is the docked toolbar under the flush input, the context meter runs along the dock's top hairline, the turn's usage line sits under the answer. Then context at 85% and a running turn (working row, Stop).
+ready
+palette "Chat style: Spine"
+key Enter
+surface-play "goldens/fixtures/omp-dissolve.jsonl" until 1
+wait 700
+shot omp-chat-spine-bar
+surface-play "goldens/fixtures/omp-dissolve.jsonl" from 1 until 3
+wait 700
+shot omp-chat-spine-bar-working

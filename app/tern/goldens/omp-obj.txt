@@ -1,0 +1,18 @@
+# OBJ and PLY fences in omp's answers drawn as orbitable 3D figures: a house written with inline materials (grass, walls, roof, door, windows, chimney) cut off mid-stream, showing the faces that arrived in the figure's final-size box, header counting them. Reader, then Console; then the stream finishes: the whole house and a flat-lit PLY octahedron with a color at each corner; then a narrow pane (figures take the column's width at the same height).
+size 1315 1240
+ready
+surface-play "goldens/fixtures/omp-obj.jsonl" until 1
+wait 300
+shot omp-obj
+palette "Chat style: Console"
+key Enter
+wait 300
+shot omp-obj-console
+palette "Chat style: Reader"
+key Enter
+surface-play "goldens/fixtures/omp-obj.jsonl" from 1 until 2
+wait 300
+shot omp-obj-done
+size 520 820
+wait 300
+shot omp-obj-narrow

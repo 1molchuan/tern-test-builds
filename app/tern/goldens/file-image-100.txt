@@ -1,0 +1,5 @@
+# The same image at 100%: one image pixel per point, scrollable.
+ready
+file open wide.png split
+file zoom 100
+shot file-image-100

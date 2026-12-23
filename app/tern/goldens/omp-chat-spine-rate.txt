@@ -1,0 +1,10 @@
+# Chat style Spine, idle with the last tok/s and a long billing summary (session cost plus subagent spend; omp-dissolve.jsonl with the rate in the bar): the rate sits in the toolbar after the effort chip, on the chips' baseline, never over the usage at the bar's right end. In a narrow pane the folder, the rate and the effort chip give way whole (the level's glyph then leads the model chip) and the usage stays.
+ready
+palette "Chat style: Spine"
+key Enter
+surface-play "goldens/fixtures/omp-dissolve-rate.jsonl" until 1
+wait 700
+shot omp-chat-spine-rate
+size 480 820
+wait 300
+shot omp-chat-spine-rate-narrow

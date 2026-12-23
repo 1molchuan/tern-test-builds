@@ -1,0 +1,6 @@
+# Prompt shape rounded on an imported powerlevel10k configuration in the float layout at font 12, where the pane's cells may start off whole device pixels: no line of the theme's background shows through a bar.
+ready
+layout float
+font 12
+feed "goldens/fixtures/prompt-shaped-imported.txt"
+shot prompt-shape-imported-float

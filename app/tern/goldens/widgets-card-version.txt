@@ -1,0 +1,15 @@
+# The Version widget (General): Tern's version in the bar, alone and with its build (`version@build`),
+# and its card pinned above it (`widgets card version`): the version and build, where updates stand,
+# the release notes and Check for Updates. Then an update ready: the widget says which version a
+# restart brings, in the accent, and the card offers Restart to Update.
+size 1280 800
+ready
+widgets fixture
+widgets set cwd git spacer version@build version clock
+update idle
+widgets card version
+wait 400
+shot widgets-card-version
+update ready
+wait 400
+shot widgets-card-version-ready

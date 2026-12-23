@@ -1,0 +1,34 @@
+[package]
+name = "stencil-markdown-view"
+description = "Stencil markdown view: parsed markdown (`stencil-markdown`) as DOM with highlighted code, mermaid and SVG figures, typeset math (`stencil-tex`) and registered fence embeds."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-i18n.workspace = true
+parking_lot.workspace = true
+stencil-color.workspace = true
+stencil-diagram-view.workspace = true
+stencil-diff.workspace = true
+stencil-hash.workspace = true
+stencil-highlight.workspace = true
+stencil-icons.workspace = true
+stencil-kit.workspace = true
+stencil-markdown.workspace = true
+stencil-media.workspace = true
+stencil-tex.workspace = true
+stencil-tikz.workspace = true
+stencil-ui.workspace = true
+tracing.workspace = true
+xutf.workspace = true
+
+[dev-dependencies]
+stencil-math.workspace = true
+serde_json.workspace = true
+stencil-theme-geist.workspace = true
+
+[lints]
+workspace = true

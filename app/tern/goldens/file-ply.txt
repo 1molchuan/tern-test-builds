@@ -1,0 +1,4 @@
+# A binary PLY with per-vertex normals and colors: smooth shading over its own colors.
+ready
+file open models/torus.ply split
+shot file-ply

@@ -1,0 +1,8 @@
+# Expanded JavaScript cell whose code calls tool.read: each nested read is a one-line status (op and fields, no file
+# text) over a framed code well holding the read's preview, all inside the cell's run box; nothing spills below it.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-eval-js-read.jsonl" until 4
+shot omp-tool-eval-js-read

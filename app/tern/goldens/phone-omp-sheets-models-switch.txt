@@ -1,0 +1,11 @@
+# omp's session model switch (alt+p) on an iPhone (omp-sheets-01/03): an md picker floats at the
+# medium detent, 8pt off the edges with 40pt corners; a tap on a row uses it for the session at once
+# (select, then activate), so the footer holds no Use for session pill, only omp's thinking slider.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-picker-switch.jsonl" until s:1#4
+wait 500
+freeze-anims
+shot phone-omp-sheets-models-switch

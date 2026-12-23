@@ -1,0 +1,22 @@
+# Painting on Head: a pink 3×3 stroke dragged across the face, then single
+# black cells; the preset selection clears and the pet follows.
+target editor
+wait 200
+click ".ed-sizes button[data-m='3']"
+click "button[aria-label='Brush color #F06C99']"
+down 484 331
+move 530 331
+move 576 331
+move 622 377
+up 622 377
+click ".ed-sizes button[data-m='1']"
+click "button[aria-label='Brush color #000000']"
+click 323 423
+click 346 423
+wait 100
+shot editor-paint
+# Clear part, confirmed: Head has no spots left.
+click "#ed-clear-part"
+dialog button 0
+wait 100
+shot editor-cleared

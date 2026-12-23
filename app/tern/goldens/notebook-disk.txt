@@ -1,0 +1,24 @@
+# Notebook file through the hub: open, edit, save (⌘S writes the checkpoint);
+# another program rewrites the file: the clean block reloads it (the run
+# fixture's cells); after an edit, a second rewrite asks Reload / Keep Mine.
+ready
+notebook fixture tour
+zoom
+notebook select 1
+notebook edit
+notebook type answer = 41 + 1\n
+notebook command
+notebook save
+shot notebook-disk-saved
+notebook disk run
+shot notebook-disk-reloaded
+notebook select 0
+notebook edit
+notebook type "# mine\n"
+notebook command
+notebook disk tour
+shot notebook-disk-asks
+# The ask is a native message box (no pixels headless): Reload drops "# mine".
+dialog button 0
+wait 300
+shot notebook-disk-reload-chosen

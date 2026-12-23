@@ -1,0 +1,20 @@
+# Notebook find & replace across cells on the tour fixture: ⌘F's bar over
+# the cells searching "df" with its replace row open — every match marked in
+# the code cells' editors, the second one current (its cell selected and
+# scrolled to, `2 of N`); then a regex that doesn't compile, its error under
+# the bar; then a search that opens a rendered markdown cell to show its
+# matches.
+ready
+notebook fixture tour
+zoom
+notebook find df replace frame
+notebook find-next
+shot notebook-find
+notebook find-option regex
+notebook find (unclosed
+shot notebook-find-regex
+notebook find-option regex
+notebook find-close
+notebook select 0
+notebook find kernel
+shot notebook-find-markdown

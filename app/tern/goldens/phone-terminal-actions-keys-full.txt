@@ -1,0 +1,19 @@
+# The key row in a full-screen program (terminal-actions-04 A): with `less` on the alternate
+# screen the row keeps the prompt's caps, `esc tab ctrl alt ← ↓ ↑ →`, and ↑'s History clock fades
+# out (no History there); it fades back in when the program leaves it.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "printf '127.0.0.1\\tlocalhost\\n255.255.255.255\\tbroadcasthost\\n' > \"$TMPDIR/hosts\" && clear"
+run "(cd \"$TMPDIR\" && less hosts)"
+expect "localhost"
+touch down 1 200 600
+touch up 1 200 600
+home-indicator 0
+size 390 508 3
+# less redraws for the new size: its prompt and first line again.
+expect "(END)"
+expect "localhost"
+wait 600
+shot phone-terminal-actions-keys-full

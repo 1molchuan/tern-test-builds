@@ -1,0 +1,8 @@
+# Window Lua delivers a canvas action without a pointer, as a click: hello's handler hears it.
+ready
+plugins fixtures
+plugins run plugin.hello.canvas
+plugins expect "failing"
+carly lua "for _, c in cx.canvas:list() do cx.session:event(c.pane, {ev = 'action', id = 'retry', act = 'retry'}) end"
+plugins expect "passing"
+shot plugin-canvas-event

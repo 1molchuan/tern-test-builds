@@ -1,0 +1,15 @@
+# omp-sheets-07/08 on an iPhone: several questions: step chips over the question, check rows with
+# their notes, Skip and Next; then the review, one row per answer with the unanswered warning.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-panel-ask-multi.jsonl" until 8
+wait 500
+freeze-anims
+shot phone-omp-sheets-ask-multi
+thaw
+surface-play "goldens/fixtures/omp-panel-ask-multi.jsonl" until 9
+wait 500
+freeze-anims
+shot phone-omp-sheets-ask-review

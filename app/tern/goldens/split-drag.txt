@@ -1,0 +1,16 @@
+# Split drag and drop: a pane picked up by its grip hovers over another; the accent overlay
+# fills the half it will land in, or the center to swap. The drop reflows the tree.
+ready
+run "ls -G"
+split right
+run "git status -sb"
+split down
+run "git log --oneline -6 --color=always"
+drag-pane 1 3 down
+shot split-drag
+drag-pane 1 2 center
+shot split-drag-swap
+drop ".tn-pane.on" text "tern-pane:2" move
+shot split-drag-dropped
+move-pane left
+shot split-drag-keyboard

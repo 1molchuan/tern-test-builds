@@ -1,0 +1,13 @@
+# Widget bar: empty and hidden by default in every layout; with the classic widgets, the widget bar
+# sits under the stage and persists across layout switches. Tidy tab title names the tab after its program.
+ready
+run "git log --oneline -4"
+running "nvim ~/src/tern/notes.md"
+tidy
+widgets classic
+shot tabs-status-bar
+layout rail
+shot tabs-status-bar-rail
+widgets set
+layout float
+shot tabs-status-bar-float-off

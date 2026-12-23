@@ -1,0 +1,11 @@
+# Notebook contextual help: the Help sheet follows the edited cell's caret
+# (inside `sorted(` it shows sorted's help from the kernel) while ⇧⇥ opens
+# the inspection tooltip on the same call, ANSI headings kept.
+ready
+notebook new
+zoom
+notebook sheet help
+notebook edit
+notebook type xs = sorted([3, 1, 2]
+notebook inspect
+shot notebook-help

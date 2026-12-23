@@ -1,0 +1,14 @@
+# Plugin scroll event: the hello fixture's Feed block holds a `scroll` with `report`. "Newest" takes it to its end with
+# the `scroll` op; once it rests the block hears `scroll` (offset, view and content size) and its status line says
+# where the view rested. "Oldest" takes it to its start: resting near the top, the block loads 20 older messages above.
+ready
+plugins fixtures
+palette "New Feed"
+key Enter
+plugins expect "Scroll the feed"
+click "[data-surface='plugin.hello.feed'] .sf-badge"
+wait 1000
+shot plugin-scroll-event-end
+click "[data-surface='plugin.hello.feed'] .sf-badge:nth-child(2)"
+wait 1000
+shot plugin-scroll-event

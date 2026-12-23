@@ -1,0 +1,7 @@
+# The diff ignoring formatting: the formatting-only hunk of src/graph.rs shows as context.
+ready
+git open fixture
+zoom
+git whitespace ignore-formatting
+git diff "src/graph.rs"
+shot git-whitespace

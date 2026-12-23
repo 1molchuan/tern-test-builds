@@ -1,0 +1,28 @@
+# Plan review on an iPhone (omp-sheets-06): a large sheet with Later in the head and "Plan" over
+# the "plan mode · next step"; section chips (Context · Changes ✎1 · Tests · Risks ✎1) under
+# it, the chip of the section being read tinted; the plan as one Reader column topped by its own
+# heading, its notes as orange callouts; no Contents rail, no Copy / Edit in $EDITOR tools and no
+# keycap hints. The footer is a ⋯ circle and the white "Approve and execute" pill. Then ⋯ open:
+# Approve and compact context · Approve and keep context (~18k / 200k tokens) · Refine plan… ·
+# Save and quit · Copy plan. Then a long press on a paragraph: Add note · Copy.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-panel-plan-review.jsonl" until 4
+wait 600
+freeze-anims
+shot phone-omp-sheets-plan
+thaw
+click .pp-more
+wait 600
+freeze-anims
+shot phone-omp-sheets-plan-more
+thaw
+click .pp-dim
+touch down 1 200 470
+wait 700
+touch up 1 200 470
+wait 600
+freeze-anims
+shot phone-omp-sheets-plan-note

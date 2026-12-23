@@ -1,0 +1,13 @@
+# Profile on an iPhone, pushed from the process monitor (Back says Processes): a `sample` report of
+# Tern rendering goldens headless (goldens/fixtures/profile/tern.sample.txt) as a full-width flame
+# graph with taller rows; the page header (Profile · tern, Fit 100%, ⋯), the thread chip and the
+# search under it, and the hint at the foot while no frame is picked.
+size 390 844 3
+phone
+home-indicator 34
+ready
+procs open
+wait 1500
+profile fixture tern
+wait 600
+shot phone-blocks-profile-flame

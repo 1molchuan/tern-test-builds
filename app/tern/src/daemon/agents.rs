@@ -1,0 +1,503 @@
+//! `tern agents`: a window's agents as its plugins see them
+//! ([`super::cli`] reads the command line and prints).
+//!
+//! What an agent's conversation shows lives in the window, not in the
+//! daemon: whether it waits for input, its model, its last message, its
+//! transcript. So every verb asks the window, with the `agents` world
+//! commands (`crate::view::sessworld`) over the control relay
+//! ([`Script::control`]), and reads the fields of the reply line. The rows
+//! are `cx.agents:list()`'s, with the window's key added as `window`.
+
+pub(crate) mod mcp;
+
+use std::{
+	fmt::{self, Write as _},
+	io,
+	time::{Duration, Instant},
+};
+
+use serde_json::Value;
+use stencil_i18n::{Arg, tr};
+use stencil_window::grammar::quoted;
+
+use super::script::{Script, spell_window};
+use crate::plugins::cx::agents::WaitFacts;
+
+/// One operation per relay line. The pane is resolved by the receiving window.
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Operation {
+	Hosts,
+	Start {
+		agent:  String,
+		host:   Option<String>,
+		cwd:    Option<String>,
+		title:  Option<String>,
+		prompt: String,
+		watch:  bool,
+	},
+	Tasks {
+		parent: Option<String>,
+	},
+	Read(String),
+	Send {
+		spec:      String,
+		prompt:    String,
+		interrupt: bool,
+		watch:     bool,
+	},
+	Answer {
+		spec:  String,
+		reply: Answer,
+	},
+	Watch {
+		spec: String,
+		on:   bool,
+	},
+	Cancel(String),
+}
+
+impl Operation {
+	/// Fails when it leaves blank what it needs or was given.
+	pub(crate) fn check(&self) -> Result<(), String> {
+		let filled = |value: &str, what: &str| {
+			if value.trim().is_empty() {
+				Err(format!("expected {what}"))
+			} else {
+				Ok(())
+			}
+		};
+		let reference = |spec: &str| filled(spec, "a task or chat reference");
+		let prompted = |prompt: &str| filled(prompt, "a non-empty prompt");
+		match self {
+			Self::Hosts => Ok(()),
+			Self::Start { agent, host, cwd, title, prompt, watch: _ } => {
+				filled(agent, "an agent ID")?;
+				for (value, what) in [(host, "a host"), (cwd, "a directory"), (title, "a title")] {
+					value.as_ref().map_or(Ok(()), |value| filled(value, what))?;
+				}
+				prompted(prompt)
+			},
+			Self::Tasks { parent } => parent.as_deref().map_or(Ok(()), reference),
+			Self::Send { spec, prompt, .. } => reference(spec).and_then(|()| prompted(prompt)),
+			Self::Answer { spec, reply: Answer::Option(reply) | Answer::Text(reply) } => {
+				reference(spec).and_then(|()| filled(reply, "an answer"))
+			},
+			Self::Read(spec) | Self::Watch { spec, .. } | Self::Cancel(spec) => reference(spec),
+		}
+	}
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Answer {
+	Option(String),
+	Text(String),
+}
+
+impl Answer {
+	/// The one of the two that is given; none when both or neither are.
+	pub(crate) fn one_of(option: Option<String>, text: Option<String>) -> Option<Self> {
+		match (option, text) {
+			(Some(id), None) => Some(Self::Option(id)),
+			(None, Some(text)) => Some(Self::Text(text)),
+			_ => None,
+		}
+	}
+}
+
+pub(crate) const GUIDE: &str = r#"Run "$TERN_EXE" agents from your own agent pane.
+In PowerShell use & "$env:TERN_EXE" agents, in cmd use "%TERN_EXE%" agents.
+Append --json for structured output.
+  hosts
+  start --agent ID [--host H] [--cwd DIR] [--title T] [--watch] PROMPT
+  tasks [--parent REF]
+  read REF
+  send REF [--interrupt] [--watch] TEXT
+  answer REF (--option ID | --text T)
+  watch REF | unwatch REF | cancel REF
+  mcp (serves these commands as MCP tools over stdio)
+Use - for PROMPT or TEXT to read stdin. Use a task ID or chat reference as REF.
+Send queues by default. After dispatching with --watch, end your turn and do not poll.
+You will be woken when the task finishes. Read the result with "$TERN_EXE" agents read REF.
+Use hosts to check availability and persistence."#;
+
+fn operation_line(pane: Option<u64>, op: &Operation) -> io::Result<String> {
+	let request = serde_json::to_string(&(pane, op))?;
+	Ok(format!("agents operate {}", fmt::from_fn(|f| quoted(f, &request))))
+}
+
+pub(crate) fn operate(script: &Script, op: &Operation) -> io::Result<Value> {
+	let pane = super::script::socket().and_then(|socket| super::script::pane_here(&socket));
+	// Older daemons can relay commands without advertising their targets.
+	let away = script
+		.window_keys()
+		.is_ok_and(|keys| !keys.iter().any(|key| key == script.key()));
+	let mut reply = if away {
+		// No window of this machine: one on another may show the pane, and
+		// takes operations, never commands.
+		if !script.relays_delegates() {
+			return Err(io::Error::new(
+				io::ErrorKind::NotConnected,
+				tr!("daemon.cli.agents_remote_window_unavailable").into_owned(),
+			));
+		}
+		let Some(pane) = pane else {
+			return Err(io::Error::other(tr!("stage.tasks.no_chat").into_owned()));
+		};
+		answered(&script.delegate(pane, &serde_json::to_string(op)?, READ_TIMEOUT)?)?
+	} else {
+		ask(script, &operation_line(pane, op)?, READ_TIMEOUT)?
+	};
+	reply
+		.get_mut("result")
+		.map(Value::take)
+		.ok_or_else(invalid_reply)
+}
+
+fn task_line(out: &mut String, task: &Value) {
+	let field = |name: &str| task[name].as_str().unwrap_or_default();
+	let _ = write!(
+		out,
+		"{}\t{}\t{}\t{}\t{}\tchat={} parent={}",
+		field("id"),
+		field("state"),
+		field("node"),
+		field("agent"),
+		field("title"),
+		field("chat"),
+		field("parent")
+	);
+	if let Some(reason) = task["reason"].as_str() {
+		let _ = write!(out, " {reason}");
+	}
+	if task["watched"] == true {
+		out.push_str(" watched");
+	}
+	if task["persists"] == false {
+		out.push_str(" (window only)");
+	}
+	out.push('\n');
+}
+
+pub(crate) fn operation_text(op: &Operation, result: &Value) -> String {
+	let mut out = String::new();
+	match op {
+		Operation::Hosts => {
+			for host in result.as_array().into_iter().flatten() {
+				let name = host["name"].as_str().unwrap_or_default();
+				let address = host["address"].as_str().unwrap_or_default();
+				let status = if host["connected"] == true {
+					"connected"
+				} else {
+					"offline"
+				};
+				let persistence = if host["persists"] == true {
+					"persistent"
+				} else {
+					"window only"
+				};
+				let _ = write!(out, "{name}\t{address}\t{status}\t{persistence}");
+				for agent in host["agents"].as_array().into_iter().flatten() {
+					let _ = write!(out, "\t{}", agent["id"].as_str().unwrap_or_default());
+				}
+				out.push('\n');
+			}
+		},
+		Operation::Tasks { .. } => {
+			for task in result.as_array().into_iter().flatten() {
+				task_line(&mut out, task);
+			}
+		},
+		Operation::Read(_) => {
+			if result["task"].is_object() {
+				task_line(&mut out, &result["task"]);
+			}
+			if result["task"]["reason"] == "not_allowed" {
+				let _ = writeln!(out, "{}", tr!("stage.tasks.reason_not_allowed"));
+			}
+			if let Some(reply) = result["reply"].as_str() {
+				let _ = writeln!(out, "{reply}");
+			}
+			if result["truncated"] == true {
+				out.push_str("[truncated]\n");
+			}
+			let question = &result["question"];
+			for field in ["text", "detail"] {
+				if let Some(text) = question[field].as_str() {
+					let _ = writeln!(out, "{text}");
+				}
+			}
+			for choice in question["options"].as_array().into_iter().flatten() {
+				let _ = writeln!(
+					out,
+					"{}\t{}",
+					choice["id"].as_str().unwrap_or_default(),
+					choice["label"].as_str().unwrap_or_default()
+				);
+			}
+		},
+		_ => task_line(&mut out, result),
+	}
+	out
+}
+
+/// How long [`wait`] waits unless told, as `cx.agents:wait` does.
+pub const WAIT: Duration = Duration::from_secs(30);
+
+/// How long a list or transcript gives its window to answer.
+const READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How often [`wait`] asks the window again.
+const WAIT_POLL: Duration = Duration::from_millis(250);
+
+/// Runs the world command `line` and returns its successful reply.
+fn ask(script: &Script, line: &str, timeout: Duration) -> io::Result<Value> {
+	answered(&script.control(line, timeout)?)
+}
+
+/// What a window said in `reply`, or why it did not.
+fn answered(reply: &str) -> io::Result<Value> {
+	let value: Value = serde_json::from_str(reply)
+		.map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+	if value["ok"] != Value::Bool(true) {
+		return Err(io::Error::other(value["error"].as_str().unwrap_or(reply).to_owned()));
+	}
+	Ok(value)
+}
+
+/// The window did not return the payload the command promised.
+fn invalid_reply() -> io::Error {
+	io::Error::new(io::ErrorKind::InvalidData, tr!("daemon.cli.agents_invalid_reply").into_owned())
+}
+
+/// Takes the array of objects in the window's `field`.
+fn object_rows(mut reply: Value, field: &str) -> io::Result<Vec<Value>> {
+	match reply.get_mut(field).map(Value::take) {
+		Some(Value::Array(rows)) if rows.iter().all(Value::is_object) => Ok(rows),
+		_ => Err(invalid_reply()),
+	}
+}
+
+/// A validated object `row` with the key of `script`'s window as its `window`.
+fn keyed(script: &Script, mut row: Value) -> Value {
+	row["window"] = script.key().into();
+	row
+}
+
+/// The agents of `script`'s window, a row each.
+///
+/// # Errors
+/// When no window on this machine shows these sessions, or it cannot answer.
+pub fn list(script: &Script) -> io::Result<Vec<Value>> {
+	let rows = object_rows(ask(script, "agents list", READ_TIMEOUT)?, "agents")?;
+	Ok(rows.into_iter().map(|row| keyed(script, row)).collect())
+}
+
+/// The agents of every window on `script`'s machine, window by window.
+///
+/// # Errors
+/// When the daemon does not report relay targets or a window cannot answer.
+/// A window's error names its key.
+pub fn everywhere(script: &Script) -> io::Result<Vec<Value>> {
+	let mut rows = Vec::new();
+	for key in script.window_keys()? {
+		let found = script
+			.in_window(&key)
+			.and_then(|window| list(&window))
+			.map_err(|error| {
+				io::Error::new(
+					error.kind(),
+					tr!(
+						"daemon.cli.agents_window_failed",
+						window = Arg::display(&spell_window(&key)),
+						error = Arg::display(&error),
+					),
+				)
+			})?;
+		rows.extend(found);
+	}
+	Ok(rows)
+}
+
+/// The last `last` messages of `agent`'s conversation in `script`'s window
+/// (50 unless given, at most 1000).
+///
+/// # Errors
+/// When `agent` names no agent there, or the window cannot answer.
+pub fn transcript(script: &Script, agent: &str, last: Option<u16>) -> io::Result<Vec<Value>> {
+	let mut line = format!("agents transcript {}", fmt::from_fn(|f| quoted(f, agent)));
+	if let Some(last) = last {
+		let _ = write!(line, " {last}");
+	}
+	object_rows(ask(script, &line, READ_TIMEOUT)?, "messages")
+}
+
+/// The agent's id, row and queued-turn facts from a successful `agents get`.
+fn wait_reply(mut reply: Value) -> io::Result<(i64, Value, WaitFacts<String>)> {
+	let row = reply
+		.get_mut("agent")
+		.map(Value::take)
+		.ok_or_else(invalid_reply)?;
+	let pane = row["pane"].as_i64().ok_or_else(invalid_reply)?;
+	if !matches!(row["state"].as_str(), Some("working" | "waiting_input" | "idle" | "exited")) {
+		return Err(invalid_reply());
+	}
+	let facts = reply
+		.get_mut("wait")
+		.map(Value::take)
+		.ok_or_else(invalid_reply)?;
+	let facts = serde_json::from_value(facts).map_err(|_| invalid_reply())?;
+	Ok((pane, row, facts))
+}
+
+/// Waits until `agent` is idle, at most `timeout`; its row then.
+///
+/// The agent is found once: a title that changes while it works still
+/// names the block it named first.
+/// If its prompt was queued, an idle snapshot of the previous reply does
+/// not end the wait.
+///
+/// # Errors
+/// When `agent` names no agent, it exits or could not take its prompt, the
+/// window cannot answer, or the time runs out ([`io::ErrorKind::TimedOut`]).
+pub fn wait(script: &Script, agent: &str, timeout: Duration) -> io::Result<Value> {
+	let start = Instant::now();
+	let timed_out = || {
+		io::Error::new(
+			io::ErrorKind::TimedOut,
+			tr!("daemon.cli.agents_wait_timed_out", agent = Arg::display(&agent)),
+		)
+	};
+	let remaining = || timeout.saturating_sub(start.elapsed());
+	let get = |line: &str| {
+		let budget = remaining();
+		if budget.is_zero() {
+			return Err(timed_out());
+		}
+		let reply = ask(script, line, budget);
+		if remaining().is_zero()
+			|| matches!(&reply, Err(error) if error.kind() == io::ErrorKind::TimedOut)
+		{
+			return Err(timed_out());
+		}
+		wait_reply(reply?)
+	};
+	let line = format!("agents get {}", fmt::from_fn(|f| quoted(f, agent)));
+	let (pane, mut row, mut facts) = get(&line)?;
+	let baseline = facts.baseline();
+	let line = format!("agents get \"{pane}\"");
+	loop {
+		if remaining().is_zero() {
+			return Err(timed_out());
+		}
+		if let Some(error) = row["delivery_error"].as_str() {
+			return Err(io::Error::other(error.to_owned()));
+		}
+		match row["state"].as_str() {
+			Some("idle") if facts.accepts_idle(&baseline, row["last_message"].is_string()) => {
+				return Ok(keyed(script, row));
+			},
+			Some("exited") => {
+				return Err(io::Error::other(tr!(
+					"cli.plugins_cx_agents.agent_exited_before_becoming_idle"
+				)));
+			},
+			_ => {},
+		}
+		std::thread::sleep(WAIT_POLL.min(remaining()));
+		let (found, next, next_facts) = get(&line)?;
+		if found != pane {
+			return Err(io::Error::other(tr!("cli.plugins_cx_agents.agent_is_gone").into_owned()));
+		}
+		row = next;
+		facts = next_facts;
+	}
+}
+
+/// The rows as lines: block id, state, model (`-` for none) and title,
+/// separated by tabs; with `windows`, each after its window's key.
+pub fn text(rows: &[Value], windows: bool) -> String {
+	let mut out = String::new();
+	for row in rows {
+		if windows {
+			let key = row["window"].as_str().unwrap_or_default();
+			let _ = write!(out, "{}\t", spell_window(key));
+		}
+		let _ = writeln!(
+			out,
+			"{}\t{}\t{}\t{}",
+			row["pane"],
+			row["state"].as_str().unwrap_or_default(),
+			row["model"].as_str().unwrap_or("-"),
+			row["title"].as_str().unwrap_or_default(),
+		);
+	}
+	out
+}
+
+/// The messages as text: each as `role: text`, a blank line between them.
+pub fn transcript_text(messages: &[Value]) -> String {
+	let mut out = String::new();
+	for message in messages {
+		if !out.is_empty() {
+			out.push('\n');
+		}
+		let _ = writeln!(
+			out,
+			"{}: {}",
+			message["role"].as_str().unwrap_or_default(),
+			message["text"].as_str().unwrap_or_default(),
+		);
+	}
+	out
+}
+
+#[cfg(test)]
+mod tests {
+	use serde_json::json;
+
+	use super::*;
+
+	#[test]
+	fn agent_request_round_trips_through_window_grammar() {
+		use crate::view::sessworld::Sess;
+		let op = Operation::Send {
+			spec:      "abc".into(),
+			prompt:    "  #中文\n\"a\" \\path\r\n".repeat(1024),
+			interrupt: true,
+			watch:     false,
+		};
+		let line = operation_line(Some(12), &op).unwrap();
+		let Sess::Operate(request) = line.parse().unwrap() else {
+			panic!("wrong window command")
+		};
+		let received: (Option<u64>, Operation) = serde_json::from_str(&request).unwrap();
+		assert_eq!(received, (Some(12), op));
+	}
+
+	#[test]
+	fn malformed_success_payloads_are_invalid_data_not_empty_or_agent_rows() {
+		for field in ["agents", "messages"] {
+			for reply in [
+				json!({ "ok": true }),
+				json!({ "ok": true, (field): {} }),
+				json!({ "ok": true, (field): [null] }),
+			] {
+				let error = object_rows(reply, field).expect_err("a missing or malformed array");
+				assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+			}
+		}
+		for reply in [
+			json!({ "ok": true }),
+			json!({ "ok": true, "agent": [] }),
+			json!({ "ok": true, "agent": "idle" }),
+			json!({ "ok": true, "agent": {"pane": 7, "state": "idle"} }),
+		] {
+			let error = wait_reply(reply)
+				.err()
+				.expect("a missing or malformed agent payload");
+			assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+		}
+	}
+}

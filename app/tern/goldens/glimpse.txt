@@ -1,0 +1,22 @@
+# A click on a file in the Files pane glimpses it: the file over the tab, centered, the blocks
+# under it dimmed, its header the handle (picture in picture, Keep beside, Keep in a new tab,
+# close); the tree keeps focus and the split stays as it was. ↓ shows the next file in the same
+# card, and a click outside it closes it.
+ready
+files fixture git
+ready
+split right
+ready
+files expand src src/view
+files wait
+click ".ft-row[data-name='lib.rs']"
+file wait
+wait 300
+shot glimpse
+key ArrowDown
+file wait
+wait 300
+shot glimpse-follow
+click 300 700
+wait 300
+shot glimpse-dismissed

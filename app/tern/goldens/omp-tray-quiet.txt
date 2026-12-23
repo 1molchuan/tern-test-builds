@@ -1,0 +1,29 @@
+# A quiet tray (every agent finished, `quiet: true`, the main agent idle): at rest it is a faint dot per card at the start of an otherwise empty status row (PathProbe's red first, eight dots then nothing more), the composer as with no tray; ←← (omp's focus bump) brings the cards in with the keyboard on the first: one card per finished agent, nothing grouped (PathProbe failed and was delivered: red, and no reason to show the tray), the scrubber mapping all eight; on these 175px cards each clock shows one unit and each count drops its gear (`2h/236`), so every name shows whole. Resting on LedgerScan, whose closer look would add nothing (`look: false`), shows no chevron, while the selected AppleMetal shows its chevron-up. Esc folds them away again. Then in a pane too short for cards ←← brings in one line. Then a job fails: no longer quiet, the cards come in on their own, the delivered agents folded back into the done card, the failed job among them.
+size 1280 800
+ready
+surface-play "goldens/fixtures/omp-tray-quiet.jsonl" until 1
+wait 700
+shot omp-tray-quiet
+surface-play "goldens/fixtures/omp-tray-quiet.jsonl" from 1 until 2
+wait 500
+shot omp-tray-quiet-opened
+hover .sf-tray-card:nth-child(3)
+wait 300
+shot omp-tray-quiet-plain
+move 640 120
+wait 300
+key Escape
+wait 500
+shot omp-tray-quiet-folded
+size 1280 400
+wait 500
+surface-play "goldens/fixtures/omp-tray-quiet.jsonl" from 2 until 3
+wait 500
+shot omp-tray-quiet-short
+key Escape
+wait 300
+size 1280 800
+wait 300
+surface-play "goldens/fixtures/omp-tray-quiet.jsonl" from 3 until 4
+wait 700
+shot omp-tray-quiet-failed

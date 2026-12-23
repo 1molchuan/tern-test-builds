@@ -1,0 +1,19 @@
+# Carly's voice: the pill folds into a glass sphere whose colors and horizon
+# move with the sound; the card under it shows what she heard, the work she
+# handed her agent folded under one line naming the step under way, and her
+# spoken answer.
+ready
+carly open
+carly voice listening 0.55
+carly heard "switch to my git tab and tell me what changed"
+wait 900
+shot carly-voice-listening
+carly voice working 0.2
+carly step ok "Switch tab"
+carly step run "Read the git block"
+wait 400
+shot carly-voice-working
+carly voice speaking 0.8
+carly said "On it — you're on the git tab now, reading the changes."
+wait 400
+shot carly-voice

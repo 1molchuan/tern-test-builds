@@ -1,0 +1,6 @@
+# Fleet receipts from omp's real emitters: what a finished agent (UxSettings, done) and a failed one (UxCharts, with Retry) leave in the transcript instead of a toast, then one delivery of two background commands, each a receipt too (bg_2 done, bg_4 failed with exit 101 and Re-run, its capture warning under the list).
+size 1280 800
+ready
+surface-play "goldens/fixtures/fleet-receipt.jsonl"
+wait 500
+shot fleet-thread-receipt

@@ -1,0 +1,5 @@
+# Native prompt on Catppuccin's light look: the bar takes the theme's inks (the light shot shows it).
+theme light "catppuccin"
+ready
+feed "goldens/fixtures/prompt-native.txt"
+shot prompt-native-light

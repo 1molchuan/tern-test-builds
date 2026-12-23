@@ -1,0 +1,4 @@
+# The /model hub on a provider whose model discovery is still in flight: skeleton rows, head count pending.
+ready
+surface-play "goldens/fixtures/omp-picker-models-loading.jsonl" until s:1#23
+shot omp-picker-models-loading

@@ -1,0 +1,6 @@
+# IME composition in a code block: the marked text underlined at the caret.
+ready
+file scratch sample.rs split
+file select 0 0
+preedit "にほ"
+shot file-edit-ime

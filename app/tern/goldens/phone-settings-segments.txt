@@ -1,0 +1,13 @@
+# Settings › Terminal › Prompt segments on the phone: one column. The preview and the
+# `Left side (n) | Right side (n)` choice stay pinned on top; the Left list shows one row per segment
+# (name, id, what it shows, ≡ handle) under "Drag ≡ or tap a row to move" and + Add segment.
+size 390 844 3
+phone
+home-indicator 34
+ready
+prefs terminal
+click ".tn-ps-o[data-style=classic]"
+palette "Prompt segments"
+key Enter
+wait 500
+shot phone-settings-segments

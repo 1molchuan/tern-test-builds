@@ -1,0 +1,15 @@
+# A notebook on an iPhone editing a code cell with the keyboard up (the viewport shrunk to what
+# the keyboard leaves): the code key row rides it with the keys a phone keyboard hides
+# (Tab ( ) [ ] : = ' ") and Run at its end.
+size 390 844 3
+phone
+home-indicator 34
+ready
+notebook fixture tour
+home-indicator 0
+size 390 420 3
+notebook select 1
+notebook edit
+notebook type "import os\n"
+wait 600
+shot phone-blocks-notebook-keys

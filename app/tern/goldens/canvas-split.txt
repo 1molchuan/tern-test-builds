@@ -1,0 +1,24 @@
+# Canvas block beside the shell (the common case) at 1280×800: ink, a
+# rectangle with an arrow bound to an ellipse, a highlighter stroke and a
+# text box, the rectangle and its arrow selected. The half-width pane takes the narrow
+# chrome: the view pill top left, a shorter tool bar with a Style button,
+# then the style popover it opens over the tool bar.
+size 1280 800
+ready
+canvas new
+canvas tool draw
+canvas draw 40,300 70,270 110,292 150,262 190,286 230,268
+canvas rect 50 70 160 100
+canvas tool ellipse
+canvas draw 320,80 450,170
+canvas tool arrow
+canvas draw 212,120 318,125
+canvas tool highlight
+canvas draw 270,300 320,296 370,300 420,296
+canvas text 270 230 "Ship the canvas"
+canvas tool select
+canvas draw 30,50 230,190
+shot canvas-split
+click ".tn-pane.on .cv-styler"
+wait 300
+shot canvas-split-style

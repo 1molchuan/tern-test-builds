@@ -1,0 +1,12 @@
+# Icon themes: every Files row (and its .ft-ic) names its entry in data-name / data-ext / data-kind /
+# data-open, and the hello fixture's sheet paints `.hello` files with its own icons/hello.svg (a url()
+# resolved in the plugin's directory) in place of the stock icon.
+ready
+plugins fixtures
+files fixture small
+ready
+files touch greeting.hello
+files touch foo.test.ts
+files expand docs
+files wait
+shot files-icon-theme

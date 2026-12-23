@@ -1,0 +1,19 @@
+# Command lenses: `git log` in a scratch checkout (five commits, a tag and a second branch). `--oneline` is a native commit table spanning the pane from the prompt's left edge: yellow sha, subject and ref chips in git's colors. The default format is a card per commit with author · date and the message (lens-git-log pages through a longer one). Hovered, the toolbar (lens · Native/Raw · Copy) fades in top-right; a narrower window re-fits the cards.
+ready
+run "mkdir -p \"$TMPDIR/tern-lens-git\" && cd \"$TMPDIR/tern-lens-git\" && git init -q -b main && export GIT_AUTHOR_DATE=2026-09-25T10:00:00+0000 GIT_COMMITTER_DATE=2026-09-25T10:00:00+0000 && for s in 'init workspace' 'add ring buffer for scrollback' 'fix wrap at the last column' 'teach lenses to read git log' 'tidy the prompt bar'; do echo \"$s\" >> log.txt && git add log.txt && git -c user.name=tern -c user.email=tern@example.com commit -qm \"$s\"; done && git tag v0.1 HEAD~2 && git branch feature HEAD~1 && clear"
+ready
+run "git log --oneline --decorate -12"
+wait 400
+shot lens-git-log
+hover .sf-block
+wait 300
+shot lens-git-log-hover
+run "clear"
+wait 200
+move 1 1
+run "git log --decorate -12"
+wait 400
+shot lens-git-log-full
+size 900 700
+wait 400
+shot lens-git-log-narrow

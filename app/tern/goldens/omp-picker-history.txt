@@ -1,0 +1,4 @@
+# ⌃R prompt history as a `picker md` rows sheet: query "deploy", two past prompts with the hits marked, ages and the project folder.
+ready
+surface-play "goldens/fixtures/omp-picker-history.jsonl" until s:1#106
+shot omp-picker-history

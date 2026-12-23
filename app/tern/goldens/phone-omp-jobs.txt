@@ -1,0 +1,14 @@
+# Background jobs in an omp chat on an iPhone, three running and five finished (four done, the Vulkan smoke test failed) beside two running agents, a queued one, a failed one and one done: the transcript keeps the screen, the omp tray nowhere (holding the composer lists the agents), no job listed. Then omp told the tray is gone (a Tern too old to draw it attached to the session): it drops the tray and docks its running-work pill instead, its agents segment giving way to the composer's hold and three jobs running, the finished jobs nowhere, the transcript as readable.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/phone-omp-jobs.jsonl" until 1
+wait 600
+freeze-anims
+shot phone-omp-jobs
+thaw
+surface-play "goldens/fixtures/phone-omp-jobs.jsonl" from 1 until 2
+wait 600
+freeze-anims
+shot phone-omp-jobs-pill

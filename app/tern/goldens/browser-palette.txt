@@ -1,0 +1,6 @@
+# Palette with an address: typing something that reads as a web address
+# into ⌘K lists "Open … in a browser block", "Open … in a split" and
+# "Open … in the default browser" first.
+ready
+palette "example.com"
+shot browser-palette

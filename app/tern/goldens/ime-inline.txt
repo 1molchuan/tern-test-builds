@@ -1,0 +1,30 @@
+# IME composition drawn inline at the cursor: the marked text underlined in the cells (wide characters two
+# columns each), the cursor after it, the cells past it showing; no box. Then after a committed Hangul line,
+# and the commit and a cancel restoring the plain line.
+ready
+type "echo hello world and some more text"
+expect "more text"
+key Left
+key Left
+key Left
+key Left
+expect-cursor "text"
+preedit "고"
+wait 100
+shot ime-inline
+preedit "가나다"
+wait 100
+shot ime-inline-wide
+preedit ""
+wait 100
+shot ime-inline-cancel
+run ""
+type "echo 안녕하세요 반갑습니다 정말"
+expect "정말"
+preedit "고"
+wait 100
+shot ime-inline-hangul
+commit "고"
+expect "정말고"
+wait 100
+shot ime-inline-commit

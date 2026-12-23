@@ -1,0 +1,5 @@
+# Two steering messages queued while a turn runs: stacked pills between the working row and the bar, Edit on the first.
+ready
+surface-play "goldens/fixtures/omp-composer-queued.jsonl" until 1
+wait 700
+shot omp-composer-queued

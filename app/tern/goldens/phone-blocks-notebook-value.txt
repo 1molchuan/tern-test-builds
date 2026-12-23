@@ -1,0 +1,19 @@
+# A notebook on an iPhone with a variable's value pushed inside the Variables sheet: the DataFrame
+# df as a full-width table, Back in the sheet's header returning to the variables. The frame is
+# the fixture's standard-library stand-in for pandas' (shown as pandas shows one), so the shot
+# needs no Python package; `notebook wait` holds for the kernel's listing and the value.
+size 390 844 3
+phone
+home-indicator 34
+ready
+notebook fixture frame
+notebook select 1
+notebook run 4
+notebook wait
+click .nb-pc-v
+wait 1500
+notebook wait
+click .ps-row[data-key='df']
+notebook wait
+wait 2000
+shot phone-blocks-notebook-value

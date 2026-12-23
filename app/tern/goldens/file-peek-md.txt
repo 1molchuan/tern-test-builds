@@ -1,0 +1,5 @@
+# Force click on a Markdown path: the peek shows the note rendered, at its line.
+ready
+file open links.txt split
+file peek 3:55
+shot file-peek-md

@@ -1,0 +1,41 @@
+# Pane states on their icons (deck.rs Mark): each block's icon in a tab shows its own pane's
+# state, the focused pane's icon beside the title it names. Text tabs draw every icon as a
+# monochrome symbol (a color emoji too) and a state recolors it: an agent working (OSC 7501)
+# breathes a neutral gray, one waiting on you is --accent; out of sight, a finish is --ok, a
+# failure --bad, the bell --accent. Full-color Deck tiles wear the state as a pip instead. A tab's
+# color label ends its row. Tiles (text tabs), rail (Deck icons) and the vertical list.
+ready
+layout tiles
+split right
+feed "goldens/fixtures/prompt-native.txt"
+alert bell
+focus left
+feed "goldens/fixtures/status-working.txt"
+tab new
+ready
+split right
+feed "goldens/fixtures/park-rust.txt"
+alert failed "Rate limited"
+focus left
+feed "goldens/fixtures/status-done.txt"
+alert finished "Implemented OSC 7501 support"
+tab new
+ready
+context tab
+wait 300
+click ".tn-tc-sw[data-tc=teal]"
+wait 200
+running "cargo test --workspace"
+alert done 1 "cargo test --workspace" 84
+tab new
+ready
+feed "goldens/fixtures/status-blocked.txt"
+wait 400
+shot tab-status
+layout rail
+wait 400
+shot tab-status-rail
+layout tiles
+tabs vertical
+wait 400
+shot tab-status-vertical

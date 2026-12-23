@@ -1,0 +1,10 @@
+# A click on a changed file in the Files pane glimpses it scrolled to its first change against git
+# (row 15, line 58, below the first screen), the caret on the change's first line.
+ready
+files fixture git
+ready
+files expand src src/view
+files wait
+click ".ft-row[data-name='rows.rs']"
+wait 800
+shot glimpse-first-change

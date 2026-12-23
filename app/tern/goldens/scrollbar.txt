@@ -1,0 +1,9 @@
+# A pane with a long scrollback scrolled back: the overlay scrollbar shows its thumb, sized to the viewport's share.
+# The output folds once its command ends; unfolding it brings the long scrollback back.
+ready
+run "seq 1 600"
+ready
+palette "Fold or unfold long output"
+key Enter
+scroll 180
+shot scrollbar

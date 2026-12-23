@@ -1,0 +1,18 @@
+# The pointer resting on a changed file in the Files pane flies it out in a hover card: right of the
+# pane, its top at the row's, a notch pointing at the row, the path, +1 −1 and a Peek chip in its
+# header, the text read-only and centered on its first change (row 15, line 58). A click on the row
+# glimpses the file, the glimpse growing out of the card and opening on the same change.
+ready
+files fixture git
+ready
+files expand src src/view
+files wait
+hover ".ft-row[data-name='rows.rs']"
+wait 1000
+file wait peek
+wait 300
+shot glimpse-hover
+click ".ft-row[data-name='rows.rs']"
+file wait
+wait 600
+shot glimpse-hover-promoted

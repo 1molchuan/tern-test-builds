@@ -1,0 +1,4 @@
+# Command lenses after `clear` over a scrollback: the cleared screen's top row stays the view's top, so the transient command line, its `git status -sb` block and the next prompt run down from it instead of the block and the bar scrolling it out of view.
+ready
+feed "goldens/fixtures/lens-after-clear.txt"
+shot lens-after-clear

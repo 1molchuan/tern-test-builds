@@ -1,0 +1,10 @@
+# Usage sheet in a narrow pane: the figures fold into a 2×2 well, each provider's name and facts sit on one line over its windows, and every window is its label, '% left' and reset time over a full-width meter; scrolled, the calendar keeps its 53 weeks on smaller cells.
+size 600 800
+ready
+surface-play "goldens/fixtures/omp-panel-usage.jsonl" until 2
+wait 900
+freeze-anims
+shot omp-panel-usage-narrow
+move 300 600
+wheel 0 1200
+shot omp-panel-usage-narrow-activity

@@ -1,0 +1,7 @@
+# Find in scrollback: every match marked, the newest one current (emphasised, "N of M" in the bar), ↵ steps to older ones.
+ready
+run "git log --oneline -60"
+find "fix"
+key enter
+key enter
+shot find

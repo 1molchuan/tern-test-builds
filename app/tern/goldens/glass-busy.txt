@@ -1,0 +1,11 @@
+# Floating glass over a busy backdrop (apple-craft §11.4): dense colored terminal output fills the pane, then the
+# pane menu and the ⌘K palette float over it. Both stay legible: the material's blur scatters the text, and the
+# sensed busy backdrop deepens their shadow step (-stencil-backdrop-sense, --pop-shadow-busy / --modal-shadow-busy).
+size 720 400
+ready
+feed "goldens/fixtures/branch-drawing.txt"
+context pane
+shot glass-busy-menu
+key Escape
+palette
+shot glass-busy-palette

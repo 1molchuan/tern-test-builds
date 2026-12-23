@@ -1,0 +1,21 @@
+# Studio, vertical tabs: session groups down the left under the traffic lights, each row a Deck
+# icon and title, the active one highlighted; a Preferences gear and the filter at the foot.
+ready
+layout studio
+session rename "design"
+run "ls -G"
+tab new
+run "git log --oneline -6 --color=always"
+tab new
+running "nvim src/main.rs"
+session new "Website"
+ready
+running "npm run dev"
+tab new
+running "claude"
+session new
+ready
+session switch "design"
+tab 2
+tabs vertical
+shot layout-studio-vertical

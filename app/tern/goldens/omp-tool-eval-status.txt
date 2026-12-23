@@ -1,0 +1,12 @@
+# Eval status lines, one per helper call across three expanded cells: each op's icon, verb and target (paths, commands
+# and calls in code ink, commit hunks and env keys as chips), failures in red, facts flush right, a phase() heading,
+# the names env()/glob()/%pip listed and the text read()/sh() returned under their lines, an MCP progress bar, and the
+# agent() jobs the last cell waits on as agent rows; each cell's line carries its own state (the last one live) and a
+# bead per helper call.
+size 1000 1700
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-eval-status.jsonl" until 4
+shot omp-tool-eval-status

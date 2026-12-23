@@ -1,0 +1,9 @@
+# Branch drawing (U+F5D0–U+F60D), kitty's git graph glyphs: a lazygit
+# graph in its detailed form (lazygit picks it for a terminal reporting
+# itself as kitty, as Tern does), every glyph, then branch lines beside the
+# box-drawing ─ │ ╭ ╮ ╰ ╯ they continue. No font has them, so they are
+# painted on the cell grid: lines on box drawing's pixels, commits as rings
+# and merges as dots.
+ready
+feed "goldens/fixtures/branch-drawing.txt"
+shot branch-drawing

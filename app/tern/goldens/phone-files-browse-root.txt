@@ -1,0 +1,16 @@
+# Files on the phone (files-browse-01 A, -02 A, -03): the drawer's Files row pushes a full page at
+# the active tab's folder. Its own nav bar: Back labelled with the tab, the folder's name opening
+# the view menu, ⋯ for the folder; the host chip and path; the git strip (the branch pill, All |
+# Changed with its count); 56px rows, each a name over one fact (`+2 −1`, `3 items`,
+# `ignored`, `new, untracked`) and a status letter chip (M A ? !), a folder's changes rolled up;
+# the search pill and + float over the foot.
+size 390 844 3
+phone
+home-indicator 34
+ready
+files fixture git
+ready
+files page
+files wait
+wait 2500
+shot phone-files-browse-root

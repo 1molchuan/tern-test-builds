@@ -1,0 +1,4 @@
+# The alt+p quick model picker: an md sheet rising from the composer, the provider rail, Recent then All, the Task / Main toggle in the head and the thinking slider at the foot.
+ready
+surface-play "goldens/fixtures/omp-picker-switch.jsonl" until s:1#4
+shot omp-picker-switch

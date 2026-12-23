@@ -1,0 +1,6 @@
+# Git form dialog: Rename branch.
+ready
+git open fixture
+zoom
+git dialog rename
+shot git-dialog-rename

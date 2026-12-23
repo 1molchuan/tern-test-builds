@@ -1,0 +1,15 @@
+# Float + compact: typing hides the tab pill and the terminal takes the bar's
+# strip back, its first row at the window's top with no empty band; moving
+# the pointer brings the pill back and the terminal starts under it again.
+ready
+layout float
+style compact
+ready
+run "seq 1 60"
+type "echo typing hides the pill"
+expect "hides the pill"
+wait 600
+shot layout-float-compact-typing
+move 640 300
+wait 600
+shot layout-float-compact-shown

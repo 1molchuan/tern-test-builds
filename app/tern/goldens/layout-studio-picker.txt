@@ -1,0 +1,7 @@
+# Studio overlays: omp's alt+p model picker in the studio layout. The sheet on the theme's glass,
+# the search is a soft pill, the selected row and the primary action are the active
+# tab's tinted pill (no gradient edge), tags and footer buttons are pills.
+ready
+layout studio
+surface-play "goldens/fixtures/omp-picker-switch.jsonl" until s:1#4
+shot layout-studio-picker

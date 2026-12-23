@@ -1,0 +1,17 @@
+# Plugin text selects by touch on an iPhone held upright, as on its side: a finger held on the hello
+# fixture's counter text ("Count: 0") selects the word under it, handles at its ends, and the lift
+# offers Copy. Only an agent chat's transcript keeps the hold for its own menu there.
+size 390 844 3
+phone
+home-indicator 34
+ready
+plugins fixtures
+palette "New Counter"
+key Enter
+plugins expect "Count: 0"
+shot phone-plugin-select-before
+touch down 1 30 80
+wait 700
+touch up 1 30 80
+wait 400
+shot phone-plugin-select

@@ -1,0 +1,11 @@
+# Plugin editor hover: the hello fixture's `editor_hover` handler answers Hover (⌥K) on a word in a file editor
+# with no language server, and its Markdown fills Tern's hover card anchored to the word: the word, its line and
+# column, and how often the text uses it.
+ready
+plugins fixtures
+file scratch hover.txt split
+file wait
+file goto 2:8
+key Alt+k
+wait 300
+shot plugin-editor-hover

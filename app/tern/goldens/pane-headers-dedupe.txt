@@ -1,0 +1,23 @@
+# A pane's title has one home (#86). With pane headers once split, the open tab of a split names
+# nothing its headers already name: it keeps its block icons (in Rail, its place and pane count),
+# while the other tabs, whose panes aren't on screen, keep their titles. A lone tab keeps its title.
+# Tiles in light, then dark; then Rail.
+pane-headers split
+ready
+run "ls -G"
+tab new
+run "git log --oneline -3"
+split right
+run "git status -sb"
+wait 400
+shot pane-headers-dedupe-tiles
+appearance dark
+wait 300
+shot pane-headers-dedupe-tiles-dark
+appearance light
+layout rail
+wait 400
+shot pane-headers-dedupe-rail
+tab 1
+wait 300
+shot pane-headers-dedupe-lone

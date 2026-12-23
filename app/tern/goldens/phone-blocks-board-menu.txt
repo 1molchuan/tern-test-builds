@@ -1,0 +1,10 @@
+# Phone task board: a card held, its long-press menu (Edit title, Details, Mark done, Move ›,
+# Copy as Markdown, Delete).
+size 390 844 3
+phone
+home-indicator 34
+ready
+board fixture launch
+board select "Pricing"
+board menu
+shot phone-blocks-board-menu

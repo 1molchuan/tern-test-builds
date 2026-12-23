@@ -1,0 +1,6 @@
+# Git form dialog: Discard the picked rows.
+ready
+git open fixture
+zoom
+git dialog discard
+shot git-dialog-discard

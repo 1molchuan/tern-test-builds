@@ -1,0 +1,39 @@
+# Default discovery, cross-VM values, callback answers and reload failures.
+ready
+plugins fixtures
+carly open
+carly lua "return plugins.hello ~= nil"
+carly last "true"
+shot carly-exports-available
+carly lua "return help('plugins.hello')"
+carly last "greet(name: string)"
+shot carly-exports-help
+carly lua "return await(plugins.hello.greet('Ada'))"
+carly last "Hello, Ada"
+shot carly-exports-sync
+carly lua "return await(plugins.hello.later())"
+carly last "Hello later"
+shot carly-exports-async
+carly lua "return await(plugins.hello.fail())"
+carly last "hello export failed"
+shot carly-exports-failure
+carly lua "local t = {}; t.self = t; return plugins.hello.greet(t)"
+carly last "args[1].self: cyclic table"
+carly lua "pending_export = plugins.hello.later(10000); return 'pending'"
+carly ok
+plugins fixtures
+carly lua "return await(pending_export)"
+carly last "reloaded before answering"
+shot carly-exports-reload
+carly context
+carly last "Hello sees"
+shot carly-exports-context
+carly lua "cx:action('plugin.hello.say_hi'); return 'action ran'"
+carly last
+shot carly-exports-action
+carly last "action ran"
+carly lua "cx:action('palette'); return 'palette opened'"
+carly last "palette opened"
+key Escape
+plugins run plugin.hello.ask
+shot carly-exports-ask

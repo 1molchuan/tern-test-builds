@@ -1,0 +1,14 @@
+# Live: files created and removed on disk arrive through the watcher, in place; then the Not live
+# fallback (polling) in the header.
+ready
+files fixture small
+ready
+files expand docs
+files wait
+files touch docs/new.md
+files rm notes.txt
+files wait
+shot files-live
+files poll
+files wait
+shot files-not-live

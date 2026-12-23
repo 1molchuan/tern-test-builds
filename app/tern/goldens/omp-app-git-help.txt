@@ -1,0 +1,4 @@
+# omp git with `?`: the keyboard shortcuts sheet (hotkeys sheet, four groups of keycap rows) over the app.
+ready
+surface-play "goldens/fixtures/omp-app-git.jsonl" until s:2#5
+shot omp-app-git-help

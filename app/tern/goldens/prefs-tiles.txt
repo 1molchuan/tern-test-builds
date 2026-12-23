@@ -1,0 +1,14 @@
+# The tiles layout with Settings (⌘,) open: the settings window centered over the stage on the dim,
+# the panes live behind it. Shot at 1280×800, then at 1440×900 (prefs-tiles-1440).
+ready
+layout tiles
+run "ls -G"
+tab new
+run "git log --oneline -6 --color=always"
+split right
+run "git status -sb"
+prefs general
+shot prefs-tiles
+size 1440 900
+wait 300
+shot prefs-tiles-1440

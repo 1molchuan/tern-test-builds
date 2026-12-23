@@ -1,0 +1,10 @@
+# Command lenses: a double click on a `git status` row (beside its path, not on the link) opens the
+# file it names in a file block, as ⌘-clicking the path does.
+ready
+run "mkdir -p \"$TMPDIR/tern-lens-open\" && cd \"$TMPDIR/tern-lens-open\" && git init -q -b main && export GIT_AUTHOR_NAME=tern GIT_AUTHOR_EMAIL=tern@example.com GIT_COMMITTER_NAME=tern GIT_COMMITTER_EMAIL=tern@example.com GIT_AUTHOR_DATE='2026-01-02T10:00:00Z' GIT_COMMITTER_DATE='2026-01-02T10:00:00Z' && mkdir -p src && echo a > src/lib.rs && echo b > src/prompt.rs && git add . && git commit -qm init && echo c >> src/lib.rs && echo d >> src/prompt.rs && echo e > mobile.txt"
+run "git status"
+wait 400
+shot lens-git-status-open-before
+dblclick 570 185
+file wait loaded
+shot lens-git-status-open

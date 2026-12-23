@@ -1,0 +1,12 @@
+# SQLite Export data sheet on an iPhone: the desktop's tables and options in a sheet with
+# Cancel and the white Export… pill.
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+sqlite phone db-sheet
+wait 900
+click [data-key=export-data]
+wait 900
+shot phone-blocks-sqlq-export

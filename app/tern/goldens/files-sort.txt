@@ -1,0 +1,30 @@
+# Sort By in the Files header's ⋯ menu: Name, Date Modified, Date Created, Manual, then Ascending and
+# Descending. Manual chosen, README.md moves up two places (⇧⌘↑ twice) and stays there; its row menu
+# offers Move with its up and down buttons on one row. Last, the manual order in dark.
+ready
+files fixture small
+ready
+files wait
+click ".ft-tools button[aria-label=More]"
+wait 300
+key s
+key ArrowRight
+wait 300
+shot files-sort-menu
+key m
+key Enter
+files wait
+files select README.md
+files focus
+key Meta+Shift+ArrowUp
+key Meta+Shift+ArrowUp
+files wait
+wait 400
+shot files-sort-manual
+click ".ft-row.on" right
+wait 300
+shot files-sort-row-menu
+key Escape
+appearance dark
+wait 300
+shot files-sort-manual-dark

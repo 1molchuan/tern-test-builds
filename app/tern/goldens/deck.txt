@@ -1,0 +1,27 @@
+# Deck icons: each tab's icon is a stack of app icons, one per pane (three show), the focused
+# pane's in front; side-by-side splits peek out to the right, stacked ones above. A command that
+# doesn't report its status (OSC 7501) shows as working on its icon while it runs.
+ready
+running "btop"
+tab new
+running "claude"
+split right
+tab new
+running "nvim notes.md"
+split down
+running "lazygit"
+split down
+running "cargo run"
+split right
+running "ssh prod-1"
+tab new
+running "python3 -m http.server"
+split right
+running "docker compose up"
+tab 3
+shot deck
+tabs vertical
+shot deck-vertical
+layout rail
+tabs horizontal
+shot deck-rail

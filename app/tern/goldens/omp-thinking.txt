@@ -1,0 +1,9 @@
+# A thinking section streaming (starburst spinner and rate in its head), then the answer after it.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-thinking.jsonl" until s:1#31
+shot omp-thinking
+surface-play "goldens/fixtures/omp-thinking.jsonl" from s:1#31 until s:1#40
+shot omp-thinking-answer

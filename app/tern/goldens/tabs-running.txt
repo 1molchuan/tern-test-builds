@@ -1,0 +1,35 @@
+# Running tabs across sessions, and a tab card naming its pane whole. Three sessions: "tern"
+# with an omp-style session titled at length (its tab cuts it short) and an idle tab, "website"
+# with a dev server running and an idle tab, "scratch" idle. The tab card under the pointer
+# wraps the long title onto a second line instead of cutting it (light, then dark). Show
+# running tabs… (⌃⌥⌘R) opens the palette's Running scope under the Panes tab: only the two
+# running panes, under their sessions' names, the footer's Running only switch on (accent ink
+# and a check). A press on the switch lists every pane again, the switch off.
+ready
+appearance light
+session rename "tern"
+run "printf '\\033]2;🧪 FLAKY: Fix flaky park tests in the session daemon restore path after a restart\\007'; sleep 600"
+tab new
+session new "website"
+running "bun run dev"
+tab new
+session new "scratch"
+session switch "tern"
+tab 1
+hover ".tt"
+wait 700
+shot tabs-running-card
+appearance dark
+wait 300
+shot tabs-running-card-dark
+appearance light
+palette "Show running tabs"
+key Enter
+wait 300
+shot tabs-running
+appearance dark
+wait 300
+shot tabs-running-dark
+click ".tn-pl-run"
+wait 300
+shot tabs-running-all

@@ -1,0 +1,13 @@
+# Studio, islands: every pane a rounded card with a small gutter on the tinted window.
+ready
+layout studio
+style islands
+ready
+running "btop"
+tab new
+run "git log --oneline -6 --color=always"
+split right
+running "claude"
+split down
+run "git log --oneline -3"
+shot layout-studio-islands

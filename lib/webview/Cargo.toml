@@ -1,0 +1,29 @@
+[package]
+name = "stencil-webview"
+description = "Web views for Stencil documents: an element showing a page drawn by the system's browser engine, kept in step with the window's native web views by a `stencil-window` extension, and the page automation calls apps drive them with."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-filetype.workspace = true
+serde_json.workspace = true
+stencil-encoding.workspace = true
+stencil-i18n.workspace = true
+stencil-math.workspace = true
+stencil-platform = { workspace = true, features = ["webview", "webview-drive"] }
+stencil-ui.workspace = true
+stencil-window.workspace = true
+tracing.workspace = true
+
+# The element paths and selector queries of its command words (`commands`).
+[build-dependencies]
+stencil-cfg.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+stencil-harness.workspace = true
+
+[lints]
+workspace = true

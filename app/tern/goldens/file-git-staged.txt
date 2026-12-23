@@ -1,0 +1,10 @@
+# Every change staged hunk by hunk into the index (stencil-git's in-process
+# applier): nothing is unstaged, so the diff compares with HEAD and the chip
+# says "3 · vs HEAD".
+ready
+file fixture git split
+file goto 34
+file change 0 stage
+file change 0 stage
+file change 0 stage
+shot file-git-staged

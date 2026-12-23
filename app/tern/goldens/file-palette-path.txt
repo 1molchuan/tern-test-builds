@@ -1,0 +1,4 @@
+# A path with a line typed into the command palette offers to open it there.
+ready
+palette "{fixtures}/sample.rs:120"
+shot file-palette-path

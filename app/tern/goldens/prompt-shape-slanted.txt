@@ -1,0 +1,4 @@
+# Prompt shape slanted: shaped bars (classic and rainbow past, agnoster live) drawn as vector shapes, parallelogram ends and slanted dividers; no powerline glyphs. The payloads carry the shape (`"shape":"slanted"`).
+ready
+feed "goldens/fixtures/prompt-shape-slanted.txt"
+shot prompt-shape-slanted

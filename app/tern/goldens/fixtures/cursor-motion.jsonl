@@ -1,0 +1,4 @@
+{"t":0,"dir":"out","verb":"pty","body":"\u001b[?25h\u001b[2J\u001b[H$ ls\r\nCargo.toml  crates  goldens  justfile\r\n$ "}
+{"t":400,"dir":"out","verb":"pty","body":"\u001b[16;52H"}
+{"t":900,"dir":"out","verb":"pty","body":"\u001b[6 q"}
+{"t":1200,"dir":"out","verb":"pty","body":"\u001b[2 q\u001b[?25l"}

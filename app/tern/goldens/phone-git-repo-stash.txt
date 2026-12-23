@@ -1,0 +1,18 @@
+# The newest stash's page from Refs (Apply, the white Pop, Drop in red), and Drop's confirm: the
+# stash, its files, the red Drop stash@{0}, the safer Pop under it and Cancel apart.
+size 390 844 3
+phone
+home-indicator 34
+ready
+git open fixture
+wait 400
+click .gp-tab[data-tab=refs]
+wait 500
+click .gp-stash
+git wait
+wait 800
+shot phone-git-repo-stash
+click .gp-cpill .gp-bad
+git wait
+wait 500
+shot phone-git-repo-stash-drop

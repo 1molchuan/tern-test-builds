@@ -1,0 +1,16 @@
+# SQLite on an iPhone, the tracks table page: header 'tracks / N of M rows', the album_id < 4
+# filter chip beside Filter and Columns, 46px rows with the name pinned and faded; then the
+# milliseconds header's long-press menu (sort, filter, freeze, hide, formats, copy name).
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+wait 300
+sqlite phone table tracks
+sqlite browse filter album_id "<4"
+wait 400
+shot phone-blocks-sqlite-grid
+sqlite phone column milliseconds
+wait 400
+shot phone-blocks-sqlite-column-menu

@@ -1,0 +1,14 @@
+[33m[0m [2ma1f3c9e[0m Merge pull request #212 from feature/graphs
+[33m[35m[0m [2m7be20d4[0m Merge branch 'feature/graphs'
+[33m[0m [35m[0m [2m3c0e8aa[0m Draw commit circles
+[33m[0m [35m[0m [2m91d4f02[0m Draw branch curves
+[33m[35m[0m [2m5e7a113[0m Report kitty in XTVERSION
+[33m[0m   [2m0c4b9de[0m Initial commit
+[33m[0m
+
+                              
+                              
+
+──╭ │
+││   │
+│││ │

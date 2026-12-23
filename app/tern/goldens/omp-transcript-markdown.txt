@@ -1,0 +1,9 @@
+# Every markdown block type in one answer with Annotated headings picked explicitly (Reader's default is Sized): dim # markers, 600 in mdHeading; bold, italic, inline code, nested list, ordered list, quote bar, callout, hairline table with a right-aligned number column, a head-less code fence, a link, a rule.
+ready
+surface-play "goldens/fixtures/omp-transcript-markdown.jsonl" until 46
+palette "Markdown headings: Annotated"
+key Enter
+wait 300
+shot omp-transcript-markdown
+scroll 1000
+shot omp-transcript-markdown-top

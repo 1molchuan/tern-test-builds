@@ -1,0 +1,13 @@
+# Notebook block in edit mode: a code cell's inline editor focused (focus
+# ring, caret) after typing into it, then a markdown cell opened for editing
+# (its source in an editor instead of the rendered text).
+ready
+notebook fixture tour
+zoom
+notebook select 1
+notebook edit
+notebook type answer = 41 + 1\n
+shot notebook-edit
+notebook select 3
+notebook edit
+shot notebook-edit-markdown

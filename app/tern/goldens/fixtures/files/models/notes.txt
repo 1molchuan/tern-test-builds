@@ -1,0 +1,1 @@
+A model to peek at: house.obj, with its materials.

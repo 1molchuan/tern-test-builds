@@ -1,0 +1,24 @@
+# Add MCP server wizard (md sheet, centered): a six-phase strip (Name · Transport · Connection · Auth · Scope · Review) over the question, its lead and one thing to do, Cancel · Back · Continue in the footer. Name: the field focused with "linear" and its rule under it. Transport: Local command / Remote server / Server-sent events rows with stdio/http/sse tags, Remote server selected. Server URL: "mcp.linear.app/mcp" refused, the field ringed red and the reason under it. Trying the connection: an orbit spinner beside "Connecting to https://mcp.linear.app/mcp", only Cancel and Back. Sign in to continue: waiting for mcp.linear.app with Stop waiting. Checking the server: ✓ Signed in and ✓ The server answers. Scope: Every project (~/.omp/agent/mcp.json) and This project (.omp/mcp.json, selected). Review and save: hairline rows (Name, Transport, URL, Auth, Saved in) with Save server as the hero, then hovered: its tooltip "Save server ⏎" carries the key the button doesn't.
+ready
+surface-play "goldens/fixtures/omp-panel-mcp-add.jsonl" until 1
+freeze-anims
+shot omp-panel-mcp-add
+surface-play "goldens/fixtures/omp-panel-mcp-add.jsonl" from 1 until 2
+shot omp-panel-mcp-add-transport
+surface-play "goldens/fixtures/omp-panel-mcp-add.jsonl" from 2 until 3
+shot omp-panel-mcp-add-url-error
+surface-play "goldens/fixtures/omp-panel-mcp-add.jsonl" from 3 until 4
+shot omp-panel-mcp-add-connecting
+surface-play "goldens/fixtures/omp-panel-mcp-add.jsonl" from 4 until 5
+shot omp-panel-mcp-add-oauth
+surface-play "goldens/fixtures/omp-panel-mcp-add.jsonl" from 5 until 6
+shot omp-panel-mcp-add-signed-in
+surface-play "goldens/fixtures/omp-panel-mcp-add.jsonl" from 6 until 7
+shot omp-panel-mcp-add-scope
+surface-play "goldens/fixtures/omp-panel-mcp-add.jsonl" from 7 until 8
+shot omp-panel-mcp-add-review
+thaw
+hover [data-role='omp.btn'][data-tone='accent']
+wait 700
+freeze-anims
+shot omp-panel-mcp-add-tooltip

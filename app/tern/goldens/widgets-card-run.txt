@@ -1,0 +1,29 @@
+# Widget cards: the Last command card pinned above its widget (`widgets card run`) once the shell
+# ran `git status -sb`, a `sleep 9` that ^C interrupts (130 · SIGINT), `ls -G` and a `make test`
+# with no Makefile: the card says Failed with a red cross, the command line in a well, exit status
+# 2, its duration and finish time, the commands before it (status mark, exit code, duration, age),
+# and the foot's Run again, Show output and copy tools. Then, while `sleep 30` runs: the live dot,
+# the elapsed time ticking, Started / Elapsed / State, Interrupt ⌃C; the last command joins the
+# earlier ones. Last, a success after the ^C.
+size 1280 800
+ready
+widgets fixture
+widgets set cwd git spacer run cpu memory clock
+run "git status -sb"
+run "sleep 9"
+wait 300
+key Control+c
+finished
+run "ls -G"
+run "make test"
+widgets card run
+wait 600
+shot widgets-card-run
+run "sleep 30"
+wait 2300
+shot widgets-card-run-running
+key Control+c
+finished
+run "printf 'ok\n'"
+wait 600
+shot widgets-card-run-ok

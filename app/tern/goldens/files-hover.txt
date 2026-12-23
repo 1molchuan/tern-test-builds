@@ -1,0 +1,9 @@
+# A row's tooltip: its relative path and git state.
+ready
+files fixture git
+ready
+files expand src
+files wait
+hover .ft-row.s-mod
+wait 700
+shot files-hover

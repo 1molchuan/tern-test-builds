@@ -1,0 +1,15 @@
+# SQLite block: a terminal split with a SQLite block holding the sample
+# fixture (a record shop: tables with foreign keys, indices, a view and a
+# trigger), zoomed, on its Database Structure area with the albums table
+# unfolded and selected; then the Schema sheet beside the Pragmas area,
+# and the SQL Log drawer.
+ready
+sqlite fixture sample
+zoom
+sqlite structure open "albums"
+sqlite structure select "albums"
+shot sqlite-structure
+sqlite area pragmas
+sqlite sheet schema
+sqlite log on
+shot sqlite-structure-sheet

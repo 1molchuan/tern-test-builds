@@ -1,0 +1,12 @@
+# Notebook block on the tour fixture (outputs captured by Jupyter): markdown
+# with math, a stdout stream, tqdm's carriage-return progress on stderr, a
+# pandas table, a retina matplotlib figure, Markdown / LaTeX / JSON displays,
+# ANSI colors, a traceback, a raw cell and tag chips; the pandas cell selected
+# in command mode, then the lower half with the traceback selected.
+ready
+notebook fixture tour
+zoom
+notebook select 4
+shot notebook
+notebook select 9
+shot notebook-lower

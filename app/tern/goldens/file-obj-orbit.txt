@@ -1,0 +1,16 @@
+# Dragging the stage orbits the model (no fling: the pointer rests before the release);
+# a double-click flies the camera home again.
+ready
+file open models/house.obj split
+down 959 437
+move 999 432
+move 1039 427
+move 1079 422
+move 1119 417
+wait 300
+up 1119 417
+wait 300
+shot file-obj-orbit
+dblclick ".tn-pane.on .ed-mdl-stage"
+wait 1000
+shot file-obj-orbit-home

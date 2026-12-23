@@ -1,0 +1,8 @@
+# Job lines on an iPhone: the tree under the working row in the phone's width, a long line's latest output cut before its name, its clock kept in sight.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/fleet-jobs.jsonl" until 1
+wait 700
+shot phone-fleet-jobs

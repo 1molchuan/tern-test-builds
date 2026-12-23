@@ -1,0 +1,16 @@
+# ⌃G in a chat whose composer holds a three-line draft opens it in the draft editor: its Markdown source over the tab where a glimpse stands (the blocks under it dimmed, the file block's chrome, no keeping it anywhere), the caret where the composer had it. Typed into, then Esc: the edited draft goes back to the composer (one `edit` event, which the recording's next frame applies as omp does), the caret where it was left, the composer with the keys.
+ready
+surface-play "goldens/fixtures/omp-composer-draft-edit.jsonl" until 1
+wait 700
+key Control+g
+wait 400
+shot omp-draft-editor
+type " Same for the ack budget."
+wait 100
+shot omp-draft-editor-typed
+key Escape
+wait 100
+# omp applies the edit: its next frame draws the draft as edited.
+surface-play "goldens/fixtures/omp-composer-draft-edit.jsonl" from 1 until 2
+wait 400
+shot omp-draft-editor-back

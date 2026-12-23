@@ -1,0 +1,27 @@
+# The tray as the pane gets shorter (the transcript keeps 200px): full at 800px (the cards row, the context line on the box's top edge), then one line at 470px under the status row showing the selected first card (dot, name, tool · text, elapsed, its index 1/4); then at 400px no tray surface: the composer and its context line as without a tray, and in the status row, before the todo, a dot per item still to watch (the failed job's red first, then the three running agents breathing); resting on a dot floats its card over the status row, the dot ringed. Then a narrow 520px window, the status row giving way (the todo's label) while the status words keep their room. Then a queued message at full and at one line: it shows between the status row and the tray, and the tray still joins the composer.
+size 1280 800
+ready
+surface-play "goldens/fixtures/omp-tray.jsonl" until 1
+wait 700
+shot omp-tray-tier-full
+size 1280 470
+wait 500
+shot omp-tray-tier-row
+size 1280 400
+wait 500
+shot omp-tray-tier-dots
+hover .sf-tray-pip:nth-child(2)
+wait 400
+shot omp-tray-tier-dots-hover
+move 640 120
+wait 500
+size 520 760
+wait 500
+shot omp-tray-tier-narrow
+size 1280 800
+surface-play "goldens/fixtures/omp-tray.jsonl" from 1 until 2
+wait 700
+shot omp-tray-tier-full-queue
+size 1280 520
+wait 500
+shot omp-tray-tier-row-queue

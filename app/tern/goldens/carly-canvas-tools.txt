@@ -1,0 +1,20 @@
+# Carly's canvas tools on a canvas block: one edit draws a client and a
+# server joined by an arrow and recolors them, then she groups and moves
+# them, reads the canvas, looks at it and undoes her last step.
+ready
+canvas new
+zoom
+carly tool canvas_edit {"edits":[{"op":"add","type":"rect","x":40,"y":60,"w":180,"h":90,"text":"Client","ref":"client"},{"op":"add","type":"ellipse","x":420,"y":60,"w":180,"h":90,"text":"Server","ref":"server","color":"blue"},{"op":"add","type":"arrow","from_shape":"client","to_shape":"server","text":"HTTP"},{"op":"style","ids":["client","server"],"fill":"pale slate","width":4},{"op":"add","type":"text","x":40,"y":200,"text":"Drawn by Carly","font_size":24},{"op":"add","type":"highlight","points":[[40,236],[120,238],[220,236]]}]}
+carly ok
+canvas wait
+shot carly-canvas-tools
+carly tool canvas_read {}
+carly last "Client"
+carly tool canvas_edit {"edits":[{"op":"rotate","ids":[],"degrees":10}]}
+carly last "Nothing changed: edit 1 (rotate)"
+carly tool canvas_shot {}
+carly last "px per page unit"
+carly tool canvas_history {"operation":"undo"}
+carly last "Undid 1 step"
+canvas wait
+shot carly-canvas-tools-undone

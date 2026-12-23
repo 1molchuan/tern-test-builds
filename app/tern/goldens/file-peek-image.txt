@@ -1,0 +1,5 @@
+# Force click on an image path: the peek shows the picture fitted to the card.
+ready
+file open links.txt split
+file peek 4:17
+shot file-peek-image

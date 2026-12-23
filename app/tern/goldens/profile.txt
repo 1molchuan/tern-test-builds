@@ -1,0 +1,10 @@
+# Profile block: a `sample` report of Tern rendering goldens headless
+# (goldens/fixtures/profile/tern.sample.txt) as a flame graph, top down with
+# the threads parked in waits hidden, colored by crate: the zoom's
+# breadcrumbs, the functions sheet by self time, and the shot runner's call
+# selected with its details at the foot.
+ready
+profile fixture tern
+zoom
+profile select "stencil_window::cli::shot"
+shot profile

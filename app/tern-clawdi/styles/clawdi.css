@@ -1,0 +1,135 @@
+/* The pet window (port of PetView's chrome): a transparent page whose
+   elements the pet places each frame with inline left/top. The painted
+   layers (.canvas) draw the cat and particles (below) and the reaction
+   badge (above). Bubbles keep the Swift app's fixed white-on-desktop look
+   in either appearance. */
+
+html,
+body {
+	background: transparent;
+}
+
+#pet {
+	position: fixed;
+	inset: 0;
+	overflow: hidden;
+	font-family: var(--sans);
+	color: #000;
+	cursor: default;
+}
+
+#pet .stowed {
+	display: none;
+}
+
+.canvas {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+
+.pops {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+
+/* Invisible stand-ins for the cat's hit shapes (the pet places them each
+   frame): the window's input region, clicks pass through everywhere else. */
+.hit {
+	position: absolute;
+	pointer-events: none;
+}
+.hit.round {
+	border-radius: 50%;
+}
+
+/* everything that floats over the desktop casts the same small shadow, so it
+   holds on any wallpaper */
+:root {
+	--clawdi-float-shadow:
+		0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.12), 0 4px 10px rgba(0, 0, 0, 0.12);
+}
+
+/* project>file +a -r diff stats on their arcs: the anchor is the pill's
+   center; the pet writes left/top, opacity and the pop-in scale. */
+.pill {
+	position: absolute;
+	translate: -50% -50%;
+	display: flex;
+	align-items: baseline;
+	gap: 4px;
+	padding: 3px 7px;
+	border-radius: 7px;
+	color-scheme: light;
+	background: var(--bg-3);
+	box-shadow: var(--clawdi-float-shadow);
+	font: 600 11px/13px var(--sans);
+	white-space: nowrap;
+	color: #000;
+	.proj,
+	.sep {
+		font-weight: 500;
+		color: var(--t3);
+	}
+	.sep {
+		margin: 0 -2px;
+	}
+}
+.pill .add {
+	color: var(--ok-ink);
+}
+.pill .rem {
+	color: var(--bad-ink);
+}
+
+/* Notice and alert bubbles over the head; the anchor is the top center. */
+.bubble {
+	position: absolute;
+	translate: -50% 0;
+	width: max-content;
+	max-width: 260px;
+	padding: 7px 9px;
+	border-radius: 10px;
+	color-scheme: light;
+	background: var(--bg-3);
+	box-shadow: var(--clawdi-float-shadow);
+	font: 400 13px/16px var(--sans);
+	overflow-wrap: anywhere;
+}
+.bubble.alert {
+	color-scheme: light;
+	background: var(--bg-3);
+}
+
+/* Thinking dots plus a <count><logo> badge per working vendor, left of the
+   head; the anchor is the top left. */
+.thinking {
+	position: absolute;
+	display: flex;
+	align-items: center;
+	height: 15px;
+	padding: 0 5px;
+	color-scheme: light;
+	background: var(--bg-3);
+	box-shadow: var(--clawdi-float-shadow);
+	white-space: nowrap;
+}
+.tdot {
+	width: 5px;
+	height: 5px;
+	background: #000;
+}
+.tdot + .tdot {
+	margin-left: 4px;
+}
+.count {
+	margin-left: 6px;
+	font: 700 10px/11px var(--sans);
+	color: #000;
+}
+.mark {
+	margin-left: 2px;
+	height: 13px;
+	width: 13px;
+}

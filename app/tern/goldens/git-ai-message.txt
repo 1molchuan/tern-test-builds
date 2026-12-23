@@ -1,0 +1,7 @@
+# HEAD with a canned AI message proposal in the inspector (Rewrite message): the summary and body to
+# apply.
+ready
+git open fixture
+zoom
+git ai message
+shot git-ai-message

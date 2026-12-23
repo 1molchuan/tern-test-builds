@@ -1,0 +1,32 @@
+# Wait results: one job takes the title and expanding shows its output; several jobs stay visible under the model's intent.
+size 1440 900
+ready
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-wait.jsonl" until 1
+wait 300
+shot omp-tool-wait-single
+click "[data-role='omp.tool.wait'] > .sf-tool-head"
+wait 300
+shot omp-tool-wait-single-open
+size 1280 800
+palette "Chat style: Spine"
+key Enter
+wait 300
+shot omp-tool-wait-single-open-spine
+palette "Chat style: Reader"
+key Enter
+size 1440 900
+wait 300
+click "[data-role='omp.tool.wait'] > .sf-tool-head"
+surface-play "goldens/fixtures/omp-tool-wait.jsonl" from 1 until 2
+wait 300
+shot omp-tool-wait-intent
+size 1280 800
+wait 300
+shot omp-tool-wait-narrow
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-wait.jsonl" from 2 until 3
+wait 300
+shot omp-tool-wait-folded

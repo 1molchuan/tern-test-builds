@@ -1,0 +1,12 @@
+# Find in an omp chat on an iPhone: the find bar docks over the keyboard in the composer's place
+# (the composer hides while it is open), and a folded tool card holding the match opens and says
+# "unfolded" on its head.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-tools.jsonl" until 39
+wait 300
+find "hello"
+wait 400
+shot phone-chat-actions-find

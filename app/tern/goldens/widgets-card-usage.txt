@@ -1,0 +1,31 @@
+# Widget cards: the AI usage card pinned above its widget (`widgets card usage:anthropic`), from
+# fixed data: Claude's six accounts pooled over 5h, 7d and the Fable meter, each window's bar with a
+# tick per account; then every account's row (its 5h, 7d and Fable cells, the one that stops it first
+# tinted, three spent); then an account with only extra usage and one signed out. The bar widget
+# shows Fable beside 5h and 7d and no refresh button (the card's head has it).
+size 1280 800
+ready
+widgets fixture
+widgets set cwd git spacer cpu memory usage:anthropic usage:openai-codex usage:github-copilot clock
+widgets card usage:anthropic
+wait 400
+shot widgets-card-usage
+# Codex: three accounts on one metered window, one more without usage.
+widgets card usage:openai-codex
+wait 400
+shot widgets-card-usage-codex
+# Copilot: a single account, its window counted in requests.
+widgets card usage:github-copilot
+wait 400
+shot widgets-card-usage-copilot
+# Google AI Ultra: two accounts metered per model, each model's untimed allowance its own window
+# named after the model (Neon spent on both accounts, Carbon on one).
+widgets set cwd git spacer cpu memory usage:google-ai-ultra clock
+widgets card usage:google-ai-ultra
+wait 400
+shot widgets-card-usage-ultra
+# Stencil: one omp pass account on its 5h and 7d windows, its plan as omp names it (omp pass Pro).
+widgets set cwd git spacer cpu memory usage:stencil clock
+widgets card usage:stencil
+wait 400
+shot widgets-card-usage-stencil

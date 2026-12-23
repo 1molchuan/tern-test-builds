@@ -1,0 +1,13 @@
+# Change interface style: layouts, materials and densities in one picker; arrowing previews the
+# highlighted option on the whole window, ↵ keeps it. Islands makes every pane a padded card.
+ready
+run "ls -G"
+split right
+run "git status -sb"
+interface-style
+picker down 10
+shot interface-style
+picker enter
+shot islands
+layout float
+shot islands-float

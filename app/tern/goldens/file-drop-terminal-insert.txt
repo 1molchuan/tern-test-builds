@@ -1,0 +1,9 @@
+# A file dropped on a terminal's center types its quoted path at the prompt. Over the center, the
+# accent card says so.
+ready
+drop ".tn-pane.on .tn-body" file app/tern/goldens/fixtures/files/notes.md hold
+wait 300
+shot file-drop-terminal-insert-over
+drop ".tn-pane.on .tn-body" file app/tern/goldens/fixtures/files/notes.md
+expect "notes.md"
+shot file-drop-terminal-insert

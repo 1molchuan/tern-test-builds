@@ -1,0 +1,20 @@
+# Linux and Windows with Tern's own title bar (the default; Preferences ›
+# Appearance › System title bar off): minimize, maximize and close sit at the top
+# bar's trailing end in every layout, above the bar, which keeps clear of them
+# and still drags the window. Forced here: headless shots have no compositor.
+ready
+decorations buttons
+shot csd
+hover .csd-close
+wait 300
+shot csd-close-hover
+move 640 500
+wait 800
+layout tiles
+shot csd-tiles
+layout studio
+shot csd-studio
+layout float
+shot csd-float
+layout rail
+shot csd-rail

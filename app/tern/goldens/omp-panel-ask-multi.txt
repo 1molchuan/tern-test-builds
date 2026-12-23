@@ -1,0 +1,13 @@
+# Ask with three questions: the Policy · Tests · Rollout · Review tabs (Policy and Tests answered, checked),
+# the Tests multi-select with two answers checked (one carrying a ✎ note), the highlight on the third, Other…
+# as a check row; the footer with the countdown ring (28s of 45s), Hide, Note, Skip and Next. Then the Review
+# tab: "1 unanswered", each question's answer in a ruled table (inline code mono, Rollout unanswered), Submit.
+ready
+surface-play "goldens/fixtures/omp-panel-ask-multi.jsonl" until 8
+freeze-anims
+shot omp-panel-ask-multi
+thaw
+surface-play "goldens/fixtures/omp-panel-ask-multi.jsonl" until 9
+wait 400
+freeze-anims
+shot omp-panel-ask-review

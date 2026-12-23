@@ -1,0 +1,18 @@
+# Completions on an iPhone, the keyboard up (the window short of its height, the home indicator out
+# of it): Tab's candidates for `git checkout fe` (local and remote branches, files) are a sheet
+# docked on the key row, full width under the still-visible command line. A grabber, `Complete fe ·
+# 8` and Done head 44pt rows grouped as the shell groups them (Local branch, Remote branch, File),
+# each with its icon tile, the typed `fe` in accent and its date or origin on the right; the first
+# row, selected, is a tinted pill. At most four and a half rows show; the rest scroll inside.
+size 390 844 3
+phone
+home-indicator 34
+ready
+touch down 1 200 400
+touch up 1 200 400
+home-indicator 0
+size 390 470 3
+wait 500
+feed "goldens/fixtures/complete.txt"
+wait 700
+shot phone-terminal-actions-complete

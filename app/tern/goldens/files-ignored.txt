@@ -1,0 +1,8 @@
+# Ignored entries dim (label and icon --t4, icon at .6); expanding one lists normally.
+ready
+files fixture git
+ready
+files expand target target/debug
+files select target/debug/tern
+files wait
+shot files-ignored

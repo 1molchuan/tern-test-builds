@@ -1,0 +1,18 @@
+# Shared Carly schedule/tasks/cancel APIs, field errors and Scheduled navigation.
+ready
+carly open
+carly lua "reminder = tern.carly.schedule({title='Stand-up', when='in 20m', prompt='Remind the user: stand-up starts now.'}); return reminder"
+carly ok
+carly lua "for _, task in tern.carly.tasks() do if task.id == reminder then assert(task.by == 'carly' and task.once); return {title=task.title, by=task.by, once=task.once} end end; error('reminder missing')"
+carly last "Stand-up"
+shot carly-schedule-api
+carly lua "local ok, err = pcall(tern.carly.schedule, {title=12, when='every 30m'}); assert(not ok and string.find(tostring(err), 'title:')); return 'Rejected invalid title field'"
+carly last "Rejected invalid title field"
+shot carly-schedule-field-error
+carly lua "local cancelled, missing, heartbeat = tern.carly.cancel(reminder), tern.carly.cancel(reminder), tern.carly.cancel(0); assert(cancelled and not missing and not heartbeat); return 'Cancelled reminder; missing and heartbeat ids return false'"
+carly last "Cancelled reminder"
+shot carly-schedule-cancel
+carly lua "cx:action('carly_tasks'); return 'Opened Scheduled tasks'"
+carly last "Opened Scheduled tasks"
+carly close
+shot carly-schedule-command

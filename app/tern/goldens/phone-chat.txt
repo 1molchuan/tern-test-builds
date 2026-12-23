@@ -1,0 +1,26 @@
+# A chat (omp) on an iPhone: the pane runs edge to edge, down under the home indicator, and the
+# composer, at a phone's type size, rests folded to one row: a pill floating over the home
+# indicator, concentric with the screen's corners. Nothing is focused until a finger taps the
+# composer: then it unfolds and spreads nearly to the window's edges, just over the keyboard (no
+# key row: that's for terminals). A tap on the transcript lets go again, so the keyboard goes down
+# and the composer folds back into its pill. The window short of its height, the home indicator
+# out of it, stands in for the keyboard being up.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-chat.jsonl" until 3
+wait 300
+shot phone-chat
+touch down 1 150 790
+touch up 1 150 790
+home-indicator 0
+size 390 470 3
+wait 500
+shot phone-chat-typing
+touch down 2 200 200
+touch up 2 200 200
+home-indicator 34
+size 390 844 3
+wait 500
+shot phone-chat-done

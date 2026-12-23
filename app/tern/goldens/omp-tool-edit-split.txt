@@ -1,0 +1,8 @@
+# Edit with Diff layout Split (diff mode split) at 1280 wide: old/new side by side, function names on fold rows.
+size 1280 820
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-edit-split.jsonl" until 4
+shot omp-tool-edit-split

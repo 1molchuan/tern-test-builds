@@ -1,0 +1,30 @@
+# The dock layout: the terminals fill the window and one ink capsule at its foot holds the session,
+# the tabs, the command field and the bell; the unfocused pane's wash runs down beside it. What
+# the dock opens stands on it as one body: the palette's card as wide as the dock, its query in
+# the dock's command field, the window undimmed; a tab's menu on the dock's top edge, filleted
+# onto it; the settings window on the stage's foot, joined through the gap. A pane's own menu
+# floats at the pointer on the same ink, its shortcuts plain type.
+ready
+layout dock
+run "ls -G"
+tab new
+run "git log --oneline -6 --color=always"
+split right
+run "git status -sb"
+shot layout-dock
+palette
+wait 900
+shot layout-dock-palette
+key Escape
+click ".tt.on" right
+wait 900
+shot layout-dock-tab-menu
+key Escape
+wait 700
+context pane
+wait 200
+shot layout-dock-menu
+key Escape
+prefs general
+wait 900
+shot layout-dock-prefs

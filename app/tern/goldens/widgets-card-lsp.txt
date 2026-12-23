@@ -1,0 +1,11 @@
+# The Language Server widget belongs to the focused source, not its toolbar.
+# Headless servers are off until enabled; this view needs no installed binary.
+size 1280 800
+ready
+widgets set cwd spacer lsp
+file scratch sample.rs split
+widgets card lsp
+wait 300
+shot widgets-card-lsp
+focus left
+shot widgets-lsp-terminal

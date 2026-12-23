@@ -1,0 +1,31 @@
+# A sheet's ring on the Workplane (view/workplane/ring.rs): its agent's
+# subagents as cards above and below the sheet in depth, smaller, tilted,
+# fogged and blurred the farther they sit from the front, on two rails with
+# a bead per card, each tied by a thread from its row in the sheet's Task
+# card to its card's edge. Turned to a subagent, its card comes to the front
+# and the sheet goes below in depth, a chip offering the way back; turned
+# back, the sheet lies flat again.
+#
+# The sheet's agent is the Workplane stand-in (fixtures/workplane/agent);
+# the omp session on it is a recording (fixtures/workplane/subagents.jsonl):
+# a prompt and a reply, then a Task card running three subagents (MapAuth
+# done, AuditAuth and RateLimit running, each with its assignment, current
+# tool and latest tool events). Shot in both appearances.
+size 1280 800
+ready
+agent-command "{fixtures}/../workplane/agent"
+workplane new
+workplane run Audit the auth module and add rate limiting
+expect "on it: Audit the auth module and add rate limiting"
+ready
+surface-play "goldens/fixtures/workplane/subagents.jsonl" until 2
+wait 600
+surface-play "goldens/fixtures/workplane/subagents.jsonl" from 2
+workplane subagents 3
+workplane fit
+wait 1200
+shot workplane-ring
+workplane turn 1 AuditAuth
+shot workplane-ring-turned
+workplane turn 1
+shot workplane-ring-back

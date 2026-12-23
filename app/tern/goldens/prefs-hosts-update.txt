@@ -1,0 +1,17 @@
+# Settings › Hosts with remote hosts Tern can update: devbox's own service and build-01's system service
+# take the update over the link (Update installs the newest build there; the system service fetches it
+# itself), and current, on a newer Tern, shows Update too: a headless run is a development build, which
+# can't tell an older Tern from a newer one.
+ready
+remote loopback can@devbox
+remote identity devbox can@github tailscale laptop can
+remote service devbox 0.4.5
+remote loopback ops@build-01
+remote identity build-01 ops@github ssh-key laptop ops
+remote service build-01 0.4.5 system
+remote loopback me@current
+remote identity current me@github ssh-key laptop me
+remote service current 99.0.0
+prefs known-hosts "goldens/fixtures/known_hosts"
+prefs hosts
+shot prefs-hosts-update

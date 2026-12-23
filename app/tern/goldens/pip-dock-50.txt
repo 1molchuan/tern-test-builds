@@ -1,0 +1,14 @@
+# Dock (⌃⌘P on a focused PiP) held half-way: the PiP grows from its corner into the split it came
+# from, flattening, laid out there at once and uncovered.
+ready
+run "git log --oneline -30 --color=always"
+split right
+run "ls -G"
+pip float
+wait 700
+pip focus
+wait 700
+freeze-anims
+pip dock
+motion-at 35
+shot pip-dock-50

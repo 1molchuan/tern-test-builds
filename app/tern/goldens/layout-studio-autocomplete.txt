@@ -1,0 +1,6 @@
+# Studio overlays: omp's slash-command autocomplete in the studio layout. The caret-anchored card
+# takes the studio glass and the tinted-pill selection.
+ready
+layout studio
+surface-play "goldens/fixtures/omp-autocomplete.jsonl" until s:1#6
+shot layout-studio-autocomplete

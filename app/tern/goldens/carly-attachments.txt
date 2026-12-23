@@ -1,0 +1,23 @@
+# Carly's attachments: a long text, an image, a video and a document pasted into her field
+# sit in the question as tokens written like omp's composer's (the glyph and #N, in the
+# accent); ⌫ deletes a token whole, and a short paste goes in as text. Asking carries the
+# attachments whose tokens the question holds.
+ready
+keydown Meta
+keyup Meta
+keydown Meta
+keyup Meta
+type "why "
+carly paste text "The ack path now settles once per drawn frame, and the credit window refills from the frame's byte count."
+type "fails, see"
+carly paste image 1280 800
+carly paste file "/Users/demo/Movies/launch.mov"
+carly paste file "/Users/demo/Documents/notes.pdf"
+key Backspace
+key Backspace
+carly paste text "now?"
+shot carly-attachments
+key Enter
+carly reply "The ack now goes out after the view diff, and the clip shows the frame budget holding at 60 fps."
+wait 300
+shot carly-attachments-asked

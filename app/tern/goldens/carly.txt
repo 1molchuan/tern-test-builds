@@ -1,0 +1,38 @@
+# Carly, the assistant (⌘ tapped twice): Siri's liquid glass pill at the window's top
+# right over a card with her last answer. Asking empties the pill (the field
+# is consumed, ↑ recalls it); the card holds only her folded steps and a Markdown answer
+# whose long command wraps rather than scrolling sideways; the pointer over the
+# pill shows the × on its corner. Asked again, the old answer goes (no thread),
+# the field dims (it is disabled while she works) and the microphone
+# turns into her thinking spinner until she has something to show. No omp runs
+# headless: `carly …` plays her side.
+ready
+run "printf 'error[E0425]: cannot find value `total` in this scope\\n --> src/main.rs:12:5\\n'"
+keydown Meta
+keyup Meta
+keydown Meta
+keyup Meta
+carly ask "why did my build fail?"
+carly step ok "Read the zsh block"
+carly step ok "Search memory for the build"
+carly reply "The build stops at `src/main.rs:12`: **`total` isn't declared** in that scope. Declare it before the loop, then build again:\n\n```sh\ncargo build --release --target aarch64-apple-darwin --features tracing,metrics,serde\n```"
+hover .cy-pill
+wait 300
+shot carly
+carly ask "open that file"
+shot carly-thinking
+# The stop is the Carly block's (a filled disc with a square), centered in the ticks.
+hover .cy-spin
+wait 200
+shot carly-thinking-stop-hover
+
+# Thinking transfers the disabled field's keys to Carly, not the grid.
+font 14
+key Escape
+shot carly-thinking-dismissed
+carly open
+carly reply "The file is open."
+click .cy-reply
+font 13
+key Escape
+shot carly-card-dismissed

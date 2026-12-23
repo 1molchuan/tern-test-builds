@@ -1,0 +1,26 @@
+# Find in Folder: a folder's menu in the Files pane offers Find in Folder…, which opens the project
+# search over that folder alone, named by a chip before the query; the Replace bar previews every
+# match struck through with its replacement after it. The chip's × widens it to the project again.
+ready
+run "cd {fixtures}" done
+files show
+files wait
+files select data
+click ".ft-row[aria-selected=true]" right
+wait 200
+shot project-search-folder-menu
+click ".pop > :nth-child(3)"
+type "workspace"
+wait 400
+shot project-search-folder
+key Shift+Meta+h
+type "members"
+wait 300
+shot project-search-folder-replace
+appearance dark
+wait 200
+shot project-search-folder-replace-dark
+appearance light
+click ".ps-scope-x"
+wait 400
+shot project-search-folder-widened

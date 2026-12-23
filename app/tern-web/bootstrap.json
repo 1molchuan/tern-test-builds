@@ -1,0 +1,425 @@
+{
+   "en": {
+      "description": "Tern, the terminal, in the browser."
+   },
+   "es": {
+      "connecting": "Conectando…",
+      "ternFailed": "No se pudo iniciar Tern: {error}",
+      "ternStopped": "Tern se detuvo tras un error: {error}\nRecarga la página para volver a iniciarlo.",
+      "stencilFailed": "No se pudo iniciar Stencil: {error}",
+      "gpuDisabled": "Este navegador no admite WebGPU o lo tiene desactivado.",
+      "gpuInsecure": "WebGPU solo funciona en páginas HTTPS y en localhost. {origin} no cumple ninguna de estas condiciones.\nSirve Tern por HTTPS (por ejemplo, con `tailscale serve`) o ábrelo en localhost.",
+      "openAddress": "Abre la dirección que imprimió `tern web serve` (incluye ?token=…).",
+      "description": "Tern, el terminal en el navegador."
+   },
+   "fr": {
+      "connecting": "Connexion…",
+      "ternFailed": "Impossible de démarrer Tern : {error}",
+      "ternStopped": "Tern s’est arrêté après une erreur : {error}\nRechargez la page pour le redémarrer.",
+      "stencilFailed": "Impossible de démarrer Stencil : {error}",
+      "gpuDisabled": "Ce navigateur ne prend pas en charge WebGPU, ou celui-ci est désactivé.",
+      "gpuInsecure": "WebGPU fonctionne uniquement en HTTPS ou sur localhost. {origin} ne remplit aucune de ces conditions.\nServez Tern en HTTPS (par exemple avec `tailscale serve`) ou ouvrez-le sur localhost.",
+      "openAddress": "Ouvrez l’adresse affichée par `tern web serve` (elle contient ?token=…).",
+      "description": "Tern, le terminal dans votre navigateur."
+   },
+   "de": {
+      "connecting": "Verbindung wird hergestellt…",
+      "ternFailed": "Tern konnte nicht gestartet werden: {error}",
+      "ternStopped": "Tern wurde nach einem Fehler angehalten: {error}\nLade die Seite neu, um Tern wieder zu starten.",
+      "stencilFailed": "Stencil konnte nicht gestartet werden: {error}",
+      "gpuDisabled": "Dieser Browser unterstützt WebGPU nicht oder die Funktion ist deaktiviert.",
+      "gpuInsecure": "WebGPU funktioniert nur auf HTTPS-Seiten oder auf localhost. {origin} erfüllt keine dieser Bedingungen.\nStelle Tern per HTTPS bereit (etwa mit `tailscale serve`) oder öffne es auf localhost.",
+      "openAddress": "Öffne die von `tern web serve` ausgegebene Adresse (sie enthält ?token=…).",
+      "description": "Tern, das Terminal im Browser."
+   },
+   "ja": {
+      "connecting": "接続しています…",
+      "ternFailed": "Tern を起動できませんでした: {error}",
+      "ternStopped": "エラーのため Tern が停止しました: {error}\nページを再読み込みすると再起動します。",
+      "stencilFailed": "Stencil を起動できませんでした: {error}",
+      "gpuDisabled": "このブラウザーでは WebGPU がサポートされていないか、無効になっています。",
+      "gpuInsecure": "WebGPU は HTTPS または localhost のページでのみ動作します。{origin} はどちらでもありません。\n`tailscale serve` などを使って Tern を HTTPS で配信するか、localhost で開いてください。",
+      "openAddress": "`tern web serve` が表示したアドレス（?token=… を含む）を開いてください。",
+      "description": "ブラウザーで使えるターミナル、Tern。"
+   },
+   "zh-Hans": {
+      "connecting": "正在连接…",
+      "ternFailed": "无法启动 Tern：{error}",
+      "ternStopped": "Tern 出错后已停止：{error}\n重新加载页面即可再次启动。",
+      "stencilFailed": "无法启动 Stencil：{error}",
+      "gpuDisabled": "此浏览器不支持 WebGPU，或尚未启用该功能。",
+      "gpuInsecure": "WebGPU 仅在 HTTPS 和 localhost 页面上运行。{origin} 两者都不是。\n请通过 HTTPS 提供 Tern（例如使用 `tailscale serve`），或在 localhost 上打开。",
+      "openAddress": "请打开 `tern web serve` 输出的地址（其中包含 ?token=…）。",
+      "description": "Tern，浏览器里的终端。"
+   },
+   "ko": {
+      "connecting": "연결 중…",
+      "ternFailed": "Tern을 시작할 수 없습니다: {error}",
+      "ternStopped": "오류로 인해 Tern이 중지되었습니다: {error}\n다시 시작하려면 페이지를 새로고침하세요.",
+      "stencilFailed": "Stencil을 시작할 수 없습니다: {error}",
+      "gpuDisabled": "이 브라우저가 WebGPU를 지원하지 않거나 기능이 꺼져 있습니다.",
+      "gpuInsecure": "WebGPU는 HTTPS 또는 localhost 페이지에서만 작동합니다. {origin}은 어느 쪽에도 해당하지 않습니다.\n`tailscale serve` 등으로 HTTPS에서 Tern을 제공하거나 localhost에서 여세요.",
+      "openAddress": "`tern web serve`가 출력한 주소를 여세요. 주소에는 ?token=…이 포함되어 있습니다.",
+      "description": "브라우저에서 사용하는 터미널, Tern."
+   },
+   "pt-BR": {
+      "connecting": "Conectando…",
+      "ternFailed": "Não foi possível iniciar o Tern: {error}",
+      "ternStopped": "O Tern parou após um erro: {error}\nRecarregue a página para iniciá-lo novamente.",
+      "stencilFailed": "Não foi possível iniciar o Stencil: {error}",
+      "gpuDisabled": "Este navegador não é compatível com WebGPU ou o recurso está desativado.",
+      "gpuInsecure": "O WebGPU só funciona em páginas HTTPS ou localhost. {origin} não atende a nenhuma dessas condições.\nSirva o Tern por HTTPS (por exemplo, com `tailscale serve`) ou abra-o em localhost.",
+      "openAddress": "Abra o endereço exibido por `tern web serve` (ele contém ?token=…).",
+      "description": "Tern, o terminal no navegador."
+   },
+   "ru": {
+      "connecting": "Подключение…",
+      "ternFailed": "Не удалось запустить Tern: {error}",
+      "ternStopped": "Tern остановился из-за ошибки: {error}\nПерезагрузите страницу, чтобы запустить его снова.",
+      "stencilFailed": "Не удалось запустить Stencil: {error}",
+      "gpuDisabled": "Этот браузер не поддерживает WebGPU или эта функция отключена.",
+      "gpuInsecure": "WebGPU работает только по HTTPS или на localhost. Адрес {origin} не подходит.\nОткройте Tern по HTTPS (например, через `tailscale serve`) или на localhost.",
+      "openAddress": "Откройте адрес, выведенный `tern web serve` (он содержит ?token=…).",
+      "description": "Tern — терминал в браузере."
+   },
+   "ar": {
+      "connecting": "جارٍ الاتصال…",
+      "ternFailed": "تعذّر بدء تشغيل Tern: {error}",
+      "ternStopped": "توقف Tern بعد خطأ: {error}\nأعد تحميل الصفحة لتشغيله من جديد.",
+      "stencilFailed": "تعذّر بدء تشغيل Stencil: {error}",
+      "gpuDisabled": "هذا المتصفح لا يدعم WebGPU أو أن الميزة معطّلة.",
+      "gpuInsecure": "تعمل WebGPU فقط على صفحات HTTPS أو localhost، ولا ينطبق أيّ منهما على {origin}.\nاعرض Tern عبر HTTPS (مثلًا باستخدام `tailscale serve`) أو افتحه على localhost.",
+      "openAddress": "افتح العنوان الذي عرضه `tern web serve` (يتضمّن ?token=…).",
+      "description": "Tern، طرفية تعمل داخل المتصفح."
+   },
+   "id": {
+      "connecting": "Menghubungkan…",
+      "ternFailed": "Tern tidak dapat dimulai: {error}",
+      "ternStopped": "Tern berhenti setelah terjadi galat: {error}\nMuat ulang halaman untuk memulainya lagi.",
+      "stencilFailed": "Stencil tidak dapat dimulai: {error}",
+      "gpuDisabled": "Browser ini tidak mendukung WebGPU atau fitur tersebut dinonaktifkan.",
+      "gpuInsecure": "WebGPU hanya berjalan di halaman HTTPS atau localhost. {origin} bukan keduanya.\nSajikan Tern melalui HTTPS (misalnya dengan `tailscale serve`) atau buka di localhost.",
+      "openAddress": "Buka alamat yang ditampilkan oleh `tern web serve` (berisi ?token=…).",
+      "description": "Tern, terminal di browser."
+   },
+   "vi": {
+      "connecting": "Đang kết nối…",
+      "ternFailed": "Không thể khởi động Tern: {error}",
+      "ternStopped": "Tern đã dừng sau một lỗi: {error}\nTải lại trang để khởi động lại.",
+      "stencilFailed": "Không thể khởi động Stencil: {error}",
+      "gpuDisabled": "Trình duyệt này không hỗ trợ WebGPU hoặc tính năng này đã bị tắt.",
+      "gpuInsecure": "WebGPU chỉ chạy trên các trang HTTPS hoặc localhost. {origin} không phải một trong hai.\nHãy phục vụ Tern qua HTTPS (chẳng hạn bằng `tailscale serve`) hoặc mở trên localhost.",
+      "openAddress": "Mở địa chỉ do `tern web serve` in ra (có chứa ?token=…).",
+      "description": "Tern, trình dòng lệnh trong trình duyệt."
+   },
+   "zh-Hant": {
+      "connecting": "正在連線…",
+      "ternFailed": "無法啟動 Tern：{error}",
+      "ternStopped": "Tern 發生錯誤後已停止：{error}\n重新載入頁面即可再次啟動。",
+      "stencilFailed": "無法啟動 Stencil：{error}",
+      "gpuDisabled": "此瀏覽器不支援 WebGPU，或尚未啟用這項功能。",
+      "gpuInsecure": "WebGPU 只能在 HTTPS 或 localhost 的網頁上執行，{origin} 兩者皆非。\n請透過 HTTPS 提供 Tern（例如使用 `tailscale serve`），或在 localhost 開啟。",
+      "openAddress": "請開啟 `tern web serve` 輸出的網址（內含 ?token=…）。",
+      "description": "Tern，瀏覽器裡的終端機。"
+   },
+   "nl": {
+      "connecting": "Verbinding maken…",
+      "ternFailed": "Tern kon niet starten: {error}",
+      "ternStopped": "Tern is gestopt na een fout: {error}\nLaad de pagina opnieuw om Tern opnieuw te starten.",
+      "stencilFailed": "Stencil kon niet starten: {error}",
+      "gpuDisabled": "Deze browser ondersteunt WebGPU niet of de functie staat uit.",
+      "gpuInsecure": "WebGPU werkt alleen op HTTPS-pagina’s en op localhost. {origin} is geen van beide.\nBied Tern aan via HTTPS (bijvoorbeeld met `tailscale serve`) of open het op localhost.",
+      "openAddress": "Open het adres dat `tern web serve` heeft weergegeven (het bevat ?token=…).",
+      "description": "Tern, de terminal in je browser."
+   },
+   "th": {
+      "connecting": "กำลังเชื่อมต่อ…",
+      "ternFailed": "ไม่สามารถเริ่ม Tern ได้: {error}",
+      "ternStopped": "Tern หยุดทำงานหลังเกิดข้อผิดพลาด: {error}\nโหลดหน้านี้ใหม่เพื่อเริ่มอีกครั้ง",
+      "stencilFailed": "ไม่สามารถเริ่ม Stencil ได้: {error}",
+      "gpuDisabled": "เบราว์เซอร์นี้ไม่รองรับ WebGPU หรือปิดใช้งานอยู่",
+      "gpuInsecure": "WebGPU ทำงานบนหน้า HTTPS หรือ localhost เท่านั้น แต่ {origin} ไม่ใช่ทั้งสองอย่าง\nให้บริการ Tern ผ่าน HTTPS (เช่น ใช้ `tailscale serve`) หรือเปิดผ่าน localhost",
+      "openAddress": "เปิดที่อยู่ที่ `tern web serve` แสดงไว้ (มี ?token=… อยู่ในที่อยู่)",
+      "description": "Tern เทอร์มินัลในเบราว์เซอร์"
+   },
+   "pl": {
+      "connecting": "Łączenie…",
+      "ternFailed": "Nie można uruchomić Tern: {error}",
+      "ternStopped": "Tern zatrzymał się po błędzie: {error}\nOdśwież stronę, aby uruchomić go ponownie.",
+      "stencilFailed": "Nie można uruchomić Stencil: {error}",
+      "gpuDisabled": "Ta przeglądarka nie obsługuje WebGPU lub ta funkcja jest wyłączona.",
+      "gpuInsecure": "WebGPU działa tylko na stronach HTTPS lub na localhost. Adres {origin} nie spełnia żadnego z tych warunków.\nUdostępnij Tern przez HTTPS (np. za pomocą `tailscale serve`) lub otwórz go na localhost.",
+      "openAddress": "Otwórz adres wyświetlony przez `tern web serve` (zawiera ?token=…).",
+      "description": "Tern — terminal w przeglądarce."
+   },
+   "tr": {
+      "connecting": "Bağlanıyor…",
+      "ternFailed": "Tern başlatılamadı: {error}",
+      "ternStopped": "Tern bir hatadan sonra durdu: {error}\nYeniden başlatmak için sayfayı yenileyin.",
+      "stencilFailed": "Stencil başlatılamadı: {error}",
+      "gpuDisabled": "Bu tarayıcı WebGPU’yu desteklemiyor veya özellik kapalı.",
+      "gpuInsecure": "WebGPU yalnızca HTTPS veya localhost sayfalarında çalışır. {origin} bunların hiçbiri değil.\nTern’i HTTPS üzerinden sunun (örneğin `tailscale serve` ile) veya localhost’ta açın.",
+      "openAddress": "`tern web serve` komutunun yazdırdığı adresi açın (adreste ?token=… bulunur).",
+      "description": "Tern, tarayıcıda çalışan terminal."
+   },
+   "it": {
+      "connecting": "Connessione in corso…",
+      "ternFailed": "Impossibile avviare Tern: {error}",
+      "ternStopped": "Tern si è fermato dopo un errore: {error}\nRicarica la pagina per riavviarlo.",
+      "stencilFailed": "Impossibile avviare Stencil: {error}",
+      "gpuDisabled": "Questo browser non supporta WebGPU oppure la funzione è disattivata.",
+      "gpuInsecure": "WebGPU funziona solo su pagine HTTPS o su localhost. {origin} non rientra in nessuno dei due casi.\nDistribuisci Tern via HTTPS (per esempio con `tailscale serve`) o aprilo su localhost.",
+      "openAddress": "Apri l’indirizzo mostrato da `tern web serve` (contiene ?token=…).",
+      "description": "Tern, il terminale nel browser."
+   },
+   "pt-PT": {
+      "connecting": "A ligar…",
+      "ternFailed": "Não foi possível iniciar o Tern: {error}",
+      "ternStopped": "O Tern parou após um erro: {error}\nRecarregue a página para o iniciar novamente.",
+      "stencilFailed": "Não foi possível iniciar o Stencil: {error}",
+      "gpuDisabled": "Este navegador não suporta WebGPU ou a funcionalidade está desativada.",
+      "gpuInsecure": "O WebGPU só funciona em páginas HTTPS ou localhost. {origin} não corresponde a nenhuma dessas condições.\nDisponibiliza o Tern por HTTPS (por exemplo, com `tailscale serve`) ou abre-o em localhost.",
+      "openAddress": "Abre o endereço apresentado por `tern web serve` (contém ?token=…).",
+      "description": "Tern, o terminal no navegador."
+   },
+   "hi": {
+      "connecting": "कनेक्ट हो रहा है…",
+      "ternFailed": "Tern शुरू नहीं हो सका: {error}",
+      "ternStopped": "एक त्रुटि के बाद Tern रुक गया: {error}\nइसे फिर से शुरू करने के लिए पेज दोबारा लोड करें।",
+      "stencilFailed": "Stencil शुरू नहीं हो सका: {error}",
+      "gpuDisabled": "यह ब्राउज़र WebGPU का समर्थन नहीं करता या यह सुविधा बंद है।",
+      "gpuInsecure": "WebGPU सिर्फ़ HTTPS या localhost पेजों पर चलता है। {origin} इनमें से कोई नहीं है।\nTern को HTTPS पर उपलब्ध कराएँ (जैसे `tailscale serve` से) या इसे localhost पर खोलें।",
+      "openAddress": "`tern web serve` से दिखाया गया पता खोलें (उसमें ?token=… है)।",
+      "description": "Tern, आपके ब्राउज़र में टर्मिनल।"
+   },
+   "bg": {
+      "connecting": "Свързване…",
+      "ternFailed": "Неуспешно стартиране на Tern: {error}",
+      "ternStopped": "Tern спря след грешка: {error}\nПрезаредете страницата, за да го стартирате отново.",
+      "stencilFailed": "Неуспешно стартиране на Stencil: {error}",
+      "gpuDisabled": "Този браузър не поддържа WebGPU или функцията е изключена.",
+      "gpuInsecure": "WebGPU работи само през HTTPS или на localhost. {origin} не отговаря на тези условия.\nПуснете Tern през HTTPS (например с `tailscale serve`) или го отворете на localhost.",
+      "openAddress": "Отворете адреса, изведен от `tern web serve` (съдържа ?token=…).",
+      "description": "Tern, терминалът в браузъра."
+   },
+   "bn": {
+      "connecting": "সংযোগ হচ্ছে…",
+      "ternFailed": "Tern চালু করা যায়নি: {error}",
+      "ternStopped": "একটি ত্রুটির পরে Tern থেমে গেছে: {error}\nআবার চালু করতে পৃষ্ঠাটি পুনরায় লোড করুন।",
+      "stencilFailed": "Stencil চালু করা যায়নি: {error}",
+      "gpuDisabled": "এই ব্রাউজারে WebGPU সমর্থিত নয় বা বন্ধ আছে।",
+      "gpuInsecure": "WebGPU শুধু HTTPS বা localhost-এ কাজ করে। {origin} কোনোটিই নয়।\nTern HTTPS দিয়ে পরিবেশন করুন (যেমন `tailscale serve` দিয়ে) অথবা localhost-এ খুলুন।",
+      "openAddress": "`tern web serve` যে ঠিকানা দেখায়, সেটি খুলুন (তাতে ?token=… আছে)।",
+      "description": "Tern, ব্রাউজারের টার্মিনাল।"
+   },
+   "cs": {
+      "connecting": "Připojování…",
+      "ternFailed": "Tern se nepodařilo spustit: {error}",
+      "ternStopped": "Tern se po chybě zastavil: {error}\nZnovu ho spustíte opětovným načtením stránky.",
+      "stencilFailed": "Stencil se nepodařilo spustit: {error}",
+      "gpuDisabled": "Tento prohlížeč WebGPU nepodporuje nebo je tato funkce vypnutá.",
+      "gpuInsecure": "WebGPU funguje jen přes HTTPS nebo na localhost. {origin} nesplňuje ani jednu podmínku.\nZpřístupněte Tern přes HTTPS (například pomocí `tailscale serve`) nebo ho otevřete na localhost.",
+      "openAddress": "Otevřete adresu vypsanou příkazem `tern web serve` (obsahuje ?token=…).",
+      "description": "Tern, terminál v prohlížeči."
+   },
+   "da": {
+      "connecting": "Opretter forbindelse…",
+      "ternFailed": "Tern kunne ikke startes: {error}",
+      "ternStopped": "Tern stoppede efter en fejl: {error}\nGenindlæs siden for at starte den igen.",
+      "stencilFailed": "Stencil kunne ikke startes: {error}",
+      "gpuDisabled": "Denne browser understøtter ikke WebGPU, eller funktionen er slået fra.",
+      "gpuInsecure": "WebGPU virker kun via HTTPS eller på localhost. {origin} opfylder ingen af kravene.\nGør Tern tilgængelig via HTTPS (f.eks. med `tailscale serve`), eller åbn Tern på localhost.",
+      "openAddress": "Åbn den adresse, som `tern web serve` viser (den indeholder ?token=…).",
+      "description": "Tern, terminalen i browseren."
+   },
+   "el": {
+      "connecting": "Σύνδεση…",
+      "ternFailed": "Δεν ήταν δυνατή η εκκίνηση του Tern: {error}",
+      "ternStopped": "Το Tern σταμάτησε μετά από σφάλμα: {error}\nΑνανεώστε τη σελίδα για να ξεκινήσει ξανά.",
+      "stencilFailed": "Δεν ήταν δυνατή η εκκίνηση του Stencil: {error}",
+      "gpuDisabled": "Αυτό το πρόγραμμα περιήγησης δεν υποστηρίζει WebGPU ή η λειτουργία είναι απενεργοποιημένη.",
+      "gpuInsecure": "Το WebGPU λειτουργεί μόνο μέσω HTTPS ή στο localhost. Το {origin} δεν πληροί καμία από αυτές τις προϋποθέσεις.\nΔιαθέστε το Tern μέσω HTTPS (π.χ. με `tailscale serve`) ή ανοίξτε το στο localhost.",
+      "openAddress": "Ανοίξτε τη διεύθυνση που εμφανίζει η εντολή `tern web serve` (περιέχει ?token=…).",
+      "description": "Tern, το τερματικό στο πρόγραμμα περιήγησης."
+   },
+   "et": {
+      "connecting": "Ühendamine…",
+      "ternFailed": "Terni ei õnnestunud käivitada: {error}",
+      "ternStopped": "Tern peatus vea tõttu: {error}\nSelle uuesti käivitamiseks laadi leht uuesti.",
+      "stencilFailed": "Stencilit ei õnnestunud käivitada: {error}",
+      "gpuDisabled": "See brauser ei toeta WebGPU-d või on see välja lülitatud.",
+      "gpuInsecure": "WebGPU töötab ainult HTTPS-i kaudu või aadressil localhost. {origin} ei vasta kummalegi tingimusele.\nTee Tern kättesaadavaks HTTPS-i kaudu (nt käsuga `tailscale serve`) või ava see aadressil localhost.",
+      "openAddress": "Ava käsu `tern web serve` kuvatud aadress (see sisaldab ?token=…).",
+      "description": "Tern, terminal brauseris."
+   },
+   "fa": {
+      "connecting": "در حال اتصال…",
+      "ternFailed": "Tern راه‌اندازی نشد: {error}",
+      "ternStopped": "Tern پس از یک خطا متوقف شد: {error}\nبرای اجرای دوباره، صفحه را دوباره بارگیری کنید.",
+      "stencilFailed": "Stencil راه‌اندازی نشد: {error}",
+      "gpuDisabled": "این مرورگر از WebGPU پشتیبانی نمی‌کند یا این قابلیت غیرفعال است.",
+      "gpuInsecure": "WebGPU فقط از طریق HTTPS یا روی localhost کار می‌کند. {origin} هیچ‌یک از این دو شرط را ندارد.\nTern را از طریق HTTPS (مثلاً با `tailscale serve`) ارائه کنید یا آن را روی localhost باز کنید.",
+      "openAddress": "نشانی نشان‌داده‌شده توسط `tern web serve` را باز کنید (این نشانی شامل ?token=… است).",
+      "description": "Tern، ترمینال در مرورگر."
+   },
+   "fi": {
+      "connecting": "Yhdistetään…",
+      "ternFailed": "Ternin käynnistys epäonnistui: {error}",
+      "ternStopped": "Tern pysähtyi virheen jälkeen: {error}\nKäynnistä se uudelleen lataamalla sivu uudelleen.",
+      "stencilFailed": "Stencilin käynnistys epäonnistui: {error}",
+      "gpuDisabled": "Tämä selain ei tue WebGPU:ta tai ominaisuus on poissa käytöstä.",
+      "gpuInsecure": "WebGPU toimii vain HTTPS-yhteydellä tai localhost-osoitteessa. {origin} ei täytä kumpaakaan ehtoa.\nTarjoa Tern HTTPS-yhteydellä (esimerkiksi komennolla `tailscale serve`) tai avaa se localhost-osoitteessa.",
+      "openAddress": "Avaa komennon `tern web serve` näyttämä osoite (se sisältää ?token=…).",
+      "description": "Tern, pääte selaimessa."
+   },
+   "fil": {
+      "connecting": "Kumokonekta…",
+      "ternFailed": "Hindi masimulan ang Tern: {error}",
+      "ternStopped": "Huminto ang Tern dahil sa isang error: {error}\nI-reload ang page para simulan ito ulit.",
+      "stencilFailed": "Hindi masimulan ang Stencil: {error}",
+      "gpuDisabled": "Hindi sinusuportahan ng browser na ito ang WebGPU o naka-off ito.",
+      "gpuInsecure": "Gumagana lang ang WebGPU sa HTTPS o localhost. Hindi natutugunan ng {origin} ang alinman sa dalawa.\nIhatid ang Tern sa HTTPS (halimbawa, gamit ang `tailscale serve`) o buksan ito sa localhost.",
+      "openAddress": "Buksan ang address na ipinakita ng `tern web serve` (may ?token=… ito).",
+      "description": "Tern, ang terminal sa browser."
+   },
+   "he": {
+      "connecting": "מתחבר…",
+      "ternFailed": "לא ניתן להפעיל את Tern: {error}",
+      "ternStopped": "Tern נעצר אחרי שגיאה: {error}\nטענו מחדש את הדף כדי להפעיל אותו שוב.",
+      "stencilFailed": "לא ניתן להפעיל את Stencil: {error}",
+      "gpuDisabled": "הדפדפן הזה אינו תומך ב-WebGPU או שהתכונה מושבתת.",
+      "gpuInsecure": "WebGPU פועל רק דרך HTTPS או ב-localhost. הכתובת {origin} אינה עומדת באף אחד מהתנאים.\nיש להגיש את Tern דרך HTTPS (למשל באמצעות `tailscale serve`) או לפתוח אותו ב-localhost.",
+      "openAddress": "יש לפתוח את הכתובת שמציגה הפקודה `tern web serve` (היא כוללת ?token=…).",
+      "description": "Tern, המסוף בדפדפן."
+   },
+   "hr": {
+      "connecting": "Povezivanje…",
+      "ternFailed": "Pokretanje Terna nije uspjelo: {error}",
+      "ternStopped": "Tern se zaustavio nakon pogreške: {error}\nPonovno učitajte stranicu da biste ga ponovno pokrenuli.",
+      "stencilFailed": "Pokretanje Stencila nije uspjelo: {error}",
+      "gpuDisabled": "Ovaj preglednik ne podržava WebGPU ili je ta značajka isključena.",
+      "gpuInsecure": "WebGPU radi samo putem HTTPS-a ili na adresi localhost. {origin} ne ispunjava nijedan uvjet.\nPoslužujte Tern putem HTTPS-a (primjerice naredbom `tailscale serve`) ili ga otvorite na adresi localhost.",
+      "openAddress": "Otvorite adresu koju ispisuje `tern web serve` (sadrži ?token=…).",
+      "description": "Tern, terminal u pregledniku."
+   },
+   "hu": {
+      "connecting": "Csatlakozás…",
+      "ternFailed": "A Tern nem indítható el: {error}",
+      "ternStopped": "A Tern hiba miatt leállt: {error}\nAz újraindításhoz töltse újra az oldalt.",
+      "stencilFailed": "A Stencil nem indítható el: {error}",
+      "gpuDisabled": "Ez a böngésző nem támogatja a WebGPU-t, vagy a funkció ki van kapcsolva.",
+      "gpuInsecure": "A WebGPU csak HTTPS-en vagy localhoston működik. A(z) {origin} egyik feltételnek sem felel meg.\nTegye elérhetővé a Ternt HTTPS-en (például a `tailscale serve` paranccsal), vagy nyissa meg localhoston.",
+      "openAddress": "Nyissa meg a `tern web serve` által kiírt címet (amelyben szerepel a ?token=…).",
+      "description": "Tern, a terminál a böngészőben."
+   },
+   "kk": {
+      "connecting": "Қосылуда…",
+      "ternFailed": "Tern іске қосылмады: {error}",
+      "ternStopped": "Tern қатеден кейін тоқтады: {error}\nҚайта іске қосу үшін бетті қайта жүктеңіз.",
+      "stencilFailed": "Stencil іске қосылмады: {error}",
+      "gpuDisabled": "Бұл браузер WebGPU технологиясын қолдамайды немесе ол өшірулі.",
+      "gpuInsecure": "WebGPU тек HTTPS арқылы немесе localhost мекенжайында жұмыс істейді. {origin} бұл шарттардың ешқайсысына сай емес.\nTern-ді HTTPS арқылы қолжетімді етіңіз (мысалы, `tailscale serve` пәрменімен) немесе localhost мекенжайында ашыңыз.",
+      "openAddress": "`tern web serve` шығарған мекенжайды ашыңыз (онда ?token=… бар).",
+      "description": "Tern — браузердегі терминал."
+   },
+   "lt": {
+      "connecting": "Jungiamasi…",
+      "ternFailed": "Nepavyko paleisti „Tern“: {error}",
+      "ternStopped": "Tern sustojo dėl klaidos: {error}\nIš naujo įkelkite puslapį, kad jį vėl paleistumėte.",
+      "stencilFailed": "Nepavyko paleisti „Stencil“: {error}",
+      "gpuDisabled": "Ši naršyklė nepalaiko „WebGPU“ arba ši funkcija išjungta.",
+      "gpuInsecure": "„WebGPU“ veikia tik per HTTPS arba adresu localhost. {origin} neatitinka nė vienos sąlygos.\nPasiekite „Tern“ per HTTPS (pvz., naudodami `tailscale serve`) arba atverkite jį adresu localhost.",
+      "openAddress": "Atverkite komandos `tern web serve` parodytą adresą (jame yra ?token=…).",
+      "description": "Tern – terminalas naršyklėje."
+   },
+   "ms": {
+      "connecting": "Sedang menyambung…",
+      "ternFailed": "Tern tidak dapat dimulakan: {error}",
+      "ternStopped": "Tern berhenti selepas ralat: {error}\nMuat semula halaman untuk memulakannya semula.",
+      "stencilFailed": "Stencil tidak dapat dimulakan: {error}",
+      "gpuDisabled": "Pelayar ini tidak menyokong WebGPU atau ciri itu dimatikan.",
+      "gpuInsecure": "WebGPU hanya berfungsi melalui HTTPS atau pada localhost. {origin} tidak memenuhi kedua-dua syarat ini.\nSajikan Tern melalui HTTPS (contohnya dengan `tailscale serve`) atau bukanya pada localhost.",
+      "openAddress": "Buka alamat yang dipaparkan oleh `tern web serve` (alamat itu mengandungi ?token=…).",
+      "description": "Tern, terminal dalam pelayar."
+   },
+   "nb": {
+      "connecting": "Kobler til…",
+      "ternFailed": "Kunne ikke starte Tern: {error}",
+      "ternStopped": "Tern stoppet etter en feil: {error}\nLast inn siden på nytt for å starte den igjen.",
+      "stencilFailed": "Kunne ikke starte Stencil: {error}",
+      "gpuDisabled": "Denne nettleseren støtter ikke WebGPU, eller funksjonen er slått av.",
+      "gpuInsecure": "WebGPU fungerer bare via HTTPS eller på localhost. {origin} oppfyller ingen av kravene.\nGjør Tern tilgjengelig via HTTPS (for eksempel med `tailscale serve`), eller åpne Tern på localhost.",
+      "openAddress": "Åpne adressen som `tern web serve` viser (den inneholder ?token=…).",
+      "description": "Tern, terminalen i nettleseren."
+   },
+   "ro": {
+      "connecting": "Se conectează…",
+      "ternFailed": "Tern nu a putut porni: {error}",
+      "ternStopped": "Tern s-a oprit după o eroare: {error}\nReîncărcați pagina pentru a-l porni din nou.",
+      "stencilFailed": "Stencil nu a putut porni: {error}",
+      "gpuDisabled": "Acest browser nu acceptă WebGPU sau funcția este dezactivată.",
+      "gpuInsecure": "WebGPU funcționează doar prin HTTPS sau pe localhost. {origin} nu îndeplinește niciuna dintre aceste condiții.\nPuneți Tern la dispoziție prin HTTPS (de exemplu, cu `tailscale serve`) sau deschideți-l pe localhost.",
+      "openAddress": "Deschideți adresa afișată de `tern web serve` (aceasta conține ?token=…).",
+      "description": "Tern, terminalul din browser."
+   },
+   "si": {
+      "connecting": "සම්බන්ධ වෙමින්…",
+      "ternFailed": "Tern ආරම්භ කළ නොහැකි විය: {error}",
+      "ternStopped": "දෝෂයකින් පසු Tern නතර විය: {error}\nඑය නැවත ආරම්භ කිරීමට පිටුව නැවත පූරණය කරන්න.",
+      "stencilFailed": "Stencil ආරම්භ කළ නොහැකි විය: {error}",
+      "gpuDisabled": "මෙම බ්‍රවුසරය WebGPU සඳහා සහාය නොදක්වයි, නැතහොත් එය අක්‍රිය කර ඇත.",
+      "gpuInsecure": "WebGPU ක්‍රියා කරන්නේ HTTPS හරහා හෝ localhost මත පමණි. {origin} මේ කොන්දේසි දෙකෙන් එකක්වත් සපුරන්නේ නැත.\nTern HTTPS හරහා ලබා දෙන්න (උදාහරණයක් ලෙස `tailscale serve` භාවිතයෙන්) හෝ localhost මත විවෘත කරන්න.",
+      "openAddress": "`tern web serve` පෙන්වන ලිපිනය විවෘත කරන්න (එහි ?token=… ඇත).",
+      "description": "Tern, බ්‍රවුසරයේ ටර්මිනලය."
+   },
+   "sk": {
+      "connecting": "Pripája sa…",
+      "ternFailed": "Tern sa nepodarilo spustiť: {error}",
+      "ternStopped": "Tern sa po chybe zastavil: {error}\nZnova ho spustíte opätovným načítaním stránky.",
+      "stencilFailed": "Stencil sa nepodarilo spustiť: {error}",
+      "gpuDisabled": "Tento prehliadač nepodporuje WebGPU alebo je táto funkcia vypnutá.",
+      "gpuInsecure": "WebGPU funguje len cez HTTPS alebo na adrese localhost. {origin} nespĺňa ani jednu podmienku.\nSprístupnite Tern cez HTTPS (napríklad príkazom `tailscale serve`) alebo ho otvorte na adrese localhost.",
+      "openAddress": "Otvorte adresu, ktorú vypíše `tern web serve` (obsahuje ?token=…).",
+      "description": "Tern, terminál v prehliadači."
+   },
+   "sr": {
+      "connecting": "Повезивање…",
+      "ternFailed": "Покретање апликације Tern није успело: {error}",
+      "ternStopped": "Tern се зауставио након грешке: {error}\nПоново учитајте страницу да бисте га поново покренули.",
+      "stencilFailed": "Покретање апликације Stencil није успело: {error}",
+      "gpuDisabled": "Овај прегледач не подржава WebGPU или је та функција искључена.",
+      "gpuInsecure": "WebGPU ради само преко HTTPS-а или на адреси localhost. {origin} не испуњава ниједан од тих услова.\nОмогућите приступ апликацији Tern преко HTTPS-а (на пример помоћу `tailscale serve`) или је отворите на адреси localhost.",
+      "openAddress": "Отворите адресу коју приказује `tern web serve` (садржи ?token=…).",
+      "description": "Tern, терминал у прегледачу."
+   },
+   "sv": {
+      "connecting": "Ansluter…",
+      "ternFailed": "Det gick inte att starta Tern: {error}",
+      "ternStopped": "Tern stoppades efter ett fel: {error}\nLäs in sidan igen för att starta den på nytt.",
+      "stencilFailed": "Det gick inte att starta Stencil: {error}",
+      "gpuDisabled": "Den här webbläsaren saknar stöd för WebGPU eller så är funktionen avstängd.",
+      "gpuInsecure": "WebGPU fungerar bara via HTTPS eller på localhost. {origin} uppfyller inget av kraven.\nGör Tern tillgängligt via HTTPS (till exempel med `tailscale serve`) eller öppna det på localhost.",
+      "openAddress": "Öppna adressen som `tern web serve` visar (den innehåller ?token=…).",
+      "description": "Tern, terminalen i webbläsaren."
+   },
+   "uk": {
+      "connecting": "Підключення…",
+      "ternFailed": "Не вдалося запустити Tern: {error}",
+      "ternStopped": "Tern зупинився через помилку: {error}\nПерезавантажте сторінку, щоб запустити його знову.",
+      "stencilFailed": "Не вдалося запустити Stencil: {error}",
+      "gpuDisabled": "Цей браузер не підтримує WebGPU або цю функцію вимкнено.",
+      "gpuInsecure": "WebGPU працює лише через HTTPS або на localhost. {origin} не відповідає жодній із цих умов.\nЗробіть Tern доступним через HTTPS (наприклад, за допомогою `tailscale serve`) або відкрийте його на localhost.",
+      "openAddress": "Відкрийте адресу, яку виводить `tern web serve` (вона містить ?token=…).",
+      "description": "Tern — термінал у браузері."
+   },
+   "ur": {
+      "connecting": "کنکشن قائم ہو رہا ہے…",
+      "ternFailed": "Tern شروع نہیں ہو سکا: {error}",
+      "ternStopped": "ایک خرابی کے بعد Tern رک گیا: {error}\nاسے دوبارہ شروع کرنے کے لیے صفحہ دوبارہ لوڈ کریں۔",
+      "stencilFailed": "Stencil شروع نہیں ہو سکا: {error}",
+      "gpuDisabled": "یہ براؤزر WebGPU کو سپورٹ نہیں کرتا یا یہ فیچر بند ہے۔",
+      "gpuInsecure": "WebGPU صرف HTTPS یا localhost پر کام کرتا ہے۔ {origin} ان میں سے کسی شرط پر پورا نہیں اترتا۔\nTern کو HTTPS پر دستیاب کریں (مثلاً `tailscale serve` کے ذریعے) یا اسے localhost پر کھولیں۔",
+      "openAddress": "`tern web serve` کا دکھایا ہوا پتہ کھولیں (اس میں ?token=… ہے)۔",
+      "description": "Tern، براؤزر میں ٹرمینل۔"
+   }
+}

@@ -1,0 +1,7 @@
+# Studio overlays: the ⌘K palette in the studio layout, speaking the tab strip's language: the
+# query in a soft pill, bare glyphs instead of icon tiles, the scope and the selection as tinted pills.
+ready
+layout studio
+split right
+palette
+shot layout-studio-palette

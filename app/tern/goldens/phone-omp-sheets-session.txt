@@ -1,0 +1,17 @@
+# /session on a phone over a busy chat (omp-chat's reply: a heading, links, bullets): the session
+# info sheet rises over the transcript, its glass blurring the reply under it so the sheet's rows
+# read cleanly; its Close footer pinned on the sheet's face. Shot first without the sheet, so the
+# reply it covers is in view.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/phone-omp-sheets-session.jsonl" until 3
+wait 600
+freeze-anims
+shot phone-omp-sheets-session-chat
+thaw
+surface-play "goldens/fixtures/phone-omp-sheets-session.jsonl" from 3 until 4
+wait 900
+freeze-anims
+shot phone-omp-sheets-session

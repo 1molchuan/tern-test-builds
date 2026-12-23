@@ -1,0 +1,10 @@
+# Directional focus goes back where it came from: in a T-junction (one pane on the left, two
+# stacked on the right) ⌥⌘← from the lower right pane, then ⌥⌘→, lands on the lower right pane
+# again, not the upper one the geometry alone would pick.
+ready
+split right
+split down
+key Alt+Meta+Left
+shot focus-t-junction-left
+key Alt+Meta+Right
+shot focus-t-junction-back

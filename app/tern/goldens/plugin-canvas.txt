@@ -1,0 +1,13 @@
+# A window-owned canvas persists as a native pane; only hello handles its Retry.
+ready
+plugins fixtures
+plugins run plugin.hello.canvas
+plugins expect "failing"
+shot plugin-canvas
+click "[data-surface='plugin.tern.canvas'] .sf-badge"
+plugins expect "passing"
+shot plugin-canvas-clicked
+palette "Reload plugins"
+key Enter
+plugins expect "passing"
+shot plugin-canvas-reloaded

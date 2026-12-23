@@ -1,0 +1,20 @@
+# Widget bar: the Disk widget in each style (the fixture's home volume,
+# 612 GB used of 994 GB): free (the default: the drive icon, `382 GB free`
+# over a hairline gauge of the space used), capsule (a battery-like capsule
+# 62% full, `62%`), platter (a platter whose wedge is the space used round
+# its spindle, `62%`) and text (the icon, `62%`); then the default in the
+# pills look's capsule.
+size 1280 800
+ready
+widgets fixture
+widgets set cwd spacer disk@free clock
+shot widgets-skin-disk-free
+widgets set cwd spacer disk@capsule clock
+shot widgets-skin-disk-capsule
+widgets set cwd spacer disk@platter clock
+shot widgets-skin-disk-platter
+widgets set cwd spacer disk@text clock
+shot widgets-skin-disk-text
+widgets look pills
+widgets set cwd spacer disk clock
+shot widgets-skin-disk-pills

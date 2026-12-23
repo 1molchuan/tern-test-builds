@@ -1,0 +1,20 @@
+# Focus Changes and Focus Branches & Tags from the palette: Files opens on that tab with keyboard focus
+# (files-focus-changes, files-focus-branches), and the palette lists Copy relative path for a file
+# block (files-copy-relative-path).
+ready
+git open fixture
+git wait
+palette "Focus Changes"
+key Enter
+wait 300
+shot files-focus-changes
+palette "Focus Branches"
+key Enter
+wait 300
+shot files-focus-branches
+key Escape
+file scratch sample.rs split
+wait 300
+palette "Copy relative"
+shot files-copy-relative-path
+key Escape

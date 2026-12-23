@@ -1,0 +1,42 @@
+[package]
+name = "stencil-diagram"
+description = "Native Mermaid layout and SVG figures with shared vector geometry and explicit image export."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-hash.workspace = true
+merman.workspace = true
+# Guards cached label advances.
+parking_lot.workspace = true
+# Unused: the features phf_macros 0.13 enables at build time (cssparser 0.36,
+# under merman-core's lol_html), so phf_shared 0.13 builds once ("One build",
+# workspace manifest).
+phf_shared_0_13.workspace = true
+serde_json.workspace = true
+skrifa.workspace = true
+stencil-color.workspace = true
+stencil-filetype.workspace = true
+stencil-i18n.workspace = true
+stencil-math.workspace = true
+stencil-media.workspace = true
+stencil-xml.workspace = true
+# Font matching and fallback for characters the page fonts lack, as for the
+# UI's text.
+stencil-text.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+xutf.workspace = true
+
+[dev-dependencies]
+stencil-checkout.workspace = true
+stencil-image.workspace = true
+stencil-svg.workspace = true
+# Draws diagrams on the GPU as the screen does (tests, `render_all`).
+stencil-ui.workspace = true
+
+[lints]
+workspace = true

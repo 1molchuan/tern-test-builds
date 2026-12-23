@@ -1,0 +1,9 @@
+# Bash failure: the cargo error output in full (expanded) in the run box, its line red down to a red dot beside `exit 1`.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-bash-fail.jsonl" until 6
+# Let the red wash down the run's line reach its end dot.
+wait 1000
+shot omp-tool-bash-fail

@@ -1,0 +1,31 @@
+# Viewing a subagent with the tray up: omp's composer shows its viewing header for IntentReview, and the tray says it instead: IntentReview's card selected and marked in the header's amber (a hairline ring, an eye after its dot, an amber cap on its scrubber segment), the header hidden, the composer as with no header, and at the cards' left the MAIN bar (MAIN reading bottom to top) now the way back. ←← then Home puts the keyboard on the MAIN bar (its ring; the composer shows no caret). Then omp's main agent works again: viewing holds the cards up, still marked, no header. At 470px the one line shows IntentReview's card after a short Main chip, no header; at 400px the tray is dots and the header shows. Then a nested agent (the header names AppleMetal above it): the header with its crumb shows, the card still marked.
+size 1280 800
+ready
+surface-play "goldens/fixtures/omp-tray-viewing.jsonl" until 1
+wait 700
+surface-play "goldens/fixtures/omp-tray-viewing.jsonl" from 1 until 2
+wait 700
+shot omp-tray-viewing
+key Left
+wait 150
+key Left
+wait 300
+key Home
+wait 300
+shot omp-tray-viewing-keys
+key Escape
+wait 700
+surface-play "goldens/fixtures/omp-tray-viewing.jsonl" from 2 until 3
+wait 1500
+shot omp-tray-viewing-working
+size 1280 470
+wait 500
+shot omp-tray-viewing-row
+size 1280 400
+wait 500
+shot omp-tray-viewing-dots
+size 1280 800
+wait 500
+surface-play "goldens/fixtures/omp-tray-viewing.jsonl" from 3 until 4
+wait 700
+shot omp-tray-viewing-nested

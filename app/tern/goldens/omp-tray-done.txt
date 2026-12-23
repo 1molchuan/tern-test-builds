@@ -1,0 +1,9 @@
+# A running agent and the done card alone, each card 360px wide, the clock in full beside the tool count and its gear (`2h 10m/236`). Then the done card's closer look: one line per finished agent, most recent first (dot, name, its last line, model · tools · time at the right; the failed one in red), scrolling inside the panel, then "+3 earlier".
+size 1280 800
+ready
+surface-play "goldens/fixtures/omp-tray-done.jsonl" until 1
+wait 700
+shot omp-tray-done-wide
+surface-play "goldens/fixtures/omp-tray-done.jsonl" from 1 until 2
+wait 700
+shot omp-tray-done

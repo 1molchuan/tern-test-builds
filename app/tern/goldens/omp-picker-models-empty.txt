@@ -1,0 +1,4 @@
+# The /model hub with a query that matches nothing: the empty state with Clear search.
+ready
+surface-play "goldens/fixtures/omp-picker-models-empty.jsonl" until s:1#14
+shot omp-picker-models-empty

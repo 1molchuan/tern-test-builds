@@ -1,0 +1,25 @@
+# Widget cards: the Grid size card pinned above its widget (`widgets card size`): the focused shell's
+# columns × rows and its cell count, the tab drawn to scale (one pane, ruled every ten cells, the
+# classic 80 × 24 outlined from its corner and how far the grid clears it), the font named in its own
+# face, the text size between its − / + steppers, the cell and the pane in px.
+size 1280 800
+ready
+widgets fixture
+widgets set cwd git spacer size cpu memory clock
+widgets card size
+wait 400
+shot widgets-card-size
+# Split right, then down, at a larger font: three panes on the map with their own sizes, the focused
+# one tinted and short of 80 × 24 (its outline and the row under the map in the warning color), the
+# reset button beside the steppers, and the foot's Zoom pane button with its keys.
+split right
+split down
+font 15
+widgets card size
+wait 400
+shot widgets-card-size-split
+# The pane zoomed: it fills the map, the head says so and the foot shows all panes again.
+zoom
+widgets card size
+wait 400
+shot widgets-card-size-zoomed

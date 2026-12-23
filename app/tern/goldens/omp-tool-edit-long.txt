@@ -1,0 +1,7 @@
+# Edit: a diff whose lines run past the card and hold CJK text; each long line wraps under its own text from its first column (no sideways scroll), its tint spans every row it fills, and the reply below clears the card.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-edit-long.jsonl" until 5
+shot omp-tool-edit-long

@@ -1,0 +1,55 @@
+[package]
+name = "stencil-git"
+description = "The UI-free git client core behind Tern's git blocks: repository reads, the commit graph, diffs, operations, undo, AI commit help and per-repository session state."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-filetype.workspace = true
+stencil-hash.workspace = true
+bytemuck.workspace = true
+jiff.workspace = true
+flume.workspace = true
+parking_lot.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+stencil-data.workspace = true
+stencil-color.workspace = true
+stencil-diff.workspace = true
+stencil-encoding.workspace = true
+stencil-i18n.workspace = true
+stencil-image.workspace = true
+stencil-math.workspace = true
+stencil-settings.workspace = true
+stencil-svg.workspace = true
+stencil-textbuf.workspace = true
+stencil-thread.workspace = true
+stencil-time.workspace = true
+stencil-vcs.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+web-time.workspace = true
+xutf.workspace = true
+
+# The in-process engine (`stencil_git::IN_PROCESS`): a browser tab and iOS
+# run git on an attached host instead.
+[build-dependencies]
+stencil-cfg.workspace = true
+
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
+stencil-os.workspace = true
+stencil-files.workspace = true
+sha2.workspace = true
+# `console::windowless`: git starts without a console window on Windows.
+ureq.workspace = true
+# ureq agents whose name lookups start their threads there (`stencil_thread::ureq`).
+stencil-thread = { workspace = true, features = ["ureq"] }
+tokio.workspace = true
+# The working tree's change stamps (`read`), kept by reviews across runs.
+
+[lints]
+workspace = true

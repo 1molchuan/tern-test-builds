@@ -1,0 +1,19 @@
+# Edit & resend from a prompt's hold menu on an iPhone (chat-actions-01): the row sends omp the
+# turn's `edit-turn` (omp rewinds past the prompt and puts it back in its composer) and the
+# composer, folded at rest, unfolds over the keyboard to edit it, typing engaged
+# (`phone-chat-actions-hold-edit`).
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-transcript-user.jsonl" until 61
+wait 300
+shot phone-chat-actions-hold-edit-before
+touch down 1 300 320
+wait 700
+touch up 1 300 320
+wait 400
+touch down 2 160 421
+touch up 2 160 421
+wait 600
+shot phone-chat-actions-hold-edit

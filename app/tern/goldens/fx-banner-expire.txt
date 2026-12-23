@@ -1,0 +1,16 @@
+# Banner expiry: a finished build's banner (on the desktop only completed work
+# gets one), its stay over, slides off to the right at full size (frozen 120 ms
+# into the slide), then is gone with its slot closed and the tab bar's bell
+# counting it.
+ready
+rename "web"
+split right
+ready
+alert done 0 "npm run build" 12
+focus left
+wait 7250
+motion-at 120
+shot fx-banner-expire
+thaw
+wait 1200
+shot fx-banner-expired

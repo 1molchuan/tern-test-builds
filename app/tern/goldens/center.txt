@@ -1,0 +1,55 @@
+# The Notification Center in full (design frame 7), at 1440×900. Needs you:
+# an omp edit waiting for permission (Approvals), Claude waiting on a
+# notification (Waiting) and a failed build (Failed), each a stack, the waits
+# aged past 2 min (error timers and eyebrows; the bell bumped once). Working:
+# an agent at 45% stacked on one with no percentage. Notification Center: "ovfs"
+# rang the bell ten times (Keep / Mute this tab), then the history, newest
+# group first: "spin" finished, and "prs" finished and rang, folded into a
+# stack with its count and an edge. The footer: Notification settings and ×.
+ready
+size 1440 900
+rename "acp"
+feed "goldens/fixtures/status-blocked.txt"
+tab new
+ready
+rename "claude"
+alert waiting "Claude needs your permission to use Bash: git push"
+tab new
+ready
+rename "import"
+alert failed "cargo build failed"
+tab new
+ready
+feed "goldens/fixtures/status-progress.txt"
+tab new
+ready
+feed "goldens/fixtures/status-working.txt"
+tab new
+ready
+rename "ovfs"
+alert bell
+alert bell
+alert bell
+alert bell
+alert bell
+alert bell
+alert bell
+alert bell
+alert bell
+alert bell
+tab new
+ready
+rename "prs"
+alert finished "Check status of earlier PRs"
+alert bell "vim review.md"
+tab new
+ready
+rename "spin"
+alert finished "Spindump stuck Tern instance"
+tab new
+ready
+needs age 130
+wait 100
+inbox
+wait 900
+shot center

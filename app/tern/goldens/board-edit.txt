@@ -1,0 +1,13 @@
+# Board block editing: the changelog card's details sheet (title, subtasks
+# to tick, Markdown notes), then a new card's inline editor below the flaky
+# test card (N), its title typed.
+ready
+board fixture launch
+zoom
+board select "changelog"
+board key details
+shot board-details
+board select "flaky"
+board key new_below
+board type "Cut the release branch #release"
+shot board-new-card

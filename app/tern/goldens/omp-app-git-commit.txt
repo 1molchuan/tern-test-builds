@@ -1,0 +1,4 @@
+# omp git after `c` and typing: the summary is a live borderless input with its 72-character counter; the button reads Commit.
+ready
+surface-play "goldens/fixtures/omp-app-git.jsonl" until s:2#48
+shot omp-app-git-commit

@@ -1,0 +1,9 @@
+# The agent hub's Activity tab on an iPhone: every event across agents with its agent and time, the
+# All, Errors, Responses and Tools filters and Follow; a tap jumps to that place in the agent's chat.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-panel-agent-hub-activity.jsonl" until 1
+wait 400
+shot phone-agents-activity

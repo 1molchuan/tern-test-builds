@@ -1,0 +1,9 @@
+# Code in a narrow omp chat wraps instead of scrolling sideways (Settings › Appearance › Programs › Wrap code, on by default): a Markdown fence's long line and a Read tool's code block both break at the column's edge, with no edge fade.
+size 640 760
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-wrap-code.jsonl"
+wait 300
+shot omp-wrap-code

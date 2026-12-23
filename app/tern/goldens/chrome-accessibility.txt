@@ -1,0 +1,29 @@
+# Opaque materials and clear outlines stay inside the smaller window
+# with enlarged chrome. Keyboard open/close remains available in all modes.
+# The timeline is frozen; `motion-at 1000` ends the arrivals and the last
+# overlay's exit before each shot.
+ready
+feed "goldens/fixtures/prompt-native.txt"
+font 18
+layout float
+increase-contrast on
+freeze-anims
+palette "Split"
+motion-at 1000
+shot chrome-accessibility-palette
+key Escape
+themes
+motion-at 1000
+shot chrome-accessibility-themes
+key Escape
+motion-at 1000
+shot chrome-accessibility-float
+layout studio
+prefs appearance
+motion-at 1000
+shot chrome-accessibility-preferences
+prefs close
+pane-headers always
+widgets set
+motion-at 1000
+shot chrome-accessibility-header-place

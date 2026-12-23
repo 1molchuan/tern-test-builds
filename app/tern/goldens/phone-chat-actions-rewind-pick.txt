@@ -1,0 +1,24 @@
+# omp's rewind page on an iPhone, picking by touch (chat-actions-03): each turn on the page is a
+# target omp marks with its `rewind-pick` action, so a tap on one moves the pick there as the
+# steppers would (a selection tick): from "turn 4/10" a tap on the "ok apply it" prompt below puts
+# omp's "Rewind to here" caption and accent bar on it, "turn 5/10" in the pad, and only the turns
+# under it dimmed (`phone-chat-actions-rewind-pick`). Rewind here then rewinds there and omp's toast
+# drops in under the top bar with its Undo, which stays 6 s (`phone-chat-actions-rewind-undo`).
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-rewind-pick.jsonl" until s:2#8
+wait 300
+touch down 1 315 507
+touch up 1 315 507
+wait 300
+surface-play "goldens/fixtures/omp-rewind-pick.jsonl" from s:2#8 until s:2#9
+wait 600
+shot phone-chat-actions-rewind-pick
+touch down 2 285 770
+touch up 2 285 770
+wait 300
+surface-play "goldens/fixtures/omp-rewind-pick.jsonl" from s:2#9 until s:1#2
+wait 700
+shot phone-chat-actions-rewind-undo

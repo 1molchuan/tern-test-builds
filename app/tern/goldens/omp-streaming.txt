@@ -1,0 +1,4 @@
+# An answer streaming into the transcript: markdown (heading, list, code) arriving delta by delta, the working indicator in the dock.
+ready
+surface-play "goldens/fixtures/omp-streaming.jsonl" until s:1#35
+shot omp-streaming

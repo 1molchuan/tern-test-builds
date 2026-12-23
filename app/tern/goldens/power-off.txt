@@ -1,0 +1,8 @@
+# Closing the session switches the window's last frame off like a CRT over
+# what comes next (the empty panel), frozen mid-collapse: a squeezed band
+# washing out to white.
+ready
+run "git log --oneline --decorate --graph -12 --color=always"
+power-off 0.15
+freeze-anims
+shot power-off

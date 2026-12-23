@@ -1,0 +1,59 @@
+# Tern on an iPhone (the iOS client's viewport: 390×844 points at 3×): the phone shell. The top bar
+# names the tab and where it is (Find, `/` commands, the bell and New tab at its end); the pane runs
+# edge to edge down to the window's foot, which stays free for a chat's composer, and a split tab
+# shows one pane at a time. The avatar slides the window aside to show the drawer lying under it:
+# who and where you are, what runs, search, then every session heading its tabs (Deck icon, title,
+# directory; the active one marked) with a split tab's other panes under it, New session, Files,
+# Settings, running under the home indicator. A press on the dimmed window slides it back; a
+# finger pulls it from the left edge, the window following it half out.
+# Settings open as a list of pages, each pushed with a back arrow; Esc goes back to the list.
+# The palette rises from the bottom. With the software keyboard up (the window short) the top
+# bar slims.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+tab new
+ready
+split right
+ready
+session new work
+ready
+tab new
+ready
+session switch default
+ready
+shot phone
+click .ph-menu
+wait 600
+shot phone-drawer
+click 370 420
+wait 600
+touch down 1 6 420
+touch move 1 150 420 steps 6
+wait 100
+shot phone-drawer-pull
+touch move 1 300 420 steps 6
+touch up 1 300 420
+wait 600
+key Escape
+wait 600
+prefs
+wait 500
+shot phone-settings
+prefs appearance
+wait 500
+shot phone-settings-page
+key Escape
+wait 500
+shot phone-settings-back
+prefs close
+palette
+wait 500
+shot phone-palette
+key Escape
+home-indicator 0
+size 390 420 3
+wait 400
+shot phone-keyboard

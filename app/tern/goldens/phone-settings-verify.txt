@@ -1,0 +1,17 @@
+# A new host's key on an iPhone (settings-08): the Hosts row of a host met for the first time says
+# so and offers Verify, which opens the fingerprint sheet at the large detent: the key in numbered
+# four-character blocks to compare with what `tern remote serve` printed there, Copy for the whole
+# key, and Cancel beside the white Trust and connect.
+size 390 844 3
+phone
+home-indicator 34
+ready
+remote loopback can@devbox
+remote loopback can@build-01
+remote state build-01 verify SHA256:Vn8Rt2Lw5Kq1Xz7Mp3Hs9Bd4Fj6Gc0Ya2Ue8Ti1Ro5
+prefs hosts
+wait 500
+shot phone-settings-verify-row
+click ".tn-hr-verify"
+wait 600
+shot phone-settings-verify

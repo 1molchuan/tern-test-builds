@@ -1,0 +1,19 @@
+# SQLite plot page on an iPhone (blocks-08): track lengths over their ids (a numeric X), pinched
+# in past the closest zoom (a fiftieth of the data's span): the zoom holds at the limit with one
+# rigid haptic (`system` lists it), the line cut at the plot's edge and the Y labels apart (3.11×10⁵ …).
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+sqlite area browse
+sqlite browse table tracks
+sqlite sheet plot
+sqlite plot load-all
+sqlite plot x "id"
+sqlite plot y1 "milliseconds"
+wait 900
+pinch 195 420 200 steps 12
+wait 600
+shot phone-blocks-sqlq-zoom
+system

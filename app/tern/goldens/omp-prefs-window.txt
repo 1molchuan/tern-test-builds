@@ -1,0 +1,11 @@
+# /settings over a live session as a window (Settings › Appearance › Programs › omp settings: Window, the default): omp's
+# prefs page a card centered over the pane on the dim, its pages a labeled column beside the document as Tern's own
+# Settings, the transcript and editor whole under it. A click on the dim closes it (omp's close action).
+size 1315 912
+ready
+surface-play "goldens/fixtures/omp-prefs-sheet.jsonl" until s:1#2
+wait 500
+shot omp-prefs-window
+size 760 700
+wait 300
+shot omp-prefs-window-narrow

@@ -1,0 +1,12 @@
+# A TypeScript file colored by its language server's semantic tokens over the
+# grammar's: the enum, interface and class where they are used in their type
+# color, method calls in the function color, fields in the field color.
+# Needs typescript-language-server (and typescript) on PATH.
+size 1280 800
+ready
+palette "Toggle Language Server"
+key Enter
+file open goldens/fixtures/semantic/queue.ts split
+file wait semantic
+wait 5000
+shot file-code-semantic

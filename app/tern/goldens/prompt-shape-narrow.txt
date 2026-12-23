@@ -1,0 +1,5 @@
+# Prompt shape rounded in a narrow window: whole right blocks go from the first, then the left side ends in `…` before its pointed end; the frame stays.
+size 760 720
+ready
+feed "goldens/fixtures/prompt-shaped-rainbow.txt"
+shot prompt-shape-narrow

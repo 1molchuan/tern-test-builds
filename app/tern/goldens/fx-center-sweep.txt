@@ -1,0 +1,42 @@
+# Clearing the history and what arrives after. Three tabs left a card each.
+# ⌫ on the selected card slides it away to the
+# right while the cards under it glide up (90 ms in, then at rest). × on the
+# Notification Center title clears the rest: the cards leave to the right one
+# after another from the top (60 ms and 150 ms in), then the column says
+# nothing needs you. Last, a command finishes while the column is open: its
+# card comes in from the right (90 ms in, then at rest).
+ready
+size 1440 900
+rename "build"
+alert done 0 "cargo test --workspace" 84
+tab new
+ready
+rename "notes"
+alert finished "Wrote the release notes"
+tab new
+ready
+rename "claude"
+alert finished "Answered the review"
+tab new
+ready
+rename "web"
+key Shift+Meta+i
+wait 700
+freeze-anims
+key Delete
+motion-at 90
+shot fx-center-dismiss-90
+motion-at 700
+shot fx-center-dismiss-rest
+click ".tn-ib-clr"
+motion-at 60
+shot fx-center-sweep-60
+motion-at 150
+shot fx-center-sweep-150
+motion-at 700
+shot fx-center-sweep-rest
+alert done 0 "npm run build" 12
+motion-at 90
+shot fx-center-arrive-90
+motion-at 700
+shot fx-center-arrive-rest

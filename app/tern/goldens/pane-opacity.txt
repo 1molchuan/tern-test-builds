@@ -1,0 +1,13 @@
+# Pane opacity apart from the window's: the window glass at 20 % with the panes at 90 %, so the
+# split's panes stand nearly solid over a clear window; then Settings › Appearance showing both
+# Opacity and Pane opacity. Dark, then light.
+ready
+appearance dark
+glass 20
+pane-glass 90
+run "echo pane opacity"
+shot pane-opacity-dark
+prefs appearance
+shot pane-opacity-prefs-dark
+appearance light
+shot pane-opacity-prefs-light

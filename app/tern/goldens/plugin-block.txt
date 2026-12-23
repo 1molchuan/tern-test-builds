@@ -1,0 +1,15 @@
+# Plugin blocks and lens clicks without a daemon: the palette's "New Counter block" (group Plugins, the block's icon) opens the hello fixture's counter beside the shell and `+` counts up; a click on a greeting lens's badge flips it through the window's own plugin host, which toasts.
+ready
+plugins fixtures
+palette "New Counter"
+shot plugin-block-palette
+key Enter
+plugins expect "Count: 0"
+type "+"
+plugins expect "Count: 1"
+focus left
+feed "goldens/fixtures/plugin-lens.txt"
+plugins expect "Hello"
+click "[data-role='lens.plugin.hello.greet'] .sf-badge"
+plugins expect "Goodbye"
+shot plugin-block

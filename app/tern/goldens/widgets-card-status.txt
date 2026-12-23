@@ -1,0 +1,14 @@
+# Widget cards: the Plugin segments card pinned above its widget (`widgets card status`): the hello
+# fixture's segments for the focused pane after `echo hello-status` (one of each tone, with and
+# without an icon or a command), grouped under the plugin's name, each command's label and keys on
+# its row, and a footer to Settings › Plugins.
+size 1280 800
+ready
+plugins fixtures
+widgets fixture
+widgets set cwd git run spacer status clock
+run "echo hello-status"
+wait 300
+widgets card status
+wait 400
+shot widgets-card-status

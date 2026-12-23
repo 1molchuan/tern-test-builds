@@ -1,0 +1,8 @@
+# A phone screenshot a tool returned: drawn at most 20 lines tall at its own ratio (a click opens it large), not the column's width.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-image-tall.jsonl" until 4
+wait 300
+shot omp-tool-image-tall

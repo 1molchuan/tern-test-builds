@@ -1,0 +1,11 @@
+# Move to Trash (⌘⌫), the toast with Undo, then ⌘Z puts it back (headless: a trash sandbox).
+ready
+files fixture small
+ready
+files select notes.txt
+key Meta+Backspace
+files wait
+shot files-trash
+key Meta+z
+files wait
+shot files-trash-undo

@@ -1,0 +1,31 @@
+# Settings › Terminal › Prompt › Prompt segments, the segment designer, opened from the palette
+# (Prompt segments…, which scrolls to it and focuses the Left list): a live preview of Classic in the
+# Rounded shape with a sample of every chosen segment, the Left and Right lists (glyph, name, sample)
+# and the catalog of every segment by family. Then: searching "battery" and ⏎ adds Battery to the
+# left; ⌥↑ twice moves it before the directory; ⌫ on the directory removes it; the reset button goes
+# back to Classic's own segments.
+size 1440 1600
+ready
+prefs terminal
+click ".tn-ps-o[data-style=classic]"
+palette "Prompt segments"
+key Enter
+wait 400
+shot prefs-prompt-segments
+click ".tn-sd-find input"
+type "battery"
+key Enter
+wait 400
+shot prefs-prompt-segments-added
+click ".tn-sd-list[data-side=left] .tn-sd-it[data-name=battery] .tx"
+key Alt+ArrowUp
+key Alt+ArrowUp
+wait 300
+shot prefs-prompt-segments-moved
+click ".tn-sd-list[data-side=left] .tn-sd-it[data-name=dir] .tx"
+key Backspace
+wait 300
+shot prefs-prompt-segments-removed
+click ".tn-sd-foot button"
+wait 400
+shot prefs-prompt-segments-reset

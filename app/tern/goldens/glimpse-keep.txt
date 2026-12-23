@@ -1,0 +1,20 @@
+# Placing a glimpse: picked up by its header it steps aside, the panes under it showing where it
+# would land (the right half of the first pane). Esc puts it back; its header's Keep beside puts
+# it next to the pane it opened over, for good.
+ready
+files fixture git
+ready
+split right
+ready
+files expand src
+files wait
+click ".ft-row[data-name='lib.rs']"
+wait 400
+drag-glimpse 1 right
+shot glimpse-drag
+key Escape
+wait 200
+click ".tn-pane.glimpse .tn-gl"
+wait 500
+ready
+shot glimpse-kept

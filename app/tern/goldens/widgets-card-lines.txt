@@ -1,0 +1,21 @@
+# Widget cards: the Scrollback card pinned above its widget (`widgets card lines`): the lines kept
+# against the scrollback limit, the map of the whole scrollback (a tick per command, the failed one
+# red, the view's window), where the view is, the commands it holds, its memory, and Find, Top, End
+# and Clear. At the live end, scrolled back, then with a full-screen program (less) over it.
+size 1280 800
+ready
+widgets fixture
+widgets set cwd git spacer lines size clock
+run "seq 1 500"
+run "ls /nonexistent-tern-dir"
+run "seq 1 180"
+run "echo done"
+widgets card lines
+wait 400
+shot widgets-card-lines
+scroll 200
+wait 400
+shot widgets-card-lines-back
+run "printf '127.0.0.1\\tlocalhost\\n255.255.255.255\\tbroadcasthost\\n' > \"$TMPDIR/hosts\" && (cd \"$TMPDIR\" && less hosts)"
+wait 400
+shot widgets-card-lines-alt

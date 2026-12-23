@@ -1,0 +1,7 @@
+# Studio overlays: omp's plan review in the studio layout. The lg sheet on the theme's glass, its
+# head tools and decision bar as pills with Approve and execute as the tinted primary.
+ready
+layout studio
+surface-play "goldens/fixtures/omp-panel-plan-review.jsonl" until 4
+freeze-anims
+shot layout-studio-plan

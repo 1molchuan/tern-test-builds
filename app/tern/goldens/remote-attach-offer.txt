@@ -1,0 +1,12 @@
+# Connecting to a host that kept nothing for this window opens a new session there; while another
+# of the host's windows runs sessions, Tern offers those instead: the host window picker opens on
+# them, ↵ attaches to one, Esc keeps the new session. The host is an in-process daemon (see
+# remote-hosts); window 3 there runs a session no window shows.
+ready
+appearance light
+remote loopback can@devbox
+remote kept-session 3 "deploy"
+remote offer-windows devbox
+shot remote-attach-offer
+appearance dark
+shot remote-attach-offer-dark

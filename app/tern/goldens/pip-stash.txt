@@ -1,0 +1,11 @@
+# A PiP thrown past its frame's right edge stashes: only a glass edge tab stays (click or ⌃⌥⌘P brings
+# it back).
+ready
+run "git log --oneline -30 --color=always"
+split right
+pip new br "example.com"
+focus left
+wait 500
+pip fling 2600 0
+wait 800
+shot pip-stash

@@ -1,0 +1,6 @@
+# Usage sheet with nothing used anywhere: the toolbar, then one centered empty state (gauge tile, 'No usage yet', a line on what fills the sheet, 'Untouched  Zai'), no figures and no calendar.
+ready
+surface-play "goldens/fixtures/omp-panel-usage-empty.jsonl" until 2
+wait 600
+freeze-anims
+shot omp-panel-usage-empty

@@ -1,0 +1,16 @@
+# Notice rows (omp.notice.<tone>): an @mention's file reads under the user's message, a warning, a block of background activity (a finished job, its artifact warning, a failed supervised process, a dispatched tangent), an error and the update notice. Each is an icon in its tone beside the message in the chat's face, paths and ids in tabular figures. Reader, then Spine (a lone row's icon on the rail) and Console (tone glyphs, warnings and errors in their color).
+size 1100 760
+ready
+surface-play "goldens/fixtures/omp-transcript-notice-rows.jsonl" until 4
+wait 300
+shot omp-transcript-notice-rows
+palette "Chat style: Spine"
+key Enter
+wait 300
+shot omp-transcript-notice-rows-spine
+palette "Chat style: Console"
+key Enter
+wait 300
+shot omp-transcript-notice-rows-console
+palette "Chat style: Reader"
+key Enter

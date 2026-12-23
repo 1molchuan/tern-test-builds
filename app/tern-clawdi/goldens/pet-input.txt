@@ -1,0 +1,65 @@
+# Input reactions: petting (purr hearts), typing paws heating up, the scroll
+# roll, the hunting crouch after a mouse shake, and the mochi lift of an
+# upward drag.
+size 500 557
+pet-size 40
+shape cat
+pet 3
+wait 900
+shot pet-purr
+cursor 20 20
+wait 1200
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 50
+global-input key
+wait 60
+shot pet-typing
+wait 2500
+global-input scroll 0 40
+wait 160
+shot pet-scroll
+wait 1000
+shake
+wait 420
+shot pet-hunting
+wait 1500
+stretch-pull 90 12
+wait 120
+shot pet-stretch-pull
+stretch-release

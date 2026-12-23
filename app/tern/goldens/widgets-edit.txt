@@ -1,0 +1,42 @@
+# Widget editor (Edit widgets…): an empty bar opens outlined in dashes ("Drag widgets here") under the
+# gallery of every widget, live previews by section; widgets in the bar wear a remove button and their
+# tiles dim. The GPU tile dragged over the bar opens a gap between CPU and Memory (its copy follows
+# the pointer) and lands there on release. The clock dragged up out of the bar fades and is removed.
+size 1280 800
+ready
+widgets fixture
+widgets edit
+shot widgets-edit-empty
+widgets set cwd spacer cpu memory@ring clock
+shot widgets-edit
+down 600 622
+move 620 640
+move 900 720
+move 1120 786
+wait 400
+shot widgets-edit-drag-in
+up 1120 786
+wait 500
+shot widgets-edit-dropped
+down 1241 787
+move 1236 777
+move 1200 700
+wait 300
+shot widgets-edit-drag-out
+up 1200 700
+widgets edit off
+shot widgets-edit-done
+# The editor with the bar in pills (its header's Widget bar style picker), a tile dragged past the
+# last widget opening its gap at the bar's end.
+widgets look pills
+widgets edit
+widgets set cpu clock
+down 600 622
+move 620 640
+move 900 720
+move 1200 786
+wait 400
+shot widgets-edit-pills-drag-end
+up 1200 786
+widgets edit off
+widgets look plain

@@ -1,0 +1,27 @@
+# Cursor motion (Settings › Appearance › Cursor): a 160 ms glide, the Warp trail and the Ripple pulse picked on
+# the page. A paced recording shows the cursor at a prompt, jumps it across the pane at 400 ms (gliding there,
+# the warp stretching after it at 40 ms, both done by 300 ms), then turns it from block to bar at 900 ms (the
+# ripple spreading at 60 ms).
+ready
+prefs appearance
+prefs search "cursor"
+click "[aria-label=\"Increase Glide\"]"
+click "[aria-label=\"Increase Glide\"]"
+click "[aria-label=\"Increase Glide\"]"
+click "[aria-label=\"Increase Glide\"]"
+click ".pf-seg[aria-label=Trail] button:nth-child(2)"
+click ".pf-seg[aria-label=Pulse] button:nth-child(2)"
+wait 400
+shot cursor-motion-prefs
+prefs close
+surface-play "goldens/fixtures/cursor-motion.jsonl" paced
+wait 440
+freeze-anims
+shot cursor-motion-warp-40
+thaw
+wait 260
+shot cursor-motion-warp-rest
+wait 260
+freeze-anims
+shot cursor-motion-ripple-60
+thaw

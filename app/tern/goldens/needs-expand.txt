@@ -1,0 +1,50 @@
+# › expands a needs-you card in place (design frames 5–6). The git push
+# approval: the pane's last lines as a preview, then Allow once and Deny as
+# full-width rows. The database question: its three options as numbered rows.
+# The sign-in: Copy ABCD-1234 and Open link. The plan: Approve and Deny. Four
+# stacks fill the stage: the program waiting on its notification shows as
+# "1 more" in the pill under them.
+ready
+rename "OMP"
+surface-play "goldens/fixtures/park-omp2.jsonl"
+needs age 130
+tab new
+ready
+rename "STORE"
+surface-play "goldens/fixtures/needs-question.jsonl"
+needs age 50
+tab new
+ready
+rename "PRS"
+feed "goldens/fixtures/status-auth.txt"
+needs age 20
+tab new
+ready
+rename "PLAN"
+surface-play "goldens/fixtures/needs-plan.jsonl"
+needs age 5
+tab new
+ready
+rename "CLAUDE"
+running "claude"
+alert waiting "Claude is waiting for your input"
+tab new
+ready
+wait 500
+shot needs-expand-rest
+hover "#needs .g-approvals .tn-nd-card"
+click "#needs .g-approvals .tn-nd-more"
+wait 900
+shot needs-expand-approval
+hover "#needs .g-questions .tn-nd-card"
+click "#needs .g-questions .tn-nd-more"
+wait 900
+shot needs-expand-question
+hover "#needs .g-sign-ins .tn-nd-card"
+click "#needs .g-sign-ins .tn-nd-more"
+wait 900
+shot needs-expand-sign-in
+hover "#needs .g-plans .tn-nd-card"
+click "#needs .g-plans .tn-nd-more"
+wait 900
+shot needs-expand-plan

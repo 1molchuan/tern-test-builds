@@ -1,0 +1,11 @@
+# The pane & tab sheet on an iPhone at its Medium detent, where ⋯ opens it: a little over half the
+# screen, floating inset with round corners on the sheet's glass, where its body doesn't scroll and
+# a drag up grows it. The scrim stays dimmed down to Medium.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+click .ph-more
+wait 900
+shot phone-sheet-medium

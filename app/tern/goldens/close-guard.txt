@@ -1,0 +1,21 @@
+# A locked session refuses ⌘W with a toast; unlocked, ⌘W over a running
+# program asks Close / Cancel: Cancel keeps it, Close ends it.
+ready
+split right
+run "sleep 600"
+session lock
+key Meta+w
+wait 300
+shot close-guard-locked
+session lock
+key Meta+w
+wait 300
+shot close-guard-confirm
+click ".mdl-cancel"
+wait 300
+shot close-guard-cancel
+key Meta+w
+wait 300
+click ".mdl-go"
+wait 300
+shot close-guard-closed

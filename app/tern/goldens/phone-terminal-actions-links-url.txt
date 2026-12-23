@@ -1,0 +1,15 @@
+# Holding a URL on the phone (terminal-actions-09): the card names the URL (scheme dim, host strong,
+# path dim) over its menu: Open link (where the settings send links), the other place of Open in
+# Tern and Open in browser, Copy link, then Share….
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "cd \"{fixtures}\" && clear && printf \"  --> sample.rs:120:4\\nsee gone.rs:3 (no such file: plain)\\nmodels/ holds the meshes\\ndocs: https://example.com/guide\\n\""
+ready
+expect "example.com"
+wait 300
+link-read
+link-hold "example.com"
+wait 700
+shot phone-terminal-actions-links-url

@@ -1,0 +1,22 @@
+# Widget bar from fixed data (`widgets fixture`): this computer's meters in each style (CPU as a graph
+# and a bar, memory as a bar and a ring, GPU as text, the disk, the network, the load average), then
+# past a flexible space the AI usage from omp (Claude at a warning level, its 5h, 7d and Fable windows
+# with no refresh button; Codex) and the clock. Then the usage widgets as rings and text beside the
+# agents widget.
+size 1280 800
+ready
+widgets fixture
+widgets set cpu cpu@bar memory memory@ring gpu@text disk network load spacer usage:anthropic usage:openai-codex clock
+shot widgets-bar
+widgets set usage:anthropic@ring usage:github-copilot@text spacer agents clock
+shot widgets-bar-usage
+# The bar's looks (Widget bar style), each set apart its own way: soft pills, hairline outlines, and
+# hairlines between the widgets (none beside the flexible space).
+widgets set cwd spacer cpu memory@ring usage:anthropic clock
+widgets look pills
+shot widgets-bar-pills
+widgets look outline
+shot widgets-bar-outline
+widgets look divided
+shot widgets-bar-divided
+widgets look plain

@@ -1,0 +1,51 @@
+# Needs-you stacks, folding and unfolding (motion). The setup is
+# needs-stage's: Approvals folded (its front the git push approval, the
+# "Allow edit?" from two panes as the edge behind it), Questions, the failed
+# build. A click unfolds Approvals, frozen 90 ms in (the edge has left its
+# place under the front on its way down, scaling up, its face fading in; the
+# front and the stacks below glide down; the header is not there yet) and
+# 220 ms in (the header fading in, the cards near their places), then at
+# rest. Show less folds it, frozen 80 ms in (the header fading where it
+# stood, the second card going back under the front), then at rest: the
+# folded stack again, its edge 8 px under the front.
+ready
+rename "OMP"
+surface-play "goldens/fixtures/park-omp2.jsonl"
+split right
+ready
+feed "goldens/fixtures/status-blocked.txt"
+tab new
+ready
+rename "ACP"
+feed "goldens/fixtures/status-blocked.txt"
+needs age 125
+tab new
+ready
+rename "REAS"
+feed "goldens/fixtures/status-question.txt"
+needs age 40
+tab new
+ready
+rename "IMPORT"
+running "cargo build --release"
+alert failed "cargo build --release failed"
+tab new
+ready
+wait 500
+freeze-anims
+click "#needs .g-approvals .tn-nd-face"
+motion-at 90
+shot fx-needs-unfold-90
+motion-at 220
+shot fx-needs-unfold-220
+motion-at 1000
+shot fx-needs-unfold-rest
+thaw
+wait 200
+freeze-anims
+click "#needs .g-approvals .tn-nd-less"
+motion-at 80
+shot fx-needs-fold-80
+motion-at 1000
+shot fx-needs-fold-rest
+thaw

@@ -1,0 +1,20 @@
+# Carly at the foot of the Attention sheet: with nothing waiting the sheet says so, and her pill asks
+# about the pane you came from. Asked, her answer is a page in the sheet (‹ Needs you · Carly ·
+# Chat): her steps folded with the live one in the head, then her reply over her pill. Answered,
+# her shell code card offers Run in the pane she was asked about (named, before Copy).
+size 390 844 3
+phone
+home-indicator 34
+ready
+inbox
+wait 700
+shot phone-attention-empty
+carly ask "why did my build fail?"
+carly step ok "Read the build pane"
+carly step bad "Run cargo check"
+carly command run "cargo build --release"
+wait 600
+shot phone-attention-carly
+carly reply "The build stops at `src/main.rs:12`: **`total` isn't declared** in that scope. Declare it before the loop, then build again:\n\n```sh\ncargo build --release\n```"
+wait 600
+shot phone-attention-carly-answer

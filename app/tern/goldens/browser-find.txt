@@ -1,0 +1,14 @@
+# Find on a browser block's page (⌘F, PCs Ctrl+F): the find bar floats over
+# the block's top-right corner, as over a terminal, saying "Find on page".
+# Headless has no web view, so no engine answers: the bar shows the query
+# without a count.
+ready
+browser open "example.com"
+webview ".tn-pane.on .kit-web-page" url "https://example.com/"
+webview ".tn-pane.on .kit-web-page" title "Example Domain"
+webview ".tn-pane.on .kit-web-page" loading 1
+wait 450
+key Meta+f
+type "domain"
+wait 300
+shot browser-find

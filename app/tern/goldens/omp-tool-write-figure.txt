@@ -1,0 +1,23 @@
+# Writes of figure files drawn as their fences draw in a message: an SVG, a mermaid file and an OBJ. Mid-stream, the SVG and the model build up over their growing source while the mermaid file stays code until it is complete; written, each card folds to its drawing with the source below the clamp; then the SVG's and the model's Source toggles show their code in place of the drawing, in Reader and in Console (the style change redraws the figures, so they are toggled again).
+size 1100 1900
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-write-figure.jsonl" until 4
+wait 1000
+shot omp-tool-write-figure-streaming
+surface-play "goldens/fixtures/omp-tool-write-figure.jsonl" from 4 until 5
+wait 1000
+shot omp-tool-write-figure
+click ".sfig .mfig-source"
+click ".m3d .mfig-source"
+wait 300
+shot omp-tool-write-figure-source
+palette "Chat style: Console"
+key Enter
+wait 300
+click ".sfig .mfig-source"
+click ".m3d .mfig-source"
+wait 300
+shot omp-tool-write-figure-source-console

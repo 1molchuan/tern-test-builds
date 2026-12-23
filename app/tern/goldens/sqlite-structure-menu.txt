@@ -1,0 +1,21 @@
+# SQLite block, Database Structure area: the sample fixture with row counts
+# shown, albums unfolded (key and link marks on its id and artist_id) and
+# its context menu open (Browse, Modify…, Create index…; Copy create
+# statement, Copy name; the Export row's CSV and JSON buttons; Delete…
+# last); then the Schema sheet beside Execute with tracks and its fields
+# picked and the sheet's menu (its copies add the drop-style Copy SELECT
+# or INSERT statement and the Clipboard and drop options).
+ready
+sqlite fixture sample
+zoom
+sqlite structure counts
+sqlite structure open "albums"
+sqlite structure select "albums"
+sqlite structure menu
+shot sqlite-structure-menu
+key Escape
+sqlite area execute
+sqlite sheet schema
+sqlite structure sheet select "tracks"
+sqlite structure sheet menu
+shot sqlite-structure-sheet-menu

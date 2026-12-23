@@ -1,0 +1,4 @@
+# An ASCII PLY with vertices and no faces is a point cloud: colored splats.
+ready
+file open models/scan.ply split
+shot file-ply-points

@@ -1,0 +1,7 @@
+# A Rust file shot on the frame it finished loading, before any frame pulled its highlighting:
+# the capture waits for the viewport's spans itself (`highlight::settle_trackers`), so the code is colored.
+ready
+file open sample.rs split nowait
+wait 500
+file wait loaded
+shot file-code-fresh

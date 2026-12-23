@@ -1,0 +1,5 @@
+# The theme picker arrowed to Nord: the whole window (terminal, tab bar, chrome) previews it live.
+ready
+run "printf '\\e[31mred \\e[32mgreen \\e[33myellow \\e[34mblue \\e[35mmagenta \\e[36mcyan \\e[90mdim\\e[0m\\n'; git log --oneline -8 --color=always"
+themes "nord"
+shot themes-picker

@@ -1,0 +1,23 @@
+# The pane & tab sheet on an iPhone (390×844 points at 3×, the phone shell over the home
+# indicator): ⋯ in the top bar opens it floating at Medium; dragged up by its grabber it grows to
+# its Large detent, just under the top bar, over a dimmed scrim. A grabber, then the pane (its
+# icon in a disc; its name over its tab, when named
+# otherwise, and directory, left-aligned) with Done; a search
+# field (the palette); the Files, Git, Find and Note tiles; This pane (Watch in corner, Park pane,
+# Move to…, Restart shell, the Text size stepper, Close pane in this split tab); This tab (Rename…,
+# Color as a line of dots, Limits, Close tab in red).
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+split right
+ready
+click .ph-more
+wait 900
+touch down 1 195 389
+touch move 1 195 60 steps 8
+wait 100
+touch up 1 195 60
+wait 900
+shot phone-sheet-large

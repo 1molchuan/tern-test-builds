@@ -1,0 +1,94 @@
+[package]
+name = "stencil-window"
+description = "The generic Stencil app runtime: runs stencil-ui documents in stencil-platform windows with frame pacing, menus, accessibility and extensions, behind one command line for every app (stencil-harness adds headless sessions, scenarios and live control)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+autotests = false
+
+# Host services an app opts into; each turns on the same `stencil-platform`
+# feature and the window items built on it.
+[features]
+# Opt in to the system's Reduce Transparency preference.
+reduce-transparency = ["stencil-ui/reduce-transparency", "stencil-platform/reduce-transparency", "stencil-effects/reduce-transparency"]
+# `register` / `unregister` of the app's URL schemes and file types.
+associations = ["stencil-platform/associations"]
+# Share rows in menus (`MenuItem::Share`) and their `ShareFinished` outcome.
+share = ["stencil-platform/share"]
+# The Dock menu and tray icon (`Menus::set_dock`, `Menus::set_tray`).
+tray = ["stencil-platform/tray"]
+# The app's web view policy (`App::WEB_VIEWS`, `#[app(web_views = …)]`).
+webview = ["stencil-platform/webview"]
+# A document's system integration (`system`): dialogs, shell calls,
+# notifications, Dock and window state, global shortcuts and input,
+# permissions, shares, associations and sounds.
+system = [
+	"associations",
+	"share",
+	"stencil-platform/global-input",
+	"stencil-platform/notifications",
+	"stencil-platform/sound",
+]
+
+[dependencies]
+flume.workspace = true
+parking_lot.workspace = true
+serde = { workspace = true, optional = true }
+serde_json.workspace = true
+stencil-i18n.workspace = true
+stencil-macros.workspace = true
+stencil-math.workspace = true
+# Custom cursors' documents (`cursors`).
+stencil-media.workspace = true
+stencil-os.workspace = true
+stencil-platform = { workspace = true, features = ["locale"] }
+stencil-thread.workspace = true
+stencil-trace.workspace = true
+stencil-ui.workspace = true
+tracing.workspace = true
+web-time.workspace = true
+
+# The web build's entry (`web::mount`, which `#[app]` exports to the page).
+[build-dependencies]
+stencil-cfg.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys.workspace = true
+
+[dev-dependencies]
+# The `effects` example only (never the src unit tests): its kit theme, the
+# chrome, devtools and spelling it registers, and the harness its world and
+# shots run on (and the integration tests' headless sessions).
+stencil-devtools.workspace = true
+stencil-effects.workspace = true
+stencil-harness.workspace = true
+# `examples/app-icon.rs` and `examples/mask.rs`: render an SVG into the
+# bundle icon set and into a template image.
+png.workspace = true
+stencil-color.workspace = true
+stencil-image.workspace = true
+stencil-kit.workspace = true
+stencil-spelling.workspace = true
+stencil-theme-geist.workspace = true
+# `HungGpus`' unit tests.
+tempfile.workspace = true
+
+# Linux's crash marker is shared with the next process without signal handlers.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
+# The GPU opening tests end a worker thread in place.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+libc.workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+[lints]
+workspace = true

@@ -1,0 +1,10 @@
+# Notebook block running cells with Tern's own kernel (a plain python, no
+# IPython): every cell of the run fixture runs, then the notebook waits for
+# the kernel to go idle — counts, a stream, stderr, a matplotlib figure, a
+# dict result and a NameError traceback.
+ready
+notebook fixture run
+zoom
+notebook run all
+notebook wait
+shot notebook-run

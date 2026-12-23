@@ -1,0 +1,8 @@
+# Find and replace open (⌥⌘F) with a query and a replacement.
+ready
+file scratch sample.rs split
+file find "queue"
+key Alt+Meta+f
+type "line"
+file wait
+shot file-replace

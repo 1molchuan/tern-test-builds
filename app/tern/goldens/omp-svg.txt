@@ -1,0 +1,18 @@
+# SVG fences in omp's answers drawn as figures in the theme's palette: a finished pipeline figure (boxes, arrows, labels in var(--…) tokens and currentColor) and a still-streaming bar chart cut off mid-tag, showing the bars that arrived. Reader, then Console; then the stream finishes and the chart completes; then a narrow pane (figures shrink to the column, aspect kept).
+size 1315 912
+ready
+surface-play "goldens/fixtures/omp-svg.jsonl" until 1
+wait 1000
+shot omp-svg
+palette "Chat style: Console"
+key Enter
+wait 300
+shot omp-svg-console
+palette "Chat style: Reader"
+key Enter
+surface-play "goldens/fixtures/omp-svg.jsonl" from 1 until 2
+wait 1000
+shot omp-svg-done
+size 520 820
+wait 300
+shot omp-svg-narrow

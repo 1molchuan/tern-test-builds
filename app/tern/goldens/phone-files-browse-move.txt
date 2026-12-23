@@ -1,0 +1,19 @@
+# Files on the phone, moving (files-browse-11): Move opens a folder picker sheet that starts where the
+# items are, lists folders only and drills in; Move here is the white pill, New Folder sits under the
+# folders.
+size 390 844 3
+phone
+home-indicator 34
+ready
+files fixture git
+ready
+files page src
+click .fb-ib
+wait 300
+click .pop .mi:last-child
+wait 300
+click .fb-rows > .fb-row:nth-child(2)
+click .fb-rows > .fb-row:nth-child(3)
+click .fb-sa:nth-child(4)
+wait 700
+shot phone-files-browse-move

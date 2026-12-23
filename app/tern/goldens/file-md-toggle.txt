@@ -1,0 +1,6 @@
+# Rendered → Source keeps the reading position: scrolled to the table, then toggled.
+ready
+file open notes.md split
+file goto 32
+file mode source
+shot file-md-toggle

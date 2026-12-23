@@ -1,0 +1,13 @@
+# A plugin block's timer runs on the session's virtual clock: `t` on the hello fixture's counter starts a one-second timer that adds a "Rang" badge; half a second on it is not there yet, `wait` past the second fires it, the same in every run.
+ready
+plugins fixtures
+palette "New Counter"
+key Enter
+plugins expect "Count: 0"
+type "t"
+# The worker starts the timer when it handles the key, in real time: hold the
+# clock until it has (the count shows already, so this waits for the plugins).
+plugins expect "Count: 0"
+shot plugin-timer-waiting
+wait 700
+shot plugin-timer

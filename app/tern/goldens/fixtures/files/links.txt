@@ -1,0 +1,5 @@
+Quick Look: force-click a path or a link.
+
+The parser lives in sample.rs:120:4 and the notes in notes.md:20.
+The banner is wide.png; the docs are at https://example.com/docs.
+A file that is not there: gone.rs

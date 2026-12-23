@@ -1,0 +1,13 @@
+# A 3D model on an iPhone: one finger orbits (momentum, rubber band at the poles), a pinch
+# zooms; the pill holds ⌂ (flies home), the `Model | Text` switch and ⓘ at its end. The
+# desktop's reset and ⓘ icons stay off the phone.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open models/house.obj
+file wait
+wait 300
+shot phone-files-open-media-model

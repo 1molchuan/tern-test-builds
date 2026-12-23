@@ -1,0 +1,38 @@
+# SQLite block: Export data (DB4S's Export data as CSV / JSON) on the
+# sample fixture with an attached in-memory "scratch" database: albums
+# preselected among every schema's tables and views; then artists and
+# scratch.notes added with a custom separator, no quoting and CR+LF; the
+# empty selection refused; Export data as JSON written to a file beside
+# the database (the toast); albums as CSV with semicolons and CR+LF
+# written to a file; and a query's export (the remembered CSV options),
+# whose SQL replaces the table list, written too.
+ready
+sqlite fixture sample
+zoom
+sqlite tools attach ":memory:"
+sqlite tools alias "scratch"
+sqlite tools ok
+sqlite exec "CREATE TABLE scratch.notes(id INTEGER PRIMARY KEY, body TEXT)"
+sqlite dialogs export-csv albums
+shot sqlite-export-data
+sqlite dialogs select artists on
+sqlite dialogs select scratch.notes on
+sqlite dialogs separator other "#"
+sqlite dialogs quote none
+sqlite dialogs newline crlf
+shot sqlite-export-data-options
+sqlite dialogs none
+sqlite dialogs accept
+shot sqlite-export-data-empty
+sqlite dialogs cancel
+sqlite dialogs export-json albums
+shot sqlite-export-json
+sqlite dialogs accept albums.json
+shot sqlite-export-json-done
+sqlite dialogs export-csv albums
+sqlite dialogs separator ;
+sqlite dialogs newline crlf
+sqlite dialogs accept albums.csv
+sqlite dialogs export-query csv "SELECT title, released FROM albums WHERE released > '1990' ORDER BY released"
+shot sqlite-export-query
+sqlite dialogs accept query.csv

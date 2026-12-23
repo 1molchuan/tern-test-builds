@@ -1,0 +1,23 @@
+# Widget bar: the Grid size widget in each style. Map (the default): the tab's pictogram, its one pane
+# in outline, then columns×rows. Text: columns×rows alone. Columns: the width in columns. Pixels: the
+# pane's box in px.
+size 1280 800
+ready
+widgets fixture
+widgets set cwd spacer size@map clock
+shot widgets-skin-size-map
+widgets set cwd spacer size@text clock
+shot widgets-skin-size-text
+widgets set cwd spacer size@cols clock
+shot widgets-skin-size-cols
+widgets set cwd spacer size@pixels clock
+shot widgets-skin-size-pixels
+# Split right, then down: the map draws the three panes with the focused one in the accent, and the
+# focused grid, narrower than 80 columns and shorter than 24 rows, reads in the warning color.
+split right
+split down
+widgets set cwd spacer size@map clock
+shot widgets-skin-size-map-split
+# The pills look: the map in its capsule.
+widgets look pills
+shot widgets-skin-size-pills

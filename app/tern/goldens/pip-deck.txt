@@ -1,0 +1,16 @@
+# Five PiPs in one corner don't fit a column: it collapses into a deck (the front card whole, three
+# peeks behind it, a +4 chip on its inner corner).
+ready
+run "git log --oneline -30 --color=always"
+split right
+pip new br "example.com"
+pip new br "stencil.so"
+pip new br "omp.sh"
+pip new br "example.org"
+pip new br "example.net"
+focus left
+wait 700
+shot pip-deck
+pip fan
+wait 700
+shot pip-deck-fan

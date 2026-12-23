@@ -1,0 +1,17 @@
+# Directional focus and the Files pane: ⌥⌘← from a block along the stage's left edge goes into
+# the shown Files pane (the pane stays shown), ⌥⌘→ from it goes back to the block along that
+# edge focused last, the lower of the two stacked on the left, whose prompt takes the typing.
+ready
+files fixture small
+files show
+ready
+split right
+focus left
+split down
+ready
+key Alt+Meta+Left
+shot focus-files-edge-in
+key Alt+Meta+Right
+type "echo back"
+expect "echo back"
+shot focus-files-edge-back

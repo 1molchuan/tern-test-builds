@@ -1,0 +1,22 @@
+# Tab shortcuts in the side lists show only while they fit beside the title: a long title keeps its room and the
+# shortcut steps aside rather than cut it short, and a title that fits only without its shortcut shows whole
+# (vertical tabs, then the rail).
+ready
+rename "build"
+tab new
+rename "a very long tab title that fills the whole column"
+tab new
+rename "release notes for 0.4.6"
+tab new
+rename "integration tests watch"
+tab new
+rename "staging deploy logs"
+tab new
+rename "dev server"
+tabs vertical
+wait 400
+shot tabs-vertical-hints
+tabs horizontal
+layout rail
+wait 400
+shot tabs-rail-hints

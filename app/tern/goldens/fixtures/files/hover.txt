@@ -1,0 +1,3 @@
+let crab = 1;
+crab = crab + 1;
+print(crab)

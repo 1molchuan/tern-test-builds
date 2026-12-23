@@ -1,0 +1,9 @@
+# The path line: scrolled inside a folder, the line over the top of the body names it.
+ready
+files fixture wide
+ready
+files expand wide
+files wait
+files select wide/file05000.rs
+files wait
+shot files-path

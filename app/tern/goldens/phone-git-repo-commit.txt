@@ -1,0 +1,11 @@
+# A commit's page: its refs and push state, the subject, Explain with AI, the people, the SHA and
+# parent card and the files; the pill holds Branch, Tag and Reword (unpushed HEAD) and ⋯.
+size 390 844 3
+phone
+home-indicator 34
+ready
+git open fixture
+wait 400
+git select 0
+wait 600
+shot phone-git-repo-commit

@@ -1,0 +1,32 @@
+# Inside a subagent on an iPhone (omp shows CreditAudit, which Main spawned, its turn running): the top
+# bar's leading button is `‹ Main` and its title is the agent's warm pill (name and chevron, a live dot,
+# `running` and its model under it) over a warm wash; the folded composer carries the agent's turn (the
+# Spindle, its time, what it is doing). Tapping the composer opens it over the keyboard, the turn back
+# over it: the viewing header keeps the agent pill
+# and its way back is a Main chip, no keycap. Then ⋯: the sheet starts with the agent (what it was
+# asked, status, model, who spawned it, cost, context with a meter; All agents, Find in transcript,
+# Stop turn and Kill CreditAudit…), and Kill… pushes its confirmation: what stops, what stays.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/phone-agents-inside.jsonl" until 1
+wait 400
+shot phone-agents-inside
+touch down 1 150 790
+touch up 1 150 790
+home-indicator 0
+size 390 470 3
+wait 600
+shot phone-agents-inside-typing
+touch down 2 200 200
+touch up 2 200 200
+home-indicator 34
+size 390 844 3
+wait 500
+click .ph-more
+wait 700
+shot phone-agents-inside-sheet
+click "[data-key='agent-kill']"
+wait 700
+shot phone-agents-inside-kill

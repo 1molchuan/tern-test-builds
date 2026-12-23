@@ -1,0 +1,9 @@
+# /settings over a live session: omp puts its prefs page in the inline surface's layer, and Tern docks it as a sheet at the
+# pane's right edge (the kit's .pf.sheet; Settings › Appearance › Programs › omp settings: Beside the chat), the
+# transcript and editor narrowed beside it; Appearance with changed dots.
+ready
+carly tool lua {"code":"cx.settings:set_many({program_settings = 'Sheet'}); return cx.settings:get('program_settings')"}
+carly ok
+surface-play "goldens/fixtures/omp-prefs-sheet.jsonl" until s:1#2
+wait 500
+shot omp-prefs-sheet

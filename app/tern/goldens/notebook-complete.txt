@@ -1,0 +1,12 @@
+# Notebook kernel completion: `import o` typed into a new notebook's code
+# cell (a new notebook opens editing it, no `notebook edit`), then ⇥ asks the
+# real kernel (started by the request) and the list opens at the caret —
+# module glyphs, the typed `o` marked, kinds on the right.
+ready
+notebook new
+zoom
+notebook type import o
+notebook complete
+# Sample the end of the kernel dot's 300 ms transition to idle.
+motion-at 300
+shot notebook-complete

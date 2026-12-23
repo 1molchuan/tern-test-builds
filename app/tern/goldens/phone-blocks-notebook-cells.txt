@@ -1,0 +1,15 @@
+# A notebook on an iPhone: chips over the cells (kernel with its state dot, Outline, Variables),
+# the markdown cell in the Reader column, code cells as code cards ([1] · ≡ · Run · ⋯ over the
+# source, the output under the card), the selected card in a tinted ring, and the action pill at
+# the foot: + Cell, ↑ ↓ (move the selected cell) and the white Run. Then the markdown cell is
+# selected: prose has no card header, so its ≡ drag handle rides the ring's top right corner.
+size 390 844 3
+phone
+home-indicator 34
+ready
+notebook fixture tour
+notebook select 1
+shot phone-blocks-notebook-cells
+notebook select 0
+wait 300
+shot phone-blocks-notebook-cells-prose

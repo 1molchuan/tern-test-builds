@@ -1,0 +1,7 @@
+# Git block while its repository is read: the snapshot emptied and the selection cleared, as before
+# the first read lands.
+ready
+git open fixture
+zoom
+git loading
+shot git-graph-loading

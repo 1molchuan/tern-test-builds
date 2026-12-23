@@ -1,0 +1,22 @@
+# omp code review sheet (full pane), titled "Code review" with "Reviewing uncommitted changes (staged + unstaged)" as its subtitle. Under the head, edge to edge: the file rail (5 files, a 4-notes pill, +41 −7 over rate-limit.ts with 3 notes, credits.ts new, fetch.ts with 1 note, throttle.ts renamed, the test file) beside rate-limit.ts on a faint tint: its path head (3 notes, +15 −5), the file note callout, hunk bands, added/removed rows on tinted bands with old/new gutters, line notes under their lines, the cursor on removed line 27; the footer with key hints, Cancel, Paste into prompt and the primary Review with LLM. Then the primary button hovered: its tooltip names the action. Then a note being written on that line (composer docked under the diff; save/new line/discard/editor hints; actions faded), then the note chooser on line 8 (its note plus the file note). Last, the main state in a narrow pane (rail narrowed, hints give way to the buttons).
+ready
+surface-play "goldens/fixtures/omp-panel-code-review.jsonl" until 1
+freeze-anims
+shot omp-panel-code-review
+thaw
+hover [data-role='omp.btn'][data-tone='accent']
+wait 700
+shot omp-panel-code-review-tooltip
+hover .sf-ov-title
+surface-play "goldens/fixtures/omp-panel-code-review.jsonl" from 1 until 2
+wait 400
+freeze-anims
+shot omp-panel-code-review-note
+surface-play "goldens/fixtures/omp-panel-code-review.jsonl" from 2 until 3
+shot omp-panel-code-review-chooser
+thaw
+size 680 520
+surface-play "goldens/fixtures/omp-panel-code-review.jsonl" until 1
+wait 400
+freeze-anims
+shot omp-panel-code-review-narrow

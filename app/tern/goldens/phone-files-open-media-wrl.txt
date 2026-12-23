@@ -1,0 +1,12 @@
+# A VRML scene: its navigation modes are one chip in the pill (`Examine`, a tap to the next of
+# Walk · Fly · Examine) in place of the desktop's reload, walk and fly icons, after ⌂.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open models/scene.wrl
+file wait
+wait 300
+shot phone-files-open-media-wrl

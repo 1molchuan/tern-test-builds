@@ -1,0 +1,7 @@
+# The diff with long lines wrapped instead of scrolling sideways.
+ready
+git open fixture
+zoom
+git set wrap on
+git diff "src/graph.rs"
+shot git-wrap

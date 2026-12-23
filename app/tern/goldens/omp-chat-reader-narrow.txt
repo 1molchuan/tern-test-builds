@@ -1,0 +1,11 @@
+# Reader in a narrow pane: the measure gives way to the pane, web search results wrap under their heads above their "more lines" previews, the composer toolbar keeps its pills and send.
+size 700 820
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-chat.jsonl" until 3
+wait 300
+scroll 100
+wait 100
+shot omp-chat-reader-narrow

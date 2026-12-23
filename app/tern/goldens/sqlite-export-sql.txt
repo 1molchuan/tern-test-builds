@@ -1,0 +1,28 @@
+# SQLite block: Export SQL (DB4S's Export SQL dialog) on the sample
+# fixture: every table checked with the remembered options and the
+# script's sketch; then albums and artists only, data only with column
+# names and several rows per INSERT (the schema options disabled); then
+# schema only overwriting the old schema; finally the whole database
+# written to a file beside the database (the toast).
+ready
+sqlite fixture sample
+zoom
+sqlite dialogs export-sql
+shot sqlite-export-sql
+sqlite dialogs none
+sqlite dialogs select albums on
+sqlite dialogs select artists on
+sqlite dialogs what data
+sqlite dialogs column-names on
+sqlite dialogs multi-row on
+shot sqlite-export-sql-data
+sqlite dialogs what schema
+sqlite dialogs keep-schema off
+shot sqlite-export-sql-schema
+sqlite dialogs all
+sqlite dialogs what everything
+sqlite dialogs keep-schema on
+sqlite dialogs column-names off
+sqlite dialogs multi-row off
+sqlite dialogs accept sample.sql
+shot sqlite-export-sql-done

@@ -1,0 +1,47 @@
+[package]
+name = "stencil-kit"
+description = "Stencil widgets: motion and reusable components built on `stencil-ui`, styled through a theme pack's tokens (icons: `stencil-icons`), and the runtime's default document chrome (`chrome`: tooltips, drawn context menus, window controls)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+# Serde on the caret's settings (`caret::{CaretShape, Trail, Pulse}`) and the
+# cell's (`cell::CellAdjust`).
+serde = ["dep:serde"]
+
+[dependencies]
+stencil-hash.workspace = true
+serde = { workspace = true, optional = true }
+# Browser views: a search engine's predicted searches (`browser::predictions`).
+serde_json.workspace = true
+stencil-icons.workspace = true
+stencil-i18n.workspace = true
+stencil-math.workspace = true
+stencil-platform.workspace = true
+stencil-textbuf.workspace = true
+stencil-ui.workspace = true
+stencil-webview.workspace = true
+stencil-window.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+stencil-cfg.workspace = true
+
+[dev-dependencies]
+stencil-checkout.workspace = true
+# The chrome's headless sessions (`tests/chrome.rs`).
+stencil-harness.workspace = true
+png.workspace = true
+serde_json.workspace = true
+# The gallery's content page (`examples/gallery.rs`).
+stencil-diagram-view.workspace = true
+stencil-highlight.workspace = true
+stencil-image.workspace = true
+stencil-markdown-view.workspace = true
+stencil-theme-geist.workspace = true
+
+[lints]
+workspace = true

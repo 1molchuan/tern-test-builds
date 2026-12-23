@@ -1,0 +1,7 @@
+# Grep: inline head with pattern + '5 matches · 2 files', per file a path row with count chip then numbered match lines, … between gaps.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-grep.jsonl" until 4
+shot omp-tool-grep

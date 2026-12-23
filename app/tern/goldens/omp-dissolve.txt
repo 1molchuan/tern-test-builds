@@ -1,0 +1,24 @@
+# Dissolve, omp with no status strip. The tab and the pane header carry what the strip used to:
+# the session title omp sets (OSC 2), then the directory and its branch with its changes (a scratch
+# checkout: ●1 modified, +2 staged). A finished turn signs off with a quiet line (time, tokens,
+# cost). The composer's bottom row holds the model chip, the effort chip (ring glyph), small facts and
+# the session's usage before Send, and a 9% context hairline runs along its top edge.
+# Then context at 85% (hairline and usage turn warning), a turn running (the working row, the
+# composer's ring brightens, Stop) and a narrow window (facts drop by priority, the model name
+# truncates last).
+ready
+layout studio
+run "mkdir -p \"$TMPDIR/tern-dissolve/stencil\" && cd \"$TMPDIR/tern-dissolve/stencil\" && git init -q -b main && echo a > ack.rs && git add ack.rs && git -c user.name=tern -c user.email=tern@example.com commit -qm init && echo b >> ack.rs && echo c > budget.rs && echo d > frame.rs && git add budget.rs frame.rs"
+git-read
+surface-play "goldens/fixtures/omp-dissolve.jsonl" until 1
+wait 700
+shot omp-dissolve
+surface-play "goldens/fixtures/omp-dissolve.jsonl" from 1 until 2
+wait 700
+shot omp-dissolve-warn
+surface-play "goldens/fixtures/omp-dissolve.jsonl" from 2 until 3
+wait 700
+shot omp-dissolve-working
+size 700 820
+wait 500
+shot omp-dissolve-narrow

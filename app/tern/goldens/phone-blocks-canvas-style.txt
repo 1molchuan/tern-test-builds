@@ -1,0 +1,20 @@
+# A canvas block on the phone with a rectangle selected: its handles are round 12pt dots a finger
+# reaches from 44pt around, and the Style sheet rises (Medium detent) with only what applies to a
+# rectangle: Stroke/Fill, the 44pt swatches, Width, Dash, Opacity (and Fill for its fill). The tool
+# dock rides above the sheet, still in reach. Done puts the sheet away and keeps the selection.
+size 390 844 3
+phone
+home-indicator 34
+ready
+canvas new
+canvas tool draw
+canvas rect 40 140 170 100
+canvas tool arrow
+canvas draw 212,190 300,192
+canvas tool select
+canvas draw 20,120 230,260
+wait 700
+shot phone-blocks-canvas-style
+click .ps-done
+wait 700
+shot phone-blocks-canvas-style-done

@@ -1,0 +1,9 @@
+# Prompt shape rounded on an imported powerlevel10k configuration (every segment on 233, thin chevrons between them): font 12, tiles, horizontal tabs. Then with vertical tabs, where the pane's cells may start off whole device pixels. No line of the theme's background shows through a bar.
+ready
+layout tiles
+tabs horizontal
+font 12
+feed "goldens/fixtures/prompt-shaped-imported.txt"
+shot prompt-shape-imported
+tabs vertical
+shot prompt-shape-imported-vertical

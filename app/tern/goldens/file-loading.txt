@@ -1,0 +1,10 @@
+# A large file mid-load: the skeleton and progress bar, the load held after its first chunk and the
+# animations frozen. The skeleton shows only once the load has taken its delay (120 ms), so the
+# split and the skeleton settle before the freeze.
+ready
+file hold
+file fixture large split
+# The split settles (and the skeleton takes its delay and fades in) before the timeline freezes.
+wait 600
+freeze-anims
+shot file-loading

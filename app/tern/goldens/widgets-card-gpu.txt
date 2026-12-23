@@ -1,0 +1,14 @@
+# Widget cards: the GPU card pinned above its widget (`widgets card gpu`):
+# the adapter with its cores and API, its load now with the last 80 s
+# charted under it (average, peak), the memory it holds, the renderer Tern
+# draws with, the apps using it (Tern marked "this app"), and the foot's
+# Task manager button. `widgets fixture` fixes the meters, the GPU's memory
+# and cores, the apps and the adapter (Apple M3 Pro, Metal), so the shot is
+# the same on any machine.
+size 1280 800
+ready
+widgets fixture
+widgets set cwd git spacer cpu memory gpu clock
+widgets card gpu
+wait 400
+shot widgets-card-gpu

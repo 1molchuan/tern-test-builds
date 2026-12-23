@@ -1,0 +1,8 @@
+# The diff surface with unchanged lines revealed around the first hunk (Z): the gap below it
+# expanded into context rows, the gap before the next hunk still folded with its expand button.
+ready
+git open fixture
+zoom
+git diff "src/graph.rs"
+git context more
+shot git-context

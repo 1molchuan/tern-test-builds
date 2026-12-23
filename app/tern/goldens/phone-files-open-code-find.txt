@@ -1,0 +1,20 @@
+# Find & replace on an iPhone, the keyboard up: the bar docks full width at the code's foot, over
+# the keyboard (Safari's place), on the sheet glass, not floating top-right. Row 1 the query's field
+# with the bare Aa ab .* toggles inside its end, then `1 of 4` and bare ↑ ↓; row 2 the replacement's
+# field (always there in a code view) with the replace and replace-all glyphs inside it, then Done
+# as plain accent text. No toggles row. The current match sits in the upper third of what the bar
+# leaves. The pill gave way to the keyboard.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file scratch sample.rs
+file find "Task::Resize"
+home-indicator 0
+size 390 470 3
+click .find-bar.dock .find-replace .find-in
+type "Task::Scale"
+wait 300
+shot phone-files-open-code-find

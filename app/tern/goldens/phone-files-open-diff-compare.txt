@@ -1,0 +1,17 @@
+# Compare on an iPhone (files-open-08): a child page of the file whose differences stack full width,
+# a lead line, then per difference a card (`Line 26 · changed on disk` · `1 of 2`), the On disk lines
+# (bad tint) above Yours (ok tint), and Take disk · Keep mine under them; the pill gives way to the
+# page's own foot, Keep all mine · Use disk version (white).
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file scratch sample.rs
+file select 2833 2835
+type "14"
+file disk-line 26 "pub const RETRY_MS: u64 = 2_000;"
+file choose compare
+wait 600
+shot phone-files-open-diff-compare

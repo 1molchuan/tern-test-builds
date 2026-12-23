@@ -1,0 +1,15 @@
+# Files on the phone, + › New File (files-browse-09 A): a short sheet over the keyboard: File | Folder,
+# the name with its stem selected (the caret before the extension), and where it goes as a path
+# that opens a folder list; Create is the white pill.
+size 390 844 3
+phone
+home-indicator 34
+ready
+files fixture git
+ready
+files page
+click .fb-fab
+wait 300
+click 270 765
+wait 700
+shot phone-files-browse-new

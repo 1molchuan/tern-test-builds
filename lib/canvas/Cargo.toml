@@ -1,0 +1,52 @@
+[package]
+name = "stencil-canvas"
+description = "Native infinite canvas: a collaborative-ready document of shapes, pressure ink and arrows, the editor and tools that change it, and a stencil-ui widget that draws it through retained gfx paths and cached tile layers."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+stencil-filetype.workspace = true
+stencil-macros.workspace = true
+stencil-xml.workspace = true
+stencil-i18n.workspace = true
+stencil-hash.workspace = true
+# Apple Freeform pasteboard flavors (ink, shapes, text, images) for paste.
+libfreeform.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+smallvec.workspace = true
+stencil-color.workspace = true
+stencil-encoding.workspace = true
+stencil-gfx.workspace = true
+stencil-icons.workspace = true
+stencil-image.workspace = true
+# Popover menus and retained components of the view's chrome.
+stencil-kit.workspace = true
+stencil-math = { workspace = true, features = ["serde"] }
+stencil-media.workspace = true
+stencil-path.workspace = true
+stencil-text.workspace = true
+stencil-ui.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+stencil-checkout.workspace = true
+# The standalone example app (`examples/canvas_app.rs`).
+stencil-devtools.workspace = true
+stencil-effects.workspace = true
+stencil-fonts-symbols.workspace = true
+stencil-harness.workspace = true
+stencil-spelling.workspace = true
+stencil-theme-geist.workspace = true
+# Test threads (`testing::within`, `tests/robustness.rs`).
+stencil-thread.workspace = true
+stencil-time.workspace = true
+stencil-window = { workspace = true, features = ["system"] }
+
+[lints]
+workspace = true

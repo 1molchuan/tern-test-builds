@@ -1,0 +1,9 @@
+# New file (⌘N): a phantom row where the entry will sort, in rename mode.
+ready
+files fixture small
+ready
+files select docs
+files focus
+key Meta+n
+shot files-new
+key Escape

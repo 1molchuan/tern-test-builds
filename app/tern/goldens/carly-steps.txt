@@ -1,0 +1,34 @@
+# Carly's work as steps, as omp's work fold: one row per tool call, the
+# commands her Lua ran in mono. One step stands alone; past one they go under
+# a head, the last five showing while she works and the head counting the
+# rest ("+11") and the failures; a click shows them all. Done, the head says
+# how long she worked and holds them all.
+ready
+carly open
+carly ask "what sessions did I close today?"
+carly step ok "Find session actions"
+shot carly-steps-one
+carly step ok "Read focused omp agent pane"
+carly step ok "Read traffic light agent pane"
+carly command ok "ls -la ~/Library/Application Support/Tern"
+carly step ok "Look for Tern state files recording sessions"
+carly step ok "Read the early orchard terminal pane"
+carly command ok "ls -la ~/Library/Application Support/Tern/carly"
+carly step ok "Read tab5 stencil terminal"
+carly step ok "Read tab1 stencil terminal"
+carly step ok "Read Adjust UI element positions agent"
+carly step ok "Read Mimestream agent"
+carly step ok "Read Fix Pi screenshot agent"
+carly step bad "Search Tern state for session names and close history"
+carly command ok "/bin/sh -c grep -ao 'session[^ ]{0,60}' '~/Library/Application Support/Tern/state.json'"
+carly step ok "Grep Tern daemon state via shell"
+carly command run "/bin/sh -c find '~/Library/Application Support/Tern/windows' -name '*.json'"
+shot carly-steps-working
+click .cy-steps-head
+wait 300
+shot carly-steps-unfolded
+carly command ok "/bin/sh -c find '~/Library/Application Support/Tern/windows' -name '*.json'"
+carly reply "You closed **3 sessions** today: *Fix custom prompt*, *Port Hermes* and *traffic light*."
+click .cy-steps-head
+wait 300
+shot carly-steps-done

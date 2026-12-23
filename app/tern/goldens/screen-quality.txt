@@ -1,0 +1,11 @@
+# Screen block quality menu: the presets the host's codecs allow (Auto,
+# Lossless, High, Balanced, Low bandwidth, each with its codec and cap),
+# then Custom's codec choices and the JPEG quality and bitrate sliders;
+# then the block at a custom quality, the toolbar saying Custom.
+ready
+screen open
+click .sc-q
+shot screen-quality-menu
+key Escape
+screen quality custom jpeg 40 2000
+shot screen-quality-custom

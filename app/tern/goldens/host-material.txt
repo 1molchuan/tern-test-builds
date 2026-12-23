@@ -1,0 +1,26 @@
+# Occasional, source-anchored host popover: CSS lens plus a no-bounce
+# spring, frozen mid-arrival. No continuous material animation.
+ready
+remote loopback can@devbox
+remote identity devbox can@github tailscale laptop can
+ready
+feed "goldens/fixtures/prompt-native.txt"
+layout studio
+freeze-anims
+remote popover devbox
+motion-at 100
+shot host-material-arriving
+motion-at 280
+shot host-material
+key Escape
+thaw
+wait 250
+freeze-anims
+increase-contrast on
+remote popover devbox
+motion-at 280
+shot host-material-contrast
+key Escape
+thaw
+wait 250
+shot host-material-restored

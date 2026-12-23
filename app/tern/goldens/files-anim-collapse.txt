@@ -1,0 +1,10 @@
+# A fold closing mid-motion: the rows below slide back up over where its rows were.
+ready
+files fixture small
+ready
+files expand docs
+files wait
+freeze-anims
+files collapse docs
+motion-at 60
+shot files-anim-collapse

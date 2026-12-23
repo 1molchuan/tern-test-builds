@@ -1,0 +1,28 @@
+[package]
+name = "stencil-svg"
+description = "SVG document model and evaluator: XML parsing, CSS cascade, vector geometry, host typesetting and serialization."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+flate2.workspace = true
+kurbo = "0.13.1"
+smallvec.workspace = true
+stencil-color.workspace = true
+stencil-css.workspace = true
+stencil-encoding.workspace = true
+stencil-filetype.workspace = true
+stencil-hash.workspace = true
+stencil-math.workspace = true
+stencil-path.workspace = true
+stencil-xml.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+unicode-vo.workspace = true
+
+[lints]
+workspace = true

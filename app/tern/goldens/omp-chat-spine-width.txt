@@ -1,0 +1,18 @@
+# Spine's column at each Chat width (Settings › Appearance › Programs) in a wide window: Standard keeps the 920px
+# column and its 760px measure, Wide widens both to 1240px and 1080px, Full width runs the rail, the prose and the
+# composer's text across the pane as Console does.
+size 1920 1000
+ready
+palette "Chat style: Spine"
+key Enter
+surface-play "goldens/fixtures/omp-chat.jsonl" until 3
+wait 300
+shot omp-chat-spine-width-standard
+carly tool lua {"code":"cx.settings:set_many({chat_width = 'Wide'}); return cx.settings:get('chat_width')"}
+carly ok
+wait 300
+shot omp-chat-spine-width-wide
+carly tool lua {"code":"cx.settings:set_many({chat_width = 'Full'}); return cx.settings:get('chat_width')"}
+carly ok
+wait 300
+shot omp-chat-spine-width-full

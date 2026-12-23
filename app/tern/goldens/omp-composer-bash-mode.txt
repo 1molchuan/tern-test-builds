@@ -1,0 +1,5 @@
+# `!` bash mode: the bash chip in bashMode, budding from the composer's top-left rim with the context line starting past it, the draft flush at its edge; a `!!` run adds eye-off.
+ready
+surface-play "goldens/fixtures/omp-composer-bash-mode.jsonl" until 1
+wait 700
+shot omp-composer-bash-mode

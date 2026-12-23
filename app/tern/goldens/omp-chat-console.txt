@@ -1,0 +1,8 @@
+# The omp-chat turn in chat style Console: omp's terminal look: one mono face, a ● ✻ ❯ glyph gutter, tree rules under results, a prompt line and a flat segmented status bar.
+size 1315 912
+ready
+palette "Chat style: Console"
+key Enter
+surface-play "goldens/fixtures/omp-chat.jsonl" until 3
+wait 300
+shot omp-chat-console

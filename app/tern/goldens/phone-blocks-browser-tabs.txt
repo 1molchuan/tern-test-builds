@@ -1,0 +1,33 @@
+# Browser tabs on the phone, as Safari's on iOS 27: Tabs opens the tab overview, tiles two by
+# two (the shown one ringed, each with its close button and title, its page's icon while it has
+# no still) over +, the tab count and Done on glass.
+size 390 844 3
+phone
+home-indicator 34
+ready
+browser open "example.com"
+webview ".tn-pane.on .kit-web-page" url "https://example.com/"
+webview ".tn-pane.on .kit-web-page" title "Example Domain"
+webview ".tn-pane.on .kit-web-page" icon "data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAxNiAxNic+PGNpcmNsZSBjeD0nOCcgY3k9JzgnIHI9JzcuNScgZmlsbD0nIzI1NjNlYicvPjxwYXRoIGQ9J000LjUgOGg3TTggNC41YzEuNiAxLjggMS42IDUuMiAwIDdNOCA0LjVjLTEuNiAxLjgtMS42IDUuMiAwIDcnIHN0cm9rZT0nI2ZmZicgc3Ryb2tlLXdpZHRoPScxLjInIGZpbGw9J25vbmUnLz48L3N2Zz4="
+webview ".tn-pane.on .kit-web-page" loading 1
+click .tn-pane.on .bw-tabs
+click .tn-pane.on .kit-web-grid-new
+type "docs.rs"
+key Enter
+webview ".tn-pane.on .kit-web-page:not([hidden])" url "https://docs.rs/"
+webview ".tn-pane.on .kit-web-page:not([hidden])" title "Docs.rs"
+webview ".tn-pane.on .kit-web-page:not([hidden])" icon "data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAxNiAxNic+PHJlY3Qgd2lkdGg9JzE2JyBoZWlnaHQ9JzE2JyByeD0nMy41JyBmaWxsPScjZjk3MzE2Jy8+PHJlY3QgeD0nNCcgeT0nNCcgd2lkdGg9JzgnIGhlaWdodD0nOCcgcng9JzEuNScgZmlsbD0nI2ZmZicvPjwvc3ZnPg=="
+webview ".tn-pane.on .kit-web-page:not([hidden])" loading 1
+click .tn-pane.on .bw-tabs
+click .tn-pane.on .kit-web-grid-new
+type "news.ycombinator.com"
+key Enter
+webview ".tn-pane.on .kit-web-page:not([hidden])" url "https://news.ycombinator.com/"
+webview ".tn-pane.on .kit-web-page:not([hidden])" title "Hacker News"
+webview ".tn-pane.on .kit-web-page:not([hidden])" icon "data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAxNiAxNic+PHJlY3Qgd2lkdGg9JzE2JyBoZWlnaHQ9JzE2JyBmaWxsPScjZmY2NjAwJy8+PHBhdGggZD0nTTUgNGwzIDQuNUwxMSA0TTggOC41VjEyJyBzdHJva2U9JyNmZmYnIHN0cm9rZS13aWR0aD0nMS42JyBmaWxsPSdub25lJy8+PC9zdmc+"
+webview ".tn-pane.on .kit-web-page:not([hidden])" loading 1
+wait 450
+shot phone-blocks-browser-tabs-bar
+click .tn-pane.on .bw-tabs
+wait 300
+shot phone-blocks-browser-tabs

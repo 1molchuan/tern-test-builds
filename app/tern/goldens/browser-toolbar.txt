@@ -1,0 +1,10 @@
+# Browser block toolbar: ⌘L focuses the address field with its address
+# selected; back is enabled after a navigation.
+ready
+browser open "example.com"
+webview ".tn-pane.on .kit-web-page" url "https://example.com/"
+webview ".tn-pane.on .kit-web-page" title "Example Domain"
+webview ".tn-pane.on .kit-web-page" history true false
+webview ".tn-pane.on .kit-web-page" loading 1
+browser address
+shot browser-toolbar

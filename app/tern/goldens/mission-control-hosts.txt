@@ -1,0 +1,24 @@
+# Mission Control spanning hosts: each session's head names the host it runs on, with its
+# connection dot, so every block reads as this Mac's or the remote host's at a glance. The remote
+# host is an in-process daemon (see remote-hosts).
+ready
+session rename "tern"
+run "ls -G"
+tab new
+rename "build"
+remote loopback can@devbox
+remote identity devbox can@github tailscale laptop can
+session rename "deploy"
+ready
+tab new
+split right
+ready
+session new "logs"
+ready
+peek mission
+wait 300
+shot mission-control-hosts
+# iPad-sized, as on the client.
+size 1180 820 2
+wait 300
+shot mission-control-hosts-ipad

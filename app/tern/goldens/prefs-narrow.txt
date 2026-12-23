@@ -1,0 +1,10 @@
+# Settings (⌘,) in a window too small for the column of pages: the settings window fills the stage
+# but for its margin and keeps the pages as an icon strip under the search, each page headed by
+# its number, headline and lead. Widened (prefs-narrow-wide), the same window gets its column.
+size 640 560
+ready
+prefs general
+shot prefs-narrow
+size 1000 640
+wait 300
+shot prefs-narrow-wide

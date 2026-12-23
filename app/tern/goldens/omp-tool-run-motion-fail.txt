@@ -1,0 +1,16 @@
+# Run motion, failing (Reader): a running bash run failing, held 150 and 450 ms in (red washing down its line to the dot, which turns red as `exit 1` fades in beside it), and settled.
+ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
+surface-play "goldens/fixtures/omp-tool-bash-fail.jsonl" until 5
+wait 1000
+freeze-anims
+surface-play "goldens/fixtures/omp-tool-bash-fail.jsonl" from 5 until 6
+motion-at 150
+shot omp-tool-run-motion-fail-150
+motion-at 450
+shot omp-tool-run-motion-fail-450
+thaw
+wait 1000
+shot omp-tool-run-motion-fail

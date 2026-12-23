@@ -1,0 +1,6 @@
+# A MessagePack file opens as a read-only outline of its decoded values:
+# strings, integers, a float, a boolean, nil, a list, a nested map and bytes.
+size 1280 800
+ready
+file fixture msgpack tab
+shot file-data-msgpack

@@ -1,0 +1,14 @@
+# Project search: Find pressed again on the find bar (⌘F ⌘F) carries its query to the project. A
+# search bar drops from the top of the window over the dim and the project's matching lines stream
+# in under it, grouped by file, the first match selected; ⇧⌘H adds the Replace bar, every match
+# struck through with its replacement after it.
+ready
+run "cd {fixtures}" done
+find "Task"
+key Meta+f
+project-search
+shot project-search
+key Shift+Meta+h
+type "Job"
+wait 300
+shot project-search-replace

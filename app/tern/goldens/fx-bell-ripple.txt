@@ -1,0 +1,23 @@
+# Bell ripple: with Ripples at Full (Settings › Appearance), a bell rings in a terminal at its
+# prompt; the grid ripples out of the cursor's cell under a soft ink-pen edge flash (120/350/700 ms
+# into the 1.1 s run), fades out over the tail (950/1080 ms), then rests.
+ready
+prefs appearance
+prefs search "ripples"
+click ".pf-seg[aria-label=Ripples] button:nth-child(3)"
+prefs close
+freeze-anims
+feed "goldens/fixtures/bell.txt"
+motion-at 120
+shot fx-bell-ripple-120
+motion-at 350
+shot fx-bell-ripple-350
+motion-at 700
+shot fx-bell-ripple-700
+motion-at 950
+shot fx-bell-ripple-950
+motion-at 1080
+shot fx-bell-ripple-1080
+thaw
+wait 1300
+shot fx-bell-ripple-rest

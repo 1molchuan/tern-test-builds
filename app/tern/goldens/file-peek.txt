@@ -1,0 +1,6 @@
+# Force click on a path in a file block (`file peek` does what the gesture does): a glass card
+# under the path shows the file it names, read-only, its line (sample.rs:120:4) centered and flashed.
+ready
+file open links.txt split
+file peek 3:22
+shot file-peek

@@ -1,0 +1,210 @@
+.stencil-alert-layer {
+	position: fixed;
+	inset: 0;
+	width: auto;
+	height: auto;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	padding: 16px;
+	box-sizing: border-box;
+	border: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	overflow: auto;
+	background: rgba(0, 0, 0, 0.2);
+	outline: none;
+	z-index: 2147483647;
+	color-scheme: light dark;
+	animation: stencil-alert-fade 0.15s ease-out;
+}
+.stencil-alert {
+	box-sizing: border-box;
+	width: 280px;
+	max-width: 100%;
+	margin: auto;
+	padding: 20px 16px 16px;
+	border-radius: 12px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+	font:
+		13px/16px system-ui,
+		-apple-system,
+		BlinkMacSystemFont,
+		'Segoe UI',
+		Roboto,
+		sans-serif;
+	color: CanvasText;
+	background: color-mix(in srgb, Canvas 86%, transparent);
+	-webkit-backdrop-filter: blur(24px) saturate(1.8);
+	backdrop-filter: blur(24px) saturate(1.8);
+	box-shadow:
+		0 0 0 0.5px rgba(0, 0, 0, 0.18),
+		0 16px 48px rgba(0, 0, 0, 0.25),
+		0 2px 6px rgba(0, 0, 0, 0.08);
+	outline: none;
+	cursor: default;
+	user-select: none;
+	-webkit-user-select: none;
+	animation: stencil-alert-in 0.18s ease-out;
+}
+@keyframes stencil-alert-fade {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes stencil-alert-in {
+	from {
+		opacity: 0;
+		transform: scale(0.96);
+	}
+}
+.stencil-alert-icon {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 44px;
+	height: 44px;
+	margin-bottom: 12px;
+	border-radius: 50%;
+	font:
+		700 24px/1 system-ui,
+		-apple-system,
+		BlinkMacSystemFont,
+		'Segoe UI',
+		Roboto,
+		sans-serif;
+	color: #fff;
+	background: SelectedItem;
+}
+@supports (color: AccentColor) {
+	.stencil-alert-icon[data-kind='info'] {
+		background: AccentColor;
+		color: AccentColorText;
+	}
+}
+.stencil-alert-icon[data-kind='question'] {
+	background: GrayText;
+}
+.stencil-alert-icon[data-kind='warning'] {
+	color: MarkText;
+	background: Mark;
+}
+.stencil-alert-icon[data-kind='error'] {
+	background: tomato;
+}
+.stencil-alert-title {
+	margin-bottom: 6px;
+	font-weight: 700;
+	overflow-wrap: anywhere;
+}
+.stencil-alert-message {
+	font-weight: 700;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.stencil-alert-title + .stencil-alert-message {
+	font-weight: 400;
+}
+.stencil-alert-detail {
+	margin-top: 6px;
+	font-size: 11px;
+	line-height: 14px;
+	opacity: 0.75;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.stencil-alert-check {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-top: 14px;
+	font-size: 11px;
+	line-height: 14px;
+	text-align: left;
+}
+.stencil-alert-check input {
+	flex: none;
+	margin: 0;
+}
+.stencil-alert-buttons {
+	display: flex;
+	gap: 8px;
+	align-self: stretch;
+	margin-top: 18px;
+}
+.stencil-alert-buttons[data-stack] {
+	flex-direction: column;
+}
+.stencil-alert-button {
+	flex: 1 1 0;
+	min-width: 0;
+	min-height: 28px;
+	padding: 4px 10px;
+	border: 0;
+	border-radius: 6px;
+	font: inherit;
+	color: inherit;
+	background: color-mix(in srgb, CanvasText 6%, transparent);
+	box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	cursor: default;
+}
+.stencil-alert-button:active {
+	background: color-mix(in srgb, CanvasText 14%, transparent);
+}
+.stencil-alert-button[data-default] {
+	color: #fff;
+	background: SelectedItem;
+	box-shadow: none;
+}
+@supports (color: AccentColor) {
+	.stencil-alert-button[data-default] {
+		color: AccentColorText;
+		background: AccentColor;
+	}
+}
+.stencil-alert-button[data-default]:active {
+	filter: brightness(0.88);
+}
+.stencil-alert-button:focus-visible,
+.stencil-alert-check input:focus-visible {
+	outline: 2px solid SelectedItem;
+	outline-offset: 2px;
+}
+@supports (color: AccentColor) {
+	.stencil-alert-button:focus-visible,
+	.stencil-alert-check input:focus-visible {
+		outline-color: AccentColor;
+	}
+}
+@media (prefers-color-scheme: dark) {
+	.stencil-alert-layer {
+		background: rgba(0, 0, 0, 0.4);
+	}
+	.stencil-alert {
+		box-shadow:
+			0 0 0 0.5px rgba(0, 0, 0, 0.7),
+			inset 0 0 0 0.5px rgba(255, 255, 255, 0.14),
+			0 16px 48px rgba(0, 0, 0, 0.5);
+	}
+	.stencil-alert-button {
+		background: color-mix(in srgb, CanvasText 10%, transparent);
+		box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+	}
+	.stencil-alert-button:active {
+		background: color-mix(in srgb, CanvasText 20%, transparent);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.stencil-alert-layer,
+	.stencil-alert {
+		animation: none;
+	}
+}

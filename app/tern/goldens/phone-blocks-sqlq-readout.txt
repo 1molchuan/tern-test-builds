@@ -1,0 +1,16 @@
+# SQLite plot page on an iPhone: a bar held for its readout (album, row, each series' value).
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+sqlite area browse
+sqlite browse table album_lengths
+sqlite sheet plot
+sqlite plot load-all
+sqlite plot x "album"
+sqlite plot y1 "minutes"
+wait 600
+sqlite phone readout 3
+wait 300
+shot phone-blocks-sqlq-readout

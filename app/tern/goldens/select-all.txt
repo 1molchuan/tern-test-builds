@@ -1,0 +1,9 @@
+# Select All (⌘A) in a terminal selects its whole scrollback and screen; Copy copies it.
+ready
+run "printf 'first line\\nsecond line\\nthird line\\n'"
+key Meta+a
+shot select-all
+freeze-anims
+copy
+motion-at 120
+shot select-all-copied

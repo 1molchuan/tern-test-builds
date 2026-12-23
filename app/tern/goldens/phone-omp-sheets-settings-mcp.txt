@@ -1,0 +1,16 @@
+# omp's Add MCP server wizard on an iPhone: full width at the large detent like the settings it belongs
+# to (not a medium card), the name field focused; then the server URL refused, the reason under the
+# field; Continue the one white pill.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-panel-mcp-add.jsonl" until 1
+wait 500
+freeze-anims
+shot phone-omp-sheets-settings-mcp
+thaw
+surface-play "goldens/fixtures/omp-panel-mcp-add.jsonl" from 1 until 3
+wait 500
+freeze-anims
+shot phone-omp-sheets-settings-mcp-url-error

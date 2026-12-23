@@ -1,0 +1,10 @@
+# omp annotate-text sheet (full pane), titled "Annotate text" with "Latest assistant message" as its subtitle: a head with 14 lines and a 1-note pill over the numbered lines in Geist (gutter numbers in tabular figures, prose wrapping beside them), the note on line 4 as a callout under it, the cursor on blank line 10; the footer with key hints, Cancel and the primary Paste into prompt. Then the same in a narrow pane, the long lines wrapping.
+ready
+surface-play "goldens/fixtures/omp-panel-annotate-text.jsonl" until 1
+freeze-anims
+shot omp-panel-annotate-text
+thaw
+size 680 520
+wait 400
+freeze-anims
+shot omp-panel-annotate-text-narrow

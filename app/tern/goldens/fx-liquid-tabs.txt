@@ -1,0 +1,53 @@
+# The active tab's fill flowing to another tab as one liquid body (tiles, the default layout).
+# Four tabs; `freeze-anims` before each switch keeps the end-of-motion timer from firing, `motion-at` holds the
+# fill N ms in (its leading end on TAB_SPRING, its trailing end 40 ms later on the softer TRAIL_SPRING; ~580 ms in all).
+# Adjacent (tab 1 → 2): one body stretching across and drawing in. Distant (tab 1 → 4): the body
+# stretches into one body that necks toward the tab behind (100 ms), never parting, and draws in as the tab's pill.
+ready
+rename "server"
+tab new
+rename "build"
+tab new
+rename "logs"
+tab new
+rename "notes"
+tab 1
+wait 900
+shot fx-liquid-tabs-rest
+freeze-anims
+tab 2
+motion-at 40
+shot fx-liquid-tabs-adj-40
+motion-at 90
+shot fx-liquid-tabs-adj-90
+motion-at 160
+shot fx-liquid-tabs-adj-160
+thaw
+wait 900
+tab 1
+wait 900
+freeze-anims
+tab 4
+motion-at 60
+shot fx-liquid-tabs-far-60
+motion-at 100
+shot fx-liquid-tabs-far-100
+motion-at 130
+shot fx-liquid-tabs-far-130
+motion-at 170
+shot fx-liquid-tabs-far-170
+thaw
+wait 900
+shot fx-liquid-tabs-landed
+# Closing the open tab at the strip's end: the first frame is the strip as it was (no room
+# given up yet), then the fill flows to the tab taking over, the closed tab's label going
+# after it as it fades, and + follows the fill's tail in.
+freeze-anims
+tab close
+motion-at 0
+shot fx-liquid-tabs-close-start
+motion-at 67
+shot fx-liquid-tabs-close-carry
+thaw
+wait 600
+shot fx-liquid-tabs-closed

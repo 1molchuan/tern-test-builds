@@ -1,0 +1,5 @@
+# A long Markdown document scrolled deep (only the visible blocks are laid out).
+ready
+file fixture mdlong split
+file goto 6000
+shot file-md-long

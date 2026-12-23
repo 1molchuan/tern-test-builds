@@ -1,0 +1,14 @@
+# Heartbeat is built-in task zero and opens without taking terminal keys.
+ready
+carly task fire 0
+carly step ok "Read the heartbeat checklist"
+carly task run 0 "The `cargo test` run finished with 3 failures in `parser::tests`."
+shot carly-alert
+# A queued question cannot receive task tool/reply events.
+carly task fire 0
+carly open
+carly ask "Which failure should I fix?"
+carly stream "The heartbeat also found a completed build."
+carly task run 0 "The heartbeat found a completed build."
+carly reply "Start with the parser failure at src/parser.rs:42."
+shot carly-answer-after-alert-done

@@ -1,0 +1,6 @@
+# A file's history: the commits touching src/graph.rs, the newest picked and its change shown.
+ready
+git open fixture
+zoom
+git diff "src/graph.rs" history
+shot git-history

@@ -1,0 +1,35 @@
+# Tab peek: the current session's tabs as live thumbnails across the top, splits
+# drawn as in the tab; the terminal is pushed down (moved, never resized).
+ready
+run "ls -G"
+tab new
+run "git log --oneline -12 --color=always"
+split right
+run "git status -sb"
+tab new
+split down
+# A listing of a staged directory with old mtimes: the same sizes and ages in every run.
+run "mkdir -p \"$TMPDIR/peek/listing\" && cd \"$TMPDIR/peek/listing\" && touch -t 202001011200 . .."
+run "ls -la"
+tab new
+rename "build"
+run "printf 'compiling stencil-tern\\n   Finished release in 41.2s\\n'"
+tab 2
+# The keyboard: ⌃⌥↓ opens it, arrows move the selection.
+key ctrl+alt+ArrowDown
+wait 600
+shot peek
+key ArrowRight
+wait 300
+shot peek-select
+# Esc closes; three fingers moving down past a third of a level open it again.
+key Escape
+wait 600
+swipe down 640 20 to 0.25
+wait 700
+shot peek-swipe
+# Held half way: the strip follows the fingers.
+key Escape
+wait 600
+swipe down 640 20 to 0.3 hold
+shot peek-held

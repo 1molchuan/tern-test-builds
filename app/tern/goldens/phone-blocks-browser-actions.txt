@@ -1,0 +1,20 @@
+# A browser block on the phone with its page menu up (≡ in the address capsule, as Safari's): Forward
+# (the page went back) and Find on page, then Copy link, Share… and Open in Safari, then Website data
+# (the page's store) and Web Inspector. Find on page closes the menu for the find bar docked at the
+# foot, as in a terminal, its field focused (typing finds with the page's own engine).
+size 390 844 3
+phone
+home-indicator 34
+ready
+browser open "example.com"
+webview ".tn-pane.on .kit-web-page" url "https://example.com/"
+webview ".tn-pane.on .kit-web-page" title "Example Domain"
+webview ".tn-pane.on .kit-web-page" history true true
+click .tn-pane.on .bw-menu
+wait 700
+shot phone-blocks-browser-actions
+click .ps-row[data-key=find]
+wait 600
+type "domain"
+wait 300
+shot phone-blocks-browser-find

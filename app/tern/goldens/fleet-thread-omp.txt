@@ -1,0 +1,6 @@
+# Fleet's thread from omp's real emitters (FleetModel's fixture, `bun scripts/fleet-fixture.ts`): a Task card with UxPhone and UxDialogs unfolded while they run (their last steps, View / Stop turn / Kill, Fold in the head), the other rows folded in the fleet grammar (UxCharts ▲ failed, UxSettings ✓ done, UxMenus ● running).
+size 1280 1100
+ready
+surface-play "goldens/fixtures/fleet-thread-omp.jsonl"
+wait 500
+shot fleet-thread-omp

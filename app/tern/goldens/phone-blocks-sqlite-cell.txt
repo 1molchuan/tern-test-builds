@@ -1,0 +1,14 @@
+# SQLite on an iPhone, the cell editor sheet on a track's name: Large, the type segment (Text
+# preselected), Edit Cell's editor, NULL · Wrap · File… · Apply on the bar.
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+wait 300
+sqlite phone table tracks
+sqlite phone row 1
+wait 400
+sqlite phone cell name
+wait 900
+shot phone-blocks-sqlite-cell

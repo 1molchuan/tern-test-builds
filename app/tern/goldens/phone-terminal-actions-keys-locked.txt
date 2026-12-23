@@ -1,0 +1,22 @@
+# ctrl locked (terminal-actions-04 A): a double tap locks ctrl, like caps lock, drawing the lock
+# glyph in its corner with a light impact. Locked, it outlasts the chords it sends: ^A moves the
+# caret to the start of the line and the row still shows the chords until ctrl is tapped again.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+touch down 1 200 600
+touch up 1 200 600
+home-indicator 0
+size 390 508 3
+wait 500
+type "git log -16"
+expect "git log -16"
+touch tap 2 123 484 taps 2
+wait 300
+touch down 4 315 484
+touch up 4 315 484
+expect-cursor "git log -16"
+wait 400
+shot phone-terminal-actions-keys-locked

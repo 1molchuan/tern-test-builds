@@ -1,0 +1,6 @@
+# An empty root: the calm message and New file.
+ready
+files fixture empty
+ready
+files wait
+shot files-empty

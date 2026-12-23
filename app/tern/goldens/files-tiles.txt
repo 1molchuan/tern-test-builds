@@ -1,0 +1,11 @@
+# Files in the tiles layout: the pane at the stage's left edge on a git fixture (modified, staged,
+# untracked, conflicted and ignored entries), src/view open, a file selected.
+ready
+layout tiles
+ready
+files fixture git
+ready
+files expand src src/view
+files select src/view/rows.rs
+files wait
+shot files-tiles
