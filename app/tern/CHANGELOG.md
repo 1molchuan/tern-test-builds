@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Agent notifications no longer show a box or question mark in place of a session's icon
+
 ## 1.0.3
 
 ### Added

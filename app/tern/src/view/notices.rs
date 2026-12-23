@@ -73,7 +73,7 @@ use super::{
 };
 use crate::{
 	attention::{self, Answer, Prompt},
-	inbox::{Entry, notice_body},
+	inbox::{Entry, notice_body, without_icons},
 	session::{
 		Alert, Session,
 		hosts::{Host, HostId, HostState, host_of},
@@ -468,11 +468,11 @@ fn notification(s: &Session, e: &Entry) -> Option<Notification> {
 		.map(|t| t.space)
 		.filter(|&space| space != s.space)
 		.and_then(|space| s.space_of(space))
-		.map(|sp| sp.name.clone());
+		.map(|sp| without_icons(sp.name.clone()));
 	let actions = approval(s, row.pane).map_or_default(|a| a.actions());
 	Some(Notification {
 		id: id(row.pane),
-		title: row.label,
+		title: without_icons(row.label),
 		subtitle: session,
 		body,
 		actions,
@@ -526,7 +526,10 @@ fn answer_approval(app: &mut Tern, pane: u64, answer: Answer) -> bool {
 	if !crate::needs::deliver(&mut app.session, pane, &asked, answer) {
 		return false;
 	}
-	let label = app.session.pane(pane).map_or_default(|p| p.label());
+	let label = app
+		.session
+		.pane(pane)
+		.map_or_default(|p| without_icons(p.label()));
 	let body = if answer == Answer::Deny {
 		String::from(answer.outcome())
 	} else {
@@ -648,6 +651,24 @@ mod tests {
 			due(&s, s.inbox.next(), false, &[], &mut HashMap::new()).is_empty(),
 			"each entry posts once"
 		);
+	}
+
+	#[test]
+	fn a_session_icon_the_system_cannot_draw_is_left_out() {
+		let mut s = session(agents(true, true));
+		let pane = s.focus_id().expect("a pane");
+		let p = s.pane_mut(pane).expect("the pane");
+		p.title = String::from("\u{f0e7} BUN: Fix CPU");
+		// What a turn that ends without a message records.
+		let label = p.label();
+		let from = s.inbox.next();
+		s.record(pane, Alert::Finished, label);
+		let posted = due(&s, from, false, &[], &mut HashMap::new());
+		let shown: Vec<_> = posted
+			.iter()
+			.map(|n| (n.title.as_str(), n.body.as_str()))
+			.collect();
+		assert_eq!(shown, [("BUN: Fix CPU", "Finished")]);
 	}
 
 	#[test]
