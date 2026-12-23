@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Idle omp and agent chats could end at a bare shell prompt instead of going to sleep (Settings › Agents › Hibernate idle panes)
+- Fixed a freeze when pasting over a selection with word wrap on and deleted lines visible inline
 
 ## 1.0.3
 
