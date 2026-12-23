@@ -7303,7 +7303,7 @@ mod hibernation {
 						pid != shell && pid != chat && process::name(pid).as_deref() == Some("cat")
 					})
 		});
-		daemon.poll_sleepers();
+		settle_sleep(&mut daemon, &wakeup);
 		assert!(daemon.panes[&7].sleep.is_awake());
 		assert_refused_before_fence(&cli);
 		let mut replies = applied(&mut daemon, &window, 1);
@@ -7418,6 +7418,71 @@ mod hibernation {
 		assert!(state::at_prompt(kept.screen()));
 		assert!(process::same_alive(shell_pid, None));
 		assert!(!process::same_alive(group, None));
+	}
+
+	/// A job that takes the terminal as the chat leaves is a prompt hook
+	/// (atuin's) when the prompt follows, and the pane sleeps; one that stays
+	/// is the line's next job, and the pane goes live with it.
+	#[test]
+	fn a_prompt_hook_after_the_chat_does_not_cancel_its_sleep() {
+		for returns in [true, false] {
+			let dir = tempfile::tempdir().unwrap();
+			let (wakeup, notes) = channel().unwrap();
+			let store = Store::new(Some(dir.path().join("daemon.state")));
+			let mut daemon = hibernating(&dir.path().join("daemon.sock"), store, notes);
+			let _window = hello_at(&mut daemon, 1, wire::VERSION);
+			let mut spawn = shell(dir.path(), &[]);
+			spawn.program = "/bin/bash".into();
+			daemon.request(1, Request::Spawn(spawn));
+			run_until(&mut daemon, &wakeup, &[], |daemon, _| {
+				state::at_prompt(daemon.panes[&7].term.screen())
+			});
+			let shell_pid = daemon.panes[&7].term.child_pid().unwrap();
+			install_chat(dir.path());
+			std::fs::write(
+				dir.path().join("hook.sh"),
+				"touch hooked\nuntil [ -e prompt ]; do /bin/sleep 0.02; done\n",
+			)
+			.unwrap();
+			daemon.request(1, Request::Input {
+				pane:  7,
+				bytes: Bytes::from(format!(
+					"PROMPT_COMMAND=\"/bin/sh hook.sh;$PROMPT_COMMAND\"; {CHAT_PROGRAM}\r"
+				)),
+			});
+			run_until(&mut daemon, &wakeup, &[], |daemon, _| {
+				daemon.panes[&7].handles.handle.is_some()
+			});
+			let chat = daemon.panes[&7].term.foreground_pgid().unwrap() as u32;
+			daemon.begin_hibernate(7).unwrap();
+			let hooked = dir.path().join("hooked");
+			run_until(&mut daemon, &wakeup, &[], |daemon, _| {
+				hooked.exists()
+					&& daemon.panes[&7]
+						.term
+						.foreground_pgid()
+						.is_some_and(|group| ![shell_pid, chat].contains(&(group as u32)))
+			});
+			daemon.poll_sleepers();
+			let Sleep::Hibernating(h) = &mut daemon.panes.get_mut(&7).unwrap().sleep else {
+				panic!("the hook canceled the sleep");
+			};
+			if returns {
+				std::fs::write(dir.path().join("prompt"), "").unwrap();
+				settle_sleep(&mut daemon, &wakeup);
+				let kept = daemon.panes[&7]
+					.frozen()
+					.expect("asleep")
+					.kept_shell
+					.as_ref();
+				assert_eq!(kept.and_then(Terminal::child_pid), Some(shell_pid));
+			} else {
+				h.deadline = Instant::now();
+				daemon.poll_sleepers();
+				assert!(daemon.panes[&7].sleep.is_awake());
+				std::fs::write(dir.path().join("prompt"), "").unwrap();
+			}
+		}
 	}
 
 	#[test]
