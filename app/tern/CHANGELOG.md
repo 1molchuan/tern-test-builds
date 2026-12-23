@@ -86,6 +86,8 @@ versions (`src/changelog.rs`).
 - omp and other programs resumed after a restart were lost when their folder, such as a network drive, mounted after Tern started; they now wait for it
 - Edit predictions in file editors only appeared when triggered by hand, never after a typing pause
 - Moving the line cursor in a git review could hide the line's code, line number and + or − sign
+- The added and removed line counts in a git diff's header stacked on two lines, and ran together on phones
+- Tooltips with a long file path ran past their edge and over the window instead of wrapping
 - Git blocks kept a branch's old upstream after you set or removed it in a terminal, until a commit or another branch moved
 - Output of git commands could show escaped file names, link to the wrong file or take ` -> ` in a file name for a rename
 - `eza` listings with a short option that takes a value, such as `eza -l -s=age`, showed wrong dates or plain output
