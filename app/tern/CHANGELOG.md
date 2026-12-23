@@ -76,6 +76,7 @@ versions (`src/changelog.rs`).
 
 - Files pane: confirming a delete after the pane moved to another host deleted the files at those paths on the new host
 - Parts of the window could stay blank or garbled after the computer or its display woke from sleep
+- Additional windows could show you as signed out of Stencil and refuse to start sign-in
 - Programs that show large text (kitty's text sizing) could freeze Tern when they wrote over it
 - Tern could crash when filtering Processes hid the selected process in a scrolled list
 - A program's style sheet could make Tern read local files, or run out of memory on an endless one
