@@ -1021,9 +1021,10 @@ impl Terminal {
 	/// was held. Sent sooner, it would reach a pseudoterminal that still
 	/// echoes input itself, above where the prompt goes (zsh marks such a
 	/// partial line with an inverse `%` and starts its prompt below it).
-	/// Output that rules the prompt out there (text on or below the cursor's
-	/// row, the cursor off a row's start, the alternate screen) sends what
-	/// was held at once, as does a startup file asking a question. ^C
+	/// Output that rules the prompt out there (a command starts, text on or
+	/// below the cursor's row, the cursor off a row's start, the alternate
+	/// screen) sends what was held at once, as does a startup file asking a
+	/// question. ^C
 	/// discards what was typed, as at a prompt; with nothing typed it reaches
 	/// the program, interrupting a startup that hangs. Nothing happens on a
 	/// screen that shows anything from the cursor on, or a prompt.

@@ -118,6 +118,7 @@ versions (`src/changelog.rs`).
 - Opening a subagent from the agent cards with ⏎ left the keyboard nowhere: ←← and typing did nothing until a click
 - Claude's background commands left the running-jobs pill while they were still running
 - OpenCode chats opened from another folder failed to resume; they now reopen in the session's own folder
+- Reopen closed tab could bring back agent chats that accepted typing but never sent prompts or showed slash-command completion
 - Lists in omp's code review, git view and extension links could leave most of the pane empty, or run past its edge in a narrow one
 - A long note on an answered `ask` question ran past the edge of its card
 - The copy icon covered the last characters of a device code when signing in
