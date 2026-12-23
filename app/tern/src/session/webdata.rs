@@ -120,10 +120,14 @@ impl Store {
 	}
 }
 
-/// Whether `path` starts with a Windows drive root (`C:\…` or `C:/…`).
+/// Whether `path` starts with a Windows drive root (`C:\…`).
+///
+/// Forward-slash drive paths (`X:/…`) are excluded because `folder:b:/srv/app`
+/// (single-letter POSIX host) and `folder:fe80::a:/srv/app` (unbracketed IPv6
+/// host ending in a single hex group) are valid remote store names.
 const fn is_windows_drive_path(path: &str) -> bool {
 	match path.as_bytes() {
-		[drive, b':', b'\\' | b'/', ..] => drive.is_ascii_alphabetic(),
+		[drive, b':', b'\\', ..] => drive.is_ascii_alphabetic(),
 		_ => false,
 	}
 }
@@ -160,30 +164,16 @@ fn folder(rest: &str) -> Option<(Option<String>, PathBuf)> {
 	(!host.is_empty() && !path.is_empty()).then(|| (Some(host.to_owned()), PathBuf::from(path)))
 }
 
-/// Whether `path` is a bare Windows drive specifier (`C:`).
-const fn is_drive_only(path: &str) -> bool {
-	matches!(path.as_bytes(), [drive, b':'] if drive.is_ascii_alphabetic())
-}
-
-/// The display label for a repository or remote directory path, handling
-/// both POSIX `/` and Windows `\` separators regardless of host OS.
+/// The display label for a repository or remote directory path: splits
+/// Windows drive, UNC, and `\\?\` paths by Windows' rules on any machine
+/// while keeping `\` literal in POSIX names.
 fn folder_label(root: &Path) -> String {
-	let raw = root.to_string_lossy();
-	let trimmed = raw.trim_end_matches(['/', '\\']);
-	if trimmed.is_empty()
-		|| is_drive_only(trimmed)
-		|| trimmed.strip_prefix(r"\\?\").is_some_and(is_drive_only)
-	{
-		return raw.into_owned();
-	}
-	if let Some(name) = trimmed
-		.rsplit(['/', '\\'])
-		.next()
-		.filter(|name| !name.is_empty())
-	{
+	if let Some((_, name)) = root.to_str().and_then(crate::pathlink::windows_split) {
 		return name.to_owned();
 	}
-	raw.into_owned()
+	root
+		.file_name()
+		.map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
 /// `input` as the name of a profile the user makes: trimmed, `None` when
@@ -354,7 +344,6 @@ mod tests {
 		let stores = [
 			Store::Repository { host: None, root: PathBuf::from(r"C:\Users\me\tern") },
 			Store::Repository { host: None, root: PathBuf::from(r"C:\") },
-			Store::Repository { host: None, root: PathBuf::from("D:/src/tern") },
 			Store::Repository { host: None, root: PathBuf::from(r"\\?\C:\Users\me\tern") },
 			Store::Repository { host: None, root: PathBuf::from(r"\\server\share\tern") },
 			Store::Repository {
@@ -366,17 +355,16 @@ mod tests {
 				root: PathBuf::from(r"C:\Users\me\tern"),
 			},
 			Store::Repository {
-				host: Some(String::from("me@winbox:22")),
-				root: PathBuf::from("C:/Users/me/tern"),
-			},
-			Store::Repository {
 				host: Some(String::from("[::1]:22")),
 				root: PathBuf::from(r"C:\repo"),
 			},
+			Store::Repository { host: Some(String::from("fe80::a")), root: PathBuf::from(r"C:\repo") },
 			Store::Repository {
 				host: Some(String::from("winbox")),
 				root: PathBuf::from(r"\\server\share\tern"),
 			},
+			Store::Repository { host: Some(String::from("b")), root: PathBuf::from("/srv/app") },
+			Store::Repository { host: Some(String::from("fe80::a")), root: PathBuf::from("/srv/app") },
 			Store::Repository {
 				host: Some(String::from("me@box:22")),
 				root: PathBuf::from("/srv/app"),
@@ -417,6 +405,8 @@ mod tests {
 		for (raw, expected) in cases {
 			assert_eq!(folder_label(Path::new(raw)), expected, "{raw:?}");
 		}
+		#[cfg(not(windows))]
+		assert_eq!(folder_label(Path::new(r"/srv/foo\bar")), r"foo\bar");
 	}
 
 	#[test]

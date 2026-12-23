@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- Repository browser profiles now recognize Windows drive and UNC paths for both local and remote sessions
+- Browser blocks on a remote Windows computer showed a whole path as their profile's name and listed their repository twice in the profile menu
 - Idle omp and agent chats could end at a bare shell prompt instead of going to sleep (Settings › Agents › Hibernate idle panes)
 - `tern hibernate` could kill an omp chat that was still saving, such as a renewed login
 - Going back to a sleeping omp chat you had only typed in failed with "Session file was moved or deleted"
