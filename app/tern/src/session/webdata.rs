@@ -120,20 +120,70 @@ impl Store {
 	}
 }
 
+/// Whether `path` starts with a Windows drive root (`C:\…` or `C:/…`).
+const fn is_windows_drive_path(path: &str) -> bool {
+	match path.as_bytes() {
+		[drive, b':', b'\\' | b'/', ..] => drive.is_ascii_alphabetic(),
+		_ => false,
+	}
+}
+
+/// Whether `path` is a Windows absolute path (drive root, UNC share, or
+/// `\\?\` / `\\.\` device path).
+fn is_windows_absolute(path: &str) -> bool {
+	path.starts_with(r"\\") || is_windows_drive_path(path)
+}
+
+/// Whether `path` names a root on this machine (POSIX `/…` or Windows
+/// absolute path).
+fn is_local_root(path: &str) -> bool {
+	path.starts_with('/') || is_windows_absolute(path)
+}
+
 /// A folder store name's host and path (after `folder:`): a path naming
 /// its root is this machine's; else the host's address runs to the `:`
-/// before the path (`/…` or `~…`), or to the last `:`.
+/// before the path (`/…`, `~…`, or a Windows absolute path), or to the
+/// last `:`.
 fn folder(rest: &str) -> Option<(Option<String>, PathBuf)> {
-	if rest.starts_with('/') {
+	if is_local_root(rest) {
 		return Some((None, PathBuf::from(rest)));
 	}
 	let at = rest
 		.match_indices(':')
 		.map(|(i, _)| i)
-		.find(|&i| rest[i + 1..].starts_with(['/', '~']))
+		.find(|&i| {
+			let after = &rest[i + 1..];
+			after.starts_with(['/', '~']) || is_windows_absolute(after)
+		})
 		.or_else(|| rest.rfind(':'))?;
 	let (host, path) = (&rest[..at], &rest[at + 1..]);
 	(!host.is_empty() && !path.is_empty()).then(|| (Some(host.to_owned()), PathBuf::from(path)))
+}
+
+/// Whether `path` is a bare Windows drive specifier (`C:`).
+const fn is_drive_only(path: &str) -> bool {
+	matches!(path.as_bytes(), [drive, b':'] if drive.is_ascii_alphabetic())
+}
+
+/// The display label for a repository or remote directory path, handling
+/// both POSIX `/` and Windows `\` separators regardless of host OS.
+fn folder_label(root: &Path) -> String {
+	let raw = root.to_string_lossy();
+	let trimmed = raw.trim_end_matches(['/', '\\']);
+	if trimmed.is_empty()
+		|| is_drive_only(trimmed)
+		|| trimmed.strip_prefix(r"\\?\").is_some_and(is_drive_only)
+	{
+		return raw.into_owned();
+	}
+	if let Some(name) = trimmed
+		.rsplit(['/', '\\'])
+		.next()
+		.filter(|name| !name.is_empty())
+	{
+		return name.to_owned();
+	}
+	raw.into_owned()
 }
 
 /// `input` as the name of a profile the user makes: trimmed, `None` when
@@ -237,9 +287,7 @@ impl Session {
 			Store::Shared => stencil_i18n::tr!("cli.session_webdata.shared").into_owned(),
 			Store::Private => stencil_i18n::tr!("cli.session_webdata.private").into_owned(),
 			Store::Agent => stencil_i18n::tr!("cli.session_webdata.agents").into_owned(),
-			Store::Repository { root, .. } => root
-				.file_name()
-				.map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned()),
+			Store::Repository { root, .. } => folder_label(root),
 			Store::Session(key) => self.spaces.iter().find(|s| s.key == *key).map_or_else(
 				|| stencil_i18n::tr!("cli.session_webdata.session").into_owned(),
 				|s| s.name.clone(),
@@ -298,6 +346,77 @@ mod tests {
 		// A profile the user named `agent` is theirs, not the agents' own.
 		let agent = WebProfile::Named(AGENT.into());
 		assert_eq!(Store::of(&agent, &[AGENT.into()]), Store::Named(AGENT.into()));
+	}
+
+	#[test]
+	fn windows_and_remote_windows_folder_stores_round_trip() {
+		let named = [];
+		let stores = [
+			Store::Repository { host: None, root: PathBuf::from(r"C:\Users\me\tern") },
+			Store::Repository { host: None, root: PathBuf::from(r"C:\") },
+			Store::Repository { host: None, root: PathBuf::from("D:/src/tern") },
+			Store::Repository { host: None, root: PathBuf::from(r"\\?\C:\Users\me\tern") },
+			Store::Repository { host: None, root: PathBuf::from(r"\\server\share\tern") },
+			Store::Repository {
+				host: Some(String::from("winbox")),
+				root: PathBuf::from(r"C:\Users\me\tern"),
+			},
+			Store::Repository {
+				host: Some(String::from("me@winbox:22")),
+				root: PathBuf::from(r"C:\Users\me\tern"),
+			},
+			Store::Repository {
+				host: Some(String::from("me@winbox:22")),
+				root: PathBuf::from("C:/Users/me/tern"),
+			},
+			Store::Repository {
+				host: Some(String::from("[::1]:22")),
+				root: PathBuf::from(r"C:\repo"),
+			},
+			Store::Repository {
+				host: Some(String::from("winbox")),
+				root: PathBuf::from(r"\\server\share\tern"),
+			},
+			Store::Repository {
+				host: Some(String::from("me@box:22")),
+				root: PathBuf::from("/srv/app"),
+			},
+			Store::Repository { host: Some(String::from("box")), root: PathBuf::from("~/app") },
+			Store::Repository { host: Some(String::from("box")), root: PathBuf::from("relative/dir") },
+		];
+		for store in stores {
+			assert_eq!(Store::of(&store.profile(), &named), store, "{store:?}");
+		}
+
+		for bad in ["folder:", "folder:C:", "folder:box:", "folder::/a"] {
+			assert_eq!(
+				Store::of(&WebProfile::Named(bad.into()), &named),
+				Store::Other(bad.into()),
+				"{bad:?}"
+			);
+		}
+	}
+
+	#[test]
+	fn folder_labels_handle_posix_and_windows_paths() {
+		let cases = [
+			("/", "/"),
+			("/src/stencil", "stencil"),
+			("/src/stencil/", "stencil"),
+			(r"C:\Users\me\tern", "tern"),
+			(r"C:\Users\me\tern\", "tern"),
+			(r"C:\", r"C:\"),
+			(r"\\?\C:\", r"\\?\C:\"),
+			(r"\\?\C:\Users\me\tern", "tern"),
+			(r"\\server\share\tern", "tern"),
+			(r"\\?\UNC\server\share", "share"),
+			(r"\\", r"\\"),
+			("~/app", "app"),
+			("~", "~"),
+		];
+		for (raw, expected) in cases {
+			assert_eq!(folder_label(Path::new(raw)), expected, "{raw:?}");
+		}
 	}
 
 	#[test]
