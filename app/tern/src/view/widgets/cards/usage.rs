@@ -31,19 +31,17 @@ use stencil_ui::{Document, NodeId, ui};
 use tern_icons::Icon;
 
 use super::{
-	super::{draw::FittedIcon, feeds::Source},
+	super::{
+		draw::{FittedIcon, logo},
+		feeds::Source,
+	},
 	Card, Cx,
 };
 use crate::usage::{Account, Amount, Cell, Provider, Quiet, Stage, Window, left};
 
 /// Provider `provider`'s usage widget's card.
 pub fn card(provider: &str) -> Box<dyn Card> {
-	let name = tr!("widgets.cards_usage.provider", id = stencil_i18n::Arg::display(&provider),);
-	Box::new(UsageCard {
-		id: provider.to_owned(),
-		icon: tern_surface::icons::named(&name),
-		..UsageCard::default()
-	})
+	Box::new(UsageCard { id: provider.to_owned(), ..UsageCard::default() })
 }
 
 /// The share past which a window warns.
@@ -53,7 +51,6 @@ const WARN: f32 = 0.75;
 #[derive(Default)]
 struct UsageCard {
 	id:        String,
-	icon:      Option<Icon>,
 	provider:  Option<Provider>,
 	report:    bool,
 	chat:      bool,
@@ -303,7 +300,7 @@ impl Card for UsageCard {
 		ui!(patch doc, body =>
 			<div>
 				<div class="wgc-head">
-					<span class="wgc-ico" aria-hidden="true">if let Some(icon) = self.icon { <FittedIcon props={icon.any()}/> }</span>
+					<span class="wgc-ico" aria-hidden="true"><FittedIcon props={logo(&self.id).any()}/></span>
 					<div class="wgc-name">
 						<span class="wgc-title">{title}</span>
 						<span class="wgc-sub" class:none={sub.is_empty()}>{sub}</span>

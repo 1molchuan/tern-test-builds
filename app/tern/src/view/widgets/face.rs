@@ -14,7 +14,7 @@ use tern_icons::Icon;
 
 use super::{
 	Tern,
-	draw::{Act, Face, Glyph, Meter},
+	draw::{Act, Face, Glyph, Meter, logo},
 	feeds::Source,
 	pane::Facts,
 };
@@ -396,8 +396,7 @@ pub(super) fn version(app: &Tern, build: bool) -> Meter {
 /// (`cards::usage`) tells each account's and refreshes.
 pub(super) fn usage(cx: &Cx<'_>, id: &str, style: Style) -> Face {
 	let feeds = &cx.app.widgets.feeds;
-	let icon =
-		Some(Glyph::Named(tr!("widgets.face.provider", id = stencil_i18n::Arg::display(&id))));
+	let icon = Some(Glyph::Icon(logo(id)));
 	let Some((p, source)) = feeds.provider(id) else {
 		let (text, title) = match feeds.failure(None) {
 			Some(why) => (String::from("—"), why.into_owned()),

@@ -149,14 +149,9 @@ fn provider(snapshot: Snapshot, host: Option<&str>, read: Timestamp) -> Option<P
 		});
 		cells.push(Some(Cell { used, resets, exhausted: m.exhausted, amount: None, pace }));
 	}
-	let mut name = snapshot.name;
-	if let Some(host) = host {
-		name.push_str(" · ");
-		name.push_str(host);
-	}
-	Some(Provider {
+	let mut provider = Provider {
 		id: snapshot.provider,
-		name,
+		name: snapshot.name,
 		windows,
 		accounts: vec![Account {
 			who: snapshot.account,
@@ -166,7 +161,11 @@ fn provider(snapshot: Snapshot, host: Option<&str>, read: Timestamp) -> Option<P
 		}],
 		quiet: Vec::new(),
 		held: None,
-	})
+	};
+	if let Some(host) = host {
+		provider.at_host(host);
+	}
+	Some(provider)
 }
 
 #[cfg(test)]

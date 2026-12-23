@@ -1662,6 +1662,30 @@ fn signing_out_drops_the_accounts_limits_without_an_auth_push() {
 }
 
 #[test]
+fn signing_in_asks_for_the_limits_again() {
+	let mut chat = Chat::opened(json!({"protocolVersion":1,"agentCapabilities":{"quota":{}}}));
+	let pushed = QuotaStatus::parse(&quota_snapshot(10, 20)).unwrap();
+	chat.app.event(&mut chat.ui, Event::QuotaStatus(pushed));
+	assert!(chat.app.agent.quota.snapshot.is_some());
+
+	let request = Request {
+		what:   Pending::Authenticate,
+		method: acp::AGENT_METHOD_NAMES.authenticate,
+		params: Value::Null,
+	};
+	chat.app.answer(&mut chat.ui, request, Ok(json!({})));
+	assert!(chat.app.agent.quota.snapshot.is_none(), "it may be another account's");
+	assert!(chat.limit_facts().is_empty());
+	let asked = |sent: &[Value]| {
+		sent
+			.iter()
+			.filter(|m| m["method"] == ext::QUOTA_STATUS)
+			.count()
+	};
+	chat.wire_until(|sent| asked(sent) == 2);
+}
+
+#[test]
 fn an_agent_without_quota_cannot_publish_unsolicited_limits() {
 	let mut chat = Chat::opened(json!({"protocolVersion":1}));
 	chat.app.event(

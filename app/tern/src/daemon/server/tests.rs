@@ -844,6 +844,7 @@ esac
 	write("#!/bin/sh\necho 'no login' >&2\nexit 1\n");
 	assert_eq!(ask(3, false), [(5, 3, Err(OmpFailure::Exited(String::from("no login"))))]);
 	std::fs::remove_dir_all(dir()).unwrap();
+	assert_eq!(ask(4, false), [(5, 4, Err(OmpFailure::Missing))]);
 }
 
 /// The hosted Carly replies waiting on `rx`.

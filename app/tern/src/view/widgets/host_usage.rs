@@ -135,15 +135,14 @@ impl HostUsage {
 			}
 			self.fetched = Some(Instant::now());
 			let report = result
-				.map_err(|why| why.to_string())
+				.map_err(|failure| crate::usage::why(&failure))
 				.and_then(|doc| crate::usage::read(&doc).map_err(|why| why.to_string()));
 			match report {
 				Ok(mut report) => {
 					// The host's clock may run ahead of this one.
 					report.generated = Some(report.generated.map_or(now, |at| at.min(now)));
 					for provider in &mut report.providers {
-						provider.name.push_str(" · ");
-						provider.name.push_str(name);
+						provider.at_host(name);
 					}
 					if let Some(last) = &self.report {
 						report.hold(last, now);
@@ -325,6 +324,24 @@ mod tests {
 		assert_eq!(feeds.failure(None).as_deref(), Some("omp isn't installed\nLoft: no login"));
 		feeds.host = 1;
 		assert_eq!(feeds.failure(None).as_deref(), Some("Loft: no login\nomp isn't installed"));
+	}
+
+	#[test]
+	fn a_hosts_failure_is_told_in_the_usage_widgets_words() {
+		let (client, sent) = recording(OMP_USAGE_LEVEL, None);
+		let mut feeds = Feeds::default();
+		for (why, told) in [
+			(OmpFailure::Missing, "Loft: omp isn't installed"),
+			(OmpFailure::Timeout { ms: 60_000 }, "Loft: omp didn't answer"),
+			(OmpFailure::Start("denied".into()), "Loft: can't run omp: denied"),
+			(OmpFailure::Exited("no login".into()), "Loft: no login"),
+		] {
+			feeds.ask_hosts(&[(1, Some(&client))], true, NOW);
+			let &(id, ticket, _) = asked(&sent).last().unwrap();
+			answer(&client, id, ticket, Err(why));
+			take(&mut feeds);
+			assert_eq!(feeds.failure(None).as_deref(), Some(told));
+		}
 	}
 
 	#[test]

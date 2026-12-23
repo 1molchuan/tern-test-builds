@@ -63,6 +63,7 @@ pub struct Feeds {
 	fetcher:    Option<crate::usage::Fetcher>,
 	/// Chat readings stay separate: an omp refresh must never hold a chat's
 	/// accounts over a change of source.
+	#[cfg(desktop)]
 	chats:      Vec<ChatReading>,
 	/// The other machines' omp reports.
 	hosts:      Vec<HostUsage>,
@@ -85,6 +86,7 @@ pub struct Feeds {
 }
 
 /// An agent chat's own reading of its account.
+#[cfg(desktop)]
 struct ChatReading {
 	/// The chat's pane.
 	pane:     u64,
@@ -114,6 +116,7 @@ pub(super) enum Source<'a> {
 	/// A remote host's omp.
 	Host(&'a HostUsage),
 	/// An agent chat.
+	#[cfg_attr(not(desktop), expect(dead_code, reason = "only the desktop app reads chats"))]
 	Chat,
 }
 
@@ -172,10 +175,14 @@ impl Feeds {
 				.flat_map(|report| &report.providers)
 				.map(move |p| (p, Source::Host(usage), key(p, rank, Timestamp::MIN, tie)))
 		});
+		let readings = here.chain(hosts);
+		#[cfg(desktop)]
 		let chats = self.chats.iter().map(move |chat| {
 			(&chat.provider, Source::Chat, key(&chat.provider, 2, chat.read, chat.pane))
 		});
-		here.chain(hosts).chain(chats)
+		#[cfg(desktop)]
+		let readings = readings.chain(chats);
+		readings
 	}
 
 	/// Why the last run behind `source` brought no report. Without a reading

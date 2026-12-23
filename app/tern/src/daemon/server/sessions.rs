@@ -1241,7 +1241,7 @@ impl Daemon {
 			OmpRequest::Usage { ticket, fresh } => {
 				let launcher = self.agents.omp_launcher;
 				self.omp_errand(from, id, ticket, Errand::Usage, move || {
-					crate::usage::report(launcher, fresh).map_err(OmpFailure::Exited)
+					crate::usage::report(launcher, fresh)
 				});
 			},
 			OmpRequest::Cancel { ticket } => {
