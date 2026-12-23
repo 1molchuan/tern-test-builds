@@ -148,9 +148,15 @@
 		}
 	}
 	/* the dock layout stands the sheet on the dock as one ink body, rising out
-   of the bell (inbox.rs place, dock.css), its sections rising with it */
+   of the bell (inbox.rs place, dock.css), its sections rising with it. The
+   slide is turned off here: dock.css only ties with it, and the nearer scope
+   wins a tie */
 	html.lay-dock .tn-ib {
 		--ib-lag: 0 6px;
+		animation: none;
+		&.closing {
+			animation: none;
+		}
 	}
 
 	.tn-ib-list {

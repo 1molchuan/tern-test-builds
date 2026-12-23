@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Dock layout: the Notification Center slid in from the right edge, then opened again from the bell, and slid away when closed
+
 ## 1.0.3
 
 ### Added
