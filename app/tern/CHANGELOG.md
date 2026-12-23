@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Processes showed an error instead of the list in Japanese, Hungarian and Norwegian, or when a filter or a parent process's name contained `%`
+
 ## 1.0.3
 
 ### Added
