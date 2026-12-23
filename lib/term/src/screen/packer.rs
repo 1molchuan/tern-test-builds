@@ -48,7 +48,7 @@ pub(super) type Buffer = (Vec<Cell>, usize);
 /// Pages waiting for the packer at most; sealing one more packs it in place,
 /// bounding unpacked in-flight cell buffers while keeping the packer fed.
 #[cfg(native)]
-const BACKLOG: usize = 4;
+const BACKLOG: usize = 8;
 
 /// Packer threads per process: one thread handles streaming bursts without
 /// cross-core lock or allocator contention; overflow packs in place on the
@@ -209,6 +209,42 @@ impl Packed {
 		}
 	}
 
+	/// Stores freshly rewritten uncompressed `raw` bytes (from link remapping),
+	/// re-compressing with the reusable thread-local fast LZ4 table when the
+	/// original page used LZ4.
+	pub(super) fn repack_live(raw: &[u8], codec: Codec) -> Self {
+		let data = if codec.is_lz4() {
+			#[cfg(native)]
+			{
+				SCRATCH.with_borrow_mut(|s| {
+					if let Some(lz4) = pack::compress_fast_lz4_into(
+						raw,
+						&mut s.lz4_out,
+						&mut s.fast_table,
+						&mut s.lz4_large,
+					) && lz4.len() < raw.len()
+					{
+						(Arc::from(lz4), codec)
+					} else {
+						(Arc::from(raw), codec.as_raw())
+					}
+				})
+			}
+			#[cfg(wasm)]
+			{
+				let lz4 = codec.compress(raw);
+				if lz4.len() < raw.len() {
+					(Arc::from(lz4), codec)
+				} else {
+					(Arc::from(raw), codec.as_raw())
+				}
+			}
+		} else {
+			(Arc::from(raw), codec)
+		};
+		Self { data: OnceCell::from(data), pending: None, spares: Vec::new() }
+	}
+
 	/// `lines`, packed by a packer thread when the backlog has room.
 	pub(super) fn lines(lines: Vec<Line>) -> Self {
 		match send(lines) {
@@ -230,7 +266,11 @@ impl Packed {
 	pub(super) fn here(lines: Vec<Line>) -> Self {
 		let mut packed =
 			Self { data: OnceCell::from(pack_live(&lines)), pending: None, spares: Vec::new() };
-		packed.spares = lines.into_iter().map(Line::into_buffer).collect();
+		let mut spares = Vec::with_capacity(lines.len());
+		for line in lines {
+			spares.push(line.into_buffer());
+		}
+		packed.spares = spares;
 		packed
 	}
 
@@ -250,17 +290,22 @@ impl Packed {
 	}
 
 	/// The page as snapshots store it: deflated (waiting for live work).
+	/// When `strip_links` is `true`, drops stale OSC 8 hyperlink ids while
+	/// transcoding without materializing `Line`/`Vec<Cell>`.
 	///
 	/// # Panics
 	/// If an unresolved job disconnects, or a live page fails to
 	/// transcode (memory the job wrote).
-	pub(super) fn deflated(&self) -> Box<[u8]> {
+	pub(super) fn deflated(&self, strip_links: bool) -> Box<[u8]> {
 		let (bytes, codec) = self.resolved();
-		match codec {
-			Codec::Deflate => bytes.as_ref().into(),
-			Codec::Wire => Codec::Deflate.compress(bytes),
-			Codec::WireLz4 | Codec::Live | Codec::LiveLz4 => deflate_live(bytes, *codec),
+		if !strip_links {
+			return match codec {
+				Codec::Deflate => bytes.as_ref().into(),
+				Codec::Wire => Codec::Deflate.compress(bytes),
+				Codec::WireLz4 | Codec::Live | Codec::LiveLz4 => deflate_live(bytes, *codec, false),
+			};
 		}
+		deflate_live(bytes, *codec, true)
 	}
 
 	/// Resolves the page (dropping any pending slot and spare buffers) and
@@ -343,8 +388,12 @@ fn pack_live(lines: &[Line]) -> (Arc<[u8]>, Codec) {
 			let base = if used_live { Codec::Live } else { Codec::Wire };
 			let raw = &s.raw.0;
 			if pack::looks_compressible(raw)
-				&& let Some(lz4) =
-					pack::compress_live_lz4_into(raw, &mut s.lz4_out, &mut s.lz4_small, &mut s.lz4_large)
+				&& let Some(lz4) = pack::compress_fast_lz4_into(
+					raw,
+					&mut s.lz4_out,
+					&mut s.fast_table,
+					&mut s.lz4_large,
+				)
 				&& lz4.len() <= raw.len() * 7 / 8
 			{
 				return (Arc::from(lz4), base.as_lz4());
@@ -392,40 +441,45 @@ fn compress_to_smallest(raw: &[u8], base: Codec) -> (Arc<[u8]>, Codec) {
 	}
 }
 
-/// Transcodes live or wire page bytes directly into deflated snapshot wire
-/// bytes without materializing `Line`/`Vec<Cell>`.
-fn deflate_live(bytes: &[u8], codec: Codec) -> Box<[u8]> {
+/// Transcodes live, wire, or deflated page bytes directly into deflated
+/// snapshot wire bytes without materializing `Line`/`Vec<Cell>`, optionally
+/// stripping stale OSC 8 hyperlink ids.
+fn deflate_live(bytes: &[u8], codec: Codec, strip_links: bool) -> Box<[u8]> {
 	#[cfg(native)]
 	{
 		SCRATCH.with_borrow_mut(|s| {
+			let decoded_deflate;
 			let raw: &[u8] = if codec.is_lz4() {
 				pack::decompress_live_lz4_into(bytes, &mut s.decode).expect("live pages decompress");
 				&s.decode
+			} else if codec == Codec::Deflate {
+				decoded_deflate = codec.decompress(bytes).expect("deflated pages decompress");
+				&decoded_deflate
 			} else {
 				bytes
 			};
-			if codec.is_wire() {
+			if !strip_links && codec.is_wire() {
 				return Codec::Deflate.compress(raw);
 			}
 			s.wire.clear();
-			pack::live_to_wire(raw, &mut s.wire).expect("live pages transcode");
+			pack::live_to_wire_ex(raw, &mut s.wire, strip_links).expect("live pages transcode");
 			Codec::Deflate.compress(&s.wire)
 		})
 	}
 	#[cfg(wasm)]
 	{
 		let decoded;
-		let raw = if codec.is_lz4() {
+		let raw = if codec.is_lz4() || codec == Codec::Deflate {
 			decoded = codec.decompress(bytes).expect("live pages decompress");
 			decoded.as_slice()
 		} else {
 			bytes
 		};
-		if codec.is_wire() {
+		if !strip_links && codec.is_wire() {
 			return Codec::Deflate.compress(raw);
 		}
 		let mut wire = Vec::new();
-		pack::live_to_wire(raw, &mut wire).expect("live pages transcode");
+		pack::live_to_wire_ex(raw, &mut wire, strip_links).expect("live pages transcode");
 		Codec::Deflate.compress(&wire)
 	}
 }
@@ -487,7 +541,10 @@ impl Job {
 		}
 		let mut guard = Guard(&slot, false);
 		let (bytes, codec) = pack_live(&lines);
-		let spares = lines.into_iter().map(Line::into_buffer).collect();
+		let mut spares = Vec::with_capacity(lines.len());
+		for line in lines {
+			spares.push(line.into_buffer());
+		}
 		slot.finish(bytes, codec, spares);
 		guard.1 = true;
 		drop(guard);
@@ -587,29 +644,32 @@ static PACKER: LazyLock<Packer> = LazyLock::new(|| {
 #[cfg(native)]
 struct Scratch {
 	/// Encoded [`Codec::Live`] bytes before copying into `Arc<[u8]>`.
-	raw:       Writer,
+	raw:        Writer,
 	/// Reusable LZ4 output buffer (4-byte LE size prefix + block).
-	lz4_out:   Vec<u8>,
-	/// Reusable 8 KiB LZ4 hash table for pages under 64 KiB.
-	lz4_small: lz4_flex::block::CompressTable,
+	lz4_out:    Vec<u8>,
+	/// Reusable 4 KiB L1-resident hash table for fast live LZ4 compression.
+	fast_table: Box<[u16; 2048]>,
+	/// Reusable 8 KiB LZ4 hash table for full-effort overflow compression.
+	lz4_small:  lz4_flex::block::CompressTable,
 	/// Lazily allocated 16 KiB LZ4 hash table for pages at or over 64 KiB.
-	lz4_large: Option<lz4_flex::block::CompressTable>,
+	lz4_large:  Option<lz4_flex::block::CompressTable>,
 	/// Transcoded wire bytes during snapshot saves.
-	wire:      Vec<u8>,
+	wire:       Vec<u8>,
 	/// Decompressed [`Codec::Live`] bytes during snapshot saves.
-	decode:    Vec<u8>,
+	decode:     Vec<u8>,
 }
 
 #[cfg(native)]
 impl Default for Scratch {
 	fn default() -> Self {
 		Self {
-			raw:       Writer::default(),
-			lz4_out:   Vec::new(),
-			lz4_small: lz4_flex::block::CompressTable::small(),
-			lz4_large: None,
-			wire:      Vec::new(),
-			decode:    Vec::new(),
+			raw:        Writer::default(),
+			lz4_out:    Vec::new(),
+			fast_table: Box::new([0; 2048]),
+			lz4_small:  lz4_flex::block::CompressTable::small(),
+			lz4_large:  None,
+			wire:       Vec::new(),
+			decode:     Vec::new(),
 		}
 	}
 }
@@ -749,7 +809,7 @@ mod tests {
 		assert_eq!(packed.bytes(), &*bytes);
 		assert_eq!(packed.poll(), Some(Vec::new()));
 		assert_eq!(packed.decode_lines().expect("valid"), lines);
-		assert_eq!(pack::unpack_lines(&packed.deflated()).expect("valid"), lines);
+		assert_eq!(pack::unpack_lines(&packed.deflated(false)).expect("valid"), lines);
 
 		for read_bytes in [true, false] {
 			let (slot, mut packed) = taken();

@@ -458,6 +458,37 @@ impl Style {
 			},
 		}
 	}
+
+	/// Encodes this packed [`Style`] directly into the wire pen representation
+	/// (`attrs`, `underline`, `fg`, `bg`, `ul`), returning the byte count
+	/// (`5..=14`).
+	#[inline(always)]
+	pub(crate) fn encode_wire(self, buf: &mut [u8; 14]) -> usize {
+		buf[0] = ((self.fg >> SPARE_SHIFT) | (self.bg >> SPARE_SHIFT & 1) << 6) as u8;
+		buf[1] = ((self.bg >> (SPARE_SHIFT + 1)) & 0b111) as u8;
+		let mut n = 2;
+		for bits in [self.fg, self.bg, self.ul] {
+			match bits & (COLOR_MASK & !0xff_ffff) {
+				0 => {
+					buf[n] = 0;
+					n += 1;
+				},
+				COLOR_INDEXED => {
+					buf[n] = 1;
+					buf[n + 1] = bits as u8;
+					n += 2;
+				},
+				_ => {
+					buf[n] = 2;
+					buf[n + 1] = (bits >> 16) as u8;
+					buf[n + 2] = (bits >> 8) as u8;
+					buf[n + 3] = bits as u8;
+					n += 4;
+				},
+			}
+		}
+		n
+	}
 }
 
 /// What part of a (possibly wide) character a cell holds, as cell bits.
@@ -772,8 +803,8 @@ pub(crate) fn overwrite_ascii(cells: &mut [Cell], bytes: &[u8], style: Style, li
 		// Two 24-byte cells are three contiguous vectors; only byte 0 of
 		// the first and byte 8 of the second change. Copy those lanes from
 		// the input, leaving the pen/link vectors in registers.
-		// SAFETY: NEON is enabled. Each output pair holds exactly 48
-		// bytes; each input group holds the eight bytes loaded.
+		// SAFETY: NEON is enabled. Each output group holds 8 cells (192 bytes);
+		// each input group holds the eight bytes loaded.
 		unsafe {
 			let [x, y, z] = template.map(|word| vdup_n_u64(word));
 			let a = vreinterpretq_u8_u64(vcombine_u64(x, y));
@@ -781,18 +812,19 @@ pub(crate) fn overwrite_ascii(cells: &mut [Cell], bytes: &[u8], style: Style, li
 			let end = vreinterpretq_u8_u64(vcombine_u64(y, z));
 			for (group, src) in groups.iter_mut().zip(input) {
 				let src = vld1_u8(src.as_ptr());
-				let pairs = [
-					(vcopyq_lane_u8::<0, 0>(a, src), vcopyq_lane_u8::<8, 1>(b, src)),
-					(vcopyq_lane_u8::<0, 2>(a, src), vcopyq_lane_u8::<8, 3>(b, src)),
-					(vcopyq_lane_u8::<0, 4>(a, src), vcopyq_lane_u8::<8, 5>(b, src)),
-					(vcopyq_lane_u8::<0, 6>(a, src), vcopyq_lane_u8::<8, 7>(b, src)),
-				];
-				for (dst, (a, b)) in group.as_chunks_mut::<2>().0.iter_mut().zip(pairs) {
-					let out = dst.as_mut_ptr().cast::<u8>();
-					vst1q_u8(out, a);
-					vst1q_u8(out.add(16), b);
-					vst1q_u8(out.add(32), end);
-				}
+				let out = group.as_mut_ptr().cast::<u8>();
+				vst1q_u8(out, vcopyq_lane_u8::<0, 0>(a, src));
+				vst1q_u8(out.add(16), vcopyq_lane_u8::<8, 1>(b, src));
+				vst1q_u8(out.add(32), end);
+				vst1q_u8(out.add(48), vcopyq_lane_u8::<0, 2>(a, src));
+				vst1q_u8(out.add(64), vcopyq_lane_u8::<8, 3>(b, src));
+				vst1q_u8(out.add(80), end);
+				vst1q_u8(out.add(96), vcopyq_lane_u8::<0, 4>(a, src));
+				vst1q_u8(out.add(112), vcopyq_lane_u8::<8, 5>(b, src));
+				vst1q_u8(out.add(128), end);
+				vst1q_u8(out.add(144), vcopyq_lane_u8::<0, 6>(a, src));
+				vst1q_u8(out.add(160), vcopyq_lane_u8::<8, 7>(b, src));
+				vst1q_u8(out.add(176), end);
 			}
 		}
 		(tail, rest)
@@ -991,8 +1023,11 @@ fn fill_wide_run(
 	}
 	let mut points = [0; xutf::WIDE_RUN];
 	let count = xutf::wide_run(bytes, &mut points).min(pairs.len());
+	if count == 0 {
+		return None;
+	}
 	let points = &points[..count];
-	let last = char::from_u32((*points.last()?).into())?;
+	let last = char::from_u32(u32::from(points[count - 1]))?;
 	for (pair, &point) in pairs.iter_mut().zip(points) {
 		*pair = [text(u32::from(point) | 1 << WIDTH_SHIFT), spacer];
 	}
@@ -1084,12 +1119,12 @@ pub(crate) fn push_plain_segment(cells: &[Cell], out: &mut Vec<u8>) -> (usize, u
 			*dst = cells[0].bits as u8;
 		}
 		i = 1;
+		#[cfg(all(target_arch = "aarch64", target_feature = "neon", target_endian = "little"))]
 		if words.len() >= 5
 			&& (words[1][0] & ascii_mask) == ascii_key
 			&& words[1][1] == k1
 			&& words[1][2] == k2
 		{
-			#[cfg(all(target_arch = "aarch64", target_feature = "neon", target_endian = "little"))]
 			// SAFETY: NEON is enabled; `words` has `words.len()` cells of 3
 			// `u64`s each and `out` has reserved at least `words.len()` bytes
 			// past `start_len`.
@@ -1099,14 +1134,63 @@ pub(crate) fn push_plain_segment(cells: &[Cell], out: &mut Vec<u8>) -> (usize, u
 				let ptr = words.as_ptr().cast::<u64>();
 				// Two 24-byte cells span three contiguous 128-bit vectors:
 				//   a = [c0.w0, c0.w1], b = [c0.w2, c1.w0], c = [c1.w1, c1.w2].
-				// Checking `(v ^ key) & mask == 0` avoids `ld3` de-interleaving
-				// and stays within caller-saved vector registers.
+				// Process 8 cells (192 bytes) per iteration with a single
+				// horizontal check and a single 8-byte store via `vtbl` byte
+				// extraction, then fall through to a 4-cell step.
 				let vk0 = vcombine_u64(vdup_n_u64(ascii_key), vdup_n_u64(k1));
 				let vk1 = vcombine_u64(vdup_n_u64(k2), vdup_n_u64(ascii_key));
 				let vk2 = vcombine_u64(vdup_n_u64(k1), vdup_n_u64(k2));
 				let vm0 = vcombine_u64(vdup_n_u64(ascii_mask), vdup_n_u64(u64::MAX));
 				let vm1 = vcombine_u64(vdup_n_u64(u64::MAX), vdup_n_u64(ascii_mask));
 
+				while i + 8 <= words.len() {
+					let p = ptr.add(i * 3);
+					let a0 = vld1q_u64(p);
+					let b0 = vld1q_u64(p.add(2));
+					let c0 = vld1q_u64(p.add(4));
+					let a1 = vld1q_u64(p.add(6));
+					let b1 = vld1q_u64(p.add(8));
+					let c1 = vld1q_u64(p.add(10));
+					let a2 = vld1q_u64(p.add(12));
+					let b2 = vld1q_u64(p.add(14));
+					let c2 = vld1q_u64(p.add(16));
+					let a3 = vld1q_u64(p.add(18));
+					let b3 = vld1q_u64(p.add(20));
+					let c3 = vld1q_u64(p.add(22));
+
+					// Reduce pairs with bit-select/xor before masking.
+					let d0 = vorrq_u64(
+						vandq_u64(veorq_u64(a0, vk0), vm0),
+						vorrq_u64(vandq_u64(veorq_u64(b0, vk1), vm1), veorq_u64(c0, vk2)),
+					);
+					let d1 = vorrq_u64(
+						vandq_u64(veorq_u64(a1, vk0), vm0),
+						vorrq_u64(vandq_u64(veorq_u64(b1, vk1), vm1), veorq_u64(c1, vk2)),
+					);
+					let d2 = vorrq_u64(
+						vandq_u64(veorq_u64(a2, vk0), vm0),
+						vorrq_u64(vandq_u64(veorq_u64(b2, vk1), vm1), veorq_u64(c2, vk2)),
+					);
+					let d3 = vorrq_u64(
+						vandq_u64(veorq_u64(a3, vk0), vm0),
+						vorrq_u64(vandq_u64(veorq_u64(b3, vk1), vm1), veorq_u64(c3, vk2)),
+					);
+					let diff = vorrq_u64(vorrq_u64(d0, d1), vorrq_u64(d2, d3));
+					let collapsed = vorr_u64(vget_low_u64(diff), vget_high_u64(diff));
+					if vget_lane_u64::<0>(collapsed) != 0 {
+						break;
+					}
+					let w01 = vcombine_u64(vget_low_u64(a0), vget_high_u64(b0));
+					let w23 = vcombine_u64(vget_low_u64(a1), vget_high_u64(b1));
+					let w45 = vcombine_u64(vget_low_u64(a2), vget_high_u64(b2));
+					let w67 = vcombine_u64(vget_low_u64(a3), vget_high_u64(b3));
+					let u32_lo = vuzp1q_u32(vreinterpretq_u32_u64(w01), vreinterpretq_u32_u64(w23));
+					let u32_hi = vuzp1q_u32(vreinterpretq_u32_u64(w45), vreinterpretq_u32_u64(w67));
+					let u16s = vuzp1q_u16(vreinterpretq_u16_u32(u32_lo), vreinterpretq_u16_u32(u32_hi));
+					let bytes = vmovn_u16(u16s);
+					vst1_u8(dst.add(i), bytes);
+					i += 8;
+				}
 				while i + 4 <= words.len() {
 					let p = ptr.add(i * 3);
 					let a0 = vld1q_u64(p);
@@ -1124,7 +1208,8 @@ pub(crate) fn push_plain_segment(cells: &[Cell], out: &mut Vec<u8>) -> (usize, u
 						vorrq_u64(vandq_u64(veorq_u64(b1, vk1), vm1), veorq_u64(c1, vk2)),
 					);
 					let diff = vorrq_u64(d0, d1);
-					if vget_lane_u64::<0>(vorr_u64(vget_low_u64(diff), vget_high_u64(diff))) != 0 {
+					let collapsed = vorr_u64(vget_low_u64(diff), vget_high_u64(diff));
+					if vget_lane_u64::<0>(collapsed) != 0 {
 						break;
 					}
 					let w01 = vcombine_u64(vget_low_u64(a0), vget_high_u64(b0));
@@ -1141,7 +1226,7 @@ pub(crate) fn push_plain_segment(cells: &[Cell], out: &mut Vec<u8>) -> (usize, u
 
 		while i < words.len() {
 			let w = words[i];
-			if (w[0] & ascii_mask) != ascii_key || w[1] != k1 || w[2] != k2 {
+			if ((w[0] ^ ascii_key) & ascii_mask) | (w[1] ^ k1) | (w[2] ^ k2) != 0 {
 				break;
 			}
 			// SAFETY: `out` has reserved `words.len()` bytes past `start_len`
@@ -1156,30 +1241,49 @@ pub(crate) fn push_plain_segment(cells: &[Cell], out: &mut Vec<u8>) -> (usize, u
 			out.set_len(start_len + i);
 		}
 		if i == words.len()
-			|| (words[i][0] & plain_mask) != plain_key
-			|| words[i][1] != k1
-			|| words[i][2] != k2
+			|| ((words[i][0] ^ plain_key) & plain_mask) | (words[i][1] ^ k1) | (words[i][2] ^ k2) != 0
 		{
 			return (i, i);
 		}
 	}
 
-	let mut buf = [0; char::MAX_LEN_UTF8];
-	while i < words.len() {
-		let w = words[i];
-		if (w[0] & plain_mask) != plain_key || w[1] != k1 || w[2] != k2 {
-			break;
+	let rem = words.len() - i;
+	out.reserve(rem * 4);
+	let mut cur = out.len();
+	let base = out.as_mut_ptr();
+	// SAFETY: `out` has reserved at least `rem * 4` bytes past `cur`, and each
+	// cell emits at most 4 UTF-8 bytes.
+	unsafe {
+		while i < words.len() {
+			let w = words[i];
+			if (w[0] & plain_mask) != plain_key || w[1] != k1 || w[2] != k2 {
+				break;
+			}
+			let cp = cells[i].bits & CHAR_MASK;
+			if cp < 0x80 {
+				*base.add(cur) = cp as u8;
+				cur += 1;
+			} else if cp < 0x800 {
+				*base.add(cur) = 0xc0 | (cp >> 6) as u8;
+				*base.add(cur + 1) = 0x80 | (cp & 0x3f) as u8;
+				cur += 2;
+			} else if cp < 0x10000 {
+				*base.add(cur) = 0xe0 | (cp >> 12) as u8;
+				*base.add(cur + 1) = 0x80 | ((cp >> 6) & 0x3f) as u8;
+				*base.add(cur + 2) = 0x80 | (cp & 0x3f) as u8;
+				cur += 3;
+			} else {
+				*base.add(cur) = 0xf0 | (cp >> 18) as u8;
+				*base.add(cur + 1) = 0x80 | ((cp >> 12) & 0x3f) as u8;
+				*base.add(cur + 2) = 0x80 | ((cp >> 6) & 0x3f) as u8;
+				*base.add(cur + 3) = 0x80 | (cp & 0x3f) as u8;
+				cur += 4;
+			}
+			i += 1;
 		}
-		let bits = cells[i].bits & CHAR_MASK;
-		if bits < 0x80 {
-			out.push(bits as u8);
-		} else {
-			let ch = char::from_u32(bits).unwrap_or(' ');
-			out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
-		}
-		i += 1;
+		out.set_len(cur);
 	}
-	(i, out.len() - start_len)
+	(i, cur - start_len)
 }
 
 /// Whether `cells` begins with a plain `(Wide, Spacer)` pair sharing style,
@@ -1217,35 +1321,52 @@ pub(crate) fn push_wide_segment(cells: &[Cell], out: &mut Vec<u8>) -> (usize, us
 	let k1 = first[1];
 	let k2 = first[2];
 	let start_len = out.len();
-	out.reserve((words.len() / 2) * 3);
-	let mut buf = [0u8; char::MAX_LEN_UTF8];
+	let max_pairs = words.len() / 2;
+	out.reserve(max_pairs * 4);
+	let mut cur = start_len;
+	let base = out.as_mut_ptr();
 	let mut i = 0;
-	while i + 1 < words.len() {
-		let w = words[i];
-		let s = words[i + 1];
-		if (w[0] & wide_mask) != wide_key
-			|| w[1] != k1
-			|| w[2] != k2
-			|| s[0] != spacer_w0
-			|| s[1] != k1
-			|| s[2] != k2
-		{
-			break;
+	// SAFETY: `out` has reserved `max_pairs * 4` bytes past `start_len`, and
+	// each wide pair emits at most 4 UTF-8 bytes; every stored cell holds a
+	// valid Unicode scalar value (`0..0xd800` or `0xe000..=0x10ffff`).
+	unsafe {
+		while i + 1 < words.len() {
+			let w = words[i];
+			let s = words[i + 1];
+			if (w[0] & wide_mask) != wide_key
+				|| w[1] != k1
+				|| w[2] != k2
+				|| s[0] != spacer_w0
+				|| s[1] != k1
+				|| s[2] != k2
+			{
+				break;
+			}
+			let cp = cells[i].bits & CHAR_MASK;
+			if (0x800..0x10000).contains(&cp) {
+				*base.add(cur) = 0xe0 | (cp >> 12) as u8;
+				*base.add(cur + 1) = 0x80 | ((cp >> 6) & 0x3f) as u8;
+				*base.add(cur + 2) = 0x80 | (cp & 0x3f) as u8;
+				cur += 3;
+			} else if cp >= 0x10000 {
+				*base.add(cur) = 0xf0 | (cp >> 18) as u8;
+				*base.add(cur + 1) = 0x80 | ((cp >> 12) & 0x3f) as u8;
+				*base.add(cur + 2) = 0x80 | ((cp >> 6) & 0x3f) as u8;
+				*base.add(cur + 3) = 0x80 | (cp & 0x3f) as u8;
+				cur += 4;
+			} else if cp >= 0x80 {
+				*base.add(cur) = 0xc0 | (cp >> 6) as u8;
+				*base.add(cur + 1) = 0x80 | (cp & 0x3f) as u8;
+				cur += 2;
+			} else {
+				*base.add(cur) = cp as u8;
+				cur += 1;
+			}
+			i += 2;
 		}
-		let cp = cells[i].bits & CHAR_MASK;
-		if (0x800..0xd800).contains(&cp) || (0xe000..=0xffff).contains(&cp) {
-			out.extend_from_slice(&[
-				0xe0 | (cp >> 12) as u8,
-				0x80 | ((cp >> 6) & 0x3f) as u8,
-				0x80 | (cp & 0x3f) as u8,
-			]);
-		} else {
-			let ch = char::from_u32(cp).unwrap_or(' ');
-			out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
-		}
-		i += 2;
+		out.set_len(cur);
 	}
-	(i, out.len() - start_len)
+	(i, cur - start_len)
 }
 
 /// The continuation text of a row's clusters ([`Line::extra`]) shares a
@@ -2489,16 +2610,22 @@ impl Line {
 			std::slice::from_raw_parts(ptr.add(start), end - start)
 		};
 		let words: &[[u64; 3]] = bytemuck::cast_slice(cells);
-		let mark: [u64; 3] = bytemuck::cast(Cell { bits: MARK_MASK, ..Cell::BLANK });
 		let ignored: [u64; 3] = bytemuck::cast(Cell { bits: WIDTH_MASK | MARK_MASK, ..Cell::BLANK });
 		let spacer: [u64; 3] = bytemuck::cast(Cell { bits: 2 << WIDTH_SHIFT, ..Cell::BLANK });
 		let width_bits: [u64; 3] = bytemuck::cast(Cell { bits: WIDTH_MASK, ..Cell::BLANK });
+		// Fast path: in streaming output the last written cell in `window()` is
+		// almost always non-blank, so check it first before setting up the loop.
+		let last = words[words.len() - 1];
+		if (last[0] & !ignored[0]) | last[1] | last[2] != 0 || last[0] & width_bits[0] == spacer[0] {
+			return end;
+		}
+		let mark: [u64; 3] = bytemuck::cast(Cell { bits: MARK_MASK, ..Cell::BLANK });
 		let content = |w: &[u64; 3]| {
 			(w[0] & !ignored[0]) | w[1] | w[2] != 0 || w[0] & width_bits[0] == spacer[0]
 		};
 		// Rows end in long runs of blanks: skip them four cells at a time,
 		// any set bit but a mark's sending the block to the exact test.
-		let mut at = words.len();
+		let mut at = words.len() - 1;
 		while at >= 4 {
 			let block = &words[at - 4..at];
 			let bits = block
