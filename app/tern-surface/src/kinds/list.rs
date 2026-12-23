@@ -1257,6 +1257,17 @@ fn render_tabs(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		} else {
 			(top, None)
 		};
+		// The kit mounts a tab's icon itself: a logo keeps the viewBox size it
+		// mounted with until the strip's icon slot fits it.
+		let icons: Vec<NodeId> = ui
+			.children(button)
+			.iter()
+			.copied()
+			.filter(|&c| ui.attr(c, "part").and_then(|v| v.text()).as_deref() == Some("icon"))
+			.collect();
+		for icon in icons {
+			chips::fit_icon(ui, icon);
+		}
 		let Some(slot) = ui
 			.children(button)
 			.iter()
