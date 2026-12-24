@@ -1414,7 +1414,7 @@ mod tests {
 		let old = tr!("stage.delegate.remote_old", machine = "devbox");
 		kept(&mut app, &log, &old);
 		app.session
-			.test_attach_recording_client(host_of(id), crate::daemon::wire::DELEGATE_LEVEL - 1);
+			.test_attach_recording_client(host_of(id), crate::daemon::wire::VERSION - 1);
 		settle(&mut app);
 		kept(&mut app, &log, &old);
 	}

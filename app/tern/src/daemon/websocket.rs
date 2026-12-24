@@ -218,6 +218,7 @@ impl Conn {
 					conn,
 					build,
 					version,
+					orchestration,
 					plugins,
 					window,
 					room,
@@ -227,6 +228,7 @@ impl Conn {
 				shared.every = self.every;
 				let shared = Arc::new(shared);
 				shared.welcomed(conn, version, room);
+				shared.orchestrated(orchestration);
 				let welcome = Welcome { ids, layout, identity, conn, build, version, plugins, window };
 				self.screens(panes, shared, welcome);
 			},

@@ -683,6 +683,50 @@ fn keep_std_handles() {
 	}
 }
 
+/// Makes every handle this process inherited one its children do not: for a
+/// command-line program to call first, before it starts anything.
+///
+/// A parent hands on all its inheritable handles, those of its own parents
+/// among them: PowerShell run by `ssh` gives each program it starts the
+/// session's pipes besides the standard handles it chose for it. A service
+/// such a program starts ([`spawn_detached`]) would hold them for as long as
+/// it runs, and the session waiting for their end would never end. Children
+/// get the standard handles their [`Command`](std::process::Command) says all
+/// the same.
+#[cfg(windows)]
+pub fn keep_inherited_handles() {
+	use windows_sys::Win32::{
+		Foundation::{GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation},
+		System::Threading::{GetCurrentProcess, GetProcessHandleCount},
+	};
+	/// Handles are multiples of this.
+	const STEP: usize = 4;
+	/// None of a starting process is past this.
+	const LAST: usize = 1 << 20;
+	let mut open = 0;
+	// SAFETY: writes the count into `open`, which outlives the call.
+	if unsafe { GetProcessHandleCount(GetCurrentProcess(), &raw mut open) } == 0 {
+		return;
+	}
+	let mut seen = 0;
+	let mut at = STEP;
+	while seen < open && at < LAST {
+		let handle: HANDLE = std::ptr::without_provenance_mut(at);
+		let mut flags = 0;
+		// SAFETY: looks `handle` up in this process's table and writes its flags
+		// into `flags`; a number that is no handle fails.
+		if unsafe { GetHandleInformation(handle, &raw mut flags) } != 0 {
+			seen += 1;
+			if flags & HANDLE_FLAG_INHERIT != 0 {
+				// SAFETY: a handle this process holds; only its inherit flag
+				// changes.
+				unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+			}
+		}
+		at += STEP;
+	}
+}
+
 #[cfg(all(test, unix))]
 mod tests {
 	use std::process::{Command, Stdio};

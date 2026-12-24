@@ -44,6 +44,8 @@ impl From<&Request> for pb::Request {
 			Request::Theme(theme) => Kind::Theme(pb::Theme::from(&**theme)),
 			Request::Focus => Kind::Focus(request::Focus {}),
 			Request::CloseWindow => Kind::CloseWindow(request::CloseWindow {}),
+			Request::FollowViewers => Kind::FollowViewers(request::FollowViewers {}),
+			Request::Viewed => Kind::Viewed(request::Viewed {}),
 			Request::ListDir { id, path, depth, dirs_only } => {
 				let (depth, hidden) = match *depth {
 					Depth::Tree => (request::Depth::Tree, false),
@@ -68,6 +70,7 @@ impl From<&Request> for pb::Request {
 				hour12,
 				fold_lines,
 				no_tray,
+				keep_commands,
 			} => Kind::Surfaces(
 				SurfaceEnv {
 					enabled,
@@ -78,6 +81,7 @@ impl From<&Request> for pb::Request {
 					complete,
 					fold_lines,
 					no_tray,
+					keep_commands,
 				}
 				.into(),
 			),
@@ -385,6 +389,8 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Theme(m) => Self::Theme(Box::new(m.try_into()?)),
 			Kind::Focus(_) => Self::Focus,
 			Kind::CloseWindow(_) => Self::CloseWindow,
+			Kind::FollowViewers(_) => Self::FollowViewers,
+			Kind::Viewed(_) => Self::Viewed,
 			Kind::ListDir(m) => Self::ListDir {
 				id:        m.id,
 				path:      m.path,
@@ -408,6 +414,7 @@ impl TryFrom<pb::Request> for Request {
 					complete,
 					fold_lines,
 					no_tray,
+					keep_commands,
 				} = m.into();
 				Self::Surfaces {
 					enabled,
@@ -418,6 +425,7 @@ impl TryFrom<pb::Request> for Request {
 					hour12,
 					fold_lines,
 					no_tray,
+					keep_commands,
 				}
 			},
 			Kind::SetKeepOpen(m) => Self::SetKeepOpen { pane: m.pane, on: m.on },
@@ -682,21 +690,23 @@ impl From<&Reply> for pb::Reply {
 				conn,
 				build,
 				version,
+				orchestration,
 				plugins,
 				window,
 				room,
 			} => Kind::Welcome(reply::Welcome {
-				ids:        *ids,
-				layout:     layout.clone(),
-				panes:      *panes,
-				identity:   Some(pb::Identity::from(identity)),
-				conn:       *conn,
-				build:      build.clone(),
-				version:    *version,
-				plugins:    plugins.clone(),
-				window:     window.clone(),
-				cpus:       room.map(|r| u32::from(r.cpus)),
-				memory_mib: room.map(|r| r.memory_mib),
+				ids:           *ids,
+				layout:        layout.clone(),
+				panes:         *panes,
+				identity:      Some(pb::Identity::from(identity)),
+				conn:          *conn,
+				build:         build.clone(),
+				version:       *version,
+				orchestration: *orchestration,
+				plugins:       plugins.clone(),
+				window:        window.clone(),
+				cpus:          room.map(|r| u32::from(r.cpus)),
+				memory_mib:    room.map(|r| r.memory_mib),
 			}),
 			Reply::Snapshot { pane, cols, rows, exited, keep_open, screen, instance, restart_id } => {
 				Kind::Snapshot(reply::Snapshot {
@@ -954,6 +964,10 @@ impl From<&Reply> for pb::Reply {
 				error:    error.clone(),
 			}),
 			Reply::Attention(summary) => Kind::Attention(reply::Attention::from(summary)),
+			Reply::Viewers(viewers) => Kind::Viewers(reply::Viewers {
+				keeping: viewers.keeping.clone(),
+				losing:  viewers.losing.clone(),
+			}),
 			Reply::Shutdown { id, outcome } => {
 				Kind::Shutdown(reply::Shutdown { id: *id, outcome: Some(outcome.into()) })
 			},
@@ -972,8 +986,8 @@ impl From<&Reply> for pb::Reply {
 					})
 					.collect(),
 			}),
-			&Reply::Synced { pane, seq, lines, replayed, gone, generation } => {
-				Kind::Synced(reply::Synced { pane, seq, lines, replayed, gone, generation })
+			&Reply::Synced { pane, seq, lines, replayed, gone, generation, child_pid } => {
+				Kind::Synced(reply::Synced { pane, seq, lines, replayed, gone, generation, child_pid })
 			},
 			Reply::PaneSaved { id, cols, rows, exited, keep_open, screen, history } => {
 				Kind::PaneSaved(reply::PaneSaved {
@@ -1029,16 +1043,17 @@ impl TryFrom<pb::Reply> for Reply {
 		use reply::Kind;
 		Ok(match pb.kind.ok_or(DecodeError::Unknown)? {
 			Kind::Welcome(m) => Self::Welcome {
-				ids:      m.ids,
-				layout:   m.layout,
-				panes:    m.panes,
-				identity: identity_of(m.identity)?,
-				conn:     m.conn,
-				build:    m.build,
-				version:  m.version,
-				plugins:  m.plugins,
-				window:   m.window,
-				room:     match (m.cpus, m.memory_mib) {
+				ids:           m.ids,
+				layout:        m.layout,
+				panes:         m.panes,
+				identity:      identity_of(m.identity)?,
+				conn:          m.conn,
+				build:         m.build,
+				version:       m.version,
+				orchestration: m.orchestration,
+				plugins:       m.plugins,
+				window:        m.window,
+				room:          match (m.cpus, m.memory_mib) {
 					(Some(cpus), Some(memory_mib)) => Some(Room { cpus: u16_of(cpus)?, memory_mib }),
 					_ => None,
 				},
@@ -1211,6 +1226,7 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::Panes(m) => Self::Panes { epoch: m.epoch, panes: m.panes },
 			Kind::HostSettings(m) => Self::HostSettings { settings: m.settings, error: m.error },
 			Kind::Attention(m) => Self::Attention(m.try_into()?),
+			Kind::Viewers(m) => Self::Viewers(Viewers { keeping: m.keeping, losing: m.losing }),
 			// An outcome this build does not know is a newer daemon's.
 			Kind::Shutdown(m) => {
 				Self::Shutdown { id: m.id, outcome: m.outcome.ok_or(DecodeError::Unknown)?.into() }
@@ -1232,6 +1248,7 @@ impl TryFrom<pb::Reply> for Reply {
 				replayed:   m.replayed,
 				gone:       m.gone,
 				generation: m.generation,
+				child_pid:  m.child_pid,
 			},
 			Kind::PaneSaved(m) => Self::PaneSaved {
 				id:        m.id,

@@ -137,10 +137,20 @@ pub enum Request {
 	Theme(Box<Theme>),
 	/// The window gained focus: sizes follow it from now on.
 	Focus,
-	/// The window closes for good, not as the app quits: unless another
-	/// window shows its key, that key's programs end and its structure goes,
-	/// so no launch reopens it.
+	/// The window closes for good, not as the app quits: that key's programs
+	/// end and its structure goes, so no launch reopens it, unless another
+	/// window holds its key: one of the daemon's own user showing it, or one
+	/// of another machine or a browser tab whose user viewed it
+	/// ([`Request::Viewed`]). A mirror attached on its own, which nobody
+	/// looked at, holds nothing: it sees the programs end.
 	CloseWindow,
+	/// Tell this window who else views its key ([`Reply::Viewers`], from
+	/// [`VIEWERS_LEVEL`] on), so it can say what closing it for good does.
+	FollowViewers,
+	/// This window's user asked for it or has had its panes on screen
+	/// ([`VIEWERS_LEVEL`]), so another window of its key closing for good
+	/// ends nothing. Said once on each connection.
+	Viewed,
 	/// List a directory on the daemon's machine; answered by
 	/// [`Reply::Dir`] batches carrying the same `id`.
 	ListDir {
@@ -187,6 +197,9 @@ pub enum Request {
 		fold_lines:    Option<NonZeroU32>,
 		/// The "Agents tray" setting is off: `hello` leaves out `tray`.
 		no_tray:       bool,
+		/// The "Command blocks" setting is on: prompts keep the command lines
+		/// run at them.
+		keep_commands: bool,
 	},
 	/// Keep pane `pane` after its program exits (its screen and exit status
 	/// stay until it is killed), or let it go as usual.
@@ -282,7 +295,8 @@ pub enum Request {
 		flavors: Vec<(String, Bytes)>,
 	},
 	/// The events this client wants from now on, as [`Reply::Event`]
-	/// (none: stop).
+	/// (none: stop). With [`Events::STATUS_CHANGED`], how every running pane
+	/// stands comes at once.
 	Subscribe {
 		/// The kinds.
 		events: Events,
@@ -594,7 +608,7 @@ pub enum Request {
 	/// windows that said so get [`Reply::ControlCall`]s.
 	Controls,
 	/// What the agent in pane `pane` asks about its tasks
-	/// ([`DELEGATE_LEVEL`]), from a [`ClientKind::Cli`] client no window of
+	/// ([`ORCHESTRATION`]), from a [`ClientKind::Cli`] client no window of
 	/// this machine can answer: relayed to a client on another machine that
 	/// shows the pane and said [`Request::Delegates`], as
 	/// [`Reply::DelegateCall`]; answered by [`Reply::Delegate`]. It carries
@@ -789,7 +803,7 @@ pub enum Request {
 		data:   String,
 	},
 	/// About the tasks agents of this machine's chats gave other agents
-	/// ([`TASKS_LEVEL`]), answered by [`Reply::Tasks`]. Windows only.
+	/// ([`ORCHESTRATION`]), answered by [`Reply::Tasks`]. Windows only.
 	Tasks {
 		/// The window's id for the request, not 0.
 		id:   u64,

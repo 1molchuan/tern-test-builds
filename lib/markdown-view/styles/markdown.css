@@ -344,10 +344,10 @@
 			}
 		}
 	}
-	/* `[INFERENCE]`: a severity pill (its dot and word) on a tint of its tone */
+	/* `[INFERENCE]`: a thinking face and the label on a tint of the tag's tone, then the note of
+	   `[INFERENCE: note]`, which wraps with the prose around it */
 	.md-pill {
-		gap: 5px;
-		padding: 0 7px;
+		padding: 2px 7px;
 		/* controls-lint: allow severity data pill, not a control */
 		border-radius: 999px;
 		font-size: 0.86em;
@@ -355,8 +355,17 @@
 			color: var(--warn-ink);
 			background: var(--warn-tint);
 		}
-		&.warning i {
-			background: var(--warn);
+		b {
+			font-weight: 600;
+			white-space: nowrap;
+		}
+		/* the face, drawn and turned by `thinking.rs` */
+		i {
+			display: inline-block;
+			width: 14px;
+			height: 14px;
+			margin-right: 5px;
+			vertical-align: middle;
 		}
 	}
 	/* tab groups (`:::tabs`): kit's underlined tab strip over the chosen panel */
@@ -918,6 +927,14 @@
 	}
 	.mfig.source > .mfig-src {
 		display: block;
+	}
+	/* code, not prose: every host's fences, diff lines and figure sources take the text thickening
+	   (--tv-thicken); inline code and heads keep the plain face */
+	.code pre,
+	.md-dl,
+	.mfig-src,
+	.mmd-fallback {
+		-stencil-font-thicken: var(--tv-thicken, none);
 	}
 	/* a drawing or picture the host shows large on a click (Hooks::on_open,
 	   Hooks::on_zoom, Hooks::on_image_zoom) */
