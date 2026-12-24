@@ -135,9 +135,12 @@ jobs:
               echo JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 >>"$GITHUB_ENV"
          - name: Install Rust
            run: rustup toolchain install
-         # Eight frontend threads hold most of the 16 GB a runner has.
+         # A runner has 16 GB, and is lost when a build takes it all: eight
+         # frontend threads hold most of it, and so do four compilers.
          - name: Save memory
            run: |
+              sed -i 's/^\[build\]$/[build]\njobs = 2/' .cargo/config.toml
+              grep -A1 '^\[build\]' .cargo/config.toml
               printf '\n[profile.ci.package.tern]\nrustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping"]\n' \
                  >>.cargo/config.toml
          - name: Write the Android signing key
