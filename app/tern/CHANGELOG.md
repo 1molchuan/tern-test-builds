@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Sound while Tern is in front**: hear an agent in another pane waiting for you or ending its turn (Settings › Agents › Notifications, off by default)
+
 #### Plugins
 
 - Text in native UI can be struck through in its own color with the `strike` style

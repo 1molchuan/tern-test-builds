@@ -132,6 +132,9 @@ While Tern is in the background, an agent waiting for you, or finishing its
 turn, can post a system notification: Settings › Agents › Notifications ›
 Needs attention and Turn finished. On a paired phone they arrive as
 notifications; see [Remote Hosts and Phones](remote.md#phones-and-tablets).
+**Sound while Tern is in front** there (off by default) plays a sound
+instead while you are in Tern, for the same agents, unless you are already
+in their pane.
 
 An agent in another tab or session that starts waiting for you comes to the
 middle of the window over the tab you are in, with the keys, so you can
