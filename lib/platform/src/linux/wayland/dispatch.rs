@@ -767,6 +767,7 @@ impl Dispatch<WlPointer, ()> for State {
 					.set(stepped(wl_seat.axes.get(), axis, value120));
 			},
 			wl_pointer::Event::AxisDiscrete { axis: WEnum::Value(axis), discrete } => {
+				wl_seat.axis_discrete.set(true);
 				wl_seat
 					.axes
 					.set(stepped(wl_seat.axes.get(), axis, discrete.saturating_mul(120)));
@@ -1213,6 +1214,26 @@ mod tests {
 			.axes
 			.set(Axes { dy: 1.0, any: true, ..Axes::default() });
 		assert!(!seat.take_axes().wheel);
+	}
+
+	/// WSLg counts a notch in the frame that completes it: two halves of a
+	/// notch are one notch of travel, not one and a half.
+	#[test]
+	fn whole_notches_without_a_source_do_not_count_their_travel_twice() {
+		let seat = Seat::default();
+		let travel: f64 = [0, 120]
+			.into_iter()
+			.map(|steps| {
+				let axes = Axes { dy: 5.0, ..Axes::default() };
+				seat.axis_discrete.set(true);
+				seat.axes.set(stepped(axes, Axis::VerticalScroll, steps));
+				let frame = seat.take_axes();
+				assert!(frame.wheel);
+				assert_eq!(frame.steps, (0, 0));
+				frame.dy
+			})
+			.sum();
+		assert!((travel - 10.0).abs() < 1e-9);
 	}
 
 	#[test]
