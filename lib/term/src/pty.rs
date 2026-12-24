@@ -1319,9 +1319,11 @@ impl Terminal {
 	}
 
 	/// Writes raw input and returns the viewport to the live screen. Writes to
-	/// an exited program are dropped. While the terminal asks a question for
-	/// `kitten ssh` (a password, say), input answers it instead of reaching
-	/// the program.
+	/// an exited program are dropped, and so are host TSP events for a
+	/// surface the program has closed since the writer saw it
+	/// ([`Screen::heard_surface_input`]). While the terminal asks a question
+	/// for `kitten ssh` (a password, say), input answers it instead of
+	/// reaching the program.
 	pub fn write(&mut self, bytes: &[u8]) {
 		self.state.screen_mut().scroll_display(i32::MIN);
 		if let Some(input) = &mut self.deferred {
@@ -1335,10 +1337,11 @@ impl Terminal {
 		if self.hold(bytes) {
 			return;
 		}
+		let bytes = self.state.screen().heard_surface_input(bytes);
 		// An Enter on an empty native prompt shows the next prompt's bar as
 		// soon as the shell accepts it.
-		self.state.screen_mut().prompt_bar_keys(bytes);
-		self.send(bytes);
+		self.state.screen_mut().prompt_bar_keys(&bytes);
+		self.send(&bytes);
 	}
 
 	/// Pastes `text` into the program from the clipboard, with the
