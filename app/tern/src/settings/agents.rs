@@ -3,8 +3,9 @@
 //! Whether typing an agent CLI opens it as an ACP chat in Tern
 //! (`auto_acp`), which built-in agents keep their own interface, the user's
 //! own agents, the MCP servers Tern hands agents' sessions, which agent
-//! events post a system notification while Tern is in the background, and
-//! whether an agent waiting on you comes to the middle of the window.
+//! events post a system notification while Tern is in the background and
+//! whether they play a sound while it is in front, and whether an agent
+//! waiting on you comes to the middle of the window.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -74,6 +75,10 @@ pub struct AgentSettings {
 	/// On macOS, badge the Dock icon with the number of panes with unread
 	/// agent activity, whether or not system notifications are enabled.
 	pub dock_badge:             bool,
+	/// While Tern is the active app, what [`Self::notify_needs_attention`]
+	/// and [`Self::notify_turn_finished`] would post plays a sound instead,
+	/// unless its pane has the focus.
+	pub sound_in_front:         bool,
 	/// A phone: while agents on a connected computer are under way and
 	/// Tern is not in front, the Lock Screen shows what they do (an iOS
 	/// Live Activity, an Android ongoing notification), one per computer,
@@ -580,6 +585,7 @@ mod tests {
 		assert!(empty.own_tools.is_empty());
 		assert!(empty.notify_needs_attention);
 		assert!(!empty.notify_turn_finished);
+		assert!(!empty.sound_in_front);
 		assert!(empty.live_activity);
 		assert_eq!(empty, AgentSettings::default());
 
