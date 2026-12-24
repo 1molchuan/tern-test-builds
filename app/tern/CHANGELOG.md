@@ -82,6 +82,7 @@ versions (`src/changelog.rs`).
 
 - SDKs: several keys and modifiers were missed or misread, including keypad Enter, Backspace, F3, F13-F20 and Alt+Escape
 - The TypeScript SDK's list of known terminal features omitted image annotation
+- Language server queries could occasionally fail although the server had answered
 
 #### macOS
 
