@@ -482,6 +482,16 @@ impl Transcript {
 		});
 	}
 
+	/// The card of the Antigravity subagent that made call `id`.
+	pub(super) fn agy_caller(&self, id: &str) -> Option<String> {
+		let child = agy::caller(id)?;
+		self
+			.agents
+			.iter()
+			.find(|a| matches!(a.log, Log::Local(_)) && a.id == child)
+			.map(|a| a.call.clone())
+	}
+
 	/// The tray's name for the subagent running session `id`.
 	pub(crate) fn agent_label(&self, id: &str) -> Option<&str> {
 		self.agents.iter().find(|a| a.id == id).map(Agent::label)

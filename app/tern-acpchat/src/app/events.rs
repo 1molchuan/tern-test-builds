@@ -6,7 +6,6 @@ use std::time::Instant;
 use serde_json::Value;
 use stencil_acp::{
 	Event, RpcError, acp,
-	catalog::Source,
 	ext::{self, cursor},
 };
 
@@ -130,16 +129,15 @@ impl App {
 						}
 					},
 				}
-				let agy_call =
-					if self.launch.agent.id == "agy" && self.launch.agent.source == Source::BuiltIn {
-						match &note.update {
-							acp::SessionUpdate::ToolCall(c) => Some(c.tool_call_id.clone()),
-							acp::SessionUpdate::ToolCallUpdate(u) => Some(u.tool_call_id.clone()),
-							_ => None,
-						}
-					} else {
-						None
-					};
+				let agy_call = if self.agy() {
+					match &note.update {
+						acp::SessionUpdate::ToolCall(c) => Some(c.tool_call_id.clone()),
+						acp::SessionUpdate::ToolCallUpdate(u) => Some(u.tool_call_id.clone()),
+						_ => None,
+					}
+				} else {
+					None
+				};
 				let effect = self.transcript.apply(note.update, now, &mut blob);
 				if effect == transcript::Effect::Commands {
 					self.draft.completion.commands_changed();

@@ -221,6 +221,14 @@ impl Store {
 	}
 }
 
+/// The conversation of the subagent that made call `call`: agy sends a
+/// subagent's calls that need approval on its parent's session, as
+/// `<conversation id>:<call id>`.
+pub fn caller(call: &str) -> Option<&str> {
+	let (child, _) = call.split_once(':')?;
+	uuid(child).then_some(child)
+}
+
 fn uuid(id: &str) -> bool {
 	id.len() == 36
 		&& id.bytes().enumerate().all(|(i, b)| match i {

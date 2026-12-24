@@ -7,7 +7,6 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 use stencil_acp::{
 	RpcError, acp,
-	catalog::Source,
 	ext::{self, legacy},
 };
 
@@ -733,7 +732,7 @@ impl App {
 	/// Antigravity, also the one whose id the name spells).
 	pub(super) fn apply_model(&mut self, model: &str) {
 		let config = &self.transcript.session.config;
-		let agy = self.launch.agent.id == "agy" && self.launch.agent.source == Source::BuiltIn;
+		let agy = self.agy();
 		match config_pick(config, &acp::SessionConfigOptionCategory::Model, model) {
 			Some((_, _, true)) => {},
 			Some((id, value, false)) => {

@@ -840,11 +840,18 @@ impl Chat {
 	}
 
 	fn stream_in(&mut self, session: &str, text: &str) {
-		let update = serde_json::from_value(json!({
-			"sessionUpdate": "agent_message_chunk",
-			"content": {"type": "text", "text": text},
-		}))
-		.expect("a reply chunk");
+		self.update_in(
+			session,
+			json!({
+				"sessionUpdate": "agent_message_chunk",
+				"content": {"type": "text", "text": text},
+			}),
+		);
+	}
+
+	/// The agent sends `update` on `session`.
+	fn update_in(&mut self, session: &str, update: Value) {
+		let update = serde_json::from_value(update).expect("a session update");
 		let note = acp::SessionNotification::new(acp::SessionId::new(session.to_owned()), update);
 		self.app.event(&mut self.ui, Event::Update(note));
 	}
@@ -1074,6 +1081,67 @@ fn a_steer_refused_for_a_sign_in_keeps_the_reply_and_asks_once_the_turn_settles(
 	chat.answer(Some("E"), auth());
 	chat.sign_in();
 	assert_eq!(chat.prompted(7), ["A", "B", "later", "C", "D", "E", "E"]);
+}
+
+#[test]
+fn an_approval_names_the_subagent_that_asks() {
+	/// The text of the node with `role` in the sheet.
+	fn text_of(node: &Node<Msg>, role: &str) -> Option<String> {
+		if node.props().get("role").and_then(Value::as_str) == Some(role) {
+			let mut text = String::new();
+			collect_text(node, &mut text);
+			return Some(text);
+		}
+		node.child_nodes().iter().find_map(|n| text_of(n, role))
+	}
+	const CHILD: &str = "3b3f949c-742c-4ba1-92fc-0f589485e94a";
+	let mut chat = Chat::agy();
+	chat.submit("Check the exit code", Delivery::Interrupt);
+	chat.update_in(
+		"s1",
+		json!({"sessionUpdate": "tool_call", "toolCallId": "call_IS", "name": "invoke_subagent",
+			"title": "Run invoke_subagent", "kind": "other", "status": "completed",
+			"rawInput": {"Prompt": "Run it.", "Role": "Exit checker", "TypeName": "self"}}),
+	);
+	chat.app.transcript.observe(
+		"s1",
+		crate::agy::Update {
+			call:    "call_IS".into(),
+			session: CHILD.into(),
+			status:  crate::model::ToolStatus::Running,
+			steps:   Vec::new(),
+		},
+		1_100,
+	);
+	// A subagent with an ACP session of its own, as Claude's and Codex's have.
+	chat.update_in(
+		"s1",
+		json!({"sessionUpdate": "subagent_update", "sessionId": "child", "title": "Reviewer",
+			"description": "Review it", "state": {"state": "running"}}),
+	);
+	let mut sheet = |session: &str, call: &str| {
+		// agy 1.6.3's request.
+		let request = serde_json::from_value(json!({"sessionId": session, "toolCall": {
+				"toolCallId": call, "name": "run_command", "kind": "execute", "status": "pending",
+				"title": "echo sub-ok; exit 3", "rawInput": {"CommandLine": "echo sub-ok; exit 3"}},
+			"options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+				{"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}))
+		.expect("a permission request");
+		chat
+			.app
+			.event(&mut chat.ui, Event::Permission { id: json!(1), request });
+		chat.app.show_waiting();
+		let node = chat.app.overlays.dialog(DIALOG_ID).expect("the sheet");
+		chat.app.requests.clear(&mut chat.app.overlays);
+		// Tern's notifications read the question alone.
+		assert_eq!(text_of(&node, "omp.ask.question").as_deref(), Some("echo sub-ok; exit 3"));
+		text_of(&node, "omp.ask.from")
+	};
+	let asks = |name: &str| Some(format!("Subagent {name} asks for approval"));
+	assert_eq!(sheet("s1", &format!("{CHILD}:call_RC")), asks("Exit checker"));
+	assert_eq!(sheet("s1", "f8c1212e-8784-402f-8c84-e108523b26f3:call_RC"), asks("f8c1212e"));
+	assert_eq!(sheet("child", "toolu_01"), asks("Reviewer"));
+	assert_eq!(sheet("s1", "call_RC"), None, "the chat's own agent");
 }
 
 /// agy 1.6.1's `session/new` answer, trimmed: Gemini Neon at thinking level

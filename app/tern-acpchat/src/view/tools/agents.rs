@@ -1680,6 +1680,57 @@ mod tests {
 	}
 
 	#[test]
+	fn antigravity_subagent_calls_awaiting_approval_stay_out_of_the_main_chat() {
+		const CHILD: &str = "3b3f949c-742c-4ba1-92fc-0f589485e94a";
+		const UNKNOWN: &str = "f8c1212e-8784-402f-8c84-e108523b26f3";
+		// agy 1.6.3 sends a subagent's call on the main session once it needs
+		// approval, under the subagent's conversation id.
+		let command = |child: &str, update: &str, status: &str| {
+			json!({"sessionUpdate":update,"toolCallId":format!("{child}:call_RC"),"name":"run_command",
+				"title":"echo sub-ok; exit 3","kind":"execute","status":status,
+				"rawInput":{"CommandLine":"echo sub-ok; exit 3","WaitMsBeforeAsync":5000,
+					"toolSummary":"Run echo and exit 3"}})
+		};
+		let rows = |t: &Transcript| -> Vec<String> {
+			render(t)
+				.iter()
+				.flat_map(|n| all(n, "tool"))
+				.filter_map(|n| s(n, "key").map(str::to_owned))
+				.collect()
+		};
+		let mut t = live();
+		apply(&mut t, &[
+			json!({"sessionUpdate":"tool_call","toolCallId":"call_IS","name":"invoke_subagent",
+				"title":"Run invoke_subagent","kind":"other","status":"completed",
+				"rawInput":{"Prompt":"Run it.","Role":"Exit checker","TypeName":"self"}}),
+		]);
+		assert!(t.agy_launch("call_IS").is_some());
+		t.observe(
+			"parent",
+			crate::agy::Update {
+				call:    "call_IS".into(),
+				session: CHILD.into(),
+				status:  crate::model::ToolStatus::Running,
+				steps:   Vec::new(),
+			},
+			1_100,
+		);
+		let launch = rows(&t);
+		apply(&mut t, &[command(CHILD, "tool_call", "pending")]);
+		assert_eq!(rows(&t), launch);
+		let nodes = render(&t);
+		assert_eq!(agents(tool(&nodes, "call_IS"))[0].props()["tool"]["name"], "bash");
+		apply(&mut t, &[
+			command(CHILD, "tool_call_update", "in_progress"),
+			command(CHILD, "tool_call_update", "completed"),
+		]);
+		assert_eq!(rows(&t), launch);
+		// A conversation the tray doesn't know has no card to go under.
+		apply(&mut t, &[command(UNKNOWN, "tool_call", "pending")]);
+		assert_eq!(rows(&t).len(), launch.len() + 1);
+	}
+
+	#[test]
 	fn antigravity_rows_drawn_before_the_tray_finds_a_subagent_take_its_name() {
 		const CHILD: &str = "01c47052-81cc-4bdc-ba2d-fc48a1e0a269";
 		let call = |id: &str, name: &str, input: Value| {

@@ -124,6 +124,10 @@ versions (`src/changelog.rs`).
 - On phones, Info now sits in the top right of videos so the file toolbar no longer blocks taps on playback controls
 - Completed Simplified Chinese translations for the disassembler, file explorer, widgets, SQLite dialogs, project replace and settings
 
+#### omp & agent chats
+
+- Approvals didn't say which subagent asked, and an Antigravity subagent's command showed in the main chat as the main agent's
+
 ## 1.0.3
 
 ### Added
