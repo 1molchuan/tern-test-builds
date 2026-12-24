@@ -122,6 +122,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - On phones, Info now sits in the top right of videos so the file toolbar no longer blocks taps on playback controls
+- Completed Simplified Chinese translations for the disassembler, file explorer, widgets, SQLite dialogs, project replace and settings
 
 ## 1.0.3
 
