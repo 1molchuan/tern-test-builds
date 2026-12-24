@@ -103,7 +103,8 @@ struct Inner {
 	idle_wake:     Option<Sender<()>>,
 	next_instance: u64,
 	diagnostics:   HashMap<PathBuf, Vec<Diagnostic>>,
-	/// Last startup error per server group, so reopening files does not repeat the warning.
+	/// Last startup error per server group, so reopening files does not repeat
+	/// the warning.
 	start_errors:  HashMap<String, String>,
 }
 
