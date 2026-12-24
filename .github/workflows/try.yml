@@ -71,7 +71,8 @@ jobs:
               sleep 5
               if [[ $RUNNER_OS == Windows ]]; then
                  printf '@echo it runs> "%s"\r\n@ping -n 20 127.0.0.1 >nul\r\n' "$(cygpath -w "$PWD")\\ran" >run.cmd; cat run.cmd
-                 "$tern" new session work -- cmd /c "$(cygpath -w "$PWD/run.cmd")"
+                 # Git's bash would make a path of /c.
+                 MSYS2_ARG_CONV_EXCL='*' "$tern" new session work -- cmd /c "$(cygpath -w "$PWD/run.cmd")"
               else
                  "$tern" new session work -- sh -c "echo it runs >'$PWD/ran'; sleep 20"
               fi
