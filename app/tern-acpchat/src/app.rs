@@ -217,6 +217,15 @@ impl Ui {
 			.map_or(Wake::Noop, |waker| Wake::new(move || waker.wake()))
 	}
 
+	/// Uploads an image of type `mime`; its blob id.
+	fn blob(&mut self, bytes: Vec<u8>, mime: &str) -> Option<String> {
+		self
+			.tern
+			.blob(bytes, Some(mime))
+			.map_err(|err| tracing::warn!(%err, "an image didn't upload"))
+			.ok()
+	}
+
 	/// Writes escape sequences outside TSP.
 	fn raw(&mut self, bytes: &[u8]) {
 		if let Err(err) = self.tern.write_raw(bytes) {

@@ -128,6 +128,10 @@ versions (`src/changelog.rs`).
 
 - Approvals didn't say which subagent asked, and an Antigravity subagent's command showed in the main chat as the main agent's
 
+#### omp & agent chats
+
+- Pictures that Antigravity or its subagents looked at didn't show in the chat
+
 ## 1.0.3
 
 ### Added

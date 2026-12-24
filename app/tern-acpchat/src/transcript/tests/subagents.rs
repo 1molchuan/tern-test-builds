@@ -758,11 +758,8 @@ fn a_generated_image_uploads_a_local_file_else_links_its_path() {
 
 #[test]
 fn a_live_image_read_shows_the_file_it_read() {
-	// A 1×1 PNG on disk; the agent sends the model its own re-encoding.
-	let png = stencil_encoding::base64::decode_forgiving(
-		b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
-	)
-	.expect("base64");
+	// On disk; the agent sends the model its own re-encoding.
+	let png = pixel();
 	let dir = std::env::temp_dir().join(format!("acpchat-read-{}", std::process::id()));
 	std::fs::create_dir_all(&dir).expect("create the dir");
 	let (good, bad) = (dir.join("logo.png"), dir.join("broken.png"));
@@ -792,6 +789,47 @@ fn a_live_image_read_shows_the_file_it_read() {
 	assert_eq!(uploads, [copy.clone(), (png, "image/png".to_owned()), copy]);
 	assert_eq!(t.tool("r1").expect("r1").images, [(0, "b2".to_owned())]);
 	assert_eq!(t.tool("r2").expect("r2").images, [(0, "b3".to_owned())]);
+}
+
+/// Antigravity shows its model a picture without sending it.
+#[test]
+fn a_live_antigravity_read_shows_the_picture_it_only_mentions() {
+	let dir = tempfile::tempdir().expect("dir");
+	let read = |id: &str, name: &str, bytes: &[u8], answer: &str| {
+		let path = dir.path().join(name);
+		std::fs::write(&path, bytes).expect("write the file");
+		serde_json::from_value::<acp::SessionUpdate>(json!({"sessionUpdate":"tool_call_update",
+			"toolCallId":id,"name":"read_file","kind":"read","title":format!("File {name}"),
+			"status":"completed","locations":[{"path":path}],"rawInput":{"Path":path},"rawOutput":answer,
+			"content":[{"type":"content","content":{"type":"text","text":answer}}]}))
+		.expect("valid update")
+	};
+	let looked = "Showing binary file of type image/png (MediaResolution=high)";
+	let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+	let updates = [
+		read("picture", "shot.png", &pixel(), looked),
+		read("broken", "broken.png", b"not a png", looked),
+		read("source", "icon.svg", svg, "Showing lines 1-1 of 1\n<svg/>"),
+	];
+	let mut uploads = Vec::new();
+	let mut blob = |bytes: Vec<u8>, mime: &str| {
+		uploads.push((bytes, mime.to_owned()));
+		Some(format!("b{}", uploads.len()))
+	};
+	let mut replayed = Transcript::new();
+	let mut live = Transcript::new();
+	live.submit("look", 0, 1_000);
+	for update in updates {
+		// The file may have changed since a replayed read.
+		replayed.apply(update.clone(), 500, &mut blob);
+		live.apply(update, 1_100, &mut blob);
+	}
+	assert_eq!(uploads, [(pixel(), "image/png".to_owned())]);
+	let images = |t: &Transcript, id: &str| t.tool(id).expect(id).images.clone();
+	assert_eq!(images(&live, "picture"), [(0, "b1".to_owned())]);
+	for (t, id) in [(&replayed, "picture"), (&live, "broken"), (&live, "source")] {
+		assert!(images(t, id).is_empty(), "{id} keeps its text");
+	}
 }
 
 #[test]

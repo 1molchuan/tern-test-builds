@@ -89,7 +89,7 @@ use std::{
 	collections::{HashMap, HashSet},
 	fmt::Write as _,
 	io::Read as _,
-	path::Path,
+	path::{Path, PathBuf},
 	time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -529,6 +529,9 @@ pub struct Transcript {
 	codex_archive: bool,
 	/// Session-level state the updates carry.
 	pub session:   Session,
+	/// The pictures this Antigravity subagent's calls looked at, by call, until
+	/// its transcript opens ([`Transcript::show_pictures`]).
+	pub pictures:  Vec<(String, PathBuf)>,
 }
 
 impl Transcript {
@@ -2003,6 +2006,10 @@ fn shown(content: Vec<acp::ToolCallContent>) -> Vec<acp::ToolCallContent> {
 /// The largest local image a `resource_link` uploads.
 const LINKED_IMAGE_MAX: u64 = 20 << 20;
 
+/// How Antigravity's `read_file` answers for an image: the model sees it, the
+/// client only gets `Showing binary file of type image/png (…)`.
+const LOOKED_AT_IMAGE: &str = "Showing binary file of type image/";
+
 /// The longest side, in px, of a raster image Tern draws
 /// (`docs/src/elements/data.md`).
 const DRAWN_SIDE_MAX: u32 = 4096;
@@ -2015,7 +2022,8 @@ const DRAWN_SVG_MAX: usize = 256 << 10;
 /// (content index, blob id) in order. `read` is the file a read call read
 /// ([`read_image`]): it stands in for the first `image` item when Tern draws
 /// it, as agents send the model a re-encoded copy (rescaled, recompressed,
-/// sometimes flattened).
+/// sometimes flattened), and for the text Antigravity sends instead of one
+/// ([`LOOKED_AT_IMAGE`]).
 fn upload(
 	content: &[acp::ToolCallContent],
 	mut read: Option<&Path>,
@@ -2029,10 +2037,13 @@ fn upload(
 				return None;
 			};
 			let id = match &c.content {
+				acp::ContentBlock::Text(text) if text.text.starts_with(LOOKED_AT_IMAGE) => read
+					.take()
+					.and_then(drawn_image)
+					.and_then(|(bytes, mime)| blob(bytes, mime)),
 				acp::ContentBlock::Image(image) => read
 					.take()
-					.and_then(local_image)
-					.filter(|(bytes, mime)| drawable(bytes, mime))
+					.and_then(drawn_image)
 					.and_then(|(bytes, mime)| blob(bytes, mime))
 					.or_else(|| {
 						let bytes =
@@ -2083,6 +2094,12 @@ fn local_image(path: &Path) -> Option<(Vec<u8>, &'static str)> {
 			None
 		},
 	}
+}
+
+/// The image file at `path`, if Tern draws it ([`local_image`],
+/// [`drawable`]).
+fn drawn_image(path: &Path) -> Option<(Vec<u8>, &'static str)> {
+	local_image(path).filter(|(bytes, mime)| drawable(bytes, mime))
 }
 
 /// Whether Tern draws `bytes` of type `mime`: any raster format
