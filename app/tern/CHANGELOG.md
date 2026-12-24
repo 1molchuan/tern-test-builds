@@ -75,6 +75,9 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - In Add host, the device’s SSH public key could run off the right edge of the screen
+### Fixed
+
+- Dock layout: the Notification Center slid in from the right edge, then opened again from the bell, and slid away when closed
 
 ## 1.0.3
 
