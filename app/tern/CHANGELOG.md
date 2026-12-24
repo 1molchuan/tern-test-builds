@@ -57,6 +57,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Agent notifications no longer show a box or question mark in place of a session's icon
+- Bash command previews could bounce up and down while a short loop ran in an omp chat
 
 ## 1.0.3
 
