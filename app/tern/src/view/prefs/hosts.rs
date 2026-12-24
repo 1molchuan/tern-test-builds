@@ -214,7 +214,7 @@ fn host(
 		let upgrade = row.update_offered;
 		match (&row.update_status, &row.service) {
 			(Some(status), _) => (update::describe(status), upgrade),
-			(None, Some(service)) if upgrade.is_some() => (
+			(None, Some(service)) if upgrade.is_some() || service.blocked().is_some() => (
 				stencil_i18n::tr!(
 					"prefs.hosts.runs_version",
 					line = line.as_str(),
@@ -228,6 +228,16 @@ fn host(
 		}
 	};
 	doc.set_text(sub, &line);
+	// Another's Tern there that can't be replaced from here: what to do.
+	#[cfg(desktop)]
+	let line = match row
+		.service
+		.as_ref()
+		.and_then(crate::daemon::remote::Service::blocked)
+	{
+		Some(blocked) => format!("{line}\n{}", blocked.describe()),
+		None => line,
+	};
 	doc.set_attr(sub, "title", line);
 	#[cfg(desktop)]
 	if let Some(upgrade) = upgrade {
@@ -243,6 +253,15 @@ fn host(
 				name = name.as_str(),
 			),
 		};
+		let label = if row
+			.service
+			.as_ref()
+			.is_some_and(crate::daemon::remote::Service::replaced)
+		{
+			stencil_i18n::tr!("prefs.hosts.replace")
+		} else {
+			stencil_i18n::tr!("prefs.hosts.update")
+		};
 		let btn = doc.create(Tag::Button);
 		doc.append(acts, btn);
 		ui!(patch doc, btn =>
@@ -250,7 +269,7 @@ fn host(
 				on:click={move |doc: &mut Document, ev: &mut Event| {
 					ev.stop();
 					crate::view::defer(doc, move |app| crate::view::hosts::update::start(app, id));
-				}}><i:download/>{stencil_i18n::tr!("prefs.hosts.update")}</button>
+				}}><i:download/>{label}</button>
 		);
 	}
 	// A browser tab has no remote hosts: its one host is the page's.

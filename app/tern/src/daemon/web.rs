@@ -1403,7 +1403,7 @@ mod tests {
 
 	/// `bytes` verified under the test release key.
 	fn verified(bytes: &[u8]) -> signed::Manifest {
-		signed::verify(bytes, &crate::signed::tests::sign(bytes)).expect("verified")
+		signed::tests::verify(bytes, &crate::signed::tests::sign(bytes)).expect("verified")
 	}
 
 	/// Paths a fake build service answers with `200` and their bodies.

@@ -34155,3 +34155,53 @@ zh-Hant = "瀏覽器擴充功能需要 macOS 15.4 或更新版本"
 en = "No Tern window on this machine shows this pane. Remote agents cannot control a window on another machine. Run this command in a local Tern window."
 zh-Hans = "此机器上没有显示该窗格的 Tern 窗口。远程智能体无法控制另一台机器上的窗口，请在本地 Tern 窗口中运行此命令。"
 zh-Hant = "此機器上沒有顯示該窗格的 Tern 視窗。遠端智慧代理無法控制另一台機器上的視窗，請在本機 Tern 視窗中執行此命令。"
+
+[daemon.remote_service.replace_system]
+en = "A system service runs Tern there. To replace it, run `sudo tern remote install` with your package's tern on the host, then restart the service."
+zh-Hans = "该主机以系统服务运行 Tern。要替换它，请在主机上用你的安装包中的 tern 运行 `sudo tern remote install`，再重启服务。"
+zh-Hant = "該主機以系統服務執行 Tern。要取代它，請在主機上用你的安裝套件中的 tern 執行 `sudo tern remote install`，再重新啟動服務。"
+
+[daemon.remote_service.replace_mac]
+en = "Tern on a Mac takes only updates signed by the same team. To replace it, run `tern remote setup --replace HOST`."
+zh-Hans = "Mac 上的 Tern 只接受同一团队签名的更新。要替换它，请运行 `tern remote setup --replace HOST`。"
+zh-Hant = "Mac 上的 Tern 只接受同一團隊簽署的更新。要取代它，請執行 `tern remote setup --replace HOST`。"
+
+[daemon.remote_update.not_the_signed_package]
+en = "The package offered isn't the one this distribution signed."
+zh-Hans = "所提供的安装包与本发行版签名的不符。"
+zh-Hant = "所提供的安裝套件與本發行版簽署的不符。"
+
+[daemon.remote_install.service_did_not_stay]
+en = "Tern's service stopped right after it started."
+zh-Hans = "Tern 服务启动后随即停止。"
+zh-Hant = "Tern 服務啟動後隨即停止。"
+
+[daemon.remote_replace.old_service_not_back]
+en = "{why} The previous Tern is back, but its service didn't start: {again}"
+zh-Hans = "{why} 已恢复原来的 Tern，但其服务未能启动：{again}"
+zh-Hant = "{why} 已還原原來的 Tern，但其服務未能啟動：{again}"
+
+[daemon.remote_setup.usage_distribution]
+en = "usage: tern remote setup [--replace | --keep] [user@]HOST[:SSH-PORT]"
+zh-Hans = "用法：tern remote setup [--replace | --keep] [user@]HOST[:SSH-PORT]"
+zh-Hant = "用法：tern remote setup [--replace | --keep] [user@]HOST[:SSH-PORT]"
+
+[daemon.remote_setup.replace_question]
+en = "Tern {theirs} is already there. Replace it with your version, {ours}? [y/N]"
+zh-Hans = "该主机已有 Tern {theirs}。换成你的版本 {ours} 吗？[y/N]"
+zh-Hant = "該主機已有 Tern {theirs}。換成你的版本 {ours} 嗎？[y/N]"
+
+[daemon.remote_setup.kept_unasked]
+en = "{host} keeps Tern {theirs}; --replace installs your version, {ours}"
+zh-Hans = "{host} 保留 Tern {theirs}；使用 --replace 可换成你的版本 {ours}"
+zh-Hant = "{host} 保留 Tern {theirs}；使用 --replace 可換成你的版本 {ours}"
+
+[daemon.remote_setup.stays]
+en = "{host} keeps Tern {theirs}: {why}"
+zh-Hans = "{host} 保留 Tern {theirs}：{why}"
+zh-Hant = "{host} 保留 Tern {theirs}：{why}"
+
+[daemon.remote_setup.system_updates_itself]
+en = "{host} runs Tern {theirs} as a system service; `sudo tern remote update` there updates it"
+zh-Hans = "{host} 以系统服务运行 Tern {theirs}；在该主机上运行 `sudo tern remote update` 可更新"
+zh-Hant = "{host} 以系統服務執行 Tern {theirs}；在該主機上執行 `sudo tern remote update` 可更新"

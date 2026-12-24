@@ -31696,3 +31696,28 @@ ur = "بلاک تیرتا ہوا نہیں ہے یا ہدف اس کے ٹیب کا
 vi = "khối không nổi, hoặc đích không phải là lá của thẻ chứa nó"
 zh-Hans = "块未悬浮，或目标不是其所在标签页的叶节点"
 zh-Hant = "區塊未懸浮，或目標不是其所在分頁的葉節點"
+
+[blocks.hosts.tern_already_there]
+en = "Tern {theirs} is there; your version is {ours}"
+zh-Hans = "已有 Tern {theirs}，我的版本是 {ours}"
+zh-Hant = "已有 Tern {theirs}，我的版本是 {ours}"
+
+[blocks.hosts.keep_existing]
+en = "Keep existing"
+zh-Hans = "保留现有的"
+zh-Hant = "保留現有的"
+
+[blocks.hosts.use_my_version]
+en = "Use my version"
+zh-Hans = "换成我的版本"
+zh-Hant = "換成我的版本"
+
+[blocks.hosts.replace_tern_on]
+en = "Replace Tern {theirs} on {name} with your version?"
+zh-Hans = "将 {name} 上的 Tern {theirs} 换成我的版本？"
+zh-Hant = "將 {name} 上的 Tern {theirs} 換成我的版本？"
+
+[blocks.hosts.replace_tern_on_detail]
+en = "It's the official Tern or another distribution's. Sessions there carry on."
+zh-Hans = "它是官方版或其他发行版。那里的会话会继续运行。"
+zh-Hant = "它是官方版或其他發行版。那裡的工作階段會繼續執行。"

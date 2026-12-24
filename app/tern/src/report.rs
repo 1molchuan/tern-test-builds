@@ -24,7 +24,7 @@
 //! starts ([`start`]). A development build only saves: the window offers to
 //! show the folder and, for a performance report, to start an agent on it in
 //! the checkout ([`fix_prompt`]). `TERN_REPORTS=1` sends from any build, `=0`
-//! from none.
+//! from none. A distribution of one's own ([`crate::dist`]) only saves them.
 
 use std::{
 	fs::{self, File},
@@ -40,7 +40,7 @@ use stencil_encoding::hex;
 use stencil_thread::{Builder, Qos};
 use stencil_trace::crash::Snapshot;
 
-use crate::{account, crash, update};
+use crate::{account, crash, dist::CONFIG, update};
 
 pub mod cli;
 
@@ -212,9 +212,10 @@ enum Sent {
 }
 
 /// Whether this Tern sends its reports: [`ENV`] when set, else whether it
-/// is a shipped build.
+/// is a shipped build. A distribution of one's own only saves them.
 pub fn sends() -> bool {
-	crash::forced(std::env::var(ENV).ok().as_deref()).unwrap_or(cfg!(stencil_shipping))
+	!CONFIG.custom()
+		&& crash::forced(std::env::var(ENV).ok().as_deref()).unwrap_or(cfg!(stencil_shipping))
 }
 
 /// The reports' folder (`None` without a logs folder).

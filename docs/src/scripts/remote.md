@@ -85,9 +85,10 @@ palette has no dedicated field in `hosts`; inspect it with `tree`.
 | `remote setup <destination>` | Opens the dialog if needed and stages an SSH setup without starting an SSH engine. |
 | `remote setup-step login\|inspect\|install\|service\|route [<note>...]` | Advances the staged setup to a step, optionally supplying its progress note. |
 | `remote setup-fail login\|inspect\|install\|service\|route <error>... [terminal]` | Fails the setup at a step; a final `terminal` marks a failure requiring an interactive terminal. |
+| `remote setup-ask <theirs> <ours>` | Has the setup ask whether version `ours` replaces `theirs` on the host. |
 | `remote setup-offer <name>` | Marks a staged host as eligible for SSH setup and follows it in the dialog. |
 
-These four forms are desktop-only, not available on iOS. They stage UI
+These five forms are desktop-only, not available on iOS. They stage UI
 progress; they do not install Tern or log in over SSH. Start with `setup`
 before sending progress or failure events. To show a setup offer, stage a
 host, set its state to `failed`, then use `setup-offer`.
@@ -98,7 +99,7 @@ when at least one error word precedes it; alone it is the error text.
 Commands settle for 450 ms, not for a real SSH operation.
 
 Inspect `hosts.dialog.setup`: `destination`, `step`, `note`, `failed`,
-`needs_terminal` and `done`. `step` uses capitalized names such as `Install`.
+`needs_terminal`, `done` and `asking` (both versions, else null). `step` uses capitalized names such as `Install`.
 
 ```text
 ready

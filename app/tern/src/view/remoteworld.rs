@@ -103,6 +103,11 @@ pub enum Remote {
 	#[cfg(hosts)]
 	#[op("remote setup-fail {step} {failure...}")]
 	Fail(SetupStep, Failure),
+	/// Has the dialog's setup ask whether version `ours` replaces `theirs`
+	/// on the host.
+	#[cfg(hosts)]
+	#[op("remote setup-ask {theirs} {ours}")]
+	Ask(String, String),
 	/// Marks a failed host as one a setup over SSH may fix.
 	///
 	/// The host is one `remote stage` staged and `remote state … failed`
@@ -462,6 +467,11 @@ impl Remote {
 				}]);
 			},
 			#[cfg(hosts)]
+			Self::Ask(theirs, ours) => {
+				let (theirs, ours) = (theirs.clone(), ours.clone());
+				hosts::setup_events(app, vec![SetupEvent::Ask { theirs, ours }]);
+			},
+			#[cfg(hosts)]
 			Self::Offer(name) => {
 				let id = host(app, name)?;
 				app.session.offer_setup(id);
@@ -729,6 +739,7 @@ mod tests {
 			"remote setup-step inspect",
 			"remote setup-step install Downloading Tern 0.5.1 on spark…",
 			"remote setup-fail login Permission denied terminal",
+			"remote setup-ask 1.0.2 1.0.3-orch.1",
 			"remote setup-offer spark",
 			"remote service spark 0.5.1",
 			"remote service spark 0.5.1 system",

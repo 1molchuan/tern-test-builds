@@ -8,7 +8,9 @@
 //! typed, and the dialog follows it to Connected like any other. A
 //! failure offers Retry and, when ssh wanted a password or a confirmation
 //! the window cannot give, Open in terminal: a tab on this machine running
-//! `tern remote setup` where ssh can ask.
+//! `tern remote setup` where ssh can ask. In a distribution of one's own a host
+//! with another's Tern stops at Install Tern to ask which stays: Keep
+//! existing (↵) or Use my version.
 
 use stencil_i18n::tr;
 use stencil_kit::Kbd;
@@ -17,7 +19,7 @@ use tern_icons::Icon;
 
 use super::{DialogAction, Tern, address, cancel_dialog, show_error, sync_dialog};
 use crate::{
-	daemon::remote::{HostSpec, Setup, SetupDone, SetupEvent, SetupOptions, SetupStep},
+	daemon::remote::{Existing, HostSpec, Setup, SetupDone, SetupEvent, SetupOptions, SetupStep},
 	session::hosts::HostState,
 };
 
@@ -44,6 +46,9 @@ struct View {
 	failed:      Option<(String, bool)>,
 	/// Set up and added: the window is connecting to it.
 	done:        bool,
+	/// The version of another's Tern there and the one it would get, while
+	/// the setup waits to hear which stays.
+	asking:      Option<(String, String)>,
 }
 
 /// A setup the dialog follows.
@@ -59,6 +64,10 @@ pub(super) enum Action {
 	Back,
 	Terminal,
 	Retry,
+	/// Keep the Tern there.
+	Keep,
+	/// Replace it with this distribution's.
+	Replace,
 }
 
 impl Action {
@@ -67,6 +76,8 @@ impl Action {
 			Self::Back => back(app),
 			Self::Terminal => open_terminal(app),
 			Self::Retry => retry(app),
+			Self::Keep => answer(app, false),
+			Self::Replace => answer(app, true),
 		}
 	}
 }
@@ -116,7 +127,7 @@ fn start(app: &mut Tern, destination: &str) {
 	let started = crate::daemon::remote::known_hosts_path()
 		.ok_or_else(|| tr!("blocks.hosts.tern_has_no_config_directory_to_pin_the_host").into_owned())
 		.and_then(|known_hosts| {
-			let options = SetupOptions { interactive: false, known_hosts };
+			let options = SetupOptions { interactive: false, known_hosts, existing: Existing::Ask };
 			Setup::start(destination, options, wake).map_err(|e| e.to_string())
 		});
 	let (setup, failed) = match started {
@@ -134,6 +145,7 @@ fn start(app: &mut Tern, destination: &str) {
 			note: String::new(),
 			failed,
 			done: false,
+			asking: None,
 		},
 	});
 	app.render();
@@ -151,6 +163,7 @@ pub(super) fn stage(app: &mut Tern, destination: &str) {
 			note:        String::new(),
 			failed:      None,
 			done:        false,
+			asking:      None,
 		},
 	});
 	sync_dialog(app);
@@ -184,9 +197,19 @@ pub(super) fn apply(app: &mut Tern, events: Vec<SetupEvent>) {
 				view.note.clear();
 			},
 			SetupEvent::Note(note) => view.note = note,
+			SetupEvent::Ask { theirs, ours } => {
+				view.step = SetupStep::Install;
+				view.note = tr!(
+					"blocks.hosts.tern_already_there",
+					theirs = theirs.as_str(),
+					ours = ours.as_str()
+				);
+				view.asking = Some((theirs, ours));
+			},
 			SetupEvent::Failed { step, error, needs_terminal } => {
 				view.step = step;
 				view.failed = Some((error, needs_terminal));
+				view.asking = None;
 				run.setup = None;
 			},
 			SetupEvent::Done(SetupDone { spec, name }) => {
@@ -203,6 +226,22 @@ pub(super) fn apply(app: &mut Tern, events: Vec<SetupEvent>) {
 				}
 			},
 		}
+	}
+	app.render();
+}
+
+/// Tells the setup whether to `replace` the Tern there, and shows it going
+/// on.
+fn answer(app: &mut Tern, replace: bool) {
+	let Some(run) = app.hosts.dialog.setup.as_mut() else {
+		return;
+	};
+	if run.view.asking.take().is_none() {
+		return;
+	}
+	run.view.note.clear();
+	if let Some(setup) = &run.setup {
+		setup.answer(replace);
 	}
 	app.render();
 }
@@ -279,8 +318,11 @@ fn open_terminal(app: &mut Tern) {
 }
 
 /// The key ↵ presses on the setup step: Open in terminal or Retry once it
-/// failed; nothing while it runs.
+/// failed, Keep while it asks; nothing while it runs.
 pub(super) fn enter(app: &mut Tern) {
+	if asking(app) {
+		return answer(app, false);
+	}
 	let failed = app
 		.hosts
 		.dialog
@@ -292,6 +334,15 @@ pub(super) fn enter(app: &mut Tern) {
 		Some(false) => retry(app),
 		None => {},
 	}
+}
+
+/// Whether the setup waits to hear which Tern stays.
+fn asking(app: &Tern) -> bool {
+	app.hosts
+		.dialog
+		.setup
+		.as_ref()
+		.is_some_and(|run| run.view.asking.is_some())
 }
 
 /// Follows the host a finished setup added (its connection failing shows
@@ -320,6 +371,7 @@ pub(super) fn sync(app: &mut Tern, hidden: bool) {
 	let phone = foot.is_some();
 	let failure = view.and_then(|v| v.failed.as_ref());
 	let terminal = failure.is_some_and(|(_, needs_terminal)| *needs_terminal);
+	let asking = view.is_some_and(|v| v.asking.is_some());
 	let root = ui!(retain ui, d.card =>
 		<div class="tn-hd-step" hidden={view.is_none()}>
 			if let Some(view) = view {
@@ -364,12 +416,17 @@ pub(super) fn sync(app: &mut Tern, hidden: bool) {
 	let mut back = NodeId::default();
 	let mut open = NodeId::default();
 	let mut retry = NodeId::default();
+	let mut keep = NodeId::default();
 	let parent = foot.unwrap_or(root);
 	let actions = ui!(retain ui, parent =>
 		<div class={if phone { "tn-hs-foot" } else { "tn-hd-foot" }} hidden={view.is_none()}>
 			if view.is_some() {
 				if phone {
-					<button ref={&mut back} class="tn-hs-pill tp-press" hidden={failure.is_some()}
+					<button class="tn-hs-pill tp-press" hidden={!asking}
+						on:click={DialogAction::Setup(Action::Replace)}>{tr!("blocks.hosts.use_my_version")}</button>
+					<button ref={&mut keep} class="ps-primary tp-press" hidden={!asking}
+						on:click={DialogAction::Setup(Action::Keep)}>{tr!("blocks.hosts.keep_existing")}</button>
+					<button ref={&mut back} class="tn-hs-pill tp-press" hidden={failure.is_some() || asking}
 						on:click={DialogAction::Setup(Action::Back)}>{tr!("blocks.hosts.back")}</button>
 					<button ref={&mut open} class="tn-hs-pill tp-press" hidden={!terminal}
 						on:click={DialogAction::Setup(Action::Terminal)}><i:terminal/>{tr!("blocks.hosts.open_in_terminal")}</button>
@@ -379,6 +436,10 @@ pub(super) fn sync(app: &mut Tern, hidden: bool) {
 					<span class="grow"/>
 					<button ref={&mut back} class="btn sm quiet"
 						on:click={DialogAction::Setup(Action::Back)}>{tr!("blocks.hosts.cancel")}<Kbd key="esc"/></button>
+					<button class="btn sm quiet" hidden={!asking}
+						on:click={DialogAction::Setup(Action::Replace)}>{tr!("blocks.hosts.use_my_version")}</button>
+					<button ref={&mut keep} class="btn sm" hidden={!asking}
+						on:click={DialogAction::Setup(Action::Keep)}>{tr!("blocks.hosts.keep_existing")}<Kbd key="↵"/></button>
 					<button ref={&mut open} class="btn sm" hidden={!terminal}
 						title={tr!("blocks.hosts.run_tern_remote_setup_in_a_new_tab_where")}
 						on:click={DialogAction::Setup(Action::Terminal)}>{tr!("blocks.hosts.open_in_terminal")}<Kbd key="↵"/></button>
@@ -393,13 +454,15 @@ pub(super) fn sync(app: &mut Tern, hidden: bool) {
 	let focus = view.map(|_| match failure {
 		Some(_) if terminal => Action::Terminal,
 		Some(_) => Action::Retry,
+		None if asking => Action::Keep,
 		None => Action::Back,
 	});
 	let changed = ui.memo::<Run, _>(actions, focus, |ui, _| match focus {
 		Some(Action::Back) => ui.focus(back),
 		Some(Action::Terminal) => ui.focus(open),
 		Some(Action::Retry) => ui.focus(retry),
-		None => {},
+		Some(Action::Keep) => ui.focus(keep),
+		Some(Action::Replace) | None => {},
 	});
 	if changed && phone && failure.is_some() {
 		crate::view::touch::haptic(app, crate::view::touch::Haptic::Error);
@@ -456,5 +519,6 @@ pub(super) fn state(app: &Tern) -> serde_json::Value {
 		"failed": v.failed.as_ref().map(|(e, _)| e),
 		"needs_terminal": v.failed.as_ref().is_some_and(|(_, t)| *t),
 		"done": v.done,
+		"asking": v.asking,
 	})
 }

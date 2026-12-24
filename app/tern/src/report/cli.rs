@@ -6,7 +6,7 @@ use std::{
 	process::ExitCode,
 };
 
-use super::{Draft, Filed, Kind, Log, MAX_MESSAGE, TOKEN_WAIT, account, crash};
+use super::{CONFIG, Draft, Filed, Kind, Log, MAX_MESSAGE, TOKEN_WAIT, account, crash};
 
 const USAGE: &str =
 	"tern report issue|feature|performance [--message TEXT] [--screenshot PATH] [--no-log] [--json]";
@@ -115,6 +115,12 @@ fn send(args: Args) -> Result<String, String> {
 			id
 		}),
 		Filed::Sent(dir, _) => Err(format!("Sent without a receipt id: {}", dir.display())),
+		// A distribution of one's own sends none: saving it is all there is.
+		Filed::Saved(dir) if CONFIG.custom() => Ok(if args.json {
+			serde_json::json!({"saved": dir}).to_string()
+		} else {
+			dir.display().to_string()
+		}),
 		Filed::Saved(dir) => Err(format!("Sending disabled; saved in {}", dir.display())),
 		Filed::Later(dir, why) => {
 			Err(format!("Queued for a later launch in {}: {why}", dir.display()))

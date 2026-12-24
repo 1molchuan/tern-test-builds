@@ -26,7 +26,9 @@
 //! is RSA PKCS #1 v1.5 over SHA-256 of [`CONTEXT`] followed by the manifest
 //! bytes, made with Stencil Labs' Cloud KMS signing key.
 //!
-//! A manifest counts only when its signature verifies under a [`KEYS`] key.
+//! A manifest counts only when its signature verifies under a [`KEYS`] key
+//! (Tern's own, in a distribution of one's own, only under that distribution's:
+//! [`crate::dist`]).
 //! It must then be the product and version offered, on the stable channel
 //! when the newest build was asked for, and list the file for the target;
 //! the size and SHA-256 Tern checks the download (or a patch's result)
@@ -43,7 +45,10 @@ use stencil_encoding::{
 	hex,
 };
 
-use crate::{account, managed::compare_versions};
+use crate::{
+	account,
+	dist::{CONFIG, Config, compare_versions},
+};
 
 /// Prefix of every signed message, so a manifest signature can never stand
 /// for another kind of signature.
@@ -159,6 +164,10 @@ pub(crate) enum Refusal {
 	/// No trusted key verifies the signature.
 	#[error("its manifest signature doesn't verify with Stencil's release key")]
 	Untrusted,
+	/// The key of the distribution this Tern is one of doesn't verify the
+	/// signature ([`crate::dist`]).
+	#[error("its manifest signature doesn't verify with this distribution's release key")]
+	Foreign,
 	/// The signed bytes aren't a manifest.
 	#[error("its manifest {0}")]
 	Malformed(&'static str),
@@ -278,7 +287,17 @@ pub(crate) struct Wanted<'a> {
 /// # Errors
 /// Why the build isn't taken.
 pub(crate) fn signed(base: &str, wanted: Wanted<'_>) -> Result<Signed, Refusal> {
-	let manifest = manifest(base, wanted.product, wanted.version)?;
+	signed_for(CONFIG, base, wanted)
+}
+
+/// [`signed`] for a Tern of `config`.
+pub(crate) fn signed_for(
+	config: Config<'_>,
+	base: &str,
+	wanted: Wanted<'_>,
+) -> Result<Signed, Refusal> {
+	let (manifest, signature) = envelope(base, wanted.product, wanted.version)?;
+	let manifest = verify_for(config, wanted.product, &manifest, &signature)?;
 	let file = manifest.file(wanted)?.clone();
 	let tree = manifest
 		.trees
@@ -303,10 +322,25 @@ fn build_dir(base: &str, product: &str, version: &str) -> String {
 /// # Errors
 /// Why the build isn't taken.
 pub(crate) fn manifest(base: &str, product: &str, version: &str) -> Result<Manifest, Refusal> {
+	let (manifest, signature) = envelope(base, product, version)?;
+	verify_for(CONFIG, product, &manifest, &signature)
+}
+
+/// Fetches the manifest of `product` `version` and its signature from the
+/// build service at `base`, unchecked: for [`verify_for`], here or on the
+/// host that installs the build.
+///
+/// # Errors
+/// Either couldn't be fetched.
+pub(crate) fn envelope(
+	base: &str,
+	product: &str,
+	version: &str,
+) -> Result<(Vec<u8>, Vec<u8>), Refusal> {
 	let url = format!("{}/{product}-build-manifest.txt", build_dir(base, product, version));
 	let manifest = fetch(&url, MANIFEST_MAX)?;
 	let signature = fetch(&format!("{url}.sig"), SIGNATURE_MAX)?;
-	verify(&manifest, &signature)
+	Ok((manifest, signature))
 }
 
 /// Downloads `file`, which the signed manifest of `product` `version` lists,
@@ -359,21 +393,49 @@ fn fetch(url: &str, max: u64) -> Result<Vec<u8>, Refusal> {
 		})
 }
 
-/// Checks `signature` over `manifest` with the trusted keys, then reads the
-/// manifest. Says nothing yet about which build it must be
-/// ([`Manifest::file`]).
+/// Checks `signature` over `manifest` with the keys a Tern of `config`
+/// trusts for `product`, then reads the manifest: for Tern itself in a
+/// distribution of one's own, that distribution's key alone, wherever the
+/// manifest came from; else Stencil's. Says nothing yet about which build it
+/// must be ([`Manifest::file`]).
 ///
 /// # Errors
 /// Sizes out of bounds, no trusted key verifying the signature, or signed
 /// bytes that aren't a manifest.
-pub(crate) fn verify(manifest: &[u8], signature: &[u8]) -> Result<Manifest, Refusal> {
+pub(crate) fn verify_for(
+	config: Config<'_>,
+	product: &str,
+	manifest: &[u8],
+	signature: &[u8],
+) -> Result<Manifest, Refusal> {
+	let Some(own) = config.key(product) else {
+		return verify_with(&TRUSTED, manifest, signature);
+	};
+	let key = STANDARD
+		.decode(own)
+		.ok()
+		.and_then(|der| RsaPublicKey::from_public_key_der(&der).ok())
+		.map(pkcs1v15::VerifyingKey::new)
+		.ok_or(Refusal::Foreign)?;
+	verify_with(&[key], manifest, signature).map_err(|why| match why {
+		Refusal::Untrusted => Refusal::Foreign,
+		why => why,
+	})
+}
+
+/// [`verify_for`] with `keys`.
+fn verify_with(
+	keys: &[pkcs1v15::VerifyingKey<rsa::sha2::Sha256>],
+	manifest: &[u8],
+	signature: &[u8],
+) -> Result<Manifest, Refusal> {
 	let within = |bytes: &[u8], max| !bytes.is_empty() && bytes.len() as u64 <= max;
 	if !within(manifest, MANIFEST_MAX) || !within(signature, SIGNATURE_MAX) {
 		return Err(Refusal::Size);
 	}
 	let signature = pkcs1v15::Signature::try_from(signature).map_err(|_| Refusal::Untrusted)?;
 	let message = [CONTEXT, manifest].concat();
-	if !TRUSTED
+	if !keys
 		.iter()
 		.any(|key| key.verify(&message, &signature).is_ok())
 	{

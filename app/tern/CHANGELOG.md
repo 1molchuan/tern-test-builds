@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 - **MCP tools for delegation**: `tern agents mcp` gives an agent the same commands as MCP tools; add it to the agent's own MCP settings.
 - **Delegate from remote hosts**: agents on a remote host can start others there, and on your other machines once you allow it in Settings › Hosts.
 - **Delegation defaults**: choose the model, permission mode and reasoning effort each agent starts with when another one calls it (Settings › Hosts).
+- **Your own distribution**: a Tern built with your own source and signing key updates from there and installs itself on remote hosts, asking before it replaces another Tern.
 - Window plugins can launch an agent on a connected host and link it to a parent task with `cx.agents:start`.
 
 ### Changed

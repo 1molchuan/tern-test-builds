@@ -1203,16 +1203,18 @@ pub fn advanced(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		);
 	}
 	#[cfg(desktop)]
-	switch(
-		doc,
-		prefs,
-		model,
-		sec,
-		&stencil_i18n::tr!("prefs.pages.send_crash_reports"),
-		&stencil_i18n::tr!("prefs.pages.when_tern_crashes_send_the_error_recent"),
-		|s| s.crash_reports,
-		|s, v| s.crash_reports = v,
-	);
+	if crate::crash::sendable() {
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.pages.send_crash_reports"),
+			&stencil_i18n::tr!("prefs.pages.when_tern_crashes_send_the_error_recent"),
+			|s| s.crash_reports,
+			|s, v| s.crash_reports = v,
+		);
+	}
 	#[cfg(desktop)]
 	switch(
 		doc,

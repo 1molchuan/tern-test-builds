@@ -1,0 +1,267 @@
+name: Packages
+
+# Packages of a custom Tern for every platform but iOS, which install and
+# update from this repository instead of build.stencil.so: the packages are a
+# GitHub release's, and what a build service answers is static files on GitHub
+# Pages (tools/build/site.sh). Started by hand, in a repository of one's own;
+# tern.yml makes Stencil's releases.
+#
+# The repository's variables TERN_DIST_ORIGIN (the Pages address) and
+# TERN_DIST_KEY (the public key, base64 of its SPKI DER) are built into the
+# packages. Its secrets: TERN_SIGNING_KEY (the RSA private key, PEM),
+# ANDROID_KEYSTORE (PKCS #12, base64) and ANDROID_KEYSTORE_PASSWORD. The macOS
+# apps are ad-hoc signed and the Windows programs not at all.
+on:
+   workflow_dispatch:
+      inputs:
+         version:
+            description: "The packages' version, such as 1.0.3-orch.1: newer than the release it is based on, older than the next"
+            required: true
+         targets:
+            description: "Targets to build, separated by spaces"
+            default: "windows-x86_64 windows-arm64 macos-arm64 macos-x86_64 linux-x86_64 linux-arm64 linux-musl-x86_64 linux-musl-arm64 android-arm64 android-x86_64"
+         publish:
+            description: "Publish them once every one is built"
+            type: boolean
+            default: false
+
+permissions:
+   contents: read
+
+concurrency:
+   group: packages
+   cancel-in-progress: false
+
+defaults:
+   run:
+      shell: bash
+
+env:
+   VERSION: ${{ inputs.version }}
+   CARGO_TERM_COLOR: never
+   TERN_DIST_ORIGIN: ${{ vars.TERN_DIST_ORIGIN }}
+   TERN_DIST_KEY: ${{ vars.TERN_DIST_KEY }}
+
+jobs:
+   plan:
+      if: github.repository != 'stencil-hq/tern'
+      runs-on: ubuntu-24.04
+      outputs:
+         targets: ${{ steps.plan.outputs.targets }}
+      steps:
+         - id: plan
+           env:
+              TARGETS: ${{ inputs.targets }}
+           run: |
+              [[ ${#VERSION} -le 64 && $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z]+\.[0-9]+$ ]] ||
+                 { echo "::error::$VERSION is not a version such as 1.0.3-orch.1"; exit 1; }
+              [[ $TERN_DIST_ORIGIN == https://* && -n $TERN_DIST_KEY ]] ||
+                 { echo "::error::the variables TERN_DIST_ORIGIN and TERN_DIST_KEY are unset"; exit 1; }
+              echo "targets=$(jq -Rc 'split(" ") | map(select(. != ""))' <<<"$TARGETS")" >>"$GITHUB_OUTPUT"
+
+   web:
+      name: Build the web client
+      needs: plan
+      runs-on: ubuntu-24.04
+      timeout-minutes: 180
+      steps:
+         - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+           with:
+              persist-credentials: false
+         - &space
+           name: Make room
+           run: |
+              sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift \
+                 /opt/hostedtoolcache/CodeQL /opt/hostedtoolcache/PyPy /usr/local/share/powershell
+              sudo swapoff -a || true
+              sudo rm -f /swapfile /mnt/swapfile
+              sudo fallocate -l 20G /packages.swap && sudo chmod 600 /packages.swap
+              sudo mkswap /packages.swap && sudo swapon /packages.swap
+              nproc && free -g && df -h /
+         - name: Install Rust
+           run: rustup toolchain install
+         # As tern.yml's web job.
+         - name: Install wasm-pack and binaryen
+           run: |
+              version=v0.15.0 archive=wasm-pack-v0.15.0-x86_64-unknown-linux-musl
+              curl -fsSL --retry 3 -o "$RUNNER_TEMP/wasm-pack.tar.gz" \
+                 "https://github.com/rustwasm/wasm-pack/releases/download/$version/$archive.tar.gz"
+              echo "c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a  $RUNNER_TEMP/wasm-pack.tar.gz" | sha256sum -c -
+              tar -xzf "$RUNNER_TEMP/wasm-pack.tar.gz" -C "$RUNNER_TEMP"
+              version=version_133
+              curl -fsSL --retry 3 -o "$RUNNER_TEMP/binaryen.tar.gz" \
+                 "https://github.com/WebAssembly/binaryen/releases/download/$version/binaryen-$version-x86_64-linux.tar.gz"
+              echo "2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489  $RUNNER_TEMP/binaryen.tar.gz" | sha256sum -c -
+              tar -xzf "$RUNNER_TEMP/binaryen.tar.gz" -C "$RUNNER_TEMP"
+              printf '%s\n' "$RUNNER_TEMP/$archive" "$RUNNER_TEMP/binaryen-$version/bin" >>"$GITHUB_PATH"
+         - name: Build
+           env:
+              TERN_VERSION: ${{ inputs.version }}
+           run: |
+              export TERN_BUILD_COMMIT=$GITHUB_SHA
+              wasm-pack build app/tern-web --profile wasm-player --target web --no-pack --out-name stencil_tern_web --out-dir ../../target/tern-web/pkg
+              wasm-pack build app/tern-player --profile wasm-player --target web --no-pack --out-name tern_player --out-dir ../../target/tern-player/pkg
+              mkdir dist && cp target/tern-web/pkg/stencil_tern_web{.js,_bg.wasm} target/tern-player/pkg/tern_player{.js,_bg.wasm} dist/
+              ls -la dist
+         - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+           with:
+              name: tern-web
+              path: dist
+              if-no-files-found: error
+
+   build:
+      name: ${{ matrix.target }}
+      needs: plan
+      runs-on: ubuntu-24.04
+      timeout-minutes: 350
+      strategy:
+         fail-fast: false
+         matrix:
+            target: ${{ fromJSON(needs.plan.outputs.targets) }}
+      env:
+         TARGET: ${{ matrix.target }}
+      steps:
+         - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+           with:
+              persist-credentials: false
+         - *space
+         # What package-tern.sh asks of its host.
+         - name: Install the build tools
+           run: |
+              sudo apt-get update -q
+              sudo apt-get install -qy --no-install-recommends clang lld llvm cmake zip unzip zlib1g-dev \
+                 libbz2-dev hfsprogs clang-20 lld-20 llvm-20 openjdk-17-jdk-headless
+              if [[ $TARGET == windows-* ]]; then echo /usr/lib/llvm-20/bin >>"$GITHUB_PATH"; fi
+              echo JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 >>"$GITHUB_ENV"
+         - name: Install Rust
+           run: rustup toolchain install
+         # A runner has 16 GB, and is lost when a build takes it all: eight
+         # frontend threads hold most of it, and so do four compilers.
+         - name: Save memory
+           run: |
+              sed -i 's/^\[build\]$/[build]\njobs = 2/' .cargo/config.toml
+              grep -A1 '^\[build\]' .cargo/config.toml
+              printf '\n[profile.ci.package.tern]\nrustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping"]\n' \
+                 >>.cargo/config.toml
+         - name: Write the Android signing key
+           if: startsWith(matrix.target, 'android-')
+           env:
+              ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+           run: |
+              : "${ANDROID_KEYSTORE:?an update installs only over the same key}"
+              (umask 077 && base64 --decode <<<"$ANDROID_KEYSTORE" >"$RUNNER_TEMP/android.p12")
+              echo "TERN_ANDROID_KEYSTORE=$RUNNER_TEMP/android.p12" >>"$GITHUB_ENV"
+         - name: Build and package
+           env:
+              TERN_ANDROID_KEYSTORE_PASSWORD: ${{ startsWith(matrix.target, 'android-') && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+           run: |
+              # Held to less than the machine has, it swaps rather than starve
+              # the runner's own agent, whose loss takes the log with it.
+              group=/sys/fs/cgroup/packages
+              sudo mkdir "$group" && echo 13G | sudo tee "$group/memory.max" && echo $$ | sudo tee "$group/cgroup.procs"
+              while sleep 60; do
+                 echo "[$(date -u +%T)] memory $(($(<"$group/memory.current") >> 20)) MB, swap $(($(<"$group/memory.swap.current") >> 20)) MB, disk $(df -h --output=avail / | tail -n 1)"
+              done &
+              trap 'kill %1' EXIT
+              tools/build/package-tern.sh "$TARGET" "$VERSION" dist
+              if [[ $TARGET == windows-* ]]; then
+                 tools/build/package-tern-setup.sh "dist/Tern-$VERSION-$TARGET.zip" "$VERSION" "${TARGET#windows-}" dist
+              fi
+              ls -la dist
+         - name: Remove the signing key
+           if: always()
+           run: rm -f "$RUNNER_TEMP/android.p12"
+         # It starts, and says it is this build.
+         - name: Run it
+           if: matrix.target == 'linux-x86_64'
+           run: |
+              mkdir "$RUNNER_TEMP/run" && tar -xzf "dist/Tern-$VERSION-$TARGET.tar.gz" -C "$RUNNER_TEMP/run"
+              "$RUNNER_TEMP/run/tern/tern" --version | tee "$RUNNER_TEMP/version"
+              grep -qF "$VERSION (${GITHUB_SHA:0:7})" "$RUNNER_TEMP/version"
+         - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+           with:
+              name: tern-${{ matrix.target }}
+              path: |
+                 dist/Tern-*
+                 !dist/*-symbols.*
+              if-no-files-found: error
+              compression-level: 0
+              retention-days: 7
+         - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+           with:
+              name: symbols-${{ matrix.target }}
+              path: dist/*-symbols.*
+              compression-level: 0
+              retention-days: 14
+
+   publish:
+      name: Publish
+      needs: [plan, web, build]
+      if: inputs.publish
+      runs-on: ubuntu-24.04
+      timeout-minutes: 60
+      permissions:
+         contents: write
+      env:
+         GH_TOKEN: ${{ github.token }}
+      steps:
+         - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+           with:
+              persist-credentials: false
+         - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+           with:
+              bun-version: 1.4.5
+         - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+           with:
+              pattern: tern-*
+              path: dist
+              merge-multiple: true
+         # What the site has of the builds before stays on it. Its branch keeps
+         # all but the web client's wasm, too large for Git: that is in each
+         # release, and the newest three builds' is served.
+         - name: Write the site
+           env:
+              TERN_SIGNING_KEY: ${{ secrets.TERN_SIGNING_KEY }}
+           run: |
+              mkdir site
+              if git ls-remote --exit-code --heads "https://github.com/$GITHUB_REPOSITORY" site >/dev/null; then
+                 git clone -q --depth 1 -b site "https://github.com/$GITHUB_REPOSITORY" old
+                 rm -rf old/.git && cp -a old/. site/
+              fi
+              for old in $(ls site/web/tern 2>/dev/null | grep -vxF "$VERSION" | sort -V | tail -n 2); do
+                 gh release download "v$old" -R "$GITHUB_REPOSITORY" -p '*.wasm' -D "site/web/tern/$old"
+              done
+              tools/build/site.sh "$VERSION" dist site \
+                 "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
+              du -sh site
+         # The packages first: the site names them.
+         - name: Release the packages
+           run: |
+              cp "site/web/tern/$VERSION/tern-build-manifest.txt"{,.sig} dist/
+              awk '/^## Unreleased$/ { on = 1; next } on && /^## / { exit } on' app/tern/CHANGELOG.md >notes.md
+              gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+                 --title "Tern $VERSION (unofficial build)" --notes-file notes.md \
+                 dist/Tern-* dist/tern-build-manifest.txt* dist/*.wasm
+         - name: Keep the site
+           run: |
+              cp -a site keep && cd keep && find . -name '*.wasm' -delete
+              git init -q -b site && git add -A
+              git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+                 commit -q -m "Tern $VERSION"
+              git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+                 push -qf "https://github.com/$GITHUB_REPOSITORY" site
+         - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+           with:
+              path: site
+
+   pages:
+      name: Deploy the site
+      needs: publish
+      runs-on: ubuntu-24.04
+      permissions:
+         pages: write
+         id-token: write
+      environment:
+         name: github-pages
+      steps:
+         - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

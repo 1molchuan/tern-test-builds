@@ -5,7 +5,7 @@ use std::{fmt::Write as _, sync::LazyLock};
 
 use rsa::{
 	RsaPrivateKey,
-	pkcs8::DecodePrivateKey as _,
+	pkcs8::{DecodePrivateKey as _, EncodePublicKey as _},
 	signature::{SignatureEncoding as _, Signer as _},
 };
 use stencil_encoding::hex;
@@ -89,6 +89,28 @@ fn sign_with(key: &RsaPrivateKey, manifest: &[u8]) -> Vec<u8> {
 /// The test release key's signature over `manifest`.
 pub fn sign(manifest: &[u8]) -> Vec<u8> {
 	sign_with(&TRUSTED_PRIVATE, manifest)
+}
+
+/// The manifest as Stencil's Tern reads it.
+pub(crate) fn verify(manifest: &[u8], signature: &[u8]) -> Result<Manifest, Refusal> {
+	verify_for(crate::dist::tests::STENCIL, "tern", manifest, signature)
+}
+
+/// A distribution of one's own whose key [`sign_own`] signs with.
+pub(crate) fn own() -> Config<'static> {
+	static KEY: LazyLock<String> = LazyLock::new(|| {
+		let der = UNTRUSTED_PRIVATE
+			.to_public_key()
+			.to_public_key_der()
+			.expect("der");
+		STANDARD.encode(der.as_bytes())
+	});
+	Config { own: Some(("https://dist.example/tern", &KEY)), marker: "orch" }
+}
+
+/// The signature of [`own`]'s key over `manifest`.
+pub fn sign_own(manifest: &[u8]) -> Vec<u8> {
+	sign_with(&UNTRUSTED_PRIVATE, manifest)
 }
 
 /// A manifest of `product` `version` on `channel` listing `files` (name,
@@ -263,4 +285,31 @@ fn an_exact_version_needs_a_signature_from_its_floor_on() {
 	assert!(required("19.4.11", "19.4.11"));
 	assert!(required("19.5.0", "19.4.11"));
 	assert!(required("99.99.99", "19.4.11"));
+}
+
+/// Tern's manifest counts with the key of whoever's Tern this is, alone;
+/// every other product's with Stencil's.
+#[test]
+fn a_distribution_trusts_its_own_key_for_tern_alone() {
+	let stencil = crate::dist::tests::STENCIL;
+	let listing = |product| listing(product, "1.0.3", "a.zip", "linux-x86_64", b"a");
+	let tern = listing("tern");
+	let check = |config, product, manifest: &[u8], signature: &[u8]| {
+		verify_for(config, product, manifest, signature).map(|m| m.product)
+	};
+	assert_eq!(check(own(), "tern", &tern, &sign_own(&tern)), Ok(String::from("tern")));
+	assert_eq!(check(own(), "tern", &tern, &sign(&tern)), Err(Refusal::Foreign));
+	assert_eq!(check(stencil, "tern", &tern, &sign(&tern)), Ok(String::from("tern")));
+	assert_eq!(check(stencil, "tern", &tern, &sign_own(&tern)), Err(Refusal::Untrusted));
+	for product in ["omp", "ovnfs", "abkit"] {
+		let manifest = listing(product);
+		for config in [own(), stencil] {
+			assert_eq!(check(config, product, &manifest, &sign(&manifest)), Ok(product.to_owned()));
+			let other = check(config, product, &manifest, &sign_own(&manifest));
+			assert_eq!(other, Err(Refusal::Untrusted));
+		}
+	}
+	// A key that is none trusts nothing.
+	let broken = crate::dist::tests::OWN;
+	assert_eq!(check(broken, "tern", &tern, &sign_own(&tern)), Err(Refusal::Foreign));
 }

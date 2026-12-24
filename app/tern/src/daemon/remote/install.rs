@@ -1717,17 +1717,144 @@ fn run_detached(program: &str, args: &[String]) -> Result<(), String> {
 /// lists it: one [`start_detached`] started, or one started by hand.
 #[cfg(unix)]
 fn serving(uid: libc::uid_t) -> bool {
-	let Ok(procs) = fs::read_dir("/proc") else {
-		return false;
-	};
-	procs.flatten().any(|entry| {
-		entry
-			.file_name()
-			.to_str()
-			.is_some_and(|name| name.bytes().all(|b| b.is_ascii_digit()))
-			&& entry.metadata().is_ok_and(|m| m.uid() == uid)
-			&& fs::read(entry.path().join("cmdline")).is_ok_and(|cmdline| serves_user(&cmdline))
+	server(uid).is_some()
+}
+
+/// The process [`serving`] finds, and its arguments (without the program).
+#[cfg(unix)]
+fn server(uid: libc::uid_t) -> Option<(u32, Vec<String>)> {
+	fs::read_dir("/proc").ok()?.flatten().find_map(|entry| {
+		let pid = entry.file_name().to_str()?.parse().ok()?;
+		if entry.metadata().ok()?.uid() != uid {
+			return None;
+		}
+		let cmdline = fs::read(entry.path().join("cmdline")).ok()?;
+		serves_user(&cmdline).then(|| {
+			let words = cmdline.strip_suffix(b"\0").unwrap_or(&cmdline);
+			let args = words
+				.split(|&b| b == 0)
+				.skip(1)
+				.map(|arg| String::from_utf8_lossy(arg).into_owned())
+				.collect();
+			(pid, args)
+		})
 	})
+}
+
+/// How long a service gets to stop, or to fail once started again.
+#[cfg(unix)]
+const RESTART_WAIT: Duration = Duration::from_secs(10);
+
+/// This user's own service as it runs now, to start again once the program
+/// it runs was replaced ([`super::replace`]).
+pub(super) struct Own {
+	/// The program it runs (`None`: its unit or entry doesn't say).
+	pub(super) program: Option<PathBuf>,
+	/// The arguments it runs with where no service manager starts it.
+	#[cfg(unix)]
+	detached:           Option<Vec<String>>,
+}
+
+/// This user's own service, if it runs now. Blocks.
+///
+/// # Errors
+/// It runs, but out of this process's reach (Windows, elevated).
+#[cfg(unix)]
+#[expect(clippy::unnecessary_wraps, reason = "on Windows it may be out of reach")]
+pub(super) fn own_running() -> Result<Option<Own>, String> {
+	let Some(account) = Account::current() else {
+		return Ok(None);
+	};
+	let managed = if cfg!(target_os = "macos") {
+		launchd_service(Some(account.uid)).is_ok_and(|(_, out)| out.status.success())
+	} else {
+		succeeds("systemctl", &["--user", "is-active", "--quiet", SYSTEMD_UNIT])
+	};
+	if managed {
+		let program = fs::read_to_string(user_service_path(&account.home))
+			.ok()
+			.and_then(|text| runs(&text))
+			.map(PathBuf::from);
+		return Ok(Some(Own { program, detached: None }));
+	}
+	Ok(server(account.uid).map(|(pid, args)| Own {
+		// One that runs a build replaced since names the file set aside.
+		program:  fs::read_link(format!("/proc/{pid}/exe"))
+			.ok()
+			.filter(|exe| exe.is_file() && !crate::update::replaced(exe)),
+		detached: Some(args),
+	}))
+}
+
+/// This user's own service, if it runs now. Blocks.
+///
+/// # Errors
+/// It runs, but out of this process's reach (elevated).
+#[cfg(windows)]
+pub(super) fn own_running() -> Result<Option<Own>, String> {
+	match super::control::find() {
+		super::control::Found::Nothing => Ok(None),
+		super::control::Found::Elevated => Err(super::control::elevated()),
+		super::control::Found::Serving(_) => {
+			let words = sign_in_command().unwrap_or_default();
+			Ok(Some(Own { program: words.into_iter().next().map(PathBuf::from) }))
+		},
+	}
+}
+
+impl Own {
+	/// Has it stop, which tells connected windows, and start again as the
+	/// program in its place now, `exe`; it must still run a moment later. Its
+	/// session daemon and every program there run on. Blocks.
+	///
+	/// # Errors
+	/// It didn't stop, or didn't start and stay.
+	#[cfg(unix)]
+	pub(super) fn restart(&self, exe: &Path) -> Result<(), String> {
+		let Some(args) = &self.detached else {
+			super::update::restart(true)?;
+			// The manager answers once it started the program, which may yet
+			// give up.
+			thread::sleep(DETACHED_GRACE * 2);
+			return user_running().ok_or_else(|| {
+				stencil_i18n::tr!("daemon.remote_install.service_did_not_stay").into_owned()
+			});
+		};
+		let running = || {
+			Account::current()
+				.and_then(|account| server(account.uid))
+				.map(|(pid, _)| pid)
+		};
+		if let Some(pid) = running() {
+			stencil_os::process::signal(pid, stencil_os::process::Signal::Terminate)
+				.map_err(|e| e.to_string())?;
+			// Gone once it serves no more: in a container whose first process
+			// reaps nobody its id stays.
+			let deadline = Instant::now() + RESTART_WAIT;
+			while running() == Some(pid) {
+				if Instant::now() >= deadline {
+					return Err(stencil_i18n::tr!(
+						"daemon.remote_control.s_service_pid_didn_stop",
+						pid = stencil_i18n::Arg::display(&pid),
+					));
+				}
+				thread::sleep(DETACHED_TICK);
+			}
+		}
+		run_detached(&exe.to_string_lossy(), args)
+	}
+
+	/// Has it stop, which tells connected windows, and start again as the
+	/// program its sign-in entry names; it must still run a moment later.
+	/// Blocks.
+	///
+	/// # Errors
+	/// It didn't stop, or didn't start and stay.
+	#[cfg(windows)]
+	#[expect(clippy::unused_self, reason = "elsewhere it says how the service runs")]
+	pub(super) fn restart(&self, _: &Path) -> Result<(), String> {
+		super::update::restart(true)
+	}
 }
 
 /// Whether `cmdline` (`/proc/PID/cmdline`: its arguments, each ended by a

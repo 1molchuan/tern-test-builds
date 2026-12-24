@@ -333,7 +333,7 @@ const HOST_KEYS: stencil_net::KeyFiles = stencil_net::KeyFiles {
 	cert_name: "tern",
 };
 
-pub use service::{Service, Upgrade};
+pub use service::{Blocked, Service, Upgrade};
 pub use spec::{
 	DEFAULT_PORT, EndpointId, HostSpec, ParseError, SavedHost, add_host, escape_user, forget_host,
 	hosts, last_shown, move_host, picked_window, remove_host, rename_host, saved_name,
@@ -395,6 +395,9 @@ mod rekey;
 mod relay;
 #[cfg(desktop)]
 mod serve;
+// A distribution of one's own taking another Tern's place on a host.
+#[cfg(desktop)]
+mod replace;
 // Setting a host up runs the system's `ssh`; an iOS app has none.
 #[cfg(desktop)]
 mod setup;
@@ -434,7 +437,7 @@ pub use rekey::{rekey, rekey_settings};
 #[doc(hidden)]
 pub use relay::use_relay;
 #[cfg(desktop)]
-pub use setup::{Setup, SetupDone, SetupEvent, SetupOptions, SetupStep};
+pub use setup::{Existing, Setup, SetupDone, SetupEvent, SetupOptions, SetupStep};
 #[cfg(desktop)]
 pub use upgrade::{HostUpdate, UpdateEvent};
 
@@ -478,6 +481,8 @@ pub fn main() -> ExitCode {
 		"install" => install::main(rest),
 		#[cfg(hosts)]
 		"update" => update::main(rest),
+		#[cfg(desktop)]
+		"replace" if crate::dist::CONFIG.custom() => replace::main(rest),
 		#[cfg(all(unix, hosts))]
 		"login" => login::main(rest),
 		"trust" => trust_main(rest),
