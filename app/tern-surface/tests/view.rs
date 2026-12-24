@@ -2285,6 +2285,40 @@ fn shell_running_loop_holds_the_preview_until_the_playhead_leaves_it() {
 	assert_eq!(step(7, 0), initial, "follow the playhead back above the window");
 }
 
+/// A pin that shortens the view can push the playhead out of it; the preview
+/// then follows it for good instead of ending on another scope's pin.
+#[test]
+fn shell_running_preview_settles_when_a_pin_hides_the_playhead() {
+	let mut presentation = json!({"running": true, "rows": shell_rows(&[
+		(0, "r0"),
+		(0, "r1"),
+		(0, "r2"),
+		(0, "for i in 1 2 3:"),
+		(1, "r4"),
+		(1, "r5"),
+		(0, "r6"),
+		(0, "r7"),
+		(0, "r8"),
+		(0, "r9"),
+		(0, "r10"),
+		(0, "r11"),
+	])});
+	presentation["rows"][6]["active"] = json!(true);
+	let mut pane = Pane::new();
+	pane.main(&[
+		json!({"id":"cmd","k":"shell","p":{"presentation": presentation, "preview": {"lines": 6}}}),
+	]);
+	pane.sync();
+	assert_eq!(all(&pane, ".sf-shell-pins > .sf-shell-row").len(), 1, "the loop's head pins");
+	presentation["rows"][6]["active"] = json!(false);
+	presentation["rows"][9]["active"] = json!(true);
+	pane.frame(json!([["set", "cmd", {"presentation": presentation}]]));
+	pane.sync();
+	elapse(&mut pane, 250.0);
+	assert_eq!(shell_visible(&mut pane), ["r6", "r7", "r8", "r9", "r10", "r11"]);
+	assert!(all(&pane, ".sf-shell-pins > .sf-shell-row").is_empty());
+}
+
 #[test]
 fn shell_running_command_follows_its_playhead_under_at_most_two_pinned_heads() {
 	let mut presentation = shell_presentation(1);

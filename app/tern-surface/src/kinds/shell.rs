@@ -935,11 +935,14 @@ fn window(
 			budget - pinned
 		};
 		// Don't chase the playhead's context back and forth through a loop
-		// that fits. Restore context only when the row leaves the visible lines.
-		let track = |height| {
+		// that fits. Restore context only when the row leaves the visible lines,
+		// and keep it once a pin made it leave, or the passes below alternate.
+		let mut chase = follow != Follow::Playhead;
+		let mut track = |height: f32| {
 			let off = prev.off[pane];
 			let target = focus.filter(|&(top, bottom)| {
-				follow != Follow::Playhead || top < off - 0.5 || bottom > off + height + 0.5
+				chase |= top < off - 0.5 || bottom > off + height + 0.5;
+				chase
 			});
 			scroll(off, target, height, content, line)
 		};
