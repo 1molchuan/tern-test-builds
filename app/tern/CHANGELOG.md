@@ -28,6 +28,9 @@ versions (`src/changelog.rs`).
 - Files or text dropped just as the view under the pointer redrew were ignored
 - Long permission choices in agent chats could push the button Enter selects off screen
 - Pasting over a selection could freeze the editor with word wrap on and deleted lines visible inline
+### Fixed
+
+- Opening a YAML file nested thousands of levels deep no longer crashes Tern; the file shows a "collections nest too deep" error instead
 
 ## 1.0.3
 
