@@ -18,7 +18,7 @@ impl App {
 				.notice(Tone::Info, stencil_i18n::tr!("app_rewind.stop_the_turn_first").into_owned());
 			return;
 		}
-		let can_cut = self.launch.agent.launch.supports_message_cut()
+		let can_cut = self.launch.agent.supports_message_cut()
 			&& self.agent.can_fork()
 			&& self.agent.caps().is_some_and(|c| c.load_session);
 		match self.transcript.rewind_point(entry, can_cut) {
@@ -28,7 +28,7 @@ impl App {
 				let Some(id) = self.session.id.clone() else {
 					return;
 				};
-				self.fork_session(id, Some(&point));
+				self.fork_session(id, Some((&point, entry)));
 			},
 			None => return,
 		}

@@ -44,6 +44,10 @@ versions (`src/changelog.rs`).
 
 - An approval that an Antigravity subagent had stopped waiting for stayed open, so the chat kept asking for you and Allow did nothing
 
+#### omp & agent chats
+
+- Editing an earlier prompt in an Antigravity chat made it forget the files it had read and commands it had run (chats that used subagents still do)
+
 ## 1.0.3
 
 ### Added
