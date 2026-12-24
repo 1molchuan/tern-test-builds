@@ -109,6 +109,10 @@ versions (`src/changelog.rs`).
 - With omp's Tool Activity on Concise, calls made at once stayed out of the "Worked for" fold and split it in two
 - With omp's Tool Activity on Concise, a folded call never opened to its output
 
+#### iOS & Android
+
+- Videos could go silent after seeking or restarting playback on some Android phones
+
 ## 1.0.3
 
 ### Added
