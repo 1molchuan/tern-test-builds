@@ -447,6 +447,10 @@ pub use upgrade::{HostUpdate, UpdateEvent};
 pub fn main() -> ExitCode {
 	let args: Vec<String> = std::env::args().skip(2).collect();
 	let (command, rest) = args.split_first().map_or_default(|(c, r)| (c.as_str(), r));
+	// `install`, `replace` and `update` start the service, which would hold the
+	// pipes of the `ssh` session they were run in.
+	#[cfg(windows)]
+	stencil_os::process::keep_inherited_handles();
 	// Acting as this user's client, the command line offers (and `setup`
 	// authorizes) the device key the user's windows keep; without this it
 	// would be a throwaway in-memory store's. The

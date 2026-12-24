@@ -30,6 +30,12 @@ versions (`src/changelog.rs`).
 
 - Needs-you cards, notifications and the Lock Screen offer Allow only when they show the whole request; open a longer one on its card to read it first.
 
+### Fixed
+
+#### Windows
+
+- Setting up a Windows host over SSH never finished once it had started Tern's service there
+
 ## 1.0.3
 
 ### Added
