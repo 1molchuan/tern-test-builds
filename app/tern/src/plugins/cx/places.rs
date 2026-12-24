@@ -8,7 +8,7 @@ use tern_plugins::api::json as lua_json;
 
 use super::{Shared, app_id, borrow, lua_id};
 use crate::{
-	plugins::ops::places::{change_session, host_info, resolve_session},
+	plugins::ops::places::{change_session, connected, host_info, resolve_session},
 	session::{
 		Launch,
 		hosts::{self, HostId, HostState},
@@ -138,7 +138,7 @@ impl UserData for SessionsCx<'_> {
 
 /// Resolves a host slot, exact address, case-insensitive name, or
 /// @current/local.
-fn resolve_host(app: &Tern, value: LuaValue) -> mlua::Result<HostId> {
+pub(super) fn resolve_host(app: &Tern, value: LuaValue) -> mlua::Result<HostId> {
 	let id = match value {
 		LuaValue::Nil => Some(app.session.current_host()),
 		LuaValue::Integer(id) => HostId::try_from(id).ok(),
@@ -393,6 +393,66 @@ mod tests {
 	}
 
 	#[test]
+	fn delegated_agents_resolve_the_parent_before_changing_hosts() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let host = app.session.stage_host("tester@places").expect("host");
+		let caller = Caller::Plugin(String::from("test"));
+		run(
+			&mut app,
+			&caller,
+			"
+			local root = cx.agents:start({command='codex', prompt='plan', cwd='/tmp', how='tab'})
+			assert(not pcall(function()
+				cx.agents:start({host='places', parent=root, prompt='review', cwd='/tmp'})
+			end))
+			assert(#cx.agents:list() == 1 and cx.hosts:current().kind == 'local')
+		",
+		)
+		.expect("unready host cannot accept tasks");
+		let root = app.session.focus_id().expect("parent");
+		app.session.set_host_state(host, HostState::Connected);
+		run(
+			&mut app,
+			&caller,
+			"
+			local child = cx.agents:start({
+				host='places', parent='@focused', task='Audit', command='claude',
+				cwd='/tmp', prompt='review', how='tab'
+			})
+			local parentRow, childRow
+			for _, row in ipairs(cx.agents:list()) do
+				if row.pane == child then childRow = row else parentRow = row end
+			end
+			assert(childRow.host ~= parentRow.host)
+			assert(childRow.thread.title == 'Audit')
+			assert(childRow.thread.parent == parentRow.thread.id)
+		",
+		)
+		.expect("cross-host child");
+		let child = app.session.focus_id().expect("child");
+		assert_eq!(app.session.current_host(), host);
+		assert_eq!(app.session.delegations()[&root], [child]);
+		let saved = crate::session::attach::SavedPane::of(app.session.pane(child).unwrap(), 7);
+		let json = serde_json::to_string(&saved).unwrap();
+		let saved: crate::session::attach::SavedPane = serde_json::from_str(&json).unwrap();
+		let restored = saved.pane(2, hosts::tagged(2, 7));
+		let thread = restored.agent.thread.expect("restored task");
+		assert_eq!(
+			thread.parent.as_ref(),
+			app.session
+				.pane(root)
+				.unwrap()
+				.agent
+				.thread
+				.as_ref()
+				.map(|t| &t.id)
+		);
+		app.session.close_pane(root);
+		assert!(app.session.delegations().is_empty());
+		assert!(app.session.pane(child).is_some());
+	}
+
+	#[test]
 	fn places_remote_ids_latency_membership_and_disconnect() {
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
 		let host = app.session.stage_host("tester@places").expect("host");
@@ -503,14 +563,5 @@ mod tests {
 		",
 		)
 		.expect("connection boundaries");
-	}
-}
-
-/// Refuses creating/switching panes on a host whose connection is not ready.
-fn connected(app: &Tern, id: HostId) -> Result<(), String> {
-	match app.session.host(id).map(|h| &h.link.state) {
-		Some(HostState::Connected) => Ok(()),
-		Some(state) => Err(state.describe()),
-		None => Err(stencil_i18n::tr!("cli.plugins_cx_places.host_disconnected").into_owned()),
 	}
 }

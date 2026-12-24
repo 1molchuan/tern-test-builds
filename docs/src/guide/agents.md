@@ -103,6 +103,70 @@ above the front one; click one to bring it forward. While you type, a new one
 waits for a pause first. Turn it off under Settings › Agents › Notifications
 › Bring to the middle.
 
+## Delegate and reference chats
+
+Type `#` or `＃` in a native chat composer and keep typing to filter by
+name, machine or chat title. The menu lists agents on the current chat's
+host first, then agents on other connected hosts, then up to six recent
+chats. Click a row or use the arrow keys and Tab or Enter. Escape dismisses
+the menu and leaves your text in place.
+
+- Pick an agent to name it in your message: `#codex` on this machine,
+  `#devbox/codex` on another. Typing or pasting the name works too.
+- Pick a chat to refer to it, so the agent can read its latest reply.
+  Shift+Enter on a chat asks for the work to go to that chat instead.
+
+Your message goes to the chat you are in, word for word, with a short note
+on how to call the agents you named. That agent decides what each one does,
+so you can write "`#claude` designs it, `#codex` builds it" in one message. A
+`#` that names no available agent, such as `#123`, is ordinary text.
+
+The agent starts the others with `tern agents start`, each in a chat of its
+own that the Agents sidebar shows under the original. It can ask to be woken
+when they finish, need an approval or stop making progress, and then reads
+their replies itself. Tasks keep running when you close the window. Tern
+wakes the original chat once you open it again. A machine whose Tern is too
+old to keep tasks forgets them with the window (`window only` in `tern
+agents hosts`).
+
+- An agent controls only the tasks it started. The agents it starts can
+  start others, which can start none, and one chat runs at most eight tasks
+  at once.
+- An agent can refuse a task's permission request or allow it once. Lasting
+  permissions stay yours to give, in the task's own chat.
+- The Agents sidebar shows all of a request before you answer it: the whole
+  command, every other input and the changes to each file. When Tern isn't
+  told all of it, you and the agent that asked can only deny it there. To
+  allow it, open the task's own chat.
+- An agent on a remote host can start agents on that same host. To let it use
+  your other machines, this one included, turn on the switch for that host in
+  Settings › Hosts. Turn it on only for hosts you trust: their agents can then
+  give work to agents on every machine you are connected to. Hosts you keep
+  from other devices stay hidden from them, and you answer every approval
+  yourself.
+
+Settings › Hosts also has the model, permission mode and reasoning effort
+each agent on a machine starts with when another agent calls it. Agents you
+open yourself keep their own. The choices come from the agent's last chat on
+that machine, so one never used there has none yet.
+
+`tern agents guide` lists the commands. `tern agents tasks` shows every task
+from any shell.
+
+For agents that prefer tools, `tern agents mcp` is an MCP server over stdio
+with the same operations and the same limits. Add it under Settings › Agents ›
+MCP servers with the command `tern` and the arguments `agents mcp`, and Tern
+tells it which chat it serves. If you add it to `~/.codex/config.toml`
+yourself instead, list `TERN_EXE`, `TERN_PANE`, `TERN_PANE_SOCKET`,
+`TERN_WINDOW_KEY`, `TERN_DAEMON_SOCKET` and `TERN_CONFIG_DIR` in the server's
+`env_vars`, as Codex passes on nothing else.
+
+When a delegated agent can't start, its task fails at once and the agent that
+asked learns why. The first start of Claude Code or Codex as a chat on a
+machine needs npm or Bun there. If your Codex configuration sets
+`shell_environment_policy.include_only`, add `TERN_*` to it, or Codex can't
+call other agents.
+
 ## Workplane
 
 **New Workplane** opens a Workplane in a tab of its own: a plane you pan and

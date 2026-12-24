@@ -972,6 +972,13 @@ pub struct Settings {
 	/// prints them) whose notices stay quiet while [`Self::host_notices`]
 	/// is on, as for that setting off.
 	pub quiet_hosts:             Vec<String>,
+	/// Remote hosts (`user@host:port`) whose agents may start agents on the
+	/// other machines this one connects to, itself included; none unless the
+	/// user turns it on for a host. It gives such a host the run of the
+	/// others, so only the user changes it, in this machine's own Settings:
+	/// it is no host preference (a host would allow itself), and plugins and
+	/// Carly cannot set it.
+	pub delegating_hosts:        Vec<String>,
 	/// Saved hosts (`user@host:port`) this machine keeps to itself: the
 	/// rest of its saved hosts show to the devices that connect to its
 	/// sessions, for them to connect to as well

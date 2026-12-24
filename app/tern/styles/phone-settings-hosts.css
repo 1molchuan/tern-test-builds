@@ -60,6 +60,13 @@
 			text-overflow: ellipsis;
 			white-space: nowrap;
 		}
+		.tn-hr-sum {
+			flex: none;
+			font: var(--tp-meta, 13px) / 18px var(--sans);
+			font-variant-numeric: tabular-nums;
+			color: var(--t3);
+			white-space: nowrap;
+		}
 		.tn-hr-chev {
 			flex: none;
 			display: flex;
@@ -222,6 +229,37 @@
 		}
 		.pf-rows > .ps-row.lg {
 			min-height: var(--tp-row-lg, 56px);
+		}
+		/* ---------- per-host agent delegation rows on phone */
+		.tn-hdg-head {
+			min-height: var(--tp-row, 44px);
+			padding: 10px 16px;
+		}
+		.tn-hdg-nm {
+			font-size: var(--tp-text, 15px);
+		}
+		.tn-hdg-sum {
+			font-size: var(--tp-meta, 13px);
+		}
+		.tn-hdg-body {
+			gap: 10px;
+			padding: 4px 16px 14px;
+		}
+		.tn-hdg-field {
+			min-height: var(--tp-row, 44px);
+		}
+		.tn-hdg-flbl {
+			font-size: var(--tp-text, 15px);
+		}
+		.tn-hdg-pick {
+			min-height: 36px;
+			font-size: 14px;
+		}
+		.tn-hdg-msg,
+		.tn-hdg-warn,
+		.tn-hdg-err,
+		.tn-hdg-note {
+			font-size: var(--tp-meta, 13px);
 		}
 
 		/* ---------- the Add host sheet */

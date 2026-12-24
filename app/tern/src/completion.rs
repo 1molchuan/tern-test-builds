@@ -415,6 +415,45 @@ const COMMANDS: &[Cmd] = &[
 		flags: SCRIPT,
 		local: &[flag("--all-windows", "the agents of every window")],
 		verbs: &[
+			cmd("guide", "show delegation commands"),
+			cmd("hosts", "list machines and available agents"),
+			Cmd {
+				flags: &[
+					valued("--agent", "agent to launch", Arg::Agent),
+					valued("--host", "machine to run on", Arg::Host),
+					valued("--cwd", "working directory", Arg::Dir),
+					valued("--title", "task name", Arg::Text),
+					flag("--watch", "notify the parent when the turn ends"),
+				],
+				args: &[Arg::Text],
+				..cmd("start", "delegate a prompt to a new chat")
+			},
+			Cmd {
+				flags: &[valued("--parent", "parent chat reference", Arg::Text)],
+				..cmd("tasks", "list delegated tasks")
+			},
+			Cmd { args: &[Arg::Text], ..cmd("read", "read a task or chat reply") },
+			Cmd {
+				flags: &[
+					flag("--interrupt", "stop the current turn first"),
+					flag("--watch", "notify the parent when the turn ends"),
+				],
+				args: &[Arg::Text, Arg::Text],
+				..cmd("send", "send a follow-up prompt")
+			},
+			Cmd {
+				flags: &[
+					valued("--request", "ID of the request answered", Arg::Text),
+					valued("--option", "option ID", Arg::Text),
+					valued("--text", "answer text", Arg::Text),
+				],
+				args: &[Arg::Text],
+				..cmd("answer", "answer an approval or question")
+			},
+			Cmd { args: &[Arg::Text], ..cmd("watch", "notify the parent when the turn ends") },
+			Cmd { args: &[Arg::Text], ..cmd("unwatch", "stop watching a task") },
+			Cmd { args: &[Arg::Text], ..cmd("cancel", "cancel a task") },
+			cmd("mcp", "serve these commands as MCP tools over stdio"),
 			Cmd {
 				flags: &[valued("--last", "how many messages", Arg::Text)],
 				args: &[Arg::Block],

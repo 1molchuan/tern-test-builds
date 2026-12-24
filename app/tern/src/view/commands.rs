@@ -1047,6 +1047,10 @@ pub enum Command {
 	/// it again ([`super::sidebar::toggle`]).
 	#[key(id = "toggle_sidebar", label = "core.commands.toggle_sidebar", icon = Icon::TabsV)]
 	Sidebar,
+	/// Show the agents navigator sidebar with focus in its list, or close it
+	/// ([`super::agent_panel::toggle_focused`]).
+	#[key(id = "toggle_agents", label = "core.commands.toggle_agents", icon = Icon::Users)]
+	Agents,
 	/// When panes wear their headers.
 	#[key(
 		of = PaneHeaders::Never,
@@ -1916,6 +1920,8 @@ impl Command {
 			Self::KeepQuick => false,
 			// A column to hide: tabs down the side.
 			Self::Sidebar => vtabs::vertical(app),
+			// Available whenever the window is not embedded.
+			Self::Agents => !app.is_embed(),
 			// The focused pane shows a chat with a prompt.
 			Self::ReplyStart => app
 				.session
@@ -2565,6 +2571,11 @@ impl Command {
 			Self::Sidebar => {
 				palette::close(app);
 				super::sidebar::toggle(app);
+			},
+			Self::Agents => {
+				palette::close(app);
+				super::agent_panel::toggle_focused(app);
+				return;
 			},
 			Self::ShowPreviousTab => {
 				s.show_previous_tab();

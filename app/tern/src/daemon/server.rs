@@ -162,6 +162,7 @@ mod sqlite;
 mod stencil;
 #[cfg(unix)]
 mod successor;
+mod tasks;
 #[cfg(target_os = "macos")]
 pub(super) use successor::{ask_reaper_to_spawn, reaper_can_spawn, reaping};
 mod tray;
@@ -515,6 +516,8 @@ struct Daemon {
 	/// What the clients following the panes' attention were told
 	/// ([`Daemon::attention_due`]).
 	feed:         Feed,
+	/// The tasks agents gave each other ([`tasks`]).
+	tasks:        tasks::Tasks,
 	/// The panes' remote live audio: their typists, endpoints and calls
 	/// ([`live`]).
 	live:         live::Lives,
@@ -854,6 +857,8 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 			}
 		},
 	}
+	// Now that the daemon before this one, if any, wrote its last.
+	daemon.tasks.load();
 	if gc_ok {
 		daemon.gc_snapshots();
 	}
@@ -1082,6 +1087,7 @@ impl Daemon {
 		let notes = Arc::new(notes);
 		#[cfg(hosts)]
 		let push = push::Pushes::new(store.push_grants(), &notes);
+		let tasks = tasks::Tasks::new(store.tasks());
 		Self {
 			panes: BTreeMap::new(),
 			closed: VecDeque::new(),
@@ -1183,6 +1189,7 @@ impl Daemon {
 			watch: watch::Watch::default(),
 			epoch: epoch(),
 			feed: Feed::default(),
+			tasks,
 			live: live::Lives::default(),
 			#[cfg(hosts)]
 			push,
@@ -2379,6 +2386,7 @@ impl Daemon {
 					self.windows.focused = None;
 				}
 				self.live_left(id);
+				self.tasks_left(id);
 				self.sizes_left(id);
 				for (to, reply) in self.hubs.relay.left(id) {
 					self.send(to, &reply);
@@ -2484,7 +2492,9 @@ impl Daemon {
 				| Request::Open { request: json, .. }
 				| Request::OpenAnswer { reply: json, .. }
 				| Request::Control { line: json, .. }
-				| Request::ControlAnswer { reply: json, .. } => json.len(),
+				| Request::ControlAnswer { reply: json, .. }
+				| Request::Delegate { op: json, .. }
+				| Request::DelegateAnswer { reply: json, .. } => json.len(),
 				Request::Paste { text, flavors, .. } => {
 					text.len() + flavors.iter().map(|(_, data)| data.len()).sum::<usize>()
 				},
@@ -2660,6 +2670,7 @@ impl Daemon {
 				}
 			},
 			Request::SharedHosts => self.shared_hosts(from),
+			Request::Tasks { id, json } => self.tasks_request(from, id, &json),
 			Request::WidgetAction { plugin, widget, row, act, value } => {
 				let action = tern_plugins::widget::WidgetAction { widget, row, act, value };
 				self.widget_action(from, &plugin, action);
@@ -2988,6 +2999,32 @@ impl Daemon {
 					let to = control_window(&self.clients, &window, self.windows.focused);
 					let (to, reply) = self.hubs.relay.control(from, id, line, to);
 					self.send(to, &reply);
+				}
+			},
+			// An agent of this machine whose only window is on another one.
+			Request::Delegate { id, pane, op } => {
+				if self
+					.clients
+					.get(&from)
+					.is_some_and(|c| c.conn.kind == ClientKind::Cli)
+				{
+					let to = self.panes.get(&pane).and_then(|p| {
+						delegate_window(&self.clients, &p.window, pane, self.windows.focused)
+					});
+					let (to, reply) = self.hubs.relay.delegate(from, id, (pane, op), to);
+					self.send(to, &reply);
+				}
+			},
+			Request::DelegateAnswer { call, reply } => {
+				if let Some((to, reply)) = self.hubs.relay.delegate_answer(from, call, reply) {
+					self.send(to, &reply);
+				}
+			},
+			Request::Delegates => {
+				if let Some(client) = self.clients.get_mut(&from)
+					&& client.conn.kind == ClientKind::Remote
+				{
+					client.offers.delegates = true;
 				}
 			},
 			Request::ControlAnswer { call, reply } => {
@@ -4232,6 +4269,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::NativePrompt(_) => "native_prompt",
 		Request::HostSettings { .. } => "host_settings",
 		Request::SharedHosts => "shared_hosts",
+		Request::Tasks { .. } => "tasks",
 		Request::WidgetAction { .. } => "widget_action",
 		Request::PluginMessage { .. } => "plugin_message",
 		Request::SetKeepOpen { .. } => "set_keep_open",
@@ -4281,6 +4319,9 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Control { .. } => "control",
 		Request::ControlAnswer { .. } => "control_answer",
 		Request::Controls => "controls",
+		Request::Delegate { .. } => "delegate",
+		Request::DelegateAnswer { .. } => "delegate_answer",
+		Request::Delegates => "delegates",
 		Request::Restart { .. } => "restart",
 		Request::Relaunches => "relaunches",
 		Request::Blobs { .. } => "blobs",
@@ -4367,10 +4408,26 @@ fn process_info(pane: u64, p: &Pane) -> ProcessInfo {
 /// ([`profile::login_args`]) in front unless `args` has them.
 fn login_shell(settings: &Settings, args: &[String]) -> (String, Vec<String>) {
 	let program = settings.shell_program();
-	let mut all = profile::login_args(&program);
+	let args = shell_args(&program, args);
+	(program, args)
+}
+
+/// The arguments `args` a window gave for a shell it cannot name, for
+/// `program`, which this machine found it to be: `program`'s login flags in
+/// front unless `args` has them, and a command given the way most shells take
+/// it (`-c COMMAND` at the end) as `program` does
+/// ([`profile::command_args`]): cmd.exe's `/c`, say.
+fn shell_args(program: &str, args: &[String]) -> Vec<String> {
+	let mut all = profile::login_args(program);
 	all.retain(|flag| !args.contains(flag));
-	all.extend_from_slice(args);
-	(program, all)
+	match args {
+		[before @ .., flag, command] if flag == "-c" && profile::command_flag(program) != "-c" => {
+			all.extend_from_slice(before);
+			all.extend(profile::command_args(program, command));
+		},
+		_ => all.extend_from_slice(args),
+	}
+	all
 }
 
 /// Answers what pane `id`'s program asked of the terminal itself

@@ -329,6 +329,9 @@ fn every_message_round_trips_through_a_frame() {
 		Request::Control { id: 4, line: String::from("tree ü") },
 		Request::ControlAnswer { call: 5, reply: String::from("{\"ok\":true}") },
 		Request::Controls,
+		Request::Delegate { id: 6, pane: 9, op: String::from("\"hosts\"") },
+		Request::DelegateAnswer { call: 5, reply: String::from("{\"ok\":true}") },
+		Request::Delegates,
 		Request::Restart { id: 3 },
 		Request::Relaunches,
 		Request::Blobs { pane: 7, ids: vec![String::from("ab12"), String::new()] },
@@ -368,6 +371,7 @@ fn every_message_round_trips_through_a_frame() {
 		Request::Presence { active: true },
 		Request::Presence { active: false },
 		Request::SharedHosts,
+		Request::Tasks { id: 3, json: String::from("{\"ask\":\"list\"}") },
 		Request::WidgetAction {
 			plugin: String::from("dev"),
 			widget: String::from("servers"),
@@ -564,6 +568,7 @@ fn every_message_round_trips_through_a_frame() {
 		Reply::LiveCall { pane: 4, call: String::from("c"), ask: LiveAsk::Mute { muted: false } },
 		Reply::LiveCall { pane: 4, call: String::from("c"), ask: LiveAsk::Close },
 		Reply::SharedHosts(Vec::new()),
+		Reply::Tasks { id: 0, json: String::from("{\"told\":\"done\"}") },
 		Reply::SharedHosts(vec![
 			SharedHost { address: String::from("me@devbox:8376"), name: None },
 			SharedHost {
@@ -893,6 +898,8 @@ fn every_message_round_trips_through_a_frame() {
 		Reply::Open { id: 6, reply: String::from("{\"unrouted\":true}") },
 		Reply::ControlCall { call: 8, line: String::from("click #ü") },
 		Reply::Control { id: 4, reply: String::from("{\"ok\":false,\"error\":\"x\"}") },
+		Reply::DelegateCall { call: 8, pane: 9, op: String::from("{\"read\":\"ü\"}") },
+		Reply::Delegate { id: 6, reply: String::from("{\"ok\":true}") },
 		Reply::Relaunch,
 		Reply::Restart { id: 5, windows: 2, failed: 1, kept: None },
 		Reply::Restart { id: 5, windows: 0, failed: 0, kept: Some(String::from("ü")) },

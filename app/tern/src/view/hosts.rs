@@ -1160,6 +1160,7 @@ pub(crate) fn forget_now(app: &mut Tern, spec: &crate::daemon::remote::HostSpec,
 				);
 				return;
 			}
+			app.session.set_host_delegates(&address, false);
 		},
 	}
 	let pins = unpin(app, spec);

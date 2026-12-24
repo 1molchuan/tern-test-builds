@@ -38,6 +38,12 @@
 //! for `quit`: a pane never ends the window it runs in, which is what an
 //! agent stopping a `tern serve` it started without `--control` would do.
 //!
+//! What an agent asks about its tasks ([`Request::Delegate`]) goes, when no
+//! local window can answer, to a window on another machine as
+//! [`Reply::DelegateCall`] and comes back the same way: an operation, never a
+//! control line, which those windows drop.
+//!
+//! [`Request::Delegate`]: super::wire::Request::Delegate
 //! [`Request::Browser`]: super::wire::Request::Browser
 //! [`Request::BrowserAnswer`]: super::wire::Request::BrowserAnswer
 //! [`Request::Open`]: super::wire::Request::Open
@@ -93,7 +99,8 @@ struct Opening {
 	wait:   bool,
 }
 
-/// A control line relayed to a window and not answered yet.
+/// A control line, or what an agent asked, relayed to a window and not
+/// answered yet.
 #[derive(Debug)]
 struct Controlling {
 	/// The CLI's connection.
@@ -109,18 +116,21 @@ struct Controlling {
 #[derive(Debug, Default)]
 pub(super) struct Relay {
 	/// Ops relayed and not answered, by call id.
-	calls:    HashMap<u64, Relayed>,
+	calls:     HashMap<u64, Relayed>,
 	/// Opens relayed and not ended, by call id.
-	opens:    HashMap<u64, Opening>,
+	opens:     HashMap<u64, Opening>,
 	/// Control lines relayed and not answered, by call id.
-	controls: HashMap<u64, Controlling>,
-	/// The last call id given out (ops, opens and control lines share them).
-	last:     u64,
+	controls:  HashMap<u64, Controlling>,
+	/// What agents asked about their tasks and nobody answered yet, by call
+	/// id.
+	delegates: HashMap<u64, Controlling>,
+	/// The last call id given out (they all share them).
+	last:      u64,
 	/// The window each automated block lives in, by block.
-	pins:     HashMap<u64, u64>,
+	pins:      HashMap<u64, u64>,
 	/// What each JSON script's session holds, by connection: the blocks it
 	/// named, each with the window its last op on it went to.
-	sessions: HashMap<u64, HashMap<u64, u64>>,
+	sessions:  HashMap<u64, HashMap<u64, u64>>,
 }
 
 /// The answer a CLI's open gets when no window takes it.
@@ -321,6 +331,38 @@ impl Relay {
 		Some((controlling.cli, Reply::Control { id: controlling.id, reply }))
 	}
 
+	/// CLI `cli`'s question `id` for the agent in a pane, `(pane, op)`: the
+	/// frame to send, a [`Reply::DelegateCall`] to `window`, or with no
+	/// window at once a [`Reply::Delegate`] error to the CLI.
+	pub(super) fn delegate(
+		&mut self,
+		cli: u64,
+		id: u64,
+		(pane, op): (u64, String),
+		window: Option<u64>,
+	) -> Frame {
+		let Some(window) = window else {
+			let reply = control_failed(
+				"no Tern window shows this pane, or the one that does is too old to delegate from here",
+			);
+			return (cli, Reply::Delegate { id, reply });
+		};
+		self.last += 1;
+		let call = self.last;
+		self.delegates.insert(call, Controlling { cli, id, window });
+		(window, Reply::DelegateCall { call, pane, op })
+	}
+
+	/// Client `from`'s answer `reply` to question `call`: the frame for the
+	/// CLI that asked, once, and only from the window the question went to.
+	pub(super) fn delegate_answer(&mut self, from: u64, call: u64, reply: String) -> Option<Frame> {
+		if self.delegates.get(&call)?.window != from {
+			return None;
+		}
+		let asked = self.delegates.remove(&call)?;
+		Some((asked.cli, Reply::Delegate { id: asked.id, reply }))
+	}
+
 	/// Client `client` left: the calls a window held fail as
 	/// `window_closed`, its opens as `failed` and its control lines with an
 	/// error line (frames for their scripts and CLIs) and its pins go; a
@@ -354,6 +396,14 @@ impl Relay {
 				return false;
 			}
 			controlling.cli != client
+		});
+		self.delegates.retain(|_, asked| {
+			if asked.window == client {
+				let reply = control_failed("the Tern window left");
+				frames.push((asked.cli, Reply::Delegate { id: asked.id, reply }));
+				return false;
+			}
+			asked.cli != client
 		});
 		self.opens.retain(|_, opening| {
 			if opening.window == client {

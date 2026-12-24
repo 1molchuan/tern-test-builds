@@ -258,6 +258,13 @@ impl From<&Request> for pb::Request {
 				Kind::ControlAnswer(request::ControlAnswer { call: *call, reply: reply.clone() })
 			},
 			Request::Controls => Kind::Controls(request::Controls {}),
+			Request::Delegate { id, pane, op } => {
+				Kind::Delegate(request::Delegate { id: *id, pane: *pane, op: op.clone() })
+			},
+			Request::DelegateAnswer { call, reply } => {
+				Kind::DelegateAnswer(request::DelegateAnswer { call: *call, reply: reply.clone() })
+			},
+			Request::Delegates => Kind::Delegates(request::Delegates {}),
 			Request::Restart { id } => Kind::Restart(request::Restart { id: *id }),
 			Request::Relaunches => Kind::Relaunches(request::Relaunches {}),
 			Request::Blobs { pane, ids } => {
@@ -300,6 +307,9 @@ impl From<&Request> for pb::Request {
 					plugin: plugin.clone(),
 					data:   data.clone(),
 				})
+			},
+			Request::Tasks { id, json } => {
+				Kind::Tasks(request::Tasks { id: *id, request: json.clone() })
 			},
 			&Request::PaneSave { id, pane } => Kind::PaneSave(request::PaneSave { id, pane }),
 			&Request::PaneCredit { pane, bytes } => {
@@ -546,6 +556,9 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Control(m) => Self::Control { id: m.id, line: m.line },
 			Kind::ControlAnswer(m) => Self::ControlAnswer { call: m.call, reply: m.reply },
 			Kind::Controls(_) => Self::Controls,
+			Kind::Delegate(m) => Self::Delegate { id: m.id, pane: m.pane, op: m.op },
+			Kind::DelegateAnswer(m) => Self::DelegateAnswer { call: m.call, reply: m.reply },
+			Kind::Delegates(_) => Self::Delegates,
 			Kind::Restart(m) => Self::Restart { id: m.id },
 			Kind::Relaunches(_) => Self::Relaunches,
 			Kind::Blobs(m) => Self::Blobs { pane: m.pane, ids: m.ids },
@@ -578,6 +591,7 @@ impl TryFrom<pb::Request> for Request {
 			Kind::PluginMessage(m) => {
 				Self::PluginMessage { ticket: m.ticket, plugin: m.plugin, data: m.data }
 			},
+			Kind::Tasks(m) => Self::Tasks { id: m.id, json: m.request },
 			Kind::PaneSave(m) => Self::PaneSave { id: m.id, pane: m.pane },
 			Kind::PaneCredit(m) => Self::PaneCredit { pane: m.pane, bytes: m.bytes },
 			Kind::Record(m) => Self::Record {
@@ -897,6 +911,7 @@ impl From<&Reply> for pb::Reply {
 				ok:     *ok,
 				value:  value.clone(),
 			}),
+			Reply::Tasks { id, json } => Kind::Tasks(reply::Tasks { id: *id, reply: json.clone() }),
 			Reply::TmuxCc { pane, view } => {
 				Kind::TmuxCc(reply::TmuxCc { pane: *pane, view: view.clone() })
 			},
@@ -914,6 +929,12 @@ impl From<&Reply> for pb::Reply {
 			},
 			Reply::Control { id, reply } => {
 				Kind::Control(reply::Control { id: *id, reply: reply.clone() })
+			},
+			Reply::DelegateCall { call, pane, op } => {
+				Kind::DelegateCall(reply::DelegateCall { call: *call, pane: *pane, op: op.clone() })
+			},
+			Reply::Delegate { id, reply } => {
+				Kind::Delegate(reply::Delegate { id: *id, reply: reply.clone() })
 			},
 			Reply::Relaunch => Kind::Relaunch(reply::Relaunch {}),
 			Reply::RestartFailed { error } => {
@@ -1125,6 +1146,7 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::PluginAnswer(m) => {
 				Self::PluginAnswer { ticket: m.ticket, ok: m.ok, value: m.value }
 			},
+			Kind::Tasks(m) => Self::Tasks { id: m.id, json: m.reply },
 			Kind::TmuxCc(m) => Self::TmuxCc { pane: m.pane, view: m.view },
 			Kind::Hibernated(m) => Self::Hibernated {
 				pane:             m.pane,
@@ -1179,6 +1201,8 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::Open(m) => Self::Open { id: m.id, reply: m.reply },
 			Kind::ControlCall(m) => Self::ControlCall { call: m.call, line: m.line },
 			Kind::Control(m) => Self::Control { id: m.id, reply: m.reply },
+			Kind::DelegateCall(m) => Self::DelegateCall { call: m.call, pane: m.pane, op: m.op },
+			Kind::Delegate(m) => Self::Delegate { id: m.id, reply: m.reply },
 			Kind::Relaunch(_) => Self::Relaunch,
 			Kind::RestartFailed(m) => Self::RestartFailed { error: m.error },
 			Kind::Restart(m) => {

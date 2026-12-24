@@ -40,6 +40,32 @@ pub fn acp_command(id: &str) -> String {
 	stencil_i18n::tr!("cli.agents.tern_acp", id = stencil_i18n::Arg::display(&id))
 }
 
+/// Discovery on behalf of an attached window. Only advertise ids and display
+/// names. The host resolves executables and custom settings when launched.
+pub(crate) fn advertised(settings: &AgentSettings) -> Vec<(String, String)> {
+	let mut choices = Vec::new();
+	if let Some(dirs) = Dirs::current() {
+		let path = with_fallback(std::env::var_os("PATH").unwrap_or_default());
+		let custom: Vec<Custom> = settings.custom.iter().map(Custom::from).collect();
+		let agents = catalog::detect(&Inputs {
+			path:     &path,
+			dirs:     &dirs,
+			registry: None,
+			custom:   &custom,
+		});
+		choices.extend(
+			agents
+				.into_iter()
+				.filter(|agent| agent.available)
+				.map(|a| (a.id, a.name)),
+		);
+	}
+	if crate::omp::command().is_some() {
+		choices.push(("omp".into(), "omp".into()));
+	}
+	choices
+}
+
 /// An install or removal Settings started.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
@@ -103,6 +129,8 @@ pub struct Agents {
 	list:       Vec<Agent>,
 	/// Whether omp is installed.
 	omp:        bool,
+	/// Whether a detection ended, so that [`Self::list`] says what there is.
+	known:      bool,
 	/// The `PATH` agents were detected under, once known.
 	path:       Option<OsString>,
 	/// Installs and removals, running or failed.
@@ -122,6 +150,7 @@ impl Default for Agents {
 			generation: 0,
 			list: Vec::new(),
 			omp: false,
+			known: false,
 			path: None,
 			jobs: Vec::new(),
 			rev: 0,
@@ -181,7 +210,8 @@ impl Agents {
 				Msg::Detected { generation, agents, omp, path } => {
 					self.path = Some(path);
 					if generation == self.generation {
-						changed |= self.list != agents || self.omp != omp;
+						changed |= !self.known || self.list != agents || self.omp != omp;
+						self.known = true;
 						self.list = agents;
 						self.omp = omp;
 					}
@@ -216,6 +246,38 @@ impl Agents {
 		changed
 	}
 
+	/// The first detection under way, for as long as nothing is offered.
+	#[cfg(test)]
+	pub(crate) fn look(&mut self) {
+		self.offer(&[]);
+		self.known = false;
+	}
+
+	/// Offers just the agents `ids`, whatever is installed here, and drops
+	/// what a detection under way finds.
+	#[cfg(test)]
+	pub(crate) fn offer(&mut self, ids: &[&str]) {
+		self.generation += 1;
+		self.known = true;
+		self.omp = false;
+		self.list = ids
+			.iter()
+			.map(|&id| Agent {
+				id:        id.to_owned(),
+				name:      id.to_owned(),
+				cli:       None,
+				cli_path:  None,
+				launch:    catalog::Launch::Native { args: Vec::new() },
+				source:    catalog::Source::Custom,
+				version:   None,
+				icon:      catalog::AgentIcon::None,
+				installed: None,
+				available: true,
+				typed:     false,
+			})
+			.collect();
+	}
+
 	/// The agents found: built-ins, then custom ones.
 	pub fn list(&self) -> &[Agent] {
 		&self.list
@@ -224,6 +286,12 @@ impl Agents {
 	/// Whether omp is installed.
 	pub const fn omp(&self) -> bool {
 		self.omp
+	}
+
+	/// Whether the first detection is still under way: until it ends an
+	/// agent that is installed may be missing from [`Self::list`].
+	pub const fn detecting(&self) -> bool {
+		self.generation > 0 && !self.known
 	}
 
 	/// Bumped whenever what [`Self::list`] or [`Self::job`] answer changes.

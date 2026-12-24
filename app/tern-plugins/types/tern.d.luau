@@ -1291,6 +1291,8 @@ export type BrowserResult = {
 --- An agent block in any session; unknown optional fields are absent (nil).
 export type AgentBlock = {
 	pane: number, command: string?, model: string?, cwd: string,
+	host: number, session: number?,
+	thread: { id: string, parent: string?, title: string? }?,
 	state: "idle" | "working" | "waiting_input" | "exited", last_message: string?,
 	--- Why a queued prompt could not be delivered (for example, omp needs updating).
 	delivery_error: string?,
@@ -1323,6 +1325,8 @@ declare extern type AgentsCx with
 	--- cwd "~"/"~/…" expands using the launch host's home. Native omp requires TSP send.
 	function start(self, opts: {
 		prompt: string, cwd: string, command: string?,
+		--- Select a connected machine, optionally link a parent and name the task.
+		host: HostSpec?, parent: (number | string | Agent)?, task: string?,
 		how: ("split" | "tab" | "replace_if_alone")?,
 	}): number
 	--- Synchronously queues/submits one prompt; native omp uses one atomic TSP send event.

@@ -71,6 +71,11 @@ pub fn apply_host(settings: &mut Settings, patch: &Map<String, Value>) -> Result
 	let mut tree = serde_json::to_value(&*settings).map_err(|error| error.to_string())?;
 	merge(&mut tree, patch, &mut Vec::new())?;
 	let mut next: Settings = serde_json::from_value(tree).map_err(|error| error.to_string())?;
+	for (agent, values) in &next.agents.delegate_defaults {
+		if settings.agents.delegate_defaults.get(agent) != Some(values) {
+			values.validate(agent)?;
+		}
+	}
 	next.clamp();
 	*settings = next;
 	Ok(())
@@ -91,6 +96,23 @@ fn merge(
 			.entry(key.clone())
 			.or_insert(Value::Null);
 		match (Settings::side(&keys), value) {
+			(Some(side), Value::Object(changes))
+				if side.host() && keys == ["agents", "delegate_defaults"] =>
+			{
+				// Per-agent updates keep edits from other windows. Null restores
+				// one agent, while an empty map restores every agent.
+				if changes.is_empty() || !slot.is_object() {
+					*slot = Value::Object(Map::new());
+				}
+				let defaults = slot.as_object_mut().expect("defaults map");
+				for (agent, values) in changes {
+					if values.is_null() {
+						defaults.remove(agent);
+					} else {
+						defaults.insert(agent.clone(), values.clone());
+					}
+				}
+			},
 			(Some(side), value) if side.host() => *slot = value.clone(),
 			(Some(_), _) => return Err(format!("`{}` is not a host preference", keys.join("."))),
 			(None, Value::Object(section)) if slot.is_object() => merge(slot, section, path)?,
@@ -106,6 +128,91 @@ mod tests {
 	use serde_json::json;
 
 	use super::*;
+
+	#[test]
+	fn delegate_defaults_persist_unicode_and_shell_characters_verbatim() {
+		let dir = tempfile::tempdir().unwrap();
+		for value in
+			["claude-opus-5-6[1m]", "a b", "a'b", "a\"b", "中文", "--", "$(whoami)", &"x".repeat(4096)]
+		{
+			let mut settings = Settings::default();
+			let selections = json!({"model":value,"mode":value,"effort":value});
+			let patch = json!({"agents":{"delegate_defaults":{"codex":selections}}});
+			apply_host(&mut settings, patch.as_object().unwrap()).unwrap();
+			super::super::write(dir.path(), settings.changes().unwrap()).unwrap();
+			let loaded = Settings::load_from(dir.path());
+			assert_eq!(host_part(&loaded)["agents"]["delegate_defaults"]["codex"], selections);
+		}
+	}
+
+	#[test]
+	fn delegate_defaults_independent_updates_and_resets_preserve_other_agents() {
+		let mut settings = Settings::default();
+		for patch in [
+			json!({"agents":{"delegate_defaults":{"codex":{"model":"one"}}}}),
+			json!({"agents":{"delegate_defaults":{"claude":{"effort":"high"}}}}),
+			json!({"agents":{"delegate_defaults":{"codex":null}}}),
+		] {
+			apply_host(&mut settings, patch.as_object().unwrap()).unwrap();
+		}
+		assert!(!settings.agents.delegate_defaults.contains_key("codex"));
+		assert_eq!(
+			settings.agents.delegate_defaults["claude"]
+				.effort
+				.as_deref(),
+			Some("high")
+		);
+	}
+
+	#[test]
+	fn delegate_defaults_host_roundtrip_persists_only_set_values_and_restore_removes_them() {
+		use crate::settings::agents::DelegateDefaults;
+		let dir = tempfile::tempdir().unwrap();
+		let mut target = Settings::default();
+		let patch = json!({"agents":{"delegate_defaults":{"codex":{"model":"gpt-5"}}}});
+		apply_host(&mut target, patch.as_object().unwrap()).unwrap();
+		assert_eq!(
+			host_part(&target)["agents"]["delegate_defaults"],
+			json!({"codex":{"model":"gpt-5"}})
+		);
+		super::super::write(dir.path(), target.changes().unwrap()).unwrap();
+		let loaded = Settings::load_from(dir.path());
+		assert_eq!(loaded.agents.delegate_defaults["codex"], DelegateDefaults {
+			model: Some("gpt-5".into()),
+			..DelegateDefaults::default()
+		});
+		let mut viewer = Settings::default();
+		apply_host(&mut viewer, &host_part(&loaded)).unwrap();
+		assert_eq!(viewer.agents.delegate_defaults, loaded.agents.delegate_defaults);
+		let reset = json!({"agents":{"delegate_defaults":{}}});
+		apply_host(&mut target, reset.as_object().unwrap()).unwrap();
+		super::super::write(dir.path(), target.changes().unwrap()).unwrap();
+		assert!(
+			Settings::load_from(dir.path())
+				.agents
+				.delegate_defaults
+				.is_empty()
+		);
+		let saved: Value =
+			serde_json::from_slice(&std::fs::read(dir.path().join("settings.json")).unwrap()).unwrap();
+		assert!(
+			saved
+				.get("agents")
+				.and_then(|a| a.get("delegate_defaults"))
+				.is_none()
+		);
+	}
+
+	#[test]
+	fn delegate_defaults_host_patch_rejects_invalid_values_without_mutation() {
+		for invalid in ["", " ", "a\nb", "a\0b", &"x".repeat(4097)] {
+			let mut settings = Settings::default();
+			let before = settings.clone();
+			let patch = json!({"agents":{"delegate_defaults":{"codex":{"model":invalid}}}});
+			assert!(apply_host(&mut settings, patch.as_object().unwrap()).is_err(), "{invalid:?}");
+			assert_eq!(settings, before);
+		}
+	}
 
 	#[test]
 	fn host_part_carries_host_leaves_only_and_applies_back() {

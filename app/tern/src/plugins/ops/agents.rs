@@ -25,11 +25,23 @@ pub fn role(node: &Node) -> &str {
 		.unwrap_or("")
 }
 
-/// Plain message content, excluding UI chrome, finished thoughts, omp's turn
-/// extras (`omp.user.tool…`, `omp.user.time`) and tool output.
+/// The role of what a chat writes under a reply its user stopped.
+const ABORT: &str = "omp.assistant.abort";
+
+/// Plain message content, without what a chat says about a turn.
+///
+/// That leaves out UI chrome, finished thoughts, notices, tool output, the
+/// extras of a prompt (`omp.user.tool…`, `omp.user.time`), and a turn's
+/// source, status and usage (`omp.turn.…`, `omp.usage.turn`), the time and
+/// tokens its last reply ends with, or that its user stopped it ([`ABORT`]).
 pub fn text(doc: &Document, node: &Node, out: &mut String) {
 	let r = role(node);
-	if (part::chat(node) == Some(part::Chat::Thought) && !part::live(node))
+	let part = part::chat(node);
+	if (part == Some(part::Chat::Thought) && !part::live(node))
+		|| part == Some(part::Chat::Notice)
+		|| r.starts_with("omp.turn.")
+		|| r == "omp.usage.turn"
+		|| r == ABORT
 		|| r.starts_with("omp.user.tool")
 		|| r == "omp.user.time"
 		|| node.kind() == Kind::Tool
@@ -89,6 +101,112 @@ pub fn chat(pane: &Pane) -> Option<&Surface> {
 		.find(|surface| surface.chat())
 }
 
+#[cfg(native)]
+pub(crate) fn last_reply(pane: &Pane) -> Option<&Node> {
+	let doc = chat(pane)?.doc();
+	fn last<'a>(doc: &'a Document, node: &'a Node) -> Option<&'a Node> {
+		for child in node.children().iter().rev().filter_map(|id| doc.get(id)) {
+			if let Some(reply) = last(doc, child) {
+				return Some(reply);
+			}
+		}
+		(part::chat(node) == Some(part::Chat::Reply)).then_some(node)
+	}
+	last(doc, doc.get("main")?)
+}
+
+/// A prompt or reply in a chat transcript, in the order it shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Turn {
+	Prompt {
+		id:   String,
+		text: String,
+	},
+	/// `aborted`: its user stopped it, whatever it had said by then.
+	Reply {
+		id:      String,
+		text:    String,
+		aborted: bool,
+	},
+}
+
+/// The chat transcript's prompts and replies, in document order.
+pub(crate) fn transcript(pane: &Pane) -> Vec<Turn> {
+	let Some(surface) = chat(pane) else {
+		return Vec::new();
+	};
+	let doc = surface.doc();
+	let Some(main) = doc.get("main") else {
+		return Vec::new();
+	};
+	fn walk(doc: &Document, node: &Node, out: &mut Vec<Turn>) {
+		match part::chat(node) {
+			Some(part::Chat::Prompt) => {
+				out.push(Turn::Prompt { id: node.id().to_owned(), text: content(doc, node) });
+				return;
+			},
+			Some(part::Chat::Reply) => {
+				out.push(Turn::Reply {
+					id:      node.id().to_owned(),
+					text:    content(doc, node),
+					aborted: doc.children(node).any(|child| role(child) == ABORT),
+				});
+				return;
+			},
+			_ => {},
+		}
+		for child in doc.children(node) {
+			walk(doc, child, out);
+		}
+	}
+	let mut out = Vec::new();
+	walk(doc, main, &mut out);
+	out
+}
+
+/// Whether chat reply `reply` ends its turn: the turn's usage hangs under
+/// it, or that its user stopped it, though it may say nothing (a turn whose
+/// last act was a tool).
+#[cfg(native)]
+pub(crate) fn ends_turn(pane: &Pane, reply: &Node) -> bool {
+	chat(pane).is_some_and(|surface| {
+		surface
+			.doc()
+			.children(reply)
+			.any(|child| matches!(role(child), "omp.turn.usage" | ABORT))
+	})
+}
+
+/// The text of the last reply in `pane`'s chat that says something; with
+/// `turn`, only one to its last prompt.
+#[cfg(native)]
+pub(crate) fn last_answer(pane: &Pane, turn: bool) -> Option<String> {
+	use std::ops::ControlFlow::{self, Break, Continue};
+
+	fn walk(doc: &Document, node: &Node, turn: bool) -> ControlFlow<Option<String>> {
+		match part::chat(node) {
+			Some(part::Chat::Reply) => {
+				let text = content(doc, node);
+				return if text.is_empty() {
+					Continue(())
+				} else {
+					Break(Some(text))
+				};
+			},
+			Some(part::Chat::Prompt) => {
+				return if turn { Break(None) } else { Continue(()) };
+			},
+			_ => {},
+		}
+		for child in node.children().iter().rev().filter_map(|id| doc.get(id)) {
+			walk(doc, child, turn)?;
+		}
+		Continue(())
+	}
+	let doc = chat(pane)?.doc();
+	walk(doc, doc.get("main")?, turn).break_value().flatten()
+}
+
 /// Whether the agent's program is gone: its state's `exited`, without the
 /// walk of the chat for open prompts.
 pub const fn exited(pane: &Pane) -> bool {
@@ -130,9 +248,39 @@ pub fn start(
 	placement: Option<AgentPlacement>,
 	carly: bool,
 ) -> Result<u64, String> {
+	start_task(app, cwd, command, prompt, placement, carly, Task::default())
+}
+
+/// Optional routing for both native Carly calls and window plugins.
+#[derive(Default)]
+pub(crate) struct Task {
+	pub host:   Option<hosts::HostId>,
+	pub parent: Option<u64>,
+	pub title:  Option<String>,
+}
+
+pub(crate) fn start_task(
+	app: &mut Tern,
+	cwd: PathBuf,
+	command: Option<String>,
+	prompt: String,
+	placement: Option<AgentPlacement>,
+	carly: bool,
+	task: Task,
+) -> Result<u64, String> {
 	let command = command.unwrap_or_else(|| app.session.settings.agent_command.clone());
 	launchable(&command, &cwd, &prompt)?;
+	if let Some(host) = task.host {
+		super::places::connected(app, host)?;
+		app.session.switch_host(host);
+	}
 	let id = app.session.new_agent(cwd, command, placement);
+	let title = task
+		.title
+		.and_then(|s| Some(s.trim().lines().next()?.chars().take(160).collect()));
+	if task.parent.is_some() || title.is_some() {
+		app.session.register_task(id, task.parent, title);
+	}
 	queue(app, id, prompt, carly);
 	Ok(id)
 }
@@ -198,6 +346,82 @@ fn queue(app: &mut Tern, id: u64, prompt: String, carly: bool) {
 enum Delivery {
 	Native(Json),
 	Pty,
+}
+
+/// Why `pane`'s chat can take no prompt until its user does something about
+/// it: the agent couldn't be installed or started, exited or opened no
+/// session. `tern acp` says so on its composer (`startError`); while it
+/// installs, starts or signs in it says nothing.
+pub(crate) fn start_error(pane: &Pane) -> Option<String> {
+	let doc = chat(pane)?.doc();
+	let mut stack = vec![doc.get("dock")?];
+	while let Some(node) = stack.pop() {
+		if let Some(error) = node.prop("startError").and_then(Json::as_str) {
+			let error: String = error
+				.trim()
+				.chars()
+				.filter(|&c| c == '\n' || !c.is_control())
+				.collect();
+			return Some(error);
+		}
+		stack.extend(doc.children(node));
+	}
+	None
+}
+
+/// Whether a chat can take a delegated prompt now.
+pub(crate) enum SendState {
+	/// The send event is ready to deliver.
+	Ready(Json),
+	/// The composer is not ready yet; retrying later may succeed.
+	Waiting,
+	/// The chat cannot take a delegated prompt at all.
+	Unsupported,
+}
+
+/// Collaboration only targets idle chat composers. In particular, a
+/// command returning to its shell must never receive a task as keystrokes.
+/// Keeps "not ready yet" apart from "cannot send", so a caller can wait for
+/// the former and fail the latter.
+pub(crate) fn chat_send_state(pane: &Pane, prompt: &str) -> SendState {
+	if exited(pane) {
+		return SendState::Unsupported;
+	}
+	if pane.working() || pane.agent.pending || pane.agent.prompt.is_some() {
+		return SendState::Waiting;
+	}
+	let Some(surface) = pane
+		.term
+		.as_ref()
+		.and_then(|t| t.screen().surfaces().live())
+	else {
+		return SendState::Waiting;
+	};
+	if !surface.chat() {
+		return SendState::Waiting;
+	}
+	if !surface.listens()
+		|| surface.doc().has_blocking_overlay()
+		|| tern_surface::View::viewing(surface).is_some()
+	{
+		return SendState::Waiting;
+	}
+	match ready(pane, prompt) {
+		Ok(Some(Delivery::Native(event))) => SendState::Ready(event),
+		Ok(Some(Delivery::Pty)) | Err(_) => SendState::Unsupported,
+		Ok(None) => SendState::Waiting,
+	}
+}
+
+pub(crate) fn chat_send(pane: &Pane, prompt: &str) -> Option<Json> {
+	match chat_send_state(pane, prompt) {
+		SendState::Ready(event) => Some(event),
+		_ => None,
+	}
+}
+
+pub(crate) fn deliver_chat(pane: &mut Pane, event: Json) {
+	type_prompt(pane, "", Delivery::Native(event));
 }
 
 /// Whether the program can accept this prompt, not merely edit its composer.
@@ -381,13 +605,21 @@ pub fn interrupt(app: &mut Tern, id: u64) -> Result<(), String> {
 		.ok_or_else(|| {
 			stencil_i18n::tr!("cli.plugins_cx_agents.agent_runs_no_program").into_owned()
 		})?;
+	stop_turn(pane);
+	Ok(())
+}
+
+/// Stops the turn `pane`'s agent works on, as [`interrupt`] does; nothing
+/// without a program.
+pub(crate) fn stop_turn(pane: &mut Pane) {
 	let stop = omp_stop(pane);
-	let term = pane.term.as_mut().expect("a running program");
+	let Some(term) = pane.term.as_mut() else {
+		return;
+	};
 	match stop {
 		Some(event) => term.respond(|screen| screen.surface_event(&event)),
 		None => term.write(b"\x03"),
 	}
-	Ok(())
 }
 
 /// The event omp's Stop sends, while `pane` runs omp and shows its composer.
@@ -445,6 +677,9 @@ pub fn pane_info(app: &Tern, pane: &Pane) -> Json {
 	value["session"] = json!(app.session.pane_space(pane.id));
 	value["alive"] = json!(pane.alive());
 	value["agent_command"] = json!(pane.agent.command);
+	if let Some(thread) = &pane.agent.thread {
+		value["thread"] = json!(thread);
+	}
 	value["progress"] = pane.progress().as_ref().map_or(
 		Json::Null,
 		|(state, percent)| json!({ "state": format!("{state:?}").to_lowercase(), "percent": percent }),

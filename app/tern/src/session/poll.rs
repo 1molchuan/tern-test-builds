@@ -459,6 +459,7 @@ impl Session {
 			}
 		}
 		changed |= crate::plugins::ops::agents::poll(self);
+		changed |= self.drive_tasks();
 		self.hook_here(heard, &exits);
 		screens |= self.retry_lens_views(Instant::now());
 		for (id, status) in exits {

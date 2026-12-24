@@ -50,6 +50,7 @@ pub(super) fn merge_methods(methods: &mut Vec<acp::AuthMethod>, carried: Vec<acp
 impl App {
 	/// Opens the sign-in sheet.
 	pub(super) fn open_auth(&mut self) {
+		self.agent.failure = None;
 		let sheet = Auth::new(&self.launch.agent.name, self.sign_in.auth.clone());
 		self.overlays.open(sheet);
 	}
@@ -58,6 +59,7 @@ impl App {
 	/// the head, the auth methods its `data` carries (Kimi, Qwen) added, and
 	/// for Goose's missing provider, an entry to run `goose configure`.
 	pub(super) fn open_auth_for(&mut self, err: &RpcError, need: AuthNeed) {
+		self.agent.failure = None;
 		let carried = ext::error_auth_methods(err.data.as_ref());
 		if !carried.is_empty() {
 			merge_methods(&mut self.sign_in.methods, carried);
@@ -86,6 +88,7 @@ impl App {
 
 	/// Signed in: the refused request or prompt goes again, then the queue.
 	pub(super) fn signed_in(&mut self, ui: &mut Ui) {
+		self.agent.failure = None;
 		self.sign_in.signed_out = false;
 		self.sign_in.owed = false;
 		self.sign_in.offer = None;
@@ -153,14 +156,14 @@ impl App {
 				self.signed_in(&mut ui);
 			},
 			Err(err) => {
-				self.transcript.notice(
-					Tone::Error,
-					stencil_i18n::tr!(
-						"app_sign_in.run_failed",
-						program = program.display().to_string(),
-						error = err.to_string()
-					),
+				let why = stencil_i18n::tr!(
+					"app_sign_in.run_failed",
+					program = program.display().to_string(),
+					error = err.to_string()
 				);
+				// The sheet closed for it, and nothing else asks again.
+				self.agent.failure = Some(why.clone());
+				self.transcript.notice(Tone::Error, why);
 			},
 		}
 		self.screen.dirty = true;

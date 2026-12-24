@@ -20,7 +20,8 @@ use tern_plugins::api::json as wire;
 use super::{Caller, Shared, app_id, borrow, lua_id, resolve_spec};
 use crate::{
 	plugins::ops::agents::{
-		self as ops, AgentScope, agents, chat, content, exited, pane_info, text,
+		self as ops, AgentScope, agents, chat, content, ends_turn, exited, last_answer, last_reply,
+		pane_info, text,
 	},
 	session::Pane,
 	view::Tern,
@@ -135,27 +136,8 @@ fn transcript(pane: &Pane, last: usize) -> Vec<Json> {
 	out
 }
 
-fn last_reply(pane: &Pane) -> Option<&Node> {
-	let doc = chat(pane)?.doc();
-	fn last<'a>(doc: &'a Document, node: &'a Node) -> Option<&'a Node> {
-		for child in node.children().iter().rev().filter_map(|id| doc.get(id)) {
-			if let Some(reply) = last(doc, child) {
-				return Some(reply);
-			}
-		}
-		(part::chat(node) == Some(Chat::Reply)).then_some(node)
-	}
-	last(doc, doc.get("main")?)
-}
-
 fn last_message(pane: &Pane) -> Option<String> {
-	reply_message(pane, last_reply(pane)?)
-}
-
-/// Extracts the text of a reply already found in the agent's chat.
-fn reply_message(pane: &Pane, reply: &Node) -> Option<String> {
-	let value = content(chat(pane)?.doc(), reply);
-	(!value.is_empty()).then_some(value)
+	last_answer(pane, false)
 }
 
 /// Whether a prompt still needs to reach the agent or be acknowledged.
@@ -173,6 +155,9 @@ pub(crate) struct WaitFacts<Reply> {
 	expects_reply: bool,
 	/// The last assistant message's node id.
 	reply:         Option<Reply>,
+	/// That message ends its turn, whether it says something or not.
+	#[serde(default)]
+	ended:         bool,
 }
 
 impl<Reply: AsRef<str>> WaitFacts<Reply> {
@@ -189,7 +174,7 @@ impl<Reply: AsRef<str>> WaitFacts<Reply> {
 		!self.expects_reply
 			|| baseline.as_ref().is_none_or(|previous| {
 				let reply: Option<&str> = self.reply.as_ref().map(AsRef::as_ref);
-				reply != previous.as_deref() && has_message
+				reply != previous.as_deref() && (has_message || self.ended)
 			})
 	}
 }
@@ -203,6 +188,7 @@ fn wait_facts<'a>(pane: &Pane, reply: Option<&'a Node>) -> WaitFacts<&'a str> {
 				crate::program::Program::of_line(command) == crate::program::Program::Omp
 			}),
 		reply:         reply.map(Node::id),
+		ended:         reply.is_some_and(|reply| ends_turn(pane, reply)),
 	}
 }
 
@@ -275,7 +261,7 @@ fn row_with_message(app: &Tern, pane: &Pane, message: Option<String>) -> Json {
 /// needs to avoid taking an old reply for a queued prompt's answer.
 pub(crate) fn wait_row(app: &Tern, pane: &Pane) -> Json {
 	let reply = last_reply(pane);
-	let message = reply.and_then(|reply| reply_message(pane, reply));
+	let message = last_answer(pane, true);
 	json!({ "agent": row_with_message(app, pane, message), "wait": wait_facts(pane, reply) })
 }
 
@@ -417,19 +403,28 @@ fn start_method<'a, M: UserDataMethods<AgentsCx<'a>>>(methods: &mut M) {
 		let cwd: String = opts.get("cwd")?;
 		let command: Option<String> = opts.get("command")?;
 		let how: Option<String> = opts.get("how")?;
+		let host: Option<Value> = opts.get("host")?;
+		let parent: Option<Value> = opts.get("parent")?;
+		let title = opts.get::<Option<String>>("task")?;
 		let placement = how
 			.as_deref()
 			.map(ops::placement)
 			.transpose()
 			.map_err(mlua::Error::runtime)?;
 		let mut app = borrow(&cx.app)?;
+		let parent = parent.map(|spec| resolve(&app, spec)).transpose()?;
+		let host = host
+			.map(|spec| super::places::resolve_host(&app, spec))
+			.transpose()?;
 		let cwd = crate::plugins::ops::layout::launch_dir(
-			app.session.current_host(),
+			host.unwrap_or_else(|| app.session.current_host()),
 			Some(Path::new(&cwd)),
 			Path::new(""),
 		);
-		let id = ops::start(&mut app, cwd, command, prompt, placement, cx.caller.is_carly())
-			.map_err(mlua::Error::runtime)?;
+		let task = ops::Task { host, parent, title };
+		let id =
+			ops::start_task(&mut app, cwd, command, prompt, placement, cx.caller.is_carly(), task)
+				.map_err(mlua::Error::runtime)?;
 		Ok(lua_id(id))
 	});
 }
@@ -475,7 +470,7 @@ fn wait_idle(
 		match state(pane) {
 			"idle" => {
 				let reply = last_reply(pane);
-				let message = reply.and_then(|reply| reply_message(pane, reply));
+				let message = last_answer(pane, true);
 				if !wait_facts(pane, reply).accepts_idle(&baseline, message.is_some()) {
 					return None;
 				}
@@ -630,6 +625,93 @@ mod tests {
 		assert_eq!(transcript(pane, 1).len(), 1);
 		assert!(transcript(pane, 0).is_empty());
 		assert!(!messages[0]["text"].as_str().expect("user").contains("Copy"));
+	}
+
+	/// Adds reply `id` with `parts` and its finished turn's footer to agent
+	/// `pane`'s chat.
+	fn finished(session: &mut Session, pane: u64, id: &str, parts: Vec<Json>) {
+		let surface = chat(session.pane(pane).expect("agent")).expect("chat");
+		let mut parts = parts;
+		parts.push(json!({"id": format!("{id}.usage"), "k": "row", "p": {"role": "omp.turn.usage"},
+		"c": [
+			{"id": format!("{id}.dot"), "k": "text", "p": {"text": "·"}},
+			{"id": format!("{id}.took"), "k": "text", "p": {"text": "13s · 12:12 PM"}}
+		]}));
+		let frame = json!({"sf": surface.id(), "s": surface.seq() + 1, "ops": [
+			["add", id, "main", null,
+				{"id": id, "k": "card", "p": {"role": "omp.assistant"}, "c": parts}]
+		]});
+		feed(session, pane, format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+	}
+
+	#[test]
+	fn replies_leave_out_the_time_and_tokens_their_turn_took() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let id = app
+			.session
+			.new_agent(PathBuf::from("/tmp"), String::from("omp"), None);
+		fixture(&mut app.session, id);
+		let notice = json!({"id": "said.n", "k": "row", "p": {"role": "omp.notice.warning"}, "c": [
+			{"id": "said.n.t", "k": "text", "p": {"text": "context is nearly full"}}
+		]});
+		let text = json!({"id": "said.t", "k": "md", "p": {"text": "the answer · 13s"}});
+		finished(&mut app.session, id, "said", vec![text, notice]);
+		let pane = app.session.pane(id).expect("agent");
+		assert_eq!(transcript(pane, 1)[0]["text"], "the answer · 13s");
+		assert_eq!(last_message(pane).as_deref(), Some("the answer · 13s"));
+		assert_eq!(row(&app, pane)["last_message"], "the answer · 13s");
+		assert_eq!(wait_row(&app, pane)["agent"]["last_message"], "the answer · 13s");
+	}
+
+	#[test]
+	fn a_turn_that_ends_without_a_word_still_ends_a_wait() {
+		ends_a_wait(json!({"id": "silent.took", "k": "row", "p": {"role": "omp.turn.usage"}, "c": [
+			{"id": "silent.t", "k": "text", "p": {"text": "13s"}}
+		]}));
+	}
+
+	#[test]
+	fn a_turn_stopped_before_it_said_a_word_ends_a_wait() {
+		ends_a_wait(json!({"id": "silent.abort", "k": "text", "p": {
+			"role": "omp.assistant.abort", "text": "Interrupted"
+		}}));
+	}
+
+	/// Asserts that a reply of only `end` ends the wait for a queued prompt,
+	/// and is no message.
+	fn ends_a_wait(end: Json) {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let id = app
+			.session
+			.new_agent(PathBuf::from("/tmp"), String::from("omp"), None);
+		fixture(&mut app.session, id);
+		app.session.pane_mut(id).expect("agent").agent.pending = true;
+		let facts = |app: &Tern| {
+			let reply = wait_row(app, app.session.pane(id).expect("agent"));
+			let said = reply["agent"]["last_message"].is_string();
+			let facts: WaitFacts<String> =
+				serde_json::from_value(reply["wait"].clone()).expect("wait facts");
+			(facts, said)
+		};
+		let baseline = facts(&app).0.baseline();
+		let surface = chat(app.session.pane(id).expect("agent")).expect("chat");
+		let asked = json!({"sf": surface.id(), "s": surface.seq() + 1, "ops": [
+			["add", "asked", "main", null, {"id": "asked", "k": "card", "p": {"role": "omp.user"},
+				"c": [{"id": "asked.t", "k": "text", "p": {"text": "tidy up"}}]}]
+		]});
+		feed(&mut app.session, id, format!("\x1b_tsp;f;{asked}\x1b\\").as_bytes());
+		app.session.pane_mut(id).expect("agent").agent.pending = false;
+		let (now, said) = facts(&app);
+		assert!(!said, "the last turn's answer is not this one's");
+		assert!(!now.accepts_idle(&baseline, said));
+		let surface = chat(app.session.pane(id).expect("agent")).expect("chat");
+		let silent = json!({"sf": surface.id(), "s": surface.seq() + 1, "ops": [
+			["add", "silent", "main", null,
+				{"id": "silent", "k": "card", "p": {"role": "omp.assistant"}, "c": [end]}]
+		]});
+		feed(&mut app.session, id, format!("\x1b_tsp;f;{silent}\x1b\\").as_bytes());
+		let (now, said) = facts(&app);
+		assert!(!said && now.accepts_idle(&baseline, said));
 	}
 
 	/// `props` with omp's roles said by the public props, every role gone.

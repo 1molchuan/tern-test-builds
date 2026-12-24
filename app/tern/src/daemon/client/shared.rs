@@ -198,13 +198,22 @@ pub(super) enum Offer {
 	LiveAudio  = 1 << 3,
 	/// Takes relayed opens ([`Request::Opens`]).
 	Opens      = 1 << 4,
+	/// Answers the agents of another machine about their tasks
+	/// ([`Request::Delegates`]).
+	Delegates  = 1 << 5,
 }
 
 impl Offer {
 	/// Every offer, in the order a reconnected link says them again.
 	#[cfg(native)]
-	const ALL: [Self; 5] =
-		[Self::Browsers, Self::Controls, Self::Relaunches, Self::LiveAudio, Self::Opens];
+	const ALL: [Self; 6] = [
+		Self::Browsers,
+		Self::Controls,
+		Self::Relaunches,
+		Self::LiveAudio,
+		Self::Opens,
+		Self::Delegates,
+	];
 
 	/// The request that makes it.
 	const fn request(self) -> Request {
@@ -214,6 +223,7 @@ impl Offer {
 			Self::Relaunches => Request::Relaunches,
 			Self::LiveAudio => Request::LiveAudio,
 			Self::Opens => Request::Opens,
+			Self::Delegates => Request::Delegates,
 		}
 	}
 
@@ -1141,6 +1151,7 @@ impl Shared {
 				self.push(Update::HostSettings { settings, error });
 			},
 			Reply::SharedHosts(hosts) => self.push(Update::SharedHosts(hosts)),
+			Reply::Tasks { id, json } => self.push(Update::Tasks { id, json }),
 			// A script waits for its answer (`Client::swap_layout`); a
 			// window hears it among its updates (`Client::publish_over`).
 			Reply::LayoutSwapped { id, swapped, revision } => {
@@ -1161,6 +1172,7 @@ impl Shared {
 			| Reply::Error { id, .. }
 			| Reply::Browser { id, .. }
 			| Reply::Control { id, .. }
+			| Reply::Delegate { id, .. }
 			| Reply::Shutdown { id, .. }
 			| Reply::Shown { id, .. }
 			| Reply::PushGrant { id, .. }
@@ -1319,6 +1331,10 @@ impl Shared {
 			Reply::ControlCall { call, line } => {
 				let conn = self.meta.conn.load(Ordering::Relaxed);
 				self.push(Update::ControlCall { call, line, conn });
+			},
+			Reply::DelegateCall { call, pane, op } => {
+				let conn = self.meta.conn.load(Ordering::Relaxed);
+				self.push(Update::DelegateCall { call, pane, op, conn });
 			},
 			Reply::LiveCall { pane, call, ask } => {
 				let conn = self.meta.conn.load(Ordering::Relaxed);

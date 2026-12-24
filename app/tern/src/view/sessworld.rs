@@ -1,12 +1,18 @@
 //! World commands for sessions and blocks (see `world`).
 
+use serde_json::{Value, json};
 use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
 use stencil_window::grammar::Grammar;
 
 use super::{Tern, palette, world};
 use crate::{
+	daemon::agents::{Answer, Operation},
 	plugins::cx::agents,
+	session::{
+		Session,
+		orchestration::api::{self, Caller, Delivery, Reply},
+	},
 	settings::{BlockKind, ConfirmClose, NewBlocks},
 };
 
@@ -87,6 +93,86 @@ pub enum Sess {
 	/// Fails when the agent names no agent.
 	#[op("agents transcript {agent} [{last}]")]
 	Transcript(String, Option<u16>),
+	/// Runs a single orchestration request from the caller's pane.
+	#[op("agents operate {request}")]
+	Operate(String),
+}
+
+// The harness asks for the answer immediately after run, through a shared
+// reference.
+struct OperationResult(std::cell::Cell<Option<Value>>);
+
+/// Carries out `op`, asked from `pane`.
+pub(crate) fn operate(
+	session: &mut Session,
+	pane: Option<u64>,
+	op: Operation,
+) -> Result<Value, api::Error> {
+	let caller = |s: &mut Session| {
+		let local =
+			pane.filter(|&id| crate::session::hosts::host_of(id) == crate::session::hosts::LOCAL);
+		api::chat_ref(s, local.ok_or(api::Error::NoChat)?)
+	};
+	let task = match op {
+		Operation::Hosts => return Ok(json!(api::nodes(session))),
+		Operation::Tasks { parent } => {
+			let tasks = api::tasks(session, None);
+			let Some(parent) = parent else {
+				return Ok(json!(tasks));
+			};
+			let mut matches = tasks
+				.iter()
+				.filter(|t| t.parent.as_str().starts_with(&parent));
+			let Some(first) = matches.next() else {
+				return Ok(json!([]));
+			};
+			if matches.any(|t| t.parent != first.parent) {
+				return Err(api::Error::Ambiguous(parent));
+			}
+			return Ok(json!(api::tasks(session, Some(&first.parent))));
+		},
+		Operation::Read(spec) => {
+			return match api::read(session, &spec) {
+				Ok(reading) => Ok(json!(reading)),
+				Err(api::Error::Unknown(_)) => {
+					Ok(json!({"chat": spec, "reply": api::chat(session, &spec)?}))
+				},
+				Err(e) => Err(e),
+			};
+		},
+		Operation::Start { agent, host, cwd, title, prompt, watch } => {
+			let parent = caller(session)?;
+			let start =
+				api::Start { agent, node: host, cwd: cwd.map(Into::into), title, prompt, watch };
+			api::start(session, &parent, start)?
+		},
+		Operation::Send { spec, prompt, interrupt, watch } => {
+			let caller = Caller::Agent(caller(session)?);
+			let delivery = if interrupt {
+				Delivery::Interrupt
+			} else {
+				Delivery::Queue
+			};
+			api::send(session, &caller, &spec, prompt, delivery, watch)?
+		},
+		Operation::Answer { spec, request, reply } => {
+			let caller = Caller::Agent(caller(session)?);
+			let reply = match reply {
+				Answer::Option(id) => Reply::Option(id),
+				Answer::Text(text) => Reply::Text(text),
+			};
+			api::answer(session, &caller, &spec, &request, &reply)?
+		},
+		Operation::Watch { spec, on } => {
+			let caller = Caller::Agent(caller(session)?);
+			api::watch(session, &caller, &spec, on)?
+		},
+		Operation::Cancel(spec) => {
+			let caller = Caller::Agent(caller(session)?);
+			api::cancel(session, &caller, &spec)?
+		},
+	};
+	Ok(json!(task))
 }
 
 impl Sess {
@@ -143,6 +229,15 @@ impl Sess {
 				.clone_into(&mut s.settings.agent_command),
 			Self::NewBlocks(kind) => s.settings.new_blocks = *kind,
 			Self::Agents => return Ok(Settle::NONE),
+			Self::Operate(request) => {
+				let (pane, op) =
+					serde_json::from_str(request).map_err(|e| CommandError::Failed(e.to_string()))?;
+				let result = operate(s, pane, op).map_err(|e| CommandError::Failed(e.to_string()))?;
+				let root = app.ui.root();
+				app.ui
+					.set_state(root, OperationResult(std::cell::Cell::new(Some(result))));
+				return Ok(Settle::NONE);
+			},
 			Self::Agent(agent) | Self::Transcript(agent, _) => {
 				agents::named(app, agent).map_err(CommandError::Failed)?;
 				return Ok(Settle::NONE);
@@ -158,6 +253,10 @@ impl Sess {
 	pub fn answer(&self, app: &Tern) -> Option<serde_json::Value> {
 		match self {
 			Self::Agents => Some(serde_json::json!({ "agents": agents::rows(app) })),
+			Self::Operate(_) => {
+				let result = app.ui.state::<OperationResult>(app.ui.root())?.0.take()?;
+				Some(json!({"result": result}))
+			},
 			Self::Agent(agent) => {
 				let pane = agents::named(app, agent).ok()?;
 				Some(agents::wait_row(app, pane))
@@ -169,5 +268,47 @@ impl Sess {
 			},
 			_ => None,
 		}
+	}
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+	use super::*;
+	use crate::{
+		session::{hosts::HostState, tests::Heard},
+		settings::Settings,
+	};
+
+	#[test]
+	fn window_uses_the_calling_chat_even_when_another_pane_has_focus() {
+		let mut s = Session::new(Settings::default(), std::env::temp_dir(), true);
+		let origin = s.focus_id().unwrap();
+		let host = s.stage_host("tester@devbox").unwrap();
+		s.set_host_state(host, HostState::Connected);
+		s.new_space_on(host, None);
+		s.test_hear_host_prefs(host, r#"{"available_agents":[["codex","Codex"]]}"#, String::new());
+		s.pane_mut(origin).unwrap().term =
+			Some(super::super::surface::omp_chat(json!({"sendable":true}), Heard(Default::default())));
+		let parent = api::chat_ref(&mut s, origin).unwrap();
+		let mut app = Tern::new(s);
+		let op = Operation::Start {
+			agent:  "codex".into(),
+			host:   Some("tester@devbox".into()),
+			cwd:    None,
+			title:  None,
+			prompt: "review".into(),
+			watch:  true,
+		};
+		let command = Sess::Operate(serde_json::to_string(&(origin, op)).unwrap());
+		command.run(&mut app).unwrap();
+		let answer = command.answer(&app).unwrap();
+		let task = &answer["result"];
+		assert_eq!(task["parent"], parent.as_str());
+		assert_eq!(task["node"], "tester@devbox");
+		assert_eq!(task["watched"], true);
+		let cancel = Operation::Cancel(task["id"].as_str().unwrap().into());
+		assert!(matches!(operate(&mut app.session, None, cancel), Err(api::Error::NoChat)));
+		let list = Operation::Tasks { parent: Some(parent.to_string()) };
+		assert_eq!(operate(&mut app.session, None, list).unwrap(), json!([task]));
 	}
 }

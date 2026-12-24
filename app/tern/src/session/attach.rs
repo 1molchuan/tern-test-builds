@@ -53,6 +53,8 @@ use stencil_thread::Wake;
 use stencil_webview::WebProfile;
 use web_time::Instant;
 
+#[cfg(native)]
+use super::orchestration::api::Inquiry;
 use super::{
 	DEFAULT_SPACE, HibernatedMeta, Node, Pane, Park, PathBuf, Session, Space, Tab, TabColor, Toast,
 	hosts::{self, HostId, LOCAL, Show, Shown, host_of, native, tagged},
@@ -705,6 +707,9 @@ pub struct SavedPane {
 	pub(crate) cwd:            PathBuf,
 	/// An agent block's command.
 	pub(crate) command:        Option<String>,
+	/// Delegation survives host slot reassignment when the window reattaches.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) thread:         Option<super::orchestration::Thread>,
 	/// A browser block's address (`None`: a terminal; older structures
 	/// have no browser blocks).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -866,6 +871,7 @@ impl SavedPane {
 			id,
 			cwd: p.dir.path.clone(),
 			command: p.agent.command.clone(),
+			thread: p.agent.thread.clone(),
 			browser: p.page().map(|w| w.url.clone()),
 			profile: p.page().and_then(|w| match &w.profile {
 				WebProfile::Named(name) => Some(name.clone()),
@@ -938,6 +944,7 @@ impl SavedPane {
 		} else {
 			Pane::new(id, cwd, self.command.clone())
 		};
+		pane.agent.thread.clone_from(&self.thread);
 		pane.note.clone_from(&self.note);
 		pane.end_on_success = self.end_on_success;
 		if self.plugin.is_some() {
@@ -1459,6 +1466,8 @@ impl Session {
 		}
 		#[cfg(native)]
 		self.offer_controls(host, client);
+		#[cfg(desktop)]
+		Self::offer_delegates(host, client);
 		#[cfg(native)]
 		self.offer_relaunch(host, client);
 	}
@@ -2849,6 +2858,8 @@ impl Session {
 				changed = true;
 			}
 		}
+		#[cfg(native)]
+		let mut questions: Vec<Inquiry> = Vec::new();
 		for update in updates {
 			tracing::trace!(
 				host,
@@ -2863,6 +2874,7 @@ impl Session {
 					Update::BrowserCall { .. } => "browser_call",
 					Update::LiveCall { .. } => "live_call",
 					Update::ControlCall { .. } => "control_call",
+					Update::DelegateCall { .. } => "delegate_call",
 					Update::Relaunch => "relaunch",
 					Update::RestartFailed(_) => "restart_failed",
 					Update::Quit => "quit",
@@ -2870,6 +2882,7 @@ impl Session {
 					Update::Plugins { .. } => "plugins",
 					Update::HostSettings { .. } => "host_settings",
 					Update::SharedHosts(_) => "shared_hosts",
+					Update::Tasks { .. } => "tasks",
 					Update::UiFrame { .. } => "plugin_ui",
 					Update::BundledFrame { .. } => "bundled_view",
 					Update::CapAnswer { .. } => "cap_answer",
@@ -3044,6 +3057,12 @@ impl Session {
 				#[cfg(wasm)]
 				Update::ControlCall { .. } => {},
 				#[cfg(native)]
+				Update::DelegateCall { call, pane, op, conn } => {
+					questions.push(Inquiry { call, pane, op, conn });
+				},
+				#[cfg(wasm)]
+				Update::DelegateCall { .. } => {},
+				#[cfg(native)]
 				Update::Relaunch => self.hear_relaunch(host),
 				#[cfg(wasm)]
 				Update::Relaunch => {},
@@ -3075,6 +3094,7 @@ impl Session {
 					self.hear_host_prefs(host, &settings, error);
 				},
 				Update::SharedHosts(hosts) => self.hear_shared_hosts(host, hosts),
+				Update::Tasks { id, json } => self.hear_tasks(host, id, &json),
 				Update::BundledFrame { view, packet } => self.hear_bundled_frame(host, view, &packet),
 				Update::CapAnswer { ticket, result } => {
 					self.plugin.cap_answers.push((host, ticket, result));
@@ -3287,6 +3307,11 @@ impl Session {
 					}
 				},
 			}
+		}
+		// Once its updates are in: what an agent asks may open panes.
+		#[cfg(native)]
+		for question in questions {
+			self.answer_delegate(host, &daemon, question);
 		}
 		// After the updates: a lost host has no screens to give.
 		if self.host(host).is_some_and(|h| h.link.attached()) {
@@ -4018,6 +4043,7 @@ fn restore_pane(
 		// there now, and ↵ after it exits restarts that.
 		pane.agent.command = None;
 	}
+	pane.agent.thread = saved.thread;
 	pane.note = saved.note;
 	pane.end_on_success = saved.end_on_success;
 	if saved.plugin.is_some() {

@@ -1000,6 +1000,8 @@ pub struct PaneCommands {
 
 /// A pane's agent: what an agent block runs and the prompt handed to it.
 pub struct AgentTurn {
+	/// Stable identity of a task that participates in a delegation tree.
+	pub(crate) thread:      Option<orchestration::Thread>,
 	/// What an agent block runs through the login shell; `None` for a
 	/// shell block.
 	pub command:            Option<String>,
@@ -1132,6 +1134,7 @@ impl Pane {
 		Self {
 			id,
 			agent: AgentTurn {
+				thread: None,
 				command,
 				pending: false,
 				prompt: None,
@@ -1379,7 +1382,7 @@ impl Pane {
 
 	/// Whether its live surface is a chat session
 	/// ([`stencil_term::Surface::chat`]).
-	pub(super) fn chat_surface(&self) -> bool {
+	pub(crate) fn chat_surface(&self) -> bool {
 		self
 			.term
 			.as_ref()
@@ -1581,7 +1584,6 @@ impl Pane {
 	/// [`OMP_SESSION_VAR`](crate::daemon::OMP_SESSION_VAR)), else the one its
 	/// daemon listed it with ([`Pane::listed_omp_session`]); `None` when
 	/// neither said one.
-	#[cfg(native)]
 	pub fn omp_session(&self) -> Option<&str> {
 		if let Some(shell_events::SessionHandle::Omp(file)) = &self.commands.handles.handle {
 			return Some(file.as_str());

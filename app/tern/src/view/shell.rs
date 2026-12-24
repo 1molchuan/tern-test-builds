@@ -29,6 +29,8 @@ pub fn mount(app: &mut Tern) {
 		sheet!("../../styles/style.css"),
 		sheet!("../../styles/studio.css"),
 		sheet!("../../styles/dock.css", effects),
+		sheet!("../../styles/agent-panel.css"),
+		sheet!("../../styles/delegate.css"),
 	]);
 	let body = ui.body();
 	// The window paints into a retained fragment, as a browser's root layer

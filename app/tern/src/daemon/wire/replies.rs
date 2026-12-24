@@ -417,6 +417,14 @@ pub enum Reply {
 		/// Its answer (JSON), or why there is none.
 		value:  String,
 	},
+	/// The answer to a [`Request::Tasks`], or a change any window made
+	/// ([`TASKS_LEVEL`]).
+	Tasks {
+		/// The request answered (0: none).
+		id:   u64,
+		/// `session::orchestration::ledger::Told` JSON.
+		json: String,
+	},
 	/// Pane `pane` went to sleep: what a window needs to show it without its
 	/// program ([`HIBERNATE_LEVEL`]).
 	Hibernated {
@@ -553,6 +561,24 @@ pub enum Reply {
 		/// The request.
 		id:    u64,
 		/// The reply line (control-protocol JSON).
+		reply: String,
+	},
+	/// What the agent in pane `pane` of this daemon asks about its tasks
+	/// ([`DELEGATE_LEVEL`]), for this window to answer with
+	/// [`Request::DelegateAnswer`] carrying `call`.
+	DelegateCall {
+		/// The daemon's call id.
+		call: u64,
+		/// The pane, by this daemon's id.
+		pane: u64,
+		/// The operation (`daemon::agents::Operation` JSON).
+		op:   String,
+	},
+	/// The answer to [`Request::Delegate`] `id`.
+	Delegate {
+		/// The request.
+		id:    u64,
+		/// The window's answer ([`Request::DelegateAnswer`]).
 		reply: String,
 	},
 	/// Tern restarts ([`Request::Restart`]): quit and start again as

@@ -593,6 +593,32 @@ pub enum Request {
 	/// This window runs relayed control lines (right after its hello): only
 	/// windows that said so get [`Reply::ControlCall`]s.
 	Controls,
+	/// What the agent in pane `pane` asks about its tasks
+	/// ([`DELEGATE_LEVEL`]), from a [`ClientKind::Cli`] client no window of
+	/// this machine can answer: relayed to a client on another machine that
+	/// shows the pane and said [`Request::Delegates`], as
+	/// [`Reply::DelegateCall`]; answered by [`Reply::Delegate`]. It carries
+	/// an operation, never a command line: the window reads nothing else
+	/// from here.
+	Delegate {
+		/// The client's id for the answer.
+		id:   u64,
+		/// The pane the command runs in.
+		pane: u64,
+		/// The operation (`daemon::agents::Operation` JSON).
+		op:   String,
+	},
+	/// A window's answer to [`Reply::DelegateCall`] `call`.
+	DelegateAnswer {
+		/// The daemon's call id.
+		call:  u64,
+		/// The answer: `{"ok":true,"result":…}` or
+		/// `{"ok":false,"error":"…"}`.
+		reply: String,
+	},
+	/// This client on another machine answers [`Reply::DelegateCall`]s: only
+	/// clients that said so get them.
+	Delegates,
 	/// Restart Tern on this machine as it is installed now (from a
 	/// [`ClientKind::Cli`] client or the tray, [`RESTART_LEVEL`]): every
 	/// local window
@@ -761,6 +787,14 @@ pub enum Request {
 		plugin: String,
 		/// The message (JSON).
 		data:   String,
+	},
+	/// About the tasks agents of this machine's chats gave other agents
+	/// ([`TASKS_LEVEL`]), answered by [`Reply::Tasks`]. Windows only.
+	Tasks {
+		/// The window's id for the request, not 0.
+		id:   u64,
+		/// `session::orchestration::ledger::Ask` JSON.
+		json: String,
 	},
 	/// Pane `pane`'s screen and whole scrollback as the daemon keeps them,
 	/// answered by [`Reply::PaneSaved`] ([`SAVE_LEVEL`]): what `tern

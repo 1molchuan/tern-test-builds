@@ -1114,7 +1114,7 @@ impl stencil_term::Link for Played {
 }
 
 /// A pane's far end that keeps what the window writes to its program.
-struct Heard(Arc<parking_lot::Mutex<Vec<u8>>>);
+pub(crate) struct Heard(pub(crate) Arc<parking_lot::Mutex<Vec<u8>>>);
 
 impl stencil_term::Link for Heard {
 	fn write(&mut self, bytes: &[u8]) {
@@ -1217,7 +1217,7 @@ pub(crate) fn heard_pane(
 }
 
 /// The TSP events `ev` the window wrote to the program since the last call.
-fn heard(written: &parking_lot::Mutex<Vec<u8>>, ev: &str) -> Vec<serde_json::Value> {
+pub(crate) fn heard(written: &parking_lot::Mutex<Vec<u8>>, ev: &str) -> Vec<serde_json::Value> {
 	let bytes = std::mem::take(&mut *written.lock());
 	String::from_utf8_lossy(&bytes)
 		.split("\x1b_tsp;e;")

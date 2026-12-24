@@ -199,13 +199,26 @@ use super::*;
 /// 90: windows honor a picker's `tap: "select"` on phones. Daemons omit
 /// `picker-tap` while a window below [`PICKER_TAP_LEVEL`] is attached.
 /// 91: [`ClientInfo::controls`] in [`Inspect`] ([`CONTROL_WINDOWS_LEVEL`]).
+/// 92: daemons keep the tasks agents give each other ([`Request::Tasks`],
+/// [`Reply::Tasks`], [`TASKS_LEVEL`]).
+/// 93: agents give tasks through a window on another machine
+/// ([`Request::Delegate`], [`Reply::DelegateCall`], [`DELEGATE_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 91;
+pub const VERSION: u32 = 93;
+
+/// The first level whose daemons keep the tasks agents give each other
+/// ([`Request::Tasks`]); facing an older one, a window keeps them itself
+/// and they go with it.
+pub const TASKS_LEVEL: u32 = 92;
+
+/// The first level whose daemons relay what an agent asks about its tasks
+/// to a window on another machine ([`Request::Delegate`]).
+pub const DELEGATE_LEVEL: u32 = 93;
 
 /// The first level whose phone pickers can select without activating.
 pub const PICKER_TAP_LEVEL: u32 = 90;

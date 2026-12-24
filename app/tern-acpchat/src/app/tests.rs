@@ -848,13 +848,13 @@ impl Chat {
 		self.wire_until(|sent| sent.len() >= count)
 	}
 
-	/// The dock's limit facts: each fact's text and tooltip.
-	fn limit_facts(&self) -> Vec<(String, Option<String>)> {
+	/// The dock as it draws.
+	fn dock(&self) -> Vec<Node<Msg>> {
 		let cx = Dock {
 			composer:    &self.app.draft.composer,
 			placeholder: "".into(),
 			sendable:    true,
-			readonly:    false,
+			failure:     self.app.agent.failure.as_deref(),
 			busy:        None,
 			queued:      &[],
 			steering:    None,
@@ -872,8 +872,26 @@ impl Chat {
 			ghost:       "",
 			folded:      false,
 		};
+		dock::nodes(&cx, None)
+	}
+
+	/// Why its composer says it can take no prompt.
+	fn start_error(&self) -> Option<String> {
+		fn find(node: &Node<Msg>) -> Option<String> {
+			node
+				.props()
+				.get("startError")
+				.and_then(Value::as_str)
+				.map(str::to_owned)
+				.or_else(|| node.child_nodes().iter().find_map(find))
+		}
+		self.dock().iter().find_map(find)
+	}
+
+	/// The dock's limit facts: each fact's text and tooltip.
+	fn limit_facts(&self) -> Vec<(String, Option<String>)> {
 		let mut facts = Vec::new();
-		for node in dock::nodes(&cx, None) {
+		for node in self.dock() {
 			collect_facts(&node, &mut facts);
 		}
 		facts
@@ -1509,4 +1527,310 @@ fn composer_placeholder_uses_session_title_once_named() {
 		serde_json::to_value(placeholder(None, "Antigravity")).unwrap(),
 		json!("Ask Antigravity — / commands · @ files")
 	);
+}
+
+#[test]
+fn delegate_options_are_cached_on_session_open_and_config_update() {
+	let mut chat = Chat::agy();
+	let session = agy_session();
+	let config = serde_json::from_value(session["configOptions"].clone()).unwrap();
+	chat.app.session.legacy = legacy::Models::from_response(&session);
+	chat
+		.app
+		.adopt(&mut chat.ui, acp::SessionId::new("s1"), None, Some(config), None);
+	let cached = crate::delegate_options::read_all(&chat.app.launch.state_dir);
+	assert!(cached["agy"].known);
+	assert!(!cached["agy"].model.is_empty());
+	assert!(!cached["agy"].effort.is_empty());
+	let update: acp::SessionNotification = serde_json::from_value(json!({
+		"sessionId":"s1", "update": {"sessionUpdate":"config_option_update", "configOptions":[
+			{"id":"model","name":"Model","category":"model","type":"select","currentValue":"new","options":[{"value":"new","name":"New model"}]}
+		]}
+	})).unwrap();
+	chat.app.event(&mut chat.ui, Event::Update(update));
+	let cached = crate::delegate_options::read_all(&chat.app.launch.state_dir);
+	assert_eq!(cached["agy"].model, [("new".into(), "New model".into())]);
+	assert!(cached["agy"].effort.is_empty());
+}
+
+#[test]
+fn delegate_options_stale_launch_selections_warn_and_prompt_uses_agent_default() {
+	let mut chat = Chat::agy();
+	chat.app.launch.model = Some("deleted-model".into());
+	chat.app.launch.mode = Some("deleted-mode".into());
+	chat.app.launch.effort = Some("deleted-effort".into());
+	chat.app.launch.prompt = Some("perform the task".into());
+	let session = agy_session();
+	let config = serde_json::from_value(session["configOptions"].clone()).unwrap();
+	chat
+		.app
+		.adopt(&mut chat.ui, acp::SessionId::new("s1"), None, Some(config), None);
+	assert_eq!(chat.prompted(1), ["perform the task"]);
+	assert_eq!(chat.sent(1), ["session/prompt"]);
+	// Every missing selection leaves a visible transcript notice.
+	let notices = chat
+		.app
+		.transcript
+		.items()
+		.iter()
+		.filter(|item| matches!(item.entry, Entry::Notice { tone: Tone::Warning, .. }))
+		.count();
+	assert_eq!(notices, 3);
+}
+
+#[test]
+fn delegated_defaults_reach_agent_unchanged_through_acp() {
+	for value in ["claude-opus-5-6[1m]", "a b", "a'b", "a\"b", "中文", "--", "$(whoami)"] {
+		let mut chat = Chat::agy();
+		chat.app.launch.model = Some(value.into());
+		chat.app.launch.mode = Some(value.into());
+		chat.app.launch.effort = Some(value.into());
+		let config = [("model", "model"), ("mode", "mode"), ("effort", "thought_level")]
+			.into_iter()
+			.map(|(id, category)| {
+				json!({
+					"id":id, "name":id, "category":category, "type":"select", "currentValue":"default",
+					"options":[{"value":"default","name":"Default"},{"value":value,"name":value}]
+				})
+			})
+			.collect::<Vec<_>>();
+		chat.app.adopt(
+			&mut chat.ui,
+			acp::SessionId::new("s1"),
+			None,
+			Some(serde_json::from_value(json!(config)).unwrap()),
+			None,
+		);
+		let requests = chat.wire(3);
+		for id in ["model", "mode", "effort"] {
+			let request = requests
+				.iter()
+				.find(|request| request["params"]["configId"] == id)
+				.unwrap();
+			assert_eq!(request["method"], "session/set_config_option");
+			assert_eq!(request["params"]["value"], value);
+		}
+	}
+}
+
+#[test]
+fn delegated_defaults_invalid_values_warn_and_allow_prompt() {
+	for value in ["", " ", "a\nb", "a\0b", &"x".repeat(4097)] {
+		let mut chat = Chat::agy();
+		chat.app.launch.model = Some(value.into());
+		chat.app.launch.mode = Some(value.into());
+		chat.app.launch.effort = Some(value.into());
+		chat.app.launch.prompt = Some("task".into());
+		chat
+			.app
+			.adopt(&mut chat.ui, acp::SessionId::new("s1"), None, None, None);
+		assert_eq!(chat.sent(1), ["session/prompt"]);
+		assert_eq!(chat.prompted(1), ["task"]);
+		assert_eq!(
+			chat
+				.app
+				.transcript
+				.items()
+				.iter()
+				.filter(|item| matches!(item.entry, Entry::Notice { tone: Tone::Warning, .. }))
+				.count(),
+			3
+		);
+	}
+}
+
+#[test]
+fn an_install_says_it_failed_only_once_it_did_and_until_it_is_tried_again() {
+	let mut chat = Chat::opening();
+	chat.app.agent.client = None;
+	let (tx, rx) = flume::unbounded();
+	chat.app.agent.install = Some(rx);
+	tx.send(super::agent::Installing::Progress(stencil_acp::install::Progress::Output(
+		"error: retrying".into(),
+	)))
+	.unwrap();
+	chat.app.drain_install();
+	assert_eq!(chat.start_error(), None, "still at it, whatever the installer prints");
+	tx.send(super::agent::Installing::Done(Err("npm or Bun is needed".into())))
+		.unwrap();
+	chat.app.drain_install();
+	let error = chat.start_error().expect("it failed");
+	assert!(
+		error.starts_with(&*stencil_i18n::tr!("app_agent.couldn_t_set_up", agent = "Antigravity"))
+	);
+	assert!(error.ends_with("\nnpm or Bun is needed"));
+	// Tried again: it is on its way, then ready.
+	let (tx, rx) = flume::unbounded();
+	chat.app.agent.failure = None;
+	chat.app.agent.install = Some(rx);
+	assert_eq!(chat.start_error(), None);
+	tx.send(super::agent::Installing::Done(Err("still none".into())))
+		.unwrap();
+	chat.app.drain_install();
+	assert!(
+		chat
+			.start_error()
+			.is_some_and(|e| e.ends_with("still none"))
+	);
+}
+
+#[test]
+fn an_agent_that_does_not_start_says_so_and_retrying_takes_it_back() {
+	let mut chat = Chat::opening();
+	chat.app.agent.client = None;
+	// Its program is not there.
+	chat.app.launch.agent.launch = Via::Command {
+		program: "tern-test-no-such-program".into(),
+		args:    Vec::new(),
+		env:     Vec::new(),
+	};
+	chat.app.install_or_spawn();
+	assert!(chat.app.agent.client.is_none());
+	let error = chat.start_error().expect("it cannot start");
+	assert!(error.contains("tern-test-no-such-program"), "{error}");
+	// Its Retry runs one that does start.
+	let exe = std::env::current_exe().unwrap().display().to_string();
+	chat.app.launch.agent.launch = Via::Command {
+		program: exe,
+		args:    vec!["--exact".into(), "app::tests::silent_agent_main".into()],
+		env:     vec![(SILENT_AGENT.into(), "1".into())],
+	};
+	chat.app.install_or_spawn();
+	assert!(chat.app.agent.client.is_some());
+	assert_eq!(chat.start_error(), None);
+}
+
+#[test]
+fn an_agent_that_opens_no_session_says_so_until_one_opens() {
+	let refusal = |code, message: &str| -> RpcError {
+		serde_json::from_value(json!({"code": code, "message": message})).expect("an error")
+	};
+	let initialize = |chat: &mut Chat, result| {
+		let request = Request {
+			what:   Pending::Initialize,
+			method: acp::AGENT_METHOD_NAMES.initialize,
+			params: Value::Null,
+		};
+		chat.app.answer(&mut chat.ui, request, result);
+	};
+	let mut chat = Chat::opening();
+	initialize(&mut chat, Err(refusal(-32603, "adapter too old")));
+	assert!(
+		chat
+			.start_error()
+			.is_some_and(|e| e.ends_with("adapter too old"))
+	);
+
+	let mut chat = Chat::opening();
+	initialize(&mut chat, Ok(json!({"protocolVersion": 9})));
+	assert!(chat.start_error().is_some(), "another protocol version");
+
+	let mut chat = Chat::opening();
+	initialize(&mut chat, Ok(json!({"protocolVersion": 1})));
+	assert_eq!(chat.start_error(), None);
+	chat.reply(|p| matches!(p, Pending::New(..)), Err(refusal(-32603, "no such folder")));
+	assert!(
+		chat
+			.start_error()
+			.is_some_and(|e| e.ends_with("no such folder"))
+	);
+	chat.app.new_session();
+	assert_eq!(chat.start_error(), None, "it is asked again");
+	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s1"})));
+	assert_eq!(chat.start_error(), None);
+	// A new one refused leaves the open one in use.
+	chat.app.new_session();
+	chat.reply(|p| matches!(p, Pending::New(..)), Err(refusal(-32603, "not now")));
+	assert_eq!(chat.start_error(), None);
+
+	// Wanting a sign-in is no failure while the sheet asks for it.
+	let mut chat = Chat::opening();
+	initialize(&mut chat, Ok(json!({"protocolVersion": 1})));
+	chat.reply(
+		|p| matches!(p, Pending::New(..)),
+		Err(refusal(RpcError::AUTH_REQUIRED, "sign in first")),
+	);
+	assert!(chat.app.overlays.contains(auth::KEY));
+	assert_eq!(chat.start_error(), None);
+	// The agent gone, whatever it was at.
+	chat
+		.app
+		.event(&mut chat.ui, Event::Closed { status: None, stderr: vec!["boom".into()] });
+	assert!(chat.start_error().is_some_and(|e| e.ends_with("boom")));
+}
+
+#[test]
+fn a_draft_edited_and_sent_before_the_session_opens_goes_once_when_it_does() {
+	let refused = || Err(RpcError::new(-32603, "no such folder"));
+	let text = "ask #codex\n\n[tern orchestration]\nhow to";
+	let mut chat = Chat::opening();
+	// Nothing runs yet, and Tern can already change the draft.
+	let client = chat.app.agent.client.take();
+	chat.app.render(&mut chat.ui);
+	let edit = json!({"ev": "edit", "sf": SURFACE, "id": INPUT_ID, "len": 0, "from": 0, "to": 0,
+		"text": text, "cursor": text.len()});
+	chat
+		.input
+		.send(format!("\x1b_tsp;e;{edit}\x1b\\").into_bytes())
+		.expect("the terminal");
+	let input = chat.ui.tern.next(Some(Duration::ZERO));
+	let input = input.expect("reading the terminal").expect("the edit");
+	chat.app.input(&mut chat.ui, input);
+	assert_eq!(chat.app.draft.composer.text, text);
+	chat
+		.app
+		.input(&mut chat.ui, tern_sdk::Input::Key(tern_sdk::Key::named("enter")));
+	assert_eq!(chat.app.draft.composer.text, "");
+	assert_eq!(texts(&chat.app.prompts.queue), [text]);
+
+	// No session opens: it stays, however often that is tried.
+	chat.app.agent.client = client;
+	for _ in 0..2 {
+		chat.app.new_session();
+		chat.reply(|p| matches!(p, Pending::New(..)), refused());
+		assert!(chat.start_error().is_some());
+		assert_eq!(texts(&chat.app.prompts.queue), [text]);
+	}
+	chat.app.new_session();
+	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s1"})));
+	assert_eq!(chat.prompted(1), [text]);
+	assert!(chat.app.prompts.queue.is_empty());
+	chat.answer(Some(text), Ok(json!({"stopReason": "end_turn"})));
+	assert_eq!(chat.prompted(1), [text], "just once");
+}
+
+#[test]
+fn every_way_to_open_a_session_hands_over_the_same_mcp_servers() {
+	let mut chat = Chat::opening();
+	let server = acp::McpServerStdio::new("tern", "/opt/tern")
+		.args(vec!["agents".into(), "mcp".into()])
+		.env(vec![acp::EnvVariable::new("TERN_PANE", "7")]);
+	chat.app.launch.mcp_servers = vec![acp::McpServer::Stdio(server)];
+	let init = |load: bool| {
+		serde_json::from_value(json!({"protocolVersion": 1, "agentCapabilities": {
+			"loadSession": load, "sessionCapabilities": {"fork": {}, "resume": {}}
+		}}))
+		.expect("an initialize answer")
+	};
+	let mut opened = Vec::new();
+	let mut open = |chat: &mut Chat, act: &dyn Fn(&mut App)| {
+		let before = chat.sent(0).len();
+		act(&mut chat.app);
+		let sent = chat.wire(before + 1).pop().unwrap();
+		assert_eq!(
+			sent["params"]["mcpServers"][0]["env"],
+			// The traffic log keeps no values.
+			json!([{"name": "TERN_PANE", "value": "<redacted>"}]),
+			"{sent}"
+		);
+		opened.push(sent["method"].as_str().unwrap().to_owned());
+	};
+	chat.app.agent.init = Some(init(true));
+	open(&mut chat, &|app| app.new_session());
+	open(&mut chat, &|app| app.reopen(acp::SessionId::new("s2")));
+	open(&mut chat, &|app| app.fork_session(acp::SessionId::new("s2"), None));
+	chat.app.agent.init = Some(init(false));
+	chat.app.session.opening = None;
+	open(&mut chat, &|app| app.reopen(acp::SessionId::new("s3")));
+	assert_eq!(opened, ["session/new", "session/load", "session/fork", "session/resume"]);
 }

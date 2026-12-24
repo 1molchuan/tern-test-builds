@@ -28640,3 +28640,8 @@ ur = "دیگر تھریڈز کے اسپینز بلحاظ اپنا وقت"
 vi = "Span của các luồng khác theo thời gian riêng"
 zh-Hans = "其他线程的跨度（按自身耗时）"
 zh-Hant = "其他執行緒區段（依自身耗時）"
+
+[cli.plugins_ops_settings.delegating_hosts_is_the_users]
+en = "Only the user can change delegating_hosts, in Settings › Hosts."
+zh-Hans = "delegating_hosts 只能由用户在“设置 › 主机”中更改。"
+zh-Hant = "delegating_hosts 只能由使用者在「設定 › 主機」中更改。"

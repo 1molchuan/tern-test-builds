@@ -23,7 +23,8 @@ use crate::settings::Settings;
 /// authority pinned to `old` pinned to `new`, the authority that is
 /// `old`'s endpoint id becoming `new`'s), the direct addresses beside it,
 /// the hosts file, the windows picked on the host and the host shown last,
-/// the quieted and private hosts of the settings, and the cloud machines.
+/// the quieted, private and delegating hosts of the settings, and the cloud
+/// machines.
 /// Each store is replaced atomically and only when it named `old`; one
 /// that cannot be written is logged, and the others still move. Blocks.
 pub fn rekey(old: NodeId, new: NodeId, known_hosts: &Path) {
@@ -54,11 +55,13 @@ pub fn rekey(old: NodeId, new: NodeId, known_hosts: &Path) {
 	}
 }
 
-/// Moves the host of key `old` to `new` in `settings`' quieted and private
-/// hosts (one listed under both stays once); whether either changed.
+/// Moves the host of key `old` to `new` in `settings`' quieted, private and
+/// delegating hosts (one listed under both stays once); whether either changed.
 pub fn rekey_settings(settings: &mut Settings, old: NodeId, new: NodeId) -> bool {
 	let mut moved = false;
-	for list in [&mut settings.quiet_hosts, &mut settings.private_hosts] {
+	for list in
+		[&mut settings.quiet_hosts, &mut settings.private_hosts, &mut settings.delegating_hosts]
+	{
 		let mut changed = false;
 		for address in list.iter_mut() {
 			if let Some(rekeyed) = spec::rekeyed_address(address, old, new) {
@@ -144,6 +147,7 @@ mod tests {
 		let settings = Settings {
 			quiet_hosts: vec![format!("me@{old}"), format!("me@{other}")],
 			private_hosts: vec![format!("me@{old}")],
+			delegating_hosts: vec![format!("me@{old}")],
 			..Settings::default()
 		};
 		settings.save_now().expect("settings");
@@ -186,6 +190,7 @@ mod tests {
 		let settings = Settings::load_from(dir.path());
 		assert_eq!(settings.quiet_hosts, vec![format!("me@{new}"), format!("me@{other}")]);
 		assert_eq!(settings.private_hosts, vec![format!("me@{new}")]);
+		assert_eq!(settings.delegating_hosts, vec![format!("me@{new}")]);
 		let store = Store::load().expect("store");
 		assert_eq!(store.host(&format!("me@{new}")).map(|m| m.sandbox.as_str()), Some("sandbox"));
 	}

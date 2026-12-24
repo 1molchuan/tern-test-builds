@@ -673,6 +673,22 @@ impl Script {
 		self.client.control(line, Some(timeout))
 	}
 
+	/// Asks a window on another machine `op` (`daemon::agents::Operation`
+	/// JSON) for the agent in pane `pane`, with at most `timeout` to answer.
+	///
+	/// # Errors
+	/// When the daemon cannot pass it on, the time runs out, or the
+	/// connection drops.
+	pub(super) fn delegate(&self, pane: u64, op: &str, timeout: Duration) -> io::Result<String> {
+		self.client.delegate(pane, op, timeout)
+	}
+
+	/// Whether the daemon can ask windows on other machines
+	/// ([`Self::delegate`]).
+	pub(super) fn relays_delegates(&self) -> bool {
+		self.client.relays_delegates()
+	}
+
 	/// Has the daemon relay the open `request` (`open::Request` JSON) to a
 	/// window that takes opens, whose plugins' routes see it; its answers
 	/// follow on the returned [`RelayedOpen`](super::client::RelayedOpen).
@@ -1045,6 +1061,7 @@ impl Script {
 			id,
 			cwd: PathBuf::from(cwd),
 			command,
+			thread: None,
 			browser: None,
 			profile: None,
 			private: false,
@@ -1869,6 +1886,7 @@ impl Script {
 				id,
 				cwd,
 				command: None,
+				thread: None,
 				browser: None,
 				profile: None,
 				private: false,
@@ -1977,6 +1995,7 @@ impl Script {
 			id,
 			cwd,
 			command: None,
+			thread: None,
 			browser: None,
 			profile: None,
 			private: false,
@@ -2039,6 +2058,7 @@ impl Script {
 			id,
 			cwd,
 			command: None,
+			thread: None,
 			browser: None,
 			profile: None,
 			private: false,
@@ -2101,6 +2121,7 @@ impl Script {
 			id,
 			cwd,
 			command: None,
+			thread: None,
 			browser: None,
 			profile: None,
 			private: false,
@@ -3387,6 +3408,7 @@ mod tests {
 			id,
 			cwd: PathBuf::from("/tmp"),
 			command: None,
+			thread: None,
 			browser: None,
 			profile: None,
 			private: false,

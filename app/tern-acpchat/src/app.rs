@@ -280,6 +280,11 @@ struct Agent {
 	install:  Option<Receiver<Installing>>,
 	/// The setup card's entry.
 	setup:    Option<usize>,
+	/// Why the chat can take no prompt until its user does something: the
+	/// agent couldn't be installed or started, exited, or opened no session.
+	/// `None` while it is on its way or ready. The composer carries it
+	/// (`startError`), so Tern need not read the card.
+	failure:  Option<String>,
 	/// The traffic and stderr tail of the agent that exited, for `/log`.
 	last_run: Option<LastRun>,
 	/// The running agent's traffic the open log viewer was last fed up to.

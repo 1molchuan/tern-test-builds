@@ -22,7 +22,7 @@ impl Daemon {
 		let mut settings = Settings::load();
 		let error = match patch {
 			None => String::new(),
-			Some(_) if !edits => String::from("Only windows change this machine's settings"),
+			Some(_) if !edits => stencil_i18n::tr!("core.delegate.windows_only").into_owned(),
 			Some(patch) => {
 				let before = (settings.plugins, settings.plugins_disabled.clone());
 				match save(&mut settings, patch) {
@@ -45,7 +45,17 @@ impl Daemon {
 				}
 			},
 		};
-		let settings = Value::Object(side::host_part(&settings)).to_string();
+		let mut data = side::host_part(&settings);
+		data.insert(
+			"delegate_options".into(),
+			serde_json::json!(crate::session::orchestration::defaults::local_options()),
+		);
+		#[cfg(desktop)]
+		data.insert(
+			"available_agents".into(),
+			serde_json::json!(crate::agents::advertised(&settings.agents)),
+		);
+		let settings = Value::Object(data).to_string();
 		self.send(from, &Reply::HostSettings { settings, error });
 	}
 }
@@ -62,6 +72,6 @@ fn save(settings: &mut Settings, patch: &str) -> Result<(), String> {
 	side::apply_host(settings, &patch)?;
 	settings.save_now().map_err(|error| {
 		*settings = Settings::load();
-		format!("Could not save this machine's settings: {error}")
+		stencil_i18n::tr!("core.delegate.save_failed", error = stencil_i18n::Arg::display(&error))
 	})
 }

@@ -71,7 +71,7 @@ impl App {
 			},
 			Pending::Initialize => match serde_json::from_value::<acp::InitializeResponse>(result) {
 				Ok(init) if init.protocol_version != ProtocolVersion::V1 => {
-					self.transcript.error(
+					self.cannot_start(
 						stencil_i18n::tr!(
 							"app_answers.protocol_version",
 							agent = self.name(),
@@ -222,6 +222,11 @@ impl App {
 			Pending::SetConfig { effort } => {
 				if let Ok(r) = serde_json::from_value::<acp::SetSessionConfigOptionResponse>(result) {
 					self.transcript.session.config = r.config_options;
+					crate::delegate_options::update_config(
+						&self.launch.state_dir,
+						&self.launch.agent.id,
+						&self.transcript.session.config,
+					);
 				}
 				if let Some(effort) = effort {
 					self.apply_effort(&effort.0);
@@ -258,7 +263,7 @@ impl App {
 
 	/// An answer that didn't parse.
 	fn malformed(&mut self, method: &str, err: &serde_json::Error) {
-		self.transcript.error(
+		self.unopened(
 			stencil_i18n::tr!(
 				"app_answers.answered_in_a_way_tern_doesn_t_understand",
 				agent = self.name(),
@@ -270,9 +275,25 @@ impl App {
 		);
 	}
 
+	/// What went wrong opening a session: the chat can take no prompt then,
+	/// unless it has one open already.
+	fn unopened(
+		&mut self,
+		title: String,
+		code: Option<String>,
+		message: String,
+		actions: Vec<CardAction>,
+	) {
+		if self.session.id.is_some() {
+			self.transcript.error(title, code, message, actions);
+		} else {
+			self.cannot_start(title, code, message, actions);
+		}
+	}
+
 	/// The agent refused to open a session.
 	fn session_error(&mut self, err: RpcError) {
-		self.transcript.error(
+		self.unopened(
 			stencil_i18n::tr!("app_answers.couldn_t_open_a_session", agent = self.name()),
 			Some(err.code.to_string()),
 			err.message,
@@ -336,7 +357,7 @@ impl App {
 				.feed(picker::SESSIONS, Feed::Failed(err.message)),
 			Pending::Newest => self.new_session(),
 			Pending::Initialize => {
-				self.transcript.error(
+				self.cannot_start(
 					stencil_i18n::tr!("app_answers.didn_t_initialize", agent = self.name()),
 					Some(err.code.to_string()),
 					err.message,
@@ -381,11 +402,10 @@ impl App {
 			Pending::Prompt(_) if !self.prompting() => self.end_turn(ui, End::Interrupted),
 			Pending::Load(id) | Pending::Resume(id) => self.reopen_failed(&id, |_| {}),
 			Pending::New(..) | Pending::Fork if self.session.id.is_none() => {
-				self.transcript.notice(
-					Tone::Info,
-					stencil_i18n::tr!("app_answers.stopped_opening_the_session_new_starts_one")
-						.into_owned(),
-				);
+				let why = stencil_i18n::tr!("app_answers.stopped_opening_the_session_new_starts_one")
+					.into_owned();
+				self.agent.failure = Some(why.clone());
+				self.transcript.notice(Tone::Info, why);
 			},
 			Pending::Newest => self.new_session(),
 			Pending::Sessions => self.overlays.feed(

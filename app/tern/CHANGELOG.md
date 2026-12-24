@@ -13,6 +13,16 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Agents sidebar**: jump to agents and their subtasks on every connected machine, read results, review each approval in full before you answer, send follow-ups or cancel.
+- **Delegate with `#`**: name local or remote agents in a chat and its agent calls them, then is woken when they finish, even after you reopen the window.
+- `tern agents` can start agents, send them follow-ups, answer their approvals, read their replies and cancel their tasks (`tern agents guide`).
+- **MCP tools for delegation**: `tern agents mcp` gives an agent the same commands as MCP tools; add it to the agent's own MCP settings.
+- **Delegate from remote hosts**: agents on a remote host can start others there, and on your other machines once you allow it in Settings › Hosts.
+- **Delegation defaults**: choose the model, permission mode and reasoning effort each agent starts with when another one calls it (Settings › Hosts).
+- Window plugins can launch an agent on a connected host and link it to a parent task with `cx.agents:start`.
+
 ## 1.0.2
 
 ### Breaking Changes

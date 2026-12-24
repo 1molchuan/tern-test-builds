@@ -530,6 +530,9 @@ fn direct() -> [Builtin; 3] {
 					"required": ["prompt"],
 					"properties": {
 						"operation": { "type": "string", "enum": ["start","prompt"], "default": "start" },
+						"host": { "type": "string", "description": "start: connected host name or slot from inspect object=hosts. Defaults to current." },
+						"parent": { "type": "string", "description": "start: existing agent block to count this task under, resolved before switching hosts." },
+						"task": { "type": "string", "description": "start: short task name for the Agents sidebar." },
 						"prompt": { "type": "string", "description": "The task or message." },
 						"cwd": { "type": "string", "description": "start: the directory (default the focused block's; `~` is home)." },
 						"command": { "type": "string", "description": "start: the agent command (default Settings')." },
@@ -681,27 +684,39 @@ fn agents(app: &mut Tern, call: &Call, caller: &Caller) -> Outcome {
 /// `agents operation=start`: `cx.agents:start`'s op.
 fn start_agent(app: &mut Tern, call: &Call, caller: &Caller) -> Result<Value, String> {
 	let args = &call.args;
+	let host = host_arg(app, args)?;
+	let target = host.unwrap_or_else(|| app.session.current_host());
+	let parent = text_arg(args, "parent")
+		.map(|spec| {
+			app.session
+				.resolve(&spec)
+				.filter(|&id| app.session.pane(id).is_some_and(|pane| pane.is_agent()))
+				.ok_or_else(|| app.session.no_block(&spec))
+		})
+		.transpose()?;
+	let task = ops::agents::Task { host, parent, title: text_arg(args, "task") };
 	let placement = text_arg(args, "how")
 		.as_deref()
 		.map(ops::agents::placement)
 		.transpose()?;
 	let cwd = match text_arg(args, "cwd") {
-		Some(cwd) => ops::layout::launch_dir(
-			app.session.current_host(),
-			Some(std::path::Path::new(&cwd)),
+		None if target == app.session.current_host() => app.session.start_dir(),
+		cwd => ops::layout::launch_dir(
+			target,
+			Some(std::path::Path::new(cwd.as_deref().unwrap_or("~"))),
 			std::path::Path::new(""),
 		),
-		None => app.session.start_dir(),
 	};
 	let prompt = text_arg(args, "prompt").unwrap_or_default();
 	ops::layout::begin(app, caller);
-	let id = ops::agents::start(
+	let id = ops::agents::start_task(
 		app,
 		cwd,
 		text_arg(args, "command"),
 		prompt,
 		placement,
 		caller.is_carly(),
+		task,
 	)?;
 	Ok(
 		json!({ "block": id, "state": "starting", "note": "The prompt goes in once the agent is ready." }),

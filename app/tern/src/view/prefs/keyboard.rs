@@ -1266,6 +1266,7 @@ const fn topic(command: Command) -> usize {
 		| Command::ToggleTabOrientation
 		| Command::Tabs(_)
 		| Command::Sidebar
+		| Command::Agents
 		| Command::SwitchHost
 		| Command::AddRemoteHost
 		| Command::ConnectMobile

@@ -189,6 +189,7 @@ impl App {
 	/// Installs the adapter on a thread when it's missing or outdated, else
 	/// spawns the agent.
 	pub(super) fn install_or_spawn(&mut self) {
+		self.agent.failure = None;
 		let agent = &self.launch.agent;
 		let Some(target) = self.install_target() else {
 			return self.spawn();
@@ -211,7 +212,7 @@ impl App {
 			send(&tx, Installing::Done(result));
 		});
 		if let Err(err) = spawned {
-			self.transcript.error(
+			self.cannot_start(
 				stencil_i18n::tr!("app_agent.couldn_t_set_up", agent = self.name()),
 				None,
 				err.to_string(),
@@ -287,7 +288,7 @@ impl App {
 							if self.launch.agent.source == Source::BuiltIn {
 								actions.push(CardAction::Passthrough);
 							}
-							self.transcript.error(
+							self.cannot_start(
 								stencil_i18n::tr!("app_agent.couldn_t_set_up", agent = self.name()),
 								None,
 								err,
@@ -301,8 +302,31 @@ impl App {
 		}
 	}
 
+	/// Shows what keeps the chat from taking prompts, and says so to Tern
+	/// ([`Agent::failure`]) until the user tries again.
+	pub(super) fn cannot_start(
+		&mut self,
+		title: String,
+		code: Option<String>,
+		message: String,
+		actions: Vec<CardAction>,
+	) {
+		let head = code
+			.as_ref()
+			.map_or_else(|| title.clone(), |code| format!("{title} ({code})"));
+		let failure = [head.as_str(), message.trim()]
+			.into_iter()
+			.filter(|part| !part.is_empty())
+			.collect::<Vec<_>>()
+			.join("\n");
+		self.agent.failure = Some(failure);
+		self.transcript.error(title, code, message, actions);
+		self.screen.dirty = true;
+	}
+
 	/// Spawns the agent and sends `initialize`.
 	fn spawn(&mut self) {
+		self.agent.failure = None;
 		let agent = &self.launch.agent;
 		let mut spec = match launch::spec(agent, &self.launch.dirs, &self.launch.path) {
 			Ok(spec) => spec,
@@ -355,13 +379,12 @@ impl App {
 
 	/// The agent couldn't start: an exit card with Restart.
 	fn failed_to_start(&mut self, err: String) {
-		self.transcript.error(
+		self.cannot_start(
 			stencil_i18n::tr!("app_agent.couldn_t_start", agent = self.name()),
 			None,
 			err,
 			vec![CardAction::Restart],
 		);
-		self.screen.dirty = true;
 	}
 
 	/// Sends a request and remembers what it was for.
@@ -374,6 +397,9 @@ impl App {
 		let Some(client) = &self.agent.client else {
 			return;
 		};
+		if request.what.opens() {
+			self.agent.failure = None;
+		}
 		self.requests.issue(client, request);
 	}
 

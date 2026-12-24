@@ -41105,3 +41105,58 @@ ur = "github|actions|ci|workflows|runs|checks|builds|گِٹ ہب|ایکشنز|و
 vi = "github|actions|ci|quy trình|workflow|lần chạy|kiểm tra|build"
 zh-Hans = "工作流|运行|检查|构建|持续集成|github|actions|ci|workflows|runs|checks|builds"
 zh-Hant = "github|actions|ci|workflows|runs|checks|builds|工作流程|執行|檢查|建置"
+
+[core.commands.toggle_agents]
+en = "Show/hide agents"
+zh-Hans = "显示或隐藏智能体侧栏"
+zh-Hant = "顯示或隱藏智慧代理側欄"
+
+[core.palette.show_agents]
+en = "Show agents"
+zh-Hans = "显示智能体侧栏"
+zh-Hant = "顯示智慧代理側欄"
+
+[core.palette.hide_agents]
+en = "Hide agents"
+zh-Hans = "隐藏智能体侧栏"
+zh-Hant = "隱藏智慧代理側欄"
+
+[core.delegate.invalid_agent]
+en = "Invalid delegation agent id"
+zh-Hans = "委派智能体标识无效"
+zh-Hant = "委派智慧代理識別碼無效"
+
+[core.delegate.invalid_value]
+en = "Choose a nonempty value without control characters, up to 4096 bytes."
+zh-Hans = "请选择非空、不含控制字符且不超过 4096 字节的值。"
+zh-Hant = "請選擇非空、不含控制字元且不超過 4096 位元組的值。"
+
+[core.delegate.omp_unsupported]
+en = "omp does not publish ACP delegation choices."
+zh-Hans = "omp 未提供 ACP 委派可选项。"
+zh-Hant = "omp 未提供 ACP 委派可選項。"
+
+[core.delegate.unsupported]
+en = "This machine's Tern version is too old to save delegation defaults."
+zh-Hans = "这台机器的 Tern 版本太旧，无法保存委派默认设置。"
+zh-Hant = "這台機器的 Tern 版本太舊，無法儲存委派預設值。"
+
+[core.delegate.unavailable]
+en = "This machine's settings are unavailable."
+zh-Hans = "暂时无法读取这台机器的设置。"
+zh-Hant = "暫時無法讀取這台機器的設定。"
+
+[core.delegate.unavailable_value]
+en = "{agent} no longer offers the value {value}."
+zh-Hans = "{agent} 已不再提供选项 {value}。"
+zh-Hant = "{agent} 已不再提供選項 {value}。"
+
+[core.delegate.save_failed]
+en = "Could not save this machine's settings. {error}"
+zh-Hans = "无法保存这台机器的设置。{error}"
+zh-Hant = "無法儲存這台機器的設定。{error}"
+
+[core.delegate.windows_only]
+en = "Only windows can change this machine's settings."
+zh-Hans = "只有 Tern 窗口可以修改这台机器的设置。"
+zh-Hant = "只有 Tern 視窗可以修改這台機器的設定。"

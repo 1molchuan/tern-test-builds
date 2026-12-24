@@ -22,6 +22,7 @@
 
 mod args;
 mod fork;
+mod pane;
 mod typed;
 
 use std::{
@@ -52,41 +53,58 @@ use crate::{
 /// What a chat opens with, besides its agent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Chat {
+	/// Reads this target machine's defaults for a delegated launch.
+	delegated: bool,
 	/// Which session.
-	start:    Start,
+	start:     Start,
 	/// A model to select.
-	model:    Option<String>,
+	model:     Option<String>,
 	/// A reasoning effort to select.
-	effort:   Option<String>,
+	effort:    Option<String>,
 	/// A mode to select.
-	mode:     Option<String>,
+	mode:      Option<String>,
 	/// A first prompt to send.
-	prompt:   Option<String>,
+	prompt:    Option<String>,
 	/// Directories the session may reach besides the working directory, as
 	/// given (relative ones against it).
-	add_dirs: Vec<PathBuf>,
+	add_dirs:  Vec<PathBuf>,
 	/// The token of what the fork this chat opens handed over
 	/// (`--handoff`, with `--fork`).
-	handoff:  Option<String>,
+	handoff:   Option<String>,
 	/// The directory the session runs in, as given (relative to the working
 	/// directory): `codex -C DIR`.
-	cwd:      Option<PathBuf>,
+	cwd:       Option<PathBuf>,
 	/// What the agent gets as typed with its CLI, beyond what ACP sets.
-	forward:  Forward,
+	forward:   Forward,
 }
 
 impl Default for Chat {
 	fn default() -> Self {
 		Self {
-			start:    Start::New,
-			model:    None,
-			effort:   None,
-			mode:     None,
-			prompt:   None,
-			add_dirs: Vec::new(),
-			handoff:  None,
-			cwd:      None,
-			forward:  Forward::default(),
+			delegated: false,
+			start:     Start::New,
+			model:     None,
+			effort:    None,
+			mode:      None,
+			prompt:    None,
+			add_dirs:  Vec::new(),
+			handoff:   None,
+			cwd:       None,
+			forward:   Forward::default(),
+		}
+	}
+}
+
+impl Chat {
+	/// Settings are loaded by the target's direct ACP entry point. Explicit
+	/// CLI selections win independently, regardless of argument order.
+	fn apply_delegate_defaults(&mut self, agent: &str, settings: &AgentSettings) {
+		if self.delegated
+			&& let Some(defaults) = settings.delegate_defaults.get(agent)
+		{
+			self.model = self.model.take().or_else(|| defaults.model.clone());
+			self.mode = self.mode.take().or_else(|| defaults.mode.clone());
+			self.effort = self.effort.take().or_else(|| defaults.effort.clone());
 		}
 	}
 }
@@ -195,7 +213,10 @@ fn detect(settings: &Settings, dirs: &Dirs, path: &OsStr) -> Vec<Agent> {
 /// The MCP servers `settings` give agent `id`, `${VAR}`s read from the
 /// process's environment, as ACP sends them.
 fn mcp_servers(settings: &AgentSettings, id: &str) -> Vec<acp::McpServer> {
-	expanded_mcp_servers(settings, id, &|key: &str| std::env::var(key).ok())
+	let var = |key: &str| std::env::var(key).ok();
+	let mut servers = expanded_mcp_servers(settings, id, &var);
+	pane::lend_servers(&mut servers, &pane::vars(&var));
+	servers
 }
 
 /// [`mcp_servers`] with `${VAR}`s read by `var`; one that expansion leaves
@@ -252,11 +273,12 @@ fn to_acp(server: McpServer) -> acp::McpServer {
 fn run_chat(
 	agent: Agent,
 	agents: Vec<Agent>,
-	chat: Chat,
+	mut chat: Chat,
 	dirs: Dirs,
 	path: OsString,
 	settings: &AgentSettings,
 ) -> Exit {
+	chat.apply_delegate_defaults(&agent.id, settings);
 	let cwd = match std::env::current_dir() {
 		Ok(cwd) => cwd,
 		Err(error) => {
@@ -304,6 +326,10 @@ fn run_chat(
 		Box::new(move |request: &ForkRequest<'_>| fork::fork_pane(&cache, request)) as _
 	});
 	let mcp_servers = mcp_servers(settings, &agent.id);
+	// Codex may keep the pane's variables from the commands it runs.
+	if agent.id == "codex" && agent.source == catalog::Source::BuiltIn {
+		pane::lend_codex(&mut chat.forward, &cwd);
+	}
 	let host_tools = host_tools(settings, &agent.id);
 	// The chat creates it when it first writes there.
 	let state_dir =

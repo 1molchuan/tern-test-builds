@@ -689,6 +689,27 @@ message Request {
   // This window runs relayed control lines: only windows that said so get
   // `Reply.ControlCall`s.
   message Controls {}
+  // What the agent in a pane asks about its tasks (level 93), from a CLI
+  // client no window of this machine can answer: relayed to a client on
+  // another machine that shows the pane and said `Delegates`, as
+  // `Reply.DelegateCall`; answered by `Reply.Delegate`.
+  message Delegate {
+    uint64 id = 1;
+    // The pane the command runs in.
+    uint64 pane = 2;
+    // The operation (`daemon::agents::Operation` JSON).
+    string op = 3;
+  }
+  // A window's answer to `Reply.DelegateCall`.
+  message DelegateAnswer {
+    // The daemon's call id.
+    uint64 call = 1;
+    // `{"ok":true,"result":…}` or `{"ok":false,"error":"…"}`.
+    string reply = 2;
+  }
+  // This client on another machine answers `Reply.DelegateCall`s: only
+  // clients that said so get them.
+  message Delegates {}
   // Restart Tern on this machine as it is installed now (from a CLI client,
   // level 39): every local window that said `Relaunches` hears
   // `Reply.Relaunch`, and `Reply.Restart` answers once those windows left
@@ -878,6 +899,13 @@ message Request {
   message Blobs {
     uint64 pane = 1;
     repeated string ids = 2;
+  }
+  // About the tasks agents of this machine's chats gave other agents (level
+  // 92): `request` is `session::orchestration::ledger::Ask` JSON, answered
+  // by a `Reply.Tasks` with `id` (not 0). Windows only.
+  message Tasks {
+    uint64 id = 1;
+    string request = 2;
   }
   // The hosts this machine saved and shares with the devices that connect
   // to it (level 54), answered by `Reply.SharedHosts`. Windows only.
@@ -1112,6 +1140,12 @@ message Request {
     RestartPane restart_pane = 92;
     // Level 85.
     PluginMessage plugin_message = 93;
+    // Level 92.
+    Tasks tasks = 94;
+    // Level 93.
+    Delegate delegate = 95;
+    DelegateAnswer delegate_answer = 96;
+    Delegates delegates = 97;
   }
   // 71: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 23, 29, 71;
@@ -1687,6 +1721,21 @@ message Reply {
     // The reply line (control-protocol JSON).
     string reply = 2;
   }
+  // What the agent in pane `pane` of this daemon asks about its tasks
+  // (level 93), for this window to answer with `Request.DelegateAnswer`
+  // carrying `call`.
+  message DelegateCall {
+    uint64 call = 1;
+    uint64 pane = 2;
+    // The operation (`daemon::agents::Operation` JSON).
+    string op = 3;
+  }
+  // The answer to `Request.Delegate`.
+  message Delegate {
+    uint64 id = 1;
+    // The window's answer, as `Request.DelegateAnswer.reply`.
+    string reply = 2;
+  }
   // Tern restarts (`Request.Restart`): quit and start again as installed,
   // as Restart Tern does.
   message Relaunch {}
@@ -1918,6 +1967,12 @@ message Reply {
     optional string error = 3;
   }
 
+  // The answer to `Request.Tasks` `id`, or with `id` 0 a change any window
+  // made (level 92): `reply` is `session::orchestration::ledger::Told` JSON.
+  message Tasks {
+    uint64 id = 1;
+    string reply = 2;
+  }
   // The answer to `Request.SharedHosts` (level 54): the machine's saved
   // hosts, in its order, but those it keeps to itself (its
   // `private_hosts` setting). No keys or secrets: a device connecting to
@@ -2107,6 +2162,11 @@ message Reply {
     SleepState sleep_state = 74;
     // Level 85.
     PluginAnswer plugin_answer = 75;
+    // Level 92.
+    Tasks tasks = 76;
+    // Level 93.
+    DelegateCall delegate_call = 77;
+    Delegate delegate = 78;
   }
   // 59: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 17, 21, 59;

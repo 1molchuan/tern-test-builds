@@ -618,6 +618,14 @@ impl App {
 			self.move_to(ui, place);
 		}
 		self.session.moving = None;
+		let options = crate::delegate_options::Options::observe(
+			config.as_deref().unwrap_or_default(),
+			modes.as_ref(),
+			self.session.legacy.as_ref(),
+		);
+		if let Err(error) = options.save(&self.launch.state_dir, &self.launch.agent.id) {
+			tracing::warn!(%error, "could not cache agent options");
+		}
 		// ACP asks clients that support config options to ignore the legacy
 		// modes when an agent sends both (pi-acp sends its thinking level as
 		// each), else the dock shows the same setting twice.
@@ -644,6 +652,7 @@ impl App {
 		}
 		self.session.id = Some(id);
 		self.sign_in.signed_out = false;
+		self.agent.failure = None;
 		self.index_session(None);
 		// The agent reads the account's usage through a live session, so it
 		// has a full snapshot only once one exists.
@@ -665,13 +674,19 @@ impl App {
 		if !self.session.started {
 			self.session.started = true;
 			if let Some(model) = self.launch.model.clone() {
-				self.apply_model(&model);
+				if self.valid_launch_selection(&model) {
+					self.apply_model(&model);
+				}
 			}
 			if let Some(effort) = self.launch.effort.clone() {
-				self.apply_effort(&effort);
+				if self.valid_launch_selection(&effort) {
+					self.apply_effort(&effort);
+				}
 			}
 			if let Some(mode) = self.launch.mode.clone() {
-				self.apply_mode(&mode);
+				if self.valid_launch_selection(&mode) {
+					self.apply_mode(&mode);
+				}
 			}
 			if let Some(text) = self.launch.prompt.take() {
 				self.prompts.queue.insert(0, Queued {
@@ -682,6 +697,17 @@ impl App {
 			}
 		}
 		self.drain_queue(ui);
+	}
+
+	fn valid_launch_selection(&mut self, value: &str) -> bool {
+		if !value.trim().is_empty() && value.len() <= 4096 && !value.chars().any(char::is_control) {
+			return true;
+		}
+		tracing::warn!("invalid startup selection ignored");
+		self
+			.transcript
+			.notice(Tone::Warning, stencil_i18n::tr!("app_session.invalid_launch_selection"));
+		false
 	}
 
 	/// `--model`: the model option's value matching `model` by id, else by

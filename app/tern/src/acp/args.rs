@@ -58,6 +58,7 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 				.ok_or_else(|| stencil_i18n::tr!("cli.acp_args.needs_a_value", flag = flag,))
 		};
 		match flag {
+			"--delegated" if inline.is_none() => chat.delegated = true,
 			"--resume" => set_start(&mut chat, Start::Resume(value()?))?,
 			"--fork" => set_start(&mut chat, Start::Fork(value()?))?,
 			"--continue" if inline.is_none() => set_start(&mut chat, Start::Continue)?,
@@ -199,5 +200,80 @@ mod tests {
 			let got = parse(args.iter().map(|&arg| arg.to_owned()).collect());
 			assert_eq!(got.ok(), want, "{args:?}");
 		}
+	}
+	#[test]
+	fn delegated_defaults_are_read_from_current_target_settings_and_cli_wins() {
+		use crate::settings::Settings;
+		let dir = tempfile::tempdir().unwrap();
+		let defaults = serde_json::json!({"agents":{"delegate_defaults":{"codex":{
+			"model":"old", "mode":"old mode", "effort":"old effort"
+		}}}});
+		let path = dir.path().join("settings.json");
+		std::fs::write(&path, defaults.to_string()).unwrap();
+		let old = Settings::load_from(dir.path());
+		for value in ["claude-opus-5-6[1m]", "a b", "a'b", "a\"b", "中文", "--", "$(whoami)"] {
+			let latest = serde_json::json!({"agents":{"delegate_defaults":{"codex":{"model":value,"mode":value,"effort":value}}}});
+			std::fs::write(&path, latest.to_string()).unwrap();
+			let settings = Settings::load_from(dir.path());
+			let Invocation::Direct { mut chat, .. } =
+				parse(vec!["codex".into(), "--delegated".into()]).unwrap()
+			else {
+				panic!("direct invocation")
+			};
+			chat.apply_delegate_defaults("codex", &settings.agents);
+			assert_eq!(chat.model.as_deref(), Some(value));
+			assert_eq!(chat.mode.as_deref(), Some(value));
+			assert_eq!(chat.effort.as_deref(), Some(value));
+			assert_ne!(chat.model, old.agents.delegate_defaults["codex"].model);
+		}
+		let settings = Settings::load_from(dir.path());
+		for args in [
+			vec![
+				"codex",
+				"--delegated",
+				"--model",
+				"manual model",
+				"--mode",
+				"manual mode",
+				"--effort",
+				"manual effort",
+			],
+			vec![
+				"codex",
+				"--model",
+				"manual model",
+				"--mode",
+				"manual mode",
+				"--effort",
+				"manual effort",
+				"--delegated",
+			],
+		] {
+			let Invocation::Direct { mut chat, .. } =
+				parse(args.into_iter().map(str::to_owned).collect()).unwrap()
+			else {
+				panic!("direct invocation")
+			};
+			chat.apply_delegate_defaults("codex", &settings.agents);
+			assert_eq!(
+				(chat.model.as_deref(), chat.mode.as_deref(), chat.effort.as_deref()),
+				(Some("manual model"), Some("manual mode"), Some("manual effort"))
+			);
+		}
+		let Invocation::Direct { mut chat, .. } =
+			parse(vec!["codex".into(), "--delegated".into(), "--mode".into(), "manual".into()])
+				.unwrap()
+		else {
+			panic!("direct invocation")
+		};
+		chat.apply_delegate_defaults("codex", &settings.agents);
+		assert_eq!(chat.mode.as_deref(), Some("manual"));
+		assert_eq!(chat.model, settings.agents.delegate_defaults["codex"].model);
+		let Invocation::Direct { mut chat, .. } = parse(vec!["codex".into()]).unwrap() else {
+			panic!("direct invocation")
+		};
+		chat.apply_delegate_defaults("codex", &settings.agents);
+		assert_eq!((chat.model, chat.mode, chat.effort), (None, None, None));
+		assert!(parse(vec!["codex".into(), "--delegated=true".into()]).is_err());
 	}
 }

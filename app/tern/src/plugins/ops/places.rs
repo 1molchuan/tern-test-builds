@@ -57,6 +57,15 @@ pub fn host_info(app: &Tern, host: &Host) -> Value {
 		"current": host.id == app.session.current_host() })
 }
 
+/// Refuse to open a new program on a machine until it is ready.
+pub(crate) fn connected(app: &Tern, id: hosts::HostId) -> Result<(), String> {
+	match app.session.host(id).map(|h| &h.link.state) {
+		Some(HostState::Connected) => Ok(()),
+		Some(state) => Err(state.describe()),
+		None => Err(stencil_i18n::tr!("cli.plugins_cx_places.host_disconnected").into_owned()),
+	}
+}
+
 /// Hosts as the direct inspection tool has always returned them.
 pub fn host_list(app: &Tern, caps: &Caps) -> Value {
 	page(app.session.hosts().iter().map(|host| host_info(app, host)), caps)

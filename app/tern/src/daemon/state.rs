@@ -1590,6 +1590,13 @@ impl Store {
 		Some(self.path.as_ref()?.with_added_extension("push"))
 	}
 
+	/// Where the daemon keeps the tasks agents gave each other
+	/// (`server::tasks`): `<state file>.tasks`, a file of its own because
+	/// each step of a task is saved before the next is taken.
+	pub(super) fn tasks(&self) -> Option<PathBuf> {
+		Some(self.path.as_ref()?.with_added_extension("tasks"))
+	}
+
 	/// The state a daemon before this one left: `Ok(Some(state))` when read,
 	/// `Ok(None)` when absent, and `Err(error)` when unreadable or corrupt.
 	pub(super) fn load(&self) -> io::Result<Option<State>> {

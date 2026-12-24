@@ -629,6 +629,11 @@
 //! line, as it does at once for `quit`: a pane never ends the window it runs
 //! in.
 //!
+//! A window on another machine runs no such line. The one thing agents may
+//! ask it is about their tasks ([`Request::Delegate`](wire::Request::Delegate),
+//! level 93): `tern agents` asks so when no local window shows its pane, and
+//! the window decides on what it read (`session::orchestration::api`).
+//!
 //! # Forks
 //!
 //! omp's `/fork` in a pane, and an ACP chat's (`tern acp`), ask over the
@@ -764,6 +769,8 @@ pub mod sqlite;
 mod state;
 #[cfg(desktop)]
 pub(crate) use state::{session_file, typed_resume};
+#[cfg(native)]
+mod stdin;
 pub mod sync;
 #[cfg(native)]
 mod tmux;

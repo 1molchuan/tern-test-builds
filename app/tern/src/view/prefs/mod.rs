@@ -68,6 +68,7 @@ pub mod disasm;
 mod files;
 pub(super) mod git;
 pub(crate) mod host;
+mod host_delegate;
 mod hosts;
 mod keyboard;
 mod keywords;
@@ -356,18 +357,20 @@ impl kit::Page for Page {
 /// and whether it offers Live Activity.
 #[derive(PartialEq)]
 pub struct Shape {
-	hosts:     Rc<[HostSnapshot]>,
-	attached:  bool,
-	dark_slot: bool,
-	widgets:   bool,
-	git:       Option<git::Key>,
-	plugins:   (u64, u64),
-	tasks:     u64,
-	agents:    u64,
-	remote:    Option<remote::RowsKey>,
-	host:      Option<crate::session::hosts::HostId>,
-	push:      (Option<String>, bool),
-	samples:   Option<(u32, prompt::Look)>,
+	hosts:          Rc<[HostSnapshot]>,
+	attached:       bool,
+	dark_slot:      bool,
+	widgets:        bool,
+	git:            Option<git::Key>,
+	plugins:        (u64, u64),
+	tasks:          u64,
+	agents:         u64,
+	remote:         Option<remote::RowsKey>,
+	host:           Option<crate::session::hosts::HostId>,
+	expanded_agent: Option<(crate::session::hosts::HostId, String)>,
+	delegate_err:   Option<(crate::session::hosts::HostId, String, String)>,
+	push:           (Option<String>, bool),
+	samples:        Option<(u32, prompt::Look)>,
 }
 
 /// Snapshot of a host entry stored in [`TernPrefsModel`].
@@ -386,6 +389,7 @@ pub(super) struct HostSnapshot {
 	pub(super) can_move_up:    bool,
 	pub(super) can_move_down:  bool,
 	pub(super) attached_here:  Vec<(String, String, String)>,
+	delegate:                  host_delegate::HostDelegateSnapshot,
 	#[cfg(desktop)]
 	pub(super) service:        Option<crate::daemon::remote::Service>,
 	#[cfg(desktop)]
@@ -425,8 +429,17 @@ pub struct TernPrefsModel {
 	pub(super) host_prefs: Option<(u64, Option<Settings>)>,
 	/// Whether remote host settings have already been requested.
 	pub(super) host_prefs_asked: bool,
-	/// Host whose subpage shows over Hosts on the phone.
+	/// Host whose subpage shows over Hosts (desktop and phone).
 	pub(super) host: Option<crate::session::hosts::HostId>,
+	/// Currently expanded agent row in a host's delegation defaults (at most
+	/// one at a time).
+	pub(super) expanded_agent: Option<(crate::session::hosts::HostId, String)>,
+	/// Synchronous validation/local save error for an agent's delegation
+	/// defaults.
+	pub(super) delegate_save_error: Option<(crate::session::hosts::HostId, String, String)>,
+	/// Pending remote save `(host, agent, rev_ticket)` to correlate with
+	/// `HostPrefs.error`.
+	pub(super) delegate_save_ticket: Option<(crate::session::hosts::HostId, String, u64)>,
 	/// Snapshotted session hosts.
 	pub(super) hosts: Rc<[HostSnapshot]>,
 	/// Host alias suggestions from `~/.ssh/config`.
@@ -589,6 +602,23 @@ impl TernPrefsModel {
 			}
 		} else {
 			self.settings.private_hosts.retain(|p| p != addr);
+		}
+	}
+
+	/// Whether agents on remote host `addr` may start agents on other machines.
+	pub(super) fn host_delegates(&self, addr: &str) -> bool {
+		self.settings.delegating_hosts.iter().any(|d| d == addr)
+	}
+
+	/// Allows or disallows agents on remote host `addr` to start agents on
+	/// other machines in the local settings copy.
+	pub(super) fn set_host_delegates(&mut self, addr: &str, on: bool) {
+		if on {
+			if !addr.is_empty() && !self.settings.delegating_hosts.iter().any(|d| d == addr) {
+				self.settings.delegating_hosts.push(addr.to_owned());
+			}
+		} else {
+			self.settings.delegating_hosts.retain(|d| d != addr);
 		}
 	}
 
@@ -913,6 +943,8 @@ impl PrefsModel for TernPrefsModel {
 		let remote = remote::key(self);
 		let push = (self.push_line.clone(), self.push_live_offered);
 		let host = self.host;
+		let expanded_agent = self.expanded_agent.clone();
+		let delegate_err = self.delegate_save_error.clone();
 		Shape {
 			hosts: Rc::clone(&self.hosts),
 			attached: self.attached,
@@ -924,6 +956,8 @@ impl PrefsModel for TernPrefsModel {
 			agents,
 			remote,
 			host,
+			expanded_agent,
+			delegate_err,
 			push,
 			samples: (page == Some(Page::Terminal) || search)
 				.then_some((self.zoom.to_bits(), self.prompt_look)),
@@ -974,6 +1008,9 @@ impl PrefsModel for TernPrefsModel {
 
 	fn showing(&mut self, doc: &mut Document, page: Page) {
 		self.host = None;
+		self.expanded_agent = None;
+		self.delegate_save_error = None;
+		self.delegate_save_ticket = None;
 		if page == Page::Appearance {
 			// Each visit starts on the wanted appearance's looks.
 			self.theme_slot = None;
@@ -1000,6 +1037,9 @@ impl PrefsModel for TernPrefsModel {
 
 	fn leave_subpage(&mut self, _doc: &mut Document) {
 		self.host = None;
+		self.expanded_agent = None;
+		self.delegate_save_error = None;
+		self.delegate_save_ticket = None;
 	}
 
 	fn nav_row(&mut self, doc: &mut Document, page: Page, row: NodeId) {
@@ -1022,6 +1062,9 @@ impl PrefsModel for TernPrefsModel {
 		self.peek = Peek::default();
 		sync_look_values(doc, self.prefs(), self.phone, false, false);
 		self.host = None;
+		self.expanded_agent = None;
+		self.delegate_save_error = None;
+		self.delegate_save_ticket = None;
 		let was_preview = self.preview.take().is_some();
 		defer(doc, move |app| {
 			prompt::end_preview(app);
@@ -1065,6 +1108,7 @@ fn sync_from_app(app: &mut Tern, force_git: bool) {
 			can_move_up: app.session.can_move_host(h.id, true),
 			can_move_down: app.session.can_move_host(h.id, false),
 			attached_here: crate::view::hosts::attached_here(app, h.id),
+			delegate: host_delegate::snapshot_for(&app.session, h),
 			#[cfg(desktop)]
 			service: h.service(),
 			#[cfg(desktop)]
@@ -1329,21 +1373,58 @@ pub fn open(app: &mut Tern, page: Option<Page>) {
 /// banner's Details opens it.
 pub fn open_host(app: &mut Tern, id: crate::session::hosts::HostId) {
 	open(app, Some(Page::Hosts));
-	if super::phone::on(app) && app.session.host(id).is_some() {
-		app.prefs.model.borrow_mut().host = Some(id);
+	if app.session.host(id).is_some() {
+		let mut m = app.prefs.model.borrow_mut();
+		m.host = Some(id);
+		m.expanded_agent = None;
+		m.delegate_save_error = None;
+		m.delegate_save_ticket = None;
+		drop(m);
+		app.session.refresh_remote_agents(id);
 		app.render();
 	}
 }
 
-/// Shows host `id`'s page over Hosts (the phone's host rows push it).
+/// Shows host `id`'s page over Hosts (desktop and phone host rows push it).
+/// When invoked from a Settings search result, clears the search and switches
+/// to `Page::Hosts` on that host (reusing [`open_host`]).
 pub(super) fn push_host(doc: &mut Document, prefs: kit::Prefs, id: crate::session::hosts::HostId) {
-	with_model(doc, prefs, |m| m.host = Some(id));
-	defer(doc, |app| app.render());
+	if !prefs.query(doc).is_empty() {
+		defer(doc, move |app| open_host(app, id));
+		return;
+	}
+	with_model(doc, prefs, |m| {
+		m.host = Some(id);
+		m.expanded_agent = None;
+		m.delegate_save_error = None;
+		m.delegate_save_ticket = None;
+	});
+	kit::refresh(doc, prefs);
+	defer(doc, move |app| {
+		app.session.refresh_remote_agents(id);
+		app.render();
+	});
 }
 
-/// Clears the phone host subpage selection.
+/// Returns from a host subpage back to the Hosts list.
+pub(super) fn leave_host(doc: &mut Document, prefs: kit::Prefs) {
+	with_model(doc, prefs, |m| {
+		m.host = None;
+		m.expanded_agent = None;
+		m.delegate_save_error = None;
+		m.delegate_save_ticket = None;
+	});
+	kit::refresh(doc, prefs);
+	defer(doc, Tern::render);
+}
+
+/// Clears the host subpage selection.
 pub(super) fn clear_host(app: &mut Tern) {
-	app.prefs.model.borrow_mut().host = None;
+	let mut m = app.prefs.model.borrow_mut();
+	m.host = None;
+	m.expanded_agent = None;
+	m.delegate_save_error = None;
+	m.delegate_save_ticket = None;
 }
 
 /// Settings' shortcut (⌘, / Ctrl+,): open with focus, it closes the sheet;
@@ -1397,8 +1478,20 @@ pub const fn root(app: &Tern) -> NodeId {
 	app.prefs.kit.root()
 }
 
-/// Esc: clears the search, else closes the page; `false` while closed.
+/// Esc: clears the search, steps back from a host subpage, else closes the
+/// page; `false` while closed.
 pub fn escape(app: &mut Tern) -> bool {
+	if is_open(app)
+		&& !super::phone::on(app)
+		&& app.prefs.kit.query(&app.ui).is_empty()
+		&& app.prefs.kit.page::<Page>(&app.ui) == Some(Page::Hosts)
+		&& app.prefs.model.borrow().host.is_some()
+	{
+		clear_host(app);
+		kit::refresh(&mut app.ui, app.prefs.kit);
+		app.render();
+		return true;
+	}
 	let handled = kit::escape(&mut app.ui, app.prefs.kit);
 	app.drain_deferred();
 	handled

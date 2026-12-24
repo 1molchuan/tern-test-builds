@@ -133,6 +133,7 @@ impl Daemon {
 		let cwd = source.dir().to_path_buf();
 		let fork = SavedPane {
 			id: pane,
+			thread: None,
 			cwd: cwd.clone(),
 			// A login shell the fork is typed into runs no agent command.
 			command: if typed.is_none() {

@@ -19,7 +19,7 @@
 //! in front.
 
 mod card;
-mod discover;
+use crate::session::orchestration::discover;
 mod draw;
 
 use serde_json::{Value, json};

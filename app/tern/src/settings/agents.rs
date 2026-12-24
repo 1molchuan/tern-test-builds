@@ -22,6 +22,10 @@ const BUILT_IN: &[&str] = &["claude", "codex", "copilot", "agy", "vibe"];
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentSettings {
+	/// Overrides for delegated chats, keyed by agent on this machine.
+	#[side(host)]
+	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
+	pub delegate_defaults: BTreeMap<String, DelegateDefaults>,
 	/// Typing an agent CLI (`claude`, `codex`, …) in a Tern shell opens it
 	/// as an ACP chat in Tern instead of the agent's own interface. `None`
 	/// until the user answers: the first agent CLI typed in a pane asks once
@@ -72,6 +76,46 @@ pub struct AgentSettings {
 	/// with Allow and Deny when one asks for approval. It rides on the
 	/// notifications above: with both off, no computer reaches the phone.
 	pub live_activity:          bool = true,
+}
+
+/// The agent chooses any value left unset.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DelegateDefaults {
+	/// Model id.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub model:  Option<String>,
+	/// Permission mode id.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub mode:   Option<String>,
+	/// Reasoning effort id.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub effort: Option<String>,
+}
+
+/// A stored ACP selection. Values travel through ACP, never through a shell.
+pub(crate) fn delegate_id(id: &str) -> bool {
+	!id.trim().is_empty() && id.len() <= 4096 && !id.chars().any(char::is_control)
+}
+
+impl DelegateDefaults {
+	/// Checks stored selections independently of shell syntax.
+	pub(crate) fn validate(&self, agent: &str) -> Result<(), String> {
+		if !valid_id(agent) {
+			return Err(stencil_i18n::tr!("core.delegate.invalid_agent").into_owned());
+		}
+		for value in [&self.model, &self.mode, &self.effort]
+			.into_iter()
+			.flatten()
+		{
+			if !delegate_id(value) {
+				return Err(stencil_i18n::tr!("core.delegate.invalid_value").into_owned());
+			}
+			if agent == "omp" {
+				return Err(stencil_i18n::tr!("core.delegate.omp_unsupported").into_owned());
+			}
+		}
+		Ok(())
+	}
 }
 
 /// An ACP agent the user adds.
@@ -411,7 +455,7 @@ impl From<&CustomAgent> for stencil_acp::catalog::Custom {
 }
 
 /// Whether `id` matches `^[a-z0-9][a-z0-9._-]{0,63}$`.
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
 	let bytes = id.as_bytes();
 	matches!(bytes.first(), Some(b'a'..=b'z' | b'0'..=b'9'))
 		&& bytes.len() <= 64

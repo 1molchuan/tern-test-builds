@@ -239,6 +239,7 @@ const fn played(reply: &Reply) -> bool {
 			| Reply::Quit
 			| Reply::Relaunch
 			| Reply::ControlCall { .. }
+			| Reply::DelegateCall { .. }
 	)
 }
 

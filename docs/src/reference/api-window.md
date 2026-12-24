@@ -2124,10 +2124,16 @@ resolve specs such as `"@focused"` and an agent title. From a shell, `tern
 agents --json` prints the same rows, `tern agents transcript AGENT` an agent's
 messages, and `tern agents wait AGENT` waits until it is idle.
 
-- `start({prompt, cwd, command?, how?}) -> pane`: opens like New agent block;
-  omitted command and placement use settings. `how` is `"split"`, `"tab"` or
+- `start({prompt, cwd, command?, how?, host?, parent?, task?}) -> pane` opens like New agent block.
+  Omitted command and placement use settings. `how` is `"split"`, `"tab"` or
   `"replace_if_alone"`. The window submits the prompt once input is ready, even
   after the launching VM resets.
+  Set `host` to a connected machine's slot, name or address to open there.
+  Set `parent` to an agent on any connected machine and `task` to a short
+  title to show the delegation under that agent in the Agents sidebar.
+  Tern resolves the parent before switching hosts. The rows in `list()`
+  include `host`, `session` and, for linked or named tasks, `thread`.
+  Match `thread.parent` to the parent's `thread.id` across reconnects.
 - `ask(agent, text)`: pastes one prompt and presses Enter; requires ready input.
 - Desktop `wait(agent, {timeout?}) -> Awaitable<string?>`: waits until idle, returning
   the last assistant text. Timeout is milliseconds (default 30000). Gone/exited

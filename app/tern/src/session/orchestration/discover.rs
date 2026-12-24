@@ -15,7 +15,7 @@ const EVENTS: usize = 3;
 
 /// A subagent the document shows.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Found {
+pub(crate) struct Found {
 	/// Its id.
 	pub id:         String,
 	/// The name it shows under (its row's `name`, else its id).
@@ -52,17 +52,17 @@ impl Found {
 /// What tells whether a surface's subagents may have changed: the surface
 /// and the revisions of its `main` and `dock` subtrees (a document read anew
 /// at the same sequence is another revision).
-pub(super) type Stamp = (SurfaceId, Option<EpochId>, Option<EpochId>);
+pub(crate) type Stamp = (SurfaceId, Option<EpochId>, Option<EpochId>);
 
 /// The stamp of the document of surface `key`.
-pub(super) fn stamp(key: SurfaceId, doc: &Document) -> Stamp {
+pub(crate) fn stamp(key: SurfaceId, doc: &Document) -> Stamp {
 	let of = |region: &str| doc.get(region).map(|n| doc.subtree_epoch(n));
 	(key, of("main"), of("dock"))
 }
 
 /// The subagents `doc` shows, in order of first mention: each row's latest
 /// state, then the tray's agents no row names.
-pub(super) fn discover(doc: &Document) -> Vec<Found> {
+pub(crate) fn discover(doc: &Document) -> Vec<Found> {
 	let mut out: Vec<Found> = Vec::new();
 	if let Some(main) = doc.get("main") {
 		let mut stack = vec![main];

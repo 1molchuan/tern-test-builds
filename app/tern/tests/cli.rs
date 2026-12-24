@@ -924,13 +924,23 @@ fn tern_answered(
 	socket: &Path,
 	windows: &[&Client],
 	args: &[&str],
-	mut answer: impl FnMut(usize, &str) -> Option<Value>,
+	answer: impl FnMut(usize, &str) -> Option<Value>,
 ) -> (Output, Vec<String>) {
-	let mut child = command(socket, args)
+	let child = command(socket, args)
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped())
 		.spawn()
 		.expect("tern starts");
+	child_answered(child, windows, args, answer)
+}
+
+/// [`tern_answered`] for `child`, started with `args`.
+fn child_answered(
+	mut child: Child,
+	windows: &[&Client],
+	args: &[&str],
+	mut answer: impl FnMut(usize, &str) -> Option<Value>,
+) -> (Output, Vec<String>) {
 	let deadline = Instant::now() + Duration::from_secs(5);
 	let mut asked = Vec::new();
 	while child.try_wait().expect("tern's status").is_none() {
@@ -1090,6 +1100,76 @@ fn agents_asks_the_windows_for_their_agents_and_waits_until_one_is_idle() {
 	assert_eq!(output.status.code(), Some(1));
 	let stderr = String::from_utf8_lossy(&output.stderr);
 	assert!(stderr.contains("no agent is named nobody"), "{stderr}");
+}
+
+#[test]
+fn agents_mcp_serves_the_operations_over_stdio_and_ends_with_its_input() {
+	let d = daemon("agents-mcp");
+	let (window, _) = connect(&d.socket);
+	window.take_controls();
+	window.inspect().expect("the daemon answers");
+	let call = |id: u8, name: &str, arguments: Value| {
+		json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+			"params": {"name": name, "arguments": arguments}})
+	};
+	let input = [
+		json!({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+			"params": {"protocolVersion": "2025-06-18", "capabilities": {}}})
+		.to_string(),
+		json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
+		"{oops".into(),
+		call(1, "hosts", json!({})).to_string(),
+		call(2, "cancel", json!({"ref": "t"})).to_string(),
+	]
+	.join("\n");
+	let serve = |socket: &Path, windows: &[&Client]| {
+		let args = ["agents", "mcp"];
+		let mut child = command(socket, &args)
+			.env("TERN_PANE", "7")
+			.env("TERN_PANE_SOCKET", socket)
+			.stdin(Stdio::piped())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped())
+			.spawn()
+			.expect("tern starts");
+		// Dropped once written: its input ends.
+		std::io::Write::write_all(&mut child.stdin.take().unwrap(), input.as_bytes()).unwrap();
+		let (output, asked) = child_answered(child, windows, &args, |_, line| {
+			Some(if line.contains("hosts") {
+				json!({"ok": true, "result": []})
+			} else {
+				json!({"ok": false, "error": "not yours"})
+			})
+		});
+		let replies: Vec<Value> = printed(&output)
+			.lines()
+			.map(|line| serde_json::from_str(line).expect("only messages on stdout"))
+			.collect();
+		(replies, asked)
+	};
+	let (replies, asked) = serve(&d.socket, &[&window]);
+	assert_eq!(replies.len(), 4, "{replies:?}");
+	assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
+	assert_eq!(replies[1]["error"]["code"], -32700);
+	let text = |reply: &Value| reply["result"]["content"][0]["text"].clone();
+	assert_eq!((text(&replies[2]), &replies[2]["result"]["isError"]), (json!("[]"), &json!(false)));
+	assert_eq!(
+		(text(&replies[3]), &replies[3]["result"]["isError"]),
+		(json!("not yours"), &json!(true))
+	);
+	// Asked for the pane it runs in, as the commands are.
+	assert_eq!(asked, [
+		r#"agents operate "[7,\"hosts\"]""#,
+		r#"agents operate "[7,{\"cancel\":\"t\"}]""#
+	]);
+
+	// With no window to ask, each call says so and the server goes on.
+	let alone = daemon("agents-mcp-alone");
+	// It listens, and this window takes no controls.
+	let _deaf = connect(&alone.socket);
+	let (replies, _) = serve(&alone.socket, &[]);
+	assert_eq!(replies.len(), 4, "{replies:?}");
+	assert_eq!(replies[2]["result"]["isError"], true);
 }
 
 #[test]

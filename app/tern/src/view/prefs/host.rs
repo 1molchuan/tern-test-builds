@@ -44,23 +44,25 @@ use crate::{
 #[derive(PartialEq)]
 struct Item {
 	/// Its slot.
-	id:       HostId,
+	id:             HostId,
 	/// Its name.
-	name:     String,
+	name:           String,
 	/// `user@host:port`, empty for this machine.
-	address:  String,
+	address:        String,
 	/// Its connection.
-	state:    HostState,
+	state:          HostState,
 	/// When its reconnecting link tries next.
-	retry_at: Option<Instant>,
+	retry_at:       Option<Instant>,
 	/// Who acts there (the identity chain), once connected.
-	identity: Option<String>,
+	identity:       Option<String>,
 	/// This machine.
-	local:    bool,
+	local:          bool,
 	/// The hosts its machine shares, as its daemon said them.
-	shared:   Vec<crate::daemon::wire::SharedHost>,
+	shared:         Vec<crate::daemon::wire::SharedHost>,
 	/// The new key it presented when refused for a changed key, if so.
-	changed:  Option<String>,
+	changed:        Option<String>,
+	/// Number of agents with customized delegation defaults on this host.
+	delegate_count: usize,
 }
 
 impl Item {
@@ -77,21 +79,23 @@ impl Item {
 			local: h.is_local(),
 			shared: h.shared().to_vec(),
 			changed: h.changed_key.clone(),
+			delegate_count: app.session.delegate_count(id),
 		})
 	}
 
 	/// From a cached host snapshot.
 	fn from_snapshot(h: &HostSnapshot) -> Self {
 		Self {
-			id:       h.id,
-			name:     h.name.clone(),
-			address:  h.address.clone(),
-			state:    h.state.clone(),
-			retry_at: h.retry_at,
-			identity: h.identity.clone(),
-			local:    h.local,
-			shared:   h.shared.clone(),
-			changed:  h.changed.clone(),
+			id:             h.id,
+			name:           h.name.clone(),
+			address:        h.address.clone(),
+			state:          h.state.clone(),
+			retry_at:       h.retry_at,
+			identity:       h.identity.clone(),
+			local:          h.local,
+			shared:         h.shared.clone(),
+			changed:        h.changed.clone(),
+			delegate_count: h.delegate.count,
 		}
 	}
 
@@ -125,15 +129,18 @@ fn sentence(text: &str) -> String {
 		.map_or_default(|c| c.to_uppercase().chain(chars).collect())
 }
 
-/// Builds the page: the list, or the host `model.host` names.
-pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
+/// Builds the page: the list (always while searching), or the host
+/// `model.host` names.
+pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	stop_countdown(doc, prefs.root());
-	match model
-		.host
-		.and_then(|id| model.hosts.iter().find(|h| h.id == id))
+	if prefs.query(doc).is_empty()
+		&& let Some(id) = model.host
+		&& let Some(pos) = model.hosts.iter().position(|h| h.id == id)
 	{
-		Some(h) => page(doc, prefs, model, h),
-		None => list(doc, prefs, model),
+		let hosts = Rc::clone(&model.hosts);
+		page(doc, prefs, model, &hosts[pos]);
+	} else {
+		list(doc, prefs, model);
 	}
 }
 
@@ -215,6 +222,7 @@ fn list(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
 fn host_row(doc: &mut Document, prefs: kit::Prefs, rows: NodeId, item: &Item) {
 	let id = item.id;
 	let line = item.line();
+	let summary = super::host_delegate::host_summary(item.delegate_count);
 	let verify = matches!(item.state, HostState::Verify(_));
 	let label = format!("{}, {}", item.name, item.state.describe());
 	let mut dot = NodeId::default();
@@ -223,6 +231,7 @@ fn host_row(doc: &mut Document, prefs: kit::Prefs, rows: NodeId, item: &Item) {
 	doc.append(rows, hr);
 	ui!(patch doc, hr =>
 		<div class="pf-row tn-hr" role="button" tabindex="0" aria-label={label}
+			data-host-id={id.to_string()}
 			on:click={move |doc: &mut Document, _| super::push_host(doc, prefs, id)}>
 			<span ref={&mut dot} aria-hidden="true"/>
 			<div class="tn-hr-who">
@@ -231,6 +240,9 @@ fn host_row(doc: &mut Document, prefs: kit::Prefs, rows: NodeId, item: &Item) {
 				</div>
 				<div class="tn-hr-s">{line}</div>
 			</div>
+			if let Some(summary) = summary {
+				<span class="tn-hr-sum">{summary}</span>
+			}
 		</div>
 	);
 	if item.local {
@@ -486,10 +498,11 @@ fn scan(app: &mut Tern) {
 // page
 
 /// Host `snap`'s page.
-fn page(doc: &mut Document, prefs: kit::Prefs, _model: &TernPrefsModel, snap: &HostSnapshot) {
+fn page(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, snap: &HostSnapshot) {
 	let id = snap.id;
 	let item = Item::from_snapshot(snap);
 	let card = status(doc, prefs, &item);
+	super::host_delegate::build_phone_sections(doc, prefs, model, snap);
 	if let Some(identity) = &item.identity {
 		let rows = section(doc, prefs, &stencil_i18n::tr!("prefs.host.signed_in_as"));
 		let who = doc.create(Tag::Div);

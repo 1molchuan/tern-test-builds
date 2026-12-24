@@ -487,6 +487,9 @@ pub fn mount(app: &mut Tern) {
 				on:click={|doc, _| crate::view::defer(doc, toggle)}>
 				<span id="tn-ph-dk" class="ph-dk"/><i:align-left/>
 			</button>
+			<button id="tn-ph-agents" class="icon-btn tp-press tp-btn" aria-pressed="false"
+				aria-label={tr!("core.palette_group.agents")} title={tr!("core.palette_group.agents")}
+				on:click={|doc, _| super::defer(doc, super::agent_panel::toggle)}><i:users/></button>
 			<button id="tn-ph-back" class="ph-back" hidden
 				on:click={|doc, _| {
 					crate::view::defer(doc, |app| {
@@ -1776,6 +1779,10 @@ pub fn back(app: &mut Tern) -> bool {
 		super::phone_hosts::close(app);
 		return true;
 	}
+	if app.agent_panel.open {
+		super::agent_panel::toggle(app);
+		return true;
+	}
 	if !app.phone_ui.bar.open && super::phone_nav::back(app) {
 		return true;
 	}
@@ -1789,6 +1796,7 @@ pub fn open(app: &mut Tern) {
 	if !app.phone_ui.bar.on || app.phone_ui.bar.open {
 		return;
 	}
+	super::agent_panel::close(app);
 	menus::close(app);
 	palette::close(app);
 	if inbox::is_open(app) {

@@ -104,8 +104,9 @@ pub struct Dock<'a> {
 	pub placeholder: ui::Text,
 	/// Whether Tern may submit through the composer.
 	pub sendable:    bool,
-	/// Whether the composer is read-only (no session, signed out, exited).
-	pub readonly:    bool,
+	/// Why it can take none until the user does something
+	/// (`startError` on the editor).
+	pub failure:     Option<&'a str>,
 	/// The working row, while a turn runs.
 	pub busy:        Option<Busy<'a>>,
 	/// Prompts waiting for the turn to end.
@@ -480,13 +481,15 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 		.cursor(cx.composer.cursor)
 		.placeholder(cx.placeholder.clone())
 		.sendable(cx.sendable)
-		.readonly(cx.readonly)
 		.prop("maxLines", 18)
 		.on_edit(|e| msg(Action::Edit(e.clone())))
 		.on_undo(msg(Action::Undo))
 		.on_send(|text| msg(Action::Send(text.to_owned())));
 	if !cx.ghost.is_empty() {
 		editor = editor.ghost(cx.ghost);
+	}
+	if let Some(failure) = cx.failure {
+		editor = editor.prop("startError", failure);
 	}
 	col = col.child(
 		ui::row()
@@ -829,7 +832,7 @@ mod tests {
 			composer,
 			placeholder: "".into(),
 			sendable: true,
-			readonly: false,
+			failure: None,
 			busy: None,
 			queued: &[],
 			steering: None,

@@ -2040,6 +2040,10 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 					stencil_i18n::tr!("core.palette.show_sidebar")
 				},
 				Command::Sidebar => stencil_i18n::tr!("core.palette.hide_sidebar"),
+				Command::Agents if app.agent_panel.open => {
+					stencil_i18n::tr!("core.palette.hide_agents")
+				},
+				Command::Agents => stencil_i18n::tr!("core.palette.show_agents"),
 				Command::WidgetBar if super::widgets::hidden(app) == Some(true) => {
 					stencil_i18n::tr!("core.palette.show_widget_bar")
 				},

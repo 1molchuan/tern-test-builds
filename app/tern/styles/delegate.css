@@ -1,0 +1,80 @@
+/* A single glass completion menu. Typing stays in the chat's own editor. */
+@scope (#tn-delegate) {
+	:scope {
+		position: fixed;
+		display: flex;
+		flex-direction: column;
+		max-width: calc(100vw - 16px);
+		max-height: min(362px, 52vh);
+		border-radius: 16px;
+		padding: 6px;
+		background: var(--pop-fill);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
+		color: var(--t1);
+		font: 14px var(--sans);
+		overflow: clip;
+	}
+	.dg-title,
+	.dg-none {
+		padding: 8px 10px;
+		font: 500 12px var(--sans);
+		color: var(--t3);
+	}
+	.dg-title {
+		flex: none;
+	}
+	.dg-options {
+		flex: 0 1 auto;
+		min-height: 0;
+		overflow-y: auto;
+		scrollbar-width: thin;
+	}
+	.dg-row {
+		display: flex;
+		width: 100%;
+		height: 38px;
+		align-items: center;
+		border-radius: 9px;
+		gap: 10px;
+		padding: 0 10px;
+		color: var(--t1);
+		text-align: left;
+		&.cursor {
+			background: var(--row-cur);
+		}
+		.ico {
+			width: 18px;
+			height: 18px;
+			flex: none;
+		}
+		.dg-name + .ico {
+			width: 14px;
+			height: 14px;
+			color: var(--t3);
+		}
+	}
+	.dg-name,
+	.dg-hint {
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		text-box: trim-both cap alphabetic;
+	}
+	.dg-name {
+		flex: 1;
+		font: 500 14px var(--sans);
+	}
+	.dg-hint {
+		max-width: 40%;
+		color: var(--t2);
+		font: 12px var(--sans);
+	}
+	@media (max-width: 600px) {
+		.dg-row {
+			height: 44px;
+			gap: 8px;
+		}
+	}
+}

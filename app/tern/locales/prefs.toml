@@ -60184,3 +60184,103 @@ ur = "پل ریکوئسٹس، اشوز اور Actions رنز GitHub بلاک م�
 vi = "Pull request, issue và lượt chạy Actions mở trong một khối GitHub. Nhấp chuột cùng với {modifier} sẽ mở trang web."
 zh-Hans = "拉取请求、议题和 Actions 运行会在 GitHub 块中打开。点击时按住 {modifier} 则打开网页。"
 zh-Hant = "合併請求、議題和 Actions 執行會在 GitHub 區塊中開啟。點選時按住 {modifier} 則會開啟網頁。"
+
+[prefs.hosts.delegate_host_summary]
+en = "{count, plural, one {# agent customized} other {# agents customized}}"
+zh-Hans = "{count, plural, other {# 个智能体改过默认值}}"
+zh-Hant = "{count, plural, other {# 個智慧代理改過預設值}}"
+
+[prefs.hosts.delegate_section]
+en = "Agent delegation"
+zh-Hans = "智能体委派"
+zh-Hant = "智慧代理委派"
+
+[prefs.hosts.delegate_allow_title]
+en = "Can start agents on other machines"
+zh-Hans = "可以调用其他机器上的智能体"
+zh-Hant = "可以呼叫其他機器上的智慧代理"
+
+[prefs.hosts.delegate_allow_help]
+en = "Trusts {name} to start agents on your other connected machines. Hosts kept private stay off-limits."
+zh-Hans = "打开后即信任 {name}，{name} 上的智能体能在你的其他机器上启动智能体（不共享给其他设备的机器除外）。"
+zh-Hant = "開啟後即信任 {name}，{name} 上的智慧代理能在你的其他機器上啟動智慧代理（不共享給其他裝置的機器除外）。"
+
+[prefs.hosts.delegate_defaults_section]
+en = "Delegation defaults"
+zh-Hans = "委派默认设置"
+zh-Hant = "委派預設設定"
+
+[prefs.hosts.delegate_default]
+en = "Default"
+zh-Hans = "默认"
+zh-Hant = "預設"
+
+[prefs.hosts.delegate_model]
+en = "Model"
+zh-Hans = "模型"
+zh-Hant = "模型"
+
+[prefs.hosts.delegate_mode]
+en = "Permission mode"
+zh-Hans = "权限模式"
+zh-Hant = "權限模式"
+
+[prefs.hosts.delegate_effort]
+en = "Reasoning effort"
+zh-Hans = "推理强度"
+zh-Hant = "推理強度"
+
+[prefs.hosts.delegate_reset]
+en = "Reset to default"
+zh-Hans = "恢复默认"
+zh-Hant = "恢復預設"
+
+[prefs.hosts.delegate_loading]
+en = "Loading agent settings…"
+zh-Hans = "正在读取…"
+zh-Hant = "正在讀取…"
+
+[prefs.hosts.delegate_offline]
+en = "Offline — connect to view or edit."
+zh-Hans = "已离线，连接后可查看或修改。"
+zh-Hant = "已離線，連線後可檢視或修改。"
+
+[prefs.hosts.delegate_too_old]
+en = "Update Tern on {name} to configure defaults."
+zh-Hans = "{name} 上的 Tern 版本太旧，更新后可配置。"
+zh-Hant = "{name} 上的 Tern 版本過舊，更新後可設定。"
+
+[prefs.hosts.delegate_no_agents]
+en = "No agents found on {name}."
+zh-Hans = "{name} 上没有可用智能体。"
+zh-Hant = "{name} 上沒有可用智慧代理。"
+
+[prefs.hosts.delegate_not_started]
+en = "Start {agent} once on {host} to load options."
+zh-Hans = "还没用过，先在 {host} 上启动一次 {agent} 再配置。"
+zh-Hant = "尚未使用過，請先在 {host} 上啟動一次 {agent} 再設定。"
+
+[prefs.hosts.delegate_omp_note]
+en = "omp does not offer these options."
+zh-Hans = "omp 不提供这些选项。"
+zh-Hant = "omp 不提供這些選項。"
+
+[prefs.hosts.delegate_omp_short]
+en = "Not configurable"
+zh-Hans = "不可配置"
+zh-Hant = "不可設定"
+
+[prefs.hosts.delegate_unavailable_value]
+en = "{value} (unavailable)"
+zh-Hans = "{value}（已失效）"
+zh-Hant = "{value}（已失效）"
+
+[prefs.hosts.delegate_unavailable_note]
+en = "Saved value is no longer available; the agent will use its default."
+zh-Hans = "已设置的值已失效，启动时将使用默认值。"
+zh-Hant = "已設定的值已失效，啟動時將使用預設值。"
+
+[prefs.hosts.delegate_back]
+en = "Hosts"
+zh-Hans = "主机"
+zh-Hant = "主機"

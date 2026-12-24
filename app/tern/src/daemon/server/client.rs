@@ -131,6 +131,9 @@ pub(super) struct Offers {
 	/// A local window that runs relayed control lines
 	/// ([`Request::Controls`]).
 	pub(super) controls:   bool,
+	/// A client on another machine that answers this machine's agents about
+	/// their tasks ([`Request::Delegates`]).
+	pub(super) delegates:  bool,
 	/// A local window that starts Tern again when a restart asks
 	/// ([`Request::Relaunches`]).
 	pub(super) relaunches: bool,

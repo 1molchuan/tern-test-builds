@@ -177,9 +177,32 @@ pub(super) fn control_window(
 	pick_window(clients, focused, |c| c.takes_controls() && c.key.window == window)
 }
 
+/// The window that answers the agent in pane `pane` of window key `window`
+/// about its tasks: a client on another machine ([`ClientKind::Remote`])
+/// that said it does ([`Request::Delegates`]) and sees that key, one showing
+/// the pane first. No local window is ever asked so: those run the pane's
+/// control lines ([`control_window`]).
+pub(super) fn delegate_window(
+	clients: &HashMap<u64, Client>,
+	window: &str,
+	pane: u64,
+	focused: Option<u64>,
+) -> Option<u64> {
+	let answers = |c: &Client| {
+		c.conn.ready
+			&& c.conn.kind == ClientKind::Remote
+			&& c.offers.delegates
+			&& !c.key.closed
+			&& c.key.sees(window)
+	};
+	pick_window(clients, focused, |c| answers(c) && c.view.shown.contains(&pane))
+		.or_else(|| pick_window(clients, focused, answers))
+}
+
 /// The relay target among `clients` for which `qualifies`: `focused` when
 /// it does, else the qualifying one that said hello last. Shared by
-/// [`open_window`], [`control_window`] and [`browser_window`].
+/// [`open_window`], [`control_window`], [`delegate_window`] and
+/// [`browser_window`].
 pub(super) fn pick_window(
 	clients: &HashMap<u64, Client>,
 	focused: Option<u64>,

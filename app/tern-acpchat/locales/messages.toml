@@ -17886,3 +17886,8 @@ ur = "کسی پرامپٹ پر واپس جائیں"
 vi = "Quay lại một lời nhắc"
 zh-Hans = "回退到某条提示"
 zh-Hant = "倒回到某個提示"
+
+[app_session.invalid_launch_selection]
+en = "A startup selection was ignored because it is empty, contains control characters, or exceeds 4096 bytes. Using the agent's default."
+zh-Hans = "启动选项因空值、包含控制字符或超过 4096 字节而被忽略，将使用 Agent 自己的默认值。"
+zh-Hant = "啟動選項因空值、包含控制字元或超過 4096 位元組而被忽略，將使用 Agent 自己的預設值。"

@@ -156,6 +156,8 @@ pub struct Session {
 	pub nav:               Nav,
 	/// Every pane of every tab.
 	pub panes:             Vec<Pane>,
+	/// The tasks agents gave each other, as their machines keep them.
+	tasks:                 orchestration::tasks::Tasks,
 	/// Last measured tab area in logical pixels, for automatic placement;
 	/// square until the view first lays out.
 	pub(crate) stage_size: stencil_math::Size,
@@ -241,6 +243,9 @@ pub struct Session {
 	/// Origin of the surface clock; `None` (ephemeral sessions) keeps it
 	/// at 0 so headless runs stay deterministic.
 	clock_origin:          Option<Instant>,
+	/// A test clock that advances the surface clock on demand.
+	#[cfg(test)]
+	test_clock_ms:         Option<u64>,
 	/// The branch and changes of the visible panes' directories
 	/// ([`crate::gitinfo`]).
 	pub git:               crate::gitinfo::GitInfo,
@@ -692,6 +697,7 @@ impl Session {
 				choosing:     None,
 			},
 			panes: Vec::new(),
+			tasks: orchestration::tasks::Tasks::default(),
 			stage_size: stencil_math::Size::new(1.0, 1.0),
 			settings,
 			themes,
@@ -786,6 +792,8 @@ impl Session {
 			summoned: Vec::new(),
 			power_off: false,
 			clock_origin: (!ephemeral).then(Instant::now),
+			#[cfg(test)]
+			test_clock_ms: None,
 			git: crate::gitinfo::GitInfo::default(),
 			#[cfg(native)]
 			gitwatch: crate::gitwatch::Watches::default(),
@@ -4013,9 +4021,19 @@ impl Session {
 	/// since the window started with its measurement instant, fixed at 0
 	/// in ephemeral sessions.
 	pub fn surface_clock(&self) -> SurfaceClock {
+		#[cfg(test)]
+		if let Some(ms) = self.test_clock_ms {
+			return SurfaceClock::Fixed(ms);
+		}
 		self
 			.clock_origin
 			.map_or(SurfaceClock::Fixed(0), SurfaceClock::realtime_since)
+	}
+
+	/// Moves the surface clock for tests that advance deadlines.
+	#[cfg(test)]
+	pub(crate) const fn set_test_clock_ms(&mut self, ms: u64) {
+		self.test_clock_ms = Some(ms);
 	}
 
 	/// Turns native program surfaces on or off and saves it; off, programs
@@ -4517,6 +4535,7 @@ mod bundled;
 #[cfg(desktop)]
 mod fastforward;
 mod looks;
+pub(crate) mod orchestration;
 mod outbox;
 mod pane;
 mod poll;

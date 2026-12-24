@@ -548,6 +548,20 @@ pub enum Update {
 		/// The connection it came over ([`Client::conn_id`]).
 		conn: u64,
 	},
+	/// What the agent in pane `pane` of the daemon asks about its tasks
+	/// ([`wire::Reply::DelegateCall`]): answer it with
+	/// [`Client::answer_delegate`] under `call` while [`Client::conn_id`] is
+	/// still `conn`.
+	DelegateCall {
+		/// The daemon's call id.
+		call: u64,
+		/// The pane, by the daemon's id.
+		pane: u64,
+		/// The operation (JSON), as the daemon passed it on.
+		op:   String,
+		/// The connection it came over ([`Client::conn_id`]).
+		conn: u64,
+	},
 	/// A CLI's control line for this window ([`wire::Reply::ControlCall`]):
 	/// answer it with [`Client::answer_control`] under `call` while
 	/// [`Client::conn_id`] is still `conn`.
@@ -598,6 +612,14 @@ pub enum Update {
 	/// The hosts the daemon's machine saved and shares, after a
 	/// [`Client::shared_hosts`].
 	SharedHosts(Vec<wire::SharedHost>),
+	/// The answer to a [`Client::tasks`], or (`id` 0) a change any window
+	/// made: `session::orchestration::ledger::Told` JSON.
+	Tasks {
+		/// The request answered.
+		id:   u64,
+		/// The answer.
+		json: String,
+	},
 	/// The daemon's plugin catalog (JSON) after a reload of `plugin` (empty:
 	/// all of them).
 	Plugins {
@@ -2347,6 +2369,41 @@ impl Client {
 		self.shared.offer(Offer::Controls);
 	}
 
+	/// Asks `op` (`daemon::agents::Operation` JSON) for the agent in pane
+	/// `pane` of a window on another machine, waiting at most `timeout`; its
+	/// answer.
+	///
+	/// # Errors
+	/// When the daemon is too old to pass it on, does not answer in time, or
+	/// the connection drops.
+	#[cfg(native)]
+	pub(super) fn delegate(&self, pane: u64, op: &str, timeout: Duration) -> io::Result<String> {
+		self.require_control_level(wire::DELEGATE_LEVEL)?;
+		match self.ask(|id| Request::Delegate { id, pane, op: op.to_owned() }, Some(timeout))? {
+			Reply::Delegate { reply, .. } => Ok(reply),
+			_ => Err(unexpected()),
+		}
+	}
+
+	/// Answers what an agent asked as call `call`
+	/// ([`Update::DelegateCall`]).
+	pub fn answer_delegate(&self, call: u64, reply: String) {
+		self.shared.send(&Request::DelegateAnswer { call, reply });
+	}
+
+	/// Tells the daemon, another machine's, that this window answers its
+	/// agents about their tasks ([`Request::Delegates`]): only then does it
+	/// get [`Update::DelegateCall`]s.
+	pub fn take_delegates(&self) {
+		self.shared.offer(Offer::Delegates);
+	}
+
+	/// Whether the daemon passes on what its agents ask about their tasks
+	/// ([`wire::DELEGATE_LEVEL`]).
+	pub fn relays_delegates(&self) -> bool {
+		self.level() >= wire::DELEGATE_LEVEL
+	}
+
 	/// Tells the daemon this window starts Tern again when a restart asks
 	/// ([`Request::Relaunches`]): only then does it get
 	/// [`Update::Relaunch`].
@@ -2954,6 +3011,20 @@ impl Client {
 			self.shared.send(&Request::SharedHosts);
 		}
 		runs
+	}
+
+	/// Whether the daemon keeps the tasks agents give each other
+	/// ([`wire::TASKS_LEVEL`]).
+	pub fn keeps_tasks(&self) -> bool {
+		self.shared.transport.answers() && self.shared.level() >= wire::TASKS_LEVEL
+	}
+
+	/// Asks about them with `json` (`session::orchestration::ledger::Ask`);
+	/// the answer arrives as [`Update::Tasks`] with the id returned.
+	pub fn tasks(&self, json: String) -> u64 {
+		let id = self.shared.subsystems().answers.next_id();
+		self.shared.send(&Request::Tasks { id, json });
+		id
 	}
 
 	/// Has every pane of the daemon keep at most `lines` lines of

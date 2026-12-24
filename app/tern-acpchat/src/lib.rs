@@ -8,6 +8,7 @@ mod agy;
 mod app;
 mod composer;
 mod config;
+pub mod delegate_options;
 mod files;
 mod history;
 mod i18n;

@@ -1255,6 +1255,226 @@
 	.tn-ph-acts .icon-btn[aria-pressed='true'] {
 		opacity: 1;
 	}
+	.tn-ph-nav {
+		cursor: default;
+		&:focus-visible {
+			outline: none;
+			background: var(--fill-2);
+			box-shadow: inset 0 0 0 1px var(--l3);
+		}
+	}
+	.tn-ph-sum {
+		flex: none;
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+		color: var(--t3);
+		white-space: nowrap;
+	}
+	.tn-ph-chev {
+		flex: none;
+		display: flex;
+		align-items: center;
+		padding-right: 4px;
+		color: var(--t4);
+		.ico {
+			width: 13px;
+			height: 13px;
+		}
+	}
+	.tn-ph-nav:hover .tn-ph-chev {
+		color: var(--t2);
+	}
+
+	/* ---------- host subpage (Settings › Hosts › Machine): quiet back header
+	   and expandable per-agent delegation defaults on existing .pf-rows cards */
+	.pf-doc:has(> .tn-phd-head) > .pf-head {
+		display: none;
+	}
+	.tn-phd-head {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 6px;
+		margin-bottom: 4px;
+	}
+	.tn-phd-back {
+		margin-left: -8px;
+		gap: 4px;
+		color: var(--t2);
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+		> span {
+			text-box: trim-both cap alphabetic;
+		}
+	}
+	.tn-phd-id {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-width: 0;
+		max-width: 100%;
+	}
+	.tn-phd-name {
+		min-width: 0;
+		font-size: 22px;
+		line-height: 1.2;
+		font-weight: 600;
+		letter-spacing: -0.02em;
+		color: var(--t1);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	/* an endpoint id is 66 digits long: it gives way to the name */
+	.tn-phd-addr {
+		flex: 0 9999 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 13px;
+		color: var(--t3);
+	}
+	.tn-phd-sub {
+		font-size: 12px;
+		color: var(--t3);
+		user-select: text;
+	}
+	.tn-hdg-note {
+		font-size: 13px;
+		color: var(--t3);
+	}
+	.tn-hdg-item {
+		display: flex;
+		flex-direction: column;
+	}
+	.tn-hdg-head {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		width: 100%;
+		min-height: 40px;
+		padding: 8px 16px;
+		border-radius: 0;
+		text-align: left;
+		transition: background-color 0.15s var(--ease);
+		&:hover {
+			background: var(--fill-1);
+			transition: none;
+		}
+		&:focus-visible {
+			outline: none;
+			background: var(--fill-2);
+			box-shadow: inset 0 0 0 1px var(--l3);
+		}
+	}
+	.tn-hdg-nm {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 13px;
+		font-weight: 500;
+		color: var(--t1);
+		text-box: trim-both cap alphabetic;
+	}
+	.tn-hdg-sum {
+		flex: none;
+		max-width: 55%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+		color: var(--t3);
+		text-box: trim-both cap alphabetic;
+		&.custom {
+			color: var(--t2);
+		}
+		&.stale {
+			color: var(--warn-ink);
+		}
+	}
+	.tn-hdg-chev {
+		flex: none;
+		display: flex;
+		align-items: center;
+		color: var(--t4);
+		.ico {
+			width: 13px;
+			height: 13px;
+		}
+	}
+	/* the card doesn't clip: its end rows round their own plates */
+	.pf-rows > .tn-hdg-item:first-child > .tn-hdg-head {
+		border-top-left-radius: 12px;
+		border-top-right-radius: 12px;
+	}
+	.pf-rows > .tn-hdg-item:last-child:not(.open) > .tn-hdg-head {
+		border-bottom-left-radius: 12px;
+		border-bottom-right-radius: 12px;
+	}
+	.tn-hdg-head:hover .tn-hdg-chev,
+	.tn-hdg-item.open .tn-hdg-chev {
+		color: var(--t2);
+	}
+	.tn-hdg-body {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding: 4px 16px 14px;
+	}
+	.tn-hdg-field {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		min-height: 30px;
+	}
+	.tn-hdg-flbl {
+		font-size: 13px;
+		color: var(--t2);
+		text-box: trim-both cap alphabetic;
+	}
+	.tn-hdg-pick {
+		max-width: 260px;
+		.v {
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		&.stale {
+			color: var(--warn-ink);
+		}
+		&[disabled] {
+			opacity: 0.5;
+			pointer-events: none;
+		}
+	}
+	.tn-hdg-msg {
+		font-size: 12px;
+		line-height: 1.45;
+		color: var(--t3);
+	}
+	.tn-hdg-warn {
+		font-size: 12px;
+		line-height: 1.45;
+		color: var(--warn-ink);
+	}
+	.tn-hdg-err {
+		font-size: 12px;
+		line-height: 1.45;
+		color: var(--bad-ink);
+		user-select: text;
+	}
+	.tn-hdg-foot {
+		display: flex;
+		justify-content: flex-end;
+		padding-top: 2px;
+	}
 
 	/* ---------- pinned host keys */
 	.tn-pk {

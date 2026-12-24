@@ -901,6 +901,11 @@ pub fn mount(app: &mut Tern) {
 	let bar = ui!(retain ui, body =>
 		<nav id="tabbar" aria-label={stencil_i18n::tr!("core.tabbar.tabs")}>
 			<div ref={&mut inner} class="tb-in" retain="fragment">
+				<button id="tn-agents-toggle" class="icon-btn" aria-pressed="false"
+					aria-label={stencil_i18n::tr!("core.palette_group.agents")}
+					on:click={|doc, _| super::defer(doc, super::agent_panel::toggle)}>
+					<i:users/><span id="ap-caption" class="ap-label"/>
+				</button>
 				<div class="tb-lead"/>
 				<div ref={&mut tabs} class="tb-tabs"/>
 				<button ref={&mut add} class="icon-btn tb-row tb-add" title={Command::NewTab.title()} aria-label={stencil_i18n::tr!("core.tabbar.new_tab")}
@@ -1041,9 +1046,9 @@ pub fn escape_chrome(app: &mut Tern) -> bool {
 	on_chrome
 }
 
-/// The window chrome controls: the tab bar, widget bar, tab column, the pane
-/// headers and the window controls.
-const CHROME: &str = "#tabbar,#widgetbar,#sidebar,.tn-head,.csd-ctl";
+/// The window chrome controls: the tab bar, widget bar, tab column, agent
+/// sidebar, pane headers and the window controls.
+const CHROME: &str = "#tabbar,#widgetbar,#sidebar,#tn-agents,.tn-head,.csd-ctl";
 
 /// Whether the keyboard moved focus to a shown window chrome control
 /// (Focus tab list, Tab): a press focuses one without `:focus-visible`.
@@ -1193,6 +1198,25 @@ fn active_root(app: &Tern) -> Option<NodeId> {
 	buttons(app).find_map(|(_, root)| app.ui.has_class(root, "on").then_some(root))
 }
 
+/// A long tab can fit in the strip but not between its two edge fades.
+/// In that case nearest alignment to the padded area may clip one end.
+/// Keep the whole tab in view before measuring the selection glide.
+fn reveal_tab(app: &mut Tern, root: NodeId) {
+	let host = app.tabbar.tabs;
+	let ui = &mut app.ui;
+	ui.scroll_into_view(root, stencil_ui::ScrollBlock::Nearest);
+	let width = ui.client_size(host).w;
+	let tab = ui.box_size(root).w;
+	if tab <= width {
+		let left = ui.offset_in(root, host).x;
+		let at = ui.node(host).scroll;
+		let x = at.x.clamp(left - (width - tab), left);
+		if x != at.x {
+			ui.set_scroll(host, x, at.y);
+		}
+	}
+}
+
 /// Marks the strip's edges that tabs hide past after layout or scrolling.
 ///
 /// `.more-start` while the strip is scrolled past tabs, `.more-end` while
@@ -1205,8 +1229,7 @@ pub fn follow(app: &mut Tern) {
 		None => false,
 	};
 	if reveal && let Some(root) = active_root(app) {
-		app.ui
-			.scroll_into_view(root, stencil_ui::ScrollBlock::Nearest);
+		reveal_tab(app, root);
 	}
 	let host = app.tabbar.tabs;
 	let at = app.ui.node(host).scroll;
@@ -1287,8 +1310,7 @@ fn update_tabs(
 		// The fill rides in a view laid over what the strip shows ([`view`]):
 		// scrolled to the tab after that (by [`follow`]), the strip would
 		// leave the view behind, cutting the fill off where it showed before.
-		app.ui
-			.scroll_into_view(to_root, stencil_ui::ScrollBlock::Nearest);
+		reveal_tab(app, to_root);
 		let zoom = strip_zoom(app);
 		let to = Spot { tab: row.id, rect: place(app, to_root, zoom), color: row.color };
 		if to.rect.w > 0.0 && to.rect.h > 0.0 {
@@ -1553,8 +1575,7 @@ fn animate_tabs(
 	// Reveal lays out the new strip. Snapshot the destination before any
 	// animations dirty it again; never flush between individual buttons.
 	let zoom = if let Some(root) = to_root {
-		app.ui
-			.scroll_into_view(root, stencil_ui::ScrollBlock::Nearest);
+		reveal_tab(app, root);
 		strip_zoom(app)
 	} else {
 		app.ui.zoom_of(host)

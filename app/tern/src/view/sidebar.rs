@@ -335,7 +335,7 @@ fn grip_dblclick(app: &mut Tern) {
 /// Whether the column auto-hides: vertical tabs with
 /// [`Settings::tabs_autohide`](crate::settings::Settings) on.
 fn autohide(app: &Tern) -> bool {
-	vtabs::vertical(app) && app.session.settings.tabs_autohide
+	vtabs::vertical(app) && app.session.settings.tabs_autohide && !app.agent_panel.open
 }
 
 /// Whether the column is hidden ([`toggle`]); `None` without one (tabs
@@ -353,6 +353,9 @@ pub fn toggle(app: &mut Tern) {
 	let Some(hidden) = hidden(app) else {
 		return;
 	};
+	if !hidden && app.agent_panel.open {
+		super::agent_panel::close(app);
+	}
 	app.session.settings.tabs_autohide = !hidden;
 	app.session.save_settings();
 	if !hidden && focus_in(app) {
@@ -443,11 +446,11 @@ pub fn sync(app: &mut Tern) {
 
 fn visibility(app: &mut Tern, side: NodeId) {
 	let menu = hidden(app);
-	let auto = menu == Some(true);
+	let auto = autohide(app);
 	let html = app.ui.root();
 	// The column cuts through native pages for the full slide, in either
 	// direction. Only the visible part of its transparent head cuts through.
-	app.ui.memo::<Sidebar, _>(side, menu, |doc, side| {
+	app.ui.memo::<Sidebar, _>(side, (menu, auto), |doc, side| {
 		doc.toggle_class(html, "tabs-auto", auto);
 		doc.set_native_hole(side, auto);
 		super::defer(doc, |app| app.bar.set_bar(super::window::menu_bar(app)));
@@ -756,5 +759,21 @@ mod tests {
 		app.ui.update(900.0);
 		app.drain_deferred();
 		assert_eq!(app.session.settings.tabs_width, Some(356));
+	}
+
+	#[test]
+	fn toggling_sidebar_off_closes_open_agent_panel() {
+		let mut app = app(Layout::Studio, TabOrientation::Vertical);
+		super::super::agent_panel::toggle(&mut app);
+		app.ui.update(200.0);
+		assert!(app.agent_panel.open);
+		assert!(app.ui.has_class(app.ui.root(), "tn-agents-open"));
+
+		toggle(&mut app);
+		app.ui.update(300.0);
+		assert!(!app.agent_panel.open, "hiding the sidebar closes the agents panel");
+		assert!(!app.ui.has_class(app.ui.root(), "tn-agents-open"));
+		assert!(app.session.settings.tabs_autohide);
+		assert!(app.ui.has_class(app.ui.root(), "tabs-auto"));
 	}
 }

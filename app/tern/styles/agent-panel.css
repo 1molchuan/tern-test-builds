@@ -1,0 +1,1116 @@
+/* The navigator shares the vertical tabs' footprint, and keeps the
+   horizontal tab strip available while switching workspaces. */
+@scope (html) {
+	#tn-agents {
+		display: none;
+	}
+	#tabbar #tn-agents-toggle {
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		justify-content: center;
+		flex: none;
+		width: 28px;
+		height: 28px;
+		.ap-label {
+			display: none;
+		}
+	}
+	html.tabs-h:is(.lay-tiles, .lay-studio, .lay-rail) #tabbar #tn-agents-toggle {
+		width: auto;
+		gap: 6px;
+		padding: 0 8px;
+		font: 500 13px var(--sans);
+		.ap-label {
+			display: block;
+			text-box: trim-both cap alphabetic;
+		}
+	}
+	@media (max-width: 799px) {
+		html.tabs-h:is(.lay-tiles, .lay-studio, .lay-rail) #tabbar #tn-agents-toggle {
+			width: 28px;
+			padding: 0;
+			.ap-label {
+				display: none;
+			}
+		}
+	}
+	html.tn-phone #tn-ph-agents {
+		flex: none;
+		width: 44px;
+		height: 44px;
+		border-radius: var(--ctl-r-touch);
+		color: var(--t2);
+		.ico {
+			width: 19px;
+			height: 19px;
+		}
+		&:active {
+			background: var(--fill-2);
+		}
+	}
+	#tabbar #tn-agents-toggle[aria-pressed="true"],
+	#tn-ph-agents[aria-pressed="true"] {
+		background: var(--fill-3);
+		color: var(--t1);
+	}
+	html.tn-agents-open {
+		--ap-width: min(310px, 42vw);
+		/* Sharing the window's vibrancy with the tab strip keeps the
+		   opacity chosen in Appearance. Painting --bg-2 here doubles it. */
+		#tn-agents {
+			position: fixed;
+			display: flex;
+			flex-direction: column;
+			z-index: 26;
+			zoom: var(--tn-zoom, 1);
+			top: calc(var(--tn-bar, 44px) / var(--tn-zoom, 1));
+			bottom: 0;
+			left: 0;
+			width: var(--ap-width);
+			padding: 6px 10px 10px;
+			color: var(--t2);
+			font: 13px var(--sans);
+			background: transparent;
+			--ap-hit: 22px;
+		}
+		&.tabs-v {
+			--ap-width: var(--vt-w);
+			#sidebar > :not(.tn-vt-grip) {
+				display: none;
+			}
+			#tn-agents {
+				width: calc(var(--vt-w) - 6px);
+			}
+			&:is(.lay-rail, .lay-float) #tn-agents {
+				top: calc(var(--tn-rail-top) / var(--tn-zoom, 1) + 36px);
+			}
+		}
+		&.tabs-h:not(.tn-phone) {
+			&:not(.lay-studio) #panel {
+				left: calc(var(--ap-width) * var(--tn-zoom, 1));
+			}
+			/* Studio's titlebar and sidebar share the full-window panel. */
+			&.lay-studio .tn-stage {
+				left: calc(var(--ap-width) * var(--tn-zoom, 1));
+			}
+			&.lay-studio.dense-islands .tn-stage {
+				left: calc(var(--ap-width) * var(--tn-zoom, 1) - var(--tn-card-in));
+			}
+			#widgetbar {
+				left: var(--ap-width);
+			}
+			&.lay-rail {
+				#tn-agents {
+					left: var(--rail-w);
+					top: 0;
+				}
+				#panel {
+					left: calc((var(--rail-w) + var(--ap-width)) * var(--tn-zoom, 1));
+				}
+				#widgetbar {
+					left: calc(var(--rail-w) + var(--ap-width));
+				}
+			}
+		}
+		&.lay-dock #tn-agents {
+			bottom: calc(var(--tn-dock) / var(--tn-zoom, 1) + 4px);
+		}
+		/* The phone drawer floats over the transcript. A single frosted
+		   layer keeps the moving terminal out of the text and hit areas. */
+		&.tn-phone #tn-agents {
+			top: calc(var(--ph-top, 52px) + 6px);
+			bottom: max(8px, var(--tn-home-clear));
+			left: 8px;
+			right: 8px;
+			width: auto;
+			z-index: 36;
+			zoom: 1;
+			border-radius: 20px;
+			padding: 12px 10px;
+			background: var(--pop-fill);
+			backdrop-filter: glass(frosted, var(--glass-tint));
+			box-shadow: var(--pop-shadow);
+			--ap-hit: 44px;
+			--t1: var(--glass-t1);
+			--t2: var(--glass-t2);
+			--t3: var(--glass-t3);
+			--l1: var(--glass-l1);
+			font-size: 15px;
+			.ap-tool,
+			.ap-line > button,
+			.ap-child,
+			.ap-done-fold,
+			.ap-section .icon-btn {
+				height: 44px;
+			}
+			.ap-section .icon-btn {
+				width: 44px;
+			}
+			.ap-search .fld.search {
+				height: 40px;
+				border-radius: 12px;
+			}
+			.ap-meta,
+			.ap-section {
+				font-size: 13px;
+			}
+			.ap-child,
+			.ap-host {
+				font-size: 14px;
+			}
+			/* Touch rows stack title + concise status and use the 44pt trailing ⋯ button
+			   instead of desktop hover icon bars. */
+			.ap-subline {
+				min-height: 48px;
+				border-radius: 9px;
+			}
+			.ap-subline > .ap-child {
+				height: auto;
+				min-height: 48px;
+				padding: 6px 4px 6px 14px;
+				&.nested {
+					padding-left: 28px;
+				}
+			}
+			.ap-subline .ap-sub-text {
+				flex-direction: column;
+				align-items: stretch;
+				justify-content: center;
+				gap: 4px;
+				&.has-host > .ap-name {
+					flex: none;
+				}
+			}
+			.ap-subline .ap-name {
+				flex: none;
+				width: 100%;
+			}
+			.ap-subline .ap-sub-tail {
+				display: flex;
+				align-items: center;
+				gap: 6px;
+				min-width: 0;
+				width: 100%;
+			}
+			.ap-subline .ap-sub-host {
+				flex: 0 1 auto;
+				min-width: 0;
+				font-size: 12px;
+				color: var(--t3);
+			}
+			.ap-subline .ap-meta {
+				display: block;
+				order: -1;
+				max-width: 100%;
+				font-size: 12px;
+			}
+			.ap-subline.has-actions:is(:hover, :focus-within, .has-pop) .ap-meta {
+				display: block;
+			}
+			.ap-subline .ap-acts {
+				display: none;
+			}
+			.ap-subline .ap-more:not([hidden]) {
+				display: flex;
+			}
+		}
+		&.tn-phone.mat-solid #tn-agents {
+			background: var(--bg-6);
+			backdrop-filter: none;
+		}
+	}
+	@media (prefers-contrast: more) {
+		html.tn-agents-open #tn-agents,
+		html.tn-agents-open.tn-phone #tn-agents {
+			background: var(--bg-6);
+			backdrop-filter: none;
+		}
+	}
+}
+
+@scope (#tn-agents) {
+	button {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		padding: 0 8px;
+		height: 32px;
+		color: inherit;
+		font: inherit;
+		border-radius: 8px;
+		transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+		&:hover,
+		&[aria-pressed="true"] {
+			background: var(--fill-2);
+			color: var(--t1);
+			transition: none;
+		}
+		&:active {
+			background: var(--fill-3);
+		}
+		&:focus-visible {
+			background: var(--fill-2);
+			box-shadow: inset 0 0 0 1px var(--l3);
+			color: var(--t1);
+		}
+		&[role="treeitem"]:focus-visible {
+			background: var(--row-cur);
+			box-shadow: inset 0 0 0 1px var(--l3);
+			color: var(--t1);
+		}
+		.ico {
+			flex: none;
+			width: 15px;
+			height: 15px;
+			color: var(--t3);
+		}
+	}
+	.ap-tools {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		flex: none;
+		.ap-tool {
+			flex: 1 1 auto;
+		}
+	}
+	.ap-tool {
+		font-weight: 500;
+		span {
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+			text-box: trim-both cap alphabetic;
+		}
+	}
+	.ap-search {
+		flex: none;
+		margin: 0 0 6px;
+		.fld.search {
+			height: 32px;
+			border-radius: 9px;
+			background: var(--fill-2);
+			box-shadow: none;
+			&:focus-within {
+				background: var(--fill-3);
+				box-shadow: none;
+			}
+			&::part(input) {
+				&::placeholder {
+					color: var(--t3);
+				}
+			}
+		}
+	}
+	.ap-section,
+	.ap-line {
+		display: flex;
+		align-items: center;
+		min-width: 0;
+		border-radius: 8px;
+		.icon-btn {
+			flex: none;
+			width: 26px;
+			height: 26px;
+			padding: 0;
+			justify-content: center;
+		}
+		.icon-btn[hidden] {
+			display: none;
+		}
+	}
+	.ap-section {
+		flex: none;
+		justify-content: space-between;
+		border-radius: 0;
+		border-top: 1px solid var(--l1);
+		margin-top: 6px;
+		padding: 8px 0 4px 8px;
+		color: var(--t3);
+		font-size: 12px;
+		font-weight: 500;
+	}
+	.ap-section-acts {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		flex: none;
+	}
+	.ap-list {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		scrollbar-width: none;
+		padding: 0 4px 8px;
+		margin: 0 -4px;
+	}
+	.ap-empty {
+		color: var(--t3);
+		padding: 12px 8px;
+	}
+	.ap-machine + .ap-machine {
+		margin-top: 12px;
+	}
+	.ap-line {
+		transition: background-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+		&:hover {
+			background: var(--fill-2);
+			transition: none;
+		}
+		> button:hover {
+			background: transparent;
+		}
+	}
+	.ap-line.current {
+		background: var(--sel-bg);
+		box-shadow: var(--sel-shadow);
+		color: var(--t1);
+		&:focus-within {
+			box-shadow:
+				inset 0 0 0 1px var(--l4),
+				0 1px 3px light-dark(rgb(0 0 0/6%), rgb(0 0 0/50%));
+		}
+		> [role="treeitem"]:focus-visible {
+			background: transparent;
+			box-shadow: none;
+		}
+	}
+	.ap-fold {
+		flex: none;
+		width: var(--ap-hit);
+		padding: 0;
+		justify-content: center;
+		.ico {
+			width: 12px;
+			height: 12px;
+		}
+	}
+	.ap-host,
+	.ap-dir,
+	.ap-agent {
+		flex: 1;
+		padding-left: 4px;
+	}
+	.ap-host {
+		font-size: 12px;
+		font-weight: 600;
+		color: var(--t2);
+	}
+	.ap-dir {
+		color: var(--t1);
+		font-weight: 600;
+	}
+	.ap-agent {
+		color: var(--t1);
+		font-weight: 500;
+	}
+	:is(.ap-host, .ap-dir, .ap-agent).leaf {
+		padding-left: calc(var(--ap-hit) + 4px);
+	}
+	.ap-icon {
+		display: flex;
+		align-items: center;
+		flex: none;
+		--dk: 18px;
+	}
+	.ap-name,
+	.ap-meta {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		text-align: left;
+		text-box: trim-both cap alphabetic;
+	}
+	.ap-name {
+		flex: 1;
+		min-width: 0;
+	}
+	.ap-meta {
+		font-size: 11px;
+		color: var(--t3);
+		font-variant-numeric: tabular-nums;
+		max-width: 45%;
+		flex: none;
+	}
+	.ap-meta[data-task-state="awaiting_approval"] {
+		color: var(--warn-ink);
+		font-weight: 500;
+	}
+	.ap-meta[data-task-state="failed"] {
+		color: var(--bad-ink);
+		font-weight: 500;
+	}
+	/* Leading status mark for every subtask state (14px optical slot). */
+	.ap-st {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		flex: none;
+		width: 14px;
+		height: 14px;
+		.ico {
+			width: 13px;
+			height: 13px;
+			color: var(--t3);
+		}
+		&[data-task-state="failed"] .ico {
+			color: var(--bad-ink);
+		}
+	}
+	.ap-dot {
+		width: 6px;
+		height: 6px;
+		border-radius: 999px;
+		corner-shape: round;
+		flex: none;
+		/* Running uses Tern's existing working accent pulse (deck.css), no glow.
+		   Only AwaitingApproval uses the warning color so both separate at a glance. */
+		&.working {
+			background: var(--accent);
+			animation: apWorking 2.4s ease-in-out infinite;
+		}
+		&.warn {
+			background: var(--warn);
+		}
+		&.idle {
+			background: var(--t4);
+		}
+	}
+	@keyframes apWorking {
+		0%,
+		100% {
+			opacity: 1;
+		}
+		50% {
+			opacity: 0.3;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.ap-dot.working {
+			animation: none;
+		}
+	}
+	.ap-sub-text {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex: 1;
+		min-width: 0;
+		&.has-host > .ap-name {
+			flex: 0 1 auto;
+			min-width: 0;
+		}
+	}
+	.ap-sub-tail {
+		display: contents;
+	}
+	.ap-sub-host {
+		flex: 1 100 0px;
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		text-align: left;
+		font-size: 11px;
+		font-weight: 400;
+		color: var(--t3);
+		text-box: trim-both cap alphabetic;
+	}
+	.ap-subline {
+		height: 30px;
+		border-radius: 8px;
+		padding-right: 4px;
+		&[data-task-state="offline"] .ap-name,
+		&[data-task-state="cancelled"] .ap-name {
+			color: var(--t3);
+		}
+		&[data-task-state="running"] .ap-name,
+		&[data-task-state="awaiting_approval"] .ap-name {
+			color: var(--t1);
+			font-weight: 500;
+		}
+		&.has-pop {
+			background: var(--row-cur);
+			color: var(--t1);
+		}
+		> .ap-child {
+			flex: 1;
+			height: 30px;
+			padding-right: 4px;
+			&:focus-visible {
+				background: transparent;
+				box-shadow: none;
+			}
+		}
+		&:has(> .ap-child:focus-visible) {
+			background: var(--row-cur);
+			box-shadow: inset 0 0 0 1px var(--l3);
+			color: var(--t1);
+		}
+		/* Swap right meta for monochrome icon actions on hover, keyboard focus,
+		   or while an anchored popover belongs to this row. */
+		&.has-actions:is(:hover, :focus-within, .has-pop) {
+			.ap-meta {
+				display: none;
+			}
+			.ap-acts:not([hidden]) {
+				display: flex;
+			}
+		}
+	}
+	.ap-acts {
+		display: none;
+		align-items: center;
+		gap: 2px;
+		flex: none;
+	}
+	/* Row hover actions match Tern's .icon-btn / .tn-pl-acts restraint:
+	   transparent at rest on the hovered row, tinting only on direct hover. */
+	.ap-act {
+		flex: none;
+		width: var(--ctl-h-sm);
+		height: var(--ctl-h-sm);
+		padding: 0;
+		justify-content: center;
+		border-radius: 6px;
+		background: transparent;
+		color: var(--t3);
+		transition:
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease),
+			transform 0.3s var(--out);
+		.ico {
+			width: 13px;
+			height: 13px;
+			color: currentColor;
+		}
+		&:hover {
+			background: var(--fill-2);
+			color: var(--t1);
+			transition:
+				background-color 0s,
+				color 0s,
+				transform 0.3s var(--out);
+		}
+		&:active {
+			background: var(--fill-3);
+			color: var(--t1);
+			transform: scale(0.97);
+			transition: none;
+		}
+		&[aria-expanded="true"] {
+			background: var(--fill-3);
+			color: var(--t1);
+		}
+		&.warn {
+			color: var(--warn-ink);
+			&:hover,
+			&:focus-visible {
+				background: var(--warn-tint);
+				color: var(--warn-ink);
+			}
+			&:active {
+				background: var(--warn-tint-strong);
+			}
+		}
+		&.bad {
+			&:hover,
+			&:focus-visible {
+				background: var(--bad-tint);
+				color: var(--bad-ink);
+			}
+			&:active {
+				background: var(--bad-tint-strong);
+				color: var(--bad-ink);
+			}
+		}
+	}
+	.ap-more {
+		display: none;
+		flex: none;
+		width: 44px;
+		height: 44px;
+		padding: 0;
+		justify-content: center;
+		border-radius: var(--ctl-r-touch);
+		color: var(--t3);
+		.ico {
+			width: 16px;
+			height: 16px;
+			color: currentColor;
+		}
+		&:active {
+			background: var(--fill-3);
+			color: var(--t1);
+		}
+	}
+	.ap-sub-branch {
+		padding-left: 26px;
+		&.nested {
+			padding-left: 40px;
+		}
+		> .ap-child.ap-branch {
+			flex: 1;
+			width: auto;
+			padding-left: 4px;
+		}
+	}
+	.ap-child {
+		width: 100%;
+		padding-left: calc(var(--ap-hit) + 18px);
+		font-size: 13px;
+		color: var(--t2);
+		&.nested {
+			padding-left: calc(var(--ap-hit) + 32px);
+		}
+	}
+	.ap-done-fold {
+		width: 100%;
+		height: 26px;
+		padding-left: calc(var(--ap-hit) + 18px);
+		font-size: 12px;
+		color: var(--t3);
+		border-radius: 8px;
+		.ico {
+			width: 12px;
+			height: 12px;
+			color: var(--t3);
+		}
+	}
+}
+
+/* Anchored glass popover for desktop Result peek, Approval review, and Follow-up.
+   Inherits .pop floating glass material (--pop-fill, --pop-filter, --pop-shadow,
+   tnGlassIn / tnPopOut) from overlays.css without redeclaring blur or strokes. */
+@scope (.pop.ap-pop) {
+	:scope {
+		--row-cur: light-dark(var(--fill-3), var(--fill-4));
+		--row-press: var(--fill-4);
+		display: flex;
+		flex-direction: column;
+		width: min(340px, calc(100vw - 24px));
+		padding: 0;
+		overflow: hidden;
+		color: var(--t1);
+		font: 13px var(--sans);
+		outline: none;
+	}
+	.ap-pop-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		padding: 11px 14px;
+		box-shadow: inset 0 -1px 0 var(--l1);
+	}
+	.ap-pop-title {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		font-size: 13px;
+		font-weight: 550;
+		letter-spacing: -0.01em;
+		color: var(--t1);
+		text-box: trim-both cap alphabetic;
+	}
+	.ap-pop-status {
+		flex: none;
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+		color: var(--t3);
+		text-box: trim-both cap alphabetic;
+		&[data-task-state="awaiting_approval"] {
+			color: var(--warn-ink);
+			font-weight: 500;
+		}
+		&[data-task-state="failed"] {
+			color: var(--bad-ink);
+			font-weight: 500;
+		}
+	}
+	.ap-pop-body {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding: 12px 14px;
+		max-height: 280px;
+		overflow-y: auto;
+		scrollbar-width: none;
+		user-select: text;
+	}
+	.ap-pop-reply,
+	.ap-pop-qtext {
+		font-size: 13px;
+		line-height: 1.45;
+		color: var(--t1);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.ap-pop-md {
+		font-size: 13px;
+		line-height: 1.45;
+		color: var(--t1);
+		.md {
+			font-size: 13px;
+			line-height: 1.45;
+			> :first-child {
+				margin-top: 0;
+			}
+			> :last-child {
+				margin-bottom: 0;
+			}
+			p,
+			ul,
+			ol,
+			pre,
+			blockquote {
+				margin: 6px 0;
+			}
+			ul,
+			ol {
+				padding-left: 18px;
+			}
+			code {
+				font: 12px/1.4 var(--mono);
+				background: var(--fill-2);
+				padding: 1px 4px;
+				border-radius: 4px;
+			}
+			pre {
+				padding: 8px 10px;
+				border-radius: 7px;
+				background: var(--fill-2);
+				white-space: pre-wrap;
+				overflow-wrap: anywhere;
+				overflow-x: auto;
+				scrollbar-width: none;
+				code {
+					background: transparent;
+					padding: 0;
+					border-radius: 0;
+					white-space: inherit;
+				}
+			}
+		}
+	}
+	.ap-pop-detail {
+		margin: 0;
+		padding: 8px 10px;
+		border-radius: 7px;
+		background: var(--fill-2);
+		font: 12px/1.45 var(--mono);
+		color: var(--t1);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.ap-pop-note {
+		font-size: 12px;
+		line-height: 1.45;
+		color: var(--t3);
+	}
+	/* What a request's text cannot say for itself: that more of it is below, or
+	   that some of it is missing. It stays put while the body scrolls. */
+	.ap-pop-hint {
+		padding: 8px 14px 12px;
+		font-size: 12px;
+		line-height: 1.45;
+		color: var(--t3);
+		&.warn {
+			color: var(--warn-ink);
+		}
+		&.scroll {
+			display: none;
+		}
+	}
+	.ap-pop-body.more + .ap-pop-hint.scroll {
+		display: block;
+	}
+	/* A request is read whole before it is allowed: wider, its scrollbar shown,
+	   and no answer's label cut short. */
+	:scope.ap-pop-approval {
+		width: min(440px, calc(100vw - 24px));
+		.ap-pop-body {
+			scrollbar-width: thin;
+		}
+		.ap-pop-row[data-ap-option] {
+			height: auto;
+			min-height: 28px;
+			padding-block: 6px;
+			.lbl {
+				overflow: visible;
+				white-space: pre-wrap;
+				overflow-wrap: anywhere;
+				line-height: 1.35;
+			}
+		}
+	}
+	.ap-pop-field {
+		user-select: auto;
+		.fld {
+			background: var(--fill-2);
+			border-radius: 8px;
+			box-shadow: none;
+			&:focus-within {
+				background: var(--fill-3);
+				box-shadow: none;
+			}
+		}
+	}
+	.ap-pop-toggle {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 28px;
+		padding: 0;
+		font-size: 12px;
+		color: var(--t2);
+		border-radius: 6px;
+		user-select: none;
+		transition: color 0.15s var(--ease), background-color 0.15s var(--ease);
+		&:hover {
+			color: var(--t1);
+			transition: none;
+		}
+		&:focus-visible {
+			background: var(--row-cur);
+			color: var(--t1);
+		}
+		.ap-pop-check {
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			width: 15px;
+			height: 15px;
+			border-radius: var(--ctl-r-sm);
+			background: var(--fill-2);
+			box-shadow: inset 0 0 0 1px var(--l3);
+			color: transparent;
+			.ico {
+				width: 11px;
+				height: 11px;
+			}
+		}
+		&[aria-pressed="true"] .ap-pop-check {
+			background: var(--accent-fill);
+			box-shadow: none;
+			color: #fff;
+			-stencil-vibrancy: none;
+		}
+	}
+	/* Approval choices use Tern's .pop menu row rhythm (overlays.css .pop .mi /
+	   hosts.css .tn-hp-act): concentric 7px radius inside 5px padding, hairline
+	   separated from body, never wrapping into jagged button rows. */
+	.ap-pop-menu {
+		display: flex;
+		flex-direction: column;
+		padding: var(--menu-pad, 5px);
+		box-shadow: inset 0 1px 0 var(--l1);
+		.sep {
+			height: 1px;
+			margin: 5px 9px;
+			background: var(--l2);
+		}
+	}
+	.ap-pop-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		height: 28px;
+		padding: 0 9px;
+		border-radius: 7px;
+		font-size: 13px;
+		color: var(--t1);
+		text-align: left;
+		white-space: nowrap;
+		transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+		.ico {
+			width: 15px;
+			height: 15px;
+			flex: none;
+			color: var(--t3);
+		}
+		.lbl {
+			flex: 1;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+			text-box: trim-both cap alphabetic;
+		}
+		&:hover,
+		&:focus-visible {
+			outline: none;
+			background: var(--row-cur);
+			box-shadow: none;
+			transition: none;
+			.ico {
+				color: var(--t1);
+			}
+		}
+		&:active {
+			background: var(--row-press);
+			transition: none;
+		}
+		&.allow {
+			font-weight: 500;
+		}
+		&.quiet {
+			color: var(--t2);
+			&:hover,
+			&:focus-visible {
+				color: var(--t1);
+			}
+		}
+		&.danger {
+			color: var(--bad-ink);
+			.ico {
+				color: var(--bad-ink);
+			}
+			&:hover,
+			&:focus-visible {
+				background: var(--bad-tint);
+				color: var(--bad-ink);
+			}
+			&:active {
+				background: var(--bad-tint-strong);
+			}
+		}
+	}
+	/* Result and Follow-up footers reuse kit .btn.sm directly. */
+	.ap-pop-foot {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 9px 14px;
+		box-shadow: inset 0 1px 0 var(--l1);
+		.btn > span {
+			text-box: trim-both cap alphabetic;
+		}
+		.ap-pop-end {
+			margin-left: auto;
+		}
+	}
+}
+
+/* Phone bottom action sheet content cards (result / approval / follow-up pages).
+   Horizontal insets match phone-sheet.css (.ps-section / .ps-note / .ps-row). */
+@scope (.ps-sheet.ap-ps) {
+	/* Keep pushed page titles (e.g. Approval) truly centered by letting the back
+	   button show its chevron only instead of carrying a long parent title's width. */
+	:scope.ps-pushed .ps-back-t {
+		display: none;
+	}
+	/* Align hairlines between icon-less option rows with their label's left edge. */
+	.ps-row:not(:has(> .ico)) + .ps-row:not(:has(> .ico))::before {
+		left: calc(var(--ps-card-in) + 16px);
+	}
+	/* No answer's label is cut short. */
+	.ps-row[data-key^='ap-ps-opt'] .ps-lbl {
+		padding-block: 10px;
+		overflow: visible;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.ap-ps-card {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding: 12px calc(var(--ps-card-in) + 16px);
+		box-shadow: inset 0 -1px 0 var(--l1);
+		user-select: text;
+	}
+	.ap-ps-note {
+		padding: 12px calc(var(--ps-card-in) + 16px);
+		font-size: 13px;
+		line-height: 1.45;
+		color: var(--t3);
+	}
+	.ap-pop-reply,
+	.ap-pop-qtext {
+		font-size: 15px;
+		line-height: 1.45;
+		color: var(--t1);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.ap-pop-md {
+		font-size: 15px;
+		line-height: 1.45;
+		color: var(--t1);
+		.md {
+			font-size: 15px;
+			line-height: 1.45;
+			> :first-child {
+				margin-top: 0;
+			}
+			> :last-child {
+				margin-bottom: 0;
+			}
+			p,
+			ul,
+			ol,
+			pre,
+			blockquote {
+				margin: 6px 0;
+			}
+			ul,
+			ol {
+				padding-left: 20px;
+			}
+			code {
+				font: 13px/1.4 var(--mono);
+				background: var(--fill-2);
+				padding: 1px 4px;
+				border-radius: 4px;
+			}
+			pre {
+				padding: 10px 12px;
+				border-radius: var(--ctl-r-touch);
+				background: var(--fill-2);
+				white-space: pre-wrap;
+				overflow-wrap: anywhere;
+				overflow-x: auto;
+				scrollbar-width: none;
+				code {
+					background: transparent;
+					padding: 0;
+					border-radius: 0;
+					white-space: inherit;
+				}
+			}
+		}
+	}
+	.ap-pop-detail {
+		margin: 0;
+		padding: 10px 12px;
+		border-radius: var(--ctl-r-touch);
+		background: var(--fill-2);
+		font: 12px/1.45 var(--mono);
+		color: var(--t1);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.ap-pop-note,
+	.ap-pop-hint {
+		font-size: 13px;
+		line-height: 1.45;
+		color: var(--t3);
+	}
+	.ap-pop-hint.warn {
+		color: var(--warn-ink);
+	}
+	.ap-pop-field {
+		user-select: auto;
+		.fld {
+			background: var(--fill-2);
+			border-radius: var(--ctl-r-touch);
+			box-shadow: none;
+		}
+	}
+}

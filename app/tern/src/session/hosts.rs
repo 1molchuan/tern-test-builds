@@ -999,6 +999,25 @@ impl Session {
 		}
 	}
 
+	/// Whether agents on remote host `address` may start agents on the other
+	/// machines, this one included (the `delegating_hosts` setting). Off
+	/// unless the user turned it on.
+	pub fn host_delegates(&self, address: &str) -> bool {
+		self.settings.delegating_hosts.iter().any(|d| d == address)
+	}
+
+	/// Lets agents on remote host `address` start agents on the other
+	/// machines (`on`) or no longer, and saves the settings. For the user's
+	/// own hand only. Off, what they started goes on, and they can still read
+	/// and cancel it.
+	pub fn set_host_delegates(&mut self, address: &str, on: bool) {
+		if (!on || !address.is_empty())
+			&& set_listed(&mut self.settings.delegating_hosts, address, on)
+		{
+			self.save_settings();
+		}
+	}
+
 	/// Has host `id`'s machine share `hosts` as if its daemon said them
 	/// (automation: an in-process daemon shares nothing of its own).
 	pub fn set_host_shared(&mut self, id: HostId, hosts: Vec<SharedHost>) {
@@ -1874,6 +1893,9 @@ impl Session {
 			self.touch();
 			return;
 		}
+		// It may be another machine at the same address: what the user
+		// allowed the old one is not its.
+		self.set_host_delegates(&spec.to_string(), false);
 		self.connect_host(id, ConnectReason::Explicit);
 	}
 
@@ -2325,6 +2347,7 @@ impl Session {
 		let Some(host) = self.take_host(id) else {
 			return;
 		};
+		self.set_host_delegates(host.address(), false);
 		if let Some(spec) = &host.spec
 			&& !self.ephemeral
 			&& let Err(error) = remote::remove_host(spec)

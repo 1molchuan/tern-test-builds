@@ -6995,3 +6995,155 @@ fn an_older_window_hears_a_large_ui_entry_failed() {
 		assert_eq!(old.plugins[1].ui.len(), 1);
 	}
 }
+
+/// A client of `daemon` as `kind`; a remote one by the chain the network
+/// service vouched for.
+fn joined(daemon: &mut Daemon, id: u64, kind: ClientKind) -> Frames {
+	let remote = Identity::chain(
+		Vec::new(),
+		Hop::new("SHA256:k", Method::SshKey, "100.64.0.2", "server", "me"),
+	);
+	let frames = join(daemon, id);
+	daemon.note(Note::Request(id, Request::Hello {
+		version: wire::VERSION,
+		identity: (kind == ClientKind::Remote).then_some(remote),
+		kind,
+		window: String::new(),
+		fresh: false,
+		every: false,
+	}));
+	assert_eq!(daemon.clients[&id].conn.kind, kind);
+	heard(&frames);
+	frames
+}
+
+#[cfg(unix)]
+#[test]
+fn an_agents_question_goes_to_a_window_on_another_machine_and_nothing_else_does() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(&dir.path().join("daemon.sock"), Store::new(None), notes);
+	let local = joined(&mut daemon, 1, ClientKind::Window);
+	let remote = joined(&mut daemon, 2, ClientKind::Remote);
+	let cli = joined(&mut daemon, 3, ClientKind::Cli);
+	daemon.note(Note::Request(
+		1,
+		Request::Spawn(Spawn {
+			pane:      7,
+			cwd:       dir.path().to_string_lossy().into_owned(),
+			program:   "/bin/sh".into(),
+			args:      vec!["-c".into(), "sleep 30".into()],
+			cols:      80,
+			rows:      24,
+			theme:     None,
+			keep_open: false,
+			prompt:    None,
+			plugin:    None,
+			limits:    None,
+			reopens:   None,
+		}),
+	));
+	let ask = |daemon: &mut Daemon, from: u64, pane: u64| {
+		let op = String::from("\"hosts\"");
+		daemon.note(Note::Request(from, Request::Delegate { id: 5, pane, op }));
+	};
+	let refused = |frames: &Frames| {
+		heard(frames)
+			.iter()
+			.any(|r| matches!(r, Reply::Delegate { id: 5, reply } if reply.contains("\"ok\":false")))
+	};
+	let called = |frames: &Frames| {
+		heard(frames).into_iter().find_map(|r| match r {
+			Reply::DelegateCall { call, pane, op } => Some((call, pane, op)),
+			_ => None,
+		})
+	};
+	// Nobody said they answer; then only a program of this machine did, which
+	// may want to hear what agents are told.
+	ask(&mut daemon, 3, 7);
+	assert!(refused(&cli));
+	daemon.note(Note::Request(1, Request::Delegates));
+	ask(&mut daemon, 3, 7);
+	assert!(refused(&cli) && called(&local).is_none());
+
+	daemon.note(Note::Request(2, Request::Delegates));
+	ask(&mut daemon, 3, 8);
+	assert!(refused(&cli), "no such pane");
+	ask(&mut daemon, 1, 7);
+	assert!(called(&remote).is_none(), "only commands ask");
+	ask(&mut daemon, 3, 7);
+	let (call, pane, op) = called(&remote).expect("asked");
+	assert_eq!((pane, op.as_str()), (7, "\"hosts\""));
+	// Only the window asked answers, and once.
+	let answer = |daemon: &mut Daemon, from: u64, reply: &str| {
+		daemon.note(Note::Request(from, Request::DelegateAnswer { call, reply: reply.into() }));
+	};
+	let told = |frames: &Frames| {
+		heard(frames)
+			.into_iter()
+			.filter_map(|r| match r {
+				Reply::Delegate { id: 5, reply } => Some(reply),
+				_ => None,
+			})
+			.collect::<Vec<_>>()
+	};
+	answer(&mut daemon, 1, "forged");
+	assert!(told(&cli).is_empty());
+	answer(&mut daemon, 2, "real");
+	answer(&mut daemon, 2, "again");
+	assert_eq!(told(&cli), ["real"]);
+
+	// A control line still goes to no other machine.
+	daemon.note(Note::Request(2, Request::Controls));
+	heard(&remote);
+	daemon.note(Note::Request(3, Request::Control { id: 6, line: "agents list".into() }));
+	assert!(
+		!heard(&remote)
+			.iter()
+			.any(|r| matches!(r, Reply::ControlCall { .. } | Reply::DelegateCall { .. }))
+	);
+	assert!(
+		heard(&cli)
+			.iter()
+			.any(|r| matches!(r, Reply::Control { id: 6, .. }))
+	);
+
+	// The window gone, the command is not left waiting.
+	ask(&mut daemon, 3, 7);
+	daemon.note(Note::Gone(2));
+	assert!(refused(&cli));
+}
+
+#[test]
+fn a_command_for_a_shell_the_window_cannot_name_runs_in_whichever_it_is() {
+	let args = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+	let command = "tern acp codex --model a/b";
+	let sent = args(&["-c", command]);
+	for cmd in ["cmd.exe", r"C:\Windows\System32\cmd.exe", "CMD.EXE"] {
+		assert_eq!(shell_args(cmd, &sent), ["/c", command], "{cmd}");
+	}
+	for shell in ["powershell.exe", r"C:\Program Files\PowerShell\7\pwsh.exe"] {
+		let all = shell_args(shell, &sent);
+		assert_eq!(all[all.len() - 2..], ["-c", command], "{shell}");
+	}
+	assert_eq!(shell_args("/bin/zsh", &sent), ["-l", "-c", command]);
+	assert_eq!(shell_args("/usr/bin/fish", &args(&["-l", "-c", command])), ["-l", "-c", command]);
+	assert_eq!(shell_args("wsl.exe", &sent), [
+		"--shell-type",
+		"login",
+		"--",
+		"tern",
+		"acp",
+		"codex",
+		"--model",
+		"a/b"
+	]);
+	// A plain shell, and arguments that are no command.
+	assert!(shell_args("cmd.exe", &[]).is_empty());
+	assert_eq!(shell_args("cmd.exe", &args(&["/k", "dir"])), ["/k", "dir"]);
+	assert_eq!(shell_args("cmd.exe", &args(&["-c"])), ["-c"]);
+	// What a pane on another machine sends: nothing names its shell.
+	let settings = Settings { shell: "cmd.exe".into(), ..Settings::default() };
+	let empty = profile::command_args("", command);
+	assert_eq!(login_shell(&settings, &empty), ("cmd.exe".into(), args(&["/c", command])));
+}

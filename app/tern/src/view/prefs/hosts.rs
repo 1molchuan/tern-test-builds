@@ -21,9 +21,7 @@ use stencil_kit::prefs::{self as kit, actions, section};
 use stencil_kit::prefs::{Steps, row, stepper, text};
 #[cfg(native)]
 use stencil_kit::prefs::{segmented, switch};
-use stencil_ui::{Document, NodeId, Tag, ui};
-#[cfg(cloud)]
-use stencil_ui::{Event, Key};
+use stencil_ui::{Document, Event, Key, NodeId, Tag, ui};
 use tern_icons::Icon;
 
 use super::{HostSnapshot, TernPrefsModel};
@@ -60,8 +58,17 @@ pub(super) fn discrete(cloud: &CloudSettings) -> CloudSettings {
 	}
 }
 
-/// Builds the page.
+/// Builds the page: the machine subpage when `model.host` is open (and no
+/// search is active), else the host list.
 pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	if prefs.query(doc).is_empty()
+		&& let Some(id) = model.host
+		&& let Some(pos) = model.hosts.iter().position(|h| h.id == id)
+	{
+		let hosts = std::rc::Rc::clone(&model.hosts);
+		super::host_delegate::build_desktop_page(doc, prefs, model, &hosts[pos]);
+		return;
+	}
 	// Only a desktop serves its sessions: a browser tab and iOS are clients.
 	#[cfg(desktop)]
 	{
@@ -95,16 +102,8 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 	let list = doc.create(Tag::Div);
 	doc.append(sec, list);
 	ui!(patch doc, list => <div class="pf-list tn-ph-list"/>);
-	for row in model.hosts.iter() {
-		host(
-			doc,
-			#[cfg(native)]
-			prefs,
-			#[cfg(native)]
-			model,
-			list,
-			row,
-		);
+	for row in &std::rc::Rc::clone(&model.hosts)[..] {
+		host(doc, prefs, model, list, row);
 	}
 	#[cfg(native)]
 	saved(doc, prefs, model, list);
@@ -161,30 +160,47 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 /// One connected (or connecting) host's row.
 fn host(
 	doc: &mut Document,
-	#[cfg(native)] prefs: kit::Prefs,
-	#[cfg(native)] model: &TernPrefsModel,
+	prefs: kit::Prefs,
+	model: &TernPrefsModel,
 	list: NodeId,
 	row: &HostSnapshot,
 ) {
+	#[cfg(not(native))]
+	let _ = model;
 	let HostSnapshot { ref name, ref address, ref state, ref identity, local, .. } = *row;
 	let where_ = if local {
 		crate::session::hosts::this_machine_label().into_owned()
 	} else {
 		address.clone()
 	};
+	let id = row.id;
+	let summary = super::host_delegate::host_summary(row.delegate.count);
 	let mut dot = NodeId::default();
 	let mut sub = NodeId::default();
 	let mut acts = NodeId::default();
 	let ph = doc.create(Tag::Div);
 	doc.append(list, ph);
 	ui!(patch doc, ph =>
-		<div class="tn-ph">
+		<div class="tn-ph tn-ph-nav" role="button" tabindex="0"
+			data-host-id={id.to_string()}
+			on:click={move |doc: &mut Document, _| super::push_host(doc, prefs, id)}
+			on:keydown={move |doc: &mut Document, ev: &mut Event| {
+				if ev.target == ev.current && matches!(ev.key, Some(Key::Enter | Key::Space)) {
+					ev.prevent();
+					ev.stop();
+					super::push_host(doc, prefs, id);
+				}
+			}}>
 			<span ref={&mut dot}/>
 			<div class="tn-ph-who">
 				<div class="t"><span class="nm">{name.clone()}</span><span class="dim">{where_}</span></div>
 				<div ref={&mut sub} class="s"/>
 			</div>
 			<div ref={&mut acts} class="tn-ph-acts"/>
+			if let Some(summary) = summary {
+				<span class="tn-ph-sum">{summary}</span>
+			}
+			<span class="tn-ph-chev" aria-hidden="true"><i:chev-r/></span>
 		</div>
 	);
 	set_dot(doc, dot, state);
@@ -231,7 +247,10 @@ fn host(
 		doc.append(acts, btn);
 		ui!(patch doc, btn =>
 			<button class="btn sm" title={title}
-				on:click={move |doc: &mut Document, _| crate::view::defer(doc, move |app| crate::view::hosts::update::start(app, id))}><i:download/>{stencil_i18n::tr!("prefs.hosts.update")}</button>
+				on:click={move |doc: &mut Document, ev: &mut Event| {
+					ev.stop();
+					crate::view::defer(doc, move |app| crate::view::hosts::update::start(app, id));
+				}}><i:download/>{stencil_i18n::tr!("prefs.hosts.update")}</button>
 		);
 	}
 	// A browser tab has no remote hosts: its one host is the page's.
@@ -284,7 +303,8 @@ fn toggles(
 	doc.append(acts, r);
 	ui!(patch doc, r =>
 		<button class="icon-btn" aria-pressed={quiet.to_string()} aria-label={label} title={title}
-			on:click={move |doc, _| {
+			on:click={move |doc, ev: &mut Event| {
+				ev.stop();
 				super::with_model(doc, prefs, |m| m.set_host_quiet(&target, !quiet));
 				let target = target.clone();
 				crate::view::defer(doc, move |app| {
@@ -325,7 +345,8 @@ fn toggles(
 		doc.append(acts, r);
 		ui!(patch doc, r =>
 			<button class="icon-btn" aria-pressed={private.to_string()} aria-label={label} title={title}
-				on:click={move |doc, _| {
+				on:click={move |doc, ev: &mut Event| {
+					ev.stop();
 					super::with_model(doc, prefs, |m| m.set_host_private(&target, !private));
 					let target = target.clone();
 					crate::view::defer(doc, move |app| {
@@ -404,14 +425,14 @@ fn remote_actions(doc: &mut Document, acts: NodeId, id: HostId, name: &str, stat
 			let btn = doc.create(Tag::Button);
 			doc.append(acts, btn);
 			ui!(patch doc, btn =>
-				<button class="btn sm" on:click={move |doc: &mut Document, _| crate::view::defer(doc, move |app| { app.session.trust_host(id); app.render(); })}><i:key/>{stencil_i18n::tr!("prefs.hosts.trust_key")}</button>
+				<button class="btn sm" on:click={move |doc: &mut Document, ev: &mut Event| { ev.stop(); crate::view::defer(doc, move |app| { app.session.trust_host(id); app.render(); }); }}><i:key/>{stencil_i18n::tr!("prefs.hosts.trust_key")}</button>
 			);
 		},
 		HostState::Failed(_) => {
 			let btn = doc.create(Tag::Button);
 			doc.append(acts, btn);
 			ui!(patch doc, btn =>
-				<button class="btn sm" on:click={move |doc: &mut Document, _| crate::view::defer(doc, move |app| { app.session.retry_host(id); app.render(); })}><i:rewind/>{stencil_i18n::tr!("prefs.hosts.retry")}</button>
+				<button class="btn sm" on:click={move |doc: &mut Document, ev: &mut Event| { ev.stop(); crate::view::defer(doc, move |app| { app.session.retry_host(id); app.render(); }); }}><i:rewind/>{stencil_i18n::tr!("prefs.hosts.retry")}</button>
 			);
 		},
 		_ => {},
@@ -421,7 +442,8 @@ fn remote_actions(doc: &mut Document, acts: NodeId, id: HostId, name: &str, stat
 	doc.append(acts, rename_btn);
 	ui!(patch doc, rename_btn =>
 		<button class="icon-btn" aria-label={stencil_i18n::tr!("prefs.hosts.rename_name", name = stencil_i18n::Arg::display(&(name)))} title={RENAME_TITLE}
-			on:click={move |doc: &mut Document, ev| {
+			on:click={move |doc: &mut Document, ev: &mut Event| {
+				ev.stop();
 				let anchor = ev.current;
 				let current = current.clone();
 				crate::view::defer(doc, move |app| crate::view::menus::rename_host(app, anchor, id, &current));
@@ -431,7 +453,10 @@ fn remote_actions(doc: &mut Document, acts: NodeId, id: HostId, name: &str, stat
 	doc.append(acts, disc_btn);
 	ui!(patch doc, disc_btn =>
 		<button class="icon-btn" aria-label={label} title={icon_title}
-			on:click={move |doc: &mut Document, _| crate::view::defer(doc, move |app| crate::view::hosts::disconnect(app, id))}><i:x/></button>
+			on:click={move |doc: &mut Document, ev: &mut Event| {
+				ev.stop();
+				crate::view::defer(doc, move |app| crate::view::hosts::disconnect(app, id));
+			}}><i:x/></button>
 	);
 }
 

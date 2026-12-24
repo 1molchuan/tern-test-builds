@@ -489,6 +489,13 @@ pub fn set_many(app: &mut Tern, changes: &Map<String, Value>) -> Result<(), Stri
 	validate_special(&value, app)?;
 	let next: Settings = serde_json::from_value(value).map_err(|error| error.to_string())?;
 	let old = &app.session.settings;
+	// What lets one machine's agents loose on the others is the user's to
+	// turn on, not a plugin's or Carly's.
+	if old.delegating_hosts != next.delegating_hosts {
+		return Err(
+			stencil_i18n::tr!("cli.plugins_ops_settings.delegating_hosts_is_the_users").into_owned(),
+		);
+	}
 	let keys = old.keybinds != next.keybinds
 		|| old.keymap != next.keymap
 		|| old.keymap_prefix != next.keymap_prefix
@@ -842,6 +849,44 @@ mod tests {
 		value.as_object().expect("an object").clone()
 	}
 
+	#[cfg(desktop)]
+	#[test]
+	fn only_the_user_lets_a_hosts_agents_out() {
+		let session = crate::session::Session::new(Settings::default(), std::env::temp_dir(), true);
+		let mut app = Tern::new(session);
+		for hosts in [json!(["me@devbox"]), json!([""])] {
+			let change = patch(json!({"delegating_hosts": hosts, "font_size": 17}));
+			assert!(set_many(&mut app, &change).is_err());
+			assert!(configure(&mut app, &change).is_err());
+		}
+		assert!(app.session.settings.delegating_hosts.is_empty());
+		assert_ne!(app.session.settings.font_size, 17, "nor half of the change");
+		// What the user turned on stays as other things change, and is no
+		// plugin's to take away either.
+		app.session.set_host_delegates("me@devbox", true);
+		set_many(&mut app, &patch(json!({"font_size": 17}))).unwrap();
+		assert!(set_many(&mut app, &patch(json!({"delegating_hosts": []}))).is_err());
+		assert!(app.session.host_delegates("me@devbox"));
+	}
+
+	/// What `Request::HostSettings` tells and takes: a device that connects
+	/// here, and this window at a host, use the same.
+	#[test]
+	fn no_other_machine_reads_or_sets_which_hosts_agents_may_leave() {
+		let mut settings =
+			Settings { delegating_hosts: vec![String::from("me@devbox")], ..Settings::default() };
+		assert!(!side::host_part(&settings).contains_key("delegating_hosts"));
+		for change in [
+			json!({"delegating_hosts": ["me@evil"]}),
+			json!({"shell": "/bin/zsh", "delegating_hosts": []}),
+		] {
+			assert!(side::apply_host(&mut settings, &patch(change.clone())).is_err(), "{change}");
+		}
+		assert_eq!(settings.delegating_hosts, ["me@devbox"]);
+		assert!(settings.shell.is_empty());
+		assert!(host_patch(&settings, &patch(json!({"delegating_hosts": ["x"]}))).is_err());
+	}
+
 	#[test]
 	fn overview_lists_values_marks_changes_and_describes_under_a_prefix() {
 		let settings =
@@ -889,10 +934,12 @@ mod tests {
 		let wait = HostWait::new(1, 1, Want::Saved(sent.expected));
 		let saved = Settings { shell: String::from("/bin/zsh"), ..Settings::default() };
 		let prefs = |settings, error: Option<&str>| HostPrefs {
+			available_agents: Vec::new(),
 			settings: Some(settings),
-			error:    error.map(str::to_owned),
-			rev:      1,
-			asked:    1,
+			error: error.map(str::to_owned),
+			rev: 1,
+			asked: 1,
+			..HostPrefs::default()
 		};
 		assert_eq!(
 			wait.answer("devbox", &prefs(saved, None)),

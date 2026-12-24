@@ -34150,3 +34150,8 @@ ur = "براؤزر ایکسٹینشنز کے لیے macOS 15.4 یا اس کے ب
 vi = "Tiện ích mở rộng trình duyệt cần macOS 15.4 trở lên"
 zh-Hans = "浏览器扩展需要 macOS 15.4 或更高版本"
 zh-Hant = "瀏覽器擴充功能需要 macOS 15.4 或更新版本"
+
+[daemon.cli.agents_remote_window_unavailable]
+en = "No Tern window on this machine shows this pane. Remote agents cannot control a window on another machine. Run this command in a local Tern window."
+zh-Hans = "此机器上没有显示该窗格的 Tern 窗口。远程智能体无法控制另一台机器上的窗口，请在本地 Tern 窗口中运行此命令。"
+zh-Hant = "此機器上沒有顯示該窗格的 Tern 視窗。遠端智慧代理無法控制另一台機器上的視窗，請在本機 Tern 視窗中執行此命令。"

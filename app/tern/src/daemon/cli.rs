@@ -257,6 +257,10 @@ fn usage(name: &str) -> String {
 			.collect::<Vec<_>>()
 			.join("\n")
 	};
+	if name == "agents" {
+		text.push_str("\ntern agents guide [--json]\ntern agents mcp [--window KEY]\n\n");
+		text.push_str(&agents::guide(cfg!(windows)));
+	}
 	if lines.iter().any(|l| l.contains("LAUNCH")) {
 		text.push_str("\n\n");
 		text.push_str(&launch_note());
@@ -284,7 +288,14 @@ fn usage(name: &str) -> String {
 }
 
 /// Flags that take a value.
-const VALUED: [&str; 16] = [
+const VALUED: [&str; 23] = [
+	"--agent",
+	"--host",
+	"--title",
+	"--parent",
+	"--request",
+	"--option",
+	"--text",
 	"--window",
 	"--cwd",
 	"--until",
@@ -530,6 +541,108 @@ impl Args {
 			words.join(" ")
 		}
 	}
+}
+
+fn agent_operation(args: &Args, stdin: impl io::Read) -> Result<Option<agents::Operation>, Fail> {
+	use agents::{Answer, Operation};
+	let words: Vec<_> = args
+		.words
+		.iter()
+		.chain(&args.command)
+		.map(String::as_str)
+		.collect();
+	for (i, (name, value)) in args.flags.iter().enumerate() {
+		if args.flags[..i].iter().any(|(flag, _)| flag == name) {
+			return Err(Fail::Usage(format!("duplicate {name}")));
+		}
+		if let Some(value) = value {
+			if !VALUED.contains(&name.as_str()) {
+				return Err(Fail::Usage(format!("{name} takes no value")));
+			}
+			if name != "--window" && (value.trim().is_empty() || value.starts_with("--")) {
+				return Err(Fail::Usage(format!("{name} needs a value")));
+			}
+		}
+	}
+	let value = |name| args.value(name).map(str::to_owned);
+	let prompt = |word: &str| {
+		if word == "-" {
+			super::stdin::read_text(stdin)
+		} else {
+			Ok(word.to_owned())
+		}
+	};
+	let op = match words.as_slice() {
+		["guide"] => {
+			args.allow(&[])?;
+			return Ok(None);
+		},
+		["hosts"] => {
+			args.allow(&[])?;
+			Operation::Hosts
+		},
+		["start", text] => {
+			args.allow(&["--agent", "--host", "--cwd", "--title", "--watch"])?;
+			let agent =
+				value("--agent").ok_or_else(|| Fail::Usage("start requires --agent ID".into()))?;
+			Operation::Start {
+				agent,
+				host: value("--host"),
+				cwd: value("--cwd"),
+				title: value("--title"),
+				prompt: prompt(text)?,
+				watch: args.has("--watch"),
+			}
+		},
+		["tasks"] => {
+			args.allow(&["--parent"])?;
+			Operation::Tasks { parent: value("--parent") }
+		},
+		["read", spec] => {
+			args.allow(&[])?;
+			Operation::Read((*spec).to_owned())
+		},
+		["send", spec, text] => {
+			args.allow(&["--interrupt", "--watch"])?;
+			Operation::Send {
+				spec:      (*spec).to_owned(),
+				prompt:    prompt(text)?,
+				interrupt: args.has("--interrupt"),
+				watch:     args.has("--watch"),
+			}
+		},
+		["answer", spec] => {
+			args.allow(&["--request", "--option", "--text"])?;
+			let request = value("--request").ok_or_else(|| {
+				Fail::Usage("answer requires --request ID, as agents read shows it".into())
+			})?;
+			let reply = Answer::one_of(value("--option"), value("--text")).ok_or_else(|| {
+				Fail::Usage("answer requires exactly one of --option ID or --text T".into())
+			})?;
+			Operation::Answer { spec: (*spec).to_owned(), request, reply }
+		},
+		[verb @ ("watch" | "unwatch"), spec] => {
+			args.allow(&[])?;
+			Operation::Watch { spec: (*spec).to_owned(), on: *verb == "watch" }
+		},
+		["cancel", spec] => {
+			args.allow(&[])?;
+			Operation::Cancel((*spec).to_owned())
+		},
+		_ => return Err(Fail::Usage("invalid agents command or argument count".into())),
+	};
+	op.check().map_err(Fail::Usage)?;
+	Ok(Some(op))
+}
+
+/// Carries out `op` in the window `args` names, found anew each time: it may
+/// have reopened since the last.
+fn operate(args: &Args, op: &agents::Operation) -> Result<serde_json::Value, Fail> {
+	let script = args.script().map_err(|error| match error {
+		Fail::Io(e) => Fail::Io(io::Error::new(e.kind(), format!("cannot reach a Tern window: {e}"))),
+		other => other,
+	})?;
+	Ok(agents::operate(&script, op)?)
 }
 
 /// Runs command `name` with `args`.
@@ -1147,6 +1260,31 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				print_json(&row)?;
 			} else if let Some(message) = row["last_message"].as_str() {
 				out(message);
+			}
+			Ok(ExitCode::SUCCESS)
+		},
+		("agents", ["mcp"]) => {
+			args.allow(&[])?;
+			agents::mcp::serve(io::stdin().lock(), io::stdout().lock(), |op| {
+				operate(args, op).map_err(|error| match error {
+					Fail::Usage(why) => why,
+					Fail::Io(error) => error.to_string(),
+				})
+			})?;
+			Ok(ExitCode::SUCCESS)
+		},
+		("agents", _) => {
+			if let Some(op) = agent_operation(args, io::stdin())? {
+				let result = operate(args, &op)?;
+				if json {
+					print_json(&result)?;
+				} else {
+					out(&agents::operation_text(&op, &result));
+				}
+			} else if json {
+				print_json(&serde_json::json!({"guide": agents::guide(cfg!(windows))}))?;
+			} else {
+				out(&agents::guide(cfg!(windows)));
 			}
 			Ok(ExitCode::SUCCESS)
 		},
@@ -2143,6 +2281,90 @@ mod tests {
 	fn strings(words: &[&str]) -> Vec<String> {
 		words.iter().map(|w| (*w).to_owned()).collect()
 	}
+	#[test]
+	fn agent_commands_accept_json_and_preserve_multiline_stdin() {
+		use agents::Operation::*;
+		let cases: &[(&[&str], _)] = &[
+			(&["hosts"], Some(Hosts)),
+			(&["guide"], None),
+			(
+				&[
+					"start", "--host", "dev", "--agent", "a", "--title", "check", "--cwd", "/src",
+					"--watch", "-",
+				],
+				Some(Start {
+					agent:  "a".into(),
+					host:   Some("dev".into()),
+					cwd:    Some("/src".into()),
+					title:  Some("check".into()),
+					prompt: " #1\n\"hi\"\n".into(),
+					watch:  true,
+				}),
+			),
+			(&["tasks", "--parent=p"], Some(Tasks { parent: Some("p".into()) })),
+			(&["read", "t"], Some(Read("t".into()))),
+			(
+				&["send", "t", "--watch", "--interrupt", "-"],
+				Some(Send {
+					spec:      "t".into(),
+					prompt:    " #1\n\"hi\"\n".into(),
+					watch:     true,
+					interrupt: true,
+				}),
+			),
+			(
+				&["answer", "t", "--request", "r", "--option", "ok"],
+				Some(Answer {
+					spec:    "t".into(),
+					request: "r".into(),
+					reply:   agents::Answer::Option("ok".into()),
+				}),
+			),
+			(
+				&["answer", "t", "--request", "r", "--text", "no"],
+				Some(Answer {
+					spec:    "t".into(),
+					request: "r".into(),
+					reply:   agents::Answer::Text("no".into()),
+				}),
+			),
+			(&["watch", "t"], Some(Watch { spec: "t".into(), on: true })),
+			(&["unwatch", "t"], Some(Watch { spec: "t".into(), on: false })),
+			(&["cancel", "t"], Some(Cancel("t".into()))),
+		];
+		for (words, expected) in cases {
+			let args = Args::parse(strings(words).into_iter().chain(["--json".into()])).unwrap();
+			assert!(args.has("--json"));
+			let actual = agent_operation(&args, &b" #1\n\"hi\"\n"[..]).expect("valid command");
+			assert_eq!(&actual, expected);
+		}
+	}
+
+	#[test]
+	fn agent_commands_reject_bad_arity_flags_and_blank_input() {
+		let cases: &[&[&str]] = &[
+			&["hosts", "t"],
+			&["guide", "--watch"],
+			&["start", "hi"],
+			&["start", "--agent", "a", "-"],
+			&["tasks", "--parent", ""],
+			&["read"],
+			&["send", "t"],
+			&["send", "t", "--watch=no", "hi"],
+			&["answer", "t", "--request", "r"],
+			&["answer", "t", "--option", "ok"],
+			&["answer", "t", "--request", "r", "--option", "ok", "--text", "no"],
+			&["watch", " "],
+			&["mcp", "more"],
+			&["unwatch", "t", "--interrupt"],
+			&["cancel", "t", "more"],
+		];
+		for words in cases {
+			let args = Args::parse(strings(words)).unwrap();
+			assert!(matches!(agent_operation(&args, io::empty()), Err(Fail::Usage(_))), "{words:?}");
+		}
+	}
+
 	#[test]
 	fn usage_shows_only_the_command() {
 		for name in COMMANDS {

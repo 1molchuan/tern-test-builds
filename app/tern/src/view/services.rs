@@ -521,6 +521,11 @@ pub(super) fn find_results(app: &mut Tern) {
 fn session_news(app: &mut Tern) {
 	app.session.set_window_shown(!app.ui.occluded());
 	let polled = app.session.poll();
+	if app.session.waiting_for_reply_frame() && !app.session.ephemeral() {
+		let root = app.stage.root();
+		app.ui
+			.debounce(root, 2050.0, |doc| super::defer_tracked(doc, Tern::resume_session));
+	}
 	if polled != Polled::Nothing {
 		super::workplane::heard(app);
 	}

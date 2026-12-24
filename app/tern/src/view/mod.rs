@@ -47,6 +47,7 @@
 
 pub mod account;
 pub mod addstrip;
+mod agent_panel;
 pub mod annotate;
 pub mod app;
 pub mod ask;
@@ -80,6 +81,7 @@ pub mod csd;
 #[cfg(native)]
 pub mod daemon;
 pub mod deck;
+mod delegate;
 pub mod diff;
 pub mod disasm;
 pub mod dock;
@@ -459,6 +461,8 @@ pub struct Tern {
 	pub vtabs:                vtabs::Vtabs,
 	/// The vertical tab column's auto-hide.
 	pub sidebar:              sidebar::Sidebar,
+	agent_panel:              agent_panel::Panel,
+	delegate:                 Option<delegate::Picker>,
 	/// A pane being dragged to a new place.
 	pub pane_drag:            panedrag::PaneDrag,
 	/// A tab being dragged to a new place in its list.
@@ -870,6 +874,8 @@ impl Tern {
 			crumbs: crumbs::Crumbs::default(),
 			vtabs: vtabs::Vtabs::default(),
 			sidebar: sidebar::Sidebar::default(),
+			agent_panel: agent_panel::Panel::default(),
+			delegate: None,
 			pane_drag: panedrag::PaneDrag::default(),
 			tab_drag: tabdrag::TabDrag::default(),
 			theme_picker: theme_picker::ThemePicker::default(),
@@ -1013,6 +1019,7 @@ impl Tern {
 		picker::install(&mut app);
 		vtabs::install(&mut app);
 		sidebar::install(&mut app);
+		agent_panel::install(&mut app);
 		sessions::install(&mut app);
 		picture::install(&mut app);
 		hosts::install(&mut app);
@@ -1563,6 +1570,7 @@ fn input_grid(doc: &Document, node: NodeId) -> Option<GridHandle> {
 /// `stencil-termview`.
 pub(super) fn wire_grid_actions(doc: &mut Document, grid: GridHandle, id: u64) {
 	doc.set_state(grid.root(), GridOwner { id, grid });
+	delegate::bind(doc, grid, id);
 	doc.on_action::<TermAction>(grid.root(), move |doc, action| {
 		let action = action.clone();
 		// Typing and scrubbing restyle what they touch; the rest may
@@ -1719,6 +1727,14 @@ pub(crate) fn grid_sending(app: &mut Tern, id: u64, input: Sending<'_>) {
 	needs::attend(app, id);
 	summon::sending(app, id, input);
 	composer::sending(app, id, input);
+	if matches!(
+		input,
+		Sending::Text(_) | Sending::Key(stencil_term::Key::Backspace, stencil_term::Mods::EMPTY, _)
+	) {
+		delegate::typed(app, id);
+	} else {
+		delegate::close(app);
+	}
 }
 
 fn grid_select(doc: &mut Document, root: NodeId, anchor: usize, focus: usize) -> bool {
