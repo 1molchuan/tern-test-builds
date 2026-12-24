@@ -130,6 +130,7 @@ versions (`src/changelog.rs`).
 - A long note on an answered `ask` question ran past the edge of its card
 - The copy icon covered the last characters of a device code when signing in
 - A notification during a reply could leave its Copy button and turn summary covering the request metrics
+- Long-running agent chats whose scrollback was still loading when Tern reattached could open blank until restarted
 
 #### Tabs
 

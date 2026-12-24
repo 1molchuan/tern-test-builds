@@ -2400,3 +2400,74 @@ fn a_daemon_before_pushes_is_asked_nothing_and_a_reconnected_link_says_again_it_
 		Request::Presence { active: true },
 	]);
 }
+
+#[test]
+fn history_updates_carry_the_latest_screen_instance() {
+	let (client, _sent) = recording(wire::VERSION, None);
+	client.shared.apply(Reply::Snapshot {
+		pane:       7,
+		cols:       80,
+		rows:       24,
+		exited:     None,
+		keep_open:  false,
+		screen:     Bytes::new(),
+		instance:   3,
+		restart_id: 0,
+	});
+	client.shared.apply(history(7, 0, false));
+	assert!(
+		client
+			.updates()
+			.iter()
+			.any(|update| matches!(update, Update::History { pane: 7, instance: 3, .. }))
+	);
+
+	// A late cold history page arriving after `Reply::Waking` must keep the
+	// hibernated screen's instance rather than being attributed to the
+	// incoming live wake instance.
+	client.shared.apply(Reply::Hibernated {
+		pane:             7,
+		snapshot:         1,
+		title:            String::new(),
+		cwd:              String::new(),
+		cols:             80,
+		rows:             24,
+		omp_session_file: None,
+		keep_awake:       false,
+		header:           Bytes::new(),
+		tail_screen:      Bytes::new(),
+		tail_chunks:      0,
+		loaded_chunks:    Vec::new(),
+		wake_error:       None,
+		instance:         4,
+		history_lines:    10,
+	});
+	client.shared.apply(Reply::Waking { pane: 7, instance: 5 });
+	client.shared.apply(history(7, 0, false));
+	assert!(
+		client
+			.updates()
+			.iter()
+			.any(|update| matches!(update, Update::History { pane: 7, instance: 4, .. }))
+	);
+
+	// Once the woken live snapshot arrives, subsequent history pages carry
+	// the live instance.
+	client.shared.apply(Reply::Snapshot {
+		pane:       7,
+		cols:       80,
+		rows:       24,
+		exited:     None,
+		keep_open:  false,
+		screen:     Bytes::new(),
+		instance:   5,
+		restart_id: 0,
+	});
+	client.shared.apply(history(7, 0, false));
+	assert!(
+		client
+			.updates()
+			.iter()
+			.any(|update| matches!(update, Update::History { pane: 7, instance: 5, .. }))
+	);
+}
