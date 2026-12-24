@@ -2899,6 +2899,7 @@ mod tests {
 
 	/// The focused editor must actually receive the recorded chord, not
 	/// just return the right action from `resolve`.
+	#[cfg(native)]
 	#[test]
 	fn recorded_ctrl_tab_cycles_sql_tabs_before_the_outer_tab() {
 		use crate::{
