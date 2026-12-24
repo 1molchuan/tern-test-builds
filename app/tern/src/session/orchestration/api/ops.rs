@@ -14,6 +14,7 @@ use super::{
 	},
 	ChatRef, Reason, State,
 };
+pub(crate) use crate::attention::Effect;
 use crate::{
 	attention::{self, Answer, Prompt, PromptAction, Request},
 	needs,
@@ -173,9 +174,13 @@ pub(crate) struct Question {
 	pub text:     String,
 	/// The command, the changes and whatever else comes with it, in full.
 	pub detail:   Option<String>,
-	/// Whether text and detail are all of it. When not, it can be allowed
-	/// only in its own chat.
+	/// Whether text and detail are all of it, as its chat says. When not, no
+	/// agent can allow it.
 	pub complete: bool,
+	/// Whether they are all there is to go by ([`attention::Request::known`]).
+	/// When not, the user too can allow it only in its own chat.
+	#[serde(skip)]
+	pub known:    bool,
 	/// The answers it takes; empty when only its own chat can answer.
 	pub options:  Vec<Choice>,
 }
@@ -189,21 +194,6 @@ pub(crate) struct Choice {
 	pub label:  String,
 	/// What giving it does.
 	pub effect: Effect,
-}
-
-/// What a [`Choice`] does to what is asked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Effect {
-	/// Turns it down.
-	Deny,
-	/// Allows this one request.
-	Once,
-	/// Allows more than this one, or nobody says for how long: the user's to
-	/// give.
-	Lasting,
-	/// Answers a question.
-	Reply,
 }
 
 /// An answer to a [`Question`].
@@ -765,7 +755,7 @@ fn choices(prompt: &Prompt, request: &Request) -> Vec<(Answer, Choice)> {
 			Answer::Option(at) => format!("opt:{at}"),
 			answer => answer.as_str().to_owned(),
 		};
-		let effect = effect(prompt, request, answer);
+		let effect = prompt.effect(request, answer);
 		(answer, Choice { id, label, effect })
 	};
 	let mut all: Vec<_> = (0..=u8::MAX)
@@ -790,31 +780,21 @@ fn question((prompt, request): (Prompt, Request)) -> Question {
 	let options = choices(&prompt, &request)
 		.into_iter()
 		.map(|(_, choice)| choice)
-		.filter(|choice| request.complete || choice.effect == Effect::Deny)
+		.filter(|choice| request.known || choice.effect == Effect::Deny)
 		.collect();
-	let Request { id, text, detail, complete, .. } = request;
-	Question { request: id, text, detail, complete, options }
+	let Request { id, text, detail, complete, known, .. } = request;
+	Question { request: id, text, detail, complete, known, options }
 }
 
-/// What `answer` does to what `prompt` asks. A sheet's buttons do not show how
-/// long they last (its default may well be a lasting one), so one allows just
-/// once only where its chat says so ([`Request::once`]).
-fn effect(prompt: &Prompt, request: &Request, answer: Answer) -> Effect {
-	match (&prompt.action, answer) {
-		(_, Answer::Deny) => Effect::Deny,
-		(PromptAction::ToolApproval { .. }, Answer::Once) => Effect::Once,
-		(PromptAction::PermissionOverlay { option_ids, deny_btn_id, .. }, Answer::Option(at)) => {
-			let at = usize::from(at);
-			if deny_btn_id.is_some() && option_ids.get(at) == deny_btn_id.as_ref() {
-				Effect::Deny
-			} else if request.once.get(at) == Some(&true) {
-				Effect::Once
-			} else {
-				Effect::Lasting
-			}
-		},
-		_ if prompt.kind == attention::AskKind::Permission => Effect::Lasting,
-		_ => Effect::Reply,
+impl Reading {
+	/// It as an agent is told it: with the answers one may give ([`answer`]).
+	pub(crate) fn for_agent(mut self) -> Self {
+		if let Some(question) = self.question.as_mut().filter(|question| !question.complete) {
+			question
+				.options
+				.retain(|choice| choice.effect == Effect::Deny);
+		}
+		self
 	}
 }
 
@@ -823,8 +803,9 @@ fn effect(prompt: &Prompt, request: &Request, answer: Answer) -> Effect {
 /// once: lasting ones, and those that may be, stay the user's to give.
 ///
 /// `request` is the one the answer is for ([`Question::request`]), as whoever
-/// answers read it: nothing is said to another that took its place. One not
-/// known in full nobody, the user included, can allow from here.
+/// answers read it: nothing is said to another that took its place. An agent
+/// can allow only one its chat says is told in full; the user also one of a
+/// program that has no way to say so (omp), as they would in its own chat.
 ///
 /// # Errors
 /// [`Error::NotYours`], [`Error::NoQuestion`], [`Error::Replaced`],
@@ -858,7 +839,12 @@ pub(crate) fn answer(
 	let Some((answer, effect)) = choice else {
 		return Err(Error::BadAnswer(wanted.to_owned()));
 	};
-	if !asked.complete && effect != Effect::Deny {
+	let told = if *caller == Caller::User {
+		asked.known
+	} else {
+		asked.complete
+	};
+	if !told && effect != Effect::Deny {
 		return Err(Error::Incomplete);
 	}
 	if effect == Effect::Lasting && *caller != Caller::User {

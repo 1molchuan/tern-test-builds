@@ -978,6 +978,9 @@ fn mount(app: &mut Tern, root: NodeId) {
 			doc.emit(current, InboxAction::Key(key, m));
 		}
 	});
+	ui.on(list, EventKind::KeyUp, |doc, _| {
+		super::defer(doc, |app| needs::key_up(app, Shelf::Center));
+	});
 	ui!(retain ui, list =>
 		<div class="tn-ib-sec needs" role="group" aria-label={tr!("phone.inbox.needs_you")} hidden>
 			<div class="tn-ib-sh">

@@ -133,7 +133,7 @@ pub(crate) fn operate(
 		},
 		Operation::Read(spec) => {
 			return match api::read(session, &spec) {
-				Ok(reading) => Ok(json!(reading)),
+				Ok(reading) => Ok(json!(reading.for_agent())),
 				Err(api::Error::Unknown(_)) => {
 					Ok(json!({"chat": spec, "reply": api::chat(session, &spec)?}))
 				},

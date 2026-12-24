@@ -435,6 +435,19 @@
 		.tn-nd-l:empty {
 			display: none;
 		}
+		/* what a card asks leave for is read before it is given: Options never
+	   stands over it, a short one wraps, and the open card says it once, whole */
+		.tn-nd-card.leave .tn-nd-l {
+			padding-right: 72px;
+		}
+		.tn-nd-card.wraps :is(.tn-nd-t, .tn-nd-l:not(.aside)) {
+			line-height: 1.3;
+			white-space: normal;
+			overflow-wrap: anywhere;
+		}
+		.tn-nd-card.leave.xp .tn-nd-l {
+			display: none;
+		}
 		/* the clock, top right: the secondary ink, warning from 30 s, error from
 	   2 min, one color fading into the next */
 		.tn-nd-time {
@@ -633,6 +646,42 @@
 			overflow: hidden;
 			text-overflow: ellipsis;
 		}
+		/* all of what is asked: it scrolls, its last lines never under the
+	   answers, and the hint below says that there is more */
+		.tn-nd-body {
+			max-height: 220px;
+			margin: 0 14px 12px;
+			padding: 9px 10px;
+			border-radius: 8px;
+			background: var(--fill-2);
+			color: var(--t1);
+			font: 11px/16px var(--mono);
+			white-space: pre-wrap;
+			overflow-wrap: anywhere;
+			overflow-y: auto;
+			scrollbar-width: thin;
+			user-select: text;
+			&[hidden] {
+				display: none;
+			}
+		}
+		.tn-nd-hint {
+			padding: 0 14px 12px;
+			color: var(--t2);
+			font-size: 12px;
+			&.more {
+				display: none;
+			}
+			&.warn {
+				color: var(--warn-ink);
+			}
+			&[hidden] {
+				display: none;
+			}
+		}
+		.tn-nd-body.over + .tn-nd-hint.more {
+			display: block;
+		}
 		.tn-nd-rows {
 			display: flex;
 			flex-direction: column;
@@ -642,7 +691,7 @@
 		}
 		.tn-nd-row {
 			position: relative;
-			height: 36px;
+			min-height: 36px;
 			display: flex;
 			align-items: center;
 			justify-content: center;
@@ -675,13 +724,15 @@
 				font-weight: 400;
 			}
 		}
+		/* read whole before it is picked */
 		.tn-nd-rl {
 			min-width: 0;
+			margin-block: 11px;
+			line-height: 1.35;
+			text-align: left;
 			text-box: trim-both cap alphabetic;
-			overflow-x: clip;
-			overflow-y: visible;
-			text-overflow: ellipsis;
-			white-space: nowrap;
+			white-space: pre-wrap;
+			overflow-wrap: anywhere;
 		}
 		.tn-nd-rn {
 			flex: none;

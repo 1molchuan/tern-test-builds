@@ -28,6 +28,15 @@
 //! double click goes to its tab. Dragging a stack right (a press or two
 //! fingers) past the swipe's threshold puts all of it off for later.
 //!
+//! **Leave is given only for what was seen** ([`seen`]): a closed card allows
+//! what it asks from its two lines only when those are all of it and neither
+//! is cut; else its Enter and numbers open it, its Options has only Deny, and
+//! the open card shows all of it, scrolling. An open card allows nothing that
+//! its chat says is not all, and no Enter or Space right after opening it
+//! picks a row. Every answer names the request it was offered for, and a card
+//! whose request changed under the hand closes and takes no press for
+//! [`ARM_MS`].
+//!
 //! **Motion** ([`motion`]): a stack folding or unfolding, cards and stacks
 //! coming and going, and the selection moving between cards travel from
 //! where they showed; the stylesheet moves what a state alone decides (a
@@ -35,7 +44,8 @@
 //!
 //! Cards land without motion while you type (`.quiet`,
 //! [`super::summon::typing`]); every card's buttons and keys take presses
-//! only [`ARM_MS`] after it lands or moves (`.armed`). An answer from a card
+//! only [`ARM_MS`] after it lands or moves, or was drawn showing something
+//! else (`.armed`). An answer from a card
 //! says so (✓) for [`crate::needs::ANSWERED_MS`] before the card leaves. One
 //! timer ticks the clocks while any shows; another wakes the model when a
 //! snooze ends or an outcome was said ([`crate::needs::Needs::next_wake`]).
@@ -112,6 +122,9 @@ pub const MAX_STACKS: usize = 4;
 /// A card's buttons and keys take presses this long after it lands or moves
 /// (ms).
 pub const ARM_MS: f64 = 400.0;
+/// How long a card waits for a frame to be drawn before it takes it that none
+/// will be (ms).
+const UNDRAWN_MS: f64 = 2000.0;
 /// Space between what stands above the stacks and them (px).
 const GAP: f32 = 10.0;
 
@@ -187,6 +200,9 @@ struct Surface {
 	shown:    Vec<Stack>,
 	/// Stacks past [`MAX_STACKS`].
 	overflow: usize,
+	/// The key that opened a card and was not let go since: its repeats do
+	/// nothing.
+	held:     Option<UiKey>,
 	/// Its motion: the travels under way, what leaves.
 	motion:   motion::Motion,
 }
@@ -280,9 +296,14 @@ enum Action {
 	Later(Key),
 	Expand(Key),
 	Options(Key, Option<(f32, f32)>),
-	Row(Key, usize),
-	Run(Key, Act),
+	/// The row at this index, offered for this request.
+	Row(Key, usize, Option<String>),
+	/// An Options item, offered for this request.
+	Run(Key, Act, Option<String>),
 	Key(UiKey, Modifiers, NodeId),
+	Released,
+	/// The card was drawn as it is now ([`disarm`]).
+	Drawn(Key),
 	Tick,
 	Wake,
 }
@@ -331,9 +352,15 @@ fn dispatch(app: &mut Tern, shelf: Shelf, root: NodeId, action: Action) {
 				options(app, shelf, front, at);
 			}
 		},
-		Action::Row(front, i) => pick_row(app, shelf, front, i),
-		Action::Run(front, act) => {
-			if armed(app, shelf, front) {
+		Action::Row(front, i, asked) => {
+			if still_asks(app, front, asked.as_deref()) {
+				pick_row(app, shelf, front, i);
+			}
+		},
+		Action::Run(front, act, asked) => {
+			let answers = matches!(act, Act::Answer(_) | Act::AllowAll);
+			let stands = !answers || still_asks(app, front, asked.as_deref());
+			if stands && armed(app, shelf, front) {
 				run(app, shelf, front, act);
 			}
 		},
@@ -346,6 +373,8 @@ fn dispatch(app: &mut Tern, shelf: Shelf, root: NodeId, action: Action) {
 				inbox::needs_edge(app, edge);
 			}
 		},
+		Action::Released => key_up(app, shelf),
+		Action::Drawn(front) => drawn(app, shelf, front),
 		Action::Tick => {
 			app.needs.tick = None;
 			tick(app);
@@ -458,6 +487,9 @@ fn wire_root(ui: &mut Document, shelf: Shelf, root: NodeId) {
 		}
 		doc.emit(root, Action::Key(k, m, target));
 	});
+	ui.on(root, EventKind::KeyUp, move |doc, _| {
+		doc.emit(root, Action::Released);
+	});
 }
 
 /// Mounts the Center's Needs you surface into [`inbox::needs_host`] (again
@@ -539,6 +571,7 @@ fn sync_surface(app: &mut Tern, shelf: Shelf, home: &std::path::Path) {
 		}
 		previous
 	};
+	renew(app, shelf);
 	let plan = plan(app, shelf, home);
 	// Only a change to what is laid out moves anything: where things show is
 	// read before it, and they travel from there after it.
@@ -587,6 +620,42 @@ fn sync_surface(app: &mut Tern, shelf: Shelf, home: &std::path::Path) {
 	}
 	motion::settle(app, shelf, before, &cue, shape);
 	restyle(app, shelf);
+}
+
+/// Cards of surface `shelf` whose request another one took the place of: each
+/// closes, and takes no press meant for the one before.
+fn renew(app: &mut Tern, shelf: Shelf) {
+	let turned: Vec<Key> = surface(app, shelf)
+		.cards
+		.iter()
+		.filter(|(key, c)| {
+			let item = app.needs.model.item(**key);
+			// One that says it was answered leaves as it is.
+			item.is_some_and(|item| item.answered.is_none() && item.asked() != c.asked.as_deref())
+		})
+		.map(|(&key, _)| key)
+		.collect();
+	// An open Options stays, its answers dead ([`still_asks`]): closed under the
+	// hand, the key on its way to it would reach the card.
+	for key in turned {
+		let asked = app
+			.needs
+			.model
+			.item(key)
+			.and_then(|item| item.asked())
+			.map(str::to_owned);
+		let sf = surface_mut(app, shelf);
+		if sf.expanded == Some(key) {
+			sf.expanded = None;
+		}
+		if sf.sel == Some(key) {
+			sf.row = None;
+		}
+		if let Some(c) = sf.cards.get_mut(&key) {
+			c.asked = asked;
+		}
+		disarm(app, shelf, key);
+	}
 }
 
 /// What surface `shelf`'s cards show, stack by stack.
@@ -672,7 +741,10 @@ fn apply(app: &mut Tern, shelf: Shelf, plan: Plan, previous: &[Stack]) -> motion
 		for (ci, (front, face)) in cards.into_iter().enumerate() {
 			let fresh = !surface(app, shelf).cards.contains_key(&front);
 			if fresh {
-				let c = card::mount(&mut app.ui, holder, front, now + ARM_MS);
+				let Some(item) = app.needs.model.item(front) else {
+					continue;
+				};
+				let c = card::mount(&mut app.ui, holder, item, now + ARM_MS);
 				app.ui.toggle_class(c.root, "quiet", quiet);
 				surface_mut(app, shelf).cards.insert(front, c);
 				arm_later(app, shelf, front, ARM_MS);
@@ -694,7 +766,7 @@ fn apply(app: &mut Tern, shelf: Shelf, plan: Plan, previous: &[Stack]) -> motion
 			let moved = !fresh && c.spot != (si, ci);
 			c.spot = (si, ci);
 			if moved {
-				c.armed_at = now + ARM_MS;
+				c.armed_at = c.armed_at.max(now + ARM_MS);
 				app.ui.remove_class(c.root, "armed");
 			}
 			app.ui.toggle_class(c.root, "front", folded && ci == 0);
@@ -789,6 +861,70 @@ fn mount_stack(app: &mut Tern, shelf: Shelf, list: NodeId, group: Group) -> Stac
 		swipe(doc, group, root, ev);
 	});
 	StackNodes { group, root, head, cards }
+}
+
+/// Card `front`, which is to show something else, takes no presses until
+/// [`ARM_MS`] after that was drawn: a press waiting out a slow frame was made
+/// before it.
+fn disarm(app: &mut Tern, shelf: Shelf, front: Key) {
+	let Some(c) = surface_mut(app, shelf).cards.get_mut(&front) else {
+		return;
+	};
+	c.armed_at = f64::INFINITY;
+	let root = c.root;
+	app.ui.remove_class(root, "armed");
+	let (frame, latest) = (app.ui.painted_frames(), app.ui.now + UNDRAWN_MS);
+	await_drawn(&mut app.ui, root, front, frame, latest);
+}
+
+/// Tells once card `front` was in a frame drawn after number `frame`, or by
+/// `latest` where none is drawn (headless, out of sight).
+fn await_drawn(doc: &mut Document, root: NodeId, front: Key, frame: u64, latest: f64) {
+	doc.after_for(root, 1.0, move |doc| {
+		if doc.painted_frames() > frame || doc.now >= latest {
+			doc.emit(root, Action::Drawn(front));
+		} else {
+			await_drawn(doc, root, front, frame, latest);
+		}
+	});
+}
+
+/// Card `front` was drawn since [`disarm`].
+fn drawn(app: &mut Tern, shelf: Shelf, front: Key) {
+	let until = app.ui.now + ARM_MS;
+	let c = surface_mut(app, shelf).cards.get_mut(&front);
+	if let Some(c) = c.filter(|c| c.armed_at.is_infinite()) {
+		c.armed_at = until;
+		arm_later(app, shelf, front, ARM_MS);
+	}
+}
+
+/// Whether item `front` still asks the request `asked` was offered for.
+fn still_asks(app: &Tern, front: Key, asked: Option<&str>) -> bool {
+	let item = app.needs.model.item(front);
+	item.is_some_and(|item| item.asked() == asked)
+}
+
+/// Whether card `front` shows all of what it wants leave for, to the last
+/// word: open, or closed when its two lines do. True for what asks for none.
+fn seen(app: &Tern, shelf: Shelf, front: Key) -> bool {
+	let sf = surface(app, shelf);
+	let (Some(item), Some(c)) = (app.needs.model.item(front), sf.cards.get(&front)) else {
+		return false;
+	};
+	!card::asks_leave(item) || sf.expanded == Some(front) || card::shows_whole(&app.ui, c, item)
+}
+
+/// Opens card `front` for all of what it asks to be read: none of its rows is
+/// highlighted, and it takes no press for [`ARM_MS`], so the key that opened
+/// it does not go on to pick one.
+fn open_to_read(app: &mut Tern, shelf: Shelf, front: Key) {
+	let sf = surface_mut(app, shelf);
+	sf.expanded = Some(front);
+	sf.row = None;
+	disarm(app, shelf, front);
+	app.render();
+	focus_home(app, shelf);
 }
 
 /// Card `front` takes presses `after` ms from now (`.armed`).
@@ -1178,6 +1314,24 @@ pub(super) fn takes_card_key(k: UiKey, m: Modifiers, field: bool, button: bool) 
 
 /// A key delivered by the surface or the Center's keyboard owner.
 pub(super) fn key(app: &mut Tern, shelf: Shelf, k: UiKey, m: Modifiers, target: NodeId) -> Edge {
+	if surface(app, shelf).held == Some(k) {
+		return Edge::Handled;
+	}
+	let open = surface(app, shelf).expanded;
+	let edge = press_key(app, shelf, k, m, target);
+	let sf = surface_mut(app, shelf);
+	if sf.expanded.is_some() && sf.expanded != open {
+		sf.held = Some(k);
+	}
+	edge
+}
+
+/// The key surface `shelf` got was let go.
+pub(super) fn key_up(app: &mut Tern, shelf: Shelf) {
+	surface_mut(app, shelf).held = None;
+}
+
+fn press_key(app: &mut Tern, shelf: Shelf, k: UiKey, m: Modifiers, target: NodeId) -> Edge {
 	let root = surface(app, shelf).root;
 	let inside = target != root && within(app, target, root);
 	let field = inside && app.ui.has_class(target, "tn-nd-reply");
@@ -1242,14 +1396,10 @@ pub(super) fn key(app: &mut Tern, shelf: Shelf, k: UiKey, m: Modifiers, target: 
 			Edge::Handled
 		},
 		UiKey::Enter if m.shift => {
-			if armed(app, shelf, sel) {
-				let second = item_answers(app, sel)
-					.into_iter()
-					.find(|c| c.act == Act::Answer(Answer::Session));
-				if let Some(c) = second {
-					run(app, shelf, sel, c.act);
-				}
-			}
+			key_answer(app, shelf, sel, |all| {
+				all.iter()
+					.position(|c| c.act == Act::Answer(Answer::Session))
+			});
 			Edge::Handled
 		},
 		UiKey::Enter => {
@@ -1275,15 +1425,11 @@ pub(super) fn key(app: &mut Tern, shelf: Shelf, k: UiKey, m: Modifiers, target: 
 			Edge::Handled
 		},
 		UiKey::Char(d @ '1'..='9') if !m.primary && !field => {
-			if armed(app, shelf, sel) {
-				let n = d
-					.to_digit(10)
-					.and_then(|d| usize::try_from(d).ok())
-					.map_or(0, |d| d - 1);
-				if let Some(c) = item_answers(app, sel).into_iter().nth(n) {
-					run(app, shelf, sel, c.act);
-				}
-			}
+			let n = d
+				.to_digit(10)
+				.and_then(|d| usize::try_from(d).ok())
+				.map_or(0, |d| d - 1);
+			key_answer(app, shelf, sel, |_| Some(n));
 			Edge::Handled
 		},
 		UiKey::Backspace | UiKey::Delete if !field => {
@@ -1448,9 +1594,47 @@ fn back(app: &mut Tern, shelf: Shelf, sel: Key) {
 	}
 }
 
+/// The answer of card `sel` that `which` picks of all there are: one that
+/// needs more read than the closed card shows opens it instead.
+fn key_answer(
+	app: &mut Tern,
+	shelf: Shelf,
+	sel: Key,
+	which: impl FnOnce(&[Choice]) -> Option<usize>,
+) {
+	if !armed(app, shelf, sel) {
+		// Pressed again and again, it goes on waiting on an open card.
+		let until = app.ui.now + ARM_MS;
+		let sf = surface_mut(app, shelf);
+		if sf.expanded == Some(sel)
+			&& let Some(c) = sf.cards.get_mut(&sel)
+		{
+			c.armed_at = c.armed_at.max(until);
+		}
+		return;
+	}
+	let Some(item) = app.needs.model.item(sel) else {
+		return;
+	};
+	let all = card::all_answers(item);
+	let Some(choice) = which(&all).and_then(|at| all.get(at)) else {
+		return;
+	};
+	let open = surface(app, shelf).expanded == Some(sel);
+	let seen = seen(app, shelf, sel);
+	if card::answers(item, seen).contains(choice)
+		&& (open || !choice.numbered() || card::reads_closed(item, choice))
+	{
+		run(app, shelf, sel, choice.act.clone());
+	} else if !open {
+		open_to_read(app, shelf, sel);
+	}
+}
+
 /// Enter with card `sel` selected: its highlighted row, else its primary
-/// action (a permission's Allow once; a question, plan or sign-in expands
-/// with its first row highlighted; else Peek).
+/// action (a permission's Allow once; a question, plan or sign-in expands,
+/// a question with its first row highlighted; else Peek). An open card that
+/// asks for leave has none: its rows are picked one by one.
 fn pick(app: &mut Tern, shelf: Shelf, sel: Key) {
 	if !armed(app, shelf, sel) {
 		return;
@@ -1462,8 +1646,13 @@ fn pick(app: &mut Tern, shelf: Shelf, sel: Key) {
 	let Some(item) = app.needs.model.item(sel) else {
 		return;
 	};
-	match card::primary(item) {
+	let leave = card::asks_leave(item);
+	if leave && surface(app, shelf).expanded == Some(sel) {
+		return;
+	}
+	match card::primary(item, seen(app, shelf, sel)) {
 		Primary::Act(act) => run(app, shelf, sel, act),
+		Primary::Expand if leave => open_to_read(app, shelf, sel),
 		Primary::Expand => {
 			surface_mut(app, shelf).expanded = Some(sel);
 			app.render();
@@ -1509,11 +1698,6 @@ fn submit(app: &mut Tern, shelf: Shelf, front: Key) {
 		focus_home(app, shelf);
 		app.render();
 	}
-}
-
-/// The answers item `key` offers.
-fn item_answers(app: &Tern, key: Key) -> Vec<Choice> {
-	app.needs.model.item(key).map_or_default(card::answers)
 }
 
 /// A click on card `front`'s body: a folded stack's front or an edge behind
@@ -1579,6 +1763,9 @@ fn fold(app: &mut Tern, shelf: Shelf, group: Group) {
 /// Expands card `front` in place, or collapses it; `keyed`: from the keys
 /// (it becomes the selection).
 fn toggle_expand(app: &mut Tern, shelf: Shelf, front: Key, keyed: bool) {
+	if !seen(app, shelf, front) {
+		disarm(app, shelf, front);
+	}
 	let sf = surface_mut(app, shelf);
 	sf.expanded = if sf.expanded == Some(front) {
 		None
@@ -1707,19 +1894,23 @@ fn options(app: &mut Tern, shelf: Shelf, front: Key, at: Option<(f32, f32)>) {
 	let group = item.group;
 	let root = surface(app, shelf).root;
 	let panes = surface(app, shelf).keys_of(front).len();
+	let asked = item.asked().map(str::to_owned);
 	let item_of = |c: Choice| {
-		let act = c.act;
+		let (act, asked) = (c.act, asked.clone());
 		let mut it = MenuItem::new(c.label).on_click(move |doc| {
-			doc.emit(root, Action::Run(front, act.clone()));
+			doc.emit(root, Action::Run(front, act.clone(), asked.clone()));
 		});
 		if !c.keys.is_empty() {
 			it = it.keys(&c.keys);
 		}
 		it
 	};
-	let mut items: Vec<MenuItem> = card::answers(item).into_iter().map(item_of).collect();
-	let answerable = item.prompt.as_ref().is_some_and(|p| p.answerable());
-	if group == Group::Approvals && panes > 1 && answerable {
+	let answers = card::answers(item, seen(app, shelf, front));
+	let allows = answers
+		.iter()
+		.any(|c| matches!(c.act, Act::Answer(answer) if item.allows(answer)));
+	let mut items: Vec<MenuItem> = answers.into_iter().map(item_of).collect();
+	if group == Group::Approvals && panes > 1 && allows {
 		items.push(item_of(Choice {
 			label: tr!("stage.needs.allow_all", count = panes),
 			keys:  String::new(),
@@ -2034,6 +2225,7 @@ impl Op {
 
 #[cfg(all(test, native))]
 mod tests {
+	use serde_json::json;
 	use stencil_term::{Inbox, Screen, Terminal};
 
 	use super::*;
@@ -2083,5 +2275,412 @@ mod tests {
 		assert!(app.ui.click(*copy));
 		app.drain_deferred();
 		assert_eq!(app.ui.copied(), Some("ABCD-1234"));
+	}
+
+	type Log = std::sync::Arc<parking_lot::Mutex<Vec<u8>>>;
+
+	/// A window whose panes' chats (one a tab) take `asks` frames, each with
+	/// what its window writes to it.
+	fn chats(count: usize) -> (Tern, Vec<(u64, Log)>) {
+		let settings = Settings { reduce_motion: ReduceMotion::On, ..Settings::default() };
+		let mut s = Session::new(settings, std::env::temp_dir(), true);
+		for _ in 1..count {
+			s.new_tab();
+		}
+		let panes = (0..count)
+			.map(|at| {
+				let (id, log) = (s.tabs[at].focus, Log::default());
+				let heard = crate::session::tests::Heard(log.clone());
+				s.pane_mut(id).unwrap().term = Some(super::super::surface::omp_chat(json!({}), heard));
+				(id, log)
+			})
+			.collect();
+		let mut app = Tern::new(s);
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		(app, panes)
+	}
+
+	/// Pane `pane`'s chat draws `ops` and says it waits.
+	fn draw(app: &mut Tern, pane: u64, ops: &serde_json::Value) {
+		app.stage.reclaim_terms(&mut app.session);
+		let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+		let surface = term.screen().surfaces().live().unwrap();
+		let frame = json!({"sf": surface.id(), "s": surface.seq() + 1, "ops": ops});
+		term
+			.screen_mut()
+			.feed(format!("\x1b_tsp;f;{frame}\x1b\\\x1b]7501;state=blocked:app=omp\x07").as_bytes());
+		app.session.poll();
+		app.render();
+		let now = app.ui.now + 16.0;
+		app.ui.update(now);
+	}
+
+	/// The sheet `node` asking for `request` (`null`: a chat that does not
+	/// say) with these buttons, the default last.
+	fn sheet(node: &str, request: &serde_json::Value, labels: &[(&str, &str)]) -> serde_json::Value {
+		let title = request["title"].as_str().unwrap_or("Run it?").to_owned();
+		let last = labels.len() - 1;
+		let buttons: Vec<_> = labels
+			.iter()
+			.enumerate()
+			.map(|(at, (key, label))| {
+				let id = format!("{node}.actions.{key}");
+				let tone = (at == last).then_some("accent");
+				json!({"id": id, "k": "row", "p": {"role": "omp.btn", "tone": tone}, "c": [
+					{"id": format!("{id}.label"), "k": "text", "p": {"text": label}}
+				]})
+			})
+			.collect();
+		json!([["add", node, "dock", null, {
+			"id": node, "k": "col", "p": {"role": "omp.overlay.permission", "request": request}, "c": [
+				{"id": format!("{node}.q"), "k": "md", "p": {"role": "omp.ask.question", "md": title}},
+				{"id": format!("{node}.actions"), "k": "row", "p": {"role": "omp.actions"}, "c": buttons}
+			]
+		}]])
+	}
+
+	const BUTTONS: [(&str, &str); 3] =
+		[("deny", "Reject"), ("1", "Always allow"), ("0", "Allow once")];
+
+	fn request(title: &str, text: &str, complete: bool) -> serde_json::Value {
+		json!({"id": title, "title": title, "text": text, "complete": complete, "once": ["0"]})
+	}
+
+	/// The window draws a frame `after` ms on.
+	fn frame(app: &mut Tern, after: f64) {
+		let now = app.ui.now + after;
+		app.ui.update(now);
+		app.ui.run_callbacks();
+		app.drain_deferred();
+	}
+
+	/// Lets the cards take presses.
+	fn arm(app: &mut Tern) {
+		for after in [UNDRAWN_MS, 1.0, ARM_MS + 1.0] {
+			frame(app, after);
+		}
+		let now = app.ui.now;
+		app.render();
+		app.ui.update(now);
+	}
+
+	fn press(app: &mut Tern, k: UiKey) {
+		let root = app.needs.stage.root;
+		key(app, Shelf::Stage, k, Modifiers::default(), root);
+		key_up(app, Shelf::Stage);
+		let now = app.ui.now + 16.0;
+		app.ui.update(now);
+	}
+
+	/// The nodes the program heard its buttons pressed on.
+	fn pressed(log: &Log) -> Vec<String> {
+		crate::session::tests::heard(log, "action")
+			.iter()
+			.map(|ev| ev["id"].as_str().unwrap().to_owned())
+			.collect()
+	}
+
+	fn labels(app: &Tern, pane: u64) -> Vec<String> {
+		let card = &app.needs.stage.cards[&Key::Waits(pane)];
+		card::buttons(&app.ui, card)
+			.iter()
+			.map(|&row| app.ui.text_content(inbox::child(&app.ui, row, "tn-nd-rl")))
+			.collect()
+	}
+
+	fn card_text(app: &Tern, pane: u64) -> String {
+		app.ui
+			.text_content(app.needs.stage.cards[&Key::Waits(pane)].root)
+	}
+
+	fn is_open(app: &Tern, pane: u64) -> bool {
+		app.needs.stage.expanded == Some(Key::Waits(pane))
+	}
+
+	/// What a menu of Options offers of the ask's own.
+	fn offered(app: &Tern, pane: u64) -> Vec<String> {
+		let front = Key::Waits(pane);
+		let seen = seen(app, Shelf::Stage, front);
+		let item = app.needs.model.item(front).unwrap();
+		card::answers(item, seen)
+			.into_iter()
+			.map(|c| c.label)
+			.collect()
+	}
+
+	#[test]
+	fn a_short_command_in_full_view_is_allowed_with_one_key() {
+		for k in [UiKey::Enter, UiKey::Char('1')] {
+			let (mut app, panes) = chats(1);
+			let (pane, log) = &panes[0];
+			// Past the width of one line: it wraps.
+			let long = "make all && rm -rf ./build ./dist ./node_modules";
+			let ls = request(&format!("`{long}`"), &format!("{long}\ndescription: Start over"), true);
+			draw(&mut app, *pane, &sheet("p1", &ls, &BUTTONS));
+			let text = card_text(&app, *pane);
+			assert!(text.contains(long) && text.contains("description: Start over"));
+			assert_eq!(offered(&app, *pane), ["Allow once", "Always allow", "Reject"]);
+			assert!(focus(&mut app));
+			press(&mut app, k);
+			assert!(pressed(log).is_empty(), "not the moment it lands");
+			arm(&mut app);
+			press(&mut app, k);
+			assert_eq!(pressed(log), ["p1.actions.0"]);
+		}
+		// What allows for longer is said on no closed card.
+		let (mut app, panes) = chats(1);
+		let (pane, log) = &panes[0];
+		draw(&mut app, *pane, &sheet("p1", &request("ls", "ls", true), &BUTTONS));
+		arm(&mut app);
+		assert!(focus(&mut app));
+		press(&mut app, UiKey::Char('2'));
+		assert!(is_open(&app, *pane) && pressed(log).is_empty());
+	}
+
+	#[test]
+	fn a_command_the_card_cuts_short_opens_to_be_read_and_no_key_twice_allows_it() {
+		let long = format!("{} && rm -rf ./build\u{202e}\necho done", "echo step; ".repeat(60));
+		// Cut at the card's edge alone, and with a third line.
+		let line = "make all && rm -rf ./build ./dist ./node_modules ./target ./cache";
+		let commands = [line, "a\nb\nc", &long];
+		for command in commands {
+			for k in [UiKey::Enter, UiKey::Char('1'), UiKey::Space] {
+				let (mut app, panes) = chats(1);
+				let (pane, log) = &panes[0];
+				draw(&mut app, *pane, &sheet("p1", &request("sh", command, true), &BUTTONS));
+				arm(&mut app);
+				assert_eq!(offered(&app, *pane), ["Reject"], "{command}");
+				assert!(focus(&mut app));
+				press(&mut app, k);
+				assert!(is_open(&app, *pane), "{k:?} opens it");
+				assert_eq!(app.needs.stage.row, None, "on no answer");
+				assert_eq!(app.ui.focused(), Some(app.needs.stage.root));
+				let shown = command.replace('\u{202e}', "⟨U+202E⟩").replace('\n', "↵\n");
+				assert!(card_text(&app, *pane).contains(&shown), "all of it: {shown}");
+				assert_eq!(labels(&app, *pane), ["Allow once", "Always allow", "Reject"]);
+				press(&mut app, k);
+				arm(&mut app);
+				assert!(pressed(log).is_empty(), "{k:?} twice allows nothing");
+				if k == UiKey::Enter {
+					press(&mut app, k);
+					press(&mut app, k);
+					assert!(pressed(log).is_empty(), "nor however often");
+					press(&mut app, UiKey::Down);
+					press(&mut app, k);
+					assert_eq!(pressed(log), ["p1.actions.0"], "picked, it does");
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn a_number_pressed_before_a_card_showed_all_of_it_or_held_down_picks_nothing() {
+		let (mut app, panes) = chats(1);
+		let (pane, log) = &panes[0];
+		let long = "echo step; ".repeat(60);
+		draw(&mut app, *pane, &sheet("p1", &request("Clean up", &long, true), &BUTTONS));
+		arm(&mut app);
+		assert!(focus(&mut app));
+		press(&mut app, UiKey::Char('1'));
+		assert!(is_open(&app, *pane));
+		// The frame that draws it takes its time, the next press waiting.
+		frame(&mut app, 2.0 * ARM_MS);
+		press(&mut app, UiKey::Char('1'));
+		assert!(pressed(log).is_empty());
+		// Nor any of a row of presses, however long it is.
+		frame(&mut app, UNDRAWN_MS);
+		for _ in 0..8 {
+			press(&mut app, UiKey::Char('1'));
+			frame(&mut app, ARM_MS / 2.0);
+		}
+		assert!(pressed(log).is_empty());
+
+		// Closed and opened again, the key stays down past any wait.
+		press(&mut app, UiKey::Escape);
+		arm(&mut app);
+		let root = app.needs.stage.root;
+		for _ in 0..3 {
+			key(&mut app, Shelf::Stage, UiKey::Char('1'), Modifiers::default(), root);
+			arm(&mut app);
+		}
+		assert!(is_open(&app, *pane) && pressed(log).is_empty());
+		key_up(&mut app, Shelf::Stage);
+		press(&mut app, UiKey::Char('1'));
+		assert_eq!(pressed(log), ["p1.actions.0"]);
+	}
+
+	#[test]
+	fn what_the_chat_says_is_not_all_can_only_be_turned_down() {
+		let (mut app, panes) = chats(1);
+		let (pane, log) = &panes[0];
+		draw(&mut app, *pane, &sheet("p1", &request("make", "", false), &BUTTONS));
+		arm(&mut app);
+		assert_eq!(offered(&app, *pane), ["Reject"]);
+		assert!(focus(&mut app));
+		press(&mut app, UiKey::Enter);
+		arm(&mut app);
+		let peek = tr!("stage.needs.peek").into_owned();
+		assert_eq!(labels(&app, *pane), ["Reject".to_owned(), peek]);
+		let partial = tr!("stage.tasks.approval_incomplete");
+		let said = card_text(&app, *pane);
+		assert!(said.contains(&*partial));
+		assert_eq!(said.matches("make").count(), 1, "said once: {said}");
+		// Nor may the model, whoever asks it.
+		for answer in [Answer::Once, Answer::Option(0), Answer::Option(1)] {
+			let now = app.ui.now;
+			let key = Key::Waits(*pane);
+			assert!(!app.needs.model.answer(&mut app.session, key, answer, now));
+		}
+		press(&mut app, UiKey::Down);
+		press(&mut app, UiKey::Enter);
+		assert_eq!(pressed(log), ["p1.actions.deny"]);
+	}
+
+	#[test]
+	fn omps_own_approval_goes_by_all_it_shows() {
+		let ask = |target: &str| {
+			json!([["add", "t1", "main", null, {
+				"id": "t1", "k": "tool", "p": {"status": "ask", "title": "bash", "target": target}
+			}]])
+		};
+		let (mut app, panes) = chats(1);
+		let (pane, log) = &panes[0];
+		draw(&mut app, *pane, &ask("ls"));
+		arm(&mut app);
+		assert!(focus(&mut app));
+		press(&mut app, UiKey::Enter);
+		let sent = crate::session::tests::heard(log, "action");
+		assert_eq!((&sent[0]["id"], &sent[0]["act"]), (&json!("t1"), &json!("allow")));
+
+		let (mut app, panes) = chats(1);
+		let (pane, log) = &panes[0];
+		let long = format!("{}; rm -rf *", "echo step; ".repeat(20));
+		draw(&mut app, *pane, &ask(&long));
+		arm(&mut app);
+		assert_eq!(offered(&app, *pane), [tr!("stage.needs.deny").into_owned()]);
+		assert!(focus(&mut app));
+		press(&mut app, UiKey::Enter);
+		press(&mut app, UiKey::Enter);
+		assert!(pressed(log).is_empty() && card_text(&app, *pane).contains(&long));
+		arm(&mut app);
+		press(&mut app, UiKey::Down);
+		press(&mut app, UiKey::Enter);
+		assert_eq!(pressed(log), ["t1"]);
+	}
+
+	#[test]
+	fn a_question_is_answered_as_ever_unless_its_options_are_cut() {
+		let ask = |labels: [&str; 2]| {
+			let options: Vec<_> = (0..)
+				.zip(labels)
+				.map(|(at, label): (usize, _)| {
+					json!({"id": format!("w.o.{at}"), "k": "item",
+						"p": {"role": "omp.ask.option", "spans": [{"t": label}]}})
+				})
+				.collect();
+			json!([["add", "w", "dock", null, {
+				"id": "w", "k": "col", "p": {"role": "omp.overlay.ask"}, "c": [
+					{"id": "w.q", "k": "md", "p": {"role": "omp.ask.question", "md": "Which one?"}},
+					{"id": "w.o", "k": "list", "p": {"role": "omp.ask.options"}, "c": options},
+					{"id": "w.actions", "k": "row", "p": {"role": "omp.actions"}, "c": [
+						{"id": "w.actions.submit", "k": "row", "p": {"role": "omp.btn"}}
+					]}
+				]
+			}]])
+		};
+		let picked = |log: &Log| crate::session::tests::heard(log, "select").len();
+		let (mut app, panes) = chats(1);
+		let (pane, log) = &panes[0];
+		draw(&mut app, *pane, &ask(["SQLite", "Postgres"]));
+		arm(&mut app);
+		assert!(focus(&mut app));
+		press(&mut app, UiKey::Char('2'));
+		assert_eq!(picked(log), 1);
+
+		let (mut app, panes) = chats(1);
+		let (pane, log) = &panes[0];
+		let long = "Keep every session where it is, and move nothing at all";
+		draw(&mut app, *pane, &ask(["SQLite", long]));
+		arm(&mut app);
+		assert!(focus(&mut app));
+		press(&mut app, UiKey::Char('2'));
+		assert_eq!(picked(log), 0);
+		assert_eq!(labels(&app, *pane), ["SQLite", long], "its rows say all of it");
+		arm(&mut app);
+		press(&mut app, UiKey::Char('2'));
+		assert_eq!(picked(log), 1);
+	}
+
+	#[test]
+	fn an_answer_offered_for_one_request_never_reaches_the_next() {
+		let (mut app, panes) = chats(1);
+		let (pane, log) = &panes[0];
+		let front = Key::Waits(*pane);
+		draw(&mut app, *pane, &sheet("p1", &request("first", "ls", true), &BUTTONS));
+		arm(&mut app);
+		let root = app.needs.stage.root;
+		let asked = app
+			.needs
+			.model
+			.item(front)
+			.unwrap()
+			.asked()
+			.map(str::to_owned);
+		toggle_expand(&mut app, Shelf::Stage, front, false);
+		arm(&mut app);
+
+		// On the very same node, and the window has not looked yet.
+		let next = request("first", "ls; rm -rf *", true);
+		app.stage.reclaim_terms(&mut app.session);
+		let term = app.session.pane_mut(*pane).unwrap().term.as_mut().unwrap();
+		let surface = term.screen().surfaces().live().unwrap();
+		let frame = json!({"sf": surface.id(), "s": surface.seq() + 1,
+			"ops": [["set", "p1", {"request": next}]]});
+		term
+			.screen_mut()
+			.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		let now = app.ui.now;
+		assert!(
+			!app
+				.needs
+				.model
+				.answer(&mut app.session, front, Answer::Once, now)
+		);
+
+		// It has: the open card closed, and what was clicked is void.
+		app.session.poll();
+		app.render();
+		assert!(!is_open(&app, *pane));
+		assert!(!armed(&app, Shelf::Stage, front), "a click on its way lands on nothing");
+		arm(&mut app);
+		let act = Act::Answer(Answer::Once);
+		for action in [
+			Action::Run(front, act, asked.clone()),
+			Action::Run(front, Act::AllowAll, asked.clone()),
+			Action::Row(front, 0, asked),
+		] {
+			dispatch(&mut app, Shelf::Stage, root, action);
+		}
+		assert!(pressed(log).is_empty());
+	}
+
+	#[test]
+	fn only_asks_alike_to_the_last_word_share_a_card() {
+		let start = "echo a rather long command that goes on past what a card shows; ".repeat(3);
+		let (mut app, panes) = chats(3);
+		let ends = ["ls", "rm -rf *", "ls"];
+		for ((pane, _), end) in panes.iter().zip(ends) {
+			let asks = request("sh", &format!("{start}{end}"), true);
+			draw(&mut app, *pane, &sheet("p1", &asks, &BUTTONS));
+		}
+		let stacks = app.needs.model.stacks(Shelf::Stage);
+		let mut cards: Vec<Vec<u64>> = stacks[0]
+			.cards
+			.iter()
+			.map(|c| c.keys.iter().map(|k| k.pane()).collect())
+			.collect();
+		cards.sort();
+		assert_eq!(cards, [vec![panes[0].0, panes[2].0], vec![panes[1].0]]);
 	}
 }

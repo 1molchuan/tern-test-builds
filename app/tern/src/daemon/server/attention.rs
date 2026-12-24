@@ -25,7 +25,7 @@ use super::{
 	wire::{ClientSummary, PaneSummary, Summary},
 };
 use crate::{
-	attention::{self, AttentionState, Prompt},
+	attention::{self, AttentionState, Glance, Prompt},
 	daemon::QUICK_WINDOW,
 };
 
@@ -44,8 +44,13 @@ pub(super) struct Attention {
 	message:  String,
 	/// When it entered `state`.
 	since:    Instant,
-	/// The structured prompt it waits on (approval, question, or plan review).
-	prompt:   Option<Prompt>,
+	/// The structured prompt it waits on (approval, question, or plan review),
+	/// and what a Lock Screen shows of it.
+	prompt:   Option<(Prompt, Glance)>,
+	/// Which request that is ([`attention::Request::id`]): two whose first
+	/// words are the same make the same prompt.
+	#[cfg(hosts)]
+	asked:    Option<String>,
 	/// It waits with a notification, not a status report: no report will
 	/// say it stopped, so the user typing into it does.
 	noticed:  bool,
@@ -80,6 +85,8 @@ impl Attention {
 			message:                String::new(),
 			since:                  Instant::now(),
 			prompt:                 None,
+			#[cfg(hosts)]
+			asked:                  None,
 			noticed:                false,
 			#[cfg(hosts)]
 			entered:                Vec::new(),
@@ -96,9 +103,9 @@ impl Attention {
 		self.began
 	}
 
-	/// The structured prompt it waits on.
+	/// The structured prompt it waits on, and what a Lock Screen shows of it.
 	#[cfg(hosts)]
-	pub(super) const fn prompt(&self) -> Option<&Prompt> {
+	pub(super) const fn prompt(&self) -> Option<&(Prompt, Glance)> {
 		self.prompt.as_ref()
 	}
 
@@ -186,12 +193,24 @@ impl Attention {
 	/// Reads the structured prompt it waits on from `screen`, after its state
 	/// or a surface changed.
 	pub(super) fn settle(&mut self, screen: &Screen) {
-		let prompt = (self.state == AttentionState::Waiting)
+		let waits = self.state == AttentionState::Waiting;
+		let request = waits.then(|| attention::request(screen)).flatten();
+		let request = request.map(|(_, request)| request);
+		let prompt = waits
 			.then(|| attention::prompt(screen, &self.message))
-			.flatten();
+			.flatten()
+			.zip(request.as_ref())
+			.map(|(prompt, request)| {
+				let glance = Glance::of(&prompt, request);
+				(prompt, glance)
+			});
 		#[cfg(hosts)]
-		if prompt != self.prompt {
-			self.question += 1;
+		{
+			let asked = request.map(|request| request.id);
+			if prompt != self.prompt || asked != self.asked {
+				self.question += 1;
+			}
+			self.asked = asked;
 		}
 		self.prompt = prompt;
 	}
@@ -267,7 +286,7 @@ impl Pane {
 				.attention
 				.prompt
 				.as_ref()
-				.and_then(Prompt::tool_approval),
+				.and_then(|(prompt, _)| prompt.tool_approval()),
 			shown,
 		}
 	}

@@ -904,6 +904,11 @@ mod tests {
 		use super::super::notices;
 		use crate::session::Alert;
 
+		// "Allow once" on the last notification under the pane's local id.
+		let pressed = |app: &mut Tern, pane: u64| {
+			let allow = notices::last_button(app, pane, "allow-once");
+			notices::clicked(app, &format!("pane:{pane}"), Some(&allow))
+		};
 		// A phone in the background; a pane waits on an approval, and the
 		// window posted nothing about it. A push under the local id carries
 		// the approval's buttons, and "Allow once" is pressed.
@@ -922,8 +927,7 @@ mod tests {
 		assert!(asks(&app, pane), "the pane waits on an approval");
 		app.session.switch_space(home);
 		notices::phase(&mut app, AppPhase::Background);
-		let own = format!("pane:{pane}");
-		assert!(notices::clicked(&mut app, &own, Some("allow-once")));
+		assert!(pressed(&mut app, pane));
 		assert!(notices::take_raise(&mut app), "it acts as a tap: Tern comes forward");
 		assert_eq!(app.session.focus_id(), Some(pane), "on the pane");
 		assert!(sent.lock().is_empty(), "nothing went to the program");
@@ -935,7 +939,7 @@ mod tests {
 		app.session
 			.record(pane, Alert::Waiting, String::from("Allow edit?"));
 		notices::sync(&mut app);
-		assert!(notices::clicked(&mut app, &own, Some("allow-once")));
+		assert!(pressed(&mut app, pane));
 		assert!(!notices::take_raise(&mut app), "answered: Tern stays where it is");
 
 		// The user saw the pane since: that notification is gone, and a
@@ -943,7 +947,7 @@ mod tests {
 		app.session.focus(pane);
 		notices::phase(&mut app, AppPhase::Active);
 		notices::phase(&mut app, AppPhase::Background);
-		assert!(notices::clicked(&mut app, &own, Some("allow-once")));
+		assert!(pressed(&mut app, pane));
 		assert!(notices::take_raise(&mut app), "a tap again");
 
 		// A desktop shows no pushes: its notifications' buttons answer as
@@ -951,7 +955,14 @@ mod tests {
 		let mut window = desktop();
 		let local = window.session.focus_id().expect("a pane");
 		asking(&mut window.session, local);
-		assert!(notices::clicked(&mut window, &format!("pane:{local}"), Some("allow-once")));
+		window
+			.session
+			.record(local, Alert::Waiting, String::from("Allow edit?"));
+		window
+			.ui
+			.handle_input(stencil_ui::InputEvent::WindowFocus(false));
+		notices::sync(&mut window);
+		assert!(pressed(&mut window, local));
 		assert!(!notices::take_raise(&mut window), "answered without coming forward");
 	}
 

@@ -38,7 +38,7 @@ use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 use super::send::End;
 use crate::{
 	activity::{Ask, Phase, Shown},
-	attention::Prompt,
+	attention::{Glance, Prompt},
 };
 
 /// How many seconds a view shows a state before it calls itself stale: the
@@ -570,7 +570,7 @@ impl Asks {
 		&mut self,
 		pane: u64,
 		question: u64,
-		prompt: &Prompt,
+		(prompt, glance): &(Prompt, Glance),
 		at: u64,
 		mint: impl FnOnce() -> Option<String>,
 	) -> Option<Ask> {
@@ -589,11 +589,11 @@ impl Asks {
 		(at < asked.expires).then(|| Ask {
 			id:      asked.id.clone(),
 			kind:    prompt.kind,
-			text:    prompt.text.clone(),
+			text:    glance.text.clone(),
 			short:   prompt.short.clone(),
-			detail:  prompt.detail.clone(),
-			scopes:  prompt.scopes,
-			options: prompt.options.clone(),
+			detail:  glance.detail.clone(),
+			scopes:  glance.scopes,
+			options: glance.options.clone(),
 			expires: Some(asked.expires),
 		})
 	}
@@ -659,8 +659,8 @@ mod tests {
 		}
 	}
 
-	fn test_prompt(scopes: bool) -> Prompt {
-		Prompt {
+	fn test_prompt(scopes: bool) -> (Prompt, Glance) {
+		let prompt = Prompt {
 			kind: crate::attention::AskKind::Permission,
 			text: String::from("Allow?"),
 			short: String::from("Allow?"),
@@ -672,7 +672,18 @@ mod tests {
 				node: String::from("n1"),
 				scopes,
 			},
-		}
+		};
+		let request = crate::attention::Request {
+			id:       String::from("1"),
+			text:     String::from("Allow?"),
+			detail:   None,
+			options:  Vec::new(),
+			once:     Vec::new(),
+			complete: true,
+			known:    true,
+		};
+		let glance = Glance::of(&prompt, &request);
+		(prompt, glance)
 	}
 
 	/// What a look at `now` sees of `shown`, the phone away, nothing

@@ -323,7 +323,52 @@ impl Answer {
 	}
 }
 
+/// What an [`Answer`] does to what a [`Prompt`] asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Effect {
+	/// Turns it down.
+	Deny,
+	/// Allows this one request.
+	Once,
+	/// Allows more than this one, or nobody says for how long: the user's to
+	/// give.
+	Lasting,
+	/// Answers a question.
+	Reply,
+}
+
 impl Prompt {
+	/// What `answer` does to what this asks. A sheet's buttons do not show how
+	/// long they last (its default may well be a lasting one), so one allows
+	/// just once only where its chat says so ([`Request::once`]).
+	#[must_use]
+	pub fn effect(&self, request: &Request, answer: Answer) -> Effect {
+		match (&self.action, answer) {
+			(_, Answer::Deny) => Effect::Deny,
+			(PromptAction::ToolApproval { .. }, Answer::Once) => Effect::Once,
+			(PromptAction::PermissionOverlay { option_ids, deny_btn_id, .. }, Answer::Option(at)) => {
+				let at = usize::from(at);
+				if deny_btn_id.is_some() && option_ids.get(at) == deny_btn_id.as_ref() {
+					Effect::Deny
+				} else if request.once.get(at) == Some(&true) {
+					Effect::Once
+				} else {
+					Effect::Lasting
+				}
+			},
+			_ if self.kind == AskKind::Permission => Effect::Lasting,
+			_ => Effect::Reply,
+		}
+	}
+
+	/// Whether `answer` lets the program do what it asks leave for: only
+	/// whoever saw all of that may give it. A question asks for none.
+	#[must_use]
+	pub fn allows(&self, request: &Request, answer: Answer) -> bool {
+		self.kind != AskKind::Question && self.effect(request, answer) != Effect::Deny
+	}
+
 	/// Whether this prompt can be answered directly from a Lock Screen or
 	/// notification.
 	#[must_use]
@@ -499,6 +544,201 @@ pub struct Request {
 	/// Whether this is all of it. Only a program that says so itself is taken
 	/// to have told all that a permission or plan covers.
 	pub complete: bool,
+	/// Whether this is all there is to go by: it is [`Self::complete`], or its
+	/// program (omp) has no way to say so and this is all its own chat shows.
+	pub known:    bool,
+}
+
+/// The most a card says of a [`Request`] at a glance: its first two lines.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Brief {
+	/// The first line, word for word.
+	pub title: String,
+	/// The second, or nothing.
+	pub more:  String,
+	/// Whether these are all that is known of the request, word for word.
+	pub whole: bool,
+}
+
+impl Request {
+	/// What it asks, unless its detail opens with the same words: many agents
+	/// call a command by the command.
+	#[must_use]
+	pub fn headline(&self) -> Option<&str> {
+		headline(&self.text, self.detail.as_deref())
+	}
+
+	/// All of it, each line break marked ([`broken`]).
+	#[must_use]
+	pub fn body(&self) -> String {
+		let parts = [self.headline(), self.detail.as_deref()];
+		let parts: Vec<_> = parts.into_iter().flatten().map(broken).collect();
+		parts.join("\n")
+	}
+
+	/// The most a card says of it at a glance.
+	#[must_use]
+	pub fn brief(&self) -> Brief {
+		let parts = [self.headline(), self.detail.as_deref()];
+		let mut lines = parts
+			.into_iter()
+			.flatten()
+			.flat_map(|part| part.trim_end_matches('\n').split('\n'));
+		let [title, more] =
+			[lines.next(), lines.next()].map(|line| line.unwrap_or_default().to_owned());
+		// A line of a card draws several blanks as one, and none at its ends.
+		let drawn = |line: &str| line.trim() == line && !line.contains("  ") && !line.contains('\t');
+		let whole = self.known && lines.next().is_none() && drawn(&title) && drawn(&more);
+		Brief { title, more, whole }
+	}
+}
+
+/// `text`, what is asked, unless `detail` opens with the same words.
+#[must_use]
+pub fn headline<'a>(text: &'a str, detail: Option<&str>) -> Option<&'a str> {
+	let text = text.trim();
+	let bare = text.trim_matches('`').trim();
+	if bare.is_empty() {
+		return None;
+	}
+	let rest = detail.unwrap_or_default().trim_start().strip_prefix(bare);
+	let said = rest.is_some_and(|rest| !rest.starts_with(|c: char| !c.is_whitespace()));
+	(!said).then_some(text)
+}
+
+/// `text` with each line break marked: a line that only wraps, or one that
+/// ends in blanks, looks no different otherwise.
+#[must_use]
+pub fn broken(text: &str) -> String {
+	text.trim_end_matches('\n').replace('\n', "↵\n")
+}
+
+/// Whether `text` is one line of at most `columns` columns, a wide character
+/// taking two.
+#[must_use]
+pub fn fits(text: &str, columns: usize) -> bool {
+	let width = |c: char| if c.is_ascii() { 1 } else { 2 };
+	!text.contains('\n') && text.chars().map(width).sum::<usize>() <= columns
+}
+
+/// The most columns of a question a Lock Screen shows: an Android
+/// notification's title is one line.
+const GLANCE_TITLE: usize = 32;
+/// The most columns of the line under it.
+const GLANCE_MORE: usize = 40;
+/// The most columns of a button's label, by how many buttons share the row.
+const GLANCE_LABEL: [usize; MAX_OPTIONS] = [40, 20, 13];
+/// A refusal's label where the chat's own is not offered; the phones' views
+/// say it in English too.
+const GLANCE_DENY: &str = "Deny";
+
+/// What a Lock Screen shows of a prompt, and the answers it may give: the
+/// host decides, as a phone sees only this. It lets the program go on only
+/// where it shows all that is asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Glance {
+	/// The question.
+	pub text:    String,
+	/// The line under it.
+	pub detail:  Option<String>,
+	/// The buttons are Allow for this once or the session, and Deny.
+	pub scopes:  bool,
+	/// The buttons' labels; none for the plain Allow and Deny, or where
+	/// nothing can be answered.
+	pub options: Vec<String>,
+	/// What the buttons give: `opt:N` the Nth, where [`Self::options`] has
+	/// labels.
+	answers:     Vec<Answer>,
+}
+
+impl Glance {
+	/// What a Lock Screen shows of `prompt`, which asks `request`.
+	#[must_use]
+	pub fn of(prompt: &Prompt, request: &Request) -> Self {
+		let brief = request.brief();
+		let whole = brief.whole
+			&& !brief.title.is_empty()
+			&& fits(&brief.title, GLANCE_TITLE)
+			&& fits(&brief.more, GLANCE_MORE);
+		let asks_leave = prompt.kind != AskKind::Question;
+		let (text, detail) = if asks_leave && whole {
+			(brief.title, Some(brief.more).filter(|more| !more.is_empty()))
+		} else {
+			(visible(&prompt.text), prompt.detail.as_deref().map(visible))
+		};
+		let mut glance =
+			Self { text, detail, scopes: false, options: Vec::new(), answers: Vec::new() };
+		let may = |answer: Answer| {
+			!prompt.events(answer).is_empty() && (whole || !prompt.allows(request, answer))
+		};
+		match &prompt.action {
+			PromptAction::DisplayOnly => {},
+			PromptAction::ToolApproval { .. } | PromptAction::PlanReview { .. } if whole => {
+				glance.scopes = prompt.scopes;
+				glance.answers = [Answer::Once, Answer::Session, Answer::Deny]
+					.into_iter()
+					.filter(|&answer| may(answer))
+					.collect();
+			},
+			PromptAction::ToolApproval { .. } | PromptAction::PlanReview { .. } => glance.deny(may),
+			PromptAction::PermissionOverlay { .. }
+			| PromptAction::AskOverlay { .. }
+			| PromptAction::Questions { .. } => {
+				let shown = request.options.len().min(MAX_OPTIONS);
+				let picks: Vec<_> = (0..)
+					.map(Answer::Option)
+					.zip(&request.options[..shown])
+					.filter(|&(answer, _)| may(answer))
+					.collect();
+				let room = GLANCE_LABEL[picks.len().clamp(1, MAX_OPTIONS) - 1];
+				let cut = picks.iter().any(|(_, label)| !fits(label, room));
+				if asks_leave && cut {
+					// Those whose words show; what allows for longer mostly has
+					// many.
+					let room = GLANCE_LABEL[MAX_OPTIONS - 1];
+					glance.offer(picks.into_iter().filter(|(_, label)| fits(label, room)));
+				} else if !cut {
+					glance.offer(picks.into_iter());
+				}
+				if asks_leave && glance.answers.is_empty() {
+					glance.deny(may);
+				}
+			},
+		}
+		glance
+	}
+
+	/// Offers `picks`, by their labels.
+	fn offer<'a>(&mut self, picks: impl Iterator<Item = (Answer, &'a String)>) {
+		(self.answers, self.options) = picks.map(|(answer, label)| (answer, label.clone())).unzip();
+	}
+
+	/// Offers only to turn it down, if `may`. A phone draws Allow beside the
+	/// plain Deny, so this one is a labelled button.
+	fn deny(&mut self, may: impl Fn(Answer) -> bool) {
+		if may(Answer::Deny) {
+			self.answers = vec![Answer::Deny];
+			self.options = vec![GLANCE_DENY.to_owned()];
+		}
+	}
+
+	/// Whether it has any button.
+	#[must_use]
+	pub const fn answerable(&self) -> bool {
+		!self.answers.is_empty()
+	}
+
+	/// The answer a phone that says `said` gives; `None` for one that was not
+	/// offered, such as a phone too old to draw the labelled buttons sends.
+	#[must_use]
+	pub fn answer(&self, said: Answer) -> Option<Answer> {
+		match said {
+			Answer::Option(at) if !self.options.is_empty() => {
+				self.answers.get(usize::from(at)).copied()
+			},
+			said => self.answers.contains(&said).then_some(said),
+		}
+	}
 }
 
 /// The prompt of [`prompt_all`] with all that it asks.
@@ -506,7 +746,13 @@ pub struct Request {
 pub fn request(screen: &Screen) -> Option<(Prompt, Request)> {
 	let doc = screen.surfaces().live()?.doc();
 	let (prompt, node) = read_prompt(screen, "", usize::MAX)?;
-	let told = node.prop("request");
+	let told = node.prop("request").filter(|told| !told.is_null());
+	// omp's own approvals do not say whether they tell all: what they show is
+	// all their user goes by in the chat too. A sheet of another chat says so,
+	// unless it is of a Tern from before it could.
+	let silent = told.is_none()
+		&& (!matches!(prompt.action, PromptAction::PermissionOverlay { .. })
+			|| screen.surfaces().app() == Some("omp"));
 	let said = |key: &str| told?.get(key)?.as_str();
 	let (text, detail, whole) = if let (Some(title), Some(text)) = (said("title"), said("text")) {
 		let whole = told.and_then(|told| told.get("complete")) == Some(&Value::Bool(true));
@@ -525,6 +771,7 @@ pub fn request(screen: &Screen) -> Option<(Prompt, Request)> {
 			.collect(),
 		once:     once(told, &prompt.action),
 		complete: whole,
+		known:    whole || silent,
 	};
 	let mut left = REQUEST_MAX;
 	let texts = std::iter::once(&mut request.text)
@@ -534,6 +781,7 @@ pub fn request(screen: &Screen) -> Option<(Prompt, Request)> {
 		if text.len() > left {
 			text.truncate(text.floor_char_boundary(left));
 			request.complete = false;
+			request.known = false;
 		}
 		left -= text.len();
 	}
@@ -557,9 +805,17 @@ fn shown(doc: &Document, node: &Node, prompt: &Prompt) -> (String, String) {
 	}
 	let mut detail = Vec::new();
 	let text = if matches!(prompt.action, PromptAction::ToolApproval { .. }) {
-		detail.extend(doc.children(node).map(|child| node_text(doc, child)));
 		let words = ["title", "target"].map(|key| node.prop(key).and_then(Value::as_str));
-		words.into_iter().flatten().collect::<Vec<_>>().join(" ")
+		let words = words.into_iter().flatten().collect::<Vec<_>>().join(" ");
+		if words.is_empty() {
+			node_text(doc, node)
+		} else {
+			let meta = node.prop("meta").and_then(Value::as_array);
+			let meta = meta.into_iter().flatten().filter_map(Value::as_str);
+			detail.extend(meta.map(str::to_owned));
+			detail.extend(doc.children(node).map(|child| node_text(doc, child)));
+			words
+		}
 	} else {
 		beside(doc, node, &mut detail);
 		find_node(doc, node, &|n| role(n) == "omp.ask.question").map_or_default(|n| node_text(doc, n))
@@ -1300,10 +1556,153 @@ mod tests {
 		// An older chat shows as much, but cannot say that it is all.
 		let shown = sheet(Value::Null);
 		assert_eq!((shown.text.as_str(), shown.detail.as_deref()), ("`make …`", Some("make all")));
-		assert!(!shown.complete);
+		assert!(!shown.complete && !shown.known);
 		for other in [json!("true"), json!(1), Value::Null] {
 			let told = json!({"id": "1", "title": "Run", "text": "make", "complete": other});
 			assert!(!sheet(told).complete);
 		}
+	}
+
+	/// A screen of omp's whose tool call asks to run `target`.
+	fn omp_asking(target: &str, props: &Value) -> Screen {
+		let mut tool = json!({"status": "ask", "title": "bash", "target": target});
+		for (key, value) in props.as_object().into_iter().flatten() {
+			tool[key] = value.clone();
+		}
+		asking(json!({"id": "t1", "k": "tool", "p": tool}))
+	}
+
+	/// A sheet asking for `told` with these buttons, the default last.
+	fn sheet_asking(told: &Value, labels: &[(&str, &str)]) -> Screen {
+		let buttons: Vec<_> = labels
+			.iter()
+			.map(|(key, label)| {
+				let id = format!("p.actions.{key}");
+				json!({"id": id, "k": "row", "p": {"role": "omp.btn"},
+					"c": [{"id": format!("{id}.label"), "k": "text", "p": {"text": label}}]})
+			})
+			.collect();
+		asking(json!({"id": "p", "k": "col",
+			"p": {"role": "omp.overlay.permission", "request": told}, "c": [
+			{"id": "p.q", "k": "md", "p": {"role": "omp.ask.question", "md": told["title"]}},
+			{"id": "p.actions", "k": "row", "p": {"role": "omp.actions"}, "c": buttons}
+		]}))
+	}
+
+	/// What a Lock Screen shows of `screen`, as the daemon reads it.
+	fn glance(screen: &Screen) -> Glance {
+		let (_, request) = request(screen).expect("a request");
+		Glance::of(&prompt(screen, "Allow edit?").expect("a prompt"), &request)
+	}
+
+	const ALLOWS: [Answer; 2] = [Answer::Once, Answer::Session];
+
+	#[test]
+	fn a_brief_is_whole_only_when_it_has_every_word() {
+		let brief = |text: &str, detail: &str| {
+			let told = json!({"id": "1", "title": text, "text": detail, "complete": true});
+			request(&sheet_asking(&told, &[]))
+				.expect("a request")
+				.1
+				.brief()
+		};
+		let ls = brief("`ls -la`", "ls -la\ndescription: List files");
+		assert_eq!(
+			(ls.title.as_str(), ls.more.as_str(), ls.whole),
+			("ls -la", "description: List files", true)
+		);
+		// What a summary drops without a sign: marks, and all but one sentence.
+		assert_eq!(brief("rm *", "rm *").title, "rm *");
+		assert!(!brief("One. Two?", "a\nb\nc").whole);
+		assert!(!brief("sh", "a\nb").whole, "a title and two lines");
+		// What one line would not draw as it is.
+		assert!(!brief("touch", "touch a  b").whole);
+		assert!(!brief("touch", "touch a\tb").whole);
+	}
+
+	#[test]
+	fn a_lock_screen_allows_only_what_it_shows_whole() {
+		let buttons = [("deny", "Reject"), ("1", "Always allow"), ("0", "Allow once")];
+		let told = |text: &str, complete: bool| json!({"id": "1", "title": "Run", "text": text, "complete": complete, "once": ["0"]});
+		let short = glance(&sheet_asking(&told("ls", true), &buttons));
+		assert_eq!((short.text.as_str(), short.detail.as_deref()), ("Run", Some("ls")));
+		assert_eq!(short.options, ["Allow once", "Always allow", "Reject"]);
+		assert_eq!(short.answer(Answer::Option(0)), Some(Answer::Option(0)));
+
+		// Too long for it, or not all: the one button turns it down, and an
+		// answer to an Allow it never had is none.
+		let long = format!("{}rm -rf *", "echo step; ".repeat(12));
+		for screen in [
+			sheet_asking(&told(&long, true), &buttons),
+			sheet_asking(&told("ls", false), &buttons),
+			sheet_asking(&told("one\ntwo", true), &buttons),
+		] {
+			let cut = glance(&screen);
+			assert_eq!(cut.options, ["Reject"]);
+			let (prompt, _) = request(&screen).unwrap();
+			let given = cut.answer(Answer::Option(0)).expect("its button");
+			assert_eq!(prompt.events(given)[0]["id"], "p.actions.deny");
+			for answer in ALLOWS
+				.into_iter()
+				.chain([Answer::Option(1), Answer::Option(2)])
+			{
+				assert_eq!(cut.answer(answer), None, "{answer:?}");
+			}
+		}
+
+		// A button too narrow for its words is left out: they say how long it
+		// lasts.
+		let wordy = [("deny", "No"), ("1", "Yes, and don't ask again"), ("0", "Yes")];
+		assert_eq!(glance(&sheet_asking(&told("ls", true), &wordy)).options, ["Yes", "No"]);
+	}
+
+	#[test]
+	fn omps_approval_keeps_its_buttons_on_a_lock_screen_unless_it_is_cut() {
+		let short = glance(&omp_asking("ls", &json!({"confirm": "scopes"})));
+		assert_eq!(short.text, "bash ls");
+		assert!(short.scopes && short.options.is_empty());
+		for answer in [Answer::Once, Answer::Session, Answer::Deny] {
+			assert_eq!(short.answer(answer), Some(answer));
+		}
+		let long = "echo step; ".repeat(20);
+		let told = json!({"request": {"id": "1", "title": "bash", "text": "ls", "complete": false}});
+		for screen in [omp_asking(&long, &json!({})), omp_asking("ls", &told)] {
+			let cut = glance(&screen);
+			// A phone draws Allow beside a plain Deny, so this one is labelled.
+			assert_eq!((cut.scopes, cut.options.as_slice()), (false, &["Deny".to_owned()][..]));
+			assert_eq!(cut.answer(Answer::Option(0)), Some(Answer::Deny));
+			assert_eq!(cut.answer(Answer::Deny), Some(Answer::Deny));
+			for answer in ALLOWS {
+				assert_eq!(cut.answer(answer), None);
+			}
+		}
+	}
+
+	#[test]
+	fn a_lock_screen_asks_a_question_only_with_options_read_whole() {
+		let ask = |labels: &[&str]| {
+			let options: Vec<_> = labels
+				.iter()
+				.enumerate()
+				.map(|(at, label)| {
+					json!({"id": format!("o.{at}"), "k": "item",
+						"p": {"role": "omp.ask.option", "spans": [{"t": label}]}})
+				})
+				.collect();
+			glance(&asking(json!({"id": "q", "k": "col", "p": {"role": "omp.overlay.ask"}, "c": [
+				{"id": "q.q", "k": "md",
+					"p": {"role": "omp.ask.question", "md": "Which database should it keep?"}},
+				{"id": "o", "k": "list", "p": {"role": "omp.ask.options"}, "c": options},
+				{"id": "q.actions", "k": "row", "p": {"role": "omp.actions"}, "c": [
+					{"id": "q.actions.submit", "k": "row", "p": {"role": "omp.btn"}}
+				]}
+			]})))
+		};
+		let short = ask(&["SQLite", "Postgres"]);
+		assert_eq!(short.options, ["SQLite", "Postgres"]);
+		assert_eq!(short.answer(Answer::Option(1)), Some(Answer::Option(1)));
+		let long = ask(&["SQLite", "Postgres, on the machine it runs on now"]);
+		assert!(!long.answerable() && long.options.is_empty());
+		assert_eq!(long.text, "Which database should it keep?");
 	}
 }

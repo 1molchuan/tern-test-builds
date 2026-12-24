@@ -514,12 +514,14 @@ fn text(shown: &Shown, host: &str, at: u64, seq: u64) -> Vec<u8> {
 	}
 
 	// Stage 1: trim optional enrichment fields while preserving core text & ask.
+	// A question that can be answered keeps its detail, which is short: its
+	// buttons are there because it shows in full.
 	let mut agents = shown.agents.clone();
 	for agent in agents.iter_mut().skip(1) {
 		agent.step.clear();
 	}
 	let mut ask = shown.ask.clone();
-	if let Some(a) = &mut ask {
+	if let Some(a) = ask.as_mut().filter(|a| !a.answerable()) {
 		a.detail = None;
 	}
 	let candidate = serialize(
@@ -976,6 +978,27 @@ mod tests {
 				.message
 				.starts_with(told["message"].as_str().expect("a message"))
 		);
+	}
+
+	#[test]
+	fn an_ask_with_buttons_keeps_all_it_shows_when_the_rest_gives_way() {
+		let mut waits = pane("omp · api", Waiting, 1);
+		waits.message = "x".repeat(2 * MAX_PLAIN);
+		let sent = |ask: Ask, waits: &Pane| {
+			let long = shown(&[Pane { ask: Some(ask), ..waits.clone() }]).expect("shown");
+			let json = content(&long, "devbox", 2, 1, &KEY, GRANT).expect("content");
+			assert!(sealed_len(&json) <= MAX_SEALED);
+			said(&json)["ask"].clone()
+		};
+		let ask = Ask {
+			text: String::from("Clean up"),
+			detail: Some(String::from("rm -rf ./build")),
+			..ask("q1")
+		};
+		assert_eq!(sent(ask.clone(), &waits)["detail"], "rm -rf ./build");
+		// One that only shows makes room for what the pane says.
+		let bare = Ask { expires: None, ..ask };
+		assert_eq!(sent(bare, &waits).get("detail"), None);
 	}
 
 	#[test]

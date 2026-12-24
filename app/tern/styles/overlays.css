@@ -1623,6 +1623,17 @@
 			font-size: 13px;
 			white-space: nowrap;
 		}
+		/* a waiting card's options, in the program's own words: a long one wraps, none is cut */
+		&.tn-nd-menu {
+			max-width: min(420px, calc(100vw - 16px));
+			.mi {
+				height: auto;
+				min-height: var(--menu-row, 24px);
+				padding-block: 3px;
+				white-space: normal;
+				overflow-wrap: anywhere;
+			}
+		}
 		.mi:hover,
 		.mi.sel {
 			background: var(--row-cur);

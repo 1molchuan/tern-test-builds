@@ -40,7 +40,7 @@ use stencil_term::{
 use web_time::Instant;
 
 use crate::{
-	attention::{self, Answer, AskKind, Prompt},
+	attention::{self, Answer, AskKind, Prompt, Request},
 	inbox::{self, Kind},
 	session::{Alert, Session},
 };
@@ -189,6 +189,8 @@ pub struct Item {
 	/// The structured prompt it waits on, every option read
 	/// ([`attention::prompt_all`]).
 	pub prompt:   Option<Prompt>,
+	/// All that [`Self::prompt`] asks ([`attention::request`]).
+	pub request:  Option<Request>,
 	/// It waits on a notification: a Return answers it
 	/// ([`Needs::send_return`]).
 	pub notice:   bool,
@@ -219,6 +221,18 @@ pub struct Item {
 }
 
 impl Item {
+	/// Which request it waits on ([`Request::id`]).
+	pub fn asked(&self) -> Option<&str> {
+		self.request.as_ref().map(|request| request.id.as_str())
+	}
+
+	/// Whether `answer` lets its program do what it asks leave for
+	/// ([`Prompt::allows`]).
+	pub fn allows(&self, answer: Answer) -> bool {
+		let asks = self.prompt.as_ref().zip(self.request.as_ref());
+		asks.is_some_and(|(prompt, request)| prompt.allows(request, answer))
+	}
+
 	/// How long it has waited at document time `now` (ms).
 	pub const fn waited(&self, now: f64) -> f64 {
 		(now - self.since).max(0.0)
@@ -247,13 +261,13 @@ pub enum Shelf {
 	Center,
 }
 
-/// One card: an item, or several of a group asking the same thing from
-/// different panes (folded, "×N"), oldest first.
+/// One card: an item, or several of a group asking the same thing, to the
+/// last word, from different panes (folded, "×N"), oldest first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
 	/// Its items, oldest first; the first is its front.
 	pub keys: Vec<Key>,
-	/// The normalized title its items share.
+	/// What its items share: their normalized title, and all they ask.
 	fold:     String,
 }
 
@@ -308,6 +322,7 @@ struct Fresh {
 	alert:    Alert,
 	title:    String,
 	prompt:   Option<Prompt>,
+	request:  Option<Request>,
 	notice:   bool,
 	reply:    bool,
 	at:       Option<Instant>,
@@ -331,20 +346,20 @@ pub struct Needs {
 }
 
 /// The prompt a pane's live surface `surface` asked at one revision of its
-/// document ([`attention::prompt_all`], which reads that document alone).
+/// document ([`attention::request`], which reads that document alone).
 #[derive(Debug)]
 struct Asked {
 	surface: String,
-	prompt:  Derived<Option<Prompt>>,
+	prompt:  Derived<Option<(Prompt, Request)>>,
 }
 
-/// [`attention::prompt_all`] of `screen`, pane `pane`'s, reusing what
+/// [`attention::request`] of `screen`, pane `pane`'s, reusing what
 /// `asked` read of the same surface at the same document revision.
 fn asked(
 	asked: &mut stencil_hash::HashMap<u64, Asked>,
 	pane: u64,
 	screen: &Screen,
-) -> Option<Prompt> {
+) -> Option<(Prompt, Request)> {
 	let Some(surface) = screen.surfaces().live() else {
 		asked.remove(&pane);
 		return None;
@@ -355,7 +370,7 @@ fn asked(
 	{
 		return prompt.clone();
 	}
-	let prompt = attention::prompt_all(screen, "");
+	let prompt = attention::request(screen);
 	let mut read = Derived::default();
 	read.set(epoch, prompt.clone());
 	asked.insert(pane, Asked { surface: surface.id().to_owned(), prompt: read });
@@ -415,9 +430,10 @@ impl Needs {
 			let record = blocked
 				.then(|| pane.status().filter(|r| r.state == State::Blocked))
 				.flatten();
-			let prompt = asked(&mut self.asked, pane.id, term.screen());
+			let (prompt, request) = asked(&mut self.asked, pane.id, term.screen()).unzip();
 			let group = Group::of(prompt.as_ref().map(|p| p.kind), record.and_then(|r| r.blocker));
-			let title = said(prompt.as_ref().map(|p| p.text.clone()))
+			let title = prompt.as_ref().zip(request.as_ref());
+			let title = said(title.map(|(prompt, request)| title_of(prompt, request)))
 				.or_else(|| said(record.and_then(|r| r.msg.clone())))
 				.or_else(|| {
 					if blocked {
@@ -440,6 +456,7 @@ impl Needs {
 				title,
 				reply: prompt.is_none(),
 				prompt,
+				request,
 				notice: notice.is_some(),
 				at: None,
 				seq: None,
@@ -466,6 +483,7 @@ impl Needs {
 				alert:    e.alert,
 				title:    inbox::line(e.alert, &pane.label(), &e.detail).0,
 				prompt:   None,
+				request:  None,
 				notice:   false,
 				reply:    false,
 				at:       e.at,
@@ -507,6 +525,7 @@ impl Needs {
 				alert:    fresh.alert,
 				title:    fresh.title,
 				prompt:   fresh.prompt,
+				request:  fresh.request,
 				notice:   fresh.notice,
 				reply:    fresh.reply,
 				since:    now,
@@ -523,7 +542,8 @@ impl Needs {
 		};
 		let renewed = again
 			|| item.seq.is_some_and(|seq| fresh.seq != Some(seq))
-			|| matches!((&item.prompt, &fresh.prompt), (Some(was), Some(is)) if was != is);
+			|| matches!((&item.prompt, &fresh.prompt), (Some(was), Some(is)) if was != is)
+			|| matches!((&item.request, &fresh.request), (Some(was), Some(is)) if was.id != is.id);
 		let mut changed = set(&mut item.live, true);
 		if renewed {
 			changed |= set(&mut item.later, false);
@@ -534,6 +554,7 @@ impl Needs {
 		changed |= set(&mut item.alert, fresh.alert);
 		changed |= set(&mut item.title, fresh.title);
 		changed |= set(&mut item.prompt, fresh.prompt);
+		changed |= set(&mut item.request, fresh.request);
 		changed |= set(&mut item.notice, fresh.notice);
 		changed |= set(&mut item.reply, fresh.reply);
 		changed |= set(&mut item.at, fresh.at);
@@ -574,7 +595,7 @@ impl Needs {
 					stacks.len() - 1
 				});
 			let cards = &mut stacks[at].cards;
-			let fold = fold(&item.title);
+			let fold = fold_of(item);
 			let pane = item.key.pane();
 			match cards
 				.iter_mut()
@@ -691,17 +712,18 @@ impl Needs {
 
 	/// Answers the structured prompt item `key` waits on with `answer` at
 	/// document time `now`, as its card offered it: false when it waits on
-	/// none, its prompt changed since the last sync, or `answer` does not
-	/// apply.
+	/// none, another request took its place since the last sync, `answer` does
+	/// not apply, or it would allow what is not known in full.
 	pub fn answer(&mut self, s: &mut Session, key: Key, answer: Answer, now: f64) -> bool {
 		let Some(item) = self.items.iter_mut().find(|i| i.key == key && i.live) else {
 			return false;
 		};
-		let Some(asked) = s
+		let Some((asked, _)) = s
 			.pane(key.pane())
 			.and_then(|p| p.term.as_ref())
-			.and_then(|t| attention::prompt_all(t.screen(), ""))
-			.filter(|asked| item.prompt.as_ref() == Some(asked))
+			.and_then(|t| attention::request(t.screen()))
+			.filter(|(_, request)| item.asked() == Some(request.id.as_str()))
+			.filter(|(prompt, request)| request.known || !prompt.allows(request, answer))
 		else {
 			return false;
 		};
@@ -796,6 +818,30 @@ fn said(text: Option<String>) -> Option<String> {
 /// Whether pane `pane`'s tab is muted: nothing it does calls.
 fn muted(s: &Session, pane: u64) -> bool {
 	s.pane_tab(pane).is_some_and(|t| s.inbox.muted(t.id))
+}
+
+/// What the card of `prompt`, which asks `request`, says it asks: the first
+/// line of what it wants leave for, word for word, or the gist of a question.
+fn title_of(prompt: &Prompt, request: &Request) -> String {
+	let line = request.brief().title;
+	let same = prompt.text.strip_suffix('?') == Some(line.as_str());
+	if prompt.kind == AskKind::Question || same || line.trim().is_empty() {
+		prompt.text.clone()
+	} else {
+		line
+	}
+}
+
+/// What items asking the same thing share: an answer to one is given to all,
+/// so it is every word a card may show and every answer it offers.
+fn fold_of(item: &Item) -> String {
+	let title = fold(&item.title);
+	match &item.request {
+		Some(Request { text, detail, options, once, known, .. }) => {
+			format!("{title}\0{:?}", (text, detail, options, once, known))
+		},
+		None => title,
+	}
 }
 
 /// `title` folded for comparing asks: lowercase, runs of space as one.

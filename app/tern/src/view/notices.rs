@@ -46,7 +46,10 @@
 //! scopes), Deny and Open in Tern. An answer goes to the program as the
 //! approval's own buttons send it, without bringing Tern forward, and the
 //! notification is replaced by the outcome ("Allowed once · omp
-//! continues"). Only a notification posted here answers ([`clicked`]): one
+//! continues"). It is asked for leave only where it shows all that is asked
+//! ([`offer`]): else it has Deny and Open in Tern. A button answers the
+//! request its notification was about; once another took its place, it only
+//! opens the pane. Only a notification posted here answers ([`clicked`]): one
 //! a host pushed is whatever the push gateway sent, and a click on it, on
 //! any button, only opens its pane ([`bring_forward`]). A phone holds that by
 //! more than the id, which a push can choose: a button answers only for a pane
@@ -72,7 +75,7 @@ use super::{
 	reactive::{self, Change, Phase, Reaction},
 };
 use crate::{
-	attention::{self, Answer, Prompt},
+	attention::{self, Answer, Brief, Prompt, Request, fits},
 	inbox::{Entry, notice_body},
 	session::{
 		Alert, Session,
@@ -122,6 +125,11 @@ pub struct Notices {
 	/// The last notification posted per pane (its alert and body), while
 	/// the pane has an inbox entry: a repeat of it does not post again.
 	posted:  HashMap<u64, (Alert, String)>,
+	/// The request each pane's notification offers to answer
+	/// ([`Request::id`]), under the number its buttons carry ([`button`]).
+	offered: HashMap<u64, (u8, String)>,
+	/// The number of the last offer.
+	offer:   u8,
 	/// The app's last phase; `None` until the system tells one (never on a
 	/// desktop, where window focus says whether Tern is active).
 	phase:   Option<AppPhase>,
@@ -254,7 +262,20 @@ pub fn sync(app: &mut Tern) {
 	};
 	#[cfg(wasm)]
 	let pushed: Vec<(HostId, Pushes)> = Vec::new();
-	for notification in due(&app.session, from, active, &pushed, &mut app.notices.posted) {
+	for mut notification in due(&app.session, from, active, &pushed, &mut app.notices.posted) {
+		if let Some(pane) = pane_of(&notification.id) {
+			let asked = approval(&app.session, pane).filter(|_| !notification.actions.is_empty());
+			if let Some((_, request)) = asked {
+				let turn = (app.notices.offer + 1) % OFFERS;
+				app.notices.offer = turn;
+				for action in &mut notification.actions {
+					action.id = button(&action.id, turn);
+				}
+				app.notices.offered.insert(pane, (turn, request.id));
+			} else {
+				app.notices.offered.remove(&pane);
+			}
+		}
 		if app.notices.phase.is_some()
 			&& let Some(pane) = pane_of(&notification.id)
 			&& !app.notices.shown.contains(&pane)
@@ -405,8 +426,9 @@ pub fn clicked(app: &mut Tern, id: &str, action: Option<&str>) -> bool {
 		return false;
 	};
 	if own(app, pane)
-		&& let Some(answer) = action.and_then(Answer::of)
-		&& answer_approval(app, pane, answer)
+		&& let Some((action, turn)) = action.and_then(|action| action.split_once(TURN))
+		&& let Some(answer) = Answer::of(action)
+		&& answer_approval(app, pane, turn, answer)
 	{
 		return true;
 	}
@@ -462,14 +484,16 @@ pub fn take_raise(app: &mut Tern) -> bool {
 /// The notification for entry `e`; `None` once its pane is gone.
 fn notification(s: &Session, e: &Entry) -> Option<Notification> {
 	let row = Row::of(s, e)?;
-	let body = notice_body(row.alert, &row.label, &row.detail);
+	let approval = approval(s, row.pane);
+	let whole = approval.as_ref().and_then(|(_, request)| offer(request));
+	let body = notice_body(row.alert, &row.label, whole.as_deref().unwrap_or(&row.detail));
 	let session = s
 		.pane_tab(row.pane)
 		.map(|t| t.space)
 		.filter(|&space| space != s.space)
 		.and_then(|space| s.space_of(space))
 		.map(|sp| sp.name.clone());
-	let actions = approval(s, row.pane).map_or_default(|a| a.actions());
+	let actions = approval.map_or_default(|(prompt, _)| prompt.actions(whole.is_some()));
 	Some(Notification {
 		id: id(row.pane),
 		title: row.label,
@@ -493,16 +517,20 @@ impl Answer {
 }
 
 impl Prompt {
-	/// The notification's buttons for it. The answers that let the program
-	/// go on need the device unlocked; denying and opening Tern do not.
-	fn actions(&self) -> Vec<NotificationAction> {
+	/// The notification's buttons for it, `whole` where it shows all that is
+	/// asked: only then may it allow it. The answers that let the program go on
+	/// need the device unlocked; denying and opening Tern do not.
+	fn actions(&self, whole: bool) -> Vec<NotificationAction> {
 		let action = |id: &str, label: std::borrow::Cow<'static, str>, unlock| NotificationAction {
 			id: String::from(id),
 			label: label.into_owned(),
 			unlock,
 		};
-		let mut out = vec![action("allow-once", tr!("phone.notices.allow_once"), true)];
-		if self.scopes {
+		let mut out = Vec::new();
+		if whole {
+			out.push(action("allow-once", tr!("phone.notices.allow_once"), true));
+		}
+		if whole && self.scopes {
 			out.push(action("allow-session", tr!("phone.notices.allow_for_this_session"), true));
 		}
 		out.push(action("deny", tr!("phone.notices.deny"), false));
@@ -512,15 +540,51 @@ impl Prompt {
 }
 
 /// The approval pane `pane`'s program waits on, if it asks one
-/// ([`attention::prompt`]).
-fn approval(s: &Session, pane: u64) -> Option<Prompt> {
-	attention::prompt(s.pane(pane)?.term.as_ref()?.screen(), "").filter(Prompt::is_tool_approval)
+/// ([`attention::request`]).
+fn approval(s: &Session, pane: u64) -> Option<(Prompt, Request)> {
+	attention::request(s.pane(pane)?.term.as_ref()?.screen())
+		.filter(|(prompt, _)| prompt.is_tool_approval())
 }
 
-/// Answers the approval pane `pane` waits on from its notification; false
-/// when it no longer asks.
-fn answer_approval(app: &mut Tern, pane: u64, answer: Answer) -> bool {
-	let Some(asked) = approval(&app.session, pane) else {
+/// The most columns of a line of a notification every system shows whole.
+const COLUMNS: usize = 60;
+
+/// `request` as a notification says it, where that is all of it.
+fn offer(request: &Request) -> Option<String> {
+	let Brief { title, more, whole } = request.brief();
+	(whole && fits(&title, COLUMNS) && fits(&more, COLUMNS)).then(|| {
+		if more.is_empty() {
+			title
+		} else {
+			format!("{title}\n{more}")
+		}
+	})
+}
+
+/// What stands between a button's action and the number of its offer.
+const TURN: char = '~';
+/// Offers are numbered below it: few, as macOS keeps a category for each set
+/// of buttons it ever showed, and more than follow each other while one click
+/// is on its way.
+const OFFERS: u8 = 8;
+
+/// The id of the button `action` on offer `turn`: a pane's notifications share
+/// theirs, so only this tells a click on the one just replaced.
+fn button(action: &str, turn: u8) -> String {
+	format!("{action}{TURN}{turn}")
+}
+
+/// Answers the approval pane `pane` waits on from its notification, offer
+/// `turn`; false when that is not the last one, when the pane asks another one
+/// than the notification said, or when the notification did not say all of it
+/// and `answer` allows it.
+fn answer_approval(app: &mut Tern, pane: u64, turn: &str, answer: Answer) -> bool {
+	let offered = app.notices.offered.get(&pane);
+	let offered = offered.filter(|(last, _)| last.to_string() == turn);
+	let asked = approval(&app.session, pane)
+		.filter(|(_, request)| offered.is_some_and(|(_, id)| *id == request.id))
+		.filter(|(prompt, request)| !prompt.allows(request, answer) || offer(request).is_some());
+	let Some((asked, _)) = asked else {
 		return false;
 	};
 	if !crate::needs::deliver(&mut app.session, pane, &asked, answer) {
@@ -552,6 +616,14 @@ fn id(pane: u64) -> String {
 /// The pane notification `id` is about.
 fn pane_of(id: &str) -> Option<u64> {
 	id.strip_prefix(PREFIX)?.parse().ok()
+}
+
+/// The id of the button `action` on pane `pane`'s last notification, as the
+/// system hands it back.
+#[cfg(test)]
+pub fn last_button(app: &Tern, pane: u64, action: &str) -> String {
+	let offered = app.notices.offered.get(&pane);
+	button(action, offered.map_or(OFFERS, |&(turn, _)| turn))
 }
 
 #[cfg(test)]
@@ -735,7 +807,7 @@ mod tests {
 		};
 		let asked = make(true);
 		let flags: Vec<_> = asked
-			.actions()
+			.actions(true)
 			.into_iter()
 			.map(|a| (a.id, a.unlock))
 			.collect();
@@ -746,7 +818,7 @@ mod tests {
 			(String::from("open"), false),
 		]);
 		let plain = make(false);
-		let ids: Vec<_> = plain.actions().into_iter().map(|a| a.id).collect();
+		let ids: Vec<_> = plain.actions(true).into_iter().map(|a| a.id).collect();
 		assert_eq!(ids, ["allow-once", "deny", "open"]);
 	}
 
@@ -856,6 +928,97 @@ mod tests {
 		assert!(!take_raise(&mut app), "once");
 		assert!(!clicked(&mut app, super::super::carly::NOTIFICATION, None), "Carly's is hers");
 		assert!(!take_raise(&mut app));
+	}
+
+	/// Pane `pane`'s program asks to run `target` through tool call `node`:
+	/// what it hears from now on.
+	fn asks_to_run(
+		s: &mut Session,
+		pane: u64,
+		node: &str,
+		target: &str,
+	) -> std::sync::Arc<parking_lot::Mutex<Vec<u8>>> {
+		use serde_json::json;
+
+		let log = std::sync::Arc::<parking_lot::Mutex<Vec<u8>>>::default();
+		let heard = crate::session::tests::Heard(log.clone());
+		let mut term = super::super::surface::omp_chat(json!({}), heard);
+		let surface = term.screen().surfaces().live().expect("a chat");
+		let frame = json!({"sf": surface.id(), "s": surface.seq() + 1, "ops": [
+			["add", node, "main", null, {"id": node, "k": "tool",
+				"p": {"status": "ask", "title": "bash", "target": target}}]
+		]});
+		term
+			.screen_mut()
+			.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		s.pane_mut(pane).expect("the pane").term = Some(term);
+		s.record(pane, Alert::Waiting, String::from("Allow bash?"));
+		log
+	}
+
+	/// The notification the window posts next.
+	fn posted(app: &mut Tern) -> Notification {
+		app.notices.phase = Some(stencil_platform::AppPhase::Background);
+		let from = app.notices.next;
+		let mut said = due(&app.session, from, false, &[], &mut HashMap::new());
+		sync(app);
+		said.pop().expect("a notification")
+	}
+
+	#[test]
+	fn a_notification_allows_only_what_it_says_whole() {
+		let buttons = |n: &Notification| n.actions.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+		let mut app = Tern::new(session(AgentSettings::default()));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		let pane = app.session.focus_id().expect("a pane");
+		let log = asks_to_run(&mut app.session, pane, "t1", "ls");
+		let short = posted(&mut app);
+		assert_eq!(short.body, "Waiting for you: bash ls", "what is asked, not its status");
+		assert_eq!(buttons(&short), ["allow-once", "deny", "open"]);
+		let button = |app: &Tern, action: &str| last_button(app, pane, action);
+		let allow = button(&app, "allow-once");
+		assert!(clicked(&mut app, &short.id, Some(&allow)));
+		assert_eq!(crate::session::tests::heard(&log, "action")[0]["act"], "allow");
+
+		let long = format!("{}rm -rf *", "echo step; ".repeat(20));
+		let log = asks_to_run(&mut app.session, pane, "t2", &long);
+		let cut = posted(&mut app);
+		assert_eq!(buttons(&cut), ["deny", "open"]);
+		// Whatever the system sends back.
+		let allow = button(&app, "allow-once");
+		assert!(clicked(&mut app, &cut.id, Some(&allow)));
+		assert!(take_raise(&mut app), "it opens the pane instead");
+		assert!(crate::session::tests::heard(&log, "action").is_empty());
+		let deny = button(&app, "deny");
+		assert!(clicked(&mut app, &cut.id, Some(&deny)));
+		assert_eq!(crate::session::tests::heard(&log, "action")[0]["act"], "deny");
+	}
+
+	#[test]
+	fn a_notifications_button_answers_no_request_that_came_after_it() {
+		let mut app = Tern::new(session(AgentSettings::default()));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		let pane = app.session.focus_id().expect("a pane");
+		asks_to_run(&mut app.session, pane, "t1", "ls");
+		let first = posted(&mut app);
+		let old = ["allow-once", "deny"].map(|action| last_button(&app, pane, action));
+		// The next one asks: a click on the first is on its way before the
+		// window posts anything of it, and after.
+		let log = asks_to_run(&mut app.session, pane, "t2", "rm -rf *");
+		for posts in [false, true] {
+			if posts {
+				sync(&mut app);
+				assert_ne!(last_button(&app, pane, "deny"), old[1], "it was posted");
+			}
+			for action in &old {
+				assert!(clicked(&mut app, &first.id, Some(action)));
+				assert!(take_raise(&mut app), "it opens the pane instead");
+			}
+		}
+		assert!(crate::session::tests::heard(&log, "action").is_empty());
+		let deny = last_button(&app, pane, "deny");
+		assert!(clicked(&mut app, &first.id, Some(&deny)));
+		assert_eq!(crate::session::tests::heard(&log, "action")[0]["id"], "t2");
 	}
 
 	#[cfg(native)]

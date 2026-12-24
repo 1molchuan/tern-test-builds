@@ -25,9 +25,12 @@ use super::{
 	state::{PREVIEW_CHARS, SubtaskState, TaskOps, reason_note, truncate_preview},
 };
 #[cfg(native)]
-use crate::session::orchestration::api::{self, Caller, Delivery, Reading, Reply, State};
-#[cfg(native)]
 use crate::view::phone_sheet;
+#[cfg(native)]
+use crate::{
+	attention::{self, broken},
+	session::orchestration::api::{self, Caller, Delivery, Reading, Reply, State},
+};
 
 /// Which anchored desktop popover is open.
 #[cfg(native)]
@@ -468,7 +471,7 @@ fn push_phone_approval(app: &mut Tern, task_id: &str) {
 					if let Some(detail) = q.detail.as_deref() {
 						<pre class="ap-pop-detail">{broken(detail)}</pre>
 					}
-					if !q.complete {
+					if !q.known {
 						<div class="ap-pop-hint warn">{tr!("stage.tasks.approval_incomplete")}</div>
 					}
 				</div>
@@ -920,7 +923,7 @@ fn paint_popover(
 						}
 					</div>
 					<div class="ap-pop-hint scroll">{tr!("stage.tasks.approval_scroll")}</div>
-					if question.is_some_and(|q| !q.complete) {
+					if question.is_some_and(|q| !q.known) {
 						<div class="ap-pop-hint warn">{tr!("stage.tasks.approval_incomplete")}</div>
 					}
 					if replaced || has_opts || pane_id.is_some() {
@@ -1088,21 +1091,10 @@ fn request_of(reading: &Reading) -> Option<String> {
 	reading.question.as_ref().map(|q| q.request.clone())
 }
 
-/// What `question` asks, unless its detail opens with the same words: many
-/// agents call a command by the command.
+/// What `question` asks, unless its detail opens with the same words.
 #[cfg(native)]
 fn headline(question: &api::Question) -> Option<&str> {
-	let text = question.text.trim();
-	let bare = text.trim_matches('`').trim();
-	let detail = question.detail.as_deref().unwrap_or_default();
-	(!detail.trim_start().starts_with(bare)).then_some(text)
-}
-
-/// `text` with each line break marked: a line that only wraps, or one that
-/// ends in blanks, looks no different otherwise.
-#[cfg(native)]
-fn broken(text: &str) -> String {
-	text.trim_end_matches('\n').replace('\n', "↵\n")
+	attention::headline(&question.text, question.detail.as_deref())
 }
 
 /// Marks the body of the approval popover `root` while some of it is out of

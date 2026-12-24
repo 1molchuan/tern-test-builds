@@ -83,6 +83,9 @@ tab. What finished shows as a passing banner instead.
 ⇧⌘I (Ctrl+Shift+I) moves the keys to the cards: ↑↓ move, Space unfolds a
 stack or opens a card, Enter picks (Allow once, an option, a reply), 1–9
 pick an option, ⌫ puts a card off, O opens its Options and Esc steps back.
+A card allows a request with one key only when all of it is in view. Otherwise
+Enter or a number opens the card, where you can scroll through the whole
+request before you answer.
 ⇧⌘I again opens the Notification Center: everything that needs you, what's
 working now and earlier notifications, grouped per tab. **Peek next
 waiting** ⇧⌘U (Ctrl+Alt+U) brings up the pane that has waited longest.
@@ -137,7 +140,8 @@ agents hosts`).
 - The Agents sidebar shows all of a request before you answer it: the whole
   command, every other input and the changes to each file. When Tern isn't
   told all of it, you and the agent that asked can only deny it there. To
-  allow it, open the task's own chat.
+  allow it, open the task's own chat. Requests from omp are yours to allow, as
+  omp can't confirm that it told all of them.
 - An agent on a remote host can start agents on that same host. To let it use
   your other machines, this one included, turn on the switch for that host in
   Settings › Hosts. Turn it on only for hosts you trust: their agents can then

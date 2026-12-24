@@ -57,7 +57,9 @@ A paired computer reaches the phone while Tern is closed there:
   are doing, one per computer, and **Allow** and **Deny** when one asks for
   approval. On an iPhone (iOS 17.2 or later) it is also in the Dynamic
   Island; on Android it is an ongoing notification, a Live Update on
-  Android 16.
+  Android 16. **Allow** appears only when the whole request fits. For a longer
+  one, deny it there or open Tern to read it. The computer decides this, so
+  update Tern there too.
 
 **Settings › Agents › Notifications** on the phone chooses what it gets:
 **Needs attention** (on), **Turn finished** (off) and **Live Activity**
