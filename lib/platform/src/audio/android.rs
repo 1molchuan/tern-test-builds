@@ -221,6 +221,10 @@ impl AudioSink for AAudioSink {
 	}
 
 	fn write_f32(&mut self, interleaved: &[f32]) -> Result<(), AudioError> {
+		// A flush that timed out while playing has no later resume to finish it.
+		if self.restart_after_flush {
+			self.resume();
+		}
 		match &self.playback {
 			Playback::Failed(err) => return Err(err.clone()),
 			Playback::Pausing { .. } => return check("pause", ERROR_TIMEOUT),
@@ -264,8 +268,9 @@ impl AudioSink for AAudioSink {
 	}
 
 	fn resume(&mut self) {
-		self.restart_after_flush = false;
 		self.settle();
+		self.restart_after_flush =
+			matches!(self.playback, Playback::Pausing { .. } | Playback::Flushing);
 		self.start_error = self
 			.playback
 			.start(|| {
@@ -298,6 +303,10 @@ impl AudioSink for AAudioSink {
 	}
 
 	fn played_frames(&self) -> u64 {
+		// What was flushed counts no more, though its flush is still pending.
+		if matches!(self.playback, Playback::Pausing { flush: true } | Playback::Flushing) {
+			return 0;
+		}
 		self.frames_read().saturating_sub(self.base_frames)
 	}
 }
