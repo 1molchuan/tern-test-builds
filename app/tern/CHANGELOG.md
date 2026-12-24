@@ -41,6 +41,7 @@ versions (`src/changelog.rs`).
 - Search command views could show missing results or wrong counts
 - Usage widgets could lack provider logos or wrongly say that omp isn't installed
 - AltGr+N in Files opened New File instead of typing its character
+- After an update, a window could show new blank shells and chats in place of the ones still running
 - Additional windows could show you as signed out of Stencil and refuse to sign in
 - Parts of Tern were still in English in Simplified Chinese
 
