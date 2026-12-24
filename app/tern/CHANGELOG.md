@@ -117,6 +117,11 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Tern could use gigabytes of memory and slow down after a browser block kept playing in a window you could not see
+### Fixed
+
+#### iOS & Android
+
+- Scrolling a chat takes the GPU far less work under the composer and the Latest button, most of all in light themes
 
 ## 1.0.3
 

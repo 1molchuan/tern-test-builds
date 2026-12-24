@@ -470,6 +470,9 @@ pub(super) struct BackdropJob {
 	/// The punch and the composite sampling the result (`Canvas::comps`),
 	/// pointed at its atlas slot once packed.
 	pub(super) comps:        [usize; 2],
+	/// Glass seeding its raster with the result: the raster's draw of it,
+	/// pointed at the slot like `comps`.
+	pub(super) seed:         Option<(usize, SeedSpace)>,
 	/// In a see-through parent, the draws composing what lies under the
 	/// region (parent logical px); `None` reads the parent's target.
 	pub(super) draws:        Option<Vec<Draw>>,
@@ -486,6 +489,22 @@ pub(super) struct BackdropJob {
 	/// (`v2`, `v3`) is filled in once the batch is packed; the pass runs
 	/// right after the batch's.
 	pub(super) vibrant:      Option<(usize, Op)>,
+}
+
+/// Where seeded glass's local px lie in its parent: local px `p` lands at
+/// parent device px `p·scale + shift`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SeedSpace {
+	pub(super) scale: Vec2,
+	pub(super) shift: Vec2,
+}
+
+impl SeedSpace {
+	/// `rect` (parent device px) in the glass's local px.
+	pub(super) fn local(self, rect: Rect) -> Rect {
+		let origin = (rect.origin() - self.shift) / self.scale;
+		Rect::new(origin.x, origin.y, rect.w / self.scale.x, rect.h / self.scale.y)
+	}
 }
 
 /// Backdrop jobs sharing one filter chain, filtered together in one atlas.
