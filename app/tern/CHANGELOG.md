@@ -39,6 +39,7 @@ versions (`src/changelog.rs`).
 - System notifications could stay on screen after a program stopped waiting for you or you had seen its pane
 - Agent notifications showed a box or question mark in place of a session's icon
 - Processes showed an error instead of the list in Japanese, Hungarian and Norwegian, or when a filter or a parent process's name contained `%`
+- After an update, a window could show new blank shells and chats in place of the ones still running
 - Without a UTF-8 locale, `tmux -CC` could open blank and plain `tmux` panes could lose their directory and status line
 - Dock layout: the Notification Center slid in from the right edge, then opened again from the bell, and slid away when closed
 - Settings › Agents offered Hibernate idle panes where panes cannot hibernate, and could hide Wake on typing in a browser
