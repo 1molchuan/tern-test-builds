@@ -13,13 +13,15 @@ pub(super) enum Read {
 	/// Its backdrop filters' result, composited under its content (and its
 	/// sense request).
 	Composite,
-	/// The same, for glass seeding its raster with that result
-	/// ([`Canvas::plan_seed`]): only the punch lands in the parent.
-	Seed,
+	/// The same, for glass seeding its raster (this many texels per local px)
+	/// with that result ([`Canvas::plan_seed`]): only the punch lands in the
+	/// parent.
+	Seed(f32),
 	/// Vibrant ink ([`Layer::vibrancy`]): the region kept for the ink's
 	/// `fmode::VIBRANT` pass (its parameters' index in `bufs.fparams` and the
 	/// pass, whose `aux` becomes the result's atlas). Nothing composites.
-	Vibrant(usize, Op),
+	/// `late` when the ink's raster is drawn among the parent's segments.
+	Vibrant { params: usize, pass: Op, late: bool },
 }
 
 /// A backdrop read planned: its result key and where the result lies.
@@ -37,14 +39,65 @@ pub(super) struct Planned {
 /// as the first thing in its raster, in the layer's local px.
 pub(super) struct Seed {
 	/// The draw, its transform and clip to be set by the raster's surface.
-	pub(super) comp: Comp,
+	pub(super) comp:     Comp,
 	/// The backdrop atlas it samples.
-	pub(super) tex:  Tex,
+	pub(super) tex:      Tex,
 	/// The backdrop's result key: the seed's item hash.
-	pub(super) key:  u64,
+	pub(super) key:      u64,
+	/// Whether every filter in the seed backdrop's chain was compiled.
+	pub(super) complete: bool,
 	/// Set while the result waits in the parent's batch, whose flush places
 	/// the draw ([`Canvas::place_seed`]).
-	late:            Option<SeedSpace>,
+	late:                Option<SeedSpace>,
+}
+
+/// Texels past a slot's margin that stay filled behind everything a blur
+/// reads for the region itself: the guard ([`SLOT_GUARD`]) is one texel of
+/// the blur's deepest level wider than its taps reach, and three texels
+/// where nothing is downsampled.
+const GUARD_SLACK: u32 = 2;
+
+/// Whether a backdrop of `parent` filtered by `filters` is opaque wherever its
+/// composite samples it, up to `reach` texels past its region
+/// ([`sampled_past`]): every texel read is, and no filter reads past the
+/// `margin` texels (and the guard) the extraction fills or past what a glass
+/// pass drew, its slot.
+fn opaque_backdrop(
+	parent: &Surf,
+	filters: &[Filter],
+	margin: u32,
+	reach: Option<[u32; 2]>,
+) -> bool {
+	let Some(reach) = reach.map(|[x, y]| x.max(y)) else {
+		return false;
+	};
+	if parent.through || !parent.opaque_pixels {
+		return false;
+	}
+	let (mut glass, mut read) = (false, 0.0);
+	for f in filters {
+		match f {
+			Filter::Glass(_) | Filter::Blur(_) if glass => return false,
+			Filter::Glass(g) => {
+				glass = true;
+				read += g.margin();
+			},
+			Filter::Blur(r) => read += 3.0 * r.max(0.0),
+			Filter::Saturate(_) | Filter::Brightness(_) => {},
+			_ => return false,
+		}
+	}
+	let read = (read * parent.scale).ceil() as u32;
+	read.saturating_add(reach) <= margin + GUARD_SLACK && (!glass || reach <= margin)
+}
+
+/// How far past its region (texels per axis) a backdrop's result is sampled
+/// when composited under `m`: its quad's 1.5 px and a bilinear tap. `pitch`
+/// is the size of the px drawn, in the parent's: 1 on its own grid, more in a
+/// raster coarser than it. `None` when `m` is not upright.
+fn sampled_past(m: &Mat4, pitch: f32) -> Option<[u32; 2]> {
+	let (sx, sy, ..) = upright(m)?;
+	Some([sx, sy].map(|s| (1.5 * s * pitch + 0.5).ceil() as u32))
 }
 
 impl Canvas {
@@ -67,10 +120,11 @@ impl Canvas {
 		if shape.is_empty() {
 			return None;
 		}
-		let (seed, mut ink) = match purpose {
-			Read::Composite => (false, None),
-			Read::Seed => (true, None),
-			Read::Vibrant(params, pass) => (false, Some((params, pass))),
+		let late = matches!(purpose, Read::Vibrant { late: true, .. });
+		let (seed, mut ink, density) = match purpose {
+			Read::Composite => (false, None, scale),
+			Read::Seed(density) => (true, None, density),
+			Read::Vibrant { params, pass, .. } => (false, Some((params, pass)), scale),
 		};
 		let vibrant = ink.is_some();
 		// Sensing still uses the unfiltered shape. A clip that covers nothing
@@ -162,6 +216,10 @@ impl Canvas {
 		layer.shape.feed(&mut h);
 		(m, layer.clip).feed(&mut h);
 		(parent.origin, parent.scale).feed(&mut h);
+		// What a glass pass draws of its slot: the punch samples it on the
+		// parent's grid, a seed on its raster's.
+		let drawn = sampled_past(&m, (scale / density).max(1.0));
+		drawn.map(|r| r.map(u64::from)).feed(&mut h);
 		[rx0, ry0, rx1, ry1].feed(&mut h);
 		parent.clear.0.feed(&mut h);
 		let mut root_read = None;
@@ -180,6 +238,8 @@ impl Canvas {
 		}
 		let key = h.finish();
 		let frame = sh.frame;
+		let opaque = [tw, th] == [rw + 2 * margin, rh + 2 * margin]
+			&& opaque_backdrop(parent, filters, margin, sampled_past(&m, 1.0));
 		let space = DispSpace::from_transform(&m, shape, parent.origin, Vec2::from(tex_origin));
 		let reused = self
 			.caches
@@ -269,17 +329,20 @@ impl Canvas {
 				ext: [tw, th],
 				tex_origin: Vec2::from(tex_origin),
 				// The punch and composite pushed below.
-				comps: if sense_only || vibrant {
-					[usize::MAX; 2]
-				} else if seed {
-					[self.bufs.comps.len(), usize::MAX]
-				} else {
-					[self.bufs.comps.len(), self.bufs.comps.len() + 1]
+				comps: {
+					let at = self.bufs.comps.len();
+					let pushed = if sense_only || vibrant {
+						0
+					} else {
+						usize::from(!opaque) + usize::from(!seed)
+					};
+					at..at + pushed
 				},
 				seed: None,
 				draws,
 				space,
 				glass,
+				reach: drawn,
 				sense: sense.map(Ticket::new),
 				sense_region,
 				vibrant: ink.take(),
@@ -302,7 +365,11 @@ impl Canvas {
 					*aux = Tex::Backdrop(job.0);
 				}
 				self.place_vibrant(params, origin, planned.tex_origin, margin, [rw, rh]);
-				self.bufs.ops.push(pass);
+				if late {
+					parent.segs.push(Seg::Ops(vec![pass]));
+				} else {
+					self.bufs.ops.push(pass);
+				}
 			}
 			return Some(planned);
 		}
@@ -370,8 +437,10 @@ impl Canvas {
 		// window's page), the unfiltered content must not show through it.
 		// The punch clears what the composite leaves of them (see mode 3 in
 		// `composite.wgsl`); over an opaque result it clears nothing.
-		let punch = Comp { params: [opacity, 3.0, parent.packed_clip(), mask_kind], ..comp };
-		self.push_comp(parent, punch, Pipe::Comp(BlendMode::DestinationOut), out);
+		if !opaque {
+			let punch = Comp { params: [opacity, 3.0, parent.packed_clip(), mask_kind], ..comp };
+			self.push_comp(parent, punch, Pipe::Comp(BlendMode::DestinationOut), out);
+		}
 		// Seeding glass draws the result into its own raster instead.
 		if !seed {
 			self.push_comp(parent, comp, Pipe::Comp(BlendMode::Normal), out);
@@ -425,9 +494,9 @@ impl Canvas {
 		opacity: f32,
 		scale: f32,
 	) -> Option<Seed> {
-		let (sx, sy, tx, ty) = axis_aligned(m).filter(|&(sx, sy, ..)| sx > 0.0 && sy > 0.0)?;
+		let (sx, sy, tx, ty) = upright(m)?;
 		let planned =
-			self.plan_backdrop(cx, sh, parent, layer, m, shape, radii, opacity, Read::Seed)?;
+			self.plan_backdrop(cx, sh, parent, layer, m, shape, radii, opacity, Read::Seed(scale))?;
 		let tex = Tex::Backdrop(planned.atlas);
 		let space = SeedSpace {
 			scale: Vec2::new(sx, sy) * parent.scale,
@@ -461,7 +530,9 @@ impl Canvas {
 			extra: [texel.x, texel.y, mask_base, mask_n],
 		};
 		let late = planned.slot.is_none().then_some(space);
-		Some(Seed { comp, tex, key: planned.key, late })
+		// Whether the batch's filters are compiled is known once it runs: only a
+		// kept result is sure to be whole.
+		Some(Seed { comp, tex, key: planned.key, complete: late.is_none(), late })
 	}
 
 	/// Has the flush of `parent`'s batch point composite `at`, the draw of
@@ -663,7 +734,12 @@ impl Canvas {
 			// Vibrant ink reads its backdrop texel by texel, at full size.
 			let last = filters.iter().rposition(|f| !identity_filter(f, scale));
 			let (chain, blur) = match last.map(|i| (i, &filters[i])) {
-				Some((i, Filter::Blur(s))) if !keep => (&filters[..i], Some(*s * scale)),
+				// Glass draws past what is shown only when it sees a blur after it.
+				Some((i, Filter::Blur(s)))
+					if !keep && !filters[..i].iter().any(|f| matches!(f, Filter::Glass(_))) =>
+				{
+					(&filters[..i], Some(*s * scale))
+				},
 				_ => (&filters[..], None),
 			};
 			let mut extract = Vec::with_capacity(jobs.len());
@@ -697,10 +773,13 @@ impl Canvas {
 				.iter()
 				.zip(&slots)
 				.filter_map(|(j, slot)| {
+					let shape = j.glass?;
+					let [x, y, w, h] = j.sampled();
 					Some(GlassSlot {
 						space: at_slot(j, slot),
-						rect:  [slot[0], slot[1], j.ext[0], j.ext[1]],
-						shape: j.glass?,
+						rect: [slot[0], slot[1], j.ext[0], j.ext[1]],
+						scissor: [slot[0] + x, slot[1] + y, w, h],
+						shape,
 					})
 				})
 				.collect();
@@ -775,12 +854,11 @@ impl Canvas {
 				});
 				let (src, texel) = self.backdrop_src(atlas, *slot, j.tex_origin);
 				let seed = j.seed.map(|(at, space)| (at, space.local(src)));
-				for (at, src) in j.comps.map(|at| (at, src)).into_iter().chain(seed) {
-					if let Some(c) = self.bufs.comps.get_mut(at) {
-						c.src = src;
-						c.extra[0] = texel.x;
-						c.extra[1] = texel.y;
-					}
+				for (at, src) in j.comps.clone().map(|at| (at, src)).chain(seed) {
+					let c = &mut self.bufs.comps[at];
+					c.src = src;
+					c.extra[0] = texel.x;
+					c.extra[1] = texel.y;
 				}
 			}
 			// Vibrant ink's passes read the results right away.
@@ -836,7 +914,7 @@ impl Canvas {
 	) -> Tex {
 		let device = cx.device;
 		let mut cur = input;
-		for f in filters {
+		for (idx, f) in filters.iter().enumerate() {
 			// Identity steps cost a pass and change nothing.
 			if identity_filter(f, scale) {
 				continue;
@@ -869,7 +947,10 @@ impl Canvas {
 							self.blur(sh, device, cur, ext, g.sigma() * scale, true, ops, release)
 						},
 						EffectState::Ready => {
-							self.glass(sh, device, cur, ext, g, glass, scale, ops, release)
+							let tight = filters[idx + 1..]
+								.iter()
+								.all(|rf| identity_filter(rf, scale));
+							self.glass(sh, device, cur, ext, g, glass, scale, ops, release, tight)
 						},
 					}
 				},

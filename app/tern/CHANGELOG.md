@@ -23,7 +23,8 @@ versions (`src/changelog.rs`).
 
 - Tables in chats have padded cells and give long text a readable width: short columns wrap to two lines first, then the table scrolls sideways
 - Scrolling a chat takes the GPU far less work under the composer and the Latest button, most of all in light themes
-- Fast terminal output uses 20–60% less CPU, and output full of links up to 90% less
+- Chats, menus and Settings scroll with less GPU work on phones, most of all with Qualcomm Adreno graphics
+- Fast terminal output uses a fifth to a third less CPU, and output full of links almost 90% less
 - Text, emoji and blurred panels use less video memory, and long formatted text wraps to a new width faster
 
 ### Fixed
