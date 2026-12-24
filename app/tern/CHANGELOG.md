@@ -15,6 +15,10 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+#### macOS
+
+- Settings › Agents › Notifications › Dock badge counts panes with unread requests, finished turns or failed turns, even with system notifications off
+
 #### Plugins
 
 - Text in native UI can be struck through in its own color with the `strike` style
