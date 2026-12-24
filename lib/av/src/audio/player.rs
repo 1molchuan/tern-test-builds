@@ -570,6 +570,13 @@ impl AudioWorker {
 				}
 				tracing::debug!(%err, target, "audio seek failed");
 				self.base_position_secs = target;
+				// The reopened stream stands at its start, not at `target`:
+				// playing on from here would play the wrong part.
+				if reopen {
+					self.stream_eof = true;
+					self.ended = true;
+					self.pause_internal();
+				}
 			},
 		}
 	}
