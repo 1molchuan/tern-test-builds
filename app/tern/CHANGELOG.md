@@ -67,6 +67,9 @@ versions (`src/changelog.rs`).
 
 - The added and removed line counts in a git diff's header stacked on two lines, and ran together on phones
 - Tooltips with a long file path ran past their edge and over the window instead of wrapping
+### Fixed
+
+- While you drag a side tab, the long titles of the others no longer spill over the terminal
 
 ## 1.0.3
 
