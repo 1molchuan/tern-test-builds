@@ -149,6 +149,17 @@ impl ResumeRecipe {
 		}
 	}
 
+	/// Whether it resumes the omp session at `file`. An omp names its session
+	/// from the start but writes it with the first answer: until then its
+	/// command starts a new one.
+	fn needs(&self, file: &str) -> bool {
+		match self {
+			Self::Osc7577(record, _) => record.argv.iter().any(|arg| arg == file),
+			Self::OmpSession(_) => true,
+			Self::AcpSession(_) => false,
+		}
+	}
+
 	/// When its OSC 7577 records were taken.
 	pub(super) const fn saved_at_ms(&self) -> Option<u64> {
 		match self {
@@ -2054,7 +2065,7 @@ impl Daemon {
 			.meta
 			.omp_session_file
 			.as_deref()
-			.is_some_and(|file| !Path::new(file).is_file())
+			.is_some_and(|file| h.meta.resume_recipe.needs(file) && !Path::new(file).is_file())
 		{
 			return Err("Session file was moved or deleted".into());
 		}

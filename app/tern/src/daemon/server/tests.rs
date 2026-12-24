@@ -7160,6 +7160,55 @@ mod hibernation {
 		]);
 	}
 
+	/// A chat nothing was sent in has no session file yet, and its command
+	/// names none: typing wakes it. One whose command names a file that is
+	/// gone sleeps on.
+	#[test]
+	fn a_chat_without_a_saved_session_wakes_when_typed_into() {
+		// Root resumes no records.
+		if stencil_os::user::is_elevated() {
+			return;
+		}
+		for saved in [false, true] {
+			let dir = tempfile::tempdir().unwrap();
+			let (wakeup, mut daemon, _window, session) = sleepy_daemon(dir.path(), "exit 0");
+			let p = daemon.panes.get_mut(&7).unwrap();
+			let Some(Handle::Omp(named)) = p.handles.handle.clone() else {
+				panic!("the chat named its session");
+			};
+			let root = p.term.child_pid().unwrap();
+			let owner = process::validate_resume_owner(root, Some(root)).unwrap();
+			let mut argv: Vec<String> = CHAT_PROGRAM.split_whitespace().map(str::to_owned).collect();
+			argv[0] = dir.path().join("omp").to_string_lossy().into_owned();
+			if saved {
+				argv.extend(["--restore".to_owned(), named]);
+			}
+			p.resume.push(ResumeRecord {
+				pid: root,
+				argv,
+				cwd: None,
+				process_cwd: owner.cwd,
+				first_process: owner.first_process,
+				ancestors: owner.ancestors,
+				user: stencil_os::user::current_id().unwrap(),
+				started: owner.started,
+				exited_at_ms: None,
+			});
+			std::fs::remove_file(&session).unwrap();
+			daemon.begin_hibernate(7).unwrap();
+			settle_sleep(&mut daemon, &wakeup);
+			daemon.request(1, Request::Input { pane: 7, bytes: Bytes::from_static(b"hi\r") });
+			settle_sleep(&mut daemon, &wakeup);
+			assert_eq!(daemon.panes[&7].sleep.is_awake(), !saved, "saved: {saved}");
+			if !saved {
+				let delivered = dir.path().join("delivered");
+				run_until(&mut daemon, &wakeup, &[], |_, _| {
+					std::fs::read(&delivered).is_ok_and(|text| text == b"hi\n")
+				});
+			}
+		}
+	}
+
 	#[test]
 	fn an_osc_helper_cannot_put_a_sibling_job_to_sleep() {
 		let dir = tempfile::tempdir().unwrap();
