@@ -59,6 +59,10 @@ versions (`src/changelog.rs`).
 - Agent notifications no longer show a box or question mark in place of a session's icon
 - Bash command previews could bounce up and down while a short loop ran in an omp chat
 
+#### omp & agent chats
+
+- Clicking the path of a file omp is still reading said "File not found" when omp had asked a question about it
+
 ## 1.0.3
 
 ### Added
