@@ -989,6 +989,42 @@ fn antigravity_turns_take_a_second_prompt_and_end_with_its_answer() {
 }
 
 #[test]
+fn editing_an_antigravity_prompt_cuts_the_session_before_it_where_agy_can() {
+	for (version, method) in [("1.6.0", "session/fork"), ("1.5.32", "session/new")] {
+		let mut chat = Chat::with(json!({
+			"protocolVersion": 1,
+			"agentCapabilities": {"loadSession": true, "sessionCapabilities": {"fork": {}}},
+			"agentInfo": {"name": "Antigravity ACP Server", "version": version},
+		}));
+		for (text, id) in [("A", "step-1"), ("B", "step-2")] {
+			chat.submit(text, Delivery::Interrupt);
+			let update = serde_json::from_value(json!({
+				"sessionUpdate": "agent_message_chunk",
+				"messageId": id,
+				"content": {"type": "text", "text": "reply"},
+			}))
+			.expect("a reply chunk");
+			let note = acp::SessionNotification::new(acp::SessionId::new("s1"), update);
+			chat.app.event(&mut chat.ui, Event::Update(note));
+			chat.answer(Some(text), Ok(json!({"stopReason": "end_turn"})));
+		}
+		let items = chat.app.transcript.items();
+		let second = items
+			.iter()
+			.rposition(|item| matches!(item.entry, Entry::User(_)))
+			.expect("B's card");
+		chat.app.rewind(second);
+		assert_eq!(chat.app.draft.composer.text, "B");
+		let edit = &chat.wire(3)[2];
+		assert_eq!(edit["method"], method, "{version}");
+		if method == "session/fork" {
+			assert_eq!(edit["params"]["sessionId"], "s1");
+			assert_eq!(edit["params"]["_meta"]["jetbrains"]["air"]["fork"]["messageId"], "step-1");
+		}
+	}
+}
+
+#[test]
 fn a_steer_refused_for_a_sign_in_keeps_the_reply_and_asks_once_the_turn_settles() {
 	let auth = || Err(RpcError::new(RpcError::AUTH_REQUIRED, "Authentication required"));
 	let end_turn = || Ok(json!({"stopReason": "end_turn"}));
@@ -1091,7 +1127,7 @@ fn a_saved_antigravity_model_lands_before_the_launch_prompt() {
 #[test]
 fn rewinding_an_antigravity_chat_forks_it_after_the_answer_before_the_prompt() {
 	// What agy 1.6.3 answers `initialize` with, trimmed. Its messages carry
-	// their step as an id since 1.5.29, which also learned to cut there.
+	// their step as an id since 1.5.28, which also learned to cut there.
 	let init = json!({
 		"protocolVersion": 1,
 		"agentInfo": {"name": "Antigravity ACP Server", "version": "1.6.3"},
@@ -1164,6 +1200,20 @@ fn rewinding_an_antigravity_chat_forks_it_after_the_answer_before_the_prompt() {
 			.iter()
 			.any(|item| matches!(item.entry, Entry::Error { .. }))
 	);
+	// The new session counts its steps from the start, so the kept answer's id
+	// names another message there: editing again can't cut at it.
+	chat.submit("second", Delivery::Interrupt);
+	let update = serde_json::from_value(json!({"sessionUpdate": "agent_message_chunk",
+		"messageId": "step-2", "content": {"type": "text", "text": "TWO"}}))
+	.expect("a reply chunk");
+	let note = acp::SessionNotification::new(acp::SessionId::new("s3"), update);
+	chat.app.event(&mut chat.ui, Event::Update(note));
+	chat.answer(Some("second"), Ok(json!({"stopReason": "end_turn"})));
+	let second = (0..chat.app.transcript.items().len())
+		.find(|&i| chat.app.transcript.user_text(i) == Some("second"))
+		.expect("the second prompt");
+	chat.app.rewind(second);
+	assert_eq!(chat.wire(6)[5]["method"], "session/new");
 
 	// An older agy sends no ids to cut at.
 	assert_eq!(rewound(false).wire(3)[2]["method"], "session/new");

@@ -125,15 +125,11 @@ pub enum BuiltinLaunch {
 const CLAUDE_ADAPTER: &str = "@agentclientprotocol/claude-agent-acp";
 const CODEX_ADAPTER: &str = "@agentclientprotocol/codex-acp";
 
-impl Agent {
-	/// Whether this agent understands the AIR message-cut extension to
+impl Launch {
+	/// Whether this adapter understands the AIR message-cut extension to
 	/// `session/fork`. ACP's fork capability alone copies the whole session.
-	/// Antigravity learned it in 1.5.29, along with the message ids to cut at.
 	pub fn supports_message_cut(&self) -> bool {
-		match &self.launch {
-			Launch::Npm { package, .. } => matches!(package.as_str(), CLAUDE_ADAPTER | CODEX_ADAPTER),
-			_ => self.id == "agy" && self.source == Source::BuiltIn,
-		}
+		matches!(self, Self::Npm { package, .. } if matches!(package.as_str(), CLAUDE_ADAPTER | CODEX_ADAPTER))
 	}
 }
 
@@ -377,12 +373,23 @@ mod tests {
 		let claude = agents.iter().find(|agent| agent.id == "claude").unwrap();
 		assert_eq!(claude.version.as_deref(), Some("0.99.0"));
 		assert!(matches!(&claude.launch, Launch::Npm { version, .. } if version == "0.99.0"));
-		let cuts: Vec<&str> = agents
-			.iter()
-			.filter(|a| a.supports_message_cut())
-			.map(|a| a.id.as_str())
-			.collect();
-		assert_eq!(cuts, ["claude", "codex", "agy"]);
+		assert!(claude.launch.supports_message_cut());
+		assert!(
+			agents
+				.iter()
+				.find(|a| a.id == "codex")
+				.unwrap()
+				.launch
+				.supports_message_cut()
+		);
+		assert!(
+			!agents
+				.iter()
+				.find(|a| a.id == "agy")
+				.unwrap()
+				.launch
+				.supports_message_cut()
+		);
 	}
 
 	#[test]
