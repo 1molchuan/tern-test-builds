@@ -78,6 +78,13 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Dock layout: the Notification Center slid in from the right edge, then opened again from the bell, and slid away when closed
+### Fixed
+
+- In a browser, Settings › Agents lets you change Wake on typing without offering hibernation controls only the host can change
+
+#### Windows
+
+- Settings › Agents no longer offers Hibernate idle panes for tabs running on Windows, where panes cannot hibernate
 
 ## 1.0.3
 
