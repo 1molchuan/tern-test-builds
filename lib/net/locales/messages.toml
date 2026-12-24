@@ -5308,6 +5308,9 @@ vi = "không có {agent} ({socket} chưa đặt hoặc {config})"
 zh-Hans = "无可用的 {agent}（{socket} 未设置，或 {config}）"
 zh-Hant = "無可用的 {agent}（{socket} 未設定，或 {config}）"
 
+[ssh.public_only]
+en = "only a public key, and its private key is not in {agent}"
+
 [ssh.security_key]
 en = "a security key signs through {agent}; add it there"
 ar = "يوقّع مفتاح الأمان عبر {agent}؛ أضفه إليه"
