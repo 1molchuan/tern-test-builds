@@ -70,11 +70,12 @@ jobs:
               "$tern" --version | tee version; grep -qF "$VERSION" version
               sleep 5
               if [[ $RUNNER_OS == Windows ]]; then
-                 "$tern" new session work -- cmd /c "echo it runs> $(cygpath -w "$PWD")\\ran& timeout /t 20 /nobreak"
+                 printf '@echo it runs> "%s"\r\n@ping -n 20 127.0.0.1 >nul\r\n' "$(cygpath -w "$PWD")\\ran" >run.cmd; cat run.cmd
+                 "$tern" new session work -- cmd /c "$(cygpath -w "$PWD/run.cmd")"
               else
                  "$tern" new session work -- sh -c "echo it runs >'$PWD/ran'; sleep 20"
               fi
-              for _ in $(seq 20); do [[ -s ran ]] && break; sleep 1; done
+              for _ in $(seq 40); do [[ -s ran ]] && break; sleep 1; done
               "$tern" ls; cat ran
               # A program with a plugin's Luau, a chat surface's database and TLS.
               "$tern" docs guide/remote | head -3
