@@ -64,7 +64,7 @@ jobs:
               if command -v sha256sum >/dev/null; then got=$(sha256sum "$file"); else got=$(shasum -a 256 "$file"); fi
               [[ ${got%% *} == "$sum" ]]
               case $RUNNER_OS in
-              Windows) unzip -q "$file"; ours=$PWD/tern/tern.com ;;
+              Windows) /c/Windows/System32/tar.exe -xf "$file"; ours=$PWD/tern/tern.com ;;
               macOS) ditto -x -k "$file" .; ours=$PWD/Tern.app/Contents/MacOS/tern ;;
               Linux) tar -xzf "$file"; ours=$PWD/tern/tern ;;
               esac
@@ -207,7 +207,8 @@ jobs:
                  ;;
               *)
                  curl -fsSL "$SITE/install.sh" | sh
-                 there=$HOME/.local/bin/tern; [[ $RUNNER_OS == macOS ]] && there=$(ls -d /Applications/Tern.app ~/Applications/Tern.app 2>/dev/null | head -n 1)/Contents/MacOS/tern
+                 there=$HOME/.local/bin/tern; [[ $RUNNER_OS == macOS ]] && there=/Applications/Tern.app/Contents/MacOS/tern
+                 [[ -x $there ]] || there=$HOME/Applications/Tern.app/Contents/MacOS/tern
                  "$there" --version | grep -F "$VERSION"
                  ;;
               esac
