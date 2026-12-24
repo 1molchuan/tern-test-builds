@@ -69,7 +69,7 @@ function modsOf(param: number | undefined): Mods {
       shift: (bits & 1) !== 0,
       alt: (bits & 2) !== 0,
       ctrl: (bits & 4) !== 0,
-      meta: (bits & 8) !== 0,
+      meta: (bits & (8 | 32)) !== 0,
    };
 }
 
