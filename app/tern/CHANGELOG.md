@@ -113,6 +113,10 @@ versions (`src/changelog.rs`).
 
 - Videos could go silent after seeking or restarting playback on some Android phones
 
+#### iOS & Android
+
+- On phones, Info now sits in the top right of videos so the file toolbar no longer blocks taps on playback controls
+
 ## 1.0.3
 
 ### Added
