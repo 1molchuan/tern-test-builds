@@ -2348,7 +2348,11 @@ fn a_big_batch_grows_a_short_atlas_page_in_one_step() {
 	let (row, empty) = (1024, 4);
 	let (before, bytes, textures) = draw(0..4);
 	// Direct3D 11 starts with the whole page.
-	let first = if gpu.api() == crate::gpu::Api::Direct3D11 { row } else { 256 };
+	let first = if gpu.api() == crate::gpu::Api::Direct3D11 {
+		row
+	} else {
+		256
+	};
 	assert_eq!(bytes, first * row + empty, "a quarter page");
 	let (_, bytes, grown) = draw(4..12_004);
 	assert_eq!(bytes, 1024 * row + empty, "the whole page");
