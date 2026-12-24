@@ -111,6 +111,9 @@ fn answer(app: &mut Tern, host: HostId, Incoming { request, mut reply }: Incomin
 		&& !watches.is_empty()
 		&& hosts::on_this_machine(host)
 	{
+		// A hidden quick terminal shows by its own means, keyboard included.
+		#[cfg(target_os = "linux")]
+		super::quick::reveal(app);
 		app.system.activate_app_with_token(token);
 	}
 	let blocks = watches.iter().map(|w| w.block).collect();
