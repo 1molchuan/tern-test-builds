@@ -23,10 +23,12 @@ versions (`src/changelog.rs`).
 
 - Tables in chats have padded cells and give long text a readable width: short columns wrap to two lines first, then the table scrolls sideways
 - Scrolling a chat takes the GPU far less work under the composer and the Latest button, most of all in light themes
+- Fast terminal output uses 20–60% less CPU, and output full of links up to 90% less
 - Text, emoji and blurred panels use less video memory, and long formatted text wraps to a new width faster
 
 ### Fixed
 
+- Links in scrollback could open another address after the window was resized while new links kept coming
 - Columns scrolled under a chat table's pinned first column showed through it
 - Idle omp and agent chats could end at a bare shell prompt instead of going to sleep (Settings › Agents › Hibernate idle panes)
 - `tern hibernate` could kill an omp chat that was still saving, such as a renewed login
