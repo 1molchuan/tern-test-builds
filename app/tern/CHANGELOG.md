@@ -70,6 +70,11 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - While you drag a side tab, the long titles of the others no longer spill over the terminal
+### Fixed
+
+#### iOS & Android
+
+- In Add host, the device’s SSH public key could run off the right edge of the screen
 
 ## 1.0.3
 
