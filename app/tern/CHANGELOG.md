@@ -27,6 +27,7 @@ versions (`src/changelog.rs`).
 - Going back to a sleeping omp chat you had only typed in failed with "Session file was moved or deleted"
 - Files or text dropped just as the view under the pointer redrew were ignored
 - Long permission choices in agent chats could push the button Enter selects off screen
+- Pasting over a selection could freeze the editor with word wrap on and deleted lines visible inline
 
 ## 1.0.3
 
