@@ -1064,6 +1064,12 @@
 	.sf-section[data-role^='omp.thinking'] > .sf-section-body .md {
 		color: inherit;
 	}
+	/* a thought without a head: omp's think tool, and a subagent's in its running task card */
+	.sf-md[data-role='omp.think'],
+	.sf-md[data-role='omp.think'] .md {
+		color: var(--omp-thinkingText, var(--t3));
+		font-style: italic;
+	}
 	/* a thought's rail (kinds/md/rail.rs): its steps are dots on one line, which stands in for the
 	   guide; the newest step is open, an older one folds to its head on one line, and a step said
 	   again in a row is counted. A click on a step's head opens or folds it. */

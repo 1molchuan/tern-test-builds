@@ -95,6 +95,11 @@ versions (`src/changelog.rs`).
 
 - Antigravity subagents' chats showed failed commands as successful, agy's log notes as output, cut-off arguments and times of 0.0s
 - Antigravity file reads counted agy's own first line as line 1, so line numbers were off, and showed its words for an image or empty file as code
+### Fixed
+
+#### omp & agent chats
+
+- An ACP agent's subagents showed their thoughts as replies, which split the "Worked for" fold on a subagent's page
 
 ## 1.0.3
 

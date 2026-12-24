@@ -964,10 +964,10 @@ impl Transcript {
 		}
 		match update {
 			acp::SessionUpdate::AgentMessageChunk(chunk) => {
-				self.sub_chunk(&parent, chunk.content, false);
+				self.sub_chunk(&parent, chunk.content, false, now);
 			},
 			acp::SessionUpdate::AgentThoughtChunk(chunk) => {
-				self.sub_chunk(&parent, chunk.content, true);
+				self.sub_chunk(&parent, chunk.content, true, now);
 			},
 			acp::SessionUpdate::ConfigOptionUpdate(update) => {
 				let model = crate::config::select_of(
@@ -1081,7 +1081,7 @@ impl Transcript {
 				if !assistant_only(&chunk.content) {
 					let message = chunk.message_id.map(|m| m.0.to_string());
 					match self.known_parent(meta_parent(chunk.meta.as_ref())) {
-						Some(parent) => self.sub_chunk(&parent, chunk.content, false),
+						Some(parent) => self.sub_chunk(&parent, chunk.content, false, now),
 						None => self.agent_chunk(chunk.content, message, now, blob),
 					}
 				}
@@ -1089,7 +1089,7 @@ impl Transcript {
 			acp::SessionUpdate::AgentThoughtChunk(chunk) => {
 				if !assistant_only(&chunk.content) {
 					match self.known_parent(meta_parent(chunk.meta.as_ref())) {
-						Some(parent) => self.sub_chunk(&parent, chunk.content, true),
+						Some(parent) => self.sub_chunk(&parent, chunk.content, true, now),
 						None => {
 							if let acp::ContentBlock::Text(t) = chunk.content {
 								let message = chunk.message_id.map(|m| m.0.to_string());
@@ -1762,7 +1762,7 @@ impl Transcript {
 	}
 
 	/// A subagent's message or thought chunk for call `parent`.
-	fn sub_chunk(&mut self, parent: &str, content: acp::ContentBlock, thought: bool) {
+	fn sub_chunk(&mut self, parent: &str, content: acp::ContentBlock, thought: bool, now: u64) {
 		if assistant_only(&content) {
 			return;
 		}
@@ -1785,7 +1785,7 @@ impl Transcript {
 		if let Some(range) = range
 			&& let Some(stream) = self.stream_mut(parent)
 		{
-			stream.chunk(range, thought);
+			stream.chunk(range, thought, now);
 		}
 	}
 }
