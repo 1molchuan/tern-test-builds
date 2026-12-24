@@ -28,16 +28,18 @@ jobs:
            run: |
               powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://stencil.so/tern.ps1))) -Version $FROM"
               dir=$(cygpath "$LOCALAPPDATA")/Programs/Tern; tern=$dir/tern.com
+              echo 'tick() { local t; for _ in 1 2 3 4 5 6 7 8 9; do t=$(tr -d "\r" <"$RUNNER_TEMP/ticks" 2>/dev/null) && [[ -n $t ]] && break; sleep 0.1; done; echo "$t"; }' >"$RUNNER_TEMP/tick.sh"
               echo "TERN=$tern" >>"$GITHUB_ENV"; echo "DIR=$dir" >>"$GITHUB_ENV"
               "$tern" --version | tee "$RUNNER_TEMP/before" && grep -qF "$FROM" "$RUNNER_TEMP/before"
               "$tern" remote install --user
-              cat >"$RUNNER_TEMP/tick.ps1" <<'P'
-              $i = 0; while ($true) { $i++; Set-Content -Path "$env:RUNNER_TEMP\ticks" -Value "$PID $i"; Start-Sleep -Milliseconds 300 }
-              P
+              # A pane has the daemon's environment, not this step's.
+              echo "\$i = 0; while (\$true) { \$i++; Set-Content -LiteralPath '$(cygpath -w "$RUNNER_TEMP/ticks")' -Value \"\$PID \$i\"; Start-Sleep -Milliseconds 300 }" >"$RUNNER_TEMP/tick.ps1"
+              cat "$RUNNER_TEMP/tick.ps1"
               powershell -NoProfile -Command "Start-Process -WindowStyle Hidden -FilePath '$(cygpath -w "$dir/tern.exe")' -ArgumentList 'daemon'"
               sleep 4
               "$tern" new session work -- powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RUNNER_TEMP/tick.ps1")"
-              sleep 5; "$tern" ls; cat "$RUNNER_TEMP/ticks"
+              for _ in $(seq 30); do [[ -s $RUNNER_TEMP/ticks ]] && break; sleep 1; done
+              "$tern" ls; cat "$RUNNER_TEMP/ticks"
               "$tern" remote host-key --user | tee "$RUNNER_TEMP/key"
          - &state
            name: What runs
@@ -47,29 +49,29 @@ jobs:
          - name: Install ours over it
            run: |
               curl -fsSL --retry 3 -o "$RUNNER_TEMP/setup.exe" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/Tern-$VERSION-windows-x86_64-setup.exe"
-              pid=$(cut -d' ' -f1 "$RUNNER_TEMP/ticks")
+              . "$RUNNER_TEMP/tick.sh"; pid=$(tick | cut -d' ' -f1)
               MSYS2_ARG_CONV_EXCL='*' "$RUNNER_TEMP/setup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
               "$TERN" --version | tee "$RUNNER_TEMP/after" && grep -qF "$VERSION" "$RUNNER_TEMP/after"
-              one=$(cat "$RUNNER_TEMP/ticks"); sleep 2; two=$(cat "$RUNNER_TEMP/ticks"); echo "$one, $two"
+              one=$(tick); sleep 2; two=$(tick); echo "$one, $two"
               [[ ${one%% *} == "$pid" && ${two%% *} == "$pid" && $one != "$two" ]]
          - *state
          - name: Start the service and the daemon again as ours
            run: |
-              pid=$(cut -d' ' -f1 "$RUNNER_TEMP/ticks")
+              . "$RUNNER_TEMP/tick.sh"; pid=$(tick | cut -d' ' -f1)
               "$TERN" remote update || echo "remote update: exit $?"
               sleep 5
               "$TERN" restart --json || echo "restart: exit $?"
               sleep 6
               "$TERN" ls
-              one=$(cat "$RUNNER_TEMP/ticks"); sleep 2; two=$(cat "$RUNNER_TEMP/ticks"); echo "$one, $two"
+              one=$(tick); sleep 2; two=$(tick); echo "$one, $two"
               [[ ${one%% *} == "$pid" && $one != "$two" ]]
               "$TERN" remote host-key --user | diff - "$RUNNER_TEMP/key"
          - *state
          - name: Go back to Stencil's
            run: |
-              pid=$(cut -d' ' -f1 "$RUNNER_TEMP/ticks")
+              . "$RUNNER_TEMP/tick.sh"; pid=$(tick | cut -d' ' -f1)
               powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://stencil.so/tern.ps1 | iex"
               "$TERN" --version; sleep 2
-              one=$(cat "$RUNNER_TEMP/ticks"); sleep 2; two=$(cat "$RUNNER_TEMP/ticks"); echo "$one, $two"
+              one=$(tick); sleep 2; two=$(tick); echo "$one, $two"
               [[ ${one%% *} == "$pid" && $one != "$two" ]]
          - *state
