@@ -61455,7 +61455,7 @@ zh-Hans = "（omp 配置文件 {name}）"
 [prefs.pages.omp_folder_android]
 en = " Termux's home is private to Termux: keep omp's folder in shared storage (/sdcard/omp), link ~/.omp/agent to it in Termux, name it here and allow all files access."
 tr = " Termux’un ana dizinine yalnızca Termux erişebilir. omp klasörünü paylaşılan depolama alanında (/sdcard/omp) tutun, Termux’ta ~/.omp/agent konumunu bu klasöre bağlayın, yolu burada belirtin ve tüm dosyalara erişim izni verin."
-zh-Hans = "Termux 的主目录仅限 Termux 私有：请将 omp 文件夹保存在共享存储（/sdcard/omp）中，在 Termux 中将其链接到 ~/.omp/agent，在此填写该路径，并授予所有文件访问权限。"
+zh-Hans = "Termux 的主目录仅限 Termux 私有：请将 omp 文件夹保存在共享存储（/sdcard/omp）中，在 Termux 中创建指向它的符号链接 ~/.omp/agent，在此填写 /sdcard/omp，并授予所有文件访问权限。"
 
 [prefs.pages.omp_folder_hint]
 en = "Where Tern reads omp's theme choice (config.yml) and your themes in themes/, following them as they change. Empty uses the folder omp itself would{profile}.{android}"

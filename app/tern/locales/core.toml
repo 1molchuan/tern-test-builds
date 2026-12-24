@@ -41667,7 +41667,7 @@ zh-Hans = "这些工具仍由 Tern 托管。在对应工具区域选择“检查
 [core.update_view.whats_new_hint]
 en = "Open the release notes of the versions you skipped once Tern starts on a new one. The palette's What's new shows them any time."
 tr = "Güncellemeden sonraki ilk açılışta atladığınız sürümlerin notlarını gösterir. Sürüm notlarına komut paletinden de ulaşabilirsiniz."
-zh-Hans = "Tern 更新并启动至新版本时，打开期间跳过版本的发行说明；也可随时通过命令面板中的“新功能”查看。"
+zh-Hans = "Tern 更新并启动至新版本时，打开期间跳过版本的发行说明；也可随时通过命令面板中的“新版亮点：发行说明”查看。"
 
 [core.commands.agent_inspector]
 en = "Show/hide Agent Inspector"
