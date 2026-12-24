@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Idle omp and agent chats could end at a bare shell prompt instead of going to sleep (Settings › Agents › Hibernate idle panes)
 
+#### iOS & Android
+
+- Videos could go silent after seeking or restarting playback on some Android phones
+
 ## 1.0.3
 
 ### Added
