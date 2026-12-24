@@ -1,0 +1,81 @@
+# Starts packages of a run of packages.yml that were not published.
+name: Try
+on:
+   workflow_dispatch:
+      inputs:
+         run:
+            description: "The run's id"
+            required: true
+         version:
+            description: "The packages' version"
+            required: true
+         machines:
+            description: "RUNNER=TARGET, separated by spaces"
+            default: "windows-latest=windows-x86_64 windows-11-arm=windows-arm64 macos-latest=macos-arm64 macos-15-intel=macos-x86_64"
+permissions:
+   contents: read
+   actions: read
+defaults:
+   run:
+      shell: bash
+jobs:
+   plan:
+      runs-on: ubuntu-24.04
+      outputs:
+         machines: ${{ steps.plan.outputs.machines }}
+      steps:
+         - id: plan
+           env:
+              MACHINES: ${{ inputs.machines }}
+           run: echo "machines=$(jq -Rc 'split(" ") | map(select(. != "") | split("=") | {runner:.[0], target:.[1]})' <<<"$MACHINES")" >>"$GITHUB_OUTPUT"
+   try:
+      name: ${{ matrix.machine.target }}
+      needs: plan
+      strategy:
+         fail-fast: false
+         matrix:
+            machine: ${{ fromJSON(needs.plan.outputs.machines) }}
+      runs-on: ${{ matrix.machine.runner }}
+      timeout-minutes: 15
+      env:
+         VERSION: ${{ inputs.version }}
+         TARGET: ${{ matrix.machine.target }}
+      steps:
+         - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+           with:
+              name: tern-${{ matrix.machine.target }}
+              path: dist
+              run-id: ${{ inputs.run }}
+              github-token: ${{ github.token }}
+         - name: Start it
+           run: |
+              ls -la dist
+              case $RUNNER_OS in
+              Windows)
+                 MSYS2_ARG_CONV_EXCL='*' "dist/Tern-$VERSION-$TARGET-setup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+                 tern=$(cygpath "$LOCALAPPDATA")/Programs/Tern/tern.com
+                 powershell -NoProfile -Command "Start-Process -WindowStyle Hidden -FilePath '$(cygpath -w "${tern%.com}.exe")' -ArgumentList 'daemon'"
+                 ;;
+              macOS)
+                 ditto -x -k "dist/Tern-$VERSION-$TARGET.zip" app; codesign --verify --deep --strict --verbose=2 app/Tern.app
+                 hdiutil attach -readonly -nobrowse -mountpoint /tmp/tern-dmg "dist/Tern-$VERSION-$TARGET.dmg" >/dev/null; codesign --verify --deep --strict /tmp/tern-dmg/Tern.app; ls -la /tmp/tern-dmg; hdiutil detach /tmp/tern-dmg >/dev/null
+                 tern=$PWD/app/Tern.app/Contents/MacOS/tern
+                 nohup "$tern" daemon >/dev/null 2>&1 &
+                 ;;
+              Linux)
+                 mkdir app && tar -xzf "dist/Tern-$VERSION-$TARGET.tar.gz" -C app; tern=$PWD/app/tern/tern
+                 nohup "$tern" daemon >/dev/null 2>&1 &
+                 ;;
+              esac
+              "$tern" --version | tee version; grep -qF "$VERSION" version
+              sleep 5
+              if [[ $RUNNER_OS == Windows ]]; then
+                 "$tern" new session work -- cmd /c "echo it runs> $(cygpath -w "$PWD")\\ran& timeout /t 20 /nobreak"
+              else
+                 "$tern" new session work -- sh -c "echo it runs >'$PWD/ran'; sleep 20"
+              fi
+              for _ in $(seq 20); do [[ -s ran ]] && break; sleep 1; done
+              "$tern" ls; cat ran
+              # A program with a plugin's Luau, a chat surface's database and TLS.
+              "$tern" docs guide/remote | head -3
+              "$tern" agents guide | head -3
