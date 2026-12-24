@@ -116,6 +116,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - In Add host, the device's SSH public key could run off the right edge of the screen
+- A host's long address or name could run past the right edge of its page in Settings › Computers and hosts
 - The file toolbar blocked taps on a video's playback controls on phones; Info is now in the top right corner
 - Videos could go silent after seeking or restarting playback on some Android phones
 - Push notifications and Live Activity updates could stop until Tern restarted after a rate limit
