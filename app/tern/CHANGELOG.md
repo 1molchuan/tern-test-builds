@@ -48,6 +48,9 @@ versions (`src/changelog.rs`).
 
 - Editing an earlier prompt in an Antigravity chat made it forget the files it had read and commands it had run (chats that used subagents still do)
 - On WSLg, the mouse wheel scrolled too slowly and without smoothing
+### Fixed
+
+- M4A audio could not replay or loop after reaching the end
 
 ## 1.0.3
 
