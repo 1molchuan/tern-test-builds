@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
-use serde_json::{Value, json};
+use serde_json::Value;
 use stencil_acp::{
 	RpcError, acp,
 	ext::{self, legacy},
@@ -686,17 +686,7 @@ impl App {
 		self.session.id = Some(id);
 		self.sign_in.signed_out = false;
 		self.index_session(None);
-		// The agent reads the account's usage through a live session, so it
-		// has a full snapshot only once one exists.
-		if self.agent.quota.supported {
-			self.send(Request {
-				what:   Pending::QuotaStatus,
-				method: ext::QUOTA_STATUS,
-				params: json!({}),
-			});
-		} else {
-			self.refresh_agy(true);
-		}
+		self.ask_quota();
 		if let Some(saved) = default_model
 			&& let Some((model, effort)) =
 				saved_model(&self.transcript.session.config, self.session.legacy.as_ref(), saved)

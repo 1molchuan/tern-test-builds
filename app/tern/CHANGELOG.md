@@ -252,6 +252,8 @@ versions (`src/changelog.rs`).
 - SDKs: a cut-off clipboard packet blocked all later input, Ctrl+C included
 - TypeScript SDK: a malformed byte could swallow the next key or arrive as `�`
 - Rust SDK: programs could get Escape late, or the next key as Alt+key, when Tern sent them a message right after it
+- Usage widgets had no provider logo in Chinese, Spanish, Portuguese and many other languages
+- Usage widgets said that omp isn't installed in English whatever Tern's language
 
 #### omp & agent chats
 
@@ -263,6 +265,7 @@ versions (`src/changelog.rs`).
 - Lists in omp's code review and git view could leave the pane mostly empty or run past its edge
 - Long `ask` notes, sign-in codes and request metrics could be covered or cut off
 - The scrollbar covered the tabs in Background jobs. Scroll across them with the mouse wheel, trackpad or a swipe
+- After signing in to an agent with another account, its chat could keep showing the previous account's limits
 - Opening a section, tool or other fold at the end of a chat pushed its heading out of view
 - Clicking a "Worked for …" line right under your message could hit the message's Edit button and rewind the chat
 - Opening a subagent from the agent cards with ⏎ left the keyboard nowhere: ←← and typing did nothing until a click
