@@ -173,6 +173,11 @@ versions (`src/changelog.rs`).
 
 - Text thickness settings skipped code in agent chats, GitHub blocks, notebooks and Markdown files
 - An older Tern could show up in Open With after an update
+- Images sent through shared memory came out blank
+- Thicken text skipped code and diffs in GitHub conversations, Actions logs, agent chats and notebooks
+- Code blocks in rendered Markdown files ignored Settings › Files & Editor › Editor text thickness
+- Updating Tern could list a second, older Tern in Open With and app pickers
+- Clicking the Tern icon could fail to open a window after starting or restarting Tern from the command line
 
 #### Windows
 
