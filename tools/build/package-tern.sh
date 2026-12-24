@@ -5,7 +5,7 @@
 #
 #   tools/build/package-tern.sh macos-arm64 0.1.0 dist
 #
-# or, for macOS and Windows targets, in two steps, on two hosts if need be:
+# or, for all but Android, in two steps, on two hosts if need be:
 #
 #   tools/build/package-tern.sh --compile TARGET VERSION OUT_DIR
 #   tools/build/package-tern.sh --package PAYLOAD TARGET VERSION OUT_DIR
@@ -19,6 +19,7 @@
 # or later has one) and, for Windows targets, Ninja; macOS's bash 3.2 and
 # tar do. There it keeps the home directory's path, which names a person, out
 # of the payload: /home stands for it in the symbols, /tern for the checkout.
+# tools/build/payloads.sh compiles every target so.
 #
 # TARGET is one of macos-arm64, macos-x86_64, linux-x86_64, linux-arm64,
 # linux-musl-x86_64, linux-musl-arm64, windows-x86_64, windows-arm64,
@@ -39,13 +40,15 @@
 #            its 2.28 (RHEL, Oracle and Rocky Linux 8, Debian 10 and later).
 #            x86_64: off AlmaLinux the script reruns itself in an almalinux:8
 #            container (Docker required), with its Cargo target under
-#            target/almalinux. arm64: cross-compiled as musl is, against
-#            AlmaLinux's packages, which dnf installs
+#            target/almalinux. arm64, and x86_64 with --compile:
+#            cross-compiled as musl is, against AlmaLinux's packages, which
+#            dnf installs
 #   musl     clang and LLVM's lld against Alpine's musl, libstdc++ and libgcc
 #            for the target's arch, linked dynamically so Wayland, xkbcommon
 #            and Vulkan can be dlopened; apk installs the packages (checked
 #            against Alpine's signing keys) once under target/cross, in an
-#            alpine container (Docker required)
+#            alpine container (Docker required, unless they are there:
+#            .github/workflows/sysroots.yml makes archives to unpack)
 #   Android  tools/android/build.sh with the NDK's clang, against the
 #            Android SDK packages (pinned below) that the pinned command-line
 #            tools' sdkmanager installs; a JDK 17 or newer runs them
@@ -57,7 +60,7 @@
 # script; the glibc container installs its own), and for macOS targets zlib
 # and bzip2 headers and mkfs.hfsplus (Ubuntu: clang lld llvm cmake zlib1g-dev
 # libbz2-dev hfsprogs zip unzip); linux-x86_64 uses its container's objcopy,
-# the other Linux legs llvm-objcopy.
+# the other Linux legs and --package llvm-objcopy.
 # Every package carries LICENSE and THIRD-PARTY-NOTICES.txt; the script fails
 # before building when either is missing. They sit in Tern.app's
 # Contents/Resources (so the signature seals them), beside the executable in
@@ -175,7 +178,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$3"
 out=$(cd "$3" && pwd)
 
-if [[ $step != all && $target != macos-* && $target != windows-* ]]; then
+if [[ $step != all && $target == android-* ]]; then
 	echo "$0: builds $target in one step only" >&2
 	exit 2
 fi
@@ -239,7 +242,7 @@ in_container() {
 
 case $target in
 linux-x86_64)
-	if [[ ! -e /etc/almalinux-release ]]; then
+	if [[ $step == all && ! -e /etc/almalinux-release ]]; then
 		# cmake: tree-sitter's wasm feature builds wasmtime-c-api-impl, whose
 		# build script runs it.
 		in_container almalinux:8 almalinux 'dnf install -qy gcc gcc-c++ cmake git tar gzip >/dev/null'
@@ -357,6 +360,7 @@ products=(-p tern --bin tern)
 case $step-$target in
 package-*)
 	# What --compile built, laid out as cargo leaves it.
+	objcopy=llvm-objcopy
 	target_dir=$stage/target
 	mkdir -p "$target_dir/$triple/ci"
 	tar -xzf "$compiled" -C "$target_dir/$triple/ci"
@@ -471,7 +475,7 @@ package-*)
 	cross=(env PATH="$tools/clang:$xwin:$PATH")
 	build=(cargo xwin build)
 	;;
-*-linux-arm64 | *-linux-musl-*)
+compile-linux-x86_64 | *-linux-arm64 | *-linux-musl-*)
 	# The sysroot: AlmaLinux's or Alpine's headers and libraries (libc,
 	# libstdc++ for Luau, libgcc and GCC's crt files) for the target's arch,
 	# which the package manager in a container of the host's arch installs,
@@ -479,9 +483,10 @@ package-*)
 	arch=${triple%%-*}
 	rustflags=-Cforce-frame-pointers=yes
 	case $target in
-	linux-arm64)
+	linux-arm64 | linux-x86_64)
 		image=almalinux:8
-		# The links of `filesystem`, whose script would make them.
+		# The links of `filesystem`, whose script would make them. x86_64's
+		# program interpreter is in lib64.
 		# shellcheck disable=SC2016
 		install='
 			mkdir -p /sysroot/usr/lib /sysroot/usr/lib64 "$2/usr/lib"
@@ -492,7 +497,8 @@ package-*)
 				--setopt=tsflags=noscripts gcc-c++
 			cp -a /sysroot/lib /sysroot/lib64 "$2/"
 			cp -a /sysroot/usr/include /sysroot/usr/lib64 "$2/usr/"
-			cp -a /sysroot/usr/lib/gcc /sysroot/usr/lib/ld-linux-* "$2/usr/lib/"'
+			cp -a /sysroot/usr/lib/gcc "$2/usr/lib/"
+			[ "$1" = x86_64 ] || cp -a /sysroot/usr/lib/ld-linux-* "$2/usr/lib/"'
 		;;
 	*)
 		image=alpine:3.22
@@ -510,6 +516,7 @@ package-*)
 	esac
 	sysroot=$tools/${image/:/-}-$arch
 	if [[ ! -d $sysroot ]]; then
+		command -v docker >/dev/null || { echo "$0: no $sysroot, and no Docker to make it" >&2; exit 1; }
 		mkdir -p "$tools"
 		docker run --rm -v "$tools:/cross" "$image" sh -euc 'rm -rf "$2"'"$install"'
 			chown -R "$3" "$2"' sh "$arch" "/cross/${sysroot##*/}.part" "$(id -u):$(id -g)" >&2
@@ -521,8 +528,11 @@ package-*)
 	# stack samples walk them).
 	clang=(--target="$triple" --sysroot="$sysroot" --gcc-install-dir="$(echo "$sysroot"/usr/lib/gcc/*/*)")
 	env=${triple//-/_}
-	declare -x "CARGO_TARGET_${env^^}_LINKER=clang" "CC_$env=clang" "CXX_$env=clang++" "AR_$env=llvm-ar" \
-		"CFLAGS_$env=${clang[*]}" "CXXFLAGS_$env=${clang[*]}"
+	declare -x "CARGO_TARGET_$(tr '[:lower:]' '[:upper:]' <<<"$env")_LINKER=clang" \
+		"CC_$env=clang" "CXX_$env=clang++" "AR_$env=llvm-ar" \
+		"CFLAGS_$env=${clang[*]}$hide" "CXXFLAGS_$env=${clang[*]}$hide"
+	# Debian's and Ubuntu's clang asks for a build ID by itself, LLVM's does not.
+	[[ $host_os != Darwin ]] || clang+=(-Wl,--build-id)
 	cross=(env RUSTFLAGS="$rustflags ${clang[*]/#/-Clink-arg=} -Clink-arg=-fuse-ld=lld")
 	build=(cargo build)
 	objcopy=llvm-objcopy
@@ -533,6 +543,24 @@ package-*)
 	objcopy=objcopy
 	;;
 esac
+if [[ $step == compile && $host_os == Darwin ]]; then
+	# Cargo sees a compiler's name, not what is behind it. Its target directory
+	# is kept only for the LLVM, wrappers and sysroot it was built with, and
+	# the store it shares between checkouts is left out.
+	export CARGO_UNSTABLE_SHARED_OBJECT_STORAGE=false
+	{
+		clang --version
+		case $target in
+		windows-*) cat "$tools/clang/clang" "$tools/clang/lld-link" ;;
+		linux-*) (cd "$sysroot" && find . -type f -print0 | sort -z | xargs -0 cksum) ;;
+		esac
+	} >"$stage/built-with"
+	if ! cmp -s "$stage/built-with" "$target_dir/$triple/built-with"; then
+		rm -rf "${target_dir:?}/$triple"
+		mkdir -p "$target_dir/$triple"
+		cp "$stage/built-with" "$target_dir/$triple/"
+	fi
+fi
 # Release builds carry Luau's native code generator for plugins; dev builds
 # leave it out (`luau-jit`, app/tern/Cargo.toml). Every `ci` profile build
 # leaves out Tern's default features but the devtools (`devtools`): Send to
@@ -547,6 +575,7 @@ if [[ $step == compile ]]; then
 	case $target in
 	macos-*) files=(tern tern-tray tern.dSYM tern-tray.dSYM) ;;
 	windows-*) files=(tern.exe tern-console.exe tern.pdb tern_console.pdb) ;;
+	linux-*) files=(tern) ;;
 	esac
 	echo "$target $version $TERN_BUILD_COMMIT" >"$stage/payload.txt"
 	artifact=$out/$name-payload.tar.gz

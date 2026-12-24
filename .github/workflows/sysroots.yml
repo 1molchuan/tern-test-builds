@@ -1,7 +1,8 @@
 # The libraries and headers Tern's Linux packages are compiled against, as
 # archives for a machine without Docker: what package-tern.sh takes from
 # AlmaLinux 8 and Alpine 3.22, installed (and their signatures checked) by
-# those systems' own package managers. Into a draft release.
+# those systems' own package managers. Into a draft release, for
+# tools/build/payloads.sh. Started by hand, in a repository of one's own.
 name: Sysroots
 on:
    workflow_dispatch:
@@ -13,6 +14,7 @@ permissions:
    contents: write
 jobs:
    sysroots:
+      if: github.repository != 'stencil-hq/tern'
       runs-on: ubuntu-24.04
       timeout-minutes: 30
       env:
