@@ -1402,8 +1402,13 @@ impl Terminal {
 			}
 			return;
 		}
+		// Not through `write`: the user's text is no host event to drop, and
+		// what is left around one could close the bracket early.
 		let bytes = crate::encode_paste(text, self.screen().bracketed_paste());
-		self.write(&bytes);
+		let screen = self.state.screen_mut();
+		screen.scroll_display(i32::MIN);
+		screen.prompt_bar_keys(&bytes);
+		self.send(&bytes);
 	}
 
 	/// Encodes `event` with the program's current keyboard flags and
