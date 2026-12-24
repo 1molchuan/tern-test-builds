@@ -17,7 +17,8 @@
 # of others. --compile also runs on macOS, with LLVM's own build (its bin
 # directory first on PATH, before Apple's clang), CMake, sha256sum (macOS 15
 # or later has one) and, for Windows targets, Ninja; macOS's bash 3.2 and
-# tar do.
+# tar do. There it keeps the home directory's path, which names a person, out
+# of the payload: /home stands for it in the symbols, /tern for the checkout.
 #
 # TARGET is one of macos-arm64, macos-x86_64, linux-x86_64, linux-arm64,
 # linux-musl-x86_64, linux-musl-arm64, windows-x86_64, windows-arm64,
@@ -255,6 +256,14 @@ stage=$(mktemp -d "${TMPDIR:-/tmp}/tern.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 command -v llvm-config >/dev/null && PATH=$PATH:$(llvm-config --bindir)
 host_arch=$(uname -m)
+host_os=$(uname -s)
+# What keeps this host's paths out of what C compilers write, for clang and
+# for clang-cl, whose CodeView names the object and the whole command line too.
+hide='' hide_cl=''
+if [[ $host_os == Darwin ]]; then
+	hide=" -ffile-prefix-map=$HOME=/home -ffile-prefix-map=$root=/tern"
+	hide_cl="${hide// -f/ /clang:-f} -gno-codeview-command-line -Xclang -object-file-name=-"
+fi
 
 # Downloads $1 to $2 and checks that its SHA-256 is $3.
 fetch() {
@@ -385,10 +394,10 @@ package-*)
 	env=${triple//-/_}
 	declare -x "CARGO_TARGET_$(tr '[:lower:]' '[:upper:]' <<<"$env")_LINKER=clang" \
 		"CC_$env=clang" "CXX_$env=clang++" "AR_$env=llvm-ar"
-	if [[ $(uname -s) == Darwin ]]; then
+	if [[ $host_os == Darwin ]]; then
 		# LLVM's macOS build carries a libc++ of its own, newer than the
 		# deployment target's, whose headers clang takes before the SDK's.
-		declare -x "CXXFLAGS_$env=-stdlib++-isystem$sdk/usr/include/c++/v1"
+		declare -x "CFLAGS_$env=$hide" "CXXFLAGS_$env=-stdlib++-isystem$sdk/usr/include/c++/v1$hide"
 	fi
 	ld=$(command -v ld64.lld) || { echo "$0: no ld64.lld on PATH (LLVM's lld)" >&2; exit 1; }
 	linker=(--target="$triple" -mlinker-version=907 --ld-path="$ld")
@@ -399,7 +408,7 @@ package-*)
 *-windows-*)
 	products+=(-p tern-console --bin tern-console)
 	xwin_url=https://github.com/rust-cross/cargo-xwin/releases/download/v0.23.1/cargo-xwin-v0.23.1
-	if [[ $(uname -s) == Darwin ]]; then
+	if [[ $host_os == Darwin ]]; then
 		sum=1d74345d23ec744728124a0244696e9f21340fbb4b8a59cc1e39ba4ab18d8113
 		xwin=$(tool cargo-xwin-0.23.1 "$xwin_url.universal2-apple-darwin.tar.gz" "$sum" "$sum")
 	else
@@ -418,7 +427,7 @@ package-*)
 	cat >"$tools/clang/clang" <<-EOF
 		#!/usr/bin/env bash
 		clang=$(command -v clang)
-		[[ \${0##*/} == clang-cl ]] && exec -a clang-cl "\$clang" "\$@"
+		[[ \${0##*/} == clang-cl ]] && exec -a clang-cl "\$clang"$hide_cl "\$@"
 		args=()
 		while ((\$#)); do
 		 	case \$1 in
@@ -427,9 +436,38 @@ package-*)
 		 	esac
 		 	shift
 		done
-		exec "\$clang" "\${args[@]}" -g0
+		exec "\$clang"$hide "\${args[@]}" -g0
 	EOF
 	chmod +x "$tools/clang/clang"
+	if [[ $host_os == Darwin ]]; then
+		# LLVM's own clang-cl would come first.
+		ln -sf clang "$tools/clang/clang-cl"
+		# lld-link writes the paths of all it links, made absolute, to the
+		# .pdb, and with them the names llvm-lib gave a library's members.
+		# These name the paths relative to where they run, and /tern stands
+		# for that. Arguments too long for macOS come in a response file, in
+		# UTF-16.
+		cat >"$tools/clang/lld-link" <<-EOF
+			#!/usr/bin/env bash
+			tool=\${0##*/} bin=$(dirname "$(command -v lld-link)") home=$HOME up='' dir=\$PWD
+			while [[ \$dir == "\$home"/* ]]; do up=../\$up dir=\${dir%/*}; done
+			[[ \$dir == "\$home" ]] || exec -a "\$tool" "\$bin/\$tool" "\$@"
+			args=()
+			for arg in "\$LIB" "\$@"; do
+			 	if [[ \$arg == @* ]]; then
+			 		iconv -f UTF-16 -t UTF-8 "\${arg#@}" | sed "s#\$PWD/##g; s#\$home/#\$up#g" >"\${arg#@}.here"
+			 		arg=\$arg.here
+			 	fi
+			 	arg=\${arg//\$PWD\//}
+			 	args+=("\${arg//\$home\//\$up}")
+			done
+			export LIB=\${args[0]}
+			[[ \$tool == lld-link ]] && args+=(/pdbsourcepath:/tern)
+			exec -a "\$tool" "\$bin/\$tool" "\${args[@]:1}"
+		EOF
+		chmod +x "$tools/clang/lld-link"
+		ln -sf lld-link "$tools/clang/llvm-lib"
+	fi
 	cross=(env PATH="$tools/clang:$xwin:$PATH")
 	build=(cargo xwin build)
 	;;
@@ -513,8 +551,10 @@ if [[ $step == compile ]]; then
 	echo "$target $version $TERN_BUILD_COMMIT" >"$stage/payload.txt"
 	artifact=$out/$name-payload.tar.gz
 	# Cargo links each dSYM to rustc's: -h stores what the link points at.
-	# macOS's tar would add its extended attributes.
-	COPYFILE_DISABLE=1 tar --no-xattrs -czhf "$artifact" -C "$stage" payload.txt \
+	# macOS's tar would add its extended attributes. Left out are the owner's
+	# name and dsymutil's notes for running it again, which name its input.
+	COPYFILE_DISABLE=1 tar --no-xattrs --numeric-owner --exclude Relocations \
+		-czhf "$artifact" -C "$stage" payload.txt \
 		-C "$(cd "$(dirname "$bin")" && pwd)" "${files[@]}"
 	echo "$artifact"
 	exit
