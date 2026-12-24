@@ -47,6 +47,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Editing an earlier prompt in an Antigravity chat made it forget the files it had read and commands it had run (chats that used subagents still do)
+- On WSLg, the mouse wheel scrolled too slowly and without smoothing
 
 ## 1.0.3
 

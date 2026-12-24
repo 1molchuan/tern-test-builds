@@ -63,7 +63,7 @@ use wayland_client::{
 		wl_data_device_manager::WlDataDeviceManager,
 		wl_keyboard::WlKeyboard,
 		wl_output::WlOutput,
-		wl_pointer::WlPointer,
+		wl_pointer::{AxisSource, WlPointer},
 		wl_seat::WlSeat,
 		wl_shm::{self, WlShm},
 		wl_subcompositor::WlSubcompositor,
@@ -312,9 +312,21 @@ pub struct Seat {
 	pub press_serial: Cell<u32>,
 	/// This pointer frame's scroll.
 	pub axes:         Cell<Axes>,
+	/// Optional and unordered with respect to the frame's wheel steps.
+	axis_source:      Cell<Option<AxisSource>>,
 }
 
 impl Seat {
+	/// An explicit source wins over any wheel steps, whichever arrived first.
+	fn take_axes(&self) -> Axes {
+		let mut axes = self.axes.take();
+		if let Some(source) = self.axis_source.take() {
+			axes.wheel = matches!(source, AxisSource::Wheel | AxisSource::WheelTilt);
+			axes.finger = source == AxisSource::Finger;
+		}
+		axes
+	}
+
 	/// Clears the active native field while preserving `text`'s commit serial.
 	pub fn clear_native_text_input(&self) {
 		let mut state = self.text_state.get();
