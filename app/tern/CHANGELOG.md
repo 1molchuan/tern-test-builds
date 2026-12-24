@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- Text in native UI can be struck through in its own color with the `strike` style
+
 ### Fixed
 
 - Idle omp and agent chats could end at a bare shell prompt instead of going to sleep (Settings › Agents › Hibernate idle panes)
