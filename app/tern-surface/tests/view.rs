@@ -17936,6 +17936,34 @@ fn compact(id: &str, calls: &[Value]) -> Value {
 	json!({"id": id, "k": "col", "p": {"role": "omp.compact", "gap": "none"}, "c": calls})
 }
 
+/// The head and lines stand inside the column, which the window drops once
+/// scrolled away.
+#[test]
+fn a_packed_runs_head_and_lines_come_back_with_its_column() {
+	let bash = |id: &str, title: &str| {
+		json!({"id": id, "k": "tool", "p": {
+			"role": "omp.tool.bash", "title": title, "status": "done", "took": 2000
+		}})
+	};
+	let mut nodes = vec![compact("c", &[bash("t1", "Build it"), bash("t2", "Test it")])];
+	nodes.extend((0..200).map(
+		|i| json!({"id": format!("a{i}"), "k": "md", "p": {"text": format!("Answer {i}\n\nLine two.")}}),
+	));
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.clip(240.0);
+	pane.main(&nodes);
+	let shown =
+		|pane: &Pane| ["sf-work-head", "sf-work-line"].map(|class| with_class(pane, class).len());
+	let first = shown(&pane);
+	assert_eq!(first[0], 1, "{first:?}");
+	pane.scroll_end();
+	pane.fit();
+	assert_eq!(shown(&pane), [0, 0], "scrolled away");
+	pane.scroll_to(0.0);
+	pane.fit();
+	assert_eq!(shown(&pane), first, "scrolled back");
+}
 #[test]
 fn calls_in_a_compact_column_are_steps_of_the_run_around_it() {
 	// The lines sit in the column, before the call each stands for.
