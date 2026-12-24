@@ -1,0 +1,64 @@
+# The libraries and headers Tern's Linux packages are compiled against, as
+# archives for a machine without Docker: what package-tern.sh takes from
+# AlmaLinux 8 and Alpine 3.22, installed (and their signatures checked) by
+# those systems' own package managers. Into a draft release.
+name: Sysroots
+on:
+   workflow_dispatch:
+      inputs:
+         tag:
+            description: "The draft release to make"
+            required: true
+permissions:
+   contents: write
+jobs:
+   sysroots:
+      runs-on: ubuntu-24.04
+      timeout-minutes: 30
+      env:
+         TAG: ${{ inputs.tag }}
+         GH_TOKEN: ${{ github.token }}
+      steps:
+         - run: |
+              mkdir cross out
+              glibc='
+                 mkdir -p /sysroot/usr/lib /sysroot/usr/lib64 "$2/usr/lib"
+                 ln -s usr/lib /sysroot/lib
+                 ln -s usr/lib64 /sysroot/lib64
+                 dnf install -qy --forcearch "$1" --installroot /sysroot --releasever 8 \
+                    --setopt=reposdir=/etc/yum.repos.d --setopt=install_weak_deps=False \
+                    --setopt=tsflags=noscripts gcc-c++
+                 rpm --root /sysroot -qa | sort >"$2.packages"
+                 cp -a /sysroot/lib /sysroot/lib64 "$2/"
+                 cp -a /sysroot/usr/include /sysroot/usr/lib64 "$2/usr/"
+                 cp -a /sysroot/usr/lib/gcc /sysroot/usr/lib/ld-linux-* "$2/usr/lib/" || cp -a /sysroot/usr/lib/gcc "$2/usr/lib/"'
+              musl='
+                 apk add -q --root /sysroot --initdb --arch "$1" --keys-dir "/usr/share/apk/keys/$1" \
+                    --repositories-file /etc/apk/repositories --no-scripts --no-cache \
+                    gcc libstdc++-dev linux-headers musl-dev
+                 mkdir -p "$2/usr"
+                 apk info --root /sysroot -v 2>/dev/null | sort >"$2.packages"
+                 cp -a /sysroot/lib "$2/"
+                 cp -a /sysroot/usr/include /sysroot/usr/lib "$2/usr/"'
+              for arch in x86_64 aarch64; do
+                 docker run --rm -v "$PWD/cross:/cross" almalinux:8 sh -euc "$glibc" sh $arch /cross/almalinux-8-$arch
+                 docker run --rm -v "$PWD/cross:/cross" alpine:3.22 sh -euc "$musl" sh $arch /cross/alpine-3.22-$arch
+              done
+              sudo chown -R "$(id -u):$(id -g)" cross
+              cd cross
+              for dir in */; do
+                 dir=${dir%/}
+                 # One name in two cases is one file on a Mac's disk. Tern
+                 # includes none of these (netfilter's).
+                 (cd "$dir" && find . | awk '{ k = tolower($0) } k in seen { print; print seen[k] } { seen[k] = $0 }' | sort -u >../"$dir.case")
+                 cat "$dir.case"
+                 if grep -vE '^\./usr/include/linux/netfilter' "$dir.case"; then echo "::error::$dir has other names in two cases"; exit 1; fi
+                 (cd "$dir" && xargs -r rm -f <../"$dir.case")
+                 # No link leaves it.
+                 find "$dir" -type l -lname '/*' -printf '%p -> %l\n'
+                 echo "== $dir: $(du -sh "$dir" | cut -f1), glibc $(ls "$dir"/lib64/libc-*.so 2>/dev/null || ls "$dir"/lib/ld-musl-*)"
+                 cat "$dir.packages"
+                 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cJf "../out/$dir.tar.xz" "$dir"
+              done
+              cd ../out && sha256sum *.tar.xz | tee SHA256SUMS && ls -la
+              gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --title "$TAG" --notes "AlmaLinux 8 and Alpine 3.22 libraries and headers to compile Tern against" *.tar.xz SHA256SUMS
