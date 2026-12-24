@@ -884,6 +884,8 @@ impl Terminal {
 		let mut env = Env::new(base_env);
 		child_env(&mut env, cwd, &shell_integration, config.term_program.as_ref());
 		env.overlay(extra);
+		#[cfg(windows)]
+		shell::share_identity_with_wsl(&mut env);
 		// Never allow callers or inherited environments to supply the token;
 		// generate a fresh random one only when armed and non-elevated.
 		env.remove(&[crate::resume::TOKEN_ENV]);
