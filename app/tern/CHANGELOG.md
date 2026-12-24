@@ -118,6 +118,16 @@ versions (`src/changelog.rs`).
 - OpenCode chats opened from another folder failed to resume
 - Lists in omp's code review and git view could leave the pane mostly empty or run past its edge
 - Long `ask` notes, sign-in codes and request metrics could be covered or cut off
+- Opening a section, tool or other fold at the end of a chat pushed its heading out of view
+- Clicking a "Worked for …" line right under your message could hit the message's Edit button and rewind the chat
+- Opening a subagent from the agent cards with ⏎ left the keyboard nowhere: ←← and typing did nothing until a click
+- Claude's background commands left the running-jobs pill while they were still running
+- OpenCode chats opened from another folder failed to resume; they now reopen in the session's own folder
+- Reopen closed tab could bring back agent chats that accepted typing but never sent prompts or showed slash-command completion
+- Lists in omp's code review, git view and extension links could leave most of the pane empty, or run past its edge in a narrow one
+- A long note on an answered `ask` question ran past the edge of its card
+- The copy icon covered the last characters of a device code when signing in
+- A notification during a reply could leave its Copy button and turn summary covering the request metrics
 
 #### Tabs
 
