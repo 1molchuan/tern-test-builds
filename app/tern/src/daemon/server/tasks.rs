@@ -116,13 +116,14 @@ impl Daemon {
 	/// Client `from`'s request `id` about the tasks. Windows only: a script
 	/// asks a window, which knows whose pane it runs in.
 	pub(super) fn tasks_request(&mut self, from: u64, id: u64, json: &str) {
-		if !self
+		let Some(client) = self
 			.clients
-			.get(&from)
-			.is_some_and(|c| c.conn.ready && c.conn.kind.is_window())
-		{
+			.get_mut(&from)
+			.filter(|c| c.conn.ready && c.conn.kind.is_window())
+		else {
 			return;
-		}
+		};
+		client.offers.tasks = true;
 		let now = Instant::now();
 		let told = match serde_json::from_str::<Ask>(json) {
 			Ok(Ask::List) => Ok(Told::All {
@@ -155,13 +156,11 @@ impl Daemon {
 		}
 	}
 
-	/// Tells every window `told`.
+	/// Tells every window that asked about the tasks `told`: one of Stencil's
+	/// never does, and knows nothing of them ([`wire::ORCHESTRATION`]).
 	fn tell_tasks(&self, told: &Told) {
 		for (&id, client) in &self.clients {
-			if client.conn.ready
-				&& client.conn.kind.is_window()
-				&& client.conn.version >= wire::TASKS_LEVEL
-			{
+			if client.conn.ready && client.conn.kind.is_window() && client.offers.tasks {
 				self.answer_tasks(id, 0, told);
 			}
 		}
@@ -254,6 +253,9 @@ mod tests {
 		let mut daemon = daemon(None);
 		let first = window(&mut daemon, 1, wire::VERSION);
 		let second = window(&mut daemon, 2, wire::VERSION);
+		// As every window of ours does once it attached.
+		ask(&mut daemon, 2, &Ask::List);
+		assert!(matches!(&told(&second)[..], [(7, Told::All { .. })]));
 		ask(&mut daemon, 1, &add());
 		assert!(matches!(&told(&first)[..], [(0, Told::Changed { .. }), (7, Told::Done)]));
 		assert!(matches!(&told(&second)[..], [(0, Told::Changed { .. })]));
@@ -299,12 +301,14 @@ mod tests {
 	}
 
 	#[test]
-	fn a_window_from_before_tasks_hears_nothing_of_them() {
+	fn a_window_that_never_asks_about_tasks_hears_nothing_of_them() {
 		let mut daemon = daemon(None);
-		let old = window(&mut daemon, 1, wire::TASKS_LEVEL - 1);
-		let _new = window(&mut daemon, 2, wire::VERSION);
+		// Stencil's, at this very level or a later one.
+		let theirs = window(&mut daemon, 1, wire::VERSION);
+		let later = window(&mut daemon, 3, wire::VERSION + 7);
+		let _ours = window(&mut daemon, 2, wire::VERSION);
 		ask(&mut daemon, 2, &add());
-		assert!(told(&old).is_empty());
+		assert!(told(&theirs).is_empty() && told(&later).is_empty());
 	}
 
 	#[test]

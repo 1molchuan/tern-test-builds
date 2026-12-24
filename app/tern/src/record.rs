@@ -360,7 +360,14 @@ pub fn status() -> Option<Status> {
 /// recording's own pane saves, which `start/` holds).
 pub fn reply(client: u64, reply: &Reply) {
 	if ON.load(Ordering::Acquire) && !matches!(reply, Reply::PaneSaved { .. }) {
-		frame(client, false, reply.encode());
+		let encoded = match *reply {
+			Reply::Synced { pane, seq, lines, replayed, gone, generation, child_pid: Some(_) } => {
+				// Replaying a recording does not bring its processes back.
+				Reply::Synced { pane, seq, lines, replayed, gone, generation, child_pid: None }.encode()
+			},
+			_ => reply.encode(),
+		};
+		frame(client, false, encoded);
 	}
 }
 

@@ -280,6 +280,12 @@ pub struct ViewIvars {
 	/// Key-down already delivered from `performKeyEquivalent:` that AppKit
 	/// will re-send to `keyDown:`.
 	passed_equivalent: RefCell<Option<Retained<NSEvent>>>,
+	/// The key-down being dispatched is `performKeyEquivalent:`'s, which
+	/// the menu bar gets next.
+	menus_next: Cell<bool>,
+	/// The app held that key-down for the menu bar
+	/// ([`Host::hold_key`](crate::Host::hold_key)).
+	key_held: Cell<bool>,
 	/// The visible-rect tracking area is installed for the view's lifetime.
 	tracking_installed: Cell<bool>,
 	/// Requested cursor.
@@ -406,6 +412,8 @@ impl ViewIvars {
 			timer_deadline: Cell::new(0.0),
 			current_event: RefCell::new(None),
 			passed_equivalent: RefCell::new(None),
+			menus_next: Cell::new(false),
+			key_held: Cell::new(false),
 			tracking_installed: Cell::new(false),
 			cursor: Cell::new(Cursor::Default),
 			applied_cursor: Cell::new(None),
@@ -754,7 +762,16 @@ define_class!(
 			// AppKit may ask again for the same key-down (unclaimed ⌘ keys come
 			// back up to three times); the app sees it once.
 			if !self.passed_equivalent(event) && event.modifierFlags().intersects(equivalent) {
-				if self.dispatch_ns(event, key_event(event, true)) {
+				iv.menus_next.set(true);
+				let consumed = self.dispatch_ns(event, key_event(event, true));
+				iv.menus_next.set(false);
+				// Asked here rather than by returning NO: AppKit also
+				// performs the items whose keys are the app's own.
+				if iv.key_held.take() {
+					let claimed = menu::perform_system_key(self.mtm(), event);
+					return Bool::new(claimed || self.dispatch_ns(event, Event::KeyUnclaimed));
+				}
+				if consumed {
 					return Bool::YES;
 				}
 				// Unconsumed: menus get it next; if nothing claims it AppKit
@@ -2223,6 +2240,17 @@ impl StencilView {
 		}
 		self.ivars().passed_equivalent.replace(Some(event.retain()));
 		false
+	}
+
+	/// See [`Host::menus_next`](crate::Host::menus_next).
+	pub(crate) fn menus_next(&self) -> bool {
+		self.ivars().menus_next.get()
+	}
+
+	/// See [`Host::hold_key`](crate::Host::hold_key); nothing outside a
+	/// key-down the menu bar gets next.
+	pub(crate) fn hold_key(&self) {
+		self.ivars().key_held.set(self.menus_next());
 	}
 
 	/// Whether `event` is the key-down `performKeyEquivalent:` already

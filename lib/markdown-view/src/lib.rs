@@ -94,7 +94,9 @@
 //!   `div.md-columns > div.md-column`, side by side until the column is too
 //!   narrow. What the reader chose in a [`MarkdownView`]'s tab groups and folds
 //!   survives its renders (a streamed source re-rendering). `[INFERENCE]` is a
-//!   `span.sev.md-pill.warning` pill.
+//!   `span.md-pill.warning` pill, its face (`i`) and label in a `b`, and
+//!   `[INFERENCE: note]` one that goes on with the note and wraps; each in
+//!   prose or as a whole code span.
 //! - Other raw HTML stays literal source text, its markup colored by the
 //!   `.tk-*` classes ([`stencil_markdown::html_tokens`]): blocks are
 //!   `div.md-html`, inline tags and comments `span.md-ihtml`.
@@ -156,6 +158,7 @@ mod drawing;
 mod embed;
 mod estimate;
 mod figure;
+mod thinking;
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_diagram_view::attach_fence;
@@ -165,8 +168,8 @@ use stencil_icons::{Icon, IconSet};
 use stencil_kit::{Button, ButtonHandle, IconButton, Tabs, decorative_icon, lazy_box};
 use stencil_markdown::{
 	Align, Block, CalloutKind, Cell, Definitions, DiffFile, DiffLine, DiffLineKind,
-	Document as MarkdownDocument, ImageSize, Inline, LengthUnit, ListItem, Options, Pane, RunKind,
-	SourceMap, StepsPart, Tile, TreeNode,
+	Document as MarkdownDocument, ImageSize, Inline, LengthUnit, ListItem, Options, Pane, Pill,
+	RunKind, SourceMap, StepsPart, Tile, TreeNode,
 	markup::{self, Element},
 	plain,
 };
@@ -834,6 +837,7 @@ struct RenderState {
 	code:     usize,
 	task:     u32,
 	fence:    u32,
+	figure:   usize,
 	mermaid:  usize,
 	scan:     usize,
 	held:     bool,
@@ -2025,6 +2029,7 @@ impl MarkdownHandle {
 		builder.code_index = state.code;
 		builder.task = state.task;
 		builder.fence = state.fence;
+		builder.figure = state.figure;
 		builder.mermaid = state.mermaid;
 		builder.wraps = state.wraps;
 		builder.groups = state.groups;
@@ -2177,6 +2182,8 @@ pub struct Builder<'b> {
 	task:        u32,
 	/// The next source code block ([`Fence::index`]).
 	fence:       u32,
+	/// The next SVG or embedded figure, including those nested in cards.
+	figure:      usize,
 	/// The next mermaid index.
 	mermaid:     usize,
 	/// Renderer state before each top-level block, when requested.
@@ -2227,6 +2234,7 @@ impl<'b> Builder<'b> {
 			run: 0,
 			task: 0,
 			fence: 0,
+			figure: 0,
 			mermaid: 0,
 			states: None,
 			lazy: false,
@@ -2296,6 +2304,7 @@ impl<'b> Builder<'b> {
 				code:     self.code_index,
 				task:     self.task,
 				fence:    self.fence,
+				figure:   self.figure,
 				mermaid:  self.mermaid,
 				scan:     self.scan,
 				held:     self.out.held,
@@ -4114,6 +4123,18 @@ impl<'b> Builder<'b> {
 		}
 	}
 
+	/// A pill for the tag `pill`: a thinking face and the label, tinted in its
+	/// tone. Returns the pill and its label.
+	fn pill(&mut self, parent: NodeId, pill: Pill) -> (NodeId, NodeId) {
+		let span = self.el(parent, Tag::Span, &["md-pill", pill.tone().class()]);
+		let label = self.el(span, Tag::B, &[]);
+		let face = self.el(label, Tag::I, &[]);
+		self.doc.set_attr(face, "aria-hidden", "true");
+		thinking::attach(self.doc, face);
+		self.text(label, pill.label());
+		(span, label)
+	}
+
 	/// Inline nodes.
 	fn inlines(&mut self, parent: NodeId, nodes: &[Inline]) {
 		for node in nodes {
@@ -4123,7 +4144,7 @@ impl<'b> Builder<'b> {
 				| Inline::Code { text: t, .. }
 				| Inline::Math { tex: t, .. } => self.visible_text(t),
 				Inline::Swatch { text, .. } => self.visible_text(text),
-				Inline::Pill { text, .. } => self.visible_text(text),
+				Inline::Pill { text, .. } | Inline::Note { tag: text, .. } => self.visible_text(text),
 				_ => {},
 			}
 			match node {
@@ -4149,6 +4170,14 @@ impl<'b> Builder<'b> {
 					let br = self.el(parent, Tag::Span, &["br"]);
 					self.doc.set_attr(br, "aria-hidden", "true");
 					self.unit(br);
+				},
+				// A code span that is only a pill tag draws as the tag in prose
+				// does (a mapped editor keeps its source).
+				Inline::Code { text, .. }
+					if self.sink.is_none()
+						&& let Some(tag) = Pill::in_code(text) =>
+				{
+					self.inlines(parent, &[tag]);
 				},
 				Inline::Code { text, path, swatch } => {
 					let reference = *path && !self.inline_only;
@@ -4202,14 +4231,24 @@ impl<'b> Builder<'b> {
 					self.origin(&[swatch], src, true);
 				},
 				Inline::Pill { pill, text } => {
-					// A severity pill's dot and word, tinted in its tone.
-					let span = self.el(parent, Tag::Span, &["sev", "md-pill", pill.tone().class()]);
-					let dot = self.el(span, Tag::I, &[]);
-					self.doc.set_attr(dot, "aria-hidden", "true");
-					self.text(span, pill.label());
+					let (span, _) = self.pill(parent, *pill);
 					self.unit(span);
 					let src = self.source_of(text);
 					self.origin(&[span], src, false);
+				},
+				// A mapped editor keeps a note's source.
+				Inline::Note { tag, content, closed, .. } if self.sink.is_some() => {
+					self.source_text(parent, tag);
+					self.inlines(parent, content);
+					if *closed {
+						self.source_text(parent, "]");
+					}
+				},
+				Inline::Note { pill, tag, content, .. } => {
+					let (span, label) = self.pill(parent, *pill);
+					let src = self.source_of(tag);
+					self.origin(&[label], src, false);
+					self.inlines(span, &join_lines(content));
 				},
 				Inline::Link { content, href, title, .. } if self.inline_only => {
 					let span = self.el(parent, Tag::Span, &[]);
@@ -4629,6 +4668,25 @@ fn hoist_breaks<'a>(nodes: &[Inline<'a>]) -> Vec<Inline<'a>> {
 		}
 	}
 	out
+}
+
+/// `nodes` with every hard break a soft one: a note is one run of text in its
+/// pill.
+fn join_lines<'n, 'a>(nodes: &'n [Inline<'a>]) -> Cow<'n, [Inline<'a>]> {
+	if !nodes
+		.iter()
+		.any(|n| matches!(n, Inline::Break) || nested_break(n))
+	{
+		return Cow::Borrowed(nodes);
+	}
+	nodes
+		.iter()
+		.map(|node| match (node, children(node)) {
+			(Inline::Break, _) => Inline::SoftBreak,
+			(_, Some(inner)) => with_children(node, join_lines(inner).into_owned()),
+			_ => node.clone(),
+		})
+		.collect()
 }
 
 /// A copy of container `node` holding `children` instead.

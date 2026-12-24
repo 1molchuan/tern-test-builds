@@ -157,34 +157,38 @@ impl Default for Subsystems {
 /// What any thread reads of the connection without taking a lock.
 pub(super) struct ConnMeta {
 	/// The connection's id at the daemon, from the last welcome.
-	pub(super) conn:     AtomicU64,
+	pub(super) conn:          AtomicU64,
 	/// The daemon's protocol level as its last welcome said.
-	pub(super) level:    AtomicU32,
+	pub(super) level:         AtomicU32,
+	/// What it speaks beyond that, as its last welcome said
+	/// ([`wire::ORCHESTRATION`]).
+	pub(super) orchestration: AtomicU32,
 	/// The window has focus (its sizes apply).
-	pub(super) focused:  AtomicBool,
+	pub(super) focused:       AtomicBool,
 	/// The daemon said [`Reply::Quit`], or a local connection to it ended
 	/// ([`Client::quit_requested`]).
-	pub(super) quit:     AtomicBool,
+	pub(super) quit:          AtomicBool,
 	/// The link said [`LinkState::Stalled`] last: its next
 	/// [`LinkState::Connected`] is the same connection answering again, not
 	/// one the file link must resume on.
-	pub(super) stalled:  AtomicBool,
+	pub(super) stalled:       AtomicBool,
 	/// This phone's app left the front ([`Client::presence`]): said again
 	/// to each connection a reconnected link reaches, which would take it
 	/// for active.
 	#[cfg(native)]
-	pub(super) away:     AtomicBool,
+	pub(super) away:          AtomicBool,
 	/// What the window offered the daemon ([`Offer`] bits): said again to
 	/// each connection a reconnected link reaches, which keeps none of it.
-	pub(super) offers:   AtomicU8,
+	pub(super) offers:        AtomicU8,
 	/// [`Panes::pull`]'s generation, stored under the panes lock whenever it
 	/// can change, so pane credit and the link's queue check it without
 	/// that lock.
-	pub(super) pull_gen: AtomicU64,
+	pub(super) pull_gen:      AtomicU64,
 }
 
-/// What a window offers to do for the daemon after its hello, which the
-/// daemon keeps for that connection only ([`Shared::offer`]).
+/// What a window offers to do for the daemon after its hello, or tells it
+/// of itself, which the daemon keeps for that connection only
+/// ([`Shared::offer`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub(super) enum Offer {
@@ -198,20 +202,26 @@ pub(super) enum Offer {
 	LiveAudio  = 1 << 3,
 	/// Takes relayed opens ([`Request::Opens`]).
 	Opens      = 1 << 4,
+	/// Hears who else views its sessions ([`Request::FollowViewers`]).
+	Viewers    = 1 << 5,
+	/// Its user viewed it ([`Request::Viewed`]).
+	Viewed     = 1 << 6,
 	/// Answers the agents of another machine about their tasks
 	/// ([`Request::Delegates`]).
-	Delegates  = 1 << 5,
+	Delegates  = 1 << 7,
 }
 
 impl Offer {
 	/// Every offer, in the order a reconnected link says them again.
 	#[cfg(native)]
-	const ALL: [Self; 6] = [
+	const ALL: [Self; 8] = [
 		Self::Browsers,
 		Self::Controls,
 		Self::Relaunches,
 		Self::LiveAudio,
 		Self::Opens,
+		Self::Viewers,
+		Self::Viewed,
 		Self::Delegates,
 	];
 
@@ -223,6 +233,8 @@ impl Offer {
 			Self::Relaunches => Request::Relaunches,
 			Self::LiveAudio => Request::LiveAudio,
 			Self::Opens => Request::Opens,
+			Self::Viewers => Request::FollowViewers,
+			Self::Viewed => Request::Viewed,
 			Self::Delegates => Request::Delegates,
 		}
 	}
@@ -257,8 +269,17 @@ pub(super) struct PaneState {
 	pub(super) resync:          bool,
 	/// Its program's exit status.
 	pub(super) exit:            Option<i32>,
+	/// Live PTY child as last confirmed on a local daemon connection.
+	pub(super) child_pid:       Option<u32>,
 	/// The last size it asked for: cols, rows, pixel width and height.
 	pub(super) size:            Option<(u16, u16, u16, u16)>,
+	/// The columns and rows the daemon has for it, as far as this window
+	/// knows: its last screen's, or the last this window told it.
+	pub(super) told:            Option<(u16, u16)>,
+	/// Its mirror fitted a full-screen program to a size the daemon was not
+	/// told, so cells the daemon still has may be missing from it
+	/// ([`PaneState::sized`]).
+	pub(super) strayed:         bool,
 	/// Whether this window reads its checkout and shows it itself, as it
 	/// last said ([`PaneLink::tell_checkout`]).
 	pub(super) checkout:        Option<bool>,
@@ -272,6 +293,27 @@ pub(super) struct PaneState {
 	/// Its recording as the daemon last said, and when that came
 	/// ([`Client::recording`]).
 	pub(super) record:          Option<(wire::RecordState, Instant)>,
+}
+
+impl PaneState {
+	/// Notes that the mirror is `cols`×`rows`, which the daemon hears now
+	/// when `sent`. True when the mirror strayed and is back at the size the
+	/// daemon has: the program hears of no change and repaints nothing, so
+	/// only a fresh screen brings back what the mirror lost.
+	const fn sized(&mut self, cols: u16, rows: u16, sent: bool) -> bool {
+		if let Some((told_cols, told_rows)) = self.told
+			&& told_cols == cols
+			&& told_rows == rows
+		{
+			return self.strayed;
+		}
+		if sent {
+			// Told a new size, the program repaints for it.
+			self.told = Some((cols, rows));
+			self.strayed = false;
+		}
+		false
+	}
 }
 
 /// Only the callback of the current inbox may return credit for this pane.
@@ -367,6 +409,9 @@ pub(super) struct SessionState {
 	/// Where the panes' attention summaries go while they are followed
 	/// ([`Client::attend`]).
 	pub(super) attention: Option<Sender<Summary>>,
+	/// Who else views the window's sessions, as this connection's daemon
+	/// last said ([`Client::viewers`]).
+	pub(super) viewers:   wire::Viewers,
 	/// Where file hub replies and link news go (`crate::files::client`).
 	pub(super) files:     Option<crate::files::client::LinkSink>,
 	/// Where canvas hub replies and link news go (`crate::canvas::client`).
@@ -428,6 +473,7 @@ impl Shared {
 			meta: ConnMeta {
 				conn: AtomicU64::new(0),
 				level: AtomicU32::new(0),
+				orchestration: AtomicU32::new(0),
 				focused: AtomicBool::new(true),
 				quit: AtomicBool::new(false),
 				stalled: AtomicBool::new(false),
@@ -454,6 +500,18 @@ impl Shared {
 		self.meta.level.load(Ordering::Relaxed)
 	}
 
+	/// Notes what the daemon speaks beyond its level, which its welcome says
+	/// too ([`wire::ORCHESTRATION`]); nothing until noted.
+	pub(in crate::daemon) fn orchestrated(&self, level: u32) {
+		self.meta.orchestration.store(level, Ordering::Relaxed);
+	}
+
+	/// Whether the daemon keeps agents' tasks and passes on what they ask
+	/// about them, as its last welcome said ([`wire::ORCHESTRATION`]).
+	pub(super) fn orchestrates(&self) -> bool {
+		self.meta.orchestration.load(Ordering::Relaxed) >= wire::ORCHESTRATION
+	}
+
 	/// Notes that connecting moved the remote host to its new key, which
 	/// `spec` names ([`Client::moved_to`]).
 	#[cfg(native)]
@@ -476,7 +534,12 @@ impl Shared {
 	pub(in crate::daemon) fn welcomed(&self, conn: u64, version: u32, room: Option<Room>) {
 		self.meta.conn.store(conn, Ordering::Relaxed);
 		self.meta.level.store(version, Ordering::Relaxed);
-		self.session.lock().room = room;
+		self.orchestrated(0);
+		{
+			let mut session = self.session.lock();
+			session.room = room;
+			session.viewers = wire::Viewers::default();
+		}
 		if version < wire::HIBERNATE_LEVEL {
 			self.subsystems().sleep.clear();
 			let failed: Vec<(u64, u64)> = {
@@ -825,8 +888,11 @@ impl Shared {
 			let known = state.inbox.replace(inbox.clone()).is_some() || state.resync;
 			state.cold_inbox = None;
 			state.resync = false;
+			state.told = Some((cols, rows));
+			state.strayed = false;
 			// The screen carries what the engine sent before it.
 			state.prompt = None;
+			state.child_pid = None;
 			if let Some(status) = exited {
 				state.exit = Some(status);
 			}
@@ -958,7 +1024,12 @@ impl Shared {
 				self.schedule(|panes, out| panes.pull.paged(pane, (top, generation), more, out));
 			},
 			Reply::Exited { pane, status } => {
-				self.panes.lock().map.entry(pane).or_default().exit = Some(status);
+				{
+					let mut panes = self.panes.lock();
+					let state = panes.map.entry(pane).or_default();
+					state.exit = Some(status);
+					state.child_pid = None;
+				}
 				self.notify(Capability::Session);
 			},
 			Reply::Layout { json, revision } => self.push(Update::Layout { json, revision }),
@@ -1063,6 +1134,7 @@ impl Shared {
 					if instance > state.last_instance {
 						state.last_instance = instance;
 					}
+					state.child_pid = None;
 					self.discard_inbox(panes, pane);
 					panes.checkpoint.take_if(|(of, ..)| *of == pane);
 					panes.pull.hibernated(pane, out);
@@ -1189,8 +1261,11 @@ impl Shared {
 				self.schedule(|state, out| state.pull.listed(epoch, panes, out));
 				self.notify(Capability::Session);
 			},
-			Reply::Synced { pane, seq, lines, replayed, gone, generation } => {
+			Reply::Synced { pane, seq, lines, replayed, gone, generation, child_pid } => {
 				self.schedule(|panes, out| {
+					if let Some(state) = panes.map.get_mut(&pane) {
+						state.child_pid = child_pid;
+					}
 					panes
 						.pull
 						.synced(pane, (seq, lines, generation), replayed, gone, out);
@@ -1288,7 +1363,11 @@ impl Shared {
 				let inbox = self.subsystems().omps.get(id).cloned();
 				if let Some(inbox) = inbox {
 					inbox.file(id, &json);
-					self.notify(Capability::Carly);
+					self.notify(if inbox.widgets {
+						Capability::Widgets
+					} else {
+						Capability::Carly
+					});
 				}
 			},
 			Reply::Notebook { id, json } => {
@@ -1336,6 +1415,7 @@ impl Shared {
 				let conn = self.meta.conn.load(Ordering::Relaxed);
 				self.push(Update::DelegateCall { call, pane, op, conn });
 			},
+			Reply::Viewers(viewers) => self.session.lock().viewers = viewers,
 			Reply::LiveCall { pane, call, ask } => {
 				let conn = self.meta.conn.load(Ordering::Relaxed);
 				self.push(Update::LiveCall { pane, call, ask, conn });
@@ -1382,6 +1462,7 @@ impl Shared {
 			for (&pane, state) in &mut panes.map {
 				state.password = false;
 				state.record = None;
+				state.child_pid = None;
 				if let Some(restart_id) = state.pending_restart.take() {
 					failed.push((pane, restart_id));
 				}
@@ -1553,18 +1634,29 @@ impl Shared {
 	}
 
 	/// Tells the daemon this window is focused and resends its sizes, which
-	/// then apply (on focus, and after a reconnect).
+	/// then apply (on focus, and after a reconnect). Mirrors that strayed
+	/// from the daemon's screen meanwhile are synced afresh.
 	pub(in crate::daemon) fn claim_sizes(&self) {
 		self.send(&Request::Focus);
+		let mut stale = Vec::new();
 		let sizes: Vec<_> = self
 			.panes
 			.lock()
 			.map
-			.iter()
-			.filter_map(|(&pane, state)| Some((pane, state.size?)))
+			.iter_mut()
+			.filter_map(|(&pane, state)| {
+				let size = state.size?;
+				if state.sized(size.0, size.1, true) {
+					stale.push(pane);
+				}
+				Some((pane, size))
+			})
 			.collect();
 		for (pane, (cols, rows, width, height)) in sizes {
 			self.send(&Request::Resize { pane, cols, rows, width, height });
+		}
+		if !stale.is_empty() {
+			self.schedule(|panes, out| panes.pull.refresh(&stale, out));
 		}
 	}
 
@@ -1624,7 +1716,7 @@ impl Link for PaneLink {
 		self.shared.session.lock().held.on
 	}
 
-	fn resize(&mut self, cols: u16, rows: u16, width: u16, height: u16) {
+	fn refitted(&mut self) {
 		self
 			.shared
 			.panes
@@ -1632,11 +1724,26 @@ impl Link for PaneLink {
 			.map
 			.entry(self.pane)
 			.or_default()
-			.size = Some((cols, rows, width, height));
-		if self.shared.focused() {
+			.strayed = true;
+	}
+
+	fn resize(&mut self, cols: u16, rows: u16, width: u16, height: u16) {
+		let focused = self.shared.focused();
+		let stale = {
+			let mut panes = self.shared.panes.lock();
+			let state = panes.map.entry(self.pane).or_default();
+			state.size = Some((cols, rows, width, height));
+			state.sized(cols, rows, focused)
+		};
+		if focused {
 			self
 				.shared
 				.send(&Request::Resize { pane: self.pane, cols, rows, width, height });
+		}
+		if stale {
+			self
+				.shared
+				.schedule(|panes, out| panes.pull.refresh(&[self.pane], out));
 		}
 	}
 

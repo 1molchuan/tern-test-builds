@@ -525,8 +525,8 @@ impl View {
 					cx.st.transcript.aside = !cx.env.phone
 						&& !cx.env.settings_window
 						&& cx.st.nodes.of_kind(Kind::Prefs).any(in_layer);
-					// A sheet over the pane (a picker, a modal or full
-					// overlay) dims and blurs `main` and `dock`: their
+					// A sheet over the pane (a picker, an overlay that
+					// `covers`) dims and blurs `main` and `dock`: their
 					// motion holds (`.sf-covered`) so the backdrop under it
 					// stays as rendered instead of being blurred again on
 					// every frame.
@@ -537,9 +537,9 @@ impl View {
 						|| (cx.env.settings_window
 							&& !cx.env.phone
 							&& nodes.of_kind(Kind::Prefs).any(in_layer))
-						|| nodes.of_kind(Kind::Overlay).any(|m| {
-							in_layer(m) && (ui.has_class(m.el, "modal") || ui.has_class(m.el, "sz-full"))
-						});
+						|| nodes
+							.of_kind(Kind::Overlay)
+							.any(|m| in_layer(m) && kinds::overlay::covers(ui, m));
 					let [main, dock, _] = cx.st.regions;
 					cx.ui.toggle_class(main, "sf-covered", covered);
 					cx.ui.toggle_class(dock, "sf-covered", covered);
@@ -725,6 +725,8 @@ impl View {
 					.unwrap_or(now),
 			);
 		}
+		drop(st);
+		self.settle_fold(ui);
 		changed
 	}
 

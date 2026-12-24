@@ -186,6 +186,8 @@ fn every_message_round_trips_through_a_frame() {
 		Request::Theme(Box::default()),
 		Request::Focus,
 		Request::CloseWindow,
+		Request::FollowViewers,
+		Request::Viewed,
 		Request::Stop,
 		Request::Upgrade {
 			id:       4,
@@ -226,6 +228,7 @@ fn every_message_round_trips_through_a_frame() {
 			hour12:        false,
 			fold_lines:    None,
 			no_tray:       true,
+			keep_commands: false,
 		},
 		Request::Surfaces {
 			enabled:       false,
@@ -236,6 +239,7 @@ fn every_message_round_trips_through_a_frame() {
 			hour12:        true,
 			fold_lines:    NonZeroU32::new(5_000),
 			no_tray:       false,
+			keep_commands: true,
 		},
 		Request::SetKeepOpen { pane: 7, on: true },
 		Request::SetKeepOpen { pane: 7, on: false },
@@ -452,28 +456,30 @@ fn every_message_round_trips_through_a_frame() {
 	}
 	let replies = vec![
 		Reply::Welcome {
-			ids:      1 << 32,
-			layout:   Some(String::from("{}")),
-			panes:    3,
-			identity: chain.clone(),
-			conn:     u64::MAX,
-			build:    Some(String::from("abcdef0123")),
-			version:  VERSION,
-			plugins:  Some(String::from("{\"blocks\":[]}")),
-			window:   Some(String::from("2")),
-			room:     Some(Room { cpus: 16, memory_mib: 131_072 }),
+			ids:           1 << 32,
+			layout:        Some(String::from("{}")),
+			panes:         3,
+			identity:      chain.clone(),
+			conn:          u64::MAX,
+			build:         Some(String::from("abcdef0123")),
+			version:       VERSION,
+			orchestration: ORCHESTRATION,
+			plugins:       Some(String::from("{\"blocks\":[]}")),
+			window:        Some(String::from("2")),
+			room:          Some(Room { cpus: 16, memory_mib: 131_072 }),
 		},
 		Reply::Welcome {
-			ids:      1,
-			layout:   None,
-			panes:    0,
-			identity: Identity::local(),
-			conn:     1,
-			build:    None,
-			version:  0,
-			plugins:  None,
-			window:   None,
-			room:     None,
+			ids:           1,
+			layout:        None,
+			panes:         0,
+			identity:      Identity::local(),
+			conn:          1,
+			build:         None,
+			version:       0,
+			orchestration: 0,
+			plugins:       None,
+			window:        None,
+			room:          None,
 		},
 		Reply::Snapshot {
 			pane:       2,
@@ -558,6 +564,10 @@ fn every_message_round_trips_through_a_frame() {
 		},
 		Reply::Recorded { pane: 4, cast: Bytes::from_static(b"\x1f\x8b"), error: None },
 		Reply::Recorded { pane: 4, cast: Bytes::new(), error: Some(String::from("no such pane")) },
+		Reply::Viewers(Viewers {
+			keeping: vec![String::new(), String::from("can@laptop")],
+			losing:  vec![String::from("phone")],
+		}),
 		Reply::LiveCall { pane: 4, call: String::from("c"), ask: LiveAsk::Offer },
 		Reply::LiveCall {
 			pane: 4,
@@ -672,6 +682,7 @@ fn every_message_round_trips_through_a_frame() {
 			replayed:   false,
 			gone:       false,
 			generation: 1 << 45,
+			child_pid:  Some(12345),
 		},
 		Reply::Synced {
 			pane:       9,
@@ -680,6 +691,7 @@ fn every_message_round_trips_through_a_frame() {
 			replayed:   true,
 			gone:       true,
 			generation: 0,
+			child_pid:  None,
 		},
 		Reply::Blob {
 			pane:  2,
@@ -792,6 +804,7 @@ fn every_message_round_trips_through_a_frame() {
 					hibernated:       true,
 					keep_awake:       true,
 					can_sleep:        true,
+					settled:          true,
 				}],
 				clients:  vec![
 					ClientInfo {
@@ -1349,6 +1362,39 @@ fn a_built_frame_is_its_length_then_the_payload_and_reads_back_whole() {
 	);
 }
 
+/// Stencil's Terns give out the numbers below 1000 without knowing of these
+/// messages: one of theirs must never read one as another of its own.
+#[test]
+fn orchestration_is_numbered_apart_from_what_stencils_terns_give_out() {
+	fn number(message: &[u8]) -> u64 {
+		let (mut key, mut shift) = (0, 0);
+		for byte in message {
+			key |= u64::from(byte & 0x7f) << shift;
+			shift += 7;
+			if byte & 0x80 == 0 {
+				break;
+			}
+		}
+		key >> 3
+	}
+	let text = String::new;
+	for request in [
+		Request::Tasks { id: 1, json: text() },
+		Request::Delegate { id: 1, pane: 1, op: text() },
+		Request::DelegateAnswer { call: 1, reply: text() },
+		Request::Delegates,
+	] {
+		assert!(number(&pb::Request::from(&request).encode_to_vec()) >= 1000, "{request:?}");
+	}
+	for reply in [
+		Reply::Tasks { id: 1, json: text() },
+		Reply::DelegateCall { call: 1, pane: 1, op: text() },
+		Reply::Delegate { id: 1, reply: text() },
+	] {
+		assert!(number(&pb::Reply::from(&reply).encode_to_vec()) >= 1000, "{reply:?}");
+	}
+}
+
 #[test]
 fn empty_missing_or_oversized_identity_chains_are_malformed() {
 	let empty = pb::Reply { kind: Some(reply::Kind::Identity(pb::Identity { hops: vec![] })) };
@@ -1357,17 +1403,18 @@ fn empty_missing_or_oversized_identity_chains_are_malformed() {
 	assert_eq!(Reply::decode(Reply::Identity(long).encode().into()), Err(DecodeError::Malformed));
 	let missing = pb::Reply {
 		kind: Some(reply::Kind::Welcome(reply::Welcome {
-			ids:        1,
-			layout:     None,
-			panes:      0,
-			identity:   None,
-			conn:       1,
-			build:      None,
-			version:    VERSION,
-			plugins:    None,
-			window:     None,
-			cpus:       None,
-			memory_mib: None,
+			ids:           1,
+			layout:        None,
+			panes:         0,
+			identity:      None,
+			conn:          1,
+			build:         None,
+			version:       VERSION,
+			orchestration: ORCHESTRATION,
+			plugins:       None,
+			window:        None,
+			cpus:          None,
+			memory_mib:    None,
 		})),
 	};
 	assert_eq!(Reply::decode(missing.encode_to_vec().into()), Err(DecodeError::Malformed));
@@ -1656,7 +1703,11 @@ fn hibernation_messages_round_trip_and_ride_their_streams() {
 	};
 	assert_eq!(search.route(), None);
 	assert_eq!(Reply::decode(Bytes::from(search.encode())), Ok(search));
-	for event in [Event::PaneHibernated { pane: 3 }, Event::PaneWoke { pane: 3 }] {
+	for event in
+		[Event::PaneHibernated { pane: 3 }, Event::PaneWoke { pane: 3 }, Event::StatusChanged {
+			pane:  3,
+			state: AttentionState::Failed,
+		}] {
 		assert!(Events::ALL.contains(event.kind()));
 		let reply = Reply::Event(event);
 		assert_eq!(Reply::decode(Bytes::from(reply.encode())), Ok(reply));

@@ -1377,6 +1377,7 @@ impl Client {
 			conn,
 			build,
 			version,
+			orchestration,
 			plugins,
 			window,
 			room,
@@ -1389,6 +1390,7 @@ impl Client {
 		};
 		let shared = Arc::new(Shared::new(Socket::open(stream.try_clone()?, SEND_BUDGET)?));
 		shared.welcomed(conn, version, room);
+		shared.orchestrated(orchestration);
 		#[cfg(target_os = "macos")]
 		if let Some(pid) = peer {
 			let _ = shared.daemon_pid.set(pid);
@@ -1505,6 +1507,15 @@ impl Client {
 		Ok(())
 	}
 
+	/// The local daemon's last confirmation of this pane's live PTY child.
+	#[cfg(native)]
+	pub(crate) fn local_child_pid(&self, pane: u64) -> Option<u32> {
+		if self.quit_requested() {
+			return None;
+		}
+		self.shared.panes.lock().map.get(&pane)?.child_pid
+	}
+
 	/// Pane `pane`'s recording as the daemon last said; `None` while it is
 	/// not recorded.
 	pub fn recording(&self, pane: u64) -> Option<Recording> {
@@ -1587,8 +1598,11 @@ impl Client {
 			let inbox = self.shared.pane_inbox(&mut panes, pane);
 			let state = panes.map.entry(pane).or_default();
 			state.pending = None;
+			state.child_pid = None;
 			state.inbox = Some(inbox.clone());
 			state.cold_inbox = None;
+			state.told = Some((spawn.cols, spawn.rows));
+			state.strayed = false;
 			panes.pull.spawned(pane);
 			inbox
 		};
@@ -1812,10 +1826,33 @@ impl Client {
 	}
 
 	/// Closes this window for good, not as the app quits: unless another
-	/// window shows its key, the daemon ends that key's programs and forgets
-	/// its structure, so no launch reopens it.
+	/// window holds its key ([`Client::viewers`]), the daemon ends that
+	/// key's programs and forgets its structure, so no launch reopens it.
 	pub fn close_window(&self) {
 		self.shared.send(&Request::CloseWindow);
+	}
+
+	/// Has the daemon tell this window who else views its sessions
+	/// ([`Client::viewers`]).
+	pub fn follow_viewers(&self) {
+		self.shared.offer(Offer::Viewers);
+	}
+
+	/// Who else views the window's sessions, as the daemon last said
+	/// ([`Client::follow_viewers`]); nobody from a daemon older than
+	/// [`wire::VIEWERS_LEVEL`].
+	pub fn viewers(&self) -> wire::Viewers {
+		self.shared.session.lock().viewers.clone()
+	}
+
+	/// The window's user asked for the sessions it shows here, or has them
+	/// on screen ([`Request::Viewed`]): from now on another window of the
+	/// key closing for good ends none of them.
+	pub fn viewed(&self) {
+		let bit = Offer::Viewed as u8;
+		if self.shared.meta.offers.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+			self.shared.send(&Request::Viewed);
+		}
 	}
 
 	/// Ends pane `pane`'s program.
@@ -2335,10 +2372,15 @@ impl Client {
 		if self.level() >= level {
 			return Ok(());
 		}
-		Err(io::Error::new(
+		Err(Self::predates())
+	}
+
+	/// The daemon does not know what is asked of it.
+	fn predates() -> io::Error {
+		io::Error::new(
 			io::ErrorKind::Unsupported,
 			stencil_i18n::tr!("daemon.cli.session_predates_control_relay").into_owned(),
-		))
+		)
 	}
 
 	/// Runs the control-protocol command line `line` in the window showing
@@ -2378,7 +2420,9 @@ impl Client {
 	/// the connection drops.
 	#[cfg(native)]
 	pub(super) fn delegate(&self, pane: u64, op: &str, timeout: Duration) -> io::Result<String> {
-		self.require_control_level(wire::DELEGATE_LEVEL)?;
+		if !self.relays_delegates() {
+			return Err(Self::predates());
+		}
 		match self.ask(|id| Request::Delegate { id, pane, op: op.to_owned() }, Some(timeout))? {
 			Reply::Delegate { reply, .. } => Ok(reply),
 			_ => Err(unexpected()),
@@ -2399,9 +2443,9 @@ impl Client {
 	}
 
 	/// Whether the daemon passes on what its agents ask about their tasks
-	/// ([`wire::DELEGATE_LEVEL`]).
+	/// ([`wire::ORCHESTRATION`]).
 	pub fn relays_delegates(&self) -> bool {
-		self.level() >= wire::DELEGATE_LEVEL
+		self.shared.orchestrates()
 	}
 
 	/// Tells the daemon this window starts Tern again when a restart asks
@@ -2745,7 +2789,8 @@ impl Client {
 	}
 
 	/// Subscribes to `events` (replacing an earlier subscription); they
-	/// arrive on the feed, which ends the subscription when dropped.
+	/// arrive on the feed ([`Request::Subscribe`]), which ends the
+	/// subscription when dropped.
 	pub fn subscribe(&self, events: Events) -> EventFeed {
 		let (tx, rx) = flume::unbounded();
 		self.shared.session.lock().feed = Some((events, tx));
@@ -2963,6 +3008,7 @@ impl Client {
 			complete,
 			fold_lines,
 			no_tray,
+			keep_commands,
 		} = env;
 		self.shared.send(&Request::Surfaces {
 			enabled,
@@ -2973,6 +3019,7 @@ impl Client {
 			hour12,
 			fold_lines,
 			no_tray,
+			keep_commands,
 		});
 	}
 
@@ -3014,9 +3061,9 @@ impl Client {
 	}
 
 	/// Whether the daemon keeps the tasks agents give each other
-	/// ([`wire::TASKS_LEVEL`]).
+	/// ([`wire::ORCHESTRATION`]).
 	pub fn keeps_tasks(&self) -> bool {
-		self.shared.transport.answers() && self.shared.level() >= wire::TASKS_LEVEL
+		self.shared.transport.answers() && self.shared.orchestrates()
 	}
 
 	/// Asks about them with `json` (`session::orchestration::ledger::Ask`);
@@ -3240,6 +3287,12 @@ impl Client {
 	/// gateway posts ([`Client::omp_session`]).
 	pub fn runs_omp(&self) -> bool {
 		self.shared.level() >= wire::OMP_LEVEL
+	}
+
+	/// Whether the daemon (as its last welcome said) runs `omp usage --json`
+	/// for a window ([`Client::usage_session`]).
+	pub fn runs_omp_usage(&self) -> bool {
+		self.shared.level() >= wire::OMP_USAGE_LEVEL
 	}
 
 	/// Whether the daemon (as its last welcome said) hosts Carly for a
@@ -3491,12 +3544,16 @@ impl Transport for Recorder {
 }
 
 /// A client of a daemon at protocol `level` on a machine with `room`, which
-/// records what it would send instead (window tests).
+/// records what it would send instead (window tests). Below this Tern's level
+/// it is Stencil's, which orchestrates nothing.
 #[cfg(all(test, desktop))]
 pub(crate) fn recording(level: u32, room: Option<Room>) -> (Client, Arc<Mutex<Vec<Request>>>) {
 	let sent = Arc::new(Mutex::new(Vec::new()));
 	let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
 	shared.welcomed(0, level, room);
+	if level >= wire::VERSION {
+		shared.orchestrated(wire::ORCHESTRATION);
+	}
 	(Client::from_shared(shared), sent)
 }
 

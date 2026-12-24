@@ -1874,9 +1874,10 @@ impl Link {
 						return None;
 					}
 					let state = shared.upgrade()?;
-					if let Some(layout) = welcome.layout {
-						state.push(Update::Layout { json: layout, revision: 0 });
-					}
+					// None kept is told too: the window's next edit goes over
+					// none, not over a revision this daemon no longer has.
+					let layout = welcome.layout.unwrap_or_else(|| String::from("{}"));
+					state.push(Update::Layout { json: layout, revision: 0 });
 					if state.focused() {
 						state.claim_sizes();
 					}
@@ -2702,6 +2703,7 @@ async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome
 				conn,
 				build,
 				version,
+				orchestration,
 				plugins,
 				window,
 				room,
@@ -2712,6 +2714,7 @@ async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome
 				// what runs there: git sessions and resource ceilings among
 				// the rest.
 				state.welcomed(conn, version, room);
+				state.orchestrated(orchestration);
 				return Ok(Welcome { ids, layout, identity, conn, build, version, plugins, window });
 			},
 			other => {
@@ -2845,8 +2848,15 @@ mod tests {
 	/// `Synced` lets the scrollback pages it asks for through.
 	#[test]
 	fn a_resumed_panes_pages_pass_after_its_synced() {
-		let synced =
-			|pane, gone| Reply::Synced { pane, seq: 9, lines: 0, replayed: true, gone, generation: 0 };
+		let synced = |pane, gone| Reply::Synced {
+			pane,
+			seq: 9,
+			lines: 0,
+			replayed: true,
+			gone,
+			generation: 0,
+			child_pid: None,
+		};
 		let page = |pane| Reply::History {
 			pane,
 			cols: 80,

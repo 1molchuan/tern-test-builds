@@ -1036,7 +1036,7 @@ fn a_turn_is_found_however_its_prompt_shows_and_after_a_reread() {
 fn a_daemon_too_old_to_keep_tasks_leaves_them_to_the_window() {
 	let mut s = Session::new(Settings::default(), std::env::temp_dir(), true);
 	s.set_test_clock_ms(0);
-	let version = wire::TASKS_LEVEL - 1;
+	let version = wire::VERSION - 1;
 	let (client, sent) = client::recording(version, None);
 	s.attach(client, Welcome {
 		ids: 1,

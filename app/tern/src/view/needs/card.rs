@@ -7,7 +7,7 @@ use stencil_ui::{Document, NodeId, PointerButton, Tag, ui};
 use tern_icons::Icon;
 
 use super::{
-	super::{Tern, banners, deck, inbox::child, tabbar},
+	super::{Tern, banners, deck, inbox::child, keymap, tabbar},
 	Action,
 };
 use crate::{
@@ -113,6 +113,7 @@ pub fn answers(item: &Item, seen: bool) -> Vec<Choice> {
 
 /// [`answers`], whatever the card shows.
 pub fn all_answers(item: &Item) -> Vec<Choice> {
+	let enter = keymap::chord_label("enter");
 	if let Some(prompt) = item.prompt.as_ref().filter(|p| p.answerable()) {
 		let labels = item
 			.request
@@ -121,11 +122,11 @@ pub fn all_answers(item: &Item) -> Vec<Choice> {
 		return match (&prompt.action, prompt.kind) {
 			(PromptAction::ToolApproval { scopes, .. }, _) => {
 				let mut out =
-					vec![Choice::new(tr!("stage.needs.allow_once"), "↵", Act::Answer(Answer::Once))];
+					vec![Choice::new(tr!("stage.needs.allow_once"), &enter, Act::Answer(Answer::Once))];
 				if *scopes {
 					out.push(Choice::new(
 						tr!("stage.needs.allow_for_this_session"),
-						"⇧↵",
+						&keymap::chord_label("shift+enter"),
 						Act::Answer(Answer::Session),
 					));
 				}
@@ -133,7 +134,7 @@ pub fn all_answers(item: &Item) -> Vec<Choice> {
 				out
 			},
 			(PromptAction::PlanReview { .. }, _) | (_, AskKind::Plan) => vec![
-				Choice::new(tr!("stage.needs.approve"), "↵", Act::Answer(Answer::Once)),
+				Choice::new(tr!("stage.needs.approve"), &enter, Act::Answer(Answer::Once)),
 				Choice::new(tr!("stage.needs.deny"), "", Act::Answer(Answer::Deny)),
 			],
 			_ => labels
@@ -163,7 +164,7 @@ pub fn all_answers(item: &Item) -> Vec<Choice> {
 		}
 	}
 	if item.notice {
-		out.push(Choice::new(tr!("stage.needs.send_return"), "↵", Act::SendReturn));
+		out.push(Choice::new(tr!("stage.needs.send_return"), &enter, Act::SendReturn));
 	}
 	out
 }
@@ -185,7 +186,8 @@ pub fn rows(item: &Item) -> Vec<Choice> {
 	}
 	// Enter does not pick these on an open card.
 	if asks_leave(item) {
-		for row in rows.iter_mut().filter(|row| row.keys == "↵") {
+		let enter = keymap::chord_label("enter");
+		for row in rows.iter_mut().filter(|row| row.keys == enter) {
 			row.keys.clear();
 		}
 	}
