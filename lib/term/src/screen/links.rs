@@ -229,17 +229,18 @@ impl Screen {
 				None => self.vt.active_link = 0,
 			}
 		}
+		// Pages an interactive resize parked come back when it settles.
+		let mut parked = self.scroll.deferred_history.as_mut();
 		if preserve_history {
 			let links = &self.vt.links;
-			self
-				.scroll
-				.history
-				.for_each_mut(|line| remap_line(line, links, &mut map, &mut entries, &mut keys));
+			let mut remap =
+				|line: &mut Line| remap_line(line, links, &mut map, &mut entries, &mut keys);
+			if let Some(parked) = &mut parked {
+				parked.history.for_each_mut(&mut remap);
+			}
+			self.scroll.history.for_each_mut(&mut remap);
 			// Folded and over-budget lines come back into the scrollback.
-			self
-				.shell
-				.elided
-				.for_each_mut(&mut |line| remap_line(line, links, &mut map, &mut entries, &mut keys));
+			self.shell.elided.for_each_mut(&mut remap);
 		} else {
 			// Not preserving them would otherwise leave the scrollback's ids
 			// pointing at unrelated hyperlinks of the new pool; kitty leaves
@@ -252,6 +253,9 @@ impl Screen {
 				}
 				had
 			};
+			if let Some(parked) = &mut parked {
+				parked.history.for_each_mut(&mut clear);
+			}
 			self.scroll.history.for_each_mut(&mut clear);
 			self.shell.elided.for_each_mut(&mut clear);
 		}
@@ -264,6 +268,11 @@ impl Screen {
 			remap_line(line, &self.vt.links, &mut map, &mut entries, &mut keys);
 		}
 		self.vt.links.replace(entries, keys);
+		// A mirror reads the ids of scrollback pages it has yet to ask for with
+		// the links it was given: once they mean others, it starts over.
+		if map.iter().any(|(old, new)| old != new) {
+			self.renumber(0);
+		}
 	}
 }
 
@@ -431,6 +440,72 @@ mod tests {
 		assert_eq!(screen.hyperlink(1), Some("1"));
 		assert_eq!(screen.hyperlink(2), Some("3"));
 		assert_eq!(screen.hyperlink(3), None);
+	}
+
+	/// A screen 40 columns wide that printed `links` lines, each its number
+	/// linked to it, then `plain` empty ones.
+	fn linked_lines(links: usize, plain: usize, scrollback_lines: usize) -> Screen {
+		let config = Config { scrollback_lines, ..Config::default() };
+		let mut screen = Screen::with_config(40, 10, config);
+		for i in 0..links {
+			set_link(&mut screen, &format!("url{i}"), None);
+			screen.feed(format!("{i}\r\n").as_bytes());
+		}
+		set_link(&mut screen, "", None);
+		screen.feed("\r\n".repeat(plain).as_bytes());
+		screen
+	}
+
+	/// Each kept line that shows a number, with the URL its link opens.
+	fn opened(screen: &Screen) -> Vec<(String, Option<String>)> {
+		(0..screen.scroll.history.len())
+			.filter_map(|i| {
+				let line = screen.scroll.history.get(i)?;
+				let text: String = line
+					.cells()
+					.iter()
+					.map(|cell| cell.ch())
+					.filter(char::is_ascii_digit)
+					.collect();
+				let link = line.cells().first()?.link();
+				(!text.is_empty()).then(|| (text, screen.hyperlink(link).map(str::to_owned)))
+			})
+			.collect()
+	}
+
+	/// An interactive resize parks the older scrollback until it settles: a
+	/// collection meanwhile must renumber its links too, or they open
+	/// whatever took their numbers.
+	#[test]
+	fn a_collection_during_an_interactive_resize_keeps_the_parked_links() {
+		let mut screen = linked_lines(2000, 600, 10_000);
+		screen.resize_interactive(39, 10);
+		assert!(screen.scroll.deferred_history.is_some(), "the older lines are parked");
+		set_link(&mut screen, "new", None);
+		screen.feed(b"x");
+		screen.garbage_collect_hyperlinks();
+		screen.settle_reflow();
+		let opened = opened(&screen);
+		assert_eq!(opened.len(), 2000);
+		for (line, url) in opened {
+			assert_eq!(url, Some(format!("url{line}")));
+		}
+	}
+
+	/// A mirror resolves the ids of the scrollback pages it asks for later
+	/// with the links of its first snapshot, so a collection that gives links
+	/// other ids has to change the generation it asks with.
+	#[test]
+	fn a_collection_that_renumbers_links_ends_a_mirrors_paging() {
+		// The oldest linked lines left the scrollback, so the ids move up.
+		let mut screen = linked_lines(500, 100, 400);
+		let (generation, end) = (screen.history_generation(), screen.lines_pushed());
+		screen.garbage_collect_hyperlinks();
+		assert!(!screen.history_numbered_below(generation, end));
+		// Nothing moves the second time: the mirror's pages still tile.
+		let generation = screen.history_generation();
+		screen.garbage_collect_hyperlinks();
+		assert!(screen.history_numbered_below(generation, end));
 	}
 
 	#[test]
