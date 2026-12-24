@@ -31,6 +31,9 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Opening a YAML file nested thousands of levels deep no longer crashes Tern; the file shows a "collections nest too deep" error instead
+### Fixed
+
+- Semantic highlighting from some language servers could color the wrong part of a line in the editor
 
 ## 1.0.3
 
