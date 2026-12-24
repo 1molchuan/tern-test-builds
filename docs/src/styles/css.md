@@ -475,6 +475,7 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `-stencil-table-shrink` | `auto` `widest` (on a table narrower than its columns' max-content widths: `auto` takes width from every column in proportion, as Chrome does; `widest` from the widest columns first: columns narrower than the wide ones' common cap, such as dates, keep one line, and the wide ones share the rest by the width they want, each keeping three quarters of that cap) | `auto` | no | no |
 | `-stencil-table-break` | `none` `<length>` (a column whose cells break inside words (`overflow-wrap: break-word`) keeps a word longer than this whole only while the table has room: short of it the word breaks, down to this width, instead of squeezing the other columns to their longest words or overflowing the table) | `none` | no | no |
 | `-stencil-table-floor` | `none` `<length-percentage>` (no column wanting more than this gets less: short of room the table overflows its container, which scrolls it, instead of squeezing prose columns to a few words a line; a column wanting less keeps its own width; percentages of the table's container) | `none` | no | no |
+| `-stencil-table-scroll` | `none` `<length-percentage>` (once the table overflows its container anyway, each column wanting more than its `-stencil-table-floor` gets up to this width, no more than its longest line; a column pinned with `position: sticky` keeps its floor, as it covers the others; percentages of the table's container) | `none` | no | no |
 | `outline-width` | same as `border-top-width` | `medium` | no | yes |
 | `outline-style` | same as `border-top-style` | `none` | no | no |
 | `outline-color` | `<color>` | `currentcolor` | no | yes |
@@ -862,7 +863,7 @@ grid, tables, list items and absolute, fixed and sticky positioning.
 | `inline` | Inline content of the nearest block |
 | `inline-block`, `inline-flex`, `inline-grid`, `-webkit-inline-box` | Atomic inline box |
 | `flex`, `grid` | Flex / grid container |
-| `table`, `table-row`, `table-row-group`, `table-header-group` | Table (automatic column layout; `-stencil-table-shrink` picks which columns narrow first, `-stencil-table-break` lets them break words rather than overflow, `-stencil-table-floor` keeps them readable and overflows instead) |
+| `table`, `table-row`, `table-row-group`, `table-header-group` | Table (automatic column layout; `-stencil-table-shrink` picks which columns narrow first, `-stencil-table-break` lets them break words rather than overflow, `-stencil-table-floor` keeps them readable and overflows instead, `-stencil-table-scroll` widens them once it does) |
 | `contents` | No box; children take its place |
 | `none` | Not rendered |
 

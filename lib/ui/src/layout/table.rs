@@ -403,6 +403,13 @@ fn breaks_words(tree: &Tree<'_>, cell: NodeId) -> bool {
 		&& matches!(style::white_space(cs), text::WhiteSpace::Normal | text::WhiteSpace::PreWrap)
 }
 
+/// Whether cell `cell` stays in view as its table scrolls sideways (`position:
+/// sticky` with a `left` or `right`), covering the columns under it.
+fn pins_column(tree: &Tree<'_>, cell: NodeId) -> bool {
+	let cs = &tree.doc.nodes[cell].style.computed;
+	cs.is(P::Position, K::Sticky) && !(cs.is(P::Left, K::Auto) && cs.is(P::Right, K::Auto))
+}
+
 /// Lays out table `table` (out of line: see `Tree::leaf`).
 #[inline(never)]
 pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -> LayoutOutput {
@@ -490,6 +497,26 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 	if let Some(floor) = cs.px_opt(P::StencilTableFloor, basis) {
 		for (lo, &hi) in min.iter_mut().zip(&max) {
 			*lo = lo.max(hi.min(floor));
+		}
+	}
+	// `-stencil-table-scroll`: a table that overflows its container anyway
+	// gives its columns up to this much. Measured against the container, not
+	// `room`: the pass that places the table gets its overflowing width as
+	// `known_dimensions`.
+	if let Some(roomy) = cs.px_opt(P::StencilTableScroll, basis)
+		&& let Some(container) = inputs.parent_size.width
+		&& min.iter().sum::<f32>() + inset_w + spacing_total > container
+	{
+		let mut pinned = vec![false; columns];
+		for slot in &slots {
+			if pins_column(tree, slot.cell) {
+				pinned[slot.col..slot.col + slot.cols].fill(true);
+			}
+		}
+		for ((lo, &hi), pinned) in min.iter_mut().zip(&max).zip(pinned) {
+			if !pinned {
+				*lo = lo.max(hi.min(roomy));
+			}
 		}
 	}
 	for (c, &lo) in cols.iter_mut().zip(&min) {

@@ -745,6 +745,37 @@ fn table_floor_keeps_prose_columns_readable_and_overflows_short_of_room() {
 }
 
 #[test]
+fn table_scroll_widens_columns_only_once_the_table_overflows() {
+	// `-stencil-table-scroll: 80%`: a table its floors (40%) still fit keeps
+	// them; one they overflow gives each column up to 80% of the container,
+	// but no more than its longest line, and leaves a pinned column (it
+	// covers the others) at its floor.
+	let mut d = doc(
+		"table{border-collapse:collapse;-stencil-table-floor:40%}td{padding:0}.scroll \
+		 table{-stencil-table-scroll:80%}.pin \
+		 td:first-child{position:sticky;left:0}.wide{width:4000px}.tight{width:300px}",
+	);
+	let prose = "Rescanned work folds before mounting and mounted folded blocks as stubs";
+	let two = [prose, prose];
+	let four = [prose, "06-14", prose, prose];
+	let natural = table_row(&mut d, "wide scroll", &four);
+	let fits = table_row(&mut d, "tight scroll", &two);
+	let floored = table_row(&mut d, "tight", &four);
+	let scrolls = table_row(&mut d, "tight scroll", &four);
+	let pinned = table_row(&mut d, "tight scroll pin", &four);
+	d.flush();
+	let w = |cells: &[NodeId]| cells.iter().map(|&c| rect(&d, c).w).collect::<Vec<_>>();
+	let date = w(&natural)[1];
+	let near_all = |got: &[f32], want: &[f32]| {
+		assert!(got.iter().zip(want).all(|(&g, &w)| near(g, w)), "{got:?}, not {want:?}");
+	};
+	near_all(&w(&fits), &[150.0, 150.0]);
+	near_all(&w(&floored), &[120.0, date, 120.0, 120.0]);
+	near_all(&w(&scrolls), &[240.0, date, 240.0, 240.0]);
+	near_all(&w(&pinned), &[120.0, date, 240.0, 240.0]);
+}
+
+#[test]
 fn percent_max_width_chip_widens_its_table_column_to_its_longest_word() {
 	// A chip that wraps inside its own box (inline-block, `max-width: 100%`)
 	// adds its own min-content width to its cell's: the column fits the

@@ -19,8 +19,13 @@ versions (`src/changelog.rs`).
 
 - Text in native UI can be struck through in its own color with the `strike` style
 
+### Changed
+
+- Tables in chats have padded cells, and one that scrolls sideways gives its text columns a readable width
+
 ### Fixed
 
+- Columns scrolled under a chat table's pinned first column showed through it
 - Idle omp and agent chats could end at a bare shell prompt instead of going to sleep (Settings › Agents › Hibernate idle panes)
 - `tern hibernate` could kill an omp chat that was still saving, such as a renewed login
 - Going back to a sleeping omp chat you had only typed in failed with "Session file was moved or deleted"
