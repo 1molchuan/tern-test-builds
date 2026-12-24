@@ -51,6 +51,9 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - M4A audio could not replay or loop after reaching the end
+### Fixed
+
+- System notifications could stay on screen after a program stopped waiting for you or you had seen its pane
 
 ## 1.0.3
 

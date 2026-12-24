@@ -190,6 +190,8 @@ impl Kind {
 pub struct Entry {
 	/// Order of arrival (higher is newer; unique).
 	pub seq:    u64,
+	/// The `seq` it first arrived with, which its repeats keep.
+	pub first:  u64,
 	/// The pane it happened in.
 	pub pane:   u64,
 	/// What happened.
@@ -268,16 +270,19 @@ impl Inbox {
 	/// replaces its entry (counting it) and moves it to the top.
 	fn push(&mut self, pane: u64, alert: Alert, kind: Kind, detail: String) {
 		let at = self.clock.then(Instant::now);
-		let count = self
+		let seq = self.next;
+		self.next += 1;
+		let (first, count) = self
 			.entries
 			.iter()
 			.position(|e| e.pane == pane && e.kind == kind)
-			.map_or(1, |i| self.entries.remove(i).count.saturating_add(1));
-		let seq = self.next;
-		self.next += 1;
+			.map_or((seq, 1), |i| {
+				let e = self.entries.remove(i);
+				(e.first, e.count.saturating_add(1))
+			});
 		self
 			.entries
-			.insert(0, Entry { seq, pane, alert, kind, detail, count, at });
+			.insert(0, Entry { seq, first, pane, alert, kind, detail, count, at });
 	}
 
 	/// Refreshes a program status message without counting it as another
