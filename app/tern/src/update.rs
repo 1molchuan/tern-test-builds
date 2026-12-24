@@ -149,6 +149,7 @@ use stencil_thread::Wake;
 
 use crate::{
 	account::{self, Access},
+	dist::{CONFIG, Config},
 	signed,
 };
 
@@ -296,14 +297,38 @@ pub const fn target() -> &'static str {
 	}
 }
 
-/// The build service origin: [`BUILD_URL_ENV`] when set, else
-/// [`DEFAULT_BUILD_URL`]; without a trailing slash.
+/// The build service Tern comes from: [`BUILD_URL_ENV`] when set, else the
+/// distribution's origin ([`crate::dist`]) or [`DEFAULT_BUILD_URL`]; without
+/// a trailing slash. Wherever it is, a build counts only signed.
 pub fn build_url() -> String {
-	std::env::var(BUILD_URL_ENV)
-		.ok()
+	product_url(PRODUCT)
+}
+
+/// The build service `product` (Tern, or a tool it manages) comes from.
+pub(crate) fn product_url(product: &str) -> String {
+	origin_of(CONFIG, product, std::env::var(BUILD_URL_ENV).ok())
+}
+
+/// [`product_url`] for a Tern of `config` with [`BUILD_URL_ENV`] `named`. In
+/// a distribution of one's own that names where Tern comes from alone: the
+/// other products stay Stencil's.
+fn origin_of(config: Config<'_>, product: &str, named: Option<String>) -> String {
+	named
+		.filter(|_| !config.custom() || product == PRODUCT)
 		.map(|v| v.trim().trim_end_matches('/').to_owned())
 		.filter(|v| !v.is_empty())
-		.unwrap_or_else(|| DEFAULT_BUILD_URL.to_owned())
+		.unwrap_or_else(|| config.origin(product).to_owned())
+}
+
+/// `text`, which names build.stencil.so as where Tern comes from, naming
+/// the distribution's host in one of one's own.
+pub(crate) fn naming_source(text: &str) -> String {
+	let host = |url: &str| {
+		url.split_once("://")
+			.map_or(url, |(_, rest)| rest)
+			.to_owned()
+	};
+	text.replace(&host(DEFAULT_BUILD_URL), &host(CONFIG.origin(PRODUCT)))
 }
 
 /// The clock in Unix seconds.
@@ -371,13 +396,27 @@ impl Offer {
 	/// (`Tern-<version>-<target>.zip` or `.tar.gz`) for `target`, whose size,
 	/// SHA-256 and tree digest it takes. An `exact` version older than
 	/// [`signed::TERN_FLOOR`] without a manifest is taken as answered (with
-	/// no tree digest: never patched).
+	/// no tree digest: never patched), but not in a distribution of one's own
+	/// (`config`), which signs every build.
 	///
 	/// # Errors
 	/// Why the build isn't installed, to show.
-	fn vouch(self, base: &str, target: &str, exact: Option<&str>) -> Result<Self, String> {
+	pub(crate) fn vouch(
+		self,
+		config: Config<'_>,
+		base: &str,
+		target: &str,
+		exact: Option<&str>,
+	) -> Result<Self, String> {
 		let version = self.release.version.as_str();
 		let refuse = |why: &signed::Refusal| {
+			if config.custom() {
+				tracing::warn!(build = %self.release.id, reason = %why, "not this distribution's build");
+				return stencil_i18n::tr!(
+					"core.update.distribution_refused",
+					why = stencil_i18n::Arg::display(why)
+				);
+			}
 			tracing::warn!(build = %self.release.id, reason = %why, "update not signed by Stencil");
 			stencil_i18n::tr!(
 				"core.update.this_build_isn_t_signed_by_stencil_why",
@@ -402,10 +441,12 @@ impl Offer {
 			target,
 			name: &self.name,
 		};
-		let signed = match signed::signed(base, wanted) {
+		let signed = match signed::signed_for(config, base, wanted) {
 			Ok(signed) => signed,
 			Err(signed::Refusal::Absent)
-				if exact.is_some() && !signed::required(version, signed::TERN_FLOOR) =>
+				if !config.custom()
+					&& exact.is_some()
+					&& !signed::required(version, signed::TERN_FLOOR) =>
 			{
 				tracing::info!(build = %self.release.id, "unsigned build from before the signing floor taken");
 				return Ok(Self { tree: None, ..self });
@@ -532,7 +573,7 @@ pub(crate) fn latest(
 	from_commit: Option<&str>,
 ) -> Result<Option<Offer>, String> {
 	ask(base, request(&latest_url(base, target, from_commit)))?
-		.map(|offer| offer.vouch(base, target, None))
+		.map(|offer| offer.vouch(CONFIG, base, target, None))
 		.transpose()
 }
 
@@ -564,7 +605,7 @@ pub(crate) fn exact(base: &str, target: &str, version: &str) -> Result<Option<Of
 	// One path segment: a `+` would read as a space.
 	let segment = version.replace('+', "%2B");
 	ask(base, request(&format!("{base}/api/products/{PRODUCT}/versions/{segment}/{target}")))?
-		.map(|offer| offer.vouch(base, target, Some(version)))
+		.map(|offer| offer.vouch(CONFIG, base, target, Some(version)))
 		.transpose()
 }
 
@@ -1242,6 +1283,19 @@ fn place(from: &Path, to: &Path, stamp: u64) -> io::Result<()> {
 /// # Errors
 /// The first rename or copy that failed.
 fn swap(pairs: &[(PathBuf, PathBuf)], stamp: u64) -> Result<(), String> {
+	swap_then(pairs, stamp, || Ok(()))
+}
+
+/// [`swap`], then `check`s what is installed now: when that fails too every
+/// entry goes back.
+///
+/// # Errors
+/// The first rename or copy that failed, or `check`'s.
+fn swap_then(
+	pairs: &[(PathBuf, PathBuf)],
+	stamp: u64,
+	check: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
 	let mut done: Vec<(&Path, Put)> = Vec::new();
 	let undo = |done: &[(&Path, Put)]| {
 		for (installed, put) in done.iter().rev() {
@@ -1257,7 +1311,10 @@ fn swap(pairs: &[(PathBuf, PathBuf)], stamp: u64) -> Result<(), String> {
 				Put::Aside(aside) => Some(aside),
 				Put::New => None,
 			};
-			if let Err(error) = remove(installed) {
+			// Windows deletes no program that runs, but renames it.
+			if let Err(error) =
+				remove(installed).or_else(|_| fs::rename(installed, beside(installed, "new", stamp)))
+			{
 				tracing::error!(path = %installed.display(), error = %error, "cannot remove failed update");
 			}
 			if let Some(aside) = aside
@@ -1313,7 +1370,7 @@ fn swap(pairs: &[(PathBuf, PathBuf)], stamp: u64) -> Result<(), String> {
 		}
 		done.push((installed.as_path(), aside.map_or(Put::New, Put::Aside)));
 	}
-	Ok(())
+	check().inspect_err(|_| undo(&done))
 }
 
 /// Unpacks `archive` into the empty folder `root` with the platform's tool.
@@ -1457,7 +1514,9 @@ struct Store {
 }
 
 impl Store {
-	/// The platform's cache folder for Tern.
+	/// The platform's cache folder for Tern. A distribution of one's own has
+	/// its own in it: Stencil's Tern beside it keeps builds there that are
+	/// ready to install, checked with Stencil's key.
 	fn open() -> Result<Self, String> {
 		let dir = Env::current()
 			.cache_dir("Tern")
@@ -1465,7 +1524,11 @@ impl Store {
 				stencil_i18n::tr!("core.update.tern_has_no_cache_folder_to_download_updates_to")
 					.into_owned()
 			})?
-			.join("updates");
+			.join(if CONFIG.custom() {
+				format!("updates-{}", CONFIG.marker)
+			} else {
+				String::from("updates")
+			});
 		fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 		Ok(Self { dir })
 	}
@@ -2016,12 +2079,11 @@ fn fetch(
 	// give within TOKEN_WAIT leaves it unattributed. Nothing else asking
 	// for builds sends one.
 	let mut asked = request(&latest_url(base, target(), from));
-	match access.token(TOKEN_WAIT) {
-		Ok(token) => asked = asked.header("Authorization", &format!("Bearer {token}")),
-		Err(why) => tracing::debug!(%why, "checking for updates without a sign-in"),
+	if let Some(token) = attribution(CONFIG, access) {
+		asked = asked.header("Authorization", &format!("Bearer {token}"));
 	}
 	let offer = ask(base, asked)?
-		.map(|offer| offer.vouch(base, target(), None))
+		.map(|offer| offer.vouch(CONFIG, base, target(), None))
 		.transpose()?;
 	let mut shared = store.load();
 	let checked = now();
@@ -2063,6 +2125,18 @@ fn fetch(
 	shared.waiting = waiting;
 	shared.checked = checked;
 	store.save(&shared).map_err(|e| e.to_string())
+}
+
+/// The account's token that attributes a check to it; none for a
+/// distribution of one's own, whose origin isn't Stencil's to give it to.
+fn attribution(config: Config<'_>, access: &Access) -> Option<String> {
+	if config.custom() {
+		return None;
+	}
+	access
+		.token(TOKEN_WAIT)
+		.inspect_err(|why| tracing::debug!(%why, "checking for updates without a sign-in"))
+		.ok()
 }
 
 /// The tree patch's file in a staging folder.
@@ -2183,9 +2257,21 @@ pub(crate) fn download(
 	to: &Path,
 	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), String> {
+	download_by(Redirects::of(CONFIG), url, size, sha256, to, progress)
+}
+
+/// [`download`], sent elsewhere as `redirects` allows.
+fn download_by(
+	redirects: Redirects,
+	url: &str,
+	size: u64,
+	sha256: &str,
+	to: &Path,
+	progress: &mut dyn FnMut(u64, u64),
+) -> Result<(), String> {
 	let _span = tracing::debug_span!("update_download", bytes = size).entered();
 	tracing::info!(bytes = size, "update download started");
-	let mut response = account::http_agent(None).get(url).call().map_err(|e| {
+	let (mut response, _) = package(url, redirects).map_err(|e| {
 		stencil_i18n::tr!(
 			"core.update.couldn_t_download_the_update_e",
 			e = stencil_i18n::Arg::display(&e)
@@ -2237,6 +2323,75 @@ pub(crate) fn download(
 	}
 	tracing::info!(bytes = received, "update download verified");
 	Ok(())
+}
+
+/// How the download of a package may be sent elsewhere.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Redirects {
+	/// The most times.
+	max:   u32,
+	/// Only to an `https` address.
+	https: bool,
+}
+
+impl Redirects {
+	/// Stencil's build service serves its packages itself; a distribution's
+	/// may be a GitHub release's, which GitHub serves from another host.
+	pub(crate) const fn of(config: Config<'_>) -> Self {
+		Self { max: if config.custom() { 5 } else { 0 }, https: true }
+	}
+}
+
+/// GETs the package at `url`, sent elsewhere as `redirects` allows: the
+/// answer and the address that gave it. Carries no credentials anywhere;
+/// what comes is checked against the signed manifest by the caller.
+///
+/// # Errors
+/// No answer, or sent where it may not go or too many times.
+pub(crate) fn package(
+	url: &str,
+	redirects: Redirects,
+) -> Result<(ureq::http::Response<ureq::Body>, String), String> {
+	let agent = account::http_agent(None);
+	let mut url = url.to_owned();
+	for left in (0..=redirects.max).rev() {
+		let response = agent.get(&url).call().map_err(|e| e.to_string())?;
+		if redirects.max == 0 || !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+			return Ok((response, url));
+		}
+		if left == 0 {
+			break;
+		}
+		let next = response
+			.headers()
+			.get("Location")
+			.and_then(|to| to.to_str().ok())
+			.and_then(|to| url::Url::parse(&url).ok()?.join(to).ok())
+			.filter(|to| to.scheme() == "https" || (!redirects.https && to.scheme() == "http"))
+			.ok_or_else(|| stencil_i18n::tr!("core.update.package_sent_astray").into_owned())?;
+		url = next.into();
+	}
+	Err(stencil_i18n::tr!("core.update.package_sent_around").into_owned())
+}
+
+/// Where the package at `url` is served from in the end, for a machine that
+/// may follow no redirects itself. Such an address may hold for minutes
+/// only: resolve it right before use. As it is for Stencil's.
+///
+/// # Errors
+/// As [`package`], or nothing there.
+pub(crate) fn package_url(url: &str) -> Result<String, String> {
+	if !CONFIG.custom() {
+		return Ok(url.to_owned());
+	}
+	let (response, url) = package(url, Redirects::of(CONFIG))?;
+	let status = response.status().as_u16();
+	(status == 200).then_some(url).ok_or_else(|| {
+		stencil_i18n::tr!(
+			"core.update.the_update_s_download_answered_status",
+			status = stencil_i18n::Arg::display(&status)
+		)
+	})
 }
 
 // ---------------------------------------------------------------- installs
@@ -2393,26 +2548,159 @@ pub(crate) fn install_offer(
 		}
 	};
 	let installed = stage(offer, install, &dir, &mut downloading)
-		.and_then(|()| root_owned_if_root(&dir.join("root")))
-		.and_then(|()| install.entries(&dir.join("root")))
-		.and_then(|pairs| swap(&pairs, now()));
-	// On macOS `trade` left the old bundle inside `dir`. Keep its path
-	// resolvable for the daemon reaping the programs it started. Only name
-	// the folder for `Install::sweep` once staging is over: a concurrent
-	// sweep must never remove an update still being prepared.
-	if let Some(bundle) = &install.bundle
-		&& runs_from(&dir)
-	{
-		let aside = install.dir.join(format!(".{bundle}.old-{id}"));
-		if let Err(error) = fs::rename(&dir, &aside) {
-			tracing::warn!(path = %dir.display(), %error, "leaving a running build in its staging folder");
-		}
-	} else {
-		let _ = fs::remove_dir_all(&dir);
-	}
+		.and_then(|()| put_in(install, &dir.join("root"), || Ok(())));
+	clear_staging(install, &dir, &id);
 	installed?;
 	tracing::info!("update installed");
 	Ok(())
+}
+
+/// Swaps the package unpacked in `root`, beside `install`, in for what is
+/// installed, then `check`s it ([`swap_then`]).
+fn put_in(
+	install: &Install,
+	root: &Path,
+	check: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+	root_owned_if_root(root)?;
+	swap_then(&install.entries(root)?, now(), check)
+}
+
+/// Deletes `dir`, the staging folder of install `id` beside `install`. On
+/// macOS `trade` left the old bundle inside it: while programs run from
+/// there its path stays resolvable for the daemon reaping them, under a name
+/// [`Install::sweep`] finds. It gets that name only once staging is over: a
+/// concurrent sweep must never remove an update still being prepared.
+fn clear_staging(install: &Install, dir: &Path, id: &str) {
+	if let Some(bundle) = &install.bundle
+		&& runs_from(dir)
+	{
+		let aside = install.dir.join(format!(".{bundle}.old-{id}"));
+		if let Err(error) = fs::rename(dir, &aside) {
+			tracing::warn!(path = %dir.display(), %error, "leaving a running build in its staging folder");
+		}
+	} else {
+		let _ = fs::remove_dir_all(dir);
+	}
+}
+
+/// How long an installed Tern may take to say its version ([`says`]).
+const VERSION_WAIT: Duration = Duration::from_secs(30);
+
+/// Puts the package in `folder`, sent to this machine with its signed
+/// `manifest` and `signature`, in the place of the Tern at `install`,
+/// whoever made that one: its user said so (`tern remote replace`). The
+/// manifest must verify as a Tern of `config` checks one and list the archive
+/// for this target ([`signed::Manifest::file`]), whose size and SHA-256 the
+/// archive must have; nothing is touched before. Then, as every install does,
+/// what is there is set aside and the package put in, which must say it is
+/// the manifest's version, and `then` (its service starting again) must
+/// succeed; else what was there goes back. The version installed.
+///
+/// macOS's check that a bundle is signed as the one it replaces
+/// ([`Install::trusts`]) doesn't apply: another's Tern goes. The manifest's
+/// key vouches for the package.
+///
+/// # Errors
+/// What was wrong with the package, or what failed and was rolled back.
+pub(crate) fn install_package(
+	config: Config<'_>,
+	folder: &Path,
+	(manifest, signature): (&[u8], &[u8]),
+	install: &Install,
+	then: impl FnOnce() -> Result<(), String>,
+) -> Result<String, String> {
+	let _span = tracing::debug_span!("update_install_package").entered();
+	let refuse = |why: signed::Refusal| {
+		stencil_i18n::tr!("core.update.distribution_refused", why = stencil_i18n::Arg::display(&why))
+	};
+	let manifest = signed::verify_for(config, PRODUCT, manifest, signature).map_err(refuse)?;
+	let version = manifest.version.as_str();
+	let format = if cfg!(target_os = "linux") {
+		"tar.gz"
+	} else {
+		"zip"
+	};
+	let name = format!("Tern-{version}-{}.{format}", target());
+	let wanted =
+		signed::Wanted { product: PRODUCT, version, stable: true, target: target(), name: &name };
+	let file = manifest.file(wanted).map_err(refuse)?;
+	let archive = folder.join(&name);
+	let broken = |e: io::Error| format!("{}: {e}", archive.display());
+	let mut input = File::open(&archive).map_err(broken)?;
+	let (mut hasher, mut size) = (Sha256::new(), 0);
+	let mut buf = vec![0; 256 * 1024];
+	loop {
+		let n = input.read(&mut buf).map_err(broken)?;
+		if n == 0 {
+			break;
+		}
+		hasher.update(&buf[..n]);
+		size += n as u64;
+	}
+	if size != file.size || hex::encode(&hasher.finalize()) != file.sha256 {
+		return Err(refuse(signed::Refusal::Mismatch(name)));
+	}
+	install.sweep();
+	let id = format!("{}-{}", now(), std::process::id());
+	let dir = install.dir.join(format!(".tern-update-{id}"));
+	let root = dir.join("root");
+	let installed = fs::create_dir_all(&root)
+		.map_err(|e| format!("{}: {e}", root.display()))
+		.and_then(|()| unpack(&archive, &root))
+		.and_then(|()| put_in(install, &root, || says(&install.exe, version).and_then(|()| then())));
+	clear_staging(install, &dir, &id);
+	installed?;
+	tracing::info!(version, "package installed");
+	Ok(manifest.version)
+}
+
+/// Checks the Tern at `exe` runs and says it is `version`.
+///
+/// # Errors
+/// It didn't start or end in time, or said something else.
+fn says(exe: &Path, version: &str) -> Result<(), String> {
+	let wrong = |said: &dyn std::fmt::Display| {
+		stencil_i18n::tr!(
+			"core.update.installed_tern_does_not_run",
+			version = version,
+			said = stencil_i18n::Arg::display(&said)
+		)
+	};
+	let mut command = Command::new(exe);
+	command
+		.arg("--version")
+		.stdin(Stdio::null())
+		.stdout(Stdio::piped())
+		.stderr(Stdio::null());
+	let mut child = stencil_os::console::windowless(&mut command)
+		.spawn()
+		.map_err(|e| wrong(&e))?;
+	let deadline = Instant::now() + VERSION_WAIT;
+	// One line, which the pipe holds until it is read below.
+	let status = loop {
+		match child.try_wait().map_err(|e| wrong(&e))? {
+			Some(status) => break status,
+			None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+			None => {
+				let _ = child.kill();
+				let _ = child.wait();
+				return Err(wrong(&"…"));
+			},
+		}
+	};
+	let mut said = String::new();
+	if let Some(mut out) = child.stdout.take() {
+		let _ = out.read_to_string(&mut said);
+	}
+	let mut words = said.split_whitespace();
+	if status.success() && words.next() == Some("tern") && words.next() == Some(version) {
+		Ok(())
+	} else if status.success() {
+		Err(wrong(&said.trim()))
+	} else {
+		Err(wrong(&status))
+	}
 }
 
 /// Makes what an install staged in `root` root's alone when this process
@@ -4041,6 +4329,217 @@ pub(crate) mod tests {
 		// Something else was installed over it since.
 		fs::write(&exe, "build c, longer").expect("write");
 		assert_eq!(restart_pending(&shared, &install), None);
+	}
+
+	/// Serves `files` (path, body) on the loopback, and any path under
+	/// `/to/` as a redirect to what follows it, percent-decoded no further
+	/// than the test needs: `/to/http://…` leads there. The origin.
+	#[cfg(unix)]
+	pub fn site(files: Vec<(String, Vec<u8>)>) -> String {
+		use std::{io::BufRead as _, net::TcpListener};
+		let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+		let base = format!("http://{}", listener.local_addr().expect("addr"));
+		stencil_thread::Builder::new("fake-site", stencil_thread::Qos::User)
+			.spawn(move || {
+				for stream in listener.incoming().flatten() {
+					let mut reader = io::BufReader::new(&stream);
+					let (mut first, mut line) = (String::new(), String::new());
+					let _ = reader.read_line(&mut first);
+					while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+						line.clear();
+					}
+					let path = first.split_whitespace().nth(1).unwrap_or_default();
+					let (head, body) = if let Some(to) = path.strip_prefix("/to/") {
+						(format!("302 Found\r\nLocation: {to}"), &b""[..])
+					} else {
+						match files.iter().find(|(at, _)| at == path) {
+							Some((_, body)) => (String::from("200 OK"), body.as_slice()),
+							None => (String::from("404 Not Found"), &b""[..]),
+						}
+					};
+					let mut out = &stream;
+					let _ = write!(
+						out,
+						"HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+						body.len()
+					);
+					let _ = out.write_all(body);
+				}
+			})
+			.expect("spawn");
+		base
+	}
+
+	/// The addresses Tern and what it manages come from, by whose Tern it is
+	/// and what [`BUILD_URL_ENV`] names.
+	#[test]
+	fn only_a_distributions_tern_comes_from_its_origin() {
+		use crate::dist::tests::{OWN, STENCIL};
+		let local = || Some(String::from(" http://127.0.0.1:8080/ "));
+		assert_eq!(origin_of(OWN, "tern", None), "https://dist.example/tern");
+		assert_eq!(origin_of(OWN, "tern", local()), "http://127.0.0.1:8080");
+		assert_eq!(origin_of(OWN, "tern", Some(String::new())), "https://dist.example/tern");
+		assert_eq!(origin_of(OWN, "omp", local()), DEFAULT_BUILD_URL);
+		for product in ["tern", "omp"] {
+			assert_eq!(origin_of(STENCIL, product, None), DEFAULT_BUILD_URL);
+			assert_eq!(origin_of(STENCIL, product, local()), "http://127.0.0.1:8080");
+		}
+	}
+
+	#[test]
+	fn the_accounts_token_goes_to_stencils_build_service_alone() {
+		use crate::dist::tests::{OWN, STENCIL};
+		let access = Access::fixed("good");
+		assert_eq!(attribution(STENCIL, &access).as_deref(), Some("good"));
+		assert_eq!(attribution(OWN, &access), None);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_package_is_followed_a_few_times_and_only_to_https() {
+		use crate::dist::tests::{OWN, STENCIL};
+		let base = site(vec![(String::from("/file"), b"package".to_vec())]);
+		let file = format!("{base}/file");
+		let through = |times: usize| format!("{}{file}", format!("{base}/to/").repeat(times));
+		let own = Redirects::of(OWN);
+		assert!(own.https && own.max > 0);
+		// Straight there, no redirect is in question.
+		let (_, at) = super::package(&file, own).expect("served");
+		assert_eq!(at, file);
+		// Not to where anybody on the way could change it.
+		assert!(super::package(&through(1), own).is_err(), "http");
+		assert!(
+			super::package(&format!("{base}/to/file:///etc/hosts"), own).is_err(),
+			"no web address"
+		);
+		// The loopback serves no https: what follows is the same but for that.
+		let loose = Redirects { https: false, ..own };
+		let (mut response, at) = super::package(&through(own.max as usize), loose).expect("followed");
+		assert_eq!(at, file);
+		assert_eq!(response.body_mut().read_to_vec().expect("body"), b"package");
+		assert!(super::package(&through(own.max as usize + 1), loose).is_err(), "too many");
+		// Stencil's follows none: the redirect is the answer, no package.
+		let (response, _) = super::package(&through(1), Redirects::of(STENCIL)).expect("answered");
+		assert_eq!(response.status().as_u16(), 302);
+	}
+
+	/// A followed download is checked as any other.
+	#[cfg(unix)]
+	#[test]
+	fn a_followed_download_must_be_the_signed_file() {
+		let base = site(vec![(String::from("/file"), b"package".to_vec())]);
+		let url = format!("{base}/to/{base}/file");
+		let tmp = tempfile::tempdir().expect("tmp");
+		let to = tmp.path().join("archive");
+		let sha = hex::encode(&Sha256::digest(b"package"));
+		let loose = Redirects { max: 1, https: false };
+		let get = |size, sha: &str| download_by(loose, &url, size, sha, &to, &mut |_, _| {});
+		get(7, &sha).expect("the signed file");
+		assert_eq!(fs::read(&to).expect("read"), b"package");
+		assert!(get(7, &"0".repeat(64)).is_err(), "other bytes");
+		assert!(get(6, &sha).is_err(), "more than signed");
+		assert!(get(8, &sha).is_err(), "less than signed");
+	}
+
+	/// A folder as `tern remote replace` gets one: the package of a Tern
+	/// saying it is `says`, its manifest of version 0.1.0; and what it
+	/// replaces.
+	#[cfg(unix)]
+	fn sent(tmp: &Path, says: &str) -> (PathBuf, Vec<u8>, Install) {
+		let exe = format!("#!/bin/sh\necho 'tern {says} (abcdef0)'\n");
+		let (name, bytes, install) = package(tmp, &exe);
+		let folder = tmp.join("sent");
+		fs::create_dir(&folder).expect("mkdir");
+		fs::write(folder.join(&name), &bytes).expect("write");
+		let manifest = crate::signed::tests::listing("tern", "0.1.0", &name, target(), &bytes);
+		(folder, manifest, install)
+	}
+
+	/// The Tern at `install` is the one that was there, and nothing staged is
+	/// left beside it.
+	#[cfg(unix)]
+	fn untouched(install: &Install) {
+		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "old");
+		let staged = fs::read_dir(&install.dir)
+			.expect("dir")
+			.flatten()
+			.any(|e| e.file_name().to_string_lossy().starts_with(".tern-update-"));
+		assert!(!staged);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_sent_package_takes_the_place_of_what_is_there() {
+		use crate::signed::tests::{own, sign_own};
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (folder, manifest, install) = sent(tmp.path(), "0.1.0");
+		let mut restarted = 0;
+		let signature = sign_own(&manifest);
+		let version = install_package(own(), &folder, (&manifest, &signature), &install, || {
+			let now = fs::read_to_string(&install.exe).expect("exe");
+			assert!(now.contains("0.1.0"), "in place before the service starts again");
+			restarted += 1;
+			Ok(())
+		});
+		assert_eq!(version.as_deref(), Ok("0.1.0"));
+		assert_eq!(restarted, 1);
+		assert!(says(&install.exe, "0.1.0").is_ok());
+	}
+
+	/// Whatever is wrong with it, the Tern there stays and its service isn't
+	/// touched.
+	#[cfg(unix)]
+	#[test]
+	fn a_sent_package_not_signed_or_not_running_changes_nothing() {
+		use crate::signed::tests::{own, sign, sign_own};
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (folder, manifest, install) = sent(tmp.path(), "0.1.0");
+		let install_it = |config, manifest: &[u8], signature: &[u8]| {
+			let refused = install_package(config, &folder, (manifest, signature), &install, || {
+				panic!("the service is left alone")
+			});
+			assert!(refused.is_err());
+			untouched(&install);
+		};
+		install_it(own(), &manifest, &sign(&manifest));
+		install_it(crate::dist::tests::STENCIL, &manifest, &sign_own(&manifest));
+		let other = crate::signed::tests::listing("omp", "0.1.0", "omp", target(), b"omp");
+		install_it(own(), &other, &sign_own(&other));
+		// The archive changed on the way.
+		let archive = fs::read_dir(&folder)
+			.expect("dir")
+			.flatten()
+			.next()
+			.expect("archive");
+		let bytes = fs::read(archive.path()).expect("read");
+		fs::write(archive.path(), [bytes.as_slice(), b"x"].concat()).expect("write");
+		install_it(own(), &manifest, &sign_own(&manifest));
+
+		// Signed, but not the version it says, or no program at all.
+		for says in ["0.0.9", "'; exit 3; '"] {
+			let tmp = tempfile::tempdir().expect("tmp");
+			let (folder, manifest, install) = sent(tmp.path(), says);
+			let signature = sign_own(&manifest);
+			let refused = install_package(own(), &folder, (&manifest, &signature), &install, || {
+				panic!("the service is left alone")
+			});
+			assert!(refused.is_err(), "{says}");
+			untouched(&install);
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_service_that_wont_start_as_the_new_tern_brings_the_old_one_back() {
+		use crate::signed::tests::{own, sign_own};
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (folder, manifest, install) = sent(tmp.path(), "0.1.0");
+		let signature = sign_own(&manifest);
+		let failed = install_package(own(), &folder, (&manifest, &signature), &install, || {
+			Err(String::from("it stopped"))
+		});
+		assert_eq!(failed, Err(String::from("it stopped")));
+		untouched(&install);
 	}
 
 	#[test]

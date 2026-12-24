@@ -20,7 +20,8 @@
 //! upload even if the UI thread never runs again.
 //!
 //! Only shipped builds send, and only with Settings › Advanced › Send crash
-//! reports on ([`allowed`]); `TERN_CRASH_REPORTS=0` or `=1` overrides both.
+//! reports on ([`allowed`]); `TERN_CRASH_REPORTS=0` or `=1` overrides both. A
+//! distribution of one's own ([`crate::dist`]) never does.
 //! Reports are written either way: the logs folder shows them.
 
 use std::{
@@ -36,7 +37,7 @@ use std::{
 use stencil_thread::{Builder, Qos};
 use stencil_trace::{CrashHooks, crash_context};
 
-use crate::{account, settings::Settings, update};
+use crate::{account, dist::CONFIG, settings::Settings, update};
 
 /// `0` never sends, `1` always does (a development build too), whatever
 /// the setting.
@@ -189,9 +190,17 @@ fn forced_here() -> Option<bool> {
 }
 
 /// Whether this Tern sends its reports: [`ENV`] when set, else a shipped
-/// build with Send crash reports on (read from `settings.json`).
+/// build with Send crash reports on (read from `settings.json`). A
+/// distribution of one's own never does: nobody takes them.
 pub fn allowed() -> bool {
-	forced_here().unwrap_or_else(|| cfg!(stencil_shipping) && Settings::saved_crash_reports())
+	sendable()
+		&& forced_here().unwrap_or_else(|| cfg!(stencil_shipping) && Settings::saved_crash_reports())
+}
+
+/// Whether there is anybody to send reports to, so that Send crash reports
+/// is a choice.
+pub const fn sendable() -> bool {
+	!CONFIG.custom()
 }
 
 /// Sends the pending reports shortly after a desktop window starts, once a
@@ -219,7 +228,7 @@ pub fn start(access: account::Access) {
 /// [`ENV`] turns on, starts `tern crash-report send` detached, which reads
 /// the setting and sends.
 fn written(_report: &Path) {
-	if !forced_here().unwrap_or(cfg!(stencil_shipping)) {
+	if !sendable() || !forced_here().unwrap_or(cfg!(stencil_shipping)) {
 		return;
 	}
 	let Ok(exe) = std::env::current_exe() else {

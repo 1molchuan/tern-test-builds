@@ -79,6 +79,7 @@ pub mod crashlog;
 pub mod daemon;
 #[cfg(native)]
 pub mod device;
+mod dist;
 #[cfg(desktop)]
 pub mod docs;
 #[cfg(desktop)]

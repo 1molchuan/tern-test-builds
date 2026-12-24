@@ -45,12 +45,65 @@ const PROTOS: [&str; 4] =
 	["proto/daemon.proto", "proto/canvas.proto", "proto/files.proto", "proto/remote.proto"];
 
 fn main() {
+	distribution();
 	protocol();
 	icon();
 	exports();
 	stencil_cfg::emit();
 	cloud();
 	workplane();
+}
+
+/// Refuses half a distribution of one's own (`src/dist.rs`): its origin and
+/// its key come together, each in the form the program takes, and the version
+/// carries the marker its builds are told by.
+fn distribution() {
+	for name in ["TERN_DIST_ORIGIN", "TERN_DIST_KEY", "TERN_DIST_MARKER", "TERN_VERSION"] {
+		println!("cargo::rerun-if-env-changed={name}");
+	}
+	let marker = env::var("TERN_DIST_MARKER").unwrap_or_else(|_| String::from("orch"));
+	assert!(
+		!marker.is_empty()
+			&& marker
+				.bytes()
+				.all(|b| b.is_ascii_alphanumeric() || b == b'-'),
+		"TERN_DIST_MARKER is one pre-release identifier, such as orch"
+	);
+	let (origin, key) = match (env::var("TERN_DIST_ORIGIN"), env::var("TERN_DIST_KEY")) {
+		(Err(_), Err(_)) => return,
+		(Ok(origin), Ok(key)) => (origin, key),
+		_ => panic!("TERN_DIST_ORIGIN and TERN_DIST_KEY are set together or not at all"),
+	};
+	let host = origin.strip_prefix("https://").unwrap_or_default();
+	assert!(
+		!host.is_empty()
+			&& !host.starts_with('/')
+			&& !host.ends_with('/')
+			&& host
+				.bytes()
+				.all(|b| b.is_ascii_graphic() && !matches!(b, b'?' | b'#' | b'"' | b'<' | b'>')),
+		"TERN_DIST_ORIGIN is an https origin without a trailing slash, query or fragment"
+	);
+	// The DER of a public key is a sequence longer than 127 bytes: 0x30 0x81
+	// or 0x30 0x82.
+	assert!(
+		(key.starts_with("MI"))
+			&& key.len().is_multiple_of(4)
+			&& key
+				.trim_end_matches('=')
+				.bytes()
+				.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/')),
+		"TERN_DIST_KEY is the base64 of an RSA public key's SPKI DER, on one line"
+	);
+	if let Ok(version) = env::var("TERN_VERSION")
+		&& !version.is_empty()
+	{
+		let pre = version.split_once('-').map_or("", |(_, pre)| pre);
+		assert!(
+			pre.split(['.', '+']).next() == Some(&marker),
+			"TERN_VERSION {version} doesn't say it is this distribution's, as 1.0.3-{marker}.1 does"
+		);
+	}
 }
 
 /// Sets `cfg(cloud)` when the `cloud` feature is on and the target is a

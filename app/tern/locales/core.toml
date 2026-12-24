@@ -41160,3 +41160,23 @@ zh-Hant = "無法儲存這台機器的設定。{error}"
 en = "Only windows can change this machine's settings."
 zh-Hans = "只有 Tern 窗口可以修改这台机器的设置。"
 zh-Hant = "只有 Tern 視窗可以修改這台機器的設定。"
+
+[core.update.distribution_refused]
+en = "This build isn't from this distribution: {why}"
+zh-Hans = "此版本不属于本发行版：{why}"
+zh-Hant = "此版本不屬於本發行版：{why}"
+
+[core.update.package_sent_astray]
+en = "The package's address leads to one that isn't https."
+zh-Hans = "安装包地址跳转到了非 https 地址。"
+zh-Hant = "安裝套件位址轉向了非 https 位址。"
+
+[core.update.package_sent_around]
+en = "The package's address redirects too many times."
+zh-Hans = "安装包地址跳转次数过多。"
+zh-Hant = "安裝套件位址轉向次數過多。"
+
+[core.update.installed_tern_does_not_run]
+en = "The new Tern doesn't run as {version}: {said}"
+zh-Hans = "新的 Tern 未能以 {version} 运行：{said}"
+zh-Hant = "新的 Tern 未能以 {version} 執行：{said}"

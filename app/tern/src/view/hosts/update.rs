@@ -10,7 +10,9 @@
 //! user's own service the one this machine resolved, the system service the
 //! one it fetches itself) and its service starts again as it.
 //! The host's row says how the download goes, a toast how it ended, and
-//! once the link reconnects to the new build the button goes. A service
+//! once the link reconnects to the new build the button goes. In a
+//! distribution of one's own ([`crate::dist`]) a host running another's Tern
+//! has Replace… instead, which asks first ([`start`]). A service
 //! from before it updated over the link gets a tab on the host running
 //! `tern remote update` (with `sudo`, which asks for the password, for the
 //! system service).
@@ -19,6 +21,7 @@ use std::collections::HashMap;
 
 use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
+use stencil_window::system::{DialogResult, MessageBox, MessageKind};
 
 use super::Tern;
 use crate::{
@@ -56,7 +59,7 @@ pub fn status(app: &Tern, id: HostId) -> Option<Status> {
 	let status = &app.hosts.updates.0.get(&id)?.status;
 	if let Status::Installed(version) = status {
 		let host = app.session.host(id)?;
-		host.service()?.older_than(version).then(|| status.clone())
+		host.service()?.awaits(version).then(|| status.clone())
 	} else {
 		Some(status.clone())
 	}
@@ -93,18 +96,59 @@ pub fn any(app: &Tern) -> bool {
 /// service updates over the link. Otherwise its Update button stays the
 /// way (a service from before it updated over the link takes a tab there).
 /// A development build, which can't tell an older Tern from a newer one,
-/// updates no host unasked.
+/// updates no host unasked, and a distribution of one's own only the hosts
+/// that run it already.
 pub fn auto(app: &mut Tern, id: HostId) {
-	let over_link = offered(app, id).is_some_and(|upgrade| upgrade.command().is_none());
-	if crate::release().is_some() && over_link {
+	let unasked = app
+		.session
+		.host(id)
+		.and_then(crate::session::hosts::Host::service)
+		.is_some_and(|service| service.updates_unasked(crate::release()));
+	if crate::release().is_some() && unasked && offered(app, id).is_some() {
 		tracing::info!(host = id, "remote host updates itself: updating it");
-		start(app, id);
+		begin(app, id);
 	}
+}
+
+/// Updates host `id`, asking first when that replaces another's Tern there
+/// with this distribution's.
+pub fn start(app: &mut Tern, id: HostId) {
+	let replaced = app
+		.session
+		.host(id)
+		.filter(|_| offered(app, id).is_some())
+		.and_then(|host| Some((host.name.clone(), host.service()?)))
+		.filter(|(_, service)| service.replaced());
+	let Some((name, service)) = replaced else {
+		return begin(app, id);
+	};
+	let question = MessageBox {
+		kind:     MessageKind::Question,
+		title:    None,
+		message:  tr!(
+			"blocks.hosts.replace_tern_on",
+			theirs = service.version.as_str(),
+			name = name.as_str()
+		),
+		detail:   Some(tr!("blocks.hosts.replace_tern_on_detail").into_owned()),
+		buttons:  vec![
+			tr!("blocks.hosts.use_my_version").into_owned(),
+			tr!("blocks.hosts.cancel").into_owned(),
+		],
+		default:  0,
+		cancel:   Some(1),
+		checkbox: None,
+	};
+	super::super::ask::message_box_then(app, question, move |app, result| {
+		if matches!(result, DialogResult::Message { button: 0, .. }) {
+			begin(app, id);
+		}
+	});
 }
 
 /// Updates host `id` the way its service takes it: over the link, else in
 /// a tab there running `tern remote update`.
-pub fn start(app: &mut Tern, id: HostId) {
+fn begin(app: &mut Tern, id: HostId) {
 	let Some(host) = app.session.host(id) else {
 		return;
 	};

@@ -44,7 +44,10 @@ use super::install;
 #[cfg(unix)]
 use super::install::{SYSTEMD_UNIT, launchd_service, user_service_path};
 use super::proto::Build;
-use crate::update::{self, Install};
+use crate::{
+	dist::{CONFIG, Config},
+	update::{self, Install, Offer},
+};
 
 /// How long a Windows service asked to stop gets to close its connections
 /// and exit.
@@ -87,8 +90,9 @@ pub(super) fn updatable(exe: &Path) -> Option<Install> {
 /// already that build.
 ///
 /// # Errors
-/// The download failed its checks, the package isn't signed like this
-/// Tern (macOS), or the swap failed and was rolled back.
+/// The build isn't this distribution's ([`admitted`]), the download failed
+/// its checks, the package isn't signed like this Tern (macOS), or the swap
+/// failed and was rolled back.
 pub(super) fn over_link(
 	build: Build,
 	install: &Install,
@@ -99,10 +103,33 @@ pub(super) fn over_link(
 	if running == Some(build.commit.as_str()) {
 		return Ok(false);
 	}
-	let offer = update::Offer::from(build);
+	let offer = admitted(CONFIG, &update::build_url(), build)?;
 	tracing::info!(build = %offer.release.label(), bytes = offer.size, "update over the link started");
 	update::install_offer(&offer, install, progress)?;
 	Ok(true)
+}
+
+/// `build`, which a window sent, as this service installs it. The window
+/// checked it with the key it trusts; a distribution of one's own (`config`)
+/// checks it with its own too, so another's window can't put another's Tern
+/// here: its manifest on `base` must list the archive for this target with
+/// the size and SHA-256 the window named.
+///
+/// # Errors
+/// Why the build isn't installed.
+fn admitted(config: Config<'_>, base: &str, build: Build) -> Result<Offer, String> {
+	let sent = Offer::from(build);
+	if !config.custom() {
+		return Ok(sent);
+	}
+	let version = sent.release.version.clone();
+	let signed = sent
+		.clone()
+		.vouch(config, base, update::target(), Some(&version))?;
+	if (signed.size, &signed.sha256) != (sent.size, &sent.sha256) {
+		return Err(stencil_i18n::tr!("daemon.remote_update.not_the_signed_package").into_owned());
+	}
+	Ok(signed)
 }
 
 /// Installs the newest build of this service's target over `install`, as
@@ -338,4 +365,55 @@ fn status(command: &mut Command) -> Result<bool, String> {
 		.status()
 		.map(|s| s.success())
 		.map_err(|e| format!("{}: {e}", command.get_program().display()))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+	use super::*;
+	use crate::{
+		dist::tests::STENCIL,
+		signed::tests::{own, sign, sign_own},
+	};
+
+	#[test]
+	fn a_distributions_service_takes_only_what_its_key_signed() {
+		let bytes = b"package";
+		let version = "1.0.3-orch.2";
+		let name = format!("Tern-{version}-{}.tar.gz", update::target());
+		let manifest = crate::signed::tests::listing("tern", version, &name, update::target(), bytes);
+		let site = |signature: Vec<u8>| {
+			let dir = format!("/web/tern/{version}/tern-build-manifest.txt");
+			update::tests::site(vec![
+				(dir.clone(), manifest.clone()),
+				(format!("{dir}.sig"), signature),
+			])
+		};
+		let listed = crate::signed::tests::verify(&manifest, &sign(&manifest)).expect("manifest");
+		let build = Build {
+			version: version.to_owned(),
+			name,
+			size: bytes.len() as u64,
+			sha256: listed.files[0].sha256.clone(),
+			..Build::default()
+		};
+		let ours = site(sign_own(&manifest));
+		let taken = admitted(own(), &ours, build.clone()).expect("signed by its key");
+		assert_eq!((taken.size, &taken.sha256), (build.size, &build.sha256));
+
+		let refused = |base: &str, build: Build| {
+			let why = admitted(own(), base, build).expect_err("refused");
+			assert!(!why.is_empty());
+		};
+		// Another archive, size or target under a version it signed.
+		refused(&ours, Build { sha256: "0".repeat(64), ..build.clone() });
+		refused(&ours, Build { size: build.size + 1, ..build.clone() });
+		refused(&ours, Build { name: format!("Tern-{version}-plan9-x86_64.zip"), ..build.clone() });
+		// A version it has not (Stencil's), and a manifest Stencil signed.
+		let theirs = format!("Tern-1.0.3-{}.tar.gz", update::target());
+		refused(&ours, Build { version: String::from("1.0.3"), name: theirs, ..build.clone() });
+		refused(&site(sign(&manifest)), build.clone());
+		// Stencil's takes what the window checked, asking nobody.
+		let sent = admitted(STENCIL, "http://127.0.0.1:1", build.clone()).expect("as sent");
+		assert_eq!(sent.sha256, build.sha256);
+	}
 }

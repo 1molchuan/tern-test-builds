@@ -1427,7 +1427,7 @@ pub(crate) fn builds() -> Result<Builds, String> {
 			// The machine reads what this window writes: the same version
 			// when it is published for the target.
 			let offer = update::matching(target)?;
-			Build { url: offer.download, sha256: offer.sha256 }
+			Build { url: update::package_url(&offer.download)?, sha256: offer.sha256 }
 		};
 		builds.insert(target.to_owned(), build);
 	}

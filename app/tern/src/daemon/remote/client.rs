@@ -760,10 +760,15 @@ pub(super) fn update_service(
 	build: &Build,
 	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<bool, String> {
+	// The host's service may be one that follows no redirects. Resolved out
+	// here: the link's runtime has no thread to spare for it.
+	let download = crate::update::package_url(&build.download);
 	update_login(spec, options, async |login: &mut Login| {
 		let service = login.service.clone().unwrap_or_default();
-		let asked = if service.updates {
-			ClientMsg::Update(build.clone())
+		let asked = if let Some(blocked) = service.blocked() {
+			return Err(blocked.describe().into_owned());
+		} else if service.updates {
+			ClientMsg::Update(Build { download: download?, ..build.clone() })
 		} else if service.fetches {
 			ClientMsg::Fetch
 		} else if service.silent() {

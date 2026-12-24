@@ -114,6 +114,13 @@ pub(super) fn find() -> Found {
 	}
 }
 
+/// What to say of a service that runs out of reach ([`Found::Elevated`]).
+pub(super) fn elevated() -> String {
+	String::from(
+		"Tern's remote service runs as administrator: stop it from an administrator's terminal",
+	)
+}
+
 /// Asks this user's service to stop and waits up to `wait` for its process
 /// to exit; `false` when none ran. Blocks.
 ///
@@ -127,9 +134,7 @@ pub(super) fn stop(wait: Duration) -> Result<bool, String> {
 	let mut stream = match transport::connect(&path) {
 		Ok(stream) => stream,
 		Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-			return Err(String::from(
-				"Tern's remote service runs as administrator: stop it from an administrator's terminal",
-			));
+			return Err(elevated());
 		},
 		Err(_) => return Ok(false),
 	};

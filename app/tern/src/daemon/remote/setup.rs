@@ -26,7 +26,14 @@
 //!    `~/.local/bin/tern` links to its executable; later steps run the bundle's
 //!    `Contents/MacOS/tern`. On Windows it goes where the installer puts Tern
 //!    and the updater keeps it, `%LOCALAPPDATA%\Programs\Tern`, an entry in use
-//!    set aside as `.<name>.old-<stamp>` as the updater does.
+//!    set aside as `.<name>.old-<stamp>` as the updater does. In a distribution
+//!    of one's own ([`crate::dist`]) a `tern` there that will do isn't always
+//!    left ([`plan`]): an older one of the distribution's is updated, and
+//!    another's Tern replaced when the user says so ([`Existing`]). The host
+//!    gets the package the same two ways, and the Tern in it checks the signed
+//!    manifest itself, puts itself in the old one's place and starts the user's
+//!    service again, or puts everything back ([`super::replace`]). A system
+//!    service stays as it is.
 //! 4. **Service**: this device's key ([`crate::device`]) goes into
 //!    `~/.ssh/authorized_keys` once. Unless a Tern service already runs there,
 //!    `tern remote install --user` and systemd (lingering, so the service
@@ -90,14 +97,15 @@ use stencil_window::grammar::Grammar;
 use super::{
 	DEFAULT_PORT, HostSpec,
 	client::{self, ConnectError, Options},
+	service::{Blocked, older_in},
 };
 use crate::{
-	account,
 	cloud::job::{
 		BUILD_SHA256_ARM64_ENV, BUILD_SHA256_X86_64_ENV, BUILD_URL_ARM64_ENV, BUILD_URL_X86_64_ENV,
 		overridden,
 	},
 	daemon::remote::boot::Build,
+	dist::{CONFIG, Config},
 	update,
 };
 
@@ -131,7 +139,11 @@ const FETCH_FAILED: i32 = 3;
 
 /// The usage line.
 fn usage() -> std::borrow::Cow<'static, str> {
-	stencil_i18n::tr!("daemon.remote_setup.usage")
+	if CONFIG.custom() {
+		stencil_i18n::tr!("daemon.remote_setup.usage_distribution")
+	} else {
+		stencil_i18n::tr!("daemon.remote_setup.usage")
+	}
 }
 
 /// Reports what the host is and has, as `@key=value` lines. A `tern`
@@ -457,6 +469,58 @@ fn bootstrap(len: usize) -> String {
 	)
 }
 
+/// Downloads `$url` (or takes the archive this machine sent), checks its
+/// SHA-256 `$sum`, unpacks it and has the Tern in it take the place of `$tern`
+/// ([`super::replace`]), which answers `@tern` and `@version` or `@error`. It
+/// checks the archive again itself, against the signed `$manifest` and
+/// `$signature` (base64).
+const REPLACE: &str = r#"set -u
+fail() {
+	echo "@error=$1"
+	exit "${2:-1}"
+}
+main() {
+	# Without a logind session the user's manager answers only at its runtime
+	# directory.
+	if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+		export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+	fi
+	work=$(mktemp -d "$HOME/.tern-replace.XXXXXX") || fail "Couldn't create a folder in $HOME"
+	trap 'rm -rf "$work"' EXIT
+	archive="$work/$name"
+	if [ -n "$url" ]; then
+		case $fetch in
+		curl) curl -fsSL --retry 3 -o "$archive" "$url" ;;
+		*) wget -q -O "$archive" "$url" ;;
+		esac || fail "Couldn't download Tern from $url" 3
+	else
+		mv "$HOME/.tern-setup.archive" "$archive" || fail "The archive sent is missing"
+	fi
+	case $hasher in
+	sha256sum) got=$(sha256sum "$archive") ;;
+	shasum) got=$(shasum -a 256 "$archive") ;;
+	*) got=$sum ;;
+	esac
+	[ "${got%% *}" = "$sum" ] || fail "The downloaded Tern doesn't match its checksum"
+	mkdir "$work/new" || fail "Couldn't create a folder in $work"
+	case $name in
+	*.zip)
+		ditto -x -k "$archive" "$work/new" || fail "Couldn't unzip the Tern archive (ditto -x -k)"
+		new="$work/new/Tern.app/Contents/MacOS/tern"
+		;;
+	*)
+		tar -xzf "$archive" -C "$work/new" || fail "Couldn't unpack the Tern tarball"
+		new="$work/new/tern/tern"
+		;;
+	esac
+	[ -x "$new" ] || fail "The archive has no executable tern"
+	printf '%s\n' "$manifest" >"$work/manifest.b64" || fail "Couldn't write to $work"
+	printf '%s\n' "$signature" >"$work/signature.b64" || fail "Couldn't write to $work"
+	"$new" remote replace "$work" "$tern"
+}
+main </dev/null
+"#;
+
 /// What every Windows script starts with, before its variables: errors
 /// stop it; `Say` answers a `@key=value` line in UTF-8 (a line break in
 /// the value a space); `Fail` answers `@error`, printing what `$cause` (an
@@ -713,6 +777,62 @@ try {
 }
 "#;
 
+/// [`REPLACE`] for Windows.
+const WIN_REPLACE: &str = r#"$stamp = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+$work = Join-Path $HOME ".tern-replace-$stamp"
+try {
+	[void][IO.Directory]::CreateDirectory($work)
+} catch {
+	Fail "Couldn't create a folder in $HOME" 1 $_
+}
+try {
+	$archive = Join-Path $work $name
+	if ($url) {
+		try {
+			[Net.ServicePointManager]::SecurityProtocol =
+				[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+			Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $archive
+		} catch {
+			Fail "Couldn't download Tern" 3 $_
+		}
+	} else {
+		try {
+			Move-Item -LiteralPath (Join-Path $HOME '.tern-setup.zip') -Destination $archive
+		} catch {
+			Fail 'The archive sent is missing' 1 $_
+		}
+	}
+	if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $sum) {
+		Fail "The downloaded Tern doesn't match its checksum"
+	}
+	$unpacked = Join-Path $work 'new'
+	try {
+		Add-Type -AssemblyName System.IO.Compression.FileSystem
+		[IO.Compression.ZipFile]::ExtractToDirectory($archive, $unpacked)
+		[IO.File]::WriteAllText((Join-Path $work 'manifest.b64'), $manifest)
+		[IO.File]::WriteAllText((Join-Path $work 'signature.b64'), $signature)
+	} catch {
+		Fail "Couldn't unpack Tern" 1 $_
+	}
+	$new = Join-Path (Join-Path $unpacked 'tern') 'tern.com'
+	if (-not (Test-Path -LiteralPath $new -PathType Leaf)) {
+		Fail 'The archive has no tern\tern.com'
+	}
+	$ran = Run $new "remote replace `"$work`" `"$tern`"" 300
+	foreach ($line in ($ran.Out -split '\r?\n')) {
+		if ($line -match '^@(\w+)=(.*)$') {
+			Say $Matches[1] $Matches[2]
+		}
+	}
+	if ($ran.Code -ne 0) {
+		[Console]::Error.WriteLine((Last $ran.Err))
+		exit 1
+	}
+} finally {
+	Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+}
+"#;
+
 /// [`SERVICE`] for Windows: lets `$key` into
 /// `%USERPROFILE%\.ssh\authorized_keys` (the user service's), starts the
 /// user service with `$tern remote install --user` unless `$start` says it
@@ -780,6 +900,23 @@ pub struct SetupOptions {
 	/// The `known_hosts` the host's key is pinned in
 	/// ([`known_hosts_path`](super::known_hosts_path)).
 	pub known_hosts: PathBuf,
+	/// What becomes of another's Tern already there.
+	pub existing:    Existing,
+}
+
+/// What a distribution of one's own ([`crate::dist`]) does with another's
+/// Tern already on the host (Stencil's Tern keeps whatever will do).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Existing {
+	/// Asks ([`SetupEvent::Ask`]) and waits for [`Setup::answer`].
+	#[default]
+	Ask,
+	/// Keeps it.
+	Keep,
+	/// Replaces it.
+	Replace,
+	/// Keeps it, there being nobody to ask, and says how to replace it.
+	Unasked,
 }
 
 /// A step of a setup, in order; scenarios spell it by its word
@@ -824,6 +961,14 @@ pub enum SetupEvent {
 	/// One line on how the current step goes ("Downloading Tern 0.5.1 on
 	/// spark…").
 	Note(String),
+	/// The host has another's Tern: replace it with this distribution's? The
+	/// setup waits for [`Setup::answer`].
+	Ask {
+		/// The version there (`1.0.2`).
+		theirs: String,
+		/// The version it would get.
+		ours:   String,
+	},
 	/// Done: the host is ready to add.
 	Done(SetupDone),
 	/// Stopped at `step`.
@@ -896,6 +1041,11 @@ impl Setup {
 		events
 	}
 
+	/// Answers [`SetupEvent::Ask`]: whether to `replace` the Tern there.
+	pub fn answer(&self, replace: bool) {
+		*self.shared.answer.lock() = Some(replace);
+	}
+
 	/// Stops the setup: kills its `ssh`; nothing but a
 	/// [`SetupEvent::Failed`] already under way follows.
 	pub fn cancel(&self) {
@@ -918,6 +1068,8 @@ struct Shared {
 	command: Mutex<Option<Child>>,
 	/// The `ssh` control master the commands ride (Unix).
 	master:  Mutex<Option<Child>>,
+	/// What [`Setup::answer`] said.
+	answer:  Mutex<Option<bool>>,
 }
 
 impl Shared {
@@ -1036,7 +1188,7 @@ fn setup(
 	let report = ssh.inspect(emit)?;
 
 	enter(SetupStep::Install, emit);
-	let tern = ssh.install(&report, emit)?;
+	let tern = ssh.install(&report, options.existing, emit)?;
 
 	enter(SetupStep::Service, emit);
 	let key = ssh.serve(&report, &tern, emit)?;
@@ -1364,6 +1516,29 @@ impl Report {
 	/// Whether the host runs Windows (the Windows scripts answered).
 	fn windows(&self) -> bool {
 		self.os == "Windows"
+	}
+}
+
+/// What setting up does with a `tern` on the host that will do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Plan {
+	/// Uses it.
+	Keep,
+	/// Updates it: an older one of this distribution's.
+	Update,
+	/// Asks whether to replace it: another's Tern.
+	Ask,
+}
+
+/// What a Tern of `config` and version `ours` does with version `theirs` on
+/// the host.
+fn plan(config: Config<'_>, ours: &str, theirs: &str) -> Plan {
+	if config.foreign(theirs) {
+		Plan::Ask
+	} else if config.custom() && older_in(config, theirs, ours) {
+		Plan::Update
+	} else {
+		Plan::Keep
 	}
 }
 
@@ -1759,13 +1934,18 @@ impl<'a> Ssh<'a> {
 		self.run(step, &encoded(&bootstrap(bytes.len())), Some(&mut bytes), on_pair)
 	}
 
-	/// Runs the install script for `report`'s system with `vars`.
-	fn installer(&self, report: &Report, vars: &[(&str, &str)]) -> Result<Ran, Halt> {
+	/// Runs the script for `report`'s system, `sh` or `windows`, with `vars`.
+	fn installer(
+		&self,
+		report: &Report,
+		(sh, windows): (&str, &str),
+		vars: &[(&str, &str)],
+	) -> Result<Ran, Halt> {
 		let step = SetupStep::Install;
 		if report.windows() {
-			self.powershell(step, vars, WIN_INSTALL, &mut |_, _| {})
+			self.powershell(step, vars, windows, &mut |_, _| {})
 		} else {
-			self.script(step, vars, INSTALL, &mut |_, _| {})
+			self.script(step, vars, sh, &mut |_, _| {})
 		}
 	}
 
@@ -1858,21 +2038,172 @@ impl<'a> Ssh<'a> {
 		Ok(report)
 	}
 
-	/// The `tern` to use there: the one that runs, else a fresh install's.
-	fn install(&self, report: &Report, emit: &mut dyn FnMut(SetupEvent)) -> Result<String, Halt> {
+	/// The `tern` to use there: the one that runs, as it is or brought to
+	/// this distribution's ([`plan`]), else a fresh install's.
+	fn install(
+		&self,
+		report: &Report,
+		existing: Existing,
+		emit: &mut dyn FnMut(SetupEvent),
+	) -> Result<String, Halt> {
 		let _span = tracing::debug_span!("remote_setup_install").entered();
 		let step = SetupStep::Install;
 		let host = self.host();
-		if let Some((path, version)) = report.working() {
+		if let Some((path, said)) = report.working() {
 			emit(SetupEvent::Note(stencil_i18n::tr!(
 				"daemon.remote_setup.has_already",
 				host = stencil_i18n::Arg::display(&host),
-				version = stencil_i18n::Arg::display(&version),
+				version = stencil_i18n::Arg::display(&said),
 			)));
+			let theirs = said.split_whitespace().next().unwrap_or_default();
+			let plan = plan(CONFIG, crate::VERSION, theirs);
+			if plan != Plan::Keep
+				&& let Some(tern) = self.exchange(report, plan, (path, theirs), existing, emit)?
+			{
+				return Ok(tern);
+			}
 			return Ok(path.to_owned());
 		}
 		let target = report.target().map_err(|e| Halt::failed(step, e))?;
 		let (build, label) = self.build(target)?;
+		let ran = self.deliver(report, &build, &label, (INSTALL, WIN_INSTALL), &[], emit)?;
+		Ok(installed(&ran, emit))
+	}
+
+	/// Brings the Tern at `path` there, of version `theirs`, to this
+	/// distribution's newest build, as `plan` says and, for another's, the user
+	/// (`existing`): the `tern` to use from now on. `None`, a note saying why,
+	/// when it stays: the user keeps it, a system service runs it, there is no
+	/// build for the host, or an update nobody asked for failed (what was there
+	/// is back).
+	///
+	/// # Errors
+	/// The replacement the user chose failed, or the setup was canceled.
+	fn exchange(
+		&self,
+		report: &Report,
+		plan: Plan,
+		(path, theirs): (&str, &str),
+		existing: Existing,
+		emit: &mut dyn FnMut(SetupEvent),
+	) -> Result<Option<String>, Halt> {
+		let step = SetupStep::Install;
+		let host = self.host();
+		if report.service == Running::System {
+			emit(SetupEvent::Note(if plan == Plan::Ask {
+				Blocked::System.describe().into_owned()
+			} else {
+				stencil_i18n::tr!(
+					"daemon.remote_setup.system_updates_itself",
+					host = stencil_i18n::Arg::display(&host),
+					theirs = theirs,
+				)
+			}));
+			return Ok(None);
+		}
+		let stays = |why: &str| {
+			SetupEvent::Note(stencil_i18n::tr!(
+				"daemon.remote_setup.stays",
+				host = stencil_i18n::Arg::display(&host),
+				theirs = theirs,
+				why = why,
+			))
+		};
+		// Nobody waits for a build to be found for a Tern that stays anyway.
+		if plan == Plan::Ask && existing == Existing::Keep {
+			return Ok(None);
+		}
+		let chosen = plan == Plan::Ask && existing == Existing::Replace;
+		let offer = match report.target().and_then(|target| self.offer(target)) {
+			Ok(offer) => offer,
+			Err(why) if chosen => return Err(Halt::failed(step, why)),
+			Err(why) => {
+				emit(stays(&why));
+				return Ok(None);
+			},
+		};
+		self.shared.check()?;
+		let ours = offer.release.version.clone();
+		match (plan, existing) {
+			(Plan::Update, _) if !older_in(CONFIG, theirs, &ours) => return Ok(None),
+			(Plan::Ask, Existing::Unasked) => {
+				emit(SetupEvent::Note(stencil_i18n::tr!(
+					"daemon.remote_setup.kept_unasked",
+					host = stencil_i18n::Arg::display(&host),
+					theirs = theirs,
+					ours = ours.as_str(),
+				)));
+				return Ok(None);
+			},
+			(Plan::Ask, Existing::Ask) if !self.ask(theirs, &ours, emit)? => return Ok(None),
+			_ => {},
+		}
+		match self.replace(report, path, offer, emit) {
+			Ok(tern) => Ok(Some(tern)),
+			Err(Halt::Failed { error, .. }) if plan == Plan::Update => {
+				tracing::warn!(%error, "the host keeps its older Tern");
+				emit(stays(&error));
+				Ok(None)
+			},
+			Err(halt) => Err(halt),
+		}
+	}
+
+	/// Asks whether to replace version `theirs` there with `ours`, and waits
+	/// for the answer.
+	fn ask(&self, theirs: &str, ours: &str, emit: &mut dyn FnMut(SetupEvent)) -> Result<bool, Halt> {
+		*self.shared.answer.lock() = None;
+		emit(SetupEvent::Ask { theirs: theirs.to_owned(), ours: ours.to_owned() });
+		loop {
+			self.shared.check()?;
+			let answer = self.shared.answer.lock().take();
+			if let Some(replace) = answer {
+				return Ok(replace);
+			}
+			thread::sleep(TICK);
+		}
+	}
+
+	/// Puts `offer` in the place of the Tern at `path` there ([`REPLACE`]).
+	fn replace(
+		&self,
+		report: &Report,
+		path: &str,
+		offer: update::Offer,
+		emit: &mut dyn FnMut(SetupEvent),
+	) -> Result<String, Halt> {
+		let step = SetupStep::Install;
+		let label = format!("Tern {}", offer.release.label());
+		let (manifest, signature) =
+			crate::signed::envelope(&update::build_url(), "tern", &offer.release.version)
+				.map_err(|why| Halt::failed(step, why.to_string()))?;
+		let (manifest, signature) = (STANDARD.encode(manifest), STANDARD.encode(signature));
+		let build = Build { url: offer.download, sha256: offer.sha256 };
+		let vars = [
+			("name", offer.name.as_str()),
+			("manifest", &manifest),
+			("signature", &signature),
+			("tern", path),
+		];
+		let scripts = (REPLACE, WIN_REPLACE);
+		let ran = self.deliver(report, &build, &label, scripts, &vars, emit)?;
+		Ok(installed(&ran, emit))
+	}
+
+	/// Gets `build` to the host and runs `scripts` there with it and `extra`
+	/// variables: the host downloads it, or else this machine does and sends
+	/// it. What the script answered, having succeeded.
+	fn deliver(
+		&self,
+		report: &Report,
+		build: &Build,
+		label: &str,
+		scripts: (&str, &str),
+		extra: &[(&str, &str)],
+		emit: &mut dyn FnMut(SetupEvent),
+	) -> Result<Ran, Halt> {
+		let step = SetupStep::Install;
+		let host = self.host();
 		if let (Some(fetch), Some(hasher)) = (&report.fetch, &report.hasher) {
 			emit(SetupEvent::Note(stencil_i18n::tr!(
 				"daemon.remote_setup.downloading",
@@ -1885,9 +2216,9 @@ impl<'a> Ssh<'a> {
 				("fetch", fetch),
 				("hasher", hasher),
 			];
-			let ran = self.installer(report, &vars)?;
+			let ran = self.installer(report, scripts, &[&vars[..], extra].concat())?;
 			if ran.status.success() {
-				return Ok(installed(&ran, emit));
+				return Ok(ran);
 			}
 			if ran.status.code() != Some(FETCH_FAILED) {
 				return Err(self.failure(step, &ran));
@@ -1909,7 +2240,7 @@ impl<'a> Ssh<'a> {
 			"tern.zip"
 		};
 		let archive = self.scratch.0.join(name);
-		download(&build, &archive, self.shared)?;
+		download(build, &archive, self.shared)?;
 		emit(SetupEvent::Note(stencil_i18n::tr!(
 			"daemon.remote_setup.sending",
 			host = stencil_i18n::Arg::display(&host),
@@ -1931,11 +2262,11 @@ impl<'a> Ssh<'a> {
 		}
 		let hasher = report.hasher.as_deref().unwrap_or_default();
 		let vars = [("url", ""), ("sum", build.sha256.as_str()), ("fetch", ""), ("hasher", hasher)];
-		let ran = self.installer(report, &vars)?;
+		let ran = self.installer(report, scripts, &[&vars[..], extra].concat())?;
 		if !ran.status.success() {
 			return Err(self.failure(step, &ran));
 		}
-		Ok(installed(&ran, emit))
+		Ok(ran)
 	}
 
 	/// The archive to install for `target` and how to name it: the
@@ -1955,21 +2286,25 @@ impl<'a> Ssh<'a> {
 				stencil_i18n::tr!("daemon.remote_setup.development_build",).into_owned(),
 			));
 		}
-		let host = self.host();
-		let offer = update::newest(target).map_err(|e| {
-			Halt::failed(
-				step,
-				stencil_i18n::tr!(
-					"daemon.remote_setup.get_s_build",
-					target = stencil_i18n::Arg::display(&target),
-					host = stencil_i18n::Arg::display(&host),
-					e = stencil_i18n::Arg::display(&e),
-				),
-			)
-		})?;
+		let offer = self.offer(target).map_err(|e| Halt::failed(step, e))?;
 		self.shared.check()?;
 		let label = format!("Tern {}", offer.release.label());
 		Ok((Build { url: offer.download, sha256: offer.sha256 }, label))
+	}
+
+	/// The newest build for `target`, as its signed manifest has it.
+	///
+	/// # Errors
+	/// Why there is none.
+	fn offer(&self, target: &str) -> Result<update::Offer, String> {
+		update::newest(target).map_err(|e| {
+			stencil_i18n::tr!(
+				"daemon.remote_setup.get_s_build",
+				target = stencil_i18n::Arg::display(&target),
+				host = stencil_i18n::Arg::display(&self.host()),
+				e = stencil_i18n::Arg::display(&e),
+			)
+		})
 	}
 
 	/// Lets this device's key in and starts the service; its host key,
@@ -2284,10 +2619,8 @@ fn installed(ran: &Ran, emit: &mut dyn FnMut(SetupEvent)) -> String {
 fn download(build: &Build, to: &Path, shared: &Shared) -> Result<(), Halt> {
 	let _span = tracing::debug_span!("remote_setup_download").entered();
 	let fail = |error: String| Halt::failed(SetupStep::Install, error);
-	let mut response = account::http_agent(None)
-		.get(&build.url)
-		.call()
-		.map_err(|e| {
+	let (mut response, _) =
+		update::package(&build.url, update::Redirects::of(CONFIG)).map_err(|e| {
 			fail(
 				stencil_i18n::tr!("daemon.remote_setup.download", e = stencil_i18n::Arg::display(&e),),
 			)
@@ -2472,11 +2805,52 @@ fn encoded(script: &str) -> String {
 	)
 }
 
+/// The destination and what becomes of another's Tern there, from the
+/// arguments: in a distribution of one's own (`config`) `--replace` or
+/// `--keep` says it; else it asks when it can (`interactive`).
+fn parse<'a>(
+	config: Config<'_>,
+	args: &'a [String],
+	interactive: bool,
+) -> Option<(&'a str, Existing)> {
+	let mut existing = None;
+	let mut destination = None;
+	for arg in args {
+		let slot = match arg.as_str() {
+			"--replace" if config.custom() => existing.replace(Existing::Replace).is_none(),
+			"--keep" if config.custom() => existing.replace(Existing::Keep).is_none(),
+			arg => destination.replace(arg).is_none(),
+		};
+		if !slot {
+			return None;
+		}
+	}
+	let unsaid = if interactive {
+		Existing::Ask
+	} else {
+		Existing::Unasked
+	};
+	Some((destination?, existing.unwrap_or(unsaid)))
+}
+
+/// Asks on the terminal whether to replace the Tern there: yes only when
+/// told so.
+pub(super) fn confirm(theirs: &str, ours: &str) -> bool {
+	let question =
+		stencil_i18n::tr!("daemon.remote_setup.replace_question", theirs = theirs, ours = ours);
+	// Nobody sees a question a closed terminal won't show: no.
+	let mut line = String::new();
+	write!(io::stderr().lock(), "{question} ").is_ok()
+		&& io::stdin().read_line(&mut line).is_ok()
+		&& matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
 /// `tern remote setup DESTINATION`: the setup on the command line, `ssh`
 /// asking on the terminal when there is one; adds the host to the hosts
 /// list.
 pub(super) fn main(args: &[String]) -> ExitCode {
-	let [destination] = args else {
+	let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
+	let Some((destination, existing)) = parse(CONFIG, args, interactive) else {
 		stencil_trace::errln!("{}", usage());
 		return ExitCode::from(2);
 	};
@@ -2487,8 +2861,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		);
 		return ExitCode::FAILURE;
 	};
-	let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
-	let options = SetupOptions { interactive, known_hosts };
+	let options = SetupOptions { interactive, known_hosts, existing };
 	let (tx, woken) = flume::bounded(1);
 	let setup = match Setup::start(destination, options, stencil_thread::Wake::Channel(tx)) {
 		Ok(setup) => setup,
@@ -2509,6 +2882,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			match event {
 				SetupEvent::Step(step) => stencil_trace::outln!("{}…", step.describe()),
 				SetupEvent::Note(note) => stencil_trace::outln!("  {note}"),
+				SetupEvent::Ask { theirs, ours } => setup.answer(confirm(&theirs, &ours)),
 				SetupEvent::Done(done) => return save(&done),
 				SetupEvent::Failed { error, needs_terminal, .. } => {
 					stencil_trace::errln!(
@@ -2572,6 +2946,113 @@ fn save(done: &SetupDone) -> ExitCode {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::dist::tests::{OWN, STENCIL};
+
+	#[test]
+	fn a_tern_already_there_is_kept_updated_or_asked_about() {
+		let ours = "1.0.3-orch.2";
+		for (theirs, expected) in [
+			("1.0.3-orch.1", Plan::Update),
+			("1.0.2-orch.9", Plan::Update),
+			("1.0.3-orch.2", Plan::Keep),
+			("1.0.3-orch.10", Plan::Keep),
+			("1.0.2", Plan::Ask),
+			("1.0.3", Plan::Ask),
+			("1.0.3-other.1", Plan::Ask),
+			("nightly", Plan::Ask),
+		] {
+			assert_eq!(plan(OWN, ours, theirs), expected, "{theirs}");
+			assert_eq!(plan(STENCIL, "1.0.3", theirs), Plan::Keep, "{theirs}");
+		}
+	}
+
+	#[test]
+	fn setup_arguments_say_what_becomes_of_the_tern_there() {
+		let args = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
+		let own = |line: &str, interactive| {
+			parse(OWN, &args(line), interactive).map(|(to, existing)| (to.to_owned(), existing))
+		};
+		let spark = |existing| Some((String::from("spark"), existing));
+		assert_eq!(own("spark", true), spark(Existing::Ask));
+		assert_eq!(own("spark", false), spark(Existing::Unasked));
+		for interactive in [true, false] {
+			assert_eq!(own("--replace spark", interactive), spark(Existing::Replace));
+			assert_eq!(own("spark --keep", interactive), spark(Existing::Keep));
+			assert_eq!(own("--keep --replace spark", interactive), None);
+			assert_eq!(own("--replace", interactive), None);
+			assert_eq!(own("spark pi", interactive), None);
+		}
+		assert_eq!(parse(STENCIL, &args("--replace spark"), true), None);
+	}
+
+	/// The host's own script gives the Tern it unpacked what that needs to
+	/// check the package itself, and passes on what it answers.
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn the_replace_script_hands_the_package_to_the_tern_in_it() {
+		use std::os::unix::fs::PermissionsExt as _;
+		let home = tempfile::tempdir().expect("home");
+		let staged = home.path().join("package/tern");
+		fs::create_dir_all(&staged).expect("mkdir");
+		let stub = "#!/bin/sh\n[ \"$1 $2\" = 'remote replace' ] || exit 9\necho \"@version=tern \
+		            $(cat \"$3/manifest.b64\") $(cat \"$3/signature.b64\")\"\nls \"$3\" | grep -q \
+		            '^Tern-1.tar.gz$' || exit 8\necho \"@tern=$4\"\n";
+		fs::write(staged.join("tern"), stub).expect("write");
+		fs::set_permissions(staged.join("tern"), fs::Permissions::from_mode(0o755)).expect("chmod");
+		let archive = home.path().join(STAGED);
+		let packed = Command::new("tar")
+			.arg("-C")
+			.arg(home.path().join("package"))
+			.arg("-czf")
+			.arg(&archive)
+			.arg("tern")
+			.status()
+			.expect("tar");
+		assert!(packed.success());
+		let sum = hex::encode(&Sha256::digest(fs::read(&archive).expect("read")));
+		let run = |sum: &str| {
+			let mut script = String::new();
+			for (name, value) in [
+				("url", ""),
+				("sum", sum),
+				("fetch", ""),
+				("hasher", "sha256sum"),
+				("name", "Tern-1.tar.gz"),
+				("manifest", "bWFuaWZlc3Q="),
+				("signature", "c2ln"),
+				("tern", "/opt/it's/tern"),
+			] {
+				let _ = writeln!(script, "{name}={}", quote(value));
+			}
+			script.push_str(REPLACE);
+			let mut child = Command::new("/bin/sh")
+				.arg("-s")
+				.env("HOME", home.path())
+				.stdin(Stdio::piped())
+				.stdout(Stdio::piped())
+				.spawn()
+				.expect("sh");
+			child
+				.stdin
+				.take()
+				.expect("piped")
+				.write_all(script.as_bytes())
+				.expect("feed");
+			let out = child.wait_with_output().expect("runs");
+			(out.status.success(), String::from_utf8(out.stdout).expect("text"))
+		};
+		let sent = fs::read(&archive).expect("read");
+		let (ok, said) = run(&sum);
+		assert!(ok, "{said}");
+		assert_eq!(said, "@version=tern bWFuaWZlc3Q= c2ln\n@tern=/opt/it's/tern\n");
+		// Another archive than this machine named runs nothing.
+		fs::write(&archive, sent).expect("write");
+		let (ok, said) = run(&"0".repeat(64));
+		assert!(!ok && said.starts_with("@error="), "{said}");
+		// Nothing stays in the home directory.
+		let left = fs::read_dir(home.path()).expect("dir").count();
+		assert_eq!(left, 1, "the package folder alone");
+	}
 
 	/// The report the inspect script's `text` makes.
 	fn report(text: &str) -> Report {

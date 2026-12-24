@@ -15,7 +15,10 @@
 //! Its windows reconnect at once, and its session daemons become the new
 //! build in place, every program running on.
 
-use std::{io, process::ExitCode};
+use std::{
+	io::{self, IsTerminal as _},
+	process::ExitCode,
+};
 
 use flume::Receiver;
 
@@ -25,7 +28,7 @@ use super::{
 	hosts,
 	proto::Build,
 };
-use crate::update;
+use crate::{dist::CONFIG, update};
 
 /// What a [`HostUpdate`] reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,7 +135,9 @@ fn resolve(name: &str) -> Result<HostSpec, String> {
 
 /// `tern remote update HOST`: brings remote host `HOST`'s service to the
 /// newest build of its target over its link; for a service that takes no
-/// update over the link, says what to run there.
+/// update over the link, says what to run there. In a distribution of one's
+/// own, `--replace` (or a yes on the terminal) has it take the place of
+/// another's Tern.
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
 		stencil_trace::errln!(
@@ -144,7 +149,10 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		);
 		ExitCode::FAILURE
 	};
-	let [host] = args else {
+	let (flags, named): (Vec<&String>, Vec<&String>) = args
+		.iter()
+		.partition(|arg| CONFIG.custom() && *arg == "--replace");
+	let [host] = named[..] else {
 		stencil_trace::errln!("{}", stencil_i18n::tr!("daemon.remote_upgrade.usage_update_host"));
 		return ExitCode::from(2);
 	};
@@ -166,6 +174,9 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(service) => service,
 		Err(why) => return fail(&why),
 	};
+	if let Some(blocked) = service.blocked() {
+		return fail(&blocked.describe());
+	}
 	if !(service.updates || service.fetches) {
 		let run = if service.system {
 			"sudo tern remote update"
@@ -194,6 +205,22 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			)
 		);
 		return ExitCode::SUCCESS;
+	}
+	if service.replaced() && flags.is_empty() {
+		let (theirs, ours) = (service.version.as_str(), offer.release.version.as_str());
+		let asks = io::stdin().is_terminal() && io::stderr().is_terminal();
+		if !asks || !super::setup::confirm(theirs, ours) {
+			stencil_trace::outln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_setup.kept_unasked",
+					host = stencil_i18n::Arg::display(&host),
+					theirs = theirs,
+					ours = ours,
+				)
+			);
+			return ExitCode::SUCCESS;
+		}
 	}
 	#[expect(clippy::cast_precision_loss, reason = "a size in MB for people")]
 	let mb = offer.size as f64 / 1e6;

@@ -60284,3 +60284,8 @@ zh-Hant = "已設定的值已失效，啟動時將使用預設值。"
 en = "Hosts"
 zh-Hans = "主机"
 zh-Hant = "主機"
+
+[prefs.hosts.replace]
+en = "Replace…"
+zh-Hans = "替换…"
+zh-Hant = "取代…"

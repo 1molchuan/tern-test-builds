@@ -813,7 +813,9 @@ pub fn section<M: PrefsModel<Settings = crate::settings::Settings>>(
 			"core.update_view.tern_value1",
 			value1 = stencil_i18n::Arg::display(&(crate::this_build()))
 		),
-		&stencil_i18n::tr!("core.update_view.new_builds_come_from_build_stencil_so_restart_to"),
+		&update::naming_source(&stencil_i18n::tr!(
+			"core.update_view.new_builds_come_from_build_stencil_so_restart_to"
+		)),
 	);
 	doc.mount_component::<UpdateControl>(ctl, ());
 	switch_with_note(

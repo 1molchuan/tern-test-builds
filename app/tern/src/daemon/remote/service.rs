@@ -11,6 +11,8 @@
 //! the link says nothing: the link records it as [`Service::default`], no
 //! version, older than every build that says.
 
+use crate::dist::{CONFIG, Config, compare_versions};
+
 /// What a host's Tern service is, as it said when the link logged in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Service {
@@ -53,6 +55,28 @@ pub enum Upgrade {
 	},
 }
 
+/// Why a distribution of one's own can't take the place of a host's Tern
+/// over the link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blocked {
+	/// It is the system service, which installs only what its own source
+	/// names: an administrator installs the distribution on the host.
+	System,
+	/// A Mac's Tern takes only an app signed by the same team: setting the
+	/// host up over SSH replaces it.
+	Signature,
+}
+
+impl Blocked {
+	/// What to do instead, for people.
+	pub fn describe(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::System => stencil_i18n::tr!("daemon.remote_service.replace_system"),
+			Self::Signature => stencil_i18n::tr!("daemon.remote_service.replace_mac"),
+		}
+	}
+}
+
 impl Upgrade {
 	/// The command line a tab on the host runs for it (`None`: over the
 	/// link).
@@ -79,11 +103,26 @@ impl Service {
 	/// A development build on the host is someone's choice and never
 	/// offered one, nor a user's service that cannot update itself (not a
 	/// package, or a folder it cannot write).
+	///
+	/// A distribution of one's own ([`crate::dist`]) offers itself to every
+	/// other Tern it can replace over the link, whatever its version
+	/// ([`Service::replaced`]).
 	pub fn upgrade(&self, ours: Option<&str>) -> Option<Upgrade> {
+		self.upgrade_to(CONFIG, ours)
+	}
+
+	/// [`Service::upgrade`] offered by a Tern of `config`.
+	fn upgrade_to(&self, config: Config<'_>, ours: Option<&str>) -> Option<Upgrade> {
 		if self.silent() {
 			return Some(Upgrade::Command { sudo: false });
 		}
-		if self.commit.is_empty() || ours.is_some_and(|ours| !self.older_than(ours)) {
+		if self.commit.is_empty() {
+			return None;
+		}
+		if config.foreign(&self.version) {
+			return (self.updates && self.blocked_from(config).is_none()).then_some(Upgrade::Link);
+		}
+		if ours.is_some_and(|ours| !older_in(config, &self.version, ours)) {
 			return None;
 		}
 		if self.updates || self.fetches {
@@ -93,6 +132,49 @@ impl Service {
 		} else {
 			None
 		}
+	}
+
+	/// Whether updating it puts this distribution in another's Tern's place:
+	/// asked first, never done unasked.
+	pub fn replaced(&self) -> bool {
+		!self.silent() && CONFIG.foreign(&self.version)
+	}
+
+	/// Why this distribution can't take the place of the Tern it runs over
+	/// the link; `None` when it can, or has no need to.
+	pub fn blocked(&self) -> Option<Blocked> {
+		self.blocked_from(CONFIG)
+	}
+
+	/// [`Service::blocked`] for a Tern of `config`.
+	fn blocked_from(&self, config: Config<'_>) -> Option<Blocked> {
+		if self.silent() || !config.foreign(&self.version) {
+			None
+		} else if self.system {
+			Some(Blocked::System)
+		} else if self.target.starts_with("macos-") {
+			Some(Blocked::Signature)
+		} else {
+			None
+		}
+	}
+
+	/// Whether its host's Update automatically setting may update it from a
+	/// Tern of release `ours`: over the link, and never from another's Tern
+	/// to this distribution.
+	pub fn updates_unasked(&self, ours: Option<&str>) -> bool {
+		self.unasked_from(CONFIG, ours)
+	}
+
+	/// [`Service::updates_unasked`] by a Tern of `config`.
+	fn unasked_from(&self, config: Config<'_>, ours: Option<&str>) -> bool {
+		!config.foreign(&self.version) && self.upgrade_to(config, ours) == Some(Upgrade::Link)
+	}
+
+	/// Whether it has yet to run `version`, which an update installed: it
+	/// runs an older Tern (a silent one does) or another's.
+	pub fn awaits(&self, version: &str) -> bool {
+		self.replaced() || self.older_than(version)
 	}
 
 	/// Whether it runs a Tern before `version` (a silent one does).
@@ -115,6 +197,13 @@ impl Service {
 /// before its release; build metadata (`+…`) counts for nothing. Either
 /// one not such a version: `false`.
 pub fn older(theirs: &str, ours: &str) -> bool {
+	older_in(CONFIG, theirs, ours)
+}
+
+/// [`older`] for a Tern of `config`: a distribution's pre-releases are its
+/// releases, so of two pre-releases of one version it tells the older
+/// (`-orch.2` before `-orch.10`).
+pub(super) fn older_in(config: Config<'_>, theirs: &str, ours: &str) -> bool {
 	let (Some((a, a_pre)), Some((b, b_pre))) = (parse(theirs), parse(ours)) else {
 		return false;
 	};
@@ -126,6 +215,9 @@ pub fn older(theirs: &str, ours: &str) -> bool {
 			std::cmp::Ordering::Greater => return false,
 			std::cmp::Ordering::Equal => {},
 		}
+	}
+	if config.custom() && a_pre && b_pre {
+		return compare_versions(theirs.trim(), ours.trim()).is_lt();
 	}
 	a_pre && !b_pre
 }
@@ -148,6 +240,7 @@ fn parse(version: &str) -> Option<(Vec<u64>, bool)> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::dist::tests::{OWN, STENCIL};
 
 	#[test]
 	fn versions_compare_part_by_part_and_releases_follow_their_pre_releases() {
@@ -162,6 +255,66 @@ mod tests {
 		assert!(!older("0.5.2", "0.5.2-rc.1"));
 		assert!(!older("nightly", "0.5.2"), "not a version");
 		assert!(!older("0.5.1", ""));
+	}
+
+	#[test]
+	fn a_distributions_versions_order_by_number_between_releases() {
+		let own = |a, b| older_in(OWN, a, b);
+		for (a, b) in [
+			("1.0.2", "1.0.3-orch.1"),
+			("1.0.3-orch.1", "1.0.3-orch.2"),
+			("1.0.3-orch.2", "1.0.3-orch.10"),
+			("1.0.3-orch.10", "1.0.3"),
+			("1.0.3-orch.10", "1.0.4-orch.1"),
+		] {
+			assert!(own(a, b) && !own(b, a), "{a} before {b}");
+		}
+		assert!(!own("1.0.3-orch.2", "1.0.3-orch.2+rebuilt"));
+		assert!(!own("nightly", "1.0.3-orch.1") && !own("1.0.3-orch.1", "nightly"));
+		// Stencil's Tern tells no two pre-releases of a version apart.
+		assert!(!older_in(STENCIL, "1.0.3-rc.1", "1.0.3-rc.2"));
+	}
+
+	#[test]
+	fn a_distribution_replaces_another_tern_only_when_asked() {
+		let user = |version: &str| Service {
+			version: version.to_owned(),
+			commit: String::from("abcdef0123"),
+			target: String::from("linux-x86_64"),
+			updates: true,
+			..Service::default()
+		};
+		let ours = Some("1.0.3-orch.2");
+		// Its own older build: offered, and updated unasked.
+		let old = user("1.0.3-orch.1");
+		assert_eq!(old.upgrade_to(OWN, ours), Some(Upgrade::Link));
+		assert!(old.unasked_from(OWN, ours));
+		for current in ["1.0.3-orch.2", "1.0.3-orch.3"] {
+			assert_eq!(user(current).upgrade_to(OWN, ours), None);
+			assert!(!user(current).unasked_from(OWN, ours));
+		}
+		// Another's, older or newer: offered, never unasked.
+		for foreign in ["1.0.2", "1.0.3", "2.0.0", "1.0.3-other.1"] {
+			assert_eq!(user(foreign).upgrade_to(OWN, ours), Some(Upgrade::Link), "{foreign}");
+			assert!(!user(foreign).unasked_from(OWN, ours), "{foreign}");
+		}
+		// Not where it is bound to fail.
+		let system = Service { system: true, updates: false, fetches: true, ..user("1.0.2") };
+		assert_eq!(system.upgrade_to(OWN, ours), None);
+		assert_eq!(system.blocked_from(OWN), Some(Blocked::System));
+		let mac = Service { target: String::from("macos-arm64"), ..user("1.0.2") };
+		assert_eq!(mac.upgrade_to(OWN, ours), None);
+		assert_eq!(mac.blocked_from(OWN), Some(Blocked::Signature));
+		let own_mac = Service { version: String::from("1.0.3-orch.1"), ..mac.clone() };
+		assert_eq!(own_mac.upgrade_to(OWN, ours), Some(Upgrade::Link));
+		let own_system = Service { version: String::from("1.0.3-orch.1"), ..system.clone() };
+		assert_eq!(own_system.upgrade_to(OWN, ours), Some(Upgrade::Link));
+		let dev = Service { commit: String::new(), ..user("1.0.2") };
+		assert_eq!(dev.upgrade_to(OWN, ours), None);
+		// To Stencil's Tern a distribution's build is a pre-release.
+		assert!(user("1.0.3-orch.1").unasked_from(STENCIL, Some("1.0.3")));
+		assert!(user("1.0.2").unasked_from(STENCIL, Some("1.0.3")));
+		assert_eq!((system.blocked_from(STENCIL), mac.blocked_from(STENCIL)), (None, None));
 	}
 
 	#[test]

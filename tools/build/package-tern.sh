@@ -77,6 +77,11 @@
 #            Tern-VERSION-TARGET-symbols.tar.gz: ABI/libtern.so (arm64-v8a
 #            or x86_64)
 #            unstripped, which ndk-stack and llvm-symbolizer read
+# TERN_DIST_ORIGIN and TERN_DIST_KEY, set together, build a distribution of
+# one's own, which installs and updates from that origin and takes only builds
+# that key signed (app/tern/src/dist.rs; tools/build/site.sh writes the
+# origin's files). VERSION then carries the distribution's marker, as
+# 1.0.3-orch.1 does; TERN_DIST_MARKER names another than orch.
 # The fonts are compiled into the executable (stencil-kit), so the build needs
 # stencil-theme-geist's and stencil-fonts-symbols's fonts/ and the packages carry none.
 #
@@ -193,6 +198,7 @@ export CARGO_INCREMENTAL=0
 in_container() {
 	docker run --rm -v "$root:/src" -v "$out:/out" -w /src -e CARGO_TARGET_DIR="/src/target/$2" \
 		-e CARGO_HOME="/src/target/$2/cargo" -e TERN_BUILD_COMMIT -e CI \
+		-e TERN_DIST_ORIGIN -e TERN_DIST_KEY -e TERN_DIST_MARKER \
 		"$1" sh -euc "$3"'
 			curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain none
 			. "$CARGO_HOME/env"
