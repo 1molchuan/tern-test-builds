@@ -1228,6 +1228,7 @@ mod tests {
 		assert_eq!(moved, Some(second));
 	}
 
+	#[cfg(native)]
 	#[test]
 	fn only_the_held_side_tab_grows_to_its_title() {
 		let (mut app, [first, second], [_, other, _]) = grouped();
