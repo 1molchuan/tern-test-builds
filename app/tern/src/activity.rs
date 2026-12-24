@@ -381,7 +381,7 @@ pub fn shown(panes: &[Pane]) -> Option<Shown> {
 				model:    pane.model.clone(),
 				state:    p,
 				since:    pane.since,
-				step:     pane.step.clone(),
+				step:     without_icons(pane.step.clone()),
 				progress: pane.progress,
 				tokens:   pane.tokens,
 				subs:     pane.subs,
@@ -400,7 +400,16 @@ pub fn shown(panes: &[Pane]) -> Option<Shown> {
 		title: without_icons(pane.title.clone()),
 		agents,
 		// Only a pane that waits has a question to answer.
-		ask: pane.ask.clone().filter(|_| phase == Phase::Waiting),
+		ask: pane
+			.ask
+			.clone()
+			.filter(|_| phase == Phase::Waiting)
+			.map(|ask| Ask {
+				text: without_icons(ask.text),
+				short: without_icons(ask.short),
+				detail: ask.detail.map(without_icons),
+				..ask
+			}),
 		done: pane
 			.done
 			.clone()

@@ -147,7 +147,9 @@ pub fn line(alert: Alert, label: &str, detail: &str) -> (String, bool) {
 pub fn notice_body(alert: Alert, label: &str, detail: &str) -> String {
 	let said = phrase(alert);
 	match line(alert, label, detail) {
-		(line, _) if line != said => without_icons(format!("{said}: {line}")),
+		(line, _) if line != said && !line.chars().all(|c| is_icon(c) || c == ' ') => {
+			without_icons(format!("{said}: {line}"))
+		},
 		_ => said,
 	}
 }
