@@ -33,6 +33,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Long output could flash, go blank or fade back in while you resized its pane
+- On a busy computer, Tern could give up on its session daemon before it had started
 - Links in scrollback could open the wrong address after resizing the window
 - Files or text dropped onto Tern were sometimes ignored
 - File paths with spaces could not be opened from terminal output, or from agent chats when quoted or in inline code
