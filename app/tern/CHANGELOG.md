@@ -255,6 +255,7 @@ versions (`src/changelog.rs`).
 - A long note on an answered `ask` question ran past the edge of its card
 - The copy icon covered the last characters of a device code when signing in
 - A notification during a reply could leave its Copy button and turn summary covering the request metrics
+- Scrolling a chat while omp or another agent worked used more GPU than needed at fractional display scales, common on Android phones
 
 #### Tabs
 
