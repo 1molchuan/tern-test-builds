@@ -330,12 +330,13 @@ fn launch(root: &Path, parent: &str, session: &str) -> Option<String> {
 	None
 }
 
-/// One bounded batch. Keep the cursor before a partial final line until agy
-/// appends its newline, including when a UTF-8 character is split across
-/// writes.
+/// One bounded batch of the full log (`transcript.jsonl` beside it cuts long
+/// arguments and results short). Keep the cursor before a partial final line
+/// until agy appends its newline, including when a UTF-8 character is split
+/// across writes.
 fn tail(root: &Path, session: &str, offset: &mut u64, steps: &mut Vec<Step>) -> io::Result<bool> {
 	let path = directory(root.to_owned(), &["brain", session, ".system_generated", "logs"])?
-		.join("transcript.jsonl");
+		.join("transcript_full.jsonl");
 	let meta = path.symlink_metadata()?;
 	if !meta.is_file() || meta.len() < *offset || meta.len() == 0 {
 		return Err(io::ErrorKind::InvalidData.into());
@@ -393,7 +394,7 @@ mod tests {
 		let dir = root.join("brain").join(CHILD).join(".system_generated");
 		fs::create_dir_all(dir.join("messages")).unwrap();
 		fs::create_dir_all(dir.join("logs")).unwrap();
-		let log = dir.join("logs/transcript.jsonl");
+		let log = dir.join("logs/transcript_full.jsonl");
 		fs::write(&log, LINE).unwrap();
 		let msg = dir.join("messages/launch.json");
 		fs::write(
@@ -456,7 +457,7 @@ mod tests {
 		let root = tmp.path();
 		let (_db, _, log) = fixture(root);
 		let outside = tempfile::tempdir().unwrap();
-		fs::rename(&log, outside.path().join("transcript.jsonl")).unwrap();
+		fs::rename(&log, outside.path().join("transcript_full.jsonl")).unwrap();
 		let logs = log.parent().unwrap();
 		fs::remove_dir(logs).unwrap();
 		std::os::unix::fs::symlink(outside.path(), logs).unwrap();
@@ -468,6 +469,32 @@ mod tests {
 		assert_eq!(updates.len(), 1);
 		assert_eq!(updates[0].status, ToolStatus::Pending);
 		assert!(updates[0].steps.is_empty());
+	}
+
+	#[test]
+	fn long_arguments_arrive_whole() {
+		let tmp = tempfile::tempdir().unwrap();
+		let root = tmp.path();
+		let (_db, _, log) = fixture(root);
+		let command = format!("python3 - <<'PY'\n{}PY", "print('checking')\n".repeat(200));
+		// The full log, and the short one agy writes beside it.
+		let encoded = serde_json::to_string(&command).unwrap();
+		let cut = format!("{}\n<truncated 1580 bytes>", &encoded[..2048]);
+		for (path, command) in [(&log, encoded), (&log.with_file_name("transcript.jsonl"), cut)] {
+			let record = serde_json::json!({"step_index": 1, "type": "PLANNER_RESPONSE",
+				"status": "DONE", "created_at": "2026-12-23T22:23:08Z",
+				"tool_calls": [{"name": "run_command", "args": {"CommandLine": command}}]});
+			fs::write(path, format!("{record}\n")).unwrap();
+		}
+		let mut store = Store::default();
+		store.track("call".into());
+		let update = poll(&mut store, root).remove(0);
+		let mut transcript = crate::transcript::Transcript::new();
+		for step in update.steps {
+			transcript.apply_step(step, PARENT, CHILD);
+		}
+		let input = transcript.tool("agy:2").unwrap().raw_input.clone();
+		assert_eq!(input, Some(serde_json::json!({"CommandLine": command})));
 	}
 
 	#[test]
