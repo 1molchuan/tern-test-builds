@@ -48,6 +48,11 @@ describe('modifyOtherKeys private-use and case folding', () => {
       }
    });
 
+   test('typed private-use characters are text whatever their range', () => {
+      expectWholeAndSplits('\ue000', [['\ue000', '\ue000', false, false, false, false]]);
+      expectWholeAndSplits('\x1b\ue06e', [['\ue06e', null, false, true, false, false]]);
+   });
+
    test('keeps expanding lowercase names as one character', () => {
       expectWholeAndSplits('\x1b[27;5;304~', [['İ', null, true, false, false, false]]);
       expectWholeAndSplits('\x1b[27;3;304~', [['İ', null, false, true, false, false]]);

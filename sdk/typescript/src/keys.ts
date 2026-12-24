@@ -162,8 +162,15 @@ const KEYPAD_CHARS: Readonly<Record<number, string>> = {
 const FIRST_FUNCTIONAL = 57344;
 const LAST_FUNCTIONAL = 57454;
 
-/** The key a code point names (kitty `CSI u`, control bytes, typed characters), with `mods`. */
-function codeKey(code: number, mods: Mods, functional = true): Key | null {
+/**
+ * The key a code point names, with `mods`. Codes in the functional range name keys in `kitty`
+ * reports, nothing in modifyOtherKeys (`mok`) ones, and are characters when typed (`plain`).
+ */
+function codeKey(
+   code: number,
+   mods: Mods,
+   source: 'kitty' | 'mok' | 'plain' = 'kitty'
+): Key | null {
    if (!Number.isInteger(code) || code < 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
       return null;
    const typing = !mods.ctrl && !mods.alt && !mods.meta;
@@ -180,7 +187,7 @@ function codeKey(code: number, mods: Mods, functional = true): Key | null {
       case 32:
          return key('space', mods, typing ? ' ' : undefined);
    }
-   if (functional) {
+   if (source === 'kitty') {
       const named = KITTY_KEYS[code];
       if (named !== undefined) return key(named, mods);
       if (code >= 57376 && code <= 57398) return key(`f${code - 57376 + 13}`, mods);
@@ -192,7 +199,7 @@ function codeKey(code: number, mods: Mods, functional = true): Key | null {
       if (pad !== undefined) return key(pad, mods, typing ? pad : undefined);
    }
    if (code < 32 || (code >= 0x7f && code < 0xa0)) return null;
-   if (code >= FIRST_FUNCTIONAL && code <= LAST_FUNCTIONAL) return null;
+   if (source !== 'plain' && code >= FIRST_FUNCTIONAL && code <= LAST_FUNCTIONAL) return null;
    const char = String.fromCodePoint(code);
    const lower = char.toLowerCase();
    const folds = lower.length === char.length;
@@ -254,7 +261,7 @@ function csiKey(params: string, final: string): Key | null {
       return code === undefined ? null : codeKey(code, mods);
    }
    if (final === '~') {
-      if (nums[0] === 27 && nums[2] !== undefined) return codeKey(nums[2], mods, false);
+      if (nums[0] === 27 && nums[2] !== undefined) return codeKey(nums[2], mods, 'mok');
       const name = TILDE_KEYS[nums[0] ?? 0];
       return name === undefined ? null : key(name, mods);
    }
@@ -425,7 +432,7 @@ export class KeyDecoder {
          return 1;
       }
       const code = char.codePointAt(0) ?? 0;
-      const found = codeKey(code, { ...NO_MODS, alt }, false);
+      const found = codeKey(code, { ...NO_MODS, alt }, 'plain');
       if (found) out.push(found);
       return len;
    }

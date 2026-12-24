@@ -105,6 +105,12 @@ def test_modify_other_keys_expanding_lowercase_matches_plain_input() -> None:
             assert _decode(seq, split) == want, f"split {split}"
 
 
+def test_alt_escape_before_a_cut_off_sequence_types_none_of_it() -> None:
+    data = b"\x1b\x1b[1;5"
+    for split in range(1, len(data)):
+        assert _decode(data, split) == [], f"split {split}"
+
+
 def test_alt_escape_before_paste_start_initializes_paste_once() -> None:
     assert _decode(b"\x1b\x1b[200~hello\x1b[201~") == [Key("paste", "hello")]
     data = b"\x1b\x1b[200~hi\x1b[201~"
