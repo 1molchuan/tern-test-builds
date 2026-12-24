@@ -1215,6 +1215,13 @@ fn render_tabs(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	if !m.state::<TabsState>().mounted {
 		let id = node.id().to_owned();
 		Tabs::<()>::attach(cx.ui, root, p.str("aria").unwrap_or_default());
+		// The role may change while the strip stays.
+		stencil_kit::scroll::wheel_sideways(cx.ui, root, |ui, strip| {
+			ui.attr(strip, "data-role")
+				.and_then(|role| role.text())
+				.as_deref()
+				== Some("omp.jobs.tabs")
+		});
 		cx.ui
 			.attach_component::<Tabs<()>>(root, stencil_kit::TabsState::default());
 		cx.on_action::<TabsAction>(root, move |st, _ui, action| {
