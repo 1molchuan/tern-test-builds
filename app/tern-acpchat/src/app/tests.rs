@@ -294,6 +294,49 @@ fn esc_ends_its_sessions_requests_and_its_prompts_only() {
 }
 
 #[test]
+fn an_approval_closes_once_its_call_settles_without_an_answer() {
+	/// A subagent's call: its conversation id, then the call's.
+	const CALL: &str = "3b3f949c-742c-4ba1-92fc-0f589485e94a:call_RC";
+	let mut chat = Chat::agy();
+	chat.submit("Check the exit code", Delivery::Interrupt);
+	for (id, call, title) in [(1, CALL, "echo sub-ok; exit 3"), (2, "call_LS", "ls")] {
+		let request = serde_json::from_value(json!({"sessionId": "s1",
+			"toolCall": {"toolCallId": call, "title": title, "kind": "execute", "status": "pending"},
+			"options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+				{"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}))
+		.expect("a permission request");
+		chat
+			.app
+			.event(&mut chat.ui, Event::Permission { id: json!(id), request });
+	}
+	let mut asks_after = |session: &str, call: &str, status: &str| {
+		let update = serde_json::from_value(
+			json!({"sessionUpdate": "tool_call_update", "toolCallId": call, "status": status}),
+		)
+		.expect("a call's update");
+		let note = acp::SessionNotification::new(acp::SessionId::new(session.to_owned()), update);
+		chat.app.event(&mut chat.ui, Event::Update(note));
+		chat.app.show_waiting();
+		chat
+			.app
+			.requests
+			.blocker()
+			.map(|(_, title)| title.to_owned())
+	};
+	let first = Some("echo sub-ok; exit 3".to_owned());
+	assert_eq!(asks_after("s1", CALL, "pending"), first);
+	assert_eq!(asks_after("s1", "call_RF", "failed"), first, "another call");
+	assert_eq!(asks_after("child", CALL, "failed"), first, "another session's call");
+	// What agy 1.6.3 sends after 60 seconds without an answer.
+	assert_eq!(asks_after("s1", CALL, "in_progress"), first);
+	assert_eq!(asks_after("s1", CALL, "failed").as_deref(), Some("ls"), "the next approval");
+	assert_eq!(
+		chat.wire(2)[1],
+		json!({"jsonrpc": "2.0", "id": 1, "result": {"outcome": {"outcome": "cancelled"}}})
+	);
+}
+
+#[test]
 fn mcp_servers_go_by_the_agents_transports() {
 	let servers = vec![
 		acp::McpServer::Stdio(acp::McpServerStdio::new("files", "/usr/bin/mcp-files")),

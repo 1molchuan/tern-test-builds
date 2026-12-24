@@ -40,6 +40,10 @@ versions (`src/changelog.rs`).
 
 - Quitting omp could leave text like `tsp;e;{"ev":"ack",…}` at the shell prompt, mostly on remote hosts
 
+#### omp & agent chats
+
+- An approval that an Antigravity subagent had stopped waiting for stayed open, so the chat kept asking for you and Allow did nothing
+
 ## 1.0.3
 
 ### Added
