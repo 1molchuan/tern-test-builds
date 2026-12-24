@@ -2062,8 +2062,9 @@ fn upload(
 }
 
 /// The image file a live `read` call read, by its first location, else its
-/// `file_path` / `path` input: an absolute path [`image_mime`] knows. `None`
-/// on replay (`live` false), as the file may have changed since.
+/// `file_path` / `path` input (`Path` for Antigravity): an absolute path
+/// [`image_mime`] knows. `None` on replay (`live` false), as the file may
+/// have changed since.
 fn read_image(tool: &Tool, live: bool) -> Option<&Path> {
 	if !live || tool.name != "read" {
 		return None;
@@ -2074,7 +2075,8 @@ fn read_image(tool: &Tool, live: bool) -> Option<&Path> {
 		.first()
 		.map(|l| l.path.as_path())
 		.or_else(|| input?.get("file_path")?.as_str().map(Path::new))
-		.or_else(|| input?.get("path")?.as_str().map(Path::new))?;
+		.or_else(|| input?.get("path")?.as_str().map(Path::new))
+		.or_else(|| input?.get("Path")?.as_str().map(Path::new))?;
 	image_mime(path).is_some().then_some(path)
 }
 

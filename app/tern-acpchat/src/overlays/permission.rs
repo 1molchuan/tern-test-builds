@@ -322,7 +322,7 @@ mod tests {
 	#[test]
 	fn a_late_click_on_a_closed_sheet_does_not_name_the_next_ones_button() {
 		let key = |id: i32| {
-			let node = Permission::new(Value::from(id), request(), None).node("");
+			let node = Permission::new(Value::from(id), request(), None, None).node("");
 			node
 				.props()
 				.get("key")

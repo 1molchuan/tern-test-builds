@@ -1268,6 +1268,13 @@ fn a_childs_thoughts_are_sections_like_the_main_chats() {
 		// No part followed to tell when it ended.
 		json!([8000, "omp.thinking", true, null, "Anything else?", null]),
 	]);
+
+	// Running again, it thinks anew: the old thought stays as it ended.
+	apply(&mut t, subagent_update("A", json!({"state":{"state":"running"}})), 20_000);
+	thread(&mut t, "A", thought("One more look."), 21_000);
+	let all = parts(&t);
+	assert_eq!(all[3], json!([8000, "omp.thinking", true, null, "Anything else?", null]));
+	assert_eq!(all[4], json!([21_000, "omp.thinking.live", false, null, "One more look.", null]));
 }
 
 #[test]

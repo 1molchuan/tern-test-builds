@@ -77,7 +77,8 @@ impl Stream {
 
 	pub(super) fn chunk(&mut self, range: Range<usize>, thought: bool, now: u64) {
 		match (self.parts.last_mut(), thought) {
-			(Some(Part::Thought { text: last, .. }), true) | (Some(Part::Said(last)), false)
+			(Some(Part::Thought { text: last, took: None, .. }), true)
+			| (Some(Part::Said(last)), false)
 				if last.end == range.start =>
 			{
 				last.end = range.end;
@@ -97,7 +98,7 @@ impl Stream {
 	/// Ends the thought the child was at, if any, at `now`.
 	fn end_thought(&mut self, now: u64) {
 		if let Some(Part::Thought { started, took, .. }) = self.parts.last_mut() {
-			*took = Some(now.saturating_sub(*started));
+			took.get_or_insert_with(|| now.saturating_sub(*started));
 		}
 	}
 
@@ -354,6 +355,13 @@ impl Transcript {
 	/// The adapter may omit a command's last patch when its session stops.
 	/// Nested agents have lifetimes of their own, independent of this turn.
 	pub(super) fn end_child_calls(&mut self, call: &str, status: ToolStatus, now: u64) {
+		// The child can run again: what it thinks then is another thought. No
+		// part followed to tell how long this one lasted.
+		if let Some(stream) = self.stream_mut(call)
+			&& let Some(Part::Thought { took, .. }) = stream.parts.last_mut()
+		{
+			took.get_or_insert(0);
+		}
 		let Some(loc) = self.tools.get(call) else {
 			return;
 		};
@@ -498,7 +506,13 @@ impl Transcript {
 
 	/// The tray's name for the subagent running session `id`.
 	pub(crate) fn agent_label(&self, id: &str) -> Option<&str> {
-		self.agents.iter().find(|a| a.id == id).map(Agent::label)
+		// A session spawned again has a card for each spawn: the last is it.
+		self
+			.agents
+			.iter()
+			.rev()
+			.find(|a| a.id == id)
+			.map(Agent::label)
 	}
 
 	/// Rebuilds the entries of Antigravity's messages to and stops of
