@@ -26730,6 +26730,12 @@ vi = "Khi Tern chạy nền, tác nhân kết thúc hoặc thất bại lượt 
 zh-Hans = "Tern 在后台运行时，智能体完成当前轮次或该轮次失败时会发送系统通知。"
 zh-Hant = "Tern 在背景執行時，智慧代理完成目前這一輪或該輪次失敗時會傳送系統通知。"
 
+[prefs.agents.dock_badge]
+en = "Dock badge"
+
+[prefs.agents.dock_badge_detail]
+en = "Count panes with unread requests for input, finished turns or failed turns on the Dock icon, even when system notifications are off."
+
 [prefs.agents.live_activity]
 en = "Live Activity"
 ar = "النشاط المباشر"

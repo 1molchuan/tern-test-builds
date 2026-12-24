@@ -71,6 +71,9 @@ pub struct AgentSettings {
 	/// While Tern is not the active app, a program in a pane saying its
 	/// turn ended (OSC 7501 `done` or `error`) posts a system notification.
 	pub notify_turn_finished:   bool,
+	/// On macOS, badge the Dock icon with the number of panes with unread
+	/// agent activity, whether or not system notifications are enabled.
+	pub dock_badge:             bool,
 	/// A phone: while agents on a connected computer are under way and
 	/// Tern is not in front, the Lock Screen shows what they do (an iOS
 	/// Live Activity, an Android ongoing notification), one per computer,
