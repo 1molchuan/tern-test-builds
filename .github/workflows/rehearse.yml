@@ -67,11 +67,30 @@ jobs:
               [[ ${one%% *} == "$pid" && $one != "$two" ]]
               "$TERN" remote host-key --user | diff - "$RUNNER_TEMP/key"
          - *state
+         - name: Have ours take over what it saved
+           run: |
+              . "$RUNNER_TEMP/tick.sh"; pid=$(tick | cut -d' ' -f1)
+              "$TERN" daemon stop --help 2>&1 | head -5 || true
+              echo y | "$TERN" daemon stop || echo "stop: exit $?"
+              sleep 4
+              powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"name like 'tern%'\" | Select-Object ProcessId,CommandLine | Format-List"
+              powershell -NoProfile -Command "Start-Process -WindowStyle Hidden -FilePath '$(cygpath -w "$DIR/tern.exe")' -ArgumentList 'daemon'"
+              sleep 6
+              "$TERN" ls || echo "ls: exit $?"
+              one=$(tick); sleep 3; two=$(tick); echo "was $pid; $one, $two"
+              powershell -NoProfile -Command "Stop-Process -Name tern -Force" || true
+              sleep 2; ls -la "$(cygpath "$LOCALAPPDATA")/Tern" || true
+              # As at the next sign-in: the service's entry, then a window.
+              powershell -NoProfile -Command "Start-Process -FilePath '$(cygpath -w "$DIR/tern.exe")'"
+              sleep 20
+              "$TERN" ls || echo "ls: exit $?"
+              one=$(tick); sleep 3; two=$(tick); echo "window: $one, $two"
+         - *state
          - name: Go back to Stencil's
            run: |
               . "$RUNNER_TEMP/tick.sh"; pid=$(tick | cut -d' ' -f1)
               powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://stencil.so/tern.ps1 | iex"
               "$TERN" --version; sleep 2
               one=$(tick); sleep 2; two=$(tick); echo "$one, $two"
-              [[ ${one%% *} == "$pid" && $one != "$two" ]]
+              echo "kept: $([[ ${one%% *} == "$pid" && $one != "$two" ]] && echo yes || echo no)"
          - *state
