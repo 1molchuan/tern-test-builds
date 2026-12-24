@@ -127,6 +127,8 @@ impl Store {
 /// host ending in a single hex group) are valid remote store names.
 const fn is_windows_drive_path(path: &str) -> bool {
 	match path.as_bytes() {
+		// `folder:b:\\server\share`: host `b`, and a UNC root there.
+		[_, b':', b'\\', b'\\', ..] => false,
 		[drive, b':', b'\\', ..] => drive.is_ascii_alphabetic(),
 		_ => false,
 	}
@@ -361,6 +363,10 @@ mod tests {
 			Store::Repository { host: Some(String::from("fe80::a")), root: PathBuf::from(r"C:\repo") },
 			Store::Repository {
 				host: Some(String::from("winbox")),
+				root: PathBuf::from(r"\\server\share\tern"),
+			},
+			Store::Repository {
+				host: Some(String::from("b")),
 				root: PathBuf::from(r"\\server\share\tern"),
 			},
 			Store::Repository { host: Some(String::from("b")), root: PathBuf::from("/srv/app") },
