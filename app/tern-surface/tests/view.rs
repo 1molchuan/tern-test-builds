@@ -5220,6 +5220,44 @@ fn a_command_prop_feeds_copy_command() {
 	assert_eq!(pane.view.take(), [Output::Copy { text: "ls -la".into(), node: Some("t".into()) }]);
 }
 
+/// omp's read takes a question after the path (`?q=`), and names the file
+/// itself (`href`) only once it has read it.
+#[test]
+fn a_running_reads_path_opens_the_file_without_its_question() {
+	let opens = |props: Value| {
+		let mut pane = Pane::new();
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "t", "k": "tool", "p": props},
+		]}]]));
+		pane.sync();
+		let head = pane.child(pane.el("t").expect("tool drawn"), "sf-tool-head");
+		let target = pane.child(pane.child(head, "sf-tool-line"), "sf-tool-target");
+		let shown = pane.app.ui.text_content(target);
+		pane.view.take();
+		pane.click(target);
+		let opened = pane.view.take().into_iter().find_map(|out| match out {
+			Output::Open { target, .. } => Some(target),
+			_ => None,
+		});
+		(shown, opened.expect("the path opens"))
+	};
+	let running = |name: &str, target: &str| {
+		opens(json!({"name": name, "target": target, "targetKind": "path", "status": "running"}))
+	};
+	for (target, file) in [
+		("work/shot.png", "work/shot.png"),
+		("work/shot.png?q=Describe a/b, at 10:30", "work/shot.png"),
+		("data.json?q=.a[0]#L3", "data.json"),
+		("src/a.rs:3-9?q=why", "src/a.rs#L3-L9"),
+	] {
+		assert_eq!(running("read", target), (target.to_owned(), file.to_owned()));
+	}
+	assert_eq!(running("write", "a?q=b.txt").1, "a?q=b.txt");
+	let read = json!({"name": "read", "target": "shot.png?q=at 10:30", "targetKind": "path",
+		"status": "done", "href": "file:///w/shot.png"});
+	assert_eq!(opens(read).1, "file:///w/shot.png");
+}
+
 #[test]
 fn selecting_an_open_tools_command_keeps_it_open_and_a_click_still_folds() {
 	// An agent's heredoc command: open, the head shows it whole to read and
