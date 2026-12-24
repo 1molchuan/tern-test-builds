@@ -270,6 +270,7 @@ versions (`src/changelog.rs`).
 - Files deleted from a Btrfs subvolume inside your home folder go to the home Trash, or to the subvolume's own when they can't be copied exactly
 - With `zenity`, a question naming a file with `&` or `<` in its name showed generic text instead of the question
 - On NixOS, a tab with a CPU or memory limit could fail to open, saying `systemctl` isn't installed
+- On Wayland, a file opened with `tern open` from a file manager or another program left the Tern window behind it
 
 #### iOS & Android
 
