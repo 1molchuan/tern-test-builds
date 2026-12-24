@@ -1,6 +1,9 @@
 //! The visible part of an Antigravity child's compact transcript. Project
 //! text and tools directly: these are observations, not live ACP requests,
-//! resource links, terminal handles or instructions to load local files.
+//! resource links, terminal handles or instructions to load local files. The
+//! observer only takes a picture from the child's own folder.
+
+use std::path::PathBuf;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, de::Error};
@@ -29,6 +32,10 @@ pub enum Step {
 	Generic {
 		step_index: u64,
 		status:     String,
+		/// The pictures it showed the model: where the log says agy copied them,
+		/// until the observer leaves only those it found in the child's folder.
+		#[serde(default, rename = "media", deserialize_with = "pictures")]
+		pictures:   Vec<PathBuf>,
 		content:    Option<String>,
 		error:      Option<Value>,
 	},
@@ -93,6 +100,23 @@ pub struct Call {
 	name: String,
 	#[serde(default, deserialize_with = "arguments")]
 	args: Map<String, Value>,
+}
+
+/// The pictures among a result's `media`. Videos and anything unknown are
+/// skipped, as an error would end the whole log.
+fn pictures<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PathBuf>, D::Error> {
+	let media = Value::deserialize(d)?;
+	let picture = |item: &Value| {
+		let text = |key: &str| item.get(key).and_then(Value::as_str);
+		let uri = text("uri")?;
+		text("mime_type")?.starts_with("image/").then(|| uri.into())
+	};
+	Ok(media
+		.as_array()
+		.into_iter()
+		.flatten()
+		.filter_map(picture)
+		.collect())
 }
 
 fn timestamp<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
@@ -208,8 +232,9 @@ impl Transcript {
 					}
 				}
 			},
-			Step::Generic { step_index, status, content, error } => {
-				self.with_tool(&format!("agy:{step_index}"), |tool| {
+			Step::Generic { step_index, status, pictures, content, error } => {
+				let id = format!("agy:{step_index}");
+				self.with_tool(&id, |tool| {
 					tool.status = match status.as_str() {
 						"DONE" => ToolStatus::Done,
 						"RUNNING" => ToolStatus::Running,
@@ -226,6 +251,9 @@ impl Transcript {
 						}
 					}
 				});
+				self
+					.pictures
+					.extend(pictures.into_iter().map(|path| (id.clone(), path)));
 			},
 			Step::ErrorMessage { content, error } => {
 				if let Some(text) = content

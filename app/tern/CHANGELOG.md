@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Idle omp and agent chats could end at a bare shell prompt instead of going to sleep (Settings › Agents › Hibernate idle panes)
 
+#### omp & agent chats
+
+- Pictures that Antigravity or its subagents looked at didn't show in the chat
+
 ## 1.0.3
 
 ### Added

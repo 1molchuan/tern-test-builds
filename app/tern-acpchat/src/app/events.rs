@@ -101,13 +101,7 @@ impl App {
 		match event {
 			Event::Update(note) => {
 				let now = now_ms();
-				let tern = &mut ui.tern;
-				let mut blob = |bytes: Vec<u8>, mime: &str| {
-					tern
-						.blob(bytes, Some(mime))
-						.map_err(|err| tracing::warn!(%err, "an image didn't upload"))
-						.ok()
-				};
+				let mut blob = |bytes: Vec<u8>, mime: &str| ui.blob(bytes, mime);
 				match self.route(&note.session_id) {
 					Route::Open => {},
 					Route::Thread => {
@@ -390,14 +384,9 @@ impl App {
 					tracing::debug!(method, "an agent notification didn't parse");
 					return;
 				};
-				let tern = &mut ui.tern;
-				let mut blob = |bytes: Vec<u8>, mime: &str| {
-					tern
-						.blob(bytes, Some(mime))
-						.map_err(|err| tracing::warn!(%err, "an image didn't upload"))
-						.ok()
-				};
-				self.transcript.generated_image(image, now, &mut blob);
+				self
+					.transcript
+					.generated_image(image, now, &mut |bytes, mime| ui.blob(bytes, mime));
 			},
 			_ => {
 				if let Some(turn) = ext::AgentTurn::parse(method, params) {

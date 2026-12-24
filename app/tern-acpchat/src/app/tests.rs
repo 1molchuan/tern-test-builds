@@ -564,6 +564,87 @@ fn a_refused_steer_keeps_its_own_images() {
 	assert!(queue[1].attachments.is_empty());
 }
 
+#[test]
+fn a_subagents_pictures_upload_once_it_opens_the_latest_first() {
+	use crate::{
+		agy,
+		model::ToolStatus,
+		transcript::{Log, now_ms},
+	};
+
+	let dir = tempfile::tempdir().expect("dir");
+	// The result of `step`, its picture padded to 1.5 MB: not all go at once.
+	let result = |step: u64| {
+		let path = dir.path().join(format!("media_{step}.png"));
+		let mut png = stencil_encoding::base64::decode_forgiving(
+			b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+		)
+		.expect("base64");
+		png.resize(3 << 19, step as u8);
+		std::fs::write(&path, png).expect("write the picture");
+		json!({"type": "GENERIC", "status": "DONE", "step_index": step,
+			"content": "Showing binary file of type image/png (MediaResolution=high)",
+			"media": [{"mime_type": "image/png", "uri": path}]})
+	};
+	// A reply looking at a picture in each of `steps`, and their results.
+	let look = |steps: std::ops::Range<u64>| {
+		let call = json!({"name": "read_file", "args": {"Path": "\"shot.png\""}});
+		let reply = json!({"type": "PLANNER_RESPONSE", "status": "DONE",
+			"step_index": steps.start - 1, "created_at": "2026-12-23T17:10:15-07:00",
+			"tool_calls": steps.clone().map(|_| &call).collect::<Vec<_>>()});
+		std::iter::once(reply)
+			.chain(steps.map(result))
+			.map(|record| serde_json::from_value(record).expect("a record"))
+			.collect()
+	};
+	let mut chat = Chat::agy();
+	chat.app.transcript.submit("look", 0, now_ms());
+	for status in ["in_progress", "completed"] {
+		let launch = json!({"sessionUpdate": "tool_call", "toolCallId": "call", "status": status,
+			"title": "Run invoke_subagent", "name": "invoke_subagent",
+			"rawInput": {"Role": "Reader", "TypeName": "self", "Prompt": "look"}});
+		let launch = serde_json::from_value(launch).expect("a launch");
+		chat
+			.app
+			.transcript
+			.apply(launch, now_ms(), &mut |_, _| None);
+	}
+	assert_eq!(chat.app.transcript.agy_launch("call").as_deref(), Some("call"));
+	let observe = |chat: &mut Chat, steps: Vec<agy::Step>| {
+		let update = agy::Update {
+			call: "call".to_owned(),
+			session: "child".to_owned(),
+			status: ToolStatus::Running,
+			steps,
+		};
+		chat.app.transcript.observe("s1", update, now_ms());
+		chat.app.render(&mut chat.ui);
+	};
+	let shown = |chat: &Chat| -> Vec<u64> {
+		let child = chat.app.transcript.observed().next().expect("the child");
+		let Log::Local(log) = child.log else {
+			panic!("a log of its own")
+		};
+		let drawn = |step: &u64| {
+			log.tool(&format!("agy:{step}"))
+				.is_some_and(|tool| tool.image(0).is_some())
+		};
+		(0..9).filter(drawn).collect()
+	};
+
+	observe(&mut chat, look(2..5));
+	assert!(shown(&chat).is_empty(), "nobody looks at them yet");
+	chat.app.view_child("call");
+	chat.app.render(&mut chat.ui);
+	assert_eq!(shown(&chat), [3, 4]);
+	assert!(chat.app.screen.dirty, "the rest is still to come");
+	chat.app.render(&mut chat.ui);
+	assert_eq!(shown(&chat), [2, 3, 4]);
+	assert!(!chat.app.screen.dirty);
+	observe(&mut chat, look(6..7));
+	assert_eq!(shown(&chat), [2, 3, 4, 6], "one it looks at while open");
+}
+
 /// The reply that opens a TSP session.
 const HELLO: &[u8] = b"\x1b_tsp;r;{\"r\":\"hello\",\"v\":1,\"credits\":2}\x1b\\";
 

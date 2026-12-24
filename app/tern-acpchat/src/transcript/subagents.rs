@@ -6,6 +6,10 @@ use std::ops::Range;
 use super::*;
 use crate::agy;
 
+/// About how many bytes of pictures [`Transcript::show_pictures`] uploads at a
+/// time. Most subagents looked at less in all, some at over 30 MB.
+const PICTURES_AT_ONCE: usize = 2 << 20;
+
 /// Local logs have their own tools. Native sessions share their tools and
 /// message payloads with the parent card and only index the event order.
 #[derive(Debug)]
@@ -510,6 +514,32 @@ impl Transcript {
 	/// Fold state belongs to the displayed conversation, not its parent.
 	pub(crate) fn observed_mut(&mut self, call: &str) -> Option<&mut Log> {
 		Some(&mut self.agents.iter_mut().find(|a| a.call == call)?.log)
+	}
+
+	/// Uploads some of the pictures the subagent launched by `call` looked at,
+	/// the latest first, for its transcript on screen; whether more are left.
+	pub(crate) fn show_pictures(
+		&mut self,
+		call: &str,
+		blob: &mut dyn FnMut(Vec<u8>, &str) -> Option<String>,
+	) -> bool {
+		let Some(Log::Local(log)) = self.observed_mut(call) else {
+			return false;
+		};
+		let mut sent = 0;
+		while sent < PICTURES_AT_ONCE
+			&& let Some((tool, path)) = log.pictures.pop()
+		{
+			let Some((bytes, mime)) = drawn_image(&path) else {
+				continue;
+			};
+			sent += bytes.len();
+			if let Some(id) = blob(bytes, mime) {
+				// In place of the text saying that agy looked at it.
+				log.with_tool(&tool, |tool| tool.images.insert(0, (0, id)));
+			}
+		}
+		!log.pictures.is_empty()
 	}
 
 	/// Stop observing when switching to a different session without a replay.
