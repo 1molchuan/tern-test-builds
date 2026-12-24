@@ -139,7 +139,10 @@ fn a_short_first_page_grows_in_place() {
 	};
 	let whole = 512 * 512;
 	let (before, bytes) = draw(&shown);
-	assert_eq!(bytes, whole / 2 + whole / 2 * 4, "half a page of each format");
+	// Direct3D 11 starts with whole pages.
+	let short = gpu.api() != stencil_gfx::gpu::Api::Direct3D11;
+	let initial = if short { whole / 2 } else { whole };
+	assert_eq!(bytes, initial + initial * 4, "half a page of each format");
 	// A8 glyphs of new fonts until the page, then a second one, is needed.
 	let mut sizes = vec![bytes];
 	for batch in 0..16 {
@@ -153,8 +156,9 @@ fn a_short_first_page_grows_in_place() {
 			assert_eq!(draw(&run(&first)).0, before, "drawn again");
 		}
 	}
-	let color = whole / 2 * 4;
-	assert_eq!(sizes, [whole / 2 + color, whole + color, 2 * whole + color]);
+	let color = initial * 4;
+	let grown = [initial + color, whole + color, 2 * whole + color];
+	assert_eq!(sizes, grown[usize::from(!short)..]);
 }
 
 #[cfg_attr(not(target_os = "macos"), test)]
