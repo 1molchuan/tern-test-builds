@@ -2478,7 +2478,7 @@ struct Filling {
 	hidden:    bool,
 	/// A reveal of the previous window must not fade a replacement.
 	fade:      Option<AnimId>,
-	/// The last frame that began a mount with blocks in the region.
+	/// The last frame that began a mount with blocks showing in the region.
 	held:      Option<u64>,
 	/// The frame ([`stencil_ui::Document::frame_count`]) [`Self::left`]
 	/// counts for: by the clock, a stopped timeline would never start

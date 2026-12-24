@@ -1362,7 +1362,7 @@ fn paced(
 	let main = cx.st.regions[0];
 	let mounted = cx.ui.mounted_items(main);
 	let now = cx.ui.frame_count();
-	if !mounted.is_empty() {
+	if !mounted.is_empty() && !cx.st.transcript.fill.hidden {
 		cx.st.transcript.fill.held = Some(now);
 	}
 	let held = mounted.start.max(wanted.start)..mounted.end.min(wanted.end);
