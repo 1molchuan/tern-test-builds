@@ -6520,8 +6520,23 @@ fn chat_program() {
 	output
 		.write_all(&std::fs::read("chat.tsp").unwrap())
 		.unwrap();
+	// Asked to stop, an omp gives its surface back at once, then saves.
+	let lingers = Path::new("linger").exists();
+	if lingers {
+		stencil_os::signal::catch(&[libc::SIGTERM]).unwrap();
+	}
 	write!(output, "\x1b]1337;SetUserVar=omp_session_file={encoded}\x07").unwrap();
 	output.flush().unwrap();
+	if lingers {
+		stencil_os::signal::wait(None);
+		write!(output, "\x1b_tsp;x;{{\"id\":\"s1\",\"keep\":true}}\x1b\\").unwrap();
+		output.flush().unwrap();
+		while !Path::new("save").exists() {
+			stencil_os::signal::wait(Some(Duration::from_millis(10)));
+		}
+		std::fs::write("saved", "").unwrap();
+		return;
+	}
 	let mut line = String::new();
 	while std::io::stdin().read_line(&mut line).unwrap() > 0 {
 		std::fs::write("received", &line).unwrap();
@@ -6990,6 +7005,32 @@ mod hibernation {
 		run_until(&mut daemon, &wakeup, &[], |_, _| {
 			std::fs::read(dir.path().join("received")).is_ok_and(|text| text == b"first second\n")
 		});
+	}
+
+	/// A chat that closed its surface but still saves is neither given back
+	/// nor killed when its time runs out: its pane sleeps once it left.
+	#[test]
+	fn a_chat_still_saving_after_it_closed_its_surface_is_waited_for() {
+		for manual in [false, true] {
+			let dir = tempfile::tempdir().unwrap();
+			std::fs::write(dir.path().join("linger"), "").unwrap();
+			let (wakeup, mut daemon, _window, _) = sleepy_daemon(dir.path(), "exit 0");
+			let (recipe, job) = daemon.sleep_candidate(7, manual).unwrap();
+			daemon.put_to_sleep(7, manual, recipe, job).unwrap();
+			run_until(&mut daemon, &wakeup, &[], |daemon, _| {
+				daemon.panes[&7].term.screen().surfaces().live().is_none()
+			});
+			let Sleep::Hibernating(h) = &mut daemon.panes.get_mut(&7).unwrap().sleep else {
+				unreachable!()
+			};
+			h.deadline = Instant::now();
+			daemon.poll_sleepers();
+			assert!(daemon.sleep_changing(), "still going to sleep (manual: {manual})");
+			std::fs::write(dir.path().join("save"), "").unwrap();
+			settle_sleep(&mut daemon, &wakeup);
+			assert!(daemon.panes[&7].frozen().is_some(), "asleep (manual: {manual})");
+			assert!(dir.path().join("saved").exists(), "it finished (manual: {manual})");
+		}
 	}
 
 	/// Off, its default, hibernation leaves every pane awake: windows hear

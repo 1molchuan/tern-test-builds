@@ -21,7 +21,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use stencil_term::{
 	Config, DEFAULT_BLOCKS_PER_CHUNK, DecodedChunk, FrozenSurfaceArchive, FrozenSurfaceHeader,
-	Screen, SurfaceState,
+	Screen, Surface, SurfaceId, SurfaceState,
 };
 
 use super::{persist::Launch, *};
@@ -38,8 +38,15 @@ use crate::{
 const MAGIC: &[u8; 8] = b"THIB0001";
 /// How often idle panes are looked over ([`Daemon::scan_idle`]).
 pub(super) const SCAN_EVERY: Duration = Duration::from_secs(30);
-/// How long a program gets for each graceful shutdown step.
+/// How long a program gets to leave when asked over TSP, and a kept shell to
+/// prompt again once it left.
 const GRACE: Duration = Duration::from_secs(4);
+/// How long a program gets to leave on SIGTERM: an omp cleans up for ten
+/// seconds at most, unless it says otherwise ([`LEAVE_GRACE`]).
+const STOP_GRACE: Duration = Duration::from_secs(15);
+/// How much longer a program gets that closed its surface, so is leaving: an
+/// omp may take two minutes to save a renewed login, lost if it is killed.
+const LEAVE_GRACE: Duration = Duration::from_mins(2);
 /// How long another job may hold the terminal once the program left a shell
 /// that proves no prompt: a prompt hook is done by then, a job that follows
 /// on the same line (`chat; editor`) is not.
@@ -428,6 +435,11 @@ pub(super) struct HibernatingPane {
 	pub(super) deadline: Instant,
 	/// The program was seen gone.
 	left:                bool,
+	/// The surface the program showed when it was asked to stop.
+	surface:             Option<SurfaceId>,
+	/// The program outlasted its time with that surface closed, and got
+	/// [`LEAVE_GRACE`].
+	leaving:             bool,
 	/// We asked over TSP and have not yet sent SIGTERM.
 	cooperative:         bool,
 	/// Only explicit hibernation permits forcible termination.
@@ -1509,6 +1521,7 @@ impl Daemon {
 			.then(|| p.term.child_pid().and_then(process::started))
 			.flatten();
 		let surfaces = screen.surfaces();
+		let surface = surfaces.live_id();
 		let told = surfaces
 			.live()
 			.filter(|_| surfaces.features().hibernate)
@@ -1561,8 +1574,10 @@ impl Daemon {
 			prompts_before,
 			pushed_before,
 			was_at_prompt,
-			deadline: Instant::now() + GRACE,
+			deadline: Instant::now() + if cooperative { GRACE } else { STOP_GRACE },
 			left: false,
+			surface,
+			leaving: false,
 			cooperative,
 			manual,
 			wake: false,
@@ -1661,6 +1676,16 @@ impl Daemon {
 		if Instant::now() < h.deadline {
 			return;
 		}
+		let surfaces = p.term.screen().surfaces();
+		if !h.leaving
+			&& h
+				.surface
+				.is_some_and(|key| !surfaces.get(key).is_some_and(Surface::is_open))
+		{
+			h.leaving = true;
+			h.deadline = Instant::now() + LEAVE_GRACE;
+			return;
+		}
 		if !h.cooperative && !h.manual {
 			self.cancel_sleep(pane, "its program did not stop");
 			return;
@@ -1670,7 +1695,7 @@ impl Daemon {
 		if force {
 			h.manual = false;
 		}
-		h.deadline = Instant::now() + GRACE;
+		h.deadline = Instant::now() + if force { GRACE } else { STOP_GRACE };
 		if foreground_group(&p.term) != Some(h.job.group) || !h.job.signal(force) {
 			tracing::warn!(pane, force, "cannot signal the stopping job");
 		}

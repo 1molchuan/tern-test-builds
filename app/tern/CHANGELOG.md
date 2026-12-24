@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Idle omp and agent chats could end at a bare shell prompt instead of going to sleep (Settings › Agents › Hibernate idle panes)
+- `tern hibernate` could kill an omp chat that was still saving, such as a renewed login
 
 ## 1.0.3
 
