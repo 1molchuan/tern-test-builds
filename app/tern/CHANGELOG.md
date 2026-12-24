@@ -26,6 +26,10 @@ versions (`src/changelog.rs`).
 - Going back to a sleeping omp chat you had only typed in failed with "Session file was moved or deleted"
 - Files or text dropped just as the view under the pointer redrew were ignored
 
+#### macOS
+
+- Tern could use gigabytes of memory and slow down after a browser block kept playing in a window you could not see
+
 ## 1.0.3
 
 ### Added
