@@ -47,6 +47,20 @@ jobs:
               path: dist
               run-id: ${{ inputs.run }}
               github-token: ${{ github.token }}
+         - name: Write what runs inside a container
+           if: runner.os == 'Linux'
+           run: |
+              cat >inside.sh <<'S'
+              set -eu
+              [ ! -e /etc/alpine-release ] || apk add -q libstdc++
+              export XDG_RUNTIME_DIR=/tmp HOME=/tmp
+              /app/tern/tern --version
+              /app/tern/tern daemon >/dev/null 2>&1 &
+              sleep 4
+              /app/tern/tern new session work -- sh -c 'echo it runs >/tmp/ran; sleep 20'
+              n=0; while [ ! -s /tmp/ran ] && [ $n -lt 20 ]; do sleep 1; n=$((n + 1)); done
+              /app/tern/tern ls; cat /tmp/ran; /app/tern/tern docs guide/remote | head -1; /app/tern/tern agents guide | head -1
+              S
          - name: Start it
            run: |
               ls -la dist
@@ -65,17 +79,6 @@ jobs:
               Linux)
                  mkdir app && tar -xzf "dist/Tern-$VERSION-$TARGET.tar.gz" -C app; tern=$PWD/app/tern/tern
                  # On the oldest system it is for; musl's runs on no other.
-                 cat >inside.sh <<'S'
-                 set -eu
-                 [ ! -e /etc/alpine-release ] || apk add -q libstdc++
-                 export XDG_RUNTIME_DIR=/tmp HOME=/tmp
-                 /app/tern/tern --version
-                 /app/tern/tern daemon >/dev/null 2>&1 &
-                 sleep 4
-                 /app/tern/tern new session work -- sh -c 'echo it runs >/tmp/ran; sleep 20'
-                 n=0; while [ ! -s /tmp/ran ] && [ $n -lt 20 ]; do sleep 1; n=$((n + 1)); done
-                 /app/tern/tern ls; cat /tmp/ran; /app/tern/tern docs guide/remote | head -1; /app/tern/tern agents guide | head -1
-                 S
                  image=almalinux:8; [[ $TARGET == linux-musl-* ]] && image=alpine:3.22
                  docker run --rm -v "$PWD/app:/app:ro" -v "$PWD/inside.sh:/inside.sh:ro" $image sh /inside.sh | tee inside; grep -qx "it runs" inside && grep -qF "$VERSION" inside; echo "== ran in $image"
                  [[ $TARGET == linux-musl-* ]] && exit
