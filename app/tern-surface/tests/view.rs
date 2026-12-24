@@ -2251,6 +2251,41 @@ fn shell_streaming_row_splices_preserve_source_spans_and_selection() {
 }
 
 #[test]
+fn shell_running_loop_holds_the_preview_until_the_playhead_leaves_it() {
+	let mut presentation = json!({"running": true, "rows": shell_rows(&[
+		(0, "echo start"),
+		(0, "echo ready"),
+		(0, "for i in 1 2 3:"),
+		(1, "echo a"),
+		(1, "echo b"),
+		(1, "echo c"),
+		(0, "echo finished"),
+		(0, "echo done"),
+	])});
+	presentation["rows"][3]["active"] = json!(true);
+	let mut pane = Pane::new();
+	pane.main(&[
+		json!({"id":"cmd","k":"shell","p":{"presentation": presentation, "preview": {"lines": 6}}}),
+	]);
+	pane.sync();
+	let initial = shell_visible(&mut pane);
+	assert_eq!(initial.last().map(String::as_str), Some("echo c"));
+	let mut step = |from: usize, to: usize| {
+		presentation["rows"][from]["active"] = json!(false);
+		presentation["rows"][to]["active"] = json!(true);
+		pane.frame(json!([["set", "cmd", {"presentation": presentation}]]));
+		pane.sync();
+		elapse(&mut pane, 250.0);
+		shell_visible(&mut pane)
+	};
+	for (from, to) in [(3, 4), (4, 5), (5, 3)] {
+		assert_eq!(step(from, to), initial, "loop step {from} → {to} moved the preview");
+	}
+	assert_eq!(step(3, 7).last().map(String::as_str), Some("echo done"));
+	assert_eq!(step(7, 0), initial, "follow the playhead back above the window");
+}
+
+#[test]
 fn shell_running_command_follows_its_playhead_under_at_most_two_pinned_heads() {
 	let mut presentation = shell_presentation(1);
 	presentation["preferences"]["split"] = json!(false);

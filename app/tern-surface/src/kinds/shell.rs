@@ -934,15 +934,24 @@ fn window(
 			let pinned = pins as f32 * line;
 			budget - pinned
 		};
+		// Don't chase the playhead's context back and forth through a loop
+		// that fits. Restore context only when the row leaves the visible lines.
+		let track = |height| {
+			let off = prev.off[pane];
+			let target = focus.filter(|&(top, bottom)| {
+				follow != Follow::Playhead || top < off - 0.5 || bottom > off + height + 0.5
+			});
+			scroll(off, target, height, content, line)
+		};
 		let mut pins = Vec::new();
-		let mut off = scroll(prev.off[pane], focus, budget, content, line);
+		let mut off = track(budget);
 		for _ in 0..3 {
 			let again = pinned(rows, off, cap);
 			if again == pins {
 				break;
 			}
 			pins = again;
-			off = scroll(prev.off[pane], focus, view(pins.len()), content, line);
+			off = track(view(pins.len()));
 		}
 		// A scope head on the scrolled window's first line pins too, rather
 		// than fading at the edge: its body scrolls up under it, the window's
