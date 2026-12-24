@@ -334,12 +334,20 @@ fn parse_args(tool: Tool, args: &[String]) -> Args {
 				if inline.is_none() {
 					it.next();
 				}
-			} else if inline.is_none() && LONG_VALUED.contains(&name) {
+			} else if inline.is_none()
+				&& LONG_VALUED.contains(&name)
+				&& (tool == Tool::Rg || name != "--color")
+			{
+				// Only rg's `--color` takes its value from the next argument.
 				it.next();
 			}
 		} else if options && arg.len() > 1 && arg.starts_with('-') {
 			for (i, c) in arg.char_indices().skip(1) {
 				out.flags.push(format!("-{c}"));
+				// ag's are switches: follow links, search all text, debug.
+				if tool == Tool::Ag && matches!(c, 'f' | 't' | 'D') {
+					continue;
+				}
 				if c == 'e' {
 					let rest = &arg[i + 1..];
 					if rest.is_empty() {
@@ -1003,7 +1011,7 @@ mod tests {
 	use serde_json::Value;
 	use stencil_term::{Invocation, Lenses};
 
-	use super::{Search, mode};
+	use super::{Search, Tool, mode, parse_args};
 	use crate::{
 		Command, Registry,
 		build::Node,
@@ -1241,6 +1249,25 @@ mod tests {
 		assert_eq!(recognize("rg --null foo").as_deref(), None);
 		assert_eq!(recognize("grep -q foo x").as_deref(), None);
 	}
+	#[test]
+	fn switches_that_take_values_elsewhere_leave_the_next_option_alone() {
+		let tool = |line: &str| {
+			let args: Vec<String> = line.split(' ').skip(1).map(str::to_owned).collect();
+			let tool = if line.starts_with("ag ") {
+				Tool::Ag
+			} else {
+				Tool::Grep
+			};
+			parse_args(tool, &args)
+		};
+		let counted = tool("grep --color -c foo a.txt");
+		assert!(counted.flag(&["-c"]));
+		assert_eq!(counted.operands, ["foo", "a.txt"]);
+		let listed = tool("ag -fl foo src");
+		assert!(listed.flag(&["-l"]) && !listed.pattern_file);
+		assert_eq!(listed.operands, ["foo", "src"]);
+	}
+
 	#[test]
 	fn attached_short_option_values_are_not_flags_or_files() {
 		assert_eq!(recognize("rg -efoo src").as_deref(), Some("search.grep"));
