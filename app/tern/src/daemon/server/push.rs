@@ -533,15 +533,15 @@ impl Daemon {
 				);
 				// Only this host gives a question the id an answer names.
 				let ask = match p.attention.prompt() {
-					Some(prompt) if prompt.answerable() => {
-						asks.ask(pane, p.attention.question(), prompt, at, push::mint)
+					Some(asked @ (_, glance)) if glance.answerable() => {
+						asks.ask(pane, p.attention.question(), asked, at, push::mint)
 					},
-					Some(prompt) => Some(activity::Ask {
+					Some((prompt, glance)) => Some(activity::Ask {
 						id:      String::new(),
 						kind:    prompt.kind,
-						text:    prompt.text.clone(),
+						text:    glance.text.clone(),
 						short:   prompt.short.clone(),
-						detail:  prompt.detail.clone(),
+						detail:  glance.detail.clone(),
 						scopes:  false,
 						options: Vec::new(),
 						expires: None,
@@ -591,7 +591,7 @@ impl Daemon {
 			asking.get(&pane).is_some_and(|p| {
 				p.attention
 					.prompt()
-					.is_some_and(crate::attention::Prompt::answerable)
+					.is_some_and(|(_, glance)| glance.answerable())
 			})
 		});
 		self.push.ask_due = asks
@@ -850,16 +850,18 @@ impl Daemon {
 				continue;
 			};
 			let asked = self.panes.get_mut(&pane).and_then(|p| {
-				let prompt = p.attention.prompt()?.clone();
-				(p.attention.question() == question).then_some((p, prompt))
+				let asked = p.attention.prompt()?.clone();
+				(p.attention.question() == question).then_some((p, asked))
 			});
-			let Some((p, prompt)) = asked else {
+			let Some((p, (prompt, glance))) = asked else {
 				tracing::debug!(%device, pane, "an answer to a question its pane left; dropped");
 				continue;
 			};
-			let events = prompt.events(answer);
+			// Whatever its phone drew: an Allow it was not offered is none.
+			let given = glance.answer(answer);
+			let events = given.map_or_default(|answer| prompt.events(answer));
 			if events.is_empty() {
-				tracing::debug!(%device, pane, answer = answer.as_str(), "an answer does not apply to this prompt; dropped");
+				tracing::debug!(%device, pane, answer = answer.as_str(), "an answer its phone was not offered; dropped");
 				continue;
 			}
 			// As a window's input does: it answers what the pane waited
@@ -1586,6 +1588,62 @@ mod tests {
 		daemon.note(Note::Answers(reply(&first)));
 		assert_eq!(actions(&typed), Vec::<serde_json::Value>::new());
 		daemon.note(Note::Answers(reply(&second)));
+		assert_eq!(actions(&typed), [
+			serde_json::json!({ "ev": "action", "sf": "s1", "id": "n1", "act": "deny" })
+		]);
+	}
+
+	#[test]
+	fn what_a_lock_screen_cuts_short_is_sent_without_an_allow_and_none_is_taken() {
+		let answers = Arc::<Mutex<Vec<String>>>::default();
+		let (url, posts) = live_gateway(Vec::new(), &answers);
+		let (wakeup, mut daemon, given, _phone) = live(&url);
+		let typed = surfaced(&mut daemon, 7);
+		let now = Instant::now();
+		let reply = |ask: &str, answer: &str| {
+			let reply = activity::Reply {
+				ask:    ask.to_owned(),
+				answer: answer.to_owned(),
+				at:     unix_now(),
+			};
+			activity::seal_reply(&reply, &given.key, &given.grant).expect("sealed")
+		};
+		let long = format!("{}rm -rf *", "echo step; ".repeat(400));
+		written(&mut daemon, 7, ASKS.replace("Allow edit?", &long).as_bytes());
+		written(&mut daemon, 7, BLOCKED);
+		daemon.push_due(now);
+		let (_, body) = next_post(&posts);
+		let ask = said(&given, &body["state"])["ask"].clone();
+		// A phone of any age draws its options in place of Allow and Deny.
+		assert_eq!(ask["options"], serde_json::json!(["Deny"]));
+		assert_eq!(ask["scopes"].as_bool(), Some(false));
+		assert!(ask.to_string().len() < 400, "no longer for being cut: {ask}");
+		let first = ask["id"].as_str().expect("an ask").to_owned();
+		outcome(&mut daemon, &wakeup);
+		// One that drew them all the same is not heard.
+		*answers.lock() =
+			vec![reply(&first, "allow-once"), reply(&first, "allow-session"), reply(&first, "opt:1")];
+		answered(&mut daemon, &wakeup);
+		assert_eq!(actions(&typed), Vec::<serde_json::Value>::new());
+
+		// Another request on the same node, its first words the same: the
+		// answer to the one before is none to it.
+		let other = format!("{long} ./src");
+		let frame = serde_json::json!({
+			"sf": "s1", "s": 2, "ops": [["set", "n1", {"text": other}]]
+		});
+		written(&mut daemon, 7, format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		daemon.push_due(now);
+		let (_, body) = next_post(&posts);
+		let ask = said(&given, &body["state"])["ask"].clone();
+		let second = ask["id"].as_str().expect("an ask").to_owned();
+		assert_ne!(second, first);
+		outcome(&mut daemon, &wakeup);
+		*answers.lock() = vec![reply(&first, "opt:0")];
+		answered(&mut daemon, &wakeup);
+		assert_eq!(actions(&typed), Vec::<serde_json::Value>::new());
+		*answers.lock() = vec![reply(&second, "opt:0")];
+		answered(&mut daemon, &wakeup);
 		assert_eq!(actions(&typed), [
 			serde_json::json!({ "ev": "action", "sf": "s1", "id": "n1", "act": "deny" })
 		]);

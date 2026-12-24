@@ -498,7 +498,7 @@ fn scan(app: &mut Tern) {
 // page
 
 /// Host `snap`'s page.
-fn page(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel, snap: &HostSnapshot) {
+fn page(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, snap: &HostSnapshot) {
 	let id = snap.id;
 	let item = Item::from_snapshot(snap);
 	let card = status(doc, prefs, &item);

@@ -265,8 +265,7 @@ impl TaskRig {
 			.query_all(&sel)
 			.unwrap()
 			.first()
-			.map(|&n| text_of(&self.app, n))
-			.unwrap_or_default()
+			.map_or_default(|&n| text_of(&self.app, n))
 	}
 }
 

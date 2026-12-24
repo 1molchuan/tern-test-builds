@@ -140,7 +140,7 @@ pub(crate) struct Record {
 
 impl Record {
 	/// Why it failed.
-	pub(crate) fn why(&self) -> Option<Reason> {
+	pub(crate) const fn why(&self) -> Option<Reason> {
 		match self.reason {
 			Some(Reason::LaunchTimeout) if self.error.is_some() => Some(Reason::NotStarted),
 			Some(Reason::Interrupted) if self.by_user => Some(Reason::UserStopped),

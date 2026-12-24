@@ -11,7 +11,7 @@ use super::{
 	Action,
 };
 use crate::{
-	attention::{Answer, AskKind, PromptAction},
+	attention::{Answer, AskKind, Effect, PromptAction, fits},
 	needs::{Answered, Group, Item, Key, Outcome},
 	program::Program,
 	session::{Alert, Session},
@@ -19,6 +19,12 @@ use crate::{
 
 /// Most options a card answers by number (1–9): past it, Peek.
 pub const MAX_PICK: usize = 9;
+/// The most columns of a line that wraps on a closed card: two or three rows
+/// of it.
+const WRAPS: usize = 60;
+/// How much of an expanded card's text may be under its edge unseen (px): its
+/// own bottom padding.
+const EDGE: f32 = 9.0;
 /// Lines of a pane's screen a card expanded shows.
 const PREVIEW: usize = 6;
 /// The clock turns warning (ms waited).
@@ -66,7 +72,8 @@ impl Choice {
 		Self { label: label.into(), keys: keys.to_owned(), act }
 	}
 
-	fn numbered(&self) -> bool {
+	/// Whether it is one of the ask's own numbered options.
+	pub(super) fn numbered(&self) -> bool {
 		!self.keys.is_empty() && self.keys.bytes().all(|ch| ch.is_ascii_digit())
 	}
 
@@ -88,8 +95,29 @@ impl Choice {
 /// allow and deny, a question's options (none past [`MAX_PICK`]), a plan's
 /// approve and deny, a sign-in's code and link, Send Return for a
 /// notification. Empty for a failure and what can't be answered in a card.
-pub fn answers(item: &Item) -> Vec<Choice> {
+///
+/// Those that allow what is asked are among them only when the card has all of
+/// it in view (`seen`) and that is known to be all.
+pub fn answers(item: &Item, seen: bool) -> Vec<Choice> {
+	let mut out = all_answers(item);
+	let may = seen && item.request.as_ref().is_some_and(|request| request.known);
+	out.retain(|choice| match choice.act {
+		Act::Answer(answer) => may || !item.allows(answer),
+		_ => true,
+	});
+	if item.prompt.is_some() && out.len() > MAX_PICK {
+		out.clear();
+	}
+	out
+}
+
+/// [`answers`], whatever the card shows.
+pub fn all_answers(item: &Item) -> Vec<Choice> {
 	if let Some(prompt) = item.prompt.as_ref().filter(|p| p.answerable()) {
+		let labels = item
+			.request
+			.as_ref()
+			.map_or(&prompt.options, |request| &request.options);
 		return match (&prompt.action, prompt.kind) {
 			(PromptAction::ToolApproval { scopes, .. }, _) => {
 				let mut out =
@@ -108,9 +136,7 @@ pub fn answers(item: &Item) -> Vec<Choice> {
 				Choice::new(tr!("stage.needs.approve"), "↵", Act::Answer(Answer::Once)),
 				Choice::new(tr!("stage.needs.deny"), "", Act::Answer(Answer::Deny)),
 			],
-			_ if prompt.options.len() > MAX_PICK => Vec::new(),
-			_ => prompt
-				.options
+			_ => labels
 				.iter()
 				.enumerate()
 				.map(|(i, label)| {
@@ -143,7 +169,8 @@ pub fn answers(item: &Item) -> Vec<Choice> {
 }
 
 /// The rows a card expanded shows: its answers ([`answers`]); a failure's
-/// Peek and Go to tab; Peek for what can't be answered here.
+/// Peek and Go to tab; Peek for what can't be answered here, or only be turned
+/// down.
 pub fn rows(item: &Item) -> Vec<Choice> {
 	if item.group == Group::Failed {
 		return vec![
@@ -151,11 +178,56 @@ pub fn rows(item: &Item) -> Vec<Choice> {
 			Choice::new(tr!("stage.needs.go_to_tab"), "", Act::GoTo),
 		];
 	}
-	let mut rows = answers(item);
-	if rows.is_empty() && !item.reply {
+	let mut rows = answers(item, true);
+	let partly = !withheld(item).is_empty();
+	if (rows.is_empty() || partly) && !item.reply {
 		rows.push(Choice::new(tr!("stage.needs.peek"), "P", Act::Peek));
 	}
+	// Enter does not pick these on an open card.
+	if asks_leave(item) {
+		for row in rows.iter_mut().filter(|row| row.keys == "↵") {
+			row.keys.clear();
+		}
+	}
 	rows
+}
+
+/// The answers of `item` no card offers, as not all of what they allow is
+/// known.
+fn withheld(item: &Item) -> Vec<Choice> {
+	let offered = answers(item, true);
+	let mut all = all_answers(item);
+	all.retain(|choice| !offered.contains(choice));
+	all
+}
+
+/// Whether item `item` wants leave for something: what only one who saw all of
+/// it may give.
+pub const fn asks_leave(item: &Item) -> bool {
+	matches!(item.group, Group::Approvals | Group::Plans) && item.request.is_some()
+}
+
+/// Whether any of `item`'s options has more words than a notification or a
+/// closed card takes: they are read whole on its rows.
+fn labels_cut(item: &Item) -> bool {
+	item
+		.prompt
+		.as_ref()
+		.zip(item.request.as_ref())
+		.is_some_and(|(prompt, request)| prompt.options != request.options)
+}
+
+/// Whether a closed card's number may give `choice` of `item`, though it says
+/// no option's words: none of them is cut short in what it tells elsewhere,
+/// and none allows more than this once.
+pub fn reads_closed(item: &Item, choice: &Choice) -> bool {
+	let lasts = match (&choice.act, &item.prompt, &item.request) {
+		(Act::Answer(answer), Some(prompt), Some(request)) => {
+			prompt.effect(request, *answer) == Effect::Lasting && request.complete
+		},
+		_ => false,
+	};
+	!labels_cut(item) && !lasts
 }
 
 /// What Enter does on a collapsed card.
@@ -163,16 +235,21 @@ pub fn rows(item: &Item) -> Vec<Choice> {
 pub enum Primary {
 	/// Runs this.
 	Act(Act),
-	/// Expands it, its first row highlighted.
+	/// Expands it: a question's first row highlighted, and none that allows
+	/// something.
 	Expand,
 }
 
-/// A collapsed card's Enter: a permission's Allow once; a question, plan
-/// or sign-in expands; anything else peeks.
-pub fn primary(item: &Item) -> Primary {
+/// A collapsed card's Enter: a permission's Allow once when all of it is in
+/// view on the card (`seen`), else it expands, as a question, plan or sign-in
+/// does; anything else peeks.
+pub fn primary(item: &Item, seen: bool) -> Primary {
 	let answerable = item.prompt.as_ref().is_some_and(|p| p.answerable());
 	match item.group {
-		Group::Approvals if answerable => Primary::Act(Act::Answer(Answer::Once)),
+		Group::Approvals if answerable && seen && allows_once(item) => {
+			Primary::Act(Act::Answer(Answer::Once))
+		},
+		Group::Approvals if answerable => Primary::Expand,
 		Group::Questions | Group::Plans | Group::SignIns
 			if item.reply || rows(item).iter().any(|r| r.act != Act::Peek) =>
 		{
@@ -180,6 +257,21 @@ pub fn primary(item: &Item) -> Primary {
 		},
 		_ => Primary::Act(Act::Peek),
 	}
+}
+
+/// Whether what [`Answer::Once`] gives `item` lasts no longer: the default of
+/// a sheet may be one that does, which its closed card does not say.
+fn allows_once(item: &Item) -> bool {
+	let asks = item.prompt.as_ref().zip(item.request.as_ref());
+	asks.is_some_and(|(prompt, request)| match &prompt.action {
+		PromptAction::PermissionOverlay { option_ids, allow_btn_id: Some(allow), .. } => {
+			let at = option_ids.iter().position(|id| id == allow);
+			// omp's sheets do not say.
+			at.is_some_and(|at| request.once[at]) || !request.complete && request.known
+		},
+		PromptAction::PermissionOverlay { .. } => false,
+		_ => true,
+	})
 }
 
 /// A device code in `text` (`ABCD-1234`).
@@ -301,12 +393,23 @@ pub struct Face {
 	pub count:    usize,
 	/// What an answer from it did, while it says so.
 	pub answered: Option<Outcome>,
+	/// It asks for leave.
+	pub leave:    bool,
+	/// Its title wraps, and its line that is not `aside`: they are all it asks,
+	/// and short ([`WRAPS`]).
+	pub wraps:    bool,
+	/// Its line is no part of what it asks.
+	pub aside:    bool,
 	/// Expanded: its preview, rows and reply field show.
 	pub expanded: bool,
 	/// Its rows (expanded).
 	pub rows:     Vec<Choice>,
-	/// The pane's last lines, or the prompt's text (expanded).
+	/// The pane's last lines (expanded).
 	pub preview:  Vec<String>,
+	/// All the prompt asks, in place of the lines (expanded).
+	pub body:     Option<String>,
+	/// It is not all there is to it: the chat said so.
+	pub partial:  bool,
 	/// It takes a typed reply (expanded).
 	pub reply:    bool,
 }
@@ -325,10 +428,32 @@ impl Face {
 	) -> Self {
 		let s = &app.session;
 		let pane = s.pane(item.key.pane());
-		let line = item
-			.prompt
+		let leave = asks_leave(item);
+		let brief = item
+			.request
 			.as_ref()
-			.and_then(|p| {
+			.map_or_default(crate::attention::Request::brief);
+		let body = item
+			.request
+			.as_ref()
+			.filter(|_| expanded)
+			.map(crate::attention::Request::body);
+		// Its title says all that an open card would repeat under it.
+		let told = body
+			.as_deref()
+			.is_some_and(|body| body == item.title || item.title.strip_suffix('?') == Some(body))
+			&& fits(&item.title, WRAPS);
+		let wraps = told
+			|| brief.whole
+				&& (leave || expanded && item.title == brief.title)
+				&& [&brief.title, &brief.more]
+					.iter()
+					.all(|text| fits(text, WRAPS));
+		let more = Some(brief.more).filter(|more| leave && !more.trim().is_empty());
+		let aside = more.is_none();
+		let line = more
+			.or_else(|| {
+				let p = item.prompt.as_ref()?;
 				p.detail.clone().or_else(|| {
 					(!p.options.is_empty()).then(|| {
 						tr!("stage.needs.n_choices", count = stencil_i18n::Arg::display(&p.options.len()))
@@ -350,13 +475,18 @@ impl Face {
 			icon: pane.map(|p| deck::Card { mark: None, ..deck::Card::of(s, p) }),
 			count,
 			answered,
+			leave,
+			wraps,
+			aside,
 			expanded,
 			rows: if expanded { rows(item) } else { Vec::new() },
-			preview: if expanded {
+			preview: if expanded && item.request.is_none() {
 				preview(s, item)
 			} else {
 				Vec::new()
 			},
+			body: body.filter(|_| !told),
+			partial: expanded && !withheld(item).is_empty(),
 			reply: expanded && item.reply,
 		}
 	}
@@ -401,9 +531,9 @@ fn tilde(path: &std::path::Path, home: &std::path::Path) -> String {
 	}
 }
 
-/// What a card expanded previews of item `item`'s pane: the prompt's text
-/// and detail for a program drawing a surface, else the last non-empty
-/// lines of its screen.
+/// What a card expanded previews of item `item`'s pane, which waits on no
+/// structured prompt: the last non-empty lines of its screen, unless its
+/// program draws a surface.
 fn preview(s: &Session, item: &Item) -> Vec<String> {
 	let Some(screen) = s
 		.pane(item.key.pane())
@@ -413,11 +543,7 @@ fn preview(s: &Session, item: &Item) -> Vec<String> {
 		return Vec::new();
 	};
 	if screen.surfaces().live().is_some() {
-		return item.prompt.as_ref().map_or_default(|p| {
-			std::iter::once(p.text.clone())
-				.chain(p.detail.clone())
-				.collect()
-		});
+		return Vec::new();
 	}
 	let text = screen.capture(CaptureFormat::Text, Capture::default());
 	let mut lines: Vec<String> = text
@@ -440,12 +566,21 @@ pub struct CardNodes {
 	pub plate:    bool,
 	pub spot:     (usize, usize),
 	pub armed_at: f64,
+	/// The request it shows ([`Item::asked`]).
+	pub asked:    Option<String>,
 }
 
-pub fn mount(ui: &mut Document, parent: NodeId, key: Key, armed_at: f64) -> CardNodes {
+pub fn mount(ui: &mut Document, parent: NodeId, item: &Item, armed_at: f64) -> CardNodes {
 	let root = ui.create(Tag::Div);
 	ui.append(parent, root);
-	CardNodes { key, root, plate: false, spot: (usize::MAX, usize::MAX), armed_at }
+	CardNodes {
+		key: item.key,
+		root,
+		plate: false,
+		spot: (usize::MAX, usize::MAX),
+		armed_at,
+		asked: item.asked().map(str::to_owned),
+	}
 }
 
 /// Patch the card, returning its stack-count anchor for the join motion.
@@ -463,6 +598,7 @@ pub fn patch(ui: &mut Document, c: &mut CardNodes, face: &Face, stage: bool) -> 
 	ui!(patch ui, c.root =>
 		<div class="tn-nd-card" role="listitem" class:done={face.answered.is_some()}
 			class:denied={face.answered == Some(Outcome::Denied)} class:xp={face.expanded}
+			class:leave={face.leave} class:wraps={face.wraps}
 			aria-expanded={if face.expanded { "true" } else { "false" }}
 			aria-label={format!("{} · {}", face.title, face.place)}
 			on:pointerenter={Action::Hover(key, true)} on:pointerleave={Action::Hover(key, false)}
@@ -491,7 +627,7 @@ pub fn patch(ui: &mut Document, c: &mut CardNodes, face: &Face, stage: bool) -> 
 						<span class="tn-nd-fold">{(face.panes > 1).then(|| format!("×{}", face.panes))}</span>
 					</div>
 					<div class="tn-nd-p">{&face.place}</div>
-					<div class="tn-nd-l">{&face.line}</div>
+					<div class="tn-nd-l" class:aside={face.aside}>{&face.line}</div>
 				</div>
 				<span class="tn-nd-time"/>
 			</div>
@@ -512,6 +648,7 @@ pub fn patch(ui: &mut Document, c: &mut CardNodes, face: &Face, stage: bool) -> 
 	// The contents stay mounted under a closing fold. Reopening retains
 	// the input and patches only what changed in the prompt.
 	if face.expanded {
+		let mut body = NodeId::default();
 		ui!(patch ui, xp =>
 			<div>
 				<div class="tn-nd-xpi">
@@ -520,10 +657,13 @@ pub fn patch(ui: &mut Document, c: &mut CardNodes, face: &Face, stage: bool) -> 
 							<div class="tn-nd-pl">{line}</div>
 						}
 					</div>
+					<div ref={&mut body} class="tn-nd-body" hidden={face.body.is_none()}>{face.body.as_deref()}</div>
+					<div class="tn-nd-hint more">{tr!("stage.tasks.approval_scroll")}</div>
+					<div class="tn-nd-hint warn" hidden={!face.partial}>{tr!("stage.tasks.approval_incomplete")}</div>
 					<div class="tn-nd-rows" role="group">
 						for (index, row) in face.rows.iter().enumerate(), key = row.identity() {
 							<button class="tn-nd-row" class:numbered={row.numbered()}
-								tabindex="-1" on:click={Action::Row(key, index)}>
+								tabindex="-1" on:click={Action::Row(key, index, c.asked.clone())}>
 								<span class="tn-nd-rn" aria-hidden="true" hidden={!row.numbered()}>{&row.keys}</span>
 								<span class="tn-nd-rl">{&row.label}</span>
 								<span class="tn-nd-rh" aria-hidden="true" hidden={row.numbered() || row.keys.is_empty()}>{&row.keys}</span>
@@ -535,8 +675,35 @@ pub fn patch(ui: &mut Document, c: &mut CardNodes, face: &Face, stage: bool) -> 
 				</div>
 			</div>
 		);
+		mark_overflow(ui, body);
 	}
 	count
+}
+
+/// Marks an expanded card's `body` while some of it is out of view, which
+/// shows the hint under it that says so.
+fn mark_overflow(ui: &mut Document, body: NodeId) {
+	struct Marked;
+	if ui.state::<Marked>(body).is_none() {
+		ui.set_state(body, Marked);
+		ui.observe_size(body, |doc, body, _| {
+			let more = doc.max_scroll(body).y > EDGE;
+			doc.toggle_class(body, "over", more);
+		});
+	}
+}
+
+/// Whether the closed card `c` of `item` shows all it wants leave for: its
+/// two lines are all of it, and neither is cut short.
+pub fn shows_whole(ui: &Document, c: &CardNodes, item: &Item) -> bool {
+	let Some(brief) = item.request.as_ref().map(crate::attention::Request::brief) else {
+		return false;
+	};
+	let face = child(ui, child(ui, c.root, "tn-nd-face"), "tn-nd-tx");
+	let title = child(ui, child(ui, face, "tn-nd-hd"), "tn-nd-t");
+	let line = child(ui, face, "tn-nd-l");
+	let cut = |line| !ui.has_class(c.root, "wraps") && ui.text_cut(line);
+	brief.whole && !cut(title) && (brief.more.is_empty() || !cut(line))
 }
 
 fn expanded(ui: &Document, c: &CardNodes) -> Option<NodeId> {

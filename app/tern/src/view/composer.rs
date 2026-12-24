@@ -456,10 +456,10 @@ fn sleeping_return(app: &mut Tern, press: &KeyPress) -> Option<bool> {
 pub(super) fn send_asleep(app: &mut Tern, id: u64) -> Option<bool> {
 	let term = app.session.pane_mut(id)?.term.as_mut()?;
 	let mut draft = app.stage.surfaces(id)?.keep_draft(&app.ui, term)?;
-	draft.text = match super::delegate::sending_asleep(app, id, &draft.text) {
-		Some(prompt) => prompt.unwrap_or(draft.text),
-		None => return Some(true),
+	let Some(text) = super::delegate::sending_asleep(app, id, draft.text) else {
+		return Some(true);
 	};
+	draft.text = text;
 	let pane = app.session.pane_mut(id)?;
 	let term = pane.term.as_mut()?;
 	let views = app.stage.surfaces_only_mut(id)?;

@@ -40,7 +40,7 @@ impl Session {
 	/// Tells remote host `host`'s daemon, as the window attaches, that the
 	/// window answers its agents.
 	#[cfg(desktop)]
-	pub(in crate::session) fn offer_delegates(&self, host: HostId, client: &Client) {
+	pub(in crate::session) fn offer_delegates(host: HostId, client: &Client) {
 		if host != LOCAL {
 			client.take_delegates();
 		}

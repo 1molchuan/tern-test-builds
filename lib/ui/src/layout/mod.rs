@@ -654,6 +654,16 @@ impl Document {
 		Size::new((w - padding.horizontal()).max(0.0), (h - padding.vertical()).max(0.0))
 	}
 
+	/// Whether `node`'s own text is wider than the line it has as of the last
+	/// layout, so that `text-overflow` hides some of it: a `nowrap` line keeps
+	/// the width of what it shows, not of what it says, as its scrollable size.
+	pub fn text_cut(&self, node: NodeId) -> bool {
+		let l = &self.nodes[node].layout;
+		l.inline
+			.as_ref()
+			.is_some_and(|ifc| ifc.paragraph.max_content > self.content_size(node).w + 0.5)
+	}
+
 	/// Scrollable size (`scrollWidth`/`scrollHeight`): at least the client
 	/// size.
 	pub fn scroll_size(&self, node: NodeId) -> Size {

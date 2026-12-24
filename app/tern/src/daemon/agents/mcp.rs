@@ -98,10 +98,7 @@ fn answer(
 	let Some(id) = &known else {
 		return invalid("Invalid request: the id is no string or number");
 	};
-	let params = message
-		.get_mut("params")
-		.map(Value::take)
-		.unwrap_or_default();
+	let params = message.get_mut("params").map_or_default(Value::take);
 	let result = match method.as_str() {
 		"initialize" => Ok(hello(&params)),
 		"ping" => Ok(json!({})),

@@ -540,7 +540,8 @@ impl Session {
 		// A chat opened under another's reference would pass for it.
 		let known = self.chat_panes(&task.chat).next().is_some()
 			|| self.task_records().any(|(host, t)| {
-				t.parent == task.chat || (t.chat == task.chat && (host, &t.id) != (home, &task.id))
+				let itself = host == home && t.id == task.id;
+				t.parent == task.chat || (!itself && t.chat == task.chat)
 			});
 		if task.chat.0.is_empty() || known {
 			return Err("its chat's reference is taken");

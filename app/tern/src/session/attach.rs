@@ -1467,7 +1467,7 @@ impl Session {
 		#[cfg(native)]
 		self.offer_controls(host, client);
 		#[cfg(desktop)]
-		self.offer_delegates(host, client);
+		Self::offer_delegates(host, client);
 		#[cfg(native)]
 		self.offer_relaunch(host, client);
 	}

@@ -145,15 +145,10 @@ fn codex_files(cwd: &Path) -> Vec<toml::Table> {
 		.filter(|home| !home.is_empty())
 		.map(PathBuf::from)
 		.or_else(|| Some(std::env::home_dir()?.join(".codex")));
-	let mut files: Vec<PathBuf> = home
+	home
 		.into_iter()
 		.chain(cwd.ancestors().map(|dir| dir.join(".codex")))
-		.collect();
-	if cfg!(unix) {
-		files.push("/etc/codex".into());
-	}
-	files
-		.into_iter()
+		.chain(cfg!(unix).then(|| "/etc/codex".into()))
 		.filter_map(|dir| std::fs::read_to_string(dir.join("config.toml")).ok())
 		.filter_map(|text| toml::from_str(&text).ok())
 		.collect()

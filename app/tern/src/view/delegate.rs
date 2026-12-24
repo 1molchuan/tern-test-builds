@@ -894,20 +894,20 @@ fn told(app: &mut Tern, id: u64, grid: GridHandle, text: &str) -> Told {
 	Told::Prompt(prompt)
 }
 
-/// What sleeping pane `id` is to be sent once it wakes for its draft `text`:
-/// `Some(None)` for just that, and `None` when it stays, the user told why.
-pub(super) fn sending_asleep(app: &mut Tern, id: u64, text: &str) -> Option<Option<String>> {
+/// What sleeping pane `id` is to be sent once it wakes for its draft `text`;
+/// `None` when that stays, the user told why.
+pub(super) fn sending_asleep(app: &mut Tern, id: u64, text: String) -> Option<String> {
 	let Some(grid) = app.stage.grid_handle(id) else {
-		return Some(None);
+		return Some(text);
 	};
-	if hold(app, id, grid, text, Via::Enter) {
+	if hold(app, id, grid, &text, Via::Enter) {
 		return None;
 	}
-	match told(app, id, grid, text) {
-		Told::Plain => Some(None),
+	match told(app, id, grid, &text) {
+		Told::Plain => Some(text),
 		Told::Prompt(prompt) => {
 			app.ui.take_state::<Mentions>(grid.root());
-			Some(Some(prompt))
+			Some(prompt)
 		},
 		Told::Kept(why) => {
 			keep(app, id, why);
@@ -1612,12 +1612,12 @@ mod tests {
 
 		// Asleep, it is told before it is queued for the wake.
 		let (mut app, id, _) = main_chat(&["claude"], false);
-		let asleep = sending_asleep(&mut app, id, text).unwrap().unwrap();
+		let asleep = sending_asleep(&mut app, id, text.into()).unwrap();
 		assert!(asleep.starts_with(text) && asleep.contains("agent=claude"));
-		assert_eq!(sending_asleep(&mut app, id, "#fix"), Some(None));
+		assert_eq!(sending_asleep(&mut app, id, "#fix".into()).as_deref(), Some("#fix"));
 		app.session.agents.look();
 		settle(&mut app);
-		assert_eq!(sending_asleep(&mut app, id, text), None, "it waits for them to be found");
+		assert_eq!(sending_asleep(&mut app, id, text.into()), None, "it waits for them to be found");
 	}
 
 	/// A chat on devbox, whose Tern passes on what its agents ask, beside a

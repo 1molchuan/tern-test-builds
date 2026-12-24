@@ -23,6 +23,12 @@ versions (`src/changelog.rs`).
 - **Delegation defaults**: choose the model, permission mode and reasoning effort each agent starts with when another one calls it (Settings › Hosts).
 - Window plugins can launch an agent on a connected host and link it to a parent task with `cx.agents:start`.
 
+### Changed
+
+#### omp & agent chats
+
+- Needs-you cards, notifications and the Lock Screen offer Allow only when they show the whole request; open a longer one on its card to read it first.
+
 ## 1.0.2
 
 ### Breaking Changes

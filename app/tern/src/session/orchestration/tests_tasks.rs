@@ -652,8 +652,6 @@ fn what_is_not_known_in_full_nobody_can_allow() {
 	let (task, pane, worker) = r.running("tidy up");
 	let huge = "x".repeat(70 << 10);
 	let requests = [
-		// Only a title, as every program before this said.
-		json!(null),
 		json!({"id": "1", "title": "Run it…", "text": "", "complete": false}),
 		json!({"id": "1", "title": "Run it", "text": "make"}),
 		json!({"id": "1", "title": "Run it", "text": huge, "complete": true}),
@@ -691,7 +689,8 @@ fn what_is_not_known_in_full_nobody_can_allow() {
 		frame(&mut r.s, pane, json!([["del", node]]));
 	}
 
-	// omp's own approvals say no more than their title.
+	// omp's own approvals cannot say that they tell all. The user goes by what
+	// they show, as in its chat; an agent does not.
 	frame(
 		&mut r.s,
 		pane,
@@ -702,9 +701,18 @@ fn what_is_not_known_in_full_nobody_can_allow() {
 	let question = api::read(&r.s, &task.id).unwrap().question.unwrap();
 	assert_eq!((question.text.as_str(), question.complete), ("bash make", false));
 	let once = Reply::Option("allow-once".into());
-	let allowed = api::answer(&mut r.s, &Caller::User, &task.id, &question.request, &once);
+	let offered = |options: &serde_json::Value| {
+		let options = options.as_array().unwrap().iter();
+		options.map(|o| o["id"].clone()).collect::<Vec<_>>()
+	};
+	assert_eq!(offered(&json!(question.options)), ["allow-once", "deny"]);
+	let read = operate(&mut r.s, main, Operation::Read(task.id.clone())).unwrap();
+	assert_eq!(offered(&read["question"]["options"]), ["deny"]);
+	let allowed = api::answer(&mut r.s, &me, &task.id, &question.request, &once);
 	assert_eq!(allowed, Err(Error::Incomplete));
 	assert!(heard(&worker, "action").is_empty());
+	api::answer(&mut r.s, &Caller::User, &task.id, &question.request, &once).unwrap();
+	assert_eq!(heard(&worker, "action")[0]["act"], "allow");
 }
 
 #[test]
@@ -1438,7 +1446,7 @@ fn every_mcp_tool_does_what_its_command_does() {
 	assert_eq!(texts(&worker), ["and lint it"]);
 	prompt(&mut r.s, pane, "p2", "and lint it");
 	r.finish(pane, "r2", "no\n\"lints\"");
-	let read = tool(&mut r.s, me, "read", named.clone()).unwrap();
+	let read = tool(&mut r.s, me, "read", named).unwrap();
 	assert_eq!((&read["task"]["state"], &read["reply"]), (&json!("done"), &json!("no\n\"lints\"")));
 
 	let (task, ..) = r.running("one too many");

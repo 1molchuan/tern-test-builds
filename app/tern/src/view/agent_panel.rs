@@ -1369,8 +1369,11 @@ fn build_row(
 	let pane = ctx.session.pane(pane_id)?;
 	let host_id = host_of(pane_id);
 	let node = ctx.session.host(host_id)?;
-	let card = deck::Card::of(ctx.session, pane);
+	let mut card = deck::Card::of(ctx.session, pane);
 	let group = state::group_of(pane);
+	if group == Group::Idle {
+		card.mark = None;
+	}
 	#[cfg(native)]
 	let thread_id = pane.agent.thread.as_ref().map(|t| t.id.as_str());
 	#[cfg(native)]

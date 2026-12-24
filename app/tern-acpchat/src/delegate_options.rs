@@ -46,24 +46,20 @@ impl Options {
 		Self {
 			known:  true,
 			model:  values(acp::SessionConfigOptionCategory::Model).unwrap_or_else(|| {
-				models
-					.map(|m| {
-						m.available
-							.iter()
-							.map(|m| (m.id.clone(), m.name.clone()))
-							.collect()
-					})
-					.unwrap_or_default()
+				models.map_or_default(|m| {
+					m.available
+						.iter()
+						.map(|m| (m.id.clone(), m.name.clone()))
+						.collect()
+				})
 			}),
 			mode:   values(acp::SessionConfigOptionCategory::Mode).unwrap_or_else(|| {
-				modes
-					.map(|m| {
-						m.available_modes
-							.iter()
-							.map(|m| (m.id.0.to_string(), m.name.clone()))
-							.collect()
-					})
-					.unwrap_or_default()
+				modes.map_or_default(|m| {
+					m.available_modes
+						.iter()
+						.map(|m| (m.id.0.to_string(), m.name.clone()))
+						.collect()
+				})
 			}),
 			effort: values(acp::SessionConfigOptionCategory::ThoughtLevel).unwrap_or_default(),
 		}
@@ -192,6 +188,24 @@ pub fn read_all(state: &Path) -> BTreeMap<String, Options> {
 		.clone()
 }
 
+/// A config update replaces the categories it owns. Legacy models and modes
+/// remain available when configOptions doesn't supply those categories.
+pub(crate) fn update_config(state: &Path, agent: &str, config: &[acp::SessionConfigOption]) {
+	let mut snapshot = read_all(state).remove(agent).unwrap_or_default();
+	let observed = Options::observe(config, None, None);
+	if select_of(config, &acp::SessionConfigOptionCategory::Model).is_some() {
+		snapshot.model = observed.model;
+	}
+	if select_of(config, &acp::SessionConfigOptionCategory::Mode).is_some() {
+		snapshot.mode = observed.mode;
+	}
+	snapshot.effort = observed.effort;
+	snapshot.known = true;
+	if let Err(error) = snapshot.save(state, agent) {
+		tracing::warn!(agent, %error, "could not cache agent options");
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use serde_json::json;
@@ -282,23 +296,5 @@ mod tests {
 		fs::write(dir.path().join("delegate-options/broken.json"), b"partial").unwrap();
 		assert!(!read_all(dir.path()).contains_key("broken"));
 		assert!(first.save(dir.path(), "../outside").is_err());
-	}
-}
-
-/// A config update replaces the categories it owns. Legacy models and modes
-/// remain available when configOptions doesn't supply those categories.
-pub(crate) fn update_config(state: &Path, agent: &str, config: &[acp::SessionConfigOption]) {
-	let mut snapshot = read_all(state).remove(agent).unwrap_or_default();
-	let observed = Options::observe(config, None, None);
-	if select_of(config, &acp::SessionConfigOptionCategory::Model).is_some() {
-		snapshot.model = observed.model;
-	}
-	if select_of(config, &acp::SessionConfigOptionCategory::Mode).is_some() {
-		snapshot.mode = observed.mode;
-	}
-	snapshot.effort = observed.effort;
-	snapshot.known = true;
-	if let Err(error) = snapshot.save(state, agent) {
-		tracing::warn!(agent, %error, "could not cache agent options");
 	}
 }

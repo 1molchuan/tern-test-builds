@@ -1,10 +1,9 @@
 # Repository Guidelines
 
-Tern is a multiplexing terminal built on StencilKit. Use [FEATURES.md](FEATURES.md) to trace a feature to its source and [README.md](README.md#repository-layout) to map crate names to directories. Run `just --list` for available commands.
+Commands live in `justfile` (`just --list`). Repo layout and overview live in `README.md`.
 
 ## Tooling & Builds
 
-- Use rustup with the nightly pinned in `rust-toolchain.toml`. Rust sources use hard tabs (`rustfmt.toml`).
 - **JS/TS**: Bun only — never `npm`, `pnpm`, or `yarn`. **Python**: `uv run` only — never `pip`.
 - **CDN assets**: test fixtures, reference images, and doc figures live on CDN (`tools/assets/manifest.tsv`), not in Git. Builds need none of them; tests, clippy, shots, and docs need `just assets` (their `just` recipes run it).
 - **Build cache**: iterate in dev profile (`cargo check -p <crate>`, `cargo nextest run -p <crate>`). Don't use `--release` for tests, don't add `--all-features` or extra `--features` unless needed, and never set a custom `CARGO_TARGET_DIR` (all bypass the warm `target/` directory and trigger full workspace rebuilds).
@@ -13,8 +12,7 @@ Tern is a multiplexing terminal built on StencilKit. Use [FEATURES.md](FEATURES.
 
 ## Code Rules
 
-- **API choices** — Use `parking_lot::Mutex`, `flume` channels (`Selector`, `recv_async`/`send_async`), `thiserror`, `jiff`, and `stencil-hash`. See `clippy.toml` for banned APIs and their replacements.
-- **Threads and blocking work** — Use `stencil-thread` / `stencil-os` with the appropriate QoS class (`Interactive`, `User`, `Utility`, `Background`). Never use `std::thread::spawn`, `rayon::ThreadPoolBuilder`, `tokio::task::spawn_blocking`, or `tokio::net::lookup_host`.
+- **Banned std/common APIs** (enforced by `clippy.toml` — use these upfront): `parking_lot::Mutex`, `flume` channels (`Selector`, `recv_async`/`send_async`), `thiserror`, `jiff`, `stencil-thread` / `stencil-os` (QoS classes: `Interactive`, `User`, `Utility`, `Background`; no `std::thread::spawn`, `rayon::ThreadPoolBuilder`, `tokio::task::spawn_blocking`, `tokio::net::lookup_host`), and `stencil-hash`.
 - **Hashing**: `stencil_hash::{HashMap, HashSet}` uses a fixed seed (deterministic order); keep `std::collections::{HashMap, HashSet}` for maps keyed by untrusted network input. Use `hash`/`hasher` in memory, `stable_hash`/`StableHasher` (XXH3) when stored or sent, and `fnv1a_*` only for existing names.
 - **Unsafe**: every `unsafe` block must have a preceding `// SAFETY:` comment stating its invariants.
 - **Logging**: `tracing` only — no `eprintln!` or ad-hoc loggers (`STENCIL_TRACE=1` or `ctl` `trace start`/`trace stop` writes Perfetto traces).
@@ -48,9 +46,6 @@ For any view, stylesheet, motion, or interaction work, read `.omp/skills/native-
 
 ## Testing & QA
 
-- For one crate, `just check-pkg stencil-term` checks all targets and `just test-pkg stencil-term` runs nextest and doctests. Substitute the Cargo package name.
-- For changes spanning crates, `just test-changed` and `just clippy-changed` include dependent packages. Both default to `HEAD`. Pass a base ref such as `origin/main` to include branch commits.
-- `just lint` checks Rust formatting and runs Clippy. `bun run lint` covers TypeScript and stylesheets. `just sdk-test` runs the Rust, Python, Go and TypeScript SDK suites.
 - **Single-binary integration tests**: `tern`, `tern-surface`, `stencil-gfx`, `stencil-css`, and `stencil-ui` use `autotests = false` with `tests/it.rs`. Add new integration tests as a `mod` in `it.rs`. Inherent `impl` methods on shared types are visible across all modules in that binary — put shared helpers in the shared module and give file-local ones unique names.
 - **Zero retries** (`retries = 0`): a flaky test is broken code.
 - **Headless scenario waits**: virtual time freezes during `Settle::Until` / `Settle::Retry`. Waits that need app clock time (animations, `ui.after`) must return `Settle::Await` (`Awaiting::Work` vs `Awaiting::Clock`).

@@ -326,10 +326,9 @@ fn build_delegation_switch(
 	doc.on_action::<SwitchAction>(sw, move |doc, SwitchAction::Changed(next)| {
 		let addr = addr.clone();
 		super::with_model(doc, prefs, |m| m.set_host_delegates(&addr, *next));
-		let addr_sess = addr.clone();
 		let next = *next;
 		crate::view::defer(doc, move |app| {
-			app.session.set_host_delegates(&addr_sess, next);
+			app.session.set_host_delegates(&addr, next);
 			super::refresh(app);
 			app.render();
 		});

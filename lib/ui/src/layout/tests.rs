@@ -149,6 +149,11 @@ fn flex_row_gap_grow_and_ellipsis() {
 	assert_eq!(ifc.paragraph.lines.len(), 1);
 	assert!(ifc.paragraph.lines[0].width <= 172.0 + 0.01, "truncated to the box");
 	assert!(ifc.paragraph.max_content > 172.0);
+	assert!(d.text_cut(lbl));
+	let short = el(&mut d, body, Tag::Div, "lbl");
+	d.append_text(short, "short");
+	d.flush();
+	assert!(!d.text_cut(short) && !d.text_cut(row));
 }
 
 #[test]
