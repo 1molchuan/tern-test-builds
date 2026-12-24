@@ -169,6 +169,17 @@ versions (`src/changelog.rs`).
 - Code in commit messages shows as chips
 - More of Tern is translated into Turkish
 - Font pickers on Windows and Linux show font names in Tern's language
+- The Git toolbar shows a spinner in place of the Fetch, Pull or Push icon while it runs, keeping the commit counts visible
+- Side tabs: switch between Files, Changes and Branches & tags in one click from the Files pane's header
+- Code spans in commit messages show as chips and copy with their backticks
+- Turkish: more of the interface is translated, including the disassembler, explorer and widgets
+- Font pickers on Windows and Linux list fonts by their names in Tern's language first, and find them by English name too
+- A window showing few different characters or emoji uses up to 17 MB less video memory
+- Blurred panels use less video memory
+
+#### macOS
+
+- Tern uses about 7 MB less memory for the system font
 
 #### Windows
 
