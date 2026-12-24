@@ -78,6 +78,8 @@ versions (`src/changelog.rs`).
 
 - Over a slow or dropped remote connection, a restarted terminal could show its old scrollback, or a chat could go blank
 - Linux hosts: one program running out of memory could drop every connection (existing hosts need `OOMPolicy=continue` in `tern-remote.service`)
+- Logging in to a host could ask the wrong hardware key to sign, ignoring `IdentitiesOnly` in `~/.ssh/config`
+- A key that didn't sign in time, such as an untouched hardware key, was reported as the host not answering
 
 #### Tabs
 
