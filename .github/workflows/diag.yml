@@ -1,0 +1,90 @@
+# Whether a detached service keeps an SSH session open on Windows, through the
+# handles PowerShell hands on, and whether keeping them back ends it.
+name: Diagnose
+on: workflow_dispatch
+permissions:
+   contents: read
+defaults:
+   run:
+      shell: bash
+jobs:
+   handles:
+      runs-on: windows-latest
+      timeout-minutes: 20
+      steps:
+         - name: Serve SSH
+           run: |
+              mkdir -p ~/.ssh && ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+              powershell -NoProfile -Command "if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) { Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null }; New-Item -ItemType Directory -Force C:\ProgramData\ssh | Out-Null; Copy-Item \$HOME\.ssh\id_ed25519.pub C:\ProgramData\ssh\administrators_authorized_keys; icacls C:\ProgramData\ssh\administrators_authorized_keys /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F' | Out-Null; Start-Service sshd"
+              echo 'C:\Windows\System32\OpenSSH' >>"$GITHUB_PATH"
+              printf 'Host here\n  HostName 127.0.0.1\n  User %s\n  StrictHostKeyChecking accept-new\n  BatchMode yes\n' "$USERNAME" >>~/.ssh/config
+         - name: Try a small program each way
+           run: |
+              mkdir -p /c/diag && cd /c/diag
+              cat >t.rs <<'R'
+              use std::{os::windows::process::CommandExt, process::{Command, Stdio}};
+              #[link(name = "kernel32")]
+              unsafe extern "system" {
+                 fn GetStdHandle(which: u32) -> isize;
+                 fn SetHandleInformation(h: isize, mask: u32, flags: u32) -> i32;
+                 fn GetHandleInformation(h: isize, flags: *mut u32) -> i32;
+                 fn GetProcessHandleCount(p: isize, n: *mut u32) -> i32;
+                 fn GetCurrentProcess() -> isize;
+              }
+              fn main() {
+                 let args: Vec<String> = std::env::args().collect();
+                 if args[1] == "serve" { std::thread::sleep(std::time::Duration::from_secs(600)); return; }
+                 unsafe {
+                    for which in [-10i32, -11, -12] { SetHandleInformation(GetStdHandle(which as u32), 1, 0); }
+                    let (mut count, mut seen, mut left) = (0, 0, Vec::new());
+                    GetProcessHandleCount(GetCurrentProcess(), &mut count);
+                    let mut at = 4isize;
+                    while seen < count && at < 1 << 20 {
+                       let mut flags = 0;
+                       if GetHandleInformation(at, &mut flags) != 0 {
+                          seen += 1;
+                          if flags & 1 != 0 { left.push(at); if args[1] == "all" { SetHandleInformation(at, 1, 0); } }
+                       }
+                       at += 4;
+                    }
+                    println!("{}: {} handles, handed on besides its own: {:?}", args[1], count, left);
+                 }
+                 let log = std::fs::File::create(format!("C:/diag/{}.log", args[1])).unwrap();
+                 let mut c = Command::new(&args[0]);
+                 c.arg("serve").stdin(Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log);
+                 // DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB
+                 c.creation_flags(0x8 | 0x0800_0000 | 0x0100_0000);
+                 if c.spawn().is_err() { c.creation_flags(0x8 | 0x0800_0000).spawn().unwrap(); }
+              }
+              R
+              rustc -O t.rs
+              cat >run.ps1 <<'P'
+              param($mode)
+              $info = New-Object Diagnostics.ProcessStartInfo
+              $info.FileName = 'C:\diag\t.exe'
+              $info.Arguments = $mode
+              $info.UseShellExecute = $false
+              $info.CreateNoWindow = $true
+              $info.RedirectStandardInput = $true
+              $info.RedirectStandardOutput = $true
+              $info.RedirectStandardError = $true
+              $process = [Diagnostics.Process]::Start($info)
+              $process.StandardInput.Close()
+              $out = $process.StandardOutput.ReadToEndAsync()
+              [void]$process.WaitForExit(10000)
+              if ($out.Wait(2000)) { $out.Result } else { "its output stays open" }
+              P
+              for mode in std all; do
+                 start=$SECONDS
+                 timeout 40 ssh here "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\diag\\run.ps1 $mode" && end=ended || end="did not end ($?)"
+                 echo "== $mode: the session $end after $((SECONDS - start)) s"
+                 powershell -NoProfile -Command "Get-Process t -ErrorAction SilentlyContinue | Stop-Process -Force" || true
+              done
+         - name: Stencil's Tern, the same way
+           run: |
+              mkdir -p "$RUNNER_TEMP/s" && cd "$RUNNER_TEMP/s"
+              curl -fsSL -o t.zip "$(curl -fsSL https://build.stencil.so/api/products/tern/latest/windows-x86_64 | jq -r .download)"
+              /c/Windows/System32/tar.exe -xf t.zip
+              start=$SECONDS
+              timeout 120 ./tern/tern.com remote setup here </dev/null && end=ended || end="did not end ($?)"
+              echo "== Stencil's setup $end after $((SECONDS - start)) s"
