@@ -85,6 +85,9 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Settings › Agents no longer offers Hibernate idle panes for tabs running on Windows, where panes cannot hibernate
+### Fixed
+
+- Processes showed an error instead of the list in Japanese, Hungarian and Norwegian, or when a filter or a parent process's name contained `%`
 
 ## 1.0.3
 
