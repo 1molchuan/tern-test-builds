@@ -54,6 +54,9 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - System notifications could stay on screen after a program stopped waiting for you or you had seen its pane
+### Fixed
+
+- Agent notifications no longer show a box or question mark in place of a session's icon
 
 ## 1.0.3
 
