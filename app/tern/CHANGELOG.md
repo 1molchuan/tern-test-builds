@@ -28,6 +28,7 @@ versions (`src/changelog.rs`).
 - Columns scrolled under a chat table's pinned first column showed through it
 - The search command view dropped or misread results for `rg -efoo` or `grep -nC 2` and other options with attached values
 - Live Activity updates and push notifications could stop until Tern restarted after the push gateway rate-limited them
+- Floating controls and the selected Native or Raw option in command lens toolbars could be hard to read when floating over a contrasting backdrop
 - Idle omp and agent chats could end at a bare shell prompt instead of going to sleep (Settings › Agents › Hibernate idle panes)
 - `tern hibernate` could kill an omp chat that was still saving, such as a renewed login
 - Going back to a sleeping omp chat you had only typed in failed with "Session file was moved or deleted"
