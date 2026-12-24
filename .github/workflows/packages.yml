@@ -20,6 +20,9 @@ on:
          targets:
             description: "Targets to build, separated by spaces"
             default: "windows-x86_64 windows-arm64 macos-arm64 macos-x86_64 linux-x86_64 linux-arm64 linux-musl-x86_64 linux-musl-arm64 android-arm64 android-x86_64"
+         reuse:
+            description: "The id of a run of this version, some of whose builds failed: only those are built, from its source"
+            default: ""
          publish:
             description: "Publish them once every one is built"
             type: boolean
@@ -27,6 +30,7 @@ on:
 
 permissions:
    contents: read
+   actions: read
 
 concurrency:
    group: packages
@@ -48,25 +52,45 @@ jobs:
       runs-on: ubuntu-24.04
       outputs:
          targets: ${{ steps.plan.outputs.targets }}
+         web: ${{ steps.plan.outputs.web }}
+         source: ${{ steps.plan.outputs.source }}
       steps:
          - id: plan
            env:
               TARGETS: ${{ inputs.targets }}
+              REUSE: ${{ inputs.reuse }}
+              GH_TOKEN: ${{ github.token }}
            run: |
               [[ ${#VERSION} -le 64 && $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z]+\.[0-9]+$ ]] ||
                  { echo "::error::$VERSION is not a version such as 1.0.3-orch.1"; exit 1; }
               [[ $TERN_DIST_ORIGIN == https://* && -n $TERN_DIST_KEY ]] ||
                  { echo "::error::the variables TERN_DIST_ORIGIN and TERN_DIST_KEY are unset"; exit 1; }
-              echo "targets=$(jq -Rc 'split(" ") | map(select(. != ""))' <<<"$TARGETS")" >>"$GITHUB_OUTPUT"
+              source=$GITHUB_SHA built='[]'
+              if [[ -n $REUSE ]]; then
+                 [[ $REUSE =~ ^[0-9]+$ ]] || { echo "::error::$REUSE is not a run's id"; exit 1; }
+                 run=repos/$GITHUB_REPOSITORY/actions/runs/$REUSE
+                 source=$(gh api "$run" --jq 'select(.path | startswith(".github/workflows/packages.yml")) | .head_sha')
+                 [[ -n $source ]] || { echo "::error::run $REUSE built no packages"; exit 1; }
+                 built=$(gh api "$run/artifacts?per_page=100" --jq '[.artifacts[] | select(.expired | not) | .name]')
+              fi
+              {
+                 echo "source=$source"
+                 echo "web=$(jq 'index("tern-web") == null' <<<"$built")"
+                 echo "targets=$(jq -Rc --argjson built "$built" 'split(" ") | map(select(. != "" and (. as $t | $built | index("tern-" + $t) == null)))' <<<"$TARGETS")"
+              } | tee -a "$GITHUB_OUTPUT"
 
    web:
       name: Build the web client
       needs: plan
+      if: needs.plan.outputs.web == 'true'
       runs-on: ubuntu-24.04
-      timeout-minutes: 180
+      timeout-minutes: 350
+      env:
+         SOURCE: ${{ needs.plan.outputs.source }}
       steps:
          - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
            with:
+              ref: ${{ needs.plan.outputs.source }}
               persist-credentials: false
          - &space
            name: Make room
@@ -78,8 +102,29 @@ jobs:
               sudo fallocate -l 20G /packages.swap && sudo chmod 600 /packages.swap
               sudo mkswap /packages.swap && sudo swapon /packages.swap
               nproc && free -g && df -h /
+              # Sourced by what builds: held to less than the machine has, it
+              # swaps rather than starve the runner's own agent, whose loss
+              # takes the log with it.
+              cat >"$RUNNER_TEMP/hold.sh" <<'EOF'
+              group=/sys/fs/cgroup/packages
+              sudo mkdir "$group" && echo 13G | sudo tee "$group/memory.max" && echo $$ | sudo tee "$group/cgroup.procs"
+              while sleep 60; do
+                 echo "[$(date -u +%T)] memory $(($(<"$group/memory.current") >> 20)) MB, swap $(($(<"$group/memory.swap.current") >> 20)) MB, disk $(df -h --output=avail / | tail -n 1)"
+              done &
+              trap 'kill %1' EXIT
+              EOF
          - name: Install Rust
            run: rustup toolchain install
+         # A runner has 16 GB, and is lost when a build takes it all: eight
+         # frontend threads hold most of it, and so do four compilers.
+         - &memory
+           name: Save memory
+           run: |
+              sed -i 's/^\[build\]$/[build]\njobs = 2/' .cargo/config.toml
+              grep -A1 '^\[build\]' .cargo/config.toml
+              for profile in ci wasm-player; do
+                 printf '\n[profile.%s.package.tern]\nrustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping"]\n' "$profile"
+              done >>.cargo/config.toml
          # As tern.yml's web job.
          - name: Install wasm-pack and binaryen
            run: |
@@ -98,7 +143,8 @@ jobs:
            env:
               TERN_VERSION: ${{ inputs.version }}
            run: |
-              export TERN_BUILD_COMMIT=$GITHUB_SHA
+              . "$RUNNER_TEMP/hold.sh"
+              export TERN_BUILD_COMMIT=$SOURCE
               wasm-pack build app/tern-web --profile wasm-player --target web --no-pack --out-name stencil_tern_web --out-dir ../../target/tern-web/pkg
               wasm-pack build app/tern-player --profile wasm-player --target web --no-pack --out-name tern_player --out-dir ../../target/tern-player/pkg
               mkdir dist && cp target/tern-web/pkg/stencil_tern_web{.js,_bg.wasm} target/tern-player/pkg/tern_player{.js,_bg.wasm} dist/
@@ -112,6 +158,7 @@ jobs:
    build:
       name: ${{ matrix.target }}
       needs: plan
+      if: needs.plan.outputs.targets != '[]'
       runs-on: ubuntu-24.04
       timeout-minutes: 350
       strategy:
@@ -120,9 +167,11 @@ jobs:
             target: ${{ fromJSON(needs.plan.outputs.targets) }}
       env:
          TARGET: ${{ matrix.target }}
+         TERN_BUILD_COMMIT: ${{ needs.plan.outputs.source }}
       steps:
          - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
            with:
+              ref: ${{ needs.plan.outputs.source }}
               persist-credentials: false
          - *space
          # What package-tern.sh asks of its host.
@@ -135,14 +184,7 @@ jobs:
               echo JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 >>"$GITHUB_ENV"
          - name: Install Rust
            run: rustup toolchain install
-         # A runner has 16 GB, and is lost when a build takes it all: eight
-         # frontend threads hold most of it, and so do four compilers.
-         - name: Save memory
-           run: |
-              sed -i 's/^\[build\]$/[build]\njobs = 2/' .cargo/config.toml
-              grep -A1 '^\[build\]' .cargo/config.toml
-              printf '\n[profile.ci.package.tern]\nrustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping"]\n' \
-                 >>.cargo/config.toml
+         - *memory
          - name: Write the Android signing key
            if: startsWith(matrix.target, 'android-')
            env:
@@ -155,14 +197,7 @@ jobs:
            env:
               TERN_ANDROID_KEYSTORE_PASSWORD: ${{ startsWith(matrix.target, 'android-') && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
            run: |
-              # Held to less than the machine has, it swaps rather than starve
-              # the runner's own agent, whose loss takes the log with it.
-              group=/sys/fs/cgroup/packages
-              sudo mkdir "$group" && echo 13G | sudo tee "$group/memory.max" && echo $$ | sudo tee "$group/cgroup.procs"
-              while sleep 60; do
-                 echo "[$(date -u +%T)] memory $(($(<"$group/memory.current") >> 20)) MB, swap $(($(<"$group/memory.swap.current") >> 20)) MB, disk $(df -h --output=avail / | tail -n 1)"
-              done &
-              trap 'kill %1' EXIT
+              . "$RUNNER_TEMP/hold.sh"
               tools/build/package-tern.sh "$TARGET" "$VERSION" dist
               if [[ $TARGET == windows-* ]]; then
                  tools/build/package-tern-setup.sh "dist/Tern-$VERSION-$TARGET.zip" "$VERSION" "${TARGET#windows-}" dist
@@ -177,7 +212,7 @@ jobs:
            run: |
               mkdir "$RUNNER_TEMP/run" && tar -xzf "dist/Tern-$VERSION-$TARGET.tar.gz" -C "$RUNNER_TEMP/run"
               "$RUNNER_TEMP/run/tern/tern" --version | tee "$RUNNER_TEMP/version"
-              grep -qF "$VERSION (${GITHUB_SHA:0:7})" "$RUNNER_TEMP/version"
+              grep -qF "$VERSION (${TERN_BUILD_COMMIT:0:7})" "$RUNNER_TEMP/version"
          - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
            with:
               name: tern-${{ matrix.target }}
@@ -197,16 +232,22 @@ jobs:
    publish:
       name: Publish
       needs: [plan, web, build]
-      if: inputs.publish
+      # What a reused run built is skipped, not failed.
+      if: >-
+         !cancelled() && inputs.publish && needs.plan.result == 'success' &&
+         needs.web.result != 'failure' && needs.build.result != 'failure'
       runs-on: ubuntu-24.04
       timeout-minutes: 60
       permissions:
          contents: write
+         actions: read
       env:
          GH_TOKEN: ${{ github.token }}
+         SOURCE: ${{ needs.plan.outputs.source }}
       steps:
          - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
            with:
+              ref: ${{ needs.plan.outputs.source }}
               persist-credentials: false
          - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
            with:
@@ -216,6 +257,21 @@ jobs:
               pattern: tern-*
               path: dist
               merge-multiple: true
+         - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+           if: inputs.reuse != ''
+           with:
+              pattern: tern-*
+              path: dist
+              merge-multiple: true
+              run-id: ${{ inputs.reuse }}
+              github-token: ${{ github.token }}
+         - name: Check that nothing is missing
+           env:
+              TARGETS: ${{ inputs.targets }}
+           run: |
+              ls -la dist
+              for target in $TARGETS; do compgen -G "dist/Tern-$VERSION-$target.*"; done
+              for web in stencil_tern_web tern_player; do ls "dist/$web.js" "dist/${web}_bg.wasm"; done
          # What the site has of the builds before stays on it. Its branch keeps
          # all but the web client's wasm, too large for Git: that is in each
          # release, and the newest three builds' is served.
@@ -231,7 +287,7 @@ jobs:
               for old in $(ls site/web/tern 2>/dev/null | grep -vxF "$VERSION" | sort -V | tail -n 2); do
                  gh release download "v$old" -R "$GITHUB_REPOSITORY" -p '*.wasm' -D "site/web/tern/$old"
               done
-              tools/build/site.sh "$VERSION" dist site \
+              GITHUB_SHA=$SOURCE tools/build/site.sh "$VERSION" dist site \
                  "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
               du -sh site
          # The packages first: the site names them.
@@ -239,7 +295,7 @@ jobs:
            run: |
               cp "site/web/tern/$VERSION/tern-build-manifest.txt"{,.sig} dist/
               awk '/^## Unreleased$/ { on = 1; next } on && /^## / { exit } on' app/tern/CHANGELOG.md >notes.md
-              gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+              gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --target "$SOURCE" --latest \
                  --title "Tern $VERSION (unofficial build)" --notes-file notes.md \
                  dist/Tern-* dist/tern-build-manifest.txt* dist/*.wasm
          - name: Keep the site
@@ -257,6 +313,7 @@ jobs:
    pages:
       name: Deploy the site
       needs: publish
+      if: "!cancelled() && needs.publish.result == 'success'"
       runs-on: ubuntu-24.04
       permissions:
          pages: write
