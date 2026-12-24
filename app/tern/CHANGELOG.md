@@ -144,6 +144,11 @@ versions (`src/changelog.rs`).
 - Send did nothing in a chat while Tern was reconnecting; the message now goes once the host is back
 - New sessions on a remote host could vanish on reconnect
 - Updating a host could reinstall a build it already had
+- Remote hosts reached through the relay could become unreachable until `tern remote serve` was restarted
+- Tapping Send in a remote chat while Tern was reconnecting did nothing; the message now goes once the host is back
+- New sessions in a remote host's window could vanish on reconnect after a script on the host closed the window's last tab
+- Updating a host from another machine downloaded and installed a build the host's own Tern had already installed
+- Over a slow or dropped remote connection, a restarted terminal could show its old scrollback, or a chat could go blank
 
 #### macOS
 

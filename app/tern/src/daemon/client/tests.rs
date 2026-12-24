@@ -1777,12 +1777,18 @@ const fn synced(pane: u64, seq: u64, lines: u64) -> Reply {
 	Reply::Synced { pane, seq, lines, replayed: false, gone: false, generation: 0, child_pid: None }
 }
 
-const fn page(pane: u64, before: u64) -> Request {
-	Request::HistoryPage { pane, before, max: pull::PAGE, generation: 0 }
+const fn page(pane: u64, before: u64, request: u64) -> Request {
+	Request::HistoryPage { pane, before, max: pull::PAGE, generation: 0, request }
 }
 
+/// A page from a daemon that names no request.
 const fn history(pane: u64, top: u64, more: bool) -> Reply {
-	Reply::History { pane, cols: 80, bytes: Bytes::new(), top, more, generation: 0 }
+	answer(pane, top, more, 0)
+}
+
+/// The page answering `request`.
+const fn answer(pane: u64, top: u64, more: bool, request: u64) -> Reply {
+	Reply::History { pane, cols: 80, bytes: Bytes::new(), top, more, generation: 0, request }
 }
 
 /// The window's screens come in its order, two in flight: nothing
@@ -2313,7 +2319,7 @@ fn scrollback_pages_come_as_the_window_needs_them() {
 	client.shared.apply(synced(2, 0, 500));
 	assert_eq!(drain(&sent), [sync(3, 7, None)], "pane 2 is out of sight: its page waits");
 	client.shared.apply(synced(1, 0, 1000));
-	assert_eq!(drain(&sent), [page(1, 1000)], "the shown pane's first page at once");
+	assert_eq!(drain(&sent), [page(1, 1000, 1)], "the shown pane's first page at once");
 	client.shared.apply(synced(3, 0, 0));
 	assert_eq!(drain(&sent), none(), "one page at a time");
 	client.shared.apply(history(1, 900, true));
@@ -2323,16 +2329,66 @@ fn scrollback_pages_come_as_the_window_needs_them() {
 			.iter()
 			.any(|u| matches!(u, Update::History { pane: 1, .. }))
 	);
-	assert_eq!(drain(&sent), [page(2, 500)], "every screen came: the others' first pages");
+	assert_eq!(drain(&sent), [page(2, 500, 2)], "every screen came: the others' first pages");
 	client.shared.apply(history(2, 0, false));
 	assert_eq!(drain(&sent), none(), "pane 3 has no scrollback, pane 1's older pages wait");
 	client.want_history(1);
 	client.want_history(1);
-	assert_eq!(drain(&sent), [page(1, 900)], "from where the last page started");
+	assert_eq!(drain(&sent), [page(1, 900, 3)], "from where the last page started");
 	client.shared.apply(history(1, 800, false));
 	client.want_history(1);
 	client.want_history(2);
 	assert_eq!(drain(&sent), none(), "nothing older remains");
+}
+
+/// Scrollback travels on its own stream to a remote window, so a page can
+/// come after a screen the daemon sent later: a restarted pane's, or the
+/// same program's again. It must neither reach that screen nor pass for
+/// the page asked of it.
+#[test]
+fn a_page_asked_before_the_latest_screen_is_dropped() {
+	let (client, sent) = recording(wire::VERSION, None);
+	client.prioritize(&[1], 1);
+	client
+		.shared
+		.apply(Reply::Panes { epoch: 7, panes: vec![1] });
+	let screen = |instance| Reply::Snapshot {
+		pane: 1,
+		cols: 80,
+		rows: 24,
+		exited: None,
+		keep_open: false,
+		screen: Bytes::new(),
+		instance,
+		restart_id: 0,
+	};
+	let pages = || -> Vec<u64> {
+		client
+			.updates()
+			.into_iter()
+			.filter_map(|u| match u {
+				Update::History { pane: 1, instance, .. } => Some(instance),
+				_ => None,
+			})
+			.collect()
+	};
+	client.shared.apply(screen(1));
+	client.shared.apply(synced(1, 0, 1000));
+	assert_eq!(drain(&sent).last(), Some(&page(1, 1000, 1)));
+	// Pane 1 restarts (instance 2), then its screen comes once more.
+	for (late, instance) in [(1, 2), (2, 2)] {
+		client.shared.apply(screen(instance));
+		client.shared.apply(answer(1, 900, true, late));
+		assert_eq!(pages(), [0; 0], "before the screen's `Synced`");
+		client.shared.apply(synced(1, 0, 500));
+		assert_eq!(drain(&sent), [page(1, 500, late + 1)]);
+		client.shared.apply(answer(1, 900, true, late));
+		assert_eq!(pages(), [0; 0], "while the screen's own page is in flight");
+	}
+	client.shared.apply(answer(1, 400, true, 3));
+	assert_eq!(pages(), [2], "the screen's own page");
+	client.want_history(1);
+	assert_eq!(drain(&sent), [page(1, 400, 4)], "paging goes on from it");
 }
 
 #[test]

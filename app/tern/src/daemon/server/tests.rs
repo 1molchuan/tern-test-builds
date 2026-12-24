@@ -5726,13 +5726,25 @@ fn history_pages_tile_the_scrollback_from_where_the_sync_left_it() {
 	let (mut before, mut next, mut pages) = (end, 1000, 0);
 	loop {
 		let max = 1 << 10;
-		daemon.note(Note::Request(1, Request::HistoryPage { pane: 7, before, max, generation }));
+		let request = pages + 1;
+		let page = Request::HistoryPage { pane: 7, before, max, generation, request };
+		daemon.note(Note::Request(1, page));
 		let replies = heard(&window);
-		let [Reply::History { pane: 7, cols: 20, bytes, top, more, generation: numbering }] =
-			&replies[..]
+		let [
+			Reply::History {
+				pane: 7,
+				cols: 20,
+				bytes,
+				top,
+				more,
+				generation: numbering,
+				request: answered,
+			},
+		] = &replies[..]
 		else {
 			panic!("one page: {replies:?}");
 		};
+		assert_eq!(*answered, request, "a page names the request it answers");
 		generation = *numbering;
 		mirror.restore_history(bytes).expect("restores");
 		pages += 1;
@@ -5761,8 +5773,13 @@ fn history_pages_tile_the_scrollback_from_where_the_sync_left_it() {
 		.collect();
 	assert_eq!(numbers, (0..end).collect::<Vec<_>>());
 	// No such pane: an empty last page.
-	let missing =
-		Request::HistoryPage { pane: 8, before: 5, max: 1 << 10, generation: 2 };
+	let missing = Request::HistoryPage {
+		pane:       8,
+		before:     5,
+		max:        1 << 10,
+		generation: 2,
+		request:    90,
+	};
 	daemon.note(Note::Request(1, missing));
 	assert_eq!(heard(&window), [Reply::History {
 		pane:       8,
@@ -5771,6 +5788,7 @@ fn history_pages_tile_the_scrollback_from_where_the_sync_left_it() {
 		top:        5,
 		more:       false,
 		generation: 2,
+		request:    90,
 	}]);
 }
 
@@ -5793,7 +5811,7 @@ fn paged(
 	pane: u64,
 	(before, generation): (u64, u64),
 ) -> Vec<Reply> {
-	let page = Request::HistoryPage { pane, before, max: 1 << 10, generation };
+	let page = Request::HistoryPage { pane, before, max: 1 << 10, generation, request: 1 };
 	daemon.note(Note::Request(id, page));
 	applied(daemon, rx, id)
 }
@@ -7970,12 +7988,13 @@ mod hibernation {
 			before:     history_lines,
 			max:        64 * 1024,
 			generation: snapshot,
+			request:    4,
 		});
 		let page = heard(&window);
 		assert!(
 			page.iter().any(|r| matches!(
 				r,
-				Reply::History { pane: 7, bytes, generation, .. }
+				Reply::History { pane: 7, bytes, generation, request: 4, .. }
 				if !bytes.is_empty() && *generation == snapshot
 			)),
 			"expected non-empty cold scrollback page: {page:?}"
@@ -7986,6 +8005,7 @@ mod hibernation {
 			before:     history_lines,
 			max:        64 * 1024,
 			generation: snapshot.wrapping_add(1),
+			request:    5,
 		});
 		let resync = applied(&mut daemon, &window, 1);
 		assert!(
