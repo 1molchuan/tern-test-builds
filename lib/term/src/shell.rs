@@ -678,12 +678,12 @@ fn inject_nu(args: &mut Vec<String>, env: &Env, dir: &Path, flags: &str) -> bool
 	true
 }
 
-/// What nu runs through `-e`: `source` the integration, then `ssh.nu` on
-/// Unix unless the flags have `no-ssh`, then `acp.nu` when `acp` (the pane
+/// What nu runs through `-e`: `source` the integration, then `ssh.nu`
+/// unless the flags have `no-ssh`, then `acp.nu` when `acp` (the pane
 /// has `TERN_ACP`). nu defines a command whatever the code around it says,
 /// so the ones that may not apply are files of their own, sourced or not.
 fn nu_command(dir: &Path, flags: &str, acp: bool) -> String {
-	let ssh = cfg!(unix) && !flags.split_whitespace().any(|flag| flag == "no-ssh");
+	let ssh = !flags.split_whitespace().any(|flag| flag == "no-ssh");
 	let files = [("tern-integration.nu", true), ("ssh.nu", ssh), ("acp.nu", acp)];
 	let sources: Vec<String> = files
 		.iter()
@@ -1663,11 +1663,7 @@ mod tests {
 			let mut env = base_env(Path::new("/tmp"));
 			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
 			assert!(inject("/opt/homebrew/bin/nu", &mut args, &mut env, &dir), "{given:?}");
-			let command = if cfg!(unix) {
-				format!("{integration}{ssh}")
-			} else {
-				integration.clone()
-			};
+			let command = format!("{integration}{ssh}");
 			let mut expected: Vec<&str> = given.to_vec();
 			expected.extend(["-e", command.as_str()]);
 			assert_eq!(args, expected, "the user's options come first, the integration last");
