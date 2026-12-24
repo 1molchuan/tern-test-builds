@@ -34,6 +34,7 @@ versions (`src/changelog.rs`).
 
 - Links in scrollback could open the wrong address after resizing the window
 - Files or text dropped onto Tern were sometimes ignored
+- File paths with spaces could not be opened from terminal output, or from agent chats when quoted or in inline code
 - The editor could freeze when pasting over a selection, crash on deeply nested YAML, or highlight the wrong part of a line
 - Long file paths ran past the edge of tooltips
 - M4A audio could not replay or loop after reaching the end
