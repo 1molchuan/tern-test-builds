@@ -114,6 +114,10 @@ versions (`src/changelog.rs`).
 - Videos could go silent after seeking or restarting playback on some Android phones
 - Push notifications and Live Activity updates could stop until Tern restarted after a rate limit
 
+#### macOS
+
+- Tern could use gigabytes of memory and slow down after a browser block kept playing in a window you could not see
+
 ## 1.0.3
 
 ### Added
