@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Idle omp and agent chats could end at a bare shell prompt instead of going to sleep (Settings › Agents › Hibernate idle panes)
 
+#### iOS & Android
+
+- On phones, Info now sits in the top right of videos so the file toolbar no longer blocks taps on playback controls
+
 ## 1.0.3
 
 ### Added
