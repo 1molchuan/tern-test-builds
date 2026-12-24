@@ -660,7 +660,8 @@ fn finished(app: &mut Tern, outcome: SignIn) {
 		"account sign in finished"
 	);
 	let phase = match outcome {
-		// Canceling already went back.
+		// Another window's sign-in took over; canceling here already went back.
+		SignIn::Canceled if app.account.cancel.is_some() => std::mem::take(&mut app.account.before),
 		SignIn::Canceled => return,
 		SignIn::SignedIn { account, saved } => {
 			app.account.signed_in = true;

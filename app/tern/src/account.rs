@@ -66,6 +66,7 @@ use std::{
 };
 
 use flume::{Receiver, Sender};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -1107,10 +1108,12 @@ impl Access {
 #[derive(Debug)]
 pub struct Worker {
 	/// Work to do.
-	jobs:   Sender<Job>,
+	jobs:    Sender<Job>,
 	/// This window's replies. Other windows see only the changed account.
-	reply:  Sender<Event>,
-	events: Receiver<Event>,
+	reply:   Sender<Event>,
+	events:  Receiver<Event>,
+	/// Cancels the sign-in last begun, whichever window did.
+	waiting: Arc<Mutex<Option<Arc<AtomicBool>>>>,
 }
 
 impl Worker {
@@ -1141,7 +1144,7 @@ impl Worker {
 		let first = (reply.clone(), wake);
 		stencil_thread::Builder::new("tern-account", stencil_thread::Qos::User)
 			.spawn(move || work(&rx, first, &secrets, role))?;
-		Ok(Self { jobs, reply, events })
+		Ok(Self { jobs, reply, events, waiting: Arc::default() })
 	}
 
 	/// A separate inbox for a sibling window, sharing the same session and
@@ -1149,7 +1152,7 @@ impl Worker {
 	pub(crate) fn subscribe(&self, wake: stencil_thread::Wake) -> Self {
 		let (reply, events) = flume::unbounded();
 		let _ = self.jobs.send(Job::Subscribe(reply.clone(), wake));
-		Self { jobs: self.jobs.clone(), reply, events }
+		Self { jobs: self.jobs.clone(), reply, events, waiting: Arc::clone(&self.waiting) }
 	}
 
 	/// Reads the stored session ([`Event::Loaded`]), waiting while the
@@ -1169,8 +1172,12 @@ impl Worker {
 		Access(self.jobs.clone())
 	}
 
-	/// Waits for sign-in `flow` to finish.
+	/// Waits for sign-in `flow` to finish. The worker waits for one at a time,
+	/// so one another window left waiting ends ([`SignIn::Canceled`]).
 	pub fn sign_in(&self, flow: Flow) {
+		if let Some(left) = self.waiting.lock().replace(flow.canceller()) {
+			left.store(true, Ordering::Relaxed);
+		}
 		let _ = self.jobs.send(Job::SignIn(flow, self.reply.clone()));
 	}
 
@@ -1216,7 +1223,16 @@ impl Listeners {
 	}
 
 	fn publish(&mut self, event: Event, requester: Option<&Sender<Event>>) {
+		// The first word of a session (its keyring was locked before) signs
+		// the windows in; a check alone only speaks to signed-in ones.
+		let event = match event {
+			Event::Checked(Check::Refreshed(account)) if self.current.is_none() => {
+				Event::Shared(Some(account))
+			},
+			event => event,
+		};
 		let change = match &event {
+			Event::Shared(account) => Some(account.as_ref()),
 			Event::Loaded(Ok(stored)) => Some(
 				stored
 					.as_ref()
@@ -1611,6 +1627,32 @@ mod tests {
 		assert!(c.is_empty());
 		listeners.publish(Event::SignedOut(Ok(())), Some(&second));
 		assert_eq!(c.try_recv(), Ok(Event::Shared(None)));
+
+		// The keyring opened after every window read it as signed out.
+		let _ = b.drain();
+		let account = Account { username: "bo".into(), ..Account::default() };
+		listeners.publish(Event::Checked(Check::Refreshed(account.clone())), None);
+		for window in [&b, &c] {
+			assert_eq!(window.try_recv(), Ok(Event::Shared(Some(account.clone()))));
+		}
+	}
+
+	#[test]
+	fn a_sign_in_ends_the_one_another_window_left_waiting() {
+		use stencil_thread::Wake;
+
+		stencil_secrets::boot(stencil_window::Mode::Headless);
+		let first = Worker::start(stencil_secrets::secrets(), Wake::Noop).expect("a worker");
+		let second = first.subscribe(Wake::Noop);
+		first.sign_in(Flow::start(1, &origin()).expect("a listener"));
+		let flow = Flow::start(2, &origin()).expect("a listener");
+		let cancel = flow.canceller();
+		second.sign_in(flow);
+		assert_eq!(
+			first.events.recv_timeout(Duration::from_secs(10)),
+			Ok(Event::SignIn { flow: 1, outcome: SignIn::Canceled })
+		);
+		cancel.store(true, Ordering::Relaxed);
 	}
 
 	/// A separate headless secret store and a still-current signed-in session.
