@@ -375,7 +375,10 @@ export class KeyDecoder {
          this.#paste = [];
          return j + 1 - start;
       }
-      const found = csiKey(params, String.fromCharCode(f));
+      const found =
+         intro === 0x4f && params === '' && f === 0x4d
+            ? key('enter', NO_MODS)
+            : csiKey(params, String.fromCharCode(f));
       if (found && alt) {
          out.push(
             key(found.name, { ctrl: found.ctrl, alt: true, shift: found.shift, meta: found.meta })
