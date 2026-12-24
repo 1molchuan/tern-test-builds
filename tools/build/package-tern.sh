@@ -5,6 +5,21 @@
 #
 #   tools/build/package-tern.sh macos-arm64 0.1.0 dist
 #
+# or, for macOS and Windows targets, in two steps, on two hosts if need be:
+#
+#   tools/build/package-tern.sh --compile TARGET VERSION OUT_DIR
+#   tools/build/package-tern.sh --package PAYLOAD TARGET VERSION OUT_DIR
+#
+# --compile stops once cargo has built and writes PAYLOAD,
+# OUT_DIR/Tern-VERSION-TARGET-payload.tar.gz: the executables and symbols as
+# the linker left them, and payload.txt, the target, version and commit they
+# are of. --package packages those (it needs no Rust) and refuses a PAYLOAD
+# of others. --compile also runs on macOS, with LLVM's own build (its bin
+# directory first on PATH, before Apple's clang), CMake, sha256sum (macOS 15
+# or later has one) and, for Windows targets, Ninja; macOS's bash 3.2 and
+# tar do. There it keeps the home directory's path, which names a person, out
+# of the payload: /home stands for it in the symbols, /tern for the checkout.
+#
 # TARGET is one of macos-arm64, macos-x86_64, linux-x86_64, linux-arm64,
 # linux-musl-x86_64, linux-musl-arm64, windows-x86_64, windows-arm64,
 # android-arm64, android-x86_64. The host is Linux of either arch for macOS,
@@ -145,8 +160,13 @@
 # and Android refuses it as an update to an install signed with any other.
 set -euo pipefail
 
+step=all
+case ${1:-} in
+--compile) step=compile && shift ;;
+--package) step=package compiled=${2:-} && shift $(($# > 1 ? 2 : 1)) ;;
+esac
 if (($# != 3)); then
-	echo "usage: $0 TARGET VERSION OUT_DIR" >&2
+	echo "usage: $0 [--compile | --package PAYLOAD] TARGET VERSION OUT_DIR" >&2
 	exit 2
 fi
 target=$1
@@ -155,7 +175,15 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$3"
 out=$(cd "$3" && pwd)
 
-if [[ $(uname -s) != Linux && $target != android-* ]]; then
+if [[ $step != all && $target != macos-* && $target != windows-* ]]; then
+	echo "$0: builds $target in one step only" >&2
+	exit 2
+fi
+if [[ $step == package ]]; then
+	[[ -f $compiled ]] || { echo "$0: no payload $compiled" >&2; exit 1; }
+	compiled=$(cd "$(dirname "$compiled")" && pwd)/${compiled##*/}
+fi
+if [[ $(uname -s) != Linux && $target != android-* && $step != compile ]]; then
 	echo "$0: builds $target on Linux hosts only" >&2
 	exit 2
 fi
@@ -223,10 +251,19 @@ cd "$root"
 target_dir=${CARGO_TARGET_DIR:-target}
 # A runner image may carry them already (tools/ci/namespace/Dockerfile).
 tools=${TERN_CROSS_DIR:-$root/target/cross}
-stage=$(mktemp -d)
+# Named, for macOS's mktemp to heed TMPDIR.
+stage=$(mktemp -d "${TMPDIR:-/tmp}/tern.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 command -v llvm-config >/dev/null && PATH=$PATH:$(llvm-config --bindir)
 host_arch=$(uname -m)
+host_os=$(uname -s)
+# What keeps this host's paths out of what C compilers write, for clang and
+# for clang-cl, whose CodeView names the object and the whole command line too.
+hide='' hide_cl=''
+if [[ $host_os == Darwin ]]; then
+	hide=" -ffile-prefix-map=$HOME=/home -ffile-prefix-map=$root=/tern"
+	hide_cl="${hide// -f/ /clang:-f} -gno-codeview-command-line -Xclang -object-file-name=-"
+fi
 
 # Downloads $1 to $2 and checks that its SHA-256 is $3.
 fetch() {
@@ -248,7 +285,7 @@ tool() {
 	if [[ ! -d $dir ]]; then
 		case $host_arch in
 		x86_64) sum=$3 ;;
-		aarch64) sum=$4 ;;
+		aarch64 | arm64) sum=$4 ;;
 		*)
 			echo "$0: no $1 for $host_arch hosts" >&2
 			exit 1
@@ -314,11 +351,22 @@ android-*)
 	;;
 esac
 
-rustup target add "$triple" >&2
+[[ $step == package ]] || rustup target add "$triple" >&2
 # What cargo builds: the `tern` executable, and the target's others below.
 products=(-p tern --bin tern)
-case $target in
-macos-*)
+case $step-$target in
+package-*)
+	# What --compile built, laid out as cargo leaves it.
+	target_dir=$stage/target
+	mkdir -p "$target_dir/$triple/ci"
+	tar -xzf "$compiled" -C "$target_dir/$triple/ci"
+	holds=$(<"$target_dir/$triple/ci/payload.txt")
+	if [[ $holds != "$target $version $TERN_BUILD_COMMIT" ]]; then
+		echo "$0: $compiled holds $holds, not $target $version $TERN_BUILD_COMMIT" >&2
+		exit 1
+	fi
+	;;
+*-macos-*)
 	products+=(-p tern-tray --bin tern-tray)
 	# Xcode 16.4's SDK, what the macOS runners linked against before.
 	# A runner image may carry it unpacked as $TERN_MACOS_SDK
@@ -344,19 +392,30 @@ macos-*)
 	# RUSTFLAGS it reached every link, and ld64.lld refuses it beside the
 	# export list rustc gives a dependency's cdylib (sevenz-rust2 builds one).
 	env=${triple//-/_}
-	declare -x "CARGO_TARGET_${env^^}_LINKER=clang" "CC_$env=clang" "CXX_$env=clang++" "AR_$env=llvm-ar"
+	declare -x "CARGO_TARGET_$(tr '[:lower:]' '[:upper:]' <<<"$env")_LINKER=clang" \
+		"CC_$env=clang" "CXX_$env=clang++" "AR_$env=llvm-ar"
+	if [[ $host_os == Darwin ]]; then
+		# LLVM's macOS build carries a libc++ of its own, newer than the
+		# deployment target's, whose headers clang takes before the SDK's.
+		declare -x "CFLAGS_$env=$hide" "CXXFLAGS_$env=-stdlib++-isystem$sdk/usr/include/c++/v1$hide"
+	fi
 	ld=$(command -v ld64.lld) || { echo "$0: no ld64.lld on PATH (LLVM's lld)" >&2; exit 1; }
 	linker=(--target="$triple" -mlinker-version=907 --ld-path="$ld")
 	cross=(env SDKROOT="$sdk" RUSTFLAGS="${linker[*]/#/-Clink-arg=}"
 		TERN_NO_EXPORTS=1 CARGO_PROFILE_CI_SPLIT_DEBUGINFO=packed CARGO_PROFILE_CI_STRIP=symbols)
 	build=(cargo build)
 	;;
-windows-*)
+*-windows-*)
 	products+=(-p tern-console --bin tern-console)
-	xwin=$(tool cargo-xwin-0.23.1 \
-		https://github.com/rust-cross/cargo-xwin/releases/download/v0.23.1/cargo-xwin-v0.23.1.ARCH-unknown-linux-musl.tar.gz \
-		c492c6dfb7e5ac0eee586b796e0fc950ba13077e7f0bbb046f445d71790d5360 \
-		dc0a0fb28fdd90405f69e7365bce91d2504ea7491eb4d79d5655ffa106358925)
+	xwin_url=https://github.com/rust-cross/cargo-xwin/releases/download/v0.23.1/cargo-xwin-v0.23.1
+	if [[ $host_os == Darwin ]]; then
+		sum=1d74345d23ec744728124a0244696e9f21340fbb4b8a59cc1e39ba4ab18d8113
+		xwin=$(tool cargo-xwin-0.23.1 "$xwin_url.universal2-apple-darwin.tar.gz" "$sum" "$sum")
+	else
+		xwin=$(tool cargo-xwin-0.23.1 "$xwin_url.ARCH-unknown-linux-musl.tar.gz" \
+			c492c6dfb7e5ac0eee586b796e0fc950ba13077e7f0bbb046f445d71790d5360 \
+			dc0a0fb28fdd90405f69e7365bce91d2504ea7491eb4d79d5655ffa106358925)
+	fi
 	# ring compiles for aarch64 Windows with `clang` by name (clang-cl cannot
 	# assemble its .S files), handing it cargo-xwin's clang-cl flags. This
 	# `clang`, first on PATH, turns their MSVC include directories
@@ -368,7 +427,7 @@ windows-*)
 	cat >"$tools/clang/clang" <<-EOF
 		#!/usr/bin/env bash
 		clang=$(command -v clang)
-		[[ \${0##*/} == clang-cl ]] && exec -a clang-cl "\$clang" "\$@"
+		[[ \${0##*/} == clang-cl ]] && exec -a clang-cl "\$clang"$hide_cl "\$@"
 		args=()
 		while ((\$#)); do
 		 	case \$1 in
@@ -377,13 +436,42 @@ windows-*)
 		 	esac
 		 	shift
 		done
-		exec "\$clang" "\${args[@]}" -g0
+		exec "\$clang"$hide "\${args[@]}" -g0
 	EOF
 	chmod +x "$tools/clang/clang"
+	if [[ $host_os == Darwin ]]; then
+		# LLVM's own clang-cl would come first.
+		ln -sf clang "$tools/clang/clang-cl"
+		# lld-link writes the paths of all it links, made absolute, to the
+		# .pdb, and with them the names llvm-lib gave a library's members.
+		# These name the paths relative to where they run, and /tern stands
+		# for that. Arguments too long for macOS come in a response file, in
+		# UTF-16.
+		cat >"$tools/clang/lld-link" <<-EOF
+			#!/usr/bin/env bash
+			tool=\${0##*/} bin=$(dirname "$(command -v lld-link)") home=$HOME up='' dir=\$PWD
+			while [[ \$dir == "\$home"/* ]]; do up=../\$up dir=\${dir%/*}; done
+			[[ \$dir == "\$home" ]] || exec -a "\$tool" "\$bin/\$tool" "\$@"
+			args=()
+			for arg in "\$LIB" "\$@"; do
+			 	if [[ \$arg == @* ]]; then
+			 		iconv -f UTF-16 -t UTF-8 "\${arg#@}" | sed "s#\$PWD/##g; s#\$home/#\$up#g" >"\${arg#@}.here"
+			 		arg=\$arg.here
+			 	fi
+			 	arg=\${arg//\$PWD\//}
+			 	args+=("\${arg//\$home\//\$up}")
+			done
+			export LIB=\${args[0]}
+			[[ \$tool == lld-link ]] && args+=(/pdbsourcepath:/tern)
+			exec -a "\$tool" "\$bin/\$tool" "\${args[@]:1}"
+		EOF
+		chmod +x "$tools/clang/lld-link"
+		ln -sf lld-link "$tools/clang/llvm-lib"
+	fi
 	cross=(env PATH="$tools/clang:$xwin:$PATH")
 	build=(cargo xwin build)
 	;;
-linux-arm64 | linux-musl-*)
+*-linux-arm64 | *-linux-musl-*)
 	# The sysroot: AlmaLinux's or Alpine's headers and libraries (libc,
 	# libstdc++ for Luau, libgcc and GCC's crt files) for the target's arch,
 	# which the package manager in a container of the host's arch installs,
@@ -449,10 +537,28 @@ esac
 # leave it out (`luau-jit`, app/tern/Cargo.toml). Every `ci` profile build
 # leaves out Tern's default features but the devtools (`devtools`): Send to
 # cloud (`cloud`) and the Workplane (`workplane`) ship in none.
-${cross[@]+"${cross[@]}"} "${build[@]}" "${products[@]}" --no-default-features \
-	--features tern/luau-jit,tern/devtools \
-	--profile ci --locked --target "$triple" >&2
+[[ $step == package ]] ||
+	${cross[@]+"${cross[@]}"} "${build[@]}" "${products[@]}" --no-default-features \
+		--features tern/luau-jit,tern/devtools \
+		--profile ci --locked --target "$triple" >&2
 bin=$target_dir/$triple/ci/tern
+
+if [[ $step == compile ]]; then
+	case $target in
+	macos-*) files=(tern tern-tray tern.dSYM tern-tray.dSYM) ;;
+	windows-*) files=(tern.exe tern-console.exe tern.pdb tern_console.pdb) ;;
+	esac
+	echo "$target $version $TERN_BUILD_COMMIT" >"$stage/payload.txt"
+	artifact=$out/$name-payload.tar.gz
+	# Cargo links each dSYM to rustc's: -h stores what the link points at.
+	# macOS's tar would add its extended attributes. Left out are the owner's
+	# name and dsymutil's notes for running it again, which name its input.
+	COPYFILE_DISABLE=1 tar --no-xattrs --numeric-owner --exclude Relocations \
+		-czhf "$artifact" -C "$stage" payload.txt \
+		-C "$(cd "$(dirname "$bin")" && pwd)" "${files[@]}"
+	echo "$artifact"
+	exit
+fi
 
 # Signs with rcodesign, as the Developer ID identity when one is set (else
 # ad hoc); arguments go to `rcodesign sign`.
