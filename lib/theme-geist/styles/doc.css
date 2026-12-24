@@ -303,10 +303,11 @@
 		width: 100%;
 		border-collapse: collapse;
 		-stencil-table-shrink: widest;
-		/* short of room a column keeps a readable width and the table scrolls (.tbl) */
-		-stencil-table-floor: min(14em, 45%);
-		/* once it scrolls anyway, prose gets a reading width: what the pinned column leaves in view */
-		-stencil-table-scroll: min(28em, 55%);
+		/* prose never reads narrower than this: the table scrolls instead (.tbl) */
+		-stencil-table-floor: min(22em, 45%);
+		/* what prose gets before other columns unwrap, and any column once the table scrolls: with the
+		   floor of the pinned column it fills the view */
+		-stencil-table-measure: min(28em, 55%);
 		font-size: 13px;
 		line-height: 1.5;
 	}

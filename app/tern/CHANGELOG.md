@@ -21,7 +21,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
-- Tables in chats have padded cells, and one that scrolls sideways gives its text columns a readable width
+- Tables in chats have padded cells and give long text a readable width: short columns wrap to two lines first, then the table scrolls sideways
 
 ### Fixed
 

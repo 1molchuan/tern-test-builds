@@ -310,9 +310,11 @@
 		font-size: inherit;
 		line-height: inherit;
 		-stencil-table-break: 16em;
-		-stencil-table-floor: min(14em, 45%);
-		/* once it scrolls anyway, prose gets a reading width: what the pinned column leaves in view */
-		-stencil-table-scroll: min(28em, 55%);
+		/* prose never reads narrower than this: the table scrolls instead */
+		-stencil-table-floor: min(22em, 45%);
+		/* what prose gets before other columns unwrap, and any column once the table scrolls: with the
+		   floor of the pinned column it fills the view */
+		-stencil-table-measure: min(28em, 55%);
 	}
 	/* cells keep their words whole: `anywhere` (from .md) drops a column's min-content to one letter, so auto
 	   layout split "Before" to fund the wide column. `break-word` breaks only a word longer than 16em (an
