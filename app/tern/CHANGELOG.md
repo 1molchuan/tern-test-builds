@@ -100,6 +100,12 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - An ACP agent's subagents showed their thoughts as replies, which split the "Worked for" fold on a subagent's page
+### Fixed
+
+#### omp & agent chats
+
+- With omp's Tool Activity on Concise, calls made at once stayed out of the "Worked for" fold and split it in two
+- With omp's Tool Activity on Concise, a folded call never opened to its output
 
 ## 1.0.3
 

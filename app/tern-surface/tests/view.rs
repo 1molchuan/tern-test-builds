@@ -17746,6 +17746,95 @@ fn a_toast_between_steps_splits_no_run_and_still_shows_once_the_run_folds() {
 	assert_eq!(toasts(&pane).len(), 1, "it shows over the view all the same");
 }
 
+/// Calls as omp sends those of one reply with `display.toolActivity: concise`:
+/// in one gapless column.
+fn compact(id: &str, calls: &[Value]) -> Value {
+	json!({"id": id, "k": "col", "p": {"role": "omp.compact", "gap": "none"}, "c": calls})
+}
+
+#[test]
+fn calls_in_a_compact_column_are_steps_of_the_run_around_it() {
+	// The lines sit in the column, before the call each stands for.
+	let lines = |pane: &Pane| {
+		let text = |line| pane.child_text(pane.child(line, "sf-work-row"), "sf-work-text");
+		let lines = with_class(pane, "sf-work-line").into_iter();
+		lines.map(|line| (text(line), line)).collect::<Vec<_>>()
+	};
+	let texts = |pane: &Pane| {
+		lines(pane)
+			.into_iter()
+			.map(|(text, _)| text)
+			.collect::<Vec<_>>()
+	};
+	let mut lint = bash("t2", "Lint it", "running");
+	lint["c"] = json!([{"id": "t2.out", "k": "text", "p": {"text": "No warnings."}}]);
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Build it", "done"),
+		compact("c", &[
+			bash("t1", "Test it", "done"),
+			json!({"id": "n1", "k": "text", "p": {"role": "omp.tool.spotlight",
+				"text": "spotlight: saved 1.2K toks"}}),
+			lint,
+		]),
+	]);
+	assert_eq!(with_class(&pane, "sf-work-head").len(), 1, "the column splits no run");
+	assert_eq!(texts(&pane), ["Build it", "Test it"]);
+	// A call that joins the column is a step too, and so is what follows it.
+	pane.frame(json!([
+		["set", "t2", {"status": "done"}],
+		["add", "t3", "c", null, bash("t3", "Ship it", "done")],
+		["add", "t4", "main", null, bash("t4", "Watch it", "done")],
+		["add", "a", "main", null, answer("a")],
+	]));
+	pane.sync();
+	// The call that showed whole closes before it folds.
+	pane.pass(FOLDED_MS);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert_eq!(with_class(&pane, "sf-work-head").len(), 1);
+	assert_eq!(texts(&pane), ["Build it", "Test it", "Lint it", "Ship it", "Watch it"]);
+	for id in ["t0", "t1", "n1", "t2", "t3", "t4"] {
+		assert!(folds(&pane, id), "{id} folds with its run");
+	}
+	// A line opens its own call and no other of the column.
+	let (_, line) = lines(&pane).swap_remove(2);
+	pane.click(line);
+	assert!(!folds(&pane, "t2") && folds(&pane, "t1") && folds(&pane, "t3"));
+	// Folded to its head, the run leaves nothing of the column.
+	pane.finished = true;
+	pane.click(line);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert!(texts(&pane).is_empty());
+}
+
+#[test]
+fn a_line_asks_for_the_body_its_call_holds_back() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let mut held = bash("t0", "Build it", "done");
+	held["p"]["collapsible"] = json!(true);
+	held["p"]["collapsed"] = json!(true);
+	pane.main(&[held, bash("t1", "Test it", "done"), answer("a")]);
+	let line = work_line(&pane, "Test it");
+	pane.click(line);
+	assert_eq!(pane.events(), Vec::<Value>::new(), "it has no more to show");
+	let line = work_line(&pane, "Build it");
+	pane.click(line);
+	pane.sync();
+	assert_eq!(pane.events(), [json!({"ev": "toggle", "id": "t0", "collapsed": false, "sf": "s1"})]);
+	// The body the program sends shows under the line.
+	pane.frame(json!([
+		["set", "t0", {"collapsed": false}],
+		["add", "t0.out", "t0", null, {"id": "t0.out", "k": "text", "p": {"text": "No warnings."}}],
+	]));
+	pane.sync();
+	assert!(!folds(&pane, "t0") && pane.el("t0.out").is_some());
+}
+
 #[test]
 fn a_reveal_shows_the_folded_step_it_scrolls_to() {
 	// acpchat's roster jumps to a subagent's card in a finished run.
