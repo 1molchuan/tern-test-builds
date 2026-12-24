@@ -22,6 +22,8 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Tables in chats have padded cells and give long text a readable width: short columns wrap to two lines first, then the table scrolls sideways
+- Scrolling a chat takes the GPU far less work under the composer and the Latest button, most of all in light themes
+- Text, emoji and blurred panels use less video memory, and long formatted text wraps to a new width faster
 
 ### Fixed
 
@@ -94,6 +96,7 @@ versions (`src/changelog.rs`).
 - Tern could stay frozen after the display slept and woke until it was restarted
 - Clicking the Tern icon could fail to open a window after starting or restarting Tern from the command line
 - Tern could crash soon after its first launch on M4 Macs running macOS 15.2
+- Tern could use gigabytes of memory and slow down after a browser block kept playing in a window you could not see
 
 #### Windows
 
@@ -113,15 +116,6 @@ versions (`src/changelog.rs`).
 - The file toolbar blocked taps on a video's playback controls on phones; Info is now in the top right corner
 - Videos could go silent after seeking or restarting playback on some Android phones
 - Push notifications and Live Activity updates could stop until Tern restarted after a rate limit
-
-#### macOS
-
-- Tern could use gigabytes of memory and slow down after a browser block kept playing in a window you could not see
-### Fixed
-
-#### iOS & Android
-
-- Scrolling a chat takes the GPU far less work under the composer and the Latest button, most of all in light themes
 
 ## 1.0.3
 
@@ -169,17 +163,6 @@ versions (`src/changelog.rs`).
 - Code in commit messages shows as chips
 - More of Tern is translated into Turkish
 - Font pickers on Windows and Linux show font names in Tern's language
-- The Git toolbar shows a spinner in place of the Fetch, Pull or Push icon while it runs, keeping the commit counts visible
-- Side tabs: switch between Files, Changes and Branches & tags in one click from the Files pane's header
-- Code spans in commit messages show as chips and copy with their backticks
-- Turkish: more of the interface is translated, including the disassembler, explorer and widgets
-- Font pickers on Windows and Linux list fonts by their names in Tern's language first, and find them by English name too
-- A window showing few different characters or emoji uses up to 17 MB less video memory
-- Blurred panels use less video memory
-
-#### macOS
-
-- Tern uses about 7 MB less memory for the system font
 
 #### Windows
 
