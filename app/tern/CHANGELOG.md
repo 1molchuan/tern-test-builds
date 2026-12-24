@@ -189,6 +189,43 @@ versions (`src/changelog.rs`).
 - Menus and tooltips could show Mac keys on Windows and Linux, or ignore shortcuts you changed
 - Some dates and Chinese text showed in English, a Polish label was wrong, and Greek ω showed as Ω
 - Turkish searches missed words with İ or ı in the other case
+- Files pane: confirming a delete after the pane moved to another host deleted the files at those paths on the new host
+- Parts of the window could stay blank or garbled after the computer or its display woke from sleep
+- Additional windows could show you as signed out of Stencil and refuse to start sign-in
+- Programs that show large text (kitty's text sizing) could freeze Tern when they wrote over it
+- Tern could crash when filtering Processes hid the selected process in a scrolled list
+- A program's style sheet could make Tern read local files, or run out of memory on an endless one
+- The lower part of a full-screen program could stay blank after its window shrank and grew back in the background, as tiling window managers do
+- Terminal apps that follow Tern's colors could stay unreadable after switching between light and dark windows or closing one
+- Images that programs such as ratatui apps draw over a colored background came out blank
+- Hindi, Bengali, Tamil, Telugu, Kannada and Malayalam words in terminals showed letters of different sizes with gaps and overlaps, and Khmer and Burmese vowels landed on the next letter
+- omp and other programs resumed after a restart were lost when their folder, such as a network drive, mounted after Tern started; they now wait for it
+- Edit predictions in file editors only appeared when triggered by hand, never after a typing pause
+- Moving the line cursor in a git review could hide the line's code, line number and + or − sign
+- Git blocks kept a branch's old upstream after you set or removed it in a terminal, until a commit or another branch moved
+- Output of git commands could show escaped file names, link to the wrong file or take ` -> ` in a file name for a rename
+- `eza` listings with a short option that takes a value, such as `eza -l -s=age`, showed wrong dates or plain output
+- A link like `#401` in a GitHub block said GitHub did not answer when the number is a pull request; it now opens it
+- Copy, Select All and Use Selection for Find did nothing in the right-click menu of a Files block's preview
+- Rendered Markdown left change marks, the caret and the selection behind when an image loading above them moved the text
+- Links in parentheses in chats and Markdown could take the closing `)` and Korean or other non-Latin text right after it, as in `PR(https://x.dev/1)은`
+- In Nix code, an escape in a string, such as `\"` or `''$`, or braces inside `${…}` could leave the code after it in the wrong colors
+- Buttons in a widget's card dragged the window instead of responding to clicks in the Dock layout
+- Menus, tooltips and keycaps could show Mac symbols on Windows, Linux and Tern Web, or keys you had changed
+- Closing one of several windows left its programs running when an idle mirror showed it; the close question now names anyone still viewing them
+- Git aliases such as `git st` open the same native views as their commands in zsh and bash, and keep their pager when no view can show the output
+- Turkish: search in Settings, pickers and the palette missed words with dotted or dotless I in the other case
+- Closing Tern's first window while another stayed open stopped update checks and Stencil sign-in until a restart
+- The Clock widget and the Branch card's commit times showed English weekday and month names in other interface languages
+- Simplified and Traditional Chinese showed English text in newer Settings, recovery, feedback, agent chat, DevTools Recorder and CLI messages
+- In Polish, open pull requests and issues in GitHub blocks were labeled “Otwórz” (the command) instead of “Otwarty”
+- Greek lowercase omega (ω) showed as a capital Ω in agent chats and other interface text
+- Rust, Python and Go SDKs: programs missed Shift+Enter, Ctrl+Enter and other modified keys inside tmux with `extended-keys` set to `always`
+- Rust and Python SDKs: Alt+Escape merged into the next key, and cursor position replies were taken for F3
+- Python, TypeScript and Go SDKs: programs that turn on paste events (mode 5522) didn't get them
+- SDKs: a cut-off clipboard packet blocked all later input, Ctrl+C included
+- TypeScript SDK: a malformed byte could swallow the next key or arrive as `�`
+- Rust SDK: programs could get Escape late, or the next key as Alt+key, when Tern sent them a message right after it
 
 #### omp & agent chats
 
