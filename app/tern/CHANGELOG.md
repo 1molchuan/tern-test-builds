@@ -62,6 +62,10 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Clicking the path of a file omp is still reading said "File not found" when omp had asked a question about it
+### Fixed
+
+- The added and removed line counts in a git diff's header stacked on two lines, and ran together on phones
+- Tooltips with a long file path ran past their edge and over the window instead of wrapping
 
 ## 1.0.3
 
