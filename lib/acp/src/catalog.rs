@@ -7,6 +7,7 @@ use crate::{
 	install::Installed,
 	launch, news,
 	registry::{self, Registry},
+	runtime,
 };
 
 /// One agent Tern can open a chat with.
@@ -181,7 +182,7 @@ pub const BUILTINS: &[Builtin] = &[
 		news:     news::Source::Changelog(
 			"https://raw.githubusercontent.com/google-antigravity/antigravity-cli/main/CHANGELOG.md",
 		),
-		icon:     None,
+		icon:     Some("app-antigravity"),
 		acp_bin:  None,
 	},
 	Builtin {
@@ -209,7 +210,7 @@ impl Agent {
 
 impl Builtin {
 	/// This built-in as found under `inputs`; `runner` is whether node or bun
-	/// is on `PATH`.
+	/// is on `PATH`, or Tern can bring its own.
 	fn agent(&self, inputs: &Inputs<'_>, runner: bool) -> Agent {
 		let entry = inputs
 			.registry
@@ -278,9 +279,10 @@ pub struct Inputs<'a> {
 
 /// Every agent Tern knows under `inputs`: built-ins, then the user's.
 pub fn detect(inputs: &Inputs<'_>) -> Vec<Agent> {
-	let runner = ["node", "bun"]
-		.iter()
-		.any(|runner| stencil_os::path::which(runner, inputs.path, None).is_some());
+	let runner = runtime::supported()
+		|| ["node", "bun"]
+			.iter()
+			.any(|runner| stencil_os::path::which(runner, inputs.path, None).is_some());
 	BUILTINS
 		.iter()
 		.map(|builtin| builtin.agent(inputs, runner))

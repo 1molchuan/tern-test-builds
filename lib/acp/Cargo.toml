@@ -16,6 +16,8 @@ parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+# `zip`: unpacks the Bun Tern brings to machines without node or bun.
+stencil-archive.workspace = true
 # `semver::Version`: ordering agents' releases.
 stencil-deps.workspace = true
 # `console::windowless` (agents start without a console window on Windows) and

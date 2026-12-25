@@ -673,6 +673,16 @@ vi = "Không tìm thấy `{program}` trên PATH"
 zh-Hans = "在 PATH 中找不到 `{program}`"
 zh-Hant = "在 PATH 中找不到 `{program}`"
 
+[error.runtime_failed]
+en = "Bun, which runs this agent, couldn't be installed: {error}"
+zh-Hans = "无法安装运行此智能体所需的 Bun：{error}"
+zh-Hant = "無法安裝執行此智慧代理所需的 Bun：{error}"
+
+[error.runtime_checksum]
+en = "the download of {name} doesn't match its checksum"
+zh-Hans = "下载的 {name} 与校验和不符"
+zh-Hant = "下載的 {name} 與校驗和不符"
+
 [error.runner_needed]
 en = "Node.js (npm) or Bun is needed to install {package}"
 ar = "يتطلّب تثبيت {package} توفر Node.js (npm) أو Bun"
@@ -987,6 +997,11 @@ ur = "{program} شروع نہیں ہو سکا: {source}"
 vi = "không thể khởi động {program}: {source}"
 zh-Hans = "无法启动 {program}：{source}"
 zh-Hant = "無法啟動 {program}：{source}"
+
+[install.runtime]
+en = "Downloading Bun {version}"
+zh-Hans = "正在下载 Bun {version}"
+zh-Hant = "正在下載 Bun {version}"
 
 [install.progress]
 en = "Installing {package}"

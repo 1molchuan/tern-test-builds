@@ -147,17 +147,22 @@ pub fn icon_path(dirs: &Dirs, id: &str) -> PathBuf {
 	dirs.cache.join("icons").join(format!("{id}.svg"))
 }
 
-/// The HTTP agent for the registry and release notes: rustls with the
-/// platform's trust store, connecting within 10 s, each request done within 30
-/// s.
+/// The HTTP agent for the registry and release notes: each request done
+/// within 30 s.
 pub(crate) fn http_agent(user_agent: &str) -> ureq::Agent {
+	http_agent_within(user_agent, Duration::from_secs(30))
+}
+
+/// An HTTP agent whose requests are done within `timeout`: rustls with the
+/// platform's trust store, connecting within 10 s.
+pub(crate) fn http_agent_within(user_agent: &str, timeout: Duration) -> ureq::Agent {
 	let tls = TlsConfig::builder()
 		.provider(TlsProvider::Rustls)
 		.root_certs(RootCerts::PlatformVerifier)
 		.build();
 	let config = ureq::Agent::config_builder()
 		.tls_config(tls)
-		.timeout_global(Some(Duration::from_secs(30)))
+		.timeout_global(Some(timeout))
 		.timeout_connect(Some(Duration::from_secs(10)))
 		.user_agent(user_agent)
 		.build();

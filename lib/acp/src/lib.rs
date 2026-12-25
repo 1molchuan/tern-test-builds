@@ -42,6 +42,7 @@ pub mod launch;
 pub mod news;
 pub mod registry;
 pub mod rpc;
+mod runtime;
 pub mod traffic;
 
 pub use agent_client_protocol_schema::{ProtocolVersion, v1 as acp};

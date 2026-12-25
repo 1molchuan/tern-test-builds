@@ -208,7 +208,8 @@ yourself instead, list `TERN_EXE`, `TERN_PANE`, `TERN_PANE_SOCKET`,
 
 When a delegated agent can't start, its task fails at once and the agent that
 asked learns why. The first start of Claude Code or Codex as a chat on a
-machine needs npm or Bun there. If your Codex configuration sets
+machine without npm or Bun downloads Tern's own copy of Bun, which other
+programs don't see. If your Codex configuration sets
 `shell_environment_policy.include_only`, add `TERN_*` to it, or Codex can't
 call other agents.
 

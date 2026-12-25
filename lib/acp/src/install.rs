@@ -21,7 +21,7 @@ use tokio::io::AsyncRead;
 use crate::{
 	Dirs,
 	catalog::{Agent, Launch},
-	registry,
+	registry, runtime,
 };
 
 /// What `agents/<id>/installed.json` records.
@@ -49,12 +49,16 @@ pub enum Progress {
 /// Why an install failed.
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
-	/// Neither npm (with node) nor bun is on `PATH`.
+	/// Neither npm (with node) nor bun is on `PATH`, and Bun has no build for
+	/// this machine.
 	#[error("{}", stencil_i18n::tr!("error.runner_needed", package = package.as_str()))]
 	NoRunner {
 		/// The npm package.
 		package: String,
 	},
+	/// Tern's own Bun could not be downloaded or is not the release expected.
+	#[error("{}", stencil_i18n::tr!("error.runtime_failed", error = _0.as_str()))]
+	Runtime(String),
 	/// npm or bun failed.
 	#[error("{}", stencil_i18n::tr!("error.install_failed", status = status.to_string(), output = output.as_str()))]
 	Npm {
@@ -83,15 +87,17 @@ const NPM: &str = if cfg!(windows) { "npm.cmd" } else { "npm" };
 
 /// Installs `agent`'s npm adapter at its target version.
 ///
-/// Returns at once when `installed.json` already records that version. `path`
-/// is the `PATH` npm and bun are looked up on and run under. Holds
+/// Returns at once when `installed.json` already records that version and
+/// what runs it is still there. `path` is the `PATH` npm and bun are looked
+/// up on and run under; with neither there, Tern downloads its own Bun
+/// ([`runtime`]). Holds
 /// `agents/<id>/.lock` for the whole install, so concurrent installs of one
 /// agent wait for each other.
 ///
 /// # Errors
 ///
 /// [`InstallError::Unsupported`] for an agent without an adapter; otherwise
-/// a missing runner, a failed npm or bun, or a file operation.
+/// a missing runner, a failed download, npm or bun, or a file operation.
 pub fn ensure(
 	agent: &Agent,
 	dirs: &Dirs,
@@ -112,10 +118,11 @@ pub fn ensure(
 	lock.lock()?;
 	if let Some(previous) = installed(&agent.id, dirs)
 		&& previous.version == *version
+		&& runtime::find(previous.runner.as_deref().unwrap_or("node"), dirs, path).is_some()
 	{
 		return Ok(previous);
 	}
-	let done = npm(package, version, &dir, path, progress)?;
+	let done = npm(package, version, &dir, dirs, path, progress)?;
 	let json = serde_json::to_vec_pretty(&done).map_err(io::Error::other)?;
 	registry::write_atomic(&dir.join("installed.json"), &json)?;
 	tracing::info!("agent installed");
@@ -142,11 +149,12 @@ pub fn installed(id: &str, dirs: &Dirs) -> Option<Installed> {
 }
 
 /// Installs `package@version` into `dir` with npm (when node is there too),
-/// else bun.
+/// else bun, Tern's own if need be.
 fn npm(
 	package: &str,
 	version: &str,
 	dir: &Path,
+	dirs: &Dirs,
 	path: &OsStr,
 	progress: &mut dyn FnMut(Progress),
 ) -> Result<Installed, InstallError> {
@@ -162,7 +170,7 @@ fn npm(
 			&spec,
 		]);
 		(command, "node")
-	} else if let Some(bun) = which("bun", path, None) {
+	} else if let Some(bun) = runtime::ensure_bun(dirs, path, progress)? {
 		let mut command = Command::new(bun);
 		command
 			.args(["add", "--cwd"])
