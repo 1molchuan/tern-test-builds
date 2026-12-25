@@ -22,7 +22,7 @@ use std::{collections::BTreeMap, rc::Rc};
 #[cfg(desktop)]
 use stencil_acp::catalog::{Agent, Launch, Source};
 use stencil_kit::{
-	MenuItem,
+	ColorWell, ColorWellAction, MenuItem,
 	prefs::{self as kit, Steps, row, section, segmented, stepper, switch, text},
 };
 #[cfg(desktop)]
@@ -40,9 +40,9 @@ use crate::{
 	settings::{
 		AgentPlacement, DEFAULT_AGENT, MAX_HIBERNATE_IDLE_MINUTES, MAX_HIBERNATE_RSS_MB,
 		THOUGHT_LINES_RANGE,
-		agents::{AgentSettings, McpTransport},
+		agents::{AgentSettings, Light, McpTransport},
 	},
-	view::{commands::Command, keymap::command_label as key, menus},
+	view::{agent_panel::lights, commands::Command, keymap::command_label as key, menus},
 };
 
 /// The agents section the host rows edit: the focused tab's host's, which
@@ -60,6 +60,7 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 	#[cfg(desktop)]
 	live_voice(doc, prefs, model);
 	notifications(doc, prefs, model);
+	lights(doc, prefs, model);
 	hibernation(doc, prefs, model);
 	#[cfg(desktop)]
 	acp_chats(doc, prefs, model);
@@ -490,6 +491,33 @@ fn hibernation(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		|s| s.hibernate.lazy_restore,
 		|s, v| s.hibernate.lazy_restore = v,
 	);
+}
+
+/// Status lights: a color per state, each back to Tern's own by its "none".
+fn lights(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.lights"));
+	for light in Light::ALL {
+		let label = lights::label(light);
+		let ctl = row(doc, prefs, sec, &label, "");
+		doc.mount_component::<ColorWell>(
+			ctl,
+			ColorWell::<()>::default()
+				.value(model.settings.agents.light(light))
+				.none(stencil_i18n::tr!("prefs.pages.automatic"))
+				.label(label.into_owned()),
+		);
+		doc.on_action::<ColorWellAction>(ctl, move |doc, ColorWellAction::Change(color)| {
+			super::with_model(doc, prefs, |m| {
+				let colors = &mut m.settings.agents.light_colors;
+				match color {
+					Some(color) => colors.insert(light.key().to_owned(), color.clone()),
+					None => colors.remove(light.key()),
+				};
+			});
+			kit::save_with::<TernPrefsModel>(doc, prefs, At::Client);
+			true
+		});
+	}
 }
 
 /// Notifications: which agent events post a system notification while Tern

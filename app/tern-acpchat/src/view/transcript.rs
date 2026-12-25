@@ -725,7 +725,7 @@ fn footer(turn: &Turn, entry: u64) -> Node<Msg> {
 
 /// Output tokens per second of generation: from the first output to the
 /// end, so the wait for the model to start doesn't dilute it.
-fn output_rate(turn: &Turn, output: u64) -> Option<f64> {
+pub(super) fn output_rate(turn: &Turn, output: u64) -> Option<f64> {
 	let end = turn.started.checked_add(turn.took?)?;
 	let from = turn
 		.first
@@ -778,17 +778,17 @@ fn error_card(
 	card.into()
 }
 
-/// A row of card buttons (`omp.actions` of `omp.btn`s), keyed `actions`;
-/// `name` (the agent's) goes into their labels.
+/// An error card's ways out (`omp.error.actions`), keyed `actions`; `name`
+/// (the agent's) goes into their labels.
 fn buttons(actions: &[CardAction], name: &str) -> Node<Msg> {
 	ui::row()
 		.key("actions")
-		.role("omp.actions")
+		.role("omp.error.actions")
 		.gap("sm")
 		.children(actions.iter().map(|&a| {
 			ui::row()
 				.key(a.key())
-				.role("omp.btn")
+				.role("omp.error.action")
 				.gap("xs")
 				.align("center")
 				.actions(Actions::new().click(a.key()))

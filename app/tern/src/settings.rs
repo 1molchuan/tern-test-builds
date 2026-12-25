@@ -706,6 +706,11 @@ pub struct Settings {
 	/// [`MIN_TABS_WIDTH`]–[`MAX_TABS_WIDTH`]). `None` uses the layout's
 	/// default (`236` for vertical tabs, `212` for Rail).
 	pub tabs_width:              Option<u16>,
+	/// Custom width of the Agents sidebar beside tabs across the top (CSS px
+	/// at the frame's zoom, [`MIN_AGENTS_WIDTH`]–[`MAX_AGENTS_WIDTH`]);
+	/// `None` is [`DEFAULT_AGENTS_WIDTH`]. Beside vertical tabs it takes
+	/// their column's.
+	pub agents_width:            Option<u16>,
 	/// A wheel or trackpad scroll over the side tabs selects the next or
 	/// previous tab instead of scrolling them (Settings › Appearance ›
 	/// Scroll over side tabs to switch tabs): `view::vtabs`.
@@ -1233,6 +1238,16 @@ pub const DEFAULT_TABS_WIDTH: u16 = 236;
 /// Studio's and Rail's column headers with an account avatar and Rail's
 /// default two-line tab column without clipping.
 pub const MIN_TABS_WIDTH: u16 = 212;
+
+/// The Agents sidebar's default width (CSS px at the frame's zoom).
+pub const DEFAULT_AGENTS_WIDTH: u16 = 310;
+
+/// The narrowest Agents sidebar: its two tools still fit side by side.
+pub const MIN_AGENTS_WIDTH: u16 = 220;
+
+/// The widest Agents sidebar (the view also keeps it within 42% of the
+/// window).
+pub const MAX_AGENTS_WIDTH: u16 = 640;
 
 /// The widest side tab column (CSS px at the frame's zoom; the view also
 /// keeps it within 45% of the window).
@@ -1815,6 +1830,9 @@ impl Settings {
 		settings.tabs_width = settings
 			.tabs_width
 			.map(|px| px.clamp(MIN_TABS_WIDTH, MAX_TABS_WIDTH));
+		settings.agents_width = settings
+			.agents_width
+			.map(|px| px.clamp(MIN_AGENTS_WIDTH, MAX_AGENTS_WIDTH));
 		settings.frames_queued = settings.frames_queued.clamp(1, MAX_FRAMES_QUEUED);
 		settings.scroll_speed = settings
 			.scroll_speed

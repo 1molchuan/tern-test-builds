@@ -26089,6 +26089,16 @@ vi = "Thẻ mới"
 zh-Hans = "新建标签页"
 zh-Hant = "新增分頁"
 
+[prefs.agents.lights]
+en = "Status lights"
+zh-Hans = "状态灯"
+zh-Hant = "狀態燈"
+
+[prefs.agents.light_idle]
+en = "Idle"
+zh-Hans = "空闲"
+zh-Hant = "閒置"
+
 [prefs.agents.notifications]
 en = "Notifications"
 ar = "الإشعارات"

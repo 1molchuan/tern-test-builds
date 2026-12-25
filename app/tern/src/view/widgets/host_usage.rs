@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// One host's omp, as its daemon reports it.
-pub(in crate::view::widgets) struct HostUsage {
+pub(in crate::view) struct HostUsage {
 	/// The host.
 	pub(super) host: HostId,
 	/// Its name, as of the last answer.

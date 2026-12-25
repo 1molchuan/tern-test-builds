@@ -108,7 +108,7 @@ use host_usage::HostUsage;
 
 /// Where a provider's reading comes from.
 #[derive(Clone, Copy)]
-pub(super) enum Source<'a> {
+pub(in crate::view) enum Source<'a> {
 	/// This machine's omp.
 	Here,
 	/// A remote host's omp.
@@ -141,7 +141,7 @@ impl Feeds {
 	}
 
 	/// The reading shown of each provider.
-	pub(super) fn providers(&self) -> impl Iterator<Item = &crate::usage::Provider> {
+	pub(in crate::view) fn providers(&self) -> impl Iterator<Item = &crate::usage::Provider> {
 		self.readings().map(|(p, ..)| p).filter(|p| {
 			self
 				.provider(&p.id)
@@ -181,7 +181,10 @@ impl Feeds {
 	/// Why the last run behind `source` brought no report. Without a reading
 	/// to show (`None`): why each omp asked gave none, a line each, the
 	/// focused host's first and the other machines' by name.
-	pub(super) fn failure<'a>(&'a self, source: Option<Source<'a>>) -> Option<Cow<'a, str>> {
+	pub(in crate::view) fn failure<'a>(
+		&'a self,
+		source: Option<Source<'a>>,
+	) -> Option<Cow<'a, str>> {
 		match source {
 			Some(Source::Host(usage)) => usage.failed.as_deref().map(Cow::Borrowed),
 			Some(Source::Chat) => None,
@@ -207,7 +210,7 @@ impl Feeds {
 	}
 
 	/// Whether any omp has reported yet, whatever it told.
-	pub(super) fn reported(&self) -> bool {
+	pub(in crate::view) fn reported(&self) -> bool {
 		self.usage.is_some() || self.hosts.iter().any(|usage| usage.report.is_some())
 	}
 
@@ -343,6 +346,16 @@ impl Feeds {
 
 /// What the bar (and the editor, for its previews) needs fed now.
 fn needs(app: &Tern) -> Needs {
+	let mut needs = bar_needs(app);
+	if app.agent_panel.shows_usage() {
+		needs.usage = true;
+		needs.clock = true;
+	}
+	needs
+}
+
+/// What the widget bar needs.
+fn bar_needs(app: &Tern) -> Needs {
 	if !super::has_bar(app) {
 		return Needs::default();
 	}

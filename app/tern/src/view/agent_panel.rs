@@ -2,10 +2,13 @@
 //! particular machine. An agent can have delegated task subtasks (backed by
 //! orchestration records and/or live panes) and in-surface subagent children.
 
+pub(super) mod lights;
 mod overlay;
+mod resize;
 mod state;
 #[cfg(all(test, desktop))]
 mod tests;
+mod usage;
 
 use std::path::{Path, PathBuf};
 
@@ -24,8 +27,7 @@ use self::{
 use super::{
 	Tern,
 	commands::Command,
-	deck::{self, Deck},
-	phone,
+	deck, phone,
 	reactive::{self, Change, Phase, Reaction},
 	stage,
 	standing::{self, Group},
@@ -57,6 +59,56 @@ pub(super) struct Panel {
 	active:           Option<ItemKey>,
 	focus_list:       bool,
 	overlay:          Overlay,
+	/// Where the providers' usage draws.
+	usage_slot:       Option<NodeId>,
+	/// The drag of its edge under way.
+	drag:             Option<resize::Drag>,
+	/// What each chat's transcript tells of its tokens, as of a revision.
+	turn_tokens:      HashMap<u64, (TranscriptStamp, Option<u64>)>,
+	/// When its rows were last brought up to date (document ms).
+	refreshed:        f64,
+	/// A refresh for output since then is due.
+	due:              bool,
+}
+
+/// A chat's surface and the revision of its transcript.
+type TranscriptStamp = (stencil_term::surface::SurfaceId, Option<stencil_term::surface::EpochId>);
+
+/// The least time between refreshes for output alone (ms): every agent's
+/// output, on every host, asks for one, and so does the echo of each key.
+const OUTPUT_EVERY_MS: f64 = 200.0;
+
+impl Panel {
+	/// Whether it shows the AI providers' usage, which the widgets' feed
+	/// then reads.
+	pub const fn shows_usage(&self) -> bool {
+		self.open && self.usage
+	}
+
+	/// The tokens `pane`'s agent used. A transcript is read again only once
+	/// it changed, not as its composer does.
+	fn tokens(&mut self, pane: &Pane) -> Option<u64> {
+		use crate::agent_snapshot as read;
+		if let Some(n) = pane.status().and_then(|s| s.tokens) {
+			return Some(n);
+		}
+		let screen = pane.term.as_ref().or(pane.ended.as_ref())?.screen();
+		if let Some(n) = read::reported_tokens(screen) {
+			return Some(n);
+		}
+		let surface = read::chat_surface(screen)?;
+		let doc = surface.doc();
+		let stamp = (surface.key(), doc.get("main").map(|main| doc.subtree_epoch(main)));
+		let turn = match self.turn_tokens.get(&pane.id) {
+			Some((read, tokens)) if *read == stamp => *tokens,
+			_ => {
+				let tokens = read::turn_tokens(doc);
+				self.turn_tokens.insert(pane.id, (stamp, tokens));
+				tokens
+			},
+		};
+		turn.or_else(|| read::context_tokens(doc))
+	}
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -168,6 +220,7 @@ pub(super) fn install(app: &mut Tern) {
 	let doc = &mut app.ui;
 	let body = doc.body();
 	let mut slot = None;
+	let mut usage = None;
 	let mut list = None;
 	let root = ui!(retain doc, body =>
 		<aside id="tn-agents" aria-label={tr!("core.palette_group.agents")}>
@@ -180,6 +233,7 @@ pub(super) fn install(app: &mut Tern) {
 					<i:server/><span id="ap-switch-label"/>
 				</button>
 			</div>
+			<div ref={&mut usage} class="ap-usage" hidden/>
 			<div class="ap-section">
 				<span id="ap-section-label"/>
 				<button class="icon-btn" id="ap-add-host"
@@ -190,6 +244,7 @@ pub(super) fn install(app: &mut Tern) {
 	);
 	let list = list.expect("agent list");
 	app.agent_panel.list = Some(list);
+	app.agent_panel.usage_slot = usage;
 	// The phone sheet can cover a natively hosted browser or PDF.
 	doc.set_native_hole(root, true);
 	let search = SearchField::default()
@@ -359,6 +414,7 @@ pub(super) fn install(app: &mut Tern) {
 		true
 	});
 	reactive::install::<Panel>(doc, list, ());
+	resize::mount(app, root);
 	locale_changed(app);
 }
 
@@ -416,7 +472,10 @@ fn act(app: &mut Tern, action: Action) {
 				set.insert(key);
 			}
 		},
-		Action::Usage => app.agent_panel.usage = !app.agent_panel.usage,
+		Action::Usage => {
+			app.agent_panel.usage = !app.agent_panel.usage;
+			super::widgets::sync(app);
+		},
 		Action::ToggleCompleted(parent_id) => {
 			if !app.agent_panel.hidden_completed.remove(&parent_id) {
 				app.agent_panel.hidden_completed.insert(parent_id);
@@ -501,7 +560,26 @@ impl Reaction for Panel {
 	const PHASE: Phase = Phase::Details;
 	const SCREENS: bool = true;
 
-	fn react(app: &mut Tern, list: NodeId, (): &(), _: Change) {
+	fn react(app: &mut Tern, list: NodeId, (): &(), change: Change) {
+		if change == Change::Full {
+			lights::sync(app);
+		} else if app.agent_panel.open {
+			let wait = app.agent_panel.refreshed + OUTPUT_EVERY_MS - app.ui.now;
+			if wait > 0.0 {
+				if !std::mem::replace(&mut app.agent_panel.due, true) {
+					app.ui.after_for(list, wait, move |doc| {
+						super::defer_tracked(doc, move |app| {
+							if app.agent_panel.due {
+								Self::react(app, list, &(), Change::Screens);
+							}
+						});
+					});
+				}
+				return;
+			}
+		}
+		app.agent_panel.due = false;
+		app.agent_panel.refreshed = app.ui.now;
 		let open = app.agent_panel.open && !app.is_embed();
 		let is_phone = phone::on(app);
 		let doc = &mut app.ui;
@@ -523,6 +601,13 @@ impl Reaction for Panel {
 			app.agent_panel.focus_list = false;
 			return;
 		}
+		if change == Change::Full {
+			resize::sync(app);
+			if let Some(slot) = app.agent_panel.usage_slot {
+				usage::sync(app, slot);
+			}
+		}
+		let doc = &mut app.ui;
 		let field = app.agent_panel.field.expect("mounted search");
 		let query = doc.input_value(field.input).trim().to_lowercase();
 		if app.agent_panel.search_query != query {
@@ -1370,10 +1455,9 @@ fn build_row(
 	let host_id = host_of(pane_id);
 	let node = ctx.session.host(host_id)?;
 	let mut card = deck::Card::of(ctx.session, pane);
+	// The row's light tells its state.
+	card.mark = None;
 	let group = state::group_of(pane);
-	if group == Group::Idle {
-		card.mark = None;
-	}
 	#[cfg(native)]
 	let thread_id = pane.agent.thread.as_ref().map(|t| t.id.as_str());
 	#[cfg(native)]
@@ -1393,11 +1477,7 @@ fn build_row(
 		(None, s, None, TaskOps::compute(s, None, false, true))
 	};
 	let detail = if panel.usage {
-		let tokens = pane.status().and_then(|s| s.tokens).or_else(|| {
-			let term = pane.term.as_ref().or(pane.ended.as_ref())?;
-			crate::agent_snapshot::snapshot(term.screen(), "", "", false, 0).tokens
-		});
-		tokens.map_or_else(|| "—".to_owned(), |n| format!("{n} tokens"))
+		panel.tokens(pane).map_or_else(String::new, usage::tokens)
 	} else if is_link {
 		#[cfg(native)]
 		let (since_ms, ended_ms) = if let Some(t) = task {
@@ -1533,6 +1613,9 @@ fn machines(session: &Session, panel: &mut Panel, query: &str, is_phone: bool) -
 	let now_ms = u64::try_from(now.as_millisecond()).unwrap_or_default();
 	let focused = session.focus_id();
 	panel.children.retain(|&id, _| session.pane(id).is_some());
+	panel
+		.turn_tokens
+		.retain(|&id, _| session.pane(id).is_some());
 	panel
 		.hidden_completed
 		.retain(|&id| session.pane(id).is_some());
@@ -1676,6 +1759,21 @@ fn fold(doc: &mut Document, parent: NodeId, key: Folder, open: bool) -> NodeId {
 	)
 }
 
+/// An agent's own light: a dot in every state it can tell, its color the
+/// state's; a subtask's finish and failure have marks of their own
+/// ([`paint_status_mark`]).
+fn paint_light(doc: &mut Document, parent: NodeId, state: SubtaskState) -> NodeId {
+	match state {
+		SubtaskState::Task(State::Done) => ui!(retain doc, parent =>
+			<span class="ap-st" data-task-state="done" aria-hidden="true"><span class="ap-dot done"/></span>
+		),
+		SubtaskState::Task(State::Failed) => ui!(retain doc, parent =>
+			<span class="ap-st" data-task-state="failed" aria-hidden="true"><span class="ap-dot failed"/></span>
+		),
+		state => paint_status_mark(doc, parent, state),
+	}
+}
+
 fn paint_status_mark(doc: &mut Document, parent: NodeId, state: SubtaskState) -> NodeId {
 	match state {
 		SubtaskState::Task(State::Queued) => ui!(retain doc, parent =>
@@ -1800,8 +1898,9 @@ fn agent(
 					tabindex={if agent_active { "0" } else { "-1" }}
 					data-ap-idx={index_map.get(&agent_key).map(usize::to_string)}
 					on:click={Action::Open(pane_id, None)}>
+					{|doc, parent| paint_light(doc, parent, row.state)}
 					<span class="ap-icon" memo={card}>
-						{|doc, parent| deck::mount(doc, parent, &Deck { cards: vec![card], ..Deck::default() }, None)}
+						{|doc, parent| deck::face(doc, parent, &card)}
 					</span>
 					<span class="ap-name">{row.title.as_str()}</span>
 					if count > 0 && !row.open { <span class="ap-meta">{count}</span> }

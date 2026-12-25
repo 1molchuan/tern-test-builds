@@ -1,5 +1,10 @@
 # Stage, panes, and terminal chrome.
 
+[stage.agent_panel.no_usage]
+en = "No account reports usage limits"
+zh-Hans = "没有账号提供用量限额"
+zh-Hant = "沒有帳號提供用量限額"
+
 [stage.delegate.choose]
 en = "Delegate to agents or reference chats"
 zh-Hans = "委派智能体与引用会话"

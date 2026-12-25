@@ -81,6 +81,60 @@ pub struct AgentSettings {
 	/// with Allow and Deny when one asks for approval. It rides on the
 	/// notifications above: with both off, no computer reaches the phone.
 	pub live_activity:          bool = true,
+	/// Colors of agents' status lights in the Agents sidebar and on tabs, as
+	/// `#rrggbb` by state (`working`, `waiting`, `done`, `failed`, `idle`);
+	/// a state left out has Tern's own.
+	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
+	pub light_colors:           BTreeMap<String, String>,
+}
+
+/// A status light: what an agent is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Light {
+	/// It works.
+	Working,
+	/// It waits on you.
+	Waiting,
+	/// It finished its turn.
+	Done,
+	/// It failed.
+	Failed,
+	/// Nothing.
+	Idle,
+}
+
+impl Light {
+	/// Every light, in the order Settings lists them.
+	pub const ALL: [Self; 5] = [Self::Working, Self::Waiting, Self::Done, Self::Failed, Self::Idle];
+
+	/// Its key in [`AgentSettings::light_colors`].
+	pub const fn key(self) -> &'static str {
+		match self {
+			Self::Working => "working",
+			Self::Waiting => "waiting",
+			Self::Done => "done",
+			Self::Failed => "failed",
+			Self::Idle => "idle",
+		}
+	}
+
+	/// The custom property with its color.
+	pub const fn var(self) -> &'static str {
+		match self {
+			Self::Working => "--ag-working",
+			Self::Waiting => "--ag-waiting",
+			Self::Done => "--ag-done",
+			Self::Failed => "--ag-failed",
+			Self::Idle => "--ag-idle",
+		}
+	}
+}
+
+impl AgentSettings {
+	/// The color chosen for `light`, when it is one.
+	pub fn light(&self, light: Light) -> Option<String> {
+		stencil_kit::parse_hex(self.light_colors.get(light.key())?)
+	}
 }
 
 /// The agent chooses any value left unset.

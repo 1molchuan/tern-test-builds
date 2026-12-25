@@ -127,15 +127,17 @@
    A text-only tab's monochrome face takes it as its ink (layouts.css); a
    full-color tile wears it as a pip on its lower right corner. */
 	:is(.tn-dk-c, .tn-face) {
-		&[data-st='working'],
+		&[data-st='working'] {
+			--st: var(--ag-working);
+		}
 		&[data-st='bell'] {
 			--st: var(--accent);
 		}
 		&[data-st='waiting'] {
-			--st: var(--warn);
+			--st: var(--ag-waiting);
 		}
 		&[data-st='failed'] {
-			--st: var(--bad);
+			--st: var(--ag-failed);
 		}
 	}
 	/* working: a face pulses, a tile's gloss sweeps across it (its pip

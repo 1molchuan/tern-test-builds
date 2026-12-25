@@ -1,6 +1,15 @@
 /* The navigator shares the vertical tabs' footprint, and keeps the
    horizontal tab strip available while switching workspaces. */
 @scope (html) {
+	/* Agents' status lights, here and on tabs (deck.css). The user's own
+	   colors stand in for these (agent_panel/lights.rs). */
+	:scope {
+		--ag-working: light-dark(#0a7fd4, #4cb8ff);
+		--ag-waiting: var(--warn);
+		--ag-done: var(--ok);
+		--ag-failed: var(--bad);
+		--ag-idle: var(--t4);
+	}
 	#tn-agents {
 		display: none;
 	}
@@ -55,7 +64,7 @@
 		color: var(--t1);
 	}
 	html.tn-agents-open {
-		--ap-width: min(310px, 42vw);
+		--ap-width: var(--ap-w, 310px);
 		/* Sharing the window's vibrancy with the tab strip keeps the
 		   opacity chosen in Appearance. Painting --bg-2 here doubles it. */
 		#tn-agents {
@@ -77,6 +86,10 @@
 		&.tabs-v {
 			--ap-width: var(--vt-w);
 			#sidebar > :not(.tn-vt-grip) {
+				display: none;
+			}
+			/* The tab column's edge sizes both. */
+			.ap-grip {
 				display: none;
 			}
 			#tn-agents {
@@ -118,6 +131,9 @@
 		}
 		/* The phone drawer floats over the transcript. A single frosted
 		   layer keeps the moving terminal out of the text and hit areas. */
+		&.tn-phone .ap-grip {
+			display: none;
+		}
 		&.tn-phone #tn-agents {
 			top: calc(var(--ph-top, 52px) + 6px);
 			bottom: max(8px, var(--tn-home-clear));
@@ -286,6 +302,109 @@
 			text-box: trim-both cap alphabetic;
 		}
 	}
+	/* The edge that sizes the navigator (resize.rs), as the tab column's
+	   (tabs.css .tn-vt-grip): a line on hover and while dragged. */
+	.ap-grip {
+		position: absolute;
+		z-index: 6;
+		top: 0;
+		bottom: 0;
+		right: -3px;
+		width: 7px;
+		cursor: col-resize;
+		-webkit-app-region: no-drag;
+		transition: background 0.15s var(--ease);
+		&:hover,
+		&.dragging {
+			transition: background 0s;
+			background: linear-gradient(90deg, transparent 3px, var(--l4) 3px 4px, transparent 4px);
+		}
+	}
+	/* The providers' limits, a line per window. */
+	.ap-usage {
+		display: flex;
+		flex-direction: column;
+		flex: none;
+		gap: 12px;
+		max-height: 40%;
+		overflow-y: auto;
+		scrollbar-width: none;
+		padding: 12px 8px 8px;
+		&[hidden] {
+			display: none;
+		}
+	}
+	.ap-usage-note {
+		font-size: 12px;
+		line-height: 1.4;
+		color: var(--t3);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.ap-prov {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		&.held {
+			opacity: 0.6;
+		}
+	}
+	.ap-prov-name {
+		font-size: 12px;
+		font-weight: 550;
+		color: var(--t1);
+		text-box: trim-both cap alphabetic;
+	}
+	.ap-win {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+		color: var(--t3);
+		span {
+			text-box: trim-both cap alphabetic;
+		}
+		.ap-win-name {
+			flex: none;
+			width: 34px;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
+		.ap-win-bar {
+			flex: 1;
+			min-width: 0;
+			height: 4px;
+			border-radius: 2px;
+			overflow: hidden;
+			background: var(--fill-3);
+			i {
+				display: block;
+				height: 100%;
+				border-radius: inherit;
+				background: var(--t2);
+			}
+		}
+		.ap-win-pct {
+			flex: none;
+			width: 32px;
+			text-align: right;
+			color: var(--t1);
+		}
+		.ap-win-reset {
+			flex: none;
+			width: 44px;
+			text-align: right;
+			white-space: nowrap;
+		}
+		&[data-level='high'] .ap-win-bar i {
+			background: var(--warn);
+		}
+		&[data-level='spent'] .ap-win-bar i {
+			background: var(--bad);
+		}
+	}
 	.ap-search {
 		flex: none;
 		margin: 0 0 6px;
@@ -410,11 +529,18 @@
 	:is(.ap-host, .ap-dir, .ap-agent).leaf {
 		padding-left: calc(var(--ap-hit) + 4px);
 	}
+	/* Agents in one ink, fading along the mark: their brands' colors would
+	   compete with the lights. */
 	.ap-icon {
 		display: flex;
 		align-items: center;
 		flex: none;
-		--dk: 18px;
+		font-size: 16px;
+		color: var(--t1);
+		mask-image: linear-gradient(145deg, #000 30%, rgb(0 0 0 / 45%));
+		.ico {
+			color: inherit;
+		}
 	}
 	.ap-name,
 	.ap-meta {
@@ -456,41 +582,59 @@
 			height: 13px;
 			color: var(--t3);
 		}
+		&[data-task-state="starting"] .ico {
+			color: var(--ag-working);
+		}
+		&[data-task-state="done"] .ico {
+			color: var(--ag-done);
+		}
 		&[data-task-state="failed"] .ico {
-			color: var(--bad-ink);
+			color: var(--ag-failed);
 		}
 	}
 	.ap-dot {
-		width: 6px;
-		height: 6px;
-		border-radius: 999px;
+		position: relative;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
 		corner-shape: round;
 		flex: none;
-		/* Running uses Tern's existing working accent pulse (deck.css), no glow.
-		   Only AwaitingApproval uses the warning color so both separate at a glance. */
+		/* A ring leaves the light while the agent works. */
 		&.working {
-			background: var(--accent);
-			animation: apWorking 2.4s ease-in-out infinite;
+			background: var(--ag-working);
+			&::after {
+				content: '';
+				position: absolute;
+				inset: 0;
+				border-radius: inherit;
+				border: 1px solid var(--ag-working);
+				animation: apWorking 1.8s var(--out) infinite;
+			}
 		}
 		&.warn {
-			background: var(--warn);
+			background: var(--ag-waiting);
+		}
+		&.done {
+			background: var(--ag-done);
+		}
+		&.failed {
+			background: var(--ag-failed);
 		}
 		&.idle {
-			background: var(--t4);
+			width: 6px;
+			height: 6px;
+			background: var(--ag-idle);
 		}
 	}
 	@keyframes apWorking {
-		0%,
+		0% {
+			opacity: 0.9;
+			transform: scale(1);
+		}
+		80%,
 		100% {
-			opacity: 1;
-		}
-		50% {
-			opacity: 0.3;
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.ap-dot.working {
-			animation: none;
+			opacity: 0;
+			transform: scale(2);
 		}
 	}
 	.ap-sub-text {

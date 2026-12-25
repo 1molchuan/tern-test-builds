@@ -88,6 +88,92 @@ fn feed_frame(s: &mut Session, id: u64, ops: serde_json::Value) {
 		.feed(format!("\x1b_tsp;f;{body}\x1b\\").as_bytes());
 }
 
+fn pointer(app: &mut Tern, kind: &str, x: f32, clicks: u32) {
+	use stencil_ui::{InputEvent, Pointer, PointerButton};
+	let (y, button, pointer) = (400.0, PointerButton::Primary, Pointer::MOUSE);
+	let mods = stencil_ui::Modifiers::default();
+	app.ui.handle_input(match kind {
+		"down" => InputEvent::PointerDown { x, y, button, clicks, pointer, mods },
+		"move" => InputEvent::PointerMove { x, y, pointer, mods },
+		_ => InputEvent::PointerUp { x, y, button, pointer, mods },
+	});
+	app.drain_deferred();
+	app.ui.update(app.ui.now + 16.0);
+}
+
+#[test]
+fn dragging_the_edge_sizes_the_sidebar_and_a_double_click_brings_its_width_back() {
+	let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp/project"), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	toggle(&mut app);
+	app.ui.update(100.0);
+	let width = |app: &Tern| {
+		let panel = app.ui.get_element_by_id("tn-agents").unwrap();
+		app.ui.rect(panel).raw().w
+	};
+	let normal = width(&app);
+	pointer(&mut app, "down", normal, 1);
+	pointer(&mut app, "move", normal + 80.0, 1);
+	pointer(&mut app, "up", normal + 80.0, 1);
+	assert!((width(&app) - normal - 80.0).abs() < 1.5, "{} from {normal}", width(&app));
+	assert!(app.session.settings.agents_width.is_some());
+
+	let wide = width(&app);
+	pointer(&mut app, "down", wide, 2);
+	pointer(&mut app, "up", wide, 2);
+	assert_eq!(app.session.settings.agents_width, None);
+	assert!((width(&app) - normal).abs() < 1.5);
+}
+
+#[test]
+fn the_usage_button_lists_the_providers_limits_without_a_usage_widget() {
+	let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp/project"), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.widgets.feeds.fixture(stencil_time::clock::now());
+	app.render();
+	toggle(&mut app);
+	let names = |app: &Tern| {
+		let rows = app.ui.query_all("#tn-agents .ap-prov-name").unwrap();
+		rows
+			.into_iter()
+			.map(|n| text_of(app, n))
+			.collect::<Vec<_>>()
+	};
+	assert!(names(&app).is_empty());
+	click(&mut app, "#ap-usage");
+	assert!(names(&app).iter().any(|name| name == "Claude"), "{:?}", names(&app));
+	let windows = app.ui.query_all("#tn-agents .ap-win-pct").unwrap();
+	assert!(windows.iter().all(|&n| text_of(&app, n).ends_with('%')) && !windows.is_empty());
+	click(&mut app, "#ap-usage");
+	assert!(names(&app).is_empty());
+}
+
+#[test]
+fn a_chosen_light_color_replaces_the_themes_until_it_is_cleared() {
+	let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp/project"), true));
+	app.render();
+	let color = |app: &mut Tern| {
+		app.ui.update(app.ui.now + 16.0);
+		app.ui
+			.node(app.ui.root())
+			.style()
+			.computed
+			.var_color("--ag-working")
+	};
+	let own = color(&mut app);
+	let colors = &mut app.session.settings.agents.light_colors;
+	colors.insert("working".into(), "#FF8800".into());
+	colors.insert("done".into(), "not a color".into());
+	app.render();
+	let chosen = color(&mut app);
+	assert_ne!(chosen, own);
+	assert!(chosen.is_some());
+	app.session.settings.agents.light_colors.clear();
+	app.render();
+	assert_eq!(color(&mut app), own);
+}
+
 fn feed_prompt(s: &mut Session, id: u64, node: &str, text: &str) {
 	feed_frame(
 		s,

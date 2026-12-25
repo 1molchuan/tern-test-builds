@@ -685,6 +685,18 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 		extras = extras.child(seg);
 	}
 	bar = bar.child(extras);
+	if let Some(rate) = cx
+		.transcript
+		.last_measured()
+		.and_then(|turn| super::transcript::output_rate(turn, turn.usage?.output))
+	{
+		bar = bar.child(
+			ui::text(format!("{rate:.1} tok/s"))
+				.key("rate")
+				.role("omp.composer.rate")
+				.wrap("none"),
+		);
+	}
 	if let Some(cost) = cx.cost.filter(|c| c.amount > 0.0) {
 		bar = bar.child(
 			ui::text(view::money(cost))

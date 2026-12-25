@@ -542,6 +542,15 @@ impl Transcript {
 		self.items.get(index).map(|i| &i.entry)
 	}
 
+	/// The last ended turn that told its tokens: what the composer's rate
+	/// comes from.
+	pub fn last_measured(&self) -> Option<&Turn> {
+		self.items.iter().rev().find_map(|item| match &item.entry {
+			Entry::Turn(turn) if turn.took.is_some() && turn.usage.is_some() => Some(&**turn),
+			_ => None,
+		})
+	}
+
 	/// Appends an entry; returns its index.
 	pub fn push(&mut self, entry: Entry) -> usize {
 		let id = self.next;

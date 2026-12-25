@@ -1,3 +1,11 @@
+/* While a # lists agents, the chat's own list for it (omp's prompt actions)
+   waits under them (delegate.rs OVER_OWN_LIST). */
+@scope (.tn-hash-agents) {
+	.sf-overlay[data-role='omp.autocomplete'] {
+		display: none;
+	}
+}
+
 /* A single glass completion menu. Typing stays in the chat's own editor. */
 @scope (#tn-delegate) {
 	:scope {
