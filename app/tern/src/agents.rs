@@ -42,10 +42,15 @@ pub fn acp_command(id: &str) -> String {
 
 /// Discovery on behalf of an attached window. Only advertise ids and display
 /// names. The host resolves executables and custom settings when launched.
+///
+/// It looks where the agents' chats will: on the login shell's `PATH`
+/// ([`path_now`]). A daemon a launch agent or a service started has none of
+/// the user's own directories on its own (`~/.local/bin`, Homebrew's), and
+/// would tell the window of no agent installed there.
 pub(crate) fn advertised(settings: &AgentSettings) -> Vec<(String, String)> {
 	let mut choices = Vec::new();
 	if let Some(dirs) = Dirs::current() {
-		let path = with_fallback(std::env::var_os("PATH").unwrap_or_default());
+		let path = path_now();
 		let custom: Vec<Custom> = settings.custom.iter().map(Custom::from).collect();
 		let agents = catalog::detect(&Inputs {
 			path:     &path,
@@ -392,6 +397,18 @@ pub(crate) fn login_path() -> OsString {
 			}
 			thread::sleep(PATH_POLL);
 		}
+	}
+	with_fallback(std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// The login shell's `PATH` if it has answered or answers the first ask in
+/// time, as a pane's program gets it, else the process's ([`with_fallback`]):
+/// [`login_path`] without its own wait, for the daemon, which asked as it
+/// started.
+fn path_now() -> OsString {
+	#[cfg(unix)]
+	if let Some(path) = stencil_login::env::shell_path() {
+		return path.into();
 	}
 	with_fallback(std::env::var_os("PATH").unwrap_or_default())
 }
