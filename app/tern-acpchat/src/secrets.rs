@@ -389,8 +389,9 @@ impl Secrets {
 		if fresh.is_empty() {
 			return None;
 		}
-		let mut brief = String::from(
-			"[Tern] The user keeps these secrets out of this conversation and gave them by name:\n",
+		let mut brief = format!(
+			"{}The user keeps these secrets out of this conversation and gave them by name:\n",
+			crate::model::OURS
 		);
 		for name in &fresh {
 			let what = &self.given[name].what;

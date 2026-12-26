@@ -96,6 +96,13 @@ allows, one per project however many chats edit it. It is off by default
 because a server reads the whole project when it starts, and some, such as
 `rust-analyzer`, also build it. New chats follow the setting.
 
+These agents are written for a terminal and tell their models so. With a
+session's first message Tern adds that its chat draws Markdown and typesets
+LaTeX math, so formulas come as `$…$` and `$$…$$` rather than as plain text
+in a code block. You don't see the note, and it is sent again after the agent
+compacts its context. Settings › Agents › ACP chats › **Ask agents for
+Markdown and LaTeX** turns it off.
+
 ### Writing a message
 
 Enter sends. While the agent works, your message goes into the running turn,

@@ -366,6 +366,23 @@ fn base64_len(data: &str) -> u64 {
 	chars * 3 / 4
 }
 
+/// How a note of the chat's own to the model begins (`app::notes`).
+pub const OURS: &str = "[Tern] ";
+/// How the conversation before a rewind is told to the model.
+pub const PRIOR: &str = "Prior conversation (context only):";
+/// How a command the user ran is told to the model.
+pub const RAN: &str = "The user ran this shell command in the working directory (context only):";
+
+/// How the notes the chat puts ahead of a prompt for the model alone begin.
+pub const NOTES: &[&str] = &[OURS, PRIOR, RAN];
+
+/// Whether a block the agent replays as the user's is one of [`NOTES`]:
+/// Claude Code and Codex replay a prompt's blocks without their annotations,
+/// so [`assistant_only`] does not know it.
+pub fn own_note(block: &acp::ContentBlock) -> bool {
+	matches!(block, acp::ContentBlock::Text(t) if NOTES.iter().any(|note| t.text.starts_with(note)))
+}
+
 /// Whether a content block is meant for the model only
 /// (`annotations.audience` is exactly `["assistant"]`): not shown.
 pub fn assistant_only(block: &acp::ContentBlock) -> bool {

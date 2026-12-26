@@ -6,8 +6,6 @@
 
 use std::collections::BTreeSet;
 
-use stencil_acp::acp;
-
 use super::App;
 use crate::{
 	model::{Entry, Tone},
@@ -194,30 +192,23 @@ impl App {
 	}
 
 	/// What the model is to know of the secrets `text` names before it reads
-	/// it, for the agent alone: on a session's first prompt from here, of
-	/// those the conversation named before too (one opened again has them
-	/// back, and a new one's model was told of none).
-	pub(super) fn brief_secrets(&mut self, text: &str) -> Option<acp::ContentBlock> {
-		let earlier: Vec<&str> = if self.briefed == self.session.id {
-			Vec::new()
-		} else {
-			self.briefed.clone_from(&self.session.id);
+	/// it: on the `first` prompt of a session from here, or after its
+	/// context was compacted, of those the conversation named before too
+	/// (a session opened again has them back, and a new one's model was told
+	/// of none).
+	pub(super) fn brief_secrets(&mut self, text: &str, first: bool) -> Option<String> {
+		let mut earlier: Vec<&str> = Vec::new();
+		if first {
 			self.secrets.untold();
 			let said = self.transcript.items().iter();
-			said
-				.filter_map(|item| match &item.entry {
-					Entry::User(user) => Some(user.text.as_str()),
-					_ => None,
-				})
-				.collect()
-		};
-		let brief = self
+			earlier.extend(said.filter_map(|item| match &item.entry {
+				Entry::User(user) => Some(user.text.as_str()),
+				_ => None,
+			}));
+		}
+		self
 			.secrets
-			.brief(earlier.into_iter().chain(std::iter::once(text)))?;
-		Some(acp::ContentBlock::Text(
-			acp::TextContent::new(brief)
-				.annotations(acp::Annotations::new().audience(vec![acp::Role::Assistant])),
-		))
+			.brief(earlier.into_iter().chain(std::iter::once(text)))
 	}
 
 	/// `/secrets`: tells the names kept; `/secrets forget NAME` forgets one.

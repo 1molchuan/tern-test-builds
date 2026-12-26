@@ -72,6 +72,7 @@ mod jobs;
 mod leaving;
 mod lists;
 mod news;
+mod notes;
 mod panels;
 mod plans;
 mod prompts;
@@ -333,9 +334,11 @@ struct App {
 	/// The pastes held back while their secrets are asked about, the first
 	/// first.
 	held:         std::collections::VecDeque<guard::Held>,
-	/// The session whose model was told of the secrets it names: another
-	/// one's knows nothing of them.
-	briefed:      Option<acp::SessionId>,
+	/// The session whose model was told what the chat draws and of the
+	/// secrets it names, and how often its context was compacted by then:
+	/// another one's knows nothing of them, nor may this one's after the
+	/// next compaction.
+	briefed:      Option<(Option<acp::SessionId>, usize)>,
 	/// The user's preferences, and their changes.
 	prefs:        Followed,
 	/// The output files of background commands.

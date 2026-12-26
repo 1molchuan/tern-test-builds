@@ -430,6 +430,7 @@ fn run_chat(
 		auto_approve: chat.auto_approve,
 		carried,
 		secrets: Some(std::sync::Arc::new(secrets::Keychain::open())),
+		draws: settings.rich_replies,
 		diagnostics: settings.edit_diagnostics.then(diagnostics::hook).flatten(),
 	})
 }

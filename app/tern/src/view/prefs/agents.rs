@@ -688,6 +688,16 @@ fn acp_chats(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		prefs,
 		model,
 		sec,
+		&stencil_i18n::tr!("prefs.agents.ask_agents_for_markdown_and_latex"),
+		&stencil_i18n::tr!("prefs.agents.a_sessions_first_message_tells_the_agent"),
+		|s| s.agents.rich_replies,
+		|s, v| s.agents.rich_replies = v,
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
 		&stencil_i18n::tr!("prefs.agents.show_problems_after_an_edit"),
 		&stencil_i18n::tr!("prefs.agents.a_language_server_checks_edited_files"),
 		|s| s.agents.edit_diagnostics,

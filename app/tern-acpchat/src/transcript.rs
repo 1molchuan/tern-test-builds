@@ -120,7 +120,7 @@ use crate::{
 	model::{
 		Aside, AsideState, Attachment, Block, CardAction, Compaction, CompactionStatus, Divider,
 		Entry, Failure, Notice, PlanBody, PlanDoc, Retry, Thinking, Tokens, Tone, Tool, ToolStatus,
-		Try, Turn, TurnStatus, User, assistant_only, meta_name, meta_parent,
+		Try, Turn, TurnStatus, User, assistant_only, meta_name, meta_parent, own_note,
 	},
 };
 
@@ -881,7 +881,7 @@ impl Transcript {
 		if !self.awaits_context() {
 			return None;
 		}
-		let mut history = b"Prior conversation (context only):\n".to_vec();
+		let mut history = format!("{}\n", crate::model::PRIOR).into_bytes();
 		for (by, text) in said(&self.items[self.context_start..self.rewind_prefix]) {
 			history.extend_from_slice(match by {
 				Speaker::User => b"User: ".as_slice(),
@@ -1187,6 +1187,21 @@ impl Transcript {
 			retry.over = true;
 			*rev += 1;
 		}
+	}
+
+	/// How often the agent compacted the context: what the model was told
+	/// before one may be gone with it.
+	pub fn compactions(&self) -> usize {
+		let blocks = self.items.iter().filter_map(|item| match &item.entry {
+			Entry::Turn(turn) => Some(turn.blocks.iter()),
+			_ => None,
+		});
+		blocks
+			.flatten()
+			.filter(
+				|block| matches!(block, Block::Compaction(c) if c.status == CompactionStatus::Done),
+			)
+			.count()
 	}
 
 	/// What the session took so far, over its ended turns.
@@ -2366,7 +2381,7 @@ impl Transcript {
 		now: u64,
 		blob: &mut dyn FnMut(Vec<u8>, &str) -> Option<String>,
 	) {
-		if assistant_only(&content) {
+		if assistant_only(&content) || own_note(&content) {
 			return;
 		}
 		let mut text = String::new();

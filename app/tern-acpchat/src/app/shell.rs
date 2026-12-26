@@ -68,10 +68,7 @@ fn report(line: &str, output: &str, truncated: bool, how: &str) -> String {
 		.max()
 		.unwrap_or_default();
 	let fence = "`".repeat(longest.max(2) + 1);
-	let mut text = format!(
-		"The user ran this shell command in the working directory (context \
-		 only):\n{fence}sh\n{line}\n{fence}\n"
-	);
+	let mut text = format!("{}\n{fence}sh\n{line}\n{fence}\n", crate::model::RAN);
 	if output.is_empty() {
 		text.push_str("It printed nothing.\n");
 	} else {
@@ -257,10 +254,12 @@ impl App {
 		))
 	}
 
-	/// The agent refused the prompt that carried them: the next one does.
+	/// The agent refused the prompt that carried them: the next one does,
+	/// and the notes that went with it ([`super::notes`]) too.
 	pub(super) fn keep_shell(&mut self) {
 		let sent = std::mem::take(&mut self.shell.sent);
 		self.owe_shell(sent);
+		self.briefed = None;
 	}
 
 	/// The next prompt tells of `earlier` ahead of the commands run since.

@@ -468,7 +468,6 @@ impl App {
 	/// `text` and `attachments` as prompt blocks for this agent, with a
 	/// notice when images had to stay behind.
 	fn build(&mut self, text: &str, attachments: &[Attachment]) -> prompt::Prompt {
-		let secrets = self.brief_secrets(text);
 		let none = acp::PromptCapabilities::default();
 		let caps = self.agent.caps().map_or(&none, |c| &c.prompt_capabilities);
 		let text = self.to_agent(text);
@@ -500,11 +499,11 @@ impl App {
 		{
 			built.blocks.insert(0, shell);
 		}
-		// How the secrets it names are used, ahead of the text that names them.
-		if !built.blocks.is_empty()
-			&& let Some(secrets) = secrets
-		{
-			built.blocks.insert(0, secrets);
+		// What the chat draws and how the secrets named are used, ahead of
+		// everything else the model reads.
+		if !built.blocks.is_empty() {
+			let notes = self.notes(text);
+			built.blocks.splice(0..0, notes);
 		}
 		built
 	}

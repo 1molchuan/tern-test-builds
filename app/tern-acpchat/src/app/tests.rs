@@ -41,6 +41,7 @@ use crate::{
 mod carry;
 mod diagnostics;
 mod news;
+mod notes;
 mod opencode;
 mod panels;
 mod restarts;
@@ -883,6 +884,7 @@ impl Chat {
 			auto_approve: false,
 			carried: None,
 			secrets: Some(std::sync::Arc::new(crate::secrets::tests::Memory::default())),
+			draws: false,
 			prefs: crate::Prefs::default(),
 			follow_prefs: None,
 			diagnostics: None,

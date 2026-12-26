@@ -208,6 +208,10 @@ pub struct Launch {
 	/// Where the secrets the user names in a chat are kept beyond it (the
 	/// system's keychain); `None`: a secret lasts as long as its chat.
 	pub secrets:       Option<std::sync::Arc<dyn secrets::Vault>>,
+	/// Whether the model is told, with a session's first prompt, what the
+	/// chat draws of its replies (Markdown, LaTeX math): Tern's does, and an
+	/// agent written for a terminal says otherwise.
+	pub draws:         bool,
 	/// How the chat looks and edits.
 	pub prefs:         Prefs,
 	/// Follows the user's changes to [`Self::prefs`].

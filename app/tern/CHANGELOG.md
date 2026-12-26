@@ -37,6 +37,7 @@ versions (`src/changelog.rs`).
 - **Subagent cards**: subagents show above the composer with their current step, result, tokens and time; open one to read it, or stop it from its card
 - **Plan reader**: agents' plans open with contents, comments, editing and a choice of model; `/plan-review` brings the last one back
 - **Shell commands**: `!cmd` in an agent chat runs a command and shares its output with the agent; `!!cmd` keeps it to you
+- Agents write formulas as typeset math instead of plain text: Tern tells each one that its chat draws Markdown and LaTeX, not a terminal (Settings › Agents › ACP chats › Ask agents for Markdown and LaTeX)
 - **Pasted secrets**: a key or token pasted into any agent's chat is asked about first; the model gets a name such as `$GITHUB_TOKEN`, its commands the value, and `/secrets` lists those you keep
 - **Side questions**: `/btw` asks an agent something without adding it to the conversation
 - **Panels**: `/usage`, `/context`, `/session` and `/jobs` show an agent chat's limits, what fills its context, its cost and what still runs

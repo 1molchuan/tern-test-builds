@@ -66495,3 +66495,13 @@ zh-Hant = "生成速度"
 en = "Cost"
 zh-Hans = "费用"
 zh-Hant = "費用"
+
+[prefs.agents.ask_agents_for_markdown_and_latex]
+en = "Ask agents for Markdown and LaTeX"
+zh-Hans = "让智能体使用 Markdown 和 LaTeX"
+zh-Hant = "讓智慧代理使用 Markdown 和 LaTeX"
+
+[prefs.agents.a_sessions_first_message_tells_the_agent]
+en = "A session's first message tells the agent that Tern's chat renders Markdown and typesets math, so formulas aren't written as plain text"
+zh-Hans = "会话的第一条消息会告诉智能体：Tern 的聊天界面能渲染 Markdown 并排版公式，这样公式不会写成纯文本"
+zh-Hant = "對話的第一則訊息會告訴智慧代理：Tern 的聊天介面能繪製 Markdown 並排版公式，這樣公式不會寫成純文字"
