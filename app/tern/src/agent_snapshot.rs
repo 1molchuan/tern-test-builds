@@ -177,9 +177,7 @@ pub fn brief(screen: &Screen, app: &str) -> Brief {
 	};
 	let raw_model = raw_model(records, doc);
 	let model = normalize_model(&raw_model, app).1;
-	let cost = part("omp.composer.usage")
-		.map(|(doc, n)| collapse_spaces(&node_text(doc, n)))
-		.filter(|text| !text.is_empty());
+	let cost = doc.and_then(session_cost);
 	let context = part("omp.composer.context")
 		.and_then(|(_, n)| n.props().get("value")?.as_f64())
 		.filter(|share| *share > 0.0)
@@ -1017,6 +1015,22 @@ pub fn context_tokens(doc: &Document) -> Option<u64> {
 	None
 }
 
+/// What chat `doc`'s session cost so far, as its dock tells it (`$0.42`).
+pub fn session_cost(doc: &Document) -> Option<String> {
+	let node = find_node(doc, doc.get("dock")?, &|n| role(n) == "omp.composer.usage")?;
+	Some(collapse_spaces(&node_text(doc, node))).filter(|text| !text.is_empty())
+}
+
+/// The tokens chat `doc`'s session took over its turns, where its dock
+/// counts them (`tokens`).
+pub fn session_tokens(doc: &Document) -> Option<u64> {
+	let counted = |n: &Node| {
+		let count = n.props().get("tokens").and_then(Value::as_u64);
+		count.filter(|_| role(n) == "omp.composer.fact")
+	};
+	find_node(doc, doc.get("dock")?, &|n| counted(n).is_some()).and_then(counted)
+}
+
 /// The last node of role `target` at or below `node`, looked for from the
 /// end: a transcript is long and its latest turn is what is asked about.
 fn last_role<'a>(doc: &'a Document, node: &'a Node, target: &str) -> Option<&'a Node> {
@@ -1153,8 +1167,9 @@ fn parse_usage_duration(text: &str) -> Option<u32> {
 	(found && total.is_finite() && total >= 0.0).then_some(total.round() as u32)
 }
 
-/// Parses a dollar cost like `$0.84` or `$12.50` into whole cents.
-fn parse_usage_cents(text: &str) -> Option<u32> {
+/// Parses a dollar cost like `$0.84` or `$12.50` into whole cents, `None`
+/// for another currency's.
+pub fn parse_usage_cents(text: &str) -> Option<u32> {
 	for part in text.split([' ', '·', '\n', '(', ')']) {
 		if let Some(dollars) = part.trim().strip_prefix('$')
 			&& let Ok(v) = dollars.parse::<f64>()

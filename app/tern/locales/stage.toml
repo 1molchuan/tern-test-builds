@@ -25,6 +25,16 @@ en = "Connected with Tailscale"
 zh-Hans = "通过 Tailscale 连接"
 zh-Hant = "透過 Tailscale 連線"
 
+[stage.agent_panel.chats]
+en = "{count, plural, one {{count} chat} other {{count} chats}}"
+zh-Hans = "{count, plural, other {{count}}} 个会话"
+zh-Hant = "{count, plural, other {{count}}} 個對話"
+
+[stage.agent_panel.tokens]
+en = "{count} tokens"
+zh-Hans = "{count} token"
+zh-Hant = "{count} token"
+
 [stage.agent_panel.no_usage]
 en = "No account reports usage limits"
 zh-Hans = "没有账号提供用量限额"

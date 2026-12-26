@@ -181,6 +181,91 @@ fn the_usage_button_lists_the_providers_limits_without_a_usage_widget() {
 	assert!(names(&app).is_empty());
 }
 
+/// Has `pane`'s chat tell in its dock what its session took: the tokens of
+/// its turns and their cost.
+fn feed_spending(s: &mut Session, pane: u64, tokens: u64, cost: &str) {
+	add_chat(s, pane, true);
+	feed_frame(
+		s,
+		pane,
+		json!([
+			["add", "k.bar/tokens", "k.bar", null, {"id": "k.bar/tokens", "k": "text", "p": {
+				"role": "omp.composer.fact", "tokens": tokens, "text": "rounded"
+			}}],
+			["set", "k.bar/usage", {"text": cost}]
+		]),
+	);
+}
+
+#[test]
+fn usage_sums_what_the_chats_spent_and_splits_it_by_folder() {
+	let mut s = Session::new(Settings::default(), "/tmp".into(), true);
+	let one = chat_in(&mut s, None, "/work/app", "One");
+	feed_spending(&mut s, one, 41_000, "$0.42");
+	let two = chat_in(&mut s, None, "/work/app", "Two");
+	feed_spending(&mut s, two, 1_240_000, "$3.08");
+	// Another currency's cost is told on its row and summed with no dollars.
+	let three = chat_in(&mut s, None, "/work/site", "Three");
+	feed_spending(&mut s, three, 9_000, "€1.00");
+	// A chat that tells nothing still counts as one.
+	chat_in(&mut s, None, "/work/docs", "Quiet");
+	let mut app = Tern::new(s);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.widgets.feeds.fixture(stencil_time::clock::now());
+	open_unfolded(&mut app);
+	let texts = |app: &Tern, selector: &str| {
+		let nodes = app.ui.query_all(selector).unwrap();
+		nodes
+			.into_iter()
+			.map(|n| text_of(app, n))
+			.collect::<Vec<_>>()
+	};
+	assert!(texts(&app, "#tn-agents .ap-spend-total").is_empty());
+	click(&mut app, "#ap-usage");
+	let total = format!(
+		"{} · {} · $3.50",
+		tr!("stage.agent_panel.chats", count = 4),
+		tr!("stage.agent_panel.tokens", count = "1.3M")
+	);
+	assert_eq!(texts(&app, "#tn-agents .ap-spend-total"), [total.as_str()]);
+	// The folder that told nothing has no line.
+	assert_eq!(texts(&app, "#tn-agents .ap-spend-row"), ["app1.3M$3.50", "site9K"]);
+	let told = texts(&app, "#tn-agents .ap-meta");
+	assert_eq!(told, ["41K · $0.42", "1.2M · $3.08", "9K · €1.00", ""]);
+	// The providers' limits stay under it.
+	assert!(!texts(&app, "#tn-agents .ap-prov-name").is_empty());
+
+	// A search narrows the rows, not what was spent.
+	let field = app.agent_panel.field.unwrap();
+	field.set_value(&mut app.ui, "three");
+	app.render();
+	assert_eq!(rows(&app).len(), 2, "{:?}", rows(&app));
+	assert_eq!(texts(&app, "#tn-agents .ap-spend-total"), [total.as_str()]);
+
+	click(&mut app, "#ap-usage");
+	assert!(texts(&app, "#tn-agents .ap-spend-total").is_empty());
+}
+
+#[test]
+fn one_folders_chats_are_summed_once_and_again_as_they_work() {
+	let mut s = Session::new(Settings::default(), "/tmp".into(), true);
+	let one = chat_in(&mut s, None, "/work/app", "One");
+	let mut app = Tern::new(s);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	open_unfolded(&mut app);
+	click(&mut app, "#ap-usage");
+	let count = |app: &Tern, selector: &str| app.ui.query_all(selector).unwrap().len();
+	assert_eq!(count(&app, "#tn-agents .ap-spend"), 0, "no chat told a figure");
+
+	// It moves as the chat works, with no click.
+	feed_spending(&mut app.session, one, 2_000, "$0.05");
+	redraw(&mut app);
+	let total = app.ui.query_all("#tn-agents .ap-spend-total").unwrap();
+	let total: Vec<_> = total.into_iter().map(|n| text_of(&app, n)).collect();
+	assert!(matches!(&total[..], [told] if told.ends_with("$0.05")), "{total:?}");
+	assert_eq!(count(&app, "#tn-agents .ap-spend-row"), 0, "the one folder is the total");
+}
+
 #[test]
 fn a_chosen_light_color_replaces_the_themes_until_it_is_cleared() {
 	let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp/project"), true));
@@ -1680,10 +1765,33 @@ fn a_chat_at_rest_is_archived_and_one_at_work_is_not_offered() {
 	assert!(r.app.session.pane(r.main).is_none());
 }
 
-#[test]
-fn resting_on_a_chat_tells_its_machine_until_the_pointer_is_on_a_button_or_leaves() {
+/// Rests the pointer on the first node `selector` finds, past a tooltip's
+/// 500 ms too.
+fn rest_on(app: &mut Tern, selector: &str) {
 	use stencil_ui::{InputEvent, Modifiers, Pointer};
 
+	app.ui.update(app.ui.now + 16.0);
+	let node = app.ui.query_all(selector).unwrap()[0];
+	let at = app.ui.rect(node).raw().center();
+	let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+	app.ui
+		.handle_input(InputEvent::PointerMove { x: at.x, y: at.y, pointer, mods });
+	app.drain_deferred();
+	for _ in 0..40 {
+		app.ui.update(app.ui.now + 16.0);
+		app.ui.run_callbacks();
+		app.drain_deferred();
+	}
+}
+
+/// What the hover card says, while one shows.
+fn hover_card(app: &Tern) -> Option<String> {
+	let cards = app.ui.query_all(".ap-card").unwrap();
+	cards.first().map(|&card| text_of(app, card))
+}
+
+#[test]
+fn resting_on_a_chat_tells_its_machine_until_the_pointer_is_on_a_button_or_leaves() {
 	let mut s = Session::new(Settings::default(), "/tmp".into(), true);
 	let devbox = s.stage_host("me@devbox").unwrap();
 	s.set_host_state(devbox, HostState::Connected);
@@ -1691,38 +1799,48 @@ fn resting_on_a_chat_tells_its_machine_until_the_pointer_is_on_a_button_or_leave
 	let mut app = Tern::new(s);
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
 	open_unfolded(&mut app);
-	let rest_on = |app: &mut Tern, selector: &str| {
-		app.ui.update(app.ui.now + 16.0);
-		let node = app.ui.query_all(selector).unwrap()[0];
-		let at = app.ui.rect(node).raw().center();
-		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
-		app.ui
-			.handle_input(InputEvent::PointerMove { x: at.x, y: at.y, pointer, mods });
-		app.drain_deferred();
-		// Past a tooltip's 500 ms too.
-		for _ in 0..40 {
-			app.ui.update(app.ui.now + 16.0);
-			app.ui.run_callbacks();
-			app.drain_deferred();
-		}
-	};
-	let card = |app: &Tern| {
-		let cards = app.ui.query_all(".ap-card").unwrap();
-		cards.first().map(|&card| text_of(app, card))
-	};
-	rest_on(&mut app, "#tn-agents .ap-dir");
-	assert_eq!(card(&app), None, "a folder has none");
 	rest_on(&mut app, "#tn-agents .ap-agent");
-	let text = card(&app).expect("the chat's card");
+	let text = hover_card(&app).expect("the chat's card");
 	assert!(text.contains("Share links") && text.contains("devbox"), "{text}");
 	rest_on(&mut app, "#tn-agents .ap-chat .ap-act");
-	assert_eq!(card(&app), None, "a button has none either");
+	assert_eq!(hover_card(&app), None, "a button has none either");
 	let tip = app.ui.input().tooltip().map(|tip| tip.text.clone());
 	assert_eq!(tip.as_deref(), Some(&*tr!("stage.agent_panel.pin")), "but its own tooltip");
 	rest_on(&mut app, "#tn-agents .ap-agent");
-	assert!(card(&app).is_some());
+	assert!(hover_card(&app).is_some());
 	close(&mut app);
-	assert_eq!(card(&app), None, "it goes with the sidebar");
+	assert_eq!(hover_card(&app), None, "it goes with the sidebar");
+}
+
+#[test]
+fn resting_on_a_folder_tells_each_machine_that_has_it_and_its_chats_there() {
+	let mut s = Session::new(Settings::default(), "/tmp".into(), true);
+	chat_in(&mut s, None, "/srv/app", "Here");
+	let devbox = s.stage_host("me@devbox").unwrap();
+	s.set_host_state(devbox, HostState::Connected);
+	chat_in(&mut s, Some(devbox), "/home/me/app", "There");
+	chat_in(&mut s, Some(devbox), "/home/me/app", "There too");
+	let pinned = chat_in(&mut s, Some(devbox), "/home/me/app", "Kept");
+	let mut app = Tern::new(s);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	open_unfolded(&mut app);
+	act(&mut app, Action::Pin(pinned, true));
+	app.render();
+	// Folded, the folder shows none of its chats: the card still counts them.
+	click(&mut app, "#tn-agents .ap-work:not(.pinned) .ap-dir");
+	rest_on(&mut app, "#tn-agents .ap-work:not(.pinned) .ap-dir");
+	let machines = app.ui.query_all(".ap-card .ap-card-row").unwrap();
+	let machines: Vec<_> = machines.into_iter().map(|row| text_of(&app, row)).collect();
+	let chats = |count: usize| tr!("stage.agent_panel.chats", count = count);
+	let [here, there] = &machines[..] else {
+		panic!("one row a machine: {machines:?}");
+	};
+	assert!(here.contains(&chats(1)) && here.contains("/srv/app"), "{here}");
+	// The pinned one is listed with the pinned, not in its folder.
+	assert!(there.contains("devbox") && there.contains(&chats(2)), "{there}");
+	assert!(there.contains("/home/me/app"), "{there}");
+	rest_on(&mut app, "#tn-agents .ap-work.pinned .ap-dir");
+	assert_eq!(hover_card(&app), None, "the pinned chats are no folder");
 }
 
 #[test]

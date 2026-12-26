@@ -4,6 +4,9 @@
 //! light alone. A phone, which hovers nothing, has the same at the head of the
 //! chat's sheet of actions ([`open_sheet`]).
 //!
+//! A folder's row tells the same way which machines have it, how many chats
+//! it has on each and where it is there: folded, it shows none of them.
+//!
 //! It is timed as a tab's card is ([`super::super::tabcard`]) and never hit
 //! either. A row's buttons have tooltips of their own: over them it goes.
 
@@ -19,11 +22,14 @@ use tern_icons::Icon;
 
 use super::{
 	super::{Tern, deck, defer, defer_tracked, menus, phone, phone_sheet},
-	Action, ItemKey, Row, act, archive_action,
+	Action, Folder, ItemKey, Place, Row, act, archive_action,
 	delegates::About,
 	item_index, row_treeitem,
 };
-use crate::{daemon::identity::Method, session::hosts::HostState};
+use crate::{
+	daemon::identity::Method,
+	session::{display_path, hosts::HostState},
+};
 
 /// A tooltip's times ([`super::super::tabcard`]), and a moment to cross from
 /// one row to the next.
@@ -54,17 +60,25 @@ struct Due;
 
 /// What the card says.
 struct Facts {
-	title:   String,
+	title: String,
+	/// The machine a chat runs on, or each that has a folder.
+	spots: Vec<Spot>,
+	/// The agent's icon, for a chat the window has.
+	agent: Option<deck::Card>,
+	/// The agent's name and what it is doing.
+	doing: String,
+	/// Its model and what it used.
+	about: About,
+}
+
+/// A machine and what the card says of it.
+#[derive(Default)]
+struct Spot {
 	machine: String,
 	local:   bool,
-	/// How the window reaches the machine.
-	link:    String,
-	/// The agent's icon, for a chat the window has.
-	agent:   Option<deck::Card>,
-	/// The agent's name and what it is doing.
-	doing:   String,
-	/// Its model and what it used.
-	about:   About,
+	/// How the window reaches it, for a chat. For a folder, its chats there
+	/// and where it is.
+	note:    String,
 }
 
 /// Has the rows of `list` show their cards.
@@ -147,8 +161,8 @@ const fn blocked(app: &Tern) -> bool {
 		|| app.pane_drag.dragging().is_some()
 }
 
-/// The chat or task whose row the pointer is on, its buttons aside, and the
-/// row.
+/// The chat, task or folder whose row the pointer is on, its buttons aside,
+/// and the row. The pinned chats are no folder of any machine.
 fn under(app: &Tern, list: NodeId) -> Option<(ItemKey, NodeId)> {
 	let doc = &app.ui;
 	let over = doc.hovered_within(list)?;
@@ -158,7 +172,9 @@ fn under(app: &Tern, list: NodeId) -> Option<(ItemKey, NodeId)> {
 	let line = doc.closest(over, ".ap-line")?;
 	let index = item_index(doc, row_treeitem(doc, line)?)?;
 	let key = &app.agent_panel.items.get(index)?.key;
-	matches!(key, ItemKey::Agent(_) | ItemKey::Task(_)).then(|| (key.clone(), line))
+	let told =
+		matches!(key, ItemKey::Agent(_) | ItemKey::Task(_) | ItemKey::Folder(Folder::Directory(..)));
+	told.then(|| (key.clone(), line))
 }
 
 /// Shows the card of `key`, beside its row `line` (`None`: where it is).
@@ -193,13 +209,15 @@ fn show(app: &mut Tern, key: &ItemKey, line: Option<NodeId>) {
 	ui!(patch doc, root =>
 		<div>
 			<div class="ap-card-title">{facts.title.as_str()}</div>
-			<div class="ap-card-row">
-				<span class="ap-card-icon"><i:{if facts.local { Icon::Laptop } else { Icon::Server }}/></span>
-				<span class="ap-card-text">
-					<span>{facts.machine.as_str()}</span>
-					if !facts.link.is_empty() { <span class="dim">{facts.link.as_str()}</span> }
-				</span>
-			</div>
+			for (i, spot) in facts.spots.iter().enumerate(), key = i {
+				<div class="ap-card-row">
+					<span class="ap-card-icon"><i:{if spot.local { Icon::Laptop } else { Icon::Server }}/></span>
+					<span class="ap-card-text">
+						<span>{spot.machine.as_str()}</span>
+						if !spot.note.is_empty() { <span class="dim">{spot.note.as_str()}</span> }
+					</span>
+				</div>
+			}
 			if !facts.doing.is_empty() {
 				<div class="ap-card-row">
 					<span class="ap-card-icon">
@@ -236,6 +254,9 @@ fn row<'a>(app: &'a Tern, key: &ItemKey) -> Option<&'a Row> {
 }
 
 fn facts(app: &mut Tern, key: &ItemKey) -> Option<Facts> {
+	if let ItemKey::Folder(folder) = key {
+		return folder_facts(app, folder);
+	}
 	let chat = row(app, key)?.pane_id;
 	let (session, panel) = (&app.session, &mut app.agent_panel);
 	let about = chat
@@ -246,14 +267,39 @@ fn facts(app: &mut Tern, key: &ItemKey) -> Option<Facts> {
 	let agent = row.card.map(|card| card.program.label());
 	let doing = [agent.unwrap_or_default(), &state];
 	let doing: Vec<_> = doing.into_iter().filter(|s| !s.is_empty()).collect();
+	let spot = Spot { machine: row.machine.clone(), local: row.local, note: link(app, row) };
 	Some(Facts {
 		title: row.title.clone(),
-		machine: row.machine.clone(),
-		local: row.local,
-		link: link(app, row),
+		spots: vec![spot],
 		agent: row.card,
 		doing: doing.join(" · "),
 		about,
+	})
+}
+
+/// What the card of the folder `key` says: each machine the window still has
+/// that has it.
+fn folder_facts(app: &Tern, key: &Folder) -> Option<Facts> {
+	let folder = app.agent_panel.folders.iter().find(|f| f.key == *key)?;
+	let spot = |place: &Place| {
+		let host = app.session.host(place.host)?;
+		let local = host.is_local();
+		// Only this machine's home is known.
+		let path = if local {
+			display_path(&place.path)
+		} else {
+			place.path.display().to_string()
+		};
+		let chats = tr!("stage.agent_panel.chats", count = place.chats);
+		Some(Spot { machine: host.name.clone(), local, note: format!("{chats} · {path}") })
+	};
+	let spots: Vec<_> = folder.places.iter().filter_map(spot).collect();
+	(!spots.is_empty()).then(|| Facts {
+		title: folder.name.clone(),
+		spots,
+		agent: None,
+		doing: String::new(),
+		about: About::default(),
 	})
 }
 
@@ -286,7 +332,8 @@ pub(super) fn open_sheet(app: &mut Tern, pane: u64) {
 	};
 	let pinned = row.pinned;
 	let archive = row.ops.archive.then(|| archive_action(row, pane));
-	let sub = [facts.machine, facts.link, facts.doing, facts.about.model, facts.about.usage];
+	let spot = facts.spots.into_iter().next().unwrap_or_default();
+	let sub = [spot.machine, spot.note, facts.doing, facts.about.model, facts.about.usage];
 	let sub: Vec<_> = sub.into_iter().filter(|s| !s.is_empty()).collect();
 	let spec = phone_sheet::Spec::new(facts.title)
 		.sub(sub.join(" · "))

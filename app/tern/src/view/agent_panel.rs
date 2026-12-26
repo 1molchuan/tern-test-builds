@@ -2,9 +2,9 @@
 //! those chats, whichever machine they run on. A folder of one name on several
 //! machines is one, as a repository's checkouts are; what the user pinned
 //! stands before them all. A chat's row is its light and its title; the machine
-//! is told on hover ([`card`]). An agent can have delegated task subtasks
-//! (backed by orchestration records and/or live panes) and in-surface subagent
-//! children.
+//! is told on hover ([`card`]), as are a folder's machines and its chats on
+//! each. An agent can have delegated task subtasks (backed by orchestration
+//! records and/or live panes) and in-surface subagent children.
 
 mod card;
 pub(super) mod delegates;
@@ -71,8 +71,11 @@ pub(super) struct Panel {
 	focus_list:       bool,
 	overlay:          Overlay,
 	card:             card::HoverCard,
-	/// Where the providers' usage draws.
+	/// Where the chats' spending and the providers' usage draw.
 	usage_slot:       Option<NodeId>,
+	/// What each folder's chats spent, a search's misses among them, while
+	/// usage shows.
+	spending:         Vec<usage::Project>,
 	/// The drag of its edge under way.
 	drag:             Option<resize::Drag>,
 	/// What each chat's transcript tells of its tokens, as of a revision.
@@ -122,6 +125,27 @@ impl Panel {
 			},
 		};
 		turn.or_else(|| read::context_tokens(doc))
+	}
+
+	/// What `pane`'s session spent, and how its row tells it (`41K · $0.42`):
+	/// the tokens of all its turns where its dock counts them, else
+	/// [`tokens`](Self::tokens).
+	fn spent(&mut self, pane: &Pane) -> (usage::Spent, String) {
+		use crate::agent_snapshot as read;
+		let screen = pane.term.as_ref().or(pane.ended.as_ref());
+		let dock = screen.and_then(|term| Some(read::chat_surface(term.screen())?.doc()));
+		let tokens = dock
+			.and_then(read::session_tokens)
+			.or_else(|| self.tokens(pane));
+		let cost = dock.and_then(read::session_cost);
+		let cents = cost.as_deref().and_then(read::parse_usage_cents);
+		let told = tokens.map(usage::tokens).into_iter().chain(cost);
+		let spent = usage::Spent {
+			chats:  1,
+			tokens: tokens.unwrap_or(0),
+			cents:  cents.map_or(0, u64::from),
+		};
+		(spent, told.collect::<Vec<_>>().join(" · "))
 	}
 }
 
@@ -674,9 +698,6 @@ impl Reaction for Panel {
 		}
 		if change == Change::Full {
 			resize::sync(app);
-			if let Some(slot) = app.agent_panel.usage_slot {
-				usage::sync(app, slot);
-			}
 		}
 		let doc = &mut app.ui;
 		let field = app.agent_panel.field.expect("mounted search");
@@ -716,6 +737,12 @@ impl Reaction for Panel {
 			&app.agent_panel.overlay,
 		);
 		app.agent_panel.folders = folders;
+		// Its chats' spending moves as they work.
+		if let Some(slot) = app.agent_panel.usage_slot
+			&& (change == Change::Full || app.agent_panel.usage)
+		{
+			usage::sync(app, slot);
+		}
 		overlay::sync(app);
 		card::sync(app);
 		let overlay = stage::overlay_holds_keys(app);
@@ -1230,9 +1257,18 @@ struct Workspace {
 	/// The folder it is in, when another shown has its name.
 	hint:   String,
 	/// Where it is on each machine that has it.
-	places: Vec<(HostId, PathBuf)>,
+	places: Vec<Place>,
 	open:   bool,
 	rows:   Vec<Row>,
+}
+
+/// A folder on one machine.
+struct Place {
+	host:  HostId,
+	path:  PathBuf,
+	/// Its chats there, a search's misses among them: told on hover
+	/// ([`card`]).
+	chats: usize,
 }
 
 struct Row {
@@ -1255,6 +1291,9 @@ struct Row {
 	dir:              String,
 	card:             Option<deck::Card>,
 	detail:           String,
+	/// What it and the chats under it spent, the finished ones folded away
+	/// among them: read while usage shows.
+	spent:            usage::Spent,
 	state:            SubtaskState,
 	reason:           Option<Reason>,
 	ops:              TaskOps,
@@ -1504,6 +1543,7 @@ fn build_task_only_row(
 		dir: task.cwd.to_string_lossy().into_owned(),
 		card: None,
 		detail,
+		spent: usage::Spent::default(),
 		state,
 		reason: task.reason,
 		ops,
@@ -1559,8 +1599,11 @@ fn build_row(
 		let s = SubtaskState::from_pane(pane, connected);
 		(None, s, None, TaskOps::compute(s, None, false, true))
 	};
+	let mut spent = usage::Spent::default();
 	let detail = if panel.usage {
-		panel.tokens(pane).map_or_else(String::new, usage::tokens)
+		let (own, told) = panel.spent(pane);
+		spent = own;
+		told
 	} else if is_link {
 		#[cfg(native)]
 		let (since_ms, ended_ms) = if let Some(t) = task {
@@ -1640,6 +1683,9 @@ fn build_row(
 	} else {
 		0
 	};
+	for link in &links {
+		spent.add(link.spent);
+	}
 	let completed_folded = completed_count > 0 && panel.hidden_completed.contains(&pane_id);
 	if completed_folded {
 		links.retain(|link| !link.state.is_completed());
@@ -1663,6 +1709,7 @@ fn build_row(
 		dir: pane.dir.path.to_string_lossy().into_owned(),
 		card: Some(card),
 		detail,
+		spent,
 		state,
 		reason,
 		ops,
@@ -1749,7 +1796,7 @@ fn folders(session: &Session, panel: &mut Panel, query: &str, is_phone: bool) ->
 			// Two of one name on one machine are two folders.
 			let same = folders.iter().position(|folder| {
 				let mut places = folder.places.iter();
-				folder.name == name && places.all(|(at, dir)| *at != host.id || dir == path)
+				folder.name == name && places.all(|place| place.host != host.id || place.path == *path)
 			});
 			let at = same.unwrap_or_else(|| {
 				let nth = folders.iter().filter(|f| f.name == name).count();
@@ -1760,8 +1807,11 @@ fn folders(session: &Session, panel: &mut Panel, query: &str, is_phone: bool) ->
 				folders.len() - 1
 			});
 			let folder = &mut folders[at];
-			if folder.places.iter().all(|(at, _)| *at != host.id) {
-				folder.places.push((host.id, path.clone()));
+			match folder.places.iter_mut().find(|place| place.host == host.id) {
+				Some(place) => place.chats += 1,
+				None => folder
+					.places
+					.push(Place { host: host.id, path: path.clone(), chats: 1 }),
 			}
 			folder.rows.push(row);
 		}
@@ -1771,7 +1821,7 @@ fn folders(session: &Session, panel: &mut Panel, query: &str, is_phone: bool) ->
 		*names.entry(folder.name.clone()).or_default() += 1;
 	}
 	for folder in folders.iter_mut().filter(|f| names[&f.name] > 1) {
-		folder.hint = parent_name(&folder.places[0].1);
+		folder.hint = parent_name(&folder.places[0].path);
 	}
 	if !pinned.is_empty() {
 		folders.insert(0, Workspace {
@@ -1783,6 +1833,11 @@ fn folders(session: &Session, panel: &mut Panel, query: &str, is_phone: bool) ->
 			rows:   pinned,
 		});
 	}
+	panel.spending = if panel.usage {
+		folders.iter().map(usage::Project::of).collect()
+	} else {
+		Vec::new()
+	};
 	if !query.is_empty() {
 		let matches = |text: &str| text.to_lowercase().contains(query);
 		folders.retain_mut(|folder| {

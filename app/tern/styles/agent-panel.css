@@ -385,6 +385,58 @@
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
+	/* What the chats spent: all of them, then each folder's. */
+	.ap-spend {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+	.ap-spend-total {
+		font-size: 12px;
+		font-weight: 550;
+		font-variant-numeric: tabular-nums;
+		color: var(--t1);
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		text-box: trim-both cap alphabetic;
+	}
+	.ap-spend-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+		color: var(--t3);
+		span {
+			white-space: nowrap;
+			text-box: trim-both cap alphabetic;
+		}
+		.ap-spend-name {
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			color: var(--t2);
+		}
+		.ap-spend-hint {
+			flex: 1 100000;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		.ap-spend-tokens {
+			flex: none;
+			margin-left: auto;
+			width: 40px;
+			text-align: right;
+		}
+		.ap-spend-cost {
+			flex: none;
+			width: 52px;
+			text-align: right;
+			color: var(--t1);
+		}
+	}
 	.ap-prov {
 		display: flex;
 		flex-direction: column;

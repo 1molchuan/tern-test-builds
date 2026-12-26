@@ -1998,6 +1998,25 @@ fn reset_title(at: &str) -> String {
 
 #[test]
 fn a_quota_capable_session_open_shows_plan_usage_before_the_first_prompt() {
+#[test]
+fn the_dock_counts_the_tokens_of_the_sessions_turns_for_what_sums_chats() {
+	let mut chat = Chat::opened(json!({"protocolVersion": 1}));
+	for (at, total) in [(1_000, 700), (5_000, 41_300)] {
+		chat.app.transcript.submit("go", 0, at);
+		let usage = json!({"stopReason": "end_turn", "usage": {"totalTokens": total}});
+		chat
+			.app
+			.transcript
+			.end_turn(End::Response(usage), at + 2_000);
+	}
+	fn counted(node: &Node<Msg>) -> Option<u64> {
+		let count = node.props().get("tokens").and_then(Value::as_u64);
+		count.or_else(|| node.child_nodes().iter().find_map(counted))
+	}
+	// Its text rounds them (`42K`); the number is whole.
+	assert_eq!(chat.dock().iter().find_map(counted), Some(42_000));
+}
+
 	let mut chat = Chat::opened(json!({
 		"protocolVersion": 1,
 		"agentCapabilities": {"quota": {}},

@@ -213,7 +213,7 @@ impl Feeds {
 	}
 
 	/// Whether each omp that gave no report is one that isn't installed.
-	pub(super) fn missing(&self) -> bool {
+	pub(in crate::view) fn missing(&self) -> bool {
 		self
 			.failures()
 			.all(|(_, failure)| *failure == OmpFailure::Missing)

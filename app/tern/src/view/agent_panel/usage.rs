@@ -1,5 +1,7 @@
-//! AI usage in the navigator: under its button, each provider's limits as
-//! the widget bar's feed reads them ([`feeds`](super::super::widgets)), a
+//! AI usage in the navigator, under its button. First what the window's
+//! chats spent, as their agents tell it: the tokens and the cost of them all,
+//! then of each folder's where there are several. Then each provider's limits
+//! as the widget bar's feed reads them ([`feeds`](super::super::widgets)), a
 //! line per window with the share spent and the time to its reset. The feed
 //! runs while this shows, whether or not the bar holds a usage widget.
 
@@ -7,11 +9,69 @@ use jiff::Timestamp;
 use stencil_i18n::tr;
 use stencil_ui::{Document, NodeId, css::Length, ui};
 
-use super::super::Tern;
+use super::{super::Tern, Folder, Workspace};
 use crate::usage::Provider;
 
 /// The share past which a window warns.
 const WARN: f32 = 0.75;
+
+/// What chats spent over their sessions, as far as their agents tell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Spent {
+	pub chats:  usize,
+	/// Zero where none tells its tokens.
+	pub tokens: u64,
+	/// Cents of a dollar, zero where none tells a cost in dollars.
+	pub cents:  u64,
+}
+
+impl Spent {
+	pub const fn add(&mut self, more: Self) {
+		self.chats += more.chats;
+		self.tokens += more.tokens;
+		self.cents += more.cents;
+	}
+
+	/// Whether any of the chats told a figure.
+	const fn told(self) -> bool {
+		self.tokens > 0 || self.cents > 0
+	}
+
+	fn tokens(self) -> String {
+		if self.tokens > 0 {
+			tokens(self.tokens)
+		} else {
+			String::new()
+		}
+	}
+
+	fn cost(self) -> String {
+		if self.cents > 0 {
+			format!("${}.{:02}", self.cents / 100, self.cents % 100)
+		} else {
+			String::new()
+		}
+	}
+}
+
+/// What one folder's chats spent.
+pub(super) struct Project {
+	key:   Folder,
+	name:  String,
+	/// The folder it is in, when another shown has its name.
+	hint:  String,
+	spent: Spent,
+}
+
+impl Project {
+	pub fn of(folder: &Workspace) -> Self {
+		let mut spent = Spent::default();
+		for row in &folder.rows {
+			spent.add(row.spent);
+		}
+		Self { key: folder.key.clone(), name: folder.name.clone(), hint: folder.hint.clone(), spent }
+	}
+}
 
 /// A provider's lines.
 struct Limits {
@@ -69,21 +129,63 @@ pub(super) fn sync(app: &mut Tern, slot: NodeId) {
 	} else {
 		Vec::new()
 	};
-	let note = if limits.is_empty() && shown {
+	let projects = &app.agent_panel.spending;
+	let mut all = Spent::default();
+	for project in projects {
+		all.add(project.spent);
+	}
+	// The chats' spending stands for the limits no account reports, and
+	// for an omp that isn't there to ask: only one that failed is told then.
+	let note = if !shown || !limits.is_empty() || (all.told() && feeds.missing()) {
+		String::new()
+	} else {
 		match feeds.failure(None) {
 			Some(why) => why,
 			None if feeds.reported() => tr!("stage.agent_panel.no_usage").into_owned(),
 			None => tr!("widgets.face.reading_usage_from_omp").into_owned(),
 		}
+	};
+	let total = if all.told() {
+		let chats = tr!("stage.agent_panel.chats", count = all.chats);
+		let tokens = Some(all.tokens())
+			.filter(|told| !told.is_empty())
+			.map(|count| tr!("stage.agent_panel.tokens", count = count));
+		let parts = [Some(chats), tokens, Some(all.cost()).filter(|told| !told.is_empty())];
+		parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 	} else {
 		String::new()
 	};
-	paint(&mut app.ui, slot, shown, &limits, &note);
+	// One folder's is the total again.
+	let split: &[Project] = if projects.len() > 1 { projects } else { &[] };
+	paint(&mut app.ui, slot, shown, &total, split, &limits, &note);
 }
 
-fn paint(doc: &mut Document, slot: NodeId, shown: bool, limits: &[Limits], note: &str) {
+fn paint(
+	doc: &mut Document,
+	slot: NodeId,
+	shown: bool,
+	total: &str,
+	projects: &[Project],
+	limits: &[Limits],
+	note: &str,
+) {
 	ui!(patch doc, slot =>
 		<div class="ap-usage" hidden={!shown}>
+			if !total.is_empty() {
+				<div class="ap-spend">
+					<div class="ap-spend-total">{total}</div>
+					for p in projects.iter().filter(|p| p.spent.told()), key = p.key.clone() {
+						<div class="ap-spend-row">
+							<span class="ap-spend-name">{p.name.as_str()}</span>
+							if !p.hint.is_empty() {
+								<span class="ap-spend-hint">{p.hint.as_str()}</span>
+							}
+							<span class="ap-spend-tokens">{p.spent.tokens()}</span>
+							<span class="ap-spend-cost">{p.spent.cost()}</span>
+						</div>
+					}
+				</div>
+			}
 			if !note.is_empty() {
 				<div class="ap-usage-note">{note}</div>
 			}

@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Agents sidebar**: the chats of every connected machine by repository, with their subtasks, approvals and results, and each AI provider's limits; point at a chat to see its machine, model and usage. Drag its edge to resize it.
+- **Agents sidebar**: the chats of every connected machine by repository, with their subtasks, approvals and results; Usage shows the tokens and cost of the chats, in all and by repository, above each AI provider's limits; point at a chat to see its machine, model and usage, or at a repository to see its machines and how many chats each has. Drag its edge to resize it.
 - **Pin chats**: keep a chat at the top of the Agents sidebar with its pin button, or P on its row.
 - **Split from the sidebar**: drag a chat out of the Agents sidebar onto a block to open the two side by side.
 - **Archive finished agents**: put finished chats, subagents and tasks away in the Agents sidebar; an agent can archive the tasks it started, which closes their chats.

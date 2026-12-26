@@ -1241,6 +1241,8 @@ fn facts(cx: &Dock<'_>) -> Vec<(BarFact, Shown)> {
 				.icon("tokens")
 				.key("tokens")
 				.prop("priority", 2)
+				// The number itself, for what sums sessions: its text is rounded.
+				.prop("tokens", totals.tokens.total)
 				.role("omp.composer.fact")
 				.title(stencil_i18n::tr!(
 					"view_dock.session_tokens",
