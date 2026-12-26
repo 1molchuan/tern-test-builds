@@ -400,6 +400,23 @@ impl Program {
 		}
 	}
 
+	/// Its maker's mark (`provider-*`: the logo the agent's own pages wear,
+	/// one flat shape with no tile under it), for a list that names agents
+	/// to call. An agent without one, and any other program, has its
+	/// [`Program::glyph`].
+	pub const fn mark(self) -> Icon {
+		match self {
+			Self::Claude => Icon::ProviderAnthropic,
+			Self::Codex => Icon::ProviderOpenai,
+			Self::Gemini => Icon::ProviderGemini,
+			Self::Copilot => Icon::ProviderGithubCopilot,
+			Self::CursorAgent => Icon::ProviderCursor,
+			Self::Opencode => Icon::ProviderOpencode,
+			Self::Antigravity => Icon::ProviderGoogleAntigravity,
+			_ => self.glyph(),
+		}
+	}
+
 	/// Whether command line `line` starts a chat agent's chat (omp, Hermes):
 	/// the agent alone or with a flag first (`omp -c`), never a subcommand
 	/// (`omp commit`) that may read its input without ever drawing a surface.

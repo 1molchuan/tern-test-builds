@@ -229,7 +229,7 @@ fn choices(s: &Session, origin: u64, query: &str) -> Vec<Choice> {
 		})
 		.map(|m| Choice {
 			name:   m.token(),
-			icon:   Program::named(m.agent).icon(),
+			icon:   Program::named(m.agent).mark(),
 			title:  m.title.to_owned(),
 			host:   m.host.name.clone(),
 			here:   m.here,
@@ -276,7 +276,7 @@ fn choices(s: &Session, origin: u64, query: &str) -> Vec<Choice> {
 				title,
 				host: host.name.clone(),
 				here: host.id == local,
-				icon: Program::named(&program).icon(),
+				icon: Program::named(&program).mark(),
 				target: Target::Existing(chat),
 			});
 		}
@@ -731,6 +731,14 @@ impl Picker {
 				</div>
 			</div>
 		);
+		// A mark off the 16-unit grid mounts at its viewBox size: the row's
+		// rule sizes it as it does the others.
+		let marks = doc.query_all_in(self.root, ".dg-row > svg:not(.ico)");
+		for mark in marks.unwrap_or_default() {
+			doc.style(mark)
+				.clear(Property::Width)
+				.clear(Property::Height);
+		}
 	}
 }
 

@@ -51,7 +51,8 @@
 		&.cursor {
 			background: var(--row-cur);
 		}
-		.ico {
+		/* An agent's mark may be off the 16-unit grid, with no .ico. */
+		svg {
 			width: 18px;
 			height: 18px;
 			flex: none;
