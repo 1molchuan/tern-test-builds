@@ -80,7 +80,7 @@ impl Transcript {
 				if let Some(index) = index
 					&& let Some(stream) = self.stream_mut(&parent)
 				{
-					stream.call(index);
+					stream.call(index, now);
 				}
 				return;
 			}

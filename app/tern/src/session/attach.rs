@@ -314,9 +314,9 @@ pub(super) struct Attached {
 	/// terminal is replaced as [`Session::restore_screens`] gets to them.
 	resyncs:                 HashSet<u64>,
 	/// Program panes (tagged ids) [`Session::start_waiting`] left to their
-	/// daemon, which runs them, until their screen comes: one the daemon
-	/// says it runs no more starts as `start_waiting` would have started it
-	/// ([`Session::start_gone`]).
+	/// daemon, which runs them or is being redialled, until their screen
+	/// comes: one the daemon says it runs no more starts as `start_waiting`
+	/// would have started it ([`Session::start_gone`]).
 	pub(super) deferred:     HashSet<u64>,
 	/// Screens or scrollback wait for a later poll
 	/// ([`Session::backlogged`]).
@@ -2708,15 +2708,19 @@ impl Session {
 		if self.attached.histories.is_empty() {
 			return false;
 		}
-		// Pages of panes since closed go; those of panes whose terminal is
-		// still to come keep for a later poll.
+		// Pages of panes since closed or from retired instances go; those of
+		// panes whose snapshot for `inst` is still decoding keep for a later
+		// poll and wait until that instance is installed.
 		let mut pages = std::mem::take(&mut self.attached.histories);
 		pages.retain(|(id, inst, _)| {
-			self.pane(*id).is_some_and(|p| p.instance == *inst) || self.mirror_host(*id).is_some()
+			self.pane(*id).is_some_and(|p| *inst >= p.instance) || self.mirror_host(*id).is_some()
 		});
-		let ready = pages.iter().position(|(id, ..)| self.has_terminal(*id));
+		let is_ready = |id: u64, inst: u64| {
+			self.has_terminal(id) && self.pane(id).is_none_or(|p| p.instance == inst)
+		};
+		let ready = pages.iter().position(|&(id, inst, _)| is_ready(id, inst));
 		let page = ready.and_then(|at| pages.remove(at));
-		self.attached.restoring |= pages.iter().any(|(id, ..)| self.has_terminal(*id));
+		self.attached.restoring |= pages.iter().any(|&(id, inst, _)| is_ready(id, inst));
 		self.attached.histories = pages;
 		let Some((id, _, bytes)) = page else {
 			return false;
@@ -2751,6 +2755,12 @@ impl Session {
 			.is_some_and(|client| client.screen_due(native(id)))
 	}
 
+	/// Whether pane `id`'s daemon is this machine's, which went away and is
+	/// being redialled: whether it runs the pane is known once it is back.
+	pub(super) fn redialling(&self, id: u64) -> bool {
+		host_of(id) == LOCAL && self.attached.redial.is_some()
+	}
+
 	/// Starts the panes of host `host` that [`Session::start_waiting`] left
 	/// to `daemon` once it says it runs them no more (it listed the panes
 	/// it runs without them, or found one gone as the window asked for its
@@ -2769,10 +2779,11 @@ impl Session {
 			.collect();
 		let mut started = false;
 		for id in ids {
-			// A sleeping pane runs there still: it never starts here.
-			let waits = self
-				.pane(id)
-				.is_some_and(|p| p.term.is_none() && p.body.is_program() && p.alive() && !p.hibernated);
+			// A sleeping pane runs there still: it never starts here. One
+			// that waited for a redial shows its daemon's loss as its error.
+			let waits = self.pane(id).is_some_and(|p| {
+				p.term.is_none() && p.body.is_program() && p.exited.is_none() && !p.hibernated
+			});
 			if !waits {
 				self.attached.deferred.remove(&id);
 			} else if !daemon.screen_due(native(id)) {
@@ -2921,10 +2932,9 @@ impl Session {
 				"daemon message received"
 			);
 			match update {
-				Update::History { pane, bytes } => {
+				Update::History { pane, bytes, instance } => {
 					let id = tag(pane);
-					let inst = self.pane(id).map_or(0, |p| p.instance);
-					self.attached.histories.push_back((id, inst, bytes));
+					self.attached.histories.push_back((id, instance, bytes));
 				},
 				Update::Layout { json, revision } => {
 					if let Ok(structure) =
@@ -3431,6 +3441,8 @@ impl Session {
 		self.attached.resyncs.retain(|id| host_of(*id) != host);
 		for pane in self.panes.iter_mut().filter(|p| host_of(p.id) == host) {
 			pane.cancel_restart();
+			// The next daemon counts screens from 1 again.
+			pane.instance = 0;
 			// Its sleep went with the daemon that kept it; a reattach says
 			// again whether it sleeps.
 			if std::mem::take(&mut pane.hibernated) {

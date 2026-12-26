@@ -71,7 +71,7 @@ pub(super) fn sync(app: &mut Tern, slot: NodeId) {
 	};
 	let note = if limits.is_empty() && shown {
 		match feeds.failure(None) {
-			Some(why) => why.into_owned(),
+			Some(why) => why,
 			None if feeds.reported() => tr!("stage.agent_panel.no_usage").into_owned(),
 			None => tr!("widgets.face.reading_usage_from_omp").into_owned(),
 		}

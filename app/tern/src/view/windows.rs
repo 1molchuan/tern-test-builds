@@ -24,8 +24,8 @@
 //! (`leave_daemon`), as does
 //! closing the last window, which
 //! quits the app. Closing a window while others stay open closes it for
-//! good ([`close`]): its programs end and it does not come back. One window
-//! carries the Stencil account and the updater: the first, and once it
+//! good ([`close`]): its programs end and it does not come back. Windows
+//! share the Stencil account. One carries the updater: the first, and once it
 //! closed the first of those still open ([`inherit`]). Each window's
 //! title is its session's name, so Mission Control and the Window menu tell
 //! them apart.
@@ -94,6 +94,12 @@ struct Registry {
 	keys:       BTreeSet<String>,
 	/// The open windows' slots and wakes.
 	open:       Vec<(u64, stencil_thread::Wake)>,
+	/// Each window's nonzero count of panes with unread agent activity.
+	#[cfg(any(target_os = "macos", test))]
+	unread:     BTreeMap<u64, usize>,
+	/// The count last sent to the process-wide Dock tile; zero clears it.
+	#[cfg(any(target_os = "macos", test))]
+	badged:     usize,
 	/// The persistent session key of each live slot.
 	open_keys:  BTreeMap<u64, String>,
 	/// The last slot given.
@@ -124,7 +130,7 @@ struct Registry {
 	/// New windows opened to take panes moved to them ([`move_to`]): the
 	/// tab each opened with gives way to those panes.
 	opened_for: BTreeSet<u64>,
-	/// The window that carries the Stencil account, the updater and the
+	/// The window that carries the updater and the
 	/// tool managers, once one does ([`Registry::inherits`]).
 	carrier:    Option<u64>,
 	/// What the carrier left under way as it closed, for the window that
@@ -323,7 +329,11 @@ impl Drop for Slot {
 					r.quick.closing = false;
 				}
 				let mut takeover: Vec<stencil_thread::Wake> = Vec::new();
-				// The window after it takes the account and the updater over:
+				#[cfg(any(target_os = "macos", test))]
+				if r.unread.remove(&id).is_some() && r.badged != 0 {
+					takeover.extend(r.open.first().map(|(_, wake)| wake.clone()));
+				}
+				// The window after it takes the updater over:
 				// the first still open, even when the one woken before it
 				// closed before it did.
 				if r.orphaned() {
@@ -427,7 +437,7 @@ impl Registry {
 			.find(|&slot| Some(slot) != quick)
 	}
 
-	/// Whether window `slot` starts carrying the Stencil account and the
+	/// Whether window `slot` starts carrying the
 	/// updater now; `carries`: it does already (a launch's first window),
 	/// which makes it the carrier. Another takes over once the carrier
 	/// closed, the first open one other than the quick terminal; a process
@@ -445,7 +455,7 @@ impl Registry {
 		heir
 	}
 
-	/// Whether the window that carried the Stencil account and the updater
+	/// Whether the window that carried the updater
 	/// closed and no window took them over yet.
 	fn orphaned(&self) -> bool {
 		self
@@ -508,7 +518,7 @@ fn slot_of(app: &Tern) -> Option<u64> {
 	app.windows.slot.as_ref().map(|slot| slot.0)
 }
 
-/// Has window `app` carry the Stencil account, the updater and the tool
+/// Has window `app` carry the updater and the tool
 /// managers once the window that did closed while this one stayed open:
 /// else the process would check for no update until Tern starts again.
 /// They start afresh, and go on with what that window left under way
@@ -533,7 +543,7 @@ fn inherit_with(app: &mut Tern, carry: impl FnOnce(&mut Tern, Pending)) {
 	let Some(slot) = slot_of(app) else {
 		return;
 	};
-	let carries = super::account::applies(app);
+	let carries = super::account::carries_services(app);
 	let pending = REGISTRY.with_borrow_mut(|r| {
 		r.inherits(slot, carries)
 			.then(|| std::mem::take(&mut r.pending))
@@ -560,15 +570,17 @@ fn leave_pending(app: &Tern) {
 	});
 }
 
-/// Starts what one window of the process carries, in window `app`, which
-/// signs in ([`super::account::launch`]): the account worker, the updater,
-/// the report senders and the tool managers. The first window of a launch
+/// Starts what one window carries: the updater, the report senders
+/// and the tool managers. The first window of a launch
 /// does once it can be woken, and the window that takes over from it
 /// ([`inherit`]).
 #[cfg(desktop)]
 pub(super) fn carry(app: &mut Tern) {
 	use super::services::Capability;
 
+	if !super::account::carries_services(app) {
+		return;
+	}
 	let bus = app.wakes.bus.clone();
 	super::account::attach(app, bus.waker(Capability::Account));
 	super::update::start(app, bus.waker(Capability::Update));
@@ -599,6 +611,39 @@ fn follow_saves(app: &mut Tern) {
 		super::keys::apply(app);
 	}
 	app.render();
+}
+
+/// Updates this window's contribution and returns a changed Dock badge.
+/// Counts are per pane, not per entry or repeat; ordinary OSC notifications
+/// are not requests for input.
+#[cfg(any(target_os = "macos", test))]
+fn dock_badge(app: &Tern) -> Option<usize> {
+	use crate::inbox::Kind;
+
+	let id = slot_of(app)?;
+	let enabled = app.session.settings.agents.dock_badge;
+	let mut panes = smallvec::SmallVec::<[u64; 8]>::new();
+	if enabled {
+		panes.extend(app.session.inbox.entries().iter().filter_map(|entry| {
+			matches!(entry.kind(), Kind::StatusWait | Kind::Finished | Kind::Failed)
+				.then_some(entry.pane)
+		}));
+		panes.sort_unstable();
+		panes.dedup();
+	}
+	REGISTRY.with_borrow_mut(|r| {
+		if panes.is_empty() {
+			r.unread.remove(&id);
+		} else {
+			r.unread.insert(id, panes.len());
+		}
+		let count = if enabled { r.unread.values().sum() } else { 0 };
+		if r.badged == count {
+			return None;
+		}
+		r.badged = count;
+		Some(count)
+	})
 }
 
 /// Brings window `app` in step with the process-wide settings
@@ -1319,6 +1364,16 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 	inherit(app);
 	follow_saves(app);
 	sync_global(app);
+	#[cfg(target_os = "macos")]
+	if let Some(count) = dock_badge(app) {
+		// AppKit has one tile for the whole process, not one per document.
+		let mut label = std::fmt::NumBuffer::new();
+		host.set_badge(if count == 0 {
+			None
+		} else {
+			Some(count.format_into(&mut label))
+		});
+	}
 	let session = &app.session;
 	let titled = app
 		.plugins
@@ -1504,6 +1559,7 @@ fn show(
 	}
 	session.join_daemon(client, welcome);
 	let mut app = Tern::new(session);
+	super::account::share(owner, &mut app);
 	stencil_kit::set_glass(&mut app.ui);
 	match action {
 		Open::Quick => {
@@ -1593,6 +1649,82 @@ pub fn quitting(app: &Tern, asked: bool) -> Quit {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::session::{Alert, Session};
+
+	#[test]
+	fn dock_badge_follows_unread_agent_panes_not_notifications() {
+		let mut app =
+			Tern::new(Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true));
+		attach(&mut app, stencil_thread::Wake::default());
+		let s = &mut app.session;
+		s.settings.agents.notify_needs_attention = false;
+		s.settings.agents.notify_turn_finished = false;
+		let first = s.focus_id().unwrap();
+		s.new_space(None);
+		let second = s.focus_id().unwrap();
+		s.new_space(None);
+		let third = s.focus_id().unwrap();
+		for alert in [Alert::Bell, Alert::Done(0), Alert::Done(1), Alert::Exited(2), Alert::Waiting] {
+			s.record(third, alert, String::new());
+		}
+		s.record_status_wait(first, None);
+		s.record(first, Alert::Finished, String::new());
+		s.record(first, Alert::Finished, String::new());
+		s.record(second, Alert::Failed, String::new());
+		assert_eq!(dock_badge(&app), None, "off by default");
+		app.session.settings.agents.dock_badge = true;
+		assert_eq!(dock_badge(&app), Some(2), "each unread pane counts once");
+		app.session.resolve_status_wait(first);
+		assert_eq!(dock_badge(&app), None, "the first pane still has an unread turn");
+		let finished = app
+			.session
+			.inbox
+			.entries()
+			.iter()
+			.find(|e| e.alert == Alert::Finished)
+			.unwrap()
+			.seq;
+		app.session.dismiss_entry(finished);
+		assert_eq!(dock_badge(&app), Some(1));
+		app.session.focus(second);
+		app.session.seen();
+		assert_eq!(dock_badge(&app), Some(0), "reading clears the last unread turn");
+		app.session.record_status_wait(first, None);
+		assert_eq!(dock_badge(&app), Some(1));
+		app.session.resolve_status_wait(first);
+		assert_eq!(dock_badge(&app), Some(0), "resolving the only request clears the badge");
+	}
+
+	#[test]
+	fn dock_badge_keeps_other_windows_unread_counts_when_one_closes() {
+		use std::sync::{
+			Arc,
+			atomic::{AtomicBool, Ordering},
+		};
+
+		let open = |wake| {
+			let mut settings = crate::settings::Settings::default();
+			settings.agents.dock_badge = true;
+			let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+			attach(&mut app, wake);
+			let pane = app.session.focus_id().unwrap();
+			app.session.record(pane, Alert::Finished, String::new());
+			app
+		};
+		let woken = Arc::new(AtomicBool::new(false));
+		let flag = woken.clone();
+		let mut first = open(stencil_thread::Wake::new(move || flag.store(true, Ordering::Relaxed)));
+		let second = open(stencil_thread::Wake::default());
+		assert_eq!(dock_badge(&first), Some(1));
+		assert_eq!(dock_badge(&second), Some(2));
+		first.session.settings.agents.dock_badge = false;
+		assert_eq!(dock_badge(&first), Some(0), "turning off the setting clears the whole tile");
+		first.session.settings.agents.dock_badge = true;
+		assert_eq!(dock_badge(&first), Some(2), "existing unread turns come back");
+		drop(second);
+		assert!(woken.load(Ordering::Relaxed));
+		assert_eq!(dock_badge(&first), Some(1));
+	}
 
 	/// The global hotkey settings register their keys from the window (alone
 	/// in its process), unregister one when cleared, and a press of either
@@ -1668,7 +1800,7 @@ mod tests {
 
 	#[cfg(desktop)]
 	#[test]
-	fn the_account_and_the_updater_pass_to_the_first_window_left_open() {
+	fn the_updater_passes_to_the_first_window_left_open() {
 		let mut r = Registry::default();
 		let wake = || stencil_thread::Wake::new(|| {});
 		for slot in 1..=3 {

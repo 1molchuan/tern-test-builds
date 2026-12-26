@@ -392,7 +392,6 @@ pub(super) struct HostSnapshot {
 	pub(super) can_move_down:  bool,
 	pub(super) attached_here:  Vec<(String, String, String)>,
 	delegate:                  host_delegate::HostDelegateSnapshot,
-	#[cfg(desktop)]
 	pub(super) service:        Option<crate::daemon::remote::Service>,
 	#[cfg(desktop)]
 	pub(super) update_status:  Option<crate::view::hosts::update::Status>,
@@ -1152,7 +1151,6 @@ fn sync_from_app(app: &mut Tern, force_git: bool) {
 			can_move_down: app.session.can_move_host(h.id, false),
 			attached_here: crate::view::hosts::attached_here(app, h.id),
 			delegate: host_delegate::snapshot_for(&app.session, h),
-			#[cfg(desktop)]
 			service: h.service(),
 			#[cfg(desktop)]
 			update_status: super::hosts::update::status(app, h.id),

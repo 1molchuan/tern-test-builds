@@ -591,12 +591,12 @@ impl Permission {
 				ui::col()
 					.gap("md")
 					.key("body")
-					.children(
-						self
-							.asker
-							.as_deref()
-							.map(|asker| ui::text(asker).key("asker").tone("muted")),
-					)
+					.children(self.asker.as_deref().map(|asker| {
+						ui::text(asker)
+							.key("asker")
+							.role("omp.ask.from")
+							.tone("muted")
+					}))
 					.child(
 						ui::md(self.heading(asked.command.as_deref()))
 							.key("question")

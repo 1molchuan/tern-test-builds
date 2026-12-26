@@ -6,7 +6,11 @@
 //! held here is kept, so the rewind can be undone until the next prompt. A
 //! branch opens the same earlier point in a pane of its own.
 
-use stencil_acp::{acp, catalog::MessageCut, ext::legacy};
+use stencil_acp::{
+	acp,
+	catalog::MessageCut,
+	ext::{self, legacy},
+};
 use stencil_encoding::base64::{self, Engine as _};
 use tern_sdk::{Key, SurfaceOptions, View, wire};
 
@@ -311,12 +315,18 @@ impl App {
 	}
 
 	/// How the agent cuts a copy of the session, when the copy can also be
-	/// shown.
+	/// shown. Antigravity advertises only the plain fork: its version says
+	/// whether it cuts one ([`ext::message_cut`]).
 	pub(super) fn cuts(&self) -> Option<MessageCut> {
+		let antigravity = || {
+			let cuts = self.agent.init.as_ref().is_some_and(ext::message_cut);
+			cuts.then_some(MessageCut::Air)
+		};
 		self
 			.launch
 			.agent
 			.message_cut()
+			.or_else(antigravity)
 			.filter(|_| self.agent.can_fork() && self.agent.caps().is_some_and(|c| c.load_session))
 	}
 

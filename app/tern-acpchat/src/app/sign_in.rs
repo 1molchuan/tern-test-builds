@@ -89,7 +89,9 @@ impl App {
 	}
 
 	/// Signed in: the refused request or prompt goes again, then the queue.
+	/// The limits so far may be another account's, so they are asked again.
 	pub(super) fn signed_in(&mut self, ui: &mut Ui) {
+		self.drop_quota();
 		if self.is_open_code() {
 			if self.prompts.turn.is_some() {
 				self.sign_in.restart = true;
@@ -105,6 +107,7 @@ impl App {
 		if let Some(request) = self.sign_in.retry.take() {
 			self.send(request);
 		}
+		self.refresh_quota();
 		if let Some(prompt) = self.sign_in.resend.take() {
 			self.prompts.queue.insert(0, prompt);
 		}

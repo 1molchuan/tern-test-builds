@@ -22,7 +22,7 @@ use crate::{
 	composer::Folded,
 	model::{
 		Attachment, Block, CardAction, Compaction, CompactionStatus, Divider, Entry, Notice, Receipt,
-		Retry, SetupState, Thinking, Tokens, Tone, Tool, ToolStatus, Try, Turn, TurnStatus, User,
+		Retry, SetupState, Tokens, Tone, Tool, ToolStatus, Try, Turn, TurnStatus, User,
 	},
 	msg::Msg,
 	transcript::{Item, Transcript, local_path},
@@ -499,7 +499,8 @@ fn turn(
 				if reply.parts.is_empty() {
 					reply.at = Some(t.started);
 				}
-				let node = thinking(t, live, &format!("{}.{block_key}", reply.id()), &block_key, cx);
+				let id = format!("{}.{block_key}", reply.id());
+				let node = thinking(&t.text, t.started, t.took, live, &id, &block_key, cx);
 				out.part(at, node);
 			},
 			Block::Image(blob) => out.part(at, ui::image().key(block_key).blob(blob.as_str()).into()),
@@ -696,9 +697,17 @@ impl Reply {
 
 /// A thought: `omp.thinking.live` while it streams, else a folded
 /// `omp.thinking` carrying `took` (Tern chains consecutive thoughts by it).
-fn thinking(t: &Thinking, live: bool, id: &str, key: &str, cx: &Context<'_>) -> Node<Msg> {
+pub(super) fn thinking(
+	text: &str,
+	started: u64,
+	took: Option<u64>,
+	live: bool,
+	id: &str,
+	key: &str,
+	cx: &Context<'_>,
+) -> Node<Msg> {
 	let head = format!("{id}.head");
-	match t.took {
+	match took {
 		None if live => ui::section()
 			.key(key)
 			.role("omp.thinking.live")
@@ -726,10 +735,10 @@ fn thinking(t: &Thinking, live: bool, id: &str, key: &str, cx: &Context<'_>) -> 
 						ui::elapsed()
 							.key("age")
 							.format("short")
-							.age(i64::try_from(cx.now.saturating_sub(t.started)).unwrap_or(i64::MAX)),
+							.age(i64::try_from(cx.now.saturating_sub(started)).unwrap_or(i64::MAX)),
 					),
 			)
-			.child(ui::md(t.text.as_str()).key("body").stream(true))
+			.child(ui::md(text).key("body").stream(true))
 			.into(),
 		took => {
 			let took = took.unwrap_or(0);
@@ -745,7 +754,7 @@ fn thinking(t: &Thinking, live: bool, id: &str, key: &str, cx: &Context<'_>) -> 
 				.collapsed(true)
 				.head(head)
 				.child(ui::text(Span::new(label).style("muted")).key("head"))
-				.child(ui::md(t.text.as_str()).key("body"));
+				.child(ui::md(text).key("body"));
 			if took > 0 {
 				section = section.prop("took", took);
 			}

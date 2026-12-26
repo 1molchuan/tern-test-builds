@@ -862,7 +862,9 @@ impl App {
 					let (key, title) = self.open_plan(proposal);
 					(id, key, question(title))
 				} else {
-					let asker = self.asker(&request.session_id.0, request.tool_call.meta.as_ref());
+					let call = &request.tool_call;
+					let asker =
+						self.asker(&request.session_id.0, Some(&call.tool_call_id.0), call.meta.as_ref());
 					let sheet = Permission::new(id.clone(), *request, known).asked_by(asker);
 					let key = sheet.key().to_owned();
 					self.overlays.open(sheet);
@@ -880,7 +882,7 @@ impl App {
 					_ => false,
 				};
 				let asker = match &form.scope {
-					acp::ElicitationScope::Session(scope) => self.asker(&scope.session_id.0, None),
+					acp::ElicitationScope::Session(scope) => self.asker(&scope.session_id.0, None, None),
 					_ => None,
 				};
 				let mut sheet = Ask::new(id.clone(), message, &form)

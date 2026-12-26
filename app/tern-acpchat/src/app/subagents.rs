@@ -18,6 +18,7 @@ use stencil_hash::HashMap;
 
 use super::{App, Ui, requests::Pending};
 use crate::{
+	agy,
 	composer::Composer,
 	config::select_of,
 	history::History,
@@ -374,12 +375,22 @@ impl App {
 		true
 	}
 
-	/// The subagent a request on `session` comes from: its session, or the
-	/// one `OpenCode` names in the call's `meta`.
-	pub(super) fn asker(&self, session: &str, meta: Option<&acp::Meta>) -> Option<String> {
-		let name = self
-			.transcript
-			.agent_label(ext::opencode::child_of(meta).unwrap_or(session))?;
+	/// The subagent a request on `session` comes from, as the tray names it:
+	/// its session, the one `OpenCode` names in the call's `meta` or, with
+	/// Antigravity, the one whose conversation made call `call`. The tray
+	/// doesn't know every conversation of Antigravity's: such a one goes by
+	/// its first 8 characters, as in Antigravity's messages.
+	pub(super) fn asker(
+		&self,
+		session: &str,
+		call: Option<&str>,
+		meta: Option<&acp::Meta>,
+	) -> Option<String> {
+		let label = |id: &str| self.transcript.agent_label(id);
+		let name = match call.and_then(agy::caller).filter(|_| self.agy()) {
+			Some(child) => label(child).or_else(|| child.get(..8)),
+			None => label(ext::opencode::child_of(meta).unwrap_or(session)),
+		}?;
 		Some(stencil_i18n::tr!("subagents.asks", name = name))
 	}
 

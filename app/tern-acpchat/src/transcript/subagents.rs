@@ -9,6 +9,10 @@ use crate::agy;
 /// The note of a subagent waiting for the user.
 pub const NEEDS_INPUT: &str = "needs input";
 
+/// About how many bytes of pictures [`Transcript::show_pictures`] uploads at a
+/// time. Most subagents looked at less in all, some at over 30 MB.
+const PICTURES_AT_ONCE: usize = 2 << 20;
+
 /// Local logs have their own tools. Native sessions share their tools and
 /// message payloads with the parent card and only index the event order.
 #[derive(Debug)]
@@ -59,24 +63,45 @@ pub struct Stream {
 enum Part {
 	Call(usize),
 	Said(Range<usize>),
-	Thought(Range<usize>),
+	Thought {
+		text:    Range<usize>,
+		started: u64,
+		/// How long it lasted, once a call or a reply followed (ms).
+		took:    Option<u64>,
+	},
 	Relay((String, String)),
 }
 
 impl Stream {
-	pub(super) fn call(&mut self, index: usize) {
+	pub(super) fn call(&mut self, index: usize, now: u64) {
+		self.end_thought(now);
 		self.parts.push(Part::Call(index));
 	}
 
-	pub(super) fn chunk(&mut self, range: Range<usize>, thought: bool) {
+	pub(super) fn chunk(&mut self, range: Range<usize>, thought: bool, now: u64) {
 		match (self.parts.last_mut(), thought) {
-			(Some(Part::Thought(last)), true) | (Some(Part::Said(last)), false)
+			(Some(Part::Thought { text: last, took: None, .. }), true)
+			| (Some(Part::Said(last)), false)
 				if last.end == range.start =>
 			{
 				last.end = range.end;
 			},
-			(_, true) => self.parts.push(Part::Thought(range)),
-			(_, false) => self.parts.push(Part::Said(range)),
+			(_, true) => {
+				self
+					.parts
+					.push(Part::Thought { text: range, started: now, took: None });
+			},
+			(_, false) => {
+				self.end_thought(now);
+				self.parts.push(Part::Said(range));
+			},
+		}
+	}
+
+	/// Ends the thought the child was at, if any, at `now`.
+	fn end_thought(&mut self, now: u64) {
+		if let Some(Part::Thought { started, took, .. }) = self.parts.last_mut() {
+			took.get_or_insert_with(|| now.saturating_sub(*started));
 		}
 	}
 
@@ -145,7 +170,14 @@ pub enum ChildPart<'a> {
 	/// A visible assistant reply or handback.
 	Reply(&'a str),
 	/// A public ACP thought summary.
-	Thought(&'a str),
+	Thought {
+		/// Its text.
+		text:    &'a str,
+		/// When it started (wall-clock ms).
+		started: u64,
+		/// How long it lasted, once a call or a reply followed (ms).
+		took:    Option<u64>,
+	},
 	/// A call, including any nested subagent task.
 	Call(&'a Tool),
 }
@@ -327,7 +359,11 @@ impl<'a> Observed<'a> {
 			Some(match part {
 				Part::Call(i) => ChildPart::Call(self.parent.tool(&self.tool.children[*i])?),
 				Part::Said(range) => ChildPart::Reply(self.tool.said.get(range.clone())?),
-				Part::Thought(range) => ChildPart::Thought(self.tool.thought.get(range.clone())?),
+				Part::Thought { text, started, took } => ChildPart::Thought {
+					text:    self.tool.thought.get(text.clone())?,
+					started: *started,
+					took:    *took,
+				},
 				Part::Relay(key) => {
 					let relay = self.parent.relays.get(key)?;
 					if relay.text.is_empty() {
@@ -349,9 +385,9 @@ impl<'a> Observed<'a> {
 		let Log::Local(log) = self.log else {
 			return match self.parts().next_back() {
 				Some(ChildPart::Call(tool)) => tool.title.as_str(),
-				Some(ChildPart::Reply(text) | ChildPart::Prompt(text) | ChildPart::Thought(text)) => {
-					text
-				},
+				Some(
+					ChildPart::Reply(text) | ChildPart::Prompt(text) | ChildPart::Thought { text, .. },
+				) => text,
 				None => self.prompt,
 			};
 		};
@@ -596,10 +632,11 @@ impl Transcript {
 		// What came before it was known for a subagent's: its calls, then
 		// what it said.
 		let mut stream = Stream::default();
-		(0..tool.children.len()).for_each(|index| stream.call(index));
+		let then = tool.started;
+		(0..tool.children.len()).for_each(|index| stream.call(index, then));
 		for (text, thought) in [(&tool.thought, true), (&tool.said, false)] {
 			if !text.is_empty() {
-				stream.chunk(0..text.len(), thought);
+				stream.chunk(0..text.len(), thought, then);
 			}
 		}
 		let owner = tool.parent.clone();
@@ -721,7 +758,7 @@ impl Transcript {
 			if let Some(range) = said.filter(|range| !range.is_empty())
 				&& let Some(stream) = self.stream_mut(&call)
 			{
-				stream.chunk(range, false);
+				stream.chunk(range, false, now);
 			}
 			if status.settled() {
 				self.end_child_calls(&call, status, now);
@@ -864,6 +901,13 @@ impl Transcript {
 	/// The adapter may omit a command's last patch when its session stops.
 	/// Nested agents have lifetimes of their own, independent of this turn.
 	pub(super) fn end_child_calls(&mut self, call: &str, status: ToolStatus, now: u64) {
+		// The child can run again: what it thinks then is another thought. No
+		// part followed to tell how long this one lasted.
+		if let Some(stream) = self.stream_mut(call)
+			&& let Some(Part::Thought { took, .. }) = stream.parts.last_mut()
+		{
+			took.get_or_insert(0);
+		}
 		let Some(loc) = self.tools.get(call) else {
 			return;
 		};
@@ -1005,9 +1049,25 @@ impl Transcript {
 			.map(Agent::label)
 	}
 
+	/// The card of the Antigravity subagent that made call `id`.
+	pub(super) fn agy_caller(&self, id: &str) -> Option<String> {
+		let child = agy::caller(id)?;
+		self
+			.agents
+			.iter()
+			.find(|a| matches!(a.log, Log::Local(_)) && a.id == child)
+			.map(|a| a.call.clone())
+	}
+
 	/// The tray's name for the subagent running session `id`.
 	pub(crate) fn agent_label(&self, id: &str) -> Option<&str> {
-		self.agents.iter().find(|a| a.id == id).map(Agent::label)
+		// A session spawned again has a card for each spawn: the last is it.
+		self
+			.agents
+			.iter()
+			.rev()
+			.find(|a| a.id == id)
+			.map(Agent::label)
 	}
 
 	/// Rebuilds the entries of Antigravity's messages to and stops of
@@ -1093,6 +1153,32 @@ impl Transcript {
 			let entry = self.tools[call].entry;
 			self.items[entry].rev += 1;
 		}
+	}
+
+	/// Uploads some of the pictures the subagent launched by `call` looked at,
+	/// the latest first, for its transcript on screen; whether more are left.
+	pub(crate) fn show_pictures(
+		&mut self,
+		call: &str,
+		blob: &mut dyn FnMut(Vec<u8>, &str) -> Option<String>,
+	) -> bool {
+		let Some(Log::Local(log)) = self.observed_mut(call) else {
+			return false;
+		};
+		let mut sent = 0;
+		while sent < PICTURES_AT_ONCE
+			&& let Some((tool, path)) = log.pictures.pop()
+		{
+			let Some((bytes, mime)) = drawn_image(&path) else {
+				continue;
+			};
+			sent += bytes.len();
+			if let Some(id) = blob(bytes, mime) {
+				// In place of the text saying that agy looked at it.
+				log.with_tool(&tool, |tool| tool.images.insert(0, (0, id)));
+			}
+		}
+		!log.pictures.is_empty()
 	}
 
 	/// Stop observing when switching to a different session without a replay.

@@ -175,7 +175,8 @@ cards fold into dots once nothing runs or failed.
 Only OpenCode lets you message a subagent or switch its model. Elsewhere the
 conversation is read-only, and you can only ask the main agent. **Stop** shows
 on a card when the agent allows it. For Antigravity, Tern reads the
-transcripts saved on the machine running the chat.
+transcripts, and the pictures the subagents looked at, saved on the machine
+running the chat.
 
 Commands running in the background get a card too, with their latest output.
 When one ends, a line in the chat says how it went; a failed one keeps its
@@ -349,6 +350,14 @@ While Tern is in the background, an agent waiting for you, or finishing its
 turn, can post a system notification: Settings › Agents › Notifications ›
 Needs attention and Turn finished. On a paired phone they arrive as
 notifications; see [Remote Hosts and Phones](remote.md#phones-and-tablets).
+**Sound while Tern is in front** there (off by default) plays a sound
+instead while you are in Tern, for the same agents, unless you are already
+in their pane.
+
+On macOS, turn on Settings › Agents › Notifications › Dock badge to count
+panes with unread requests for input, finished turns or failed turns across
+Tern's windows. Each pane counts once. The badge follows the Notification
+Center and works even when system notifications are off.
 
 With Settings › Agents › Notifications › Bring to the middle on (it is off by
 default), an agent in another tab or session that starts waiting for you comes

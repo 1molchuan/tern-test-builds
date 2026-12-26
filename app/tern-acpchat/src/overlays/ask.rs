@@ -1575,12 +1575,16 @@ impl Overlay for Ask {
 		let steps = self.steps();
 		let shown = self.in_view(&steps);
 		let last = self.review || steps.is_empty();
-		let mut body = ui::col().role("omp.ask.form").key("body").children(
-			self
-				.asker
-				.as_deref()
-				.map(|asker| ui::text(asker).key("asker").tone("muted")),
-		);
+		let mut body =
+			ui::col()
+				.role("omp.ask.form")
+				.key("body")
+				.children(self.asker.as_deref().map(|asker| {
+					ui::text(asker)
+						.key("asker")
+						.role("omp.ask.from")
+						.tone("muted")
+				}));
 		body = if self.review {
 			body.children(self.review_nodes())
 		} else {

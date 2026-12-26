@@ -139,7 +139,9 @@ pub enum MessageCut {
 }
 
 impl Agent {
-	/// How this agent cuts a fork, when it can.
+	/// How this agent cuts a fork, when its launch tells that it can.
+	/// Antigravity's does not: only some of its versions cut one
+	/// ([`crate::ext::message_cut`]).
 	pub fn message_cut(&self) -> Option<MessageCut> {
 		match &self.launch {
 			Launch::Npm { package, .. }
@@ -149,7 +151,6 @@ impl Agent {
 			},
 			_ if self.source != Source::BuiltIn => None,
 			_ => match self.id.as_str() {
-				"agy" => Some(MessageCut::Air),
 				"vibe" => Some(MessageCut::UserMessage),
 				_ => None,
 			},
