@@ -256,6 +256,13 @@ impl Client {
 		self.host.set_cwd(cwd);
 	}
 
+	/// The variables the commands of its terminals get beyond this
+	/// process's (what the agent itself was started with, for the shells
+	/// Tern runs in its place); terminals already running keep theirs.
+	pub fn set_terminal_env(&mut self, env: Vec<(String, String)>) {
+		self.host.set_env(env);
+	}
+
 	/// Handles the agent's request `id`: the event for the chat to answer,
 	/// or `None` once it is answered (or parked by the host).
 	fn serve(&mut self, id: Value, method: String, params: Value) -> Option<Event> {

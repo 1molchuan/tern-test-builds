@@ -66,6 +66,7 @@ mod compacts;
 mod diagnostics;
 mod editor;
 mod events;
+mod guard;
 mod input;
 mod jobs;
 mod leaving;
@@ -327,6 +328,14 @@ struct App {
 	diagnostics:  Diagnostics,
 	/// The user's own shell commands.
 	shell:        shell::Shell,
+	/// The secrets the chat was given by name.
+	secrets:      crate::secrets::Secrets,
+	/// The pastes held back while their secrets are asked about, the first
+	/// first.
+	held:         std::collections::VecDeque<guard::Held>,
+	/// The session whose model was told of the secrets it names: another
+	/// one's knows nothing of them.
+	briefed:      Option<acp::SessionId>,
 	/// The user's preferences, and their changes.
 	prefs:        Followed,
 	/// The output files of background commands.
@@ -728,6 +737,9 @@ impl App {
 			panels: Panels::default(),
 			side: Side::default(),
 			shell: shell::Shell::default(),
+			secrets: crate::secrets::Secrets::open(&launch.state_dir, launch.secrets.clone()),
+			held: std::collections::VecDeque::new(),
+			briefed: None,
 			prefs: Followed::default(),
 			diagnostics: Diagnostics::new(),
 			jobs: Jobs::default(),

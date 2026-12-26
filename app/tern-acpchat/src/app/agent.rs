@@ -345,6 +345,9 @@ impl App {
 		};
 		spec.args.extend_from_slice(&self.launch.forward.args);
 		spec.env.extend_from_slice(&self.launch.forward.env);
+		// Its shells read the secrets the chat is given by name.
+		let secrets = self.secrets.env();
+		spec.env.extend_from_slice(&secrets);
 		let cwd = self.launch.cwd.clone();
 		let mut client = match Client::spawn(spec.command(&cwd), cwd, self.wake()) {
 			Ok(client) => client,
@@ -355,6 +358,8 @@ impl App {
 		if !self.launch.host_tools {
 			client.set_host_tools(HostTools::Refused);
 		}
+		// So do the shells of the commands Tern runs for it.
+		client.set_terminal_env(secrets);
 		// An open log viewer goes on with the new run's traffic.
 		self.agent.log_view = self
 			.overlays

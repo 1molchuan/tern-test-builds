@@ -172,6 +172,8 @@ pub enum Effect {
 	Copy(String),
 	/// Put this text in the composer in place of the draft.
 	Draft(String),
+	/// What the user chose for the pasted secret asked about.
+	Secret(crate::overlays::secret::Answer),
 	/// Read the account's quota again.
 	RefreshUsage,
 	/// Send the agent its own command for a panel.

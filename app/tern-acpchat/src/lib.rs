@@ -44,6 +44,7 @@ mod overlays {
 	pub mod plan_review;
 	pub mod rename;
 	pub mod roster;
+	pub mod secret;
 	pub mod traffic;
 	pub mod usage;
 }
@@ -54,6 +55,7 @@ pub mod quota;
 mod recents;
 mod report;
 mod search;
+pub mod secrets;
 mod sessions;
 mod store;
 mod transcript;
@@ -203,6 +205,9 @@ pub struct Launch {
 	/// The conversation that came here from another machine, which the chat
 	/// goes on with.
 	pub carried:       Option<carry::Waiting>,
+	/// Where the secrets the user names in a chat are kept beyond it (the
+	/// system's keychain); `None`: a secret lasts as long as its chat.
+	pub secrets:       Option<std::sync::Arc<dyn secrets::Vault>>,
 	/// How the chat looks and edits.
 	pub prefs:         Prefs,
 	/// Follows the user's changes to [`Self::prefs`].

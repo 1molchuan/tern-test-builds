@@ -16,6 +16,8 @@
 //! - Settings › Agents also say whether Claude shows its thinking and which
 //!   agents use their own file and terminal tools ([`host_tools`]); the chat
 //!   keeps its state under Tern's state directory, in `acp/`.
+//! - The secrets a user names in a chat are kept in the windows' secret store
+//!   ([`secrets`]), for any chat that names one.
 //! - `tern acp --typed=<cli> ARGS…` is what Tern's shell wrappers run for a
 //!   typed agent CLI: the chat when it can take the arguments over, else the
 //!   CLI itself with them ([`typed`]).
@@ -28,6 +30,7 @@ mod fork;
 mod open;
 mod opencode;
 mod pane;
+mod secrets;
 mod typed;
 
 use std::{
@@ -426,6 +429,7 @@ fn run_chat(
 		forward: chat.forward,
 		auto_approve: chat.auto_approve,
 		carried,
+		secrets: Some(std::sync::Arc::new(secrets::Keychain::open())),
 		diagnostics: settings.edit_diagnostics.then(diagnostics::hook).flatten(),
 	})
 }

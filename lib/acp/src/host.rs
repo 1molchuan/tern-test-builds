@@ -149,6 +149,9 @@ pub(crate) type Answer = (Value, Result<Value, RpcError>);
 pub struct Host {
 	/// Where terminals run when the agent names no directory.
 	cwd:       PathBuf,
+	/// The variables every terminal's command gets beyond this process's,
+	/// under those the agent asks for.
+	env:       Vec<(String, String)>,
 	/// Pokes the caller when a terminal's output or exit changes.
 	wake:      Wake,
 	/// Every terminal the agent created, released ones too (for display).
@@ -207,7 +210,13 @@ struct Exit {
 impl Host {
 	/// A host whose terminals run in `cwd` unless the agent says otherwise.
 	pub(crate) fn new(cwd: PathBuf, wake: Wake) -> Self {
-		Self { cwd, wake, terminals: HashMap::new(), next: 0, waits: Vec::new() }
+		Self { cwd, env: Vec::new(), wake, terminals: HashMap::new(), next: 0, waits: Vec::new() }
+	}
+
+	/// Gives later terminals' commands `env` beyond this process's
+	/// variables; what the agent asks for a command goes over it.
+	pub(crate) fn set_env(&mut self, env: Vec<(String, String)>) {
+		self.env = env;
 	}
 
 	/// Runs later terminals in `cwd` when the agent names no directory (a
@@ -297,7 +306,9 @@ impl Host {
 			.as_ref()
 			.map_or_else(|| self.cwd.clone(), |cwd| self.cwd.join(cwd));
 		let mut command = shell(&request.command, &request.args);
-		unattended(&mut command, &cwd).envs(request.env.iter().map(|var| (&var.name, &var.value)));
+		unattended(&mut command, &cwd)
+			.envs(self.env.iter().map(|(name, value)| (name, value)))
+			.envs(request.env.iter().map(|var| (&var.name, &var.value)));
 		let limit = request
 			.output_byte_limit
 			.map(|limit| usize::try_from(limit).unwrap_or(usize::MAX));

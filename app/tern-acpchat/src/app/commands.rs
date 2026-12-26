@@ -54,6 +54,7 @@ const COMMANDS: &[(&str, &str)] = &[
 	("session", "commands.session"),
 	("copy", "commands.copy"),
 	("export", "commands.export"),
+	("secrets", "commands.secrets"),
 	("move", "commands.move"),
 	("dirs", "commands.dirs"),
 	("add-dir", "commands.add_dir"),
@@ -205,6 +206,7 @@ impl App {
 				}
 			},
 			"delete" => self.confirm_delete(),
+			"secrets" => self.secrets_command(arg),
 			"login" if self.sign_in.auth.is_empty() => {
 				self.hint(stencil_i18n::tr!("app_commands.no_sign_in", agent = self.name()));
 			},
@@ -291,6 +293,7 @@ impl App {
 				"btw" => side,
 				"effort" => effort,
 				"dirs" => dirs,
+				"secrets" => self.secrets.guards(),
 				"add-dir" | "remove-dir" => dirs && !self.agent_has(name),
 				_ => true,
 			})

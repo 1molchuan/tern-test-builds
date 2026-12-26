@@ -11,7 +11,9 @@ use stencil_acp::{acp, catalog::Source, ext::cursor};
 use tern_sdk::{Input, Key, wire};
 
 use super::{
-	App, INPUT_ID, Ui, params,
+	App, INPUT_ID, Ui,
+	guard::To,
+	params,
 	requests::{Pending, Request, Sheet, Shown, Waiting},
 	session::place_of,
 };
@@ -201,6 +203,7 @@ impl App {
 						PasteStep::Write(bytes) => ui.raw(&bytes),
 						PasteStep::Attach(_) => {},
 						PasteStep::Text(text) if self.overlays.paste(&text) => {},
+						PasteStep::Text(text) if self.guard_paste(&text, To::Aside) => {},
 						PasteStep::Text(text) => {
 							if let Some(aside) = self.aside() {
 								let at = aside.cursor;
@@ -222,6 +225,8 @@ impl App {
 						// typing.
 						PasteStep::Text(text) if self.overlays.paste(&text) => {},
 						PasteStep::Text(text) if self.draft.composer.attach_paths(&text) => {},
+						// A secret in it is asked about before it gets there.
+						PasteStep::Text(text) if self.guard_paste(&text, To::Draft) => {},
 						PasteStep::Text(text) => {
 							let at = self.draft.composer.cursor;
 							self.draft.composer.paste(at, at, &text);
@@ -305,7 +310,7 @@ impl App {
 			&& key
 				.text
 				.as_deref()
-				.is_some_and(|s| self.draft.composer.attach_paths(s))
+				.is_some_and(|s| self.draft.composer.attach_paths(s) || self.guard_paste(s, To::Draft))
 		{
 			return;
 		}
@@ -636,6 +641,7 @@ impl App {
 		named
 			.mentions
 			.extend(prompt::agents(text, self.launch.agents.iter().map(|a| a.id.as_str())));
+		named.mentions.extend(self.secrets.marks(text));
 		let takes_images = self
 			.agent
 			.caps()
@@ -805,6 +811,7 @@ impl App {
 			Effect::DismissSubagent(call) => self.transcript.dismiss_subagent(&call),
 			Effect::ExportLog => self.export_log(),
 			Effect::Draft(text) => self.draft.composer.set(text, None),
+			Effect::Secret(answer) => self.secret_answered(answer),
 			Effect::Copy(text) => {
 				ui.raw(&osc::copy(&text));
 				self.hint(stencil_i18n::tr!("app_input.copied").into_owned());

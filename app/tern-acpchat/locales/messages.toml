@@ -20228,3 +20228,168 @@ zh-Hant = "前"
 en = "{tokens} tokens"
 zh-Hans = "{tokens} token"
 zh-Hant = "{tokens} token"
+
+[commands.secrets]
+en = "List or forget the secrets kept for agents"
+zh-Hans = "查看或删除为智能体保存的密钥"
+zh-Hant = "檢視或刪除為智慧代理保存的金鑰"
+
+[secrets.kind_api_key]
+en = "API key"
+zh-Hans = "API 密钥"
+zh-Hant = "API 金鑰"
+
+[secrets.kind_private_key]
+en = "Private key"
+zh-Hans = "私钥"
+zh-Hant = "私密金鑰"
+
+[secrets.kind_url_password]
+en = "Password in a URL"
+zh-Hans = "URL 中的密码"
+zh-Hant = "URL 中的密碼"
+
+[secrets.kind_token]
+en = "Random token"
+zh-Hans = "随机令牌"
+zh-Hant = "隨機權杖"
+
+[secrets.letters_digits_and]
+en = "Letters, digits and _"
+zh-Hans = "只能用字母、数字和 _"
+zh-Hant = "只能用字母、數字和 _"
+
+[secrets.the_shell_uses_that_name]
+en = "The shell uses that name itself"
+zh-Hans = "这个名字 shell 自己在用"
+zh-Hant = "這個名稱 shell 自己在用"
+
+[secrets.the_name_tells_the_secret]
+en = "The name tells the secret"
+zh-Hans = "名字泄露了密钥内容"
+zh-Hant = "名稱洩露了金鑰內容"
+
+[overlays_secret.this_chat_only_type_a_name_to_keep_it]
+en = "This chat only · type a name to keep it"
+zh-Hans = "仅本会话 · 输入名字可长期保存"
+zh-Hant = "僅限本對話 · 輸入名稱可長期保存"
+
+[overlays_secret.this_chat_only]
+en = "This chat only"
+zh-Hans = "仅本会话"
+zh-Hant = "僅限本對話"
+
+[overlays_secret.replaces_the_kept]
+en = "Replaces the ${name} you keep"
+zh-Hans = "替换已保存的 ${name}"
+zh-Hant = "取代已保存的 ${name}"
+
+[overlays_secret.keeps_as]
+en = "Keeps as ${name}"
+zh-Hans = "保存为 ${name}"
+zh-Hant = "保存為 ${name}"
+
+[overlays_secret.this_chat_only_as]
+en = "This chat only, as ${name}"
+zh-Hans = "仅本会话，名为 ${name}"
+zh-Hant = "僅限本對話，名為 ${name}"
+
+[overlays_secret.paste_as_text]
+en = "Paste as text"
+zh-Hans = "按文本粘贴"
+zh-Hant = "以文字貼上"
+
+[overlays_secret.protect]
+en = "Protect"
+zh-Hans = "保护"
+zh-Hant = "保護"
+
+[overlays_secret.keep]
+en = "Keep"
+zh-Hans = "保存"
+zh-Hant = "保存"
+
+[overlays_secret.use_name]
+en = "Use"
+zh-Hans = "使用"
+zh-Hant = "使用"
+
+[overlays_secret.kind_and_length]
+en = "{kind} · {count, plural, one {{count} character} other {{count} characters}}"
+zh-Hans = "{kind} · {count, plural, other {{count}}} 个字符"
+zh-Hant = "{kind} · {count, plural, other {{count}}} 個字元"
+
+[overlays_secret.not_a_secret]
+en = "Not a secret"
+zh-Hans = "不是密钥"
+zh-Hant = "不是金鑰"
+
+[overlays_secret.paste_it_as_text_the_model_reads]
+en = "Paste it as ordinary text the model can read"
+zh-Hans = "按普通文本粘贴，模型可以读到"
+zh-Hant = "以一般文字貼上，模型可以讀到"
+
+[overlays_secret.esc_pastes_it_as_text]
+en = "esc pastes it as text"
+zh-Hans = "esc 按文本粘贴"
+zh-Hant = "esc 以文字貼上"
+
+[app_guard.a_secret_you_gave_before]
+en = "Pasted as {names}, a secret you gave before"
+zh-Hans = "已粘贴为 {names}，是之前给过的密钥"
+zh-Hant = "已貼上為 {names}，是之前給過的金鑰"
+
+[app_guard.secret_detected]
+en = "Secret detected"
+zh-Hans = "检测到密钥"
+zh-Hant = "偵測到金鑰"
+
+[app_guard.secret_detected_of]
+en = "Secret detected ({nth}/{count})"
+zh-Hans = "检测到密钥（{nth}/{count}）"
+zh-Hant = "偵測到金鑰（{nth}/{count}）"
+
+[app_guard.kept_as]
+en = "Kept as ${name}"
+zh-Hans = "已保存为 ${name}"
+zh-Hant = "已保存為 ${name}"
+
+[app_guard.protected_as_for_this_chat]
+en = "Protected as ${name} for this chat"
+zh-Hans = "已保护为 ${name}，仅本会话有效"
+zh-Hant = "已保護為 ${name}，僅限本對話"
+
+[app_guard.could_not_keep]
+en = "${name} couldn't be kept and lasts this chat only: {why}"
+zh-Hans = "${name} 无法长期保存，仅本会话有效：{why}"
+zh-Hant = "${name} 無法長期保存，僅限本對話：{why}"
+
+[app_guard.no_secret_is_kept]
+en = "No secret is kept. Paste a key into the composer and name it to keep one."
+zh-Hans = "还没有保存的密钥。把密钥粘贴到输入框并起个名字即可保存。"
+zh-Hant = "尚未保存任何金鑰。將金鑰貼到輸入框並命名即可保存。"
+
+[app_guard.kept_secrets]
+en = "Kept secrets: {names}. Name one in a prompt to give it to the agent; /secrets forget NAME removes it."
+zh-Hans = "已保存的密钥：{names}。在消息里写上名字即可交给智能体；/secrets forget 名字 可删除。"
+zh-Hant = "已保存的金鑰：{names}。在訊息中寫上名稱即可交給智慧代理；/secrets forget 名稱 可刪除。"
+
+[app_guard.no_secret_named]
+en = "No secret named ${name}"
+zh-Hans = "没有名为 ${name} 的密钥"
+zh-Hant = "沒有名為 ${name} 的金鑰"
+
+[app_guard.forgot]
+en = "Forgot ${name}"
+zh-Hans = "已删除 ${name}"
+zh-Hant = "已刪除 ${name}"
+
+[app_guard.could_not_forget]
+en = "${name} couldn't be forgotten: {why}"
+zh-Hans = "无法删除 ${name}：{why}"
+zh-Hant = "無法刪除 ${name}：{why}"
+
+[app_guard.secrets_usage]
+en = "/secrets, or /secrets forget NAME"
+zh-Hans = "/secrets，或 /secrets forget 名字"
+zh-Hant = "/secrets，或 /secrets forget 名稱"

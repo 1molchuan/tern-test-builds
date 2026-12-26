@@ -45,6 +45,7 @@ mod opencode;
 mod panels;
 mod restarts;
 mod rewind;
+mod secrets;
 mod sheets;
 mod shell;
 
@@ -881,6 +882,7 @@ impl Chat {
 			forward: crate::Forward::default(),
 			auto_approve: false,
 			carried: None,
+			secrets: Some(std::sync::Arc::new(crate::secrets::tests::Memory::default())),
 			prefs: crate::Prefs::default(),
 			follow_prefs: None,
 			diagnostics: None,
@@ -1997,8 +1999,6 @@ fn reset_title(at: &str) -> String {
 }
 
 #[test]
-fn a_quota_capable_session_open_shows_plan_usage_before_the_first_prompt() {
-#[test]
 fn the_dock_counts_the_tokens_of_the_sessions_turns_for_what_sums_chats() {
 	let mut chat = Chat::opened(json!({"protocolVersion": 1}));
 	for (at, total) in [(1_000, 700), (5_000, 41_300)] {
@@ -2017,6 +2017,8 @@ fn the_dock_counts_the_tokens_of_the_sessions_turns_for_what_sums_chats() {
 	assert_eq!(chat.dock().iter().find_map(counted), Some(42_000));
 }
 
+#[test]
+fn a_quota_capable_session_open_shows_plan_usage_before_the_first_prompt() {
 	let mut chat = Chat::opened(json!({
 		"protocolVersion": 1,
 		"agentCapabilities": {"quota": {}},

@@ -109,6 +109,17 @@ the turn is over, and Alt+↑ takes the last waiting message back to edit.
   a Git repository, Tab switches between all files and the changed ones.
 - **Long pastes** (over 10 lines or 1,000 bytes) fold into a label. Click it
   to read or change the text. The agent gets all of it.
+- **Secrets**: paste an API key, a token, a private key or a URL with a
+  password, and Tern asks about it before it reaches your draft. Press Enter
+  and the draft gets a name such as `$GITHUB_TOKEN` in its place; the agent's
+  commands read the secret as that variable, and the model is told to use the
+  name. Leave the name blank and the secret lasts until the chat closes. Type
+  a name and it is kept in your system's keychain: any chat whose message
+  names it gets it. Esc, or **Not a secret**, pastes the text as it is.
+  `/secrets` lists the names you keep. This keeps a secret out of the
+  conversation, not out of a command's output: a command that prints the
+  variable shows it to the model. It works on macOS and Linux, where the
+  agent runs its commands in bash or zsh.
 - **Images**: paste or drop them, or type the path of an image file. Click a
   thumbnail to draw on it before you send. Audio and video files attach too.
 - **Dictation**: hold Space, speak and let go. The text goes into your draft
@@ -212,6 +223,7 @@ the agent's own commands follow Tern's. If both have one of the same name,
 | `/session` | Show the session's id, folder, model, tokens and cost |
 | `/copy` | Copy the last answer; `/copy pick` chooses a message or code block |
 | `/export [FILE]` | Save the chat as Markdown |
+| `/secrets` | List the secrets you keep; `/secrets forget NAME` removes one |
 | `/move FOLDER` | Move the chat to another folder |
 | `/dirs` | Show the folders the session can reach |
 | `/add-dir FOLDER`, `/remove-dir FOLDER` | Add or remove one |
