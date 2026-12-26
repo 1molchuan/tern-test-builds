@@ -773,8 +773,10 @@ mod server;
 pub mod sqlite;
 #[cfg(native)]
 mod state;
+#[cfg(native)]
+pub(crate) use state::runs_acp;
 #[cfg(desktop)]
-pub(crate) use state::{session_file, typed_resume};
+pub(crate) use state::{typed_acp, typed_resume};
 #[cfg(native)]
 mod stdin;
 pub mod sync;

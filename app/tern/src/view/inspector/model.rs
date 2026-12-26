@@ -15,7 +15,10 @@ use stencil_term::{
 	Document, Kind, Node,
 	surface::{EpochId, SurfaceId},
 };
-use tern_surface::fleet::Status;
+use tern_surface::{
+	fleet::Status,
+	tray::{Delegate, Switch},
+};
 
 pub(super) use crate::session::orchestration::discover::tray;
 use crate::session::orchestration::discover::{self, Found, first, leaf_text, plain, role, str_of};
@@ -24,6 +27,9 @@ use crate::session::orchestration::discover::{self, Found, first, leaf_text, pla
 const CARD: &str = "omp.tray.card";
 /// The tray's closer look's role.
 const PEEK: &str = "omp.tray.peek";
+/// What the id of an agent started through Tern begins with, its task's after
+/// it: no program names one so.
+const HOSTED: &str = "tern:";
 
 /// What tells whether [`read`] may read anything new of a surface: the
 /// surface, its `agent` rows ([`Document::agents_epoch`]: their membership,
@@ -54,7 +60,8 @@ pub(super) struct Snapshot {
 pub(super) struct Tray {
 	/// Its node: the `id` every tray action goes to.
 	pub node:     String,
-	/// Only a view of it: nothing may be changed through it.
+	/// Nothing may be changed through it but by what its cards' own menus
+	/// offer, when it sends those.
 	pub readonly: bool,
 	/// An `agents.open` action on it opens omp's agent hub.
 	pub hub:      bool,
@@ -118,10 +125,14 @@ pub(super) struct Agent {
 	pub openable:      Option<bool>,
 	/// What its card offers now.
 	pub acts:          Acts,
+	/// The task it is, when the chat started it through Tern: the window acts
+	/// on it, not the program.
+	pub hosted:        Option<Delegate>,
 }
 
 /// The actions an agent's tray card offers now, by omp's own buttons and
-/// menu; a read-only tray offers only [`Self::thread`] and [`Self::peek`].
+/// menu; a read-only tray without menus of its own offers only
+/// [`Self::thread`] and [`Self::peek`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Acts {
 	/// `agent.steer`: address the composer's draft to it.
@@ -233,7 +244,7 @@ pub(super) fn read_with_clocks(
 		hub:      flag(t, "hub"),
 		peek:     peek_ref.or_else(|| str_of(t, "peek")).map(str::to_owned),
 	});
-	let readonly = tray.as_ref().is_some_and(|t| t.readonly);
+	let readonly = tray_node.is_some_and(|t| flag(t, "readonly") && !flag(t, "menus"));
 	let mut cards = HashMap::default();
 	let mut group = None;
 	for card in tray_node
@@ -277,7 +288,54 @@ pub(super) fn read_with_clocks(
 	Snapshot { tray, agents, done }
 }
 
+/// The agents a chat started through Tern (`list`, each followed by those it
+/// started itself), at `unix_ms` of the wall clock.
+pub(super) fn hosted(list: &[Delegate], unix_ms: f64) -> impl Iterator<Item = Agent> {
+	list.iter().enumerate().map(move |(i, d)| {
+		let parent = d.under.as_ref().and_then(|under| {
+			let above = list[..i].iter().rfind(|a| a.name == *under)?;
+			Some(format!("{HOSTED}{}", above.id))
+		});
+		Agent::hosted(d, parent, unix_ms)
+	})
+}
+
 impl Agent {
+	/// An agent started through Tern.
+	fn hosted(d: &Delegate, parent: Option<String>, unix_ms: f64) -> Self {
+		let failed = d.status == Status::Failed;
+		let doing = (!d.doing.is_empty()).then(|| d.doing.clone());
+		#[expect(clippy::cast_precision_loss, reason = "Unix milliseconds, below 2^53")]
+		let clock = match (d.took, d.since) {
+			(Some(took), _) => Some(Clock { ms: took as f64, running: false }),
+			(None, Some(since)) => {
+				Some(Clock { ms: (unix_ms - since as f64).max(0.0), running: true })
+			},
+			(None, None) => None,
+		};
+		Self {
+			id: format!("{HOSTED}{}", d.id),
+			name: d.name.clone(),
+			role: Some(d.agent.clone()),
+			parent,
+			status: Some(d.status),
+			waiting: d.waiting || d.asks,
+			why: doing.clone().filter(|_| failed),
+			task: doing.filter(|_| !failed).unwrap_or_default(),
+			display: d.model.clone(),
+			clock,
+			openable: Some(d.open),
+			acts: Acts {
+				steer: d.message,
+				stop: d.stop,
+				model: d.switch != Switch::No,
+				..Acts::default()
+			},
+			hosted: Some(d.clone()),
+			..Self::default()
+		}
+	}
+
 	/// What [`discover`] found.
 	fn found(found: Found) -> Self {
 		Self {
@@ -738,6 +796,31 @@ mod tests {
 		assert_eq!(snap.tray.and_then(|t| t.peek).as_deref(), Some("Lint"));
 		let readonly = snapshot(json!([]), card(true));
 		assert_eq!(agent(&readonly, "Lint").acts, Acts { thread: true, ..Acts::default() });
+		// Tern's own chat sends such a tray with each card's own menu.
+		let mut own = card(true);
+		own[0]["p"]["menus"] = json!(true);
+		own[0]["c"][0]["p"]["actions"] = json!({"menu": [{"id": "tray.stop=Lint"}]});
+		let own = snapshot(json!([]), own);
+		assert!(agent(&own, "Lint").acts.stop && !agent(&own, "Lint").acts.steer);
+	}
+
+	#[test]
+	fn an_agent_started_through_tern_nests_under_the_one_that_started_it() {
+		let delegate = |id: &str, name: &str, under: Option<&str>| Delegate {
+			id: id.into(),
+			name: name.into(),
+			under: under.map(str::to_owned),
+			since: Some(1_000),
+			..Delegate::default()
+		};
+		let list = [
+			delegate("t1", "Port", None),
+			delegate("t2", "Port", None),
+			delegate("t3", "Test", Some("Port")),
+		];
+		let agents: Vec<Agent> = hosted(&list, 5_000.0).collect();
+		assert_eq!(agents[2].parent.as_deref(), Some("tern:t2"), "the nearest of that name");
+		assert_eq!(agents[0].clock, Some(Clock { ms: 4_000.0, running: true }));
 	}
 
 	#[test]

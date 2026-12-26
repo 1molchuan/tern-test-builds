@@ -124,60 +124,104 @@ fn task_list(tool: &Tool) -> Option<Vec<ChecklistItem>> {
 		.and_then(|r| r.get("tasks"))
 		.and_then(Value::as_array)
 	{
-		return Some(
+		let field = |t: &Value, key: &str| t.get(key).and_then(Value::as_str).map(str::to_owned);
+		return Some(tasks_items(
 			tasks
 				.iter()
-				.enumerate()
-				.filter_map(|(i, t)| {
-					let subject = t.get("subject").and_then(Value::as_str)?;
-					let blocked = t
-						.get("blockedBy")
-						.and_then(Value::as_array)
-						.is_some_and(|b| !b.is_empty());
-					let mut status = task_status(t.get("status").and_then(Value::as_str));
-					if blocked && status == ItemStatus::Pending {
-						status = ItemStatus::Blocked;
-					}
-					let mut it = item(i, subject, status);
-					it.note = t
-						.get("owner")
-						.and_then(Value::as_str)
-						.filter(|o| !o.is_empty())
-						.map(Into::into);
-					Some(it)
+				.filter_map(|t| {
+					let blockers = t.get("blockedBy").and_then(Value::as_array);
+					Some(Task {
+						id:      field(t, "id").unwrap_or_default(),
+						subject: field(t, "subject")?,
+						status:  task_status(t.get("status").and_then(Value::as_str)),
+						owner:   field(t, "owner").filter(|o| !o.is_empty()),
+						blocked: blockers
+							.into_iter()
+							.flatten()
+							.filter_map(Value::as_str)
+							.map(str::to_owned)
+							.collect(),
+					})
 				})
 				.collect(),
-		);
+		));
 	}
 	let text = output_text(tool)?;
-	let items: Vec<ChecklistItem> = text
+	let tasks: Vec<Task> = text
 		.lines()
 		.filter_map(|line| {
 			let rest = line.trim().strip_prefix('#')?;
-			let (_, rest) = rest.split_once(' ')?;
+			let (id, rest) = rest.split_once(' ')?;
 			let (status, subject) = rest.strip_prefix('[')?.split_once("] ")?;
-			let (subject, blocked) = match subject.split_once(" [blocked by ") {
-				Some((s, _)) => (s, true),
-				None => (subject, false),
-			};
+			let (subject, blockers) = subject.split_once(" [blocked by ").unwrap_or((subject, ""));
 			let (subject, owner) = match subject.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) {
 				Some((s, owner)) => (s, Some(owner)),
 				None => (subject, None),
 			};
-			let mut status = task_status(Some(status));
-			if blocked && status == ItemStatus::Pending {
-				status = ItemStatus::Blocked;
-			}
-			Some((subject.to_owned(), status, owner.map(str::to_owned)))
-		})
-		.enumerate()
-		.map(|(i, (subject, status, owner))| {
-			let mut it = item(i, &subject, status);
-			it.note = owner.map(Into::into);
-			it
+			Some(Task {
+				id:      id.to_owned(),
+				subject: subject.to_owned(),
+				status:  task_status(Some(status)),
+				owner:   owner.map(str::to_owned),
+				blocked: blockers
+					.trim_end_matches(']')
+					.split(", ")
+					.filter_map(|id| id.strip_prefix('#'))
+					.map(str::to_owned)
+					.collect(),
+			})
 		})
 		.collect();
-	(!items.is_empty() || text.contains("No tasks")).then_some(items)
+	(!tasks.is_empty() || text.contains("No tasks")).then(|| tasks_items(tasks))
+}
+
+/// A task of `TaskList`'s.
+struct Task {
+	id:      String,
+	subject: String,
+	status:  ItemStatus,
+	owner:   Option<String>,
+	/// The ids of the tasks it waits for.
+	blocked: Vec<String>,
+}
+
+/// `tasks` as checklist items, each noting its owner; one that waits for
+/// others is blocked and names them. A finished task blocks nothing.
+fn tasks_items(tasks: Vec<Task>) -> Vec<ChecklistItem> {
+	tasks
+		.iter()
+		.enumerate()
+		.map(|(i, t)| {
+			let blockers: Vec<String> = t
+				.blocked
+				.iter()
+				.filter_map(|id| match tasks.iter().find(|t| t.id == *id) {
+					Some(other) => (other.status != ItemStatus::Done).then(|| other.subject.clone()),
+					None => Some(format!("#{id}")),
+				})
+				.collect();
+			let mut it = item(i, &t.subject, t.status.clone());
+			it.note = t.owner.as_deref().map(Into::into);
+			if t.status == ItemStatus::Pending {
+				block(&mut it, &blockers);
+			}
+			it
+		})
+		.collect()
+}
+
+/// Marks `it` as waiting for `blockers`, named in its note.
+fn block<S: AsRef<str>>(it: &mut ChecklistItem, blockers: &[S]) {
+	if blockers.is_empty() {
+		return;
+	}
+	let names = blockers
+		.iter()
+		.map(AsRef::as_ref)
+		.collect::<Vec<_>>()
+		.join(", ");
+	it.status = Some(ItemStatus::Blocked);
+	it.note = Some(stencil_i18n::tr!("view_tools_todo.waits_for", names = names).into());
 }
 
 /// A todo or task status as a checklist state.
@@ -216,6 +260,26 @@ pub fn plan(entries: &[acp::PlanEntry], entry: u64, live: bool, fold: Option<boo
 			Msg::Transcript(Action::Toggle { key: toggle_key.clone(), collapsed })
 		})
 		.child(checklist(items))
+		.into()
+}
+
+/// The live plan over the composer (omp's HUD todo): the step under way and
+/// how many are done, the whole list on a click.
+pub fn hud(entries: &[acp::PlanEntry]) -> Node<Msg> {
+	ui::checklist()
+		.key("todo")
+		.role("omp.hud.todo")
+		.mode("hud")
+		.phases(vec![Phase {
+			id:        "plan".into(),
+			title:     Some(
+				stencil_i18n::tr!("view_tools_todo.todo")
+					.into_owned()
+					.into(),
+			),
+			items:     plan_items(entries),
+			collapsed: None,
+		}])
 		.into()
 }
 
@@ -288,7 +352,17 @@ fn plan_items(entries: &[acp::PlanEntry]) -> Vec<ChecklistItem> {
 				_ => plan_status(&e.status),
 			};
 			let mut it = item(i, &e.content, status);
-			if step == Some("failed") {
+			let blockers: Vec<&str> = e
+				.meta
+				.as_ref()
+				.and_then(|m| m.get(ext::BLOCKED_BY)?.as_array())
+				.into_iter()
+				.flatten()
+				.filter_map(Value::as_str)
+				.collect();
+			if !blockers.is_empty() {
+				block(&mut it, &blockers);
+			} else if step == Some("failed") {
 				it.note = Some(
 					Span::new(stencil_i18n::tr!("view_tools_todo.failed").into_owned())
 						.style("error")

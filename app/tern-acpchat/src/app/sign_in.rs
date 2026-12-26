@@ -6,11 +6,13 @@ use std::process::Command;
 use stencil_acp::{RpcError, acp, ext};
 use tern_sdk::SurfaceOptions;
 
-use super::{App, SURFACE, Ui};
+use super::{App, SURFACE, Ui, session::Wanted};
 use crate::{
+	Start,
 	model::Tone,
 	overlays::auth::{self, Auth, Method},
-	view::{Main, dock::Delivery},
+	transcript::now_ms,
+	view::Main,
 };
 
 /// What Goose answers `session/new` with (`-32603`) before a provider is
@@ -88,6 +90,14 @@ impl App {
 
 	/// Signed in: the refused request or prompt goes again, then the queue.
 	pub(super) fn signed_in(&mut self, ui: &mut Ui) {
+		if self.is_open_code() {
+			if self.prompts.turn.is_some() {
+				self.sign_in.restart = true;
+			} else {
+				self.restart_signed_in();
+			}
+			return;
+		}
 		self.agent.failure = None;
 		self.sign_in.signed_out = false;
 		self.sign_in.owed = false;
@@ -95,29 +105,52 @@ impl App {
 		if let Some(request) = self.sign_in.retry.take() {
 			self.send(request);
 		}
-		if let Some(text) = self.sign_in.resend.take() {
-			self.submit(ui, &text, Delivery::Interrupt);
+		if let Some(prompt) = self.sign_in.resend.take() {
+			self.prompts.queue.insert(0, prompt);
 		}
 		self.drain_queue(ui);
 	}
 
-	/// Runs a terminal sign-in with the pane: TSP closes, the program runs
-	/// in the foreground, then TSP reconnects and the refused request goes
-	/// again. `None` when TSP can't come back.
-	pub(super) fn sign_in_here(&mut self, mut ui: Ui, method: Method) -> Option<Ui> {
-		let Method::Terminal { program, args, env } = method else {
-			return Some(ui);
+	/// `OpenCode` signs in through a process of its own, and the running one
+	/// goes on with the accounts and models it started with: it starts anew
+	/// and the session reopens, then the refused prompt and the queue go.
+	pub(super) fn restart_signed_in(&mut self) {
+		let Some(client) = self.agent.client.take() else {
+			return;
 		};
+		let wanted = self.wanted();
+		self.sides_gone();
+		self.requests.clear(&mut self.overlays);
+		client.shutdown();
+		self.recover();
+		self.transcript.agent_gone(now_ms());
+		self.sign_in.signed_out = false;
+		self.sign_in.owed = false;
+		self.sign_in.offer = None;
+		self.sign_in.retry = None;
+		self.session.leaving.restarted();
+		if self.session.id.is_some() {
+			self.session.wanted = wanted;
+		} else {
+			// No session to come back to first.
+			match wanted {
+				Some(Wanted::New) => self.launch.start = Start::New,
+				Some(Wanted::Stored(id, ..)) => self.launch.start = Start::Resume(id.0.to_string()),
+				None => {},
+			}
+		}
+		self.restart();
+	}
+
+	/// Gives the pane to a program for as long as `run` takes: TSP closes,
+	/// then reconnects. What it returned; `None` when TSP can't come back.
+	pub(super) fn step_aside<T>(&mut self, mut ui: Ui, run: impl FnOnce() -> T) -> Option<(Ui, T)> {
 		let off = self.draft.paste.stop();
 		ui.raw(&off);
 		if let Err(err) = ui.tern.close() {
-			tracing::warn!(%err, "closing TSP for a sign-in failed");
+			tracing::warn!(%err, "closing TSP for another program failed");
 		}
-		let status = Command::new(&program)
-			.args(&args)
-			.envs(env)
-			.current_dir(&self.launch.cwd)
-			.status();
+		let ran = run();
 		let surface = SurfaceOptions::inline()
 			.id(SURFACE)
 			.role("omp.session")
@@ -127,7 +160,7 @@ impl App {
 			Ok(Some(ui)) => ui,
 			Ok(None) => return None,
 			Err(err) => {
-				tracing::warn!(%err, "reconnecting to Tern after a sign-in failed");
+				tracing::warn!(%err, "reconnecting to Tern failed");
 				return None;
 			},
 		};
@@ -142,6 +175,25 @@ impl App {
 			*id = blob;
 		}
 		self.screen.main = Main::new();
+		self.screen.dirty = true;
+		Some((ui, ran))
+	}
+
+	/// Runs a terminal sign-in with the pane: TSP closes, the program runs
+	/// in the foreground, then TSP reconnects and the refused request goes
+	/// again. `None` when TSP can't come back.
+	pub(super) fn sign_in_here(&mut self, ui: Ui, method: Method) -> Option<Ui> {
+		let Method::Terminal { program, args, env } = method else {
+			return Some(ui);
+		};
+		let cwd = self.launch.cwd.clone();
+		let (mut ui, status) = self.step_aside(ui, || {
+			Command::new(&program)
+				.args(&args)
+				.envs(env)
+				.current_dir(cwd)
+				.status()
+		})?;
 		match status {
 			Ok(s) if s.success() => self.signed_in(&mut ui),
 			Ok(s) => {
@@ -161,12 +213,15 @@ impl App {
 					program = program.display().to_string(),
 					error = err.to_string()
 				);
-				// The sheet closed for it, and nothing else asks again.
+				// The sheet closed for it, and nothing else asks again: the
+				// refused prompt goes with the next one sent.
+				if let Some(refused) = self.sign_in.resend.take() {
+					self.prompts.queue.insert(0, refused);
+				}
 				self.agent.failure = Some(why.clone());
 				self.transcript.notice(Tone::Error, why);
 			},
 		}
-		self.screen.dirty = true;
 		Some(ui)
 	}
 }

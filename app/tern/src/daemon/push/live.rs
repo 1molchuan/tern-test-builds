@@ -679,8 +679,10 @@ mod tests {
 			detail:   None,
 			options:  Vec::new(),
 			once:     Vec::new(),
+			lasting:  None,
 			complete: true,
 			known:    true,
+			gist:     None,
 		};
 		let glance = Glance::of(&prompt, &request);
 		(prompt, glance)

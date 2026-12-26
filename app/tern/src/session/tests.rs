@@ -44,6 +44,60 @@ fn an_agent_guards_closing_only_mid_turn() {
 }
 
 #[test]
+fn a_chat_opened_again_is_idle_before_its_first_turn() {
+	const CHAT: &str = "\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\",\"chat\":true}\x1b\\";
+	const WORKING: &str = "\x1b]7501;state=working\x07";
+	let shown = |report: &str| {
+		let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
+		let mut screen = stencil_term::Screen::with_config(80, 24, config);
+		screen.feed(CHAT.as_bytes());
+		screen.feed(report.as_bytes());
+		Some(Terminal::remote(screen, Played, &stencil_term::Inbox::new()))
+	};
+	let mut pane = Pane::new(1, PathBuf::from("/tmp"), None);
+	pane.commands.running =
+		Some(Running { line: "tern acp --resume claude:s1".into(), started: Instant::now() });
+	assert!(pane.busy(), "a command that shows no chat");
+	pane.term = shown("");
+	assert!(!pane.busy(), "a chat that reported nothing");
+	pane.term = shown(WORKING);
+	assert!(pane.busy(), "a chat mid-turn");
+}
+
+/// A chat that ended without taking its session variable back is not the
+/// chat of the command typed after it; one already running as the window
+/// attached is known by that variable.
+#[test]
+fn a_command_typed_after_a_chat_ended_runs_no_chat() {
+	// `claude:abc`.
+	const REPORT: &str = "\x1b]1337;SetUserVar=tern_acp_session=Y2xhdWRlOmFiYw==\x07";
+	let chat = |s: &Session, id| {
+		let session = s.pane(id).expect("the pane").chat_session();
+		session.map(|session| session.text().to_owned())
+	};
+	let mut s = session();
+	let id = s.focus_id().expect("a pane");
+	let inbox = stencil_term::Inbox::new();
+	let screen = stencil_term::Screen::new(80, 24);
+	s.pane_mut(id).expect("the pane").term = Some(Terminal::remote(screen, Played, &inbox));
+	inbox.push(format!("\x1b]133;C;cmdline=claude\x07{REPORT}").as_bytes());
+	s.poll();
+	assert_eq!(chat(&s, id).as_deref(), Some("claude:abc"));
+	inbox.push(b"\x1b]133;D;1\x07");
+	s.poll();
+	assert_eq!(chat(&s, id), None, "back at the prompt");
+	inbox.push(b"\x1b]133;C;cmdline=make\x07");
+	s.poll();
+	assert_eq!(chat(&s, id), None, "another command");
+
+	let mut screen = stencil_term::Screen::new(80, 24);
+	screen.feed(format!("\x1b]133;C;cmdline=claude\x07{REPORT}").as_bytes());
+	let mut attached = Pane::new(9, PathBuf::from("/tmp"), None);
+	attached.term = Some(Terminal::remote(screen, Played, &stencil_term::Inbox::new()));
+	assert!(attached.chat_session().is_some(), "running before the window attached");
+}
+
+#[test]
 fn a_starting_omp_holds_typing_until_it_shows_a_surface_or_draws_in_the_cells() {
 	let output = |bytes: &str| {
 		let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };

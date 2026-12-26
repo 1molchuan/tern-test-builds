@@ -11,6 +11,14 @@
 //! down (the event goes ahead of that key), the grid lost the keys or the
 //! window went to the background ([`window_blurred`]).
 //!
+//! Space held in the prompt composer of a program that dictates nothing
+//! itself (Tern's agent chats; not omp, which lists Space while its own
+//! push-to-talk is on) dictates into it with Tern's speech-to-text
+//! ([`dictate`]) by the same rules: the program hears no `hold`, only the
+//! `edit`s that take the press's space back and put the text in. While Tern
+//! cannot dictate ([`dictate::offered`]) the key is the program's alone and
+//! repeats as typed.
+//!
 //! Each decision is the document's capture listener's ([`event`]), ahead
 //! of the grid's own handling of the key, and each event goes to the
 //! program through the terminal the window lends the document while it
@@ -18,11 +26,14 @@
 //! once the app runs ([`tell`]).
 
 use serde_json::{Value, json};
-use stencil_term::{Terminal, surface::Kind};
+use stencil_term::{
+	Surfaces, Terminal,
+	surface::{Document as Doc, Kind, Node, part},
+};
 use stencil_termview::GridHandle;
 use stencil_ui::{Code, Document, Event, EventKind, Key, KeyPress, NodeId, Shortcut, TimerId};
 
-use crate::view::Tern;
+use crate::view::{Tern, carly::dictate};
 
 /// How long a key stays down before its press is a hold (ms): past a
 /// typing tap's release.
@@ -38,13 +49,21 @@ struct Down {
 	/// The key, known by its physical key when the host names it.
 	key:   Key,
 	code:  Code,
-	/// The field's surface (`sf`) and node (`id`).
-	sf:    String,
-	id:    String,
-	/// The key as the field's `hold` names it.
-	name:  String,
+	/// Who hears of the hold.
+	by:    Hearer,
 	/// The timer making the press a hold; `None` once it is one.
 	timer: Option<TimerId>,
+}
+
+/// Who hears of a hold.
+enum Hearer {
+	/// The program: field `id` of its surface `sf`, whose `hold` names the
+	/// key `name`.
+	Program { sf: String, id: String, name: String },
+	/// Tern, which dictates into the field.
+	Dictation,
+	/// Nobody, as Tern cannot dictate now: the key repeats as typed.
+	Nobody,
 }
 
 impl Down {
@@ -56,9 +75,17 @@ impl Down {
 		}
 	}
 
-	/// The `hold` event telling its field the hold began (`on`) or ended.
-	fn event(&self, on: bool) -> Value {
-		json!({"ev": "hold", "sf": self.sf, "id": self.id, "key": self.name, "on": on})
+	/// Tells who hears of the hold that it began (`on`) or ended.
+	fn tell(&self, doc: &mut Document, on: bool) {
+		match &self.by {
+			Hearer::Program { sf, id, name } => {
+				let event = json!({"ev": "hold", "sf": sf, "id": id, "key": name, "on": on});
+				tell(doc, self.grid, event);
+			},
+			Hearer::Dictation if on => crate::view::defer(doc, dictate::hold_chat),
+			Hearer::Dictation => crate::view::defer(doc, dictate::release_chat),
+			Hearer::Nobody => {},
+		}
 	}
 }
 
@@ -92,8 +119,10 @@ pub fn event(doc: &mut Document, ev: &mut Event) {
 	};
 	let same = held.is(&press);
 	if down && same {
-		ev.prevent();
-		ev.stop();
+		if !matches!(held.by, Hearer::Nobody) {
+			ev.prevent();
+			ev.stop();
+		}
 	} else if down || same {
 		release(doc);
 	}
@@ -114,48 +143,96 @@ fn arm(doc: &mut Document, input: NodeId, press: &KeyPress) {
 	let Some(grid) = super::super::input_grid(doc, input) else {
 		return;
 	};
-	let Some((sf, id, name)) = grid
+	let Some(by) = grid
 		.with(doc, |_, _, term| term.and_then(|term| listing(term, press)))
 		.flatten()
 	else {
 		return;
 	};
+	if matches!(by, Hearer::Dictation) {
+		// Before the key's first repeat.
+		crate::view::defer_tracked(doc, |app| {
+			if !dictate::offered(app) {
+				disarm(&mut app.ui);
+			}
+		});
+	}
 	let timer = doc.after_for(input, HOLD, held);
 	let down = Down {
 		grid,
 		input,
 		key: press.key.lowercase(),
 		code: press.physical.code,
-		sf,
-		id,
-		name,
+		by,
 		timer: Some(timer),
 	};
 	doc.set_state(doc.body(), down);
 }
 
-/// The focused editor or input of `term`'s live surface when its `hold`
-/// lists `press`: the surface's id, the field's and the name it lists the
-/// key by.
-fn listing(term: &Terminal, press: &KeyPress) -> Option<(String, String, String)> {
-	let surface = term.screen().surfaces().live()?;
+/// Leaves a press waiting to dictate to the program, until its key comes up.
+fn disarm(doc: &mut Document) {
+	let body = doc.body();
+	let Some(down) = doc
+		.state_mut::<Down>(body)
+		.filter(|d| matches!(d.by, Hearer::Dictation))
+	else {
+		return;
+	};
+	let Some(timer) = down.timer.take() else {
+		return;
+	};
+	down.by = Hearer::Nobody;
+	let input = down.input;
+	doc.cancel_timer_for(input, timer);
+}
+
+/// Who hears `press` held in the focused editor or input of `term`'s live
+/// surface: its program when its `hold` lists the key, Tern when it is Space
+/// in a composer Tern dictates into ([`dictates`]).
+fn listing(term: &Terminal, press: &KeyPress) -> Option<Hearer> {
+	let surfaces = term.screen().surfaces();
+	let surface = surfaces.live()?;
 	let doc = surface.doc();
 	let id = doc.focus()?;
 	let field = doc
 		.get(id)
 		.filter(|f| matches!(f.kind(), Kind::Editor | Kind::Input))?;
-	let name = field
+	let listed = field
 		.props()
-		.get("hold")?
-		.as_array()?
-		.iter()
-		.filter_map(Value::as_str)
-		.find(|name| {
-			name
-				.parse::<Shortcut>()
-				.is_ok_and(|chord| Shortcut::pressed(press).any(|c| c == chord))
-		})?;
-	Some((surface.id().to_owned(), id.to_owned(), name.to_owned()))
+		.get("hold")
+		.and_then(Value::as_array)
+		.and_then(|keys| {
+			keys.iter().filter_map(Value::as_str).find(|name| {
+				name
+					.parse::<Shortcut>()
+					.is_ok_and(|chord| Shortcut::pressed(press).any(|c| c == chord))
+			})
+		});
+	if let Some(name) = listed {
+		return Some(Hearer::Program {
+			sf:   surface.id().to_owned(),
+			id:   id.to_owned(),
+			name: name.to_owned(),
+		});
+	}
+	let m = press.mods;
+	let space = press.key == Key::Space && !(m.shift || m.alt || m.primary || m.secondary);
+	(space && dictates(surfaces, surface.doc(), field)).then_some(Hearer::Dictation)
+}
+
+/// Whether Tern dictates into `field` of `doc`, the live document of
+/// `surfaces`: a prompt composer's editor that takes `edit`s, of a program
+/// other than omp, in a window with speech-to-text ([`dictate`]: a desktop's).
+fn dictates(surfaces: &Surfaces, doc: &Doc, field: &Node) -> bool {
+	let off = |prop| field.props().get(prop).and_then(Value::as_bool) == Some(true);
+	cfg!(desktop)
+		&& field.kind() == Kind::Editor
+		&& surfaces.app().is_some_and(|app| app != "omp")
+		&& surfaces.features().edit
+		&& !field.props().contains_key("mode")
+		&& !off("readonly")
+		&& !off("disabled")
+		&& part::in_prompt_composer(doc, field)
 }
 
 /// The press lasted [`HOLD`]: the program hears of the hold.
@@ -167,8 +244,11 @@ fn held(doc: &mut Document) {
 	if down.timer.take().is_none() {
 		return;
 	}
-	let (grid, event) = (down.grid, down.event(true));
-	tell(doc, grid, event);
+	let down = doc.take_state::<Down>(body);
+	if let Some(down) = down {
+		down.tell(doc, true);
+		doc.set_state(body, down);
+	}
 }
 
 /// Ends the press: a tap only stops its timer, a hold tells the program.
@@ -178,7 +258,7 @@ fn release(doc: &mut Document) {
 	};
 	match down.timer {
 		Some(timer) => doc.cancel_timer_for(down.input, timer),
-		None => tell(doc, down.grid, down.event(false)),
+		None => down.tell(doc, false),
 	}
 }
 

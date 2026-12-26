@@ -44,7 +44,7 @@ This page lists what they do, with a pointer to the code or the documentation fo
 
 ## At a glance
 
-- **No web view behind the interface.** Every window, tab, settings page and chat is a StencilKit document: a retained DOM styled by a CSS engine, laid out, shaped and drawn on the GPU by code in [`crates/`](crates). A system web engine is used only where a web page is the content: browser blocks and pages agents open ([`lib/webview`](lib/webview/src/lib.rs)).
+- **No web view behind the interface.** Every window, tab, settings page and chat is a StencilKit document: a retained DOM styled by a CSS engine, laid out, shaped and drawn on the GPU by code in [`lib/`](lib). A system web engine is used only where a web page is the content: browser blocks and pages agents open ([`lib/webview`](lib/webview/src/lib.rs)).
 - **Sessions outlive the window.** A per-user session daemon owns every pane's program. Close the window, quit Tern or reboot, and panes come back in their directory over their saved screen and scrollback. On macOS and Linux the daemon upgrades in place without ending a shell ([`app/tern/src/daemon/mod.rs`](app/tern/src/daemon/mod.rs)).
 - **One session on every screen.** macOS, Windows and Linux windows, the iPhone, iPad and Android apps and a browser tab attach to the same sessions over QUIC, with post-quantum host keys ([`docs/src/guide/remote.md`](docs/src/guide/remote.md)).
 - **Blocks beside the shell.** A git client, a code editor with language servers, a browser, Jupyter notebooks, a SQLite and data-file browser, a Markdown task board, an infinite canvas, a task manager, screen sharing and agent chats all split, tab, float and park like a terminal ([`docs/src/guide/blocks.md`](docs/src/guide/blocks.md)).
@@ -94,7 +94,7 @@ Every block opens beside the focused one and splits, tabs, floats and parks like
 | Block | What it does | Code |
 | --- | --- | --- |
 | Terminal | Your shell on a pseudoterminal (ConPTY on Windows) | [`lib/term`](lib/term/src/lib.rs) |
-| Agent chat | omp drawn natively; Claude Code, Codex, Copilot, Antigravity and any ACP agent in Tern's own chat | [`lib/acp`](lib/acp/src/lib.rs), [`app/tern-acpchat`](app/tern-acpchat/src/lib.rs) |
+| Agent chat | omp drawn natively; Claude Code, Codex, Copilot, Antigravity, Mistral Vibe, OpenCode and any ACP agent in Tern's own chat | [`lib/acp`](lib/acp/src/lib.rs), [`app/tern-acpchat`](app/tern-acpchat/src/lib.rs) |
 | Git | Commit graph, branches, staging by line, review with comments | [`lib/git`](lib/git/src/lib.rs), [`docs/src/guide/git.md`](docs/src/guide/git.md) |
 | File | Code editor and viewers for images, PDF, 3D models, media, archives, data files | [`lib/editor`](lib/editor/src/lib.rs), [`lib/code`](lib/code/src/lib.rs) |
 | Note | A Markdown note kept with the session, with `[[wikilinks]]` | [`docs/src/guide/files.md`](docs/src/guide/files.md) |
@@ -120,8 +120,10 @@ Details worth knowing:
 Guide: [`docs/src/guide/agents.md`](docs/src/guide/agents.md).
 
 - **omp, native.** omp, the oh-my-pi coding agent, draws its conversation through the Surface Protocol: folded tool calls and thinking, inline or split edits, subagent and background-job cards, a draft editor, image annotation and run review. Tern can install omp and keep it updated (Install omp in the palette; [`app/tern/src/managed.rs`](app/tern/src/managed.rs)).
-- **ACP agents in Tern's chat.** With Settings › Agents › ACP chats on, typing `claude`, `codex`, `copilot`, `agy` or `vibe` opens that agent in a native chat over the Agent Client Protocol, flags and all. Settings › Agents › Custom agents adds any ACP command; Settings › Agents › MCP servers gives them tools ([`lib/acp/src/lib.rs`](lib/acp/src/lib.rs)).
-- **Subagents.** In Claude Code, Codex and Antigravity chats each subagent gets a card you can follow live.
+- **ACP agents in Tern's chat.** With Settings › Agents › ACP chats on, typing `claude`, `codex`, `copilot`, `agy`, `vibe` or `opencode` opens that agent in a native chat over the Agent Client Protocol, flags and all. Settings › Agents › Custom agents adds any ACP command; Settings › Agents › MCP servers gives them tools ([`lib/acp/src/lib.rs`](lib/acp/src/lib.rs)).
+- **Subagents.** Each subagent of an agent chat gets a card you can follow live, and so does each agent the chat starts through Tern. OpenCode's subagents also take messages.
+- **Going back.** Any message can be edited, retried, rewound to or forked into a new pane, and a rewind can be undone until the next message.
+- **Plans, questions and permissions.** Plans open in a reader with comments and editing, questions take notes and a review before you send them, and a permission request shows the whole command and every change.
 - **When an agent needs you.** Approvals, questions and failed commands wait as cards at the top right. ⇧⌘I moves the keys to them, and again opens the Notification Center; Peek next waiting (⇧⌘U) brings up the pane that has waited longest; Bring to the middle shows a waiting agent from another tab over the one you are in.
 - **Program status.** Tools that speak OSC 7501 (omp, agent chats) show on their pane whether they are working, waiting, finished or failed, also over ssh.
 - **Ask from the prompt.** A shell line that starts with `?` asks omp, which reads Tern's own manual and can hand back a command for the next prompt ([`app/tern-ask/src/lib.rs`](app/tern-ask/src/lib.rs)).

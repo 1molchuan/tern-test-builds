@@ -49,7 +49,9 @@
 		.sf-list:not(.virtual) {
 			--sf-row: 32px;
 		}
-		.sf-ov-card .sf-list:where(:not([data-role='omp.ask.options'])) .sf-item {
+		.sf-ov-card
+			.sf-list:where(:not([data-role='omp.ask.options'], [data-role='omp.plan.toc']))
+			.sf-item {
 			gap: 10px;
 			padding: 0 10px;
 			border-radius: 8px;
@@ -2428,6 +2430,69 @@
 			box-shadow: inset 0 1px 0 var(--l1);
 		}
 	}
+	/* an approval's answers are the agent's own words, often long: they wrap, never leave the sheet */
+	.sf-col[data-role='omp.dock.dialog']
+		> .sf-col[data-role='omp.overlay.permission']
+		> .sf-row[data-role='omp.actions']:last-child {
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		> .sf-menu {
+			align-self: center;
+		}
+		> [data-role='omp.btn'] {
+			flex: 0 1 auto;
+			max-width: 100%;
+			height: auto;
+			min-height: 28px;
+			> .sf-text {
+				min-width: 0;
+				padding: 5px 0;
+				line-height: 18px;
+				white-space: normal;
+				overflow-wrap: anywhere;
+			}
+		}
+	}
+	/* a reason is prose; a changed command keeps the terminal's face (`mono`) */
+	.sf-col[data-role='omp.dock.dialog']
+		> .sf-col[data-role='omp.overlay.permission']
+		.sf-editor[data-role='omp.ask.input']:not(.mono)
+		.sf-ed-scroll {
+		font: 14px/20px var(--sans);
+	}
+	/* Review's answers rest on the edge of the title over them, as the form's text does */
+	.sf-col[data-role='omp.overlay.ask'] .sf.sf-kv[data-role='omp.ask.answers'] {
+		margin: 0;
+		.sf-kv-item {
+			padding-inline: 0;
+		}
+	}
+	/* a preview is looked at, not used: its code block is the drawing alone, without a head */
+	.sf-col[data-role='omp.overlay.ask'] .sf-md.sf[data-role='omp.ask.preview'] .md .code {
+		border-radius: 10px;
+		box-shadow: inset 0 0 0 1px var(--l2);
+		> .code-head {
+			display: none;
+		}
+	}
+	/* put aside: one line on the dialog's own face, what waits, the button that ends it and Show */
+	.sf-col[data-role='omp.dock.dialog']
+		> .sf-col:is(
+			[data-role='omp.overlay.ask.parked'],
+			[data-role='omp.overlay.planReview.parked']
+		) {
+		padding: 8px 8px 8px 18px;
+		> .sf-row[data-role='omp.actions'] {
+			gap: 8px;
+			flex-wrap: nowrap;
+		}
+		[data-role='omp.ask.summary'] {
+			flex: 1 1 0;
+			min-width: 0;
+			font: 13px/20px var(--sans);
+			color: var(--t1);
+		}
+	}
 	/* an approval's command or diff scrolls in its own box, so the question stays in sight over it */
 	.sf-col[data-role='omp.dock.dialog']
 		> .sf-col[data-role='omp.overlay.permission']
@@ -2437,8 +2502,20 @@
 		overflow-y: auto;
 		overscroll-behavior-y: contain;
 	}
-	/* the form: a field per question, the optional Other its question's last row */
+	/* the form: a field per question, the optional Other its question's last row; several questions
+	   come one at a time under their tabs, the first resting on the edge of the text under it */
 	.sf-col[data-role='omp.dock.dialog'] > .sf-col[data-role='omp.overlay.ask'] {
+		> .sf-row[data-role='omp.ask.head'] {
+			margin: 0;
+			padding: 12px 0 0;
+			justify-content: flex-start;
+			> .sf-tabs {
+				--ask-edge: calc(var(--aq-x) - var(--ask-tab-x));
+			}
+			+ .sf-col[data-role='omp.ask.form'] {
+				padding-top: 12px;
+			}
+		}
 		> .sf-col[data-role='omp.ask.form'] {
 			gap: 8px;
 			> [data-role='omp.ask.field'] {
@@ -3246,12 +3323,16 @@
 		/* block cells centered by line-height, not flex: a flex cell's text is an anonymous
 		   flex item, which text-overflow never cuts with an ellipsis */
 		.sf-tbl-c {
-			height: 30px;
+			min-height: 30px;
 			padding-top: 0;
 			padding-bottom: 0;
 			line-height: 30px;
 			box-shadow: none;
+			/* what a key or command does is told whole: a long line wraps */
 			&:not(:first-child) {
+				padding-block: 6px;
+				line-height: 18px;
+				white-space: normal;
 				color: var(--t2);
 				font-family: var(--sans);
 			}

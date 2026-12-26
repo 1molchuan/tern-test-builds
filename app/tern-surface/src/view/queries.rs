@@ -555,6 +555,15 @@ impl View {
 			.find_map(|m| kinds::md::block_of(ui, m, hit))
 	}
 
+	/// The chat turn under viewport point `at` with the actions its program
+	/// lists for it (`actions.hold`, what a phone's long press offers), for
+	/// the host's context menu; answer with [`View::menu_chosen`]. `None` off
+	/// a turn, on the phone, and over what the host's menu is about instead:
+	/// selected text, a link, a code block, a table, a figure or a formula.
+	pub fn turn_at(&self, ui: &stencil_ui::Document, surface: &Surface, at: Vec2) -> Option<TurnAt> {
+		crate::hold::turn_at(&self.st.borrow(), ui, surface.doc(), at)
+	}
+
 	/// The id of the native view command block `block` (a `block` node of
 	/// `surface`) shows, `None` while it shows its raw output: the user's
 	/// Native/Raw pick, else [`Env::native_output`] as last synced.

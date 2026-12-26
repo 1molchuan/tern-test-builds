@@ -16,12 +16,14 @@ use stencil_ui::{
 };
 #[cfg(native)]
 use tern_icons::Icon;
+#[cfg(native)]
+use tern_surface::tray::Switch;
 
 #[cfg(not(native))]
 use super::Tern;
 #[cfg(native)]
 use super::{
-	ItemKey, Tern, phone,
+	ItemKey, Tern, delegates, phone,
 	state::{PREVIEW_CHARS, SubtaskState, TaskOps, reason_note, truncate_preview},
 };
 #[cfg(native)]
@@ -29,6 +31,7 @@ use crate::view::phone_sheet;
 #[cfg(native)]
 use crate::{
 	attention::{self, broken},
+	program::Program,
 	session::orchestration::api::{self, Caller, Delivery, Reading, Reply, State},
 };
 
@@ -65,6 +68,10 @@ pub(super) struct Overlay {
 	/// where the old one's were until the user asks to see it.
 	#[cfg(native)]
 	replaced:   bool,
+	/// It stands over the tray of the chat that started the task, and has
+	/// nothing to do with the sidebar being open.
+	#[cfg(native)]
+	from_tray:  bool,
 	/// Whether the keys were in the sidebar's list when it opened, which gets
 	/// them back. Otherwise the pane does: what is typed to it next must not
 	/// run a row's shortcuts.
@@ -135,6 +142,7 @@ pub(super) fn close(app: &mut Tern, restore_focus: bool) {
 	let anchor_key = app.agent_panel.overlay.anchor_key.take();
 	let task_id = app.agent_panel.overlay.task_id.take();
 	let from_list = app.agent_panel.overlay.from_list;
+	let from_tray = std::mem::take(&mut app.agent_panel.overlay.from_tray);
 	app.agent_panel.overlay.kind = None;
 	app.agent_panel.overlay.field = None;
 	app.agent_panel.overlay.interrupt = false;
@@ -155,7 +163,7 @@ pub(super) fn close(app: &mut Tern, restore_focus: bool) {
 		});
 	}
 	app.render();
-	if restore_focus && app.agent_panel.open && !phone::on(app) {
+	if restore_focus && (app.agent_panel.open || from_tray) && !phone::on(app) {
 		if from_list {
 			super::focus_row_after_overlay(app, anchor_key.as_ref(), task_id.as_deref());
 		} else {
@@ -174,7 +182,7 @@ pub(super) fn sync(app: &mut Tern) {
 	if !app.agent_panel.overlay.is_open() {
 		return;
 	}
-	if !app.agent_panel.open || phone::on(app) {
+	if !(app.agent_panel.open || app.agent_panel.overlay.from_tray) || phone::on(app) {
 		close(app, false);
 		return;
 	}
@@ -227,6 +235,28 @@ pub(super) fn open_desktop(
 	task_id: String,
 	anchor_key: Option<ItemKey>,
 ) {
+	open_at(app, kind, task_id, anchor_key, None);
+}
+
+/// [`open_desktop`] over element `at` of a chat's tray.
+#[cfg(native)]
+pub(super) fn open_from_tray(
+	app: &mut Tern,
+	kind: PopoverKind,
+	task_id: String,
+	at: Option<NodeId>,
+) {
+	open_at(app, kind, task_id, None, at);
+}
+
+#[cfg(native)]
+fn open_at(
+	app: &mut Tern,
+	kind: PopoverKind,
+	task_id: String,
+	anchor_key: Option<ItemKey>,
+	at: Option<NodeId>,
+) {
 	if phone::on(app) {
 		open_phone_sheet(app, task_id, Some(kind));
 		return;
@@ -249,7 +279,7 @@ pub(super) fn open_desktop(
 		super::list_has_focus(app)
 	};
 	close(app, false);
-	let anchor_node = super::subline_node_for(app, anchor_key.as_ref(), &task_id);
+	let anchor_node = at.or_else(|| super::subline_node_for(app, anchor_key.as_ref(), &task_id));
 	let pane_id = pane_for_task(app, &reading.task);
 	let snap = snapshot_of(&reading, pane_id.is_some());
 	let doc = &mut app.ui;
@@ -311,7 +341,11 @@ pub(super) fn open_desktop(
 			root,
 			Some(AnchorPlacement {
 				anchor: Anchor::Node(anchor),
-				prefer: Side::Right,
+				prefer: if at.is_some() {
+					Side::Above
+				} else {
+					Side::Right
+				},
 				gap:    8.0,
 				margin: 10.0,
 			}),
@@ -328,6 +362,7 @@ pub(super) fn open_desktop(
 		snapshot: Some(snap),
 		asked: request_of(&reading),
 		replaced: false,
+		from_tray: at.is_some(),
 		from_list,
 	};
 	paint_popover(app, root, kind, &reading, pane_id);
@@ -339,6 +374,22 @@ pub(super) fn open_desktop(
 #[cfg(native)]
 pub(super) fn cancel_task(app: &mut Tern, task_id: &str) {
 	match api::cancel(&mut app.session, &Caller::User, task_id) {
+		Ok(_) => {
+			if app.agent_panel.overlay.is_open_for(task_id) {
+				close(app, true);
+			}
+			app.render();
+		},
+		Err(err) => {
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &err.to_string(), "");
+		},
+	}
+}
+
+/// Archives a finished task as [`Caller::User`] via [`api::archive`].
+#[cfg(native)]
+pub(super) fn archive_task(app: &mut Tern, task_id: &str) {
+	match api::archive(&mut app.session, &Caller::User, task_id) {
 		Ok(_) => {
 			if app.agent_panel.overlay.is_open_for(task_id) {
 				close(app, true);
@@ -373,9 +424,15 @@ pub(super) fn open_phone_sheet(app: &mut Tern, task_id: String, push_kind: Optio
 		now_ms,
 	);
 	let title = reading.task.title.clone();
+	let machine = super::node_display_name(&app.session, &reading.task.node);
 	let ops = TaskOps::compute(state, reading.task.reason, true, pane_id.is_some());
+	let switch = pane_id.map_or_default(|pane| delegates::switch_of(app, pane, &reading.task.agent));
+	let later = matches!(reading.task.state, State::Running | State::AwaitingApproval)
+		&& pane_id
+			.and_then(|id| app.session.pane(id))
+			.is_some_and(|p| Program::of(p) != Program::Omp);
 	let spec = phone_sheet::Spec::new(title)
-		.sub(status)
+		.sub(format!("{machine} · {status}"))
 		.at(phone_sheet::Detent::Medium)
 		.class("ap-ps");
 	let tid_sheet = task_id.clone();
@@ -429,6 +486,34 @@ pub(super) fn open_phone_sheet(app: &mut Tern, task_id: String, push_kind: Optio
 				})
 				.mount(&mut app.ui, group);
 		}
+		if let Some(pid) = pane_id.filter(|_| switch != Switch::No) {
+			let tid = tid_sheet.clone();
+			let mut row = phone_sheet::Row::new(delegates::switch_label(later))
+				.icon(Icon::Asterisk)
+				.key("ap-ps-model");
+			if matches!(switch, Switch::To(_)) {
+				row = row.chevron();
+			}
+			row.on_click(move |doc| {
+				let (tid, switch) = (tid.clone(), switch.clone());
+				super::super::defer(doc, move |app| push_phone_models(app, tid, pid, switch));
+			})
+			.mount(&mut app.ui, group);
+		}
+		if ops.archive {
+			let tid = tid_sheet.clone();
+			phone_sheet::Row::new(tr!("stage.tasks.action_archive"))
+				.icon(Icon::Stash)
+				.key("ap-ps-archive")
+				.on_click(move |doc| {
+					let tid = tid.clone();
+					super::super::defer(doc, move |app| {
+						phone_sheet::close(app);
+						archive_task(app, &tid);
+					});
+				})
+				.mount(&mut app.ui, group);
+		}
 		if ops.cancel {
 			let tid = tid_sheet;
 			phone_sheet::Row::new(tr!("stage.tasks.action_cancel"))
@@ -451,6 +536,35 @@ pub(super) fn open_phone_sheet(app: &mut Tern, task_id: String, push_kind: Optio
 		Some(PopoverKind::FollowUp) => push_phone_followup(app, &task_id),
 		None => {},
 	}
+}
+
+/// The models to choose from for a task's agent, or its own chat's picker.
+#[cfg(native)]
+fn push_phone_models(app: &mut Tern, task_id: String, pane: u64, switch: Switch) {
+	let Switch::To(models) = switch else {
+		phone_sheet::close(app);
+		super::act(app, super::Action::Open(pane, None));
+		delegates::pick_model(app, pane);
+		return;
+	};
+	phone_sheet::push(app, tr!("stage.tasks.action_model"), move |app, page| {
+		let group = phone_sheet::group(&mut app.ui, page, &tr!("stage.tasks.action_model"));
+		for model in models {
+			let tid = task_id.clone();
+			let mut row = phone_sheet::Row::new(model.name).key("ap-ps-model-to");
+			if model.on {
+				row = row.icon(Icon::Check);
+			}
+			row.on_click(move |doc| {
+				let (tid, id) = (tid.clone(), model.id.clone());
+				super::super::defer(doc, move |app| {
+					phone_sheet::close(app);
+					delegates::set_model(app, &tid, &id);
+				});
+			})
+			.mount(&mut app.ui, group);
+		}
+	});
 }
 
 #[cfg(native)]
@@ -1060,7 +1174,7 @@ fn cycle_pop_focus(doc: &mut Document, root: NodeId, delta: isize) {
 }
 
 #[cfg(native)]
-fn pane_for_task(app: &Tern, task: &api::Task) -> Option<u64> {
+pub(super) fn pane_for_task(app: &Tern, task: &api::Task) -> Option<u64> {
 	app.session
 		.panes
 		.iter()

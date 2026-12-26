@@ -321,7 +321,7 @@
 		content: 'codex';
 	}
 	:scope.sf-main[data-app='copilot'] > [data-role^='omp.assistant'] > .sf-md::before {
-		content: 'C';
+		content: '⚯';
 	}
 	:scope.sf-main[data-app='copilot'] > [data-role^='omp.assistant'] > .sf-md::after {
 		content: 'copilot';

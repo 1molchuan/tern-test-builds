@@ -11,11 +11,11 @@ use crate::settings::agents::Light;
 /// A light's name in Settings.
 pub(in crate::view) fn label(light: Light) -> std::borrow::Cow<'static, str> {
 	match light {
-		Light::Working => tr!("stage.deck.working"),
-		Light::Waiting => tr!("stage.deck.waiting_for_you"),
-		Light::Done => tr!("stage.deck.finished"),
-		Light::Failed => tr!("stage.deck.failed"),
-		Light::Idle => tr!("prefs.agents.light_idle"),
+		Light::Working => tr!("stage.standing.working"),
+		Light::Waiting => tr!("stage.standing.needs_you"),
+		Light::Done => tr!("stage.standing.done"),
+		Light::Failed => tr!("stage.standing.failed"),
+		Light::Idle => tr!("stage.standing.idle"),
 	}
 }
 

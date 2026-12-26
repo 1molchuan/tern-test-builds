@@ -2455,7 +2455,7 @@ impl Daemon {
 				let output = self
 					.panes
 					.values()
-					.filter(|pane| matches!(pane.handles.handle, Some(Handle::Omp(_))))
+					.filter(|pane| pane.handles.handle.is_some())
 					.map(|pane| pane.wrote_at);
 				let decision = super::keepalive::decide(Instant::now(), output, None);
 				let _ = reply.send(decision);
@@ -4305,6 +4305,8 @@ impl Daemon {
 		// Tern's omp, once installed, is the `omp` every pane runs.
 		#[cfg(desktop)]
 		crate::managed::pane_path(&mut env, base_env.as_deref());
+		#[cfg(desktop)]
+		env.extend(crate::omp::history_var(&env, base_env.as_deref()));
 		let launcher: Vec<&str> = sandbox.iter().map(String::as_str).collect();
 		let options = SpawnOptions {
 			program:           &program,

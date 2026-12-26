@@ -5,7 +5,9 @@
 
 use std::{
 	collections::VecDeque,
+	ops::Range,
 	path::{Path, PathBuf},
+	sync::Arc,
 	time::{Duration, Instant},
 };
 
@@ -15,19 +17,66 @@ use stencil_textbuf::segment::{
 };
 use tern_sdk::{Key, wire::Edit};
 
-use crate::history::{Browse, Dir, History};
+use crate::{
+	history::{Browse, Dir, History, Sent},
+	vim::Vim,
+};
 
 /// Typing within this window joins one undo step.
 const UNDO_MERGE: Duration = Duration::from_millis(800);
 /// The undo steps kept.
 const UNDO_LIMIT: usize = 200;
+/// A paste of more lines or more bytes than these folds into a label, as
+/// omp's does.
+const FOLD_LINES: usize = 10;
+const FOLD_BYTES: usize = 1000;
+/// The icon a folded paste's label starts with (Nerd Font's text file).
+const PASTE_ICON: char = '\u{f15c}';
+
+/// A long paste the draft holds as its label (`<icon> #1`); it is sent whole.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Folded {
+	/// Its number, unique in the draft.
+	pub id:   usize,
+	/// What was pasted.
+	pub text: String,
+}
+
+impl Folded {
+	/// The text standing for it in the draft.
+	pub fn label(&self) -> String {
+		Self::label_of(self.id)
+	}
+
+	/// The label of paste number `id`.
+	pub fn label_of(id: usize) -> String {
+		format!("{PASTE_ICON} #{id}")
+	}
+}
+
+/// The labels in `text` and the pastes among `folded` they stand for, in
+/// order.
+fn labels<'a>(
+	text: &'a str,
+	folded: &'a [Folded],
+) -> impl Iterator<Item = (Range<usize>, &'a Folded)> {
+	let text = if folded.is_empty() { "" } else { text };
+	text.match_indices(PASTE_ICON).filter_map(|(at, icon)| {
+		let digits = at + icon.len() + 2;
+		let rest = text[at + icon.len()..].strip_prefix(" #")?;
+		let len = rest.bytes().take_while(u8::is_ascii_digit).count();
+		let id: usize = rest[..len].parse().ok()?;
+		let paste = folded.iter().find(|p| p.id == id)?;
+		Some((at..digits + len, paste))
+	})
+}
 
 /// An image or media file attached to the next prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Attachment {
 	Image {
-		/// The encoded image.
-		data:    Vec<u8>,
+		/// The encoded image, shared with the prompts it was sent in.
+		data:    Arc<[u8]>,
 		/// Its MIME type (`image/png`).
 		mime:    String,
 		/// Its thumbnail in Tern, uploaded once on paste and kept while queued or
@@ -38,6 +87,10 @@ pub enum Attachment {
 		path: PathBuf,
 		kind: FileType,
 	},
+	/// A long paste written out in the prompt's text, which its message shows
+	/// as a label. In the composer it is in the draft, never a chip of its
+	/// own.
+	Pasted(String),
 }
 
 /// The attachment chip kind for audio, video and PDF files.
@@ -59,10 +112,27 @@ pub struct Preview {
 	pub size: Option<(u32, u32)>,
 }
 
+/// The largest image file read for a thumbnail.
+const PREVIEW_MAX: u64 = 32 * 1024 * 1024;
+
+impl Preview {
+	/// The thumbnail of image file `path`; `None` for one that is too large,
+	/// unreadable or no image.
+	pub fn of(path: &Path, upload: impl FnOnce(Vec<u8>, &str) -> Option<String>) -> Option<Self> {
+		if std::fs::metadata(path).ok()?.len() > PREVIEW_MAX {
+			return None;
+		}
+		let data = std::fs::read(path).ok()?;
+		let info = stencil_image::info(&data).ok()?;
+		let blob = upload(data, FileType::from_path(path)?.mime())?;
+		Some(Self { blob, size: Some((info.width, info.height)) })
+	}
+}
+
 impl Attachment {
 	/// `data` of type `mime`, not yet previewed.
-	pub const fn new(data: Vec<u8>, mime: String) -> Self {
-		Self::Image { data, mime, preview: None }
+	pub fn new(data: impl Into<Arc<[u8]>>, mime: String) -> Self {
+		Self::Image { data: data.into(), mime, preview: None }
 	}
 
 	/// Attaches an existing audio, video or PDF file by absolute path.
@@ -76,7 +146,7 @@ impl Attachment {
 	/// as pasted. An upload that fails leaves the plain pill.
 	pub fn upload_preview(&mut self, upload: impl FnOnce(Vec<u8>, &str) -> Option<String>) {
 		if let Self::Image { data, mime, preview } = self
-			&& let Some(blob) = upload(data.clone(), mime)
+			&& let Some(blob) = upload(data.to_vec(), mime)
 		{
 			let size = stencil_image::info(data).ok().map(|i| (i.width, i.height));
 			*preview = Some(Preview { blob, size });
@@ -124,6 +194,13 @@ pub struct Composer {
 	browse:      Browse,
 	history:     History,
 	attachments: Vec<(u64, Attachment)>,
+	/// The long pastes of this draft; one whose label an edit removed stays,
+	/// for undo to bring back.
+	folded:      Vec<Folded>,
+	/// The pastes the draft last taken had, until its attachments are.
+	taken:       Vec<String>,
+	/// Modal editing, when the user turned it on.
+	vim:         Option<Box<Vim>>,
 }
 
 impl Composer {
@@ -141,7 +218,79 @@ impl Composer {
 			browse: Browse::new(),
 			history,
 			attachments: Vec::new(),
+			folded: Vec::new(),
+			taken: Vec::new(),
+			vim: None,
 		}
+	}
+
+	/// Turns Vim's modal editing on or off. The draft starts ready to type.
+	pub fn set_vim(&mut self, on: bool) {
+		if on != self.vim.is_some() {
+			self.vim = on.then(Box::default);
+			self.changed();
+		}
+	}
+
+	/// What Vim shows, while it is on.
+	pub fn vim(&self) -> Option<&Vim> {
+		self.vim.as_deref()
+	}
+
+	/// Offers Vim `key`, ahead of the chat's own shortcuts: `None` when it is
+	/// not Vim's, else what a yank put on the clipboard, if anything.
+	#[expect(clippy::option_option, reason = "outer: Vim took the key; inner: what it yanked")]
+	pub fn vim_key(&mut self, key: &Key) -> Option<Option<String>> {
+		let mut vim = self.vim.take()?;
+		let taken = vim.key(key, self);
+		self.vim = Some(vim);
+		taken
+	}
+
+	/// The folded pastes the draft shows, by the bytes their labels take.
+	pub fn pastes(&self) -> impl Iterator<Item = (Range<usize>, &Folded)> {
+		labels(&self.text, &self.folded)
+	}
+
+	/// `text` with the folded pastes its labels stand for written out.
+	pub fn expand(&self, text: &str) -> String {
+		let mut out = String::with_capacity(text.len());
+		let mut from = 0;
+		for (range, paste) in labels(text, &self.folded) {
+			out.push_str(&text[from..range.start]);
+			out.push_str(&paste.text);
+			from = range.end;
+		}
+		out.push_str(&text[from..]);
+		out
+	}
+
+	/// Replaces folded paste `id` with `text`, as edited in Tern's editor;
+	/// an empty one goes.
+	pub fn edit_paste(&mut self, id: usize, text: String) {
+		if text.is_empty() {
+			let found = self.pastes().find(|(_, p)| p.id == id).map(|(r, _)| r);
+			if let Some(range) = found {
+				self.remove(range.start, range.end);
+			}
+		} else if let Some(paste) = self.folded.iter_mut().find(|p| p.id == id) {
+			paste.text = text;
+			self.changed();
+		}
+	}
+
+	/// Puts pasted `text` in place of UTF-16 `[from, to)`: a long one as a
+	/// label.
+	pub fn paste(&mut self, from: usize, to: usize, text: &str) {
+		if text.len() <= FOLD_BYTES && text.lines().nth(FOLD_LINES).is_none() {
+			return self.splice(from, to, text);
+		}
+		let id = self.folded.last().map_or(1, |p| p.id + 1);
+		let paste = Folded { id, text: text.to_owned() };
+		let label = paste.label();
+		self.folded.push(paste);
+		// Anything typed next to it must not run into its number.
+		self.splice(from, to, &format!("{label} "));
 	}
 
 	/// Replaces the draft (one undo step), the caret at `cursor` or the end.
@@ -153,9 +302,22 @@ impl Composer {
 		self.changed();
 	}
 
-	/// Clears the draft after a submit, remembering it in the prompt history.
+	/// Clears the draft after a submit, remembering it in the prompt history:
+	/// its text, folded pastes written out.
 	pub fn take(&mut self) -> String {
-		let text = std::mem::take(&mut self.text);
+		self.taken.clear();
+		let text = if self.folded.is_empty() {
+			std::mem::take(&mut self.text)
+		} else {
+			let text = self.expand(&self.text);
+			self.taken = self.pastes().map(|(_, p)| p.text.clone()).collect();
+			self.text.clear();
+			self.folded.clear();
+			text
+		};
+		if let Some(vim) = &mut self.vim {
+			vim.insert();
+		}
 		self.history.push(&text);
 		self.undo.clear();
 		self.redo.clear();
@@ -246,7 +408,7 @@ impl Composer {
 				.unwrap_or_default()
 				.replace("\r\n", "\n")
 				.replace('\r', "\n");
-			self.splice(self.cursor, self.cursor, &s);
+			self.paste(self.cursor, self.cursor, &s);
 			return KeyResult::Handled;
 		}
 		// Ctrl+J is a line feed, as in Claude Code's prompt.
@@ -365,8 +527,19 @@ impl Composer {
 	}
 
 	/// The prompts sent before, oldest first.
-	pub fn history(&self) -> &[String] {
+	pub fn history(&self) -> &[Sent] {
 		self.history.items()
+	}
+
+	/// The line the caret is on.
+	pub fn line(&self) -> &str {
+		let at = self.at();
+		&self.text[line_start(&self.text, at)..line_end(&self.text, at)]
+	}
+
+	/// The chat moved to `cwd`: prompts are remembered with it.
+	pub fn moved(&mut self, cwd: PathBuf) {
+		self.history.set_cwd(cwd);
 	}
 
 	/// Applies a native edit, turning dropped media paths into removable chips.
@@ -376,6 +549,12 @@ impl Composer {
 			&& self.attach_paths_at(&edit.text, edit.from, edit.to)
 		{
 			return;
+		}
+		// Tern's draft editor hands the whole draft back; anything else this
+		// long was pasted.
+		let whole = edit.from == 0 && edit.to == edit.len && edit.len > 0;
+		if edit.len == len16(&self.text) && !whole && edit.text.len() > FOLD_LINES {
+			return self.paste(edit.from, edit.to, &edit.text);
 		}
 		self.edit(edit);
 	}
@@ -398,8 +577,26 @@ impl Composer {
 		true
 	}
 
-	/// Adds a pasted image or media file to the draft.
+	/// Adds a pasted image or media file to the draft; a long paste its text
+	/// holds folds again.
 	pub fn attach(&mut self, attachment: Attachment) {
+		if let Attachment::Pasted(text) = attachment {
+			if let Some(at) = self.text.find(&text) {
+				let id = self.folded.last().map_or(1, |p| p.id + 1);
+				let paste = Folded { id, text };
+				let end = at + paste.text.len();
+				let caret = self.at();
+				self.text.replace_range(at..end, &paste.label());
+				self.place(if caret >= end {
+					caret - paste.text.len() + paste.label().len()
+				} else {
+					caret.min(at)
+				});
+				self.folded.push(paste);
+				self.changed();
+			}
+			return;
+		}
 		if matches!(attachment, Attachment::Media { .. })
 			&& self.attachments.iter().any(|(_, a)| *a == attachment)
 		{
@@ -424,16 +621,56 @@ impl Composer {
 
 	/// Hands the attachments to a prompt, clearing them.
 	pub fn take_attachments(&mut self) -> Vec<Attachment> {
-		if self.attachments.is_empty() {
+		let pastes = std::mem::take(&mut self.taken);
+		if self.attachments.is_empty() && pastes.is_empty() {
 			return Vec::new();
 		}
 		self.changed();
-		self.attachments.drain(..).map(|(_, file)| file).collect()
+		self
+			.attachments
+			.drain(..)
+			.map(|(_, file)| file)
+			.chain(pastes.into_iter().map(Attachment::Pasted))
+			.collect()
+	}
+
+	/// Takes bytes `range` out of the draft, with a space after it.
+	pub fn cut_out(&mut self, range: Range<usize>) {
+		let space = usize::from(self.text[range.end..].starts_with(' '));
+		self.last_edit = None;
+		self.remove(range.start, range.end + space);
+	}
+
+	/// Swaps the image at `key` for `data` of type `mime`, as drawn on in
+	/// Tern.
+	pub fn redraw(&mut self, key: u64, data: Vec<u8>, mime: String) {
+		if let Some((_, attachment)) = self.attachments.iter_mut().find(|(id, _)| *id == key) {
+			*attachment = Attachment::new(data, mime);
+			self.changed();
+		}
+	}
+
+	/// Uploads the images added since that have no thumbnail yet.
+	pub fn upload_previews(&mut self, mut upload: impl FnMut(Vec<u8>, &str) -> Option<String>) {
+		for (_, attachment) in &mut self.attachments {
+			if matches!(attachment, Attachment::Image { preview: None, .. }) {
+				attachment.upload_preview(&mut upload);
+			}
+		}
 	}
 
 	/// The caret's byte offset.
-	const fn at(&self) -> usize {
+	pub(crate) const fn at(&self) -> usize {
 		self.byte_cursor
+	}
+
+	/// `at` moved off the inside of a folded paste's label: to its start when
+	/// `back`, else past it.
+	fn snap(&self, at: usize, back: bool) -> usize {
+		self
+			.pastes()
+			.find(|(range, _)| range.start < at && at < range.end)
+			.map_or(at, |(range, _)| if back { range.start } else { range.end })
 	}
 
 	/// Puts the caret at byte offset `byte`.
@@ -447,9 +684,52 @@ impl Composer {
 		self.record(merge);
 		let from = byte_of(&self.text, from);
 		let to = byte_of(&self.text, to).max(from);
-		self.text.replace_range(from..to, s);
-		self.place(byte_of(&self.text, cursor));
+		let (start, end) = (self.snap(from, true), self.snap(to, false));
+		self.text.replace_range(start..end, s);
+		self.place(if start == from {
+			byte_of(&self.text, cursor)
+		} else {
+			start + s.len()
+		});
 		self.changed();
+	}
+
+	/// Applies Vim's edit: `text` in place of the draft as one undo step, the
+	/// caret at byte `at`. What it changes of a folded paste's label takes the
+	/// whole label. `typing`: what is typed next joins the step.
+	pub(crate) fn rewrite(&mut self, text: &str, at: usize, typing: bool) {
+		let old = self.text.as_bytes();
+		let new = text.as_bytes();
+		let same = |(a, b): &(&u8, &u8)| a == b;
+		let head = old.iter().zip(new).take_while(same).count();
+		let head = self.text.floor_char_boundary(head);
+		let tail = old[head..]
+			.iter()
+			.rev()
+			.zip(new[head..].iter().rev())
+			.take_while(same)
+			.count();
+		let to = self.text.ceil_char_boundary(self.text.len() - tail);
+		let tail = self.text.len() - to;
+		let with = &text[head..text.len() - tail];
+		let (start, end) = (self.snap(head, true), self.snap(to, false));
+		self.record(false);
+		self.text.replace_range(start..end, with);
+		self.place(if (start, end) == (head, to) {
+			at
+		} else {
+			(start + with.len()).min(self.text.len())
+		});
+		self.last_edit = typing.then(Instant::now);
+		self.changed();
+	}
+
+	/// Whether the caret is on the draft's first (`Up`) or last line.
+	pub(crate) fn on_edge(&self, dir: Dir) -> bool {
+		match dir {
+			Dir::Up => line_start(&self.text, self.at()) == 0,
+			Dir::Down => line_end(&self.text, self.at()) == self.text.len(),
+		}
 	}
 
 	/// Moves the caret to line `dir`, or past the first/last line into the
@@ -488,7 +768,7 @@ impl Composer {
 
 	/// Steps through the prompt history; stepping past the newest entry
 	/// restores the unsent draft. Returns whether history stepped.
-	fn browse_history(&mut self, dir: Dir) -> bool {
+	pub(crate) fn browse_history(&mut self, dir: Dir) -> bool {
 		let Some(text) = self.browse.step(&self.history, &self.text, dir) else {
 			return false;
 		};
@@ -499,7 +779,8 @@ impl Composer {
 	}
 
 	/// Moves the caret to byte offset `to`, ending the typing burst.
-	fn move_to(&mut self, to: usize) {
+	pub(crate) fn move_to(&mut self, to: usize) {
+		let to = self.snap(to, to < self.at());
 		if to != self.at() {
 			self.place(to.min(self.text.len()));
 			self.last_edit = None;
@@ -512,6 +793,7 @@ impl Composer {
 		if from == to {
 			return;
 		}
+		let (from, to) = (self.snap(from, true), self.snap(to, false));
 		self.record(true);
 		self.text.replace_range(from..to, "");
 		self.place(from);
@@ -523,6 +805,7 @@ impl Composer {
 		if from >= to {
 			return;
 		}
+		let (from, to) = (self.snap(from, true), self.snap(to, false));
 		self.kill = self.text[from..to].to_owned();
 		self.record(false);
 		self.text.replace_range(from..to, "");
@@ -534,9 +817,10 @@ impl Composer {
 	/// [`UNDO_MERGE`] of the last one joins it.
 	fn record(&mut self, merge: bool) {
 		let now = Instant::now();
+		// Under Vim one stay in insert mode is one step, however long.
 		let burst = self
 			.last_edit
-			.is_some_and(|last| now.duration_since(last) <= UNDO_MERGE);
+			.is_some_and(|last| self.vim.is_some() || now.duration_since(last) <= UNDO_MERGE);
 		if !merge || !burst || self.undo.is_empty() {
 			self
 				.undo
@@ -548,6 +832,11 @@ impl Composer {
 		self.last_edit = merge.then_some(now);
 		self.redo.clear();
 		self.browse.reset();
+	}
+
+	/// Has the composer drawn again: Vim's mode moved, the text did not.
+	pub(crate) const fn touch(&mut self) {
+		self.changed();
 	}
 
 	/// Marks a change for the next render.
@@ -752,5 +1041,120 @@ mod tests {
 		c.key(&key("down"));
 		assert_eq!(c.text, "old edited");
 		assert_eq!(c.cursor, len16("old edited"));
+	}
+
+	/// A draft reading `see <label> ` with a 12-line paste folded in it.
+	fn pasted() -> (Composer, String) {
+		let mut c = Composer::new(History::default());
+		typed(&mut c, "see ");
+		let text = "line\n".repeat(12);
+		c.key(&Key { text: Some(text.clone()), ..key("paste") });
+		(c, text)
+	}
+
+	#[test]
+	fn a_long_paste_folds_and_is_sent_and_remembered_whole() {
+		let (mut c, text) = pasted();
+		assert_eq!(c.text, "see \u{f15c} #1 ");
+		typed(&mut c, "ok");
+		let whole = format!("see {text} ok");
+		assert_eq!(c.take(), whole);
+		assert_eq!(c.pastes().count(), 0);
+		c.key(&key("up"));
+		assert_eq!(c.text, whole.trim(), "the history has no label left dangling");
+	}
+
+	#[test]
+	fn a_label_goes_whole_and_comes_back_with_undo() {
+		let (mut c, text) = pasted();
+		c.key(&key("backspace"));
+		c.key(&key("backspace"));
+		assert_eq!(c.text, "see ");
+		c.undo();
+		assert_eq!(c.expand(&c.text), format!("see {text} "));
+		// The caret steps over it.
+		c.move_to(c.text.len() - 1);
+		c.key(&key("left"));
+		assert_eq!(c.at(), 4);
+	}
+
+	#[test]
+	fn an_edited_paste_is_sent_as_edited_and_an_emptied_one_is_gone() {
+		let (mut c, _) = pasted();
+		c.edit_paste(1, "short".into());
+		assert_eq!(c.expand(&c.text), "see short ");
+		c.edit_paste(1, String::new());
+		assert_eq!(c.text, "see  ");
+	}
+
+	/// The composer with Vim on after `keys`, `esc` between brackets.
+	fn vim(text: &str, keys: &str) -> Composer {
+		let mut c = Composer::new(history(&["old"]));
+		c.set(text, None);
+		c.set_vim(true);
+		press(&mut c, keys);
+		c
+	}
+
+	fn press(c: &mut Composer, keys: &str) {
+		for k in keys.chars() {
+			let k = match k {
+				'\u{1b}' => key("escape"),
+				k => Key { text: Some(k.to_string()), ..Key::named(k.to_lowercase().to_string()) },
+			};
+			if c.vim_key(&k).is_none() {
+				c.key(&k);
+			}
+		}
+	}
+
+	#[test]
+	fn vim_types_first_then_edits_with_counts_operators_and_undo() {
+		let mut c = vim("", "one two three\u{1b}02dw");
+		assert_eq!(c.text, "three");
+		press(&mut c, "u");
+		assert_eq!(c.text, "one two three");
+		press(&mut c, "$bcwfour\u{1b}");
+		assert_eq!(c.text, "one two four");
+		press(&mut c, "u");
+		assert_eq!(c.text, "one two three", "a change and what it typed are one step");
+		press(&mut c, "0vey$p");
+		assert_eq!(c.text, "one two threeone");
+	}
+
+	#[test]
+	fn vim_leaves_the_chat_its_keys_and_the_prompt_history() {
+		let mut c = vim("draft", "\u{1b}");
+		assert!(c.vim_key(&key("escape")).is_none(), "Esc in normal mode is the chat's");
+		assert!(c.vim_key(&key("enter")).is_none(), "Enter sends");
+		press(&mut c, "k");
+		assert_eq!(c.text, "old");
+		press(&mut c, "j");
+		assert_eq!(c.text, "draft");
+		c.take();
+		press(&mut c, "x");
+		assert_eq!(c.text, "x", "the next prompt starts ready to type");
+	}
+
+	#[test]
+	fn vim_deletes_a_folded_paste_whole() {
+		let (mut c, _) = pasted();
+		c.set_vim(true);
+		press(&mut c, "\u{1b}bx");
+		assert!(!c.text.contains(PASTE_ICON) && !c.text.contains('#'), "{:?}", c.text);
+	}
+
+	#[test]
+	fn a_queued_prompt_taken_back_folds_its_paste_again() {
+		let (mut c, text) = pasted();
+		let sent = c.take();
+		let kept = c.take_attachments();
+		c.set(sent, None);
+		for attachment in kept {
+			c.attach(attachment);
+		}
+		assert_eq!(c.text, "see \u{f15c} #1 ");
+		assert_eq!(c.expand(&c.text), format!("see {text} "));
+		assert!(c.take_attachments().is_empty(), "the draft holds it, not a chip");
 	}
 }

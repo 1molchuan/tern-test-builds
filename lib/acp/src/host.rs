@@ -80,6 +80,68 @@ pub enum HostTools {
 	Refused,
 }
 
+/// What a [`ShellCommand`] may use.
+#[derive(Clone, Copy, Debug)]
+pub struct ShellLimits {
+	/// The bytes of output kept, its end.
+	pub output: usize,
+	/// How long it may run.
+	pub time:   Duration,
+}
+
+/// A shell command the chat runs for its user, as a terminal runs one for the
+/// agent: the same shell, in a session of its own without input. Dropped, it
+/// is killed with what it started.
+pub struct ShellCommand {
+	terminal: Terminal,
+}
+
+impl ShellCommand {
+	/// Runs `command` in `cwd`; `wake` is poked when its output or exit
+	/// changes.
+	///
+	/// # Errors
+	/// When the shell can't start.
+	pub fn run(command: &str, cwd: &Path, limits: ShellLimits, wake: &Wake) -> io::Result<Self> {
+		let mut shell = shell(command, &[]);
+		unattended(&mut shell, cwd);
+		let run = start(shell, Some(limits.output), Some(limits.time), wake)?;
+		Ok(Self { terminal: Terminal::new(run, Some(limits.output)) })
+	}
+
+	/// Takes what it printed since; whether anything changed.
+	pub fn poll(&mut self) -> bool {
+		self.terminal.sync();
+		std::mem::take(&mut self.terminal.changed)
+	}
+
+	/// It as of the last [`Self::poll`].
+	pub fn view(&self) -> TerminalView<'_> {
+		self.terminal.view()
+	}
+
+	/// Whether the start of its output was dropped.
+	pub const fn truncated(&self) -> bool {
+		self.terminal.truncated
+	}
+
+	/// Whether it was killed for running too long.
+	pub fn timed_out(&self) -> bool {
+		self.terminal.exit.as_ref().is_some_and(|e| e.timed_out)
+	}
+
+	/// Kills it with what it started.
+	pub fn kill(&self) {
+		self.terminal.kill();
+	}
+}
+
+impl Drop for ShellCommand {
+	fn drop(&mut self) {
+		self.terminal.kill();
+	}
+}
+
 /// A parked request's id and its answer.
 pub(crate) type Answer = (Value, Result<Value, RpcError>);
 
@@ -135,9 +197,11 @@ struct Run {
 #[derive(Clone, Debug, Default)]
 struct Exit {
 	/// Its exit code, when it exited.
-	code:   Option<i32>,
+	code:      Option<i32>,
 	/// The signal that ended it, when one did (Unix).
-	signal: Option<String>,
+	signal:    Option<String>,
+	/// It was killed for running longer than it may.
+	timed_out: bool,
 }
 
 impl Host {
@@ -213,12 +277,17 @@ impl Host {
 
 	/// Terminal `id` as of the last poll; released ones too.
 	pub fn terminal(&self, id: &str) -> Option<TerminalView<'_>> {
-		let terminal = self.terminals.get(id)?;
-		Some(TerminalView {
-			output:  terminal.output(),
-			exit:    terminal.exit.as_ref().and_then(|exit| exit.code),
-			running: terminal.exit.is_none(),
-		})
+		self.terminals.get(id).map(Terminal::view)
+	}
+
+	/// Kills terminal `id`'s command, as the user asked; whether one ran. The
+	/// agent hears of its exit as of any other.
+	pub(crate) fn stop(&self, id: &str) -> bool {
+		let Some(terminal) = self.terminals.get(id).filter(|t| t.exit.is_none()) else {
+			return false;
+		};
+		terminal.kill();
+		true
 	}
 
 	/// `terminal/create`: starts the command and answers its id.
@@ -228,19 +297,11 @@ impl Host {
 			.as_ref()
 			.map_or_else(|| self.cwd.clone(), |cwd| self.cwd.join(cwd));
 		let mut command = shell(&request.command, &request.args);
-		command
-			.current_dir(&cwd)
-			.stdin(Stdio::null())
-			.stdout(Stdio::piped())
-			.stderr(Stdio::piped())
-			// Pagers would wait for keys no one presses.
-			.env("PAGER", "")
-			.env("GIT_PAGER", "cat")
-			.envs(request.env.iter().map(|var| (&var.name, &var.value)));
+		unattended(&mut command, &cwd).envs(request.env.iter().map(|var| (&var.name, &var.value)));
 		let limit = request
 			.output_byte_limit
 			.map(|limit| usize::try_from(limit).unwrap_or(usize::MAX));
-		let run = start(command, limit, &self.wake).map_err(|error| {
+		let run = start(command, limit, None, &self.wake).map_err(|error| {
 			RpcError::new(
 				RpcError::INTERNAL,
 				stencil_i18n::tr!(
@@ -253,16 +314,7 @@ impl Host {
 		let id = format!("term-{}", self.next);
 		self.next += 1;
 		tracing::debug!(id, command = request.command, cwd = %cwd.display(), "terminal started");
-		self.terminals.insert(id.clone(), Terminal {
-			run,
-			text: String::new(),
-			start: 0,
-			limit,
-			truncated: false,
-			exit: None,
-			released: false,
-			changed: false,
-		});
+		self.terminals.insert(id.clone(), Terminal::new(run, limit));
 		reply(acp::CreateTerminalResponse::new(id))
 	}
 
@@ -327,6 +379,29 @@ impl Drop for Host {
 }
 
 impl Terminal {
+	/// The terminal of `run`, which keeps `limit` bytes of output.
+	const fn new(run: Arc<Mutex<Run>>, limit: Option<usize>) -> Self {
+		Self {
+			run,
+			text: String::new(),
+			start: 0,
+			limit,
+			truncated: false,
+			exit: None,
+			released: false,
+			changed: false,
+		}
+	}
+
+	/// It as of the last sync.
+	fn view(&self) -> TerminalView<'_> {
+		TerminalView {
+			output:  self.output(),
+			exit:    self.exit.as_ref().and_then(|exit| exit.code),
+			running: self.exit.is_none(),
+		}
+	}
+
 	/// The output it shows.
 	fn output(&self) -> &str {
 		&self.text[self.start..]
@@ -409,7 +484,7 @@ impl Exit {
 		};
 		#[cfg(not(unix))]
 		let signal = None;
-		Self { code: status.code(), signal }
+		Self { code: status.code(), signal, timed_out: false }
 	}
 
 	/// As ACP says it.
@@ -514,8 +589,27 @@ fn write_atomically(path: &Path, content: &[u8]) -> io::Result<()> {
 	moved
 }
 
-/// Spawns `command` and the I/O tasks that collect its output and exit.
-fn start(command: Command, limit: Option<usize>, wake: &Wake) -> io::Result<Arc<Mutex<Run>>> {
+/// Has `command` run in `cwd` with its output collected and nobody to answer
+/// it.
+fn unattended<'a>(command: &'a mut Command, cwd: &Path) -> &'a mut Command {
+	command
+		.current_dir(cwd)
+		.stdin(Stdio::null())
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped())
+		// Pagers would wait for keys no one presses.
+		.env("PAGER", "")
+		.env("GIT_PAGER", "cat")
+}
+
+/// Spawns `command` and the I/O tasks that collect its output and exit; it is
+/// killed after `time`.
+fn start(
+	command: Command,
+	limit: Option<usize>,
+	time: Option<Duration>,
+	wake: &Wake,
+) -> io::Result<Arc<Mutex<Run>>> {
 	let mut child = {
 		let _guard = stencil_os::io(Qos::User).enter();
 		tokio::process::Command::from(command).spawn()?
@@ -525,7 +619,7 @@ fn start(command: Command, limit: Option<usize>, wake: &Wake) -> io::Result<Arc<
 	let stderr = child.stderr.take();
 	let run =
 		Arc::new(Mutex::new(Run { fresh: String::new(), dropped: false, limit, kill, exit: None }));
-	start_tasks(&run, child, killed, stdout, stderr, wake);
+	start_tasks(&run, child, killed, time, stdout, stderr, wake);
 	Ok(run)
 }
 
@@ -534,6 +628,7 @@ fn start_tasks(
 	run: &Arc<Mutex<Run>>,
 	child: Child,
 	killed: Receiver<()>,
+	time: Option<Duration>,
 	stdout: Option<ChildStdout>,
 	stderr: Option<ChildStderr>,
 	wake: &Wake,
@@ -549,7 +644,7 @@ fn start_tasks(
 	drop(reading);
 	let (waiter, wake) = (Arc::clone(run), wake.clone());
 	stencil_os::io(Qos::User)
-		.spawn(async move { wait_exit(child, killed, &waiter, &wake, &drained).await });
+		.spawn(async move { wait_exit(child, killed, time, &waiter, &wake, &drained).await });
 }
 
 /// Starts an I/O task that appends what `pipe` carries to `run`'s output and
@@ -615,12 +710,25 @@ fn decode(pending: &mut Vec<u8>) -> String {
 async fn wait_exit(
 	mut child: Child,
 	killed: Receiver<()>,
+	time: Option<Duration>,
 	run: &Mutex<Run>,
 	wake: &Wake,
 	drained: &Receiver<()>,
 ) {
+	let mut timed_out = false;
+	let limit = async {
+		match time {
+			Some(time) => tokio::time::sleep(time).await,
+			None => std::future::pending().await,
+		}
+	};
 	let status = tokio::select! {
 		status = child.wait() => status,
+		() = limit => {
+			timed_out = true;
+			kill(&mut child);
+			child.wait().await
+		},
 		_ = killed.recv_async() => {
 			kill(&mut child);
 			child.wait().await
@@ -628,7 +736,7 @@ async fn wait_exit(
 	};
 	let _ = tokio::time::timeout(OUTPUT_SETTLE, drained.recv_async()).await;
 	let exit = match status {
-		Ok(status) => Exit::of(status),
+		Ok(status) => Exit { timed_out, ..Exit::of(status) },
 		Err(error) => {
 			tracing::warn!(%error, "couldn't reap a terminal's command");
 			Exit::default()

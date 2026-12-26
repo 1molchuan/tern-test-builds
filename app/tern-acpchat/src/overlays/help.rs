@@ -24,6 +24,9 @@ const HOTKEYS: &[Group] = &[
 		(&["shift+enter", "alt+enter", "ctrl+j"], "overlays_help.new_line"),
 		(&["up", "down"], "overlays_help.move_between_lines_browse_history"),
 		(&["tab"], "overlays_help.accept_the_completion"),
+		(&["@ tab"], "overlays_help.files_changed_in_git"),
+		(&["!"], "overlays_help.run_a_shell_command"),
+		(&["!!"], "overlays_help.run_one_only_you_see"),
 		(&["alt+left", "alt+right", "alt+b", "alt+f"], "overlays_help.move_by_word"),
 		(&["ctrl+a", "ctrl+e"], "overlays_help.start_end_of_line"),
 		(&["ctrl+w", "alt+backspace"], "overlays_help.delete_word_backwards"),
@@ -34,15 +37,23 @@ const HOTKEYS: &[Group] = &[
 		(&["ctrl+z", "ctrl+_", "shift+ctrl+z"], "overlays_help.undo_redo"),
 		(&["ctrl+v"], "overlays_help.paste_text_or_an_image"),
 		(&["ctrl+r"], "overlays_help.search_prompt_history"),
+		(&["ctrl+g"], "overlays_help.edit_in_an_editor"),
+		(&["alt+shift+l"], "overlays_help.copy_the_line"),
+		(&["alt+shift+c"], "overlays_help.copy_the_draft"),
 	]),
 	("Control", "overlays_help.control", &[
 		(&["escape"], "overlays_help.close_the_completion_stop_the_turn"),
 		(&["escape"], "overlays_help.clear_the_draft_twice"),
 		(&["alt+m"], "overlays_help.switch_mode"),
 		(&["alt+p"], "overlays_help.switch_model"),
+		(&["ctrl+p"], "overlays_help.next_recent_model"),
 		(&["shift+tab", "alt+t"], "overlays_help.change_thinking_level"),
 		(&["ctrl+o"], "overlays_help.show_every_tool_output"),
-		(&["ctrl+t"], "overlays_help.show_hide_the_to_do_list"),
+		(&["ctrl+shift+o", "alt+shift+o"], "overlays_help.show_hide_tools"),
+		(&["ctrl+t"], "overlays_help.show_hide_thinking"),
+		(&["alt+shift+t"], "overlays_help.show_hide_the_to_do_list"),
+		(&["f5", "alt+r"], "overlays_help.retry_the_failed_turn"),
+		(&["alt+a"], "overlays_help.show_the_subagents"),
 		(&["alt+up"], "overlays_help.edit_the_last_queued_prompt"),
 		(&["?"], "overlays_help.show_shortcuts_empty_prompt"),
 		(&["ctrl+c"], "overlays_help.clear_the_draft_stop_exit_twice"),
@@ -77,7 +88,8 @@ fn table(head: &str, rows: Vec<serde_json::Value>) -> Node<Msg> {
 		.role("omp.hotkeys.table")
 		.prop(
 			"cols",
-			json!([{"head": head, "id": "keys"}, {"grow": 1, "head": stencil_i18n::tr!("overlays_help.action").into_owned(), "id": "action"}]),
+			// The sheet sizes the columns; a growing one never hides the other.
+			json!([{"grow": 1, "head": head, "id": "keys"}, {"grow": 1, "head": stencil_i18n::tr!("overlays_help.action").into_owned(), "id": "action"}]),
 		)
 		.prop("rows", rows)
 }

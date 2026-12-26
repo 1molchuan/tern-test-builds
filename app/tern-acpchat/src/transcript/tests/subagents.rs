@@ -1,6 +1,9 @@
 //! Subagent, relay, plan and extension-card tests.
 
+use stencil_acp::catalog::MessageCut;
+
 use super::*;
+use crate::{Cut, transcript::ChildPart};
 
 #[test]
 fn agy_launch_completion_does_not_finish_the_child_or_mix_parallel_reports() {
@@ -84,6 +87,156 @@ fn agy_launch_completion_does_not_finish_the_child_or_mix_parallel_reports() {
 	t.clear();
 	t.observe("parent", update(ToolStatus::Done, "Late"), 2400);
 	assert!(t.subagents().is_empty());
+}
+
+/// An older Codex names its subagents only by thread: each gets one card
+/// under the call that brought it up, whatever calls name it later, and
+/// stands where the latest says.
+#[test]
+fn each_codex_thread_is_one_subagent_that_ends_as_its_wait_says() {
+	let mut t = Transcript::new();
+	t.submit("Audit it", 0, 1_000);
+	let collab = |id: &str, kind: &str, title: &str, states: Value| {
+		json!({"sessionUpdate": kind, "toolCallId": id, "kind": "other", "title": title,
+			"status": "completed", "rawInput": {"prompt": "Audit", "senderThreadId": "root",
+			"receiverThreadIds": states.as_object().map(|s| s.keys().cloned().collect::<Vec<_>>()),
+			"agentsStates": states}})
+	};
+	let running = json!({"t1": {"status": "running", "message": null}});
+	let pending = json!({"t2": {"status": "pendingInit", "message": null}});
+	apply(&mut t, collab("c1", "tool_call", "spawnAgent", running), 1_100);
+	apply(&mut t, collab("c2", "tool_call", "spawnAgent", pending), 1_200);
+	assert_eq!(t.running_subagents(), 2, "a spawn that returned leaves them at work");
+	let ended = json!({"t1": {"status": "completed", "message": "All fine"},
+		"t2": {"status": "errored", "message": "stream disconnected"}});
+	apply(&mut t, collab("c3", "tool_call", "wait", ended), 2_000);
+
+	assert_eq!(t.running_subagents(), 0);
+	assert_eq!(t.observed().count(), 2, "the wait adds no card");
+	let agent = |id: &str| t.observed().find(|a| a.tool.id == id).expect("the card");
+	assert_eq!(
+		(agent("t1").tool.status, agent("t1").said().as_deref()),
+		(ToolStatus::Done, Some("All fine"))
+	);
+	assert_eq!(
+		(agent("t2").tool.status, agent("t2").why()),
+		(ToolStatus::Error, Some("stream disconnected"))
+	);
+	assert_eq!(t.tool("t1").and_then(|card| card.parent.as_deref()), Some("c1"));
+}
+
+/// `OpenCode` 2.4.0: the child session shows on the card of the `subagent`
+/// call that started it, though it is announced before that call names it,
+/// and goes on after the call ended.
+#[test]
+fn an_opencode_child_session_takes_the_card_of_its_call() {
+	use stencil_acp::ext::opencode::child_update;
+
+	let mut t = Transcript::new();
+	t.submit("go", 0, 1_000);
+	let child = |rest: Value| {
+		let mut params = json!({"rootSessionId": "root", "childSessionId": "ses_c",
+			"parentSessionId": "root", "depth": 1, "title": "Child cap"});
+		params
+			.as_object_mut()
+			.expect("params")
+			.extend(rest.as_object().cloned().unwrap_or_default());
+		let note: acp::SessionNotification =
+			serde_json::from_value(child_update(&params).expect("known")).expect("an update");
+		note.update
+	};
+	apply(
+		&mut t,
+		json!({"sessionUpdate": "tool_call", "toolCallId": "call_1", "name": "subagent", "title": "subagent",
+			"kind": "think", "status": "in_progress",
+			"rawInput": {"agent": "general", "description": "Child cap", "prompt": "Edit notes.txt"}}),
+		1_100,
+	);
+	t.apply(child(json!({"type": "status", "status": "created"})), 1_200, &mut |_, _| None);
+	apply(
+		&mut t,
+		json!({"sessionUpdate": "tool_call_update", "toolCallId": "call_1", "status": "completed",
+			"rawOutput": {"metadata": {"sessionID": "ses_c", "status": "running", "truncated": false}}}),
+		1_300,
+	);
+	let read = json!({"type": "update", "update": {"sessionUpdate": "tool_call", "toolCallId": "ses_c:1",
+		"name": "read", "title": "Child cap: read", "kind": "read", "status": "in_progress"}});
+	assert!(t.apply_thread("ses_c", child(read), 1_400, &mut |_, _| None));
+
+	assert_eq!(t.observed().count(), 1, "one card for the call and its session");
+	let agent = t.observed().next().expect("the subagent");
+	assert_eq!((agent.tool.id.as_str(), agent.session()), ("call_1", Some("ses_c")));
+	assert_eq!(agent.tool.status, ToolStatus::Running, "the call ended, the subagent didn't");
+	assert!(agent.stoppable());
+	assert_eq!(t.tool("ses_c:1").map(|call| call.title.as_str()), Some("read"));
+
+	t.apply(child(json!({"type": "status", "status": "completed"})), 2_000, &mut |_, _| None);
+	assert_eq!(t.running_subagents(), 0);
+}
+
+/// Claude's `Task` calls are subagents without a session of their own: each
+/// has its conversation and a name of its own, ends with its turn, and is
+/// put away once it finished.
+#[test]
+fn a_claude_task_is_a_subagent_to_open_and_put_away() {
+	let mut t = Transcript::new();
+	t.submit("Review both changes", 0, 1_000);
+	let named = |tool: &str| json!({"claudeCode": {"toolName": tool}});
+	for id in ["one", "two"] {
+		apply(
+			&mut t,
+			json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": "Task", "kind": "think",
+				"status": "pending", "rawInput": {}, "_meta": named("Task")}),
+			1_100,
+		);
+		apply(
+			&mut t,
+			json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "in_progress",
+				"rawInput": {"description": "Review the diff", "prompt": "Read it closely", "subagent_type": "Explore"}}),
+			1_200,
+		);
+	}
+	let child = json!({"claudeCode": {"toolName": "Grep", "parentToolUseId": "one"}});
+	apply(
+		&mut t,
+		json!({"sessionUpdate": "tool_call", "toolCallId": "grep", "title": "grep parse", "kind": "search",
+			"status": "completed", "rawInput": {"pattern": "parse"}, "_meta": child}),
+		1_300,
+	);
+	let mut chunk = said("It parses twice.");
+	chunk["_meta"] = json!({"claudeCode": {"parentToolUseId": "one"}});
+	apply(&mut t, chunk, 1_400);
+
+	let names: Vec<_> = t.observed().map(|agent| agent.name.to_owned()).collect();
+	assert_eq!(names, ["Review the diff", "Review the diff (2)"]);
+	let first = t.observed().next().expect("the first task");
+	assert_eq!((first.prompt, first.tools()), ("Read it closely", 1));
+	let parts: Vec<_> = first
+		.parts()
+		.map(|part| match part {
+			ChildPart::Call(call) => call.id.clone(),
+			ChildPart::Reply(text) | ChildPart::Prompt(text) | ChildPart::Thought(text) => {
+				text.to_owned()
+			},
+		})
+		.collect();
+	assert_eq!(parts, ["grep", "It parses twice."]);
+
+	apply(
+		&mut t,
+		json!({"sessionUpdate": "tool_call_update", "toolCallId": "one", "status": "completed", "rawOutput": "Twice."}),
+		1_500,
+	);
+	t.dismiss_subagent("two");
+	assert_eq!(t.subagents().len(), 2, "one at work stays");
+	t.dismiss_subagent("one");
+	let left: Vec<_> = t.subagents().into_iter().map(|row| row.id).collect();
+	assert_eq!(left, ["two"]);
+	assert_eq!(t.observed().count(), 1, "the tray follows");
+	assert!(t.tool("one").is_some(), "its card stays in the transcript");
+
+	t.end_turn(End::Response(json!({"stopReason": "end_turn"})), 2_000);
+	assert_eq!(t.running_subagents(), 0, "a task ends with its turn");
 }
 
 /// A Claude child's calls and text land once under
@@ -297,7 +450,10 @@ fn reveal_folds_open_every_enclosing_card() {
 
 	let nodes = render(&t);
 	let card = at(&nodes, "main.tool:a7f3c2.a7f3c2/agent.tool:b9").expect("the grandchild card");
-	assert_eq!(card.props()["collapsed"], true, "folded by default");
+	assert_eq!(card.props()["collapsed"], false, "open while it works");
+	for key in &keys {
+		t.toggle(key, true);
+	}
 	for key in &keys {
 		t.toggle(key, false);
 	}
@@ -882,6 +1038,41 @@ fn codex_errors_and_thread_states_notice_once() {
 }
 
 #[test]
+fn retries_in_a_row_are_one_entry_until_the_turn_goes_on_or_ends() {
+	let retry = |message: &str| {
+		json!({"sessionUpdate": "session_info_update", "_meta": {"codex": {"error": {
+			"message": message, "additionalDetails": "last status: 429", "willRetry": true}}}})
+	};
+	let runs = |t: &Transcript| -> Vec<(usize, bool)> {
+		let blocks = &turn(t, 1).blocks;
+		let retries = blocks.iter().filter_map(|b| match b {
+			Block::Retry(r) => Some((r.tries.len(), r.over)),
+			_ => None,
+		});
+		retries.collect()
+	};
+	let mut t = Transcript::new();
+	t.submit("go", 0, 2_000);
+	apply(&mut t, retry("Reconnecting... 1/3"), 2_100);
+	apply(&mut t, retry("Reconnecting... 1/3"), 2_150);
+	apply(&mut t, retry("Reconnecting... 2/3"), 2_300);
+	let next = t.retrying().expect("it waits");
+	assert_eq!((next.attempt, next.of), (Some(2), Some(3)));
+	assert_eq!(next.reason, "last status: 429");
+	assert_eq!(runs(&t), [(2, false)], "a repeated failure counts once");
+	apply(&mut t, said("Here"), 2_400);
+	assert_eq!(t.retrying(), None);
+	assert_eq!(runs(&t), [(2, true)]);
+	apply(&mut t, retry("Reconnecting... 1/3"), 2_500);
+	t.end_turn(End::Interrupted, 2_600);
+	assert_eq!(t.retrying(), None);
+	assert_eq!(runs(&t), [(2, true), (1, true)]);
+	let entries = t.items().len();
+	t.retry(crate::model::Try::default(), 2_700);
+	assert_eq!(t.items().len(), entries, "nothing to retry between turns");
+}
+
+#[test]
 fn agent_turns_open_without_a_prompt_and_end_before_one() {
 	let mut t = Transcript::new();
 	t.agent_turn("background_notification", 1_000);
@@ -1039,10 +1230,10 @@ fn a_file_plan_reads_a_local_file_else_links_its_uri() {
 	let path = dir.path().join("plan doc.md");
 	std::fs::write(&path, "# From file\n- one").unwrap();
 	let uri = format!("file://{}", path.display()).replace(' ', "%20");
-	let file = |uri: &str| json!({"sessionUpdate": "plan_update", "plan": {"type": "file", "planId": "f", "uri": uri}});
+	let file = |uri: &str| ext::PlanFile { id: "f".to_owned(), uri: uri.to_owned() };
 	let mut t = Transcript::new();
 	t.submit("plan", 0, 1_000);
-	apply(&mut t, file(&uri), 1_100);
+	t.plan_file(file(&uri), 1_100);
 	let docs = plan_docs(&t, 1);
 	assert!(
 		matches!(&docs[0].1, PlanBody::File { text: Some(text), .. } if text == "# From file\n- one"),
@@ -1058,13 +1249,13 @@ fn a_file_plan_reads_a_local_file_else_links_its_uri() {
 	assert!(find(card, "md").is_some());
 
 	std::fs::write(&path, "x".repeat(300 << 10)).unwrap();
-	apply(&mut t, file(&uri), 1_200);
+	t.plan_file(file(&uri), 1_200);
 	assert!(
 		matches!(&plan_docs(&t, 1)[0].1, PlanBody::File { text: Some(text), .. } if text.len() == 256 << 10),
 		"read up to 256 KiB"
 	);
 
-	apply(&mut t, file("https://example.com/plan.md"), 1_300);
+	t.plan_file(file("https://example.com/plan.md"), 1_300);
 	let docs = plan_docs(&t, 1);
 	assert_eq!(docs.len(), 1);
 	assert!(
@@ -1075,7 +1266,7 @@ fn a_file_plan_reads_a_local_file_else_links_its_uri() {
 	assert!(mentions(card, "https://example.com/plan.md"), "the URI is a link");
 	assert!(find(card, "md").is_none());
 
-	apply(&mut t, file("file:///no/such/plan.md"), 1_400);
+	t.plan_file(file("file:///no/such/plan.md"), 1_400);
 	assert!(matches!(&plan_docs(&t, 1)[0].1, PlanBody::File { text: None, .. }));
 }
 
@@ -1111,6 +1302,9 @@ fn native_children_share_neither_tool_ids_nor_folds_and_keep_their_own_message_o
 		name:     "Agent",
 		version:  "",
 		logo:     None,
+		tip:      "",
+		media:    false,
+		hidden:   Default::default(),
 	};
 	let mut main = Main::child(t.observed().next().unwrap());
 	let show =
@@ -1478,12 +1672,21 @@ fn fork_points_name_the_last_message_with_its_fingerprint_and_occurrence() {
 	// Rewinding to a prompt cuts after the answer before it.
 	let (first, seventh) = (point(1), point(7));
 	t.submit("f", 0, 6_000);
-	assert_eq!(t.rewind_point(0, true), Some(Rewind::Start));
-	assert_eq!(t.rewind_point(2, true), Some(Rewind::At(first)));
-	assert_eq!(t.rewind_point(8, true), Some(Rewind::At(seventh)));
-	assert_eq!(t.rewind_point(8, false), Some(Rewind::WithContext(8)), "whole forks cannot cut");
-	assert_eq!(t.rewind_point(10, true), Some(Rewind::WithContext(10)), "no message id");
-	assert_eq!(t.rewind_point(1, true), None, "a turn");
+	let air = Some(MessageCut::Air);
+	assert_eq!(t.rewind_point(0, air), Rewind::Start);
+	assert_eq!(t.rewind_point(2, air), Rewind::At(Cut::After(first)));
+	assert_eq!(t.rewind_point(8, air), Rewind::At(Cut::After(seventh)));
+	assert_eq!(t.rewind_point(8, None), Rewind::WithContext(8), "whole forks cannot cut");
+	assert_eq!(t.rewind_point(10, air), Rewind::WithContext(10), "no message id");
+	// A live prompt never told its id; a replayed one did.
+	let by_prompt = Some(MessageCut::UserMessage);
+	assert_eq!(t.rewind_point(2, by_prompt), Rewind::WithContext(2));
+	t.update(0, |entry| {
+		if let Entry::User(user) = entry {
+			user.message = Some("u1".into());
+		}
+	});
+	assert_eq!(t.rewind_point(2, by_prompt), Rewind::At(Cut::Turn("u1".into())));
 
 	let nodes = render(&t);
 	for entry in [0, 2, 4, 10] {

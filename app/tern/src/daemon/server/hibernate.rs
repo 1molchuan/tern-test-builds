@@ -923,6 +923,7 @@ fn build_hibernated_reply(
 		cols: meta.cols,
 		rows: meta.rows,
 		omp_session_file: meta.omp_session_file.clone(),
+		acp_session: meta.acp_session.clone(),
 		keep_awake,
 		header: frozen.header.clone(),
 		tail_screen: frozen.tail_screen.clone(),

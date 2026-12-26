@@ -251,6 +251,7 @@ const fn tab(checkouts: Vec<Sent>) -> Manifest {
 		github: false,
 		panes: Vec::new(),
 		conversations: Vec::new(),
+		chats: Vec::new(),
 		sign_ins: false,
 		discover: None,
 	}
@@ -458,6 +459,7 @@ fn a_tab_with_two_checkouts_and_two_conversations_lands_whole() {
 			Pane { key: String::from("2"), dir: String::from("~/notes") },
 		],
 		conversations: vec![conversation("0", 0), conversation("1", 1)],
+		chats:         Vec::new(),
 		sign_ins:      true,
 		discover:      None,
 	};

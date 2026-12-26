@@ -11,7 +11,8 @@ use stencil_ui::{EventKind, NodeId, PointerButton, css::Length, ui};
 use super::super::{Tern, defer, zoom};
 use crate::settings::{DEFAULT_AGENTS_WIDTH, MAX_AGENTS_WIDTH, MIN_AGENTS_WIDTH};
 
-/// The most of the window the navigator takes.
+/// The most of the window the navigator takes (`agent-panel.css` holds it to
+/// that as the window narrows).
 const SHARE: f32 = 0.42;
 
 /// A drag of the edge.
@@ -105,10 +106,10 @@ fn clamp(app: &Tern, width: f32) -> u16 {
 	width
 }
 
-/// Gives the page the width saved, fitted to the window as it is now.
+/// Gives the page the width saved, which it fits to the window.
 pub(super) fn sync(app: &mut Tern) {
 	let saved = app.session.settings.agents_width;
-	let width = clamp(app, f32::from(saved.unwrap_or(DEFAULT_AGENTS_WIDTH)));
+	let width = saved.unwrap_or(DEFAULT_AGENTS_WIDTH);
 	let html = app.ui.root();
 	app.ui.memo::<Drag, _>(html, width, |doc, html| {
 		doc.style(html).var("--ap-w", Length::Px(f32::from(width)));

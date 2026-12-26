@@ -1,4 +1,5 @@
-# Intercepts typed ACP agent CLIs (`claude`, `codex`, `copilot`, `agy`, `vibe`) at
+# Intercepts typed ACP agent CLIs (`claude`, `codex`, `copilot`, `agy`, `vibe`,
+# `opencode`) at
 # Enter so aliases (which are functions in fish), `command <cli>`, leading
 # `VAR=val` / `env` prefixes, simple wrapper functions and absolute paths open
 # in Tern's ACP chat instead of bypassing the wrapper functions in
@@ -217,11 +218,11 @@ function __tern_acp_resolve --description "Resolves a command line into __tern_a
 
 		set --local cmd (__tern_acp_unquote $tok)
 		switch $cmd
-			case claude codex copilot agy vibe
+			case claude codex copilot agy vibe opencode
 				set cli $cmd
 			# No `vibe` by path: the fallback would run the bare name PATH
 			# resolves, not the binary an explicit path names.
-			case '/*/claude' '/*/codex' '/*/copilot' '/*/agy'
+			case '/*/claude' '/*/codex' '/*/copilot' '/*/agy' '/*/opencode'
 				set cli (string replace -r '^.*/' '' -- $cmd)
 				set rewrote 1
 			case '*'

@@ -35,7 +35,7 @@ use tern_surface::Chat;
 
 use super::{At, TernPrefsModel};
 #[cfg(desktop)]
-use crate::settings::agents::{CustomAgent, McpServer};
+use crate::settings::agents::{ChatFact, CustomAgent, McpServer};
 use crate::{
 	settings::{
 		AgentPlacement, DEFAULT_AGENT, MAX_HIBERNATE_IDLE_MINUTES, MAX_HIBERNATE_RSS_MB,
@@ -494,7 +494,7 @@ fn hibernation(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 }
 
 /// Status lights: a color per state, each back to Tern's own by its "none".
-fn lights(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+fn lights(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.lights"));
 	for light in Light::ALL {
 		let label = lights::label(light);
@@ -634,6 +634,37 @@ fn acp_chats(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		|s| s.agents.whats_new,
 		|s, v| s.agents.whats_new = v,
 	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.show_problems_after_an_edit"),
+		&stencil_i18n::tr!("prefs.agents.a_language_server_checks_edited_files"),
+		|s| s.agents.edit_diagnostics,
+		|s, v| s.agents.edit_diagnostics = v,
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.chat_fold_tools"),
+		&stencil_i18n::tr!("prefs.agents.chat_fold_tools_detail"),
+		|s| s.agents.chat_fold_tools,
+		|s, v| s.agents.chat_fold_tools = v,
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.chat_vim"),
+		&stencil_i18n::tr!("prefs.agents.chat_vim_detail"),
+		|s| s.agents.chat_vim,
+		|s, v| s.agents.chat_vim = v,
+	);
+	chat_bar(doc, prefs, model);
 	let builtins: Vec<Agent> = model
 		.agents_list
 		.iter()
@@ -722,6 +753,83 @@ fn acp_chats(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 			toggle_agent(&mut agents.own_tools, &id);
 			Some(agents.own_tools.contains(&id))
 		});
+	}
+}
+
+/// Status bar: the facts agents' chats show under the message box, in order,
+/// each to move or take away, then those left out, each to put back.
+#[cfg(desktop)]
+fn chat_bar(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.chat_bar"));
+	let ctl = row(
+		doc,
+		prefs,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.chat_bar_facts"),
+		&stencil_i18n::tr!("prefs.agents.chat_bar_detail"),
+	);
+	super::remote::place_key(doc, prefs, model, ctl, "agents.chat_bar");
+	let shown = host_agents(model).chat_bar.clone();
+	let hidden: Vec<ChatFact> = ChatFact::ALL
+		.into_iter()
+		.filter(|fact| !shown.contains(fact))
+		.collect();
+	let list = kit::EditableList::mount(doc, sec, ChatFact::ALL.len(), "");
+	let change = move |doc: &mut Document, f: &dyn Fn(&mut Vec<ChatFact>)| {
+		super::with_model(doc, prefs, |m| f(&mut host_agents(m).chat_bar));
+		kit::refresh(doc, prefs);
+		kit::save_with::<TernPrefsModel>(doc, prefs, At::Host);
+	};
+	let add = |doc: &mut Document, fact: ChatFact, on: bool| {
+		let name = fact_name(fact);
+		let row = list.row(doc, "pf-fact");
+		doc.toggle_class(row, "off", !on);
+		let label = doc.create(Tag::Span);
+		doc.append(row, label);
+		doc.add_class(label, "pf-fact-name");
+		doc.set_text(label, &name);
+		row
+	};
+	for (i, &fact) in shown.iter().enumerate() {
+		let row = add(doc, fact, true);
+		let last = shown.len() - 1;
+		if i > 0 {
+			let label = stencil_i18n::tr!("prefs.agents.move_up");
+			kit::EditableList::action(doc, row, Icon::ArrowUp, &label, &label, move |doc| {
+				change(doc, &|bar| bar.swap(i, i - 1));
+			});
+		}
+		if i < last {
+			let label = stencil_i18n::tr!("prefs.agents.move_down");
+			kit::EditableList::action(doc, row, Icon::ArrowDown, &label, &label, move |doc| {
+				change(doc, &|bar| bar.swap(i, i + 1));
+			});
+		}
+		let label = stencil_i18n::tr!("prefs.agents.hide");
+		kit::EditableList::action(doc, row, Icon::X, &label, &label, move |doc| {
+			change(doc, &|bar| bar.retain(|f| *f != fact));
+		});
+	}
+	for fact in hidden {
+		let row = add(doc, fact, false);
+		let label = stencil_i18n::tr!("prefs.agents.show");
+		kit::EditableList::action(doc, row, Icon::Plus, &label, &label, move |doc| {
+			change(doc, &|bar| bar.push(fact));
+		});
+	}
+}
+
+/// What Settings calls `fact`.
+#[cfg(desktop)]
+fn fact_name(fact: ChatFact) -> std::borrow::Cow<'static, str> {
+	match fact {
+		ChatFact::Account => stencil_i18n::tr!("prefs.agents.fact_account"),
+		ChatFact::Limits => stencil_i18n::tr!("prefs.agents.fact_limits"),
+		ChatFact::Time => stencil_i18n::tr!("prefs.agents.fact_time"),
+		ChatFact::Tokens => stencil_i18n::tr!("prefs.agents.fact_tokens"),
+		ChatFact::Cache => stencil_i18n::tr!("prefs.agents.fact_cache"),
+		ChatFact::Rate => stencil_i18n::tr!("prefs.agents.fact_rate"),
+		ChatFact::Cost => stencil_i18n::tr!("prefs.agents.fact_cost"),
 	}
 }
 

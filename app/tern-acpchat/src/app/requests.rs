@@ -24,10 +24,15 @@ pub(super) enum Pending {
 	Resume(acp::SessionId),
 	/// `session/fork`.
 	Fork,
+	/// `session/new` or `session/fork` the user gave up: a session it opens
+	/// all the same is closed.
+	GivenUp,
 	/// `session/list`, to continue the newest session.
 	Newest,
 	/// `session/list`, for the sessions picker.
 	Sessions,
+	/// `session/list`, for the title of this session, reopened by id alone.
+	Title(acp::SessionId),
 	/// `session/prompt`: the turn's own with its text, which a sign-in sends
 	/// again when the agent refuses it, or one steered into the turn
 	/// (`None`).
@@ -46,12 +51,44 @@ pub(super) enum Pending {
 	Steer,
 	/// `session/delete` of this session.
 	Delete(acp::SessionId),
-	/// `session/close` of a replaced session.
+	/// `session/set_title` of this session.
+	Rename {
+		/// The session.
+		id:    acp::SessionId,
+		/// The title asked for.
+		title: String,
+	},
+	/// `session/close` of a replaced session, or `session/delete` of one
+	/// left empty.
 	Close,
+	/// `session/load` of this session, left with nothing sent, to see
+	/// whether it holds anything.
+	Replay(acp::SessionId),
+	/// `session/list`, for whether this left session changed.
+	Unchanged(acp::SessionId),
+	/// `session/close` of the open session, to stop a turn the agent started
+	/// ([`App::halt`](super::App::halt)).
+	Halt,
+	/// `session/resume` of the open session after [`Pending::Halt`].
+	Reattach,
 	/// `logout`.
 	Logout,
+	/// About a subagent's session.
+	Child(super::subagents::Ask),
 	/// `quota/status`: the account's quota snapshot.
 	QuotaStatus,
+	/// `_account/read`: Vibe's plan and quota.
+	Account,
+	/// `session/prompt` with the agent's own command, for a panel.
+	Report,
+	/// `session/fork` for the side question of this entry.
+	Side(u64),
+	/// The side question's copy set to change nothing.
+	SideMode(u64),
+	/// `session/prompt` with the side question.
+	SidePrompt(u64),
+	/// `session/delete` of the side question's copy.
+	SideDelete(u64),
 	/// The legacy `session/set_model` to `model`; once it is answered,
 	/// thought level `effort` (the model switcher's).
 	SetLegacyModel {
@@ -337,6 +374,34 @@ impl Requests {
 		}
 		self.abandoned.extend(ids.iter().copied());
 		ids
+	}
+
+	/// Withdraws our requests in flight `picks` chooses as [given
+	/// up](Pending::GivenUp); their ids.
+	pub(super) fn give_up(
+		&mut self,
+		client: Option<&Client>,
+		picks: impl Fn(&Pending) -> bool,
+	) -> Vec<u64> {
+		let mut ids = Vec::new();
+		for (id, request) in self.pending.iter_mut().filter(|(_, r)| picks(&r.what)) {
+			request.what = Pending::GivenUp;
+			if self.abandoned.insert(*id)
+				&& let Some(client) = client
+			{
+				client.cancel_request(*id);
+			}
+			ids.push(*id);
+		}
+		ids
+	}
+
+	/// What the request opening a session is for.
+	pub(super) fn opening(&self) -> Option<Pending> {
+		let mut pending = self.pending.values().map(|r| &r.what);
+		pending
+			.find(|what| what.opens() && !matches!(what, Pending::Initialize))
+			.cloned()
 	}
 
 	/// Forgets our requests in flight `picks` chooses, withdrawing each from

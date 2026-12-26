@@ -17,20 +17,26 @@ impl App {
 	/// and the readings of it still on their way.
 	pub(super) fn drop_quota(&mut self) {
 		self.transcript.session.limits = Limits::default();
-		self.forget(|p| matches!(p, Pending::QuotaStatus));
+		self.forget(|p| matches!(p, Pending::QuotaStatus | Pending::Account));
 		self.agent.quota.limits = None;
 		self.agent.quota.snapshot = None;
+		self.agent.quota.status = None;
+		self.agent.quota.error = None;
+		self.agent.quota.plan = None;
 		self.agent.quota.agy.discard();
+		self.feed_panels();
 	}
 
-	pub(super) fn read_quota(&mut self, status: &QuotaStatus) {
-		self.agent.quota.limits = Some(Limits::from_quota(status));
+	pub(super) fn read_quota(&mut self, status: QuotaStatus) {
+		self.agent.quota.limits = Some(Limits::from_quota(&status));
+		self.agent.quota.error = None;
 		let agent = &self.launch.agent;
 		let account = self
 			.sign_in
 			.account
 			.as_ref()
 			.and_then(|a| a.account.as_ref());
+		let several = status.pools.len() > 1;
 		let meters: Vec<_> = status
 			.pools
 			.iter()
@@ -38,7 +44,7 @@ impl App {
 				pool.meters.iter().filter_map(move |meter| {
 					let used = meter.used_percent? / 100.0;
 					Some(Meter {
-						pool: (status.pools.len() > 1)
+						pool: several
 							.then(|| pool.label.as_ref().or(pool.id.as_ref()).cloned())
 							.flatten(),
 						label: meter.label.clone(),
@@ -63,9 +69,16 @@ impl App {
 			name: agent.name.clone(),
 			at: now_ms(),
 			account: account.and_then(|a| a.email.clone()),
-			plan: account.and_then(|a| a.plan.clone()),
+			plan: self
+				.agent
+				.quota
+				.plan
+				.clone()
+				.or_else(|| account.and_then(|a| a.plan.clone())),
 			meters,
 		});
+		self.agent.quota.status = Some((status, now_ms()));
+		self.feed_panels();
 	}
 
 	pub(super) fn refresh_agy(&mut self, opened: bool) {

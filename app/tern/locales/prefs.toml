@@ -26094,11 +26094,6 @@ en = "Status lights"
 zh-Hans = "状态灯"
 zh-Hant = "狀態燈"
 
-[prefs.agents.light_idle]
-en = "Idle"
-zh-Hans = "空闲"
-zh-Hant = "閒置"
-
 [prefs.agents.notifications]
 en = "Notifications"
 ar = "الإشعارات"
@@ -26640,7 +26635,7 @@ zh-Hans = "以 ACP 聊天打开智能体命令"
 zh-Hant = "以 ACP 聊天開啟智慧代理命令"
 
 [prefs.agents.typing_claude_codex_copilot_or_agy_in_a]
-en = "Typing claude, codex, copilot, agy or vibe in a new Tern shell opens it in Tern's chat over ACP; the first one asks once. `command claude` runs its own interface."
+en = "Typing claude, codex, copilot, agy, vibe or opencode in a new Tern shell opens it in Tern's chat over ACP; the first one asks once. `tern plain claude` runs its own interface."
 ar = "عند كتابة claude أو codex أو copilot أو agy في صدفة Tern جديدة، يُفتح الوكيل في محادثة Tern عبر ACP. يظهر طلب تأكيد عند أول استخدام فقط. يشغّل `command claude` واجهة Claude الخاصة."
 bg = "Въвеждането на claude, codex, copilot или agy в нова командна обвивка на Tern отваря съответния агент в чата на Tern чрез ACP. При първото отваряне се показва еднократно запитване. `command claude` стартира собствения интерфейс на Claude."
 bn = "নতুন Tern শেলে claude, codex, copilot বা agy টাইপ করলে সেটি ACP-এর মাধ্যমে Tern-এর চ্যাটে খোলে; প্রথমবার একবার জিজ্ঞেস করে। `command claude` নিজের ইন্টারফেস চালায়।"
@@ -26681,8 +26676,8 @@ tr = "Yeni bir Tern kabuğunda claude, codex, copilot veya agy yazmak, bunu ACP 
 uk = "Якщо ввести claude, codex, copilot або agy у новій командній оболонці Tern, агент відкриється в чаті Tern через ACP; під час першого запуску з’явиться одноразовий запит. `command claude` запускає власний інтерфейс агента."
 ur = "Tern کے نئے شیل میں claude، codex، copilot یا agy لکھنے سے متعلقہ ایجنٹ ACP کے ذریعے Tern کی چیٹ میں کھلتا ہے۔ پہلی بار ان میں سے کوئی کمانڈ چلانے پر ایک ہی بار پوچھا جاتا ہے۔ `command claude` سے اس کا اپنا انٹرفیس کھلتا ہے۔"
 vi = "Gõ claude, codex, copilot hoặc agy trong một shell Tern mới sẽ mở nó trong trò chuyện của Tern qua ACP; lần đầu sẽ hỏi một lần. `command claude` chạy giao diện riêng của nó."
-zh-Hans = "在新建的 Tern Shell 中输入 claude、codex、copilot 或 agy，即可通过 ACP 在 Tern 聊天中打开对应智能体。首次使用时会询问一次。`command claude` 会运行其自带的界面。"
-zh-Hant = "在新增的 Tern Shell 中輸入 claude、codex、copilot 或 agy，即可透過 ACP 在 Tern 聊天中開啟對應智慧代理。首次使用時會詢問一次。`command claude` 會執行其自帶的介面。"
+zh-Hans = "在新建的 Tern Shell 中输入 claude、codex、copilot、agy、vibe 或 opencode，即可通过 ACP 在 Tern 聊天中打开对应智能体。首次使用时会询问一次。`tern plain claude` 会运行其自带的界面。"
+zh-Hant = "在新增的 Tern Shell 中輸入 claude、codex、copilot、agy、vibe 或 opencode，即可透過 ACP 在 Tern 聊天中開啟對應智慧代理。首次使用時會詢問一次。`tern plain claude` 會執行其自帶的介面。"
 
 [prefs.agents.show_claude_s_thinking]
 en = "Show Claude's thinking"
@@ -26863,6 +26858,16 @@ ur = "اگلی نئی چیٹ آپ کے آخری استعمال شدہ ورژن �
 vi = "Cuộc trò chuyện mới tiếp theo hiện ghi chú phát hành kể từ phiên bản bạn dùng gần nhất. Nhập /changelog trong cuộc trò chuyện để xem bất cứ lúc nào."
 zh-Hans = "下一个新聊天会显示自您上次使用的版本以来的发行说明。在聊天中输入 /changelog 可随时查看。"
 zh-Hant = "下一個新聊天會顯示自您上次使用的版本以來的發行說明。在聊天中輸入 /changelog 可隨時檢視。"
+
+[prefs.agents.show_problems_after_an_edit]
+en = "Show errors after an edit"
+zh-Hans = "编辑后显示错误"
+zh-Hant = "編輯後顯示錯誤"
+
+[prefs.agents.a_language_server_checks_edited_files]
+en = "When an agent edits a file, its language server checks it and the edit shows the errors and warnings. Servers can take a lot of memory and CPU in large projects. Uses those turned on in Files & Editor."
+zh-Hans = "智能体编辑文件后，由该文件的语言服务器检查，错误和警告显示在这次编辑上。项目较大时，服务器可能占用较多内存和 CPU。使用“文件与编辑器”中启用的语言服务器。"
+zh-Hant = "智慧代理編輯檔案後，由該檔案的語言伺服器檢查，錯誤和警告顯示在這次編輯上。專案較大時，伺服器可能佔用較多記憶體和 CPU。使用「檔案與編輯器」中啟用的語言伺服器。"
 
 [prefs.agents.not_installed]
 en = "Not installed"
@@ -61552,7 +61557,7 @@ zh-Hans = "智能体检查器"
 zh-Hant = "智慧代理檢閱器"
 
 [prefs.appearance.agent_inspector_hint]
-en = "A column beside omp's chat that follows its agents and their state. It folds away while the focused pane is no omp chat or the window is too narrow, and comes back with room."
+en = "A column beside an agent chat that follows its agents and their state. It folds away while the focused pane is no agent chat or the window is too narrow, and comes back with room."
 ar = "عمود بجانب محادثة omp يتابع وكلاءها وحالتهم. يُطوى عندما لا يكون الجزء المحدد محادثة omp أو عندما تكون النافذة ضيقة جدًا، ويعود حين تتوفر المساحة."
 bg = "Колона до чата на omp, която следи неговите агенти и тяхното състояние. Скрива се, докато фокусираният панел не е чат на omp или прозорецът е твърде тесен, и се връща, щом има място."
 bn = "omp-এর চ্যাটের পাশে একটি কলাম, যা এর এজেন্ট ও তাদের অবস্থা অনুসরণ করে। ফোকাস করা প্যান omp চ্যাট না হলে বা উইন্ডো খুব সরু হলে এটি ভাঁজ হয়ে যায়, জায়গা পেলে ফিরে আসে।"
@@ -61593,5 +61598,95 @@ tr = "omp sohbetinin yanında ajanlarını ve durumlarını izleyen bir sütun. 
 uk = "Колонка поруч із чатом omp, що стежить за його агентами та їхнім станом. Вона згортається, поки активна панель — не чат omp або вікно надто вузьке, і повертається, щойно з’являється місце."
 ur = "omp کی چیٹ کے ساتھ ایک کالم جو اس کے ایجنٹس اور ان کی حالت پر نظر رکھتا ہے۔ جب فوکس والا پین omp چیٹ نہ ہو یا ونڈو بہت تنگ ہو تو یہ سمٹ جاتا ہے، اور جگہ ملنے پر واپس آ جاتا ہے۔"
 vi = "Một cột bên cạnh cuộc trò chuyện của omp, theo dõi các tác nhân và trạng thái của chúng. Cột thu gọn khi ngăn đang chọn không phải cuộc trò chuyện omp hoặc cửa sổ quá hẹp, và trở lại khi có chỗ."
-zh-Hans = "omp 聊天旁的一栏，跟随它的智能体及其状态。当前窗格不是 omp 聊天或窗口太窄时会收起，有空间时再回来。"
-zh-Hant = "omp 聊天旁的一欄，跟隨它的智慧代理及其狀態。目前窗格不是 omp 聊天或視窗太窄時會收合，有空間時再回來。"
+zh-Hans = "智能体聊天旁的一栏，跟随它的智能体及其状态。当前窗格不是智能体聊天或窗口太窄时会收起，有空间时再回来。"
+zh-Hant = "智慧代理聊天旁的一欄，跟隨它的智慧代理及其狀態。目前窗格不是智慧代理聊天或視窗太窄時會收合，有空間時再回來。"
+
+[prefs.agents.chat_fold_tools]
+en = "Fold tool output"
+zh-Hans = "折叠工具输出"
+zh-Hant = "摺疊工具輸出"
+
+[prefs.agents.chat_fold_tools_detail]
+en = "Commands, edits and searches show their first lines. Ctrl+O opens them all."
+zh-Hans = "命令、编辑和搜索只显示开头几行，按 Ctrl+O 全部展开。"
+zh-Hant = "指令、編輯和搜尋只顯示開頭幾行，按 Ctrl+O 全部展開。"
+
+[prefs.agents.chat_vim]
+en = "Vim keys in the message box"
+zh-Hans = "输入框使用 Vim 按键"
+zh-Hant = "輸入框使用 Vim 按鍵"
+
+[prefs.agents.chat_vim_detail]
+en = "Esc goes to normal mode. Enter sends in any mode."
+zh-Hans = "按 Esc 进入普通模式，任何模式下按 Enter 都会发送。"
+zh-Hant = "按 Esc 進入普通模式，任何模式下按 Enter 都會傳送。"
+
+[prefs.agents.chat_bar]
+en = "Chat status bar"
+zh-Hans = "聊天状态栏"
+zh-Hant = "聊天狀態列"
+
+[prefs.agents.chat_bar_facts]
+en = "What it shows"
+zh-Hans = "显示内容"
+zh-Hant = "顯示內容"
+
+[prefs.agents.chat_bar_detail]
+en = "Under the message box, in this order. An agent that doesn't report something leaves it out."
+zh-Hans = "显示在输入框下方，按此顺序排列。智能体没有提供的内容不会显示。"
+zh-Hant = "顯示在輸入框下方，按此順序排列。智慧代理沒有提供的內容不會顯示。"
+
+[prefs.agents.move_up]
+en = "Move up"
+zh-Hans = "上移"
+zh-Hant = "上移"
+
+[prefs.agents.move_down]
+en = "Move down"
+zh-Hans = "下移"
+zh-Hant = "下移"
+
+[prefs.agents.hide]
+en = "Hide"
+zh-Hans = "隐藏"
+zh-Hant = "隱藏"
+
+[prefs.agents.show]
+en = "Show"
+zh-Hans = "显示"
+zh-Hant = "顯示"
+
+[prefs.agents.fact_account]
+en = "Account"
+zh-Hans = "账号"
+zh-Hant = "帳號"
+
+[prefs.agents.fact_limits]
+en = "Usage limits"
+zh-Hans = "用量限额"
+zh-Hant = "用量限額"
+
+[prefs.agents.fact_time]
+en = "Time worked"
+zh-Hans = "工作时长"
+zh-Hant = "工作時長"
+
+[prefs.agents.fact_tokens]
+en = "Tokens"
+zh-Hans = "Token 数"
+zh-Hant = "Token 數"
+
+[prefs.agents.fact_cache]
+en = "Cache hits"
+zh-Hans = "缓存命中"
+zh-Hant = "快取命中"
+
+[prefs.agents.fact_rate]
+en = "Speed"
+zh-Hans = "生成速度"
+zh-Hant = "生成速度"
+
+[prefs.agents.fact_cost]
+en = "Cost"
+zh-Hans = "费用"
+zh-Hant = "費用"

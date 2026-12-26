@@ -133,10 +133,14 @@ pub fn all_answers(item: &Item) -> Vec<Choice> {
 				out.push(Choice::new(tr!("stage.needs.deny"), "", Act::Answer(Answer::Deny)));
 				out
 			},
-			(PromptAction::PlanReview { .. }, _) | (_, AskKind::Plan) => vec![
-				Choice::new(tr!("stage.needs.approve"), &enter, Act::Answer(Answer::Once)),
-				Choice::new(tr!("stage.needs.deny"), "", Act::Answer(Answer::Deny)),
-			],
+			(PromptAction::PlanReview { .. }, _) | (_, AskKind::Plan) => {
+				let lasting = item.request.as_ref().and_then(|r| r.lasting.clone());
+				let approve = lasting.unwrap_or_else(|| tr!("stage.needs.approve").into_owned());
+				vec![
+					Choice::new(approve, &enter, Act::Answer(Answer::Once)),
+					Choice::new(tr!("stage.needs.deny"), "", Act::Answer(Answer::Deny)),
+				]
+			},
 			_ => labels
 				.iter()
 				.enumerate()

@@ -148,6 +148,16 @@
 		text-decoration: underline;
 		text-decoration-color: var(--accent);
 	}
+	/* dictation into the field: what is heard so far, or that it listens, quiet at the caret, which
+	   is red while the microphone records */
+	[data-dictation] .sf-ed-preedit {
+		color: var(--t3);
+		text-decoration: none;
+	}
+	.sf-editor[data-dictation='recording'].focused .sf-caret {
+		background: var(--bad);
+		animation: none;
+	}
 	.sf-ed-sel {
 		border-radius: 2px;
 		background: var(--accent-tint-strong);

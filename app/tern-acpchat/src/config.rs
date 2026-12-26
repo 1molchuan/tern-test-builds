@@ -45,6 +45,38 @@ pub fn select_of<'a>(
 	})
 }
 
+/// omp's name for thinking level `choice`, which Tern's ring and phone menu
+/// draw; `None` for one of the agent's own.
+pub fn level(choice: &acp::SessionConfigSelectOption) -> Option<&'static str> {
+	[&*choice.value.0, &choice.name]
+		.into_iter()
+		.find_map(|name| {
+			Some(
+				match name
+					.to_ascii_lowercase()
+					.replace(['-', '_', ' '], "")
+					.as_str()
+				{
+					"auto" | "default" => "auto",
+					"off" | "none" | "disabled" => "off",
+					"minimal" | "min" => "minimal",
+					"low" => "low",
+					"medium" | "med" => "medium",
+					"high" => "high",
+					"xhigh" | "extrahigh" => "xhigh",
+					"max" | "maximum" => "max",
+					_ => return None,
+				},
+			)
+		})
+}
+
+/// omp's names for every value of thinking option `select`; `None` when one
+/// has none, so that a menu of these would leave it out.
+pub fn levels(select: &acp::SessionConfigSelect) -> Option<Vec<&'static str>> {
+	choices(select).into_iter().map(level).collect()
+}
+
 #[cfg(test)]
 mod tests {
 	use serde_json::json;

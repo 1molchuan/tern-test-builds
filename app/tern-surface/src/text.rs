@@ -31,7 +31,7 @@
 //! shows one ([`append_cited`]). Sources are numbered per text by first
 //! appearance of their `href`, an explicit `n` winning ([`sources`]).
 
-use std::fmt::Write as _;
+use std::{borrow::Cow, fmt::Write as _};
 
 use serde_json::Value;
 use stencil_i18n::tr;
@@ -564,8 +564,9 @@ fn append_run(ui: &mut Document, parent: NodeId, spans: &[Span], i: usize) -> No
 	if let Some(color) = theme {
 		ui.style(el).text(P::Color, color);
 	}
-	if classes.contains(&"key") && is_key_id(&span.t) {
-		let cap = stencil_kit::named_chord(&span.t.split('+').collect::<Vec<_>>());
+	if classes.contains(&"key")
+		&& let Cow::Owned(cap) = cap(&span.t)
+	{
 		ui.set_attr(el, "title", span.t.clone());
 		ui.append_text(el, &cap);
 	} else if classes.contains(&"path") {
@@ -759,6 +760,16 @@ pub fn split_line_suffix(raw: &str) -> (&str, &str) {
 		}
 	}
 	raw.split_at(cut)
+}
+
+/// What a `key` span reads: a chord's keys as the platform draws them, any
+/// other text as it is.
+pub fn cap(t: &str) -> Cow<'_, str> {
+	if is_key_id(t) {
+		Cow::Owned(stencil_kit::named_chord(&t.split('+').collect::<Vec<_>>()))
+	} else {
+		Cow::Borrowed(t)
+	}
 }
 
 /// Whether `text` is a key id in omp's syntax: `+`-joined names without

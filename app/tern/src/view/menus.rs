@@ -483,6 +483,9 @@ pub(super) fn spelled(spelled: &str) -> MenuChild {
 /// its HTML, a formula's TeX), a reply quoting the selection into a program's
 /// docked composer ([`super::composer::reply_quote`]) and paste.
 ///
+/// Over a chat's message or answer, what its program offers for that turn
+/// comes first ([`super::surface::turn_items`]).
+///
 /// Also a link back to the omp chat it shows (`session_link`),
 /// splits, zoom, moving and parking the pane, find, clear, restart and
 /// close. It acts on pane `id`, which the press focused.
@@ -694,6 +697,14 @@ fn open_pane_menu(
 	// A browser block: its page's Web Inspector.
 	if page {
 		items.push(item(Command::InspectPage));
+		items.push(MenuItem::separator());
+	}
+	// A chat's message or answer: its own actions.
+	let turn = press
+		.as_ref()
+		.map_or_default(|p| super::surface::turn_items(app, id, Vec2::new(p.x, p.y)));
+	if !turn.is_empty() {
+		items.extend(turn);
 		items.push(MenuItem::separator());
 	}
 	let block = press.as_ref().and_then(|p| {
@@ -2207,6 +2218,182 @@ mod tests {
 		click(&mut app, PointerButton::Secondary, 1);
 		assert!(super::is_open(&app));
 		assert!(!app.ui.has_class(root, "copy-target"));
+	}
+
+	/// `teh` is misspelled, for `the`.
+	struct Teh;
+
+	impl stencil_ui::SpellChecker for Teh {
+		fn check(&self, text: &str) -> Vec<std::ops::Range<usize>> {
+			text
+				.match_indices("teh")
+				.map(|(at, word)| at..at + word.len())
+				.collect()
+		}
+
+		fn guesses(&self, _: &str, _: std::ops::Range<usize>) -> Vec<String> {
+			vec![String::from("the")]
+		}
+
+		fn learn(&self, _: &str) {}
+
+		fn ignore(&self, _: &str) {}
+	}
+
+	/// The words marked in the composer of a chat of program `app_name`, and
+	/// the `edit` the pane menu's first guess for the first sends.
+	fn corrected(app_name: &str) -> (Vec<String>, Option<serde_json::Value>) {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.ui.set_spell_checker(Some(std::sync::Arc::new(Teh)));
+		let pane = app.session.focus_id().unwrap();
+		let written = std::sync::Arc::default();
+		let text = "fix teh bug in src/teh.rs and `teh`, teh";
+		app.session.pane_mut(pane).unwrap().term = Some(super::super::surface::chat_of(
+			app_name,
+			serde_json::json!({"text": text, "cursor": text.len()}),
+			crate::session::tests::Heard(std::sync::Arc::clone(&written)),
+		));
+		app.render();
+		for now in [0.0, 500.0, 1000.0] {
+			stencil_window::update(&mut app, now);
+			app.ui.check_spelling_now();
+		}
+		stencil_window::update(&mut app, 1500.0);
+		let marks = app.ui.query_all(".sf-t-typo").unwrap();
+		let words = marks.iter().map(|&n| app.ui.text_content(n)).collect();
+		let Some(&mark) = marks.first() else {
+			return (words, None);
+		};
+		let at = app.ui.rect(mark).raw().center();
+		let items = super::spelling_items(&app, pane, at.x, at.y, false);
+		assert_eq!(items.len(), 2, "the guess and a separator");
+		written.lock().clear();
+		let typo = app
+			.stage
+			.surfaces(pane)
+			.and_then(|v| v.live(app.session.pane(pane)?.term.as_ref()?))
+			.and_then(|v| v.misspelling_at(&app.ui, at))
+			.expect("the word");
+		super::correct(&mut app, pane, &typo, &typo.guesses[0]);
+		(words, crate::session::tests::heard(&written, "edit").pop())
+	}
+
+	#[test]
+	fn a_chat_composer_marks_misspelled_prose_and_takes_a_guess_but_omps_marks_its_own() {
+		let (words, edit) = corrected("claude");
+		assert_eq!(words, ["teh"], "not the path, the code or the word at the caret");
+		let edit = edit.expect("the edit");
+		assert_eq!(
+			(&edit["from"], &edit["to"], &edit["text"]),
+			(&serde_json::json!(4), &serde_json::json!(7), &serde_json::json!("the"))
+		);
+		assert_eq!(corrected("omp"), (Vec::new(), None));
+	}
+
+	/// A right click on a chat's message or answer opens the pane menu with
+	/// the turn's own actions on top, worked from the keyboard too: Fork from
+	/// here reaches the program as its phone's long press sends it. Off the
+	/// turns, and over selected text, the menu has none of them.
+	#[test]
+	#[cfg(native)]
+	fn a_right_click_on_a_turn_offers_its_actions() {
+		use serde_json::json;
+		use stencil_ui::Key;
+
+		use crate::session::tests::{heard, heard_pane};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let pane = app.session.focus_id().unwrap();
+		let (inbox, written) = heard_pane(&mut app.session, pane);
+		let hold = json!({"hold": [
+			{"id": "retry-turn", "label": "Retry turn", "icon": "refresh"},
+			{"id": "fork-turn", "label": "Fork from here", "icon": "branch"},
+		]});
+		for (verb, body) in [
+			("q", json!({"q": "hello", "v": [1], "app": "omp", "features": ["edit"]})),
+			("o", json!({"id": "s:1", "mode": "inline", "role": "omp.session"})),
+			(
+				"f",
+				json!({"sf": "s:1", "s": 1, "ops": [["add", "main", "s:1", null,
+				{"id": "main", "k": "col", "c": [
+					{"id": "ask", "k": "card",
+						"p": {"role": "omp.user", "tone": "user", "actions": hold},
+						"c": [{"id": "ask.md", "k": "md", "p": {"text": "Why?"}}]},
+					{"id": "answer", "k": "col",
+						"p": {"role": "omp.assistant", "actions": hold},
+						"c": [{"id": "answer.md", "k": "md", "p": {"text": "Stale lockfile."}}]},
+					{"id": "note", "k": "text", "p": {"text": "Compacted"}},
+				]}]]}),
+			),
+		] {
+			inbox.push(format!("\x1b_tsp;{verb};{body}\x1b\\").as_bytes());
+		}
+		app.session.poll();
+		app.render();
+		for now in [0.0, 500.0, 1000.0] {
+			stencil_window::update(&mut app, now);
+		}
+		let press = |app: &mut Tern, id: &str, button, clicks| {
+			let el = app.ui.query_all(&format!("[data-id='{id}']")).unwrap()[0];
+			let r = app.ui.rect(el).raw();
+			let (x, y) = (r.x + 12.0, r.center().y);
+			let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+			app.stage.lend_terms(&mut app.session);
+			app.ui
+				.handle_input(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+			app.ui
+				.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
+			app.stage.reclaim_terms(&mut app.session);
+			app.drain_deferred();
+		};
+		let rows = |app: &Tern| -> Vec<String> {
+			let rows = app.ui.query_all(".pop .mi").unwrap();
+			rows.iter().map(|&r| app.ui.text_content(r)).collect()
+		};
+		let offers = |rows: &[String]| rows.iter().any(|r| r.contains("Fork from here"));
+		let mut now = 1000.0;
+		for (md, turn) in [("ask.md", "ask"), ("answer.md", "answer")] {
+			press(&mut app, md, PointerButton::Secondary, 1);
+			let shown = rows(&app);
+			assert!(shown[0].contains("Retry turn"), "{shown:?}");
+			assert!(shown[1].contains("Fork from here"), "{shown:?}");
+			assert!(shown.iter().any(|r| r.contains("Paste")), "the pane's rows follow: {shown:?}");
+			heard(&written, "action");
+			for key in [Key::Down, Key::Down, Key::Enter] {
+				app.ui.handle_input(InputEvent::KeyDown {
+					key,
+					mods: Modifiers::default(),
+					repeat: false,
+					physical: Default::default(),
+				});
+			}
+			app.drain_deferred();
+			for _ in 0..3 {
+				now += 500.0;
+				stencil_window::update(&mut app, now);
+			}
+			assert_eq!(heard(&written, "action"), [
+				json!({"ev": "action", "id": turn, "act": "fork-turn", "sf": "s:1"})
+			]);
+			assert!(!super::is_open(&app));
+		}
+
+		press(&mut app, "note", PointerButton::Secondary, 1);
+		assert!(super::is_open(&app), "the pane menu");
+		assert!(!offers(&rows(&app)));
+		super::close(&mut app);
+		stencil_window::update(&mut app, now + 1000.0);
+
+		press(&mut app, "answer.md", PointerButton::Primary, 2);
+		assert!(!stencil_ui::input::selection_text(&app.ui).is_empty());
+		press(&mut app, "answer.md", PointerButton::Secondary, 1);
+		let shown = rows(&app);
+		assert!(!offers(&shown), "{shown:?}");
+		assert!(shown.iter().any(|r| r.contains("Copy")), "{shown:?}");
 	}
 
 	/// The phone client with its pane's field holding the keys, typing

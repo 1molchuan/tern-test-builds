@@ -2,7 +2,7 @@
 //!
 //! `manifest.json` in the job directory, written by [`super::job`] (each
 //! checkout as [`super::capture`] made it) and read by [`super::apply`]: the
-//! tab's checkouts, its panes and the omp conversations that travel.
+//! tab's checkouts, its panes and the conversations that travel.
 //! `~/.config/tern/sent.json` ([`Landed`]), written by apply once all is in
 //! place, tells the window where each pane starts and which session file
 //! each omp pane resumes.
@@ -30,6 +30,9 @@ pub struct Manifest {
 	/// The omp conversations, one per omp pane.
 	#[serde(default)]
 	pub conversations: Vec<Conversation>,
+	/// The conversations of other agents' chats ([`super::carry`]).
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub chats:         Vec<Chat>,
 	/// Whether `sign-ins.json` (`omp auth export`) travels.
 	#[serde(default)]
 	pub sign_ins:      bool,
@@ -140,6 +143,19 @@ pub struct Conversation {
 	pub omp_version: String,
 }
 
+/// Another agent's conversation that travels.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chat {
+	/// The [`Pane::key`] of the pane that goes on with it.
+	pub pane:    String,
+	/// What the chat handed over ([`tern_acpchat::carry::Carried`]): its file
+	/// name in the job directory.
+	pub carried: String,
+	/// The session as the agent's own command exported it, when it has one.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub export:  Option<String>,
+}
+
 /// `~/.config/tern/sent.json`: what apply left where, for the window that
 /// opens the tab on the machine.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,8 +186,9 @@ pub struct LandedPane {
 	/// The unpacked omp session file it resumes.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub session_file: Option<String>,
-	/// What its shell is typed to resume it (`omp --resume '<file>'`,
-	/// quoted for the machine user's login shell).
+	/// What its shell is typed to resume it (`omp --resume '<file>'`, `tern
+	/// acp <agent> --carried <token>`, quoted for the machine user's login
+	/// shell).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub typed:        Option<String>,
 }
@@ -227,6 +244,7 @@ mod tests {
 			github:        false,
 			panes:         Vec::new(),
 			conversations: Vec::new(),
+			chats:         Vec::new(),
 			sign_ins:      false,
 			discover:      None,
 		};
@@ -270,6 +288,11 @@ mod tests {
 					omp_version: String::from("18.10.0+b5"),
 				},
 			],
+			chats:         vec![Chat {
+				pane:    String::from("2"),
+				carried: String::from("chat-0.json"),
+				export:  None,
+			}],
 			sign_ins:      true,
 			discover:      None,
 		};
@@ -285,6 +308,7 @@ mod tests {
 			github:        false,
 			panes:         Vec::new(),
 			conversations: Vec::new(),
+			chats:         Vec::new(),
 			sign_ins:      false,
 			discover:      None,
 		};

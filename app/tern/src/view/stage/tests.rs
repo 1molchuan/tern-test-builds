@@ -10,7 +10,7 @@ use crate::{
 		identity::Identity,
 		wire,
 	},
-	session::{HibernatedMeta, Session, tests::Played},
+	session::{HibernatedMeta, Session, shell_events::SessionHandle, tests::Played},
 	settings::Settings,
 };
 
@@ -382,17 +382,17 @@ pub(in crate::view) fn asleep() -> Asleep {
 	tail.feed(b"\x1b[?1004h");
 	tail.load_hibernated_surface(&archive.header, &[archive.decode_chunk(newest).unwrap()]);
 	let meta = HibernatedMeta {
-		title:            String::from("omp"),
-		cwd:              String::new(),
-		cols:             80,
-		rows:             24,
-		omp_session_file: None,
-		header:           bytes::Bytes::from(archive.encode_header()),
-		tail_screen:      tail.save().into(),
-		loaded:           vec![newest],
-		snapshot:         42,
-		mirror_gen:       1,
-		rebuilt:          false,
+		title:       String::from("omp"),
+		cwd:         String::new(),
+		cols:        80,
+		rows:        24,
+		chat:        None,
+		header:      bytes::Bytes::from(archive.encode_header()),
+		tail_screen: tail.save().into(),
+		loaded:      vec![newest],
+		snapshot:    42,
+		mirror_gen:  1,
+		rebuilt:     false,
 	};
 	let p = app.session.pane_mut(pane).expect("the pane");
 	p.term = None;
@@ -772,6 +772,7 @@ fn resend(
 		cols: meta.cols,
 		rows: meta.rows,
 		omp_session_file: None,
+		acp_session: None,
 		keep_awake: false,
 		header: meta.header.clone(),
 		tail_screen: meta.tail_screen.clone(),
@@ -1154,7 +1155,7 @@ fn omp_chat(app: &mut Tern, pane: u64) -> String {
 		.into_owned();
 	let owner = app.session.pane_mut(pane).unwrap();
 	owner.agent.command = Some(format!("omp --resume {file}"));
-	owner.hibernate_meta.as_mut().unwrap().omp_session_file = Some(file.clone());
+	owner.hibernate_meta.as_mut().unwrap().chat = Some(SessionHandle::Omp(file.clone()));
 	file
 }
 

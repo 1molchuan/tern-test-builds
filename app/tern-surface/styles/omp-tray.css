@@ -688,6 +688,9 @@
 			&[data-tone='error'] {
 				color: var(--bad-ink);
 			}
+			&[data-tone='warning'] {
+				color: var(--warn-ink);
+			}
 		}
 		.sf-tray-call-preview {
 			display: flex;
@@ -833,6 +836,98 @@
 			flex: none;
 			margin-left: auto;
 			color: var(--t4);
+		}
+
+		/* an agent of the host's (tray/hosted.rs): its mark and machine lead the third line, and what
+		   can be done with it stands there in place of what it used while the pointer is on the card */
+		.sf-tray-hosted {
+			> .sf-row[data-role='omp.tray.meta'] {
+				align-items: center;
+				height: 16px;
+			}
+			[data-role='omp.tray.doing'] {
+				white-space: nowrap;
+			}
+			[data-role='omp.tray.model'],
+			.sf-tray-place {
+				line-height: 16px;
+			}
+			[data-role='omp.tray.stats'] {
+				line-height: 16px;
+				white-space: nowrap;
+			}
+		}
+		.sf-tray-nest,
+		.sf-tray-origin {
+			flex: none;
+			display: inline-grid;
+			place-items: center;
+			width: 12px;
+			height: 12px;
+			color: var(--t3);
+			.ico,
+			.logo {
+				width: 12px;
+				height: 12px;
+			}
+		}
+		.sf-tray-nest {
+			margin-right: -3px;
+			color: var(--t4);
+		}
+		.sf-tray-origin {
+			color: var(--t2);
+			margin-right: -2px;
+		}
+		.sf-tray-place {
+			flex: 0 1 auto;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			color: var(--t2);
+		}
+		.sf-tray-tools {
+			display: none;
+			flex: none;
+			gap: 2px;
+			margin-left: auto;
+		}
+		.sf-tray-hosted:hover {
+			.sf-tray-tools {
+				display: flex;
+			}
+			[data-role='omp.tray.stats'] {
+				display: none;
+			}
+		}
+		.sf-tray-act {
+			display: grid;
+			place-items: center;
+			width: 20px;
+			height: 16px;
+			padding: 0;
+			border: 0;
+			border-radius: 4px;
+			color: var(--t2);
+			background: none;
+			transition:
+				background-color 0.15s var(--ease),
+				color 0.15s var(--ease);
+			.ico {
+				width: 12px;
+				height: 12px;
+			}
+			&:hover {
+				color: var(--t1);
+				background: var(--fill-3);
+				transition: none;
+			}
+			&:active {
+				background: var(--fill-4);
+			}
+			&[data-act='stop']:hover {
+				color: var(--bad-ink);
+			}
 		}
 
 		/* a job: its glance (figure and spark) and stage, else its last two output lines */

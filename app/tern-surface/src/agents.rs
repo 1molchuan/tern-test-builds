@@ -207,6 +207,7 @@ pub(crate) fn sync(cx: &mut Cx<'_>) {
 	let phone = cx.env.phone;
 	let composer = view::composer_node(cx.st, doc);
 	let above = view::ancestors(doc);
+	let hosted = crate::tray::hosted::any(cx.st);
 	let ag = &mut cx.st.chrome.agents;
 	ag.phone = phone;
 	ag.composer = composer.map(|n| n.id().to_owned());
@@ -230,7 +231,7 @@ pub(crate) fn sync(cx: &mut Cx<'_>) {
 		Some(t) if phone => tray_agents(doc, t),
 		_ => Vec::new(),
 	};
-	let lists = phone && ag.hub.is_some();
+	let lists = phone && (ag.hub.is_some() || hosted);
 	if let Some(el) = seg.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el) {
 		cx.ui.toggle_class(el, "ag-seg", phone);
 	}
@@ -311,16 +312,21 @@ pub(crate) fn list(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
 
 /// The menu [`list`] raises, without its impact; whether there was one.
 fn menu(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
+	let hosted = crate::tray::hosted::list(st);
 	let ag = &st.chrome.agents;
-	let (true, Some(hub), Some(_)) = (ag.phone, ag.hub.clone(), ag.composer.as_ref()) else {
+	let (true, Some(composer)) = (ag.phone, ag.composer.clone()) else {
 		return false;
 	};
+	let hub = ag.hub.clone();
+	if hub.is_none() && hosted.is_empty() {
+		return false;
+	}
 	let carded = ag
 		.carded
 		.iter()
 		.filter(|c| ag.roster.1.iter().all(|a| a.id != c.id));
 	let mut agents: Vec<&Agent> = ag.roster.1.iter().chain(carded).collect();
-	if ag.tray && agents.is_empty() && ag.main.is_none() {
+	if ag.tray && agents.is_empty() && ag.main.is_none() && hosted.is_empty() {
 		return false;
 	}
 	// A stable sort: each group keeps the order the session named them in.
@@ -345,8 +351,9 @@ fn menu(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
 			..MenuItem::new(format!("{LOCAL}open:{}", a.id), a.id.clone())
 		});
 	}
+	items.extend(hosted);
 	let stop = ag.running && agents.iter().any(|a| a.status == "running");
-	if !ag.lists {
+	if hub.is_some() && !ag.lists {
 		items.push(MenuItem { row: MenuRow::Separator, ..MenuItem::default() });
 		let all = if agents.len() > LISTED {
 			tr!("agents.all_agents", count = agents.len())
@@ -366,8 +373,14 @@ fn menu(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
 		});
 	}
 	st.chrome.agents.at = Vec2::new(x, y);
-	st.out
-		.push(Output::Menu { node: hub, item: None, x, y, items, from: Some(from) });
+	st.out.push(Output::Menu {
+		node: hub.unwrap_or(composer),
+		item: None,
+		x,
+		y,
+		items,
+		from: Some(from),
+	});
 	true
 }
 

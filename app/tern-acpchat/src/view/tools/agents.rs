@@ -8,20 +8,30 @@
 //! (`subagent_spawned`) is a synthetic `task` call (`rawInput {name,
 //! prompt}`, titled by its name) drawn as Claude's agent card.
 
+use std::{borrow::Cow, path::Path};
+
 use serde_json::Value;
-use tern_sdk::ui::{self, AgentStats, AgentStatus, AgentTool, BadgeSpec, Node, Span};
+use stencil_i18n::tr;
+use tern_sdk::ui::{
+	self, Actions, AgentStats, AgentStatus, AgentTool, BadgeSpec, ButtonVariant, Node, Span,
+};
 
 use super::{
-	Action, Card, Clamp, Cx, context_text, error_message, error_text, fail, input, input_bool,
-	input_value, json_view, non_execution, note_text, output_text, plain_title, texts,
-	tool_response, unfence,
+	Action, Card, Clamp, Cx, args_summary, context_text, display_path, error_message, error_text,
+	fail, input, input_bool, input_value, json_view, non_execution, note_text, output_text, path_of,
+	plain_title, reported, texts, tool_response, unfence,
 };
 use crate::{
 	model::{Tool, ToolStatus},
 	msg::Msg,
-	transcript::Log,
-	view::{compact, duration},
+	transcript::{Log, Observed, Spent, short_id, thread_status},
+	view::{compact, dock, duration, tray::Act},
 };
+
+/// How many of a running subagent's latest steps its card lists.
+const STEPS: usize = 4;
+/// The most bytes of a step's line.
+const STEP_MAX: usize = 240;
 
 // ---------------------------------------------------------------------------
 // task
@@ -52,37 +62,69 @@ pub(super) fn task<'a>(tool: &'a Tool, cx: &Cx<'a>) -> Card {
 }
 
 /// Claude's `Task`/`Agent` (Antigravity's `invoke_subagent {Prompt, Role,
-/// TypeName}` reads as its prompt, description and type): `rawInput
-/// {description, prompt, subagent_type, model, effort, name,
-/// run_in_background, isolation}`, the `PostToolUse`
-/// `AgentOutput` (`content[]`, `totalToolUseCount`, `totalTokens`,
-/// `totalDurationMs`, `status`), children by `parentToolUseId`.
+/// TypeName}` and `OpenCode`'s `subagent {agent, description, prompt}` read
+/// as its prompt, description and type): `rawInput {description, prompt,
+/// subagent_type, model, effort, name, run_in_background, isolation}`, the
+/// `PostToolUse` `AgentOutput` (`content[]`, `totalToolUseCount`,
+/// `totalTokens`, `totalDurationMs`, `status`, `worktreeBranch`,
+/// `toolStats`), children by `parentToolUseId`.
 fn subagent<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
+	let observed = cx.transcript.observed().find(|a| a.tool.id == tool.id);
+	card.target = input(tool, "description")
+		.or_else(|| input(tool, "Role"))
+		.map(one_line)
+		.or_else(|| plain_title(tool));
+	let spent = spent(tool, observed);
+	if let Some(n) = spent.tools {
+		card
+			.meta
+			.push(tr!("counts.tools", count = usize::try_from(n).unwrap_or(usize::MAX)).into());
+	}
+	if let Some(n) = spent.tokens {
+		card
+			.meta
+			.push(tr!("subagents.tokens", count = compact(n)).into());
+	}
+	if let Some(ms) = spent.took {
+		card.meta.push(duration(ms).into());
+	}
+	// Its latest steps show while it works.
+	card.open = !tool.status.settled() && observed.is_some();
+	if tool.status == ToolStatus::Error {
+		card.tone = Some("error");
+	}
+	card.body.push(agent_card(tool, observed, &tool.id, cx));
+}
+
+/// What the subagent of call `tool` used.
+fn spent(tool: &Tool, observed: Option<Observed<'_>>) -> Spent {
+	observed.map_or_else(
+		|| {
+			let count = tool.children.len() as u64;
+			Spent { tools: (count > 0).then_some(count), ..Spent::default() }
+		},
+		|agent| agent.spent(),
+	)
+}
+
+/// The agent row of subagent call `tool`, and under it, while it works, its
+/// latest steps and what can be done with it; once it finished, its
+/// assignment, calls and report. It folds with card `parent`.
+fn agent_card<'a>(
+	tool: &'a Tool,
+	observed: Option<Observed<'a>>,
+	parent: &str,
+	cx: &Cx<'a>,
+) -> Node<Msg> {
 	let response = tool_response(tool);
 	let field = |key: &str| response.and_then(|r| r.get(key));
 	let kind = input(tool, "subagent_type")
 		.or_else(|| field("subagentType").and_then(Value::as_str))
-		.or_else(|| input(tool, "TypeName"));
-	let observed = cx.transcript.observed().find(|a| a.tool.id == tool.id);
+		.or_else(|| input(tool, "TypeName"))
+		.or_else(|| input(tool, "agent"));
 	let description = input(tool, "description").or_else(|| input(tool, "Role"));
-	card.target = description.map(one_line).or_else(|| plain_title(tool));
-	let children = observed.map_or(tool.children.len(), |a| a.tools()) as u64;
-	let tools = field("totalToolUseCount")
-		.and_then(Value::as_u64)
-		.or_else(|| (children > 0).then_some(children));
-	let tokens = field("totalTokens").and_then(Value::as_u64);
-	let took = field("totalDurationMs").and_then(Value::as_u64);
-	if let Some(n) = tools {
-		card.meta.push(
-			stencil_i18n::tr!("counts.tools", count = usize::try_from(n).unwrap_or(usize::MAX)).into(),
-		);
-	}
-	if let Some(n) = tokens {
-		card.meta.push(format!("{} tokens", compact(n)).into());
-	}
-	if let Some(ms) = took {
-		card.meta.push(duration(ms).into());
-	}
+	let spent = spent(tool, observed);
+	let working = !tool.status.settled() && observed.is_some();
 	let launched = field("status").and_then(Value::as_str) == Some("async_launched");
 	let mut badges = Vec::new();
 	if launched || input_bool(tool, "run_in_background") == Some(true) {
@@ -96,27 +138,21 @@ fn subagent<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 	if let Some(prompt) = prompt {
 		body.push(assignment(prompt));
 	}
-	if observed.is_some() {
-		body.push(
-			ui::row()
-				.key("open")
-				.gap("xs")
-				.align("center")
-				.role("omp.btn")
-				.on_click(Msg::Dock(crate::view::dock::Action::View(tool.id.clone())))
-				.child(ui::icon("eye").key("icon"))
-				.child(
-					ui::text(stencil_i18n::tr!("overlays_roster.open_transcript").into_owned())
-						.key("label"),
-				)
-				.into(),
+	let key = format!("{}/agent", tool.id);
+	if let Some(agent) = observed.filter(|_| working) {
+		body.extend(tail(agent, cx));
+		body.extend(
+			cx.children(tool)
+				.filter(|child| cx.transcript.observed().any(|a| a.tool.id == child.id))
+				.map(|child| super::node(child, cx)),
 		);
-	}
-	if observed.is_some_and(|a| matches!(a.log, Log::Local(_))) {
+		body.push(acts(agent, Some(&key)));
+	} else if observed.is_some_and(|a| matches!(a.log, Log::Local(_))) {
 		if !tool.said.is_empty() {
 			body.push(output(&tool.said, false));
 		}
 	} else {
+		body.extend(worktree(tool));
 		body.extend(cx.children(tool).map(|child| super::node(child, cx)));
 		match tool.status {
 			ToolStatus::Done => {
@@ -125,11 +161,8 @@ fn subagent<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 				}
 			},
 			ToolStatus::Error => {
-				card.tone = Some("error");
-				let message = error_message(tool).map_or_else(
-					|| stencil_i18n::tr!("view_tools_agents.task_failed").into_owned(),
-					|m| strip_trailers(&m),
-				);
+				let message = why(tool, observed)
+					.unwrap_or_else(|| stencil_i18n::tr!("view_tools_agents.task_failed").into_owned());
 				body.push(error_text(&message));
 			},
 			_ => {
@@ -141,6 +174,9 @@ fn subagent<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 				}
 			},
 		}
+	}
+	if let Some(agent) = observed.filter(|_| !working) {
+		body.push(acts(agent, None));
 	}
 	let name = observed
 		.map(|a| a.name)
@@ -163,9 +199,13 @@ fn subagent<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 	if let Some(now) = current_tool(tool, cx) {
 		agent = agent.tool(now);
 	}
-	let mut stats = AgentStats { tools, tokens, ..AgentStats::default() };
+	let mut stats = AgentStats { tools: spent.tools, tokens: spent.tokens, ..AgentStats::default() };
+	if let Some((used, size)) = spent.context {
+		stats.context = Some((used as f64 / size as f64).clamp(0.0, 1.0));
+		stats.context_label = Some(format!("{} / {}", compact(used), compact(size)));
+	}
 	if tool.status.settled() {
-		stats.took = took.or(tool.took);
+		stats.took = spent.took.or(tool.took);
 	} else {
 		stats.age = Some(stencil_time::elapsed_millis(cx.now, tool.started));
 	}
@@ -173,17 +213,200 @@ fn subagent<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 	if !badges.is_empty() {
 		agent = agent.badges(badges);
 	}
-	card
-		.body
-		.push(agent_node(agent, &tool.id, format!("{}/agent", tool.id), body, cx));
+	if let Some(prompt) = prompt {
+		agent = agent.hovercard(assignment(prompt));
+	}
+	let collapsed = collapsed(&key, parent, !working, cx);
+	if working && !collapsed {
+		agent = agent.prop("open", true);
+	}
+	agent_node(agent, key, collapsed, body)
+}
+
+/// The latest steps of a working subagent (`omp.agent.tail`); `None` before
+/// its first.
+fn tail(agent: Observed<'_>, cx: &Cx<'_>) -> Option<Node<Msg>> {
+	let calls = agent.latest(STEPS);
+	(!calls.is_empty()).then(|| {
+		ui::col()
+			.key("tail")
+			.role("omp.agent.tail")
+			.children(calls.into_iter().enumerate().map(|(i, call)| {
+				let (name, text) = step(call, cx.cwd);
+				let mut row = ui::row()
+					.key(format!("ev{i}"))
+					.role("omp.agent.ev")
+					.prop("state", step_state(call.status))
+					.gap("xs")
+					.align("center")
+					.child(ui::text(name.as_ref()).key("tool").wrap("none"))
+					.child(
+						ui::text(text)
+							.key("text")
+							.wrap("none")
+							.truncate("end")
+							.grow(1.0),
+					);
+				if !call.status.settled() {
+					row = row.child(
+						ui::elapsed()
+							.key("age")
+							.format("short")
+							.age(stencil_time::elapsed_millis(cx.now, call.started)),
+					);
+				}
+				row
+			}))
+			.into()
+	})
+}
+
+/// What the user can do with a subagent from its card: view its
+/// conversation, stop it where its agent can, and fold the open card `fold`.
+fn acts(agent: Observed<'_>, fold: Option<&str>) -> Node<Msg> {
+	let act = |act: Act| Msg::Dock(dock::Action::Tray(act, agent.name.to_owned()));
+	let mut row = ui::row().key("acts");
+	// The role's edge to edge foot is that of an open card.
+	if fold.is_some() {
+		row = row.role("omp.agent.acts");
+	}
+	row = row.gap("xs").align("center").child(
+		ui::button(tr!("subagents.view").into_owned())
+			.key("view")
+			.prop("size", "sm")
+			.variant(ButtonVariant::Primary)
+			.actions(Actions::new().click(format!("tray.open={}", agent.name)))
+			.on_click(act(Act::Open)),
+	);
+	if agent.stoppable() {
+		row = row.child(
+			ui::button(tr!("overlays_roster.stop").into_owned())
+				.key("stop")
+				.prop("size", "sm")
+				.actions(Actions::new().click(format!("tray.stop={}", agent.name)))
+				.on_click(act(Act::Stop)),
+		);
+	}
+	if let Some(key) = fold {
+		row = row.child(
+			ui::button(tr!("subagents.fold").into_owned())
+				.key("fold")
+				.prop("size", "sm")
+				.prop("variant", "quiet")
+				.actions(Actions::new().click(format!("agent.fold={}", agent.name)))
+				.on_click(Msg::Transcript(Action::Toggle {
+					key:       key.to_owned(),
+					collapsed: true,
+				})),
+		);
+	}
+	row.into()
+}
+
+/// Where an isolated subagent left its work: the branch, and how much it
+/// changed, both as its agent says.
+fn worktree(tool: &Tool) -> Option<Node<Msg>> {
+	let response = tool_response(tool);
+	let branch = response
+		.and_then(|r| r.get("worktreeBranch"))
+		.and_then(Value::as_str)
+		.or_else(|| {
+			let text = tool.raw_output.as_ref()?.as_str()?;
+			text
+				.lines()
+				.find_map(|line| line.trim().strip_prefix("worktreeBranch:"))
+				.map(str::trim)
+		})
+		.filter(|branch| !branch.is_empty())?;
+	let mut facts = ui::kv()
+		.key("worktree")
+		.item(tr!("subagents.branch").into_owned(), Span::new(branch).style("code"));
+	let stats = response.and_then(|r| r.get("toolStats"));
+	let count = |key: &str| stats.and_then(|s| s.get(key)).and_then(Value::as_u64);
+	if let (Some(added), Some(removed)) = (count("linesAdded"), count("linesRemoved"))
+		&& added + removed > 0
+	{
+		let mut size = format!("+{added} −{removed}");
+		if let Some(files) = count("editFileCount").filter(|&n| n > 0) {
+			size.push_str(" · ");
+			size.push_str(&tr!("counts.files", count = usize::try_from(files).unwrap_or(usize::MAX)));
+		}
+		facts = facts.item(tr!("subagents.changes").into_owned(), size);
+	}
+	Some(facts.into())
+}
+
+/// Why the subagent of call `tool` failed: what its agent said, else the
+/// call's own error, else that of its last call that failed.
+pub(crate) fn why(tool: &Tool, observed: Option<Observed<'_>>) -> Option<String> {
+	observed
+		.and_then(|agent| agent.why())
+		.map(str::to_owned)
+		.or_else(|| error_message(tool).map(|message| strip_trailers(&message)))
+		.or_else(|| {
+			let last = observed?.latest(1);
+			let last = last.first()?;
+			(last.status == ToolStatus::Error)
+				.then(|| error_message(last))
+				.flatten()
+		})
+		.filter(|message| !message.is_empty())
+}
+
+/// A call as one of a subagent's steps: the tool, and what it acts on.
+pub(crate) fn step<'a>(tool: &'a Tool, cwd: &Path) -> (Cow<'a, str>, String) {
+	let name = match tool
+		.name
+		.strip_prefix("mcp__")
+		.and_then(|rest| rest.split_once("__"))
+	{
+		Some((server, name)) => Cow::Owned(format!("{server}/{name}")),
+		None if tool.name == "tool" => tool
+			.given
+			.as_deref()
+			.map_or(Cow::Borrowed("tool"), Cow::Borrowed),
+		None => Cow::Borrowed(tool.name.as_str()),
+	};
+	let given = |keys: &[&str]| {
+		keys
+			.iter()
+			.find_map(|key| input(tool, key))
+			.map(str::to_owned)
+	};
+	let text = match &*name {
+		"bash" => given(&["description", "toolSummary", "command", "CommandLine"]),
+		"read" | "edit" | "write" | "notebook" => path_of(tool).map(|path| display_path(&path, cwd)),
+		"grep" | "glob" | "find" => given(&["pattern", "query", "Query", "Pattern"]),
+		"web_search" => given(&["query", "Query"]),
+		"task" => given(&["description", "Role", "name"]),
+		_ if name.contains('/') => super::args(tool).and_then(|args| args_summary(args, STEP_MAX)),
+		_ => None,
+	};
+	let mut text = one_line(
+		&text
+			.or_else(|| plain_title(tool))
+			.filter(|text| *text != *name)
+			.unwrap_or_default(),
+	);
+	text.truncate(text.floor_char_boundary(STEP_MAX));
+	(name, text)
+}
+
+/// How a step went, as its row says it (`state`).
+pub(in crate::view) const fn step_state(status: ToolStatus) -> &'static str {
+	match status {
+		ToolStatus::Pending | ToolStatus::Running => "run",
+		ToolStatus::Done => "ok",
+		ToolStatus::Error | ToolStatus::Cancelled => "err",
+	}
 }
 
 /// Codex's collab calls (`spawnAgent`, `sendInput`, `resumeAgent`, `wait`,
 /// `closeAgent`, …: `rawInput {prompt, receiverThreadIds, agentsStates,
 /// model, reasoningEffort}`) and the legacy `subAgentActivity`
 /// (`{agentThreadId, agentPath, activityKind}`): one agent per receiver
-/// thread; the thread's calls and messages go under the agent when there
-/// is one, else after the agents.
+/// thread. The call that brought a thread up holds its subagent's card
+/// ([`agent_card`]); any other names it and says how it stands.
 fn collab<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 	let legacy = input(tool, "agentThreadId");
 	let threads: Vec<&str> = match legacy {
@@ -210,67 +433,35 @@ fn collab<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 	if let Some(op) = op {
 		card.meta.push(op.into());
 	}
-	let mut nested = Vec::new();
-	nested.extend(cx.children(tool).map(|child| super::node(child, cx)));
-	if !tool.thought.trim().is_empty() && tool.said.trim().is_empty() && !tool.status.settled() {
-		nested.push(thought(&tool.thought));
-	}
-	if !tool.said.trim().is_empty() {
-		nested.push(output(&tool.said, !tool.status.settled()));
-	}
-	let single = threads.len() == 1;
-	let states = input_value(tool, "agentsStates");
+	let mut own: Vec<&Tool> = Vec::with_capacity(threads.len());
 	for thread in &threads {
-		let state = states.and_then(|s| s.get(*thread));
-		let status = state
-			.and_then(|s| s.get("status"))
-			.and_then(Value::as_str)
-			.and_then(collab_status)
-			.unwrap_or_else(|| agent_status(tool.status));
-		let name = legacy_name.map_or_else(|| short_id(thread), str::to_owned);
-		// The prompt is the assignment the body shows: no task on the row.
-		let mut agent = ui::agent(name).status(status);
-		if let Some(model) = input(tool, "model") {
-			agent = agent.model(model);
+		let known = cx
+			.transcript
+			.observed()
+			.find(|a| a.session() == Some(*thread));
+		if let Some(agent) = cx.children(tool).find(|child| child.id == *thread) {
+			own.push(agent);
+			card.body.push(agent_card(agent, known, &tool.id, cx));
+			continue;
 		}
-		if let Some(level) = input(tool, "reasoningEffort").and_then(thinking) {
-			agent = agent.thinking(level);
-		}
-		let mut body = Vec::new();
-		if let Some(prompt) = prompt {
-			body.push(assignment(prompt));
-		}
-		if single {
-			if let Some(now) = current_tool(tool, cx) {
-				agent = agent.tool(now);
-			}
-			let tools = tool.children.len() as u64;
-			let mut stats =
-				AgentStats { tools: (tools > 0).then_some(tools), ..AgentStats::default() };
-			if tool.status.settled() {
-				stats.took = tool.took;
-			} else {
-				stats.age = Some(stencil_time::elapsed_millis(cx.now, tool.started));
-			}
-			agent = agent.stats(stats);
-			body.append(&mut nested);
-		}
-		let said = body
-			.iter()
-			.any(|n| n.props().get("role").and_then(Value::as_str) == Some("omp.task.output"));
-		if !said
-			&& let Some(message) = state
-				.and_then(|s| s.get("message"))
-				.and_then(Value::as_str)
-				.filter(|m| !m.trim().is_empty())
-		{
-			body.push(output(message, false));
-		}
+		let status = input_value(tool, "agentsStates")
+			.and_then(|states| states.get(*thread)?.get("status")?.as_str())
+			.and_then(thread_status)
+			.or_else(|| known.map(|agent| agent.tool.status))
+			.unwrap_or(tool.status);
+		let name = known
+			.map(|agent| agent.name.to_owned())
+			.or_else(|| legacy_name.map(str::to_owned))
+			.unwrap_or_else(|| short_id(thread));
+		let agent = ui::agent(name).status(agent_status(status));
 		card
 			.body
-			.push(agent_node(agent, &tool.id, format!("{}/{thread}", tool.id), body, cx));
+			.push(agent_node(agent, format!("{}/{thread}", tool.id), true, Vec::new()));
 	}
-	card.body.append(&mut nested);
+	card.open = own.iter().any(|agent| !agent.status.settled());
+	if own.len() > 1 {
+		card.meta.push(tally(&own, cx.now).into());
+	}
 	if tool.status == ToolStatus::Error {
 		card.tone = Some("error");
 		if !card.body.is_empty()
@@ -281,20 +472,52 @@ fn collab<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 	}
 }
 
-/// An `agent` node keyed `key` with `children`; it folds with the task
-/// (open when the user opened the task) unless the user folded it.
+/// How several subagents of one call stand: `2 done · 1 failed · 41s`, the
+/// time from the first one's start to the last one's end.
+fn tally(agents: &[&Tool], now: u64) -> String {
+	let count = |status: ToolStatus| agents.iter().filter(|a| a.status == status).count();
+	let settled = agents.iter().filter(|a| a.status.settled()).count();
+	let mut parts = Vec::with_capacity(4);
+	if settled < agents.len() {
+		parts.push(tr!("subagents.running", count = agents.len() - settled));
+	}
+	for (status, text) in [
+		(ToolStatus::Done, tr!("subagents.done", count = count(ToolStatus::Done))),
+		(ToolStatus::Error, tr!("subagents.failed", count = count(ToolStatus::Error))),
+		(ToolStatus::Cancelled, tr!("subagents.stopped", count = count(ToolStatus::Cancelled))),
+	] {
+		if count(status) > 0 {
+			parts.push(text);
+		}
+	}
+	if settled == agents.len() {
+		let start = agents.iter().map(|a| a.started).min().unwrap_or(now);
+		let end = agents
+			.iter()
+			.map(|a| a.started + a.took.unwrap_or(0))
+			.max()
+			.unwrap_or(now);
+		parts.push(duration(end.saturating_sub(start)));
+	}
+	parts.join(" · ")
+}
+
+/// Whether agent row `key` is folded: as the user left it, else with card
+/// `parent` once the user folded that one, else `folded`.
+fn collapsed(key: &str, parent: &str, folded: bool, cx: &Cx<'_>) -> bool {
+	cx.fold(key)
+		.unwrap_or_else(|| cx.fold(parent).unwrap_or(folded))
+}
+
+/// An `agent` node keyed `key` with `children`.
 fn agent_node(
 	agent: ui::Agent<Msg>,
-	parent: &str,
 	key: String,
+	collapsed: bool,
 	children: Vec<Node<Msg>>,
-	cx: &Cx<'_>,
 ) -> Node<Msg> {
 	let mut agent = agent.key(key.as_str());
 	if !children.is_empty() {
-		let collapsed = cx
-			.fold(&key)
-			.unwrap_or_else(|| cx.fold(parent).unwrap_or(true));
 		agent = agent
 			.collapsible(true)
 			.collapsed(collapsed)
@@ -347,6 +570,15 @@ fn thought(text: &str) -> Node<Msg> {
 /// content (not the prompt copy the call carried), else the raw result
 /// without the `agentId:` / `<usage>` trailers.
 fn report(tool: &Tool, prompt: Option<&str>) -> Option<String> {
+	// `OpenCode`'s call ends once the subagent runs: its text is for the model.
+	if tool
+		.raw_output
+		.as_ref()
+		.and_then(|o| o.pointer("/metadata/sessionID"))
+		.is_some()
+	{
+		return (!tool.said.trim().is_empty()).then(|| tool.said.clone());
+	}
 	let structured = tool_response(tool)
 		.and_then(|r| r.get("content"))
 		.and_then(Value::as_array)
@@ -372,6 +604,15 @@ fn report(tool: &Tool, prompt: Option<&str>) -> Option<String> {
 		Some(Value::String(raw)) => Some(strip_trailers(raw)).filter(|t| !t.is_empty()),
 		_ => (!tool.said.trim().is_empty()).then(|| tool.said.clone()),
 	}
+}
+
+/// The [`report`] of a finished subagent, unless it said it already.
+pub(crate) fn unsaid_report(tool: &Tool) -> Option<String> {
+	if tool.status != ToolStatus::Done {
+		return None;
+	}
+	let prompt = input(tool, "prompt").or_else(|| input(tool, "Prompt"));
+	report(tool, prompt).filter(|report| !tool.said.contains(report.trim()))
 }
 
 /// `text` without Claude's `agentId: … (use SendMessage …)` line and
@@ -419,18 +660,6 @@ const fn agent_status(status: ToolStatus) -> AgentStatus {
 	}
 }
 
-/// The agent state of a Codex `agentsStates[thread].status`.
-fn collab_status(status: &str) -> Option<AgentStatus> {
-	Some(match status {
-		"pendingInit" => AgentStatus::Pending,
-		"running" => AgentStatus::Running,
-		"completed" | "shutdown" => AgentStatus::Done,
-		"errored" | "notFound" => AgentStatus::Failed,
-		"interrupted" => AgentStatus::Aborted,
-		_ => return None,
-	})
-}
-
 /// omp's `thinkingToken`: the model chip's dot for a reasoning level.
 fn thinking(level: &str) -> Option<&'static str> {
 	Some(match level {
@@ -442,15 +671,6 @@ fn thinking(level: &str) -> Option<&'static str> {
 		"persistent" => "thinkingPersistent",
 		_ => return None,
 	})
-}
-
-/// A thread id short enough for an agent chip.
-fn short_id(id: &str) -> String {
-	if id.chars().count() <= 12 {
-		id.to_owned()
-	} else {
-		id.chars().take(8).collect()
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -549,6 +769,7 @@ fn questions(tool: &Tool) -> Vec<Question> {
 				let options = labels(q.get("options"));
 				let multi = q
 					.get("multiSelect")
+					.or_else(|| q.get("multiple"))
 					.and_then(Value::as_bool)
 					.unwrap_or(false);
 				Some(Question { text: text.to_owned(), options, multi })
@@ -604,6 +825,20 @@ fn answers(tool: &Tool, questions: &[Question]) -> Option<Vec<Answer>> {
 						.and_then(Value::as_str)
 						.filter(|n| !n.trim().is_empty())
 						.map(str::to_owned),
+				})
+				.collect(),
+		);
+	}
+	// OpenCode's: a list per question.
+	if let Some(lists) = reported(tool, "answers").and_then(Value::as_array) {
+		return Some(
+			(0..questions.len())
+				.map(|i| Answer {
+					value: lists
+						.get(i)
+						.and_then(value_text)
+						.filter(|v| !v.trim().is_empty()),
+					note:  None,
 				})
 				.collect(),
 		);
@@ -900,6 +1135,7 @@ pub(super) fn skill(tool: &Tool, _cx: &Cx<'_>) -> Card {
 	let mut card = Card::new(stencil_i18n::tr!("view_tools_agents.skill").into_owned(), "text");
 	card.target = input(tool, "skill")
 		.or_else(|| input(tool, "name"))
+		.or_else(|| input(tool, "id"))
 		.map(str::to_owned)
 		.or_else(|| {
 			plain_title(tool).map(|t| {
@@ -914,6 +1150,17 @@ pub(super) fn skill(tool: &Tool, _cx: &Cx<'_>) -> Card {
 	if tool.status == ToolStatus::Done
 		&& let Some(text) = output_text(tool)
 	{
+		// OpenCode wraps the skill in a tag and appends where its files are.
+		let text = text
+			.trim()
+			.strip_prefix("<skill_content")
+			.and_then(|t| t.split_once(">\n"))
+			.map_or(text.as_str(), |(_, body)| {
+				body
+					.split("\n\nBase directory for this skill:")
+					.next()
+					.unwrap_or(body)
+			});
 		let loaded = text
 			.lines()
 			.skip_while(|l| l.trim().is_empty() || l.starts_with("Launching skill:"))
@@ -1522,16 +1769,24 @@ mod tests {
 		assert_eq!(n.props()["preview"], "none");
 		let a = agents(n);
 		assert_eq!(a.len(), 1);
-		assert_eq!(s(a[0], "name"), Some("Explore"));
+		// Named by its work, as its tray card is: several may be of one type.
+		assert_eq!(s(a[0], "name"), Some("Find auth bug"));
+		assert_eq!(s(a[0], "agent"), Some("Explore"));
 		assert_eq!(s(a[0], "status"), Some("running"));
-		assert_eq!(s(a[0], "task"), Some("Find auth bug"));
 		assert_eq!(a[0].props()["tool"]["name"], "read");
 		assert_eq!(a[0].props()["tool"]["intent"], "Read src/auth.ts");
-		let nested = tool(a[0].child_nodes(), "toolu_09C");
-		assert_eq!(s(nested, "role"), Some("omp.tool.read"));
-		let out = with_role(a[0], "omp.task.output");
-		assert_eq!(s(out[0], "text"), Some("The refresh path drops the lock…"));
-		assert_eq!(out[0].props()["stream"], true);
+		// Its steps show, and what the user can do; the calls themselves are
+		// in its conversation.
+		let steps = with_role(a[0], "omp.agent.ev");
+		assert_eq!(steps.len(), 1);
+		assert_eq!(s(&steps[0].child_nodes()[1], "text"), Some("src/auth.ts"));
+		assert_eq!(a[0].props()["collapsed"], false);
+		let acts: Vec<_> = with_role(a[0], "omp.agent.acts")[0]
+			.child_nodes()
+			.iter()
+			.filter_map(|button| s(button, "key"))
+			.collect();
+		assert_eq!(acts, ["view", "fold"], "nothing says it can be stopped alone");
 		assert_eq!(with_role(a[0], "omp.task.assignment").len(), 1);
 
 		// Settled: the report without trailers, the child still nested.
@@ -1604,7 +1859,6 @@ mod tests {
 		);
 		assert_eq!(s(a[0], "status"), Some("running"));
 		assert_eq!(s(with_role(a[0], "omp.task.assignment")[0], "text"), Some("Audit the parser"));
-		tool(a[0].child_nodes(), "item_c1");
 
 		t.subagent(
 			None,
@@ -1615,6 +1869,7 @@ mod tests {
 		let n = tool(&nodes, "thr-C1");
 		assert_eq!((s(n, "status"), s(n, "note")), (Some("done"), Some("disconnected")));
 		assert_eq!(s(agents(n)[0], "status"), Some("done"));
+		tool(agents(n)[0].child_nodes(), "item_c1");
 	}
 
 	#[test]
@@ -1755,11 +2010,11 @@ mod tests {
 		assert_eq!(a.len(), 1);
 		assert_eq!((s(a[0], "name"), s(a[0], "task")), (Some("thr_02"), None));
 		assert_eq!(s(with_role(a[0], "omp.task.assignment")[0], "text"), Some("Audit the parser"));
-		assert_eq!(s(a[0], "status"), Some("pending"));
+		// Its own updates say more than the call's `pendingInit`.
+		assert_eq!(s(a[0], "status"), Some("running"));
 		assert_eq!(s(a[0], "model"), Some("gpt-5"));
 		assert_eq!(s(a[0], "thinking"), Some("thinkingMedium"));
 		assert_eq!(a[0].props()["tool"]["name"], "read");
-		tool(a[0].child_nodes(), "item_0100");
 
 		apply(&mut t, &[
 			json!({"sessionUpdate":"tool_call_update","toolCallId":"item_0009","title":"spawnAgent","status":"completed",
@@ -1770,6 +2025,7 @@ mod tests {
 		let n = tool(&nodes, "item_0009");
 		let a = agents(n);
 		assert_eq!(s(a[0], "status"), Some("done"));
+		tool(a[0].child_nodes(), "item_0100");
 		assert_eq!(s(with_role(a[0], "omp.task.output")[0], "text"), Some("Parser looks fine."));
 		assert_eq!(with_role(a[0], "omp.task.assignment").len(), 1);
 	}

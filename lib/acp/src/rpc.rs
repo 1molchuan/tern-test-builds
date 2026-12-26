@@ -76,6 +76,9 @@ impl RpcError {
 	pub const INVALID_PARAMS: i64 = -32602;
 	/// The method is not known.
 	pub const METHOD_NOT_FOUND: i64 = -32601;
+	/// The account's usage limit or budget is used up
+	/// ([`QuotaExceeded`](crate::ext::QuotaExceeded)).
+	pub const QUOTA_EXCEEDED: i64 = -32003;
 	/// The request was withdrawn with `$/cancel_request`.
 	pub const REQUEST_CANCELLED: i64 = -32800;
 	/// A file or terminal that does not exist.

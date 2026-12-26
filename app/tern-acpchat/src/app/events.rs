@@ -7,7 +7,7 @@ use serde_json::Value;
 use stencil_acp::{
 	Event, RpcError, acp,
 	catalog::Source,
-	ext::{self, cursor},
+	ext::{self, claude, copilot, cursor, vibe},
 };
 
 use super::{
@@ -16,10 +16,13 @@ use super::{
 };
 use crate::{
 	agy,
-	model::{CardAction, ToolStatus},
+	model::{CardAction, ToolStatus, Try},
 	osc,
 	overlay::Feed,
-	overlays::{auth, roster::Roster},
+	overlays::{
+		auth,
+		roster::{self, Roster},
+	},
 	transcript::{self, End, now_ms},
 };
 
@@ -76,7 +79,7 @@ impl App {
 			self.event(ui, event);
 		}
 		if let Some(status) = self.agent.quota.agy.take() {
-			self.read_quota(&status);
+			self.read_quota(status);
 			self.screen.dirty = true;
 		}
 		if let Some((parent, observer)) = &self.session.observer {
@@ -87,20 +90,34 @@ impl App {
 			}
 		}
 		if changed && self.overlays.contains(Roster::KEY) {
-			self
-				.overlays
-				.feed(Roster::KEY, Feed::Agents(self.transcript.subagents()));
+			let rows = roster::rows(&self.transcript, &self.launch.cwd);
+			self.overlays.feed(Roster::KEY, Feed::Agents(rows));
+		}
+		if changed {
+			self.feed_panels();
 		}
 		self.refresh_log();
 		self.show_waiting();
+		self.settle_woken(ui);
 		self.sync_status(ui);
+		self.sync_title(ui);
+		self.sync_rewind(ui);
 	}
 
 	/// One event from the agent.
 	pub(super) fn event(&mut self, ui: &mut Ui, event: Event) {
 		match event {
 			Event::Update(note) => {
+				if self.side_update(&note)
+					|| self.read_aside(&note)
+					|| self.leaving_update(&note)
+					|| self.gave_up(&note.session_id)
+				{
+					return;
+				}
+				self.hear(ui, &note);
 				let now = now_ms();
+				let edit = self.finishing(&note.update);
 				let tern = &mut ui.tern;
 				let mut blob = |bytes: Vec<u8>, mime: &str| {
 					tern
@@ -116,6 +133,7 @@ impl App {
 						self
 							.transcript
 							.apply_thread(&note.session_id.0, note.update, now, &mut blob);
+						self.follow_edit(edit);
 						return;
 					},
 					Route::Either => {
@@ -125,6 +143,7 @@ impl App {
 							now,
 							&mut blob,
 						) {
+							self.follow_edit(edit);
 							return;
 						}
 					},
@@ -140,6 +159,7 @@ impl App {
 						None
 					};
 				let effect = self.transcript.apply(note.update, now, &mut blob);
+				self.follow_edit(edit);
 				if effect == transcript::Effect::Config {
 					crate::delegate_options::update_config(
 						&self.launch.state_dir,
@@ -155,14 +175,20 @@ impl App {
 				{
 					self.observe_launch(&note.session_id, call, now);
 				}
-				if effect == transcript::Effect::Title
-					&& let Some(title) = self.transcript.session.title.clone()
-				{
-					ui.raw(&osc::title(&title));
+				if effect == transcript::Effect::Title {
+					self.transcript.name_from_prompt();
 					// A load's replay titles the session being opened.
-					if self.session.id.as_ref() == Some(&note.session_id) {
+					if self.session.id.as_ref() == Some(&note.session_id)
+						&& let Some(title) = self.transcript.session.title.clone()
+					{
 						self.index_session(Some(&title));
 					}
+				}
+			},
+			Event::PlanFile { session_id, plan } => {
+				// As with the other plans, a subagent's isn't shown.
+				if !matches!(self.route(&session_id), Route::Thread) {
+					self.transcript.plan_file(plan, now_ms());
 				}
 			},
 			Event::Answer { id, result } => {
@@ -170,13 +196,41 @@ impl App {
 					self.answer(ui, request, result);
 				}
 			},
+			Event::Permission { id, request } if self.is_side(&request.session_id) => {
+				self.side_refuse(id, &request);
+			},
+			Event::Elicitation { id, request }
+				if let acp::ElicitationMode::Form(form) = &request.mode
+					&& let acp::ElicitationScope::Session(scope) = &form.scope
+					&& self.is_side(&scope.session_id) =>
+			{
+				if let Some(client) = &self.agent.client {
+					let answer = acp::CreateElicitationResponse::new(acp::ElicitationAction::Cancel);
+					client.respond(id, Ok(params(&answer)));
+				}
+			},
 			Event::Permission { id, request } => {
+				if let Some(option) = self.approves(&request)
+					&& let Some(client) = &self.agent.client
+				{
+					let outcome = acp::RequestPermissionOutcome::Selected(
+						acp::SelectedPermissionOutcome::new(option),
+					);
+					client.respond(id, Ok(params(&acp::RequestPermissionResponse::new(outcome))));
+					return;
+				}
+				let child = ext::opencode::child_of(request.tool_call.meta.as_ref())
+					.unwrap_or(&*request.session_id.0);
+				self.transcript.asks(child);
 				self
 					.requests
 					.wait(Waiting::Permission(id, Box::new(request)));
 			},
 			Event::Elicitation { id, request } => match request.mode {
 				acp::ElicitationMode::Form(form) => {
+					if let acp::ElicitationScope::Session(scope) = &form.scope {
+						self.transcript.asks(&scope.session_id.0);
+					}
 					self
 						.requests
 						.wait(Waiting::Ask(id, request.message, Box::new(form)));
@@ -221,7 +275,7 @@ impl App {
 			},
 			Event::QuotaStatus(status) => {
 				if self.agent.quota.supported {
-					self.read_quota(&status);
+					self.read_quota(status);
 				}
 			},
 			Event::Subagent { session_id, update } => {
@@ -233,6 +287,28 @@ impl App {
 		}
 	}
 
+	/// The option that allows `request` once, when the chat answers permission
+	/// requests itself ([`crate::Launch::auto_approve`]) and this is no plan to
+	/// approve.
+	fn approves(&self, request: &acp::RequestPermissionRequest) -> Option<acp::PermissionOptionId> {
+		if !self.launch.auto_approve {
+			return None;
+		}
+		let call = &request.tool_call;
+		let kind = call.fields.kind.or_else(|| {
+			let known = self.transcript.tool(&call.tool_call_id.0)?;
+			Some(known.kind)
+		});
+		if kind == Some(acp::ToolKind::SwitchMode) {
+			return None;
+		}
+		request
+			.options
+			.iter()
+			.find(|option| option.kind == acp::PermissionOptionKind::AllowOnce)
+			.map(|option| option.option_id.clone())
+	}
+
 	/// Where updates for `session` go: the open session's and the one being
 	/// opened onto the screen; while a new or forked session awaits its
 	/// answer, unknown ids may be it; everything else is a subagent's or a
@@ -242,7 +318,7 @@ impl App {
 		{
 			return Route::Open;
 		}
-		if self.session.opening.is_some() {
+		if self.session.opening.is_some() || self.gave_up(session) {
 			return Route::Thread;
 		}
 		let creating = self.session.id.is_none()
@@ -299,6 +375,7 @@ impl App {
 		ends: impl Fn(&Value, &Scope) -> bool,
 		answer: impl Fn(&Sheet) -> Option<Result<Value, RpcError>>,
 	) {
+		self.transcript.answered();
 		let now = now_ms();
 		let client = self.agent.client.as_ref();
 		let transcript = &mut self.transcript;
@@ -373,7 +450,7 @@ impl App {
 	}
 
 	/// An agent notification other than `session/update`: Cursor's todos,
-	/// tasks and images land in the transcript; Qwen's
+	/// tasks and images and Claude's own messages land in the transcript; Qwen's
 	/// `_qwencode/start_turn`/`end_turn` bracket a turn the agent started.
 	fn agent_notification(&mut self, ui: &mut Ui, method: &str, params: &Value) {
 		let now = now_ms();
@@ -406,6 +483,55 @@ impl App {
 				};
 				self.transcript.generated_image(image, now, &mut blob);
 			},
+			claude::SDK_MESSAGE => {
+				if let Some((session, message)) = claude::SdkMessage::parse(params) {
+					if self.session.id.as_ref().is_some_and(|id| &*id.0 == session) {
+						self.transcript.claude(message, now);
+					} else {
+						tracing::debug!(session, "a Claude message of another session; dropped");
+					}
+				}
+			},
+			_ if let Some(retry) = vibe::Retrying::parse(method, params) => {
+				let cause = match retry.cause {
+					vibe::RetryCause::RateLimited => stencil_i18n::tr!("app_events.rate_limited"),
+					vibe::RetryCause::ServerError => stencil_i18n::tr!("app_events.server_error"),
+					vibe::RetryCause::TimedOut => stencil_i18n::tr!("app_events.timed_out"),
+					vibe::RetryCause::Connection => stencil_i18n::tr!("app_events.no_connection"),
+					vibe::RetryCause::Unknown => stencil_i18n::tr!("app_events.request_failed"),
+				};
+				let reason = match retry.detail {
+					Some(detail) => format!("{cause} ({detail})"),
+					None => cause.into_owned(),
+				};
+				self.retried_in(&retry.session, reason);
+			},
+			_ if let Some(event) = copilot::SessionEvent::parse(method, params) => match event.kind {
+				copilot::SessionEventKind::Subagent {
+					call,
+					model,
+					tools,
+					tokens,
+					duration_ms: took,
+					error,
+				} => {
+					let spent = transcript::Spent { tokens, tools, took, context: None };
+					self.transcript.subagent_spent(&call, spent);
+					self
+						.transcript
+						.subagent_told(&call, model.as_deref(), error);
+				},
+				copilot::SessionEventKind::Retry { reason, .. } => {
+					let reason = match reason.as_deref() {
+						Some("rate_limit") => stencil_i18n::tr!("app_events.rate_limited").into_owned(),
+						Some("api_error") | None => {
+							stencil_i18n::tr!("app_events.server_error").into_owned()
+						},
+						Some(other) => other.replace('_', " "),
+					};
+					self.retried_in(&event.session, reason);
+				},
+			},
 			_ => {
 				if let Some(turn) = ext::AgentTurn::parse(method, params) {
 					if turn_is_ours(params, self.session.id.as_ref()) {
@@ -418,6 +544,21 @@ impl App {
 				}
 			},
 		}
+	}
+
+	/// The model call of `session` failed for `reason` and goes again; its
+	/// agent numbers no tries, so they are counted.
+	fn retried_in(&mut self, session: &acp::SessionId, reason: String) {
+		if self.session.id.as_ref() != Some(session) {
+			return;
+		}
+		let now = now_ms();
+		let attempt = self
+			.transcript
+			.retrying()
+			.map_or(1, |last| last.attempt.unwrap_or(0) + 1);
+		let failure = Try { attempt: Some(attempt), of: None, reason, at: now, until: None };
+		self.transcript.retry(failure, now);
 	}
 
 	/// Qwen's `_qwencode/start_turn` opens a live turn without a user card
@@ -435,6 +576,7 @@ impl App {
 				stopping:  false,
 				preempted: false,
 				agent:     true,
+				woken:     None,
 			});
 			ui.raw(osc::BUSY);
 		} else if self.prompts.turn.as_ref().is_some_and(|t| t.agent) {
@@ -450,10 +592,14 @@ impl App {
 	/// `settled`: the transcript closes it, then the queue drains.
 	pub(super) fn end_agent_turn(&mut self, ui: &mut Ui, settled: (osc::State, Option<String>)) {
 		self.transcript.end_agent_turn(now_ms());
+		self.record_turn();
 		self.prompts.turn = None;
-		self.status.settled = Some(settled);
+		self.settle_status(settled);
 		ui.raw(osc::IDLE);
 		self.refresh_agy(false);
+		if std::mem::take(&mut self.sign_in.restart) {
+			return self.restart_signed_in();
+		}
 		self.drain_queue(ui);
 	}
 
@@ -493,25 +639,22 @@ impl App {
 		}
 		self.agent.log_view = None;
 		self.agent.quota = super::Quota::default();
+		self.drop_reading();
+		self.sides_gone();
+		self.session.doomed = None;
+		self.session.leaving.restarted();
 		self.requests.clear(&mut self.overlays);
 		self.overlays.close(auth::KEY);
 		// A restarted agent is asked again; nothing waits on this one.
 		self.sign_in.owed = false;
 		self.sign_in.offer = None;
-		// A session that was opening won't: the chat a load set aside comes
-		// back, and the move waiting for it is off.
-		if let Some(kept) = self.session.kept.take() {
-			self.transcript.put_back(kept);
-		}
-		self.session.opening = None;
-		self.session.moving = None;
-		// An unanswered steer may never have reached the turn: it goes again
-		// once the agent is back.
-		if let Some(steer) = self.prompts.steering.take() {
-			steer.requeue(&mut self.prompts.queue);
-		}
+		self.recover();
+		// The session a rewind left went with the agent.
+		self.session.undo = None;
+		self.transcript.forget_undo();
 		if self.prompts.turn.take().is_some() {
 			self.transcript.end_turn(End::Interrupted, now_ms());
+			self.record_turn();
 			ui.raw(osc::IDLE);
 		}
 		self.session.observer = None;

@@ -331,6 +331,7 @@ ui.node("tool", {
 | `preview` | `{ lines = N }` \| `{ tail = N }` \| `"children"` | none | Clamp of the collapsed body; `"children"` keeps it whole and leaves the clamping to the children's own previews. |
 | `command` | string | none | The raw command line the head's Copy command button copies (else a `command` target's). |
 | `tools` | array of `{ id, label?, keys? }` | `[]` | Hover action buttons. |
+| `toolsOpen` | boolean | `false` | Shows `tools` under the body too when the call is opened from a folded run, where its head hides. |
 | `confirm` | `"card"` \| `"strip"` \| `"scopes"` | `"card"` | The approval look while `status` is `"ask"` (table above). |
 | `ask.text` | string | `"Allow this command?"` (strip), `"Allow this?"` (scopes), none (card) | The question. |
 | `ask.allow` | string | `"Allow"` | The Allow button's label. |

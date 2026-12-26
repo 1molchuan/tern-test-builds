@@ -37,6 +37,7 @@ use stencil_thread::Qos;
 use super::{
 	disk,
 	hub::Sink,
+	problems,
 	wire::{LspDiagnostic, LspInlay, LspSemantic, Reply},
 };
 
@@ -223,7 +224,8 @@ impl HubLsp {
 	) {
 		let error = if !self.manager.is_enabled() {
 			Some(LspError::Disabled)
-		} else if !matches!(method.as_str(), "definition" | "references" | "hover") {
+		} else if !matches!(method.as_str(), "definition" | "references" | "hover" | problems::METHOD)
+		{
 			Some(LspError::Unsupported("this query method"))
 		} else {
 			None
@@ -237,11 +239,20 @@ impl HubLsp {
 			return;
 		}
 		let input = input();
+		if method == problems::METHOD {
+			let found = sink.clone();
+			self.worker(conn, id, sink, move |mgr, stop| {
+				Err(problems::follow(mgr, stop, input, |problems| {
+					found.send(Reply::LspResponse { id, ok: true, payload_json: problems.to_string() });
+				}))
+			});
+			return;
+		}
 		self.worker(conn, id, sink, move |mgr, stop| {
 			let params: QueryParams =
 				serde_json::from_str(&params_json).map_err(|err| query_error(&LspError::Json(err)))?;
 			let (path, open) = input.resolve(stop)?;
-			let rope = match open.or_else(|| mgr.doc_text(&path)) {
+			let rope = match open.or_else(|| mgr.editor_text(&path)) {
 				Some(text) => text,
 				None => query_text(&path)?,
 			};
@@ -288,7 +299,7 @@ struct QueryParams {
 	include_declaration: Option<bool>,
 }
 
-fn query_error(err: &LspError) -> String {
+pub(super) fn query_error(err: &LspError) -> String {
 	let code = match err {
 		LspError::Disabled => "disabled",
 		LspError::NoServer(_) => "no_server",
@@ -313,7 +324,7 @@ pub(super) fn query_file_error(path: &Path, err: super::wire::Error) -> String {
 	format!("{code}: {}: {err}", path.display())
 }
 
-fn query_text(path: &Path) -> Result<Rope, String> {
+pub(super) fn query_text(path: &Path) -> Result<Rope, String> {
 	match super::hub::read_text(path, stencil_textbuf::encoding::UTF_8) {
 		Ok((text, _, false, _)) => Ok(text),
 		Ok(_) => Err(format!("not_text: {}", path.display())),
@@ -333,7 +344,7 @@ fn scalar_to_byte(rope: &Rope, line: usize, col: usize) -> Option<usize> {
 	(at <= rope.byte_to_char(range.end)).then(|| rope.char_to_byte(at))
 }
 
-fn byte_to_scalar(rope: &Rope, byte: usize) -> (usize, usize) {
+pub(super) fn byte_to_scalar(rope: &Rope, byte: usize) -> (usize, usize) {
 	let line = rope.byte_to_line(byte);
 	(line + 1, rope.byte_to_char(byte) - rope.byte_to_char(rope.line_to_byte(line)) + 1)
 }

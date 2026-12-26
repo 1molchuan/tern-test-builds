@@ -18504,7 +18504,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 -------------------------------------------------------------------------------
-- agent-client-protocol-schema 1.13.0 (Apache-2.0, https://github.com/agentclientprotocol/agent-client-protocol): standard text
+- agent-client-protocol-schema 1.26.1 (Apache-2.0, https://github.com/agentclientprotocol/agent-client-protocol): standard text
 - cranelift-assembler-x64 0.123.24 (Apache-2.0 WITH LLVM-exception, https://crates.io/crates/cranelift-assembler-x64/0.123.24): standard text
 - cranelift-assembler-x64-meta 0.123.24 (Apache-2.0 WITH LLVM-exception, https://crates.io/crates/cranelift-assembler-x64-meta/0.123.24): standard text
 - cranelift-bitset 0.123.24 (Apache-2.0 WITH LLVM-exception, https://github.com/bytecodealliance/wasmtime): standard text

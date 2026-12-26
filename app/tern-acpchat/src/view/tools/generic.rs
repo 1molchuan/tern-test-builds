@@ -63,6 +63,7 @@ pub(super) fn generic(tool: &Tool, _cx: &Cx<'_>) -> Card {
 		return card;
 	}
 	card.body = body(tool);
+	card.copies = tool.status.settled() && (text(tool).is_some() || structured(tool).is_some());
 	if card.body.is_empty() && tool.status.settled() {
 		card
 			.body
@@ -86,11 +87,33 @@ fn body(tool: &Tool) -> Vec<Node<Msg>> {
 	if rich {
 		return content_body(tool);
 	}
-	let result = tool
+	if let Some(output) = text(tool) {
+		let output = output.trim_end();
+		if output.starts_with(['{', '['])
+			&& let Ok(parsed) = serde_json::from_str::<Value>(output)
+		{
+			return vec![json_view(parsed)];
+		}
+		return vec![ui::ansi(output).key("output").into()];
+	}
+	structured(tool)
+		.map(|v| json_view(v.clone()))
+		.into_iter()
+		.collect()
+}
+
+/// `rawOutput`, or what Codex wraps in its `result`.
+fn result(tool: &Tool) -> Option<&Value> {
+	tool
 		.raw_output
 		.as_ref()
-		.map(|o| o.get("result").unwrap_or(o));
-	let output = match result {
+		.map(|o| o.get("result").unwrap_or(o))
+}
+
+/// What the call returned as text: the texts of an MCP result, a string
+/// result, else the content's texts.
+pub(super) fn text(tool: &Tool) -> Option<String> {
+	match result(tool) {
 		Some(Value::String(s)) => Some(s.clone()),
 		Some(Value::Object(o)) => o.get("content").and_then(Value::as_array).map(|items| {
 			items
@@ -106,26 +129,24 @@ fn body(tool: &Tool) -> Vec<Node<Msg>> {
 	.or_else(|| {
 		let text = texts(tool).collect::<Vec<_>>().join("\n\n");
 		(!text.trim().is_empty()).then_some(text)
-	});
-	if let Some(output) = output {
-		let output = output.trim_end();
-		if output.starts_with(['{', '['])
-			&& let Ok(parsed) = serde_json::from_str::<Value>(output)
-		{
-			return vec![json_view(parsed)];
-		}
-		return vec![ui::ansi(output).key("output").into()];
+	})
+}
+
+/// What the call returned as data: its `structuredContent`, else a result
+/// that isn't empty. `OpenCode` puts only notes about the result there
+/// (`metadata`).
+pub(super) fn structured(tool: &Tool) -> Option<&Value> {
+	match result(tool)? {
+		Value::Object(o) if o.keys().all(|key| key == "metadata") => None,
+		all @ Value::Object(o) => Some(o.get("structuredContent").unwrap_or(all)),
+		all @ Value::Array(items) if !items.is_empty() => Some(all),
+		_ => None,
 	}
-	match result {
-		Some(Value::Object(o)) if !o.is_empty() => {
-			let shown = o
-				.get("structuredContent")
-				.unwrap_or(result.unwrap_or(&Value::Null));
-			vec![json_view(shown.clone())]
-		},
-		Some(v @ Value::Array(items)) if !items.is_empty() => vec![json_view(v.clone())],
-		_ => Vec::new(),
-	}
+}
+
+/// What the card's Copy copies.
+pub(super) fn output(tool: &Tool) -> Option<String> {
+	text(tool).or_else(|| serde_json::to_string_pretty(structured(tool)?).ok())
 }
 
 #[cfg(test)]

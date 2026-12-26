@@ -1,4 +1,5 @@
-# Intercepts typed ACP agent CLIs (`claude`, `codex`, `copilot`, `agy`, `vibe`) in
+# Intercepts typed ACP agent CLIs (`claude`, `codex`, `copilot`, `agy`, `vibe`,
+# `opencode`) in
 # `PSConsoleHostReadLine` using PowerShell's AST parser so aliases, wrapper
 # functions, `claude.exe` / `.cmd`, `& (Get-Command claude -CommandType
 # Application)`, leading `$env:VAR = ...;` assignments and absolute paths open
@@ -14,7 +15,7 @@
 
 Set-StrictMode -Off
 
-# Returns the built-in CLI id (`claude`, `codex`, `copilot`, `agy`, `vibe`) when
+# Returns the built-in CLI id (`claude`, `codex`, `copilot`, `agy`, `vibe`, `opencode`) when
 # `$name` names one directly or with a Windows executable extension, or — every
 # built-in but `vibe`, whose explicit paths run as typed — as a rooted path;
 # `$null` otherwise. Sets `$isDirect` to `$true` only for a bare name with no
@@ -24,18 +25,18 @@ function global:__ksi_acp_match_cli([string] $name, [ref] $isDirect) {
 	$isDirect.Value = $false
 	if (-not $name) { return $null }
 	$lower = $name.ToLowerInvariant()
-	if ($lower -in 'claude', 'codex', 'copilot', 'agy', 'vibe') {
+	if ($lower -in 'claude', 'codex', 'copilot', 'agy', 'vibe', 'opencode') {
 		$isDirect.Value = $true
 		return $lower
 	}
-	if ($lower -match '^(claude|codex|copilot|agy|vibe)\.(exe|cmd|bat)$') {
+	if ($lower -match '^(claude|codex|copilot|agy|vibe|opencode)\.(exe|cmd|bat)$') {
 		return $Matches[1]
 	}
 	# No `vibe` by rooted path: the fallback would run the bare name PATH
 	# resolves, not the binary an explicit path names.
 	if ([System.IO.Path]::IsPathRooted($name)) {
 		$leaf = [System.IO.Path]::GetFileName($name).ToLowerInvariant()
-		if ($leaf -match '^(claude|codex|copilot|agy)(\.(exe|cmd|bat))?$') {
+		if ($leaf -match '^(claude|codex|copilot|agy|opencode)(\.(exe|cmd|bat))?$') {
 			return $Matches[1]
 		}
 	}

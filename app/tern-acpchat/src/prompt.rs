@@ -5,6 +5,7 @@ use std::{
 	collections::HashSet,
 	fs,
 	io::Read,
+	ops::Range,
 	path::{Path, PathBuf},
 };
 
@@ -34,8 +35,72 @@ pub struct Prompt {
 	pub images:  Vec<Option<String>>,
 	/// The images found but left out: the agent doesn't take images.
 	pub dropped: usize,
-	/// Audio, video and PDF chips in send order.
+	/// Audio, video and PDF chips and the text files embedded, in send order.
 	pub media:   Vec<model::Attachment>,
+	/// The image files the text names, in the order of the first of
+	/// [`Self::images`].
+	pub typed:   Vec<PathBuf>,
+	/// The long pastes in the text, for the message to show as labels.
+	pub pastes:  Vec<String>,
+}
+
+/// What a draft names on disk, by the bytes naming it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Named {
+	/// The `@path` mentions of something in the folder.
+	pub mentions: Vec<Range<usize>>,
+	/// The image files, each once, that go along as pictures.
+	pub images:   Vec<(Range<usize>, PathBuf)>,
+}
+
+/// What `text`, typed in `cwd`, names on disk: what [`build`] sends along.
+pub fn named(text: &str, cwd: &Path) -> Named {
+	let mut out = Named::default();
+	for Word { mention, path, range } in words(text) {
+		if mention {
+			if !path.is_empty() && cwd.join(&path).exists() {
+				out.mentions.push(range);
+			}
+		} else if let Some((file, _)) = file_path(&path)
+			&& !out.images.iter().any(|(_, f)| *f == file)
+		{
+			out.images.push((range, file));
+		}
+	}
+	out
+}
+
+/// The agents `text` calls through Tern: `#[title · machine]`, `@[…]`, and
+/// `#name` or `#machine/name` for the agents `ids` (and omp).
+pub fn agents<'a>(text: &str, ids: impl Iterator<Item = &'a str> + Clone) -> Vec<Range<usize>> {
+	let mut out = Vec::new();
+	for (at, mark) in text.match_indices(['#', '@']) {
+		if !text[..at]
+			.chars()
+			.next_back()
+			.is_none_or(char::is_whitespace)
+		{
+			continue;
+		}
+		let body = &text[at + mark.len()..];
+		let len = if body.starts_with('[') {
+			body
+				.find(']')
+				.filter(|&end| body[..end].contains(" · "))
+				.map(|end| end + 1)
+		} else if mark == "#" {
+			let end = body.find(char::is_whitespace).unwrap_or(body.len());
+			let word = body[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+			let name = word.rsplit('/').next().unwrap_or(word);
+			(name == "omp" || ids.clone().any(|id| id == name)).then_some(word.len())
+		} else {
+			None
+		};
+		if let Some(len) = len {
+			out.push(at..at + mark.len() + len);
+		}
+	}
+	out
 }
 
 impl Prompt {
@@ -78,9 +143,13 @@ impl Prompt {
 			None => ContentBlock::ResourceLink(ResourceLink::new(&name, &uri).mime_type(mime)),
 		};
 		self.blocks.push(block);
-		self
-			.media
-			.push(model::Attachment { name, uri, mime: Some(mime.to_owned()), size });
+		self.media.push(model::Attachment {
+			name,
+			uri,
+			mime: Some(mime.to_owned()),
+			size,
+			lines: None,
+		});
 	}
 }
 
@@ -94,7 +163,8 @@ impl Prompt {
 /// - Each existing absolute path to a raster image supported by this build —
 ///   bare, backslash-escaped as Tern types dropped files, or quoted — and each
 ///   image attachment: an `image` when `caps.image`, else counted in
-///   [`Prompt::dropped`].
+///   [`Prompt::dropped`]. An attachment holding the same picture stands for a
+///   typed path's.
 /// - Audio, video and PDF attachments and explicit `@path` mentions of them
 ///   become audio blocks, embedded resources or links according to `caps`.
 ///
@@ -103,12 +173,18 @@ impl Prompt {
 pub fn build(
 	text: &str,
 	cwd: &Path,
-	attachments: Vec<Attachment>,
+	attachments: &[Attachment],
 	caps: &acp::PromptCapabilities,
 ) -> Prompt {
 	let images_ok = caps.image;
-	let mut prompt =
-		Prompt { blocks: Vec::new(), images: Vec::new(), dropped: 0, media: Vec::new() };
+	let mut prompt = Prompt {
+		blocks:  Vec::new(),
+		images:  Vec::new(),
+		dropped: 0,
+		media:   Vec::new(),
+		typed:   Vec::new(),
+		pastes:  Vec::new(),
+	};
 	if !text.trim().is_empty() {
 		prompt
 			.blocks
@@ -117,7 +193,7 @@ pub fn build(
 	let root = fs::canonicalize(cwd).ok();
 	let mut links = HashSet::new();
 	let mut paths = Vec::new();
-	for (mention, word) in words(text) {
+	for Word { mention, path: word, .. } in words(text) {
 		if mention {
 			let Some(root) = &root else {
 				continue;
@@ -142,7 +218,15 @@ pub fn build(
 				continue;
 			};
 			let block = if let Some(text) = caps.embedded_context.then(|| embeddable(&abs)).flatten() {
-				let contents = TextResourceContents::new(text, uri).mime_type(text_mime(&abs));
+				let mime = text_mime(&abs);
+				prompt.media.push(model::Attachment {
+					name:  name.to_string_lossy().replace('\\', "/"),
+					uri:   uri.clone(),
+					mime:  Some(mime.clone()),
+					size:  Some(text.len() as u64),
+					lines: Some(text.lines().count()),
+				});
+				let contents = TextResourceContents::new(text, uri).mime_type(mime);
 				ContentBlock::Resource(EmbeddedResource::new(
 					EmbeddedResourceResource::TextResourceContents(contents),
 				))
@@ -157,20 +241,31 @@ pub fn build(
 			paths.push(file);
 		}
 	}
+	let mut read = Vec::new();
 	let typed = paths.iter().filter_map(|(path, kind)| {
 		let mime = kind.mime();
 		if !images_ok {
 			return Some(Attachment::new(Vec::new(), mime.to_owned()));
 		}
 		match fs::read(path) {
-			Ok(data) => Some(Attachment::new(data, mime.to_owned())),
+			Ok(bytes)
+				if attachments
+					.iter()
+					.any(|a| matches!(a, Attachment::Image { data, .. } if **data == *bytes)) =>
+			{
+				None
+			},
+			Ok(data) => {
+				read.push(path.clone());
+				Some(Attachment::new(data, mime.to_owned()))
+			},
 			Err(error) => {
 				tracing::debug!(%error, path = %path.display(), "a typed image is unreadable");
 				None
 			},
 		}
 	});
-	for attachment in typed.chain(attachments) {
+	for attachment in typed.chain(attachments.iter().cloned()) {
 		match attachment {
 			Attachment::Image { data, mime, preview } if images_ok => {
 				let image = ImageContent::new(STANDARD.encode(data), mime);
@@ -178,11 +273,13 @@ pub fn build(
 				prompt.images.push(preview.map(|p| p.blob));
 			},
 			Attachment::Image { .. } => prompt.dropped += 1,
+			Attachment::Pasted(text) => prompt.pastes.push(text),
 			Attachment::Media { path, kind } => {
 				prompt.media(&path, kind, None, caps);
 			},
 		}
 	}
+	prompt.typed = read;
 	prompt
 }
 
@@ -221,9 +318,19 @@ fn text_mime(path: &Path) -> String {
 		.to_owned()
 }
 
-/// Candidate paths paired with whether the original word began with `@`.
-/// Plain words are skipped so an apostrophe in prose never opens a quote.
-fn words(text: &str) -> Vec<(bool, String)> {
+/// A word that may name a file.
+struct Word {
+	/// It began with `@`.
+	mention: bool,
+	/// The path, without the `@`, quotes and escapes.
+	path:    String,
+	/// The bytes it takes.
+	range:   Range<usize>,
+}
+
+/// Candidate paths. Plain words are skipped so an apostrophe in prose never
+/// opens a quote.
+fn words(text: &str) -> Vec<Word> {
 	let mut out = Vec::new();
 	let mut rest = text;
 	while let Some(start) = rest.find(|c: char| !c.is_whitespace()) {
@@ -234,13 +341,15 @@ fn words(text: &str) -> Vec<(bool, String)> {
 		};
 		let path_like = mention || body.starts_with(['/', '\\', '\'', '"']) || drive(body);
 		let parsed = path_like.then(|| word(body, mention)).flatten();
+		let start = text.len() - rest.len();
 		let end = match parsed {
-			Some((word, len)) => {
-				out.push((mention, word));
+			Some((path, len)) => {
+				let range = start..text.len() - body.len() + len;
+				out.push(Word { mention, path, range: range.clone() });
 				// Windows paths typed as they are: their backslashes are
 				// separators.
 				if !mention && body.starts_with(|c: char| c.is_ascii_alphabetic()) {
-					out.push((false, body[..len].to_owned()));
+					out.push(Word { mention: false, path: body[..len].to_owned(), range });
 				}
 				rest.len() - body.len() + len
 			},
@@ -368,9 +477,9 @@ mod tests {
 			video.display(),
 			root.join("voice.mp3").display()
 		);
-		let plain = build(&prose, root, Vec::new(), &caps);
+		let plain = build(&prose, root, &[], &caps);
 		assert!(matches!(plain.blocks.as_slice(), [ContentBlock::Text(t)] if t.text == prose));
-		let prompt = build(text, root, Vec::new(), &caps);
+		let prompt = build(text, root, &[], &caps);
 		assert!(matches!(&prompt.blocks[1], ContentBlock::Audio(a)
 			if a.mime_type == "audio/mpeg" && a.data == "SUQz"));
 		for (block, mime, data) in [
@@ -384,7 +493,7 @@ mod tests {
 		assert!(
 			matches!(&prompt.blocks[4], ContentBlock::ResourceLink(link) if link.name == "large.pdf")
 		);
-		let links = build(text, root, Vec::new(), &acp::PromptCapabilities::new());
+		let links = build(text, root, &[], &acp::PromptCapabilities::new());
 		assert_eq!(links.media.len(), 4);
 		for (block, chip) in links.blocks[1..].iter().zip(&links.media) {
 			let ContentBlock::ResourceLink(link) = block else {
@@ -392,12 +501,8 @@ mod tests {
 			};
 			assert_eq!((&link.name, &link.uri, &link.mime_type), (&chip.name, &chip.uri, &chip.mime));
 		}
-		let blobs = build(
-			"@voice.mp3",
-			root,
-			Vec::new(),
-			&acp::PromptCapabilities::new().embedded_context(true),
-		);
+		let blobs =
+			build("@voice.mp3", root, &[], &acp::PromptCapabilities::new().embedded_context(true));
 		assert!(matches!(&blobs.blocks[1], ContentBlock::Resource(res)
 			if matches!(&res.resource, EmbeddedResourceResource::BlobResourceContents(b) if b.blob == "SUQz")));
 	}
@@ -410,7 +515,7 @@ mod tests {
 		fs::create_dir(root.join("dir")).unwrap();
 		fs::write(root.join("dir/a.mp3"), b"audio").unwrap();
 		fs::write(root.join("dira.mp3"), b"other").unwrap();
-		let prompt = build(r"@dir\a.mp3", root, Vec::new(), &acp::PromptCapabilities::new());
+		let prompt = build(r"@dir\a.mp3", root, &[], &acp::PromptCapabilities::new());
 		assert!(matches!(prompt.media.as_slice(), [file] if file.name == "dir/a.mp3"));
 	}
 
@@ -441,7 +546,7 @@ mod tests {
 		);
 		let pasted = Attachment::new(b"gif".to_vec(), "image/gif".into());
 		let caps = acp::PromptCapabilities::new().image(true);
-		let prompt = build(&text, &root, vec![pasted.clone()], &caps);
+		let prompt = build(&text, &root, std::slice::from_ref(&pasted), &caps);
 
 		let ContentBlock::Text(first) = &prompt.blocks[0] else {
 			panic!("the text comes first: {:?}", prompt.blocks);
@@ -466,7 +571,7 @@ mod tests {
 		]);
 		assert_eq!((prompt.images.len(), prompt.dropped), (4, 0));
 
-		let without = build(&text, &root, vec![pasted], &acp::PromptCapabilities::new());
+		let without = build(&text, &root, &[pasted], &acp::PromptCapabilities::new());
 		assert_eq!(without.blocks.iter().filter_map(image).count(), 0);
 		assert_eq!((without.images.len(), without.dropped), (0, 4));
 	}
@@ -483,7 +588,7 @@ mod tests {
 		let url = |rel: &str| format!("file://{}", root.join(rel).display());
 
 		let caps = acp::PromptCapabilities::new().embedded_context(true);
-		let prompt = build(text, &root, Vec::new(), &caps);
+		let prompt = build(text, &root, &[], &caps);
 		assert!(matches!(&prompt.blocks[0], ContentBlock::Text(first) if first.text == text));
 		let ContentBlock::Resource(embedded) = &prompt.blocks[1] else {
 			panic!("the text file is embedded: {:?}", prompt.blocks);
@@ -504,7 +609,7 @@ mod tests {
 			.collect();
 		assert_eq!(links, ["big.txt", "blob.bin", "src"]);
 
-		let off = build(text, &root, Vec::new(), &acp::PromptCapabilities::new());
+		let off = build(text, &root, &[], &acp::PromptCapabilities::new());
 		assert!(
 			off.blocks[1..]
 				.iter()

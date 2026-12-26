@@ -2156,3 +2156,104 @@ fn kill_takes_a_second_press_in_time() {
 	p.sync();
 	assert_eq!(events(&mut p), [] as [Value; 0], "a late second press is a first one again");
 }
+
+/// An agent `id` of the host's at work, with all that can be done with it.
+fn hosted(id: &str) -> tray::Delegate {
+	tray::Delegate {
+		id: id.into(),
+		name: id.into(),
+		agent: "Codex".into(),
+		doing: "Reading".into(),
+		open: true,
+		message: true,
+		stop: true,
+		switch: tray::Switch::To(vec![tray::Model {
+			id:   "small".into(),
+			name: "Small".into(),
+			on:   false,
+		}]),
+		..tray::Delegate::default()
+	}
+}
+
+/// Has the host show `list` after the program's own.
+fn host_shows(p: &mut Pane, list: &[tray::Delegate]) {
+	let now = p.app.ui.now;
+	p.view.set_delegates(&p.app.ui, &list.into(), now);
+	p.sync();
+}
+
+/// What the row's cards are called, in order.
+fn names(p: &Pane) -> Vec<String> {
+	let ui = &p.app.ui;
+	ui.query_all(".sf-tray-strip [data-role='omp.tray.name']")
+		.unwrap()
+		.into_iter()
+		.map(|n| ui.text_content(n))
+		.collect()
+}
+
+fn asked(p: &mut Pane) -> Vec<(String, tray::DelegateAct)> {
+	p.view
+		.take()
+		.into_iter()
+		.filter_map(|o| match o {
+			Output::Delegate { id, act, .. } => Some((id, act)),
+			_ => None,
+		})
+		.collect()
+}
+
+#[test]
+fn the_hosts_agents_follow_the_programs_and_tell_only_the_host_what_is_asked_of_them() {
+	let mut p = pane(&[("a", "running")]);
+	host_shows(&mut p, &[hosted("far"), hosted("away")]);
+	assert_eq!(names(&p), ["a", "far", "away"]);
+	events(&mut p);
+	let far = p.app.ui.query_all(".sf-tray-hosted").unwrap()[0];
+	for (verb, act) in [("message", tray::DelegateAct::Message), ("stop", tray::DelegateAct::Stop)] {
+		let sel = format!(".sf-tray-act[data-act='{verb}']");
+		let button = p.app.ui.query_all_in(far, &sel).unwrap()[0];
+		assert!(p.app.ui.click(button));
+		p.sync();
+		assert_eq!(asked(&mut p), [("far".to_owned(), act)]);
+	}
+	let (_, items) = hold_items(&mut p, far).expect("its menu");
+	let model = items.iter().find(|i| !i.items.is_empty()).expect("models");
+	let to = model.items[0].act.clone();
+	p.view.menu_chosen("tray", None, &to);
+	p.sync();
+	assert_eq!(asked(&mut p), [("far".to_owned(), tray::DelegateAct::Model("small".into()))]);
+	p.click(far);
+	p.sync();
+	assert_eq!(asked(&mut p), [("far".to_owned(), tray::DelegateAct::Open)]);
+	// The program sends its tray again: they stay after its own.
+	p.frame(json!([["add", "b", "tray", null, card("b", "running")]]));
+	p.sync();
+	assert_eq!(names(&p), ["a", "b", "far", "away"]);
+	assert!(
+		events(&mut p)
+			.iter()
+			.all(|ev| !ev.to_string().contains("far"))
+	);
+}
+
+#[test]
+fn a_chat_without_a_tray_gets_one_for_the_hosts_agents_and_loses_it_with_them() {
+	let mut p = bare();
+	host_shows(&mut p, &[hosted("far")]);
+	assert_eq!(names(&p), ["far"]);
+	let composer = p.el("g").unwrap();
+	let ui = &mut p.app.ui;
+	let tray = ui.query_all("[data-role='omp.tray']").unwrap()[0];
+	assert!(ui.rect(tray).raw().h > 0.0);
+	assert!(ui.rect(tray).raw().y < ui.rect(composer).raw().y);
+	host_shows(&mut p, &[]);
+	assert!(
+		p.app
+			.ui
+			.query_all("[data-role='omp.tray']")
+			.unwrap()
+			.is_empty()
+	);
+}

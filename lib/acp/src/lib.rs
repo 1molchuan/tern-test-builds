@@ -27,8 +27,9 @@
 //! `TERN_ACP_LOG=/path` also appends it to that file.
 //!
 //! The rest finds agents ([`catalog`], [`registry`]), installs their
-//! adapters ([`install`]), builds their commands ([`launch`]) and reads
-//! their release notes ([`news`]).
+//! adapters ([`install`]), builds their commands ([`launch`]), reads their
+//! release notes ([`news`]) and knows what their models cost and can do
+//! ([`models`]).
 
 use std::path::PathBuf;
 
@@ -39,6 +40,7 @@ pub mod host;
 mod i18n;
 pub mod install;
 pub mod launch;
+pub mod models;
 pub mod news;
 pub mod registry;
 pub mod rpc;
@@ -47,7 +49,7 @@ pub mod traffic;
 
 pub use agent_client_protocol_schema::{ProtocolVersion, v1 as acp};
 pub use client::{Client, Event};
-pub use host::HostTools;
+pub use host::{HostTools, ShellCommand, ShellLimits};
 pub use rpc::{RpcError, SpawnError};
 
 /// Where Tern keeps agents and what it caches about them.
@@ -55,7 +57,8 @@ pub use rpc::{RpcError, SpawnError};
 pub struct Dirs {
 	/// Installed adapters, one directory per agent id.
 	pub agents: PathBuf,
-	/// The registry and its icons, and the agents' release notes.
+	/// The registry and its icons, the agents' release notes, and the model
+	/// directory.
 	pub cache:  PathBuf,
 }
 

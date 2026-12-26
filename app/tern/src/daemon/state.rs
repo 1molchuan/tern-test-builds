@@ -751,6 +751,24 @@ pub fn typed_resume(shell: Option<&str>, file: &str) -> Option<String> {
 	Some(line)
 }
 
+/// What login shell `shell` ([`typed_resume`]'s) is typed to run `tern acp`
+/// with `args`, each quoted where the shell needs it; `None` when it is of no
+/// known [`Flavor`] and an argument would need quotes.
+#[cfg(hosts)]
+pub fn typed_acp(shell: &str, args: &[&str]) -> Option<String> {
+	let flavor = Flavor::of(shell);
+	let mut line = flavor.map_or_else(|| String::from("tern acp"), acp_launcher);
+	for arg in args {
+		line.push(' ');
+		if plain_in_every_shell(arg) {
+			line.push_str(arg);
+		} else {
+			flavor?.quoted_into(arg, &mut line);
+		}
+	}
+	Some(line)
+}
+
 /// Whether `file` is a path as hosts other than Windows write them: rooted
 /// at `/`, and no drive in a `file:` URL's form (`/C:/x`).
 #[cfg(hosts)]
@@ -968,7 +986,7 @@ pub(super) fn runs_omp(argv: &[String]) -> bool {
 }
 
 /// Whether the foreground program is the ACP chat host.
-pub(super) fn runs_acp(argv: &[String]) -> bool {
+pub fn runs_acp(argv: &[String]) -> bool {
 	argv
 		.first()
 		.and_then(|arg| Path::new(arg).file_stem()?.to_str())

@@ -217,6 +217,10 @@
 		gap: 8px;
 		height: 16px;
 	}
+	.ai-origin {
+		display: flex;
+		flex: none;
+	}
 	.ai-model {
 		flex: none;
 		max-width: 52%;

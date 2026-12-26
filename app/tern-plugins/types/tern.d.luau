@@ -1310,6 +1310,8 @@ export type AgentBlock = {
 	delivery_error: string?,
 	--- The session file of the omp it runs, a path on the pane's host, as `tern inspect --json` lists it.
 	omp_session_file: string?,
+	--- The `<agent>:<session>` another agent's chat reported (`claude:…`), what `tern acp --resume` takes.
+	acp_session: string?,
 }
 
 --- Prompt admission: accepted means dispatched by Tern, not acknowledged by the agent.

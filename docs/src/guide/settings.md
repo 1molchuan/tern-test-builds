@@ -8,7 +8,7 @@ Every change applies at once.
 | Page | What it holds |
 | --- | --- |
 | General | Your shell; what new tabs and splits start; copy on select; links; browser data; the Files pane; auto-save; macOS permissions, Windows Explorer integration and other system integration; updates; the tools Tern manages (omp, ovnfs, ABKit) |
-| Agents | The agent new agent blocks run, agent notifications, ACP chats, custom agents and MCP servers |
+| Agents | The agent new agent blocks run, how chats read, agent notifications, status lights, hibernation, ACP chats and their status bar, custom agents and MCP servers |
 | Appearance | Theme, light or dark, terminal backgrounds, interface style (layout, tabs on top or side), panes, fonts, chat style, the cursor |
 | Terminal | Scrolling and scrollback, native program surfaces and command output, folding, the native prompt, security (clipboard, links, notifications from programs) and pasting |
 | Lenses | Each built-in command lens, on or off |
@@ -152,7 +152,7 @@ Keyboard shows the ones your keyboard and preset use.
 | **New session** | ⇧⌘N (Ctrl+Shift+F9) |
 | **Find pane in all sessions…** | ⌃⌥⌘K (Ctrl+Alt+Shift+Space) |
 | **Show running tabs…** | ⌃⌥⌘R (Ctrl+Alt+Shift+D) |
-| **Copy link to chat** (an omp chat) | ⌥⇧⌘C (Ctrl+Alt+Shift+C) |
+| **Copy link to chat** (an agent chat) | ⌥⇧⌘C (Ctrl+Alt+Shift+C) |
 | **Switch host…** | ⌃⌘H (Ctrl+Shift+J) |
 | **Add remote host…** | ⌃⌘N (Ctrl+Shift+Y) |
 

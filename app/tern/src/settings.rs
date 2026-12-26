@@ -1578,6 +1578,23 @@ impl Settings {
 		saved::<Saved>().crash_reports
 	}
 
+	/// The saved [`Settings::agents`] alone, or the defaults: what an open
+	/// agent chat reads each time the file changes, without building every
+	/// setting.
+	#[cfg(native)]
+	pub fn saved_agents() -> agents::AgentSettings {
+		/// The one field read of `settings.json`.
+		#[derive(Deserialize, Default)]
+		#[serde(default)]
+		struct Saved {
+			/// [`Settings::agents`].
+			agents: agents::AgentSettings,
+		}
+		let mut agents = saved::<Saved>().agents;
+		agents.clamp();
+		agents
+	}
+
 	/// The saved [`Settings::background_profiling`] alone, or the default:
 	/// what `tern perf` reads to explain an empty report.
 	#[cfg(native)]

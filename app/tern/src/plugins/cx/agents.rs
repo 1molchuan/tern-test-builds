@@ -23,7 +23,7 @@ use crate::{
 		self as ops, AgentScope, agents, chat, content, ends_turn, exited, last_answer, last_reply,
 		pane_info, text,
 	},
-	session::Pane,
+	session::{Pane, shell_events::SessionHandle},
 	view::Tern,
 };
 
@@ -253,7 +253,13 @@ fn row_with_message(app: &Tern, pane: &Pane, message: Option<String>) -> Json {
 	value["state"] = state(pane).into();
 	value["delivery_error"] = json!(pane.agent.error);
 	value["last_message"] = message.into();
-	value["omp_session_file"] = json!(pane.omp_session());
+	let (omp, acp) = match pane.chat_session() {
+		Some(SessionHandle::Omp(file)) => (Some(file), None),
+		Some(SessionHandle::Acp(session)) => (None, Some(session)),
+		None => (None, None),
+	};
+	value["omp_session_file"] = json!(omp);
+	value["acp_session"] = json!(acp);
 	value
 }
 
@@ -608,6 +614,20 @@ mod tests {
 			}
 		}
 		attach(session, id, screen)
+	}
+
+	/// Gives agent `id` Tern's own chat of Claude Code, in session
+	/// `claude:abc`.
+	fn acp_fixture(session: &mut Session, id: u64) -> std::sync::Arc<parking_lot::Mutex<Vec<u8>>> {
+		let input = fixture(session, id);
+		let hello =
+			json!({"q": "hello", "v": [1], "app": "claude", "features": ["edit", "undo", "send"]});
+		feed(session, id, format!("\x1b_tsp;q;{hello}\x1b\\").as_bytes());
+		feed(session, id, b"\x1b]1337;SetUserVar=tern_acp_session=Y2xhdWRlOmFiYw==\x07");
+		let term = session.pane_mut(id).unwrap().term.as_mut().unwrap();
+		term.respond(|_| {});
+		input.lock().clear();
+		input
 	}
 
 	/// Gives agent `id` a terminal showing `screen`; what Tern sends it lands
@@ -1354,14 +1374,16 @@ mod tests {
 	}
 
 	#[test]
-	fn agents_interrupt_stops_omp_by_its_composer_and_others_by_ctrl_c() {
+	fn agents_interrupt_stops_native_chats_by_their_composer_and_others_by_ctrl_c() {
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
 		let mut agent = |command: &str| {
 			app.session
 				.new_agent(PathBuf::from("/tmp"), command.to_owned(), None)
 		};
 		let (omp, dialect, plain) = (agent("omp"), agent("claude"), agent("other-agent"));
+		let acp = agent("tern acp claude");
 		let omp_input = fixture(&mut app.session, omp);
+		let acp_input = acp_fixture(&mut app.session, acp);
 		// Another program's chat in omp's dialect: its composer may not take
 		// the action.
 		let dialect_input = fixture(&mut app.session, dialect);
@@ -1376,11 +1398,12 @@ mod tests {
 			.respond(|_| {});
 		dialect_input.lock().clear();
 		let plain_input = attach(&mut app.session, plain, stencil_term::Screen::new(80, 24));
-		for id in [omp, dialect, plain] {
+		for id in [omp, acp, dialect, plain] {
 			ops::interrupt(&mut app, id).expect("interrupted");
 		}
 		let stop = json!({"ev": "action", "sf": "s:1", "id": "k", "act": "interrupt"});
 		assert_eq!(*omp_input.lock(), format!("\x1b_tsp;e;{stop}\x1b\\").into_bytes());
+		assert_eq!(*acp_input.lock(), format!("\x1b_tsp;e;{stop}\x1b\\").into_bytes());
 		assert_eq!(*dialect_input.lock(), b"\x03");
 		assert_eq!(*plain_input.lock(), b"\x03");
 
@@ -1592,6 +1615,67 @@ mod tests {
 			format!("\x1b]1337;SetUserVar=omp_session_file={reported}\x07").as_bytes(),
 		);
 		assert_eq!(files(&mut app), (Some(path.to_owned()), None));
+	}
+
+	#[test]
+	fn agents_list_names_another_agents_session_and_knows_its_sleeping_pane() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.session.new_block(crate::settings::BlockKind::Shell);
+		let id = app.session.focus_id().expect("shell");
+		acp_fixture(&mut app.session, id);
+		let listed = |app: &Tern| {
+			let rows = rows(app);
+			let row = rows.iter().find(|row| row["pane"] == lua_id(id));
+			row.map(|row| (row["acp_session"].clone(), row["omp_session_file"].clone()))
+		};
+		assert_eq!(listed(&app), Some((json!("claude:abc"), Json::Null)));
+
+		// Asleep and out of sight, the window holds no terminal of it.
+		let pane = app.session.pane_mut(id).expect("the chat");
+		let chat = pane.chat_session().map(SessionHandle::owned);
+		pane.term = None;
+		pane.hibernated = true;
+		assert_eq!(listed(&app), None);
+		let pane = app.session.pane_mut(id).expect("the chat");
+		pane.agent.listed_session.clone_from(&chat);
+		pane.hibernate_meta = Some(crate::session::HibernatedMeta {
+			snapshot: 1,
+			mirror_gen: 1,
+			title: String::from("Claude"),
+			cwd: String::from("/tmp"),
+			cols: 80,
+			rows: 24,
+			chat,
+			header: Default::default(),
+			tail_screen: Default::default(),
+			loaded: Vec::new(),
+			rebuilt: false,
+		});
+		assert_eq!(listed(&app), Some((json!("claude:abc"), Json::Null)));
+	}
+
+	#[test]
+	fn a_follow_up_the_user_sends_takes_either_chat_over_from_carly() {
+		use stencil_term::{Key, Mods};
+		use stencil_termview::Sending;
+
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		for (command, acp) in [("omp", false), ("tern acp claude", true)] {
+			let id = app
+				.session
+				.new_agent(PathBuf::from("/tmp"), command.to_owned(), None);
+			if acp {
+				acp_fixture(&mut app.session, id);
+			} else {
+				fixture(&mut app.session, id);
+			}
+			for key in [Key::Enter, Key::Char('q')] {
+				app.session.pane_mut(id).expect("agent").agent.carly_turn = true;
+				crate::view::grid_sending(&mut app, id, Sending::Key(key, Mods::CTRL, None));
+				let pane = app.session.pane(id).expect("agent");
+				assert!(!pane.agent.carly_turn, "{command}: Ctrl+{key:?}");
+			}
+		}
 	}
 
 	#[test]

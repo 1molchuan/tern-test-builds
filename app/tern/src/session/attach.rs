@@ -59,6 +59,7 @@ use super::{
 	DEFAULT_SPACE, HibernatedMeta, Node, Pane, Park, PathBuf, Session, Space, Tab, TabColor, Toast,
 	hosts::{self, HostId, LOCAL, Show, Shown, host_of, native, tagged},
 	layout_sync, profile,
+	shell_events::SessionHandle,
 };
 // A browser tab redials the address it came from (it cannot start a daemon).
 #[cfg(wasm)]
@@ -3185,6 +3186,7 @@ impl Session {
 					cols,
 					rows,
 					omp_session_file,
+					acp_session,
 					keep_awake,
 					header,
 					tail_screen,
@@ -3214,7 +3216,7 @@ impl Session {
 						cwd,
 						cols,
 						rows,
-						omp_session_file,
+						chat: SessionHandle::listed(omp_session_file, acp_session),
 						header,
 						tail_screen,
 						loaded: loaded_chunks,
@@ -3242,8 +3244,8 @@ impl Session {
 					if !meta.cwd.is_empty() {
 						p.dir.path = PathBuf::from(&meta.cwd);
 					}
-					if let Some(file) = &meta.omp_session_file {
-						p.agent.listed_omp_session = Some(file.clone());
+					if let Some(chat) = &meta.chat {
+						p.agent.listed_session = Some(chat.clone());
 					}
 					meta.title.clone_into(&mut p.title);
 					p.ended = None;
@@ -3613,8 +3615,8 @@ impl Session {
 	}
 
 	/// Applies host `host`'s client events, the list of clients once it
-	/// arrived, the omp sessions its panes run
-	/// ([`Pane::listed_omp_session`](crate::session::Pane::listed_omp_session))
+	/// arrived, the chat sessions its panes run
+	/// ([`AgentTurn::listed_session`](crate::session::AgentTurn::listed_session))
 	/// and the directories its panes moved to; true when who is attached or
 	/// a pane's directory changed.
 	fn hear_host(&mut self, host: HostId) -> bool {
@@ -3642,11 +3644,12 @@ impl Session {
 		// A re-inspection after the link came back is the newer answer.
 		let relisted = answer(&mut p.relisted).map(|inspect| inspect.panes);
 		let mut dirs = relisted.or(listed).unwrap_or_default();
-		let omp: Vec<_> = dirs
+		let chats: Vec<_> = dirs
 			.iter_mut()
 			.map(|d| {
 				let sleep = (!p.sleep_changed.contains(&d.pane)).then_some((d.keep_awake, d.can_sleep));
-				(tagged(host, d.pane), d.omp_session_file.take(), sleep)
+				let chat = SessionHandle::listed(d.omp_session_file.take(), d.acp_session.take());
+				(tagged(host, d.pane), chat, sleep)
 			})
 			.collect();
 		// A pane the feed told moved since the question was asked is where
@@ -3661,9 +3664,9 @@ impl Session {
 			.into_iter()
 			.map(|d| (tagged(host, d.pane), d.cwd, d.followed))
 			.collect();
-		for (id, file, sleep) in omp {
+		for (id, chat, sleep) in chats {
 			if let Some(pane) = self.pane_mut(id) {
-				pane.agent.listed_omp_session = file;
+				pane.agent.listed_session = chat;
 				if let Some((keep_awake, can_sleep)) = sleep {
 					changed |= (pane.keep_awake, pane.can_sleep) != (keep_awake, can_sleep);
 					pane.keep_awake = keep_awake;
@@ -3895,9 +3898,10 @@ pub struct Place {
 /// Whether stopping its daemon loses nothing of pane `pane`, whose processes
 /// the daemon reported as `process` (`None`: it could not say). It does
 /// when the program ended, or nothing runs in front of it: a shell started
-/// for its prompt (no command of its own) alone, or an agent between turns
-/// whose session the next daemon resumes. An agent's turn counts only from
-/// daemons that say whether it works (they report how long it was quiet).
+/// for its prompt (no command of its own) alone, or a chat between turns
+/// whose session the next daemon resumes, typed in the shell or an agent
+/// block's own command. A chat's turn counts only from daemons that say
+/// whether it works (they report how long it was quiet).
 #[cfg(native)]
 fn rests(pane: &wire::PaneInfo, process: Option<&wire::ProcessInfo>) -> bool {
 	use crate::program::Program;
@@ -3913,14 +3917,22 @@ fn rests(pane: &wire::PaneInfo, process: Option<&wire::ProcessInfo>) -> bool {
 	let Some(front) = &process.foreground else {
 		return false;
 	};
+	let chat = pane.chat_session().is_some_and(|session| match session {
+		SessionHandle::Omp(_) => {
+			Program::of_process(&profile::shell_name(&front.name), &front.argv) == Program::Omp
+		},
+		SessionHandle::Acp(_) => crate::daemon::runs_acp(&front.argv),
+	});
+	if chat {
+		return pane.quiet_ms > 0 && !pane.working;
+	}
 	if front.pid == child.pid {
 		let name = profile::shell_name(&child.name);
 		let shell = Program::named(&name) == Program::Shell;
 		let command = profile::command_flag(&pane.program);
 		return shell && !pane.args.iter().any(|arg| arg == command);
 	}
-	let agent = Program::of_process(&profile::shell_name(&front.name), &front.argv) == Program::Omp;
-	agent && pane.omp_session_file.is_some() && pane.quiet_ms > 0 && !pane.working
+	false
 }
 
 /// What the inspection on its way on `rx` answered, if it has; `rx` is
@@ -4423,6 +4435,12 @@ fn install_taken_terminal(
 	} else {
 		pane.wake_error = None;
 	}
+	// The same program's screen, sent again after the link was down.
+	let resent = !was_restarting
+		&& !pane.hibernated
+		&& !pane.waking
+		&& pane.instance == taken.instance
+		&& pane.commands.running.is_some();
 	pane.instance = taken.instance;
 	if let Some(histories) = histories {
 		histories.retain(|(id, inst, _)| *id != pane.id || *inst == taken.instance);
@@ -4438,6 +4456,11 @@ fn install_taken_terminal(
 	pane.hibernate_meta = None;
 	pane.cold_search = None;
 	seed(pane);
+	if resent && pane.commands.running.is_none() {
+		// Its command ended meanwhile, and its chat with it.
+		pane.commands.handles.command_started();
+		pane.commands.tracked = true;
+	}
 }
 
 /// Sleeping pane `pane`'s (the daemon's id) terminal, from what its daemon
@@ -4489,6 +4512,13 @@ fn seed(pane: &mut Pane) {
 		screen.title().clone_into(&mut pane.title);
 		// A TUI can replace its title with the conversation topic. Restore
 		// the command without replaying start hooks or restarting its clock.
+		if screen.command_running() {
+			// What the screen and the daemon say of its chat holds, not what
+			// this window read before: it may have started, or moved to
+			// another session, unseen.
+			pane.commands.handles.command_started();
+			pane.commands.tracked = false;
+		}
 		if let Some(line) = screen.command_line() {
 			if pane
 				.commands

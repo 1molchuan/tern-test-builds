@@ -721,6 +721,8 @@ pub enum Update {
 		rows:             u16,
 		/// The session file the omp it ran reported, which waking resumes.
 		omp_session_file: Option<String>,
+		/// The `<agent>:<session>` the `tern acp` chat it ran reported.
+		acp_session:      Option<String>,
 		/// It is pinned awake.
 		keep_awake:       bool,
 		/// The surface snapshot's header.

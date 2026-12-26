@@ -3,7 +3,7 @@
 //!
 //! A `models: {availableModels: [{modelId, name, description?}],
 //! currentModelId}` state on `session/new|load|resume` results (Gemini,
-//! Qwen, `OpenCode`) or on `initialize._meta.modelState` (Grok), switched
+//! Qwen, Antigravity) or on `initialize._meta.modelState` (Grok), switched
 //! with [`SET_MODEL`] `{sessionId, modelId}`.
 //!
 //! Parsing is lenient: models without an id are skipped, a missing name
@@ -38,7 +38,7 @@ pub struct Model {
 }
 
 impl Models {
-	/// `models` of a session/new|load|resume result (Gemini, Qwen, `OpenCode`);
+	/// `models` of a session/new|load|resume result (Gemini, Qwen, Antigravity);
 	/// `None` without one or without a single model.
 	pub fn from_response(result: &Value) -> Option<Self> {
 		Self::parse(result.get("models")?)

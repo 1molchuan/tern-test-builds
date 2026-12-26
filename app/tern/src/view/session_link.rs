@@ -1,11 +1,14 @@
-//! Links to omp sessions.
+//! Links to agent chats: omp's, and Tern's own for the other agents.
 //!
-//! Copy link to chat (an omp chat's pane menu, its tab's menu, the palette,
+//! Copy link to chat (a chat's pane menu, its tab's menu, the palette,
 //! ⌥⇧⌘C) puts `tern://omp?…` ([`Link`]) on the clipboard: as text,
 //! and as a link named after the chat for notes that keep rich text. The
-//! link names the session file omp reported (what `omp --resume` takes) and
-//! the pane it ran in, by its daemon's id, with its host by name when that
-//! is not this machine.
+//! link names the session the chat reported (the file `omp --resume` takes,
+//! or the `<agent>:<session>` `tern acp --resume` does, with the folder it
+//! works in, where its agent finds it) and the pane it ran in, by its
+//! daemon's id, with its host by name when that is not this machine. Every
+//! chat's link starts with `tern://omp`, so an older Tern still finds the
+//! pane of another agent's.
 //!
 //! The system hands Tern the link when it is opened later ([`open_url`]),
 //! often as it launches Tern: the link then waits for what it names
@@ -17,13 +20,14 @@
 //! machine) in the one
 //! the daemon says holds it, which a worker asks it to show
 //! ([`Show::Pane`]). Once no pane runs the session any more, it resumes in
-//! a new tab (`omp --resume`) in a session on its host, once the user
+//! a new tab in a session on its host, once the user
 //! agrees: any page or document can offer the link
 //! ([`super::ask::resume_session`]). A session omp keeps on this machine
 //! (its file is in omp's own sessions folder, where nothing from outside
-//! puts one) resumes without the question. A link that names no session
-//! file (an omp that never reported one) finds the pane it ran in while
-//! that still shows an omp chat.
+//! puts one) resumes without the question; another agent's always asks, as
+//! Tern does not read where the agents keep theirs. A link that names no
+//! session (a chat that never reported one) finds the pane it ran in while
+//! that still shows a chat.
 
 use std::path::{Path, PathBuf};
 
@@ -41,6 +45,7 @@ use crate::{
 	session::{
 		Launch, Pane,
 		hosts::{self, HostId, LOCAL},
+		shell_events::SessionHandle,
 	},
 	themes,
 };
@@ -52,34 +57,38 @@ const VERSION: &str = "1";
 /// The longest link read.
 const MAX_LINK: usize = 8 << 10;
 
-/// A link to an omp session: `tern://omp?v=1&pane=<id>[&session=<file>]`
-/// `[&host=<name>]` (query values form-encoded).
+/// A link to a chat: `tern://omp?v=1&pane=<id>[&session=<session>]`
+/// `[&cwd=<folder>][&host=<name>]` (query values form-encoded).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
 	/// The pane the session ran in, as its daemon numbers it.
 	pub pane:    u64,
-	/// The session file, when omp reported it.
-	pub session: Option<String>,
+	/// The session, when the chat reported it.
+	pub session: Option<SessionHandle>,
+	/// The folder another agent's chat works in: its agent looks its session
+	/// up there.
+	pub cwd:     Option<String>,
 	/// The host the session ran on, by name; `None`: this machine.
 	pub host:    Option<String>,
 }
 
 impl Link {
 	/// Reads a link; `None` for anything but a well-formed `tern://omp` link
-	/// of [`VERSION`] (unknown fields are skipped, a session that is no
-	/// session file is dropped).
+	/// of [`VERSION`] (unknown fields are skipped, a malformed session and a
+	/// folder that is no absolute path are dropped).
 	pub fn parse(url: &str) -> Option<Self> {
 		let url = url.trim();
 		if url.len() > MAX_LINK || !is_link(url) {
 			return None;
 		}
 		let parsed = url::Url::parse(url).ok()?;
-		let (mut version, mut pane, mut session, mut host) = (None, None, None, None);
+		let (mut version, mut pane, mut session, mut cwd, mut host) = (None, None, None, None, None);
 		for (key, value) in parsed.query_pairs() {
 			match &*key {
 				"v" => version = Some(value.into_owned()),
 				"pane" => pane = value.parse::<u64>().ok().filter(|&p| hosts::native(p) == p),
-				"session" => session = crate::daemon::session_file(&value).map(str::to_owned),
+				"session" => session = SessionHandle::parse(&value).map(SessionHandle::owned),
+				"cwd" => cwd = Some(value.into_owned()).filter(|dir| is_folder(dir)),
 				"host" => host = Some(value.trim().to_owned()).filter(|h| !h.is_empty()),
 				_ => {},
 			}
@@ -87,7 +96,7 @@ impl Link {
 		if version.as_deref() != Some(VERSION) {
 			return None;
 		}
-		Some(Self { pane: pane?, session, host })
+		Some(Self { pane: pane?, session, cwd, host })
 	}
 
 	/// The link as text.
@@ -97,13 +106,22 @@ impl Link {
 			.append_pair("v", VERSION)
 			.append_pair("pane", &self.pane.to_string());
 		if let Some(session) = &self.session {
-			query.append_pair("session", session);
+			query.append_pair("session", session.borrowed().text());
+		}
+		if let Some(cwd) = &self.cwd {
+			query.append_pair("cwd", cwd);
 		}
 		if let Some(host) = &self.host {
 			query.append_pair("host", host);
 		}
 		format!("{PREFIX}?{}", query.finish())
 	}
+}
+
+/// Whether `dir` is an absolute path on some host, POSIX's or Windows'.
+fn is_folder(dir: &str) -> bool {
+	(dir.starts_with('/') || crate::pathlink::windows_absolute(dir).is_some())
+		&& !dir.chars().any(char::is_control)
 }
 
 /// Whether `url` is meant as a session link (whatever is wrong with it):
@@ -141,14 +159,14 @@ enum Found {
 	Failed(String),
 }
 
-/// Whether pane `pane` runs an omp chat a link can name: its program runs,
-/// showing omp's chat or having reported an omp session.
-fn runs_omp(pane: &Pane) -> bool {
-	pane.term.is_some() && (pane.shows_omp() || pane.omp_session().is_some())
+/// Whether pane `pane` runs a chat a link can name: its program runs,
+/// showing omp's chat or Tern's own, or having reported a session.
+fn runs_chat(pane: &Pane) -> bool {
+	pane.term.is_some() && (pane.shows_omp() || pane.chat_session().is_some())
 }
 
 /// The pane of the active tab a link names: the focused one when it runs
-/// omp, else the tab's first that does (Copy link to chat's from the tab
+/// a chat, else the tab's first that does (Copy link to chat's from the tab
 /// menu, the palette and its keys).
 pub fn tab_pane(app: &Tern) -> Option<u64> {
 	let tab = app.session.tab()?;
@@ -157,13 +175,13 @@ pub fn tab_pane(app: &Tern) -> Option<u64> {
 		.find(|&id| shows(app, id))
 }
 
-/// Whether pane `id` runs an omp chat a link can name (the pane menu offers
+/// Whether pane `id` runs a chat a link can name (the pane menu offers
 /// Copy link to chat).
 pub fn shows(app: &Tern, id: u64) -> bool {
-	app.session.pane(id).is_some_and(runs_omp)
+	app.session.pane(id).is_some_and(runs_chat)
 }
 
-/// Whether tab `id` has a pane running an omp chat (its tab menu offers
+/// Whether tab `id` has a pane running a chat (its tab menu offers
 /// Copy link to chat).
 pub fn tab_shows(app: &Tern, id: u64) -> bool {
 	app.session
@@ -171,20 +189,24 @@ pub fn tab_shows(app: &Tern, id: u64) -> bool {
 		.is_some_and(|tab| tab.root.leaves().into_iter().any(|pane| shows(app, pane)))
 }
 
-/// The link to pane `id`'s omp session; `None` when it runs none.
+/// The link to pane `id`'s chat; `None` when it runs none.
 fn link_of(app: &Tern, id: u64) -> Option<Link> {
-	let pane = app.session.pane(id).filter(|p| runs_omp(p))?;
+	let pane = app.session.pane(id).filter(|p| runs_chat(p))?;
 	let host = hosts::host_of(id);
+	let session = pane.chat_session();
 	Some(Link {
 		pane:    hosts::native(id),
-		session: pane.omp_session().map(str::to_owned),
+		session: session.map(SessionHandle::owned),
+		cwd:     matches!(session, Some(SessionHandle::Acp(_)))
+			.then(|| pane.dir.path.to_string_lossy().into_owned())
+			.filter(|dir| is_folder(dir)),
 		host:    (host != LOCAL)
 			.then(|| app.session.host(host).map(|h| h.name.clone()))
 			.flatten(),
 	})
 }
 
-/// Copies the link to the active tab's omp session ([`tab_pane`]): the
+/// Copies the link to the active tab's chat ([`tab_pane`]): the
 /// link as text, and a link named after the chat as HTML; a toast says so.
 pub fn copy(app: &mut Tern) {
 	let Some(id) = tab_pane(app) else {
@@ -225,7 +247,7 @@ fn escape_html(text: &str) -> String {
 	out
 }
 
-/// Comes back to the omp session a link names, which the system opened;
+/// Comes back to the chat a link names, which the system opened;
 /// `false` for any other link.
 pub fn open_url(app: &mut Tern, url: &str) -> bool {
 	if !is_link(url) {
@@ -297,7 +319,7 @@ fn open(app: &mut Tern, link: Link) {
 		ask_daemon(app, link);
 		return;
 	}
-	resume(app, host, link.session.as_deref());
+	resume(app, host, link);
 }
 
 /// Follows the links [`open`] held back once this machine's daemon settled;
@@ -319,9 +341,9 @@ pub(in crate::view) fn open_held(app: &mut Tern) {
 	}
 }
 
-/// The pane of this window on host `host` whose running omp has `link`'s
+/// The pane of this window on host `host` whose running chat has `link`'s
 /// session (the pane it ran in first), else, for a link naming none, that
-/// pane while it shows an omp chat.
+/// pane while it shows a chat.
 fn find(app: &Tern, host: HostId, link: &Link) -> Option<u64> {
 	let ran_in = hosts::tagged(host, link.pane);
 	let mut panes = app
@@ -331,7 +353,7 @@ fn find(app: &Tern, host: HostId, link: &Link) -> Option<u64> {
 		.filter(|p| hosts::host_of(p.id) == host && p.term.is_some());
 	match &link.session {
 		Some(session) => panes
-			.filter(|p| p.omp_session() == Some(session.as_str()))
+			.filter(|p| p.chat_session() == Some(session.borrowed()))
 			.min_by_key(|p| p.id != ran_in)
 			.map(|p| p.id),
 		None => panes
@@ -404,7 +426,7 @@ fn running(panes: &[PaneInfo], link: &Link) -> Option<u64> {
 	let mut live = panes.iter().filter(|p| p.exited.is_none());
 	match &link.session {
 		Some(session) => live
-			.filter(|p| p.omp_session_file.as_deref() == Some(session.as_str()))
+			.filter(|p| p.chat_session() == Some(session.borrowed()))
 			.min_by_key(|p| p.pane != link.pane)
 			.map(|p| p.pane),
 		None => live.find(|p| p.pane == link.pane).map(|p| p.pane),
@@ -429,7 +451,7 @@ fn poll(app: &mut Tern) {
 	for (link, found) in answers {
 		match found {
 			Found::Shown => {},
-			Found::Gone => resume(app, LOCAL, link.session.as_deref()),
+			Found::Gone => resume(app, LOCAL, link),
 			Found::Failed(error) => {
 				tracing::warn!(%error, "cannot look up a session link in the daemon");
 				stencil_kit::toast_level(
@@ -444,13 +466,13 @@ fn poll(app: &mut Tern) {
 	}
 }
 
-/// Resumes omp session file `session` in a new tab on host `host`
-/// ([`resume_confirmed`]): at once when omp keeps the file on this machine
+/// Resumes `link`'s session in a new tab on host `host`
+/// ([`resume_confirmed`]): at once when omp keeps its file on this machine
 /// ([`kept_by_omp`]), else once the user agrees
 /// ([`super::ask::resume_session`]). A toast says why when there is nothing
 /// to resume.
-fn resume(app: &mut Tern, host: HostId, session: Option<&str>) {
-	let Some(file) = session else {
+fn resume(app: &mut Tern, host: HostId, link: Link) {
+	let Some(session) = link.session else {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
@@ -459,11 +481,12 @@ fn resume(app: &mut Tern, host: HostId, session: Option<&str>) {
 		);
 		return;
 	};
-	if host == LOCAL && kept_by_omp(app, file) {
-		resume_confirmed(app, host, file);
-	} else if resumable(app, host, file).is_some() {
+	let handle = session.borrowed();
+	if host == LOCAL && matches!(handle, SessionHandle::Omp(file) if kept_by_omp(app, file)) {
+		resume_confirmed(app, host, handle, None);
+	} else if resumable(app, host, handle, link.cwd.as_deref()).is_some() {
 		let on = host_label(app, host);
-		super::ask::resume_session(app, host, file.to_owned(), &on);
+		super::ask::resume_session(app, host, session, link.cwd, &on);
 	}
 }
 
@@ -499,21 +522,25 @@ fn in_sessions(file: &Path, agents: impl IntoIterator<Item = PathBuf>) -> bool {
 	})
 }
 
-/// Resumes omp session file `file` in a new tab of a session on host
-/// `host`, the user having agreed to the link's question or the link
-/// needing none.
+/// Resumes chat session `session` (another agent's in `cwd`) in a new tab
+/// of a session on host `host`, the user having agreed to the link's
+/// question or the link needing none.
 ///
 /// The session is the current one when it is that host's; Tern is brought
 /// forward. A toast says why when it no longer can.
-pub fn resume_confirmed(app: &mut Tern, host: HostId, file: &str) {
-	let Some((space, line)) = resumable(app, host, file) else {
+pub fn resume_confirmed(
+	app: &mut Tern,
+	host: HostId,
+	session: SessionHandle<&str>,
+	cwd: Option<&str>,
+) {
+	let Some((space, launch)) = resumable(app, host, session, cwd) else {
 		return;
 	};
 	if let Some(space) = space {
 		app.session.switch_space(space);
 	}
-	app.session
-		.new_tab_with(Launch { command: Some(line), ..Launch::default() });
+	app.session.new_tab_with(launch);
 	stencil_kit::toast(
 		&mut app.ui,
 		&tr!("stage.session_link.resumed_the_session"),
@@ -522,16 +549,26 @@ pub fn resume_confirmed(app: &mut Tern, host: HostId, file: &str) {
 	super::notices::bring_forward(app, None);
 }
 
-/// How omp session file `file` resumes on host `host`: the session to
-/// switch to first (`None`: the current one) and the line its shell is
-/// typed. `None`, a toast saying why, when the file is gone, the host has
-/// no session open in this window or Tern can't quote for its shell.
-fn resumable(app: &mut Tern, host: HostId, file: &str) -> Option<(Option<u64>, String)> {
+/// How chat session `session` (another agent's in `cwd`) resumes on host
+/// `host`: the session to switch to first (`None`: the current one) and
+/// what its tab runs. `None`, a toast saying why, when the file or folder is
+/// gone, the host has no session open in this window or Tern can't quote
+/// for its shell.
+fn resumable(
+	app: &mut Tern,
+	host: HostId,
+	session: SessionHandle<&str>,
+	cwd: Option<&str>,
+) -> Option<(Option<u64>, Launch)> {
 	let on = host_label(app, host);
 	let fail = |app: &mut Tern, title: &str, why: &str| {
 		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, title, why);
 	};
-	if host == LOCAL && !Path::new(file).is_file() {
+	let gone = match session {
+		SessionHandle::Omp(file) => (!Path::new(file).is_file()).then_some(file),
+		SessionHandle::Acp(_) => cwd.filter(|dir| !Path::new(dir).is_dir()),
+	};
+	if let Some(file) = gone.filter(|_| host == LOCAL) {
 		fail(
 			app,
 			&tr!("stage.session_link.the_session_is_gone"),
@@ -553,6 +590,18 @@ fn resumable(app: &mut Tern, host: HostId, file: &str) -> Option<(Option<u64>, S
 		};
 		Some(space)
 	};
+	let file = match session {
+		SessionHandle::Omp(file) => file,
+		// A session's id needs no quotes in any shell, and the host runs its
+		// own Tern for `tern acp`.
+		SessionHandle::Acp(id) => {
+			return Some((space, Launch {
+				cwd: cwd.map(PathBuf::from),
+				command: Some(format!("tern acp --resume {id}")),
+				..Launch::default()
+			}));
+		},
+	};
 	let shell = shell_on(app, host);
 	let Some(line) = crate::cloud::resume_line(shell.as_deref(), file) else {
 		let why = tr!(
@@ -563,7 +612,7 @@ fn resumable(app: &mut Tern, host: HostId, file: &str) -> Option<(Option<u64>, S
 		fail(app, &tr!("stage.session_link.couldn_t_resume_the_session"), &why);
 		return None;
 	};
-	Some((space, line))
+	Some((space, Launch { command: Some(line), ..Launch::default() }))
 }
 
 /// The login shell a new block on host `host` runs, as its setting names
@@ -593,18 +642,30 @@ fn host_label(app: &Tern, host: HostId) -> String {
 mod tests {
 	use super::*;
 
-	/// A link reads back as it was written, whatever its session file and
-	/// host hold; a link of another version, without a pane or not Tern's
-	/// reads as none, and a session that is no session file is dropped.
+	/// A link reads back as it was written, whatever its session and host
+	/// hold; a link of another version, without a pane or not Tern's reads as
+	/// none, and a session or folder that is not well formed is dropped.
 	#[test]
 	fn links_round_trip_and_reject_what_they_cannot_find() {
 		let link = Link {
 			pane:    42,
-			session: Some(String::from("/Users/me/.omp/agent/sessions/a b&c/1_x.jsonl")),
+			session: Some(SessionHandle::Omp(String::from(
+				"/Users/me/.omp/agent/sessions/a b&c/1_x.jsonl",
+			))),
+			cwd:     None,
 			host:    Some(String::from("build box")),
 		};
 		assert_eq!(Link::parse(&link.to_url()), Some(link));
-		let local = Link { pane: 7, session: None, host: None };
+		let claude = Link {
+			pane:    42,
+			session: Some(SessionHandle::Acp(String::from("claude:0b9e-4f"))),
+			cwd:     Some(String::from("/w/a b&c")),
+			host:    None,
+		};
+		assert_eq!(Link::parse(&claude.to_url()), Some(claude));
+		let injected = "tern://omp?v=1&pane=7&session=claude%3Aa%3Brm&cwd=..%2Fx";
+		assert_eq!(Link::parse(injected).map(|l| (l.session, l.cwd)), Some((None, None)));
+		let local = Link { pane: 7, session: None, cwd: None, host: None };
 		assert_eq!(local.to_url(), "tern://omp?v=1&pane=7");
 		assert_eq!(Link::parse("TERN://OMP?v=1&pane=7"), Some(local));
 		assert_eq!(Link::parse("tern://omp?v=2&pane=7"), None);
@@ -615,6 +676,43 @@ mod tests {
 			Link::parse("tern://omp?v=1&pane=7&session=relative.jsonl").map(|l| l.session),
 			Some(None)
 		);
+	}
+
+	/// A link copied from another agent's chat names its session and folder:
+	/// opened with the pane there it finds it, and once the pane is gone it
+	/// runs that session again in that folder.
+	#[test]
+	fn another_agents_chat_comes_back_from_its_link() {
+		let folder = tempfile::tempdir().expect("tmp");
+		let mut app = Tern::new(crate::session::Session::new(
+			crate::settings::Settings::default(),
+			PathBuf::from("/tmp"),
+			true,
+		));
+		let id =
+			app.session
+				.new_agent(folder.path().to_path_buf(), String::from("tern acp claude"), None);
+		let mut screen = stencil_term::Screen::new(80, 24);
+		// `claude:abc`.
+		screen.feed(b"\x1b]1337;SetUserVar=tern_acp_session=Y2xhdWRlOmFiYw==\x07");
+		let pane = app.session.pane_mut(id).expect("the chat");
+		pane.term = Some(stencil_term::Terminal::remote(
+			screen,
+			crate::session::tests::Played,
+			&stencil_term::Inbox::new(),
+		));
+		let link = Link::parse(&link_of(&app, id).expect("a link").to_url()).expect("reads back");
+		assert_eq!(find(&app, LOCAL, &link), Some(id));
+
+		app.session.close_pane(id);
+		assert_eq!(find(&app, LOCAL, &link), None);
+		let session = link.session.as_ref().expect("its session").borrowed();
+		resume_confirmed(&mut app, LOCAL, session, link.cwd.as_deref());
+		let pane = app.session.focus_id().and_then(|id| app.session.pane(id));
+		let pane = pane.expect("a new tab");
+		assert_ne!(pane.id, id);
+		assert_eq!(pane.agent.command.as_deref(), Some("tern acp --resume claude:abc"));
+		assert_eq!(pane.dir.path, folder.path());
 	}
 
 	/// Only a file that really lies in an agent directory's sessions folder
@@ -660,7 +758,8 @@ mod tests {
 			keep_open: false,
 			title: String::new(),
 			followed: false,
-			omp_session_file: file.map(str::to_owned),
+			omp_session_file: file.filter(|f| f.starts_with('/')).map(str::to_owned),
+			acp_session: file.filter(|f| !f.starts_with('/')).map(str::to_owned),
 			quiet_ms: 0,
 			working: false,
 			hibernated: false,
@@ -669,9 +768,16 @@ mod tests {
 			settled: false,
 		};
 		let file = "/s/1.jsonl";
-		let link = Link { pane: 3, session: Some(file.to_owned()), host: None };
-		let panes = [info(5, Some(file), None), info(3, Some("/s/2.jsonl"), None)];
+		let omp = Some(SessionHandle::Omp(file.to_owned()));
+		let link = Link { pane: 3, session: omp, cwd: None, host: None };
+		let panes = [
+			info(5, Some(file), None),
+			info(3, Some("/s/2.jsonl"), None),
+			info(8, Some("claude:abc"), None),
+		];
 		assert_eq!(running(&panes, &link), Some(5));
+		let claude = Some(SessionHandle::Acp(String::from("claude:abc")));
+		assert_eq!(running(&panes, &Link { session: claude, ..link.clone() }), Some(8));
 		assert_eq!(running(&[info(5, Some(file), Some(0))], &link), None);
 		let unnamed = Link { session: None, ..link };
 		assert_eq!(running(&panes, &unnamed), Some(3));

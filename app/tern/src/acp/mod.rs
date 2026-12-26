@@ -6,7 +6,9 @@
 //!   --sessions] [--model <model>] [--effort <level>] [--mode <mode>] [--prompt
 //!   <text>] [--add-dir <path>]…` opens agent `id`'s chat; `tern acp --resume
 //!   <id>:<session>` (or `--fork`, with `--handoff <token>` naming what the
-//!   fork handed over) is how the daemon reopens one.
+//!   fork handed over) is how the daemon reopens one; `tern acp <id> --carried
+//!   <token>` goes on with a conversation that came from another machine
+//!   ([`tern_acpchat::carry`]).
 //! - Sessions get Settings › Agents' MCP servers for the agent
 //!   ([`mcp_servers`]) and the `--add-dir` directories, which a `/fork` hands
 //!   its copy, as the chat has them then, along with the message a 'Fork from
@@ -21,7 +23,10 @@
 //! Errors in the arguments exit 2.
 
 mod args;
+mod diagnostics;
 mod fork;
+mod open;
+mod opencode;
 mod pane;
 mod typed;
 
@@ -29,8 +34,9 @@ use std::{
 	collections::BTreeMap,
 	ffi::{OsStr, OsString},
 	io::Write as _,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	process::{Command, ExitCode},
+	time::Duration,
 };
 
 use stencil_acp::{
@@ -38,7 +44,9 @@ use stencil_acp::{
 	catalog::{self, Agent, Custom, Inputs},
 	registry,
 };
-use tern_acpchat::{Exit, ForkHook, ForkRequest, Forward, Launch, Start, Target};
+use tern_acpchat::{
+	Branch, Exit, ForkHook, ForkRequest, Forward, Launch, Start, Target, carry::Waiting,
+};
 
 use self::args::Invocation;
 use crate::{
@@ -46,7 +54,7 @@ use crate::{
 	exec,
 	settings::{
 		Settings,
-		agents::{AgentSettings, McpServer, McpTransport},
+		agents::{AgentSettings, ChatFact, McpServer, McpTransport},
 	},
 };
 
@@ -54,43 +62,51 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Chat {
 	/// Reads this target machine's defaults for a delegated launch.
-	delegated: bool,
+	delegated:    bool,
 	/// Which session.
-	start:     Start,
+	start:        Start,
 	/// A model to select.
-	model:     Option<String>,
+	model:        Option<String>,
 	/// A reasoning effort to select.
-	effort:    Option<String>,
+	effort:       Option<String>,
 	/// A mode to select.
-	mode:      Option<String>,
+	mode:         Option<String>,
 	/// A first prompt to send.
-	prompt:    Option<String>,
+	prompt:       Option<String>,
 	/// Directories the session may reach besides the working directory, as
 	/// given (relative ones against it).
-	add_dirs:  Vec<PathBuf>,
+	add_dirs:     Vec<PathBuf>,
 	/// The token of what the fork this chat opens handed over
 	/// (`--handoff`, with `--fork`).
-	handoff:   Option<String>,
+	handoff:      Option<String>,
+	/// The token of the conversation from another machine it goes on with
+	/// (`--carried`).
+	carried:      Option<String>,
 	/// The directory the session runs in, as given (relative to the working
 	/// directory): `codex -C DIR`.
-	cwd:       Option<PathBuf>,
+	cwd:          Option<PathBuf>,
 	/// What the agent gets as typed with its CLI, beyond what ACP sets.
-	forward:   Forward,
+	forward:      Forward,
+	/// Whether each permission request is allowed once without asking:
+	/// `opencode --auto`.
+	auto_approve: bool,
 }
 
 impl Default for Chat {
 	fn default() -> Self {
 		Self {
-			delegated: false,
-			start:     Start::New,
-			model:     None,
-			effort:    None,
-			mode:      None,
-			prompt:    None,
-			add_dirs:  Vec::new(),
-			handoff:   None,
-			cwd:       None,
-			forward:   Forward::default(),
+			delegated:    false,
+			start:        Start::New,
+			model:        None,
+			effort:       None,
+			mode:         None,
+			prompt:       None,
+			add_dirs:     Vec::new(),
+			handoff:      None,
+			carried:      None,
+			cwd:          None,
+			forward:      Forward::default(),
+			auto_approve: false,
 		}
 	}
 }
@@ -152,6 +168,13 @@ fn direct(id: &str, chat: Chat) -> ExitCode {
 	let settings = Settings::load();
 	let agents = detect(&settings, &dirs, &path);
 	let Some(agent) = agents.iter().find(|agent| agent.id == id).cloned() else {
+		if let Some(token) = &chat.carried {
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!("cli.acp_mod.carried_no_agent", id = id, token = token.as_str())
+			);
+			return ExitCode::from(2);
+		}
 		stencil_trace::errln!(
 			"{}",
 			stencil_i18n::tr!(
@@ -294,9 +317,12 @@ fn run_chat(
 	};
 	// A directory that isn't one is the CLI's to report.
 	let cwd = match chat.cwd {
-		Some(dir) => match cwd.join(dir) {
-			dir if dir.is_dir() => dir,
-			_ => return Exit::Passthrough,
+		Some(dir) => match folder(&cwd.join(dir)) {
+			Some(dir) => {
+				announce(&dir);
+				dir
+			},
+			None => return Exit::Passthrough,
 		},
 		None => cwd,
 	};
@@ -304,8 +330,16 @@ fn run_chat(
 		.iter()
 		.all(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()));
 	let mut add_dirs: Vec<PathBuf> = chat.add_dirs.iter().map(|dir| cwd.join(dir)).collect();
-	let start = chat.start;
-	// A fork gets the folders of the chat it forked.
+	let mut start = chat.start;
+	if start == Start::Continue
+		&& agent.id == opencode::ID
+		&& agent.source == catalog::Source::BuiltIn
+		&& let Some(found) = opencode::newest(&agent, &cwd)
+	{
+		start = found;
+	}
+	let mut branch = Branch::default();
+	// A fork gets the folders of the chat it forked, cut where it said.
 	if matches!(start, Start::Fork(_))
 		&& let Some(token) = &chat.handoff
 	{
@@ -315,6 +349,7 @@ fn run_chat(
 			stencil_trace::errln!("{}", stencil_i18n::tr!("cli.acp_mod.handoff_gone"));
 			return Exit::Quit(1);
 		};
+		branch = handoff.branch;
 		for dir in handoff.dirs {
 			if !add_dirs.contains(&dir) {
 				add_dirs.push(dir);
@@ -323,7 +358,7 @@ fn run_chat(
 	}
 	let fork: Option<ForkHook> = in_pane.then(|| {
 		let cache = dirs.cache.clone();
-		Box::new(move |request: &ForkRequest<'_>| fork::fork_pane(&cache, request)) as _
+		Box::new(move |request: ForkRequest<'_>| fork::fork_pane(&cache, request)) as _
 	});
 	let mcp_servers = mcp_servers(settings, &agent.id);
 	// Codex may keep the pane's variables from the commands it runs.
@@ -332,8 +367,30 @@ fn run_chat(
 	}
 	let host_tools = host_tools(settings, &agent.id);
 	// The chat creates it when it first writes there.
-	let state_dir =
-		crate::daemon::state_dir().map_or_else(|| dirs.cache.join("state"), |dir| dir.join("acp"));
+	let state_dir = state_dir().unwrap_or_else(|| dirs.cache.join("state"));
+	tern_acpchat::carry::sweep(&state_dir, std::time::SystemTime::now());
+	let carried = match (&chat.carried, &start) {
+		(Some(token), _) => match Waiting::named(&state_dir, token) {
+			Ok(waiting) => {
+				if let Some(session) = &waiting.carried.session {
+					start = Start::Resume(session.clone());
+				}
+				Some(waiting)
+			},
+			Err(error) => {
+				tracing::warn!(%error, "no carried conversation");
+				stencil_trace::errln!("{}", stencil_i18n::tr!("cli.acp_mod.carried_gone"));
+				return Exit::Quit(1);
+			},
+		},
+		(None, Start::Resume(session)) => Waiting::of(&state_dir, &agent.id, session),
+		(None, _) => None,
+	};
+	if let Some(Waiting { carried, .. }) = &carried {
+		chat.model = chat.model.or_else(|| carried.model.clone());
+		chat.effort = chat.effort.or_else(|| carried.effort.clone());
+		chat.mode = chat.mode.or_else(|| carried.mode.clone());
+	}
 	tracing::info!(
 		agent = %agent.id,
 		start = ?start,
@@ -347,6 +404,7 @@ fn run_chat(
 		omp: stencil_os::path::which("omp", &path, None).is_some(),
 		cwd,
 		start,
+		branch,
 		model: chat.model,
 		effort: chat.effort,
 		mode: chat.mode,
@@ -354,16 +412,86 @@ fn run_chat(
 		dirs,
 		path,
 		fork,
+		open_sessions: in_pane.then(|| std::sync::Arc::new(open::sessions) as _),
 		tern_version: crate::VERSION.to_owned(),
 		exe: crate::exe().map(str::to_owned),
 		mcp_servers,
 		add_dirs,
 		show_thinking: settings.show_claude_thinking,
 		whats_new: settings.whats_new,
+		prefs: prefs(settings),
+		follow_prefs: Some(Box::new(follow_prefs)),
 		host_tools,
 		state_dir,
 		forward: chat.forward,
+		auto_approve: chat.auto_approve,
+		carried,
+		diagnostics: settings.edit_diagnostics.then(diagnostics::hook).flatten(),
 	})
+}
+
+/// Where the chats keep their state; `None` without a state directory.
+pub(crate) fn state_dir() -> Option<PathBuf> {
+	Some(crate::daemon::state_dir()?.join("acp"))
+}
+
+/// What `settings` say of how the chat looks and edits.
+fn prefs(settings: &AgentSettings) -> tern_acpchat::Prefs {
+	use tern_acpchat::BarFact;
+	tern_acpchat::Prefs {
+		bar:        settings
+			.chat_bar
+			.iter()
+			.map(|fact| match fact {
+				ChatFact::Account => BarFact::Account,
+				ChatFact::Limits => BarFact::Limits,
+				ChatFact::Time => BarFact::Time,
+				ChatFact::Tokens => BarFact::Tokens,
+				ChatFact::Cache => BarFact::Cache,
+				ChatFact::Rate => BarFact::Rate,
+				ChatFact::Cost => BarFact::Cost,
+			})
+			.collect(),
+		vim:        settings.chat_vim,
+		fold_tools: settings.chat_fold_tools,
+	}
+}
+
+/// Hands `sink` the chat's preferences each time the settings file changes,
+/// until the watch is dropped.
+fn follow_prefs(mut sink: tern_acpchat::PrefsSink) -> Option<stencil_os::watch::FileWatch> {
+	let file = crate::settings::file()?;
+	let watch = stencil_os::watch::files(Duration::from_millis(200), move |_| {
+		sink(prefs(&Settings::saved_agents()));
+	})
+	.ok()?;
+	watch.add(&file);
+	Some(watch)
+}
+
+/// The directory `path` names, its `..` and links resolved as entering it
+/// would: agents keep their sessions under that path. `None` for no directory.
+fn folder(path: &Path) -> Option<PathBuf> {
+	// `canonicalize` gives Windows' verbatim form, which not every CLI takes.
+	let real = if cfg!(windows) {
+		std::path::absolute(path)
+	} else {
+		path.canonicalize()
+	};
+	real.ok().filter(|dir| dir.is_dir())
+}
+
+/// Tells Tern (OSC 7) that the pane works in `dir`, not in its shell's
+/// folder: the chat shows it, and the daemon reopens the chat there. The
+/// shell reports its own again at its next prompt.
+fn announce(dir: &Path) {
+	let Some(url) = stencil_os::path::file_url(dir) else {
+		return;
+	};
+	let mut stdout = std::io::stdout().lock();
+	if let Err(error) = write!(stdout, "\x1b]7;{url}\x07").and_then(|()| stdout.flush()) {
+		tracing::warn!(%error, "cannot report the chat's folder");
+	}
 }
 
 /// Whether Tern serves agent `id`'s file and terminal tools: unless
@@ -379,16 +507,6 @@ fn exit_code(code: i32) -> ExitCode {
 
 /// Becomes `target`: another agent's chat or omp, in this pane.
 fn switch(target: Target) -> ExitCode {
-	// The chat's session handle goes with it: the daemon must not reopen
-	// this chat in place of what runs next.
-	let mut stdout = std::io::stdout().lock();
-	if let Err(error) = stdout
-		.write_all(b"\x1b]1337;SetUserVar=tern_acp_session\x07")
-		.and_then(|()| stdout.flush())
-	{
-		tracing::warn!(error = %error, "cannot clear the chat's session variable");
-	}
-	drop(stdout);
 	match target {
 		Target::Agent(id) => match std::env::current_exe() {
 			Ok(exe) => exec::replace(Command::new(exe).arg("acp").arg(&id), "tern"),

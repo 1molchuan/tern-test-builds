@@ -532,7 +532,7 @@ impl Program {
 			Self::Gemini => "Gemini CLI",
 			Self::Copilot => "Copilot",
 			Self::CursorAgent => "Cursor Agent",
-			Self::Opencode => "opencode",
+			Self::Opencode => "OpenCode",
 			Self::Antigravity => "Antigravity",
 			Self::Agent => "Agent",
 			Self::Cargo => "Cargo",

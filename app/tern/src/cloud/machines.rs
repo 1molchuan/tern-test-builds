@@ -99,6 +99,28 @@ pub struct SentPane {
 	/// That conversation's session file on the machine.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub remote_file:  Option<String>,
+	/// The conversation of another agent's chat it ran, which travelled.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub chat:         Option<SentChat>,
+}
+
+/// A chat's conversation as it was sent: what tells, once it is back, how
+/// much of it the session still here holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentChat {
+	/// The agent's id.
+	pub agent:   String,
+	/// Its session here.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub session: Option<String>,
+	/// The permission mode the user had it in here, which it goes back to
+	/// whatever the machine says.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub mode:    Option<String>,
+	/// How many messages it had.
+	pub said:    usize,
+	/// Their digest ([`tern_acpchat::carry::digest`]).
+	pub digest:  String,
 }
 
 /// Loaded cloud machine records with atomic replacement on changes.
@@ -278,6 +300,7 @@ mod tests {
 						conversation: Some("conversation".into()),
 						local_file:   Some("/local/s.jsonl".into()),
 						remote_file:  Some("/home/user/.omp/s.jsonl".into()),
+						chat:         None,
 					},
 					SentPane {
 						cwd:          PathBuf::from("/tmp"),
@@ -285,6 +308,7 @@ mod tests {
 						conversation: None,
 						local_file:   None,
 						remote_file:  None,
+						chat:         None,
 					},
 				],
 			},

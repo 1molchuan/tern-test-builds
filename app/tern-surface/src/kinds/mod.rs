@@ -190,6 +190,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		Kind::Text => text::render(cx, node, m, pass),
 		Kind::Md => md::render(cx, node, m, pass),
 		Kind::Doc => doc::render(cx, node, m, pass),
+		Kind::Code if shell::derives(node) => shell::render(cx, node, m, pass),
 		Kind::Code => code::render(cx, node, m, pass),
 		Kind::Diff => diff::render(cx, node, m, pass),
 		Kind::Ansi | Kind::Rows => term::render(cx, node, m, pass),
@@ -285,6 +286,7 @@ pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		Kind::Card => layout::fit(cx, node, m),
 		Kind::Text => text::fit(cx, node, m),
 		Kind::Diff => diff::fit(cx, node, m),
+		Kind::Code if shell::drawn(m) => shell::fit(cx, node, m),
 		Kind::Code => code::clamp(cx, node, m),
 		Kind::Shell => shell::fit(cx, node, m),
 		Kind::Ansi | Kind::Rows => term::fit(cx, node, m),
@@ -325,7 +327,7 @@ pub fn settle(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	match node.kind() {
 		Kind::Ansi | Kind::Rows => term::settle(cx, m),
 		Kind::Editor | Kind::Input => editor::settle(cx, node, m),
-		Kind::Code => code::fit(cx, node, m),
+		Kind::Code if !shell::drawn(m) => code::fit(cx, node, m),
 		Kind::List | Kind::Tabs => list::fit(cx, node, m),
 		Kind::Md => run::settle(cx, node.id()),
 		// A scroll area pins to its end and redraws its bar and counts.
@@ -361,6 +363,13 @@ pub fn device_stale(m: &Mounted, phone: bool) -> bool {
 		Kind::Picker => picker::built_for_other_device(m, phone),
 		_ => false,
 	}
+}
+
+/// Whether `node`'s text now draws as another kind than `m`'s element was
+/// built for (a command that gained or lost its steps): the walk remounts
+/// it.
+pub fn recast(node: &Node, m: &Mounted) -> bool {
+	m.kind == Kind::Code && m.state.is_some() && shell::derives(node) != shell::drawn(m)
 }
 
 /// Releases what dropping `m`'s element does not (images, the host's media

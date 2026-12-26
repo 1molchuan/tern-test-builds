@@ -1294,6 +1294,9 @@ message PaneInfo {
   bool can_sleep = 19;
   // No question of its program waits for an answer (level 94).
   bool settled = 20;
+  // The `<agent>:<session>` the `tern acp` chat it runs reported; unset from
+  // daemons before it was told.
+  optional string acp_session = 21;
 }
 
 // One process of a pane.
@@ -2048,6 +2051,9 @@ message Reply {
     uint64 instance = 14;
     // Number of scrollback history lines available on disk (level 84).
     uint64 history_lines = 15;
+    // The `<agent>:<session>` the `tern acp` chat it ran reported; unset
+    // from daemons before it was told.
+    optional string acp_session = 16;
   }
   // A sleeping pane started waking (level 84).
   message Waking {

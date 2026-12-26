@@ -598,7 +598,7 @@ pub fn sending(app: &mut Tern, id: u64, input: Sending<'_>) {
 	self::sent(app, id, sent);
 }
 
-/// Recognizes Return and omp's follow-up shortcuts at the prompt.
+/// Recognizes Return and the chats' follow-up shortcuts at the prompt.
 fn submits_prompt(pane: &Pane, key: TermKey, mods: Mods) -> bool {
 	let Some(surfaces) = pane.term.as_ref().map(|term| term.screen().surfaces()) else {
 		return false;
@@ -606,7 +606,7 @@ fn submits_prompt(pane: &Pane, key: TermKey, mods: Mods) -> bool {
 	let send = match (key, mods) {
 		(TermKey::Enter, Mods::EMPTY) => true,
 		(TermKey::Enter | TermKey::Char('q'), Mods::CTRL) => {
-			surfaces.app() == Some("omp") || pane.status_app() == Some("omp")
+			pane.native_chat() || pane.status_app() == Some("omp")
 		},
 		_ => false,
 	};

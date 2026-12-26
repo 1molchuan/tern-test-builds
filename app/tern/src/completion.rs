@@ -434,7 +434,11 @@ const COMMANDS: &[Cmd] = &[
 				flags: &[valued("--parent", "parent chat reference", Arg::Text)],
 				..cmd("tasks", "list delegated tasks")
 			},
-			Cmd { args: &[Arg::Text], ..cmd("read", "read a task or chat reply") },
+			Cmd {
+				flags: &[valued("--turns", "how many of the last turns", Arg::Text)],
+				args: &[Arg::Text],
+				..cmd("read", "read a task or chat reply")
+			},
 			Cmd {
 				flags: &[
 					flag("--interrupt", "stop the current turn first"),
@@ -455,6 +459,7 @@ const COMMANDS: &[Cmd] = &[
 			Cmd { args: &[Arg::Text], ..cmd("watch", "notify the parent when the turn ends") },
 			Cmd { args: &[Arg::Text], ..cmd("unwatch", "stop watching a task") },
 			Cmd { args: &[Arg::Text], ..cmd("cancel", "cancel a task") },
+			Cmd { args: &[Arg::Text], ..cmd("archive", "put away a finished task") },
 			cmd("mcp", "serve these commands as MCP tools over stdio"),
 			Cmd {
 				flags: &[valued("--last", "how many messages", Arg::Text)],

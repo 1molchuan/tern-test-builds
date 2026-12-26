@@ -1880,6 +1880,8 @@ impl Session {
 		// Tern's omp, once installed, is the `omp` every pane runs.
 		#[cfg(hosts)]
 		crate::managed::pane_path(&mut env, base_env.as_deref());
+		#[cfg(desktop)]
+		env.extend(crate::omp::history_var(&env, base_env.as_deref()));
 		let launcher: Vec<&str> = sandbox.iter().map(String::as_str).collect();
 		let options = SpawnOptions {
 			program,
@@ -3797,10 +3799,7 @@ impl Session {
 		let (Some(from), Some(to)) = (self.tab_of(pane), self.tab_of(target)) else {
 			return false;
 		};
-		if pane == target
-			|| hosts::host_of(pane) != hosts::host_of(target)
-			|| self.tabs[to].pip(target).is_some()
-		{
+		if pane == target || self.off_host(pane, target) || self.tabs[to].pip(target).is_some() {
 			return false;
 		}
 		if let Place::Float(corner) = place {
@@ -3985,11 +3984,11 @@ impl Session {
 		true
 	}
 
-	/// Whether pane `pane` runs on another host than space `space`; then it
-	/// toasts that the pane cannot go there (its program cannot move
+	/// Whether pane `pane` runs on another host than space or pane `place`;
+	/// then it toasts that the pane cannot go there (its program cannot move
 	/// machines).
-	fn off_host(&mut self, pane: u64, space: u64) -> bool {
-		let (from, to) = (hosts::host_of(pane), hosts::host_of(space));
+	fn off_host(&mut self, pane: u64, place: u64) -> bool {
+		let (from, to) = (hosts::host_of(pane), hosts::host_of(place));
 		if from == to {
 			return false;
 		}

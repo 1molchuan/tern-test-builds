@@ -991,6 +991,35 @@ fn serve_queries() {
 			{
 				std::fs::write("canceled", "").unwrap();
 			},
+			IncomingMessage::Notification { method, params }
+				if matches!(method.as_str(), "textDocument/didOpen" | "textDocument/didChange") =>
+			{
+				let doc = &params["textDocument"];
+				let text = params["contentChanges"][0]["text"]
+					.as_str()
+					.or_else(|| doc["text"].as_str())
+					.unwrap();
+				let bad: Vec<_> = text
+					.lines()
+					.enumerate()
+					.filter_map(|(line, text)| {
+						let start = text[..text.find("BAD")?].encode_utf16().count();
+						Some(json!({
+							"range": {"start": {"line": line, "character": start},
+								"end": {"line": line, "character": start + 3}},
+							"severity": 1, "source": "mock", "code": "E1", "message": "found BAD",
+						}))
+					})
+					.collect();
+				write_frame(&mut output, &stencil_lsp::rpc::OutgoingNotification {
+					jsonrpc: "2.0",
+					method:  "textDocument/publishDiagnostics",
+					params:  Some(
+						json!({"uri": doc["uri"], "version": doc["version"], "diagnostics": bad}),
+					),
+				})
+				.unwrap();
+			},
 			IncomingMessage::Notification { method, .. } if method == "exit" => break,
 			_ => {},
 		}

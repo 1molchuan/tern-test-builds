@@ -9,16 +9,19 @@ mod render;
 #[cfg(all(test, native))]
 mod tests;
 
+use std::rc::Rc;
+
 use stencil_i18n::{Locale, active_locale};
 use stencil_kit::MenuItem;
 use stencil_term::{Surface, surface::InstanceUid};
 use stencil_ui::{Document, Event, Key, NodeId, RetainedComponent, ScrollBlock, Tag};
+use tern_surface::tray::{Delegate, DelegateAct, Switch};
 
 use self::{
 	list::{Filter, Options, Row, Sort},
 	model::{Agent, Snapshot},
 };
-use super::{Tern, defer, menus, stage};
+use super::{Tern, agent_panel::delegates, defer, menus, stage};
 
 const SHEET: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/inspector.css");
 
@@ -34,7 +37,7 @@ fn live(app: &Tern, pane: u64) -> Option<&Surface> {
 }
 
 pub(super) fn available(app: &Tern, pane: u64) -> bool {
-	live(app, pane).is_some_and(|s| model::tray(s.doc()).is_some())
+	live(app, pane).is_some_and(|s| model::tray(s.doc()).is_some() || delegates::has(app, pane))
 }
 
 pub(super) fn hide(ui: &mut Document, host: NodeId) {
@@ -52,6 +55,9 @@ struct Input {
 	owner:     NodeId,
 	at:        f64,
 	stamp:     model::Stamp,
+	/// The agents the chat started through Tern, which [`Self::data`] holds
+	/// after its own.
+	hosted:    Rc<[Delegate]>,
 	locale:    Locale,
 	listening: bool,
 	data:      Snapshot,
@@ -145,6 +151,7 @@ impl State {
 /// A token in a chat answer need not remount the list. An idle clock tick
 /// need not read the document again either.
 pub(super) fn sync(app: &mut Tern, host: NodeId, pane: u64) {
+	let hosted = delegates::all(app).get(&pane).cloned().unwrap_or_default();
 	let Some(term) = app.session.pane(pane).and_then(|p| p.term.as_ref()) else {
 		return;
 	};
@@ -175,6 +182,7 @@ pub(super) fn sync(app: &mut Tern, host: NodeId, pane: u64) {
 		&& s.input.source == source
 		&& s.input.owner == owner
 		&& s.input.stamp == stamp
+		&& Rc::ptr_eq(&s.input.hosted, &hosted)
 		&& ui.state::<clocks::Clocks>(root).is_some()
 		&& s.input.locale == locale
 		&& s.input.listening == listening
@@ -182,8 +190,11 @@ pub(super) fn sync(app: &mut Tern, host: NodeId, pane: u64) {
 		return;
 	}
 	let view = app.stage.surfaces(pane).and_then(|v| v.live(term));
-	let data = model::read_with_clocks(doc, now, |id| view?.elapsed_ms(id, ui.now));
-	let input = Input { source, owner, at: ui.now, stamp, locale, listening, data };
+	let mut data = model::read_with_clocks(doc, now, |id| view?.elapsed_ms(id, ui.now));
+	data
+		.agents
+		.extend(model::hosted(&hosted, super::surface::unix_ms()));
+	let input = Input { source, owner, at: ui.now, stamp, hosted, locale, listening, data };
 	if let Some(root) = mounted {
 		ui.patch_component::<Inspector>(root, input);
 	} else {
@@ -244,10 +255,10 @@ impl Verb {
 			Self::Open => a.openable != Some(false),
 			Self::Thread => a.acts.thread,
 			Self::Peek => a.look && a.acts.peek,
-			Self::Steer => !tray.readonly && a.acts.steer,
-			Self::Stop => !tray.readonly && a.acts.stop,
-			Self::Model => !tray.readonly && a.acts.model,
-			Self::Retry => !tray.readonly && a.acts.retry,
+			Self::Steer => a.acts.steer,
+			Self::Stop => a.acts.stop,
+			Self::Model => a.acts.model,
+			Self::Retry => a.acts.retry,
 			_ => false,
 		}
 	}
@@ -301,6 +312,45 @@ fn perform(app: &mut Tern, source: Source, verb: Verb, id: &str) {
 	}
 }
 
+/// Does `verb` with the agent `id` that the chat of pane `pane` started
+/// through Tern, from the button `at`, if it still can be done.
+fn perform_hosted(app: &mut Tern, pane: u64, verb: Verb, id: &str, at: NodeId) {
+	if app.session.focus_id() != Some(pane) {
+		return;
+	}
+	let list = delegates::all(app).get(&pane).cloned().unwrap_or_default();
+	let Some(d) = list.iter().find(|d| d.id == id) else {
+		return;
+	};
+	let act = match verb {
+		Verb::Open if d.open => DelegateAct::Open,
+		Verb::Steer if d.message => DelegateAct::Message,
+		Verb::Stop if d.stop => DelegateAct::Stop,
+		Verb::Model => match &d.switch {
+			Switch::No => return,
+			Switch::Pick => DelegateAct::PickModel,
+			Switch::To(models) => {
+				let entries = models
+					.iter()
+					.map(|model| {
+						let (id, pick) = (d.id.clone(), model.id.clone());
+						MenuItem::new(model.name.as_str())
+							.checked(model.on)
+							.on_click(move |doc| {
+								let (id, act) = (id.clone(), DelegateAct::Model(pick.clone()));
+								defer(doc, move |app| delegates::act(app, &id, act, None));
+							})
+					})
+					.collect();
+				menus::toggle_below(app, at, entries);
+				return;
+			},
+		},
+		_ => return,
+	};
+	delegates::act(app, id, act, Some(at));
+}
+
 fn return_to_chat(app: &mut Tern) {
 	if super::inspector_dock::has_focus(app) {
 		app.ui.blur();
@@ -320,6 +370,8 @@ enum Action {
 	Select(String),
 	Step(bool),
 	Run(Verb, String),
+	/// Do this with an agent started through Tern, by its task's id.
+	Hosted(Verb, String),
 	Close,
 	Return,
 }
@@ -435,6 +487,21 @@ impl RetainedComponent for Inspector {
 				let (verb, id) = (*verb, id.clone());
 				defer(ui, move |app| perform(app, source, verb, &id));
 			},
+			Action::Hosted(verb, id) => {
+				let (verb, id) = (*verb, id.clone());
+				// What it opens hangs from its button.
+				let button = match verb {
+					Verb::Steer => ".ai-steer",
+					Verb::Model => ".ai-change",
+					_ => ".ai-actions",
+				};
+				let at = ui
+					.query_all_in(root, button)
+					.ok()
+					.and_then(|found| found.first().copied())
+					.unwrap_or(root);
+				defer(ui, move |app| perform_hosted(app, source.pane, verb, &id, at));
+			},
 		}
 		true
 	}
@@ -461,7 +528,7 @@ fn key(ui: &mut Document, root: NodeId, ev: &mut Event) {
 			else {
 				return;
 			};
-			Action::Run(Verb::Open, a.id.clone())
+			render::run(Verb::Open, a)
 		},
 		_ => return,
 	};

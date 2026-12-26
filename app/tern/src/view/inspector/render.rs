@@ -73,7 +73,21 @@ fn summary(a: &Agent) -> Cow<'_, str> {
 	status(a)
 }
 
+/// What a button of `a` does.
+pub(super) fn run(verb: Verb, a: &Agent) -> Action {
+	match &a.hosted {
+		Some(d) => Action::Hosted(verb, d.id.clone()),
+		None => Action::Run(verb, a.id.clone()),
+	}
+}
+
 fn metrics(a: &Agent) -> String {
+	if let Some(d) = &a.hosted {
+		let through = tr!("stage.inspector.through_tern");
+		let parts = [&*through, &d.agent, d.machine.as_deref().unwrap_or_default(), &d.usage];
+		let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+		return parts.join(" · ");
+	}
 	let mut out = a.role.clone().unwrap_or_default();
 	if let Some(n) = a.tools {
 		if !out.is_empty() {
@@ -182,6 +196,9 @@ pub(super) fn panel(doc: &mut Document, root: NodeId, s: &mut State) {
 								aria-expanded={if selected == Some(i) { "true" } else { "false" }}
 								on:click={Action::Select(a.id.clone())}>
 								<span class="ai-line">
+									if let Some(d) = &a.hosted {
+										<span class="ai-origin" role="img" aria-label={tr!("stage.inspector.through_tern")}><i:{d.icon}/></span>
+									}
 									<span class="ai-name">{a.name.as_str()}</span>
 									if let Some(model) = &model {
 										<span class="ai-model" title={a.model.as_deref()}>{model.as_str()}</span>
@@ -243,13 +260,13 @@ pub(super) fn panel(doc: &mut Document, root: NodeId, s: &mut State) {
 								}
 								<div class="ai-actions">
 									if a.openable != Some(false) {
-										<button class="ai-open" disabled={(!enabled).then_some(true)} on:click={Action::Run(Verb::Open, a.id.clone())}>{tr!("stage.inspector.open")}<i:arrow-diag/></button>
+										<button class="ai-open" disabled={(!enabled).then_some(true)} on:click={run(Verb::Open, a)}>{tr!("stage.inspector.open")}<i:arrow-diag/></button>
 									}
 									if a.acts.steer {
-										<button class="ai-steer" disabled={(!enabled).then_some(true)} title={tr!("stage.inspector.message")} aria-label={tr!("stage.inspector.message")} on:click={Action::Run(Verb::Steer, a.id.clone())}><i:message/></button>
+										<button class="ai-steer" disabled={(!enabled).then_some(true)} title={tr!("stage.inspector.message")} aria-label={tr!("stage.inspector.message")} on:click={run(Verb::Steer, a)}><i:message/></button>
 									}
 									if a.acts.model {
-										<button class="ai-change" disabled={(!enabled).then_some(true)} title={tr!("stage.inspector.model")} aria-label={tr!("stage.inspector.model")} on:click={Action::Run(Verb::Model, a.id.clone())}><i:asterisk/></button>
+										<button class="ai-change" disabled={(!enabled).then_some(true)} title={tr!("stage.inspector.model")} aria-label={tr!("stage.inspector.model")} on:click={run(Verb::Model, a)}><i:asterisk/></button>
 									}
 									if a.acts.retry {
 										<button class="ai-retry" disabled={(!enabled).then_some(true)} on:click={Action::Run(Verb::Retry, a.id.clone())}><i:refresh/>{tr!("stage.inspector.retry")}</button>
@@ -263,7 +280,7 @@ pub(super) fn panel(doc: &mut Document, root: NodeId, s: &mut State) {
 										<button class="ai-peek" aria-expanded={if s.activity { "true" } else { "false" }} title={tr!("stage.inspector.activity")} aria-label={tr!("stage.inspector.activity")} on:click={Action::Activity}><i:history/></button>
 									}
 									if a.acts.stop {
-										<button class="ai-stop" disabled={(!enabled).then_some(true)} title={tr!("stage.inspector.stop")} aria-label={tr!("stage.inspector.stop")} on:click={Action::Run(Verb::Stop, a.id.clone())}><i:stop/></button>
+										<button class="ai-stop" disabled={(!enabled).then_some(true)} title={tr!("stage.inspector.stop")} aria-label={tr!("stage.inspector.stop")} on:click={run(Verb::Stop, a)}><i:stop/></button>
 									}
 								</div>
 							</div>

@@ -38835,3 +38835,13 @@ tr = "{name}, {folder}/ klasörüne taşındı"
 [files_carly.files_phone_acts.moved_items]
 en = "Moved {count} items to {folder}/"
 tr = "{count} öğe {folder}/ klasörüne taşındı"
+
+[files_carly.dictate.listening]
+en = "Listening…"
+zh-Hans = "正在听…"
+zh-Hant = "正在聽…"
+
+[files_carly.dictate.transcribing]
+en = "Transcribing…"
+zh-Hans = "正在转成文字…"
+zh-Hant = "正在轉成文字…"

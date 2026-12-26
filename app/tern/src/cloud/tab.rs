@@ -105,7 +105,7 @@ pub struct Seen {
 	/// The git checkout `cwd` is in.
 	pub root:    Option<PathBuf>,
 	/// What runs in it besides its shell (a dev server, an editor), as a
-	/// command line; `None` at a shell prompt or for an agent (its
+	/// command line; `None` at a shell prompt or for a chat (its
 	/// conversation travels).
 	pub program: Option<String>,
 }

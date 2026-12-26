@@ -76,6 +76,7 @@ impl Link {
 		Effect::Elicitation {
 			id:       self.request.clone(),
 			response: acp::CreateElicitationResponse::new(action),
+			asked:    None,
 		}
 	}
 

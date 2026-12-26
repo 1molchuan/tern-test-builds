@@ -1,30 +1,41 @@
 //! `web_search` (Claude `WebSearch`, Codex `webSearch` with its
-//! `search` / `openPage` / `findInPage` actions, Antigravity `search_web`).
+//! `search` / `openPage` / `findInPage` actions, Antigravity `search_web`,
+//! `OpenCode` `websearch`, Vibe `web_search`).
 
+use jiff::Timestamp;
 use serde_json::Value;
 use tern_sdk::ui::{self, Node, Span};
 
-use super::{Card, Cx, input, input_value, note_text, plain_title, texts, tool_response};
+use super::{Card, Cx, input, input_value, note_text, plain_title, reported, texts, tool_response};
 use crate::{
 	model::{Tool, ToolStatus},
 	msg::Msg,
 };
 
+/// The lines of a page's excerpt (omp's `COLLAPSED_LINES`).
+const EXCERPT_LINES: usize = 3;
+
 /// One cited source.
+#[derive(Default)]
 struct Source {
 	/// Its title.
-	title: String,
+	title:     String,
 	/// Its URL.
-	url:   String,
+	url:       String,
+	/// When it was published, in wall-clock ms.
+	published: Option<i64>,
+	/// The first lines of its text.
+	excerpt:   Option<String>,
 }
 
 /// omp's web search (`web-search.ts`): `Web search` · the query, inline
 /// while it runs; settled, `N sources` with the answer as Markdown (key
 /// `answer`) and an `omp.tool.sources` grid of `omp.tool.source` rows (domain
-/// mark, linked title, muted domain). Codex's `openPage` reads like omp's URL
+/// mark, linked title, muted domain and age, and once unfolded an excerpt
+/// where there is no answer). Codex's `openPage` reads like omp's URL
 /// read (`Read` · the URL) and `findInPage` like its grep (`Grep` · the pattern
 /// `in <url>`); Codex reports no results, so its calls stay inline heads.
-pub(super) fn web_search(tool: &Tool, _cx: &Cx<'_>) -> Card {
+pub(super) fn web_search(tool: &Tool, cx: &Cx<'_>) -> Card {
 	let action = input_value(tool, "action");
 	let field = |key: &str| {
 		action
@@ -103,18 +114,24 @@ pub(super) fn web_search(tool: &Tool, _cx: &Cx<'_>) -> Card {
 		.and_then(Value::as_array)
 	{
 		Some(results) => structured(results),
-		None => (None, content_sources(tool)),
+		None => vibe_result(tool).unwrap_or_else(|| (None, content_sources(tool))),
 	};
-	if answer.is_none() && sources.is_empty() {
+	let provider = reported(tool, "provider")
+		.and_then(Value::as_str)
+		.filter(|p| !p.is_empty());
+	if answer.is_none() && sources.is_empty() && provider.is_none() {
 		card.inline = true;
 		return card;
 	}
-	card
-		.meta
-		.push(stencil_i18n::tr!("counts.sources", count = sources.len()).into());
+	let count = stencil_i18n::tr!("counts.sources", count = sources.len());
+	card.meta.push(match provider {
+		Some(id) => format!("{} · {count}", provider_name(id)).into(),
+		None => count.into(),
+	});
 	if sources.is_empty() {
 		card.tone = Some("warning");
 	}
+	let answered = answer.is_some();
 	if let Some(answer) = answer {
 		card.body.push(ui::md(answer).key("answer").into());
 	}
@@ -124,7 +141,12 @@ pub(super) fn web_search(tool: &Tool, _cx: &Cx<'_>) -> Card {
 		ui::col()
 			.key("sources")
 			.role("omp.tool.sources")
-			.children(sources.iter().enumerate().map(|(i, s)| source_row(i, s)))
+			.children(
+				sources
+					.iter()
+					.enumerate()
+					.map(|(i, s)| source_row(i, s, !answered, cx.now)),
+			)
 			.into()
 	});
 	card
@@ -145,7 +167,11 @@ fn structured(results: &[Value]) -> (Option<String>, Vec<Source>) {
 						continue;
 					};
 					let title = hit.get("title").and_then(Value::as_str).unwrap_or("");
-					sources.push(Source { title: title.to_owned(), url: url.to_owned() });
+					sources.push(Source {
+						title: title.to_owned(),
+						url: url.to_owned(),
+						..Source::default()
+					});
 				}
 			},
 			_ => {},
@@ -155,23 +181,112 @@ fn structured(results: &[Value]) -> (Option<String>, Vec<Source>) {
 	(answer, sources)
 }
 
-/// Sources from the adapter's `Title (url)` content lines.
+/// Vibe's `rawOutput {answer, sources: [{title, url}]}`.
+fn vibe_result(tool: &Tool) -> Option<(Option<String>, Vec<Source>)> {
+	let output = tool.raw_output.as_ref()?;
+	let sources = output.get("sources")?.as_array()?;
+	let answer = output
+		.get("answer")
+		.and_then(Value::as_str)
+		.filter(|a| !a.trim().is_empty())
+		.map(str::to_owned);
+	let text = |s: &Value, key: &str| s.get(key).and_then(Value::as_str).map(str::to_owned);
+	let sources = sources
+		.iter()
+		.filter_map(|s| {
+			let title = text(s, "title").unwrap_or_default();
+			Some(Source { title, url: text(s, "url")?, ..Source::default() })
+		})
+		.collect();
+	Some((answer, sources))
+}
+
+/// A search provider's id as it writes its name.
+fn provider_name(id: &str) -> String {
+	match id {
+		"openai" => "OpenAI".to_owned(),
+		"tinyfish" => "TinyFish".to_owned(),
+		_ => {
+			let mut chars = id.chars();
+			chars
+				.next()
+				.map_or_default(|c| c.to_uppercase().chain(chars).collect())
+		},
+	}
+}
+
+/// `OpenCode`'s hits: `## [Title](url)`, a `Published: <time>` line where it
+/// is known, a blank line and the page's text, which may hold headings and
+/// links of its own.
+fn headed_sources(text: &str) -> Vec<Source> {
+	let mut sources: Vec<(Source, Vec<&str>)> = Vec::new();
+	let mut lines = text.lines().peekable();
+	while let Some(line) = lines.next() {
+		if let Some(rest) = line.strip_prefix("## [").and_then(|r| r.strip_suffix(')'))
+			&& let Some((title, url)) = rest.rsplit_once("](")
+			&& url.starts_with("http")
+			// Not a linked heading in a page's text with a paragraph right under it.
+			&& lines
+				.peek()
+				.is_none_or(|next| next.is_empty() || next.starts_with("Published: "))
+		{
+			let published = lines
+				.next_if(|next| next.starts_with("Published: "))
+				.and_then(|next| next["Published: ".len()..].trim().parse::<Timestamp>().ok())
+				.map(Timestamp::as_millisecond);
+			let source =
+				Source { title: title.to_owned(), url: url.to_owned(), published, excerpt: None };
+			sources.push((source, Vec::new()));
+		} else if let Some((source, excerpt)) = sources.last_mut()
+			&& excerpt.len() < EXCERPT_LINES
+			&& let Some(line) = excerpt_line(line)
+			&& line != source.title
+		{
+			excerpt.push(line);
+		}
+	}
+	sources
+		.into_iter()
+		.map(|(mut source, excerpt)| {
+			source.excerpt = (!excerpt.is_empty()).then(|| excerpt.join("\n"));
+			source
+		})
+		.collect()
+}
+
+/// A line of a page without its Markdown marks; `None` when it says nothing.
+fn excerpt_line(line: &str) -> Option<&str> {
+	let line = line.trim().trim_start_matches(['#', '>', '-', '*', ' ']);
+	line.contains(char::is_alphanumeric).then_some(line)
+}
+
+/// Sources from the result's text: `OpenCode`'s ([`headed_sources`]), else
+/// the adapter's `Title (url)` lines.
 fn content_sources(tool: &Tool) -> Vec<Source> {
+	let headed: Vec<Source> = texts(tool).flat_map(headed_sources).collect();
+	if !headed.is_empty() {
+		return headed;
+	}
 	texts(tool)
 		.flat_map(str::lines)
 		.filter_map(|line| {
 			let line = line.trim();
 			let open = line.rfind(" (")?;
 			let url = line[open + 2..].strip_suffix(')')?;
-			(url.starts_with("http://") || url.starts_with("https://"))
-				.then(|| Source { title: line[..open].trim().to_owned(), url: url.to_owned() })
+			(url.starts_with("http://") || url.starts_with("https://")).then(|| Source {
+				title: line[..open].trim().to_owned(),
+				url: url.to_owned(),
+				..Source::default()
+			})
 		})
 		.collect()
 }
 
 /// omp's `sourceRow`: the domain's initial as a badge, the linked title, the
-/// muted domain (role `omp.tool.source`, key `<i>:<url>`).
-fn source_row(index: usize, source: &Source) -> Node<Msg> {
+/// muted domain and how old the page is at `now` (role `omp.tool.source`, key
+/// `<i>:<url>`), its excerpt under them when `excerpt` (an answer already says
+/// it).
+fn source_row(index: usize, source: &Source, excerpt: bool, now: u64) -> Node<Msg> {
 	let domain = domain(&source.url);
 	let initial = domain
 		.trim_start_matches("www.")
@@ -196,14 +311,46 @@ fn source_row(index: usize, source: &Source) -> Node<Msg> {
 				.lines(2_u32)
 				.truncate("end"),
 		);
-	if !domain.is_empty() {
+	let age = source.published.and_then(|at| age(at, now));
+	let meta: Vec<&str> = [Some(domain).filter(|d| !d.is_empty()), age.as_deref()]
+		.into_iter()
+		.flatten()
+		.collect();
+	if !meta.is_empty() {
 		row = row.child(
-			ui::text(Span::new(domain).style("muted"))
+			ui::text(Span::new(meta.join(" · ")).style("muted"))
 				.key("meta")
 				.lines(1_u32),
 		);
 	}
+	if let Some(text) = source.excerpt.as_deref().filter(|_| excerpt) {
+		row = row.child(
+			ui::text(Span::new(text).style("muted"))
+				.key("excerpt")
+				.role("omp.tool.excerpt")
+				.wrap("word")
+				.lines(EXCERPT_LINES as u32),
+		);
+	}
 	row.into()
+}
+
+/// omp's `formatAge` of a page published `at` (`3h`, `5d`, `2w`, `3mo`, `1y`);
+/// `None` for the future.
+fn age(at: i64, now: u64) -> Option<String> {
+	const HOUR: i64 = 3_600_000;
+	const DAY: i64 = 24 * HOUR;
+	let ms = i64::try_from(now)
+		.ok()?
+		.checked_sub(at)
+		.filter(|&ms| ms >= 0)?;
+	Some(match ms / DAY {
+		0 => format!("{}h", (ms / HOUR).max(1)),
+		days @ 1..7 => format!("{days}d"),
+		days @ 7..30 => format!("{}w", days / 7),
+		days @ 30..365 => format!("{}mo", days / 30),
+		days => format!("{}y", days / 365),
+	})
 }
 
 /// The host of `url`, without `www.`.

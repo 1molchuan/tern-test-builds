@@ -288,7 +288,8 @@ fn usage(name: &str) -> String {
 }
 
 /// Flags that take a value.
-const VALUED: [&str; 23] = [
+const VALUED: [&str; 24] = [
+	"--turns",
 	"--agent",
 	"--host",
 	"--title",
@@ -599,8 +600,17 @@ fn agent_operation(args: &Args, stdin: impl io::Read) -> Result<Option<agents::O
 			Operation::Tasks { parent: value("--parent") }
 		},
 		["read", spec] => {
-			args.allow(&[])?;
-			Operation::Read((*spec).to_owned())
+			args.allow(&["--turns"])?;
+			let spec = (*spec).to_owned();
+			match args.value("--turns") {
+				Some(turns) => {
+					let turns = turns
+						.parse()
+						.map_err(|_| Fail::Usage("--turns takes a number of turns".into()))?;
+					Operation::History { spec, turns }
+				},
+				None => Operation::Read(spec),
+			}
 		},
 		["send", spec, text] => {
 			args.allow(&["--interrupt", "--watch"])?;
@@ -628,6 +638,14 @@ fn agent_operation(args: &Args, stdin: impl io::Read) -> Result<Option<agents::O
 		["cancel", spec] => {
 			args.allow(&[])?;
 			Operation::Cancel((*spec).to_owned())
+		},
+		["model", spec, model] => {
+			args.allow(&[])?;
+			Operation::Model { spec: (*spec).to_owned(), model: (*model).to_owned() }
+		},
+		["archive", spec] => {
+			args.allow(&[])?;
+			Operation::Archive((*spec).to_owned())
 		},
 		_ => return Err(Fail::Usage("invalid agents command or argument count".into())),
 	};
@@ -2321,6 +2339,9 @@ mod tests {
 			),
 			(&["tasks", "--parent=p"], Some(Tasks { parent: Some("p".into()) })),
 			(&["read", "t"], Some(Read("t".into()))),
+			(&["read", "t", "--turns", "3"], Some(History { spec: "t".into(), turns: 3 })),
+			(&["archive", "t"], Some(Archive("t".into()))),
+			(&["model", "t", "opus"], Some(Model { spec: "t".into(), model: "opus".into() })),
 			(
 				&["send", "t", "--watch", "--interrupt", "-"],
 				Some(Send {
@@ -2376,6 +2397,11 @@ mod tests {
 			&["mcp", "more"],
 			&["unwatch", "t", "--interrupt"],
 			&["cancel", "t", "more"],
+			&["read", "t", "--turns", "0"],
+			&["read", "t", "--turns", "all"],
+			&["archive"],
+			&["model", "t"],
+			&["model", "t", " "],
 		];
 		for words in cases {
 			let args = Args::parse(strings(words)).unwrap();

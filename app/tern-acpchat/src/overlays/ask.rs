@@ -9,6 +9,17 @@
 //! while any field has one. Submit accepts, Decline (Skip) declines, Esc
 //! cancels.
 //!
+//! Several questions come one at a time under a tab each (omp's
+//! `omp.ask.head`), an answered one checked, and a Review tab after the last
+//! shows every answer before they are sent; a form that is only typed into or
+//! switched shows whole ([`Ask::steps`]).
+//!
+//! An answer an agent describes further (Claude Code's `preview`) shows it
+//! under the answers while its row is highlighted. A note goes on the picked
+//! answer where the agent takes one ([`Notes`]). ⌥H puts the questions aside
+//! as one line over the composer; a message sent from the composer meanwhile
+//! declines them ([`Overlay::skip`]).
+//!
 //! Fields Codex marks secret (`_meta.codex.isSecret`) show bullets, never
 //! their text. Enter moves to the next field, or submits on the last; it
 //! passes by omp's Other answer to a question it just picked an answer to
@@ -16,6 +27,7 @@
 
 use std::{
 	collections::{BTreeMap, BTreeSet},
+	ops::Range,
 	sync::LazyLock,
 };
 
@@ -28,9 +40,10 @@ use crate::{
 	history::History,
 	msg::Msg,
 	overlay::{
-		Action, Button, Choice, Effect, Overlay, Step, actions_row, digit, item_key, key_once, moved,
-		msg, option_list,
+		Action, Button, Choice, Effect, Overlay, Step, actions_after, actions_row, digit,
+		hide_button, item_key, key_once, moved, msg, option_list, parked_node,
 	},
+	preview,
 };
 
 /// What a question sheet's key starts with ([`key_once`]).
@@ -40,28 +53,56 @@ const KEY: &str = "ask";
 /// `<key>` in the user's own words.
 const OTHER_SUFFIX: &str = "__other";
 
+/// Suffix of the free-text property beside choice `<key>` that Claude Code and
+/// opencode send: the user's own answer.
+const CUSTOM_SUFFIX: &str = "_custom";
+
+/// What the names of Claude Code's questions start with. Beside a pick, its
+/// free text is a note on it; opencode's would replace the pick.
+const CLAUDE_QUESTION: &str = "question_";
+
+/// Where Claude Code puts what an option has beyond ACP's fields (`_meta`).
+const CLAUDE_OPTION: &str = "_claude/askUserQuestionOption";
+
+/// What Claude Code says over several questions.
+const CLAUDE_MESSAGE: &str = "Please answer the following questions.";
+
+/// The Review tab's id.
+const REVIEW: &str = "review";
+
+/// The most characters of a question in its tab, as omp cuts them.
+const TAB_CHARS: usize = 28;
+
 /// One choice of a choice field.
 struct Opt {
 	/// What the answer carries (the enum value, Cursor's option id).
-	value:  String,
+	value:   String,
 	/// What the row shows.
-	label:  String,
+	label:   String,
 	/// The option's description, shown under its label.
-	detail: Option<String>,
+	detail:  Option<String>,
+	/// What it would look like, in Markdown.
+	preview: Option<String>,
 }
 
 impl Opt {
 	/// The choice of an untitled enum value.
 	fn plain(value: &str) -> Self {
-		Self { value: value.to_owned(), label: value.to_owned(), detail: None }
+		Self { value: value.to_owned(), label: value.to_owned(), detail: None, preview: None }
 	}
 
 	/// The choice of a titled enum option.
 	fn titled(option: &acp::EnumOption) -> Self {
 		Self {
-			value:  option.value.clone(),
-			label:  option.title.clone(),
-			detail: option.description.clone().filter(|d| !d.trim().is_empty()),
+			value:   option.value.clone(),
+			label:   option.title.clone(),
+			detail:  option.description.clone().filter(|d| !d.trim().is_empty()),
+			preview: option
+				.meta
+				.as_ref()
+				.and_then(|meta| meta.get(CLAUDE_OPTION)?.get("preview")?.as_str())
+				.map(preview::markdown)
+				.filter(|preview| !preview.is_empty()),
 		}
 	}
 }
@@ -196,6 +237,24 @@ struct Field {
 	picked:    BTreeSet<usize>,
 	/// The user answered it, so its problems show.
 	touched:   bool,
+	/// Where a note on the picked answer goes.
+	notes:     Notes,
+	/// The user's note on a picked answer: the row and the text.
+	note_on:   Option<(usize, String)>,
+}
+
+/// How an agent takes a note on a picked answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Notes {
+	/// Not at all.
+	#[default]
+	None,
+	/// As the free-text property beside the choice.
+	Beside,
+	/// In that property with the answer before it: the text replaces the pick.
+	Instead,
+	/// In the choice's own property, which takes any text.
+	Within,
 }
 
 impl Field {
@@ -217,6 +276,8 @@ impl Field {
 			chosen: None,
 			picked: BTreeSet::new(),
 			touched: false,
+			notes: Notes::None,
+			note_on: None,
 		}
 	}
 
@@ -363,6 +424,31 @@ impl Field {
 			}
 		} else {
 			self.chosen = Some(i);
+		}
+	}
+
+	/// What the rows chosen or checked say.
+	fn labels(&self) -> Vec<String> {
+		let rows = self.rows();
+		let label = |i: usize| Some(recommended(&rows.get(i)?.0).0.to_owned());
+		match self.kind {
+			Kind::Many { .. } => self.picked.iter().filter_map(|&i| label(i)).collect(),
+			_ => self.chosen.and_then(label).into_iter().collect(),
+		}
+	}
+
+	/// The note on the answer picked.
+	fn noted(&self) -> Option<&str> {
+		let (row, note) = self.note_on.as_ref()?;
+		(self.chosen == Some(*row)).then_some(note.as_str())
+	}
+
+	/// The question it asks: its description when that is the question and its
+	/// title a tag for it (Claude Code, opencode), else its title.
+	fn question(&self) -> &str {
+		match &self.note {
+			Some(note) if asks(note) && !asks(&self.label) => note,
+			_ => &self.label,
 		}
 	}
 
@@ -626,12 +712,55 @@ fn date(text: &str) -> bool {
 	text.len() == 10 && text.parse::<jiff::civil::Date>().is_ok()
 }
 
+/// Question `label` as its tab names it: its first line, cut to
+/// [`TAB_CHARS`].
+fn tab_title(label: &str) -> String {
+	let line = label.trim().lines().next().unwrap_or_default();
+	if line.chars().count() <= TAB_CHARS {
+		return line.to_owned();
+	}
+	let cut: String = line.chars().take(TAB_CHARS - 1).collect();
+	format!("{}…", cut.trim_end())
+}
+
+/// Whether `text` is a question.
+fn asks(text: &str) -> bool {
+	text.trim_end().ends_with(['?', '？'])
+}
+
+/// Whether `message` only says that there are questions, which say it
+/// themselves.
+fn generic(message: &str) -> bool {
+	matches!(message, CLAUDE_MESSAGE | "Questions")
+		|| message.ends_with(" needs your input to continue.")
+}
+
+/// `label` without the mark of the answer the agent recommends, and whether it
+/// had one.
+fn recommended(label: &str) -> (&str, bool) {
+	label
+		.strip_prefix("(Recommended) ")
+		.or_else(|| label.strip_suffix(" (Recommended)"))
+		.filter(|text| !text.trim().is_empty())
+		.map_or((label, false), |text| (text, true))
+}
+
 /// Who asked, so the answer goes back in their shape.
 enum Reply {
 	/// `elicitation/create`.
 	Elicitation,
 	/// `cursor/ask_question`.
 	Cursor,
+}
+
+/// A note being written.
+struct NoteDraft {
+	/// The question's field.
+	field: usize,
+	/// The answer it is on.
+	row:   usize,
+	/// The text.
+	text:  Composer,
 }
 
 /// One question request on screen.
@@ -650,6 +779,18 @@ pub struct Ask {
 	at:        usize,
 	/// A submit was tried: every field's problem shows.
 	submitted: bool,
+	/// The Review tab shows, before several answers are sent.
+	review:    bool,
+	/// The note being written.
+	draft:     Option<NoteDraft>,
+	/// Put aside to answer later.
+	aside:     bool,
+	/// The composer under it holds the keys: a message skips the questions.
+	lent:      bool,
+	/// The conversation needs a record of the answers: the agent draws none.
+	records:   bool,
+	/// The subagent that asks, in words; `None` for the agent itself.
+	asker:     Option<String>,
 }
 
 impl Ask {
@@ -690,6 +831,34 @@ impl Ask {
 				}
 			}
 		}
+		for i in 0..fields.len() {
+			let field = &fields[i];
+			let Some(question) = field
+				.name
+				.strip_suffix(CUSTOM_SUFFIX)
+				.filter(|_| field.companion.is_none() && field.typed())
+			else {
+				continue;
+			};
+			let Some(parent) = fields.iter().position(|f| f.name == question && !f.typed()) else {
+				continue;
+			};
+			let question = question.to_owned();
+			// A multiple choice takes the text as one more answer.
+			if matches!(fields[parent].kind, Kind::One(_)) {
+				fields[parent].notes = if question.starts_with(CLAUDE_QUESTION) {
+					Notes::Beside
+				} else {
+					Notes::Instead
+				};
+			}
+			let field = &mut fields[i];
+			field.companion = Some(question);
+			field.other = true;
+			// The agent's title and hint say again what the row is for.
+			field.label = stencil_i18n::tr!("overlays_ask.other").into_owned();
+			field.note = None;
+		}
 		let (notes, mut fields): (Vec<Field>, Vec<Field>) =
 			fields.into_iter().partition(|f| f.companion.is_some());
 		// A note field (a Codex note, an Other answer) follows its question.
@@ -715,7 +884,19 @@ impl Ask {
 			fields,
 			at: 0,
 			submitted: false,
+			review: false,
+			draft: None,
+			aside: false,
+			lent: false,
+			records: true,
+			asker: None,
 		}
+	}
+
+	/// The sheet saying which subagent asks (`asker`).
+	pub fn asked_by(mut self, asker: Option<String>) -> Self {
+		self.asker = asker;
+		self
 	}
 
 	/// The sheet for Cursor's `cursor/ask_question` `id`: one choice block
@@ -729,7 +910,7 @@ impl Ask {
 				let options = q
 					.options
 					.into_iter()
-					.map(|c| Opt { value: c.id, label: c.label, detail: None })
+					.map(|c| Opt { value: c.id, label: c.label, detail: None, preview: None })
 					.collect();
 				let kind = if q.allow_multiple {
 					Kind::Many { options, min: None, max: None }
@@ -753,11 +934,53 @@ impl Ask {
 			fields,
 			at: 0,
 			submitted: false,
+			review: false,
+			draft: None,
+			aside: false,
+			lent: false,
+			records: true,
+			asker: None,
 		}
+	}
+
+	/// Whether the answers are recorded in the conversation.
+	pub const fn recorded(mut self, records: bool) -> Self {
+		self.records = records;
+		self
+	}
+
+	/// Takes a note, or an answer of the user's own, on every single choice of
+	/// an agent that reads any text there (Mistral Vibe): it sends no property
+	/// for either.
+	pub fn taking_any_text(mut self) -> Self {
+		for i in (0..self.fields.len()).rev() {
+			let field = &mut self.fields[i];
+			if !matches!(field.kind, Kind::One(_)) || field.notes != Notes::None {
+				continue;
+			}
+			field.notes = Notes::Within;
+			let name = field.name.clone();
+			let label = stencil_i18n::tr!("overlays_ask.other").into_owned();
+			let mut own = Field::of(
+				&format!("{name}{CUSTOM_SUFFIX}"),
+				Some(label),
+				None,
+				Kind::Text(TextRules::default()),
+			);
+			own.companion = Some(name);
+			own.other = true;
+			self.fields.insert(i + 1, own);
+		}
+		self
 	}
 
 	/// The answer when the user turns the question down (Decline, Skip).
 	fn decline(&self) -> Step {
+		Step::Finish(self.declining())
+	}
+
+	/// What declines the questions.
+	fn declining(&self) -> Effect {
 		match self.reply {
 			Reply::Elicitation => self.elicitation(acp::ElicitationAction::Decline),
 			Reply::Cursor => self.cursor_reply(&cursor::AskOutcome::Skipped(None)),
@@ -766,23 +989,135 @@ impl Ask {
 
 	/// The answer when the user dismisses the sheet (Esc).
 	fn cancel(&self) -> Step {
-		match self.reply {
+		Step::Finish(match self.reply {
 			Reply::Elicitation => self.elicitation(acp::ElicitationAction::Cancel),
 			Reply::Cursor => self.cursor_reply(&cursor::AskOutcome::Cancelled),
-		}
-	}
-
-	/// The elicitation answer `action`.
-	fn elicitation(&self, action: acp::ElicitationAction) -> Step {
-		Step::Finish(Effect::Elicitation {
-			id:       self.id.clone(),
-			response: acp::CreateElicitationResponse::new(action),
 		})
 	}
 
+	/// The elicitation answer `action`.
+	fn elicitation(&self, action: acp::ElicitationAction) -> Effect {
+		let answered = matches!(action, acp::ElicitationAction::Accept(_));
+		Effect::Elicitation {
+			id:       self.id.clone(),
+			response: acp::CreateElicitationResponse::new(action),
+			asked:    self.records.then(|| self.asked(answered)),
+		}
+	}
+
 	/// The Cursor answer `outcome`.
-	fn cursor_reply(&self, outcome: &cursor::AskOutcome) -> Step {
-		Step::Finish(Effect::Respond { id: self.id.clone(), result: outcome.to_result() })
+	fn cursor_reply(&self, outcome: &cursor::AskOutcome) -> Effect {
+		Effect::Respond { id: self.id.clone(), result: outcome.to_result() }
+	}
+
+	/// The index of the text field beside question `i`.
+	fn beside(&self, i: usize) -> Option<usize> {
+		let next = self.fields.get(i + 1)?;
+		(next.other && next.companion.as_ref() == Some(&self.fields[i].name)).then_some(i + 1)
+	}
+
+	/// The answers as the form's properties. Where a question takes a text
+	/// beside its choice, a pick counts over a text typed as another answer,
+	/// and the note on it goes where the agent looks for it.
+	fn content(&self) -> BTreeMap<String, acp::ElicitationContentValue> {
+		let mut content = BTreeMap::new();
+		for (i, field) in self.fields.iter().enumerate() {
+			let folded = field.other
+				&& i > 0
+				&& self.fields[i - 1].notes != Notes::None
+				&& self.beside(i - 1) == Some(i);
+			if folded {
+				continue;
+			}
+			let mut value = field.value().ok().flatten();
+			if field.notes != Notes::None {
+				let beside = self.beside(i).map(|at| &self.fields[at]);
+				let own = beside.map_or("", |f| f.text.text.trim());
+				let note = field.noted();
+				let text = match (field.notes, &value, note) {
+					(Notes::Beside, Some(_), Some(note)) => Some(note.to_owned()),
+					(Notes::Instead | Notes::Within, Some(_), Some(note)) => {
+						value = None;
+						Some(format!("{} — {note}", field.choices().join(", ")))
+					},
+					(_, Some(_), None) => None,
+					(_, None, _) => Some(own.to_owned()).filter(|own| !own.is_empty()),
+					(Notes::None, ..) => None,
+				};
+				if let Some(text) = text {
+					let name = match (field.notes, beside) {
+						(Notes::Beside | Notes::Instead, Some(beside)) => &beside.name,
+						_ => &field.name,
+					};
+					content.insert(name.clone(), acp::ElicitationContentValue::String(text));
+				}
+			}
+			if let Some(value) = value {
+				content.insert(field.name.clone(), value);
+			}
+		}
+		content
+	}
+
+	/// What the user answered question `i`: the labels picked or the text, and
+	/// the note. A secret is only said to be there.
+	fn said(&self, i: usize) -> (Option<String>, Option<&str>) {
+		let field = &self.fields[i];
+		let own = self
+			.beside(i)
+			.map(|at| self.fields[at].shown())
+			.filter(|own| !own.trim().is_empty());
+		let picked = match field.kind {
+			_ if field.typed() => (!field.text.text.trim().is_empty()).then(|| field.shown()),
+			Kind::Many { .. } => {
+				let mut labels = field.labels();
+				labels.extend(own.clone());
+				Some(labels.join(", ")).filter(|labels| !labels.is_empty())
+			},
+			_ => field.labels().pop(),
+		};
+		(picked.or(own), field.noted())
+	}
+
+	/// The questions and, when `answered`, what the user said, in the shape of
+	/// Claude Code's own ask call: the conversation draws both the same.
+	fn asked(&self, answered: bool) -> Value {
+		let (mut questions, mut answers, mut notes) =
+			(Vec::new(), serde_json::Map::new(), serde_json::Map::new());
+		for i in self.questions() {
+			let field = &self.fields[i];
+			let question = field.question().to_owned();
+			let question = if self.titled() && !generic(&self.message) {
+				self.message.clone()
+			} else {
+				question
+			};
+			let options: Vec<Value> = field
+				.rows()
+				.iter()
+				.map(|(label, _)| Value::from(recommended(label).0))
+				.collect();
+			let (said, note) = self.said(i);
+			if answered && let Some(said) = said {
+				answers.insert(question.clone(), said.into());
+			}
+			// Codex' note field stands beside the question too.
+			let companion = self.fields.get(i + 1).filter(|f| {
+				f.companion.as_ref() == Some(&field.name) && !f.other && !f.text.text.trim().is_empty()
+			});
+			let note = note
+				.map(str::to_owned)
+				.or_else(|| companion.map(Field::shown));
+			if answered && let Some(note) = note {
+				notes.insert(question.clone(), serde_json::json!({ "notes": note }));
+			}
+			questions.push(serde_json::json!({
+				"question": question,
+				"options": options,
+				"multiSelect": matches!(field.kind, Kind::Many { .. }),
+			}));
+		}
+		serde_json::json!({ "questions": questions, "answers": answers, "annotations": notes })
 	}
 
 	/// Submit: every field answered as its schema asks, or the sheet stays
@@ -791,19 +1126,13 @@ impl Ask {
 		self.submitted = true;
 		if let Some(i) = self.fields.iter().position(|f| f.problem().is_some()) {
 			self.at = i;
+			self.review = false;
 			return Step::Stay;
 		}
-		match self.reply {
-			Reply::Elicitation => {
-				let content: BTreeMap<String, acp::ElicitationContentValue> = self
-					.fields
-					.iter()
-					.filter_map(|f| Some((f.name.clone(), f.value().ok()??)))
-					.collect();
-				self.elicitation(acp::ElicitationAction::Accept(
-					acp::ElicitationAcceptAction::new().content(content),
-				))
-			},
+		Step::Finish(match self.reply {
+			Reply::Elicitation => self.elicitation(acp::ElicitationAction::Accept(
+				acp::ElicitationAcceptAction::new().content(self.content()),
+			)),
 			Reply::Cursor => {
 				let answers = self
 					.fields
@@ -813,6 +1142,50 @@ impl Ask {
 					.collect();
 				self.cursor_reply(&cursor::AskOutcome::Answered(answers))
 			},
+		})
+	}
+
+	/// The user typed in field `i`: an answer of their own stands in place of
+	/// the pick.
+	fn typed_in(&mut self, i: usize) {
+		self.fields[i].touched = true;
+		if i > 0
+			&& self.beside(i - 1) == Some(i)
+			&& self.fields[i - 1].notes != Notes::None
+			&& !self.fields[i].text.text.trim().is_empty()
+		{
+			self.fields[i - 1].chosen = None;
+			self.fields[i - 1].note_on = None;
+		}
+	}
+
+	/// Opens a note on the highlighted answer of the question holding the
+	/// keys, when its agent takes one.
+	fn write_note(&mut self) {
+		let Some(field) = self.fields.get(self.at).filter(|f| f.notes != Notes::None) else {
+			return;
+		};
+		let row = field.selected;
+		let mut text = Composer::new(History::default());
+		if let Some((at, note)) = &field.note_on
+			&& *at == row
+		{
+			text.set(note.as_str(), None);
+		}
+		self.draft = Some(NoteDraft { field: self.at, row, text });
+	}
+
+	/// Saves the note being written, picking the answer it is on; a blank one
+	/// takes the note away.
+	fn save_note(&mut self) {
+		let Some(draft) = self.draft.take() else {
+			return;
+		};
+		let field = &mut self.fields[draft.field];
+		let text = draft.text.text.trim();
+		field.note_on = (!text.is_empty()).then(|| (draft.row, text.to_owned()));
+		if field.note_on.is_some() {
+			field.activate(draft.row);
 		}
 	}
 
@@ -836,8 +1209,127 @@ impl Ask {
 			self.at = next;
 			Step::Stay
 		} else {
-			self.submit()
+			self.finish()
 		}
+	}
+
+	/// Past the last question: several are looked over once before they are
+	/// sent.
+	fn finish(&mut self) -> Step {
+		if self.review || self.steps().is_empty() {
+			return self.submit();
+		}
+		self.review = true;
+		Step::Stay
+	}
+
+	/// The first field of each question; a companion belongs to the question
+	/// before it.
+	fn questions(&self) -> Vec<usize> {
+		(0..self.fields.len())
+			.filter(|&i| i == 0 || self.fields[i].companion.is_none())
+			.collect()
+	}
+
+	/// Whether the sheet's title is the question: one alone, or the one in
+	/// view.
+	fn titled(&self) -> bool {
+		let questions = self.questions();
+		match questions.as_slice() {
+			[one] => !self.fields[*one].typed() && (generic(&self.message) || asks(&self.message)),
+			_ => generic(&self.message) && !self.steps().is_empty(),
+		}
+	}
+
+	/// What the sheet asks now: the agent's message, or the question in view
+	/// when the message only announces it.
+	pub fn title(&self) -> &str {
+		if generic(&self.message) && self.titled() {
+			let at = self.in_view(&self.steps()).start;
+			self.fields[at].question()
+		} else {
+			&self.message
+		}
+	}
+
+	/// Moves the keys to field `i`, out of the Review tab.
+	fn go_to(&mut self, i: usize) {
+		self.at = i;
+		self.review = false;
+		self.draft = None;
+	}
+
+	/// Moves the keys a field on, or back; the Review tab stands after the
+	/// last.
+	fn step_by(&mut self, back: bool) {
+		let last = self.fields.len() - 1;
+		let reviews = !self.steps().is_empty();
+		match (back, self.review) {
+			(false, true) => self.go_to(0),
+			(true, true) => self.go_to(last),
+			(false, false) if self.at < last => self.go_to(self.at + 1),
+			(true, false) if self.at > 0 => self.go_to(self.at - 1),
+			_ if reviews => self.review = true,
+			(false, _) => self.go_to(0),
+			(true, _) => self.go_to(last),
+		}
+	}
+
+	/// The first field of each question, when they are asked one at a time:
+	/// there are several and one has answers to pick from. A companion belongs
+	/// to the question before it. Empty when the sheet shows whole.
+	fn steps(&self) -> Vec<usize> {
+		let picks = self
+			.fields
+			.iter()
+			.any(|f| matches!(f.kind, Kind::One(_) | Kind::Many { .. }));
+		let questions = self.questions();
+		if picks && questions.len() > 1 {
+			questions
+		} else {
+			Vec::new()
+		}
+	}
+
+	/// The fields on screen: those of the step holding the keys, else all.
+	fn in_view(&self, steps: &[usize]) -> Range<usize> {
+		let next = steps.partition_point(|&i| i <= self.at);
+		let from = next.checked_sub(1).map_or(0, |step| steps[step]);
+		from..steps.get(next).copied().unwrap_or(self.fields.len())
+	}
+
+	/// The tabs of `steps`, the answered ones checked.
+	fn head(&self, steps: &[usize]) -> Node<Msg> {
+		let sheet = self.key.clone();
+		let mut tabs = ui::tabs()
+			.key("tabs")
+			.role("omp.ask.questions")
+			.active(if self.review {
+				REVIEW.to_owned()
+			} else {
+				format!("f{}", self.in_view(steps).start)
+			})
+			.on_select(move |step| msg(&sheet, Action::Focus(step.to_owned())));
+		let ends = steps.iter().copied().skip(1).chain([self.fields.len()]);
+		for (&from, to) in steps.iter().zip(ends) {
+			let answered = self.fields[from..to]
+				.iter()
+				.any(|f| (f.companion.is_none() || f.other) && matches!(f.value(), Ok(Some(_))));
+			let mut label = Vec::new();
+			if answered {
+				label.push(ui::span("✓ ").style("success"));
+			}
+			label.push(ui::span(tab_title(&self.fields[from].label)));
+			tabs = tabs.tab(format!("f{from}"), label);
+		}
+		tabs =
+			tabs.tab(REVIEW, vec![ui::span(stencil_i18n::tr!("overlays_ask.review").into_owned())]);
+		ui::row()
+			.align("center")
+			.key("head")
+			.role("omp.ask.head")
+			.child(tabs)
+			.into()
 	}
 
 	/// The field node `f<i>` an event's node id names.
@@ -846,7 +1338,62 @@ impl Ask {
 			.find_map(|seg| seg.strip_prefix('f').and_then(|n| n.parse().ok()))
 	}
 
-	/// The node of field `i`; a companion answer stays with its question.
+	/// The rows of choice field `field`.
+	fn choice_rows(field: &Field) -> Vec<Choice> {
+		let many = matches!(field.kind, Kind::Many { .. });
+		field
+			.rows()
+			.into_iter()
+			.enumerate()
+			.map(|(r, (label, detail))| {
+				let (label, recommended) = recommended(&label);
+				let mut choice = Choice::new(r.to_string(), label);
+				choice.recommended = recommended;
+				choice.detail = detail.map(str::to_owned);
+				choice.note = field
+					.note_on
+					.as_ref()
+					.filter(|(at, _)| *at == r)
+					.map(|(_, note)| note.clone());
+				if many {
+					choice.role = "omp.ask.check";
+					choice.checked = field.picked.contains(&r);
+				} else {
+					choice.checked = field.chosen == Some(r);
+				}
+				choice
+			})
+			.collect()
+	}
+
+	/// The note being written, right under its answer.
+	fn draft_node(&self, draft: &NoteDraft, label: &str) -> Node<Msg> {
+		let sheet = self.key.clone();
+		ui::col()
+			.gap("xs")
+			.key("draft")
+			.child(
+				ui::text(stencil_i18n::tr!("overlays_ask.note_for", answer = label))
+					.key("name")
+					.role("omp.ask.note")
+					.wrap("word"),
+			)
+			.child(
+				ui::editor()
+					.key("input")
+					.role("omp.ask.input")
+					.variant(ui::InputVariant::Field)
+					.text(draft.text.text.as_str())
+					.cursor(draft.text.cursor)
+					.max_lines(4_u32)
+					.on_edit(move |e| msg(&sheet, Action::Edit(e.clone())))
+					.on_undo(msg(&self.key, Action::Undo)),
+			)
+			.into()
+	}
+
+	/// The node of field `i`; a companion answer stays with its question. The
+	/// one the sheet's title asks says nothing twice.
 	fn field_node(&self, id: &str, i: usize, field: &Field) -> Node<Msg> {
 		let key = format!("f{i}");
 		let (role, label) = if field.other {
@@ -854,18 +1401,23 @@ impl Ask {
 		} else {
 			("omp.ask.field", "omp.ask.heading")
 		};
-		let mut head = vec![ui::span(field.label.as_str())];
-		if field.required {
-			head.push(ui::span(" *").style("dim"));
+		let titled = field.companion.is_none() && self.titled();
+		let question = field.question();
+		let mut col = ui::col().role(role).gap("sm").key(key.as_str());
+		if !titled {
+			let mut head = vec![ui::span(question)];
+			if field.required {
+				head.push(ui::span(" *").style("dim"));
+			}
+			col = col.child(ui::text(head).key("label").role(label).wrap("word"));
 		}
-		let mut col = ui::col()
-			.role(role)
-			.gap("sm")
-			.key(key.as_str())
-			.child(ui::text(head).key("label").role(label).wrap("word"));
-		if let Some(note) = &field.note {
+		if let Some(note) = field
+			.note
+			.as_deref()
+			.filter(|note| *note != question && *note != self.title())
+		{
 			col = col.child(
-				ui::text(ui::span(note.as_str()).style("muted"))
+				ui::text(ui::span(note).style("muted"))
 					.key("note")
 					.role("omp.ask.note")
 					.wrap("word"),
@@ -885,29 +1437,33 @@ impl Ask {
 				.on_focus(msg(&self.key, Action::Focus(key)));
 			col.child(input)
 		} else {
-			let many = matches!(field.kind, Kind::Many { .. });
-			let choices: Vec<Choice> = field
-				.rows()
-				.into_iter()
-				.enumerate()
-				.map(|(r, (label, detail))| {
-					let recommended = label
-						.strip_prefix("(Recommended) ")
-						.filter(|text| !text.trim().is_empty());
-					let mut choice = Choice::new(r.to_string(), recommended.unwrap_or(&label));
-					choice.recommended = recommended.is_some();
-					choice.detail = detail.map(str::to_owned);
-					if many {
-						choice.role = "omp.ask.check";
-						choice.checked = field.picked.contains(&r);
-					} else {
-						choice.checked = field.chosen == Some(r);
-					}
-					choice
-				})
-				.collect();
-			let selected = if i == self.at { self.focus(id) } else { None };
-			col.child(option_list(&self.key, &choices, selected))
+			let choices = Self::choice_rows(field);
+			let draft = self.draft.as_ref().filter(|draft| draft.field == i);
+			let selected = (i == self.at && field.selected < choices.len())
+				.then(|| format!("{id}.body.{key}.options.{}", field.selected));
+			if let Some(draft) = draft {
+				let (to, rest) = choices.split_at((draft.row + 1).min(choices.len()));
+				let label = to.last().map_or("", |choice| choice.label.as_str());
+				col = col
+					.child(option_list(&self.key, "options", to, selected))
+					.child(self.draft_node(draft, label));
+				if !rest.is_empty() {
+					col = col.child(option_list(&self.key, "rest", rest, None));
+				}
+			} else {
+				col = col.child(option_list(&self.key, "options", &choices, selected));
+				// Under the answers, so moving through them moves none.
+				if let Kind::One(options) | Kind::Many { options, .. } = &field.kind
+					&& let Some(preview) = options.get(field.selected).and_then(|o| o.preview.as_ref())
+				{
+					col = col.child(
+						ui::md(preview.as_str())
+							.key("preview")
+							.role("omp.ask.preview"),
+					);
+				}
+			}
+			col
 		};
 		if (self.submitted || field.touched)
 			&& let Some(problem) = field.problem()
@@ -921,6 +1477,43 @@ impl Ask {
 			);
 		}
 		col.into()
+	}
+
+	/// The Review tab: how many questions have no answer, then each with its
+	/// own.
+	fn review_nodes(&self) -> Vec<Node<Msg>> {
+		let mut left = 0_usize;
+		let mut answers = ui::kv().key("answers").role("omp.ask.answers");
+		for i in self.questions() {
+			let (said, note) = self.said(i);
+			let mut value = if let Some(said) = said {
+				vec![ui::span(said)]
+			} else {
+				left += 1;
+				let none = stencil_i18n::tr!("overlays_ask.unanswered").into_owned();
+				vec![ui::span(none).style("warning")]
+			};
+			if let Some(note) = note {
+				value.push(ui::span("  ✎ ").style("dim"));
+				value.push(ui::span(note.replace('\n', " ")).style("em"));
+			}
+			answers = answers.item(tab_title(&self.fields[i].label), value);
+		}
+		let mut nodes: Vec<Node<Msg>> = Vec::new();
+		if left > 0 {
+			nodes.push(
+				ui::text(vec![
+					ui::span(stencil_i18n::tr!("overlays_ask.count_unanswered", count = left))
+						.style("warning"),
+					ui::span(stencil_i18n::tr!("overlays_ask.submit_sends_the_rest").into_owned()),
+				])
+				.key("notice")
+				.role("omp.ask.notice")
+				.into(),
+			);
+		}
+		nodes.push(answers.into());
+		nodes
 	}
 
 	/// The field a choice row's item id names, its row highlighted and the
@@ -945,6 +1538,12 @@ impl Overlay for Ask {
 	}
 
 	fn focus(&self, id: &str) -> Option<String> {
+		if let Some(draft) = &self.draft {
+			return Some(format!("{id}.body.f{}.draft.input", draft.field));
+		}
+		if self.review {
+			return None;
+		}
 		let field = self.fields.get(self.at)?;
 		let at = self.at;
 		if field.typed() {
@@ -958,67 +1557,145 @@ impl Overlay for Ask {
 	}
 
 	fn node(&self, id: &str) -> Node<Msg> {
-		let body = ui::col()
-			.role("omp.ask.form")
-			.key("body")
-			.child(
-				ui::md(self.message.as_str())
-					.key("question")
-					.role("omp.ask.question"),
-			)
-			.children(
-				self
-					.fields
-					.iter()
-					.enumerate()
-					.map(|(i, f)| self.field_node(id, i, f)),
-			);
-		let hint = if self.fields.len() > 1 {
-			stencil_i18n::tr!("overlays_ask.enter_tab_next_field").into_owned()
-		} else {
-			"enter".to_owned()
-		};
 		let (decline, decline_label) = match self.reply {
 			Reply::Elicitation => ("decline", stencil_i18n::tr!("overlays_ask.decline").into_owned()),
 			Reply::Cursor => ("skip", stencil_i18n::tr!("overlays_ask.skip").into_owned()),
 		};
-		ui::col()
-			.key(self.key.as_str())
-			.role("omp.overlay.ask")
-			.child(body)
-			.child(actions_row(&self.key, &[
-				Button {
-					act:     decline,
-					label:   &decline_label,
-					keys:    &["ctrl+d"],
-					hint:    "ctrl+d",
-					primary: false,
-				},
-				Button {
-					act:     "cancel",
-					label:   &stencil_i18n::tr!("overlays_ask.cancel"),
-					keys:    &["escape"],
-					hint:    "escape",
-					primary: false,
-				},
-				Button {
-					act:     "submit",
-					label:   &stencil_i18n::tr!("overlays_ask.submit"),
-					keys:    &["enter"],
-					hint:    &hint,
-					primary: true,
-				},
-			]))
+		let decline = Button {
+			act:     decline,
+			label:   &decline_label,
+			keys:    &["ctrl+d"],
+			hint:    "ctrl+d",
+			primary: false,
+		};
+		if self.aside {
+			let kind = stencil_i18n::tr!("overlays_ask.question");
+			return parked_node(&self.key, "omp.overlay.ask.parked", &kind, self.title(), &decline);
+		}
+		let steps = self.steps();
+		let shown = self.in_view(&steps);
+		let last = self.review || steps.is_empty();
+		let mut body = ui::col().role("omp.ask.form").key("body").children(
+			self
+				.asker
+				.as_deref()
+				.map(|asker| ui::text(asker).key("asker").tone("muted")),
+		);
+		body = if self.review {
+			body.children(self.review_nodes())
+		} else {
+			body
+				.child(
+					ui::md(self.title())
+						.key("question")
+						.role("omp.ask.question"),
+				)
+				.children(shown.map(|i| self.field_node(id, i, &self.fields[i])))
+		};
+		if self.lent {
+			body = body.child(
+				ui::text(stencil_i18n::tr!("overlays_ask.a_message_skips").into_owned())
+					.key("skips")
+					.role("omp.ask.notice")
+					.tone("warning"),
+			);
+		}
+		let mut sheet = ui::col().key(self.key.as_str()).role("omp.overlay.ask");
+		if !steps.is_empty() {
+			sheet = sheet.child(self.head(&steps));
+		}
+		let sheet = sheet.child(body);
+		if self.draft.is_some() {
+			let (cancel, save) =
+				(stencil_i18n::tr!("overlays_ask.cancel"), stencil_i18n::tr!("overlays_ask.save"));
+			let buttons = [("cancel-note", &cancel, "escape"), ("save-note", &save, "enter")];
+			let buttons = buttons.map(|(act, label, key)| (act, label, [key], key));
+			let buttons: Vec<Button<'_>> = buttons
+				.iter()
+				.map(|(act, label, keys, hint)| Button {
+					act,
+					label,
+					keys,
+					hint,
+					primary: *act == "save-note",
+				})
+				.collect();
+			return sheet.child(actions_row(&self.key, &buttons)).into();
+		}
+		let hint = if self.fields.len() > 1 && !self.review {
+			stencil_i18n::tr!("overlays_ask.enter_tab_next_field").into_owned()
+		} else {
+			"enter".to_owned()
+		};
+		let (submit, submit_label) = if last {
+			("submit", stencil_i18n::tr!("overlays_ask.submit"))
+		} else {
+			("next", stencil_i18n::tr!("overlays_ask.next"))
+		};
+		let note = stencil_i18n::tr!("overlays_ask.note");
+		let takes_note = !self.review
+			&& self
+				.fields
+				.get(self.at)
+				.is_some_and(|field| field.notes != Notes::None);
+		let mut buttons = Vec::with_capacity(3);
+		if takes_note {
+			buttons.push(Button {
+				act:     "note",
+				label:   &note,
+				keys:    &["n"],
+				hint:    "n",
+				primary: false,
+			});
+		}
+		buttons.push(decline);
+		buttons.push(Button {
+			act:     submit,
+			label:   &submit_label,
+			keys:    &["enter"],
+			hint:    &hint,
+			primary: true,
+		});
+		sheet
+			.child(actions_after(Some(hide_button(&self.key)), &self.key, &buttons))
 			.into()
 	}
 
+	fn parked(&self) -> bool {
+		self.aside
+	}
+
+	fn resume(&mut self) {
+		self.aside = false;
+	}
+
+	fn lent(&mut self, lent: bool) {
+		self.lent = lent;
+	}
+
+	fn skip(&self) -> Option<Effect> {
+		Some(self.declining())
+	}
+
 	fn key_press(&mut self, key: &Key) -> Step {
+		if let Some(draft) = &mut self.draft {
+			if key.is("escape") {
+				self.draft = None;
+			} else if draft.text.key(key) == KeyResult::Submit {
+				self.save_note();
+			}
+			return Step::Stay;
+		}
 		let count = self.fields.len();
 		if key.is("escape") {
 			return self.cancel();
 		}
 		if key.is("ctrl+d") {
 			return self.decline();
+		}
+		if key.is("alt+h") {
+			self.aside = true;
+			return Step::Stay;
 		}
 		if count == 0 {
 			return if key.is("enter") {
@@ -1027,13 +1704,16 @@ impl Overlay for Ask {
 				Step::Stay
 			};
 		}
-		if key.is("tab") {
-			self.at = (self.at + 1) % count;
+		if key.is("tab") || key.is("shift+tab") {
+			self.step_by(key.shift);
 			return Step::Stay;
 		}
-		if key.is("shift+tab") {
-			self.at = (self.at + count - 1) % count;
-			return Step::Stay;
+		if self.review {
+			return if key.is("enter") {
+				self.submit()
+			} else {
+				Step::Stay
+			};
 		}
 		let field = &mut self.fields[self.at];
 		if field.typed() {
@@ -1048,7 +1728,7 @@ impl Overlay for Ask {
 			return match field.text.key(key) {
 				KeyResult::Submit => self.advance(),
 				KeyResult::Handled => {
-					field.touched = true;
+					self.typed_in(self.at);
 					Step::Stay
 				},
 				KeyResult::Ignored => Step::Stay,
@@ -1064,17 +1744,25 @@ impl Overlay for Ask {
 			field.activate(selected);
 		} else if key.is("enter") {
 			return self.advance();
+		} else if key.is("n") {
+			self.write_note();
 		}
 		Step::Stay
 	}
 
 	fn paste(&mut self, text: &str) -> bool {
+		if let Some(draft) = &mut self.draft {
+			draft
+				.text
+				.splice(draft.text.cursor, draft.text.cursor, text);
+			return true;
+		}
 		let Some(field) = self.fields.get_mut(self.at).filter(|f| f.typed()) else {
 			return false;
 		};
 		let at = field.text.cursor;
 		field.text.splice(at, at, text);
-		field.touched = true;
+		self.typed_in(self.at);
 		true
 	}
 
@@ -1082,29 +1770,56 @@ impl Overlay for Ask {
 		match action {
 			Action::Act(act) => match act.as_str() {
 				"submit" => self.submit(),
+				// The next question, this one's answer left as it is: only a key
+				// picks the highlighted row.
+				"next" => {
+					let end = self.in_view(&self.steps()).end;
+					if end < self.fields.len() {
+						self.go_to(end);
+					} else {
+						self.review = true;
+					}
+					Step::Stay
+				},
 				"decline" | "skip" => self.decline(),
-				"cancel" => self.cancel(),
-				_ => Step::Stay,
+				act => {
+					match act {
+						"note" => self.write_note(),
+						"save-note" => self.save_note(),
+						"cancel-note" => self.draft = None,
+						"hide" => self.aside = true,
+						"show" => self.aside = false,
+						_ => {},
+					}
+					Step::Stay
+				},
 			},
 			Action::Edit(edit) => {
-				if let Some(i) = Self::field_of(&edit.id)
+				if let Some(draft) = &mut self.draft {
+					draft.text.edit(&edit);
+				} else if let Some(i) = Self::field_of(&edit.id)
 					&& let Some(field) = self.fields.get_mut(i)
 				{
 					self.at = i;
 					field.text.edit(&edit);
-					field.touched = true;
+					self.typed_in(i);
 				}
 				Step::Stay
 			},
 			Action::Undo => {
-				if let Some(field) = self.fields.get_mut(self.at) {
+				if let Some(draft) = &mut self.draft {
+					draft.text.undo();
+				} else if let Some(field) = self.fields.get_mut(self.at) {
 					field.text.undo();
 				}
 				Step::Stay
 			},
 			Action::Focus(key) => {
-				if let Some(i) = Self::field_of(&key) {
-					self.at = i;
+				if key == REVIEW {
+					self.review = true;
+					self.draft = None;
+				} else if let Some(i) = Self::field_of(&key) {
+					self.go_to(i);
 				}
 				Step::Stay
 			},
@@ -1120,7 +1835,7 @@ impl Overlay for Ask {
 				self.row(&item);
 				Step::Stay
 			},
-			Action::Level(_) => Step::Stay,
+			_ => Step::Stay,
 		}
 	}
 }
@@ -1409,6 +2124,7 @@ mod tests {
 		);
 		ask.key_press(&Key::named("1"));
 		ask.key_press(&Key::named("2"));
+		assert!(matches!(ask.key_press(&Key::named("enter")), Step::Stay), "the Review tab first");
 		let result = respond(ask.key_press(&Key::named("enter")));
 		let expected = cursor::AskOutcome::Answered(vec![
 			cursor::Answer { question_id: "q1".into(), option_ids: vec!["my".into()] },
@@ -1433,6 +2149,7 @@ mod tests {
 		assert!(highlighted(&ask).is_empty(), "Other has the keys");
 		ask.key_press(&Key::named("tab"));
 		assert_eq!(highlighted(&ask), ["dock.composer.dialog.ask.body.f2.options.0"]);
+		ask.key_press(&Key::named("enter"));
 		assert_eq!(accepted(ask.key_press(&Key::named("enter"))), json!({"db":"pg","more":true}));
 	}
 
@@ -1476,6 +2193,123 @@ mod tests {
 		assert_eq!(result, expected.to_result());
 	}
 
+	/// The sheet's tabs as `(id, title)`, and the active one.
+	fn tabs(ask: &Ask) -> Option<(Vec<(String, String)>, String)> {
+		let sheet = ask.node("dock.composer.dialog.ask");
+		let tabs = all(&sheet, "tabs").into_iter().next()?;
+		let items = tabs.props()["items"].as_array().expect("tabs").clone();
+		let title = |label: &Value| {
+			let spans = label.as_array().expect("spans");
+			spans
+				.iter()
+				.filter_map(|s| s["t"].as_str())
+				.collect::<String>()
+		};
+		let items = items
+			.iter()
+			.map(|t| (t["id"].as_str().expect("an id").to_owned(), title(&t["label"])))
+			.collect();
+		Some((items, tabs.props()["active"].as_str().expect("active").to_owned()))
+	}
+
+	/// The questions on screen.
+	fn questions(ask: &Ask) -> usize {
+		let sheet = ask.node("dock.composer.dialog.ask");
+		all(&sheet, "col")
+			.into_iter()
+			.filter(|n| n.props().get("role").and_then(Value::as_str) == Some("omp.ask.field"))
+			.count()
+	}
+
+	#[test]
+	fn several_questions_come_one_at_a_time_under_their_tabs() {
+		let mut ask = cursor_ask();
+		let titles = |a: &str, b: &str| {
+			vec![("f0".into(), a.into()), ("f1".into(), b.into()), ("review".into(), "Review".into())]
+		};
+		assert_eq!(tabs(&ask), Some((titles("Which db?", "Which tools?"), "f0".into())));
+		assert_eq!(questions(&ask), 1);
+
+		// Next leaves the question open: it picks no row the user did not.
+		assert!(matches!(ask.action(Action::Act("next".into())), Step::Stay));
+		assert_eq!(tabs(&ask), Some((titles("Which db?", "Which tools?"), "f1".into())));
+		// A tab goes back, and Enter picks and moves on.
+		ask.action(Action::Focus("f0".into()));
+		ask.key_press(&Key::named("enter"));
+		assert_eq!(tabs(&ask), Some((titles("✓ Which db?", "Which tools?"), "f1".into())));
+		ask.key_press(&Key::named("1"));
+		// Every answer once more before they go.
+		assert!(matches!(ask.key_press(&Key::named("enter")), Step::Stay));
+		assert_eq!(tabs(&ask).expect("tabs").1, "review");
+		let sheet = ask.node("dock.composer.dialog.ask");
+		let answers = &all(&sheet, "kv")[0].props()["items"];
+		assert_eq!(answers[0]["v"][0]["t"], "Postgres");
+		assert_eq!(answers[1]["v"][0]["t"], "A");
+		let expected = cursor::AskOutcome::Answered(vec![
+			cursor::Answer { question_id: "q1".into(), option_ids: vec!["pg".into()] },
+			cursor::Answer { question_id: "q2".into(), option_ids: vec!["a".into()] },
+		]);
+		assert_eq!(respond(ask.key_press(&Key::named("enter"))), expected.to_result());
+	}
+
+	#[test]
+	fn a_problem_brings_its_question_back() {
+		let mut ask = form(json!({
+			"type": "object",
+			"properties": {
+				"a": {"type": "string", "enum": ["x", "y"]},
+				"b": {"type": "string", "enum": ["x", "y"]},
+			},
+			"required": ["a", "b"],
+		}));
+		ask.action(Action::Act("next".into()));
+		ask.key_press(&Key::named("1"));
+		ask.key_press(&Key::named("enter"));
+		let review = format!("{:?}", ask.node("dock.composer.dialog.ask"));
+		assert!(review.contains("1 unanswered"), "{review}");
+		assert!(matches!(ask.key_press(&Key::named("enter")), Step::Stay));
+		assert_eq!(tabs(&ask).expect("tabs").1, "f0");
+		assert!(format!("{:?}", ask.node("dock.composer.dialog.ask")).contains("needs an answer"));
+	}
+
+	#[test]
+	fn an_other_answer_checks_its_question_and_shares_its_tab() {
+		let mut ask = omp_ask(Some(json!({"type": "string", "title": "Anything else"})));
+		ask.key_press(&Key::named("tab"));
+		type_text(&mut ask, "duckdb");
+		let (items, active) = tabs(&ask).expect("tabs");
+		assert_eq!(items, [
+			("f0".into(), "✓ Store".into()),
+			("f2".into(), "Anything else".into()),
+			("review".into(), "Review".into())
+		]);
+		assert_eq!(active, "f0", "the Other answer is on its question's step");
+	}
+
+	#[test]
+	fn one_question_or_a_form_to_type_into_has_no_tabs() {
+		assert_eq!(tabs(&omp_ask(None)), None);
+		let ask = form(json!({"type": "object", "properties": {
+			"host": {"type": "string"},
+			"port": {"type": "integer"},
+			"tls": {"type": "boolean"},
+		}}));
+		assert_eq!(tabs(&ask), None);
+		assert_eq!(questions(&ask), 3);
+	}
+
+	#[test]
+	fn a_long_question_is_cut_in_its_tab_at_a_character() {
+		assert_eq!(tab_title("Which db?\nPick one."), "Which db?");
+		assert_eq!(
+			tab_title("Replay buffer: what should a frame keep?"),
+			"Replay buffer: what should…"
+		);
+		let long = "é".repeat(TAB_CHARS);
+		assert_eq!(tab_title(&long), long);
+		assert_eq!(tab_title(&format!("{long}é")).chars().count(), TAB_CHARS);
+	}
+
 	#[test]
 	fn cursor_skip_and_cancel() {
 		let mut ask = cursor_ask();
@@ -1493,5 +2327,110 @@ mod tests {
 			respond(ask.key_press(&Key::named("escape"))),
 			cursor::AskOutcome::Cancelled.to_result()
 		);
+	}
+
+	/// Claude Code's form: a single choice with previews and its free text,
+	/// then a multiple choice with its own.
+	fn claude_ask() -> Ask {
+		let option = |label: &str, preview: &str| json!({"const": label, "title": label, "_meta": {"_claude/askUserQuestionOption": {"preview": preview}}});
+		let form: acp::ElicitationFormMode = serde_json::from_value(json!({
+			"sessionId": "s1",
+			"requestedSchema": {"type": "object", "properties": {
+				"question_0": {"type": "string", "title": "Layout", "description": "Which layout?",
+					"oneOf": [option("Stacked", "+--+\n|A |\n+--+"), option("Side by side", "<b>B</b><script>x()</script>")]},
+				"question_0_custom": {"type": "string", "title": "Other", "description": "Type your own answer."},
+				"question_1": {"type": "array", "title": "Extras", "description": "Which extras?",
+					"items": {"anyOf": [{"const": "Tests", "title": "Tests"}, {"const": "Lint", "title": "Lint"}]}},
+				"question_1_custom": {"type": "string", "title": "Other", "description": "Add your own."},
+			}},
+		}))
+		.expect("a valid form");
+		Ask::new(json!(7), CLAUDE_MESSAGE.into(), &form)
+	}
+
+	/// The Markdown nodes on screen with `role`.
+	fn texts(ask: &Ask, role: &str) -> Vec<String> {
+		all(&ask.node("dock.composer.dialog.ask"), "md")
+			.into_iter()
+			.filter(|md| md.props().get("role").and_then(Value::as_str) == Some(role))
+			.map(|md| md.props()["text"].as_str().expect("a text").to_owned())
+			.collect()
+	}
+
+	#[test]
+	fn the_highlighted_answer_shows_its_preview_and_the_question_is_the_title() {
+		let mut ask = claude_ask();
+		assert_eq!(texts(&ask, "omp.ask.question"), ["Which layout?"]);
+		assert_eq!(texts(&ask, "omp.ask.preview"), ["```\n+--+\n|A |\n+--+\n```"]);
+		ask.key_press(&Key::named("down"));
+		assert_eq!(texts(&ask, "omp.ask.preview"), ["**B**"]);
+	}
+
+	#[test]
+	fn a_note_goes_beside_the_pick_and_an_own_answer_replaces_it() {
+		let finish = |ask: &mut Ask| {
+			ask.action(Action::Focus(REVIEW.into()));
+			accepted(ask.key_press(&Key::named("enter")))
+		};
+		// Writing a note picks the answer it is on.
+		let mut ask = claude_ask();
+		ask.key_press(&Key::named("down"));
+		ask.key_press(&typed("n"));
+		type_text(&mut ask, "below 80 columns");
+		ask.key_press(&Key::named("enter"));
+		assert_eq!(
+			finish(&mut ask),
+			json!({"question_0": "Side by side", "question_0_custom": "below 80 columns"})
+		);
+
+		// A pick made after typing counts, without the text as its note.
+		let mut ask = claude_ask();
+		ask.key_press(&Key::named("1"));
+		ask.key_press(&Key::named("tab"));
+		type_text(&mut ask, "grid");
+		assert_eq!(finish(&mut ask), json!({"question_0_custom": "grid"}));
+		let mut ask = claude_ask();
+		ask.key_press(&Key::named("tab"));
+		type_text(&mut ask, "grid");
+		ask.key_press(&Key { shift: true, ..Key::named("tab") });
+		ask.action(Action::Select("dock.composer.dialog.ask.body.f0.options.0".into()));
+		// Beside several picks the text is one more answer.
+		ask.action(Action::Select("dock.composer.dialog.ask.body.f2.options.0".into()));
+		ask.action(Action::Focus("f3".into()));
+		type_text(&mut ask, "docs");
+		assert_eq!(
+			finish(&mut ask),
+			json!({"question_0": "Stacked", "question_1": ["Tests"], "question_1_custom": "docs"})
+		);
+	}
+
+	#[test]
+	fn an_agent_that_reads_any_text_gets_the_note_in_the_answer() {
+		let schema = json!({"type": "object", "properties": {
+			"db": {"type": "string", "title": "Which one?", "oneOf": [{"const": "pg", "title": "pg"}]},
+		}});
+		let mut ask = form(schema.clone()).taking_any_text();
+		ask.key_press(&typed("n"));
+		type_text(&mut ask, "16 or later");
+		ask.key_press(&Key::named("enter"));
+		assert_eq!(accepted(ask.key_press(&Key::named("enter"))), json!({"db": "pg — 16 or later"}));
+		let mut ask = form(schema).taking_any_text();
+		ask.key_press(&Key::named("tab"));
+		type_text(&mut ask, "sqlite");
+		assert_eq!(accepted(ask.key_press(&Key::named("enter"))), json!({"db": "sqlite"}));
+	}
+
+	#[test]
+	fn a_record_of_the_answers_never_holds_a_secret() {
+		let mut ask = form(json!({"type": "object", "properties": {
+			"token": {"type": "string", "title": "Token", "_meta": {"codex": {"isSecret": true}}},
+		}}));
+		type_text(&mut ask, "hunter2");
+		let Step::Finish(Effect::Elicitation { asked: Some(asked), .. }) =
+			ask.key_press(&Key::named("enter"))
+		else {
+			panic!("a recorded answer");
+		};
+		assert_eq!(asked["answers"]["Token"], "•••••••");
 	}
 }

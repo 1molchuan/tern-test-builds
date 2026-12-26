@@ -990,6 +990,16 @@ vi = "tern acp: không có thư mục home để lưu tác nhân"
 zh-Hans = "tern acp：没有可用于存放智能体的主目录"
 zh-Hant = "tern acp：沒有可用於存放代理的主目錄"
 
+[cli.acp_mod.carried_gone]
+en = "tern acp: this conversation was already taken up; resume its session instead"
+zh-Hans = "tern acp：这段对话已经接续过了；请直接恢复它的会话"
+zh-Hant = "tern acp：這段對話已經接續過了；請直接恢復它的工作階段"
+
+[cli.acp_mod.carried_no_agent]
+en = "{id} isn't set up on this machine (Settings › Agents). Its conversation is kept here for 30 days: once it is set up, run `tern acp {id} --carried {token}`"
+zh-Hans = "这台机器上还没有配置 {id}（设置 › 智能体）。对话会在这里保留 30 天：配置好后运行 `tern acp {id} --carried {token}`"
+zh-Hant = "這台機器上還沒有設定 {id}（設定 › 智慧代理）。對話會在這裡保留 30 天：設定好後執行 `tern acp {id} --carried {token}`"
+
 [cli.acp_mod.handoff_gone]
 en = "tern acp: this fork's handoff is gone; fork again"
 ar = "tern acp: لم تعد بيانات تسليم هذه الجلسة المتفرعة متاحة؛ أعد التفريع"

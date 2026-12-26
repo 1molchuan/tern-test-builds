@@ -627,10 +627,11 @@ fn dictation(cx: &Cx<'_>, bar: &Node) -> Option<NodeId> {
 }
 
 /// Ends the folded caption in bar `el` where `usage` begins, or, while the
-/// usage shows in the caption (composer.rs `sync_status`), where
-/// `dictation` does, else at the bar's end: its `--sf-caption-end`, the CSS
-/// px from the bar's right padding edge to that item's left edge. None while
-/// the usage is cut or absent (the sheet's default). Read only after the
+/// usage shows in the caption (composer.rs `sync_status`) or a status does
+/// without any usage, where `dictation` does, else at the bar's end: its
+/// `--sf-caption-end`, the CSS px from the bar's right padding edge to that
+/// item's left edge. None while the usage is cut, or absent beside a
+/// session's name (the sheet's default). Read only after the
 /// ordinary flex layout has replaced the natural-width measurement.
 fn end_caption(cx: &mut Cx<'_>, bar: &Node, el: NodeId, usage: Option<NodeId>) {
 	let caption_class = Atom::new("sf-caption");
@@ -643,7 +644,10 @@ fn end_caption(cx: &mut Cx<'_>, bar: &Node, el: NodeId, usage: Option<NodeId>) {
 	else {
 		return;
 	};
-	let moved = usage.is_some_and(|u| cx.ui.parent(u) == Some(caption));
+	let moved = match usage {
+		Some(usage) => cx.ui.parent(usage) == Some(caption),
+		None => cx.ui.has_class(caption, "sf-busy"),
+	};
 	let bound = if moved {
 		dictation(cx, bar)
 	} else {

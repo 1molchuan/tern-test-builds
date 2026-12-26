@@ -161,7 +161,7 @@ pub use input::{
 	Physical, Pointer, PointerButton, PointerEvent, PointerSample, PointerType, PressFocus,
 	ScrollBehavior, ScrollBlock, ScrollPhase, SelectionSerializer, Shortcut, ShortcutError,
 	SourceCopy, SwipeDirection, SwipeKind, TextPos, WheelEvent,
-	spelling::{Misspelling, SpellChecker, SpellRequest},
+	spelling::{Misspelling, SpellChecker, SpellRequest, Spelled},
 };
 pub use items::{
 	ItemBand, ItemExtent, ItemPositions, ItemSelection, Items, ItemsRevision, MAX_EXTENT,

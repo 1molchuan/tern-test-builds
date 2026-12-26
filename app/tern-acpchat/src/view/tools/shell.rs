@@ -13,12 +13,13 @@
 use std::path::Path;
 
 use serde_json::Value;
-use stencil_acp::acp;
+use stencil_acp::{acp, ext::opencode::Shell};
 use tern_sdk::ui::{self, BadgeSpec, Node, Span};
 
 use super::{
-	Card, Clamp, Cx, absolute, content_body, display_path, error_message, error_text, input,
-	input_bool, input_value, note_text, output_text, plain_title, texts, tool_response,
+	Card, Clamp, Cx, TerminalLookup, absolute, content_body, display_path, error_message,
+	error_text, input, input_bool, input_value, note_text, output_text, plain_title, texts,
+	tool_response,
 };
 use crate::{
 	model::{Tool, ToolStatus},
@@ -40,7 +41,8 @@ const OUTPUT_PREVIEW_LINES: u32 = 10;
 /// &&` when it runs outside the session's directory), `exit` when non-zero,
 /// `timed out` note, a `background` badge; body one run box
 /// (`col` role `omp.run`, key `run`, `tone` error / warning): the command
-/// as `code` (`omp.tool.bash.command`, key `input`, 6-line preview), the
+/// as `code` (`omp.tool.bash.command`, key `input`, 6-line preview; `pseudo`
+/// unless it is PowerShell, so Tern offers its steps), the
 /// output as `ansi` (`omp.tool.bash.output`, key `output`, following its
 /// 10-line tail) and the foot row (`omp.run.foot`: state word, elapsed
 /// time, facts); result images and a failure's message after the box. The
@@ -56,19 +58,25 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 		.map(str::to_owned);
 	card.target.clone_from(&description);
 	card.intent = description;
-	let command = command_line(tool, cx);
+	let command = command_line(tool, cx.cwd);
 	card.command = Some(command.clone());
 	card.preview = Some(Clamp::Children);
 	let response = tool_response(tool);
 	let field = |key: &str| response.and_then(|r| r.get(key));
-	let job = field("backgroundTaskId").and_then(Value::as_str);
+	let opencode = tool.raw_output.as_ref().and_then(Shell::from_output);
+	let background = opencode.as_ref().filter(|shell| shell.running);
+	let job = field("backgroundTaskId")
+		.and_then(Value::as_str)
+		.or_else(|| background.and_then(|shell| shell.id.as_deref()));
 	if let Some(job) = job {
 		card.badges.push(BadgeSpec {
 			text:  "background".into(),
 			tone:  None,
 			title: Some(stencil_i18n::tr!("view_tools_shell.background_job", job = job)),
 		});
-	} else if input_bool(tool, "run_in_background") == Some(true) {
+	} else if input_bool(tool, "run_in_background") == Some(true)
+		|| input_bool(tool, "background") == Some(true)
+	{
 		card.badges.push(BadgeSpec {
 			text:  "background".into(),
 			tone:  None,
@@ -76,7 +84,13 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 		});
 	}
 	let settled = tool.status.settled();
-	let timed_out = settled && field("timedOutAfterMs").is_some_and(|v| !v.is_null());
+	let timed_out = settled
+		&& (field("timedOutAfterMs").is_some_and(|v| !v.is_null())
+			|| opencode.as_ref().is_some_and(|shell| shell.timed_out));
+	let ended = tool.term.as_ref().filter(|term| term.ended);
+	card.stopped = opencode.as_ref().is_some_and(|shell| shell.interrupted)
+		|| ended.is_some_and(|term| term.stopped);
+	let stopped = card.stopped || tool.status == ToolStatus::Cancelled;
 	if timed_out {
 		card.note = Some(stencil_i18n::tr!("view_tools_shell.timeout_notice").into_owned());
 		if tool.status == ToolStatus::Error {
@@ -87,31 +101,20 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 	if command_input(tool).is_none() {
 		return card;
 	}
-	let run = run(tool, cx);
+	card.reruns = true;
+	let run = run(tool, cx.terminal);
 	card.exit = run.exit;
-	let mut output = run.output.as_str();
-	// Claude leads a failure's output with `Exit code N`; the foot says it.
-	if let Some(code) = run.exit.filter(|&c| c != 0)
-		&& let Some(rest) = output.strip_prefix(&format!("Exit code {code}"))
-	{
-		output = rest.trim_start_matches(['\r', '\n']);
-	}
-	// Claude's persisted-output notice moves to the foot facts.
-	let mut notice = None;
-	let trimmed = output.trim_end();
-	let (head, last) = trimmed.rsplit_once('\n').unwrap_or(("", trimmed));
-	if let Some(inner) = last.strip_circumfix("[Output truncated", ']') {
-		notice = Some(stencil_i18n::tr!("view_tools_shell.output_truncated", detail = inner));
-		output = head;
-	}
-	let output = output.trim_end();
-	let failed = run.exit.is_some_and(|c| c != 0) || tool.status == ToolStatus::Error;
+	let (output, notice) = run.printed();
+	card.copies = !output.trim().is_empty();
+	let signal = opencode.as_ref().and_then(|shell| shell.signal.as_deref());
+	let failed = !stopped
+		&& (run.exit.is_some_and(|c| c != 0) || tool.status == ToolStatus::Error || signal.is_some());
 	let mut code = ui::code(command.trim_end())
 		.key("input")
 		.role("omp.tool.bash.command")
 		.wrap(true);
 	if !powershell {
-		code = code.lang("bash");
+		code = code.lang("bash").pseudo(true);
 	}
 	let mut boxed: Vec<Node<Msg>> = vec![
 		code
@@ -138,13 +141,13 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 			}
 		} else if timed_out {
 			(stencil_i18n::tr!("view_tools_shell.timed_out").into_owned(), "warning")
-		} else if tool.status == ToolStatus::Cancelled {
+		} else if stopped {
 			(stencil_i18n::tr!("view_tools_shell.cancelled").into_owned(), "muted")
 		} else if let Some(code) = run.exit.filter(|&c| c != 0) {
 			(stencil_i18n::tr!("view_tools_shell.exit_code", code = code), "error")
-		} else if tool.status == ToolStatus::Error {
+		} else if failed {
 			(stencil_i18n::tr!("view_tools_shell.failed").into_owned(), "error")
-		} else if job.is_some() {
+		} else if job.is_some() && ended.is_none() {
 			(stencil_i18n::tr!("view_tools_shell.in_background").into_owned(), "pending")
 		} else {
 			(stencil_i18n::tr!("view_tools_shell.done").into_owned(), "success")
@@ -158,7 +161,7 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 		if !settled {
 			let age = i64::try_from(cx.now.saturating_sub(tool.started)).unwrap_or(i64::MAX);
 			foot.push(ui::elapsed().role("omp.run.time").age(age).into());
-		} else if let Some(took) = tool.took {
+		} else if let Some(took) = ended.and_then(|term| term.took).or(tool.took) {
 			foot.push(
 				ui::elapsed()
 					.role("omp.run.time")
@@ -168,10 +171,14 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 			);
 		}
 		let mut facts: Vec<Span> = Vec::new();
-		let interpretation = field("returnCodeInterpretation").and_then(Value::as_str);
+		let interpretation = field("returnCodeInterpretation")
+			.and_then(Value::as_str)
+			.or(signal);
+		let pid = background.and_then(|shell| shell.pid);
 		for (text, style) in job
 			.map(|j| (stencil_i18n::tr!("view_tools_shell.job", id = j), "muted"))
 			.into_iter()
+			.chain(pid.map(|pid| (format!("pid {pid}"), "muted")))
 			.chain(interpretation.map(|t| (t.to_owned(), "muted")))
 			.chain(notice.map(|t| (t, "warning")))
 		{
@@ -204,6 +211,7 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 		card.body.extend(content_body(tool));
 	}
 	if tool.status == ToolStatus::Error
+		&& !stopped
 		&& output.trim().is_empty()
 		&& let Some(message) = error_message(tool)
 	{
@@ -237,12 +245,13 @@ pub(super) fn proc(tool: &Tool, cx: &Cx<'_>) -> Card {
 fn stdin(tool: &Tool, cx: &Cx<'_>) -> Card {
 	let mut card =
 		Card::new(stencil_i18n::tr!("view_tools_shell.proc_stdin").into_owned(), "command");
-	card.target = Some(command_line(tool, cx));
+	card.target = Some(command_line(tool, cx.cwd));
 	card.lang = Some("bash");
-	let run = run(tool, cx);
+	let run = run(tool, cx.terminal);
 	card.exit = run.exit;
 	let output = run.output.trim_end();
 	if !output.trim().is_empty() {
+		card.copies = true;
 		card.body.push(
 			ui::ansi(output)
 				.key("log")
@@ -312,6 +321,7 @@ fn job(tool: &Tool) -> Card {
 	let running = job.status.as_deref() == Some("running") || !tool.status.settled();
 	let log = job.log.trim_end();
 	if !log.trim().is_empty() {
+		card.copies = true;
 		card.body.push(
 			ui::ansi(log)
 				.key("log")
@@ -451,15 +461,60 @@ struct Run {
 	images:  bool,
 }
 
+impl Run {
+	/// The output without what the card's foot says, and that as its fact.
+	fn printed(&self) -> (&str, Option<String>) {
+		let mut output = self.output.as_str();
+		// Claude leads a failure's output with `Exit code N`.
+		if let Some(code) = self.exit.filter(|&c| c != 0)
+			&& let Some(rest) = output.strip_prefix(&format!("Exit code {code}"))
+		{
+			output = rest.trim_start_matches(['\r', '\n']);
+		}
+		// Claude's persisted-output notice.
+		let mut notice = None;
+		let trimmed = output.trim_end();
+		let (head, last) = trimmed.rsplit_once('\n').unwrap_or(("", trimmed));
+		if let Some(inner) = last.strip_circumfix("[Output truncated", ']') {
+			notice = Some(stencil_i18n::tr!("view_tools_shell.output_truncated", detail = inner));
+			output = head;
+		}
+		(output.trim_end(), notice)
+	}
+}
+
+/// What the call of a `bash` or `proc` card printed.
+pub(super) fn output(tool: &Tool, terminal: TerminalLookup<'_>) -> Option<String> {
+	if tool.name == "proc" && tool.given.as_deref() != Some("write_stdin") {
+		return Some(JobState::of(tool)?.log);
+	}
+	Some(run(tool, terminal).printed().0.to_owned())
+}
+
+/// The command line of the call, when it has one.
+pub(super) fn command(tool: &Tool, cwd: &Path) -> Option<String> {
+	command_input(tool)?;
+	Some(command_line(tool, cwd))
+}
+
+/// What the call printed, maybe nothing, when it failed.
+pub(super) fn failure(tool: &Tool, terminal: TerminalLookup<'_>) -> Option<String> {
+	let run = run(tool, terminal);
+	let failed = tool.status == ToolStatus::Error || run.exit.is_some_and(|code| code != 0);
+	failed.then(|| run.printed().0.to_owned())
+}
+
 /// The call's output: a client terminal's, else the `_meta` terminal
 /// channel's, else Claude's `stdout` / `stderr` (joined like its terminal
-/// channel joins them), else Antigravity's ([`command_result`]), else the
-/// result text unless it failed (a failure's text is the error `node`
-/// shows).
-fn run(tool: &Tool, cx: &Cx<'_>) -> Run {
+/// channel joins them), else what `rawOutput` holds in Antigravity's
+/// ([`command_result`]), `OpenCode`'s ([`opencode_output`]), Copilot's
+/// ([`copilot_result`]) or Vibe's shape (`output`, or `stdout` and `stderr`),
+/// else the result text unless it failed (a failure's text is the error
+/// `node` shows).
+fn run(tool: &Tool, terminal: TerminalLookup<'_>) -> Run {
 	let running = !tool.status.settled();
 	let client = tool.content.iter().find_map(|c| match c {
-		acp::ToolCallContent::Terminal(t) => (cx.terminal)(&t.terminal_id.0),
+		acp::ToolCallContent::Terminal(t) => terminal(&t.terminal_id.0),
 		_ => None,
 	});
 	if let Some((output, exit, running)) = client {
@@ -469,18 +524,11 @@ fn run(tool: &Tool, cx: &Cx<'_>) -> Run {
 	if let Some(buf) = tool.term.as_ref().filter(|t| !t.output.is_empty()) {
 		return Run { output: buf.output.clone(), exit, running, images: false };
 	}
-	if let Some(response) = tool_response(tool) {
-		let part = |key: &str| {
-			response
-				.get(key)
-				.and_then(Value::as_str)
-				.filter(|s| !s.is_empty())
-		};
-		let output = [part("stdout"), part("stderr")]
-			.into_iter()
-			.flatten()
-			.collect::<Vec<_>>()
-			.join("\n");
+	for result in [tool_response(tool), tool.raw_output.as_ref()]
+		.into_iter()
+		.flatten()
+	{
+		let output = streams(result);
 		if !output.is_empty() {
 			return Run { output, exit, running, images: false };
 		}
@@ -491,12 +539,75 @@ fn run(tool: &Tool, cx: &Cx<'_>) -> Run {
 	if let Some((output, exit)) = command_result(tool) {
 		return Run { output: output.to_owned(), exit, running, images: false };
 	}
-	let output = if tool.term.is_none() && tool.status != ToolStatus::Error {
+	if let Some(shell) = tool.raw_output.as_ref().and_then(Shell::from_output) {
+		let output = opencode_output(tool, &shell);
+		return Run { output, exit: shell.exit, running, images: false };
+	}
+	if let Some((output, exit)) = copilot_result(tool) {
+		return Run { output: output.to_owned(), exit, running, images: false };
+	}
+	// Without a terminal's id, the buffer says only how the command ended.
+	let silent = tool.term.as_ref().is_none_or(|t| t.id.is_empty());
+	let output = if silent && tool.status != ToolStatus::Error {
 		output_text(tool).unwrap_or_default()
 	} else {
 		String::new()
 	};
 	Run { output, exit, running, images: false }
+}
+
+/// A command's `stdout` and `stderr`, one after the other.
+fn streams(result: &Value) -> String {
+	let part = |key: &str| {
+		result
+			.get(key)
+			.and_then(Value::as_str)
+			.filter(|s| !s.is_empty())
+	};
+	[part("stdout"), part("stderr")]
+		.into_iter()
+		.flatten()
+		.collect::<Vec<_>>()
+		.join("\n")
+}
+
+/// What an `OpenCode` command printed: the result's first text, whose others
+/// tell the model how it ended. A background command's are all for the model;
+/// an interrupted one's is the output and then `shell.notice`.
+fn opencode_output(tool: &Tool, shell: &Shell) -> String {
+	if shell.running {
+		return String::new();
+	}
+	let mut text = texts(tool).next().unwrap_or("");
+	if let Some(notice) = &shell.notice {
+		text = text.strip_suffix(notice.as_str()).unwrap_or(text);
+	}
+	if text.trim() == "(no output)" {
+		text = "";
+	}
+	text.trim_end().to_owned()
+}
+
+/// Copilot's result (`rawOutput {content, contents: [{type: "shell_exit",
+/// exitCode}]}`): the output without the `<shellId: 0 completed with exit
+/// code 0>` line it ends in, and the exit code.
+fn copilot_result(tool: &Tool) -> Option<(&str, Option<i32>)> {
+	let raw = tool.raw_output.as_ref()?;
+	let end = raw
+		.get("contents")?
+		.as_array()?
+		.iter()
+		.find(|c| c.get("type").and_then(Value::as_str) == Some("shell_exit"))?;
+	let text = raw.get("content")?.as_str()?.trim_end();
+	let output = match text.rsplit_once('\n').unwrap_or(("", text)) {
+		(output, last) if last.starts_with("<shellId: ") => output,
+		_ => text,
+	};
+	let exit = end
+		.get("exitCode")
+		.and_then(Value::as_i64)
+		.and_then(|c| i32::try_from(c).ok());
+	Some((output, exit))
 }
 
 /// Antigravity's `run_command` result (`rawOutput {output, exit_code}`): the
@@ -530,7 +641,7 @@ fn command_input(tool: &Tool) -> Option<&Value> {
 /// outside the session's directory (Codex `rawInput.cwd` /
 /// `terminal_info.cwd`, Antigravity `Cwd`), the command with Codex's `bash
 /// -lc` wrapper removed; `…` before the command is known.
-fn command_line(tool: &Tool, cx: &Cx<'_>) -> String {
+fn command_line(tool: &Tool, session: &Path) -> String {
 	let command = match command_input(tool) {
 		Some(Value::String(s)) if !s.trim().is_empty() => Some(unwrap_shell(s).to_owned()),
 		Some(Value::Array(argv)) => {
@@ -548,6 +659,7 @@ fn command_line(tool: &Tool, cx: &Cx<'_>) -> String {
 	.or_else(|| plain_title(tool).filter(|t| !STUB_TITLES.contains(&t.as_str())))
 	.unwrap_or_else(|| "…".to_owned());
 	let cwd = input(tool, "cwd")
+		.or_else(|| input(tool, "workdir"))
 		.or_else(|| input(tool, "Cwd"))
 		.or_else(|| {
 			tool
@@ -558,8 +670,8 @@ fn command_line(tool: &Tool, cx: &Cx<'_>) -> String {
 				.filter(|s| !s.is_empty())
 		});
 	match cwd.map(Path::new) {
-		Some(dir) if absolute(dir, cx.cwd) != cx.cwd => {
-			format!("cd {} && {command}", display_path(dir, cx.cwd))
+		Some(dir) if absolute(dir, session) != session => {
+			format!("cd {} && {command}", display_path(dir, session))
 		},
 		_ => command,
 	}
@@ -601,6 +713,25 @@ mod tests {
 	use serde_json::{Value, json};
 
 	use super::super::testkit::{CWD, all, apply, live, render, tool};
+
+	/// Copilot 1.0.129's result: how the shell ended is a line of its own.
+	#[test]
+	fn copilots_exit_line_is_the_foots() {
+		let said = "one\ntwo\n<shellId: 0 completed with exit code 2>";
+		let mut t = live();
+		apply(&mut t, &[
+			json!({"sessionUpdate": "tool_call", "toolCallId": "c", "title": "make", "kind": "execute",
+				"status": "pending", "rawInput": {"command": "make", "description": "Build"}}),
+			json!({"sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "completed",
+				"content": [{"type": "content", "content": {"type": "text", "text": said}}],
+				"rawOutput": {"content": said, "detailedContent": said, "contents": [
+					{"type": "shell_exit", "shellId": "0", "exitCode": 2, "cwd": CWD, "outputPreview": "one\ntwo\n"}]}}),
+		]);
+		let nodes = render(&t);
+		let card = tool(&nodes, "c");
+		assert_eq!(all(card, "ansi")[0].props()["text"], "one\ntwo");
+		assert_eq!(card.props()["exit"], 2);
+	}
 
 	/// One shell case: updates, the call id, and what its node must show.
 	struct Case {
@@ -958,6 +1089,7 @@ mod tests {
 		assert_eq!(parts[0]["role"], json!("omp.tool.bash.command"));
 		assert_eq!(parts[0]["text"], json!("npm test"));
 		assert_eq!(parts[0]["lang"], json!("bash"));
+		assert_eq!(parts[0]["pseudo"], json!(true), "Tern derives the command's steps");
 		assert_eq!(parts[0]["wrap"], json!(true));
 		assert_eq!(parts[0]["preview"], json!({"lines": 6}));
 		assert_eq!(parts[1]["key"], json!("output"));

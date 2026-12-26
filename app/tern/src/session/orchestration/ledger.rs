@@ -251,6 +251,11 @@ pub(crate) enum Op {
 		/// Its parent did, and needs no telling.
 		known: bool,
 	},
+	/// Forget a task that ended.
+	Archive {
+		/// The task.
+		task: String,
+	},
 	/// The turn's prompt is about to go into the chat.
 	Mark {
 		/// The task.
@@ -312,7 +317,11 @@ impl Op {
 	pub(crate) fn claimed(&self, ledger: &Ledger) -> Option<ChatRef> {
 		let of = |task: &str| ledger.task(task).map(|t| t.parent.clone());
 		match self {
-			Self::Add { .. } | Self::Ask { .. } | Self::Watch { .. } | Self::Cancel { .. } => None,
+			Self::Add { .. }
+			| Self::Ask { .. }
+			| Self::Watch { .. }
+			| Self::Cancel { .. }
+			| Self::Archive { .. } => None,
 			Self::Mark { task, .. }
 			| Self::Delivered { task, .. }
 			| Self::Step { task, .. }
@@ -447,6 +456,7 @@ impl Ledger {
 	/// Why not; the ledger is as it was then.
 	pub(crate) fn apply(&mut self, op: Op, now: u64) -> Result<Change, Refused> {
 		let mut changed: Vec<String> = Vec::new();
+		let mut gone: Vec<String> = Vec::new();
 		match op {
 			Op::Add { task } => {
 				if self.task(&task.id).is_some() {
@@ -502,6 +512,13 @@ impl Ledger {
 				at.updated_ms = now;
 				at.ended_ms = Some(now);
 				changed.push(task);
+			},
+			Op::Archive { task } => {
+				if !self.find(&task)?.state.ended() {
+					return Err(Refused::Illegal);
+				}
+				gone.push(task);
+				self.forget(&gone);
 			},
 			Op::Mark { task, turn, mark } => {
 				let at = self.turn(&task, turn)?;
@@ -597,7 +614,7 @@ impl Ledger {
 				}
 			},
 		}
-		let gone = self.prune(now);
+		gone.extend(self.prune(now));
 		Ok(Change {
 			tasks: self
 				.tasks
@@ -646,13 +663,18 @@ impl Ledger {
 			.collect();
 		gone.extend(oldest);
 		if !gone.is_empty() {
-			self.tasks.retain(|t| !gone.contains(&t.id));
-			self.wakes.retain_mut(|wake| {
-				wake.items.retain(|item| !gone.contains(&item.task));
-				!wake.items.is_empty()
-			});
+			self.forget(&gone);
 		}
 		gone
+	}
+
+	/// Drops the tasks `gone` and what their parents were to be told of them.
+	fn forget(&mut self, gone: &[String]) {
+		self.tasks.retain(|t| !gone.contains(&t.id));
+		self.wakes.retain_mut(|wake| {
+			wake.items.retain(|item| !gone.contains(&item.task));
+			!wake.items.is_empty()
+		});
 	}
 }
 

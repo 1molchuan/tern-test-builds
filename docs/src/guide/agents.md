@@ -34,18 +34,20 @@ run recorded. Select a file in the tree to read its diff, or press `[` and
 `]` to move between files. The review stays as it was when opened, even if
 the agent keeps editing; it does not read or change your working tree.
 
-**Copy link to chat** ⌥⇧⌘C (Ctrl+Alt+Shift+C), in an omp chat's
+**Copy link to chat** ⌥⇧⌘C (Ctrl+Alt+Shift+C), in an agent chat's
 right-click menu and its tab's, copies a `tern://omp?…` link to that
 chat; notes that keep rich text get it named after the chat. Opening the
 link later brings Tern forward on the chat, in whichever tab, session or
 window it has moved to. Once its block has closed, the link resumes the
-session in a new tab (`omp --resume`).
+session in a new tab: omp's with `omp --resume`, another agent's in the
+folder it worked in, after asking you.
 
 ### Other agents (ACP)
 
 With Settings › Agents › ACP chats › Open agent commands as ACP chats on,
-typing `claude`, `codex`, `copilot`, `agy` (Antigravity) or `vibe` (Mistral
-Vibe, through the `vibe-acp` it installs) in a new Tern shell opens that
+typing `claude`, `codex`, `copilot`, `agy` (Antigravity), `vibe` (Mistral
+Vibe, through the `vibe-acp` it installs) or `opencode` (OpenCode 2.4 or later)
+in a new Tern shell opens that
 agent in Tern's chat over ACP, even through an alias, a wrapper function,
 `env`, `command` or a full path (`vibe`'s runs as typed); `tern plain claude` or
 `TERN_TSP=0 claude` runs its own interface. The chat
@@ -53,13 +55,25 @@ takes the agent's interactive flags as typed: the session to open (`-c`,
 `--resume` with an id, a name to search for, or
 nothing for the session list, `codex resume`), a first prompt, the model,
 effort and mode, permission flags such as `--dangerously-skip-permissions`
-or `codex --yolo`, extra directories, and the flags the agent applies
+or `codex --yolo` (`opencode --auto` allows each request once without
+asking), extra directories, and the flags the agent applies
 itself (`claude --append-system-prompt` or `--allowedTools`, `codex -c`,
 `copilot --allow-tool`, `agy --sandbox`). Non-interactive and other
 commands, such as `claude -p` or `codex exec`, run the agent's own
 interface. Settings › Agents › Custom agents adds any command that
 speaks ACP over stdio, and Settings › Agents › MCP servers gives agents in
 Tern's chat more tools.
+
+The chat offers what the agent behind it can do, so some things differ:
+
+| Agent | What it doesn't offer |
+| --- | --- |
+| Claude Code | Stopping a background command from its card, messaging a subagent |
+| Codex | Messaging a subagent, a view of what fills the context; deleting a session archives it instead |
+| Copilot | Messaging or stopping a subagent, usage widgets, copying a session up to a message |
+| Antigravity | Messaging or stopping a subagent, a view of what fills the context |
+| Mistral Vibe | Messaging or stopping a subagent, a view of what fills the context |
+| OpenCode | Copying a session up to a message, a view of what fills the context; stopping work it started by itself while a subagent or command still runs in the background |
 
 After one of these agents was updated, the next new chat with it opens with
 a **What's New** card: the release notes since the version you last used,
@@ -73,14 +87,212 @@ updates; then nothing is downloaded unless you type `/changelog`. Claude
 Code's card also stays away while `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`
 is set.
 
-In **Claude Code**, **Codex** and local **Antigravity** chats, each subagent
-gets a card above the composer. Click one to follow its tool calls and
-replies, or type `/agents` to pick from the list. The transcript is
-read-only. Click **Task** to find the launch in the main chat, or **Back**
-or Esc to return to your draft without stopping the parent. Finished cards
-fold into dots. Claude Code and Codex stream the work over ACP; for
-Antigravity, Tern reads the child transcripts saved on the machine running
-the chat.
+Turn on Settings › Agents › ACP chats › **Show errors after an edit** to see
+what a [language server](files.md#language-servers) finds wrong with a file
+the agent edited: the count and the errors and warnings show on the edit's
+card, and go once the file is edited again. It uses the servers installed on
+the machine running the chat that Settings › Files & Editor › Language Servers
+allows, one per project however many chats edit it. It is off by default
+because a server reads the whole project when it starts, and some, such as
+`rust-analyzer`, also build it. New chats follow the setting.
+
+### Writing a message
+
+Enter sends. While the agent works, your message goes into the running turn,
+or interrupts it if the agent can't take one then. Ctrl+Enter sends it once
+the turn is over, and Alt+↑ takes the last waiting message back to edit.
+
+- **Shell commands**: `!git status` runs a command in the chat's folder, and
+  the agent gets its output with your next message. `!!git status` keeps the
+  output to you. One runs at a time, for up to ten minutes; Esc stops it.
+- **Files**: `@` finds files and folders; pick a folder to look inside it. In
+  a Git repository, Tab switches between all files and the changed ones.
+- **Long pastes** (over 10 lines or 1,000 bytes) fold into a label. Click it
+  to read or change the text. The agent gets all of it.
+- **Images**: paste or drop them, or type the path of an image file. Click a
+  thumbnail to draw on it before you send. Audio and video files attach too.
+- **Dictation**: hold Space, speak and let go. The text goes into your draft
+  and isn't sent. It works in desktop windows, uses the speech-to-text of the
+  omp on this computer and is off while Carly's voice is on.
+- **Spelling**: misspelled words are marked; right-click one for corrections.
+  In the browser nothing is checked.
+- **Vim**: turn on Settings › Agents › ACP chats › **Vim keys in the message
+  box**. Esc goes to normal mode, and Enter sends in any mode.
+
+### Going back and branching
+
+Right-click a message or an answer, or long-press it on a phone:
+
+- **Copy message** or **Copy reply**.
+- **Edit & resend** puts your message back in the message box, its files
+  included, and drops what came after it.
+- **Retry turn** sends it again from there.
+- **Rewind to here…** shows the conversation with what would go dimmed. ↑ ↓
+  move, ← → jump between your messages, F filters them, Enter goes back and
+  Esc leaves. Esc twice with an empty message box opens the same page.
+- **Fork from here** opens the conversation up to there in a new pane.
+
+Stop a running turn first to edit, retry or rewind. **Undo** on the line a
+rewind leaves brings everything back until you send the next message. Going
+back changes the conversation only: files the agent edited stay as they are.
+With Copilot and OpenCode, and with any agent that can't copy a session up to
+a message, Tern starts a new session and tells the agent what was said until
+then.
+
+A failed turn offers **Retry**, **Copy error** and **Change model**.
+
+### Plans, questions and permissions
+
+**Permissions.** The request shows the whole command, every other input and
+all file changes. Enter allows it once, Esc rejects it and 1–9 pick a button.
+Press R to reject it and say why, or E to change the command: that rejects
+the request and sends the agent your version, and the agent asks again before
+it runs.
+
+**Questions.** Several questions come under a tab each, with a **Review** tab
+at the end. Space or a number picks an answer, N adds a note where the agent
+takes one, Tab moves on and Ctrl+D declines. Alt+H hides the questions until
+you are ready. Sending a message instead skips them, and Esc cancels them.
+
+**Plans.** A plan opens as a document with its contents beside it. Edit it in
+place or select text to comment. **Approve and execute** runs it on the model
+you pick; the arrow beside it has the agent's other ways to approve and, for
+agents with a `/compact` command, **Compact, then execute**. With comments,
+Enter sends them back instead (**Refine**). **Keep planning** turns the plan
+down, and Esc puts it aside to decide later. `/plan-review` opens the last
+plan again.
+
+### Subagents and background commands
+
+Each subagent gets a card above the message box with its current step, time
+and, where the agent reports them, tools and tokens. Click a card for a closer
+look, double-click it to follow its conversation, or right-click it for what
+else you can do. `/agents` lists them all, with an **Activity** page. In a
+subagent's conversation, click **Task** to find its launch in the main chat,
+or **Back** or Esc to return to your draft; the agent keeps working. The
+cards fold into dots once nothing runs or failed.
+
+Only OpenCode lets you message a subagent or switch its model. Elsewhere the
+conversation is read-only, and you can only ask the main agent. **Stop** shows
+on a card when the agent allows it. For Antigravity, Tern reads the
+transcripts saved on the machine running the chat.
+
+Commands running in the background get a card too, with their latest output.
+When one ends, a line in the chat says how it went; a failed one keeps its
+card until you put it away. OpenCode's can be stopped from the card or from
+`/jobs`, as can any command an agent runs in Tern's own terminal. Claude
+Code's can't: ask Claude to stop it.
+
+### Commands and shortcuts
+
+Type `/` for the list. A command shows only when the agent supports it, and
+the agent's own commands follow Tern's. If both have one of the same name,
+`/name` is Tern's and `//name` the agent's. `/changelog`, `/add-dir` and
+`/remove-dir` are the exception: the agent's own replaces Tern's.
+
+| Command | What it does |
+| --- | --- |
+| `/agent` | Switch to another agent |
+| `/model [NAME]` | Choose the model |
+| `/effort [LEVEL]` | Change the thinking level |
+| `/mode [NAME]` | Choose the mode, such as plan mode |
+| `/config` | Change the agent's other settings |
+| `/sessions` | Open an earlier session |
+| `/new` | Start a new session |
+| `/fork` | Copy this chat into a new pane |
+| `/rewind` | Go back to an earlier message |
+| `/retry` | Send the last message again |
+| `/btw QUESTION` | Ask a side question that stays out of the conversation |
+| `/plan-review` | Read, comment on or execute the last plan |
+| `/agents` | Show the subagents |
+| `/jobs` | Show running commands and subagents with their output |
+| `/context` | Show how full the context is. Claude Code and Copilot can also tell what fills it |
+| `/usage` | Show what is left of your quotas |
+| `/session` | Show the session's id, folder, model, tokens and cost |
+| `/copy` | Copy the last answer; `/copy pick` chooses a message or code block |
+| `/export [FILE]` | Save the chat as Markdown |
+| `/move FOLDER` | Move the chat to another folder |
+| `/dirs` | Show the folders the session can reach |
+| `/add-dir FOLDER`, `/remove-dir FOLDER` | Add or remove one |
+| `/delete` | Delete this session, after asking, and start a new one |
+| `/log` | Show the messages exchanged with the agent |
+| `/changelog` | Show the agent's release notes |
+| `/login`, `/logout` | Sign in to or out of the agent |
+| `/help` | Show the shortcuts and commands |
+| `/quit`, `/exit` | Leave the chat |
+
+Press `?` in an empty message box for every shortcut, the text editing ones
+included. These use Ctrl and Alt on a Mac too, where Alt is ⌥. If ⌥ types
+characters with your keyboard layout, set Settings › Keyboard › Option as Alt.
+
+| Shortcut | What it does |
+| --- | --- |
+| Enter | Send |
+| Ctrl+Enter, Ctrl+Q | Send after the turn instead of interrupting it |
+| Shift+Enter, Alt+Enter, Ctrl+J | New line |
+| ↑ ↓ | Move between lines, then through earlier messages |
+| Ctrl+R | Search the messages you sent, by text, folder or day |
+| Ctrl+G | Edit the draft in Tern's editor; with an empty one, in `$VISUAL` or `$EDITOR` |
+| Alt+Shift+L, Alt+Shift+C | Copy the current line, or the whole draft |
+| Alt+↑ | Edit the last waiting message |
+| Esc | Stop the turn; twice, clear the draft |
+| Alt+M | Next mode |
+| Alt+P | Choose the model |
+| Ctrl+P | Next recently used model |
+| Shift+Tab, Alt+T | Next thinking level |
+| Ctrl+O | Show or hide every tool's output |
+| Ctrl+Shift+O, Alt+Shift+O | Show or hide tool activity (on a PC only Alt+Shift+O, as Ctrl+Shift+O splits the block) |
+| Ctrl+T | Show or hide thinking |
+| Alt+Shift+T | Show or hide the to-do list |
+| F5, Alt+R | Retry the failed turn |
+| Alt+A | Show the subagents |
+| Ctrl+C | Clear the draft, else stop the turn; twice, leave the chat |
+| Ctrl+D | Leave the chat, when the message box is empty |
+
+### Sessions
+
+`/sessions` lists the agent's sessions in the chat's folder, and Tab those in
+every folder. The list says which ones are open or running. Enter opens one;
+stop a running turn first.
+
+- F2 renames the session, and Alt+K pins it to the top (Alt+Shift+K unpins).
+- Alt+A archives it: it leaves the list and stays with the agent.
+  Alt+Shift+A shows the archived ones, where Alt+A restores one.
+- ⌫ deletes it, after asking, if the agent can delete sessions. Codex archives
+  it instead, and `codex unarchive` brings it back.
+
+Start a new session before you archive or delete the open one.
+
+### Chat settings
+
+Under Settings › Agents, beside those above:
+
+- **ACP chats › Show Claude's thinking** shows a summary of Claude's
+  reasoning.
+- **ACP chats › Fold tool output** shows only the first lines of commands,
+  edits and searches.
+- **Chat status bar** chooses the facts under the message box and their order:
+  account, usage limits, tokens, cache hits, time worked, speed and cost. An
+  agent that doesn't report one leaves it out.
+- **Status lights** sets the color of each state in the Agents sidebar and on
+  tabs.
+- A group per agent has **Open … as an ACP chat** and **Use …'s own file and
+  terminal tools**.
+
+### Sending a chat to the cloud
+
+**Send to cloud** and **Bring back from cloud** are in development builds only
+for now: a Tern built from source offers them, a release does not.
+
+**Send to cloud**, in the palette and a tab's menu, moves a tab of this
+computer to a cloud machine, its Git checkout and chats included. Settings ›
+Hosts › Cloud sets who runs the machine. **Bring back from cloud** returns the
+tab, then discards the machine or keeps it paused.
+
+OpenCode keeps its session. Claude Code, Codex and the others open a new one
+there that gets the conversation as text, without tool calls and attachments.
+Their sign-ins don't travel: if the agent isn't installed or signed in there,
+the chat shows the conversation and says what is missing.
 
 ### Usage widgets
 
@@ -90,11 +302,13 @@ over ACP, including from custom agents and chats on remote hosts. Both the
 window and the host running the chat need this version of Tern. An older
 chat can keep running; reopen it after upgrading to share its readings.
 
-Claude Code and Codex need an adapter that reports quota (for example,
-Claude Code 0.118.1 and Codex 2.16.1, not Codex 2.13.0). Copilot and Vibe
-won't show a widget unless their agent reports limits. Antigravity 1.6.1
-or later can use its own `agy usage` command instead: Tern checks when the
-chat opens and after a turn if the reading is over five minutes old.
+Claude Code, Codex and Vibe report their limits; Codex's are the plan's
+5-hour and weekly ones. Claude Code and Codex do so through an adapter Tern
+installs. If theirs are missing, look for **Update** beside **Command line
+tool** in the agent's group under Settings › Agents. Antigravity needs version
+1.6.1 or later: Tern runs its `agy usage` command when the chat opens and
+after a turn if the reading is over five minutes old. Copilot has no widget;
+it tells its usage only when you press **Send /usage** in the `/usage` panel.
 
 Tern also runs `omp usage --json` on each connected remote host while a
 usage widget shows, when both sides have this version of Tern. A widget
@@ -136,16 +350,16 @@ turn, can post a system notification: Settings › Agents › Notifications ›
 Needs attention and Turn finished. On a paired phone they arrive as
 notifications; see [Remote Hosts and Phones](remote.md#phones-and-tablets).
 
-An agent in another tab or session that starts waiting for you comes to the
-middle of the window over the tab you are in, with the keys, so you can
+With Settings › Agents › Notifications › Bring to the middle on (it is off by
+default), an agent in another tab or session that starts waiting for you comes
+to the middle of the window over the tab you are in, with the keys, so you can
 answer it there. Once it no longer waits it goes back where it was. Esc (or
 its bell button) leaves it in the Notification Center for later, a click on
 the dim around it puts every one off, and its tab button or a double click
 on its header goes to it. Several that wait at once stack, the next ones'
 cards peeking out
 above the front one; click one to bring it forward. While you type, a new one
-waits for a pause first. Turn it off under Settings › Agents › Notifications
-› Bring to the middle.
+waits for a pause first.
 
 ## Delegate and reference chats
 
@@ -166,7 +380,11 @@ so you can write "`#claude` designs it, `#codex` builds it" in one message. A
 `#` that names no available agent, such as `#123`, is ordinary text.
 
 The agent starts the others with `tern agents start`, each in a chat of its
-own that the Agents sidebar shows under the original. It can ask to be woken
+own that the Agents sidebar shows under the original (**Show/hide agents** in
+the palette). Each also has a card above the message box of the chat that
+started it. Click the card for a closer look, double-click it to open the
+chat, and right-click it to send a message, switch the model, stop the turn or
+finish and archive the task. The agent can ask to be woken
 when they finish, need an approval or stop making progress, and then reads
 their replies itself. Tasks keep running when you close the window. Tern
 wakes the original chat once you open it again. A machine whose Tern is too
@@ -195,8 +413,9 @@ each agent on a machine starts with when another agent calls it. Agents you
 open yourself keep their own. The choices come from the agent's last chat on
 that machine, so one never used there has none yet.
 
-`tern agents guide` lists the commands. `tern agents tasks` shows every task
-from any shell.
+`tern agents guide` lists the commands: an agent can also read a task's last
+turns, send follow-ups, switch its model (`tern agents model REF MODEL`) and
+archive it. `tern agents tasks` shows every task from any shell.
 
 For agents that prefer tools, `tern agents mcp` is an MCP server over stdio
 with the same operations and the same limits. Add it under Settings › Agents ›
@@ -217,7 +436,8 @@ call other agents.
 
 Turn on **Agent Inspector** under Settings › Appearance › Programs or run
 **Show Agent Inspector** in the palette. The inspector follows the focused
-omp chat; while it is on, a button in the tab bar hides it. It needs
+agent chat and lists its subagents and the agents it started through Tern;
+while it is on, a button in the tab bar hides it. It needs
 **Agents tray** on the same settings page.
 
 - Each row shows the agent's name, current activity, model and thinking
@@ -227,8 +447,8 @@ omp chat; while it is on, a button in the tab bar hides it. It needs
   status or use the sliders button to sort siblings by status, recent activity
   or name. Searching also looks inside collapsed branches. Switching chats
   keeps the sort order and restores each pane's search, filter and selection.
-- Select an agent to see its task, context usage and cost when reported by
-  omp. Click the history icon to inspect recent tools and their targets.
+- Select an agent to see its task, context usage and cost when they are
+  reported. Click the history icon to inspect recent tools and their targets.
   The message button addresses a draft to that agent. It
   doesn't send it. The other controls depend on what the agent offers, such
   as switching its model, stopping a turn or retrying a failed run.

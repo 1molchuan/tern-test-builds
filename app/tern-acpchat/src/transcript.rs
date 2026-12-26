@@ -73,6 +73,12 @@
 //!   (a todo card, merged by todo id), `cursor_task` (an agent card),
 //!   `generated_image` (the image, else its path), `cursor_plan` /
 //!   `cursor_plan_outcome` (a plan card, pending until answered);
+//! - Claude's own messages ([`Transcript::claude`]) add to the cards of the
+//!   usual updates, whichever comes first: what a subagent used
+//!   ([`Transcript::subagent_spent`]), how a background command ended
+//!   ([`TermBuf`](crate::model::TermBuf)), the context before and after a
+//!   compaction, a retry it waits for, which to-dos wait for which
+//!   ([`ext::BLOCKED_BY`]), a live prompt's message id;
 //! - agent-initiated turns (Qwen's `_qwencode/start_turn`): `agent_turn` opens
 //!   a live turn labelled by its source, `end_agent_turn` ends it; a submit
 //!   ends it first;
@@ -93,27 +99,43 @@ use std::{
 	time::{SystemTime, UNIX_EPOCH},
 };
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use stencil_acp::{
 	acp,
-	ext::{self, Quota, RateLimit, Subagent, SubagentState, cursor},
+	catalog::MessageCut,
+	ext::{
+		self, Quota, RateLimit, Subagent, SubagentState, cursor,
+		opencode::{self, Goal, GoalStatus},
+	},
 };
 use stencil_filetype::FileType;
 use stencil_image::Format;
 
-use crate::model::{
-	Attachment, Block, CardAction, Compaction, CompactionStatus, Entry, Failure, Notice, PlanBody,
-	PlanDoc, Thinking, Tokens, Tone, Tool, ToolStatus, Turn, TurnStatus, User, assistant_only,
-	meta_name, meta_parent,
+use crate::{
+	carry::{Said, Speaker},
+	clips::Clips,
+	composer,
+	ledger::Record,
+	model::{
+		Aside, AsideState, Attachment, Block, CardAction, Compaction, CompactionStatus, Divider,
+		Entry, Failure, Notice, PlanBody, PlanDoc, Retry, Thinking, Tokens, Tone, Tool, ToolStatus,
+		Try, Turn, TurnStatus, User, assistant_only, meta_name, meta_parent,
+	},
 };
 
+mod claude;
 mod plans;
+mod receipts;
 mod relays;
 mod subagents;
-pub use subagents::{ChildPart, Log, Observed};
+pub use subagents::{ChildPart, Log, NEEDS_INPUT, Observed, Spent, short_id, thread_status};
 #[cfg(test)]
 mod tests;
 mod tools;
+
+/// About how many bytes of text a token is: 4 letters, or a CJK character.
+const TOKEN_BYTES: f64 = 4.0;
 
 /// Where a tool call lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,7 +186,7 @@ pub struct Item {
 }
 
 /// An amount of money (`usage_update.cost`), shown by `view::money`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cost {
 	/// The amount.
 	pub amount:   f64,
@@ -194,10 +216,57 @@ pub struct Session {
 	pub config:   Vec<acp::SessionConfigOption>,
 	/// `usage_update`.
 	pub usage:    Option<Usage>,
+	/// The context was compacted since, and its size not told again.
+	pub outdated: bool,
 	/// `session_info_update.title`.
 	pub title:    Option<String>,
+	/// What `OpenCode` keeps working towards by itself.
+	pub goal:     Option<Goal>,
 	/// Plan windows arrive one at a time, independently of context usage.
 	pub limits:   Limits,
+	/// When the agent compacts the context on its own, when known.
+	pub compacts: Option<Compacts>,
+	/// The agent's `PromptResponse.usage` adds up over the session (Copilot)
+	/// rather than being the prompt's own.
+	pub adds_up:  bool,
+	/// What it had added up to when the last turn ended.
+	added:        Tokens,
+	/// The model the context window was last reported for.
+	windowed:     Option<String>,
+}
+
+/// How full the context gets before an agent compacts it on its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Compacts {
+	/// This share of the window (0 to 1).
+	At(f64),
+	/// This share, or this many tokens when that is less.
+	Limit(f64, u64),
+	/// When only this many tokens are left.
+	Buffer(u64),
+}
+
+impl Compacts {
+	/// The share of a window of `size` tokens (0 to 1); `None` when it is
+	/// never reached.
+	pub fn share(self, size: u64) -> Option<f64> {
+		let of = |tokens: u64| tokens as f64 / size.max(1) as f64;
+		let share = match self {
+			Self::At(share) => share,
+			Self::Limit(share, tokens) => share.min(of(tokens)),
+			Self::Buffer(tokens) => 1.0 - of(tokens),
+		};
+		(share > 0.0 && share < 1.0).then_some(share)
+	}
+}
+
+/// What a session took so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Totals {
+	/// The tokens its turns reported.
+	pub tokens: Tokens,
+	/// How long the agent worked (ms).
+	pub worked: u64,
 }
 
 /// The account's usage limits the dock shows: the plan's 5-hour and weekly
@@ -208,6 +277,25 @@ pub struct Limits {
 	pub seven_day: Option<RateLimit>,
 	/// The other limit near or at its cap, e.g. a model-specific cap.
 	pub other:     Option<RateLimit>,
+}
+
+impl Session {
+	/// The tokens of the turn `response` ends: its own, or what they added to
+	/// the session's.
+	fn turn_tokens(&mut self, response: &Value, quota: Option<&Quota>) -> Option<Tokens> {
+		let told = tokens(response.get("usage")).or_else(|| quota.and_then(quota_tokens))?;
+		if !self.adds_up {
+			return Some(told);
+		}
+		// Less than before: the agent started counting again.
+		let before = if told.total < self.added.total {
+			Tokens::default()
+		} else {
+			self.added
+		};
+		self.added = told;
+		Some(told.with(before, u64::saturating_sub)).filter(|turn| turn.total > 0)
+	}
 }
 
 impl Limits {
@@ -233,18 +321,20 @@ impl Limits {
 	/// Limits from the agent's quota snapshot (`quota/status`,
 	/// `quota/status_update`).
 	///
-	/// The plan's 5-hour and weekly windows come from the `plan` pool, else
+	/// The plan's 5-hour and weekly windows come from the `plan` pool
+	/// (Claude's; Codex calls it `codex`), else
 	/// the pool with a `PT5H` meter, in display order: the plan lists only
 	/// the windows it has readings for, so after its 5-hour window resets it
 	/// can hold its week alone. A `P7D` meter of another pool is a model's
 	/// weekly limit, never the plan's week. The other limit is the first
-	/// remaining meter [`near_limit`].
+	/// remaining meter [`near_limit`]; a balance is none: most Codex accounts
+	/// have no credits at all.
 	pub fn from_quota(status: &ext::QuotaStatus) -> Self {
 		let mut limits = Self::default();
 		let plan = status
 			.pools
 			.iter()
-			.position(|pool| pool.id.as_deref() == Some("plan"))
+			.position(|pool| matches!(pool.id.as_deref(), Some("plan" | "codex")))
 			.or_else(|| {
 				status.pools.iter().position(|pool| {
 					pool
@@ -261,7 +351,7 @@ impl Limits {
 					limits.five_hour = Some(limit);
 				} else if plan && meter.window.as_deref() == Some("P7D") && limits.seven_day.is_none() {
 					limits.seven_day = Some(limit);
-				} else if limits.other.is_none() && near_limit(&limit) {
+				} else if limits.other.is_none() && !meter.is_balance() && near_limit(&limit) {
 					limits.other = Some(limit);
 				}
 			}
@@ -342,6 +432,19 @@ struct Agent {
 	/// A message to it (`session_message`) set its card's prompt; the
 	/// description no longer does.
 	prompted:    bool,
+	/// The user put it away once it had finished: the tray and the roster
+	/// leave it out.
+	dismissed:   bool,
+	/// What it used, as far as the agent said outside its card's result.
+	spent:       Spent,
+	/// Why it failed, when the agent said.
+	why:         Option<String>,
+	/// The user looked at it since it finished.
+	seen:        bool,
+	/// Known only by its thread, from an older Codex's collab calls
+	/// ([`Transcript::claim_threads`]): nothing announces how it ends but
+	/// those calls.
+	thread:      bool,
 }
 
 /// A message between sessions (`session_message`,
@@ -389,7 +492,7 @@ impl RelayText {
 /// item id) and forks after the turn holding it, falling back to the
 /// fingerprint of an agent message's text. Both read the same id: the
 /// `messageId` of the turn's last text block.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForkPoint {
 	/// The assistant message's `messageId`.
 	pub message_id:  String,
@@ -400,17 +503,40 @@ pub struct ForkPoint {
 	pub occurrence:  Option<u32>,
 }
 
-/// Where rewinding to a prompt (`Transcript::rewind_point`) takes the
-/// session.
+/// Where `session/fork` cuts the copy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Cut {
+	/// After this assistant message ([`MessageCut::Air`]).
+	After(ForkPoint),
+	/// After the turn of the user message with this id
+	/// ([`MessageCut::UserMessage`]).
+	Turn(String),
+}
+
+/// Where keeping only the transcript's first entries
+/// (`Transcript::rewind_point`) takes the session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Rewind {
 	/// Before the first prompt: a new session.
 	Start,
 	/// A fresh session with this many earlier entries as context.
 	WithContext(usize),
-	/// A copy of the session cut after this message, the answer before the
-	/// prompt.
-	At(ForkPoint),
+	/// A copy of the session cut here.
+	At(Cut),
+}
+
+/// How long after an agent-initiated turn ended its updates still join it.
+const REJOIN: u64 = 60_000;
+
+/// What the live turn does while nothing arrives ([`Transcript::pause`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pause {
+	/// A call or a compaction runs, or a failed request goes again.
+	Busy,
+	/// The model has yet to say something.
+	Thinking,
+	/// It said something or was turned down: that may have been all.
+	Ended,
 }
 
 /// What an applied update changed outside the entries.
@@ -456,6 +582,8 @@ pub enum End {
 pub struct Folds {
 	overrides: HashMap<String, bool>,
 	expanded:  bool,
+	/// Tool calls open whole unless folded by hand (the user's preference).
+	open:      bool,
 }
 
 impl Folds {
@@ -466,6 +594,11 @@ impl Folds {
 			.get(key)
 			.copied()
 			.or_else(|| self.expanded.then_some(false))
+	}
+
+	/// Whether tool calls open whole unless folded by hand.
+	pub const fn opens_tools(&self) -> bool {
+		self.open
 	}
 
 	fn expand_all(&mut self) -> bool {
@@ -482,8 +615,13 @@ pub struct Transcript {
 	items:         Vec<Item>,
 	/// The next entry id.
 	next:          u64,
+	/// How often another conversation took this one's place.
+	replaced:      u64,
 	/// The prefix the first edited prompt must bring to a fresh session.
 	rewind_prefix: usize,
+	/// Where in it that starts: past what the session replayed itself when
+	/// only the end came from elsewhere ([`Transcript::recall`]).
+	context_start: usize,
 	/// The streaming turn's index.
 	live:          Option<usize>,
 	/// The live turn's earlier segments (entry indices, oldest first): each
@@ -495,6 +633,9 @@ pub struct Transcript {
 	tools:         HashMap<String, Loc>,
 	/// Running shell calls in display order. Never populated by history replay.
 	jobs:          Vec<String>,
+	/// The background commands that ended, until they are put away, and how
+	/// long each ran (ms).
+	ended_jobs:    Vec<(String, u64)>,
 	/// Threads (Codex collab threads, subagent sessions) → the call their
 	/// updates land under.
 	threads:       HashMap<String, String>,
@@ -512,12 +653,39 @@ pub struct Transcript {
 	agents:        Vec<Agent>,
 	/// Fold choices in the main conversation.
 	pub folds:     Folds,
-	/// The session's cost when the live turn started.
+	/// The session's cost when the live turn started; `None` when the agent
+	/// hasn't told what it cost before.
 	cost_at_start: Option<f64>,
 	/// The live turn is agent-initiated ([`Transcript::agent_turn`]).
 	agent_live:    bool,
+	/// The start of a user message the agent sent during the live turn, while
+	/// it only repeats a prompt sent from here ([`Transcript::elsewhere`]).
+	echo:          Option<User>,
+	/// Which of Copilot's to-dos wait for which.
+	todo_graph:    ext::copilot::TodoGraph,
+	/// Where recordings are kept; without it they show as chips.
+	clips:         Option<Clips>,
 	/// The last Codex error notice (`_meta.codex.error`), to drop repeats.
 	codex_error:   Option<String>,
+	/// The [`Block::Retry`] of the live turn while the agent waits to send its
+	/// request again: until the turn goes on or ends.
+	retrying:      Option<Loc>,
+	/// Since when the live turn has waited for the model: the prompt went
+	/// out, or the last call's result.
+	asked:         u64,
+	/// What a Codex thread says it waits for.
+	waits:         ext::CodexWait,
+	/// The compaction whose size after the next usage tells.
+	measuring:     Option<String>,
+	/// The context before and after a compaction Claude has yet to announce.
+	compacted:     Option<(Option<u64>, Option<u64>)>,
+	/// What Claude's task tools said of its to-dos: its plan has only their
+	/// texts.
+	todos:         Vec<claude::Todo>,
+	/// What subagents without a card yet used, by their session.
+	spent_early:   HashMap<String, Spent>,
+	/// A prompt Claude took in that has no card yet.
+	taken:         Option<claude::Taken>,
 	/// Codex said the thread closed (noticed once).
 	codex_closed:  bool,
 	/// Codex said the thread was archived (noticed once).
@@ -528,8 +696,14 @@ pub struct Transcript {
 
 impl Transcript {
 	/// An empty transcript.
+	#[cfg(test)]
 	pub fn new() -> Self {
 		Self::default()
+	}
+
+	/// An empty transcript whose recordings are kept in `clips`.
+	pub fn keeping(clips: Clips) -> Self {
+		Self { clips: Some(clips), ..Self::default() }
 	}
 
 	/// The entries with their ids and revisions.
@@ -563,10 +737,12 @@ impl Transcript {
 	/// Tern may still seat the composer in the middle of the pane, and the
 	/// first such entry moves it down.
 	pub fn opening(&self) -> bool {
-		!self
-			.items
-			.iter()
-			.any(|item| matches!(item.entry, Entry::User(_) | Entry::Turn(_) | Entry::News(Some(_))))
+		!self.items.iter().any(|item| {
+			matches!(
+				item.entry,
+				Entry::User(_) | Entry::Turn(_) | Entry::Shell(_) | Entry::News(Some(_))
+			)
+		})
 	}
 
 	/// Places `entry` after the welcome card (first without one), unless the
@@ -596,6 +772,32 @@ impl Transcript {
 		self.push(Entry::News(Some(notes)));
 	}
 
+	/// Appends a command the user ran; returns its entry's id.
+	pub fn push_shell(&mut self, tool: Tool) -> u64 {
+		let index = self.push(Entry::Shell(Box::new(tool)));
+		self.items[index].id
+	}
+
+	/// The user's command `id`.
+	pub fn shell(&self, id: &str) -> Option<&Tool> {
+		self.items.iter().rev().find_map(|item| match &item.entry {
+			Entry::Shell(tool) if tool.id == id => Some(&**tool),
+			_ => None,
+		})
+	}
+
+	/// Changes the user's command in entry `id`; false once it is gone (a new
+	/// session took its place).
+	pub fn update_shell(&mut self, id: u64, f: impl FnOnce(&mut Tool)) -> bool {
+		let found = self.items.iter_mut().rev().find(|item| item.id == id);
+		let Some(Item { entry: Entry::Shell(tool), rev, .. }) = found else {
+			return false;
+		};
+		f(tool);
+		*rev += 1;
+		true
+	}
+
 	/// Changes entry `index` in place (a setup card's progress).
 	pub fn update(&mut self, index: usize, f: impl FnOnce(&mut Entry)) {
 		if let Some(item) = self.items.get_mut(index) {
@@ -613,6 +815,8 @@ impl Transcript {
 		self.reset(keep);
 		self.session.title = None;
 		self.session.usage = None;
+		self.session.goal = None;
+		self.session.added = Tokens::default();
 		if keep == 0 {
 			self.push(Entry::Welcome);
 		}
@@ -624,32 +828,59 @@ impl Transcript {
 		self.rewind_prefix = 0;
 	}
 
+	/// What the user and the agent said, in order; not tools, attachments or
+	/// thoughts.
+	pub fn said(&self) -> Vec<Said> {
+		self.said_until(self.items.len())
+	}
+
+	/// [`Transcript::said`] in the first `keep` entries.
+	pub fn said_until(&self, keep: usize) -> Vec<Said> {
+		said(&self.items[..keep])
+			.map(|(by, text)| Said { by, text: text.to_owned() })
+			.collect()
+	}
+
+	/// Appends what was said elsewhere, which the next prompt brings to the
+	/// session as context ([`Transcript::rewind_context`]).
+	pub fn recall(&mut self, said: &[Said]) {
+		self.context_start = self.items.len();
+		for messages in said.chunk_by(|a, b| a.by == Speaker::Agent && b.by == Speaker::Agent) {
+			let entry = match messages[0].by {
+				Speaker::User => Entry::User(User::new(messages[0].text.clone(), 0, 0)),
+				Speaker::Agent => {
+					let mut turn = Turn::new(TurnStatus::Done, 0);
+					turn
+						.blocks
+						.extend(messages.iter().map(|m| Block::Text(m.text.clone(), None)));
+					Entry::Turn(Box::new(turn))
+				},
+			};
+			self.push(entry);
+		}
+		self.rewind_prefix = self.items.len();
+	}
+
+	/// Whether the next prompt brings earlier conversation along.
+	pub const fn awaits_context(&self) -> bool {
+		self.rewind_prefix > self.context_start
+	}
+
 	/// One model-only block of prior conversation, never a sequence of
 	/// prompts to run. JSON string quoting keeps even multiline messages
 	/// within their own record. Exclude tools, attachments and thoughts.
 	pub fn rewind_context(&self) -> Option<acp::ContentBlock> {
-		if self.rewind_prefix == 0 {
+		if !self.awaits_context() {
 			return None;
 		}
 		let mut history = b"Prior conversation (context only):\n".to_vec();
-		let mut record = |role: &str, text: &str| {
-			history.extend_from_slice(role.as_bytes());
-			history.extend_from_slice(b": ");
+		for (by, text) in said(&self.items[self.context_start..self.rewind_prefix]) {
+			history.extend_from_slice(match by {
+				Speaker::User => b"User: ".as_slice(),
+				Speaker::Agent => b"Assistant: ".as_slice(),
+			});
 			serde_json::to_writer(&mut history, text).expect("writing a string to memory");
 			history.push(b'\n');
-		};
-		for item in self.items.iter().take(self.rewind_prefix) {
-			match &item.entry {
-				Entry::User(user) => record("User", &user.text),
-				Entry::Turn(turn) => {
-					for block in &turn.blocks {
-						if let Block::Text(text, _) = block {
-							record("Assistant", text);
-						}
-					}
-				},
-				_ => {},
-			}
 		}
 		history.extend_from_slice(b"End of prior conversation.\n");
 		let history = String::from_utf8(history).expect("JSON text is UTF-8");
@@ -657,6 +888,86 @@ impl Transcript {
 			acp::TextContent::new(history)
 				.annotations(acp::Annotations::new().audience(vec![acp::Role::Assistant])),
 		))
+	}
+
+	/// Keeps the first `keep` entries for a fresh session, handing back the
+	/// rest for [`Transcript::rejoin`].
+	pub fn split(&mut self, keep: usize) -> Self {
+		self.agent_gone(now_ms());
+		self.touch_agents();
+		let mut tail = Self {
+			items: self.items.split_off(keep),
+			rewind_prefix: self.rewind_prefix,
+			context_start: self.context_start,
+			todos: std::mem::take(&mut self.todos),
+			threads: std::mem::take(&mut self.threads),
+			relays: std::mem::take(&mut self.relays),
+			unplaced: std::mem::take(&mut self.unplaced),
+			agents: std::mem::take(&mut self.agents),
+			folds: std::mem::take(&mut self.folds),
+			..Self::default()
+		};
+		let gone = |_: &String, loc: &mut Loc| loc.entry >= keep;
+		tail.tools.extend(self.tools.extract_if(gone));
+		tail.compactions.extend(self.compactions.extract_if(gone));
+		tail.plans.extend(self.plans.extract_if(gone));
+		self.reset(keep);
+		// What comes next is another session, counting from nothing.
+		self.session.added = Tokens::default();
+		tail
+	}
+
+	/// Puts back what [`Transcript::split`] took off after `keep` entries,
+	/// dropping what came since.
+	pub fn rejoin(&mut self, keep: usize, tail: Self) {
+		self.reset(keep);
+		self.items.extend(tail.items);
+		self.rewind_prefix = tail.rewind_prefix;
+		self.context_start = tail.context_start;
+		self.tools.extend(tail.tools);
+		self.compactions.extend(tail.compactions);
+		self.plans.extend(tail.plans);
+		self.todos = tail.todos;
+		self.threads = tail.threads;
+		self.relays = tail.relays;
+		self.unplaced = tail.unplaced;
+		self.agents = tail.agents;
+		self.folds = tail.folds;
+		self.touch_agents();
+	}
+
+	/// The rewind can't be undone any more: its line loses Undo.
+	pub fn forget_undo(&mut self) {
+		for item in &mut self.items {
+			if let Entry::Divider(Divider::Rewound { undo: undo @ true, .. }) = &mut item.entry {
+				*undo = false;
+				item.rev += 1;
+			}
+		}
+	}
+
+	/// Names an untitled session after its first prompt's first sentence;
+	/// whether it did.
+	pub fn name_from_prompt(&mut self) -> bool {
+		if self
+			.session
+			.title
+			.as_ref()
+			.is_some_and(|title| !title.trim().is_empty())
+		{
+			return false;
+		}
+		self.session.title = self.items.iter().find_map(|item| match &item.entry {
+			Entry::User(user) => first_sentence(&user.text),
+			_ => None,
+		});
+		self.session.title.is_some()
+	}
+
+	/// Changes whenever entries are dropped, set aside or put back: indices
+	/// from before are worth nothing then.
+	pub const fn replaced(&self) -> u64 {
+		self.replaced
 	}
 
 	/// Drops every entry and the session's turn state (not [`Session`]).
@@ -668,26 +979,36 @@ impl Transcript {
 	/// conversation from empty, leaving this as [`Transcript::clear`] would;
 	/// [`Transcript::put_back`] restores them should the load fail.
 	pub fn set_aside(&mut self) -> Self {
-		let replay = Self { next: self.next, session: self.session.clone(), ..Self::default() };
+		let mut session = self.session.clone();
+		session.goal = None;
+		session.added = Tokens::default();
+		let mut replay =
+			Self { next: self.next, session, clips: self.clips.clone(), ..Self::default() };
+		replay.folds.open = self.folds.open;
+		replay.replaced = self.replaced + 1;
 		std::mem::replace(self, replay)
 	}
 
 	/// Puts back the entries [`Transcript::set_aside`] took, dropping what
 	/// replayed since. Entry ids keep counting, so none comes back reused.
 	pub fn put_back(&mut self, kept: Self) {
-		let next = self.next;
+		let (next, replaced) = (self.next, self.replaced + 1);
 		*self = kept;
 		self.next = next;
+		self.replaced = replaced;
 	}
 
 	fn reset(&mut self, keep: usize) {
+		self.replaced += 1;
 		self.items.truncate(keep);
 		self.rewind_prefix = self.items.len();
+		self.context_start = 0;
 		self.live = None;
 		self.segments.clear();
 		self.submission = None;
 		self.tools.retain(|_, loc| loc.entry < keep);
 		self.jobs.clear();
+		self.ended_jobs.clear();
 		self.threads.clear();
 		self.compactions.retain(|_, loc| loc.entry < keep);
 		self.plans.retain(|_, loc| loc.entry < keep);
@@ -697,7 +1018,15 @@ impl Transcript {
 		self.folds.overrides.clear();
 		self.folds.expanded = false;
 		self.agent_live = false;
+		self.cost_at_start = None;
 		self.codex_error = None;
+		self.retrying = None;
+		self.waits = ext::CodexWait::default();
+		self.measuring = None;
+		self.compacted = None;
+		self.todos.clear();
+		self.spent_early.clear();
+		self.taken = None;
 		self.codex_closed = false;
 		self.codex_archive = false;
 	}
@@ -732,32 +1061,176 @@ impl Transcript {
 	/// The live plan's `in_progress` entry (the `plan` checklist, else a
 	/// shown `plan_update` checklist): what the agent is doing now.
 	pub fn working(&self) -> Option<&str> {
-		let live = self.live?;
-		std::iter::once(live)
-			.chain(self.segments.iter().rev().copied())
-			.find_map(|index| {
-				let Entry::Turn(turn) = &self.items.get(index)?.entry else {
-					return None;
-				};
-				turn
-					.blocks
+		self.live_plans().find_map(in_progress)
+	}
+
+	/// The plan last followed, the live turn's or an earlier one's, while
+	/// something of it is left to do.
+	pub fn open_plan(&self) -> Option<&[acp::PlanEntry]> {
+		let latest = self.live_plans().next().or_else(|| {
+			self.items.iter().rev().find_map(|item| match &item.entry {
+				Entry::Turn(turn) => plans_of(turn).next(),
+				_ => None,
+			})
+		});
+		latest.filter(|entries| {
+			entries
+				.iter()
+				.any(|entry| entry.status != acp::PlanEntryStatus::Completed)
+		})
+	}
+
+	/// The live turn's plans, the latest first: of each segment its `plan`
+	/// checklists, then its shown `plan_update` checklists.
+	fn live_plans(&self) -> impl Iterator<Item = &[acp::PlanEntry]> {
+		self.live_turns().flat_map(plans_of)
+	}
+
+	/// The live turn, then its earlier segments, the latest first.
+	pub fn live_turns(&self) -> impl Iterator<Item = &Turn> {
+		self
+			.live
+			.into_iter()
+			.chain(
+				self
+					.segments
 					.iter()
 					.rev()
-					.find_map(|b| match b {
-						Block::Plan(entries) => in_progress(entries),
-						_ => None,
-					})
-					.or_else(|| {
-						turn.blocks.iter().rev().find_map(|b| match b {
-							Block::PlanDoc(PlanDoc {
-								body: PlanBody::Items(entries),
-								removed: false,
-								..
-							}) => in_progress(entries),
-							_ => None,
-						})
-					})
+					.copied()
+					.filter(|_| self.live.is_some()),
+			)
+			.filter_map(|index| match &self.items.get(index)?.entry {
+				Entry::Turn(turn) => Some(&**turn),
+				_ => None,
 			})
+	}
+
+	/// Since when the live turn has waited for the model, unless something of
+	/// the turn runs (wall-clock ms); `None` between turns.
+	pub fn asked_at(&self) -> Option<u64> {
+		self.live.map(|_| self.asked)
+	}
+
+	/// Whether anything of the live turn came yet.
+	pub fn heard(&self) -> bool {
+		self.live_turns().any(|turn| turn.first.is_some())
+	}
+
+	/// What a Codex thread says it waits for.
+	pub const fn waits_for(&self) -> ext::CodexWait {
+		self.waits
+	}
+
+	/// The failure after which the agent waits to send its request again.
+	pub fn retrying(&self) -> Option<&Try> {
+		let Loc { entry, slot: Slot::Block(at) } = self.retrying? else {
+			return None;
+		};
+		match &self.items.get(entry)?.entry {
+			Entry::Turn(turn) => match turn.blocks.get(at)? {
+				Block::Retry(retry) => retry.tries.last(),
+				_ => None,
+			},
+			_ => None,
+		}
+	}
+
+	/// The live turn's request failed and the agent sends it again on its own.
+	/// Failures in a row are one [`Block::Retry`]; between turns there is
+	/// nothing to retry.
+	pub fn retry(&mut self, failure: Try, now: u64) {
+		if self.live.is_none() {
+			return;
+		}
+		if let Some(Loc { entry, slot: Slot::Block(at) }) = self.retrying
+			&& let Some(Item { entry: Entry::Turn(turn), rev, .. }) = self.items.get_mut(entry)
+			&& let Some(Block::Retry(retry)) = turn.blocks.get_mut(at)
+		{
+			// Codex repeats a failure it already told.
+			let told = retry.tries.last().is_some_and(|last| {
+				failure.attempt.is_some()
+					&& (last.attempt, &last.reason) == (failure.attempt, &failure.reason)
+			});
+			if !told {
+				retry.tries.push(failure);
+				*rev += 1;
+			}
+			return;
+		}
+		let at = self.with_turn(now, |turn, entry| {
+			end_thinking(turn, now);
+			turn
+				.blocks
+				.push(Block::Retry(Retry { tries: vec![failure], over: false }));
+			Loc { entry, slot: Slot::Block(turn.blocks.len() - 1) }
+		});
+		self.retrying = Some(at);
+	}
+
+	/// The turn went on or ended: the agent retries no more.
+	fn retried(&mut self) {
+		if let Some(Loc { entry, slot: Slot::Block(at) }) = self.retrying.take()
+			&& let Some(Item { entry: Entry::Turn(turn), rev, .. }) = self.items.get_mut(entry)
+			&& let Some(Block::Retry(retry)) = turn.blocks.get_mut(at)
+		{
+			retry.over = true;
+			*rev += 1;
+		}
+	}
+
+	/// What the session took so far, over its ended turns.
+	pub fn totals(&self) -> Totals {
+		let mut totals = Totals::default();
+		for item in &self.items {
+			if let Entry::Turn(turn) = &item.entry {
+				totals.worked += turn.took.unwrap_or(0);
+				if let Some(usage) = turn.usage {
+					totals.tokens = totals.tokens.with(usage, |a, b| a + b);
+				}
+			}
+		}
+		totals
+	}
+
+	/// The live turn's output tokens per second so far, from the length of
+	/// what it wrote (the agent counts only at the end); `None` until it wrote
+	/// for a second.
+	pub fn live_rate(&self, now: u64) -> Option<f64> {
+		let mut first = None;
+		let mut bytes = 0;
+		for turn in self.live_turns() {
+			first = turn.first.or(first);
+			for block in &turn.blocks {
+				bytes += match block {
+					Block::Text(text, _) => text.len(),
+					Block::Thinking(thought) => thought.text.len(),
+					_ => 0,
+				};
+			}
+		}
+		let ms = now.checked_sub(first?).filter(|&ms| ms >= 1_000)?;
+		(bytes > 0).then_some(bytes as f64 / TOKEN_BYTES * 1000.0 / ms as f64)
+	}
+
+	/// The size of the context window `size` was just reported for. Claude
+	/// switches between the model's window and the one it compacts in: while
+	/// the model stays, the smaller holds, so the gauge doesn't jump.
+	fn window(&mut self, size: u64) -> u64 {
+		let model = self.chosen_model().map(|[value, _]| value.to_owned());
+		let same = self.session.windowed == model;
+		self.session.windowed = model;
+		match &self.session.usage {
+			Some(usage) if same && usage.size > 0 && size > 0 => usage.size.min(size),
+			_ => size,
+		}
+	}
+
+	/// The value and the name of the model the user chose.
+	fn chosen_model(&self) -> Option<[&str; 2]> {
+		let (_, select) =
+			crate::config::select_of(&self.session.config, &acp::SessionConfigOptionCategory::Model)?;
+		let name = crate::config::current_name(select).unwrap_or_default();
+		Some([&select.current_value.0, name])
 	}
 
 	/// Pushes the user's entry and starts a live turn.
@@ -768,10 +1241,27 @@ impl Transcript {
 		if self.live.is_some() {
 			self.end_turn(End::Interrupted, now);
 		}
+		self.compacted = None;
+		self.taken = None;
 		self.submission = Some(self.push(Entry::User(user)));
-		self.cost_at_start = self.session_cost();
+		self.asked = now;
+		self.measuring = None;
+		self.cost_at_start = self.cost_so_far();
 		let index = self.push(Entry::Turn(Box::new(Turn::new(TurnStatus::Live, now))));
 		self.live = Some(index);
+	}
+
+	/// What the session cost before the turn about to start; `None` when it
+	/// has turns from before whose cost nobody told, as after a load.
+	fn cost_so_far(&self) -> Option<f64> {
+		self.session_cost().or_else(|| {
+			let ours = &self.items[self.rewind_prefix.min(self.items.len())..];
+			if ours.iter().any(|item| matches!(item.entry, Entry::Turn(_))) {
+				self.cost_at_start
+			} else {
+				Some(0.0)
+			}
+		})
 	}
 
 	/// The session's cost so far, when reported.
@@ -796,11 +1286,70 @@ impl Transcript {
 			tracing::debug!(source, "agent turn while a prompt runs; it joins the prompt's turn");
 			return;
 		}
-		self.cost_at_start = self.session_cost();
+		self.cost_at_start = self.cost_so_far();
+		self.asked = now;
 		let mut turn = Turn::new(TurnStatus::Live, now);
 		turn.source = Some(source_label(source));
 		self.live = Some(self.push(Entry::Turn(Box::new(turn))));
 		self.agent_live = true;
+	}
+
+	/// The agent-initiated turn that ended last goes on, unless it ended over
+	/// [`REJOIN`] ago or something followed it: how long it has run, or `None`
+	/// when there is no such turn.
+	pub fn resume_agent_turn(&mut self, now: u64) -> Option<u64> {
+		if self.live.is_some() {
+			return None;
+		}
+		let index = self.items.len().checked_sub(1)?;
+		let Item { entry: Entry::Turn(turn), rev, .. } = &mut self.items[index] else {
+			return None;
+		};
+		let ended = turn.started + turn.took?;
+		if turn.source.is_none()
+			|| turn.status != TurnStatus::Done
+			|| now.saturating_sub(ended) > REJOIN
+		{
+			return None;
+		}
+		turn.status = TurnStatus::Live;
+		turn.took = None;
+		*rev += 1;
+		let ran = now.saturating_sub(turn.started);
+		self.live = Some(index);
+		self.agent_live = true;
+		Some(ran)
+	}
+
+	/// What the live turn's last part says about whether more follows.
+	pub fn pause(&self) -> Pause {
+		if self.retrying.is_some() {
+			return Pause::Busy;
+		}
+		let turns = self.segments.iter().copied().chain(self.live);
+		let mut last = None;
+		for index in turns {
+			let Some(Entry::Turn(turn)) = self.get(index) else {
+				continue;
+			};
+			let runs = turn.blocks.iter().any(|block| match block {
+				Block::Tool(tool) => {
+					!tool.status.settled() && !self.agents.iter().any(|agent| agent.call == tool.id)
+				},
+				Block::Compaction(c) => c.status == CompactionStatus::Running,
+				_ => false,
+			});
+			if runs {
+				return Pause::Busy;
+			}
+			let told = |block: &&Block| !matches!(block, Block::Receipt(_) | Block::Notice(_));
+			last = turn.blocks.iter().rev().find(told);
+		}
+		match last {
+			Some(Block::Text(..)) => Pause::Ended,
+			Some(Block::Tool(tool)) if tool.status == ToolStatus::Cancelled => Pause::Ended,
+			_ => Pause::Thinking,
+		}
 	}
 
 	/// The agent-initiated turn ended (Qwen's `_qwencode/end_turn`): closed
@@ -818,8 +1367,9 @@ impl Transcript {
 	/// the part after is the live turn (started when the turn did, so its
 	/// footer covers the whole turn). With no live turn it is only the user
 	/// card.
-	pub fn steer_user(&mut self, user: User) {
+	pub fn steer_user(&mut self, mut user: User) {
 		let now = user.at;
+		self.name_taken(&mut user);
 		let user = Entry::User(user);
 		let Some(index) = self.live else {
 			self.push(user);
@@ -879,11 +1429,13 @@ impl Transcript {
 	/// Takes back a prompt the agent refused before answering (it wants a
 	/// sign-in): everything from the user entry `submit_user` pushed to the live
 	/// turn goes (steers and segments too), as if the prompt was never sent.
-	pub fn retract(&mut self) {
+	/// The files that went with it.
+	pub fn retract(&mut self) -> Vec<composer::Attachment> {
 		let Some(index) = self.live.take() else {
-			return;
+			return Vec::new();
 		};
 		self.agent_live = false;
+		self.retrying = None;
 		self.segments.clear();
 		let from = self
 			.submission
@@ -891,7 +1443,10 @@ impl Transcript {
 			.filter(|&i| i <= index)
 			.unwrap_or(index);
 		let gone = index + 1 - from;
-		self.items.drain(from..=index);
+		let sent = match self.items.drain(from..=index).next() {
+			Some(Item { entry: Entry::User(user), .. }) => user.sent,
+			_ => Vec::new(),
+		};
 		// Moved user cards rebuild: their Copy carries the entry index.
 		for item in &mut self.items[from..] {
 			item.rev += 1;
@@ -904,6 +1459,7 @@ impl Transcript {
 		self.threads.retain(|_, parent| tools.contains_key(parent));
 		self.agents.retain(|agent| tools.contains_key(&agent.call));
 		self.jobs.retain(|id| tools.contains_key(id));
+		self.ended_jobs.retain(|(id, _)| tools.contains_key(id));
 		self
 			.relays
 			.retain(|_, relay| tools.contains_key(&relay.call));
@@ -917,6 +1473,7 @@ impl Transcript {
 				loc.entry -= gone;
 			}
 		}
+		sent
 	}
 
 	/// Folds in one `session/update` of thread `thread` (a subagent's
@@ -965,6 +1522,12 @@ impl Transcript {
 			tracing::debug!(thread, "update from a settled subagent; dropped");
 			return true;
 		}
+		if self
+			.tool(&parent)
+			.is_some_and(|tool| tool.status == ToolStatus::Pending)
+		{
+			self.with_tool(&parent, |tool| tool.status = ToolStatus::Running);
+		}
 		match update {
 			acp::SessionUpdate::AgentMessageChunk(chunk) => {
 				self.sub_chunk(&parent, chunk.content, false);
@@ -991,6 +1554,10 @@ impl Transcript {
 			acp::SessionUpdate::ToolCallUpdate(mut update) => {
 				self.scope_call(&parent, &mut update.tool_call_id);
 				self.tool_update(update, Some(parent), now, blob);
+			},
+			acp::SessionUpdate::UsageUpdate(update) => {
+				let context = (update.size > 0).then_some((update.used, update.size));
+				self.subagent_spent(thread, Spent { context, ..Spent::default() });
 			},
 			_ => {},
 		}
@@ -1039,9 +1606,10 @@ impl Transcript {
 		}
 	}
 
-	fn track_job(&mut self, id: &str) {
+	fn track_job(&mut self, id: &str, now: u64) {
 		let running = self.tool(id).is_some_and(|t| {
 			t.detached()
+				|| (t.shell_pid().is_some() && t.term.as_ref().is_none_or(|b| !b.ended))
 				|| (t.name == "bash"
 					&& t.status == ToolStatus::Running
 					&& t.term.as_ref().is_none_or(|b| !b.ended))
@@ -1050,6 +1618,7 @@ impl Transcript {
 			None if running && self.live.is_some() => self.jobs.push(id.to_owned()),
 			Some(index) if !running => {
 				self.jobs.remove(index);
+				self.job_receipt(id, now);
 			},
 			_ => {},
 		}
@@ -1074,8 +1643,16 @@ impl Transcript {
 	) -> Effect {
 		match update {
 			acp::SessionUpdate::UserMessageChunk(chunk) => {
-				let message = chunk.message_id.map(|m| m.0.to_string());
-				self.user_chunk(chunk.content, message, blob);
+				// What a subagent was asked is on its card.
+				let child = meta_parent(chunk.meta.as_ref()).is_some()
+					|| chunk
+						.meta
+						.as_ref()
+						.is_some_and(|m| m.contains_key("opencode/child-session"));
+				if self.live.is_none() || !child {
+					let message = chunk.message_id.map(|m| m.0.to_string());
+					self.user_chunk(chunk.content, message, now, blob);
+				}
 			},
 			acp::SessionUpdate::AgentMessageChunk(chunk) => {
 				if let Some(line) = ext::status_line(chunk.meta.as_ref()) {
@@ -1162,6 +1739,23 @@ impl Transcript {
 				if let Some(status) = ext::CodexStatus::from_meta(u.meta.as_ref()) {
 					self.codex_status(status, now);
 				}
+				match opencode::Retry::from_meta(u.meta.as_ref()) {
+					Some(Some(retry)) => {
+						let failure = Try {
+							attempt: retry.attempt,
+							of:      None,
+							reason:  retry.reason,
+							at:      now,
+							until:   retry.until,
+						};
+						self.retry(failure, now);
+					},
+					Some(None) => self.retried(),
+					None => {},
+				}
+				if let Some(goal) = Goal::from_meta(u.meta.as_ref()) {
+					self.goal(goal, now);
+				}
 				return match u.title.as_opt_ref() {
 					Some(title) => {
 						self.session.title = title.cloned();
@@ -1177,8 +1771,11 @@ impl Transcript {
 				for limit in RateLimit::from_meta(u.meta.as_ref()) {
 					self.session.limits.update(limit);
 				}
-				if let (Some(index), Some(cost)) = (self.live, cost.as_ref()) {
-					let spent = cost.amount - self.cost_at_start.unwrap_or(0.0);
+				self.turn_stats(u.meta.as_ref());
+				if let (Some(index), Some(cost), Some(before)) =
+					(self.live, cost.as_ref(), self.cost_at_start)
+				{
+					let spent = cost.amount - before;
 					if spent > 0.0
 						&& let Some(Item { entry: Entry::Turn(turn), rev, .. }) =
 							self.items.get_mut(index)
@@ -1187,7 +1784,10 @@ impl Transcript {
 						*rev += 1;
 					}
 				}
-				self.session.usage = Some(Usage { used: u.used, size: u.size, cost });
+				let size = self.window(u.size);
+				self.session.usage = Some(Usage { used: u.used, size, cost });
+				self.session.outdated = false;
+				self.measure_compaction(u.used, size);
 				return Effect::Usage;
 			},
 			_ => {},
@@ -1204,6 +1804,12 @@ impl Transcript {
 			return;
 		};
 		self.agent_live = false;
+		self.echo = None;
+		self.waits = ext::CodexWait::default();
+		self.retried();
+		let chosen = self
+			.chosen_model()
+			.map(|[value, name]| [value.to_owned(), name.to_owned()]);
 		let segments = std::mem::take(&mut self.segments);
 		self.submission = None;
 		let Some(Item { entry: Entry::Turn(turn), .. }) = self.items.get_mut(index) else {
@@ -1235,15 +1841,23 @@ impl Transcript {
 					_ => {},
 				}
 				turn.quota = Quota::from_response(&response);
-				turn.usage =
-					tokens(response.get("usage")).or_else(|| turn.quota.as_ref().and_then(quota_tokens));
+				turn.usage = self
+					.session
+					.turn_tokens(&response, turn.quota.as_ref())
+					.or(turn.usage);
+				turn.answered = turn
+					.quota
+					.as_ref()
+					.zip(chosen.as_ref())
+					.and_then(|(quota, chosen)| other_model(quota, chosen));
 			},
 			End::Preempted(response) => {
 				cancelled = true;
 				if let Some(response) = response {
+					// The agent took the prompt in, with what went before it.
+					self.rewind_prefix = 0;
 					turn.quota = Quota::from_response(&response);
-					turn.usage = tokens(response.get("usage"))
-						.or_else(|| turn.quota.as_ref().and_then(quota_tokens));
+					turn.usage = self.session.turn_tokens(&response, turn.quota.as_ref());
 				}
 			},
 			End::Failed { code, message } => {
@@ -1262,21 +1876,15 @@ impl Transcript {
 		};
 		let finished = turn.status == TurnStatus::Done;
 		let indices: Vec<usize> = segments.into_iter().chain([index]).collect();
+		self.end_threads(now);
 		let mut spared = self.subagent_calls(&indices);
 		// An explicitly asynchronous invocation can keep sending tool updates
 		// after the reply. Ordinary calls must still settle with their turn.
-		if !cancelled && finished {
-			for job in self.jobs() {
-				if job.detached()
-					|| job
-						.raw_input
-						.as_ref()
-						.and_then(|i| i.get("run_in_background"))
-						.and_then(Value::as_bool)
-						== Some(true)
-				{
-					spared.insert(job.id.clone());
-				}
+		// A process of its own runs on however the turn ended.
+		let goes_on = !cancelled && finished;
+		for job in self.jobs() {
+			if job.shell_pid().is_some() || (goes_on && (job.detached() || job.backgrounded())) {
+				spared.insert(job.id.clone());
 			}
 		}
 		let tools = &self.tools;
@@ -1290,6 +1898,77 @@ impl Transcript {
 			if let Some(Item { entry: Entry::Turn(turn), rev, .. }) = self.items.get_mut(index) {
 				*rev += 1;
 				settle(turn, unsettled, &spared, now);
+			}
+		}
+	}
+
+	/// The turn that just ended, for [`crate::ledger`]: its parts (a steer
+	/// starts another) that said something with an id.
+	pub fn ended(&self) -> Vec<Record> {
+		let mut out = Vec::new();
+		let mut last = true;
+		for (index, item) in self.items.iter().enumerate().rev() {
+			let Entry::Turn(turn) = &item.entry else {
+				continue;
+			};
+			if turn.took.is_none() == last || turn.status == TurnStatus::Live {
+				break;
+			}
+			last = false;
+			let Some(id) = turn.last_message() else {
+				continue;
+			};
+			let sent = index
+				.checked_sub(1)
+				.and_then(|before| self.user(before))
+				.map(|user| user.at);
+			out.push(Record {
+				id: message_group(id).to_owned(),
+				sent,
+				started: turn.started,
+				took: turn.took,
+				first: turn.first,
+				tokens: turn.usage,
+				cost: turn.cost.clone(),
+			});
+		}
+		out
+	}
+
+	/// Gives a replayed conversation's turns the times and usage `records`
+	/// have for their messages, and their prompts when they were sent. A
+	/// turn holding several recorded ones gets the first's time alone.
+	pub fn date(&mut self, records: &HashMap<String, Record>) {
+		if records.is_empty() {
+			return;
+		}
+		for index in 0..self.items.len() {
+			let Entry::Turn(turn) = &mut self.items[index].entry else {
+				continue;
+			};
+			let mut found = turn.blocks.iter().filter_map(|block| match block {
+				Block::Text(_, Some(id)) => records.get(message_group(id)),
+				_ => None,
+			});
+			let Some(record) = found.next() else {
+				continue;
+			};
+			let alone = found.all(|other| other.id == record.id);
+			turn.started = record.started;
+			if alone {
+				turn.took = record.took;
+				turn.first = record.first;
+				turn.usage = record.tokens;
+				turn.cost.clone_from(&record.cost);
+			}
+			self.items[index].rev += 1;
+			if let Some(sent) = record.sent
+				&& let Some(Item { entry: Entry::User(user), rev, .. }) = index
+					.checked_sub(1)
+					.and_then(|before| self.items.get_mut(before))
+			{
+				user.at = sent;
+				*rev += 1;
 			}
 		}
 	}
@@ -1334,7 +2013,12 @@ impl Transcript {
 	/// The subagent cards and every call nested under them, at any depth,
 	/// in the turns at `indices`.
 	fn subagent_calls(&self, indices: &[usize]) -> HashSet<String> {
-		let mut calls: HashSet<String> = self.agents.iter().map(|agent| agent.call.clone()).collect();
+		let mut calls: HashSet<String> = self
+			.agents
+			.iter()
+			.filter(|agent| agent.outlives_its_turn())
+			.map(|agent| agent.call.clone())
+			.collect();
 		loop {
 			let before = calls.len();
 			for &index in indices {
@@ -1388,7 +2072,12 @@ impl Transcript {
 			});
 		let index = call.map(|loc| loc.entry).or_else(|| {
 			key.strip_prefix("plan-")
-				.or_else(|| Some(key.strip_prefix("news-")?.split_once('/')?.0))
+				.or_else(|| {
+					let rest = key
+						.strip_prefix("news-")
+						.or_else(|| key.strip_prefix("retry-"))?;
+					Some(rest.split_once('/')?.0)
+				})
 				.and_then(|i| i.parse::<u64>().ok())
 				.and_then(|id| self.items.iter().position(|item| item.id == id))
 		});
@@ -1413,7 +2102,18 @@ impl Transcript {
 		self.folds.expand_all()
 	}
 
-	/// Ctrl+T: folds or unfolds the newest turn's to-do list; `false`
+	/// Has tool calls open whole, or as their first lines, unless the user
+	/// folded them otherwise.
+	pub fn open_tools(&mut self, open: bool) {
+		if self.folds.open != open {
+			self.folds.open = open;
+			for item in &mut self.items {
+				item.rev += 1;
+			}
+		}
+	}
+
+	/// Alt+Shift+T: folds or unfolds the newest turn's to-do list; `false`
 	/// without one.
 	pub fn toggle_todos(&mut self) -> bool {
 		let Some(id) = self.items.iter().rev().find_map(|item| match &item.entry {
@@ -1446,6 +2146,77 @@ impl Transcript {
 		}
 	}
 
+	/// The side question of entry `id`.
+	pub fn aside(&self, id: u64) -> Option<&Aside> {
+		match &self.items.iter().rfind(|item| item.id == id)?.entry {
+			Entry::Aside(aside) => Some(aside),
+			_ => None,
+		}
+	}
+
+	/// Changes the side question of entry `id`.
+	pub fn update_aside(&mut self, id: u64, f: impl FnOnce(&mut Aside)) {
+		if let Some(item) = self.items.iter_mut().rfind(|item| item.id == id)
+			&& let Entry::Aside(aside) = &mut item.entry
+		{
+			f(aside);
+			item.rev += 1;
+		}
+	}
+
+	/// The entry ids of the side questions still being answered.
+	pub fn asking(&self) -> Vec<u64> {
+		self
+			.items
+			.iter()
+			.filter(
+				|item| matches!(&item.entry, Entry::Aside(aside) if aside.state == AsideState::Asking),
+			)
+			.map(|item| item.id)
+			.collect()
+	}
+
+	/// The turns, oldest first.
+	fn turns(&self) -> impl DoubleEndedIterator<Item = &Turn> {
+		self.items.iter().filter_map(|item| match &item.entry {
+			Entry::Turn(turn) => Some(&**turn),
+			_ => None,
+		})
+	}
+
+	/// How many prompts were sent, turns answered and calls made.
+	pub fn counts(&self) -> [usize; 3] {
+		let prompts = self
+			.items
+			.iter()
+			.filter(|item| matches!(item.entry, Entry::User(_)))
+			.count();
+		let (mut turns, mut calls) = (0, 0);
+		for turn in self.turns() {
+			turns += 1;
+			let own = turn.blocks.iter().filter(|b| matches!(b, Block::Tool(_)));
+			calls += own.count() + turn.nested.len();
+		}
+		[prompts, turns, calls]
+	}
+
+	/// The tokens each model spent over the session's turns, the most first.
+	pub fn model_tokens(&self) -> Vec<(String, u64)> {
+		let mut models: Vec<(String, u64)> = Vec::new();
+		for usage in self
+			.turns()
+			.filter_map(|turn| turn.quota.as_ref())
+			.flat_map(|quota| &quota.models)
+		{
+			match models.iter_mut().find(|(name, _)| *name == usage.model) {
+				Some((_, total)) => *total += usage.total,
+				None => models.push((usage.model.clone(), usage.total)),
+			}
+		}
+		models.sort_by_key(|(_, total)| std::cmp::Reverse(*total));
+		models
+	}
+
 	/// The title of tool call `tool_call_id`, when it is known and has one.
 	pub fn tool_title(&self, tool_call_id: &str) -> Option<&str> {
 		self
@@ -1456,10 +2227,50 @@ impl Transcript {
 
 	/// The prompt of user entry `index`.
 	pub fn user_text(&self, index: usize) -> Option<&str> {
+		self.user(index).map(|user| user.text.as_str())
+	}
+
+	/// User entry `index`.
+	pub fn user(&self, index: usize) -> Option<&User> {
 		match self.get(index)? {
-			Entry::User(user) => Some(&user.text),
+			Entry::User(user) => Some(user),
 			_ => None,
 		}
+	}
+
+	/// The prompt entry `index` (a prompt or an answer) belongs to.
+	pub fn prompt_of(&self, index: usize) -> Option<usize> {
+		self
+			.items
+			.get(..=index)?
+			.iter()
+			.rposition(|item| matches!(item.entry, Entry::User(_)))
+	}
+
+	/// The index of the entry with id `id`.
+	pub fn index_of(&self, id: u64) -> Option<usize> {
+		self.items.iter().position(|item| item.id == id)
+	}
+
+	/// How many entries keeping everything up to the end of turn entry
+	/// `index` keeps: all before the next prompt.
+	pub fn end_of(&self, index: usize) -> usize {
+		self
+			.items
+			.iter()
+			.skip(index)
+			.position(|item| matches!(item.entry, Entry::User(_)))
+			.map_or(self.items.len(), |next| index + next)
+	}
+
+	/// How many prompts follow the first `keep` entries.
+	pub fn prompts_from(&self, keep: usize) -> usize {
+		self
+			.items
+			.iter()
+			.skip(keep)
+			.filter(|item| matches!(item.entry, Entry::User(_)))
+			.count()
 	}
 
 	/// Where a copy cut after turn entry `index` ends: the message id,
@@ -1493,64 +2304,95 @@ impl Transcript {
 		})
 	}
 
-	/// Cut immediately before the chosen prompt. Even a capable adapter
-	/// can omit a message id, in which case a native cut isn't possible.
-	pub fn rewind_point(&self, index: usize, can_cut: bool) -> Option<Rewind> {
-		self.user_text(index)?;
-		let earlier = &self.items[..index];
-		if !earlier
+	/// Where keeping only the first `keep` entries takes the session, for an
+	/// agent that cuts as `how` says. Even a capable agent can omit a message
+	/// id, in which case a native cut isn't possible; nor is one in a session
+	/// that has yet to be told the conversation before it.
+	pub fn rewind_point(&self, keep: usize, how: Option<MessageCut>) -> Rewind {
+		let earlier = &self.items[..keep];
+		let Some(prompt) = earlier
 			.iter()
-			.any(|item| matches!(item.entry, Entry::User(_)))
-		{
-			return Some(Rewind::Start);
-		}
-		if can_cut
-			&& let Some(turn) = earlier
+			.rposition(|item| matches!(item.entry, Entry::User(_)))
+		else {
+			return Rewind::Start;
+		};
+		let cut = match how.filter(|_| !self.awaits_context()) {
+			Some(MessageCut::Air) => earlier
 				.iter()
 				.rposition(|item| matches!(item.entry, Entry::Turn(_)))
-			&& let Some(point) = self.fork_point(turn)
-		{
-			return Some(Rewind::At(point));
-		}
-		Some(Rewind::WithContext(index))
+				.and_then(|turn| self.fork_point(turn))
+				.map(Cut::After),
+			Some(MessageCut::UserMessage) => self
+				.user(prompt)
+				.and_then(|user| user.message.clone())
+				.map(Cut::Turn),
+			None => None,
+		};
+		cut.map_or(Rewind::WithContext(keep), Rewind::At)
 	}
 
-	/// A replayed prompt chunk: it extends the last entry when that is a user
+	/// A user message chunk, replayed or typed elsewhere (in the agent's own
+	/// app) while a turn runs: it extends the last entry when that is a user
 	/// entry of the same `message` (or either has no id), else starts one.
 	/// Text appends; an image uploads through `blob` (a thumbnail, counted
 	/// even when the upload fails); a resource link or embedded resource
-	/// becomes a chip. Ignored while a turn is live (ACP doesn't echo live
-	/// prompts; the submitted entry is already there) and when it is meant
+	/// becomes a chip; images and local media files stay to be sent again.
+	/// During a turn it goes where a steer does, unless it only repeats a
+	/// prompt sent from here ([`Transcript::echoes`]). Ignored when it is meant
 	/// for the model only.
 	fn user_chunk(
 		&mut self,
 		content: acp::ContentBlock,
 		message: Option<String>,
+		now: u64,
 		blob: &mut dyn FnMut(Vec<u8>, &str) -> Option<String>,
 	) {
-		if self.live.is_some() || assistant_only(&content) {
+		if assistant_only(&content) {
 			return;
 		}
 		let mut text = String::new();
 		let mut images = 0;
 		let mut thumb = None;
 		let mut attachment = None;
+		let mut sent = None;
 		match content {
 			acp::ContentBlock::Text(t) => text = t.text,
 			acp::ContentBlock::Image(image) => {
 				images = 1;
 				if let Ok(bytes) = stencil_encoding::base64::decode_forgiving(image.data.as_bytes()) {
-					thumb = blob(bytes, &image.mime_type);
+					let mut image = composer::Attachment::new(bytes, image.mime_type);
+					image.upload_preview(&mut *blob);
+					if let composer::Attachment::Image { preview: Some(preview), .. } = &image {
+						thumb = Some(preview.blob.clone());
+					}
+					sent = Some(image);
 				} else {
 					tracing::warn!(mime = image.mime_type, "replayed image isn't base64");
 				}
 			},
-			acp::ContentBlock::Audio(audio) => attachment = Some(Attachment::of_audio(&audio)),
+			acp::ContentBlock::Audio(audio) => {
+				attachment = Some(Attachment::of_audio(&audio, self.clips.as_ref()));
+			},
 			acp::ContentBlock::ResourceLink(link) => attachment = Some(Attachment::of_link(&link)),
 			acp::ContentBlock::Resource(res) => attachment = Attachment::of_resource(&res.resource),
 			_ => return,
 		}
 		if text.is_empty() && images == 0 && attachment.is_none() {
+			return;
+		}
+		if let Some(path) = attachment
+			.as_ref()
+			.and_then(|a: &Attachment| local_path(&a.uri))
+		{
+			sent = composer::Attachment::media(Path::new(&path));
+		}
+		if self.live.is_some() {
+			let mut user = User::new(text, images, now);
+			user.blobs.extend(thumb);
+			user.attachments.extend(attachment);
+			user.sent.extend(sent);
+			user.message = message;
+			self.elsewhere(user);
 			return;
 		}
 		if let Some(Item { entry: Entry::User(user), rev, .. }) = self.items.last_mut()
@@ -1560,6 +2402,7 @@ impl Transcript {
 			user.images += images;
 			user.blobs.extend(thumb);
 			user.attachments.extend(attachment);
+			user.sent.extend(sent);
 			if message.is_some() {
 				user.message = message;
 			}
@@ -1569,8 +2412,82 @@ impl Transcript {
 		let mut user = User::new(text, images, 0);
 		user.blobs.extend(thumb);
 		user.attachments.extend(attachment);
+		user.sent.extend(sent);
 		user.message = message;
 		self.push(Entry::User(user));
+	}
+
+	/// What a `usage_update` says about the turn itself, the live one or, as
+	/// Vibe's last one may come after its answer, the one that just ended:
+	/// Antigravity's tokens so far, Vibe's output rate.
+	fn turn_stats(&mut self, meta: Option<&acp::Meta>) {
+		let usage = tokens(ext::turn_usage(meta));
+		let rate = ext::vibe::output_rate(meta);
+		if usage.is_none() && rate.is_none() {
+			return;
+		}
+		let trailing = self.items.len().checked_sub(1);
+		if let Some(index) = self.live.or(trailing)
+			&& let Some(Item { entry: Entry::Turn(turn), rev, .. }) = self.items.get_mut(index)
+		{
+			turn.usage = usage.or(turn.usage);
+			turn.rate = rate.or(turn.rate);
+			*rev += 1;
+		}
+	}
+
+	/// A piece of a user message that came while a turn runs. What repeats a
+	/// prompt of this turn is held back until it says something else, so an
+	/// agent that echoes prompts shows none twice.
+	fn elsewhere(&mut self, piece: User) {
+		if let Some(live) = self.live
+			&& let Some(Item { entry: Entry::User(user), rev, .. }) =
+				live.checked_sub(1).and_then(|i| self.items.get_mut(i))
+			&& user.message.is_some()
+			&& user.message == piece.message
+		{
+			user.text.push_str(&piece.text);
+			user.images += piece.images;
+			user.blobs.extend(piece.blobs);
+			user.attachments.extend(piece.attachments);
+			user.sent.extend(piece.sent);
+			*rev += 1;
+			return;
+		}
+		let user = match self.echo.take() {
+			Some(mut held) if same_message(held.message.as_deref(), piece.message.as_deref()) => {
+				held.text.push_str(&piece.text);
+				held.images += piece.images;
+				held.blobs.extend(piece.blobs);
+				held.attachments.extend(piece.attachments);
+				held.sent.extend(piece.sent);
+				held
+			},
+			_ => piece,
+		};
+		match self.echoes(&user) {
+			// The whole prompt: what follows is another message.
+			Some("") => {},
+			Some(_) => self.echo = Some(user),
+			None => self.steer_user(user),
+		}
+	}
+
+	/// What a prompt sent during this turn has beyond `user`, when `user` is
+	/// its start; attachments alone repeat one that had some.
+	fn echoes(&self, user: &User) -> Option<&str> {
+		let from = self.submission.unwrap_or(self.items.len());
+		let text = user.text.trim();
+		self.items[from..]
+			.iter()
+			.find_map(|item| match &item.entry {
+				Entry::User(sent) if sent.message.is_none() => {
+					let left = sent.text.trim().strip_prefix(text)?;
+					let attached = sent.images > 0 || !sent.attachments.is_empty();
+					(!text.is_empty() || attached).then_some(left)
+				},
+				_ => None,
+			})
 	}
 
 	/// The agent's status line for the live turn (else the trailing turn).
@@ -1593,7 +2510,12 @@ impl Transcript {
 	/// a notice (`Retrying: …` as a warning when Codex retries) unless it
 	/// repeats the last one; a closed or archived thread is noticed once.
 	fn codex_status(&mut self, status: ext::CodexStatus, now: u64) {
+		self.waits = status.waiting;
 		if let Some(error) = status.error {
+			if error.will_retry && self.live.is_some() {
+				self.retry(codex_try(&error, now), now);
+				return;
+			}
 			let (tone, text) = if error.will_retry {
 				(
 					Tone::Warning,
@@ -1625,6 +2547,26 @@ impl Transcript {
 		}
 	}
 
+	/// `OpenCode`'s goal changed: that it is reached or waits for the user is
+	/// noticed once.
+	fn goal(&mut self, goal: Option<Goal>, now: u64) {
+		if let Some(goal) = &goal
+			&& self.session.goal.as_ref().map(|old| old.status) != Some(goal.status)
+			&& let Some(title) = match goal.status {
+				GoalStatus::Active => None,
+				GoalStatus::Paused => Some(stencil_i18n::tr!("transcript.goal_paused")),
+				GoalStatus::Complete => Some(stencil_i18n::tr!("transcript.goal_reached")),
+			} {
+			let description = goal
+				.reason
+				.clone()
+				.or_else(|| Some(goal.objective.clone()).filter(|it| !it.is_empty()));
+			let notice = Notice { tone: Tone::Info, title: title.into_owned(), description };
+			self.push_block(Block::Notice(notice), now);
+		}
+		self.session.goal = goal;
+	}
+
 	/// A notice in the live turn (in order with its output), else a notice
 	/// line.
 	fn codex_notice(&mut self, tone: Tone, title: String, now: u64) {
@@ -1651,6 +2593,7 @@ impl Transcript {
 
 	/// Runs `f` on the turn updates land in, bumping its revision.
 	fn with_turn<R>(&mut self, now: u64, f: impl FnOnce(&mut Turn, usize) -> R) -> R {
+		self.retried();
 		let index = self.turn_index(now);
 		let item = &mut self.items[index];
 		item.rev += 1;
@@ -1703,14 +2646,36 @@ impl Transcript {
 				}
 				return;
 			},
+			acp::ContentBlock::Audio(audio) => {
+				let recording = Attachment::of_audio(&audio, self.clips.as_ref());
+				self.push_block(Block::Attachment(recording), now);
+				return;
+			},
 			_ => return,
 		};
-		if text.is_empty() {
+		// Copilot's own line about the retry it just told of.
+		let repeats = "Info: Request failed due to a transient API error. Retrying";
+		if text.is_empty() || (self.retrying.is_some() && text.starts_with(repeats)) {
 			return;
+		}
+		// Claude sends the answer to its own `/context` twice, as two messages.
+		let command = self.submission.is_some_and(|index| {
+			self
+				.user_text(index)
+				.is_some_and(|text| text.starts_with('/'))
+		});
+		if let Some(at) = compacts_at(&text) {
+			self.session.compacts = Some(Compacts::At(at));
 		}
 		self.with_turn(now, |turn, _| {
 			end_thinking(turn, now);
 			let same = same_message(turn.message.as_deref(), message.as_deref());
+			if command
+				&& !same
+				&& matches!(turn.blocks.last(), Some(Block::Text(last, _)) if last.trim() == text.trim())
+			{
+				return;
+			}
 			match turn.blocks.last_mut() {
 				Some(Block::Text(last, id)) if same => {
 					last.push_str(&text);
@@ -1792,7 +2757,7 @@ impl Transcript {
 const fn subagent_status(state: &acp::StateUpdate) -> Option<(ToolStatus, Option<&'static str>)> {
 	match state {
 		acp::StateUpdate::Running(_) => Some((ToolStatus::Running, None)),
-		acp::StateUpdate::RequiresAction(_) => Some((ToolStatus::Running, Some("needs input"))),
+		acp::StateUpdate::RequiresAction(_) => Some((ToolStatus::Running, Some(NEEDS_INPUT))),
 		acp::StateUpdate::Idle(idle) => Some(match idle.stop_reason {
 			Some(acp::IdleStopReason::Cancelled) => (ToolStatus::Cancelled, None),
 			Some(acp::IdleStopReason::Refusal | acp::IdleStopReason::Error(_)) => {
@@ -1865,7 +2830,7 @@ const PLAN_FILE_MAX: u64 = 256 << 10;
 /// The text of a plan file at `uri` when it is a local `file://` URI (no
 /// host, or `localhost`), read up to [`PLAN_FILE_MAX`] bytes; `None` for
 /// other URIs and unreadable files.
-fn plan_file(uri: &str) -> Option<String> {
+fn read_plan(uri: &str) -> Option<String> {
 	let path = local_path(uri)?;
 	let file = match std::fs::File::open(&path) {
 		Ok(file) => file,
@@ -1929,6 +2894,96 @@ fn message_group(id: &str) -> &str {
 	match id.rsplit_once(":segment:") {
 		Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => base,
 		_ => id,
+	}
+}
+
+/// The most characters of a session's name taken from a prompt.
+const NAME_MAX: usize = 72;
+
+/// The first sentence of `text`'s first line, cut at a word when it is
+/// long; `None` when blank.
+pub fn first_sentence(text: &str) -> Option<String> {
+	let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+	let mut chars = line.char_indices().peekable();
+	let mut end = line.len();
+	while let Some((_, c)) = chars.next() {
+		let next = chars.peek().copied();
+		let stops = matches!(c, '。' | '！' | '？')
+			|| matches!(c, '.' | '!' | '?') && next.is_some_and(|(_, c)| c.is_whitespace());
+		if stops {
+			end = next.map_or(line.len(), |(at, _)| at);
+			break;
+		}
+	}
+	let sentence = &line[..end];
+	let Some((cut, _)) = sentence.char_indices().nth(NAME_MAX) else {
+		return Some(sentence.to_owned());
+	};
+	let head = &sentence[..cut];
+	let head = head
+		.rsplit_once(char::is_whitespace)
+		.map_or(head, |(kept, _)| kept);
+	Some(format!("{}…", head.trim_end()))
+}
+
+/// `turn`'s plans: its `plan` checklists, then its shown `plan_update`
+/// checklists, the latest first.
+fn plans_of(turn: &Turn) -> impl Iterator<Item = &[acp::PlanEntry]> {
+	let lists = turn.blocks.iter().rev().filter_map(|block| match block {
+		Block::Plan(entries) => Some(&entries[..]),
+		_ => None,
+	});
+	let docs = turn.blocks.iter().rev().filter_map(|block| match block {
+		Block::PlanDoc(PlanDoc { body: PlanBody::Items(entries), removed: false, .. }) => {
+			Some(&entries[..])
+		},
+		_ => None,
+	});
+	lists.chain(docs)
+}
+
+/// The model that did most of the turn `quota` counts and the `chosen` one
+/// (its value and name), when the chosen one had no part in it. A subagent on
+/// another model beside it is no surprise.
+fn other_model(quota: &Quota, chosen: &[String; 2]) -> Option<(String, String)> {
+	let [value, name] = chosen;
+	let fits = |model: &str| crate::activity::same_model(model, [value, name]);
+	if quota.models.iter().any(|used| fits(&used.model)) {
+		return None;
+	}
+	let most = quota.models.iter().max_by_key(|used| used.total)?;
+	let chosen = if name.is_empty() { value } else { name };
+	Some((most.model.clone(), chosen.clone()))
+}
+
+/// How full the context gets (0 to 1) before Claude compacts it, from its
+/// `/context` report: all but the share its `Autocompact buffer` row keeps.
+fn compacts_at(report: &str) -> Option<f64> {
+	if !report.trim_start().starts_with("## Context Usage") {
+		return None;
+	}
+	let row = report
+		.lines()
+		.find(|line| line.contains("| Autocompact buffer |"))?;
+	let share = row.trim().trim_end_matches('|').rsplit('|').next()?;
+	let kept: f64 = share.trim().strip_suffix('%')?.parse().ok()?;
+	(0.0..100.0).contains(&kept).then_some(1.0 - kept / 100.0)
+}
+
+/// Codex's `Reconnecting... 2/5`: which retry of how many, and why.
+fn codex_try(error: &ext::CodexError, now: u64) -> Try {
+	let count = error
+		.message
+		.rsplit(' ')
+		.next()
+		.and_then(|last| last.split_once('/'))
+		.and_then(|(n, of)| Some((n.parse().ok()?, of.parse().ok()?)));
+	Try {
+		attempt: count.map(|(n, _)| n),
+		of:      count.map(|(_, of)| of),
+		reason:  error.details.as_ref().unwrap_or(&error.message).clone(),
+		at:      now,
+		until:   None,
 	}
 }
 
@@ -2140,6 +3195,26 @@ fn settle(turn: &mut Turn, unsettled: ToolStatus, spared: &HashSet<String>, now:
 	turn.nested.iter_mut().for_each(settle_tool);
 }
 
+/// Who said what in `items`: the prompts and the text of the replies.
+fn said(items: &[Item]) -> impl Iterator<Item = (Speaker, &str)> {
+	items
+		.iter()
+		.flat_map(|item| {
+			let (user, blocks): (_, &[Block]) = match &item.entry {
+				Entry::User(user) => (Some((Speaker::User, user.text.as_str())), &[]),
+				Entry::Turn(turn) => (None, &turn.blocks),
+				_ => (None, &[]),
+			};
+			user
+				.into_iter()
+				.chain(blocks.iter().filter_map(|block| match block {
+					Block::Text(text, _) => Some((Speaker::Agent, text.as_str())),
+					_ => None,
+				}))
+		})
+		.filter(|(_, text)| !text.is_empty())
+}
+
 /// A turn's text blocks, trimmed, one paragraph each; `None` without any.
 fn turn_text(turn: &Turn) -> Option<String> {
 	let text = turn
@@ -2232,7 +3307,8 @@ fn quota_tokens(quota: &Quota) -> Option<Tokens> {
 		input:       quota.input,
 		output:      quota.output,
 		cache_read:  quota.cached,
-		cache_write: 0,
+		cache_write: quota.written,
+		reasoning:   quota.reasoning,
 	})
 }
 
@@ -2319,7 +3395,8 @@ fn terminal_meta(tool: &mut Tool, meta: &acp::Meta) {
 		buf.exit = exit
 			.get("exit_code")
 			.and_then(Value::as_i64)
-			.and_then(|c| i32::try_from(c).ok());
+			.and_then(|c| i32::try_from(c).ok())
+			.or(buf.exit);
 	}
 }
 
@@ -2332,5 +3409,6 @@ fn tokens(usage: Option<&Value>) -> Option<Tokens> {
 	let cache_read = n("cachedReadTokens").unwrap_or(0);
 	let cache_write = n("cachedWriteTokens").unwrap_or(0);
 	let total = n("totalTokens").unwrap_or(input + output + cache_read + cache_write);
-	(total > 0).then_some(Tokens { total, input, output, cache_read, cache_write })
+	let reasoning = n("thoughtTokens").unwrap_or(0);
+	(total > 0).then_some(Tokens { total, input, output, cache_read, cache_write, reasoning })
 }

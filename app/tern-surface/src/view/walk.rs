@@ -198,10 +198,16 @@ const LINEAR_LOOKUP: usize = 16;
 impl Mounted {
 	/// A fresh record for `node`'s element `el`.
 	pub(super) fn new(node: &Node, el: NodeId) -> Self {
+		let (tag, children) = (kinds::tag(node), kinds::children(node));
+		Self { tag, children, ..Self::made(node.kind(), el) }
+	}
+
+	/// A record for element `el` the view made itself, for no node.
+	pub(crate) fn made(kind: Kind, el: NodeId) -> Self {
 		Self {
-			kind: node.kind(),
-			tag: kinds::tag(node),
-			children: kinds::children(node),
+			kind,
+			tag: Tag::Div,
+			children: Children::Own,
 			el,
 			slot: None,
 			version: None,
@@ -283,15 +289,16 @@ pub(super) fn sync_node(cx: &mut Cx<'_>, id: &str) -> Option<NodeId> {
 			if m.kind == kind
 				&& m.tag == tag
 				&& m.children == children
-				&& !kinds::device_stale(&m, cx.env.phone) =>
+				&& !kinds::device_stale(&m, cx.env.phone)
+				&& !kinds::recast(node, &m) =>
 		{
 			(m, false)
 		},
 		old => {
 			if let Some(old) = old {
 				// The kind or the element (an `el`'s `tag`) changed under the
-				// same id, or the device mode under parts built once: start
-				// over.
+				// same id, or the device mode under parts built once, or a
+				// command gained or lost its steps: start over.
 				drop_mounted(cx.ui, cx.st, cx.surface.doc(), id, old);
 			}
 			let el = cx.ui.create(tag);

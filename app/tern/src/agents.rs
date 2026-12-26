@@ -378,7 +378,7 @@ impl Agents {
 
 /// The login shell's `PATH`, waited for up to [`PATH_WAIT`], else the
 /// process's ([`with_fallback`]).
-fn login_path() -> OsString {
+pub(crate) fn login_path() -> OsString {
 	#[cfg(unix)]
 	{
 		stencil_login::env::warm();

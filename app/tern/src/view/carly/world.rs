@@ -11,7 +11,7 @@ use stencil_window::{
 	grammar::{self, Arg, Grammar, Token},
 };
 use tern_carly::{
-	Answer, Call, Event, Origin, ToolState, Voice,
+	Answer, Call, Dictation, Event, Origin, ToolState, Voice,
 	schedule::{By, TaskId},
 };
 
@@ -88,6 +88,16 @@ pub enum Script {
 	/// Shows what the realtime voice said.
 	#[op("carly said {text...}")]
 	Said(String),
+	/// Dictates into the focused chat's composer, omp's speech-to-text now in
+	/// phase `starting`, `recording` or `transcribing`.
+	#[op("carly dictation {phase}")]
+	Dictating(String),
+	/// Shows what that dictation has heard so far.
+	#[op("carly dictation heard {text...}")]
+	Dictated(String),
+	/// Ends that dictation with its transcript.
+	#[op("carly dictation end {text...}")]
+	DictationEnd(String),
 	/// Sets the last tool answer to what a question asked now would carry.
 	#[op("carly context")]
 	Context,
@@ -384,6 +394,19 @@ impl Script {
 			Self::VoiceOff => {
 				app.carly.voice = VoiceView::default();
 				super::show_level(app, 0.0);
+			},
+			Self::Dictating(phase) => {
+				if app.carly.dictation.phase_of_chat().is_none() {
+					let pane = app.session.focus_id().ok_or_else(|| {
+						CommandError::Failed(String::from("carly dictation: no focused pane"))
+					})?;
+					super::dictate::begin_chat(app, pane);
+				}
+				super::dictate::apply(app, Dictation::Phase(phase.clone()));
+			},
+			Self::Dictated(text) => super::dictate::apply(app, Dictation::Heard(text.clone())),
+			Self::DictationEnd(text) => {
+				super::dictate::apply(app, Dictation::Ended(text.clone(), None));
 			},
 			Self::Heard(text) => super::apply_voice(app, Voice::Heard(text.clone(), true)),
 			Self::Said(text) => super::apply_voice(app, Voice::Said(text.clone(), true)),

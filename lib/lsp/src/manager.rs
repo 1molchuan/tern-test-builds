@@ -35,12 +35,59 @@ struct ServerKey {
 }
 
 struct TrackedDoc {
-	editor:   bool,
-	queries:  u32,
-	language: &'static str,
-	version:  i32,
-	text:     Rope,
-	server:   Option<ServerKey>,
+	editor:    bool,
+	queries:   u32,
+	language:  &'static str,
+	version:   i32,
+	text:      Rope,
+	server:    Option<ServerKey>,
+	/// The server published diagnostics since `text` last changed.
+	published: bool,
+	/// Who follows its diagnostics ([`LspManager::watch`]). Dropped once no
+	/// server can serve it any more.
+	watchers:  Vec<Sender<Published>>,
+}
+
+impl TrackedDoc {
+	const fn new(language: &'static str, version: i32, text: Rope) -> Self {
+		Self {
+			editor: false,
+			queries: 0,
+			language,
+			version,
+			text,
+			server: None,
+			published: false,
+			watchers: Vec::new(),
+		}
+	}
+
+	/// Opens it on `client`. A watched document no editor holds is a file
+	/// something else just wrote: servers that check on save hear that too.
+	fn open_on(&self, client: &LspClient, path: &Path) {
+		let _ = client.did_open(path, self.language, self.version, &self.text);
+		if !self.editor && !self.watchers.is_empty() {
+			let _ = client.did_save(path, Some(&self.text));
+		}
+	}
+}
+
+/// What a server published about a watched document.
+#[derive(Clone, Debug)]
+pub struct Published {
+	/// The text it is about.
+	pub text:        Rope,
+	/// Every diagnostic of the document (empty: none).
+	pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Follows what a document's server publishes about it, keeping the document
+/// open there until dropped ([`LspManager::watch`]).
+pub struct DiagnosticsWatch {
+	/// Each publication, which replaces the one before. Disconnects when the
+	/// document's server is turned off or cannot run.
+	pub published: Receiver<Published>,
+	_lease:        TransientLease,
 }
 
 enum State {
@@ -337,23 +384,21 @@ impl LspManager {
 			doc.editor = true;
 			doc.version = version;
 			doc.text = text;
+			doc.published = false;
 			let key = doc.server.take();
 			if let Some(Slot { state: State::Running(client), .. }) =
 				key.as_ref().and_then(|k| inner.servers.get(k))
 			{
 				let _ = client.did_close(&path);
 			}
+			inner.diagnostics.remove(&path);
 		} else {
 			let Some(language) = language_id_for_text(&path, &text) else {
 				return;
 			};
 			inner.docs.insert(path.clone(), TrackedDoc {
-				language,
-				version,
-				text,
-				server: None,
 				editor: true,
-				queries: 0,
+				..TrackedDoc::new(language, version, text)
 			});
 		}
 		if inner.config.enabled {
@@ -378,6 +423,7 @@ impl LspManager {
 		};
 		doc.version = version;
 		doc.text = after;
+		doc.published = false;
 		if let Some(Slot { state: State::Running(client), .. }) =
 			doc.server.as_ref().and_then(|k| servers.get(k))
 		{
@@ -399,6 +445,7 @@ impl LspManager {
 			&& doc.queries > 0
 		{
 			doc.editor = false;
+			doc.published = false;
 			self.clear_diagnostics(&mut inner.diagnostics, path);
 			return;
 		}
@@ -472,7 +519,7 @@ impl LspManager {
 	}
 
 	/// Attaches a document until the returned lease drops. An open editor's text
-	/// wins.
+	/// wins; otherwise `text` replaces what an earlier lease brought.
 	pub fn transient_open(
 		self: &Arc<Self>,
 		path: PathBuf,
@@ -483,21 +530,25 @@ impl LspManager {
 			return Err(LspError::Disabled);
 		}
 		let missing = || LspError::NoServer(path.display().to_string());
-		if let Some(doc) = inner.docs.get_mut(&path) {
-			if doc.server.is_none() {
+		let Inner { docs, servers, .. } = &mut *inner;
+		if let Some(doc) = docs.get_mut(&path) {
+			let Some(key) = &doc.server else {
 				return Err(missing());
-			}
+			};
 			doc.queries += 1;
+			if !doc.editor && doc.text != text {
+				let before = std::mem::replace(&mut doc.text, text);
+				doc.version += 1;
+				doc.published = false;
+				if let Some(Slot { state: State::Running(client), .. }) = servers.get(key) {
+					let changes =
+						ChangeSet::replace(before.len(), 0..before.len(), doc.text.to_string());
+					let _ = client.did_change(&path, doc.version, &before, &changes, &doc.text);
+				}
+			}
 		} else {
 			let language = language_id_for_text(&path, &text).ok_or_else(missing)?;
-			inner.docs.insert(path.clone(), TrackedDoc {
-				language,
-				version: 0,
-				text,
-				server: None,
-				editor: false,
-				queries: 1,
-			});
+			docs.insert(path.clone(), TrackedDoc { queries: 1, ..TrackedDoc::new(language, 0, text) });
 			self.attach(&mut inner, &path);
 			if inner.docs[&path].server.is_none() {
 				inner.docs.remove(&path);
@@ -505,6 +556,46 @@ impl LspManager {
 			}
 		}
 		Ok(TransientLease { mgr: Arc::clone(self), path })
+	}
+
+	/// Follows the diagnostics of a file that holds `text`, starting its
+	/// server when none runs yet. What the server already published about that
+	/// text comes first. Like [`Self::transient_open`], an open editor's text
+	/// wins, so [`Published::text`] can differ from `text`.
+	///
+	/// # Errors
+	/// When servers are off, none handles the file or its server cannot run.
+	pub fn watch(self: &Arc<Self>, path: PathBuf, text: Rope) -> Result<DiagnosticsWatch, LspError> {
+		let lease = self.transient_open(path, text)?;
+		let path = lease.path.as_path();
+		// Dropped before the lease on every way out: the lease locks it too.
+		let mut inner = self.inner.lock();
+		let Inner { docs, servers, diagnostics, .. } = &mut *inner;
+		let doc = docs.get_mut(path).expect("leased document");
+		let slot = doc
+			.server
+			.as_ref()
+			.and_then(|key| servers.get(key))
+			.ok_or_else(|| LspError::NoServer(path.display().to_string()))?;
+		match &slot.state {
+			State::Failed(detail) => {
+				return Err(LspError::Initialize { server: slot.name.clone(), detail: detail.clone() });
+			},
+			State::Running(client) if !doc.editor => {
+				let _ = client.did_save(path, Some(&doc.text));
+			},
+			State::Running(_) | State::Starting { .. } => {},
+		}
+		let (tx, published) = flume::unbounded();
+		if doc.published {
+			let _ = tx.send(Published {
+				text:        doc.text.snapshot(),
+				diagnostics: diagnostics.get(path).cloned().unwrap_or_default(),
+			});
+		}
+		doc.watchers.push(tx);
+		drop(inner);
+		Ok(DiagnosticsWatch { published, _lease: lease })
 	}
 
 	/// Waits for initialization, then queues a request under the same lock as
@@ -550,6 +641,14 @@ impl LspManager {
 				.wait_deadline(deadline)
 				.map_err(|_| LspError::Timeout)??;
 		}
+	}
+
+	/// Snapshots the text of a document an editor holds open.
+	#[must_use]
+	pub fn editor_text(&self, path: &Path) -> Option<Rope> {
+		let inner = self.inner.lock();
+		let doc = inner.docs.get(path).filter(|doc| doc.editor)?;
+		Some(doc.text.snapshot())
 	}
 
 	/// Snapshots the text currently tracked for a document.
@@ -660,6 +759,10 @@ impl LspManager {
 				},
 			});
 			doc.server = None;
+			doc.published = false;
+			if !inner.config.enabled {
+				doc.watchers.clear();
+			}
 			self.clear_diagnostics(&mut inner.diagnostics, path);
 		}
 		let mut clients = Vec::new();
@@ -692,9 +795,21 @@ impl LspManager {
 		}
 	}
 
+	/// The server of `key` cannot run: nobody waits for its diagnostics any
+	/// more, and its documents' status says why.
+	fn publish_failure(&self, inner: &mut Inner, key: &ServerKey) {
+		for doc in inner.docs.values_mut() {
+			if doc.server.as_ref() == Some(key) {
+				doc.watchers.clear();
+			}
+		}
+		self.publish_group(inner, key);
+	}
+
 	fn attach(self: &Arc<Self>, inner: &mut Inner, path: &Path) {
 		let doc = inner.docs.get_mut(path).expect("tracked document");
 		let Some((group, workspace)) = server_group(path, doc.language, &inner.config) else {
+			doc.watchers.clear();
 			return;
 		};
 		let override_language = inner
@@ -708,7 +823,7 @@ impl LspManager {
 		let language = doc.language;
 		if let Some(slot) = inner.servers.get_mut(&key) {
 			if let State::Running(client) = &slot.state {
-				let _ = client.did_open(path, language, doc.version, &doc.text);
+				doc.open_on(client, path);
 			}
 			if slot.idle_since.take().is_some() {
 				inner.wake_idle();
@@ -763,7 +878,7 @@ impl LspManager {
 		);
 		if let Err(err) = started {
 			inner.servers.get_mut(&key).expect("new slot").state = State::Failed(err.to_string());
-			self.publish_group(inner, &key);
+			self.publish_failure(inner, &key);
 		}
 	}
 
@@ -793,7 +908,7 @@ impl LspManager {
 				Ok(client) => {
 					for (path, doc) in &inner.docs {
 						if doc.server.as_ref() == Some(key) {
-							let _ = client.did_open(path, doc.language, doc.version, &doc.text);
+							doc.open_on(&client, path);
 						}
 					}
 					let slot = inner.servers.get_mut(key).expect("current instance");
@@ -802,7 +917,7 @@ impl LspManager {
 				Err(msg) => {
 					tracing::warn!(server = %key.group, error = %msg, "LSP server failed to start");
 					inner.servers.get_mut(key).expect("current instance").state = State::Failed(msg);
-					mgr.publish_group(&inner, key);
+					mgr.publish_failure(&mut inner, key);
 					return;
 				},
 			}
@@ -826,25 +941,34 @@ impl LspManager {
 					let Ok(path) = uri_to_path(&params.uri) else {
 						continue;
 					};
-					let Some(doc) = inner.docs.get(&path) else {
+					let Inner { docs, diagnostics, .. } = &mut *inner;
+					let Some(doc) = docs.get_mut(&path) else {
 						continue;
 					};
-					if !doc.editor
-						|| doc.server.as_ref() != Some(key)
+					if doc.server.as_ref() != Some(key)
 						|| params.version.is_some_and(|v| v != doc.version)
 					{
 						continue;
 					}
+					doc.published = true;
 					if params.diagnostics.is_empty() {
-						inner.diagnostics.remove(&path);
+						diagnostics.remove(&path);
 					} else {
-						inner
-							.diagnostics
-							.insert(path.clone(), params.diagnostics.clone());
+						diagnostics.insert(path.clone(), params.diagnostics.clone());
 					}
-					let _ = mgr
-						.out_tx
-						.send(ManagerEvent::Diagnostics { path, diagnostics: params.diagnostics });
+					doc.watchers.retain(|watcher| {
+						watcher
+							.send(Published {
+								text:        doc.text.snapshot(),
+								diagnostics: params.diagnostics.clone(),
+							})
+							.is_ok()
+					});
+					if doc.editor {
+						let _ = mgr
+							.out_tx
+							.send(ManagerEvent::Diagnostics { path, diagnostics: params.diagnostics });
+					}
 				},
 				ServerEvent::Exited(reason) => {
 					let mut old = inner.servers.remove(key).expect("current instance");
@@ -853,9 +977,10 @@ impl LspManager {
 						.retain(|t| now.duration_since(*t) < RESTART_WINDOW);
 					let Inner { docs, diagnostics, .. } = &mut *inner;
 					let mut used = false;
-					for (path, doc) in docs.iter() {
+					for (path, doc) in docs.iter_mut() {
 						if doc.server.as_ref() == Some(key) {
 							used = true;
+							doc.published = false;
 							mgr.clear_diagnostics(diagnostics, path);
 						}
 					}
@@ -869,7 +994,7 @@ impl LspManager {
 						old.state =
 							State::Failed(format!("Language server crashed repeatedly: {reason}"));
 						inner.servers.insert(key.clone(), old);
-						mgr.publish_group(&inner, key);
+						mgr.publish_failure(&mut inner, key);
 					}
 					drop(inner);
 					if let State::Running(client) = client {

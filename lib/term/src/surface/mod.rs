@@ -319,6 +319,13 @@ impl Surface {
 		self.sheets_version
 	}
 
+	/// Whether its program waits to hear that its last frame was drawn
+	/// ([`Screen::surface_rendered`](crate::Screen::surface_rendered)).
+	#[must_use]
+	pub const fn unacknowledged(&self) -> bool {
+		self.listens() && self.seq > self.acked
+	}
+
 	/// Whether its program reads events: open and not opened with
 	/// `listen:false`. The view makes controls inert otherwise.
 	#[must_use]

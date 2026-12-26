@@ -19,6 +19,54 @@ fn reattach_keeps_the_program_behind_a_conversation_title() {
 	}
 }
 
+/// The link was down while the pane's program went on: the screen the
+/// daemon sends again says which chat runs, not what was read before.
+#[cfg(desktop)]
+#[test]
+fn a_screen_sent_again_says_which_chat_runs_now() {
+	use stencil_term::{Inbox, Screen, Terminal};
+
+	use crate::{
+		daemon::{
+			client::{self, TakenTerminal},
+			wire::VERSION,
+		},
+		session::tests::Played,
+	};
+
+	const RUN: &str = "\x1b]133;C;cmdline=claude\x07";
+	const END: &str = "\x1b]133;D;0\x07";
+	// `claude:abc` and `claude:def`.
+	const ABC: &str = "\x1b]1337;SetUserVar=tern_acp_session=Y2xhdWRlOmFiYw==\x07";
+	const DEF: &str = "\x1b]1337;SetUserVar=tern_acp_session=Y2xhdWRlOmRlZg==\x07";
+
+	let (client, _sent) = client::recording(VERSION, None);
+	let chat_after = |before: &[&str], after: &[&str]| {
+		let mut session =
+			Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+		let id = session.focus_id().expect("a pane");
+		let inbox = Inbox::new();
+		let pane = session.pane_mut(id).expect("the pane");
+		pane.term = Some(Terminal::remote(Screen::new(80, 24), Played, &inbox));
+		inbox.push(before.concat().as_bytes());
+		session.poll();
+		let mut screen = Screen::new(80, 24);
+		screen.feed([before.concat(), after.concat()].concat().as_bytes());
+		let pane = session.pane_mut(id).expect("the pane");
+		let taken = TakenTerminal {
+			term:       Terminal::remote(screen, Played, &Inbox::new()),
+			instance:   pane.instance,
+			restart_id: 0,
+		};
+		install_taken_terminal(pane, taken, &client, None);
+		pane.chat_session().map(|chat| chat.text().to_owned())
+	};
+	assert_eq!(chat_after(&[RUN, ABC], &[]).as_deref(), Some("claude:abc"), "still running");
+	assert_eq!(chat_after(&[RUN, ABC], &[DEF]).as_deref(), Some("claude:def"), "moved on");
+	assert_eq!(chat_after(&[RUN], &[DEF]).as_deref(), Some("claude:def"), "reported meanwhile");
+	assert_eq!(chat_after(&[RUN, ABC], &[END]), None, "ended");
+}
+
 #[cfg(desktop)]
 #[test]
 fn restart_is_one_replacement_even_if_the_mirror_missed_the_wake() {
@@ -436,6 +484,7 @@ fn stopping_the_daemon_spares_only_resting_panes() {
 		title:            String::new(),
 		followed:         false,
 		omp_session_file: None,
+		acp_session:      None,
 		quiet_ms:         0,
 		working:          false,
 		hibernated:       false,
@@ -481,6 +530,26 @@ fn stopping_the_daemon_spares_only_resting_panes() {
 	assert!(!rests(&PaneInfo { working: true, ..omp.clone() }, Some(&omp_front)));
 	assert!(!rests(&PaneInfo { quiet_ms: 0, ..omp.clone() }, Some(&omp_front)));
 	assert!(!rests(&PaneInfo { omp_session_file: None, ..omp }, Some(&omp_front)));
+	// Tern's own chat of another agent resumes too, typed in a shell or an
+	// agent block's command, which its shell becomes.
+	let acp_front = |pid: u32| {
+		let mut chat = running("zsh", Some((pid, "tern")));
+		chat.foreground.as_mut().unwrap().argv =
+			["/opt/tern", "acp", "claude"].map(String::from).to_vec();
+		chat
+	};
+	let acp =
+		PaneInfo { acp_session: Some(String::from("claude:abc")), quiet_ms: 4000, ..zsh.clone() };
+	assert!(rests(&acp, Some(&acp_front(11))));
+	let block =
+		PaneInfo { args: ["-l", "-c", "tern acp claude"].map(String::from).to_vec(), ..acp.clone() };
+	assert!(rests(&block, Some(&acp_front(10))));
+	assert!(!rests(&PaneInfo { working: true, ..acp.clone() }, Some(&acp_front(11))));
+	assert!(!rests(&PaneInfo { acp_session: None, ..acp.clone() }, Some(&acp_front(11))));
+	assert!(
+		!rests(&acp, Some(&running("zsh", Some((11, "cargo"))))),
+		"another program in front of the chat that named its session"
+	);
 	let exited = PaneInfo { exited: Some(0), ..zsh };
 	assert!(rests(&exited, None), "an ended pane loses nothing");
 }
@@ -518,6 +587,7 @@ fn a_move_buffered_before_an_outage_gives_way_to_the_inspection_after_it() {
 			title: String::new(),
 			followed: false,
 			omp_session_file: None,
+			acp_session: None,
 			quiet_ms: 0,
 			working: false,
 			hibernated: false,

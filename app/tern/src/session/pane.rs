@@ -545,13 +545,8 @@ impl WakeQueue {
 impl Pane {
 	/// The chat identity associated with this pane's hibernated or live program.
 	pub(crate) fn wake_target(&self) -> Option<shell_events::SessionHandle> {
-		self.reported_chat().or_else(|| {
-			self
-				.hibernate_meta
-				.as_ref()
-				.and_then(|m| m.omp_session_file.clone())
-				.map(shell_events::SessionHandle::Omp)
-		})
+		let reported = self.reported_chat().map(shell_events::SessionHandle::owned);
+		reported.or_else(|| self.hibernate_meta.as_ref().and_then(|m| m.chat.clone()))
 	}
 
 	/// Returns the wake input queue, creating it bound to the pane's current
@@ -588,17 +583,15 @@ impl Pane {
 	}
 
 	/// Identify the current program, not the previous attach's cached listing.
-	fn reported_chat(&self) -> Option<shell_events::SessionHandle> {
+	fn reported_chat(&self) -> Option<shell_events::SessionHandle<&str>> {
 		if let Some(handle) = &self.commands.handles.handle {
-			return Some(handle.clone());
+			return Some(handle.borrowed());
 		}
-		let mut handles = shell_events::HandleTracker::default();
-		for (name, value) in self.term.as_ref()?.screen().user_vars() {
-			if let Some(var) = shell_events::classify_user_var(name, Some(value)) {
-				handles.apply_var(var);
-			}
-		}
-		handles.handle
+		let vars = self.term.as_ref()?.screen().user_vars();
+		vars
+			.iter()
+			.rev()
+			.find_map(|(name, value)| shell_events::SessionHandle::of_var(name, value))
 	}
 
 	/// Keep orphaned text in the pane's local draft editor. Neither a shell
@@ -646,9 +639,8 @@ impl Pane {
 					self
 						.hibernate_meta
 						.as_ref()
-						.and_then(|m| m.omp_session_file.clone())
-						.map(shell_events::SessionHandle::Omp)
-						.or_else(|| self.reported_chat())
+						.and_then(|m| m.chat.clone())
+						.or_else(|| self.reported_chat().map(shell_events::SessionHandle::owned))
 				});
 				if let Some(target) = target {
 					let mut buffer = queue.0.write();
@@ -670,7 +662,8 @@ impl Pane {
 		self.waking = false;
 		self.hibernate_meta = None;
 		self.commands.handles.command_started();
-		self.agent.listed_omp_session = None;
+		self.commands.tracked = false;
+		self.agent.listed_session = None;
 		self.cold_search = None;
 		self.pending_chunks.clear();
 		self.can_sleep = false;
@@ -868,7 +861,7 @@ impl Pane {
 		let mut len = editor.map_or(0, |n| n.text().encode_utf16().count());
 		let target = queue.0.write().target.take();
 		if let Some(target) = target
-			&& self.reported_chat().as_ref() != Some(&target)
+			&& self.reported_chat() != Some(target.borrowed())
 		{
 			self.recover_wake_input();
 			return true;
@@ -921,31 +914,31 @@ impl Pane {
 /// to draw it again without asking.
 pub struct HibernatedMeta {
 	/// Generation of the archive on the daemon.
-	pub snapshot:         u64,
+	pub snapshot:    u64,
 	/// Monotonic counter bumped whenever the frozen mirror is rebuilt or
 	/// refreshed (even for the same snapshot) so cold Find restarts cleanly.
-	pub mirror_gen:       u64,
+	pub mirror_gen:  u64,
 	/// The title its program set last.
-	pub title:            String,
+	pub title:       String,
 	/// Its working directory.
-	pub cwd:              String,
+	pub cwd:         String,
 	/// Columns of its frozen screen.
-	pub cols:             u16,
+	pub cols:        u16,
 	/// Rows of its frozen screen.
-	pub rows:             u16,
-	/// The session file of the omp it ran.
-	pub omp_session_file: Option<String>,
+	pub rows:        u16,
+	/// The chat session its program reported, which waking resumes.
+	pub chat:        Option<shell_events::SessionHandle>,
 	/// Its frozen surface's header ([`stencil_term::FrozenSurfaceHeader`]),
 	/// empty when it had none.
-	pub header:           bytes::Bytes,
+	pub header:      bytes::Bytes,
 	/// Its frozen screen ([`stencil_term::Screen::restore`]).
-	pub tail_screen:      bytes::Bytes,
+	pub tail_screen: bytes::Bytes,
 	/// Chunks already embedded in the tail screen, in archive order.
-	pub loaded:           Vec<u32>,
+	pub loaded:      Vec<u32>,
 	/// The pane's terminal was rebuilt from this as it came back into sight
 	/// ([`Session::hydrate_hibernated_pane`]); its daemon's own answer may
 	/// still follow.
-	pub rebuilt:          bool,
+	pub rebuilt:     bool,
 }
 
 impl HibernatedMeta {
@@ -999,34 +992,39 @@ pub struct PaneCommands {
 	/// Chat session handle tracked from OSC 1337 user variables across OSC 133
 	/// command boundaries (`shell_events`).
 	pub(super) handles: shell_events::HandleTracker,
+	/// This window read the running command's start, or the last one's end, so
+	/// `handles` has all its chat reported ([`Pane::chat_session`]); not so
+	/// for a command already running on a screen its daemon sent.
+	pub(super) tracked: bool,
 }
 
 /// A pane's agent: what an agent block runs and the prompt handed to it.
 pub struct AgentTurn {
 	/// Stable identity of a task that participates in a delegation tree.
-	pub(crate) thread:      Option<orchestration::Thread>,
+	pub(crate) thread:  Option<orchestration::Thread>,
 	/// What an agent block runs through the login shell; `None` for a
 	/// shell block.
-	pub command:            Option<String>,
+	pub command:        Option<String>,
 	/// An agent prompt queued or submitted before its program said it took
 	/// it up (working or blocked).
-	pub pending:            bool,
+	pub pending:        bool,
 	/// A window-owned agent prompt, handed to its program once input is ready.
-	pub prompt:             Option<String>,
+	pub prompt:         Option<String>,
 	/// Why a queued prompt cannot be delivered; reported by agent list/wait.
-	pub error:              Option<String>,
+	pub error:          Option<String>,
 	/// Carly prompted the agent's turn, queued or under way. A user prompt or
 	/// the program leaving work clears it ([`Pane::carly_working`]).
-	pub carly_turn:         bool,
+	pub carly_turn:     bool,
 	/// A chat agent started in it ([`Pane::starting_chat`]) and its composer
 	/// has not taken a submission since: a Return typed meanwhile waits
 	/// (`view::composer::holds`).
-	pub launching:          bool,
-	/// The omp session file its daemon listed it with (`omp_session_file`)
-	/// as the window attached, or again after its link came back, or that
-	/// the window it moved from knew: what an omp that reported its session
-	/// before this window saw its output runs (`Pane::omp_session`).
-	pub listed_omp_session: Option<String>,
+	pub launching:      bool,
+	/// The chat session its daemon listed it with (`omp_session_file`,
+	/// `acp_session`) as the window attached, or again after its link came
+	/// back, or that the window it moved from knew: what a chat that reported
+	/// its session before this window saw its output runs
+	/// ([`Pane::chat_session`]).
+	pub listed_session: Option<shell_events::SessionHandle>,
 }
 
 /// What a pane's program signalled: alerts, bells, finished turns and
@@ -1144,10 +1142,11 @@ impl Pane {
 				error: None,
 				carly_turn: false,
 				launching: false,
-				listed_omp_session: None,
+				listed_session: None,
 			},
 			commands: PaneCommands {
 				handles:    shell_events::HandleTracker::new(),
+				tracked:    false,
 				running:    None,
 				generation: 0,
 				finished:   None,
@@ -1281,11 +1280,13 @@ impl Pane {
 	}
 
 	/// Whether it works: while the running command reports its status (omp
-	/// rests between turns), whether that says it is mid-work; else whether a
-	/// command runs at all. A sleeping pane's does not.
+	/// rests between turns) or shows a chat, which reports nothing before its
+	/// first turn, whether that says it is mid-work; else whether a command
+	/// runs at all. A sleeping pane's does not.
 	pub fn busy(&self) -> bool {
 		!self.hibernated
-			&& (self.working() || (self.commands.running.is_some() && !self.commands.reports))
+			&& (self.working()
+				|| (self.commands.running.is_some() && !self.commands.reports && !self.chat_surface()))
 	}
 
 	/// Whether its agent works on the prompt Carly handed it: the turn is
@@ -1302,20 +1303,24 @@ impl Pane {
 	/// wear the Agent chip, and Carly prompts them through `cx.agents` (both
 	/// speak omp's chat vocabulary and the TSP `send` feature), as is any
 	/// program whose live surface is a chat. A plugin block is one exactly
-	/// while its live surface is a chat. A sleeping pane that ran omp stays
+	/// while its live surface is a chat. A sleeping pane that ran a chat stays
 	/// one whether or not the window holds its terminal.
 	pub fn is_agent(&self) -> bool {
 		if self.body.is_program() && self.plugin.is_none() && self.agent.command.is_some() {
 			return true;
 		}
-		if self
-			.hibernate_meta
-			.as_ref()
-			.is_some_and(|m| m.omp_session_file.is_some())
-		{
+		if self.sleeping_chat() {
 			return true;
 		}
 		self.with_agent_summary(|_| ()).is_some()
+	}
+
+	/// Whether it sleeps and its program was a chat that named its session.
+	fn sleeping_chat(&self) -> bool {
+		self
+			.hibernate_meta
+			.as_ref()
+			.is_some_and(|m| m.chat.is_some())
 	}
 
 	/// Classifies the pane and observes the very same parse. Only a live
@@ -1527,14 +1532,9 @@ impl Pane {
 	/// [`Self::title`] of a pane running a program.
 	pub(super) fn program_title(&self) -> Option<&str> {
 		let title = self.title.trim();
-		// Asleep, an omp's title (the one its daemon showed it with) names
+		// Asleep, a chat's title (the one its daemon showed it with) names
 		// its session, as its surface did awake, though no surface listens.
-		if !title.is_empty()
-			&& self
-				.hibernate_meta
-				.as_ref()
-				.is_some_and(|m| m.omp_session_file.is_some())
-		{
+		if !title.is_empty() && self.sleeping_chat() {
 			return Some(title);
 		}
 		let surfaces = self
@@ -1583,26 +1583,47 @@ impl Pane {
 		(!echoes).then_some(title)
 	}
 
-	/// The session file of the omp it runs: the one omp reported since this
-	/// window saw its output (the OSC 1337 user variable
-	/// [`OMP_SESSION_VAR`](crate::daemon::OMP_SESSION_VAR)), else the one its
-	/// daemon listed it with ([`Pane::listed_omp_session`]); `None` when
-	/// neither said one.
-	pub fn omp_session(&self) -> Option<&str> {
-		if let Some(shell_events::SessionHandle::Omp(file)) = &self.commands.handles.handle {
-			return Some(file.as_str());
+	/// The session of the chat it runs, omp's or another agent's: the one the
+	/// chat reported since this window saw its output (an OSC 1337 user
+	/// variable, [`shell_events::OMP_SESSION_VAR`] or
+	/// [`shell_events::ACP_SESSION_VAR`]), else the one its daemon listed it
+	/// with ([`AgentTurn::listed_session`]); `None` when neither said one, or
+	/// this window saw another command start since, or that chat's end.
+	pub fn chat_session(&self) -> Option<shell_events::SessionHandle<&str>> {
+		// A chat that died leaves its variable behind.
+		if self.commands.handles.handle.is_none()
+			&& self.commands.tracked
+			&& !self.hibernated
+			&& !self.waking
+		{
+			return None;
 		}
+		self.reported_chat().or_else(|| {
+			self
+				.agent
+				.listed_session
+				.as_ref()
+				.map(shell_events::SessionHandle::borrowed)
+		})
+	}
+
+	/// The session file of the omp it runs ([`Pane::chat_session`]).
+	pub fn omp_session(&self) -> Option<&str> {
+		match self.chat_session()? {
+			shell_events::SessionHandle::Omp(file) => Some(file),
+			shell_events::SessionHandle::Acp(_) => None,
+		}
+	}
+
+	/// Whether its program is a chat whose composer Tern knows: omp, or
+	/// Tern's own chat for another agent. Both take the `interrupt` action as
+	/// Stop, and send a follow-up on Ctrl+Enter or Ctrl+Q.
+	pub(crate) fn native_chat(&self) -> bool {
 		self
 			.term
 			.as_ref()
-			.and_then(|t| {
-				t.screen()
-					.user_vars()
-					.iter()
-					.find(|(name, _)| name == shell_events::OMP_SESSION_VAR)
-			})
-			.and_then(|(_, file)| shell_events::parse_omp_session(file))
-			.or(self.agent.listed_omp_session.as_deref())
+			.is_some_and(|t| t.screen().surfaces().app() == Some("omp"))
+			|| matches!(self.chat_session(), Some(shell_events::SessionHandle::Acp(_)))
 	}
 
 	/// Where the omp session it runs keeps its `local://` files, when this

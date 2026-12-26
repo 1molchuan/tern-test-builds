@@ -8,6 +8,10 @@ use super::*;
 /// Resolves queued pointer actions against the document.
 pub(super) fn resolve_acts(cx: &mut Cx<'_>) {
 	for Act { id, item, what, mods } in std::mem::take(&mut cx.st.pointer.acts) {
+		// The host's own agents are nodes of no document.
+		if matches!(&what, Do::Action(act) if crate::tray::hosted::chosen(cx.st, act)) {
+			continue;
+		}
 		let Some(node) = cx.doc().get(&id) else {
 			continue;
 		};

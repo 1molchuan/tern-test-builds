@@ -126,11 +126,34 @@ pub enum BuiltinLaunch {
 const CLAUDE_ADAPTER: &str = "@agentclientprotocol/claude-agent-acp";
 const CODEX_ADAPTER: &str = "@agentclientprotocol/codex-acp";
 
-impl Launch {
-	/// Whether this adapter understands the AIR message-cut extension to
-	/// `session/fork`. ACP's fork capability alone copies the whole session.
-	pub fn supports_message_cut(&self) -> bool {
-		matches!(self, Self::Npm { package, .. } if matches!(package.as_str(), CLAUDE_ADAPTER | CODEX_ADAPTER))
+/// How an agent is told where `session/fork` cuts the copy. ACP's fork
+/// capability alone copies the whole session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageCut {
+	/// `_meta.jetbrains.air.fork`: after an assistant message
+	/// ([`crate::ext::fork_meta`]).
+	Air,
+	/// `_meta.messageId`: after the turn of a user message
+	/// ([`crate::ext::fork_turn_meta`]).
+	UserMessage,
+}
+
+impl Agent {
+	/// How this agent cuts a fork, when it can.
+	pub fn message_cut(&self) -> Option<MessageCut> {
+		match &self.launch {
+			Launch::Npm { package, .. }
+				if matches!(package.as_str(), CLAUDE_ADAPTER | CODEX_ADAPTER) =>
+			{
+				Some(MessageCut::Air)
+			},
+			_ if self.source != Source::BuiltIn => None,
+			_ => match self.id.as_str() {
+				"agy" => Some(MessageCut::Air),
+				"vibe" => Some(MessageCut::UserMessage),
+				_ => None,
+			},
+		}
 	}
 }
 
@@ -157,7 +180,7 @@ pub const BUILTINS: &[Builtin] = &[
 		name:     "Codex",
 		launch:   BuiltinLaunch::Npm {
 			package: CODEX_ADAPTER,
-			pin:     "2.13.0",
+			pin:     "2.18.0",
 			cli_env: "CODEX_PATH",
 		},
 		registry: "codex-acp",
@@ -195,6 +218,15 @@ pub const BUILTINS: &[Builtin] = &[
 		),
 		icon:     None,
 		acp_bin:  Some("vibe-acp"),
+	},
+	Builtin {
+		id:       "opencode",
+		name:     "OpenCode",
+		launch:   BuiltinLaunch::Native(&["acp"]),
+		registry: "opencode",
+		news:     news::Source::Releases { repo: "anomalyco/opencode", prefix: "v" },
+		icon:     Some("provider-opencode"),
+		acp_bin:  None,
 	},
 ];
 
@@ -375,23 +407,17 @@ mod tests {
 		let claude = agents.iter().find(|agent| agent.id == "claude").unwrap();
 		assert_eq!(claude.version.as_deref(), Some("0.99.0"));
 		assert!(matches!(&claude.launch, Launch::Npm { version, .. } if version == "0.99.0"));
-		assert!(claude.launch.supports_message_cut());
-		assert!(
+		let cut = |id: &str| {
 			agents
 				.iter()
-				.find(|a| a.id == "codex")
-				.unwrap()
-				.launch
-				.supports_message_cut()
-		);
-		assert!(
-			!agents
-				.iter()
-				.find(|a| a.id == "agy")
-				.unwrap()
-				.launch
-				.supports_message_cut()
-		);
+				.find(|a| a.id == id)
+				.expect("a built-in")
+				.message_cut()
+		};
+		assert_eq!(cut("claude"), Some(MessageCut::Air));
+		assert_eq!(cut("codex"), Some(MessageCut::Air));
+		assert_eq!(cut("vibe"), Some(MessageCut::UserMessage));
+		assert_eq!(cut("opencode"), None, "it copies the whole session");
 	}
 
 	#[test]

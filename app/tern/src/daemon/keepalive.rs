@@ -1,4 +1,5 @@
-//! Sandbox-scoped keepalive driven only by recent omp output.
+//! Sandbox-scoped keepalive driven only by recent output of agent chats
+//! (omp's and `tern acp`'s).
 
 use std::time::{Duration, Instant};
 
@@ -10,15 +11,15 @@ const BUSY: Duration = Duration::from_secs(120);
 /// The next keeper action, independent of network and daemon state.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Decision {
-	/// Recent omp output warrants a renewed lease.
+	/// Recent chat output warrants a renewed lease.
 	Extend,
-	/// No active omp output: leave the existing timeout untouched.
+	/// No recent chat output: leave the existing timeout untouched.
 	Idle,
 	/// Self-keepalive is unsupported or the sandbox was discarded.
 	Stop,
 }
 
-/// Decides whether recent omp output warrants extending the machine lease.
+/// Decides whether recent chat output warrants extending the machine lease.
 pub(super) fn decide(
 	now: Instant,
 	output: impl IntoIterator<Item = Instant>,
@@ -38,7 +39,7 @@ pub(super) fn decide(
 }
 
 /// Starts only when remote boot installed sandbox-scoped credentials.
-/// The callback samples the daemon's current omp panes without sharing panes.
+/// The callback samples the daemon's current chat panes without sharing panes.
 pub(super) fn start(sample: impl Fn() -> Option<Decision> + Send + 'static) {
 	let path = crate::files::hub::expand_home("~/.config/tern/machine.json");
 	let bytes = match std::fs::read(path) {

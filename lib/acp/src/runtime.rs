@@ -96,7 +96,7 @@ fn musl() -> bool {
 }
 
 /// Whether Tern can bring its own runtime to this machine.
-pub(crate) fn supported() -> bool {
+pub fn supported() -> bool {
 	build().is_some()
 }
 
@@ -107,7 +107,7 @@ fn own(dirs: &Dirs) -> PathBuf {
 
 /// The program `runner` (`node`, `bun`) is: on `path`, else, for Bun, Tern's
 /// own once it is installed.
-pub(crate) fn find(runner: &str, dirs: &Dirs, path: &OsStr) -> Option<PathBuf> {
+pub fn find(runner: &str, dirs: &Dirs, path: &OsStr) -> Option<PathBuf> {
 	which(runner, path, None).or_else(|| {
 		let own = own(dirs);
 		(runner == "bun" && own.is_file()).then_some(own)
@@ -116,7 +116,7 @@ pub(crate) fn find(runner: &str, dirs: &Dirs, path: &OsStr) -> Option<PathBuf> {
 
 /// Bun: the one [`find`] gives, else Tern's own, downloaded now. `Ok(None)`
 /// where Bun has no build. Concurrent downloads wait for each other.
-pub(crate) fn ensure_bun(
+pub fn ensure_bun(
 	dirs: &Dirs,
 	path: &OsStr,
 	progress: &mut dyn FnMut(Progress),
@@ -152,11 +152,7 @@ pub(crate) fn ensure_bun(
 
 /// Checks `archive` against `build` and writes its executable to `target`.
 fn unpack(archive: &[u8], build: &Build, target: &Path) -> Result<(), InstallError> {
-	let digest: String = Sha256::digest(archive)
-		.iter()
-		.map(|byte| format!("{byte:02x}"))
-		.collect();
-	if digest != build.sha256 {
+	if stencil_encoding::hex::encode(&Sha256::digest(archive)) != build.sha256 {
 		return Err(InstallError::Runtime(stencil_i18n::tr!(
 			"error.runtime_checksum",
 			name = build.name

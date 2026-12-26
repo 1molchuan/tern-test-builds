@@ -1535,6 +1535,19 @@
 			pointer-events: none;
 		}
 	}
+	/* a fact of the chat's status bar: its buttons always show, a phone has no hover */
+	.pf-fact {
+		.pf-fact-name {
+			flex: 1;
+			min-width: 0;
+		}
+		.icon-btn {
+			opacity: 1;
+		}
+		&.off {
+			color: var(--t3);
+		}
+	}
 	.pf-db-num {
 		width: 110px;
 		text-align: right;

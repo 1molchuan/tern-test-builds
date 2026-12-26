@@ -6,15 +6,21 @@
 //! composer, and renders the whole view once per batch of input; the SDK
 //! diffs it into frame ops.
 //!
-//! The loop blocks in [`Session::next`] with no timeout: the agent's
-//! threads and the install thread wake it through the session's
-//! [`Waker`], and Tern animates spinners and timers itself.
+//! The loop blocks in [`Session::next`]: the agent's threads and the install
+//! thread wake it through the session's [`Waker`], and Tern animates spinners
+//! and timers itself. Only while a retry counts down, a background command
+//! writes to a file or a turn `OpenCode` woke for may be over does it look by
+//! itself, once a second ([`App::tick`]).
 //!
 //! A closing pane (SIGHUP; SIGTERM too, and the console's close event on
 //! Windows) wakes the loop the same way and quits it as the user would
 //! ([`stencil_os::hangup`]): `session/close`, then the agent stopped.
 
-use std::time::{Duration, Instant};
+use std::{
+	collections::VecDeque,
+	path::PathBuf,
+	time::{Duration, Instant},
+};
 
 use flume::Receiver;
 use serde::Serialize;
@@ -29,10 +35,12 @@ use stencil_thread::{Later, Wake};
 use tern_sdk::{Options, Session, Surface, SurfaceOptions, wire::feature};
 
 use crate::{
-	Exit, Launch,
-	composer::Composer,
+	Exit, Launch, Prefs,
+	clips::Clips,
+	composer::{Composer, Preview},
 	files::Files,
-	history::History,
+	history::{self, History},
+	ledger::Ledger,
 	model::Entry,
 	msg::Msg,
 	osc,
@@ -42,30 +50,51 @@ use crate::{
 		completion::Completion,
 	},
 	paste::Paste,
+	prompt::Named,
 	sessions::Index,
-	transcript::{Limits, Transcript},
-	view::{self, Main, dock::Queued},
+	store,
+	transcript::{Limits, Transcript, now_ms},
+	view::{self, Hidden, Main, dock::Queued},
 };
 
 mod agent;
 mod answers;
+mod carry;
 mod commands;
+mod compacts;
+mod diagnostics;
+mod editor;
 mod events;
 mod input;
+mod jobs;
+mod leaving;
+mod lists;
 mod news;
+mod panels;
+mod plans;
 mod prompts;
 mod quota;
 mod render;
 mod requests;
 mod rewind;
 mod session;
+mod shell;
+mod side;
 mod sign_in;
+mod subagents;
+mod wake;
 
 use agent::Installing;
+use diagnostics::Diagnostics;
+use jobs::Jobs;
+use leaving::Leaving;
+use lists::Lists;
 use news::News;
+use panels::Panels;
 use prompts::Steer;
 use requests::{Request, Requests};
 use session::Place;
+use side::Side;
 
 /// The composer's `editor` node id (dock → the composer's column → the
 /// composer → line → input).
@@ -83,8 +112,12 @@ const CLOSE_WAIT: Duration = Duration::from_secs(2);
 const QUIT_WAIT: Duration = CLOSE_WAIT
 	.saturating_add(stencil_acp::rpc::GRACE)
 	.saturating_add(Duration::from_secs(1));
+/// How long a hint stays, as omp's do.
+const HINT_STAY: Duration = Duration::from_millis(2400);
 /// The agent id whose sign-out and session deletion reach beyond the chat.
 const CLAUDE: &str = "claude";
+/// The agent id whose turns report the whole session's tokens.
+const COPILOT: &str = "copilot";
 
 /// Opens the chat for `launch.agent` and runs it until the user quits,
 /// switches agents or asks for the agent's own interface.
@@ -124,17 +157,23 @@ fn chat(launch: Launch) -> Exit {
 	let mut app = App::new(launch, options, &mut ui);
 	let wake = app.wake();
 	hangup::watch(move || wake.wake());
+	app.follow_prefs();
 	app.begin(&mut ui);
 	loop {
 		// Inputs that arrived while the last frame rendered are applied
 		// together and drawn once: a long transcript makes a render cost more
 		// than the gap between keys, and drawing after every key left typing
 		// further and further behind.
-		if read(&mut app, &mut ui, None) {
+		let tick = app.tick();
+		if read(&mut app, &mut ui, tick) {
 			while app.leave.exit.is_none()
 				&& app.sign_in.login.is_none()
+				&& !app.draft.outside
 				&& read(&mut app, &mut ui, Some(Duration::ZERO))
 			{}
+		}
+		if tick.is_some() {
+			app.ticked();
 		}
 		if let Some(code) = hangup::exit_code() {
 			tracing::info!(code, "hung up; leaving");
@@ -144,9 +183,21 @@ fn chat(launch: Launch) -> Exit {
 		}
 		app.drain_install();
 		app.drain_news();
+		app.drain_lists();
+		app.drain_leaving();
+		app.drain_diagnostics();
 		app.poll(&mut ui);
+		app.poll_shell();
+		app.take_prefs();
 		if let Some(method) = app.sign_in.login.take() {
 			let Some(next) = app.sign_in_here(ui, method) else {
+				app.stop_agent();
+				return Exit::Quit(1);
+			};
+			ui = next;
+		}
+		if std::mem::take(&mut app.draft.outside) {
+			let Some(next) = app.edit_outside(ui) else {
 				app.stop_agent();
 				return Exit::Quit(1);
 			};
@@ -246,16 +297,40 @@ struct App {
 	resume_token: Option<String>,
 	/// The transcript.
 	transcript:   Transcript,
+	/// What came from another machine and the agent hasn't got yet.
+	carried:      Option<crate::carry::Waiting>,
 	/// Open overlays.
 	overlays:     Stack,
 	/// The prompt being written and what feeds it.
 	draft:        Draft,
 	/// What the view keeps between renders.
 	screen:       Screen,
+	/// What the lists show besides what the agent lists.
+	lists:        Lists,
 	/// The agent's release notes being read.
 	news:         News,
+	/// The readings the information panels show.
+	panels:       Panels,
+	/// The side questions out.
+	side:         Side,
+	/// The files the agent edited, followed for what is wrong with them.
+	diagnostics:  Diagnostics,
+	/// The user's own shell commands.
+	shell:        shell::Shell,
+	/// The user's preferences, and their changes.
+	prefs:        Followed,
+	/// The output files of background commands.
+	jobs:         Jobs,
 	/// Leaving the chat.
 	leave:        Leave,
+}
+
+/// The chat's preferences as they change.
+#[derive(Default)]
+struct Followed {
+	changes: Option<Receiver<Prefs>>,
+	/// Keeps the changes coming.
+	_watch:  Option<stencil_os::watch::FileWatch>,
 }
 
 /// The TSP side the chat keeps across a terminal sign-in's reconnect.
@@ -307,6 +382,12 @@ struct Quota {
 	/// limits in the dock. They belong to the connection, so replaying or
 	/// restoring a session's transcript never changes them.
 	limits:    Option<Limits>,
+	/// The latest reading whole, for `/usage`, and when it came (ms).
+	status:    Option<(ext::QuotaStatus, u64)>,
+	/// Why the last reading failed.
+	error:     Option<String>,
+	/// The plan, when the reading named one.
+	plan:      Option<String>,
 	/// Bound to the identity at receipt, not at render.
 	snapshot:  Option<crate::quota::Snapshot>,
 	agy:       crate::agy::quota::Reader,
@@ -324,13 +405,15 @@ struct SignIn {
 	/// A request refused for want of a sign-in.
 	retry:      Option<Request>,
 	/// The turn's own prompt refused for want of a sign-in.
-	resend:     Option<String>,
+	resend:     Option<Queued>,
 	/// A steer was refused for want of a sign-in: queued prompts wait until
 	/// signed in, or until a prompt sent later goes through.
 	owed:       bool,
 	/// That refusal, which the sign-in sheet opens with once the turn
 	/// settles.
 	offer:      Option<RpcError>,
+	/// Signed in while a turn ran: the agent restarts after it.
+	restart:    bool,
 	/// The user dismissed the sign-in sheet.
 	signed_out: bool,
 	/// A terminal sign-in to run with the pane.
@@ -343,30 +426,55 @@ struct SignIn {
 /// models, and how the sessions picker lists the others.
 struct SessionState {
 	/// The open session.
-	id:       Option<acp::SessionId>,
+	id:            Option<acp::SessionId>,
 	/// Local Antigravity work belongs to one parent, even during session/load.
-	observer: Option<(acp::SessionId, crate::agy::Observer)>,
+	observer:      Option<(acp::SessionId, crate::agy::Observer)>,
 	/// The session a load or resume is opening.
-	opening:  Option<acp::SessionId>,
+	opening:       Option<acp::SessionId>,
+	/// The sessions the user gave up while they opened: what the agent still
+	/// says of them isn't shown.
+	given_up:      std::collections::HashSet<acp::SessionId>,
+	/// What the user asked to open as the agent had to restart, for once the
+	/// chat's own session is back.
+	wanted:        Option<session::Wanted>,
 	/// The folder and directories the chat moves to once the session being
 	/// loaded opens.
-	moving:   Option<(acp::SessionId, Place)>,
+	moving:        Option<(acp::SessionId, Place)>,
 	/// The chat a `session/load` set aside, back should the load fail.
-	kept:     Option<Transcript>,
+	kept:          Option<Transcript>,
+	/// Where the session being opened comes from, for a rewind or a branch.
+	origin:        Option<rewind::Origin>,
+	/// What undoes the last rewind, until the next prompt.
+	undo:          Option<rewind::Undo>,
+	/// When its turns ran and what they used, for when it is opened again.
+	ledger:        Ledger,
+	/// The title of the session a resume is opening, which replays none.
+	resumed_title: Option<String>,
+	/// The session title the pane is named after (`Some(None)`: the session
+	/// has none, the pane has the agent's name); `None` before it was named.
+	#[expect(clippy::option_option, reason = "outer: named; inner: the session has a title")]
+	titled:        Option<Option<String>>,
 	/// Which sessions the sessions picker lists.
-	scope:    overlay::Scope,
+	scope:         overlay::Scope,
 	/// Tern's session index, for an agent that loads sessions but can't list
 	/// them.
-	index:    Option<Index>,
+	index:         Option<Index>,
 	/// The session's modes (the current one is the transcript's).
-	modes:    Option<acp::SessionModeState>,
-	/// The legacy `models` state (Gemini, Qwen, `OpenCode`; Grok's
+	modes:         Option<acp::SessionModeState>,
+	/// The legacy `models` state (Gemini, Qwen, Antigravity; Grok's
 	/// `initialize._meta.modelState`), used when no model option exists.
-	legacy:   Option<legacy::Models>,
+	legacy:        Option<legacy::Models>,
 	/// The once-per-chat notices about launch options the agent can't take.
-	noticed:  Noticed,
+	noticed:       Noticed,
 	/// The first session's `--model`/`--mode`/`--prompt` are applied.
-	started:  bool,
+	started:       bool,
+	/// The session `/delete` leaves, deleted once another opened.
+	doomed:        Option<acp::SessionId>,
+	/// The sessions this chat may leave empty.
+	leaving:       Leaving,
+	/// What waits for a session the agent can't open any more, for the new one
+	/// opening in its place.
+	untold:        Option<crate::carry::Waiting>,
 }
 
 /// The user's turns: the running one, the prompts waiting for it and the
@@ -393,6 +501,9 @@ struct Status {
 	settled:  Option<(osc::State, Option<String>)>,
 	/// The program status report last written.
 	reported: Option<Vec<u8>>,
+	/// The reports last written of the subagents and background commands, by
+	/// record id.
+	children: stencil_hash::HashMap<String, Vec<u8>>,
 }
 
 /// The prompt being written: the editor and what feeds it.
@@ -407,18 +518,52 @@ struct Draft {
 	paste:      Paste,
 	/// When an Esc armed the draft's clearing (a second Esc clears it).
 	escaped:    Option<Instant>,
+	/// The composer's revision [`Self::named`] was read from.
+	looked:     Option<u64>,
+	/// What the draft names: files, folders, agents.
+	named:      Named,
+	/// The image files it names, with the thumbnails its chips show.
+	typed:      Vec<(PathBuf, Preview)>,
+	/// The thumbnails of the image files named lately, for prompts that wait
+	/// in the queue.
+	previews:   VecDeque<(PathBuf, Preview)>,
+	/// The draft goes to the user's editor, with the pane, next.
+	outside:    bool,
 }
 
 /// What the view keeps between renders.
 struct Screen {
 	/// The `main` region's node cache.
-	main:  Main,
+	main:      Main,
 	/// Launch call and a separate node cache while reading its transcript.
-	child: Option<(String, Main)>,
+	child:     Option<(String, Main)>,
+	/// The rewind page, while it is open.
+	walk:      Option<rewind::Walk>,
+	/// What the user does with the subagents.
+	subagents: subagents::Subagents,
 	/// The welcome logo's bytes and blob id.
-	logo:  Option<(Vec<u8>, String)>,
+	logo:      Option<(Vec<u8>, String)>,
+	/// What the user hid from the transcript.
+	hidden:    Hidden,
+	/// The welcome card's tip.
+	tip:       String,
 	/// Something changed since the last render.
-	dirty: bool,
+	dirty:     bool,
+	/// The message going away by itself ([`App::hint`]).
+	hint:      Option<Hint>,
+	/// How many hints were shown: each is a node of its own, so the same
+	/// text shows again.
+	hints:     u64,
+}
+
+/// A message that goes away by itself.
+struct Hint {
+	/// What it says.
+	text:  String,
+	/// How long it stays.
+	stay:  Duration,
+	/// When it was first asked for.
+	since: Instant,
 }
 
 /// Leaving the chat: the armed Ctrl+C and the decided exit.
@@ -447,6 +592,9 @@ struct Turn {
 	/// The agent started it on its own (`_qwencode/start_turn`): no prompt
 	/// answer ends it.
 	agent:     bool,
+	/// The agent started it without saying so ([`wake`]): when it last sent
+	/// something.
+	woken:     Option<Instant>,
 }
 
 /// Which launch-option notices were shown (each once per chat).
@@ -485,8 +633,9 @@ fn params(value: &impl Serialize) -> Value {
 
 impl App {
 	/// The chat for `launch`, its welcome card on screen.
-	fn new(launch: Launch, options: Options, ui: &mut Ui) -> Self {
-		let history = History::path().map_or_default(History::load);
+	fn new(mut launch: Launch, options: Options, ui: &mut Ui) -> Self {
+		let mut history = History::load(launch.state_dir.join(history::FILE));
+		history.set_cwd(launch.cwd.clone());
 		let logo = view::welcome::logo_svg(&launch.agent.icon).and_then(|bytes| {
 			let id = ui
 				.tern
@@ -494,7 +643,7 @@ impl App {
 				.ok()?;
 			Some((bytes, id))
 		});
-		let mut transcript = Transcript::new();
+		let mut transcript = Transcript::keeping(Clips::open(&launch.state_dir));
 		transcript.push(Entry::Welcome);
 		Self {
 			tsp: Tsp {
@@ -508,17 +657,27 @@ impl App {
 			agent: Agent::default(),
 			sign_in: SignIn::default(),
 			session: SessionState {
-				id:       None,
-				observer: None,
-				opening:  None,
-				moving:   None,
-				kept:     None,
-				scope:    overlay::Scope::Here,
-				index:    None,
-				modes:    None,
-				legacy:   None,
-				noticed:  Noticed::default(),
-				started:  false,
+				id:            None,
+				observer:      None,
+				opening:       None,
+				given_up:      std::collections::HashSet::new(),
+				wanted:        None,
+				moving:        None,
+				kept:          None,
+				origin:        None,
+				undo:          None,
+				ledger:        Ledger::new(&launch.state_dir, &launch.agent.id),
+				resumed_title: None,
+				titled:        None,
+				scope:         overlay::Scope::Here,
+				index:         None,
+				modes:         None,
+				legacy:        None,
+				noticed:       Noticed::default(),
+				started:       false,
+				leaving:       Leaving::default(),
+				untold:        None,
+				doomed:        None,
 			},
 			requests: Requests::default(),
 			prompts: Prompts::default(),
@@ -527,6 +686,7 @@ impl App {
 				.ok()
 				.filter(|t| (22..=64).contains(&t.len())),
 			transcript,
+			carried: launch.carried.take(),
 			overlays: Stack::default(),
 			draft: Draft {
 				composer:   Composer::new(history),
@@ -534,9 +694,33 @@ impl App {
 				files:      Files::default(),
 				paste:      Paste::new(),
 				escaped:    None,
+				outside:    false,
+				looked:     None,
+				named:      Named::default(),
+				typed:      Vec::new(),
+				previews:   VecDeque::new(),
 			},
-			screen: Screen { main: Main::new(), child: None, logo, dirty: true },
+			screen: Screen {
+				main: Main::new(),
+				child: None,
+				walk: None,
+				subagents: subagents::Subagents::default(),
+				logo,
+				hidden: store::read(&launch.state_dir.join(view::HIDDEN)),
+				// Another one each time a chat opens.
+				tip: view::welcome::tip(&launch.agent.id, now_ms() / 1000),
+				dirty: true,
+				hint: None,
+				hints: 0,
+			},
+			lists: Lists::new(&launch.state_dir, &launch.agent.id),
 			news: News::new(&launch.tern_version),
+			panels: Panels::default(),
+			side: Side::default(),
+			shell: shell::Shell::default(),
+			prefs: Followed::default(),
+			diagnostics: Diagnostics::new(),
+			jobs: Jobs::default(),
 			leave: Leave::default(),
 			launch,
 		}
@@ -556,6 +740,61 @@ impl App {
 			.limits
 			.as_ref()
 			.unwrap_or(&self.transcript.session.limits)
+	}
+
+	/// Says `text` in a message that goes away by itself (omp's
+	/// `omp.toast.status`), in place of the one still up: for what answers a
+	/// key or a command and is worth nothing later. Never part of the
+	/// conversation; what the user may need to read again is a
+	/// [`Transcript::notice`].
+	fn hint(&mut self, text: impl Into<String>) {
+		self.hint_for(text, HINT_STAY);
+	}
+
+	/// [`App::hint`], up for `stay`.
+	fn hint_for(&mut self, text: impl Into<String>, stay: Duration) {
+		self.screen.hints += 1;
+		self.screen.hint = Some(Hint { text: text.into(), stay, since: Instant::now() });
+		self.screen.dirty = true;
+	}
+
+	/// Starts following the user's preferences.
+	fn follow_prefs(&mut self) {
+		self.apply_prefs();
+		let Some(follow) = self.launch.follow_prefs.take() else {
+			return;
+		};
+		let (tx, rx) = flume::unbounded();
+		let wake = self.wake();
+		self.prefs = Followed {
+			changes: Some(rx),
+			_watch:  follow(Box::new(move |prefs| {
+				if tx.send(prefs).is_ok() {
+					wake.wake();
+				}
+			})),
+		};
+	}
+
+	/// Applies the preferences changed since.
+	fn take_prefs(&mut self) {
+		let last = self
+			.prefs
+			.changes
+			.as_ref()
+			.and_then(|rx| rx.try_iter().last());
+		if let Some(prefs) = last.filter(|p| *p != self.launch.prefs) {
+			self.launch.prefs = prefs;
+			self.apply_prefs();
+			self.screen.dirty = true;
+		}
+	}
+
+	/// Has the composer and the transcript follow the preferences; the status
+	/// bar reads them as it draws.
+	fn apply_prefs(&mut self) {
+		self.draft.composer.set_vim(self.launch.prefs.vim);
+		self.transcript.open_tools(!self.launch.prefs.fold_tools);
 	}
 
 	/// What wakes the loop from another thread.

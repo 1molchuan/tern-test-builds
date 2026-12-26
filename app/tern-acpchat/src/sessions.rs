@@ -4,33 +4,18 @@
 //! [`CAP`] of them. The chat records a session when it is created, titled or
 //! prompted and forgets it when it is deleted; the sessions picker lists it.
 
-use std::{
-	fs, io,
-	path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use stencil_acp::acp;
 
+use crate::store::{self, Error};
+
+pub mod marks;
+
 /// The most sessions an index keeps (the newest).
 pub const CAP: usize = 500;
-
-/// Why the index couldn't be written.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-	/// Creating the directory or writing or renaming the file failed.
-	#[error("{}", stencil_i18n::tr!("sessions.writing", path = path.display().to_string(), error = source.to_string()))]
-	Io {
-		/// The file or directory.
-		path:   PathBuf,
-		/// What failed.
-		source: io::Error,
-	},
-	/// The index didn't serialize.
-	#[error("{}", stencil_i18n::tr!("sessions.encoding", error = _0.to_string()))]
-	Json(#[from] serde_json::Error),
-}
 
 /// One indexed session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,7 +62,7 @@ impl Index {
 	/// The index of agent `agent` under `state_dir`, empty when the file is
 	/// missing or unreadable.
 	pub fn open(state_dir: &Path, agent: &str) -> Self {
-		let path = file_path(state_dir, agent);
+		let path = store::file_path(state_dir, "sessions", agent);
 		let records = read(&path);
 		Self { path, records }
 	}
@@ -135,63 +120,24 @@ impl Index {
 			.collect()
 	}
 
-	/// Holding the lock, reads the file, applies `apply` to its records and,
-	/// when it says they changed, writes them back (newest first, at most
-	/// [`CAP`]): a temporary file beside it, then renamed over it. Returns
-	/// what `apply` said.
+	/// Applies `apply` to the records under the file's lock ([`store::update`])
+	/// and, when it says they changed, writes them back (newest first, at most
+	/// [`CAP`]). Returns what `apply` said.
 	fn change(&mut self, apply: impl FnOnce(&mut Vec<Record>) -> bool) -> Result<bool, Error> {
-		let io = |path: &Path| {
-			let path = path.to_path_buf();
-			move |source| Error::Io { path, source }
-		};
-		if let Some(dir) = self.path.parent() {
-			fs::create_dir_all(dir).map_err(io(dir))?;
-		}
-		let lock_path = self.path.with_extension("lock");
-		let lock = fs::OpenOptions::new()
-			.create(true)
-			.truncate(false)
-			.write(true)
-			.open(&lock_path)
-			.map_err(io(&lock_path))?;
-		lock.lock().map_err(io(&lock_path))?;
-		let mut records = read(&self.path);
-		let changed = apply(&mut records);
-		order(&mut records);
-		if changed {
-			let bytes = serde_json::to_vec_pretty(&File { sessions: records.clone() })?;
-			let mut tmp = self.path.clone().into_os_string();
-			tmp.push(format!(".{}.tmp", std::process::id()));
-			let tmp = PathBuf::from(tmp);
-			fs::write(&tmp, bytes).map_err(io(&tmp))?;
-			if let Err(source) = fs::rename(&tmp, &self.path) {
-				let _ = fs::remove_file(&tmp);
-				return Err(Error::Io { path: self.path.clone(), source });
-			}
-		}
-		self.records = records;
-		// The lock goes with `lock`.
+		let mut changed = false;
+		let file = store::update(&self.path, |file: &mut File| {
+			changed = apply(&mut file.sessions);
+			order(&mut file.sessions);
+			changed
+		})?;
+		self.records = file.sessions;
 		Ok(changed)
 	}
 }
 
-/// The records in `path`, newest first, at most [`CAP`]; none when it is
-/// missing or unreadable.
+/// The records in `path`, newest first, at most [`CAP`].
 fn read(path: &Path) -> Vec<Record> {
-	let mut records = match fs::read(path) {
-		Ok(bytes) => match serde_json::from_slice::<File>(&bytes) {
-			Ok(file) => file.sessions,
-			Err(err) => {
-				tracing::warn!(%err, path = %path.display(), "the session index didn't parse");
-				Vec::new()
-			},
-		},
-		Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
-		Err(err) => {
-			tracing::warn!(%err, path = %path.display(), "reading the session index failed");
-			Vec::new()
-		},
-	};
+	let mut records = store::read::<File>(path).sessions;
 	order(&mut records);
 	records
 }
@@ -202,24 +148,10 @@ fn order(records: &mut Vec<Record>) {
 	records.truncate(CAP);
 }
 
-/// `<state_dir>/sessions/<agent>.json`, the agent id kept to file-name-safe
-/// characters.
-fn file_path(state_dir: &Path, agent: &str) -> PathBuf {
-	let name: String = agent
-		.chars()
-		.map(|c| {
-			if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
-				c
-			} else {
-				'_'
-			}
-		})
-		.collect();
-	state_dir.join("sessions").join(format!("{name}.json"))
-}
-
 #[cfg(test)]
 mod tests {
+	use std::fs;
+
 	use super::*;
 
 	/// `secs` after the epoch.

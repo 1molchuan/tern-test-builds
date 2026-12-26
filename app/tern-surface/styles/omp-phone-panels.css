@@ -316,7 +316,7 @@
 				/* the newer omp's dock is the footer itself (.pp-bar stays away: it reads the older
 				   exits): stuck to the sheet's foot over the scrolling plan, Approve ▾ the solid primary,
 				   the model and Save on a line under it (their menus open upward, clear of the sheet's
-				   foot); Cancel is the head's Later */
+				   foot); Cancel, or an agent's plan's Hide, is the head's Later */
 				> [data-role='omp.plan.dock'] {
 					position: sticky;
 					bottom: 0;
@@ -334,7 +334,10 @@
 						border-radius: var(--ctl-r-touch);
 						font: 500 14px/1 var(--sans);
 					}
-					> :is(.sf-row, .sf-button)[data-role='omp.btn'][data-id$='cancel'] {
+					> :is(.sf-row, .sf-button)[data-role='omp.btn']:is(
+							[data-id$='cancel'],
+							[data-id$='hide']
+						) {
 						display: none;
 					}
 				}

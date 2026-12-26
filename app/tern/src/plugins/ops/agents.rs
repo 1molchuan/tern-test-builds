@@ -424,6 +424,30 @@ pub(crate) fn deliver_chat(pane: &mut Pane, event: Json) {
 	type_prompt(pane, "", Delivery::Native(event));
 }
 
+/// Has `pane`'s chat run slash command `line` of its own, in the middle of a
+/// turn too, which it neither starts nor joins; false when it takes none now.
+#[cfg(native)]
+pub(crate) fn run_command(pane: &mut Pane, line: &str) -> bool {
+	let Ok(Some(Delivery::Native(event))) = ready(pane, line) else {
+		return false;
+	};
+	let Some(term) = pane.term.as_mut() else {
+		return false;
+	};
+	term.respond(|screen| screen.surface_event(&event));
+	true
+}
+
+/// Whether anything was said to `pane`'s agent.
+pub(crate) fn spoken(pane: &Pane) -> bool {
+	chat(pane).is_some_and(|surface| {
+		let doc = surface.doc();
+		let prompt = |node: &Node| part::chat(node) == Some(part::Chat::Prompt);
+		doc.get("main")
+			.is_some_and(|main| find(doc, main, &prompt).is_some())
+	})
+}
+
 /// Whether the program can accept this prompt, not merely edit its composer.
 ///
 /// A chat ([`Surface::chat`]) and omp take it only through the TSP `send`
@@ -639,10 +663,11 @@ pub fn try_ask(
 
 /// Interrupts agent `id`'s current turn and leaves its block open.
 ///
-/// omp's composer takes its Stop as the `interrupt` action, whether or not a
-/// view draws it: omp reads Ctrl-C as "clear the draft". Any other agent gets
-/// Ctrl-C, chats in omp's dialect included, whose composers may not know the
-/// action.
+/// The composers of omp and of Tern's own chats ([`Pane::native_chat`]) take
+/// their Stop as the `interrupt` action, whether or not a view draws it:
+/// they read Ctrl-C as "clear the draft", and Tern's chats between turns as
+/// the first of two that leave. Any other agent gets Ctrl-C, chats in omp's
+/// dialect included, whose composers may not know the action.
 ///
 /// # Errors
 ///
@@ -662,7 +687,7 @@ pub fn interrupt(app: &mut Tern, id: u64) -> Result<(), String> {
 /// Stops the turn `pane`'s agent works on, as [`interrupt`] does; nothing
 /// without a program.
 pub(crate) fn stop_turn(pane: &mut Pane) {
-	let stop = omp_stop(pane);
+	let stop = native_stop(pane);
 	let Some(term) = pane.term.as_mut() else {
 		return;
 	};
@@ -672,16 +697,22 @@ pub(crate) fn stop_turn(pane: &mut Pane) {
 	}
 }
 
-/// The event omp's Stop sends, while `pane` runs omp and shows its composer.
-fn omp_stop(pane: &Pane) -> Option<Json> {
-	if pane.term.as_ref()?.screen().surfaces().app() != Some("omp") {
-		return None;
-	}
+/// The event a chat's Stop sends, while `pane` runs one whose composer takes
+/// it ([`Pane::native_chat`]) and shows that composer.
+fn native_stop(pane: &Pane) -> Option<Json> {
+	pane
+		.native_chat()
+		.then(|| composer_action(pane, "interrupt"))?
+}
+
+/// The event that runs `act`, which it must know, on the composer of the
+/// chat `pane` runs, while it shows one.
+pub(crate) fn composer_action(pane: &Pane, act: &str) -> Option<Json> {
 	let surface = chat(pane).filter(|surface| surface.listens())?;
 	let doc = surface.doc();
 	let composer = find(doc, doc.get("dock")?, &|node| part::composer(node) == Some("composer"))?;
 	Some(json!({
-		"ev": "action", "sf": surface.id(), "id": composer.id(), "act": "interrupt",
+		"ev": "action", "sf": surface.id(), "id": composer.id(), "act": act,
 	}))
 }
 

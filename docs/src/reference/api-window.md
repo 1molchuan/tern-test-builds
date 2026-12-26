@@ -2119,14 +2119,16 @@ Operations on a loading or failed notebook raise the real loading/file error.
 `cx.agents:list()` returns agents across every session: agent blocks, and shells
 running omp (typed at the prompt; they have no `command`), both of
 `kind = "agent"`: `{pane, command, model, cwd, state, last_message, pid,
-omp_session_file}`. Unknown metadata is absent (`nil`). `pid` is the integer PID
+omp_session_file, acp_session}`. Unknown metadata is absent (`nil`). `pid` is the integer PID
 of the live local PTY child. It is `nil` for remote panes, panes without a live
 local child, and local daemons that have not reported a PID. If the agent was
 started from an existing shell, the PID identifies the shell, not necessarily
 the agent. `omp_session_file` is the session file an omp agent reported, a path
-on the pane's host and the one `tern inspect --json` lists; other agents have
-none. Targets accept pane ids, handles returned by `cx.agents:get`, and resolve
-specs such as `"@focused"` or an agent title. From a shell, `tern agents --json`
+on the pane's host and the one `tern inspect --json` lists. `acp_session` is the
+`<agent>:<session>` another agent's chat reported (`claude:…`), which
+`tern acp --resume` takes. An agent has at most one of the two. Targets accept
+pane ids, handles returned by `cx.agents:get`, and resolve specs such as
+`"@focused"` or an agent title. From a shell, `tern agents --json`
 prints the same rows, `tern agents transcript AGENT` an agent's messages, and
 `tern agents wait AGENT` waits until it is idle.
 

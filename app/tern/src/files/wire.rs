@@ -475,6 +475,9 @@ pub enum Request {
 		/// Absolute path for a read-only query without a file handle.
 		path:        Option<String>,
 		/// Method name (`completion`, `hover`, `definition`, `rename`, …).
+		/// With `path`, `diagnostics` follows a file that was just written: it
+		/// is answered `ok` once per finding and not `ok` when it ends
+		/// (`files/problems.rs`).
 		method:      String,
 		/// JSON-encoded request parameters.
 		params_json: String,

@@ -302,7 +302,7 @@ pub(super) struct TurnView {
 	aborted:          bool,
 	/// Another prompt came, before a reply or after: what the chat does now
 	/// is no longer this turn's.
-	over:             bool,
+	pub(super) over:  bool,
 }
 
 /// Where `pane`'s transcript ends.
@@ -888,7 +888,7 @@ impl Session {
 		}
 		// A machine taken off the window takes its copy along.
 		self.tasks.books.retain(|host, _| attached.contains(host));
-		let mut changed = false;
+		let mut changed = self.follow_sessions();
 		for host in attached {
 			for parent in self.active_parents(host) {
 				// What the window keeps itself goes on at once; the daemon's
@@ -913,7 +913,21 @@ impl Session {
 		changed
 	}
 
-	/// The chats of `host` the window shows and that something is left to do
+	/// Whether a pane of `host` shows `chat`, or did before another session
+	/// was loaded in it: its tasks go on, and it hears of them once it is
+	/// back.
+	fn keeps_chat(&self, host: HostId, chat: &ChatRef) -> bool {
+		self.panes.iter().any(|p| {
+			hosts::host_of(p.id) == host
+				&& p
+					.agent
+					.thread
+					.as_ref()
+					.is_some_and(|t| t.id == chat.0 || t.before.iter().any(|t| t.id == chat.0))
+		})
+	}
+
+	/// The chats of `host` the window has and that something is left to do
 	/// for.
 	fn active_parents(&self, host: HostId) -> Vec<ChatRef> {
 		let Some(book) = self.tasks.books.get(&host) else {
@@ -922,9 +936,7 @@ impl Session {
 		let mut parents: Vec<ChatRef> = Vec::new();
 		let asked = book.ledger.tasks.iter().map(|t| &t.parent);
 		for parent in asked.chain(book.ledger.wakes.iter().map(|w| &w.parent)) {
-			if !parents.contains(parent)
-				&& book.ledger.active(parent)
-				&& self.chat_on(host, parent).is_some()
+			if !parents.contains(parent) && book.ledger.active(parent) && self.keeps_chat(host, parent)
 			{
 				parents.push(parent.clone());
 			}
@@ -1075,11 +1087,10 @@ impl Session {
 		let command = self.delegate_command(at, &task.agent);
 		let id = self.new_agent(task.cwd.clone(), command, Some(AgentPlacement::NewTab));
 		if let Some(pane) = self.pane_mut(id) {
+			let parent = Some(task.parent.0.clone());
 			pane.agent.thread = Some(Thread {
-				id:     task.chat.0.clone(),
-				parent: Some(task.parent.0.clone()),
-				title:  Some(title_of(&task.title)),
-				depth:  task.depth.max(depth),
+				depth: task.depth.max(depth),
+				..Thread::with_id(task.chat.0.clone(), parent, Some(title_of(&task.title)))
 			});
 		}
 		if let Some(focus) = focus {

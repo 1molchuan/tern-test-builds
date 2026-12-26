@@ -1,13 +1,17 @@
 //! Completions for the composer (← Hermes `completion.tsx`): `/` at the
-//! start of the draft lists local and agent commands; an `@token` lists the
-//! working directory's files. A caret-anchored list (`omp.autocomplete`):
-//! ↑/↓ move, Tab accepts, Enter accepts a row that changes the token (else
-//! the draft is sent), Esc closes. Once the draft reads `/command ` and the
-//! agent's command takes input, its `input.hint` shows as ghost text until
-//! an argument is typed.
+//! start of the draft lists local and agent commands (`omp.autocomplete`, a
+//! list at the caret); an `@token` lists the working directory's files and
+//! folders in omp's mention bar (`omp.mention-picker`), whose scopes are all
+//! files and those changed in git. ↑/↓ move, Enter accepts a row that changes
+//! the token (else the draft is sent), Esc closes. Tab accepts a command and
+//! switches the files' scope; outside a repository, without scopes, it accepts
+//! there too. An accepted folder lists what is in it. Once the draft reads
+//! `/command ` and the agent's command takes input, its `input.hint` shows as
+//! ghost text until an argument is typed.
 
 use std::path::Path;
 
+use serde_json::{Value, json};
 use stencil_acp::acp;
 use stencil_textbuf::trigger::{self, Start};
 use tern_sdk::{Key, Node, ui};
@@ -25,14 +29,67 @@ pub const KEY: &str = "complete";
 /// The most rows offered.
 const LIMIT: usize = 50;
 
+/// A command `/` offers.
+#[derive(Clone, Debug, Default)]
+pub struct Command {
+	/// What is typed after the `/`.
+	pub name:   String,
+	/// What it does.
+	pub detail: String,
+	/// What it is set to now (the model, the mode).
+	pub value:  Option<String>,
+}
+
+/// The icon of command `name`, for the names agents share.
+fn icon(name: &str) -> &'static str {
+	match name.rsplit(':').next().unwrap_or(name) {
+		"model" | "models" => "sparkle",
+		"mode" | "approvals" | "permissions" | "allowed-tools" => "shield",
+		"config" | "settings" | "statusline" => "gear",
+		"effort" | "thinking" | "memory" => "brain",
+		"agent" => "user",
+		"agents" | "tasks" | "fleet" => "users",
+		"sessions" | "resume" | "history" => "history",
+		"new" | "clear" => "plus",
+		"fork" | "branch" => "branch",
+		"rewind" | "undo" => "undo",
+		"copy" => "copy",
+		"log" => "list",
+		"changelog" | "release-notes" => "newspaper",
+		"login" => "log-in",
+		"logout" | "quit" | "exit" => "log-out",
+		"help" => "help",
+		"review" | "security-review" | "pr-comments" => "eye",
+		"mcp" => "server",
+		"init" => "file-plus",
+		"add-dir" => "folder-go",
+		"cost" | "usage" | "stats" | "status" | "context" => "gauge",
+		"compact" => "layers",
+		"retry" => "refresh",
+		"jobs" => "jobs",
+		"session" => "info",
+		"export" => "download",
+		"move" | "dirs" => "folder",
+		"delete" | "remove-dir" => "trash",
+		"plan" | "plan-review" | "todo" | "todos" => "list-checks",
+		"doctor" | "bug" | "debug" => "bug",
+		"terminal-setup" | "bashes" | "ps" => "terminal",
+		"btw" | "feedback" => "message",
+		"theme" | "output-style" => "palette",
+		_ => "slash",
+	}
+}
+
 /// One row.
 struct Row {
 	/// What replaces the token.
 	text:   String,
-	/// What the row shows.
+	/// What the row shows: a command, a file's or folder's name.
 	label:  String,
-	/// A dim second column.
+	/// A dim second column: what a command does, where a file lies.
 	detail: Option<String>,
+	/// What a command is set to.
+	value:  Option<String>,
 	/// Its icon.
 	icon:   &'static str,
 }
@@ -48,8 +105,13 @@ pub struct Completion {
 	before:   String,
 	/// Where an accepted row replaces the text before the caret (bytes).
 	from:     usize,
-	/// The query marked in the labels.
+	/// What was typed to find the rows.
 	query:    String,
+	/// The rows are files, not commands.
+	files:    bool,
+	/// The files changed in git are listed, not all; `None` outside a
+	/// repository.
+	changed:  Option<bool>,
 	/// The text before the caret last looked at; `None` before the first.
 	asked:    Option<String>,
 	/// The input hint of the command the draft names, while no argument is
@@ -78,6 +140,8 @@ fn len16(text: &str) -> usize {
 /// space, no argument yet).
 fn input_hint(before: &str, agent: &[acp::AvailableCommand]) -> Option<String> {
 	let name = before.strip_circumfix('/', ' ')?;
+	// `//name` is the agent's own command of a name the chat uses.
+	let name = name.strip_prefix('/').unwrap_or(name);
 	if name.is_empty() || name.contains(char::is_whitespace) {
 		return None;
 	}
@@ -91,19 +155,20 @@ fn input_hint(before: &str, agent: &[acp::AvailableCommand]) -> Option<String> {
 }
 
 impl Completion {
-	/// Whether the list shows.
+	/// Whether the list shows: over files it stays, empty, while another
+	/// scope may have some.
 	pub const fn is_open(&self) -> bool {
-		!self.rows.is_empty()
+		!self.rows.is_empty() || self.files && matches!(self.changed, Some(true))
 	}
 
 	/// Looks again when the text before `composer`'s caret changed:
-	/// `commands` (`(name, description)`) for a leading `/`, the files of
-	/// `cwd` for an `@token`. `agent` is the agent's command list: a draft
-	/// reading `/name ` for one with `input.hint` ghosts the hint.
+	/// `commands` for a leading `/`, the files of `cwd` for an `@token`. `agent`
+	/// is the agent's command list: a draft reading `/name ` for one with
+	/// `input.hint` ghosts the hint.
 	pub fn update(
 		&mut self,
 		composer: &Composer,
-		commands: &[(String, String)],
+		commands: &[Command],
 		agent: &[acp::AvailableCommand],
 		files: &mut Files,
 		cwd: &Path,
@@ -115,35 +180,35 @@ impl Completion {
 		self.asked = Some(before.to_owned());
 		self.rows.clear();
 		self.selected = 0;
+		let listed = std::mem::take(&mut self.files);
 		self.hint = input_hint(before, agent);
-		if before.contains('\n') {
-			return;
-		}
 		if let Some(found) = trigger::find(before, before.len(), "/", Start::Line, None)
 			&& found.range.start == 0
 		{
 			let mut query = found.query;
 			let canonical;
 			if let Some(skill) = query.strip_prefix("ck-")
-				&& !commands.iter().any(|(name, _)| name.starts_with(query))
-				&& commands.iter().any(|(name, _)| {
-					name
+				&& !commands.iter().any(|c| c.name.starts_with(query))
+				&& commands.iter().any(|c| {
+					c.name
 						.strip_prefix("ck:")
 						.is_some_and(|s| s.starts_with(skill))
 				}) {
 				canonical = format!("ck:{skill}");
 				query = &canonical;
 			}
-			let ranked =
-				stencil_textbuf::fuzzy::rank(commands.iter(), query, |(name, _)| name.as_str());
+			let mut ranked = stencil_textbuf::fuzzy::rank(commands.iter(), query, |c| c.name.as_str());
+			// Enter runs what is typed: `/session` is not `/sessions`.
+			ranked.sort_by_key(|hit| hit.item.name != query);
 			self.rows = ranked
 				.into_iter()
 				.take(LIMIT)
 				.map(|hit| Row {
-					text:   format!("/{} ", hit.item.0),
-					label:  hit.item.0.clone(),
-					detail: (!hit.item.1.is_empty()).then(|| hit.item.1.clone()),
-					icon:   "slash",
+					text:   format!("/{} ", hit.item.name),
+					label:  hit.item.name.clone(),
+					detail: (!hit.item.detail.is_empty()).then(|| hit.item.detail.clone()),
+					value:  hit.item.value.clone(),
+					icon:   icon(&hit.item.name),
 				})
 				.collect();
 			self.from = 0;
@@ -152,36 +217,21 @@ impl Completion {
 			let Some(found) = trigger::find(before, before.len(), "@", Start::Token, None) else {
 				return;
 			};
-			let start = found.range.start;
+			// A quoted name with spaces is one the list wrote.
 			let query = found.query;
-			let ranked =
-				stencil_textbuf::fuzzy::rank(files.list(cwd).iter(), query, |path| path.as_str());
-			self.rows = ranked
-				.into_iter()
-				.take(LIMIT)
-				.map(|hit| Row {
-					text:   if hit.item.contains(char::is_whitespace)
-						|| hit.item.contains(['\\', '\'', '"'])
-					{
-						format!("@'{}' ", hit.item.replace('\'', "'\\''"))
-					} else {
-						format!("@{} ", hit.item)
-					},
-					label:  hit.item.clone(),
-					detail: None,
-					icon:   if hit.item.ends_with('/') {
-						"folder"
-					} else {
-						"file"
-					},
-				})
-				.collect();
-			self.from = start;
-			query
-				.rsplit('/')
-				.next()
-				.unwrap_or(query)
-				.clone_into(&mut self.query);
+			let whole = files.list(cwd).len();
+			// Each mention starts over all files.
+			let changed = listed && self.changed == Some(true);
+			self.changed = files.in_git().then_some(changed && files.in_git());
+			let paths = if self.changed == Some(true) {
+				files.changed(cwd)
+			} else {
+				files.list(cwd)
+			};
+			self.rows = matches(paths, query, whole).map(file_row).collect();
+			self.files = true;
+			self.from = found.range.start;
+			query.clone_into(&mut self.query);
 		}
 		before.clone_into(&mut self.before);
 	}
@@ -196,6 +246,13 @@ impl Completion {
 	/// Hides the list until the text before the caret changes.
 	pub fn dismiss(&mut self) {
 		self.rows.clear();
+		self.files = false;
+	}
+
+	/// Lists the files of the other scope: all, or those changed in git.
+	fn rescope(&mut self, changed: bool) {
+		self.changed = Some(changed);
+		self.asked = None;
 	}
 
 	/// The text before the caret with row `i` accepted.
@@ -207,7 +264,8 @@ impl Completion {
 	/// The dim suffix the highlighted row would add at the caret, or the
 	/// command's input hint while its argument is still empty.
 	pub fn ghost(&self, composer: &Composer) -> String {
-		if composer.cursor != len16(&composer.text) {
+		// The mention bar draws what is typed in its own field.
+		if self.files || composer.cursor != len16(&composer.text) {
 			return String::new();
 		}
 		if !self.is_open()
@@ -226,6 +284,19 @@ impl Completion {
 	pub fn key_press(&mut self, key: &Key, composer: &mut Composer) -> bool {
 		if !self.is_open() {
 			return false;
+		}
+		if let Some(changed) = self.changed.filter(|_| self.files)
+			&& (key.is("tab") || key.is("shift+tab"))
+		{
+			self.rescope(!changed);
+			return true;
+		}
+		if self.rows.is_empty() {
+			let esc = key.is("escape");
+			if esc {
+				self.dismiss();
+			}
+			return esc;
 		}
 		let count = self.rows.len();
 		if key.is("up") {
@@ -256,8 +327,10 @@ impl Completion {
 	}
 
 	/// A click on the list: `Select` highlights a row, `Activate` accepts it.
+	/// A scope's button lists its files.
 	pub fn action(&mut self, action: &Action, composer: &mut Composer) {
 		match action {
+			Action::Act(scope) => self.rescope(scope == GIT),
 			Action::Select(item) => {
 				if let Ok(i) = item_key(item).parse::<usize>() {
 					self.selected = i;
@@ -294,12 +367,18 @@ impl Completion {
 		if !self.is_open() {
 			return None;
 		}
-		let list_id = format!("layer.{KEY}.select.list");
 		let msg = |action: Action| Msg::Overlay(KEY.to_owned(), action);
+		if self.files {
+			return Some(self.mentions(input));
+		}
+		let list_id = format!("layer.{KEY}.select.list");
 		let rows = self.rows.iter().enumerate().map(|(i, r)| {
 			let mut item = ui::item(r.label.as_str()).key(i).icon(r.icon);
 			if let Some(detail) = &r.detail {
 				item = item.detail(ui::span(detail.as_str()).style("dim"));
+			}
+			if let Some(value) = &r.value {
+				item = item.prop("value", value);
 			}
 			item
 		});
@@ -314,11 +393,7 @@ impl Completion {
 							.key("list")
 							.max_lines(8)
 							.filter(self.query.as_str())
-							.empty(if self.from > 0 {
-								stencil_i18n::tr!("overlays_completion.no_files").into_owned()
-							} else {
-								stencil_i18n::tr!("overlays_completion.no_commands").into_owned()
-							})
+							.empty(stencil_i18n::tr!("overlays_completion.no_commands").into_owned())
 							.selected(format!("{list_id}.{}", self.selected))
 							.on_select(move |item| msg(Action::Select(item.to_owned())))
 							.on_activate(move |item| msg(Action::Activate(item.to_owned())))
@@ -327,6 +402,128 @@ impl Completion {
 				)
 				.into(),
 		)
+	}
+
+	/// omp's mention bar over `input`: the files, what is typed after the `@`
+	/// in a field under them and the scopes beside it.
+	fn mentions(&self, input: &str) -> Node<Msg> {
+		let msg = |action: Action| Msg::Overlay(KEY.to_owned(), action);
+		let items: Vec<Value> = self
+			.rows
+			.iter()
+			.enumerate()
+			.map(|(i, r)| {
+				let mut item =
+					json!({"id": i.to_string(), "label": r.label, "icon": r.icon, "mono": true});
+				if let Some(detail) = &r.detail {
+					item["facts"] = json!({"right": detail});
+				}
+				item
+			})
+			.collect();
+		let order: Vec<String> = (0..self.rows.len()).map(|i| i.to_string()).collect();
+		// The query is the draft's after the `@`.
+		let from = len16(&self.before[..self.from]) + 1;
+		let to = len16(&self.before);
+		let all = stencil_i18n::tr!("overlays_completion.files");
+		let git = stencil_i18n::tr!("overlays_completion.changed");
+		let mut picker = ui::picker()
+			.key(KEY)
+			.role("omp.mention-picker")
+			.prop("modal", false)
+			.prop("size", "md")
+			.prop("density", "snug")
+			.prop("layout", "rows")
+			.prop("search", "bar")
+			.prop("preview", "none")
+			.prop("anchor", json!({"caret": input, "query": [from, to]}))
+			.prop("columns", json!([{"id": "right", "format": "text", "priority": 2, "min": 6}]))
+			.prop("items", items)
+			.prop("order", order)
+			.prop("query", &self.query)
+			.prop("empty", stencil_i18n::tr!("overlays_completion.no_files").into_owned())
+			.on_select(move |item| msg(Action::Select(item.to_owned())))
+			.on_activate(move |item| msg(Action::Activate(item.to_owned())));
+		if !self.rows.is_empty() {
+			picker = picker.prop("selected", self.selected.to_string());
+		}
+		if let Some(changed) = self.changed {
+			picker = picker
+				.prop(
+					"scopes",
+					json!([
+						{"id": ALL, "label": all, "icon": "file"},
+						{"id": GIT, "label": git, "icon": "git-branch"},
+					]),
+				)
+				.prop("scope", if changed { GIT } else { ALL })
+				.prop("placeholder", if changed { git } else { all })
+				.on_action_with("scope", move |a| {
+					let scope = a.value.as_ref().and_then(Value::as_str).unwrap_or(ALL);
+					msg(Action::Act(scope.to_owned()))
+				});
+		} else {
+			picker = picker.prop("placeholder", all);
+		}
+		picker.into()
+	}
+}
+
+/// The mention bar's scopes: all files, and those changed in git.
+const ALL: &str = "files";
+const GIT: &str = "git";
+
+/// The `paths` a mention's `query` finds, at most [`LIMIT`]: nothing typed, or
+/// a folder with its `/`, lists what lies right there, folders first; anything
+/// else ranks them all. `whole`: how many files there are, so the changed ones
+/// (a list of their own) are never cut down to a folder's.
+fn matches<'a>(
+	paths: &'a [String],
+	query: &str,
+	whole: usize,
+) -> impl Iterator<Item = &'a str> + use<'a> {
+	let direct = paths.len() == whole && (query.is_empty() || query.ends_with('/'));
+	let found: Vec<&str> = if direct {
+		paths
+			.iter()
+			.map(String::as_str)
+			.filter(|path| {
+				path
+					.strip_prefix(query)
+					.is_some_and(|rest| !rest.is_empty() && !rest.trim_end_matches('/').contains('/'))
+			})
+			.take(LIMIT)
+			.collect()
+	} else {
+		stencil_textbuf::fuzzy::rank(paths.iter(), query, |path| path.as_str())
+			.into_iter()
+			.take(LIMIT)
+			.map(|hit| hit.item.as_str())
+			.collect()
+	};
+	found.into_iter()
+}
+
+/// The row of file or folder `path`. A folder's token stays open, for what is
+/// in it.
+fn file_row(path: &str) -> Row {
+	let folder = path.ends_with('/');
+	let (dir, name) = match path.trim_end_matches('/').rfind('/') {
+		Some(at) => (&path[..at], &path[at + 1..]),
+		None => ("", path),
+	};
+	let end = if folder { "" } else { " " };
+	Row {
+		text:   if path.contains(char::is_whitespace) || path.contains(['\\', '\'', '"']) {
+			// A quote closes the token either way.
+			format!("@'{}' ", path.replace('\'', "'\\''"))
+		} else {
+			format!("@{path}{end}")
+		},
+		label:  name.to_owned(),
+		detail: (!dir.is_empty()).then(|| dir.to_owned()),
+		value:  None,
+		icon:   if folder { "folder" } else { "file" },
 	}
 }
 
@@ -340,6 +537,10 @@ mod tests {
 		let mut composer = Composer::new(History::default());
 		composer.set(text, None);
 		composer
+	}
+
+	fn command(name: &str, detail: &str) -> Command {
+		Command { name: name.to_owned(), detail: detail.to_owned(), value: None }
 	}
 
 	/// The agent's `/review <file>` and plain `/compact`.
@@ -358,7 +559,7 @@ mod tests {
 	fn ghost(text: &str) -> String {
 		let mut completion = Completion::default();
 		let composer = composer(text);
-		let commands = [("review".to_owned(), "Review a file".to_owned())];
+		let commands = [command("review", "Review a file")];
 		completion.update(&composer, &commands, &agent(), &mut Files::default(), Path::new("/"));
 		completion.ghost(&composer)
 	}
@@ -377,8 +578,7 @@ mod tests {
 		let composer = composer("/ck-co");
 		completion.update(&composer, &[], &[], &mut Files::default(), Path::new("/"));
 		assert!(!completion.is_open(), "the agent listed nothing yet");
-		let commands =
-			[("ck:cook".to_owned(), "Cook".to_owned()), ("cost".to_owned(), String::new())];
+		let commands = [command("ck:cook", "Cook"), command("cost", "")];
 		completion.commands_changed();
 		completion.update(&composer, &commands, &[], &mut Files::default(), Path::new("/"));
 		assert_eq!(completion.rows.first().map(|r| r.label.as_str()), Some("ck:cook"));
@@ -394,8 +594,7 @@ mod tests {
 		let mut completion = Completion::default();
 		completion.update(&composer, &[], &[], &mut Files::default(), root);
 		assert!(completion.key_press(&Key::named("tab"), &mut composer));
-		let prompt =
-			crate::prompt::build(&composer.text, root, Vec::new(), &acp::PromptCapabilities::new());
+		let prompt = crate::prompt::build(&composer.text, root, &[], &acp::PromptCapabilities::new());
 		assert!(matches!(prompt.media.as_slice(), [file] if file.name == "a.mp3 notes.pdf"));
 	}
 
@@ -403,12 +602,66 @@ mod tests {
 	fn accepting_the_row_leads_to_the_hint() {
 		let mut completion = Completion::default();
 		let mut composer = composer("/rev");
-		let commands = [("review".to_owned(), "Review a file".to_owned())];
+		let commands = [command("review", "Review a file")];
 		let agent = agent();
 		completion.update(&composer, &commands, &agent, &mut Files::default(), Path::new("/"));
 		assert!(completion.key_press(&Key::named("tab"), &mut composer));
 		assert_eq!(composer.text, "/review ");
 		completion.update(&composer, &commands, &agent, &mut Files::default(), Path::new("/"));
 		assert_eq!(completion.ghost(&composer), "file to review");
+	}
+
+	#[test]
+	fn folders_open_and_tab_lists_only_what_changed_in_git() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = dir.path();
+		std::fs::create_dir_all(root.join("src/view")).unwrap();
+		for file in ["src/main.rs", "src/view/dock.rs", "README.md"] {
+			std::fs::write(root.join(file), "x").unwrap();
+		}
+		let git = |args: &[&str]| {
+			let run = std::process::Command::new("git")
+				.arg("-C")
+				.arg(root)
+				.args(["-c", "user.name=t", "-c", "user.email=t@localhost"])
+				.args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
+				.args(args)
+				.output()
+				.unwrap();
+			assert!(run.status.success(), "{run:?}");
+		};
+		git(&["init", "-q"]);
+		git(&["add", "."]);
+		git(&["commit", "-qm", "one"]);
+		std::fs::write(root.join("src/view/dock.rs"), "y").unwrap();
+		std::fs::write(root.join("new.txt"), "n").unwrap();
+		let mut files = Files::default();
+		let mut completion = Completion::default();
+		let mut composer = composer("first line\nsee @");
+		let mut look = |completion: &mut Completion, composer: &Composer| {
+			completion.update(composer, &[], &[], &mut files, root);
+			let rows = completion.rows.iter();
+			rows
+				.map(|r| (r.label.clone(), r.detail.clone().unwrap_or_default()))
+				.collect::<Vec<_>>()
+		};
+		let row = |name: &str, dir: &str| (name.to_owned(), dir.to_owned());
+		assert_eq!(look(&mut completion, &composer), [
+			row("src/", ""),
+			row("README.md", ""),
+			row("new.txt", "")
+		]);
+		assert!(completion.key_press(&Key::named("enter"), &mut composer));
+		assert_eq!(composer.text, "first line\nsee @src/", "a folder stays open");
+		assert_eq!(look(&mut completion, &composer), [row("view/", "src"), row("main.rs", "src")]);
+		composer.set("see @", None);
+		look(&mut completion, &composer);
+		assert!(completion.key_press(&Key::named("tab"), &mut composer));
+		assert_eq!(look(&mut completion, &composer), [
+			row("dock.rs", "src/view"),
+			row("new.txt", "")
+		]);
+		composer.set("see @new.txt and @", None);
+		assert_eq!(look(&mut completion, &composer).len(), 2, "the scope stays while the list does");
 	}
 }

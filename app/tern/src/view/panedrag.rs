@@ -591,8 +591,12 @@ fn over_pane_op(app: &mut Tern, pane: u64, root: NodeId, ev: &Event) -> Option<O
 	if r.w <= 0.0 || r.h <= 0.0 {
 		return None;
 	}
+	// Another machine's pane lands nowhere here, which its drop says.
+	let away = dragged
+		.pane()
+		.is_some_and(|moved| host_of(moved) != host_of(pane));
 	let place = dragged.place((ev.x - r.x) / r.w, (ev.y - r.y) / r.h);
-	set_hover(app, Some(Hover { pane, place }));
+	set_hover(app, (!away).then_some(Hover { pane, place }));
 	Some(Some(dragged.op()))
 }
 

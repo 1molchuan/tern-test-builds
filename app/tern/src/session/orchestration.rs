@@ -4,6 +4,7 @@
 
 pub(crate) mod api;
 pub(crate) mod defaults;
+pub(crate) mod delegated;
 pub(crate) mod discover;
 pub(crate) mod ledger;
 mod mention;
@@ -18,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use stencil_hash::HashMap;
 use stencil_term::surface::SurfaceId;
 
-use super::{Pane, Session, hosts, webdata};
+use super::{Pane, Session, hosts, shell_events::SessionHandle, webdata};
 
 /// What keeps text whole on its way from Windows PowerShell 5 into a command:
 /// its pipes carry ASCII unless told otherwise.
@@ -36,6 +37,29 @@ pub(crate) struct Thread {
 	/// chat, whose machine does not know the ledger it was called from.
 	#[serde(default, skip_serializing_if = "is_zero")]
 	pub depth:  u8,
+	/// The user keeps it at the top of the navigator.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub pinned: bool,
+	/// The session the chat is ([`Pane::chat_session`]), once something was
+	/// said in it: with another one loaded, the pane shows another chat
+	/// ([`Self::follow`]).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	session:    Option<String>,
+	/// The chats of the sessions the pane showed before, the latest last.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	before:     Vec<Self>,
+}
+
+/// How many chats of a pane's earlier sessions are remembered.
+const REMEMBERED: usize = 16;
+
+/// What tells `session` from others, wherever it is kept: omp moves a session
+/// to another folder under its file's name.
+fn session_name(session: SessionHandle<&str>) -> &str {
+	match session {
+		SessionHandle::Omp(file) => file.rsplit(['/', '\\']).next().unwrap_or(file),
+		SessionHandle::Acp(session) => session,
+	}
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference")]
@@ -45,14 +69,92 @@ const fn is_zero(depth: &u8) -> bool {
 
 impl Thread {
 	pub(super) fn new(parent: Option<String>, title: Option<String>) -> Self {
-		Self { id: webdata::space_key(), parent, title, depth: 0 }
+		Self::with_id(webdata::space_key(), parent, title)
+	}
+
+	pub(super) const fn with_id(id: String, parent: Option<String>, title: Option<String>) -> Self {
+		Self { id, parent, title, depth: 0, pinned: false, session: None, before: Vec::new() }
+	}
+
+	/// Becomes the chat of session `now`, which the pane shows: the one it was
+	/// when the pane showed that before, else a new one, nobody's task. True
+	/// when anything of it changed. Until something is `spoken` in it a chat
+	/// is no session's, as an agent may open several before its first prompt.
+	fn follow(&mut self, now: &str, spoken: impl FnOnce() -> bool) -> bool {
+		if self.session.as_deref() == Some(now) {
+			return false;
+		}
+		let known = self
+			.before
+			.iter()
+			.position(|t| t.session.as_deref() == Some(now));
+		let mut next = if let Some(at) = known {
+			self.before.remove(at)
+		} else if let Some(was) = &self.session {
+			// Every window that shows the chat has to come to the same one.
+			let half = |salt: &str| {
+				stencil_hash::stable_hash(format!("{salt}\0{}\0{was}\0{now}", self.id).as_bytes())
+			};
+			Self::with_id(format!("{:016x}{:016x}", half("a"), half("b")), None, None)
+		} else {
+			let spoken = spoken();
+			if spoken {
+				self.session = Some(now.to_owned());
+			}
+			return spoken;
+		};
+		next.before = std::mem::take(&mut self.before);
+		next.pinned = self.pinned;
+		// Another session is no way around how deep agents may call agents.
+		next.depth = next.depth.max(self.depth);
+		let left = std::mem::replace(self, next);
+		if left.session.is_some() {
+			self.before.push(left);
+			let over = self.before.len().saturating_sub(REMEMBERED);
+			self.before.drain(..over);
+		}
+		true
+	}
+}
+
+impl Pane {
+	/// Has its chat's reference follow the session it shows; true when it
+	/// changed.
+	fn follow_session(&mut self) -> bool {
+		if !self.is_agent() {
+			return false;
+		}
+		let Some(mut thread) = self.agent.thread.take() else {
+			return false;
+		};
+		let changed = self.chat_session().is_some_and(|session| {
+			thread.follow(session_name(session), || crate::plugins::ops::agents::spoken(self))
+		});
+		self.agent.thread = Some(thread);
+		changed
 	}
 }
 
 impl Session {
+	/// Has every chat's reference follow the session its pane shows; true when
+	/// one changed.
+	fn follow_sessions(&mut self) -> bool {
+		let mut changed = false;
+		for pane in &mut self.panes {
+			changed |= pane.follow_session();
+		}
+		if changed {
+			self.touch();
+		}
+		changed
+	}
+
 	/// The reference of the chat in pane `pane`, given one if it has none
 	/// yet; `None` when the pane is gone or runs no agent.
 	fn refer(&mut self, pane: u64) -> Option<api::ChatRef> {
+		if self.pane_mut(pane)?.follow_session() {
+			self.touch();
+		}
 		let found = self.pane_mut(pane).filter(|p| p.is_agent())?;
 		if let Some(thread) = &found.agent.thread {
 			return Some(api::ChatRef(thread.id.clone()));
@@ -63,6 +165,21 @@ impl Session {
 		// Its machine keeps it with the window's structure.
 		self.touch();
 		Some(chat)
+	}
+
+	/// Keeps the chat in pane `pane` at the top of the navigator, or no
+	/// longer. Its machine remembers it with the chat.
+	pub(crate) fn pin_chat(&mut self, pane: u64, pinned: bool) {
+		if self.refer(pane).is_none() {
+			return;
+		}
+		let thread = self
+			.pane_mut(pane)
+			.and_then(|pane| pane.agent.thread.as_mut());
+		if let Some(thread) = thread.filter(|thread| thread.pinned != pinned) {
+			thread.pinned = pinned;
+			self.touch();
+		}
 	}
 
 	/// Called only after a successful launch. Closing or disconnecting a
@@ -81,6 +198,19 @@ impl Session {
 		});
 		if let Some(child) = self.pane_mut(pane) {
 			child.agent.thread = Some(Thread { depth, ..Thread::new(parent, title) });
+			self.touch();
+		}
+	}
+
+	/// Makes the chat in pane `pane` nobody's task: it stands on its own.
+	#[cfg(native)]
+	fn release_chat(&mut self, pane: u64) {
+		let thread = self
+			.pane_mut(pane)
+			.and_then(|pane| pane.agent.thread.as_mut());
+		if let Some(thread) = thread {
+			thread.parent = None;
+			thread.depth = 0;
 			self.touch();
 		}
 	}
@@ -149,7 +279,7 @@ impl Chat {
 			instance: p.instance,
 			command:  p.commands.generation,
 			surface:  live.key(),
-			session:  p.omp_session().map(str::to_owned),
+			session:  p.chat_session().map(|s| session_name(s).to_owned()),
 			machine:  host.address().to_owned(),
 			thread:   p.agent.thread.as_ref().map(|t| t.id.clone()),
 		})

@@ -7699,6 +7699,36 @@ tr = "Modeli değiştir"
 zh-Hans = "切换模型"
 zh-Hant = "切換模型"
 
+[tray.delegate_model_later]
+en = "Switch model from its next turn"
+zh-Hans = "切换模型，下一轮起生效"
+zh-Hant = "切換模型，下一輪起生效"
+
+[tray.delegate_open]
+en = "Open its chat"
+zh-Hans = "打开它的聊天"
+zh-Hant = "開啟它的聊天"
+
+[tray.delegate_message]
+en = "Send it a message"
+zh-Hans = "给它发消息"
+zh-Hant = "傳訊息給它"
+
+[tray.delegate_stop]
+en = "Stop this turn"
+zh-Hans = "停止这一轮"
+zh-Hant = "停止這一輪"
+
+[tray.delegate_archive]
+en = "Finish and archive"
+zh-Hans = "结束并归档"
+zh-Hant = "結束並封存"
+
+[tray.delegate_under]
+en = "Started by {name}"
+zh-Hans = "由 {name} 派出"
+zh-Hant = "由 {name} 派出"
+
 [tray.stop_hold_kill]
 en = "Stop turn · hold to kill"
 tr = "Yanıtı durdur · Ajanı sonlandırmak için basılı tut"

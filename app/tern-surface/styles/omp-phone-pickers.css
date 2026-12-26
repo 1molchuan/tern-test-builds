@@ -335,6 +335,16 @@
 					padding: 0 16px 8px;
 				}
 			}
+			/* sessions: the plate is on the row the footer acts on; the check
+			   alone says which is open */
+			&[data-role='omp.picker.sessions'] .pk-row {
+				&.cur {
+					background-color: transparent;
+				}
+				&.sel {
+					background-color: var(--fill-3);
+				}
+			}
 			.pk-gl {
 				font-size: 14px;
 			}
@@ -364,8 +374,9 @@
 					flex: none;
 					height: 22px;
 				}
+				/* the detail gives way first: a fact is never cut by it */
 				.pk-detail {
-					flex: 1 1 auto;
+					flex: 1 1 0;
 					height: auto;
 					margin: 0;
 					font: 14px/1.2 var(--sans);
@@ -386,7 +397,8 @@
 						display: none;
 					}
 					&:not(.nil) + .pk-fact:not(.nil)::before {
-						content: ' · ';
+						content: '·';
+						margin: 0 0.3em;
 						color: var(--t4);
 					}
 					.u {

@@ -68,6 +68,16 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 			"--mode" => chat.mode = Some(value()?),
 			"--prompt" => chat.prompt = Some(value()?),
 			"--add-dir" => chat.add_dirs.push(PathBuf::from(value()?)),
+			"--carried" => {
+				let token = value()?;
+				if handoff_token(&token).is_none() {
+					return Err(stencil_i18n::tr!(
+						"cli.acp_args.is_no_handoff_token",
+						token = token.as_str(),
+					));
+				}
+				chat.carried = Some(token);
+			},
 			"--handoff" => {
 				let token = value()?;
 				if handoff_token(&token).is_none() {
@@ -106,6 +116,12 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 		},
 		(None, _) => return Err(stencil_i18n::tr!("cli.acp_args.usage").into_owned()),
 	};
+	// What came here names the session itself.
+	if chat.carried.is_some() && chat.start != Start::New {
+		return Err(
+			stencil_i18n::tr!("cli.acp_args.only_one_of_resume_fork_continue_and").into_owned(),
+		);
+	}
 	if chat.handoff.is_some() && !matches!(chat.start, Start::Fork(..)) {
 		return Err(stencil_i18n::tr!("cli.acp_args.handoff_requires_fork").into_owned());
 	}
@@ -133,7 +149,7 @@ mod tests {
 			agent: agent.into(),
 			chat:  Chat { start, ..Chat::default() },
 		};
-		let cases: [(&[&str], Option<Invocation>); 17] = [
+		let cases: [(&[&str], Option<Invocation>); 19] = [
 			(
 				&["--typed=claude", "-p", "hi"],
 				Some(Invocation::Typed { cli: "claude".into(), args: vec!["-p".into(), "hi".into()] }),
@@ -186,6 +202,14 @@ mod tests {
 					},
 				}),
 			),
+			(
+				&["opencode", "--carried", "12-3-0"],
+				Some(Invocation::Direct {
+					agent: "opencode".into(),
+					chat:  Chat { carried: Some("12-3-0".into()), ..Chat::default() },
+				}),
+			),
+			(&["--resume", "claude:s", "--carried", "12-3-0"], None),
 			(&["--fork=codex:s", "--handoff=../x"], None),
 			(&["claude", "--handoff", "1-2-3"], None),
 			(&["--fork", "codex:s", "--handoff"], None),

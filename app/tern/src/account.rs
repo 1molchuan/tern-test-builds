@@ -1064,7 +1064,7 @@ impl Access {
 	}
 
 	/// An `Access` whose worker answers every request with `token`.
-	#[cfg(all(test, unix))]
+	#[cfg(test)]
 	pub(crate) fn fixed(token: &str) -> Self {
 		let (jobs, rx) = flume::unbounded();
 		let token = token.to_owned();

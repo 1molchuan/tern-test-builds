@@ -418,6 +418,11 @@ Set `readonly:true` on `omp.tray` when you can show transcripts but can't
 control the agents. The card menu offers only Open, Tape stays hidden, and
 the viewing header stays visible in place of an editable composer.
 
+Set `menus:true` on `omp.tray` to say yourself what each card's menu offers:
+it holds the rows of the card's `actions.menu` (`{"id":"tray.stop=r1",
+"label":"Stop","icon":"stop","danger":true}`) and nothing more, on a
+`readonly` tray too. A card without rows has no menu.
+
 ## Tape
 
 With the `tray` feature, the Work Tape shows the tray's items over time. Send

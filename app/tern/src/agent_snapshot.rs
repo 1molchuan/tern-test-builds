@@ -99,20 +99,16 @@ pub fn snapshot(
 	let surface = chat_surface(screen);
 	let doc = surface.map(Surface::doc);
 
-	// Model: OSC 7501 `model=` takes precedence over chat dock scraping.
-	let raw_model = current
-		.and_then(|r| r.model.as_deref())
-		.or_else(|| records.get("").and_then(|r| r.model.as_deref()))
-		.map(str::to_owned)
-		.or_else(|| doc.and_then(dock_model))
-		.unwrap_or_default();
-	let (vendor, model) = normalize_model(&raw_model, &app);
+	let (vendor, model) = normalize_model(&raw_model(records, doc), &app);
 
 	// Subagent count: running tray/HUD agents or child OSC 7501 records.
 	let osc_subs = records
 		.iter()
 		.filter(|r| {
-			!r.id.is_empty() && matches!(r.state, StatusState::Working | StatusState::Blocked)
+			// `jobs/…` are commands running in the background (Tern's own chat).
+			!r.id.is_empty()
+				&& !r.id.starts_with("jobs/")
+				&& matches!(r.state, StatusState::Working | StatusState::Blocked)
 		})
 		.count();
 	let chat_subs = doc.map_or(0, chat_subagent_count);
@@ -149,6 +145,73 @@ pub fn snapshot(
 	};
 
 	Snapshot { app, vendor, model, title: clean_title, step, progress, tokens, subs, done }
+}
+
+/// An agent's model, spending and step, as a card of it tells them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Brief {
+	/// Its model as its program names it.
+	pub raw_model: String,
+	/// The same for a person (`Opus 4.5`).
+	pub model:     String,
+	/// What its session cost, as its dock tells it (`$0.42`).
+	pub cost:      Option<String>,
+	/// The share of its context in use (0–1).
+	pub context:   Option<f64>,
+	/// What it does now.
+	pub step:      String,
+	/// Why it stopped, when it failed and says so.
+	pub failure:   String,
+}
+
+/// Reads a [`Brief`] off `screen`: its status reports and its chat's dock,
+/// never the transcript but for the tool that runs.
+#[must_use]
+pub fn brief(screen: &Screen, app: &str) -> Brief {
+	let records = screen.status();
+	let doc = chat_surface(screen).map(Surface::doc);
+	let dock = doc.and_then(|doc| Some((doc, doc.get("dock")?)));
+	let part = |wanted: &str| {
+		let (doc, dock) = dock?;
+		find_node(doc, dock, &|n| role(n) == wanted).map(|n| (doc, n))
+	};
+	let raw_model = raw_model(records, doc);
+	let model = normalize_model(&raw_model, app).1;
+	let cost = part("omp.composer.usage")
+		.map(|(doc, n)| collapse_spaces(&node_text(doc, n)))
+		.filter(|text| !text.is_empty());
+	let context = part("omp.composer.context")
+		.and_then(|(_, n)| n.props().get("value")?.as_f64())
+		.filter(|share| *share > 0.0)
+		.map(|share| share.min(1.0));
+	Brief {
+		model: if model.is_empty() {
+			raw_model.clone()
+		} else {
+			model
+		},
+		raw_model,
+		cost,
+		context,
+		step: current_step(records, doc),
+		failure: records
+			.current()
+			.filter(|r| r.state == StatusState::Error)
+			.and_then(|r| r.msg.as_deref())
+			.map_or_default(strip_markdown),
+	}
+}
+
+/// The model an agent reports for itself, else for what is under it, else the
+/// one its chat's dock shows.
+fn raw_model(records: &stencil_term::status::Records, doc: Option<&Document>) -> String {
+	records
+		.get("")
+		.and_then(|r| r.model.as_deref())
+		.or_else(|| records.current().and_then(|r| r.model.as_deref()))
+		.map(str::to_owned)
+		.or_else(|| doc.and_then(dock_model))
+		.unwrap_or_default()
 }
 
 /// The `role` prop of `node`, empty when absent.

@@ -2,6 +2,24 @@
 
 use super::*;
 
+/// What a subagent handed back, without what Claude writes around it for the
+/// model alone: a launch's receipt, which is no reply, and the list of tools
+/// used before a summary.
+fn reply_text(blocks: &[acp::ContentBlock]) -> String {
+	const TOOLS: (&str, &str) = ("<tools-used-before-summary>", "</tools-used-before-summary>");
+	let text = message_text(blocks);
+	if text.starts_with("Async agent launched successfully.") {
+		return String::new();
+	}
+	match text
+		.strip_prefix(TOOLS.0)
+		.and_then(|rest| rest.split_once(TOOLS.1))
+	{
+		Some((_, reply)) => reply.trim_start().to_owned(),
+		None => text,
+	}
+}
+
 impl Transcript {
 	/// A `subagent_update` seen on session `owner` (`None`: the open
 	/// session; the update's `sessionId` is the child). The first one for a
@@ -30,7 +48,9 @@ impl Transcript {
 			.description
 			.as_opt_ref()
 			.map(|d| d.cloned().unwrap_or_default());
-		if !self.agents.iter().any(|agent| agent.id == id) {
+		if !self.agents.iter().any(|agent| agent.id == id)
+			&& !self.adopt_task(owner, &id, title.as_deref())
+		{
 			let spawned = Subagent::Spawned {
 				id:     id.clone(),
 				name:   title.clone().unwrap_or_default(),
@@ -38,6 +58,7 @@ impl Transcript {
 				prompt: None,
 			};
 			self.subagent(owner, spawned, now);
+			self.spent_before(&id);
 		}
 		let Some(index) = self.agents.iter().rposition(|agent| agent.id == id) else {
 			return;
@@ -48,6 +69,7 @@ impl Transcript {
 			self.agents[index].alias = self.alias(title, &self.agents[index].call);
 			self.agents[index].name.clone_from(title);
 		}
+		let live = self.live.is_some();
 		let agent = &mut self.agents[index];
 		if let Some(description) = &description {
 			agent.task.clone_from(description);
@@ -55,18 +77,23 @@ impl Transcript {
 		if let Some(capabilities) = update.capabilities.as_opt_ref() {
 			agent.cancellable = capabilities.is_some_and(|c| c.cancel.is_some());
 		}
-		let state = update
-			.state
-			.as_opt_ref()
-			.flatten()
-			.and_then(subagent_status);
+		let state = update.state.as_opt_ref().flatten();
+		if let Some(acp::StateUpdate::Idle(idle)) = state
+			&& let Some(acp::IdleStopReason::Error(failure)) = &idle.stop_reason
+		{
+			agent.why = failure.error.as_ref().map(|error| error.message.clone());
+		}
+		let state = state.and_then(subagent_status);
 		if state.is_some_and(|(status, _)| !status.settled()) {
 			// Running again after the private path settled it: its updates
 			// land again.
 			agent.state = None;
+			agent.why = None;
+			agent.seen &= !live;
 		}
 		let prompt = description.filter(|_| !agent.prompted);
 		let call = agent.call.clone();
+		let ran = self.tool(&call).is_some_and(|tool| !tool.status.settled());
 		self.with_tool(&call, |tool| {
 			if let Some(title) = title {
 				set_input(tool, "name", &title);
@@ -86,6 +113,9 @@ impl Transcript {
 			&& status.settled()
 		{
 			self.end_child_calls(&call, status, now);
+			if ran {
+				self.agent_receipt(&call, status, now);
+			}
 		}
 	}
 
@@ -95,7 +125,7 @@ impl Transcript {
 	pub(super) fn session_message(&mut self, envelope: Option<&str>, message: acp::SessionMessage) {
 		let text = match message.content.as_opt_ref() {
 			None => RelayText::Keep,
-			Some(blocks) => RelayText::Replace(blocks.map_or_default(|b| message_text(b.as_slice()))),
+			Some(blocks) => RelayText::Replace(blocks.map_or_default(|b| reply_text(b.as_slice()))),
 		};
 		let id = message.message_id.0.to_string();
 		let (sender, recipient) =
@@ -122,6 +152,30 @@ impl Transcript {
 			return;
 		}
 		self.relay(envelope, key.1, None, None, RelayText::Append(text));
+	}
+
+	/// The session `id` titled `title` started for the agent's task call that
+	/// opened no session yet (`OpenCode`'s `subagent`, which ends at once and
+	/// is described by that title): from here on the call's card is the
+	/// session's. Whether there is such a call.
+	fn adopt_task(&mut self, owner: Option<&str>, id: &str, title: Option<&str>) -> bool {
+		let Some(title) = title else {
+			return false;
+		};
+		let owner = owner.and_then(|owner| self.agents.iter().find(|agent| agent.id == owner));
+		let owner = owner.map(|agent| agent.call.clone());
+		let Some(agent) = self.agents.iter_mut().find(|agent| {
+			agent.id.is_empty()
+				&& matches!(agent.log, Log::Native(_))
+				&& agent.owner == owner
+				&& (agent.name == title || agent.task == title)
+				&& agent.state.is_none()
+		}) else {
+			return false;
+		};
+		id.clone_into(&mut agent.id);
+		self.threads.insert(id.to_owned(), agent.call.clone());
+		true
 	}
 
 	/// Lands message `message` seen on session `envelope` on a subagent's
