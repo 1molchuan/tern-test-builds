@@ -1,0 +1,169 @@
+# Interfaces for F1–F17: Cursor, Copilot CLI, Mistral Vibe, Antigravity, and newer ACP
+
+Most features marked "impossible" have a route. Vibe and Copilot forward much more than Tern reads today, Cursor's ACP adapter is the main bottleneck, and several gaps close by moving the schema crate from 1.13.0 to 1.26.1.
+
+None of the four agents is installed, so nothing was executed and no prompt was sent. I downloaded each vendor's shipped package and read it statically. In the Confidence column, `verified` means I read the shipped source, bundle or schema (static, not run); `docs` means changelog or documentation only; `guess` is marked as such.
+
+Three things to know first:
+- **Cursor's docs have moved.** `https://cursor.com/docs/cli/acp` now 308-redirects to `https://docs.grok.com/build/cli/headless-scripting#acp`, which documents a different CLI (`grok agent stdio`). Cursor evidence below is from the `cursor-agent` bundle at the URL in `https://cursor.com/install`, the same build the ACP registry pins.
+- **One slip against the constraints.** A stray `cat` on `~/.omp` ran inside one command. It is a directory, so nothing was read or changed.
+- **Disk use.** The downloads under `/tmp/tern-probe/OthersResearch/` total 1.9 GB and can be deleted.
+
+Citation prefixes:
+- `CUR` = `/tmp/tern-probe/OthersResearch/cursor-acp-mods/<module>.js`, split from `cursor-agent/dist-package/3978.index.js` (build 2026.12.23-045d656, ACP SDK 0.14.1). Cited as module › "search string" because the bundle is minified. `CURidx` = `dist-package/index.js`.
+- `COP` = `/tmp/tern-probe/OthersResearch/copilot-pkg/package/` (`@github/copilot` 1.0.129). `api:N` = `schemas/api.schema.json:N`, `ev:N` = `schemas/session-events.schema.json:N`, `cl:X` = `changelog.json` entry for version X, `rt:"…"` = string in `prebuilds/darwin-arm64/runtime.node`.
+- `VIB` = `/tmp/tern-probe/OthersResearch/mistral-vibe/` (v3.2.9, commit 41cad90; same paths on GitHub).
+- `CH:N` = `/tmp/tern-probe/OthersResearch/antigravity-cli/CHANGELOG.md:N` (covers agy 1.6.4). `bin:"…"` = string in `agy-bin/antigravity` 1.6.4.
+- `RS` = `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/agent-client-protocol-schema-1.13.0/src/`.
+- `TS2` = `/tmp/tern-probe/node_modules/@agentclientprotocol/sdk/dist/v2/unstable/schema/types.gen.d.ts`, `TS1u` = the `v1/unstable` equivalent, `M2` = `dist/v2/methods.d.ts`.
+
+## 1. Cursor (`cursor-agent acp`)
+
+| Feature | Native interface has it? (evidence) | ACP adapter forwards it? pinned / latest (evidence) | Cheapest route | What Tern must do | Confidence |
+|---|---|---|---|---|---|
+| F1 previews | Markdown prompt per question only: `AskQuestionArgs.Question\|…5 prompt_markdown` (CURidx › "AskQuestionArgs.Question\|"). Options are `id,label` only. | `cursor/ask_question` drops it (CUR `interaction-handlers__ask-question-handler.ts` › "allowMultiple:V.allowMultiple"). The matching tool call's `rawInput` is `{_toolName:"askQuestion",title,questions}` with the raw questions (CUR `tool-call-presentation.ts` › `_toolName:"askQuestion"`). | R1 (prompt markdown); none for per-option previews | Join the `tool_call` with the same `toolCallId` and read `rawInput.questions[].promptMarkdown`. | verified; JSON key casing is a guess |
+| F1 note on a choice | `AskQuestionResult.Answer\|…3 freeform_text` (CURidx). | Adapter maps only `questionId` and `selectedOptionIds`. `skipped.reason` reaches the model as the rejection reason (same module › "User skipped questions"). | R2 workaround | For free text, answer `{outcome:"skipped",reason:<text>}`; `AskOutcome::Skipped(Some)` already exists at `lib/acp/src/ext/cursor.rs:115`. A note attached to a chosen option has no route. | verified |
+| F1 deadline | Not found. | No. | R4 | Tern timer that answers `skipped`. | verified |
+| F2 edit input / deny reason | Decision carries `reason` internally. | Options fixed to allow-once, allow-always, reject-once; reason hardcoded (CUR `acp-decision-provider.ts` › `reason:"User rejected"`). | none | Nothing direct. A new `session/prompt` cancels the running turn (CUR `agent-session.ts` › "this.pendingPromptCancel?.()"), so "reject then re-prompt" is the only workaround. | verified |
+| F2 deadline | No. | No. | R4 | Tern timer that selects `reject-once`. | verified |
+| F3 edit plan | `CreatePlanResult\|1 accepted\|2 rejected\|3 modified\|4 plan_uri` (CURidx). | Outcome `accepted` may carry `planUri`, which is passed through to the agent (CUR `interaction-handlers__create-plan-handler.ts` › "k.outcome.planUri"). | R2 | Write the edited plan to a file and answer `{outcome:"accepted",planUri:"file://…"}`. Whether the backend re-reads that file is unconfirmed. | verified pass-through; effect is a guess |
+| F3 feedback / mode / model | — | `rejected.reason` is forwarded. Mode and model are config options `mode` and `model` (CUR `cursor-acp-agent.ts` › `ACP_MODE_CONFIG_ID="mode"`). | R2 | Keep planning: `PlanOutcome::Rejected(Some)` (`cursor.rs:208`). Mode or model: `session/set_config_option` before accepting. Clear or compact first: no route (`/summarize` and `/clear` are TUI only). | verified |
+| F4 list metadata | TUI has `/rename`, `/fork`, `ls`, `resume` (CURidx command list). | `session/list` returns `{sessionId,cwd,title,updatedAt}` from `~/.cursor/acp-sessions/<id>/meta.json` plus `store.db` mtime; no pagination (CUR `session-list.ts` › "store.db"; `acp-storage.ts` › "acp-sessions"). Auto-title arrives as `session_info_update`. | R1 title/time; R3 size; R4 rest | Size: stat `store.db`. First prompt, last reply, state, pin, archive, rename: keep in Tern. Fork relation: no route (no fork over ACP). | verified |
+| F5 model metadata | `AvailableModel\|…7 price…9 supports_thinking\|10 supports_images…15 context_token_limit` (CURidx). | Opt-in `clientCapabilities._meta.parameterizedModelPicker:true` gives a `model` select plus one select per parameter (category `thought_level` or `model_config`, description from the tooltip). Ext request `cursor/list_available_models` returns `{models:[{value,name,configOptions}]}` (CUR `cursor-acp-agent.ts` › "parameterizedModelPicker", "listAvailableModels"). Price, context window and vision are not forwarded. | R2 effort/params; R4 price/window/vision | Advertise the flag, call `cursor/list_available_models`; use a public catalog for the rest. Tern reads neither today. | verified |
+| F6 transcript / state | — | With `clientCapabilities.subagents` (or `_meta.subagents`): `subagent_spawned{subagentSessionId,name,task,capabilities:{},_meta.cursor{toolCallId,agentId,model}}`, `subagent_state_update`, and the child's live updates under its own session id (CUR `subagent-publisher.ts` › "subagent_spawned"). On reload only state is replayed. | R1 | Tern already parses these (`lib/acp/src/client.rs`); confirm the capability is sent to Cursor. | verified |
+| F6 message / stop / model / usage | TUI counts subagent tokens (CURidx › "setSubagentTokens"). | `capabilities:{}`. Children stop only when the parent turn is cancelled (CUR `agent-session.ts` › "abortWork"). | none | No route for per-child control or usage. | verified |
+| F7 retries | Reconnect state exists. | Only debug-logged (CUR `agent-session.ts` › "Connection state: reconnecting"). | none | — | verified |
+| F8 phases | `InteractionUpdate` has `step_started`, `heartbeat`, `turn_ended` (CURidx). | Presenter handles five cases only (CUR `session-update-presenter.ts` › `case"textDelta"`). | R4 | Tern timers. | verified |
+| F9 background shells | `shell_output_delta` exists natively. | A synthetic `Watching: <reason>` tool call with `rawInput.shells[{shellId,title,reason}]`; stdout/stderr only at completion (CUR `agent-session.ts` › "Watching ${P.length} shells"). | R1 list; none for tail or kill | Render the "Watching" card as a task. | verified |
+| F10 diagnostics | `readLints` tool. | `rawOutput {totalDiagnostics,totalFiles}` only. | R4 | Tern's own LSP. | verified |
+| F11 web search | Result has `references`. | `rawOutput {referenceCount}` only (CUR `tool-call-presentation.ts` › "referenceCount"). | none | — | verified |
+| F12 to-dos | `TodoItem\|…6 dependencies`, `PlanPhase` (CURidx). | `cursor/update_todos {todos[{id,content,status}],merge}`; phases only in `cursor/create_plan` (Tern reads them, `cursor.rs:174`). The update-todos tool call's `rawInput.todos` is the raw list (CUR `tool-call-presentation.ts` › `_toolName:"updateTodos"`). | R1 | Read `rawInput.todos[].dependencies`. | verified path; key name is a guess |
+| F13 pause | Not found. | No. | none | — | verified |
+| F14 context | `/context`, `/summarize` in the TUI. | No `usage_update` anywhere in the ACP module; the prompt result is `{stopReason}` only. Only `/copy-request-id` and custom commands are handled (CUR `agent-session.ts` › "handleSlashCommand"). | R4 window size; none for the rest | Catalog window size. | verified |
+| F15 breakdown | Categories `system_prompt, tools, rules, skills, mcp, subagents, conversation, summarized_conversation` (`/tmp/tern-probe/OthersResearch/cursor-mods/utils__context-usage-tray-model.ts.0.js:3`). | No. | none | — | verified |
+| F16 quota | The TUI `/usage` calls `getCurrentPeriodUsage`, `getHardLimit`, `getPlanInfo` (`cursor-mods/usage__usage-data.ts.0.js:23-26`). No usage subcommand; `about --format json` gives only `subscriptionTier`. | No. | R3, undocumented | `POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage`, body `{}`, headers `Authorization: Bearer <token>` and `Connect-Protocol-Version: 1`. Token is the CLI login: `auth.json` in the config dir (CURidx › "cursor/auth.json") or the OS keychain. Fields: `billingCycleStart/End`, `planUsage{totalSpend,includedSpend,remaining,limit,autoPercentUsed,apiPercentUsed,totalPercentUsed}`, `spendLimitUsage{individualLimit,individualUsed,pooledLimit,limitType}`; plus `GetPlanInfo.planInfo{planName,price,billingCycleEnd}`. Used by md2it/ai-limits (https://raw.githubusercontent.com/md2it/ai-limits/main/docs/spec/get-limits/providers/cursor-api2-usage.md) and Tendo33/cursor-usage-tracker; WoojinAhn/CursorMeter uses `cursor.com/api/usage-summary`. | verified fields; HTTP transport from docs |
+| F17 history | `/fork`, `/rewind` in the TUI. | `session/load` replays text and tools with ids `replay-<turn>-<step>`; no timestamps, usage, fork, rewind or resume (CUR `agent-session.ts` › "replay-${A}-${O}"). | R4 | Tern keeps its own timestamped transcript. | verified |
+
+## 2. GitHub Copilot CLI (`copilot --acp`, 1.0.129)
+
+The ACP server is compiled into a native runtime. Four routes exist:
+- **(a) Raw session events over ACP.** A client capability under `_meta["github.com/copilot"]` with keys `events` and `approveReadOnlyShellCommands` turns on `github.com/copilot/sessionEvent` notifications (rt:"github.com/copilot/sessionEvent", rt:"ACP event passthrough"; cl:1.0.81). The exact JSON nesting needs one live probe.
+- **(b) The official SDK JSON-RPC.** `copilot --headless --stdio` (COP `copilot-sdk/index.js` › `"--headless"`) exposes 1133 methods. A second process can read account data and persisted sessions; live control needs the process that owns the session.
+- **(c) Files.** `~/.copilot/session-state/<id>/events.jsonl` and `workspace.yaml` (rt strings).
+- **(d) Slash commands sent as prompts.** `/compact`, `/context`, `/usage`, `/env` (cl:1.0.39).
+
+| Feature | Native interface has it? | ACP adapter forwards it? | Cheapest route | What Tern must do | Confidence |
+|---|---|---|---|---|---|
+| F1 | `user_input.requested{question,choices[],allowFreeform,imageAttachmentConstraints}` (ev:33417). Choices are plain strings; no previews. | Elicitation forms (cl:1.0.115) plus `_meta["github.com/copilot/ask-user-images"]` (rt). | R1 | Tern's elicitation overlay already applies; render free text when the schema allows. Deadline: R4. | docs + strings |
+| F2 | `PermissionDecisionReject{feedback}` (api:79605). Editing input: none. | "Allow once / Always allow"; shell prompts show the command (cl:1.0.116). No feedback field on the ACP outcome. Follow-up messages work mid-turn (cl:1.0.125). | R2 | Reject, then steer with the reason. Feedback proper needs the SDK (`session.permissions.handlePendingPermissionRequest`, api:21922). | verified schema; ACP shape from docs |
+| F3 | `exit_plan_mode.requested{summary,planContent,actions[exit_only\|interactive\|autopilot\|autopilot_fleet],recommendedAction}` (ev:8922); response `{approved,selectedAction,autoApproveEdits,feedback}` (api:21686). | Agent and plan modes, live plan updates (cl:0.0.402, 1.0.40). How plan exit appears on ACP could not be determined statically. | R1 via events to see it; answering is a guess | Probe live. Mode and model are config options. | guess |
+| F4 | `sessions.list` → `{sessionId,startTime,modifiedTime,summary,name,clientName,context{cwd,gitRoot,repository,branch}}` (api:1684, 1728); `sessions.getSizes` (api:1929); `session.name.set` (api:9148); `sessions.fork{toEventId,name}` (api:1658). | ACP sessions are in the shared history (cl:1.0.107). | R3 (b) or (c) | Side process for the listing; `summary` is the preview. Pin and archive: R4. | verified |
+| F5 | `models.list` → `billing{multiplier,tokenPrices{inputPrice,outputPrice,cacheReadPrice}}`, `capabilities{supports{vision,thinking,reasoningEffort},limits{max_context_window_tokens}}`, `supportedReasoningEfforts`, `supportedContextTiers` (api:5250). | Model info carries `copilotUsage` (multiplier), `copilotEnablement`, `copilotPriceCategory`; config options for effort and "Context Size" (rt strings; cl:0.0.403, 1.0.37, 1.0.116). | R1, then R3 for prices | Read the `_meta` keys (Tern reads none); `models.list` for the full table. | verified strings and schema |
+| F6 | `subagent.started/completed{model,totalToolCalls,totalTokens,durationMs}` (ev:29083, 28494); `session.tasks.list/sendMessage/cancel` (api:18059, 18431, 18371); `session.tools.updateSubagentSettings` (api:20685). | Subagent ids (cl:1.0.81). `session/cancel` stops only the foreground turn (cl:1.0.107). | R1 (a) for state and usage; none for control | Subscribe to events. Message, stop and model change need the SDK as the transport. | verified schema |
+| F7 | `assistant.turn_retry{turnId,model,reason}` (ev:2003); `assistant.service_tier_wait{retryAfterSeconds,attempt,remainingBudgetSeconds}` (ev:1649); `session.error{statusCode,retryAfterSeconds}` (ev:8621). No max-attempts field. | Via (a). | R1 | Parse those events. | verified schema; delivery unprobed |
+| F8 | `model.call_start` (ev:16904), `model.call_finished{dispatchDurationMs}` (ev:16749), `assistant.usage{timeToFirstTokenMs,outputTtftMs,duration}` (ev:2660). | Via (a). | R1 | Same subscription. | verified schema |
+| F9 | `tool.shell_output{toolCallId,stream,text,sequence}` (ev:31865); `session.tasks.readOutput` (api:18254); `session.shell.kill` (api:23564); `TaskShellInfo{logPath,pid}` (api:106870). | Via (a) for output. | R1 tail; none for kill | Events for the tail. Kill has no ACP route. | verified schema |
+| F10 | LSP management only (`session.lsp.*`, api:20294). | — | R4 | Tern's LSP. | verified |
+| F11 | Not established; the event list has no search-specific type. | — | none found | — | guess |
+| F12 | `session.plan.readSqlTodosWithDependencies` → `rows[{id,title,description,status}]`, `dependencies[{todoId,dependsOn}]` (api:16758); signal `session.todos_changed` (ev:30095). | Live plan (cl:1.0.40). | R1 plan; R3 (b) for dependencies | Side process on the signal. | verified schema |
+| F13 | `session.suspend` (api:13886), `session.workflow.pause/resume`. | No. | none | — | verified |
+| F14 | `session.usage_info{tokenLimit,currentTokens,systemTokens,conversationTokens,toolDefinitionsTokens}` (ev:32883); `SessionContextInfo.compactionThreshold` (api:94289); `session.history.compact{customInstructions}` (api:23697). | `usage_update` and prompt-result usage (cl:1.0.78); `/compact` (cl:1.0.39). | R1 window; R2 compaction | Send `/compact`. Whether it takes instructions is unconfirmed. | docs |
+| F15 | `session.metadata.getContextAttribution` → `categories{systemPrompt,customInstructions,systemTools,mcpTools,messages,freeSpace,buffer}` (api:23232, 94105). | `/context` text (cl:1.0.39); three-way split in `session.usage_info`. | R2 text, or R1 partial | Parse `/context`, or use the event. | verified schema |
+| F16 | Official: SDK `account.getQuota` → `quotaSnapshots{<type>:{entitlementRequests,usedRequests,remainingPercentage,overage,isUnlimitedEntitlement,resetDate}}` (api:1272; https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/usage-and-billing). Undocumented: `GET https://api.github.com/copilot_internal/user` with `Authorization: token <GitHub token>` (rt:"/copilot_internal/user"), returning `quota_snapshots{chat,completions,premium_interactions}` (COP `copilot-sdk/generated/rpc.d.ts:10515`). | `/usage` text (cl:1.0.39); per-model multiplier in `_meta.copilotUsage`. | R2 `/usage`, or R3 `account.getQuota` | `copilot --headless --stdio`, call `account.getQuota`; it reuses the CLI login (`COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN` or stored credential). OSS readers of the HTTP endpoint: https://github.com/ChaDonSom/copilot-prem-usage, https://github.com/Lyx721188/QuotaScope/blob/main/Docs/providers/copilot.md. The documented billing REST endpoints were not checked. | verified |
+| F17 | `session.history.listRewindPoints` → `{eventId,userMessage,timestamp,canRestoreFiles,fileCount}` (api:23781, 53834); `session.history.rewind{eventId,mode: conversation\|conversation-and-files}` (api:23945); `sessions.readPersistedEvents` reads history without opening the session (api:1786). | Load only (cl:0.0.410); `session/fork` has 0 hits in the runtime. | R3 | Timestamps and usage on replay from `readPersistedEvents` or `events.jsonl`. Fork and rewind need the SDK. | verified schema |
+
+## 3. Mistral Vibe (`vibe-acp`, 3.2.9)
+
+`vibe-acp` wraps a private in-process app server, so only what `vibe/acp` exposes reaches Tern. A separate `vibe-app-server` stdio process (VIB `pyproject.toml:179`) is available for read-only side queries.
+
+| Feature | Native interface has it? | ACP adapter forwards it? | Cheapest route | What Tern must do | Confidence |
+|---|---|---|---|---|---|
+| F1 | Question has `context`, `header`, `recommended` options and an automatic "Other" (VIB `vibe/questions.py:37-57`). | `elicitation/create` form: description is question plus context, options are `oneOf`, enum matching is not enforced so any string counts as "Other" (VIB `vibe/acp/agent.py:461-537`, `1654`). | R1 | Already rendered by Tern's elicitation; allow a typed value (a note can ride as "Label — note"). Context is plain text, no rich previews. Deadline: R4. | verified |
+| F2 | `ApprovalCallbackOutput{decision,feedback}` (VIB `vibe/app_server/models.py:459`); approval timeout default 300 s (`vibe/app_server/_approval_timeout.py:14`). No input editing. | Feedback hardcoded (VIB `vibe/acp/agent.py:1625-1626`). | none for a reason; R4 deadline | Reject, then prompt. | verified |
+| F3 | — | No plan-approval request in `vibe/acp`. Config options `mode`, `agent`, `model`, `thinking`, `max_turns`, `max_tokens` (agent.py:1796-1826). | R2 for mode and model | `session/set_config_option`; `/compact <instructions>` first if wanted. Plan editing: none. | verified |
+| F4 | App server has `session/pin`, `session/archive` (VIB `vibe/app_server/protocol.py:1442`, `1353`). | List returns `title or preview`, `updated_at` (agent.py:1761-1779). Ext `_session/set_title{sessionId,title}` (agent.py:1964) and `_session/delete` (agent.py:1999). | R1 preview; R2 rename; R3 pin/archive | Call `_session/set_title`. Pin and archive need a side `vibe-app-server` or stay local. Logs live at `$VIBE_HOME/logs/session` (VIB `vibe/core/paths/_vibe_home.py:24`). | verified |
+| F5 | — | Model option `description` plus `_meta.thinking_levels` (VIB `vibe/acp/utils.py:261-275`); window size arrives as `usage_update.size`. | R1 effort and window; R4 price | Read `_meta.thinking_levels`. | verified |
+| F6 | `session/subagents/read` → `status,model,usage{input,output,cached,total},costUsd,steps,sessionDir`; `session/subagents/interrupt` (VIB `docs/reference/app-server-protocol.md:2188-2226`). | Tool call `_meta{agent,task,child_session_id,turn_count,response}` (VIB `vibe/acp/session_updates.py:809-815`). Child tool calls are not streamed; child approvals are (agent.py:1576). | R1 identity and result; none for control | Read the `_meta`. Transcript: try `session/load` on `child_session_id`, or read its log directory. | verified; transcript route is a guess |
+| F7 | `PublicRetryState{category,detail,retry_at}` (models.py:514-518). | `_session/retrying{sessionId,category,detail}`; categories `rate_limited, server_error, timed_out, connection, unknown` (agent.py:687-708, 1274-1283). No attempt count or delay. | R1 | Handle the notification (Tern has no handler). | verified |
+| F8 | — | `usage_update._meta{tokensPerSecond,lastTurnDuration,lastTurnTotalTokens,steps}` (agent.py:2563-2577). | R1 partial; R4 | Read `_meta`; time first token locally. | verified |
+| F9 | `session/backgroundProcess/output` and `/stop` (protocol.py:1959, 1870). | No. | none | — | verified |
+| F10 | — | — | R4 | Tern's LSP. | verified |
+| F11 | — | Search tool call has `locations[{path:url,_meta{type:"url",title}}]` and `_meta.query` (session_updates.py:607-613). | R1 | Render locations as citations. No snippets or page age. | verified |
+| F12 | — | `plan` update from the todo tool (session_updates.py:819-840); flat. | R1; none for groups | — | verified |
+| F13 | `session/stop`, `session/continue` in the app server. | No. | none | — | verified |
+| F14 | `ContextBreakdown.compaction_threshold` (protocol.py:3564-3580). | `usage_update{used,size,cost}` (agent.py:2563); `/compact <instructions>` (VIB `vibe/acp/commands/controller.py:223-242`). | R1 window; R2 compaction | Send `/compact …`. Threshold is not forwarded. | verified |
+| F15 | `session/context/read` → categories (protocol.py:3564-3588). | No `/context` among the ACP commands. | none | — | verified |
+| F16 | Mistral billing `/v1/billing/budget` (models.py:136). | `_account/read{sessionId}` → `{status,plan{kind,name,title},budget{usage_percentage,reset_at,payg_enabled,windows[{name:"week",usage_percentage,resets_at}]}}` (agent.py:2076-2092; models.py:126-170). `/usage` gives the same as text (controller.py:372-481). | R2 | Call `_account/read`; it uses the session's own login. | verified |
+| F17 | — | `session/fork` reads a top-level `messageId` (agent.py:671-673, 1870). `_rewind/preview{sessionId,messageId}` → `{paths}`; `_rewind/to{…,restoreFiles}` → `{messageContent,restoreErrors,restoredPaths}` (agent.py:2315-2341). `session/resume` advertised (agent.py:880). Chunks carry `messageId` but no timestamps. | R2 | Send `messageId` at the top level (Tern's `fork_meta`, `lib/acp/src/ext.rs:783`, uses the JetBrains `_meta` form). Add the two rewind calls. Timestamps: logs. | verified |
+
+## 4. Antigravity CLI (`agy acp`, 1.6.4)
+
+| Feature | Native interface has it? | ACP adapter forwards it? | Cheapest route | What Tern must do | Confidence |
+|---|---|---|---|---|---|
+| F1 | `ask_question` prompts (CH:11). | Arrives as permission or elicitation requests, including from child sessions (CH:24, 803). | R1 | Already handled by the elicitation path. Previews and notes: not established. Deadline: R4. | docs |
+| F2 | The TUI has an inline "amend" box on approvals (CH:38). | Permission requests carry `autoReview` metadata (CH:590) and one diff per hunk (CH:684). Amend is not exposed. | none | Reject, then steer with another prompt (`prompt_steering`, `lib/acp/src/ext.rs:83`). | docs |
+| F3 | Modes `default`, `accept-edits`, `plan`, `auto` (CH:1109, 1039). | `/plan` and `/compact` work as prompts (CH:823). | R2 for mode and model | Set mode and model per session. Plan-text editing: not established. | docs |
+| F4 | `agy conversations list` with disk usage (CH:748, 739); `~/.gemini/antigravity-cli/conversation_summaries.db` has `parent_conversation_id` (Tern queries it, `app/tern-acpchat/src/agy.rs:247-255`). | `session/list` with a cwd filter (CH:333). | R3 | Reuse the database for parent relation and titles. Rename, pin, archive: R4. | verified via Tern's reader |
+| F5 | `agy models` (CH:223); binary has JSON tags `context_window`, `is_default`, `display_name`, `effort`. | Every account model is offered; thinking level per session (CH:1094, 1109). | R3 | Try `agy models --output-format json`. Which command emits those tags is unconfirmed. | guess |
+| F6 | Model-side tools `send_message` and `manage_subagents(Action="kill_all")` (bin strings); the TUI messages a subagent with `@<subagent>` or `/btw` (CH:270). | Child prompts are forwarded (CH:803); cancel or close stops children (CH:927). Tern already tails the child transcript (`agy.rs:308-338`). | R3 transcript; R2 control through the model | Ask the root agent in a prompt to message or stop a child (costs a turn). Per-child usage: none; turn usage is combined (CH:824). | verified transcript; control is a guess |
+| F7 | — | Retries are deliberately silent on ACP (CH:873). | none | — | docs |
+| F8 | — | — | R4 | Timers. | docs |
+| F9 | Background commands (CH:30). | The turn stays open until they finish (CH:824); cancel or close stops them (CH:927). | none for tail or kill | — | docs |
+| F10 | — | — | R4 | Tern's LSP. | — |
+| F11 | Not established. | — | none found | — | guess |
+| F12 | `update_steps` with `pending, in_progress, done, skipped, failed` (Tern reads it, `lib/acp/src/ext.rs:633`). Flat. | Yes. | R1; none for groups | — | verified |
+| F13 | Shared server and `/detach` (CH:247) detach rather than pause. | No. | none | — | docs |
+| F14 | Auto-compaction ceiling, overridable with `AGY_CLI_AUTO_COMPACT_OVERRIDE` (CH:332, 400). | `usage_update` after each model call (CH:964); `/usage` returns context and token totals without a model call (CH:359); `/compact` (CH:29). | R1 window; R2 compaction | Set the env var at launch for the threshold; send `/compact`. | docs |
+| F15 | `/context` in the TUI (CH:400). | Only `/usage`. | none found | — | guess |
+| F16 | `agy usage --json` (CH:683): `groups[].buckets[]{window,remaining_fraction,reset_time}`. Binary also has `plan` and `credits` tags. | `/usage` (CH:359). | R3 | Already built (`app/tern-acpchat/src/agy/quota.rs:84`, parser at `:185`); it reuses the CLI's keyring sign-in. Plan and credits may be available in the same output. | verified via Tern's reader |
+| Per-turn usage | — | Capability `agentCapabilities._meta.antigravity.turnUsage` (bin: `schema.AntigravityCapabilitiesMeta`). Payload type `messages.AntigravityUsageUpdateMeta` with field `turnUsage`, value type with tags `inputTokens, outputTokens, totalTokens, thoughtTokens, cachedReadTokens, cachedWriteTokens`. | R1 | Read `usage_update._meta.antigravity.turnUsage`. Tern reads nothing here; the capability appears only in a test fixture (`lib/acp/src/ext.rs:848`). | verified field names; nesting is a guess |
+| F17 | `/rewind` in the TUI (CH:102). | `session/fork` honouring `_meta.jetbrains.air.fork.messageId` (CH:487, 662); `session/resume` without replay (CH:1109). Step timestamps are in `transcript.jsonl` (`app/tern-acpchat/src/agy/steps.rs:22`). | R1 fork; R3 timestamps | Fork is already wired. Rewind and per-turn usage on replay: none. | docs |
+
+## 5. Protocol
+
+Tern pins schema crate 1.13.0 with three unstable features (`Cargo.toml:147`). The latest crate is 1.26.1, whose feature list adds `unstable_quota`, `unstable_session_archive`, `unstable_session_cursors`, `unstable_session_rewind`, `unstable_session_status`, `unstable_token_usage`, `unstable_prompt_suggestions` (https://crates.io/api/v1/crates/agent-client-protocol-schema/1.26.1).
+
+Three things the assignment asked about do not exist in any version I read:
+- **Timestamps:** no field in the v2 draft (0 hits for `timestamp|createdAt` in TS2).
+- **Permission response with updated input:** the outcome is still `{optionId}` (TS2:8269).
+- **`tasks/*` methods:** none; the nearest thing is the background-work list.
+
+| Feature | v1 as Tern compiles it | Uncompiled unstable feature or v2 (name, file:line) | What it would unlock |
+|---|---|---|---|
+| F1 | Elicitation forms (`RS/v1/elicitation.rs`). | URL mode and request/session scope (TS2:1614, 1103). Nothing for previews, notes or deadlines. | Nothing for F1. |
+| F2 | Permission request with tool call and options. | v2 `RequestPermissionRequest{title,description,subject}` (TS2:49); `CommandPermissionSubject{command,cwd,terminalId}` (TS2:1016; `RS/v2/client.rs:2859`). | Shows the exact command. No edit, no reason. |
+| F3 | Plan operations (`RS/v1/plan.rs:109`, `308`). | Nothing further. | — |
+| F4 | List, delete, title update from the agent. | `session/set_title`, `session/archive`, `session/unarchive`, `session/status` (M2:30-35); `SessionInfo.archived` (TS2:3703); `SessionStatusResponse{status: open\|saved, state}` (TS2:3894). In crate 1.26.1. | Rename, archive, running/idle. |
+| F5 | Config options. | `session/options` before a session exists (M2:34; TS2:4489). Option fields are still `value,name,description` (TS2:3412). | Model list without opening a session. No price or window fields. |
+| F6 | `subagent_update` (`RS/v1/client.rs:960`), per-child cancel capability (`:1087`), `session_message` (`:244`). | Child usage through idle state needs `unstable_end_turn_token_usage` (`RS/v1/client.rs:1265`). v2 adds `tool_call/cancel` (M2:42) and `BackgroundSubagent` (TS2:4082). Prompting a child is explicitly excluded (https://agentclientprotocol.com/rfds/subagents.md). | Per-child usage; stop one child. Not messaging. |
+| F7 | `notice` (`RS/v1/client.rs:726`). | v2 `ErrorStopReason{error}` (TS2:4259). No retry fields. | Nothing structured. |
+| F8 | — | v2 `state_update` running / idle / requires_action (TS2:3974; `RS/v2/client.rs:1559`). | Turn state only. |
+| F9 | Client-side terminals. | v2 `terminal_update` and `terminal_output_chunk` (`RS/v2/terminal.rs:197`, `389`; TS2:5108); `terminal/cancel`, `tool_call/cancel` (M2:42-46); background list on every state update (TS2:4014). | Output tail, kill, task list. |
+| F10 | — | `unstable_mcp_over_acp` (`RS/v1/agent.rs:2947`): Tern can serve MCP tools over the ACP pipe. | A Tern "diagnostics" tool the agent calls. |
+| F11 | Tool call content. | Nothing. | — |
+| F12 | `PlanEntry{content,priority,status}` (`RS/v1/plan.rs:455`). | Multiple plans by `planId` (TS2:5298). No groups or dependencies. | Several lists, still flat. |
+| F13 | — | Nothing. | — |
+| F14 | `usage_update`, `compaction_update` (`RS/v1/client.rs:828`). | Nothing for threshold or compaction with instructions. | — |
+| F15 | — | Nothing. | — |
+| F16 | Tern hand-parses `quota/status` (`lib/acp/src/ext.rs:338-377`). | `unstable_quota` in 1.26.1: `QuotaMeter{usedPercent,used,limit,remaining,unit,window,resetsAt,status}` (TS2:3178); `QuotaExceededErrorData` (TS2:4225). | Typed quota. |
+| F17 | Fork without a position (`RS/v1/agent.rs:1182`). | `unstable_end_turn_token_usage`: `PromptResponse.usage` (`RS/v1/agent.rs:3362-3366`, type at `:3455`). Cursors and rewind in 1.26.1: `cursor_update` (TS2:5983), `session/rewind{cursorId}` (TS2:7579), fork by `cursorId` (TS2:7467). v2 (`unstable_protocol_v2`, `RS/lib.rs:51`): `session/resume{replayFrom}` (TS2:7791; `RS/v2/agent.rs:1377`), `replay_complete` (TS2:5633), required `messageId` (TS2:4818), prompt returns `{messageId}` (TS2:4657). | Usage at end of turn; fork or rewind at a message; replay control. No timestamps. |
+
+The other two uncompiled features do not touch F1–F17: `unstable_session_system_prompt` (`RS/v1/agent.rs:3176`) and `unstable_llm_providers` (`RS/v1/agent.rs:3556`).
+
+## Surprises
+
+- **Cursor and Grok Build are separate registry entries.** The registry lists `cursor` (`cursor-agent acp`) and `grok-build` (`@xai-official/grok agent stdio`) side by side (`/tmp/tern-probe/OthersResearch/registry/cursor/agent.json`, `registry/grok-build/agent.json`), and `cursor-agent about` reports a "Grok Build CLI" line (`cursor-mods/commands__about.ts.0.js:18`).
+- **Copilot ships its full schemas.** `schemas/api.schema.json`, `schemas/session-events.schema.json` (232 event types) and a 2.8 MB `changelog.json` are in the package, so future audits need no reverse engineering.
+- **Copilot has rewind with file restore and context attribution**, but only on the SDK transport, not ACP (api:23945, 23232).
+- **Copilot marks read-only shell commands** with `_meta["github.com/copilot"].readOnly` on permission requests (cl:1.0.127).
+- **Vibe has review extensions.** `_review/state`, `baseline`, `turnDiff`, `hunks`, `approve`, `revert` give per-turn diffs and hunk-level accept or revert (VIB `vibe/acp/agent.py:2018-2026`).
+- **Vibe also exposes** `_loops/*` scheduled prompts, `_config/changed`, `_trust/*`, and `PromptResponse._meta.show_feedback_prompt` (agent.py:1487, 694, 2008).
+- **Cursor emits `cursor/task` with `durationMs`** and negotiates `cursor/canvas`, `cursor/pages`, `cursor/plugins` strings elsewhere in the bundle; their payloads were not examined.
+- **Antigravity tags auto-approved tool calls** with `autoReview` metadata, including the escalation trigger (CH:590).
+
+## Live probes worth running
+
+- Copilot: send `clientCapabilities._meta["github.com/copilot"].events` and record the `sessionEvent` notification shape.
+- Antigravity: capture one `usage_update` to confirm where `turnUsage` sits.
+- Cursor: answer `cursor/create_plan` with a `planUri` and see whether the edited file is used.
+- Cursor: dump one `askQuestion` tool call's `rawInput` for the markdown key.
