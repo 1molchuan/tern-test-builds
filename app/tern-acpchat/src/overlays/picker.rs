@@ -81,6 +81,8 @@ struct Row {
 	title:  Option<String>,
 	/// The agent's `_meta` on it (a model's).
 	meta:   Option<acp::Meta>,
+	/// The provider whose logo leads it (a model's).
+	maker:  Option<String>,
 	/// What picking it does.
 	pick:   Pick,
 }
@@ -99,8 +101,14 @@ impl Row {
 			badges: Vec::new(),
 			title: None,
 			meta: None,
+			maker: None,
 			pick,
 		}
+	}
+
+	/// The mark leading the row, as omp's model rows have theirs.
+	fn mark(&self) -> Option<Value> {
+		self.maker.as_deref().map(mark)
 	}
 
 	/// Adds a second line or column.
@@ -108,6 +116,24 @@ impl Row {
 		self.detail = detail;
 		self
 	}
+}
+
+/// The mark of provider `maker`: its logo where Tern has one, else its first
+/// letters.
+fn mark(maker: &str) -> Value {
+	let mut initials = maker.chars().filter(|c| c.is_alphanumeric()).take(2);
+	let text: String = initials
+		.next()
+		.into_iter()
+		.flat_map(char::to_uppercase)
+		.chain(initials)
+		.collect();
+	json!({"text": text, "seed": maker, "icon": format!("provider:{maker}")})
+}
+
+/// The scope that lists provider `maker`'s models alone, named as omp's are.
+fn scope_of(maker: &str) -> String {
+	format!("provider:{maker}")
 }
 
 /// What the rows are, for the parts only some pickers have.
@@ -220,10 +246,80 @@ impl Picker {
 		}
 	}
 
+	/// The providers whose models the switcher lists, as the list first comes
+	/// to each, and how many of each: its scopes, once there are two.
+	fn makers(&self) -> Vec<(&str, usize)> {
+		let mut makers: Vec<(&str, usize)> = Vec::new();
+		if !matches!(self.kind, Kind::Models(_)) {
+			return makers;
+		}
+		for maker in self.rows.iter().filter_map(|row| row.maker.as_deref()) {
+			match makers.iter_mut().find(|(known, _)| *known == maker) {
+				Some((_, count)) => *count += 1,
+				None => makers.push((maker, 1)),
+			}
+		}
+		if makers.len() < 2 {
+			makers.clear();
+		}
+		makers
+	}
+
+	/// The provider whose models show alone, while the list still has it.
+	fn scope(&self) -> Option<&str> {
+		let Kind::Models(models) = &self.kind else {
+			return None;
+		};
+		let scope = models.scope.as_deref()?;
+		let listed = self.makers().iter().any(|(maker, _)| *maker == scope);
+		listed.then_some(scope)
+	}
+
+	/// Shows the models of scope `id` alone; those of every provider when it
+	/// is the one showing or names none.
+	fn set_scope(&mut self, id: &str) {
+		let to = self
+			.makers()
+			.iter()
+			.find(|(maker, _)| scope_of(maker) == id)
+			.map(|(maker, _)| (*maker).to_owned())
+			.filter(|maker| self.scope() != Some(maker));
+		if let Kind::Models(models) = &mut self.kind {
+			models.scope = to;
+		}
+	}
+
+	/// Tab and ⇧Tab: the next provider's models alone, or the one before's,
+	/// every provider's between the last and the first.
+	fn step_scope(&mut self, back: bool) {
+		let makers = self.makers();
+		let Some(last) = makers.len().checked_sub(1) else {
+			return;
+		};
+		let at = self
+			.scope()
+			.and_then(|scope| makers.iter().position(|(maker, _)| *maker == scope));
+		let to = match (at, back) {
+			(None, false) => Some(0),
+			(None, true) => Some(last),
+			(Some(at), false) => (at < last).then(|| at + 1),
+			(Some(at), true) => at.checked_sub(1),
+		};
+		let to = to.map(|at| makers[at].0.to_owned());
+		if let Kind::Models(models) = &mut self.kind {
+			models.scope = to;
+		}
+	}
+
 	/// The ids shown, in order, the `order` prop (groups and ids) and the
 	/// search's hits.
 	fn shown(&self) -> (Vec<String>, Vec<Value>, Map<String, Value>) {
-		let haystacks = self.rows.iter().map(|r| {
+		let scope = self.scope();
+		let rows = self
+			.rows
+			.iter()
+			.filter(|row| scope.is_none_or(|scope| row.maker.as_deref() == Some(scope)));
+		let haystacks = rows.map(|r| {
 			(r, format!("{} {} {}", r.label, r.detail.as_deref().unwrap_or_default(), r.search))
 		});
 		let ranked =
@@ -402,6 +498,9 @@ impl Overlay for Picker {
 				if !r.badges.is_empty() {
 					item["badges"] = json!(r.badges);
 				}
+				if let Some(mark) = r.mark() {
+					item["mark"] = mark;
+				}
 				if let Some(title) = &r.title {
 					item["title"] = json!(title);
 				}
@@ -451,6 +550,7 @@ impl Overlay for Picker {
 			let on = on.clone();
 			picker = picker.on_action_with(*act, move |a| on(Action::Act(a.act.clone())));
 		}
+		let scoped = on.clone();
 		picker =
 			match &self.kind {
 				Kind::Models(models) => {
@@ -461,6 +561,29 @@ impl Overlay for Picker {
 							.on_action_with("level", move |a| {
 								let step = a.value.as_ref().and_then(Value::as_str).unwrap_or_default();
 								on(Action::Level(step.to_owned()))
+							});
+					}
+					let makers = self.makers();
+					if !makers.is_empty() {
+						let scopes: Vec<Value> = makers
+							.iter()
+							.map(|(maker, count)| {
+								json!({
+									"id": scope_of(maker),
+									"label": maker,
+									"mark": mark(maker),
+									"count": count,
+								})
+							})
+							.collect();
+						let active = self.scope().map_or_else(|| "all".to_owned(), scope_of);
+						picker = picker
+							.prop("scopes", scopes)
+							.prop("scope", active)
+							.prop("scopeStyle", "rail")
+							.on_action_with("scope", move |a| {
+								let id = a.value.as_ref().and_then(Value::as_str).unwrap_or_default();
+								scoped(Action::Scope(id.to_owned()))
 							});
 					}
 					picker
@@ -520,6 +643,10 @@ impl Overlay for Picker {
 			self.step_level(if key.is("left") { -1 } else { 1 });
 			return Step::Stay;
 		}
+		if matches!(self.kind, Kind::Models(_)) && key.is("tab") {
+			self.step_scope(key.shift);
+			return Step::Stay;
+		}
 		if let Some(to) = search::move_selection(key, &shown, self.selected.as_deref()) {
 			self.selected = Some(to);
 			return self.more(&shown);
@@ -554,6 +681,10 @@ impl Overlay for Picker {
 				if let Kind::Models(models) = &mut self.kind {
 					models.set_level(step);
 				}
+				Step::Stay
+			},
+			Action::Scope(id) => {
+				self.set_scope(&id);
 				Step::Stay
 			},
 			_ => Step::Stay,

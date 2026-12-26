@@ -45,7 +45,7 @@ versions (`src/changelog.rs`).
 - Permission requests show the whole command, every input and all file changes; reject one with a reason, or send back a changed command
 - Questions from an agent come under a tab each with previews and notes; review your answers before sending, or hide the questions for later
 - Rename, pin and archive an agent's sessions, and see which ones are open or running
-- The model list shows context size, abilities, thinking levels and, where it applies, price; the models you used last come first
+- The model list shows each model's maker, context size, abilities, thinking levels and, where it applies, price; the models you used last come first, and Tab narrows a list of several makers' models to one maker's
 - The line above the composer says what the agent is doing or waiting for, and counts down to the next try when a request failed
 - Background commands show their latest output and leave a line in the chat with their result and run time
 - Agent chats show tokens, cache hits, time worked and output speed, and mark where Claude Code, Codex and OpenCode compact the context

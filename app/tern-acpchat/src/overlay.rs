@@ -40,6 +40,8 @@ pub enum Action {
 	Act(String),
 	/// The picker's level slider was released on a step (its id).
 	Level(String),
+	/// One of the picker's scopes was pressed (its id).
+	Scope(String),
 	/// Native editing in the overlay's field.
 	Edit(Edit),
 	/// Undo in the overlay's field.

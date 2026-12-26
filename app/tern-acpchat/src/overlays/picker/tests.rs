@@ -174,6 +174,112 @@ fn a_legacy_model_is_picked_through_set_model() {
 	}
 }
 
+/// A legacy model list of `ids`, the first current.
+fn models_of(ids: &[&str]) -> legacy::Models {
+	legacy::Models {
+		current:   ids[0].into(),
+		available: ids
+			.iter()
+			.map(|id| legacy::Model {
+				id:          (*id).into(),
+				name:        (*id).into(),
+				description: None,
+			})
+			.collect(),
+	}
+}
+
+/// The model switcher of `agent` over `ids`.
+fn switcher_of(agent: &str, ids: &[&str]) -> Picker {
+	let known = Known { agent: agent.into(), ..Known::default() };
+	Picker::legacy_models(&models_of(ids), None).informed(&known)
+}
+
+#[test]
+fn a_models_row_leads_with_the_logo_of_whoever_makes_it() {
+	let logos = |agent: &str, ids: &[&str]| {
+		let logo = |row: &Row| Some(row.mark()?["icon"].as_str()?.to_owned());
+		let picker = switcher_of(agent, ids);
+		picker.rows.iter().map(logo).collect::<Vec<_>>()
+	};
+	let of = |makers: &[&str]| {
+		let logo = |maker: &&str| Some(format!("provider:{maker}"));
+		makers.iter().map(logo).collect::<Vec<_>>()
+	};
+	// Each built-in agent's models, named as it names them.
+	// Claude Code's aliases name no maker: Anthropic's. Pointed at another
+	// API, its models are whoever's they say.
+	assert_eq!(
+		logos("claude", &["default", "mythos-5-2", "gpt-5.5", "glm-5", "deepseek-chat"]),
+		of(&["anthropic", "anthropic", "openai", "zai", "deepseek"])
+	);
+	assert_eq!(logos("codex", &["gpt-6.2-sol[high]", "6.2 Sol"]), of(&["openai", "openai"]));
+	// Copilot and Antigravity run other makers' models, and their own under
+	// their own mark.
+	assert_eq!(
+		logos("copilot", &["claude-opus-5.5", "gpt-5.5", "raptor-mini"]),
+		of(&["anthropic", "openai", "github-copilot"])
+	);
+	assert_eq!(
+		logos("agy", &["Gemini 3.1 Pro (Low)", "Claude Opus 5.5 (High)", "swe-2"]),
+		of(&["gemini", "anthropic", "google-antigravity"])
+	);
+	assert_eq!(logos("vibe", &["devstral-2", "local"]), of(&["mistral", "mistral"]));
+	// OpenCode names the provider in the id, whatever the model is.
+	assert_eq!(
+		logos("opencode", &["anthropic/claude-opus", "opencode/deepseek-v4-pro", "big-pickle"]),
+		of(&["anthropic", "opencode", "opencode"])
+	);
+	// The user's own agent: what the model says, else the agent itself, so
+	// no row of a list stands without a mark.
+	assert_eq!(logos("my-agent", &["qwen3-coder", "wizard-2"]), of(&["qwen-portal", "my-agent"]));
+}
+
+#[test]
+fn a_list_of_several_makers_models_narrows_to_one_makers_and_back() {
+	let ids = ["opus", "gpt-5.5", "glm-5", "gpt-5.5-mini"];
+	let mut picker = switcher_of("claude", &ids);
+	let makers = |picker: &Picker| {
+		let makers = picker.makers();
+		makers
+			.iter()
+			.map(|(maker, count)| format!("{maker} {count}"))
+			.collect::<Vec<_>>()
+	};
+	assert_eq!(makers(&picker), ["anthropic 1", "openai 2", "zai 1"]);
+	assert_eq!(listed(&picker), ids);
+	picker.action(Action::Scope("provider:openai".into()));
+	assert_eq!(listed(&picker), ["gpt-5.5", "gpt-5.5-mini"]);
+	// A search looks among those only.
+	search_for(&mut picker, "mini");
+	assert_eq!(listed(&picker), ["gpt-5.5-mini"]);
+	picker.action(Action::Act("clear".into()));
+	// The one showing, pressed again, shows them all.
+	picker.action(Action::Scope("provider:openai".into()));
+	assert_eq!(listed(&picker), ids);
+	// Tab walks the makers as the list has them, and past the last shows all.
+	let mut tabbed = Vec::new();
+	for _ in 0..4 {
+		picker.key_press(&Key::named("tab"));
+		tabbed.push(listed(&picker).join(" "));
+	}
+	assert_eq!(tabbed, ["opus", "gpt-5.5 gpt-5.5-mini", "glm-5", ids.join(" ").as_str()]);
+	// Enter picks among what shows.
+	picker.key_press(&Key::named("tab"));
+	picker.key_press(&Key::named("tab"));
+	match picker.key_press(&Key::named("enter")) {
+		Step::Finish(Effect::SwitchModel { model: ModelChoice::Legacy(id), .. }) => {
+			assert_eq!(id, "gpt-5.5");
+		},
+		_ => panic!("Enter sets the first model showing"),
+	}
+	// One maker's list has no rail and ignores Tab.
+	let mut alone = switcher_of("claude", &["opus", "sonnet"]);
+	assert!(alone.makers().is_empty());
+	alone.key_press(&Key::named("tab"));
+	assert_eq!(listed(&alone), ["opus", "sonnet"]);
+}
+
 /// A model option (Sonnet, Opus current) and a thought level option (Low,
 /// Medium current, High).
 fn model_config() -> Vec<acp::SessionConfigOption> {

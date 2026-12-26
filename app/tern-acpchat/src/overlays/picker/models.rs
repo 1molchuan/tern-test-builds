@@ -7,7 +7,9 @@
 //! known.
 //!
 //! What the models cost and can do ([`Picker::inform`]) shows in columns and
-//! on a card beside the sheet.
+//! on a card beside the sheet, and each row leads with its maker's logo
+//! ([`maker`]). A list of several makers' models has them on a rail beside
+//! it, as omp's has its providers: a press, or Tab, shows one's alone.
 
 use std::sync::Arc;
 
@@ -17,6 +19,7 @@ use stencil_acp::{
 	ext::legacy,
 	models::{Catalog, Listed, ModelInfo, Price},
 };
+use tern_icons::Icon;
 use tern_sdk::{Node, ui};
 
 use super::{Kind, MODELS, Pick, Picker, Row, fact};
@@ -49,17 +52,19 @@ type Level = (String, String);
 #[derive(Default)]
 pub(super) struct Models {
 	/// The thought level option, when the session has one.
-	option:  Option<acp::SessionConfigId>,
+	option:           Option<acp::SessionConfigId>,
 	/// Its name.
-	label:   String,
+	label:            String,
 	/// Its values, low to high as the agent lists them.
-	levels:  Vec<Level>,
+	levels:           Vec<Level>,
 	/// The session's.
-	current: Option<String>,
+	current:          Option<String>,
 	/// Where the user moved the slider.
-	moved:   Option<String>,
+	moved:            Option<String>,
 	/// What is known of each model, by row id.
-	about:   Vec<(String, About)>,
+	about:            Vec<(String, About)>,
+	/// The provider whose models show alone, when the list has several's.
+	pub(super) scope: Option<String>,
 }
 
 /// What is known of a model.
@@ -269,6 +274,39 @@ fn dollars(amount: f64) -> String {
 	}
 }
 
+/// The provider whose logo leads `row`, a model of `agent`'s list, and whose
+/// scope lists it, by the id the model directory and Tern's logos know it by.
+///
+/// `OpenCode` says it in the id (`anthropic/claude-…`). Elsewhere it is the
+/// vendor the model's id, name or description tells ([`Icon::of_model`]):
+/// Copilot and Antigravity run several vendors' models, and so does a Claude
+/// Code pointed at another vendor's API. A model that tells none is its
+/// agent's own: a built-in agent's vendor, and for the user's own agent the
+/// agent itself, whose id may name a logo (`gemini`) and else gives the
+/// letters. So every row of a list has a mark.
+fn maker(agent: &str, row: &Row) -> Option<String> {
+	if agent == "opencode"
+		&& let Some((provider, _)) = row.id.split_once('/')
+	{
+		return Some(provider.to_owned());
+	}
+	let told = [Some(row.id.as_str()), Some(row.label.as_str()), row.detail.as_deref()];
+	let vendor = told.into_iter().flatten().find_map(Icon::of_model);
+	if let Some(vendor) = vendor.and_then(|logo| logo.name().strip_prefix("provider-")) {
+		return Some(vendor.to_owned());
+	}
+	let own = match agent {
+		"" => return None,
+		"claude" => "anthropic",
+		"codex" => "openai",
+		"vibe" => "mistral",
+		"copilot" => "github-copilot",
+		"agy" => "google-antigravity",
+		agent => agent,
+	};
+	Some(own.to_owned())
+}
+
 /// `id` as a name when the agent gave none.
 fn title_case(id: &str) -> String {
 	let mut chars = id.chars();
@@ -386,6 +424,7 @@ impl Picker {
 		let silent = Catalog::default();
 		let mut about = Vec::with_capacity(self.rows.len());
 		for row in &mut self.rows {
+			row.maker = maker(&known.agent, row);
 			let listed = Listed {
 				id:          &row.id,
 				name:        Some(&row.label),
