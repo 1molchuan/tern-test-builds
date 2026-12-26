@@ -32,6 +32,14 @@ use crate::{
 const MAX_SESSIONS: usize = 6;
 const MAX_ROWS: usize = 24;
 const REMOTE_REFRESH_COOLDOWN_MS: f64 = 5_000.0;
+/// The role of a chat's own list at the caret: omp answers a `#` with its
+/// prompt actions there.
+const OWN_LIST: &str = "omp.autocomplete";
+/// The class of a grid whose [`OWN_LIST`] gives way to the agents a `#`
+/// lists (`delegate.css` hides it): from the menu opening until it is
+/// dismissed or finds nobody, or, an agent picked, until the chat has taken
+/// its list back.
+const OVER_OWN_LIST: &str = "tn-hash-agents";
 
 #[derive(Clone, PartialEq, Eq)]
 struct Choice {
@@ -311,6 +319,23 @@ fn has_mentions(doc: &Document, grid: GridHandle) -> bool {
 		})
 }
 
+/// Whether drawn overlay `node` is the chat's own list, hidden under the
+/// agents.
+fn gives_way(doc: &Document, grid: GridHandle, node: NodeId) -> bool {
+	doc.has_class(grid.root(), OVER_OWN_LIST)
+		&& doc
+			.attr(node, "data-role")
+			.and_then(|v| v.text())
+			.as_deref()
+			== Some(OWN_LIST)
+}
+
+/// Whether the chat in `grid` draws its own list at the caret.
+fn own_list_drawn(doc: &Document, grid: GridHandle) -> bool {
+	doc.query_all_in(grid.root(), ".sf-overlay[data-role='omp.autocomplete']")
+		.is_ok_and(|nodes| !nodes.is_empty())
+}
+
 fn other_overlay_open(doc: &Document, grid: GridHandle) -> bool {
 	if doc.layer_owns_keys()
 		|| doc
@@ -321,16 +346,21 @@ fn other_overlay_open(doc: &Document, grid: GridHandle) -> bool {
 	}
 	doc.query_all_in(grid.root(), ".sf-overlay, .sf-picker, .pk-inline")
 		.is_ok_and(|nodes| {
-			nodes
-				.into_iter()
-				.any(|n| !doc.has_class(n, "sf-hidden") && doc.attr(n, "hidden").is_none())
+			nodes.into_iter().any(|n| {
+				!doc.has_class(n, "sf-hidden")
+					&& doc.attr(n, "hidden").is_none()
+					&& !gives_way(doc, grid, n)
+			})
 		})
 }
 
-fn layer_overlay_open(doc: &stencil_term::surface::Document) -> bool {
+/// Whether the chat shows something in its layer; `own_list`: its own list
+/// at the caret counts.
+fn layer_overlay_open(doc: &stencil_term::surface::Document, own_list: bool) -> bool {
 	doc.get("layer").is_some_and(|layer| {
 		doc.children(layer).any(|n| {
 			n.kind() != stencil_term::surface::Kind::Toast
+				&& (own_list || n.role() != Some(OWN_LIST))
 				&& n.prop("hidden").and_then(serde_json::Value::as_bool) != Some(true)
 		})
 	})
@@ -356,7 +386,7 @@ fn composer_ready(app: &Tern, id: u64, grid: GridHandle) -> Option<Chat> {
 		|| !surface.listens()
 		|| covered(app, grid)
 		|| doc.has_blocking_overlay()
-		|| layer_overlay_open(doc)
+		|| layer_overlay_open(doc, !app.ui.has_class(grid.root(), OVER_OWN_LIST))
 		|| tern_surface::View::viewing(surface).is_some()
 		|| !doc
 			.focus()
@@ -483,6 +513,7 @@ fn refresh_open(app: &mut Tern) {
 		return;
 	}
 	if next.is_empty() && !query.is_empty() {
+		yield_to_own_list(app, id);
 		close(app);
 		return;
 	}
@@ -532,6 +563,12 @@ pub(super) fn sync(app: &mut Tern) {
 				.set_state(grid.root(), Lookup { tokens, finding, unread });
 		}
 		release(app, id, grid);
+		if app.delegate.is_none()
+			&& app.ui.has_class(grid.root(), OVER_OWN_LIST)
+			&& !own_list_drawn(&app.ui, grid)
+		{
+			app.ui.remove_class(grid.root(), OVER_OWN_LIST);
+		}
 	}
 	let Some(id) = app.delegate.as_ref().map(|menu| menu.origin.pane) else {
 		return;
@@ -593,7 +630,10 @@ pub(super) fn typed(app: &mut Tern, id: u64) {
 		close(app);
 		return;
 	};
+	// The agents come before what the chat itself lists for a `#`.
+	app.ui.add_class(grid.root(), OVER_OWN_LIST);
 	let Some(origin) = composer_ready(app, id, grid) else {
+		yield_to_own_list(app, id);
 		close(app);
 		return;
 	};
@@ -612,7 +652,8 @@ pub(super) fn typed(app: &mut Tern, id: u64) {
 		refresh_remote_agents(app);
 	}
 	let choices = choices(&app.session, id, &query);
-	if choices.is_empty() && !query.is_empty() {
+	if choices.is_empty() && (!query.is_empty() || own_list_drawn(&app.ui, grid)) {
+		yield_to_own_list(app, id);
 		close(app);
 		return;
 	}
@@ -646,6 +687,13 @@ pub(super) fn typed(app: &mut Tern, id: u64) {
 	let picker = Picker { root, origin, query, choices, cursor, word: range };
 	picker.paint(doc);
 	app.delegate = Some(picker);
+}
+
+/// Shows the list the chat in pane `id` draws at the caret again.
+fn yield_to_own_list(app: &mut Tern, id: u64) {
+	if let Some(grid) = app.stage.grid_handle(id) {
+		app.ui.remove_class(grid.root(), OVER_OWN_LIST);
+	}
 }
 
 pub(super) fn close(app: &mut Tern) {
@@ -716,6 +764,7 @@ fn act(app: &mut Tern, id: u64, action: Action) {
 	};
 	let n = menu.choices.len();
 	if matches!(action, Action::Dismiss) || n == 0 || menu.origin.current(&app.session).is_none() {
+		yield_to_own_list(app, id);
 		close(app);
 		return;
 	}
@@ -823,7 +872,7 @@ fn reaches_composer(app: &Tern, id: u64, grid: GridHandle, via: Via) -> bool {
 		Via::Enter => {
 			app.session.focus_id() == Some(id)
 				&& !covered(app, grid)
-				&& !layer_overlay_open(doc)
+				&& !layer_overlay_open(doc, !app.ui.has_class(grid.root(), OVER_OWN_LIST))
 				&& doc
 					.focus()
 					.and_then(|n| doc.get(n))
@@ -2010,6 +2059,41 @@ mod tests {
 		assert!(super::super::softkeys::engaged(&app), "touch typing stays engaged");
 		assert_eq!(app.ui.focused(), Some(input), "composer input kept focus");
 		assert!(app.ui.host_text(input).unwrap().text.starts_with("@["), "tapped agent was inserted");
+	}
+
+	#[test]
+	fn the_agents_come_before_the_list_omp_opens_for_a_hash() {
+		let (mut app, origin, _) = main_chat(&["codex"], false);
+		type_text(&mut app, "#");
+		assert!(app.delegate.is_some());
+		let surface = agents::chat(app.session.pane(origin).unwrap()).unwrap();
+		let open = json!({
+			"sf": surface.id(), "s": surface.seq() + 1,
+			"ops": [["add", "own", "layer", null, {
+				"id": "own", "k": "overlay",
+				"p": {"role": OWN_LIST, "anchor": {"caret": "ed"}}
+			}]]
+		});
+		output(&mut app.session, origin, format!("\x1b_tsp;f;{open}\x1b\\").as_bytes());
+		app.render();
+		let next = app.ui.now + 16.0;
+		stencil_window::update(&mut app, next);
+		let grid = app.stage.grid_handle(origin).unwrap();
+		assert!(own_list_drawn(&app.ui, grid), "omp's list came");
+		assert!(app.delegate.is_some(), "the agents stay");
+		type_text(&mut app, "co");
+		assert!(row_names(&app).iter().any(|name| name.contains("odex")));
+
+		// Words no agent goes by are omp's, and so is the list once the agents
+		// are dismissed.
+		type_text(&mut app, "py");
+		assert!(app.delegate.is_none());
+		assert!(!app.ui.has_class(grid.root(), OVER_OWN_LIST));
+		type_text(&mut app, " #");
+		assert!(app.delegate.is_some());
+		key(&mut app, Key::Escape, false);
+		assert!(app.delegate.is_none());
+		assert!(!app.ui.has_class(grid.root(), OVER_OWN_LIST));
 	}
 
 	#[test]

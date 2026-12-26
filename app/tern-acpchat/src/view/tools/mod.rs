@@ -16,20 +16,25 @@
 //! | `files.rs` | `read` (and read groups), `edit`, `write`, `notebook` |
 //! | `agents.rs` | `task`, `ask`, `plan_mode`, `skill`, `agent_control`, `review`, `compaction` |
 //! | `web.rs` | `web_search` |
+//! | `eval.rs` | `eval`, a read notebook's cells |
+//! | `lsp.rs` | diagnostics an MCP server or tool lists, an edit's late ones |
 //! | `todo.rs` | `todo`, the turn's [`plan`] |
 //! | `generic.rs` | MCP calls and everything else |
 //!
 //! The helpers below (inputs, structured responses, paths, diffs, file rows,
 //! numbered code, notes, JSON trees) are shared by all of them.
 
-mod agents;
+pub(crate) mod agents;
+mod delegate;
+mod eval;
 mod files;
 mod generic;
+mod lsp;
 mod search;
 mod shell;
 #[cfg(test)]
 pub(crate) mod testkit;
-mod todo;
+pub(super) mod todo;
 mod web;
 
 use std::{
@@ -41,10 +46,10 @@ use std::{
 use serde_json::Value;
 use stencil_acp::acp;
 use stencil_filetype::FileType;
-use tern_sdk::ui::{self, BadgeSpec, CodeMark, Hunk, Node, Span, Text, ToolPreview};
+use tern_sdk::ui::{self, BadgeSpec, CodeMark, Hunk, Node, Span, Text, ToolButton, ToolPreview};
 pub use todo::{plan, plan_doc};
 
-use super::{Action, Context};
+use super::{Action, Context, TerminalLookup};
 use crate::{
 	model::{Attachment, Tool, ToolStatus},
 	msg::Msg,
@@ -129,6 +134,13 @@ struct Card {
 	exit:        Option<i32>,
 	/// The node's tone (`tone`: `error`, `warning`, `info`).
 	tone:        Option<&'static str>,
+	/// The user stopped the call, though its agent calls that a failure.
+	stopped:     bool,
+	/// It printed something the head's Copy copies ([`output`]).
+	copies:      bool,
+	/// It is a command the head's Retry asks for again once stopped
+	/// ([`command`]).
+	reruns:      bool,
 	/// Never collapsed by default (omp's `open`: todo; `node` also keeps
 	/// streaming edits and writes open).
 	open:        bool,
@@ -158,6 +170,9 @@ impl Card {
 			intent: None,
 			exit: None,
 			tone: None,
+			stopped: false,
+			copies: false,
+			reruns: false,
 			open: false,
 			inline: false,
 			preview: None,
@@ -191,7 +206,12 @@ pub fn key(id: &str) -> String {
 
 /// The `tool` node of one call.
 pub fn node(tool: &Tool, cx: &Cx<'_>) -> Node<Msg> {
-	let mut card = match tool.name.as_str() {
+	let mut name = tool.name.as_str();
+	let mut card = match name {
+		_ if let Some(card) = delegate::card(tool, cx) => {
+			name = "task";
+			card
+		},
 		"bash" => shell::bash(tool, cx),
 		"proc" => shell::proc(tool, cx),
 		"grep" => search::grep(tool, cx),
@@ -210,8 +230,14 @@ pub fn node(tool: &Tool, cx: &Cx<'_>) -> Node<Msg> {
 		"review" => agents::review(tool, cx),
 		"compaction" => agents::compaction(tool, cx),
 		"todo" => todo::todo(tool, cx),
+		"eval" => eval::eval(tool, cx),
+		_ if lsp::reports(tool) => {
+			name = "lsp";
+			lsp::diagnostics(tool, cx)
+		},
 		_ => generic::generic(tool, cx),
 	};
+	lsp::problems(&mut card, tool, cx);
 	if tool.status == ToolStatus::Error && card.body.is_empty() {
 		let message = error_message(tool).unwrap_or_else(|| {
 			stencil_i18n::tr!("view_tools_mod.tool_failed", tool = card.title.as_str())
@@ -227,13 +253,35 @@ pub fn node(tool: &Tool, cx: &Cx<'_>) -> Node<Msg> {
 	let streams = matches!(tool.name.as_str(), "edit" | "write") && !tool.status.settled();
 	card.open |= streams;
 	let head = Head {
-		key:     &tool.id,
-		name:    &tool.name,
-		status:  tool.status,
+		key: &tool.id,
+		name,
+		status: if card.stopped {
+			ToolStatus::Cancelled
+		} else {
+			tool.status
+		},
 		started: tool.started,
-		took:    tool.took,
+		took: tool.took,
 	};
 	finish(card, &head, cx)
+}
+
+/// What a shell call, an eval or a tool without a shape of its own printed:
+/// what its card's Copy copies.
+pub fn output(tool: &Tool, terminal: TerminalLookup<'_>) -> Option<String> {
+	let text = match tool.name.as_str() {
+		"bash" | "proc" => shell::output(tool, terminal)?,
+		"eval" => output_text(tool)?,
+		_ => generic::output(tool)?,
+	};
+	let text = text.trim_end();
+	(!text.is_empty()).then(|| text.to_owned())
+}
+
+/// The command line a shell call ran, as its card shows it, for a session in
+/// `cwd`; `None` before it is known.
+pub fn command(tool: &Tool, cwd: &Path) -> Option<String> {
+	shell::command(tool, cwd)
 }
 
 /// One node for a run of consecutive file reads (omp's read group): keyed by
@@ -328,14 +376,33 @@ fn finish(card: Card, head: &Head<'_>, cx: &Cx<'_>) -> Node<Msg> {
 	if let Some(note) = note {
 		n = n.note(note);
 	}
+	// One button, as omp has it: a stopped command's Retry, else Copy.
+	if card.reruns && status == ToolStatus::Cancelled {
+		n = n
+			.tools(vec![button("retry", stencil_i18n::tr!("view_tools_mod.retry").into_owned())])
+			.on_action("retry", Msg::Transcript(Action::Rerun(head.key.to_owned())));
+	} else if card.copies {
+		n = n
+			.tools(vec![button("copy", stencil_i18n::tr!("view_tools_mod.copy_output").into_owned())])
+			.on_action("copy", Msg::Transcript(Action::CopyOutput(head.key.to_owned())));
+	}
+	if card.copies || card.reruns {
+		n = n.prop("toolsOpen", true);
+	}
 	if let Some(intent) = card.intent {
 		n = n.intent(intent);
 	}
-	if let Some(tone) = card.tone {
+	// A command that failed may still be a call that worked: its tone has the
+	// folded row show it.
+	let failed = status == ToolStatus::Done && card.exit.is_some_and(|code| code != 0);
+	if let Some(tone) = card.tone.or_else(|| failed.then_some("error")) {
 		n = n.tone(tone);
 	}
 	if has_body {
-		n = n.collapsed(cx.fold(head.key).unwrap_or(!card.open));
+		n = n.collapsed(
+			cx.fold(head.key)
+				.unwrap_or_else(|| !card.open && !cx.folds.opens_tools()),
+		);
 		let preview = card.preview.unwrap_or(if card.inline {
 			Clamp::None
 		} else {
@@ -358,6 +425,11 @@ fn finish(card: Card, head: &Head<'_>, cx: &Cx<'_>) -> Node<Msg> {
 	// When it began, on the clock replies' `at` read: a run of work is timed
 	// from its first step's start to its last one's end.
 	n.prop("at", head.started).children(card.body).into()
+}
+
+/// A head button.
+fn button(id: &str, label: String) -> ToolButton {
+	ToolButton { id: id.to_owned(), label: Some(label), keys: Vec::new() }
 }
 
 // ---------------------------------------------------------------------------
@@ -404,6 +476,11 @@ fn input_bool(tool: &Tool, key: &str) -> Option<bool> {
 /// the edit's `structuredPatch`, …
 fn tool_response(tool: &Tool) -> Option<&Value> {
 	tool.meta.get("claudeCode")?.get("toolResponse")
+}
+
+/// What a call reports beside its text in `rawOutput.metadata` (`OpenCode`).
+fn reported<'a>(tool: &'a Tool, key: &str) -> Option<&'a Value> {
+	tool.raw_output.as_ref()?.get("metadata")?.get(key)
 }
 
 /// Claude's non-execution mark (`_meta.claudeCode.nonExecutionKind`:
@@ -592,11 +669,12 @@ fn file_href(path: &Path, cwd: &Path) -> String {
 	format!("file://{}", absolute(path, cwd).display())
 }
 
-/// The path input of a file call (`file_path`, `path`, `notebook_path`,
-/// Antigravity's `Path`).
+/// The path input of a file call (`file_path`, `path`, `filePath` of Vibe and
+/// old `OpenCode` sessions, `notebook_path`, Antigravity's `Path`).
 fn path_input(tool: &Tool) -> Option<&str> {
 	input(tool, "file_path")
 		.or_else(|| input(tool, "path"))
+		.or_else(|| input(tool, "filePath"))
 		.or_else(|| input(tool, "notebook_path"))
 		.or_else(|| input(tool, "Path"))
 }
@@ -608,6 +686,19 @@ fn path_of(tool: &Tool) -> Option<PathBuf> {
 		.first()
 		.map(|l| l.path.clone())
 		.or_else(|| path_input(tool).map(PathBuf::from))
+}
+
+/// The files an edit or a write changed and left in place, made absolute
+/// against `cwd`.
+pub fn edited(tool: &Tool, cwd: &Path) -> Vec<PathBuf> {
+	let mut paths = files::changed(tool);
+	if paths.is_empty() {
+		paths.extend(path_of(tool));
+	}
+	for path in &mut paths {
+		*path = absolute(path, cwd);
+	}
+	paths
 }
 
 /// The line of the call's only location (ACP `locations[].line`, 1-based),

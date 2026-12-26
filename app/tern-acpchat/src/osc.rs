@@ -70,8 +70,10 @@ impl State {
 pub enum Kind {
 	/// A tool's permission.
 	Permission,
-	/// A question, a plan or a URL to visit.
+	/// A question or a plan.
 	Question,
+	/// A sign-in, in the chat's sheet or in the browser.
+	Auth,
 }
 
 impl Kind {
@@ -80,6 +82,7 @@ impl Kind {
 		match self {
 			Self::Permission => "permission",
 			Self::Question => "question",
+			Self::Auth => "auth",
 		}
 	}
 }
@@ -97,10 +100,10 @@ pub struct StatusMeta<'a> {
 
 /// OSC 7501: the program status report `state=<state>[:kind=<kind>]:app=<app>
 /// [:msg=<base64>][:model=<model>][:tokens=<n>]`, terminated by ST. `kind`
-/// goes with [`State::Blocked`] only, `msg` with blocked and error only (one
-/// control-free line of at most 2048 bytes, dropped when nothing printable
-/// remains), and `tokens` with `working`, `blocked`, `done` and `error` when
-/// non-zero.
+/// goes with [`State::Blocked`] only, `msg` with every state but idle (what
+/// it does, waits on or ended with: one control-free line of at most 2048
+/// bytes, dropped when nothing printable remains), and `tokens` with `working`,
+/// `blocked`, `done` and `error` when non-zero.
 pub fn status(
 	state: State,
 	kind: Option<Kind>,
@@ -121,7 +124,7 @@ pub fn status(
 		.collect();
 	body.push_str(":app=");
 	body.push_str(&app);
-	if matches!(state, State::Blocked | State::Error)
+	if state != State::Idle
 		&& let Some(line) = msg.and_then(status_line)
 	{
 		body.push_str(":msg=");
@@ -138,6 +141,71 @@ pub fn status(
 		body.push_str(&tokens.to_string());
 	}
 	format!("\x1b]7501;{body}\x1b\\").into_bytes()
+}
+
+/// The most bytes of a segment of a record's id, and of the whole id.
+const ID_MAX: (usize, usize) = (32, 128);
+/// The most bytes of a record's title.
+const TITLE_MAX: usize = 192;
+
+/// Adds `name` to record id `id` as its next segment, in the characters an id
+/// takes; one that would make the id too long is left out, so what is under
+/// it counts as its parent's.
+pub fn push_segment(id: &mut String, name: &str) {
+	let segment: String = name
+		.chars()
+		.map(|c| {
+			if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '+' | '-') {
+				c
+			} else {
+				'-'
+			}
+		})
+		.collect();
+	// The end tells calls and numbered names apart.
+	let segment = &segment[segment.len().saturating_sub(ID_MAX.0)..];
+	if !segment.is_empty() && id.len() + 1 + segment.len() <= ID_MAX.1 && id.matches('/').count() < 7
+	{
+		id.push('/');
+		id.push_str(segment);
+	}
+}
+
+/// OSC 7501: the record `id` of a subagent or background command under the
+/// chat's own ([`status`]): `state=<state>:id=<id>[:kind=<kind>]:title=<name>
+/// [:msg=<what it does>][:model=<model>]`.
+pub fn child(
+	id: &str,
+	state: State,
+	kind: Option<Kind>,
+	name: &str,
+	msg: &str,
+	model: Option<&str>,
+) -> Vec<u8> {
+	let mut body = format!("state={}:id={id}", state.name());
+	if let Some(kind) = kind {
+		body.push_str(":kind=");
+		body.push_str(kind.name());
+	}
+	if let Some(name) = status_line(name) {
+		let name = &name[..name.floor_char_boundary(TITLE_MAX)];
+		body.push_str(":title=");
+		body.push_str(&STANDARD.encode(name));
+	}
+	if let Some(msg) = status_line(msg) {
+		body.push_str(":msg=");
+		body.push_str(&STANDARD.encode(msg));
+	}
+	if let Some(model) = model.and_then(status_model) {
+		body.push_str(":model=");
+		body.push_str(&model);
+	}
+	format!("\x1b]7501;{body}\x1b\\").into_bytes()
+}
+
+/// OSC 7501: record `id` and those under it are gone.
+pub fn child_clear(id: &str) -> Vec<u8> {
+	format!("\x1b]7501;state=clear:id={id}\x1b\\").into_bytes()
 }
 
 /// Sanitizes `model` to OSC 7501 `model` characters (`alnum | _ | . | + | - |
@@ -204,6 +272,11 @@ pub fn user_var(name: &str, value: &str) -> Vec<u8> {
 /// The session variable for `agent`'s session `session`.
 pub fn session(agent: &str, session: &str) -> Vec<u8> {
 	user_var(SESSION_VAR, &format!("{agent}:{session}"))
+}
+
+/// Takes the session variable back: the pane runs that chat no more.
+pub fn session_clear() -> Vec<u8> {
+	format!("\x1b]1337;SetUserVar={SESSION_VAR}\x07").into_bytes()
 }
 
 /// OSC 7577: reports how to resume `tern acp` on `agent`'s `session` in `cwd`
@@ -294,12 +367,29 @@ mod tests {
 		Some(String::from_utf8(decoded).expect("utf-8"))
 	}
 
+	/// Tern drops a record whose id is longer than it takes.
 	#[test]
-	fn reports_carry_kind_and_msg_only_where_the_protocol_reads_them() {
+	fn a_record_id_keeps_to_what_tern_takes() {
+		let mut id = String::from("agents");
+		for call in ["toolu_01GWy3ZLe3SC2FGc5oteCZks:generation:2", "ses/a b", "", "x"] {
+			push_segment(&mut id, call);
+		}
+		assert_eq!(id, "agents/3ZLe3SC2FGc5oteCZks-generation-2/ses-a-b/x");
+		for _ in 0..9 {
+			push_segment(&mut id, "0123456789012345678901234567890123456789");
+		}
+		assert!(id.len() <= 128 && id.split('/').count() <= 8, "{id}");
+	}
+
+	#[test]
+	fn reports_carry_kind_only_when_blocked_and_msg_unless_idle() {
 		let empty = StatusMeta::default();
+		let working = status(State::Working, None, "claude", Some("Reading auth.ts"), empty);
+		assert!(working.starts_with(b"\x1b]7501;state=working:app=claude:msg="));
+		assert_eq!(msg_of(&working).as_deref(), Some("Reading auth.ts"));
 		assert_eq!(
-			status(State::Working, None, "claude", Some("x"), empty),
-			b"\x1b]7501;state=working:app=claude\x1b\\"
+			status(State::Idle, None, "claude", Some("x"), empty),
+			b"\x1b]7501;state=idle:app=claude\x1b\\"
 		);
 		assert_eq!(
 			status(State::Done, Some(Kind::Question), "claude", None, empty),

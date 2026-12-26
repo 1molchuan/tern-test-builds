@@ -146,6 +146,9 @@ This uses the persistent Lua state and reset exercised by `carly-lua`.
 | `carly voice connecting\|listening\|speaking\|working\|muted\|error\|off [<level>]` | Sets the voice presentation and meter level; `off` clears the voice state. |
 | `carly heard "<text>"` | Supplies a final recognized voice transcript. |
 | `carly said "<text>"` | Supplies final spoken answer text. |
+| `carly dictation starting\|recording\|transcribing` | Dictates into the focused agent chat's composer, in that phase. |
+| `carly dictation heard "<text>"` | Shows what the dictation has heard so far. |
+| `carly dictation end "<text>"` | Ends the dictation: the text goes into the draft. |
 
 These simulate voice events without connecting a microphone or voice service.
  The level defaults to `0.0`, including when its argument is not a number.

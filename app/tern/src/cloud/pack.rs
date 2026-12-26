@@ -11,7 +11,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 use stencil_git::{GitConfig, Repo};
 
-use super::capture::Capture;
+use super::{
+	capture::Capture,
+	carry::{self, Cli},
+};
 
 const REQUEST: &str = "request.json";
 const BACK: &str = "back.json";
@@ -24,6 +27,9 @@ pub struct Request {
 	pub checkouts:     Vec<CheckoutRequest>,
 	/// Current omp session files to archive.
 	pub conversations: Vec<ConversationRequest>,
+	/// Other agents' sessions to export with the agent's own command.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub chats:         Vec<ChatRequest>,
 	/// Ignored-file patterns included in checkout snapshots.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub include:       Vec<String>,
@@ -47,6 +53,17 @@ pub struct ConversationRequest {
 	pub file: String,
 }
 
+/// A chat's session to export for a saved layout leaf.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatRequest {
+	/// Pane index in the saved tab's reading order.
+	pub pane:    usize,
+	/// The agent's id.
+	pub agent:   String,
+	/// Its session on the machine.
+	pub session: String,
+}
+
 /// Completed return artifacts, written last as `back.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Back {
@@ -54,6 +71,10 @@ pub struct Back {
 	pub checkouts:     Vec<Checkout>,
 	/// Packed conversations and their layout leaves.
 	pub conversations: Vec<Conversation>,
+	/// Exported sessions and their layout leaves; one its agent couldn't
+	/// export isn't here, and its conversation comes back without it.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub chats:         Vec<Conversation>,
 }
 
 /// A checkout's current committed, staged and working-tree state.
@@ -96,17 +117,23 @@ pub fn run(dir: &Path) -> ExitCode {
 /// Packs the request in `dir`, returning the manifest also written to
 /// `back.json`.
 pub fn execute(dir: &Path) -> Result<Back, String> {
-	execute_with(dir, &crate::session::home_dir(), || {
-		crate::omp::command().ok_or_else(|| {
-			stencil_i18n::tr!("daemon.cloud_pack.omp_isn_installed_machine",).into_owned()
-		})
-	})
+	execute_with(
+		dir,
+		&crate::session::home_dir(),
+		|| {
+			crate::omp::command().ok_or_else(|| {
+				stencil_i18n::tr!("daemon.cloud_pack.omp_isn_installed_machine",).into_owned()
+			})
+		},
+		Cli::find,
+	)
 }
 
-fn execute_with(
+pub(super) fn execute_with(
 	dir: &Path,
 	home: &Path,
 	omp: impl Fn() -> Result<Command, String>,
+	cli: impl Fn(&str) -> Option<Cli>,
 ) -> Result<Back, String> {
 	let dir = std::path::absolute(expand(home, dir)).map_err(|e| {
 		stencil_i18n::tr!(
@@ -145,6 +172,7 @@ fn execute_with(
 	let mut back = Back {
 		checkouts:     Vec::with_capacity(request.checkouts.len()),
 		conversations: Vec::with_capacity(request.conversations.len()),
+		chats:         Vec::new(),
 	};
 	for (number, requested) in request.checkouts.iter().enumerate() {
 		let root = expand(home, Path::new(&requested.dir));
@@ -230,6 +258,18 @@ fn execute_with(
 		back
 			.conversations
 			.push(Conversation { pane: conversation.pane, archive });
+	}
+	for (number, chat) in request.chats.iter().enumerate() {
+		let Some(cli) = cli(&chat.agent) else {
+			continue;
+		};
+		let archive = carry::export_name(number);
+		match cli.export_copy(&chat.session, &dir.join(&archive)) {
+			Ok(()) => back.chats.push(Conversation { pane: chat.pane, archive }),
+			Err(error) => {
+				tracing::warn!(agent = %chat.agent, %error, "the agent exported no session");
+			},
+		}
 	}
 	let bytes = serde_json::to_vec(&back).map_err(|e| {
 		stencil_i18n::tr!("daemon.cloud_pack.encode_back_json", e = stencil_i18n::Arg::display(&e),)
@@ -320,12 +360,13 @@ mod tests {
 			serde_json::to_vec(&Request {
 				checkouts:     vec![CheckoutRequest { dir: "~/repo".into(), head: sent.clone() }],
 				conversations: vec![],
+				chats:         vec![],
 				include:       vec![],
 			})
 			.unwrap(),
 		)
 		.unwrap();
-		let back = execute_with(&job, home.path(), || panic!("no omp needed")).unwrap();
+		let back = execute_with(&job, home.path(), || panic!("no omp needed"), |_| None).unwrap();
 		let checkout = &back.checkouts[0];
 		assert_eq!(checkout.head, sent);
 		assert_eq!(checkout.branch.as_deref(), Some("main"));
@@ -364,7 +405,8 @@ mod tests {
 		let dir = tempfile::tempdir().unwrap();
 		fs::write(dir.path().join(BACK), b"stale").unwrap();
 		fs::write(dir.path().join(REQUEST), b"invalid").unwrap();
-		let error = execute_with(dir.path(), dir.path(), || panic!("no omp needed")).unwrap_err();
+		let error =
+			execute_with(dir.path(), dir.path(), || panic!("no omp needed"), |_| None).unwrap_err();
 		assert!(error.contains("request.json"));
 		assert!(!dir.path().join(BACK).exists());
 	}
@@ -381,20 +423,26 @@ mod tests {
 			serde_json::to_vec(&Request {
 				checkouts:     vec![],
 				conversations: vec![ConversationRequest { pane: 3, file: "~/session.jsonl".into() }],
+				chats:         vec![],
 				include:       vec![],
 			})
 			.unwrap(),
 		)
 		.unwrap();
-		let back = execute_with(&job, home.path(), || {
-			let mut command = Command::new("sh");
-			command.args([
-				"-c",
-				"test \"$1\" = session && test \"$2\" = pack && cp \"$3\" \"$4\"",
-				"fixture",
-			]);
-			Ok(command)
-		})
+		let back = execute_with(
+			&job,
+			home.path(),
+			|| {
+				let mut command = Command::new("sh");
+				command.args([
+					"-c",
+					"test \"$1\" = session && test \"$2\" = pack && cp \"$3\" \"$4\"",
+					"fixture",
+				]);
+				Ok(command)
+			},
+			|_| None,
+		)
 		.unwrap();
 		assert_eq!(back.conversations, vec![Conversation {
 			pane:    3,
@@ -402,11 +450,16 @@ mod tests {
 		}]);
 		assert_eq!(fs::read_to_string(job.join("conversation-0.tar")).unwrap(), "fixture session\n");
 		fs::remove_file(job.join("conversation-0.tar")).unwrap();
-		let error = execute_with(&job, home.path(), || {
-			let mut command = Command::new("sh");
-			command.args(["-c", "exit 0", "fixture"]);
-			Ok(command)
-		})
+		let error = execute_with(
+			&job,
+			home.path(),
+			|| {
+				let mut command = Command::new("sh");
+				command.args(["-c", "exit 0", "fixture"]);
+				Ok(command)
+			},
+			|_| None,
+		)
 		.unwrap_err();
 		assert!(error.contains("did not create"));
 		assert!(!job.join(BACK).exists());
@@ -416,8 +469,13 @@ mod tests {
 	fn empty_request_publishes_completion_last_without_omp() {
 		let dir = tempfile::tempdir().unwrap();
 		fs::write(dir.path().join(REQUEST), br#"{"checkouts":[],"conversations":[]}"#).unwrap();
-		let back = execute_with(dir.path(), dir.path(), || panic!("no omp needed")).unwrap();
-		assert_eq!(back, Back { checkouts: vec![], conversations: vec![] });
+		let back =
+			execute_with(dir.path(), dir.path(), || panic!("no omp needed"), |_| None).unwrap();
+		assert_eq!(back, Back {
+			checkouts:     vec![],
+			conversations: vec![],
+			chats:         vec![],
+		});
 		assert_eq!(
 			fs::read(dir.path().join(BACK)).unwrap(),
 			br#"{"checkouts":[],"conversations":[]}"#

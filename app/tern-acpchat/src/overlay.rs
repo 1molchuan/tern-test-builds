@@ -16,9 +16,18 @@ use std::{
 
 use serde_json::Value;
 use stencil_acp::{acp, traffic};
-use tern_sdk::{Key, Node, spans, ui, wire::Edit};
+use stencil_hash::HashMap;
+use tern_sdk::{
+	Key, Node, spans, ui,
+	wire::{Comment, Edit},
+};
 
-use crate::{Target, msg::Msg};
+use crate::{
+	Target,
+	msg::Msg,
+	overlays::{picker::Known, plan_review},
+	sessions::marks,
+};
 
 /// What a node of an overlay reported, routed to the overlay by its key.
 #[derive(Clone, Debug)]
@@ -37,6 +46,13 @@ pub enum Action {
 	Undo,
 	/// A click asked for the keys in field `id`.
 	Focus(String),
+	/// The overlay's document reads this now, after the user's edits.
+	Change(String),
+	/// A comment on the overlay's document: a new one, or the edited note of
+	/// one it has.
+	Comment(Comment),
+	/// The document's comment with this id was deleted.
+	Uncomment(String),
 }
 
 /// What an overlay asks the app to do.
@@ -54,7 +70,22 @@ pub enum Effect {
 		id:       Value,
 		/// The answer.
 		response: acp::CreateElicitationResponse,
+		/// The questions and what the user said to them, for the conversation
+		/// ([`Transcript::asked`](crate::transcript::Transcript::asked)).
+		asked:    Option<Value>,
 	},
+	/// Turn `session/request_permission` `id` down and tell the agent why: no
+	/// answer to it carries words, so they follow as a message.
+	Refuse {
+		/// The request id.
+		id:      Value,
+		/// The rejection.
+		outcome: acp::RequestPermissionOutcome,
+		/// The message.
+		say:     String,
+	},
+	/// What the user decided about a plan.
+	Plan(Box<plan_review::Decision>),
 	/// Sign in with this method.
 	Authenticate(crate::overlays::auth::Method),
 	/// The sign-in sheet was dismissed.
@@ -76,6 +107,8 @@ pub enum Effect {
 		cwd:      Option<PathBuf>,
 		/// Its additional workspace roots (`SessionInfo.additionalDirectories`).
 		add_dirs: Vec<PathBuf>,
+		/// Its title, when it has one.
+		title:    Option<String>,
 	},
 	/// Fetch the next page of sessions from this cursor.
 	MoreSessions(String),
@@ -85,8 +118,25 @@ pub enum Effect {
 	Switch(Target),
 	/// Open another overlay on top.
 	Open(Box<dyn Overlay>),
+	/// Open the model switcher.
+	PickModel,
 	/// Delete a stored session (`session/delete`).
 	DeleteSession(acp::SessionId),
+	/// Name a stored session `title`, at the agent when it can, else in
+	/// Tern's list.
+	RenameSession {
+		/// The session.
+		id:    acp::SessionId,
+		/// Its new name; empty gives one kept here back for the agent's.
+		title: String,
+	},
+	/// Change what the user marked on a stored session.
+	MarkSession {
+		/// The session.
+		id:     acp::SessionId,
+		/// The change.
+		change: marks::Change,
+	},
 	/// Sign out of the agent (`logout`).
 	Logout,
 	/// Switch to the read-only transcript of this launch.
@@ -109,6 +159,8 @@ pub enum Effect {
 	},
 	/// Stop the subagent running in this child session (`session/cancel`).
 	StopSubagent(String),
+	/// Put the finished subagent of this call away.
+	DismissSubagent(String),
 	/// List the sessions of this scope: the sessions picker cleared its rows
 	/// and waits for the scope's first page ([`Feed::Sessions`]).
 	SessionScope(Scope),
@@ -118,8 +170,37 @@ pub enum Effect {
 	Copy(String),
 	/// Put this text in the composer in place of the draft.
 	Draft(String),
-	/// Reopen the session just before this prompt.
-	Rewind(usize),
+	/// Read the account's quota again.
+	RefreshUsage,
+	/// Send the agent its own command for a panel.
+	Ask(Report),
+	/// Show this call where it was made.
+	Reveal(String),
+	/// Stop the background command of this call.
+	StopJob(String),
+	/// Take this folder from the session.
+	RemoveDir(PathBuf),
+	/// Delete the open session and start a new one.
+	DeleteOpen,
+}
+
+/// A command of the agent whose answer a panel shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Report {
+	/// `/context`.
+	Context,
+	/// `/usage`.
+	Usage,
+}
+
+impl Report {
+	/// The command's name.
+	pub const fn command(self) -> &'static str {
+		match self {
+			Self::Context => "context",
+			Self::Usage => "usage",
+		}
+	}
 }
 
 /// A model the model switcher picked.
@@ -174,12 +255,35 @@ pub enum Feed {
 	},
 	/// What the overlay waited for failed.
 	Failed(String),
+	/// What the overlay asked for was refused; what it shows stays.
+	Refused(String),
 	/// The agent deleted this session.
 	Deleted(acp::SessionId),
+	/// The agent named this session.
+	Renamed {
+		/// The session.
+		id:    acp::SessionId,
+		/// Its title now.
+		title: String,
+	},
+	/// What the user marked on the agent's sessions changed.
+	Marks(marks::Map),
+	/// The agent's sessions open in Tern's panes; whether each works.
+	Open(HashMap<String, bool>),
+	/// More is known about the agent's models.
+	Models(Known),
 	/// The subagent roster changed.
-	Agents(Vec<crate::transcript::SubagentRow>),
+	Agents(Vec<crate::overlays::roster::Row>),
 	/// ACP traffic recorded since the last feed, oldest first.
 	TrafficAppend(Vec<traffic::Message>),
+	/// What `/usage` shows changed.
+	Usage(Box<crate::overlays::usage::Data>),
+	/// What `/context` shows changed.
+	Context(Box<crate::overlays::context::Data>),
+	/// What `/session` shows changed.
+	Session(Box<crate::overlays::info::Data>),
+	/// The running commands and subagents changed.
+	Jobs(Vec<crate::overlays::jobs::Job>),
 }
 
 /// One floating panel in the `layer` region, or a question docked over the
@@ -220,6 +324,24 @@ pub trait Overlay {
 	/// took it (else the composer does).
 	fn paste(&mut self, _text: &str) -> bool {
 		false
+	}
+
+	/// Whether the user put it aside to answer later: one line in the dock
+	/// that takes no keys.
+	fn parked(&self) -> bool {
+		false
+	}
+
+	/// Brings it back after it was put aside.
+	fn resume(&mut self) {}
+
+	/// Whether the composer holds the keys under it.
+	fn lent(&mut self, _lent: bool) {}
+
+	/// Answers it unanswered, as the user writes a message instead; `None`
+	/// when a message leaves it open.
+	fn skip(&self) -> Option<Effect> {
+		None
 	}
 
 	/// Data the overlay waited for.
@@ -280,29 +402,68 @@ impl Stack {
 		self.list.last().is_some_and(|o| o.modal()) && !self.lent()
 	}
 
-	/// Whether the composer holds the keys under the docked question on top.
+	/// Whether the composer holds the keys: under the docked question on top,
+	/// or beside one put aside.
 	fn lent(&self) -> bool {
-		self.composer && self.list.last().is_some_and(|o| o.docked())
+		self
+			.list
+			.last()
+			.is_some_and(|o| o.parked() || (self.composer && o.docked()))
 	}
 
 	/// Gives the composer the keys under the docked question on top (a click
 	/// on its folded row); whether it took them.
 	pub fn lend(&mut self) -> bool {
-		let lend = !self.lent() && self.list.last().is_some_and(|o| o.docked());
-		self.composer |= lend;
-		lend
+		if self.lent() {
+			return false;
+		}
+		let Some(top) = self.list.last_mut().filter(|o| o.docked()) else {
+			return false;
+		};
+		top.lent(true);
+		self.composer = true;
+		true
 	}
 
 	/// Gives the keys back to the docked question the composer held them
 	/// under; whether it had them.
 	pub fn reclaim(&mut self) -> bool {
-		std::mem::take(&mut self.composer) && self.list.last().is_some_and(|o| o.docked())
+		let held = std::mem::take(&mut self.composer);
+		let Some(top) = self.list.last_mut().filter(|o| held && o.docked()) else {
+			return false;
+		};
+		top.lent(false);
+		true
 	}
 
 	/// Whether the composer folds under a docked question that holds the
 	/// keys.
 	pub fn folded(&self) -> bool {
-		self.list.iter().any(|o| o.docked()) && !self.lent()
+		self.list.iter().any(|o| o.docked() && !o.parked()) && !self.lent()
+	}
+
+	/// Whether a message written under the question on top skips it.
+	pub fn skips(&self) -> bool {
+		let top = self.list.last().filter(|o| o.docked());
+		top.is_some_and(|o| o.skip().is_some())
+	}
+
+	/// Closes the question the user wrote a message in place of answering; what
+	/// answers it. `None` when the question holds the keys: the message came
+	/// from elsewhere.
+	pub fn skip(&mut self) -> Option<Effect> {
+		if !self.lent() {
+			return None;
+		}
+		let effect = self.list.last()?.skip()?;
+		self.list.pop();
+		self.composer = false;
+		Some(effect)
+	}
+
+	/// Whether a question the agent waits on is docked over the composer.
+	pub fn asks(&self) -> bool {
+		self.list.iter().any(|o| o.docked())
 	}
 
 	/// Hands `feed` to overlay `key`, when open.
@@ -312,8 +473,16 @@ impl Stack {
 		}
 	}
 
-	/// A key for the top overlay, unless it lent the composer the keys.
+	/// A key for the top overlay, unless it lent the composer the keys. ⌥H
+	/// brings back a question put aside.
 	pub fn key_press(&mut self, key: &Key) -> Outcome {
+		if let Some(top) = self.list.last_mut()
+			&& top.parked()
+			&& key.is("alt+h")
+		{
+			top.resume();
+			return Outcome::Taken(None);
+		}
 		if self.lent() {
 			return Outcome::Pass;
 		}
@@ -336,6 +505,7 @@ impl Stack {
 		let at = self.list.iter().position(|o| o.key() == key)?;
 		if self.list[at].docked() {
 			self.composer = false;
+			self.list[at].lent(false);
 		}
 		let step = self.list[at].action(action);
 		self.apply(at, step)
@@ -430,11 +600,17 @@ pub struct Button<'a> {
 /// The row of buttons at the bottom of an ask sheet (`omp.actions`, keyed
 /// `actions`): the sheet's (or its body's) last child.
 pub fn actions_row(key: &str, buttons: &[Button<'_>]) -> Node<Msg> {
+	actions_after(None, key, buttons)
+}
+
+/// [`actions_row`] with `lead` at its start, apart from the answers.
+pub fn actions_after(lead: Option<Node<Msg>>, key: &str, buttons: &[Button<'_>]) -> Node<Msg> {
 	ui::row()
 		.align("center")
 		.gap("sm")
 		.key("actions")
 		.role("omp.actions")
+		.children(lead)
 		.child(ui::spacer().grow(1.0).key("fill"))
 		.children(buttons.iter().map(|b| {
 			let row = ui::row()
@@ -451,6 +627,65 @@ pub fn actions_row(key: &str, buttons: &[Button<'_>]) -> Node<Msg> {
 		.into()
 }
 
+/// A button that puts a question aside (⌥H), for the start of its actions.
+pub fn hide_button(key: &str) -> Node<Msg> {
+	let label = stencil_i18n::tr!("overlay.hide");
+	ui::row()
+		.align("center")
+		.gap("xs")
+		.key("hide")
+		.role("omp.btn")
+		.title(stencil_i18n::tr!("overlay.hide_until_ready").into_owned())
+		.actions(ui::Actions::new().click("hide"))
+		.on_click(msg(key, Action::Act("hide".to_owned())))
+		.child(ui::text(label.into_owned()).key("label"))
+		.child(ui::kbd(["alt", "h"]).key("keys"))
+		.into()
+}
+
+/// A question put aside: one line of what it asks with the button `leave`
+/// that ends it and Show, as omp's hidden ask. `role` names what it is, so
+/// Tern still files it as one; omp's own `omp.editor.ask.hidden` would read
+/// as the composer, which stays under this one.
+pub fn parked_node(
+	key: &str,
+	role: &str,
+	kind: &str,
+	summary: &str,
+	leave: &Button<'_>,
+) -> Node<Msg> {
+	let show = stencil_i18n::tr!("overlay.show");
+	let button = |act: &str, label: &str, title: String| {
+		ui::row()
+			.align("center")
+			.gap("xs")
+			.key(act)
+			.role("omp.btn")
+			.title(title)
+			.on_click(msg(key, Action::Act(act.to_owned())))
+			.child(ui::text(label).key("label"))
+	};
+	let summary = ui::text(vec![
+		ui::span(format!("{kind}  ")).style("muted"),
+		ui::span(summary.trim().lines().next().unwrap_or_default()),
+	])
+	.key("summary")
+	.role("omp.ask.summary")
+	.truncate("end");
+	let actions = ui::row()
+		.align("center")
+		.gap("sm")
+		.key("actions")
+		.role("omp.actions")
+		.child(summary)
+		.child(button(leave.act, leave.label, leave.label.to_owned()))
+		.child(
+			button("show", &show, stencil_i18n::tr!("overlay.show_the_question").into_owned())
+				.tone("accent"),
+		);
+	ui::col().key(key).role(role).child(actions).into()
+}
+
 /// One row of an ask sheet's option list.
 pub struct Choice {
 	/// The row's key (unique in the list, no `.`).
@@ -459,6 +694,8 @@ pub struct Choice {
 	pub label:       String,
 	/// A second line.
 	pub detail:      Option<String>,
+	/// The user's note on it, after the second line.
+	pub note:        Option<String>,
 	/// An icon before the label.
 	pub icon:        Option<&'static str>,
 	/// A checked checkbox row.
@@ -476,6 +713,7 @@ impl Choice {
 			id:          id.into(),
 			label:       label.into(),
 			detail:      None,
+			note:        None,
 			icon:        None,
 			checked:     false,
 			role:        "omp.ask.option",
@@ -485,10 +723,16 @@ impl Choice {
 }
 
 /// An ask sheet's choices. Only the list holding the keys highlights a row.
-pub fn option_list(key: &str, choices: &[Choice], selected: Option<String>) -> Node<Msg> {
+/// `list_key` is its own key.
+pub fn option_list(
+	key: &str,
+	list_key: &str,
+	choices: &[Choice],
+	selected: Option<String>,
+) -> Node<Msg> {
 	let (select, activate) = (key.to_owned(), key.to_owned());
 	let mut list = ui::list()
-		.key("options")
+		.key(list_key)
 		.role("omp.ask.options")
 		.on_select(move |item| msg(&select, Action::Select(item.to_owned())))
 		.on_activate(move |item| msg(&activate, Action::Activate(item.to_owned())));
@@ -500,13 +744,21 @@ pub fn option_list(key: &str, choices: &[Choice], selected: Option<String>) -> N
 			let mut item = ui::item(spans![c.label.as_str()])
 				.key(c.id.as_str())
 				.role(c.role);
-			if let Some(detail) = &c.detail {
-				let span = ui::span(detail.as_str());
-				item = item.detail(if c.role == "omp.ask.other" {
+			let mut detail = Vec::new();
+			if let Some(text) = &c.detail {
+				let span = ui::span(text.as_str());
+				detail.push(if c.role == "omp.ask.other" {
 					span.style("dim")
 				} else {
 					span
 				});
+			}
+			if let Some(note) = &c.note {
+				detail.push(ui::span("  ✎ ").style("dim"));
+				detail.push(ui::span(note.replace('\n', " ")).style("em"));
+			}
+			if !detail.is_empty() {
+				item = item.detail(detail);
 			}
 			// chosen: a radio fills with its dot, a checkbox with a check (as
 			// omp's ask)

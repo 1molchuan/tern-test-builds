@@ -51,5 +51,6 @@ mod tool_confirm;
 mod trace;
 mod transition;
 mod tray;
+mod turn_menu;
 mod view;
 mod web;

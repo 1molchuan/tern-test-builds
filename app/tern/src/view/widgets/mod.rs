@@ -272,8 +272,12 @@ pub fn toggle(app: &mut Tern) {
 /// shows it; while a card shows, the wake may be its own background job's
 /// ([`feeds::Feeds::wake`]), so the card reads again.
 pub fn poll(app: &mut Tern) {
-	if feeds::poll(app) || cards::shown(app).is_some() {
+	let news = feeds::poll(app);
+	if news || cards::shown(app).is_some() {
 		sync(app);
+	}
+	if news && app.agent_panel.shows_usage() {
+		app.render_heard();
 	}
 }
 
@@ -333,7 +337,7 @@ pub fn sync(app: &mut Tern) {
 		app.ui.toggle_class(html, each.class(), each == look);
 	}
 	// A hidden bar needs to stop the feeds once, not on every output frame.
-	if shows || was_shown {
+	if shows || was_shown || app.agent_panel.shows_usage() {
 		feeds::sync(app);
 	}
 	if shows {

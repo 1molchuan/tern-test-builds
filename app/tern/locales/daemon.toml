@@ -10785,6 +10785,41 @@ vi = "Thẻ cục bộ chưa được mở"
 zh-Hans = "未打开本地标签页"
 zh-Hant = "未開啟本地分頁"
 
+[daemon.cloud_carry.write]
+en = "cannot pack the conversation with {agent}: {error}"
+zh-Hans = "无法打包与 {agent} 的对话：{error}"
+zh-Hant = "無法封裝與 {agent} 的對話：{error}"
+
+[daemon.cloud_carry.leave]
+en = "The conversation with {agent} didn't come along: {error}"
+zh-Hans = "与 {agent} 的对话没有带过来：{error}"
+zh-Hant = "與 {agent} 的對話沒有帶過來：{error}"
+
+[daemon.cloud_carry.read]
+en = "cannot read the conversation in {file}: {error}"
+zh-Hans = "无法读取 {file} 中的对话：{error}"
+zh-Hant = "無法讀取 {file} 中的對話：{error}"
+
+[daemon.cloud_carry.not_handed_over]
+en = "The {agent} chat didn't hand over its conversation; restart or close that chat, then try again"
+zh-Hans = "{agent} 的聊天没有交出对话；请重新打开或关闭该聊天，然后重试"
+zh-Hant = "{agent} 的聊天沒有交出對話；請重新開啟或關閉該聊天，然後重試"
+
+[daemon.cloud_carry.waiting_agents]
+en = "Waiting for the agents to finish…"
+zh-Hans = "正在等待智能体完成…"
+zh-Hant = "正在等待智慧代理完成…"
+
+[daemon.cloud_carry.agent_didn_end_send_again]
+en = "An agent didn't end in time; send to cloud again once it has"
+zh-Hans = "有智能体未能及时退出；请等它退出后再发送到云端"
+zh-Hant = "有智慧代理未能及時退出；請等它退出後再傳送到雲端"
+
+[daemon.cloud_carry.agent_didn_end_bring_back]
+en = "An agent didn't end in time; try bring back after it exits"
+zh-Hans = "有智能体未能及时退出；请等它退出后再尝试取回"
+zh-Hant = "有智慧代理未能及時退出；請等它退出後再嘗試取回"
+
 [daemon.cloud_capture.create]
 en = "cannot create {dir}: {e}"
 ar = "تعذّر إنشاء {dir}: {e}"

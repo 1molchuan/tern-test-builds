@@ -129,6 +129,11 @@
 			}
 		}
 
+		/* a finished item's receipt: its View shows without the hover a finger has none of */
+		.sf-main [data-role='omp.fleet.receipt'] > [data-role='omp.fleet.receipt.acts'] {
+			opacity: 1;
+		}
+
 		/* rewind's Rewind here: the one solid primary, flat over the reader's accent gradient */
 		.sf-row[data-role='omp.rewind.bar'] .sf-row.sf-rw-primary.sf-act {
 			border-radius: var(--ctl-r-touch);

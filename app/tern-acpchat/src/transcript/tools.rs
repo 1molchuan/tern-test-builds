@@ -3,6 +3,32 @@
 
 use super::*;
 
+/// The script of a Copilot `sql` call that may add to-dos.
+fn todo_script(tool: &Tool) -> Option<String> {
+	let sql = tool.raw_input.as_ref()?.get("query")?.as_str()?;
+	(sql.contains("todos") || sql.contains("todo_deps")).then(|| sql.to_owned())
+}
+
+/// Vibe sends what a command prints in pieces, each as the call's whole
+/// content: they gather in its terminal buffer. A failure's content is its
+/// message and stays.
+fn stream_shell(tool: &mut Tool, content_changed: bool) {
+	if tool.meta.get("effect_kind").and_then(Value::as_str) != Some("shell") {
+		return;
+	}
+	let buf = tool.term.get_or_insert_default();
+	if content_changed && tool.status != ToolStatus::Error && !buf.ended {
+		for content in tool.content.drain(..) {
+			if let acp::ToolCallContent::Content(c) = content
+				&& let acp::ContentBlock::Text(t) = c.content
+			{
+				buf.output.push_str(&t.text);
+			}
+		}
+	}
+	buf.ended = tool.status.settled();
+}
+
 impl Transcript {
 	/// Runs `f` on call `id`, bumping its entry's revision (and its
 	/// ancestors' entries').
@@ -107,9 +133,12 @@ impl Transcript {
 			tool.took = Some(0);
 		}
 		let threads = receiver_threads(&tool);
+		let todos = todo_script(&tool);
 		self.place(tool, parent, now);
-		self.track_job(&id);
-		self.claim_threads(&id, threads);
+		self.read_todos(todos);
+		self.track_task(&id);
+		self.track_job(&id, now);
+		self.claim_threads(&id, threads, now);
 	}
 
 	/// A `tool_call_update`: a PATCH, absent fields keep their value.
@@ -127,11 +156,10 @@ impl Transcript {
 		let live = self.live.is_some();
 		// Once a launch resolves, only the child can settle its card. The
 		// adapter can repeat the launch status while patching the result.
-		let observed = update.fields.status.is_some()
-			&& self
-				.agents
-				.iter()
-				.any(|a| matches!(a.log, Log::Local(_)) && a.call == id);
+		let observed = self
+			.agents
+			.iter()
+			.any(|a| a.call == id && a.outlives_its_turn());
 		let threads = self.with_tool(&id, |tool| {
 			let f = update.fields;
 			let content_changed = f.content.is_some();
@@ -144,7 +172,9 @@ impl Transcript {
 			if let Some(title) = f.title {
 				tool.title = title;
 			}
-			if let Some(content) = f.content {
+			if let Some(content) = f.content
+				&& !observed
+			{
 				tool.content = shown(content);
 			}
 			if let Some(locations) = f.locations {
@@ -160,20 +190,43 @@ impl Transcript {
 				&& !observed
 			{
 				tool.status = ToolStatus::from_acp(status);
+				if tool.status == ToolStatus::Error
+					&& tool
+						.raw_output
+						.as_ref()
+						.is_some_and(ext::opencode::turned_down)
+				{
+					tool.status = ToolStatus::Cancelled;
+				}
 				if tool.status.settled() && tool.took.is_none() {
 					tool.took = Some(now.saturating_sub(tool.started));
 				}
 			}
 			merge_meta(tool, update.meta.as_ref());
 			tool.resolve();
+			stream_shell(tool, content_changed);
 			if content_changed {
 				tool.images = upload(&tool.content, read_image(tool, live), blob);
 			}
 			receiver_threads(tool)
 		});
-		self.track_job(&id);
+		let todos = self.tool(&id).and_then(todo_script);
+		self.read_todos(todos);
+		if self.tool(&id).is_some_and(|tool| tool.status.settled()) {
+			self.asked = now;
+		}
+		self.track_task(&id);
+		self.track_job(&id, now);
 		if let Some(threads) = threads {
-			self.claim_threads(&id, threads);
+			self.claim_threads(&id, threads, now);
+		}
+	}
+
+	/// Keeps the to-dos' dependencies a [`todo_script`] records; the plan
+	/// Copilot sends after it has only the to-dos.
+	fn read_todos(&mut self, sql: Option<String>) {
+		if let Some(sql) = sql {
+			self.todo_graph.read(&sql);
 		}
 	}
 
@@ -256,6 +309,7 @@ impl Transcript {
 				None => {},
 			}
 		});
+		self.track_task(&task.tool_call_id);
 	}
 
 	/// Cursor's `cursor/generate_image`: an image card titled by the
@@ -354,17 +408,6 @@ impl Transcript {
 		});
 		if found.is_none() {
 			tracing::debug!(tool_call_id, "outcome of an unknown plan; dropped");
-		}
-	}
-
-	/// Codex threads `threads` run subagents of call `id`; a subagent's
-	/// session stays its own card's.
-	pub(super) fn claim_threads(&mut self, id: &str, threads: Vec<String>) {
-		for thread in threads {
-			if self.agents.iter().any(|agent| agent.id == thread) {
-				continue;
-			}
-			self.threads.insert(thread, id.to_owned());
 		}
 	}
 }

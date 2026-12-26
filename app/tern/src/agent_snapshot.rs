@@ -99,20 +99,16 @@ pub fn snapshot(
 	let surface = chat_surface(screen);
 	let doc = surface.map(Surface::doc);
 
-	// Model: OSC 7501 `model=` takes precedence over chat dock scraping.
-	let raw_model = current
-		.and_then(|r| r.model.as_deref())
-		.or_else(|| records.get("").and_then(|r| r.model.as_deref()))
-		.map(str::to_owned)
-		.or_else(|| doc.and_then(dock_model))
-		.unwrap_or_default();
-	let (vendor, model) = normalize_model(&raw_model, &app);
+	let (vendor, model) = normalize_model(&raw_model(records, doc), &app);
 
 	// Subagent count: running tray/HUD agents or child OSC 7501 records.
 	let osc_subs = records
 		.iter()
 		.filter(|r| {
-			!r.id.is_empty() && matches!(r.state, StatusState::Working | StatusState::Blocked)
+			// `jobs/…` are commands running in the background (Tern's own chat).
+			!r.id.is_empty()
+				&& !r.id.starts_with("jobs/")
+				&& matches!(r.state, StatusState::Working | StatusState::Blocked)
 		})
 		.count();
 	let chat_subs = doc.map_or(0, chat_subagent_count);
@@ -123,10 +119,7 @@ pub fn snapshot(
 
 	// Tokens: OSC 7501 `tokens=` takes precedence, else latest chat
 	// usage/context.
-	let tokens = current
-		.and_then(|r| r.tokens)
-		.or_else(|| records.get("").and_then(|r| r.tokens))
-		.or_else(|| doc.and_then(chat_tokens));
+	let tokens = tokens(screen);
 
 	// Current step: active child OSC record, else running tool card, else
 	// working label, else status msg.
@@ -152,6 +145,73 @@ pub fn snapshot(
 	};
 
 	Snapshot { app, vendor, model, title: clean_title, step, progress, tokens, subs, done }
+}
+
+/// An agent's model, spending and step, as a card of it tells them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Brief {
+	/// Its model as its program names it.
+	pub raw_model: String,
+	/// The same for a person (`Opus 4.5`).
+	pub model:     String,
+	/// What its session cost, as its dock tells it (`$0.42`).
+	pub cost:      Option<String>,
+	/// The share of its context in use (0–1).
+	pub context:   Option<f64>,
+	/// What it does now.
+	pub step:      String,
+	/// Why it stopped, when it failed and says so.
+	pub failure:   String,
+}
+
+/// Reads a [`Brief`] off `screen`: its status reports and its chat's dock,
+/// never the transcript but for the tool that runs.
+#[must_use]
+pub fn brief(screen: &Screen, app: &str) -> Brief {
+	let records = screen.status();
+	let doc = chat_surface(screen).map(Surface::doc);
+	let dock = doc.and_then(|doc| Some((doc, doc.get("dock")?)));
+	let part = |wanted: &str| {
+		let (doc, dock) = dock?;
+		find_node(doc, dock, &|n| role(n) == wanted).map(|n| (doc, n))
+	};
+	let raw_model = raw_model(records, doc);
+	let model = normalize_model(&raw_model, app).1;
+	let cost = part("omp.composer.usage")
+		.map(|(doc, n)| collapse_spaces(&node_text(doc, n)))
+		.filter(|text| !text.is_empty());
+	let context = part("omp.composer.context")
+		.and_then(|(_, n)| n.props().get("value")?.as_f64())
+		.filter(|share| *share > 0.0)
+		.map(|share| share.min(1.0));
+	Brief {
+		model: if model.is_empty() {
+			raw_model.clone()
+		} else {
+			model
+		},
+		raw_model,
+		cost,
+		context,
+		step: current_step(records, doc),
+		failure: records
+			.current()
+			.filter(|r| r.state == StatusState::Error)
+			.and_then(|r| r.msg.as_deref())
+			.map_or_default(strip_markdown),
+	}
+}
+
+/// The model an agent reports for itself, else for what is under it, else the
+/// one its chat's dock shows.
+fn raw_model(records: &stencil_term::status::Records, doc: Option<&Document>) -> String {
+	records
+		.get("")
+		.and_then(|r| r.model.as_deref())
+		.or_else(|| records.current().and_then(|r| r.model.as_deref()))
+		.map(str::to_owned)
+		.or_else(|| doc.and_then(dock_model))
+		.unwrap_or_default()
 }
 
 /// The `role` prop of `node`, empty when absent.
@@ -914,19 +974,34 @@ fn clean_pane_title(title: &str, app: &str) -> String {
 	truncate_words(trimmed, 72)
 }
 
-fn chat_tokens(doc: &Document) -> Option<u64> {
-	// Check latest `omp.turn.usage` node in `main`.
-	if let Some(main) = doc.get("main") {
-		let mut last_usage: Option<&Node> = None;
-		find_last_role(doc, main, "omp.turn.usage", &mut last_usage);
-		if let Some(node) = last_usage {
-			let text = node_text(doc, node);
-			if let Some(t) = parse_usage_tokens(&text) {
-				return Some(t);
-			}
-		}
-	}
-	// Check dock context tooltip/label (`182K of 200K tokens`).
+/// The tokens `screen`'s agent says it used: OSC 7501's `tokens=`, else its
+/// chat's latest usage or context.
+fn tokens(screen: &Screen) -> Option<u64> {
+	reported_tokens(screen).or_else(|| {
+		let doc = chat_surface(screen)?.doc();
+		turn_tokens(doc).or_else(|| context_tokens(doc))
+	})
+}
+
+/// The tokens `screen`'s agent reports (OSC 7501's `tokens=`).
+pub fn reported_tokens(screen: &Screen) -> Option<u64> {
+	let records = screen.status();
+	records
+		.current()
+		.and_then(|r| r.tokens)
+		.or_else(|| records.get("").and_then(|r| r.tokens))
+}
+
+/// The tokens chat `doc`'s latest turn tells, in its transcript (`main`). It
+/// reads the whole transcript where no turn does.
+pub fn turn_tokens(doc: &Document) -> Option<u64> {
+	let node = last_role(doc, doc.get("main")?, "omp.turn.usage")?;
+	parse_usage_tokens(&node_text(doc, node))
+}
+
+/// The tokens in chat `doc`'s context, as its dock tells them
+/// (`182K of 200K tokens`).
+pub fn context_tokens(doc: &Document) -> Option<u64> {
 	if let Some(dock) = doc.get("dock")
 		&& let Some(node) = find_node(doc, dock, &|n| {
 			n.props()
@@ -942,13 +1017,13 @@ fn chat_tokens(doc: &Document) -> Option<u64> {
 	None
 }
 
-fn find_last_role<'a>(doc: &'a Document, node: &'a Node, target: &str, out: &mut Option<&'a Node>) {
-	if role(node) == target {
-		*out = Some(node);
-	}
-	for child in doc.children(node) {
-		find_last_role(doc, child, target, out);
-	}
+/// The last node of role `target` at or below `node`, looked for from the
+/// end: a transcript is long and its latest turn is what is asked about.
+fn last_role<'a>(doc: &'a Document, node: &'a Node, target: &str) -> Option<&'a Node> {
+	doc.children(node)
+		.rev()
+		.find_map(|child| last_role(doc, child, target))
+		.or_else(|| (role(node) == target).then_some(node))
 }
 
 fn last_turn_receipt(doc: &Document) -> DoneStats {

@@ -10,7 +10,9 @@
 //! ← {"id":1,"fork":{"ok":{"block":13}}}
 //! ```
 //!
-//! The chat's extra folders (`--add-dir`) can't ride on that command: each
+//! What the copy starts with ([`Branch`]: where the conversation is cut, the
+//! prompt in its composer) and the chat's extra folders (`--add-dir`) can't
+//! ride on that command: each
 //! fork leaves a [`Handoff`] in a file of its own under the cache's
 //! `forks/`, names its token in the op, and the daemon starts the forked
 //! chat with `--handoff TOKEN`, which takes
@@ -28,7 +30,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tern_acpchat::ForkRequest;
+use tern_acpchat::{Branch, ForkRequest};
 
 use crate::daemon::handoff_token;
 
@@ -49,15 +51,18 @@ const FORKS: &str = "forks";
 pub(super) struct Handoff {
 	/// The forking chat's extra folders.
 	#[serde(default)]
-	pub(super) dirs: Vec<PathBuf>,
+	pub(super) dirs:   Vec<PathBuf>,
+	/// What the copy starts with.
+	#[serde(default)]
+	pub(super) branch: Branch,
 }
 
 /// Forks this pane's chat into a new pane to its right as `request` says,
-/// handing it the request's folders under `cache`; the error is what to
-/// tell the user.
-pub(super) fn fork_pane(cache: &Path, request: &ForkRequest<'_>) -> Result<(), String> {
+/// handing it the request's folders and branch under `cache`; the error is
+/// what to tell the user.
+pub(super) fn fork_pane(cache: &Path, request: ForkRequest<'_>) -> Result<(), String> {
 	let _span = tracing::debug_span!("acp_fork_pane", session = request.session).entered();
-	let handoff = Handoff { dirs: request.add_dirs.to_vec() };
+	let handoff = Handoff { dirs: request.add_dirs.to_vec(), branch: request.branch };
 	let forks = cache.join(FORKS);
 	hand_over(&handoff, |handoff| leave(&forks, handoff, SystemTime::now()), ask_daemon)
 }
@@ -133,7 +138,11 @@ fn leave(forks: &Path, handoff: &Handoff, now: SystemTime) -> io::Result<PathBuf
 	sweep(forks, now);
 	let temp = forks.join(format!("{stem}.tmp"));
 	let entry = forks.join(format!("{stem}.json"));
-	let written = fs::File::create_new(&temp)
+	// It can hold what was said in the chat.
+	let written = stencil_os::fs::private_files()
+		.write(true)
+		.create_new(true)
+		.open(&temp)
 		.and_then(|mut file| io::Write::write_all(&mut file, &json))
 		.and_then(|()| fs::rename(&temp, &entry));
 	if let Err(error) = written {
@@ -222,7 +231,7 @@ mod tests {
 	use super::*;
 
 	fn handoff(dirs: &[&str]) -> Handoff {
-		Handoff { dirs: dirs.iter().map(PathBuf::from).collect() }
+		Handoff { dirs: dirs.iter().map(PathBuf::from).collect(), branch: Branch::default() }
 	}
 
 	/// The token `entry` is taken by.
@@ -238,7 +247,17 @@ mod tests {
 		let cache = tempfile::tempdir().expect("temp dir");
 		let forks = cache.path().join(FORKS);
 		let now = SystemTime::now();
-		let first = handoff(&["/srv/lib"]);
+		let said = tern_acpchat::carry::Said {
+			by:   tern_acpchat::carry::Speaker::User,
+			text: "fix the build".into(),
+		};
+		let first = Handoff {
+			branch: Branch {
+				from:  tern_acpchat::BranchFrom::Said(vec![said]),
+				draft: Some(tern_acpchat::Draft { text: "and test it".into(), ..Default::default() }),
+			},
+			..handoff(&["/srv/lib"])
+		};
 		let second = handoff(&["/srv/app"]);
 		let one = leave(&forks, &first, now).expect("leave");
 		let two = leave(&forks, &second, now + Duration::from_millis(1)).expect("leave");

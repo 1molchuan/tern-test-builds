@@ -1,13 +1,16 @@
 //! Rendering the whole view: the transcript, the dock and the overlays.
 
 use stencil_acp::{acp, ext::legacy};
-use tern_sdk::{View, ui};
+use tern_sdk::{Node, View, ui};
 
-use super::{App, DIALOG_ID, INPUT_ID, Ui};
+use super::{App, DIALOG_ID, INPUT_ID, Screen, Ui};
 use crate::{
+	activity::Doing,
 	config::{choices, current_name, select_of},
+	msg::Msg,
+	osc,
 	transcript::now_ms,
-	view::{Context, dock},
+	view::{self, Context, dock},
 };
 
 /// The legacy state's current model, by name when listed.
@@ -28,6 +31,24 @@ pub(super) fn placeholder(title: Option<&str>, agent: &str) -> ui::Text {
 	}
 }
 
+impl Screen {
+	/// `main` with the hint after it while it is up (where omp has its own).
+	pub(super) fn with_hint(&mut self, main: Node<Msg>) -> Node<Msg> {
+		self.hint.take_if(|hint| hint.since.elapsed() >= hint.stay);
+		let Some(hint) = &self.hint else {
+			return main;
+		};
+		let toast = ui::toast(hint.text.as_str())
+			.key(format!("hint{}", self.hints))
+			.role("omp.toast.status")
+			.tone("info")
+			.ttl(u64::try_from(hint.stay.as_millis()).unwrap_or(u64::MAX));
+		let mut nodes = main.child_nodes().to_vec();
+		nodes.push(toast.into());
+		nodes.into()
+	}
+}
+
 impl App {
 	/// The active model's name, when the session reports one.
 	pub(super) fn active_model(&self) -> Option<&str> {
@@ -37,12 +58,41 @@ impl App {
 		}
 	}
 
+	/// The mode's name, when there are two or more to choose from.
+	pub(super) fn active_mode(&self) -> Option<&str> {
+		let config = &self.transcript.session.config;
+		match self
+			.session
+			.modes
+			.as_ref()
+			.filter(|m| m.available_modes.len() > 1)
+		{
+			Some(modes) => {
+				let current = self.transcript.session.mode.as_deref();
+				modes
+					.available_modes
+					.iter()
+					.find(|m| Some(&*m.id.0) == current)
+					.map(|m| m.name.as_str())
+			},
+			None => select_of(config, &acp::SessionConfigOptionCategory::Mode)
+				.filter(|(_, s)| choices(s).len() > 1)
+				.and_then(|(_, s)| current_name(s)),
+		}
+	}
+
 	/// Renders the whole view (only while the surface is open) and moves
 	/// the caret to the field that should hold it.
 	pub(super) fn render(&mut self, ui: &mut Ui) {
 		self.screen.dirty = false;
 		if !ui.tern.is_open(ui.sf) {
 			return;
+		}
+		self.look_at_draft(ui);
+		let shell_age = self.shell_age();
+		// A result that comes in on screen is no news.
+		if let Some((call, _)) = &self.screen.child {
+			self.transcript.saw_subagent(call);
 		}
 		let child = self
 			.screen
@@ -65,6 +115,7 @@ impl App {
 				&self.launch.cwd,
 			);
 		}
+		let shell = self.shell_draft();
 		let now = now_ms();
 		let client = self.agent.client.as_ref();
 		let terminal = |id: &str| {
@@ -84,7 +135,17 @@ impl App {
 			name: &self.launch.agent.name,
 			version: &version,
 			logo: self.screen.logo.as_ref().map(|(_, id)| id.as_str()),
+			tip: &self.screen.tip,
+			media: ui.tern.caps().has_kind("media"),
+			hidden: self.screen.hidden,
 		};
+		if let Some(walk) = &mut self.screen.walk {
+			if walk.draw(ui, &self.transcript, &cx) {
+				return;
+			}
+			self.screen.walk = None;
+			ui.focus = None;
+		}
 		let main = match (child, &mut self.screen.child) {
 			(Some(child), Some((_, cache))) => cache.child_nodes(child, &cx),
 			_ => self.screen.main.nodes(&self.transcript, &cx),
@@ -98,34 +159,37 @@ impl App {
 		let model = self.active_model().unwrap_or(&self.launch.agent.name);
 		let effort = select_of(config, &acp::SessionConfigOptionCategory::ThoughtLevel)
 			.and_then(|(_, s)| current_name(s));
-		let mode = match self
-			.session
-			.modes
-			.as_ref()
-			.filter(|m| m.available_modes.len() > 1)
-		{
-			Some(modes) => {
-				let current = self.transcript.session.mode.as_deref();
-				modes
-					.available_modes
-					.iter()
-					.find(|m| Some(&*m.id.0) == current)
-					.map(|m| m.name.as_str())
-			},
-			None => select_of(config, &acp::SessionConfigOptionCategory::Mode)
-				.filter(|(_, s)| choices(s).len() > 1)
-				.and_then(|(_, s)| current_name(s)),
+		let mode = self.active_mode();
+		let stopping = self.prompts.turn.as_ref().is_some_and(|turn| turn.stopping);
+		let retry = self.transcript.retrying().filter(|_| !stopping);
+		let doing = Doing::of(&self.transcript).filter(|_| !stopping);
+		let label = match (retry, doing) {
+			_ if stopping => stencil_i18n::tr!("app_render.stopping").into_owned(),
+			_ if let Some((kind, _)) = self.requests.blocker() => match kind {
+				osc::Kind::Permission => stencil_i18n::tr!("activity.approval"),
+				osc::Kind::Question => stencil_i18n::tr!("activity.answer"),
+				osc::Kind::Auth => stencil_i18n::tr!("activity.sign_in"),
+			}
+			.into_owned(),
+			(Some(retry), _) => view::transcript::retry_label(retry),
+			(None, Some(doing)) => doing.label(model),
+			(None, None) => stencil_i18n::tr!("app_render.working").into_owned(),
 		};
-		let label = self.transcript.working().map_or_else(
-			|| {
-				if self.prompts.turn.as_ref().is_some_and(|turn| turn.stopping) {
-					stencil_i18n::tr!("app_render.stopping")
-				} else {
-					stencil_i18n::tr!("app_render.working")
-				}
+		// The turn's own clock tells the first wait.
+		let wait = doing.and_then(|doing| match doing {
+			Doing::Model(since) if self.transcript.heard() => {
+				Some(i64::try_from(now.saturating_sub(since)).unwrap_or(i64::MAX))
 			},
-			std::borrow::Cow::Borrowed,
-		);
+			_ => None,
+		});
+		// The user's own command has the row while no turn does.
+		let own = age.is_none() && shell_age.is_some();
+		let label = if own {
+			stencil_i18n::tr!("app_render.running_your_command").into_owned()
+		} else {
+			label
+		};
+		let age = age.or(shell_age);
 		let usage = self.transcript.session.usage.as_ref();
 		// Whatever is written before a session opens waits in the queue, so the
 		// composer takes edits all along: Tern reads and changes the draft of
@@ -134,8 +198,13 @@ impl App {
 			&& self.agent.client.is_some()
 			&& !self.sign_in.signed_out
 			&& self.agent.install.is_none();
-		let placeholder =
-			placeholder(self.transcript.session.title.as_deref(), self.launch.agent.name.as_str());
+		let placeholder = if self.overlays.skips() {
+			stencil_i18n::tr!("app_render.answer_above_or_skip")
+				.into_owned()
+				.into()
+		} else {
+			placeholder(self.transcript.session.title.as_deref(), self.launch.agent.name.as_str())
+		};
 		let ghost = if modal {
 			String::new()
 		} else {
@@ -147,7 +216,7 @@ impl App {
 				placeholder,
 				sendable,
 				failure: self.agent.failure.as_deref(),
-				busy: age.map(|age| dock::Busy { label: &label, age }),
+				busy: age.map(|age| dock::Busy { label: &label, age, wait, retry }),
 				queued: &self.prompts.queue,
 				steering: self
 					.prompts
@@ -158,15 +227,33 @@ impl App {
 				transcript: &self.transcript,
 				limits: self.limits(),
 				tray: ui.tern.caps().has_feature("tray"),
+				terminal: &terminal,
 				child,
+				aside: self
+					.screen
+					.subagents
+					.aside
+					.as_ref()
+					.filter(|(call, _)| child.is_some_and(|child| child.tool.id == *call))
+					.map(|(_, draft)| draft),
+				reach: self.reach(),
+				peek: self.screen.subagents.peek.as_deref(),
+				jobs: &self.tray_jobs(&terminal),
+				cwd: &self.launch.cwd,
 				now,
 				model,
 				effort,
 				mode,
-				context: usage.map(|u| (u.used, u.size)),
+				context: usage
+					.filter(|_| !self.transcript.session.outdated)
+					.map(|u| (u.used, u.size)),
 				cost: usage.and_then(|u| u.cost.as_ref()),
 				ghost: &ghost,
 				folded: child.is_none() && self.overlays.folded(),
+				shell,
+				facts: &self.launch.prefs.bar,
+				mentions: &self.draft.named.mentions,
+				typed: &self.draft.typed,
 			},
 			self.overlays.dialog(DIALOG_ID),
 		);
@@ -178,6 +265,7 @@ impl App {
 		if let Some(snapshot) = &self.agent.quota.snapshot {
 			dock = dock.prop(crate::quota::PROP, snapshot);
 		}
+		let main = self.screen.with_hint(main);
 		let view = View::new().main(main).dock(dock).layer(layer);
 		if let Err(err) = ui.tern.render(ui.sf, view) {
 			tracing::warn!(%err, "rendering the chat failed");
@@ -186,7 +274,7 @@ impl App {
 		let focus = self
 			.overlays
 			.focus(INPUT_ID, DIALOG_ID)
-			.filter(|id| child.is_none() || id != INPUT_ID);
+			.filter(|id| child.is_none_or(|child| self.reach().reaches(child)) || id != INPUT_ID);
 		if focus != ui.focus {
 			if let Err(err) = ui.tern.focus(ui.sf, focus.as_deref()) {
 				tracing::warn!(%err, "moving the caret failed");

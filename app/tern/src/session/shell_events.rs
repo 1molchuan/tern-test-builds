@@ -53,13 +53,66 @@ pub const fn command_was_quit(exit_status: i32) -> bool {
 	matches!(exit_status, 0 | 130)
 }
 
-/// The chat session reported by a program running in a pane.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SessionHandle {
+/// The chat session reported by a program running in a pane, its text owned
+/// or borrowed (`SessionHandle<&str>`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionHandle<S = String> {
 	/// An omp session file ([`parse_omp_session`]).
-	Omp(String),
+	Omp(S),
 	/// A `tern acp` chat's `<agent>:<session>` ([`parse_acp_session`]).
-	Acp(String),
+	Acp(S),
+}
+
+impl<S> SessionHandle<S> {
+	/// The session of a pane listed with an omp session file or an ACP
+	/// session: it reports one of them at a time.
+	pub fn listed(omp: Option<S>, acp: Option<S>) -> Option<Self> {
+		acp.map(Self::Acp).or_else(|| omp.map(Self::Omp))
+	}
+}
+
+impl SessionHandle {
+	/// The handle with its text borrowed.
+	pub fn borrowed(&self) -> SessionHandle<&str> {
+		match self {
+			Self::Omp(file) => SessionHandle::Omp(file),
+			Self::Acp(session) => SessionHandle::Acp(session),
+		}
+	}
+}
+
+impl<'a> SessionHandle<&'a str> {
+	/// Reads a session's text back by its form ([`parse_omp_session`],
+	/// [`parse_acp_session`]).
+	pub fn parse(text: &'a str) -> Option<Self> {
+		parse_omp_session(text)
+			.map(Self::Omp)
+			.or_else(|| parse_acp_session(text).map(Self::Acp))
+	}
+
+	/// The session user variable `name` set to `value` names.
+	pub fn of_var(name: &str, value: &'a str) -> Option<Self> {
+		match name {
+			OMP_SESSION_VAR => parse_omp_session(value).map(Self::Omp),
+			ACP_SESSION_VAR => parse_acp_session(value).map(Self::Acp),
+			_ => None,
+		}
+	}
+
+	/// The session file or `<agent>:<session>`.
+	pub const fn text(self) -> &'a str {
+		match self {
+			Self::Omp(text) | Self::Acp(text) => text,
+		}
+	}
+
+	/// The handle with its text copied.
+	pub fn owned(self) -> SessionHandle {
+		match self {
+			Self::Omp(file) => SessionHandle::Omp(file.to_owned()),
+			Self::Acp(session) => SessionHandle::Acp(session.to_owned()),
+		}
+	}
 }
 
 /// Parsed OSC 1337 user-variable update affecting a pane's chat session handle.
@@ -71,6 +124,18 @@ pub enum HandleVar {
 	/// `tern_acp_session` report (`Some` when valid, `None` when cleared or
 	/// invalid).
 	AcpSession(Option<String>),
+}
+
+impl HandleVar {
+	/// Whether it takes back `handle`: its program's kind of session, named
+	/// no more.
+	pub const fn clears(&self, handle: &SessionHandle) -> bool {
+		matches!(
+			(self, handle),
+			(Self::OmpSession(None), SessionHandle::Omp(_))
+				| (Self::AcpSession(None), SessionHandle::Acp(_))
+		)
+	}
 }
 
 /// Tracks a pane's reported chat session handle across OSC 1337 user-variable

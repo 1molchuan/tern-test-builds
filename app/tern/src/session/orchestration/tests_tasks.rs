@@ -9,8 +9,10 @@ use std::{
 
 use parking_lot::Mutex;
 use serde_json::json;
+use stencil_encoding::base64::{Engine as _, STANDARD};
 
 use super::{
+	Chat,
 	api::{self, Caller, ChatRef, Delivery, Error, Reason, Reply, Start, State, Task},
 	ledger::{self, Mark, Op, Wake, WakeItem},
 	tasks::{GATHER_MAX_MS, GATHER_MS, turn_view},
@@ -798,6 +800,50 @@ fn an_agent_grants_a_permission_only_where_it_surely_lasts_once() {
 	let lasting = Reply::Text("始终允许".into());
 	answer(&mut r.s, &Caller::User, &task.id, &lasting).unwrap();
 	assert_eq!(heard(&worker, "action")[0]["id"], "perm.actions.3");
+}
+
+#[test]
+fn a_plan_only_a_lasting_option_approves_says_so_and_is_the_users_to_approve() {
+	let mut r = rig();
+	let (task, pane, worker) = r.running("plan it");
+	let plan = |node: &str, request: serde_json::Value| {
+		let button = |key: &str| json!({"id": format!("{node}.{key}"), "k": "button", "p": {}});
+		json!([["add", node, "dock", null, {
+			"id": node, "k": "overlay",
+			"p": {"role": "omp.overlay.planReview", "request": request},
+			"c": [button("approve"), button("deny")]
+		}]])
+	};
+	let labels = |s: &Session| {
+		let options = api::read(s, &task.id).unwrap().question.unwrap().options;
+		options.into_iter().map(|o| o.label).collect::<Vec<_>>()
+	};
+	let allow = stencil_i18n::tr!("stage.tasks.allow_once");
+	let deny = stencil_i18n::tr!("stage.tasks.deny");
+	let told = json!({"id": "1", "title": "Ship it", "text": "Build.", "complete": true,
+		"once": ["0"]});
+	// One that allows once, and omp's own, which says nothing.
+	for (node, request) in [("p1", told.clone()), ("p2", json!(null))] {
+		frame(&mut r.s, pane, plan(node, request));
+		status(&mut r.s, pane, "blocked");
+		r.s.poll();
+		assert_eq!(labels(&r.s), [&*allow, &*deny]);
+		frame(&mut r.s, pane, json!([["del", node]]));
+	}
+
+	let name = "Yes, and allow everything";
+	let mut lasting = told;
+	lasting["once"] = json!([]);
+	lasting["lasting"] = json!(name);
+	frame(&mut r.s, pane, plan("p3", lasting));
+	r.s.poll();
+	assert_eq!(labels(&r.s), [name, &*deny]);
+	let me = r.agent();
+	let yes = Reply::Text(name.into());
+	assert_eq!(answer(&mut r.s, &me, &task.id, &yes), Err(Error::BadAnswer(name.into())));
+	assert!(heard(&worker, "action").is_empty());
+	answer(&mut r.s, &Caller::User, &task.id, &yes).unwrap();
+	assert_eq!(heard(&worker, "action")[0]["id"], "p3.approve");
 }
 
 #[test]
@@ -1755,4 +1801,80 @@ fn a_daemon_that_does_not_tell_who_stopped_a_turn_still_reads_the_step() {
 	assert_eq!(users.as_object_mut().unwrap().remove("by_user"), Some(json!(true)));
 	assert_eq!(users, other);
 	assert_eq!(serde_json::from_value::<Op>(other).unwrap(), step(false));
+}
+
+/// What `tern acp` tells of its session as it opens one.
+fn acp_session(s: &mut Session, id: u64, name: &str) {
+	let term = s.pane_mut(id).unwrap().term.as_mut().expect("terminal");
+	let value = STANDARD.encode(format!("codex:{name}"));
+	let said = format!("\x1b]1337;SetUserVar=tern_acp_session={value}\x07");
+	term.screen_mut().feed(said.as_bytes());
+	s.poll();
+}
+
+#[test]
+fn another_session_in_the_pane_is_another_chat_until_the_first_is_back() {
+	let mut r = rig();
+	let main = r.main;
+	acp_session(&mut r.s, main, "one");
+	prompt(&mut r.s, main, "u1", "delegate it");
+	r.s.poll();
+	let picked = Chat::of(&r.s, r.s.pane(main).unwrap()).unwrap();
+	let (task, pane, _) = r.running("side work");
+
+	acp_session(&mut r.s, main, "two");
+	let now = api::chat_ref(&mut r.s, main).unwrap();
+	assert_ne!(now, r.parent);
+	assert!(picked.current(&r.s).is_none(), "a `#` picker open on the first one has lost it");
+	assert!(r.s.delegated(main).is_empty());
+	let me = Caller::Agent(now.clone());
+	assert_eq!(api::cancel(&mut r.s, &me, &task.id), Err(Error::NotYours(task.id.clone())));
+	// Its task goes on, and wakes nobody else.
+	texts(&r.log);
+	r.finish(pane, "r1", "done");
+	assert_eq!(r.at(&task).state, State::Done);
+	assert!(texts(&r.log).is_empty());
+	assert_eq!(api::chat_ref(&mut r.s, main).unwrap(), now, "it keeps its own reference");
+
+	acp_session(&mut r.s, main, "one");
+	assert_eq!(api::chat_ref(&mut r.s, main).unwrap(), r.parent);
+	assert_eq!(r.s.delegated(main).len(), 1);
+	gather(&mut r.s);
+	assert_eq!(texts(&r.log).len(), 1, "it hears of its task now");
+}
+
+#[test]
+fn a_model_is_changed_for_the_session_as_its_program_takes_it() {
+	let mut r = rig();
+	let (task, pane, worker) = r.running("long work");
+	let me = r.agent();
+	let to =
+		|spec: &Task, model: &str| Operation::Model { spec: spec.id.clone(), model: model.into() };
+	// omp: `/model` would set what every new session starts with.
+	operate(&mut r.s, Some(r.main), to(&task, "opus")).unwrap();
+	assert_eq!(texts(&worker), ["/switch opus"]);
+	assert_eq!(r.at(&task).state, State::Running, "its turn goes on");
+
+	r.s.new_tab();
+	let other = r.s.focus_id().unwrap();
+	add_chat(&mut r.s, other, true);
+	let stranger = Caller::Agent(api::chat_ref(&mut r.s, other).unwrap());
+	let refused = Err(Error::NotYours(task.id.clone()));
+	assert_eq!(api::set_model(&mut r.s, &stranger, &task.id, "opus"), refused);
+
+	// Tern's own chat, on a machine that listed its agent's models.
+	r.s.hear_host_prefs(
+		r.devbox,
+		r#"{"available_agents":[["codex","Codex"]],"delegate_options":{"codex":{"known":true,"model":[["gpt-9","GPT 9"]]}}}"#,
+		String::new(),
+	);
+	let link = Heard(worker.clone());
+	let chat = crate::view::surface::chat_of("codex", json!({"sendable": true}), link);
+	r.s.pane_mut(pane).unwrap().term = Some(chat);
+	acp_session(&mut r.s, pane, "one");
+	api::set_model(&mut r.s, &me, &task.id, "gpt 9").unwrap();
+	assert_eq!(texts(&worker), ["/model gpt-9"]);
+	let wrong = api::set_model(&mut r.s, &me, &task.id, "gpt-1").unwrap_err();
+	assert_eq!(wrong, Error::UnknownModel("gpt-1".into(), "gpt-9".into()));
+	assert!(texts(&worker).is_empty());
 }

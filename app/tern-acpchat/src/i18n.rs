@@ -9,7 +9,7 @@ mod tests {
 
 	#[test]
 	fn validates() {
-		assert!(super::CATALOG.validate().is_ok());
+		assert_eq!(super::CATALOG.validate(), Ok(()));
 	}
 
 	#[test]

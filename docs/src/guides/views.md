@@ -218,8 +218,14 @@ set on the picker itself.
 The hold menu lifts the held node over the blurred view and lists the entries
 as rows: icon, label, and `detail` dim at the row's end; separators and headers
 are skipped there. Choosing a row runs its
-`id` as a click does (`{ev = "action", id, act, value?}`, without `mods`). A
-desktop ignores `hold`: its right-click keeps `menu`, or the host's own menu
+`id` as a click does (`{ev = "action", id, act, value?}`, without `mods`).
+
+A desktop reads `hold` on chat turns only (nodes whose
+[chat part](../protocol/documents.md#chat-capabilities) is `prompt` or `reply`):
+a right-click on one lists its entries at the top of the pane's menu, `detail` as
+a tooltip, and choosing one sends the same event. Over selected text, a link, a
+code block, a table, a figure or a formula, the pane's menu is about that
+instead. On any other node the right-click keeps `menu`, or the host's own menu
 when there is none. A chat turn, say, might offer
 `hold = { "copy", "edit", "retry", { id = "rewind", label = "Rewind to here…" } }`.
 

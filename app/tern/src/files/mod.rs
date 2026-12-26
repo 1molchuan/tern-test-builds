@@ -28,6 +28,8 @@ pub mod hub;
 mod journal;
 #[cfg(native)]
 pub(crate) mod lsp;
+#[cfg(native)]
+pub(crate) mod problems;
 #[cfg(all(test, native))]
 pub(crate) mod tests;
 pub mod wire;

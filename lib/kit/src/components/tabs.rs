@@ -381,8 +381,11 @@ impl TabNodes {
 				doc.insert_before(button, self.label, Some(badge));
 			}
 		}
-		// A rich label may have replaced the fallback with a live editor.
-		if doc.contains(self.fallback) {
+		// A rich label is the host's: it may have replaced the fallback, or
+		// emptied it and drawn beside it.
+		if doc.contains(self.fallback)
+			&& (self.label == self.fallback || doc.children(self.label) == [self.fallback])
+		{
 			doc.set_text(self.fallback, &tab.label);
 		}
 		match (tab.icon, self.icon) {

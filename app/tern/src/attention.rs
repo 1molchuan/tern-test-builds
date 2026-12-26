@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 use stencil_hash::stable_hash;
 use stencil_term::{
 	Notification, Screen,
-	status::{Record, State},
+	status::{Blocker, Record, State},
 	surface::{Document, Kind, Node},
 };
 
@@ -398,7 +398,9 @@ impl Prompt {
 					Effect::Lasting
 				}
 			},
-			_ if self.kind == AskKind::Permission => Effect::Lasting,
+			// Its Approve picks an option that allows once where there is one.
+			(PromptAction::PlanReview { .. }, _) if request.once.contains(&true) => Effect::Once,
+			_ if self.kind != AskKind::Question => Effect::Lasting,
 			_ => Effect::Reply,
 		}
 	}
@@ -579,15 +581,21 @@ pub struct Request {
 	pub detail:   Option<String>,
 	/// The labels of [`Prompt::options`].
 	pub options:  Vec<String>,
-	/// Which of them allow a permission this once and no longer. Only the
-	/// chat knows: a label is its agent's own words.
+	/// Which of them allow a permission this once and no longer; of a plan,
+	/// which has no options here, whether approving it does. Only the chat
+	/// knows: a label is its agent's own words.
 	pub once:     Vec<bool>,
+	/// The agent's own name of what approving a plan gives, where that lasts
+	/// longer than the plan: what a button that approves it says.
+	pub lasting:  Option<String>,
 	/// Whether this is all of it. Only a program that says so itself is taken
 	/// to have told all that a permission or plan covers.
 	pub complete: bool,
 	/// Whether this is all there is to go by: it is [`Self::complete`], or its
 	/// program (omp) has no way to say so and this is all its own chat shows.
 	pub known:    bool,
+	/// [`Self::detail`] in one line without its Markdown, as its chat puts it.
+	pub gist:     Option<String>,
 }
 
 /// The most a card says of a [`Request`] at a glance: its first two lines.
@@ -595,7 +603,8 @@ pub struct Request {
 pub struct Brief {
 	/// The first line, word for word.
 	pub title: String,
-	/// The second, or nothing.
+	/// The second, or nothing; unless these are all, the request's
+	/// [`Request::gist`] where it has one.
 	pub more:  String,
 	/// Whether these are all that is known of the request, word for word.
 	pub whole: bool,
@@ -630,6 +639,12 @@ impl Request {
 		// A line of a card draws several blanks as one, and none at its ends.
 		let drawn = |line: &str| line.trim() == line && !line.contains("  ") && !line.contains('\t');
 		let whole = self.known && lines.next().is_none() && drawn(&title) && drawn(&more);
+		// What may be allowed at a glance stays word for word.
+		let gist = self
+			.gist
+			.as_ref()
+			.filter(|_| !whole && self.headline().is_some());
+		let more = gist.cloned().unwrap_or(more);
 		Brief { title, more, whole }
 	}
 }
@@ -709,12 +724,14 @@ impl Glance {
 		};
 		let mut glance =
 			Self { text, detail, scopes: false, options: Vec::new(), answers: Vec::new() };
+		// A plain Allow does not say that it lasts; omp's plans cannot tell.
+		let lasts = request.complete && prompt.effect(request, Answer::Once) == Effect::Lasting;
 		let may = |answer: Answer| {
 			!prompt.events(answer).is_empty() && (whole || !prompt.allows(request, answer))
 		};
 		match &prompt.action {
 			PromptAction::DisplayOnly => {},
-			PromptAction::ToolApproval { .. } | PromptAction::PlanReview { .. } if whole => {
+			PromptAction::ToolApproval { .. } | PromptAction::PlanReview { .. } if whole && !lasts => {
 				glance.scopes = prompt.scopes;
 				glance.answers = [Answer::Once, Answer::Session, Answer::Deny]
 					.into_iter()
@@ -811,12 +828,19 @@ pub fn request(screen: &Screen) -> Option<(Prompt, Request)> {
 			.map(|label| visible(label))
 			.collect(),
 		once:     once(told, &prompt.action),
+		lasting:  said("lasting")
+			.filter(|name| {
+				matches!(prompt.action, PromptAction::PlanReview { .. }) && !name.trim().is_empty()
+			})
+			.map(visible),
 		complete: whole,
 		known:    whole || silent,
+		gist:     said("gist").map(|gist| visible(&gist.replace('\n', " "))),
 	};
 	let mut left = REQUEST_MAX;
 	let texts = std::iter::once(&mut request.text)
 		.chain(&mut request.options)
+		.chain(&mut request.lasting)
 		.chain(&mut request.detail);
 	for text in texts {
 		if text.len() > left {
@@ -826,7 +850,8 @@ pub fn request(screen: &Screen) -> Option<(Prompt, Request)> {
 		}
 		left -= text.len();
 	}
-	let own = (node.id(), said("id"), &request.text, &request.detail, &request.options);
+	let labels = (&request.options, &request.lasting);
+	let own = (node.id(), said("id"), &request.text, &request.detail, labels);
 	let own = json!([prompt.events(Answer::Deny), own]).to_string();
 	request.id = format!("{:016x}", stable_hash(own.as_bytes()));
 	Some((prompt, request))
@@ -922,13 +947,15 @@ fn labels(doc: &Document, node: &Node, action: &PromptAction) -> Vec<String> {
 }
 
 /// Which of the options of `action` allow just this once, as the sheet's
-/// `request` prop `told` names its buttons.
+/// `request` prop `told` names its buttons ([`Request::once`]).
 fn once(told: Option<&Value>, action: &PromptAction) -> Vec<bool> {
-	let PromptAction::PermissionOverlay { option_ids, .. } = action else {
-		return Vec::new();
-	};
 	let named = told.and_then(|told| told.get("once")?.as_array());
 	let named = named.map_or(&[][..], Vec::as_slice);
+	let option_ids = match action {
+		PromptAction::PermissionOverlay { option_ids, .. } => option_ids,
+		PromptAction::PlanReview { .. } => return vec![!named.is_empty()],
+		_ => return Vec::new(),
+	};
 	let is_named = |id: &String| {
 		let key = id.rsplit('.').next();
 		named.iter().any(|name| name.as_str() == key)
@@ -965,6 +992,12 @@ fn read_prompt<'s>(
 	fallback_msg: &str,
 	cap: usize,
 ) -> Option<(Prompt, &'s Node)> {
+	// A sign-in is done on the screen that asks for it; its sheet, laid out as
+	// a question's, is none to answer from elsewhere.
+	let blocker = screen.status().current().and_then(|record| record.blocker);
+	if blocker == Some(Blocker::Auth) {
+		return None;
+	}
 	let surface = screen.surfaces().live()?;
 	let doc = surface.doc();
 	let sf = surface.id();
@@ -1049,8 +1082,11 @@ fn find_overlay_prompt<'d>(
 	// Permission overlay (`omp.overlay.permission`).
 	if let Some(overlay) = find_node(doc, scope, &|n| role(n).starts_with("omp.overlay.permission"))
 	{
-		let raw_q = find_node(doc, overlay, &|n| role(n) == "omp.ask.question")
-			.map(|n| node_text(doc, n))
+		// The sheet may head a command it shows under it with a plain question.
+		let raw_q = told_title(overlay)
+			.or_else(|| {
+				find_node(doc, overlay, &|n| role(n) == "omp.ask.question").map(|n| node_text(doc, n))
+			})
 			.filter(|s| !s.is_empty())
 			.unwrap_or_else(|| fallback_msg.to_owned());
 		let text = summarize_question(&raw_q, 96);
@@ -1141,12 +1177,13 @@ fn find_overlay_prompt<'d>(
 	{
 		let raw = find_node(doc, overlay, &|n| role(n) == "omp.ask.question")
 			.map(|n| node_text(doc, n))
+			.or_else(|| told_title(overlay))
 			.filter(|s| !s.is_empty())
 			.or_else(|| (!fallback_msg.is_empty()).then(|| fallback_msg.to_owned()))
 			.unwrap_or_else(|| String::from("Approve plan?"));
 		let text = summarize_question(&raw, 96);
-		let approve_btn_id = find_action_button(doc, overlay, &["approve", "submit", "accept"]);
-		let deny_btn_id = find_action_button(doc, overlay, &["deny", "reject", "cancel"]);
+		let approve_btn_id = find_plan_button(doc, overlay, &["approve", "submit", "accept"]);
+		let deny_btn_id = find_plan_button(doc, overlay, &["deny", "reject", "cancel"]);
 		let action = if approve_btn_id.is_some() || deny_btn_id.is_some() {
 			PromptAction::PlanReview { surface: sf.to_owned(), approve_btn_id, deny_btn_id }
 		} else {
@@ -1302,6 +1339,22 @@ fn find_action_button(doc: &Document, overlay: &Node, keys: &[&str]) -> Option<S
 			keys.iter().any(|k| suffix.eq_ignore_ascii_case(k))
 		})
 		.map(|b| b.id().to_owned())
+}
+
+/// The title a sheet's `request` prop gives what it asks for.
+fn told_title(overlay: &Node) -> Option<String> {
+	Some(overlay.prop("request")?.get("title")?.as_str()?.to_owned())
+}
+
+/// The first button of plan sheet `overlay` keyed one of `keys`: in its action
+/// row, or in the dock under the plan, where Approve is one of a group.
+fn find_plan_button(doc: &Document, overlay: &Node, keys: &[&str]) -> Option<String> {
+	find_node(doc, overlay, &|n| {
+		let key = n.id().rsplit('.').next().unwrap_or_else(|| n.id());
+		(role(n) == "omp.btn" || n.kind() == Kind::Button)
+			&& keys.iter().any(|k| key.eq_ignore_ascii_case(k))
+	})
+	.map(|n| n.id().to_owned())
 }
 
 fn count_nodes(doc: &Document, node: &Node, test: &impl Fn(&Node) -> bool) -> usize {
@@ -1536,6 +1589,81 @@ mod tests {
 	}
 
 	#[test]
+	fn a_plan_sheet_of_the_agent_chat_is_a_plan_answered_with_its_buttons() {
+		let button = |id: &str| json!({"id": id, "k": "button", "p": {"text": "B"}});
+		let sheet = |main: &str| {
+			let told = json!({"id": "1", "title": "Ship it", "text": "Build.", "complete": true});
+			asking(json!({"id": "p", "k": "overlay",
+				"p": {"role": "omp.overlay.planReview", "request": told}, "c": [
+				{"id": "p.dock", "k": "row", "p": {"role": "omp.plan.dock"}, "c": [
+					{"id": "p.dock.decide", "k": "buttons", "p": {}, "c": [button(main)]},
+					button("p.dock.deny")
+				]}
+			]}))
+		};
+		let p = prompt(&sheet("p.dock.decide.approve"), "Allow?").expect("a prompt");
+		assert_eq!((p.kind, p.text.as_str()), (AskKind::Plan, "Ship it"));
+		assert_eq!(p.events(Answer::Once)[0]["id"], "p.dock.decide.approve");
+		assert_eq!(p.events(Answer::Deny)[0]["id"], "p.dock.deny");
+		// Only an option that allows once makes approving it just that.
+		for (once, effect) in [(json!(["0"]), Effect::Once), (json!([]), Effect::Lasting)] {
+			let mut screen = sheet("p.dock.decide.approve");
+			let told = json!({"id": "1", "title": "Ship it", "text": "Build.", "complete": true, "once": once});
+			let set = json!({"sf": "s1", "s": 2, "ops": [["set", "p", {"request": told}]]});
+			screen.feed(format!("\x1b_tsp;f;{set}\x1b\\").as_bytes());
+			let (p, request) = request(&screen).expect("a request");
+			assert_eq!(p.effect(&request, Answer::Once), effect);
+			assert_eq!(p.effect(&request, Answer::Deny), Effect::Deny);
+		}
+		// One that lasts goes by its agent's name, and by no plain Allow on a
+		// Lock Screen; one that does not, and omp's own, by the plain one.
+		let named = |told: Value| {
+			let screen = asking(json!({"id": "p", "k": "overlay",
+				"p": {"role": "omp.overlay.planReview", "request": told}, "c": [
+				{"id": "p.q", "k": "md", "p": {"role": "omp.ask.question", "md": "Ship it"}},
+				{"id": "p.actions", "k": "row", "p": {"role": "omp.actions"},
+					"c": [button("p.actions.deny"), button("p.actions.approve")]}
+			]}));
+			(request(&screen).expect("a request").1, glance(&screen))
+		};
+		let told = json!({"id": "1", "title": "Ship it", "text": "Build.", "complete": true});
+		let mut lasting = told.clone();
+		lasting["once"] = json!([]);
+		lasting["lasting"] = json!("Yes, allow \u{202e}all");
+		let (request, glance) = named(lasting);
+		assert_eq!(request.lasting.as_deref(), Some("Yes, allow ⟨U+202E⟩all"));
+		assert_eq!((glance.text.as_str(), glance.detail.as_deref()), ("Ship it", Some("Build.")));
+		assert_eq!(glance.options, ["Deny"]);
+		assert_eq!(glance.answer(Answer::Option(0)), Some(Answer::Deny));
+		for answer in ALLOWS {
+			assert_eq!(glance.answer(answer), None);
+		}
+		let mut once = told;
+		once["once"] = json!(["0"]);
+		for told in [once, Value::Null] {
+			let (request, glance) = named(told);
+			assert_eq!((request.lasting, glance.options.len()), (None, 0));
+			assert_eq!(glance.answer(Answer::Once), Some(Answer::Once));
+		}
+		// With comments on it Enter refines: nothing approves it from outside.
+		let p = prompt(&sheet("p.dock.decide.refine"), "Allow?").expect("a prompt");
+		assert!(p.events(Answer::Once).is_empty());
+	}
+
+	#[test]
+	fn a_sign_in_sheet_is_no_question_once_its_program_says_so() {
+		let mut screen = asking(
+			json!({"id": "auth", "k": "col", "p": {"role": "omp.overlay.ask"}, "c": [
+			{"id": "q", "k": "md", "p": {"role": "omp.ask.question", "md": "Sign in to Claude Code"}}]}),
+		);
+		assert_eq!(prompt(&screen, "").map(|p| p.kind), Some(AskKind::Question));
+		screen.feed(b"\x1b]7501;state=blocked:kind=auth:app=claude\x1b\\");
+		assert_eq!(prompt(&screen, ""), None);
+		screen.feed(b"\x1b]7501;state=blocked:kind=question:app=claude\x1b\\");
+		assert!(prompt(&screen, "").is_some());
+	}
+
+	#[test]
 	fn a_question_is_read_whole_where_a_notification_shortens_it() {
 		let question = format!("Which one? {}", "It matters for the plan. ".repeat(20));
 		let label = "The first one, which keeps every session where it is";
@@ -1659,6 +1787,18 @@ mod tests {
 		// What one line would not draw as it is.
 		assert!(!brief("touch", "touch a  b").whole);
 		assert!(!brief("touch", "touch a\tb").whole);
+	}
+
+	#[test]
+	fn a_card_too_small_for_a_plan_says_its_gist_and_never_in_place_of_what_it_allows() {
+		let more = |text: &str| {
+			let told = json!({"id": "1", "title": "Fix it", "text": text, "complete": true, "gist": "The cap."});
+			let (_, request) = request(&sheet_asking(&told, &[])).expect("a request");
+			assert_eq!(request.detail.as_deref(), Some(text), "all of it stays to be read");
+			request.brief().more
+		};
+		assert_eq!(more("## Cause\n\nThe **cap**."), "The cap.");
+		assert_eq!(more("The **cap**."), "The **cap**.");
 	}
 
 	#[test]

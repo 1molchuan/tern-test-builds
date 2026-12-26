@@ -32,8 +32,12 @@
 //! `(div.sf-hold-head, div.sf-hold-lift[.user|.mono], div.sf-hold-menu >`
 //! `(button.sf-hold-row > i.ico + span.sf-hold-label + span.sf-hold-value)…`
 //! `+ div.sf-hold-foot | div.sf-hold-text)`.
+//!
+//! Off the phone a right click on a turn offers the same `actions.hold` list:
+//! the host puts it at the top of its context menu ([`turn_at`]).
 
 use stencil_i18n::tr;
+use stencil_math::Vec2;
 use stencil_term::{
 	Document, Kind, Node,
 	surface::part::{self, Chat},
@@ -50,7 +54,7 @@ use crate::{
 	kinds::{self, chips},
 	page::{self, Content},
 	props::Props,
-	view::{self, Cx, Output, State},
+	view::{self, Cx, Output, State, TurnAt},
 };
 
 /// Room kept between the menu's card and the pane's edges (px).
@@ -134,6 +138,59 @@ fn press(st: &mut State, ui: &UiDocument, ev: &mut Event) {
 	ev.stop();
 	st.chrome.press = Some(Press { ids, el: ev.target });
 	st.dirty = true;
+}
+
+/// The turn (a prompt's bubble, a reply) under viewport point `at` and its
+/// `actions.hold` entries, for the host's context menu.
+///
+/// `None` on the phone, whose long press lifts the turn instead; for a
+/// program that no longer listens; and where the host's menu is about
+/// something else: selected text, a link, a code block, table, figure or
+/// formula, a tool card or a command block.
+pub fn turn_at(st: &State, ui: &UiDocument, doc: &Document, at: Vec2) -> Option<TurnAt> {
+	if st.host.phone || !st.host.listens {
+		return None;
+	}
+	let hit = ui.hit_test(at.x, at.y)?;
+	let main = st.regions[0];
+	if !ui.inclusive_ancestors(hit).any(|n| n == main)
+		|| ui
+			.closest(hit, ".code,.mfig,table,[data-tex]")
+			.is_some_and(|own| ui.ancestors(own).any(|n| n == main))
+		|| stencil_termview::link_at(ui, hit).is_some()
+		|| stencil_ui::input::selection_rects(ui)
+			.iter()
+			.any(|r| r.contains(at))
+	{
+		return None;
+	}
+	// The element under the one visited: a prompt is its bubble, not the row
+	// beside it.
+	let mut below = None;
+	for n in ui.inclusive_ancestors(hit).take_while(|&n| n != main) {
+		let inside = below.replace(n);
+		let Some(node) = ui
+			.attr(n, "data-id")
+			.and_then(|v| v.text())
+			.and_then(|id| doc.get(&id))
+		else {
+			continue;
+		};
+		if matches!(node.kind(), Kind::Tool | Kind::Block) || part::omp_tool(node).is_some() {
+			return None;
+		}
+		if !matches!(part::chat(node), Some(Chat::Prompt | Chat::Reply)) {
+			continue;
+		}
+		if node.kind() == Kind::Card && !inside.is_some_and(|b| ui.has_class(b, "sf-card-body")) {
+			return None;
+		}
+		let items = Props(node.props())
+			.obj("actions")
+			.map_or_default(|a| view::parse_menu(a.arr("hold")));
+		return (!items.is_empty()).then(|| TurnAt { node: node.id().to_owned(), items });
+	}
+	None
 }
 
 /// Opens the menu a [`press`] asked for, now that the document is at hand.

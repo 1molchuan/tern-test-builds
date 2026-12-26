@@ -1792,6 +1792,52 @@ fn shell_ordinary_card_is_one_command_segment_with_only_a_switch() {
 }
 
 #[test]
+fn a_command_without_steps_switches_between_the_ones_tern_reads_and_its_text() {
+	let command = "cd app && ls 'src' | head -5";
+	let run = |text: &str| {
+		json!({"id": "run", "k": "col", "p": {"role": "omp.run"}, "c": [
+			{"id": "cmd", "k": "code", "p": {"role": "omp.tool.bash.command", "lang": "bash",
+				"key": "input", "pseudo": true, "wrap": true, "text": text}},
+		]})
+	};
+	let lines = |pane: &Pane| -> Vec<String> {
+		with_class(pane, "sf-shell-row")
+			.iter()
+			.map(|&row| pane.app.ui.text_content(shell_code(pane, row)))
+			.collect()
+	};
+	let mut pane = Pane::new();
+	pane.main(&[run(command)]);
+	pane.sync();
+	assert_eq!(lines(&pane), ["cd app", "and ls src ⇡ first 5"]);
+	assert!(with_class(&pane, "sf-code").is_empty(), "drawn once, as steps");
+
+	pane.events();
+	pane.click(with_class(&pane, "sf-shell-view-toggle")[0]);
+	pane.sync();
+	assert_eq!(lines(&pane), [command]);
+	assert!(pane.events().is_empty(), "the program never hears of Tern's own switch");
+
+	// A command with nothing to gain, and one whose program did not ask,
+	// stay the code they are.
+	pane.frame(json!([["set", "cmd", {"text": "cargo test"}]]));
+	pane.sync();
+	assert!(with_class(&pane, "sf-shell-view-toggle").is_empty());
+	assert_eq!(with_class(&pane, "sf-code").len(), 1);
+	pane.frame(json!([["set", "cmd", {"text": command, "pseudo": false}]]));
+	pane.sync();
+	assert!(with_class(&pane, "sf-shell-view-toggle").is_empty());
+
+	// The choice outlives the element it was made on.
+	pane.frame(json!([["set", "cmd", {"pseudo": true}]]));
+	pane.sync();
+	assert_eq!(lines(&pane), [command], "still Raw");
+	pane.click(with_class(&pane, "sf-shell-view-toggle")[0]);
+	pane.sync();
+	assert_eq!(lines(&pane).len(), 2, "back to the steps");
+}
+
+#[test]
 fn shell_dev_null_badge_draws_an_icon_instead_of_the_emoji() {
 	let mut presentation = shell_presentation(0);
 	presentation["rows"][0]["segments"]
@@ -12565,6 +12611,7 @@ fn a_tabs_strip_selects_through_the_kit_tablist_and_keeps_its_label_spans() {
 	assert_eq!(all(&pane, ".sf-tab"), tabs, "the tabs keep their elements");
 	assert!(pane.app.ui.has_class(tabs[1], "on"));
 	assert_eq!(all(&pane, ".sf-t-muted").len(), 1, "the label spans stay drawn");
+	assert_eq!(pane.app.ui.text_content(tabs[1]), "Commits 12", "the label is drawn once");
 }
 
 #[test]

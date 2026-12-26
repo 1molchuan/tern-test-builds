@@ -6,9 +6,12 @@
 //! Roles match omp's so
 //! Tern's composer styles apply.
 
-use std::path::PathBuf;
+use std::{
+	ops::Range,
+	path::{Path, PathBuf},
+};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use stencil_acp::ext::{AuthKind, AuthStatus, LimitStatus, RateLimit};
 use tern_sdk::{
 	Node,
@@ -17,10 +20,16 @@ use tern_sdk::{
 };
 
 use crate::{
-	composer::{Attachment, Composer, media_kind},
+	BarFact,
+	composer::{Attachment, Composer, Folded, Preview, media_kind},
+	config,
+	model::Try,
 	msg::Msg,
 	transcript::{Cost, Limits, Observed, Transcript},
-	view::{self, compact},
+	view::{
+		self, TerminalLookup, compact,
+		tray::{Act, Job, Reach, Tray},
+	},
 };
 
 /// A prompt waiting to be sent, with the images pasted for it.
@@ -63,14 +72,31 @@ pub enum Action {
 	Model,
 	/// Step the thought level.
 	Effort,
+	/// Set the thought level to this one, by omp's name (`thinking.set`).
+	SetEffort(String),
 	/// Open the mode picker.
 	Mode,
 	/// Open the agent's session settings.
 	Config,
+	/// Open `/context`.
+	Context,
+	/// Open `/usage`.
+	Usage,
+	/// Open `/session`.
+	Session,
 	/// Pull the last queued prompt back into the composer.
 	Unqueue,
 	/// Remove attachment `.0`.
 	Detach(u64),
+	/// Attachment `.0` was drawn on: its new picture.
+	Redraw(u64, Value),
+	/// The text of folded paste `.0` was edited.
+	Paste(usize, String),
+	/// Remove the image file the draft names.
+	Unname(PathBuf),
+	/// The image file the draft names was drawn on: the picture goes in its
+	/// place.
+	Draw(PathBuf, Value),
 	/// Open the subagent roster.
 	Agents,
 	/// Show the next pair of running commands.
@@ -79,13 +105,25 @@ pub enum Action {
 	View(String),
 	/// Reveal the launch in the main transcript.
 	Task(String),
-	/// Switch by the unique name the tray and composer show.
-	Focus(String),
+	/// Something on the tray, or a subagent's card: what the user does with
+	/// the subagent of this name, or the command of this call.
+	Tray(Act, String),
 	/// Return to the parent's draft.
 	Back,
 	/// Move the chat to this folder, picked from Tern's folder chip
 	/// (`session.move`).
 	Move(PathBuf),
+	/// Write the conversation to this file: the tab goes to another machine
+	/// (`session.hand_over`).
+	HandOver(PathBuf),
+}
+
+/// The encoded image and MIME type of a picture as Tern's annotator hands it
+/// back (`{mime, data}`).
+pub fn drawn(value: &Value) -> Option<(Vec<u8>, String)> {
+	let field = |key: &str| value.get(key).and_then(Value::as_str);
+	let data = stencil_encoding::base64::decode_forgiving(field("data")?.as_bytes()).ok()?;
+	Some((data, field("mime")?.to_owned()))
 }
 
 /// The working row's state.
@@ -94,6 +132,10 @@ pub struct Busy<'a> {
 	pub label: &'a str,
 	/// Ms the turn had run when the row first showed (Tern clocks it on).
 	pub age:   i64,
+	/// Ms the model has kept the turn waiting, once something came of it.
+	pub wait:  Option<i64>,
+	/// The failure the agent waits after to try again, in place of the rest.
+	pub retry: Option<&'a Try>,
 }
 
 /// What the dock shows.
@@ -121,8 +163,20 @@ pub struct Dock<'a> {
 	pub limits:      &'a Limits,
 	/// The host can display a live tray above the composer.
 	pub tray:        bool,
-	/// The read-only child being viewed, if any.
+	/// The output of a terminal Tern runs for the agent.
+	pub terminal:    TerminalLookup<'a>,
+	/// The subagent being viewed, if any.
 	pub child:       Option<Observed<'a>>,
+	/// The message being written to that subagent.
+	pub aside:       Option<&'a Composer>,
+	/// How a message reaches a subagent.
+	pub reach:       Reach,
+	/// The tray card the user looks closer at, by its `ref`.
+	pub peek:        Option<&'a str>,
+	/// The background commands the tray shows.
+	pub jobs:        &'a [Job<'a>],
+	/// The chat's folder.
+	pub cwd:         &'a Path,
 	/// Wall-clock time for the tray's elapsed clocks.
 	pub now:         u64,
 	/// The model chip's text.
@@ -140,6 +194,14 @@ pub struct Dock<'a> {
 	/// The composer folds to its one row: a docked question over it holds
 	/// the keys.
 	pub folded:      bool,
+	/// The draft is a shell command; whether its output stays the user's.
+	pub shell:       Option<bool>,
+	/// The facts the bar shows, in order.
+	pub facts:       &'a [BarFact],
+	/// What the draft mentions, in bytes: files, folders and agents.
+	pub mentions:    &'a [Range<usize>],
+	/// The image files the draft names, with their thumbnails.
+	pub typed:       &'a [(PathBuf, Preview)],
 }
 
 /// The message dock nodes send.
@@ -155,12 +217,27 @@ const fn msg(action: Action) -> Msg {
 pub fn nodes(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Vec<Node<Msg>> {
 	let mut nodes = Vec::new();
 	let observed = cx.transcript.observed().next().is_some();
-	let tray = cx.tray && observed;
+	let tray = cx.tray && (observed || !cx.jobs.is_empty());
 	let running = cx.transcript.running_subagents();
-	let mut jobs = cx.transcript.jobs();
+	// Those with a card of their own on the tray need no row, nor does what a
+	// subagent waits for, which its card tells.
+	let on_tray = |job: &crate::model::Tool| {
+		cx.jobs.iter().any(|card| card.call == job.id)
+			|| job.parent.as_ref().is_some_and(|parent| {
+				cx.transcript
+					.observed()
+					.any(|agent| agent.tool.id == *parent)
+			})
+	};
+	let mut jobs = cx.transcript.jobs().filter(|job| !tray || !on_tray(job));
 	let first = jobs.next();
 	let second = jobs.next();
 	let count = usize::from(first.is_some()) + usize::from(second.is_some()) + jobs.count();
+	let carded = if tray {
+		cx.jobs.iter().filter(|job| !job.status.settled()).count()
+	} else {
+		0
+	};
 	let show_agents = !tray && (running > 0 || observed);
 	if show_agents || first.is_some() {
 		nodes.push(counters(show_agents.then_some(running), first, count));
@@ -168,22 +245,32 @@ pub fn nodes(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Vec<Node<Msg>> {
 	if cx.child.is_none() && (!cx.queued.is_empty() || cx.steering.is_some()) {
 		nodes.push(queue(cx.steering, cx.queued));
 	}
-	if cx.busy.is_some() || running > 0 || observed {
+	let plan = cx.transcript.open_plan().filter(|_| cx.child.is_none());
+	if cx.busy.is_some()
+		|| running > 0
+		|| observed
+		|| first.is_some()
+		|| carded > 0
+		|| plan.is_some()
+	{
 		let mut status = ui::col().key("hud").role("omp.hud.status");
 		if cx.child.is_none()
 			&& let Some(busy) = &cx.busy
 		{
-			status = status.child(working(busy));
+			status = status.child(working(busy, cx.now));
+		} else if cx.child.is_none() && (running > 0 || count + carded > 0) {
+			status = status.child(background(running, count + carded));
 		}
-		if tray || first.is_some() {
-			nodes.push(
-				ui::row()
-					.key("activity")
-					.role("omp.hud.activity")
-					.align("center")
-					.child(status)
-					.into(),
-			);
+		if tray || first.is_some() || plan.is_some() {
+			let mut activity = ui::row()
+				.key("activity")
+				.role("omp.hud.activity")
+				.align("center")
+				.child(status);
+			if let Some(plan) = plan {
+				activity = activity.child(super::tools::todo::hud(plan));
+			}
+			nodes.push(activity.into());
 		} else {
 			nodes.push(status.into());
 		}
@@ -192,7 +279,7 @@ pub fn nodes(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Vec<Node<Msg>> {
 		let mut list = ui::col().key("jobs").role("omp.hud.jobs");
 		let hook = cx.child.is_none() && cx.busy.is_some();
 		for job in [Some(first), second].into_iter().flatten() {
-			list = list.child(job_row(job, cx.now, hook));
+			list = list.child(job_row(job, cx, hook));
 		}
 		if count > 2 {
 			let mut more = ui::row()
@@ -212,7 +299,15 @@ pub fn nodes(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Vec<Node<Msg>> {
 		nodes.push(list.into());
 	}
 	if tray {
-		nodes.push(super::tray::node(cx.transcript, cx.now));
+		nodes.push(super::tray::node(&Tray {
+			transcript: cx.transcript,
+			cwd:        cx.cwd,
+			now:        cx.now,
+			peek:       cx.peek,
+			viewing:    cx.child.map(|child| child.name),
+			reach:      cx.reach,
+			jobs:       cx.jobs,
+		}));
 	}
 	nodes.push(column(cx, dialog));
 	nodes
@@ -294,7 +389,56 @@ fn counters(agents: Option<usize>, job: Option<&crate::model::Tool>, jobs: usize
 		.into()
 }
 
-fn job_row(tool: &crate::model::Tool, now: u64, hook: bool) -> Node<Msg> {
+/// The last `count` lines command `tool` wrote, without empty ones; of a line
+/// written over (a progress bar), what it shows now.
+pub fn last_lines(tool: &crate::model::Tool, terminal: TerminalLookup<'_>, count: usize) -> String {
+	let last = |output: &str| {
+		let mut lines: Vec<String> = output
+			.rsplit('\n')
+			.filter_map(|line| line.trim_end().rsplit('\r').next())
+			.map(|line| plain(&line[..line.floor_char_boundary(400)]))
+			.filter(|line| !line.trim().is_empty())
+			.take(count)
+			.collect();
+		lines.reverse();
+		lines.join("\n")
+	};
+	if let Some((output, ..)) = tool.terminals().find_map(terminal) {
+		return last(&output);
+	}
+	match &tool.term {
+		Some(term) if let Some(tail) = &term.tail => last(tail),
+		// What streams of a command that writes to a file only says where.
+		Some(term) if tool.output_path().is_none() => last(&term.output),
+		_ => String::new(),
+	}
+}
+
+/// `text` without terminal control sequences.
+fn plain(text: &str) -> String {
+	let mut out = String::with_capacity(text.len());
+	let mut chars = text.chars();
+	while let Some(c) = chars.next() {
+		if c != '\u{1b}' {
+			if !c.is_control() {
+				out.push(c);
+			}
+			continue;
+		}
+		match chars.next() {
+			Some('[') => {
+				chars.find(|c| matches!(c, '@'..='~'));
+			},
+			Some(']') => {
+				chars.find(|c| matches!(c, '\u{7}' | '\u{1b}'));
+			},
+			_ => {},
+		}
+	}
+	out
+}
+
+fn job_row(tool: &crate::model::Tool, cx: &Dock<'_>, hook: bool) -> Node<Msg> {
 	let mut row = ui::row()
 		.key(super::tools::key(&tool.id))
 		.role("omp.hud.job")
@@ -303,19 +447,21 @@ fn job_row(tool: &crate::model::Tool, now: u64, hook: bool) -> Node<Msg> {
 	if hook {
 		row = row.child(ui::row().key("hook").role("omp.hud.job.hook"));
 	}
-	let label = ["description", "toolSummary", "command", "CommandLine"]
-		.iter()
-		.find_map(|key| super::tools::input(tool, key))
-		.unwrap_or(&tool.title)
-		.trim()
-		.lines()
-		.next()
-		.unwrap_or("Bash");
 	row.child(ui::row().key("dot").role("omp.hud.job.dot"))
 		.child(
-			ui::text(&label[..label.floor_char_boundary(240)])
+			ui::text(tool.command_name())
 				.key("name")
 				.role("omp.hud.job.name")
+				.shrink(1.0)
+				.truncate("end")
+				.wrap("none"),
+		)
+		.child(
+			ui::text(ui::span(last_lines(tool, cx.terminal, 1).trim_start()).style("dim"))
+				.key("tail")
+				.role("omp.hud.job.tail")
+				.grow(1.0)
+				.shrink(1.0)
 				.truncate("end")
 				.wrap("none"),
 		)
@@ -323,45 +469,112 @@ fn job_row(tool: &crate::model::Tool, now: u64, hook: bool) -> Node<Msg> {
 			ui::elapsed()
 				.key("time")
 				.role("omp.hud.job.time")
-				.age(i64::try_from(now.saturating_sub(tool.started)).unwrap_or(i64::MAX))
+				.age(age(cx.now, tool.started))
 				.format("short"),
 		)
 		.into()
 }
 
-/// The working row: spinner, elapsed time, label and Stop.
-fn working(busy: &Busy<'_>) -> Node<Msg> {
+/// Ms from `then` to `now` (or, when `then` is ahead, back to it) as an
+/// `elapsed` takes them: negative counts down.
+fn age(now: u64, then: u64) -> i64 {
+	let ms = i128::from(now) - i128::from(then);
+	i64::try_from(ms).unwrap_or(i64::MAX)
+}
+
+/// What shimmers in the working row.
+fn shimmer(label: &str) -> ui::Shimmer<Msg> {
+	ui::shimmer(ui::span(label).style("muted"))
+		.key("label")
+		.mode("classic")
+		.prop("palette", serde_json::json!({"high": "accent", "low": "dim", "mid": "muted"}))
+		.role("omp.working.label")
+}
+
+/// The working row's place while the agent rests and subagents or commands
+/// run on: how many.
+fn background(agents: usize, commands: usize) -> Node<Msg> {
+	let said = match (agents, commands) {
+		(agents, 0) => stencil_i18n::tr!("view_dock.agents_in_background", count = agents),
+		(0, commands) => stencil_i18n::tr!("view_dock.commands_in_background", count = commands),
+		_ => stencil_i18n::tr!("view_dock.both_in_background", agents = agents, commands = commands),
+	};
 	ui::row()
 		.align("center")
 		.gap("sm")
-		.key("working")
+		.key("background")
 		.role("omp.working")
+		.child(ui::spinner().key("spinner").style("dots").tone("accent"))
 		.child(
-			ui::spinner()
-				.key("spinner")
-				.style("starburst")
-				.tone("accent"),
-		)
-		.child(ui::elapsed().key("elapsed").age(busy.age).format("short"))
-		.child(ui::text("·").key("sep").role("omp.working.sep"))
-		.child(
-			ui::shimmer(ui::span(busy.label).style("muted"))
+			ui::text(ui::span(said).style("muted"))
 				.key("label")
-				.mode("classic")
-				.prop("palette", serde_json::json!({"high": "accent", "low": "dim", "mid": "muted"}))
-				.role("omp.working.label"),
+				.role("omp.working.label")
+				.wrap("none")
+				.truncate("end"),
 		)
-		.child(ui::row().grow(1.0).key("fill"))
+		.into()
+}
+
+/// The working row: spinner, elapsed time, label and Stop. While the agent
+/// waits to try a failed request again, omp's countdown: a ring running out
+/// in the spinner's place, the time left, which try comes and Cancel.
+fn working(busy: &Busy<'_>, now: u64) -> Node<Msg> {
+	let mut row = ui::row()
+		.align("center")
+		.gap("sm")
+		.key("working")
+		.role("omp.working");
+	let left = busy
+		.retry
+		.and_then(|retry| Some((retry, retry.until.filter(|&until| until > now)?)));
+	row = match left {
+		Some((retry, until)) => {
+			let whole = until.saturating_sub(retry.at).max(1);
+			row.child(
+				ui::meter()
+					.key("ring")
+					.style("ring")
+					.prop("size", "sm")
+					.prop("value", (until - now) as f64 / whole as f64),
+			)
+			.child(
+				ui::elapsed()
+					.key("left")
+					.age(age(now, until))
+					.format("short"),
+			)
+		},
+		None => row
+			.child(
+				ui::spinner()
+					.key("spinner")
+					.style("starburst")
+					.tone("accent"),
+			)
+			.child(ui::elapsed().key("elapsed").age(busy.age).format("short")),
+	};
+	row = row
+		.child(ui::text("·").key("sep").role("omp.working.sep"))
+		.child(shimmer(busy.label));
+	if let Some(wait) = busy.wait.filter(|_| busy.retry.is_none()) {
+		row = row.child(ui::elapsed().key("wait").age(wait).format("short"));
+	}
+	let (stop, stop_title) = if busy.retry.is_some() {
+		(stencil_i18n::tr!("overlays_auth.cancel"), stencil_i18n::tr!("view_dock.cancel_esc"))
+	} else {
+		(stencil_i18n::tr!("view_dock.stop"), stencil_i18n::tr!("view_dock.stop_esc"))
+	};
+	row.child(ui::row().grow(1.0).key("fill"))
 		.child(
 			ui::row()
 				.align("center")
 				.gap("xs")
 				.key("stop")
 				.role("omp.working.stop")
-				.title(stencil_i18n::tr!("view_dock.stop_esc").into_owned())
+				.title(stop_title.into_owned())
 				.on_click(msg(Action::Stop))
 				.child(ui::kbd(["esc"]).key("k"))
-				.child(ui::text(stencil_i18n::tr!("view_dock.stop").into_owned()).key("t")),
+				.child(ui::text(stop.into_owned()).key("t")),
 		)
 		.into()
 }
@@ -423,14 +636,23 @@ fn queue(steering: Option<&str>, queued: &[Queued]) -> Node<Msg> {
 fn composer(cx: &Dock<'_>) -> Node<Msg> {
 	let mut col = ui::col()
 		.key("editor")
-		.role("omp.editor")
+		.role(if cx.shell.is_some() {
+			"omp.editor.bash"
+		} else {
+			"omp.editor"
+		})
 		.prop("composerPart", "composer")
 		.prop("markdown", true)
 		.prop("foldUnfocused", true)
 		.on_action_with("session.move", |a| {
 			let dir = a.value.as_ref().and_then(Value::as_str).unwrap_or_default();
 			msg(Action::Move(PathBuf::from(dir)))
-		});
+		})
+		.on_action_with("session.hand_over", |a| {
+			let file = a.value.as_ref().and_then(Value::as_str).unwrap_or_default();
+			msg(Action::HandOver(PathBuf::from(file)))
+		})
+		.on_action("interrupt", msg(Action::Stop));
 	if cx.folded {
 		col = col.prop("folded", true);
 	}
@@ -439,41 +661,80 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 			col.on_action(format!("focus:{}", agent.name), msg(Action::View(agent.tool.id.clone())));
 	}
 	if let Some(child) = cx.child {
-		return col.child(super::tray::header(child)).into();
+		col = col.child(super::tray::header(child, cx.reach));
+		if let Some(aside) = cx.aside.filter(|_| cx.reach.reaches(child)) {
+			col = col.child(message_line(child.name, aside)).child(
+				ui::row()
+					.align("center")
+					.justify("end")
+					.key("bar")
+					.role("omp.composer.bar")
+					.prop("composerPart", "bar")
+					.child(send()),
+			);
+		}
+		return col.into();
 	}
 	if let Some((used, size)) = cx.context.filter(|(_, size)| *size > 0) {
 		let share = used as f64 / size as f64;
 		let percent = (share * 100.0).round();
+		let mut title =
+			format!("Context {percent}% used\n{} of {} tokens", compact(used), compact(size));
+		let mut meter = ui::meter()
+			.key("context")
+			.role("omp.composer.context")
+			.style("bar")
+			.prop("value", share)
+			.label(format!("{percent}%"))
+			.total(compact(size))
+			.prop("thresholds", serde_json::json!({"warn": 0.6, "bad": 0.85}));
+		let compacts = cx.transcript.session.compacts;
+		if let Some(at) = compacts.and_then(|compacts| compacts.share(size)) {
+			let what =
+				stencil_i18n::tr!("view_dock.compacts_at", percent = (at * 100.0).round() as u64);
+			title.push('\n');
+			title.push_str(&what);
+			meter = meter.prop(
+				"marks",
+				serde_json::json!([{"at": at, "icon": "context.compaction", "title": what}]),
+			);
+		}
 		col = col.child(
-			ui::meter()
-				.key("context")
-				.role("omp.composer.context")
-				.style("bar")
-				.prop("value", share)
-				.label(format!("{percent}%"))
-				.total(compact(size))
-				.prop("thresholds", serde_json::json!({"warn": 0.6, "bad": 0.85}))
-				.prop(
-					"title",
-					format!("Context {percent}% used\n{} of {} tokens", compact(used), compact(size)),
-				),
+			meter
+				.prop("title", title)
+				.actions(ui::Actions::new().click("status.context"))
+				.on_click(msg(Action::Context)),
 		);
 	}
-	let attachments = cx.composer.attachments();
+	// Images are numbered as the message shows them: the files named first.
+	let named = cx.typed.len();
+	let mut images = named;
+	let mut chips: Vec<Node<Msg>> = cx
+		.typed
+		.iter()
+		.enumerate()
+		.map(|(i, (path, preview))| named_chip(i, path, preview))
+		.collect();
+	for (id, attachment) in cx.composer.attachments() {
+		chips.push(attachment_chip(*id, images, attachment));
+		images += usize::from(matches!(attachment, Attachment::Image { .. }));
+	}
+	let mut pasted = Vec::new();
+	for (_, paste) in cx.composer.pastes() {
+		if !pasted.contains(&paste.id) {
+			pasted.push(paste.id);
+			chips.push(paste_chip(paste));
+		}
+	}
 	col = col.child(
 		ui::row()
 			.gap("sm")
-			.hidden(attachments.is_empty())
+			.hidden(chips.is_empty())
 			.key("chips")
 			.role("omp.composer.chips")
 			.prop("composerPart", "attachments")
 			.wrap(true)
-			.children(
-				attachments
-					.iter()
-					.enumerate()
-					.map(|(i, (id, a))| attachment_chip(*id, i, a)),
-			),
+			.children(chips),
 	);
 	let mut editor = ui::editor()
 		.key("input")
@@ -491,20 +752,205 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 	if let Some(failure) = cx.failure {
 		editor = editor.prop("startError", failure);
 	}
-	col = col.child(
-		ui::row()
-			.align("start")
-			.gap("sm")
-			.key("line")
-			.role("omp.composer.line")
-			.prop("composerPart", "fold-row")
-			.child(editor),
-	);
+	let decor = decor(cx);
+	if !decor.is_empty() {
+		editor = editor.prop("decor", decor);
+	}
+	let mut line = ui::row()
+		.align("start")
+		.gap("sm")
+		.key("line")
+		.role("omp.composer.line")
+		.prop("composerPart", "fold-row");
+	if let Some(private) = cx.shell {
+		editor = editor.lang("bash");
+		let mut chip = ui::row()
+			.key("mode")
+			.role("omp.composer.mode")
+			.gap("xs")
+			.align("center")
+			.child(
+				ui::text(ui::span("bash").style("bashMode"))
+					.key("t")
+					.wrap("none"),
+			);
+		if private {
+			chip = chip.child(ui::icon("eye-off").key("private"));
+		}
+		line = line.child(chip.title(if private {
+			stencil_i18n::tr!("view_dock.shell_private").into_owned()
+		} else {
+			stencil_i18n::tr!("view_dock.shell").into_owned()
+		}));
+	}
+	if let Some(vim) = cx.composer.vim() {
+		editor = editor.mode(vim.label());
+		if let Some(anchor) = vim.anchor() {
+			editor = editor.anchor(utf16(&cx.composer.text, anchor));
+		}
+	}
+	col = col.child(line.child(editor));
 	col.child(bar(cx)).into()
 }
 
-/// An ordinary image node opens Tern's image viewer on click. Removal is
-/// a separate target in the chip head, never a click on the picture.
+/// The line a message to subagent `name` is written on.
+fn message_line(name: &str, draft: &Composer) -> Node<Msg> {
+	ui::row()
+		.align("start")
+		.gap("sm")
+		.key("line")
+		.role("omp.composer.line")
+		.prop("composerPart", "fold-row")
+		.child(
+			ui::editor()
+				.key("input")
+				.text(draft.text.as_str())
+				.cursor(draft.cursor)
+				.placeholder(stencil_i18n::tr!("subagents.write_to", name = name))
+				.sendable(true)
+				.prop("maxLines", 18)
+				.on_edit(|e| msg(Action::Edit(e.clone())))
+				.on_undo(msg(Action::Undo))
+				.on_send(|text| msg(Action::Send(text.to_owned()))),
+		)
+		.into()
+}
+
+/// The Send button.
+fn send() -> Node<Msg> {
+	ui::kbd(["enter"])
+		.key("send")
+		.role("omp.composer.send")
+		.title(stencil_i18n::tr!("view_dock.send").into_owned())
+		.on_click(msg(Action::Submit))
+		.into()
+}
+
+/// Byte offset `at` of `text` in UTF-16 units.
+fn utf16(text: &str, at: usize) -> usize {
+	text[..text.floor_char_boundary(at)]
+		.chars()
+		.map(char::len_utf16)
+		.sum()
+}
+
+/// The draft's styled ranges: a command's hidden `!`, what it mentions, and
+/// the labels of folded pastes, each one thing to the caret.
+fn decor(cx: &Dock<'_>) -> Vec<Value> {
+	let text = cx.composer.text.as_str();
+	let at = |byte: usize| utf16(text, byte);
+	let mut decor = Vec::new();
+	if let Some(private) = cx.shell {
+		let from = text.len() - text.trim_start().len();
+		let marks = from + 1 + usize::from(private);
+		let to = marks + usize::from(text[marks..].starts_with(' '));
+		decor.push(json!({"from": at(from), "to": at(to), "s": "hide"}));
+	} else {
+		decor.extend(
+			cx.mentions
+				.iter()
+				.map(|r| json!({"from": at(r.start), "to": at(r.end), "s": "accent strong"})),
+		);
+	}
+	decor.extend(cx.composer.pastes().map(|(r, paste)| {
+		json!({
+			"from": at(r.start), "to": at(r.end), "s": "accent strong", "atom": true,
+			"plain": paste.text, "richAtom": {"type": "paste"},
+		})
+	}));
+	decor
+}
+
+/// A folded paste: its first lines and how long it is. A click opens its
+/// text in Tern's editor, which hands back what it was changed to.
+fn paste_chip(paste: &Folded) -> Node<Msg> {
+	let id = paste.id;
+	let lines = paste.text.lines().count();
+	let first: Vec<&str> = paste
+		.text
+		.lines()
+		.take(4)
+		.map(|line| &line[..line.floor_char_boundary(80)])
+		.collect();
+	ui::card()
+		.key(format!("paste{id}"))
+		.role("omp.composer.chip")
+		.tone("accent")
+		.prop("kind", "paste")
+		.actions(Actions::new().click("edit"))
+		.head(ui::span(paste.label()).style("strong"))
+		.on_change(move |change| {
+			let text = change.value.as_str().unwrap_or_default();
+			msg(Action::Paste(id, text.to_owned()))
+		})
+		.child(
+			ui::text(ui::span(first.join("\n")).style("muted"))
+				.key("text")
+				.wrap("none")
+				.prop("lines", 4),
+		)
+		.child(
+			ui::text(
+				ui::span(stencil_i18n::tr!("view_dock.pasted_lines", count = lines)).style("dim"),
+			)
+			.key("size")
+			.wrap("none"),
+		)
+		.into()
+}
+
+/// An image file the draft names: its thumbnail, as a pasted image's.
+fn named_chip(index: usize, path: &Path, preview: &Preview) -> Node<Msg> {
+	let (remove, draw) = (path.to_owned(), path.to_owned());
+	let picture = picture(index, preview)
+		.on_change(move |change| msg(Action::Draw(draw.clone(), change.value.clone())));
+	let name = path.file_name().unwrap_or_default().to_string_lossy();
+	image_card(format!("named:{}", path.display()), index, picture, &name)
+		.end(remove_image(Action::Unname(remove)))
+		.into()
+}
+
+/// A thumbnail in the composer: a click opens it in Tern's annotator, whose
+/// result comes back as the node's `change`.
+fn picture(index: usize, preview: &Preview) -> ui::Image<Msg> {
+	let mut picture = ui::image()
+		.key("picture")
+		.blob(preview.blob.as_str())
+		.prop("alt", stencil_i18n::tr!("view_dock.image_number", number = index + 1))
+		.title(stencil_i18n::tr!("view_dock.annotate").into_owned())
+		.actions(Actions::new().click("annotate"));
+	if let Some((w, h)) = preview.size {
+		picture = picture.prop("w", w).prop("h", h);
+	}
+	picture
+}
+
+/// The card of image `index` in the composer.
+fn image_card(key: String, index: usize, picture: ui::Image<Msg>, caption: &str) -> ui::Card<Msg> {
+	ui::card()
+		.key(key)
+		.role("omp.composer.chip")
+		.prop("kind", "image")
+		.head(format!("\u{f03e} #{}", index + 1))
+		.child(picture)
+		.child(
+			ui::text(caption)
+				.key("size")
+				.truncate("middle")
+				.wrap("none"),
+		)
+}
+
+/// The × of an image's card.
+fn remove_image(action: Action) -> ui::IconNode<Msg> {
+	ui::icon("x")
+		.title(stencil_i18n::tr!("view_dock.remove_image").into_owned())
+		.on_click(msg(action))
+}
+
+/// The chip of attachment `id`; `index` is its number among the images.
+/// Removal is a separate target in the chip head, never a click on the
+/// picture.
 fn attachment_chip(id: u64, index: usize, attachment: &Attachment) -> Node<Msg> {
 	let key = format!("a{id}");
 	let (mime, preview) = match attachment {
@@ -527,40 +973,29 @@ fn attachment_chip(id: u64, index: usize, attachment: &Attachment) -> Node<Msg> 
 			.into();
 		},
 		Attachment::Image { mime, preview, .. } => (mime, preview),
+		// Never a chip here: it is in the draft's text.
+		Attachment::Pasted(_) => return ui::row().key(key).hidden(true).into(),
 	};
 	let label = stencil_i18n::tr!("view_dock.image_number", number = index + 1);
 	let Some(preview) = preview else {
 		return ui::attachment(label)
 			.key(key)
+			.role("omp.composer.chip")
 			.prop("variant", "pill")
+			.prop("kind", "image")
 			.prop("mime", mime.as_str())
 			.prop("removable", true)
 			.on_action("remove", msg(Action::Detach(id)))
 			.into();
 	};
-	let mut picture = ui::image()
-		.key("picture")
-		.blob(preview.blob.as_str())
-		.prop("alt", label);
 	let caption = match preview.size {
-		Some((w, h)) => {
-			picture = picture.prop("w", w).prop("h", h);
-			format!("{w}×{h}")
-		},
+		Some((w, h)) => format!("{w}×{h}"),
 		None => mime.clone(),
 	};
-	ui::card()
-		.key(key)
-		.role("omp.composer.chip")
-		.prop("kind", "image")
-		.head(format!("#{}", index + 1))
-		.end(
-			ui::icon("x")
-				.title(stencil_i18n::tr!("view_dock.remove_image").into_owned())
-				.on_click(msg(Action::Detach(id))),
-		)
-		.child(picture)
-		.child(ui::text(caption).key("size"))
+	let picture = picture(index, preview)
+		.on_change(move |change| msg(Action::Redraw(id, change.value.clone())));
+	image_card(key, index, picture, &caption)
+		.end(remove_image(Action::Detach(id)))
 		.into()
 }
 
@@ -577,12 +1012,35 @@ fn model(cx: &Dock<'_>) -> Node<Msg> {
 		.title(stencil_i18n::tr!("view_dock.model_title", model = cx.model))
 		.on_click(msg(Action::Model));
 	let lead: Node<Msg> = match cx.effort {
-		Some(effort) => ui::effort(effort.to_ascii_lowercase())
-			.key("effort")
-			.role("omp.composer.model.effort")
-			.title(stencil_i18n::tr!("view_dock.thinking_title", effort = effort))
-			.on_click(msg(Action::Effort))
-			.into(),
+		Some(effort) => {
+			let select = config::select_of(
+				&cx.transcript.session.config,
+				&stencil_acp::acp::SessionConfigOptionCategory::ThoughtLevel,
+			)
+			.map(|(_, select)| select);
+			let level = select.and_then(|select| {
+				config::choices(select)
+					.into_iter()
+					.find(|choice| choice.value == select.current_value)
+					.and_then(config::level)
+			});
+			let mut glyph =
+				ui::effort(level.map_or_else(|| effort.to_ascii_lowercase(), str::to_owned))
+					.key("effort")
+					.role("omp.composer.model.effort")
+					.title(stencil_i18n::tr!("view_dock.thinking_title", effort = effort))
+					.on_click(msg(Action::Effort));
+			// A phone opens its menu of these rather than stepping through them.
+			if let Some(levels) = select.and_then(config::levels) {
+				glyph = glyph
+					.prop("levels", levels)
+					.on_action_with("thinking.set", |a| {
+						let level = a.value.as_ref().and_then(Value::as_str).unwrap_or_default();
+						msg(Action::SetEffort(level.to_owned()))
+					});
+			}
+			glyph.into()
+		},
 		None => ui::icon("model").key("icon").into(),
 	};
 	chip
@@ -625,12 +1083,100 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 				.child(ui::icon("gear").key("icon")),
 		);
 	}
+	let mut facts = facts(cx);
+	facts.retain(|(fact, _)| cx.facts.contains(fact));
+	facts.sort_by_key(|(fact, _)| cx.facts.iter().position(|f| f == fact));
+	// The rate and the cost stand at the bar's end when they come last, as in
+	// omp's; put among the others they are facts like them.
+	let end = facts
+		.iter()
+		.rposition(|(fact, _)| !matches!(fact, BarFact::Rate | BarFact::Cost))
+		.map_or(0, |last| last + 1);
 	let mut extras = ui::status()
 		.grow(1.0)
 		.key("extras")
 		.role("omp.composer.extras")
 		.prop("composerPart", "extras")
 		.transparent(true);
+	let tail = facts.split_off(end);
+	for (_, fact) in facts {
+		extras = extras.child(fact.in_row());
+	}
+	bar = bar.child(extras);
+	for (_, fact) in tail {
+		bar = bar.child(fact.at_end());
+	}
+	if cx.busy.is_some() {
+		bar = bar.child(
+			ui::text(stencil_i18n::tr!("view_dock.stop").into_owned())
+				.key("stop")
+				.role("omp.composer.stop")
+				.title(stencil_i18n::tr!("view_dock.stop_esc").into_owned())
+				.tone("error")
+				.on_click(msg(Action::Stop)),
+		);
+	} else {
+		bar = bar.child(send());
+	}
+	bar.into()
+}
+
+/// A fact of the status bar.
+enum Shown {
+	/// Drawn as it is.
+	Seg(Node<Msg>),
+	/// Drawn as text of its own at the bar's end, else as a segment.
+	Text { key: &'static str, text: String, role: &'static str, title: Option<String> },
+}
+
+impl Shown {
+	/// It among the facts.
+	fn in_row(self) -> Node<Msg> {
+		match self {
+			Self::Seg(node) => node,
+			Self::Text { key, text, title, .. } => {
+				let mut seg = ui::seg(ui::span(text).style("muted"))
+					.key(key)
+					.prop("priority", 4)
+					.role("omp.composer.fact");
+				if key == "usage" {
+					seg = seg
+						.actions(ui::Actions::new().click("status.cost"))
+						.on_click(msg(Action::Session));
+				}
+				if let Some(title) = title {
+					seg = seg.title(title);
+				}
+				seg.into()
+			},
+		}
+	}
+
+	/// It at the bar's end.
+	fn at_end(self) -> Node<Msg> {
+		match self {
+			Self::Seg(node) => node,
+			Self::Text { key, text, role, title } => {
+				let mut node = ui::text(text).key(key).role(role).wrap("none");
+				if key == "usage" {
+					node = node
+						.prop("composerPart", "usage")
+						.actions(ui::Actions::new().click("status.cost"))
+						.on_click(msg(Action::Session));
+				}
+				if let Some(title) = title {
+					node = node.title(title);
+				}
+				node.into()
+			},
+		}
+	}
+}
+
+/// Every fact known now; one kind may have several.
+fn facts(cx: &Dock<'_>) -> Vec<(BarFact, Shown)> {
+	let mut facts = Vec::new();
+	let mut push = |fact, seg: ui::Seg<Msg>| facts.push((fact, Shown::Seg(seg.into())));
 	if let Some(account) = cx.account {
 		let (label, style) = match account.kind {
 			AuthKind::None => (stencil_i18n::tr!("view_dock.not_signed_in").into_owned(), "warning"),
@@ -647,7 +1193,8 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 		} else {
 			known.join(" · ")
 		};
-		extras = extras.child(
+		push(
+			BarFact::Account,
 			ui::seg(ui::span(label).style(style))
 				.icon("user")
 				.key("account")
@@ -664,11 +1211,12 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 			let mut seg = ui::seg(ui::span(text).style(style))
 				.key(key)
 				.prop("priority", 5)
-				.role("omp.composer.fact");
+				.role("omp.composer.fact")
+				.on_click(msg(Action::Usage));
 			if let Some(at) = active.and_then(|l| l.resets_at).and_then(reset_time) {
 				seg = seg.title(stencil_i18n::tr!("view_dock.resets_at", time = at));
 			}
-			extras = extras.child(seg);
+			push(BarFact::Limits, seg);
 		}
 	}
 	if let Some(limit) = limits.other.as_ref().filter(|l| current_limit(l, cx.now))
@@ -678,42 +1226,79 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 			.icon("gauge")
 			.key("limit")
 			.prop("priority", 5)
-			.role("omp.composer.fact");
+			.role("omp.composer.fact")
+			.on_click(msg(Action::Usage));
 		if let Some(at) = limit.resets_at.and_then(reset_time) {
 			seg = seg.title(stencil_i18n::tr!("view_dock.resets_at", time = at));
 		}
-		extras = extras.child(seg);
+		push(BarFact::Limits, seg);
 	}
-	bar = bar.child(extras);
+	let totals = cx.transcript.totals();
+	if totals.tokens.total > 0 {
+		push(
+			BarFact::Tokens,
+			ui::seg(ui::span(compact(totals.tokens.total)).style("muted"))
+				.icon("tokens")
+				.key("tokens")
+				.prop("priority", 2)
+				.role("omp.composer.fact")
+				.title(stencil_i18n::tr!(
+					"view_dock.session_tokens",
+					count = view::grouped(totals.tokens.total)
+				)),
+		);
+	}
+	if let Some(hit) = totals.tokens.cache_hit() {
+		push(
+			BarFact::Cache,
+			ui::seg(ui::span(format!("{hit}%")).style("muted"))
+				.icon("cache")
+				.key("cache")
+				.prop("priority", 1)
+				.role("omp.composer.fact")
+				.title(stencil_i18n::tr!(
+					"view_dock.session_cache",
+					count = view::grouped(totals.tokens.cache_read)
+				)),
+		);
+	}
+	if totals.worked >= 1_000 {
+		push(
+			BarFact::Time,
+			ui::seg(ui::span(view::duration(totals.worked)).style("muted"))
+				.icon("time")
+				.key("worked")
+				.prop("priority", 1)
+				.role("omp.composer.fact")
+				.title(stencil_i18n::tr!("view_dock.session_time").into_owned()),
+		);
+	}
+	let measured = || {
+		let turn = cx.transcript.last_measured()?;
+		super::transcript::output_rate(turn, turn.usage?.output)
+	};
+	let live = || {
+		// A wait to try again writes nothing.
+		let writes = cx.transcript.retrying().is_none();
+		writes.then(|| cx.transcript.live_rate(cx.now)).flatten()
+	};
+	if let Some(rate) = live().or_else(measured) {
+		facts.push((BarFact::Rate, Shown::Text {
+			key:   "rate",
+			text:  format!("{rate:.1} tok/s"),
+			role:  "omp.composer.rate",
+			title: None,
+		}));
+	}
 	if let Some(cost) = cx.cost.filter(|c| c.amount > 0.0) {
-		bar = bar.child(
-			ui::text(view::money(cost))
-				.key("usage")
-				.role("omp.composer.usage")
-				.prop("composerPart", "usage")
-				.title(stencil_i18n::tr!("view_dock.session_cost").into_owned())
-				.wrap("none"),
-		);
+		facts.push((BarFact::Cost, Shown::Text {
+			key:   "usage",
+			text:  view::money(cost),
+			role:  "omp.composer.usage",
+			title: Some(stencil_i18n::tr!("view_dock.session_cost").into_owned()),
+		}));
 	}
-	if cx.busy.is_some() {
-		bar = bar.child(
-			ui::text(stencil_i18n::tr!("view_dock.stop").into_owned())
-				.key("stop")
-				.role("omp.composer.stop")
-				.title(stencil_i18n::tr!("view_dock.stop_esc").into_owned())
-				.tone("error")
-				.on_click(msg(Action::Stop)),
-		);
-	} else {
-		bar = bar.child(
-			ui::kbd(["enter"])
-				.key("send")
-				.role("omp.composer.send")
-				.title(stencil_i18n::tr!("view_dock.send").into_owned())
-				.on_click(msg(Action::Submit)),
-		);
-	}
-	bar.into()
+	facts
 }
 
 fn current_limit(limit: &RateLimit, now: u64) -> bool {
@@ -778,7 +1363,7 @@ fn window_name(window: &str) -> String {
 }
 
 /// A weekly reset needs the day as well as local time.
-fn reset_time(at: i64) -> Option<String> {
+pub fn reset_time(at: i64) -> Option<String> {
 	let at = jiff::Timestamp::from_second(at).ok()?;
 	Some(
 		at.to_zoned(jiff::tz::TimeZone::system())
@@ -840,7 +1425,13 @@ mod tests {
 			transcript,
 			limits: &transcript.session.limits,
 			tray: false,
+			terminal: &|_| None,
 			child: None,
+			aside: None,
+			reach: Reach::None,
+			peek: None,
+			jobs: &[],
+			cwd: Path::new("/work"),
 			now: 10_000,
 			model: "Model",
 			effort: None,
@@ -849,6 +1440,10 @@ mod tests {
 			cost: None,
 			ghost: "",
 			folded: false,
+			shell: None,
+			facts: &BarFact::ALL,
+			mentions: &[],
+			typed: &[],
 		};
 		nodes(&cx, None)
 	}
@@ -865,6 +1460,28 @@ mod tests {
 			"rawInput": {"command": command, "description": format!("Run {command}"),
 				"run_in_background": background},
 			"_meta": {"claudeCode": {"toolName": "Bash"}}})
+	}
+
+	#[test]
+	fn a_commands_row_ends_in_the_last_line_it_wrote() {
+		let mut t = Transcript::new();
+		t.submit("start it", 0, 1_000);
+		apply(&mut t, bash("c0", "make", true), 2_000);
+		apply(
+			&mut t,
+			serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": "c0", "_meta": {
+			"terminal_output": {"terminal_id": "c0",
+				"data": "one\r\n\u{1b}[32mCompiling\u{1b}[0m tern (3/9)\r\n\n"}}}),
+			2_100,
+		);
+		let composer = Composer::new(crate::history::History::default());
+		let nodes = dock_nodes(&t, &composer);
+		let tails: Vec<_> = nodes
+			.iter()
+			.flat_map(|n| with_role(n, "omp.hud.job.tail"))
+			.collect();
+		assert_eq!(tails.len(), 1);
+		assert_eq!(tails[0].props()["spans"][0]["t"], "Compiling tern (3/9)");
 	}
 
 	#[test]
@@ -958,13 +1575,14 @@ mod tests {
 		let prompt = crate::prompt::build(
 			&composer.take(),
 			dir.path(),
-			composer.take_attachments(),
+			&composer.take_attachments(),
 			&stencil_acp::acp::PromptCapabilities::new().audio(true),
 		);
 		assert!(matches!(prompt.blocks.as_slice(), [stencil_acp::acp::ContentBlock::Audio(_)]));
 		let sent = view::attachment(&prompt.media[0], "sent".into());
-		assert_eq!(sent.props()["name"], "voice note.mp3");
-		assert_eq!(sent.props()["mime"], "audio/mpeg");
+		assert_eq!(sent.kind(), "media", "a sent recording plays in place");
+		let path = dir.path().join("voice note.mp3");
+		assert_eq!(sent.props()["path"], path.display().to_string());
 	}
 
 	#[test]
@@ -1082,7 +1700,7 @@ mod tests {
 
 	#[test]
 	fn working_row_orders_spinner_elapsed_sep_then_label() {
-		let row = working(&Busy { label: "Working", age: 2_400 });
+		let row = working(&Busy { label: "Working", age: 2_400, wait: None, retry: None }, 0);
 		let children: Vec<(&str, Option<&str>)> = row
 			.child_nodes()
 			.iter()

@@ -16,11 +16,18 @@ use super::{
 	sign_in::auth_need,
 };
 use crate::{
+	activity::{self, Doing},
 	composer::Attachment,
 	model::{self, Entry, Tone, User},
-	osc, prompt,
+	osc,
+	overlay::Effect,
+	overlays::auth,
+	prompt,
 	transcript::{End, now_ms},
-	view::dock::{Delivery, Queued},
+	view::{
+		self,
+		dock::{Delivery, Queued},
+	},
 };
 
 /// A steer the agent hasn't answered yet.
@@ -30,6 +37,8 @@ pub(super) struct Steer {
 	/// The images the agent got, for its user card.
 	pub(super) images: Vec<Option<String>>,
 	pub(super) media:  Vec<model::Attachment>,
+	/// The long pastes in its text.
+	pub(super) pastes: Vec<String>,
 	/// How many prompts ahead of the follow-ups were queued before it.
 	pub(super) before: usize,
 }
@@ -45,7 +54,7 @@ impl Steer {
 }
 
 /// How many queued prompts go before the follow-ups.
-fn ahead(queue: &[Queued]) -> usize {
+pub(super) fn ahead(queue: &[Queued]) -> usize {
 	queue.partition_point(|q| q.delivery == Delivery::Interrupt)
 }
 
@@ -78,7 +87,8 @@ pub(super) enum Lane {
 /// What decides where a submission goes and whether the queue drains.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Gate {
-	/// A session exists.
+	/// A session exists, the agent runs, and it refused no prompt for want
+	/// of a sign-in: that one goes first.
 	pub(super) session:  bool,
 	/// A model, thinking level, mode or option the chat set is unanswered.
 	pub(super) settling: bool,
@@ -188,7 +198,8 @@ pub(super) fn settled_of(end: &End) -> (osc::State, Option<String>) {
 }
 
 /// Rewrites a cancelled or interrupted turn end to [`End::Preempted`] when the
-/// user interrupted it to send a queued prompt, leaving normal answers and
+/// user interrupted it to send a queued prompt or ended it by turning
+/// something down, leaving normal answers and
 /// failures as they are.
 pub(super) fn preempted_end(end: End) -> End {
 	match end {
@@ -202,19 +213,19 @@ pub(super) fn preempted_end(end: End) -> End {
 	}
 }
 
-/// The program status: blocked while a sheet waits on the user, working
-/// while a turn runs, else how the last turn settled (`None`: nothing to
-/// report).
+/// The program status: blocked while a sheet waits on the user, working (and
+/// at what, `turn`) while a turn runs, else how the last turn settled (`None`:
+/// nothing to report).
 pub(super) fn run_status<'a>(
 	blocker: Option<(osc::Kind, &'a str)>,
-	turn: bool,
+	turn: Option<&'a str>,
 	settled: Option<&'a (osc::State, Option<String>)>,
 ) -> Option<(osc::State, Option<osc::Kind>, Option<&'a str>)> {
 	if let Some((kind, msg)) = blocker {
 		return Some((osc::State::Blocked, Some(kind), Some(msg)));
 	}
-	if turn {
-		return Some((osc::State::Working, None, None));
+	if let Some(doing) = turn {
+		return Some((osc::State::Working, None, Some(doing).filter(|d| !d.is_empty())));
 	}
 	settled.map(|(state, msg)| (*state, None, msg.as_deref()))
 }
@@ -224,6 +235,7 @@ impl Status {
 	/// exited, the chat closes); nothing is reported until the next turn.
 	pub(super) fn clear(&mut self, ui: &mut Ui) {
 		self.settled = None;
+		self.children.clear();
 		if self.reported.take().is_some() {
 			ui.raw(osc::STATUS_CLEAR);
 		}
@@ -231,14 +243,67 @@ impl Status {
 }
 
 impl App {
+	/// The turn that just ended in the transcript settles the program status
+	/// as `settled`, a finished one with the agent's last words.
+	pub(super) fn settle_status(&mut self, settled: (osc::State, Option<String>)) {
+		let (state, msg) = settled;
+		let said = (state == osc::State::Done)
+			.then(|| activity::ending(&self.transcript))
+			.flatten();
+		let failed = said
+			.as_deref()
+			.is_some_and(|said| activity::failed(&self.launch.agent.id, said));
+		let state = if failed { osc::State::Error } else { state };
+		self.status.settled = Some((state, msg.or(said)));
+	}
+
+	/// What the running turn is at, for the program status: the to-do being
+	/// done where the turn itself only says that the model is at it.
+	fn doing(&self) -> Option<String> {
+		let turn = self.prompts.turn.as_ref()?;
+		if turn.stopping {
+			return Some(String::new());
+		}
+		if let Some(retry) = self.transcript.retrying() {
+			return Some(view::transcript::retry_label(retry));
+		}
+		let doing = Doing::of(&self.transcript);
+		let step = self.transcript.working();
+		Some(match (doing, step) {
+			(Some(Doing::Thinking | Doing::Writing | Doing::Model(_)), Some(step)) => step.to_owned(),
+			(Some(doing), _) => doing.label(self.active_model().unwrap_or_else(|| self.name())),
+			(None, _) => String::new(),
+		})
+	}
+
 	/// Reports the program status (OSC 7501) when it changed: blocked on the
-	/// first sheet waiting on the user, working while a turn runs, else how
+	/// sign-in sheet or the first sheet waiting on the user, working while a
+	/// turn runs, else how
 	/// the last turn settled; cleared once none of those remain (a sheet
 	/// opened before any turn was answered).
 	pub(super) fn sync_status(&mut self, ui: &mut Ui) {
-		let blocker = self.requests.blocker();
+		let sign_in = (self.requests.blocker().is_none() && self.overlays.contains(auth::KEY))
+			.then(|| stencil_i18n::tr!("app_prompts.sign_in_to", agent = self.name()));
+		let doing = self.doing();
+		// The chat answers for the agent then.
+		let waits = self
+			.transcript
+			.waiting_subagent()
+			.filter(|_| !self.launch.auto_approve)
+			.map(|name| stencil_i18n::tr!("subagents.waits", name = name));
+		let kind = self
+			.requests
+			.blocker()
+			.map(|(kind, _)| kind)
+			.or_else(|| waits.is_some().then_some(osc::Kind::Question));
+		self.report_children(ui, kind);
+		let blocker = self
+			.requests
+			.blocker()
+			.or_else(|| Some((osc::Kind::Auth, sign_in.as_deref()?)))
+			.or_else(|| Some((osc::Kind::Question, waits.as_deref()?)));
 		let Some((state, kind, msg)) =
-			run_status(blocker, self.prompts.turn.is_some(), self.status.settled.as_ref())
+			run_status(blocker, doing.as_deref(), self.status.settled.as_ref())
 		else {
 			if self.status.reported.take().is_some() {
 				ui.raw(osc::STATUS_CLEAR);
@@ -293,7 +358,47 @@ impl App {
 			attachments: self.draft.composer.take_attachments(),
 			delivery,
 		};
-		match self.gate().lane(delivery) {
+		// Written in place of an answer: the question is declined first.
+		if let Some(skipped) = self.overlays.skip() {
+			let ends = match &skipped {
+				Effect::Plan(decision) => decision.ends,
+				_ => self.is_open_code(),
+			};
+			self.effect(ui, skipped);
+			return self.say_after(ui, prompt, ends);
+		}
+		self.dispatch(ui, prompt);
+	}
+
+	/// Whether answering a permission `outcome` ends the agent's turn: any
+	/// rejection does at `OpenCode`, and Codex' `cancel`.
+	pub(super) fn ends_turn(&self, outcome: &acp::RequestPermissionOutcome) -> bool {
+		self.is_open_code()
+			|| match outcome {
+				acp::RequestPermissionOutcome::Selected(picked) => &*picked.option_id.0 == "cancel",
+				_ => true,
+			}
+	}
+
+	/// Sends `prompt` after a request was turned down: next, when that `ends`
+	/// the turn (a steer would be lost with it), else into the turn.
+	pub(super) fn say_after(&mut self, ui: &mut Ui, prompt: Queued, ends: bool) {
+		if ends && self.prompts.turn.is_some() {
+			enqueue(&mut self.prompts.queue, prompt);
+		} else {
+			self.dispatch(ui, prompt);
+		}
+	}
+
+	/// Sends `prompt` where [`Gate::lane`] says; behind a prompt put back for
+	/// a sign-in the user turned down, which waits with nothing to send it.
+	pub(super) fn dispatch(&mut self, ui: &mut Ui, prompt: Queued) {
+		let gate = self.gate();
+		if gate.drains() && !self.prompts.queue.is_empty() {
+			enqueue(&mut self.prompts.queue, prompt);
+			return self.drain_queue(ui);
+		}
+		match gate.lane(prompt.delivery) {
 			Lane::Steer => self.steer(prompt),
 			Lane::Interrupt => {
 				enqueue(&mut self.prompts.queue, prompt);
@@ -321,18 +426,26 @@ impl App {
 		Gate {
 			// A promptly edited message must not reach the old session while
 			// its replacement is still opening.
-			session:  self.session.id.is_some() && !self.opening_session(),
+			session:  self.agent.client.is_some()
+				&& self.session.id.is_some()
+				&& !self.opening_session()
+				&& self.sign_in.resend.is_none(),
 			settling: self.settling(),
 			turn:     self.prompts.turn.is_some(),
 			stopping: self.prompts.turn.as_ref().is_some_and(|t| t.stopping),
 			steering: self.prompts.steering.is_some(),
-			steers:   self
-				.agent
-				.init
-				.as_ref()
-				.is_some_and(|init| ext::steering(init) || ext::prompt_steering(init)),
+			steers:   self.steers(),
 			owed:     self.sign_in.owed,
 		}
+	}
+
+	/// Whether the agent takes a message into its running turn.
+	pub(super) fn steers(&self) -> bool {
+		self
+			.agent
+			.init
+			.as_ref()
+			.is_some_and(|init| ext::steering(init) || ext::prompt_steering(init))
 	}
 
 	/// Whether the agent takes a steer as another `session/prompt` rather
@@ -354,15 +467,21 @@ impl App {
 
 	/// `text` and `attachments` as prompt blocks for this agent, with a
 	/// notice when images had to stay behind.
-	fn build(&mut self, text: &str, attachments: Vec<Attachment>) -> prompt::Prompt {
+	fn build(&mut self, text: &str, attachments: &[Attachment]) -> prompt::Prompt {
 		let none = acp::PromptCapabilities::default();
 		let caps = self.agent.caps().map_or(&none, |c| &c.prompt_capabilities);
+		let text = self.to_agent(text);
 		let mut built = prompt::build(text, &self.launch.cwd, attachments, caps);
 		if built.dropped > 0 {
 			self.transcript.notice(
 				Tone::Warning,
 				stencil_i18n::tr!("app_prompts.doesn_t_take_images", agent = self.name()),
 			);
+		}
+		// The files the text names have the thumbnails their chips showed.
+		for (shown, path) in built.images.iter_mut().zip(&built.typed) {
+			let chip = self.draft.previews.iter().find(|(p, _)| p == path);
+			*shown = chip.map(|(_, preview)| preview.blob.clone());
 		}
 		let cut = limit_images(&mut built, &self.agent.images);
 		if cut > 0 {
@@ -374,6 +493,11 @@ impl App {
 					agent = self.name()
 				),
 			);
+		}
+		if !built.blocks.is_empty()
+			&& let Some(shell) = self.take_shell()
+		{
+			built.blocks.insert(0, shell);
 		}
 		built
 	}
@@ -389,14 +513,19 @@ impl App {
 			return self.prompt_into_turn(session, prompt);
 		}
 		// The images are kept to go with the text if it has to queue.
-		let built = self.build(&prompt.text, prompt.attachments.clone());
+		let built = self.build(&prompt.text, &prompt.attachments);
 		if built.blocks.is_empty() {
 			return;
 		}
 		let request = ext::SteerRequest::new(session, built.blocks);
 		let before = ahead(&self.prompts.queue);
-		self.prompts.steering =
-			Some(Steer { prompt, images: built.images, media: built.media, before });
+		self.prompts.steering = Some(Steer {
+			prompt,
+			images: built.images,
+			media: built.media,
+			pastes: built.pastes,
+			before,
+		});
 		self.request(ext::STEERING, &request, Pending::Steer);
 	}
 
@@ -406,12 +535,15 @@ impl App {
 	/// its answer ([`App::prompting`]). Nothing is cancelled: the agent's
 	/// subagents and background tasks keep running.
 	fn prompt_into_turn(&mut self, session: acp::SessionId, prompt: Queued) {
-		let built = self.build(&prompt.text, prompt.attachments);
+		let built = self.build(&prompt.text, &prompt.attachments);
 		if built.blocks.is_empty() {
 			return;
 		}
+		self.drop_undo();
 		self.transcript.steer_user(User {
 			attachments: built.media,
+			pastes: built.pastes,
+			sent: prompt.attachments,
 			..User::live(prompt.text, built.images, now_ms())
 		});
 		let request = acp::PromptRequest::new(session, built.blocks);
@@ -427,12 +559,28 @@ impl App {
 			return;
 		};
 		if taken(outcome) {
+			if let Some(heard) = self.prompts.turn.as_mut().and_then(|t| t.woken.as_mut()) {
+				*heard = Instant::now();
+			}
 			self.transcript.steer_user(User {
 				attachments: steer.media,
+				pastes: steer.pastes,
+				sent: steer.prompt.attachments,
 				..User::live(steer.prompt.text, steer.images, now_ms())
 			});
 		} else {
 			steer.requeue(&mut self.prompts.queue);
+			self.keep_shell();
+			// Nothing runs any more, so the turn the agent started is over.
+			if outcome == Some(SteerOutcome::PromptRequired)
+				&& self
+					.prompts
+					.turn
+					.as_ref()
+					.is_some_and(|t| t.woken.is_some())
+			{
+				return self.end_agent_turn(ui, (osc::State::Done, None));
+			}
 		}
 		self.drain_queue(ui);
 	}
@@ -442,15 +590,18 @@ impl App {
 		let Some(session) = self.session.id.clone() else {
 			return;
 		};
-		let mut built = self.build(&prompt.text, prompt.attachments);
+		let mut built = self.build(&prompt.text, &prompt.attachments);
 		if built.blocks.is_empty() {
 			return;
 		}
+		self.drop_undo();
 		if let Some(history) = self.transcript.rewind_context() {
 			built.blocks.insert(0, history);
 		}
 		self.transcript.submit_user(User {
 			attachments: built.media,
+			pastes: built.pastes,
+			sent: prompt.attachments,
 			..User::live(prompt.text.clone(), built.images, now_ms())
 		});
 		let request = acp::PromptRequest::new(session, built.blocks);
@@ -459,13 +610,17 @@ impl App {
 			&request,
 			Pending::Prompt(Some(prompt.text)),
 		);
-		self.index_session(None);
+		self.transcript.name_from_prompt();
+		let title = self.transcript.session.title.clone();
+		self.index_session(title.as_deref());
+		self.model_used();
 		self.prompts.turn = Some(Turn {
 			started:   Instant::now(),
 			age:       None,
 			stopping:  false,
 			preempted: false,
 			agent:     false,
+			woken:     None,
 		});
 		ui.raw(osc::BUSY);
 	}
@@ -473,11 +628,20 @@ impl App {
 	/// The turn ended: the transcript closes it, then the queue drains,
 	/// unless a refused steer asked for a sign-in: that is asked for first.
 	pub(super) fn end_turn(&mut self, ui: &mut Ui, end: End) {
-		let preempted = self.prompts.turn.take().is_some_and(|t| t.preempted);
-		let end = if preempted { preempted_end(end) } else { end };
+		// `OpenCode` cancels its turn itself when the user turns down a
+		// permission or a question.
+		let quiet = self
+			.prompts
+			.turn
+			.take()
+			.is_some_and(|t| t.preempted || (!t.stopping && self.is_open_code()));
+		let end = if quiet { preempted_end(end) } else { end };
 		let answered = matches!(end, End::Response(_));
-		self.status.settled = Some(settled_of(&end));
+		let settled = settled_of(&end);
 		self.transcript.end_turn(end, now_ms());
+		self.record_turn();
+		self.settle_status(settled);
+		self.settle_carried();
 		ui.raw(osc::IDLE);
 		if answered {
 			self.refresh_agy(false);
@@ -490,7 +654,24 @@ impl App {
 				None => {},
 			}
 		}
+		if std::mem::take(&mut self.sign_in.restart) {
+			return self.restart_signed_in();
+		}
 		self.drain_queue(ui);
+	}
+
+	/// Keeps when the turn that just ended ran and what it used.
+	pub(super) fn record_turn(&self) {
+		let Some(session) = &self.session.id else {
+			return;
+		};
+		if let Err(err) = self
+			.session
+			.ledger
+			.add(&session.0, &self.transcript.ended())
+		{
+			tracing::warn!(%err, "keeping a turn's time and usage failed");
+		}
 	}
 
 	/// Sends the oldest queued prompt once a session exists, no turn runs
@@ -539,13 +720,21 @@ impl App {
 
 	/// A prompt that interrupts while a turn runs: stops the turn quietly so
 	/// the queued prompts send next.
-	fn preempt_turn(&mut self, ui: &mut Ui) {
+	pub(super) fn preempt_turn(&mut self, ui: &mut Ui) {
 		self.stop_turn(ui, true);
 	}
 
 	/// Cancels the running turn (`session/cancel`); `preempted` suppresses the
 	/// interrupt error when the turn settles.
 	fn stop_turn(&mut self, ui: &mut Ui, preempted: bool) {
+		if self
+			.prompts
+			.turn
+			.as_ref()
+			.is_some_and(|t| t.woken.is_some())
+		{
+			return self.halt(ui);
+		}
 		let (Some(turn), Some(session)) = (&mut self.prompts.turn, self.session.id.clone()) else {
 			return;
 		};

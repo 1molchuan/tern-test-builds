@@ -520,8 +520,9 @@ mod tests {
 		let id = s.focus_id().expect("the first tab's shell");
 		let pane = s.pane_mut(id).expect("its pane");
 		assert_eq!(pane.omp_local_dir(), None, "no omp session");
-		pane.agent.listed_omp_session =
-			Some(String::from("/home/me/.omp/agent/sessions/w/2026_ab.cd.jsonl"));
+		pane.agent.listed_session = Some(crate::session::shell_events::SessionHandle::Omp(
+			String::from("/home/me/.omp/agent/sessions/w/2026_ab.cd.jsonl"),
+		));
 		assert_eq!(
 			pane.omp_local_dir(),
 			Some(PathBuf::from("/home/me/.omp/agent/sessions/w/2026_ab.cd/local"))

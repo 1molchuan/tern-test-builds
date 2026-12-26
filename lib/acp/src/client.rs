@@ -54,11 +54,19 @@ pub enum Event {
 		/// What it asks for.
 		request: acp::CreateElicitationRequest,
 	},
-	/// A session update: message chunks, tool calls, the plan (and the
-	/// unstable `plan_update` / `plan_removed`), modes, usage, notices,
-	/// compaction, and the unstable subagent updates (`subagent_update`,
-	/// `session_message`, `session_message_chunk`).
+	/// A session update: message chunks, tool calls, the plan (also
+	/// `plan_update` / `plan_removed`), modes, usage, notices, compaction,
+	/// the subagent updates (`subagent_update`, `session_message`,
+	/// `session_message_chunk`), and, only for a client that declares them,
+	/// the unstable `cursor_update` and `token_usage`.
 	Update(acp::SessionNotification),
+	/// A `plan_update` whose plan is a file.
+	PlanFile {
+		/// The session the plan belongs to.
+		session_id: acp::SessionId,
+		/// Which plan, and where it is.
+		plan:       ext::PlanFile,
+	},
 	/// `elicitation/complete`: the URL flow `elicitation_id` finished.
 	ElicitationComplete {
 		/// The `elicitationId` of the URL elicitation.
@@ -216,6 +224,11 @@ impl Client {
 		self.host.terminal(id)
 	}
 
+	/// Kills the command of terminal `id`; whether one ran.
+	pub fn stop_terminal(&self, id: &str) -> bool {
+		self.host.stop(id)
+	}
+
 	/// The last lines of the agent's stderr, oldest first.
 	pub fn stderr_tail(&self) -> Vec<String> {
 		self.conn.stderr_tail()
@@ -331,6 +344,13 @@ fn notification(method: String, params: Value) -> Option<Event> {
 				None
 			},
 		},
+		ext::opencode::CHILD_UPDATE => {
+			let update = ext::opencode::child_update(&params);
+			if update.is_none() {
+				tracing::debug!("dropped a child session's update that doesn't parse");
+			}
+			self::update(&update?)
+		},
 		ext::QUOTA_STATUS_UPDATE => {
 			let status = ext::QuotaStatus::parse(&params);
 			if status.is_none() {
@@ -343,8 +363,8 @@ fn notification(method: String, params: Value) -> Option<Event> {
 }
 
 /// The event for a `session/update`: adapter-private subagent updates first
-/// (the schema's own `subagent_update` has another tag), then the schema's;
-/// `None` for updates that do not parse.
+/// (the schema's own `subagent_update` has another tag), then the schema's
+/// and the file plans it dropped; `None` for updates that do not parse.
 fn update(params: &Value) -> Option<Event> {
 	if let Some(update) = params.get("update")
 		&& let Some(tag @ (ext::SUBAGENT_SPAWNED | ext::SUBAGENT_STATE)) =
@@ -360,6 +380,11 @@ fn update(params: &Value) -> Option<Event> {
 	match acp::SessionNotification::deserialize(params) {
 		Ok(update) => Some(Event::Update(update)),
 		Err(error) => {
+			if let Some(session) = params.get("sessionId").and_then(Value::as_str)
+				&& let Some(plan) = params.get("update").and_then(ext::PlanFile::parse)
+			{
+				return Some(Event::PlanFile { session_id: acp::SessionId::new(session), plan });
+			}
 			// Agents send updates newer than this schema: those are dropped
 			// quietly.
 			match params
@@ -677,13 +702,20 @@ mod tests {
 		for update in [
 			json!({ "sessionUpdate": "plan_update", "plan": { "type": "items", "planId": "plan-1",
 				"entries": [{ "content": "Write tests", "priority": "high", "status": "pending" }] } }),
-			json!({ "sessionUpdate": "plan_update", "plan": { "type": "file", "planId": "plan-2",
-				"uri": "file:///tmp/plan.md" } }),
 			json!({ "sessionUpdate": "plan_removed", "planId": "plan-1" }),
 		] {
 			let parsed = event("session/update", json!({ "sessionId": "sess_01", "update": update }));
 			assert!(matches!(parsed, Some(Event::Update(_))), "{update}");
 		}
+
+		// The schema dropped file plans; agents on an older one still send them.
+		let file = event(
+			"session/update",
+			json!({ "sessionId": "sess_01", "update": { "sessionUpdate": "plan_update",
+				"plan": { "type": "file", "planId": "plan-2", "uri": "file:///tmp/plan.md" } } }),
+		);
+		assert!(matches!(file, Some(Event::PlanFile { session_id, plan })
+			if &*session_id.0 == "sess_01" && plan.id == "plan-2" && plan.uri == "file:///tmp/plan.md"));
 	}
 
 	#[test]

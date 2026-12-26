@@ -1,14 +1,16 @@
 //! Sends a tab to an E2B sandbox on a background thread.
 //!
-//! The job ends the tab's omp panes first (asking when one is mid-turn) so
-//! their conversations are final, packs every checkout and conversation,
+//! The job ends the tab's omp panes and other agents' chats first (asking
+//! when one is mid-turn) so their conversations are final, packs every
+//! checkout and conversation (a chat hands its own over before it ends,
+//! [`super::carry`]),
 //! starts and boots a machine from the focused project's ready environment
 //! (or the base template), uploads snapshot-thin bundles where possible,
 //! and runs `tern cloud apply`
 //! there, then reads where everything landed ([`Landed`]) and marks the
 //! local conversations moved. The job owns the sandbox until
 //! [`Event::Ready`]. Every failure or cancellation before handoff
-//! permanently discards it; the window resumes the omp panes it ended
+//! permanently discards it; the window resumes the chats it ended
 //! ([`Event::End`]). Waiting and uploading observe cancellation and extend
 //! the sandbox's timeout every minute.
 //!
@@ -35,17 +37,19 @@ use std::{
 use flume::{Receiver, RecvTimeoutError, Sender};
 use stencil_term::CaptureFormat;
 use stencil_thread::Wake;
+use tern_acpchat::carry::Carried;
 
 use super::{
 	JOB_DIR, MACHINE_TERN, MANIFEST, NEEDS_HISTORY, SENT, SIGN_INS, TOKEN, WORK_WINDOW,
 	archive_name, bundle_name,
 	capture::Capture,
+	carry::{self, Word, Words},
 	discover::{self, Discovered},
 	environment::{Definition, EnvironmentFile, ProjectKey},
 	environments::{Env, Environments},
 	github,
-	machines::{Machine, Sent, SentCheckout, SentPane, SentTab},
-	manifest::{Conversation, Discover, EnvPlan, Landed, Manifest, Pane},
+	machines::{Machine, Sent, SentChat, SentCheckout, SentPane, SentTab},
+	manifest::{Chat, Conversation, Discover, EnvPlan, Landed, Manifest, Pane},
 	provider::Provider,
 	tab::{self, Plan},
 };
@@ -62,6 +66,7 @@ use crate::{
 	session::{
 		Launch,
 		hosts::{self, StartTab},
+		shell_events::SessionHandle,
 	},
 	update,
 };
@@ -81,14 +86,21 @@ const HOST_KEY_FILE: &str = "/home/user/.config/tern/host-key.json";
 /// [`SENT`] in the machine user's home.
 const SENT_FILE: &str = "/home/user/.config/tern/sent.json";
 
-/// An omp pane that wrote output this recently is mid-turn.
-const OMP_QUIET_MS: u64 = 2_000;
+/// A chat that wrote output this recently is mid-turn.
+pub(super) const QUIET_MS: u64 = 2_000;
 
-/// How long ended omp panes get to exit.
+/// How long ended chats get to exit.
 const END_LIMIT: Duration = Duration::from_secs(20);
+
+/// How long the chats get to hand their conversations over: one asleep
+/// wakes and opens its session first.
+pub(super) const HAND_OVER_LIMIT: Duration = Duration::from_secs(60);
 
 /// How often a waiting job looks at the cancel flag.
 const TICK: Duration = Duration::from_secs(1);
+
+/// How often it looks for what the chats hand over.
+const HAND_OVER_POLL: Duration = Duration::from_millis(100);
 
 /// How often a starting machine is asked for its state.
 const START_POLL: Duration = if cfg!(test) {
@@ -144,7 +156,7 @@ pub struct Order {
 /// What a job sends a machine for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-	/// The tab moves there: its checkouts as they are, its omp
+	/// The tab moves there: its checkouts as they are, its
 	/// conversations, on its project's environment.
 	Send,
 	/// omp drafts the focused checkout's environment there
@@ -157,7 +169,7 @@ pub enum Mode {
 }
 
 impl Mode {
-	/// Whether the tab's omp panes end here and their conversations travel
+	/// Whether the tab's chats end here and their conversations travel
 	/// (a discovery carries none).
 	pub const fn conversations(self) -> bool {
 		matches!(self, Self::Send)
@@ -184,6 +196,8 @@ pub enum Step {
 	Packing,
 	/// Waiting for the tab's omp panes to finish their turns.
 	Waiting,
+	/// Waiting for chats to finish their turns, not all of them omp's.
+	WaitingForAgents,
 	/// Creating the provider sandbox.
 	Starting,
 	/// Provisioning the sandbox's Tern daemon.
@@ -348,19 +362,48 @@ fn override_destination(plan: &mut Plan, primary: usize, dir: &str) {
 	}
 }
 
-/// An omp pane the job ended so its conversation is final.
+/// A chat the job ended so its conversation is final.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ended {
 	/// The pane (the window's id).
 	pub pane: u64,
-	/// Its session file here.
-	pub file: String,
+	/// The session it had open: an omp's file or another agent's chat's
+	/// `<agent>:<session>`.
+	pub chat: SessionHandle,
+}
+
+impl Ended {
+	/// Whether it is an omp.
+	pub const fn is_omp(&self) -> bool {
+		matches!(self.chat, SessionHandle::Omp(_))
+	}
+}
+
+/// How many of a tab's chats are mid-turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Busy {
+	/// How many.
+	pub count: usize,
+	/// Whether all of them are omp's.
+	pub omp:   bool,
+}
+
+impl Busy {
+	/// The busy ones of `chats`; `None` when all rest.
+	pub(super) fn of<'a>(chats: impl Iterator<Item = (&'a Ended, bool)>) -> Option<Self> {
+		let mut all = Self { count: 0, omp: true };
+		for (chat, _) in chats.filter(|(_, busy)| *busy) {
+			all.count += 1;
+			all.omp &= chat.is_omp();
+		}
+		(all.count > 0).then_some(all)
+	}
 }
 
 /// What the window answers [`Event::Busy`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
-	/// End the omp panes now, mid-turn.
+	/// End the chats now, mid-turn.
 	SendNow,
 	/// Wait until none is mid-turn, then send.
 	Wait,
@@ -371,10 +414,14 @@ pub enum Answer {
 pub enum Event {
 	/// Progress.
 	Step(Step),
-	/// This many of the tab's omp panes are mid-turn: the window asks
-	/// whether to send now or wait, and tells [`Job::answer`].
-	Busy(usize),
-	/// The window ends these omp panes (a shell takes each one's place);
+	/// Some of the tab's chats are mid-turn, at the start or again while
+	/// they hand their conversations over: the window asks whether to send
+	/// now or wait, and tells [`Job::answer`].
+	Busy(Busy),
+	/// The window has each of these chats write its conversation to the file
+	/// ([`carry::HAND_OVER`]). Repeated until they all did.
+	HandOver(Vec<(u64, String)>),
+	/// The window ends these chats (a shell takes each one's place);
 	/// once their programs exit, their conversations are final. A send that
 	/// stops short of [`Event::Ready`] resumes them there.
 	End(Vec<Ended>),
@@ -661,14 +708,14 @@ fn send_tab(
 		order.provider.check().map_err(|error| error.to_string())?;
 	}
 	let plan = &order.plan;
-	// 1. Packing: the omp panes end so their conversations are final, then
+	// 1. Packing: the chats end so their conversations are final, then
 	// the checkouts as git objects, the conversations, the token and this
 	// device's key.
 	emit(Event::Step(Step::Packing));
-	let ended = if order.mode.conversations() {
+	let words = if order.mode.conversations() {
 		end_conversations(&order.local, plan, watch, emit, answers)?
 	} else {
-		Vec::new()
+		Words::new()
 	};
 	let mut captures = Vec::with_capacity(plan.roots.len());
 	for (index, root) in plan.roots.iter().enumerate() {
@@ -706,7 +753,13 @@ fn send_tab(
 		captures.push((capture, bundle));
 		watch.check()?;
 	}
-	let packed = pack(&ended, plan, order.mode.sign_ins(order.sign_ins), discovery.is_some())?;
+	let packed = pack(
+		&words,
+		plan,
+		order.mode.sign_ins(order.sign_ins),
+		discovery.is_some(),
+		carry::Cli::find,
+	)?;
 	watch.check()?;
 	let token = if order.github { github::token() } else { None };
 	let mut manifest = Manifest {
@@ -724,6 +777,7 @@ fn send_tab(
 			.iter()
 			.map(|a| a.conversation.clone())
 			.collect(),
+		chats: packed.chats.iter().map(|c| c.chat.clone()).collect(),
 		sign_ins: packed.sign_ins.is_some(),
 		discover: discovery
 			.as_ref()
@@ -833,7 +887,13 @@ fn send_tab(
 			.archives
 			.iter()
 			.map(|a| (a.conversation.archive.clone(), a.path.clone()));
-		bundles.chain(archives).collect()
+		let chats = packed
+			.chats
+			.iter()
+			.flat_map(|c| [Some(&c.chat.carried), c.chat.export.as_ref()])
+			.flatten()
+			.filter_map(|name| Some((name.clone(), packed.dir.as_ref()?.join(name))));
+		bundles.chain(archives).chain(chats).collect()
 	};
 	let secrets = Secrets { token: token.as_deref(), sign_ins: packed.sign_ins.as_deref() };
 	upload_job(&client, &job, &secrets, &files(&captures), &manifest, watch, emit)?;
@@ -923,18 +983,18 @@ fn send_tab(
 		warnings.extend(size_warning);
 	}
 	let label = format!("{name} (cloud)");
-	for end in &ended {
+	for Archive { file, .. } in &packed.archives {
 		let args = [
 			OsStr::new("session"),
 			OsStr::new("moved"),
-			OsStr::new(&end.file),
+			OsStr::new(file),
 			OsStr::new("--to"),
 			OsStr::new(&label),
 		];
 		let moved = omp(&args, "session moved");
 		if let Err(why) = moved {
-			tracing::warn!(file = %end.file, error = %why, "cannot mark the conversation moved");
-			warnings.push(format!("The local copy of {} isn't marked moved: {why}", end.file));
+			tracing::warn!(%file, error = %why, "cannot mark the conversation moved");
+			warnings.push(format!("The local copy of {file} isn't marked moved: {why}"));
 		}
 	}
 	let machine = Machine {
@@ -1003,49 +1063,172 @@ fn failed_build(provider: &Provider, project: &ProjectKey) -> Result<(Definition
 	Ok((environment.definition, log))
 }
 
-/// The tab's omp panes (window ids `panes`) as this machine's daemon lists
-/// them (`listed`): each running one that reported its session file, and
-/// whether it is mid-turn (its program says so, or wrote output within
-/// [`OMP_QUIET_MS`]).
-fn omp_panes(panes: &[u64], listed: &[PaneInfo]) -> Vec<(Ended, bool)> {
+/// The chat in pane `info` (`pane` to the window), when its program reported
+/// a session, and whether it is mid-turn (its program says so, or wrote
+/// output within [`QUIET_MS`]).
+pub(super) fn chat_in(pane: u64, info: &PaneInfo) -> Option<(Ended, bool)> {
+	let chat = match info.chat_session()? {
+		SessionHandle::Omp(file) => SessionHandle::Omp(file.to_owned()),
+		SessionHandle::Acp(session) => SessionHandle::Acp(session.to_owned()),
+	};
+	Some((Ended { pane, chat }, info.working || info.quiet_ms < QUIET_MS))
+}
+
+/// The tab's running chats (window ids `panes`) as this machine's daemon
+/// lists them (`listed`), [`chat_in`] each.
+fn chats(panes: &[u64], listed: &[PaneInfo]) -> Vec<(Ended, bool)> {
 	panes
 		.iter()
 		.filter_map(|&pane| {
 			let info = listed
 				.iter()
 				.find(|info| info.pane == hosts::native(pane) && info.exited.is_none())?;
-			let file = info.omp_session_file.clone()?;
-			Some((Ended { pane, file }, info.working || info.quiet_ms < OMP_QUIET_MS))
+			chat_in(pane, info)
 		})
 		.collect()
 }
 
-/// Ends the tab's omp panes ([`Event::End`]) once none is mid-turn or the
-/// window says to send now ([`Event::Busy`]), and waits for their programs
-/// to exit: the panes ended.
+/// Pane `pane` (the window's id) as its daemon lists it (`listed`), while a
+/// chat runs there.
+fn running(pane: u64, listed: &[PaneInfo]) -> Option<&PaneInfo> {
+	listed.iter().find(|info| {
+		info.pane == hosts::native(pane) && info.exited.is_none() && info.chat_session().is_some()
+	})
+}
+
+/// Whether the chat that had `session` open in `pane` is gone, as its daemon
+/// lists it now (`listed`), after it gave its `word`.
+pub(super) fn left_word(
+	pane: u64,
+	session: &str,
+	word: Option<&Word>,
+	listed: &[PaneInfo],
+) -> bool {
+	word.is_some_and(|word| word.is_of(session)) && running(pane, listed).is_none()
+}
+
+/// Whether one of `chats` other than omp's works, wrote anything since
+/// `asked` or is gone, as its daemon lists them now (`listed`).
+pub(super) fn spoke<'a>(
+	chats: impl IntoIterator<Item = &'a Ended>,
+	listed: &[PaneInfo],
+	asked: Instant,
+) -> bool {
+	let since = asked.elapsed().as_millis();
+	chats.into_iter().filter(|end| !end.is_omp()).any(|end| {
+		running(end.pane, listed)
+			.is_none_or(|info| info.working || u128::from(info.quiet_ms) <= since)
+	})
+}
+
+/// This machine's panes as its daemon lists them.
+fn panes(local: &Client) -> Result<Vec<PaneInfo>, Halt> {
+	let inspect = local.inspect().map_err(|error| {
+		stencil_i18n::tr!(
+			"daemon.cloud_job.machine_s_session_didn_answer",
+			error = stencil_i18n::Arg::display(&error),
+		)
+	})?;
+	Ok(inspect.panes)
+}
+
+/// Has the chats among `chats` that aren't omp's write their conversations
+/// ([`Event::HandOver`]) into `folder`, as files of this `round` of asking,
+/// waking those asleep. Returns the chats and their words; one that went
+/// away since it gave a word in an earlier round (`before`) is in neither.
+fn hand_over(
+	local: &Client,
+	mut chats: Vec<Ended>,
+	before: &Words<u64>,
+	folder: &Path,
+	round: usize,
+	watch: &mut Watch<'_>,
+	emit: &mut impl FnMut(Event),
+) -> Result<(Vec<Ended>, Words<u64>), Halt> {
+	let mut words = Words::new();
+	let mut left: Vec<(u64, &str)> = Vec::new();
+	for end in &chats {
+		match &end.chat {
+			SessionHandle::Acp(session) => {
+				local.wake(hosts::native(end.pane));
+				left.push((end.pane, session));
+			},
+			SessionHandle::Omp(file) => {
+				words.insert(end.pane, Word::Omp(file.clone()));
+			},
+		}
+	}
+	let mut gone = Vec::new();
+	let file = |pane: u64| folder.join(format!("{round}-{pane}.json"));
+	let deadline = Instant::now() + HAND_OVER_LIMIT;
+	while !left.is_empty() {
+		let files = left
+			.iter()
+			.map(|(pane, _)| (*pane, file(*pane).to_string_lossy().into_owned()));
+		emit(Event::HandOver(files.collect()));
+		let again = Instant::now() + TICK;
+		while Instant::now() < again && !left.iter().all(|(pane, _)| file(*pane).is_file()) {
+			watch.wait(HAND_OVER_POLL)?;
+		}
+		let mut waiting = Vec::new();
+		for (pane, session) in left {
+			let file = file(pane);
+			if !file.is_file() {
+				waiting.push((pane, session));
+				continue;
+			}
+			let carried = Carried::read(&file).map_err(|error| {
+				stencil_i18n::tr!(
+					"daemon.cloud_carry.read",
+					file = stencil_i18n::Arg::display(&file.display()),
+					error = stencil_i18n::Arg::display(&error),
+				)
+			})?;
+			words.insert(pane, Word::Carried(carried));
+		}
+		left = waiting;
+		if !left.is_empty() && !before.is_empty() {
+			let listed = panes(local)?;
+			left.retain(|&(pane, session)| {
+				let went = left_word(pane, session, before.get(&pane), &listed);
+				if went {
+					gone.push(pane);
+				}
+				!went
+			});
+		}
+		if let Some((_, session)) = left.first()
+			&& Instant::now() >= deadline
+		{
+			return Err(Halt::Failed(stencil_i18n::tr!(
+				"daemon.cloud_carry.not_handed_over",
+				agent = carry::agent_of(session),
+			)));
+		}
+	}
+	chats.retain(|end| !gone.contains(&end.pane));
+	Ok((chats, words))
+}
+
+/// Ends the tab's chats ([`Event::End`]) once none is mid-turn or the
+/// window says to send now ([`Event::Busy`]) and those other than omp's
+/// handed their conversations over, and waits for their programs to exit.
+/// Returns the conversations, those of chats that went away meanwhile too.
 fn end_conversations(
 	local: &Client,
 	plan: &Plan,
 	watch: &mut Watch<'_>,
 	emit: &mut impl FnMut(Event),
 	answers: &Receiver<Answer>,
-) -> Result<Vec<Ended>, Halt> {
+) -> Result<Words<u64>, Halt> {
 	let ids: Vec<u64> = plan.panes.iter().map(|p| p.id).collect();
-	let look = || -> Result<Vec<(Ended, bool)>, Halt> {
-		let inspect = local.inspect().map_err(|error| {
-			stencil_i18n::tr!(
-				"daemon.cloud_job.machine_s_session_didn_answer",
-				error = stencil_i18n::Arg::display(&error),
-			)
-		})?;
-		Ok(omp_panes(&ids, &inspect.panes))
-	};
-	let mut omp = look()?;
-	if omp.is_empty() {
-		return Ok(Vec::new());
+	let look = || Ok::<_, Halt>(chats(&ids, &panes(local)?));
+	let mut found = look()?;
+	if found.is_empty() {
+		return Ok(Words::new());
 	}
-	let busy = omp.iter().filter(|(_, busy)| *busy).count();
-	if busy > 0 {
+	let mut now = false;
+	if let Some(busy) = Busy::of(found.iter().map(|(end, busy)| (end, *busy))) {
 		emit(Event::Busy(busy));
 		let answer = loop {
 			watch.check()?;
@@ -1056,37 +1239,69 @@ fn end_conversations(
 			}
 		};
 		if answer == Answer::Wait {
-			emit(Event::Step(Step::Waiting));
-			while omp.iter().any(|(_, busy)| *busy) {
+			emit(Event::Step(if busy.omp {
+				Step::Waiting
+			} else {
+				Step::WaitingForAgents
+			}));
+			while found.iter().any(|(_, busy)| *busy) {
 				watch.wait(TICK)?;
-				omp = look()?;
+				found = look()?;
 			}
 			emit(Event::Step(Step::Packing));
+		} else {
+			now = true;
 		}
 	}
+	let folder = carry::Folder::temp()?;
+	let (ended, words) = carry::last_word(
+		&mut (&mut *watch, &mut *emit, false),
+		now,
+		|(watch, emit, _), round, before| {
+			let found = look()?.into_iter().map(|(end, _)| end).collect();
+			hand_over(local, found, before, &folder.0, round, watch, emit)
+		},
+		|_, found, asked| Ok(spoke(found, &panes(local)?, asked)),
+		|(watch, emit, open)| {
+			emit(Event::Step(Step::WaitingForAgents));
+			let now = carry::rest(
+				answers,
+				open,
+				|| {
+					watch.check()?;
+					Ok::<_, Halt>(Busy::of(look()?.iter().map(|(end, busy)| (end, *busy))))
+				},
+				|busy| emit(Event::Busy(busy)),
+			)?;
+			emit(Event::Step(Step::Packing));
+			Ok(now)
+		},
+	)?;
 	// What runs there now, which must be gone before the files are read.
 	let mut pids = Vec::new();
-	for (end, _) in &omp {
+	for end in &ended {
 		if let Ok(process) = local.process(hosts::native(end.pane)) {
 			pids.extend(process.child.map(|p| p.pid));
 			pids.extend(process.foreground.map(|p| p.pid));
 		}
 	}
-	let ended: Vec<Ended> = omp.into_iter().map(|(end, _)| end).collect();
-	emit(Event::End(ended.clone()));
+	let omps = ended.iter().all(Ended::is_omp);
+	tracing::info!(count = ended.len(), "ending the chats for the cloud send");
+	emit(Event::End(ended));
 	let deadline = Instant::now() + END_LIMIT;
 	for pid in pids {
 		while !stencil_os::process::exited_within(pid, TICK) {
 			watch.check()?;
 			if Instant::now() >= deadline {
-				return Err(Halt::Failed(
-					stencil_i18n::tr!("daemon.cloud_job.omp_didn_end_time_send_again",).into_owned(),
-				));
+				return Err(Halt::Failed(if omps {
+					stencil_i18n::tr!("daemon.cloud_job.omp_didn_end_time_send_again",).into_owned()
+				} else {
+					stencil_i18n::tr!("daemon.cloud_carry.agent_didn_end_send_again").into_owned()
+				}));
 			}
 		}
 	}
-	tracing::info!(count = ended.len(), "omp panes ended for the cloud send");
-	Ok(ended)
+	Ok(words)
 }
 
 /// A packed conversation.
@@ -1101,18 +1316,28 @@ struct Archive {
 	file:         String,
 }
 
+/// Another agent's conversation, packed.
+struct PackedChat {
+	/// What the manifest says of it; its files are in [`Packed::dir`].
+	chat: Chat,
+	/// What is remembered of it here.
+	sent: SentChat,
+}
+
 /// The conversations packed for the machine, and maybe the sign-ins, in a
 /// private temporary folder removed when dropped.
 #[derive(Default)]
 struct Packed {
 	/// The folder.
 	dir:         Option<PathBuf>,
-	/// An archive per ended omp pane.
+	/// An archive per omp conversation.
 	archives:    Vec<Archive>,
+	/// The other agents' conversations.
+	chats:       Vec<PackedChat>,
 	/// `omp auth export`'s file (0600).
 	sign_ins:    Option<PathBuf>,
-	/// This computer's omp version (`omp --version`), once anything was
-	/// packed.
+	/// This computer's omp version (`omp --version`), once anything of omp's
+	/// was packed.
 	omp_version: Option<String>,
 }
 
@@ -1126,22 +1351,52 @@ impl Drop for Packed {
 	}
 }
 
-/// Packs each ended omp pane's conversation (`omp session pack`, the
+/// Packs the conversations `words`: each omp's (`omp session pack`, the
 /// version `omp --version` names recorded) and, with `sign_ins`, the model
-/// sign-ins (`omp auth export`). Nothing goes without a conversation unless
-/// `runs_omp` (a discovery, whose machine runs this omp version on the
-/// sign-ins).
-fn pack(ended: &[Ended], plan: &Plan, sign_ins: bool, runs_omp: bool) -> Result<Packed, String> {
-	if ended.is_empty() && !runs_omp {
+/// sign-ins (`omp auth export`). Neither omp's version nor its sign-ins go
+/// without a conversation of omp's unless `runs_omp` (a discovery, whose
+/// machine runs this omp version on the sign-ins). The other agents' go as
+/// they were handed over ([`carry::pack`], with their command `cli`), never
+/// with a sign-in.
+fn pack(
+	words: &Words<u64>,
+	plan: &Plan,
+	sign_ins: bool,
+	runs_omp: bool,
+	cli: impl Fn(&str) -> Option<carry::Cli>,
+) -> Result<Packed, String> {
+	if words.is_empty() && !runs_omp {
 		return Ok(Packed::default());
 	}
 	let dir = super::capture::temp_dir()?;
-	let mut packed = Packed {
-		dir:         Some(dir.clone()),
-		archives:    Vec::new(),
-		sign_ins:    None,
-		omp_version: None,
+	let mut packed = Packed::default();
+	packed.dir = Some(dir.clone());
+	let key = |pane: u64| {
+		plan
+			.panes
+			.iter()
+			.position(|p| p.id == pane)
+			.ok_or_else(|| stencil_i18n::tr!("daemon.cloud_job.omp_pane_left_tab").into_owned())
 	};
+	let mut omps = Vec::new();
+	for (&pane, word) in words {
+		let handed = match word {
+			Word::Carried(handed) => handed,
+			Word::Omp(file) => {
+				omps.push((pane, file));
+				continue;
+			},
+		};
+		let index = packed.chats.len();
+		let carry::Packed { carried, export } = carry::pack(&dir, index, handed, &cli)?;
+		packed.chats.push(PackedChat {
+			chat: Chat { pane: key(pane)?.to_string(), carried, export },
+			sent: carry::sent(handed),
+		});
+	}
+	if omps.is_empty() && !runs_omp {
+		return Ok(packed);
+	}
 	let out = omp(&[OsStr::new("--version")], "--version")?;
 	let version = crate::omp::version_in(&out).ok_or_else(|| {
 		stencil_i18n::tr!(
@@ -1150,27 +1405,22 @@ fn pack(ended: &[Ended], plan: &Plan, sign_ins: bool, runs_omp: bool) -> Result<
 		)
 	})?;
 	packed.omp_version = Some(version.clone());
-	for (index, end) in ended.iter().enumerate() {
-		let key = plan
-			.panes
-			.iter()
-			.position(|p| p.id == end.pane)
-			.ok_or_else(|| stencil_i18n::tr!("daemon.cloud_job.omp_pane_left_tab").into_owned())?;
+	for (index, (pane, file)) in omps.into_iter().enumerate() {
 		let name = archive_name(index);
 		let path = dir.join(&name);
 		omp(
-			&[OsStr::new("session"), OsStr::new("pack"), OsStr::new(&end.file), path.as_os_str()],
+			&[OsStr::new("session"), OsStr::new("pack"), OsStr::new(file), path.as_os_str()],
 			"session pack",
 		)?;
 		packed.archives.push(Archive {
 			path,
 			conversation: Conversation {
-				pane:        key.to_string(),
+				pane:        key(pane)?.to_string(),
 				archive:     name,
 				omp_version: version.clone(),
 			},
-			id: session_id(Path::new(&end.file)),
-			file: end.file.clone(),
+			id: session_id(Path::new(file)),
+			file: file.clone(),
 		});
 	}
 	if sign_ins {
@@ -1232,7 +1482,7 @@ fn session_id(file: &Path) -> Option<String> {
 }
 
 /// The tab the machine's first session opens with: each pane where it
-/// landed, an omp pane typed its resume line.
+/// landed, a chat's typed its resume line.
 fn start_tab(plan: &Plan, landed: &Landed) -> StartTab {
 	let pane = |n: usize| landed.panes.get(&n.to_string());
 	let spec = plan.layout.spec(plan.name.clone(), &mut |n| Launch {
@@ -1266,12 +1516,14 @@ fn sent_tab(plan: &Plan, packed: &Packed, landed: &Landed) -> SentTab {
 			.map(|(n, pane)| {
 				let key = n.to_string();
 				let archive = packed.archives.iter().find(|a| a.conversation.pane == key);
+				let chat = packed.chats.iter().find(|c| c.chat.pane == key);
 				SentPane {
 					cwd:          pane.cwd.clone(),
 					dir:          pane.dir.clone(),
 					conversation: archive.and_then(|a| a.id.clone()),
 					local_file:   archive.map(|a| a.file.clone()),
 					remote_file:  landed.panes.get(&key).and_then(|p| p.session_file.clone()),
+					chat:         chat.map(|c| c.sent.clone()),
 				}
 			})
 			.collect(),
@@ -1837,11 +2089,9 @@ mod tests {
 		stream.write_all(body).unwrap();
 	}
 
-	#[test]
-	fn create_boot_and_missing_host_key_poll_reach_connect_boundary() {
-		let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-		let base = format!("http://{}", listener.local_addr().unwrap());
-		let provider = Provider {
+	/// A provider whose API answers at `base`.
+	fn fixture_provider(base: String) -> Provider {
+		Provider {
 			client:             stencil_e2b::Client::new(stencil_e2b::Config {
 				api:     base.clone(),
 				sandbox: stencil_e2b::Sandboxes::Base(base.clone()),
@@ -1850,11 +2100,18 @@ mod tests {
 			}),
 			template:           "tern-default".into(),
 			keepalive_api:      base.clone(),
-			id:                 super::super::machines::ProviderId::SelfHosted { api: base.clone() },
+			id:                 super::super::machines::ProviderId::SelfHosted { api: base },
 			pause_after_min:    17,
 			environment_auth:   None,
 			rebuild_after_days: 7,
-		};
+		}
+	}
+
+	#[test]
+	fn create_boot_and_missing_host_key_poll_reach_connect_boundary() {
+		let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+		let base = format!("http://{}", listener.local_addr().unwrap());
+		let provider = fixture_provider(base.clone());
 		let distributions: Builds = [
 			("linux-x86_64".into(), Build {
 				url:    "https://build.test/x86.tar.gz".into(),
@@ -1977,20 +2234,7 @@ mod tests {
 	fn failure_fixture(failure: Failure, discard_status: u16) {
 		let listener = TcpListener::bind("127.0.0.1:0").unwrap();
 		let base = format!("http://{}", listener.local_addr().unwrap());
-		let provider = Provider {
-			client:             stencil_e2b::Client::new(stencil_e2b::Config {
-				api:     base.clone(),
-				sandbox: stencil_e2b::Sandboxes::Base(base.clone()),
-				auth:    stencil_e2b::Auth::ApiKey("lifecycle-secret".into()),
-				timeout: Duration::from_secs(5),
-			}),
-			template:           "tern-default".into(),
-			keepalive_api:      base.clone(),
-			id:                 super::super::machines::ProviderId::SelfHosted { api: base },
-			pause_after_min:    17,
-			environment_auth:   None,
-			rebuild_after_days: 7,
-		};
+		let provider = fixture_provider(base);
 		let cancel = Arc::new(AtomicBool::new(false));
 		let flag = Arc::clone(&cancel);
 		let server = stencil_thread::Builder::new("job-fixture", stencil_thread::Qos::User)
@@ -2134,6 +2378,7 @@ mod tests {
 			title: String::new(),
 			followed: false,
 			omp_session_file: file.map(str::to_owned),
+			acp_session: None,
 			quiet_ms,
 			working,
 			hibernated: false,
@@ -2157,8 +2402,8 @@ mod tests {
 			// Another tab's omp.
 			listed(4, Some("/s/d.jsonl"), 60_000, false),
 		];
-		assert_eq!(omp_panes(&tab, &daemon), [(
-			Ended { pane: tab[0], file: String::from("/s/a.jsonl") },
+		assert_eq!(chats(&tab, &daemon), [(
+			Ended { pane: tab[0], chat: SessionHandle::Omp(String::from("/s/a.jsonl")) },
 			false
 		)]);
 	}
@@ -2166,12 +2411,176 @@ mod tests {
 	#[test]
 	fn an_omp_pane_is_mid_turn_while_it_works_or_just_wrote() {
 		let tab = [hosts::tagged(0, 1)];
-		let busy = |quiet_ms, working| {
-			omp_panes(&tab, &[listed(1, Some("/s/a.jsonl"), quiet_ms, working)])[0].1
-		};
+		let busy =
+			|quiet_ms, working| chats(&tab, &[listed(1, Some("/s/a.jsonl"), quiet_ms, working)])[0].1;
 		assert!(busy(100, false));
 		assert!(busy(60_000, true));
-		assert!(!busy(OMP_QUIET_MS, false));
+		assert!(!busy(QUIET_MS, false));
+	}
+
+	#[test]
+	fn a_turn_taken_while_another_chat_still_wakes_is_handed_over_too() {
+		let ended =
+			[Ended { pane: hosts::tagged(0, 1), chat: SessionHandle::Acp(String::from("claude:c1")) }];
+		let info = |quiet_ms, working| PaneInfo {
+			acp_session: Some(String::from("claude:c1")),
+			..listed(1, None, quiet_ms, working)
+		};
+		// The turns the chat has, and whether it works.
+		let mut chat = (1, false);
+		let handed = carry::last_word(
+			&mut chat,
+			false,
+			|chat, round, _| {
+				let handed = chat.0;
+				if round == 0 {
+					*chat = (2, true);
+				}
+				Ok::<_, String>((handed, Words::<u64>::new()))
+			},
+			|chat, _, asked| Ok(spoke(&ended, &[info(60_000, chat.1)], asked)),
+			|chat| {
+				chat.1 = false;
+				Ok(false)
+			},
+		);
+		assert_eq!(handed, Ok((2, Words::new())));
+		// A turn that began and ended since it was asked, however long ago.
+		let asked = Instant::now().checked_sub(Duration::from_secs(20)).unwrap();
+		assert!(spoke(&ended, &[info(5_000, false)], asked));
+		assert!(!spoke(&ended, &[info(60_000, false)], asked));
+	}
+
+	/// A tab of `panes` chats in one checkout.
+	#[cfg(unix)]
+	fn chat_tab(root: &Path, panes: u64) -> Plan {
+		Plan {
+			name:     None,
+			color:    None,
+			limits:   Limits::NONE,
+			layout:   Layout::Pane(0),
+			focus:    0,
+			roots:    vec![Root { path: root.to_owned(), dir: "~/pi".to_owned() }],
+			panes:    (1..=panes)
+				.map(|n| PlanPane {
+					id:   hosts::tagged(0, n),
+					cwd:  root.to_owned(),
+					root: Some(0),
+					dir:  "~/pi".to_owned(),
+				})
+				.collect(),
+			programs: Vec::new(),
+		}
+	}
+
+	/// Hands over the chats of `lab` as the window would, `hear` doing the
+	/// window's part; what they said.
+	#[cfg(unix)]
+	fn handed_over(
+		lab: &carry::lab::Lab,
+		plan: &Plan,
+		answers: &Receiver<Answer>,
+		mut hear: impl FnMut(Event),
+	) -> Words<u64> {
+		let provider = fixture_provider(String::from("http://127.0.0.1:9"));
+		let cancel = AtomicBool::new(false);
+		let mut watch =
+			Watch { provider: &provider, cancel: &cancel, machine: None, beat: Instant::now() };
+		let mut emit = |event| match event {
+			Event::End(ended) => {
+				for end in ended {
+					lab.client.kill(hosts::native(end.pane));
+				}
+			},
+			event => hear(event),
+		};
+		end_conversations(&lab.client, plan, &mut watch, &mut emit, answers).unwrap()
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_chat_that_quits_while_another_wakes_still_goes_to_the_cloud() {
+		use carry::lab::{Lab, QUIT, round_of, talk};
+
+		// It is gone when the second round begins, or goes during it.
+		for goes in [0, 1] {
+			let quit = format!("read -r _; {QUIT}");
+			let lab = Lab::new(&[("claude:a", quit.as_str()), ("codex:b", QUIT)]);
+			let plan = chat_tab(lab.dir.path(), 2);
+			let (a, b) = (plan.panes[0].id, plan.panes[1].id);
+			let (_answers, answers) = flume::unbounded();
+			let mut wakes = 0;
+			let words = handed_over(&lab, &plan, &answers, |event| {
+				let Event::HandOver(asked) = event else {
+					return;
+				};
+				for (pane, file) in asked {
+					let round = round_of(&file);
+					let file = Path::new(&file);
+					if pane == a && round == 0 {
+						talk("claude:a", 1).write(file).unwrap();
+						// It writes something, and quits if it is time.
+						lab.poke(1);
+						if goes == 0 {
+							lab.poke(1);
+						}
+					} else if pane == a && goes == 1 {
+						lab.poke(1);
+					} else if pane == b {
+						wakes += 1;
+						if wakes > 1 {
+							talk("codex:b", round + 1).write(file).unwrap();
+						}
+					}
+				}
+			});
+			let kept: Words<u64> =
+				[(a, Word::Carried(talk("claude:a", 1))), (b, Word::Carried(talk("codex:b", 2)))]
+					.into();
+			assert_eq!(words, kept, "goes in round {goes}");
+			let packed = pack(&words, &plan, false, false, |_| None).unwrap();
+			let panes: Vec<_> = packed.chats.iter().map(|c| c.chat.pane.as_str()).collect();
+			assert_eq!(panes, ["0", "1"]);
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_chat_that_turns_busy_while_another_wakes_can_be_sent_now() {
+		use carry::lab::{Lab, QUIT, WORK, round_of, talk};
+
+		let lab = Lab::new(&[("claude:a", WORK), ("codex:b", QUIT)]);
+		let plan = chat_tab(lab.dir.path(), 2);
+		let (a, b) = (plan.panes[0].id, plan.panes[1].id);
+		let (answer, answers) = flume::unbounded();
+		let (mut wakes, mut busy) = (0, Vec::new());
+		let words = handed_over(&lab, &plan, &answers, |event| match event {
+			Event::HandOver(asked) => {
+				for (pane, file) in asked {
+					let round = round_of(&file);
+					if pane == a {
+						talk("claude:a", round + 1).write(Path::new(&file)).unwrap();
+						if round == 0 {
+							lab.poke(1);
+						}
+					} else {
+						wakes += 1;
+						if wakes > 1 {
+							talk("codex:b", round + 1).write(Path::new(&file)).unwrap();
+						}
+					}
+				}
+			},
+			Event::Busy(asked) => {
+				busy.push(asked);
+				answer.send(Answer::SendNow).unwrap();
+			},
+			_ => {},
+		});
+		assert_eq!(busy, [Busy { count: 1, omp: false }]);
+		let latest: Words<u64> =
+			[(a, Word::Carried(talk("claude:a", 2))), (b, Word::Carried(talk("codex:b", 2)))].into();
+		assert_eq!(words, latest);
 	}
 
 	#[test]
@@ -2252,6 +2661,7 @@ mod tests {
 				id:           Some(String::from("abc123")),
 				file:         String::from("/home/ada/.omp/s.jsonl"),
 			}],
+			chats:       Vec::new(),
 			sign_ins:    None,
 			omp_version: None,
 		};
@@ -2262,6 +2672,216 @@ mod tests {
 		assert_eq!(sent.panes[0].dir, "~/pi");
 		assert_eq!(sent.panes[1].conversation, None);
 		assert_eq!(sent.layout, plan.layout);
+	}
+
+	/// A stand-in `opencode` that keeps its sessions in `dir`, as files named
+	/// by their ids: it exports, forks and imports them as the real one does.
+	#[cfg(unix)]
+	fn fake_opencode(dir: &Path) -> carry::Cli {
+		use std::os::unix::fs::PermissionsExt as _;
+		fs::create_dir_all(dir).unwrap();
+		let program = dir.join("opencode");
+		let script = r#"#!/bin/sh
+cd 'DIR' || exit 1
+case "$1 $2" in
+'session export') cat "$4" ;;
+'session import')
+	id=$(sed 's/.*"id":"\([^"]*\)".*/\1/' "$6")
+	if [ -e "$id" ]; then echo 'Session already exists'; exit 0; fi
+	cp "$6" "$id" && echo "Imported session: $id" ;;
+'api --standalone')
+	id=$(basename "$(dirname "$4")")
+	sed "s/$id/${id}copy/" "$id" > "${id}copy" && echo "{\"data\":{\"id\":\"${id}copy\"}}" ;;
+*) exit 1 ;;
+esac
+"#;
+		fs::write(&program, script.replace("DIR", dir.to_str().unwrap())).unwrap();
+		fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+		carry::Cli(program)
+	}
+
+	/// A tab with a Claude and an `OpenCode` chat goes to a machine and comes
+	/// back: `OpenCode`'s session travels, Claude's conversation as text, and
+	/// neither an omp nor a sign-in is asked for.
+	#[cfg(unix)]
+	#[test]
+	fn other_agents_chats_go_out_and_come_back_with_their_conversations() {
+		use tern_acpchat::carry::{Said, Speaker, Waiting};
+
+		use crate::cloud::{
+			apply::{Omp, arrive},
+			back::bring_chats,
+			machines::ProviderId,
+			pack::{self, Request},
+		};
+		let tmp = tempfile::tempdir().unwrap();
+		let root = tmp.path().canonicalize().unwrap();
+		let at = |name: &str| root.join(name);
+		let repo = at("home/pi");
+		fs::create_dir_all(&repo).unwrap();
+		fs::create_dir_all(at("machine")).unwrap();
+		let (here, there) = (fake_opencode(&at("store")), fake_opencode(&at("machine-store")));
+		let export = r#"{"info":{"id":"ses_1"},"messages":["hi","hello"]}"#;
+		fs::write(at("store/ses_1"), export).unwrap();
+
+		let messages = |texts: &[&str]| -> Vec<Said> {
+			let by = [Speaker::User, Speaker::Agent].into_iter().cycle();
+			by.zip(texts)
+				.map(|(by, text)| Said { by, text: (*text).to_owned() })
+				.collect()
+		};
+		let chat = |agent: &str, session: &str, texts: &[&str]| Carried {
+			agent: agent.to_owned(),
+			session: Some(session.to_owned()),
+			model: Some("opus".to_owned()),
+			mode: Some("plan".to_owned()),
+			said: messages(texts),
+			..Carried::default()
+		};
+		let pane =
+			|id: u64| PlanPane { id, cwd: repo.clone(), root: Some(0), dir: "~/pi".to_owned() };
+		let plan = Plan {
+			name:     None,
+			color:    None,
+			limits:   Limits::NONE,
+			layout:   Layout::Pane(0),
+			focus:    0,
+			roots:    vec![Root { path: repo.clone(), dir: "~/pi".to_owned() }],
+			panes:    vec![pane(7), pane(8)],
+			programs: Vec::new(),
+		};
+		let conversations: Words<u64> = [
+			(7, Word::Carried(chat("claude", "c1", &["hi", "hello"]))),
+			(8, Word::Carried(chat("opencode", "ses_1", &["hi", "hello"]))),
+		]
+		.into();
+		let of = |cli: &carry::Cli| {
+			let cli = cli.clone();
+			move |agent: &str| (agent == "opencode").then(|| cli.clone())
+		};
+
+		// Out.
+		let packed = pack(&conversations, &plan, true, false, of(&here)).unwrap();
+		assert_eq!((&packed.sign_ins, &packed.omp_version), (&None, &None));
+		let manifest = Manifest {
+			checkouts:     Vec::new(),
+			primary:       0,
+			github:        false,
+			panes:         (0..2)
+				.map(|n| Pane { key: n.to_string(), dir: "~/pi".to_owned() })
+				.collect(),
+			conversations: Vec::new(),
+			chats:         packed.chats.iter().map(|c| c.chat.clone()).collect(),
+			sign_ins:      false,
+			discover:      None,
+		};
+		let job = packed.dir.clone().unwrap();
+		let waiting = |state: &Path, line: &str| {
+			let (chat, token) = line.rsplit_once(" --carried ").unwrap();
+			let agent = chat.rsplit(' ').next().unwrap().to_owned();
+			(agent, Waiting::named(state, token).unwrap().carried)
+		};
+		let cli = of(&there);
+		let state = at("machine-state");
+		let machine =
+			carry::Here { state_dir: Some(state.clone()), shell: "/bin/bash", cli: &cli };
+		let no_omp = Omp::Fixed(at("no-omp"));
+		let landed = arrive(&job, &at("machine"), &manifest, &[], &no_omp, &machine).unwrap();
+		assert_eq!(landed.warnings, Vec::<String>::new());
+		let typed = |landed: &Landed, key: &str| landed.panes[key].typed.clone().unwrap();
+		let (agent, claude) = waiting(&state, &typed(&landed, "0"));
+		assert_eq!((agent.as_str(), &claude.session, claude.known), ("claude", &None, 0));
+		assert_eq!((claude.model.as_deref(), claude.mode.as_deref()), (Some("opus"), Some("plan")));
+		assert_eq!(claude.said, messages(&["hi", "hello"]));
+		let (agent, opencode) = waiting(&state, &typed(&landed, "1"));
+		assert_eq!((agent.as_str(), opencode.session.as_deref()), ("opencode", Some("ses_1")));
+		assert_eq!(opencode.known, 2, "the session has it all");
+		assert_eq!(fs::read_to_string(at("machine-store/ses_1")).unwrap(), export);
+
+		// Where OpenCode isn't installed its chat still gets the conversation.
+		let bare = carry::Here {
+			state_dir: Some(state.clone()),
+			shell:     "/bin/bash",
+			cli:       &|_| None,
+		};
+		let without = arrive(&job, &at("machine"), &manifest, &[], &no_omp, &bare).unwrap();
+		let (_, opencode) = waiting(&state, &typed(&without, "1"));
+		assert_eq!((opencode.session, opencode.known, opencode.said.len()), (None, 0, 2));
+
+		// Both go on there, allowed anything: it is a throwaway machine.
+		let more = r#"{"info":{"id":"ses_1","agent":"yolo","permissions":[{"action":"allow"}]},"messages":["hi","hello","more","sure"]}"#;
+		fs::write(at("machine-store/ses_1"), more).unwrap();
+		let texts = ["hi", "hello", "more", "sure"];
+		let mut handed =
+			vec![(0, chat("claude", "c2", &texts)), (1, chat("opencode", "ses_1", &texts))];
+		for (_, chat) in &mut handed {
+			chat.mode = Some("bypassPermissions".to_owned());
+		}
+		handed[0].1.model = Some("opus\u{1b}[2J".to_owned());
+
+		// Back.
+		let request = Request {
+			checkouts:     Vec::new(),
+			conversations: Vec::new(),
+			chats:         carry::exports(&handed),
+			include:       Vec::new(),
+		};
+		let job = at("back");
+		fs::create_dir(&job).unwrap();
+		fs::write(job.join("request.json"), serde_json::to_vec(&request).unwrap()).unwrap();
+		let back =
+			pack::execute_with(&job, &at("machine"), || panic!("no omp needed"), of(&there)).unwrap();
+		let machine = Machine {
+			provider:  ProviderId::Stencil,
+			sandbox:   String::new(),
+			host:      String::new(),
+			name:      String::new(),
+			checkouts: vec![SentCheckout {
+				root: repo.clone(),
+				dir:  "~/pi".to_owned(),
+				sent: Sent {
+					branch:   None,
+					head:     String::new(),
+					index:    String::new(),
+					worktree: String::new(),
+				},
+			}],
+			tab:       sent_tab(&plan, &packed, &landed),
+		};
+		let cli = of(&here);
+		let state = at("state");
+		let home =
+			carry::Here { state_dir: Some(state.clone()), shell: "/bin/zsh", cli: &cli };
+		let lines =
+			bring_chats(&machine, std::slice::from_ref(&repo), handed.clone(), &back, &job, &home)
+				.unwrap();
+		let (_, claude) = waiting(&state, &lines[0].1);
+		assert_eq!(
+			(claude.session.as_deref(), claude.known, claude.said),
+			(Some("c1"), 2, messages(&texts)),
+			"the session still here, with what was said since",
+		);
+		let (_, opencode) = waiting(&state, &lines[1].1);
+		assert_eq!((opencode.session.as_deref(), opencode.known), (Some("ses_1copy"), 4));
+		let plan = Some("plan");
+		assert_eq!(
+			(claude.mode.as_deref(), opencode.mode.as_deref()),
+			(plan, plan),
+			"as it was here"
+		);
+		assert_eq!((claude.model, opencode.model.as_deref()), (None, Some("opus")));
+		let copy: serde_json::Value =
+			serde_json::from_slice(&fs::read(at("store/ses_1copy")).unwrap()).unwrap();
+		assert_eq!(copy, serde_json::json!({"info": {"id": "ses_1copy"}, "messages": texts}));
+		assert_eq!(fs::read_to_string(at("store/ses_1")).unwrap(), export, "the one here stays");
+
+		// In another folder (the checkout here had changed) no session here
+		// fits, so Claude gets the whole conversation.
+		let moved = at("home/pi-cloud");
+		fs::create_dir(&moved).unwrap();
+		let lines = bring_chats(&machine, &[moved], handed, &back, &job, &home).unwrap();
+		let (_, claude) = waiting(&state, &lines[0].1);
+		assert_eq!((claude.session, claude.known, claude.said.len()), (None, 0, 4));
 	}
 
 	#[test]

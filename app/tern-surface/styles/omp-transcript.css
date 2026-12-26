@@ -625,6 +625,19 @@
 	:scope > * > .sf-section.sf-work-open[data-role^='omp.thinking'] > .sf-section-head {
 		display: none;
 	}
+	/* one that keeps its actions (`toolsOpen`): they alone, under its body */
+	:scope > .sf-work-open.sf-tool.acts-open > .sf-tool-head:has(> .sf-tool-acts:not(.sf-hidden)) {
+		display: contents;
+		> :not(.sf-tool-acts) {
+			display: none;
+		}
+		> .sf-tool-acts {
+			order: 1;
+			align-self: flex-start;
+			margin: 6px 0 2px;
+			opacity: 1;
+		}
+	}
 	/* the thoughts opening the reply that ends a run are its last step: folded inside the reply
 	   (`.sf-region` outranks the chat sheets' section display); shown (opened, inline, or whole while
 	   the run grows), the reply takes back the gap to the run above it */

@@ -67,7 +67,9 @@ reach it as an event it drops.
   is open (its list). On PC keyboards, without a selection, Ctrl+Home/End
   (the text's start or end) stay yours too.
 - Over a misspelling decorated `typo`, the context menu leads with the
-  platform spell checker's guesses; a pick sends an `edit`.
+  platform spell checker's guesses; a pick sends an `edit`. Tern marks the
+  misspelled prose in a prompt composer itself, unless the program is omp,
+  which marks its own.
 - On iPhone, iPad and Android, the keyboard reads the focused editor's
   text around the caret, the composer's or any other's (a field in the
   transcript or a sheet): a suggestion, autocorrection or dictation
@@ -204,6 +206,11 @@ them while it has the focus:
 - One `on:false` ends every hold: the key came up, another key went down
   (the event comes ahead of that key), the pane lost the keys or the window
   went to the background.
+
+In a prompt composer that takes `edit`s and doesn't list `space`, Tern on a
+desktop uses a held Space itself, unless the program is omp: it dictates, one
+`edit` taking the space back and another putting the text in. While it cannot
+dictate, Space repeats as any key does.
 
 List a key only while its hold does something (omp lists Space while
 push-to-talk is on and its composer types): a listed key never repeats.

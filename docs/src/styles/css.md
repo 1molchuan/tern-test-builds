@@ -993,8 +993,8 @@ with their parents. Anything else is an error that drops the block: `min-width`,
 dark, `light-dark()` or the theme variables ([CSS variables](variables.md)) read better than `prefers-color-scheme`
 blocks.
 
-Tern does not honor the system's Reduce Motion or Reduce Transparency settings:
-`@media (prefers-reduced-motion: reduce)` parses and never matches.
+`prefers-reduced-motion` matches while Tern reduces motion: Settings › Appearance › Reduce motion, which follows the
+system by default. Tern does not honor the system's Reduce Transparency setting.
 
 ### `@layer`
 

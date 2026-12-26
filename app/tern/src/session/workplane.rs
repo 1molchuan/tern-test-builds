@@ -914,10 +914,9 @@ mod tests {
 	fn what_its_agent_wrote_closes_with_a_sheet_unless_it_was_changed() {
 		let (mut s, _, plane) = session();
 		let sheet = agent(&mut s, plane);
-		s.pane_mut(sheet)
-			.expect("the sheet")
-			.agent
-			.listed_omp_session = Some(String::from("/omp/sessions/w/1_ab.jsonl"));
+		s.pane_mut(sheet).expect("the sheet").agent.listed_session = Some(
+			crate::session::shell_events::SessionHandle::Omp("/omp/sessions/w/1_ab.jsonl".into()),
+		);
 		let hang =
 			|s: &mut Session, path: &str| s.hang_file(sheet, FileRef::local(path)).expect("hangs");
 		let plan = hang(&mut s, "/omp/sessions/w/1_ab/local/plan.md");

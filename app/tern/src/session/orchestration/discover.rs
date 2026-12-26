@@ -26,8 +26,12 @@ pub(crate) struct Found {
 	pub node:       String,
 	/// The subagent that runs it, for a nested one (`A` of `A.B`).
 	pub parent:     Option<String>,
-	/// What it was asked, on one line.
+	/// What it was asked, on one line; what it does now when only its tray
+	/// card shows it ([`Self::card`]).
 	pub task:       String,
+	/// Whether only its tray card shows it, as while one of the chat's
+	/// subagents is open in its place.
+	pub card:       bool,
 	/// Its status (`running`, `done`, `failed`, …).
 	pub status:     String,
 	/// Its whole assignment (`omp.task.assignment`), when the row holds it.
@@ -92,6 +96,7 @@ pub(crate) fn discover(doc: &Document) -> Vec<Found> {
 			parent: parent_of(id),
 			task: first(doc, card, |n| role(n) == Some("omp.tray.doing"))
 				.map_or_default(|n| leaf_text(doc, n)),
+			card: true,
 			status: str_of(card, "status").unwrap_or("running").to_owned(),
 			..Found::default()
 		});
@@ -143,6 +148,7 @@ fn row(doc: &Document, node: &Node) -> Option<Found> {
 		node: node.id().to_owned(),
 		name: name.to_owned(),
 		task: node.prop("task").map_or_default(plain),
+		card: false,
 		status: str_of(node, "status").unwrap_or("pending").to_owned(),
 		assignment,
 		tool,

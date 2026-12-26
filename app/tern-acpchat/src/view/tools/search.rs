@@ -11,8 +11,8 @@ use tern_sdk::ui::{self, BadgeSpec, Node, Span};
 
 use super::{
 	Card, Clamp, Cx, FileRow, NumLine, display_path, file_href, file_row, input, input_bool,
-	lang_of, line_href, note_text, numbered_code, output_text, plain_title, search_file, stats_text,
-	tool_response,
+	lang_of, line_href, note_text, numbered_code, output_text, plain_title, reported, search_file,
+	stats_text, tool_response,
 };
 use crate::{
 	model::{Tool, ToolStatus},
@@ -61,7 +61,7 @@ pub(super) fn grep(tool: &Tool, cx: &Cx<'_>) -> Card {
 		if input_bool(tool, "-i") == Some(true) {
 			card.meta.push("case:insensitive".into());
 		}
-		for (key, label) in [("glob", "glob"), ("type", "type")] {
+		for (key, label) in [("glob", "glob"), ("include", "glob"), ("type", "type")] {
 			if let Some(v) = input(tool, key) {
 				card.meta.push(format!("{label}:{v}").into());
 			}
@@ -104,7 +104,7 @@ pub(super) fn grep(tool: &Tool, cx: &Cx<'_>) -> Card {
 		},
 		Found::Files(files) => {
 			counts(None, count("numFiles").map_or(files.len(), |n| n as usize));
-			card.body.push(file_list(&files, cx, true));
+			card.body.push(file_list(&files, cx.cwd, true));
 		},
 		Found::Counts(rows) => {
 			let total = count("numMatches").unwrap_or_else(|| rows.iter().map(|(_, n)| n).sum());
@@ -164,10 +164,20 @@ pub(super) fn grep(tool: &Tool, cx: &Cx<'_>) -> Card {
 		|| text
 			.as_deref()
 			.is_some_and(|t| t.contains("[Showing results with pagination"))
+		|| cut_short(tool)
 	{
 		card.badges.push(truncated_badge());
 	}
 	card
+}
+
+/// Whether the agent says a search found more than it returned: `OpenCode`'s
+/// `rawOutput.metadata.truncated`, Vibe's `rawOutput.wasTruncated`.
+fn cut_short(tool: &Tool) -> bool {
+	reported(tool, "truncated")
+		.or_else(|| tool.raw_output.as_ref()?.get("wasTruncated"))
+		.and_then(Value::as_bool)
+		== Some(true)
 }
 
 /// omp's glob: `Glob` · the pattern (`LS`: the directory; Codex: the listed
@@ -260,7 +270,7 @@ pub(super) fn glob(tool: &Tool, cx: &Cx<'_>) -> Card {
 		.meta
 		.push(stencil_i18n::tr!("counts.files", count = n).into());
 	card.meta.extend(scope.map(Into::into));
-	card.body.push(file_list(&files, cx, !codex));
+	card.body.push(file_list(&files, cx.cwd, !codex));
 	if truncated {
 		card.badges.push(truncated_badge());
 		card
@@ -432,7 +442,7 @@ fn found<'a>(tool: &'a Tool, text: &'a str) -> Found<'a> {
 			tool
 				.given
 				.as_deref()
-				.is_some_and(|g| g.eq_ignore_ascii_case("grep"))
+				.is_some_and(|g| g == "Grep")
 				.then_some("files_with_matches")
 		});
 	if mode == Some("files_with_matches")
@@ -449,9 +459,13 @@ fn found<'a>(tool: &'a Tool, text: &'a str) -> Found<'a> {
 	}
 	let text = response
 		.and_then(|r| r.get("content"))
+		.or_else(|| tool.raw_output.as_ref()?.get("matches"))
 		.and_then(Value::as_str)
 		.filter(|c| !c.trim().is_empty())
 		.unwrap_or(text);
+	if let Some(groups) = headed(text) {
+		return Found::Lines { loose: Vec::new(), groups };
+	}
 	let lines: Vec<&str> = text
 		.lines()
 		.map(|l| l.trim_end_matches('\r'))
@@ -479,6 +493,28 @@ fn found<'a>(tool: &'a Tool, text: &'a str) -> Found<'a> {
 			found => found,
 		},
 	}
+}
+
+/// `OpenCode`'s matches: a `/path/a.rs:` line per file over its `  Line 6:
+/// text` ones; `None` when the text has none.
+fn headed(text: &str) -> Option<Vec<Group<'_>>> {
+	let mut groups: Vec<Group<'_>> = Vec::new();
+	for line in text.lines() {
+		if let Some(rest) = line.strip_prefix("  Line ")
+			&& let Some((n, text)) = rest.split_once(':')
+			&& let Ok(n) = n.parse()
+		{
+			let text = text.strip_prefix(' ').unwrap_or(text);
+			groups
+				.last_mut()?
+				.lines
+				.push(NumLine { n: Some(n), text, mark: true });
+		} else if let Some(path) = line.strip_suffix(':').filter(|p| !p.starts_with(' ')) {
+			groups.push(Group::new(path));
+		}
+	}
+	groups.retain(|g| !g.lines.is_empty());
+	(!groups.is_empty()).then_some(groups)
 }
 
 /// Summary lines search tools print around their results.
@@ -616,8 +652,8 @@ fn split_context<'a>(line: &'a str, known: &[&str]) -> Option<(&'a str, u64, &'a
 /// omp's `describeGlobFiles`: ≤ 6 files as rows (`omp.tool.files` of
 /// `omp.tool.file`), more as a wrap of chips (`omp.tool.chip`: icon and
 /// name, the full path in the tooltip); linked when `link` (the paths are
-/// relative to the session's directory).
-fn file_list(files: &[&str], cx: &Cx<'_>, link: bool) -> Node<Msg> {
+/// relative to `cwd`).
+pub(super) fn file_list(files: &[&str], cwd: &Path, link: bool) -> Node<Msg> {
 	// Each path once: rows and chips are keyed by it.
 	let mut seen = HashSet::with_capacity(files.len());
 	let files: Vec<&str> = files.iter().copied().filter(|f| seen.insert(*f)).collect();
@@ -625,11 +661,11 @@ fn file_list(files: &[&str], cx: &Cx<'_>, link: bool) -> Node<Msg> {
 		let dir = f.ends_with('/');
 		let bare = Path::new(f.trim_end_matches('/'));
 		let shown = if link {
-			format!("{}{}", display_path(bare, cx.cwd), if dir { "/" } else { "" })
+			format!("{}{}", display_path(bare, cwd), if dir { "/" } else { "" })
 		} else {
 			(*f).to_owned()
 		};
-		let href = (link && !dir).then(|| file_href(bare, cx.cwd));
+		let href = (link && !dir).then(|| file_href(bare, cwd));
 		(shown, href, dir)
 	});
 	if files.len() <= LIST_MAX {

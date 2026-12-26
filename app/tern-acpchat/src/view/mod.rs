@@ -24,13 +24,16 @@
 
 pub mod dock;
 mod news;
+mod note;
+pub mod rewind;
 pub mod tools;
 pub mod transcript;
-mod tray;
+pub mod tray;
 pub mod welcome;
 
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
 use stencil_hash::HashMap;
 use tern_sdk::ui::{self, Node, Span};
 
@@ -56,10 +59,39 @@ pub enum Action {
 	Copy(usize),
 	/// The user card at this entry index asked to rewind to its prompt.
 	Edit(usize),
+	/// The prompt or answer at this entry index asked to send its prompt
+	/// again from where it was.
+	Retry(usize),
+	/// The prompt or answer at this entry index asked for the rewind page.
+	Rewind(usize),
+	/// The prompt or answer at this entry index asked for a copy of the
+	/// conversation up to it in a pane of its own.
+	Fork(usize),
+	/// The line a rewind left asked to undo it.
+	UndoRewind,
+	/// The rewind page's item at this entry index was picked.
+	Pick(usize),
+	/// The rewind page's Rewind here.
+	RewindHere,
+	/// The rewind page's Cancel.
+	CloseRewind,
 	/// The turn footer's Copy: the reply of the turn entry with this id.
 	CopyReply(u64),
+	/// A tool card's Copy: what call `toolCallId` printed.
+	CopyOutput(String),
+	/// A stopped command's Retry: ask the agent to run the one of call
+	/// `toolCallId` again.
+	Rerun(String),
 	/// A button on a transcript card.
 	Card(CardAction),
+	/// A button on the failure of the turn entry with this id.
+	Failed(CardAction, u64),
+	/// Copy the answer of the side question with this entry id.
+	CopyAside(u64),
+	/// Stop answering it.
+	StopAside(u64),
+	/// Fold it to one line, or open it again.
+	FoldAside(u64, bool),
 }
 
 /// A client terminal's `(output, exit code, running)`, by terminal id.
@@ -79,6 +111,25 @@ pub struct Context<'a> {
 	pub version:  &'a str,
 	/// The welcome logo's blob id.
 	pub logo:     Option<&'a str>,
+	/// The welcome card's tip.
+	pub tip:      &'a str,
+	/// Tern plays a file by its path (`media`).
+	pub media:    bool,
+	/// What the user hid.
+	pub hidden:   Hidden,
+}
+
+/// The file under the chat's state directory keeping [`Hidden`].
+pub const HIDDEN: &str = "hidden.json";
+
+/// What the user hid from the transcripts (Ctrl+T, Ctrl+Shift+O).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hidden {
+	/// The agent's thinking.
+	pub thinking: bool,
+	/// The tool calls.
+	pub tools:    bool,
 }
 
 /// The `main` region's nodes, cached per entry revision.
@@ -94,8 +145,12 @@ pub struct Main {
 	blocks:     Vec<Vec<Node<Msg>>>,
 	/// The `main` root over `blocks`, rebuilt only when one of them changes.
 	root:       Option<Node<Msg>>,
+	/// What was hidden when `blocks` were built.
+	hidden:     Hidden,
 	/// The name, version and logo the welcome card was built with.
 	welcome:    Option<(String, String, Option<String>)>,
+	/// Drawn on the rewind page: turns carry no actions of their own.
+	page:       bool,
 	/// Entries built by the last [`Main::nodes`].
 	#[cfg(test)]
 	rebuilt:    usize,
@@ -107,6 +162,11 @@ impl Main {
 		Self::default()
 	}
 
+	/// An empty cache for the rewind page.
+	pub fn page() -> Self {
+		Self { page: true, ..Self::default() }
+	}
+
 	/// The observed child's conversation starts with its read-only assignment.
 	pub(crate) fn child(child: Observed<'_>) -> Self {
 		let assignment = (matches!(child.log, Log::Local(_)) && !child.prompt.is_empty())
@@ -114,10 +174,21 @@ impl Main {
 		Self { assignment, ..Self::default() }
 	}
 
+	/// Forgets what was built while something else was hidden.
+	fn rehide(&mut self, hidden: Hidden) {
+		if std::mem::replace(&mut self.hidden, hidden) != hidden {
+			self.built.clear();
+			self.blocks.clear();
+			self.native = None;
+			self.root = None;
+		}
+	}
+
 	/// Native ACP tools stay in their enclosing turn. Resolve them in
 	/// chronological order here without cloning their payloads into a second
 	/// log.
 	pub fn child_nodes(&mut self, agent: Observed<'_>, cx: &Context<'_>) -> Node<Msg> {
+		self.rehide(cx.hidden);
 		let stream = match agent.log {
 			Log::Local(log) => return self.nodes(log, cx),
 			Log::Native(stream) => stream,
@@ -134,6 +205,11 @@ impl Main {
 			nodes.push(assignment("assignment", agent.prompt));
 		}
 		for (i, part) in agent.parts().enumerate() {
+			match part {
+				ChildPart::Call(_) if cx.hidden.tools => continue,
+				ChildPart::Thought(_) if cx.hidden.thinking => continue,
+				_ => {},
+			}
 			nodes.push(match part {
 				ChildPart::Prompt(text) => assignment(&format!("prompt:{i}"), text),
 				ChildPart::Call(call) => tools::node(call, &tools),
@@ -149,6 +225,16 @@ impl Main {
 						.into()
 				},
 			});
+		}
+		// Claude's subagent hands its report back as the call's result alone.
+		if let Some(report) = tools::agents::unsaid_report(agent.tool) {
+			nodes.push(
+				ui::col()
+					.key("report")
+					.role("omp.assistant")
+					.child(ui::md(report).key("text"))
+					.into(),
+			);
 		}
 		if nodes.is_empty() {
 			nodes.push(
@@ -169,10 +255,37 @@ impl Main {
 	/// welcome card while the agent's name, version and logo stay; when no
 	/// entry moved, the last root is returned as is.
 	pub fn nodes(&mut self, transcript: &Transcript, cx: &Context<'_>) -> Node<Msg> {
+		let changed = self.build(transcript, cx);
+		match &self.root {
+			Some(root) if !changed => root.clone(),
+			_ => {
+				let root = Node::from(
+					self
+						.assignment
+						.iter()
+						.chain(self.blocks.iter().flatten())
+						.cloned()
+						.collect::<Vec<_>>(),
+				);
+				self.root = Some(root.clone());
+				root
+			},
+		}
+	}
+
+	/// Each entry's blocks, in transcript order, for the rewind page.
+	pub fn entries(&mut self, transcript: &Transcript, cx: &Context<'_>) -> &[Vec<Node<Msg>>] {
+		self.build(transcript, cx);
+		&self.blocks
+	}
+
+	/// Builds the blocks of the entries that changed; whether any did.
+	fn build(&mut self, transcript: &Transcript, cx: &Context<'_>) -> bool {
 		#[cfg(test)]
 		{
 			self.rebuilt = 0;
 		}
+		self.rehide(cx.hidden);
 		let relabelled = self.welcome.as_ref().is_none_or(|(name, version, logo)| {
 			(name.as_str(), version.as_str(), logo.as_deref()) != (cx.name, cx.version, cx.logo)
 		});
@@ -198,7 +311,7 @@ impl Main {
 					{
 						self.rebuilt += 1;
 					}
-					self.blocks[index] = entry_blocks(transcript, index, item, cx);
+					self.blocks[index] = entry_blocks(transcript, index, item, cx, self.page);
 					self.built[index].1 = item.rev;
 					changed = true;
 				}
@@ -218,28 +331,14 @@ impl Main {
 						{
 							self.rebuilt += 1;
 						}
-						entry_blocks(transcript, index, item, cx)
+						entry_blocks(transcript, index, item, cx, self.page)
 					},
 				};
 				self.built.push((item.id, item.rev));
 				self.blocks.push(blocks);
 			}
 		}
-		match &self.root {
-			Some(root) if !changed => root.clone(),
-			_ => {
-				let root = Node::from(
-					self
-						.assignment
-						.iter()
-						.chain(self.blocks.iter().flatten())
-						.cloned()
-						.collect::<Vec<_>>(),
-				);
-				self.root = Some(root.clone());
-				root
-			},
-		}
+		changed
 	}
 }
 
@@ -259,8 +358,9 @@ fn entry_blocks(
 	index: usize,
 	item: &Item,
 	cx: &Context<'_>,
+	page: bool,
 ) -> Vec<Node<Msg>> {
-	transcript::entry(transcript, index, item, &format!("e{}", item.id), cx)
+	transcript::entry(transcript, index, item, &format!("e{}", item.id), cx, page)
 }
 
 /// `12s`, `3m 05s`, `1h 02m`: a duration as omp's turn footers write it.
@@ -344,8 +444,15 @@ fn scaled_bytes(n: u64, unit: u64, suffix: &str) -> String {
 }
 
 /// An attachment chip (role `omp.attachment`, key `key`): a file icon, the
-/// name linking to its URI, its type and size muted after it.
+/// name linking to its URI, its type and size muted after it; for a text file
+/// the agent got whole, `Read <name> · N lines`; a recording on this machine
+/// as omp's player (`omp.user.audio`), which wants a `row` around it.
 pub fn attachment(a: &Attachment, key: String) -> Node<Msg> {
+	if a.is_audio()
+		&& let Some(path) = crate::transcript::local_path(&a.uri)
+	{
+		return ui::media(path).key(key).role("omp.user.audio").into();
+	}
 	if let Some(mime) = &a.mime
 		&& let Some(kind) = stencil_filetype::FileType::from_mime(mime)
 		&& crate::composer::media_kind(kind).is_some()
@@ -361,11 +468,15 @@ pub fn attachment(a: &Attachment, key: String) -> Node<Msg> {
 		return chip.into();
 	}
 	let mut detail = Vec::with_capacity(2);
-	if let Some(mime) = a.mime.as_deref().filter(|m| !m.is_empty()) {
-		detail.push(mime.to_owned());
-	}
-	if let Some(size) = a.size {
-		detail.push(bytes(size));
+	if let Some(lines) = a.lines {
+		detail.push(format!("· {}", stencil_i18n::tr!("view_mod.lines", count = lines)));
+	} else {
+		if let Some(mime) = a.mime.as_deref().filter(|m| !m.is_empty()) {
+			detail.push(mime.to_owned());
+		}
+		if let Some(size) = a.size {
+			detail.push(bytes(size));
+		}
 	}
 	let mut row = ui::row()
 		.key(key)
@@ -373,12 +484,19 @@ pub fn attachment(a: &Attachment, key: String) -> Node<Msg> {
 		.gap("xs")
 		.align("center")
 		.title(a.uri.as_str())
-		.child(ui::icon("file").key("icon"))
-		.child(
-			ui::text(Span::new(a.name.as_str()).href(a.uri.as_str()))
-				.key("name")
-				.truncate("end"),
+		.child(ui::icon("file").key("icon"));
+	if a.lines.is_some() {
+		row = row.child(
+			ui::text(Span::new(stencil_i18n::tr!("view_mod.read").into_owned()).style("muted"))
+				.key("read")
+				.wrap("none"),
 		);
+	}
+	row = row.child(
+		ui::text(Span::new(a.name.as_str()).href(a.uri.as_str()))
+			.key("name")
+			.truncate("end"),
+	);
 	if !detail.is_empty() {
 		row = row.child(ui::text(Span::new(detail.join(" · ")).style("muted")).key("detail"));
 	}
@@ -405,7 +523,7 @@ mod tests {
 	use serde_json::json;
 	use stencil_acp::acp;
 
-	use super::{Context, Main};
+	use super::{Context, Hidden, Main};
 	use crate::transcript::{End, Transcript};
 
 	#[test]
@@ -424,6 +542,9 @@ mod tests {
 			name:     "Agent",
 			version:  "",
 			logo:     None,
+			tip:      "",
+			media:    false,
+			hidden:   Hidden::default(),
 		};
 		let mut main = Main::new();
 		let entries = main.nodes(&t, &cx).child_nodes().len();

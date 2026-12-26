@@ -20,7 +20,7 @@ pub mod uri;
 #[cfg(native)]
 pub use client::{LspClient, ServerEvent};
 #[cfg(native)]
-pub use manager::{LspManager, ManagerEvent};
+pub use manager::{DiagnosticsWatch, LspManager, ManagerEvent, Published};
 pub use types::{LspConfig, ServerOverride, ServerStatus};
 
 /// Errors returned by LSP operations.

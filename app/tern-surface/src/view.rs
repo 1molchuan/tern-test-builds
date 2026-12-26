@@ -1072,6 +1072,16 @@ pub enum Output {
 		/// The hash.
 		hash: String,
 	},
+	/// The user acted on agent `id`, one of the host's own
+	/// ([`View::set_delegates`]), from element `at` when it was a button.
+	Delegate {
+		/// Its [`crate::tray::Delegate::id`].
+		id:  String,
+		/// What for.
+		act: crate::tray::DelegateAct,
+		/// The button pressed.
+		at:  Option<NodeId>,
+	},
 	/// Hand note `id` of `owner` what the reader did to it: a plain click
 	/// on its range or its badge, the pointer coming onto it or leaving it
 	/// ([`crate::notes`], [`View::set_notes`]).
@@ -1324,16 +1334,27 @@ pub struct CopiedTable {
 	pub html: String,
 }
 
+/// A chat turn under a point, with the actions its program lists for it
+/// ([`View::turn_at`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnAt {
+	/// The turn's node, which [`View::menu_chosen`] takes back with the
+	/// entry chosen.
+	pub node:  String,
+	/// Its `actions.hold` entries.
+	pub items: Vec<MenuItem>,
+}
+
 /// One rendered surface (see the module docs).
 pub struct View {
 	/// State shared with the DOM handlers.
-	st:     Rc<RefCell<State>>,
+	pub(crate) st: Rc<RefCell<State>>,
 	/// A failed view's Reload button requests a fresh mount at the next entry.
-	reload: Rc<Cell<bool>>,
+	reload:        Rc<Cell<bool>>,
 	/// The crashed page while the view is failed ([`View::fail`]).
-	crash:  Option<Crashed>,
+	crash:         Option<Crashed>,
 	/// The independently mutable document last synced or fitted.
-	read:   Option<InstanceUid>,
+	read:          Option<InstanceUid>,
 }
 
 /// A failed view's crashed page ([`View::fail`]).
@@ -2148,6 +2169,8 @@ pub struct Editing {
 	focus_moved: bool,
 	/// The editor drawing the host's IME composition ([`View::compose`]).
 	composing: Option<String>,
+	/// The editor the host dictates into ([`View::dictate`]).
+	dictating: Option<String>,
 	/// The editor whose caret and selection the host's text interaction
 	/// draws ([`View::host_text`]).
 	hosted: Option<String>,
@@ -2263,6 +2286,8 @@ pub(crate) struct Chrome {
 	pub(crate) tray:           Option<String>,
 	/// The regions tell the tray of presses outside it ([`crate::tray`]).
 	pub(crate) tray_hooked:    bool,
+	/// The host's agents the tray shows after the program's.
+	pub(crate) hosted:         crate::tray::hosted::Hosted,
 	/// The Work Tape's node, once drawn ([`crate::tape::hold`]); gone from
 	/// the view's nodes once omp takes it down.
 	pub(crate) tape:           Option<String>,

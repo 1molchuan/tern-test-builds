@@ -47,6 +47,11 @@ tiny-skia.workspace = true
 tracing.workspace = true
 xutf.workspace = true
 
+# The steps of a bash command (`kinds/shell/steps.rs`); no grammar runs on the web.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+stencil-ast.workspace = true
+tree-sitter.workspace = true
+
 [build-dependencies]
 stencil-cfg.workspace = true
 

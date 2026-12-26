@@ -52,6 +52,9 @@ pub fn render_in(main: &mut Main, t: &Transcript) -> Vec<Node<Msg>> {
 		name:     "Agent",
 		version:  "",
 		logo:     None,
+		tip:      "",
+		media:    false,
+		hidden:   Default::default(),
 	};
 	main.nodes(t, &cx).child_nodes().to_vec()
 }

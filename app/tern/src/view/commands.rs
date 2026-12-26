@@ -150,7 +150,7 @@ pub enum Command {
 	/// Pick a remote host running an older Tern to update.
 	#[key(label = "core.commands.update_remote_host", icon = Icon::Download)]
 	UpdateRemoteHost,
-	/// Send the active tab — its checkouts, panes and omp conversations — to a
+	/// Send the active tab — its checkouts, panes and conversations — to a
 	/// cloud machine and open it there.
 	#[key(label = "core.commands.send_to_cloud", icon = Icon::Rocket)]
 	SendToCloud,

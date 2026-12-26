@@ -21,6 +21,9 @@
 //! `expired` (a call that ran out its time with nothing to show, a `wait`
 //! that timed out) strikes the icon through.
 //!
+//! `toolsOpen` (class `acts-open`) keeps the head's actions under the body
+//! where a folded run's line stands in for the head.
+//!
 //! An IRC send ([`irc::is_tool`]) is also `.sf-irc[data-irc=out]` with the
 //! chat icon and `span.sf-irc-preview` (its first line) after the title; it
 //! never clamps, and folds by itself once settled.
@@ -460,6 +463,7 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	ui.toggle_class(el_, "inline", inline);
 	ui.toggle_class(el_, "card", !inline);
 	ui.toggle_class(el_, "expired", p.flag("expired"));
+	ui.toggle_class(el_, "acts-open", p.flag("toolsOpen"));
 	ui.set_attr(el_, "data-tk", tk.to_owned());
 	// `title` is the head verb here, not the common tooltip the view set.
 	ui.remove_attr(el_, "title");

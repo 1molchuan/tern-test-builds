@@ -22,6 +22,7 @@ use crate::{
 	session::{
 		Pane, Session,
 		hosts::{self, HostId, HostState, LOCAL},
+		shell_events::SessionHandle,
 		webdata,
 	},
 	settings::agents::valid_id,
@@ -161,6 +162,39 @@ pub(crate) struct Reading {
 	pub note:      Option<String>,
 }
 
+/// The latest turns of a chat, oldest first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct History {
+	/// The task the chat works on, when it is one.
+	pub task:      Option<Task>,
+	/// What was said in them.
+	pub messages:  Vec<Message>,
+	/// How many turns the chat shows in all.
+	pub turns:     usize,
+	/// Whether the oldest of [`Self::messages`] were cut to fit
+	/// [`REPLY_LIMIT`].
+	pub truncated: bool,
+}
+
+/// A prompt or a reply of a [`History`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Message {
+	/// Who said it.
+	pub role: Role,
+	/// What.
+	pub text: String,
+}
+
+/// Who a [`Message`] is from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Role {
+	/// Whoever prompts the agent: its user, or the agent that called it.
+	User,
+	/// The agent.
+	Assistant,
+}
+
 /// The most bytes of a reply [`read`] returns.
 pub(crate) const REPLY_LIMIT: usize = 64 << 10;
 
@@ -241,6 +275,9 @@ pub(crate) enum Error {
 	/// The turn already ended.
 	#[error("{}", tr!("stage.tasks.ended"))]
 	Ended,
+	/// The task, or one its agent started, is still at work.
+	#[error("{}", tr!("stage.tasks.still_working"))]
+	Working,
 	/// The agent waits for no answer.
 	#[error("{}", tr!("stage.tasks.no_question"))]
 	NoQuestion,
@@ -261,6 +298,15 @@ pub(crate) enum Error {
 	/// For the user alone: to such an agent it is [`Self::UnknownNode`].
 	#[error("{}", tr!("stage.tasks.private", machine = Arg::display(.0)))]
 	Private(String),
+	/// The agent has no such model.
+	#[error("{}", tr!("stage.tasks.unknown_model", model = Arg::display(.0), models = Arg::display(.1)))]
+	UnknownModel(String, String),
+	/// The agent has no models to choose from.
+	#[error("{}", tr!("stage.tasks.fixed_model"))]
+	FixedModel,
+	/// The chat takes no commands now.
+	#[error("{}", tr!("stage.tasks.not_ready"))]
+	NotReady,
 	/// Only the user answers for an agent on another machine.
 	#[error("{}", tr!("stage.tasks.user_answers"))]
 	UsersToAnswer,
@@ -474,17 +520,10 @@ fn node_named(session: &Session, spec: &str) -> Result<HostId, Error> {
 		.ok_or_else(|| Error::UnknownNode(spec.to_owned()))
 }
 
-/// Every task the window knows, but those a machine's ledger has under the
-/// chat of another: only its own chats' are its to keep.
-fn records(session: &Session) -> impl Iterator<Item = (HostId, &Record)> {
-	session.task_records().filter(|(host, task)| {
-		session.chat_pane(&task.parent).is_none() || session.chat_on(*host, &task.parent).is_some()
-	})
-}
-
 /// The tasks the window knows, oldest first; only `parent`'s when given.
 pub(crate) fn tasks(session: &Session, parent: Option<&ChatRef>) -> Vec<Task> {
-	let mut tasks: Vec<Task> = records(session)
+	let mut tasks: Vec<Task> = session
+		.own_records()
 		.filter(|(_, task)| parent.is_none_or(|p| task.parent == *p))
 		.map(|(host, task)| session.task_view(host, task))
 		.collect();
@@ -501,7 +540,7 @@ fn names(spec: &str, key: &str) -> bool {
 /// unambiguous start of either. `None` when no task goes by it.
 fn find(session: &Session, caller: &Caller, spec: &str) -> Result<Option<(HostId, Record)>, Error> {
 	let own = |task: &Record| matches!(caller, Caller::Agent(chat) if *chat == task.parent);
-	pick(records(session), own, spec)
+	pick(session.own_records(), own, spec)
 }
 
 /// The one of `tasks` that `spec` names, as [`find`] says.
@@ -641,6 +680,73 @@ pub(crate) fn chat(session: &Session, spec: &str) -> Result<Option<String>, Erro
 	}))
 }
 
+/// The last `turns` turns of the chat `spec` names, a task's or any other the
+/// window shows.
+///
+/// # Errors
+/// [`Error::Unknown`], [`Error::Ambiguous`], or [`Error::Unreachable`] when
+/// its chat is closed or away.
+pub(crate) fn history(session: &Session, spec: &str, turns: u16) -> Result<History, Error> {
+	if let Some((host, task)) = find(session, &Caller::User, spec)? {
+		return task_history(session, host, &task, turns);
+	}
+	said(open_chat(session, spec)?, turns)
+}
+
+/// [`history`] of `task` of `host`'s ledger.
+fn task_history(
+	session: &Session,
+	host: HostId,
+	task: &Record,
+	turns: u16,
+) -> Result<History, Error> {
+	let pane = session.task_pane(host, task).ok_or(Error::Unreachable)?;
+	Ok(History { task: Some(session.task_view(host, task)), ..said(pane, turns)? })
+}
+
+/// The last `turns` turns of `pane`'s chat. A turn starts at its prompt; what
+/// came before the first one belongs to the oldest.
+fn said(pane: &Pane, turns: u16) -> Result<History, Error> {
+	if agents::chat(pane).is_none() {
+		return Err(Error::Unreachable);
+	}
+	let all = agents::transcript(pane);
+	let prompts: Vec<usize> = all
+		.iter()
+		.enumerate()
+		.filter_map(|(at, turn)| matches!(turn, agents::Turn::Prompt { .. }).then_some(at))
+		.collect();
+	let start = match prompts.len().checked_sub(usize::from(turns.max(1))) {
+		None | Some(0) => 0,
+		Some(skipped) => prompts[skipped],
+	};
+	let mut room = REPLY_LIMIT;
+	let mut truncated = false;
+	let mut messages = Vec::new();
+	// The latest count most: what does not fit goes from the oldest.
+	for turn in all.into_iter().skip(start).rev() {
+		let (role, mut text) = match turn {
+			agents::Turn::Prompt { text, .. } => (Role::User, text),
+			agents::Turn::Reply { text, .. } => (Role::Assistant, text),
+		};
+		if text.trim().is_empty() {
+			continue;
+		}
+		if room == 0 {
+			truncated = true;
+			break;
+		}
+		truncated |= cut(&mut text, room);
+		room -= text.len();
+		messages.push(Message { role, text });
+		if truncated {
+			break;
+		}
+	}
+	messages.reverse();
+	Ok(History { task: None, messages, turns: prompts.len(), truncated })
+}
+
 /// Gives a task another prompt. An agent may also name an open chat that is
 /// nobody's task: the request becomes a task of its own.
 ///
@@ -763,7 +869,9 @@ fn choices(prompt: &Prompt, request: &Request) -> Vec<(Answer, Choice)> {
 		.map(|(at, label)| named(Answer::Option(at), label.clone()))
 		.collect();
 	if all.is_empty() {
-		all.push(named(Answer::Once, tr!("stage.tasks.allow_once").into_owned()));
+		let allow = request.lasting.clone();
+		let allow = allow.unwrap_or_else(|| tr!("stage.tasks.allow_once").into_owned());
+		all.push(named(Answer::Once, allow));
 		if prompt.scopes {
 			all.push(named(Answer::Session, tr!("stage.tasks.allow_session").into_owned()));
 		}
@@ -885,6 +993,148 @@ fn watch_task(session: &mut Session, host: HostId, task: &Record, on: bool) -> R
 pub(crate) fn cancel(session: &mut Session, caller: &Caller, spec: &str) -> Result<Task, Error> {
 	let (host, task) = owned(session, caller, spec)?;
 	cancel_task(session, host, &task, matches!(caller, Caller::Agent(_)))
+}
+
+/// How the model of the agent in `pane` can be changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Models {
+	/// It cannot.
+	Fixed,
+	/// To what its program knows; the window has no list.
+	Unlisted,
+	/// To one of these, by id and display name.
+	Listed(Vec<(String, String)>),
+}
+
+/// How the model of `pane`'s agent can be changed, `agent` its id.
+pub(crate) fn models(session: &Session, pane: &Pane, agent: &str) -> Models {
+	use stencil_term::surface::part;
+	let Some(chat) = agents::chat(pane).filter(|_| !agents::exited(pane)) else {
+		return Models::Fixed;
+	};
+	let app = pane.term.as_ref().and_then(|t| t.screen().surfaces().app());
+	if app == Some("omp") {
+		return Models::Unlisted;
+	}
+	// Only `tern acp` takes `/model NAME` for an order of the user's.
+	let doc = chat.doc();
+	let chip = |node: &_| part::composer(node) == Some("model");
+	let has_chip = doc
+		.get("dock")
+		.is_some_and(|dock| agents::find(doc, dock, &chip).is_some());
+	let acp = matches!(pane.chat_session(), Some(SessionHandle::Acp(_)));
+	if !acp || !has_chip {
+		return Models::Fixed;
+	}
+	let options = session.delegate_options(hosts::host_of(pane.id), agent);
+	match (options.known, options.model.is_empty()) {
+		(true, true) => Models::Fixed,
+		(true, false) => Models::Listed(options.model),
+		(false, _) => Models::Unlisted,
+	}
+}
+
+/// Changes the model of a task's agent for its session. A turn under way goes
+/// on as its agent sees fit: most use the new one from the next.
+///
+/// # Errors
+/// [`Error::NotYours`], [`Error::Unreachable`], [`Error::FixedModel`],
+/// [`Error::UnknownModel`], or [`Error::NotReady`] while its chat is opening
+/// or waits for an answer.
+pub(crate) fn set_model(
+	session: &mut Session,
+	caller: &Caller,
+	spec: &str,
+	model: &str,
+) -> Result<Task, Error> {
+	let (host, task) = owned(session, caller, spec)?;
+	switch_model(session, host, &task, model)
+}
+
+fn switch_model(
+	session: &mut Session,
+	host: HostId,
+	task: &Record,
+	model: &str,
+) -> Result<Task, Error> {
+	let pane = session.task_pane(host, task).ok_or(Error::Unreachable)?;
+	reaches(session, host, hosts::host_of(pane.id))?;
+	let model = model.trim();
+	// It goes in as one line of a chat.
+	let no_such = |models: String| Error::UnknownModel(model.to_owned(), models);
+	if model.is_empty() || model.len() > 256 || model.chars().any(char::is_control) {
+		return Err(no_such(String::new()));
+	}
+	let name = match models(session, pane, &task.agent) {
+		Models::Fixed => return Err(Error::FixedModel),
+		Models::Unlisted => model.to_owned(),
+		Models::Listed(models) => models
+			.iter()
+			.find(|(id, _)| id == model)
+			.or_else(|| {
+				models
+					.iter()
+					.find(|(id, name)| [id, name].iter().any(|s| s.eq_ignore_ascii_case(model)))
+			})
+			.map(|(id, _)| id.clone())
+			.ok_or_else(|| {
+				let ids: Vec<&str> = models.iter().map(|(id, _)| id.as_str()).collect();
+				no_such(ids.join(", "))
+			})?,
+	};
+	let omp = pane.term.as_ref().and_then(|t| t.screen().surfaces().app()) == Some("omp");
+	// omp's `/model` would set the default of every session.
+	let verb = if omp { "switch" } else { "model" };
+	let id = pane.id;
+	let sent = session
+		.pane_mut(id)
+		.is_some_and(|pane| agents::run_command(pane, &format!("/{verb} {name}")));
+	if !sent {
+		return Err(Error::NotReady);
+	}
+	view(session, host, &task.id)
+}
+
+/// Archives a task that ended: it leaves the lists, and the chat Tern opened
+/// for it closes. The conversation stays with its agent, to be resumed there.
+///
+/// A chat Tern did not open stays, and so does one its user took over or, for
+/// an agent that archives, one the user is in: it is theirs from then on.
+///
+/// # Errors
+/// [`Error::NotYours`], or [`Error::Working`] while the task, its chat or a
+/// task its agent started is at work.
+pub(crate) fn archive(session: &mut Session, caller: &Caller, spec: &str) -> Result<Task, Error> {
+	let (host, task) = owned(session, caller, spec)?;
+	archive_task(session, host, &task, matches!(caller, Caller::Agent(_)))
+}
+
+/// [`archive`] of `task` of `host`'s ledger; `known`: its parent asked.
+fn archive_task(
+	session: &mut Session,
+	host: HostId,
+	task: &Record,
+	known: bool,
+) -> Result<Task, Error> {
+	let pane = session.task_pane(host, task);
+	if session.task_busy(task, pane) {
+		return Err(Error::Working);
+	}
+	let view = session.task_view(host, task);
+	let opened = pane.filter(|_| task.launch).map(|pane| {
+		let theirs = task
+			.mark
+			.as_ref()
+			.is_some_and(|mark| tasks::turn_view(&agents::transcript(pane), mark).over);
+		(pane.id, theirs || (known && session.focus_id() == Some(pane.id)))
+	});
+	session.change_task(host, Op::Archive { task: task.id.clone() })?;
+	match opened {
+		Some((pane, true)) => session.release_chat(pane),
+		Some((pane, false)) => session.close_pane(pane),
+		None => {},
+	}
+	Ok(view)
 }
 
 /// Cancels `task` of `host`'s ledger; `known`: its parent asked.

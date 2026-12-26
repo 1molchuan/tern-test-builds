@@ -31,6 +31,12 @@
 //! scope heads enclosing its first line above itself, a third of its lines
 //! at most, so deep nesting never crowds out the commands.
 //!
+//! A `code` node with `pseudo` holds a bash command whose program sends no
+//! steps: when [`steps`] reads some from its text ([`derives`]), it draws here
+//! too, as `div.sf-shell` with the presentations read. Its switch is Tern's
+//! own ([`crate::view::Local::raw`]) and sends no events, and as in step mode
+//! it has no details panel.
+//!
 //! DOM: `div.sf-shell[data-view] > [div.sf-shell-main > [div.sf-shell-toolbar >
 //! button.sf-shell-view-toggle, div.sf-shell-pins > div.sf-shell-row*,
 //! div.sf-shell-panes >
@@ -46,7 +52,7 @@ use std::{cell::RefCell, fmt::Write as _, rc::Rc};
 use serde_json::{Value, json};
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
-use stencil_term::Node;
+use stencil_term::{Kind, Node};
 use stencil_textbuf::segment;
 use stencil_ui::{Document, EventKind, Key, NodeId, Tag, VarValue, css::Length};
 use tern_icons::Icon;
@@ -55,8 +61,40 @@ use super::{chips, layout};
 use crate::{
 	props::Props,
 	text,
-	view::{self, Cx, FitWhen, Mounted, Pass, State, place},
+	view::{self, Cx, FitWhen, LocalKey, Mounted, Pass, State, local_key, place},
 };
+
+mod steps;
+
+/// The steps Tern reads from `code` node `node`'s own text.
+fn derived(node: &Node) -> Option<Rc<steps::Steps>> {
+	(node.kind() == Kind::Code && Props(node.props()).flag("pseudo"))
+		.then(|| steps::read(node.text()))?
+}
+
+/// Whether `code` node `node` draws as a `shell` command ([`steps`]).
+pub fn derives(node: &Node) -> bool {
+	derived(node).is_some()
+}
+
+/// Whether `code` node `m` is drawn as a `shell` command.
+pub fn drawn(m: &Mounted) -> bool {
+	m.get::<Shell>().is_some()
+}
+
+/// What `node` presents: its program's `presentation`, or of the steps read
+/// from its text the view the user picked.
+fn presentation<'a>(
+	st: &State,
+	node: &'a Node,
+	derived: Option<&'a steps::Steps>,
+) -> Option<Props<'a>> {
+	let Some(steps) = derived else {
+		return Props(node.props()).obj("presentation");
+	};
+	let raw = st.local.raw.get(&local_key(node)).copied().unwrap_or(false);
+	Some(Props(if raw { &steps.raw } else { &steps.pseudo }))
+}
 
 /// Replay controls the inspector offers, with their labels.
 fn replay_labels() -> [(std::borrow::Cow<'static, str>, &'static str); 9] {
@@ -205,6 +243,8 @@ struct Local {
 	focus:         Vec<String>,
 	/// The execution node of the step under the pointer.
 	step_hover:    Option<String>,
+	/// Where the switch keeps its choice when Tern read the steps itself.
+	own:           Option<LocalKey<'static>>,
 }
 
 struct ExecutionAnchor {
@@ -716,12 +756,21 @@ fn mount(cx: &mut Cx<'_>, root: NodeId, shell: &mut Shell, id: &str) {
 	let key = id.to_owned();
 	cx.on(toggle, EventKind::Click, move |st: &mut State, ui, ev| {
 		ev.stop();
-		if !st.host.listens {
+		let mut l = local.borrow_mut();
+		if l.own.is_none() && !st.host.listens {
 			return;
 		}
-		let raw = !local.borrow().raw;
-		local.borrow_mut().raw = raw;
+		let raw = !l.raw;
+		l.raw = raw;
 		view_label(ui, toggle, raw);
+		if let Some(own) = l.own.clone() {
+			st.local.raw.insert(own, raw);
+			if let Some(m) = st.nodes.get_mut(&key) {
+				m.version = None;
+			}
+			st.redraw(&key);
+			return;
+		}
 		action(st, &key, if raw { "view:raw" } else { "view:pseudo" });
 	});
 	shell.view_toggle = Some(toggle);
@@ -880,9 +929,9 @@ pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		cx.ui
 			.toggle_class(el, "sv-pinned", !s.window.pins.is_empty());
 		if repin {
-			let presented = Props(node.props())
-				.obj("presentation")
-				.map_or(&[][..], |p| p.arr("rows"));
+			let derived = derived(node);
+			let presented =
+				presentation(cx.st, node, derived.as_deref()).map_or(&[][..], |p| p.arr("rows"));
 			draw_pins(cx, s, node.id(), presented);
 			refresh_links(cx.ui, &mut s.local.borrow_mut());
 		}
@@ -1765,16 +1814,23 @@ fn sync_rows(cx: &mut Cx<'_>, shell: &mut Shell, id: &str, values: [&[Value]; 2]
 	shell.order = order;
 }
 
-/// Draws Raw/Pseudo semantic rows; parsing and execution remain host-owned.
+/// Draws Raw/Pseudo semantic rows; parsing and execution remain host-owned
+/// but for a `code` node's own steps ([`steps`]).
 pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 	let props = Props(node.props());
 	let root = m.el;
 	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
 	let shell = m.state::<Shell>();
 	let id = node.id();
+	let derived = derived(node);
 	if shell.toolbar.is_none() {
+		if derived.is_some() {
+			cx.ui.remove_class(root, "sf-code");
+			cx.ui.add_class(root, "sf-shell");
+		}
 		mount(cx, root, shell, id);
 	}
+	shell.local.borrow_mut().own = derived.is_some().then(|| local_key(node).into_owned());
 	let inspector = props.flag("inspector");
 	let preview = props
 		.obj("preview")
@@ -1785,7 +1841,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 		shell.expanded = false;
 	}
 	cx.ui.toggle_class(root, "sv-inspector", inspector);
-	let steps = props.flag("steps");
+	let steps = props.flag("steps") || derived.is_some();
 	cx.ui.toggle_class(root, "sv-steps", steps);
 	if inspector && shell.inspector.is_none() {
 		shell.inspector = Some(mount_inspector(cx, root, shell, id));
@@ -1795,7 +1851,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 		}
 		shell.buttons.clear();
 	}
-	let Some(p) = props.obj("presentation") else {
+	let Some(p) = presentation(cx.st, node, derived.as_deref()) else {
 		if let Some(details) = shell.local.borrow().details {
 			cx.ui.set_text(
 				details,

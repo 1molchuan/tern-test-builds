@@ -764,6 +764,7 @@ none, so hits without context read as one list. Marks and folds name lines by th
 | `preview` | `{lines = N}` | none | Clamp to the first N drawn lines under a fade, with a "K more lines" button (see Preview). A fractional `lines` is truncated; anything below 1 or of another shape means no preview |
 | `folds` | list of `{from, to, label?, note?, tone?, open?, hovercard?}` | none | Runs of lines drawn as one row until opened (see Folds). Sorted and not overlapping |
 | `overview` | bool | `false` | Show the overview strip above the lines (see Overview) |
+| `pseudo` | bool | `false` | `text` is a bash command: Tern reads its steps and draws it as a [`shell`](#shell) command with a Raw/Pseudo switch. The switch is local and sends no events. A command with nothing to gain (a single plain command), over 16 KiB, or that Tern can't read stays an ordinary code block |
 
 Highlight token classes, from kit's highlighter:
 
@@ -886,8 +887,10 @@ A compact **Raw ↔ Pseudo** shell visualization. Python-like Pseudo is the defa
 Raw preserves the original command text. Both consume the host's canonical
 `ShellVizPresentation`, shared with ANSI. pi-shell retains its actual syntax
 nodes as it compiles and produces the rows, source links and replay state.
-Neither the JavaScript host nor Tern parses shell syntax; uncompiled gaps
-remain verbatim. The node receives no raw syntax archive or execution journal.
+Neither the JavaScript host nor Tern parses a `shell` node's syntax; uncompiled
+gaps remain verbatim. The node receives no raw syntax archive or execution
+journal. A program that has only the command's text sends a [`code`](#code) node
+with `pseudo` instead, and Tern reads the steps itself.
 
 The node draws no frame, fill or header of its own: inside a run box (`col`
 with role `omp.run`) it is the **command segment**, where a plain `code`

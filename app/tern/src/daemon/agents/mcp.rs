@@ -27,7 +27,8 @@ const INVALID_PARAMS: i32 = -32602;
 const INSTRUCTIONS: &str = "Delegate work to agents in Tern, on this machine or another. A ref is \
                             a task ID or chat reference, or an unambiguous start of one. After \
                             dispatching with watch, end your turn and do not poll: you will be \
-                            woken when the task finishes. Then use read for the result.";
+                            woken when the task finishes. Then use read for the result, and \
+                            archive once you need nothing more of the task.";
 
 /// Answers the messages of `input` on `output` until `input` ends or nobody
 /// reads `output` any more. `run` carries out an operation, or says why not.
@@ -187,6 +188,14 @@ struct Named {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Read {
+	#[serde(rename = "ref")]
+	spec:  String,
+	turns: Option<u16>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Send {
 	#[serde(rename = "ref")]
 	spec:      String,
@@ -195,6 +204,14 @@ struct Send {
 	interrupt: bool,
 	#[serde(default)]
 	watch:     bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Model {
+	#[serde(rename = "ref")]
+	spec:  String,
+	model: String,
 }
 
 #[derive(Deserialize)]
@@ -224,7 +241,10 @@ fn operation(name: &str, arguments: Value) -> Option<Result<Operation, String>> 
 			Operation::Start { agent, host, cwd, title, prompt, watch }
 		}),
 		"tasks" => read(arguments).map(|Tasks { parent }| Operation::Tasks { parent }),
-		"read" => named(arguments).map(Operation::Read),
+		"read" => read(arguments).map(|Read { spec, turns }| match turns {
+			Some(turns) => Operation::History { spec, turns },
+			None => Operation::Read(spec),
+		}),
 		"send" => read(arguments).map(|Send { spec, prompt, interrupt, watch }| Operation::Send {
 			spec,
 			prompt,
@@ -239,6 +259,8 @@ fn operation(name: &str, arguments: Value) -> Option<Result<Operation, String>> 
 		"watch" => named(arguments).map(|spec| Operation::Watch { spec, on: true }),
 		"unwatch" => named(arguments).map(|spec| Operation::Watch { spec, on: false }),
 		"cancel" => named(arguments).map(Operation::Cancel),
+		"model" => read(arguments).map(|Model { spec, model }| Operation::Model { spec, model }),
+		"archive" => named(arguments).map(Operation::Archive),
 		_ => return None,
 	})
 }
@@ -291,8 +313,17 @@ fn tools() -> Value {
 		),
 		tool(
 			"read",
-			"Read a task's state, last reply and open question, or the last reply of a chat",
-			json!({ "ref": task() }),
+			"Read a task's state, last reply and open question, or the last reply of a chat. With \
+			 turns, read the prompts and replies of its last turns instead",
+			json!({
+				"ref": task(),
+				"turns": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": u16::MAX,
+					"description": "How many of the latest turns to read, oldest first",
+				},
+			}),
 			&["ref"],
 		),
 		tool(
@@ -322,6 +353,23 @@ fn tools() -> Value {
 		tool("watch", "Be woken when the task's turn ends", json!({ "ref": task() }), &["ref"]),
 		tool("unwatch", "Stop watching a task", json!({ "ref": task() }), &["ref"]),
 		tool("cancel", "Cancel a task and stop its agent's turn", json!({ "ref": task() }), &["ref"]),
+		tool(
+			"model",
+			"Change the model of a task's agent; a turn under way may finish on the old one",
+			json!({
+				"ref": task(),
+				"model": text("ID or name of one of the agent's models; a wrong one is answered with \
+									the IDs there are"),
+			}),
+			&["ref", "model"],
+		),
+		tool(
+			"archive",
+			"Put away a finished task you need nothing more of: it leaves the user's list and the \
+			 chat opened for it closes",
+			json!({ "ref": task() }),
+			&["ref"],
+		),
 	])
 }
 
@@ -376,7 +424,8 @@ mod tests {
 		let listed = listed[0]["result"]["tools"].as_array().unwrap();
 		let names: Vec<_> = listed.iter().map(|t| t["name"].as_str().unwrap()).collect();
 		assert_eq!(names, [
-			"hosts", "start", "tasks", "read", "send", "answer", "watch", "unwatch", "cancel"
+			"hosts", "start", "tasks", "read", "send", "answer", "watch", "unwatch", "cancel",
+			"model", "archive"
 		]);
 		for tool in listed {
 			let name = tool["name"].as_str().unwrap();
@@ -385,10 +434,10 @@ mod tests {
 			for (key, property) in schema["properties"].as_object().unwrap() {
 				// An answer is one or the other.
 				if (name, key.as_str()) != ("answer", "text") {
-					whole[key] = if property["type"] == "boolean" {
-						true.into()
-					} else {
-						"x".into()
+					whole[key] = match property["type"].as_str() {
+						Some("boolean") => true.into(),
+						Some("integer") => 1.into(),
+						_ => "x".into(),
 					};
 				}
 			}

@@ -182,11 +182,13 @@ impl Session {
 			.retain(|&(block, under)| block != pane && under != pane);
 		let at = self.panes.iter().position(|p| p.id == pane)?;
 		let mut moving = self.panes.remove(at);
-		// The omp session its screen reported goes along: the next window's
+		// The chat session its screen reported goes along: the next window's
 		// screen starts without it.
 		#[cfg(desktop)]
 		{
-			moving.agent.listed_omp_session = moving.omp_session().map(str::to_owned);
+			moving.agent.listed_session = moving
+				.chat_session()
+				.map(super::shell_events::SessionHandle::owned);
 		}
 		moving.term = None;
 		self.let_go(pane);

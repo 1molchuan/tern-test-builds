@@ -1937,6 +1937,9 @@ pub(crate) fn reveal_hit(
 	)))
 }
 
+/// Cells a keycap's padding takes.
+const CAP_CELLS: usize = 2;
+
 /// Width in cells from the wire ([`text::cells`]: a wide character takes
 /// two), without allocating styled spans or meter parts.
 fn raw_width(value: &Value) -> usize {
@@ -1946,10 +1949,15 @@ fn raw_width(value: &Value) -> usize {
 			.iter()
 			.map(|span| match span {
 				Value::String(s) => text::cells(s),
-				Value::Object(o) => o
-					.get("t")
-					.and_then(Value::as_str)
-					.map_or_default(text::cells),
+				Value::Object(o) => {
+					let t = o.get("t").and_then(Value::as_str).unwrap_or_default();
+					if o.get("s").and_then(Value::as_str) == Some("key") {
+						// Drawn as a cap: `alt+left` is `⌥←` and its padding.
+						text::cells(&text::cap(t)) + CAP_CELLS
+					} else {
+						text::cells(t)
+					}
+				},
 				_ => 0,
 			})
 			.sum(),
@@ -2092,7 +2100,13 @@ pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		.zip(&s.cols)
 		.map(|(&w, c)| needed_width(w, c.grow, floor))
 		.collect();
-	let shown = visible_columns(&needs, &priorities, available);
+	// omp's shortcuts keep the widths their sheet gives them (omp-panels.css):
+	// a key without its action says nothing.
+	let shown = if Props(node.props()).str("role") == Some("omp.hotkeys.table") {
+		vec![true; needs.len()]
+	} else {
+		visible_columns(&needs, &priorities, available)
+	};
 	if shown != s.shown {
 		for (i, &on) in shown.iter().enumerate() {
 			if s.shown.get(i) == Some(&on) {

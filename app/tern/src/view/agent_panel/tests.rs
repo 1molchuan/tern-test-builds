@@ -11,7 +11,7 @@ use crate::{
 		tests::{Heard, heard},
 	},
 	settings::{AgentPlacement, Settings},
-	view::phone_sheet,
+	view::{phone_sheet, standing::Group},
 };
 
 type Log = Arc<Mutex<Vec<u8>>>;
@@ -69,6 +69,31 @@ fn assert_roving_aria(app: &Tern) -> NodeId {
 	focused
 }
 
+/// Unfolds everything in the open navigator, which starts folded to the
+/// machines.
+fn unfold(app: &mut Tern) {
+	while let Some(folder) = app
+		.agent_panel
+		.items
+		.iter()
+		.filter(|item| !item.open)
+		.find_map(|item| item.folder.clone())
+	{
+		act(app, Action::Fold(folder));
+	}
+}
+
+/// Opens the navigator unfolded, with the keys on the chat in use.
+fn open_unfolded(app: &mut Tern) {
+	if !app.agent_panel.open {
+		Command::Agents.run(app);
+	}
+	unfold(app);
+	app.agent_panel.active = None;
+	app.agent_panel.focus_list = true;
+	app.render();
+}
+
 fn add_chat(s: &mut Session, id: u64, sendable: bool) -> Log {
 	let buf = Arc::new(Mutex::new(Vec::new()));
 	s.pane_mut(id).unwrap().term =
@@ -86,6 +111,99 @@ fn feed_frame(s: &mut Session, id: u64, ops: serde_json::Value) {
 	term
 		.screen_mut()
 		.feed(format!("\x1b_tsp;f;{body}\x1b\\").as_bytes());
+}
+
+fn pointer(app: &mut Tern, kind: &str, x: f32, clicks: u32) {
+	use stencil_ui::{InputEvent, Pointer, PointerButton};
+	let (y, button, pointer) = (400.0, PointerButton::Primary, Pointer::MOUSE);
+	let mods = stencil_ui::Modifiers::default();
+	app.ui.handle_input(match kind {
+		"down" => InputEvent::PointerDown { x, y, button, clicks, pointer, mods },
+		"move" => InputEvent::PointerMove { x, y, pointer, mods },
+		_ => InputEvent::PointerUp { x, y, button, pointer, mods },
+	});
+	app.drain_deferred();
+	app.ui.update(app.ui.now + 16.0);
+}
+
+#[test]
+fn dragging_the_edge_sizes_the_sidebar_and_a_double_click_brings_its_width_back() {
+	let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp/project"), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	toggle(&mut app);
+	app.ui.update(100.0);
+	let width = |app: &mut Tern| {
+		let panel = app.ui.get_element_by_id("tn-agents").unwrap();
+		app.ui.rect(panel).raw().w
+	};
+	let normal = width(&mut app);
+	pointer(&mut app, "down", normal, 1);
+	pointer(&mut app, "move", normal + 80.0, 1);
+	pointer(&mut app, "up", normal + 80.0, 1);
+	let wide = width(&mut app);
+	assert!((wide - normal - 80.0).abs() < 1.5, "{wide} from {normal}");
+	assert!(app.session.settings.agents_width.is_some());
+
+	// A narrower window narrows it, and gives it back.
+	app.ui.set_viewport(720.0, 800.0, 1.0);
+	app.ui.update(app.ui.now + 16.0);
+	assert!((width(&mut app) - 720.0 * 0.42).abs() < 1.5, "{}", width(&mut app));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.ui.update(app.ui.now + 16.0);
+	assert!((width(&mut app) - wide).abs() < 1.5);
+	pointer(&mut app, "down", wide, 2);
+	pointer(&mut app, "up", wide, 2);
+	assert_eq!(app.session.settings.agents_width, None);
+	assert!((width(&mut app) - normal).abs() < 1.5);
+}
+
+#[test]
+fn the_usage_button_lists_the_providers_limits_without_a_usage_widget() {
+	let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp/project"), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.widgets.feeds.fixture(stencil_time::clock::now());
+	app.render();
+	toggle(&mut app);
+	let names = |app: &Tern| {
+		let rows = app.ui.query_all("#tn-agents .ap-prov-name").unwrap();
+		rows
+			.into_iter()
+			.map(|n| text_of(app, n))
+			.collect::<Vec<_>>()
+	};
+	assert!(names(&app).is_empty());
+	click(&mut app, "#ap-usage");
+	assert!(names(&app).iter().any(|name| name == "Claude"), "{:?}", names(&app));
+	let windows = app.ui.query_all("#tn-agents .ap-win-pct").unwrap();
+	assert!(windows.iter().all(|&n| text_of(&app, n).ends_with('%')) && !windows.is_empty());
+	click(&mut app, "#ap-usage");
+	assert!(names(&app).is_empty());
+}
+
+#[test]
+fn a_chosen_light_color_replaces_the_themes_until_it_is_cleared() {
+	let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp/project"), true));
+	app.render();
+	let color = |app: &mut Tern| {
+		app.ui.update(app.ui.now + 16.0);
+		app.ui
+			.node(app.ui.root())
+			.style()
+			.computed
+			.var_color("--ag-working")
+	};
+	let own = color(&mut app);
+	let colors = &mut app.session.settings.agents.light_colors;
+	colors.insert("working".into(), "#FF8800".into());
+	colors.insert("done".into(), "not a color".into());
+	app.render();
+	let chosen = color(&mut app);
+	assert_ne!(chosen, own);
+	assert!(chosen.is_some());
+	app.session.settings.agents.light_colors.clear();
+	app.render();
+	assert_eq!(color(&mut app), own);
 }
 
 fn feed_prompt(s: &mut Session, id: u64, node: &str, text: &str) {
@@ -283,21 +401,22 @@ fn same_directory_on_two_hosts_and_a_delegated_child_navigate_to_their_own_panes
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
 	app.render();
 	click(&mut app, "#tn-agents-toggle");
-	assert_eq!(app.ui.query_all(".ap-machine").unwrap().len(), 2);
-	click(&mut app, ".ap-machine:first-child .ap-agent");
+	open_unfolded(&mut app);
+	click(&mut app, ".ap-agent");
 	assert_eq!(app.session.focus_id(), Some(parent));
 	click(&mut app, ".ap-child");
 	assert_eq!(app.session.focus_id(), Some(child));
 	assert_eq!(app.session.current_host(), host);
-	click(&mut app, ".ap-machine:first-child .ap-dir");
-	assert_eq!(app.session.focus_id(), Some(parent));
+	click(&mut app, ".ap-dir");
+	assert!(app.ui.query_all(".ap-agent").unwrap().is_empty(), "a folder's row folds it");
+	assert_eq!(app.session.focus_id(), Some(child), "and moves nowhere");
 	click(&mut app, "#tn-agents-toggle");
-	assert_eq!(app.session.focus_id(), Some(parent));
+	assert_eq!(app.session.focus_id(), Some(child));
 	assert!(app.session.pane(child).is_some());
 }
 
 #[test]
-fn shell_only_directories_and_empty_host_folds_are_omitted_and_search_folds_work() {
+fn shell_only_directories_and_idle_machines_are_omitted_and_search_folds_work() {
 	let shell_dir = PathBuf::from("/tmp/shell-only");
 	let agent_dir = PathBuf::from("/tmp/agent-work");
 	let mut s = Session::new(Settings::default(), shell_dir, true);
@@ -309,22 +428,17 @@ fn shell_only_directories_and_empty_host_folds_are_omitted_and_search_folds_work
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
 	app.render();
 	click(&mut app, "#tn-agents-toggle");
+	open_unfolded(&mut app);
 
 	assert_eq!(app.ui.query_all("#tn-agents .ap-dir").unwrap().len(), 1);
 	assert_eq!(
 		app.ui
-			.query_all("#tn-agents .ap-machine:nth-child(2) .ap-fold")
-			.unwrap()
-			.len(),
-		0
-	);
-	assert_eq!(
-		app.ui
-			.query_all("#tn-agents .ap-machine:first-child .ap-fold")
+			.query_all("#tn-agents [role='treeitem']")
 			.unwrap()
 			.len(),
 		2
 	);
+	assert_eq!(app.ui.query_all("#tn-agents .ap-fold").unwrap().len(), 1);
 
 	let field = app.agent_panel.field.expect("search field");
 	field.set_value(&mut app.ui, "codex");
@@ -364,42 +478,36 @@ fn keyboard_navigation_moves_folds_expands_jumps_and_closes_with_valid_aria() {
 	Command::Agents.run(&mut app);
 	let list = app.ui.query_all("#tn-agents .ap-list").unwrap()[0];
 	assert_eq!(attr_str(&app, list, "role").as_deref(), Some("tree"));
+	let first = assert_roving_aria(&app);
+	assert!(app.ui.has_class(first, "ap-dir"), "it opens on the folders alone");
+	assert_eq!(attr_str(&app, first, "aria-expanded").as_deref(), Some("false"));
+	assert!(app.ui.query_all("#tn-agents .ap-agent").unwrap().is_empty());
+	open_unfolded(&mut app);
 	let focused = assert_roving_aria(&app);
 	assert!(app.ui.has_class(focused, "ap-agent"), "opens focused on active agent");
-	assert_eq!(attr_str(&app, focused, "aria-level").as_deref(), Some("3"));
+	assert_eq!(attr_str(&app, focused, "aria-level").as_deref(), Some("2"));
 	assert_eq!(attr_str(&app, focused, "aria-expanded").as_deref(), Some("true"));
 
 	press(&mut app, Key::Home);
-	let machine = assert_roving_aria(&app);
-	assert!(app.ui.has_class(machine, "ap-host"));
-	assert_eq!(attr_str(&app, machine, "aria-level").as_deref(), Some("1"));
-	assert_eq!(attr_str(&app, machine, "aria-expanded").as_deref(), Some("true"));
+	let dir = assert_roving_aria(&app);
+	assert!(app.ui.has_class(dir, "ap-dir"));
+	assert_eq!(attr_str(&app, dir, "aria-level").as_deref(), Some("1"));
+	assert_eq!(attr_str(&app, dir, "aria-expanded").as_deref(), Some("true"));
 
 	press(&mut app, Key::Left);
-	let machine = assert_roving_aria(&app);
-	assert!(app.ui.has_class(machine, "ap-host"), "Left collapse keeps focus on host");
-	assert_eq!(attr_str(&app, machine, "aria-expanded").as_deref(), Some("false"));
-	assert_eq!(
-		app.ui
-			.query_all("#tn-agents .ap-machine:first-child .ap-dir")
-			.unwrap()
-			.len(),
-		0
-	);
-
-	press(&mut app, Key::Right);
-	let machine = assert_roving_aria(&app);
-	assert!(app.ui.has_class(machine, "ap-host"), "Right expand keeps focus on host");
-	assert_eq!(attr_str(&app, machine, "aria-expanded").as_deref(), Some("true"));
+	let dir = assert_roving_aria(&app);
+	assert!(app.ui.has_class(dir, "ap-dir"), "Left collapse keeps focus on the folder");
+	assert_eq!(attr_str(&app, dir, "aria-expanded").as_deref(), Some("false"));
+	assert!(app.ui.query_all("#tn-agents .ap-agent").unwrap().is_empty());
 
 	press(&mut app, Key::Right);
 	let dir = assert_roving_aria(&app);
-	assert!(app.ui.has_class(dir, "ap-dir"), "Right on expanded host enters directory");
-	assert_eq!(attr_str(&app, dir, "aria-level").as_deref(), Some("2"));
+	assert!(app.ui.has_class(dir, "ap-dir"), "Right expand keeps focus on the folder");
+	assert_eq!(attr_str(&app, dir, "aria-expanded").as_deref(), Some("true"));
 
-	press(&mut app, Key::Down);
+	press(&mut app, Key::Right);
 	let agent_node = assert_roving_aria(&app);
-	assert!(app.ui.has_class(agent_node, "ap-agent"));
+	assert!(app.ui.has_class(agent_node, "ap-agent"), "Right on an open folder enters it");
 	app.ui.update(app.ui.now + 16.0);
 	app.session.version += 1;
 	app.render();
@@ -412,7 +520,7 @@ fn keyboard_navigation_moves_folds_expands_jumps_and_closes_with_valid_aria() {
 	press(&mut app, Key::Down);
 	let child_node = assert_roving_aria(&app);
 	assert!(app.ui.has_class(child_node, "ap-child"));
-	assert_eq!(attr_str(&app, child_node, "aria-level").as_deref(), Some("4"));
+	assert_eq!(attr_str(&app, child_node, "aria-level").as_deref(), Some("3"));
 	assert!(app.ui.attr(child_node, "aria-expanded").is_none(), "leaf omits aria-expanded");
 
 	press(&mut app, Key::Left);
@@ -474,24 +582,20 @@ fn delegated_subtasks_deduplicate_across_hosts_dirs_levels_search_folds_and_prom
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
 	app.render();
 
-	Command::Agents.run(&mut app);
+	open_unfolded(&mut app);
 
 	assert_eq!(app.ui.query_all("#tn-agents .ap-agent").unwrap().len(), 1);
-	assert_eq!(app.ui.query_all("#tn-agents .ap-dir").unwrap().len(), 1);
-	assert_eq!(app.ui.query_all("#tn-agents .ap-child").unwrap().len(), 4);
 	assert_eq!(
-		app.ui
-			.query_all("#tn-agents .ap-machine:nth-child(2) .ap-dir")
-			.unwrap()
-			.len(),
-		0,
-		"remote host must not duplicate delegated subtask as top-level folder"
+		app.ui.query_all("#tn-agents .ap-dir").unwrap().len(),
+		1,
+		"a delegated subtask is under its agent, not in a folder of its own"
 	);
+	assert_eq!(app.ui.query_all("#tn-agents .ap-child").unwrap().len(), 4);
 
 	let child_nodes = app.ui.query_all("#tn-agents .ap-child").unwrap();
-	assert_eq!(attr_str(&app, child_nodes[2], "aria-level").as_deref(), Some("4"));
+	assert_eq!(attr_str(&app, child_nodes[2], "aria-level").as_deref(), Some("3"));
 	assert_eq!(attr_str(&app, child_nodes[2], "aria-expanded").as_deref(), Some("true"));
-	assert_eq!(attr_str(&app, child_nodes[3], "aria-level").as_deref(), Some("5"));
+	assert_eq!(attr_str(&app, child_nodes[3], "aria-level").as_deref(), Some("4"));
 	assert!(attr_str(&app, child_nodes[3], "aria-expanded").is_none());
 
 	click(&mut app, "#tn-agents .ap-sub-branch .ap-fold");
@@ -520,15 +624,9 @@ fn delegated_subtasks_deduplicate_across_hosts_dirs_levels_search_folds_and_prom
 
 	app.session.close_pane(parent);
 	app.render();
+	unfold(&mut app);
 	assert_eq!(app.ui.query_all("#tn-agents .ap-agent").unwrap().len(), 3);
 	assert_eq!(app.ui.query_all("#tn-agents .ap-child").unwrap().len(), 1);
-	assert_eq!(
-		app.ui
-			.query_all("#tn-agents .ap-machine:nth-child(2) .ap-agent")
-			.unwrap()
-			.len(),
-		1
-	);
 }
 
 #[test]
@@ -576,11 +674,12 @@ fn toggle_command_focuses_list_and_is_bindable_while_mouse_click_keeps_terminal_
 	assert!(app.agent_panel.open);
 	let focused = assert_roving_aria(&app);
 	assert!(is_descendant(&app.ui, focused, list));
-	assert!(app.ui.has_class(focused, "ap-agent"));
+	assert!(app.ui.has_class(focused, "ap-dir"));
 
+	press(&mut app, Key::Right);
 	press(&mut app, Key::Down);
 	let next = assert_roving_aria(&app);
-	assert!(app.ui.has_class(next, "ap-child"), "arrow key works immediately after command open");
+	assert!(app.ui.has_class(next, "ap-agent"), "arrow key works immediately after command open");
 
 	Command::Agents.run(&mut app);
 	assert!(!app.agent_panel.open);
@@ -693,7 +792,7 @@ fn subtasks_display_all_eight_real_task_states_and_only_valid_actions_per_state(
 	assert_eq!(api::read(&r.app.session, &t_offline.id).unwrap().task.state, State::Offline);
 
 	// Open sidebar and verify all 8 real states & action matrices.
-	Command::Agents.run(&mut r.app);
+	open_unfolded(&mut r.app);
 
 	assert_eq!(r.state_attr_for(&t_queued.id).as_deref(), Some("queued"));
 	assert_eq!(r.state_attr_for(&t_starting.id).as_deref(), Some("starting"));
@@ -722,43 +821,29 @@ fn subtasks_display_all_eight_real_task_states_and_only_valid_actions_per_state(
 	assert_eq!(warn_dots.len(), 1);
 
 	// Desktop hover row shows at most 2 quiet icon actions: primary (approve or
-	// result) + optional cancel. Follow-up & open pane live in popovers / keys.
+	// result), then cancel, or archive once it ended. Follow-up & open pane live
+	// in popovers / keys.
 	assert_eq!(r.acts_for(&t_queued.id), ["cancel"]);
 	assert_eq!(r.acts_for(&t_starting.id), ["cancel"]);
 	assert_eq!(r.acts_for(&t_running.id), ["result", "cancel"]);
 	assert_eq!(r.acts_for(&t_approval.id), ["approve", "cancel"]);
 	assert_eq!(r.acts_for(&t_offline.id), ["result", "cancel"]);
-	assert_eq!(r.acts_for(&t_done.id), ["result"]);
-	assert_eq!(r.acts_for(&t_failed.id), ["result"]);
-	assert_eq!(r.acts_for(&t_cancelled.id), ["result"]);
+	assert_eq!(r.acts_for(&t_done.id), ["result", "archive"]);
+	assert_eq!(r.acts_for(&t_failed.id), ["result", "archive"]);
+	assert_eq!(r.acts_for(&t_cancelled.id), ["result", "archive"]);
 
-	// Same-host subtask omits machine label; cross-host subtask puts title first
-	// and places the lighter machine label after the title.
-	let queued_host = r
-		.app
-		.ui
-		.query_all(&format!("#tn-agents .ap-subline[data-ap-task='{}'] .ap-sub-host", t_queued.id))
-		.unwrap();
-	assert!(queued_host.is_empty(), "same-host subtask must omit machine label");
-	let remote_name = text_of(
-		&r.app,
-		r.app
-			.ui
-			.query_all(&format!("#tn-agents .ap-subline[data-ap-task='{}'] .ap-name", t_running.id))
-			.unwrap()[0],
-	);
-	assert_eq!(remote_name, "Run task", "cross-host subtask keeps pure title in .ap-name");
-	let remote_host = text_of(
-		&r.app,
-		r.app
-			.ui
-			.query_all(&format!(
-				"#tn-agents .ap-subline[data-ap-task='{}'] .ap-sub-host",
-				t_running.id
-			))
-			.unwrap()[0],
-	);
-	assert_eq!(remote_host, "devbox", "cross-host subtask renders machine label after title");
+	// A subtask on another machine than its agent's says so with a glyph alone,
+	// and in words to who cannot see it.
+	let row = |id: &str, part: &str| {
+		let selector = format!("#tn-agents .ap-subline[data-ap-task='{id}'] {part}");
+		r.app.ui.query_all(&selector).unwrap()
+	};
+	assert!(row(&t_queued.id, ".ap-away:not([hidden])").is_empty());
+	assert_eq!(row(&t_running.id, ".ap-away:not([hidden])").len(), 1);
+	let text = text_of(&r.app, row(&t_running.id, ".ap-child")[0]);
+	assert!(text.contains("Run task") && !text.contains("devbox"), "{text}");
+	let aria = attr_str(&r.app, row(&t_running.id, ".ap-child")[0], "aria-label").unwrap();
+	assert!(aria.contains("devbox"), "{aria}");
 }
 
 #[test]
@@ -775,7 +860,7 @@ fn approval_action_opens_review_popover_showing_full_request_before_answering() 
 	r.app.session.poll();
 	assert_eq!(api::read(&r.app.session, &task.id).unwrap().task.state, State::AwaitingApproval);
 
-	Command::Agents.run(&mut r.app);
+	open_unfolded(&mut r.app);
 
 	// Clicking the approval action opens the review popover — NEVER one-click
 	// approves!
@@ -823,7 +908,7 @@ fn reviewing(command: &str, complete: bool) -> (TaskRig, api::Task, u64, Log) {
 	let title = format!("`{command}`");
 	feed_request(&mut r.app.session, pane, "perm1", (&title, command, complete), &ALLOW_OR_DENY);
 	r.app.session.poll();
-	Command::Agents.run(&mut r.app);
+	open_unfolded(&mut r.app);
 	let approve =
 		format!("#tn-agents .ap-subline[data-ap-task='{}'] .ap-act[data-ap-act='approve']", task.id);
 	click(&mut r.app, &approve);
@@ -881,6 +966,53 @@ fn a_request_not_known_in_full_offers_only_deny_and_its_chat() {
 }
 
 #[test]
+fn a_plan_approved_for_longer_says_so_in_the_sidebar_and_on_the_phone() {
+	let name = "Yes, and allow everything";
+	for on_phone in [false, true] {
+		let mut r = task_rig();
+		let (task, pane, worker) = r.make_running("Plan it", "plan it");
+		let button = |id: &str| json!({"id": id, "k": "button", "p": {}});
+		feed_frame(
+			&mut r.app.session,
+			pane,
+			json!([["add", "plan", "dock", null, {
+				"id": "plan", "k": "overlay",
+				"p": {"role": "omp.overlay.planReview", "request": {
+					"id": "1", "title": "Ship it", "text": "Build.", "complete": true,
+					"once": [], "lasting": name
+				}},
+				"c": [button("plan.approve"), button("plan.deny")]
+			}]]),
+		);
+		feed_status(&mut r.app.session, pane, "blocked");
+		r.app.session.poll();
+		let row = format!("#tn-agents .ap-subline[data-ap-task='{}']", task.id);
+		if on_phone {
+			r.app.ui.set_viewport(390.0, 844.0, 3.0);
+			let _ = phone::Script::Phone(None).run(&mut r.app).unwrap();
+			toggle(&mut r.app);
+			unfold(&mut r.app);
+			click(&mut r.app, &format!("{row} .ap-more"));
+			click(&mut r.app, ".ps-sheet [data-key='ap-ps-approve']");
+			let allow = r
+				.app
+				.ui
+				.query_all(".ps-sheet [data-key='ap-ps-opt']")
+				.unwrap();
+			assert_eq!(allow.len(), 1);
+			assert!(text_of(&r.app, allow[0]).contains(name));
+			click(&mut r.app, ".ps-sheet [data-key='ap-ps-opt']");
+		} else {
+			open_unfolded(&mut r.app);
+			click(&mut r.app, &format!("{row} .ap-act[data-ap-act='approve']"));
+			assert_eq!(offered(&r.app), [name, &*tr!("stage.tasks.deny")]);
+			click(&mut r.app, "#tn-ap-pop [data-ap-option='allow-once']");
+		}
+		assert_eq!(heard(&worker, "action")[0]["id"], "plan.approve");
+	}
+}
+
+#[test]
 fn a_click_meant_for_a_request_that_was_replaced_answers_nothing() {
 	let (mut r, _, pane, worker) = reviewing("ls", true);
 	let replace = |app: &mut Tern, old: &str, new: &str| {
@@ -935,6 +1067,7 @@ fn a_popover_opened_by_mouse_gives_the_keys_back_to_the_chat() {
 	feed_request(&mut r.app.session, pane, "perm1", ("Run", "make", true), &ALLOW_OR_DENY);
 	r.app.session.poll();
 	click(&mut r.app, "#tn-agents-toggle");
+	unfold(&mut r.app);
 	let list = r.app.agent_panel.list.unwrap();
 	let in_list = |app: &Tern| {
 		let focused = app.ui.focused();
@@ -991,7 +1124,7 @@ fn result_popover_truncation_copy_followup_cancel_and_escape_restore_focus() {
 
 	let (t_run, ..) = r.make_running("Background build", "cargo check");
 
-	Command::Agents.run(&mut r.app);
+	open_unfolded(&mut r.app);
 
 	// Open result popover for the completed task.
 	let res_sel =
@@ -1114,7 +1247,7 @@ fn keyboard_drives_subtask_actions_popovers_and_escape_with_valid_aria() {
 	feed_status(&mut r.app.session, pane, "done");
 	r.app.session.poll();
 
-	Command::Agents.run(&mut r.app);
+	open_unfolded(&mut r.app);
 	// Move from parent agent down to the subtask row.
 	press(&mut r.app, Key::Down);
 	let sub = assert_roving_aria(&r.app);
@@ -1170,6 +1303,7 @@ fn phone_subtask_more_button_opens_action_sheet_with_approval_review_and_cancel(
 
 	toggle(&mut r.app);
 	assert!(r.app.agent_panel.open);
+	unfold(&mut r.app);
 
 	// Tap the 44pt trailing ⋯ button on the subtask row.
 	let more_sel = format!("#tn-agents .ap-subline[data-ap-task='{}'] .ap-more", task.id);
@@ -1231,7 +1365,7 @@ fn completed_subtasks_show_by_default_collapse_cleanly_and_offline_stays_visible
 		.set_host_state(gpu, HostState::Reconnecting { attempt: 1, error: String::new() });
 	r.app.session.poll();
 
-	Command::Agents.run(&mut r.app);
+	open_unfolded(&mut r.app);
 
 	// Default: no header checkmark toggle; all 3 subtasks (Done, Running,
 	// Offline) are visible, with one quiet inline "Hide 1 completed" row at the
@@ -1276,214 +1410,319 @@ fn completed_subtasks_show_by_default_collapse_cleanly_and_offline_stays_visible
 }
 
 #[test]
-fn long_remote_host_truncates_before_title_preserves_full_tooltip_and_stacks_on_phone() {
+fn archiving_closes_a_finished_chat_and_spares_the_one_its_user_took_over() {
 	let mut r = task_rig();
-	let long_host = r
-		.app
-		.session
-		.stage_host("ubuntu@arm-box-4c24g-production-builder")
-		.unwrap();
-	r.app
-		.session
-		.set_host_state(long_host, HostState::Connected);
-	r.app
-		.session
-		.rename_host(long_host, "ubuntu@arm-box-4c24g-production-builder");
-	r.app.session.new_space_on(long_host, None);
-	r.app.session.test_hear_host_prefs(
-		long_host,
-		r#"{"available_agents":[["codex","Codex"]]}"#,
-		String::new(),
-	);
-
-	// Two subtasks with the exact same title: one on short `devbox`, one on
-	// `ubuntu@arm-box-4c24g-production-builder`.
-	let (t_short, ..) = r.make_running("Read notes.md", "read notes");
-	let t_long = api::start(&mut r.app.session, &r.parent, Start {
-		agent:  "codex".into(),
-		node:   Some("ubuntu@arm-box-4c24g-production-builder".into()),
-		cwd:    None,
-		title:  Some("Read notes.md".into()),
-		prompt: "read notes".into(),
-		watch:  false,
-	})
-	.expect("start long-host task");
-	let long_pane = task_pane(&r.app.session, &t_long.chat);
-	let _ = add_chat(&mut r.app.session, long_pane, true);
-	r.app.session.poll();
-	feed_status(&mut r.app.session, long_pane, "working");
-	r.app.session.poll();
-
-	Command::Agents.run(&mut r.app);
-	r.app.render();
-
-	let long_row_sel = format!("#tn-agents .ap-subline[data-ap-task='{}']", t_long.id);
-	let short_row_sel = format!("#tn-agents .ap-subline[data-ap-task='{}']", t_short.id);
-	let long_child = r
-		.app
-		.ui
-		.query_all(&format!("{long_row_sel} .ap-child"))
-		.unwrap()[0];
-	let long_text = r
-		.app
-		.ui
-		.query_all(&format!("{long_row_sel} .ap-sub-text"))
-		.unwrap()[0];
-	let long_name = r
-		.app
-		.ui
-		.query_all(&format!("{long_row_sel} .ap-name"))
-		.unwrap()[0];
-	let long_host_node = r
-		.app
-		.ui
-		.query_all(&format!("{long_row_sel} .ap-sub-host"))
-		.unwrap()[0];
-	let short_name = r
-		.app
-		.ui
-		.query_all(&format!("{short_row_sel} .ap-name"))
-		.unwrap()[0];
-
-	// Title comes first and omits `ubuntu@` when unambiguous; tooltip & ARIA
-	// preserve the full machine name and title.
-	assert_eq!(text_of(&r.app, long_name), "Read notes.md");
-	assert_eq!(text_of(&r.app, long_host_node), "arm-box-4c24g-production-builder");
-	let children = r.app.ui.children(long_text);
-	assert_eq!(children[0], long_name, "title precedes host tail in DOM order");
-	let tip = attr_str(&r.app, long_child, "title").expect("hover tooltip");
-	assert!(
-		tip.contains("Read notes.md") && tip.contains("ubuntu@arm-box-4c24g-production-builder")
-	);
-	let aria = attr_str(&r.app, long_child, "aria-label").expect("aria-label");
-	assert!(
-		aria.contains("Read notes.md") && aria.contains("ubuntu@arm-box-4c24g-production-builder")
-	);
-
-	// Title sits to the left of the host and is NOT squeezed by the long host
-	// name (host shrinks first, preserving the same title width as the short
-	// host row).
-	let long_name_rect = r.app.ui.rect(long_name).raw();
-	let long_host_rect = r.app.ui.rect(long_host_node).raw();
-	let short_name_rect = r.app.ui.rect(short_name).raw();
-	assert!(long_name_rect.w > 0.0, "title remains visible beside long host name");
-	assert!(long_name_rect.x < long_host_rect.x, "title sits before machine name");
-	assert!(
-		(long_name_rect.w - short_name_rect.w).abs() < 1.0,
-		"long machine name shrinks first without squeezing title ({} vs {})",
-		long_name_rect.w,
-		short_name_rect.w
-	);
-
-	// Narrowing the viewport shrinks the machine name before the title.
-	r.app.ui.set_viewport(640.0, 800.0, 1.0);
-	r.app.render();
-	let narrow_name_rect = r.app.ui.rect(long_name).raw();
-	let narrow_host_rect = r.app.ui.rect(long_host_node).raw();
-	assert!(narrow_name_rect.w > 0.0, "title stays visible on narrow sidebar");
-	assert!(
-		narrow_host_rect.w < long_host_rect.w,
-		"machine name shrinks first when sidebar narrows"
-	);
-	assert!(
-		(narrow_name_rect.w - long_name_rect.w).abs() < 1.0,
-		"title keeps its width while machine name still absorbs shrinkage"
-	);
-
-	// On phone, machine name moves onto the second line beside the status meta.
-	r.app.ui.set_viewport(390.0, 844.0, 2.0);
-	let _ = phone::Script::Phone(None).run(&mut r.app).unwrap();
-	if !r.app.agent_panel.open {
-		toggle(&mut r.app);
+	let parent = api::Caller::Agent(r.parent.clone());
+	let (done, done_pane, _) = r.make_running("Review", "review");
+	assert_eq!(api::archive(&mut r.app.session, &parent, &done.id), Err(api::Error::Working));
+	let (taken, taken_pane, _) = r.make_running("Fix", "fix");
+	for pane in [done_pane, taken_pane] {
+		feed_reply(&mut r.app.session, pane, &format!("r-{pane}"), "LGTM");
+		feed_status(&mut r.app.session, pane, "done");
 	}
-	r.app.render();
-	let ph_name = r
-		.app
-		.ui
-		.query_all(&format!("{long_row_sel} .ap-name"))
-		.unwrap()[0];
-	let ph_host = r
-		.app
-		.ui
-		.query_all(&format!("{long_row_sel} .ap-sub-host"))
-		.unwrap()[0];
-	let ph_meta = r
-		.app
-		.ui
-		.query_all(&format!("{long_row_sel} .ap-meta"))
-		.unwrap()[0];
-	let ph_name_rect = r.app.ui.rect(ph_name).raw();
-	let ph_host_rect = r.app.ui.rect(ph_host).raw();
-	let ph_meta_rect = r.app.ui.rect(ph_meta).raw();
-	assert!(ph_host_rect.y > ph_name_rect.y, "phone places machine name on second line");
-	assert!(
-		(ph_host_rect.y - ph_meta_rect.y).abs() < 4.0,
-		"phone places machine name beside status on second line"
+	r.app.session.poll();
+	feed_prompt(&mut r.app.session, taken_pane, "p-user", "And this");
+	feed_reply(&mut r.app.session, taken_pane, "r-user", "Done too");
+	r.app.session.poll();
+
+	let said = |history: api::History| {
+		let texts = history.messages.into_iter().map(|message| message.text);
+		texts.collect::<Vec<_>>()
+	};
+	let history = api::history(&r.app.session, &taken.id, 2).unwrap();
+	assert!(!history.truncated);
+	assert_eq!(said(history), ["fix", "LGTM", "And this", "Done too"]);
+	let last = api::history(&r.app.session, &taken.id, 1).unwrap();
+	assert_eq!(said(last), ["And this", "Done too"]);
+
+	open_unfolded(&mut r.app);
+	let archive =
+		format!("#tn-agents .ap-subline[data-ap-task='{}'] .ap-act[data-ap-act='archive']", done.id);
+	click(&mut r.app, &archive);
+	assert!(r.app.session.pane(done_pane).is_none(), "its chat closed");
+	assert!(r.state_attr_for(&done.id).is_none(), "its row is gone");
+	assert_eq!(
+		api::archive(&mut r.app.session, &parent, &done.id),
+		Err(api::Error::Unknown(done.id.clone()))
 	);
+
+	// Its parent asks from its own pane, as `tern agents archive` does.
+	let request = json!([r.main, {"archive": taken.id}]).to_string();
+	let _ = crate::view::sessworld::Sess::Operate(request)
+		.run(&mut r.app)
+		.unwrap();
+	let kept = r
+		.app
+		.session
+		.pane(taken_pane)
+		.expect("the user's chat stays");
+	assert_eq!(kept.agent.thread.as_ref().and_then(|t| t.parent.as_ref()), None);
+	assert!(r.state_attr_for(&taken.id).is_none());
 }
 
 #[test]
-fn ambiguous_user_at_host_names_keep_full_name_while_unique_host_omits_user() {
+fn a_finished_subagent_is_put_away_until_it_works_again() {
 	let mut r = task_rig();
-	for addr in ["alice@arm-box-4c24g", "bob@arm-box-4c24g", "ubuntu@gpu-box"] {
-		let hid = r.app.session.stage_host(addr).unwrap();
-		r.app.session.set_host_state(hid, HostState::Connected);
-		r.app.session.rename_host(hid, addr);
-		r.app.session.new_space_on(hid, None);
-		r.app.session.test_hear_host_prefs(
-			hid,
-			r#"{"available_agents":[["codex","Codex"]]}"#,
-			String::new(),
-		);
-	}
-	let start_on = |app: &mut Tern, parent: &ChatRef, node: &str, title: &str| {
-		api::start(&mut app.session, parent, Start {
-			agent:  "codex".into(),
-			node:   Some(node.into()),
-			cwd:    None,
-			title:  Some(title.into()),
-			prompt: "work".into(),
-			watch:  false,
-		})
-		.expect("start task")
+	feed_frame(
+		&mut r.app.session,
+		r.main,
+		json!([
+			["add", "a1", "main", null, {"id": "a1", "k": "agent",
+				"p": {"name": "Audit", "status": "done", "task": "Audit the shell"}}],
+			["add", "a2", "main", null, {"id": "a2", "k": "agent",
+				"p": {"name": "Build", "status": "running", "task": "Build it"}}],
+			["add", "a3", "main", null, {"id": "a3", "k": "agent",
+				"p": {"name": "Lint", "status": "aborted", "task": "Lint it"}}]
+		]),
+	);
+	let labels = |app: &Tern| {
+		let rows = app
+			.ui
+			.query_all("#tn-agents .ap-native .ap-child .ap-name")
+			.unwrap();
+		rows
+			.into_iter()
+			.map(|node| text_of(app, node))
+			.collect::<Vec<_>>()
 	};
-	let t_alice = start_on(&mut r.app, &r.parent, "alice@arm-box-4c24g", "Audit A");
-	let t_bob = start_on(&mut r.app, &r.parent, "bob@arm-box-4c24g", "Audit B");
-	let t_gpu = start_on(&mut r.app, &r.parent, "ubuntu@gpu-box", "Train model");
+	open_unfolded(&mut r.app);
+	assert_eq!(labels(&r.app), ["Audit the shell", "Build it", "Lint it"]);
+	let archive = "#tn-agents .ap-native .ap-child + .ap-acts .ap-act[data-ap-act='archive']";
+	assert_eq!(r.app.ui.query_all(archive).unwrap().len(), 2, "only what is over");
+	click(&mut r.app, archive);
+	click(&mut r.app, archive);
+	assert_eq!(labels(&r.app), ["Build it"]);
 
-	Command::Agents.run(&mut r.app);
+	// Opened, a subagent's chat stands in place of the one that names it: only
+	// the tray, which says what each does now, still shows them.
+	feed_frame(
+		&mut r.app.session,
+		r.main,
+		json!([
+			["del", "a2"],
+			["add", "tray", "dock", null, {"id": "tray", "k": "col", "p": {"role": "omp.tray"}, "c": [
+				{"id": "c2", "k": "col", "p": {"role": "omp.tray.card", "item": "agent",
+					"ref": "Build", "status": "running"}, "c": [
+					{"id": "d2", "k": "text", "p": {"role": "omp.tray.doing", "text": "cargo build"}}]},
+				{"id": "c4", "k": "col", "p": {"role": "omp.tray.card", "item": "agent",
+					"ref": "Docs", "status": "running"}, "c": [
+					{"id": "d4", "k": "text", "p": {"role": "omp.tray.doing", "text": "Reading"}}]}]}]
+		]),
+	);
+	r.app.session.version += 1;
 	r.app.render();
+	assert_eq!(labels(&r.app), ["Build it", "Docs"]);
+	feed_frame(
+		&mut r.app.session,
+		r.main,
+		json!([
+			["del", "tray"],
+			["add", "a2", "main", null, {"id": "a2", "k": "agent",
+				"p": {"name": "Build", "status": "running", "task": "Build it"}}]
+		]),
+	);
 
-	let host_text = |app: &Tern, id: &str| {
-		text_of(
-			app,
-			app.ui
-				.query_all(&format!("#tn-agents .ap-subline[data-ap-task='{id}'] .ap-sub-host"))
-				.unwrap()[0],
-		)
+	feed_frame(&mut r.app.session, r.main, json!([["set", "a1", {"status": "running"}]]));
+	r.app.session.version += 1;
+	r.app.render();
+	assert_eq!(labels(&r.app), ["Audit the shell", "Build it"]);
+}
+
+#[test]
+fn a_chat_dragged_from_the_list_splits_the_block_it_is_dropped_on() {
+	use stencil_ui::{
+		DragData, DragOps, DropOp, InputEvent, Modifiers, Pointer, PointerButton, input::DragKinds,
 	};
-	assert_eq!(
-		host_text(&r.app, &t_alice.id),
-		"alice@arm-box-4c24g",
-		"ambiguous host keeps user@ prefix"
-	);
-	assert_eq!(
-		host_text(&r.app, &t_bob.id),
-		"bob@arm-box-4c24g",
-		"ambiguous host keeps user@ prefix"
-	);
-	assert_eq!(host_text(&r.app, &t_gpu.id), "gpu-box", "unique host omits user@ prefix");
-	let gpu_child = r
-		.app
+
+	let cwd = PathBuf::from("/tmp/project");
+	let mut s = Session::new(Settings::default(), cwd.clone(), true);
+	let dragged = s.new_agent(cwd.clone(), "codex".into(), Some(AgentPlacement::NewTab));
+	let shown = s.new_agent(cwd, "claude".into(), Some(AgentPlacement::NewTab));
+	let mut app = Tern::new(s);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	open_unfolded(&mut app);
+	app.ui.update(1000.0);
+	let row = app.ui.query_all("#tn-agents .ap-agent").unwrap()[0];
+	let from = app.ui.rect(row).raw().center();
+	let (mods, pointer) = (Modifiers::default(), Pointer::MOUSE);
+	let input = |app: &mut Tern, ev| {
+		app.ui.handle_input(ev);
+		app.drain_deferred();
+	};
+	let button = PointerButton::Primary;
+	input(&mut app, InputEvent::PointerDown {
+		x: from.x,
+		y: from.y,
+		button,
+		clicks: 1,
+		pointer,
+		mods,
+	});
+	assert_eq!(app.pane_drag.dragging(), None, "a press alone drags nothing");
+	input(&mut app, InputEvent::PointerMove { x: from.x + 20.0, y: from.y, pointer, mods });
+	assert_eq!(app.pane_drag.dragging(), Some(panedrag::Dragged::Pane(dragged)));
+
+	let r = app
 		.ui
-		.query_all(&format!("#tn-agents .ap-subline[data-ap-task='{}'] .ap-child", t_gpu.id))
-		.unwrap()[0];
+		.rect(app.stage.pane_root(shown).expect("the shown chat"))
+		.raw();
+	let (x, y) = (r.x + r.w * 0.05, r.y + r.h * 0.5);
+	let kinds = DragKinds { text: true, ..DragKinds::default() };
+	input(&mut app, InputEvent::DragEnter { x, y, kinds, allowed: DragOps::MOVE, mods });
+	assert_eq!(app.ui.input().drop_operation(), Some(DropOp::Move));
+	let text = Some(format!("{}{dragged}", panedrag::PAYLOAD));
+	let data = DragData { text, ..DragData::default() };
+	input(&mut app, InputEvent::Drop { x, y, data, op: DropOp::Move });
+	app.render();
+	let tab = app.session.tab().expect("the tab it was dropped in");
+	assert_eq!(tab.root.leaves(), [dragged, shown], "side by side, left where it was dropped");
+
+	// A chat on another machine cannot come along; that is said.
+	let host = app.session.stage_host("tester@devbox").expect("host");
+	app.session.set_host_state(host, HostState::Connected);
+	app.session.new_space_on(host, Some("remote".into()));
+	let cwd = PathBuf::from("/tmp/project");
+	let away = app
+		.session
+		.new_agent(cwd, "claude".into(), Some(AgentPlacement::NewTab));
+	app.session.focus(shown);
+	app.session.out.take_toasts();
 	assert!(
-		attr_str(&r.app, gpu_child, "title")
-			.unwrap()
-			.contains("ubuntu@gpu-box"),
-		"tooltip preserves full user@host even when label omits user@"
+		!app
+			.session
+			.move_pane(away, shown, crate::layout::Place::Swap)
 	);
+	assert_eq!(app.session.out.toasts_queued(), 1);
+}
+
+/// A chat titled `title` working in `dir` on `host` (`None`: this machine).
+fn chat_in(s: &mut Session, host: Option<HostId>, dir: &str, title: &str) -> u64 {
+	if let Some(host) = host {
+		s.new_space_on(host, None);
+	}
+	let id = s.new_agent(dir.into(), "claude".into(), Some(AgentPlacement::NewTab));
+	s.pane_mut(id).unwrap().title = title.into();
+	id
+}
+
+/// The rows as they read: folders, and under the open ones their chats.
+fn rows(app: &Tern) -> Vec<String> {
+	let rows = app.ui.query_all("#tn-agents [role='treeitem']").unwrap();
+	rows.into_iter().map(|row| text_of(app, row)).collect()
+}
+
+#[test]
+fn a_repository_on_several_machines_is_one_folder_and_a_namesake_is_another() {
+	let mut s = Session::new(Settings::default(), "/tmp".into(), true);
+	chat_in(&mut s, None, "/Users/me/app", "Here");
+	chat_in(&mut s, None, "/Users/me/old/app", "Namesake");
+	let devbox = s.stage_host("me@devbox").unwrap();
+	s.set_host_state(devbox, HostState::Connected);
+	chat_in(&mut s, Some(devbox), "/home/me/app", "There");
+	let mut app = Tern::new(s);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	open_unfolded(&mut app);
+	assert_eq!(rows(&app), ["appme", "Here", "There", "appold", "Namesake"]);
+	let away = app.ui.query_all("#tn-agents .ap-away:not([hidden])");
+	assert_eq!(away.unwrap().len(), 1, "only what runs elsewhere is marked");
+
+	// No row names the machine, but its chats are found by it.
+	let field = app.agent_panel.field.unwrap();
+	field.set_value(&mut app.ui, "devbox");
+	app.render();
+	assert_eq!(rows(&app), ["appme", "There"]);
+}
+
+#[test]
+fn a_pinned_chat_stands_before_the_folders_and_stays_so_when_reopened() {
+	let mut s = Session::new(Settings::default(), "/tmp".into(), true);
+	chat_in(&mut s, None, "/work/app", "One");
+	let two = chat_in(&mut s, None, "/work/app", "Two");
+	let mut app = Tern::new(s);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	open_unfolded(&mut app);
+	click(&mut app, "#tn-agents > .ap-list > .ap-work > div:last-child .ap-act[data-ap-act='pin']");
+	let pinned = tr!("stage.agent_panel.pinned");
+	assert_eq!(rows(&app), [&*pinned, "Two", "app", "One"]);
+
+	let saved = crate::session::attach::SavedPane::of(app.session.pane(two).unwrap(), 7);
+	let json = serde_json::to_string(&saved).unwrap();
+	let saved: crate::session::attach::SavedPane = serde_json::from_str(&json).unwrap();
+	assert!(saved.pane(2, 7).agent.thread.unwrap().pinned);
+
+	// The keys pin and let go too, and stay on the chat.
+	let node = app
+		.ui
+		.query_all("#tn-agents .ap-work.pinned .ap-agent")
+		.unwrap()[0];
+	app.ui.focus(node);
+	app.drain_deferred();
+	press(&mut app, Key::Char('p'));
+	assert_eq!(rows(&app), ["app", "One", "Two"]);
+	let focused = assert_roving_aria(&app);
+	assert_eq!(text_of(&app, focused), "Two");
+}
+
+#[test]
+fn a_chat_at_rest_is_archived_and_one_at_work_is_not_offered() {
+	let mut r = task_rig();
+	open_unfolded(&mut r.app);
+	let archive = "#tn-agents .ap-chat .ap-act[data-ap-act='archive']";
+	feed_status(&mut r.app.session, r.main, "working");
+	r.app.session.poll();
+	r.app.render();
+	assert!(r.app.ui.query_all(archive).unwrap().is_empty());
+	feed_status(&mut r.app.session, r.main, "idle");
+	r.app.session.poll();
+	r.app.render();
+	click(&mut r.app, archive);
+	assert!(r.app.session.pane(r.main).is_none());
+}
+
+#[test]
+fn resting_on_a_chat_tells_its_machine_until_the_pointer_is_on_a_button_or_leaves() {
+	use stencil_ui::{InputEvent, Modifiers, Pointer};
+
+	let mut s = Session::new(Settings::default(), "/tmp".into(), true);
+	let devbox = s.stage_host("me@devbox").unwrap();
+	s.set_host_state(devbox, HostState::Connected);
+	chat_in(&mut s, Some(devbox), "/home/me/app", "Share links");
+	let mut app = Tern::new(s);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	open_unfolded(&mut app);
+	let rest_on = |app: &mut Tern, selector: &str| {
+		app.ui.update(app.ui.now + 16.0);
+		let node = app.ui.query_all(selector).unwrap()[0];
+		let at = app.ui.rect(node).raw().center();
+		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+		app.ui
+			.handle_input(InputEvent::PointerMove { x: at.x, y: at.y, pointer, mods });
+		app.drain_deferred();
+		// Past a tooltip's 500 ms too.
+		for _ in 0..40 {
+			app.ui.update(app.ui.now + 16.0);
+			app.ui.run_callbacks();
+			app.drain_deferred();
+		}
+	};
+	let card = |app: &Tern| {
+		let cards = app.ui.query_all(".ap-card").unwrap();
+		cards.first().map(|&card| text_of(app, card))
+	};
+	rest_on(&mut app, "#tn-agents .ap-dir");
+	assert_eq!(card(&app), None, "a folder has none");
+	rest_on(&mut app, "#tn-agents .ap-agent");
+	let text = card(&app).expect("the chat's card");
+	assert!(text.contains("Share links") && text.contains("devbox"), "{text}");
+	rest_on(&mut app, "#tn-agents .ap-chat .ap-act");
+	assert_eq!(card(&app), None, "a button has none either");
+	let tip = app.ui.input().tooltip().map(|tip| tip.text.clone());
+	assert_eq!(tip.as_deref(), Some(&*tr!("stage.agent_panel.pin")), "but its own tooltip");
+	rest_on(&mut app, "#tn-agents .ap-agent");
+	assert!(card(&app).is_some());
+	close(&mut app);
+	assert_eq!(card(&app), None, "it goes with the sidebar");
 }
 
 #[test]
@@ -1497,7 +1736,7 @@ fn a_chat_opened_again_is_not_shown_at_work_until_it_says_so() {
 	s.pane_mut(id).unwrap().commands.running = Some(crate::session::Running { line, started });
 	assert_eq!(state::group_of(s.pane(id).unwrap()), Group::Working, "a command, for all it knows");
 	add_chat(&mut s, id, true);
-	assert!(s.pane(id).unwrap().busy());
+	assert!(!s.pane(id).unwrap().busy());
 	assert_eq!(state::group_of(s.pane(id).unwrap()), Group::Idle);
 	feed_status(&mut s, id, "working");
 	assert_eq!(state::group_of(s.pane(id).unwrap()), Group::Working);
@@ -1531,8 +1770,7 @@ fn main_session_title_matches_tab_title_and_falls_back_to_first_prompt_only_when
 	let mut app = Tern::new(s);
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
 	app.render();
-	Command::Agents.run(&mut app);
-	app.render();
+	open_unfolded(&mut app);
 
 	let tab_title = app
 		.session
@@ -1579,4 +1817,91 @@ fn main_session_title_matches_tab_title_and_falls_back_to_first_prompt_only_when
 	app.render();
 	let fallback_row = text_of(&app, app.ui.query_all("#tn-agents .ap-agent .ap-name").unwrap()[0]);
 	assert_eq!(fallback_row, "Read notes.md first prompt");
+}
+
+/// Lets the window draw what the session tells.
+fn redraw(app: &mut Tern) {
+	for _ in 0..4 {
+		app.render();
+		let now = app.ui.now + 250.0;
+		stencil_window::Doc::tick(app, now);
+		stencil_window::update(app, now);
+		app.drain_deferred();
+	}
+}
+
+/// The names on the cards of the agents that the focused chat started.
+fn tray(app: &Tern) -> Vec<String> {
+	let pane = app
+		.stage
+		.pane_root(app.session.focus_id().unwrap())
+		.unwrap();
+	let names = app
+		.ui
+		.query_all_in(pane, ".sf-tray-hosted [data-role='omp.tray.name']")
+		.unwrap();
+	names.into_iter().map(|n| text_of(app, n)).collect()
+}
+
+#[test]
+fn an_agent_shows_in_the_tray_of_the_chat_that_started_it_until_it_is_put_away() {
+	let mut r = task_rig();
+	let (task, pane, worker) = r.make_running("Tidy up", "tidy up");
+	let below = api::start(&mut r.app.session, &task.chat, Start {
+		node:   None,
+		cwd:    None,
+		agent:  "claude".into(),
+		title:  Some("Look around".into()),
+		prompt: "look".into(),
+		watch:  false,
+	})
+	.unwrap();
+	r.app.session.set_test_clock_ms(1_700_000_001_000);
+	let (later, ..) = r.make_running("Write tests", "tests");
+	redraw(&mut r.app);
+	assert_eq!(tray(&r.app), ["Tidy up", "Look around", "Write tests"], "nested after its caller");
+
+	// The called agent's chat shows its own, another chat none.
+	r.app.session.focus(pane);
+	redraw(&mut r.app);
+	assert_eq!(tray(&r.app), ["Look around"]);
+	r.app.session.new_tab();
+	let other = r.app.session.focus_id().unwrap();
+	add_chat(&mut r.app.session, other, true);
+	redraw(&mut r.app);
+	assert!(tray(&r.app).is_empty());
+
+	r.app.session.focus(r.main);
+	redraw(&mut r.app);
+	// Written to over its card, the sidebar closed.
+	click(&mut r.app, ".sf-tray-hosted .sf-tray-act[data-act='message']");
+	redraw(&mut r.app);
+	let input = r.app.ui.query_all("#tn-ap-pop input").unwrap()[0];
+	r.app.ui.set_input_value(input, "and the docs");
+	click(&mut r.app, "#tn-ap-pop [data-ap-pop-act='send']");
+	redraw(&mut r.app);
+	let queued = api::read(&r.app.session, &task.id).unwrap().task.queued;
+	assert_eq!(queued, 1, "it waits for the turn to end");
+
+	click(&mut r.app, ".sf-tray-hosted .sf-tray-act[data-act='stop']");
+	redraw(&mut r.app);
+	assert_eq!(api::read(&r.app.session, &task.id).unwrap().task.state, State::Cancelled);
+	assert!(
+		heard(&worker, "action")
+			.iter()
+			.any(|ev| ev["act"] == "interrupt")
+	);
+	let archive = |app: &Tern| {
+		let button = ".sf-tray-hosted .sf-tray-act[data-act='archive']";
+		app.ui.query_all(button).unwrap().len()
+	};
+	assert_eq!(archive(&r.app), 0, "the agent it started is still at work");
+	api::cancel(&mut r.app.session, &api::Caller::User, &below.id).unwrap();
+	feed_status(&mut r.app.session, pane, "done");
+	redraw(&mut r.app);
+	assert!(archive(&r.app) > 0);
+	click(&mut r.app, ".sf-tray-hosted .sf-tray-act[data-act='archive']");
+	redraw(&mut r.app);
+	assert!(!tray(&r.app).contains(&"Tidy up".to_owned()));
+	assert!(tray(&r.app).contains(&later.title));
 }

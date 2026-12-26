@@ -2787,6 +2787,151 @@ done
 		assert_eq!(app.carly.dictation.phase(input), None);
 	}
 
+	/// Puts another program's chat, its draft `fix`, in `app`'s focused pane;
+	/// what the window writes to it.
+	fn with_chat(app: &mut Tern) -> Arc<parking_lot::Mutex<Vec<u8>>> {
+		use crate::session::tests::Heard;
+
+		app.session.set_wake(Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let pane = app.session.focus_id().expect("a focused block");
+		let written = Arc::default();
+		app.session.pane_mut(pane).expect("the pane").term = Some(crate::view::surface::chat_of(
+			"claude",
+			json!({"text": "fix", "cursor": 3}),
+			Heard(Arc::clone(&written)),
+		));
+		app.render();
+		for now in [0.0, 500.0, 1000.0] {
+			stencil_window::update(app, now);
+		}
+		crate::view::composer::publish(app);
+		written.lock().clear();
+		written
+	}
+
+	/// Dispatches `input` as a window does; whether a handler took it.
+	fn send(app: &mut Tern, input: stencil_ui::InputEvent) -> bool {
+		app.stage.lend_terms(&mut app.session);
+		let taken = app.ui.handle_input(input);
+		app.stage.reclaim_terms(&mut app.session);
+		app.drain_deferred();
+		taken
+	}
+
+	/// Space goes down and repeats twice, 200 ms apart; `up`: then comes up.
+	fn hold_space(app: &mut Tern, up: bool) {
+		use stencil_ui::{InputEvent, Modifiers};
+
+		let (key, mods, physical) = (Key::Space, Modifiers::default(), Default::default());
+		for repeat in [false, true, true] {
+			if !send(app, InputEvent::KeyDown { key, mods, repeat, physical }) {
+				send(app, InputEvent::Text(String::from(" ")));
+			}
+			let now = app.ui.now + 200.0;
+			app.ui.update(now);
+			app.ui.run_callbacks();
+			app.drain_deferred();
+		}
+		if up {
+			send(app, InputEvent::KeyUp { key, mods, physical });
+		}
+	}
+
+	/// The spaces typed into the program since the last call, once it is
+	/// known to have heard no `edit`.
+	fn spaces(written: &parking_lot::Mutex<Vec<u8>>) -> usize {
+		let bytes = std::mem::take(&mut *written.lock());
+		let text = String::from_utf8(bytes).expect("UTF-8");
+		assert!(!text.contains(r#""ev":"edit""#), "{text}");
+		text
+			.split("\x1b_tsp;e;")
+			.enumerate()
+			.map(|(i, part)| {
+				if i == 0 {
+					part
+				} else {
+					part.split_once("\x1b\\").map_or("", |p| p.1)
+				}
+			})
+			.map(|typed| typed.matches(' ').count())
+			.sum()
+	}
+
+	#[test]
+	fn a_held_space_repeats_in_a_chat_while_nothing_can_dictate() {
+		let dir = tempfile::tempdir().expect("a temporary directory");
+		let mut app = with_local_carly(dir.path(), DICTATING_OMP);
+		let written = with_chat(&mut app);
+
+		app.carly.voice.on = true;
+		hold_space(&mut app, true);
+		assert_eq!(spaces(&written), 3, "her voice has the microphone");
+		app.carly.voice.on = false;
+
+		app.carly.brain = Some(Brain::Host(HostBrain::new(None, opening(&app))));
+		hold_space(&mut app, true);
+		assert_eq!(spaces(&written), 3, "she runs on another host");
+	}
+
+	#[test]
+	fn a_held_space_repeats_in_a_chat_once_omp_is_known_missing() {
+		let dir = tempfile::tempdir().expect("a temporary directory");
+		let mut app = with_local_carly(dir.path(), DICTATING_OMP);
+		app.carly.brain = Some(Brain::Local(Box::new(tern_carly::Agent::new(tern_carly::Config {
+			launcher:  Arc::new(|| Err(String::from("omp not found"))),
+			model:     String::from("@smol"),
+			workspace: dir.path().join("workspace"),
+			state:     dir.path().join("state"),
+			host:      host(),
+			tools:     Vec::new(),
+			idle:      tern_carly::IDLE,
+		}))));
+		let written = with_chat(&mut app);
+		let deadline = Instant::now() + Duration::from_secs(10);
+		while dictate::offered(&mut app) {
+			assert!(Instant::now() < deadline, "the lookup never ended");
+			std::thread::sleep(Duration::from_millis(5));
+		}
+		hold_space(&mut app, true);
+		assert_eq!(spaces(&written), 3);
+	}
+
+	#[test]
+	fn a_held_space_dictates_into_a_chats_draft_as_one_edit_and_never_sends() {
+		use stencil_ui::{InputEvent, Modifiers};
+
+		use crate::session::tests::heard;
+
+		let dir = tempfile::tempdir().expect("a temporary directory");
+		let mut app = with_local_carly(dir.path(), DICTATING_OMP);
+		let written = with_chat(&mut app);
+		let (mods, physical) = (Modifiers::default(), Default::default());
+		hold_space(&mut app, false);
+		let edits = heard(&written, "edit");
+		assert_eq!(edits.len(), 1, "the press's space is taken back: {edits:?}");
+		assert_eq!((edits[0]["from"].as_u64(), edits[0]["to"].as_u64()), (Some(3), Some(4)));
+		assert_eq!(edits[0]["text"], "");
+
+		let shows = |app: &Tern, selector: &str| {
+			let found = app.ui.query_all(selector).expect("a selector");
+			found.first().map(|&n| app.ui.text_content(n))
+		};
+		let preview = "[data-dictation='recording'] .sf-ed-preedit";
+		until(&mut app, "the preview", |app| shows(app, preview).is_some_and(|t| t == " open the"));
+		assert!(heard(&written, "edit").is_empty(), "what it hears so far stays here");
+
+		send(&mut app, InputEvent::KeyUp { key: Key::Space, mods, physical });
+		until(&mut app, "the end", |app| app.carly.dictation.phase_of_chat().is_none());
+		let bytes = String::from_utf8_lossy(&written.lock()).into_owned();
+		let edits = heard(&written, "edit");
+		assert_eq!(edits.len(), 1);
+		assert_eq!(edits[0]["text"], " open the logs");
+		assert_eq!(edits[0]["from"], 3);
+		assert!(!bytes.contains('\r'), "the draft is the user's to send");
+		assert_eq!(shows(&app, "[data-dictation]"), None);
+	}
+
 	#[test]
 	fn a_stop_ends_the_waiting_action_and_the_running_question_each_in_its_own_turn() {
 		let dir = tempfile::tempdir().expect("a temporary directory");

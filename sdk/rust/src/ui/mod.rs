@@ -650,6 +650,9 @@ impl<M> Code<M> {
 		/// A strip above the lines of their heat and tones, with a bracket
 		/// over the lines in view; a click or drag on it scrolls there.
 		overview(bool) = "overview";
+		/// The code is a bash command: offer a Raw/Pseudo switch over its
+		/// steps when it has any to show.
+		pseudo(bool) = "pseudo";
 	}
 }
 

@@ -1,6 +1,15 @@
 /* The navigator shares the vertical tabs' footprint, and keeps the
    horizontal tab strip available while switching workspaces. */
 @scope (html) {
+	/* Agents' status lights, here and on tabs (deck.css). The user's own
+	   colors stand in for these (agent_panel/lights.rs). */
+	:scope {
+		--ag-working: var(--accent);
+		--ag-waiting: var(--warn);
+		--ag-done: var(--ok);
+		--ag-failed: var(--bad);
+		--ag-idle: var(--t4);
+	}
 	#tn-agents {
 		display: none;
 	}
@@ -49,15 +58,16 @@
 			background: var(--fill-2);
 		}
 	}
-	#tabbar #tn-agents-toggle[aria-pressed="true"],
-	#tn-ph-agents[aria-pressed="true"] {
+	#tabbar #tn-agents-toggle[aria-pressed='true'],
+	#tn-ph-agents[aria-pressed='true'] {
 		background: var(--fill-3);
 		color: var(--t1);
 	}
 	html.tn-agents-open {
-		--ap-width: min(310px, 42vw);
-		/* Sharing the window's vibrancy with the tab strip keeps the
-		   opacity chosen in Appearance. Painting --bg-2 here doubles it. */
+		/* At most 42% of the window, as wide as it is now (resize.rs). */
+		--ap-width: min(var(--ap-w, 310px), max(220px, calc(42vw / var(--tn-zoom, 1))));
+		/* A sheet of the frosted glass everything that floats is made of
+		   (its ::before, below), over the window's own material. */
 		#tn-agents {
 			position: fixed;
 			display: flex;
@@ -73,10 +83,35 @@
 			font: 13px var(--sans);
 			background: transparent;
 			--ap-hit: 22px;
+			--t1: var(--glass-t1);
+			--t2: var(--glass-t2);
+			--t3: var(--glass-t3);
+			--l1: var(--glass-l1);
+		}
+		&:not(.tn-phone) #tn-agents {
+			padding: 14px 12px 18px 18px;
+			&::before {
+				content: '';
+				position: absolute;
+				z-index: -1;
+				inset: 2px 2px 8px 8px;
+				border-radius: 14px;
+				background: var(--pop-fill);
+				backdrop-filter: glass(frosted, var(--glass-tint));
+				box-shadow: var(--pop-shadow);
+			}
+		}
+		&.mat-solid:not(.tn-phone) #tn-agents::before {
+			background: var(--bg-6);
+			backdrop-filter: none;
 		}
 		&.tabs-v {
 			--ap-width: var(--vt-w);
 			#sidebar > :not(.tn-vt-grip) {
+				display: none;
+			}
+			/* The tab column's edge sizes both. */
+			.ap-grip {
 				display: none;
 			}
 			#tn-agents {
@@ -118,6 +153,9 @@
 		}
 		/* The phone drawer floats over the transcript. A single frosted
 		   layer keeps the moving terminal out of the text and hit areas. */
+		&.tn-phone .ap-grip {
+			display: none;
+		}
 		&.tn-phone #tn-agents {
 			top: calc(var(--ph-top, 52px) + 6px);
 			bottom: max(8px, var(--tn-home-clear));
@@ -139,25 +177,46 @@
 			font-size: 15px;
 			.ap-tool,
 			.ap-line > button,
+			.ap-tail,
 			.ap-child,
-			.ap-done-fold,
-			.ap-section .icon-btn {
+			.ap-done-fold {
 				height: 44px;
-			}
-			.ap-section .icon-btn {
-				width: 44px;
 			}
 			.ap-search .fld.search {
 				height: 40px;
 				border-radius: 12px;
 			}
-			.ap-meta,
-			.ap-section {
+			.ap-meta {
 				font-size: 13px;
 			}
-			.ap-child,
-			.ap-host {
+			.ap-child {
 				font-size: 14px;
+			}
+			/* A finger hovers nothing: the arrows show, at the rows' end. */
+			.ap-fold {
+				position: static;
+				order: 2;
+				height: 44px;
+				opacity: 1;
+				pointer-events: auto;
+			}
+			.ap-line > .ap-fold + button > :is(.ico, .ap-st) {
+				opacity: 1;
+			}
+			.ap-chat {
+				.ap-acts {
+					display: none;
+				}
+				.ap-tail {
+					padding-right: 0;
+				}
+				.ap-away:not([hidden]) {
+					display: flex;
+				}
+				.ap-more {
+					display: flex;
+					order: 3;
+				}
 			}
 			/* Touch rows stack title + concise status and use the 44pt trailing ⋯ button
 			   instead of desktop hover icon bars. */
@@ -178,9 +237,6 @@
 				align-items: stretch;
 				justify-content: center;
 				gap: 4px;
-				&.has-host > .ap-name {
-					flex: none;
-				}
 			}
 			.ap-subline .ap-name {
 				flex: none;
@@ -192,12 +248,6 @@
 				gap: 6px;
 				min-width: 0;
 				width: 100%;
-			}
-			.ap-subline .ap-sub-host {
-				flex: 0 1 auto;
-				min-width: 0;
-				font-size: 12px;
-				color: var(--t3);
 			}
 			.ap-subline .ap-meta {
 				display: block;
@@ -214,6 +264,14 @@
 			.ap-subline .ap-more:not([hidden]) {
 				display: flex;
 			}
+			/* What has no sheet of actions shows its one action. */
+			.ap-native.has-actions .ap-acts {
+				display: flex;
+			}
+			.ap-native .ap-act {
+				width: 44px;
+				height: 44px;
+			}
 		}
 		&.tn-phone.mat-solid #tn-agents {
 			background: var(--bg-6);
@@ -221,7 +279,7 @@
 		}
 	}
 	@media (prefers-contrast: more) {
-		html.tn-agents-open #tn-agents,
+		html.tn-agents-open:not(.tn-phone) #tn-agents::before,
 		html.tn-agents-open.tn-phone #tn-agents {
 			background: var(--bg-6);
 			backdrop-filter: none;
@@ -240,9 +298,11 @@
 		color: inherit;
 		font: inherit;
 		border-radius: 8px;
-		transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+		transition:
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease);
 		&:hover,
-		&[aria-pressed="true"] {
+		&[aria-pressed='true'] {
 			background: var(--fill-2);
 			color: var(--t1);
 			transition: none;
@@ -255,7 +315,7 @@
 			box-shadow: inset 0 0 0 1px var(--l3);
 			color: var(--t1);
 		}
-		&[role="treeitem"]:focus-visible {
+		&[role='treeitem']:focus-visible {
 			background: var(--row-cur);
 			box-shadow: inset 0 0 0 1px var(--l3);
 			color: var(--t1);
@@ -286,6 +346,109 @@
 			text-box: trim-both cap alphabetic;
 		}
 	}
+	/* The edge that sizes the navigator (resize.rs), as the tab column's
+	   (tabs.css .tn-vt-grip): a line on hover and while dragged. */
+	.ap-grip {
+		position: absolute;
+		z-index: 6;
+		top: 0;
+		bottom: 0;
+		right: -3px;
+		width: 7px;
+		cursor: col-resize;
+		-webkit-app-region: no-drag;
+		transition: background 0.15s var(--ease);
+		&:hover,
+		&.dragging {
+			transition: background 0s;
+			background: linear-gradient(90deg, transparent 3px, var(--l4) 3px 4px, transparent 4px);
+		}
+	}
+	/* The providers' limits, a line per window. */
+	.ap-usage {
+		display: flex;
+		flex-direction: column;
+		flex: none;
+		gap: 12px;
+		max-height: 40%;
+		overflow-y: auto;
+		scrollbar-width: none;
+		padding: 12px 8px 8px;
+		&[hidden] {
+			display: none;
+		}
+	}
+	.ap-usage-note {
+		font-size: 12px;
+		line-height: 1.4;
+		color: var(--t3);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.ap-prov {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		&.held {
+			opacity: 0.6;
+		}
+	}
+	.ap-prov-name {
+		font-size: 12px;
+		font-weight: 550;
+		color: var(--t1);
+		text-box: trim-both cap alphabetic;
+	}
+	.ap-win {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+		color: var(--t3);
+		span {
+			text-box: trim-both cap alphabetic;
+		}
+		.ap-win-name {
+			flex: none;
+			width: 34px;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
+		.ap-win-bar {
+			flex: 1;
+			min-width: 0;
+			height: 4px;
+			border-radius: 2px;
+			overflow: hidden;
+			background: var(--fill-3);
+			i {
+				display: block;
+				height: 100%;
+				border-radius: inherit;
+				background: var(--t2);
+			}
+		}
+		.ap-win-pct {
+			flex: none;
+			width: 32px;
+			text-align: right;
+			color: var(--t1);
+		}
+		.ap-win-reset {
+			flex: none;
+			width: 44px;
+			text-align: right;
+			white-space: nowrap;
+		}
+		&[data-level='high'] .ap-win-bar i {
+			background: var(--warn);
+		}
+		&[data-level='spent'] .ap-win-bar i {
+			background: var(--bad);
+		}
+	}
 	.ap-search {
 		flex: none;
 		margin: 0 0 6px;
@@ -305,57 +468,35 @@
 			}
 		}
 	}
-	.ap-section,
 	.ap-line {
 		display: flex;
 		align-items: center;
 		min-width: 0;
 		border-radius: 8px;
-		.icon-btn {
-			flex: none;
-			width: 26px;
-			height: 26px;
-			padding: 0;
-			justify-content: center;
-		}
-		.icon-btn[hidden] {
-			display: none;
-		}
 	}
-	.ap-section {
-		flex: none;
-		justify-content: space-between;
-		border-radius: 0;
-		border-top: 1px solid var(--l1);
-		margin-top: 6px;
-		padding: 8px 0 4px 8px;
-		color: var(--t3);
-		font-size: 12px;
-		font-weight: 500;
-	}
-	.ap-section-acts {
-		display: flex;
-		align-items: center;
-		gap: 2px;
-		flex: none;
-	}
+	/* Its rows' shadows need the 4px at its sides; the hairline stops short of
+	   them. */
 	.ap-list {
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
 		scrollbar-width: none;
-		padding: 0 4px 8px;
-		margin: 0 -4px;
+		padding: 8px 4px;
+		margin: 8px -4px 0;
+		background: linear-gradient(var(--l1), var(--l1)) 4px 0 / calc(100% - 8px) 1px no-repeat;
 	}
 	.ap-empty {
 		color: var(--t3);
 		padding: 12px 8px;
 	}
-	.ap-machine + .ap-machine {
-		margin-top: 12px;
+	.ap-work.pinned + .ap-work {
+		margin-top: 10px;
 	}
 	.ap-line {
-		transition: background-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+		position: relative;
+		transition:
+			background-color 0.15s var(--ease),
+			box-shadow 0.15s var(--ease);
 		&:hover {
 			background: var(--fill-2);
 			transition: none;
@@ -373,48 +514,105 @@
 				inset 0 0 0 1px var(--l4),
 				0 1px 3px light-dark(rgb(0 0 0/6%), rgb(0 0 0/50%));
 		}
-		> [role="treeitem"]:focus-visible {
+		> [role='treeitem']:focus-visible {
 			background: transparent;
 			box-shadow: none;
 		}
 	}
+	/* The arrow takes the place of its row's icon or light while the row is
+	   pointed at or holds the keys. */
 	.ap-fold {
+		position: absolute;
+		z-index: 1;
+		top: 0;
+		left: 5px;
 		flex: none;
 		width: var(--ap-hit);
+		height: 100%;
 		padding: 0;
 		justify-content: center;
+		opacity: 0;
+		pointer-events: none;
 		.ico {
 			width: 12px;
 			height: 12px;
 		}
 	}
-	.ap-host,
+	.ap-line:is(:hover, :has(> :focus-visible)) > .ap-fold {
+		opacity: 1;
+		pointer-events: auto;
+	}
+	.ap-line:is(:hover, :has(> :focus-visible)) {
+		> .ap-fold + button > :is(.ico, .ap-st) {
+			opacity: 0;
+		}
+	}
 	.ap-dir,
 	.ap-agent {
 		flex: 1;
-		padding-left: 4px;
-	}
-	.ap-host {
-		font-size: 12px;
-		font-weight: 600;
-		color: var(--t2);
 	}
 	.ap-dir {
 		color: var(--t1);
-		font-weight: 600;
+		font-weight: 550;
 	}
 	.ap-agent {
+		color: var(--t2);
+		font-weight: 450;
+	}
+	.ap-line.current > .ap-agent {
 		color: var(--t1);
 		font-weight: 500;
 	}
-	:is(.ap-host, .ap-dir, .ap-agent).leaf {
-		padding-left: calc(var(--ap-hit) + 4px);
+	/* A chat: its light under the folder's icon, its title, and at the end
+	   where and how long ago. Its buttons come before the time on hover. */
+	.ap-chat {
+		> .ap-agent {
+			padding-right: 0;
+			> .ap-st {
+				width: 15px;
+			}
+			/* A title too long fades out. The padding holds its descenders, which
+			   the mask would cut. */
+			> .ap-name {
+				padding-block: 6px;
+				text-overflow: clip;
+				mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+			}
+		}
+		&:is(:hover, :focus-within) {
+			.ap-acts {
+				display: flex;
+			}
+			.ap-tail > .ap-away {
+				display: none;
+			}
+		}
 	}
-	.ap-icon {
+	.ap-tail {
 		display: flex;
 		align-items: center;
 		flex: none;
-		--dk: 18px;
+		gap: 8px;
+		height: 32px;
+		padding: 0 8px 0 6px;
+		.ap-meta {
+			max-width: none;
+			font-size: 12px;
+		}
+	}
+	.ap-away {
+		display: flex;
+		align-items: center;
+		flex: none;
+		color: var(--t3);
+		&[hidden] {
+			display: none;
+		}
+		.ico {
+			width: 13px;
+			height: 13px;
+			color: currentColor;
+		}
 	}
 	.ap-name,
 	.ap-meta {
@@ -435,11 +633,11 @@
 		max-width: 45%;
 		flex: none;
 	}
-	.ap-meta[data-task-state="awaiting_approval"] {
+	.ap-meta[data-task-state='awaiting_approval'] {
 		color: var(--warn-ink);
 		font-weight: 500;
 	}
-	.ap-meta[data-task-state="failed"] {
+	.ap-meta[data-task-state='failed'] {
 		color: var(--bad-ink);
 		font-weight: 500;
 	}
@@ -455,42 +653,53 @@
 			width: 13px;
 			height: 13px;
 			color: var(--t3);
+			opacity: 0.8;
 		}
-		&[data-task-state="failed"] .ico {
-			color: var(--bad-ink);
+		&[data-task-state='starting'] .ico {
+			color: var(--ag-working);
+		}
+		&[data-task-state='done'] .ico {
+			color: var(--ag-done);
+		}
+		&[data-task-state='failed'] .ico {
+			color: var(--ag-failed);
 		}
 	}
+	/* Quiet lights: they are looked for, and never call. */
 	.ap-dot {
-		width: 6px;
-		height: 6px;
-		border-radius: 999px;
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
 		corner-shape: round;
 		flex: none;
-		/* Running uses Tern's existing working accent pulse (deck.css), no glow.
-		   Only AwaitingApproval uses the warning color so both separate at a glance. */
+		opacity: 0.65;
+		/* It breathes while the agent works. */
 		&.working {
-			background: var(--accent);
-			animation: apWorking 2.4s ease-in-out infinite;
+			background: var(--ag-working);
+			animation: apWorking 1.6s ease-in-out infinite alternate;
 		}
 		&.warn {
-			background: var(--warn);
+			background: var(--ag-waiting);
+		}
+		&.done {
+			background: var(--ag-done);
+		}
+		&.failed {
+			background: var(--ag-failed);
 		}
 		&.idle {
-			background: var(--t4);
+			background: var(--ag-idle);
+		}
+		&.offline {
+			box-shadow: inset 0 0 0 1px var(--ag-idle);
 		}
 	}
 	@keyframes apWorking {
-		0%,
-		100% {
-			opacity: 1;
+		from {
+			opacity: 0.75;
 		}
-		50% {
+		to {
 			opacity: 0.3;
-		}
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.ap-dot.working {
-			animation: none;
 		}
 	}
 	.ap-sub-text {
@@ -499,36 +708,20 @@
 		gap: 6px;
 		flex: 1;
 		min-width: 0;
-		&.has-host > .ap-name {
-			flex: 0 1 auto;
-			min-width: 0;
-		}
 	}
 	.ap-sub-tail {
 		display: contents;
-	}
-	.ap-sub-host {
-		flex: 1 100 0px;
-		min-width: 0;
-		overflow: hidden;
-		white-space: nowrap;
-		text-overflow: ellipsis;
-		text-align: left;
-		font-size: 11px;
-		font-weight: 400;
-		color: var(--t3);
-		text-box: trim-both cap alphabetic;
 	}
 	.ap-subline {
 		height: 30px;
 		border-radius: 8px;
 		padding-right: 4px;
-		&[data-task-state="offline"] .ap-name,
-		&[data-task-state="cancelled"] .ap-name {
+		&[data-task-state='offline'] .ap-name,
+		&[data-task-state='cancelled'] .ap-name {
 			color: var(--t3);
 		}
-		&[data-task-state="running"] .ap-name,
-		&[data-task-state="awaiting_approval"] .ap-name {
+		&[data-task-state='running'] .ap-name,
+		&[data-task-state='awaiting_approval'] .ap-name {
 			color: var(--t1);
 			font-weight: 500;
 		}
@@ -601,7 +794,7 @@
 			transform: scale(0.97);
 			transition: none;
 		}
-		&[aria-expanded="true"] {
+		&[aria-expanded='true'] {
 			background: var(--fill-3);
 			color: var(--t1);
 		}
@@ -647,30 +840,28 @@
 			color: var(--t1);
 		}
 	}
+	/* Subtasks hang under their agent's name, their arrows over their marks. */
 	.ap-sub-branch {
-		padding-left: 26px;
-		&.nested {
-			padding-left: 40px;
+		> .ap-fold {
+			left: 28px;
 		}
-		> .ap-child.ap-branch {
-			flex: 1;
-			width: auto;
-			padding-left: 4px;
+		&.nested > .ap-fold {
+			left: 42px;
 		}
 	}
 	.ap-child {
 		width: 100%;
-		padding-left: calc(var(--ap-hit) + 18px);
+		padding-left: 32px;
 		font-size: 13px;
 		color: var(--t2);
 		&.nested {
-			padding-left: calc(var(--ap-hit) + 32px);
+			padding-left: 46px;
 		}
 	}
 	.ap-done-fold {
 		width: 100%;
 		height: 26px;
-		padding-left: calc(var(--ap-hit) + 18px);
+		padding-left: 32px;
 		font-size: 12px;
 		color: var(--t3);
 		border-radius: 8px;
@@ -678,6 +869,72 @@
 			width: 12px;
 			height: 12px;
 			color: var(--t3);
+		}
+	}
+}
+
+/* What a chat's row tells on hover (agent_panel/card.rs): a tab's card
+   (tab-card.css) beside the sidebar. It is never hit. */
+@scope (.ap-card) {
+	body > :scope {
+		zoom: var(--tn-zoom, 1);
+	}
+	:scope {
+		position: fixed;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		min-width: 180px;
+		max-width: 320px;
+		padding: 11px 14px 11px 12px;
+		border-radius: 12px;
+		background: var(--pop-fill);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
+		font: 400 13px/18px var(--sans);
+		color: var(--t2);
+		pointer-events: none;
+		animation: popIn 0.16s var(--out);
+		transform-origin: 0 0;
+	}
+	.ap-card-title {
+		overflow: hidden;
+		overflow-wrap: anywhere;
+		text-wrap: pretty;
+		line-clamp: 4;
+		font-weight: 600;
+		color: var(--t1);
+	}
+	/* The icon keeps to the first line of its text. */
+	.ap-card-row {
+		display: flex;
+		align-items: flex-start;
+		gap: 8px;
+	}
+	.ap-card-icon {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		flex: none;
+		width: 16px;
+		height: 18px;
+		font-size: 14px;
+		color: var(--t3);
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+	}
+	.ap-card-text {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		overflow-wrap: anywhere;
+		.dim {
+			color: var(--t3);
+		}
+		.num {
+			font-variant-numeric: tabular-nums;
 		}
 	}
 }
@@ -724,11 +981,11 @@
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 		text-box: trim-both cap alphabetic;
-		&[data-task-state="awaiting_approval"] {
+		&[data-task-state='awaiting_approval'] {
 			color: var(--warn-ink);
 			font-weight: 500;
 		}
-		&[data-task-state="failed"] {
+		&[data-task-state='failed'] {
 			color: var(--bad-ink);
 			font-weight: 500;
 		}
@@ -871,7 +1128,9 @@
 		color: var(--t2);
 		border-radius: 6px;
 		user-select: none;
-		transition: color 0.15s var(--ease), background-color 0.15s var(--ease);
+		transition:
+			color 0.15s var(--ease),
+			background-color 0.15s var(--ease);
 		&:hover {
 			color: var(--t1);
 			transition: none;
@@ -895,7 +1154,7 @@
 				height: 11px;
 			}
 		}
-		&[aria-pressed="true"] .ap-pop-check {
+		&[aria-pressed='true'] .ap-pop-check {
 			background: var(--accent-fill);
 			box-shadow: none;
 			color: #fff;
@@ -928,7 +1187,9 @@
 		color: var(--t1);
 		text-align: left;
 		white-space: nowrap;
-		transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+		transition:
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease);
 		.ico {
 			width: 15px;
 			height: 15px;

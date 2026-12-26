@@ -1,5 +1,5 @@
-//! Hold Space in Carly's field (the pill's, a Carly block's) to dictate, as
-//! in omp's composer.
+//! Hold Space in Carly's field (the pill's, a Carly block's) or in the
+//! composer of one of Tern's agent chats to dictate, as in omp's composer.
 //!
 //! A tap types a space. Held [`HOLD`] ms, the press takes its space back and
 //! omp's speech-to-text records on Carly's omp ([`Dictation`], with omp's
@@ -10,12 +10,39 @@
 //! field (omp's Release submit trigger) and fewer wait in it. Another key,
 //! the field losing the keys or the window going to the background stops it
 //! without sending.
+//!
+//! In a chat ([`hold_chat`], on [`crate::view::surface::hold`]'s word) the
+//! same speech-to-text hears on the same terms, whatever agent the chat runs:
+//! what it hears draws at the composer's caret as it goes and goes to the
+//! program once, whole, as an `edit` of its draft when omp has transcribed
+//! it. It is never sent: the draft is the user's to send. A failure is a
+//! toast.
 
-use stencil_ui::{Document, EventKind, Key, NodeId, TimerId};
+#[cfg(desktop)]
+use std::time::Duration;
+use std::{
+	ops::Range,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
+};
+
+use stencil_kit::ToastLevel;
+use stencil_ui::{Document, EventKind, Key, NodeId, TimerId, input::Preedit};
 use tern_carly::Dictation;
+use tern_surface::LocalDraft;
+#[cfg(desktop)]
+use web_time::Instant;
 
 use super::Brain;
-use crate::view::{Tern, surface::hold::HOLD};
+use crate::{
+	session::Toast,
+	view::{
+		Tern,
+		surface::{Dictating, hold::HOLD},
+	},
+};
 
 /// Space held in a Carly field and omp's capture ([`super::Carly`]'s).
 #[derive(Default)]
@@ -24,6 +51,57 @@ pub(super) struct State {
 	press:   Option<Press>,
 	/// The capture omp runs, from its start until it ends.
 	capture: Option<Capture>,
+	/// The pane whose chat the capture under way is for, in place of a field.
+	chat:    Option<Chat>,
+	/// Whether there is an omp to dictate with.
+	omp:     Omp,
+}
+
+/// Whether this machine has an omp, as last looked up off the UI thread
+/// ([`look`]). It counts as there until a lookup finds none: the first hold
+/// then says why it fails, and later ones leave Space to the chat.
+#[derive(Default)]
+struct Omp {
+	missing: Arc<AtomicBool>,
+	/// When it was last looked up.
+	#[cfg(desktop)]
+	looked:  Option<Instant>,
+}
+
+/// How long a lookup of omp holds: one installed meanwhile is found after it.
+#[cfg(desktop)]
+const LOOK: Duration = Duration::from_secs(10);
+
+/// Looks omp up again when the last lookup is old, for the next press.
+#[cfg(desktop)]
+fn look(app: &mut Tern) {
+	let now = Instant::now();
+	let Some(agent) = app.carly.brain.as_mut().and_then(Brain::local) else {
+		return;
+	};
+	let omp = &mut app.carly.dictation.omp;
+	if omp.looked.is_some_and(|at| now.duration_since(at) < LOOK) {
+		return;
+	}
+	omp.looked = Some(now);
+	let (launcher, missing) = (agent.launcher(), Arc::clone(&omp.missing));
+	let looking = stencil_thread::Builder::new("tern-dictation-omp", stencil_thread::Qos::User)
+		.spawn(move || missing.store(launcher().is_err(), Ordering::Relaxed));
+	if let Err(error) = looking {
+		tracing::warn!(%error, "cannot look for omp");
+	}
+}
+
+/// A capture for a chat's composer.
+struct Chat {
+	/// The chat's pane.
+	pane:  u64,
+	/// omp's phase, as [`Capture::phase`].
+	phase: String,
+	/// What it heard so far.
+	heard: String,
+	/// omp was asked to stop it.
+	asked: bool,
 }
 
 /// A Carly field: the pill's (`block` none) or Carly block `block`'s.
@@ -155,8 +233,19 @@ impl State {
 	}
 }
 
+#[cfg(desktop)]
+impl State {
+	/// omp's phase of the capture for a chat's composer.
+	pub(super) fn phase_of_chat(&self) -> Option<&str> {
+		Some(self.chat.as_ref()?.phase.as_str())
+	}
+}
+
 /// Applies the capture's news: its phase, its transcript so far, its end.
 pub(super) fn apply(app: &mut Tern, news: Dictation) {
+	if app.carly.dictation.chat.is_some() {
+		return apply_chat(app, news);
+	}
 	match news {
 		Dictation::Phase(phase) => {
 			if let Some(capture) = &mut app.carly.dictation.capture {
@@ -184,12 +273,172 @@ pub(super) fn apply(app: &mut Tern, news: Dictation) {
 	}
 }
 
+/// Whether Space held in a chat's composer dictates: a capture may start
+/// ([`available`]) and there is an omp to hear it.
+pub fn offered(app: &mut Tern) -> bool {
+	#[cfg(desktop)]
+	look(app);
+	available(app) && !app.carly.dictation.omp.missing.load(Ordering::Relaxed)
+}
+
 /// Whether a hold may dictate: Carly thinks in this process and neither her
 /// voice nor another capture has the microphone.
 fn available(app: &Tern) -> bool {
 	app.carly.brain.as_ref().is_some_and(Brain::is_local)
 		&& !app.carly.voice.on
 		&& app.carly.dictation.capture.is_none()
+		&& app.carly.dictation.chat.is_none()
+}
+
+/// Space was held in the focused chat's composer: the press takes its space
+/// back and omp records. Nothing while it cannot ([`available`]).
+pub fn hold_chat(app: &mut Tern) {
+	if !available(app) {
+		return;
+	}
+	let Some(pane) = crate::view::composer::focused_grid(app) else {
+		return;
+	};
+	let unspaced = edit_chat(app, pane, |draft| {
+		let typed = draft.text[..draft.cursor].ends_with(' ');
+		Some((draft.cursor - usize::from(typed)..draft.cursor, String::new()))
+	});
+	if !unspaced {
+		return;
+	}
+	begin_chat(app, pane);
+	#[cfg(desktop)]
+	if let Some(agent) = app.carly.brain.as_mut().and_then(Brain::local) {
+		agent.dictation_start();
+	}
+	super::poll(app);
+}
+
+/// The hold ended: omp stops recording and transcribes.
+pub fn release_chat(app: &mut Tern) {
+	let Some(chat) = &mut app.carly.dictation.chat else {
+		return;
+	};
+	if std::mem::replace(&mut chat.asked, true) {
+		return;
+	}
+	#[cfg(desktop)]
+	if let Some(agent) = app.carly.brain.as_mut().and_then(Brain::local) {
+		agent.dictation_stop();
+	}
+	super::poll(app);
+}
+
+/// Shows a capture starting for the chat in pane `pane`.
+pub(super) fn begin_chat(app: &mut Tern, pane: u64) {
+	app.carly.dictation.chat =
+		Some(Chat { pane, phase: String::from("starting"), heard: String::new(), asked: false });
+	show_chat(app);
+}
+
+/// Applies the news of a chat's capture.
+fn apply_chat(app: &mut Tern, news: Dictation) {
+	let Some(chat) = &mut app.carly.dictation.chat else {
+		return;
+	};
+	match news {
+		Dictation::Phase(phase) => chat.phase = phase,
+		Dictation::Heard(text) => text.trim().clone_into(&mut chat.heard),
+		Dictation::Ended(text, error) => {
+			let pane = chat.pane;
+			app.carly.dictation.chat = None;
+			if let Some(views) = app.stage.surfaces_only_mut(pane) {
+				views.dictate(None);
+			}
+			edit_chat(app, pane, |draft| {
+				let before = draft.text[..draft.cursor].chars().next_back();
+				let text = spaced(before, &text);
+				(!text.is_empty()).then_some((draft.cursor..draft.cursor, text))
+			});
+			if let Some(why) = error {
+				app.session.out.toast(Toast {
+					level: ToastLevel::Warning,
+					text:  why,
+					sub:   String::new(),
+					pane:  Some(pane),
+				});
+			}
+			app.render();
+			return;
+		},
+	}
+	show_chat(app);
+}
+
+/// Draws the chat's capture at its composer's caret: what it heard, else
+/// what it does.
+fn show_chat(app: &mut Tern) {
+	let Some(chat) = &app.carly.dictation.chat else {
+		return;
+	};
+	let before = app
+		.session
+		.pane(chat.pane)
+		.and_then(|p| p.term.as_ref())
+		.and_then(|term| app.stage.surfaces(chat.pane)?.draft(&app.ui, term))
+		.and_then(|draft| draft.text[..draft.cursor].chars().next_back());
+	let shown = if chat.heard.is_empty() {
+		let hint = if chat.phase == "transcribing" {
+			stencil_i18n::tr!("files_carly.dictate.transcribing")
+		} else {
+			stencil_i18n::tr!("files_carly.dictate.listening")
+		};
+		Preedit { text: spaced(before, &hint), cursor: Some((0, 0)) }
+	} else {
+		let text = spaced(before, &chat.heard);
+		let end = text.len();
+		Preedit { text, cursor: Some((end, end)) }
+	};
+	let dictating = Dictating { phase: chat.phase.clone(), shown };
+	if let Some(views) = app.stage.surfaces_only_mut(chat.pane) {
+		views.dictate(Some(dictating));
+	}
+	app.render();
+}
+
+/// Edits the composer draft of the chat in pane `pane`: `edit` gives the
+/// bytes to replace and with what, `None` to leave it. Whether the composer
+/// takes edits.
+fn edit_chat(
+	app: &mut Tern,
+	pane: u64,
+	edit: impl FnOnce(&LocalDraft) -> Option<(Range<usize>, String)>,
+) -> bool {
+	let Tern { ui, session, stage, .. } = &mut *app;
+	let Some(term) = session.pane_mut(pane).and_then(|p| p.term.as_mut()) else {
+		return false;
+	};
+	let Some(views) = stage.surfaces_only_mut(pane) else {
+		return false;
+	};
+	let Some(draft) = views.draft(ui, term) else {
+		return false;
+	};
+	if let Some((range, with)) = edit(&draft)
+		&& !(range.is_empty() && with.is_empty())
+	{
+		if !views.splice(ui, term, &draft, range, &with) {
+			return false;
+		}
+		crate::view::composer::publish(app);
+	}
+	true
+}
+
+/// Transcript `text` as it goes after character `before`: one after a word
+/// gets a space ahead of it.
+fn spaced(before: Option<char>, text: &str) -> String {
+	let text = text.trim();
+	if !text.is_empty() && before.is_some_and(|c| !c.is_whitespace()) {
+		format!(" {text}")
+	} else {
+		text.to_owned()
+	}
 }
 
 /// The press lasted [`HOLD`]: it takes back the space it typed and starts
@@ -283,17 +532,8 @@ fn write(app: &mut Tern, text: &str) {
 		capture.at = value[..state.caret()].chars().count();
 		capture.shown.clear();
 	}
-	let after_word = capture
-		.at
-		.checked_sub(1)
-		.and_then(|i| value.chars().nth(i))
-		.is_some_and(|c| !c.is_whitespace());
-	let text = text.trim();
-	let next = if text.is_empty() || !after_word {
-		text.to_owned()
-	} else {
-		format!(" {text}")
-	};
+	let before = capture.at.checked_sub(1).and_then(|i| value.chars().nth(i));
+	let next = spaced(before, text);
 	if next == capture.shown {
 		return;
 	}

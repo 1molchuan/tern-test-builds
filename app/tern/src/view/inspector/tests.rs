@@ -45,6 +45,7 @@ fn input(pane: u64, owner: NodeId, fixture: &str) -> Input {
 		owner,
 		at: 0.,
 		stamp: model::stamp(surface.key(), doc),
+		hosted: Rc::default(),
 		locale: active_locale(),
 		listening: true,
 		data: model::read(doc, 0),

@@ -15,22 +15,81 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Agents sidebar**: jump to agents and their subtasks on every connected machine, read results, review each approval in full before you answer, send follow-ups or cancel.
+- **Agents sidebar**: the chats of every connected machine by repository, with their subtasks, approvals and results, and each AI provider's limits; point at a chat to see its machine, model and usage. Drag its edge to resize it.
+- **Pin chats**: keep a chat at the top of the Agents sidebar with its pin button, or P on its row.
+- **Split from the sidebar**: drag a chat out of the Agents sidebar onto a block to open the two side by side.
+- **Archive finished agents**: put finished chats, subagents and tasks away in the Agents sidebar; an agent can archive the tasks it started, which closes their chats.
+- **OpenCode**: typing `opencode` in a Tern shell opens it in Tern's chat, with its subagents, permissions, sessions and sign-in (OpenCode 2.4 or later).
 - **Delegate with `#`**: name local or remote agents in a chat and its agent calls them, then is woken when they finish, even after you reopen the window.
-- `tern agents` can start agents, send them follow-ups, answer their approvals, read their replies and cancel their tasks (`tern agents guide`).
+- **Delegated agents beside the chat**: agents a chat starts show as cards above its composer; message, stop or archive them or switch their model there.
+- `tern agents` can start agents, send them follow-ups, answer their approvals, switch their model, read their last turns and archive their tasks.
 - **MCP tools for delegation**: `tern agents mcp` gives an agent the same commands as MCP tools; add it to the agent's own MCP settings.
 - **Delegate from remote hosts**: agents on a remote host can start others there, and on your other machines once you allow it in Settings › Hosts.
 - **Delegation defaults**: choose the model, permission mode and reasoning effort each agent starts with when another one calls it (Settings › Hosts).
 - **Your own distribution**: a Tern built with your own source and signing key updates from there and installs itself on remote hosts, asking before it replaces another Tern.
 - Window plugins can launch an agent on a connected host and link it to a parent task with `cx.agents:start`.
+- Agents' status lights have a color per state, which you can change in Settings › Agents › Status lights
+
+#### omp & agent chats
+
+- Claude Code and Codex chats need neither Node.js nor Bun: a machine without them gets Tern's own copy of Bun with the first chat
+- **Fork and rewind anywhere**: right-click or long-press a message, in omp's chat too, to copy, edit, retry, rewind to or fork from it
+- **Subagent cards**: subagents show above the composer with their current step, result, tokens and time; open one to read it, or stop it from its card
+- **Plan reader**: agents' plans open with contents, comments, editing and a choice of model; `/plan-review` brings the last one back
+- **Shell commands**: `!cmd` in an agent chat runs a command and shares its output with the agent; `!!cmd` keeps it to you
+- **Side questions**: `/btw` asks an agent something without adding it to the conversation
+- **Panels**: `/usage`, `/context`, `/session` and `/jobs` show an agent chat's limits, what fills its context, its cost and what still runs
+- **Dictation and spelling**: hold Space in an agent chat's message box to dictate; misspelled words are marked, with corrections on right-click
+- **Vim mode** for agent chats, and the facts their status bar shows and in which order (Settings › Agents)
+- **Errors after an edit**: agent chats can show what a file's language server finds wrong on the edit's card (Settings › Agents, off by default)
+- Permission requests show the whole command, every input and all file changes; reject one with a reason, or send back a changed command
+- Questions from an agent come under a tab each with previews and notes; review your answers before sending, or hide the questions for later
+- Rename, pin and archive an agent's sessions, and see which ones are open or running
+- The model list shows context size, abilities, thinking levels and, where it applies, price; the models you used last come first
+- The line above the composer says what the agent is doing or waiting for, and counts down to the next try when a request failed
+- Background commands show their latest output and leave a line in the chat with their result and run time
+- Agent chats show tokens, cache hits, time worked and output speed, and mark where Claude Code, Codex and OpenCode compact the context
+- Long pastes fold into a label, image files show thumbnails you can draw on, and `@` also offers folders and the files changed in Git
+- Bash commands of every agent have omp's Raw/Pseudo switch, which shows a compound command step by step
+- Web searches show excerpts, notebooks their outputs and to-dos what they wait for; audio and video play in the chat
+- `/export`, `/delete`, `/move`, `/dirs`, `/retry`, `/effort` and `/login` work in agent chats; type `//name` for the agent's own command of that name
+- Shortcuts to retry, hide thinking or tool activity, edit the draft in your editor, copy it and switch between recent models; `?` lists them all
+- Codex chats show the plan's 5-hour and weekly limits, in the chat and in usage widgets
+- Prompt history shows when and where each prompt was sent, and finds prompts by both
+- Reopened agent sessions show when each turn ran and what it used
+- Copy link to chat works for every agent's chat; opening the link resumes it in its folder once its block is closed
+
+#### Plugins
+
+- `cx.agents:list()` and `tern agents --json` give the session of every agent's chat (`acp_session`), also while its block sleeps
 
 ### Changed
 
 #### omp & agent chats
 
 - Needs-you cards, notifications and the Lock Screen offer Allow only when they show the whole request; open a longer one on its card to read it first.
+- Notifications and the Notification Center say what an agent is doing and how it finished, and count a sign-in as a sign-in, not a question
+- Ctrl+T shows or hides thinking in agent chats, as in omp; the to-do list moved to Alt+Shift+T
 
 ### Fixed
+
+#### omp & agent chats
+
+- An omp chat reopened after a compaction had lost most of what came before it; scroll up to read all of it
+- An answered question's tab showed its name twice
+- Retrying or editing a message in an agent chat lost its images and files
+- An agent chat stopped updating after a sign-in that runs in the terminal
+- An agent chat's tab kept the title of the session opened before
+- Subagents of older Codex versions had no cards and could show as finished while they worked
+- "Press Esc again" and "Copied" stayed in the conversation of agent chats
+- An agent chat whose session no longer exists showed an error instead of opening a new one
+- Restarting or updating Tern's background service counted idle agent chats as programs that would stop
+- A message sent after an agent had exited, or refused for a missing sign-in, could be lost or leave the chat stuck
+- Picking another session while one was still opening could show a blank chat or jump back
+- Restarting an agent that failed to start lost the session it was opening
+- Reopened agent chats showed as working until their first turn, and lost their session's title
+- Stopping an agent with `tern agents` could start leaving its chat instead of ending its turn
+- The shortcuts sheet left out what some shortcuts do
 
 #### Windows
 

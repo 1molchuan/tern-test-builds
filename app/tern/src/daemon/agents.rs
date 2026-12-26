@@ -40,6 +40,11 @@ pub(crate) enum Operation {
 		parent: Option<String>,
 	},
 	Read(String),
+	/// The chat's last `turns` turns, prompts and replies.
+	History {
+		spec:  String,
+		turns: u16,
+	},
 	Send {
 		spec:      String,
 		prompt:    String,
@@ -59,6 +64,13 @@ pub(crate) enum Operation {
 		on:   bool,
 	},
 	Cancel(String),
+	/// Changes the model of its agent.
+	Model {
+		spec:  String,
+		model: String,
+	},
+	/// Puts an ended task away, its chat with it.
+	Archive(String),
 }
 
 impl Operation {
@@ -87,7 +99,17 @@ impl Operation {
 			Self::Answer { spec, reply: Answer::Option(reply) | Answer::Text(reply), .. } => {
 				reference(spec).and_then(|()| filled(reply, "an answer"))
 			},
-			Self::Read(spec) | Self::Watch { spec, .. } | Self::Cancel(spec) => reference(spec),
+			Self::Model { spec, model } => reference(spec).and_then(|()| filled(model, "a model")),
+			Self::History { spec, turns } => reference(spec).and_then(|()| {
+				if *turns == 0 {
+					Err(String::from("expected at least one turn"))
+				} else {
+					Ok(())
+				}
+			}),
+			Self::Read(spec) | Self::Watch { spec, .. } | Self::Cancel(spec) | Self::Archive(spec) => {
+				reference(spec)
+			},
 		}
 	}
 }
@@ -116,14 +138,18 @@ Append --json for structured output.
   hosts
   start --agent ID [--host H] [--cwd DIR] [--title T] [--watch] PROMPT
   tasks [--parent REF]
-  read REF
+  read REF [--turns N]
   send REF [--interrupt] [--watch] TEXT
   answer REF --request ID (--option ID | --text T)
-  watch REF | unwatch REF | cancel REF
+  watch REF | unwatch REF | cancel REF | archive REF
+  model REF MODEL
   mcp (serves these commands as MCP tools over stdio)
 Use - for PROMPT or TEXT to read stdin. Use a task ID or chat reference as REF.
 Send queues by default. After dispatching with --watch, end your turn and do not poll.
 You will be woken when the task finishes. Read the result with "$TERN_EXE" agents read REF.
+Read shows the last reply; with --turns N, the prompts and replies of the last N turns.
+Archive a finished task once you need nothing more of it: that closes its chat.
+Model changes what the task's agent runs on, from its next turn if one is under way.
 Before you answer, read all of the request: answer takes the request ID read shows, and
 only for that request. One marked [incomplete] can only be denied here. An option marked
 [only the user] is not yours to give.
@@ -270,6 +296,22 @@ pub(crate) fn operation_text(op: &Operation, result: &Value) -> String {
 					"{}\t{}{effect}",
 					choice["id"].as_str().unwrap_or_default(),
 					choice["label"].as_str().unwrap_or_default()
+				);
+			}
+		},
+		Operation::History { .. } => {
+			if result["task"].is_object() {
+				task_line(&mut out, &result["task"]);
+			}
+			if result["truncated"] == true {
+				out.push_str("[truncated]\n");
+			}
+			for message in result["messages"].as_array().into_iter().flatten() {
+				let _ = writeln!(
+					out,
+					"[{}]\n{}",
+					message["role"].as_str().unwrap_or_default(),
+					message["text"].as_str().unwrap_or_default()
 				);
 			}
 		},

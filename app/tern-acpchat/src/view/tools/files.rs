@@ -11,14 +11,15 @@ use std::{
 
 use serde_json::Value;
 use stencil_acp::acp;
+use stencil_diff::patch::{LineKind, parse_patch};
 use stencil_filetype::FileType;
 use tern_sdk::ui::{self, Hunk, Node, Span};
 
 use super::{
-	Card, Clamp, Cx, FileRow, NumLine, diff_hunks, diff_meta, display_path, error_message, fail,
-	file_href, file_row, hunk_stats, input, input_u64, input_value, lang_of, line_href,
-	location_line, note_text, notice_text, numbered_code, output_text, path_input, path_of,
-	stats_text, texts, tool_response, unfence,
+	Card, Clamp, Cx, FileRow, NumLine, diff_hunks, diff_meta, display_path, error_message,
+	eval::Cell, fail, file_href, file_row, hunk_stats, input, input_u64, input_value, lang_of,
+	line_href, location_line, note_text, notice_text, numbered_code, output_text, path_input,
+	path_of, reported, search, stats_text, texts, tool_response, unfence,
 };
 use crate::{
 	model::{Tool, ToolStatus},
@@ -271,17 +272,29 @@ fn title_path(title: &str) -> Option<&str> {
 /// What a settled read shows: its image, notebook cells or text (numbered
 /// `code`, or `md` for Markdown).
 fn read_body(tool: &Tool, file: &ReadFile) -> Vec<Node<Msg>> {
+	if let Some(cells) = notebook_cells(tool, file) {
+		// The pictures its cells drew come after it.
+		let pictures = tool.images.iter().enumerate().map(|(i, (_, blob))| {
+			ui::image()
+				.key(format!("image{i}"))
+				.blob(blob.as_str())
+				.into()
+		});
+		return cells
+			.iter()
+			.enumerate()
+			.map(|(i, cell)| cell.node(i))
+			.chain(pictures)
+			.collect();
+	}
 	if let Some((_, blob)) = tool.images.first() {
 		return vec![read_image(file, blob, "image", "omp.tool.read.image")];
 	}
+	if let Some(listing) = listing(tool, file) {
+		return listing;
+	}
 	let response = tool_response(tool);
 	match response.and_then(|r| r.get("type")).and_then(Value::as_str) {
-		Some("notebook") => {
-			let cells = response
-				.and_then(|r| r.get("file")?.get("cells")?.as_array())
-				.map_or_default(Vec::as_slice);
-			return notebook_cells(cells);
-		},
 		Some("file_unchanged") => {
 			return vec![note_text(stencil_i18n::tr!(
 				"view_tools_files.unchanged_since_the_last_read"
@@ -367,6 +380,31 @@ fn read_text(tool: &Tool) -> Option<ReadText> {
 			notice,
 		});
 	}
+	// Vibe's `rawOutput {content, startLine, numLines, totalLines?,
+	// wasTruncated}`.
+	if let Some(output) = &tool.raw_output
+		&& let Some(start) = output.get("startLine").and_then(Value::as_u64)
+		&& let Some(content) = output.get("content").and_then(Value::as_str)
+	{
+		let n = |k: &str| output.get(k).and_then(Value::as_u64);
+		let cut = output.get("wasTruncated").and_then(Value::as_bool) == Some(true);
+		let notice = n("totalLines").filter(|_| cut).map(|total| {
+			stencil_i18n::tr!(
+				"view_tools_files.truncated",
+				shown = n("numLines").unwrap_or(0),
+				total = total
+			)
+		});
+		return Some(ReadText {
+			start,
+			numbers: None,
+			text: content
+				.strip_suffix('\n')
+				.unwrap_or(content)
+				.replace('\r', ""),
+			notice,
+		});
+	}
 	let joined = texts(tool).map(unfence).collect::<Vec<_>>().join("\n");
 	let raw = if joined.trim().is_empty() {
 		match &tool.raw_output {
@@ -380,10 +418,18 @@ fn read_text(tool: &Tool) -> Option<ReadText> {
 	let mut body = raw.strip_suffix('\n').unwrap_or(&raw);
 	let mut notice = None;
 	if let Some((head, last)) = body.rsplit_once('\n')
-		&& last.starts_with("[File truncated")
+		&& (last.starts_with("[File truncated") || last.starts_with("[Output truncated"))
 	{
 		notice = Some(last.trim_matches(['[', ']']).to_owned());
 		body = head;
+	}
+	// OpenCode's head only repeats the call.
+	if let Some((head, rest)) = body.split_once('\n')
+		&& head.starts_with("Read file ")
+		&& let Some(lines) =
+			numbered_lines(rest, |r| r.strip_prefix(": ").or_else(|| (r == ":").then_some("")))
+	{
+		return Some(numbered(lines, notice));
 	}
 	if let Some((head, rest)) = body.split_once('\n')
 		&& let Some(span) = head.strip_prefix("Showing lines ")
@@ -456,42 +502,49 @@ fn strip_reminders(text: &str) -> String {
 	out
 }
 
-/// Notebook cells (Claude's `NotebookCellSource`s): code cells as `code` in
-/// their language (titled `cell <id>`), Markdown cells as `md`.
-fn notebook_cells(cells: &[Value]) -> Vec<Node<Msg>> {
-	cells
+/// The cells of a notebook read whole: Claude's `toolResponse`, else the
+/// text it gives its model ([`Cell::of_text`]).
+fn notebook_cells(tool: &Tool, file: &ReadFile) -> Option<Vec<Cell>> {
+	let response = tool_response(tool);
+	if response.and_then(|r| r.get("type")).and_then(Value::as_str) == Some("notebook") {
+		let cells = response.and_then(|r| r.get("file")?.get("cells")?.as_array());
+		return Some(cells.into_iter().flatten().filter_map(Cell::of).collect());
+	}
+	if Path::new(&file.path)
+		.extension()
+		.is_none_or(|ext| ext != "ipynb")
+	{
+		return None;
+	}
+	texts(tool).map(unfence).find_map(Cell::of_text)
+}
+
+/// `OpenCode`'s read of a directory (`Read directory src, entries 1-2`, then
+/// an entry a line, directories ending in `/`) as a file list.
+fn listing(tool: &Tool, file: &ReadFile) -> Option<Vec<Node<Msg>>> {
+	let text = texts(tool).next()?;
+	text.strip_prefix("Read directory ")?;
+	let dir = file.abs.as_deref()?;
+	let (lines, notes): (Vec<&str>, Vec<&str>) = text
+		.lines()
+		.skip(1)
+		.filter(|l| !l.is_empty())
+		.partition(|l| !l.starts_with("[Output truncated"));
+	let entries: Vec<String> = lines
 		.iter()
-		.enumerate()
-		.filter_map(|(i, cell)| {
-			let source = match cell.get("source")? {
-				Value::String(s) => s.clone(),
-				Value::Array(parts) => parts.iter().filter_map(Value::as_str).collect(),
-				_ => return None,
-			};
-			let kind = cell
-				.get("cellType")
-				.or_else(|| cell.get("cell_type"))
-				.and_then(Value::as_str);
-			let key = format!("cell{i}");
-			if kind == Some("markdown") {
-				return Some(ui::md(source).key(key).into());
-			}
-			let lang = cell
-				.get("language")
-				.and_then(Value::as_str)
-				.unwrap_or("python")
-				.to_owned();
-			let mut code = ui::code(source.trim_end()).key(key).lang(lang);
-			if let Some(id) = cell
-				.get("cell_id")
-				.or_else(|| cell.get("id"))
-				.and_then(Value::as_str)
-			{
-				code = code.title(stencil_i18n::tr!("view_tools_files.cell", id = id));
-			}
-			Some(code.into())
-		})
-		.collect()
+		.map(|entry| format!("{}/{entry}", dir.display()))
+		.collect();
+	if entries.is_empty() {
+		return Some(vec![note_text(stencil_i18n::tr!("view_tools_files.empty_folder"))]);
+	}
+	let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
+	let mut out = vec![search::file_list(&entries, dir, true)];
+	out.extend(
+		notes
+			.first()
+			.map(|n| notice_text(n.trim_matches(['[', ']']))),
+	);
+	Some(out)
 }
 
 /// omp's read of a URL (`fetch.ts`, Claude `WebFetch`): `Read` · `domain
@@ -515,6 +568,7 @@ fn read_url(tool: &Tool, url: &str) -> Card {
 	}
 	let text = response
 		.and_then(|r| r.get("result")?.as_str())
+		.or_else(|| tool.raw_output.as_ref()?.get("content")?.as_str())
 		.map(str::to_owned)
 		.or_else(|| output_text(tool))
 		.map_or_default(|t| strip_reminders(&t));
@@ -672,11 +726,13 @@ impl Change {
 }
 
 /// The files an edit changes, by what is best known: Claude's
-/// `toolResponse.structuredPatch` (real line numbers), else the ACP diffs
+/// `toolResponse.structuredPatch` or `OpenCode`'s patches
+/// ([`reported_changes`]; both have real line numbers), else the ACP diffs
 /// grouped by path (Codex's `_meta.kind` add/delete/update, one block per
 /// hunk; a null `oldText` creates), else the input (Claude's `old_string` →
 /// `new_string` and `MultiEdit`'s `edits`, Antigravity's `Target` →
-/// `Replacement` and `Edits`).
+/// `Replacement` and `Edits`, `OpenCode`'s `oldString` → `newString` and its
+/// `patchText`, [`patch_text`]).
 fn changes(tool: &Tool) -> Vec<Change> {
 	if let Some(response) = tool_response(tool)
 		&& let Some(path) = response.get("filePath").and_then(Value::as_str)
@@ -697,6 +753,10 @@ fn changes(tool: &Tool) -> Vec<Change> {
 			};
 			return vec![Change { path: PathBuf::from(path), op, hunks }];
 		}
+	}
+	let reported = reported_changes(tool);
+	if !reported.is_empty() {
+		return reported;
 	}
 	let mut out: Vec<Change> = Vec::new();
 	for c in &tool.content {
@@ -725,14 +785,17 @@ fn changes(tool: &Tool) -> Vec<Change> {
 		}
 	}
 	if out.is_empty()
+		&& let Some(patch) = input(tool, "patchText")
+	{
+		return patch_text(patch);
+	}
+	if out.is_empty()
 		&& let Some(path) = path_input(tool)
 	{
 		let pair = |v: &Value| {
-			let old = v.get("old_string").or_else(|| v.get("Target"))?.as_str()?;
-			let new = v
-				.get("new_string")
-				.or_else(|| v.get("Replacement"))?
-				.as_str()?;
+			let field = |keys: [&str; 3]| keys.into_iter().find_map(|key| v.get(key)?.as_str());
+			let old = field(["old_string", "Target", "oldString"])?;
+			let new = field(["new_string", "Replacement", "newString"])?;
 			Some(diff_hunks(Some(old), new))
 		};
 		let edits = input_value(tool, "edits").or_else(|| input_value(tool, "Edits"));
@@ -746,6 +809,97 @@ fn changes(tool: &Tool) -> Vec<Change> {
 		}
 	}
 	out
+}
+
+/// The files `OpenCode` says a call changed (`rawOutput.metadata.files:
+/// [{file, patch, status}]`).
+fn reported_changes(tool: &Tool) -> Vec<Change> {
+	let files = reported(tool, "files").and_then(Value::as_array);
+	files
+		.into_iter()
+		.flatten()
+		.filter_map(|f| {
+			let patch = parse_patch(f.get("patch")?.as_str()?);
+			let hunks: Vec<Hunk> = patch
+				.iter()
+				.flat_map(|p| &p.hunks)
+				.map(|h| Hunk {
+					old_start: Some(u64::from(h.old_start)),
+					new_start: Some(u64::from(h.new_start)),
+					lines:     h
+						.lines
+						.iter()
+						.map(|l| {
+							let sign = match l.kind {
+								LineKind::Added => '+',
+								LineKind::Removed => '-',
+								LineKind::Context => ' ',
+							};
+							format!("{sign}{}", String::from_utf8_lossy(l.text))
+						})
+						.collect(),
+				})
+				.collect();
+			let op = match f.get("status").and_then(Value::as_str) {
+				Some("added") => Op::Create,
+				Some("deleted") => Op::Delete,
+				_ => Op::Edit,
+			};
+			Some(Change { path: PathBuf::from(f.get("file")?.as_str()?), op, hunks })
+		})
+		.collect()
+}
+
+/// A section for each file a script changed ([`reported_changes`]).
+pub(super) fn reported_diffs(tool: &Tool, cx: &Cx<'_>) -> Vec<Node<Msg>> {
+	let changes = reported_changes(tool);
+	changes.iter().map(|c| file_section(c, cx)).collect()
+}
+
+/// The files of a patch in the format models are taught (`*** Begin Patch`,
+/// `*** Update File: a.rs`, `@@`, lines led by `+`, `-` or a space), before
+/// its call answers with real ones. It has no line numbers.
+fn patch_text(patch: &str) -> Vec<Change> {
+	let mut out: Vec<Change> = Vec::new();
+	for line in patch.lines() {
+		let file = [
+			("*** Update File: ", Op::Edit),
+			("*** Add File: ", Op::Create),
+			("*** Delete File: ", Op::Delete),
+		]
+		.into_iter()
+		.find_map(|(head, op)| Some((line.strip_prefix(head)?, op)));
+		if let Some((path, op)) = file {
+			out.push(Change { path: PathBuf::from(path.trim()), op, hunks: Vec::new() });
+			continue;
+		}
+		let Some(change) = out.last_mut().filter(|_| !line.starts_with("***")) else {
+			continue;
+		};
+		if line.starts_with("@@") || change.hunks.is_empty() {
+			change
+				.hunks
+				.push(Hunk { old_start: None, new_start: None, lines: Vec::new() });
+		}
+		if line.starts_with(['+', '-', ' '])
+			&& let Some(hunk) = change.hunks.last_mut()
+		{
+			hunk.lines.push(line.to_owned());
+		}
+	}
+	for change in &mut out {
+		change.hunks.retain(|h| !h.lines.is_empty());
+	}
+	out
+}
+
+/// The files of [`changes`] that are still there.
+pub(super) fn changed(tool: &Tool) -> Vec<PathBuf> {
+	changes(tool)
+		.into_iter()
+		.filter(|change| change.op != Op::Delete)
+		.map(|change| change.path)
+		.collect()
 }
 
 /// Drops the line numbers of hunks diffed from snippets (they'd count from
@@ -837,8 +991,11 @@ pub(super) fn edit(tool: &Tool, cx: &Cx<'_>) -> Card {
 		},
 	};
 	if failed {
-		card.meta.clear();
 		card.body.clear();
+	}
+	// Nothing changed: what it would have counts for nothing.
+	if failed || tool.status == ToolStatus::Cancelled {
+		card.meta.clear();
 	}
 	card
 }
@@ -927,7 +1084,8 @@ fn file_section(change: &Change, cx: &Cx<'_>) -> Node<Msg> {
 		.key(path)
 		.role("omp.tool.edit.file")
 		.head(head)
-		.child(change.diff("diff", cx))
+		// A deletion may come without the lines that went.
+		.children((!change.hunks.is_empty()).then(|| change.diff("diff", cx)))
 		.into()
 }
 
@@ -938,14 +1096,27 @@ fn file_section(change: &Change, cx: &Cx<'_>) -> Node<Msg> {
 /// omp's write (`write.ts`): `Write` · path (link) · `N lines` · the new
 /// source as numbered `code` (key `source`), led by the drawing for figure
 /// formats (svg, mermaid, 3D); collapsed to 8 lines (26 with a figure).
-/// Claude's overwrite (`toolResponse.type: update`) shows as an edit's diff
-/// with its `+a −r`.
+/// An overwrite whose old text is known (Claude's `toolResponse.type:
+/// update`, `OpenCode`'s patch, Vibe's `previousContent`) shows as an edit's
+/// diff with its `+a −r`.
 pub(super) fn write(tool: &Tool, cx: &Cx<'_>) -> Card {
 	let failed = tool.status == ToolStatus::Error;
 	let response = tool_response(tool);
-	if response.and_then(|r| r.get("type")).and_then(Value::as_str) == Some("update")
-		&& let [change] = changes(tool).as_slice()
-	{
+	let overwritten =
+		if response.and_then(|r| r.get("type")).and_then(Value::as_str) == Some("update") {
+			changes(tool)
+		} else if let Some(output) = &tool.raw_output
+			&& let Some(old) = output.get("previousContent").and_then(Value::as_str)
+			&& let Some(new) = output.get("content").and_then(Value::as_str)
+			&& let Some(path) = path_input(tool)
+		{
+			vec![Change { path: path.into(), op: Op::Edit, hunks: diff_hunks(Some(old), new) }]
+		} else {
+			let mut reported = reported_changes(tool);
+			reported.retain(|change| change.op == Op::Edit);
+			reported
+		};
+	if let [change] = overwritten.as_slice() {
 		let mut card = Card::new(stencil_i18n::tr!("view_tools_files.write").into_owned(), "path");
 		card.target = Some(display_path(&change.path, cx.cwd));
 		card.href = Some(file_href(&change.path, cx.cwd));
@@ -1095,13 +1266,28 @@ pub(super) fn notebook(tool: &Tool, cx: &Cx<'_>) -> Card {
 		return card;
 	}
 	let response = tool_response(tool);
-	let lang = if input(tool, "cell_type") == Some("markdown") {
+	let lang = if input(tool, "cell_type").or_else(|| response?.get("cell_type")?.as_str())
+		== Some("markdown")
+	{
 		"markdown"
 	} else {
 		response
 			.and_then(|r| r.get("language")?.as_str())
 			.unwrap_or("python")
 	};
+	if op == Op::Edit
+		&& let Some(old) = response.and_then(|r| r.get("old_source")?.as_str())
+	{
+		let mut hunks = diff_hunks(Some(old), source);
+		let (added, removed) = hunk_stats(&hunks);
+		card.meta.push(diff_meta(added, removed).into());
+		// The lines count from the cell's start, not the file's.
+		unplace(&mut hunks);
+		card
+			.body
+			.push(ui::diff().key("diff").hunks(hunks).lang(lang).into());
+		return card;
+	}
 	card
 		.meta
 		.push(stencil_i18n::tr!("counts.lines", count = source.lines().count()).into());
@@ -1113,6 +1299,239 @@ pub(super) fn notebook(tool: &Tool, cx: &Cx<'_>) -> Card {
 			.into(),
 	);
 	card
+}
+
+#[cfg(test)]
+mod opencode_tests {
+	//! opencode 2.4.0's calls as recorded (paths moved to the test's folder).
+
+	use serde_json::{Value, json};
+	use tern_sdk::ui::Node;
+
+	use super::super::testkit::{all, apply, live, render, tool};
+	use crate::msg::Msg;
+
+	/// A call `name` as it runs with `input`, then its result.
+	fn call(id: &str, name: &str, input: &Value, result: &[&str], metadata: Value) -> [Value; 3] {
+		let content: Vec<Value> = result
+			.iter()
+			.map(|text| json!({"type": "content", "content": {"type": "text", "text": text}}))
+			.collect();
+		[
+			json!({"sessionUpdate": "tool_call", "toolCallId": id, "name": name, "title": name, "kind": "other",
+				"status": "pending", "locations": [], "rawInput": {}}),
+			json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "in_progress",
+				"title": name, "rawInput": input}),
+			json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed",
+				"content": content, "rawOutput": {"metadata": metadata}}),
+		]
+	}
+
+	fn shown(calls: &[[Value; 3]]) -> Vec<Node<Msg>> {
+		let mut t = live();
+		for call in calls {
+			apply(&mut t, call);
+			// Keeps reads apart: a run of them is one card.
+			apply(&mut t, &[
+				json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "next"}}),
+			]);
+		}
+		render(&t)
+	}
+
+	fn head(n: &Node<Msg>) -> (Value, Value, Value) {
+		let p = n.props();
+		let get = |key: &str| p.get(key).cloned().unwrap_or_default();
+		(get("role"), get("target"), get("meta"))
+	}
+
+	#[test]
+	fn files_and_searches_have_heads_from_their_input_and_real_results() {
+		let patch = concat!(
+			"Index: src/main.rs\n",
+			"===================================================================\n",
+			"--- src/main.rs\n",
+			"+++ src/main.rs\n",
+			"@@ -1,3 +1,3 @@\n",
+			" fn add(a: i32, b: i32) -> i32 {\n",
+			"-    a - b\n",
+			"+    a + b\n",
+			" }\n",
+		);
+		let nodes = shown(&[
+			call(
+				"read",
+				"read",
+				&json!({"path": "notes.txt"}),
+				&["Read file notes.txt, lines 1-3\n1: alpha\n2: beta\n3: gamma"],
+				json!({"truncated": false}),
+			),
+			call(
+				"dir",
+				"read",
+				&json!({"path": "src"}),
+				&["Read directory src, entries 1-2\nbin/\nmain.rs"],
+				json!({"truncated": false}),
+			),
+			call(
+				"edit",
+				"edit",
+				&json!({"path": "src/main.rs", "oldString": "a - b", "newString": "a + b"}),
+				&["Edited src/main.rs (1 replacement)"],
+				json!({"files": [{"file": "src/main.rs", "patch": patch, "additions": 1, "deletions": 1, "status": "modified"}]}),
+			),
+			call(
+				"patch",
+				"apply_patch",
+				&json!({"patchText": "*** Begin Patch\n*** Add File: a.txt\n+one\n*** Delete File: b.txt\n*** End Patch"}),
+				&["done"],
+				json!({}),
+			),
+			call(
+				"grep",
+				"grep",
+				&json!({"pattern": "add", "path": "src"}),
+				&["Found 2 matches\n/work/app/src/main.rs:\n  Line 1: fn add(a: i32, b: i32) -> i32 \
+				   {\n\n  Line 6:     println!(\"{}\", add(1, 2));\n"],
+				json!({"matches": 2, "truncated": true}),
+			),
+			call(
+				"glob",
+				"glob",
+				&json!({"pattern": "**/*.rs"}),
+				&["/work/app/src/main.rs"],
+				json!({"count": 1, "truncated": false}),
+			),
+		]);
+		let read = tool(&nodes, "read");
+		assert_eq!(head(read).1, "notes.txt");
+		let code = all(read, "code")[0].props();
+		assert_eq!((&code["text"], &code["start"]), (&json!("alpha\nbeta\ngamma"), &json!(1)));
+
+		let names: Vec<_> = all(tool(&nodes, "dir"), "row")
+			.into_iter()
+			.map(|r| r.props()["key"].clone())
+			.collect();
+		assert_eq!(names, ["bin/", "main.rs"]);
+
+		let edit = tool(&nodes, "edit");
+		assert_eq!(head(edit), (json!("omp.tool.edit"), json!("src/main.rs:2"), json!(["+1 −1"])));
+		assert_eq!(all(edit, "diff")[0].props()["hunks"][0]["oldStart"], 1);
+
+		let patch = tool(&nodes, "patch");
+		assert_eq!(head(patch).1, "a.txt, b.txt");
+		assert_eq!(all(patch, "diff").len(), 1, "a deletion without its text has no lines");
+
+		let grep = tool(&nodes, "grep");
+		assert_eq!(
+			head(grep),
+			(json!("omp.tool.grep"), json!("add"), json!(["2 matches · 1 file", "in src"]))
+		);
+		assert_eq!(grep.props()["badges"][0]["text"], "truncated");
+		assert_eq!(all(grep, "code")[0].props()["nums"], json!([1, 6]));
+		assert_eq!(head(tool(&nodes, "glob")).2, json!(["1 file"]));
+	}
+
+	#[test]
+	fn commands_end_as_opencode_says() {
+		let mut stopped = call("stop", "shell", &json!({"command": "sleep 60"}), &[], Value::Null);
+		stopped[2] = json!({"sessionUpdate": "tool_call_update", "toolCallId": "stop", "status": "failed",
+			"content": [{"type": "content", "content": {"type": "text", "text": "tick\n\nCommand interrupted by the user (shell ID: sh_1)."}}],
+			"rawOutput": {"error": "tick", "metadata": {"interrupted": true, "truncated": false, "shellID": "sh_1",
+				"notice": "Command interrupted by the user (shell ID: sh_1)."}}});
+		let nodes = shown(&[
+			call(
+				"fail",
+				"bash",
+				&json!({"command": "exit 3", "cwd": "/work/app"}),
+				&["(no output)", "Exit code: 3"],
+				json!({"status": "completed", "truncated": false, "exit": 3}),
+			),
+			call(
+				"back",
+				"shell",
+				&json!({"command": "sleep 8", "background": true}),
+				&["Command moved to the background (shell ID: sh_2a).", "You will be notified"],
+				json!({"shellID": "sh_2a", "status": "running", "truncated": false, "pid": 4717}),
+			),
+			stopped,
+		]);
+		let output = |id: &str| {
+			let found = all(tool(&nodes, id), "ansi");
+			found.first().map(|n| n.props()["text"].clone())
+		};
+		let fail = tool(&nodes, "fail").props();
+		assert_eq!((&fail["exit"], output("fail")), (&json!(3), None));
+		assert_eq!(fail["tone"], "error", "its folded row shows the failure");
+		let back = tool(&nodes, "back");
+		assert_eq!(output("back"), None, "what the model is told is not output");
+		let said = format!(
+			"{:?}",
+			all(back, "text")
+				.iter()
+				.map(|t| t.props())
+				.collect::<Vec<_>>()
+		);
+		assert!(said.contains("sh_2a") && said.contains("4717"), "{said}");
+		let stop = tool(&nodes, "stop").props();
+		assert_eq!(stop["status"], "cancelled");
+		assert_eq!(stop["tools"][0]["id"], "retry");
+		assert_eq!(output("stop"), Some(json!("tick")));
+	}
+
+	#[test]
+	fn searches_questions_and_skills_read_like_every_agents() {
+		let nodes = shown(&[
+			call(
+				"web",
+				"websearch",
+				&json!({"query": "acp"}),
+				&["## [Introduction](https://acp.com/intro)\nPublished: 1969-12-20T00:00:00.000Z\n\n# Introduction\n\nGet started.\n\n## Why?\n\nBecause.\n\n## [Zed (editor)](https://zed.dev/acp)"],
+				json!({"provider": "exa"}),
+			),
+			call(
+				"ask",
+				"question",
+				&json!({"questions": [
+					{"question": "Which color?", "header": "Color", "options": [{"label": "Red"}, {"label": "Blue"}], "multiple": false},
+					{"question": "Which sizes?", "header": "Sizes", "options": [{"label": "S"}, {"label": "L"}, {"label": "XL"}], "multiple": true}]}),
+				&["User has answered your questions."],
+				json!({"answers": [["Red"], ["S", "L"]], "truncated": false}),
+			),
+			call(
+				"skill",
+				"skill",
+				&json!({"id": "tiny"}),
+				&["<skill_content name=\"tiny\">\n# Skill: tiny\n\nGreet.\n\nBase directory for this skill: /work/app/.opencode/skills/tiny\n<skill_files>\n</skill_files>\n</skill_content>"],
+				json!({"name": "tiny", "truncated": false}),
+			),
+		]);
+		let web = tool(&nodes, "web");
+		assert_eq!(head(web).2, json!(["Exa · 2 sources"]));
+		let excerpts: Vec<_> = all(web, "text")
+			.into_iter()
+			.filter(|t| t.props().get("role") == Some(&json!("omp.tool.excerpt")))
+			.map(|t| t.props()["spans"][0]["t"].clone())
+			.collect();
+		assert_eq!(excerpts, ["Get started.\nWhy?\nBecause."]);
+		let web = format!(
+			"{:?}",
+			all(web, "text")
+				.iter()
+				.map(|t| t.props())
+				.collect::<Vec<_>>()
+		);
+		assert!(web.contains("acp.com · 1w"), "{web}");
+
+		let picked = all(tool(&nodes, "ask"), "row")
+			.into_iter()
+			.filter(|r| r.props().get("role") == Some(&json!("omp.tool.answer")))
+			.count();
+		assert_eq!(picked, 3);
+		let skill = tool(&nodes, "skill");
+		assert_eq!(head(skill).1, "tiny");
+		assert_eq!(all(skill, "md")[0].props()["text"], "# Skill: tiny\n\nGreet.");
+	}
 }
 
 #[cfg(test)]

@@ -1199,6 +1199,11 @@ impl Screen {
 			surface.paged = None;
 		}
 		surface.closed = false;
+		// A program that reconnected counts its frames from 1 again: held
+		// against the old count, they would never be acknowledged.
+		surface.seq = 0;
+		surface.acked = 0;
+		self.tsp.acks.retain(|(owed, _)| *owed != key);
 		surface.quiet = quiet;
 		surface.closable = closable;
 		surface.chat = chat;

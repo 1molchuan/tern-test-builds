@@ -234,8 +234,7 @@ fn luminance_to_alpha_uses_straight_rgb_but_masks_keep_opacity() {
 }
 
 /// A filter fixture (`fixtures/filters/NAME.svg`) with its Chrome captures
-/// at 1× and 2× (`NAME@1x.png`, `NAME@2x.png`; refresh with
-/// `bun tools/ref/capture.ts --svg-filters`) and the largest premultiplied
+/// at 1× and 2× (`NAME@1x.png`, `NAME@2x.png`) and the largest premultiplied
 /// channel difference and mean |Δ| allowed at either scale.
 struct FilterCase {
 	name:     &'static str,

@@ -14,7 +14,7 @@
 //! releasing a cloud machine or stopping a send to cloud ([`super::cloud`]),
 //! a discovery's sign-ins and machine ([`discover_sign_ins`],
 //! [`discard_discovery`]), erasing browser blocks' website data
-//! ([`clear_web_data`], [`delete_profile`]), and resuming an omp session a
+//! ([`clear_web_data`], [`delete_profile`]), and resuming a chat a
 //! `tern://` link from outside Tern asks for ([`resume_session`]).
 //! Each message box's answer runs `answer` with what it asked.
 //!
@@ -42,6 +42,8 @@ use super::{
 	Tern, guard,
 	reactive::{self, Change, Phase, Reaction},
 };
+#[cfg(desktop)]
+use crate::session::shell_events::SessionHandle;
 use crate::{
 	limits::Limits,
 	paste::{self, Paste, Target},
@@ -182,14 +184,16 @@ enum Ask {
 		/// The machine's sandbox.
 		sandbox: String,
 	},
-	/// A `tern://omp` link resumes omp session file `file` in a new tab on
+	/// A `tern://omp` link resumes chat session `session` in a new tab on
 	/// host `host`: button 0 does.
 	#[cfg(desktop)]
 	Resume {
 		/// The host.
-		host: HostId,
-		/// The session file.
-		file: String,
+		host:    HostId,
+		/// The session.
+		session: SessionHandle,
+		/// The folder the link says it worked in.
+		cwd:     Option<String>,
 	},
 }
 
@@ -692,14 +696,15 @@ pub fn bring_back(app: &mut Tern, tab: u64, name: &str) {
 	ask(app, question, Ask::BringBack { tab });
 }
 
-/// Asks whether to send now while `count` omp sessions are mid-turn, or
+/// Asks whether to send now while `busy` chats are mid-turn, or
 /// wait until they finish: Send Now or Wait.
 #[cfg(desktop)]
-pub fn cloud_busy(app: &mut Tern, count: usize) {
-	let message = if count == 1 {
-		tr!("stage.ask.omp_is_still_working_send_now_or").into_owned()
-	} else {
-		tr!("stage.ask.busy_omp_sessions", count = count)
+pub fn cloud_busy(app: &mut Tern, busy: crate::cloud::job::Busy) {
+	let count = busy.count;
+	let message = match (busy.omp, count) {
+		(true, 1) => tr!("stage.ask.omp_is_still_working_send_now_or").into_owned(),
+		(true, _) => tr!("stage.ask.busy_omp_sessions", count = count),
+		(false, _) => tr!("stage.ask.busy_agents", count = count),
 	};
 	let question = MessageBox {
 		kind: MessageKind::Question,
@@ -792,25 +797,58 @@ pub fn delete_profile(app: &mut Tern, name: &str) {
 	ask(app, question, Ask::DeleteProfile(name.to_owned()));
 }
 
-/// Asks whether to resume omp session file `file` in a new tab on host
-/// `host` (named `on`): Resume or Cancel, Cancel the default.
+/// Asks whether to resume chat session `session` in a new tab on host
+/// `host` (named `on`), another agent's in `cwd`: Resume or Cancel, Cancel
+/// the default.
 ///
 /// A `tern://omp` link from outside Tern asks for it
-/// ([`super::session_link`]) with a file on another host or outside omp's
-/// sessions folder.
+/// ([`super::session_link`]) with an omp file on another host or outside
+/// omp's sessions folder, or another agent's session.
 #[cfg(desktop)]
-pub fn resume_session(app: &mut Tern, host: HostId, file: String, on: &str) {
+pub fn resume_session(
+	app: &mut Tern,
+	host: HostId,
+	session: SessionHandle,
+	cwd: Option<String>,
+	on: &str,
+) {
+	let (title, message, detail) = match &session {
+		SessionHandle::Omp(file) => (
+			tr!("stage.ask.resume_omp_session").into_owned(),
+			tr!("stage.ask.resume_this_omp_session_in_a_new", on = on),
+			tr!("stage.ask.resume_link_detail", file = paste::replace_controls(file)),
+		),
+		SessionHandle::Acp(session) => {
+			let id = session
+				.split_once(':')
+				.map_or(session.as_str(), |(id, _)| id);
+			let agent = stencil_acp::catalog::BUILTINS
+				.iter()
+				.find(|agent| agent.id == id)
+				.map_or(id, |agent| agent.name);
+			let mut facts = session.clone();
+			if let Some(cwd) = &cwd {
+				facts.push('\n');
+				facts.push_str(&paste::replace_controls(cwd));
+			}
+			(
+				tr!("stage.ask.resume_chat", agent = agent),
+				tr!("stage.ask.resume_this_chat_in_a_new", agent = agent, on = on),
+				tr!("stage.ask.resume_chat_link_detail", facts = facts),
+			)
+		},
+	};
 	let question = MessageBox {
-		kind:     MessageKind::Warning,
-		title:    Some(tr!("stage.ask.resume_omp_session").into_owned()),
-		message:  tr!("stage.ask.resume_this_omp_session_in_a_new", on = AsRef::<str>::as_ref(&on)),
-		detail:   Some(tr!("stage.ask.resume_link_detail", file = paste::replace_controls(&file))),
-		buttons:  vec![tr!("stage.ask.resume").into_owned(), tr!("stage.ask.cancel").into_owned()],
-		default:  1,
-		cancel:   Some(1),
+		kind: MessageKind::Warning,
+		title: Some(title),
+		message,
+		detail: Some(detail),
+		buttons: vec![tr!("stage.ask.resume").into_owned(), tr!("stage.ask.cancel").into_owned()],
+		default: 1,
+		cancel: Some(1),
 		checkbox: None,
 	};
-	ask(app, question, Ask::Resume { host, file });
+	ask(app, question, Ask::Resume { host, session, cwd });
 }
 
 /// Asks whether to pair with the host pairing link `link` names, in an
@@ -1057,8 +1095,8 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 			super::cloud::start_discovery(app, root, fix);
 		},
 		#[cfg(desktop)]
-		Ask::Resume { host, file } if button == 0 => {
-			super::session_link::resume_confirmed(app, host, &file);
+		Ask::Resume { host, session, cwd } if button == 0 => {
+			super::session_link::resume_confirmed(app, host, session.borrowed(), cwd.as_deref());
 		},
 		#[cfg(desktop)]
 		Ask::DiscardDiscovery { sandbox } => {

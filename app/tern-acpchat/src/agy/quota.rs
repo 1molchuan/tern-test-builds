@@ -64,8 +64,8 @@ impl Reader {
 		Some(status)
 	}
 
-	#[cfg(test)]
-	pub(crate) const fn running(&self) -> bool {
+	/// Whether a reading is on its way.
+	pub(crate) const fn pending(&self) -> bool {
 		self.pending.is_some()
 	}
 }
@@ -211,11 +211,15 @@ fn parse(bytes: &[u8]) -> Option<QuotaStatus> {
 							.reset_time
 							.and_then(|s| s.parse::<jiff::Timestamp>().ok())
 							.map(|t| t.as_second()),
-						status: None,
+						..QuotaMeter::default()
 					})
 				})
 				.collect();
-			(!meters.is_empty()).then_some(QuotaPool { id: None, label: Some(group.name), meters })
+			(!meters.is_empty()).then(|| QuotaPool {
+				label: Some(group.name),
+				meters,
+				..QuotaPool::default()
+			})
 		})
 		.collect();
 	(!pools.is_empty()).then_some(QuotaStatus { pools })

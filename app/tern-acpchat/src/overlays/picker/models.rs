@@ -1,0 +1,489 @@
+//! The model switcher, as omp's: a sheet rising from the composer, the
+//! search leading the list, the models used last ahead of the others, and
+//! the thought level on a slider at its foot (←/→). A level moved there is
+//! set after the picked model, once the agent agreed to it
+//! ([`Effect::SwitchModel`]); on the current model (Enter, or Esc) it is set
+//! alone. The slider offers the highlighted model's own levels when they are
+//! known.
+//!
+//! What the models cost and can do ([`Picker::inform`]) shows in columns and
+//! on a card beside the sheet.
+
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use stencil_acp::{
+	acp,
+	ext::legacy,
+	models::{Catalog, Listed, ModelInfo, Price},
+};
+use tern_sdk::{Node, ui};
+
+use super::{Kind, MODELS, Pick, Picker, Row, fact};
+use crate::{
+	config::choices,
+	msg::Msg,
+	overlay::{Effect, ModelChoice, Step},
+	view::grouped,
+};
+
+/// The thinking levels agents name, low to high.
+const LADDER: [&str; 9] =
+	["off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+
+/// What is known about the agent's models.
+#[derive(Clone, Debug, Default)]
+pub struct Known {
+	/// The agent's id.
+	pub agent:   String,
+	/// The public directory; empty until it is read.
+	pub catalog: Arc<Catalog>,
+	/// The account pays by the token, so list prices apply to it.
+	pub billed:  bool,
+}
+
+/// A thinking level: its value and its name.
+type Level = (String, String);
+
+/// The model switcher's state.
+#[derive(Default)]
+pub(super) struct Models {
+	/// The thought level option, when the session has one.
+	option:  Option<acp::SessionConfigId>,
+	/// Its name.
+	label:   String,
+	/// Its values, low to high as the agent lists them.
+	levels:  Vec<Level>,
+	/// The session's.
+	current: Option<String>,
+	/// Where the user moved the slider.
+	moved:   Option<String>,
+	/// What is known of each model, by row id.
+	about:   Vec<(String, About)>,
+}
+
+/// What is known of a model.
+struct About {
+	info:   ModelInfo,
+	/// Its levels, when they are known: none for one that doesn't reason.
+	levels: Option<Vec<Level>>,
+	/// What it costs here, when that is known.
+	price:  Option<Price>,
+}
+
+impl Models {
+	/// The switcher's state with `effort`'s values on its slider.
+	fn new(effort: Option<&acp::SessionConfigOption>) -> Self {
+		let mut models = Self::default();
+		if let Some(option) = effort
+			&& let acp::SessionConfigKind::Select(select) = &option.kind
+		{
+			let levels: Vec<Level> = choices(select)
+				.into_iter()
+				.map(|v| (v.value.0.to_string(), v.name.clone()))
+				.collect();
+			let current = select.current_value.0.to_string();
+			if levels.len() > 1 && levels.iter().any(|(id, _)| *id == current) {
+				models.option = Some(option.id.clone());
+				models.label.clone_from(&option.name);
+				models.levels = levels;
+				models.current = Some(current);
+			}
+		}
+		models
+	}
+
+	/// What is known of the model in `row`.
+	fn known(&self, row: Option<&Row>) -> Option<&About> {
+		let row = row?;
+		self
+			.about
+			.iter()
+			.find(|(id, _)| *id == row.id)
+			.map(|(_, about)| about)
+	}
+
+	/// The levels of the model in `row`.
+	fn steps(&self, row: Option<&Row>) -> &[Level] {
+		self
+			.known(row)
+			.and_then(|about| about.levels.as_deref())
+			.unwrap_or(&self.levels)
+	}
+
+	/// The slider's step among `steps`: the level it was moved to, else the
+	/// session's, else the closest one below.
+	fn at(&self, steps: &[Level]) -> usize {
+		let Some(wanted) = self.moved.as_ref().or(self.current.as_ref()) else {
+			return 0;
+		};
+		let rank = |id: &str| LADDER.iter().position(|step| *step == id);
+		steps
+			.iter()
+			.position(|(id, _)| id == wanted)
+			.or_else(|| {
+				let wanted = rank(wanted)?;
+				steps
+					.iter()
+					.rposition(|(id, _)| rank(id).is_some_and(|rank| rank < wanted))
+			})
+			.unwrap_or(0)
+	}
+
+	/// The level to set for the model in `row`: where the slider stands, once
+	/// it left the session's.
+	pub(super) fn moved(&self, row: Option<&Row>) -> Option<acp::SessionConfigValueId> {
+		self.moved.as_ref()?;
+		let steps = self.steps(row);
+		let (id, _) = steps.get(self.at(steps))?;
+		(self.current.as_ref() != Some(id)).then(|| acp::SessionConfigValueId::new(id.as_str()))
+	}
+
+	/// The slider released on step `id`.
+	pub(super) fn set_level(&mut self, id: String) {
+		let known = |levels: &[Level]| levels.iter().any(|(step, _)| *step == id);
+		if known(&self.levels)
+			|| self
+				.about
+				.iter()
+				.filter_map(|(_, about)| about.levels.as_deref())
+				.any(known)
+		{
+			self.moved = Some(id);
+		}
+	}
+
+	/// The picker's `level` prop for the model in `row`; dimmed for a model
+	/// without levels. `None` when no model has any.
+	pub(super) fn level(&self, row: Option<&Row>) -> Option<Value> {
+		let own = self.steps(row);
+		let steps = if own.len() > 1 { own } else { &self.levels };
+		if steps.len() < 2 {
+			return None;
+		}
+		let label = if self.label.is_empty() {
+			stencil_i18n::tr!("overlays_picker.thinking").into_owned()
+		} else {
+			self.label.clone()
+		};
+		let mut level = json!({
+			"label": label,
+			"icon": "brain",
+			"keys": ["left", "right"],
+			"steps": steps
+				.iter()
+				.map(|(id, name)| json!({"id": id, "label": name}))
+				.collect::<Vec<_>>(),
+			"value": steps[self.at(steps)].0,
+		});
+		if own.len() < 2 {
+			level["disabled"] = json!(true);
+		}
+		Some(level)
+	}
+
+	/// The card beside the sheet: what is known of the model in `row`.
+	pub(super) fn about(&self, row: &Row, current: bool) -> Vec<Node<Msg>> {
+		let Some(About { info, levels, price }) = self.known(Some(row)) else {
+			return Vec::new();
+		};
+		let mut badges = Vec::new();
+		if current {
+			badges.push(
+				ui::badge(stencil_i18n::tr!("overlays_picker.current"))
+					.key("current")
+					.tone("success"),
+			);
+		}
+		if info.reasons == Some(true) {
+			badges.push(ui::badge(stencil_i18n::tr!("overlays_picker.reasoning")).key("reasoning"));
+		}
+		if info.images == Some(true) {
+			badges.push(ui::badge(stencil_i18n::tr!("overlays_picker.images")).key("images"));
+		}
+		let mut facts: Vec<Value> = Vec::new();
+		let mut fact = |name, value: String| facts.push(fact(name, value));
+		if let Some(context) = info.context {
+			fact("overlays_picker.context", grouped(context));
+		}
+		if let Some(output) = info.output {
+			fact("overlays_picker.max_output", grouped(output));
+		}
+		if let Some(price) = price {
+			if free(price) {
+				fact("overlays_picker.price", stencil_i18n::tr!("overlays_picker.free").into_owned());
+			} else {
+				fact("overlays_picker.input_price", dollars(price.input));
+				fact("overlays_picker.output_price", dollars(price.output));
+				if let Some(cached) = price.cached {
+					fact("overlays_picker.cached_price", dollars(cached));
+				}
+			}
+		}
+		if let Some(multiplier) = info.multiplier {
+			fact("overlays_picker.premium_requests", format!("{multiplier}×"));
+		}
+		if let Some(levels) = levels.as_ref().filter(|levels| !levels.is_empty()) {
+			let names: Vec<&str> = levels.iter().map(|(_, name)| name.as_str()).collect();
+			fact("overlays_picker.thinking", names.join(", "));
+		}
+		if facts.is_empty() && badges.iter().len() == usize::from(current) {
+			return Vec::new();
+		}
+		let mut nodes: Vec<Node<Msg>> = vec![
+			ui::text(row.label.as_str())
+				.key("name")
+				.role("omp.picker.title")
+				.into(),
+		];
+		if !badges.is_empty() {
+			nodes.push(
+				ui::row()
+					.key("badges")
+					.gap("xs")
+					.wrap(true)
+					.children(badges)
+					.into(),
+			);
+		}
+		if !facts.is_empty() {
+			nodes.push(ui::kv().key("facts").prop("items", facts).into());
+		}
+		nodes
+	}
+}
+
+/// Whether `price` is none at all.
+fn free(price: &Price) -> bool {
+	price.input <= 0.0 && price.output <= 0.0
+}
+
+/// A price per million tokens: `$4`, `$0.25`, `$0.028`.
+fn dollars(amount: f64) -> String {
+	let text = format!("{amount:.3}");
+	let text = text.trim_end_matches('0').trim_end_matches('.');
+	match text.split_once('.') {
+		// Cents come in twos.
+		Some((_, cents)) if cents.len() == 1 => format!("${text}0"),
+		_ => format!("${text}"),
+	}
+}
+
+/// `id` as a name when the agent gave none.
+fn title_case(id: &str) -> String {
+	let mut chars = id.chars();
+	chars
+		.next()
+		.map_or_default(|first| first.to_uppercase().chain(chars).collect())
+}
+
+impl Picker {
+	/// An empty model switcher, `effort`'s values on its slider.
+	fn switcher(title: impl Into<String>, effort: Option<&acp::SessionConfigOption>) -> Self {
+		let mut picker = Self::new(MODELS, title, "cpu", "overlays_picker.noun_models");
+		picker.size = "md";
+		picker.kind = Kind::Models(Box::new(Models::new(effort)));
+		picker
+	}
+
+	/// The model switcher over model option `option`'s values, thought level
+	/// option `effort`'s on its slider.
+	pub fn models(
+		option: &acp::SessionConfigOption,
+		effort: Option<&acp::SessionConfigOption>,
+	) -> Option<Self> {
+		let acp::SessionConfigKind::Select(select) = &option.kind else {
+			return None;
+		};
+		let id = &option.id;
+		Some(Self::switcher(option.name.clone(), effort).listing(select, |o| {
+			if o.value == select.current_value {
+				Pick::Nothing
+			} else {
+				Pick::Model(ModelChoice::Config(id.clone(), o.value.clone()))
+			}
+		}))
+	}
+
+	/// The model switcher over the legacy `models` state (Gemini, Qwen,
+	/// `OpenCode`, Grok's `modelState`), the current one marked; picking
+	/// another sets it through `session/set_model`. Thought level option
+	/// `effort`'s values sit on its slider.
+	pub fn legacy_models(
+		models: &legacy::Models,
+		effort: Option<&acp::SessionConfigOption>,
+	) -> Self {
+		let mut picker =
+			Self::switcher(stencil_i18n::tr!("overlays_picker.title_models").into_owned(), effort);
+		picker.rows = models
+			.available
+			.iter()
+			.map(|m| {
+				let pick = if m.id == models.current {
+					Pick::Nothing
+				} else {
+					Pick::Model(ModelChoice::Legacy(m.id.clone()))
+				};
+				Row::new(m.id.as_str(), m.name.as_str(), pick).detail(m.description.clone())
+			})
+			.collect();
+		picker.mark_current(models.current.clone());
+		picker
+	}
+
+	/// Leads the list with the models used last, `recent` (newest first), the
+	/// current one ahead of them; with no other model among them the list
+	/// stays as it is.
+	pub fn recent(mut self, recent: &[String]) -> Self {
+		let current = self.current.clone();
+		let rank = |row: &Row| {
+			if current.as_ref() == Some(&row.id) {
+				return Some(0);
+			}
+			recent.iter().position(|id| *id == row.id).map(|at| at + 1)
+		};
+		if !self
+			.rows
+			.iter()
+			.any(|row| rank(row).is_some_and(|at| at > 0))
+		{
+			return self;
+		}
+		for row in &mut self.rows {
+			row.top = rank(row).is_some();
+			if row.top {
+				row.group = Some(stencil_i18n::tr!("overlays_picker.recent").into_owned());
+			} else if row.group.is_none() {
+				row.group = Some(stencil_i18n::tr!("overlays_picker.all_models").into_owned());
+			}
+		}
+		self.rows.sort_by_key(|row| rank(row).unwrap_or(usize::MAX));
+		self
+	}
+
+	/// Shows what is `known` about the models: columns for their context
+	/// window and price, the rest on the card beside the sheet.
+	pub fn informed(mut self, known: &Known) -> Self {
+		self.inform(known);
+		self
+	}
+
+	/// [`Self::informed`], once more is known.
+	pub(super) fn inform(&mut self, known: &Known) {
+		let Kind::Models(models) = &mut self.kind else {
+			return;
+		};
+		// Names the levels as the agent does.
+		let base = &models.levels;
+		let level = |id: &str| {
+			base
+				.iter()
+				.find(|(known, _)| known == id)
+				.cloned()
+				.unwrap_or_else(|| (id.to_owned(), title_case(id)))
+		};
+		// Only what the agent itself says.
+		let silent = Catalog::default();
+		let mut about = Vec::with_capacity(self.rows.len());
+		for row in &mut self.rows {
+			let listed = Listed {
+				id:          &row.id,
+				name:        Some(&row.label),
+				description: row.detail.as_deref(),
+				meta:        row.meta.as_ref(),
+			};
+			let Some(info) = known.catalog.get(&known.agent, listed) else {
+				continue;
+			};
+			let said = silent.get(&known.agent, listed).unwrap_or_default();
+			let levels = if !said.levels.is_empty() {
+				Some(said.levels.iter().map(|id| level(id)).collect())
+			} else if info.reasons == Some(false) {
+				Some(Vec::new())
+			} else {
+				// The directory's are the API's: the agent may take fewer.
+				let shared: Vec<Level> = base
+					.iter()
+					.filter(|(id, _)| info.levels.iter().any(|known| **known == **id))
+					.cloned()
+					.collect();
+				(shared.len() > 1).then_some(shared)
+			};
+			let price = said.price.or_else(|| info.price.filter(|_| known.billed));
+			if let Some(context) = info.context {
+				row.facts.insert("ctx".into(), json!(context));
+			}
+			let cost = match (&price, info.multiplier) {
+				(Some(price), _) if free(price) => {
+					Some(stencil_i18n::tr!("overlays_picker.free").into_owned())
+				},
+				(Some(price), _) => Some(format!(
+					"{}·{}",
+					dollars(price.input),
+					dollars(price.output).trim_start_matches('$')
+				)),
+				(None, Some(multiplier)) => Some(format!("{multiplier}×")),
+				(None, None) => None,
+			};
+			if let Some(cost) = cost {
+				row.facts.insert("price".into(), json!(cost));
+			}
+			about.push((row.id.clone(), About { info, levels, price }));
+		}
+		models.about = about;
+		let has = |fact: &str| self.rows.iter().any(|row| row.facts.contains_key(fact));
+		self.columns.clear();
+		if has("ctx") {
+			self.columns.push(json!({
+				"id": "ctx",
+				"head": stencil_i18n::tr!("overlays_picker.context_head"),
+				"format": "num",
+				"priority": 1,
+			}));
+		}
+		if has("price") {
+			let requests = models
+				.about
+				.iter()
+				.any(|(_, about)| about.info.multiplier.is_some());
+			let head = if requests {
+				stencil_i18n::tr!("overlays_picker.requests_head")
+			} else {
+				"$/M".into()
+			};
+			self
+				.columns
+				.push(json!({"id": "price", "head": head, "format": "price", "priority": 2}));
+		}
+	}
+
+	/// Moves the thinking slider `delta` steps, stopping at either end.
+	pub(super) fn step_level(&mut self, delta: isize) {
+		let selected = self.selected.clone();
+		let Self { kind: Kind::Models(models), rows, .. } = self else {
+			return;
+		};
+		let row = rows.iter().find(|row| Some(&row.id) == selected.as_ref());
+		let steps = models.steps(row);
+		let Some(last) = steps.len().checked_sub(1) else {
+			return;
+		};
+		let to = models.at(steps).saturating_add_signed(delta).min(last);
+		models.moved = Some(steps[to].0.clone());
+	}
+
+	/// Closes, setting the thought level the slider moved to: the current
+	/// model's, so nothing waits for a switch.
+	pub(super) fn keep_level(&self) -> Step {
+		let Kind::Models(models) = &self.kind else {
+			return Step::Close;
+		};
+		match (&models.option, models.moved(self.row(self.current.as_deref()))) {
+			(Some(option), Some(level)) => Step::Finish(Effect::SetConfig {
+				id:    option.clone(),
+				value: acp::SessionConfigOptionValue::value_id(level),
+			}),
+			_ => Step::Close,
+		}
+	}
+}

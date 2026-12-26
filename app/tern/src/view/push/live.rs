@@ -255,7 +255,10 @@ fn panes(s: &Session, host: HostId, stood: &[Stood], now: u64) -> Vec<activity::
 						)
 					})
 					.unwrap_or_default();
-				let ask = if state == AttentionState::Waiting {
+				// A sign-in has nothing to answer from here: its message says it.
+				let sign_in =
+					pane.status().and_then(|r| r.blocker) == Some(stencil_term::status::Blocker::Auth);
+				let ask = if state == AttentionState::Waiting && !sign_in {
 					screen
 						.and_then(|sc| crate::attention::prompt(sc, &msg))
 						.map(|p| activity::Ask {

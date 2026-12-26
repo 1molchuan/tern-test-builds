@@ -114,6 +114,19 @@ fn operate(
 			read.task = seen_from(session, home, &task, read.task);
 			return Ok(json!(read));
 		},
+		Operation::History { spec, turns } => {
+			let task = own(session, home, me, &spec)?;
+			let mut history = task_history(session, home, &task, turns)?;
+			history.task = history
+				.task
+				.map(|view| seen_from(session, home, &task, view));
+			return Ok(json!(history));
+		},
+		Operation::Archive(spec) => {
+			let task = own(session, home, me, &spec)?;
+			let view = archive_task(session, home, &task, true)?;
+			return Ok(json!(seen_from(session, home, &task, view)));
+		},
 		Operation::Start { agent, host, cwd, title, prompt, watch } => {
 			let at = node_from(session, home, host.as_deref())?;
 			let cwd = cwd.map(Into::into);
@@ -136,6 +149,10 @@ fn operate(
 		Operation::Watch { spec, on } => {
 			let task = own(session, home, me, &spec)?;
 			watch_task(session, home, &task, on)?
+		},
+		Operation::Model { spec, model } => {
+			let task = own(session, home, me, &spec)?;
+			switch_model(session, home, &task, &model)?
 		},
 		Operation::Cancel(spec) => {
 			let task = own(session, home, me, &spec)?;

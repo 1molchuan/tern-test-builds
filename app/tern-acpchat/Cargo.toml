@@ -29,6 +29,7 @@ tern-icons.workspace = true
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true
 stencil-time.workspace = true
+stencil-vim.workspace = true
 tern-sdk.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

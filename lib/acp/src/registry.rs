@@ -2,7 +2,8 @@
 //! adapter versions, and the icons of those without one of their own.
 
 use std::{
-	fs, io,
+	fs,
+	io::{self, Write as _},
 	path::{Path, PathBuf},
 	sync::atomic::{AtomicU64, Ordering},
 	time::{Duration, SystemTime},
@@ -147,17 +148,22 @@ pub fn icon_path(dirs: &Dirs, id: &str) -> PathBuf {
 	dirs.cache.join("icons").join(format!("{id}.svg"))
 }
 
-/// The HTTP agent for the registry and release notes: rustls with the
-/// platform's trust store, connecting within 10 s, each request done within 30
-/// s.
+/// The HTTP agent for the registry and release notes: each request done
+/// within 30 s.
 pub(crate) fn http_agent(user_agent: &str) -> ureq::Agent {
+	http_agent_within(user_agent, Duration::from_secs(30))
+}
+
+/// An HTTP agent whose requests are done within `timeout`: rustls with the
+/// platform's trust store, connecting within 10 s.
+pub(crate) fn http_agent_within(user_agent: &str, timeout: Duration) -> ureq::Agent {
 	let tls = TlsConfig::builder()
 		.provider(TlsProvider::Rustls)
 		.root_certs(RootCerts::PlatformVerifier)
 		.build();
 	let config = ureq::Agent::config_builder()
 		.tls_config(tls)
-		.timeout_global(Some(Duration::from_secs(30)))
+		.timeout_global(Some(timeout))
 		.timeout_connect(Some(Duration::from_secs(10)))
 		.user_agent(user_agent)
 		.build();
@@ -178,17 +184,51 @@ fn index_path(dirs: &Dirs) -> PathBuf {
 	dirs.cache.join("registry.json")
 }
 
-/// Writes `bytes` to `path` through a temp file of this write's own and a
-/// rename, creating its directory.
+/// Writes `bytes` to `path`, there whole or not at all and the user's alone,
+/// creating its directory.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+	write_atomic_with(path, |tmp| tmp.write_all(bytes))
+}
+
+/// Writes `path` through a temp file of this write's own, which `write`
+/// fills, and a rename. Whichever fails, the temp file goes.
+fn write_atomic_with(
+	path: &Path,
+	write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
 	if let Some(parent) = path.parent() {
 		fs::create_dir_all(parent)?;
 	}
 	static WRITES: AtomicU64 = AtomicU64::new(0);
-	let write = WRITES.fetch_add(1, Ordering::Relaxed);
-	let tmp = path.with_added_extension(format!("{}-{write}.tmp", std::process::id()));
-	fs::write(&tmp, bytes)?;
-	fs::rename(&tmp, path).inspect_err(|_| {
-		let _ = fs::remove_file(&tmp);
-	})
+	let nth = WRITES.fetch_add(1, Ordering::Relaxed);
+	let tmp = path.with_added_extension(format!("{}-{nth}.tmp", std::process::id()));
+	stencil_os::fs::private_files()
+		.write(true)
+		.create(true)
+		.truncate(true)
+		.open(&tmp)
+		.and_then(|mut file| write(&mut file))
+		.and_then(|()| fs::rename(&tmp, path))
+		.inspect_err(|_| {
+			let _ = fs::remove_file(&tmp);
+		})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_failed_write_leaves_the_old_file_and_no_part_of_the_new_one() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("state.json");
+		write_atomic(&path, b"old").unwrap();
+		let full = write_atomic_with(&path, |tmp| {
+			tmp.write_all(b"ne")?;
+			Err(io::ErrorKind::StorageFull.into())
+		});
+		assert_eq!(full.unwrap_err().kind(), io::ErrorKind::StorageFull);
+		assert_eq!(fs::read(&path).unwrap(), b"old");
+		assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+	}
 }

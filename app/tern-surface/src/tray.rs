@@ -100,6 +100,13 @@
 //! again") over the card's last line, which sends it, as does the menu's item
 //! again.
 //!
+//! A tray with `menus: true` says itself what each card offers: its menu is
+//! the card's own `actions.menu`, nothing more, on a read-only tray too.
+//!
+//! Agents the chat started through its host rather than in its program follow
+//! the program's cards, drawn from what the host says of them ([`hosted`]);
+//! without a tray of the program's the view makes one for them.
+//!
 //! The lane under the cards holds the scrubber, the counts per state (of
 //! agents and jobs: the done card counts as the `count` finished agents it
 //! stands for) and the Tape button (`button.sf-tray-tape`), which sends
@@ -225,8 +232,11 @@
 //! going back there ([`crate::View::tray_focused`]). Nothing in the tray
 //! opens omp's agents hub.
 
+pub mod hosted;
+
 use std::{collections::HashSet, fmt::NumBuffer, ops::Range};
 
+pub use hosted::{Delegate, DelegateAct, Model, Switch};
 use serde_json::{Value, json};
 use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
@@ -242,7 +252,7 @@ use crate::{
 	fleet::{self, Status},
 	kinds::{chips, motion::reformat, text},
 	props::Props,
-	view::{Cx, FitWhen, MenuItem, Mounted, Output, Pass, State, keyed_rows, place},
+	view::{Cx, FitWhen, MenuItem, Mounted, Output, Pass, State, keyed_rows, parse_menu, place},
 };
 
 /// The tray's role.
@@ -518,6 +528,12 @@ struct Card {
 	el:           NodeId,
 	/// An agent (`item: agent`): only agents move.
 	agent:        bool,
+	/// Only the tray can show it: a job, or an agent of the host's.
+	job:          bool,
+	/// Its `item`.
+	item:         String,
+	/// Its own menu, for a tray that sends them ([`Tray::menus`]).
+	menu:         Vec<MenuItem>,
 	/// Its session offers a model picker.
 	switch_model: bool,
 	/// It has a closer look (not `look: false`): else nothing expands for
@@ -626,8 +642,17 @@ pub struct Tray {
 	quiet:       bool,
 	/// The program can show transcripts, but controls neither jobs nor agents.
 	readonly:    bool,
+	/// Each card's menu is the one it sends (`menus`).
+	menus:       bool,
 	/// The producer supports actions on an explicit group.
 	batch:       bool,
+	/// The program hides its tray (`hidden`), which has nothing but its own
+	/// cards to show.
+	withheld:    bool,
+	/// The host's cards, after the program's ([`hosted`]), and which of its
+	/// lists they show.
+	hosted:      Vec<hosted::Drawn>,
+	hosted_rev:  u64,
 	/// When [`Tray::want`] last changed (ms).
 	want_since:  f64,
 	/// The cards are wanted: the tray has been live long enough
@@ -806,6 +831,26 @@ fn tray_mut<'s>(st: &'s mut State, id: &str) -> Option<&'s mut Tray> {
 		.and_then(|s| s.downcast_mut::<Tray>())
 }
 
+/// What a program sent of its tray; nothing for the view's own
+/// ([`hosted::stand`]).
+#[derive(Default)]
+struct Sent {
+	cards:     Vec<Card>,
+	/// The closer look's element and `ref`.
+	peek:      Option<(NodeId, String)>,
+	/// The `peek` prop.
+	peeked:    Option<String>,
+	/// The closer look's operations and how they went.
+	ev_states: Vec<(NodeId, String)>,
+	done_rows: Vec<(NodeId, String)>,
+	quiet:     bool,
+	readonly:  bool,
+	menus:     bool,
+	batch:     bool,
+	hidden:    bool,
+	focus:     Option<f64>,
+}
+
 /// Builds or patches the tray (see the module docs): places its cards in
 /// the document's order and its closer look in the panel, keeps the selection
 /// and moves focus into the row on a new `focus`.
@@ -832,16 +877,18 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		}
 	}
 	let t = m.state::<Tray>();
-	let Some((strip, panel)) = t.dom.as_ref().map(|d| (d.strip, d.peek)) else {
+	let Some(panel) = t.dom.as_ref().map(|d| d.peek) else {
 		return;
 	};
+	let menus = p.flag("menus");
 	let mut kids = Vec::with_capacity(cards.len() + 1);
 	let mut drawn = Vec::with_capacity(cards.len());
 	for cid in cards {
 		let Some(el) = cx.child(&cid) else { continue };
 		let Some(card) = doc.get(&cid) else { continue };
 		let cp = Props(card.props());
-		let agent = cp.str("item").unwrap_or("agent") == "agent";
+		let item = cp.str("item").unwrap_or("agent");
+		let agent = item == "agent";
 		kids.push(cid.clone());
 		drawn.push(Card {
 			r#ref: cp.str("ref").unwrap_or(&cid).to_owned(),
@@ -850,6 +897,13 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 			name: card_name(doc, card),
 			el,
 			agent,
+			job: item == "job",
+			item: item.to_owned(),
+			menu: if menus {
+				parse_menu(cp.obj("actions").map_or(&[], |a| a.arr("menu")))
+			} else {
+				Vec::new()
+			},
 			switch_model: cp.flag("switchModel"),
 			look: cp.bool("look") != Some(false),
 			count: cp.count("count").unwrap_or(1),
@@ -882,12 +936,62 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		});
 	}
 	m.kids = kids;
+	let readonly = p.flag("readonly");
+	show(
+		cx,
+		m,
+		Sent {
+			cards: drawn,
+			peek: peek_el,
+			peeked: p.str("peek").map(str::to_owned),
+			ev_states,
+			done_rows,
+			quiet: p.flag("quiet"),
+			readonly,
+			menus,
+			batch: p.flag("batch") && !readonly,
+			hidden: p.flag("hidden"),
+			focus: p.num("focus"),
+		},
+		pass.first,
+	);
+}
+
+/// Draws what the program `sent` and the host's cards after it, in the tray
+/// mounted as `m`.
+fn show(cx: &mut Cx<'_>, m: &mut Mounted, sent: Sent, first: bool) {
+	let Sent {
+		cards: mut drawn,
+		peek: peek_el,
+		peeked,
+		ev_states,
+		done_rows,
+		mut quiet,
+		readonly,
+		menus,
+		batch,
+		mut hidden,
+		focus,
+	} = sent;
+	let t = m.state::<Tray>();
+	let Some((strip, panel)) = t.dom.as_ref().map(|d| (d.strip, d.peek)) else {
+		return;
+	};
+	let added = hosted::draw(cx, t);
+	if !added.is_empty() {
+		// The program speaks for its own cards alone.
+		let settled = added
+			.iter()
+			.all(|c| matches!(c.status, Status::Done | Status::Stopped));
+		quiet = (quiet || drawn.is_empty()) && settled;
+		hidden &= !drawn.is_empty();
+		drawn.extend(added);
+	}
 	let now = cx.ui.now;
 	let phone = cx.env.phone;
 	let out_of_sight = cx.st.out_of_sight();
 	let cx_regions = cx.st.regions;
 	let ui = &mut *cx.ui;
-	let t = m.state::<Tray>();
 	let mut job = false;
 	for c in &drawn {
 		ui.add_class(c.el, "sf-tray-card");
@@ -896,12 +1000,8 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		ui.set_attr(c.el, "role", "option");
 		ui.set_attr(c.el, "id", card_dom_id(&c.id));
 		mark_status(ui, c.el, c);
-		let item = doc
-			.get(&c.id)
-			.and_then(|n| Props(n.props()).str("item"))
-			.unwrap_or("agent");
-		job |= item == "job" && (c.live() || c.status == Status::Failed);
-		ui.set_attr(c.el, "data-item", item.to_owned());
+		job |= c.job && (c.live() || c.status == Status::Failed);
+		ui.set_attr(c.el, "data-item", c.item.clone());
 		if c.look {
 			ui.remove_attr(c.el, "data-look");
 		} else {
@@ -912,8 +1012,10 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	}
 	t.cards = drawn;
 	t.phone = phone;
-	t.readonly = p.flag("readonly");
-	t.batch = p.flag("batch") && !t.readonly;
+	t.readonly = readonly;
+	t.menus = menus;
+	t.batch = batch;
+	t.withheld = hidden;
 	if t.batch {
 		if let Some(group) = &mut t.group {
 			group.retain(|el| t.cards.iter().any(|c| c.el == *el && c.batchable()));
@@ -940,7 +1042,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		.as_ref()
 		.map(|(_, r)| r.as_str())
 		.filter(|r| !r.is_empty())
-		.or_else(|| p.str("peek"));
+		.or(peeked.as_deref());
 	let peek_card = peek_el
 		.as_ref()
 		.and(peek_ref)
@@ -984,9 +1086,9 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	// Whether anything is still live: the cards follow it once settled
 	// ([`tick`]); on first sight or tab return at once.
 	let was = t.want();
-	t.quiet = p.flag("quiet");
+	t.quiet = quiet;
 	t.job = job;
-	if pass.first || out_of_sight {
+	if first || out_of_sight {
 		t.wants = t.want();
 	} else if t.want() != was {
 		t.want_since = now;
@@ -994,10 +1096,9 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	}
 	// A new `focus` asks for the keyboard (omp's ←←); its first value does
 	// not. While the cards are folded it also brings them in.
-	let focus = p.num("focus");
 	let ask = t.focus.is_some_and(|seen| seen != focus);
 	t.focus = Some(focus);
-	let shown = !cx.env.surfaces.env().no_tray && !p.flag("hidden") && !t.cards.is_empty();
+	let shown = !cx.env.surfaces.env().no_tray && !hidden && !t.cards.is_empty();
 	if ask && shown && !t.phone && !t.wants && !t.opened {
 		t.opened = true;
 		t.close_at = None;
@@ -1527,6 +1628,9 @@ fn build(cx: &mut Cx<'_>, el: NodeId, id: &str) -> Dom {
 			return;
 		};
 		ev.stop();
+		if hosted::press(st, ui, &key, ev) {
+			return;
+		}
 		let asks = match kill_ask(st, ui, &key, ev.target) {
 			Some(asks) => asks,
 			None if group_click(st, ui, &key, card, ev.mods) => return,
@@ -1569,7 +1673,9 @@ fn build(cx: &mut Cx<'_>, el: NodeId, id: &str) -> Dom {
 			let Some(card) = card_at(ui, ev.target) else {
 				return;
 			};
-			let Some(items) = tray_mut(st, &key).and_then(|t| card_menu(ui, t, card)) else {
+			let items = hosted::card_menu(st, &key, card)
+				.or_else(|| tray_mut(st, &key).and_then(|t| card_menu(ui, t, card)));
+			let Some(items) = items else {
 				return;
 			};
 			ev.stop();
@@ -1705,6 +1811,9 @@ fn build(cx: &mut Cx<'_>, el: NodeId, id: &str) -> Dom {
 	let key = id.to_owned();
 	cx.on(float, EventKind::Click, move |st, ui, ev| {
 		ev.stop();
+		if hosted::press(st, ui, &key, ev) {
+			return;
+		}
 		let card = card_at(ui, ev.target);
 		let asks = match card.and_then(|_| kill_ask(st, ui, &key, ev.target)) {
 			Some(asks) => asks,
@@ -1877,6 +1986,9 @@ fn card_menu(ui: &mut UiDocument, t: &mut Tray, card: NodeId) -> Option<Vec<Menu
 		}
 	}
 	let c = t.cards.iter().find(|c| c.el == card)?;
+	if t.menus {
+		return (!c.menu.is_empty()).then(|| c.menu.clone());
+	}
 	if c.r#ref == "done" || t.readonly {
 		return None;
 	}
@@ -2309,10 +2421,10 @@ fn opening(st: &mut State, ui: &mut UiDocument, id: &str, asks: &[Ask]) {
 
 /// Sends `asks` on tray `id` for a listening program.
 fn send(st: &mut State, id: &str, asks: Vec<Ask>) {
-	if !st.host.listens {
-		return;
-	}
 	for ask in asks {
+		if matches!(&ask, Ask::Open(r) if hosted::open(st, r)) || !st.host.listens {
+			continue;
+		}
 		let ev = match ask {
 			Ask::Kill { batch, value } => {
 				let act = if batch {
@@ -3016,6 +3128,7 @@ fn clocks(cx: &mut Cx<'_>, m: &mut Mounted) {
 		return;
 	};
 	let brief = t.squeeze != Squeeze::Roomy;
+	hosted::clocks(cx, t, brief);
 	if !brief && t.briefed.is_empty() {
 		return;
 	}
@@ -3293,12 +3406,24 @@ pub(crate) fn sync(cx: &mut Cx<'_>, keyboard: Option<Keyboard>) -> bool {
 	let tray = doc
 		.get("dock")
 		.and_then(|dock| doc.children(dock).find(|n| is_tray(n)));
-	let Some(tray) = tray else {
+	let id = if let Some(tray) = tray {
+		hosted::leave(cx);
+		let id = tray.id();
+		if hosted::moved(cx.st, id)
+			&& let Some((key, mut m)) = cx.st.nodes.remove_entry(id)
+		{
+			render(cx, tray, &mut m, Pass::REDRAW);
+			cx.st.nodes.insert(key, m);
+			cx.st.refit.push(id.to_owned());
+		}
+		id.to_owned()
+	} else if let Some(id) = hosted::stand(cx) {
+		id.to_owned()
+	} else {
 		cx.st.chrome.tray = None;
 		let dock = cx.st.regions[1];
 		return unride(cx.ui, dock) | unhook(cx.ui, dock);
 	};
-	let id = tray.id().to_owned();
 	let floor = crate::view::composer(cx).and_then(|el| {
 		let dock = cx.st.regions[1];
 		cx.ui
@@ -3334,7 +3459,7 @@ pub(crate) fn sync(cx: &mut Cx<'_>, keyboard: Option<Keyboard>) -> bool {
 	let dock = cx.st.regions[1];
 	// The program sees the daemon's features, not necessarily this viewer's.
 	// The setting can change without a new frame or a new tray node.
-	let hidden = cx.env.surfaces.env().no_tray || Props(tray.props()).flag("hidden");
+	let hidden = cx.env.surfaces.env().no_tray || tray_mut(cx.st, &id).is_some_and(|t| t.withheld);
 	let mut changed = cx.ui.has_class(el, "sf-hidden") != hidden;
 	if changed {
 		cx.ui.toggle_class(el, "sf-hidden", hidden);

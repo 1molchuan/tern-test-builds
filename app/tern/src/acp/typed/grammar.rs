@@ -27,6 +27,7 @@ pub(super) fn chat(cli: &str, args: &[String]) -> Option<Chat> {
 		"copilot" => read::<Copilot>(args),
 		"agy" => read::<Agy>(args),
 		"vibe" => read::<Vibe>(args),
+		"opencode" => read::<OpenCode>(args),
 		_ => None,
 	}
 }
@@ -869,6 +870,91 @@ impl Grammar for Vibe {
 	}
 }
 
+/// `OpenCode`'s subcommands: a first positional naming one isn't a folder.
+const OPENCODE_COMMANDS: &[&str] = &[
+	"acp",
+	"api",
+	"auth",
+	"debug",
+	"login",
+	"machine",
+	"mcp",
+	"mini",
+	"models",
+	"pair",
+	"plugin",
+	"reload",
+	"run",
+	"serve",
+	"service",
+	"session",
+	"stats",
+	"uninstall",
+	"update",
+	"upgrade",
+];
+
+/// `opencode`: a folder, the session (`--continue`, `--session ID`, a new
+/// one when there is none by that id), `--prompt`, `--auto`, and the model
+/// (`provider/model#variant`) and agent, which it takes with `mini` and
+/// `run`; its agents are the chat's modes. `--server` runs the CLI:
+/// `opencode acp` always starts a server of its own.
+#[derive(Default)]
+struct OpenCode;
+
+impl Grammar for OpenCode {
+	const FLAGS: &'static [Flag] = &[
+		flag(&["--continue", "-c"], Nothing, Continue),
+		flag(&["--session", "-s"], One, Own),
+		flag(&["--prompt"], One, Prompt),
+		flag(&["--model", "-m"], One, Own),
+		flag(&["--agent"], One, Mode),
+		flag(&["--auto", "--yolo", "--dangerously-skip-permissions"], Nothing, Own),
+		flag(&["--standalone"], Nothing, Ignore),
+		flag(&["--log-level"], One, Agent),
+		flag(&["--print-logs"], Nothing, Agent),
+	];
+	const STYLE: Style = Style::Gnu;
+
+	fn agent(&mut self, chat: &mut Chat, flag: &'static Flag, values: Vec<String>) -> Option<()> {
+		server_args(Self::STYLE, flag, values, &mut chat.forward.args);
+		Some(())
+	}
+
+	fn own(&mut self, chat: &mut Chat, flag: &'static Flag, values: Vec<String>) -> Option<()> {
+		let value = values.into_iter().next();
+		match flag.name() {
+			// The CLI says what is wrong with an id that can't be one.
+			"--session" => {
+				let id = value.filter(|id| id.starts_with("ses"))?;
+				set_start(chat, Start::Resume(id))?;
+			},
+			"--model" => {
+				let value = value?;
+				let (model, variant) = match value.split_once('#') {
+					Some((model, variant)) => (model, Some(variant)),
+					None => (value.as_str(), None),
+				};
+				if model.is_empty() || variant.is_some_and(str::is_empty) {
+					return None;
+				}
+				chat.model = Some(model.to_owned());
+				chat.effort = variant.map(str::to_owned);
+			},
+			"--auto" => chat.auto_approve = true,
+			_ => return None,
+		}
+		Some(())
+	}
+
+	fn word(&mut self, chat: &mut Chat, word: &str) -> Option<()> {
+		if word.is_empty() || chat.cwd.is_some() || OPENCODE_COMMANDS.contains(&word) {
+			return None;
+		}
+		chat.cwd = Some(PathBuf::from(word));
+		Some(())
+	}
+}
 #[cfg(test)]
 mod tests {
 	use tern_acpchat::Forward;
@@ -896,6 +982,10 @@ mod tests {
 
 	fn dirs(dirs: &[&str]) -> Vec<PathBuf> {
 		dirs.iter().map(PathBuf::from).collect()
+	}
+	#[expect(clippy::unnecessary_wraps, reason = "fills the chat's optional folder")]
+	fn folder(dir: &str) -> Option<PathBuf> {
+		Some(PathBuf::from(dir))
 	}
 
 	/// A chat whose agent gets `args` on its ACP server's command line.
@@ -944,6 +1034,16 @@ mod tests {
 			("agy", &["-c=false", "-r", ID], Some(at(Start::Resume(ID.into())))),
 			("vibe", &["--resume"], Some(at(Start::Pick(None)))),
 			("vibe", &["--resume", ID], Some(at(Start::Resume(ID.into())))),
+			("opencode", &["--continue"], Some(at(Start::Continue))),
+			(
+				"opencode",
+				&["-c", "../app"],
+				Some(Chat { cwd: folder("../app"), ..at(Start::Continue) }),
+			),
+			("opencode", &["--session", "ses_1a2B"], Some(at(Start::Resume("ses_1a2B".into())))),
+			("opencode", &["-s", "ses_1a2B"], Some(at(Start::Resume("ses_1a2B".into())))),
+			("opencode", &["--session=auth refactor"], None),
+			("opencode", &["-c", "-s", "ses_1a2B"], None),
 		];
 		for (cli, args, want) in cases {
 			assert_eq!(typed(cli, args), want, "{cli} {args:?}");
@@ -1068,6 +1168,31 @@ mod tests {
 				&["--approval-policy", "auto", "fix it"],
 				Some(Chat { mode: text("auto"), prompt: text("fix it"), ..Chat::default() }),
 			),
+			("opencode", &[], Some(Chat::default())),
+			("opencode", &["../app"], Some(Chat { cwd: folder("../app"), ..Chat::default() })),
+			("opencode", &["a", "b"], None),
+			(
+				"opencode",
+				&["--prompt", "fix it", "--standalone"],
+				Some(Chat { prompt: text("fix it"), ..Chat::default() }),
+			),
+			("opencode", &["--auto"], Some(Chat { auto_approve: true, ..Chat::default() })),
+			("opencode", &["--yolo"], Some(Chat { auto_approve: true, ..Chat::default() })),
+			(
+				"opencode",
+				&["--model", "openai/gpt-6.2#high", "--agent=plan"],
+				Some(Chat {
+					model: text("openai/gpt-6.2"),
+					effort: text("high"),
+					mode: text("plan"),
+					..Chat::default()
+				}),
+			),
+			(
+				"opencode",
+				&["-m", "openrouter/z-ai/glm"],
+				Some(Chat { model: text("openrouter/z-ai/glm"), ..Chat::default() }),
+			),
 		];
 		for (cli, args, want) in cases {
 			assert_eq!(typed(cli, args), want, "{cli} {args:?}");
@@ -1098,6 +1223,7 @@ mod tests {
 				])),
 			),
 			("copilot", &["--bash-env", "--mouse", "off"], Some(serving(&["--bash-env"]))),
+			("opencode", &["--log-level=debug"], Some(serving(&["--log-level", "debug"]))),
 		];
 		for (cli, args, want) in cases {
 			assert_eq!(typed(cli, args), want, "{cli} {args:?}");
@@ -1216,6 +1342,18 @@ mod tests {
 			("vibe", &["--auto-approve"]),
 			("vibe", &["--yolo"]),
 			("vibe", &["--agent", "reviewer"]),
+			("opencode", &["run", "fix it"]),
+			("opencode", &["serve"]),
+			("opencode", &["auth", "login"]),
+			("opencode", &["models"]),
+			("opencode", &["session", "list"]),
+			("opencode", &["mcp", "list"]),
+			("opencode", &["upgrade"]),
+			("opencode", &["--help"]),
+			("opencode", &["-h"]),
+			("opencode", &["--version"]),
+			("opencode", &["-v"]),
+			("opencode", &["--server", "http://localhost:4096"]),
 			("gemini", &["--model", "pro"]),
 		];
 		for (cli, args) in cases {

@@ -95,6 +95,13 @@
 			}
 		}
 
+		/* the head's end is the chevron's: an agent chat's Fold (no Kill beside it) ends the actions */
+		.sf-row[data-role='omp.agent.acts']:not(:has(> [data-click='tray.kill']))
+			> [data-click='agent.fold'] {
+			position: static;
+			margin-left: auto;
+		}
+
 		/* ---------- the HUD's agents segment: the composer's hold has it, so it takes no room, nor
 		   do the pill and the row it leaves empty; a segment after it loses its divider */
 		.ag-seg,

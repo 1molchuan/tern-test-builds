@@ -2,12 +2,14 @@
 //! updates (`transcript.rs`), never pre-rendered text. Views (`view/*`)
 //! derive TSP nodes from these.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, path::PathBuf};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use stencil_acp::{acp, ext, news::Notes};
+use stencil_filetype::FileType;
 
-use crate::transcript::Cost;
+use crate::{clips::Clips, composer, diagnostics::Problem, transcript::Cost};
 
 /// A button on a transcript card (`row role="omp.btn"`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +22,12 @@ pub enum CardAction {
 	Restart,
 	/// Reopen the sign-in overlay.
 	SignIn,
+	/// Send the failed turn's prompt again.
+	Retry,
+	/// Copy the error's message.
+	CopyError,
+	/// Open the model picker.
+	ChangeModel,
 }
 
 impl CardAction {
@@ -30,6 +38,9 @@ impl CardAction {
 			Self::Passthrough => stencil_i18n::tr!("model.passthrough", name = name),
 			Self::Restart => stencil_i18n::tr!("model.restart").into_owned(),
 			Self::SignIn => stencil_i18n::tr!("model.sign_in").into_owned(),
+			Self::Retry => stencil_i18n::tr!("model.retry").into_owned(),
+			Self::CopyError => stencil_i18n::tr!("model.copy_error").into_owned(),
+			Self::ChangeModel => stencil_i18n::tr!("model.change_model").into_owned(),
 		}
 	}
 
@@ -40,6 +51,18 @@ impl CardAction {
 			Self::Passthrough => "passthrough",
 			Self::Restart => "restart",
 			Self::SignIn => "sign-in",
+			Self::Retry => "retry-turn",
+			Self::CopyError => "copy-error",
+			Self::ChangeModel => "switch-model",
+		}
+	}
+
+	/// The shortcut that does the same.
+	pub const fn keys(self) -> Option<&'static str> {
+		match self {
+			Self::Retry => Some("F5"),
+			Self::ChangeModel => Some("⌥P"),
+			_ => None,
 		}
 	}
 }
@@ -89,6 +112,8 @@ pub enum Entry {
 	User(User),
 	/// One assistant turn.
 	Turn(Box<Turn>),
+	/// A command the user ran themselves (`!command`), as a shell call.
+	Shell(Box<Tool>),
 	/// A line from the app.
 	Notice {
 		/// Its color.
@@ -120,10 +145,75 @@ pub enum Entry {
 		/// How far it got.
 		state:  SetupState,
 	},
+	/// A background subagent or command ended.
+	Receipt(Receipt),
 	/// The agent's release notes (`omp.changelog`). For the user alone: they
 	/// never reach the agent, a copy or a stored session. `None` once a newer
 	/// card replaced it: it draws nothing, and no entry's index moves.
 	News(Option<Notes>),
+	/// A line where the conversation was cut.
+	Divider(Divider),
+	/// A side question and its answer (`/btw`): never part of the
+	/// conversation.
+	Aside(Aside),
+}
+
+/// Where the conversation was cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Divider {
+	/// The user went back to here.
+	Rewound {
+		/// How many prompts went with what followed.
+		turns: usize,
+		/// The rewind can still be undone.
+		undo:  bool,
+	},
+	/// This chat branched off another here.
+	Branched,
+}
+
+/// A side question (`/btw`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Aside {
+	/// What was asked.
+	pub question: String,
+	/// The answer so far.
+	pub answer:   String,
+	/// Where it stands.
+	pub state:    AsideState,
+	/// Shown as one line.
+	pub folded:   bool,
+	/// Why its session stays with the agent, when it does.
+	pub left:     Option<String>,
+	/// The `messageId` the answer's last chunk carried.
+	pub message:  Option<String>,
+}
+
+impl Aside {
+	/// `question`, being asked.
+	pub const fn new(question: String) -> Self {
+		Self {
+			question,
+			answer: String::new(),
+			state: AsideState::Asking,
+			folded: false,
+			left: None,
+			message: None,
+		}
+	}
+}
+
+/// Where a side question stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AsideState {
+	/// Waiting for the answer, or receiving it.
+	Asking,
+	/// Answered.
+	Done,
+	/// It got no answer, and why.
+	Failed(String),
+	/// Stopped by the user, or the agent went away.
+	Stopped,
 }
 
 /// A user prompt.
@@ -137,8 +227,12 @@ pub struct User {
 	pub blobs:       Vec<String>,
 	/// Resource links and embedded resources a replay carried, as chips.
 	pub attachments: Vec<Attachment>,
-	/// The replayed chunks' `messageId`: chunks of another id start another
-	/// card.
+	/// The long pastes in [`Self::text`], in order: each shows as a label.
+	pub pastes:      Vec<String>,
+	/// The images and media files that went with the text, to send again.
+	pub sent:        Vec<composer::Attachment>,
+	/// Its `messageId`, replayed or, from Claude, told soon after it was sent:
+	/// replayed chunks of another id start another card.
 	pub message:     Option<String>,
 	/// When it was sent (wall-clock ms).
 	pub at:          u64,
@@ -156,7 +250,16 @@ impl User {
 	/// A prompt of `text` with `images` images (counted, not shown), sent at
 	/// `at`.
 	pub const fn new(text: String, images: usize, at: u64) -> Self {
-		Self { text, images, blobs: Vec::new(), attachments: Vec::new(), message: None, at }
+		Self {
+			text,
+			images,
+			blobs: Vec::new(),
+			attachments: Vec::new(),
+			pastes: Vec::new(),
+			sent: Vec::new(),
+			message: None,
+			at,
+		}
 	}
 }
 
@@ -166,26 +269,44 @@ impl User {
 pub struct Attachment {
 	/// Its display name (the link's title or name, else the URI's last
 	/// segment).
-	pub name: String,
+	pub name:  String,
 	/// Its URI.
-	pub uri:  String,
+	pub uri:   String,
 	/// Its MIME type, when known.
-	pub mime: Option<String>,
+	pub mime:  Option<String>,
 	/// Its size in bytes, when known.
-	pub size: Option<u64>,
+	pub size:  Option<u64>,
+	/// How many lines of it the agent got, when its text went along
+	/// (`@file`).
+	pub lines: Option<usize>,
 }
 
 impl Attachment {
-	/// A transcript chip for an ACP audio block.
-	pub fn of_audio(audio: &acp::AudioContent) -> Self {
-		let name = stencil_filetype::FileType::from_mime(&audio.mime_type)
-			.map_or(audio.mime_type.as_str(), |kind| kind.label());
+	/// An ACP audio block, kept in `clips` so it can be played.
+	pub fn of_audio(audio: &acp::AudioContent, clips: Option<&Clips>) -> Self {
+		let kind = FileType::from_mime(&audio.mime_type);
+		let name = kind.map_or(audio.mime_type.as_str(), |kind| kind.label());
+		let size = base64_len(&audio.data);
+		let uri = clips
+			.and_then(|clips| clips.keep(&audio.data, size, kind))
+			.and_then(|path| stencil_os::path::file_url(&path))
+			.unwrap_or_default();
 		Self {
 			name: name.to_owned(),
-			uri:  String::new(),
+			uri,
 			mime: Some(audio.mime_type.clone()),
-			size: Some(base64_len(&audio.data)),
+			size: Some(size),
+			lines: None,
 		}
+	}
+
+	/// Whether it is a recording, by its type.
+	pub fn is_audio(&self) -> bool {
+		self
+			.mime
+			.as_deref()
+			.and_then(FileType::from_mime)
+			.is_some_and(|kind| kind.class() == stencil_filetype::Class::Audio)
 	}
 
 	/// A `resource_link`.
@@ -196,22 +317,25 @@ impl Attachment {
 			.filter(|t| !t.is_empty())
 			.unwrap_or(&link.name);
 		Self {
-			name: if name.is_empty() {
+			name:  if name.is_empty() {
 				uri_name(&link.uri).to_owned()
 			} else {
 				name.to_owned()
 			},
-			uri:  link.uri.clone(),
-			mime: link.mime_type.clone(),
-			size: link.size.and_then(|s| u64::try_from(s).ok()),
+			uri:   link.uri.clone(),
+			mime:  link.mime_type.clone(),
+			size:  link.size.and_then(|s| u64::try_from(s).ok()),
+			lines: None,
 		}
 	}
 
 	/// An embedded resource: text (its size is the text's) or a blob (its
 	/// size decoded from the base64 length).
 	pub fn of_resource(resource: &acp::EmbeddedResourceResource) -> Option<Self> {
+		let mut lines = None;
 		let (uri, mime, size) = match resource {
 			acp::EmbeddedResourceResource::TextResourceContents(t) => {
+				lines = Some(t.text.lines().count());
 				(&t.uri, t.mime_type.clone(), t.text.len() as u64)
 			},
 			acp::EmbeddedResourceResource::BlobResourceContents(b) => {
@@ -222,7 +346,7 @@ impl Attachment {
 		let name = stencil_encoding::percent::decode_str(uri_name(uri))
 			.unwrap_or_else(|| uri_name(uri).into())
 			.into_owned();
-		Some(Self { name, uri: uri.clone(), mime, size: Some(size) })
+		Some(Self { name, uri: uri.clone(), mime, size: Some(size), lines })
 	}
 }
 
@@ -270,7 +394,7 @@ pub enum TurnStatus {
 }
 
 /// Token counts of one turn (`PromptResponse.usage`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tokens {
 	/// All tokens.
 	pub total:       u64,
@@ -282,6 +406,30 @@ pub struct Tokens {
 	pub cache_read:  u64,
 	/// Prompt tokens written to the cache (`cachedWriteTokens`).
 	pub cache_write: u64,
+	/// Output tokens spent on reasoning (`thoughtTokens`).
+	pub reasoning:   u64,
+}
+
+impl Tokens {
+	/// How much of the prompt came from the cache, in whole percent; `None`
+	/// when the cache played no part.
+	pub fn cache_hit(&self) -> Option<u64> {
+		let prompt = self.input + self.cache_read + self.cache_write;
+		(self.cache_read + self.cache_write > 0)
+			.then(|| (self.cache_read * 100 + prompt / 2) / prompt.max(1))
+	}
+
+	/// `f` of each count of the two.
+	pub fn with(self, other: Self, f: impl Fn(u64, u64) -> u64) -> Self {
+		Self {
+			total:       f(self.total, other.total),
+			input:       f(self.input, other.input),
+			output:      f(self.output, other.output),
+			cache_read:  f(self.cache_read, other.cache_read),
+			cache_write: f(self.cache_write, other.cache_write),
+			reasoning:   f(self.reasoning, other.reasoning),
+		}
+	}
 }
 
 /// A failed prompt request.
@@ -314,6 +462,11 @@ pub struct Turn {
 	pub usage:       Option<Tokens>,
 	/// What it cost, when the session's cost moved during it.
 	pub cost:        Option<Cost>,
+	/// Output tokens per second as the agent measured them (Vibe).
+	pub rate:        Option<f64>,
+	/// The model that answered, when it isn't the one chosen: its name and
+	/// the chosen one's.
+	pub answered:    Option<(String, String)>,
 	/// Why it stopped early ("Stopped at the output limit").
 	pub warning:     Option<String>,
 	/// The failed request, for `TurnStatus::Error`.
@@ -344,6 +497,8 @@ impl Turn {
 			first: None,
 			usage: None,
 			cost: None,
+			rate: None,
+			answered: None,
 			warning: None,
 			error: None,
 			quota: None,
@@ -383,6 +538,11 @@ pub enum Block {
 	Notice(Notice),
 	/// A context compaction (`compaction_update`), one per `compactionId`.
 	Compaction(Compaction),
+	/// A background subagent or command of an earlier turn ended.
+	Receipt(Receipt),
+	/// The agent sending a failed request again on its own, every try of one
+	/// wait.
+	Retry(Retry),
 	/// A resource the agent sent that isn't drawn inline (a blob resource),
 	/// as a chip.
 	Attachment(Attachment),
@@ -450,12 +610,69 @@ pub struct Compaction {
 	pub status:  CompactionStatus,
 	/// The summary of the earlier conversation it kept.
 	pub summary: String,
+	/// Tokens in context before it.
+	pub before:  Option<u64>,
+	/// Tokens in context after it.
+	pub after:   Option<u64>,
+	/// Whether `before` and `after` are the agent's own count of this
+	/// compaction.
+	pub exact:   bool,
 	/// Why it failed.
 	pub error:   Option<String>,
 	/// When it started (wall-clock ms).
 	pub started: u64,
 	/// How long it ran, once settled (ms).
 	pub took:    Option<u64>,
+	/// The context window it made room in.
+	pub window:  Option<u64>,
+}
+
+impl Compaction {
+	/// Whether the context is still over 80% full after it.
+	pub const fn still_full(&self) -> bool {
+		matches!((self.after, self.window), (Some(after), Some(window)) if after * 5 > window * 4)
+	}
+}
+
+/// How a background subagent or command ended, where it did in the
+/// conversation: its own card may be far above.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Receipt {
+	/// Its call id.
+	pub call:  String,
+	/// A subagent, else a command.
+	pub agent: bool,
+	/// What it goes by.
+	pub name:  String,
+	/// How it ended.
+	pub ended: ToolStatus,
+	/// How long it ran (ms).
+	pub took:  u64,
+}
+
+/// A run of retries: the request failed, the agent waits and sends it again.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Retry {
+	/// Each failure, oldest first.
+	pub tries: Vec<Try>,
+	/// The turn went on or ended.
+	pub over:  bool,
+}
+
+/// One failure of a [`Retry`] and the wait after it. Agents tell different
+/// parts of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Try {
+	/// Which retry comes next, from 1.
+	pub attempt: Option<u32>,
+	/// How many the agent makes before it gives up.
+	pub of:      Option<u32>,
+	/// Why the request failed.
+	pub reason:  String,
+	/// When it failed (wall-clock ms).
+	pub at:      u64,
+	/// When the next attempt goes (wall-clock ms).
+	pub until:   Option<u64>,
 }
 
 /// A thought.
@@ -517,14 +734,25 @@ impl ToolStatus {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TermBuf {
 	/// The terminal's id.
-	pub id:     String,
+	pub id:      String,
 	/// Everything it printed.
-	pub output: String,
+	pub output:  String,
 	/// Its exit code, once it exited.
-	pub exit:   Option<i32>,
+	pub exit:    Option<i32>,
 	/// Whether it exited, also when no exit code came (Claude reports none
 	/// for a command that went to the background).
-	pub ended:  bool,
+	pub ended:   bool,
+	/// How long a command ran in the background, when the agent said (ms);
+	/// [`Tool::took`] is only its launch.
+	pub took:    Option<u64>,
+	/// What the agent said about a background command's end (Claude's
+	/// `Background command "…" completed (exit code 0)`).
+	pub summary: Option<String>,
+	/// The end of the file a background command writes to, followed while it
+	/// runs ([`Tool::output_path`]).
+	pub tail:    Option<String>,
+	/// The user stopped it: however it ended, it didn't fail.
+	pub stopped: bool,
 }
 
 /// One tool call, merged from `tool_call` and its `tool_call_update`s.
@@ -581,6 +809,9 @@ pub struct Tool {
 	/// A state note the card shows (`disconnected`: a subagent whose session
 	/// ended without a result, `needs input`: one waiting for the user).
 	pub note:       Option<&'static str>,
+	/// What is wrong with the files it edited, by absolute path: only files
+	/// with problems, and only while no later edit changed them.
+	pub problems:   Vec<(PathBuf, Vec<Problem>)>,
 }
 
 impl Tool {
@@ -607,6 +838,7 @@ impl Tool {
 			term: None,
 			images: Vec::new(),
 			note: None,
+			problems: Vec::new(),
 		}
 	}
 
@@ -626,6 +858,76 @@ impl Tool {
 		(self.name == "bash" || self.given.as_deref() == Some("Monitor"))
 			&& self.status == ToolStatus::Done
 			&& self.term.as_ref().is_some_and(|t| !t.ended)
+	}
+
+	/// Whether this is a command the agent runs in the background, or ran
+	/// there.
+	pub fn backgrounded(&self) -> bool {
+		let flag = |input: &Value| input.get("run_in_background").and_then(Value::as_bool);
+		self.given.as_deref() == Some("Monitor")
+			|| self.raw_input.as_ref().and_then(flag) == Some(true)
+			|| self.shell_pid().is_some()
+			|| self
+				.meta
+				.get("claudeCode")
+				.and_then(|claude| claude.get("toolResponse")?.get("backgroundTaskId"))
+				.is_some_and(Value::is_string)
+	}
+
+	/// The process of a command `OpenCode` runs in the background: nothing
+	/// else tells when it ends.
+	pub fn shell_pid(&self) -> Option<u32> {
+		let shell = ext::opencode::Shell::from_output(self.raw_output.as_ref()?)?;
+		shell.pid.filter(|_| shell.running)
+	}
+
+	/// The file a background command writes its output to: Claude's
+	/// `toolResponse.backgroundOutputPath`, or the one `OpenCode`'s answer
+	/// names.
+	pub fn output_path(&self) -> Option<&str> {
+		let claude = self.meta.get("claudeCode").and_then(|claude| {
+			claude
+				.pointer("/toolResponse/backgroundOutputPath")?
+				.as_str()
+		});
+		let named = || {
+			self.shell_pid()?;
+			self.content.iter().find_map(|content| match content {
+				acp::ToolCallContent::Content(content) => match &content.content {
+					acp::ContentBlock::Text(text) => text
+						.text
+						.lines()
+						.find_map(|line| line.strip_prefix("Output is streaming to: "))
+						.map(str::trim),
+					_ => None,
+				},
+				_ => None,
+			})
+		};
+		claude.or_else(named).filter(|path| !path.is_empty())
+	}
+
+	/// The command a shell call runs.
+	pub fn command(&self) -> Option<&str> {
+		let input = self.raw_input.as_ref()?;
+		["command", "CommandLine"]
+			.iter()
+			.find_map(|key| input.get(*key)?.as_str())
+	}
+
+	/// What a command goes by: what the agent says it does, else its first
+	/// line.
+	pub fn command_name(&self) -> &str {
+		let input = self.raw_input.as_ref();
+		let named = ["description", "toolSummary", "command", "CommandLine"]
+			.iter()
+			.find_map(|key| input?.get(*key)?.as_str().filter(|text| !text.is_empty()))
+			.unwrap_or(&self.title);
+		let line = named.trim().lines().next().unwrap_or_default();
+		if line.is_empty() {
+			return "Bash";
+		}
+		&line[..line.floor_char_boundary(240)]
 	}
 
 	/// Re-derives [`Tool::name`] (see [`tool_name`]).
@@ -685,13 +987,15 @@ pub fn meta_name(meta: Option<&acp::Meta>) -> Option<String> {
 /// itself: one per omp shape the view draws (`bash`, `proc`, `grep`, `glob`,
 /// `find`, `read`, `edit`, `write`, `notebook`, `web_search`, `task`, `ask`,
 /// `plan_mode`, `skill`, `todo`, `agent_control`, `review`, `compaction`,
-/// `image` for image generation), an MCP call's `mcp__server__tool`, else
-/// `tool`:
+/// `eval`, `image` for image generation), an MCP call's `mcp__server__tool`,
+/// else `tool`:
 ///
 /// - MCP: a given `mcp__…` name; Codex `mcpToolCall` (`_meta.is_mcp_tool_call`
 ///   or `rawInput {server, tool}`) and Antigravity's `call_mcp_tool` (`rawInput
 ///   {ServerName, ToolName}`) → `mcp__<server>__<tool>`; Codex MCP startup
 ///   failures (title `mcp__<server>__startup`) keep their title.
+/// - Copilot's subagent calls, which have no name (`agent_type` and `prompt` in
+///   the input) → `task`.
 /// - Codex items without a name: guardian reviews (`guardian_assessment:` ids)
 ///   → `review`; fuzzy file search (`fuzzyFileSearch.` ids) → `find`; collab
 ///   and legacy subagent items (`receiverThreadIds` / `agentThreadId`) →
@@ -729,6 +1033,9 @@ pub fn tool_name(tool: &Tool) -> Cow<'static, str> {
 	if let Some(given) = tool.given.as_deref() {
 		return Cow::Borrowed(alias(&given.to_ascii_lowercase(), tool));
 	}
+	if input("agent_type").is_some() && input("prompt").is_some() {
+		return Cow::Borrowed("task");
+	}
 	Cow::Borrowed(match tool.kind {
 		_ if tool.title == "Run invoke_subagent" => "task",
 		acp::ToolKind::Think if tool.title == "Compact conversation" => "compaction",
@@ -765,11 +1072,20 @@ fn alias(given: &str, tool: &Tool) -> &'static str {
 		"glob" | "ls" | "list_directory" => "glob",
 		"find" | "fuzzy_file_search" => "find",
 		"websearch" | "web_search" | "google_web_search" | "search_web" => "web_search",
-		"task" | "agent" | "invoke_subagent" => "task",
+		"task" | "agent" | "invoke_subagent" | "subagent" => "task",
 		"todowrite" | "todo" | "taskcreate" | "taskupdate" | "tasklist" | "taskget"
 		| "updatetodos" => "todo",
 		"exitplanmode" | "enterplanmode" | "createplan" => "plan_mode",
-		"askuserquestion" | "ask" => "ask",
+		"askuserquestion" | "ask_user_question" | "question" | "ask" => "ask",
+		// OpenCode's code mode.
+		"execute"
+			if tool
+				.raw_input
+				.as_ref()
+				.is_some_and(|i| i.get("code").is_some()) =>
+		{
+			"eval"
+		},
 		"skill" => "skill",
 		"sendmessage" | "taskstop" | "listagents" | "monitor" | "send_message"
 		| "manage_subagents" => "agent_control",

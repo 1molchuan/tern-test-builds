@@ -26,6 +26,10 @@
 //! Chromium, the word being typed is not marked while the caret is still in
 //! it; the mark appears once the caret leaves the word.
 //!
+//! An element that draws editable text of its own, without a text field,
+//! has it checked too ([`Document::check_text`]): each check that lands
+//! reaches it as a [`Spelled`] action, and it draws the marks itself.
+//!
 //! Paint draws the marks as a row of dots under the word, below the
 //! baseline and without affecting layout, in the `text-decoration-color`
 //! of the field's `::spelling-error` (default red).
@@ -75,6 +79,23 @@ pub struct SpellRequest {
 	pub generation: u64,
 }
 
+/// A check of an element's own text landed ([`Document::check_text`]):
+/// emitted at the element ([`Document::receive_action`]), empty when spell
+/// checking is off.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Spelled {
+	/// The misspelled words, as byte ranges of the text last given.
+	pub ranges: Vec<Range<usize>>,
+}
+
+/// The text an element has checked ([`Document::check_text`]), its node
+/// state.
+struct OwnText {
+	text:       String,
+	/// Counts its changes.
+	generation: u64,
+}
+
 /// A misspelled word shown in a text field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Misspelling {
@@ -101,6 +122,23 @@ pub(super) struct SpellState {
 	checker: Option<Arc<dyn SpellChecker>>,
 	/// Fields awaiting a check, oldest first, without duplicates.
 	queued:  Vec<NodeId>,
+	/// Elements with a text of their own to check ([`OwnText`]); removed
+	/// ones linger until the next one comes.
+	texts:   Vec<NodeId>,
+}
+
+/// `ranges` within `text`: in order, disjoint, on character boundaries; the
+/// others left out.
+fn valid(text: &str, mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+	ranges.retain(|r| r.start < r.end && text.get(r.clone()).is_some());
+	ranges.sort_unstable_by_key(|r| r.start);
+	let mut end = 0;
+	ranges.retain(|r| {
+		let apart = r.start >= end;
+		end = end.max(r.end);
+		apart
+	});
+	ranges
 }
 
 /// Whether `c` belongs to a word (apostrophes join contractions).
@@ -354,6 +392,45 @@ impl Document {
 		request(self, node);
 	}
 
+	/// Has `text`, which element `node` draws itself, spell-checked as a text
+	/// field's value is; `None` stops it. Every check of it that lands is
+	/// emitted at `node` as [`Spelled`]; one of an older text is dropped. The
+	/// same text again changes nothing.
+	pub fn check_text(&mut self, node: NodeId, text: Option<&str>) {
+		let Some(text) = text else {
+			if self.take_state::<OwnText>(node).is_some() {
+				self.input.spelling.texts.retain(|&n| n != node);
+				self.input.spelling.queued.retain(|&n| n != node);
+			}
+			return;
+		};
+		if !self.contains(node) {
+			return;
+		}
+		if let Some(own) = self.state_mut::<OwnText>(node) {
+			if own.text == text {
+				return;
+			}
+			text.clone_into(&mut own.text);
+			own.generation += 1;
+		} else {
+			self.set_state(node, OwnText { text: text.to_owned(), generation: 0 });
+			let mut texts = std::mem::take(&mut self.input.spelling.texts);
+			texts.retain(|&n| self.contains(n));
+			texts.push(node);
+			self.input.spelling.texts = texts;
+		}
+		self.queue_text(node);
+	}
+
+	/// Queues a check of `node`'s own text while there is a checker.
+	fn queue_text(&mut self, node: NodeId) {
+		let spelling = &mut self.input.spelling;
+		if spelling.checker.is_some() && !spelling.queued.contains(&node) {
+			spelling.queued.push(node);
+		}
+	}
+
 	/// Installs the spelling service (`None` turns spell checking off and
 	/// hides every mark) and re-checks the fields checked so far and the
 	/// focused one.
@@ -396,6 +473,13 @@ impl Document {
 		if !on {
 			self.input.spelling.queued.clear();
 		}
+		for node in self.input.spelling.texts.clone() {
+			if on {
+				self.queue_text(node);
+			} else {
+				self.emit(node, Spelled { ranges: Vec::new() });
+			}
+		}
 	}
 
 	/// Takes the queued checks: one per field, with its current value and
@@ -404,14 +488,23 @@ impl Document {
 		let queued = std::mem::take(&mut self.input.spelling.queued);
 		queued
 			.into_iter()
-			.filter(|&node| field::is_field(self, node) && active(self, node))
-			.map(|node| {
+			.filter_map(|node| {
+				if let Some(own) = self.state::<OwnText>(node) {
+					return Some(SpellRequest {
+						field:      node,
+						text:       own.text.clone(),
+						generation: own.generation,
+					});
+				}
+				if !field::is_field(self, node) || !active(self, node) {
+					return None;
+				}
 				let input = self.node(node).input.field();
-				SpellRequest {
+				Some(SpellRequest {
 					field:      node,
 					text:       input.value.clone(),
 					generation: input.generation,
-				}
+				})
 			})
 			.collect()
 	}
@@ -420,13 +513,20 @@ impl Document {
 	/// become its misspellings (ranges out of bounds or off character
 	/// boundaries are skipped). Returns `false`, changing nothing, when the
 	/// value changed since (`generation` is stale), the field is gone, or it
-	/// is no longer checked.
+	/// is no longer checked. An element's own text gets them as [`Spelled`].
 	pub fn apply_spelling(
 		&mut self,
 		field: NodeId,
 		generation: u64,
 		ranges: Vec<Range<usize>>,
 	) -> bool {
+		if let Some(own) = self.state::<OwnText>(field) {
+			if own.generation != generation || self.input.spelling.checker.is_none() {
+				return false;
+			}
+			let ranges = valid(&own.text, ranges);
+			return self.emit(field, Spelled { ranges });
+		}
 		if !field::is_field(self, field) || !active(self, field) {
 			return false;
 		}
@@ -434,23 +534,7 @@ impl Document {
 		if input.generation != generation {
 			return false;
 		}
-		let value = &input.value;
-		let mut ranges: Vec<Range<usize>> = ranges
-			.into_iter()
-			.filter(|r| {
-				r.start < r.end
-					&& r.end <= value.len()
-					&& value.is_char_boundary(r.start)
-					&& value.is_char_boundary(r.end)
-			})
-			.collect();
-		ranges.sort_unstable_by_key(|r| r.start);
-		let mut end = 0;
-		ranges.retain(|r| {
-			let apart = r.start >= end;
-			end = end.max(r.end);
-			apart
-		});
+		let ranges = valid(&input.value, ranges);
 		let state = input.spelling.get_or_insert_default();
 		if state.ranges != ranges {
 			state.ranges = ranges;

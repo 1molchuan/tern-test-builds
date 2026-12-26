@@ -17,7 +17,7 @@ use std::{
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use stencil_lsp::{
-	LspConfig, LspManager, ManagerEvent, ServerStatus,
+	DiagnosticsWatch, LspConfig, LspManager, ManagerEvent, ServerStatus,
 	manager::{DocumentStatus, HostEnvironment},
 	position::text_edits_to_changeset,
 	rpc::{IncomingMessage, OutgoingNotification, OutgoingResponse, read_frame, write_frame},
@@ -790,7 +790,9 @@ fn run_tests() {
 	typst_mgr.shutdown_all();
 
 	warm_servers(enabled_cfg.clone(), &file, &ts, initial);
-	transient_queries(LspConfig { idle_timeout_secs: 0, ..enabled_cfg }, &file, initial);
+	let short = LspConfig { idle_timeout_secs: 0, ..enabled_cfg };
+	transient_queries(short.clone(), &file, initial);
+	watched_files(short, &file, initial);
 	let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -895,6 +897,55 @@ fn transient_queries(cfg: LspConfig, file: &Path, initial: &str) {
 		.unwrap();
 	assert!(!Arc::ptr_eq(&client, &next));
 	mgr.shutdown_all();
+}
+
+/// Files no editor holds, followed for what the server says about them.
+fn watched_files(cfg: LspConfig, file: &Path, initial: &str) {
+	let mgr = LspManager::with_host_env(cfg.clone(), test_env);
+	let next = |watch: &DiagnosticsWatch| {
+		let heard = watch
+			.published
+			.recv_timeout(Duration::from_secs(10))
+			.expect("diagnostics");
+		(heard.text.to_string(), heard.diagnostics[0].message.clone())
+	};
+	let text = format!("// LIVE\n{initial}");
+	let first = mgr
+		.watch(file.to_owned(), Rope::from(text.as_str()))
+		.unwrap();
+	assert_eq!(next(&first), (text.clone(), "edited during startup".to_owned()));
+	let server = mgr.client_for(file).unwrap();
+	// Another chat's watch shares the server and hears at once what it said.
+	let second = mgr
+		.watch(file.to_owned(), Rope::from(text.as_str()))
+		.unwrap();
+	assert_eq!(next(&second), (text, "edited during startup".to_owned()));
+	assert!(Arc::ptr_eq(&server, &mgr.client_for(file).unwrap()));
+	// New text reaches the server, and what it says names that text.
+	let third = mgr.watch(file.to_owned(), Rope::from("// ERR")).unwrap();
+	for watch in [&first, &second, &third] {
+		assert_eq!(next(watch), ("// ERR".to_owned(), "found ERR marker".to_owned()));
+	}
+	drop((first, second));
+	assert!(mgr.client_for(file).is_some());
+	drop(third);
+	assert!(mgr.client_for(file).is_none(), "the server stops with its last file");
+	assert!(mgr.events().try_iter().all(|event| !matches!(event, ManagerEvent::Diagnostics { ref diagnostics, .. } if !diagnostics.is_empty())), "no editor hears of it");
+
+	// A server that cannot start ends the watch, and turning servers off does.
+	let mut missing = cfg.clone();
+	missing.servers.get_mut("rust").unwrap().command = Some("/no/such/server".to_owned());
+	mgr.set_config(missing);
+	if let Ok(watch) = mgr.watch(file.to_owned(), Rope::from(initial)) {
+		let ended = watch.published.recv_timeout(Duration::from_secs(10));
+		assert!(matches!(ended, Err(flume::RecvTimeoutError::Disconnected)));
+	}
+	mgr.set_config(cfg.clone());
+	let watch = mgr.watch(file.to_owned(), Rope::from(initial)).unwrap();
+	next(&watch);
+	mgr.set_config(LspConfig { enabled: false, ..cfg });
+	assert!(watch.published.is_disconnected());
+	assert!(mgr.watch(file.to_owned(), Rope::from(initial)).is_err());
 }
 
 fn await_status(

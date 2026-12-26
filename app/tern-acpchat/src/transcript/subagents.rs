@@ -1,10 +1,13 @@
 //! Subagent rows and fold lookups: tracking spawned agents and revealing their
 //! cards.
 
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 use super::*;
 use crate::agy;
+
+/// The note of a subagent waiting for the user.
+pub const NEEDS_INPUT: &str = "needs input";
 
 /// Local logs have their own tools. Native sessions share their tools and
 /// message payloads with the parent card and only index the event order.
@@ -88,6 +91,53 @@ impl Stream {
 	}
 }
 
+/// What a subagent used, as far as its agent says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spent {
+	/// Tokens over its whole run.
+	pub tokens:  Option<u64>,
+	/// Tokens in its context and the window.
+	pub context: Option<(u64, u64)>,
+	/// Calls it made.
+	pub tools:   Option<u64>,
+	/// How long it worked (ms).
+	pub took:    Option<u64>,
+}
+
+impl Spent {
+	/// `self`, and where it says nothing what `other` says.
+	fn or(self, other: Self) -> Self {
+		Self {
+			tokens:  self.tokens.or(other.tokens),
+			context: self.context.or(other.context),
+			tools:   self.tools.or(other.tools),
+			took:    self.took.or(other.took),
+		}
+	}
+}
+
+/// The state a Codex collab call gives a thread
+/// (`agentsStates[thread].status`).
+pub fn thread_status(status: &str) -> Option<ToolStatus> {
+	Some(match status {
+		"pendingInit" => ToolStatus::Pending,
+		"running" => ToolStatus::Running,
+		"completed" | "shutdown" => ToolStatus::Done,
+		"errored" | "notFound" => ToolStatus::Error,
+		"interrupted" => ToolStatus::Cancelled,
+		_ => return None,
+	})
+}
+
+/// A thread id short enough to name an agent by.
+pub fn short_id(id: &str) -> String {
+	if id.chars().count() <= 12 {
+		id.to_owned()
+	} else {
+		id.chars().take(8).collect()
+	}
+}
+
 /// A visible part of a native child session, in arrival order.
 pub enum ChildPart<'a> {
 	/// A message sent to the child.
@@ -115,9 +165,149 @@ pub struct Observed<'a> {
 	pub parent: &'a Transcript,
 	/// The revision of the turn containing the launch and all nested calls.
 	pub rev:    u64,
+	/// What the transcript keeps of it.
+	agent:      &'a Agent,
 }
 
 impl<'a> Observed<'a> {
+	/// Its session, when it has one of its own.
+	pub fn session(&self) -> Option<&'a str> {
+		Some(self.agent.id.as_str()).filter(|id| !id.is_empty())
+	}
+
+	/// Whether the client may stop its work now.
+	pub const fn stoppable(&self) -> bool {
+		self.agent.cancellable && !self.tool.status.settled()
+	}
+
+	/// Whether it waits for the user.
+	pub fn waits(&self) -> bool {
+		self.tool.note == Some(NEEDS_INPUT) && !self.tool.status.settled()
+	}
+
+	/// Whether it finished and the user hasn't looked since.
+	pub const fn unread(&self) -> bool {
+		self.tool.status.settled() && !self.agent.seen
+	}
+
+	/// What it was asked to do, whether or not its conversation shows it.
+	pub fn task(&self) -> &'a str {
+		self
+			.tool
+			.raw_input
+			.as_ref()
+			.and_then(|input| input.get("prompt"))
+			.and_then(Value::as_str)
+			.filter(|prompt| !prompt.trim().is_empty())
+			.unwrap_or(&self.agent.task)
+	}
+
+	/// The names of the subagents it runs under, outermost first.
+	pub fn above(&self) -> Vec<&'a str> {
+		self.owners().into_iter().map(Agent::label).collect()
+	}
+
+	/// The calls of the subagents it runs under, outermost first, and its own.
+	pub fn path(&self) -> impl Iterator<Item = &'a str> {
+		self
+			.owners()
+			.into_iter()
+			.chain([self.agent])
+			.map(|agent| agent.call.as_str())
+	}
+
+	/// The subagents it runs under, outermost first.
+	fn owners(&self) -> Vec<&'a Agent> {
+		let mut owners = Vec::with_capacity(self.agent.depth);
+		let mut at = self.agent.owner.as_deref();
+		while let Some(call) = at
+			&& owners.len() < 16
+			&& let Some(owner) = self.parent.agents.iter().find(|a| a.call == call)
+		{
+			owners.push(owner);
+			at = owner.owner.as_deref();
+		}
+		owners.reverse();
+		owners
+	}
+
+	/// What it used: its result's own figures (Claude's `AgentOutput`), else
+	/// what the agent said on the way.
+	pub fn spent(&self) -> Spent {
+		let result = self
+			.tool
+			.meta
+			.get("claudeCode")
+			.and_then(|c| c.get("toolResponse"));
+		let total = |key: &str| result?.get(key)?.as_u64();
+		let counted = self.tools() as u64;
+		Spent {
+			tokens:  total("totalTokens"),
+			context: None,
+			tools:   total("totalToolUseCount"),
+			took:    total("totalDurationMs"),
+		}
+		.or(self.agent.spent)
+		.or(Spent { tools: (counted > 0).then_some(counted), ..Spent::default() })
+	}
+
+	/// Why it failed, as the agent said when it ended.
+	pub fn why(&self) -> Option<&'a str> {
+		self.agent.why.as_deref()
+	}
+
+	/// Its latest `count` calls, oldest first.
+	pub fn latest(&self, count: usize) -> Vec<&'a Tool> {
+		let mut calls: Vec<&'a Tool> = match self.log {
+			Log::Native(_) => self
+				.tool
+				.children
+				.iter()
+				.rev()
+				.filter_map(|id| self.parent.tool(id))
+				.take(count)
+				.collect(),
+			Log::Local(log) => log
+				.items
+				.iter()
+				.rev()
+				.filter_map(|item| match &item.entry {
+					Entry::Turn(turn) => Some(turn.blocks.iter().rev()),
+					_ => None,
+				})
+				.flatten()
+				.filter_map(|block| match block {
+					Block::Tool(tool) => Some(&**tool),
+					_ => None,
+				})
+				.take(count)
+				.collect(),
+		};
+		calls.reverse();
+		calls
+	}
+
+	/// When it last did something (wall-clock ms).
+	pub fn acted(&self) -> u64 {
+		let end = |tool: &Tool| tool.started + tool.took.unwrap_or(0);
+		self
+			.latest(1)
+			.first()
+			.map_or(0, |call| end(call))
+			.max(end(self.tool))
+	}
+
+	/// The last thing it said.
+	pub fn said(&self) -> Option<Cow<'a, str>> {
+		match self.log {
+			Log::Local(log) => log.last_assistant_text().map(Cow::Owned),
+			Log::Native(_) => self.parts().rev().find_map(|part| match part {
+				ChildPart::Reply(text) if !text.trim().is_empty() => Some(Cow::Borrowed(text)),
+				_ => None,
+			}),
+		}
+	}
+
 	/// Number of tools launched, including calls still running.
 	pub fn tools(&self) -> usize {
 		match self.log {
@@ -155,7 +345,7 @@ impl<'a> Observed<'a> {
 
 	/// Latest activity, keeping reports in order with the calls that preceded
 	/// them.
-	pub fn activity(&self) -> &str {
+	pub fn activity(&self) -> &'a str {
 		let Log::Local(log) = self.log else {
 			return match self.parts().next_back() {
 				Some(ChildPart::Call(tool)) => tool.title.as_str(),
@@ -191,8 +381,36 @@ impl<'a> Observed<'a> {
 }
 
 impl Agent {
+	/// A subagent that just started, its card call `call`.
+	const fn new(log: Log, call: String, name: String, task: String, seen: bool) -> Self {
+		Self {
+			log,
+			alias: None,
+			id: String::new(),
+			call,
+			owner: None,
+			name,
+			task,
+			depth: 0,
+			state: None,
+			cancellable: false,
+			prompted: false,
+			dismissed: false,
+			spent: Spent { tokens: None, context: None, tools: None, took: None },
+			why: None,
+			seen,
+			thread: false,
+		}
+	}
+
 	fn label(&self) -> &str {
 		self.alias.as_deref().unwrap_or(&self.name)
+	}
+
+	/// Whether it has a session of its own, which goes on past the turn that
+	/// started it. A task that is a call of its parent's ends with that call.
+	pub(super) const fn outlives_its_turn(&self) -> bool {
+		!self.id.is_empty() || matches!(self.log, Log::Local(_))
 	}
 }
 
@@ -247,11 +465,19 @@ impl Transcript {
 	pub fn subagent(&mut self, owner: Option<&str>, update: Subagent, now: u64) {
 		match update {
 			Subagent::Spawned { id, name, task, prompt } => {
-				if self
+				if let Some(agent) = self
 					.agents
-					.iter()
-					.any(|agent| agent.id == id && agent.state.is_none())
+					.iter_mut()
+					.find(|agent| agent.id == id && agent.state.is_none())
 				{
+					if agent.thread {
+						// A collab call named it first.
+						agent.thread = false;
+						agent.task = task;
+						let call = agent.call.clone();
+						self.rename(&call, &name);
+						return;
+					}
 					tracing::debug!(id, "subagent announced again while running; ignored");
 					return;
 				}
@@ -274,18 +500,15 @@ impl Transcript {
 				tool.resolve();
 				self.place(tool, parent.clone(), now);
 				self.threads.insert(id.clone(), call.clone());
+				let alias = self.alias(&name, &call);
+				let seen = self.live.is_none();
+				let log = Log::Native(Stream::default());
 				self.agents.push(Agent {
-					log: Log::Native(Stream::default()),
-					alias: self.alias(&name, &call),
+					alias,
 					id,
-					call,
 					owner: parent,
-					name,
-					task,
 					depth,
-					state: None,
-					cancellable: false,
-					prompted: false,
+					..Agent::new(log, call, name, task, seen)
 				});
 			},
 			Subagent::State { id, state } => {
@@ -312,7 +535,329 @@ impl Transcript {
 					tool.took = Some(now.saturating_sub(tool.started));
 				});
 				self.end_child_calls(&call, status, now);
+				self.agent_receipt(&call, status, now);
 			},
+		}
+	}
+
+	/// The subagent of call `call` is called `name` from here on.
+	fn rename(&mut self, call: &str, name: &str) {
+		let alias = self.alias(name, call);
+		if let Some(agent) = self.agents.iter_mut().find(|agent| agent.call == call) {
+			agent.alias = alias;
+			name.clone_into(&mut agent.name);
+		}
+		self.with_tool(call, |tool| {
+			set_input(tool, "name", name);
+			name.clone_into(&mut tool.title);
+		});
+	}
+
+	/// Observes call `call` when it is a subagent's whole life: Claude's
+	/// `Task`, Cursor's and others', whose calls and messages name it as their
+	/// parent. What it is asked may arrive after the call, and names it.
+	pub(super) fn track_task(&mut self, call: &str) {
+		let Some(tool) = self.tool(call) else {
+			return;
+		};
+		let is_task = tool.given.as_deref().is_some_and(|given| {
+			matches!(given.to_ascii_lowercase().as_str(), "task" | "agent" | "subagent")
+		});
+		if !is_task || !receiver_threads(tool).is_empty() {
+			return;
+		}
+		let input = |key: &str| {
+			let value = tool.raw_input.as_ref()?.get(key)?.as_str()?;
+			value.lines().map(str::trim).find(|line| !line.is_empty())
+		};
+		// `OpenCode`'s follow-up to a subagent already here.
+		if input("sessionID").is_some_and(|id| self.agents.iter().any(|agent| agent.id == id)) {
+			return;
+		}
+		let name = input("name")
+			.or_else(|| input("description"))
+			.or_else(|| input("subagent_type"))
+			.unwrap_or("agent")
+			.to_owned();
+		let task = input("description")
+			.or_else(|| input("prompt"))
+			.unwrap_or_default()
+			.to_owned();
+		if let Some(at) = self.agents.iter().position(|agent| agent.call == call) {
+			if !self.agents[at].outlives_its_turn()
+				&& (self.agents[at].name != name || self.agents[at].task != task)
+			{
+				let alias = self.alias(&name, call);
+				let agent = &mut self.agents[at];
+				(agent.alias, agent.name, agent.task) = (alias, name, task);
+			}
+			return;
+		}
+		// What came before it was known for a subagent's: its calls, then
+		// what it said.
+		let mut stream = Stream::default();
+		(0..tool.children.len()).for_each(|index| stream.call(index));
+		for (text, thought) in [(&tool.thought, true), (&tool.said, false)] {
+			if !text.is_empty() {
+				stream.chunk(0..text.len(), thought);
+			}
+		}
+		let owner = tool.parent.clone();
+		let depth = self
+			.agents
+			.iter()
+			.find(|agent| Some(&agent.call) == owner.as_ref())
+			.map_or_default(|agent| agent.depth + 1);
+		let alias = self.alias(&name, call);
+		let seen = self.live.is_none();
+		self.agents.push(Agent {
+			alias,
+			owner,
+			depth,
+			..Agent::new(Log::Native(stream), call.to_owned(), name, task, seen)
+		});
+	}
+
+	/// An older Codex tells of its subagents only by the threads its collab
+	/// calls name (`receiverThreadIds`, `agentThreadId`): each thread is a
+	/// subagent of its own, with a card under the call that first named it,
+	/// and stands where the latest call says (`agentsStates`,
+	/// `activityKind`). The call itself ends once it handed the work over.
+	pub(super) fn claim_threads(&mut self, id: &str, threads: Vec<String>, now: u64) {
+		for thread in threads {
+			let Some(input) = self.tool(id).and_then(|tool| tool.raw_input.as_ref()) else {
+				return;
+			};
+			let field = |key: &str| {
+				input
+					.get(key)
+					.and_then(Value::as_str)
+					.filter(|text| !text.trim().is_empty())
+			};
+			let state = input.get("agentsStates").and_then(|all| all.get(&thread));
+			let status = state
+				.and_then(|s| s.get("status"))
+				.and_then(Value::as_str)
+				.and_then(thread_status)
+				.or_else(|| {
+					Some(match field("activityKind")? {
+						"started" | "interacted" => ToolStatus::Running,
+						"completed" => ToolStatus::Done,
+						"interrupted" => ToolStatus::Cancelled,
+						_ => return None,
+					})
+				});
+			let report = state
+				.and_then(|s| s.get("message"))
+				.and_then(Value::as_str)
+				.filter(|text| !text.trim().is_empty())
+				.map(str::to_owned);
+			if !self.agents.iter().any(|agent| agent.id == thread) {
+				let name = field("agentPath")
+					.and_then(|path| path.rsplit('/').find(|part| !part.is_empty()))
+					.map_or_else(|| short_id(&thread), str::to_owned);
+				let prompt = field("prompt").unwrap_or_default().to_owned();
+				let (model, effort) =
+					(field("model").map(str::to_owned), field("reasoningEffort").map(str::to_owned));
+				// The subagent whose call this is runs it.
+				let owner = self
+					.tool(id)
+					.and_then(|tool| tool.parent.as_ref())
+					.and_then(|parent| self.agents.iter().find(|agent| agent.call == *parent));
+				let (owner, depth) =
+					(owner.map(|a| a.call.clone()), owner.map_or_default(|a| a.depth + 1));
+				let mut tool = Tool::new(thread.clone(), now);
+				tool.given = Some("Agent".to_owned());
+				tool.title.clone_from(&name);
+				tool.kind = acp::ToolKind::Think;
+				tool.status = ToolStatus::Running;
+				tool.raw_input = Some(json!({ "name": name }));
+				for (key, value) in
+					[("prompt", Some(prompt.clone())), ("model", model), ("effort", effort)]
+				{
+					set_input(&mut tool, key, value.as_deref().unwrap_or_default());
+				}
+				tool.resolve();
+				self.place(tool, Some(id.to_owned()), now);
+				self.threads.insert(thread.clone(), thread.clone());
+				let alias = self.alias(&name, &thread);
+				let seen = self.live.is_none();
+				self.agents.push(Agent {
+					alias,
+					id: thread.clone(),
+					owner,
+					depth,
+					thread: true,
+					..Agent::new(Log::Native(Stream::default()), thread.clone(), name, prompt, seen)
+				});
+			}
+			let live = self.live.is_some();
+			let Some(agent) = self
+				.agents
+				.iter_mut()
+				.find(|agent| agent.id == thread && agent.thread)
+			else {
+				continue;
+			};
+			let Some(status) = status else { continue };
+			agent.seen &= status.settled() || !live;
+			if status == ToolStatus::Error {
+				agent.why.clone_from(&report);
+			}
+			let call = agent.call.clone();
+			let said = self.with_tool(&call, |tool| {
+				if tool.status != status {
+					tool.status = status;
+					tool.took = status.settled().then(|| now.saturating_sub(tool.started));
+				}
+				let start = tool.said.len();
+				if status == ToolStatus::Done
+					&& let Some(report) = report.filter(|report| !tool.said.contains(report.trim()))
+				{
+					tool.said.push_str(&report);
+				}
+				start..tool.said.len()
+			});
+			if let Some(range) = said.filter(|range| !range.is_empty())
+				&& let Some(stream) = self.stream_mut(&call)
+			{
+				stream.chunk(range, false);
+			}
+			if status.settled() {
+				self.end_child_calls(&call, status, now);
+			}
+		}
+	}
+
+	/// The turn ended. An older Codex says how a subagent ended only when it
+	/// waits for it: one it never waited for ended with its last message.
+	pub(super) fn end_threads(&mut self, now: u64) {
+		let ended: Vec<String> = self
+			.agents
+			.iter()
+			.filter(|agent| {
+				let Log::Native(stream) = &agent.log else {
+					return false;
+				};
+				agent.thread
+					&& matches!(stream.parts.last(), Some(Part::Said(_)))
+					&& self
+						.tool(&agent.call)
+						.is_some_and(|tool| !tool.status.settled())
+			})
+			.map(|agent| agent.call.clone())
+			.collect();
+		for call in ended {
+			self.with_tool(&call, |tool| finish_call(tool, ToolStatus::Done, now));
+			self.end_child_calls(&call, ToolStatus::Done, now);
+		}
+	}
+
+	/// Keeps what the agent said subagent `id` (its session or its card's
+	/// call) used.
+	pub fn subagent_spent(&mut self, id: &str, spent: Spent) {
+		let Some(agent) = self
+			.agents
+			.iter_mut()
+			.rev()
+			.find(|agent| agent.id == id || agent.call == id)
+		else {
+			return;
+		};
+		let spent = spent.or(agent.spent);
+		if agent.spent != spent {
+			agent.spent = spent;
+			let call = agent.call.clone();
+			self.with_tool(&call, |_| {});
+		}
+	}
+
+	/// The user looked at the subagent of call `call`: once it finished, its
+	/// result isn't new any more.
+	pub fn saw_subagent(&mut self, call: &str) {
+		if self.tool(call).is_some_and(|tool| tool.status.settled())
+			&& let Some(agent) = self.agents.iter_mut().find(|agent| agent.call == call)
+		{
+			agent.seen = true;
+		}
+	}
+
+	/// The user saw every finished subagent's result.
+	pub fn saw_finished(&mut self) {
+		let finished: Vec<String> = self
+			.observed()
+			.filter(|agent| agent.unread())
+			.map(|agent| agent.tool.id.clone())
+			.collect();
+		for call in finished {
+			self.saw_subagent(&call);
+		}
+	}
+
+	/// The user wrote `text` to the subagent of session `id`: it joins its
+	/// conversation, its assignment staying what it was.
+	pub fn told_subagent(&mut self, id: &str, text: String) {
+		let Some(call) = self.threads.get(id).cloned() else {
+			return;
+		};
+		// No message of the agent's has such an id.
+		let key = (String::new(), format!("tern:{}", self.relays.len()));
+		if let Some(stream) = self.stream_mut(&call) {
+			stream.relay(key.clone());
+			self
+				.relays
+				.insert(key, Relay { call: call.clone(), to_child: true, text });
+			self.with_tool(&call, |_| {});
+		}
+	}
+
+	/// Subagent `id` (its session or its card's call) runs on `model`, and
+	/// failed for `why`, as far as its agent says.
+	pub fn subagent_told(&mut self, id: &str, model: Option<&str>, why: Option<String>) {
+		let Some(agent) = self
+			.agents
+			.iter_mut()
+			.rev()
+			.find(|agent| agent.id == id || agent.call == id)
+		else {
+			return;
+		};
+		if why.is_some() {
+			agent.why = why;
+		}
+		let call = agent.call.clone();
+		self.with_tool(&call, |tool| {
+			if let Some(model) = model {
+				set_input(tool, "model", model);
+			}
+		});
+	}
+
+	/// The subagent of session `id` asks the user something.
+	pub fn asks(&mut self, id: &str) {
+		if let Some(call) = self.threads.get(id).cloned() {
+			self.with_tool(&call, |tool| tool.note = Some(NEEDS_INPUT));
+		}
+	}
+
+	/// The first subagent waiting for the user.
+	pub fn waiting_subagent(&self) -> Option<&str> {
+		self
+			.observed()
+			.find(Observed::waits)
+			.map(|agent| agent.name)
+	}
+
+	/// The user answered a request: whoever waited goes on, and one still
+	/// waiting has a request of its own up next.
+	pub fn answered(&mut self) {
+		let waiting: Vec<String> = self
+			.observed()
+			.filter(Observed::waits)
+			.map(|agent| agent.tool.id.clone())
+			.collect();
+		for call in waiting {
+			self.with_tool(&call, |tool| tool.note = None);
 		}
 	}
 
@@ -328,7 +873,10 @@ impl Transcript {
 		for tool in &mut turn.nested {
 			if tool.parent.as_deref() == Some(call)
 				&& !tool.status.settled()
-				&& !self.agents.iter().any(|a| a.call == tool.id)
+				&& !self
+					.agents
+					.iter()
+					.any(|a| a.call == tool.id && a.outlives_its_turn())
 			{
 				finish_call(tool, status, now);
 			}
@@ -371,18 +919,11 @@ impl Transcript {
 			.unwrap_or(id)
 			.to_owned();
 		let task = input("Prompt").unwrap_or_default().to_owned();
+		let alias = self.alias(&name, id);
+		let seen = self.live.is_none();
 		self.agents.push(Agent {
-			log: Log::Local(Box::default()),
-			alias: self.alias(&name, id),
-			id: String::new(),
-			call: id.to_owned(),
-			owner: None,
-			name,
-			task,
-			depth: 0,
-			state: None,
-			cancellable: false,
-			prompted: false,
+			alias,
+			..Agent::new(Log::Local(Box::default()), id.to_owned(), name, task, seen)
 		});
 		self.with_tool(id, |tool| {
 			tool.status = ToolStatus::Running;
@@ -416,6 +957,7 @@ impl Transcript {
 			return;
 		}
 		agent.id = update.session;
+		agent.seen &= update.status.settled();
 		for step in update.steps {
 			log.apply_step(step, parent, &agent.id);
 		}
@@ -449,6 +991,18 @@ impl Transcript {
 			tool.took = status.settled().then(|| now.saturating_sub(tool.started));
 			tool.said = report.unwrap_or_default();
 		});
+		if status.settled() && !old_status.settled() {
+			self.agent_receipt(&update.call, status, now);
+		}
+	}
+
+	/// The tray's name for the subagent of call `call`.
+	pub(super) fn agent_name(&self, call: &str) -> Option<&str> {
+		self
+			.agents
+			.iter()
+			.find(|agent| agent.call == call)
+			.map(Agent::label)
 	}
 
 	/// The tray's name for the subagent running session `id`.
@@ -486,6 +1040,9 @@ impl Transcript {
 	pub(crate) fn observed(&self) -> impl Iterator<Item = Observed<'_>> {
 		self.agents.iter().filter_map(|a| {
 			let tool = self.tool(&a.call)?;
+			if a.dismissed && tool.status.settled() {
+				return None;
+			}
 			let prompt = match &a.log {
 				Log::Local(_) => a.task.as_str(),
 				Log::Native(_) if a.prompted => "",
@@ -502,6 +1059,7 @@ impl Transcript {
 				prompt,
 				log: &a.log,
 				parent: self,
+				agent: a,
 				rev: self.items[self.tools[&a.call].entry].rev,
 			})
 		})
@@ -512,38 +1070,78 @@ impl Transcript {
 		Some(&mut self.agents.iter_mut().find(|a| a.call == call)?.log)
 	}
 
+	/// Puts every finished subagent away.
+	pub fn dismiss_finished(&mut self) {
+		let finished: Vec<String> = self
+			.observed()
+			.filter(|agent| agent.tool.status.settled())
+			.map(|agent| agent.tool.id.clone())
+			.collect();
+		for call in finished {
+			self.dismiss_subagent(&call);
+		}
+	}
+
+	/// Puts the finished subagent of call `call` away; one woken up again is
+	/// back. Its card stays in the transcript.
+	pub fn dismiss_subagent(&mut self, call: &str) {
+		if !self.tool(call).is_some_and(|tool| tool.status.settled()) {
+			return;
+		}
+		if let Some(agent) = self.agents.iter_mut().find(|agent| agent.call == call) {
+			agent.dismissed = true;
+			let entry = self.tools[call].entry;
+			self.items[entry].rev += 1;
+		}
+	}
+
 	/// Stop observing when switching to a different session without a replay.
 	pub(crate) fn forget_observed(&mut self) {
 		self.agent_gone(now_ms());
 		// The old entries remain in scrollback without their Open actions.
-		for agent in &self.agents {
-			if let Some(loc) = self.tools.get(&agent.call) {
-				self.items[loc.entry].rev += 1;
-			}
-		}
+		self.touch_agents();
 		self.agents.clear();
 		self.threads.clear();
 		self.relays.clear();
 		self.unplaced.clear();
 	}
 
+	/// Redraws the subagents' cards: their Open actions come or go.
+	pub(super) fn touch_agents(&mut self) {
+		for agent in &self.agents {
+			if let Some(loc) = self.tools.get(&agent.call) {
+				self.items[loc.entry].rev += 1;
+			}
+		}
+	}
+
 	/// The subagents of the open session (roster), depth-first: each one
 	/// right after its owner, siblings in spawn order.
 	pub fn subagents(&self) -> Vec<SubagentRow> {
-		let known = |call: &str| self.agents.iter().any(|a| a.call == call);
-		let mut stack: Vec<&Agent> = self
+		let shown: Vec<&Agent> = self
 			.agents
 			.iter()
+			.filter(|agent| {
+				!agent.dismissed
+					|| self
+						.tool(&agent.call)
+						.is_some_and(|tool| !tool.status.settled())
+			})
+			.collect();
+		let known = |call: &str| shown.iter().any(|a| a.call == call);
+		let mut stack: Vec<&Agent> = shown
+			.iter()
+			.copied()
 			.filter(|agent| agent.owner.as_deref().is_none_or(|owner| !known(owner)))
 			.rev()
 			.collect();
-		let mut rows = Vec::with_capacity(self.agents.len());
+		let mut rows = Vec::with_capacity(shown.len());
 		while let Some(agent) = stack.pop() {
 			rows.push(self.subagent_row(agent));
 			stack.extend(
-				self
-					.agents
+				shown
 					.iter()
+					.copied()
 					.filter(|child| child.owner.as_deref() == Some(agent.call.as_str()))
 					.rev(),
 			);

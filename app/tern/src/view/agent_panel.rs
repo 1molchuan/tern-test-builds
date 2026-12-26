@@ -1,11 +1,20 @@
-//! The window's agent navigator. A workspace is a working directory on a
-//! particular machine. An agent can have delegated task subtasks (backed by
-//! orchestration records and/or live panes) and in-surface subagent children.
+//! The window's agent navigator: the folders its chats work in, each with
+//! those chats, whichever machine they run on. A folder of one name on several
+//! machines is one, as a repository's checkouts are; what the user pinned
+//! stands before them all. A chat's row is its light and its title; the machine
+//! is told on hover ([`card`]). An agent can have delegated task subtasks
+//! (backed by orchestration records and/or live panes) and in-surface subagent
+//! children.
 
+mod card;
+pub(super) mod delegates;
+pub(super) mod lights;
 mod overlay;
+mod resize;
 mod state;
 #[cfg(all(test, desktop))]
 mod tests;
+mod usage;
 
 use std::path::{Path, PathBuf};
 
@@ -24,15 +33,10 @@ use self::{
 use super::{
 	Tern,
 	commands::Command,
-	deck::{self, Deck},
-	phone,
+	deck, guard, panedrag, phone,
 	reactive::{self, Change, Phase, Reaction},
-	stage,
-	standing::{self, Group},
-	workplane,
+	stage, standing, workplane,
 };
-#[cfg(native)]
-use crate::session::orchestration::api;
 use crate::session::{
 	Pane, Session,
 	hosts::{HostId, HostState, host_of},
@@ -41,35 +45,98 @@ use crate::session::{
 		discover,
 	},
 };
+#[cfg(native)]
+use crate::session::{hosts::LOCAL, orchestration::api};
 
 #[derive(Default)]
 pub(super) struct Panel {
 	pub open:         bool,
 	field:            Option<FieldHandle>,
 	list:             Option<NodeId>,
-	folded:           HashSet<Folder>,
+	/// What the user folded or unfolded: the pinned chats start in sight,
+	/// every folder and agent folded.
+	toggled:          HashSet<Folder>,
 	search_query:     String,
 	search_folded:    HashSet<Folder>,
 	usage:            bool,
 	hidden_completed: HashSet<u64>,
+	/// Finished subagents the user put away, by their chat's pane and id. One
+	/// that works again is back.
+	released:         HashSet<(u64, String)>,
 	children:         HashMap<u64, Children>,
+	/// The rows shown, by folder.
+	folders:          Vec<Workspace>,
 	items:            Vec<NavItem>,
 	active:           Option<ItemKey>,
 	focus_list:       bool,
 	overlay:          Overlay,
+	card:             card::HoverCard,
+	/// Where the providers' usage draws.
+	usage_slot:       Option<NodeId>,
+	/// The drag of its edge under way.
+	drag:             Option<resize::Drag>,
+	/// What each chat's transcript tells of its tokens, as of a revision.
+	turn_tokens:      HashMap<u64, (TranscriptStamp, Option<u64>)>,
+	/// The agents the chats' trays show.
+	trays:            delegates::Trays,
+	/// When its rows were last brought up to date (document ms).
+	refreshed:        f64,
+	/// A refresh for output since then is due.
+	due:              bool,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+/// A chat's surface and the revision of its transcript.
+type TranscriptStamp = (stencil_term::surface::SurfaceId, Option<stencil_term::surface::EpochId>);
+
+/// The least time between refreshes for output alone (ms): every agent's
+/// output, on every host, asks for one, and so does the echo of each key.
+const OUTPUT_EVERY_MS: f64 = 200.0;
+
+impl Panel {
+	/// Whether it shows the AI providers' usage, which the widgets' feed
+	/// then reads.
+	pub const fn shows_usage(&self) -> bool {
+		self.open && self.usage
+	}
+
+	/// The tokens `pane`'s agent used. A transcript is read again only once
+	/// it changed, not as its composer does.
+	fn tokens(&mut self, pane: &Pane) -> Option<u64> {
+		use crate::agent_snapshot as read;
+		if let Some(n) = pane.status().and_then(|s| s.tokens) {
+			return Some(n);
+		}
+		let screen = pane.term.as_ref().or(pane.ended.as_ref())?.screen();
+		if let Some(n) = read::reported_tokens(screen) {
+			return Some(n);
+		}
+		let surface = read::chat_surface(screen)?;
+		let doc = surface.doc();
+		let stamp = (surface.key(), doc.get("main").map(|main| doc.subtree_epoch(main)));
+		let turn = match self.turn_tokens.get(&pane.id) {
+			Some((read, tokens)) if *read == stamp => *tokens,
+			_ => {
+				let tokens = read::turn_tokens(doc);
+				self.turn_tokens.insert(pane.id, (stamp, tokens));
+				tokens
+			},
+		};
+		turn.or_else(|| read::context_tokens(doc))
+	}
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 enum Folder {
-	Machine(HostId),
-	Directory(HostId, PathBuf),
+	/// The chats kept at the top.
+	Pinned,
+	/// A folder by its name, and which of those one machine has by that name.
+	Directory(String, usize),
 	Agent(u64),
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 enum ItemKey {
-	Machine(HostId),
-	Directory(HostId, PathBuf),
+	Folder(Folder),
 	Agent(u64),
 	Task(String),
 	Child(u64, String),
@@ -83,6 +150,8 @@ struct NavItem {
 	folder:   Option<Folder>,
 	open:     bool,
 	activate: Action,
+	/// Whether it is pinned, for a chat that can be.
+	pinned:   Option<bool>,
 	#[cfg(native)]
 	task_id:  Option<String>,
 	#[cfg(native)]
@@ -106,15 +175,24 @@ struct Child {
 #[derive(Clone)]
 enum Action {
 	Fold(Folder),
-	Host(HostId),
-	Workspace(u64),
 	Open(u64, Option<String>),
+	/// Keeps a chat at the top, or no longer.
+	Pin(u64, bool),
+	/// Closes a chat that rests. Its conversation stays with its agent.
+	Archive(u64),
+	ChatSheet(u64),
 	Usage,
 	ToggleCompleted(u64),
+	/// Puts a finished subagent of this pane's chat away.
+	Release(u64, String),
+	/// The same for all of its finished subagents and tasks.
+	ReleaseCompleted(u64),
 	#[cfg(native)]
 	TaskPopover(PopoverKind, String, Option<ItemKey>),
 	#[cfg(native)]
 	TaskCancel(String),
+	#[cfg(native)]
+	TaskArchive(String),
 	#[cfg(native)]
 	TaskPhoneSheet(String),
 }
@@ -125,9 +203,7 @@ pub(super) fn close(app: &mut Tern) {
 	}
 	overlay::close(app, false);
 	app.agent_panel.open = false;
-	app.agent_panel.children.clear();
-	app.agent_panel.items.clear();
-	app.agent_panel.focus_list = false;
+	forget_rows(app);
 	let doc = &mut app.ui;
 	doc.remove_class(doc.root(), "tn-agents-open");
 	for name in ["tn-agents-toggle", "tn-ph-agents"] {
@@ -135,6 +211,16 @@ pub(super) fn close(app: &mut Tern) {
 			doc.patch_attr(button, "aria-pressed", "false");
 		}
 	}
+}
+
+/// Drops what a closed list showed.
+fn forget_rows(app: &mut Tern) {
+	card::close(app);
+	let panel = &mut app.agent_panel;
+	panel.children.clear();
+	panel.folders.clear();
+	panel.items.clear();
+	panel.focus_list = false;
 }
 
 pub(super) fn toggle(app: &mut Tern) {
@@ -168,6 +254,7 @@ pub(super) fn install(app: &mut Tern) {
 	let doc = &mut app.ui;
 	let body = doc.body();
 	let mut slot = None;
+	let mut usage = None;
 	let mut list = None;
 	let root = ui!(retain doc, body =>
 		<aside id="tn-agents" aria-label={tr!("core.palette_group.agents")}>
@@ -180,16 +267,13 @@ pub(super) fn install(app: &mut Tern) {
 					<i:server/><span id="ap-switch-label"/>
 				</button>
 			</div>
-			<div class="ap-section">
-				<span id="ap-section-label"/>
-				<button class="icon-btn" id="ap-add-host"
-					on:click={|doc, _| super::defer(doc, |app| run(app, Command::AddRemoteHost))}><i:plus/></button>
-			</div>
+			<div ref={&mut usage} class="ap-usage" hidden/>
 			<div class="ap-list" ref={&mut list} role="tree" aria-label={tr!("core.palette_group.agents")}/>
 		</aside>
 	);
 	let list = list.expect("agent list");
 	app.agent_panel.list = Some(list);
+	app.agent_panel.usage_slot = usage;
 	// The phone sheet can cover a natively hosted browser or PDF.
 	doc.set_native_hole(root, true);
 	let search = SearchField::default()
@@ -224,12 +308,30 @@ pub(super) fn install(app: &mut Tern) {
 			});
 		}
 	});
-	// Pressing a task's button leaves the keys where they are, in the chat
-	// being written to: from here they would run the row's shortcuts.
 	doc.on_event(root, EventKind::PointerDown, |doc, ev| {
-		if doc.closest(ev.target, ".ap-act").is_some() && !doc.direct(ev.pointer) {
-			ev.prevent();
+		if doc.direct(ev.pointer) {
+			return;
 		}
+		// Pressing a row's button leaves the keys where they are, in the chat
+		// being written to: from here they would run the row's shortcuts.
+		if doc.closest(ev.target, ".ap-act").is_some() {
+			ev.prevent();
+			return;
+		}
+		if doc.closest(ev.target, ".ap-fold").is_some() {
+			return;
+		}
+		// A chat's row is a handle of its pane: dragged onto the stage it
+		// lands as a pane dragged by its grip does.
+		let Some(idx) = row_treeitem(doc, ev.target).and_then(|node| item_index(doc, node)) else {
+			return;
+		};
+		let ev = ev.clone();
+		super::defer(doc, move |app| {
+			if let Some(&ItemKey::Agent(pane)) = app.agent_panel.items.get(idx).map(|item| &item.key) {
+				panedrag::arm(app, panedrag::Dragged::Pane(pane), &ev);
+			}
+		});
 	});
 	doc.on_event(root, EventKind::KeyDown, move |doc, ev| {
 		if ev.key == Some(Key::Escape) {
@@ -237,7 +339,7 @@ pub(super) fn install(app: &mut Tern) {
 			ev.prevent();
 			if is_descendant(doc, ev.target, list)
 				&& doc.has_class(ev.target, "ap-act")
-				&& let Some(row_btn) = subline_treeitem(doc, ev.target)
+				&& let Some(row_btn) = row_treeitem(doc, ev.target)
 			{
 				doc.focus(row_btn);
 				return;
@@ -340,6 +442,13 @@ pub(super) fn install(app: &mut Tern) {
 					super::defer(doc, move |app| task_key_shortcut(app, i, key));
 				}
 			},
+			Some(Key::Char(c)) if c.eq_ignore_ascii_case(&'p') => {
+				if let Some(i) = idx {
+					ev.stop();
+					ev.prevent();
+					super::defer(doc, move |app| pin_shortcut(app, i));
+				}
+			},
 			#[cfg(native)]
 			Some(Key::Char(c)) if matches!(c.to_ascii_lowercase(), 'r' | 'a' | 'f' | 'x') => {
 				if let Some(i) = idx {
@@ -359,6 +468,8 @@ pub(super) fn install(app: &mut Tern) {
 		true
 	});
 	reactive::install::<Panel>(doc, list, ());
+	card::attach(app, list);
+	resize::mount(app, root);
 	locale_changed(app);
 }
 
@@ -368,21 +479,16 @@ pub(super) fn locale_changed(app: &mut Tern) {
 		("ap-caption", tr!("core.palette_group.agents")),
 		("ap-usage-label", tr!("widgets.editor_groups.usage")),
 		("ap-switch-label", tr!("core.commands.switch_host")),
-		("ap-section-label", tr!("prefs.pages.hosts_title")),
 	] {
 		if let Some(node) = doc.get_element_by_id(name) {
 			doc.set_text(node, &label);
 		}
 	}
-	for name in ["tn-agents-toggle", "tn-ph-agents", "tn-agents", "ap-add-host"] {
+	for name in ["tn-agents-toggle", "tn-ph-agents", "tn-agents"] {
 		if let Some(node) = doc.get_element_by_id(name) {
-			let label = if name == "ap-add-host" {
-				tr!("core.commands.add_remote_host")
-			} else {
-				tr!("core.palette_group.agents")
-			};
+			let label = tr!("core.palette_group.agents");
 			doc.set_attr(node, "aria-label", label.clone());
-			if matches!(name, "tn-ph-agents" | "ap-add-host") {
+			if name == "tn-ph-agents" {
 				doc.set_attr(node, "title", label);
 			}
 		}
@@ -408,7 +514,7 @@ fn act(app: &mut Tern, action: Action) {
 	match action {
 		Action::Fold(key) => {
 			let set = if app.agent_panel.search_query.is_empty() {
-				&mut app.agent_panel.folded
+				&mut app.agent_panel.toggled
 			} else {
 				&mut app.agent_panel.search_folded
 			};
@@ -416,27 +522,28 @@ fn act(app: &mut Tern, action: Action) {
 				set.insert(key);
 			}
 		},
-		Action::Usage => app.agent_panel.usage = !app.agent_panel.usage,
+		Action::Usage => {
+			app.agent_panel.usage = !app.agent_panel.usage;
+			super::widgets::sync(app);
+		},
 		Action::ToggleCompleted(parent_id) => {
 			if !app.agent_panel.hidden_completed.remove(&parent_id) {
 				app.agent_panel.hidden_completed.insert(parent_id);
 				overlay::close(app, false);
 			}
 		},
-		Action::Host(id) => {
-			let Some(host) = app.session.host(id) else {
-				return;
-			};
-			match &host.link.state {
-				HostState::Connected => app.session.switch_host(id),
-				HostState::Verify(_) => super::hosts::open_verify(app, id),
-				#[cfg(native)]
-				state if state.retryable() => app.session.retry_host(id),
-				_ => return,
-			}
-			navigated(app);
+		Action::Release(pane, child) => {
+			app.agent_panel.released.insert((pane, child));
 		},
-		Action::Workspace(id) => focus(app, id),
+		Action::ReleaseCompleted(pane) => release_completed(app, pane),
+		Action::Pin(pane, pinned) => app.session.pin_chat(pane, pinned),
+		Action::Archive(pane) => {
+			guard::close(app, guard::Target::Pane(pane));
+		},
+		Action::ChatSheet(pane) => {
+			card::open_sheet(app, pane);
+			return;
+		},
 		Action::Open(id, child) => {
 			overlay::close(app, false);
 			focus(app, id);
@@ -467,12 +574,37 @@ fn act(app: &mut Tern, action: Action) {
 			return;
 		},
 		#[cfg(native)]
+		Action::TaskArchive(task_id) => {
+			overlay::archive_task(app, &task_id);
+			return;
+		},
+		#[cfg(native)]
 		Action::TaskPhoneSheet(task_id) => {
 			overlay::open_phone_sheet(app, task_id, None);
 			return;
 		},
 	}
 	app.render();
+}
+
+/// Puts away every completed subagent and task of pane `pane`'s chat.
+fn release_completed(app: &mut Tern, pane: u64) {
+	let panel = &mut app.agent_panel;
+	let done = panel.children.get(&pane).into_iter().flat_map(|c| &c.rows);
+	let done: Vec<_> = done
+		.filter(|child| child.state.is_completed())
+		.map(|child| (pane, child.id.clone()))
+		.collect();
+	panel.released.extend(done);
+	panel.hidden_completed.remove(&pane);
+	#[cfg(native)]
+	if let Ok(parent) = api::chat_ref(&mut app.session, pane) {
+		for task in api::tasks(&app.session, Some(&parent)) {
+			if task.state == State::Done {
+				overlay::archive_task(app, &task.id);
+			}
+		}
+	}
 }
 
 fn focus(app: &mut Tern, id: u64) {
@@ -501,7 +633,26 @@ impl Reaction for Panel {
 	const PHASE: Phase = Phase::Details;
 	const SCREENS: bool = true;
 
-	fn react(app: &mut Tern, list: NodeId, (): &(), _: Change) {
+	fn react(app: &mut Tern, list: NodeId, (): &(), change: Change) {
+		if change == Change::Full {
+			lights::sync(app);
+		} else if app.agent_panel.open {
+			let wait = app.agent_panel.refreshed + OUTPUT_EVERY_MS - app.ui.now;
+			if wait > 0.0 {
+				if !std::mem::replace(&mut app.agent_panel.due, true) {
+					app.ui.after_for(list, wait, move |doc| {
+						super::defer_tracked(doc, move |app| {
+							if app.agent_panel.due {
+								Self::react(app, list, &(), Change::Screens);
+							}
+						});
+					});
+				}
+				return;
+			}
+		}
+		app.agent_panel.due = false;
+		app.agent_panel.refreshed = app.ui.now;
 		let open = app.agent_panel.open && !app.is_embed();
 		let is_phone = phone::on(app);
 		let doc = &mut app.ui;
@@ -518,11 +669,16 @@ impl Reaction for Panel {
 		}
 		if !open {
 			overlay::close(app, false);
-			app.agent_panel.children.clear();
-			app.agent_panel.items.clear();
-			app.agent_panel.focus_list = false;
+			forget_rows(app);
 			return;
 		}
+		if change == Change::Full {
+			resize::sync(app);
+			if let Some(slot) = app.agent_panel.usage_slot {
+				usage::sync(app, slot);
+			}
+		}
+		let doc = &mut app.ui;
 		let field = app.agent_panel.field.expect("mounted search");
 		let query = doc.input_value(field.input).trim().to_lowercase();
 		if app.agent_panel.search_query != query {
@@ -535,14 +691,14 @@ impl Reaction for Panel {
 			.filter(|&n| is_descendant(doc, n, list) && doc.has_class(n, "ap-act"))
 			.and_then(|n| {
 				let act = doc.attr(n, "data-ap-act")?.text()?.into_owned();
-				let row = subline_treeitem(doc, n)?;
+				let row = row_treeitem(doc, n)?;
 				let idx = item_index(doc, row)?;
 				let key = app.agent_panel.items.get(idx)?.key.clone();
 				Some((key, act))
 			});
-		let machines = machines(&app.session, &mut app.agent_panel, &query, is_phone);
-		let items = flatten(&machines);
-		let active = resolve_active(app.agent_panel.active.as_ref(), &machines, &items);
+		let folders = folders(&app.session, &mut app.agent_panel, &query, is_phone);
+		let items = flatten(&folders);
+		let active = resolve_active(app.agent_panel.active.as_ref(), &folders, &items);
 		let index_map: HashMap<ItemKey, usize> = items
 			.iter()
 			.enumerate()
@@ -553,12 +709,15 @@ impl Reaction for Panel {
 		paint(
 			&mut app.ui,
 			list,
-			&machines,
+			&folders,
+			!query.is_empty(),
 			app.agent_panel.active.as_ref(),
 			&index_map,
 			&app.agent_panel.overlay,
 		);
+		app.agent_panel.folders = folders;
 		overlay::sync(app);
+		card::sync(app);
 		let overlay = stage::overlay_holds_keys(app);
 		if !overlay && (app.agent_panel.focus_list || focused_in_list) {
 			let should_fallback_search = app.agent_panel.focus_list && !is_phone;
@@ -595,12 +754,12 @@ impl Reaction for Panel {
 }
 
 fn handle_action_btn_key(doc: &mut Document, ev: &mut stencil_ui::Event) {
-	let Some(subline) = doc.closest(ev.target, ".ap-subline") else {
+	let Some(line) = doc.closest(ev.target, ".ap-line") else {
 		return;
 	};
-	let row_btn = subline_treeitem(doc, ev.target);
+	let row_btn = row_treeitem(doc, ev.target);
 	let idx = row_btn.and_then(|n| item_index(doc, n));
-	let Ok(btns) = doc.query_all_in(subline, ".ap-act") else {
+	let Ok(btns) = doc.query_all_in(line, ".ap-act") else {
 		return;
 	};
 	let pos = btns.iter().position(|&b| b == ev.target);
@@ -639,11 +798,35 @@ fn handle_action_btn_key(doc: &mut Document, ev: &mut stencil_ui::Event) {
 	}
 }
 
+/// `p` pins the chat of row `idx`, or lets it go; the keys stay on it.
+fn pin_shortcut(app: &mut Tern, idx: usize) {
+	let Some(item) = app.agent_panel.items.get(idx) else {
+		return;
+	};
+	if let (&ItemKey::Agent(pane), Some(pinned)) = (&item.key, item.pinned) {
+		app.agent_panel.focus_list = true;
+		act(app, Action::Pin(pane, !pinned));
+	}
+}
+
 #[cfg(native)]
 fn task_key_shortcut(app: &mut Tern, idx: usize, key: Key) {
 	let Some(item) = app.agent_panel.items.get(idx).cloned() else {
 		return;
 	};
+	if key == Key::Delete && item.ops.archive {
+		let action = match (item.key, item.task_id) {
+			(ItemKey::Child(pane, child), _) => Action::Release(pane, child),
+			(_, Some(task_id)) => Action::TaskArchive(task_id),
+			(ItemKey::Agent(pane), None) => Action::Archive(pane),
+			_ => return,
+		};
+		act(app, action);
+		// The keys go on to the row that took its place.
+		let last = app.agent_panel.items.len().saturating_sub(1);
+		focus_item(app, idx.min(last));
+		return;
+	}
 	let Some(task_id) = item.task_id else {
 		return;
 	};
@@ -755,9 +938,10 @@ fn treeitem_of(doc: &Document, node: NodeId) -> Option<NodeId> {
 	}
 }
 
-fn subline_treeitem(doc: &Document, node: NodeId) -> Option<NodeId> {
-	let subline = doc.closest(node, ".ap-subline")?;
-	doc.query_all_in(subline, "[role='treeitem']")
+/// The tree item of the row `node` is in.
+fn row_treeitem(doc: &Document, node: NodeId) -> Option<NodeId> {
+	let line = doc.closest(node, ".ap-line")?;
+	doc.query_all_in(line, "[role='treeitem']")
 		.ok()?
 		.into_iter()
 		.next()
@@ -780,8 +964,8 @@ fn sync_roving_dom(doc: &mut Document, list: NodeId, target: NodeId) {
 			let selected = node == target;
 			doc.patch_attr(node, "aria-selected", if selected { "true" } else { "false" });
 			doc.patch_attr(node, "tabindex", if selected { "0" } else { "-1" });
-			if let Some(subline) = doc.closest(node, ".ap-subline")
-				&& let Ok(acts) = doc.query_all_in(subline, ".ap-act")
+			if let Some(line) = doc.closest(node, ".ap-line")
+				&& let Ok(acts) = doc.query_all_in(line, ".ap-act")
 			{
 				let tab = if selected { "0" } else { "-1" };
 				for act in acts {
@@ -861,8 +1045,8 @@ fn step_horizontal(app: &mut Tern, hint: Option<usize>, expand: bool) {
 			}
 		} else if let Some(list) = app.agent_panel.list
 			&& let Some(node) = treeitem_at(&app.ui, list, idx)
-			&& let Some(subline) = app.ui.closest(node, ".ap-subline")
-			&& let Ok(acts) = app.ui.query_all_in(subline, ".ap-act")
+			&& let Some(line) = app.ui.closest(node, ".ap-line")
+			&& let Ok(acts) = app.ui.query_all_in(line, ".ap-act")
 			&& let Some(&first) = acts.first()
 		{
 			app.ui.focus(first);
@@ -918,7 +1102,17 @@ fn row_activate(row: &Row) -> Action {
 	Action::Usage
 }
 
-fn flatten_row(items: &mut Vec<NavItem>, row: &Row, parent: ItemKey) {
+/// Puts away the chat of `row`, in pane `pane`: with the task it is, if any.
+fn archive_action(row: &Row, pane: u64) -> Action {
+	#[cfg(native)]
+	if let Some(task) = row.task_id.clone() {
+		return Action::TaskArchive(task);
+	}
+	let _ = row;
+	Action::Archive(pane)
+}
+
+fn flatten_row(items: &mut Vec<NavItem>, row: &Row, parent: ItemKey, chat: bool) {
 	let agent_key = row_key(row);
 	let has_children = !row.children.is_empty() || !row.links.is_empty() || row.completed_count > 0;
 	items.push(NavItem {
@@ -927,6 +1121,7 @@ fn flatten_row(items: &mut Vec<NavItem>, row: &Row, parent: ItemKey) {
 		folder:                 row.pane_id.filter(|_| has_children).map(Folder::Agent),
 		open:                   row.open,
 		activate:               row_activate(row),
+		pinned:                 chat.then_some(row.pinned),
 		#[cfg(native)]
 		task_id:                row.task_id.clone(),
 		#[cfg(native)]
@@ -943,15 +1138,19 @@ fn flatten_row(items: &mut Vec<NavItem>, row: &Row, parent: ItemKey) {
 				folder:                 None,
 				open:                   false,
 				activate:               Action::Open(pane_id, Some(child.id.clone())),
+				pinned:                 None,
 				#[cfg(native)]
 				task_id:                None,
 				#[cfg(native)]
-				ops:                    TaskOps::default(),
+				ops:                    TaskOps {
+					archive: child.state.is_over(),
+					..TaskOps::default()
+				},
 			});
 		}
 	}
 	for link in &row.links {
-		flatten_row(items, link, agent_key.clone());
+		flatten_row(items, link, agent_key.clone(), false);
 	}
 	if row.completed_count > 0
 		&& let Some(pane_id) = row.pane_id
@@ -962,6 +1161,7 @@ fn flatten_row(items: &mut Vec<NavItem>, row: &Row, parent: ItemKey) {
 			folder:                 None,
 			open:                   !row.completed_folded,
 			activate:               Action::ToggleCompleted(pane_id),
+			pinned:                 None,
 			#[cfg(native)]
 			task_id:                None,
 			#[cfg(native)]
@@ -970,43 +1170,25 @@ fn flatten_row(items: &mut Vec<NavItem>, row: &Row, parent: ItemKey) {
 	}
 }
 
-fn flatten(machines: &[Machine]) -> Vec<NavItem> {
+fn flatten(folders: &[Workspace]) -> Vec<NavItem> {
 	let mut items = Vec::new();
-	for host in machines {
-		let host_key = ItemKey::Machine(host.id);
+	for folder in folders {
+		let key = ItemKey::Folder(folder.key.clone());
 		items.push(NavItem {
-			key:                    host_key.clone(),
+			key:                    key.clone(),
 			parent:                 None,
-			folder:                 (!host.folders.is_empty()).then_some(Folder::Machine(host.id)),
-			open:                   host.open,
-			activate:               Action::Host(host.id),
+			folder:                 Some(folder.key.clone()),
+			open:                   folder.open,
+			activate:               Action::Fold(folder.key.clone()),
+			pinned:                 None,
 			#[cfg(native)]
 			task_id:                None,
 			#[cfg(native)]
 			ops:                    TaskOps::default(),
 		});
-		if !host.open {
-			continue;
-		}
-		for folder in &host.folders {
-			let dir_key = ItemKey::Directory(host.id, folder.path.clone());
-			items.push(NavItem {
-				key:                    dir_key.clone(),
-				parent:                 Some(host_key.clone()),
-				folder:                 (!folder.rows.is_empty())
-					.then_some(Folder::Directory(host.id, folder.path.clone())),
-				open:                   folder.open,
-				activate:               Action::Workspace(folder.target),
-				#[cfg(native)]
-				task_id:                None,
-				#[cfg(native)]
-				ops:                    TaskOps::default(),
-			});
-			if !folder.open {
-				continue;
-			}
+		if folder.open {
 			for row in &folder.rows {
-				flatten_row(&mut items, row, dir_key.clone());
+				flatten_row(&mut items, row, key.clone(), true);
 			}
 		}
 	}
@@ -1025,7 +1207,7 @@ fn focused_row_key(row: &Row) -> Option<ItemKey> {
 
 fn resolve_active(
 	previous: Option<&ItemKey>,
-	machines: &[Machine],
+	folders: &[Workspace],
 	items: &[NavItem],
 ) -> Option<ItemKey> {
 	if let Some(prev) = previous
@@ -1033,38 +1215,22 @@ fn resolve_active(
 	{
 		return Some(prev.clone());
 	}
-	for host in machines {
-		if !host.open {
-			continue;
-		}
-		for folder in &host.folders {
-			if !folder.open {
-				continue;
-			}
-			for row in &folder.rows {
-				if let Some(key) = focused_row_key(row)
-					&& items.iter().any(|item| item.key == key)
-				{
-					return Some(key);
-				}
-			}
-		}
-	}
-	items.first().map(|item| item.key.clone())
+	let open = folders.iter().filter(|folder| folder.open);
+	open
+		.flat_map(|folder| &folder.rows)
+		.filter_map(focused_row_key)
+		.find(|key| items.iter().any(|item| &item.key == key))
+		.or_else(|| items.first().map(|item| item.key.clone()))
 }
 
-struct Machine {
-	id:      HostId,
-	name:    String,
-	state:   String,
-	open:    bool,
-	folders: Vec<Workspace>,
-}
-
+/// A folder chats work in, or the chats pinned.
 struct Workspace {
-	path:   PathBuf,
+	key:    Folder,
 	name:   String,
-	target: u64,
+	/// The folder it is in, when another shown has its name.
+	hint:   String,
+	/// Where it is on each machine that has it.
+	places: Vec<(HostId, PathBuf)>,
 	open:   bool,
 	rows:   Vec<Row>,
 }
@@ -1075,11 +1241,17 @@ struct Row {
 	pane_id:          Option<u64>,
 	task_id:          Option<String>,
 	title:            String,
-	/// Short remote machine label displayed after the title (omitted for
-	/// same-host subtasks and top-level sessions).
-	host_short:       Option<String>,
-	/// Full remote machine name preserved in hover tooltip, ARIA, and search.
-	host_full:        Option<String>,
+	/// The machine it runs on, by name: told on hover, in ARIA and to search.
+	machine:          String,
+	/// That machine, while the window has it.
+	host:             Option<HostId>,
+	/// Whether it is this one.
+	local:            bool,
+	/// Whether to mark that it runs elsewhere: not on this machine, or for a
+	/// subtask not on its agent's.
+	away:             bool,
+	/// The user keeps it at the top.
+	pinned:           bool,
 	dir:              String,
 	card:             Option<deck::Card>,
 	detail:           String,
@@ -1092,6 +1264,25 @@ struct Row {
 	links:            Vec<Self>,
 	completed_count:  usize,
 	completed_folded: bool,
+}
+
+impl Row {
+	/// The row `key` names, this one or one under it.
+	fn find(&self, key: &ItemKey) -> Option<&Self> {
+		if row_key(self) == *key {
+			return Some(self);
+		}
+		self.links.iter().find_map(|link| link.find(key))
+	}
+
+	/// Whether nothing of it is at work, waits for an answer or is out of
+	/// reach.
+	fn rests(&self) -> bool {
+		let rests = |state: SubtaskState| state.is_over() || state == SubtaskState::Idle;
+		rests(self.state)
+			&& self.children.iter().all(|child| rests(child.state))
+			&& self.links.iter().all(Self::rests)
+	}
 }
 
 #[cfg(native)]
@@ -1179,31 +1370,6 @@ pub(super) fn title(p: &Pane) -> String {
 		.unwrap_or_else(|| p.label())
 }
 
-fn strip_user(name: &str) -> &str {
-	match name.split_once('@') {
-		Some((user, host)) if !user.is_empty() && !host.is_empty() => host,
-		_ => name,
-	}
-}
-
-/// Omits a leading `user@` from a remote machine name unless another known
-/// host collapses to the same host part.
-fn short_host_name(session: &Session, full: &str, host_id: Option<HostId>) -> String {
-	let short = strip_user(full);
-	if short == full {
-		return full.to_owned();
-	}
-	let ambiguous = session
-		.hosts()
-		.iter()
-		.any(|h| Some(h.id) != host_id && strip_user(&h.name).eq_ignore_ascii_case(short));
-	if ambiguous {
-		full.to_owned()
-	} else {
-		short.to_owned()
-	}
-}
-
 /// The last folder of `path`, by Windows' rules when it is a Windows host's:
 /// [`Path`] elsewhere reads `C:\work\app` as one name. A root reads whole.
 fn folder_name(path: &Path) -> String {
@@ -1215,9 +1381,17 @@ fn folder_name(path: &Path) -> String {
 		.map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
+/// The name of the folder `path` is in, read as [`folder_name`] does.
+fn parent_name(path: &Path) -> String {
+	if let Some((parent, _)) = path.to_str().and_then(crate::pathlink::windows_split) {
+		return folder_name(Path::new(parent));
+	}
+	path.parent().map_or_default(folder_name)
+}
+
 fn is_open(panel: &Panel, query: &str, key: &Folder) -> bool {
 	if query.is_empty() {
-		!panel.folded.contains(key)
+		panel.toggled.contains(key) != (*key == Folder::Pinned)
 	} else {
 		!panel.search_folded.contains(key)
 	}
@@ -1315,23 +1489,18 @@ fn build_task_only_row(
 		.map(|p| p.id);
 	let state = SubtaskState::Task(task.state);
 	let ops = TaskOps::compute(state, task.reason, true, pane_id.is_some());
-	let target_host = task_host_id(session, &task.node);
-	let same_host = parent_host.is_some() && target_host == parent_host;
-	let node_name = node_display_name(session, &task.node);
-	let (host_short, host_full) = if same_host || node_name.is_empty() {
-		(None, None)
-	} else {
-		let short = short_host_name(session, &node_name, target_host);
-		(Some(short), Some(node_name))
-	};
+	let host = task_host_id(session, &task.node);
 	let detail = state.row_meta(task.reason, Some(task.updated_ms), task.ended_ms, now_ms, is_phone);
 	Row {
 		dom_key: format!("task:{}", task.id),
 		pane_id,
 		task_id: Some(task.id.clone()),
 		title: task.title.clone(),
-		host_short,
-		host_full,
+		machine: node_display_name(session, &task.node),
+		host,
+		local: host == Some(LOCAL),
+		away: host.is_none() || host != parent_host,
+		pinned: false,
 		dir: task.cwd.to_string_lossy().into_owned(),
 		card: None,
 		detail,
@@ -1370,10 +1539,8 @@ fn build_row(
 	let host_id = host_of(pane_id);
 	let node = ctx.session.host(host_id)?;
 	let mut card = deck::Card::of(ctx.session, pane);
-	let group = state::group_of(pane);
-	if group == Group::Idle {
-		card.mark = None;
-	}
+	// The row's light tells its state.
+	card.mark = None;
 	#[cfg(native)]
 	let thread_id = pane.agent.thread.as_ref().map(|t| t.id.as_str());
 	#[cfg(native)]
@@ -1393,11 +1560,7 @@ fn build_row(
 		(None, s, None, TaskOps::compute(s, None, false, true))
 	};
 	let detail = if panel.usage {
-		let tokens = pane.status().and_then(|s| s.tokens).or_else(|| {
-			let term = pane.term.as_ref().or(pane.ended.as_ref())?;
-			crate::agent_snapshot::snapshot(term.screen(), "", "", false, 0).tokens
-		});
-		tokens.map_or_else(|| "—".to_owned(), |n| format!("{n} tokens"))
+		panel.tokens(pane).map_or_else(String::new, usage::tokens)
 	} else if is_link {
 		#[cfg(native)]
 		let (since_ms, ended_ms) = if let Some(t) = task {
@@ -1418,21 +1581,21 @@ fn build_row(
 			(pane_ms, pane_ms)
 		};
 		state.row_meta(reason, since_ms, ended_ms, ctx.now_ms, ctx.is_phone)
-	} else if matches!(group, Group::Failed | Group::Waiting) {
-		group.heading().into_owned()
 	} else {
-		pane.signals.since.map_or_else(
-			|| {
-				if matches!(group, Group::Working) {
-					group.heading().into_owned()
-				} else {
-					String::new()
-				}
-			},
-			|since| standing::span(group, since, ctx.now),
-		)
+		let since = pane.signals.since;
+		since.map_or_else(String::new, |since| state::age(since, ctx.now))
 	};
-	let children = children(pane, panel);
+	let mut children = children(pane, panel);
+	if !panel.released.is_empty() {
+		children.retain(|child| {
+			let key = (pane_id, child.id.clone());
+			if child.state.is_over() {
+				return !panel.released.contains(&key);
+			}
+			panel.released.remove(&key);
+			true
+		});
+	}
 	let mut links: Vec<Row> = ctx
 		.children_of
 		.get(&pane_id)
@@ -1469,9 +1632,10 @@ fn build_row(
 	// Completed subtasks show by default; a quiet inline toggle at the end of
 	// each parent's subtasks folds or unfolds them (always shown during search).
 	let completed_count = if ctx.query.is_empty() {
-		links
-			.iter()
-			.filter(|link| link.state.is_completed())
+		let states = links.iter().map(|link| link.state);
+		states
+			.chain(children.iter().map(|child| child.state))
+			.filter(|state| state.is_completed())
 			.count()
 	} else {
 		0
@@ -1479,25 +1643,23 @@ fn build_row(
 	let completed_folded = completed_count > 0 && panel.hidden_completed.contains(&pane_id);
 	if completed_folded {
 		links.retain(|link| !link.state.is_completed());
+		children.retain(|child| !child.state.is_completed());
 	}
-	let (row_title, host_short, host_full) = if is_link {
-		let t = title(pane);
-		if parent_host == Some(host_id) || node.name.is_empty() {
-			(t, None, None)
-		} else {
-			let short = short_host_name(ctx.session, &node.name, Some(host_id));
-			(t, Some(short), Some(node.name.clone()))
-		}
+	let title = if is_link {
+		title(pane)
 	} else {
-		(card.beside(session_title(ctx.session, pane)), None, None)
+		card.beside(session_title(ctx.session, pane))
 	};
-	Some(Row {
+	let mut row = Row {
 		dom_key: format!("pane:{}", pane.id),
 		pane_id: Some(pane.id),
 		task_id,
-		title: row_title,
-		host_short,
-		host_full,
+		title,
+		machine: node.name.clone(),
+		host: Some(host_id),
+		local: node.is_local(),
+		away: parent_host.map_or_else(|| !node.is_local(), |parent| parent != host_id),
+		pinned: pane.agent.thread.as_ref().is_some_and(|t| t.pinned),
 		dir: pane.dir.path.to_string_lossy().into_owned(),
 		card: Some(card),
 		detail,
@@ -1510,32 +1672,36 @@ fn build_row(
 		links,
 		completed_count,
 		completed_folded,
-	})
+	};
+	if !is_link {
+		row.ops.archive = row.rests();
+	}
+	Some(row)
 }
 
-fn filter_row(row: &mut Row, query: &str, ancestor_matched: bool) -> bool {
+fn filter_row(row: &mut Row, query: &str) -> bool {
 	let matches = |text: &str| query.is_empty() || text.to_lowercase().contains(query);
-	if ancestor_matched
-		|| matches(&row.title)
-		|| row.host_full.as_deref().is_some_and(matches)
-		|| matches(&row.dir)
-	{
+	if matches(&row.title) || matches(&row.machine) || matches(&row.dir) {
 		return true;
 	}
 	row.children.retain(|c| matches(&c.label));
-	row.links.retain_mut(|link| filter_row(link, query, false));
+	row.links.retain_mut(|link| filter_row(link, query));
 	!row.children.is_empty() || !row.links.is_empty()
 }
 
-fn machines(session: &Session, panel: &mut Panel, query: &str, is_phone: bool) -> Vec<Machine> {
-	let mut machines = Vec::new();
+/// The folders of the chats shown, what is pinned first.
+fn folders(session: &Session, panel: &mut Panel, query: &str, is_phone: bool) -> Vec<Workspace> {
 	let now = stencil_time::clock::now();
 	let now_ms = u64::try_from(now.as_millisecond()).unwrap_or_default();
 	let focused = session.focus_id();
 	panel.children.retain(|&id, _| session.pane(id).is_some());
 	panel
+		.turn_tokens
+		.retain(|&id, _| session.pane(id).is_some());
+	panel
 		.hidden_completed
 		.retain(|&id| session.pane(id).is_some());
+	panel.released.retain(|(id, _)| session.pane(*id).is_some());
 	let eligible: HashSet<u64> = session
 		.panes
 		.iter()
@@ -1561,9 +1727,9 @@ fn machines(session: &Session, panel: &mut Panel, query: &str, is_phone: bool) -
 		#[cfg(native)]
 		tasks: &tasks,
 	};
+	let mut pinned = Vec::new();
+	let mut folders: Vec<Workspace> = Vec::new();
 	for host in session.hosts() {
-		let mut folders: Vec<Workspace> = Vec::new();
-		let mut indices = HashMap::default();
 		for pane in session.panes.iter().filter(|p| host_of(p.id) == host.id) {
 			if !eligible.contains(&pane.id) || owned.contains(&pane.id) {
 				continue;
@@ -1571,54 +1737,63 @@ fn machines(session: &Session, panel: &mut Panel, query: &str, is_phone: bool) -
 			let Some(row) = build_row(&ctx, panel, pane.id, None) else {
 				continue;
 			};
+			if row.pinned {
+				pinned.push(row);
+				continue;
+			}
 			let path = &pane.dir.path;
-			let index = *indices.entry(path).or_insert_with(|| {
-				let name = folder_name(path);
-				folders.push(Workspace {
-					path:   path.clone(),
-					name:   if name.is_empty() {
-						session.place(pane).label
-					} else {
-						name
-					},
-					target: pane.id,
-					open:   is_open(panel, query, &Folder::Directory(host.id, path.clone())),
-					rows:   Vec::new(),
-				});
+			let mut name = folder_name(path);
+			if name.is_empty() {
+				name = session.place(pane).label;
+			}
+			// Two of one name on one machine are two folders.
+			let same = folders.iter().position(|folder| {
+				let mut places = folder.places.iter();
+				folder.name == name && places.all(|(at, dir)| *at != host.id || dir == path)
+			});
+			let at = same.unwrap_or_else(|| {
+				let nth = folders.iter().filter(|f| f.name == name).count();
+				let key = Folder::Directory(name.clone(), nth);
+				let open = is_open(panel, query, &key);
+				let hint = String::new();
+				folders.push(Workspace { key, name, hint, places: Vec::new(), open, rows: Vec::new() });
 				folders.len() - 1
 			});
-			let folder = &mut folders[index];
-			if session.focus_recency(pane.id) > session.focus_recency(folder.target) {
-				folder.target = pane.id;
+			let folder = &mut folders[at];
+			if folder.places.iter().all(|(at, _)| *at != host.id) {
+				folder.places.push((host.id, path.clone()));
 			}
 			folder.rows.push(row);
 		}
-		let matches = |text: &str| query.is_empty() || text.to_lowercase().contains(query);
-		if !matches(&host.name) {
-			folders.retain_mut(|folder| {
-				if matches(&folder.name) || matches(&folder.path.to_string_lossy()) {
-					return !folder.rows.is_empty();
-				}
-				folder.rows.retain_mut(|row| filter_row(row, query, false));
-				!folder.rows.is_empty()
-			});
-			if folders.is_empty() {
-				continue;
-			}
-		}
-		machines.push(Machine {
-			id: host.id,
-			name: host.name.clone(),
-			state: if host.link.state == HostState::Connected {
-				String::new()
-			} else {
-				host.link.state.describe()
-			},
-			open: is_open(panel, query, &Folder::Machine(host.id)),
-			folders,
+	}
+	let mut names = HashMap::<String, usize>::default();
+	for folder in &folders {
+		*names.entry(folder.name.clone()).or_default() += 1;
+	}
+	for folder in folders.iter_mut().filter(|f| names[&f.name] > 1) {
+		folder.hint = parent_name(&folder.places[0].1);
+	}
+	if !pinned.is_empty() {
+		folders.insert(0, Workspace {
+			key:    Folder::Pinned,
+			name:   tr!("stage.agent_panel.pinned").into_owned(),
+			hint:   String::new(),
+			places: Vec::new(),
+			open:   is_open(panel, query, &Folder::Pinned),
+			rows:   pinned,
 		});
 	}
-	machines
+	if !query.is_empty() {
+		let matches = |text: &str| text.to_lowercase().contains(query);
+		folders.retain_mut(|folder| {
+			let whole = folder.key != Folder::Pinned && matches(&folder.name);
+			if !whole {
+				folder.rows.retain_mut(|row| filter_row(row, query));
+			}
+			!folder.rows.is_empty()
+		});
+	}
+	folders
 }
 
 fn children(pane: &Pane, panel: &mut Panel) -> Vec<Child> {
@@ -1631,11 +1806,18 @@ fn children(pane: &Pane, panel: &mut Panel) -> Vec<Child> {
 		return Vec::new();
 	};
 	let stamp = discover::stamp(surface.key(), surface.doc());
-	if let Some(cache) = panel.children.get(&pane.id)
+	let last = panel.children.get(&pane.id);
+	if let Some(cache) = last
 		&& cache.stamp == stamp
 	{
 		return cache.rows.clone();
 	}
+	// A card tells what its agent does now, which is no name for a row: it
+	// keeps the one it had in this chat.
+	let named = |id: &str| {
+		let rows = &last.filter(|cache| cache.stamp.0 == stamp.0)?.rows;
+		Some(rows.iter().find(|row| row.id == id)?.label.clone())
+	};
 	let rows: Vec<_> = discover::discover(surface.doc())
 		.into_iter()
 		.map(|child| {
@@ -1644,20 +1826,18 @@ fn children(pane: &Pane, panel: &mut Panel) -> Vec<Child> {
 				"pending" | "queued" => SubtaskState::Task(State::Queued),
 				"failed" | "error" => SubtaskState::Task(State::Failed),
 				"done" | "completed" => SubtaskState::Task(State::Done),
+				"stopped" | "aborted" | "cancelled" => SubtaskState::Task(State::Cancelled),
 				_ => SubtaskState::Idle,
 			};
 			let meta = state.label(None).into_owned();
-			Child {
-				id: child.id,
-				label: if child.task.is_empty() {
-					child.name
-				} else {
-					child.task
-				},
-				state,
-				meta,
-				nested: child.parent.is_some(),
-			}
+			let label = if child.card {
+				named(&child.id).unwrap_or(child.name)
+			} else if child.task.is_empty() {
+				child.name
+			} else {
+				child.task
+			};
+			Child { id: child.id, label, state, meta, nested: child.parent.is_some() }
 		})
 		.collect();
 	panel
@@ -1674,6 +1854,45 @@ fn fold(doc: &mut Document, parent: NodeId, key: Folder, open: bool) -> NodeId {
 			if open { <i:chev/> } else { <i:chev-r/> }
 		</button>
 	)
+}
+
+/// A chat's light: one dot, its color what the agent is doing. Subtasks have
+/// marks ([`paint_status_mark`]).
+fn paint_light(doc: &mut Document, parent: NodeId, state: SubtaskState) -> NodeId {
+	let light = match state {
+		SubtaskState::Task(State::Queued | State::Starting | State::Running) => "ap-dot working",
+		SubtaskState::Task(State::AwaitingApproval) => "ap-dot warn",
+		SubtaskState::Task(State::Done) => "ap-dot done",
+		SubtaskState::Task(State::Failed) => "ap-dot failed",
+		SubtaskState::Task(State::Offline) => "ap-dot offline",
+		SubtaskState::Task(State::Cancelled) | SubtaskState::Idle => "ap-dot idle",
+	};
+	ui!(retain doc, parent =>
+		<span class="ap-st" data-task-state={state.key()} aria-hidden="true"><span class={light}/></span>
+	)
+}
+
+/// A row in words: its title, the machine when that is another, its state.
+fn spoken(row: &Row) -> String {
+	let mut text = row.title.clone();
+	if row.away && !row.machine.is_empty() {
+		text = format!("{text} · {}", row.machine);
+	}
+	let state = row.state.label(row.reason);
+	if !state.is_empty() {
+		text = format!("{text} — {state}");
+	}
+	text
+}
+
+/// The mark of what runs on another machine than the rows around it.
+fn paint_away(doc: &mut Document, parent: NodeId, row: &Row) -> NodeId {
+	let icon = if row.local {
+		Icon::Laptop
+	} else {
+		Icon::Server
+	};
+	ui!(retain doc, parent => <span class="ap-away" hidden={!row.away}><i:{icon}/></span>)
 }
 
 fn paint_status_mark(doc: &mut Document, parent: NodeId, state: SubtaskState) -> NodeId {
@@ -1711,56 +1930,25 @@ fn paint_status_mark(doc: &mut Document, parent: NodeId, state: SubtaskState) ->
 fn paint(
 	doc: &mut Document,
 	list: NodeId,
-	machines: &[Machine],
+	folders: &[Workspace],
+	searching: bool,
 	active: Option<&ItemKey>,
 	index_map: &HashMap<ItemKey, usize>,
 	overlay: &Overlay,
 ) {
 	ui!(patch doc, list =>
 		<div class="ap-list" role="tree" aria-label={tr!("core.palette_group.agents")}>
-			if machines.is_empty() {
-				<div class="ap-empty">{tr!("stage.find.no_matches")}</div>
+			if folders.is_empty() {
+				<div class="ap-empty">
+					{if searching { tr!("stage.find.no_matches") } else { tr!("widgets.skins_agents.no_agents") }}
+				</div>
 			}
-			for host in machines, key = host.id {
-				<div class="ap-machine">
-					<div class="ap-line">
-						if !host.folders.is_empty() {
-							{|doc, parent| fold(doc, parent, Folder::Machine(host.id), host.open)}
-						}
-						<button class="ap-host" class:leaf={host.folders.is_empty()}
-							role="treeitem" aria-level="1"
-							aria-expanded={(!host.folders.is_empty()).then_some(if host.open { "true" } else { "false" })}
-							aria-selected={if active == Some(&ItemKey::Machine(host.id)) { "true" } else { "false" }}
-							tabindex={if active == Some(&ItemKey::Machine(host.id)) { "0" } else { "-1" }}
-							data-ap-idx={index_map.get(&ItemKey::Machine(host.id)).map(usize::to_string)}
-							on:click={Action::Host(host.id)}>
-							<span class="ap-name">{host.name.as_str()}</span>
-							<span class="ap-meta">{host.state.as_str()}</span>
-						</button>
-					</div>
-					if host.open && !host.folders.is_empty() {
-						for folder in &host.folders, key = folder.path.clone() {
-							<div class="ap-work">
-								<div class="ap-line">
-									if !folder.rows.is_empty() {
-										{|doc, parent| fold(doc, parent, Folder::Directory(host.id, folder.path.clone()), folder.open)}
-									}
-									<button class="ap-dir" class:leaf={folder.rows.is_empty()}
-										role="treeitem" aria-level="2"
-										aria-expanded={(!folder.rows.is_empty()).then_some(if folder.open { "true" } else { "false" })}
-										aria-selected={if active == Some(&ItemKey::Directory(host.id, folder.path.clone())) { "true" } else { "false" }}
-										tabindex={if active == Some(&ItemKey::Directory(host.id, folder.path.clone())) { "0" } else { "-1" }}
-										data-ap-idx={index_map.get(&ItemKey::Directory(host.id, folder.path.clone())).map(usize::to_string)}
-										on:click={Action::Workspace(folder.target)}>
-										<i:folder/><span class="ap-name">{folder.name.as_str()}</span>
-									</button>
-								</div>
-								if folder.open && !folder.rows.is_empty() {
-									for row in &folder.rows, key = row.dom_key.clone() {
-										<div>{|doc, parent| agent(doc, parent, row, active, index_map, overlay)}</div>
-									}
-								}
-							</div>
+			for folder in folders, key = folder.key.clone() {
+				<div class="ap-work" class:pinned={folder.key == Folder::Pinned}>
+					{|doc, parent| paint_folder(doc, parent, folder, active, index_map)}
+					if folder.open {
+						for row in &folder.rows, key = row.dom_key.clone() {
+							<div>{|doc, parent| agent(doc, parent, row, active, index_map, overlay)}</div>
 						}
 					}
 				</div>
@@ -1768,6 +1956,41 @@ fn paint(
 		</div>
 	);
 }
+
+fn paint_folder(
+	doc: &mut Document,
+	parent: NodeId,
+	folder: &Workspace,
+	active: Option<&ItemKey>,
+	index_map: &HashMap<ItemKey, usize>,
+) -> NodeId {
+	let key = ItemKey::Folder(folder.key.clone());
+	let selected = active == Some(&key);
+	let icon = match (&folder.key, folder.open) {
+		(Folder::Pinned, _) => Icon::Pin,
+		(_, true) => Icon::FolderOpen,
+		(_, false) => Icon::Folder,
+	};
+	ui!(retain doc, parent =>
+		<div class="ap-line">
+			{|doc, parent| fold(doc, parent, folder.key.clone(), folder.open)}
+			<button class="ap-dir"
+				role="treeitem" aria-level="1"
+				aria-expanded={if folder.open { "true" } else { "false" }}
+				aria-selected={if selected { "true" } else { "false" }}
+				tabindex={if selected { "0" } else { "-1" }}
+				data-ap-idx={index_map.get(&key).map(usize::to_string)}
+				on:click={Action::Fold(folder.key.clone())}>
+				<i:{icon}/>
+				<span class="ap-name">{folder.name.as_str()}</span>
+				if !folder.hint.is_empty() { <span class="ap-meta">{folder.hint.as_str()}</span> }
+			</button>
+		</div>
+	)
+}
+
+/// The level of a chat's row in the tree: in a folder.
+const CHAT_LEVEL: usize = 2;
 
 fn agent(
 	doc: &mut Document,
@@ -1786,52 +2009,118 @@ fn agent(
 	let count = row.children.len() + row.links.len() + hidden;
 	let agent_key = ItemKey::Agent(pane_id);
 	let agent_active = active == Some(&agent_key);
-	let card = row.card.expect("top-level agent row has deck card");
+	let tab = if agent_active { "0" } else { "-1" };
+	let aria = spoken(row);
+	let pin = if row.pinned {
+		tr!("stage.agent_panel.unpin")
+	} else {
+		tr!("stage.agent_panel.pin")
+	};
 	ui!(retain doc, parent =>
 		<div class="ap-thread">
-			<div class="ap-line" class:current={row.focused}>
+			<div class="ap-line ap-chat" class:current={row.focused}>
 				if count > 0 {
 					{|doc, parent| fold(doc, parent, Folder::Agent(pane_id), row.open)}
 				}
-				<button class="ap-agent" class:leaf={count == 0}
-					role="treeitem" aria-level="3"
+				<button class="ap-agent"
+					role="treeitem" aria-level={CHAT_LEVEL.to_string()}
 					aria-expanded={(count > 0).then_some(if row.open { "true" } else { "false" })}
 					aria-selected={if agent_active { "true" } else { "false" }}
-					tabindex={if agent_active { "0" } else { "-1" }}
+					aria-label={aria.as_str()}
+					tabindex={tab}
 					data-ap-idx={index_map.get(&agent_key).map(usize::to_string)}
 					on:click={Action::Open(pane_id, None)}>
-					<span class="ap-icon" memo={card}>
-						{|doc, parent| deck::mount(doc, parent, &Deck { cards: vec![card], ..Deck::default() }, None)}
-					</span>
+					{|doc, parent| paint_light(doc, parent, row.state)}
 					<span class="ap-name">{row.title.as_str()}</span>
-					if count > 0 && !row.open { <span class="ap-meta">{count}</span> }
+				</button>
+				<div class="ap-acts">
+					<button class="ap-act" data-ap-act="pin" tabindex={tab}
+						aria-pressed={if row.pinned { "true" } else { "false" }}
+						aria-label={pin.as_ref()} title={pin.as_ref()}
+						on:click={Action::Pin(pane_id, !row.pinned)}>
+						<i:pin/>
+					</button>
+					if row.ops.archive {
+						<button class="ap-act" data-ap-act="archive" tabindex={tab}
+							aria-label={tr!("stage.tasks.action_archive")}
+							title={tr!("stage.tasks.action_archive")}
+							on:click={archive_action(row, pane_id)}>
+							<i:stash/>
+						</button>
+					}
+				</div>
+				<span class="ap-tail" aria-hidden="true" on:click={Action::Open(pane_id, None)}>
+					{|doc, parent| paint_away(doc, parent, row)}
 					<span class="ap-meta">{row.detail.as_str()}</span>
+				</span>
+				<button class="ap-more" data-ap-act="more" tabindex="-1"
+					aria-haspopup="dialog"
+					aria-label={tr!("stage.tasks.action_more")}
+					title={tr!("stage.tasks.action_more")}
+					on:click={Action::ChatSheet(pane_id)}>
+					<i:more/>
 				</button>
 			</div>
 			if row.open {
 				for child in &row.children, key = child.id.clone() {
-					<button class="ap-child" class:nested={child.nested}
-						role="treeitem" aria-level={if child.nested { "5" } else { "4" }}
-						data-task-state={child.state.key()}
-						aria-selected={if active == Some(&ItemKey::Child(pane_id, child.id.clone())) { "true" } else { "false" }}
-						tabindex={if active == Some(&ItemKey::Child(pane_id, child.id.clone())) { "0" } else { "-1" }}
-						data-ap-idx={index_map.get(&ItemKey::Child(pane_id, child.id.clone())).map(usize::to_string)}
-						on:click={Action::Open(pane_id, Some(child.id.clone()))}>
-						{|doc, parent| paint_status_mark(doc, parent, child.state)}
-						<span class="ap-sub-text">
-							<span class="ap-name">{child.label.as_str()}</span>
-							if !child.meta.is_empty() {
-								<span class="ap-meta" data-task-state={child.state.key()}>{child.meta.as_str()}</span>
-							}
-						</span>
-					</button>
+					<div>{|doc, parent| {
+						let level = CHAT_LEVEL + if child.nested { 2 } else { 1 };
+						paint_child(doc, parent, pane_id, child, child.nested, level, active, index_map)
+					}}</div>
 				}
 				for link in &row.links, key = link.dom_key.clone() {
 					<div>{|doc, parent| paint_link(doc, parent, link, 1, active, index_map, overlay)}</div>
 				}
 				if row.completed_count > 0 {
-					{|doc, parent| paint_completed_fold(doc, parent, pane_id, row.completed_count, row.completed_folded, 4, active, index_map)}
+					{|doc, parent| paint_completed_fold(doc, parent, pane_id, row.completed_count, row.completed_folded, CHAT_LEVEL + 1, active, index_map)}
 				}
+			}
+		</div>
+	)
+}
+
+/// A subagent the chat of pane `pane` runs itself.
+fn paint_child(
+	doc: &mut Document,
+	parent: NodeId,
+	pane: u64,
+	child: &Child,
+	nested: bool,
+	level: usize,
+	active: Option<&ItemKey>,
+	index_map: &HashMap<ItemKey, usize>,
+) -> NodeId {
+	let key = ItemKey::Child(pane, child.id.clone());
+	let selected = active == Some(&key);
+	let over = child.state.is_over();
+	let level = level.to_string();
+	let tab = if selected { "0" } else { "-1" };
+	ui!(retain doc, parent =>
+		<div class="ap-line ap-subline ap-native" class:has-actions={over} data-task-state={child.state.key()}>
+			<button class="ap-child" class:nested={nested}
+				role="treeitem" aria-level={level.as_str()}
+				data-task-state={child.state.key()}
+				aria-selected={if selected { "true" } else { "false" }}
+				tabindex={tab}
+				data-ap-idx={index_map.get(&key).map(usize::to_string)}
+				on:click={Action::Open(pane, Some(child.id.clone()))}>
+				{|doc, parent| paint_status_mark(doc, parent, child.state)}
+				<span class="ap-sub-text">
+					<span class="ap-name">{child.label.as_str()}</span>
+					if !child.meta.is_empty() {
+						<span class="ap-meta" data-task-state={child.state.key()}>{child.meta.as_str()}</span>
+					}
+				</span>
+			</button>
+			if over {
+				<div class="ap-acts">
+					<button class="ap-act" data-ap-act="archive" tabindex={tab}
+						aria-label={tr!("stage.tasks.action_archive")}
+						title={tr!("stage.tasks.action_archive")}
+						on:click={Action::Release(pane, child.id.clone())}>
+						<i:stash/>
+					</button>
+				</div>
 			}
 		</div>
 	)
@@ -1856,16 +2145,26 @@ fn paint_completed_fold(
 		tr!("stage.tasks.hide_completed_count", count = Arg::display(&count))
 	};
 	ui!(retain doc, parent =>
-		<button class="ap-done-fold" role="treeitem" aria-level={level_str.as_str()}
-			aria-expanded={if folded { "false" } else { "true" }}
-			aria-selected={if selected { "true" } else { "false" }}
-			tabindex={if selected { "0" } else { "-1" }}
-			data-ap-idx={index_map.get(&key).map(usize::to_string)}
-			data-ap-completed-owner={owner_pane.to_string()}
-			on:click={Action::ToggleCompleted(owner_pane)}>
-			if folded { <i:chev-r/> }
-			<span class="ap-name">{label.as_str()}</span>
-		</button>
+		<div class="ap-line ap-subline ap-native has-actions">
+			<button class="ap-done-fold" role="treeitem" aria-level={level_str.as_str()}
+				aria-expanded={if folded { "false" } else { "true" }}
+				aria-selected={if selected { "true" } else { "false" }}
+				tabindex={if selected { "0" } else { "-1" }}
+				data-ap-idx={index_map.get(&key).map(usize::to_string)}
+				data-ap-completed-owner={owner_pane.to_string()}
+				on:click={Action::ToggleCompleted(owner_pane)}>
+				if folded { <i:chev-r/> }
+				<span class="ap-name">{label.as_str()}</span>
+			</button>
+			<div class="ap-acts">
+				<button class="ap-act" data-ap-act="archive-all" tabindex={if selected { "0" } else { "-1" }}
+					aria-label={tr!("stage.tasks.action_archive_completed")}
+					title={tr!("stage.tasks.action_archive_completed")}
+					on:click={Action::ReleaseCompleted(owner_pane)}>
+					<i:stash/>
+				</button>
+			</div>
+		</div>
 	)
 }
 
@@ -1881,8 +2180,8 @@ const fn has_desktop_actions(_ops: TaskOps, _has_task: bool) -> bool {
 
 /// Renders at most two quiet icon actions on desktop hover/focus:
 /// left = current primary action (Review approval when waiting, else View
-/// result), right = Cancel (only while cancellable). Follow-up and Open pane
-/// live in the popovers and keyboard shortcuts (`f`, `Enter`).
+/// result), right = Cancel while it can be, Archive once it ended. Follow-up
+/// and Open pane live in the popovers and keyboard shortcuts (`f`, `Enter`).
 #[cfg(native)]
 fn paint_task_actions(
 	doc: &mut Document,
@@ -1926,6 +2225,13 @@ fn paint_task_actions(
 					on:click={Action::TaskCancel(task_id.clone())}>
 					<i:x/>
 				</button>
+			} else if ops.archive {
+				<button class="ap-act" data-ap-act="archive" tabindex={tab}
+					aria-label={tr!("stage.tasks.action_archive")}
+					title={tr!("stage.tasks.action_archive")}
+					on:click={Action::TaskArchive(task_id.clone())}>
+					<i:stash/>
+				</button>
 			}
 		</div>
 	)
@@ -1960,8 +2266,7 @@ fn paint_link(
 	};
 	let count = row.children.len() + row.links.len() + hidden;
 	let nested = depth > 1;
-	let level = (3 + depth).to_string();
-	let child_level = (4 + depth).to_string();
+	let level = (CHAT_LEVEL + depth).to_string();
 	let key = row_key(row);
 	let selected = active == Some(&key);
 	let has_task = row.task_id.is_some();
@@ -1972,17 +2277,8 @@ fn paint_link(
 		.as_deref()
 		.is_some_and(|tid| overlay.is_open_for(tid));
 	let state_key = row.state.key();
-	let status_aria = row.state.label(row.reason);
-	let full_title = match row.host_full.as_deref() {
-		Some(host) => format!("{} · {host}", row.title),
-		None => row.title.clone(),
-	};
-	let row_aria = if status_aria.is_empty() {
-		row.host_full.as_ref().map(|_| full_title.clone())
-	} else {
-		Some(format!("{full_title} — {status_aria}"))
-	};
-	let has_tail = row.host_short.is_some() || (count > 0 && !row.open) || !row.detail.is_empty();
+	let aria = spoken(row);
+	let has_tail = row.away || (count > 0 && !row.open) || !row.detail.is_empty();
 	ui!(retain doc, parent =>
 		<div class="ap-sub">
 			<div class="ap-line ap-subline"
@@ -2004,21 +2300,18 @@ fn paint_link(
 					role="treeitem" aria-level={level.as_str()}
 					aria-expanded={(count > 0 && row.pane_id.is_some()).then_some(if row.open { "true" } else { "false" })}
 					aria-selected={if selected { "true" } else { "false" }}
-					aria-label={row_aria.as_deref()}
-					title={full_title.as_str()}
+					aria-label={aria.as_str()}
 					tabindex={if selected { "0" } else { "-1" }}
 					data-task-state={state_key}
 					data-ap-task={row.task_id.as_deref()}
 					data-ap-idx={index_map.get(&key).map(usize::to_string)}
 					on:click={row_activate(row)}>
 					{|doc, parent| paint_status_mark(doc, parent, row.state)}
-					<span class="ap-sub-text" class:has-host={row.host_short.is_some()}>
+					<span class="ap-sub-text">
 						<span class="ap-name">{row.title.as_str()}</span>
 						if has_tail {
 							<span class="ap-sub-tail">
-								if let Some(host) = row.host_short.as_deref() {
-									<span class="ap-sub-host">{host}</span>
-								}
+								{|doc, parent| paint_away(doc, parent, row)}
 								if count > 0 && !row.open { <span class="ap-meta">{count}</span> }
 								if !row.detail.is_empty() {
 									<span class="ap-meta" data-task-state={state_key}>{row.detail.as_str()}</span>
@@ -2049,21 +2342,7 @@ fn paint_link(
 			if row.open && count > 0 {
 				if let Some(pid) = row.pane_id {
 					for child in &row.children, key = child.id.clone() {
-						<button class="ap-child nested"
-							role="treeitem" aria-level={child_level.as_str()}
-							data-task-state={child.state.key()}
-							aria-selected={if active == Some(&ItemKey::Child(pid, child.id.clone())) { "true" } else { "false" }}
-							tabindex={if active == Some(&ItemKey::Child(pid, child.id.clone())) { "0" } else { "-1" }}
-							data-ap-idx={index_map.get(&ItemKey::Child(pid, child.id.clone())).map(usize::to_string)}
-							on:click={Action::Open(pid, Some(child.id.clone()))}>
-							{|doc, parent| paint_status_mark(doc, parent, child.state)}
-							<span class="ap-sub-text">
-								<span class="ap-name">{child.label.as_str()}</span>
-								if !child.meta.is_empty() {
-									<span class="ap-meta" data-task-state={child.state.key()}>{child.meta.as_str()}</span>
-								}
-							</span>
-						</button>
+						<div>{|doc, parent| paint_child(doc, parent, pid, child, true, CHAT_LEVEL + 1 + depth, active, index_map)}</div>
 					}
 				}
 				for link in &row.links, key = link.dom_key.clone() {
@@ -2072,7 +2351,7 @@ fn paint_link(
 				if row.completed_count > 0
 					&& let Some(pid) = row.pane_id
 				{
-					{|doc, parent| paint_completed_fold(doc, parent, pid, row.completed_count, row.completed_folded, 4 + depth, active, index_map)}
+					{|doc, parent| paint_completed_fold(doc, parent, pid, row.completed_count, row.completed_folded, CHAT_LEVEL + 1 + depth, active, index_map)}
 				}
 			}
 		</div>

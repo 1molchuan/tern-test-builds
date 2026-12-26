@@ -1,0 +1,23 @@
+# Right-clicking omp's reply on the desktop: the turn's actions omp lists for a phone's long press
+# (Copy reply, Retry turn, Rewind to here…, Fork from here) head the pane menu at the pointer, Fork
+# from here highlighted by the arrow keys. Then over a word selected in the reply: the selection's
+# menu, without the turn's actions.
+size 1315 912
+ready
+surface-play "goldens/fixtures/omp-chat.jsonl" until 3
+wait 300
+click 700 264 right
+wait 300
+key ArrowDown
+key ArrowDown
+key ArrowDown
+key ArrowDown
+wait 200
+shot omp-chat-turn-menu
+key Escape
+wait 300
+dblclick 420 264
+wait 100
+click 420 264 right
+wait 300
+shot omp-chat-turn-menu-selection

@@ -161,9 +161,8 @@ pub fn open(app: &mut Tern) {
 	let quote = app
 		.session
 		.pane(chat)
-		.map(Program::of)
-		.filter(|p| p.is_chat_agent())
-		.map(|p| tr!("phone.peek.quote_in", pane = p.label()));
+		.filter(|p| p.is_agent())
+		.map(|p| tr!("phone.peek.quote_in", pane = Program::of(p).label()));
 	let spec = Spec::new(tr!("phone.peek.panes"))
 		.class("pe-sheet")
 		.skins(&[super::stage::STAGE, super::place::PLACE, super::term_run::TERM_RUN, PEEK])

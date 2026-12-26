@@ -2887,6 +2887,26 @@ fn a_surface_is_a_chat_by_its_open_or_by_omps_role_and_stays_one_across_a_snapsh
 	assert_eq!(flags(&copy), (true, true), "a window attaching later sees a chat too");
 }
 
+/// A program back from a sign-in in the pane connects anew and counts its
+/// frames from 1: unacknowledged, it would draw nothing more.
+#[test]
+fn an_adopted_surface_acknowledges_a_count_that_starts_over() {
+	let mut s = screen(10, 4, 100, crate::SURFACE_BUDGET);
+	let frame = |seq: u64| msg("f", &json!({"sf": "s1", "s": seq, "ops": []}));
+	let ack = |seq: u64| (String::from("e"), json!({"ev": "ack", "sf": "s1", "s": seq}));
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&frame(7));
+	let key = key_of(&s);
+	s.surface_rendered(key, 7);
+	assert_eq!(messages(&s.take_surface_input()), vec![ack(7)]);
+	s.feed(&msg("x", &json!({"id": "s1", "keep": true})));
+	s.feed(&msg("o", &json!({"id": "s1", "adopt": true})));
+	s.feed(&frame(1));
+	assert!(s.surfaces().get(key).expect("s1").unacknowledged());
+	s.surface_rendered(key, 1);
+	assert_eq!(messages(&s.take_surface_input()), vec![ack(1)]);
+}
+
 #[test]
 fn an_adopted_surface_is_a_chat_as_its_new_open_says() {
 	let mut s = screen(80, 24, 100, 1 << 20);

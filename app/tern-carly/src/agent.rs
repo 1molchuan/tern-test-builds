@@ -253,6 +253,12 @@ impl Agent {
 		self.turn
 	}
 
+	/// Builds the omp command, for a host to learn off its UI thread whether
+	/// there is an omp to run.
+	pub fn launcher(&self) -> Launcher {
+		self.config.launcher.clone()
+	}
+
 	/// The memory workspace.
 	pub const fn workspace(&self) -> &Workspace {
 		&self.workspace

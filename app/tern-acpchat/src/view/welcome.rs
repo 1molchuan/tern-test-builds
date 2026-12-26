@@ -21,6 +21,37 @@ pub fn logo_svg(icon: &AgentIcon) -> Option<Vec<u8>> {
 	}
 }
 
+/// The tips every chat has, then those of one agent's own.
+const TIPS: [&str; 9] = [
+	"welcome.tip",
+	"welcome.tip_shell",
+	"welcome.tip_shell_private",
+	"welcome.tip_files",
+	"welcome.tip_changed",
+	"welcome.tip_paste",
+	"welcome.tip_annotate",
+	"welcome.tip_follow_up",
+	"welcome.tip_history",
+];
+
+/// Tip number `turn` for agent `id`: its own come up as often as they are
+/// many, among the shared ones.
+pub fn tip(id: &str, turn: u64) -> String {
+	let own: &[&str] = match id {
+		"claude" => &["welcome.tip_claude_plan", "welcome.tip_claude_rewind"],
+		"codex" => &["welcome.tip_codex_review"],
+		"copilot" => &["welcome.tip_copilot_model"],
+		"agy" => &["welcome.tip_agy_agents"],
+		"vibe" => &["welcome.tip_vibe_mode"],
+		"opencode" => &["welcome.tip_opencode_model"],
+		_ => &[],
+	};
+	let count = (TIPS.len() + own.len()) as u64;
+	let at = usize::try_from(turn % count).unwrap_or_default();
+	let key = own.get(at).copied().unwrap_or_else(|| TIPS[at - own.len()]);
+	stencil_i18n::tr!(key).into_owned()
+}
+
 /// The welcome card, keyed `key`.
 pub fn node(key: &str, cx: &Context<'_>) -> Node<Msg> {
 	let mut mark = ui::col().key("mark").role("omp.welcome.mark").child(
@@ -69,7 +100,7 @@ pub fn node(key: &str, cx: &Context<'_>) -> Node<Msg> {
 						.role("omp.welcome.tip-icon"),
 				)
 				.child(
-					ui::text(stencil_i18n::tr!("welcome.tip").into_owned())
+					ui::text(cx.tip)
 						.key("text")
 						.role("omp.welcome.tip-text")
 						.wrap("word"),

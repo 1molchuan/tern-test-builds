@@ -821,6 +821,7 @@ impl View {
 		if cx.st.fit.pending.is_some() {
 			return changed;
 		}
+		crate::tray::hosted::fit(&mut cx);
 		fit_bud(&mut cx);
 		changed |= fit_expand(&mut cx);
 		sweep_orphans(&mut cx);

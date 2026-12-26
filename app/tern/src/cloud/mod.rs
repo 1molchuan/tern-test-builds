@@ -2,8 +2,9 @@
 //!
 //! [`tab`] gathers the tab (its checkouts, panes and splits); [`capture`]
 //! bundles git objects; [`provider`] resolves credentials and templates;
-//! [`job`] ends its omp panes, packs, starts, boots, connects, uploads and
-//! applies the checkouts and conversations ([`manifest`]). [`apply`] runs on
+//! [`job`] ends its agents' panes, packs, starts, boots, connects, uploads and
+//! applies the checkouts and conversations ([`manifest`]; [`carry`] those of
+//! other agents than omp). [`apply`] runs on
 //! the machine, [`machines`] persists adopted machines and the tabs they
 //! hold, and [`keeper`] keeps connected machines alive. [`environment`]
 //! defines shared environment data. [`back`] returns a recorded cloud tab,
@@ -16,10 +17,13 @@ use std::{
 	process::ExitCode,
 };
 
+use crate::session::shell_events::SessionHandle;
+
 pub mod apply;
 pub mod back;
 mod build;
 pub mod capture;
+pub mod carry;
 pub mod discover;
 mod env_store;
 pub mod environment;
@@ -66,6 +70,16 @@ pub const WORK_WINDOW: &str = "tern-cloud";
 /// for a file that is no session file.
 pub fn resume_line(shell: Option<&str>, file: &str) -> Option<String> {
 	crate::daemon::typed_resume(shell, file)
+}
+
+/// What this user's login shell is typed to resume chat `session` here: an
+/// omp's file or a `tern acp` chat's `<agent>:<session>`; `None` as
+/// [`resume_line`] says.
+pub fn reopen_line(session: &SessionHandle) -> Option<String> {
+	match session {
+		SessionHandle::Omp(file) => resume_line(Some(""), file),
+		SessionHandle::Acp(session) => crate::daemon::typed_acp("", &["--resume", session]),
+	}
 }
 
 /// The job-directory file name of checkout `index`'s bundle.

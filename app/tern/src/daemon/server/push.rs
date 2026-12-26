@@ -532,6 +532,7 @@ impl Daemon {
 					elapsed_s,
 				);
 				// Only this host gives a question the id an answer names.
+				let blocker = p.term.screen().status().current().and_then(|r| r.blocker);
 				let ask = match p.attention.prompt() {
 					Some(asked @ (_, glance)) if glance.answerable() => {
 						asks.ask(pane, p.attention.question(), asked, at, push::mint)
@@ -546,8 +547,14 @@ impl Daemon {
 						options: Vec::new(),
 						expires: None,
 					}),
-					None if state == AttentionState::Waiting && !message.is_empty() => {
-						let kind = match p.term.screen().status().current().and_then(|r| r.blocker) {
+					// A sign-in has nothing to answer from here: its message says
+					// it.
+					None
+						if state == AttentionState::Waiting
+							&& !message.is_empty()
+							&& blocker != Some(stencil_term::status::Blocker::Auth) =>
+					{
+						let kind = match blocker {
 							Some(stencil_term::status::Blocker::Question) => {
 								crate::attention::AskKind::Question
 							},
@@ -1647,6 +1654,45 @@ mod tests {
 		answered(&mut daemon, &wakeup);
 		assert_eq!(actions(&typed), [
 			serde_json::json!({ "ev": "action", "sf": "s1", "id": "n1", "act": "deny" })
+		]);
+	}
+
+	#[test]
+	fn a_plan_approved_for_longer_is_sent_without_an_allow_and_none_is_taken() {
+		let answers = Arc::<Mutex<Vec<String>>>::default();
+		let (url, posts) = live_gateway(Vec::new(), &answers);
+		let (wakeup, mut daemon, given, _phone) = live(&url);
+		let typed = surfaced(&mut daemon, 7);
+		let button = |id: &str| serde_json::json!({"id": id, "k": "button", "p": {}});
+		let frame = serde_json::json!({"sf": "s1", "s": 1, "ops": [["add", "p", "s1", null, {
+			"id": "p", "k": "overlay",
+			"p": {"role": "omp.overlay.planReview", "request": {
+				"id": "1", "title": "Ship it", "text": "Build.", "complete": true,
+				"once": [], "lasting": "Yes, and allow everything"
+			}},
+			"c": [button("p.approve"), button("p.deny")]
+		}]]});
+		let open = "\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\"}\x1b\\";
+		written(&mut daemon, 7, format!("{open}\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		written(&mut daemon, 7, BLOCKED);
+		daemon.push_due(Instant::now());
+		let (_, body) = next_post(&posts);
+		let ask = said(&given, &body["state"])["ask"].clone();
+		assert_eq!(ask["options"], serde_json::json!(["Deny"]));
+		let id = ask["id"].as_str().expect("an ask").to_owned();
+		outcome(&mut daemon, &wakeup);
+		let reply = |answer: &str| {
+			let reply =
+				activity::Reply { ask: id.clone(), answer: answer.to_owned(), at: unix_now() };
+			activity::seal_reply(&reply, &given.key, &given.grant).expect("sealed")
+		};
+		*answers.lock() = vec![reply("allow-once"), reply("allow-session")];
+		answered(&mut daemon, &wakeup);
+		assert_eq!(actions(&typed), Vec::<serde_json::Value>::new());
+		*answers.lock() = vec![reply("opt:0")];
+		answered(&mut daemon, &wakeup);
+		assert_eq!(actions(&typed), [
+			serde_json::json!({ "ev": "action", "sf": "s1", "id": "p.deny", "act": "click" })
 		]);
 	}
 

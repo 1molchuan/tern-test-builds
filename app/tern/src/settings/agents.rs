@@ -13,7 +13,7 @@ use stencil_settings::settings;
 
 /// The built-in agent ids a custom agent can't take: `stencil_acp`'s built-in
 /// table, which the wasm and iOS builds lack.
-const BUILT_IN: &[&str] = &["claude", "codex", "copilot", "agy", "vibe"];
+const BUILT_IN: &[&str] = &["claude", "codex", "copilot", "agy", "vibe", "opencode"];
 
 /// The agents section of `settings.json`: the agents run on the host whose
 /// shell they are typed in, which reads these from its own file, all but the
@@ -56,6 +56,22 @@ pub struct AgentSettings {
 	/// chat's `/changelog` still is.
 	#[side(host)]
 	pub whats_new:              bool = true,
+	/// Edits in ACP chats show what the edited file's language server finds
+	/// wrong with it, from the servers `lsp` allows on the agent's host. Off:
+	/// a server the user hasn't opened a file for indexes the whole project,
+	/// and some run the project's build.
+	#[side(host)]
+	pub edit_diagnostics:       bool,
+	/// The facts the status bar of agents' chats shows, in order.
+	#[side(host)]
+	pub chat_bar:               Vec<ChatFact> = ChatFact::ALL.to_vec(),
+	/// The message box of agents' chats edits as Vim does.
+	#[side(host)]
+	pub chat_vim:               bool,
+	/// Tool calls in agents' chats show the start of their output until
+	/// opened.
+	#[side(host)]
+	pub chat_fold_tools:        bool = true,
 	/// Agent ids that use their own file and terminal tools instead of
 	/// Tern's.
 	#[side(host)]
@@ -81,6 +97,86 @@ pub struct AgentSettings {
 	/// with Allow and Deny when one asks for approval. It rides on the
 	/// notifications above: with both off, no computer reaches the phone.
 	pub live_activity:          bool = true,
+	/// Colors of agents' status lights in the Agents sidebar and on tabs, as
+	/// `#rrggbb` by state (`working`, `waiting`, `done`, `failed`, `idle`);
+	/// a state left out has Tern's own.
+	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
+	pub light_colors:           BTreeMap<String, String>,
+}
+
+/// A fact in the status bar of an agent's chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatFact {
+	/// Who is signed in.
+	Account,
+	/// The plan's usage limits.
+	Limits,
+	/// How long the agent worked.
+	Time,
+	/// The session's tokens.
+	Tokens,
+	/// The share of the prompts read from the cache.
+	Cache,
+	/// How fast the last answer came.
+	Rate,
+	/// What the session cost.
+	Cost,
+}
+
+impl ChatFact {
+	/// Every fact, in the order they show by default.
+	pub const ALL: [Self; 7] =
+		[Self::Account, Self::Limits, Self::Tokens, Self::Cache, Self::Time, Self::Rate, Self::Cost];
+}
+
+/// A status light: what an agent is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Light {
+	/// It works.
+	Working,
+	/// It waits on you.
+	Waiting,
+	/// It finished its turn.
+	Done,
+	/// It failed.
+	Failed,
+	/// Nothing.
+	Idle,
+}
+
+impl Light {
+	/// Every light, in the order Settings lists them.
+	pub const ALL: [Self; 5] = [Self::Working, Self::Waiting, Self::Done, Self::Failed, Self::Idle];
+
+	/// Its key in [`AgentSettings::light_colors`].
+	pub const fn key(self) -> &'static str {
+		match self {
+			Self::Working => "working",
+			Self::Waiting => "waiting",
+			Self::Done => "done",
+			Self::Failed => "failed",
+			Self::Idle => "idle",
+		}
+	}
+
+	/// The custom property with its color.
+	pub const fn var(self) -> &'static str {
+		match self {
+			Self::Working => "--ag-working",
+			Self::Waiting => "--ag-waiting",
+			Self::Done => "--ag-done",
+			Self::Failed => "--ag-failed",
+			Self::Idle => "--ag-idle",
+		}
+	}
+}
+
+impl AgentSettings {
+	/// The color chosen for `light`, when it is one.
+	pub fn light(&self, light: Light) -> Option<String> {
+		stencil_kit::parse_hex(self.light_colors.get(light.key())?)
+	}
 }
 
 /// The agent chooses any value left unset.
@@ -478,9 +574,11 @@ impl AgentSettings {
 	}
 
 	/// Drops custom agents with an invalid or built-in id, a blank command,
-	/// or an id an earlier one already took, and MCP servers with a
+	/// or an id an earlier one already took, MCP servers with a
 	/// [`McpServer::problem`] or a name an earlier one already took.
 	pub fn clamp(&mut self) {
+		let mut facts = HashSet::new();
+		self.chat_bar.retain(|fact| facts.insert(*fact));
 		let mut seen = HashSet::new();
 		self.custom.retain(|agent| {
 			let id = agent.id.as_str();

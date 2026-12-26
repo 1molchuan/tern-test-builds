@@ -87,7 +87,7 @@ use stencil_term::{
 	RevealAt, SurfaceId, SurfaceMode, SurfaceState, Terminal, status::State, surface::part,
 };
 use stencil_termview::{Align, Cover, Fit, Grid, GridHandle, Target};
-use stencil_ui::{Document, EventKind, Key, KeyPress, Modifiers, NodeId, ui};
+use stencil_ui::{Document, EventKind, Key, KeyPress, Modifiers, NodeId, input::Preedit, ui};
 use stencil_window::grammar::{Arg, Grammar};
 use tern_surface::{
 	Caption, CaptionState, Chat, ChatWidth, EditOp, Edited, Env, Hosts, Intro, Output, Ran, RunId,
@@ -192,6 +192,19 @@ pub struct Views {
 	notes_rev:     Option<u64>,
 	/// Whether the pane has the keys ([`Views::follow_keys`]).
 	keys:          Rc<Cell<Keys>>,
+	/// What the window dictates into the edited view's focused editor
+	/// ([`Views::dictate`]).
+	dictating:     Option<Dictating>,
+}
+
+/// A dictation into a chat's composer as it draws there
+/// ([`Views::dictate`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dictating {
+	/// How far it is: `starting`, `recording` or `transcribing`.
+	pub phase: String,
+	/// What it heard so far, or a word on what it does, at the caret.
+	pub shown: Preedit,
 }
 
 /// Whether a pane has the keys ([`PaneCx::focused`]).
@@ -329,6 +342,9 @@ pub struct Cx {
 	/// pane's chats resolve through it, against the pane's directory
 	/// ([`tern_surface::Env::images`]).
 	pub images: Images,
+	/// The agents each chat started through Tern, for its tray
+	/// ([`super::agent_panel::delegates`]).
+	delegates:  Rc<super::agent_panel::delegates::ByPane>,
 	/// The routes of the attached remote hosts' pages: a chat's `web`
 	/// pages load their host's files and `localhost`
 	/// ([`tern_surface::Env::web`], [`super::file::served`]).
@@ -386,6 +402,7 @@ impl Cx {
 	/// The window's context for pane views.
 	pub fn of(app: &mut Tern, visible: bool) -> Self {
 		Self {
+			delegates:             super::agent_panel::delegates::all(app),
 			stage_tick:            app.stage.surface_tick().filter(|_| visible),
 			session:               app.session.version,
 			look:                  Look::of(app, visible),
@@ -417,7 +434,8 @@ impl Cx {
 	/// Session mutations version pane metadata (directory, caption, git
 	/// and profile). Image decoding and web routing advance independently.
 	fn inputs(&self, pane: u64) -> impl PartialEq + use<> {
-		(self.session, self.look, self.images.revision(), self.route(pane).cloned())
+		let agents = self.delegates.get(&pane).cloned();
+		(self.session, self.look, self.images.revision(), self.route(pane).cloned(), agents)
 	}
 }
 
@@ -569,6 +587,16 @@ pub enum Ask {
 	},
 	/// Play this haptic ([`super::touch::haptic`]; the phone shell only).
 	Haptic(tern_surface::Haptic),
+	/// Act on a task a chat started through Tern, from its tray
+	/// ([`super::agent_panel::delegates::act`]).
+	Delegate {
+		/// The task.
+		id:  String,
+		/// What for.
+		act: tern_surface::tray::DelegateAct,
+		/// The element it was asked from.
+		at:  Option<NodeId>,
+	},
 	/// Pane `pane`'s program put its focus on no field: a touch client's
 	/// keyboard goes down ([`super::softkeys::end_typing`]).
 	EndTyping {
@@ -976,6 +1004,12 @@ pub(super) fn caption<'a>(pane: &crate::session::Pane, label: &'a str) -> Captio
 	Caption { title, glyph, state }
 }
 
+/// The wall clock (Unix ms).
+#[expect(clippy::cast_precision_loss, reason = "Unix milliseconds, below 2^53")]
+pub(super) fn unix_ms() -> f64 {
+	stencil_time::clock::now().as_millisecond() as f64
+}
+
 /// What a view of `surfaces` in pane `pane` syncs and fits with, its composer
 /// still open while its fold is `held` ([`Keys::hold_fold`]).
 fn env<'a>(
@@ -1202,6 +1236,11 @@ impl Views {
 				m.view.pace_hidden(why == Hidden::Warm);
 			}
 			m.view.set_offline(offline, ui.now);
+			if surface.chat() && Some(key) == tail {
+				let none = Rc::default();
+				let agents = cx.delegates.get(&pane.id).unwrap_or(&none);
+				m.view.set_delegates(ui, agents, unix_ms());
+			}
 			if switching && Some(key) == tail && surface.chat() {
 				m.view.switch_chat(ui, surface);
 			}
@@ -1285,10 +1324,15 @@ impl Views {
 		});
 		// The IME composition in the grid's field draws in the edited view's
 		// focused editor, at the caret the field sits at ([`Self::place_caret`]).
+		// What the window hears dictated draws there too.
 		let preedit = grid.composition(ui).cloned();
+		let dictating = self.dictating.as_ref();
+		let preedit = preedit.as_ref().or_else(|| dictating.map(|d| &d.shown));
 		for m in &mut self.mounted {
+			let edited = Some(m.key) == edited;
+			m.view.compose(ui, preedit.filter(|_| edited));
 			m.view
-				.compose(ui, preedit.as_ref().filter(|_| Some(m.key) == edited));
+				.dictate(ui, dictating.filter(|_| edited).map(|d| d.phase.as_str()));
 		}
 		self.hold_folds(ui, grid);
 		// Another chat shows in the pane (a subagent's in place of the
@@ -1464,7 +1508,8 @@ impl Views {
 					asks.push(Ask::EndTyping { pane });
 				}
 			}
-			if seq > m.seq {
+			// An adopted surface's program may count its frames from 1 again.
+			if seq != m.seq || surface.unacknowledged() {
 				m.seq = seq;
 				if open {
 					let key = m.key;
@@ -1650,6 +1695,7 @@ impl Views {
 					},
 					Output::FieldMenu { x, y } => asks.push(Ask::FieldMenu { pane, x, y }),
 					Output::Haptic(h) => asks.push(Ask::Haptic(h)),
+					Output::Delegate { id, act, at } => asks.push(Ask::Delegate { id, act, at }),
 				}
 			}
 			// A hibernated transcript pages its cold chunks: those its
@@ -2200,6 +2246,47 @@ impl Views {
 		true
 	}
 
+	/// Shows a dictation into the edited view's focused editor from the next
+	/// sync on (`None`: it ended).
+	pub fn dictate(&mut self, dictating: Option<Dictating>) {
+		self.dictating = dictating;
+	}
+
+	/// The edited view's composer draft as edited here
+	/// ([`View::local_draft`]).
+	pub fn draft(&self, ui: &Document, term: &Terminal) -> Option<tern_surface::LocalDraft> {
+		self.editing(term)?.local_draft(ui)
+	}
+
+	/// Puts `with` in place of bytes `range` of `draft` ([`Views::draft`]),
+	/// the caret after it, telling the program ([`View::splice`]); false when
+	/// its editor is gone or takes no edits.
+	pub fn splice(
+		&mut self,
+		ui: &mut Document,
+		term: &mut Terminal,
+		draft: &tern_surface::LocalDraft,
+		range: std::ops::Range<usize>,
+		with: &str,
+	) -> bool {
+		if asleep(term.screen().surfaces()) {
+			let mut text = draft.text.clone();
+			let cursor = range.start + with.len();
+			text.replace_range(range, with);
+			return self.redraft(ui, term, &draft.node, &text, cursor);
+		}
+		let Some(edited) = self
+			.live_mut(term)
+			.and_then(|view| view.splice(ui, &draft.node, range, with))
+		else {
+			return false;
+		};
+		if let Some(event) = edited.event {
+			self.send_event(term, event);
+		}
+		true
+	}
+
 	/// Sends `event` to the pane's surface and records it among
 	/// [`Views::heard`].
 	pub fn send_event(&mut self, term: &mut Terminal, event: Value) {
@@ -2474,6 +2561,20 @@ impl Views {
 		self.mounted.iter().find_map(|m| m.view.markdown_at(ui, at))
 	}
 
+	/// The chat turn under viewport point `at` in any of the pane's
+	/// `surfaces`, and the surface it is of ([`View::turn_at`]).
+	fn turn_at(
+		&self,
+		ui: &Document,
+		surfaces: &stencil_term::Surfaces,
+		at: Vec2,
+	) -> Option<(SurfaceId, tern_surface::TurnAt)> {
+		self
+			.mounted
+			.iter()
+			.find_map(|m| Some((m.key, m.view.turn_at(ui, surfaces.get(m.key)?, at)?)))
+	}
+
 	/// Answers node `node`'s menu of surface `key` (for its row `item`):
 	/// action `act` chosen.
 	fn menu_chosen(&mut self, key: SurfaceId, node: &str, item: Option<&str>, act: &str) {
@@ -2653,7 +2754,8 @@ impl Views {
 				!m.held.is_empty()
 					|| (m.send.is_some() && !term.input_held())
 					|| surfaces.get(m.key).is_none_or(|s| {
-						m.seq < s.seq()
+						m.seq != s.seq()
+							|| s.unacknowledged()
 							|| s.reveal().is_some_and(|r| r.serial > m.reveal)
 							|| !m.view.fit_settled(ui, s)
 							|| (s.is_open()
@@ -3486,6 +3588,7 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				super::draft::open_pasted(app, pane, &text, card);
 			},
 			Ask::Haptic(h) => super::touch::haptic(app, haptic(h)),
+			Ask::Delegate { id, act, at } => super::agent_panel::delegates::act(app, &id, act, at),
 			Ask::EndTyping { pane } => super::softkeys::end_typing(app, pane),
 		}
 	}
@@ -3515,6 +3618,23 @@ enum Detail {
 	Tooltip,
 	/// As a second line under its label: on the phone, where nothing hovers.
 	Line,
+}
+
+/// The pane menu's rows about the chat turn under viewport point `at` of
+/// pane `pane`: the actions its program lists for it, as a phone's long
+/// press offers them.
+///
+/// Empty off a turn ([`tern_surface::View::turn_at`]).
+pub fn turn_items(app: &Tern, pane: u64, at: Vec2) -> Vec<stencil_kit::MenuItem> {
+	let turn = app
+		.session
+		.pane(pane)
+		.and_then(|p| p.term.as_ref())
+		.zip(app.stage.surfaces(pane))
+		.and_then(|(term, views)| views.turn_at(&app.ui, term.screen().surfaces(), at));
+	turn.map_or_default(|(key, turn)| {
+		kit_menu(pane, key, &turn.node, None, turn.items, Detail::Tooltip)
+	})
 }
 
 /// Kit menu items for a surface node's context-menu `items`: icons, keycaps,
@@ -4287,11 +4407,21 @@ pub(crate) fn recorded(recording: &str) -> Vec<u8> {
 /// given `props`, what the window writes to omp going to `link`.
 #[cfg(test)]
 pub(crate) fn omp_chat(props: Value, link: impl Into<Box<dyn stencil_term::Link>>) -> Terminal {
+	chat_of("omp", props, link)
+}
+
+/// [`omp_chat`] as program `app` shows it.
+#[cfg(test)]
+pub(crate) fn chat_of(
+	app: &str,
+	props: Value,
+	link: impl Into<Box<dyn stencil_term::Link>>,
+) -> Terminal {
 	let mut screen = stencil_term::Screen::with_config(160, 48, stencil_term::Config {
 		surfaces: true,
 		..stencil_term::Config::default()
 	});
-	let hello = json!({"q": "hello", "v": [1], "app": "omp", "features": ["edit", "send"]});
+	let hello = json!({"q": "hello", "v": [1], "app": app, "features": ["edit", "send"]});
 	screen.feed(format!("\x1b_tsp;q;{hello}\x1b\\").as_bytes());
 	for line in include_str!("../../goldens/fixtures/omp-chat.jsonl").lines() {
 		let mut value: Value = serde_json::from_str(line).expect("fixture JSON");

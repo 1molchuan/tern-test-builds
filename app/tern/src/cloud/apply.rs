@@ -16,7 +16,9 @@
 //! is installed exactly (Tern's omp manager,
 //! [`crate::managed::Root::install_pinned`]), the sign-ins are imported (`omp
 //! auth import`, the file deleted whatever happens) and each archive is
-//! unpacked in its pane's directory (`omp session unpack --cwd`). A discovery
+//! unpacked in its pane's directory (`omp session unpack --cwd`), and what
+//! other agents' chats handed over is left for them ([`super::carry`]). A
+//! discovery
 //! installs the omp version it names, imports the sign-ins, writes its prompt
 //! to [`discover::PROMPT_FILE`] and has the first pane typed
 //! [`discover::TYPED`]. [`SENT`] ([`Landed`]) tells the window where each pane
@@ -36,7 +38,7 @@ use std::{
 };
 
 use super::{
-	MANIFEST, NEEDS_HISTORY, REF, SENT, SIGN_INS, TOKEN, discover,
+	MANIFEST, NEEDS_HISTORY, REF, SENT, SIGN_INS, TOKEN, carry, discover,
 	environment::{EnvironmentFile, ProjectKey},
 	manifest::{Checkout, GitUser, Landed, LandedCheckout, LandedPane, Manifest},
 };
@@ -163,7 +165,13 @@ fn apply(job: &Path) -> Result<Vec<PathBuf>, Stop> {
 		Path::new("bash"),
 		&mut crate::daemon::remote::boot::launch_start,
 	)?;
-	let mut landed = arrive(job, &home, &manifest, &dests, &Omp::Managed)?;
+	let here = carry::Here {
+		state_dir: crate::acp::state_dir(),
+		shell:     &std::env::var("SHELL").unwrap_or_default(),
+		cli:       &carry::Cli::find,
+	};
+	let mut landed = arrive(job, &home, &manifest, &dests, &Omp::Managed, &here)?;
+	warnings.append(&mut landed.warnings);
 	landed.warnings = warnings;
 	write_landed(&home.join(SENT), &landed)?;
 	// Preserve setup/maintenance logs, but not uploaded bundles or sign-ins.
@@ -176,6 +184,13 @@ fn apply(job: &Path) -> Result<Vec<PathBuf>, Stop> {
 				.conversations
 				.iter()
 				.map(|conversation| conversation.archive.as_str()),
+		)
+		.chain(
+			manifest
+				.chats
+				.iter()
+				.flat_map(|chat| [Some(chat.carried.as_str()), chat.export.as_deref()])
+				.flatten(),
 		)
 		.chain([MANIFEST, SIGN_INS, TOKEN])
 	{
@@ -566,7 +581,7 @@ fn environment_destination(home: &Path, dir: &str, prepared: bool) -> Result<Pat
 
 /// Which omp unpacks and imports: the exact version through Tern's omp
 /// manager, or (tests) one executable for every version.
-enum Omp {
+pub(super) enum Omp {
 	/// [`crate::managed::Root::install_pinned`] in this user's omp folder.
 	Managed,
 	/// This executable, whatever the version.
@@ -599,13 +614,15 @@ impl Omp {
 /// The panes' directories, then the conversations: each omp version
 /// installed, the sign-ins imported and each archive unpacked in its pane's
 /// directory; for a discovery, its prompt written and its pane typed omp on
-/// it. What the window needs to open the tab.
-fn arrive(
+/// it. Other agents' chats land by themselves: one that can't is a warning,
+/// its pane a shell. What the window needs to open the tab.
+pub(super) fn arrive(
 	job: &Path,
 	home: &Path,
 	manifest: &Manifest,
 	dests: &[PathBuf],
 	omp: &Omp,
+	here: &carry::Here<'_>,
 ) -> Result<Landed, String> {
 	let checkouts = manifest
 		.checkouts
@@ -638,6 +655,18 @@ fn arrive(
 			typed:        None,
 		});
 	}
+	let mut warnings = Vec::new();
+	for chat in &manifest.chats {
+		let Some(pane) = panes.get_mut(&chat.pane) else {
+			continue;
+		};
+		step("unpacking an agent's conversation");
+		let export = chat.export.as_ref().map(|name| job.join(name));
+		match carry::land(&job.join(&chat.carried), export.as_deref(), Path::new(&pane.cwd), here) {
+			Ok(line) => pane.typed = Some(line),
+			Err(why) => warning(&mut warnings, why),
+		}
+	}
 	let versions = manifest
 		.conversations
 		.iter()
@@ -659,7 +688,7 @@ fn arrive(
 		}
 	}
 	if installed.is_empty() {
-		return Ok(Landed { checkouts, panes, warnings: Vec::new() });
+		return Ok(Landed { checkouts, panes, warnings });
 	}
 	if manifest.sign_ins {
 		step("importing model sign-ins");
@@ -732,7 +761,7 @@ fn arrive(
 			})?;
 		pane.typed = Some(String::from(discover::TYPED));
 	}
-	Ok(Landed { checkouts, panes, warnings: Vec::new() })
+	Ok(Landed { checkouts, panes, warnings })
 }
 
 /// `omp session unpack ARCHIVE --cwd DIR` with `exe`: the session file it
@@ -1031,6 +1060,10 @@ fn warn(what: &str) {
 mod tests {
 	use super::*;
 
+	/// Where a tab without other agents' chats lands.
+	const NO_CHATS: carry::Here<'static> =
+		carry::Here { state_dir: None, shell: "", cli: &|_| None };
+
 	fn environment_plan(project: &str, prepared: bool) -> super::super::manifest::EnvPlan {
 		use super::super::environment::{Definition, Size};
 		super::super::manifest::EnvPlan {
@@ -1207,6 +1240,7 @@ mod tests {
 			github: false,
 			panes: Vec::new(),
 			conversations: Vec::new(),
+			chats: Vec::new(),
 			sign_ins: false,
 			discover: None,
 		};
@@ -1476,6 +1510,7 @@ mod tests {
 					omp_version: String::from("18.10.0"),
 				},
 			],
+			chats:         Vec::new(),
 			sign_ins:      true,
 			discover:      None,
 		}
@@ -1495,7 +1530,7 @@ mod tests {
 		}
 		let omp = fake_omp(&bin, false);
 		let manifest = conversations_manifest();
-		let landed = arrive(&job, &home, &manifest, &[], &Omp::Fixed(omp)).unwrap();
+		let landed = arrive(&job, &home, &manifest, &[], &Omp::Fixed(omp), &NO_CHATS).unwrap();
 		let sessions = bin.join("sessions");
 		let first = sessions
 			.join("conversation-0.jsonl")
@@ -1551,8 +1586,8 @@ mod tests {
 		}
 		fs::write(job.join(SIGN_INS), b"{}").unwrap();
 		let omp = fake_omp(&bin, true);
-		let error =
-			arrive(&job, &home, &conversations_manifest(), &[], &Omp::Fixed(omp)).unwrap_err();
+		let error = arrive(&job, &home, &conversations_manifest(), &[], &Omp::Fixed(omp), &NO_CHATS)
+			.unwrap_err();
 		assert!(error.contains("omp session unpack failed"), "{error}");
 		assert!(!job.join(SIGN_INS).exists());
 	}
@@ -1575,13 +1610,14 @@ mod tests {
 			github:        false,
 			panes:         vec![Pane { key: String::from("0"), dir: String::from("~/pi") }],
 			conversations: Vec::new(),
+			chats:         Vec::new(),
 			sign_ins:      true,
 			discover:      Some(Discover {
 				prompt:      String::from("You are setting up a cloud environment for pi"),
 				omp_version: String::from("18.9.4"),
 			}),
 		};
-		let landed = arrive(&job, &home, &manifest, &[], &Omp::Fixed(omp)).unwrap();
+		let landed = arrive(&job, &home, &manifest, &[], &Omp::Fixed(omp), &NO_CHATS).unwrap();
 		let pane = &landed.panes["0"];
 		assert_eq!(pane.cwd, home.join("pi").to_string_lossy());
 		assert_eq!(pane.typed.as_deref(), Some(discover::TYPED));
@@ -1610,15 +1646,16 @@ mod tests {
 				dir: String::from("~/pi"),
 			}],
 			conversations: Vec::new(),
+			chats:         Vec::new(),
 			sign_ins:      false,
 			discover:      None,
 		};
 		let omp = Omp::Fixed(tmp.path().join("no-omp-here"));
-		let landed = arrive(tmp.path(), tmp.path(), &manifest, &[], &omp).unwrap();
+		let landed = arrive(tmp.path(), tmp.path(), &manifest, &[], &omp, &NO_CHATS).unwrap();
 		assert_eq!(landed.panes["0"].cwd, tmp.path().join("pi").to_string_lossy());
 		manifest.panes.clear();
 		assert!(
-			arrive(tmp.path(), tmp.path(), &manifest, &[], &omp)
+			arrive(tmp.path(), tmp.path(), &manifest, &[], &omp, &NO_CHATS)
 				.unwrap()
 				.panes
 				.is_empty()

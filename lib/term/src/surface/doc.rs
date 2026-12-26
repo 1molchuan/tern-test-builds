@@ -740,7 +740,7 @@ impl Document {
 	}
 
 	/// The children of `node`, in order.
-	pub fn children<'a>(&'a self, node: &'a Node) -> impl Iterator<Item = &'a Node> + 'a {
+	pub fn children<'a>(&'a self, node: &'a Node) -> impl DoubleEndedIterator<Item = &'a Node> + 'a {
 		let index = if node.shadow {
 			&self.cards
 		} else {

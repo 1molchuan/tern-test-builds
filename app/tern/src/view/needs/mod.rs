@@ -2570,6 +2570,41 @@ mod tests {
 	}
 
 	#[test]
+	fn a_plan_approved_for_longer_says_so_in_its_agents_words() {
+		let plan = |request: &serde_json::Value| {
+			let button = |id: &str| json!({"id": id, "k": "button", "p": {}});
+			json!([["add", "p1", "dock", null, {
+				"id": "p1", "k": "overlay",
+				"p": {"role": "omp.overlay.planReview", "request": request},
+				"c": [
+					{"id": "p1.q", "k": "md", "p": {"role": "omp.ask.question", "md": "Ship it"}},
+					button("p1.approve"), button("p1.deny")
+				]
+			}]])
+		};
+		let once = request("Ship it", "Build.", true);
+		let mut lasting = once.clone();
+		lasting["once"] = json!([]);
+		lasting["lasting"] = json!("Yes, and allow everything");
+		let approve = tr!("stage.needs.approve").into_owned();
+		let named = "Yes, and allow everything".to_owned();
+		for (told, label) in [(once, &approve), (json!(null), &approve), (lasting, &named)] {
+			let (mut app, panes) = chats(1);
+			let (pane, log) = &panes[0];
+			draw(&mut app, *pane, &plan(&told));
+			arm(&mut app);
+			assert_eq!(offered(&app, *pane)[0], *label, "{told}");
+			assert!(focus(&mut app));
+			press(&mut app, UiKey::Enter);
+			assert_eq!(labels(&app, *pane)[0], *label, "{told}");
+			arm(&mut app);
+			press(&mut app, UiKey::Down);
+			press(&mut app, UiKey::Enter);
+			assert_eq!(pressed(log), ["p1.approve"]);
+		}
+	}
+
+	#[test]
 	fn a_question_is_answered_as_ever_unless_its_options_are_cut() {
 		let ask = |labels: [&str; 2]| {
 			let options: Vec<_> = (0..)

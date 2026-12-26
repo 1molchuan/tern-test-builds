@@ -1,5 +1,35 @@
 # Stage, panes, and terminal chrome.
 
+[stage.agent_panel.pinned]
+en = "Pinned"
+zh-Hans = "置顶"
+zh-Hant = "置頂"
+
+[stage.agent_panel.pin]
+en = "Pin to top"
+zh-Hans = "置顶"
+zh-Hant = "置頂"
+
+[stage.agent_panel.unpin]
+en = "Unpin"
+zh-Hans = "取消置顶"
+zh-Hant = "取消置頂"
+
+[stage.agent_panel.by_ssh_key]
+en = "Connected with an SSH key"
+zh-Hans = "通过 SSH 密钥连接"
+zh-Hant = "透過 SSH 金鑰連線"
+
+[stage.agent_panel.by_tailscale]
+en = "Connected with Tailscale"
+zh-Hans = "通过 Tailscale 连接"
+zh-Hant = "透過 Tailscale 連線"
+
+[stage.agent_panel.no_usage]
+en = "No account reports usage limits"
+zh-Hans = "没有账号提供用量限额"
+zh-Hant = "沒有帳號提供用量限額"
+
 [stage.delegate.choose]
 en = "Delegate to agents or reference chats"
 zh-Hans = "委派智能体与引用会话"
@@ -99,6 +129,26 @@ zh-Hant = "已有 {limit} 個任務在執行，請等待其中一個結束或將
 en = "This task has already ended."
 zh-Hans = "此任务已结束。"
 zh-Hant = "此任務已結束。"
+
+[stage.tasks.still_working]
+en = "This task is still at work. Cancel it first, or wait for it to end."
+zh-Hans = "此任务仍在进行。请先取消，或等它结束。"
+zh-Hant = "此任務仍在進行。請先取消，或等它結束。"
+
+[stage.tasks.unknown_model]
+en = "This agent has no model called {model}. It has: {models}"
+zh-Hans = "此智能体没有模型 {model}。可用的有：{models}"
+zh-Hant = "此智慧代理沒有模型 {model}。可用的有：{models}"
+
+[stage.tasks.fixed_model]
+en = "This agent's model can't be changed."
+zh-Hans = "此智能体不能更换模型。"
+zh-Hant = "此智慧代理不能更換模型。"
+
+[stage.tasks.not_ready]
+en = "Its chat takes no commands right now. Try again in a moment."
+zh-Hans = "它的聊天现在不接受命令，请稍后再试。"
+zh-Hant = "它的聊天現在不接受命令，請稍後再試。"
 
 [stage.tasks.no_question]
 en = "This agent is not waiting for an answer."
@@ -2819,6 +2869,11 @@ ur = "کلاؤڈ سے واپس لائیں"
 vi = "Khôi phục từ đám mây"
 zh-Hans = "从云端取回"
 zh-Hant = "從雲端取回"
+
+[stage.ask.busy_agents]
+en = "{count, plural, one {An agent is} other {{count} agents are}} still working. Send now or wait until they finish?"
+zh-Hans = "还有 {count, plural, other {{count}}} 个智能体正在运行。立即发送，还是等它们完成？"
+zh-Hant = "還有 {count, plural, other {{count}}} 個智慧代理正在執行。立即傳送，還是等它們完成？"
 
 [stage.ask.busy_omp_sessions]
 en = "{count, plural, one {{count}} other {{count}}} omp sessions are still working. Send now or wait until they finish?"
@@ -5655,6 +5710,16 @@ vi = "Tiếp tục"
 zh-Hans = "恢复"
 zh-Hant = "恢復"
 
+[stage.ask.resume_chat]
+en = "Resume {agent} chat?"
+zh-Hans = "恢复 {agent} 对话？"
+zh-Hant = "恢復 {agent} 對話？"
+
+[stage.ask.resume_chat_link_detail]
+en = "{facts}\n\nA link opened outside Tern asks to resume this chat. Resume only a chat you expect."
+zh-Hans = "{facts}\n\n从 Tern 外部打开的链接请求恢复此对话。请仅恢复你预期的对话。"
+zh-Hant = "{facts}\n\n從 Tern 外部開啟的連結請求恢復此對話。請僅恢復你預期的對話。"
+
 [stage.ask.resume_link_detail]
 en = "{file}\n\nA link opened outside Tern asks to run omp --resume with this file. Resume only a session you expect."
 ar = "{file}\n\nيطلب رابط فُتح خارج Tern تشغيل omp --resume باستخدام هذا الملف. لا تستأنف إلا جلسة تتوقعها."
@@ -5744,6 +5809,11 @@ ur = "omp سیشن بحال کریں؟"
 vi = "Tiếp tục phiên omp?"
 zh-Hans = "恢复 omp 会话？"
 zh-Hant = "恢復 omp 工作階段？"
+
+[stage.ask.resume_this_chat_in_a_new]
+en = "Resume this {agent} chat in a new tab on {on}?"
+zh-Hans = "在 {on} 上的新标签页中恢复此 {agent} 对话？"
+zh-Hant = "在 {on} 上的新分頁中恢復此 {agent} 對話？"
 
 [stage.ask.resume_this_omp_session_in_a_new]
 en = "Resume this omp session in a new tab on {on}?"
@@ -12629,6 +12699,11 @@ ur = "{mb_sent}/{mb_total} MB اپ لوڈ ہو رہے ہیں…"
 vi = "Đang tải lên {mb_sent}/{mb_total} MB…"
 zh-Hans = "正在上传 {mb_sent}/{mb_total} MB…"
 zh-Hant = "正在上傳 {mb_sent}/{mb_total} MB…"
+
+[stage.cloud.waiting_for_agents]
+en = "Waiting for the agents to finish…"
+zh-Hans = "正在等待智能体完成…"
+zh-Hant = "正在等待智慧代理完成…"
 
 [stage.cloud.waiting_for_omp_to_finish]
 en = "Waiting for omp to finish…"
@@ -44937,7 +45012,7 @@ zh-Hans = "{file} 已不在 {on} 上。"
 zh-Hant = "{file} 已不在 {on} 上。"
 
 [stage.session_link.it_is_not_a_link_to_an]
-en = "It is not a link to an omp session that this Tern understands."
+en = "It is not a link to a chat that this Tern understands."
 ar = "هذا ليس رابطًا إلى جلسة omp يتعرّف عليها هذا الإصدار من Tern."
 bg = "Това не е връзка към сесия на omp, която тази версия на Tern разпознава."
 bn = "এটি এমন একটি omp সেশনের লিঙ্ক নয় যা এই Tern বোঝে।"
@@ -44978,11 +45053,11 @@ tr = "Bu, Tern'in anladığı bir omp oturumuna bağlantı değil."
 uk = "Це не посилання на сеанс omp, яке розпізнає ця версія Tern."
 ur = "یہ کسی ایسے omp سیشن کا لنک نہیں ہے جسے Tern کی یہ کاپی سمجھ سکے۔"
 vi = "Đây không phải là liên kết tới một phiên omp mà Tern này hiểu được."
-zh-Hans = "这不是当前 Tern 能识别的 omp 会话链接。"
-zh-Hant = "這不是目前 Tern 能識別的 omp 工作階段連結。"
+zh-Hans = "这不是当前 Tern 能识别的对话链接。"
+zh-Hant = "這不是目前 Tern 能識別的對話連結。"
 
 [stage.session_link.its_block_closed_and_omp_never_said]
-en = "Its block closed, and omp never said which session it was."
+en = "Its block closed, and the chat never said which session it was."
 ar = "أُغلقت كتلتها دون أن يحدّد omp الجلسة المعنية."
 bg = "Блокът на сесията се затвори, а omp така и не посочи коя е тя."
 bn = "এর ব্লক বন্ধ হয়ে গেছে, এবং omp কখনো বলেনি এটি কোন সেশন ছিল।"
@@ -45023,8 +45098,8 @@ tr = "Bloğu kapandı ve omp hangi oturum olduğunu hiç söylemedi."
 uk = "Блок закрився, а omp так і не вказав, який це був сеанс."
 ur = "اس کا بلاک بند ہو گیا اور omp نے یہ نہیں بتایا کہ وہ کون سا سیشن تھا۔"
 vi = "Khối của nó đã đóng và omp không hề cho biết đó là phiên nào."
-zh-Hans = "会话所在的块已关闭，omp 始终未告知这是哪个会话。"
-zh-Hant = "工作階段所在的區塊已關閉，omp 始終未告知這是哪個工作階段。"
+zh-Hans = "对话所在的块已关闭，它始终未告知这是哪个会话。"
+zh-Hant = "對話所在的區塊已關閉，它始終未告知這是哪個工作階段。"
 
 [stage.session_link.its_block_had_closed]
 en = "Its block had closed."
@@ -45207,7 +45282,7 @@ zh-Hans = "未连接到 {name}"
 zh-Hant = "未連線到 {name}"
 
 [stage.session_link.omp_has_not_named_its_session_yet]
-en = "omp has not named its session yet: the link finds this block while it runs"
+en = "The chat has not named its session yet: the link finds this block while it runs"
 ar = "لم يسمِّ omp جلسته بعد: يعثر الرابط على هذه الكتلة ما دامت قيد التشغيل"
 bg = "omp още не е дал име на сесията си: връзката намира този блок, докато е активен"
 bn = "omp এখনো তার সেশনের নাম দেয়নি: লিঙ্কটি চালু থাকা অবস্থায় এই ব্লকটি খুঁজে পায়"
@@ -45248,8 +45323,8 @@ tr = "omp henüz oturumunu adlandırmadı: bağlantı bu bloğu çalışırken b
 uk = "omp ще не вказав назву сеансу: посилання знаходить цей блок, доки він працює"
 ur = "omp نے ابھی اپنے سیشن کا نام نہیں بتایا: جب تک یہ بلاک چل رہا ہے، لنک اسے ڈھونڈ لیتا ہے"
 vi = "omp chưa đặt tên cho phiên của nó: liên kết thấy khối này khi khối đang chạy"
-zh-Hans = "omp 尚未为会话命名：此块运行期间，链接可定位到它"
-zh-Hant = "omp 尚未為工作階段命名：此區塊執行期間，連結可定位到它"
+zh-Hans = "对话尚未告知会话：此块运行期间，链接可定位到它"
+zh-Hant = "對話尚未告知工作階段：此區塊執行期間，連結可定位到它"
 
 [stage.session_link.resumed_the_session]
 en = "Resumed the session"
@@ -57561,6 +57636,26 @@ en = "Cancel task"
 zh-Hans = "取消任务"
 zh-Hant = "取消任務"
 
+[stage.tasks.action_archive_completed]
+en = "Archive all completed"
+zh-Hans = "归档全部已完成"
+zh-Hant = "封存全部已完成"
+
+[stage.tasks.action_model]
+en = "Switch model"
+zh-Hans = "切换模型"
+zh-Hant = "切換模型"
+
+[stage.tasks.action_model_later]
+en = "Switch model from its next turn"
+zh-Hans = "切换模型，下一轮起生效"
+zh-Hant = "切換模型，下一輪起生效"
+
+[stage.tasks.action_archive]
+en = "Archive"
+zh-Hans = "归档"
+zh-Hant = "封存"
+
 [stage.tasks.action_open_pane]
 en = "Open pane"
 zh-Hans = "跳到会话"
@@ -59621,6 +59716,11 @@ ur = "تمام ایجنٹس"
 vi = "Tất cả tác nhân"
 zh-Hans = "所有智能体"
 zh-Hant = "所有智慧代理"
+
+[stage.inspector.through_tern]
+en = "Through Tern"
+zh-Hans = "通过 Tern 启动"
+zh-Hant = "透過 Tern 啟動"
 
 [stage.inspector.tape]
 en = "Tape"

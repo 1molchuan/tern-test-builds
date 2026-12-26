@@ -9,16 +9,24 @@ use std::{
 	collections::BTreeMap,
 	fs,
 	path::{Path, PathBuf},
+	sync::atomic::{AtomicBool, Ordering},
+	time::{Duration, Instant},
 };
 
 use stencil_git::{GitConfig, GitError, Repo};
+use tern_acpchat::carry::Carried;
 
 use super::{
 	capture::Capture,
-	machines::{Machine, Sent},
+	carry::{self, Word, Words},
+	job::Ended,
+	machines::{Machine, Sent, SentTab},
 	pack,
 };
-use crate::session::{Launch, hosts::StartTab};
+use crate::{
+	daemon::{client::Client, wire},
+	session::{Launch, hosts::StartTab, shell_events::SessionHandle},
+};
 
 const BACK_REF: &str = "refs/tern/back";
 
@@ -358,12 +366,14 @@ fn home_relative(path: &Path) -> Option<&Path> {
 }
 
 /// Rebuilds the saved split shape with each pane's current cloud directory
-/// mapped to its landed checkout. Only unpacked conversation panes receive
-/// a resume line; the others start ordinary login shells.
+/// mapped to its landed checkout.
+///
+/// Panes whose conversation came back are typed its line in `resume`; the
+/// others start ordinary login shells.
 pub fn start_tab(
 	machine: &Machine,
 	landed: &[PathBuf],
-	sessions: &BTreeMap<usize, String>,
+	resume: &BTreeMap<usize, String>,
 ) -> StartTab {
 	let spec = machine
 		.tab
@@ -381,11 +391,7 @@ pub fn start_tab(
 	StartTab {
 		spec,
 		typed: (0..machine.tab.panes.len())
-			.map(|n| {
-				sessions
-					.get(&n)
-					.and_then(|file| super::resume_line(Some(""), file))
-			})
+			.map(|n| resume.get(&n).cloned())
 			.collect(),
 		focus: machine.tab.focus,
 		color: machine.tab.color,
@@ -401,11 +407,7 @@ pub fn download(
 	cancel: &std::sync::atomic::AtomicBool,
 	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), String> {
-	use std::{
-		io::Write,
-		sync::atomic::{AtomicU64, Ordering},
-		time::{Duration, Instant},
-	};
+	use std::{io::Write, sync::atomic::AtomicU64};
 
 	use crate::files::{
 		client::Inbound,
@@ -528,9 +530,13 @@ pub struct Order {
 pub enum Event {
 	/// Human-readable progress for the cloud pill.
 	Step(String),
-	/// Number of omp panes still working; asks whether to wait.
-	Busy(usize),
-	/// Panes the window must end before packing their session files.
+	/// Chats still working, at the start or again while they hand their
+	/// conversations over; asks whether to wait.
+	Busy(super::job::Busy),
+	/// The window has each of these chats write its conversation to the file
+	/// on the machine ([`carry::HAND_OVER`]). Repeated until they all did.
+	HandOver(Vec<(u64, String)>),
+	/// Panes the window must end before packing their conversations.
 	End(Vec<super::job::Ended>),
 	/// Local tab specification, ready to open before machine disposal.
 	Ready(crate::session::hosts::StartTab),
@@ -542,7 +548,7 @@ pub enum Event {
 	Canceled,
 }
 
-/// Background return job with window-mediated omp and layout handoffs.
+/// Background return job with window-mediated chat and layout handoffs.
 #[derive(Debug)]
 pub struct Job {
 	name:    String,
@@ -590,7 +596,7 @@ impl Job {
 		self.events.try_iter().collect()
 	}
 
-	/// Answers the question about omp panes that are still working.
+	/// Answers the question about chats that are still working.
 	pub fn answer(&self, answer: super::job::Answer) {
 		let _ = self.answers.send(answer);
 	}
@@ -613,6 +619,203 @@ impl Drop for Job {
 	}
 }
 
+/// Leaves the conversations the chats `handed` over (by pane) for their
+/// chats here, each in the session [`carry::settle`] picks, `job` holding the
+/// sessions their agents exported; what their panes are typed.
+pub(super) fn bring_chats(
+	machine: &Machine,
+	landed: &[PathBuf],
+	handed: Vec<(usize, Carried)>,
+	back: &pack::Back,
+	job: &Path,
+	here: &carry::Here<'_>,
+) -> Result<Vec<(usize, String)>, String> {
+	handed
+		.into_iter()
+		.map(|(index, handed)| {
+			let pane = machine.tab.panes.get(index).ok_or_else(|| {
+				stencil_i18n::tr!("daemon.cloud_back.conversation_names_unknown_pane").into_owned()
+			})?;
+			let cwd = map_cwd(machine, landed, &pane.dir);
+			let imported = || {
+				let export = back.chats.iter().find(|chat| chat.pane == index)?;
+				let export = job.join(&export.archive);
+				carry::disarm(&export)
+					.inspect_err(|error| tracing::warn!(%error, "an exported session is unusable"))
+					.ok()?;
+				here.import(&handed.agent, Some(&export), &cwd)
+			};
+			// An agent's session belongs to its folder.
+			let same = cwd == pane.cwd;
+			let carried = carry::settle(&handed, pane.chat.as_ref(), same, imported);
+			Ok((index, here.leave(&carried)?))
+		})
+		.collect()
+}
+
+/// Stops a return the user canceled.
+fn check(cancel: &AtomicBool) -> Result<(), String> {
+	if cancel.load(Ordering::Relaxed) {
+		Err(stencil_i18n::tr!("daemon.cloud_back.bring_back_canceled").into_owned())
+	} else {
+		Ok(())
+	}
+}
+
+/// What the machine's daemon runs.
+fn look(client: &Client) -> Result<wire::Inspect, String> {
+	client.inspect().map_err(|e| {
+		stencil_i18n::tr!("daemon.cloud_back.didn_answer", e = stencil_i18n::Arg::display(&e),)
+	})
+}
+
+/// The chats in the cloud tab's `panes` as `listed`: each one's place in the
+/// tab and whether it is mid-turn.
+fn collect(panes: &[u64], listed: &wire::Inspect) -> Vec<(usize, Ended, bool)> {
+	panes
+		.iter()
+		.enumerate()
+		.filter_map(|(index, id)| {
+			let pane = listed
+				.panes
+				.iter()
+				.find(|p| p.pane == crate::session::hosts::native(*id))?;
+			let (end, busy) = super::job::chat_in(*id, pane)?;
+			Some((index, end, busy))
+		})
+		.collect()
+}
+
+/// The machine a tab comes back from, while its chats hand over.
+struct There<'a> {
+	client:  &'a Client,
+	/// What its file hub answers.
+	replies: &'a flume::Receiver<crate::files::client::Inbound>,
+	/// The tab as it was sent.
+	tab:     &'a SentTab,
+	/// Its panes now.
+	panes:   &'a [u64],
+	/// The job directory there.
+	dir:     &'a str,
+}
+
+/// Has the chats on the machine hand their conversations over by way of
+/// `folder`: the chats still there, which are to end, and every
+/// conversation by its pane's place in the tab. Turns are cut with `now`, or
+/// once the user says so.
+fn gather(
+	there: &There<'_>,
+	folder: &Path,
+	now: bool,
+	cancel: &AtomicBool,
+	answers: &flume::Receiver<super::job::Answer>,
+	emit: &impl Fn(Event),
+) -> Result<(Vec<Ended>, Words<usize>), String> {
+	let There { client, replies, tab, panes, dir } = *there;
+	// While every chat is still there: one that doesn't hand its conversation
+	// over must not be ended, as the machine may go.
+	let ask = |_: &mut bool, round: usize, before: &Words<usize>| {
+		let mut chats = collect(panes, &look(client)?);
+		let mut words = Words::new();
+		let mut left: Vec<(usize, u64, Option<&str>)> = Vec::new();
+		for (index, end, _) in &chats {
+			match &end.chat {
+				SessionHandle::Acp(session) => {
+					client.wake(crate::session::hosts::native(end.pane));
+					left.push((*index, end.pane, Some(session)));
+				},
+				SessionHandle::Omp(file) => {
+					words.insert(*index, Word::Omp(file.clone()));
+				},
+			}
+		}
+		// A chat whose agent never started there has no session to report, but
+		// still has the conversation. Its user may also have quit it since, so
+		// its pane is asked for a moment only.
+		let sent = tab.panes.iter().zip(panes).enumerate();
+		left.extend(
+			sent
+				.filter(|(index, (pane, _))| {
+					pane.chat.is_some() && !chats.iter().any(|(chat, ..)| chat == index)
+				})
+				.map(|(index, (_, id))| (index, *id, None)),
+		);
+		let mut gone = Vec::new();
+		let asked = Instant::now();
+		while !left.is_empty() {
+			check(cancel)?;
+			let name = |index: usize| format!("{round}-{}", carry::chat_name(index));
+			let remote = |index: usize| format!("{dir}/{}", name(index));
+			emit(Event::HandOver(
+				left
+					.iter()
+					.map(|&(index, pane, _)| (pane, remote(index)))
+					.collect(),
+			));
+			std::thread::sleep(Duration::from_millis(500));
+			let mut waiting = Vec::new();
+			for (index, pane, session) in left {
+				let file = folder.join(name(index));
+				if let Err(error) =
+					download(client, replies, &remote(index), &file, cancel, &mut |_, _| {})
+				{
+					tracing::debug!(pane, %error, "no conversation handed over yet");
+					waiting.push((index, pane, session));
+					continue;
+				}
+				let carried = Carried::read(&file).map_err(|e| {
+					stencil_i18n::tr!(
+						"daemon.cloud_carry.read",
+						file = stencil_i18n::Arg::display(&file.display()),
+						error = stencil_i18n::Arg::display(&e),
+					)
+				})?;
+				words.insert(index, Word::Carried(carried));
+			}
+			if asked.elapsed() >= Duration::from_secs(3) {
+				waiting.retain(|(.., session)| session.is_some());
+			}
+			left = waiting;
+			if !left.is_empty() && !before.is_empty() {
+				let listed = look(client)?.panes;
+				left.retain(|&(index, pane, session)| {
+					let went = session.is_some_and(|session| {
+						super::job::left_word(pane, session, before.get(&index), &listed)
+					});
+					if went {
+						gone.push(index);
+					}
+					!went
+				});
+			}
+			if let Some((_, _, Some(session))) = left.first()
+				&& asked.elapsed() >= super::job::HAND_OVER_LIMIT
+			{
+				return Err(stencil_i18n::tr!(
+					"daemon.cloud_carry.not_handed_over",
+					agent = carry::agent_of(session),
+				));
+			}
+		}
+		chats.retain(|(index, ..)| !gone.contains(index));
+		let chats: Vec<Ended> = chats.into_iter().map(|(_, end, _)| end).collect();
+		Ok((chats, words))
+	};
+	let spoke = |_: &mut bool, chats: &Vec<Ended>, asked: Instant| {
+		Ok(super::job::spoke(chats, &look(client)?.panes, asked))
+	};
+	let rest = |open: &mut bool| {
+		emit(Event::Step(stencil_i18n::tr!("daemon.cloud_carry.waiting_agents").into_owned()));
+		let busy = || {
+			check(cancel)?;
+			let chats = collect(panes, &look(client)?);
+			Ok(super::job::Busy::of(chats.iter().map(|(_, end, busy)| (end, *busy))))
+		};
+		carry::rest(answers, open, busy, |busy| emit(Event::Busy(busy)))
+	};
+	carry::last_word(&mut false, now, ask, spoke, rest)
+}
+
 fn return_run(
 	mut order: Order,
 	cancel: &std::sync::atomic::AtomicBool,
@@ -620,20 +823,12 @@ fn return_run(
 	finished: &flume::Receiver<bool>,
 	emit: &impl Fn(Event),
 ) -> Result<(), String> {
-	use std::time::{Duration, Instant};
-
 	use crate::daemon::{
 		client::Update,
 		remote,
-		wire::{self, Events, Spawn},
+		wire::{Events, Spawn},
 	};
-	let check = || {
-		if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-			Err(stencil_i18n::tr!("daemon.cloud_back.bring_back_canceled").into_owned())
-		} else {
-			Ok(())
-		}
-	};
+	let check = || check(cancel);
 	check()?;
 	emit(Event::Step(stencil_i18n::tr!("daemon.cloud_back.resuming_machine").into_owned()));
 	if order
@@ -666,34 +861,10 @@ fn return_run(
 			Err(error) => return Err(error.to_string()),
 		}
 	};
-	let look = || {
-		client.inspect().map_err(|e| {
-			stencil_i18n::tr!("daemon.cloud_back.didn_answer", e = stencil_i18n::Arg::display(&e),)
-		})
-	};
-	let collect = |listed: &wire::Inspect| -> Vec<(usize, super::job::Ended, bool)> {
-		order
-			.panes
-			.iter()
-			.enumerate()
-			.filter_map(|(index, id)| {
-				let pane = listed
-					.panes
-					.iter()
-					.find(|p| p.pane == crate::session::hosts::native(*id))?;
-				let file = pane.omp_session_file.clone()?;
-				Some((
-					index,
-					super::job::Ended { pane: *id, file },
-					pane.working || pane.quiet_ms < 2_000,
-				))
-			})
-			.collect()
-	};
-	let mut listed = look()?;
-	let mut omp = collect(&listed);
-	let busy = omp.iter().filter(|(_, _, busy)| *busy).count();
-	if busy > 0 {
+	let mut listed = look(&client)?;
+	let mut chats = collect(&order.panes, &listed);
+	let mut now = false;
+	if let Some(busy) = super::job::Busy::of(chats.iter().map(|(_, end, busy)| (end, *busy))) {
 		emit(Event::Busy(busy));
 		let answer = loop {
 			check()?;
@@ -708,13 +879,22 @@ fn return_run(
 			}
 		};
 		if answer == super::job::Answer::Wait {
-			emit(Event::Step(stencil_i18n::tr!("daemon.cloud_back.waiting_omp_finish").into_owned()));
-			while omp.iter().any(|(_, _, busy)| *busy) {
+			emit(Event::Step(
+				if busy.omp {
+					stencil_i18n::tr!("daemon.cloud_back.waiting_omp_finish")
+				} else {
+					stencil_i18n::tr!("daemon.cloud_carry.waiting_agents")
+				}
+				.into_owned(),
+			));
+			while chats.iter().any(|(_, _, busy)| *busy) {
 				check()?;
 				std::thread::sleep(Duration::from_secs(1));
-				listed = look()?;
-				omp = collect(&listed);
+				listed = look(&client)?;
+				chats = collect(&order.panes, &listed);
 			}
+		} else {
+			now = true;
 		}
 	}
 	for (index, id) in order.panes.iter().enumerate() {
@@ -727,47 +907,7 @@ fn return_run(
 			sent.dir.clone_from(&pane.cwd);
 		}
 	}
-	let conversations = omp
-		.iter()
-		.map(|(pane, end, _)| super::pack::ConversationRequest {
-			pane: *pane,
-			file: end.file.clone(),
-		})
-		.collect();
-	if !omp.is_empty() {
-		emit(Event::End(omp.iter().map(|(_, end, _)| end.clone()).collect()));
-		let deadline = Instant::now() + Duration::from_secs(30);
-		loop {
-			check()?;
-			let listed = look()?;
-			if omp.iter().all(|(_, end, _)| {
-				listed
-					.panes
-					.iter()
-					.find(|p| p.pane == crate::session::hosts::native(end.pane))
-					.is_none_or(|p| p.omp_session_file.is_none())
-			}) {
-				break;
-			}
-			if Instant::now() >= deadline {
-				return Err(
-					stencil_i18n::tr!("daemon.cloud_back.omp_didn_end_time_try_bring",).into_owned(),
-				);
-			}
-			std::thread::sleep(Duration::from_millis(200));
-		}
-	}
-	emit(Event::Step(
-		stencil_i18n::tr!("daemon.cloud_back.packing_checkouts_conversations",).into_owned(),
-	));
-	let local = super::capture::temp_dir()?;
-	struct Temp(PathBuf);
-	impl Drop for Temp {
-		fn drop(&mut self) {
-			let _ = std::fs::remove_dir_all(&self.0);
-		}
-	}
-	let _temp = Temp(local.clone());
+	let local = carry::Folder::temp()?;
 	let remote_dir = format!(
 		"/home/user/{}/back-{}-{}",
 		super::JOB_DIR,
@@ -776,6 +916,55 @@ fn return_run(
 			.duration_since(std::time::UNIX_EPOCH)
 			.map_or_default(|d| d.as_nanos())
 	);
+	let (tx, replies) = flume::unbounded();
+	client.set_files(Some(std::sync::Arc::new(move |reply| {
+		let _ = tx.send(reply);
+	})));
+	let there = There {
+		client:  &client,
+		replies: &replies,
+		tab:     &order.machine.tab,
+		panes:   &order.panes,
+		dir:     &remote_dir,
+	};
+	let (chats, words) = gather(&there, &local.0, now, cancel, answers, emit)?;
+	let mut conversations = Vec::new();
+	let mut handed = Vec::new();
+	for (pane, word) in words {
+		match word {
+			Word::Omp(file) => conversations.push(super::pack::ConversationRequest { pane, file }),
+			Word::Carried(carried) => handed.push((pane, carried)),
+		}
+	}
+	if !chats.is_empty() {
+		emit(Event::End(chats.clone()));
+		let deadline = Instant::now() + Duration::from_secs(30);
+		loop {
+			check()?;
+			let listed = look(&client)?;
+			if chats.iter().all(|end| {
+				listed
+					.panes
+					.iter()
+					.find(|p| p.pane == crate::session::hosts::native(end.pane))
+					.is_none_or(|p| p.chat_session().is_none())
+			}) {
+				break;
+			}
+			if Instant::now() >= deadline {
+				return Err(if chats.iter().all(Ended::is_omp) {
+					stencil_i18n::tr!("daemon.cloud_back.omp_didn_end_time_try_bring").into_owned()
+				} else {
+					stencil_i18n::tr!("daemon.cloud_carry.agent_didn_end_bring_back").into_owned()
+				});
+			}
+			std::thread::sleep(Duration::from_millis(200));
+		}
+	}
+	emit(Event::Step(
+		stencil_i18n::tr!("daemon.cloud_back.packing_checkouts_conversations",).into_owned(),
+	));
+	let local = local.0.as_path();
 	let request = super::pack::Request {
 		checkouts: order
 			.machine
@@ -784,6 +973,7 @@ fn return_run(
 			.map(|c| super::pack::CheckoutRequest { dir: c.dir.clone(), head: c.sent.head.clone() })
 			.collect(),
 		conversations,
+		chats: carry::exports(&handed),
 		include: order.include,
 	};
 	let json = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
@@ -838,10 +1028,6 @@ fn return_run(
 		}
 	}
 	client.kill(pane);
-	let (tx, replies) = flume::unbounded();
-	client.set_files(Some(std::sync::Arc::new(move |reply| {
-		let _ = tx.send(reply);
-	})));
 	let download_file = |name: &str| -> Result<(), String> {
 		if Path::new(name).components().count() != 1 || name == "." || name == ".." {
 			return Err(stencil_i18n::tr!(
@@ -877,15 +1063,15 @@ fn return_run(
 	for checkout in &back.checkouts {
 		download_file(&checkout.bundle)?;
 	}
-	for conversation in &back.conversations {
+	for conversation in back.conversations.iter().chain(&back.chats) {
 		download_file(&conversation.archive)?;
 	}
 	check()?;
 	emit(Event::Step(
 		stencil_i18n::tr!("daemon.cloud_back.restoring_checkouts_locally",).into_owned(),
 	));
-	let landed = integrate(&order.machine, &back, &local, order.git)?;
-	let mut sessions = std::collections::BTreeMap::new();
+	let landed = integrate(&order.machine, &back, local, order.git)?;
+	let mut resume = BTreeMap::new();
 	for conversation in &back.conversations {
 		check()?;
 		let pane = order
@@ -929,15 +1115,21 @@ fn return_run(
 					.into_owned(),
 			);
 		}
-		if super::resume_line(Some(""), &file).is_none() {
-			return Err(stencil_i18n::tr!(
+		let line = super::resume_line(Some(""), &file).ok_or_else(|| {
+			stencil_i18n::tr!(
 				"daemon.cloud_back.doesn_know_how_shell_quotes_resume",
 				file = stencil_i18n::Arg::display(&file),
-			));
-		}
-		sessions.insert(conversation.pane, file);
+			)
+		})?;
+		resume.insert(conversation.pane, line);
 	}
-	emit(Event::Ready(start_tab(&order.machine, &landed, &sessions)));
+	let here = carry::Here {
+		state_dir: crate::acp::state_dir(),
+		shell:     "",
+		cli:       &carry::Cli::find,
+	};
+	resume.extend(bring_chats(&order.machine, &landed, handed, &back, local, &here)?);
+	emit(Event::Ready(start_tab(&order.machine, &landed, &resume)));
 	let discard = loop {
 		check()?;
 		match finished.recv_timeout(Duration::from_secs(1)) {
@@ -1069,6 +1261,7 @@ mod tests {
 					conversation: None,
 					local_file:   None,
 					remote_file:  None,
+					chat:         None,
 				}],
 			},
 		}
@@ -1143,6 +1336,7 @@ mod tests {
 					bundle,
 				}],
 				conversations: Vec::new(),
+				chats:         Vec::new(),
 			};
 			Self { _dir: dir, machine: machine(root, original), back, job }
 		}
@@ -1307,13 +1501,153 @@ mod tests {
 		assert_eq!(map_cwd(&machine, &landed, "/unrelated/place"), PathBuf::from("/unrelated/place"));
 	}
 
+	/// Has the chats of `lab`, in the first panes of `tab`, hand over as the
+	/// window would, `hear` doing the window's part; what they said.
+	#[cfg(unix)]
+	fn gathered(
+		lab: &carry::lab::Lab,
+		tab: &SentTab,
+		answers: &flume::Receiver<super::super::job::Answer>,
+		hear: impl Fn(Event),
+	) -> Words<usize> {
+		let (tx, replies) = flume::unbounded();
+		lab.client.set_files(Some(std::sync::Arc::new(move |reply| {
+			let _ = tx.send(reply);
+		})));
+		let dir = lab.dir.path().join("there");
+		let folder = carry::Folder::temp().unwrap();
+		let there = There {
+			client: &lab.client,
+			replies: &replies,
+			tab,
+			panes: &[1, 2].map(|n| crate::session::hosts::tagged(0, n)),
+			dir: dir.to_str().unwrap(),
+		};
+		gather(&there, &folder.0, false, &AtomicBool::new(false), answers, &hear)
+			.unwrap()
+			.1
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_chat_that_ends_while_another_wakes_comes_back_with_its_conversation() {
+		use carry::lab::{Lab, QUIT, round_of, talk};
+		use tern_acpchat::carry::Waiting;
+
+		// It is gone when the second round begins, or goes during it.
+		for goes in [0, 1] {
+			let quit = format!("read -r _; {QUIT}");
+			let lab = Lab::new(&[("claude:a", quit.as_str()), ("codex:b", QUIT)]);
+			let mut machine = split_machine();
+			machine.tab.panes[0].chat = Some(carry::sent(&talk("claude:a", 1)));
+			let (_answers, answers) = flume::unbounded();
+			let wakes = std::cell::Cell::new(0);
+			let words = gathered(&lab, &machine.tab, &answers, |event| {
+				let Event::HandOver(asked) = event else {
+					return;
+				};
+				for (pane, file) in asked {
+					let round = round_of(&file);
+					let file = Path::new(&file);
+					match crate::session::hosts::native(pane) {
+						1 if round == 0 => {
+							talk("claude:a", 2).write(file).unwrap();
+							// It writes something, and quits if it is time.
+							lab.poke(1);
+							if goes == 0 {
+								lab.poke(1);
+							}
+						},
+						1 if goes == 1 => lab.poke(1),
+						2 => {
+							wakes.set(wakes.get() + 1);
+							if wakes.get() > 1 {
+								talk("codex:b", round + 1).write(file).unwrap();
+							}
+						},
+						_ => {},
+					}
+				}
+			});
+			let handed: Vec<_> = words
+				.into_iter()
+				.map(|(pane, word)| match word {
+					Word::Carried(carried) => (pane, carried),
+					Word::Omp(file) => panic!("no omp ran: {file}"),
+				})
+				.collect();
+			let last = [(0, talk("claude:a", 2)), (1, talk("codex:b", 2))];
+			assert_eq!(handed, last, "goes in round {goes}");
+
+			let state = lab.dir.path().join("state");
+			let here = carry::Here {
+				state_dir: Some(state.clone()),
+				shell:     "/bin/zsh",
+				cli:       &|_| None,
+			};
+			let back = pack::Back {
+				checkouts:     Vec::new(),
+				conversations: Vec::new(),
+				chats:         Vec::new(),
+			};
+			let landed = [PathBuf::from("/landed/project"), PathBuf::from("/landed/other")];
+			let lines = bring_chats(&machine, &landed, handed, &back, lab.dir.path(), &here).unwrap();
+			let tab = start_tab(&machine, &landed, &lines.into_iter().collect());
+			let opens = |pane: usize| {
+				let (_, token) = tab.typed[pane].as_ref()?.rsplit_once(" --carried ")?;
+				Some(Waiting::named(&state, token).unwrap().carried.said)
+			};
+			let said = last.map(|(_, carried)| Some(carried.said));
+			assert_eq!([opens(0), opens(1)], said);
+			assert_eq!(opens(2), None);
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_chat_that_turns_busy_while_another_wakes_can_be_brought_back_now() {
+		use carry::lab::{Lab, QUIT, WORK, round_of, talk};
+
+		let lab = Lab::new(&[("claude:a", WORK), ("codex:b", QUIT)]);
+		let (answer, answers) = flume::unbounded();
+		let (wakes, asks) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+		let words = gathered(&lab, &split_machine().tab, &answers, |event| match event {
+			Event::HandOver(asked) => {
+				for (pane, file) in asked {
+					let round = round_of(&file);
+					let file = Path::new(&file);
+					if crate::session::hosts::native(pane) == 1 {
+						talk("claude:a", round + 1).write(file).unwrap();
+						if round == 0 {
+							lab.poke(1);
+						}
+					} else {
+						wakes.set(wakes.get() + 1);
+						if wakes.get() > 1 {
+							talk("codex:b", round + 1).write(file).unwrap();
+						}
+					}
+				}
+			},
+			Event::Busy(busy) => {
+				assert_eq!((busy.count, busy.omp), (1, false));
+				asks.set(asks.get() + 1);
+				answer.send(super::super::job::Answer::SendNow).unwrap();
+			},
+			_ => {},
+		});
+		assert_eq!(asks.get(), 1);
+		let latest: Words<usize> =
+			[(0, Word::Carried(talk("claude:a", 2))), (1, Word::Carried(talk("codex:b", 2)))].into();
+		assert_eq!(words, latest);
+	}
+
 	#[test]
 	fn tab_restores_nested_splits_current_directories_focus_and_resume_panes() {
 		let machine = split_machine();
 		let landed = [PathBuf::from("/landed/project-cloud"), PathBuf::from("/landed/other")];
-		let file = String::from("/sessions/it's a session.jsonl");
-		let sessions = BTreeMap::from([(1, file.clone())]);
-		let tab = start_tab(&machine, &landed, &sessions);
+		let line = String::from("omp --resume '/sessions/a.jsonl'");
+		let tab = start_tab(&machine, &landed, &BTreeMap::from([(1, line.clone())]));
 		assert_eq!(tab.spec.name, machine.tab.name);
 		assert_eq!(tab.spec.split, Some(Dir::Right));
 		assert_eq!(tab.spec.ratio, Some(0.4));
@@ -1325,7 +1659,7 @@ mod tests {
 		let (top, bottom) = *right.sides.unwrap();
 		assert_eq!(top.launch.cwd, Some(landed[1].join("current")));
 		assert_eq!(bottom.launch.cwd, Some(PathBuf::from("/outside/repositories")));
-		assert_eq!(tab.typed, [None, super::super::resume_line(Some(""), &file), None]);
+		assert_eq!(tab.typed, [None, Some(line), None]);
 		assert_eq!(tab.focus, 2);
 		assert_eq!(tab.color, Some(TabColor::Purple));
 	}

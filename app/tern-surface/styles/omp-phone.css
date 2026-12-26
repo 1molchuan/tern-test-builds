@@ -105,6 +105,14 @@
 			.sf-kbd {
 				display: none;
 			}
+			/* Done at the head's end already closes the panel: an agent chat's Close gives way to it,
+			   and with it a row that held nothing else */
+			.sf-row[data-role='omp.actions'] > [data-id$='.actions.close'],
+			.sf-row[data-role='omp.actions']:not(
+					:has(> [data-role='omp.btn']:not([data-id$='.actions.close']))
+				) {
+				display: none;
+			}
 		}
 		/* `/` and `@` suggestions (omp.autocomplete, anchored at the composer's caret on the desktop): a
 		   full-width glass strip that buds from the composer's top edge (overlay.rs places it, never off
@@ -530,6 +538,10 @@
 				[data-role='omp.overlay.login']
 			) {
 			--aq-x: 16px;
+			> .sf-row[data-role='omp.ask.head'] > .sf-tabs .sf-tab {
+				min-height: 40px;
+				font-size: 14px;
+			}
 			> .sf-col > :is(.sf-code > .sf-code-body, .sf-diff) {
 				max-height: min(calc(8 * var(--sf-lh) + 8px), 30vh);
 			}
@@ -685,6 +697,10 @@
 				font: 12px/15px var(--sans);
 				font-variant-numeric: tabular-nums;
 				color: var(--t2);
+			}
+			/* a second time (how long the model has been silent) has no place of its own here */
+			.sf-row[data-role='omp.working'] > .sf-elapsed ~ .sf-elapsed {
+				display: none;
 			}
 			> [data-role='omp.composer.usage'] {
 				grid-column: 2;

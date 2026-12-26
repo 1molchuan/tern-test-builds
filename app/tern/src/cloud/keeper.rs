@@ -210,6 +210,7 @@ mod tests {
 					conversation: None,
 					local_file:   None,
 					remote_file:  None,
+					chat:         None,
 				}],
 			},
 		}

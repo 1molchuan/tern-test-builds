@@ -106,7 +106,7 @@ impl Session {
 			// the pane's screen alone unless it changed what other views
 			// read of the surfaces (below); every other event is state.
 			let mut streamed = false;
-			use shell_events::{HandleVar, ShellEvent};
+			use shell_events::ShellEvent;
 			for event in events {
 				let classified = shell_events::classify_event(event);
 				if matches!(classified, ShellEvent::SurfaceChanged(_))
@@ -118,11 +118,11 @@ impl Session {
 				changed = true;
 				match classified {
 					ShellEvent::HandleVar(var) => {
-						let cleared_omp = matches!(var, HandleVar::OmpSession(None));
+						pane
+							.agent
+							.listed_session
+							.take_if(|listed| var.clears(listed));
 						pane.commands.handles.apply_var(var);
-						if cleared_omp {
-							pane.agent.listed_omp_session = None;
-						}
 					},
 					ShellEvent::Bell => {
 						pane.signals.bells += 1;
@@ -162,6 +162,7 @@ impl Session {
 					},
 					ShellEvent::CommandStarted { cmdline } => {
 						pane.commands.handles.command_started();
+						pane.commands.tracked = true;
 						self.out.completions.push(Completing::Moved(pane.id));
 						self
 							.plugin
@@ -197,6 +198,7 @@ impl Session {
 					},
 					ShellEvent::CommandFinished { exit_status, .. } => {
 						let _ = pane.commands.handles.command_finished();
+						pane.commands.tracked = true;
 						self.out.completions.push(Completing::Moved(pane.id));
 						// A program that died mid-work leaves its progress up.
 						pane.commands.reports = false;

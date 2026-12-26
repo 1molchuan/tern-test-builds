@@ -321,10 +321,19 @@
 		content: 'codex';
 	}
 	:scope.sf-main[data-app='copilot'] > [data-role^='omp.assistant'] > .sf-md::before {
-		content: 'C';
+		content: '⚯';
 	}
 	:scope.sf-main[data-app='copilot'] > [data-role^='omp.assistant'] > .sf-md::after {
 		content: 'copilot';
+	}
+	:scope.sf-main[data-app='agy'] > [data-role^='omp.assistant'] > .sf-md::before {
+		content: 'Λ';
+	}
+	:scope.sf-main[data-app='agy'] > [data-role^='omp.assistant'] > .sf-md::after {
+		content: 'antigravity';
+	}
+	:scope.sf-main[data-app='vibe'] > [data-role^='omp.assistant'] > .sf-md::after {
+		content: 'vibe';
 	}
 	:scope.sf-main[data-app='hermes'] > [data-role^='omp.assistant'] > .sf-md::before {
 		content: '☤';

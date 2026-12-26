@@ -2,6 +2,7 @@
 //! spawns.
 
 use super::*;
+use crate::session::shell_events::SessionHandle;
 
 /// A host a machine saved and shares ([`Reply::SharedHosts`]): where it is
 /// and what the machine calls it. No key or secret goes with it: a device
@@ -550,6 +551,9 @@ pub struct PaneInfo {
 	/// The session file the omp it runs reported (`omp_session_file`);
 	/// `None` from daemons that don't say.
 	pub omp_session_file: Option<String>,
+	/// The `<agent>:<session>` the `tern acp` chat it runs reported
+	/// (`tern_acp_session`); `None` from daemons that don't say.
+	pub acp_session:      Option<String>,
 	/// Milliseconds since its program last wrote output (0 from daemons that
 	/// don't say).
 	pub quiet_ms:         u64,
@@ -568,6 +572,13 @@ pub struct PaneInfo {
 	/// from daemons that don't say and while it sleeps.
 	#[serde(skip)]
 	pub settled:          bool,
+}
+
+impl PaneInfo {
+	/// The chat session its program reported: omp's or a `tern acp` chat's.
+	pub fn chat_session(&self) -> Option<SessionHandle<&str>> {
+		SessionHandle::listed(self.omp_session_file.as_deref(), self.acp_session.as_deref())
+	}
 }
 
 /// One chunk matching a [`Request::SurfaceSearch`].

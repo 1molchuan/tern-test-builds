@@ -9,25 +9,31 @@
 //! (`omp.notice.<tone>`, a turn's warning among them) and `omp.error` cards
 //! with `omp.btn` buttons in its last reply; the `omp.custom` setup card.
 
-use jiff::{Timestamp, tz::TimeZone};
-use tern_sdk::ui::{self, Actions, Node, Span};
+use std::fmt::Write as _;
 
-use super::{Action, Context, attachment, compact, duration, grouped, money, tools};
+use jiff::{Timestamp, tz::TimeZone};
+use serde_json::json;
+use stencil_acp::RpcError;
+use stencil_filetype::{Class, FileType};
+use tern_sdk::ui::{self, Actions, MenuItem, Node, Span};
+
+use super::{Action, Context, attachment, compact, dock, duration, grouped, money, tools};
 use crate::{
+	composer::Folded,
 	model::{
-		Block, CardAction, Compaction, CompactionStatus, Entry, Notice, SetupState, Thinking, Tone,
-		Tool, Turn, TurnStatus, User,
+		Attachment, Block, CardAction, Compaction, CompactionStatus, Divider, Entry, Notice, Receipt,
+		Retry, SetupState, Thinking, Tokens, Tone, Tool, ToolStatus, Try, Turn, TurnStatus, User,
 	},
 	msg::Msg,
-	transcript::{Item, Transcript},
+	transcript::{Item, Transcript, local_path},
 };
 
 /// The node id of call `id`'s card (for `Session::reveal`), when it is on
 /// screen. A turn's call is a block of `main`, `main.tool:<toolCallId>`
 /// (call ids are unique in a session); a run of reads draws as one card
 /// keyed by its first read; a subagent's call sits in its parent's
-/// agent node (`<parent>/agent`, or `<parent>/<thread>` for a Codex collab
-/// call with one receiver), a child of any other call (fast-agent's
+/// agent node (`<parent>/agent`), which for the thread of a Codex collab
+/// call is all there is of its card, a child of any other call (fast-agent's
 /// `parentToolCallId`) directly in its parent's card. `None` for an unknown
 /// call.
 pub fn tool_node(transcript: &Transcript, id: &str) -> Option<String> {
@@ -39,22 +45,20 @@ pub fn tool_node(transcript: &Transcript, id: &str) -> Option<String> {
 			// Other calls draw their children after their own body.
 			return Some(format!("{card}.{}", tools::key(id)));
 		}
-		let input = |key: &str| parent.raw_input.as_ref().and_then(|i| i.get(key));
-		if input("receiverThreadIds").is_none() && input("agentThreadId").is_none() {
-			return Some(format!("{card}.{}/agent.{}", parent.id, tools::key(id)));
-		}
-		let legacy = input("agentThreadId")
-			.and_then(serde_json::Value::as_str)
-			.filter(|t| !t.is_empty());
-		let threads: Vec<&str> = match legacy {
-			Some(thread) => vec![thread],
-			None => input("receiverThreadIds")
-				.and_then(serde_json::Value::as_array)
-				.map_or_default(|ids| ids.iter().filter_map(serde_json::Value::as_str).collect()),
+		let collab = |call: &Tool| {
+			let input = call.raw_input.as_ref();
+			input.is_some_and(|i| {
+				i.get("receiverThreadIds").is_some() || i.get("agentThreadId").is_some()
+			})
 		};
-		return Some(match threads[..] {
-			[thread] => format!("{card}.{}/{thread}.{}", parent.id, tools::key(id)),
-			_ => format!("{card}.{}", tools::key(id)),
+		if collab(parent) {
+			return Some(format!("{card}.{id}/agent"));
+		}
+		let owner = parent.parent.as_deref().and_then(|id| transcript.tool(id));
+		return Some(if owner.is_some_and(collab) {
+			format!("{card}.{}", tools::key(id))
+		} else {
+			format!("{card}.{}/agent.{}", parent.id, tools::key(id))
 		});
 	}
 	transcript.items().iter().find_map(|item| {
@@ -93,38 +97,151 @@ fn read_run(blocks: &[Block]) -> Vec<&Tool> {
 }
 
 /// The `main` blocks of entry `index` (`item`): one keyed `key` (its id is
-/// `main.<key>`), or a turn's ([`turn`]).
+/// `main.<key>`), or a turn's ([`turn`]). On the rewind `page` prompts and
+/// answers carry no actions.
 pub fn entry(
 	transcript: &Transcript,
 	index: usize,
 	item: &Item,
 	key: &str,
 	cx: &Context<'_>,
+	page: bool,
 ) -> Vec<Node<Msg>> {
 	let node = match &item.entry {
-		Entry::Turn(turn) => return self::turn(transcript, turn, item.id, key, cx),
+		Entry::Turn(turn) => {
+			let menu = (!page && turn.status != TurnStatus::Live).then_some(index);
+			return self::turn(transcript, turn, item.id, key, cx, menu);
+		},
+		Entry::User(user) if page => user_card(user, key, None, cx).into(),
+		Entry::Divider(divider) => divider_line(*divider, key, page),
 		Entry::Welcome => super::welcome::node(key, cx),
+		Entry::Aside(aside) => super::note::node(aside, item.id, key),
 		Entry::News(None) => return Vec::new(),
 		Entry::News(Some(notes)) => super::news::node(transcript, notes, item.id, key),
-		Entry::User(user) => user_node(user, index, key),
+		Entry::User(user) => user_node(user, index, key, cx),
+		// In a column of its own: the user's work, which the agent's never
+		// folds.
+		Entry::Shell(tool) => ui::col()
+			.key(key)
+			.child(tools::node(tool, &tools::Cx { view: cx, transcript, folds: &transcript.folds }))
+			.into(),
 		Entry::Notice { tone, text, href } => {
 			let mut span = Span::new(text.as_str());
 			if let Some(href) = href {
 				span = span.href(href.as_str());
 			}
-			notice_row(*tone, span).key(key).into()
+			let mut row = notice_row(*tone, span).key(key);
+			// Written once the turn ended, it is no part of its work, which
+			// would fold it out of sight.
+			let ended = transcript.items()[..index]
+				.iter()
+				.rev()
+				.find_map(|item| match &item.entry {
+					Entry::Turn(turn) => Some(turn.took.is_some()),
+					_ => None,
+				});
+			if ended == Some(true) {
+				row = row.prop("chatPart", "none");
+			}
+			row.into()
 		},
-		Entry::Error { title, code, message, actions } => {
-			error_card(key, &format!("main.{key}"), title, code.as_deref(), message, actions, cx.name)
-		},
+		Entry::Error { title, code, message, actions } => error_card(
+			key,
+			&format!("main.{key}"),
+			title,
+			code.as_deref(),
+			message,
+			actions,
+			cx.name,
+			Action::Card,
+		),
+		Entry::Receipt(r) => receipt(transcript, r, key),
 		Entry::Setup { name, step, output, state } => setup_card(key, name, step, output, *state),
 	};
 	vec![node]
 }
 
-/// A prompt's card offers Edit (rewinding to it) beside Copy.
-fn user_node(user: &User, index: usize, key: &str) -> Node<Msg> {
-	// The hover footer: `⧉ ✎ · 09:45 PM`, Copy and Edit then the time sent.
+/// The line where the conversation was cut, as omp draws one where it
+/// branched (`omp.branch`): what happened there, and Undo while a rewind can
+/// be undone.
+fn divider_line(divider: Divider, key: &str, page: bool) -> Node<Msg> {
+	let (icon, label, undo) = match divider {
+		Divider::Rewound { turns: 0, undo } => {
+			("rewind", stencil_i18n::tr!("view_transcript.rewound").into_owned(), undo)
+		},
+		Divider::Rewound { turns, undo } => {
+			("rewind", stencil_i18n::tr!("view_transcript.rewound_turns", count = turns), undo)
+		},
+		Divider::Branched => {
+			("branch", stencil_i18n::tr!("view_transcript.branched").into_owned(), false)
+		},
+	};
+	let mut head = ui::row()
+		.key("head")
+		.gap("sm")
+		.align("center")
+		.child(ui::icon(icon).key("icon"))
+		.child(ui::text(Span::new(label).style("muted")).key("label"));
+	if undo && !page {
+		head = head.child(
+			ui::text(
+				Span::new(stencil_i18n::tr!("view_transcript.undo").into_owned()).style("accent"),
+			)
+			.key("undo")
+			.actions(Actions::new().click("undo-rewind"))
+			.on_click(Msg::Transcript(Action::UndoRewind)),
+		);
+	}
+	ui::section()
+		.key(key)
+		.role("omp.branch")
+		.head(format!("main.{key}.head"))
+		.child(head)
+		.into()
+}
+
+/// What a right click or a long press on the prompt or answer of entry
+/// `index` offers, as omp lists it: `copy` leads with its own act and label,
+/// a prompt can be edited too.
+fn turn_menu(copy: (&str, String), edit: bool) -> Actions {
+	let mut actions = Actions::new().hold(MenuItem::new(copy.0, copy.1).icon("copy"));
+	if edit {
+		actions = actions.hold(
+			MenuItem::new(
+				"edit-turn",
+				stencil_i18n::tr!("view_transcript.edit_and_resend").into_owned(),
+			)
+			.icon("edit")
+			.detail(stencil_i18n::tr!("view_transcript.to_composer").into_owned()),
+		);
+	}
+	actions
+		.hold(
+			MenuItem::new("retry-turn", stencil_i18n::tr!("view_transcript.retry_turn").into_owned())
+				.icon("refresh"),
+		)
+		.hold(
+			MenuItem::new(
+				"rewind-turn",
+				stencil_i18n::tr!("view_transcript.rewind_to_here").into_owned(),
+			)
+			.icon("rewind"),
+		)
+		.hold(
+			MenuItem::new(
+				"fork-turn",
+				stencil_i18n::tr!("view_transcript.fork_from_here").into_owned(),
+			)
+			.icon("branch")
+			.detail(stencil_i18n::tr!("view_transcript.new_pane").into_owned()),
+		)
+}
+
+/// A prompt's card offers Edit (rewinding to it), Retry (sending it again
+/// from there) and Fork (a copy of the chat until there) beside Copy.
+fn user_node(user: &User, index: usize, key: &str, cx: &Context<'_>) -> Node<Msg> {
+	// The hover footer: `⧉ ✎ ↻ ⑂ · 09:45 PM`, Copy, Edit, Retry and Fork then
+	// the time sent.
 	let mut tools = ui::row()
 		.key("tools")
 		.role("omp.user.tools")
@@ -147,6 +264,24 @@ fn user_node(user: &User, index: usize, key: &str) -> Node<Msg> {
 				.aria(stencil_i18n::tr!("view_transcript.edit_message").into_owned())
 				.actions(Actions::new().click("edit-message"))
 				.on_click(Msg::Transcript(Action::Edit(index))),
+		)
+		.child(
+			ui::icon("refresh")
+				.key("retry")
+				.role("omp.user.tool")
+				.title(stencil_i18n::tr!("view_transcript.retry_turn").into_owned())
+				.aria(stencil_i18n::tr!("view_transcript.retry_turn").into_owned())
+				.actions(Actions::new().click("retry-turn"))
+				.on_click(Msg::Transcript(Action::Retry(index))),
+		)
+		.child(
+			ui::icon("branch")
+				.key("fork")
+				.role("omp.user.tool")
+				.title(stencil_i18n::tr!("view_transcript.fork_from_here").into_owned())
+				.aria(stencil_i18n::tr!("view_transcript.fork_from_here").into_owned())
+				.actions(Actions::new().click("fork-turn"))
+				.on_click(Msg::Transcript(Action::Fork(index))),
 		);
 	if let Ok(at) = Timestamp::from_millisecond(i64::try_from(user.at).unwrap_or(i64::MAX))
 		&& user.at > 0
@@ -159,12 +294,30 @@ fn user_node(user: &User, index: usize, key: &str) -> Node<Msg> {
 				.title(at.strftime("%-m/%-d/%Y, %-I:%M:%S %p").to_string()),
 		);
 	}
+	let copy = stencil_i18n::tr!("view_transcript.copy_message").into_owned();
+	user_card(user, key, Some(tools), cx)
+		.actions(turn_menu(("copy-message", copy), true))
+		.on_action("copy-message", Msg::Transcript(Action::Copy(index)))
+		.on_action("edit-turn", Msg::Transcript(Action::Edit(index)))
+		.on_action("retry-turn", Msg::Transcript(Action::Retry(index)))
+		.on_action("rewind-turn", Msg::Transcript(Action::Rewind(index)))
+		.on_action("fork-turn", Msg::Transcript(Action::Fork(index)))
+		.into()
+}
+
+/// A prompt's card: its hover `tools`, the text, pictures and files.
+fn user_card(
+	user: &User,
+	key: &str,
+	tools: Option<ui::Row<Msg>>,
+	cx: &Context<'_>,
+) -> ui::Card<Msg> {
 	let mut card = ui::card()
 		.key(key)
 		.role("omp.user")
 		.tone("user")
-		.child(tools)
-		.child(ui::md(user.text.as_str()).key("body"));
+		.children(tools)
+		.child(body(user));
 	if !user.blobs.is_empty() {
 		card = card.child(
 			ui::row()
@@ -176,6 +329,7 @@ fn user_node(user: &User, index: usize, key: &str) -> Node<Msg> {
 					ui::image()
 						.key(format!("i{i}"))
 						.role("omp.user.image")
+						.prop("alt", format!("#{}", i + 1))
 						.blob(blob.as_str())
 				})),
 		);
@@ -187,7 +341,25 @@ fn user_node(user: &User, index: usize, key: &str) -> Node<Msg> {
 			ui::badge(stencil_i18n::tr!("view_transcript.images", count = counted)).key("images"),
 		);
 	}
-	if !user.attachments.is_empty() {
+	let (played, files): (Vec<_>, Vec<_>) = user
+		.attachments
+		.iter()
+		.enumerate()
+		.partition(|(_, a)| cx.media && player(a).is_some());
+	if !played.is_empty() {
+		card = card.child(
+			ui::row()
+				.key("media")
+				.role("omp.user.images")
+				.gap("sm")
+				.wrap(true)
+				.children(played.iter().filter_map(|(i, a)| {
+					let (path, role) = player(a)?;
+					Some(ui::media(path).key(format!("m{i}")).role(role))
+				})),
+		);
+	}
+	if !files.is_empty() {
 		card = card.child(
 			ui::row()
 				.key("attachments")
@@ -195,15 +367,65 @@ fn user_node(user: &User, index: usize, key: &str) -> Node<Msg> {
 				.gap("sm")
 				.wrap(true)
 				.children(
-					user
-						.attachments
-						.iter()
-						.enumerate()
+					files
+						.into_iter()
 						.map(|(i, a)| attachment(a, format!("a{i}"))),
 				),
 		);
 	}
-	card.into()
+	card
+}
+
+/// The prompt's text, the numbers of its images ahead of it as omp writes
+/// them, and its long pastes as the labels the draft showed: a click on one
+/// shows its text.
+fn body(user: &User) -> ui::Md<Msg> {
+	let mut marks = Vec::new();
+	let mut text = String::new();
+	for n in 1..=user.blobs.len() {
+		let label = format!("\u{f03e} #{n}");
+		let gap = if n == 1 { "" } else { " " };
+		let _ = write!(text, "{gap}{label}");
+		marks.push(json!({"t": label, "s": "accent strong"}));
+	}
+	if !marks.is_empty() && !user.text.is_empty() {
+		// Text that opens a list, a heading or a fence keeps its line.
+		let inline = user.text.starts_with(char::is_alphabetic);
+		text.push_str(if inline { " " } else { "\n\n" });
+	}
+	let mut rest = user.text.as_str();
+	for (i, paste) in user.pastes.iter().enumerate() {
+		let Some(at) = rest.find(paste.trim()) else {
+			continue;
+		};
+		let label = Folded::label_of(i + 1);
+		text.push_str(&rest[..at]);
+		text.push_str(&label);
+		rest = &rest[at + paste.trim().len()..];
+		marks.push(json!({"t": label, "s": "accent strong", "expansion": paste}));
+	}
+	text.push_str(rest);
+	let md = ui::md(text).key("body");
+	if marks.is_empty() {
+		md
+	} else {
+		md.prop("marks", marks)
+	}
+}
+
+/// The local file and the role a sent recording or video plays with; `None`
+/// for other files and one that is gone.
+fn player(a: &Attachment) -> Option<(String, &'static str)> {
+	let kind = FileType::from_mime(a.mime.as_deref()?)?;
+	let role = match kind.class() {
+		Class::Audio => "omp.user.audio",
+		Class::Video => "omp.user.video",
+		_ => return None,
+	};
+	let path = local_path(&a.uri)?;
+	std::path::Path::new(&path)
+		.is_file()
+		.then_some((path, role))
 }
 
 /// Assistant turn `turn` (entry id `entry`, keyed `key`) as omp lays out its
@@ -215,13 +437,15 @@ fn user_node(user: &User, index: usize, key: &str) -> Node<Msg> {
 /// after trailing calls, closes it with its error or abort, warning, the
 /// ended turn's footer (which ends its work for the fold) and status line. A
 /// reply is keyed `<key>-<index of its first block>`, the turn's source row
-/// `<key>-source`, a notice `<key>-n<its block index>`.
+/// `<key>-source`, a notice `<key>-n<its block index>`. Replies that say
+/// something carry the turn's menu, as entry `menu`'s.
 fn turn(
 	transcript: &Transcript,
 	turn: &Turn,
 	entry: u64,
 	key: &str,
 	cx: &Context<'_>,
+	menu: Option<usize>,
 ) -> Vec<Node<Msg>> {
 	let live = turn.status == TurnStatus::Live;
 	let tcx = tools::Cx { view: cx, transcript, folds: &transcript.folds };
@@ -229,6 +453,7 @@ fn turn(
 		turn:   key,
 		blocks: Vec::with_capacity(turn.blocks.len() + 2),
 		reply:  Some(Reply::new(key, 0)),
+		menu:   menu.map(|index| (index, entry)),
 	};
 	if let Some(source) = &turn.source {
 		out.blocks.push(
@@ -250,7 +475,9 @@ fn turn(
 		let run = read_run(&turn.blocks[i..]);
 		if run.len() > 1 {
 			i += run.len();
-			out.block(tools::reads(&run, &tcx));
+			if !cx.hidden.tools {
+				out.block(tools::reads(&run, &tcx));
+			}
 			continue;
 		}
 		i += 1;
@@ -262,8 +489,11 @@ fn turn(
 				if live && i == turn.blocks.len() {
 					md = md.stream(true);
 				}
+				out.reply(at).says = true;
 				out.part(at, md.into());
 			},
+			Block::Thinking(_) if cx.hidden.thinking => {},
+			Block::Tool(_) if cx.hidden.tools => {},
 			Block::Thinking(t) => {
 				let reply = out.reply(at);
 				if reply.parts.is_empty() {
@@ -273,6 +503,14 @@ fn turn(
 				out.part(at, node);
 			},
 			Block::Image(blob) => out.part(at, ui::image().key(block_key).blob(blob.as_str()).into()),
+			Block::Attachment(a) if a.is_audio() => out.part(
+				at,
+				ui::row()
+					.key(block_key)
+					.role("omp.user.audios")
+					.child(attachment(a, "audio".to_owned()))
+					.into(),
+			),
 			Block::Attachment(a) => out.part(at, attachment(a, block_key)),
 			Block::Tool(tool) => out.block(tools::node(tool, &tcx)),
 			Block::Plan(entries) => {
@@ -284,26 +522,44 @@ fn turn(
 			},
 			Block::Notice(n) => out.block(notice(n, &format!("{key}-n{at}"))),
 			Block::Compaction(c) => out.block(compaction(transcript, c, cx)),
+			Block::Receipt(r) => out.block(receipt(transcript, r, &format!("{key}-r{at}"))),
+			Block::Retry(r) => {
+				out.block(retries(transcript, r, format!("retry-{entry}/{at}"), live));
+			},
 		}
 	}
 	let end = turn.blocks.len();
 	match turn.status {
 		TurnStatus::Error => {
+			let used_up = turn
+				.error
+				.as_ref()
+				.is_some_and(|e| e.code == RpcError::QUOTA_EXCEEDED);
+			let title = if used_up {
+				stencil_i18n::tr!("view_transcript.quota_used_up")
+			} else {
+				stencil_i18n::tr!("view_transcript.request_failed")
+			};
 			let (code, message) = turn
 				.error
 				.as_ref()
-				.map_or_default(|e| (Some(e.code.to_string()), e.message.as_str()));
+				.map_or_default(|e| ((!used_up).then(|| e.code.to_string()), e.message.as_str()));
 			let id = format!("{}.error", out.reply(end).id());
 			out.part(
 				end,
 				error_card(
 					"error",
 					&id,
-					&stencil_i18n::tr!("view_transcript.request_failed"),
+					&title,
 					code.as_deref(),
 					message,
-					&[],
+					if menu.is_some() {
+						&[CardAction::Retry, CardAction::CopyError, CardAction::ChangeModel]
+					} else {
+						&[]
+					},
 					cx.name,
+					|action| Action::Failed(action, entry),
 				),
 			);
 		},
@@ -318,6 +574,19 @@ fn turn(
 			.into(),
 		),
 		TurnStatus::Live | TurnStatus::Done => {},
+	}
+	if let Some((answered, chosen)) = &turn.answered {
+		let note = stencil_i18n::tr!(
+			"view_transcript.answered_by",
+			model = answered.as_str(),
+			chosen = chosen.as_str()
+		);
+		out.part(
+			end,
+			notice_row(Tone::Warning, Span::new(note))
+				.key("answered")
+				.into(),
+		);
 	}
 	if let Some(warning) = &turn.warning {
 		out.part(
@@ -354,6 +623,8 @@ struct Layout<'k> {
 	blocks: Vec<Node<Msg>>,
 	/// The reply parts go to.
 	reply:  Option<Reply>,
+	/// The turn's entry index and id, when its replies carry a menu.
+	menu:   Option<(usize, u64)>,
 }
 
 impl Layout<'_> {
@@ -385,6 +656,15 @@ impl Layout<'_> {
 		if let Some(at) = reply.at {
 			col = col.prop("at", at);
 		}
+		if let Some((index, entry)) = self.menu.filter(|_| reply.says) {
+			let copy = stencil_i18n::tr!("view_transcript.copy_reply").into_owned();
+			col = col
+				.actions(turn_menu(("copy-answer", copy), false))
+				.on_action("copy-answer", Msg::Transcript(Action::CopyReply(entry)))
+				.on_action("retry-turn", Msg::Transcript(Action::Retry(index)))
+				.on_action("rewind-turn", Msg::Transcript(Action::Rewind(index)))
+				.on_action("fork-turn", Msg::Transcript(Action::Fork(index)));
+		}
 		self.blocks.push(col.into());
 	}
 }
@@ -396,6 +676,8 @@ struct Reply {
 	/// When it began (wall-clock ms), for the work fold's clock: its
 	/// opening thought's start, unknown for text.
 	at:    Option<u64>,
+	/// Whether it holds text.
+	says:  bool,
 	/// Its children.
 	parts: Vec<Node<Msg>>,
 }
@@ -403,7 +685,7 @@ struct Reply {
 impl Reply {
 	/// The reply of turn `turn` opening at block `at`.
 	fn new(turn: &str, at: usize) -> Self {
-		Self { key: format!("{turn}-{at}"), at: None, parts: Vec::new() }
+		Self { key: format!("{turn}-{at}"), at: None, says: false, parts: Vec::new() }
 	}
 
 	/// Its node id.
@@ -536,6 +818,190 @@ fn notice(n: &Notice, key: &str) -> Node<Msg> {
 	section.into()
 }
 
+/// How a background subagent or command ended (omp's `omp.fleet.receipt`):
+/// its glyph, name and how, how long it ran, what a subagent was asked, and
+/// View, which opens a subagent's conversation or shows a command's card.
+fn receipt(transcript: &Transcript, r: &Receipt, key: &str) -> Node<Msg> {
+	let (glyph, status, verb) = match r.ended {
+		ToolStatus::Error => ("▲", "failed", stencil_i18n::tr!("view_transcript.receipt_failed")),
+		ToolStatus::Cancelled => {
+			("■", "stopped", stencil_i18n::tr!("view_transcript.receipt_stopped"))
+		},
+		_ => ("✓", "done", stencil_i18n::tr!("view_transcript.receipt_finished")),
+	};
+	let tool = transcript.tool(&r.call);
+	let mut meta = duration(r.took);
+	if let Some(code) = tool
+		.filter(|_| !r.agent)
+		.and_then(|tool| tool.term.as_ref()?.exit)
+		.filter(|&code| code != 0)
+	{
+		meta.push_str(" · ");
+		meta.push_str(&stencil_i18n::tr!("view_transcript.receipt_exit", code = code));
+	}
+	let line = tool
+		.filter(|_| r.agent)
+		.and_then(|tool| tool.raw_input.as_ref()?.get("prompt")?.as_str())
+		.map(crate::activity::line)
+		.filter(|line| !line.is_empty() && *line != r.name);
+	let mut card = ui::col()
+		.key("r")
+		.role("omp.fleet.receipt")
+		.prop("ref", r.name.as_str())
+		.prop("status", status)
+		.gap("xs")
+		.aria(format!("{glyph} {} {verb} · {meta}", r.name))
+		.child(
+			ui::row()
+				.key("head")
+				.role("omp.fleet.receipt.head")
+				.gap("xs")
+				.align("baseline")
+				.child(
+					ui::text(glyph)
+						.key("glyph")
+						.role("omp.fleet.receipt.glyph")
+						.wrap("none"),
+				)
+				.child(
+					ui::text(r.name.as_str())
+						.key("name")
+						.role("omp.fleet.receipt.name")
+						.wrap("none"),
+				)
+				.child(
+					ui::text(verb.into_owned())
+						.key("verb")
+						.role("omp.fleet.receipt.verb")
+						.wrap("none"),
+				)
+				.child(
+					ui::text(Span::new(meta).style("dim"))
+						.key("meta")
+						.role("omp.fleet.receipt.meta")
+						.wrap("none"),
+				),
+		);
+	if let Some(line) = line {
+		card = card.child(
+			ui::text(line)
+				.key("line")
+				.role("omp.fleet.receipt.line")
+				.wrap("none"),
+		);
+	}
+	let view = if r.agent {
+		dock::Action::View(r.call.clone())
+	} else {
+		dock::Action::Task(r.call.clone())
+	};
+	ui::col()
+		.key(key)
+		.role("omp.status-block")
+		.child(
+			card.child(
+				ui::row()
+					.key("acts")
+					.role("omp.fleet.receipt.acts")
+					.gap("xs")
+					.align("center")
+					.child(
+						ui::button(stencil_i18n::tr!("view_transcript.receipt_view").into_owned())
+							.key("view")
+							.prop("size", "sm")
+							.on_click(Msg::Dock(view)),
+					),
+			),
+		)
+		.into()
+}
+
+/// Which retry comes, as omp's working row says it.
+pub fn retry_label(retry: &Try) -> String {
+	match (retry.attempt, retry.of) {
+		(Some(attempt), Some(of)) => {
+			stencil_i18n::tr!("view_transcript.retrying_of", attempt = attempt, of = of)
+		},
+		(Some(attempt), None) => {
+			stencil_i18n::tr!("view_transcript.retrying_attempt", attempt = attempt)
+		},
+		_ => stencil_i18n::tr!("view_transcript.retrying").into_owned(),
+	}
+}
+
+/// The failures the agent retried after on its own, one notice however many
+/// they are: what comes next while it waits (`live`: the turn runs), else how
+/// often it tried, folded over each failure and why.
+fn retries(transcript: &Transcript, retry: &Retry, key: String, live: bool) -> Node<Msg> {
+	let waits = live && !retry.over;
+	let last = retry.tries.last();
+	let label = match last {
+		Some(last) if waits => retry_label(last),
+		_ => stencil_i18n::tr!("view_transcript.retried", count = retry.tries.len()),
+	};
+	let mut icon = ui::icon("loop").key("icon");
+	if waits {
+		icon = icon.tone("warning");
+	}
+	let mut head = ui::row()
+		.key("head")
+		.gap("sm")
+		.align("center")
+		.child(icon)
+		.child(
+			ui::text(Span::new(label).style(if waits { "warning" } else { "muted" })).key("title"),
+		);
+	if let Some(last) = last.filter(|_| waits) {
+		head = head.child(
+			ui::text(Span::new(crate::activity::line(&last.reason)).style("muted"))
+				.key("reason")
+				.truncate("end"),
+		);
+	}
+	let id = format!("main.{key}.head");
+	let collapsed = transcript.fold(&key).unwrap_or(true);
+	ui::section()
+		.key(key.as_str())
+		.role("omp.notice.agent")
+		.head(id)
+		.child(head)
+		.collapsible(true)
+		.collapsed(collapsed)
+		.on_toggle(move |collapsed| Msg::Transcript(Action::Toggle { key: key.clone(), collapsed }))
+		.children(retry.tries.iter().enumerate().map(|(i, one)| {
+			let mut line = format!("{}  {}", one.attempt.unwrap_or(i as u32 + 1), one.reason.trim());
+			if let Some(until) = one.until.filter(|&until| until > one.at) {
+				line.push_str(" · ");
+				line.push_str(&duration(until - one.at));
+			}
+			ui::text(Span::new(line).style("muted"))
+				.key(format!("t{i}"))
+				.wrap("word")
+		}))
+		.into()
+}
+
+/// What a compaction left of the context, after its label: ` · 184K → 22K
+/// tokens`, or the part known, and a mark when it is still nearly full.
+fn compacted(c: &Compaction) -> Vec<Span> {
+	let Some(after) = c.after else {
+		return Vec::new();
+	};
+	let after = stencil_i18n::tr!("view_transcript.tokens", count = compact(after));
+	let mut spans = match c.before {
+		Some(before) => vec![
+			Span::new(format!(" · {}", compact(before))).style("muted"),
+			Span::new(" → ").style("dim"),
+			Span::new(after).style("muted"),
+		],
+		None => vec![Span::new(format!(" · {after}")).style("muted")],
+	};
+	if c.still_full() {
+		spans.push(Span::new(" ⚠").style("warning"));
+	}
+	spans
+}
+
 /// A context compaction (omp's `omp.compaction` divider), a block of `main`
 /// keyed by its fold key `<compactionId>/compaction` (compaction ids are
 /// unique in a session): a spinner while it runs, the summary streaming open
@@ -563,7 +1029,11 @@ fn compaction(transcript: &Transcript, c: &Compaction, cx: &Context<'_>) -> Node
 				.style("muted")
 		},
 	};
-	head = head.child(ui::text(label).key("label"));
+	let mut said = vec![label];
+	if c.status == CompactionStatus::Done {
+		said.extend(compacted(c));
+	}
+	head = head.child(ui::text(said).key("label"));
 	if c.status == CompactionStatus::Running {
 		head = head.child(
 			ui::elapsed()
@@ -578,6 +1048,16 @@ fn compaction(transcript: &Transcript, c: &Compaction, cx: &Context<'_>) -> Node
 		.head(format!("main.{key}.head"))
 		.child(head);
 	let summary = c.summary.trim();
+	if c.status == CompactionStatus::Done && c.still_full() {
+		section = section.child(
+			ui::text(
+				Span::new(stencil_i18n::tr!("view_transcript.still_full").into_owned())
+					.style("warning"),
+			)
+			.key("warning")
+			.wrap("word"),
+		);
+	}
 	match c.status {
 		CompactionStatus::Running | CompactionStatus::Done if !summary.is_empty() => {
 			let running = c.status == CompactionStatus::Running;
@@ -587,7 +1067,11 @@ fn compaction(transcript: &Transcript, c: &Compaction, cx: &Context<'_>) -> Node
 			}
 			section = section
 				.collapsible(true)
-				.collapsed(transcript.fold(&key).unwrap_or(!running))
+				.collapsed(
+					transcript
+						.fold(&key)
+						.unwrap_or_else(|| !running && !c.still_full()),
+				)
 				.on_toggle(move |collapsed| {
 					Msg::Transcript(Action::Toggle { key: key.clone(), collapsed })
 				})
@@ -650,7 +1134,8 @@ fn footer(turn: &Turn, entry: u64) -> Node<Msg> {
 		)
 		.child(ui::text("·").key("dot"));
 	let mut tail = String::new();
-	if let Some(rate) = turn.usage.and_then(|t| output_rate(turn, t.output)) {
+	let measured = || turn.usage.and_then(|t| output_rate(turn, t.output));
+	if let Some(rate) = turn.rate.or_else(measured) {
 		tail.push_str(&format!(" · {rate:.1} tok/s"));
 	}
 	if let Ok(at) = Timestamp::from_millisecond(
@@ -696,9 +1181,16 @@ fn footer(turn: &Turn, entry: u64) -> Node<Msg> {
 			));
 		}
 	}
-	if read > 0 || tokens.cache_write > 0 {
-		let prompt = tokens.input + read + tokens.cache_write;
-		let hit = (read * 100 + prompt / 2) / prompt.max(1);
+	let reasoning = tokens
+		.reasoning
+		.max(turn.quota.as_ref().map_or(0, |q| q.reasoning));
+	if reasoning > 0 {
+		title.push_str(&stencil_i18n::tr!(
+			"view_transcript.reasoning_line",
+			count = grouped(reasoning)
+		));
+	}
+	if let Some(hit) = (Tokens { cache_read: read, ..tokens }).cache_hit() {
 		title.push_str(&stencil_i18n::tr!(
 			"view_transcript.cache_line",
 			read = grouped(read),
@@ -724,19 +1216,21 @@ fn footer(turn: &Turn, entry: u64) -> Node<Msg> {
 }
 
 /// Output tokens per second of generation: from the first output to the
-/// end, so the wait for the model to start doesn't dilute it.
-fn output_rate(turn: &Turn, output: u64) -> Option<f64> {
+/// end, so the wait for the model to start doesn't dilute it. `None` when
+/// that took less than a second: an answer that came in one piece tells
+/// nothing about it.
+pub(super) fn output_rate(turn: &Turn, output: u64) -> Option<f64> {
 	let end = turn.started.checked_add(turn.took?)?;
 	let from = turn
 		.first
 		.filter(|&f| f >= turn.started)
 		.unwrap_or(turn.started);
-	let ms = end.checked_sub(from).filter(|&ms| ms > 0)?;
+	let ms = end.checked_sub(from).filter(|&ms| ms >= 1_000)?;
 	(output > 0).then(|| output as f64 * 1000.0 / ms as f64)
 }
 
 /// An `omp.error` card (node id `id`): title with a code badge, the
-/// message, buttons.
+/// message, buttons sending what `act` makes of them.
 fn error_card(
 	key: &str,
 	id: &str,
@@ -745,6 +1239,7 @@ fn error_card(
 	message: &str,
 	actions: &[CardAction],
 	name: &str,
+	act: impl Fn(CardAction) -> Action,
 ) -> Node<Msg> {
 	let mut head = ui::row()
 		.key("head")
@@ -773,27 +1268,31 @@ fn error_card(
 		);
 	}
 	if !actions.is_empty() {
-		card = card.child(buttons(actions, name));
+		card = card.child(buttons(actions, name, act));
 	}
 	card.into()
 }
 
-/// A row of card buttons (`omp.actions` of `omp.btn`s), keyed `actions`;
-/// `name` (the agent's) goes into their labels.
-fn buttons(actions: &[CardAction], name: &str) -> Node<Msg> {
+/// An error card's ways out (`omp.error.actions`), keyed `actions`; `name`
+/// (the agent's) goes into their labels.
+fn buttons(actions: &[CardAction], name: &str, act: impl Fn(CardAction) -> Action) -> Node<Msg> {
 	ui::row()
 		.key("actions")
-		.role("omp.actions")
+		.role("omp.error.actions")
 		.gap("sm")
 		.children(actions.iter().map(|&a| {
-			ui::row()
+			let button = ui::row()
 				.key(a.key())
-				.role("omp.btn")
+				.role("omp.error.action")
 				.gap("xs")
 				.align("center")
 				.actions(Actions::new().click(a.key()))
-				.on_click(Msg::Transcript(Action::Card(a)))
-				.child(ui::text(a.label(name)).key("label"))
+				.on_click(Msg::Transcript(act(a)))
+				.child(ui::text(a.label(name)).key("label"));
+			match a.keys() {
+				Some(keys) => button.child(ui::kbd([keys]).key("keys")),
+				None => button,
+			}
 		}))
 		.into()
 }

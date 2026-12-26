@@ -422,6 +422,32 @@ impl View {
 		}
 	}
 
+	/// Draws the host dictating into the focused editor (`None`: not): `phase`
+	/// (`starting`, `recording`, `transcribing`) as its `data-dictation`,
+	/// which the sheets style. What was heard so far draws as a composition
+	/// ([`View::compose`]).
+	pub fn dictate(&mut self, ui: &mut stencil_ui::Document, phase: Option<&str>) {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		let target = phase.and_then(|_| focused_editor(st).and_then(|_| st.editing.focus.clone()));
+		if st.editing.dictating != target
+			&& let Some(old) = std::mem::replace(&mut st.editing.dictating, target)
+			&& let Some(m) = st.nodes.get(&old)
+		{
+			ui.remove_attr(m.el, "data-dictation");
+		}
+		// Every time: a node drawn anew under the same id lost the mark.
+		if let Some(phase) = phase
+			&& let Some(m) = st
+				.editing
+				.dictating
+				.as_ref()
+				.and_then(|id| st.nodes.get(id))
+		{
+			ui.set_attr(m.el, "data-dictation", phase.to_owned());
+		}
+	}
+
 	/// The misspelled word drawn under viewport point `at` in an editor, with
 	/// its replacement guesses: a context menu offers them, a pick goes
 	/// through [`View::replace`]. `None` off a `typo` decoration, without a
@@ -547,6 +573,44 @@ impl View {
 		st.refit.push(node.to_owned());
 		st.dirty = true;
 		Some(event)
+	}
+
+	/// Puts `with` in place of bytes `range` of the text composer editor
+	/// `node` holds as edited here ([`View::local_draft`]), the caret after
+	/// it: what the host sends the program (its `sf` set), nothing while the
+	/// link to it is lost (the draft goes once it is back). `None` when that
+	/// editor is gone, native editing steps aside from it or the program does
+	/// not apply `edit` events.
+	pub fn splice(
+		&mut self,
+		ui: &mut stencil_ui::Document,
+		node: &str,
+		range: std::ops::Range<usize>,
+		with: &str,
+	) -> Option<Edited> {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		if !st.host.features.edit {
+			return None;
+		}
+		let m = st
+			.nodes
+			.get_mut(node)
+			.filter(|m| m.kind == Kind::Editor && ui.contains(m.el))?;
+		let drafting = st.host.offline || kinds::editor::unsent(m);
+		let mut event = Some(kinds::editor::splice(ui, m, node, range, with)?);
+		if drafting {
+			kinds::editor::drafted(m);
+			event = None;
+			st.editing.redraw.push(node.to_owned());
+			st.editing.waiting = true;
+		}
+		if let Some(Value::Object(ev)) = &mut event {
+			ev.insert("sf".into(), Value::String(st.sf.clone()));
+		}
+		st.refit.push(node.to_owned());
+		st.dirty = true;
+		Some(Edited { event, ..Edited::default() })
 	}
 
 	/// The focused editor's drawn caret element, if any.

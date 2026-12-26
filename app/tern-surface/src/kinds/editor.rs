@@ -100,7 +100,13 @@
 //!
 //! A context menu over a `typo` decoration offers the window spell
 //! checker's guesses for it ([`misspelling_at`]); a pick goes to the
-//! program as an `edit` event replacing the word ([`replace`]).
+//! program as an `edit` event replacing the word ([`replace`]). omp marks its
+//! typos itself; any other program's prompt composer has them marked here
+//! ([`spelling`]).
+//!
+//! While the host dictates into the field, `[data-dictation]` says how far
+//! it is and what it hears draws at the caret as a composition does
+//! ([`crate::View::dictate`]).
 //!
 //! omp's composer may draw its Markdown as it will read ([`markdown`],
 //! `.markdown` on the field, never `.md`, kit's prose look): each run then
@@ -133,6 +139,7 @@
 
 mod clip;
 mod markdown;
+mod spelling;
 
 use std::{borrow::Cow, cmp::Ordering, ops::Range, rc::Rc, sync::Arc};
 
@@ -557,6 +564,9 @@ struct Ed {
 	anchor:     Option<usize>,
 	/// The decorations as last sent.
 	decor:      Vec<Decor>,
+	/// Misspelled words of the drawn text (bytes) the window's checker
+	/// found; none in a field its program checks ([`spelling`]).
+	typos:      Vec<Range<usize>>,
 	/// Legacy phone fallback: ⌫ at a bold token's end takes it whole.
 	atomic:     bool,
 	/// The program edits modally (a vim `mode`) or not at all (`readonly`):
@@ -1097,7 +1107,7 @@ impl Ed {
 		let (Some(flow), Some(caret), Some(d)) = (self.text, self.caret, self.drawn.as_ref()) else {
 			return;
 		};
-		let next = pieces(&d.text, cursor, anchor, &self.decor);
+		let next = pieces(&d.text, cursor, anchor, &self.marks(&d.text, cursor));
 		let (md, md_math) = self.md(&d.text, ui.now);
 		// No typing draws ahead of the program over a native selection.
 		let ahead = self.ahead_shown(&d.text, ui.now);
@@ -1249,6 +1259,10 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		build(cx.ui, m);
 		hook_scroll(cx, node.id(), m);
 	}
+	let checked = multi && prompt && spelling::checks(cx.env.surfaces.app(), node);
+	if pass.first {
+		spelling::receive(cx.ui, Rc::downgrade(cx.rc), el, node.id());
+	}
 	let ui = &mut *cx.ui;
 	let p = Props(node.props());
 	// Edited while the program's link was lost: the draft draws in place of
@@ -1362,6 +1376,13 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	};
 	let started = ed.highlight(text, grammar.filter(|_| p.bool("highlight") != Some(false)));
 	let edited = ed.drawn.as_ref().is_some_and(|d| d.text != shown);
+	let checked = checked && !secret && !ui.has_class(el, "code") && text.len() <= spelling::MAX;
+	if !checked {
+		ed.typos.clear();
+	} else if edited && let Some(d) = &ed.drawn {
+		spelling::follow(&mut ed.typos, &d.text, text);
+	}
+	ui.check_text(el, checked.then_some(text));
 	if !markdown {
 		ed.preview = None;
 	} else if edited || ed.preview.is_none() {
@@ -1442,7 +1463,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let (md, md_math) = ed.md(text, ui.now);
 	let next = Drawn {
 		elided: elided.and_then(|range| elided_bytes(&shown, range)),
-		pieces: pieces(&shown, cursor, anchor, &ed.decor),
+		pieces: pieces(&shown, cursor, anchor, &ed.marks(&shown, cursor)),
 		queue: prompt.then(|| queue_prefix(&shown, &ed.decor)).flatten(),
 		links: links(&shown, &ed.decor),
 		pastes: pastes(&shown, &ed.decor),
@@ -2263,16 +2284,21 @@ pub fn misspelling_at(ui: &Document, m: &Mounted, id: &str, at: Vec2) -> Option<
 	let ed = m.get::<Ed>()?;
 	let (flow, d) = (ed.text?, ed.drawn.as_ref()?);
 	let runs = runs(ui, flow, d)?;
-	let off = byte_to_utf16(&d.text, byte_at(ui, &runs, ui.text_position_at(at)?)?);
-	let decor = ed
-		.decor
-		.iter()
-		.find(|x| x.from <= off && off < x.to && x.s.split(' ').any(|t| t == "typo"))?;
-	let bytes = utf16_to_byte(&d.text, decor.from)..utf16_to_byte(&d.text, decor.to);
+	let at = byte_at(ui, &runs, ui.text_position_at(at)?)?;
+	let bytes = if let Some(own) = ed.typos.iter().find(|r| r.contains(&at)) {
+		own.clone()
+	} else {
+		let off = byte_to_utf16(&d.text, at);
+		let decor = ed
+			.decor
+			.iter()
+			.find(|x| x.from <= off && off < x.to && x.s.split(' ').any(|t| t == "typo"))?;
+		utf16_to_byte(&d.text, decor.from)..utf16_to_byte(&d.text, decor.to)
+	};
 	let word = d.text.get(bytes.clone())?.to_owned();
 	Some(Misspelling {
 		node: id.to_owned(),
-		range: decor.from..decor.to,
+		range: byte_to_utf16(&d.text, bytes.start)..byte_to_utf16(&d.text, bytes.end),
 		word,
 		guesses: checker.guesses(&d.text, bytes),
 	})
@@ -2362,6 +2388,34 @@ pub fn rewrite(
 	let len = len16(&text);
 	let event = edit_event(id, &text, (0, len), with, cursor);
 	ed.expect_edit(Echo { text: with.to_owned(), cursor }, 0, len, len16(with));
+	ed.reselect(ui, el);
+	Some(event)
+}
+
+/// The `edit` event putting `with` in place of bytes `range` of editor `m`'s
+/// (node `id`) text, the caret after it, and expects the program to show it.
+/// `None` where [`content`] is, or for a range off the text.
+pub fn splice(
+	ui: &mut Document,
+	m: &mut Mounted,
+	id: &str,
+	range: Range<usize>,
+	with: &str,
+) -> Option<Value> {
+	let el = m.el;
+	let (mut text, _) = content(ui, m)?;
+	text.get(range.clone())?;
+	let now = ui.now;
+	let (from, to) = (byte_to_utf16(&text, range.start), byte_to_utf16(&text, range.end));
+	let inserted = len16(with);
+	let cursor = from + inserted;
+	let event = edit_event(id, &text, (from, to), with, cursor);
+	text.replace_range(range, with);
+	let ed = m.state::<Ed>();
+	ed.expire_prediction(now);
+	ed.sel = None;
+	ed.goal = None;
+	ed.expect_edit(Echo { text, cursor }, from, to, inserted);
 	ed.reselect(ui, el);
 	Some(event)
 }

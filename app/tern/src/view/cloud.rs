@@ -1,13 +1,13 @@
 //! Send to cloud in the window: a local tab moves to an E2B sandbox.
 //!
 //! The tab menu's Send to cloud (and the palette's, on the active tab) sends
-//! the whole tab: its checkouts, every pane's place in them and its omp
-//! conversations ([`crate::cloud::tab`]). Programs other than shells and omp
-//! stop here and start fresh there, which the user confirms first; omp panes
-//! mid-turn ask whether to send now or wait. The progress pill follows
-//! [`Job`]. Adoption persists the sandbox and host, opens the tab on the
-//! machine (each omp pane resuming its conversation) and closes it here; a
-//! send that fails resumes the omp panes it ended here. Keepers extend
+//! the whole tab: its checkouts, every pane's place in them and its
+//! conversations ([`crate::cloud::tab`]). Programs other than shells, omp and
+//! Tern's chats stop here and start fresh there, which the user confirms
+//! first; chats mid-turn ask whether to send now or wait. The progress pill
+//! follows [`Job`]. Adoption persists the sandbox and host, opens the tab on
+//! the machine (each chat resuming its conversation) and closes it here; a
+//! send that fails resumes the chats it ended here. Keepers extend
 //! connected machines and forget machines absent from a successful list.
 //! Bring back restores the recorded tab locally before discarding or pausing
 //! its machine. Disconnecting asks to discard the machine and its unpushed
@@ -56,6 +56,7 @@ use crate::{
 	session::{
 		Launch, Session,
 		hosts::{self, HostId, HostState, LOCAL, Start},
+		shell_events::SessionHandle,
 	},
 	settings::cloud::{MachineSize, Provider as Choice},
 };
@@ -69,7 +70,7 @@ pub struct View {
 	returning: Option<(u64, bool, Machine)>,
 	/// The tab the running send carries.
 	sending:   Option<u64>,
-	/// The omp panes the running send ended ([`Event::End`]), resumed here
+	/// The chats the running send ended ([`Event::End`]), resumed here
 	/// when it stops short.
 	ended:     Vec<Ended>,
 	keepers:   Vec<Lease>,
@@ -337,8 +338,8 @@ fn plan(app: &Tern, id: u64) -> Option<Plan> {
 					.map(|r| r.line.clone())
 					.filter(|line| !line.trim().is_empty())
 					.or_else(|| pane.agent.command.clone())
-					// omp's conversation travels.
-					.filter(|_| pane.program_name() != "omp")
+					// A chat's conversation travels.
+					.filter(|_| pane.program_name() != "omp" && pane.chat_session().is_none())
 			} else {
 				Some(pane.label())
 			};
@@ -717,7 +718,8 @@ pub fn keep_discovery(app: &mut Tern) {
 	app.desktop.cloud.discovery = None;
 }
 
-/// The omp question answered: send now (`now`) or wait for the turns to end.
+/// The chats' question answered: send now (`now`) or wait for the turns to
+/// end.
 pub fn busy_answered(app: &mut Tern, now: bool) {
 	if let Some(job) = &app.desktop.cloud.back {
 		job.answer(if now { Answer::SendNow } else { Answer::Wait });
@@ -727,7 +729,26 @@ pub fn busy_answered(app: &mut Tern, now: bool) {
 	}
 }
 
-/// Ends the omp panes the send carries: a shell takes each one's place, so
+/// Asks the chats in `asked` to write their conversations to their files; one
+/// that shows no composer yet is asked again ([`Event::HandOver`]).
+fn hand_over(app: &mut Tern, asked: Vec<(u64, String)>) {
+	for (id, file) in asked {
+		let Some(pane) = app.session.pane_mut(id) else {
+			continue;
+		};
+		let Some(mut event) =
+			crate::plugins::ops::agents::composer_action(pane, crate::cloud::carry::HAND_OVER)
+		else {
+			continue;
+		};
+		event["value"] = file.into();
+		if let Some(term) = pane.term.as_mut() {
+			term.respond(|screen| screen.surface_event(&event));
+		}
+	}
+}
+
+/// Ends the chats the send carries: a shell takes each one's place, so
 /// the tab keeps its shape while the send runs.
 fn end_panes(app: &mut Tern, ended: &[Ended]) {
 	for end in ended {
@@ -741,12 +762,14 @@ fn end_panes(app: &mut Tern, ended: &[Ended]) {
 }
 
 /// Resumes here the conversations a send that stopped short ended: each
-/// pane's shell is typed `omp --resume '<file>'`; a pane closed meanwhile
-/// comes back as a tab of its own.
+/// pane's shell is typed `omp --resume '<file>'` or `tern acp --resume
+/// <agent>:<session>`; a pane closed meanwhile comes back as a tab of its
+/// own.
 fn resume(app: &mut Tern, ended: Vec<Ended>) {
 	for end in ended {
-		let Some(line) = crate::cloud::resume_line(Some(""), &end.file) else {
-			let why = tr!("stage.cloud.shell_quoting", file = &end.file);
+		let Some(line) = crate::cloud::reopen_line(&end.chat) else {
+			let (SessionHandle::Omp(chat) | SessionHandle::Acp(chat)) = &end.chat;
+			let why = tr!("stage.cloud.shell_quoting", file = chat);
 			let title = tr!("stage.cloud.could_not_resume_chat");
 			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &title, &why);
 			continue;
@@ -765,6 +788,7 @@ fn describe(name: &str, step: &Step) -> String {
 	match step {
 		Step::Packing => tr!("stage.cloud.packing", name = AsRef::<str>::as_ref(&name)),
 		Step::Waiting => tr!("stage.cloud.waiting_for_omp_to_finish").into_owned(),
+		Step::WaitingForAgents => tr!("stage.cloud.waiting_for_agents").into_owned(),
 		Step::Starting => tr!("stage.cloud.starting_a_cloud_machine").into_owned(),
 		Step::Booting => tr!("stage.cloud.booting_tern").into_owned(),
 		Step::Connecting => tr!("stage.cloud.connecting").into_owned(),
@@ -831,7 +855,8 @@ pub fn poll(app: &mut Tern) {
 		for event in events {
 			match event {
 				Event::Step(step) => app.desktop.cloud.step = Some(describe(&name, &step)),
-				Event::Busy(count) => ask::cloud_busy(app, count),
+				Event::Busy(busy) => ask::cloud_busy(app, busy),
+				Event::HandOver(asked) => hand_over(app, asked),
 				Event::End(ended) => {
 					end_panes(app, &ended);
 					app.desktop.cloud.ended = ended;
@@ -934,7 +959,8 @@ fn poll_back(app: &mut Tern) -> bool {
 	for event in events {
 		match event {
 			BackEvent::Step(step) => app.desktop.cloud.step = Some(step),
-			BackEvent::Busy(count) => ask::cloud_busy(app, count),
+			BackEvent::Busy(busy) => ask::cloud_busy(app, busy),
+			BackEvent::HandOver(asked) => hand_over(app, asked),
 			BackEvent::End(ended) => {
 				end_panes(app, &ended);
 				app.desktop.cloud.ended = ended;
@@ -1009,7 +1035,7 @@ fn forget_pending_discovery(app: &mut Tern) -> bool {
 		.is_some()
 }
 
-/// The send is over: the tab it carried and the omp panes it ended.
+/// The send is over: the tab it carried and the chats it ended.
 fn finish(app: &mut Tern) -> (Option<u64>, Vec<Ended>) {
 	app.desktop.cloud.job = None;
 	app.desktop.cloud.step = None;
@@ -1444,6 +1470,35 @@ mod tests {
 			assert_eq!(line.parse::<Script>().map(|s| s.to_string()).as_deref(), Ok(line));
 		}
 		assert!("cloud uploading 12".parse::<Script>().is_err());
+	}
+	/// A chat's conversation travels; a dev server started in its shell once
+	/// it quit stops, and the send says so.
+	#[test]
+	fn a_program_started_after_a_chat_quit_is_named_as_stopping() {
+		let repo = tempfile::tempdir().expect("tmp");
+		std::fs::create_dir(repo.path().join(".git")).expect("a checkout");
+		let mut app =
+			Tern::new(Session::new(crate::settings::Settings::default(), repo.path().into(), true));
+		let tab = app.session.tab().expect("a tab").id;
+		let pane = app.session.focus_id().expect("a pane");
+		let inbox = stencil_term::Inbox::new();
+		let shell = app.session.pane_mut(pane).expect("the shell");
+		shell.dir.path = repo.path().into();
+		shell.term = Some(stencil_term::Terminal::remote(
+			stencil_term::Screen::new(80, 24),
+			crate::session::tests::Played,
+			&inbox,
+		));
+		let mut stops = |output: &[u8]| {
+			inbox.push(output);
+			app.session.poll();
+			plan(&app, tab).expect("a checkout to send").programs
+		};
+		// `claude:abc`.
+		let chat =
+			b"\x1b]133;C;cmdline=claude\x07\x1b]1337;SetUserVar=tern_acp_session=Y2xhdWRlOmFiYw==\x07";
+		assert!(stops(chat).is_empty());
+		assert_eq!(stops(b"\x1b]133;D;0\x07\x1b]133;C;cmdline=make\x07"), ["make"]);
 	}
 	#[test]
 	fn steps_read_as_the_pill_says_them() {

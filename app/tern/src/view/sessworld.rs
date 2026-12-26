@@ -149,6 +149,9 @@ pub(crate) fn operate(
 				Err(e) => Err(e),
 			};
 		},
+		Operation::History { spec, turns } => {
+			return Ok(json!(api::history(session, &spec, turns)?));
+		},
 		Operation::Start { agent, host, cwd, title, prompt, watch } => {
 			let parent = caller(session)?;
 			let start =
@@ -176,9 +179,17 @@ pub(crate) fn operate(
 			let caller = Caller::Agent(caller(session)?);
 			api::watch(session, &caller, &spec, on)?
 		},
+		Operation::Model { spec, model } => {
+			let caller = Caller::Agent(caller(session)?);
+			api::set_model(session, &caller, &spec, &model)?
+		},
 		Operation::Cancel(spec) => {
 			let caller = Caller::Agent(caller(session)?);
 			api::cancel(session, &caller, &spec)?
+		},
+		Operation::Archive(spec) => {
+			let caller = Caller::Agent(caller(session)?);
+			api::archive(session, &caller, &spec)?
 		},
 	};
 	Ok(json!(task))
@@ -241,7 +252,11 @@ impl Sess {
 			Self::Operate(request) => {
 				let (pane, op) =
 					serde_json::from_str(request).map_err(|e| CommandError::Failed(e.to_string()))?;
+				let before = s.version;
 				let result = operate(s, pane, op).map_err(|e| CommandError::Failed(e.to_string()))?;
+				if app.session.version != before {
+					app.render();
+				}
 				let root = app.ui.root();
 				app.ui
 					.set_state(root, OperationResult(std::cell::Cell::new(Some(result))));

@@ -14,6 +14,7 @@ use crate::{
 	view::{Context, Main, transcript::tool_node},
 };
 
+mod claude;
 mod subagents;
 
 impl Transcript {
@@ -34,7 +35,7 @@ fn live_prompt_shows_previews_and_counts_only_missing_ones() {
 	let prompt = crate::prompt::build(
 		"look",
 		Path::new("."),
-		vec![missing, pasted],
+		&[missing, pasted],
 		&acp::PromptCapabilities::new().image(true),
 	);
 	let mut t = Transcript::new();
@@ -48,6 +49,164 @@ fn live_prompt_shows_previews_and_counts_only_missing_ones() {
 	assert_eq!(images.len(), 1);
 	assert_eq!(images[0].props()["blob"], "preview");
 	assert!(at(&nodes, "main.e0.images").is_some());
+}
+
+/// Each entry as `user: text` or `turn`.
+fn entries(t: &Transcript) -> Vec<String> {
+	t.items()
+		.iter()
+		.map(|item| match &item.entry {
+			Entry::User(user) => format!("user: {}", user.text),
+			Entry::Turn(turn) => turn
+				.blocks
+				.iter()
+				.filter_map(|b| match b {
+					Block::Text(text, _) => Some(text.as_str()),
+					_ => None,
+				})
+				.fold("turn:".to_owned(), |all, text| format!("{all} {text}")),
+			_ => "other".to_owned(),
+		})
+		.collect()
+}
+
+#[test]
+fn a_message_typed_elsewhere_shows_mid_turn_but_an_echo_of_ours_does_not() {
+	let user = |id: &str, text: &str| {
+		json!({"sessionUpdate": "user_message_chunk", "messageId": id,
+			"content": {"type": "text", "text": text}})
+	};
+	let mut t = Transcript::new();
+	t.submit("fix the parser", 0, 1_000);
+	// An agent repeating the prompt, in pieces.
+	apply(&mut t, user("u1", "fix the "), 1_100);
+	apply(&mut t, user("u1", "parser"), 1_100);
+	apply(&mut t, said("Looking."), 1_200);
+	apply(&mut t, user("u2", "fix the "), 1_300);
+	apply(&mut t, user("u2", "lexer too"), 1_300);
+	apply(&mut t, said("Both, then."), 1_400);
+	assert_eq!(entries(&t), [
+		"user: fix the parser",
+		"turn: Looking.",
+		"user: fix the lexer too",
+		"turn: Both, then."
+	]);
+	// What a subagent is asked is its card's.
+	let mut asked = user("u3", "Audit it");
+	asked["_meta"] = json!({"claudeCode": {"parentToolUseId": "toolu_1"}});
+	apply(&mut t, asked, 1_500);
+	assert_eq!(entries(&t).len(), 4);
+	t.end_turn(End::Response(json!({"stopReason": "end_turn"})), 2_000);
+	assert!(matches!(t.get(3), Some(Entry::Turn(turn)) if turn.took == Some(1_000)));
+}
+
+#[test]
+fn an_agents_recording_plays_from_a_file_that_holds_it() {
+	let state = tempfile::tempdir().unwrap();
+	let state = state.path().join("with space");
+	let mut t = Transcript::keeping(crate::clips::Clips::open(&state));
+	// A session being loaded keeps them too.
+	t.set_aside();
+	t.submit("say it", 0, 1_000);
+	apply(
+		&mut t,
+		json!({"sessionUpdate": "agent_message_chunk",
+			"content": {"type": "audio", "mimeType": "audio/mpeg", "data": "dGVybg=="}}),
+		1_100,
+	);
+	let nodes = render(&t);
+	let player = nodes
+		.iter()
+		.find_map(|n| find(n, "media"))
+		.expect("a player");
+	let path = player.props()["path"].as_str().expect("a path");
+	assert_eq!(std::fs::read(path).expect("the recording"), b"tern");
+}
+
+/// agy 1.6.4: a total per model call, and none in the answer of a turn that
+/// failed.
+#[test]
+fn antigravitys_turn_total_replaces_the_one_before_it() {
+	let usage = |input: u64, total: u64| {
+		json!({"sessionUpdate": "usage_update", "used": 1320, "size": 1_048_576, "_meta": {"antigravity": {
+			"turnUsage": {"inputTokens": input, "outputTokens": 60, "cachedReadTokens": 800,
+				"cachedWriteTokens": 0, "thoughtTokens": 20, "totalTokens": total}}}})
+	};
+	let mut t = Transcript::new();
+	t.submit("go", 0, 1_000);
+	apply(&mut t, usage(459, 1319), 1_100);
+	apply(&mut t, usage(919, 2639), 1_200);
+	t.end_turn(End::Response(json!({"stopReason": "end_turn"})), 2_000);
+	let Some(Entry::Turn(turn)) = t.get(1) else {
+		panic!("a turn");
+	};
+	let tokens = turn.usage.expect("its tokens");
+	assert_eq!((tokens.input, tokens.total), (919, 2639));
+}
+
+#[test]
+fn a_plan_names_what_copilots_to_dos_wait_for() {
+	let plan = |first: &str| {
+		json!({"sessionUpdate": "plan", "entries": [
+			{"content": "Creating user model", "status": first, "priority": "medium"},
+			{"content": "Creating API routes", "status": "pending", "priority": "medium"}]})
+	};
+	let notes = |t: &Transcript| {
+		let nodes = render(t);
+		let list = nodes
+			.iter()
+			.find_map(|n| find(n, "checklist"))
+			.expect("the plan")
+			.props()["phases"][0]["items"]
+			.clone();
+		(list[1]["status"].clone(), list[1].get("note").map(Value::to_string))
+	};
+	let mut t = Transcript::new();
+	t.submit("go", 0, 1_000);
+	apply(
+		&mut t,
+		json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "Plan the work", "kind": "other",
+			"status": "completed", "rawInput": {"description": "Plan the work", "query":
+				"INSERT INTO todos (id, title) VALUES ('m', 'Creating user model'), ('r', 'Creating API routes'); INSERT INTO todo_deps (todo_id, depends_on) VALUES ('r', 'm');"}}),
+		1_100,
+	);
+	apply(&mut t, plan("in_progress"), 1_200);
+	let (status, note) = notes(&t);
+	assert_eq!(status, "blocked");
+	assert!(note.is_some_and(|n| n.contains("Creating user model")));
+	apply(&mut t, plan("completed"), 1_300);
+	assert_eq!(notes(&t), (json!("pending"), None));
+}
+
+/// vibe-acp 3.2.9: each update has only what the command printed since.
+#[test]
+fn vibes_command_output_adds_up_and_leaves_no_job() {
+	let update = |status: &str, text: &str, output: Value| {
+		json!({"sessionUpdate": "tool_call_update", "toolCallId": "v", "status": status, "kind": "execute",
+			"_meta": {"tool_name": "bash", "effect_kind": "shell"},
+			"content": [{"type": "content", "content": {"type": "text", "text": text}}], "rawOutput": output})
+	};
+	let mut t = Transcript::new();
+	t.submit("go", 0, 1_000);
+	apply(
+		&mut t,
+		json!({"sessionUpdate": "tool_call", "toolCallId": "v", "title": "Running", "kind": "execute",
+			"status": "in_progress", "rawInput": {"command": "make"},
+			"_meta": {"tool_name": "bash", "effect_kind": "shell"}}),
+		1_100,
+	);
+	apply(&mut t, update("in_progress", "one\n", Value::Null), 1_200);
+	apply(&mut t, update("in_progress", "two\n", Value::Null), 1_300);
+	let shown = |t: &Transcript| {
+		let nodes = render(t);
+		let output = nodes.iter().find_map(|n| find(n, "ansi")).expect("output");
+		output.props()["text"].as_str().unwrap_or("").to_owned()
+	};
+	assert_eq!(shown(&t), "one\ntwo");
+	let result = json!({"stdout": "one\ntwo\nthree\n", "stderr": "", "output": "one\ntwo\nthree\n"});
+	apply(&mut t, update("completed", "three\n", result), 1_400);
+	assert_eq!(shown(&t), "one\ntwo\nthree");
+	assert_eq!(t.jobs().count(), 0);
 }
 
 /// Applies `update` of thread `thread` at `now`; whether a call claims
@@ -87,6 +246,9 @@ fn render(t: &Transcript) -> Vec<Node<Msg>> {
 		name:     "Agent",
 		version:  "",
 		logo:     None,
+		tip:      "",
+		media:    false,
+		hidden:   Default::default(),
 	};
 	Main::new().nodes(t, &cx).child_nodes().to_vec()
 }
@@ -235,6 +397,9 @@ fn an_edit_with_a_diff_carries_clawdis_props() {
 		name:     "Claude Code",
 		version:  "",
 		logo:     None,
+		tip:      "",
+		media:    false,
+		hidden:   Default::default(),
 	};
 	let main = Main::new().nodes(&t, &cx);
 	let tool = find(&main, "tool").expect("a tool node");
@@ -299,6 +464,21 @@ fn a_rewind_without_a_native_cut_carries_only_prior_dialogue_once() {
 	t.end_turn(done(), 4_100);
 	assert!(t.rewind_context().is_none());
 	assert_eq!(t.user_text(2), Some("edited"));
+}
+
+#[test]
+fn a_cancelled_prompt_after_a_rewind_took_the_earlier_conversation_with_it() {
+	let mut t = Transcript::new();
+	t.submit("first", 0, 1_000);
+	t.end_turn(End::Response(json!({"stopReason": "end_turn"})), 1_100);
+	t.start_session(2);
+	assert!(t.rewind_context().is_some());
+	t.submit("edited", 0, 2_000);
+	t.end_turn(End::Preempted(None), 2_100);
+	assert!(t.rewind_context().is_some(), "no answer: it may never have arrived");
+	t.submit("again", 0, 3_000);
+	t.end_turn(End::Preempted(Some(json!({"stopReason": "cancelled"}))), 3_100);
+	assert!(t.rewind_context().is_none());
 }
 
 #[test]
@@ -678,6 +858,9 @@ fn a_claude_agents_child_calls_nest_under_it() {
 		name:     "Claude Code",
 		version:  "",
 		logo:     None,
+		tip:      "",
+		media:    false,
+		hidden:   Default::default(),
 	};
 	let main = Main::new().nodes(&t, &cx);
 	let keys = main
@@ -706,8 +889,10 @@ fn a_codex_collab_threads_updates_land_under_its_call() {
 	assert!(!t.apply_thread("thr_99", update(child), 1_400, &mut |_, _| None));
 	let collab = t.tool("item_0009").expect("the collab call");
 	assert_eq!(collab.name, "task");
-	assert_eq!(collab.children, ["item_c1"]);
-	assert_eq!(collab.said, "Parser looks fine.");
+	assert_eq!(collab.children, ["thr_02"], "the thread's own card is under the call");
+	let thread = t.tool("thr_02").expect("the thread's card");
+	assert_eq!(thread.children, ["item_c1"]);
+	assert_eq!(thread.said, "Parser looks fine.");
 	assert_eq!(turn(&t, 1).blocks.len(), 1);
 }
 
@@ -1506,6 +1691,26 @@ fn a_plan_with_only_its_week_still_fills_the_plan_week() {
 	assert!(limits.other.is_none(), "the Opus week is under its cap");
 }
 
+/// codex-acp 2.18.0 on a plan without credits: the empty balance is
+/// `exceeded`, yet the plan still answers.
+#[test]
+fn an_empty_credit_balance_is_no_limit_warning() {
+	let snapshot = ext::QuotaStatus::parse(&json!({ "pools": [
+		{ "poolId": "codex", "state": "available", "meters": [
+			{ "meterId": "primary", "label": "5h limit", "usedPercent": 42, "window": "PT5H" },
+			{ "meterId": "secondary", "label": "Weekly limit", "usedPercent": 12, "window": "P7D" },
+		] },
+		{ "poolId": "credits", "label": "Credits", "state": "exhausted", "meters": [
+			{ "meterId": "balance", "unit": "credits", "remaining": 0, "status": "exceeded" },
+		] },
+	] }))
+	.expect("a snapshot");
+	let limits = Limits::from_quota(&snapshot);
+	assert_eq!(limits.five_hour.as_ref().and_then(|l| l.utilization), Some(0.42));
+	assert_eq!(limits.seven_day.as_ref().and_then(|l| l.utilization), Some(0.12));
+	assert!(limits.other.is_none(), "{:?}", limits.other);
+}
+
 #[test]
 fn preempted_turn_ends_without_abort_error_and_cancels_open_tools() {
 	let mut t = Transcript::new();
@@ -1528,4 +1733,325 @@ fn preempted_turn_ends_without_abort_error_and_cancels_open_tools() {
 	assert!(matches!(&done.blocks[..], [Block::Tool(tool)] if tool.status == ToolStatus::Cancelled));
 	let nodes = render(&t);
 	assert!(with_role(&nodes[1], "omp.assistant.abort").is_empty());
+}
+
+/// The usage after the first prompt of a reopened session counts all it ever
+/// cost, not that turn.
+#[test]
+fn a_reopened_sessions_past_cost_is_not_its_next_turns() {
+	let usage = |cost: f64| json!({"sessionUpdate": "usage_update", "used": 900, "size": 1000, "cost": {"amount": cost, "currency": "USD"}});
+	let spent = |t: &Transcript, entry: usize| turn(t, entry).cost.as_ref().map(|c| c.amount);
+	let mut t = Transcript::new();
+	apply(
+		&mut t,
+		json!({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "hi"}}),
+		0,
+	);
+	apply(&mut t, said("Hello"), 0);
+	t.submit("go", 0, 1_000);
+	apply(&mut t, usage(5.0), 1_100);
+	t.end_turn(End::Interrupted, 1_200);
+	assert_eq!(spent(&t, 3), None);
+	t.submit("on", 0, 2_000);
+	apply(&mut t, usage(5.5), 2_100);
+	assert_eq!(spent(&t, 5), Some(0.5));
+
+	let mut t = Transcript::new();
+	t.submit("go", 0, 1_000);
+	apply(&mut t, usage(0.25), 1_100);
+	assert_eq!(spent(&t, 1), Some(0.25));
+}
+
+#[test]
+fn a_compaction_says_what_it_left_and_warns_while_still_full() {
+	let usage = |used: u64| json!({"sessionUpdate": "usage_update", "used": used, "size": 200_000});
+	let status =
+		|s: &str| json!({"sessionUpdate": "compaction_update", "compactionId": "c", "status": s});
+	let shown = |after: u64| {
+		let mut t = Transcript::new();
+		t.submit("go", 0, 1_000);
+		apply(&mut t, usage(184_000), 1_100);
+		apply(&mut t, status("in_progress"), 1_200);
+		apply(&mut t, status("completed"), 1_300);
+		// A count from before it says nothing about it.
+		apply(&mut t, usage(184_000), 1_350);
+		apply(&mut t, usage(after), 1_400);
+		apply(&mut t, usage(after + 5_000), 1_500);
+		let nodes = render(&t);
+		serde_json::to_string(&nodes.iter().map(Node::to_json).collect::<Vec<_>>()).expect("json")
+	};
+	let roomy = shown(22_000);
+	assert!(roomy.contains("184K") && roomy.contains("22K tokens"), "{roomy}");
+	assert!(!roomy.contains("still above 80%"));
+	assert!(shown(170_000).contains("still above 80%"));
+}
+
+#[test]
+fn the_context_window_holds_still_until_the_model_changes() {
+	let model = |value: &str| {
+		json!({"sessionUpdate": "config_option_update", "configOptions": [
+			{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": value,
+				"options": [{"value": "a", "name": "A"}, {"value": "b", "name": "B"}]}]})
+	};
+	let mut t = Transcript::new();
+	let size = |t: &mut Transcript, size: u64| {
+		apply(t, json!({"sessionUpdate": "usage_update", "used": 10, "size": size}), 1_000);
+		t.session.usage.as_ref().expect("usage").size
+	};
+	apply(&mut t, model("a"), 1_000);
+	assert_eq!([800, 1_000, 800, 1_000].map(|s| size(&mut t, s)), [800, 800, 800, 800].map(|s| s));
+	apply(&mut t, model("b"), 1_000);
+	assert_eq!(size(&mut t, 1_000), 1_000);
+}
+
+#[test]
+fn unfinished_todos_outlast_the_turn_until_done() {
+	let plan = |status: &str| {
+		json!({"sessionUpdate": "plan", "entries": [
+			{"content": "Fix it", "priority": "medium", "status": status}]})
+	};
+	let mut t = Transcript::new();
+	t.submit("go", 0, 1_000);
+	apply(&mut t, plan("in_progress"), 1_100);
+	t.end_turn(End::Response(json!({"stopReason": "end_turn"})), 1_200);
+	assert!(t.open_plan().is_some());
+	t.submit("go on", 0, 1_300);
+	assert!(t.open_plan().is_some(), "a new turn keeps it until it has its own");
+	apply(&mut t, plan("completed"), 1_400);
+	assert!(t.open_plan().is_none());
+}
+
+#[test]
+fn an_agent_that_counts_the_session_gives_each_turn_its_own_tokens() {
+	let mut t = Transcript::new();
+	t.session.adds_up = true;
+	for (at, (input, output)) in [(100, 10), (250, 40), (60, 5)].into_iter().enumerate() {
+		let at = at as u64 * 1_000;
+		t.submit("go", 0, at);
+		let usage =
+			json!({"totalTokens": input + output, "inputTokens": input, "outputTokens": output});
+		t.end_turn(End::Response(json!({"stopReason": "end_turn", "usage": usage})), at + 500);
+	}
+	let turns: Vec<u64> = t
+		.items()
+		.iter()
+		.filter_map(|item| match &item.entry {
+			Entry::Turn(turn) => turn.usage.map(|u| u.total),
+			_ => None,
+		})
+		.collect();
+	assert_eq!(turns, [110, 180, 65], "a smaller count is a new one");
+	assert_eq!((t.totals().tokens.total, t.totals().worked), (355, 1_500));
+}
+
+#[test]
+fn a_rewound_chat_counts_its_new_session_from_nothing() {
+	let mut t = Transcript::new();
+	t.session.adds_up = true;
+	let end = |t: &mut Transcript, total: u64| {
+		t.submit("go", 0, 1_000);
+		let usage = json!({"totalTokens": total, "inputTokens": total, "outputTokens": 0});
+		t.end_turn(End::Response(json!({"stopReason": "end_turn", "usage": usage})), 1_500);
+	};
+	end(&mut t, 100);
+	end(&mut t, 200);
+	t.split(2);
+	end(&mut t, 250);
+	assert_eq!(turn(&t, 3).usage.map(|u| u.total), Some(250));
+}
+
+#[test]
+fn a_turn_another_model_answered_says_so() {
+	let answered = |used: serde_json::Value| {
+		let mut t = Transcript::new();
+		let config = json!({"sessionUpdate": "config_option_update", "configOptions": [
+			{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "haiku",
+				"options": [{"value": "haiku", "name": "Haiku 5.5"}]}]});
+		apply(&mut t, config, 500);
+		t.submit("go", 0, 1_000);
+		let quota = json!({"token_count": {"totalTokens": 30}, "model_usage": used});
+		t.end_turn(
+			End::Response(json!({"stopReason": "end_turn", "_meta": {"quota": quota}})),
+			1_200,
+		);
+		let Some(Entry::Turn(turn)) = t.get(1) else {
+			panic!("a turn")
+		};
+		turn.answered.clone()
+	};
+	let used = |model: &str, n: u64| json!({"model": model, "token_count": {"totalTokens": n}});
+	assert_eq!(
+		answered(json!([used("claude-sonnet-5-6", 30)])),
+		Some(("claude-sonnet-5-6".to_owned(), "Haiku 5.5".to_owned()))
+	);
+	// A subagent may run on another model.
+	assert_eq!(answered(json!([used("claude-haiku-5-5", 5), used("claude-sonnet-5-6", 25)])), None);
+}
+
+#[test]
+fn claudes_context_report_tells_where_it_compacts() {
+	let mut t = Transcript::new();
+	t.submit("/context", 0, 1_000);
+	let report = "## Context Usage\n\n| Category | Tokens | Percentage |\n|---|---|---|\n| Free \
+	              space | 751.5k | 93.9% |\n| Autocompact buffer | 33k | 4.1% |\n";
+	apply(
+		&mut t,
+		json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": report}}),
+		1_100,
+	);
+	let mark = t
+		.session
+		.compacts
+		.and_then(|compacts| compacts.share(800_000));
+	assert!((mark.expect("a mark") - 0.959).abs() < 1e-9);
+}
+
+#[test]
+fn a_background_command_leaves_a_receipt_where_it_ends() {
+	let receipts = |t: &Transcript| -> Vec<(String, ToolStatus, u64)> {
+		let entries = t.items().iter().filter_map(|item| match &item.entry {
+			Entry::Receipt(r) => Some((r.name.clone(), r.ended, r.took)),
+			_ => None,
+		});
+		entries.collect()
+	};
+	let call = |id: &str, background: bool| {
+		json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": "Bash", "kind": "execute",
+			"status": "in_progress", "rawInput": {"command": "make", "description": "Build it",
+				"run_in_background": background},
+			"_meta": {"claudeCode": {"toolName": "Bash"}, "terminal_info": {"terminal_id": id}}})
+	};
+	let update = |id: &str, status: Option<&str>, exit: Option<Value>| {
+		let mut update = json!({"sessionUpdate": "tool_call_update", "toolCallId": id});
+		if let Some(status) = status {
+			update["status"] = json!(status);
+		}
+		if let Some(code) = exit {
+			update["_meta"] = json!({"terminal_exit": {"terminal_id": id, "exit_code": code}});
+		}
+		update
+	};
+	let end = || End::Response(json!({"stopReason": "end_turn"}));
+	let mut t = Transcript::new();
+	t.submit("go", 0, 1_000);
+	apply(&mut t, call("fore", false), 1_000);
+	apply(&mut t, update("fore", Some("completed"), Some(json!(0))), 1_500);
+	apply(&mut t, call("back", true), 2_000);
+	apply(&mut t, update("back", Some("completed"), None), 2_100);
+	t.end_turn(end(), 3_000);
+	assert_eq!(t.jobs().count(), 1);
+	assert_eq!(receipts(&t), [], "a command its turn waited for has its card");
+	// Claude's lone exit, without a code.
+	apply(&mut t, update("back", None, Some(Value::Null)), 35_000);
+	assert_eq!(t.jobs().count(), 0);
+	assert_eq!(receipts(&t), [("Build it".to_owned(), ToolStatus::Done, 33_000)]);
+
+	// During a later turn it goes in with that turn's output.
+	t.submit("more", 0, 40_000);
+	apply(&mut t, call("again", true), 40_000);
+	apply(&mut t, update("again", Some("completed"), None), 40_100);
+	t.end_turn(end(), 41_000);
+	t.submit("and more", 0, 42_000);
+	apply(&mut t, update("again", None, Some(json!(2))), 43_000);
+	let last = t.items().len() - 1;
+	assert!(matches!(turn(&t, last).blocks.as_slice(),
+		[Block::Receipt(r)] if r.ended == ToolStatus::Error));
+}
+
+#[test]
+fn a_subagent_that_outlives_its_turn_leaves_a_receipt_but_not_on_replay() {
+	let state = |state: Value| json!({"sessionUpdate": "subagent_update", "sessionId": "a1", "title": "Audit", "state": state});
+	let receipts = |t: &Transcript| {
+		let all = t.items().iter();
+		all.filter(|item| matches!(&item.entry, Entry::Receipt(r) if r.agent && r.name == "Audit"))
+			.count()
+	};
+	let idle = || state(json!({"state": "idle", "stopReason": "end_turn"}));
+	let mut t = Transcript::new();
+	t.submit("go", 0, 1_000);
+	apply(&mut t, state(json!({"state": "running"})), 1_100);
+	t.end_turn(End::Response(json!({"stopReason": "end_turn"})), 2_000);
+	apply(&mut t, idle(), 9_000);
+	apply(&mut t, idle(), 9_100);
+	assert_eq!(receipts(&t), 1);
+
+	let mut replay = Transcript::new();
+	apply(&mut replay, state(json!({"state": "running"})), 1_100);
+	apply(&mut replay, idle(), 1_100);
+	assert_eq!(receipts(&replay), 0);
+}
+
+#[test]
+fn an_opencode_command_runs_on_until_its_process_is_gone() {
+	let mut t = Transcript::new();
+	t.submit("go", 0, 1_000);
+	apply(
+		&mut t,
+		json!({"sessionUpdate": "tool_call", "toolCallId": "c", "title": "sleep 8", "kind": "execute",
+		"status": "in_progress", "rawInput": {"command": "sleep 8", "background": true}}),
+		1_000,
+	);
+	apply(
+		&mut t,
+		json!({"sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "completed",
+		"content": [{"type": "content", "content": {"type": "text",
+			"text": "Command moved to the background (shell ID: sh_2a).\nPID: 4717\nOutput is streaming to: /tmp/sh_2a.out"}}],
+		"rawOutput": {"metadata": {"shellID": "sh_2a", "status": "running", "truncated": false, "pid": 4717}}}),
+		1_100,
+	);
+	t.end_turn(End::Response(json!({"stopReason": "end_turn"})), 2_000);
+	let job = t.jobs().next().expect("it runs on");
+	assert_eq!((job.shell_pid(), job.output_path()), (Some(4717), Some("/tmp/sh_2a.out")));
+	t.command_gone("c", 9_000);
+	assert_eq!(t.jobs().count(), 0);
+	assert!(matches!(&t.items().last().expect("an entry").entry,
+		Entry::Receipt(r) if r.name == "sleep 8" && r.took == 8_000 && r.ended == ToolStatus::Done));
+}
+
+#[test]
+fn a_failed_command_keeps_its_card_until_it_is_put_away_unless_the_user_stopped_it() {
+	for stopped in [false, true] {
+		let mut t = Transcript::new();
+		t.submit("go", 0, 1_000);
+		apply(
+			&mut t,
+			claude(
+				"c",
+				"Bash",
+				json!({"kind": "execute", "status": "in_progress",
+				"rawInput": {"command": "make", "run_in_background": true}}),
+			),
+			1_000,
+		);
+		t.end_turn(End::Response(json!({"stopReason": "end_turn"})), 2_000);
+		if stopped {
+			t.job_stopped("c");
+		}
+		apply(
+			&mut t,
+			json!({"sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "failed"}),
+			5_000,
+		);
+		let failed: Vec<_> = t
+			.failed_jobs()
+			.map(|(tool, took)| (tool.id.as_str(), took))
+			.collect();
+		assert_eq!(failed, if stopped { vec![] } else { vec![("c", 4_000)] });
+		t.dismiss_jobs(Some("c"));
+		assert_eq!(t.failed_jobs().count(), 0);
+	}
+}
+
+/// codex-acp names the plan's pool `codex`; after a reset it can hold the
+/// week alone.
+#[test]
+fn a_codex_plan_with_only_its_week_shows_it() {
+	let snapshot = ext::QuotaStatus::parse(&json!({ "pools": [
+		{ "poolId": "codex", "meters": [
+			{ "meterId": "secondary", "label": "Weekly limit", "usedPercent": 12, "window": "P7D" },
+		] },
+	] }))
+	.expect("a snapshot");
+	let limits = Limits::from_quota(&snapshot);
+	assert_eq!(limits.seven_day.and_then(|l| l.utilization), Some(0.12));
 }

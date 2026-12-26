@@ -578,15 +578,17 @@
 		font: 12px/1.4 var(--sans);
 		color: var(--t3);
 	}
-	/* diagnostics rows: severity icon · line:col · message */
+	/* diagnostics rows: severity icon · line:col · message. The icon alone says how bad it is, on the
+	   first line of a message that wraps. */
 	.sf-tool-body [data-role='omp.tool.diagnostic'] {
 		gap: 8px;
 		align-items: baseline;
+		color: var(--t1);
 	}
 	.sf-tool-body [data-role='omp.tool.diagnostic'] .sf-icon {
-		align-self: center;
+		align-self: flex-start;
 		width: 14px;
-		height: 14px;
+		height: 1lh;
 	}
 	/* file rows (read groups, grep files, glob lists): 22px, path first */
 	.sf-tool-body [data-role='omp.tool.file'] {
@@ -1210,8 +1212,8 @@
 			padding-left: var(--line-text, 22px);
 			box-shadow: none;
 			/* a subagent's work hangs off its own line, on its glyph's axis (one line per level),
-			   drawn in the parent line's resting tone */
-			.sf-agent-kids {
+			   drawn in the parent line's resting tone; an open one's card has its own edge */
+			.sf-agent:not(.open) > .sf-agent-kids {
 				box-shadow: inset 1px 0 0 var(--line-rest);
 			}
 			> :is(.sf-code, .sf-diff, .sf-ansi) {

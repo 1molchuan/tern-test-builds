@@ -2,16 +2,23 @@
 
 use std::{ffi::OsString, path::PathBuf};
 
+use serde::{Deserialize, Serialize};
 use stencil_acp::{Dirs, acp, catalog::Agent};
 
+mod activity;
 mod agy;
 mod app;
+pub mod carry;
+mod clips;
 mod composer;
 mod config;
 pub mod delegate_options;
+pub mod diagnostics;
+mod export;
 mod files;
 mod history;
 mod i18n;
+mod ledger;
 mod model;
 mod msg;
 mod offer;
@@ -22,24 +29,81 @@ mod overlays {
 	pub mod ask;
 	pub mod auth;
 	pub mod completion;
+	pub mod context;
+	pub mod copy;
+	pub mod delete;
+	pub mod dirs;
 	pub mod help;
+	pub mod info;
+	pub mod jobs;
 	pub mod link;
+	pub mod panel;
 	pub mod permission;
 	pub mod picker;
 	pub mod plan;
+	pub mod plan_review;
+	pub mod rename;
 	pub mod roster;
 	pub mod traffic;
+	pub mod usage;
 }
 mod paste;
+mod preview;
 mod prompt;
 pub mod quota;
+mod recents;
+mod report;
 mod search;
 mod sessions;
+mod store;
 mod transcript;
 mod view;
+mod vim;
 
 pub use app::run;
 pub use offer::{Offer, offer};
+pub use transcript::{Cut, ForkPoint};
+
+/// Where a branch of a chat starts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BranchFrom {
+	/// A copy of the whole session.
+	#[default]
+	Whole,
+	/// A copy of the session cut here.
+	Cut(Cut),
+	/// A new session told what was said before, for an agent that can't cut
+	/// a copy there.
+	Said(Vec<carry::Said>),
+}
+
+/// A prompt waiting in a branch's composer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Draft {
+	/// Its text.
+	pub text:   String,
+	/// Its images: MIME type and base64 data.
+	#[serde(default)]
+	pub images: Vec<(String, String)>,
+	/// Its audio, video and PDF files.
+	#[serde(default)]
+	pub media:  Vec<PathBuf>,
+	/// The long pastes in its text, which fold again.
+	#[serde(default)]
+	pub pastes: Vec<String>,
+}
+
+/// What a chat opened by a fork starts with, handed over by the chat it
+/// branches off.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Branch {
+	/// Where it starts.
+	#[serde(default)]
+	pub from:  BranchFrom,
+	/// The prompt in its composer.
+	#[serde(default)]
+	pub draft: Option<Draft>,
+}
 
 /// What a fork asks the pane to open.
 pub struct ForkRequest<'a> {
@@ -48,12 +112,30 @@ pub struct ForkRequest<'a> {
 	/// The chat's additional directories as they are now (loading a session
 	/// can change them), which the copy gets too.
 	pub add_dirs: &'a [PathBuf],
+	/// What the copy starts with ([`Launch::branch`]).
+	pub branch:   Branch,
 }
 
 /// Splits the pane into a copy of a chat, as `request` says; an error says
 /// why it couldn't (the folders couldn't be handed over, the daemon
 /// refused), and no pane opens.
-pub type ForkHook = Box<dyn Fn(&ForkRequest<'_>) -> Result<(), String>>;
+pub type ForkHook = Box<dyn Fn(ForkRequest<'_>) -> Result<(), String>>;
+
+/// A session open in a Tern pane.
+pub struct OpenSession {
+	/// Its agent's id.
+	pub agent:   String,
+	/// Its id.
+	pub session: String,
+	/// Its chat works on a turn, or waits for an answer in one.
+	pub working: bool,
+	/// It is the asking chat's own pane.
+	pub here:    bool,
+}
+
+/// Finds the sessions open in Tern's panes; `None` when it can't tell.
+/// Blocks: called on a thread.
+pub type OpenHook = std::sync::Arc<dyn Fn() -> Option<Vec<OpenSession>> + Send + Sync>;
 
 /// Everything [`run`] needs to open one agent's chat.
 pub struct Launch {
@@ -67,6 +149,8 @@ pub struct Launch {
 	pub cwd:           PathBuf,
 	/// Which session to open.
 	pub start:         Start,
+	/// What a [`Start::Fork`] starts with.
+	pub branch:        Branch,
 	/// A model to select once the session exists.
 	pub model:         Option<String>,
 	/// A reasoning effort (thought level) to select once the session exists.
@@ -82,6 +166,8 @@ pub struct Launch {
 	/// Splits the pane into a copy of this chat (`/fork`); `None` outside a
 	/// daemon pane.
 	pub fork:          Option<ForkHook>,
+	/// Finds the sessions open in Tern's panes; `None` outside a daemon pane.
+	pub open_sessions: Option<OpenHook>,
 	/// Tern's version, for `clientInfo`.
 	pub tern_version:  String,
 	/// The program that runs this Tern from a console (`tern::exe`: on
@@ -111,7 +197,69 @@ pub struct Launch {
 	pub state_dir:     PathBuf,
 	/// What the agent gets beyond what ACP sets, as typed with its CLI.
 	pub forward:       Forward,
+	/// Whether each permission request is allowed once without asking
+	/// (`opencode --auto`). Plans and questions still ask.
+	pub auto_approve:  bool,
+	/// The conversation that came here from another machine, which the chat
+	/// goes on with.
+	pub carried:       Option<carry::Waiting>,
+	/// How the chat looks and edits.
+	pub prefs:         Prefs,
+	/// Follows the user's changes to [`Self::prefs`].
+	pub follow_prefs:  Option<PrefsHook>,
+	/// Follows what a language server finds wrong with the files the agent
+	/// edits; `None`: the edits' cards say nothing about it.
+	pub diagnostics:   Option<diagnostics::DiagnosticsHook>,
 }
+
+/// The user's choices for every agent's chat (Settings › Agents).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prefs {
+	/// The facts the composer's status bar shows, in order.
+	pub bar:        Vec<BarFact>,
+	/// The composer edits as Vim does.
+	pub vim:        bool,
+	/// Tool calls show their first lines until opened.
+	pub fold_tools: bool,
+}
+
+impl Default for Prefs {
+	fn default() -> Self {
+		Self { bar: BarFact::ALL.to_vec(), vim: false, fold_tools: true }
+	}
+}
+
+/// A fact in the composer's status bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarFact {
+	/// Who the agent is signed in as.
+	Account,
+	/// The plan's usage limits.
+	Limits,
+	/// How long the agent worked this session.
+	Time,
+	/// The session's tokens.
+	Tokens,
+	/// How much of the prompts came from the cache.
+	Cache,
+	/// How fast the last answer came.
+	Rate,
+	/// What the session cost.
+	Cost,
+}
+
+impl BarFact {
+	/// Every fact, in the order they show by default.
+	pub const ALL: [Self; 7] =
+		[Self::Account, Self::Limits, Self::Tokens, Self::Cache, Self::Time, Self::Rate, Self::Cost];
+}
+
+/// Starts following the preferences: each change goes to the sink, from any
+/// thread, until the returned watch is dropped. `None` when they can't be
+/// followed.
+pub type PrefsHook = Box<dyn FnOnce(PrefsSink) -> Option<stencil_os::watch::FileWatch>>;
+/// Takes changed preferences.
+pub type PrefsSink = Box<dyn FnMut(Prefs) + Send>;
 
 /// What a chat hands its agent as the agent's CLI was typed with it, for
 /// what ACP has no request for: Antigravity's and Copilot's permission

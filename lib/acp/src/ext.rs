@@ -13,7 +13,10 @@
 //!   rateLimitType?, utilization?, resetsAt?, unifiedWindows?: {<window>:
 //!   {status?, utilization?, resetsAt?}}}`. Agents that advertise
 //!   `agentCapabilities.quota` also answer `quota/status` and push
-//!   `quota/status_update` ([`QuotaStatus`], ACP unstable).
+//!   `quota/status_update` ([`QuotaStatus`], ACP unstable), and fail a prompt
+//!   over the limit with -32003 ([`QuotaExceeded`]).
+//! - Tokens per model call: `token_usage` updates ([`CallUsage`]), only for
+//!   clients that declare `session.tokenUsage`.
 //! - Subagents: `session/update`s tagged `subagent_spawned`
 //!   `{subagentSessionId, name, task, prompt?}` and `subagent_state_update`
 //!   `{subagentSessionId, state}` on the owner session.
@@ -25,15 +28,20 @@
 //!
 //! Other agents:
 //!
+//! - Claude's own messages beside the usual updates: [`claude`].
 //! - Cursor's `cursor/*` requests and notifications: [`cursor`].
+//! - Copilot, Mistral Vibe and `OpenCode`: [`copilot`], [`vibe`], [`opencode`].
 //! - The legacy `models` state and `session/set_model` (Gemini, Qwen,
-//!   `OpenCode`, Grok): [`legacy`].
+//!   Antigravity, Grok): [`legacy`].
 //! - Codex without AIR: `session_info_update._meta.codex` ([`CodexStatus`]).
+//! - Agents on an older ACP schema: `plan_update`s naming a file
+//!   ([`PlanFile`]).
 //! - Qwen: `_qwencode/start_turn` / `_qwencode/end_turn` around turns it starts
 //!   itself ([`AgentTurn`]), `agentCapabilities._meta.imageCapability`
 //!   ([`ImageLimits`]).
 //! - fast-agent: `_meta.parentToolCallId` ([`parent_tool_call`]) and
 //!   `_meta["openhands.dev/metrics"].status_line` ([`status_line`]).
+//! - `OpenCode`: its subagents' sessions ([`opencode`]).
 //! - Kimi, Qwen: auth methods in an error's `data.authMethods`
 //!   ([`error_auth_methods`]).
 //! - Antigravity: its step list as `update_steps` tool calls ([`steps`]), and
@@ -42,8 +50,12 @@
 //! Parsing is lenient: unknown strings and missing optional fields degrade
 //! to `None` (or [`AuthKind::Other`]) instead of failing.
 
+pub mod claude;
+pub mod copilot;
 pub mod cursor;
 pub mod legacy;
+pub mod opencode;
+pub mod vibe;
 
 use std::fmt::Write as _;
 
@@ -51,11 +63,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::acp;
+use crate::{acp, rpc::RpcError};
 
 /// `value[key]` as an owned string; `None` when absent or not a string.
 fn text(value: &Value, key: &str) -> Option<String> {
 	value.get(key)?.as_str().map(str::to_owned)
+}
+
+/// `value[key]`, an RFC 3339 time, in Unix seconds; `None` when absent or
+/// not one.
+fn time(value: &Value, key: &str) -> Option<i64> {
+	let at: jiff::Timestamp = value.get(key)?.as_str()?.parse().ok()?;
+	Some(at.as_second())
 }
 
 /// `_session/steering` (request).
@@ -71,6 +90,13 @@ pub fn steering(init: &acp::InitializeResponse) -> bool {
 		.and_then(|steering| steering.get("supported"))
 		.and_then(Value::as_bool)
 		.unwrap_or(false)
+}
+
+/// Antigravity's `usage_update._meta.antigravity.turnUsage`: the turn's
+/// tokens so far, in the shape of `PromptResponse.usage`. Each update holds
+/// the whole turn, not one more call of it.
+pub fn turn_usage(meta: Option<&acp::Meta>) -> Option<&Value> {
+	meta?.get("antigravity")?.get("turnUsage")
 }
 
 /// Antigravity's `agentInfo.name` (`agy acp`).
@@ -198,6 +224,8 @@ pub struct Quota {
 	pub input:     u64,
 	/// Cached input tokens.
 	pub cached:    u64,
+	/// Input tokens written to the cache.
+	pub written:   u64,
 	/// Output tokens.
 	pub output:    u64,
 	/// Reasoning output tokens.
@@ -240,10 +268,57 @@ impl Quota {
 			total: tokens("totalTokens"),
 			input: tokens("inputTokens"),
 			cached: tokens("cachedInputTokens"),
+			// Codex's name, then Claude's.
+			written: tokens("cacheWriteInputTokens").max(tokens("cachedWriteTokens")),
 			output: tokens("outputTokens"),
 			reasoning: tokens("reasoningOutputTokens"),
 			models,
 		})
+	}
+}
+
+/// The tokens of one model call: a `token_usage` update
+/// ([`acp::TokenUsage`]).
+///
+/// The update's `inputTokens` counts cached input too, unlike
+/// `PromptResponse.usage` and [`Quota`]; here `input` leaves it out, so calls
+/// add up to their turn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallUsage {
+	/// The model called; Codex doesn't say.
+	pub model:       Option<String>,
+	/// All tokens: input, cached or not, and output.
+	pub total:       u64,
+	/// Input tokens neither read from nor written to the cache.
+	pub input:       u64,
+	/// Input tokens read from the cache.
+	pub cache_read:  u64,
+	/// Input tokens written to the cache.
+	pub cache_write: u64,
+	/// Output tokens, `reasoning` included.
+	pub output:      u64,
+	/// Output tokens spent on reasoning.
+	pub reasoning:   u64,
+}
+
+impl From<acp::TokenUsage> for CallUsage {
+	fn from(call: acp::TokenUsage) -> Self {
+		let usage = call.usage;
+		let cache_read = usage.cached_read_tokens.unwrap_or(0);
+		let cache_write = usage.cached_write_tokens.unwrap_or(0);
+		Self {
+			model: call.model,
+			total: usage.total_tokens,
+			input: usage
+				.input_tokens
+				.unwrap_or(0)
+				.saturating_sub(cache_read)
+				.saturating_sub(cache_write),
+			cache_read,
+			cache_write,
+			output: usage.output_tokens.unwrap_or(0),
+			reasoning: usage.thought_tokens.unwrap_or(0),
+		}
 	}
 }
 
@@ -340,15 +415,6 @@ pub const QUOTA_STATUS: &str = "quota/status";
 /// it changes.
 pub const QUOTA_STATUS_UPDATE: &str = "quota/status_update";
 
-/// Whether the raw `initialize` result advertises `agentCapabilities.quota`,
-/// ACP's unstable quota capability: the agent answers [`QUOTA_STATUS`] and
-/// pushes [`QUOTA_STATUS_UPDATE`].
-pub fn supports_quota_status(init: &Value) -> bool {
-	init
-		.pointer("/agentCapabilities/quota")
-		.is_some_and(Value::is_object)
-}
-
 /// A quota snapshot: ACP's unstable `quota/status` answer and
 /// `quota/status_update` params.
 ///
@@ -362,24 +428,50 @@ pub struct QuotaStatus {
 }
 
 /// An allowance usage counts against, such as `Plan usage` or `Opus weekly`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct QuotaPool {
-	/// `poolId`: a stable id, such as `plan` or `seven_day_opus`.
+	/// `poolId`: a stable id, such as Claude's `plan` and `seven_day_opus` or
+	/// Codex's `codex` and `credits`.
 	pub id:     Option<String>,
 	/// `label`: a display name.
 	pub label:  Option<String>,
+	/// `state`: whether requests can use it; `None` when absent or unknown.
+	pub state:  Option<QuotaState>,
 	/// `meters`, in display order.
 	pub meters: Vec<QuotaMeter>,
 }
 
+/// Whether requests can use a [`QuotaPool`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuotaState {
+	/// It has some left.
+	Available,
+	/// It is used up.
+	Exhausted,
+	/// The account doesn't have it.
+	Unavailable,
+}
+
 /// One measurement of a [`QuotaPool`], such as its 5-hour or weekly window.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct QuotaMeter {
+	/// `meterId`: a stable id within its pool, such as Claude's `five_hour`
+	/// or Codex's `primary`, `balance` and `spend_cap`.
+	pub id:           Option<String>,
 	/// `label`: a display name, such as `5-hour limit`.
 	pub label:        Option<String>,
 	/// `usedPercent`: how much of the limit is used, `0..=100` (more when
 	/// over it).
 	pub used_percent: Option<f64>,
+	/// `used`, in `unit`s.
+	pub used:         Option<f64>,
+	/// `limit`, in `unit`s.
+	pub limit:        Option<f64>,
+	/// `remaining`, in `unit`s.
+	pub remaining:    Option<f64>,
+	/// `unit` of the three above: a currency code (`USD`) or a plain word
+	/// (`credits`).
+	pub unit:         Option<String>,
 	/// `window`: the window's length as an ISO 8601 duration (`PT5H`,
 	/// `P7D`).
 	pub window:       Option<String>,
@@ -406,15 +498,28 @@ impl QuotaPool {
 			.get("meters")
 			.and_then(Value::as_array)
 			.map_or(&[][..], Vec::as_slice);
+		let state = match pool.get("state").and_then(Value::as_str) {
+			Some("available") => Some(QuotaState::Available),
+			Some("exhausted") => Some(QuotaState::Exhausted),
+			Some("unavailable") => Some(QuotaState::Unavailable),
+			_ => None,
+		};
 		Some(Self {
-			id:     text(pool, "poolId"),
-			label:  text(pool, "label"),
+			id: text(pool, "poolId"),
+			label: text(pool, "label"),
+			state,
 			meters: meters.iter().filter_map(QuotaMeter::parse).collect(),
 		})
 	}
 }
 
 impl QuotaMeter {
+	/// Whether it only says what is left, such as Codex's credit balance:
+	/// there is no limit to come near.
+	pub const fn is_balance(&self) -> bool {
+		self.remaining.is_some() && self.limit.is_none() && self.used_percent.is_none()
+	}
+
 	fn parse(meter: &Value) -> Option<Self> {
 		meter.as_object()?;
 		let status = match meter.get("status").and_then(Value::as_str) {
@@ -423,17 +528,95 @@ impl QuotaMeter {
 			Some("exceeded") => Some(LimitStatus::Rejected),
 			_ => None,
 		};
+		let number = |key: &str| meter.get(key).and_then(Value::as_f64);
 		Some(Self {
+			id: text(meter, "meterId"),
 			label: text(meter, "label"),
-			used_percent: meter.get("usedPercent").and_then(Value::as_f64),
+			used_percent: number("usedPercent"),
+			used: number("used"),
+			limit: number("limit"),
+			remaining: number("remaining"),
+			unit: text(meter, "unit"),
 			window: text(meter, "window"),
-			resets_at: meter
-				.get("resetsAt")
-				.and_then(Value::as_str)
-				.and_then(|at| at.parse::<jiff::Timestamp>().ok())
-				.map(jiff::Timestamp::as_second),
+			resets_at: time(meter, "resetsAt"),
 			status,
 		})
+	}
+}
+
+/// Mistral Vibe's `_account/read` (request, `{sessionId}`): the signed-in
+/// plan and what is used of it ([`vibe_account`]).
+pub const VIBE_ACCOUNT: &str = "_account/read";
+
+/// The plan's name and quota in an `_account/read` answer. An account
+/// without a Vibe plan (`budget: null`) has no pools.
+pub fn vibe_account(result: &Value) -> (Option<String>, QuotaStatus) {
+	let plan = result
+		.get("plan")
+		.and_then(|plan| text(plan, "title").or_else(|| text(plan, "name")));
+	let Some(budget) = result.get("budget").filter(|budget| budget.is_object()) else {
+		return (plan, QuotaStatus::default());
+	};
+	// Past its allowance, a pay-as-you-go account is billed instead of paused.
+	let billed = budget.get("paygEnabled").and_then(Value::as_bool) == Some(true);
+	let meter = |id: String, window: Option<&str>, value: &Value, resets: &str| {
+		let used = value.get("usagePercentage").and_then(Value::as_f64)?;
+		Some(QuotaMeter {
+			label: window.is_none().then(|| id.clone()),
+			id: Some(id),
+			used_percent: Some(used),
+			window: window.map(str::to_owned),
+			resets_at: time(value, resets),
+			status: (used >= 100.0).then_some(if billed {
+				LimitStatus::Warning
+			} else {
+				LimitStatus::Rejected
+			}),
+			..QuotaMeter::default()
+		})
+	};
+	let windows = budget.get("windows").and_then(Value::as_array);
+	let meters = windows
+		.into_iter()
+		.flatten()
+		.filter_map(|window| {
+			let name = text(window, "name")?;
+			let length = match name.as_str() {
+				"day" => Some("P1D"),
+				"week" => Some("P7D"),
+				_ => None,
+			};
+			meter(name, length, window, "resetsAt")
+		})
+		.chain(meter("month".to_owned(), Some("P1M"), budget, "resetAt"))
+		.collect();
+	let pool = QuotaPool { id: Some("plan".to_owned()), label: plan.clone(), state: None, meters };
+	(plan, QuotaStatus { pools: vec![pool] })
+}
+
+/// What a request failed on with [`RpcError::QUOTA_EXCEEDED`], as far as the
+/// agent knows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QuotaExceeded {
+	/// `poolId`: the used-up [`QuotaPool`].
+	pub pool:      Option<String>,
+	/// `meterId`: its [`QuotaMeter`] over the limit.
+	pub meter:     Option<String>,
+	/// `resetsAt`: when a retry can pass, Unix seconds.
+	pub resets_at: Option<i64>,
+}
+
+impl QuotaExceeded {
+	/// From a request's error; `None` for other errors.
+	pub fn from_error(error: &RpcError) -> Option<Self> {
+		if error.code != RpcError::QUOTA_EXCEEDED {
+			return None;
+		}
+		Some(error.data.as_ref().map_or_else(Self::default, |data| Self {
+			pool:      text(data, "poolId"),
+			meter:     text(data, "meterId"),
+			resets_at: time(data, "resetsAt"),
+		}))
 	}
 }
 
@@ -513,6 +696,9 @@ impl Subagent {
 pub struct CodexStatus {
 	/// `threadStatus`'s kind (`idle`, `active`, `systemError`, …).
 	pub thread:   Option<String>,
+	/// What the `active` thread waits for (`threadStatus.activeFlags`);
+	/// nothing in any other state.
+	pub waiting:  CodexWait,
 	/// The thread was closed.
 	pub closed:   bool,
 	/// The thread was archived.
@@ -521,11 +707,22 @@ pub struct CodexStatus {
 	pub error:    Option<CodexError>,
 }
 
+/// What a Codex thread waits for; it can be both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CodexWait {
+	/// The user's approval (`waitingOnApproval`).
+	pub approval: bool,
+	/// The user's answer to a question (`waitingOnUserInput`).
+	pub input:    bool,
+}
+
 /// A Codex turn error (`_meta.codex.error`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodexError {
 	/// What went wrong.
 	pub message:    String,
+	/// Why, in the server's words (`additionalDetails`).
+	pub details:    Option<String>,
 	/// Codex retries the turn on its own.
 	pub will_retry: bool,
 }
@@ -543,11 +740,23 @@ impl CodexStatus {
 				.or_else(|| status.get("type")?.as_str())
 				.map(str::to_owned)
 		});
+		let mut waiting = CodexWait::default();
+		let flags = codex
+			.pointer("/threadStatus/activeFlags")
+			.and_then(Value::as_array);
+		for flag in flags.into_iter().flatten().filter_map(Value::as_str) {
+			match flag {
+				"waitingOnApproval" => waiting.approval = true,
+				"waitingOnUserInput" => waiting.input = true,
+				_ => {},
+			}
+		}
 		let flag = |key: &str| codex.get(key).and_then(Value::as_bool);
 		let (closed, archived) = (flag("closed"), flag("archived"));
 		let error = codex.get("error").and_then(|error| {
 			Some(CodexError {
 				message:    text(error, "message")?,
+				details:    text(error, "additionalDetails"),
 				will_retry: error
 					.get("willRetry")
 					.and_then(Value::as_bool)
@@ -559,10 +768,36 @@ impl CodexStatus {
 		}
 		Some(Self {
 			thread,
+			waiting,
 			closed: closed.unwrap_or(false),
 			archived: archived.unwrap_or(false),
 			error,
 		})
+	}
+}
+
+/// A `plan_update` whose plan is a file (`plan: {type: "file", planId,
+/// uri}`), which ACP's schema no longer has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanFile {
+	/// `planId`: the plan it replaces.
+	pub id:  String,
+	/// Where the plan is.
+	pub uri: String,
+}
+
+impl PlanFile {
+	/// From a `session/update`'s `update` object; `None` when it is anything
+	/// else.
+	pub(crate) fn parse(update: &Value) -> Option<Self> {
+		if update.get("sessionUpdate")?.as_str()? != "plan_update" {
+			return None;
+		}
+		let plan = update.get("plan")?;
+		if plan.get("type")?.as_str()? != "file" {
+			return None;
+		}
+		Some(Self { id: text(plan, "planId")?, uri: text(plan, "uri")? })
 	}
 }
 
@@ -622,6 +857,9 @@ pub fn status_line(meta: Option<&acp::Meta>) -> Option<String> {
 /// The `_meta` key of a plan entry [`steps`] made from a `skipped` or
 /// `failed` step (statuses ACP's plan lacks): that status.
 pub const STEP_STATUS: &str = "stepStatus";
+
+/// The `_meta` key of a plan entry other entries block: their texts.
+pub const BLOCKED_BY: &str = "blockedBy";
 
 /// Antigravity's step list as the turn's plan entries.
 ///
@@ -799,9 +1037,44 @@ pub fn fork_meta(
 	meta
 }
 
+/// `_meta` for `session/fork` keeping everything through the turn of user
+/// message `message_id`, as Mistral Vibe reads it: `{messageId}`.
+///
+/// Vibe only tells that id on `session/load`, and copies the whole session for
+/// any other form.
+pub fn fork_turn_meta(message_id: &str) -> acp::Meta {
+	let mut meta = acp::Meta::new();
+	meta.insert(String::from("messageId"), json!(message_id));
+	meta
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn vibes_plan_reads_as_a_week_and_a_month() {
+		let (plan, status) = vibe_account(&json!({
+			"status": "ready",
+			"plan": {"kind": "pro", "name": "pro", "title": "Vibe Pro"},
+			"budget": {
+				"usagePercentage": 104.0, "resetAt": "2026-12-31T00:00:00+00:00", "paygEnabled": false,
+				"windows": [{"name": "week", "usagePercentage": 35.5, "resetsAt": null}],
+			},
+		}));
+		assert_eq!(plan.as_deref(), Some("Vibe Pro"));
+		let meters: Vec<_> = status.pools[0]
+			.meters
+			.iter()
+			.map(|m| (m.window.as_deref(), m.used_percent, m.resets_at.is_some(), m.status))
+			.collect();
+		assert_eq!(meters, [
+			(Some("P7D"), Some(35.5), false, None),
+			(Some("P1M"), Some(104.0), true, Some(LimitStatus::Rejected)),
+		]);
+		let none = json!({"status": "unavailable", "plan": null, "budget": null});
+		assert_eq!(vibe_account(&none), (None, QuotaStatus::default()));
+	}
 
 	#[test]
 	fn fingerprints_text_like_the_adapters() {
@@ -926,6 +1199,7 @@ mod tests {
 				total:     9540,
 				input:     1200,
 				cached:    8000,
+				written:   0,
 				output:    340,
 				reasoning: 0,
 				models:    vec![ModelUsage { model: "claude-sonnet-4-5".into(), total: 9540 }],
@@ -934,6 +1208,43 @@ mod tests {
 		let empty = json!({ "_meta": { "quota": { "token_count": null, "model_usage": [] } } });
 		assert_eq!(Quota::from_response(&empty), None);
 		assert_eq!(Quota::from_response(&json!({ "stopReason": "end_turn" })), None);
+	}
+
+	/// codex-acp 2.18.0 on one model call: its `token_usage` update counts
+	/// cached input as input, the prompt's `_meta.quota` doesn't.
+	#[test]
+	fn a_codex_call_counts_the_same_as_its_turn() {
+		let update: acp::SessionUpdate = serde_json::from_value(json!({
+			"sessionUpdate": "token_usage",
+			"usage": { "totalTokens": 50, "inputTokens": 40, "cachedReadTokens": 25,
+				"cachedWriteTokens": 5, "outputTokens": 10, "thoughtTokens": 4 },
+		}))
+		.unwrap();
+		let acp::SessionUpdate::TokenUsage(call) = update else {
+			panic!("expected a token_usage: {update:?}");
+		};
+		let call = CallUsage::from(call);
+		assert_eq!(call, CallUsage {
+			model:       None,
+			total:       50,
+			input:       10,
+			cache_read:  25,
+			cache_write: 5,
+			output:      10,
+			reasoning:   4,
+		});
+
+		let count = json!({ "totalTokens": 50, "inputTokens": 10, "cachedInputTokens": 25,
+			"cacheWriteInputTokens": 5, "outputTokens": 10, "reasoningOutputTokens": 4 });
+		let turn = Quota::from_response(&json!({ "stopReason": "end_turn", "_meta": { "quota": {
+			"token_count": count,
+			"model_usage": [{ "model": "gpt-5.5-codex", "token_count": count }],
+		} } }))
+		.unwrap();
+		assert_eq!(
+			(turn.total, turn.input, turn.cached, turn.written, turn.output, turn.reasoning),
+			(call.total, call.input, call.cache_read, call.cache_write, call.output, call.reasoning)
+		);
 	}
 
 	#[test]
@@ -1026,29 +1337,88 @@ mod tests {
 		] });
 		let status = QuotaStatus::parse(&update).expect("a snapshot");
 		assert_eq!(status.pools.len(), 3);
+		assert_eq!(status.pools[0].state, Some(QuotaState::Available));
 		assert_eq!(status.pools[0].meters, vec![
 			QuotaMeter {
-				label:        Some("5-hour limit".into()),
+				id: Some("five_hour".into()),
+				label: Some("5-hour limit".into()),
 				used_percent: Some(41.5),
-				window:       Some("PT5H".into()),
-				resets_at:    Some(1_797_861_600),
-				status:       Some(LimitStatus::Allowed),
+				window: Some("PT5H".into()),
+				resets_at: Some(1_797_861_600),
+				status: Some(LimitStatus::Allowed),
+				..QuotaMeter::default()
 			},
 			QuotaMeter {
-				label:        Some("Weekly limit".into()),
+				id: Some("seven_day".into()),
+				label: Some("Weekly limit".into()),
 				used_percent: Some(12.0),
-				window:       Some("P7D".into()),
-				resets_at:    None,
-				status:       None,
+				window: Some("P7D".into()),
+				..QuotaMeter::default()
 			},
 		]);
+		assert_eq!(status.pools[1].state, Some(QuotaState::Unavailable));
 		assert!(status.pools[1].meters.is_empty());
 		assert_eq!(status.pools[2].meters.len(), 1, "a meter that isn't an object is skipped");
 		assert_eq!(status.pools[2].meters[0].status, None, "an unknown status reads as none");
 
 		assert_eq!(QuotaStatus::parse(&json!({})), None);
-		assert!(supports_quota_status(&json!({ "agentCapabilities": { "quota": {} } })));
-		assert!(!supports_quota_status(&json!({ "agentCapabilities": {} })));
+	}
+
+	/// The `credits` pool of codex-acp 2.18.0's `quotaSnapshot`: a balance and
+	/// a spending cap, measured in units instead of percent.
+	#[test]
+	fn quota_status_reads_codex_credits() {
+		let status = QuotaStatus::parse(&json!({ "pools": [
+			{ "poolId": "credits", "label": "Credits", "state": "exhausted", "meters": [
+				{ "meterId": "balance", "unit": "credits", "remaining": 0, "status": "exceeded" },
+				{ "meterId": "spend_cap", "label": "Monthly spend limit", "window": "P1M",
+					"unit": "USD", "used": 12.5, "limit": 50, "resetsAt": "2027-01-01T00:00:00.000Z" },
+			] },
+		] }))
+		.expect("a snapshot");
+		let [credits] = status.pools.as_slice() else {
+			panic!("expected one pool: {status:?}");
+		};
+		assert_eq!(credits.state, Some(QuotaState::Exhausted));
+		assert_eq!(credits.meters, [
+			QuotaMeter {
+				id: Some("balance".into()),
+				remaining: Some(0.0),
+				unit: Some("credits".into()),
+				status: Some(LimitStatus::Rejected),
+				..QuotaMeter::default()
+			},
+			QuotaMeter {
+				id: Some("spend_cap".into()),
+				label: Some("Monthly spend limit".into()),
+				used: Some(12.5),
+				limit: Some(50.0),
+				unit: Some("USD".into()),
+				window: Some("P1M".into()),
+				resets_at: Some(1_798_761_600),
+				..QuotaMeter::default()
+			},
+		]);
+		assert!(credits.meters[0].is_balance());
+		assert!(!credits.meters[1].is_balance());
+	}
+
+	#[test]
+	fn quota_exceeded_reads_what_the_agent_knows() {
+		let mut error = RpcError::new(-32003, "You've hit your usage limit.");
+		assert_eq!(QuotaExceeded::from_error(&error), Some(QuotaExceeded::default()));
+		error.data = Some(json!({ "poolId": "codex", "meterId": "secondary",
+			"resetsAt": "2026-12-21T14:00:00.000Z" }));
+		assert_eq!(
+			QuotaExceeded::from_error(&error),
+			Some(QuotaExceeded {
+				pool:      Some("codex".into()),
+				meter:     Some("secondary".into()),
+				resets_at: Some(1_797_861_600),
+			})
+		);
+		error.code = RpcError::INTERNAL;
+		assert_eq!(QuotaExceeded::from_error(&error), None);
 	}
 
 	#[test]
@@ -1084,6 +1454,7 @@ mod tests {
 			status(json!({ "codex": { "threadStatus": { "type": "systemError" } } })),
 			Some(CodexStatus {
 				thread:   Some("systemError".into()),
+				waiting:  CodexWait::default(),
 				closed:   false,
 				archived: false,
 				error:    None,
@@ -1092,6 +1463,20 @@ mod tests {
 		assert_eq!(
 			status(json!({ "codex": { "threadStatus": "idle" } })).and_then(|status| status.thread),
 			Some("idle".into())
+		);
+		let waiting = |flags: Value| {
+			status(json!({ "codex": { "threadStatus": { "type": "active", "activeFlags": flags } } }))
+				.unwrap()
+				.waiting
+		};
+		assert_eq!(waiting(json!([])), CodexWait::default());
+		assert_eq!(waiting(json!(["waitingOnApproval"])), CodexWait {
+			approval: true,
+			input:    false,
+		});
+		assert_eq!(
+			waiting(json!(["waitingOnUserInput", "waitingOnApproval", "waitingOnRain"])),
+			CodexWait { approval: true, input: true }
 		);
 		assert!(
 			status(json!({ "codex": { "closed": true } }))
@@ -1109,6 +1494,7 @@ mod tests {
 				"willRetry": true } } }))
 			.and_then(|status| status.error),
 			Some(CodexError {
+				details:    None,
 				message:    "stream disconnected before completion".into(),
 				will_retry: true,
 			})

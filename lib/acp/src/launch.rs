@@ -9,7 +9,7 @@ use std::{
 use crate::{
 	Dirs,
 	catalog::{Agent, Launch},
-	install,
+	install, runtime,
 };
 
 /// A program to run, with its arguments and extra environment.
@@ -42,7 +42,7 @@ pub enum LaunchError {
 	/// Its adapter isn't installed.
 	#[error("{}", stencil_i18n::tr!("error.not_installed"))]
 	NotInstalled,
-	/// Its adapter's runner (node or bun) isn't on `PATH`.
+	/// Its adapter's runner (node or bun) isn't on `PATH`, nor Tern's own.
 	#[error("{}", stencil_i18n::tr!("error.missing_runner"))]
 	NoRunner,
 	/// Its program isn't on `PATH`.
@@ -64,7 +64,7 @@ pub fn spec(agent: &Agent, dirs: &Dirs, path: &OsStr) -> Result<Spec, LaunchErro
 			let installed = install::installed(&agent.id, dirs).ok_or(LaunchError::NotInstalled)?;
 			let bin = installed.bin.ok_or(LaunchError::NotInstalled)?;
 			let runner = installed.runner.as_deref().unwrap_or("node");
-			let program = stencil_os::path::which(runner, path, None).ok_or(LaunchError::NoRunner)?;
+			let program = runtime::find(runner, dirs, path).ok_or(LaunchError::NoRunner)?;
 			let script = dirs.agents.join(&agent.id).join(bin);
 			// Node (since 20.12, CVE-2024-27980) refuses to spawn a Windows
 			// `.cmd`/`.bat` shim, as npm installs CLIs, without a shell; the

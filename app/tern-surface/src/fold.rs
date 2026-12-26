@@ -3593,7 +3593,12 @@ fn call(doc: &Document, node: &Node, title: Option<&str>) -> Work {
 			.and_then(|spans| spans.first())
 			.map(|span| capitalized(span.t.trim())),
 		cmd: one_line(&cmd),
-		status: p.str("status").unwrap_or_default().to_owned(),
+		// An edit that worked and left errors behind shows it folded too.
+		status: match p.str("status").unwrap_or_default() {
+			"done" if p.tone() == Some("error") => "error",
+			status => status,
+		}
+		.to_owned(),
 		access: p.str("access").and_then(Access::parse),
 		stat: Stat::of(doc, node),
 		expired: p.flag("expired"),

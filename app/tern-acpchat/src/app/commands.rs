@@ -1,21 +1,35 @@
 //! The chat's slash commands and the pickers, viewers and cycles they
 //! open.
 
-use std::{fs, io, path::Path};
+use std::{
+	fs, io,
+	path::{Path, PathBuf},
+};
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use stencil_acp::{acp, traffic};
 use tern_sdk::wire;
 
-use super::{App, CLAUDE, LogView, Ui};
+use super::{App, CLAUDE, LogView, Ui, lists::CODEX, session::Place};
 use crate::{
 	Exit,
-	config::{choices, select_of},
-	model::Tone,
+	config::{choices, current_name, levels, select_of},
+	export,
+	model::{Entry, Tone},
 	osc,
-	overlay::{self, Feed},
-	overlays::{auth::SignOut, help::Help, picker::Picker, roster::Roster, traffic::Traffic},
+	overlay::Feed,
+	overlays::{
+		auth::SignOut,
+		completion::Command,
+		copy::Copy,
+		delete::Delete,
+		dirs::Dirs,
+		help::Help,
+		picker::Picker,
+		roster::{self, Roster},
+		traffic::Traffic,
+	},
 	view,
 };
 
@@ -23,21 +37,42 @@ use crate::{
 const COMMANDS: &[(&str, &str)] = &[
 	("agent", "commands.agent"),
 	("model", "commands.model"),
+	("effort", "commands.effort"),
 	("mode", "commands.mode"),
 	("config", "commands.config"),
 	("sessions", "commands.sessions"),
 	("new", "commands.new"),
 	("fork", "commands.fork"),
 	("rewind", "commands.rewind"),
+	("retry", "commands.retry"),
+	("btw", "commands.btw"),
+	("plan-review", "commands.plan_review"),
 	("agents", "commands.agents"),
+	("jobs", "commands.jobs"),
+	("context", "commands.context"),
+	("usage", "commands.usage"),
+	("session", "commands.session"),
 	("copy", "commands.copy"),
+	("export", "commands.export"),
+	("move", "commands.move"),
+	("dirs", "commands.dirs"),
+	("add-dir", "commands.add_dir"),
+	("remove-dir", "commands.remove_dir"),
+	("delete", "commands.delete"),
 	("log", "commands.log"),
 	("changelog", "commands.changelog"),
+	("login", "commands.login"),
 	("logout", "commands.logout"),
 	("help", "commands.help"),
 	("quit", "commands.quit"),
 	("exit", "commands.quit"),
 ];
+
+/// The chat's commands an agent's own of the same name replaces: Copilot adds
+/// and removes folders without reopening the session, and the agent's
+/// changelog is its own. The agent's other commands of the chat's names are
+/// typed `//name`.
+const THEIRS: &[&str] = &["changelog", "add-dir", "remove-dir"];
 
 /// The exported log's file name: `<agent>-<UTC yyyymmdd-hhmmss>.jsonl`.
 pub(super) fn log_name(agent: &str, now: Timestamp) -> String {
@@ -91,28 +126,26 @@ fn write_log(path: &Path, text: &str) -> io::Result<()> {
 }
 
 impl App {
-	/// Opens the prompt selector when this session has a rewindable prompt.
-	pub(super) fn open_rewind(&mut self) {
-		if let Some(picker) = Picker::rewind(&self.transcript) {
-			self.overlays.open(picker);
-		}
-	}
-
 	/// A local slash command; false when `name` isn't one (it goes to the
 	/// agent as prompt text).
 	pub(super) fn local(&mut self, ui: &mut Ui, name: &str, arg: &str) -> bool {
+		if THEIRS.contains(&name) && self.agent_has(name) {
+			return false;
+		}
 		match name {
 			"agent" => self.overlays.open(Picker::agents(&self.launch)),
 			"model" if arg.is_empty() => self.open_model(),
 			"model" => self.apply_model(arg),
+			"effort" if arg.is_empty() => self.open_effort(),
+			"effort" => self.apply_effort(arg),
 			"mode" if arg.is_empty() => self.open_mode(),
 			"mode" => self.apply_mode(arg),
 			"config" => {
 				if self.transcript.session.config.is_empty() {
-					self.transcript.notice(
-						Tone::Info,
-						stencil_i18n::tr!("app_commands.has_no_settings_to_change", agent = self.name()),
-					);
+					self.hint(stencil_i18n::tr!(
+						"app_commands.has_no_settings_to_change",
+						agent = self.name()
+					));
 				} else {
 					self
 						.overlays
@@ -121,13 +154,7 @@ impl App {
 			},
 			"sessions" if self.agent.can_list() || self.session.index.is_some() => {
 				let current = self.session.id.as_ref().map(|s| s.0.to_string());
-				let picker = Picker::sessions(current.as_deref())
-					.scoped(overlay::Scope::Here)
-					.in_folder(&self.launch.cwd);
-				let picker = self.deletable(picker);
-				self.overlays.open(picker);
-				self.session.scope = overlay::Scope::Here;
-				self.fetch_sessions(None);
+				self.open_sessions(Picker::sessions(current.as_deref()));
 			},
 			"new" => {
 				if self.prompts.turn.is_some() {
@@ -136,13 +163,52 @@ impl App {
 				self.new_session();
 			},
 			"sessions" => {
-				self.transcript.notice(
-					Tone::Info,
-					stencil_i18n::tr!("app_commands.can_t_list_sessions", agent = self.name()),
-				);
+				self.hint(stencil_i18n::tr!("app_commands.can_t_list_sessions", agent = self.name()));
 			},
 			"fork" => self.fork(),
-			"rewind" => self.open_rewind(),
+			"rewind" => self.open_rewind(None),
+			"retry" => {
+				let last = self
+					.transcript
+					.items()
+					.iter()
+					.rposition(|item| matches!(item.entry, Entry::User(_)));
+				match last {
+					Some(entry) => self.retry(entry),
+					None => {
+						self.hint(stencil_i18n::tr!("app_commands.nothing_to_retry"));
+					},
+				}
+			},
+			"plan-review" => self.review_plan(),
+			"btw" => self.ask_aside(arg),
+			"context" => self.open_context(),
+			"usage" => self.open_usage(),
+			"session" => self.open_info(),
+			"jobs" => self.open_jobs(),
+			"export" => self.export_chat(arg),
+			"move" => match self.folder(arg).filter(|_| !arg.is_empty()) {
+				Some(cwd) => self.move_session(ui, cwd),
+				None => self.no_folder("/move", arg),
+			},
+			"dirs" => self
+				.overlays
+				.open(Dirs::new(self.launch.cwd.clone(), &self.launch.add_dirs)),
+			"add-dir" => self.add_dir(ui, arg),
+			"remove-dir" => {
+				let known = |dir: &PathBuf| dir == Path::new(arg);
+				let dir = self.folder(arg).filter(|_| !arg.is_empty());
+				let dir = dir.or_else(|| self.launch.add_dirs.iter().find(|d| known(d)).cloned());
+				match dir {
+					Some(dir) => self.remove_dir(ui, &dir),
+					None => self.no_folder("/remove-dir", arg),
+				}
+			},
+			"delete" => self.confirm_delete(),
+			"login" if self.sign_in.auth.is_empty() => {
+				self.hint(stencil_i18n::tr!("app_commands.no_sign_in", agent = self.name()));
+			},
+			"login" => self.open_auth(),
 			"log" => {
 				let (messages, log_view) = match (&self.agent.client, &self.agent.last_run) {
 					(Some(client), _) => {
@@ -156,20 +222,21 @@ impl App {
 				let sheet = Traffic::new(self.name(), messages);
 				self.overlays.open(sheet);
 			},
+			"copy" if !arg.is_empty() => {
+				let query = if arg == "pick" { "" } else { arg };
+				match Copy::new(&self.transcript, query.to_owned()) {
+					Some(chooser) => self.overlays.open(chooser),
+					None => self.hint(stencil_i18n::tr!("app_commands.nothing_to_copy_yet")),
+				}
+			},
 			"copy" => match self.transcript.last_assistant_text() {
 				Some(text) => {
 					let bytes = osc::copy(&text);
 					ui.raw(&bytes);
-					self.transcript.notice(
-						Tone::Success,
-						stencil_i18n::tr!("app_commands.copied_the_last_answer").into_owned(),
-					);
+					self.hint(stencil_i18n::tr!("app_commands.copied_the_last_answer").into_owned());
 				},
 				None => {
-					self.transcript.notice(
-						Tone::Info,
-						stencil_i18n::tr!("app_commands.nothing_to_copy_yet").into_owned(),
-					);
+					self.hint(stencil_i18n::tr!("app_commands.nothing_to_copy_yet").into_owned());
 				},
 			},
 			"agents" => self.open_roster(),
@@ -183,10 +250,7 @@ impl App {
 				self.overlays.open(sheet);
 			},
 			"logout" => {
-				self.transcript.notice(
-					Tone::Info,
-					stencil_i18n::tr!("app_commands.can_t_sign_out", agent = self.name()),
-				);
+				self.hint(stencil_i18n::tr!("app_commands.can_t_sign_out", agent = self.name()));
 			},
 			"help" => {
 				let theirs = self.agent_commands();
@@ -203,9 +267,18 @@ impl App {
 	/// The local commands this agent supports.
 	fn local_commands(&self) -> Vec<(String, String)> {
 		let list = self.agent.can_list() || self.session.index.is_some();
-		let fork = self.agent.can_fork() && self.launch.fork.is_some();
+		let fork = self.launch.fork.is_some();
 		let logout = self.agent.can_logout();
 		let news = self.has_news();
+		let login = !self.sign_in.auth.is_empty();
+		let delete = self.agent.can_delete();
+		let dirs = self.takes_dirs();
+		let side = self.agent.can_fork();
+		let effort = select_of(
+			&self.transcript.session.config,
+			&acp::SessionConfigOptionCategory::ThoughtLevel,
+		)
+		.is_some();
 		COMMANDS
 			.iter()
 			.filter(|(name, _)| match *name {
@@ -213,6 +286,12 @@ impl App {
 				"fork" => fork,
 				"logout" => logout,
 				"changelog" => news,
+				"login" => login,
+				"delete" => delete,
+				"btw" => side,
+				"effort" => effort,
+				"dirs" => dirs,
+				"add-dir" | "remove-dir" => dirs && !self.agent_has(name),
 				_ => true,
 			})
 			.map(|(n, d)| ((*n).to_owned(), stencil_i18n::tr!(d).into_owned()))
@@ -222,38 +301,72 @@ impl App {
 	/// Whether `/changelog` is the chat's: the agent publishes release notes
 	/// and has no command of that name itself.
 	fn has_news(&self) -> bool {
-		self.launch.agent.news().is_some()
-			&& !self
-				.transcript
-				.session
-				.commands
-				.iter()
-				.any(|c| c.name == "changelog")
+		self.launch.agent.news().is_some() && !self.agent_has("changelog")
 	}
 
-	/// The agent's commands a typed `/name` reaches: those named like one of
-	/// the chat's own run the chat's, except `/changelog`
-	/// ([`App::has_news`]).
+	/// Whether the agent has a command `name` of its own.
+	fn agent_has(&self, name: &str) -> bool {
+		let commands = &self.transcript.session.commands;
+		commands.iter().any(|c| c.name == name)
+	}
+
+	/// Whether sessions of this agent reach folders besides their own.
+	fn takes_dirs(&self) -> bool {
+		self
+			.agent
+			.caps()
+			.is_some_and(|c| c.session_capabilities.additional_directories.is_some())
+	}
+
+	/// The text the agent gets for `text`: `//name` is its own command
+	/// `/name`, which the chat's of that name hides.
+	pub(super) fn to_agent<'a>(&self, text: &'a str) -> &'a str {
+		let own = text.strip_prefix("//").is_some_and(|rest| {
+			let name = rest.split(char::is_whitespace).next().unwrap_or(rest);
+			self.agent_has(name)
+		});
+		if own { &text[1..] } else { text }
+	}
+
+	/// The agent's commands as they are typed after `/`: one the chat's own
+	/// of that name hides is `/name` here, typed `//name`.
 	fn agent_commands(&self) -> Vec<(String, String)> {
 		self
 			.transcript
 			.session
 			.commands
 			.iter()
-			.filter(|c| {
-				!COMMANDS
-					.iter()
-					.any(|(name, _)| *name == c.name && *name != "changelog")
+			.map(|c| {
+				let name = c.name.as_str();
+				let hidden = COMMANDS.iter().any(|(ours, _)| *ours == name) && !THEIRS.contains(&name);
+				let name = if hidden {
+					format!("/{name}")
+				} else {
+					name.to_owned()
+				};
+				(name, c.description.clone())
 			})
-			.map(|c| (c.name.clone(), c.description.clone()))
 			.collect()
 	}
 
-	/// Local and agent commands, for completion.
-	pub(super) fn all_commands(&self) -> Vec<(String, String)> {
+	/// Local and agent commands, for completion, with what the model, mode and
+	/// thinking level are now.
+	pub(super) fn all_commands(&self) -> Vec<Command> {
+		let config = &self.transcript.session.config;
+		let set = |category| select_of(config, &category).and_then(|(_, s)| current_name(s));
+		let value = |name: &str| match name {
+			"model" => self.active_model(),
+			"mode" => self.active_mode(),
+			"effort" | "thinking" => set(acp::SessionConfigOptionCategory::ThoughtLevel),
+			"agent" => Some(self.name()),
+			_ => None,
+		};
 		let mut commands = self.local_commands();
 		commands.extend(self.agent_commands());
 		commands
+			.into_iter()
+			.map(|(name, detail)| Command { value: value(&name).map(str::to_owned), name, detail })
+			.collect()
 	}
 
 	/// Feeds the open log viewer the messages recorded since it was last
@@ -314,9 +427,135 @@ impl App {
 		}
 	}
 
+	/// `/export [FILE]`: the conversation as Markdown, to `file` from the
+	/// chat's folder, else to `<state dir>/exports`. Never over a file.
+	fn export_chat(&mut self, file: &str) {
+		let Some(text) = export::markdown(&self.transcript, self.name()) else {
+			self.hint(stencil_i18n::tr!("app_commands.nothing_to_export"));
+			return;
+		};
+		let title = self.transcript.session.title.as_deref();
+		let name = export::file_name(title, self.name(), Timestamp::now());
+		let path = if file.is_empty() {
+			self.launch.state_dir.join("exports").join(name)
+		} else if let Some(dir) = self.folder(file) {
+			dir.join(name)
+		} else {
+			let file = Path::new(file);
+			match file.strip_prefix("~").ok().zip(std::env::home_dir()) {
+				Some((rest, home)) => home.join(rest),
+				None => self.launch.cwd.join(file),
+			}
+		};
+		let written = path
+			.parent()
+			.map_or(Ok(()), fs::create_dir_all)
+			.and_then(|()| fs::File::create_new(&path))
+			.and_then(|mut file| io::Write::write_all(&mut file, text.as_bytes()));
+		let shown = path.display().to_string();
+		match written {
+			Ok(()) => {
+				let text = stencil_i18n::tr!("app_commands.exported", path = shown);
+				match stencil_os::path::file_url(&path) {
+					Some(url) => self.transcript.notice_link(Tone::Success, text, url),
+					None => self.transcript.notice(Tone::Success, text),
+				};
+			},
+			Err(err) => {
+				tracing::warn!(%err, path = %path.display(), "exporting the chat failed");
+				self.transcript.notice(
+					Tone::Error,
+					stencil_i18n::tr!(
+						"app_commands.not_exported",
+						path = shown,
+						error = err.to_string()
+					),
+				);
+			},
+		}
+	}
+
+	/// `command` needs a folder and `arg` is none.
+	fn no_folder(&mut self, command: &str, arg: &str) {
+		let text = if arg.is_empty() {
+			stencil_i18n::tr!("app_commands.needs_a_folder", command = command)
+		} else {
+			stencil_i18n::tr!("app_commands.no_such_folder", path = arg)
+		};
+		self.hint(text);
+	}
+
+	/// `/add-dir FOLDER`: the session reopens reaching it too.
+	fn add_dir(&mut self, ui: &mut Ui, arg: &str) {
+		if !self.takes_dirs() {
+			let text = stencil_i18n::tr!("app_session.no_extra_dirs", agent = self.name());
+			self.hint(text);
+			return;
+		}
+		let Some(dir) = self.folder(arg).filter(|_| !arg.is_empty()) else {
+			return self.no_folder("/add-dir", arg);
+		};
+		if dir == self.launch.cwd || self.launch.add_dirs.contains(&dir) {
+			let path = dir.display().to_string();
+			self.hint(stencil_i18n::tr!("app_commands.already_there", path = path));
+			return;
+		}
+		let mut add_dirs = self.launch.add_dirs.clone();
+		add_dirs.push(dir);
+		self.relocate(ui, Place { cwd: self.launch.cwd.clone(), add_dirs });
+	}
+
+	/// `/remove-dir FOLDER`: the session reopens without it.
+	pub(super) fn remove_dir(&mut self, ui: &mut Ui, dir: &Path) {
+		let mut add_dirs = self.launch.add_dirs.clone();
+		add_dirs.retain(|d| d != dir);
+		if add_dirs.len() == self.launch.add_dirs.len() {
+			let path = dir.display().to_string();
+			self.hint(stencil_i18n::tr!("app_commands.not_added", path = path));
+			return;
+		}
+		self.relocate(ui, Place { cwd: self.launch.cwd.clone(), add_dirs });
+	}
+
+	/// `/delete`: asks first.
+	fn confirm_delete(&mut self) {
+		let refusal = if !self.agent.can_delete() {
+			Some(stencil_i18n::tr!("app_commands.can_t_delete", agent = self.name()))
+		} else if self.prompts.turn.is_some() {
+			Some(stencil_i18n::tr!("app_rewind.stop_the_turn_first").into_owned())
+		} else if self.session.id.is_none() || self.opening_session() {
+			Some(stencil_i18n::tr!("app_commands.no_session").into_owned())
+		} else {
+			None
+		};
+		if let Some(text) = refusal {
+			self.hint(text);
+			return;
+		}
+		let note = match self.launch.agent.id.as_str() {
+			CLAUDE => Some(stencil_i18n::tr!("app_session.this_deletes_its_transcript").into_owned()),
+			CODEX => {
+				Some(stencil_i18n::tr!("app_session.codex_unarchive_brings_it_back").into_owned())
+			},
+			_ => None,
+		};
+		let title = self.transcript.session.title.clone();
+		let keeps = self.launch.agent.id == CODEX;
+		self.overlays.open(Delete::new(title, note, keeps));
+	}
+
+	/// The user confirmed `/delete`: a new session opens, then the old one is
+	/// deleted, so a failure leaves the chat as it is.
+	pub(super) fn delete_open(&mut self) {
+		if self.prompts.turn.is_none() && !self.opening_session() {
+			self.session.doomed = self.session.id.clone();
+			self.new_session();
+		}
+	}
+
 	/// The subagent roster.
 	pub(super) fn open_roster(&mut self) {
-		let roster = Roster::new(self.transcript.subagents());
+		let roster = Roster::new(roster::rows(&self.transcript, &self.launch.cwd));
 		self.overlays.open(roster);
 	}
 
@@ -326,11 +565,32 @@ impl App {
 			self.screen.child = Some((id.to_owned(), view::Main::child(child)));
 			self.draft.escaped = None;
 		}
+		self.aside();
 	}
 
 	/// Return to the launch itself, including all enclosing task cards.
 	pub(super) fn reveal(&mut self, ui: &mut Ui, id: &str) {
 		self.screen.child = None;
+		// A working subagent's card lists its steps; the calls themselves
+		// show in its conversation.
+		let within = self
+			.transcript
+			.tool(id)
+			.and_then(|tool| tool.parent.as_deref())
+			.and_then(|parent| {
+				self
+					.transcript
+					.observed()
+					.find(|agent| agent.tool.id == parent && !agent.tool.status.settled())
+			})
+			.filter(|_| self.transcript.observed().all(|agent| agent.tool.id != id))
+			.map(|agent| agent.tool.id.clone());
+		if let Some(call) = within {
+			return self.view_child(&call);
+		}
+		if self.screen.hidden.tools {
+			self.hide(view::Hidden { tools: false, ..self.screen.hidden });
+		}
 		for key in self.transcript.reveal_folds(id) {
 			self.transcript.toggle(&key, false);
 		}
@@ -344,27 +604,15 @@ impl App {
 		}
 	}
 
-	/// The model switcher over the `category: model` option's values, else
-	/// the legacy `models` state's, its slider over the thought level's.
-	pub(super) fn open_model(&mut self) {
+	/// The thought levels to pick from.
+	fn open_effort(&mut self) {
 		let config = &self.transcript.session.config;
-		let effort = select_of(config, &acp::SessionConfigOptionCategory::ThoughtLevel)
-			.map(|(option, _)| option);
-		let picker = match select_of(config, &acp::SessionConfigOptionCategory::Model) {
-			Some((option, _)) => Picker::models(option, effort),
-			None => self
-				.session
-				.legacy
-				.as_ref()
-				.map(|models| Picker::legacy_models(models, effort)),
-		};
+		let picker = select_of(config, &acp::SessionConfigOptionCategory::ThoughtLevel)
+			.and_then(|(option, _)| Picker::values(option));
 		match picker {
 			Some(picker) => self.overlays.open(picker),
 			None => {
-				self.transcript.notice(
-					Tone::Info,
-					stencil_i18n::tr!("app_commands.offers_no_model_choice", agent = self.name()),
-				);
+				self.hint(stencil_i18n::tr!("app_commands.no_effort", agent = self.name()));
 			},
 		}
 	}
@@ -388,10 +636,7 @@ impl App {
 		{
 			Some(picker) => self.overlays.open(picker),
 			None => {
-				self.transcript.notice(
-					Tone::Info,
-					stencil_i18n::tr!("app_commands.has_no_modes", agent = self.name()),
-				);
+				self.hint(stencil_i18n::tr!("app_commands.has_no_modes", agent = self.name()));
 			},
 		}
 	}
@@ -410,7 +655,41 @@ impl App {
 		self.cycle_option(&acp::SessionConfigOptionCategory::Mode);
 	}
 
-	/// Shift+Tab, Alt+T, or the thought level chip: its option's next value.
+	/// The thought level chip: the next value, or the list of them when some
+	/// have no place in the phone's menu.
+	pub(super) fn press_effort(&mut self) {
+		let found = select_of(
+			&self.transcript.session.config,
+			&acp::SessionConfigOptionCategory::ThoughtLevel,
+		);
+		match found.filter(|(_, select)| levels(select).is_none()) {
+			Some((option, _)) => {
+				if let Some(picker) = Picker::values(option) {
+					self.overlays.open(picker);
+				}
+			},
+			None => self.cycle_effort(),
+		}
+	}
+
+	/// The phone's menu of thought levels: `level` by omp's name.
+	pub(super) fn pick_effort(&mut self, level: &str) {
+		let picked = select_of(
+			&self.transcript.session.config,
+			&acp::SessionConfigOptionCategory::ThoughtLevel,
+		)
+		.and_then(|(option, select)| {
+			let choice = choices(select)
+				.into_iter()
+				.find(|choice| crate::config::level(choice) == Some(level))?;
+			Some((option.id.clone(), choice.value.clone()))
+		});
+		if let Some((id, value)) = picked {
+			self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
+		}
+	}
+
+	/// Shift+Tab or Alt+T: the thought level option's next value.
 	pub(super) fn cycle_effort(&mut self) {
 		self.cycle_option(&acp::SessionConfigOptionCategory::ThoughtLevel);
 	}

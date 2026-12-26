@@ -1,24 +1,20 @@
 //! The agent's life: installing its adapter, spawning it, `initialize`,
 //! sending our requests, restarting it and stopping it when the chat leaves.
 
-use std::{
-	thread,
-	time::{Duration, Instant},
-};
-
 use flume::Sender;
 use serde::Serialize;
 use serde_json::{Value, json};
 use stencil_acp::{
-	Client, Event, HostTools, ProtocolVersion, acp,
+	Client, HostTools, ProtocolVersion, acp,
 	catalog::{Launch as Via, Source},
+	ext::{self, claude},
 	install::{self, Installed, Progress},
 	launch,
 };
 use stencil_thread::{Builder, Qos};
 
 use super::{
-	Agent, App, CLAUDE, CLOSE_WAIT, LogView, Ui, params,
+	Agent, App, CLAUDE, LogView, Ui, params,
 	requests::{Pending, Request},
 	session::merge_meta,
 };
@@ -49,6 +45,8 @@ pub(super) fn client_caps(host_tools: bool) -> acp::ClientCapabilities {
 		meta.insert("terminal_output".to_owned(), Value::Bool(true));
 	}
 	meta.insert("terminal-auth".to_owned(), Value::Bool(true));
+	meta.insert(ext::copilot::META.to_owned(), ext::copilot::events());
+	meta.insert(ext::opencode::CHILD_UPDATES.to_owned(), Value::Bool(true));
 	acp::ClientCapabilities::new()
 		.fs(
 			acp::FileSystemCapabilities::new()
@@ -94,10 +92,21 @@ pub(super) fn thinking(max_tokens: Option<&str>) -> Option<Value> {
 	}
 }
 
-/// `_meta.claudeCode.options.thinking` for a session request.
-pub(super) fn thinking_meta(thinking: Value) -> acp::Meta {
+/// Claude's `_meta` for a session request: `claudeCode.options.thinking`, and
+/// with `raw` the messages of its own the chat reads
+/// ([`claude::raw_messages`]).
+pub(super) fn claude_meta(thinking: Option<Value>, raw: bool) -> acp::Meta {
+	let mut own = acp::Meta::new();
+	if let Some(thinking) = thinking {
+		own.insert("options".to_owned(), json!({ "thinking": thinking }));
+	}
+	if raw {
+		own.insert("emitRawSDKMessages".to_owned(), claude::raw_messages());
+	}
 	let mut meta = acp::Meta::new();
-	meta.insert("claudeCode".to_owned(), json!({"options": {"thinking": thinking}}));
+	if !own.is_empty() {
+		meta.insert("claudeCode".to_owned(), own.into());
+	}
 	meta
 }
 
@@ -174,6 +183,8 @@ impl App {
 	pub(super) fn begin(&mut self, ui: &mut Ui) {
 		let on = self.draft.paste.start();
 		ui.raw(&on);
+		self.take_draft(ui);
+		self.show_carried();
 		self.render(ui);
 		self.install_or_spawn();
 	}
@@ -362,19 +373,23 @@ impl App {
 		self.request(acp::AGENT_METHOD_NAMES.initialize, &request, Pending::Initialize);
 	}
 
-	/// The `_meta` every session request carries: Claude's thinking shown
-	/// (summarized) unless turned off in Settings, and what the launch
-	/// forwards ([`crate::Forward::meta`]).
+	/// The `_meta` every session request carries: for Claude
+	/// [`claude_meta`], with its thinking shown (summarized) unless turned off
+	/// in Settings, and what the launch forwards ([`crate::Forward::meta`]),
+	/// which wins.
 	pub(super) fn session_meta(&self) -> Option<acp::Meta> {
 		let forward = &self.launch.forward.meta;
-		let thinking = (self.launch.agent.id == CLAUDE && self.launch.show_thinking)
-			.then(|| thinking(self.agent.max_thinking_tokens().as_deref()))
-			.flatten()
-			.map(thinking_meta);
-		match thinking {
-			Some(thinking) => Some(merge_meta(Some(thinking), forward.clone())),
-			None => (!forward.is_empty()).then(|| forward.clone()),
-		}
+		let agent = &self.launch.agent;
+		let own = (agent.id == CLAUDE).then(|| {
+			let thinking = self
+				.launch
+				.show_thinking
+				.then(|| thinking(self.agent.max_thinking_tokens().as_deref()))
+				.flatten();
+			claude_meta(thinking, agent.source == Source::BuiltIn)
+		});
+		let meta = merge_meta(own, forward.clone());
+		(!meta.is_empty()).then_some(meta)
 	}
 
 	/// The agent couldn't start: an exit card with Restart.
@@ -400,17 +415,32 @@ impl App {
 		if request.what.opens() {
 			self.agent.failure = None;
 		}
+		if let Some(session) = request.params.get("sessionId").and_then(Value::as_str) {
+			let methods = acp::AGENT_METHOD_NAMES;
+			if [methods.session_prompt, ext::STEERING].contains(&request.method) {
+				self.session.leaving.wrote(session);
+			} else if [methods.session_set_config_option, methods.session_set_mode]
+				.contains(&request.method)
+			{
+				self.session.leaving.touched(session);
+			}
+		}
 		self.requests.issue(client, request);
 	}
 
-	/// Respawns the agent and reopens the session it had.
+	/// Respawns the agent and reopens the session it had, or the one it was
+	/// still to open.
 	pub(super) fn restart(&mut self) {
-		self.launch.start = self
-			.session
-			.id
-			.take()
-			.map_or(Start::New, |id| Start::Resume(id.0.to_string()));
+		if let Some(id) = self.session.id.take() {
+			self.launch.start = Start::Resume(id.0.to_string());
+		}
 		self.agent.init = None;
+		self.session.given_up.clear();
+		// The new process has the session a rewind left closed.
+		self.session.origin = None;
+		if self.session.undo.take().is_some() {
+			self.transcript.forget_undo();
+		}
 		self.spawn();
 	}
 
@@ -419,13 +449,14 @@ impl App {
 	pub(super) fn quit(mut self, mut ui: Ui, exit: Exit) -> Exit {
 		ui.raw(osc::IDLE);
 		self.status.clear(&mut ui);
-		// Clear OSC 7577 only on user-initiated exit, never on
-		// SIGHUP/SIGTERM/terminal loss.
-		if !self.leave.hung_up
-			&& let Some(token) = &self.resume_token
-			&& let Some(clear) = osc::resume_clear(token)
-		{
-			ui.raw(&clear);
+		// What the daemon reopens the chat by goes only on user-initiated
+		// exit, never on SIGHUP/SIGTERM/terminal loss: it must not reopen this
+		// chat in place of what the pane runs next.
+		if !self.leave.hung_up {
+			ui.raw(&osc::session_clear());
+			if let Some(clear) = self.resume_token.as_deref().and_then(osc::resume_clear) {
+				ui.raw(&clear);
+			}
 		}
 		let off = self.draft.paste.stop();
 		ui.raw(&off);
@@ -436,33 +467,16 @@ impl App {
 		exit
 	}
 
-	/// Stops the agent: `session/close` for the open session when supported
-	/// (its answer awaited up to [`CLOSE_WAIT`]), then its stdin closes and it
-	/// is reaped (killed if it lingers), so it never outlives the chat.
+	/// Stops the agent: the open session is left ([`Self::leave_open`]), then
+	/// its stdin closes and it is reaped (killed if it lingers), so it never
+	/// outlives the chat.
 	pub(super) fn stop_agent(&mut self) {
 		self.agent.quota = super::Quota::default();
+		self.delete_sides();
 		let Some(mut client) = self.agent.client.take() else {
 			return;
 		};
-		if self.agent.can_close()
-			&& let Some(session) = &self.session.id
-		{
-			let id = client.request(
-				acp::AGENT_METHOD_NAMES.session_close,
-				&acp::CloseSessionRequest::new(session.clone()),
-			);
-			let deadline = Instant::now() + CLOSE_WAIT;
-			'wait: while Instant::now() < deadline {
-				for event in client.poll() {
-					match event {
-						Event::Answer { id: answered, .. } if answered == id => break 'wait,
-						Event::Closed { .. } => break 'wait,
-						_ => {},
-					}
-				}
-				thread::sleep(Duration::from_millis(10));
-			}
-		}
+		self.leave_open(&mut client);
 		client.shutdown();
 	}
 }

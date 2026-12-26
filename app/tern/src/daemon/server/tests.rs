@@ -4649,6 +4649,32 @@ pub(super) fn written(daemon: &mut Daemon, pane: u64, bytes: &[u8]) {
 	daemon.output(pane);
 }
 
+/// Another agent's chat keeps the cloud machine awake as omp's does; a
+/// plain program's output and a chat long silent do not.
+#[cfg(hosts)]
+#[test]
+fn output_of_any_agents_chat_keeps_the_machine_awake() {
+	use super::super::keepalive::Decision;
+
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let decide = |daemon: &mut Daemon| {
+		let (tx, rx) = flume::bounded(1);
+		daemon.note(Note::Keepalive(tx));
+		rx.recv().expect("a decision")
+	};
+	fed_pane(&mut daemon, 1, "main");
+	written(&mut daemon, 1, b"building");
+	assert_eq!(decide(&mut daemon), Decision::Idle);
+	// `claude:abc`.
+	written(&mut daemon, 1, b"\x1b]1337;SetUserVar=tern_acp_session=Y2xhdWRlOmFiYw==\x07");
+	assert_eq!(decide(&mut daemon), Decision::Extend);
+	if let Some(long_ago) = Instant::now().checked_sub(Duration::from_secs(600)) {
+		daemon.panes.get_mut(&1).expect("the pane").wrote_at = long_ago;
+		assert_eq!(decide(&mut daemon), Decision::Idle);
+	}
+}
+
 /// A link handing what a pane's program is written to the receiver.
 struct Typed(flume::Sender<Vec<u8>>);
 

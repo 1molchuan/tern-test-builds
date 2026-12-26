@@ -10,6 +10,21 @@ use crate::session::{
 	orchestration::api::{Reason, State},
 };
 
+/// How long ago `since` was at `now`, short enough to end a row: `<1m`,
+/// `4m`, `2h`, `6d`, `3mo`, `1y`.
+pub(super) fn age(since: jiff::Timestamp, now: jiff::Timestamp) -> String {
+	let mins = (now.as_second() - since.as_second()).max(0) / 60;
+	let days = mins / 1440;
+	match (mins, days) {
+		(0, _) => String::from("<1m"),
+		(1..60, _) => format!("{mins}m"),
+		(_, 0) => format!("{}h", mins / 60),
+		(_, 1..30) => format!("{days}d"),
+		(_, 30..365) => format!("{}mo", days / 30),
+		_ => format!("{}y", days / 365),
+	}
+}
+
 /// Maximum characters shown in the anchored result preview before truncating.
 #[cfg(native)]
 pub(super) const PREVIEW_CHARS: usize = 1200;
@@ -53,6 +68,11 @@ impl SubtaskState {
 	/// Whether this subtask counts as completed for the hide-completed toggle.
 	pub(super) const fn is_completed(self) -> bool {
 		matches!(self, Self::Task(State::Done))
+	}
+
+	/// Whether its turn is over, however it ended.
+	pub(super) const fn is_over(self) -> bool {
+		matches!(self, Self::Task(state) if state.ended())
 	}
 
 	/// Derives a display state from a pane and its host's link state when no
@@ -160,6 +180,7 @@ pub(super) struct TaskOps {
 	pub view_result: bool,
 	pub follow_up:   bool,
 	pub cancel:      bool,
+	pub archive:     bool,
 	pub open_pane:   bool,
 }
 
@@ -171,23 +192,19 @@ impl TaskOps {
 		has_task: bool,
 		has_pane: bool,
 	) -> Self {
+		let none = Self {
+			approve:     false,
+			view_result: false,
+			follow_up:   false,
+			cancel:      false,
+			archive:     false,
+			open_pane:   has_pane,
+		};
 		if !has_task {
-			return Self {
-				approve:     false,
-				view_result: false,
-				follow_up:   false,
-				cancel:      false,
-				open_pane:   has_pane,
-			};
+			return none;
 		}
 		let SubtaskState::Task(s) = state else {
-			return Self {
-				approve:     false,
-				view_result: false,
-				follow_up:   false,
-				cancel:      false,
-				open_pane:   has_pane,
-			};
+			return none;
 		};
 		let approve = matches!(s, State::AwaitingApproval);
 		let view_result = matches!(
@@ -211,8 +228,8 @@ impl TaskOps {
 			},
 			State::Offline => false,
 		};
-		let cancel = !s.ended();
-		Self { approve, view_result, follow_up, cancel, open_pane: has_pane }
+		let archive = s.ended();
+		Self { approve, view_result, follow_up, cancel: !archive, archive, open_pane: has_pane }
 	}
 
 	/// On web, `api::ops` is unavailable: show status only and keep pane jump.
@@ -228,6 +245,7 @@ impl TaskOps {
 			view_result: false,
 			follow_up:   false,
 			cancel:      false,
+			archive:     false,
 			open_pane:   has_pane,
 		}
 	}
@@ -240,8 +258,17 @@ impl TaskOps {
 	}
 }
 
+/// Why a task failed, on one line: what its chat or program said, else what
+/// its reason means.
+pub(super) fn failure_note(error: Option<&str>, reason: Option<Reason>) -> String {
+	error
+		.and_then(|error| error.lines().map(str::trim).find(|line| !line.is_empty()))
+		.map(str::to_owned)
+		.or_else(|| Some(reason_note(reason?).into_owned()))
+		.unwrap_or_default()
+}
+
 /// Human explanation for a task's failure [`Reason`].
-#[cfg(native)]
 pub(super) fn reason_note(reason: Reason) -> Cow<'static, str> {
 	match reason {
 		Reason::Gone => tr!("stage.tasks.reason_gone"),
