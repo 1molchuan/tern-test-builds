@@ -98,6 +98,16 @@ fn fixtures(cases: &str) -> Vec<Fixture> {
 			let (key, value) = attr.split_once('=').expect("an attribute as name=value");
 			doc.set_attr(node, key, value.to_owned());
 		}
+		if name == "svg" {
+			// A drawing's natural size comes from its host, as an image's does.
+			let side = |key: &str| {
+				let value = attrs.split_whitespace().find_map(|a| a.strip_prefix(key))?;
+				value.parse::<f32>().ok()
+			};
+			if let (Some(w), Some(h)) = (side("width="), side("height=")) {
+				doc.set_intrinsic(node, Some(gfx::Size::new(w, h)));
+			}
+		}
 		if classes.split_whitespace().any(|c| c == "case") {
 			case = Some((node, id.to_owned()));
 		}
