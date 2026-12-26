@@ -85,6 +85,7 @@ mod shell;
 mod side;
 mod sign_in;
 mod subagents;
+mod titles;
 mod wake;
 
 use agent::Installing;
@@ -325,6 +326,8 @@ struct App {
 	panels:       Panels,
 	/// The side questions out.
 	side:         Side,
+	/// The session's name, asked of the agent.
+	titles:       titles::Titles,
 	/// The files the agent edited, followed for what is wrong with them.
 	diagnostics:  Diagnostics,
 	/// The user's own shell commands.
@@ -739,6 +742,7 @@ impl App {
 			news: News::new(&launch.tern_version),
 			panels: Panels::default(),
 			side: Side::default(),
+			titles: titles::Titles::default(),
 			shell: shell::Shell::default(),
 			secrets: crate::secrets::Secrets::open(&launch.state_dir, launch.secrets.clone()),
 			held: std::collections::VecDeque::new(),

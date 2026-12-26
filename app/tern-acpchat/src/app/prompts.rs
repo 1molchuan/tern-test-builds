@@ -617,6 +617,7 @@ impl App {
 			Pending::Prompt(Some(prompt.text)),
 		);
 		self.transcript.name_from_prompt();
+		self.title_prompted();
 		let title = self.transcript.session.title.clone();
 		self.index_session(title.as_deref());
 		self.model_used();
@@ -651,6 +652,7 @@ impl App {
 		ui.raw(osc::IDLE);
 		if answered {
 			self.refresh_agy(false);
+			self.title_due();
 		}
 		if self.sign_in.owed {
 			match self.sign_in.offer.take() {

@@ -109,6 +109,7 @@ impl App {
 			Event::Update(note) => {
 				self.call_settled(&note);
 				if self.side_update(&note)
+					|| self.title_update(&note)
 					|| self.read_aside(&note)
 					|| self.leaving_update(&note)
 					|| self.gave_up(&note.session_id)
@@ -650,6 +651,7 @@ impl App {
 		self.agent.quota = super::Quota::default();
 		self.drop_reading();
 		self.sides_gone();
+		self.titles_gone();
 		self.session.doomed = None;
 		self.session.leaving.restarted();
 		self.requests.clear(&mut self.overlays);

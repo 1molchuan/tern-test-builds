@@ -123,6 +123,7 @@ impl App {
 		};
 		let wanted = self.wanted();
 		self.sides_gone();
+		self.titles_gone();
 		self.requests.clear(&mut self.overlays);
 		client.shutdown();
 		self.recover();

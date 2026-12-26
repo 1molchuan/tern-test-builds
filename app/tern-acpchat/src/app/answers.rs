@@ -344,6 +344,11 @@ impl App {
 			Pending::SideMode(note) => self.side_ask(note),
 			Pending::SidePrompt(note) => self.side_settled(note, Ok(result)),
 			Pending::SideDelete(note) => self.side_deleted(note, true),
+			Pending::TitleNew => self.title_opened(result),
+			Pending::TitleStep { .. } => self.title_step(),
+			Pending::TitlePrompt => self.title_answered(),
+			Pending::TitleDelete(session) => self.forget_left(&session),
+			Pending::TitleStore => {},
 			// Closing stopped what ran; the session itself stays open here.
 			Pending::Halt => self.reattach(),
 			Pending::Reattach => {
@@ -563,6 +568,12 @@ impl App {
 			// what needs leave is refused.
 			Pending::SideMode(note) => self.side_ask(note),
 			Pending::Side(note) | Pending::SidePrompt(note) => self.side_settled(note, Err(err)),
+			Pending::TitleNew | Pending::TitlePrompt => self.title_failed(&err.message),
+			Pending::TitleStep { needed } => self.title_refused(needed, &err),
+			Pending::TitleDelete(_) | Pending::TitleStore => {
+				let method = request.method;
+				tracing::debug!(method, code = err.code, message = %err.message, "refused, unmissed");
+			},
 			Pending::SideDelete(note) => {
 				tracing::debug!(code = err.code, message = %err.message, "a side question's copy stays");
 				self.side_deleted(note, false);
@@ -612,6 +623,9 @@ impl App {
 				self.side_settled(note, Err(withdrawn_error()));
 			},
 			Pending::SideDelete(note) => self.side_deleted(note, false),
+			Pending::TitleNew | Pending::TitleStep { .. } | Pending::TitlePrompt => {
+				self.title_failed(&withdrawn_error().message);
+			},
 			Pending::SetMode(_) | Pending::SetConfig { .. } | Pending::SetLegacyModel { .. } => {
 				self.drain_queue(ui);
 			},

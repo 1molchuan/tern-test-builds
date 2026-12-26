@@ -103,6 +103,18 @@ in a code block. You don't see the note, and it is sent again after the agent
 compacts its context. Settings › Agents › ACP chats › **Ask agents for
 Markdown and LaTeX** turns it off.
 
+A chat is named for its tab and the sessions list. Most agents name a session
+once, from its first message, and some not at all; Tern asks the agent for a
+name when it gave none, and every five messages whether the name still fits
+what the conversation is about. The question goes to a session of its own,
+deleted afterwards, on the cheapest model the agent offers from the provider
+the chat uses, so it costs a fraction of a cent and stays out of the
+conversation and its usage; an agent whose models all cost more than a few
+cents a question isn't asked. `/rename NAME` names the chat yourself, and
+Tern leaves that name alone until you run `/rename` by itself, which asks for
+a new one at once. Settings › Agents › ACP chats › **Name chats
+automatically** turns the asking off.
+
 ### Writing a message
 
 Enter sends. While the agent works, your message goes into the running turn,
@@ -228,6 +240,7 @@ the agent's own commands follow Tern's. If both have one of the same name,
 | `/context` | Show how full the context is. Claude Code and Copilot can also tell what fills it |
 | `/usage` | Show what is left of your quotas |
 | `/session` | Show the session's id, folder, model, tokens and cost |
+| `/rename [NAME]` | Name the chat; alone, have the agent name it again |
 | `/copy` | Copy the last answer; `/copy pick` chooses a message or code block |
 | `/export [FILE]` | Save the chat as Markdown |
 | `/secrets` | List the secrets you keep; `/secrets forget NAME` removes one |

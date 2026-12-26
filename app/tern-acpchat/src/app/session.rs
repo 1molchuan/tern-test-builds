@@ -914,7 +914,12 @@ impl App {
 		// it was set for.
 		let doomed = self.session.doomed.take();
 		self.adopt_carried(&id, old.is_some());
-		// Claude Code and OpenCode replay a session without its title.
+		// Claude Code and OpenCode replay a session without its title, and
+		// the one it got in Tern no agent knows.
+		let untitled = |title: &Option<String>| title.as_ref().is_none_or(|t| t.trim().is_empty());
+		if reopened && untitled(&self.transcript.session.title) {
+			self.transcript.session.title = self.name_here(&id);
+		}
 		let title = &self.transcript.session.title;
 		if reopened
 			&& title.as_ref().is_none_or(|title| title.trim().is_empty())

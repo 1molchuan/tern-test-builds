@@ -20393,3 +20393,48 @@ zh-Hant = "無法刪除 ${name}：{why}"
 en = "/secrets, or /secrets forget NAME"
 zh-Hans = "/secrets，或 /secrets forget 名字"
 zh-Hant = "/secrets，或 /secrets forget 名稱"
+
+[commands.rename]
+en = "Name this session, or have it named again"
+zh-Hans = "为会话命名，或让智能体重新起名"
+zh-Hant = "為工作階段命名，或讓智慧代理重新命名"
+
+[app_titles.named]
+en = "Named “{name}”"
+zh-Hans = "已命名为“{name}”"
+zh-Hant = "已命名為「{name}」"
+
+[app_titles.still_fits]
+en = "The name still fits"
+zh-Hans = "当前名称仍然合适"
+zh-Hant = "目前名稱仍然合適"
+
+[app_titles.no_name]
+en = "{agent} gave no name"
+zh-Hans = "{agent} 没有给出名称"
+zh-Hant = "{agent} 沒有給出名稱"
+
+[app_titles.failed]
+en = "Couldn't name the session: {error}"
+zh-Hans = "无法为会话命名：{error}"
+zh-Hant = "無法為工作階段命名：{error}"
+
+[app_titles.too_dear]
+en = "every model {agent} offers costs too much to ask"
+zh-Hans = "{agent} 提供的模型都太贵，不适合用来起名"
+zh-Hant = "{agent} 提供的模型都太貴，不適合用來命名"
+
+[app_titles.no_session]
+en = "No session to name yet"
+zh-Hans = "还没有可命名的会话"
+zh-Hant = "還沒有可命名的工作階段"
+
+[app_titles.naming]
+en = "Naming the session…"
+zh-Hans = "正在为会话起名…"
+zh-Hant = "正在為工作階段命名…"
+
+[app_titles.nothing_to_name]
+en = "Nothing to name it after yet"
+zh-Hans = "还没有可用来起名的内容"
+zh-Hant = "還沒有可用來命名的內容"

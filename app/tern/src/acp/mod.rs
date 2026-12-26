@@ -431,6 +431,7 @@ fn run_chat(
 		carried,
 		secrets: Some(std::sync::Arc::new(secrets::Keychain::open())),
 		draws: settings.rich_replies,
+		titles: settings.name_chats,
 		diagnostics: settings.edit_diagnostics.then(diagnostics::hook).flatten(),
 	})
 }

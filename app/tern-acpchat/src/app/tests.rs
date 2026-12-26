@@ -49,6 +49,7 @@ mod rewind;
 mod secrets;
 mod sheets;
 mod shell;
+mod titles;
 
 /// `name` with modifiers (`"ctrl+r"`, `"shift+tab"`, a typed `"?"`).
 fn chord(chord: &str) -> tern_sdk::Key {
@@ -885,6 +886,7 @@ impl Chat {
 			carried: None,
 			secrets: Some(std::sync::Arc::new(crate::secrets::tests::Memory::default())),
 			draws: false,
+			titles: false,
 			prefs: crate::Prefs::default(),
 			follow_prefs: None,
 			diagnostics: None,

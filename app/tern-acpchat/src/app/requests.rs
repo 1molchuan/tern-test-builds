@@ -89,6 +89,19 @@ pub(super) enum Pending {
 	SidePrompt(u64),
 	/// `session/delete` of the side question's copy.
 	SideDelete(u64),
+	/// `session/new`, for the session the open one's name is asked in.
+	TitleNew,
+	/// A setting of that session: its model, or a mode that changes nothing.
+	TitleStep {
+		/// The question is dropped when the agent refuses it.
+		needed: bool,
+	},
+	/// `session/prompt` asking for the name.
+	TitlePrompt,
+	/// `session/delete` of the session asked in.
+	TitleDelete(acp::SessionId),
+	/// `session/set_title` with the name Tern gave.
+	TitleStore,
 	/// The legacy `session/set_model` to `model`; once it is answered,
 	/// thought level `effort` (the model switcher's).
 	SetLegacyModel {

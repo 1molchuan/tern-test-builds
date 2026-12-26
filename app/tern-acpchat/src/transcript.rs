@@ -974,6 +974,23 @@ impl Transcript {
 		self.session.title.is_some()
 	}
 
+	/// Whether the session has no title of its own: none, or the one its
+	/// first prompt stands in for ([`Self::name_from_prompt`]).
+	pub fn makeshift_title(&self) -> bool {
+		let Some(title) = self.session.title.as_deref().map(str::trim) else {
+			return true;
+		};
+		title.is_empty() || self.prompts().next().and_then(first_sentence).as_deref() == Some(title)
+	}
+
+	/// What the user asked for, oldest first.
+	pub fn prompts(&self) -> impl DoubleEndedIterator<Item = &str> {
+		self.items.iter().filter_map(|item| match &item.entry {
+			Entry::User(user) if !user.text.trim().is_empty() => Some(user.text.as_str()),
+			_ => None,
+		})
+	}
+
 	/// Changes whenever entries are dropped, set aside or put back: indices
 	/// from before are worth nothing then.
 	pub const fn replaced(&self) -> u64 {

@@ -209,33 +209,72 @@ impl App {
 		self.overlays.feed(picker::SESSIONS, feed);
 	}
 
-	/// Names session `id` `title`: at the agent when it can, else in Tern's
-	/// list, where an empty name gives the agent's own back.
-	pub(super) fn rename_session(&mut self, id: acp::SessionId, title: String) {
+	/// The method that names a session at the agent: the standard one, or
+	/// Vibe's from before ACP had it; `None` when the agent keeps no names.
+	pub(super) fn title_method(&self) -> Option<&'static str> {
 		let standard = self
 			.agent
 			.caps()
 			.is_some_and(|caps| caps.session_capabilities.title.is_some());
 		let agent = &self.launch.agent;
 		let vibe = agent.id == "vibe" && agent.source == Source::BuiltIn;
-		if !standard && !vibe {
+		if standard {
+			Some(acp::AGENT_METHOD_NAMES.session_set_title)
+		} else {
+			vibe.then_some(VIBE_SET_TITLE)
+		}
+	}
+
+	/// The user names session `id` `title`: at the agent when it can, else
+	/// in Tern's list, where an empty name gives the agent's own back. Tern
+	/// gives a session so named no other name.
+	pub(super) fn rename_session(&mut self, id: acp::SessionId, title: String) {
+		let open = self.session.id.as_ref() == Some(&id);
+		if open && !title.is_empty() {
+			self.transcript.session.title = Some(title.clone());
+			self.index_session(Some(&title));
+		}
+		let Some(method) = self.title_method() else {
 			let name = (!title.is_empty()).then_some(title);
 			return self.mark_session(&id, Change::Name(name));
-		}
+		};
 		if title.is_empty() {
 			return;
 		}
-		let method = if standard {
-			acp::AGENT_METHOD_NAMES.session_set_title
-		} else {
-			VIBE_SET_TITLE
-		};
+		self.mark_session(&id, Change::Chosen(true));
 		let request = acp::SetSessionTitleRequest::new(id.clone(), title.clone());
 		self.request(method, &request, Pending::Rename { id, title });
 	}
 
+	/// Whether the user named session `id` themselves.
+	pub(super) fn named_by_user(&self, id: &acp::SessionId) -> bool {
+		let marks = self.lists.marks.read();
+		marks.get(&*id.0).is_some_and(|mark| mark.chosen)
+	}
+
+	/// The name session `id` got in Tern, where the agent keeps none.
+	pub(super) fn name_here(&self, id: &acp::SessionId) -> Option<String> {
+		let mut marks = self.lists.marks.read();
+		marks.remove(&*id.0).and_then(|mark| mark.name)
+	}
+
+	/// Changes session `id`'s mark where no list shows it.
+	pub(super) fn mark_quietly(&self, id: &acp::SessionId, change: Change) {
+		if let Err(err) = self.lists.marks.change(&id.0, change) {
+			tracing::warn!(%err, "saving a session's mark failed");
+		}
+	}
+
+	/// The model directory as far as it is read, read from here on when
+	/// nothing asked for it before.
+	pub(super) fn catalog(&mut self) -> Arc<Catalog> {
+		self.read_catalog();
+		self.drain_lists();
+		self.lists.catalog.clone()
+	}
+
 	/// The active model's id and whether the agent offers `id`.
-	fn models(&self) -> Option<(&str, Vec<&str>)> {
+	pub(super) fn models(&self) -> Option<(&str, Vec<&str>)> {
 		let config = &self.transcript.session.config;
 		if let Some((_, select)) = select_of(config, &acp::SessionConfigOptionCategory::Model) {
 			let offered = choices(select).into_iter().map(|o| &*o.value.0).collect();

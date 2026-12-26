@@ -12,7 +12,11 @@ use std::{
 use serde_json::Value;
 use stencil_acp::{RpcError, acp};
 
-use super::{App, params, requests::Pending, session::config_pick};
+use super::{
+	App, params,
+	requests::{Pending, Request},
+	session::config_pick,
+};
 use crate::{
 	config::select_of,
 	model::{Aside, AsideState, Entry},
@@ -27,6 +31,38 @@ const READ_ONLY: [&str; 3] = ["plan", "read-only", "ask"];
 const PREAMBLE: &str = "Side question, separate from the task above. Answer it briefly from what \
                         you already know in this conversation. Do not use tools, change anything \
                         or continue the task.\n\n";
+
+/// What puts `session` in a mode in which the agent changes nothing, where
+/// it has one among `modes` or the mode option of `config`: the method and
+/// its params.
+pub(super) fn read_only(
+	session: &acp::SessionId,
+	modes: Option<&acp::SessionModeState>,
+	config: &[acp::SessionConfigOption],
+) -> Option<(&'static str, Value)> {
+	let mode = modes.and_then(|modes| {
+		let hit = |id: &str| modes.available_modes.iter().find(|m| &*m.id.0 == id);
+		READ_ONLY
+			.iter()
+			.find_map(|id| hit(id))
+			.map(|m| m.id.clone())
+	});
+	if let Some(mode) = mode {
+		let request = acp::SetSessionModeRequest::new(session.clone(), mode);
+		return Some((acp::AGENT_METHOD_NAMES.session_set_mode, params(&request)));
+	}
+	let category = acp::SessionConfigOptionCategory::Mode;
+	select_of(config, &category)?;
+	let (id, value, current) = READ_ONLY
+		.iter()
+		.find_map(|id| config_pick(config, &category, id))?;
+	if current {
+		return None;
+	}
+	let value = acp::SessionConfigOptionValue::value_id(value);
+	let request = acp::SetSessionConfigOptionRequest::new(session.clone(), id, value);
+	Some((acp::AGENT_METHOD_NAMES.session_set_config_option, params(&request)))
+}
 
 /// The side questions of a chat.
 #[derive(Default)]
@@ -117,33 +153,12 @@ impl App {
 		{
 			return self.side_over(note);
 		}
-		let mode = opened.modes.as_ref().and_then(|modes| {
-			let hit = |id: &str| modes.available_modes.iter().find(|m| &*m.id.0 == id);
-			READ_ONLY
-				.iter()
-				.find_map(|id| hit(id))
-				.map(|m| m.id.clone())
-		});
-		if let Some(mode) = mode {
-			let request = acp::SetSessionModeRequest::new(session, mode);
-			let what = Pending::SideMode(note);
-			return self.request(acp::AGENT_METHOD_NAMES.session_set_mode, &request, what);
-		}
 		let config = opened.config_options.unwrap_or_default();
-		let category = acp::SessionConfigOptionCategory::Mode;
-		let value = select_of(&config, &category).and_then(|_| {
-			READ_ONLY
-				.iter()
-				.find_map(|id| config_pick(&config, &category, id))
-		});
-		match value {
-			Some((id, value, false)) => {
-				let value = acp::SessionConfigOptionValue::value_id(value);
-				let request = acp::SetSessionConfigOptionRequest::new(session, id, value);
-				let method = acp::AGENT_METHOD_NAMES.session_set_config_option;
-				self.request(method, &request, Pending::SideMode(note));
+		match read_only(&session, opened.modes.as_ref(), &config) {
+			Some((method, params)) => {
+				self.send(Request { what: Pending::SideMode(note), method, params });
 			},
-			_ => self.side_ask(note),
+			None => self.side_ask(note),
 		}
 	}
 
@@ -170,9 +185,10 @@ impl App {
 		Some(session.clone())
 	}
 
-	/// Whether `session` is a side question's copy.
+	/// Whether `session` is a side question's copy, or the one the chat's
+	/// name is asked in: neither may act.
 	pub(super) fn is_side(&self, session: &acp::SessionId) -> bool {
-		self.side.open.iter().any(|(_, s)| s == session)
+		self.side.open.iter().any(|(_, s)| s == session) || self.titles.asked_in(session)
 	}
 
 	/// Takes the updates of a side question's copy: what it says goes to the
@@ -321,7 +337,7 @@ impl App {
 
 	/// Records `session` before it is asked anything, so it stays out of the
 	/// lists even when the chat ends before it is deleted.
-	fn keep_out(&self, session: &acp::SessionId) {
+	pub(super) fn keep_out(&self, session: &acp::SessionId) {
 		let dir = left_dir(self);
 		let written = fs::create_dir_all(&dir)
 			.and_then(|()| fs::write(left_file(&dir, session), session.0.as_bytes()));
@@ -331,7 +347,7 @@ impl App {
 	}
 
 	/// `session` is gone: nothing to keep out any more.
-	fn forget_left(&self, session: &acp::SessionId) {
+	pub(super) fn forget_left(&self, session: &acp::SessionId) {
 		if let Err(err) = fs::remove_file(left_file(&left_dir(self), session)) {
 			tracing::warn!(%err, "forgetting a side question's session failed");
 		}

@@ -66505,3 +66505,13 @@ zh-Hant = "讓智慧代理使用 Markdown 和 LaTeX"
 en = "A session's first message tells the agent that Tern's chat renders Markdown and typesets math, so formulas aren't written as plain text"
 zh-Hans = "会话的第一条消息会告诉智能体：Tern 的聊天界面能渲染 Markdown 并排版公式，这样公式不会写成纯文本"
 zh-Hant = "對話的第一則訊息會告訴智慧代理：Tern 的聊天介面能繪製 Markdown 並排版公式，這樣公式不會寫成純文字"
+
+[prefs.agents.name_chats_automatically]
+en = "Name chats automatically"
+zh-Hans = "自动为聊天命名"
+zh-Hant = "自動為聊天命名"
+
+[prefs.agents.the_agent_names_a_chat_on_its_cheapest_model]
+en = "The agent names a chat that has no name, and again as the conversation moves on, asked on its cheapest model in a session of its own. /rename names one yourself"
+zh-Hans = "聊天没有名称时由智能体起名，话题变化后会重新起名；提问在单独的会话里进行，使用它最便宜的模型。用 /rename 可自行命名"
+zh-Hant = "聊天沒有名稱時由智慧代理命名，話題變化後會重新命名；提問在獨立的工作階段中進行，使用它最便宜的模型。用 /rename 可自行命名"

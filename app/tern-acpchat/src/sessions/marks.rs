@@ -1,5 +1,6 @@
 //! What the user marked in an agent's sessions list and the agent doesn't
-//! keep itself: names, pins and the sessions put away. One file per agent,
+//! keep itself: names, pins and the sessions put away, and the names Tern
+//! gave sessions of an agent that can't be told one. One file per agent,
 //! `<state dir>/session-marks/<agent>.json`, by session id.
 
 use std::{
@@ -19,9 +20,14 @@ pub type Map = BTreeMap<String, Mark>;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Mark {
-	/// The name it got here, for an agent that can't rename its sessions.
+	/// The name it got here, for an agent that can't rename its sessions:
+	/// the user's, or the one Tern gave it.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub name:     Option<String>,
+	/// The user named it themselves, here or at the agent: Tern gives it no
+	/// other name.
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub chosen:   bool,
 	/// It stays on top of the list.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub pinned:   Option<Pinned>,
@@ -71,8 +77,13 @@ impl Pinned {
 /// A change to one session's mark.
 #[derive(Clone, Debug)]
 pub enum Change {
-	/// Names it, or takes its name here away.
+	/// The user names it, or takes its name here away.
 	Name(Option<String>),
+	/// The user named it at the agent (`true`), or leaves naming it to Tern
+	/// again.
+	Chosen(bool),
+	/// Tern names it, unless the user did.
+	Title(String),
 	/// Pins or unpins it.
 	Pin(Option<Pinned>),
 	/// Puts it away or back.
@@ -104,7 +115,16 @@ impl Marks {
 			let old = marks.remove(id).unwrap_or_default();
 			let mut mark = old.clone();
 			match change {
-				Change::Name(name) => mark.name = name,
+				Change::Name(name) => {
+					mark.chosen = name.is_some();
+					mark.name = name;
+				},
+				Change::Chosen(chosen) => mark.chosen = chosen,
+				Change::Title(title) => {
+					if !mark.chosen {
+						mark.name = Some(title);
+					}
+				},
 				Change::Pin(pinned) => mark.pinned = pinned,
 				Change::Archive(archived) => mark.archived = archived,
 				Change::Forget => mark = Mark::default(),

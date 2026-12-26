@@ -212,6 +212,9 @@ pub struct Launch {
 	/// chat draws of its replies (Markdown, LaTeX math): Tern's does, and an
 	/// agent written for a terminal says otherwise.
 	pub draws:         bool,
+	/// Whether the chat asks the agent to name its session where it has no
+	/// name of its own, and again as the conversation moves on.
+	pub titles:        bool,
 	/// How the chat looks and edits.
 	pub prefs:         Prefs,
 	/// Follows the user's changes to [`Self::prefs`].

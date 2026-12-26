@@ -62,6 +62,12 @@ pub struct AgentSettings {
 	/// tells its model itself: that it writes for a terminal.
 	#[side(host)]
 	pub rich_replies:           bool = true,
+	/// An ACP chat asks its agent to name the session where it has no name of
+	/// its own, and again as the conversation moves on: in a session opened
+	/// for the question, on the cheapest model the agent offers. Off, a chat
+	/// keeps the name the agent gave it or its first prompt.
+	#[side(host)]
+	pub name_chats:             bool = true,
 	/// Edits in ACP chats show what the edited file's language server finds
 	/// wrong with it, from the servers `lsp` allows on the agent's host. Off:
 	/// a server the user hasn't opened a file for indexes the whole project,
@@ -730,6 +736,7 @@ mod tests {
 		assert!(empty.show_claude_thinking);
 		assert!(empty.whats_new);
 		assert!(empty.rich_replies);
+		assert!(empty.name_chats);
 		assert!(empty.own_tools.is_empty());
 		assert!(empty.notify_needs_attention);
 		assert!(!empty.notify_turn_finished);
@@ -738,13 +745,14 @@ mod tests {
 		assert_eq!(empty, AgentSettings::default());
 
 		let settings: AgentSettings = serde_json::from_str(
-			r#"{"show_claude_thinking": false, "whats_new": false, "rich_replies": false,
+			r#"{"show_claude_thinking": false, "whats_new": false, "rich_replies": false, "name_chats": false,
 			"own_tools": ["codex", "my-agent"]}"#,
 		)
 		.unwrap();
 		assert!(!settings.show_claude_thinking);
 		assert!(!settings.whats_new);
 		assert!(!settings.rich_replies);
+		assert!(!settings.name_chats);
 		assert_eq!(settings.own_tools, ["codex", "my-agent"]);
 		let back: AgentSettings =
 			serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();

@@ -698,6 +698,16 @@ fn acp_chats(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		prefs,
 		model,
 		sec,
+		&stencil_i18n::tr!("prefs.agents.name_chats_automatically"),
+		&stencil_i18n::tr!("prefs.agents.the_agent_names_a_chat_on_its_cheapest_model"),
+		|s| s.agents.name_chats,
+		|s, v| s.agents.name_chats = v,
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
 		&stencil_i18n::tr!("prefs.agents.show_problems_after_an_edit"),
 		&stencil_i18n::tr!("prefs.agents.a_language_server_checks_edited_files"),
 		|s| s.agents.edit_diagnostics,
