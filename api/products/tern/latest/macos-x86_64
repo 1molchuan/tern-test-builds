@@ -1,0 +1,14 @@
+{
+  "build": {
+    "id": "20261226-043353-1ba6e9f",
+    "version": "1.0.4-orch.2",
+    "commit": "1ba6e9ff537f5a6f6c7f99527dcc22441d16ac4f",
+    "created_at": "2026-12-26T04:33:53Z"
+  },
+  "file": {
+    "name": "Tern-1.0.4-orch.2-macos-x86_64.zip",
+    "size": 152573892,
+    "sha256": "0df2b4337d9c317fc1da53c4f2aa3b5953e6d645dc57a17fccbf16e4d70f714b"
+  },
+  "download": "https://github.com/1molchuan/tern-test-builds/releases/download/v1.0.4-orch.2/Tern-1.0.4-orch.2-macos-x86_64.zip"
+}
