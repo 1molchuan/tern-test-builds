@@ -794,6 +794,44 @@ const BASH_LOGIN: &str = "bash] login";
 const WHICH_SHELL: &str = "echo \"[$0] $(shopt -q login_shell && echo login)\"\r";
 
 #[test]
+fn remote_screen_input_reaches_the_same_session_after_close_and_reopen() {
+	use stencil_screen::proto::{Event, Open, Request};
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let server = serve_env(&dir, 0, &["--relay", "none"], &[("STENCIL_SCREEN_SOURCE", "synthetic")]);
+	let spec = pinned(&dir, &server, None);
+	let (client, _) = connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("login");
+	let session = client.screen_session();
+	let frame = || {
+		let deadline = Instant::now() + WAIT;
+		loop {
+			while let Some(event) = session.try_recv() {
+				if let Event::Failed(failure) = event {
+					panic!("{failure:?}");
+				}
+			}
+			if let Some(seq) = session.mirror().drain(|_, _| {}) {
+				session.send(Request::Ack(seq));
+				return seq;
+			}
+			assert!(Instant::now() < deadline, "waiting for synthetic screen");
+			thread::sleep(Duration::from_millis(10));
+		}
+	};
+	for size in [[640, 400], [320, 200]] {
+		session.send(Request::Open(Open { fit: Some(size), ..Open::default() }));
+		let first = frame();
+		assert_eq!(session.mirror().size(), Some(size));
+		session.send(Request::Text("tern".into()));
+		assert!(frame() > first);
+		session.send(Request::Close);
+	}
+	drop(session);
+	client.detach();
+}
+
+#[test]
 fn two_people_on_two_connections_share_one_session_live() {
 	let (_tmp, dir) = scratch();
 	let (me, friend) = (key(&dir.join("id_me")), key(&dir.join("id_friend")));
@@ -2178,3 +2216,6 @@ fn phone_renames_connected_and_saved_hosts_sharing_an_ip_without_reconnecting() 
 fn app_row_name(app: &Tern, node: stencil_ui::NodeId) -> String {
 	app.ui.text_content(node)
 }
+
+#[cfg(all(feature = "screen-bench", target_os = "macos"))]
+mod screen_bench;

@@ -97,6 +97,8 @@ pub fn displays_without_monitor() -> Vec<Display> {
 pub fn open(display: &Display, sink: Sink) -> Box<dyn Source> {
 	let _ = display;
 	let scene = Scene::new();
+	#[cfg(feature = "screen-bench")]
+	crate::bench::mark("host", 0, std::process::id() as usize);
 	sink.cursor(Some(arrow()));
 	sink.frame(&Frame {
 		width:  WIDTH,
@@ -149,6 +151,25 @@ impl Source for Synthetic {
 	}
 
 	fn wheel(&mut self, dx: f32, dy: f32, lines: bool) -> Result<(), Failure> {
+		#[cfg(feature = "screen-bench")]
+		if crate::bench::active() {
+			// Each wheel event advances either the editor or the movie. Echo its
+			// number in a solid tile outside the textured area, even on H.264.
+			let id = dy as u16;
+			crate::bench::mark("wheel", id.into(), 0);
+			let dirty = if dx > 0.0 {
+				self.scene.movie(id)
+			} else {
+				self.scene.text("cargo check -p example").unwrap();
+				self.scene.wheel(0.0, 5.0, false);
+				Rect { x: 64, y: 64, width: 1088, height: 384 }
+			};
+			let tag = Rect { x: WIDTH - 64, y: 0, width: 64, height: 64 };
+			self.scene.fill(tag, |_, _| [id as u8, (id >> 8) as u8, 77]);
+			crate::bench::mark("capture", id.into(), 0);
+			self.push(&[dirty, tag]);
+			return Ok(());
+		}
 		let dirty = self.scene.wheel(dx, dy, lines);
 		self.push(&[dirty]);
 		Ok(())
@@ -318,6 +339,28 @@ impl Scene {
 		self.scroll.y += dy * unit;
 		self.stripes();
 		STRIPES
+	}
+
+	/// Pan the same texture as the mirror benchmark by four rows per tick.
+	#[cfg(feature = "screen-bench")]
+	fn movie(&mut self, id: u16) -> Rect {
+		const ROW: usize = WIDTH as usize * 4;
+		let area = Rect { x: 0, y: 0, width: 1152, height: 768 };
+		let first = if id == 1 {
+			0
+		} else {
+			for y in 0..764 {
+				let start = (y + 4) * ROW;
+				self.pixels.copy_within(start..start + 1152 * 4, y * ROW);
+			}
+			764
+		};
+		self.fill(Rect { y: first, height: 768 - first, ..area }, |x, y| {
+			let t = y + u32::from(id) * 4;
+			let v = (x.wrapping_mul(t + 17) ^ ((x / 64 + t / 64) * 37)) as u8;
+			[v / 2 + 100, v, v / 2]
+		});
+		area
 	}
 
 	/// Draws the stripes at the current scroll.

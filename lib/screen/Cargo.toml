@@ -9,6 +9,9 @@ license.workspace = true
 
 # The protocol and the viewer's mirror build everywhere (browser tabs and iOS
 # show screens too). H.264 regions require macOS at both ends.
+[features]
+screen-bench = []
+
 [dependencies]
 lz4_flex.workspace = true
 # A shared screen's sound travels as Opus (hosts encode, viewers decode).

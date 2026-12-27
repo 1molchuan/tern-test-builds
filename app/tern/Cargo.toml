@@ -244,6 +244,7 @@ protox.workspace = true
 stencil-cfg.workspace = true
 
 [features]
+screen-bench = ["stencil-screen/screen-bench"]
 default = ["cloud", "devtools", "workplane"]
 # The developer tools (⌥⌘I, palette: Toggle developer tools) and the FPS meter
 # (palette: Debug: Show FPS). On in dev builds and in what CI ships
@@ -268,6 +269,10 @@ luau-jit = ["tern-plugins/luau-jit"]
 [dev-dependencies]
 stencil-checkout.workspace = true
 tempfile.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-core-foundation.workspace = true
+objc2-io-surface.workspace = true
 
 # A Stencil relay on loopback for the remoting tests
 # (`stencil_net::testing::relay::LoopbackRelay`).
